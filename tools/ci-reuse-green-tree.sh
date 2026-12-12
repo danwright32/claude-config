@@ -28,7 +28,11 @@
 #   6. the commit that run tested, recorded in the artifact and then read from GitHub BY ITS SHA
 #      (L179): it must hold exactly this tree, and it must belong to that run, which is the run's
 #      own head for a run by hand, and for a pull request the merge commit GitHub tested, whose
-#      parents include that run's head;
+#      parents include that run's head. A run by hand's commit must also be a merge of exactly
+#      two parents, the shape the merge line builds (claude-config#5018): such a run has no pull
+#      request base, so tests.yml runs alone only the suite sections changed since its commit's
+#      first parent, and the tip of a branch of several commits had the sections its earlier
+#      commits changed never run alone;
 #   7. the workflow files of that commit, which must be main's as main stands now: a tree that
 #      changes how the suites are run is never proof for another run.
 # Anything else, including any API call failing or an answer that will not parse, is the full suite.
@@ -188,6 +192,19 @@ if [ "$tested" != "$run_head" ]; then
     || full "commit $tested does not belong to run $run_id, a $run_event run whose own commit is $run_head."
   jq -e --arg h "$run_head" '[.parents[].sha] | index($h)' <<< "$commit" > /dev/null 2>&1 \
     || full "commit $tested does not belong to run $run_id: it is not a merge of that run's head $run_head."
+fi
+# A run by hand has no pull request base, so tests.yml runs alone only the suite sections changed
+# since its commit's first parent. The merge line builds each tree it tests as one merge of two
+# parents, the pull request holding the turn and then the one behind it, and no other shape is
+# stood on: the tip of a branch of several commits had the sections its earlier commits changed
+# never run alone.
+if [ "$run_event" = workflow_dispatch ]; then
+  parents="$(jq -r 'if (.parents | type) == "array" then .parents | length else "unread" end' <<< "$commit" 2> /dev/null)" || parents=unread
+  case "$parents" in
+    2) ;;
+    ''|unread) full "the parents of commit $tested, which run $run_id tested ahead, could not be read, and only a merge of exactly two parents is stood on." ;;
+    *) full "commit $tested, which run $run_id tested ahead, has $parents parent(s), and only a merge of exactly two, the shape the merge line builds, is stood on." ;;
+  esac
 fi
 
 # 7. Its workflow files against main's. GitHub's listing of .github gives the workflows folder the
