@@ -52,10 +52,9 @@ import { a, builtOnNoBranch, commandWrites, failedAhead, heard, inTemp, keepBuil
 
 /** The tools known to write the files their input names. A call of any other tool is never refused here. */
 export const WRITES: ReadonlySet<string> = new Set(['Edit', 'Write', 'NotebookEdit', 'MultiEdit', 'Bash'])
-/** The kind of the line written where a change that would have been refused was let through, with why. */
-export const LET_THROUGH_KIND = 'let-through'
-// The kinds the review counts (review.ts HOLD_KIND and OFF_KIND) are written out where their lines
-// are written: tests/test-bigger-is-better-review.sh reads a kind as written from its quoted name.
+// The kinds the review counts (review.ts HOLD_KIND, OFF_KIND and LET_THROUGH_KIND) are written out
+// where their lines are written: tests/test-bigger-is-better-review.sh reads a kind as written from
+// its quoted name.
 
 // `push-unpassed` holds a push and names no file. `built` says whether the store holds that an
 // agent's change was let through in the checkout it pushes from.
@@ -247,8 +246,8 @@ async function judgedAhead($: EngineInterface, tool: string, id: string | null, 
     // What would be refused and is let through, written once a session for a reason, a subject, what held it and a tool.
     const letThrough = async (why: 'asleep' | 'baseline-seeding'): Promise<undefined> => {
       for (const h of holds)
-        if (await firstThisSession($, `${LET_THROUGH_KIND}\n${why}\n${h.subject.key}\n${h.why}\n${tool}`))
-          await event($, LET_THROUGH_KIND, { subject: h.subject.key, tool, ...(h.why === 'push-unpassed' ? {} : { file: h.file }), why, held: h.why, agent })
+        if (await firstThisSession($, `let-through\n${why}\n${h.subject.key}\n${h.why}\n${tool}`))
+          await event($, 'let-through', { subject: h.subject.key, tool, ...(h.why === 'push-unpassed' ? {} : { file: h.file }), why, held: h.why, agent })
       return undefined
     }
     // No night has yet been seen to release a job by itself, so a session asleep is not refused:

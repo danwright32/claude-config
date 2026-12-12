@@ -101,6 +101,23 @@ test('with no hold line in the records holds print as zero: the guard refuses a 
   expect(printed().some(l => l.includes('Held: not measured'))).toBe(false)
 })
 
+test('a change let through where it would have been held is counted by why it was let through, in its window, and printed by the review', () => {
+  const through = (at: number, session: string, why: string) => rec('let-through', at, session, { subject: X, tool: 'Edit', file: 'src/report.ts', why, held: 'no-pass', agent: null })
+  const events = read([
+    rec('loaded', NOW - 9 * DAY, 's0', { cwd: '/w/app' }),
+    through(NOW - 9 * DAY, 's0', 'asleep'),
+    through(NOW - 3 * DAY, 's1', 'asleep'),
+    through(NOW - 2 * DAY, 's2', 'asleep'),
+    through(NOW - DAY, 's3', 'baseline-seeding'),
+    through(NOW - HOUR, 's4', 'a reason of a later format'),
+  ])
+  const records: Records = { decisions: MISSING, events, errors: MISSING }
+  expect(tally(records, NONE_EXEMPT, { now: NOW, since: NOW - 7 * DAY }).letThrough).toEqual({ asleep: 2, seeding: 1, other: 1 })
+  expect(tally(records, NONE_EXEMPT, { now: NOW }).letThrough).toEqual({ asleep: 3, seeding: 1, other: 1 })
+  expect(printed(records, NONE_EXEMPT, NOW - 7 * DAY)).toContain("  Let through where it would have held: 2 while the Mac was asleep, 1 while this Mac's baseline was being seeded, 1 for a reason this script does not know.")
+  expect(printed()).toContain("  Let through where it would have held: 0 while the Mac was asleep, 0 while this Mac's baseline was being seeded.")
+})
+
 test('a session started with the off switch set is counted in its window, printed by the review, and named by the weekly line as something to look into', () => {
   const off = (at: number, session: string) => [rec('loaded', at, session, { cwd: '/w/app' }), rec('switched-off', at, session, { by: 'CLAUDE_BIGGER_IS_BETTER_OFF' })]
   const events = read([...off(NOW - 9 * DAY, 's0'), ...off(NOW - 2 * DAY, 's1'), ...off(NOW - DAY, 's2'), rec('loaded', NOW - HOUR, 's3', { cwd: '/w/app' })])

@@ -29,12 +29,14 @@ export const OFF_KIND = 'switched-off'
 /** The kind of the line a pass seeded for a job that predates the guard writes (#4185), with the job's `subject`. */
 export const SEEDED_KIND = 'seeded'
 const WOULD_HOLD_KIND = 'would-have-held'
+/** The kind of the line written where a change that would have been refused was let through, with why. */
+export const LET_THROUGH_KIND = 'let-through'
 /** Kinds the review counts from that no module writes yet. A count resting on one answers as not measured until a line of it is read. */
 export const NOT_WRITTEN_YET: readonly string[] = []
 /** Every kind of line the review counts from, by the file it is written to. */
 export const COUNTED_KINDS = {
   decisions: ['offered', 'picked', 'declined', 'claimed', 'exempt', 'released', 'paired', SEEDED_KIND, 'result', 'owed', 'owed-due', 'owed-answered', 'owed-typed'],
-  events: ['loaded', OFF_KIND, 'refused', WOULD_HOLD_KIND, HOLD_KIND, 'exemption-crossed', 'unseen-change', 'unjudged', 'owed-withdrawn', 'result-missing', 'offers-read'],
+  events: ['loaded', OFF_KIND, 'refused', WOULD_HOLD_KIND, HOLD_KIND, LET_THROUGH_KIND, 'exemption-crossed', 'unseen-change', 'unjudged', 'owed-withdrawn', 'result-missing', 'offers-read'],
   errors: ['error'],
 } as const
 /** How long Claude Code waits for a guard to answer before it refuses the call. */
@@ -84,6 +86,8 @@ export type Tallies = {
   loaded: number
   /** The session starts with the off switch set. */
   switchedOff: number
+  /** The let through lines, by why the change was let through: a line is written once a session for a reason, a subject, what held it and a tool. */
+  letThrough: { asleep: number; seeding: number; other: number }
   holds: Holds
   wouldHold: Holds
   offers: { refused: number; runs: number; caught: number; neverFollowed: number }
@@ -177,6 +181,7 @@ export const tally = (records: Records, pairings: PairingsRead, o: { now: number
   let seeded = 0
   let loaded = 0
   let switchedOff = 0
+  const letThrough = { asleep: 0, seeding: 0, other: 0 }
   let crossed = 0
   let errors = 0
   const unseen = { lines: 0, files: 0 }
@@ -293,6 +298,9 @@ export const tally = (records: Records, pairings: PairingsRead, o: { now: number
       if (inWindow(t)) loaded += 1
     } else if (kind === OFF_KIND) {
       if (inWindow(t)) switchedOff += 1
+    } else if (kind === LET_THROUGH_KIND) {
+      const why = text(l.why)
+      if (inWindow(t)) letThrough[why === 'asleep' ? 'asleep' : why === 'baseline-seeding' ? 'seeding' : 'other'] += 1
     } else if (kind === 'refused') step(session, { t, n: n++, what: 'refused', counted: inWindow(t) })
     else if (kind === HOLD_KIND || kind === WOULD_HOLD_KIND) {
       if (subject !== undefined) step(session, { t, n: n++, what: 'hold', kind, subject, counted: inWindow(t) })
@@ -462,6 +470,7 @@ export const tally = (records: Records, pairings: PairingsRead, o: { now: number
     sessions: sessions.size,
     loaded,
     switchedOff,
+    letThrough,
     holds,
     wouldHold,
     offers,
@@ -541,6 +550,10 @@ export const reviewLines = (t: Tallies): string[] => {
   out.push('', 'At the first change')
   out.push(...holdLines(t.holds, 'Held'))
   out.push(...holdLines(t.wouldHold, 'Would have held, recording only'))
+  // Each is a change that ran, so the watcher counted it under would have held too.
+  out.push(
+    `  Let through where it would have held: ${t.letThrough.asleep} while the Mac was asleep, ${t.letThrough.seeding} while this Mac's baseline was being seeded${t.letThrough.other > 0 ? `, ${t.letThrough.other} for a reason this script does not know` : ''}.`,
+  )
 
   out.push('', 'At the offer')
   out.push(`  Offers refused: ${t.offers.refused}, in ${many(t.offers.runs, 'run')}. Followed by an accepted offer in that session (a catch): ${t.offers.caught}. Never followed: ${t.offers.neverFollowed}.`)
