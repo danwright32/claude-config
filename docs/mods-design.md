@@ -12954,7 +12954,7 @@ in the issue.
   which the clearing out of old passes leaves alone until it has ended, so the pass of a branch
   that never merges again stays, and nothing withdraws it. The work MacBook was seeded on
   2026-12-12 at 10:47 AM ET under the older rule.
-- **Where 14 days lands here**, read on the work MacBook on 2026-12-12 at about 11:25 AM ET
+- **Where 14 days lands here**, read on the work MacBook on 2026-12-12 at about 11:20 AM ET
   from this repository's 128 local branches with commits `origin/main` lacks: 95 had a tip
   committed in the last 14 days and 33 were older, none of the 33 with an open pull request;
   4 tips were between 12 and 16 days old. So the rule gives 33 fewer passes there than the
@@ -12992,6 +12992,44 @@ in the issue.
   in the caller's repository. The suite runs the proofs with those variables naming an unrelated
   repository and checks it is left as it was made. Each proof and what it showed
   is under [what was measured](#what-was-measured-of-the-refusing-paths).
+- **When the proofs run.** Only when the change touches a file they exercise (Dan, 2026-12-12,
+  #4185: "Only when a change touches the guard files (saves the usage and time on every other
+  push)"). The rule is `tests/bigger-is-better-proofs-touched.sh`, which the suite asks before
+  it starts anything, and `tests/test-bigger-is-better-proofs-cadence.sh` holds it in throwaway
+  repositories with real git.
+  - What they exercise (`proofs_exercised_paths`): the guard's folder
+    `payload/mods/bigger-is-better/`; the five mods a proof loads beside it (mod-kit, session
+    registry, the area check, ask before saving, the design round guard); the suite, its script
+    `tests/bigger-is-better-proofs.py`, the rule itself and the stand in model
+    `tests/sleep-real-engine-model.py`; the libraries that bound the suite (`suite-deadline.sh`,
+    `hang-wait.sh` and the four the first loads); and `.github/claude-code-version`, the Claude
+    Code CI installs. The skill, the README and this file are not among them. The cadence
+    suite fails when the proofs suite or its script names a library, file or mod the list
+    lacks, and the suite copies its mods from the list's own `PROOFS_MODS`.
+  - What the change is: every file that differs between the checkout as it stands (commits,
+    staged and unstaged edits, new files git does not ignore) and the branch's merge base with
+    `origin/main`. What main gained after the branch was cut is not the branch's. A deleted
+    file counts, and a renamed one under both paths.
+  - On main itself there is no such difference, so the change is the head commit, read against
+    its first parent: a merge that touched the guard is proved once more on main, and any
+    other is not. A push of several commits to main at once is read by its last commit only.
+  - When it does not run, the suite prints one line, `SUITE-PART-UNMEASURED the bigger is
+    better guard's refusing paths on the real Claude Code: not run, since none of the N files
+    that differ from origin/main (<commit>) is one the proofs exercise`, with how to run them
+    anyway, and `SUITE-RESULT passed=0 failed=0`. The runner counts that as a part not
+    measured, names it in its summary and never counts it as a pass.
+  - It runs wherever git cannot tell (no git, a tree that is not the root of a checkout, no
+    `origin/main`, no merge base, a head commit with no parent, a git command that fails), and
+    whenever it is asked for: `BIB_PROOFS_ALWAYS=1`, a proof named as an argument, or
+    `BIB_PROOFS_MOD`. Every git call of the rule drops the caller's git variables, for the
+    reason the sessions do.
+  - On CI the same rule runs: the checkout there has its whole history, a pull request's run
+    is read against `origin/main`, and a push to main by its head commit. Not seen on CI: this
+    rule has not yet run there, so whether that checkout knows `origin/main` is not measured;
+    where it does not, the proofs run.
+  - The lever not pulled: the two checks the suite makes of its own script with no session
+    (a proof name that matches none, and the git variables a session is handed) are skipped
+    with the rest, though they cost under a second.
 - **What no headless session can prove.** The turn end hold holds only with somebody at the
   prompt, and its run is in `payload/mods/bigger-is-better/tests/live-run-4181.txt`. The
   exemption line on a real screen and over Remote Control waits for Dan, and so does the check
@@ -13069,7 +13107,7 @@ and the push of what was let through) failed 5 of their 6 checks.
   the start was judged before it and held. Since the review's fixes such a Write is let through
   while the seeding runs, as the second run showed in five proofs, and only a call sent before
   the start has written its marker is still held. Since the baseline counts a branch by its
-  age (the fourth run): beside that branch the home's repository held one whose tip real git
+  age (the fifth run): beside that branch the home's repository held one whose tip real git
   had committed 30 days before, with no pull request. The `baseline` line read 1 job and
   `old: 1`, the session was shown "gave no pass to the 1 older branch", and a Write on the old
   branch in a second session was held (`why: no-pass`). Given the guard as it stood at bf99697
@@ -13077,7 +13115,7 @@ and the push of what was let through) failed 5 of their 6 checks.
 - **Never refused.** A Write on `probe-12-throwaway`, one in a repository under
   `/var/folders/.../T`, and a subagent's in a linked worktree on no branch each ran and wrote
   one `not-judged` line (`reviewer-branch`, `scratch-repository`, `worktree-on-no-branch`).
-  Since rule 2 covers every `review/` branch (the fourth run): a Write on
+  Since rule 2 covers every `review/` branch (the fifth run): a Write on
   `review/12-1-lab-clean`, in a second session of the first of those homes, ran and wrote one
   `not-judged` line (`reviewer-branch`). Given the guard as it stood at bf99697 that Write was
   held.

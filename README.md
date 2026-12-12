@@ -17785,7 +17785,15 @@ the weekly line counts neither. At each start
 with somebody at the prompt it names, once, the sessions open since before it arrived, which do
 not load it until they are restarted. `tests/test-bigger-is-better-proofs.sh` runs each refusing
 path once on the real Claude Code, in a headless session with a stand in model; what it showed is
-in `docs/mods-design.md`, "What was measured of the refusing paths". What the watcher still does
+in `docs/mods-design.md`, "What was measured of the refusing paths". It runs only when the change
+touches a file the proofs exercise (the guard's folder, the mods loaded beside it, the proofs' own
+files and what bounds them), read from what differs between the checkout and where its branch left
+`origin/main`, and on main itself from the head commit (Dan, 2026-12-12, #4185: "Only when a
+change touches the guard files (saves the usage and time on every other push)"). Otherwise it
+starts nothing and prints one `SUITE-PART-UNMEASURED` line saying it was not run and why, which is
+never counted as a pass; `BIB_PROOFS_ALWAYS=1` runs it anyway, and it runs wherever git cannot
+tell what the change touches. The rule is `tests/bigger-is-better-proofs-touched.sh`, held by
+`tests/test-bigger-is-better-proofs-cadence.sh`. What the watcher still does
 not see is in `docs/mods-design.md`, "The
 watcher reads what a command changed (#4206)". An end waits for the watcher (#4333): a call not yet
 judged when a session ends is judged by the end itself, because the timer behind it never fires in

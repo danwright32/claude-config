@@ -42,6 +42,15 @@
 # given the guard as it was before it refused, the first proof fails. BIB_PROOFS_SHOW=1 prints
 # what every call of every session was answered. Proof names as arguments run only those, and a
 # name that is no proof's fails the run with no proof run.
+#
+# When it runs: only when the change touches a file the proofs exercise, by the rule in
+# tests/bigger-is-better-proofs-touched.sh (Dan, 2026-12-12: "Only when a change touches the guard
+# files (saves the usage and time on every other push)"). The change is what differs between this
+# checkout and where its branch left origin/main, and on main itself the head commit. When none of
+# it is the guard's, the suite starts nothing and says so in one SUITE-PART-UNMEASURED line with
+# the reason, which the runner counts as a part not measured and never as a pass. It runs wherever
+# that cannot be told, and whenever it is asked for: with BIB_PROOFS_ALWAYS=1, with a proof named,
+# or with BIB_PROOFS_MOD.
 set -uo pipefail
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -64,6 +73,22 @@ finish() { printf 'SUITE-RESULT passed=%d failed=%d\n' "$pass" "$fail"; [ "$fail
 unmeasured() { echo "SUITE-PART-UNMEASURED the bigger is better guard's refusing paths on the real Claude Code: $1"; finish; }
 
 [ "${BIB_PROOFS_REAL_ENGINE:-}" = 0 ] && unmeasured "switched off by BIB_PROOFS_REAL_ENGINE=0"
+
+. "$DIR/bigger-is-better-proofs-touched.sh" || {
+  echo "FAIL: $(basename "$0"): bigger-is-better-proofs-touched.sh is missing, so it cannot be told whether this change touches the guard."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
+if [ "${BIB_PROOFS_ALWAYS:-}" = 1 ] || [ "$#" -gt 0 ] || [ -n "${BIB_PROOFS_MOD:-}" ]; then
+  echo "Running the proofs because this run asked for them (BIB_PROOFS_ALWAYS=1, a proof named, or BIB_PROOFS_MOD)."
+else
+  proofs_touched "$ROOT"
+  case $? in
+    1) unmeasured "not run, since $PROOFS_TOUCHED_WHY. BIB_PROOFS_ALWAYS=1 runs them anyway." ;;
+    *) echo "Running the proofs: $PROOFS_TOUCHED_WHY." ;;
+  esac
+fi
+
 if [ -n "${BIB_PROOFS_CLAUDE:-}${MODS_CLAUDE:-}" ]; then
   CLAUDE_BIN="${BIB_PROOFS_CLAUDE:-$MODS_CLAUDE}"
   if [ ! -x "$CLAUDE_BIN" ]; then
@@ -105,7 +130,7 @@ trap cleanup EXIT
 
 # Copies, so the types the engine lays into a loaded mod's folder never land in the checkout.
 mkdir -p "$TEMP/mods"
-for m in mod-kit session-registry area-check ask-before-saving design-round-guard; do
+for m in $PROOFS_MODS; do
   cp -R "$ROOT/payload/mods/$m" "$TEMP/mods/$m" || unmeasured "payload/mods/$m could not be copied to $TEMP"
 done
 cp -R "$MOD" "$TEMP/mods/bigger-is-better" || unmeasured "$MOD could not be copied to $TEMP"
