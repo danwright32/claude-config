@@ -119,6 +119,13 @@ check_eq "and records nothing" 3 "$(wc -l < "$REC" | tr -d ' ')"
 out="$(env -u GH_CALL_RECORD BASH_ENV="$RECORDER" GH_CALL_RECORD_ROOT="$FIX" PATH="$WORK/bin:$PATH" bash "$FIX/bin/seen.sh")"
 check "with no record file named it still runs" "stand-in: issue comment" "$out"
 check_eq "and writes nowhere" 3 "$(wc -l < "$REC" | tr -d ' ')"
+# What every bash a recorded suite starts runs while reading the recorder forks nothing: a child a
+# command substitution forks can end while that bash then waits in an open, which bash 3.2 fails
+# rather than restarts, so the command goes on without the pipe (claude-config#5000). The branch
+# read is the one from `elif [ -n "${GH_CALL_RECORD:-}" ]` to its `else`, comments left out.
+forks="$(awk '/^elif \[ -n "\$\{GH_CALL_RECORD:-\}" \]/ { on = 1; next } on && /^else/ { exit } on && !/^[[:space:]]*#/' "$RECORDER" | grep -n -E '\$\(|`')"
+check_eq "#5000 reading the recorder as BASH_ENV runs no command substitution" "" "$forks"
+check_eq "#5000 and that branch was found to be read" "1" "$(grep -c -E '^elif \[ -n "\$\{GH_CALL_RECORD:-\}" \]' "$RECORDER")"
 
 # 2. Each call is recorded with the file that started it.
 : > "$REC"
