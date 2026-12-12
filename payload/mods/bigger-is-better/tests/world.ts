@@ -653,6 +653,8 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
     kitFails: string[]
     // A branch git cannot read, by checkout.
     unreadable: string[]
+    // A checkout whose worktrees git cannot list, so mod-kit names no main working tree for it.
+    unplaced?: string[]
     // What mod-kit reads a command as writing, and as running, by the command's text.
     writes: Record<string, unknown>
     // What mod-kit reads a command as running, by the command's text. A command that only sets a
@@ -955,6 +957,7 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
         const root = rootOf(input.path ?? '')
         const t = root === undefined ? undefined : trees[root]
         if (root === undefined || t === undefined) return answer(ok('null'))
+        if ((tctl.unplaced ?? []).includes(root)) return answer(ok(JSON.stringify({ root, main: null, unreadable: 'git could not list its worktrees: fatal: unable to read the worktree list' })))
         if (tctl.unreadable.includes(root)) return answer(ok(JSON.stringify({ root, main: t.main, unreadable: 'git could not read the branch' })))
         // A HEAD that holds a commit is a rebase of the branch git's notes name, or a detached head, as mod-kit answers each.
         const branch = /^ref: refs\/heads\/(.+)\n$/.exec(t.head)?.[1] ?? t.rebasing

@@ -96,14 +96,21 @@ async function standsOutsideTemp($: EngineInterface, path: string): Promise<bool
   }
 }
 
-// The repositories the places are checkouts of, each once, by its main working tree. A folder in
-// no checkout, or one git cannot place, names none.
-async function repositoriesOf($: EngineInterface, places: readonly string[]): Promise<Repository[]> {
+// The repositories the places are checkouts of, each once, by its main working tree, and each
+// checkout git names no main working tree for, once, with what git said: a job under way in one
+// of those gets no pass, which is for the caller to say. A folder in no checkout names neither.
+async function repositoriesOf($: EngineInterface, places: readonly string[]): Promise<{ repositories: Repository[]; unplaced: Map<string, string> }> {
   const found = new Map<string, Repository>()
+  const unplaced = new Map<string, string>()
   for (const path of places) {
     if (!(await standsOutsideTemp($, path))) continue
     const b = await $.modkit.branch({ path })
-    if (b === null || typeof b.main !== 'string' || inTemp(b.main)) continue
+    if (b === null) continue
+    if (typeof b.main !== 'string') {
+      if (!('branch' in b) && !unplaced.has(b.root)) unplaced.set(b.root, b.unreadable)
+      continue
+    }
+    if (inTemp(b.main)) continue
     const was = found.get(b.main)
     const named = 'branch' in b ? b.defaultBranch : null
     if (was === undefined) found.set(b.main, { main: b.main, defaultBranch: named })
@@ -115,7 +122,7 @@ async function repositoriesOf($: EngineInterface, places: readonly string[]): Pr
     const b = await $.modkit.branch({ path: r.main })
     if (b !== null && 'branch' in b) r.defaultBranch = b.defaultBranch
   }
-  return [...found.values()]
+  return { repositories: [...found.values()], unplaced }
 }
 
 type Job = { branch: string; why: 'commits-ahead' | 'open-pull-request'; pr?: number }
@@ -211,12 +218,16 @@ export async function seeded($: EngineInterface, cwd: string): Promise<void> {
     // Taken at the version read, so of sessions starting together one seeds.
     if (!(await setAt($, BASELINE_KEY, { v: 1, at, session, done: false }, held.version))) return
 
-    const repositories = await repositoriesOf($, await placesOf($, cwd))
+    const { repositories, unplaced } = await repositoriesOf($, await placesOf($, cwd))
     const fresh: Omit<Pass, 'subject'> = { v: 1, kind: 'predates-guard', from: 'tool', at, session, headless: await headlessOf($), agent: null, lasting: true, used: at }
     const count: Count = { jobs: 0, standing: 0, ended: 0 }
     const unread: string[] = []
     const unlisted: string[] = []
     const unkept: unknown[] = []
+    for (const [root, why] of unplaced) {
+      await fault($, `find the repository of ${base(root)}`, 'no job there was given a pass, and one already under way is held until it is claimed or declared exempt', new Error(why))
+      unread.push(base(root))
+    }
     for (const r of repositories) {
       const read = await step($, `list the branches under way in ${base(r.main)}`, 'no job there was given a pass, and one already under way is held until it is claimed or declared exempt', () => jobsOf($, r))
       if ('said' in read) {
@@ -234,8 +245,16 @@ export async function seeded($: EngineInterface, cwd: string): Promise<void> {
     }
     if (unkept.length) await fault($, `keep a pass for ${many(unkept.length, 'job', 'jobs')} already under way`, 'each has no pass and is held until it is claimed or declared exempt', unkept[0])
 
-    const mine = await readAt($, BASELINE_KEY)
-    if (!(await setAt($, BASELINE_KEY, { v: 1, at, session, done: true, jobs: count.jobs, repositories: repositories.length }, mine.version))) throw new Error('its record of the baseline was changed by another write as the seeding finished')
+    // The passes are kept by now, so a failure from here on is worded for that. Only the start that
+    // still holds the seeding finishes it: one another start took over is that start's to finish,
+    // with its own line, and the passes kept here stand under it.
+    const finished = await step($, 'record that its baseline was seeded', `the ${many(count.jobs, 'pass', 'passes')} it gave ${count.jobs === 1 ? 'stands' : 'stand'}, and a session start ten minutes on looks again, which also gives a pass to a job begun since`, async () => {
+      const mine = await readAt($, BASELINE_KEY)
+      if (!isFields(mine.value) || mine.value.session !== session) return false
+      if (!(await setAt($, BASELINE_KEY, { v: 1, at, session, done: true, jobs: count.jobs, repositories: repositories.length }, mine.version))) throw new Error('its record of the baseline was changed by another write as the seeding finished')
+      return true
+    })
+    if ('said' in finished || !finished.value) return
     await event($, 'baseline', { ...count, repositories: repositories.length, unread: unread.length, unlisted: unlisted.length, unkept: unkept.length })
     await $.ui.log(baselineSaid({ jobs: count.jobs, repositories: repositories.length, unread, unlisted }))
   })

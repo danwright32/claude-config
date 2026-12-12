@@ -209,6 +209,51 @@ test('R13: a repository whose branches git cannot list and one whose pull reques
   expect((await edit(w, $)).deny).toContain('which has no pass')
 })
 
+test('R13: a checkout git cannot place is said as one whose branches could not be read, never left out without a word, and the rest is seeded', KIT, async ($, on) => {
+  const w = mac($, on)
+  w.trees[SITE] = onBranch('7-nav', [7], { main: SITE })
+  w.tctl.unplaced = [SITE]
+  w.tctl.aheadOf = { [APP]: ['12-faster-report'], [SITE]: ['7-nav'] }
+  w.appended[`${w.dir}/events.jsonl`] = [`${SITE}/src`, SITE].map(cwd => `${JSON.stringify({ v: 1, kind: 'loaded', cwd })}\n`).join('')
+  await start($, w)
+  expect(passes(w).map(p => p.subject)).toEqual([`${APP}@12-faster-report`])
+  expect(baselineLines(w)[0]).toMatchObject({ jobs: 1, repositories: 1, unread: 1 })
+  expect(said(w)).toEqual([baselineSaid({ jobs: 1, repositories: 1, unread: ['site'], unlisted: [] })])
+  expect(said(w)[0]).toContain('It could not read the branches of site, so a job already under way there has no pass')
+  expect(failures(w).filter(l => l.includes('find the repository of site'))).toHaveLength(1)
+  expect(failures(w)[0]).toContain('git could not list its worktrees')
+})
+
+test('assume it runs twice: a seeding another start took over is finished by that start alone, so this one writes no baseline line and says nothing, and the passes it gave stand', KIT, async ($, on) => {
+  const w = mac($, on)
+  w.tctl.aheadOf = { [APP]: ['12-faster-report'] }
+  // Another session start takes the seeding over just after this one took it.
+  w.tctl.faultsOn = BASELINE_KEY
+  w.tctl.over = { value: { v: 1, at: iso(T0 + 1), session: 's9', done: false } }
+  await start($, w)
+  expect(passes(w)).toHaveLength(1)
+  expect(w.store[BASELINE_KEY]).toMatchObject({ session: 's9', done: false })
+  expect(baselineLines(w)).toEqual([])
+  expect(said(w)).toEqual([])
+  expect(failures(w)).toEqual([])
+})
+
+test('R13: where the record that the baseline was seeded cannot be written, the failure says the passes it gave stand, and no line says the baseline is done', KIT, async ($, on) => {
+  const w = mac($, on)
+  w.tctl.aheadOf = { [APP]: ['12-faster-report'] }
+  w.tctl.faultsOn = BASELINE_KEY
+  w.tctl.writeFailsAt = 2
+  await start($, w)
+  expect(passes(w)).toHaveLength(1)
+  expect(failures(w)).toHaveLength(1)
+  expect(failures(w)[0]).toContain(`${FAILED}record that its baseline was seeded`)
+  expect(failures(w)[0]).toContain('the 1 pass it gave stands')
+  expect(failures(w)[0]).not.toContain('no job already under way was given a pass')
+  expect(baselineLines(w)).toEqual([])
+  expect(said(w)).toEqual([])
+  expect(w.store[BASELINE_KEY]).toMatchObject({ done: false })
+})
+
 test('assume it runs twice: a start that finds another session seeding does nothing, and one that finds a seeding left unfinished takes it over', KIT, async ($, on) => {
   const w = mac($, on)
   w.tctl.aheadOf = { [APP]: ['12-faster-report'] }
