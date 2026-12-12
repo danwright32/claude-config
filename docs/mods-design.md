@@ -13086,6 +13086,15 @@ repository the run's git variables name is left as it was made. With those varia
 the script as it was at e0ce77bb2, which handed them on, the two proofs run (hold and claim,
 and the push of what was let through) failed 5 of their 6 checks.
 
+Run a fifth time after Dan's three answers of 2026-12-12 were built, on Claude Code 2.1.346 on
+the work MacBook on 2026-12-12, finishing at 12:26 PM ET, the suite at 4d87c9f7e passed 49 of
+49 checks: the 46, one that a Write on a `review/` branch is never refused, one that a Write on
+a branch a month old, which the baseline gave no pass, is held, and one that a branch
+committed to that day whose pull request has merged gets no pass. The run started because the
+branch changes the guard's own files, which the suite said in its first line. Given the guard
+as it stood one commit back, at dffe45d59, the baseline's proof failed 2 of its 8 checks: the
+merged branch got a pass, so the line counted 2 jobs and no merged branch.
+
 - **Hold and claim.** A Write on `12-faster-report` with no pass was answered "Held by the
   bigger is better guard: new.txt is in 12-faster-report in repo, which has no pass, so this
   Write call did not run." with the ways through, and one `held` line was written (`why:
@@ -13134,7 +13143,13 @@ and the push of what was let through) failed 5 of their 6 checks.
   had committed 30 days before, with no pull request. The `baseline` line read 1 job and
   `old: 1`, the session was shown "gave no pass to the 1 older branch", and a Write on the old
   branch in a second session was held (`why: no-pass`). Given the guard as it stood at bf99697
-  the same proof failed: the old branch got a pass and the Write ran.
+  the same proof failed: the old branch got a pass and the Write ran. Since a branch whose pull
+  request has merged gets no pass (the fifth run too): the repository also held a branch
+  committed to that day, and a stand in for gh answered that it had a merged pull request and
+  that no pull request was open. gh was asked once, about the two recent branches and not the
+  month old one, the `baseline` line read 1 job, `old: 1` and `merged: 1` with nothing
+  unlisted or unchecked, and the session was shown "gave no pass to the 1 branch there whose
+  pull request has merged".
 - **Never refused.** A Write on `probe-12-throwaway`, one in a repository under
   `/var/folders/.../T`, and a subagent's in a linked worktree on no branch each ran and wrote
   one `not-judged` line (`reviewer-branch`, `scratch-repository`, `worktree-on-no-branch`).
