@@ -735,7 +735,8 @@ type Placed = { main: string; branch: string }
 // The repository among `mains` that the subject of a pass names, and its branch there. A path and
 // a branch can each hold an @, so a subject that splits at more than one is a repository's only
 // where the branch is one of its heads, and one that fits none of them, or two, is placed nowhere.
-async function placedIn($: EngineInterface, subject: string, mains: readonly string[]): Promise<Placed | undefined> {
+// `placedIn` in passes.ts reads a subject against one repository it is given, with no git to ask.
+async function placedAmong($: EngineInterface, subject: string, mains: readonly string[]): Promise<Placed | undefined> {
   const fits: Placed[] = mains.filter(main => subject.startsWith(`${main}@`)).map(main => ({ main, branch: subject.slice(main.length + 1) }))
   const only = fits[0]
   if (fits.length === 1 && only !== undefined && !only.branch.includes('@')) return only
@@ -759,7 +760,7 @@ async function standingIn($: EngineInterface, mains: readonly string[]): Promise
     const subject = kept.subject
     // The baseline keeps a pass under its branch's own key and no other.
     if (key !== (await seededKey(subject))) continue
-    const at = await placedIn($, subject, mains)
+    const at = await placedAmong($, subject, mains)
     if (at === undefined) {
       elsewhere += 1
       continue
