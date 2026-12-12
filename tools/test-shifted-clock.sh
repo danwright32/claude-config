@@ -2,8 +2,8 @@
 # Tests for tools/shifted-clock.sh, which runs every suite with the clock moved (claude-config#4987):
 # the judge of what the preload shifted, the refusals, and the run itself with stand ins for the
 # readings and for run-all-tests.sh, so each verdict and each line of the summary is seen here.
-# Whether libfaketime really shifts each clock is measured where it runs, by the probe as the
-# first step of the nightly job; a Mac cannot preload it into its system shell.
+# Whether libfaketime really shifts each clock is measured where it runs, by the probe that opens
+# each part's run step, before any suite; a Mac cannot preload it into its system shell.
 set -uo pipefail
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../payload/hooks/lib/suite-deadline.sh" || {

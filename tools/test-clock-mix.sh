@@ -43,6 +43,13 @@ scan(){
   printf '%s\n' "${2//@/}" > "$WORK/t/test-$1.sh"
   out="$(printf 't/test-%s.sh\n' "$1" | python3 -B "$TOOL" --root "$WORK" 2>"$WORK/err")"; rc=$?
 }
+# found <what> <name> <line> <call>: the last scan found the call at that line of test-<name>.sh, in
+# the finding's own words. Exit 1 alone is not enough: a crash exits 1 too.
+found(){
+  exits "$1" 1 "$rc" "$out"
+  has "... in the finding's own words" "t/test-$2.sh:$3: \`$4\` runs on the real clock, and line" "$out"
+  lacks "... and not a crash" "Traceback" "$out$(cat "$WORK/err")"
+}
 
 # ---- the real case: test-merge-ahead.sh before #4985 ----
 scan before4985 'world; echo 502 > "$FX/remaining"
@@ -70,12 +77,35 @@ has "... and the call without it is named" "t/test-viavar.sh:4:" "$out"
 scan viajq 'export WHEN="$(jq -rn '"'"'"2026-11-30T00:00:01Z" | fromdateiso8601'"'"')"
 X_@CLOCK="$WHEN" bash "$TOOL" check
 bash "$TOOL" check'
-exits "a pin to a date parsed from literal text is a pin" 1 "$rc" "$out"
+found "a pin to a date parsed from literal text is a pin" viajq 3 'bash "$TOOL" check'
 scan viadate 'MY_@TODAY=$(date -u -d "2026-12-10" +%s) run_it
 run_it'
-exits "a pin to date -d of literal text is a pin" 1 "$rc" "$out"
+found "a pin to date -d of literal text is a pin" viadate 2 'run_it'
 scan inbackticks 'x=`A_@NOW=5 tick`; y=`tick`'
-exits "calls inside backticks are read" 1 "$rc" "$out"
+found "calls inside backticks are read" inbackticks 1 'tick'
+# The names a clock setting can have: one whole part of the name, alone or between underscores.
+scan barenow '@NOW=1796938000 tick
+tick'
+found "a setting named NOW alone is a clock" barenow 2 'tick'
+scan bareclock '@CLOCK=1796938000 tick
+tick'
+found "... and CLOCK alone" bareclock 2 'tick'
+scan baretoday '@TODAY=1796938000 tick
+tick'
+found "... and TODAY alone" baretoday 2 'tick'
+scan inaword 'UNKNOWN=1796938000 tick
+tick'
+exits "a name holding NOW inside a word is not a clock" 0 "$rc" "$out"
+# A redirect to a file descriptor is part of its call, never where one call ends.
+scan redirect 'X_@NOW=1796938000 run 2>&1 | tail -1
+run 2>&1 | tail -1'
+found "a call redirecting to a descriptor is read whole" redirect 2 'run 2>&1'
+scan redirects 'X_@NOW=1796938000 run >&2 first
+run >&2 second'
+exits "... so two calls differing after the redirect are not the same call" 0 "$rc" "$out"
+scan closefd 'X_@NOW=1796938000 run <&- one
+run <&- two'
+exits "... nor after a descriptor closed" 0 "$rc" "$out"
 scan continued 'out="$(A_@NOW=1796938000 \
   bash "$TOOL" price)"
 out="$(bash "$TOOL" \
@@ -123,6 +153,17 @@ exits "a file not named test-*.sh is not read" 0 "$rc" "$out"
 has "... and says how many suites it read" "read 0 shell suite(s)" "$out"
 out="$(printf '' | python3 -B "$TOOL" --root "$WORK/none" 2>&1)"; rc=$?
 exits "a root that is not a folder cannot be scanned" 2 "$rc" "$out"
+scan locked 'tick'
+chmod 000 "$WORK/t/test-locked.sh"
+if [ -r "$WORK/t/test-locked.sh" ]; then
+  echo "UNMEASURED: $WORK/t/test-locked.sh is still readable with no permissions (run as root?), so an unreadable suite cannot be made here."
+else
+  out="$(printf 't/test-locked.sh\n' | python3 -B "$TOOL" --root "$WORK" 2>&1)"; rc=$?
+  exits "a listed suite that cannot be read stops the scan as unable to run, not as a finding" 2 "$rc" "$out"
+  has "... naming it" "t/test-locked.sh" "$out"
+  lacks "... and not as a crash" "Traceback" "$out"
+fi
+chmod 644 "$WORK/t/test-locked.sh"
 
 # ---- the real tree ----
 files="$(bash "$DIR/../payload/hooks/lib/repo-files.sh" "$REPO" 2>/dev/null)"

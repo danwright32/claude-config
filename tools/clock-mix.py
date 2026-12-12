@@ -15,7 +15,8 @@ within a day of the pin and failed from the day it was not, with no commit to bl
 
 A finding is a call made in one case (a paragraph: lines with no blank line between them) both with
 a clock setting pinned and without it, where:
-  - the setting is an assignment in front of the call whose name holds NOW, CLOCK or TODAY;
+  - the setting is an assignment in front of the call with NOW, CLOCK or TODAY as one whole part of
+    its name, alone or between underscores;
   - its value is a FIXED moment: digits, arithmetic on fixed values, a date parsed from literal text
     (jq fromdateiso8601, date -d), or a variable every assignment of which in the file is one of
     those. A value read from the real clock (date +%s, time.time, a file's mtime) moves with it, so
@@ -32,7 +33,9 @@ import os
 import re
 import sys
 
-SEAM = re.compile(r'^[A-Z][A-Z0-9_]*(NOW|CLOCK|TODAY)[A-Z0-9_]*$')
+# A clock setting has NOW, CLOCK or TODAY as one whole part of its name: alone, or between
+# underscores (GH_ALLOWANCE_NOW, CLOCK_AT), never inside a word (UNKNOWN).
+SEAM = re.compile(r'^(?:[A-Z][A-Z0-9]*_(?:[A-Z0-9]+_)*)?(NOW|CLOCK|TODAY)(?:_[A-Z0-9]+)*$')
 NAME = re.compile(r'[A-Za-z_][A-Za-z0-9_]*')
 WHOLE_LINE_ASSIGN = re.compile(
     r'^\s*(?:export\s+|local\s+|readonly\s+|declare\s+(?:-[a-zA-Z]+\s+)*)?([A-Za-z_][A-Za-z0-9_]*)=(.*)$')
@@ -176,6 +179,12 @@ def commands(s):
             j = n if j < 0 else j
             out.extend(commands(s[i + 1:j]))
             i = j + 1
+            continue
+        # A redirect to or closing a descriptor (2>&1, >&2, <&-) or of both streams (&>) is part of
+        # its call, not the end of it.
+        if c == '&' and ((i > 0 and s[i - 1] in '<>' and i + 1 < n and (s[i + 1].isdigit() or s[i + 1] == '-'))
+                         or (i + 1 < n and s[i + 1] == '>')):
+            i += 1
             continue
         if c in ';&|(){}':
             out.append(s[start:i])
@@ -342,8 +351,14 @@ def main():
         path = os.path.join(args.root, rel)
         if not os.path.isfile(path):
             continue
-        with open(path, encoding='utf-8', errors='replace') as fh:
-            out.extend(scan_text(rel, fh.read()))
+        try:
+            with open(path, encoding='utf-8', errors='replace') as fh:
+                text = fh.read()
+        except OSError as e:
+            print(f'clock-mix: {rel} could not be read ({e.strerror}), so the scan cannot vouch for it',
+                  file=sys.stderr)
+            return 2
+        out.extend(scan_text(rel, text))
         read += 1
     print(f'clock-mix: read {read} shell suite(s)', file=sys.stderr)
     for line in out:

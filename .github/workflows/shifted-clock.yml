@@ -88,10 +88,9 @@ jobs:
 
       # HOW BIG A PART. The deal is made in measured seconds at the real clock, and the preload makes
       # every suite about twice as slow (the heaviest 28 suites took 33 minutes a year ahead against
-      # 17 at the real clock, in a Linux VM on 2026-12-11). On 2026-12-12 the suites measured 12,760
-      # seconds, which at 745 a part deals into 18 parts: about 25 minutes of suites each at the
-      # slowdown, under half the part's job. tests/test-ci-workflow.sh holds a part to at most half
-      # its job at the slowdown, and the cap to twenty jobs.
+      # 17 at the real clock, in a Linux VM on 2026-12-11). So a part is dealt the measured seconds
+      # that, at twice that, fill at most half its job: tests/test-ci-workflow.sh holds a part to that,
+      # and the cap to twenty jobs.
       - name: Deal the suites into parts by what they measured
         id: deal
         env:
@@ -111,8 +110,8 @@ jobs:
         part: ${{ fromJSON(needs.deal.outputs.parts) }}
     runs-on: ubuntu-26.04
     # Above SUITE_WALL_TIMEOUT below, so a suite that hangs is stopped and named before the job is
-    # canceled, and above the sync suite's own ceiling (#210). A part's suites fill about 25 minutes
-    # at the slowdown, estimated on 2026-12-12 from the deal's figures above.
+    # canceled, and above the sync suite's own ceiling (#210). The deal above keeps a part's suites
+    # to at most half of it at the slowdown.
     timeout-minutes: 60
     steps:
       # First, as in tests.yml (#1901): the runner holds every flake recheck to end before this job's

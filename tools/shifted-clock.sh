@@ -38,7 +38,7 @@
 #
 # Exit codes: 0 every suite passed at the shift; 1 a suite failed, the probe found a clock not
 # shifted, or the build failed; 2 bad arguments.
-# Seams, for tests/test-shifted-clock.sh: SHIFTED_CLOCK_ROOT (the repository), SHIFTED_CLOCK_RUNNER
+# Seams, for tools/test-shifted-clock.sh: SHIFTED_CLOCK_ROOT (the repository), SHIFTED_CLOCK_RUNNER
 # (in place of run-all-tests.sh), SHIFTED_CLOCK_READER (a script printing the readings).
 set -uo pipefail
 
