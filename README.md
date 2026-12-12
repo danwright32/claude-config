@@ -18281,7 +18281,7 @@ naming the version and the failing mods, or, while that issue is open, comments 
 (`tools/report-mods-on-newest-claude-code.sh`, which finds the open issue through
 `tools/lib/nightly-issue.sh`, shared with the shifted clock report). Only the job that posts has
 write access, and it runs no Claude Code. Its last step also says when the nightly run at a shifted
-clock has not run for more than 30 hours (`tools/report-shifted-clock.sh absent`, with
+clock has missed a night (`tools/report-shifted-clock.sh absent`, with
 `actions: read` to list that workflow's runs). A run that dies before reporting is red in the Actions tab, and GitHub emails
 whoever last changed its schedule. Nothing else notices a run that never starts: the list of runs
 (`gh run list --workflow mods-on-newest-claude-code.yml`) shows one a day while it is alive.
