@@ -13245,8 +13245,8 @@ of open ones left it out. The run started because the branch changes a workflow 
   Dan's answer of 2026-12-12 widened rule 2 to every `review/` branch, so 91 of the 97 are now
   let through and the 6 main session lines stay refused: a main session at the prompt can
   declare its exemption.
-- Not measured: an interactive session, a real screen, Remote Control, the personal MacBook,
-  and the suite on CI.
+- Not measured by the proofs: an interactive session, a real screen, Remote Control and the
+  personal MacBook.
 
 ## Not design decisions
 
