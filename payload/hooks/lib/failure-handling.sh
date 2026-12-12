@@ -65,16 +65,21 @@ declare -F is_test >/dev/null 2>&1 || . "$FH_LIB_DIR/source-class.sh"
 # takes them), and a string handed to a program runner, as code (SHELL STRINGS above); hash languages comment with #;
 # slash languages with // and /* */; sql with --.
 fh_lang() {   # $1 = path
+  fh__lang_set "$1"
+  printf '%s\n' "$FH__LANG"
+}
+# The same answer left in FH__LANG, so a caller reading it for every file starts no subshell.
+fh__lang_set() {   # $1 = path
   local base="${1##*/}"
   case "$base" in
-    *.md|*.markdown|*.txt|*.rst|*.adoc) echo prose ;;
-    *.sh|*.bash|*.zsh) echo shell ;;
-    *.py|*.pyi) echo python ;;
-    *.rb|*.rake) echo ruby ;;
-    *.yml|*.yaml|*.toml|*.pl|*.r|*.R|*.mk|*.cfg|*.conf|*.ini|Makefile|Dockerfile) echo hash ;;
-    *.sql) echo sql ;;
-    *.*) echo slash ;;
-    *) echo shell ;;   # no extension: a script here is a shell script (claude-sync, the bin/ tools)
+    *.md|*.markdown|*.txt|*.rst|*.adoc) FH__LANG=prose ;;
+    *.sh|*.bash|*.zsh) FH__LANG=shell ;;
+    *.py|*.pyi) FH__LANG=python ;;
+    *.rb|*.rake) FH__LANG=ruby ;;
+    *.yml|*.yaml|*.toml|*.pl|*.r|*.R|*.mk|*.cfg|*.conf|*.ini|Makefile|Dockerfile) FH__LANG=hash ;;
+    *.sql) FH__LANG=sql ;;
+    *.*) FH__LANG=slash ;;
+    *) FH__LANG=shell ;;   # no extension: a script here is a shell script (claude-sync, the bin/ tools)
   esac
 }
 
@@ -359,7 +364,7 @@ END { if (want != "code") exit !found }
 # answer was "handles no failure" (claude-config#1900). Every pattern here is ASCII.
 fh__run() {   # $1 = want  $2 = path  [$3 = a file of lines; stdin when absent]
   local lang testfile=0
-  lang="$(fh_lang "$2")"
+  fh__lang_set "$2"; lang="$FH__LANG"
   is_test "$2" && testfile=1
   if [ -n "${3:-}" ]; then
     LC_ALL=C awk -v want="$1" -v lang="$lang" -v testfile="$testfile" -v runners="$FH_RUNNER_WORDS" "$FH_AWK" "$3"
@@ -387,30 +392,46 @@ fh_handles_failure() {   # $1 = path  $2 = a file holding the added lines
 }
 
 # A unified diff on stdin; prints each file whose ADDED lines handle failure, in diff order.
+#
+# One awk pass splits the added lines into a file per path, so each path's lines are then read once
+# by the scan: reading the whole diff again for every path grew with the paths times the diff, and a
+# push gate calls this inside a fixed time limit (claude-config#4969).
+#
+# FH_STOP, when set, names a function asked before each path is read: when it answers 0 the reading
+# stops, what was found so far is printed, and the status is 3, so a caller with a deadline can stop
+# in time and say so rather than be killed at its limit.
 fh_files() {
-  local tmp rows f
-  # The C locale for every tool below, cut as well as awk: under a UTF-8 locale macOS cut refuses
-  # the whole file at a byte that is not UTF-8 (claude-config#1900).
+  local tmp f i=0
+  # The C locale for every tool below, as for awk elsewhere here: under a UTF-8 locale macOS awk
+  # stops at the first byte that is not UTF-8 (claude-config#1900).
   local -x LC_ALL=C
   tmp="$(mktemp -d "${TMPDIR:-/tmp}/claude-failure-handling.XXXXXXXX")" || return 1
-  rows="$tmp/rows"
-  LC_ALL=C awk '
+  # names: each path with added lines, once, in the order the diff first gives it; <n>: the added
+  # lines of the nth path, in diff order, appended so a path the diff gives twice keeps both.
+  LC_ALL=C awk -v dir="$tmp" '
     /^\+\+\+ / { f = substr($0, 5); sub(/^b\//, "", f); if (f == "/dev/null") f = ""; next }
     /^diff --git / { f = ""; next }
     # The lessons review appends whole files AFTER its diff (lib/ai-review-common.sh), so the first
     # such header ends the diff. Their text is not added lines, even a line beginning with + or a
     # diff header quoted inside a test file, so nothing past it is read.
     /^===== FULL FILE / { exit }
-    /^\+/ { if (f != "") print f "\t" substr($0, 2) }
-  ' > "$rows"
-  local loop_input; loop_input="$(cut -f1 "$rows" | awk '!seen[$0]++')" || true
+    /^\+/ {
+      if (f == "") next
+      if (!(f in idx)) { idx[f] = ++n; print f > (dir "/names") }
+      out = dir "/" idx[f]
+      if (out != open) { if (open != "") close(open); open = out }
+      print substr($0, 2) >> out
+    }
+  '
+  [ -f "$tmp/names" ] || { rm -rf "$tmp"; return 0; }
   while IFS= read -r f; do
-    [ -n "$f" ] || continue
-    LC_ALL=C awk -F'\t' -v want="$f" '$1 == want { print substr($0, length(want) + 2) }' "$rows" > "$tmp/lines"
-    fh_handles_failure "$f" "$tmp/lines" && printf '%s\n' "$f"
-  done <<LOOP_INPUT
-$loop_input
-LOOP_INPUT
+    i=$((i + 1))
+    if [ -n "${FH_STOP:-}" ] && "$FH_STOP"; then
+      rm -rf "$tmp"
+      return 3
+    fi
+    fh_handles_failure "$f" "$tmp/$i" && printf '%s\n' "$f"
+  done < "$tmp/names"
   rm -rf "$tmp"
   return 0
 }

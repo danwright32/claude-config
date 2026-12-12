@@ -229,12 +229,42 @@ parts_setting="$(whole_above_zero "${REQUIRE_TESTS_MAX_PARTS:-}" 2>/dev/null)" |
 # only move the clock FORWARD, so like REQUIRE_TESTS_DEADLINE_SECONDS it can only end the readings
 # sooner, which refuses; it can never let a push through.
 gate_clock() {
+  gate_now
+  printf '%s' "$GATE_NOW"
+}
+# The same reading left in GATE_NOW, for the checks made once per file: with no clock file, the only
+# case outside the suite, it starts no subshell.
+gate_now() {
   local skew=0 v=""
   if [ -n "${REQUIRE_TESTS_CLOCK_FILE:-}" ] && [ -r "$REQUIRE_TESTS_CLOCK_FILE" ]; then
     IFS= read -r v < "$REQUIRE_TESTS_CLOCK_FILE" || :
     v="$(whole_above_zero "$v" 2>/dev/null)" && skew=$v
   fi
-  printf '%s' $(( SECONDS + skew ))
+  GATE_NOW=$(( SECONDS + skew ))
+}
+# 0 once the gate's deadline has gone. The work before the first reading grows with the files a push
+# carries, so it is checked for every file as well as before each reading: past the deadline the
+# gate refuses in words (time_cut) rather than run on until Claude Code stops it at its limit, which
+# refuses with no reason and leaves no record (claude-config#4969).
+gate_over() {
+  gate_now
+  [ "$GATE_NOW" -ge "$TESTS_DEADLINE" ]
+}
+time_cut() {   # $1 = what the gate was doing, completing "ran out of time while"
+  refuse cantjudge "ran out of time while $1, at ${GATE_NOW:-$SECONDS} seconds" <<REFUSAL
+PUSH BLOCKED: the test gate ran out of time while $1.
+
+${GATE_NOW:-$SECONDS} seconds had gone and the hook must finish inside 120, so this push was not
+judged. This is not a finding about the push: how long the gate takes depends on how many files the
+push carries and how busy the Mac is. Send the same push again, when fewer test suites are running
+if you can.
+
+OVERRIDE: if you have checked that every change in this push IS tested, re-run with:
+    SKIP_TEST_CHECK=1 <your original git push command>
+BEFORE overriding you MUST explain to the user, in plain non-technical
+language, WHY skipping is legitimate here so they can judge whether it
+makes sense. Never override silently.
+REFUSAL
 }
 
 # ---------------------------------------------------------------------------
@@ -564,6 +594,7 @@ test_list=""
 TEST_PATHSPEC=()
 while IFS= read -r f; do
   [ -z "$f" ] && continue
+  gate_over && time_cut "reading the files this push carries"
   # A test file counts the same whether it is brand-new or an existing file with
   # added/changed cases (PC_FILES holds added, copied, modified and renamed files, so M is included).
   if is_test "$f"; then
@@ -625,9 +656,12 @@ branch_tests() {
   if ! names="$(pc_files_since "$BRANCH_BASE")"; then
     BRANCH_BASE=""; BRANCH_NOTE="git could not list what this branch changed since it left $BRANCH_DEF"; return 0
   fi
+  local pushed=$'\n'"$PC_FILES"$'\n'
   while IFS= read -r f; do
+    gate_over && time_cut "reading the tests this branch pushed earlier"
     [ -n "$f" ] && is_test "$f" || continue
-    printf '%s\n' "$PC_FILES" | grep -Fxq -- "$f" && continue
+    # A file this push carries, matched as a whole line of PC_FILES and taken literally.
+    case "$pushed" in *$'\n'"$f"$'\n'*) continue ;; esac
     EARLIER_TESTS+=("$f")
     earlier_list="${earlier_list}  - ${f}"$'\n'
   done <<NAMES_EOF
@@ -667,6 +701,7 @@ if [ "$test_changed" -eq 0 ]; then
   docs_only=1; examined=0; DOCS_UNREAD=""
   while IFS= read -r f; do
     [ -z "$f" ] && continue
+    gate_over && time_cut "checking whether this push changes only comments"
     examined=$((examined+1))
     style="$(docs_style_for "$f")"
     f_diff="$(PC_DIFF_CONTEXT="$DOCS_ONLY_CONTEXT" pc_diff "$f")" \
@@ -826,7 +861,11 @@ diff="$(printf '%s\n%s\n\n%s\n%s\n' "$t_label" "$test_diff" "$c_label" "$code_di
 [ -n "$diff_code$test_diff" ] || allow empty
 
 # Read from the WHOLE diff, before the budget cut, so a file past the cut is still named.
-failure_files="$(printf '%s\n%s\n' "$diff_tests" "$diff_code" | fh_files | sed 's/^/  - /')"
+# fh_files asks gate_over before each file and stops with status 3 once the deadline has gone.
+gate_over && time_cut "reading the diff of this push"
+failure_files="$(printf '%s\n%s\n' "$diff_tests" "$diff_code" | FH_STOP=gate_over fh_files)"
+[ $? -ne 3 ] || { gate_now; time_cut "scanning the files this push carries for error handling"; }
+failure_files="$(printf '%s' "$failure_files" | sed 's/^/  - /')"
 [ -n "$failure_files" ] || failure_files="  none: no file in this push adds error handling or retry code"
 
 RUBRIC="$(cat <<'EOF'
