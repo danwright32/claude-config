@@ -4,7 +4,7 @@ import { KEEP_DAYS } from '../hooks/passes.ts'
 import { REPLACED_FORMAT, keepReplaced, readReplaced, replacedAt, replacedKey } from '../hooks/replaced.ts'
 import { TRIES } from '../hooks/versions.ts'
 import { HUNDRED, NONE, TWO } from './fixtures.ts'
-import { APP, KIT, answered, ask, engine, handed, offer, onBranch, said, start, treeWorld, type T$, type TW } from './world.ts'
+import { APP, KIT, OLD_RELEASE, answered, answeredUnread, ask, engine, handed, offer, onBranch, said, start, treeWorld, type T$, type TW } from './world.ts'
 
 // An invented app checked out on a branch, and a session that offers one job twice. Every expected
 // sentence below is written out here and never taken from the code under test.
@@ -259,4 +259,31 @@ test('#4744: the record of a replaced pick is cleared out with the offer it was 
   expect(offersKept(w)).toEqual([])
   expect(recordsKept(w)).toEqual([])
   expect(of(w.events(), 'swept').at(-1)).toMatchObject({ offers: 2, offeredAgain: 1 })
+})
+
+// ---- A Claude Code older than the store's versions ----
+
+const TOO_OLD =
+  'The bigger is better guard cannot judge changes in this session: this Claude Code is 2.1.328, too old for it, and the guard needs 2.1.333 or newer. No claim, cover or exemption is kept, and nothing is held. This is said once a session; the error is kept in ~/.claude-bigger-is-better/errors.jsonl.'
+const TOLD_BEFORE = 'The bigger is better guard recorded nothing: this Claude Code is too old for it, as its earlier line in this session says.'
+
+// Reading the pick an offer replaces asks the store for its record of that pick at a version, so
+// on an old release that read is what fails. A load of the mod keeps the first release it reads,
+// so the pick is made while the release cannot be read, and the old release is read after it.
+test('R28: on a Claude Code too old for the guard, an offer naming a bigger pick to replace is refused in the one line Dan is shown, with no advice to send it again, and the one after it in a few words', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answeredUnread($, w, 'o1', HUNDRED)
+  expect(w.store['offer:o1']).toMatchObject({ state: 'picked', picked: { picked: 'bigger' } })
+  w.logs.length = 0
+  w.ctl.release = OLD_RELEASE
+  const before = offersKept(w)
+  expect((await offer($, { ...HUNDRED, replaces: 'o1' }, 'o2')).deny).toBe(TOO_OLD)
+  const after = await offer($, { ...HUNDRED, replaces: 'o1' }, 'o3')
+  expect(after.deny).toBe(TOLD_BEFORE)
+  expect(after.result).toBeUndefined()
+  expect(w.logs).toEqual([TOO_OLD])
+  expect(w.errors()).toHaveLength(1)
+  expect(w.events().filter(e => e.kind === 'too-old')).toHaveLength(1)
+  expect(offersKept(w)).toEqual(before)
+  expect(recordsKept(w)).toEqual([])
 })
