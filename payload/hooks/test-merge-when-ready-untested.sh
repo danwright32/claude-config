@@ -600,9 +600,12 @@ check_eq "#3312 before its work could finish" "0" "$(count runner-woke woke)"
 # before a long run (claude-config#3927). It is keyed to the runner's own process, so a helper killed
 # outright leaves a record that holds only while its orphaned suites still run, and it is gone once
 # they end, however they end. A step at each of the helper's sleeps copies the record it finds; one
-# at the merge counts what is left by then.
+# at the merge counts what is left by then. Beside it, the runner's own start time as ps gives it
+# while the runner is alive, the reading the record must hold: compared with the date instead, it
+# failed whenever ps and date disagreed on the year, across New Year or with the clock shifted
+# (claude-config#4987), and ps reads the start from /proc, which no clock setting moves.
 . "$DIR/lib/hang-wait.sh"
-hold_seen='f="$(grep -l -x "phase suites" "$MWR_PHASE_DIR"/* 2>/dev/null | sed -n 1p)"; [ -z "$f" ] || cp "$f" "$ST/hold-seen"'
+hold_seen='f="$(grep -l -x "phase suites" "$MWR_PHASE_DIR"/* 2>/dev/null | sed -n 1p)"; [ -z "$f" ] || { cp "$f" "$ST/hold-seen"; ps -o lstart= -p "$(cat "$ST/runner-pid" 2>/dev/null)" 2>/dev/null | sed -e "s/^ *//" -e "s/ *$//" > "$ST/runner-start"; }'
 suites_left(){ grep -l -x "phase suites" "$MWR_PHASE_DIR"/* 2>/dev/null | wc -l | tr -d ' '; }
 field(){ awk -v k="$1" '$1 == k { sub(/^[^ ]* /, ""); print; exit }' "$ST/hold-seen" 2>/dev/null; }
 # The reader's first line, on the suite's clock, with no load window or full run slot of this Mac's.
@@ -618,7 +621,8 @@ out="$(MWR_HEARTBEAT_SECONDS=10 MWR_UNTESTED_MAX_SECONDS=1000000 ut_run 7 --squa
 check_eq "#3927 suites that pass with a hold recorded merge" "0" "$rc"
 check_eq "#3927 while the suites run a suites record holds this Mac" "suites" "$(field phase)"
 check_eq "#3927 keyed to the runner's own process, not the helper" "$(cat "$ST/runner-pid" 2>/dev/null)" "$(field pid)"
-check "#3927 with the start time it had, so a reused pid is not believed" "$(date +%Y)" "$(field start)"
+check_eq "#3927 with the start time it had, so a reused pid is not believed" "$(cat "$ST/runner-start" 2>/dev/null || echo 'never read')" "$(field start)"
+check_eq "#3927 ... a start time ps really gave, with its time of day, not an empty one" yes "$([[ "$(cat "$ST/runner-start" 2>/dev/null)" =~ [0-9]:[0-9][0-9]:[0-9][0-9] ]] && echo yes || echo no)"
 since="$(field since)"; until="$(field until)"
 check_eq "#3927 good until the bound plus a minute's slack" "$(( ${since:-0} + 1000000 + 60 ))" "${until:-none}"
 check_eq "#3927 and gone once they pass, before the merge" "0" "$(cat "$ST/hold-at-merge" 2>/dev/null || echo 'never asked')"
