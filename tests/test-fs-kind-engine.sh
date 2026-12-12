@@ -205,6 +205,25 @@ run_stub "$STORE" STUB_VERSION=2.1.902 STUB_NO_DONE=1
 [ "$CODE" -eq 3 ] && says '^FS-KIND-VERDICT unmeasured .*cut short' && [ ! -e "$STORE/claude-2.1.902.txt" ] \
   && check "a record cut short is unmeasured, and nothing is stored" ok || check "a record cut short is unmeasured, and nothing is stored" "$(show)"
 
+# A fifo that cannot be made is unmeasured, and the line says why in the pipe helper's own words.
+# The stand in python3 puts a folder where the fifo is to go before it hands the pipe's keeper on
+# to the real python3, so the real keeper is what refuses.
+mkdir -p "$WORK/bin"
+REAL_PYTHON3="$(command -v python3)"
+cat > "$WORK/bin/python3" <<'SH'
+#!/usr/bin/env bash
+keeper=""; last=""
+for a in "$@"; do last="$a"; case "$a" in */fifo-gate-keeper.py) keeper=1 ;; esac; done
+[ -n "$keeper" ] && mkdir -p "$last"
+exec "$REAL_PYTHON3" "$@"
+SH
+chmod +x "$WORK/bin/python3"
+: > "$CALLS"
+run_stub "$STORE" STUB_VERSION=2.1.903 PATH="$WORK/bin:$PATH" REAL_PYTHON3="$REAL_PYTHON3"
+[ "$CODE" -eq 3 ] && says "^FS-KIND-VERDICT unmeasured .*no fifo could be made .*fifo gate: could not make the pipe '.*probe.fifo'" && [ "$(calls)" = 0 ] && [ ! -e "$STORE/claude-2.1.903.txt" ] \
+  && check "a fifo that cannot be made is unmeasured, says why in the pipe helper's words, and runs no engine" ok \
+  || check "a fifo that cannot be made is unmeasured, says why in the pipe helper's words, and runs no engine" "$(show) calls=$(calls)"
+
 # Each wrong kind fails, naming what was wrong; a measured wrong kind is stored, so the same
 # version keeps failing without probing again.
 wrong() {  # name STUB_KINDS expected-words

@@ -78,7 +78,13 @@ wait_gone(){   # wait_gone <pid>: 0 once it is gone, 1 at the hang ceiling (#167
 # leaves the process that is actually holding something, which is what #171's negative control
 # breaks on purpose.
 victim="$TMPROOT/victim.sh"
-fifo_gate_make "$TMPROOT/hold" 2>/dev/null
+# Without the pipe the root below ends at once, and every check of this section would then read as
+# the walk's doing. So a pipe that could not be made stops the suite here, in the helper's words.
+hold_said="$(fifo_gate_make "$TMPROOT/hold" 2>&1)" || {
+  echo "FAIL: $(basename "$0"): the pipe the fixture's root waits at could not be made, so no tree was built and nothing after this was run: ${hold_said:-the pipe helper gave no reason}"
+  printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$((fail + 1))"
+  exit 1
+}
 {
   printf '#!/usr/bin/env bash\n'
   printf 'bash -c "sleep 300 & echo \\$! > \\"$1\\"/gc.pid; sleep 300" &\n'

@@ -28,9 +28,9 @@ of them but the pipe's keeper (claude-config#5036): lib/fifo-gate.sh puts one on
 makes, and it ends every wait at the pipe by the hang ceiling, whoever waits. What this scan does
 for that is keep every pipe inside the helper:
   3. The word that makes a pipe, anywhere in a shell or Python file (by its extension, or by its
-     first line where it has none) other than the helper's own three files: as a command, in a
-     comment, inside quotes, in a heredoc. No reading of the shell is involved, so there is no
-     shape of use to miss. A pipe that has to be made without the helper is named in the list
+     first line where it has none) other than the helper's own files (HELPER below): as a command,
+     in a comment, inside quotes, in a heredoc. No reading of the shell is involved, so there is
+     no shape of use to miss. A pipe that has to be made without the helper is named in the list
      below, and passes only on a line that names it.
   4. `--unheld`, the helper's option for a pipe whose opens wait as a plain pipe's do until the
      keeper's limit, on any line the list does not name it for.

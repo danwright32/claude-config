@@ -160,7 +160,8 @@ PORT="$(cat "$WORK/model.port")"
 # The fifo is made last, and its keeper's limit is the probe's deadline and a hang ceiling more, so
 # the fifo stands for as long as the probe may still answer about it.
 FIFO_S="$(whole_above_zero "$DEADLINE")" || FIFO_S="$HANG_S"
-HANG_S=$(( FIFO_S + HANG_S )) fifo_gate_make "$FIX/probe.fifo" 2>/dev/null || verdict unmeasured "no fifo could be made in $FIX"
+FIFO_SAID="$(HANG_S=$(( FIFO_S + HANG_S )) fifo_gate_make "$FIX/probe.fifo" 2>&1)" \
+  || verdict unmeasured "no fifo could be made in $FIX: ${FIFO_SAID:-the pipe helper gave no reason}"
 
 echo "Measuring Claude Code $VERSION now: one headless session with the probe mod, a stand-in model and a ${DEADLINE}s deadline."
 STARTED="$(date +%s)"

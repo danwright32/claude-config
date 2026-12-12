@@ -2328,7 +2328,7 @@ fi
 # The writer here hands every reader a query that merges nothing, which is what a reader that
 # opened the pipe would pass on. It writes for as long as the pipe stands, and the pipe's keeper
 # (lib/fifo-gate.sh) takes it away at the hang ceiling, so a reader that did open it is not held.
-if fifo_gate_make "$DOCS/pipe.graphql" 2>/dev/null; then
+if pipe_said="$(fifo_gate_make "$DOCS/pipe.graphql" 2>&1)"; then
   ( while [ -p "$DOCS/pipe.graphql" ]; do printf 'query { viewer { login } }\n' > "$DOCS/pipe.graphql"; done ) 2>/dev/null &
   pipe_writer=$!
   ln -s pipe.graphql "$DOCS/to-pipe.graphql"
@@ -2338,7 +2338,7 @@ if fifo_gate_make "$DOCS/pipe.graphql" 2>/dev/null; then
   kill "$pipe_writer" 2>/dev/null
   wait "$pipe_writer" 2>/dev/null
 else
-  echo "SUITE-PART-UNMEASURED the rows of a pipe named as the document, because no pipe could be made in $DOCS"
+  echo "SUITE-PART-UNMEASURED the rows of a pipe named as the document, because no pipe could be made in $DOCS: ${pipe_said:-the pipe helper gave no reason}"
 fi
 # A document is read up to a cap and no further: one byte over is refused as unread, never judged
 # on the part that fits, and one at the cap is read to its last byte.
