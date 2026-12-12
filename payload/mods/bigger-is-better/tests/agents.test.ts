@@ -444,6 +444,19 @@ for (const [name, input, words] of [
     expect(lines(w, 'dispatch-refused')).toHaveLength(1)
   })
 
+test('a dispatch for an item with no issue is refused in words that say to file an issue first, and an issue that is no number is told only what an issue is', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1')
+  const none = await tool($, DISPATCH, { offer: 'o1', path: APP })
+  expect(none.deny).toContain('file an issue for the item first')
+  expect(none.deny).toContain('dispatch its builder under that number')
+  expect(dispatchesKept(w)).toEqual([])
+  const wrong = await tool($, DISPATCH, { issue: '15', offer: 'o1', path: APP })
+  expect(wrong.deny).toContain('"issue" must be the number')
+  expect(wrong.deny).not.toContain('file an issue')
+  expect(agentClaimProblem({ path: WT_FILE })).not.toContain('file an issue')
+})
+
 test('what a dispatch and an agent claim refuse, each fault once, the list cut at a count', () => {
   expect(dispatchProblem({ issue: 15, offer: 'o1', path: APP })).toBeUndefined()
   expect(dispatchProblem({ issue: 15, exempt: SMALL, path: APP })).toBeUndefined()

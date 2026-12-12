@@ -355,6 +355,32 @@ check "#4722 the skill no longer calls the claim the builder's first call" "$(gr
 check "#4722 the picked version part hands the builder the claim in that order" "$(holds "$briefs" 'Once your worktree is made, and before your first change, call `mcp__bigger-is-better__claim` with issue <number> and your worktree'"'"'s folder as the path.' 'the picked version part does not put the worktree before the claim')"
 check "#4180 agent rules: a refused claim means build nothing and hand back both versions" "$(has "$RULES" 'build nothing and hand back both versions')"
 check "#4180 agent rules: a builder builds the picked version and no other" "$(has "$RULES" 'Build that version and no other')"
+# claude-config#4185: the guard refuses a first change made with no pass, so the looser rule of
+# #4180 (a brief with no picked version part meant no claim, and the builder built as briefed) is
+# gone. Every builder claims, a brief with no picked version part stops its builder, a build item
+# has an issue before its builder starts, and one investigating agent may hand back several items,
+# each picked on its own.
+HEAD_FILE="${ORCHESTRATE_BUILDER_HEAD:-$DIR/builder-type-head.md}"
+check "#4185 agent rules: every builder claims, whatever its brief says" "$(has "$RULES" 'Every builder claims, whatever its brief says')"
+check "#4185 agent rules: a brief with no picked version part means build nothing and hand back" "$(has "$RULES" 'Where your brief has no `PICKED VERSION` part, or the part names no issue to claim under, build nothing and hand back the same way')"
+check "#4185 agent rules no longer tell a builder to make no claim" "$(grep -q -F 'make no claim' "$RULES" && echo 'agent rules still say to make no claim' || echo ok)"
+check "#4185 agent rules say what a builder does where the guard is not loaded in its session" "$(has "$RULES" 'the guard is not loaded in your session and no claim can be made')"
+check "#4185 the builder type's head carries the strict rule" "$(has "$HEAD_FILE" 'A brief with no `PICKED VERSION` part, or a claim the guard refuses, means you change no file and hand back both versions of the job, whatever else the brief says')"
+check "#4185 the builder type's head points at the agent rules for the claim" "$(has "$HEAD_FILE" 'claim the version your brief'"'"'s `PICKED VERSION` part names with `mcp__bigger-is-better__claim`')"
+check "#4185 the skill no longer sends a builder with no dispatch recorded" "$(grep -q -i -F 'no dispatch is recorded' <<< "$twice$briefs" && echo 'the skill still has a builder sent with no dispatch recorded' || echo ok)"
+check "#4185 the skill no longer has a builder make no claim" "$(grep -q -i -e 'makes no claim' -e 'make no claim' <<< "$twice$briefs" && echo 'the skill still has a builder that makes no claim' || echo ok)"
+check "#4185 the skill says no builder is sent without a dispatch record" "$(holds "$twice" 'no builder is sent without one' 'the two step dispatch does not say every builder has a dispatch record')"
+check "#4185 a build item has an issue before its builder starts" "$(holds "$twice" 'A build item always has a GitHub issue before its builder starts' 'no step that files an issue first')"
+# The words the dispatch tool refuses an item with no issue in have one home, the guard's own code.
+file_first="file an issue for the item first"
+check "#4185 the guard refuses a dispatch that names no issue in words that say to file one first" "$(grep -q -F -- "$file_first" "$DIR/../../mods/bigger-is-better/hooks/agents.ts" 2>/dev/null && echo ok || echo "no '$file_first' in the bigger is better mod's hooks/agents.ts")"
+check "#4185 the skill says what the dispatch tool tells a session that names no issue" "$(holds "$twice" "$file_first" 'the skill does not give the words a dispatch with no issue is refused in')"
+check "#4185 one investigating agent may hand back several small items of one repository" "$(holds "$twice" 'One investigating agent may hand back both versions for several small items of one repository' 'no word of one agent investigating several items')"
+check "#4185 each of those items gets its own offer and its own picker" "$(holds "$twice" 'Each item then gets its own offer and its own picker' 'no one picker per item rule')"
+check "#4185 a pick on one item passes no builder of another" "$(holds "$twice" 'a pick on one item passes no builder of another' 'no word that a pick on one item passes no builder of another')"
+check "#4185 with nobody at the prompt the dispatch is recorded under the release" "$(holds "$twice" 'record the dispatch under `released`' 'nobody at the prompt is not dispatched under the release route')"
+check "#4185 away mode at the prompt releases nothing until scope modes takes it from Dan alone" "$(holds "$twice" 'releases nothing until scope modes takes that switch from Dan alone (claude-config#5019)' 'no word of away mode at the prompt')"
+check "#4185 every build brief carries the picked version part and its claim line" "$(holds "$briefs" 'Every `build` brief carries this part and its claim line' 'section 3 does not say every build brief carries the part')"
 # The reviewer branch's shape has one home, the guard's own constant. The brief spells the same.
 shape="$(sed -n "s/^export const REVIEWER_BRANCH_SHAPE = '\(.*\)'\$/\1/p" "$DIR/../../mods/bigger-is-better/hooks/agents.ts" 2>/dev/null)"
 check "#4180 the guard holds the shape of a reviewer's branch" "$([ -n "$shape" ] && echo ok || echo "no REVIEWER_BRANCH_SHAPE in the bigger is better mod's hooks/agents.ts")"

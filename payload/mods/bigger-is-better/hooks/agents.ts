@@ -286,6 +286,11 @@ export const DISPATCH_DESCRIPTION =
   'An offer he answered in another session is taken only for an issue the cover tool already put under it.'
 
 const issueFault = (v: unknown, whose: string): string[] => (isCount(v) && v >= 1 ? [] : [`"issue" must be the number of the issue ${whose}`])
+// A dispatch is kept under its issue, so an item with none has nowhere to be recorded.
+const dispatchIssueFault = (v: unknown): string[] =>
+  v === undefined || v === null
+    ? ['"issue" must be the number of the issue the agent will work on, and this dispatch names none: file an issue for the item first, then dispatch its builder under that number']
+    : issueFault(v, 'the agent will work on')
 const exemptFaults = (v: unknown): string[] => {
   if (!isFields(v)) return ['"exempt" must hold the reason, your words for it, the kind of work and what it is for']
   return [
@@ -318,7 +323,7 @@ export const dispatchProblem = (input: Record<string, unknown>): string | undefi
   const named = ROUTE_FIELDS.filter(f => input[f] !== undefined)
   const route = named[0]
   const under = named.length === 1 && route !== undefined ? ROUTE_FAULTS[route](input[route]) : [ONE_ROUTE]
-  const faults = [...strangers(input, DISPATCH_SCHEMA, 'dispatch'), ...issueFault(input.issue, 'the agent will work on'), ...under, ...pathFault(input.path)]
+  const faults = [...strangers(input, DISPATCH_SCHEMA, 'dispatch'), ...dispatchIssueFault(input.issue), ...under, ...pathFault(input.path)]
   return faults.length ? refusal('dispatch', faults) : undefined
 }
 /** Why an agent's input is no claim, or undefined when it is one. */

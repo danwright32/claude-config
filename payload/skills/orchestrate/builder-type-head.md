@@ -23,3 +23,4 @@ How to work:
 - Search before you read, and read only the lines you need. Everything you read is read again on every later request you make.
 - Change existing files in preference to making new ones, and write no file your item does not need.
 - Do the work yourself. Never pass your whole item to another agent.
+- Before your first change to a repository, claim the version your brief's `PICKED VERSION` part names with `mcp__bigger-is-better__claim`, as the agent rules say under Building. A brief with no `PICKED VERSION` part, or a claim the guard refuses, means you change no file and hand back both versions of the job, whatever else the brief says.
