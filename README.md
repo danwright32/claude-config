@@ -11379,6 +11379,18 @@ with `fifo_gate_reap`, which stops it at the same limit. A plain open of a pipe 
 and on macOS bash 3.2 a child ending during it makes it fail rather than wait on, leaving the other
 side waiting for ever. `hooks/test-fifo-gate.sh` fails a suite whose own shell opens a pipe it made
 any other way.
+Every pipe a suite makes is made by `fifo_gate_make` (#5036), which leaves a keeper process
+(`hooks/lib/fifo-gate-keeper.py`) holding the pipe open, so an open of it by any process returns at
+once and a line said before its reader arrives is kept. At the pipe's end, `HANG_S` seconds after it
+was made or when the shell that made it is gone, the keeper removes the pipe and lets it go, so a
+read still waiting there ends. A held pipe gives no end of file when a writer closes, so a reader
+takes a line and never reads to the end. `fifo_gate_make --unheld` leaves the pipe plain, for a test
+that needs an open to wait or a reader to see the end of file, and the keeper then only ends those
+waits at the pipe's end. Each unheld pipe is named, with its reason, in
+`hooks/lib/fifo-gate-exceptions.tsv`, and the same suite fails on the word `mkfifo` in any shell or
+Python file outside the helper, on `--unheld` for a pipe the list does not name, and on a list entry
+that no longer matches a line. `FIFO_GATE_LOG=<file>` makes each keeper record how long its pipe
+lived and what ended it.
 `hooks/test-hand-rolled-wait.sh` fails any suite that hand rolls a wait bounded by its own clock or
 tick count instead (#1679), and any `window_wait` whose running out is not asserted that way, which
 would be a short ceiling under another name (#1721), with no list of suites excused from either. It

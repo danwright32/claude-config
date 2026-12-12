@@ -29,6 +29,13 @@ suite_deadline_arm || exit $?
 }
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# The one pipe here (what the process a walk is asked about is blocked on) is made by
+# lib/fifo-gate.sh, which holds it open until the same ceiling.
+. "$DIR/lib/fifo-gate.sh" || {
+  echo "FAIL: $(basename "$0"): lib/fifo-gate.sh could not be read, so this suite's pipe would have no keeper."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
 TREE="$DIR/lib/kill-tree.sh"
 
 pass=0
@@ -71,7 +78,7 @@ wait_gone(){   # wait_gone <pid>: 0 once it is gone, 1 at the hang ceiling (#167
 # leaves the process that is actually holding something, which is what #171's negative control
 # breaks on purpose.
 victim="$TMPROOT/victim.sh"
-mkfifo "$TMPROOT/hold" 2>/dev/null
+fifo_gate_make "$TMPROOT/hold" 2>/dev/null
 {
   printf '#!/usr/bin/env bash\n'
   printf 'bash -c "sleep 300 & echo \\$! > \\"$1\\"/gc.pid; sleep 300" &\n'
@@ -81,9 +88,11 @@ mkfifo "$TMPROOT/hold" 2>/dev/null
   # makes this exit of its own accord the moment that sleep is killed, and even on a FIFO the read
   # is interrupted by the child dying and returns, ending the script. Either way "the root is still
   # alive" would be measuring the fixture rather than the helper, and both read as a real failure
-  # before this was pinned down (L48).
+  # before this was pinned down (L48). The pipe is held open by its keeper (lib/fifo-gate.sh), so
+  # the block is in the read, of a pipe nothing writes, and it lasts while the pipe stands: the
+  # keeper takes the pipe away at the hang ceiling, and the script ends then rather than spin.
   printf "trap '' CHLD\n"
-  printf 'while :; do read -r _ < "$1/hold" 2>/dev/null && break; done\n'
+  printf 'while [ -p "$1/hold" ]; do read -r _ < "$1/hold" 2>/dev/null && break; done\n'
 } > "$victim"
 # The root is this suite's own child, kept so the walk can be asked about it, and safe to keep
 # (L1035, #2040): it is blocked on the FIFO with SIGCHLD ignored, so it ends only when this suite

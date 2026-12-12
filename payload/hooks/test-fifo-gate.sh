@@ -6,7 +6,9 @@
 # First the fault, reproduced in the plain shape: on macOS bash 3.2 a child ending while a shell
 # waits to open a pipe makes the open fail, and the gate is left unopened. Then the helper: no open
 # waits, every wait ends at the hang ceiling naming its step, and a six process exchange completes
-# with a child ending in the middle of it. Then the scan, on probes and on the real tree.
+# with a child ending in the middle of it. Then the keeper every pipe is made with (claude-config#5036):
+# an open by anybody returns, and a wait nothing answers ends at the pipe's limit. Then the scan, on
+# probes and on the real tree.
 set -uo pipefail
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/suite-deadline.sh" || {
@@ -38,13 +40,12 @@ check(){ if [[ "$3" == *"$2"* ]]; then ok; else bad "$1"; echo "  expected to co
 # =================================================================================================
 # 1. The fault (L681), in the plain shape the gate suites used, run by /bin/bash. The shell opens a
 #    gate to write; a child of it ends while that open waits; the open fails and the shell goes on.
-#    The reader that comes afterwards waits at a gate nobody will open. The command word is
-#    assembled so this file makes no pipe the scan below would judge.
+#    The reader that comes afterwards waits at a gate nobody will open. The gate is made unheld,
+#    which leaves it a plain pipe until its limit.
 # =================================================================================================
-_MK='mkf''ifo'
 V="$WORKDIR/plain"; mkdir -p "$V"
 cat > "$V/run.sh" <<'EOF'
-W="$1"; "$2" "$W/g1" "$W/tick"
+W="$1"
 # A child that ends about a second after the shell has begun its open: the second is a bounded
 # read of a pipe nobody writes, the window the open is given to start in.
 ( until [ -e "$W/opening" ]; do :; done; read -r -t 1 _ <> "$W/tick" ) &
@@ -56,7 +57,8 @@ EOF
 if [ "$(/bin/bash -c 'echo ${BASH_VERSINFO[0]}' 2>/dev/null)" != 3 ]; then
   echo "SUITE-PART-UNMEASURED the fault itself, because /bin/bash here is not bash 3.2, which is where an interrupted open is not restarted"
 else
-  /bin/bash "$V/run.sh" "$V" "$_MK" 2> "$V/err" &
+  fifo_gate_make --unheld "$V/g1" "$V/tick"
+  /bin/bash "$V/run.sh" "$V" 2> "$V/err" &
   plain=$!
   hang_wait '[ -e "$V/went-on" ] || ! kill -0 "$plain" 2>/dev/null'
   if [ -e "$V/went-on" ]; then
@@ -142,9 +144,9 @@ wait $pids
 fifo_gate_drop 3
 check_eq "#5000 and each is let go and reads its line" "go|go|go|go|go|go|" "$(for i in 1 2 3 4 5 6; do cat "$WORKDIR/got.$i" 2>/dev/null; printf '|'; done)"
 
-# A process that waits before anything is said reads what is said later, and a line said into a
-# pipe nobody holds is not kept for a later reader.
-fifo_gate_make "$WORKDIR/late"
+# A process that waits before anything is said reads what is said later, and a line said into an
+# unheld pipe nobody holds is not kept for a later reader.
+fifo_gate_make --unheld "$WORKDIR/late" "$WORKDIR/u.fd"
 fifo_gate_hold 7 "$WORKDIR/late" "holding the late pipe"
 bash -c '. "$1"; . "$2"; fifo_gate_wait "$3" "the early reader" && printf "%s" "$FIFO_GATE_LINE" > "$4"' _ "$DIR/lib/hang-wait.sh" "$DIR/lib/fifo-gate.sh" "$WORKDIR/late" "$WORKDIR/late.got" &
 early=$!
@@ -153,7 +155,7 @@ wait "$early"
 fifo_gate_drop 7
 check_eq "#5000 a reader waiting first reads the line said later" "said later" "$(cat "$WORKDIR/late.got" 2>/dev/null)"
 out="$(fifo_gate_say "$WORKDIR/late" "said to nobody" "lost" 2>&1)"; rc=$?
-check_eq "#5000 a line said by path into a pipe nobody holds fails, naming the step, rather than being lost quietly" \
+check_eq "#5000 a line said by path into an unheld pipe nobody holds fails, naming the step, rather than being lost quietly" \
   "1|fifo gate: said to nobody: nobody holds '$WORKDIR/late' open to read, so the line would have been lost" "$rc|$out"
 out="$(FIFO_GATE_FAILED="" HANG_S=1 fifo_gate_wait "$WORKDIR/late" "the reader after" 2>&1)"; rc=$?
 check_eq "#5000 and nothing is left in the pipe for a later reader" "1" "$rc"
@@ -163,13 +165,12 @@ check_eq "#5000 and nothing is left in the pipe for a later reader" "1" "$rc"
 #     status, and one that never ends (here a plain read of a pipe nobody writes, with a child of
 #     its own) is stopped with everything it started, the step named.
 # =================================================================================================
-# Each reap's ceiling is set just before it and put back straight after it, so every other wait here
-# keeps the hang ceiling, and it is not given as a prefix, so the reap stands where
-# lib/unwaited-children.py reads a command.
-hang_was="$HANG_S"
+# Each reap's ceiling is given in front of it, for that one call, so every other wait here keeps the
+# hang ceiling.
 bash -c 'exit 3' &
 ends=$!
-HANG_S=5; FIFO_GATE_FAILED=""; fifo_gate_reap "$ends" "a process that ends"; rc=$?; HANG_S="$hang_was"
+FIFO_GATE_FAILED=""
+HANG_S=5 fifo_gate_reap "$ends" "a process that ends"; rc=$?
 check_eq "#5000 reaping a process that ends gives its own status" "3" "$rc"
 fifo_gate_make "$WORKDIR/stuck"
 bash -c 'sleep 120 & echo "$!" > "$2"; read -r _ < "$1"' _ "$WORKDIR/stuck" "$WORKDIR/stuck.kid" 2>/dev/null &
@@ -177,7 +178,7 @@ stuck=$!
 hang_wait '[ -s "$WORKDIR/stuck.kid" ]'
 kid="$(cat "$WORKDIR/stuck.kid" 2>/dev/null)"
 t0=$SECONDS
-HANG_S=1; fifo_gate_reap "$stuck" "a process stuck at a pipe" 2> "$WORKDIR/reap.err"; rc=$?; HANG_S="$hang_was"
+HANG_S=1 fifo_gate_reap "$stuck" "a process stuck at a pipe" 2> "$WORKDIR/reap.err"; rc=$?
 took=$((SECONDS - t0))
 check_eq "#5000 reaping a process that never ends fails at the ceiling, naming the step" \
   "124|fifo gate: a process stuck at a pipe: process $stuck had not ended within 1s, so it was stopped with everything it started" \
@@ -198,25 +199,123 @@ out="$(fifo_gate_reap "" "a reap with no process" 2>&1)"; rc=$?
 check_eq "#5000 a reap takes a process id" "1|fifo gate: a reap with no process: reap takes a process id, not ''" "$rc|$out"
 
 # =================================================================================================
-# 5. The scan, on probes, before the tree is asked (L1). Each shape that waits in the suite's own
-#    shell is named; each that does not is left alone. The command word is assembled here too.
+# 4c. The keeper (#5036). A pipe the helper makes is held open by a keeper from before the make
+#     returns, so a plain open of it by anybody returns at once, a line said before its reader came
+#     is still there, and a read nothing answers ends at the pipe's limit, when the keeper closes
+#     the pipe and removes it. An unheld pipe keeps a plain pipe's waits, which the keeper ends at
+#     the same limit. A keeper ends with its pipe or with the shell that made it, and keeps nothing
+#     of its maker's open.
 # =================================================================================================
-P="$WORKDIR/probe"; mkdir -p "$P/payload/hooks"
+FIFO_GATE_FAILED=""
+keeper_of(){ local all; all="$(pgrep -f "fifo-gate-keeper.py make .*$1" 2>/dev/null)"; printf '%s\n' "${all%%$'\n'*}"; }
+fifo_gate_make "$WORKDIR/held"
+bash -c 'exec 3> "$1"' _ "$WORKDIR/held" 2>/dev/null &
+opener=$!
+HANG_S=5 fifo_gate_reap "$opener" "a plain open to write of a held pipe" 2>/dev/null; rc=$?
+check_eq "#5036 a plain open to write of a pipe the helper made returns at once, with no other side there" "0" "$rc"
+bash -c 'exec 3< "$1"' _ "$WORKDIR/held" 2>/dev/null &
+opener=$!
+HANG_S=5 fifo_gate_reap "$opener" "a plain open to read of a held pipe" 2>/dev/null; rc=$?
+check_eq "#5036 and so does a plain open to read" "0" "$rc"
+FIFO_GATE_FAILED=""
+fifo_gate_say "$WORKDIR/held" "a line said before its reader came" "kept for you" 2>/dev/null; rc=$?
+out="$(HANG_S=5 fifo_gate_wait "$WORKDIR/held" "the reader that came later" 2>&1; printf '%s' "$FIFO_GATE_LINE")"
+check_eq "#5036 a line said into a held pipe before any reader came is there for the reader" "0|kept for you" "$rc|$out"
+# The limit is the hang ceiling as it stood when the pipe was made, counted from then.
+HANG_S=2 fifo_gate_make "$WORKDIR/ends"
+bash -c 'read -r _ < "$1"; echo "the read ended $?" > "$2"' _ "$WORKDIR/ends" "$WORKDIR/ends.said" 2>/dev/null &
+reader=$!
+HANG_S=30 fifo_gate_reap "$reader" "a plain read of a held pipe nobody writes" 2>/dev/null; rc=$?
+check_eq "#5036 a plain read nothing answers ends at the pipe's limit: the reader ends by itself, on end of file" \
+  "0|the read ended 1" "$rc|$(cat "$WORKDIR/ends.said" 2>/dev/null)"
+hang_wait '[ ! -e "$WORKDIR/ends" ]'; gone=$?
+check_eq "#5036 and the pipe is removed at its limit, so a later open finds none to wait at" "0" "$gone"
+FIFO_GATE_FAILED=""
+# Unheld: both opens wait, as they do at a plain pipe, and both are let go at the limit. The window
+# is the time a waiting open is given to show that it does not wait.
+HANG_S=3 fifo_gate_make --unheld "$WORKDIR/u.read" "$WORKDIR/u.write"
+bash -c 'cat "$1" > /dev/null; echo "the reader ended $?" > "$2"' _ "$WORKDIR/u.read" "$WORKDIR/u.read.said" 2>/dev/null &
+ureader=$!
+bash -c 'echo x > "$1"' _ "$WORKDIR/u.write" 2>/dev/null &
+uwriter=$!
+window_wait 1 '[ -e "$WORKDIR/u.read.said" ] || ! kill -0 "$uwriter" 2>/dev/null'; early=$?
+check_eq "#5036 an open of an unheld pipe waits for the other side, to read and to write" "yes" "$([ "$early" = 1 ] && echo yes || echo no)"
+HANG_S=30 fifo_gate_reap "$ureader" "a reader waiting to open an unheld pipe" 2>/dev/null; rc=$?
+HANG_S=30 fifo_gate_reap "$uwriter" "a writer waiting to open an unheld pipe" 2>/dev/null; wrc=$?
+check_eq "#5036 and at the pipe's limit the waiting reader is let go, to an end of file" "0|the reader ended 0" "$rc|$(cat "$WORKDIR/u.read.said" 2>/dev/null)"
+check_eq "#5036 and the waiting writer is let go too, ending by itself" "yes" "$([ "$wrc" != 124 ] && echo yes || echo "no, it was stopped at the reap's own ceiling")"
+hang_wait '[ ! -e "$WORKDIR/u.read" ] && [ ! -e "$WORKDIR/u.write" ]'; gone=$?
+check_eq "#5036 and both unheld pipes are removed at their limit" "0" "$gone"
+FIFO_GATE_FAILED=""
+# A keeper leaves a pipe that was removed, and whatever was put at its path since.
+fifo_gate_make "$WORKDIR/swap"
+keeper="$(keeper_of "$WORKDIR/swap")"
+rm -f "$WORKDIR/swap"; cp "$WORKDIR/plain-file" "$WORKDIR/swap"
+hang_wait '! kill -0 "$keeper" 2>/dev/null'; gone=$?
+check_eq "#5036 a keeper whose pipe was removed ends, and leaves what was put at that path since alone" \
+  "found|0|x" "$([ -n "$keeper" ] && echo found || echo "no keeper was found")|$gone|$(cat "$WORKDIR/swap" 2>/dev/null)"
+# A pipe ends with the shell that made it.
+bash -c '. "$1"; . "$2"; fifo_gate_make "$3" && [ -p "$3" ]' _ "$DIR/lib/hang-wait.sh" "$DIR/lib/fifo-gate.sh" "$WORKDIR/owned"; rc=$?
+hang_wait '[ ! -e "$WORKDIR/owned" ]'; gone=$?
+check_eq "#5036 a pipe is made, and is removed once the shell that made it has gone" "0|0" "$rc|$gone"
+# A keeper that kept its maker's output would hold this capture open until the pipe's limit.
+t0=$SECONDS
+out="$(HANG_S=10 fifo_gate_make "$WORKDIR/captured" 2>&1; echo made)"
+took=$((SECONDS - t0))
+check_eq "#5036 a make inside a capture returns at once: the keeper keeps none of its maker's output open" \
+  "made|yes" "$out|$([ "$took" -lt 10 ] && echo yes || echo "no, the capture took $took s, the pipe's whole limit")"
+# Nor a descriptor its maker held: a pipe held while another was made has nobody at it once that
+# hold is dropped.
+fifo_gate_hold 5 "$WORKDIR/u.fd" "holding a pipe while another is made"
+fifo_gate_make "$WORKDIR/beside"
+fifo_gate_drop 5
+out="$(fifo_gate_say "$WORKDIR/u.fd" "said once the hold was dropped" 2>&1)"; rc=$?
+check_eq "#5036 a keeper keeps no descriptor its maker held" \
+  "1|fifo gate: said once the hold was dropped: nobody holds '$WORKDIR/u.fd' open to read, so the line would have been lost" "$rc|$out"
+# A make that fails on one path leaves no pipe behind without a keeper.
+out="$(fifo_gate_make "$WORKDIR/first-of-two" "$WORKDIR/plain-file" 2>&1)"; rc=$?
+check_eq "#5036 a make that fails on its second path removes the pipe it had made for its first" \
+  "1|fifo gate: could not make the pipe '$WORKDIR/plain-file'|gone" "$rc|$out|$([ -e "$WORKDIR/first-of-two" ] && echo there || echo gone)"
+# How long each pipe lived against its limit is written where FIFO_GATE_LOG says.
+FIFO_GATE_LOG="$WORKDIR/keeper.log" HANG_S=1 fifo_gate_make "$WORKDIR/logged"
+hang_wait '[ -s "$WORKDIR/keeper.log" ]'
+check "#5036 with FIFO_GATE_LOG the keeper writes each pipe's limit, what ended it and its path" \
+  "$(printf '\t1\tlimit\t%s' "$WORKDIR/logged")" "$(cat "$WORKDIR/keeper.log" 2>/dev/null)"
+check_eq "#5036 after whether it was held, and the seconds it lived" "held, for its limit or more" \
+  "$(awk -F '\t' 'NR == 1 { printf "%s, %s", $1, ($2 >= 1 ? "for its limit or more" : "for " $2 " s") }' "$WORKDIR/keeper.log" 2>/dev/null)"
+
+# =================================================================================================
+# 5. The scan, on probes, before the tree is asked (L1). Each shape that waits in the suite's own
+#    shell is named; each that does not is left alone. The word that makes a pipe and the option
+#    that leaves one unheld are assembled where a probe's text holds them, so the scan finds in this
+#    file only the pipes this suite itself makes.
+# =================================================================================================
+_MK='mkf''ifo'
+_UH='--unh''eld'
+P="$WORKDIR/probe"; mkdir -p "$P/payload/hooks/lib" "$P/tools" "$P/bin" "$P/other"
+PLIST="$P/payload/hooks/lib/fifo-gate-exceptions.tsv"
+# The probes' own list: plain pipes and unheld ones, each named with a reason. Each entry is added
+# with the probe it is for, since an entry for a file that is not there is a finding itself.
+{
+  printf '# kind\tfile\tpipe\treason\n'
+  printf 'raw\tpayload/hooks/test-waits.sh\trec-gate.$i\ta probe of a listed plain pipe, which is still judged\n'
+} > "$PLIST"
+scan(){ python3 "$SCAN" --root "$P" --list "$PLIST"; }
 {
   printf '%s\n' "$_MK \"\$W/rec-gate.\$i\""
   printf '%s\n' 'exec 3> "$W/rec-gate.3"'
-  printf '%s\n' "$_MK \"\$W/race.reached\" \"\$W/race.go\""
+  printf '%s\n' 'fifo_gate_make "$W/race.reached" "$W/race.go"'
   printf '%s\n' 'read -r said < "$W/race.reached"'
   printf '%s\n' 'GATE="$W/race.go"'
   printf '%s\n' 'printf go > "$GATE"'
   printf '%s\n' 'x="$(read -r v < "$W/race.reached"; echo "$v")"'
-  printf '%s\n' "$_MK \"\$W/report\""
+  printf '%s\n' 'fifo_gate_make "$W/report"'
   printf '%s\n' 'exec 4<>"$W/report"'
   printf '%s\n' 'read -r line <&4'
 } > "$P/payload/hooks/test-waits.sh"
 {
   printf '%s\n' 'echo plain > "$W/later"'
-  printf '%s\n' "$_MK \"\$W/later\" \"\$W/gate.\$tag\""
+  printf '%s\n' 'fifo_gate_make "$W/later" "$W/gate.$tag"'
   printf '%s\n' '( exec 3<"$W/later" ) &'
   printf '%s\n' 'bash -c '"'"'read -r _ < "$W/later"'"'"' &'
   printf '%s\n' "script 'read -r _ < \"\$W/later\"'"
@@ -228,27 +327,109 @@ P="$WORKDIR/probe"; mkdir -p "$P/payload/hooks"
   printf '%s\n' '# exec 3> "$W/later"'
   printf '%s\n' 'echo done > "$W/report"'
 } > "$P/payload/hooks/test-spares.sh"
-found="$(printf 'payload/hooks/test-waits.sh\npayload/hooks/test-spares.sh\n' | python3 "$SCAN" --root "$P")"; rc=$?
+found="$(printf 'payload/hooks/test-waits.sh\npayload/hooks/test-spares.sh\n' | scan)"; rc=$?
 check_eq "#5000 the scan exits 1 on a suite that waits at a pipe in its own shell" "1" "$rc"
 check_eq "#5000 and names each line that does, in the file that does, and nothing in the file that does not" \
   "test-waits.sh:2 test-waits.sh:4 test-waits.sh:6 test-waits.sh:7 test-waits.sh:10" \
   "$(printf '%s\n' "$found" | sed -n 's|^payload/hooks/\([^:]*:[0-9]*\):.*|\1|p' | paste -sd ' ' -)"
 check "#5000 an open that waits is named with its operator" "test-waits.sh:2: the suite's own shell opens a pipe it made with 3>, which waits for the other side with no limit; use lib/fifo-gate.sh" "$found"
 check "#5000 a read with no limit from a held descriptor is named" "test-waits.sh:10: a read with no -t from descriptor 4, which the file holds on a pipe it made, waits as long as nobody writes" "$found"
-found="$(printf 'payload/hooks/test-spares.sh\n' | python3 "$SCAN" --root "$P")"; rc=$?
+found="$(printf 'payload/hooks/test-spares.sh\n' | scan)"; rc=$?
 check_eq "#5000 the scan spares the background, quotes, a heredoc, <>, a read with -t, a comment and a plain file opened before its pipe is made" "0|" "$rc|$found"
-found="$(printf 'payload/hooks/test-gone.sh\n' | python3 "$SCAN" --root "$P" 2>&1)"; rc=$?
+found="$(printf 'payload/hooks/test-gone.sh\n' | scan 2>&1)"; rc=$?
 check_eq "#5000 a listed suite that cannot be read exits 2, naming it" "2" "$rc"
 check "#5000 and says it was not judged" "payload/hooks/test-gone.sh: could not be read, so it was not judged" "$found"
 # A suite whose heredoc the shared reader cannot vouch for is not judged either, and says so, rather
 # than passing as clean: past such a heredoc the reader's lines are not what bash runs.
 printf 'cat <<E\\\nOF\nx\nEOF\n' > "$P/payload/hooks/test-unsure.sh"
-found="$(printf 'payload/hooks/test-unsure.sh\n' | python3 "$SCAN" --root "$P" 2>&1)"; rc=$?
+found="$(printf 'payload/hooks/test-unsure.sh\n' | scan 2>&1)"; rc=$?
 check_eq "#5000 a suite the reader cannot read for certain exits 2" "2" "$rc"
 check "#5000 and says where and that it was not judged" "payload/hooks/test-unsure.sh:1: could not be read for certain (its opener is joined to the next line" "$found"
 
+# A pipe made from a variable alone is followed by that variable (#5036), from the line that makes
+# it to the line that removes it: past the removal the name is a plain file's again.
+{
+  printf '%s\n' "fifo_gate_make $_UH \"\$LEDGER\""
+  printf '%s\n' ': >> "$LEDGER"'
+  printf '%s\n' 'rm -f "$LEDGER" "$LEDGER.1"'
+  printf '%s\n' 'printf old > "$LEDGER"'
+  printf '%s\n' 'fifo_gate_make "${LEDGER}"'
+  printf '%s\n' 'cat "$LEDGER" > "$W/copy" &'
+  printf '%s\n' 'read -r x < "${LEDGER}"'
+  printf '%s\n' 'echo y > "$OTHER"'
+} > "$P/payload/hooks/test-bare.sh"
+printf 'unheld\tpayload/hooks/test-bare.sh\t$LEDGER\ta probe\n' >> "$PLIST"
+found="$(printf 'payload/hooks/test-bare.sh\n' | scan)"; rc=$?
+check_eq "#5036 an open of a pipe made from a variable alone is named, while the pipe stands and not once it is removed" \
+  "1|test-bare.sh:2 test-bare.sh:7" "$rc|$(printf '%s\n' "$found" | sed -n 's|^payload/hooks/\([^:]*:[0-9]*\):.*|\1|p' | paste -sd ' ' -)"
+
+# The word that makes a pipe (#5036) is refused wherever a shell or Python file holds it outside
+# the helper: as a command, in a comment, in quoted text, in a heredoc. The list names the pipes
+# that may be made without the helper or made unheld, each with its reason, and nothing else passes.
+{
+  printf '%s\n' "# a comment that names $_MK"
+  printf '%s\n' "$_MK \"\$W/listed\""
+  printf '%s\n' "$_MK \"\$W/unlisted\""
+  printf '%s\n' "stub '$_MK \"\$W/quoted\" && read -r _ < \"\$W/quoted\"'"
+  printf '%s\n' 'cat > "$W/stand-in" <<SH'
+  printf '%s\n' "$_MK \"\$W/heredoc\""
+  printf '%s\n' 'SH'
+  printf '%s\n' "fifo_gate_make $_UH \"\$W/waits\""
+  printf '%s\n' "fifo_gate_make $_UH \"\$W/unlisted\""
+  printf '%s\n' 'fifo_gate_make "$W/held"'
+  printf '%s\n' "fifo_gate_make $_UH \"\$W/listed\""
+  printf '%s\n' "$_MK \"\$W/listed-too\""
+} > "$P/payload/hooks/test-words.sh"
+printf 'raw\tpayload/hooks/test-words.sh\tlisted\ta probe\nunheld\tpayload/hooks/test-words.sh\twaits\ta probe\n' >> "$PLIST"
+printf 'import os\nos.%s(path)\n' "$_MK" > "$P/tools/thing.py"
+printf '%s "$1"\n' "$_MK" > "$P/payload/hooks/lib/a-library.sh"
+printf '#!/usr/bin/env bash\n%s "$1"\n' "$_MK" > "$P/bin/run"
+printf 'a note on %s\n' "$_MK" > "$P/notes.md"
+printf 'os.%s(path)\n' "$_MK" > "$P/payload/hooks/lib/fifo-gate-keeper.py"
+printf 'os.%s(path)\n' "$_MK" > "$P/other/fifo-gate-keeper.py"
+WORDS='payload/hooks/test-words.sh
+tools/thing.py
+payload/hooks/lib/a-library.sh
+bin/run
+notes.md
+payload/hooks/lib/fifo-gate-keeper.py
+other/fifo-gate-keeper.py'
+found="$(printf '%s\n' "$WORDS" | scan)"; rc=$?
+check_eq "#5036 the scan exits 1 on a pipe made outside the helper" "1" "$rc"
+check_eq "#5036 and names each line holding the word that the list does not name, in a suite, a library, a Python file and a script with no extension, and nowhere else" \
+  "bin/run:2 other/fifo-gate-keeper.py:1 payload/hooks/lib/a-library.sh:1 payload/hooks/test-words.sh:1 payload/hooks/test-words.sh:11 payload/hooks/test-words.sh:12 payload/hooks/test-words.sh:3 payload/hooks/test-words.sh:4 payload/hooks/test-words.sh:6 payload/hooks/test-words.sh:9 tools/thing.py:2" \
+  "$(printf '%s\n' "$found" | sed -n 's|^\([^:]*:[0-9]*\):.*|\1|p' | sort | paste -sd ' ' -)"
+check "#5036 a pipe made outside the helper is told where to go" \
+  "payload/hooks/test-words.sh:3: the word that makes a pipe, outside lib/fifo-gate.sh, where nothing ends a wait at the pipe; make it with fifo_gate_make, or name the pipe in payload/hooks/lib/fifo-gate-exceptions.tsv with its reason" "$found"
+check "#5036 an unheld pipe the list does not name is refused as that" \
+  "payload/hooks/test-words.sh:9: an unheld pipe that payload/hooks/lib/fifo-gate-exceptions.tsv does not name with its reason" "$found"
+check "#5036 and a name listed as a plain pipe does not pass an unheld one" "payload/hooks/test-words.sh:11: an unheld pipe" "$found"
+# The list is held to the tree: an entry no line answers to, an entry for a file that is not there,
+# and a line that is no entry are each named, and a list that cannot be read is a scan that judged
+# nothing.
+{
+  cat "$PLIST"
+  printf 'raw\tpayload/hooks/test-words.sh\tlong-gone\ta pipe this file made once\n'
+  printf 'raw\tpayload/hooks/test-never-was.sh\tany\ta file that is not there\n'
+  printf 'unheld\tpayload/hooks/test-words.sh\twaits\t\n'
+  printf 'kept\tpayload/hooks/test-words.sh\twaits\ta kind that is not one\n'
+  printf 'raw\tpayload/hooks/test-words.sh\tunlisted\n'
+} > "$P/list-stale.tsv"
+found="$(printf '%s\n' "$WORDS" | python3 "$SCAN" --root "$P" --list "$P/list-stale.tsv")"; rc=$?
+check_eq "#5036 a list with an entry nothing answers to fails the scan" "1" "$rc"
+check "#5036 naming the entry whose pipe no line makes any longer" "list-stale.tsv:6: names a pipe (long-gone in payload/hooks/test-words.sh) that no line there makes any longer" "$found"
+check "#5036 and the entry whose file is not there" "list-stale.tsv:7: names a pipe (any in payload/hooks/test-never-was.sh) that no line there makes any longer" "$found"
+check "#5036 and an entry with no reason" "list-stale.tsv:8: is not an entry" "$found"
+check "#5036 and an entry of no known kind" "list-stale.tsv:9: is not an entry" "$found"
+check "#5036 and an entry cut short, which passes nothing" "list-stale.tsv:10: is not an entry" "$found"
+check "#5036 so the line it would have named is still refused" "payload/hooks/test-words.sh:3: the word that makes a pipe" "$found"
+found="$(printf '%s\n' "$WORDS" | python3 "$SCAN" --root "$P" --list "$P/no-such-list.tsv" 2>&1)"; rc=$?
+check_eq "#5036 a list that cannot be read exits 2" "2" "$rc"
+check "#5036 and says nothing was judged" "no-such-list.tsv: the list of pipes made without the helper could not be read, so nothing was judged" "$found"
+
 # =================================================================================================
-# 6. The real tree: no suite's own shell waits at a pipe any way but through lib/fifo-gate.sh.
+# 6. The real tree: no suite's own shell waits at a pipe any way but through lib/fifo-gate.sh, and
+#    no pipe is made outside it but those the list names.
 # =================================================================================================
 if [ -z "$ROOT" ] || [ ! -d "$ROOT" ]; then
   echo "SUITE-PART-UNMEASURED the real tree, because $DIR/.. is not the payload of a claude-config checkout"
@@ -257,7 +438,7 @@ else
   suites_n="$(printf '%s\n' "$FILES" | grep -c -E '(^|/)test-[^/]*\.sh$')"
   if [ "$suites_n" -gt 0 ]; then ok; else bad "#5000 the suites to judge were listed (lib/repo-files.sh gave none for $ROOT, so nothing was read)"; fi
   found="$(printf '%s\n' "$FILES" | python3 "$SCAN" --root "$ROOT")"; rc=$?
-  check_eq "#5000 no suite's own shell waits at a pipe with no limit" "0|" "$rc|$found"
+  check_eq "#5000 no suite's own shell waits at a pipe with no limit, and #5036 no pipe is made outside the helper unlisted" "0|" "$rc|$found"
 fi
 
 echo "passed: $pass, failed: $fail"

@@ -26,6 +26,9 @@ DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LIB="$DIR/lib/pr-review.sh"
 . "$DIR/lib/hang-wait.sh" || { echo "FAIL: lib/hang-wait.sh is missing"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 export FAKE_HANG_S="$HANG_S"
+# The two pipes here (a ledger whose write never returns) are made by lib/fifo-gate.sh, whose keeper
+# ends a wait at them by the same ceiling.
+. "$DIR/lib/fifo-gate.sh" || { echo "FAIL: lib/fifo-gate.sh could not be read, so this suite's pipes would have no keeper"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 GATE="$DIR/review-before-pr-gate.sh"
 AGENTS="$DIR/lib/review-agents.py"
 PUSH_GATE="$DIR/pr-review-push-gate.sh"
@@ -2130,8 +2133,8 @@ check "N5 a repository with no checkout is refused" "RECORD NOT READ: no checkou
 check_eq "N5 and leaves a dash for the repository, which resolved to nothing" "-" "$(tail -n 1 "$LEDGER" | cut -f3)"
 # N5. A write that never returns (the ledger is a pipe nobody reads) is stopped at its bound: the
 # refusal is the same and the gate ends. The bound is one second here and the wait for the gate
-# is the hang ceiling, so load decides nothing.
-rm -f "$LEDGER" "$LEDGER.1"; mkfifo "$LEDGER"
+# is the hang ceiling, so load decides nothing. The pipe is unheld: a held one would take the line.
+rm -f "$LEDGER" "$LEDGER.1"; fifo_gate_make --unheld "$LEDGER"
 new_tx; review_of toolu_R1; tx launched "$TX" toolu_R1
 calln=$((calln + 1)); CALL="toolu_call$calln"; tx bash "$TX" "$CALL" "$CREATE"
 payload_of "$REPO" "$CREATE" > "$WORKDIR/p.json"
@@ -2285,7 +2288,7 @@ check_eq "B4 and starts no review it could not judge in time" "0" "$(calls)"
 # ledger is a pipe nobody reads, so the write holds, and the stop is asked for the moment the
 # bound on that write starts (the sleep it is timed by, stood in for on this one call's PATH).
 reset_state; new_tx; review_of toolu_R1; tx launched "$TX" toolu_R1
-rm -f "$LEDGER" "$LEDGER.1"; mkdir -p "$AI_REVIEW_STATE_DIR"; mkfifo "$LEDGER"
+rm -f "$LEDGER" "$LEDGER.1"; mkdir -p "$AI_REVIEW_STATE_DIR"; fifo_gate_make --unheld "$LEDGER"
 calln=$((calln + 1)); CALL="toolu_call$calln"; tx bash "$TX" "$CALL" "$CREATE"
 payload_of "$REPO" "$CREATE" > "$WORKDIR/p.json"
 B5_BIN="$WORKDIR/b5-bin"; mkdir -p "$B5_BIN"; rm -f "$WORKDIR/b5-napping"
@@ -2301,12 +2304,14 @@ b5pid=$!
 hang_wait '! kill -0 "$b5pid" 2>/dev/null'; b5_ended=$?
 [ "$b5_ended" -eq 0 ] || kill -9 "$b5pid" 2>/dev/null
 wait "$b5pid" 2>/dev/null; rc=$?
-# What is still held at the pipe is read out and counted: a reader opens it, and one write of
-# nothing from here closes it again once every writer left has written.
+# What is still held at the pipe is read out and counted: a reader opens it, and one empty line
+# said from here once that reader is there closes it again when every writer left has written. The
+# line goes in through an open that never waits (lib/fifo-gate.sh), tried until the reader is at the
+# pipe or has already ended on what the writers left, and the reader is waited for with a limit.
 cat "$LEDGER" > "$WORKDIR/b5-ledger" 2>/dev/null &
 b5cat=$!
-: >> "$LEDGER"
-wait "$b5cat" 2>/dev/null
+hang_wait '! kill -0 "$b5cat" 2>/dev/null || fifo_gate_say "$LEDGER" "B5 closing the ledger pipe" "" 2>/dev/null'
+fifo_gate_reap "$b5cat" "B5 reading out what was left at the ledger pipe" || bad "B5 what was left at the ledger pipe was read out, and its reader ended"
 rm -f "$LEDGER"
 check_eq "B5 a gate stopped in the ledger write of its own refusal ends at the stop" "0" "$b5_ended"
 check_eq "B5 as the refusal it was" "2" "$rc"

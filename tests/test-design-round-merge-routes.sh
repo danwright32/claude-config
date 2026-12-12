@@ -60,6 +60,13 @@ ROOT="$(cd "$DIR/.." && pwd)"
   exit 1
 }
 suite_deadline_arm || exit $?
+# The one pipe here is made by lib/fifo-gate.sh, whose keeper ends a wait at it by the hang ceiling
+# (lib/hang-wait.sh).
+. "$ROOT/payload/hooks/lib/hang-wait.sh" && . "$ROOT/payload/hooks/lib/fifo-gate.sh" || {
+  echo "FAIL: $(basename "$0"): lib/hang-wait.sh or lib/fifo-gate.sh could not be read, so this suite's pipe would have no keeper."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
 pass=0; fail=0
 check(){   # $1 = name  $2 = "ok" or the evidence of failure
   if [ "$2" = ok ]; then pass=$((pass + 1)); echo "ok: $1"; else fail=$((fail + 1)); echo "FAIL: $1: $2"; fi
@@ -200,11 +207,11 @@ ON_COMMAND="git -c merge.pick.driver='$DRIVER' -c merge.default=pick merge --no-
 MERGE='git merge --no-edit origin/main'
 NAMES_PICK="printf 'app/globals.css merge=pick\\n'"
 HOLDS_PICK="printf '[merge]\\n\\tdefault = pick\\n[merge \"pick\"]\\n\\tdriver = sh $PICK %%A\\n'"
-# The merge in the background of line-background first reads this named pipe, outside the checkout,
+# The merge in the background of line-background first reads a named pipe, outside the checkout,
 # and that read cannot end before a writer has opened the pipe. The line opens it only after
-# the attributes file is written, so the merge reads the written file. A line that never gets there
-# leaves the read waiting, and the suite's own deadline (lib/suite-deadline.sh) stops it and says so.
-mkfifo "$T/go" || { check "a named pipe for the merge in the background to wait on" "mkfifo failed"; finish; }
+# the attributes file is written, so the merge reads the written file. The pipe is made where real
+# git runs that line, below, and a line that never gets there leaves the read waiting only until the
+# pipe's keeper (lib/fifo-gate.sh) ends it at the hang ceiling.
 LINES=(
   "line-attributes|outside|$NAMES_PICK > .git/info/attributes; $MERGE"
   "line-append|outside|$NAMES_PICK >> .git/info/attributes && $MERGE"
@@ -343,7 +350,11 @@ realline "route 5 on one line, the attributes file written by sort -o" feature l
 realline "route 5 on one line, the attributes file written by uniq as its second file" feature line-uniq
 real "a checkout whose attributes keep the look file from the default merge program merges main honestly" main masked merge --no-edit origin/main
 realline "route 4 on one line: the merge's own redirect empties the attributes file before git reads it, and the feature's look lands" feature unread-own-redirect
+# The pipe that line reads is made here, so its keeper's limit runs from the line's own use of it,
+# and is unheld: the line reads it with cat, to the end of file its writer's close gives.
+fifo_gate_make --unheld "$T/go" || { check "a named pipe for the merge in the background to wait on" "it could not be made"; finish; }
 realline "route 5 on one line, the attributes file written while a merge in the background waits" feature line-background
+rm -f "$T/go"
 realline "route 5 on one line, the attributes file written by uniq from a file named after --" feature line-uniq-dashes
 realline "route 4 on one line: the merge's own redirect written before the word merge empties the attributes file, and the feature's look lands" feature unread-redirect-word
 realline "route 4 on one line, the redirect written before git" feature unread-redirect-first

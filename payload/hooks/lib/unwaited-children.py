@@ -109,6 +109,20 @@ WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 CMDPOS = re.compile(r"(^|[;&|({]|\bthen|\bdo|\belse)\s*$")
 # Where `wait` is the command run, a test's included, so `echo wait` is no wait.
 WAITPOS = re.compile(r"(^|[;&|({!]|\bthen|\bdo|\belse|\bif|\belif|\bwhile|\buntil)\s*$")
+# A setting given in front of a command for that one command, `HANG_S=5 fifo_gate_reap "$p" step`:
+# the word after it is still the command run.
+SETTING = re.compile(r"""(?:^|(?<=[\s;&|({!]))[A-Za-z_]\w*(?:\[[^\]]*\])?\+?="""
+                     r"""(?:"(?:[^"\\]|\\.)*"|'[^']*'|\$\([^()]*\)|[^\s;&|()<>'"])*\s+$""")
+
+
+def wait_position(before):
+    """Whether a word that follows BEFORE on its line is the command run, any settings given in
+    front of it for that one command set aside."""
+    while True:
+        m = SETTING.search(before)
+        if not m:
+            return bool(WAITPOS.search(before))
+        before = before[:m.start()]
 # The statement straight after a background job keeping its pid: `p=$!`, `local p=$!`,
 # `lane[$i]=$!`, `inflight="$inflight $!"`.
 KEEPS = re.compile(r"^(?:local\s+|declare\s+)?([A-Za-z_]\w*)(?:\[[^\]]*\])?\+?=(\"[^\"]*\"|\S*)")
@@ -512,7 +526,7 @@ def walk_line(w, line, n, background):
             # lib/fifo-gate.sh's fifo_gate_reap ends in `wait` on the pid it names (#5000).
             elif boundary and word in ('wait', 'fifo_gate_reap'):
                 w.func_wait = True
-                if WAITPOS.search(line[:i]):
+                if wait_position(line[:i]):
                     args = stmt_rest(line[m.end():])
                     if word == 'fifo_gate_reap':
                         # Only its first argument is the pid it waits for; the rest is a step label.

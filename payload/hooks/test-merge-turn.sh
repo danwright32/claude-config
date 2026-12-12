@@ -193,7 +193,7 @@ check_eq "#1515 a number once given is not given again" "3" "$c"
 #    They are held together by fifos, so nothing here waits on a clock.
 # =================================================================================================
 reset
-mkfifo "$WORKDIR/report" "$WORKDIR/look" "$WORKDIR/done"
+fifo_gate_make "$WORKDIR/report" "$WORKDIR/look" "$WORKDIR/done"
 exec 4<>"$WORKDIR/report" 5<>"$WORKDIR/look" 6<>"$WORKDIR/done"
 N=6
 racers=""

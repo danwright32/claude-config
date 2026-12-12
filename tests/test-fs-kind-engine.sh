@@ -8,7 +8,7 @@
 # guard reads only what a listing calls one. `claude plugin test` runs against a stand-in disk that
 # cannot reach the real file system, so the only proof was a one off headless probe on 2026-10-27.
 # tests/fs-kind-engine-check.sh makes that probe a standing one: a probe mod (tests/fs-kind-probe)
-# run headless against a real mkfifo in a mktemp folder, /dev/stdin, a link to it and an ordinary
+# run headless against a real fifo in a mktemp folder, /dev/stdin, a link to it and an ordinary
 # file as the control. The model is the scripted stand-in (tests/sleep-real-engine-model.py), so a
 # run costs no tokens; even so the probe runs once per Claude Code version (and again only when the
 # probe itself changes), and every other run reports the stored result for that version, saying

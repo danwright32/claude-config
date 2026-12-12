@@ -89,7 +89,8 @@ for said in 'echo hello' 'echo "enabled: on"; echo "enabled: on"' 'echo "sweep: 
 done
 # Never answering: it reads a pipe nothing writes to, and is stopped at a bound of one second.
 reset; mah_init "$R" "$SCRIPT" 1
-script "mkfifo '$WORKDIR/never-written' && read -r _ < '$WORKDIR/never-written'"
+fifo_gate_make "$WORKDIR/never-written"
+script "read -r _ < '$WORKDIR/never-written'"
 mah_run "$T" "" enabled; rc=$?
 check_eq "#4770 a script that does not answer inside the bound is stopped, and that is a fault" "1|enabled did not answer within 1s and was stopped" "$rc|$MAH_FAULT"
 mah_fault "$T" enabled "the caller could not read it"

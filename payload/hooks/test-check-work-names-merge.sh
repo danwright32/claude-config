@@ -25,6 +25,13 @@ set -uo pipefail
 suite_deadline_arm || exit $?
 
 HOOK_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# The one pipe here (a clock file that is a pipe) is made by lib/fifo-gate.sh, which holds it open
+# until the hang ceiling (lib/hang-wait.sh).
+. "$HOOK_DIR/lib/hang-wait.sh" && . "$HOOK_DIR/lib/fifo-gate.sh" || {
+  echo "FAIL: $(basename "$0"): lib/hang-wait.sh or lib/fifo-gate.sh could not be read, so this suite's pipe would have no keeper."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
 HOOK="$HOOK_DIR/check-work-names-merge.sh"
 MERGE="gh pr me""rge"
 passed=0
@@ -242,8 +249,9 @@ stub_run FAKE_CLOCK_AT_SCOPE="SECONDS[\$(touch $WORK/clock-ran)]"
 if [ -e "$WORK/clock-ran" ]; then fail "a test clock reading ran as a command"; rm -f "$WORK/clock-ran"; else pass; fi
 budget_at_most "and that reading is ignored" "$LIST_MOST"
 # A clock file that is not a regular file is never opened: a fifo with no writer would hold the hook
-# until its timeout, and a hook killed there gives no verdict at all. The alarm bounds a looser gate.
-mkfifo "$WORK/clock-fifo"
+# until its timeout, and a hook killed there gives no verdict at all. The alarm bounds a looser gate:
+# one that opens this pipe and reads it is held at the read, since nothing is ever written to it.
+fifo_gate_make "$WORK/clock-fifo"
 HOOK_ALARM=10 stub_run WN_MERGE_CLOCK_FILE="$WORK/clock-fifo"
 budget_at_most "a fifo for a clock file is ignored, never waited on" "$LIST_MOST"
 # The read budget's cap (claude-config#2217) holds for what the list read is handed, not only for

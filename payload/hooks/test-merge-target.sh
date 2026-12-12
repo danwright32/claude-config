@@ -36,6 +36,13 @@ suite_deadline_arm || exit $?
 export FAKE_HANG_S="$HANG_S"
 
 HOOK_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# The one pipe here (a pipe named as a document) is made by lib/fifo-gate.sh, which holds it open
+# until the same ceiling.
+. "$HOOK_DIR/lib/fifo-gate.sh" || {
+  echo "FAIL: $(basename "$0"): lib/fifo-gate.sh could not be read, so this suite's pipe would have no keeper."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
 # The record of refused sign ins (claude-config#1626) is this suite's own, so the refusals it fakes
 # are never counted as this Mac's.
 SIGNIN_WORK="$(mktemp -d "${TMPDIR:-/tmp}/mt-signin.XXXXXX")"
@@ -2319,9 +2326,10 @@ fi
 # Only a regular file is read. A pipe made in the session's folder hands the next reader what its
 # writer holds, and that reader is this one and then gh, so it is refused without being opened.
 # The writer here hands every reader a query that merges nothing, which is what a reader that
-# opened the pipe would pass on.
-if mkfifo "$DOCS/pipe.graphql" 2>/dev/null; then
-  ( while :; do printf 'query { viewer { login } }\n' > "$DOCS/pipe.graphql"; done ) 2>/dev/null &
+# opened the pipe would pass on. It writes for as long as the pipe stands, and the pipe's keeper
+# (lib/fifo-gate.sh) takes it away at the hang ceiling, so a reader that did open it is not held.
+if fifo_gate_make "$DOCS/pipe.graphql" 2>/dev/null; then
+  ( while [ -p "$DOCS/pipe.graphql" ]; do printf 'query { viewer { login } }\n' > "$DOCS/pipe.graphql"; done ) 2>/dev/null &
   pipe_writer=$!
   ln -s pipe.graphql "$DOCS/to-pipe.graphql"
   doc_merges "gh api graphql -F query=@pipe.graphql" "pipe.graphql" "a pipe named as the document"
@@ -2330,7 +2338,7 @@ if mkfifo "$DOCS/pipe.graphql" 2>/dev/null; then
   kill "$pipe_writer" 2>/dev/null
   wait "$pipe_writer" 2>/dev/null
 else
-  echo "SUITE-PART-UNMEASURED the rows of a pipe named as the document, because mkfifo made none in $DOCS"
+  echo "SUITE-PART-UNMEASURED the rows of a pipe named as the document, because no pipe could be made in $DOCS"
 fi
 # A document is read up to a cap and no further: one byte over is refused as unread, never judged
 # on the part that fits, and one at the cap is read to its last byte.
