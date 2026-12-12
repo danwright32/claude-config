@@ -13057,31 +13057,57 @@ in the issue.
     registry, the area check, ask before saving, the design round guard); the suite, its script
     `tests/bigger-is-better-proofs.py`, the rule itself and the stand in model
     `tests/sleep-real-engine-model.py`; the libraries that bound the suite (`suite-deadline.sh`,
-    `hang-wait.sh` and the four the first loads); and `.github/claude-code-version`, the Claude
-    Code CI installs. The skill, the README and this file are not among them. The cadence
-    suite fails when the proofs suite or its script names a library, file or mod the list
-    lacks, and the suite copies its mods from the list's own `PROOFS_MODS`.
+    `hang-wait.sh` and the four the first loads); and what decides which Claude Code CI runs
+    them on, which is CI's folder `.github/` (the pinned version and every workflow) and
+    `tools/install-claude-code.sh`. So any change under `.github/` runs the proofs. The list
+    holds the folder because `tools/test-install-claude-code.sh` lets the installer alone name
+    the pinned version file. The skill, the README and this file are not among them. The
+    cadence suite fails when the proofs suite or its script names a library, file or mod the
+    list lacks, and the suite copies its mods from the list's own `PROOFS_MODS`.
   - What the change is: every file that differs between the checkout as it stands (commits,
     staged and unstaged edits, new files git does not ignore) and the branch's merge base with
     `origin/main`. What main gained after the branch was cut is not the branch's. A deleted
     file counts, and a renamed one under both paths.
   - On main itself there is no such difference, so the change is the head commit, read against
-    its first parent: a merge that touched the guard is proved once more on main, and any
-    other is not. A push of several commits to main at once is read by its last commit only.
+    its first parent, which for a merge commit is main as it was before the merge: a merge
+    that touched the guard is proved once more on main, and any other is not. A push to main
+    can carry several commits, so where `BIB_PROOFS_BEFORE` names the commit main was at
+    before the push, the change is everything since that commit. CI hands it to every suite
+    (`github.event.before`, in `tests.yml`); on a pull request it is empty, and on a branch
+    with commits of its own it narrows nothing. It must be a hash, a commit the checkout
+    holds, not the head commit, and one the head commit descends from.
   - When it does not run, the suite prints one line, `SUITE-PART-UNMEASURED the bigger is
-    better guard's refusing paths on the real Claude Code: not run, since none of the N files
-    that differ from origin/main (<commit>) is one the proofs exercise`, with how to run them
-    anyway, and `SUITE-RESULT passed=0 failed=0`. The runner counts that as a part not
-    measured, names it in its summary and never counts it as a pass.
+    better guard's refusing paths on the real Claude Code: not run by its cadence rule, since
+    none of the N files that differ from origin/main (<commit>) is one the proofs exercise`,
+    with how to run them anyway, and `SUITE-RESULT passed=0 failed=0`. The runner counts that
+    as a part not measured, names it in its summary and never counts it as a pass.
+  - CI's summary of what a run left untested compares each suite with main's last run, and a
+    run skipped by this rule is no loss of coverage. The words "not run by its cadence rule"
+    are the mark: `tools/ci-unmeasured-summary.sh` holds them as `CADENCE_MARK`, lists such
+    a part with the rest, leaves it out of the comparison on both sides and says how many it
+    left out. So a pull request that skipped the proofs is not told it left more untested
+    than a main whose last commit ran them, and a main that skipped them does not hide a
+    proof a later run could not measure. A run switched off another way
+    (`BIB_PROOFS_REAL_ENGINE=0`) does not say those words and is compared as before. A test
+    on each side holds the words equal.
   - It runs wherever git cannot tell (no git, a tree that is not the root of a checkout, no
-    `origin/main`, no merge base, a head commit with no parent, a git command that fails), and
-    whenever it is asked for: `BIB_PROOFS_ALWAYS=1`, a proof named as an argument, or
-    `BIB_PROOFS_MOD`. Every git call of the rule drops the caller's git variables, for the
-    reason the sessions do.
-  - On CI the same rule runs: the checkout there has its whole history, a pull request's run
-    is read against `origin/main`, and a push to main by its head commit. Not seen on CI: this
-    rule has not yet run there, so whether that checkout knows `origin/main` is not measured;
-    where it does not, the proofs run.
+    `origin/main`, no merge base, a head commit with no parent, a commit before the push that
+    fails one of the conditions above, a git command that fails), and whenever it is asked
+    for: `BIB_PROOFS_ALWAYS=1`, a proof named as an argument, or `BIB_PROOFS_MOD`. Every git
+    call of the rule drops the caller's git variables, for the reason the sessions do.
+  - On CI the same rule runs: the checkout there has its whole history, a pull request's run,
+    which is a detached merge commit of main and the branch, is read against `origin/main`,
+    and a push to main from the commit before the push. The cadence suite builds both shapes
+    with real git. Not seen on CI: this rule has not yet run there, so whether that checkout
+    knows `origin/main` is not measured; where it does not, the proofs run.
+  - Once a day they run whatever changed: `.github/workflows/mods-on-newest-claude-code.yml`
+    runs the suite on the newest Claude Code release with `BIB_PROOFS_ALWAYS=1`, into
+    `proofs.log`, which the report reads beside the mods' logs. With the rule above, no pull
+    request meets a release nobody pinned, so this run is the only place the proofs do. It
+    also sets `BIB_PROOFS_MUST_MEASURE=1`, which turns whatever could not be measured, the
+    whole run or one proof, into a failure: a release that hangs every session leaves the
+    suite unmeasured with exit 0, and that day would otherwise be green. The sessions talk
+    to a stand in model on the runner, so the run costs no tokens.
   - The lever not pulled: the two checks the suite makes of its own script with no session
     (a proof name that matches none, and the git variables a session is handed) are skipped
     with the rest, though they cost under a second.
