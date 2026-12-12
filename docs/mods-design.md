@@ -13053,11 +13053,11 @@ in the issue.
   it starts anything, and `tests/test-bigger-is-better-proofs-cadence.sh` holds it in throwaway
   repositories with real git.
   - What they exercise (`proofs_exercised_paths`): the guard's folder
-    `payload/mods/bigger-is-better/`; the five mods a proof loads beside it (mod-kit, session
-    registry, the area check, ask before saving, the design round guard); the suite, its script
+    `payload/mods/bigger-is-better/`; the mods a proof loads beside it (`PROOFS_MODS`, such as
+    mod-kit and the design round guard); the suite, its script
     `tests/bigger-is-better-proofs.py`, the rule itself and the stand in model
     `tests/sleep-real-engine-model.py`; the libraries that bound the suite (`suite-deadline.sh`,
-    `hang-wait.sh` and the four the first loads); and what decides which Claude Code CI runs
+    `hang-wait.sh` and the libraries the first loads); and what decides which Claude Code CI runs
     them on, which is CI's folder `.github/` (the pinned version and every workflow) and
     `tools/install-claude-code.sh`. So any change under `.github/` runs the proofs. The list
     holds the folder because `tools/test-install-claude-code.sh` lets the installer alone name
