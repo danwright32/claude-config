@@ -187,7 +187,7 @@ fi
 # Importing design_file from the skill's own folder writes no bytecode beside it, which the sync
 # would carry to the other Mac. A folder that was there before the run cannot say who wrote it.
 if [ "$cached_before" = yes ]; then
-  echo "SUITE-NOTE unmeasured: $SKILL/__pycache__ was there before this run, so whether the run writes one could not be seen"
+  echo "SUITE-PART-UNMEASURED the run leaves no bytecode folder in the design rounds skill: $SKILL/__pycache__ was there before this run, so whether the run writes one could not be seen"
   # Not counted as a pass: a check that measured nothing must not read as green (L411).
   EXPECTED=$((EXPECTED - 1))
 else
