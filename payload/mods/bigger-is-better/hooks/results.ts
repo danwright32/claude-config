@@ -2774,7 +2774,8 @@ const heldSaid = (holds: readonly Hold[]): string => {
     blocks.push(`${GUARD_SAID} is holding this merge of pull request #${h.pr} (${h.shown})${job} ${reasons.join(' ')}`)
   }
   const notes = once(holds.flatMap(h => (h.note !== undefined ? [h.note] : [])))
-  // A caller told to hand back has no step of its own that ends the hold, so it is not told to send again.
+  // Neither a caller told to hand back, which has no step of its own that ends the hold, nor a hold
+  // on a Claude Code too old for the guard, which a second send cannot clear, is told to send again.
   const again = holds.some(h => h.pr !== null && !h.handedBack && !h.unmended)
   const maybes = once(holds.flatMap(h => (h.maybe !== undefined ? [h.maybe] : [])))
   return [...(blocks.length ? [`${blocks.join(' ')}${again ? ' Then send the same merge again.' : ''}`] : []), ...notes, ...unplaced, ...maybes].join(' ').replace(/\n /g, '\n')

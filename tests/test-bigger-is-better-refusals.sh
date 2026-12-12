@@ -61,7 +61,8 @@ const uncommented = s => s.replace(/\/\*[\s\S]*?\*\//g, m => m.replace(/[^\n]/g,
 // Runtime imports between the hook files: a line that imports only types is erased.
 const imports = f => {
   const out = new Set()
-  for (const m of text[f].matchAll(/^import (?!type )[^;]*?from '\.\/([a-z0-9-]+\.ts)'/gms)) if (text[m[1]]) out.add(m[1])
+  // No quote before the path, so a match stops at its own import's path and never runs into the next import.
+  for (const m of text[f].matchAll(/^import (?!type )[^']*?from '\.\/([a-z0-9-]+\.ts)'/gms)) if (text[m[1]]) out.add(m[1])
   return out
 }
 const graph = Object.fromEntries(files.map(f => [f, imports(f)]))
