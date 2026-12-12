@@ -12926,7 +12926,9 @@ in the issue.
 - **The proofs.** `tests/test-bigger-is-better-proofs.sh` runs each refusing path once in a real
   headless session, with a scratch home, mod-kit and the guard as its only mods and the scripted
   stand in model. Its fixture repositories are made under `~/.cache`, outside every temp folder,
-  because of rule 3. A picker is answered by the suite through the permission channel
+  because of rule 3. Every proof but the baseline's first runs a session in its new home that is
+  kept open until the baseline line is written, so the refusal it proves is not met inside the
+  seeding window. A picker is answered by the suite through the permission channel
   (`--permission-prompt-tool stdio`), standing in for Dan's click. Each proof and what it showed
   is under [what was measured](#what-was-measured-of-the-refusing-paths).
 - **What no headless session can prove.** The turn end hold holds only with somebody at the
@@ -12941,6 +12943,13 @@ Measured on Claude Code 2.1.346, on the work MacBook on 2026-12-12 at about 1:10
 seconds, each session headless (`headless: true` on its `loaded` line), costing no tokens. Given
 the guard as it was on main before this phase (7eade2afa) the same suite failed 17 of its then 38
 checks, the first being the refusal of a first change.
+
+Run again after the review's fixes, on Claude Code 2.1.346 on the work MacBook on 2026-12-12,
+finishing at 2:30 AM ET, the suite at ed80ec4ea failed 5 of its 40 checks: each proof's home was
+new, so its first Write arrived while the baseline was being seeded and was let through
+(`let-through`, `why: baseline-seeding`) where the proof expected a refusal. With each proof
+starting after a first session in its home has written its `baseline` line (`Fixture.seed`, at
+c2570c1a0), 40 of 40 passed. The figures below are from the first run unless they say so.
 
 - **Hold and claim.** A Write on `12-faster-report` with no pass was answered "Held by the
   bigger is better guard: new.txt is in 12-faster-report in repo, which has no pass, so this
@@ -12983,8 +12992,9 @@ checks, the first being the refusal of a first change.
   default branch got its pass at the start (`baseline` line: 1 job, 1 repository), the session
   was shown the line, and a Write there two seconds later was not held. In the other proofs the
   `baseline` line was written about 0.8 seconds after `loaded`, and a Write sent 50 ms after
-  the start was judged before it, so a job in flight is covered from about a second into the
-  first start on a Mac and not before.
+  the start was judged before it and held. Since the review's fixes such a Write is let through
+  while the seeding runs, as the second run showed in five proofs, and only a call sent before
+  the start has written its marker is still held.
 - **Never refused.** A Write on `probe-12-throwaway`, one in a repository under
   `/var/folders/.../T`, and a subagent's in a linked worktree on no branch each ran and wrote
   one `not-judged` line (`reviewer-branch`, `scratch-repository`, `worktree-on-no-branch`).
