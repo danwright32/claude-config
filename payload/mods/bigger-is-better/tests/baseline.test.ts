@@ -366,7 +366,7 @@ test('the baseline is seeded once on a Mac: a second session start seeds and say
   expect((await edit(w, $)).deny).toContain('13-new-job in app, which has no pass')
 })
 
-test('the default branch, a branch with nothing ahead and a reviewer\'s throwaway branch get no pass: the line says no job was found, and a first change is still refused', KIT, async ($, on) => {
+test('the default branch, a branch with nothing ahead, a branch ending -throwaway and every branch under review/ get no pass: the line says no job was found, and a first change is still refused', KIT, async ($, on) => {
   const w = mac($, on)
   w.tctl.aheadOf = { [APP]: ['main', 'review-12-1-throwaway', 'review/12-1-lab-clean'] }
   w.tctl.lists['*'] = [{ number: 43, headRefName: 'review/12-2-lab-clean' }]
@@ -561,6 +561,28 @@ test('assume it runs twice: a start that finds another session seeding does noth
   await start($, w)
   expect(passes(w)).toHaveLength(1)
   expect(w.store[BASELINE_KEY]).toMatchObject({ done: true, session: 's2', jobs: 1 })
+})
+
+test('a seeding left unfinished whose time cannot be read is taken as left long ago: the next start takes it over at once', KIT, async ($, on) => {
+  const w = mac($, on)
+  w.tctl.aheadOf = { [APP]: ['12-faster-report'] }
+  w.land(BASELINE_KEY, { v: 1, at: 'not a time', session: 's0', done: false })
+  w.tctl.session = 's2'
+  await start($, w)
+  expect(passes(w)).toHaveLength(1)
+  expect(w.store[BASELINE_KEY]).toMatchObject({ done: true, session: 's2', jobs: 1 })
+})
+
+test('a seeding left unfinished whose time cannot be read lets no first change with no pass through: it is held', KIT, async ($, on) => {
+  const w = mac($, on)
+  w.land(BASELINE_KEY, { v: 1, at: 'not a time', session: 's0', done: false })
+  // The store refuses the take, so the unreadable seeding is still the one the edit meets.
+  w.tctl.faultsOn = BASELINE_KEY
+  w.tctl.writeFailsAt = 1
+  await start($, w)
+  expect(w.store[BASELINE_KEY]).toMatchObject({ at: 'not a time', done: false })
+  expect((await edit(w, $)).deny).toContain('which has no pass')
+  expect(w.events().filter(l => l.kind === 'let-through')).toEqual([])
 })
 
 test('R13: where the store cannot keep the baseline\'s record the failure is said and nothing is seeded', KIT, async ($, on) => {

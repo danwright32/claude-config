@@ -17820,7 +17820,7 @@ commit keep their passes and the line names the repository; where it does not li
 request (the list fails, or is as long as the 200 asked for), the older branches are asked about by
 name, so one with an open pull request still gets its pass, and the line names the repository. A
 Mac seeded before that rule is not seeded again and keeps the passes it was given, old and merged
-branches included: the rule takes no pass away, on the work MacBook or anywhere. While that seeding is under way, for up to 10 minutes, a change held only for the
+branches included: the rule takes no pass away. While that seeding is under way, for up to 10 minutes, a change held only for the
 lack of a pass is let through (`let-through`, `why: baseline-seeding`). The review script
 counts those beside the ones let through while asleep ("Let through where it would have held");
 the weekly line counts neither. At each start

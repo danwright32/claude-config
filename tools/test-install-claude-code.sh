@@ -349,8 +349,8 @@ done <<< "$(grep -l -E '^[[:space:]]*(\.|source)[[:space:]].*mods-real-tree\.sh'
 [ -n "$(grep -l -E '^[[:space:]]*(\.|source)[[:space:]].*mods-real-tree\.sh' "$ROOT"/tests/test-*.sh 2>/dev/null)" ] && [ -z "$rt_missing" ] \
   && check "#3622 the daily run runs every part of the real tree into test-mods.log" ok \
   || check "#3622 the daily run runs every part of the real tree into test-mods.log" "not run into test-mods.log:${rt_missing:- no part found}"
-# The guard's proofs run there too (#4185): after Dan's answer of 2026-12-12 a pull request runs them
-# only when it touches the guard, so this run is the one place they meet a release nobody pinned. It
+# The guard's proofs run there too. They are real sessions, so a pull request runs them only when it
+# touches what they exercise, and this run is the one place they meet a release nobody pinned. It
 # asks for them by name, since on main the suite would otherwise skip itself, and a run of them that
 # measured nothing must fail there, since nothing else would say so.
 grep -qF 'BIB_PROOFS_ALWAYS=1 BIB_PROOFS_MUST_MEASURE=1 bash tests/test-bigger-is-better-proofs.sh > "$RUNNER_TEMP/mods-logs/proofs.log" 2>&1; proofs_rc=$?' <<< "$dtests" \

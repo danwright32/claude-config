@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# When the bigger is better guard's proofs run (claude-config#4185). They are real headless
-# sessions, about 73 seconds of them, and Dan's answer of 2026-12-12 was to run them "Only when a
-# change touches the guard files (saves the usage and time on every other push)".
+# When the bigger is better guard's proofs run. They are real headless sessions, about 73 seconds
+# of them, so they run only when a change touches a file they exercise, and every other push is
+# spared their usage and time.
 #
 # tests/bigger-is-better-proofs-touched.sh decides, from the files that differ between the
 # checkout as it stands and where it left origin/main, and tests/test-bigger-is-better-proofs.sh
@@ -236,6 +236,9 @@ cp "$SUITE" "$LIB" "$W/tests/" && cp -R "$ROOT/payload/hooks/lib" "$W/payload/ho
 { g "$W" add -A . && g "$W" commit -q -m suite && g "$W" push -q origin main && g "$W" checkout -q -b feature && put "$W" README.md changed && g "$W" add -A . && g "$W" commit -q -m readme; } >/dev/null 2>&1
 run_suite() { ( cd "$W" && env -u BIB_PROOFS_ALWAYS -u BIB_PROOFS_MOD -u BIB_PROOFS_REAL_ENGINE -u BIB_PROOFS_MUST_MEASURE -u BIB_PROOFS_BEFORE -u MODS_CLAUDE "$@" BIB_PROOFS_CLAUDE="$WORK/no-claude-here" bash "$W/tests/test-bigger-is-better-proofs.sh" ${ARGS:-} 2>&1 ); }
 ARGS=""
+# The line the suite prints as it starts the proofs, which a run that starts nothing must not print.
+name="control: the proofs suite prints Proving on as it starts the proofs"
+if grep -q '^echo "Proving on ' "$SUITE"; then ok "$name"; else bad "$name" "no such line in $(basename "$SUITE"), so the check below that a skipped run never prints it could not fail"; fi
 out="$(run_suite)"; rc=$?
 name="a change that touches nothing the proofs exercise: the suite starts nothing, says SUITE-PART-UNMEASURED with the reason, counts no pass and no failure, and exits 0"
 if [ "$rc" -eq 0 ] && [ "$(grep -c '^SUITE-PART-UNMEASURED ' <<<"$out")" = 1 ] && grep -q '^SUITE-PART-UNMEASURED .*not run.*none of the 1 file that differs from origin/main' <<<"$out" \
@@ -248,7 +251,8 @@ if grep -q '^SUITE-PART-UNMEASURED .*BIB_PROOFS_ALWAYS=1' <<<"$out"; then ok "$n
 # the suite's line must hold the very words the summary looks for.
 mark="$(sed -n 's/^CADENCE_MARK="\(.*\)"$/\1/p' "$SUMMARY" 2>/dev/null)"
 name="the line that says the proofs were not run holds the words CI's summary leaves out of its comparison with main"
-if [ -n "$mark" ] && grep '^SUITE-PART-UNMEASURED ' <<<"$out" | grep -qF -- "$mark"; then ok "$name"; else bad "$name" "the summary's mark is '${mark:-not found}', and the line is: $(grep '^SUITE-PART-UNMEASURED ' <<<"$out" | cut -c1-300)"; fi
+unmeasured_line="$(grep '^SUITE-PART-UNMEASURED ' <<<"$out")"
+if [ -n "$mark" ] && [[ "$unmeasured_line" == *"$mark"* ]]; then ok "$name"; else bad "$name" "the summary's mark is '${mark:-not found}', and the line is: ${unmeasured_line:0:300}"; fi
 out="$(run_suite BIB_PROOFS_REAL_ENGINE=0)"; rc=$?
 name="a run switched off some other way is not said in those words, so CI's summary still compares it with main"
 if [ -n "$mark" ] && grep -q '^SUITE-PART-UNMEASURED ' <<<"$out" && ! grep -qF -- "$mark" <<<"$out"; then ok "$name"; else bad "$name" "$(tr '\n' ' ' <<<"$out" | cut -c1-300)"; fi
@@ -262,7 +266,8 @@ out="$(run_suite BIB_PROOFS_MUST_MEASURE=1)"; rc=$?
 name="a run that must measure fails too where the change touches nothing the proofs exercise and it was not asked for by name: it measured nothing"
 if [ "$rc" -ne 0 ] && grep -q '^FAIL: .*BIB_PROOFS_MUST_MEASURE=1' <<<"$out" && grep -qx 'SUITE-RESULT passed=0 failed=1' <<<"$out"; then ok "$name"; else bad "$name" "exit $rc: $(tr '\n' ' ' <<<"$out" | cut -c1-400)"; fi
 name="a proof that could not be measured is held to the same rule as the whole run"
-if grep -A3 "'UNMEASURED: '\*)" "$SUITE" | grep -q 'BIB_PROOFS_MUST_MEASURE'; then ok "$name"; else bad "$name" "the loop that reads each proof's line does not read BIB_PROOFS_MUST_MEASURE"; fi
+unmeasured_branch="$(grep -A3 "'UNMEASURED: '\*)" "$SUITE")"
+if [[ "$unmeasured_branch" == *BIB_PROOFS_MUST_MEASURE* ]]; then ok "$name"; else bad "$name" "the loop that reads each proof's line does not read BIB_PROOFS_MUST_MEASURE"; fi
 
 went_on() {   # $1 = name: the run went past the question, to the claude it was handed, which is not there
   if [ "$rc" -ne 0 ] && grep -q '^FAIL: the claude this run was given' <<<"$out" && ! grep -q '^SUITE-PART-UNMEASURED ' <<<"$out"; then ok "$1"; else bad "$1" "exit $rc: $(tr '\n' ' ' <<<"$out" | cut -c1-500)"; fi
@@ -306,8 +311,8 @@ for mod in "$ROOT"/payload/mods/*/; do
 done
 name="every mod the proofs script loads is on the list of what the proofs exercise"
 if [ -z "$missing" ] && [ "$seen" -ge 2 ]; then ok "$name"; else bad "$name" "it names $seen mods; not listed:$missing"; fi
-name="the proofs suite copies the mods the list names, from the list itself"
-if grep -q 'for m in \$PROOFS_MODS' "$SUITE" && ! grep -qE 'for m in mod-kit ' "$SUITE"; then ok "$name"; else bad "$name" "the suite does not loop over PROOFS_MODS"; fi
+name="the proofs suite copies the mods the list names, from the list itself, and names no mod of its own to loop over"
+if grep -q 'for m in \$PROOFS_MODS' "$SUITE" && ! grep -qE 'for m in [A-Za-z]' "$SUITE"; then ok "$name"; else bad "$name" "the suite does not loop over PROOFS_MODS alone: $(grep -nE 'for m in ' "$SUITE" | tr '\n' ' ' | cut -c1-300)"; fi
 # What decides which Claude Code CI runs the proofs on: the pin, the installer that reads it and
 # the workflow that hands the suites the claude it installed. The pin's path is read from the
 # installer, its one reader, and never written here: the installer's suite fails on any other code

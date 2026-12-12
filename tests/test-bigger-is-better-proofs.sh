@@ -43,9 +43,8 @@
 # what every call of every session was answered. Proof names as arguments run only those, and a
 # name that is no proof's fails the run with no proof run.
 #
-# When it runs: only when the change touches a file the proofs exercise, by the rule in
-# tests/bigger-is-better-proofs-touched.sh (Dan, 2026-12-12: "Only when a change touches the guard
-# files (saves the usage and time on every other push)"). The change is what differs between this
+# When it runs: the proofs are real sessions that cost usage and time, so only when the change
+# touches a file they exercise, by the rule in tests/bigger-is-better-proofs-touched.sh. The change is what differs between this
 # checkout and where its branch left origin/main, and on main itself the head commit. When none of
 # it is the guard's, the suite starts nothing and says so in one SUITE-PART-UNMEASURED line with
 # the reason, which the runner counts as a part not measured and never as a pass. It runs wherever

@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Whether a change touches what the bigger is better guard's proofs exercise (claude-config#4185).
+# Whether a change touches what the bigger is better guard's proofs exercise.
 #
-# Sourced, never executed, by tests/test-bigger-is-better-proofs.sh, which runs its real sessions
-# only when the change does (Dan, 2026-12-12: "Only when a change touches the guard files (saves
-# the usage and time on every other push)"). tests/test-bigger-is-better-proofs-cadence.sh holds
+# Sourced, never executed, by tests/test-bigger-is-better-proofs.sh. The proofs are real sessions
+# that cost usage and time, so that suite runs them only when the change touches a file they
+# exercise. tests/test-bigger-is-better-proofs-cadence.sh holds
 # every rule below.
 #
 #   proofs_exercised_paths     the paths the proofs exercise, one a line; one ending in a slash

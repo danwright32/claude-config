@@ -380,8 +380,8 @@ A job already under way when the guard arrived on a Mac (a branch with an open p
 with a commit in the 14 days before that came after any pull request of its that merged) has a
 pass of its own and is not held; an older branch, or one with no commit since its pull request
 merged, got none, and work picked up again on it needs a pass like any new job. A Mac the guard
-reached before that rule, as the work MacBook is, gave a pass to every branch with commits of its
-own and keeps them, so an old or merged branch there is not held. A
+seeded before that rule keeps the passes it gave, one for every branch with commits of its own,
+so an old or merged branch there is not held. A
 reviewer's branch, a repository kept under a system temp folder (a session's scratchpad
 is one), and an agent's probe in a linked worktree on no branch are written down and never
 refused, though a push from that worktree with no pass is. Put the pass

@@ -326,9 +326,16 @@ async function seedOne($: EngineInterface, r: Repository, job: Job, fresh: Omit<
  */
 export async function seedingNow($: EngineInterface): Promise<boolean> {
   const mark: unknown = await $.store.get(BASELINE_KEY)
-  if (!isFields(mark) || mark.done === true || typeof mark.at !== 'string') return false
-  const at = Date.parse(mark.at)
-  return !Number.isNaN(at) && (await $.clock.now()) - at < BASELINE_RETAKE_MS
+  if (!isFields(mark) || mark.done === true) return false
+  return isSeedingFresh(mark, await $.clock.now())
+}
+
+// Whether the unfinished seeding `mark` records was taken less than BASELINE_RETAKE_MS before
+// `now`. One whose time cannot be read counts as taken long ago: it lets no change through, and
+// the next start takes it over.
+function isSeedingFresh(mark: Record<string, unknown>, now: number): boolean {
+  if (!isTime(mark.at)) return false
+  return now - Date.parse(mark.at) < BASELINE_RETAKE_MS
 }
 
 /**
@@ -344,7 +351,7 @@ export async function seeded($: EngineInterface, cwd: string): Promise<void> {
     const now = await $.clock.now()
     const held = await readAt($, BASELINE_KEY)
     const mark = isFields(held.value) ? held.value : undefined
-    if (mark !== undefined && (mark.done === true || (typeof mark.at === 'string' && now - Date.parse(mark.at) < BASELINE_RETAKE_MS))) return
+    if (mark !== undefined && (mark.done === true || isSeedingFresh(mark, now))) return
     const session = await $.session.id()
     const at = iso(now)
     // Taken at the version read, so of sessions starting together one seeds.

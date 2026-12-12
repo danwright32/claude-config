@@ -333,7 +333,7 @@ test('R14: a dispatch another session recorded passes no builder of this one', K
   expect((await tool($, CLAIM, { issue: 15, path: WT_FILE }, BUILDER)).deny).toBeUndefined()
 })
 
-test('a reviewer on a throwaway branch is never judged, and each such branch is written down once', KIT, async ($, on) => {
+test('a reviewer on any branch under review/ or any branch ending -throwaway is never judged, and each such branch is written down once', KIT, async ($, on) => {
   const w = await app($, on, 'review/4246-2-throwaway')
   await edit(w, $)
   await edit(w, $, `${WT}/src/other.ts`)
