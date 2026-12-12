@@ -11149,7 +11149,8 @@ limit with every process under it, so a program cut leaves nothing running (meas
 
 - A program the judgment started before the wait began keeps its own limit, since `until` is read
   as a program starts. The timer can start a judgment a few milliseconds before a turn's end sets
-  its wait, and then its git ran its full 8 seconds: in 2 of 4 live runs the exit came 3.0 s after
+  its wait, and then its git ran its full 8 seconds: in 2 of 4 `claude -p` runs on Claude Code
+  2.1.346 on 2026-12-11 the exit came 3.0 s after
   the line. The engine has no way to stop a `$.process.run` already running, so a fix changes how a
   judgment starts its programs everywhere, not only at an end.
 - mod-kit's own git reads behind `$.modkit.branch` carry no deadline. They hold the exit too, up
