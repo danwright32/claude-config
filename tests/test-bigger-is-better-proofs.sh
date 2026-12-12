@@ -1,0 +1,202 @@
+#!/usr/bin/env bash
+# The bigger is better guard's refusing paths, each proved once on the REAL Claude Code installed on
+# this Mac (claude-config#4185). The mod's own tests run in `claude plugin test`, whose engine is a
+# stand in: it cannot say that a refusal reaches a real session, that a real subagent's call carries
+# the agent the guard judges by, or that a real picker's answer is the one a claim is taken under.
+#
+# A proof is one headless `claude -p` session in a scratch home, with mod-kit and the guard copied
+# from this checkout as its only mods (the other guards too, for the proof beside them), its model
+# the scripted stand in tests/sleep-real-engine-model.py on 127.0.0.1 with a key that is not a real
+# one, so it spends no tokens and needs no network. tests/bigger-is-better-proofs.py holds the
+# proofs and says what each session is sent. Its repositories are made outside every system temp
+# folder, under ~/.cache, because the guard never refuses a change in a repository under one, and
+# are removed when the suite ends. The proofs are run with git variables that name an unrelated
+# repository, as a push hook hands its children the caller's: a session is given none of them, and
+# the suite checks that repository is left as it was made.
+#
+# What it proves: hold and claim; hold and exempt, with the exemption's line and its record; an
+# exemption crossing its bar; a hold with the area check, ask before saving and the design round
+# guard loaded beside it; the builder's claim; a builder with no dispatch, and one that never
+# claims, each refused; a dispatch that names no issue refused; one agent investigating two items,
+# where a pick on one passes no builder of the other; the merge hold; the away release; the failure
+# line, with git broken and with git too slow to answer; the off switch; the baseline; the
+# three places a change is written down and never refused (a branch ending -throwaway, a
+# repository under a system temp folder, an agent in a linked worktree on no branch); and the push
+# of what an agent built in such a worktree, refused there on no branch and once put on a branch,
+# and not refused from a worktree made again at the same path.
+#
+# What it cannot prove, each being outside a headless session: the turn end hold, which holds only
+# with somebody at the prompt (its recorded run is payload/mods/bigger-is-better/tests/
+# live-run-4181.txt); the exemption line on a real screen and over Remote Control; and a session
+# asleep, which needs scope modes' place record (the mod's own tests hold that one). A hook Claude
+# Code cut is not reached either: with git slowed, the guard's own limit on a program ends the
+# judgment first and the call is let through with the failure said, which is the proof kept here,
+# and tests/test-mod-guard-catch.sh with the mod's own tests hold the cut hook's refusal.
+#
+# It says SUITE-PART-UNMEASURED, never a pass, when it cannot measure: no claude, python3, node or
+# git, a home folder under a system temp folder, or a session that does not finish within its
+# deadline. BIB_PROOFS_CLAUDE, else MODS_CLAUDE, names the claude to run, and one named that is not
+# there fails; with neither it is the one on PATH. BIB_PROOFS_REAL_ENGINE=0 skips.
+# BIB_PROOFS_MOD names another copy of the guard to prove, which is how the suite is seen to fail:
+# given the guard as it was before it refused, the first proof fails. BIB_PROOFS_SHOW=1 prints
+# what every call of every session was answered. Proof names as arguments run only those, and a
+# name that is no proof's fails the run with no proof run.
+set -uo pipefail
+
+DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(cd "$DIR/.." && pwd)"
+. "$ROOT/payload/hooks/lib/suite-deadline.sh" || {
+  echo "FAIL: $(basename "$0"): lib/suite-deadline.sh is missing, so this suite cannot bound its own wall clock. Refusing to run unbounded."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
+suite_deadline_arm || exit $?
+. "$ROOT/payload/hooks/lib/hang-wait.sh" || {
+  echo "FAIL: $(basename "$0"): lib/hang-wait.sh is missing."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
+
+pass=0
+fail=0
+finish() { printf 'SUITE-RESULT passed=%d failed=%d\n' "$pass" "$fail"; [ "$fail" -eq 0 ]; exit $?; }
+unmeasured() { echo "SUITE-PART-UNMEASURED the bigger is better guard's refusing paths on the real Claude Code: $1"; finish; }
+
+[ "${BIB_PROOFS_REAL_ENGINE:-}" = 0 ] && unmeasured "switched off by BIB_PROOFS_REAL_ENGINE=0"
+if [ -n "${BIB_PROOFS_CLAUDE:-}${MODS_CLAUDE:-}" ]; then
+  CLAUDE_BIN="${BIB_PROOFS_CLAUDE:-$MODS_CLAUDE}"
+  if [ ! -x "$CLAUDE_BIN" ]; then
+    echo "FAIL: the claude this run was given to prove the guard with is there ($CLAUDE_BIN is not an executable file)"
+    fail=1
+    finish
+  fi
+else
+  CLAUDE_BIN="$(command -v claude || true)"
+  [ -n "$CLAUDE_BIN" ] && [ -x "$CLAUDE_BIN" ] || unmeasured "there is no claude command to run the engine with"
+fi
+for needed in python3 node git; do
+  command -v "$needed" >/dev/null 2>&1 || unmeasured "there is no $needed"
+done
+VERSION="$("$CLAUDE_BIN" --version 2>/dev/null)"
+VERSION="${VERSION%% *}"
+MOD="${BIB_PROOFS_MOD:-$ROOT/payload/mods/bigger-is-better}"
+[ -f "$MOD/hooks/register.ts" ] || { echo "FAIL: the guard to prove is at $MOD (it holds no hooks/register.ts)"; fail=1; finish; }
+
+# The guard's own rule for a system temp folder (hooks/watcher.ts TEMP), which the proofs' own
+# repositories must stand outside.
+in_temp() { local re='^(/private)?/(tmp|var/tmp|var/folders/[^/]+/[^/]+/T)(/|$)'; [[ $1 =~ $re ]]; }
+CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/claude-config"
+in_temp "$CACHE" && unmeasured "$CACHE is under a system temp folder, where the guard refuses no change"
+mkdir -p "$CACHE" || unmeasured "$CACHE could not be made"
+WORK="$(mktemp -d "$CACHE/bigger-is-better-proofs.XXXXXX")" || unmeasured "no folder could be made under $CACHE"
+TEMP="$(mktemp -d "${TMPDIR:-/tmp}/test-bigger-is-better-proofs.XXXXXX")"
+for made in "$WORK" "$TEMP"; do
+  case "${made%/}" in
+    ''|/|"${HOME%/}"|"${CACHE%/}") echo "FAIL: refusing to run: a throwaway directory came back as '$made'."; fail=1; finish ;;
+  esac
+done
+MODEL_PID=""
+cleanup() {
+  if [ -n "$MODEL_PID" ]; then { kill "$MODEL_PID"; wait "$MODEL_PID"; } 2>/dev/null; fi
+  if [ "${BIB_PROOFS_KEEP:-}" = 1 ]; then echo "kept: $WORK and $TEMP"; else rm -rf "$WORK" "$TEMP"; fi
+}
+trap cleanup EXIT
+
+# Copies, so the types the engine lays into a loaded mod's folder never land in the checkout.
+mkdir -p "$TEMP/mods"
+for m in mod-kit session-registry area-check ask-before-saving design-round-guard; do
+  cp -R "$ROOT/payload/mods/$m" "$TEMP/mods/$m" || unmeasured "payload/mods/$m could not be copied to $TEMP"
+done
+cp -R "$MOD" "$TEMP/mods/bigger-is-better" || unmeasured "$MOD could not be copied to $TEMP"
+
+# The offer every proof makes is the mod's own fixture of two versions, never a copy of it.
+node --experimental-strip-types --no-warnings -e "import(process.argv[1]).then(m => console.log(JSON.stringify(m.TWO)))" \
+  "$ROOT/payload/mods/bigger-is-better/tests/fixtures.ts" >"$TEMP/offer.json" 2>"$TEMP/offer.err" \
+  || { echo "FAIL: the offer of two versions was read from the mod's fixtures ($(tr '\n' ' ' <"$TEMP/offer.err" | cut -c1-300))"; fail=1; finish; }
+
+# A name that is no proof's must fail the run by name: skipped, a run asked for one misspelled
+# proof would run nothing and report nothing failing. Given no claude and no model, so a script
+# that went on to the named proof beside it would fail that proof and not start a session.
+mkdir -p "$WORK/unknown-name"
+unknown_out="$(python3 "$DIR/bigger-is-better-proofs.py" "$WORK/unknown-name" "$TEMP/mods" "$TEMP/no-claude" 0 "$HANG_S" "$TEMP/offer.json" off-switch no-such-proof 2>&1)"
+unknown_rc=$?
+if [ "$unknown_rc" -ne 0 ] && [ "$(grep -c '^FAIL: ' <<<"$unknown_out")" = 1 ] && grep -q '^FAIL: .*no-such-proof' <<<"$unknown_out" \
+  && ! grep -q '^FAIL: .*off-switch: ' <<<"$unknown_out" && ! grep -qE '^(ok|UNMEASURED): ' <<<"$unknown_out" && grep -qx 'PROOFS passed=0 failed=1' <<<"$unknown_out"; then
+  pass=$((pass + 1))
+  echo "ok: a proof name that matches no proof fails the run by name, and no proof runs"
+else
+  fail=$((fail + 1))
+  echo "FAIL: a proof name that matches no proof fails the run by name, and no proof runs (exit $unknown_rc: $(tr '\n' ' ' <<<"$unknown_out" | cut -c1-400))"
+fi
+
+# An unrelated repository this run's git variables name, as a push hook's name the caller's to
+# every child it starts. A session handed them would run its git there, not in its own fixture.
+decoy_git() { env -i HOME="$TEMP/decoy-home" PATH="$PATH" GIT_CONFIG_NOSYSTEM=1 git -C "$TEMP/decoy" -c user.name=proof -c user.email=proof@example.com "$@"; }
+decoy_state() { decoy_git rev-parse HEAD && decoy_git for-each-ref && decoy_git worktree list --porcelain && decoy_git status --porcelain && ls -A "$TEMP/decoy" "$TEMP/decoy/.git"; }
+mkdir -p "$TEMP/decoy" "$TEMP/decoy-home"
+{ decoy_git init -q -b main && echo "not the proofs' own" >"$TEMP/decoy/unrelated.txt" && decoy_git add unrelated.txt && decoy_git commit -q -m unrelated; } >"$TEMP/decoy.err" 2>&1 \
+  || unmeasured "the unrelated repository could not be made ($(tr '\n' ' ' <"$TEMP/decoy.err" | cut -c1-300))"
+decoy_before="$(decoy_state 2>&1)" || unmeasured "the unrelated repository could not be read ($(tr '\n' ' ' <<<"$decoy_before" | cut -c1-300))"
+
+# The environment a session is given holds none of the caller's git variables, read from the
+# script's own builder with them set as this run sets them below. The program is read outside the
+# substitution, which bash 3.2 cannot parse around a here document holding a quote (#1690).
+IFS= read -r -d '' env_prog <<'PY' || true
+import importlib.util
+import sys
+sys.argv = sys.argv[1:]
+spec = importlib.util.spec_from_file_location('proofs', sys.argv[0])
+proofs = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(proofs)
+given = proofs.session_env('/scratch/home', ('mod-kit',), {'PATH': '/proof/bin'})
+print('git variables handed on: ' + (', '.join(sorted(k for k in given if k.startswith('GIT_'))) or 'none'))
+print('HOME=' + given.get('HOME', '') + ' PATH=' + given.get('PATH', ''))
+PY
+env_out="$(GIT_DIR="$TEMP/decoy/.git" GIT_INDEX_FILE="$TEMP/decoy/.git/index" GIT_WORK_TREE="$TEMP/decoy" GIT_AUTHOR_NAME=caller \
+  python3 -c "$env_prog" "$DIR/bigger-is-better-proofs.py" "$WORK/unknown-name" "$TEMP/mods" "$TEMP/no-claude" 0 "$HANG_S" "$TEMP/offer.json" 2>&1 </dev/null)"
+if [ "$env_out" = "git variables handed on: none
+HOME=/scratch/home PATH=/proof/bin" ]; then
+  pass=$((pass + 1))
+  echo "ok: a session is handed none of the caller's git variables, and keeps its own home and the proof's own PATH"
+else
+  fail=$((fail + 1))
+  echo "FAIL: a session is handed none of the caller's git variables, and keeps its own home and the proof's own PATH ($(tr '\n' ' ' <<<"$env_out" | tail -c 400))"
+fi
+named_pass=$pass
+named_fail=$fail
+
+python3 "$DIR/sleep-real-engine-model.py" "$TEMP/model.port" "$TEMP/model.log" &
+MODEL_PID=$!
+hang_wait '[ -s "$TEMP/model.port" ]'
+[ -s "$TEMP/model.port" ] || unmeasured "the stand in model did not start within ${HANG_S}s"
+
+echo "Proving on Claude Code $VERSION: one headless session a proof, a stand in model and a ${HANG_S}s deadline each."
+# Read whole before the loop, so the script is a child this shell waits for (#2040).
+proofs_out="$(GIT_DIR="$TEMP/decoy/.git" GIT_INDEX_FILE="$TEMP/decoy/.git/index" GIT_WORK_TREE="$TEMP/decoy" BIB_PROOFS_TEMP="$TEMP/repositories" \
+  python3 "$DIR/bigger-is-better-proofs.py" "$WORK" "$TEMP/mods" "$CLAUDE_BIN" "$(cat "$TEMP/model.port")" "$HANG_S" "$TEMP/offer.json" "$@" 2>&1)"
+while IFS= read -r line; do
+  case "$line" in
+    '') ;;
+    'ok: '*) pass=$((pass + 1)); echo "$line" ;;
+    'FAIL: '*) fail=$((fail + 1)); echo "$line" ;;
+    'UNMEASURED: '*) echo "SUITE-PART-UNMEASURED ${line#UNMEASURED: } on Claude Code $VERSION" ;;
+    'PROOFS '*) counted="$line" ;;
+    *) echo "$line" ;;
+  esac
+done <<EOF
+$proofs_out
+EOF
+# A run the script did not finish printed no count: said as a failure, never as nothing failing.
+if [ "${counted:-}" != "PROOFS passed=$((pass - named_pass)) failed=$((fail - named_fail))" ]; then
+  echo "FAIL: the proofs ran to their end (the script counted '${counted:-nothing}', and this suite read $((pass - named_pass)) passed and $((fail - named_fail)) failed)"
+  fail=$((fail + 1))
+fi
+decoy_after="$(decoy_state 2>&1)"
+if [ "$decoy_after" = "$decoy_before" ]; then
+  pass=$((pass + 1))
+  echo "ok: the unrelated repository this run's git variables named is as it was made"
+else
+  fail=$((fail + 1))
+  echo "FAIL: the unrelated repository this run's git variables named is as it was made (before: $(tr '\n' ' ' <<<"$decoy_before" | cut -c1-300) after: $(tr '\n' ' ' <<<"$decoy_after" | cut -c1-300))"
+fi
+finish

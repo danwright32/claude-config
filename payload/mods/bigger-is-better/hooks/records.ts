@@ -105,6 +105,33 @@ export const READ_SCRIPT = 'if [ -e "$1" ]; then cat "$1"; fi'
 /** The call that prints `file` in `dir`. */
 export const readArgv = (dir: string, file: string): string[] => ['/bin/sh', '-c', READ_SCRIPT, MOD, `${dir}/${file}`]
 
+/**
+ * Prints each session among $2 onward that an events file in the folder $1 holds a line of, one to
+ * a line, the files moved aside by a rotation included. A session counts only where a line is its
+ * own, named at the head of the line as lineOf writes it, never where another session's line
+ * names it further in. The file being written to is read first, since a session at work has a
+ * line there. A file that cannot be read fails the call: a session whose lines were not read must
+ * never pass for one that wrote none. Each session is a word of letters, digits and dashes.
+ */
+export const SEEN_SCRIPT = [
+  'd=$1; shift',
+  'for s in "$@"; do',
+  '  for f in "$d/events.jsonl" "$d"/rotated/*.events.jsonl; do',
+  '    [ -f "$f" ] || continue',
+  '    grep -q -e "^{\\"v\\":[0-9]*,\\"kind\\":\\"[^\\"]*\\",\\"at\\":\\"[^\\"]*\\",\\"session\\":\\"$s\\"" "$f"; rc=$?',
+  '    if [ "$rc" -eq 0 ]; then printf "%s\\n" "$s"; break; fi',
+  '    if [ "$rc" -ne 1 ]; then echo "$f could not be read" >&2; exit 1; fi',
+  '  done',
+  'done',
+  'exit 0',
+].join('\n')
+
+/** The call that prints which of `sessions` the events files in `dir` hold a line of. */
+export const seenArgv = (dir: string, sessions: readonly string[]): string[] => ['/bin/sh', '-c', SEEN_SCRIPT, MOD, dir, ...sessions]
+
+/** How a session is named where it is handed to a shell call: a word of letters, digits and dashes. */
+export const SESSION_WORD = /^[A-Za-z0-9-]{1,100}$/
+
 export type Lines = { lines: Record<string, unknown>[]; unread: number }
 
 /**
@@ -270,6 +297,21 @@ export async function readRecords($: EngineInterface, file: string): Promise<Lin
   if (r.exitCode !== 0) throw new Error(`${file} could not be read: ${firstLine(r.stderr) || `exit ${r.exitCode}`}`)
   if (r.isStdoutTruncated) throw new Error(`${file} holds more than could be read whole`)
   return linesIn(r.stdout)
+}
+
+/**
+ * Which of `sessions` have a line of their own in the events file, the files a rotation moved
+ * aside included. It throws when a file cannot be read, and for a session that is no SESSION_WORD.
+ */
+export async function sessionsSeen($: EngineInterface, sessions: readonly string[]): Promise<Set<string>> {
+  if (sessions.length === 0) return new Set()
+  const odd = sessions.find(s => !SESSION_WORD.test(s))
+  if (odd !== undefined) throw new Error(`a session is named ${JSON.stringify(odd).slice(0, 60)}, which is no session's id`)
+  const { dir } = await folderOf($)
+  const { r } = await started($, seenArgv(dir, sessions), { timeoutMs: READ_MS })
+  if (r.exitCode !== 0) throw new Error(`${EVENTS} could not be searched: ${firstLine(r.stderr) || `exit ${r.exitCode}`}`)
+  if (r.isStdoutTruncated) throw new Error(`the search of ${EVENTS} printed more than could be read whole`)
+  return new Set(r.stdout.split('\n').filter(Boolean))
 }
 
 // The errors file's line for one failure, by a write of its own. Never throws. It answers the

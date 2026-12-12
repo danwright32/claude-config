@@ -95,10 +95,40 @@ test('the review says what it counted: each file by its lines, the days in US Ea
   expect(out).toContain('The mod loaded in 10 session starts.')
 })
 
-test('a hold line nothing has written prints as not measured, never as zero', () => {
-  expect(NOT_WRITTEN_YET).toContain('held')
-  expect(printed()).toContain('  Held: not measured (nothing writes a hold line until the guard refuses a change).')
-  expect(printed().some(l => l.startsWith('  Held: 0'))).toBe(false)
+test('with no hold line in the records holds print as zero: the guard refuses a first change with no pass and writes each one down, so no line is no hold', () => {
+  expect(NOT_WRITTEN_YET).not.toContain('held')
+  expect(printed()).toContain('  Held: 0.')
+  expect(printed().some(l => l.includes('Held: not measured'))).toBe(false)
+})
+
+test('a change let through where it would have been held is counted by why it was let through, in its window, and printed by the review', () => {
+  const through = (at: number, session: string, why: string) => rec('let-through', at, session, { subject: X, tool: 'Edit', file: 'src/report.ts', why, held: 'no-pass', agent: null })
+  const events = read([
+    rec('loaded', NOW - 9 * DAY, 's0', { cwd: '/w/app' }),
+    through(NOW - 9 * DAY, 's0', 'asleep'),
+    through(NOW - 3 * DAY, 's1', 'asleep'),
+    through(NOW - 2 * DAY, 's2', 'asleep'),
+    through(NOW - DAY, 's3', 'baseline-seeding'),
+    through(NOW - HOUR, 's4', 'a reason of a later format'),
+  ])
+  const records: Records = { decisions: MISSING, events, errors: MISSING }
+  expect(tally(records, NONE_EXEMPT, { now: NOW, since: NOW - 7 * DAY }).letThrough).toEqual({ asleep: 2, seeding: 1, other: 1 })
+  expect(tally(records, NONE_EXEMPT, { now: NOW }).letThrough).toEqual({ asleep: 3, seeding: 1, other: 1 })
+  expect(printed(records, NONE_EXEMPT, NOW - 7 * DAY)).toContain("  Let through where it would have held: 2 while the Mac was asleep, 1 while this Mac's baseline was being seeded, 1 for a reason this script does not know.")
+  expect(printed()).toContain("  Let through where it would have held: 0 while the Mac was asleep, 0 while this Mac's baseline was being seeded.")
+})
+
+test('a session started with the off switch set is counted in its window, printed by the review, and named by the weekly line as something to look into', () => {
+  const off = (at: number, session: string) => [rec('loaded', at, session, { cwd: '/w/app' }), rec('switched-off', at, session, { by: 'CLAUDE_BIGGER_IS_BETTER_OFF' })]
+  const events = read([...off(NOW - 9 * DAY, 's0'), ...off(NOW - 2 * DAY, 's1'), ...off(NOW - DAY, 's2'), rec('loaded', NOW - HOUR, 's3', { cwd: '/w/app' })])
+  const records: Records = { decisions: MISSING, events, errors: MISSING }
+  expect(tally(records, NONE_EXEMPT, { now: NOW, since: NOW - 7 * DAY }).switchedOff).toBe(2)
+  expect(tally(records, NONE_EXEMPT, { now: NOW }).switchedOff).toBe(3)
+  expect(printed(records, NONE_EXEMPT, NOW - 7 * DAY)).toContain('Its refusal at the first change was switched off in 2 of those session starts (CLAUDE_BIGGER_IS_BETTER_OFF was set).')
+  expect(printed().some(l => l.includes('switched off'))).toBe(false)
+  expect(weeklyLine(records, NOW)).toBe(
+    'Bigger is better guard, the last 7 days on this Mac: 2 session starts with its refusal at the first change switched off (CLAUDE_BIGGER_IS_BETTER_OFF was set). Ask this session to run the review and go through these with you: node --experimental-strip-types --no-warnings ~/.claude/hooks/lib/bigger-is-better-review.mjs',
+  )
 })
 
 test('what followed each would have held line is counted by the session and subject it was written for, once however many tools were held', () => {
@@ -189,13 +219,13 @@ test('a release and a dispatched agent claim under it are one release, and an ur
     rec('exempt', NOW - 2 * DAY + MIN, 's8', { reason: 'urgent patch', why: 'Sign in fails for every agent.', kindOfWork: 'bug fix', subject: agent, lasting: false, owed: 'q4', issue: 18, agent: 'a1' }),
   ]
   const out = printed({ ...RECORDS, decisions: read(more) })
-  expect(out).toContain('  Left out of the picks: 1 release, seeded passes not measured (nothing writes a line for one yet), 0 picks whose job was offered again.')
+  expect(out).toContain('  Left out of the picks: 1 release, 0 seeded passes, 0 picks whose job was offered again.')
   expect(out).toContain('  By reason: small mechanical edit 2, notes or docs only 1, urgent patch 1.')
 })
 
-test('a seeded pass nothing has written prints as not measured, never as zero', () => {
-  expect(NOT_WRITTEN_YET).toContain('seeded')
-  expect(printed()).toContain('  Left out of the picks: 1 release, seeded passes not measured (nothing writes a line for one yet), 0 picks whose job was offered again.')
+test('with no seeded line in the records seeded passes print as zero: the baseline writes a line for each pass it seeds, so no line is no seeded pass', () => {
+  expect(NOT_WRITTEN_YET).not.toContain('seeded')
+  expect(printed()).toContain('  Left out of the picks: 1 release, 0 seeded passes, 0 picks whose job was offered again.')
 })
 
 test('a pick written twice for one offer is one pick', () => {
@@ -459,7 +489,7 @@ test('#4744: a job offered again and answered again counts as one pick, while a 
   const t = tally({ decisions: read(lines), events: MISSING, errors: MISSING }, NONE_EXEMPT, { now: NOW })
   expect(t.pairs.map(p => [p.kindOfWork, p.whatItIsFor, p.asked, p.bigger, p.noResult])).toEqual([['new feature', 'customer screen', 2, 4, 4]])
   expect(t.offeredAgain).toBe(2)
-  expect(reviewLines(t)).toContain('  Left out of the picks: 0 releases, seeded passes not measured (nothing writes a line for one yet), 2 picks whose job was offered again.')
+  expect(reviewLines(t)).toContain('  Left out of the picks: 0 releases, 0 seeded passes, 2 picks whose job was offered again.')
   // The same lines with nothing said to be replaced count every pick.
   const plain = lines.map(l => l.replace(/,"replaced":\[[^\]]*\]/, ''))
   const before = tally({ decisions: read(plain), events: MISSING, errors: MISSING }, NONE_EXEMPT, { now: NOW })

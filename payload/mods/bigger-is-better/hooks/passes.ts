@@ -539,6 +539,8 @@ export const PASS_PREFIX = 'pass:'
 const SWEPT_KEY = 'sweep:last'
 /** The key a subject's pass is kept under: its subject, and its session too where it does not last past one. */
 export const passKey = async (subject: string, lasting: boolean, session: string): Promise<string> => `${PASS_PREFIX}${await sha256(lasting ? subject : `${subject}\n${session}`)}`
+/** The key the pass seeded for a branch under way before the guard refused is kept under: its branch's alone, whichever session works there and whether or not the branch names an issue. */
+export const seededKey = (subject: string): Promise<string> => passKey(subject, true, '')
 
 type Held = { key: string; version: number; pass?: Pass }
 
@@ -882,11 +884,15 @@ export async function passFor($: EngineInterface, subject: Subject, agent: strin
   const places: [string, string][] = [[subject.key, await passKey(subject.key, subject.lasting, session)]]
   for (const n of subject.issues) places.push([issueSubject(subject.main, n), await passKey(issueSubject(subject.main, n), true, session)])
   if (subject.branch === null && agent !== null) for (const name of await claimedOnNoBranch($, subject.main, agent, session)) places.push([name, await passKey(name, true, session)])
+  // A branch that names no issue keeps its own pass for one session only, so the pass seeded for it
+  // before the guard refused is read from the key that pass alone is written under.
+  const seededAt = subject.branch !== null && !subject.lasting ? await seededKey(subject.key) : undefined
+  if (seededAt !== undefined) places.push([subject.key, seededAt])
   let found: { pass: Pass; key: string } | undefined
   let ended = false
   for (const [name, key] of places) {
     const held = await heldAt($, key, name)
-    if (held.pass === undefined) continue
+    if (held.pass === undefined || (key === seededAt && held.pass.kind !== 'predates-guard')) continue
     if (!live(held.pass) || !(await pairingStands($, held.pass))) ended = true
     else if (found === undefined || (held.pass.kind === 'claimed' && found.pass.kind !== 'claimed')) found = { pass: held.pass, key }
   }

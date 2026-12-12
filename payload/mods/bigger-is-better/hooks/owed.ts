@@ -1,7 +1,8 @@
 // The owed feature: a job that goes ahead before Dan chose between two versions, and the question
 // the guard owes him for it afterwards. Two tools write such a job. `urgent` passes a patch for
 // something broken in production at once. `release` passes a job as it was asked for while nobody
-// can answer the offer: Dan away, the Mac asleep, or a session with nobody at the prompt.
+// can answer the offer: the Mac asleep, or a session with nobody at the prompt. Scope modes saying
+// Dan is away passes nothing for a session at the prompt (`releaseAbsence` says why).
 //
 // Each writes its question to the store first, reads it back, and only then writes the pass, so a
 // pass is never given with no question behind it. A question is kept under `owed:<id>`, outlives
@@ -729,7 +730,7 @@ export const RELEASE_SCHEMA = {
   required: ['offer', 'path'],
 }
 export const RELEASE_DESCRIPTION =
-  `Pass a job as it was asked for while nobody can answer its offer: Dan away, the Mac asleep, or a session with nobody at the prompt. Make the offer with ${OFFER_TOOL} first. ` +
+  `Pass a job as it was asked for while nobody can answer its offer: the Mac asleep, or a session with nobody at the prompt. Make the offer with ${OFFER_TOOL} first. ` +
   'The guard keeps the bigger version as a question for his return and passes only the version he asked for. A release is no pick. ' +
   'With Dan at the prompt it is refused: ask him. Only the main session releases.'
 
@@ -1040,8 +1041,8 @@ type Scope = {
 }
 type Live = { verdict: (q: { repo: string; pr: number }) => Promise<{ state?: unknown } | null> }
 
-// What scope modes says, or that it is not loaded, or that it could not answer. Never throws.
-async function scopeSays($: EngineInterface, what: 'isAsleep' | 'isAway'): Promise<boolean | 'not-loaded' | 'unread'> {
+/** What scope modes says, or that it is not loaded, or that it could not answer. Never throws. */
+export async function scopeSays($: EngineInterface, what: 'isAsleep' | 'isAway'): Promise<boolean | 'not-loaded' | 'unread'> {
   try {
     if (what === 'isAsleep') return (await ($ as unknown as { scopeModes: Scope }).scopeModes.isAsleep()) === true
     return (await ($ as unknown as { scopeModes: Scope }).scopeModes.isAway()) === true
@@ -1067,6 +1068,21 @@ export async function absence($: EngineInterface): Promise<{ absent: Absent | nu
   const start = headless === null ? 'no session start has said whether anybody is at the prompt' : 'the session start said somebody is at the prompt'
   const scope = asleep === 'not-loaded' ? 'scope modes is not loaded, which reads as home and awake' : asleep === 'unread' || away === 'unread' ? 'scope modes could not answer, which reads as home and awake' : 'scope modes says Dan is home and awake'
   return { absent: null, read: `${start}, and ${scope}`, headless }
+}
+
+/** The issue that has scope modes take its away switch from Dan alone. */
+export const AWAY_ISSUE = '#5019'
+
+/**
+ * Who a release rests on being gone: `absence`, with one reading set aside. A session's own
+ * command can make scope modes say Dan is away, so until AWAY_ISSUE lands that reading passes
+ * nothing, and only a session with nobody at the prompt counts as away. `away` is set where that
+ * reading was the one set aside.
+ */
+export async function releaseAbsence($: EngineInterface): Promise<{ absent: Exclude<Absent, 'away'> | null; read: string; headless: boolean | null; away: boolean }> {
+  const who = await absence($)
+  if (who.absent !== 'away') return { absent: who.absent, read: who.read, headless: who.headless, away: false }
+  return { absent: null, read: `${who.read}, and until scope modes takes that from Dan alone (${AWAY_ISSUE}) only a session with nobody at the prompt counts as away`, headless: who.headless, away: true }
 }
 
 // ---- A job's own question put into words ----
@@ -1795,7 +1811,15 @@ async function takeRelease($: EngineInterface, input: Record<string, unknown>, c
   if (s.state === 'declined')
     return refused($, 'release', 'declined', `Offer ${offer} was closed with no pick: Dan does not accept that there is no bigger version. Work out a bigger version and make a new offer with ${OFFER_TOOL}.`, { offer })
   if (s.session !== session) return refused($, 'release', 'another-session', `Offer ${offer} was made in another session, and a release passes a job this session offered. Make the offer again here with ${OFFER_TOOL}.`, { offer })
-  const who = await absence($)
+  const who = await releaseAbsence($)
+  if (who.away)
+    return refused(
+      $,
+      'release',
+      'away-at-the-prompt',
+      `Scope modes says Dan is away, and this session is at the prompt, so nothing is released: until scope modes takes that switch from Dan alone (${AWAY_ISSUE}), only a session with nobody at the prompt counts as away. Leave the offer waiting for his pick, and carry on with work that needs none.`,
+      { offer, read: who.read },
+    )
   if (who.absent === null)
     return refused($, 'release', 'at-the-prompt', `Dan is at the prompt, so nothing is released: ask him with the call the offer tool handed over, and build what he picks. What the guard read: ${who.read}.`, { offer, read: who.read })
   const absent = who.absent

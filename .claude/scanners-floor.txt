@@ -20,6 +20,7 @@ payload/hooks/test-checkout-root.sh
 payload/hooks/test-db-write-ask-git-fails.sh
 payload/hooks/test-embedded-python-quotes.sh
 payload/hooks/test-fail-margin.sh
+payload/hooks/test-fifo-gate.sh
 payload/hooks/test-hand-rolled-heredoc-marker.sh
 payload/hooks/test-hand-rolled-wait.sh
 payload/hooks/test-hand-written-lib-list.sh
