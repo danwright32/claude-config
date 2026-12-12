@@ -394,7 +394,7 @@ elif mode == "end-between-check-and-pipes":
             made.wait(10)
         return names
 
-    def mkfifo(path, *a, **kw):
+    def mkfifo(helper_pipe_path, *a, **kw):
         if not killed:
             killed.append(True)
             os.kill(h.proc.pid, signal.SIGKILL)
@@ -402,7 +402,7 @@ elif mode == "end-between-check-and-pipes":
             # the folder, and waiting would only wait out the bound.
             if not h.cond._is_owned():
                 listed.wait(10)
-        real_mkfifo(path, *a, **kw)
+        real_mkfifo(helper_pipe_path, *a, **kw)
         made.set()
     os.listdir, os.mkfifo = listdir, mkfifo
     try:

@@ -404,6 +404,19 @@ check "#5036 a pipe made outside the helper is told where to go" \
 check "#5036 an unheld pipe the list does not name is refused as that" \
   "payload/hooks/test-words.sh:9: an unheld pipe that payload/hooks/lib/fifo-gate-exceptions.tsv does not name with its reason" "$found"
 check "#5036 and a name listed as a plain pipe does not pass an unheld one" "payload/hooks/test-words.sh:11: an unheld pipe" "$found"
+# An entry passes its own lines and no other line of its file: a line added later that holds the
+# word and none of the file's listed names is refused, and so is one whose name only contains a
+# listed name.
+{
+  printf '%s\n' "def $_MK(helper_pipe_path, *a, **kw):"
+  printf '%s\n' "    real_$_MK(helper_pipe_path, *a, **kw)"
+  printf '%s\n' "os.$_MK(path + \".late\")"
+  printf '%s\n' "os.$_MK(other_helper_pipe_path)"
+} > "$P/payload/hooks/test-standin.sh"
+printf 'raw\tpayload/hooks/test-standin.sh\thelper_pipe_path\ta probe\n' > "$P/list-standin.tsv"
+found="$(printf 'payload/hooks/test-standin.sh\n' | python3 "$SCAN" --root "$P" --list "$P/list-standin.tsv")"; rc=$?
+check_eq "#5036 a line added to a listed file that holds the word and none of its listed names is refused, and the listed lines pass" \
+  "1|test-standin.sh:3 test-standin.sh:4" "$rc|$(printf '%s\n' "$found" | sed -n 's|^payload/hooks/\([^:]*:[0-9]*\):.*|\1|p' | paste -sd ' ' -)"
 # The list is held to the tree: an entry no line answers to, an entry for a file that is not there,
 # and a line that is no entry are each named, and a list that cannot be read is a scan that judged
 # nothing.
