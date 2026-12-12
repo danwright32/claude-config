@@ -755,10 +755,11 @@ cost_out="$(HOOK_TESTS_ROOT="$CG" HOOK_TESTS_TIMINGS="$CG/store" HOOK_TESTS_FLAK
     && grep -qE 'cost ceiling 2s .*1 of 2 suite\(s\) of this part measured, the slowest t/test-quick\.sh at [0-2]s' <<< "$cost_out"; } \
   && check "#3575 a part judges the wall clock it read, never a figure ranked up from an older record's share" ok \
   || check "#3575 a part judges the wall clock it read, never a figure ranked up from an older record's share" "rc=$cost_rc: $(grep -iE 'ceiling|took|NOT MEASURED|FAILED' <<< "$cost_out" | tr '\n' ' ')"
-# #4987: SUITE_WALL_TIMEOUT arms every suite with one raised limit for one run, as the nightly run at a
-# shifted clock does because its preload makes every suite slower. The ceiling is half the limit the
-# suites were armed with, so it judges that raised limit; one that is not a whole number above zero
-# leaves nothing to judge against, and that is a red.
+# #4987: SUITE_WALL_TIMEOUT arms every suite with one raised limit for one run, as a run by hand may
+# set it; no workflow sets it (wall_set_by below refuses one that does), and the nightly run at a
+# shifted clock raises its limits with SUITE_WALL_SCALE instead, tested after these. The ceiling is
+# half the limit the suites were armed with, so it judges that raised limit; one that is not a whole
+# number above zero leaves nothing to judge against, and that is a red.
 printf '#!/usr/bin/env bash\nsleep 3\necho "SUITE-RESULT passed=1 failed=0"\n' > "$CG/t/test-slow.sh"
 git -C "$CG" add t
 HOOK_TESTS_ROOT="$CG" HOOK_TESTS_TIMINGS= HOOK_TESTS_DEAL=1 bash "$CG/hooks/run-all-tests.sh" > "$CG/deal3.tsv" 2>/dev/null
