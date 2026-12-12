@@ -2757,10 +2757,11 @@ PASSED_KEEP=0
 
 # --- #4969: the gate's work grows with the files a push carries by work in the shell ----------
 # Claude Code stops a hook at its 120 second limit (a setting, not measured) and refuses the push
-# with no reason, so the work
-# before a reading must not start programs per pattern or rescan the whole diff for each file.
-# Every program the gate starts is counted through stand ins that log their name, on a push of 10
-# files and on one of 70: the 60 more files may cost fewer than two programs each.
+# with no reason, so the work before a reading must not start programs per pattern or rescan the
+# whole diff for each file. The programs named in the list below are counted, each through a stand
+# in that logs its name, on a push of 10 files and on one of 70: the 60 more files may cost fewer
+# than two of them each. A program not in the list is not counted. Both runs must be let through
+# and count at least one program, or nothing was measured and the check fails.
 SHIM_4969="$TMPROOT/shim-4969"; mkdir -p "$SHIM_4969"
 for prog in grep awk sed cut tr wc cat head tail paste sort uniq python3 mktemp rm comm xargs; do
   printf '#!/bin/bash\nprintf "%%s\\n" "${0##*/}" >> "$SHIM_4969_LOG"\nPATH="$SHIM_4969_REAL"\nexec "${0##*/}" "$@"\n' > "$SHIM_4969/$prog"
@@ -2780,7 +2781,7 @@ seed_many_4969() {   # $1 = repo  $2 = how many source files, each with a test f
     git commit -qm "add many"
   ) >/dev/null 2>&1
 }
-programs_4969() {   # $1 = how many source files; prints the programs the gate started
+programs_4969() {   # $1 = how many source files; prints how many listed programs the gate started, nothing when the push was not let through
   local w log
   w="$(mk_repo)"; seed_many_4969 "$w" "$1"
   log="$TMPROOT/shim-4969-$1.log"; : > "$log"
@@ -2789,14 +2790,19 @@ programs_4969() {   # $1 = how many source files; prints the programs the gate s
     run_hook "$w" "git push" "$SHIM_4969:$PATH_STUB"
   if [ "$CODE" != 0 ]; then
     echo "#4969 the push of $1 source files and their tests was not let through (exit $CODE): $ERR" >&2
-    echo 0; return 0
+    return 1
   fi
   wc -l < "$log" | tr -d ' '
 }
-small_4969="$(programs_4969 5)"
-large_4969="$(programs_4969 35)"
-if [ "$small_4969" -gt 0 ] && [ $(( large_4969 - small_4969 )) -lt 120 ]; then pass=$((pass+1))
-else fail=$((fail+1)); echo "FAIL: #4969 the gate started $small_4969 programs for a push of 10 files and $large_4969 for one of 70, so the 60 more files cost $(( (large_4969 - small_4969) / 60 )) or more programs each, where fewer than 2 each was expected"; fi
+small_4969="$(programs_4969 5)" || small_4969=""
+large_4969="$(programs_4969 35)" || large_4969=""
+case "$small_4969:$large_4969" in
+  *[!0-9:]*|:*|*:|0*|*:0*)
+    fail=$((fail+1)); echo "FAIL: #4969 a run was not let through or counted no program (10 files: [$small_4969], 70 files: [$large_4969]), so nothing was measured" ;;
+  *)
+    if [ $(( large_4969 - small_4969 )) -lt 120 ]; then pass=$((pass+1))
+    else fail=$((fail+1)); echo "FAIL: #4969 the gate started $small_4969 programs for a push of 10 files and $large_4969 for one of 70, so the 60 more files cost $(( (large_4969 - small_4969) / 60 )) or more programs each, where fewer than 2 each was expected"; fi ;;
+esac
 
 # --- #4969: the gate keeps to its deadline while it reads the files, not only before a reading --
 # With the deadline gone before the files are read, it refuses at once saying where it stopped,

@@ -36,7 +36,7 @@ fi
 
 # Defined exactly once each. bash keeps the last definition of a function without a word, so a second
 # copy spliced in by a bad merge would win silently (claude-config#440, the push-scope precedent).
-for fn in is_source is_test; do
+for fn in sc__match is_source is_test; do
   n="$(grep -cE "^$fn\(\) \{" "$LIB")"
   if [ "$n" = "1" ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: $fn defined $n times in the lib, expected 1"; fi
 done

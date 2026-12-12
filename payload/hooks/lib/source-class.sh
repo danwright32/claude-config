@@ -17,10 +17,11 @@
 # expression, matched as `grep -E` matches one line, and the ones marked i without regard to case,
 # as `grep -Ei`.
 #
-# Each function is defined exactly once; test-source-class.sh fails on a second definition, because
-# bash keeps the last one without a word (the push-scope.sh precedent, claude-config#440). Both are
-# pure but for BASH_REMATCH, which every match sets: they read the one path argument and return,
-# and leave nocasematch as they found it.
+# Each of the three functions (sc__match, is_source, is_test) is defined exactly once;
+# test-source-class.sh fails on a second definition, because bash keeps the last one without a word
+# (the push-scope.sh precedent, claude-config#440). All three read only their arguments. The one
+# shell state they change is BASH_REMATCH, which every match sets: sc__match turns nocasematch on
+# or off for its match and puts it back as it found it before returning.
 
 # 0 when the text matches the pattern, as `grep -Eq` (s) or `grep -Eiq` (i) reading the text would:
 # a text of several lines matches when any one line does.
