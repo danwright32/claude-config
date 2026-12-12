@@ -175,7 +175,13 @@ jobs:
       - name: Record when the job started
         run: echo "HOOK_TESTS_JOB_STARTED=$(date +%s)" >> "$GITHUB_ENV"
 
+      # The whole history, as tests.yml's parts check out: the drafts gate's cost cases are held to a
+      # share over the gate at a reference commit, run in the same job and so under the same preload.
+      # Shallow, that commit is missing, and they fall back to fixed limits the preload's own cost
+      # pushes past (claude-config#4987).
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
 
       # The store the deal was made from, by its exact key, so the launch order and the sync suite's
       # shards are dealt from the same numbers in every part. A cold deal restored nothing, and

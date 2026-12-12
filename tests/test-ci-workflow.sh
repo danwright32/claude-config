@@ -2252,6 +2252,15 @@ shifted_clock_rules(){ # shifted_clock_rules <workflow> <tests.yml> -> "<rule>\t
     && grep -qF 'bash tools/shifted-clock.sh run' <<< "$parts" \
     && printf '#4987 each part builds the pinned libfaketime and runs its suites through tools/shifted-clock.sh\tok\n' \
     || printf '#4987 each part builds the pinned libfaketime and runs its suites through tools/shifted-clock.sh\tthe build or the run is missing\n'
+  # The whole history, as tests.yml's parts check out: the drafts gate's cost cases are held to a share
+  # over the gate at a reference commit, run in the same job, so under the preload both readings pay
+  # its cost; shallow, that commit is missing and they fall back to fixed limits the preload's cost
+  # alone pushes past.
+  local parts_checkout
+  parts_checkout="$(grep -A2 'uses: actions/checkout@' <<< "$parts")"
+  grep -qE '^[[:space:]]*fetch-depth: 0[[:space:]]*$' <<< "$parts_checkout" \
+    && printf '#4987 each part checks out the whole history, as tests.yml'"'"'s parts do\tok\n' \
+    || printf '#4987 each part checks out the whole history, as tests.yml'"'"'s parts do\tits checkout has no fetch-depth: 0 under it\n'
   # AppArmor lets the programs it confines map libraries only from the system's folders, so a preload
   # left in the workspace is refused in them, and the loader's refusal lands in suites' output.
   grep -qF 'sudo bash tools/shifted-clock.sh place "$lib" /usr/lib/shifted-clock' <<< "$probe" \
@@ -2395,6 +2404,8 @@ else
   sc_refuses "no recorded start" "$TMPROOT/sc-start.yml" "first step records"
   sed '/shifted-clock.sh build/d' "$SHIFTED" > "$TMPROOT/sc-build.yml"
   sc_refuses "no libfaketime built" "$TMPROOT/sc-build.yml" "builds the pinned libfaketime"
+  sed '/fetch-depth: 0/d' "$SHIFTED" > "$TMPROOT/sc-shallow.yml"
+  sc_refuses "a part checked out without the history the cost cases' reference gate is read from" "$TMPROOT/sc-shallow.yml" "checks out the whole history"
   sed '/shifted-clock.sh place/d' "$SHIFTED" > "$TMPROOT/sc-place.yml"
   sc_refuses "the preload left in the workspace, where AppArmor refuses it" "$TMPROOT/sc-place.yml" "places the preload under /usr/lib"
   sed 's#place "$lib" /usr/lib/shifted-clock#place "$lib" "$RUNNER_TEMP/placed"#' "$SHIFTED" > "$TMPROOT/sc-place-where.yml"

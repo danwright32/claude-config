@@ -11282,10 +11282,13 @@ while the change is fresh (#4987):
   `/usr/lib`, where AppArmor lets the programs it confines (`hostname`, `locale`) load them, proves
   the shift reaches every clock the suites read and loads into those programs before running any,
   and runs each suite that failed again at the real
-  clock. The runner times every suite on `/proc/uptime` (`payload/hooks/lib/run-clock.sh`), which
+  clock, first under the same preload and then without it, so a suite failing on the preload's own
+  cost is not named as tied to the date. Each part checks out the whole history, as the pull request
+  checks do, so the drafts gate's cost cases are held to a share over the reference gate, which runs
+  under the same preload. The runner times every suite on `/proc/uptime` (`payload/hooks/lib/run-clock.sh`), which
   no preload moves, because bash's own clock reads real for a process's first seconds under the
   preload and shifted after (#4987). The
-  run's summary says which failures are tied to the date, which fail on any clock, and which suites
+  run's summary says which failures are tied to the date, which to the preload, which fail on any clock, and which suites
   were stopped at a time limit. The preload makes every suite about twice as slow, so the night sets
   `SUITE_WALL_SCALE` to 2, which doubles each suite's own limit exactly, in that run alone (Dan,
   2026-12-12): a suite that arms the default runs under twice the default, one that arms its own
