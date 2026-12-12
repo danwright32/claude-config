@@ -12982,6 +12982,13 @@ that a proof name matching no proof fails the run with no proof run, and the thr
 of what was let through, below. Given the guard as it was at 4f226b3e7, the last of those three
 failed: the push from the worktree made again was refused in the words for the one before it.
 
+Run a fourth time after the third review's fixes, on Claude Code 2.1.346 on the work MacBook on
+2026-12-12, finishing at 3:41 AM ET, the suite at 98bdbdca3 passed 46 of 46 checks: the 44, one
+that a session is handed none of the caller's git variables, and one that the unrelated
+repository the run's git variables name is left as it was made. With those variables set and
+the script as it was at e0ce77bb2, which handed them on, the two proofs run (hold and claim,
+and the push of what was let through) failed 5 of their 6 checks.
+
 - **Hold and claim.** A Write on `12-faster-report` with no pass was answered "Held by the
   bigger is better guard: new.txt is in 12-faster-report in repo, which has no pass, so this
   Write call did not run." with the ways through, and one `held` line was written (`why:
