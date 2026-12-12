@@ -43,7 +43,7 @@ const POISON = path.join(SCRATCH, 'poison-bin');
 fs.mkdirSync(POISON);
 const REAL_GH_LOG = path.join(SCRATCH, 'real-gh-reached.log');
 fs.writeFileSync(path.join(POISON, 'gh'),
-  '#!/bin/sh\necho "real gh reached: $*" >> "' + REAL_GH_LOG + '"\nexit 97\n', { mode: 0o755 });
+  '#!/bin/bash\necho "real gh reached: $*" >> "' + REAL_GH_LOG + '"\nexit 97\n', { mode: 0o755 });
 fs.chmodSync(FAKE_GH, 0o755);
 
 const NOW = '2026-10-08T16:00:00Z';
@@ -963,6 +963,19 @@ function ghVia(ws, ghArgs, extra) {
   const r3 = ghVia(ws, ['api', 'repos/' + PET + '/issues?state=open&per_page=100']);
   const ran3 = calls(ws).filter(function (c) { return c.args[0] === 'api'; });
   check(ran3.length === 1 && ran3[0].as === WORK, 'an api read through gather.js gh runs as the account of the repo in its path', r3.all);
+}
+{
+  // The issue check's reads list a repository's issues, so they run through the allowance floor as
+  // gathering's reads do: a run the floor has stopped asks GitHub nothing and says so.
+  const ws = twoAccountWorkspace({ issueCommands: true });
+  const floor = path.join(ws.dir, 'stopped floor');
+  fs.mkdirSync(floor);
+  fs.writeFileSync(path.join(floor, 'gh-allowance-stop.pdu-stopped-run'), '9999999999\tthe graphql allowance has 300 of 5000 left this hour, under the floor of 500\n');
+  const r = ghVia(ws, ['issue', 'list', '--repo', PET, '--state', 'all', '--limit', '200'], { GHA_RUN: 'pdu-stopped-run', GH_ALLOWANCE_STATE_DIR: floor });
+  check(r.code === 75 && /STOPPED FOR THE GITHUB ALLOWANCE/.test(r.err), 'an issue check read in a run the floor stopped is held, with the floor\'s reason', r.all);
+  check(!calls(ws).some(function (c) { return c.args[0] === 'issue'; }), 'and never reaches gh', JSON.stringify(calls(ws)));
+  const r2 = ghVia(ws, ['issue', 'list', '--repo', PET, '--state', 'all', '--limit', '200']);
+  check(r2.code === 0 && calls(ws).filter(function (c) { return c.args[0] === 'issue'; }).length === 1, 'the same read in a run of its own is made', r2.all);
 }
 {
   const ws = twoAccountWorkspace({ issueCommands: true, issueExit: 4 });

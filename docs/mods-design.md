@@ -9681,8 +9681,8 @@ change on, and #4182 adds the hold on a merge that grew past the version picked.
 - **What this part does not see or stop.** A reviewer's branch is named by whoever makes the
   branch, so any agent that puts its worktree on a branch of that shape is not judged; the
   `not-judged` lines are the count of them. With nobody at the prompt there is no answer to
-  dispatch under, so a builder sent then makes no claim and its changes are logged with no pass,
-  until #4181 gives those sessions a release and #4331 a dispatch under it. The dispatch names
+  dispatch under: the session releases the offer with the release tool (#4181) and dispatches
+  the builder under `released` (#4331), and the builder claims as any builder does. The dispatch names
   an issue, so a job with no issue has nothing to be recorded under. A builder that never claims is not stopped: its first
   change is logged `would-have-held` with its agent id, by the watcher. The bytes the `swept`
   line reports do not count dispatch records.

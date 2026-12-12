@@ -455,6 +455,7 @@ for n, (label, value, needle) in enumerate([
     ("one naming an offer and no direction", {"offer": "o-7f3"}, '"chose"'),
     ("one naming a direction that is neither", {"offer": "o-7f3", "chose": "bigger"}, "expected"),
     ("one whose offer is not an offer's id", {"offer": "the second one", "chose": "expected"}, "id"),
+    ("one whose offer id ends in a newline", {"offer": "o-7f3\n", "chose": "expected"}, "id"),
     ("one naming a direction and no offer", {"chose": "expected"}, '"offer"'),
     ("a reason of one word", {"none": "none"}, "reason"),
     ("a reason that is blank", {"none": "   "}, "reason"),

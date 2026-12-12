@@ -111,7 +111,7 @@ type Call = { tool: string; id: string | null; agent: string | null; began: numb
 
 const msg = (err: unknown) => errorText(err, MOD)
 // A failure's words for a line, where the failure itself may not read.
-const readable = (err: unknown): string => {
+export const readable = (err: unknown): string => {
   try {
     return msg(err)
   } catch {

@@ -35,9 +35,9 @@ import { toolArgs } from './mod-kit/toolargs.ts'
 import { OFFER_ID, isFields, type Fields, type StoredPick } from './offer-format-4.ts'
 import { KINDS_OF_WORK, OFFER_PREFIX, OFFER_TOOL, WHAT_IT_IS_FOR, offersKept, storedOffer, type Stored } from './offer.ts'
 import { pairingStands } from './pairings-file.ts'
-import { DECISIONS, TooOld, errorKept, errorsShown, event, headlessOf, logged, replacedSaid, type Replaced } from './records.ts'
+import { DECISIONS, errorKept, errorsShown, event, headlessOf, logged, replacedSaid, type Replaced } from './records.ts'
 import { REPLACED_PREFIX } from './replaced.ts'
-import { ran, step } from './step.ts'
+import { ran, step, unkept } from './step.ts'
 import { TRIES, deleteAt, readAt, setAt } from './versions.ts'
 
 // ---- The bars ----
@@ -1095,11 +1095,8 @@ export async function swept($: EngineInterface): Promise<void> {
 
 // ---- The tools ----
 
-// A tool's refusal where what it reads or keeps could not be: the line the step said for the
-// failure, then what to do about it. A Claude Code too old is not mended by sending the call again, so its line stands alone.
-export function unkept(s: { said: string; err: unknown }, then: string): { deny: string } {
-  return { deny: s.err instanceof TooOld ? s.said : `${s.said} ${then}` }
-}
+// `unkept` is step.ts's, handed on here for the tools that import their parts from this module.
+export { unkept }
 
 export type Answer = { deny: string } | { result: string }
 
@@ -1115,7 +1112,7 @@ export async function refused($: EngineInterface, tool: string, why: string, den
 // the call to send again where the offer could not be read.
 export async function pickedHere($: EngineInterface, id: string, tool: string, boundElsewhere = false, called: string = tool): Promise<{ stored: Stored; picked: StoredPick } | Answer> {
   const read = await step($, `read offer ${id}`, 'nothing was recorded', () => storedOffer($, id))
-  if ('said' in read) return { deny: `${read.said} Send the ${called} again, and if it fails again tell Dan.` }
+  if ('said' in read) return unkept(read, `Send the ${called} again, and if it fails again tell Dan.`)
   const s: Stored | undefined = read.value
   if (s === undefined) return refused($, tool, 'unknown-offer', `No offer is stored under ${id}. Make the offer with ${OFFER_TOOL} and ask Dan first.`, { offer: id })
   if (s.state === 'pending') return refused($, tool, 'unanswered', `Offer ${id} still waits on Dan's choice, so there is nothing to build under yet. Ask him with the call the offer tool handed over.`, { offer: id })
@@ -1130,7 +1127,7 @@ export async function pickedHere($: EngineInterface, id: string, tool: string, b
 // the tool's own name, and `called` is the word Dan reads for what the tool records.
 export async function placed($: EngineInterface, path: string, tool: string, called: string = tool): Promise<{ subject: Subject } | Answer> {
   const read = await step($, `read which branch this ${called} is for`, 'nothing was recorded', () => subjectAt($, path))
-  if ('said' in read) return { deny: `${read.said} Send it again, and if it fails again tell Dan.` }
+  if ('said' in read) return unkept(read, 'Send it again, and if it fails again tell Dan.')
   const subject: Subject | null = read.value
   if (subject === null) return refused($, tool, 'no-checkout', `${clip(path)} is in no git checkout. The guard judges only changes inside one, so there is nothing to record a pass for.`)
   return { subject }

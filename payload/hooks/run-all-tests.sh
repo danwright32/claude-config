@@ -392,6 +392,9 @@ fi
 # path INSIDE this repo.
 root="${HOOK_TESTS_ROOT:-}"
 [ -n "$root" ] || root="$(git -C "$SELF_DIR" rev-parse --show-toplevel 2>/dev/null || true)"
+# The gh calls the suites make, held against the bulk read scan (lib/gh-call-record-run.sh, #4946).
+GHR_CHECK=""
+if [ -f "$SELF_DIR/lib/gh-call-record-run.sh" ]; then . "$SELF_DIR/lib/gh-call-record-run.sh"; ghr_setup "$root" "$SELF_DIR"; fi
 
 # Did a store only GAIN lines while the run went on? (claude-config#277)
 #
@@ -1950,6 +1953,7 @@ LIVECOPY
   # nothing the machine does afterwards can move it.
   echo "run-all-tests: launch order: $(printf '%s\n' "$launch_order" | awk -F"$(printf '\t')" 'NF{printf "%s%s", (NR>1 ? " " : ""), $5}' | sed "s#[^ ]*/##g")"
 
+  [ -z "$GHR_CHECK" ] || ghr_named "${suites[@]}"
   lane_pid=(); share_of=()
   _l=1
   while [ "$_l" -le "$at_once" ]; do lane_pid[$_l]=""; _l=$(( _l + 1 )); done
@@ -1987,6 +1991,7 @@ LIVECOPY
     # _run_at is this run's own clock when the suite launched, read before SECONDS is reset, so its
     # progress line can say how long the whole run has been going.
     ( _run_at="$SECONDS"; SECONDS=0
+      [ -z "$GHR_CHECK" ] || ghr_arm "$suite" "$WORK/$idx.ghrec"
       HOOK_TESTS_SLOTS="${LANES[$lane]}" bash "$suite" > "$WORK/$idx.out" 2>&1; _src=$?
       # Less any time it said it spent waiting for a lock another run held (#1297): that is the
       # other run's cost, and recorded as this suite's it would set launch order and the slowest
@@ -2840,6 +2845,10 @@ LIVEAFTER
     printf '%s' "$_lc_noted"
     [ -n "$_lc_applied" ] && echo "  The sync applied config into this Mac while these ran ($_lc_applied), and these stores are what an apply writes."
   fi
+fi
+if [ -n "$GHR_CHECK" ] && [ -n "${WORK:-}" ] && [ "$ran" -gt 0 ] && ! ghr_check "$WORK"; then
+  failed=$((failed + 1))
+  failed_names="$failed_names gh-call-check"
 fi
 # THE COST CEILING (claude-config#3575, L315). Every suite is stopped at its wall limit, and on
 # 2026-11-24 two suites that each took most of it on an ordinary runner were stopped there on a slow

@@ -617,7 +617,7 @@ out="$(rec --sha "$SHA_A" --merged-at 2026-12-09T03:15:20Z)"; rc=$?
 check_eq "#4770 a merge is recorded with its merge commit" "record-merge: recorded sha=$SHA_A|0" "$out|$rc"
 check_eq "#4770 the ledger line holds the pull request, its head, the merge commit and both times" \
   "{\"v\":1,\"repo\":\"$R\",\"pr\":7,\"head\":\"$HEAD_A\",\"sha\":\"$SHA_A\",\"merged_at\":\"2026-12-09T03:15:20Z\",\"recorded\":1000000}" "$(cat "$LEDGER" 2>/dev/null)"
-check_eq "#4770 the same merge recorded again leaves one line" "record-merge: already sha=$SHA_A|1" "$(rec --sha "$SHA_A" --merged-at 2026-12-09T03:15:20Z)|$(grep -c . "$LEDGER")"
+check_eq "#4770 the same merge recorded again leaves one line" "record-merge: recorded sha=$SHA_A|1" "$(rec --sha "$SHA_A" --merged-at 2026-12-09T03:15:20Z)|$(grep -c . "$LEDGER")"
 reset
 check_eq "#4770 a merge whose commit was not read is recorded without one" "record-merge: recorded sha=none" "$(rec)"
 check_eq "#4770 and its line holds a null commit, never an empty string a reader could match" "null|null" "$(jq -r '"\(.sha | tojson)|\(.merged_at | tojson)"' "$LEDGER" 2>/dev/null)"
@@ -656,11 +656,11 @@ check_eq "#4839 a merge recorded over a ledger with old lines is recorded" "reco
 check_eq "#4839 lines recorded more than 90 days before it are dropped, one of exactly 90 days is kept, and the new line is last" "3 4 5 9" "$(led_prs)"
 check_eq "#4839 a line that cannot be read is kept as it was, in its place" "2:not a ledger line" "$(grep -n -x 'not a ledger line' "$LEDGER" 2>/dev/null)"
 check_eq "#4839 nothing is left beside the ledger: no lock and no half written copy" "merged.jsonl" "$(ls "${LEDGER%/*}" | paste -sd ' ' -)"
-check_eq "#4839 a merge already in a ledger holding a line that cannot be read is still found there" "record-merge: already sha=none|3 4 5 9" "$(rec_at 9)|$(led_prs)"
+check_eq "#4839 a merge already in a ledger holding a line that cannot be read is still found there" "record-merge: recorded sha=none|3 4 5 9" "$(rec_at 9)|$(led_prs)"
 # Nothing is dropped but when a new merge is written: the same merge again changes no line.
 reset; mkdir -p "${LEDGER%/*}"
 { led_line 1 $(( NOW - 400 * DAY )); led_line 9 $(( NOW - DAY )); } > "$LEDGER"
-check_eq "#4839 a merge already recorded drops nothing" "record-merge: already sha=none|1 9" "$(rec_at 9)|$(led_prs)"
+check_eq "#4839 a merge already recorded drops nothing" "record-merge: recorded sha=none|1 9" "$(rec_at 9)|$(led_prs)"
 # A ledger with nothing old in it keeps every line.
 reset; mkdir -p "${LEDGER%/*}"
 { led_line 1 $(( NOW - 89 * DAY )); led_line 2 $(( NOW - 1 )); } > "$LEDGER"
@@ -708,7 +708,7 @@ check_eq "#4839 and it removes the copy and the lock's pid file of a process tha
 # A merge already in the ledger writes nothing, and still clears them.
 led_line 77 "$NOW" > "$LEDGER.$gone"; printf '%s\n' "$gone" > "$LEDGER.lock.$gone"
 check_eq "#4839 a merge already recorded removes them too" \
-  "record-merge: already sha=none|merged.jsonl merged.jsonl.$$ merged.jsonl.bak merged.jsonl.lock.$$" "$(rec_at 9)|$(ls "${LEDGER%/*}" | paste -sd ' ' -)"
+  "record-merge: recorded sha=none|merged.jsonl merged.jsonl.$$ merged.jsonl.bak merged.jsonl.lock.$$" "$(rec_at 9)|$(ls "${LEDGER%/*}" | paste -sd ' ' -)"
 
 # =================================================================================================
 # 9. The sweep (claude-config#4770, #4772): the branches under merge-line/ the repository holds on

@@ -21,6 +21,7 @@
 // and is never refused for good.
 
 import { shownFault } from './mod-kit/shown.ts'
+import { isWords as words } from './kept-values.ts'
 
 export const PART_MARKS = ['met', 'short'] as const
 /** One part of a promise in words: the words of the promise it quotes, whether they were met, and what that rests on. */
@@ -52,7 +53,6 @@ export const PARTS_SCHEMA = {
 }
 
 const isFields = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
-const words = (v: unknown): v is string => typeof v === 'string' && v.trim() !== ''
 const isMark = (v: unknown): v is PromisePart['mark'] => PART_MARKS.some(m => m === v)
 const said = (s: string): string => JSON.stringify(s.length > SAID_MAX ? `${s.slice(0, SAID_MAX - 3)}...` : s)
 
@@ -72,7 +72,7 @@ const placesOf = (promise: readonly Word[], quote: readonly Word[]): number[] =>
 }
 
 /** The words of `promise` that no quote stands over, in the promise's order and as it writes them, but for the words in BETWEEN. */
-export const uncovered = (promise: string, quotes: readonly string[]): string[] => {
+export const unquoted = (promise: string, quotes: readonly string[]): string[] => {
   const all = wordsIn(promise)
   const covered = all.map(() => false)
   for (const quote of quotes) {
@@ -144,7 +144,7 @@ export const verdictFrom = (promised: Promised, number: number | undefined, sent
     return {
       why: 'parts',
       faults: [
-        `the promise is in words alone (${promiseSaid}), so the guard judges it from "parts": split it into parts, each quoting words of the promise, marked met or short, with its evidence. No part quotes: ${listed(uncovered(promised.text, []))}`,
+        `the promise is in words alone (${promiseSaid}), so the guard judges it from "parts": split it into parts, each quoting words of the promise, marked met or short, with its evidence. No part quotes: ${listed(unquoted(promised.text, []))}`,
       ],
     }
   const shape = partsFaults(sent)
@@ -156,7 +156,7 @@ export const verdictFrom = (promised: Promised, number: number | undefined, sent
     return placesOf(promise, quote).length ? [] : [`"quote" of part ${i + 1} is not words of the promise as it wrote them: ${said(p.quote)}. The promise: ${promiseSaid}`]
   })
   if (faults.length) return { why: 'parts', faults }
-  const left = uncovered(promised.text, parts.map(p => p.quote))
+  const left = unquoted(promised.text, parts.map(p => p.quote))
   if (left.length) return { why: 'parts', faults: [`"parts" leaves words of the promise out: ${listed(left)}. Quote them in a part, and mark that part met or short. The promise: ${promiseSaid}`] }
   return { verdict: parts.every(p => p.mark === 'met') ? 'met' : 'short', parts }
 }
