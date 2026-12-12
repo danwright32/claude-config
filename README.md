@@ -4747,7 +4747,12 @@ merged pull request against 4,500 calls an hour above the floor, so 2,000 merged
 those two figures). Every wait and retry sleeps through `GH_ALLOWANCE_SLEEP`, so the suites
 record what was asked for and never sleep (`hooks/test-gh-allowance.sh`). `tools/gh-bulk-scan.py`, run by
 `tests/test-gh-allowance-scan.sh`, fails on a script that reads in bulk without it, and
-`--unseen` lists the readers it cannot see. A run waiting for its turn (below) leaves GitHub to the run holding it (claude-config#2715):
+`--unseen` lists the readers it cannot see. The Python twin starts the shell helper once per
+process (`gh-allowance-serve.sh`, kept out of the file readers source) and sends it every call, each run as a command of its own would
+be, so the rule stays in the shell without a bash start for every call; a helper that ends, or does
+not answer within `GH_ALLOWANCE_HELPER_LIMIT` seconds (30), fails the call as `HelperFailed`, and
+`hooks/test-gh-allowance-one-helper.sh` fails if any Python caller starts it once a call again
+(claude-config#4977). A run waiting for its turn (below) leaves GitHub to the run holding it (claude-config#2715):
 on 2026-11-10 one session's 102 merge logs held 2,845 waits on that cap, 251 of them by the run
 holding the turn, with a median of 8 runs in line behind it. A run in line reads the turn, and the
 line moving, from the queue on this Mac, and reads GitHub only every ten minutes
@@ -17771,8 +17776,18 @@ pass, reads git status after every command mod-kit's reader cannot call read onl
 a git command that changes files) and logs each changed or new file with no pass once, as
 `unseen-change`, and logs a small edit that grows past 3 files or 30 changed lines. It refuses
 nothing; #4185 turns the refusal on. What it still does not see is in `docs/mods-design.md`, "The
-watcher reads what a command changed (#4206)". At a session start, where no sweep has finished in
-the last day, the mod removes ended passes, passes their session left behind and offers no pass
+watcher reads what a command changed (#4206)". An end waits for the watcher (#4333): a call not yet
+judged when a session ends is judged by the end itself, because the timer behind it never fires in
+a process that has gone, and the end waits for that judgment for at most 1 second of the 1.5 Claude
+Code gives a session's end. The end of a turn with nobody at the prompt, which is the last thing a
+`claude -p` run does, waits the same way for at most 5 seconds, after the answer has gone out. A
+call still unjudged when the wait runs out writes one `unjudged` line naming it and an error, and
+the weekly line counts each call the watcher never judged, once however many lines it left. After
+that line the process can stay until the one program the judgment was waiting on ends or reaches
+its own time limit (10 seconds for a git read). A session with no call waiting ends as it did. What
+was measured is in `docs/mods-design.md`, "An end waits for the watcher (#4333)". At a session
+start, where no sweep has finished in the last day, the mod removes ended passes, passes their
+session left behind and offers no pass
 names, each `KEEP_DAYS` days old (`hooks/passes.ts`), so the store stays under the 4 MiB Claude Code
 allows; `decisions.jsonl` keeps every offer whole. The records are kept in
 `~/.claude-bigger-is-better/` (`CLAUDE_BIGGER_IS_BETTER_DIR` moves all three files, and a value that
