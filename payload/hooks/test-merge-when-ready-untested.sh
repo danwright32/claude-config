@@ -601,9 +601,9 @@ check_eq "#3312 before its work could finish" "0" "$(count runner-woke woke)"
 # outright leaves a record that holds only while its orphaned suites still run, and it is gone once
 # they end, however they end. A step at each of the helper's sleeps copies the record it finds; one
 # at the merge counts what is left by then. Beside it, the runner's own start time as ps gives it
-# while the runner is alive, the reading the record must hold: compared with the date instead, it
-# failed whenever ps and date disagreed on the year, across New Year or with the clock shifted
-# (claude-config#4987), and ps reads the start from /proc, which no clock setting moves.
+# while the runner is alive, which is the reading the record must hold: the record takes it from ps
+# too, and ps works it out from the kernel's own count, which no clock setting moves, so only that
+# reading matches it on every date, a moved clock and New Year included.
 . "$DIR/lib/hang-wait.sh"
 hold_seen='f="$(grep -l -x "phase suites" "$MWR_PHASE_DIR"/* 2>/dev/null | sed -n 1p)"; [ -z "$f" ] || { cp "$f" "$ST/hold-seen"; ps -o lstart= -p "$(cat "$ST/runner-pid" 2>/dev/null)" 2>/dev/null | sed -e "s/^ *//" -e "s/ *$//" > "$ST/runner-start"; }'
 suites_left(){ grep -l -x "phase suites" "$MWR_PHASE_DIR"/* 2>/dev/null | wc -l | tr -d ' '; }
