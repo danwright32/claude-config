@@ -11156,9 +11156,11 @@ limit with every process under it, so a program cut leaves nothing running (meas
   to their own 3,000 ms each (measured), which is under a turn's 5,000 ms wait, so one that starts
   as the wait starts ends inside it; one started late in the wait can hold the exit up to about
   3 seconds past the line.
-- A session's end is held by neither: its 1,500 ms is real time.
+- The guard's own record writes and reads (`records.ts`, through `/bin/sh`) carry no deadline
+  either, and a line written after the wait runs out starts one.
+- A session's end is held by none of these: its 1,500 ms is real time.
 
-Bounding both is #5009.
+Bounding them is #5009.
 
 ### Which tools load up front (#4411)
 

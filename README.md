@@ -17731,7 +17731,8 @@ program the guard's own runner starts for the judgment during the wait stops whe
 out, and none starts after (#5005): one cut
 off writes a `program-cut-off` line naming it and how long it ran, the judgment says it as its
 failure, and the judgment is not finished later in a session that goes on. A program the timer
-started just before the wait began, and mod-kit's own git reads, still keep their own limits and
+started just before the wait began, mod-kit's own git reads and the guard's record writes still
+keep their own limits and
 can hold a `claude -p` exit past the line, up to those limits (a git read 10 seconds, a `gh` read
 of a merge 20, mod-kit's git 3); bounding them is #5009. A session with no call
 waiting ends as it did. What

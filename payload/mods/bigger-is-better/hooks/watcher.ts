@@ -567,11 +567,11 @@ type End = 'turn' | 'session'
 // no timer has started is started here, since a process that ends first never fires that timer,
 // and the judgments under way are waited for, `limitMs` at most. A call still unjudged then gets
 // its line, once, and Dan is told. With no call waiting it asks nothing and waits on nothing.
-// Every program the guard's own runner starts for those judgments after the wait began ends by
-// the time the wait does, and none is started after it, since Claude Code does not exit while a
-// program a hook started runs (#5005). So a judgment the wait gave up on is not finished later
-// either; what it had left is said as cut off. A program already running when the wait began,
-// and mod-kit's own reads, keep their own limits (#5009). Never throws.
+// Every git and gh program those judgments start after the wait began ends by the time the wait
+// does, and none is started after it, since Claude Code does not exit while a program a hook
+// started runs (#5005). So a judgment the wait gave up on is not finished later either; what it
+// had left is said as cut off. A program already running when the wait began, mod-kit's own
+// reads and the guard's record writes keep their own limits (#5009). Never throws.
 async function heldForJudging($: EngineInterface, limitMs: number, end: End): Promise<void> {
   if (!returned.length) return
   await step($, `hold the end of the ${end} for the calls it had not judged`, 'a call still unjudged then has no line saying so', async () => {
