@@ -30,6 +30,11 @@ LOGS="${1:-}"
   echo "report-mods-on-newest-claude-code: payload/hooks/lib/gh-allowance.sh could not be loaded, so nothing was read or posted." >&2
   exit 1
 }
+# shellcheck source=lib/nightly-issue.sh
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/nightly-issue.sh" || {
+  echo "report-mods-on-newest-claude-code: tools/lib/nightly-issue.sh could not be loaded, so nothing was read or posted." >&2
+  exit 1
+}
 MARKER="<!-- mods-on-newest-claude-code -->"
 say(){ echo "report-mods-on-newest-claude-code: $*" >&2; }
 
@@ -74,22 +79,10 @@ $lines
 \`\`\`"
 
 body_file="$(mktemp "${TMPDIR:-/tmp}/mods-newest-report.XXXXXX")" || { say "could not make a scratch file."; exit 1; }
-trap 'rm -f "$body_file"' EXIT
+comment_file="$(mktemp "${TMPDIR:-/tmp}/mods-newest-comment.XXXXXX")" || { rm -f "$body_file"; say "could not make a scratch file."; exit 1; }
+trap 'rm -f "$body_file" "$comment_file"' EXIT
 
-open="$(gha_gh issue list --state open --label mods --limit 200 --json number,body \
-  --jq "[.[] | select(.body | contains(\"$MARKER\"))][0].number // empty")" || {
-  gha_stopped && gha_stop_exit "report-mods-on-newest-claude-code, posting nothing,"
-  say "gh could not list the open issues, so whether one is already open is unknown and nothing was posted."
-  exit 1
-}
-
-if [ -n "$open" ]; then
-  printf 'Still failing on %s.\n\n%s\n' "$today" "$details" > "$body_file"
-  gh issue comment "$open" --body-file "$body_file" >/dev/null || { say "gh could not comment on issue #$open."; exit 1; }
-  say "the mods failed on Claude Code $version again; said on issue #$open."
-  exit 0
-fi
-
+printf 'Still failing on %s.\n\n%s\n' "$today" "$details" > "$comment_file"
 cat > "$body_file" <<EOF
 $MARKER
 The daily run of the mods' own tests on the newest Claude Code failed on $today. Pull requests are not affected: their checks test the mods on the version written in \`.github/claude-code-version\`, and raising that file to this version is the pull request that would turn red the same way.
@@ -103,9 +96,10 @@ While this issue is open, each later failing day adds a comment here instead of 
 - Is this a change in Claude Code that the mods must follow, or a fault in Claude Code to report?
 - Which mod changes make the tests pass on this version without breaking them on the one in \`.github/claude-code-version\`?
 EOF
-url="$(gh issue create --title "Mods fail their tests on the newest Claude Code, $version" \
-  --label priority-p1 --label bug --label mods --milestone Ungrouped --body-file "$body_file")" || {
-  say "gh could not open the issue."
-  exit 1
-}
-say "the mods failed on Claude Code $version; opened $url"
+nightly_issue_post "$MARKER" mods "$comment_file" "Mods fail their tests on the newest Claude Code, $version" "$body_file" \
+  --label priority-p1 --label bug --label mods --milestone Ungrouped
+case $? in
+  0) say "the mods failed on Claude Code $version; said on $NIGHTLY_ISSUE_AT." ;;
+  75) gha_stop_exit "report-mods-on-newest-claude-code, posting nothing," ;;
+  *) say "$NIGHTLY_ISSUE_SAID"; exit 1 ;;
+esac

@@ -1362,12 +1362,13 @@ fi
 # Which part of a deal this run is, or empty for a run that is not one. Read again at the end, where
 # a dealt part holds each suite's cost to a fraction of the wall limit (claude-config#3575).
 dealt_part=""
-if [ -n "${HOOK_TESTS_DEALT:-}${HOOK_TESTS_PART:-}${HOOK_TESTS_PARTS:-}" ]; then
-  _part="${HOOK_TESTS_PART:-}"; _parts="${HOOK_TESTS_PARTS:-}"; _deal="${HOOK_TESTS_DEALT:-}"
-  # This run's alone, never its suites': a suite that starts the runner on a fixture tree would
-  # otherwise inherit the part and refuse a deal that names none of its fixture's suites (seen on
-  # the first CI run of the parts, test-fixture-runner-home.sh, 2026-11-09).
-  unset HOOK_TESTS_PART HOOK_TESTS_PARTS HOOK_TESTS_DEALT
+_part="${HOOK_TESTS_PART:-}"; _parts="${HOOK_TESTS_PARTS:-}"; _deal="${HOOK_TESTS_DEALT:-}"
+# This run's alone, never its suites': a suite that starts the runner on a fixture tree would
+# otherwise inherit the part and refuse a deal that names none of its fixture's suites
+# (test-fixture-runner-home.sh). Every setting lib/suite-isolation.sh names as a run's own goes
+# here, each read above, so the list there is the one the runner keeps.
+suite_isolation_unset_run_own
+if [ -n "$_deal$_part$_parts" ]; then
   if _wn_got="$(whole_above_zero "$_part")" && _wn_got2="$(whole_above_zero "$_parts")" && [ "$_wn_got" -le "$_wn_got2" ]; then
     _part="$_wn_got"; _parts="$_wn_got2"
   else
@@ -2872,17 +2873,18 @@ fi
 # On 2026-11-25 the deal of run 45648140157 came from a run of the night before, made before two
 # suite splits merged, and put the sync suite at 777 seconds while the same run measured it at 328.
 #
-# The limit is read from lib/suite-deadline.sh, its one home, never copied here. Every real suite
-# arms that default or a longer limit of its own (the sync suite's halves), so a suite under half
-# the default is under half its own. A run on a Mac is never judged: it deals nothing, and its
+# The limit is the one this run armed every suite with: SUITE_WALL_TIMEOUT when the run sets it,
+# otherwise the default read from lib/suite-deadline.sh, its one home, never copied here. Every real
+# suite arms that limit or a longer one of its own (the sync suite's halves), so a suite under half
+# of it is under half its own. A run on a Mac is never judged: it deals nothing, and its
 # figures move with the machine's load (L294), so a red there would only stop the sync.
 if [ -n "$dealt_part" ] && [ "$ran" -gt 0 ]; then
   SUITE_COST_PERCENT=50
   _cl_lib="$SELF_DIR/lib/suite-deadline.sh"
   _cl_from=""
   # SUITE_WALL_TIMEOUT, when set, is the limit every suite of this run was armed with in place of the
-  # default (the nightly run at a shifted clock raises it for its slower suites, #4987), so it is the
-  # limit judged.
+  # default (the nightly run at a shifted clock raises it for its slower suites), so it is the limit
+  # judged.
   if [ -n "${SUITE_WALL_TIMEOUT+set}" ]; then
     _cl_limit="$SUITE_WALL_TIMEOUT"; _cl_from=" SUITE_WALL_TIMEOUT sets for this run"
   else

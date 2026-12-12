@@ -8,10 +8,10 @@ Usage:
 <paths> is one path per line, relative to <repo> (the suite lists them with
 payload/hooks/lib/repo-files.sh). Only shell suites, files named test-*.sh, are read.
 
-The shape is the one that turned main red on 2026-12-11 (#4985): a case ran a helper with
-GH_ALLOWANCE_NOW=1796938000 and then ran it again with no clock set, so the second run read the
-real clock against what the first had written at the pinned one. It passed while the real date was
-within a day of the pin and failed from the day it was not, with no commit to blame.
+The shape: a case runs a helper with a clock setting pinned (GH_ALLOWANCE_NOW=1796938000) and then
+runs it again with no clock set, so the second run reads the real clock against what the first
+wrote at the pinned one. It passes while the real date is within a day of the pin and fails from
+the day it is not, with no commit to blame (#4985).
 
 A finding is a call made in one case (a paragraph: lines with no blank line between them) both with
 a clock setting pinned and without it, where:
@@ -21,7 +21,8 @@ a clock setting pinned and without it, where:
     (jq fromdateiso8601, date -d), or a variable every assignment of which in the file is one of
     those. A value read from the real clock (date +%s, time.time, a file's mtime) moves with it, so
     a call pinned to one is not a pin, and a value this cannot resolve is not judged;
-  - the other call is the same text after its assignments, with that setting absent;
+  - the other call is the same text after its assignments, its redirects left out, with that
+    setting absent;
   - the setting is not assigned for the whole file on a line of its own, and the call is not a
     function of this file whose own body names the setting, since either way the call carries it.
 
@@ -223,6 +224,35 @@ def split_call(cmd):
     return assigns, cmd[i:].strip()
 
 
+# A redirect at the start of a word: an optional descriptor, then the operator.
+REDIRECT = re.compile(r'(?:[0-9]+)?(?:<<<|<<-|<<|>>|>&|<&|>\||<>|>|<)|&>>?')
+
+
+def without_redirects(call):
+    """The call's words with each redirect and its target left out: where a call's output goes is not
+    which call it is, so `price >/dev/null` and `price` are the same call."""
+    words = []
+    i = 0
+    n = len(call)
+    while i < n:
+        if call[i] in ' \t':
+            i += 1
+            continue
+        m = REDIRECT.match(call, i)
+        if m:
+            i = m.end()
+            while i < n and call[i] in ' \t':
+                i += 1
+            i = max(read_word(call, i), i)
+            continue
+        end = read_word(call, i)
+        if end == i:
+            end = i + 1
+        words.append(call[i:end])
+        i = end
+    return ' '.join(words)
+
+
 def unquote(v):
     v = v.strip()
     if len(v) >= 2 and v[0] == v[-1] and v[0] in '"\'':
@@ -314,20 +344,21 @@ def scan_text(path, text):
         for cmd in commands(line):
             assigns, call = split_call(cmd)
             call = re.sub(r'\s+', ' ', call)
-            if not call:
+            same = without_redirects(call)
+            if not same:
                 continue
-            groups.setdefault((case, call), []).append((no, assigns))
+            groups.setdefault((case, same), []).append((no, assigns, call))
     findings = []
-    for (_, call), group in groups.items():
-        body = bodies.get(call.split()[0], '')
+    for (_, same), group in groups.items():
+        body = bodies.get(same.split()[0], '')
         pinned = {}
-        for no, assigns in group:
+        for no, assigns, _call in group:
             for name, value in assigns.items():
                 if SEAM.match(name) and name not in whole_file and name not in body \
                         and name not in pinned and is_fixed(value, values):
                     pinned[name] = (no, value)
         for name, (at, value) in sorted(pinned.items()):
-            for no, assigns in group:
+            for no, assigns, call in group:
                 if name not in assigns:
                     findings.append((no, f'`{call}` runs on the real clock, and line {at} makes the same call with '
                                          f'{name}={value} in the same case. Once the real date moves off the pin the '

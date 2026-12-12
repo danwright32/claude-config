@@ -2131,12 +2131,12 @@ fi
 # ---------------------------------------------------------------------------
 # #4987: every suite runs each night with the clock moved, one way a night.
 # ---------------------------------------------------------------------------
-# A test that passes only while the real date stays near a date it pinned turned main red on
-# 2026-12-11 with no commit to blame (#4985). shifted-clock.yml deals every suite into parts with the
+# A test that passes only while the real date stays near a date it pinned turns main red with no
+# commit to blame once the date moves (#4985). shifted-clock.yml deals every suite into parts with the
 # runner's own deal, as the pull request checks do, and runs them through tools/shifted-clock.sh with
-# the clock a year ahead on one night and a day behind on the next (L497, Dan's decision of
-# 2026-12-11), so such a test fails within two nights of merging. Each rule below is what keeps that
-# true, and each is seen to fail on a fixture that breaks it.
+# the clock a year ahead on one night and a day behind on the next (L497), so such a test fails
+# within two nights of merging. Each rule below is what keeps that true, and each is seen to fail on
+# a fixture that breaks it.
 SHIFTED="$WORKFLOWS/shifted-clock.yml"
 # How much slower every suite runs under the preload, measured on 2026-12-11 in a Linux VM: the
 # heaviest 28 suites took 33 minutes a year ahead against 17 at the real clock.
@@ -2265,11 +2265,48 @@ shifted_clock_rules(){ # shifted_clock_rules <workflow> <tests.yml> -> "<rule>\t
   grep -qE 'LD_PRELOAD|FAKETIME=' <<< "$code" \
     && printf '#4987 the preload is set by the tool, never in the workflow\tthe workflow sets it\n' \
     || printf '#4987 the preload is set by the tool, never in the workflow\tok\n'
-  # Its alert is GitHub's own failed run notice: nothing here may post or write anywhere.
+  # It writes nowhere and reads no secret: the write that reports a night is shifted-clock-report.yml's,
+  # since a workflow that cancels may hold none (#4523).
   if grep -qiE 'secrets\.|slack|:[[:space:]]*write[[:space:]]*$' <<< "$code"; then
-    printf '#4987 it reads no secret and writes nowhere: a failed run is the alert\tit names a secret, Slack or a write permission\n'
+    printf '#4987 it reads no secret and writes nowhere: its report is another workflow'"'"'s\tit names a secret, Slack or a write permission\n'
   else
-    printf '#4987 it reads no secret and writes nowhere: a failed run is the alert\tok\n'
+    printf '#4987 it reads no secret and writes nowhere: its report is another workflow'"'"'s\tok\n'
+  fi
+  # A night on main that fails is reported into one issue (tools/report-shifted-clock.sh), from the
+  # summary each part kept, by a workflow that runs once the night's run ends, never cancels, runs
+  # no suite and may write to issues alone. A run of a branch, a pull request's probe included, is
+  # not reported there.
+  local rcode rjob rwrites
+  rcode="$(code_of "${4:-$WORKFLOWS/shifted-clock-report.yml}" 2>/dev/null)"
+  rjob="$(wf_job_block "${4:-$WORKFLOWS/shifted-clock-report.yml}" report 2>/dev/null)"
+  rwrites="$(grep -E ':[[:space:]]*write[[:space:]]*$' <<< "$rcode" | sed 's/^[[:space:]]*//')"
+  if grep -qF "workflows: ['$(sed -n 's/^name:[[:space:]]*//p' <<< "$code")']" <<< "$rcode" \
+     && grep -qF 'types: [completed]' <<< "$rcode" && grep -qF 'branches: [main]' <<< "$rcode" \
+     && grep -qF "if: github.event.workflow_run.event != 'pull_request'" <<< "$rjob" \
+     && grep -qE '^  cancel-in-progress:[[:space:]]*false[[:space:]]*$' <<< "$rcode" \
+     && [ "$rwrites" = 'issues: write' ] && grep -qE '^      issues:[[:space:]]*write[[:space:]]*$' <<< "$rjob" \
+     && ! grep -qiE 'secrets\.|slack' <<< "$rcode" \
+     && grep -qF 'run-id: ${{ github.event.workflow_run.id }}' <<< "$rjob" \
+     && grep -qF 'CONCLUSION: ${{ github.event.workflow_run.conclusion }}' <<< "$rjob" \
+     && grep -qF 'bash tools/report-shifted-clock.sh failed "$RUNNER_TEMP/shifted-clock-report"' <<< "$rjob" \
+     && ! grep -qE 'shifted-clock\.sh (run|suites|build)|run-all-tests|tests/test-|/test-' <<< "$rcode" \
+     && grep -qF 'SHIFTED_CLOCK_REPORT: ${{ runner.temp }}/shifted-clock-report/part-${{ matrix.part }}.md' <<< "$parts" \
+     && grep -qF 'name: shifted-clock-report-${{ matrix.part }}' <<< "$parts"; then
+    printf '#4987 a failing night on main is reported into one issue, by a workflow that writes to issues alone and runs no suite\tok\n'
+  else
+    printf '#4987 a failing night on main is reported into one issue, by a workflow that writes to issues alone and runs no suite\tshifted-clock-report.yml'"'"'s trigger, condition, concurrency, permissions, conclusion or command, or the parts'"'"' summaries it reads, are missing, or it runs a suite\n'
+  fi
+  # A night that did not run is said by the daily mods run, on a schedule that is not this one's
+  # (L13, L71), whatever that run's own tests did.
+  local mods_report absent_step
+  mods_report="$(wf_job_block "${3:-$WORKFLOWS/mods-on-newest-claude-code.yml}" report)"
+  absent_step="$(awk '/^      - / { if (s ~ /report-shifted-clock\.sh absent/) print s; s = "" } { s = s "\n" $0 } END { if (s ~ /report-shifted-clock\.sh absent/) print s }' <<< "$mods_report")"
+  if grep -qF 'run: bash tools/report-shifted-clock.sh absent' <<< "$absent_step" \
+     && grep -qE '^        if: always\(\)[[:space:]]*$' <<< "$absent_step" \
+     && grep -qE '^      actions:[[:space:]]*read[[:space:]]*$' <<< "$mods_report"; then
+    printf '#4987 a night that did not run is said by the daily mods run\tok\n'
+  else
+    printf '#4987 a night that did not run is said by the daily mods run\tits report job does not run tools/report-shifted-clock.sh absent always, with actions: read\n'
   fi
 }
 if [ ! -f "$SHIFTED" ]; then
@@ -2331,6 +2368,41 @@ else
   sc_refuses "a probe without the named suites" "$TMPROOT/sc-probesuites.yml" "proves the shift on the runner"
   sed "s/group: .*/group: shifted-clock/" "$SHIFTED" > "$TMPROOT/sc-group.yml"
   sc_refuses "one group for the probe and the night" "$TMPROOT/sc-group.yml" "never waits behind"
+  awk '{ print } /^    needs: deal$/ { print "    permissions:"; print "      issues: write" }' "$SHIFTED" > "$TMPROOT/sc-partswrite.yml"
+  sc_refuses "a part that may write" "$TMPROOT/sc-partswrite.yml" "writes nowhere"
+  sed '/SHIFTED_CLOCK_REPORT:/d' "$SHIFTED" > "$TMPROOT/sc-nosummary.yml"
+  sc_refuses "parts that keep no summary for the report" "$TMPROOT/sc-nosummary.yml" "reported into one issue"
+  sc_report_refuses(){ # sc_report_refuses <what the fixture breaks> <report workflow fixture>
+    local v
+    v="$(shifted_clock_rules "$SHIFTED" "$REAL" "$WORKFLOWS/mods-on-newest-claude-code.yml" "$2" | grep -F "reported into one issue" | cut -f2)"
+    [ -n "$v" ] && [ "$v" != ok ] && check "#4987 refused: $1" ok || check "#4987 refused: $1" "the rule said: ${v:-nothing}"
+  }
+  SC_REPORT="$WORKFLOWS/shifted-clock-report.yml"
+  sed '/^    branches: \[main\]$/d' "$SC_REPORT" > "$TMPROOT/sc-anybranch.yml"
+  sc_report_refuses "a branch's run reported as a night" "$TMPROOT/sc-anybranch.yml"
+  sed "s/workflows: \['suites at a shifted clock'\]/workflows: ['tests']/" "$SC_REPORT" > "$TMPROOT/sc-otherwf.yml"
+  sc_report_refuses "a report of another workflow" "$TMPROOT/sc-otherwf.yml"
+  sed '/report-shifted-clock.sh failed/d' "$SC_REPORT" > "$TMPROOT/sc-noreport.yml"
+  sc_report_refuses "no report of a failing night" "$TMPROOT/sc-noreport.yml"
+  awk '{ print } /report-shifted-clock\.sh failed/ { print "          bash tools/shifted-clock.sh run" }' "$SC_REPORT" > "$TMPROOT/sc-reportruns.yml"
+  sc_report_refuses "a report that runs suites" "$TMPROOT/sc-reportruns.yml"
+  sed 's/^      contents: read$/      contents: write/' "$SC_REPORT" > "$TMPROOT/sc-reportcontents.yml"
+  sc_report_refuses "a report that may write to the repository" "$TMPROOT/sc-reportcontents.yml"
+  sed 's/^  cancel-in-progress: false$/  cancel-in-progress: true/' "$SC_REPORT" > "$TMPROOT/sc-reportcancel.yml"
+  sc_report_refuses "a report a newer one may cancel" "$TMPROOT/sc-reportcancel.yml"
+  sc_report_refuses "no report workflow at all" "$TMPROOT/no-such-report.yml"
+  sc_mods_refuses(){ # sc_mods_refuses <what the fixture breaks> <mods workflow fixture>
+    local v
+    v="$(shifted_clock_rules "$SHIFTED" "$REAL" "$2" | grep -F "said by the daily mods run" | cut -f2)"
+    [ -n "$v" ] && [ "$v" != ok ] && check "#4987 refused: $1" ok || check "#4987 refused: $1" "the rule said: ${v:-nothing}"
+  }
+  MODS_WF="$WORKFLOWS/mods-on-newest-claude-code.yml"
+  sed '/report-shifted-clock.sh absent/d' "$MODS_WF" > "$TMPROOT/sc-noabsent.yml"
+  sc_mods_refuses "no watch for a night that did not run" "$TMPROOT/sc-noabsent.yml"
+  sed '/^      actions: read$/d' "$MODS_WF" > "$TMPROOT/sc-noactions.yml"
+  sc_mods_refuses "a watch that cannot read the runs" "$TMPROOT/sc-noactions.yml"
+  awk '/^      - / { if (s ~ /report-shifted-clock\.sh absent/) gsub(/\n        if: always\(\)/, "", s); printf "%s", s; s = "" } { s = s $0 "\n" } END { if (s ~ /report-shifted-clock\.sh absent/) gsub(/\n        if: always\(\)/, "", s); printf "%s", s }' "$MODS_WF" > "$TMPROOT/sc-notalways.yml"
+  sc_mods_refuses "a watch skipped when the mods' own report fails" "$TMPROOT/sc-notalways.yml"
 fi
 # The cost ceiling of a dealt part is half the wall limit its suites were armed with, and
 # SUITE_WALL_TIMEOUT raises that limit (#4987). Only the night's run at a shifted clock may set it:

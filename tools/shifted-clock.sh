@@ -59,12 +59,25 @@ TOLERANCE=120
 # The most failed suites one part runs again at the real clock. Past it the rest are named as not
 # run again, so a harness fault failing a whole part cannot hold the job to its timeout.
 MAX_RERUNS=5
-# What a suite says when it was stopped at a time limit rather than failing a check: the deadline
-# library's watchdog, the sync suite's stall and ceiling, and its refusal of a run grown into its
-# deadline.
-STOPPED_SAYS='ran past its own wall clock of|TIMED OUT: |grown into its own deadline|^STOPPED, UNMEASURED: '
 
 say(){ echo "shifted-clock: $*" >&2; }
+
+# The settings that belong to a run of run-all-tests.sh alone, which the real clock rerun takes out
+# as the runner does before any suite starts.
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../payload/hooks/lib/suite-isolation.sh" || {
+  say "payload/hooks/lib/suite-isolation.sh could not be loaded, so a suite run again would carry this run's own settings"
+  exit 1
+}
+
+# stop_line_in <suite name> <file>...: 0 when the output was stopped at a time limit rather than
+# failing a check. Only the lines that stop a suite count, each at the start of a line: the deadline library's,
+# naming this suite (as run-all-tests.sh reads it), and the sync suite's stall and ceiling and its
+# refusal of a run grown into its deadline. The same words quoted inside a failing check, or a line
+# naming another suite, are a failure.
+stop_line_in(){
+  local name; name="$(printf '%s' "$1" | sed 's/[.[\*^$]/\\&/g')"; shift
+  grep -qE "^(FAIL|STOPPED, UNMEASURED): $name ran past its own wall clock of [0-9]+s and was stopped|^test suite: TIMED OUT: |^FAIL: test suite: this run took [0-9]+s of wall clock .*grown into its own deadline" "$@" 2>/dev/null
+}
 
 whole(){ [[ "$1" =~ ^-?[0-9]+$ ]]; }
 
@@ -149,7 +162,8 @@ read_clocks(){
   emit core file-time-stat "$(stat -c %Y "$d/new" 2>/dev/null)" "$exp"
   emit core file-time-python "$(python3 -c 'import os, sys; print(int(os.stat(sys.argv[1]).st_mtime))' "$d/new" 2>/dev/null)" "$exp"
   emit core file-time-perl "$(perl -e 'print((stat($ARGV[0]))[9])' "$d/new" 2>/dev/null)" "$exp"
-  if [ -n "$(find "$d" -maxdepth 1 -name new -newermt "@$((exp - TOLERANCE))" 2>/dev/null)" ]; then
+  # Within the tolerance on both sides: bounded below alone, an unmoved file time passes a day behind.
+  if [ -n "$(find "$d" -maxdepth 1 -name new -newermt "@$((exp - TOLERANCE))" ! -newermt "@$((exp + TOLERANCE))" 2>/dev/null)" ]; then
     emit core file-time-find "$exp" "$exp"
   else
     emit core file-time-find "$real" "$exp"
@@ -192,9 +206,14 @@ judge(){
   [ "$bad" -eq 0 ]
 }
 
-summary(){   # summary <line>: to the job's summary page when there is one, and to the log
+# summary <line>: to the log, to the job's summary page when there is one, and to SHIFTED_CLOCK_REPORT
+# when set, the file the night's report job reads (tools/report-shifted-clock.sh).
+summary(){
   printf '%s\n' "$1"
   [ -z "${GITHUB_STEP_SUMMARY:-}" ] || printf '%s\n' "$1" >> "$GITHUB_STEP_SUMMARY"
+  if [ -n "${SHIFTED_CLOCK_REPORT:-}" ]; then
+    mkdir -p "$(dirname "$SHIFTED_CLOCK_REPORT")" && printf '%s\n' "$1" >> "$SHIFTED_CLOCK_REPORT"
+  fi
 }
 
 # shift_setup <command>: reads CLOCK_SHIFT, CLOCK_SHIFT_SECONDS and FAKETIME_LIB into WORDS (the shift
@@ -208,8 +227,9 @@ shift_setup(){
   WORDS="$(label "$shift_s")"
   SHIFTED=(env LD_PRELOAD="$lib" FAKETIME="$shift" FAKETIME_DONT_FAKE_MONOTONIC=1 FAKE_UTIME=1 CLOCK_SHIFT_SECONDS="$shift_s")
   # At the real clock a suite runs under its own wall limit, not the one raised for the slower
-  # shifted run.
-  REAL_CLOCK=(env -u LD_PRELOAD -u FAKETIME -u FAKETIME_DONT_FAKE_MONOTONIC -u FAKE_UTIME -u SUITE_WALL_TIMEOUT -u HOOK_TESTS_RESULTS)
+  # shifted run, and without the settings that were the run's own.
+  # The run's own are taken out by suite_isolation_unset_run_own, in the rerun's subshell.
+  REAL_CLOCK=(env -u LD_PRELOAD -u FAKETIME -u FAKETIME_DONT_FAKE_MONOTONIC -u FAKE_UTIME -u SUITE_WALL_TIMEOUT)
 }
 
 # probe_shift: reads every clock under SHIFTED and judges the readings; 1, saying so on the summary,
@@ -249,7 +269,7 @@ judge_failed(){
     summary "- $name ($path): failed with the clock $WORDS, and was not run again, past the first $MAX_RERUNS"
     return 0
   fi
-  (cd "$ROOT" && "${REAL_CLOCK[@]}" bash "$path") > /dev/null 2>&1
+  (cd "$ROOT" && suite_isolation_unset_run_own && "${REAL_CLOCK[@]}" bash "$path") > /dev/null 2>&1
   out_rc=$?
   if [ "$out_rc" -eq 0 ]; then
     summary "- $name ($path): fails with the clock $WORDS and passes at the real clock, so it is tied to the date"
@@ -289,7 +309,7 @@ suites(){
       continue
     fi
     failed=$((failed + 1))
-    if grep -qE "$STOPPED_SAYS" "$out"; then stopped=1; else stopped=0; n=$((n + 1)); fi
+    if stop_line_in "$(basename "$path")" "$out"; then stopped=1; else stopped=0; n=$((n + 1)); fi
     judge_failed "$(basename "$path")" "$path" "$stopped" "$n"
   done
   rm -f "$out"
@@ -347,7 +367,7 @@ run(){
 
   summary "Each suite that failed or was stopped with the clock $words, and each that failed run again at the real clock:"
   summary ""
-  local name path n=0 outs stopped paths
+  local name path n=0 outs out stopped paths
   local tracked; tracked="$(git -C "$ROOT" ls-files 2>/dev/null)"
   while IFS= read -r name; do
     [ -n "$name" ] || continue
@@ -362,11 +382,10 @@ run(){
     fi
     # Where the runner kept this suite's output, under its path with every / written as %2F.
     outs="$(find "$results" -maxdepth 1 -type f \( -name "$name.out" -o -name "*%2F$name.out" \) 2>/dev/null)"
-    if [ -n "$outs" ] && printf '%s\n' "$outs" | xargs grep -qE "$STOPPED_SAYS" 2>/dev/null; then
-      stopped=1
-    else
-      stopped=0
-    fi
+    stopped=0
+    while IFS= read -r out; do
+      [ -n "$out" ] && stop_line_in "$name" "$out" && { stopped=1; break; }
+    done <<< "$outs"
     paths="$(printf '%s\n' "$tracked" | grep -E "(^|/)${name//./\\.}\$")"
     if [ "$stopped" -eq 1 ]; then
       while IFS= read -r path; do

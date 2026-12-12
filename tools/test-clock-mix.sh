@@ -1,9 +1,7 @@
 #!/usr/bin/env bash
 # Tests for tools/clock-mix.py, and the scan itself over every shell suite in the repository: no case
 # makes the same call twice, once on a pinned clock and once on the real one (claude-config#4987).
-# The first fixture is the real case: test-merge-ahead.sh as it stood before #4985, which ran the
-# price helper with GH_ALLOWANCE_NOW=1796938000 and then ran it again on the real clock, and turned
-# main red once the real date passed the pin by a day.
+# The first fixture is copied from the real case, test-merge-ahead.sh as it stood before #4985.
 #
 # This catches the shell shape on the day it is written. Every other way a test can lean on the
 # real date (another spelling, another language, a fixture date) is found by the nightly run at a
@@ -52,14 +50,36 @@ found(){
 }
 
 # ---- the real case: test-merge-ahead.sh before #4985 ----
-scan before4985 'world; echo 502 > "$FX/remaining"
+# Its lines 168 to 186 as they stood (git show fe9a2df7d~1:payload/hooks/test-merge-ahead.sh), the
+# clock setting spelled with an @ as every fixture here spells it. #4985 changed the two calls on the
+# real clock, fixture lines 7 and 19; the second one's pinned twin sends its output to /dev/null.
+IFS= read -r -d '' before4985 <<'BEFORE4985' || true
+# Stopped (GH_ALLOWANCE_WAIT=0) and run again: it picks up from its checkpoint, asking GitHub only
+# for what it had not read, and gives the same price.
+world; echo 502 > "$FX/remaining"
 out="$(GH_ALLOWANCE_WAIT=0 GH_ALLOWANCE_@NOW=1796938000 GHA_FAKE_ALLOWANCE="core 0 5000 1796938557" GHA_FAKE_REMAINING_FILE="$FX/remaining" price)"
-check_eq "a price stopped at the floor" "price: unreadable allowance-floor calls=4" "$out"
+check_eq "#4830 a price stopped at the floor without the wait is unreadable for the floor" "price: unreadable allowance-floor calls=4" "$out"
+check "#4830 ... and says it picks up from its checkpoint" "picks up from its checkpoint" "$(cat "$WORKDIR/stderr")"
 out="$(GH_ALLOWANCE_WAIT=0 price)"
-check_eq "run again, it gives the same price" "$WHOLE" "$out"'
-exits "the run again on the real clock, in the case that pinned it, is found" 1 "$rc" "$out"
-has "... naming its line and the line that pinned it" "t/test-before4985.sh:4: \`price\` runs on the real clock, and line 2 makes the same call with GH_ALLOWANCE_NOW=1796938000" "$out"
+check_eq "#4830 run again, it gives the same price, counting as calls only the five it asked" "${WHOLE/calls=9/calls=5}" "$out"
+check_eq "#4830 ... nine calls over both runs, as one whole run makes" "9" "$(calls)"
+check "#4830 ... saying it resumed" "price resumes the run started at" "$(cat "$WORKDIR/stderr")"
+
+# Two prices with the same arguments at once: the second is unreadable, asking nothing, while the
+# first lives.
+world; echo 502 > "$FX/remaining"
+GH_ALLOWANCE_WAIT=0 GH_ALLOWANCE_@NOW=1796938000 GHA_FAKE_ALLOWANCE="core 0 5000 1796938557" GHA_FAKE_REMAINING_FILE="$FX/remaining" price >/dev/null
+ck="$(ls -d "$GH_ALLOWANCE_CHECKPOINT_DIR"/merge-ahead-price/*)"; lock="${ck%/*}/.${ck##*/}.lock"
+check_eq "#4830 a price stopped at the floor lets go of its checkpoint's lock, keeping the folder" "gone|kept" "$([ -e "$lock" ] && echo left || echo gone)|$([ -d "$ck" ] && echo kept || echo gone)"
+printf '%s\n' "$$" > "$lock"; : > "$FX/gh-calls"
+out="$(GH_ALLOWANCE_WAIT=0 price)"
+BEFORE4985
+scan before4985 "${before4985%$'\n'}"
+exits "the runs again on the real clock, in the cases that pinned them, are found" 1 "$rc" "$out"
+has "... naming the first one's line and the line that pinned it" "t/test-before4985.sh:7: \`price\` runs on the real clock, and line 4 makes the same call with GH_ALLOWANCE_NOW=1796938000" "$out"
+has "... and the second, whose pinned twin redirects its output, since where output goes is not which call it is" "t/test-before4985.sh:19: \`price\` runs on the real clock, and line 15 makes the same call with GH_ALLOWANCE_NOW=1796938000" "$out"
 has "... and saying what to do" "so set GH_ALLOWANCE_NOW here too" "$out"
+[ "$(grep -c 'runs on the real clock' <<< "$out")" = 2 ] && ok || bad "... and nothing else in those two cases" "$out"
 
 # ---- and as #4985 fixed it: both runs pinned ----
 scan after4985 'out="$(GH_ALLOWANCE_WAIT=0 GH_ALLOWANCE_@NOW=1796938000 price)"

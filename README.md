@@ -11264,9 +11264,14 @@ while the change is fresh (#4987):
   `tools/shifted-clock.sh`, which builds a pinned libfaketime, proves the shift reaches every clock
   the suites read before running any, and runs each suite that failed again at the real clock. The
   run's summary says which failures are tied to the date, which fail on any clock, and which suites
-  were stopped at a time limit. The preload makes every suite about twice as slow, so every suite's
-  wall limit is doubled there (`SUITE_WALL_TIMEOUT`) and the cost ceiling judges half of that. A
-  failed night is the alert: GitHub's own notice of a failed run, nothing posted. Every suite runs
+  were stopped at a time limit. The preload makes every suite about twice as slow, so the wall limit
+  of every suite that arms the default is doubled there (`SUITE_WALL_TIMEOUT`), the sync suite's own
+  deadlines are left as the pull request checks set them, and the cost ceiling judges half of the
+  doubled limit. A night on main that fails opens one issue for Dan, or comments on the one already
+  open, naming each suite as its part did (`.github/workflows/shifted-clock-report.yml`, which runs
+  once the night's run ends, and `tools/report-shifted-clock.sh`); a clean night posts nothing. A
+  night that did not run for more than 30 hours is said on the same issue by the daily
+  `mods-on-newest-claude-code.yml`, whose schedule does not depend on this one. Every suite runs
   only on the schedule or by hand, never on a push or a pull request. A pull request that changes the
   workflow or `tools/shifted-clock.sh` gets its probe job alone: libfaketime built on the runner
   image, the probe each way, and the two suites #4987 named run at each shift
@@ -18213,8 +18218,11 @@ mod is found within a day without turning any pull request red (it never runs on
 request). A passing day posts
 nothing. A failing day opens one issue (labels `priority-p1`, `bug`, `mods`, milestone Ungrouped)
 naming the version and the failing mods, or, while that issue is open, comments on it instead
-(`tools/report-mods-on-newest-claude-code.sh`). Only the job that posts has write access, and it
-runs no Claude Code. A run that dies before reporting is red in the Actions tab, and GitHub emails
+(`tools/report-mods-on-newest-claude-code.sh`, which finds the open issue through
+`tools/lib/nightly-issue.sh`, shared with the shifted clock report). Only the job that posts has
+write access, and it runs no Claude Code. Its last step also says when the nightly run at a shifted
+clock has not run for more than 30 hours (`tools/report-shifted-clock.sh absent`, with
+`actions: read` to list that workflow's runs). A run that dies before reporting is red in the Actions tab, and GitHub emails
 whoever last changed its schedule. Nothing else notices a run that never starts: the list of runs
 (`gh run list --workflow mods-on-newest-claude-code.yml`) shows one a day while it is alive.
 

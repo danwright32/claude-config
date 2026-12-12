@@ -81,8 +81,11 @@ printf '#!/usr/bin/env bash\necho "killed"\nexit 137\n' > "$CRASH"
 base=(CLOCK_SHIFT=+365d CLOCK_SHIFT_SECONDS=31536000 FAKETIME_LIB="$WORK/fake.so" SHIFTED_CLOCK_ROOT="$R" SHIFTED_CLOCK_READER="$READER" GITHUB_STEP_SUMMARY="$WORK/summary")
 
 : > "$WORK/summary"
-run "${base[@]}" SHIFTED_CLOCK_RUNNER="$RUNNER" HOOK_TESTS_JOB_STARTED=1000
+rm -f "$WORK/part-report/part-1.md"
+run "${base[@]}" SHIFTED_CLOCK_RUNNER="$RUNNER" HOOK_TESTS_JOB_STARTED=1000 SHIFTED_CLOCK_REPORT="$WORK/part-report/part-1.md"
 exits "a run where suites fail at the shifted clock fails" 1 "$rc" "$out"
+[ "$(cat "$WORK/part-report/part-1.md" 2>/dev/null)" = "$(cat "$WORK/summary")" ] && ok \
+  || bad "... writing its summary for the night's report too, line for line" "$(cat "$WORK/part-report/part-1.md" 2>&1)"
 has "... the runner ran with the shift" "shift seen by the runner: [+365d] [$WORK/fake.so]" "$out"
 has "... and the job's start moved by it, so its deadline is read on the clock it runs on" "started [31537000]" "$out"
 summary="$(cat "$WORK/summary")"
@@ -140,6 +143,115 @@ has "... while a suite that failed is still judged at the real clock" "test-date
 has "... the cost ceiling named as the suites over it, never as a missing file" "the cost ceiling: b/test-fine.sh took 1300s, over the 1200s ceiling" "$summary"
 lacks "... and never looked for as a file" "suite-cost-ceiling: failed" "$summary"
 has "... and the real clock rerun runs with the suite's own limits, not the raised one" "test-walls.sh (b/test-walls.sh): fails with the clock a year ahead and passes at the real clock" "$summary"
+
+# ---- the real clock rerun runs a suite without this run's own settings ----
+# run-all-tests.sh takes the settings that belong to its own run out of the environment before any
+# suite starts, so the rerun does too: a suite that starts the runner on a fixture tree would
+# otherwise refuse the part it inherits, on any clock, and be named as failing there too.
+printf '#!/usr/bin/env bash\n[ -z "${LD_PRELOAD:-}" ] || exit 1\nfor v in HOOK_TESTS_PART HOOK_TESTS_PARTS HOOK_TESTS_DEALT HOOK_TESTS_RESULTS HOOK_TESTS_BEGUN_FILE HOOK_TESTS_UNMEASURED_FILE; do [ -z "${!v:-}" ] || { echo "FAIL: inherited $v"; exit 1; }; done\nexit 0\n' > "$R/b/test-parted.sh"
+git -C "$R" add -A
+PARTED="$WORK/parted.sh"
+printf '#!/usr/bin/env bash\necho "1 of 1 SUITES FAILED: test-parted.sh"\nexit 1\n' > "$PARTED"
+: > "$WORK/summary"
+run "${base[@]}" SHIFTED_CLOCK_RUNNER="$PARTED" HOOK_TESTS_PART=1 HOOK_TESTS_PARTS=18 HOOK_TESTS_DEALT="$WORK/deal.tsv" HOOK_TESTS_BEGUN_FILE="$WORK/begun" HOOK_TESTS_UNMEASURED_FILE="$WORK/unmeasured"
+has "a dealt part's suite that passes at the real clock without the part's settings is tied to the date" "test-parted.sh (b/test-parted.sh): fails with the clock a year ahead and passes at the real clock" "$(cat "$WORK/summary")"
+: > "$WORK/summary"
+out="$(env "${base[@]}" HOOK_TESTS_PART=1 HOOK_TESTS_PARTS=18 HOOK_TESTS_DEALT="$WORK/deal.tsv" bash "$TOOL" suites b/test-parted.sh 2>&1)"
+has "... and so is a named suite's" "test-parted.sh (b/test-parted.sh): fails with the clock a year ahead and passes at the real clock" "$(cat "$WORK/summary")"
+
+# ---- stopped at a time limit only by the line that stops a suite, never by its words quoted ----
+# The deadline library's own line names the suite it stopped at the start of a line; the sync suite's
+# watchdog and its refusal of a run grown into its deadline each open a line of their own. A failing
+# check quoting any of them, or a fixture's line naming another suite, is a failure.
+cat > "$R/b/test-quotes.sh" <<'EOF'
+#!/usr/bin/env bash
+[ -n "${LD_PRELOAD:-}" ] || exit 0
+echo "FAIL: #1901 a suite stopped at its wall clock is named (got: FAIL: test-x.sh ran past its own wall clock of 60s and was stopped (SUITE_WALL_TIMEOUT).)"
+echo "STOPPED, UNMEASURED: test-other.sh ran past its own wall clock of 600s and was stopped, at a load average of 30.12"
+echo "  out: test suite: TIMED OUT: 4s of wall clock, still inside section: == push =="
+echo "FAIL: #2403 the refusal says it has grown into its own deadline"
+exit 1
+EOF
+cat > "$R/b/test-own-stop.sh" <<'EOF'
+#!/usr/bin/env bash
+[ -n "${LD_PRELOAD:-}" ] || { : > "$STOP_RERUN"; exit 0; }
+echo "STOPPED, UNMEASURED: test-own-stop.sh ran past its own wall clock of 2400s and was stopped, at a load average of 30.12"
+exit 1
+EOF
+cat > "$R/b/test-hangs.sh" <<'EOF'
+#!/usr/bin/env bash
+[ -n "${LD_PRELOAD:-}" ] || { : > "$STOP_RERUN"; exit 0; }
+echo "test suite: TIMED OUT: no progress for 480s, still inside section: == push ==" >&2
+exit 1
+EOF
+cat > "$R/b/test-grown.sh" <<'EOF'
+#!/usr/bin/env bash
+[ -n "${LD_PRELOAD:-}" ] || { : > "$STOP_RERUN"; exit 0; }
+echo "FAIL: test suite: this run took 1000s of wall clock against a 1800s deadline, which is less than twice it, and 900s of that was the suite's own work. It has grown into its own deadline rather than waited on a busy machine." >&2
+exit 1
+EOF
+git -C "$R" add -A
+: > "$WORK/summary"; rm -f "$WORK/stop-rerun"
+SUITES=(b/test-quotes.sh b/test-own-stop.sh b/test-hangs.sh b/test-grown.sh)
+out="$(env "${base[@]}" STOP_RERUN="$WORK/stop-rerun" bash "$TOOL" suites "${SUITES[@]}" 2>&1)"
+summary="$(cat "$WORK/summary")"
+has "a suite whose failing checks quote the stop lines is judged as failed, at the real clock" "test-quotes.sh (b/test-quotes.sh): fails with the clock a year ahead and passes at the real clock" "$summary"
+lacks "... never as stopped" "test-quotes.sh (b/test-quotes.sh): stopped" "$summary"
+has "a suite the deadline library stopped, by its own name, is stopped" "test-own-stop.sh (b/test-own-stop.sh): stopped at its time limit" "$summary"
+has "... as is one the sync suite's watchdog stopped" "test-hangs.sh (b/test-hangs.sh): stopped at its time limit" "$summary"
+has "... and one refused as grown into its deadline" "test-grown.sh (b/test-grown.sh): stopped at its time limit" "$summary"
+[ ! -e "$WORK/stop-rerun" ] && ok || bad "... none of which is run again at the real clock"
+QUOTES="$WORK/quotes.sh"
+cat > "$QUOTES" <<'EOF'
+#!/usr/bin/env bash
+mkdir -p "$HOOK_TESTS_RESULTS"
+LD_PRELOAD=x bash "$SHIFTED_CLOCK_ROOT/b/test-quotes.sh" > "$HOOK_TESTS_RESULTS/b%2Ftest-quotes.sh.out" 2>&1
+LD_PRELOAD=x bash "$SHIFTED_CLOCK_ROOT/b/test-own-stop.sh" > "$HOOK_TESTS_RESULTS/b%2Ftest-own-stop.sh.out" 2>&1
+echo "2 of 2 SUITES FAILED: test-quotes.sh test-own-stop.sh"
+exit 1
+EOF
+: > "$WORK/summary"; rm -f "$WORK/stop-rerun"
+run "${base[@]}" SHIFTED_CLOCK_RUNNER="$QUOTES" STOP_RERUN="$WORK/stop-rerun"
+summary="$(cat "$WORK/summary")"
+has "a part's suite whose kept output quotes the stop lines is judged at the real clock" "test-quotes.sh (b/test-quotes.sh): fails with the clock a year ahead and passes at the real clock" "$summary"
+has "... while one the deadline library stopped is named stopped" "test-own-stop.sh (b/test-own-stop.sh): stopped at its time limit" "$summary"
+[ ! -e "$WORK/stop-rerun" ] && ok || bad "... and not run again"
+
+# ---- the file time find reads, judged within the tolerance on both sides ----
+# Read with no preload, a file written now has an unmoved time, which only a shift of none may pass:
+# a reading bounded below alone took a day behind as moved. GNU find parses -newermt @<epoch>, as the
+# runner's does; where find is BSD's, which cannot, a stand in reads the file time for this test.
+FINDDIR=""
+if ! find --version 2>/dev/null | grep -q GNU; then
+  FINDDIR="$WORK/gnu-find"; mkdir -p "$FINDDIR"
+  cat > "$FINDDIR/find" <<'EOF'
+#!/usr/bin/env python3
+# Stand in for GNU find's: find <dir> -maxdepth 1 -name <name> [!] -newermt @<epoch> ...
+import os, sys
+a = sys.argv[1:]
+path, i, conds = a[0], 1, []
+while i < len(a):
+    if a[i] == '-maxdepth':
+        i += 2
+    elif a[i] == '-name':
+        path = os.path.join(path, a[i + 1]); i += 2
+    elif a[i] == '!' and a[i + 1] == '-newermt':
+        conds.append((False, a[i + 2])); i += 3
+    elif a[i] == '-newermt':
+        conds.append((True, a[i + 1])); i += 2
+    else:
+        sys.exit('stand in find: cannot read ' + a[i])
+if os.path.exists(path):
+    m = os.stat(path).st_mtime
+    if all((m > float(t.lstrip('@'))) == want for want, t in conds):
+        print(path)
+EOF
+  chmod +x "$FINDDIR/find"
+fi
+find_reads(){ env ${FINDDIR:+PATH="$FINDDIR:$PATH"} CLOCK_SHIFT_SECONDS="$1" bash "$TOOL" read 2>/dev/null | awk '$2 == "file-time-find" { print ($3 == $4) ? "moved" : "not moved" }'; }
+[ "$(find_reads 0)" = moved ] && ok || bad "a file time read where no shift was asked for reads as where it should be (the control)" "$(find_reads 0)"
+[ "$(find_reads -86400)" = "not moved" ] && ok || bad "a file time left real reads as not moved a day behind" "$(find_reads -86400)"
+[ "$(find_reads 31536000)" = "not moved" ] && ok || bad "... and a year ahead" "$(find_reads 31536000)"
 
 # ---- the probe alone, as the pull request job runs it on GitHub's runner each way ----
 probe(){ out="$(env "$@" bash "$TOOL" probe 2>&1)"; rc=$?; }
