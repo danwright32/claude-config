@@ -31,6 +31,11 @@ set -uo pipefail
 suite_deadline_arm || exit $?
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$DIR/lib/hang-wait.sh" && . "$DIR/lib/fifo-gate.sh" || {
+  echo "FAIL: $(basename "$0"): lib/hang-wait.sh or lib/fifo-gate.sh could not be read, so its gates would have no ceiling."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
 . "$DIR/lib/merge-when-ready-harness.sh" || {
   echo "FAIL: $(basename "$0"): lib/merge-when-ready-harness.sh is missing, so there is no world to run the helper in. Refusing to run."
   printf 'SUITE-RESULT passed=0 failed=1\n'
@@ -378,15 +383,20 @@ check_eq "#1700 and the typed key then merges" "0" "$rc"
 # waits on a clock (L290).
 fresh "$OLD" 0 "$GREEN"
 mkdir -p "$AI_REVIEW_STATE_DIR"; printf 'short' > "$AI_REVIEW_STATE_DIR/helper-keys.secret"
-RACE="$WORKDIR/race"; rm -f "$RACE.reached" "$RACE.go"; mkfifo "$RACE.reached" "$RACE.go"
-# B says "done" on the same fifo when it ends, so a B that never pauses cannot leave this waiting.
-( AR_HELPER_SECRET_PAUSE="$RACE" present "PR_REVIEW_READ=bbbb2222 bash ~/.claude/hooks/lib/merge-when-ready.sh 7 --squash" > "$WORKDIR/race-b.out"; echo $? > "$WORKDIR/race-b.rc"; printf 'done\n' > "$RACE.reached" ) &
+RACE="$WORKDIR/race"; rm -f "$RACE.reached" "$RACE.go"; fifo_gate_make "$RACE.reached" "$RACE.go"
+# Both pipes are held before B starts, so neither side's open waits, and each wait here is bounded by
+# the hang ceiling and names its step (lib/fifo-gate.sh, claude-config#5000). B says "done" on the
+# same pipe when it ends, so a B that never pauses cannot leave this waiting.
+fifo_gate_hold 3 "$RACE.reached" "#1700 race: holding what B says"
+fifo_gate_hold 4 "$RACE.go" "#1700 race: holding B's gate"
+( AR_HELPER_SECRET_PAUSE="$RACE" present "PR_REVIEW_READ=bbbb2222 bash ~/.claude/hooks/lib/merge-when-ready.sh 7 --squash" > "$WORKDIR/race-b.out"; echo $? > "$WORKDIR/race-b.rc"; fifo_gate_say "$RACE.reached" "#1700 race: B saying it is done" done ) &
 race_b=$!
-read -r race_said < "$RACE.reached"
+fifo_gate_wait 3 "#1700 race: waiting for B to pause"; race_said="$FIFO_GATE_LINE"
 check_eq "#1700 race: the second gate is held after seeing the secret damaged" "reached" "$race_said"
 gate_out="$(present "PR_REVIEW_READ=aaaa1111 bash ~/.claude/hooks/lib/merge-when-ready.sh 7 --squash")"; grc=$?
-if [ "$race_said" = reached ]; then printf 'go\n' > "$RACE.go"; read -r _ < "$RACE.reached"; fi
-wait "$race_b"
+if [ "$race_said" = reached ]; then fifo_gate_say 4 "#1700 race: letting B go" go; fifo_gate_wait 3 "#1700 race: waiting for B to end" || bad "#1700 race: B never said it was done"; fi
+fifo_gate_reap "$race_b" "#1700 race: waiting for B's run to end" || bad "#1700 race: B's run did not end cleanly"
+fifo_gate_drop 3 4
 check_eq "#1700 race: the first gate to replace the damaged secret records its key" "0" "$grc"
 check_eq "#1700 race: and so does the second" "0" "$(cat "$WORKDIR/race-b.rc" 2>/dev/null)"
 check_eq "#1700 race: the first gate's key still counts once the second has run" "yes" "$( (. "$DIR/lib/ai-review-common.sh" && ar_helper_key_typed aaaa1111) && echo yes || echo no)"

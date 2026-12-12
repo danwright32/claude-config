@@ -263,6 +263,41 @@ lp_got="$(printf '%s\n' "$lp" | awk -F': ' 'NF { split($1, p, ":"); printf "%s:%
   || check "#2040 a wait on a loop variable answers for the list that loop walks, and for no other" "exit $lp_rc, got '$lp_got' where '8:background 11:background ' was wanted:
 $lp"
 
+# lib/fifo-gate.sh's fifo_gate_reap ends in `wait` on the pid it is given, so it answers for a kept
+# job as `wait` does (#5000), directly or through a loop, and only for the job it names.
+{
+  printf '#!/usr/bin/env bash\n'                                      # 1
+  printf 'sleep 1 &\nb=$!\n'                                          # 2-3 not: reaped below
+  printf 'fifo_gate_reap "$b" "the job" || echo bad\n'                # 4
+  printf 'pids=""\n'                                                  # 5
+  printf 'for i in 1 2; do\n  sleep 1 &\n  pids="$pids $!"\ndone\n'   # 6-9 not: reaped through the loop below
+  printf 'for p in $pids; do fifo_gate_reap "$p" "each"; done\n'      # 10
+  printf 'sleep 2 &\nother=$!\n'                                      # 11-12 background: nothing reaps it
+  printf 'fifo_gate_reap "$b" "the first job again"\n'                # 13
+  printf 'echo fifo_gate_reap "$other"\n'                             # 14 an argument, no reap
+} > "$TMPROOT/probe-reap.sh"
+rp="$(printf 'probe-reap.sh\n' | python3 "$SCAN" --root "$TMPROOT" --background)"; rp_rc=$?
+rp_got="$(printf '%s\n' "$rp" | awk -F': ' 'NF { split($1, p, ":"); printf "%s:%s ", p[2], $2 }')"
+[ "$rp_rc" = 1 ] && [ "$rp_got" = "11:background " ] \
+  && check "#5000 fifo_gate_reap answers for the kept job it names, as wait does, and for no other" ok \
+  || check "#5000 fifo_gate_reap answers for the kept job it names, as wait does, and for no other" "exit $rp_rc, got '$rp_got' where '11:background ' was wanted:
+$rp"
+# Only a reap's first argument is the pid it waits for: a job named in its step label is not waited
+# for, and a reap with no pid waits for nothing, so it is no bare wait.
+{
+  printf '#!/usr/bin/env bash\n'                                      # 1
+  printf 'sleep 1 &\nb=$!\n'                                          # 2-3 not: reaped below
+  printf 'sleep 2 &\nrun=$!\n'                                        # 4-5 background: only in a step label
+  printf 'fifo_gate_reap "$b" "waiting for run $run"\n'               # 6
+  printf 'fifo_gate_reap\n'                                           # 7
+} > "$TMPROOT/probe-reap-label.sh"
+rl="$(printf 'probe-reap-label.sh\n' | python3 "$SCAN" --root "$TMPROOT" --background)"; rl_rc=$?
+rl_got="$(printf '%s\n' "$rl" | awk -F': ' 'NF { split($1, p, ":"); printf "%s:%s ", p[2], $2 }')"
+[ "$rl_rc" = 1 ] && [ "$rl_got" = "4:background " ] \
+  && check "#5000 fifo_gate_reap waits only for its first argument, never a job named in its step label, and with none for nothing" ok \
+  || check "#5000 fifo_gate_reap waits only for its first argument, never a job named in its step label, and with none for nothing" "exit $rl_rc, got '$rl_got' where '4:background ' was wanted:
+$rl"
+
 # Fixture text against code, in files named as suites are, both ways (#1989). A suite that writes the
 # shape into a fixture for the scanner it tests, through a heredoc, a quoted string or a check whose
 # subject is a substitution, has no site; the same suite with the shape written as code has exactly

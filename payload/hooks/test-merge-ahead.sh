@@ -22,6 +22,7 @@ suite_deadline_arm || exit $?
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 MA="$DIR/lib/merge-ahead.sh"
+. "$DIR/lib/fifo-gate.sh" || { echo "FAIL: $(basename "$0"): lib/fifo-gate.sh could not be read, so its gates would have no ceiling."; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 WORKDIR="$(mktemp -d)"
 trap 'rm -rf "$WORKDIR"' EXIT
 
@@ -667,19 +668,32 @@ reset; mkdir -p "${LEDGER%/*}"
 check_eq "#4839 a ledger with no line older than 90 days keeps every line" "record-merge: recorded sha=none|1 2 9" "$(rec_at 9)|$(led_prs)"
 # Six merges recorded at once over a ledger with lines to drop, each a process of its own as the
 # helper's is, and each held at a gate until all six are there: every one is in the ledger after.
+# Each holds its own gate, says it has arrived, and records once it is let go (lib/fifo-gate.sh,
+# claude-config#5000), so a gate that is never opened fails at the hang ceiling, naming its step.
 reset; mkdir -p "${LEDGER%/*}"; pids=""
 { led_line 1 $(( NOW - 400 * DAY )); led_line 2 $(( NOW - 91 * DAY )); led_line 3 $(( NOW - DAY )); } > "$LEDGER"
+rm -f "$WORKDIR"/rec-gate.* "$WORKDIR"/rec-err.*
+fifo_gate_make "$WORKDIR/rec-here"
+fifo_gate_hold 3 "$WORKDIR/rec-here" "#4839 six merges at once: holding the arrivals"
 for i in 3 4 5 6 7 8; do
-  mkfifo "$WORKDIR/rec-gate.$i"
-  bash -c 'read -r _ < "$1"; exec bash "$2" record-merge --repo "$3" --pr "10$4" --head "$5" --now "$6"' \
-    _ "$WORKDIR/rec-gate.$i" "$MA" "$R" "$i" "$HEAD_A" "$NOW" > "$WORKDIR/rec-said.$i" 2>/dev/null &
+  fifo_gate_make "$WORKDIR/rec-gate.$i"
+  bash -c '. "$1"; . "$2"; fifo_gate_hold 4 "$3" "record $6 holding its gate" && fifo_gate_say "$4" "record $6 arriving" "here $6" && fifo_gate_wait 4 "record $6 waiting to be let go" || exit 1
+    fifo_gate_drop 3 4; exec bash "$5" record-merge --repo "$7" --pr "10$6" --head "$8" --now "$9" 2>/dev/null' \
+    _ "$DIR/lib/hang-wait.sh" "$DIR/lib/fifo-gate.sh" "$WORKDIR/rec-gate.$i" "$WORKDIR/rec-here" "$MA" "$i" "$R" "$HEAD_A" "$NOW" \
+    > "$WORKDIR/rec-said.$i" 2> "$WORKDIR/rec-err.$i" &
   pids="$pids $!"
 done
-exec 3> "$WORKDIR/rec-gate.3"; exec 4> "$WORKDIR/rec-gate.4"; exec 5> "$WORKDIR/rec-gate.5"
-exec 6> "$WORKDIR/rec-gate.6"; exec 7> "$WORKDIR/rec-gate.7"; exec 8> "$WORKDIR/rec-gate.8"
-exec 3>&- 4>&- 5>&- 6>&- 7>&- 8>&-
-# shellcheck disable=SC2086
-wait $pids
+for _ in 3 4 5 6 7 8; do
+  fifo_gate_wait 3 "#4839 six merges at once: waiting for all six to arrive" || { bad "#4839 six merges at once: not every record reached its gate"; break; }
+done
+for i in 3 4 5 6 7 8; do fifo_gate_say "$WORKDIR/rec-gate.$i" "#4839 six merges at once: letting record $i go"; done
+fifo_gate_drop 3
+for p in $pids; do
+  fifo_gate_reap "$p" "#4839 six merges at once: waiting for each record to end"
+  [ $? != 124 ] || bad "#4839 six merges at once: record process $p never ended"
+done
+gate_said="$(cat "$WORKDIR"/rec-err.* 2>/dev/null)"
+[ -z "$gate_said" ] || bad "#4839 six merges at once: a record's gate failed: $gate_said"
 check_eq "#4839 six merges recorded at once each answer recorded" "6" "$(cat "$WORKDIR"/rec-said.* 2>/dev/null | grep -c -x 'record-merge: recorded sha=none')"
 check_eq "#4839 and each is in the ledger once, beside the line kept, with the old lines dropped" "3 103 104 105 106 107 108" "$(jq -r '.pr' "$LEDGER" 2>/dev/null | sort -n | paste -sd ' ' -)"
 check_eq "#4839 and no lock or half written copy is left behind" "merged.jsonl" "$(ls "${LEDGER%/*}" | paste -sd ' ' -)"
