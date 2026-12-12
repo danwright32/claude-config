@@ -3,7 +3,7 @@ import type { On, Register } from 'claude-code'
 import type {} from '../types/index.d.ts'
 import type { ModKit } from '../.claude-plugin/types/mod-kit/index.d.ts'
 import { PROCESS_SCRIPT } from '../hooks/asking.ts'
-import { BASELINE_KEY, PROJECTS_FILE } from '../hooks/baseline.ts'
+import { BASELINE_KEY, BASELINE_RULE, PROJECTS_FILE } from '../hooks/baseline.ts'
 import { APPEND_SCRIPT, PAGE_ABSENT, PAGE_OVER, PAGE_READ_SCRIPT, PAGE_SCRIPT, READ_SCRIPT, ROTATE_SCRIPT, SEEN_SCRIPT } from '../hooks/records.ts'
 import { SESSION_RECORDS_SCRIPT } from '../hooks/unguarded.ts'
 import { HOW_FAR_SCRIPT } from '../hooks/design.ts'
@@ -169,8 +169,8 @@ export const ENGINE_KEEPS = 4_194_304
  * world answers that it was, before the test began, so a session start seeds nothing.
  */
 export type Init = { dir?: string; home?: string; env?: Record<string, string>; unseeded?: true }
-/** What the store answers for the baseline's record on a Mac seeded before the test began. */
-const SEEDED_BEFORE = { v: 1, at: '2026-12-01T12:00:00.000Z', session: 'before', done: true, jobs: 0, repositories: 0 }
+/** What the store answers for the baseline's record on a Mac seeded before the test began, under the rule the guard has now and with nothing left unread. */
+const SEEDED_BEFORE = { v: 1, at: '2026-12-01T12:00:00.000Z', session: 'before', done: true, jobs: 0, repositories: 0, rule: BASELINE_RULE, read: [], unread: [] }
 type Sent = { questions?: { question: string; header: string; options: { label: string; description: string }[] }[]; metadata?: unknown }
 type StoreAsk = { key: string; value?: unknown; isVersioned?: true; ifVersion?: number }
 /**
