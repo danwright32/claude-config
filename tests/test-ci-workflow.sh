@@ -2149,11 +2149,40 @@ shifted_clock_rules(){ # shifted_clock_rules <workflow> <tests.yml> -> "<rule>\t
   code="$(code_of "$1")"
   deal="$(wf_job_block "$1" deal)"
   parts="$(wf_job_block "$1" parts)"
-  # Never on a push or a pull request, so it can only ever report, never hold a merge.
+  # Every suite on a schedule and by hand only, so the night's run can only ever report, never hold a
+  # merge. A pull request that changes this file or the tool runs the probe job alone: GitHub's own
+  # runner image is the one place the shift can be measured before the change merges.
+  local probe prpaths g c
+  probe="$(wf_job_block "$1" probe)"
   triggers="$(awk '/^on:[[:space:]]*$/ { s = 1; next } s && /^[^[:space:]]/ { s = 0 } s && /^  [a-z_]+:/ { sub(/^  /, ""); sub(/:.*/, ""); print }' <<< "$code" | sort | tr '\n' ' ')"
-  [ "$triggers" = "schedule workflow_dispatch " ] && [[ "$code" =~ cron:[[:space:]]*\' ]] \
-    && printf '#4987 it runs on a schedule and by hand, never on a push or a pull request\tok\n' \
-    || printf '#4987 it runs on a schedule and by hand, never on a push or a pull request\tits triggers are [%s]\n' "$triggers"
+  prpaths="$(awk '/^on:[[:space:]]*$/ { s = 1; next } s && /^[^[:space:]]/ { s = 0 } s && /^  pull_request:/ { p = 1; next } s && /^  [a-z_]+:/ { p = 0 } s && p && /^[[:space:]]+- / { sub(/^[[:space:]]+- /, ""); gsub(/'"'"'/, ""); print }' <<< "$code" | sort | tr '\n' ' ')"
+  if [ "$triggers" = "pull_request schedule workflow_dispatch " ] && [[ "$code" =~ cron:[[:space:]]*\' ]] \
+     && [ "$prpaths" = ".github/workflows/shifted-clock.yml tools/shifted-clock.sh " ] \
+     && grep -qF "if: github.event_name != 'pull_request'" <<< "$deal"; then
+    printf '#4987 every suite runs on a schedule and by hand, and a pull request changing the run gets the probe alone\tok\n'
+  else
+    printf '#4987 every suite runs on a schedule and by hand, and a pull request changing the run gets the probe alone\ttriggers [%s], pull request paths [%s], or the deal is not kept off a pull request\n' "$triggers" "$prpaths"
+  fi
+  # The probe, each way, on the runner image the night runs on, then the two suites the issue named.
+  if grep -qF "if: github.event_name == 'pull_request'" <<< "$probe" \
+     && grep -qF "direction: ['a year ahead', 'a day behind']" <<< "$probe" \
+     && grep -qF 'bash tools/shifted-clock.sh direction "$(date -u +%s)" "$DIRECTION" >> "$GITHUB_OUTPUT"' <<< "$probe" \
+     && grep -qF 'DIRECTION: ${{ matrix.direction }}' <<< "$probe" \
+     && grep -qF 'bash tools/shifted-clock.sh build "$RUNNER_TEMP/libfaketime"' <<< "$probe" \
+     && grep -qF 'CLOCK_SHIFT: ${{ steps.direction.outputs.faketime }}' <<< "$probe" \
+     && grep -qF 'CLOCK_SHIFT_SECONDS: ${{ steps.direction.outputs.seconds }}' <<< "$probe" \
+     && grep -qF 'bash tools/shifted-clock.sh suites payload/hooks/test-lesson-fanout.sh payload/hooks/test-gh-allowance-checkpoint.sh' <<< "$probe"; then
+    printf '#4987 a pull request changing the run proves the shift on the runner both ways, and runs the named suites at it\tok\n'
+  else
+    printf '#4987 a pull request changing the run proves the shift on the runner both ways, and runs the named suites at it\tthe probe job, a direction, its build, its shift or its suites are missing\n'
+  fi
+  # The probe's runs share a group per pull request and cancel a superseded one; the night's share
+  # one group and never cancel, so a probe neither waits behind a night's run nor cancels it.
+  g="$(sed -n 's/^[[:space:]]*group:[[:space:]]*//p' <<< "$code")"
+  c="$(sed -n 's/^[[:space:]]*cancel-in-progress:[[:space:]]*//p' <<< "$code")"
+  [[ "$g" == *"github.event_name == 'pull_request' && github.ref || 'night'"* ]] && [[ "$c" == *"github.event_name == 'pull_request' && github.ref != 'refs/heads/main'"* ]] \
+    && printf '#4987 a probe never waits behind a night'"'"'s run and never cancels one\tok\n' \
+    || printf '#4987 a probe never waits behind a night'"'"'s run and never cancels one\tthe group is [%s] and cancel-in-progress [%s]\n' "$g" "$c"
   # One way a night, chosen by the tool from the date (or by hand), and every part runs that one.
   grep -qF 'bash tools/shifted-clock.sh direction "$(date -u +%s)" "$DIRECTION" > "$RUNNER_TEMP/direction"' <<< "$deal" \
     && grep -qF 'cat "$RUNNER_TEMP/direction" >> "$GITHUB_OUTPUT"' <<< "$deal" \
@@ -2257,7 +2286,7 @@ else
     [ -n "$v" ] && [ "$v" != ok ] && check "#4987 refused: $1" ok || check "#4987 refused: $1" "the rule [$3] said: ${v:-nothing}"
   }
   awk '{ print } /^on:[[:space:]]*$/ { print "  push:" }' "$SHIFTED" > "$TMPROOT/sc-push.yml"
-  sc_refuses "a push trigger" "$TMPROOT/sc-push.yml" "never on a push"
+  sc_refuses "a push trigger" "$TMPROOT/sc-push.yml" "gets the probe alone"
   sed 's/CLOCK_SHIFT: \${{ needs.deal.outputs.faketime }}/CLOCK_SHIFT: +1d/' "$SHIFTED" > "$TMPROOT/sc-fixed.yml"
   sc_refuses "a shift not read from the night's direction" "$TMPROOT/sc-fixed.yml" "chooses the night's direction"
   sed '/shifted-clock.sh direction/d' "$SHIFTED" > "$TMPROOT/sc-nodir.yml"
@@ -2292,7 +2321,36 @@ else
   sc_refuses "a preload in a step's env" "$TMPROOT/sc-preload.yml" "never in the workflow"
   awk '{ print } /^[[:space:]]*CLOCK_SHIFT_SECONDS:/ { print "          HOOK: ${{ secrets.ANY_TOKEN }}" }' "$SHIFTED" > "$TMPROOT/sc-secret.yml"
   sc_refuses "a secret" "$TMPROOT/sc-secret.yml" "reads no secret"
+  awk '{ print } /^[[:space:]]*- .tools\/shifted-clock\.sh.[[:space:]]*$/ { print "      - '"'"'payload/**'"'"'" }' "$SHIFTED" > "$TMPROOT/sc-prpaths.yml"
+  sc_refuses "a pull request trigger wider than the run's own two files" "$TMPROOT/sc-prpaths.yml" "gets the probe alone"
+  sed "/if: github.event_name != 'pull_request'/d" "$SHIFTED" > "$TMPROOT/sc-dealpr.yml"
+  sc_refuses "every suite run on a pull request" "$TMPROOT/sc-dealpr.yml" "gets the probe alone"
+  sed "s/direction: \['a year ahead', 'a day behind'\]/direction: ['a year ahead']/" "$SHIFTED" > "$TMPROOT/sc-probeone.yml"
+  sc_refuses "a probe of one direction" "$TMPROOT/sc-probeone.yml" "proves the shift on the runner"
+  sed '/shifted-clock.sh suites /d' "$SHIFTED" > "$TMPROOT/sc-probesuites.yml"
+  sc_refuses "a probe without the named suites" "$TMPROOT/sc-probesuites.yml" "proves the shift on the runner"
+  sed "s/group: .*/group: shifted-clock/" "$SHIFTED" > "$TMPROOT/sc-group.yml"
+  sc_refuses "one group for the probe and the night" "$TMPROOT/sc-group.yml" "never waits behind"
 fi
+# The cost ceiling of a dealt part is half the wall limit its suites were armed with, and
+# SUITE_WALL_TIMEOUT raises that limit (#4987). Only the night's run at a shifted clock may set it:
+# set by the pull request checks, it would raise their ceiling too.
+wall_set_by(){ # wall_set_by <workflow> -> ok, or the line that sets SUITE_WALL_TIMEOUT
+  local l; l="$(code_of "$1" | grep -n 'SUITE_WALL_TIMEOUT' | sed -n 1p)"
+  [ -z "$l" ] && echo ok || echo "line $l"
+}
+bad=""
+for wf in "$WORKFLOWS"/*.yml "$WORKFLOWS"/*.yaml; do
+  [ -f "$wf" ] && [ "$wf" != "$SHIFTED" ] || continue
+  r="$(wall_set_by "$wf")"; [ "$r" = ok ] || bad="$bad ${wf##*/}: $r;"
+done
+[ -z "$bad" ] \
+  && check "#4987 no workflow but the night's run sets SUITE_WALL_TIMEOUT, so the pull request checks' cost ceiling stays half the default limit" ok \
+  || check "#4987 no workflow but the night's run sets SUITE_WALL_TIMEOUT, so the pull request checks' cost ceiling stays half the default limit" "${bad# }"
+awk '{ print } /^[[:space:]]*SUITE_TIMEOUT:/ { print "          SUITE_WALL_TIMEOUT: 2400" }' "$REAL" > "$TMPROOT/tests-wall.yml"
+[ "$(wall_set_by "$TMPROOT/tests-wall.yml")" != ok ] \
+  && check "#4987 refused: the pull request checks raising the wall limit" ok \
+  || check "#4987 refused: the pull request checks raising the wall limit" "it passed"
 
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"

@@ -17,13 +17,27 @@ name: suites at a shifted clock
 # suite that failed again at the real clock, so the summary says which failures are tied to the date,
 # which fail on any clock, and which were stopped at a time limit rather than failing.
 #
-# It never runs on a push or a pull request, so it can turn neither red. Its alert is the failed run
-# itself: GitHub notifies whoever last changed the schedule below, and the run is red in the Actions
-# tab. It posts nowhere, holds no permission to write, and never saves the timings it measured,
-# which the preload slows. tests/test-ci-workflow.sh holds the rules this file keeps.
+# Every suite runs only on the schedule or by hand, never on a push, so the night's run can turn no
+# pull request red. A pull request that changes this file or tools/shifted-clock.sh gets the probe
+# job alone: it builds libfaketime on the runner image the night runs on, proves the shift reaches
+# every clock the suites read, a year ahead and a day behind, and runs the two suites #4987 named at
+# each. That is the one place the shift can be measured before a change to it merges. The probe's
+# check must stay out of any list of required checks on GitHub: a path filter skips it on every other
+# pull request, and a required check that never reports holds the pull request for ever.
 #
-# By hand: `gh workflow run shifted-clock.yml`, or with `-f direction='a day behind'` to choose.
+# Its alert is the failed run itself: GitHub notifies whoever last changed the schedule below, and
+# the run is red in the Actions tab. It posts nowhere, holds no permission to write, and never saves
+# the timings it measured, which the preload slows. tests/test-ci-workflow.sh holds the rules this
+# file keeps.
+#
+# By hand: `gh workflow run shifted-clock.yml`, or with `-f direction='a day behind'` to choose. A
+# branch's copy can be run the same way with `--ref <branch>` once GitHub knows the workflow, which
+# it does from the first run any branch makes of it, the pull request probe included.
 on:
+  pull_request:
+    paths:
+      - '.github/workflows/shifted-clock.yml'
+      - 'tools/shifted-clock.sh'
   schedule:
     # 07:43 UTC, which is 2:43 AM ET in winter, when nobody is merging and off the hour when
     # GitHub's scheduled runs bunch up.
@@ -39,16 +53,52 @@ on:
           - 'a year ahead'
           - 'a day behind'
 
-# One night's run at a time, never canceled: a run by hand beside the scheduled one waits for it.
+# One night's run at a time, never canceled: a run by hand beside the scheduled one waits for it. A
+# pull request's probe has a group of its own, so it never waits behind a night's run, and a newer
+# push to it cancels the older probe, which writes nothing.
 concurrency:
-  group: shifted-clock
-  cancel-in-progress: false
+  group: shifted-clock-${{ github.event_name == 'pull_request' && github.ref || 'night' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.ref != 'refs/heads/main' }}
 
 permissions:
   contents: read
 
 jobs:
+  probe:
+    if: github.event_name == 'pull_request'
+    name: the shift on the runner, ${{ matrix.direction }}
+    strategy:
+      fail-fast: false
+      matrix:
+        direction: ['a year ahead', 'a day behind']
+    runs-on: ubuntu-26.04
+    # Above the sync suite's thirty minute ceiling for every job (#210); the build and the two suites
+    # take minutes.
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: The shift for this direction
+        id: direction
+        env:
+          DIRECTION: ${{ matrix.direction }}
+        run: bash tools/shifted-clock.sh direction "$(date -u +%s)" "$DIRECTION" >> "$GITHUB_OUTPUT"
+
+      - name: Build the pinned libfaketime
+        run: |
+          lib="$(bash tools/shifted-clock.sh build "$RUNNER_TEMP/libfaketime")"
+          echo "FAKETIME_LIB=$lib" >> "$GITHUB_ENV"
+
+      # The probe first, which runs nothing when a clock did not move, then each suite at the shift.
+      - name: The clocks, and the suites the issue named, with the clock moved
+        env:
+          CLOCK_SHIFT: ${{ steps.direction.outputs.faketime }}
+          CLOCK_SHIFT_SECONDS: ${{ steps.direction.outputs.seconds }}
+        run: bash tools/shifted-clock.sh suites payload/hooks/test-lesson-fanout.sh payload/hooks/test-gh-allowance-checkpoint.sh
+
   deal:
+    # Every suite, on the schedule or by hand; a pull request gets the probe above alone.
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-26.04
     # Above the suite's own thirty minute ceiling, which test-claude-sync.sh holds for every job in
     # every workflow file (#210). The deal itself takes seconds.

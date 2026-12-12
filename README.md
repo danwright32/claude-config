@@ -11266,9 +11266,14 @@ while the change is fresh (#4987):
   run's summary says which failures are tied to the date, which fail on any clock, and which suites
   were stopped at a time limit. The preload makes every suite about twice as slow, so every suite's
   wall limit is doubled there (`SUITE_WALL_TIMEOUT`) and the cost ceiling judges half of that. A
-  failed night is the alert: GitHub's own notice of a failed run, nothing posted. It never runs on a
-  push or a pull request. By hand: `gh workflow run shifted-clock.yml`, with
-  `-f direction='a day behind'` (or `'a year ahead'`) to choose the direction.
+  failed night is the alert: GitHub's own notice of a failed run, nothing posted. Every suite runs
+  only on the schedule or by hand, never on a push or a pull request. A pull request that changes the
+  workflow or `tools/shifted-clock.sh` gets its probe job alone: libfaketime built on the runner
+  image, the probe each way, and the two suites #4987 named run at each shift
+  (`tools/shifted-clock.sh suites`). That check must stay out of any list of required checks, since
+  the path filter skips it on every other pull request. By hand: `gh workflow run shifted-clock.yml`,
+  with `-f direction='a day behind'` (or `'a year ahead'`) to choose the direction, and
+  `--ref <branch>` to run a branch's copy once any run has made GitHub know the workflow.
 
 A suite that needs the real date reads it through a setting it can be handed (a clock seam), never
 through an exemption from either check.

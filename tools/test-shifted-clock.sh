@@ -141,6 +141,56 @@ has "... the cost ceiling named as the suites over it, never as a missing file" 
 lacks "... and never looked for as a file" "suite-cost-ceiling: failed" "$summary"
 has "... and the real clock rerun runs with the suite's own limits, not the raised one" "test-walls.sh (b/test-walls.sh): fails with the clock a year ahead and passes at the real clock" "$summary"
 
+# ---- the probe alone, as the pull request job runs it on GitHub's runner each way ----
+probe(){ out="$(env "$@" bash "$TOOL" probe 2>&1)"; rc=$?; }
+: > "$WORK/summary"
+probe "${base[@]}"
+exits "a probe where every clock moved passes" 0 "$rc" "$out"
+has "... naming each clock it read" "shifted: date read 1828574212" "$out"
+has "... and saying which shift it judged, on the job's summary" "a year ahead (FAKETIME=+365d)" "$(cat "$WORK/summary")"
+probe "${base[@]}" SHIFTED_CLOCK_READER="$BADREADER"
+exits "a probe that finds a clock left on the real time fails" 1 "$rc" "$out"
+has "... naming it" "NOT SHIFTED: date read 1797038212" "$out"
+probe "${base[@]}" CLOCK_SHIFT=
+exits "a probe with no shift named is refused" 2 "$rc" "$out"
+probe "${base[@]}" FAKETIME_LIB="$WORK/missing.so"
+exits "a probe with no preload library is refused" 2 "$rc" "$out"
+
+# ---- named suites, run at the shift and judged one by one ----
+suites(){ out="$(env "${base[@]}" "$@" bash "$TOOL" suites ${SUITES[@]+"${SUITES[@]}"} 2>&1)"; rc=$?; }
+printf '#!/usr/bin/env bash\necho "[$FAKETIME] [$LD_PRELOAD]" > "%s/seen"\nexit 0\n' "$WORK" > "$R/b/test-sees.sh"
+printf '#!/usr/bin/env bash\nif [ -n "${LD_PRELOAD:-}" ]; then echo "FAIL: test-stops.sh ran past its own wall clock of 1200s and was stopped (SUITE_WALL_TIMEOUT)."; exit 1; fi\n: > "%s/stops-rerun"\nexit 0\n' "$WORK" > "$R/b/test-stops.sh"
+git -C "$R" add -A
+: > "$WORK/summary"; rm -f "$WORK/seen" "$WORK/stops-rerun"
+SUITES=(b/test-sees.sh b/test-dated.sh a/test-always.sh b/test-stops.sh)
+suites
+exits "named suites where one fails at the shifted clock fail" 1 "$rc" "$out"
+[ "$(cat "$WORK/seen" 2>/dev/null)" = "[+365d] [$WORK/fake.so]" ] && ok || bad "... each suite runs with the shift" "$(cat "$WORK/seen" 2>/dev/null)"
+summary="$(cat "$WORK/summary")"
+has "... a suite that passed is named as passing, since these were chosen by name" "b/test-sees.sh: passed with the clock a year ahead" "$summary"
+has "... one that passes at the real clock as tied to the date" "test-dated.sh (b/test-dated.sh): fails with the clock a year ahead and passes at the real clock, so it is tied to the date" "$summary"
+has "... one that fails at the real clock too as not a clock finding" "test-always.sh (a/test-always.sh): fails at the real clock too, so this run says nothing about its clock" "$summary"
+has "... one stopped at its time limit as stopped" "test-stops.sh (b/test-stops.sh): stopped at its time limit with the clock a year ahead, so it timed out rather than failed" "$summary"
+[ ! -e "$WORK/stops-rerun" ] && ok || bad "... and never run again at the real clock"
+: > "$WORK/summary"
+SUITES=(b/test-sees.sh b/test-fine.sh)
+suites
+exits "named suites that all pass at the shifted clock pass" 0 "$rc" "$out"
+has "... and say so" "Each named suite passed with the clock a year ahead" "$(cat "$WORK/summary")"
+rm -f "$WORK/seen"
+suites SHIFTED_CLOCK_READER="$BADREADER"
+exits "a probe that finds a clock not shifted fails named suites too" 1 "$rc" "$out"
+[ ! -e "$WORK/seen" ] && ok || bad "... before any of them runs"
+SUITES=(b/test-sees.sh b/test-gone.sh)
+rm -f "$WORK/seen"
+suites
+exits "a named suite that is not a file is refused" 2 "$rc" "$out"
+has "... naming it" "b/test-gone.sh" "$out"
+[ ! -e "$WORK/seen" ] && ok || bad "... before any suite runs"
+SUITES=()
+suites
+exits "no suite named at all is refused, never a pass" 2 "$rc" "$out"
+
 # ---- which way the clock moves tonight: decided by the date, so any two nights cover both ----
 dir(){ out="$(bash "$TOOL" direction "$@" 2>&1)"; rc=$?; }
 dir 0

@@ -22,7 +22,12 @@
 #                                     or -1d), CLOCK_SHIFT_SECONDS (the same shift in seconds) and
 #                                     FAKETIME_LIB (the library build printed). A suite stopped at its
 #                                     time limit is named as stopped and not run again
-#   shifted-clock.sh read             what each clock reads, `<class> <name> <value> <expected>` a
+#   shifted-clock.sh probe            the probe alone, with the same three settings: exit 0 when the
+#                                     shift reached every core clock
+#   shifted-clock.sh suites <path>... the probe, then each suite named (from the repository's root)
+#                                     on its own at the shift, each that did not pass judged as run
+#                                     judges a part's; the pull request job's check of chosen suites
+#   shifted-clock.sh read            what each clock reads, `<class> <name> <value> <expected>` a
 #                                     line, run inside the shift with CLOCK_SHIFT_SECONDS set
 #   shifted-clock.sh judge            those lines on stdin, judged; exit 0 when every core clock moved
 #
@@ -192,17 +197,117 @@ summary(){   # summary <line>: to the job's summary page when there is one, and 
   [ -z "${GITHUB_STEP_SUMMARY:-}" ] || printf '%s\n' "$1" >> "$GITHUB_STEP_SUMMARY"
 }
 
+# shift_setup <command>: reads CLOCK_SHIFT, CLOCK_SHIFT_SECONDS and FAKETIME_LIB into WORDS (the shift
+# in words), SHIFTED (env with the preload, to put before a command) and REAL_CLOCK (env with it
+# taken off), or says what is missing and returns 2.
+shift_setup(){
+  local what="$1" shift="${CLOCK_SHIFT:-}" shift_s="${CLOCK_SHIFT_SECONDS:-}" lib="${FAKETIME_LIB:-}"
+  [ -n "$shift" ] || { say "$what needs CLOCK_SHIFT, the shift in libfaketime's words (+365d, -1d)"; return 2; }
+  whole "$shift_s" || { say "$what needs CLOCK_SHIFT_SECONDS, the same shift as a whole number of seconds, and got '$shift_s'"; return 2; }
+  [ -f "$lib" ] || { say "$what needs FAKETIME_LIB, the preload library build printed, and '$lib' is not a file"; return 2; }
+  WORDS="$(label "$shift_s")"
+  SHIFTED=(env LD_PRELOAD="$lib" FAKETIME="$shift" FAKETIME_DONT_FAKE_MONOTONIC=1 FAKE_UTIME=1 CLOCK_SHIFT_SECONDS="$shift_s")
+  # At the real clock a suite runs under its own wall limit, not the one raised for the slower
+  # shifted run.
+  REAL_CLOCK=(env -u LD_PRELOAD -u FAKETIME -u FAKETIME_DONT_FAKE_MONOTONIC -u FAKE_UTIME -u SUITE_WALL_TIMEOUT -u HOOK_TESTS_RESULTS)
+}
+
+# probe_shift: reads every clock under SHIFTED and judges the readings; 1, saying so on the summary,
+# when the shift did not reach one the suites stand on.
+probe_shift(){
+  local readings verdict
+  if [ -n "${SHIFTED_CLOCK_READER:-}" ]; then
+    readings="$("${SHIFTED[@]}" bash "$SHIFTED_CLOCK_READER")"
+  else
+    readings="$("${SHIFTED[@]}" bash "$SELF" read)"
+  fi
+  if ! verdict="$(printf '%s\n' "$readings" | judge)"; then
+    printf '%s\n' "$verdict"
+    summary "The shift did not reach every clock the suites read, so no suite was run: a pass would have measured nothing."
+    summary ""
+    summary "$(printf '%s\n' "$verdict" | sed 's/^/- /')"
+    say "the shift did not reach every clock the suites read"
+    return 1
+  fi
+  printf '%s\n' "$verdict"
+  # The known gaps on the summary too; grep finds none when every gap closed, which is no failure.
+  [ -z "${GITHUB_STEP_SUMMARY:-}" ] || printf '%s\n' "$verdict" | grep '^not shifted' | sed 's/^/- /' >> "$GITHUB_STEP_SUMMARY"
+  return 0
+}
+
+# judge_failed <name> <path> <stopped 0|1> <rerun number>: the summary line for one suite that did
+# not pass at the shift. Stopped at its time limit it is named so and never run again, since a pass at
+# the real clock says nothing about a limit; otherwise it is run again at the real clock, up to
+# MAX_RERUNS a run.
+judge_failed(){
+  local name="$1" path="$2" stopped="$3" n="$4" out_rc
+  if [ "$stopped" -eq 1 ]; then
+    summary "- $name (${path:-no tracked file}): stopped at its time limit with the clock $WORDS, so it timed out rather than failed. The log above says where it stopped; it was not run again, since a pass at the real clock says nothing about a limit."
+    return 0
+  fi
+  if [ "$n" -gt "$MAX_RERUNS" ]; then
+    summary "- $name ($path): failed with the clock $WORDS, and was not run again, past the first $MAX_RERUNS"
+    return 0
+  fi
+  (cd "$ROOT" && "${REAL_CLOCK[@]}" bash "$path") > /dev/null 2>&1
+  out_rc=$?
+  if [ "$out_rc" -eq 0 ]; then
+    summary "- $name ($path): fails with the clock $WORDS and passes at the real clock, so it is tied to the date"
+  else
+    summary "- $name ($path): fails at the real clock too, so this run says nothing about its clock (it exited $out_rc)"
+  fi
+}
+
+probe(){
+  shift_setup probe || return $?
+  summary "### The clocks the suites read, with the clock $WORDS (FAKETIME=$CLOCK_SHIFT)"
+  summary ""
+  probe_shift
+}
+
+# suites <path>...: the suites named, each run on its own at the shift after the probe, and each that
+# did not pass judged as run judges a part's. For a check of chosen suites, as the pull request job
+# runs the ones the issue named; a part runs its share through run.
+suites(){
+  shift_setup suites || return $?
+  [ "$#" -gt 0 ] || { say "suites needs the path of at least one suite, from the repository's root"; return 2; }
+  local path
+  for path in "$@"; do
+    [ -f "$ROOT/$path" ] || { say "suites was named $path, which is not a file under $ROOT, so no suite is run"; return 2; }
+  done
+  summary "### Named suites with the clock $WORDS (FAKETIME=$CLOCK_SHIFT)"
+  summary ""
+  probe_shift || return 1
+  local out rc failed=0 n=0 stopped
+  out="$(mktemp "${TMPDIR:-/tmp}/shifted-clock-suite.XXXXXXXX")" || return 1
+  for path in "$@"; do
+    (cd "$ROOT" && "${SHIFTED[@]}" bash "$path") > "$out" 2>&1
+    rc=$?
+    cat "$out"
+    if [ "$rc" -eq 0 ]; then
+      summary "- $path: passed with the clock $WORDS"
+      continue
+    fi
+    failed=$((failed + 1))
+    if grep -qE "$STOPPED_SAYS" "$out"; then stopped=1; else stopped=0; n=$((n + 1)); fi
+    judge_failed "$(basename "$path")" "$path" "$stopped" "$n"
+  done
+  rm -f "$out"
+  if [ "$failed" -eq 0 ]; then
+    summary ""
+    summary "Each named suite passed with the clock $WORDS."
+    return 0
+  fi
+  return 1
+}
+
 run(){
-  local shift="${CLOCK_SHIFT:-}" shift_s="${CLOCK_SHIFT_SECONDS:-}" lib="${FAKETIME_LIB:-}"
-  [ -n "$shift" ] || { say "run needs CLOCK_SHIFT, the shift in libfaketime's words (+365d, -1d)"; return 2; }
-  whole "$shift_s" || { say "run needs CLOCK_SHIFT_SECONDS, the same shift as a whole number of seconds, and got '$shift_s'"; return 2; }
-  [ -f "$lib" ] || { say "run needs FAKETIME_LIB, the preload library build printed, and '$lib' is not a file"; return 2; }
-  local words; words="$(label "$shift_s")"
-  local shifted=(env LD_PRELOAD="$lib" FAKETIME="$shift" FAKETIME_DONT_FAKE_MONOTONIC=1 FAKE_UTIME=1 CLOCK_SHIFT_SECONDS="$shift_s")
+  shift_setup run || return $?
+  local shift_s="$CLOCK_SHIFT_SECONDS"
   # The job's start was read on the real clock; the runner counts its deadline from it on the
   # shifted one, so it is moved by the same shift.
   if whole "${HOOK_TESTS_JOB_STARTED:-}"; then
-    shifted+=(HOOK_TESTS_JOB_STARTED="$((HOOK_TESTS_JOB_STARTED + shift_s))")
+    SHIFTED+=(HOOK_TESTS_JOB_STARTED="$((HOOK_TESTS_JOB_STARTED + shift_s))")
   fi
   # Each suite's output is kept where it ends, so a suite stopped at its time limit can be told from
   # one that failed a check.
@@ -212,32 +317,16 @@ run(){
     # shellcheck disable=SC2064
     trap "rm -rf '$results'" EXIT
   fi
-  shifted+=(HOOK_TESTS_RESULTS="$results")
-  # At the real clock a suite runs under its own wall limit, not the one raised for the slower
-  # shifted run.
-  local real_clock=(env -u LD_PRELOAD -u FAKETIME -u FAKETIME_DONT_FAKE_MONOTONIC -u FAKE_UTIME -u SUITE_WALL_TIMEOUT -u HOOK_TESTS_RESULTS)
+  SHIFTED+=(HOOK_TESTS_RESULTS="$results")
+  local words="$WORDS"
 
-  summary "### Suites with the clock $words (FAKETIME=$shift)"
+  summary "### Suites with the clock $words (FAKETIME=$CLOCK_SHIFT)"
   summary ""
-  local readings verdict
-  if [ -n "${SHIFTED_CLOCK_READER:-}" ]; then
-    readings="$("${shifted[@]}" bash "$SHIFTED_CLOCK_READER")"
-  else
-    readings="$("${shifted[@]}" bash "$SELF" read)"
-  fi
-  if ! verdict="$(printf '%s\n' "$readings" | judge)"; then
-    summary "The shift did not reach every clock the suites read, so no suite was run: a pass would have measured nothing."
-    summary ""
-    summary "$(printf '%s\n' "$verdict" | sed 's/^/- /')"
-    say "the shift did not reach every clock the suites read"
-    return 1
-  fi
-  printf '%s\n' "$verdict"
-  [ -z "${GITHUB_STEP_SUMMARY:-}" ] || printf '%s\n' "$verdict" | grep '^not shifted' | sed 's/^/- /' >> "$GITHUB_STEP_SUMMARY"
+  probe_shift || return 1
 
   local log; log="$(mktemp "${TMPDIR:-/tmp}/shifted-clock-run.XXXXXXXX")" || return 1
   local runner="${SHIFTED_CLOCK_RUNNER:-$ROOT/payload/hooks/run-all-tests.sh}" rc
-  (cd "$ROOT" && "${shifted[@]}" bash "$runner") 2>&1 | tee "$log"
+  (cd "$ROOT" && "${SHIFTED[@]}" bash "$runner") 2>&1 | tee "$log"
   rc=${PIPESTATUS[0]}
   if [ "$rc" -eq 0 ]; then
     summary "Every suite passed with the clock $words."
@@ -258,7 +347,7 @@ run(){
 
   summary "Each suite that failed or was stopped with the clock $words, and each that failed run again at the real clock:"
   summary ""
-  local name path n=0 out_rc outs
+  local name path n=0 outs stopped paths
   local tracked; tracked="$(git -C "$ROOT" ls-files 2>/dev/null)"
   while IFS= read -r name; do
     [ -n "$name" ] || continue
@@ -274,14 +363,14 @@ run(){
     # Where the runner kept this suite's output, under its path with every / written as %2F.
     outs="$(find "$results" -maxdepth 1 -type f \( -name "$name.out" -o -name "*%2F$name.out" \) 2>/dev/null)"
     if [ -n "$outs" ] && printf '%s\n' "$outs" | xargs grep -qE "$STOPPED_SAYS" 2>/dev/null; then
-      local stopped=1
+      stopped=1
     else
-      local stopped=0
+      stopped=0
     fi
-    local paths; paths="$(printf '%s\n' "$tracked" | grep -E "(^|/)${name//./\\.}\$")"
+    paths="$(printf '%s\n' "$tracked" | grep -E "(^|/)${name//./\\.}\$")"
     if [ "$stopped" -eq 1 ]; then
       while IFS= read -r path; do
-        summary "- $name (${path:-no tracked file}): stopped at its time limit with the clock $words, so it timed out rather than failed. The log above says where it stopped; it was not run again, since a pass at the real clock says nothing about a limit."
+        judge_failed "$name" "$path" 1 0
       done <<< "${paths:-}"
       continue
     fi
@@ -291,17 +380,7 @@ run(){
     fi
     while IFS= read -r path; do
       n=$((n + 1))
-      if [ "$n" -gt "$MAX_RERUNS" ]; then
-        summary "- $name ($path): failed with the clock $words, and was not run again, past the first $MAX_RERUNS"
-        continue
-      fi
-      (cd "$ROOT" && "${real_clock[@]}" bash "$path") > /dev/null 2>&1
-      out_rc=$?
-      if [ "$out_rc" -eq 0 ]; then
-        summary "- $name ($path): fails with the clock $words and passes at the real clock, so it is tied to the date"
-      else
-        summary "- $name ($path): fails at the real clock too, so this run says nothing about its clock (it exited $out_rc)"
-      fi
+      judge_failed "$name" "$path" 0 "$n"
     done <<< "$paths"
   done <<< "$names"
   return 1
@@ -314,5 +393,7 @@ case "${1:-}" in
   read) read_clocks ;;
   judge) judge ;;
   run) run ;;
-  *) say "usage: shifted-clock.sh direction <epoch second> [choice] | deal <file> | build <folder> | run | read | judge"; exit 2 ;;
+  probe) probe ;;
+  suites) shift; suites "$@" ;;
+  *) say "usage: shifted-clock.sh direction <epoch second> [choice] | deal <file> | build <folder> | run | probe | suites <path>... | read | judge"; exit 2 ;;
 esac
