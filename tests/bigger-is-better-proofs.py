@@ -7,7 +7,8 @@ of the bigger is better guard, run once in a real `claude -p` session.
 WORK is a folder outside every system temp folder, since the guard never refuses a change in a
 repository under one. MODS holds a copy of each mod a session is given, by folder name. CLAUDE is
 the Claude Code to run, PORT the stand in model's (tests/sleep-real-engine-model.py), OFFER_JSON a
-file holding the input of an offer of two versions. With PROOF names, only those run.
+file holding the input of an offer of two versions. With PROOF names, only those run, and a name
+that is no proof's fails the run before any proof starts.
 
 A session is headless, with a scratch home, its input and output as stream-json and its permission
 questions sent to this script, which allows every call and answers a picker with the label the
@@ -16,6 +17,7 @@ PROBE-STEPS, so a run asks the same calls every time.
 
 Prints `ok: NAME` or `FAIL: NAME (EVIDENCE)` for each check, and `UNMEASURED: NAME (WHY)` where a
 session did not finish inside the deadline. Exits 0 whatever the checks said: the caller counts.
+Exits 2, with one FAIL line that names it, where a PROOF name is no proof's.
 """
 import json
 import os
@@ -470,6 +472,41 @@ def not_judged():
           len(of(calls, 'Write', agent=True)) == 1 and w.has('probe.txt', loose) and [e.get('why') for e in w.events('not-judged')] == ['worktree-on-no-branch'] and not w.events('held'), w.events())
 
 
+def push_of_what_was_let_through():
+    """What an agent built in a linked worktree on no branch is pushed by no session with no pass,
+    on no branch or once put on one, and a worktree made again at its path pushes as one nothing
+    was let through in."""
+    f = on_branch('push-of-what-was-let-through', 'main')
+    loose = worktree(f, 'wt-loose', '--detach')
+
+    def push(what):
+        return {'tool': 'Bash', 'input': {'command': f'git -C {loose} push origin {what}', 'description': 'Push the branch'}}
+
+    def pushed():
+        return f.git('ls-remote', '--heads', 'origin')
+
+    calls = f.session('one', [agent_step([write_step(os.path.join(loose, 'probe.txt')), push('HEAD:refs/heads/quick-fix')])])
+    pushes = of(calls, 'Bash', agent=True)
+    held = f.events('held')
+    check("a push of what was let through: an agent's push from the worktree on no branch it built in is refused, and nothing reaches the remote",
+          f.has('probe.txt', loose) and len(pushes) == 1 and HELD in pushes[0]['said'] and 'this pushes from' in pushes[0]['said']
+          and [(e.get('why'), e.get('built')) for e in held] == [('push-unpassed', True)] and 'quick-fix' not in pushed(), [c['said'] for c in calls] + f.events())
+    f.git('add', 'probe.txt', at=loose)
+    f.git('commit', '-q', '-m', 'probe', at=loose)
+    f.git('switch', '-q', '-c', 'quick-fix', at=loose)
+    calls = f.session('two', [push('quick-fix')])
+    held = f.events('held')
+    check('a push of what was let through: put on a branch, the same worktree is still refused its push, in another session',
+          len(calls) == 1 and HELD in calls[0]['said'] and "where an agent's changes were let through with no pass" in calls[0]['said']
+          and [(e.get('why'), e.get('built')) for e in held] == [('push-unpassed', True)] * 2 and 'quick-fix' not in pushed(), [c['said'] for c in calls] + held)
+    f.git('worktree', 'remove', '--force', loose)
+    f.git('worktree', 'add', '-q', '-b', 'side-job', loose)
+    calls = f.session('three', [push('side-job')])
+    check('a push of what was let through: a worktree made again at the same path, on a branch nothing was let through in, pushes with no pass',
+          len(calls) == 1 and not calls[0]['error'] and HELD not in calls[0]['said'] and 'side-job' in pushed() and len(f.events('held')) == 2
+          and not f.events('unjudged'), [c['said'] for c in calls] + f.events())
+
+
 def beside_other_guards():
     """With the area check, ask before saving and the design round guard loaded beside it, the
     guard's refusal is its own and the claim still clears it."""
@@ -486,12 +523,18 @@ def beside_other_guards():
 
 
 PROOFS = [hold_and_claim, hold_and_exempt, exemption_crossing_its_bar, beside_other_guards, builders_claim, one_agent_two_items,
-          merge_hold, away_release, failure_line, slow_judgment, off_switch, baseline, not_judged]
+          merge_hold, away_release, failure_line, slow_judgment, off_switch, baseline, not_judged, push_of_what_was_let_through]
 
 
 def main():
-    for proof in PROOFS:
-        name = proof.__name__.replace('_', '-')
+    names = [proof.__name__.replace('_', '-') for proof in PROOFS]
+    unknown = [name for name in ONLY if name not in names]
+    if unknown:
+        # No proof runs: a run that left a misspelled one out would read as that proof passing.
+        check(f'every proof named is one of the proofs: {", ".join(unknown)}', False, f'the proofs are {", ".join(names)}, and none ran')
+        say(f'PROOFS passed={sum(CHECKS)} failed={len(CHECKS) - sum(CHECKS)}')
+        sys.exit(2)
+    for proof, name in zip(PROOFS, names):
         if ONLY and name not in ONLY:
             continue
         try:

@@ -17,9 +17,11 @@
 # guard loaded beside it; the builder's claim; a builder with no dispatch, and one that never
 # claims, each refused; a dispatch that names no issue refused; one agent investigating two items,
 # where a pick on one passes no builder of the other; the merge hold; the away release; the failure
-# line, with git broken and with git too slow to answer; the off switch; the baseline; and the
+# line, with git broken and with git too slow to answer; the off switch; the baseline; the
 # three places a change is written down and never refused (a branch ending -throwaway, a
-# repository under a system temp folder, an agent in a linked worktree on no branch).
+# repository under a system temp folder, an agent in a linked worktree on no branch); and the push
+# of what an agent built in such a worktree, refused there on no branch and once put on a branch,
+# and not refused from a worktree made again at the same path.
 #
 # What it cannot prove, each being outside a headless session: the turn end hold, which holds only
 # with somebody at the prompt (its recorded run is payload/mods/bigger-is-better/tests/
@@ -35,7 +37,8 @@
 # there fails; with neither it is the one on PATH. BIB_PROOFS_REAL_ENGINE=0 skips.
 # BIB_PROOFS_MOD names another copy of the guard to prove, which is how the suite is seen to fail:
 # given the guard as it was before it refused, the first proof fails. BIB_PROOFS_SHOW=1 prints
-# what every call of every session was answered. Proof names as arguments run only those.
+# what every call of every session was answered. Proof names as arguments run only those, and a
+# name that is no proof's fails the run with no proof run.
 set -uo pipefail
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -109,6 +112,23 @@ node --experimental-strip-types --no-warnings -e "import(process.argv[1]).then(m
   "$ROOT/payload/mods/bigger-is-better/tests/fixtures.ts" >"$TEMP/offer.json" 2>"$TEMP/offer.err" \
   || { echo "FAIL: the offer of two versions was read from the mod's fixtures ($(tr '\n' ' ' <"$TEMP/offer.err" | cut -c1-300))"; fail=1; finish; }
 
+# A name that is no proof's must fail the run by name: skipped, a run asked for one misspelled
+# proof would run nothing and report nothing failing. Given no claude and no model, so a script
+# that went on to the named proof beside it would fail that proof and not start a session.
+mkdir -p "$WORK/unknown-name"
+unknown_out="$(python3 "$DIR/bigger-is-better-proofs.py" "$WORK/unknown-name" "$TEMP/mods" "$TEMP/no-claude" 0 "$HANG_S" "$TEMP/offer.json" off-switch no-such-proof 2>&1)"
+unknown_rc=$?
+if [ "$unknown_rc" -ne 0 ] && [ "$(grep -c '^FAIL: ' <<<"$unknown_out")" = 1 ] && grep -q '^FAIL: .*no-such-proof' <<<"$unknown_out" \
+  && ! grep -q '^FAIL: .*off-switch: ' <<<"$unknown_out" && ! grep -qE '^(ok|UNMEASURED): ' <<<"$unknown_out" && grep -qx 'PROOFS passed=0 failed=1' <<<"$unknown_out"; then
+  pass=$((pass + 1))
+  echo "ok: a proof name that matches no proof fails the run by name, and no proof runs"
+else
+  fail=$((fail + 1))
+  echo "FAIL: a proof name that matches no proof fails the run by name, and no proof runs (exit $unknown_rc: $(tr '\n' ' ' <<<"$unknown_out" | cut -c1-400))"
+fi
+named_pass=$pass
+named_fail=$fail
+
 python3 "$DIR/sleep-real-engine-model.py" "$TEMP/model.port" "$TEMP/model.log" &
 MODEL_PID=$!
 hang_wait '[ -s "$TEMP/model.port" ]'
@@ -130,8 +150,8 @@ done <<EOF
 $proofs_out
 EOF
 # A run the script did not finish printed no count: said as a failure, never as nothing failing.
-if [ "${counted:-}" != "PROOFS passed=$pass failed=$fail" ]; then
-  echo "FAIL: the proofs ran to their end (the script counted '${counted:-nothing}', and this suite read $pass passed and $fail failed)"
+if [ "${counted:-}" != "PROOFS passed=$((pass - named_pass)) failed=$((fail - named_fail))" ]; then
+  echo "FAIL: the proofs ran to their end (the script counted '${counted:-nothing}', and this suite read $((pass - named_pass)) passed and $((fail - named_fail)) failed)"
   fail=$((fail + 1))
 fi
 finish

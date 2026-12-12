@@ -5,7 +5,7 @@ import { judgesAhead } from '../hooks/first-change.ts'
 import { cutCall } from '../hooks/mod-kit/hold.ts'
 import { STORE_VERSIONS_SINCE } from '../hooks/versions.ts'
 import { TWO } from './fixtures.ts'
-import { APP, KIT, KIT_SCOPE_LIVE, OLD_RELEASE, answered, offer, onBranch, start, treeWorld, type R, type T$, type TW } from './world.ts'
+import { APP, KIT, KIT_SCOPE_LIVE, MADE, OLD_RELEASE, answered, offer, onBranch, start, treeWorld, type R, type T$, type TW } from './world.ts'
 
 const OFFER = 'mcp__bigger-is-better__offer'
 const CLAIM = 'mcp__bigger-is-better__claim'
@@ -214,6 +214,59 @@ test('rule 1, the push: put on a branch afterwards, the worktree an agent built 
   expect(r.deny).toContain("this pushes from quick-fix in app, where an agent's changes were let through with no pass while it was a linked worktree on no branch, and it still has no pass")
   expect(held(w)[0]).toMatchObject({ subject: `${APP}@quick-fix`, why: 'push-unpassed', built: true })
   expect(w.reached).toEqual(['Bash'])
+})
+
+const GITDIR = `${APP}/.git/worktrees/review-12-1`
+
+test('rule 1, the push: a worktree made again at the path of one an agent built in on no branch pushes with no pass, and the one built in is still held', KIT, async ($, on) => {
+  const w = await app($, on)
+  w.trees[PROBE] = probeAt()
+  expect(await edit(w, $, `${PROBE}/src/report.ts`, { agentId: 'a1' })).toEqual(RAN)
+  // The worktree removed, and another made at its path on a branch: nothing was let through in this one.
+  w.trees[PROBE] = onBranch('quick-fix', [], { gitdir: GITDIR, made: MADE + 60_000 })
+  expect(await pushFrom(w, $, PROBE, 'quick-fix')).toEqual(RAN)
+  expect(held(w)).toEqual([])
+  expect(failures(w)).toEqual([])
+  expect(builtMarks(w)[0]).toMatchObject({ root: PROBE, made: MADE })
+  // The worktree the agent built in, put on that branch, is the one still held.
+  w.trees[PROBE] = onBranch('quick-fix', [], { gitdir: GITDIR })
+  expect((await pushFrom(w, $, PROBE, 'quick-fix')).deny).toContain("where an agent's changes were let through with no pass while it was a linked worktree on no branch, and it still has no pass")
+  expect(held(w)).toHaveLength(1)
+  expect(held(w)[0]).toMatchObject({ subject: `${APP}@quick-fix`, why: 'push-unpassed', built: true })
+})
+
+test('rule 1, the push: an agent building on no branch in a worktree made again at a marked path is kept as that worktree, which is then the one held', KIT, async ($, on) => {
+  const w = await app($, on)
+  w.trees[PROBE] = probeAt()
+  expect(await edit(w, $, `${PROBE}/src/report.ts`, { agentId: 'a1' })).toEqual(RAN)
+  w.trees[PROBE] = { ...probeAt(), made: MADE + 60_000 }
+  expect(await edit(w, $, `${PROBE}/src/other.ts`, { agentId: 'a2' })).toEqual(RAN)
+  expect(builtMarks(w)).toHaveLength(1)
+  expect(builtMarks(w)[0]).toMatchObject({ root: PROBE, made: MADE + 60_000, agent: 'a2' })
+  w.trees[PROBE] = onBranch('quick-fix', [], { gitdir: GITDIR, made: MADE + 60_000 })
+  expect((await pushFrom(w, $, PROBE, 'quick-fix')).deny).toContain('it still has no pass')
+  w.trees[PROBE] = onBranch('quick-fix', [], { gitdir: GITDIR })
+  expect(await pushFrom(w, $, PROBE, 'quick-fix')).toEqual(RAN)
+})
+
+test('rule 1, the push, R13: where git\'s record of when the worktree was made cannot be read, the mark is not kept and the failure is said, and at a push it is the guard\'s own failure, said once the call has returned', KIT, async ($, on) => {
+  const w = await app($, on)
+  w.trees[PROBE] = probeAt()
+  w.tctl.statFails = [`${GITDIR}/commondir`]
+  expect(await edit(w, $, `${PROBE}/src/report.ts`, { agentId: 'a1' })).toEqual(RAN)
+  expect(builtMarks(w)).toEqual([])
+  expect(failures(w).some(l => l.includes('keep that a change was let through with no pass in review-12-1'))).toBe(true)
+  // A worktree still on no branch is refused with no mark read.
+  expect((await pushFrom(w, $, PROBE, 'HEAD:refs/heads/quick-fix', { agentId: 'a1' })).deny).toContain('a linked worktree on no branch that has no pass')
+  w.tctl.statFails = []
+  expect(await edit(w, $, `${PROBE}/src/again.ts`, { agentId: 'a1' })).toEqual(RAN)
+  expect(builtMarks(w)).toHaveLength(1)
+  w.trees[PROBE] = onBranch('quick-fix', [], { gitdir: GITDIR })
+  w.tctl.statFails = [`${GITDIR}/commondir`]
+  const before = failures(w).length
+  expect(await pushFrom(w, $, PROBE, 'quick-fix')).toEqual(RAN)
+  expect(lines(w, 'unjudged').some(l => l.when === 'ahead' && JSON.stringify(l).includes('when git made the worktree'))).toBe(true)
+  expect(failures(w).length).toBe(before + 1)
 })
 
 test('rule 1, the push: a linked worktree on no branch with no pass pushes nothing, whether or not a change was seen there', KIT, async ($, on) => {

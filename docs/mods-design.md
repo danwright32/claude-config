@@ -9958,8 +9958,12 @@ due, and records only his own choice.
   but (e): say it once (Recommended)", quoted in the pull request for #4181.
 - **`mcp__bigger-is-better__release`** takes `offer` and `path`. It passes only where nobody can
   answer, and reads that itself, in this order: the session start's interactive flag as
-  `hooks/records.ts` kept it (headless), then `scopeModes.isAsleep()`, then
-  `scopeModes.isAway()`. Scope modes not loaded reads as home and awake, and so does a scope
+  `hooks/records.ts` kept it (headless), then `scopeModes.isAsleep()`. Those two are the only
+  readings that pass a release. `scopeModes.isAway()` is read after them and passes none
+  (`releaseAbsence` in `hooks/owed.ts`): a session's own command can make scope modes say Dan
+  is away, so until scope modes takes that switch from Dan alone (#5019) a session at the
+  prompt with scope modes saying away is refused (`away-at-the-prompt`) and told to leave the
+  offer waiting for his pick. Scope modes not loaded reads as home and awake, and so does a scope
   modes that throws, which also writes a `scope-unread` event. The offer must be this
   session's, stored, and neither answered nor closed. The pass has kind `released` and carries
   the offer's two labels; the `released` line names which reading said nobody could answer. A
@@ -12842,8 +12846,19 @@ in the issue.
      through is not pushed under no pass: a `git push` is refused while its checkout has no pass
      when it runs from a linked worktree on no branch, or from one an agent's change was let
      through in on no branch and that has since been put on a branch (`first-change.ts`
-     `pushHolds`, `why: push-unpassed`; the store keeps `built-on-no-branch:<root>` for such a
-     worktree for as long as it stands, through `watcher.ts` `keepBuiltOnNoBranch`). It is a
+     `pushHolds`, `why: push-unpassed`). The store keeps one record for such a worktree,
+     `built-on-no-branch:<the SHA-256 of its root>`, through `watcher.ts` `keepBuiltOnNoBranch`,
+     and the record is of the worktree and not of its folder: it holds `made`, when git made
+     that worktree, read as the modified time of the `commondir` file git writes once into the
+     worktree's own folder under `.git/worktrees/` (`watcher.ts` `madeAt`; what git does to that
+     file is in `payload/mods/bigger-is-better/tests/measured-4185-worktree-made.txt`). A push
+     is held under the record only from a worktree made at that time, so one made again at the
+     same path, which has another, pushes as a worktree nothing was let through in, and a change
+     let through in it writes the record over. A record of a worktree that is gone is left in
+     the store and matches nothing. Where the time cannot be read as a change is let through,
+     the record is not kept and that is said; where it cannot be read at a push from a path
+     with a record, the push is one the hook cannot place (rule 5). A worktree moved with `git
+     worktree move` has a new root and is read as one nothing was let through in. It is a
      refusal of the push, not a merge hold, because the push is the one step of that work the
      hook reads ahead of its run. Not seen: a push a script runs, and a push that names those
      commits from another checkout (the main checkout pushing a branch made in the worktree). A

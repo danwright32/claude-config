@@ -337,7 +337,7 @@ def main(argv):
         frames_block["kind"] = chrome["page"]
     # Sealed as its last line (claude-config#1524), so the design round guard lets the file be committed
     # under docs/design unasked while it is exactly what was written here, and holds any hand edit.
-    page = design_file.seal(render_page(spec, chrome, decisions, exceptions, frames, frames_block, template, variants, chromes, how_far))
+    page = design_file.seal(render_page(spec, chrome, decisions, exceptions, frames, frames_block, template, variants, how_far, chromes))
 
     # The decision map is held to check-decision-map.py's own rule, on the file as written, before it
     # is put where anyone can use it.
@@ -600,10 +600,9 @@ def requirement_anchors(numbers, taken):
 
 
 def how_far_parts(how_far, e):
-    """What the page says of the design's how far to go round and the block it carries it in, each empty
-    for a design that records none, so such a page is written exactly as it was (claude-config#4183)."""
-    if how_far is None:
-        return "", ""
+    """What the page says of the design's how far to go round and the block it carries it in. how_far is
+    the record as design_file.read_how_far gave it, the round's pick or the reason the design had no
+    such round: a spec that gives neither is refused before any page is written (claude-config#4185)."""
     if "none" in how_far:
         said = "How far to go: this design had no such round. %s" % closed(e(how_far["none"]))
     else:
@@ -615,10 +614,11 @@ def how_far_parts(how_far, e):
     return '<p class="dr-meta">%s</p>\n' % said, block
 
 
-def render_page(spec, chrome, decisions, exceptions, frames, frames_block, template, variants, chromes=None, how_far=None):
-    """The settled page. With chromes, a design in several captured pages (claude-config#1474): template
-    is {name: document}, each frame names its own, and the page lists each page once, with where it
-    was captured, under Frames. With how_far, the record of the design's how far to go round."""
+def render_page(spec, chrome, decisions, exceptions, frames, frames_block, template, variants, how_far, chromes=None):
+    """The settled page. how_far is the record of the design's how far to go round, which every settled
+    page carries. With chromes, a design in several captured pages (claude-config#1474): template is
+    {name: document}, each frame names its own, and the page lists each page once, with where it was
+    captured, under Frames."""
     e = lambda v: html.escape(str(v), quote=True)  # noqa: E731
     how_far_html, how_far_block = how_far_parts(how_far, e)
     requirements = spec.get("requirements")

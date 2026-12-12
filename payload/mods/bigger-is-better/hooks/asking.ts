@@ -40,9 +40,11 @@ export type Process = { pid: number; started: string }
 
 const flat = (text: string) => text.replace(/\s+/g, ' ').trim()
 
-// The script's answer for one process: the process, undefined where ps says there is none, or a
-// throw where it said neither.
-async function looked($: EngineInterface, pid?: number): Promise<Process | undefined> {
+/**
+ * The process running under a number, or the session's own where no number is given: undefined
+ * where ps says there is none, and a throw where ps could not say.
+ */
+export async function processAt($: EngineInterface, pid?: number): Promise<Process | undefined> {
   const r = await ran($, ['/bin/sh', '-c', PROCESS_SCRIPT, 'bigger-is-better', ...(pid === undefined ? [] : [String(pid)])], { timeoutMs: PS_MS })
   const [first = '', ...rest] = r.stdout.split('\n')
   const named = Number(first.trim())
@@ -53,14 +55,9 @@ async function looked($: EngineInterface, pid?: number): Promise<Process | undef
   throw new Error(`ps could not say whether process ${named} is running (exit ${r.exitCode}${flat(r.stderr) ? `: ${flat(r.stderr).slice(0, 120)}` : ''})`)
 }
 
-/** The process running under a number, or undefined where none is. Throws where ps could not say. */
-export async function processAt($: EngineInterface, pid: number): Promise<Process | undefined> {
-  return looked($, pid)
-}
-
 /** The process of the session this hook runs in. Throws where ps does not name it. */
 export async function ownProcess($: EngineInterface): Promise<Process> {
-  const own = await looked($)
+  const own = await processAt($)
   if (own === undefined) throw new Error("ps found no process for the session's own")
   return own
 }
@@ -80,7 +77,7 @@ export async function standing($: EngineInterface, asking: Asking, own: Process,
   if (sameProcess(asking, own)) return { open: false, why: 'own' }
   const opened = Date.parse(asking.at)
   if (Number.isNaN(opened) || nowMs - opened >= ASKING_CAP_MS) return { open: false, why: 'too-old' }
-  const runs = await looked($, asking.pid)
+  const runs = await processAt($, asking.pid)
   return runs !== undefined && runs.started === asking.started ? { open: true } : { open: false, why: 'process-ended' }
 }
 

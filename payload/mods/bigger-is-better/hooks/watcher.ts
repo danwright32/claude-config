@@ -161,31 +161,56 @@ export const inTemp = (path: string): boolean => TEMP.test(path)
 
 // ---- A checkout an agent's change was let through in on no branch ----
 //
-// A change let through as `worktree-on-no-branch` is built under no pass, so the checkout it was
-// made in is kept in the store by its root, for as long as the folder stands: the hook ahead of a
+// A change let through as `worktree-on-no-branch` is built under no pass, so the worktree it was
+// made in is kept in the store, under its root and with when git made it: the hook ahead of a
 // call refuses a push from there while the checkout has no pass (first-change.ts), whichever
-// branch it has been put on since and whichever session pushes.
+// branch it has been put on since and whichever session pushes. The record is of that worktree
+// and not of its folder: one made again at the same path was made at another time, so the record
+// of the first is not read as its own, and is written over when a change is let through in it.
 
 const BUILT_PREFIX = 'built-on-no-branch:'
 const builtKey = async (root: string): Promise<string> => `${BUILT_PREFIX}${await sha256(root)}`
 
-/** Whether an agent's change was let through with no pass in the checkout at `root` while it was a linked worktree on no branch. Throws where the store fails. */
-export async function builtOnNoBranch($: EngineInterface, root: string): Promise<boolean> {
-  return isFields((await readAt($, await builtKey(root))).value)
+// When git made the linked worktree of `subject`, in whole milliseconds. git writes `commondir`
+// into a worktree's own folder once, as it makes the worktree, and removes that folder with it
+// (tests/measured-4185-worktree-made.txt), so the file's time stands for the worktree's life and
+// differs for one made again at the same path. Throws where the file cannot be looked up.
+async function madeAt($: EngineInterface, subject: Subject): Promise<number> {
+  const file = `${subject.git}/commondir`
+  let made: number
+  try {
+    made = Math.floor((await $.fs.stat(file)).mtimeMs)
+  } catch (err) {
+    throw new Error(`the guard could not read when git made the worktree ${base(subject.root)} (${file}): ${readable(err)}`)
+  }
+  if (!Number.isFinite(made) || made <= 0) throw new Error(`the guard could not read when git made the worktree ${base(subject.root)}: ${file} has no time it was written`)
+  return made
+}
+
+/**
+ * Whether an agent's change was let through with no pass in the worktree of `subject` while it was
+ * a linked worktree on no branch: a record under its root that was kept of this worktree, and not
+ * of one that stood at the same path before. Throws where the store fails, or where a record is
+ * kept and when git made this worktree cannot be read.
+ */
+export async function builtOnNoBranch($: EngineInterface, subject: Subject): Promise<boolean> {
+  const held = (await readAt($, await builtKey(subject.root))).value
+  return isFields(held) && held.made === (await madeAt($, subject))
 }
 
 /**
  * Keeps that `agent`'s change was let through with no pass in the checkout of `subject`, a linked
- * worktree on no branch, once for the checkout. Never throws: a mark that cannot be kept is said,
+ * worktree on no branch, once for the worktree. Never throws: a mark that cannot be kept is said,
  * and a push from there is then refused only while the checkout is still on no branch.
  */
 export async function keepBuiltOnNoBranch($: EngineInterface, subject: Subject, agent: string | null): Promise<void> {
   await step($, `keep that a change was let through with no pass in ${base(subject.root)}`, 'a push from there is refused only while it is still on no branch', async () => {
+    const made = await madeAt($, subject)
     const key = await builtKey(subject.root)
     const held = await readAt($, key)
-    if (isFields(held.value)) return
+    if (isFields(held.value) && held.value.made === made) return
     // A write another call landed first kept the same fact.
-    await setAt($, key, { v: 1, root: subject.root, main: subject.main, at: iso(await $.clock.now()), session: await $.session.id(), agent }, held.version)
+    await setAt($, key, { v: 1, root: subject.root, main: subject.main, made, at: iso(await $.clock.now()), session: await $.session.id(), agent }, held.version)
   })
 }
 

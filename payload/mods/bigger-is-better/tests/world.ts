@@ -606,8 +606,12 @@ export const engine = (store: Record<string, unknown> = {}, state: Record<string
  * A checkout as the tests keep it. `gitdir` is set for a linked worktree, whose `.git` is a file. `commits` holds when each commit on its branch was made.
  * `rebasing` is the branch a rebase in progress is rebasing, on a checkout whose HEAD holds a commit: mod-kit answers that branch, with `issues` as its issues.
  * `reftable` is a checkout whose refs are kept in tables: its HEAD file holds a fixed stand-in whatever `head` says the checkout is on.
+ * `made` is when git made a linked worktree, in milliseconds, MADE where a test gives none: one made again at the same path has another.
  */
-export type Tree = { main: string; head: string; gitdir?: string; defaultBranch: string | null; issues: number[]; ignored: string[]; status: string; remote: string | null; commits?: string[]; rebasing?: string; reftable?: true }
+export type Tree = { main: string; head: string; gitdir?: string; made?: number; defaultBranch: string | null; issues: number[]; ignored: string[]; status: string; remote: string | null; commits?: string[]; rebasing?: string; reftable?: true }
+
+/** When git made a linked worktree a test gives no time for. */
+export const MADE = 1_797_000_000_000
 
 /** What the HEAD file of a reftable checkout holds, on any branch. */
 export const STAND_IN = 'ref: refs/heads/.invalid\n'
@@ -748,6 +752,8 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
     gone?: string[]
     // Paths the disk cannot answer for: asked whether one is there, the engine refuses the look.
     existsFails?: string[]
+    // Paths the disk cannot look up: asked what one is, the engine refuses the look.
+    statFails?: string[]
     // Programs the engine cannot start by name, as a session whose PATH lacks them, and where the
     // Bash tool's shell finds each program, by its name. A program started by that path is answered
     // as the one named.
@@ -838,6 +844,12 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
       ? { deny: `EIO: i/o error, stat '${e.path}'` }
       : { value: !isGone(e.path) && (e.path === '/' || e.path === HOME || rootOf(e.path) !== undefined || isOutside(e.path) || (e.path === PROJECTS && tctl.projects !== undefined)) }) as never,
   )
+  // The one file looked up is the `commondir` git writes once into a linked worktree's own folder.
+  on('fs.stat', ($, e) => {
+    if (tctl.statFails?.includes(e.path)) return { deny: `EACCES: permission denied, stat '${e.path}'` } as never
+    for (const t of Object.values(trees)) if (t.gitdir !== undefined && e.path === `${t.gitdir}/commondir`) return { value: { kind: 'file', size: 6, mtimeMs: t.made ?? MADE, isLink: false } } as never
+    return { deny: `ENOENT: no such file or directory, stat '${e.path}'` } as never
+  })
   on('fs.read', ($, e) => {
     if (e.path === PROJECTS && tctl.projects !== undefined) return { value: tctl.projects } as never
     if (e.path.endsWith('/pairings.json')) {

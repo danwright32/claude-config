@@ -17763,7 +17763,9 @@ behind a `cd` mod-kit could not follow, a `git push` it cannot place, or a call 
 modes is loaded and cannot say whether the Mac is asleep), and a session while the Mac is asleep
 (`let-through`). What an agent built in a linked worktree on no branch is not pushed under no
 pass: a `git push` from such a worktree, or from one an agent's change was let through in that has
-since been put on a branch, is refused while it has no pass (`why: push-unpassed`). A push a
+since been put on a branch, is refused while it has no pass (`why: push-unpassed`). The guard
+keeps that of the worktree, by its path and when git made it, so a worktree made again at the same
+path is not held for what was built in the one before it. A push a
 script runs, or one naming those commits from another checkout, is not seen.
 `CLAUDE_BIGGER_IS_BETTER_OFF`, set where a session starts (in its environment or a settings
 file's `env` block), switches the refusal at the first change off for that session alone. It is
@@ -17773,8 +17775,9 @@ so, the watcher still writes what it would have held, and the weekly line counts
 starts it was set in. At the first session start on each Mac the guard gives a pass to every job
 already under way (a branch with commits its default branch lacks, or an open pull request) and
 says how many. While that seeding is under way, for up to 10 minutes, a change held only for the
-lack of a pass is let through (`let-through`, `why: baseline-seeding`), and the weekly line counts
-those beside the ones let through while asleep. At each start
+lack of a pass is let through (`let-through`, `why: baseline-seeding`). The review script
+counts those beside the ones let through while asleep ("Let through where it would have held");
+the weekly line counts neither. At each start
 with somebody at the prompt it names, once, the sessions open since before it arrived, which do
 not load it until they are restarted. `tests/test-bigger-is-better-proofs.sh` runs each refusing
 path once on the real Claude Code, in a headless session with a stand in model; what it showed is

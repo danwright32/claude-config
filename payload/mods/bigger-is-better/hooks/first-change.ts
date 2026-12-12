@@ -205,7 +205,7 @@ async function pushHolds($: EngineInterface, command: string, cwd: string, home:
     if (dir === null) throw new Error('mod-kit could not follow the folder a git push runs in')
     const subject = await subjectAt($, dir)
     if (subject === null || subject.root === subject.main || inTemp(subject.main) || isReviewerBranch(subject.branch)) continue
-    const built = await builtOnNoBranch($, subject.root)
+    const built = await builtOnNoBranch($, subject)
     if ((subject.branch !== null && !built) || holds.some(h => h.subject.key === subject.key)) continue
     if ('none' in (await passFor($, subject, agent))) holds.push({ subject, file: '', why: 'push-unpassed', built })
   }
