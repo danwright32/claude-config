@@ -755,10 +755,36 @@ cost_out="$(HOOK_TESTS_ROOT="$CG" HOOK_TESTS_TIMINGS="$CG/store" HOOK_TESTS_FLAK
     && grep -qE 'cost ceiling 2s .*1 of 2 suite\(s\) of this part measured, the slowest t/test-quick\.sh at [0-2]s' <<< "$cost_out"; } \
   && check "#3575 a part judges the wall clock it read, never a figure ranked up from an older record's share" ok \
   || check "#3575 a part judges the wall clock it read, never a figure ranked up from an older record's share" "rc=$cost_rc: $(grep -iE 'ceiling|took|NOT MEASURED|FAILED' <<< "$cost_out" | tr '\n' ' ')"
+# #4987: SUITE_WALL_TIMEOUT arms every suite with one raised limit for one run, as the nightly run at a
+# shifted clock does because its preload makes every suite slower. The ceiling is half the limit the
+# suites were armed with, so it judges that raised limit; one that is not a whole number above zero
+# leaves nothing to judge against, and that is a red.
+printf '#!/usr/bin/env bash\nsleep 3\necho "SUITE-RESULT passed=1 failed=0"\n' > "$CG/t/test-slow.sh"
+git -C "$CG" add t
+HOOK_TESTS_ROOT="$CG" HOOK_TESTS_TIMINGS= HOOK_TESTS_DEAL=1 bash "$CG/hooks/run-all-tests.sh" > "$CG/deal3.tsv" 2>/dev/null
+export SUITE_WALL_TIMEOUT=8
+cost_run "$CG/hooks/run-all-tests.sh" "" "$CG/deal3.tsv"
+{ [ "$cost_rc" -eq 0 ] && grep -qF 'cost ceiling 4s (half the 8s wall limit SUITE_WALL_TIMEOUT sets for this run)' <<< "$cost_out" \
+    && ! grep -qE '^  t/test-slow\.sh took' <<< "$cost_out"; } \
+  && check "#4987 a run whose wall limit SUITE_WALL_TIMEOUT raised is judged against the raised limit" ok \
+  || check "#4987 a run whose wall limit SUITE_WALL_TIMEOUT raised is judged against the raised limit" "rc=$cost_rc: $(grep -iE 'ceiling|took|FAILED' <<< "$cost_out" | tr '\n' ' ')"
+export SUITE_WALL_TIMEOUT=4
+cost_run "$CG/hooks/run-all-tests.sh" "" "$CG/deal3.tsv"
+{ [ "$cost_rc" -ne 0 ] && grep -qE '^  t/test-slow\.sh took [3-9]s, over the 2s ceiling' <<< "$cost_out"; } \
+  && check "#4987 and a suite over half of that raised limit still turns its part red" ok \
+  || check "#4987 and a suite over half of that raised limit still turns its part red" "rc=$cost_rc: $(grep -iE 'ceiling|took|FAILED' <<< "$cost_out" | tr '\n' ' ')"
+for _sw in abc 0; do
+  export SUITE_WALL_TIMEOUT="$_sw"
+  cost_run "$CG/hooks/run-all-tests.sh" "" "$CG/deal3.tsv"
+  { [ "$cost_rc" -ne 0 ] && grep -qF "SUITE COST NOT JUDGED: SUITE_WALL_TIMEOUT='$_sw'" <<< "$cost_out"; } \
+    && check "#4987 a raised limit of '$_sw' fails rather than judging nothing" ok \
+    || check "#4987 a raised limit of '$_sw' fails rather than judging nothing" "rc=$cost_rc: $(grep -iE 'ceiling|JUDGED|FAILED' <<< "$cost_out" | tr '\n' ' ')"
+done
+unset SUITE_WALL_TIMEOUT
 # The limit has ONE home. A copy of the deadline library that no longer says it leaves the part
 # unable to judge anything, and that is a red, never a quiet pass (L98).
 grep -v '^SUITE_WALL_DEFAULT=' "$DIR/../payload/hooks/lib/suite-deadline.sh" > "$CG/hooks/lib/suite-deadline.sh"
-cost_run "$CG/hooks/run-all-tests.sh" "" "$CG/deal2.tsv"
+cost_run "$CG/hooks/run-all-tests.sh" "" "$CG/deal3.tsv"
 { [ "$cost_rc" -ne 0 ] && grep -qF 'wall limit could not be read' <<< "$cost_out"; } \
   && check "#3575 a part that cannot read the wall limit fails rather than judging nothing" ok \
   || check "#3575 a part that cannot read the wall limit fails rather than judging nothing" "rc=$cost_rc: $(tail -3 <<< "$cost_out" | tr '\n' ' ')"
@@ -2103,61 +2129,108 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-# #4987: every suite runs each night with the clock moved, both ways.
+# #4987: every suite runs each night with the clock moved, one way a night.
 # ---------------------------------------------------------------------------
 # A test that passes only while the real date stays near a date it pinned turned main red on
-# 2026-12-11 with no commit to blame (#4985). shifted-clock.yml runs every suite a year ahead and a
-# day behind (L497), through tools/shifted-clock.sh, so such a test fails the night it merges. Each
-# rule below is what keeps that true, and each is seen to fail on a fixture that breaks it.
+# 2026-12-11 with no commit to blame (#4985). shifted-clock.yml deals every suite into parts with the
+# runner's own deal, as the pull request checks do, and runs them through tools/shifted-clock.sh with
+# the clock a year ahead on one night and a day behind on the next (L497, Dan's decision of
+# 2026-12-11), so such a test fails within two nights of merging. Each rule below is what keeps that
+# true, and each is seen to fail on a fixture that breaks it.
 SHIFTED="$WORKFLOWS/shifted-clock.yml"
-fake_offset_seconds(){ # fake_offset_seconds <libfaketime offset like +365d or -1d> -> seconds, or nothing
-  local v="$1" sign=1 n unit
-  case "$v" in -*) sign=-1; v="${v#-}" ;; +*) v="${v#+}" ;; *) return 0 ;; esac
-  n="${v%[smhdy]}"; unit="${v#"$n"}"
-  [[ "$n" =~ ^[0-9]+$ ]] || return 0
-  case "$unit" in s) echo $(( sign * n )) ;; m) echo $(( sign * n * 60 )) ;; h) echo $(( sign * n * 3600 )) ;; d) echo $(( sign * n * 86400 )) ;; y) echo $(( sign * n * 31536000 )) ;; esac
+# How much slower every suite runs under the preload, measured on 2026-12-11 in a Linux VM: the
+# heaviest 28 suites took 33 minutes a year ahead against 17 at the real clock.
+SHIFT_SLOWDOWN=2
+wf_number(){ # wf_number <lines> <name> -> the whole number a `name: N` line sets, or nothing
+  grep -E "^[[:space:]]*$2:[[:space:]]*'?[0-9]+'?[[:space:]]*\$" <<< "$1" | grep -oE '[0-9]+' | sed -n 1p
 }
 shifted_clock_rules(){ # shifted_clock_rules <workflow> <tests.yml> -> "<rule>\t<ok, or why not>" per rule
-  local code job triggers entries ahead=0 behind=0 mism="" first missing="" line f s
+  local code deal parts triggers missing="" line first secs cap mins wall wall_default st stall rst rstall o
   code="$(code_of "$1")"
-  job="$(wf_job_block "$1" shifted)"
+  deal="$(wf_job_block "$1" deal)"
+  parts="$(wf_job_block "$1" parts)"
   # Never on a push or a pull request, so it can only ever report, never hold a merge.
   triggers="$(awk '/^on:[[:space:]]*$/ { s = 1; next } s && /^[^[:space:]]/ { s = 0 } s && /^  [a-z_]+:/ { sub(/^  /, ""); sub(/:.*/, ""); print }' <<< "$code" | sort | tr '\n' ' ')"
   [ "$triggers" = "schedule workflow_dispatch " ] && [[ "$code" =~ cron:[[:space:]]*\' ]] \
     && printf '#4987 it runs on a schedule and by hand, never on a push or a pull request\tok\n' \
     || printf '#4987 it runs on a schedule and by hand, never on a push or a pull request\tits triggers are [%s]\n' "$triggers"
-  # Both ways, each with its seconds matching its offset, since the tool checks the shift by them.
-  entries="$(awk '/^[[:space:]]*- name:/ { if (f != "") print f "\t" s; f = ""; s = "" } /^[[:space:]]*faketime:/ { f = $2 } /^[[:space:]]*seconds:/ { s = $2 } END { if (f != "") print f "\t" s }' <<< "$job" | tr -d "'\"")"
-  while IFS="$(printf '\t')" read -r f s; do
-    [ -n "$f" ] || continue
-    case "$f" in +*) ahead=$((ahead + 1)) ;; -*) behind=$((behind + 1)) ;; esac
-    [ "$(fake_offset_seconds "$f")" = "$s" ] || mism="$mism $f is not $s seconds;"
-  done <<< "$entries"
-  [ "$ahead" -ge 1 ] && [ "$behind" -ge 1 ] && [ -z "$mism" ] \
-    && printf '#4987 it moves the clock both ways, each offset matching its seconds\tok\n' \
-    || printf '#4987 it moves the clock both ways, each offset matching its seconds\t%s ahead, %s behind;%s\n' "$ahead" "$behind" "$mism"
-  grep -qE '^[[:space:]]*fail-fast:[[:space:]]*false[[:space:]]*$' <<< "$job" \
-    && printf '#4987 one direction failing never cancels the other\tok\n' \
-    || printf '#4987 one direction failing never cancels the other\tno fail-fast: false\n'
-  first="$(printf '%s\n' "$job" | awk '/^[[:space:]]*steps:[[:space:]]*$/ && !s { s = 1; next } s && /^[[:space:]]*- / { k++ } s && k == 1 { print }')"
+  # One way a night, chosen by the tool from the date (or by hand), and every part runs that one.
+  grep -qF 'bash tools/shifted-clock.sh direction "$(date -u +%s)" "$DIRECTION" > "$RUNNER_TEMP/direction"' <<< "$deal" \
+    && grep -qF 'cat "$RUNNER_TEMP/direction" >> "$GITHUB_OUTPUT"' <<< "$deal" \
+    && grep -qF 'DIRECTION: ${{ inputs.direction }}' <<< "$deal" \
+    && grep -qF 'CLOCK_SHIFT: ${{ needs.deal.outputs.faketime }}' <<< "$parts" \
+    && grep -qF 'CLOCK_SHIFT_SECONDS: ${{ needs.deal.outputs.seconds }}' <<< "$parts" \
+    && printf '#4987 the tool chooses the night'"'"'s direction from the date, and every part runs it\tok\n' \
+    || printf '#4987 the tool chooses the night'"'"'s direction from the date, and every part runs it\tthe direction step, its input or a part'"'"'s shift settings are missing\n'
+  o="$(awk '/^on:[[:space:]]*$/ { s = 1; next } s && /^[^[:space:]]/ { s = 0 } s' <<< "$code")"
+  for line in 'by the date' 'a year ahead' 'a day behind'; do
+    grep -qE "^[[:space:]]*- '?$line'?[[:space:]]*\$" <<< "$o" || missing="$missing [$line]"
+  done
+  [ -z "$missing" ] \
+    && printf '#4987 run by hand it offers each direction the tool accepts\tok\n' \
+    || printf '#4987 run by hand it offers each direction the tool accepts\tmissing:%s\n' "$missing"
+  missing=""
+  # The runner's own deal, with parts small enough to finish well inside their job at the slowdown.
+  secs="$(wf_number "$deal" HOOK_TESTS_DEAL_PART_SECONDS)"; cap="$(wf_number "$deal" HOOK_TESTS_DEAL_MAX_PARTS)"
+  mins="$(wf_number "$parts" timeout-minutes)"
+  if ! grep -qF 'bash tools/shifted-clock.sh deal "$RUNNER_TEMP/deal.tsv"' <<< "$deal" || [ -z "$secs" ] || [ -z "$cap" ] || [ -z "$mins" ]; then
+    printf '#4987 the parts are dealt small enough to fill at most half their job at the measured slowdown\tthe deal, its part seconds, its cap or the parts'"'"' timeout is missing\n'
+  elif [ "$cap" -gt 20 ] || [ $(( SHIFT_SLOWDOWN * secs * 2 )) -gt $(( mins * 60 )) ]; then
+    printf '#4987 the parts are dealt small enough to fill at most half their job at the measured slowdown\t%ss a part at %sx is over half of %s minutes, or the cap of %s is over 20 jobs\n' "$secs" "$SHIFT_SLOWDOWN" "$mins" "$cap"
+  else
+    printf '#4987 the parts are dealt small enough to fill at most half their job at the measured slowdown\tok\n'
+  fi
+  grep -qE '^[[:space:]]*fail-fast:[[:space:]]*false[[:space:]]*$' <<< "$parts" \
+    && grep -qF 'part: ${{ fromJSON(needs.deal.outputs.parts) }}' <<< "$parts" \
+    && grep -qF 'HOOK_TESTS_PART: ${{ matrix.part }}' <<< "$parts" \
+    && grep -qF 'HOOK_TESTS_PARTS: ${{ needs.deal.outputs.count }}' <<< "$parts" \
+    && grep -qF 'printf '"'"'%s\n'"'"' "$DEALT" > "$HOOK_TESTS_DEALT"' <<< "$parts" \
+    && printf '#4987 each part runs its own share of the deal, and one failing never cancels another\tok\n' \
+    || printf '#4987 each part runs its own share of the deal, and one failing never cancels another\tthe matrix, fail-fast: false or the part settings are missing\n'
+  first="$(printf '%s\n' "$parts" | awk '/^[[:space:]]*steps:[[:space:]]*$/ && !s { s = 1; next } s && /^[[:space:]]*- / { k++ } s && k == 1 { print }')"
   [[ "$first" =~ HOOK_TESTS_JOB_STARTED=\$\(date\ \+%s\).*GITHUB_ENV ]] \
-    && printf '#4987 its first step records when the job started, for the runner deadline\tok\n' \
-    || printf '#4987 its first step records when the job started, for the runner deadline\tthe first step does not\n'
-  grep -qF 'bash tools/shifted-clock.sh build "$RUNNER_TEMP/libfaketime"' <<< "$job" \
-    && grep -qF 'run: bash tools/shifted-clock.sh run' <<< "$job" \
-    && grep -qF 'CLOCK_SHIFT: ${{ matrix.faketime }}' <<< "$job" \
-    && grep -qF 'CLOCK_SHIFT_SECONDS: ${{ matrix.seconds }}' <<< "$job" \
-    && printf '#4987 it builds the pinned libfaketime and runs the suites through tools/shifted-clock.sh at the matrix shift\tok\n' \
-    || printf '#4987 it builds the pinned libfaketime and runs the suites through tools/shifted-clock.sh at the matrix shift\ta build, the run or its shift settings are missing\n'
+    && printf '#4987 a part'"'"'s first step records when the job started, for the runner deadline\tok\n' \
+    || printf '#4987 a part'"'"'s first step records when the job started, for the runner deadline\tthe first step does not\n'
+  grep -qF 'bash tools/shifted-clock.sh build "$RUNNER_TEMP/libfaketime"' <<< "$parts" \
+    && grep -qF 'bash tools/shifted-clock.sh run' <<< "$parts" \
+    && printf '#4987 each part builds the pinned libfaketime and runs its suites through tools/shifted-clock.sh\tok\n' \
+    || printf '#4987 each part builds the pinned libfaketime and runs its suites through tools/shifted-clock.sh\tthe build or the run is missing\n'
   # Every tool the pull request checks install before the suites, installed the same way, read from
   # the parts job of tests.yml so a tool added there and not here is named (L96).
   while IFS= read -r line; do
     [ -n "$line" ] || continue
-    grep -qF -- "$line" <<< "$job" || missing="$missing [$line]"
+    grep -qF -- "$line" <<< "$parts" || missing="$missing [$line]"
   done <<< "$(wf_job_block "$2" parts | awk '/^[[:space:]]*- name: Install / { s = 1; next } /^[[:space:]]*- / { s = 0 } s && /run:/ { sub(/^[[:space:]]*run:[[:space:]]*/, ""); if ($0 != "|") print } s && /^[[:space:]]+[a-z_]+=.*install-claude-code/ { sub(/^[[:space:]]*/, ""); print }')"
   [ -z "$missing" ] \
     && printf '#4987 it installs every tool the pull request checks install before the suites, the same way\tok\n' \
     || printf '#4987 it installs every tool the pull request checks install before the suites, the same way\tmissing:%s\n' "$missing"
+  # Every suite's wall limit raised by the measured slowdown and no further, so a suite that hangs is
+  # still stopped and named, before its job is cancelled; the sync suite's own two deadlines left as
+  # the pull request checks set them, which its parts fit at the slowdown.
+  wall="$(wf_number "$parts" SUITE_WALL_TIMEOUT)"
+  wall_default="$(sed -n 's/^SUITE_WALL_DEFAULT=\([0-9][0-9]*\)$/\1/p' "$DIR/../payload/hooks/lib/suite-deadline.sh")"
+  st="$(wf_number "$parts" SUITE_TIMEOUT)"; stall="$(wf_number "$parts" SUITE_STALL_TIMEOUT)"
+  rst="$(wf_number "$(wf_job_block "$2" parts)" SUITE_TIMEOUT)"; rstall="$(wf_number "$(wf_job_block "$2" parts)" SUITE_STALL_TIMEOUT)"
+  if [ -n "$wall" ] && [ -n "$wall_default" ] && [ "$wall" -eq $(( SHIFT_SLOWDOWN * wall_default )) ] \
+     && [ -n "$st" ] && [ "$st" = "$rst" ] && [ -n "$stall" ] && [ "$stall" = "$rstall" ] \
+     && [ -n "$mins" ] && [ $(( mins * 60 )) -gt "$wall" ]; then
+    printf '#4987 each suite'"'"'s wall limit is raised by the measured slowdown alone, under the job'"'"'s own\tok\n'
+  else
+    printf '#4987 each suite'"'"'s wall limit is raised by the measured slowdown alone, under the job'"'"'s own\twall %ss against %sx %ss, SUITE_TIMEOUT %s against %s, stall %s against %s, job %s minutes\n' \
+      "${wall:-unset}" "$SHIFT_SLOWDOWN" "${wall_default:-unread}" "${st:-unset}" "${rst:-unset}" "${stall:-unset}" "${rstall:-unset}" "${mins:-unset}"
+  fi
+  # Shifted timings must never reach the store the pull request checks deal from: every step on that
+  # store only restores it. The tool caches (Chrome, Claude Code) save as the pull request checks do,
+  # since what they hold does not depend on the clock.
+  local timings_uses
+  timings_uses="$(awk '/^[[:space:]]*- / { if (b ~ /path: ~\/\.cache\/claude-config/) print u; b = ""; u = "" } /uses:/ { u = $0 } { b = b "\n" $0 } END { if (b ~ /path: ~\/\.cache\/claude-config/) print u }' <<< "$code")"
+  if grep -qF 'actions/cache/save@' <<< "$code" || grep -qv 'actions/cache/restore@' <<< "$timings_uses"; then
+    printf '#4987 it reads the measured timings and never saves them\ta step saves the timings store\n'
+  elif ! grep -qF 'key: ${{ needs.deal.outputs.timings-key }}' <<< "$parts"; then
+    printf '#4987 it reads the measured timings and never saves them\tthe parts do not restore the store the deal was made from\n'
+  else
+    printf '#4987 it reads the measured timings and never saves them\tok\n'
+  fi
   # The shift is the tool's to apply, to the suites alone: in a step's env or GITHUB_ENV it would
   # reach the actions' own steps too, whose certificate checks would then read a year ahead.
   grep -qE 'LD_PRELOAD|FAKETIME=' <<< "$code" \
@@ -2185,24 +2258,40 @@ else
   }
   awk '{ print } /^on:[[:space:]]*$/ { print "  push:" }' "$SHIFTED" > "$TMPROOT/sc-push.yml"
   sc_refuses "a push trigger" "$TMPROOT/sc-push.yml" "never on a push"
-  sed "s/faketime: '-1d'/faketime: '+1d'/; s/seconds: -86400/seconds: 86400/" "$SHIFTED" > "$TMPROOT/sc-oneway.yml"
-  sc_refuses "both shifts ahead" "$TMPROOT/sc-oneway.yml" "both ways"
-  sed "s/seconds: 31536000/seconds: 3153600/" "$SHIFTED" > "$TMPROOT/sc-seconds.yml"
-  sc_refuses "seconds that do not match the offset" "$TMPROOT/sc-seconds.yml" "both ways"
+  sed 's/CLOCK_SHIFT: \${{ needs.deal.outputs.faketime }}/CLOCK_SHIFT: +1d/' "$SHIFTED" > "$TMPROOT/sc-fixed.yml"
+  sc_refuses "a shift not read from the night's direction" "$TMPROOT/sc-fixed.yml" "chooses the night's direction"
+  sed '/shifted-clock.sh direction/d' "$SHIFTED" > "$TMPROOT/sc-nodir.yml"
+  sc_refuses "no direction chosen" "$TMPROOT/sc-nodir.yml" "chooses the night's direction"
+  sed "/^[[:space:]]*- 'a day behind'/d" "$SHIFTED" > "$TMPROOT/sc-option.yml"
+  sc_refuses "a direction missing from the choice by hand" "$TMPROOT/sc-option.yml" "offers each direction"
+  sed 's/HOOK_TESTS_DEAL_PART_SECONDS: [0-9]*/HOOK_TESTS_DEAL_PART_SECONDS: 2000/' "$SHIFTED" > "$TMPROOT/sc-big.yml"
+  sc_refuses "parts too big for their job at the slowdown" "$TMPROOT/sc-big.yml" "small enough"
+  sed 's/HOOK_TESTS_DEAL_MAX_PARTS: [0-9]*/HOOK_TESTS_DEAL_MAX_PARTS: 40/' "$SHIFTED" > "$TMPROOT/sc-cap.yml"
+  sc_refuses "a cap over twenty jobs" "$TMPROOT/sc-cap.yml" "small enough"
   sed 's/fail-fast: false/fail-fast: true/' "$SHIFTED" > "$TMPROOT/sc-failfast.yml"
-  sc_refuses "fail-fast" "$TMPROOT/sc-failfast.yml" "never cancels the other"
+  sc_refuses "fail-fast" "$TMPROOT/sc-failfast.yml" "never cancels another"
+  sed 's/part: \${{ fromJSON(needs.deal.outputs.parts) }}/part: [1, 2]/' "$SHIFTED" > "$TMPROOT/sc-matrix.yml"
+  sc_refuses "a matrix not read from the deal" "$TMPROOT/sc-matrix.yml" "never cancels another"
   sed '/HOOK_TESTS_JOB_STARTED=/d' "$SHIFTED" > "$TMPROOT/sc-start.yml"
   sc_refuses "no recorded start" "$TMPROOT/sc-start.yml" "first step records"
+  sed '/shifted-clock.sh build/d' "$SHIFTED" > "$TMPROOT/sc-build.yml"
+  sc_refuses "no libfaketime built" "$TMPROOT/sc-build.yml" "builds the pinned libfaketime"
   sed '/npm ci --prefix tools\/typescript/d' "$SHIFTED" > "$TMPROOT/sc-tsc.yml"
   sc_refuses "the TypeScript compiler not installed" "$TMPROOT/sc-tsc.yml" "installs every tool"
   sed '/install-claude-code/d' "$SHIFTED" > "$TMPROOT/sc-claude.yml"
   sc_refuses "Claude Code not installed" "$TMPROOT/sc-claude.yml" "installs every tool"
-  sed 's/CLOCK_SHIFT: \${{ matrix.faketime }}/CLOCK_SHIFT: +1d/' "$SHIFTED" > "$TMPROOT/sc-fixed.yml"
-  sc_refuses "a shift not read from the matrix" "$TMPROOT/sc-fixed.yml" "runs the suites through"
+  sed 's/SUITE_WALL_TIMEOUT: [0-9]*/SUITE_WALL_TIMEOUT: 9600/' "$SHIFTED" > "$TMPROOT/sc-wall.yml"
+  sc_refuses "a wall limit raised past the slowdown" "$TMPROOT/sc-wall.yml" "wall limit is raised"
+  sed 's/SUITE_TIMEOUT: [0-9]*/SUITE_TIMEOUT: 3600/' "$SHIFTED" > "$TMPROOT/sc-ceiling.yml"
+  sc_refuses "the sync suite's ceiling moved from the pull request checks'" "$TMPROOT/sc-ceiling.yml" "wall limit is raised"
+  awk '/^  parts:/ { p = 1 } p && /^    timeout-minutes:/ { print "    timeout-minutes: 40"; next } { print }' "$SHIFTED" > "$TMPROOT/sc-short.yml"
+  sc_refuses "a part's job no longer than a suite's raised limit" "$TMPROOT/sc-short.yml" "wall limit is raised"
+  sed 's#actions/cache/restore@#actions/cache@#' "$SHIFTED" > "$TMPROOT/sc-save.yml"
+  sc_refuses "a cache step that saves the shifted timings" "$TMPROOT/sc-save.yml" "never saves them"
   awk '{ print } /^[[:space:]]*CLOCK_SHIFT_SECONDS:/ { print "          LD_PRELOAD: /x.so" }' "$SHIFTED" > "$TMPROOT/sc-preload.yml"
   sc_refuses "a preload in a step's env" "$TMPROOT/sc-preload.yml" "never in the workflow"
-  awk '{ print } /^[[:space:]]*CLOCK_SHIFT_SECONDS:/ { print "          HOOK: ${{ secrets.SLACK_WEBHOOK }}" }' "$SHIFTED" > "$TMPROOT/sc-slack.yml"
-  sc_refuses "a secret for Slack" "$TMPROOT/sc-slack.yml" "reads no secret"
+  awk '{ print } /^[[:space:]]*CLOCK_SHIFT_SECONDS:/ { print "          HOOK: ${{ secrets.ANY_TOKEN }}" }' "$SHIFTED" > "$TMPROOT/sc-secret.yml"
+  sc_refuses "a secret" "$TMPROOT/sc-secret.yml" "reads no secret"
 fi
 
 echo "passed: $pass, failed: $fail"

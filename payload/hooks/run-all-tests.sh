@@ -2879,9 +2879,21 @@ fi
 if [ -n "$dealt_part" ] && [ "$ran" -gt 0 ]; then
   SUITE_COST_PERCENT=50
   _cl_lib="$SELF_DIR/lib/suite-deadline.sh"
-  _cl_limit="$(sed -n 's/^SUITE_WALL_DEFAULT=\([0-9][0-9]*\)$/\1/p' "$_cl_lib" 2>/dev/null)"
+  _cl_from=""
+  # SUITE_WALL_TIMEOUT, when set, is the limit every suite of this run was armed with in place of the
+  # default (the nightly run at a shifted clock raises it for its slower suites, #4987), so it is the
+  # limit judged.
+  if [ -n "${SUITE_WALL_TIMEOUT+set}" ]; then
+    _cl_limit="$SUITE_WALL_TIMEOUT"; _cl_from=" SUITE_WALL_TIMEOUT sets for this run"
+  else
+    _cl_limit="$(sed -n 's/^SUITE_WALL_DEFAULT=\([0-9][0-9]*\)$/\1/p' "$_cl_lib" 2>/dev/null)"
+  fi
   if ! _cl_limit="$(whole_above_zero "$_cl_limit")"; then
-    echo "SUITE COST NOT JUDGED: the wall limit could not be read from $_cl_lib (no SUITE_WALL_DEFAULT=<seconds> line), so no suite of this part was held to $SUITE_COST_PERCENT percent of it."
+    if [ -n "$_cl_from" ]; then
+      echo "SUITE COST NOT JUDGED: SUITE_WALL_TIMEOUT='$SUITE_WALL_TIMEOUT' arms every suite of this run, and it is not a whole number of seconds above zero, so no suite of this part was held to $SUITE_COST_PERCENT percent of a limit."
+    else
+      echo "SUITE COST NOT JUDGED: the wall limit could not be read from $_cl_lib (no SUITE_WALL_DEFAULT=<seconds> line), so no suite of this part was held to $SUITE_COST_PERCENT percent of it."
+    fi
     failed=$((failed + 1))
     failed_names="$failed_names suite-cost-ceiling"
   else
@@ -2906,9 +2918,9 @@ if [ -n "$dealt_part" ] && [ "$ran" -gt 0 ]; then
       _ci=$((_ci + 1))
     done
     if [ "$_cl_n" -gt 0 ]; then
-      echo "run-all-tests: cost ceiling ${_cl_ceil}s ($_cl_of ${_cl_limit}s wall limit): $_cl_n of $ran suite(s) of this part measured, the slowest $_cl_topname at ${_cl_top}s."
+      echo "run-all-tests: cost ceiling ${_cl_ceil}s ($_cl_of ${_cl_limit}s wall limit$_cl_from): $_cl_n of $ran suite(s) of this part measured, the slowest $_cl_topname at ${_cl_top}s."
     else
-      echo "run-all-tests: cost ceiling ${_cl_ceil}s ($_cl_of ${_cl_limit}s wall limit): 0 of $ran suite(s) of this part measured, so none was judged."
+      echo "run-all-tests: cost ceiling ${_cl_ceil}s ($_cl_of ${_cl_limit}s wall limit$_cl_from): 0 of $ran suite(s) of this part measured, so none was judged."
     fi
     # Named, never passed as zero and never failed: a suite that left no result line, or no time, has
     # no cost this run can vouch for, and its own verdict above already says why (L90, L411).

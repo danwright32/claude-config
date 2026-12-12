@@ -1,15 +1,27 @@
 #!/usr/bin/env bash
-# shifted-clock.sh: run every suite with the clock moved, and say which suites are tied to the real
-# date (claude-config#4987). The nightly .github/workflows/shifted-clock.yml runs it twice, a year
-# ahead and a day behind, so a test that only passes while the real date stays near a date it pinned
-# fails on the night it merges, not on the day the date moves off it (#4985).
+# shifted-clock.sh: run the suites with the clock moved, and say which suites are tied to the real
+# date (claude-config#4987). The nightly .github/workflows/shifted-clock.yml deals every suite into
+# parts as the pull request checks do and runs them with the clock a year ahead on one night and a
+# day behind on the next, so a test that only passes while the real date stays near a date it pinned
+# fails within two nights of merging, not on the day the date moves off it (#4985).
 #
+#   shifted-clock.sh direction <epoch second> [choice]
+#                                     which way tonight's run moves the clock, as name=, faketime=
+#                                     and seconds= lines: a year ahead on an even day since the epoch
+#                                     and a day behind on an odd one, unless the choice ("a year
+#                                     ahead" or "a day behind") names one; empty or "by the date"
+#                                     goes by the date
+#   shifted-clock.sh deal <file>      run-all-tests.sh's own deal (HOOK_TESTS_DEAL=auto, sized by
+#                                     HOOK_TESTS_DEAL_PART_SECONDS, at most HOOK_TESTS_DEAL_MAX_PARTS)
+#                                     into <file>, then count= and parts= lines for the matrix
 #   shifted-clock.sh build <folder>   build the pinned libfaketime into <folder> and print the path
 #                                     of its preload library on stdout, nothing else
-#   shifted-clock.sh run              the probe, then every suite at the shift, then each failed
-#                                     suite again at the real clock; needs CLOCK_SHIFT (libfaketime's
-#                                     FAKETIME, as +365d or -1d), CLOCK_SHIFT_SECONDS (the same shift
-#                                     in seconds) and FAKETIME_LIB (the library build printed)
+#   shifted-clock.sh run              the probe, then the suites at the shift (a dealt part when
+#                                     HOOK_TESTS_PART is set), then each failed suite again at the
+#                                     real clock; needs CLOCK_SHIFT (libfaketime's FAKETIME, as +365d
+#                                     or -1d), CLOCK_SHIFT_SECONDS (the same shift in seconds) and
+#                                     FAKETIME_LIB (the library build printed). A suite stopped at its
+#                                     time limit is named as stopped and not run again
 #   shifted-clock.sh read             what each clock reads, `<class> <name> <value> <expected>` a
 #                                     line, run inside the shift with CLOCK_SHIFT_SECONDS set
 #   shifted-clock.sh judge            those lines on stdin, judged; exit 0 when every core clock moved
@@ -39,9 +51,13 @@ LIBFAKETIME_COMMIT="c88b79b4e9cc1c94294037b4677b69185861c2a1"
 # How far a reading may sit from where the shift puts it: the readings are taken one after another,
 # each starting an interpreter, and a busy runner can take seconds over each.
 TOLERANCE=120
-# The most failed suites run again at the real clock. Past it the rest are named as not run again,
-# so a harness fault failing hundreds cannot hold the job to its timeout.
-MAX_RERUNS=25
+# The most failed suites one part runs again at the real clock. Past it the rest are named as not
+# run again, so a harness fault failing a whole part cannot hold the job to its timeout.
+MAX_RERUNS=5
+# What a suite says when it was stopped at a time limit rather than failing a check: the deadline
+# library's watchdog, the sync suite's stall and ceiling, and its refusal of a run grown into its
+# deadline.
+STOPPED_SAYS='ran past its own wall clock of|TIMED OUT: |grown into its own deadline|^STOPPED, UNMEASURED: '
 
 say(){ echo "shifted-clock: $*" >&2; }
 
@@ -54,6 +70,44 @@ label(){   # label <seconds> -> how far the clock was moved, in words
     -*) echo "${1#-} seconds behind" ;;
     *) echo "$1 seconds ahead" ;;
   esac
+}
+
+direction(){   # direction <epoch second> [choice]
+  local now="${1:-}" choice="${2:-}"
+  [[ "$now" =~ ^[0-9]+$ ]] || { say "direction needs the time as an epoch second, and got '$now'"; return 2; }
+  case "$choice" in
+    ''|'by the date')
+      if [ $(( now / 86400 % 2 )) -eq 0 ]; then choice='a year ahead'; else choice='a day behind'; fi ;;
+    'a year ahead'|'a day behind') ;;
+    *) say "direction is by the date, a year ahead or a day behind, and got '$choice'"; return 2 ;;
+  esac
+  if [ "$choice" = 'a year ahead' ]; then
+    printf 'name=a year ahead\nfaketime=+365d\nseconds=31536000\n'
+  else
+    printf 'name=a day behind\nfaketime=-1d\nseconds=-86400\n'
+  fi
+}
+
+deal(){   # deal <file>
+  local out="${1:-}" rc count cap="${HOOK_TESTS_DEAL_MAX_PARTS:-}"
+  [ -n "$out" ] || { say "usage: shifted-clock.sh deal <file>"; return 2; }
+  local runner="${SHIFTED_CLOCK_RUNNER:-$ROOT/payload/hooks/run-all-tests.sh}"
+  (cd "$ROOT" && HOOK_TESTS_DEAL=auto bash "$runner") > "$out"
+  rc=$?
+  [ "$rc" -eq 0 ] || { say "the runner's deal exited $rc, so no part is started"; return "$rc"; }
+  # The number of parts is the deal's own, the highest part it dealt a suite to.
+  count="$(awk -F'\t' 'NF >= 2 && $1 + 0 > n { n = $1 + 0 } END { print n + 0 }' "$out")"
+  if [ "$count" -lt 1 ]; then
+    say "the deal put no suite in any part, so there is nothing for a part to run"
+    return 1
+  fi
+  if [[ "$cap" =~ ^[0-9]+$ ]] && [ "$count" -gt "$cap" ]; then
+    say "the deal made $count parts, more than the $cap this run may start"
+    return 1
+  fi
+  echo "count=$count"
+  # paste, not seq -s, which ends the list with a comma on BSD.
+  echo "parts=[$(seq 1 "$count" | paste -sd, -)]"
 }
 
 build(){
@@ -150,7 +204,18 @@ run(){
   if whole "${HOOK_TESTS_JOB_STARTED:-}"; then
     shifted+=(HOOK_TESTS_JOB_STARTED="$((HOOK_TESTS_JOB_STARTED + shift_s))")
   fi
-  local real_clock=(env -u LD_PRELOAD -u FAKETIME -u FAKETIME_DONT_FAKE_MONOTONIC -u FAKE_UTIME)
+  # Each suite's output is kept where it ends, so a suite stopped at its time limit can be told from
+  # one that failed a check.
+  local results="${HOOK_TESTS_RESULTS:-}"
+  if [ -z "$results" ]; then
+    results="$(mktemp -d "${TMPDIR:-/tmp}/shifted-clock-results.XXXXXXXX")" || return 1
+    # shellcheck disable=SC2064
+    trap "rm -rf '$results'" EXIT
+  fi
+  shifted+=(HOOK_TESTS_RESULTS="$results")
+  # At the real clock a suite runs under its own wall limit, not the one raised for the slower
+  # shifted run.
+  local real_clock=(env -u LD_PRELOAD -u FAKETIME -u FAKETIME_DONT_FAKE_MONOTONIC -u FAKE_UTIME -u SUITE_WALL_TIMEOUT -u HOOK_TESTS_RESULTS)
 
   summary "### Suites with the clock $words (FAKETIME=$shift)"
   summary ""
@@ -180,22 +245,46 @@ run(){
     return 0
   fi
 
-  local names
+  local names over
   names="$(sed -n -e 's/^[0-9][0-9]* of [0-9][0-9]* SUITES FAILED://p' -e 's/^and [0-9][0-9]* SUITE(S) WERE UNMEASURED://p' \
     -e 's/^NO SUITE FAILED, but [0-9][0-9]* of [0-9][0-9]* SUITES WERE UNMEASURED://p' "$log" | tr ' ' '\n' | grep . | sort -u)"
+  # The suites the runner's cost ceiling named, each on a line of its own under its heading.
+  over="$(awk '/^SUITES TOO SLOW FOR THE WALL LIMIT/ { s = 1; next } s && /^  .* took [0-9]+s, over the [0-9]+s ceiling/ { sub(/^  /, ""); print; next } s { s = 0 }' "$log")"
   rm -f "$log"
   if [ -z "$names" ]; then
     summary "The suites exited $rc and named no failed suite, so which ones failed with the clock $words is not known. The log above says where the run stopped."
     return 1
   fi
 
-  summary "Each suite that failed with the clock $words, run again at the real clock:"
+  summary "Each suite that failed or was stopped with the clock $words, and each that failed run again at the real clock:"
   summary ""
-  local name path n=0 out_rc
+  local name path n=0 out_rc outs
   local tracked; tracked="$(git -C "$ROOT" ls-files 2>/dev/null)"
   while IFS= read -r name; do
     [ -n "$name" ] || continue
+    # The runner's own entry for its cost ceiling, which names suites rather than being one.
+    if [ "$name" = suite-cost-ceiling ]; then
+      if [ -n "$over" ]; then
+        while IFS= read -r line; do summary "- the cost ceiling: $line"; done <<< "$over"
+      else
+        summary "- the cost ceiling: failed, and the log names no suite over it"
+      fi
+      continue
+    fi
+    # Where the runner kept this suite's output, under its path with every / written as %2F.
+    outs="$(find "$results" -maxdepth 1 -type f \( -name "$name.out" -o -name "*%2F$name.out" \) 2>/dev/null)"
+    if [ -n "$outs" ] && printf '%s\n' "$outs" | xargs grep -qE "$STOPPED_SAYS" 2>/dev/null; then
+      local stopped=1
+    else
+      local stopped=0
+    fi
     local paths; paths="$(printf '%s\n' "$tracked" | grep -E "(^|/)${name//./\\.}\$")"
+    if [ "$stopped" -eq 1 ]; then
+      while IFS= read -r path; do
+        summary "- $name (${path:-no tracked file}): stopped at its time limit with the clock $words, so it timed out rather than failed. The log above says where it stopped; it was not run again, since a pass at the real clock says nothing about a limit."
+      done <<< "${paths:-}"
+      continue
+    fi
     if [ -z "$paths" ]; then
       summary "- $name: failed with the clock $words, and no tracked file has that name, so it was not run again"
       continue
@@ -219,9 +308,11 @@ run(){
 }
 
 case "${1:-}" in
+  direction) shift; direction "$@" ;;
+  deal) shift; deal "$@" ;;
   build) shift; build "$@" ;;
   read) read_clocks ;;
   judge) judge ;;
   run) run ;;
-  *) say "usage: shifted-clock.sh build <folder> | run | read | judge"; exit 2 ;;
+  *) say "usage: shifted-clock.sh direction <epoch second> [choice] | deal <file> | build <folder> | run | read | judge"; exit 2 ;;
 esac

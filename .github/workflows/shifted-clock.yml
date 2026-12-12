@@ -1,31 +1,43 @@
 name: suites at a shifted clock
 
-# Every night, every suite with the clock moved a year ahead, and again a day behind
+# Every night, every suite with the clock moved: a year ahead on one night, a day behind on the next
 # (claude-config#4987). On 2026-12-11 main turned red with no new commit: a suite pinned a helper's
 # clock for one run and let the run after it read the real clock, and once the real date passed the
 # pinned one by a day the two disagreed (#4985). A test like that passes on every pull request until
-# the date moves. Run here with the clock moved, it fails on the night it merges, and the date it
-# leans on is named while the change is fresh. Both ways (L497): a year ahead finds a pin the real
-# date has left behind, a day behind finds a pin it has not reached yet.
+# the date moves. Run here with the clock moved, it fails within two nights of merging, while the
+# change is fresh. Both ways (L497): a year ahead finds a pin the real date has left behind, a day
+# behind finds a pin it has not reached yet. One way a night, alternating by the date, is Dan's
+# decision of 2026-12-11: half the runner time of both every night, for a date bug caught within two
+# nights rather than one.
 #
-# tools/shifted-clock.sh does the work: it builds a pinned libfaketime, proves the shift reaches
-# every clock the suites read before running any of them (L322), runs every suite under it, and runs
-# each suite that failed again at the real clock, so the summary says which failures are tied to
-# the date and which fail on any clock. run-all-tests.sh names every failed suite on the job, as it
-# does on a pull request.
+# The suites are dealt into parts by run-all-tests.sh's own deal, from the timings the pull request
+# checks measured, exactly as tests.yml deals them, and each part runs its share through
+# tools/shifted-clock.sh. That tool builds a pinned libfaketime, proves the shift reaches every clock
+# the suites read before running any of them (L322), runs the part's suites under it, and runs each
+# suite that failed again at the real clock, so the summary says which failures are tied to the date,
+# which fail on any clock, and which were stopped at a time limit rather than failing.
 #
 # It never runs on a push or a pull request, so it can turn neither red. Its alert is the failed run
 # itself: GitHub notifies whoever last changed the schedule below, and the run is red in the Actions
-# tab. It posts nowhere and holds no permission to write. tests/test-ci-workflow.sh holds the rules
-# this file keeps.
+# tab. It posts nowhere, holds no permission to write, and never saves the timings it measured,
+# which the preload slows. tests/test-ci-workflow.sh holds the rules this file keeps.
 #
-# By hand: `gh workflow run shifted-clock.yml`.
+# By hand: `gh workflow run shifted-clock.yml`, or with `-f direction='a day behind'` to choose.
 on:
   schedule:
     # 07:43 UTC, which is 2:43 AM ET in winter, when nobody is merging and off the hour when
     # GitHub's scheduled runs bunch up.
     - cron: '43 7 * * *'
   workflow_dispatch:
+    inputs:
+      direction:
+        description: Which way to move the clock
+        type: choice
+        default: by the date
+        options:
+          - 'by the date'
+          - 'a year ahead'
+          - 'a day behind'
 
 # One night's run at a time, never canceled: a run by hand beside the scheduled one waits for it.
 concurrency:
@@ -36,24 +48,72 @@ permissions:
   contents: read
 
 jobs:
-  shifted:
-    name: suites ${{ matrix.name }}
+  deal:
+    runs-on: ubuntu-26.04
+    # Above the suite's own thirty minute ceiling, which test-claude-sync.sh holds for every job in
+    # every workflow file (#210). The deal itself takes seconds.
+    timeout-minutes: 35
+    outputs:
+      name: ${{ steps.direction.outputs.name }}
+      faketime: ${{ steps.direction.outputs.faketime }}
+      seconds: ${{ steps.direction.outputs.seconds }}
+      timings-key: ${{ steps.timings-cache.outputs.cache-matched-key }}
+      parts: ${{ steps.deal.outputs.parts }}
+      count: ${{ steps.deal.outputs.count }}
+      dealt: ${{ steps.deal.outputs.dealt }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # By the date unless chosen by hand: a year ahead on an even day since the epoch, a day behind
+      # on an odd one, so any two nights in a row run both.
+      - name: Which way the clock moves tonight
+        id: direction
+        env:
+          DIRECTION: ${{ inputs.direction }}
+        run: |
+          bash tools/shifted-clock.sh direction "$(date -u +%s)" "$DIRECTION" > "$RUNNER_TEMP/direction"
+          cat "$RUNNER_TEMP/direction" >> "$GITHUB_OUTPUT"
+          sed -n 's/^name=\(.*\)$/Tonight every suite runs with the clock \1./p' "$RUNNER_TEMP/direction" >> "$GITHUB_STEP_SUMMARY"
+
+      # The store the pull request checks measured, read and never saved here: shifted runs are slower
+      # by the preload, and their timings would misdeal the next pull request.
+      - name: Restore what the pull request checks measured
+        id: timings-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/claude-config
+          key: claude-config-timings-${{ github.run_id }}
+          restore-keys: |
+            claude-config-timings-
+
+      # HOW BIG A PART. The deal is made in measured seconds at the real clock, and the preload makes
+      # every suite about twice as slow (the heaviest 28 suites took 33 minutes a year ahead against
+      # 17 at the real clock, in a Linux VM on 2026-12-11). On 2026-12-12 the suites measured 12,760
+      # seconds, which at 745 a part deals into 18 parts: about 25 minutes of suites each at the
+      # slowdown, under half the part's job. tests/test-ci-workflow.sh holds a part to at most half
+      # its job at the slowdown, and the cap to twenty jobs.
+      - name: Deal the suites into parts by what they measured
+        id: deal
+        env:
+          HOOK_TESTS_DEAL_PART_SECONDS: 745
+          HOOK_TESTS_DEAL_MAX_PARTS: 20
+        run: |
+          bash tools/shifted-clock.sh deal "$RUNNER_TEMP/deal.tsv" >> "$GITHUB_OUTPUT"
+          { echo "dealt<<DEALT_EOF"; cat "$RUNNER_TEMP/deal.tsv"; echo "DEALT_EOF"; } >> "$GITHUB_OUTPUT"
+
+  parts:
+    needs: deal
+    name: suites part ${{ matrix.part }}, ${{ needs.deal.outputs.name }}
     strategy:
+      # Every part runs to the end however another does, so one red part still reports the rest.
       fail-fast: false
       matrix:
-        include:
-          - name: a year ahead
-            faketime: '+365d'
-            seconds: 31536000
-          - name: a day behind
-            faketime: '-1d'
-            seconds: -86400
+        part: ${{ fromJSON(needs.deal.outputs.parts) }}
     runs-on: ubuntu-26.04
-    # The whole suite in one job per shift, two runner slots a night, where splitting it into parts
-    # as tests.yml does would hold many slots for little gain at an hour nobody waits on. Above the
-    # suite's own ceilings below, so a suite that hangs is named by the runner before the job is
-    # canceled (#210).
-    timeout-minutes: 150
+    # Above SUITE_WALL_TIMEOUT below, so a suite that hangs is stopped and named before the job is
+    # canceled, and above the sync suite's own ceiling (#210). A part's suites fill about 25 minutes
+    # at the slowdown, estimated on 2026-12-12 from the deal's figures above.
+    timeout-minutes: 60
     steps:
       # First, as in tests.yml (#1901): the runner holds every flake recheck to end before this job's
       # timeout, counted from here. tools/shifted-clock.sh moves it by the shift, so the runner reads
@@ -62,6 +122,17 @@ jobs:
         run: echo "HOOK_TESTS_JOB_STARTED=$(date +%s)" >> "$GITHUB_ENV"
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # The store the deal was made from, by its exact key, so the launch order and the sync suite's
+      # shards are dealt from the same numbers in every part. A cold deal restored nothing, and
+      # neither does this.
+      - name: Restore what the deal was made from
+        if: needs.deal.outputs.timings-key != ''
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/claude-config
+          key: ${{ needs.deal.outputs.timings-key }}
+          fail-on-cache-miss: true
 
       # Built from a pinned commit, never Ubuntu's package, which leaves the file times python and
       # find read on the real clock (tools/shifted-clock.sh says what was measured).
@@ -102,25 +173,36 @@ jobs:
 
       # The shift reaches the suites alone, through the tool: the actions' own steps before and
       # after this one read the real clock.
-      - name: Every suite with the clock moved
+      - name: This part's suites with the clock moved
         env:
-          CLOCK_SHIFT: ${{ matrix.faketime }}
-          CLOCK_SHIFT_SECONDS: ${{ matrix.seconds }}
+          CLOCK_SHIFT: ${{ needs.deal.outputs.faketime }}
+          CLOCK_SHIFT_SECONDS: ${{ needs.deal.outputs.seconds }}
           SUITE_DEBUG: 1
-          # As tests.yml sets them for its parts, and in the same order: the stall bound catches a
-          # hang, the ceiling sits above it, and the job's timeout above both (#210).
+          # The sync suite's two deadlines as tests.yml sets them: its parts took at most 188
+          # seconds on 2026-12-12, so at twice that they stay well under the refusal at half the
+          # ceiling, and a hang is still caught at the stall bound.
           SUITE_STALL_TIMEOUT: 480
           SUITE_TIMEOUT: 1800
+          # Every other suite's wall limit, raised from lib/suite-deadline.sh's default by the
+          # measured slowdown and no further, so a suite twice as slow here is not stopped for it and
+          # one that hangs still is. The runner's cost ceiling judges half of this.
+          SUITE_WALL_TIMEOUT: 2400
           HOOK_TESTS_BUDGET: 4
+          HOOK_TESTS_PART: ${{ matrix.part }}
+          HOOK_TESTS_PARTS: ${{ needs.deal.outputs.count }}
+          HOOK_TESTS_DEALT: ${{ runner.temp }}/deal.tsv
+          DEALT: ${{ needs.deal.outputs.dealt }}
           HOOK_TESTS_FLAKY_OUTPUT: ${{ runner.temp }}/flaky-first-output
-        run: bash tools/shifted-clock.sh run
+        run: |
+          printf '%s\n' "$DEALT" > "$HOOK_TESTS_DEALT"
+          bash tools/shifted-clock.sh run
 
       - name: Keep the first output of each suite that failed and then passed
         if: failure()
         continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: flaky-first-output-${{ matrix.seconds }}-attempt-${{ github.run_attempt }}
+          name: flaky-first-output-${{ matrix.part }}-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/flaky-first-output
           retention-days: 14
           if-no-files-found: ignore

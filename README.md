@@ -11252,12 +11252,18 @@ while the change is fresh (#4987):
 - `tools/test-clock-mix.sh`, a whole tree scan, fails a shell suite that makes the same call twice in
   one case, once with a clock setting pinned to a fixed moment and once without it
   (`tools/clock-mix.py` says exactly what counts).
-- `.github/workflows/shifted-clock.yml` runs every suite each night with the clock a year ahead and
-  again a day behind, through `tools/shifted-clock.sh`. It builds a pinned libfaketime, proves the
-  shift reaches every clock the suites read before running any, and runs each suite that failed again
-  at the real clock, so the run's summary says which failures are tied to the date. A failed night is
-  the alert: GitHub's own notice of a failed run, nothing posted. It never runs on a push or a pull
-  request. By hand: `gh workflow run shifted-clock.yml`.
+- `.github/workflows/shifted-clock.yml` runs every suite each night with the clock moved: a year
+  ahead on one night and a day behind on the next, by the date, so a test tied to the date fails
+  within two nights of merging (Dan's decision, 2026-12-11). The suites are dealt into parts by the
+  runner's own deal, as the pull request checks deal them, and each part runs its share through
+  `tools/shifted-clock.sh`, which builds a pinned libfaketime, proves the shift reaches every clock
+  the suites read before running any, and runs each suite that failed again at the real clock. The
+  run's summary says which failures are tied to the date, which fail on any clock, and which suites
+  were stopped at a time limit. The preload makes every suite about twice as slow, so every suite's
+  wall limit is doubled there (`SUITE_WALL_TIMEOUT`) and the cost ceiling judges half of that. A
+  failed night is the alert: GitHub's own notice of a failed run, nothing posted. It never runs on a
+  push or a pull request. By hand: `gh workflow run shifted-clock.yml`, with
+  `-f direction='a day behind'` (or `'a year ahead'`) to choose the direction.
 
 A suite that needs the real date reads it through a setting it can be handed (a clock seam), never
 through an exemption from either check.

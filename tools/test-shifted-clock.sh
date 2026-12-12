@@ -111,6 +111,100 @@ run "${base[@]}" SHIFTED_CLOCK_RUNNER="$CRASH"
 exits "a runner that fails naming no suite fails the run" 1 "$rc" "$out"
 has "... and says it could not name them" "exited 137 and named no failed suite" "$out"
 
+# ---- a suite stopped at its time limit, and the cost ceiling, told apart from a failure ----
+# The stand in keeps each suite's output where run-all-tests.sh does (HOOK_TESTS_RESULTS), under the
+# name it gives a suite: its path with every / written as %2F.
+printf '#!/usr/bin/env bash\nif [ -n "${SUITE_WALL_TIMEOUT:-}" ] || [ -n "${LD_PRELOAD:-}" ]; then exit 1; fi\nexit 0\n' > "$R/b/test-walls.sh"
+printf '#!/usr/bin/env bash\n: > "%s/slow-rerun"\nexit 0\n' "$WORK" > "$R/b/test-slow.sh"
+git -C "$R" add -A
+STOPPED="$WORK/stopped.sh"
+cat > "$STOPPED" <<'EOF'
+#!/usr/bin/env bash
+[ -n "${HOOK_TESTS_RESULTS:-}" ] || { echo "no results folder handed to the runner"; exit 3; }
+mkdir -p "$HOOK_TESTS_RESULTS"
+printf 'FAIL: test-slow.sh ran past its own wall clock of 2400s and was stopped (SUITE_WALL_TIMEOUT).\n' > "$HOOK_TESTS_RESULTS/b%2Ftest-slow.sh.out"
+printf 'FAIL: tied to the date\n' > "$HOOK_TESTS_RESULTS/b%2Ftest-dated.sh.out"
+echo "SUITES TOO SLOW FOR THE WALL LIMIT: each took more than 1200s, half the 2400s at which every suite is stopped, so a slower runner would stop it with no check failing first (claude-config#3575):"
+echo "  b/test-fine.sh took 1300s, over the 1200s ceiling"
+echo "  Split each into suites that share one harness, as claude-config#3581 and #3588 did, until every piece is well under 1200s."
+echo "4 of 4 SUITES FAILED: test-slow.sh test-dated.sh test-walls.sh suite-cost-ceiling"
+exit 1
+EOF
+: > "$WORK/summary"; rm -f "$WORK/slow-rerun"
+run "${base[@]}" SHIFTED_CLOCK_RUNNER="$STOPPED" SUITE_WALL_TIMEOUT=2400
+exits "a run with a suite stopped at its time limit fails" 1 "$rc" "$out"
+summary="$(cat "$WORK/summary")"
+has "... naming it as stopped at its time limit, not as failed" "test-slow.sh (b/test-slow.sh): stopped at its time limit with the clock a year ahead, so it timed out rather than failed" "$summary"
+[ ! -e "$WORK/slow-rerun" ] && ok || bad "... and never running it again at the real clock, where passing would say nothing about a time limit"
+has "... while a suite that failed is still judged at the real clock" "test-dated.sh (b/test-dated.sh): fails with the clock a year ahead and passes at the real clock, so it is tied to the date" "$summary"
+has "... the cost ceiling named as the suites over it, never as a missing file" "the cost ceiling: b/test-fine.sh took 1300s, over the 1200s ceiling" "$summary"
+lacks "... and never looked for as a file" "suite-cost-ceiling: failed" "$summary"
+has "... and the real clock rerun runs with the suite's own limits, not the raised one" "test-walls.sh (b/test-walls.sh): fails with the clock a year ahead and passes at the real clock" "$summary"
+
+# ---- which way the clock moves tonight: decided by the date, so any two nights cover both ----
+dir(){ out="$(bash "$TOOL" direction "$@" 2>&1)"; rc=$?; }
+dir 0
+exits "an even day since the epoch is a night ahead" 0 "$rc" "$out"
+has "... a year ahead" "name=a year ahead" "$out"
+has "... in libfaketime's words" "faketime=+365d" "$out"
+has "... and in seconds" "seconds=31536000" "$out"
+dir 86399
+has "... the whole of that day" "faketime=+365d" "$out"
+dir 86400
+has "the next day is a night behind" "name=a day behind" "$out"
+has "... in libfaketime's words" "faketime=-1d" "$out"
+has "... and in seconds" "seconds=-86400" "$out"
+both=1
+for night in 1797000000 1797086400 1797172800 1797259200; do
+  dir "$night"; a="$out"; dir "$((night + 86400))"
+  [ "$(grep '^faketime=' <<< "$a")" != "$(grep '^faketime=' <<< "$out")" ] || both=0
+done
+[ "$both" -eq 1 ] && ok || bad "any two nights in a row move the clock both ways"
+dir 86400 "a year ahead"
+has "a direction chosen by hand wins over the date" "faketime=+365d" "$out"
+dir 0 "a day behind"
+has "... either way" "faketime=-1d" "$out"
+dir 86400 ""
+has "an empty choice, as a scheduled run hands it, is by the date" "faketime=-1d" "$out"
+dir 0 "by the date"
+has "... as is the choice by the date" "faketime=+365d" "$out"
+dir 0 sideways
+exits "a direction that is none of them is refused" 2 "$rc" "$out"
+dir yesterday
+exits "a time that is not an epoch second is refused" 2 "$rc" "$out"
+dir
+exits "no time at all is refused" 2 "$rc" "$out"
+
+# ---- the deal: the runner's own, into parts the matrix reads ----
+deal(){ out="$(env "$@" bash "$TOOL" deal "$WORK/deal.tsv" 2>&1)"; rc=$?; }
+DEALER="$WORK/dealer.sh"
+printf '#!/usr/bin/env bash\necho "deal mode [$HOOK_TESTS_DEAL] [$HOOK_TESTS_DEAL_PART_SECONDS] [$HOOK_TESTS_DEAL_MAX_PARTS]" >&2\nprintf "1\\ta/test-always.sh\\t10\\tmeasured\\n2\\tb/test-dated.sh\\t5\\tmeasured\\n2\\tb/test-fine.sh\\t4\\tmeasured\\n"\n' > "$DEALER"
+deal SHIFTED_CLOCK_ROOT="$R" SHIFTED_CLOCK_RUNNER="$DEALER" HOOK_TESTS_DEAL_PART_SECONDS=745 HOOK_TESTS_DEAL_MAX_PARTS=20
+exits "a deal into two parts passes" 0 "$rc" "$out"
+has "... asking the runner for its own deal, sized by measured seconds" "deal mode [auto] [745] [20]" "$out"
+has "... counting the parts it made" "count=2" "$out"
+has "... as the list the matrix reads" "parts=[1,2]" "$out"
+has "... and keeping the deal itself for the parts" "b/test-fine.sh" "$(cat "$WORK/deal.tsv")"
+deal SHIFTED_CLOCK_ROOT="$R" SHIFTED_CLOCK_RUNNER="$DEALER" HOOK_TESTS_DEAL_PART_SECONDS=745 HOOK_TESTS_DEAL_MAX_PARTS=1
+exits "a deal into more parts than the cap is refused" 1 "$rc" "$out"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$WORK/nodeal.sh"
+deal SHIFTED_CLOCK_ROOT="$R" SHIFTED_CLOCK_RUNNER="$WORK/nodeal.sh" HOOK_TESTS_DEAL_PART_SECONDS=745 HOOK_TESTS_DEAL_MAX_PARTS=20
+exits "a deal into no part is refused, never an empty matrix" 1 "$rc" "$out"
+printf '#!/usr/bin/env bash\necho "refusing" >&2\nexit 4\n' > "$WORK/baddeal.sh"
+deal SHIFTED_CLOCK_ROOT="$R" SHIFTED_CLOCK_RUNNER="$WORK/baddeal.sh" HOOK_TESTS_DEAL_PART_SECONDS=745 HOOK_TESTS_DEAL_MAX_PARTS=20
+exits "a deal the runner refused fails with its status" 4 "$rc" "$out"
+has "... saying why" "refusing" "$out"
+out="$(bash "$TOOL" deal 2>&1)"; rc=$?
+exits "a deal with nowhere to keep it is refused" 2 "$rc" "$out"
+# The real runner, dealing a tree of four suites into two parts by the seconds it is handed.
+T="$WORK/tree"; mkdir -p "$T/t"
+for s in one two three four; do printf '#!/usr/bin/env bash\necho "SUITE-RESULT passed=1 failed=0"\n' > "$T/t/test-$s.sh"; done
+git -C "$T" init -q && git -C "$T" add t
+deal SHIFTED_CLOCK_ROOT="$T" SHIFTED_CLOCK_RUNNER="$DIR/../payload/hooks/run-all-tests.sh" HOOK_TESTS_ROOT="$T" HOOK_TESTS_TIMINGS= HOOK_TESTS_DEAL_PART_SECONDS=1 HOOK_TESTS_DEAL_MAX_PARTS=2
+exits "the real runner's deal of a small tree passes" 0 "$rc" "$out"
+has "... into the parts its cap allows" "count=2" "$out"
+[ "$(grep -c 't/test-' "$WORK/deal.tsv" 2>/dev/null)" = 4 ] && ok || bad "... with every suite dealt once" "$(cat "$WORK/deal.tsv")"
+
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
