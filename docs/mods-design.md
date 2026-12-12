@@ -13017,7 +13017,7 @@ in the issue.
   each pass a last try could not keep or end, and `again`, the take and the result of the
   latest later run (`at`, `session`, `rule`, then `done`, `added`, `ended`, and `tries`, how
   many finished runs in a row under this rule left their work to do). A first seeding writes
-  `rule`, `read` and `unread` alone. A guard older than these fields reads only `done`, which
+  `rule`, `read`, `unread` and `unasked` alone. A guard older than these fields reads only `done`, which
   stays true throughout, so it is not affected and `seedingNow` lets nothing through while a
   Mac is seeded again. A session start whose record names a lower rule, no rule or a rule that
   is no whole number seeds the Mac again (`seededAgain`); one whose record names a HIGHER rule
@@ -13045,7 +13045,8 @@ in the issue.
   - **An ended pass can be put back.** The `pass-ended` line holds the key and the value
     removed, so writing each `removed` back under its `key` restores what a seeding again
     ended. As first built the line held the subject and the day alone, and the pass itself was
-    gone. The line lives in the events file, which is kept as long as that file is.
+    gone. The line lives in the events file, which a session start moves whole into
+    `rotated/` once it passes 4 MiB and never deletes (`records.ts`), so the line is kept.
   - **Which repository a pass is in.** A seeded pass names its repository and branch in one
     text, `<main working tree>@<branch>`, and a path and a branch name can each hold an `@`.
     A subject that splits at one `@` only, against the repositories this run found, is that
@@ -13117,6 +13118,21 @@ in the issue.
     leaves its passes standing and says so once. What this gets wrong: an outage that outlasts
     those 12 starts, two hours at the least, leaves those passes standing until the next rule,
     so work picked up again on such a branch gets no offer first.
+  - **A first seeding with GitHub silent is owed too** (Dan's pick, 2026-12-12, "1.1 Fix it in
+    this PR"). A first seeding ends nothing, but where GitHub neither lists a repository's open
+    pull requests nor answers the question it gives no pass to an older branch whose pull
+    request is open, and as first built nothing asked again, so that job stayed held for good.
+    It now writes such a repository to the record's `unasked` (and `unaskedIn` to its
+    `baseline` line) and says that a start 10 minutes on asks again (`baselineSaid`). The later
+    start is the same read as after a seeding again (`owedNow`, the same 12 start cap and 10
+    minute spacing), under the same rule: an older branch gets its pass only where GitHub's list
+    dates its pull request to the first seeding or before, and one opened since, or found open
+    only by the question, gets none. Being that read, it also ends a pass that seeding gave that
+    GitHub's answer shows the rule does not give: the pass of a branch with a recent commit
+    whose pull request had merged with nothing committed since, which the first seeding kept
+    only because GitHub did not answer. What this does not reach: a repository with no older
+    branch is not owed, so the branch of an open pull request this Mac does not hold gets no
+    pass there unless GitHub listed it at the first seeding.
   - **Nothing is done over without end.** Where a pass cannot be kept or ended because the
     store fails, or what it holds under the key no longer reads as a pass, the failure is
     said, the pass still passes, and the record keeps its older rule, so a session start 10

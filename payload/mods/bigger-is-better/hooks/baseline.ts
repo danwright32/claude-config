@@ -47,7 +47,10 @@
 // A pass is ended only on what git and GitHub said. Where GitHub neither listed a repository's
 // open pull requests nor answered about its branches by name, no pass that only GitHub's word
 // could keep is ended there: each is counted and said, and the repository is kept in the record
-// (`unasked`) and asked about again at a later start. Where gh itself says none of the
+// (`unasked`) and asked about again at a later start. A first seeding keeps such a repository there
+// too, since it gave no pass to an older branch there whose pull request is open: a later start
+// asks, and gives one to such a branch where GitHub dates the pull request to that seeding or
+// before. Where gh itself says none of the
 // repository's remotes is on a GitHub it knows there is no GitHub to ask, and such a pass is ended,
 // as a first seeding would have given it none. Each pass ended writes a `pass-ended` events line
 // (`why: baseline-rule`) holding the key and the whole of what was removed, so it can be put back.
@@ -125,17 +128,18 @@ const listed = (names: readonly string[]) => (names.length > 3 ? `${names.slice(
  * (`old`) and how many branches with no commit since their pull request merged (`merged`) got
  * none, and what could not be read: `unlisted` names each repository GitHub did not list every open
  * pull request of, and `unchecked` each one it did not answer the question about the branches of.
- * A sentence claims of a branch only what GitHub said of it.
+ * `unasked` names each repository GitHub said nothing of whose older branches a later start asks
+ * about again. A sentence claims of a branch only what GitHub said of it.
  */
-export const baselineSaid = (b: { jobs: number; old: number; merged: number; repositories: number; unread: readonly string[]; unlisted: readonly string[]; unchecked: readonly string[] }): string => {
-  const unasked = b.unlisted.filter(name => b.unchecked.includes(name))
+export const baselineSaid = (b: { jobs: number; old: number; merged: number; repositories: number; unread: readonly string[]; unlisted: readonly string[]; unchecked: readonly string[]; unasked: readonly string[] }): string => {
+  const silent = b.unlisted.filter(name => b.unchecked.includes(name))
   const found =
     b.jobs > 0
       ? `It gave a pass to the ${many(b.jobs, 'job', 'jobs')} already under way here, in ${many(b.repositories, 'repository', 'repositories')}, so none of them is held: each is a branch with an open pull request, or one whose newest commit is in the last ${BASELINE_RECENT_DAYS} days${b.unchecked.length === 0 ? ' and came after any pull request of its that merged' : ''}. A job that starts from now on needs a pick.`
       : `It found no job already under way here, in ${many(b.repositories, 'repository', 'repositories')}, so it gave no pass.`
   const old =
     b.old > 0
-      ? ` It gave no pass to the ${many(b.old, 'older branch', 'older branches')} there, which ${b.old === 1 ? 'has' : 'have'} no commit in the last ${BASELINE_RECENT_DAYS} days${unasked.length === 0 ? ' and no open pull request' : ''}: work picked up again on ${b.old === 1 ? 'it' : 'one of them'} needs a pass first, like a job that starts now.`
+      ? ` It gave no pass to the ${many(b.old, 'older branch', 'older branches')} there, which ${b.old === 1 ? 'has' : 'have'} no commit in the last ${BASELINE_RECENT_DAYS} days${silent.length === 0 ? ' and no open pull request' : ''}: work picked up again on ${b.old === 1 ? 'it' : 'one of them'} needs a pass first, like a job that starts now.`
       : ''
   const merged =
     b.merged > 0
@@ -144,7 +148,10 @@ export const baselineSaid = (b: { jobs: number; old: number; merged: number; rep
   const unread = b.unread.length
     ? ` It could not read the branches of ${listed(b.unread)}, so a job already under way there has no pass and is held until it is claimed or declared exempt, or until a later session start reads them.`
     : ''
-  return `${GUARD_SAID} now refuses a first change that has no pass on this Mac. ${found}${old}${merged}${unread}${githubSaid(b, `in the last ${BASELINE_RECENT_DAYS} days`, 'got a pass', 'got no pass')}`
+  const unasked = b.unasked.length
+    ? ` GitHub said nothing of the open pull requests of ${listed(b.unasked)}, so a branch there with no commit in the last ${BASELINE_RECENT_DAYS} days got no pass, one with an open pull request included, until GitHub answers: a session start ten minutes on asks again.`
+    : ''
+  return `${GUARD_SAID} now refuses a first change that has no pass on this Mac. ${found}${old}${merged}${unread}${unasked}${githubSaid(b, `in the last ${BASELINE_RECENT_DAYS} days`, 'got a pass', 'got no pass', b.unasked)}`
 }
 
 // What GitHub did not say of the repositories a seeding read, for either line Dan is told.
@@ -654,7 +661,7 @@ function owedOf(mark: Record<string, unknown>): Owed | undefined {
   const unread = placesKept(mark.unread)
   const read = placesKept(mark.read)
   if (unread === undefined || read === undefined) return { whole: true }
-  // A first seeding keeps no such list: it ends no pass, so GitHub's silence leaves it nothing to ask again.
+  // A record written before there was such a list owes no repository GitHub was silent about.
   const unasked = placesKept(mark.unasked) ?? []
   return unread.length + unasked.length === 0 ? undefined : { whole: false, unread, unasked, read }
 }
@@ -986,13 +993,13 @@ export async function seeded($: EngineInterface, cwd: string): Promise<void> {
     const finished = await step($, 'record that its baseline was seeded', `the ${many(s.count.jobs, 'pass', 'passes')} it gave ${s.count.jobs === 1 ? 'stands' : 'stand'}, and a session start ten minutes on looks again, which also gives a pass to a job begun since`, async () => {
       const mine = await readAt($, BASELINE_KEY)
       if (!isFields(mine.value) || mine.value.session !== session) return false
-      const done = { v: 1, at, session, done: true, jobs: s.count.jobs, repositories, rule: BASELINE_RULE, read: s.read, unread: s.unread }
+      const done = { v: 1, at, session, done: true, jobs: s.count.jobs, repositories, rule: BASELINE_RULE, read: s.read, unread: s.unread, unasked: [...s.unasked.keys()] }
       if (!(await setAt($, BASELINE_KEY, done, mine.version))) throw new Error('its record of the baseline was changed by another write as the seeding finished')
       return true
     })
     if ('said' in finished || !finished.value) return
-    await event($, 'baseline', { ...s.count, days: BASELINE_RECENT_DAYS, repositories, unread: s.unread.length, unlisted: s.unlisted.length, unchecked: s.unchecked.length, unkept: s.unkept.length })
-    await $.ui.log(baselineSaid({ jobs: s.count.jobs, old: s.count.old, merged: s.count.merged, repositories, unread: s.unread.map(base), unlisted: s.unlisted, unchecked: s.unchecked }))
+    await event($, 'baseline', { ...s.count, days: BASELINE_RECENT_DAYS, repositories, unread: s.unread.length, unlisted: s.unlisted.length, unchecked: s.unchecked.length, unaskedIn: s.unasked.size, unkept: s.unkept.length })
+    await $.ui.log(baselineSaid({ jobs: s.count.jobs, old: s.count.old, merged: s.count.merged, repositories, unread: s.unread.map(base), unlisted: s.unlisted, unchecked: s.unchecked, unasked: [...s.unasked.keys()].map(base) }))
   })
   if (due.later !== undefined) await seededAgain($, cwd, due.later)
 }

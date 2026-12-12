@@ -44,7 +44,7 @@ test('R14: at the first session start on a Mac every branch whose tip was commit
   ])
   expect(baselineLines(w)).toHaveLength(1)
   expect(baselineLines(w)[0]).toMatchObject({ jobs: 4, old: 2, days: 14, repositories: 1, unread: 0, unlisted: 0 })
-  expect(said(w)).toEqual([baselineSaid({ jobs: 4, old: 2, merged: 0, repositories: 1, unread: [], unlisted: [], unchecked: [] })])
+  expect(said(w)).toEqual([baselineSaid({ jobs: 4, old: 2, merged: 0, repositories: 1, unread: [], unlisted: [], unchecked: [], unasked: [] })])
   expect(said(w)[0]).toContain('gave a pass to the 4 jobs already under way here, in 1 repository')
   expect(said(w)[0]).toContain('each is a branch with an open pull request, or one whose newest commit is in the last 14 days and came after any pull request of its that merged')
   expect(said(w)[0]).toContain('It gave no pass to the 2 older branches')
@@ -64,7 +64,7 @@ test('an older branch with no open pull request gets no pass from the baseline: 
   expect(passes(w)).toEqual([])
   expect(seededLines(w)).toEqual([])
   expect(baselineLines(w)[0]).toMatchObject({ jobs: 0, old: 1 })
-  expect(said(w)).toEqual([baselineSaid({ jobs: 0, old: 1, merged: 0, repositories: 1, unread: [], unlisted: [], unchecked: [] })])
+  expect(said(w)).toEqual([baselineSaid({ jobs: 0, old: 1, merged: 0, repositories: 1, unread: [], unlisted: [], unchecked: [], unasked: [] })])
   expect(said(w)[0]).toContain('found no job already under way here')
   expect(said(w)[0]).toContain('It gave no pass to the 1 older branch there, which has no commit in the last 14 days and no open pull request: work picked up again on it needs a pass first, like a job that starts now.')
   expect((await edit(w, $)).deny).toContain('3-old-idea in app, which has no pass')
@@ -95,7 +95,7 @@ test('a branch with a commit in the last 14 days whose pull request has merged g
   expect(ask.slice(0, 7)).toEqual(['gh', 'api', 'graphql', '-F', 'owner={owner}', '-F', 'name={repo}'])
   expect(ask[ask.length - 1]).toBe('query=query($owner:String!,$name:String!,$b0:String!,$b1:String!){repository(owner:$owner,name:$name){b0:pullRequests(headRefName:$b0,states:MERGED,last:1,orderBy:{field:CREATED_AT,direction:ASC}){totalCount nodes{mergedAt}} o0:pullRequests(headRefName:$b0,states:OPEN){totalCount} b1:pullRequests(headRefName:$b1,states:MERGED,last:1,orderBy:{field:CREATED_AT,direction:ASC}){totalCount nodes{mergedAt}} o1:pullRequests(headRefName:$b1,states:OPEN){totalCount}}}')
   expect(baselineLines(w)[0]).toMatchObject({ jobs: 2, old: 1, merged: 1, days: 14, repositories: 1, unread: 0, unlisted: 0, unchecked: 0 })
-  expect(said(w)).toEqual([baselineSaid({ jobs: 2, old: 1, merged: 1, repositories: 1, unread: [], unlisted: [], unchecked: [] })])
+  expect(said(w)).toEqual([baselineSaid({ jobs: 2, old: 1, merged: 1, repositories: 1, unread: [], unlisted: [], unchecked: [], unasked: [] })])
   expect(said(w)[0]).toContain('each is a branch with an open pull request, or one whose newest commit is in the last 14 days and came after any pull request of its that merged')
   expect(said(w)[0]).toContain('It gave no pass to the 1 branch there whose pull request has merged and which has no commit since that merge, though it has a commit in the last 14 days: more work on it needs a pass first, like a job that starts now.')
   expect(failures(w)).toEqual([])
@@ -109,7 +109,7 @@ test('R13: where GitHub does not say which branches have a merged pull request, 
   await start($, w)
   expect(passes(w).map(p => p.subject).sort()).toEqual([`${APP}@12-faster-report`, `${APP}@spike-layout`])
   expect(baselineLines(w)[0]).toMatchObject({ jobs: 2, old: 1, merged: 0, unlisted: 0, unchecked: 1 })
-  expect(said(w)).toEqual([baselineSaid({ jobs: 2, old: 1, merged: 0, repositories: 1, unread: [], unlisted: [], unchecked: ['app'] })])
+  expect(said(w)).toEqual([baselineSaid({ jobs: 2, old: 1, merged: 0, repositories: 1, unread: [], unlisted: [], unchecked: ['app'], unasked: [] })])
   expect(said(w)[0]).toContain('GitHub did not say which branches of app have a merged pull request, so every branch there with a commit in the last 14 days got a pass, one whose pull request has merged included.')
   expect(said(w)[0]).not.toContain('whose pull request has merged and which')
   expect(said(w)[0]).toContain('or one whose newest commit is in the last 14 days. A job that starts from now on needs a pick.')
@@ -180,7 +180,7 @@ test('a branch whose open pull requests GitHub fails to list keeps its pass wher
   expect(passes(w).map(p => p.subject).sort()).toEqual([`${APP}@12-faster-report`, `${APP}@8-opened-again`])
   expect(mergedAsks(w)).toEqual([['12-faster-report', '8-opened-again', 'spike-layout']])
   expect(baselineLines(w)[0]).toMatchObject({ jobs: 2, old: 0, merged: 1, unlisted: 1, unchecked: 0 })
-  expect(said(w)).toEqual([baselineSaid({ jobs: 2, old: 0, merged: 1, repositories: 1, unread: [], unlisted: ['app'], unchecked: [] })])
+  expect(said(w)).toEqual([baselineSaid({ jobs: 2, old: 0, merged: 1, repositories: 1, unread: [], unlisted: ['app'], unchecked: [], unasked: [] })])
   expect(said(w)[0]).toContain('GitHub did not list every open pull request of app, so a branch with an open pull request there got a pass only where this Mac holds the branch.')
   expect(said(w)[0]).not.toContain('so only the branches with a commit in the last 14 days got a pass there')
   expect(await edit(w, $)).toEqual(RAN)
@@ -212,8 +212,52 @@ test('R13: where GitHub neither lists the open pull requests nor answers the que
   expect(baselineLines(w)[0]).toMatchObject({ jobs: 1, old: 1, merged: 0, unlisted: 1, unchecked: 1 })
   expect(said(w)[0]).toContain('It gave no pass to the 1 older branch there, which has no commit in the last 14 days: work picked up again on it needs a pass first, like a job that starts now.')
   expect(said(w)[0]).not.toContain('and no open pull request')
-  expect(said(w)[0]).toContain('GitHub did not list every open pull request of app, so a branch there with no commit in the last 14 days got no pass, one with an open pull request included.')
+  expect(said(w)[0]).toContain('GitHub said nothing of the open pull requests of app, so a branch there with no commit in the last 14 days got no pass, one with an open pull request included, until GitHub answers')
   expect((await edit(w, $)).deny).toContain('5-old-with-pr in app, which has no pass')
+})
+
+test('#5051: where GitHub neither lists the open pull requests nor answers the question at the first seeding, the repository is owed in the record and said, a start ten minutes on asks GitHub again, and once it answers the older branch whose pull request was opened by the first seeding gets its pass while one opened since gets none, and the pass it gave a branch GitHub then says merged with nothing committed since is ended', KIT, async ($, on) => {
+  const w = mac($, on, '5-old-with-pr', [5])
+  w.tctl.aheadOf = { [APP]: ['12-faster-report', { branch: '5-old-with-pr', tip: T0 - 90 * DAY }, { branch: '3-old-idea', tip: T0 - 40 * DAY }, { branch: '7-old-opened-since', tip: T0 - 60 * DAY }, { branch: '6-merged-since', tip: T0 - 2 * DAY }] }
+  w.tctl.lists['*'] = 'gh: not signed in'
+  w.tctl.mergedHeads = 'gh: not signed in'
+  await start($, w)
+  expect(passes(w).map(p => p.subject).sort()).toEqual([`${APP}@12-faster-report`, `${APP}@6-merged-since`])
+  expect(w.store[BASELINE_KEY]).toMatchObject({ done: true, rule: BASELINE_RULE, read: [APP], unread: [], unasked: [APP] })
+  expect(baselineLines(w)[0]).toMatchObject({ jobs: 2, old: 3, unlisted: 1, unchecked: 1, unaskedIn: 1 })
+  expect(said(w)).toEqual([baselineSaid({ jobs: 2, old: 3, merged: 0, repositories: 1, unread: [], unlisted: ['app'], unchecked: ['app'], unasked: ['app'] })])
+  expect(said(w)[0]).toContain('GitHub said nothing of the open pull requests of app, so a branch there with no commit in the last 14 days got no pass, one with an open pull request included, until GitHub answers: a session start ten minutes on asks again.')
+  expect(said(w)[0]).not.toContain('GitHub did not list every open pull request of app')
+  expect((await edit(w, $)).deny).toContain('5-old-with-pr in app, which has no pass')
+  // Inside ten minutes of the first seeding GitHub is not asked again.
+  const asked = w.counts.gh.filter(a => a[1] === 'pr' && a[2] === 'list').length
+  w.tctl.session = 's2'
+  await start($, w)
+  expect(w.counts.gh.filter(a => a[1] === 'pr' && a[2] === 'list')).toHaveLength(asked)
+  // Ten minutes on GitHub answers, dating each open pull request.
+  w.tctl.lists['*'] = [
+    { number: 51, headRefName: '5-old-with-pr', createdAt: iso(T0 - 30 * DAY).replace('.000Z', 'Z') },
+    { number: 77, headRefName: '7-old-opened-since', createdAt: iso(T0 + 60_000).replace('.000Z', 'Z') },
+  ]
+  w.tctl.mergedHeads = [{ branch: '6-merged-since', at: T0 - DAY }]
+  await w.clock.advance(BASELINE_RETAKE_MS)
+  w.tctl.session = 's3'
+  await start($, w)
+  expect(w.counts.gh.filter(a => a[1] === 'pr' && a[2] === 'list')).toHaveLength(asked + 1)
+  expect(passes(w).map(p => p.subject).sort()).toEqual([`${APP}@12-faster-report`, `${APP}@5-old-with-pr`])
+  const again = w.events().filter(l => l.kind === 'baseline-again')
+  expect(again).toHaveLength(1)
+  expect(again[0]).toMatchObject({ whole: false, added: 1, since: 1, ended: 1, kept: 1, unasked: 0, unaskedIn: 0 })
+  expect(w.events().filter(l => l.kind === 'pass-ended').map(l => l.subject)).toEqual([`${APP}@6-merged-since`])
+  expect(w.store[BASELINE_KEY]).toMatchObject({ rule: BASELINE_RULE, read: [APP], unread: [], unasked: [] })
+  expect(w.logs.filter(l => l.includes('under the rule it has now'))[0]).toContain('asked GitHub again about the open pull requests of app, which GitHub said nothing of when it last seeded this Mac\'s baseline')
+  expect(await edit(w, $)).toEqual(RAN)
+  // Answered once, GitHub is not asked again.
+  await w.clock.advance(BASELINE_RETAKE_MS)
+  w.tctl.session = 's4'
+  await start($, w)
+  expect(w.counts.gh.filter(a => a[1] === 'pr' && a[2] === 'list')).toHaveLength(asked + 1)
+  expect(failures(w)).toEqual([])
 })
 
 // A list as long as gh was asked for may have been cut there, so it is not taken for the whole of it.
@@ -373,7 +417,7 @@ test('the default branch, a branch with nothing ahead, a branch ending -throwawa
   await start($, w)
   expect(passes(w)).toEqual([])
   expect(seededLines(w)).toEqual([])
-  expect(said(w)).toEqual([baselineSaid({ jobs: 0, old: 0, merged: 0, repositories: 1, unread: [], unlisted: [], unchecked: [] })])
+  expect(said(w)).toEqual([baselineSaid({ jobs: 0, old: 0, merged: 0, repositories: 1, unread: [], unlisted: [], unchecked: [], unasked: [] })])
   expect(said(w)[0]).toContain('found no job already under way here')
   expect((await edit(w, $)).deny).toContain('which has no pass')
   expect(w.store[BASELINE_KEY]).toMatchObject({ done: true, jobs: 0 })
@@ -496,7 +540,7 @@ test('R13: a repository whose branches git cannot list and one whose pull reques
   await start($, w)
   expect(passes(w).map(p => p.subject)).toEqual([`${SITE}@7-nav`])
   expect(baselineLines(w)[0]).toMatchObject({ jobs: 1, repositories: 2, unread: 1, unlisted: 1, unchecked: 1 })
-  expect(said(w)).toEqual([baselineSaid({ jobs: 1, old: 0, merged: 0, repositories: 2, unread: ['app'], unlisted: ['site'], unchecked: ['site'] })])
+  expect(said(w)).toEqual([baselineSaid({ jobs: 1, old: 0, merged: 0, repositories: 2, unread: ['app'], unlisted: ['site'], unchecked: ['site'], unasked: [] })])
   expect(said(w)[0]).toContain('It could not read the branches of app, so a job already under way there has no pass')
   expect(said(w)[0]).toContain('GitHub did not list every open pull request of site, so a branch there with no commit in the last 14 days got no pass, one with an open pull request included.')
   expect(said(w)[0]).toContain('GitHub did not say which branches of site have a merged pull request')
@@ -514,7 +558,7 @@ test('R13: a checkout git cannot place is said as one whose branches could not b
   await start($, w)
   expect(passes(w).map(p => p.subject)).toEqual([`${APP}@12-faster-report`])
   expect(baselineLines(w)[0]).toMatchObject({ jobs: 1, repositories: 1, unread: 1 })
-  expect(said(w)).toEqual([baselineSaid({ jobs: 1, old: 0, merged: 0, repositories: 1, unread: ['site'], unlisted: [], unchecked: [] })])
+  expect(said(w)).toEqual([baselineSaid({ jobs: 1, old: 0, merged: 0, repositories: 1, unread: ['site'], unlisted: [], unchecked: [], unasked: [] })])
   expect(said(w)[0]).toContain('It could not read the branches of site, so a job already under way there has no pass')
   expect(failures(w).filter(l => l.includes('find the repository of site'))).toHaveLength(1)
   expect(failures(w)[0]).toContain('git could not list its worktrees')
