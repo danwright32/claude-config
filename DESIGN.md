@@ -5596,5 +5596,15 @@ With every git call in that suite logged on this Mac, the runs at once were kept
 and the one fetch made in a clone outside it was a run's own, after it let go of the lock and before
 it exited (`clear_behind_skips_if_caught_up`, from the exit trap), 1.1 seconds before the next run's
 first fetch. `status` fetches without the lock by design. Neither explains both runs failing in the
-same row, which both CI failures showed. Left as it was: those fetches still write FETCH_HEAD, and
-`@{upstream}` is still read for counts, which takes the first `branch.<name>.merge` entry.
+same row, which both CI failures showed. `@{upstream}` is still read for counts, which takes the
+first `branch.<name>.merge` entry.
+
+Those two fetches no longer leave anything for a pull. The end of run fetch, which asks whether the
+record of skipped sends can go, is now made by `with_lock` before it lets go of the lock, and the
+call the exit trap still makes does nothing once the lock is released, so it runs only on a run that
+leaves through `die`, which still holds the lock there. `status` keeps taking no lock, since waiting
+on or being refused by a running sync would change what it is for, and its fetch now passes
+`--no-write-fetch-head`. What it still does is move `refs/remotes/origin/<branch>` to what the
+shared repo holds, the commit the receive's own fetch would take a moment later; git moves that ref
+only from the value the fetch read, so a slower fetch cannot put it back. The suite logs every fetch
+a sync and a status make in the clone and checks each holds the lock or writes no FETCH_HEAD.

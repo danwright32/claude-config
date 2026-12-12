@@ -18,6 +18,10 @@
 #   3. a watcher tick that takes in only the older commit whose tests passed, while this Mac's edit
 #      goes up over the untested head;
 #   4. the tick after, which adopts what went up over the untested head, then takes the head in.
+# Then every fetch a sync and a status make in that clone is logged, to check none can leave a second
+# line for another run's pull: each holds the sync lock or writes no FETCH_HEAD.
+#
+# The closing line names the git and the system it ran on, since CI's git is not this Mac's.
 #
 # Everything is a fixture: CLAUDE_HOME and SYNC_REPO are throwaways, the shared repo is a bare repo
 # on disk, and gh is a stand in that answers each commit's check state from a file.
@@ -164,7 +168,46 @@ o4="$(run B sync SYNC_IN_WATCH=1)"
 check "the tick after adopts what went up and takes in the shared head, with a second upstream planted" \
   "runs_has fourth 'N4' && runs_has mine 'M2' && [ ! -f '$RB/.sent-over-untested' ] && at_shared_head && ! two_upstreams \"\$o4\"" "$o4"
 
+# ---- 5. no fetch in the clone can leave a second line for somebody else's pull ----
+# A git on PATH ahead of the real one notes, for every fetch in B's clone, whether the sync lock was
+# held and whether the fetch writes FETCH_HEAD, then runs the real git. A fetch that holds neither
+# guard is one that can land in the middle of another run's receive, as the end of run fetch did.
+REALGIT="$(command -v git)"
+WRAP="$WORK/git-wrap"; mkdir -p "$WRAP"
+cat > "$WRAP/git" <<WRAPEOF
+#!/bin/sh
+case " \$* " in
+  *" -C $RB fetch "*)
+    if [ -d "$RB/.sync-lock" ]; then held=locked; else held=unlocked; fi
+    case " \$* " in *" --no-write-fetch-head "*) fh=no-fetch-head ;; *) fh=fetch-head ;; esac
+    printf '%s %s %s\n' "\$held" "\$fh" "\$*" >> "\$NU_FETCHES" ;;
+esac
+exec "$REALGIT" "\$@"
+WRAPEOF
+chmod +x "$WRAP/git"
+unguarded(){ grep '^unlocked fetch-head ' "$1" 2>/dev/null; }   # $1 = a fetch log
+
+publish fifth 'N5' >/dev/null
+ci "$(git -C "$WB" rev-parse main)" success
+now5="$(date +%s)"
+printf '1 %s %s %s %s\n' "$now5" "$now5" "$now5" 'the fixture' > "$RB/.behind-skips"
+F5="$WORK/fetches-sync"; : > "$F5"
+o5="$(run B sync PATH="$WRAP:$PATH" NU_FETCHES="$F5")"
+check "a sync that ends caught up clears the record of skipped sends" \
+  "runs_has fifth 'N5' && [ ! -e '$RB/.behind-skips' ]" "$o5"
+check "and every fetch it made in its clone held the lock or wrote no FETCH_HEAD, the one at its end included" \
+  "[ -s '$F5' ] && [ -z \"\$(unguarded '$F5')\" ]" "$(cat "$F5")
+$o5"
+F6="$WORK/fetches-status"; : > "$F6"
+o6="$(run B status PATH="$WRAP:$PATH" NU_FETCHES="$F6")"
+# Status takes no lock by design, so its fetch is logged unlocked; a status that began taking the
+# lock would log it locked and fail here.
+check "status still fetches without the lock, and that fetch writes no FETCH_HEAD" \
+  "grep -q '^unlocked no-fetch-head ' '$F6' && [ -z \"\$(unguarded '$F6')\" ]" "$(cat "$F6")
+$o6"
+
 echo ""
+echo "git $("$REALGIT" --version 2>/dev/null | awk '{print $3}') on $(uname -s)"
 echo "PASS=$pass FAIL=$fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

@@ -1579,6 +1579,9 @@ with_lock(){   # $@ = the command to run while holding the lock
   # and cannot be counted as somebody else's leftover.
   trap 'record_sent_if_shipped; report_send_stuck; clear_behind_skips_if_caught_up; release_lock; cleanup_applied_log; reap_scratch_if_due' EXIT
   "$@" || rc=$?
+  # Here as well as in the trap, so the fetch it makes is made under the lock: the trap runs it only
+  # after this release, where it landed in the middle of the next run's receive (claude-config#4986).
+  clear_behind_skips_if_caught_up
   release_lock
   # After release_lock, never before: this is where the minutes of hook suite behind the closing
   # line are paid, and #181 measured what paying them under the lock does to the watch daemon.
@@ -15542,6 +15545,9 @@ clear_behind_skips(){ rm -f "$BEHIND_SKIPS_FILE" 2>/dev/null || true; }
 # clear it without any of them having to remember to (L78, L370). A count nothing clears stops
 # being a measurement and becomes a standing accusation that only grows (L344).
 clear_behind_skips_if_caught_up(){
+  # Only while this run holds the lock, since the question fetches; the trap's call after with_lock
+  # has let go is the one left out (claude-config#4986).
+  [ "${LOCK_HELD:-0}" = 1 ] || return 0
   [ -f "$BEHIND_SKIPS_FILE" ] || return 0
   have_git || return 0
   unapplied_remote_changes || clear_behind_skips
@@ -17900,7 +17906,9 @@ do_status(){
   fi
   # Status compares skills/ too, and takes no lock, so it asks for the list itself (#415).
   require_unmanaged_skill_list
-  if have_git; then git -C "$SYNC_REPO" fetch -q 2>/dev/null || true; git -C "$SYNC_REPO" status -sb; fi
+  # Without the lock, so it writes no FETCH_HEAD, which a pull in this clone at the same moment would
+  # read as a second branch to take in (claude-config#4986).
+  if have_git; then git -C "$SYNC_REPO" fetch -q --no-write-fetch-head 2>/dev/null || true; git -C "$SYNC_REPO" status -sb; fi
   [ "$retired" = 1 ] || report_superseded_snapshot
   report_dropped_snapshots
   report_sync_times
