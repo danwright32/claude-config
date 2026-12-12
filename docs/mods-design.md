@@ -11097,7 +11097,7 @@ Then with the built mod, one Bash call a session on a scratch repository with no
 
 - A session killed outright is heard by no hook, and its last calls leave no line.
 - A program the judgment started before the wait began can still hold the exit past the line
-  (#5005, below).
+  (#5005, below; #5009).
 - An interactive session ended by ctrl+c or by closing its terminal was not driven, and neither
   was a build with a JIT, whose 10,000 ms the limits are sized for.
 - A real model, which answers slower than the stand in and so leaves the timer more room.
@@ -11157,6 +11157,8 @@ limit with every process under it, so a program cut leaves nothing running (meas
   as the wait starts ends inside it; one started late in the wait can hold the exit up to about
   3 seconds past the line.
 - A session's end is held by neither: its 1,500 ms is real time.
+
+Bounding both is #5009.
 
 ### Which tools load up front (#4411)
 
