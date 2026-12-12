@@ -237,7 +237,11 @@ async function judgedAhead($: EngineInterface, tool: string, id: string | null, 
     // No night has yet been seen to release a job by itself, so a session asleep is not refused:
     // refused, its workers would stop until the morning. The watcher still writes what it would
     // have held once the call has run.
-    if ((await scopeSays($, 'isAsleep')) === true) return letThrough('asleep')
+    const asleep = await scopeSays($, 'isAsleep')
+    if (asleep === true) return letThrough('asleep')
+    // Scope modes loaded and not answering leaves it unknown whether the session is asleep, so the
+    // call is one the hook cannot judge. Scope modes not loaded reads as awake.
+    if (asleep === 'unread') return { failed: new Error('scope modes could not say whether the Mac is asleep, so whether to refuse this call is not known') }
     // While this Mac's baseline is being seeded a job already under way has no pass yet, so a
     // change held for nothing but the lack of one is let through: refused, work in flight on the
     // day would be told to make an offer for a job that gets its pass moments later.
