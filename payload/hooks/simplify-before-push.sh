@@ -41,6 +41,12 @@ JUDGE_MODEL="haiku"    # the simplification judgment is coarse (block only on bl
                        # record is what says whether it has (claude-config#1075).
 JUDGE_TIMEOUT=90       # seconds for the model call
 DIFF_BUDGET=60000      # max bytes of source diff sent to the model
+# The gate's own finish line, inside the 120 seconds its registration in settings.hooks.json sets,
+# as in require-tests-before-push.sh (settings, not measured). The review starts only with
+# JUDGE_MIN_SECONDS left and is given no more than what is left, so the hook ends inside its limit
+# (claude-config#4969). SIMPLIFY_CLOCK_FILE, set by the suite, holds seconds added to the clock.
+SIMPLIFY_DEADLINE=110
+JUDGE_MIN_SECONDS=20
 
 # Allow the push, but surface WHY the gate did not run: exit 0 with the notice as a JSON
 # systemMessage, which the person is shown (lib/hook-notice.sh, #1912). Not stderr alone, which
@@ -106,6 +112,16 @@ PC_GATE=simplify
 }
 # shellcheck source=lib/source-class.sh
 . "$HOOK_DIR/lib/source-class.sh" 2>/dev/null || fail_open "shared source-class library missing"
+# The one reader of a number above zero (claude-config#1948), for the suite's clock file only.
+# shellcheck source=lib/whole-number.sh
+. "$HOOK_DIR/lib/whole-number.sh" 2>/dev/null || true
+# The deadline and the refusal for time, shared with the test gate.
+# shellcheck source=lib/gate-deadline.sh
+. "$HOOK_DIR/lib/gate-deadline.sh" 2>/dev/null || fail_open "shared gate-deadline library missing"
+GD_DEADLINE=$SIMPLIFY_DEADLINE
+GD_CLOCK_FILE="${SIMPLIFY_CLOCK_FILE:-}"
+GD_WHO="the simplification review"
+GD_OVERRIDE=SKIP_SIMPLIFY_CHECK
 
 # ---------------------------------------------------------------------------
 # 1. Parse the hook payload (JSON on stdin) -> command + cwd.
@@ -159,6 +175,7 @@ esac
 SRC_PATHSPEC=()
 while IFS= read -r f; do
   [ -z "$f" ] && continue
+  gate_over && time_cut "reading the files this push carries"
   is_test "$f" && continue
   is_source "$f" && SRC_PATHSPEC+=("$f")
 done <<EOF
@@ -230,8 +247,21 @@ judge_input="$(printf 'COMMIT MESSAGES:\n%s\n%s\n%s\nSOURCE DIFF:\n%s\n' "$msgs"
 
 # One isolated model call, shared with the test gate (lib/push-changes.sh). It names a judge that was
 # missing, timed out, returned nothing, an error envelope or no JSON object, and this gate fails open
-# on each, saying which.
-pc_judge "$JUDGE_MODEL" "$JUDGE_TIMEOUT" "$RUBRIC" "$judge_input" || fail_open "$PC_JUDGE_ERR" judged
+# on each, saying which. The one exception is a review the gate's own deadline cut short, given less
+# than JUDGE_TIMEOUT because the reading before it ran long: that refuses in words, recorded as
+# cantjudge. A review given its full JUDGE_TIMEOUT that times out still fails open.
+gate_now
+judge_left=$(( GD_DEADLINE - GATE_NOW ))
+[ "$judge_left" -ge "$JUDGE_MIN_SECONDS" ] || time_cut "reading this push, before the review could start"
+judge_t=$JUDGE_TIMEOUT; [ "$judge_left" -lt "$judge_t" ] && judge_t=$judge_left
+if ! pc_judge "$JUDGE_MODEL" "$judge_t" "$RUBRIC" "$judge_input"; then
+  if [ "$judge_t" -lt "$JUDGE_TIMEOUT" ]; then
+    case "$PC_JUDGE_ERR" in
+      "judge timed out"*) gate_now; time_cut "the review was running, given only the $judge_t seconds left before the gate's deadline" judged ;;
+    esac
+  fi
+  fail_open "$PC_JUDGE_ERR" judged
+fi
 
 # AN UNUSED FINDING IS CHECKED AGAINST THE WHOLE FILE (claude-config#1722). The judge sees the diff's
 # hunks, never the whole file, so it cannot see a use on an unchanged line far from them. On

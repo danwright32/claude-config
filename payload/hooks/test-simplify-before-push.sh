@@ -714,6 +714,56 @@ STUB_CLAUDE_ARGS="$ARGS_FILE" STUB_CLAUDE_OUT="$PASS_OUT" run_hook "$W" "git pus
 if grep -q '"symbol"' "$ARGS_FILE" 2>/dev/null; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: #1722 the rubric does not ask an unused finding for its symbol"; fi
 if grep -qi 'lines the diff does not show' "$ARGS_FILE" 2>/dev/null; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: #1722 the rubric does not tell the judge the diff is not the whole file"; fi
 
+# --- #4969: the gate keeps to a deadline inside its 120 second limit ----------------------------
+# Claude Code stops a hook at its limit (a setting, not measured) and refuses the push with no
+# reason. So the gate starts the
+# review only with time left, gives it no longer than what is left, and refuses in words, recorded
+# as cantjudge, where the time runs out. SIMPLIFY_CLOCK_FILE moves the gate's clock forward.
+LIMIT_STUB="$TMPROOT/limit-4969"; mkdir -p "$LIMIT_STUB"
+printf '#!/bin/bash\nprintf "%%s\\n" "$1" > "$LIMIT_ARG_4969"\nshift\nexec "$@"\n' > "$LIMIT_STUB/timeout"
+chmod +x "$LIMIT_STUB/timeout"
+LIMIT_ARG_4969="$TMPROOT/limit-arg-4969"; export LIMIT_ARG_4969
+CLOCK_4969="$TMPROOT/clock-4969"
+ledger_last() { tail -n 1 "$LEDGER" 2>/dev/null | cut -f "$1"; }
+
+W="$(mk_repo)"; seed_source "$W"
+printf '100\n' > "$CLOCK_4969"; rm -f "$LIMIT_ARG_4969" "$ARGS_FILE"
+SIMPLIFY_CLOCK_FILE="$CLOCK_4969" STUB_CLAUDE_ARGS="$ARGS_FILE" STUB_CLAUDE_OUT="$PASS_OUT" run_hook "$W" "git push" "$LIMIT_STUB:$PATH_STUB"
+want_code 2 "#4969 too little time left to start the review refuses"
+want_stderr "ran out of time" "#4969 the refusal says the review ran out of time"
+want_stderr "SKIP_SIMPLIFY_CHECK=1" "#4969 the refusal names the override"
+if [ ! -e "$ARGS_FILE" ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: #4969 the review was started with too little time left"; fi
+if [ "$(ledger_last 3)" = simplify ] && [ "$(ledger_last 4)" = cantjudge ]; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #4969 the refusal for time was not recorded as cantjudge, got [$(ledger_last 3) $(ledger_last 4)]"; fi
+
+# With 50 seconds gone the review gets the 60 left of the gate's 110, not its full 90, and a review
+# cut short there refuses in words. Every number here is a setting or the clock file, not measured.
+W="$(mk_repo)"; seed_source "$W"
+printf '50\n' > "$CLOCK_4969"; rm -f "$LIMIT_ARG_4969"
+SIMPLIFY_CLOCK_FILE="$CLOCK_4969" STUB_CLAUDE_OUT="" STUB_CLAUDE_EXIT=124 run_hook "$W" "git push" "$LIMIT_STUB:$PATH_STUB"
+got_limit="$(cat "$LIMIT_ARG_4969" 2>/dev/null)"
+case "$got_limit" in
+  5[0-9]|60) pass=$((pass+1)) ;;
+  *) fail=$((fail+1)); echo "FAIL: #4969 with 50 seconds gone the review was given ${got_limit:-no} seconds, expected what is left of 110" ;;
+esac
+want_code 2 "#4969 a review cut short at the gate's deadline refuses"
+want_stderr "ran out of time" "#4969 the refusal for a review cut short says the time ran out"
+if [ "$(ledger_last 4)" = cantjudge ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: #4969 a review cut short was recorded as [$(ledger_last 4)], expected cantjudge"; fi
+# The report reads that line as a refusal for time, not a block: the detail this gate writes and the
+# list the report matches it against agree.
+tail -n 1 "$LEDGER" > "$TMPROOT/ledger-4969.tsv"
+report_4969="$(python3 "$DIR/lib/push-gate-report.py" --ledger "$TMPROOT/ledger-4969.tsv" --days 1 2>&1)"
+if grep -Fq "ran out of time before a verdict 1 times, 1 of them with the judge already called" <<< "$report_4969"; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #4969 the report did not read the review cut short as a refusal for time:"; echo "$report_4969"; fi
+
+# Control: a review given its full JUDGE_TIMEOUT (90 seconds, a setting, not measured) that times
+# out still fails open, as before.
+W="$(mk_repo)"; seed_source "$W"
+rm -f "$LIMIT_ARG_4969"
+STUB_CLAUDE_OUT="" STUB_CLAUDE_EXIT=124 run_hook "$W" "git push" "$LIMIT_STUB:$PATH_STUB"
+if [ "$(cat "$LIMIT_ARG_4969" 2>/dev/null)" = 90 ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: #4969 control: a review with time to spare was not given its full 90 seconds"; fi
+want_allowed_notice "#4969 control: a full length review that times out fails open"
+
 echo
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
