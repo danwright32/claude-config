@@ -154,7 +154,7 @@ test('a subagent with no pass is refused in words of its own: claim under its di
   expect(held(w)[0]).toMatchObject({ agent: 'a1', why: 'no-pass' })
 })
 
-// ---- The seven rules of 2026-12-11 ----
+// ---- Which changes are not judged, let through or still refused, each test named by its rule ----
 
 test('rule 1: an agent in a linked worktree on no branch is let through and logged not-judged once, and the main session there is still refused', KIT, async ($, on) => {
   const w = await app($, on)
@@ -247,6 +247,23 @@ test('rule 1, the push: an agent building on no branch in a worktree made again 
   expect((await pushFrom(w, $, PROBE, 'quick-fix')).deny).toContain('it still has no pass')
   w.trees[PROBE] = onBranch('quick-fix', [], { gitdir: GITDIR })
   expect(await pushFrom(w, $, PROBE, 'quick-fix')).toEqual(RAN)
+})
+
+test('rule 1, the push: a change git status finds in a worktree made again at a marked path, in the session that saw the first, is kept as that worktree', KIT, async ($, on) => {
+  const w = await app($, on)
+  const command = `git -C ${PROBE} checkout main -- src`
+  w.trees[PROBE] = { ...probeAt(), status: ' M src/report.ts\n' }
+  expect(await w.call($, 'Bash', { command }, { agentId: 'a1' })).toEqual(RAN)
+  expect(builtMarks(w)).toHaveLength(1)
+  expect(builtMarks(w)[0]).toMatchObject({ root: PROBE, made: MADE, agent: 'a1' })
+  w.trees[PROBE] = { ...probeAt(), made: MADE + 60_000, status: ' M src/other.ts\n' }
+  expect(await w.call($, 'Bash', { command }, { agentId: 'a2' })).toEqual(RAN)
+  expect(builtMarks(w)).toHaveLength(1)
+  expect(builtMarks(w)[0]).toMatchObject({ root: PROBE, made: MADE + 60_000, agent: 'a2' })
+  expect(lines(w, 'not-judged')).toHaveLength(1)
+  expect(failures(w)).toEqual([])
+  w.trees[PROBE] = onBranch('quick-fix', [], { gitdir: GITDIR, made: MADE + 60_000 })
+  expect((await pushFrom(w, $, PROBE, 'quick-fix')).deny).toContain("where an agent's changes were let through with no pass while it was a linked worktree on no branch, and it still has no pass")
 })
 
 test('rule 1, the push, R13: where git\'s record of when the worktree was made cannot be read, the mark is not kept and the failure is said, and at a push it is the guard\'s own failure, said once the call has returned', KIT, async ($, on) => {

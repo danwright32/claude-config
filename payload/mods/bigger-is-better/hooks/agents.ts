@@ -1,13 +1,14 @@
 // The agents feature: how a job the main session hands to an agent is built under Dan's pick.
 //
 // The main session records a dispatch for the issue an agent will work on, under one route: the
-// offer Dan picked a version of, an offer this session released while he is away, an urgent patch
-// this session declared, a pairing the committed list exempts, or an exemption. The agent, whose
-// worktree is on a branch that names no issue, makes one call first, a claim naming that issue, and
-// the pass it gets is the one the route allows. An agent whose issue has no dispatch from its own
-// main session gets no pass, is told to hand back both versions, and is told which route fits which
-// job. Nothing else an agent can call makes a pass. DISPATCH_ROUTES lists the routes with the kind
-// of pass each writes, and unrouted() names a kind of pass with no route and no reason to need none.
+// offer Dan picked a version of, an offer this session released while nobody could answer it (the
+// Mac asleep, or a session with nobody at the prompt), an urgent patch this session declared, a
+// pairing the committed list exempts, or an exemption. The agent, whose worktree is on a branch
+// that names no issue, makes one call first, a claim naming that issue, and the pass it gets is the
+// one the route allows. An agent whose issue has no dispatch from its own main session gets no
+// pass, is told to hand back both versions, and is told which route fits which job. Nothing else an
+// agent can call makes a pass. DISPATCH_ROUTES lists the routes with the kind of pass each writes,
+// and unrouted() names a kind of pass with no route and no reason to need none.
 //
 // A reviewer's worktree is on a throwaway branch and is not judged. The name the orchestrate
 // skill's brief gives that branch is REVIEWER_BRANCH_SHAPE, here and nowhere else in the mod, and
@@ -113,7 +114,7 @@ export const HAND_BACK =
  */
 export const DISPATCH_ROUTES = [
   { field: 'offer', kind: 'claimed', fits: 'once Dan has picked a version of the offer made for the job' },
-  { field: 'released', kind: 'released', fits: `while Dan is away, for an offer the main session released with ${RELEASE_TOOL}: the version he asked for and no more` },
+  { field: 'released', kind: 'released', fits: `while nobody can answer the offer (the Mac asleep, or a session with nobody at the prompt), for one the main session released with ${RELEASE_TOOL}: the version Dan asked for and no more` },
   { field: 'urgent', kind: 'exempt', fits: `for a patch to something broken in production that the main session declared with ${URGENT_TOOL}: the patch and no more` },
   { field: 'pairing', kind: 'pairing', fits: `for a job whose kind of work and what it is for are a pairing ${PAIRINGS_FILE} lists as exempt` },
   { field: 'exempt', kind: 'exempt', fits: 'for a small mechanical edit, or a job of notes or docs only' },
@@ -143,8 +144,9 @@ export const DISPATCH_FORMAT = 2
 
 /**
  * A dispatch as the store holds it: the issue an agent of `session` may build, and under what. It
- * holds exactly one route: an offer Dan picked a version of, an offer released while he was away,
- * an urgent patch's question, a pairing with the day and issue of Dan's decision, or an exemption.
+ * holds exactly one route: an offer Dan picked a version of, an offer released while nobody could
+ * answer it, an urgent patch's question, a pairing with the day and issue of Dan's decision, or an
+ * exemption.
  * Format 1 holds only an offer or an exemption. Only an urgent patch says no `whatItIsFor`, as the
  * urgent tool takes none.
  */
@@ -252,7 +254,7 @@ export const DISPATCH_SCHEMA = {
   properties: {
     issue: { type: 'integer', minimum: 1, description: 'The number of the issue the agent will work on.' },
     offer: text('The id of the offer Dan picked a version of, where the job is built under his pick.'),
-    released: text(`The id of an offer this session released with ${RELEASE_TOOL}, where Dan is still away: the job is built as he asked and no bigger. Once he is back, ask him instead.`),
+    released: text(`The id of an offer this session released with ${RELEASE_TOOL}, where still nobody can answer it (the Mac asleep, or a session with nobody at the prompt): the job is built as Dan asked and no bigger. Once he is at the prompt, ask him instead.`),
     urgent: text(`The id of the question ${URGENT_TOOL} kept for an urgent patch this session declared: the job is the patch and no more.`),
     pairing: {
       type: 'object',
@@ -280,7 +282,7 @@ export const DISPATCH_SCHEMA = {
 }
 export const DISPATCH_TOOL = `mcp__${MOD}__dispatch`
 export const DISPATCH_DESCRIPTION =
-  'Record what an agent you are about to send to build something builds under, before you send it, by exactly one route: the offer Dan picked a version of, an offer released while he is away, an urgent patch, an exempt pairing, or an exemption with its reason. ' +
+  'Record what an agent you are about to send to build something builds under, before you send it, by exactly one route: the offer Dan picked a version of, an offer released while nobody can answer it (the Mac asleep, or a session with nobody at the prompt), an urgent patch, an exempt pairing, or an exemption with its reason. ' +
   `The agent calls ${CLAIM_TOOL} once its worktree is made and before its first change, naming the issue and the folder of its worktree, and is passed only where this record is there. ` +
   'The guard shows Dan a line for each dispatch. Only the main session dispatches, and the record is for agents this session sends. ' +
   'An offer he answered in another session is taken only for an issue the cover tool already put under it.'
@@ -673,7 +675,7 @@ async function releasedHere($: EngineInterface, id: string, tool: 'dispatch' | '
   const releases: Owed[] = releasesStep.value
   if (!releases.length)
     return tool === 'dispatch'
-      ? refused($, tool, 'not-released', `Offer ${id} was not released, so no question for Dan's return stands behind it. Release it with ${loadFirst(RELEASE_TOOL)} while he is away, or ask him.`, { offer: id })
+      ? refused($, tool, 'not-released', `Offer ${id} was not released, so no question for Dan's return stands behind it. Release it with ${loadFirst(RELEASE_TOOL)} while nobody can answer it (the Mac asleep, or a session with nobody at the prompt), or ask him.`, { offer: id })
       : refused($, tool, 'not-released', `The dispatch names the release of offer ${id}, and the guard keeps no question for Dan's return behind it. ${HAND_BACK} ${ROUTES_TOLD}`, { ...rest, offer: id })
   // Any answered release refuses: releasing again after Dan answered writes a new, unanswered question.
   if (releases.some(o => o.answer !== undefined))

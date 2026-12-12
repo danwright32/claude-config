@@ -45,6 +45,22 @@ def say(line):
     print(line, flush=True)
 
 
+def session_env(home, mods, more=None):
+    """The environment one session is given: the caller's, less the names in DROPPED and every git
+    variable, then the scratch home, the mods and the stand in model, then the proof's own `more`.
+    A caller such as a push hook exports GIT_DIR and GIT_INDEX_FILE, and a session handed them runs
+    its git, and its hooks' git, in the caller's repository."""
+    e = {k: v for k, v in os.environ.items() if k not in DROPPED and not k.startswith('GIT_')}
+    e.update(HOME=home, CLAUDE_CODE_PLUGIN_DIRS=':'.join(os.path.join(MODS, m) for m in mods),
+             ANTHROPIC_BASE_URL=f'http://127.0.0.1:{PORT}', ANTHROPIC_API_KEY='test-key-not-real',
+             CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC='1', DISABLE_AUTOUPDATER='1', SHELL='/bin/bash',
+             # An agent runs in the foreground, so its calls come where the proof's list puts
+             # them and its report is what the Agent call is answered.
+             CLAUDE_CODE_DISABLE_BACKGROUND_TASKS='1')
+    e.update(more or {})
+    return e
+
+
 class Fixture:
     """One proof's scratch home and repository: main with one commit, pushed to an origin beside it."""
 
@@ -108,15 +124,8 @@ class Fixture:
         With `until`, the session is kept open after its last answer until `until()` is true, for at
         most SEED_S seconds."""
         out_path = os.path.join(self.dir, label + '.jsonl')
-        e = {k: v for k, v in os.environ.items() if k not in DROPPED}
-        e.update(HOME=self.home, CLAUDE_CODE_PLUGIN_DIRS=':'.join(os.path.join(MODS, m) for m in self.mods),
-                 ANTHROPIC_BASE_URL=f'http://127.0.0.1:{PORT}', ANTHROPIC_API_KEY='test-key-not-real',
-                 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC='1', DISABLE_AUTOUPDATER='1', SHELL='/bin/bash',
-                 # An agent runs in the foreground, so its calls come where the proof's list puts
-                 # them and its report is what the Agent call is answered.
-                 CLAUDE_CODE_DISABLE_BACKGROUND_TASKS='1')
-        e.update(env or {})
-        cmd = [CLAUDE, '-p', '--model', 'haiku', '--setting-sources', 'project', '--input-format', 'stream-json', '--output-format', 'stream-json',
+        e = session_env(self.home, self.mods, env)
+        cmd = [CLAUDE,'-p', '--model', 'haiku', '--setting-sources', 'project', '--input-format', 'stream-json', '--output-format', 'stream-json',
                '--verbose', '--permission-prompt-tool', 'stdio', '--debug-file', os.path.join(self.dir, label + '.debug.log')]
         proc = subprocess.Popen(cmd, cwd=cwd or self.repo, env=e, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
 

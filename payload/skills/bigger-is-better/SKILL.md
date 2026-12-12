@@ -435,9 +435,10 @@ gets a GitHub issue before its builder starts, since a dispatch that names no is
     version the agent is sent to build. An offer he answered in another session is taken only
     where his pick already covers that issue, through `mcp__bigger-is-better__cover` (loaded
     with ToolSearch).
-  - `released`, the id of an offer this session released, only while Dan is away. The agent
-    builds the version he asked for and no more, and the bigger one waits as his picker. Once he
-    is back nothing is dispatched under it, even before he has answered it: ask him first.
+  - `released`, the id of an offer this session released, only while nobody can answer it: the
+    Mac asleep, or a session with nobody at the prompt. The agent builds the version Dan asked
+    for and no more, and the bigger one waits as his picker. Once he is at the prompt nothing is
+    dispatched under it, even before he has answered it: ask him first.
   - `urgent`, the id of the question kept for an urgent patch this session declared. The agent
     builds the patch and no more; the deeper fix waits for his pick. One patch is for one issue:
     the first dispatch under it names the issue, and another issue needs its own patch or an offer.

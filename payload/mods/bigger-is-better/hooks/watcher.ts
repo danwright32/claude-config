@@ -217,10 +217,11 @@ export async function keepBuiltOnNoBranch($: EngineInterface, subject: Subject, 
 // A change judged nowhere is written down once a session for its subject and reason, so what went
 // unjudged can be counted.
 async function unjudgedSeen($: EngineInterface, call: Call, subject: Subject, file: string, why: NotJudged): Promise<void> {
+  // A change git status found is let through here alone, so its checkout is kept here too, at
+  // each one let through: a worktree made again at the same path has the subject of the first.
+  if (why === 'worktree-on-no-branch') await keepBuiltOnNoBranch($, subject, call.agent)
   const key = `${subject.key}\n${why}`
   if ((await watchOf($)).held.includes(key)) return
-  // A change git status found is let through here alone, so its checkout is kept here too.
-  if (why === 'worktree-on-no-branch') await keepBuiltOnNoBranch($, subject, call.agent)
   await keepWatch($, w => ({ ...w, held: [...w.held, key] }))
   await event($, 'not-judged', { subject: subject.key, tool: call.tool, file, why, agent: call.agent })
 }

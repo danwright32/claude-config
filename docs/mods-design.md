@@ -12950,7 +12950,11 @@ in the issue.
   because of rule 3. Every proof but the baseline's first runs a session in its new home that is
   kept open until the baseline line is written, so the refusal it proves is not met inside the
   seeding window. A picker is answered by the suite through the permission channel
-  (`--permission-prompt-tool stdio`), standing in for Dan's click. Each proof and what it showed
+  (`--permission-prompt-tool stdio`), standing in for Dan's click. A session is handed none of
+  the caller's git variables (`session_env` drops every name starting `GIT_`): a push hook
+  exports `GIT_DIR` and `GIT_INDEX_FILE` to its children, and a session given them runs its git
+  in the caller's repository. The suite runs the proofs with those variables naming an unrelated
+  repository and checks it is left as it was made. Each proof and what it showed
   is under [what was measured](#what-was-measured-of-the-refusing-paths).
 - **What no headless session can prove.** The turn end hold holds only with somebody at the
   prompt, and its run is in `payload/mods/bigger-is-better/tests/live-run-4181.txt`. The

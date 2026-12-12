@@ -365,7 +365,12 @@ check "#4185 agent rules: every builder claims, whatever its brief says" "$(has 
 check "#4185 agent rules: a brief with no picked version part means build nothing and hand back" "$(has "$RULES" 'Where your brief has no `PICKED VERSION` part, or the part names no issue to claim under, build nothing and hand back the same way')"
 check "#4185 agent rules no longer tell a builder to make no claim" "$(grep -q -F 'make no claim' "$RULES" && echo 'agent rules still say to make no claim' || echo ok)"
 check "#4185 agent rules say what a builder does where the guard is not loaded in its session" "$(has "$RULES" 'the guard is not loaded in your session and no claim can be made')"
-check "#4185 the builder type's head carries the strict rule" "$(has "$HEAD_FILE" 'A brief with no `PICKED VERSION` part, or a claim the guard refuses, means you change no file and hand back both versions of the job, whatever else the brief says')"
+check "#4185 the builder type's head carries the strict rule" "$(has "$HEAD_FILE" 'A brief with no `PICKED VERSION` part, or a claim refused for any reason but a path not on disk yet (make the worktree and claim again), means you change no file and hand back both versions of the job, whatever else the brief says')"
+# The head and the agent rules say one thing of a claim refused for a path not on disk yet: it is
+# no refusal of the job, and the claim is sent again once the worktree is made.
+check "#4722 agent rules: a claim refused for a path not on disk yet is no refusal of the job" "$(has "$RULES" 'A refusal that says the path is not on disk yet is not a refusal of the job: make the worktree, then send the claim again')"
+check "#4722 the builder type's head sends a claim refused for a path not on disk yet again, as the agent rules do" "$(has "$HEAD_FILE" 'a path not on disk yet (make the worktree and claim again)')"
+check "#4722 the builder type's head no longer calls every refused claim a refused job" "$(grep -q -F 'or a claim the guard refuses, means you change no file' "$HEAD_FILE" && echo 'the head still stops a builder at any refused claim' || echo ok)"
 check "#4185 the builder type's head points at the agent rules for the claim" "$(has "$HEAD_FILE" 'claim the version your brief'"'"'s `PICKED VERSION` part names with `mcp__bigger-is-better__claim`')"
 check "#4185 the skill no longer sends a builder with no dispatch recorded" "$(grep -q -i -F 'no dispatch is recorded' <<< "$twice$briefs" && echo 'the skill still has a builder sent with no dispatch recorded' || echo ok)"
 check "#4185 the skill no longer has a builder make no claim" "$(grep -q -i -e 'makes no claim' -e 'make no claim' <<< "$twice$briefs" && echo 'the skill still has a builder that makes no claim' || echo ok)"

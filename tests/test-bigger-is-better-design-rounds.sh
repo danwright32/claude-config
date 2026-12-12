@@ -7,9 +7,9 @@
 #   - A settled design written with each how far record (the ambitious direction, the expected one,
 #     a reason it had no such round) is read by the mod's own call as the line the mod's fixtures
 #     hold for that record, byte for byte, and the mod reads that line as the record that was given.
-#   - A path holding no file, a settled design edited after it was sealed, one written with no how
-#     far record and a reader that is not installed are each read as the mod's tests assume: no
-#     file, not sealed, no record, and a failure.
+#   - A path holding no file, a settled design edited after it was sealed, a page kept from before
+#     the how far round existed and a reader that is not installed are each read as the mod's tests
+#     assume: no file, not sealed, no record, and a failure.
 #   - An offer id means the same to the skill and to the mod: the two patterns are one.
 #   - The design rounds skill names the design tool as the mod registers it.
 set -u

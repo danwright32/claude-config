@@ -10,7 +10,9 @@
 # one, so it spends no tokens and needs no network. tests/bigger-is-better-proofs.py holds the
 # proofs and says what each session is sent. Its repositories are made outside every system temp
 # folder, under ~/.cache, because the guard never refuses a change in a repository under one, and
-# are removed when the suite ends.
+# are removed when the suite ends. The proofs are run with git variables that name an unrelated
+# repository, as a push hook hands its children the caller's: a session is given none of them, and
+# the suite checks that repository is left as it was made.
 #
 # What it proves: hold and claim; hold and exempt, with the exemption's line and its record; an
 # exemption crossing its bar; a hold with the area check, ask before saving and the design round
@@ -126,6 +128,39 @@ else
   fail=$((fail + 1))
   echo "FAIL: a proof name that matches no proof fails the run by name, and no proof runs (exit $unknown_rc: $(tr '\n' ' ' <<<"$unknown_out" | cut -c1-400))"
 fi
+
+# An unrelated repository this run's git variables name, as a push hook's name the caller's to
+# every child it starts. A session handed them would run its git there, not in its own fixture.
+decoy_git() { env -i HOME="$TEMP/decoy-home" PATH="$PATH" GIT_CONFIG_NOSYSTEM=1 git -C "$TEMP/decoy" -c user.name=proof -c user.email=proof@example.com "$@"; }
+decoy_state() { decoy_git rev-parse HEAD && decoy_git for-each-ref && decoy_git worktree list --porcelain && decoy_git status --porcelain && ls -A "$TEMP/decoy" "$TEMP/decoy/.git"; }
+mkdir -p "$TEMP/decoy" "$TEMP/decoy-home"
+{ decoy_git init -q -b main && echo "not the proofs' own" >"$TEMP/decoy/unrelated.txt" && decoy_git add unrelated.txt && decoy_git commit -q -m unrelated; } >"$TEMP/decoy.err" 2>&1 \
+  || unmeasured "the unrelated repository could not be made ($(tr '\n' ' ' <"$TEMP/decoy.err" | cut -c1-300))"
+decoy_before="$(decoy_state 2>&1)" || unmeasured "the unrelated repository could not be read ($(tr '\n' ' ' <<<"$decoy_before" | cut -c1-300))"
+
+# The environment a session is given holds none of the caller's git variables, read from the
+# script's own builder with them set as this run sets them below.
+env_out="$(GIT_DIR="$TEMP/decoy/.git" GIT_INDEX_FILE="$TEMP/decoy/.git/index" GIT_WORK_TREE="$TEMP/decoy" GIT_AUTHOR_NAME=caller \
+  python3 - "$DIR/bigger-is-better-proofs.py" "$WORK/unknown-name" "$TEMP/mods" "$TEMP/no-claude" 0 "$HANG_S" "$TEMP/offer.json" 2>&1 <<'PY'
+import importlib.util
+import sys
+sys.argv = sys.argv[1:]
+spec = importlib.util.spec_from_file_location('proofs', sys.argv[0])
+proofs = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(proofs)
+given = proofs.session_env('/scratch/home', ('mod-kit',), {'PATH': '/proof/bin'})
+print('git variables handed on: ' + (', '.join(sorted(k for k in given if k.startswith('GIT_'))) or 'none'))
+print('HOME=' + given.get('HOME', '') + ' PATH=' + given.get('PATH', ''))
+PY
+)"
+if [ "$env_out" = "git variables handed on: none
+HOME=/scratch/home PATH=/proof/bin" ]; then
+  pass=$((pass + 1))
+  echo "ok: a session is handed none of the caller's git variables, and keeps its own home and the proof's own PATH"
+else
+  fail=$((fail + 1))
+  echo "FAIL: a session is handed none of the caller's git variables, and keeps its own home and the proof's own PATH ($(tr '\n' ' ' <<<"$env_out" | tail -c 400))"
+fi
 named_pass=$pass
 named_fail=$fail
 
@@ -136,7 +171,8 @@ hang_wait '[ -s "$TEMP/model.port" ]'
 
 echo "Proving on Claude Code $VERSION: one headless session a proof, a stand in model and a ${HANG_S}s deadline each."
 # Read whole before the loop, so the script is a child this shell waits for (#2040).
-proofs_out="$(BIB_PROOFS_TEMP="$TEMP/repositories" python3 "$DIR/bigger-is-better-proofs.py" "$WORK" "$TEMP/mods" "$CLAUDE_BIN" "$(cat "$TEMP/model.port")" "$HANG_S" "$TEMP/offer.json" "$@" 2>&1)"
+proofs_out="$(GIT_DIR="$TEMP/decoy/.git" GIT_INDEX_FILE="$TEMP/decoy/.git/index" GIT_WORK_TREE="$TEMP/decoy" BIB_PROOFS_TEMP="$TEMP/repositories" \
+  python3 "$DIR/bigger-is-better-proofs.py" "$WORK" "$TEMP/mods" "$CLAUDE_BIN" "$(cat "$TEMP/model.port")" "$HANG_S" "$TEMP/offer.json" "$@" 2>&1)"
 while IFS= read -r line; do
   case "$line" in
     '') ;;
@@ -153,5 +189,13 @@ EOF
 if [ "${counted:-}" != "PROOFS passed=$((pass - named_pass)) failed=$((fail - named_fail))" ]; then
   echo "FAIL: the proofs ran to their end (the script counted '${counted:-nothing}', and this suite read $((pass - named_pass)) passed and $((fail - named_fail)) failed)"
   fail=$((fail + 1))
+fi
+decoy_after="$(decoy_state 2>&1)"
+if [ "$decoy_after" = "$decoy_before" ]; then
+  pass=$((pass + 1))
+  echo "ok: the unrelated repository this run's git variables named is as it was made"
+else
+  fail=$((fail + 1))
+  echo "FAIL: the unrelated repository this run's git variables named is as it was made (before: $(tr '\n' ' ' <<<"$decoy_before" | cut -c1-300) after: $(tr '\n' ' ' <<<"$decoy_after" | cut -c1-300))"
 fi
 finish
