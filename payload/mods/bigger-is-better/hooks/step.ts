@@ -17,7 +17,7 @@
 // (unseen.ts, for a caller that hands it no runner) calls `started` directly.
 
 import type { EngineInterface } from 'claude-code'
-import { started, type StartInit, type Started } from './programs.ts'
+import { CutOff, started, type StartInit, type Started } from './programs.ts'
 import { TooOld, event, failed, newlyGone, type GoneList } from './records.ts'
 
 /** What a step came to: its value, or the line said for its failure and the failure itself. */
@@ -71,13 +71,23 @@ async function firstFallback($: EngineInterface, folder: string): Promise<boolea
 }
 
 /**
- * One program started through the runner. Throws what the runner throws, and nothing else: the
+ * One program started through the runner. One cut off at `init.until` leaves a `program-cut-off`
+ * events line naming the program and how long it ran (null for one never started), then `CutOff`
+ * is thrown, never an answer. Throws what the runner throws, and nothing else: the
  * program has run by the time its gone folder is noted, so that note is a step of its own and its
  * failure leaves the program's answer standing. Where the list of folders cannot be kept, the line
  * is written anyway.
  */
 export async function ran($: EngineInterface, argv: readonly string[], init: StartInit): Promise<Started> {
-  const { r, gone, unkept: notKept } = await started($, argv, init)
+  let out: Awaited<ReturnType<typeof started>>
+  try {
+    out = await started($, argv, init)
+  } catch (err) {
+    // The line is the record of the cut; the caller's step says it, since the cut is its failure.
+    if (err instanceof CutOff) await event($, 'program-cut-off', { program: err.program, ms: err.ranMs, waiting: err.what })
+    throw err
+  }
+  const { r, gone, unkept: notKept } = out
   for (const err of notKept) await fault($, `keep where it found ${argv[0] ?? 'a program'}`, `the Bash tool's shell is asked where ${argv[0] ?? 'it'} is again the next time`, err)
   if (gone !== null) {
     const first = await step($, `keep that ${gone} is gone`, 'its folder-gone line is written again the next time a program falls back from it', () => firstFallback($, gone))
