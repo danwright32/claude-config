@@ -7904,17 +7904,30 @@ comes back with the same 124 at the limit. Stock macOS ships neither command, an
 call then ran with no limit at all: on the personal MacBook, which had neither on 2026-12-06, a
 judge that never answered held the hook until Claude Code stopped it at the 120 seconds of its
 registration. A call the limit ends is named as timed out, and each gate does with that what it
-does on a Mac that has `timeout`: the simplify gate and a full length first reading of the test
-gate allow the push unjudged and say so, and a shortened first reading or a further reading
-refuses as could not judge. So on a Mac with neither command, a judge that hangs past its 90
-seconds now ends as that notice or that refusal, where the hook's own stop at 120 used to refuse
-the push. The runner sends KILL 2 seconds after its TERM, so a call can end up to 2 seconds past
-its limit, still inside the 110 the test gate keeps to. The judge is never started with no
+does on a Mac that has `timeout`: a simplify review given its full 90 seconds and a full length
+first reading of the test gate allow the push unjudged and say so, and a simplify review the
+gate's own deadline cut short, a shortened first reading or a further reading refuses as could not
+judge. So on a Mac with neither command, a judge that hangs past its 90 seconds now ends as that
+notice or that refusal, where the hook's own stop at 120 used to refuse the push. The runner sends
+KILL 2 seconds after its TERM, so a call can end up to 2 seconds past its limit, still inside the
+110 each gate keeps to. The judge is never started with no
 limit: with no `timeout` command and no runner beside the library, or with a runner that starts
 nothing (a limit that is not a whole number of seconds from 1, no usable `python3`), the error
 names which, and no call is counted. One real haiku call through the runner answered in 3
 seconds and one given a limit of 1 second came back as timed out after 2 (2026-12-06, one run
 each).
+
+Both gates keep that deadline through all their work, not only around the judge (#4969). Claude
+Code stops a hook at the 120 seconds of its registration and refuses the push with no reason, and
+the stopped hook writes no record, so the gates read the clock through `hooks/lib/gate-deadline.sh`
+for every file they read, and past 110 seconds refuse in words, saying where the time ran out and
+naming the override, recorded as could not judge. The simplify gate starts its review only with 20
+seconds left and gives it no more than what is left; a review cut short that way refuses in words,
+while a review given its full 90 seconds that times out is let through unjudged, as before. On
+2026-12-10 a push of 760 files timed out the test gate three times: reading which files were tests
+cost up to 25 programs a path each time it was asked, and the failure handling scan read the whole diff twice for every
+file. Both now read in the shell and in one pass, which took a fixture of 543 files from 67 seconds
+in the test gate to about 5, and the same 760 files from past 445 seconds to 27.
 
 The simplify judge is shown the diff's hunks, never whole files, so it cannot see a use on an
 unchanged line away from them. On 2026-10-25 it blocked a work project's push calling an import unused
@@ -8012,7 +8025,7 @@ by why it stopped: send the same push again when a reading failed or time ran ou
 contained part of the work to its own branch only when the cap on readings was reached. The
 record's detail for such a refusal starts with why. The suite moves the gate's clock with
 `REQUIRE_TESTS_CLOCK_FILE`, a whole number of seconds added to it, which can only bring the
-deadline closer.
+deadline closer, and the simplify gate's with `SIMPLIFY_CLOCK_FILE`.
 
 A branch that merges main and then pushes is judged on its own change, not on everything main
 gained since the branch was last pushed (#2028). On 2026-11-01 four pull requests in a work project were each
@@ -8264,7 +8277,10 @@ how often the gate was overridden on the same content it had just blocked, match
 push delivers so a commit made in the push's own command still matches (the nearest the record comes to
 a false positive rate, and what decides whether the simplify judge should move from haiku to
 sonnet), the judge's time and cost, and on how many pushes both judges were called and whether the
-two calls ran at the same time (#1077). A rate over fewer than five pushes prints as UNMEASURED. The
+two calls ran at the same time (#1077). A refusal because a gate ran out of time has a line of its
+own and counts neither as a block nor toward the false positive rate (#4969): it is read from the
+start of the record's detail, so a new wording for such a refusal is added to `TIME_CUTS` in the
+report. A rate over fewer than five pushes prints as UNMEASURED. The
 suites point the gates at a throwaway ledger (`PUSH_GATE_LEDGER_DIR`, which `run-all-tests.sh` and
 `tools/time-push-gates.sh` also set), so no test push is ever counted.
 

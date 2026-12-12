@@ -223,18 +223,19 @@ TESTS_DEADLINE="$(whole_above_zero "${REQUIRE_TESTS_DEADLINE_SECONDS:-}" 2>/dev/
 parts_setting=""
 parts_setting="$(whole_above_zero "${REQUIRE_TESTS_MAX_PARTS:-}" 2>/dev/null)" || parts_setting=""
 [ -n "$parts_setting" ] && [ "$parts_setting" -lt "$TEST_PARTS_MAX" ] 2>/dev/null && TEST_PARTS_MAX=$parts_setting
-# The gate's clock, read against TESTS_DEADLINE: the seconds the hook has run, plus a whole number
-# above zero read from REQUIRE_TESTS_CLOCK_FILE when the suite names one, so a case can move the
-# clock past a deadline while a reading runs, with no real wait (claude-config#3327, L524). It can
-# only move the clock FORWARD, so like REQUIRE_TESTS_DEADLINE_SECONDS it can only end the readings
-# sooner, which refuses; it can never let a push through.
+# The gate's deadline and its refusal for time, shared with simplify-before-push.sh. The clock adds
+# what REQUIRE_TESTS_CLOCK_FILE holds when the suite names one, so a case can move it past a
+# deadline while a reading runs, with no real wait (claude-config#3327, L524). It only ever moves
+# the clock FORWARD, so like REQUIRE_TESTS_DEADLINE_SECONDS it can only end the readings sooner.
+# shellcheck source=lib/gate-deadline.sh
+. "$HOOK_DIR/lib/gate-deadline.sh" 2>/dev/null || fail_open "shared gate-deadline library missing"
+GD_DEADLINE=$TESTS_DEADLINE
+GD_CLOCK_FILE="${REQUIRE_TESTS_CLOCK_FILE:-}"
+GD_WHO="the test gate"
+GD_OVERRIDE=SKIP_TEST_CHECK
 gate_clock() {
-  local skew=0 v=""
-  if [ -n "${REQUIRE_TESTS_CLOCK_FILE:-}" ] && [ -r "$REQUIRE_TESTS_CLOCK_FILE" ]; then
-    IFS= read -r v < "$REQUIRE_TESTS_CLOCK_FILE" || :
-    v="$(whole_above_zero "$v" 2>/dev/null)" && skew=$v
-  fi
-  printf '%s' $(( SECONDS + skew ))
+  gate_now
+  printf '%s' "$GATE_NOW"
 }
 
 # ---------------------------------------------------------------------------
@@ -564,6 +565,7 @@ test_list=""
 TEST_PATHSPEC=()
 while IFS= read -r f; do
   [ -z "$f" ] && continue
+  gate_over && time_cut "reading the files this push carries"
   # A test file counts the same whether it is brand-new or an existing file with
   # added/changed cases (PC_FILES holds added, copied, modified and renamed files, so M is included).
   if is_test "$f"; then
@@ -625,9 +627,12 @@ branch_tests() {
   if ! names="$(pc_files_since "$BRANCH_BASE")"; then
     BRANCH_BASE=""; BRANCH_NOTE="git could not list what this branch changed since it left $BRANCH_DEF"; return 0
   fi
+  local pushed=$'\n'"$PC_FILES"$'\n'
   while IFS= read -r f; do
+    gate_over && time_cut "reading the tests this branch pushed earlier"
     [ -n "$f" ] && is_test "$f" || continue
-    printf '%s\n' "$PC_FILES" | grep -Fxq -- "$f" && continue
+    # A file this push carries, matched as a whole line of PC_FILES and taken literally.
+    case "$pushed" in *$'\n'"$f"$'\n'*) continue ;; esac
     EARLIER_TESTS+=("$f")
     earlier_list="${earlier_list}  - ${f}"$'\n'
   done <<NAMES_EOF
@@ -667,6 +672,7 @@ if [ "$test_changed" -eq 0 ]; then
   docs_only=1; examined=0; DOCS_UNREAD=""
   while IFS= read -r f; do
     [ -z "$f" ] && continue
+    gate_over && time_cut "checking whether this push changes only comments"
     examined=$((examined+1))
     style="$(docs_style_for "$f")"
     f_diff="$(PC_DIFF_CONTEXT="$DOCS_ONLY_CONTEXT" pc_diff "$f")" \
@@ -826,7 +832,11 @@ diff="$(printf '%s\n%s\n\n%s\n%s\n' "$t_label" "$test_diff" "$c_label" "$code_di
 [ -n "$diff_code$test_diff" ] || allow empty
 
 # Read from the WHOLE diff, before the budget cut, so a file past the cut is still named.
-failure_files="$(printf '%s\n%s\n' "$diff_tests" "$diff_code" | fh_files | sed 's/^/  - /')"
+# fh_files asks gate_over before each file and stops with status 3 once the deadline has gone.
+gate_over && time_cut "reading the diff of this push"
+failure_files="$(printf '%s\n%s\n' "$diff_tests" "$diff_code" | FH_STOP=gate_over fh_files)"
+[ $? -ne 3 ] || { gate_now; time_cut "scanning the files this push carries for error handling"; }
+failure_files="$(printf '%s' "$failure_files" | sed 's/^/  - /')"
 [ -n "$failure_files" ] || failure_files="  none: no file in this push adds error handling or retry code"
 
 RUBRIC="$(cat <<'EOF'
