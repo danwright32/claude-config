@@ -15,6 +15,12 @@ set -uo pipefail
   exit 1
 }
 suite_deadline_arm || exit $?
+# Every wait on a condition gives up at the one ceiling only a hang reaches (lib/hang-wait.sh).
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/hang-wait.sh" || {
+  echo "FAIL: $(basename "$0"): lib/hang-wait.sh is missing, so this suite's waits have no ceiling."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # The checkout, from the one shared test; empty for an installed copy, whose section 1 is then not
@@ -92,14 +98,15 @@ leftover(){
 # TMPDIR and released it; HOLD_RM=always holds it until released whatever. Held, the folder is
 # still there when the suite reads TMPDIR unless Python waited for the cleanup or did it itself.
 mkdir -p "$WORKDIR/holdbin"
-cat > "$WORKDIR/holdbin/rm" <<'SH'
-#!/bin/sh
+export HANG_WAIT_LIB="$DIR/lib/hang-wait.sh"
+printf '#!%s\n' "$REAL_BASH" > "$WORKDIR/holdbin/rm"
+cat >> "$WORKDIR/holdbin/rm" <<'SH'
 case " $* " in
   *"/helper.log "*)
     if [ "${HOLD_RM:-}" = always ] || { [ "${HOLD_RM:-}" = gone ] && ! kill -0 "${PY_PID:-}" 2>/dev/null; }; then
       echo "$$" > "$RM_HELD"
-      n=0
-      while [ ! -e "$RM_RELEASE" ] && [ "$n" -lt 400 ]; do sleep 0.05; n=$((n + 1)); done
+      # Released by the suite, or let go when the suite's folder is gone.
+      . "$HANG_WAIT_LIB" && hang_wait '[ -e "$RM_RELEASE" ] || [ ! -d "${RM_RELEASE%/*}" ]' 0.05
     fi ;;
 esac
 exec /bin/rm "$@"
@@ -108,12 +115,11 @@ chmod +x "$WORKDIR/holdbin/rm"
 export RM_RELEASE="$WORKDIR/rm-released" RM_HELD="$WORKDIR/rm-held.pid"
 # Lets a held rm go and waits for it to end, so none outlives its scenario or the suite.
 release_rm(){
-  local pid n=0
+  local pid
   : > "$RM_RELEASE"
   pid="$(cat "$RM_HELD" 2>/dev/null)"
   [ -n "$pid" ] || return 0
-  while kill -0 "$pid" 2>/dev/null && [ "$n" -lt 200 ]; do sleep 0.05; n=$((n + 1)); done
-  kill -0 "$pid" 2>/dev/null && bad "#5037 a held rm ended once released (pid $pid)"
+  hang_wait '! kill -0 "$pid" 2>/dev/null' 0.05 || bad "#5037 a held rm ended once released (pid $pid)"
   rm -f "$RM_HELD"
 }
 
@@ -428,6 +434,79 @@ elif mode == "no-signal-after-reaped":
     finally:
         os.killpg = real_killpg
     print("signals to the helper's group:", sent)
+elif mode == "kill-while-reaping":
+    # The helper is killed while the thread reading it is about to reap it: the kill lets the
+    # reap in between its look at the helper and its signal wherever the code allows it.
+    g.run(["api", "x"])
+    h = g._state["helper"]
+    lock = getattr(h, "reap_lock", None)
+    entered, sent, real_killpg = threading.Event(), [], os.killpg
+
+    def killpg(pgid, sig):
+        if pgid == h.proc.pid and threading.current_thread().name == "ender":
+            entered.set()
+            # While the killer holds what the reap waits on, no reap can come, and waiting would
+            # only wait out the bound.
+            if lock is None or not lock._is_owned():
+                end = time.monotonic() + 10
+                while h.proc.returncode is None and time.monotonic() < end:
+                    time.sleep(0.01)
+            sent.append("after reaped" if h.proc.returncode is not None else "while alive")
+        return real_killpg(pgid, sig)
+    os.killpg = killpg
+    ender = threading.Thread(target=h._end, args=("ended by the test",), name="ender")
+    ender.start()
+    print("kill started:", entered.wait(10))
+    try:
+        h.proc.stdin.close()
+    except OSError:
+        pass
+    ender.join(20)
+    os.killpg = real_killpg
+    print("signals to the helper's group:", sent)
+elif mode == "settle-past-limit":
+    # Exit's wait for the cleanup runs out (the suite holds it): the helper is ended all the
+    # same, and its ending marked done, so nothing waiting on it waits on.
+    os.environ["PY_PID"] = str(os.getpid())
+    g.run(["api", "x"])
+    h = g._state["helper"]
+    g._settle()
+    print("ending marked done:", h.ended.is_set(), "folder left:", os.path.isdir(h.dir))
+elif mode == "send-after-close":
+    # A call still going when exit closes the helper's requests sends after the close, once the
+    # system has handed the closed descriptor's number to another file.
+    g.run(["api", "x"])
+    h = g._state["helper"]
+    paused, go, said, real_b = threading.Event(), threading.Event(), [], g._b
+
+    def b(s):
+        if threading.current_thread().name == "late call" and not paused.is_set():
+            paused.set()
+            go.wait(20)
+        return real_b(s)
+
+    def late():
+        try:
+            said.append("answered %s" % g.run(["api", "x"]).returncode)
+        except g.HelperFailed:
+            said.append("HelperFailed")
+        except OSError as e:
+            said.append("raised %s" % type(e).__name__)
+    g._b = b
+    t = threading.Thread(target=late, name="late call", daemon=True)
+    t.start()
+    print("call paused before sending:", paused.wait(20))
+    number = h.w
+    g._settle()
+    fd = os.open(sys.argv[3], os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    if fd != number:
+        os.dup2(fd, number)
+        os.close(fd)
+    go.set()
+    t.join(20)
+    g._b = real_b
+    print("late call:", said)
+    print("bytes sent to the file now holding that number:", os.path.getsize(sys.argv[3]))
 elif mode == "exit-held":
     # The helper's cleanup is held by the suite's rm; this process only makes a call and exits.
     os.environ["PY_PID"] = str(os.getpid())
@@ -541,6 +620,27 @@ out="$(served no-signal-after-reaped)"
 check "#5037 a helper that ended whole is seen to end" "ending done: True" "$out"
 check "#5037 ... and no signal goes to its process group once it is reaped, whose id is free for reuse" "signals to the helper's group: []" "$out"
 leftover "no-signal-after-reaped"
+
+fresh
+out="$(served kill-while-reaping)"
+check "#5037 a kill racing the reap of the helper started" "kill started: True" "$out"
+check "#5037 ... and reached the helper before it was reaped, never its freed group id" "signals to the helper's group: ['while alive']" "$out"
+leftover "kill-while-reaping"
+
+fresh
+out="$(served send-after-close "$WORKDIR/stray")"
+check "#5037 a call still going at exit reached its send after exit closed the helper's requests" "call paused before sending: True" "$out"
+check "#5037 ... and fails with HelperFailed" "late call: ['HelperFailed']" "$out"
+check "#5037 ... sending nothing to whatever file now holds the closed descriptor's number" "bytes sent to the file now holding that number: 0" "$out"
+leftover "send-after-close"
+rm -f "$WORKDIR/stray"
+
+fresh
+rm -f "$RM_RELEASE"
+out="$(PATH="$WORKDIR/holdbin:$PATH" HOLD_RM=always GH_ALLOWANCE_HELPER_LIMIT=1 served settle-past-limit)"
+check "#5037 exit's wait past the limit ends the helper and marks its ending done, folder removed" "ending marked done: True folder left: False" "$out"
+leftover "settle-past-limit"
+release_rm
 
 # A helper still going when Python exits: Python waits for its cleanup, so the folder is gone by the
 # time the process is. The cleanup's rm here is held only once Python has gone.

@@ -124,6 +124,12 @@ class _Helper:
         self.ended = threading.Event()
         self.next = 0
         self.wlock = threading.Lock()
+        # Set under wlock when this process's exit closes the helper's requests: the descriptor's
+        # number is then free for the system to hand to another file, so nothing more is sent.
+        self.closed = False
+        # Held by whoever reaps the helper and whoever signals its group, so no signal can come
+        # between a look that finds it unreaped and its reaping.
+        self.reap_lock = threading.RLock()
         # Requests go on the helper's standard input and answers come on its standard output; this
         # process's own standard input goes as its standard error, which the helper moves to where
         # a call that inherits it finds it (gh-allowance-serve.sh).
@@ -169,11 +175,12 @@ class _Helper:
                 self.seen.setdefault(parts[0], {})[parts[1]] = parts[2] if len(parts) > 2 else ""
                 self.cond.notify_all()
         # The answers' pipe ends only with the helper: no call holds it once it has begun.
-        self._end("ended with exit %s" % self.proc.wait())
+        self._end("ended with exit %s" % self._reap_helper())
 
-    def _end(self, why):
+    def _end(self, why, limit=None):
         """Gives up on the helper for good, and ends every call still going, whose answers are now
-        unknown."""
+        unknown. LIMIT bounds each wait in it (the helper's own limit when None)."""
+        limit = _limit() if limit is None else limit
         with self.cond:
             first = self.dead is None
             if first:
@@ -182,7 +189,7 @@ class _Helper:
             self.cond.notify_all()
         if not first:
             # Whoever came first is ending it: this returns once that is done.
-            self.ended.wait(_limit())
+            self.ended.wait(limit)
             return
         # Every later call and this process's exit wait on ended, so it is set whatever fails here.
         try:
@@ -192,7 +199,7 @@ class _Helper:
             # The helper removes its folder when it ends whole, but for helper.said, which says why
             # it stopped; ended here, it cannot, and helper.log holds what its shell said.
             try:
-                self.proc.wait(_limit())
+                self.proc.wait(limit)
             except subprocess.TimeoutExpired:
                 pass
             said = []
@@ -209,8 +216,23 @@ class _Helper:
 
     def _kill_helper(self):
         # Once reaped, its process group id is free for the system to hand out again.
-        if self.proc.returncode is None:
-            _kill(self.proc.pid)
+        with self.reap_lock:
+            if self.proc.returncode is None:
+                _kill(self.proc.pid)
+
+    def _reap_helper(self):
+        """Waits for the helper to exit, then reaps it under reap_lock: its exit status."""
+        try:
+            # Waits without reaping, so the wait itself holds no lock a kill needs.
+            os.waitid(os.P_PID, self.proc.pid, os.WEXITED | os.WNOWAIT)
+        except ChildProcessError:
+            pass   # an ending's own wait reaped it first
+        except (OSError, AttributeError):
+            # No wait that leaves it unreaped here: reaped as before, never holding the lock while
+            # it waits, or a kill of a helper that will not end would wait with it.
+            return self.proc.wait()
+        with self.reap_lock:
+            return self.proc.wait()
 
     def _failed(self, why=None):
         self._end(why or self.dead or "stopped answering")
@@ -221,6 +243,8 @@ class _Helper:
     def _send(self, fields):
         data = b"".join(f + b"\0" for f in fields)
         with self.wlock:
+            if self.closed:
+                raise self._failed("was sent no more requests, since this process is exiting")
             try:
                 _write(self.w, data)
             except OSError as e:
@@ -445,6 +469,7 @@ def _settle():
     until = time.monotonic() + _limit()
     if h.dead is None and h.wlock.acquire(timeout=_limit()):
         try:
+            h.closed = True
             h.proc.stdin.close()
         except OSError:
             pass
@@ -452,13 +477,9 @@ def _settle():
             h.wlock.release()
     if h.ended.wait(max(0.0, until - time.monotonic())):
         return
-    with h.cond:
-        if h.dead is None:
-            h.dead = "did not end within %g seconds of this process exiting" % _limit()
-        going = list(h.going)
-    h._kill_helper()
-    for pid in going:
-        _kill(pid)
+    # Ended here without waiting any longer, so its ending is marked done as every ending's is; an
+    # ending already under way elsewhere is cut short by exit, so the folder is removed here too.
+    h._end("did not end within %g seconds of this process exiting" % _limit(), 0)
     h._remove()
 
 
