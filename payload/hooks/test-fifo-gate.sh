@@ -152,9 +152,45 @@ fifo_gate_say 7 "the late line" "said later"
 wait "$early"
 fifo_gate_drop 7
 check_eq "#5000 a reader waiting first reads the line said later" "said later" "$(cat "$WORKDIR/late.got" 2>/dev/null)"
-fifo_gate_say "$WORKDIR/late" "said to nobody" "lost"
+out="$(fifo_gate_say "$WORKDIR/late" "said to nobody" "lost" 2>&1)"; rc=$?
+check_eq "#5000 a line said by path into a pipe nobody holds fails, naming the step, rather than being lost quietly" \
+  "1|fifo gate: said to nobody: nobody holds '$WORKDIR/late' open to read, so the line would have been lost" "$rc|$out"
 out="$(FIFO_GATE_FAILED="" HANG_S=1 fifo_gate_wait "$WORKDIR/late" "the reader after" 2>&1)"; rc=$?
-check_eq "#5000 a line said into a pipe nobody holds is not kept" "1" "$rc"
+check_eq "#5000 and nothing is left in the pipe for a later reader" "1" "$rc"
+
+# =================================================================================================
+# 4b. A process let go at a gate is waited for with the same ceiling: one that ends gives its own
+#     status, and one that never ends (here a plain read of a pipe nobody writes, with a child of
+#     its own) is stopped with everything it started, the step named.
+# =================================================================================================
+bash -c 'exit 3' &
+ends=$!
+HANG_S=5 fifo_gate_reap "$ends" "a process that ends"; rc=$?
+check_eq "#5000 reaping a process that ends gives its own status" "3" "$rc"
+fifo_gate_make "$WORKDIR/stuck"
+bash -c 'sleep 120 & echo "$!" > "$2"; read -r _ < "$1"' _ "$WORKDIR/stuck" "$WORKDIR/stuck.kid" &
+stuck=$!
+hang_wait '[ -s "$WORKDIR/stuck.kid" ]'
+kid="$(cat "$WORKDIR/stuck.kid" 2>/dev/null)"
+t0=$SECONDS
+FIFO_GATE_FAILED="" HANG_S=1 fifo_gate_reap "$stuck" "a process stuck at a pipe" 2> "$WORKDIR/reap.err"; rc=$?
+took=$((SECONDS - t0))
+check_eq "#5000 reaping a process that never ends fails at the ceiling, naming the step" \
+  "124|fifo gate: a process stuck at a pipe: process $stuck had not ended within 1s, so it was stopped with everything it started" \
+  "$rc|$(cat "$WORKDIR/reap.err")"
+check_eq "#5000 and it ends within a few seconds of that ceiling" "yes" "$([ "$took" -le 4 ] && echo yes || echo "no, $took s")"
+check_eq "#5000 and the process and the child it started are gone" "gone gone" \
+  "$(kill -0 "$stuck" 2>/dev/null && echo alive || echo gone) $(kill -0 "${kid:-0}" 2>/dev/null && echo alive || echo gone)"
+bash -c 'read -r _ < "$1"' _ "$WORKDIR/stuck" &
+stuck=$!
+t0=$SECONDS
+FIFO_GATE_FAILED="the gate before" fifo_gate_reap "$stuck" "a process after a failed gate" 2> "$WORKDIR/reap.err"; rc=$?
+took=$((SECONDS - t0))
+check_eq "#5000 once a gate has failed a reap gets one second, not the ceiling, and names the gate that failed" \
+  "124|fifo gate: a process after a failed gate: process $stuck had not ended within 1s, the wait given once an earlier gate (the gate before) had failed|yes" \
+  "$rc|$(cat "$WORKDIR/reap.err")|$([ "$took" -le 4 ] && echo yes || echo "no, $took s")"
+out="$(fifo_gate_reap "" "a reap with no process" 2>&1)"; rc=$?
+check_eq "#5000 a reap takes a process id" "1|fifo gate: a reap with no process: reap takes a process id, not ''" "$rc|$out"
 
 # =================================================================================================
 # 5. The scan, on probes, before the tree is asked (L1). Each shape that waits in the suite's own

@@ -3,9 +3,9 @@
 
 A gate is a named pipe a suite holds one of its processes at until another lets it go. Opened the
 plain way, an open waits for the other side with no limit, and on macOS bash 3.2 a signal arriving
-during that open makes it fail rather than wait on, so the other side is left waiting for ever:
-test-merge-ahead.sh hung to its 1,200 s deadline that way. lib/fifo-gate.sh opens every pipe
-without waiting and bounds every wait by the hang ceiling. This finds a suite that goes around it.
+during that open makes it fail rather than wait on, so the other side is left waiting for ever and
+the suite runs to its wall clock deadline. lib/fifo-gate.sh opens every pipe without waiting and
+bounds every wait by the hang ceiling. This finds a suite that goes around it.
 
 WHAT IT JUDGES: each shell suite (test-*.sh) and each harness suites source (*-harness.sh), on the
 lines lib/shell_code_lines.py reads as the file's own code. Only what the suite's OWN shell runs is

@@ -256,8 +256,10 @@ for _ in one two; do
 done
 for tag in one two; do fifo_gate_say "$WORKDIR/gate.$tag" "#4770 two runs at once: letting $tag go"; done
 fifo_gate_drop 3
-# shellcheck disable=SC2086
-wait $pids
+for p in $pids; do
+  fifo_gate_reap "$p" "#4770 two runs at once: waiting for each run to end"
+  [ $? != 124 ] || bad "#4770 two runs at once: run process $p never ended"
+done
 gate_said="$(cat "$WORKDIR"/gate.*.err 2>/dev/null)"
 [ -z "$gate_said" ] || bad "#4770 two runs at once: a script's gate failed: $gate_said"
 check_eq "#4770 two runs faulting at once each read what their own script said" "enabled exited 7: said by one|enabled exited 7: said by two" \
@@ -286,8 +288,10 @@ for _ in 3 4 5 6 7 8; do
 done
 for i in 3 4 5 6 7 8; do fifo_gate_say "$WORKDIR/start.$i" "#4770 six reads at once: letting read $i go"; done
 fifo_gate_drop 3
-# shellcheck disable=SC2086
-wait $pids
+for p in $pids; do
+  fifo_gate_reap "$p" "#4770 six reads at once: waiting for each read to end"
+  [ $? != 124 ] || bad "#4770 six reads at once: read process $p never ended"
+done
 gate_said="$(cat "$WORKDIR"/start.*.err 2>/dev/null)"
 [ -z "$gate_said" ] || bad "#4770 six reads at once: a read's gate failed: $gate_said"
 check_eq "#4770 six failed reads at once are each counted" "failed 6" "$(grep '^failed ' "$D/switch" 2>/dev/null)"

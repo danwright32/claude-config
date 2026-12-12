@@ -196,6 +196,7 @@ reset
 mkfifo "$WORKDIR/report" "$WORKDIR/look" "$WORKDIR/done"
 exec 4<>"$WORKDIR/report" 5<>"$WORKDIR/look" 6<>"$WORKDIR/done"
 N=6
+racers=""
 for i in 1 2 3 4 5 6; do
   bash -c '
     . "$1"; turn_open acme/widget; turn_join "$2" 1000 || { echo "join-failed" > "$3/report"; exit 1; }
@@ -205,6 +206,7 @@ for i in 1 2 3 4 5 6; do
     echo "mine $TURN_MINE $TURN_TICKET" > "$3/report"
     read -r _ < "$3/done"
   ' racer "$LIB" "$i" "$WORKDIR" &
+  racers="$racers $!"
 done
 # The waits on the claimants are bounded by the hang ceiling and name their step (lib/fifo-gate.sh,
 # claude-config#5000), so a claimant that never reports fails here rather than at the deadline.
@@ -225,7 +227,9 @@ done
 check_eq "#1515 exactly one of the six holds the turn" "1" "$holders"
 check_eq "#1515 and it is the first place" "1" "$holder_ticket"
 for _ in 1 2 3 4 5 6; do printf 'go\n' >&6; done
-wait
+for p in $racers; do
+  fifo_gate_reap "$p" "#1515 racing claimants: waiting for each claimant to end" || bad "#1515 racing claimants: claimant $p did not end cleanly"
+done
 exec 4>&- 5>&- 6>&-
 
 # =================================================================================================

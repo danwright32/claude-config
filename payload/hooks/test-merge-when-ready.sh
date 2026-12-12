@@ -395,7 +395,7 @@ fifo_gate_wait 3 "#1700 race: waiting for B to pause"; race_said="$FIFO_GATE_LIN
 check_eq "#1700 race: the second gate is held after seeing the secret damaged" "reached" "$race_said"
 gate_out="$(present "PR_REVIEW_READ=aaaa1111 bash ~/.claude/hooks/lib/merge-when-ready.sh 7 --squash")"; grc=$?
 if [ "$race_said" = reached ]; then fifo_gate_say 4 "#1700 race: letting B go" go; fifo_gate_wait 3 "#1700 race: waiting for B to end" || bad "#1700 race: B never said it was done"; fi
-wait "$race_b"
+fifo_gate_reap "$race_b" "#1700 race: waiting for B's run to end" || bad "#1700 race: B's run did not end cleanly"
 fifo_gate_drop 3 4
 check_eq "#1700 race: the first gate to replace the damaged secret records its key" "0" "$grc"
 check_eq "#1700 race: and so does the second" "0" "$(cat "$WORKDIR/race-b.rc" 2>/dev/null)"

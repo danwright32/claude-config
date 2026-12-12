@@ -11330,11 +11330,13 @@ show itself in) is a different thing and calls `window_wait <seconds> "<conditio
 stated, captures its status in the same statement (`; NAME=$?`) and asserts NAME is 1, ran out.
 A suite that holds a process at a named pipe until another lets it go does it through
 `hooks/lib/fifo-gate.sh` (#5000): every pipe is held read and write (`<>`) by the process that reads
-it, so no open waits for the other side, and every wait gives up at `HANG_S`, saying
-`fifo gate: <step>: ...`. A plain open of a pipe waits with no limit, and on macOS bash 3.2 a child
-ending during it makes it fail rather than wait on, leaving the other side waiting for ever: that is
-how `hooks/test-merge-ahead.sh` once hung to its 1,200 s deadline. `hooks/test-fifo-gate.sh` fails a
-suite whose own shell opens a pipe it made any other way.
+it, or by the suite's shell on its behalf, from before anyone speaks into it, so no open waits for
+the other side; every wait gives up at `HANG_S`, saying `fifo gate: <step>: ...`; a line said by path
+into a pipe nobody holds fails rather than being lost; and a process let go at a gate is waited for
+with `fifo_gate_reap`, which stops it at the same limit. A plain open of a pipe waits with no limit,
+and on macOS bash 3.2 a child ending during it makes it fail rather than wait on, leaving the other
+side waiting for ever. `hooks/test-fifo-gate.sh` fails a suite whose own shell opens a pipe it made
+any other way.
 `hooks/test-hand-rolled-wait.sh` fails any suite that hand rolls a wait bounded by its own clock or
 tick count instead (#1679), and any `window_wait` whose running out is not asserted that way, which
 would be a short ceiling under another name (#1721), with no list of suites excused from either. It

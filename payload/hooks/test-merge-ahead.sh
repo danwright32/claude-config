@@ -688,8 +688,10 @@ for _ in 3 4 5 6 7 8; do
 done
 for i in 3 4 5 6 7 8; do fifo_gate_say "$WORKDIR/rec-gate.$i" "#4839 six merges at once: letting record $i go"; done
 fifo_gate_drop 3
-# shellcheck disable=SC2086
-wait $pids
+for p in $pids; do
+  fifo_gate_reap "$p" "#4839 six merges at once: waiting for each record to end"
+  [ $? != 124 ] || bad "#4839 six merges at once: record process $p never ended"
+done
 gate_said="$(cat "$WORKDIR"/rec-err.* 2>/dev/null)"
 [ -z "$gate_said" ] || bad "#4839 six merges at once: a record's gate failed: $gate_said"
 check_eq "#4839 six merges recorded at once each answer recorded" "6" "$(cat "$WORKDIR"/rec-said.* 2>/dev/null | grep -c -x 'record-merge: recorded sha=none')"

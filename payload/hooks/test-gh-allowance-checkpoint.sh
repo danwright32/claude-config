@@ -70,6 +70,8 @@ gha_checkpoint_open "$name" "acme/widget 7d"; rc=$?
 echo "open=$rc resumed=${GHA_CKPT_RESUMED:+yes} kept=${GHA_CKPT_KEPT:-0}"
 if [ -n "${HOLD_READY:-}" ]; then
   echo "$rc" > "$HOLD_READY"
+  # HOLD_LATE: opens the go pipe only once that file exists, which the suite makes after saying go.
+  if [ -n "${HOLD_LATE:-}" ]; then . "$HANG_LIB" && hang_wait '[ -e "$HOLD_LATE" ]' || exit 98; fi
   [ "$rc" = 2 ] || read -r _ < "$HOLD_GO"
 fi
 [ "$rc" != 2 ] || exit 4
@@ -216,13 +218,16 @@ pipes(){
 ready(){ ready_line=""; fifo_gate_wait "$1" "$2" || { fail=$((fail + 1)); echo "FAIL: $2: the held reader never said it had opened"; return 1; }; ready_line="$FIFO_GATE_LINE"; }
 # go <descriptor> <step>: lets a held reader go, and closes this shell's end, so a reader reading
 # to the end of the pipe finds it.
-go(){ fifo_gate_say "$1" "$2" go; fifo_gate_drop "$1"; }
+# The go descriptor stays held after the word is said: a run may open its go pipe only after it, and
+# a pipe nobody holds loses the line. pipes() drops it for the next case.
+go(){ fifo_gate_say "$1" "$2" go; }
 # hold <n> <clock> <end> <endpoints...>: a reader in the background, held once it has opened; its
 # pid in hp<n>, its output in $WORKDIR/o<n>.
 hold(){
   local n="$1" clock="$2"; shift 2
   runs=$((runs + 1))
   GHA_RUN="h$runs" GH_ALLOWANCE_NOW="$clock" LIB="$LIB" HOLD_READY="$WORKDIR/p.r$n" HOLD_GO="$WORKDIR/p.g$n" \
+    HOLD_LATE="${hold_late:-}" HANG_LIB="$DIR/lib/hang-wait.sh" \
     bash "$WORKDIR/reader.sh" life "$@" > "$WORKDIR/o$n" 2>&1 5>&- 6>&- 7>&- 8>&- &
   BG="$BG $!"
   eval "hp$n=\${BG##* }"
@@ -236,10 +241,23 @@ ready 7 "#4945 two runs at once: waiting for run 2 to open"; b="$ready_line"
 check_eq "#4945 two runs started at once: one opens the checkpoint and the other is refused" "0 2" "$(printf '%s\n%s\n' "$a" "$b" | sort | tr '\n' ' ' | sed 's/ $//')"
 [ "$a" != 0 ] || go 6 "#4945 two runs at once: letting run 1 go"
 [ "$b" != 0 ] || go 8 "#4945 two runs at once: letting run 2 go"
-wait "$hp1"; r1=$?; wait "$hp2"; r2=$?
+fifo_gate_reap "$hp1" "#4945 two runs at once: waiting for run 1 to end"; r1=$?
+fifo_gate_reap "$hp2" "#4945 two runs at once: waiting for run 2 to end"; r2=$?
 check_eq "#4945 ... the refused one stops, 4, and the other ends whole" "0 4" "$(printf '%s\n%s\n' "$r1" "$r2" | sort | tr '\n' ' ' | sed 's/ $//')"
 check "#4945 ... naming the run that has it" "another run (pid " "$(cat "$WORKDIR/o1" "$WORKDIR/o2")"
 next_run_ok "#4945 after two runs at once" "$T0"
+
+# A run that has said it opened but opens its go pipe only after go was said still gets the word,
+# since the suite keeps the go pipe held while the run can still read it.
+reset_world; pipes
+hold_late="$WORKDIR/late"; rm -f "$hold_late"
+hold 1 "$T0" close x y z
+hold_late=""
+ready 5 "#5000 late listener: waiting for the run to open"; a="$ready_line"
+go 6 "#5000 late listener: letting the run go before it listens"
+: > "$WORKDIR/late"
+fifo_gate_reap "$hp1" "#5000 late listener: waiting for the run let go before it listened"; r1=$?
+check_eq "#5000 a run that opens its go pipe only after go was said still ends whole" "0|0" "$a|$r1"
 
 # A run still going is never taken over; once it is killed, the next run resumes what it kept.
 reset_world; setup_first; pipes
@@ -311,7 +329,8 @@ runs=$((runs + 1))
 pout="$(GHA_RUN="py$runs" GH_ALLOWANCE_NOW="$T0" python3 -B "$WORKDIR/py-reader.py" "$DIR/lib" "" "" 2>&1)"; prc=$?
 check_eq "#4945 Python: a Python run while a shell run has the checkpoint raises CheckpointHeld" "4" "$prc"
 check "#4945 Python: ... with the helper's words naming the shell run" "another run (pid $hp1) has the checkpoint" "$pout"
-go 6 "#4945 Python: letting the shell run go"; wait "$hp1"; r1=$?
+go 6 "#4945 Python: letting the shell run go"
+fifo_gate_reap "$hp1" "#4945 Python: waiting for the shell run to end"; r1=$?
 check_eq "#4945 Python: ... and the shell run ends whole" "0" "$r1"
 next_run_ok "#4945 Python: after a shell run held it against a Python one" "$T0"
 
