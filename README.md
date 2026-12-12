@@ -11280,10 +11280,11 @@ while the change is fresh (#4987):
   `tools/shifted-clock.sh`, which builds a pinned libfaketime, proves the shift reaches every clock
   the suites read before running any, and runs each suite that failed again at the real clock. The
   run's summary says which failures are tied to the date, which fail on any clock, and which suites
-  were stopped at a time limit. The preload makes every suite about twice as slow, so the wall limit
-  of every suite that arms the default is doubled there (`SUITE_WALL_TIMEOUT`), the sync suite's own
-  deadlines are left as the pull request checks set them, and the cost ceiling judges half of the
-  doubled limit. A night on main that fails opens one issue for Dan, or comments on the one already
+  were stopped at a time limit. The preload makes every suite about twice as slow, so the night sets
+  `SUITE_WALL_TIMEOUT` to twice the default wall limit: a suite that arms the default runs under
+  double it, one that arms its own number (or 0 for none) runs under that same raised limit, the sync
+  suite's own two deadlines stay as the pull request checks set them, and the cost ceiling judges
+  half of the raised limit, in that run alone. A night on main that fails opens one issue for Dan, or comments on the one already
   open, naming each suite as its part did (`.github/workflows/shifted-clock-report.yml`, which runs
   once the night's run ends, and `tools/report-shifted-clock.sh`); a clean night posts nothing. A
   night that did not run for more than 30 hours is said on the same issue by the daily
