@@ -18,11 +18,15 @@
 # staged, what is not, and new files git does not ignore) and where the branch left origin/main,
 # their merge base, so what main gained after the branch was cut is not counted as the branch's.
 # A checkout with nothing of its own ahead of origin/main, which is main itself, has no such
-# difference: there the change is the head commit, read against its first parent. A deleted file
-# counts, and a renamed one counts under both paths.
+# difference: there the change is the head commit, read against its first parent, which for a
+# merge commit is main as it was before the merge. A push to main can carry several commits, so
+# where BIB_PROOFS_BEFORE names the commit main was at before the push (CI hands it over), the
+# change on main is everything since that commit. On a branch with commits of its own that
+# variable narrows nothing. A deleted file counts, and a renamed one counts under both paths.
 #
 # It answers 1 only from a list git gave in full. No git, a folder that is not the root of a
-# checkout, no origin/main, no merge base, no parent and a git command that fails all answer 2.
+# checkout, no origin/main, no merge base, no parent, a commit before the push that this checkout
+# does not hold or the head commit does not descend from, and a git command that fails all answer 2.
 #
 # Every git call drops the caller's git variables: a push hook exports GIT_DIR and GIT_INDEX_FILE
 # to what it starts, and a call that kept them would answer for the caller's repository.
@@ -42,8 +46,9 @@ proofs_exercised_paths() {
   printf '%s\n' tests/test-bigger-is-better-proofs.sh tests/bigger-is-better-proofs.py tests/bigger-is-better-proofs-touched.sh tests/sleep-real-engine-model.py
   # What bounds the suite and its waits, and what those load.
   printf 'payload/hooks/lib/%s\n' suite-deadline.sh hang-wait.sh suite-isolation.sh kill-tree.sh pid-lock.sh recorded-pid.sh
-  # The Claude Code that CI installs for the mods' suites, which is the one the proofs run on there.
-  printf '.github/claude-code-version\n'
+  # What decides which Claude Code the proofs run on in CI: the version CI pins and the workflows
+  # that hand the suites the claude installed from it, all under CI's own folder, and the installer.
+  printf '%s\n' .github/ tools/install-claude-code.sh
 }
 
 # Whether a path, as git prints it, is one the proofs exercise.
@@ -73,7 +78,7 @@ proofs__git() {
 }
 
 proofs_touched() {   # $1 = the checkout's root
-  local root="$1" top head base start against short differs untracked file hit="" n=0
+  local root="$1" top head base start before against short differs untracked file hit="" n=0
   PROOFS_TOUCHED_WHY=""
   command -v git >/dev/null 2>&1 || { PROOFS_TOUCHED_WHY="there is no git to ask what this change touches"; return 2; }
   root="$(cd "$root" 2>/dev/null && pwd -P)" || { PROOFS_TOUCHED_WHY="$1 is not a folder, so it cannot be told what this change touches"; return 2; }
@@ -85,7 +90,18 @@ proofs_touched() {   # $1 = the checkout's root
   base="$(proofs__git rev-parse --verify -q "$PROOFS_BASE_REF^{commit}" 2>/dev/null)" || { PROOFS_TOUCHED_WHY="origin/main is not known in this checkout, so it cannot be told what this change touches"; return 2; }
   start="$(proofs__git merge-base "$head" "$base" 2>/dev/null)" || { PROOFS_TOUCHED_WHY="this branch and origin/main share no commit, so it cannot be told what this change touches"; return 2; }
   against="origin/main"
-  if [ "$start" = "$head" ]; then
+  if [ "$start" = "$head" ] && [ -n "${BIB_PROOFS_BEFORE:-}" ]; then
+    # A commit is named by its hash alone, so nothing else is handed to git.
+    case "$BIB_PROOFS_BEFORE" in
+      *[!0-9a-f]*) before="" ;;
+      *) before="$(proofs__git rev-parse --verify -q "$BIB_PROOFS_BEFORE^{commit}" 2>/dev/null)" || before="" ;;
+    esac
+    [ -n "$before" ] || { PROOFS_TOUCHED_WHY="the commit before this push ($(printf '%s' "$BIB_PROOFS_BEFORE" | cut -c1-12)) is not one this checkout holds, so it cannot be told what this change touches"; return 2; }
+    [ "$before" != "$head" ] || { PROOFS_TOUCHED_WHY="the commit before this push is the head commit itself, so it cannot be told what this change touches"; return 2; }
+    proofs__git merge-base --is-ancestor "$before" "$head" 2>/dev/null || { PROOFS_TOUCHED_WHY="the head commit does not descend from the commit before this push ($(printf '%s' "$before" | cut -c1-12)), so it cannot be told what this change touches"; return 2; }
+    start="$before"
+    against="the commit before this push"
+  elif [ "$start" = "$head" ]; then
     start="$(proofs__git rev-parse --verify -q 'HEAD^1^{commit}' 2>/dev/null)" || { PROOFS_TOUCHED_WHY="this checkout holds nothing origin/main lacks and its head commit has no parent, so it cannot be told what this change touches"; return 2; }
     against="the commit before the head commit"
   fi

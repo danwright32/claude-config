@@ -10,13 +10,16 @@
 #   - what counts as touching: each path the proofs exercise, committed, staged, unstaged, new and
 #     not yet tracked, deleted, or renamed away, and no path that only looks like one;
 #   - what the change is: the branch's own files against its merge base with origin/main, so what
-#     main gained meanwhile is not the branch's, and on main itself the head commit;
+#     main gained meanwhile is not the branch's, on main itself the head commit, on a push to main
+#     every commit the push carried, and the same for the detached merge commit CI checks a pull
+#     request out as;
 #   - what it does when it cannot tell (no checkout, no origin/main, no parent): it runs;
 #   - that the caller's git variables, which a push hook exports, do not move the question to
 #     another repository;
 #   - that the proofs suite says SUITE-PART-UNMEASURED with the reason and counts no pass when it
-#     does not run, and goes on to run when the change touches the guard or the run was asked for
-#     by name;
+#     does not run, in the words CI's summary leaves out of its comparison with main, goes on to
+#     run when the change touches the guard or the run was asked for by name, and fails where a run
+#     that must measure cannot;
 #   - that the list of what the proofs exercise holds every file and mod the proofs suite and its
 #     script name, so a file added to them cannot be left off it.
 set -uo pipefail
@@ -30,7 +33,11 @@ ROOT="$(cd "$DIR/.." && pwd)"
 }
 suite_deadline_arm || exit $?
 
+# CI hands every suite the commit before a push. The cases below name their own.
+unset BIB_PROOFS_BEFORE
+
 LIB="$DIR/bigger-is-better-proofs-touched.sh"
+SUMMARY="$ROOT/tools/ci-unmeasured-summary.sh"
 SUITE="$DIR/test-bigger-is-better-proofs.sh"
 SCRIPT="$DIR/bigger-is-better-proofs.py"
 pass=0
@@ -145,6 +152,43 @@ g "$M" checkout -q -- tests/bigger-is-better-proofs.py >/dev/null 2>&1
 g "$M" checkout -q -b just-cut >/dev/null 2>&1
 expect "a branch just cut from main with nothing of its own is read as main is, by the head commit" "$M" "$UNTOUCHED" "the commit before the head commit"
 
+# A push to main can carry several commits, and CI names the commit before the push. The change
+# is then all of them, never the last alone.
+M_HEAD="$(g "$M" rev-parse main)"; M_GUARD="$(g "$M" rev-parse main~1)"; M_NOTES="$(g "$M" rev-parse main~2)"
+g "$M" checkout -q main >/dev/null 2>&1
+expect_before() {   # $1 = name  $2 = checkout  $3 = the commit before the push  $4 = status  $5 = text
+  local got; got="$(BIB_PROOFS_BEFORE="$3" decide "$2" 2>&1)"
+  if [ "${got%%|*}" = "$4" ] && [[ "${got#*|}" == *"$5"* ]] && [ -n "${got#*|}" ]; then ok "$1"; else bad "$1" "expected $4 with '$5', got '$got'"; fi
+}
+expect "control: on main the head commit alone, which changed no guard file, does not touch the guard" "$M" "$UNTOUCHED" "the commit before the head commit"
+expect_before "a push to main of two commits whose first changed a guard file touches the guard, though its last did not, and the reason says it read from the commit before the push" "$M" "$M_NOTES" "$TOUCHED" "payload/mods/bigger-is-better/hooks/watcher.ts differs from the commit before this push"
+expect_before "a push to main of one commit that changed no guard file does not touch the guard, read from the commit before the push" "$M" "$M_GUARD" "$UNTOUCHED" "none of the 1 file that differs from the commit before this push"
+expect_before "a commit before the push that this checkout does not hold, as a new branch's row of zeros is, cannot be told, which runs the proofs" "$M" "0000000000000000000000000000000000000000" "$CANNOT_TELL" "the commit before this push"
+expect_before "a commit before the push that is not text git reads as a commit cannot be told, which runs the proofs" "$M" "--upload-pack=x" "$CANNOT_TELL" "the commit before this push"
+expect_before "a commit before the push that is the head commit itself cannot be told, which runs the proofs" "$M" "$M_HEAD" "$CANNOT_TELL" "the commit before this push"
+{ g "$M" checkout -q --orphan forced && put "$M" README.md forced && g "$M" add -A . && g "$M" commit -q -m forced; } >/dev/null 2>&1
+M_FORCED="$(g "$M" rev-parse forced)"
+g "$M" checkout -q -f main >/dev/null 2>&1
+expect_before "a commit before the push that the head commit does not descend from, as after a forced push, cannot be told, which runs the proofs" "$M" "$M_FORCED" "$CANNOT_TELL" "does not descend"
+g "$M" checkout -q feature >/dev/null 2>&1
+expect_before "on a branch with commits of its own the commit before a push narrows nothing: the change is still everything since the branch left origin/main" "$M" "$(g "$M" rev-parse feature)" "$UNTOUCHED" "none of the 1 file that differs from origin/main"
+
+# CI checks a pull request out as a detached merge commit of main and the branch, with the whole
+# history. The change is the branch's own files, whatever main gained after the branch was cut.
+make ci
+C="$WORK/ci"
+{ g "$C" checkout -q -b feature && put "$C" README.md changed && g "$C" add -A . && g "$C" commit -q -m readme &&
+  g "$C" checkout -q main && put "$C" payload/mods/bigger-is-better/hooks/watcher.ts main-moved && g "$C" add -A . && g "$C" commit -q -m guard &&
+  g "$C" push -q origin main && g "$C" checkout -q --detach main && g "$C" merge -q --no-ff -m 'Merge feature into main' feature; } >/dev/null 2>&1
+if ! g "$C" symbolic-ref -q HEAD >/dev/null 2>&1 && [ "$(g "$C" rev-list --parents -n 1 HEAD | wc -w | tr -d ' ')" = 3 ]; then ok "control: the fixture is on no branch, at a merge commit of two parents"; else bad "control: the fixture is on no branch, at a merge commit of two parents" "$(g "$C" log --oneline -3 2>&1 | tr '\n' ' ')"; fi
+expect "as CI checks a pull request out, a detached merge commit of main and the branch: a branch that changed no guard file does not touch the guard, though main gained a guard change after it was cut" "$C" "$UNTOUCHED" "none of the 1 file that differs from origin/main"
+{ g "$C" checkout -q feature && put "$C" payload/mods/bigger-is-better/hooks/first-change.ts branch-edit && g "$C" add -A . && g "$C" commit -q -m guard-on-branch &&
+  g "$C" checkout -q --detach main && g "$C" merge -q --no-ff -m 'Merge feature into main' feature; } >/dev/null 2>&1
+expect "as CI checks a pull request out: a branch that changed a guard file touches the guard, and the reason names the branch's file, not main's" "$C" "$TOUCHED" "payload/mods/bigger-is-better/hooks/first-change.ts differs from origin/main"
+# A pull request merged into main by a merge commit: the head commit holds the whole branch.
+{ g "$C" checkout -q main && g "$C" merge -q --no-ff -m 'Merge pull request' feature && g "$C" push -q origin main; } >/dev/null 2>&1
+expect "on main a head commit that is a merge commit is read against main as it was before the merge, so a guard change the branch brought touches the guard" "$C" "$TOUCHED" "payload/mods/bigger-is-better/hooks/first-change.ts differs from the commit before the head commit"
+
 # ---- When it cannot tell, it runs ----
 
 mkdir -p "$WORK/plain/tests"
@@ -190,7 +234,7 @@ W="$WORK/wired"
 mkdir -p "$W/tests" "$W/payload/hooks"
 cp "$SUITE" "$LIB" "$W/tests/" && cp -R "$ROOT/payload/hooks/lib" "$W/payload/hooks/lib" || { bad "the proofs suite could be copied into a fixture checkout" "cp failed"; finish; }
 { g "$W" add -A . && g "$W" commit -q -m suite && g "$W" push -q origin main && g "$W" checkout -q -b feature && put "$W" README.md changed && g "$W" add -A . && g "$W" commit -q -m readme; } >/dev/null 2>&1
-run_suite() { ( cd "$W" && env -u BIB_PROOFS_ALWAYS -u BIB_PROOFS_MOD -u BIB_PROOFS_REAL_ENGINE -u MODS_CLAUDE "$@" BIB_PROOFS_CLAUDE="$WORK/no-claude-here" bash "$W/tests/test-bigger-is-better-proofs.sh" ${ARGS:-} 2>&1 ); }
+run_suite() { ( cd "$W" && env -u BIB_PROOFS_ALWAYS -u BIB_PROOFS_MOD -u BIB_PROOFS_REAL_ENGINE -u BIB_PROOFS_MUST_MEASURE -u BIB_PROOFS_BEFORE -u MODS_CLAUDE "$@" BIB_PROOFS_CLAUDE="$WORK/no-claude-here" bash "$W/tests/test-bigger-is-better-proofs.sh" ${ARGS:-} 2>&1 ); }
 ARGS=""
 out="$(run_suite)"; rc=$?
 name="a change that touches nothing the proofs exercise: the suite starts nothing, says SUITE-PART-UNMEASURED with the reason, counts no pass and no failure, and exits 0"
@@ -198,6 +242,27 @@ if [ "$rc" -eq 0 ] && [ "$(grep -c '^SUITE-PART-UNMEASURED ' <<<"$out")" = 1 ] &
   && grep -qx 'SUITE-RESULT passed=0 failed=0' <<<"$out" && ! grep -qE '^(ok|FAIL)' <<<"$out" && ! grep -q 'Proving on' <<<"$out"; then ok "$name"; else bad "$name" "exit $rc: $(tr '\n' ' ' <<<"$out" | cut -c1-500)"; fi
 name="the line that says the proofs were not run says how to run them anyway"
 if grep -q '^SUITE-PART-UNMEASURED .*BIB_PROOFS_ALWAYS=1' <<<"$out"; then ok "$name"; else bad "$name" "$(tr '\n' ' ' <<<"$out" | cut -c1-400)"; fi
+
+# CI's summary says when a suite left more untested than main did. A run skipped by this rule is no
+# such loss, so the summary leaves out of that comparison a part whose reason holds its mark, and
+# the suite's line must hold the very words the summary looks for.
+mark="$(sed -n 's/^CADENCE_MARK="\(.*\)"$/\1/p' "$SUMMARY" 2>/dev/null)"
+name="the line that says the proofs were not run holds the words CI's summary leaves out of its comparison with main"
+if [ -n "$mark" ] && grep '^SUITE-PART-UNMEASURED ' <<<"$out" | grep -qF -- "$mark"; then ok "$name"; else bad "$name" "the summary's mark is '${mark:-not found}', and the line is: $(grep '^SUITE-PART-UNMEASURED ' <<<"$out" | cut -c1-300)"; fi
+out="$(run_suite BIB_PROOFS_REAL_ENGINE=0)"; rc=$?
+name="a run switched off some other way is not said in those words, so CI's summary still compares it with main"
+if [ -n "$mark" ] && grep -q '^SUITE-PART-UNMEASURED ' <<<"$out" && ! grep -qF -- "$mark" <<<"$out"; then ok "$name"; else bad "$name" "$(tr '\n' ' ' <<<"$out" | cut -c1-300)"; fi
+
+# The daily run on the newest Claude Code is the one place the proofs meet a new release, so
+# there a run that measured nothing is a failure, never a pass.
+out="$(run_suite BIB_PROOFS_MUST_MEASURE=1 BIB_PROOFS_REAL_ENGINE=0)"; rc=$?
+name="a run that must measure fails, by name, where the proofs cannot be measured, and counts a failure"
+if [ "$rc" -ne 0 ] && grep -q '^FAIL: .*BIB_PROOFS_MUST_MEASURE=1' <<<"$out" && ! grep -q '^SUITE-PART-UNMEASURED ' <<<"$out" && grep -qx 'SUITE-RESULT passed=0 failed=1' <<<"$out"; then ok "$name"; else bad "$name" "exit $rc: $(tr '\n' ' ' <<<"$out" | cut -c1-400)"; fi
+out="$(run_suite BIB_PROOFS_MUST_MEASURE=1)"; rc=$?
+name="a run that must measure fails too where the change touches nothing the proofs exercise and it was not asked for by name: it measured nothing"
+if [ "$rc" -ne 0 ] && grep -q '^FAIL: .*BIB_PROOFS_MUST_MEASURE=1' <<<"$out" && grep -qx 'SUITE-RESULT passed=0 failed=1' <<<"$out"; then ok "$name"; else bad "$name" "exit $rc: $(tr '\n' ' ' <<<"$out" | cut -c1-400)"; fi
+name="a proof that could not be measured is held to the same rule as the whole run"
+if grep -A3 "'UNMEASURED: '\*)" "$SUITE" | grep -q 'BIB_PROOFS_MUST_MEASURE'; then ok "$name"; else bad "$name" "the loop that reads each proof's line does not read BIB_PROOFS_MUST_MEASURE"; fi
 
 went_on() {   # $1 = name: the run went past the question, to the claude it was handed, which is not there
   if [ "$rc" -ne 0 ] && grep -q '^FAIL: the claude this run was given' <<<"$out" && ! grep -q '^SUITE-PART-UNMEASURED ' <<<"$out"; then ok "$1"; else bad "$1" "exit $rc: $(tr '\n' ' ' <<<"$out" | cut -c1-500)"; fi
@@ -243,6 +308,18 @@ name="every mod the proofs script loads is on the list of what the proofs exerci
 if [ -z "$missing" ] && [ "$seen" -ge 2 ]; then ok "$name"; else bad "$name" "it names $seen mods; not listed:$missing"; fi
 name="the proofs suite copies the mods the list names, from the list itself"
 if grep -q 'for m in \$PROOFS_MODS' "$SUITE" && ! grep -qE 'for m in mod-kit ' "$SUITE"; then ok "$name"; else bad "$name" "the suite does not loop over PROOFS_MODS"; fi
+# What decides which Claude Code CI runs the proofs on: the pin, the installer that reads it and
+# the workflow that hands the suites the claude it installed. The pin's path is read from the
+# installer, its one reader, and never written here: the installer's suite fails on any other code
+# file that names it.
+pin="$(sed -n 's|^VERSION_FILE="\${[A-Z_]*:-\$ROOT/\(.*\)}"$|\1|p' "$ROOT/tools/install-claude-code.sh" 2>/dev/null)"
+missing=""
+for decides in .github/ tools/install-claude-code.sh; do listed "$decides" || missing="$missing $decides"; done
+for decides in "$pin" .github/workflows/tests.yml; do ( . "$LIB"; proofs_exercises "$decides" ) || missing="$missing ${decides:-(the installer names no version file)}"; done
+name="every file that decides which Claude Code CI runs the proofs on is one the proofs exercise: CI's folder and the installer are on the list, and the version file the installer reads and the workflow that runs the suites are under them"
+if [ -z "$missing" ] && [ -n "$pin" ] && [ -f "$ROOT/$pin" ] && grep -q 'MODS_CLAUDE=' "$ROOT/.github/workflows/tests.yml"; then ok "$name"; else bad "$name" "the installer reads '${pin:-no file found}'; not exercised:$missing"; fi
+name="CI hands the suites the commit before a push, so a push to main of several commits is read whole"
+if grep -qF "BIB_PROOFS_BEFORE: \${{ github.event_name == 'push' && github.event.before || '' }}" "$ROOT/.github/workflows/tests.yml"; then ok "$name"; else bad "$name" "tests.yml does not set BIB_PROOFS_BEFORE from the push"; fi
 missing=""
 while IFS= read -r path; do [ -e "$ROOT/$path" ] || missing="$missing $path"; done <<EOF
 $exercised
