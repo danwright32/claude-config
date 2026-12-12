@@ -612,9 +612,11 @@ cmp -s "$LOCALFILE" "$TMPROOT/local-before-line.txt" \
 [ "$(grep -c 'has no "Mac:" line' <<< "$out_lp")" = "1" ] \
   && check "and the check says in one line that the list has no Mac line (#4852)" ok \
   || check "and the check says in one line that the list has no Mac line (#4852)" "out=$out_lp"
-grep 'has no "Mac:" line' <<< "$out_lp" | grep -q 'write-project-list-local.sh' \
-  && check "and that line names the writer as what adds one (#4852)" ok \
-  || check "and that line names the writer as what adds one (#4852)" "out=$out_lp"
+no_mac_line="$(grep 'has no "Mac:" line' <<< "$out_lp")"
+case "$no_mac_line" in
+  *write-project-list-local.sh*) check "and that line names the writer as what adds one (#4852)" ok ;;
+  *) check "and that line names the writer as what adds one (#4852)" "out=$out_lp" ;;
+esac
 [ "$(ls -A "$TMPROOT/localcase" | grep -c 'projects.local')" = "1" ] \
   && check "and nothing is written beside it (#4852)" ok \
   || check "and nothing is written beside it (#4852)" "dir=$(ls -A "$TMPROOT/localcase")"
