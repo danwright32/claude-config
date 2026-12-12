@@ -73,9 +73,12 @@ WHOSE LIST THE LOCAL FILE IS (claude-config#4852). Each Mac keeps a projects.loc
 personal MacBook's lists that Mac's own projects, the repository its posts go to among them. So the
 file says which Mac it lists on a line "Mac: <short hostname>", written by
 lib/write-project-list-local.sh and added to an older file by check-project-list.sh, and its entries
-are work names only where that line names the work MacBook. A file with no such line, one naming
-another Mac, or lines that do not name one Mac is not read, and the reason is said on stderr and
-never passed over; the hashes cover the work MacBook's projects whatever the file says. Two names
+are work names only where that line names the work MacBook. A file with no such line was written
+before the line existed, on the Mac it is on, so it is read where this Mac's short name
+(lib/this-mac.sh) is the work MacBook's and nowhere else; the work MacBook's own file is read from
+the day this is installed, before the check has added its line. A file naming another Mac, or
+whose lines do not name one Mac, is not read on any Mac. Each of these is said on stderr and never
+passed over; the hashes cover the work MacBook's projects whatever the file says. Two names
 that file gives are still not work names: a project the public CLAUDE.md lists under another Mac,
 which is public already, and, for the publish gate, the repository the text is posted to
 (posting_to). Neither lets through a name the hashes, the work repository list, the registry or the
@@ -105,6 +108,8 @@ WORK_NAMES_REPOS_BUDGET_SECONDS, the whole --work-repos run's time for GitHub (d
 test setting: the merge gate hands in what is left of its timeout. It may only shorten the default.
 WORK_NAMES_PROJECT_HASHES, comma separated sha256 hex replacing WORK_PROJECTS (empty means none),
 honoured only under HOOK_TESTS_RUNNING=1, so no real run can empty the committed set.
+WORK_NAMES_HOST, the Mac a local list with no "Mac:" line is judged to be on, in place of this
+Mac's own name (empty: a name that cannot be read), honored only under HOOK_TESTS_RUNNING=1.
 """
 import hashlib
 import json
@@ -349,6 +354,29 @@ def list_mac(text):
     return values.pop(), None
 
 
+def this_mac():
+    """-> (this Mac's short name, "") as lib/this-mac.sh beside this file reads it, the one reading
+    every hook shares (claude-config#2561), or (None, why) when it gave none. In a test run only
+    (HOOK_TESTS_RUNNING=1), WORK_NAMES_HOST is the name judged instead, and an empty one stands for
+    a name that cannot be read, as that helper's own argument does."""
+    helper = os.path.join(HERE, "this-mac.sh")
+    if not os.path.isfile(helper):
+        return None, "%s is not there" % helper
+    argv = ["bash", "-c", '. "$1" || exit 3; shift; this_mac_name "$@"', "this-mac", helper]
+    if under_test() and "WORK_NAMES_HOST" in os.environ:
+        argv.append(os.environ["WORK_NAMES_HOST"])
+    try:
+        p = subprocess.run(argv, capture_output=True, text=True, errors="replace", timeout=10)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return None, "%s could not be run (%s)" % (helper, type(e).__name__)
+    name = p.stdout.strip()
+    if p.returncode == 0 and name:
+        return name, ""
+    if p.returncode == 3:
+        return None, "%s could not be loaded" % helper
+    return None, "hostname gave no name"
+
+
 def on_stderr(note):
     sys.stderr.write("work-names: %s\n" % note)
 
@@ -364,9 +392,10 @@ def work_mac_project_sources(say=on_stderr):
     """-> ([lower case folder name], {sha256 of one}, {the names only that Mac's own list gave}) for
     the work MacBook's projects, or raises CannotTell (claude-config#2184). The names are the
     block's entries and, when the block imports that Mac's projects.local.txt, that file's entries
-    where it exists and says it is the work MacBook's (list_mac, claude-config#4852); the hashes are
-    project_hashes(), taken when the block itself lists no project (claude-config#2112). Never both
-    empty: a list with no project is refused, never clean.
+    where it exists and says it is the work MacBook's (list_mac, claude-config#4852), or says
+    nothing of its Mac and is on the work MacBook (this_mac); the hashes are project_hashes(), taken
+    when the block itself lists no project (claude-config#2112). Never both empty: a list with no
+    project is refused, never clean.
 
     A local file that is there and not read as the work MacBook's is said through say, one sentence
     naming the file and never an entry of it. A project the public CLAUDE.md lists under another Mac
@@ -417,15 +446,26 @@ def work_mac_project_sources(say=on_stderr):
                              "(%s), so its projects could not be checked" % (local, e.strerror or e))
         if listed is not None:
             mac, why = list_mac(listed)
-            if mac == WORK_MAC:
+            unsaid = "%s has no \"Mac:\" line saying which Mac's projects it lists" % local
+            adds = "hooks/check-project-list.sh adds the line the next time it runs on this Mac."
+            # A list with no line was written before the line existed, on the Mac it is on (the
+            # sync never carries it). So on the work MacBook it is that Mac's, and is read from the
+            # moment this is installed, never only once the project check has added the line.
+            here, no_name = this_mac() if why == "none" else (None, "")
+            if mac == WORK_MAC or (why == "none" and here == WORK_MAC):
+                if why == "none":
+                    say("%s. This Mac is the work MacBook, so its entries were read as work names "
+                        "all the same. %s" % (unsaid, adds))
                 # What the public file lists outside the work MacBook's block, which anyone can read.
                 rest = section.group(1)[:block.start()] + section.group(1)[block.end():]
                 public = {folder(e) for e in ENTRY.findall(rest)}
                 local_only = add(ENTRY.findall(listed), skip=public)
+            elif why == "none" and here is None:
+                say("%s, and which Mac this is could not be read (%s), so its entries were not read "
+                    "as work names. %s %s" % (unsaid, no_name, HASHES_STILL, adds))
             elif why == "none":
-                say("%s has no \"Mac:\" line saying which Mac's projects it lists, so its entries "
-                    "were not read as work names. %s hooks/check-project-list.sh adds the line the "
-                    "next time it runs on this Mac." % (local, HASHES_STILL))
+                say("%s, and this Mac is not the work MacBook, so its entries were not read as work "
+                    "names. %s %s" % (unsaid, HASHES_STILL, adds))
             elif why == "several":
                 say("the \"Mac:\" lines of %s do not name one Mac, so whose projects it lists cannot "
                     "be told and its entries were not read as work names. %s" % (local, HASHES_STILL))

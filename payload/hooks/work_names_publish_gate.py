@@ -71,7 +71,8 @@ through each signed in account until one can read it), the owners and repositori
 update registry (lib/dev-update-registry.js, a file each Mac keeps for itself), every project on the
 work MacBook's project list in the global CLAUDE.md (claude-config#2184), and the two built in
 organisation hashes of lib/work-names.py. A Mac's own projects.local.txt adds names only where it
-says it is the work MacBook's, and never the name of the repository the text is posted to
+says it is the work MacBook's, or says nothing of its Mac and is on the work MacBook, and never
+the name of the repository the text is posted to
 (claude-config#4852, see "WHOSE LIST THE LOCAL FILE IS" there). The match is that scanner's own rule (its Matcher): a
 whole hyphenated run inside a token, in any letter case, and an organisation's login without its
 hyphens written as a web or email domain (after an @, or before a dot and a top level domain; as a

@@ -11102,7 +11102,8 @@ Each Mac's own project list, `~/.claude/projects.local.txt`, says which Mac it l
 `Mac: <short hostname>` (#4852). The work name guard reads its entries as work names only where
 that line names the work MacBook, so the personal MacBook's own projects are never taken for work
 names. `hooks/lib/write-project-list-local.sh` writes the line, and it and
-`hooks/check-project-list.sh` add it above everything a file without one held, saying so. A file
+`hooks/check-project-list.sh` add it above everything a file without one held, saying so. Until
+then a file with no line is read as work names on the work MacBook and on no other Mac. A file
 that names another Mac, or whose lines do not name one Mac, is exit 9 from the check and exit 6 from
 the writer, which leave it as it is: change the line where the entries are this Mac's projects, or
 move the file away and run the writer. The writer exits 5 and writes nothing on a Mac whose

@@ -417,11 +417,21 @@ check "#4852 and so does one naming another project of that list: $out" passed
 run "$HASHED_POST"
 check "#4852 and a hashed work project is still refused with the list on the personal MacBook: $out" refused
 # A list that does not say which Mac it lists.
+# It is judged by the Mac it is on, handed in as WORK_NAMES_HOST (believed only in a test run).
 printf -- '- `~/Apps/public-notes`: this repository\n- `~/Apps/home-garden`: a personal project\n' > "$PLOCAL"
-run "$CLEAN_POST"
+WORK_NAMES_HOST=Daniels-MacBook-Pro-2 run "$CLEAN_POST"
 check "#4852 with a list that does not say which Mac it lists, the same post passes: $out" passed
-run "$HASHED_POST"
+WORK_NAMES_HOST=Daniels-MacBook-Pro-2 run "$HASHED_POST"
 check "#4852 and a hashed work project is still refused: $out" refused
+# On the work MacBook such a list is that Mac's, from before the line existed, and is read at once.
+printf -- '- `~/Apps/public-notes`: a checkout\n- `~/Apps/Lanternwick`: a work app\n' > "$PLOCAL"
+LW_POST='gh issue comment 5 --repo danwright-test/public-notes --body "from the Lanternwick checkout"'
+WORK_NAMES_HOST=Dans-MacBook-Pro run "$LW_POST"
+check "#4852 on the work MacBook a list with no line refuses a post naming a project only it holds: $out" refused
+WORK_NAMES_HOST=Daniels-MacBook-Pro-2 run "$LW_POST"
+check "#4852 (control) the same list and post on the personal MacBook pass, so the Mac is what decided: $out" passed
+WORK_NAMES_HOST=Dans-MacBook-Pro run "$CLEAN_POST"
+check "#4852 and there too the repository posted to is not a work name: $out" passed
 # No list at all.
 rm -f "$PLOCAL"
 run "$HASHED_POST"

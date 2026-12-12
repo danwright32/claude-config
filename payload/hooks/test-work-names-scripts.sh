@@ -210,7 +210,7 @@ check "#4852 with the personal MacBook's list, a script's post to that repositor
 check "#4852 and is posted by the real gh" has "$(cat "$CALLS")" "POST|issue comment 5 --repo danwright-test/public-notes --body clean"
 check "#4852 and the guard writes nothing into the call's error output: $out" has "$out" "]ERR[]"
 printf -- '- `~/Apps/public-notes`: this repository\n' > "$WORK/local-list/projects.local.txt"
-guard "$CAPTURED_POST"
+WORK_NAMES_HOST=Daniels-MacBook-Pro-2 guard "$CAPTURED_POST"
 check "#4852 with a list that does not say which Mac it lists, the same post goes through: rc=$rc $out" [ "$rc" -eq 0 ]
 check "#4852 and the guard writes nothing into the call's error output there either: $out" has "$out" "]ERR[]"
 printf 'Mac: Dans-MacBook-Pro\n- `~/Apps/Lanternwick`: a work app\n' > "$WORK/local-list/projects.local.txt"
@@ -218,6 +218,12 @@ guard 'import subprocess, sys
 r = subprocess.run(["gh", "issue", "comment", "5", "--repo", "danwright-test/public-notes", "--body", "from the Lanternwick checkout"])
 sys.exit(r.returncode)'
 check "#4852 (control) the work MacBook's list is read by the guard on gh, and a project on it refused: rc=$rc $out" [ "$rc" -ne 0 ]
+check "#4852 and never posted" not_posted
+printf -- '- `~/Apps/Lanternwick`: a work app\n' > "$WORK/local-list/projects.local.txt"
+WORK_NAMES_HOST=Dans-MacBook-Pro guard 'import subprocess, sys
+r = subprocess.run(["gh", "issue", "comment", "5", "--repo", "danwright-test/public-notes", "--body", "from the Lanternwick checkout"])
+sys.exit(r.returncode)'
+check "#4852 on the work MacBook the guard on gh reads a list with no line, and refuses a project only it holds: rc=$rc $out" [ "$rc" -ne 0 ]
 check "#4852 and never posted" not_posted
 rm -f "$WORK/local-list/projects.local.txt"
 PROJECTS="$PROJECTS_KEPT"

@@ -2042,12 +2042,15 @@ gate took this repository's own name for a work name and refused every post to i
 only in `--repo`. The file now says which Mac it lists, on a line `Mac: <short hostname>`:
 `lib/write-project-list-local.sh` writes it, and it and `check-project-list.sh` add it above
 everything an older file held, with nothing else changed. The scanner reads a file's entries as
-work names only where that line names the work MacBook. A file with no such line, one naming
-another Mac, or lines that do not name one Mac is not read, and the scanner says why on stderr; the
-check gives such a file its own exit code. The decision rests on the file and not on the hostname
-of the Mac reading it, so a suite needs no stand in for the hostname. The cost is one window: on the work MacBook, between installing this and the first prompt
-of any session there (when the check adds the line), the names only that Mac's file holds are not
-refused, while the hashes, the work repository list and the registry are, as always. Two names the
+work names only where that line names the work MacBook. A file naming another Mac, or whose lines
+do not name one Mac, is not read on any Mac, and the check gives it its own exit code. A file with
+no line was written before the line existed, on the Mac it is on, since the sync never carries it.
+So it is the one case judged by the Mac the scanner runs on, asked of `lib/this-mac.sh`: on the
+work MacBook it is read, and anywhere else, or where the name cannot be read, it is not. Without
+that, the work MacBook would pass the names only its file holds from the day this is installed
+until the first prompt of a session there, when the check adds the line. The scanner says on stderr
+which of these it did. `WORK_NAMES_HOST` sets that Mac for a suite and is believed only under
+`HOOK_TESTS_RUNNING=1`, so no case depends on the Mac it runs on. Two names the
 work MacBook's file gives are still not work names: a project the public CLAUDE.md lists under
 another Mac, which is public already, and the repository a gh call posts to (`posting_to`), since
 that Mac's list holds a checkout of this repository. Only a name that list alone gave is left out,

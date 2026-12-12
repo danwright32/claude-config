@@ -358,8 +358,10 @@ rm -f "$PLACED/projects.local.txt"
 # the scanner says why. The hashes cover the work MacBook's projects whatever the file says.
 LW_TEXT='commit 5d6e7f8\0Move it\n\nfrom the Lanternwick checkout\n'
 lower_out(){ printf '%s' "$text_out" | tr '[:upper:]' '[:lower:]'; }
+# A list with no line is judged by the Mac it is on, handed in here as WORK_NAMES_HOST, which the
+# scanner honors only under HOOK_TESTS_RUNNING=1, so no case depends on the Mac the suite runs on.
 printf -- '- `~/Apps/Lanternwick`: an app\n' > "$LOCALDIR/projects.local.txt"
-local_texts "$OTHER_HASH" "$LW_TEXT"
+WORK_NAMES_HOST=Daniels-MacBook-Pro-2 local_texts "$OTHER_HASH" "$LW_TEXT"
 check "#4852 a local list that does not say which Mac it lists is not read as work names (exit $text_rc): $text_out" [ "$text_rc" -eq 0 ]
 check "#4852 and the scanner says why: $text_out" has "$text_out" 'has no "Mac:" line'
 check "#4852 and that the hashes still cover the work MacBook: $text_out" has "$text_out" "built in hashes still cover"
@@ -381,13 +383,40 @@ check "#4852 and the scanner says they do not name one Mac: $text_out" has "$tex
 printf -- 'Mac: Dans-MacBook-Pro\nMac: Dans-MacBook-Pro\n- `~/Apps/Lanternwick`: a work app\n' > "$LOCALDIR/projects.local.txt"
 local_texts "$OTHER_HASH" "$LW_TEXT"
 check "#4852 the same line twice still names one Mac, so the list is read (exit $text_rc): $text_out" [ "$text_rc" -eq 1 ]
+# On the work MacBook itself a list with no line is that Mac's, written before the line existed, so
+# its entries are work names from the moment this is installed, before check-project-list.sh has
+# added the line. Only a list with no line is judged by the Mac it is on: one naming another Mac,
+# or whose lines name no one Mac, stays unread there too.
+printf -- '- `~/Apps/Lanternwick`: a work app\n' > "$LOCALDIR/projects.local.txt"
+WORK_NAMES_HOST=Dans-MacBook-Pro local_texts "$OTHER_HASH" "$LW_TEXT"
+check "#4852 on the work MacBook a list with no line is read as work names (exit $text_rc): $text_out" [ "$text_rc" -eq 1 ]
+check "#4852 and the scanner says the list has no line and was read all the same: $text_out" has "$text_out" "were read as work names all the same"
+check "#4852 and the entry is never printed: $text_out" lacks "$(lower_out)" "lanternwick"
+WORK_NAMES_HOST=Dans-MacBook-Pro.lan.example.com local_texts "$OTHER_HASH" "$LW_TEXT"
+check "#4852 and under that Mac's longer network name too (exit $text_rc): $text_out" [ "$text_rc" -eq 1 ]
+WORK_NAMES_HOST="" local_texts "$OTHER_HASH" "$LW_TEXT"
+check "#4852 on a Mac whose name cannot be read a list with no line is not read as work names (exit $text_rc): $text_out" [ "$text_rc" -eq 0 ]
+check "#4852 and the scanner says the name could not be read: $text_out" has "$text_out" "which Mac this is could not be read"
+printf -- 'Mac: Daniels-MacBook-Pro-2\n- `~/Apps/Lanternwick`: an app\n' > "$LOCALDIR/projects.local.txt"
+WORK_NAMES_HOST=Dans-MacBook-Pro local_texts "$OTHER_HASH" "$LW_TEXT"
+check "#4852 on the work MacBook a list naming another Mac is still not read (exit $text_rc): $text_out" [ "$text_rc" -eq 0 ]
+printf -- 'Mac: Dans-MacBook-Pro\nMac: Daniels-MacBook-Pro-2\n- `~/Apps/Lanternwick`: an app\n' > "$LOCALDIR/projects.local.txt"
+WORK_NAMES_HOST=Dans-MacBook-Pro local_texts "$OTHER_HASH" "$LW_TEXT"
+check "#4852 and so is one whose lines name two Macs (exit $text_rc): $text_out" [ "$text_rc" -eq 0 ]
+# Outside a test run WORK_NAMES_HOST is not believed. The placed copy has no lib/this-mac.sh beside
+# it, so which Mac it is on cannot be read, on either Mac, and the list stays unread.
+printf -- '- `~/Apps/Thistledown`: an app\n' > "$PLACED/projects.local.txt"
+WORK_NAMES_HOST=Dans-MacBook-Pro local_texts unset 'commit 5d6e7f8\0Move it\n\nfrom the Thistledown checkout\n'
+check "#4852 outside a test run the Mac handed in is not believed (exit $text_rc): $text_out" [ "$text_rc" -eq 0 ]
+check "#4852 and the scanner says which Mac this is could not be read: $text_out" has "$text_out" "which Mac this is could not be read"
+rm -f "$PLACED/projects.local.txt"
 # The hashes hold whatever the file says: an invented hashed project is refused with the list on the
 # personal MacBook, with a list saying nothing of its Mac, and (above, #2112) with no file at all.
 printf -- 'Mac: Daniels-MacBook-Pro-2\n- `~/Apps/InkwellCove`: an app\n' > "$LOCALDIR/projects.local.txt"
 local_texts "$INKWELL_HASH" "$INKWELL_TEXT"
 check "#4852 a hashed work project is still refused with the list on the personal MacBook, even one listing it (exit $text_rc): $text_out" [ "$text_rc" -eq 1 ]
 printf -- '- `~/Apps/Lanternwick`: an app\n' > "$LOCALDIR/projects.local.txt"
-local_texts "$INKWELL_HASH" "$INKWELL_TEXT"
+WORK_NAMES_HOST=Daniels-MacBook-Pro-2 local_texts "$INKWELL_HASH" "$INKWELL_TEXT"
 check "#4852 and with a list that does not say which Mac it lists (exit $text_rc): $text_out" [ "$text_rc" -eq 1 ]
 # A project the public CLAUDE.md itself lists is public already, so the work MacBook's own list
 # naming it too does not make it a work name. The fixture's personal block lists home-garden.
