@@ -675,8 +675,13 @@ case "$sc_rc:$(cat "$TMPROOT/scaled-none.out")" in
   *) check "#4987 a suite that arms no limit still has none under a factor" "exit=$sc_rc out=$(cat "$TMPROOT/scaled-none.out")" ;;
 esac
 # The factor is read by lib/whole-number.sh; with that file missing, the refusal names it, never the
-# factor, which may be a whole number for all that was read.
-mkdir -p "$TMPROOT/lone" && cp "$LIB" "$TMPROOT/lone/suite-deadline.sh"
+# factor, which may be a whole number for all that was read. The library is installed with every
+# helper it needs and then whole-number.sh alone is taken away.
+python3 "$DIR/lib/install-hook-libs.py" "$DIR/lib" "$TMPROOT/lone" suite-deadline.sh >/dev/null \
+  || check "#4987 suite-deadline.sh and its helpers were installed for the missing library case" "lib/install-hook-libs.py failed"
+rm -f "$TMPROOT/lone/whole-number.sh"
+check "#4987 the missing library case really has no whole-number.sh beside suite-deadline.sh" \
+  "$([ -f "$TMPROOT/lone/suite-deadline.sh" ] && [ ! -e "$TMPROOT/lone/whole-number.sh" ] && echo ok || echo "lone folder holds: $(ls "$TMPROOT/lone" 2>&1 | tr '\n' ' ')")"
 printf '#!/usr/bin/env bash\n. "%s" || exit 3\nsuite_deadline_scale\n' "$TMPROOT/lone/suite-deadline.sh" > "$TMPROOT/lone.sh"
 lone_out="$(SUITE_WALL_SCALE=2 bash "$TMPROOT/lone.sh" 2>&1)"; lone_rc=$?
 case "$lone_rc:$lone_out" in

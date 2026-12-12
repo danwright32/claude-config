@@ -37,7 +37,9 @@
 #                             on, the failed suite's FAIL line says FLAKY, recheck timed out,
 #                             recheck could not run because another run holds the suite lock,
 #                             naming who (#1312), not rechecked because the run's deadline leaves
-#                             no time, or recheck stopped after Ns to report before it (#1901)
+#                             no time, recheck stopped after Ns to report before it (#1901), not
+#                             rechecked because the run clock could not be read, or recheck
+#                             stopped because the run clock could not be read while it ran (#4987)
 #   HOOK_TESTS_FLAKE_RECHECK_MAX   seconds on the clock a recheck may take before it is called hung
 #                             (default 60, raised to three times the suite's first run)
 #   HOOK_TESTS_FLAKE_RECHECK_POLL  how often the recheck is looked at, in seconds (default 1)

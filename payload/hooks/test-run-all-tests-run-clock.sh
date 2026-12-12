@@ -102,7 +102,8 @@ lacks "... and no comparison made on an empty reading" "integer expression" "$ou
 # ---- a recheck the run clock cannot time is unmeasured, never a timeout ----
 # A failed suite is run once more, held to a limit on the run clock. With the clock unreadable before
 # it would start, it is not started; with a reading failing while it runs, it is stopped and said to
-# be stopped for that, never for running past its allowance, which nothing measured.
+# be stopped for that, never for running past its allowance, which nothing measured. The second
+# stand in's recheck hangs until it is stopped, so only the runner's own stop ends it.
 R="$TMPROOT/recheck-unread"; C="$R/clock"; mkdir -p "$R/suites"
 printf '10.50 5.00\n' > "$C"
 printf '#!/usr/bin/env bash\nprintf "gone 5.00\\n" > "%s"\necho "FAIL: theta failed"\nprintf "SUITE-RESULT passed=0 failed=1\\n"\nexit 1\n' "$C" > "$R/suites/test-theta.sh"
@@ -113,7 +114,7 @@ has "a failed suite is not rechecked when the run clock cannot be read before th
 lacks "... and is never said to have timed out" "timed out after" "$out"
 R="$TMPROOT/recheck-lost"; C="$R/clock"; mkdir -p "$R/suites"
 printf '10.50 5.00\n' > "$C"
-printf '#!/usr/bin/env bash\nif [ "${HOOK_TESTS_FLAKE_RECHECK:-}" = 0 ]; then printf "gone 5.00\\n" > "%s"; sleep 4; exit 1; fi\necho "FAIL: iota failed"\nprintf "SUITE-RESULT passed=0 failed=1\\n"\nexit 1\n' "$C" > "$R/suites/test-iota.sh"
+printf '#!/usr/bin/env bash\nif [ "${HOOK_TESTS_FLAKE_RECHECK:-}" = 0 ]; then printf "gone 5.00\\n" > "%s"; exec sleep 300; fi\necho "FAIL: iota failed"\nprintf "SUITE-RESULT passed=0 failed=1\\n"\nexit 1\n' "$C" > "$R/suites/test-iota.sh"
 chmod +x "$R/suites/test-iota.sh"
 out="$(HOOK_TESTS_FLAKE_RECHECK=1 run_fixture "$R" "$C")"
 has "a recheck whose run clock fails while it runs is stopped for that" \
