@@ -2035,6 +2035,29 @@ hashes, so the login is never written down. `tests/test-work-names-tree.sh` read
 printing only its count, so an edit to CLAUDE.md that breaks it fails a suite before it is
 installed rather than refusing every public write on both Macs.
 
+Whose list a Mac's own file is (#4852). Since #4845 each Mac keeps a `projects.local.txt`, and the
+personal MacBook's lists that Mac's own projects, this repository among them. `work_mac_projects`
+read whichever file was beside the CLAUDE.md as the work MacBook's, so on the personal MacBook the
+gate took this repository's own name for a work name and refused every post to it, with the name
+only in `--repo`. The file now says which Mac it lists, on a line `Mac: <short hostname>`:
+`lib/write-project-list-local.sh` writes it, and it and `check-project-list.sh` add it above
+everything an older file held, with nothing else changed. The scanner reads a file's entries as
+work names only where that line names the work MacBook. A file with no such line, one naming
+another Mac, or lines that do not name one Mac is not read, and the scanner says why on stderr; the
+check gives such a file its own exit code. The decision rests on the file and not on the hostname
+of the Mac reading it, so a suite needs no stand in for the hostname. The cost is one window: on the work MacBook, between installing this and the first prompt
+of any session there (when the check adds the line), the names only that Mac's file holds are not
+refused, while the hashes, the work repository list and the registry are, as always. Two names the
+work MacBook's file gives are still not work names: a project the public CLAUDE.md lists under
+another Mac, which is public already, and the repository a gh call posts to (`posting_to`), since
+that Mac's list holds a checkout of this repository. Only a name that list alone gave is left out,
+so neither lets through a name that the hashes, the work repository list, the registry or the work
+MacBook's block in the public file holds; the hashes and the work repository list each have a
+check of that in `test-work-names-publish.sh`. The writer refuses on a Mac whose
+projects the public CLAUDE.md lists today, which keeps no file of its own. The guard on gh does not
+print the scanner's sentence: its error output belongs to the calling script, which may capture it
+with gh's answer.
+
 GitHub writes made inside a script (#2183). On 2026-11-03 a scrub made 239 GitHub edits as gh calls
 inside a Python script, and the gate judged none of them: a PreToolUse hook sees the Bash command,
 which was a python command. Reading scripts for gh calls cannot be made complete (a script builds

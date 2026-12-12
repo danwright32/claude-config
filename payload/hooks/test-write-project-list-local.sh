@@ -99,6 +99,12 @@ grep -q '2 entries' <<< "$out_w" \
 grep -q 'WorkOne\|WorkTwo' <<< "$out_w" \
   && check "and never prints a name it moved" "out=$out_w" \
   || check "and never prints a name it moved" ok
+[ "$(head -1 "$OUT" 2>/dev/null)" = "Mac: MacTwo" ] \
+  && check "and its first line says which Mac the list is for (#4852)" ok \
+  || check "and its first line says which Mac the list is for (#4852)" "first line=$(head -1 "$OUT" 2>/dev/null)"
+grep -q 'work repositories' "$OUT" 2>/dev/null \
+  && check "and its header does not call every Mac's projects work repositories (#4852)" "file=$(head -4 "$OUT")" \
+  || check "and its header does not call every Mac's projects work repositories (#4852)" ok
 dir_listing="$(ls -A "$TMPROOT/claude-dir")"
 [ "$dir_listing" = "projects.local.txt" ] \
   && check "and leaves no half written copy beside it" ok \
@@ -111,19 +117,159 @@ out_rt="$(PROJECT_LIST_FILE="$CURRENT" PROJECT_LIST_LOCAL_FILE="$OUT" PROJECT_LI
   || check "the file it writes is read by check-project-list.sh as this machine's list" "exit=$code_rt out=$out_rt"
 
 # ---------------------------------------------------------------------------
-# Run twice: an existing file is never written over, whatever it holds.
+# Run twice: the entries of a file already there are never written over, whatever it holds. A file
+# that does not yet say which Mac it lists gets that one line, above everything it held, which is how
+# a list written before the line existed comes to carry it (claude-config#4852); one that says is
+# left exactly as it was.
 # ---------------------------------------------------------------------------
-printf '%s\n' "- \`$TMPROOT/here/EditedByHand\`" > "$OUT"
+printf '%s\n' "A note kept by hand." "- \`$TMPROOT/here/EditedByHand\`: edited" > "$OUT"
+cp "$OUT" "$TMPROOT/before-line.txt"
 out_t="$(write MacTwo "$OUT")"; code_t=$?
 [ "$code_t" -eq 0 ] \
   && check "a second run is not an error" ok \
   || check "a second run is not an error" "exit=$code_t out=$out_t"
 grep -q 'EditedByHand' "$OUT" && ! grep -q 'WorkOne' "$OUT" \
-  && check "and leaves the file already there exactly as it was" ok \
-  || check "and leaves the file already there exactly as it was" "file=$(cat "$OUT")"
+  && check "and never replaces the entries of a file already there" ok \
+  || check "and never replaces the entries of a file already there" "file=$(cat "$OUT")"
 grep -q 'already' <<< "$out_t" \
   && check "and says it was already there" ok \
   || check "and says it was already there" "out=$out_t"
+[ "$(head -1 "$OUT")" = "Mac: MacTwo" ] \
+  && check "a file already there that does not say which Mac it lists gets the line (#4852)" ok \
+  || check "a file already there that does not say which Mac it lists gets the line (#4852)" "first line=$(head -1 "$OUT")"
+[ "$(tail -n +2 "$OUT")" = "$(cat "$TMPROOT/before-line.txt")" ] \
+  && check "and everything it held is below the line, unchanged (#4852)" ok \
+  || check "and everything it held is below the line, unchanged (#4852)" "file=$(cat "$OUT")"
+grep -q 'was added' <<< "$out_t" \
+  && check "and says the line was added (#4852)" ok \
+  || check "and says the line was added (#4852)" "out=$out_t"
+grep -q 'EditedByHand' <<< "$out_t" \
+  && check "and never prints an entry of the file" "out=$out_t" \
+  || check "and never prints an entry of the file" ok
+[ "$(ls -A "$TMPROOT/claude-dir")" = "projects.local.txt" ] \
+  && check "and leaves no half written copy beside it (#4852)" ok \
+  || check "and leaves no half written copy beside it (#4852)" "dir=$(ls -A "$TMPROOT/claude-dir")"
+
+cp "$OUT" "$TMPROOT/before-third.txt"
+out_t3="$(write MacTwo "$OUT")"; code_t3=$?
+[ "$code_t3" -eq 0 ] && cmp -s "$OUT" "$TMPROOT/before-third.txt" \
+  && check "a file that says which Mac it lists is left exactly as it was" ok \
+  || check "a file that says which Mac it lists is left exactly as it was" "exit=$code_t3 out=$out_t3 file=$(cat "$OUT")"
+grep -q 'was added' <<< "$out_t3" \
+  && check "and no line is said to have been added to it" "out=$out_t3" \
+  || check "and no line is said to have been added to it" ok
+
+# A file that says it lists ANOTHER Mac's projects is left as it is and said out loud, with a code
+# of its own: its entries are not this Mac's to claim.
+printf '%s\n' "Mac: MacOne" "- \`$TMPROOT/here/EditedByHand\`" > "$OUT"
+cp "$OUT" "$TMPROOT/before-other.txt"
+out_o="$(write MacTwo "$OUT")"; code_o=$?
+[ "$code_o" -eq 6 ] \
+  && check "a file already there that names another Mac is its own outcome (#4852)" ok \
+  || check "a file already there that names another Mac is its own outcome (#4852)" "exit=$code_o out=$out_o"
+cmp -s "$OUT" "$TMPROOT/before-other.txt" \
+  && check "and is left exactly as it was (#4852)" ok \
+  || check "and is left exactly as it was (#4852)" "file=$(cat "$OUT")"
+grep -q 'MacOne' <<< "$out_o" && grep -q 'MacTwo' <<< "$out_o" \
+  && check "and the message names both Macs (#4852)" ok \
+  || check "and the message names both Macs (#4852)" "out=$out_o"
+
+# The line cannot be added (the folder refuses a new file): the list is left whole and it is said.
+STUCK="$TMPROOT/stuck"
+mkdir -p "$STUCK"
+printf '%s\n' "- \`$TMPROOT/here/EditedByHand\`" > "$STUCK/projects.local.txt"
+cp "$STUCK/projects.local.txt" "$TMPROOT/before-stuck.txt"
+chmod 555 "$STUCK"
+if [ -w "$STUCK" ]; then
+  check "an unwritable directory can be made for the line that cannot be added (UNMEASURED, not a pass)" "the fixture directory is still writable, so the failure could not be set up"
+else
+  out_s="$(write MacTwo "$STUCK/projects.local.txt")"; code_s=$?
+  [ "$code_s" -eq 4 ] \
+    && check "a line that cannot be added exits 4 (#4852)" ok \
+    || check "a line that cannot be added exits 4 (#4852)" "exit=$code_s out=$out_s"
+  grep -q 'could not be added' <<< "$out_s" \
+    && check "and says the line could not be added (#4852)" ok \
+    || check "and says the line could not be added (#4852)" "out=$out_s"
+  cmp -s "$STUCK/projects.local.txt" "$TMPROOT/before-stuck.txt" \
+    && check "and the list is left whole (#4852)" ok \
+    || check "and the list is left whole (#4852)" "file=$(cat "$STUCK/projects.local.txt")"
+fi
+chmod 755 "$STUCK"
+
+# ---------------------------------------------------------------------------
+# A Mac whose projects the public CLAUDE.md lists today keeps no list of its own, so the writer
+# refuses there and writes nothing (claude-config#4852). MacOne's block lists its project in the
+# newest version of the fixture's CLAUDE.md.
+# ---------------------------------------------------------------------------
+PUBLIC="$TMPROOT/public/projects.local.txt"
+mkdir -p "$TMPROOT/public"
+out_p="$(write MacOne "$PUBLIC")"; code_p=$?
+[ "$code_p" -eq 5 ] \
+  && check "a Mac whose projects the public CLAUDE.md lists is refused (#4852)" ok \
+  || check "a Mac whose projects the public CLAUDE.md lists is refused (#4852)" "exit=$code_p out=$out_p"
+[ ! -e "$PUBLIC" ] \
+  && check "and no list is written there (#4852)" ok \
+  || check "and no list is written there (#4852)" "file=$(cat "$PUBLIC")"
+grep -q 'keeps no list of its own' <<< "$out_p" \
+  && check "and the refusal says why (#4852)" ok \
+  || check "and the refusal says why (#4852)" "out=$out_p"
+grep -q 'Home' <<< "$out_p" \
+  && check "and never prints an entry" "out=$out_p" \
+  || check "and never prints an entry" ok
+
+# ---------------------------------------------------------------------------
+# What it writes is what the work name guard reads (claude-config#4852): the list it writes for the
+# work MacBook is read by lib/work-names.py as work names, and the one it writes for the personal
+# MacBook is not, with the scanner saying why. Every name is invented. gh is a stand in answering
+# only the work repository list.
+# ---------------------------------------------------------------------------
+E2E="$TMPROOT/e2e"
+BOTH="$E2E/repo"
+BOTH_LIST="$BOTH/payload/CLAUDE.md"
+mkdir -p "$BOTH/payload" "$E2E/work" "$E2E/personal" "$E2E/bin" "$E2E/home"
+g2() { git -C "$BOTH" -c user.name=fixture -c user.email=fixture@example.invalid -c core.hooksPath=/dev/null -c commit.gpgsign=false "$@" >/dev/null 2>&1; }
+g2 init -q
+printf '%s\n' "## Projects" "" "On Daniels-MacBook-Pro-2 (personal MacBook):" "- \`~/Apps/home-ledger\`: a personal project" "" \
+  "On Dans-MacBook-Pro:" "- \`~/Apps/Lanternwick\`: a work app" "" "## Writing Style" > "$BOTH_LIST"
+g2 add payload/CLAUDE.md
+g2 commit -q -m "list both Macs"
+printf '%s\n' "## Projects" "" "On Daniels-MacBook-Pro-2 (personal MacBook):" \
+  "- Its projects are listed in that Mac's own projects.local.txt, which the sync never carries." "" \
+  "On Dans-MacBook-Pro:" "- Its projects are work repositories, so they are listed in that Mac's own @projects.local.txt instead." "" \
+  "## Writing Style" > "$BOTH_LIST"
+g2 add payload/CLAUDE.md
+g2 commit -q -m "keep each Mac's list in its own file"
+cp "$BOTH_LIST" "$E2E/work/CLAUDE.md"
+cp "$BOTH_LIST" "$E2E/personal/CLAUDE.md"
+printf '%s\n' '#!/usr/bin/env bash' 'case "$*" in' \
+  '  *contents/repos.json*) printf "%s\n" "{\"repos\":[{\"owner\":\"Globex-Corp\",\"name\":\"halcyon\"}]}"; exit 0 ;;' \
+  '  "auth status"*) printf "%s\n" "{\"hosts\":{\"github.com\":[]}}"; exit 0 ;;' \
+  'esac' 'echo "fake gh: unexpected call: $*" >&2' 'exit 1' > "$E2E/bin/gh"
+chmod 755 "$E2E/bin/gh"
+OTHER_HASH="$(printf '%s' "nothing-named-this" | shasum -a 256 | cut -d' ' -f1)"
+guard_reads() { # guard_reads <CLAUDE.md> <a line of text> -> the scanner's output, its exit code
+  printf 'commit 1a2b3c4\0%s\n' "$2" | PATH="$E2E/bin:$PATH" HOME="$E2E/home" HOOK_TESTS_RUNNING=1 \
+    WORK_NAMES_PROJECT_LIST="$1" WORK_NAMES_PROJECT_HASHES="$OTHER_HASH" \
+    python3 "$DIR/lib/work-names.py" --texts0-from - --work-repos 2>&1
+}
+if ! command -v python3 >/dev/null 2>&1 || ! command -v node >/dev/null 2>&1 \
+  || [ "$(git -C "$BOTH" rev-list --count HEAD 2>/dev/null)" != "2" ]; then
+  check "the writer's list can be handed to the work name scanner (UNMEASURED, not a pass)" "python3 or node is not on PATH, or the fixture repository could not be built"
+else
+  out_ww="$(write Dans-MacBook-Pro "$E2E/work/projects.local.txt" "$BOTH")"; code_ww=$?
+  out_gw="$(guard_reads "$E2E/work/CLAUDE.md" "from the Lanternwick checkout")"; code_gw=$?
+  [ "$code_ww" -eq 0 ] && [ "$code_gw" -eq 1 ] \
+    && check "the list written for the work MacBook is read by the work name guard as work names (#4852)" ok \
+    || check "the list written for the work MacBook is read by the work name guard as work names (#4852)" "writer exit=$code_ww out=$out_ww; scanner exit=$code_gw out=$out_gw"
+  out_wp="$(write Daniels-MacBook-Pro-2 "$E2E/personal/projects.local.txt" "$BOTH")"; code_wp=$?
+  out_gp="$(guard_reads "$E2E/personal/CLAUDE.md" "the home-ledger notes")"; code_gp=$?
+  [ "$code_wp" -eq 0 ] && [ "$code_gp" -eq 0 ] \
+    && check "the list written for the personal MacBook is not read as work names (#4852)" ok \
+    || check "the list written for the personal MacBook is not read as work names (#4852)" "writer exit=$code_wp out=$out_wp; scanner exit=$code_gp out=$out_gp"
+  grep -q 'which is not the work MacBook' <<< "$out_gp" \
+    && check "and the scanner says the list is another Mac's (#4852)" ok \
+    || check "and the scanner says the list is another Mac's (#4852)" "out=$out_gp"
+fi
 
 # ---------------------------------------------------------------------------
 # Nothing to take: refused, and no file, so the check goes on saying the list is missing.

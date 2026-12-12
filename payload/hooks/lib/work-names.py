@@ -59,15 +59,27 @@ neither the list nor the registry holds, so --work-repos and the publish gate al
              directories above this file both in the repository and installed). Since #2112 that
              block lists none in the public file, so the names are matched through WORK_PROJECTS,
              their sha256 hashes, built and matched as BUILT_IN is, and taken whenever the block
-             itself lists no project; where the block imports projects.local.txt and that file is
-             beside the CLAUDE.md (the work MacBook only), its entries are matched too. A CLAUDE.md
-             that cannot be read or has no such section or block is refused, and so is a list
-             yielding neither a name nor a hash.
+             itself lists no project; where the block imports projects.local.txt and the file of
+             that name beside the CLAUDE.md says it is the work MacBook's, its entries are matched
+             too (below). A CLAUDE.md that cannot be read or has no such section or block is
+             refused, and so is a list yielding neither a name nor a hash.
   domains    a built in organisation's login without its hyphens, which is its web and email domain,
              matched only as a domain: after an @, or before a dot and a top level domain. As a bare
              word it stays prose, as #1568 decided, since the same letters can be an ordinary word.
              A project folder that is such a login is a project all the same, and is refused as a
              plain word as every project is (claude-config#2190).
+
+WHOSE LIST THE LOCAL FILE IS (claude-config#4852). Each Mac keeps a projects.local.txt, and the
+personal MacBook's lists that Mac's own projects, the repository its posts go to among them. So the
+file says which Mac it lists on a line "Mac: <short hostname>", written by
+lib/write-project-list-local.sh and added to an older file by check-project-list.sh, and its entries
+are work names only where that line names the work MacBook. A file with no such line, one naming
+another Mac, or lines that do not name one Mac is not read, and the reason is said on stderr and
+never passed over; the hashes cover the work MacBook's projects whatever the file says. Two names
+that file gives are still not work names: a project the public CLAUDE.md lists under another Mac,
+which is public already, and, for the publish gate, the repository the text is posted to
+(posting_to). Neither lets through a name the hashes, the work repository list, the registry or the
+work MacBook's block in the public file holds.
 
 THE TWO PUBLISHED DOCUMENTS (claude-config#2252). README.md and DESIGN.md at the root are the manual
 and the design record, read by strangers before anything else, and once named the work MacBook's
@@ -147,6 +159,10 @@ ENTRY = re.compile(r"^- `([^`]+)`", re.M)
 # file of that name beside the CLAUDE.md read, which exists on that Mac only.
 LOCAL_IMPORT = re.compile(r"\S @projects\.local\.txt")
 LOCAL_LIST = "projects.local.txt"
+# The line by which a Mac's own list says which Mac it lists (claude-config#4852), read by the rule
+# pl_list_mac in lib/project-list.sh reads it with.
+LIST_MAC = re.compile(r"^Mac:(.*)$", re.M)
+HASHES_STILL = "The built in hashes still cover the work MacBook's projects."
 # A word written as a domain: after an @, or before a dot and a top level domain, never inside a
 # longer hyphenated run (that run is the Matcher's). 39 is GitHub's longest login.
 DOMAIN_AT = re.compile(r"@([a-z0-9]{2,39})(?![a-z0-9-])")
@@ -321,12 +337,40 @@ class GitHub:
                 yield tok
 
 
-def work_mac_projects():
+def list_mac(text):
+    """-> (the Mac a local project list says it lists, None) or (None, why it names none): "none"
+    where no "Mac:" line says, "several" where the lines there do not name one Mac (two that
+    differ, or one holding no name or more than one word). The same line twice names one Mac."""
+    values = {v.strip() for v in LIST_MAC.findall(text)}
+    if not values:
+        return None, "none"
+    if len(values) > 1 or any(not v or len(v.split()) != 1 for v in values):
+        return None, "several"
+    return values.pop(), None
+
+
+def on_stderr(note):
+    sys.stderr.write("work-names: %s\n" % note)
+
+
+def work_mac_projects(say=on_stderr):
     """-> ([lower case folder name], {sha256 of one}) for the work MacBook's projects, or raises
-    CannotTell (claude-config#2184). The names are the block's entries and, when the block imports
-    that Mac's projects.local.txt, that file's entries where it exists; the hashes are
+    CannotTell: work_mac_project_sources without its third part."""
+    names, hashes, _local_only = work_mac_project_sources(say)
+    return names, hashes
+
+
+def work_mac_project_sources(say=on_stderr):
+    """-> ([lower case folder name], {sha256 of one}, {the names only that Mac's own list gave}) for
+    the work MacBook's projects, or raises CannotTell (claude-config#2184). The names are the
+    block's entries and, when the block imports that Mac's projects.local.txt, that file's entries
+    where it exists and says it is the work MacBook's (list_mac, claude-config#4852); the hashes are
     project_hashes(), taken when the block itself lists no project (claude-config#2112). Never both
-    empty: a list with no project is refused, never clean."""
+    empty: a list with no project is refused, never clean.
+
+    A local file that is there and not read as the work MacBook's is said through say, one sentence
+    naming the file and never an entry of it. A project the public CLAUDE.md lists under another Mac
+    is public already, so the local file naming it too adds no name."""
     named = os.environ.get("WORK_NAMES_PROJECT_LIST") if under_test() else None
     path = named or os.path.normpath(os.path.join(HERE, "..", "..", "CLAUDE.md"))
     try:
@@ -346,36 +390,61 @@ def work_mac_projects():
                          % (path, WORK_MAC))
     names = []
 
-    def add(entries):
+    def folder(entry):
+        return os.path.basename(entry.strip().rstrip("/")).strip().lower()
+
+    def add(entries, skip=frozenset()):
+        added = set()
         for entry in entries:
-            name = os.path.basename(entry.strip().rstrip("/")).strip().lower()
-            if name and name not in names:
+            name = folder(entry)
+            if name and name not in skip and name not in names:
                 names.append(name)
+                added.add(name)
+        return added
 
     add(ENTRY.findall(block.group(1)))
     hashes = set() if names else project_hashes()
+    local_only = set()
     if LOCAL_IMPORT.search(block.group(1)):
         local = os.path.join(os.path.dirname(path), LOCAL_LIST)
         try:
             with open(local, encoding="utf-8", errors="replace") as fh:
-                add(ENTRY.findall(fh.read()))
+                listed = fh.read()
         except FileNotFoundError:
-            pass
+            listed = None
         except OSError as e:
             raise CannotTell("the work MacBook's own project list (%s) is there but could not be read "
                              "(%s), so its projects could not be checked" % (local, e.strerror or e))
+        if listed is not None:
+            mac, why = list_mac(listed)
+            if mac == WORK_MAC:
+                # What the public file lists outside the work MacBook's block, which anyone can read.
+                rest = section.group(1)[:block.start()] + section.group(1)[block.end():]
+                public = {folder(e) for e in ENTRY.findall(rest)}
+                local_only = add(ENTRY.findall(listed), skip=public)
+            elif why == "none":
+                say("%s has no \"Mac:\" line saying which Mac's projects it lists, so its entries "
+                    "were not read as work names. %s hooks/check-project-list.sh adds the line the "
+                    "next time it runs on this Mac." % (local, HASHES_STILL))
+            elif why == "several":
+                say("the \"Mac:\" lines of %s do not name one Mac, so whose projects it lists cannot "
+                    "be told and its entries were not read as work names. %s" % (local, HASHES_STILL))
+            else:
+                say("%s says it lists the projects of %s, which is not the work MacBook (%s), so its "
+                    "entries were not read as work names. %s" % (local, mac, WORK_MAC, HASHES_STILL))
     if not names and not hashes:
         raise CannotTell("the work MacBook's project list in %s lists no project, and an empty project "
                          "list is never read as clean" % path)
-    return names, hashes
+    return names, hashes, local_only
 
 
-def work_repo_names(github):
+def work_repo_names(github, say=on_stderr):
     """-> (Matcher, work owners, odd names) from the work repository list, this Mac's dev update
     registry and the work MacBook's project list, or raises CannotTell. Odd names are those that are
     not one plain token (a dot in them), which the Matcher cannot hold and odd_hit finds instead. The
-    Matcher also finds an organisation's domain (claude-config#2184)."""
-    projects, hashed_projects = work_mac_projects()
+    Matcher also finds an organisation's domain (claude-config#2184). say: where a local project
+    list that was not read is said (work_mac_project_sources)."""
+    projects, hashed_projects, local_only = work_mac_project_sources(say)
     raw, last = None, ""
     for tok in github.tokens():
         ok, out, err = github.run(["gh", "api", "-H", "Accept: application/vnd.github.raw",
@@ -411,13 +480,32 @@ def work_repo_names(github):
     owners = {o for o, _ in pairs}
     every = owners | {n for _, n in pairs if n}
     hashes = BUILT_IN | extra_hashes()
+    # The names nothing but the work MacBook's own list gave: neither the work repository list nor
+    # the registry holds them, so posting_to may leave one out (claude-config#4852).
+    local_only = frozenset(local_only - every)
     # Every project folder is a name, the one spelled as an organisation's login without its hyphens
     # included: it is a work project, so it is refused as a plain word too, not only as a domain
     # (claude-config#2190, reversing #2184 for project folders only).
     every |= set(projects)
     plain = {n for n in every if TOKEN.fullmatch(n)}
     odd = sorted(every - plain)
-    return Matcher(hashes, set(), plain, domains=True, project_hashes=hashed_projects), owners, odd
+    return (Matcher(hashes, set(), plain, domains=True, project_hashes=hashed_projects, local=local_only),
+            owners, odd)
+
+
+def posting_to(matcher, odd, full):
+    """-> (Matcher, odd names) for text posted to the repository full, "owner/name"
+    (claude-config#4852). The repository a call posts to is not a work name for being a checkout on
+    the work MacBook's own project list: the personal repository this configuration lives in is on
+    it. Only a name that list alone gave is left out (Matcher.local); one the hashes, the work
+    repository list, the registry or the work MacBook's block in the public CLAUDE.md holds is
+    matched as before."""
+    name = (full or "").rsplit("/", 1)[-1].strip().lower()
+    if not name or name not in matcher.local:
+        return matcher, odd
+    return (Matcher(matcher.hashes, matcher.owners, set(matcher.names) - {name}, matcher.domains,
+                    matcher.project_hashes, matcher.local - {name}),
+            [n for n in odd if n != name])
 
 
 def odd_hit(text, odd):
@@ -436,14 +524,18 @@ class Matcher:
     written as a domain (claude-config#2184), passed by work_repo_names and, among files, for
     README.md and DESIGN.md at the root only (claude-config#2252), never for any other file.
     project_hashes: sha256 of further names matched as names are (the hashed work MacBook projects,
-    claude-config#2112), kept apart from hashes, which the publish gate reads as organisations."""
+    claude-config#2112), kept apart from hashes, which the publish gate reads as organisations.
+    local: which of the names only the work MacBook's own project list gave, plain or odd, for
+    posting_to (claude-config#4852); it matches nothing itself."""
 
-    def __init__(self, hashes, owners, names=frozenset(), domains=False, project_hashes=frozenset()):
+    def __init__(self, hashes, owners, names=frozenset(), domains=False, project_hashes=frozenset(),
+                 local=frozenset()):
         self.hashes = hashes
         self.owners = owners
         self.names = names
         self.domains = domains
         self.project_hashes = project_hashes
+        self.local = local
         self.cache = {}
 
     def domain(self, text):

@@ -11098,6 +11098,17 @@ and again only when the answer changes. That record holds a hash of the answer, 
 because on the work MacBook the paths name work repositories. Tests point it elsewhere with
 `TRUSTED_PATHS_SETTINGS_FILE`. Suites: `test-check-trusted-paths.sh`, `test-project-list-nudge.sh`.
 
+Each Mac's own project list, `~/.claude/projects.local.txt`, says which Mac it lists on a line
+`Mac: <short hostname>` (#4852). The work name guard reads its entries as work names only where
+that line names the work MacBook, so the personal MacBook's own projects are never taken for work
+names. `hooks/lib/write-project-list-local.sh` writes the line, and it and
+`hooks/check-project-list.sh` add it above everything a file without one held, saying so. A file
+that names another Mac, or whose lines do not name one Mac, is exit 9 from the check and exit 6 from
+the writer, which leave it as it is: change the line where the entries are this Mac's projects, or
+move the file away and run the writer. The writer exits 5 and writes nothing on a Mac whose
+projects the public CLAUDE.md lists. Suites: `test-check-project-list.sh`,
+`test-write-project-list-local.sh`, `test-work-names.sh`, `test-work-names-publish.sh`.
+
 ## Tests
 
 ```bash
