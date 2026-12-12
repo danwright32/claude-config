@@ -460,12 +460,18 @@ def baseline():
 
 
 def not_judged():
-    """The three places the guard writes a change down and never refuses it: a reviewer's throwaway
-    branch, a repository under a system temp folder, and an agent in a linked worktree on no branch."""
+    """The three places the guard writes a change down and never refuses it: a reviewer's branch
+    (one ending -throwaway, or any under review/), a repository under a system temp folder, and an
+    agent in a linked worktree on no branch."""
     f = on_branch('throwaway-branch', 'probe-12-throwaway')
     calls = f.session('one', [write_step(os.path.join(f.repo, 'new.txt'))])
     check('a branch ending -throwaway: a change there goes through and is written down as not judged, a reviewer branch',
           len(calls) == 1 and f.has('new.txt') and [e.get('why') for e in f.events('not-judged')] == ['reviewer-branch'] and not f.events('held'), f.events())
+    f.git('checkout', '-q', '-b', 'review/12-1-lab-clean')
+    calls = f.session('two', [write_step(os.path.join(f.repo, 'lab.txt'))])
+    check('a branch under review/ that does not end -throwaway: a change there goes through and is written down as not judged, a reviewer branch',
+          len(calls) == 1 and f.has('lab.txt') and [(e.get('why'), e.get('subject', '').endswith('@review/12-1-lab-clean')) for e in f.events('not-judged')][1:] == [('reviewer-branch', True)]
+          and not f.events('held'), f.events())
     temp = os.environ.get('BIB_PROOFS_TEMP')
     if temp:
         t = on_branch('temp-repository', root=temp)

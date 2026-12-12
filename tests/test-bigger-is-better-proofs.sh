@@ -20,8 +20,9 @@
 # claims, each refused; a dispatch that names no issue refused; one agent investigating two items,
 # where a pick on one passes no builder of the other; the merge hold; the away release; the failure
 # line, with git broken and with git too slow to answer; the off switch; the baseline; the
-# three places a change is written down and never refused (a branch ending -throwaway, a
-# repository under a system temp folder, an agent in a linked worktree on no branch); and the push
+# three places a change is written down and never refused (a reviewer's branch, one ending
+# -throwaway and one under review/, a repository under a system temp folder, an agent in a linked
+# worktree on no branch); and the push
 # of what an agent built in such a worktree, refused there on no branch and once put on a branch,
 # and not refused from a worktree made again at the same path.
 #
