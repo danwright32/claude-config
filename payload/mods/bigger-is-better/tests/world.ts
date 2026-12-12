@@ -726,6 +726,13 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
     // What GitHub lists as the pull requests that close an issue, by the issue's number, as its
     // GraphQL API answers for them; a string is the error gh fails that question with.
     closers?: Record<string, Record<string, unknown>[] | string>
+    // The branches GitHub holds a merged pull request for, as its GraphQL API answers a question
+    // that names branches; a string is the error gh fails that question with.
+    mergedHeads?: string[] | string
+    // The very text gh answers that question with, where it is not the answer it would read.
+    mergedAnswer?: string
+    // How many of those questions gh answers before it fails each later one.
+    mergedFailsAfter?: number
     // git failing to list a checkout's remotes.
     remotesFail?: boolean
     // The programs mod-kit's write reader does not know: asked about a command of one, it answers a run.
@@ -1098,6 +1105,19 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
       const head = argv.indexOf('--head')
       const listed = tctl.lists[head === -1 ? '*' : (argv[head + 1] as string)] ?? []
       return typeof listed === 'string' ? answer({ exitCode: tctl.listExit ?? 1, stdout: '', stderr: listed }) : answer(ok(JSON.stringify(listed)))
+    }
+    if (argv[0] === 'gh' && argv[1] === 'api' && argv[2] === 'graphql' && argv.some(a => a.includes('headRefName'))) {
+      counts.gh.push(argv)
+      const merged = tctl.mergedHeads ?? []
+      const before = counts.gh.filter(a => a[2] === 'graphql' && a.some(x => x.includes('headRefName'))).length - 1
+      if (typeof merged === 'string' || (tctl.mergedFailsAfter !== undefined && before >= tctl.mergedFailsAfter)) return answer({ exitCode: 1, stdout: '', stderr: typeof merged === 'string' ? merged : 'gh: HTTP 502' })
+      if (tctl.mergedAnswer !== undefined) return answer(ok(tctl.mergedAnswer))
+      // Each branch is handed over as a variable of the question, and answered under that variable's name.
+      const named = argv.flatMap((a, i) => {
+        const field = argv[i - 1] === '-f' ? /^(b\d+)=(.*)$/s.exec(a) : null
+        return field === null ? [] : [[field[1] as string, { totalCount: merged.includes(field[2] as string) ? 1 : 0 }] as const]
+      })
+      return answer(ok(JSON.stringify({ data: { repository: Object.fromEntries(named) } })))
     }
     if (argv[0] === 'gh' && argv[1] === 'api' && argv[2] === 'graphql' && argv.some(a => a.includes('closedByPullRequestsReferences'))) {
       counts.gh.push(argv)

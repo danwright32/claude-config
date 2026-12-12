@@ -17776,8 +17776,12 @@ starts it was set in. At the first session start on each Mac the guard gives a p
 already under way and says how many: a branch with commits its default branch lacks whose tip was
 committed in the 14 days before that start, or the branch of an open pull request whatever its age
 (Dan, 2026-12-12, #4185: "Count only branches with a commit in the last 14 days, plus open pull
-request branches (old merged branches get no pass)"). An older branch gets none, the line says how
-many there were, and work picked up again on one needs a pass like any new job. A Mac seeded
+request branches (old merged branches get no pass)"). An older branch gets none, and neither does a
+branch with a commit in those 14 days that GitHub holds a merged pull request for and no open one,
+since a branch merged by a squash days ago is a finished job. The line says how many there were of
+each, and work picked up again on one needs a pass like any new job. Where GitHub does not say
+which branches have a merged pull request, the branches with a recent commit keep their passes and
+the line names the repository. A Mac seeded
 before that rule is not seeded again and keeps the passes it was given. While that seeding is under way, for up to 10 minutes, a change held only for the
 lack of a pass is let through (`let-through`, `why: baseline-seeding`). The review script
 counts those beside the ones let through while asleep ("Let through where it would have held");

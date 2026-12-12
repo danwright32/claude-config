@@ -6,7 +6,10 @@
 // commits its default branch lacks and whose tip was committed in the BASELINE_RECENT_DAYS days
 // before the seeding, or the branch of an open pull request whatever its age. An older branch with
 // no open pull request gets no pass, since a branch merged by a squash still holds commits its
-// default branch lacks, and the run says how many there were. The repositories looked
+// default branch lacks, and neither does a branch with a recent tip that GitHub holds a merged pull
+// request for and no open one: its job is finished. The run says how many there were of each, and
+// where GitHub did not say which branches have a merged pull request, the branches with a recent
+// tip keep their passes and the repository is said. The repositories looked
 // in are the ones this Mac's sessions are known to work in: each folder the events file says a
 // session started in, each project of the Mac's project list, and the folder this session started
 // in. One whose main working tree is under a system temp folder is left out, since nothing there is
@@ -27,6 +30,7 @@ import type { EngineInterface } from 'claude-code'
 import { isReviewerBranch } from './agents.ts'
 import { GUARD_SAID } from './feature.ts'
 import { askAnyAccount, type GhRunner } from './mod-kit/ghaccounts.ts'
+import { isCount } from './kept-values.ts'
 import { isFields } from './offer-format-4.ts'
 import { GIT_MS, base, heldAt, iso, keepPass, live, seededKey, type Pass } from './passes.ts'
 import { DECISIONS, EVENTS, event, headlessOf, logged, readRecords } from './records.ts'
@@ -46,6 +50,8 @@ export const PROJECTS_FILE = '.claude/projects.local.txt'
 // The most open pull requests asked of one repository, and the longest gh is waited on for them.
 const PULLS_MAX = 200
 const GH_MS = 20_000
+// The most branches one question to GitHub names when asking which have a merged pull request.
+const MERGED_ASK = 100
 
 /** The folder of each project a project list names: a row that opens with a path in backticks, from the home folder or the root. */
 export const projectsIn = (text: string, home: string): string[] =>
@@ -59,20 +65,28 @@ const listed = (names: readonly string[]) => (names.length > 3 ? `${names.slice(
 
 /**
  * What Dan is told once the baseline is seeded: how many jobs got a pass, how many older branches
- * (`old`) got none, and what could not be read.
+ * (`old`) and how many branches whose pull request has merged (`merged`) got none, and what could
+ * not be read: `unchecked` names each repository GitHub did not say the merged pull requests of.
  */
-export const baselineSaid = (b: { jobs: number; old: number; repositories: number; unread: readonly string[]; unlisted: readonly string[] }): string => {
+export const baselineSaid = (b: { jobs: number; old: number; merged: number; repositories: number; unread: readonly string[]; unlisted: readonly string[]; unchecked: readonly string[] }): string => {
   const found =
     b.jobs > 0
-      ? `It gave a pass to the ${many(b.jobs, 'job', 'jobs')} already under way here, in ${many(b.repositories, 'repository', 'repositories')}, so none of them is held: each is a branch with a commit of its own in the last ${BASELINE_RECENT_DAYS} days, or with an open pull request. A job that starts from now on needs a pick.`
+      ? `It gave a pass to the ${many(b.jobs, 'job', 'jobs')} already under way here, in ${many(b.repositories, 'repository', 'repositories')}, so none of them is held: each is a branch with an open pull request, or with a commit of its own in the last ${BASELINE_RECENT_DAYS} days and no merged pull request. A job that starts from now on needs a pick.`
       : `It found no job already under way here, in ${many(b.repositories, 'repository', 'repositories')}, so it gave no pass.`
   const old =
     b.old > 0
       ? ` It gave no pass to the ${many(b.old, 'older branch', 'older branches')} there, which ${b.old === 1 ? 'has' : 'have'} no commit in the last ${BASELINE_RECENT_DAYS} days and no open pull request: work picked up again on ${b.old === 1 ? 'it' : 'one of them'} needs a pass first, like a job that starts now.`
       : ''
+  const merged =
+    b.merged > 0
+      ? ` It gave no pass to the ${many(b.merged, 'branch', 'branches')} there whose pull request has merged, though ${b.merged === 1 ? 'it has' : 'each has'} a commit in the last ${BASELINE_RECENT_DAYS} days: more work on ${b.merged === 1 ? 'it' : 'one of them'} needs a pass first, like a job that starts now.`
+      : ''
   const unread = b.unread.length ? ` It could not read the branches of ${listed(b.unread)}, so a job already under way there has no pass and is held until it is claimed or declared exempt.` : ''
   const unlisted = b.unlisted.length ? ` GitHub did not list the open pull requests of ${listed(b.unlisted)}, so only the branches with a commit in the last ${BASELINE_RECENT_DAYS} days got a pass there.` : ''
-  return `${GUARD_SAID} now refuses a first change that has no pass on this Mac. ${found}${old}${unread}${unlisted}`
+  const unchecked = b.unchecked.length
+    ? ` GitHub did not say which branches of ${listed(b.unchecked)} have a merged pull request, so every branch there with a commit in the last ${BASELINE_RECENT_DAYS} days got a pass, one whose pull request has merged included.`
+    : ''
+  return `${GUARD_SAID} now refuses a first change that has no pass on this Mac. ${found}${old}${merged}${unread}${unlisted}${unchecked}`
 }
 
 const firstLine = (text: string) => text.trim().split('\n')[0] ?? ''
@@ -143,10 +157,36 @@ type Job = { branch: string; why: 'recent-commit' | 'open-pull-request'; pr?: nu
 // One line of the branch listing: when the branch's tip was committed, in seconds, then its name.
 const LISTING = '%(committerdate:unix) %(refname:short)'
 
-// The jobs already under way in one repository at `now`, how many older branches got none, and
-// whether GitHub listed its open pull requests (true where it has no remote to ask). Throws where
-// git cannot list its branches, or gives a line the tip's commit time cannot be read from.
-async function jobsOf($: EngineInterface, r: Repository, now: number): Promise<{ jobs: Job[]; old: number; isListed: boolean }> {
+// Which of `branches` GitHub holds a merged pull request for. gh fills {owner} and {repo} in from
+// the repository of the folder it runs in, and each branch is handed over as a variable, so no
+// name is spelled into the question. Throws where gh does not answer, or its answer gives no count
+// for a branch: left out, that branch would read as not merged.
+async function mergedAmong(run: GhRunner, branches: readonly string[]): Promise<string[]> {
+  const merged: string[] = []
+  for (let from = 0; from < branches.length; from += MERGED_ASK) {
+    const asked = branches.slice(from, from + MERGED_ASK)
+    const names = asked.map((_, i) => `$b${i}:String!`).join(',')
+    const counts = asked.map((_, i) => `b${i}:pullRequests(headRefName:$b${i},states:MERGED){totalCount}`).join(' ')
+    const query = `query($owner:String!,$name:String!,${names}){repository(owner:$owner,name:$name){${counts}}}`
+    const r = await askAnyAccount(run, ['api', 'graphql', '-F', 'owner={owner}', '-F', 'name={repo}', ...asked.flatMap((branch, i) => ['-f', `b${i}=${branch}`]), '-f', `query=${query}`])
+    if ('failures' in r) throw new Error(firstLine(r.failures[0]?.stderr ?? '') || 'gh gave no reason')
+    const answer: unknown = JSON.parse(r.stdout)
+    const repository = isFields(answer) && isFields(answer.data) ? answer.data.repository : undefined
+    asked.forEach((branch, i) => {
+      const held = isFields(repository) ? repository[`b${i}`] : undefined
+      if (!isFields(held) || !isCount(held.totalCount)) throw new Error(`GitHub's answer does not say whether ${branch} has a merged pull request`)
+      if (held.totalCount > 0) merged.push(branch)
+    })
+  }
+  return merged
+}
+
+// The jobs already under way in one repository at `now`, how many older branches and how many
+// branches whose pull request has merged got none, whether GitHub listed its open pull requests,
+// and whether it said which branches have a merged one (both true where there is no remote to
+// ask). Throws where git cannot list its branches, or gives a line the tip's commit time cannot be
+// read from.
+async function jobsOf($: EngineInterface, r: Repository, now: number): Promise<{ jobs: Job[]; old: number; merged: number; isListed: boolean; isChecked: boolean }> {
   const git = (...args: string[]) => ran($, ['git', '--no-optional-locks', '-C', r.main, ...args], { timeoutMs: GIT_MS })
   const defaultBranch = r.defaultBranch ?? 'main'
   // Where origin names the default branch its copy there is compared, since the local one can lag it.
@@ -169,16 +209,19 @@ async function jobsOf($: EngineInterface, r: Repository, now: number): Promise<{
     else old.add(branch)
   }
   const remotes = await git('remote')
-  if (remotes.exitCode === 0 && remotes.stdout.trim() === '') return { jobs: [...jobs.values()], old: old.size, isListed: true }
+  if (remotes.exitCode === 0 && remotes.stdout.trim() === '') return { jobs: [...jobs.values()], old: old.size, merged: 0, isListed: true, isChecked: true }
+  const run: GhRunner = (argv, env) => ran($, argv, { cwd: r.main, timeoutMs: GH_MS, ...(env ? { env } : {}) })
+  const open = new Set<string>()
   let isListed = false
   try {
-    const run: GhRunner = (argv, env) => ran($, argv, { cwd: r.main, timeoutMs: GH_MS, ...(env ? { env } : {}) })
     const pulls = await askAnyAccount(run, ['pr', 'list', '--state', 'open', '--json', 'number,headRefName', '--limit', String(PULLS_MAX)])
     const rows: unknown = 'stdout' in pulls ? JSON.parse(pulls.stdout) : undefined
     if (Array.isArray(rows)) {
       isListed = true
       for (const row of rows) {
-        if (!isFields(row) || typeof row.headRefName !== 'string' || !isJob(row.headRefName) || jobs.has(row.headRefName)) continue
+        if (!isFields(row) || typeof row.headRefName !== 'string' || !isJob(row.headRefName)) continue
+        open.add(row.headRefName)
+        if (jobs.has(row.headRefName)) continue
         jobs.set(row.headRefName, { branch: row.headRefName, why: 'open-pull-request', ...(typeof row.number === 'number' ? { pr: row.number } : {}) })
         old.delete(row.headRefName)
       }
@@ -186,10 +229,26 @@ async function jobsOf($: EngineInterface, r: Repository, now: number): Promise<{
   } catch {
     // Said by the caller as pull requests GitHub did not list: the branches with a recent commit still count.
   }
-  return { jobs: [...jobs.values()], old: old.size, isListed }
+  // An open pull request keeps its branch's pass whatever merged from that branch before, so only
+  // the branches a recent commit alone would pass are asked about.
+  const recent = [...jobs.keys()].filter(branch => !open.has(branch))
+  let merged = 0
+  let isChecked = true
+  if (recent.length > 0) {
+    try {
+      for (const branch of await mergedAmong(run, recent)) {
+        jobs.delete(branch)
+        merged += 1
+      }
+    } catch {
+      // Said by the caller as merged pull requests GitHub did not say: every branch with a recent commit keeps its pass.
+      isChecked = false
+    }
+  }
+  return { jobs: [...jobs.values()], old: old.size, merged, isListed, isChecked }
 }
 
-type Count = { jobs: number; standing: number; ended: number; old: number }
+type Count = { jobs: number; standing: number; ended: number; old: number; merged: number }
 
 // One job's pass, kept unless its branch holds a pass already. Throws where the store fails.
 async function seedOne($: EngineInterface, r: Repository, job: Job, fresh: Omit<Pass, 'subject'>, count: Count): Promise<void> {
@@ -250,9 +309,10 @@ export async function seeded($: EngineInterface, cwd: string): Promise<void> {
 
     const { repositories, unplaced } = await repositoriesOf($, await placesOf($, cwd))
     const fresh: Omit<Pass, 'subject'> = { v: 1, kind: 'predates-guard', from: 'tool', at, session, headless: await headlessOf($), agent: null, lasting: true, used: at }
-    const count: Count = { jobs: 0, standing: 0, ended: 0, old: 0 }
+    const count: Count = { jobs: 0, standing: 0, ended: 0, old: 0, merged: 0 }
     const unread: string[] = []
     const unlisted: string[] = []
+    const unchecked: string[] = []
     const unkept: unknown[] = []
     for (const [root, why] of unplaced) {
       await fault($, `find the repository of ${base(root)}`, 'no job there was given a pass, and one already under way is held until it is claimed or declared exempt', new Error(why))
@@ -265,7 +325,9 @@ export async function seeded($: EngineInterface, cwd: string): Promise<void> {
         continue
       }
       if (!read.value.isListed) unlisted.push(base(r.main))
+      if (!read.value.isChecked) unchecked.push(base(r.main))
       count.old += read.value.old
+      count.merged += read.value.merged
       for (const job of read.value.jobs) {
         try {
           await seedOne($, r, job, fresh, count)
@@ -286,7 +348,7 @@ export async function seeded($: EngineInterface, cwd: string): Promise<void> {
       return true
     })
     if ('said' in finished || !finished.value) return
-    await event($, 'baseline', { ...count, days: BASELINE_RECENT_DAYS, repositories: repositories.length, unread: unread.length, unlisted: unlisted.length, unkept: unkept.length })
-    await $.ui.log(baselineSaid({ jobs: count.jobs, old: count.old, repositories: repositories.length, unread, unlisted }))
+    await event($, 'baseline', { ...count, days: BASELINE_RECENT_DAYS, repositories: repositories.length, unread: unread.length, unlisted: unlisted.length, unchecked: unchecked.length, unkept: unkept.length })
+    await $.ui.log(baselineSaid({ jobs: count.jobs, old: count.old, merged: count.merged, repositories: repositories.length, unread, unlisted, unchecked }))
   })
 }

@@ -12914,8 +12914,8 @@ in the issue.
   `loaded` line names, every project of `~/.claude/projects.local.txt` and the folder the
   session started in, and gives a pass of kind `predates-guard` to every local branch with
   commits its default branch lacks whose tip was committed in the 14 days before the seeding,
-  and to the head branch of every open pull request gh lists ("Which branches the baseline
-  counts" below).
+  unless GitHub holds a merged pull request for it, and to the head branch of every open pull
+  request gh lists ("Which branches the baseline counts" below).
   A folder under a system temp folder or no longer on disk is left out before mod-kit is asked
   about it, and a checkout git can name no main working tree for is said ("find the repository
   of ...") and named in the line's list of what could not be read. The start that took the
@@ -12948,6 +12948,29 @@ in the issue.
   the line to Dan says how many and that work picked up again on one needs a pass first. A
   `seeded` line's `why` is `recent-commit` or `open-pull-request`; a line written before this
   rule says `commits-ahead`.
+- **A branch whose pull request has merged gets no pass either.** The 14 days alone left most
+  of the old rule's passes standing here: on 2026-12-12 at 11:49 AM ET, 95 of this
+  repository's 128 local branches with commits `origin/main` lacks had a tip inside 14 days,
+  and GitHub held a merged pull request for 92 of those 95 (350 pull requests merged here in
+  those 14 days). So the session that carried out Dan's answer above ("old merged
+  branches get no pass") added, for him to confirm: a branch that would get a pass for a
+  recent commit alone gets none where GitHub holds a merged pull request whose head is that
+  branch name. That leaves 3 of the 95. An open pull request keeps its branch's pass whatever
+  merged from that name before, so only the branches with a recent tip and no open pull
+  request are asked about, and a repository with no remote, or with no such branch, is not
+  asked. One question names up to 100 branches (`MERGED_ASK`), each handed to
+  `gh api graphql` as a variable and counted with
+  `pullRequests(headRefName:, states: MERGED) { totalCount }`, through `askAnyAccount` like
+  the list of open pull requests, with no other helper between; the 95 here took one question
+  and 1.8 seconds. The match is by name, as the end of a pass at its pull request's merge is: a
+  branch name used again after an earlier merge gets no pass, and its work needs a claim or
+  an exemption. The `baseline` line counts these under `merged`, and the line to Dan says how
+  many. Where gh does not answer, or its answer gives no count for a branch it was asked
+  about, no branch of that repository is taken as merged: every branch there with a recent
+  commit keeps its pass, as when the open pull requests cannot be listed, the `baseline` line
+  counts the repository under `unchecked`, and the line to Dan names it and says a branch
+  whose pull request has merged may hold a pass there. The other direction, giving none of
+  them a pass, would hold every job in flight in that repository on a day GitHub was down.
 - **A Mac seeded before this rule keeps what it was given.** The baseline runs once on a Mac
   and is not run again for the new rule: the passes the older rule gave, old merged branches
   included, stand until each branch's pull request merges. A seeded pass is a lasting one,

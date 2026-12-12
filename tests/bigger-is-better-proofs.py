@@ -445,25 +445,65 @@ def off_switch():
     check('the off switch: the session is shown that the guard is switched off', 'is switched off for this session' in f.shown, f.shown[-600:])
 
 
+# gh, as far as the baseline asks it: no open pull request, and one merged pull request, from the
+# branch 15-merged-today. The question about merged pull requests hands each branch over as a field
+# named b0, b1 and so on, and is answered under those names. It writes each call down.
+GH_BASELINE_STAND_IN = r'''#!/bin/sh
+printf '%s\n' "$*" >> 'ASKED'
+case "$1 $2" in
+  "pr list") echo '[]'; exit 0 ;;
+  "api graphql")
+    counts=''
+    for word in "$@"; do
+      case "$word" in
+        b[0-9]*=15-merged-today) counts="$counts${counts:+,}\"${word%%=*}\":{\"totalCount\":1}" ;;
+        b[0-9]*=*) counts="$counts${counts:+,}\"${word%%=*}\":{\"totalCount\":0}" ;;
+      esac
+    done
+    echo "{\"data\":{\"repository\":{$counts}}}"; exit 0 ;;
+esac
+echo "gh stand in: nothing for: $*" >&2
+exit 1
+'''
+
+
 def baseline():
     """A job already under way at the guard's first start on a Mac gets a pass of its own kind, and its
     next change is not held. A branch whose tip was committed a month ago, with no pull request, gets
-    none, and a change there is held."""
+    none, and a change there is held. A branch committed to today whose pull request has merged gets
+    none either."""
     f = on_branch('baseline', '3-old-idea', seeded=False)
     f.write('old.txt', 'left a month ago\n')
     f.git('add', 'old.txt')
     long_ago = f'{int(time.time()) - 30 * 86400} +0000'
     f.git('commit', '-q', '-m', 'work left a month ago', env={'GIT_AUTHOR_DATE': long_ago, 'GIT_COMMITTER_DATE': long_ago})
+    f.git('checkout', '-q', '-b', '15-merged-today', 'main')
+    f.write('finished.txt', 'merged by a squash\n')
+    f.git('add', 'finished.txt')
+    f.git('commit', '-q', '-m', 'work whose pull request has merged')
     f.git('checkout', '-q', '-b', '14-under-way', 'main')
     f.write('started.txt', 'begun before the guard\n')
     f.git('add', 'started.txt')
     f.git('commit', '-q', '-m', 'work begun before the guard')
-    calls = f.session('one', [{'tool': 'Bash', 'input': {'command': 'sleep 2', 'description': 'Wait for the session start to finish'}}, write_step(os.path.join(f.repo, 'new.txt'))])
+    bins = os.path.join(f.dir, 'bin')
+    os.makedirs(bins)
+    asked = os.path.join(f.dir, 'gh-asked.txt')
+    with open(os.path.join(bins, 'gh'), 'w') as gh:
+        gh.write(GH_BASELINE_STAND_IN.replace('ASKED', asked))
+    os.chmod(os.path.join(bins, 'gh'), 0o755)
+    calls = f.session('one', [{'tool': 'Bash', 'input': {'command': 'sleep 2', 'description': 'Wait for the session start to finish'}}, write_step(os.path.join(f.repo, 'new.txt'))],
+                      env={'PATH': bins + ':' + os.environ['PATH']})
     seeded = f.events('baseline')
+    asks = open(asked).read().split('\n') if os.path.exists(asked) else []
     check('the baseline: the first start seeds one pass, for the one branch whose tip was committed in the last 14 days, counts the month old branch as one given none, and writes one line saying how many',
           len(seeded) == 1 and seeded[0].get('jobs') == 1 and seeded[0].get('old') == 1 and seeded[0].get('repositories') == 1, f.events())
     check('the baseline: the session is shown the line saying the guard now refuses, how many jobs got a pass and how many older branches got none',
           'now refuses a first change that has no pass on this Mac' in f.shown and 'gave no pass to the 1 older branch' in f.shown, f.shown[-900:])
+    merged_asks = [a for a in asks if a.startswith('api graphql ')]
+    check('the baseline: a branch committed to today whose pull request has merged gets no pass: gh is asked once about the two recent branches and not the month old one, the line counts one merged branch, and the session is shown it',
+          len(seeded) == 1 and seeded[0].get('merged') == 1 and seeded[0].get('unlisted') == 0 and seeded[0].get('unchecked') == 0
+          and len(merged_asks) == 1 and '=14-under-way ' in merged_asks[0] and '=15-merged-today ' in merged_asks[0] and '=3-old-idea ' not in merged_asks[0]
+          and 'gave no pass to the 1 branch there whose pull request has merged' in f.shown, [seeded, asks, f.shown[-900:]])
     check('the baseline: a change on the branch under way is not held', len(calls) == 2 and not calls[1]['error'] and f.has('new.txt') and not f.events('held'), [c['said'] for c in calls])
     f.git('checkout', '-q', '3-old-idea')
     calls = f.session('two', [write_step(os.path.join(f.repo, 'again.txt'))])
