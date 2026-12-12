@@ -51,6 +51,17 @@ exits "readings of known gaps alone measured no clock the probe stands on" 1 "$r
 
 # ---- the run's refusals ----
 : > "$WORK/fake.so"
+# On Linux the loader really preloads it into every program the tool starts, and refuses an empty
+# file, which the probe's loader check rightly fails on; there it is a real shared object with
+# nothing in it. macOS does not read LD_PRELOAD, so the empty file stands there.
+if [ "$(uname -s)" = Linux ]; then
+  printf 'int shifted_clock_test_stand_in;\n' > "$WORK/fake.c"
+  cc -shared -fPIC -o "$WORK/fake.so" "$WORK/fake.c" 2>&1 || {
+    echo "FAIL: $(basename "$0"): no C compiler made a loadable stand in library, so every probe here would fail on the loader, not on what it tests"
+    printf 'SUITE-RESULT passed=0 failed=1\n'
+    exit 1
+  }
+fi
 run(){ out="$(env "$@" bash "$TOOL" run 2>&1)"; rc=$?; }
 run CLOCK_SHIFT= CLOCK_SHIFT_SECONDS=31536000 FAKETIME_LIB="$WORK/fake.so"
 exits "a run with no shift named is refused" 2 "$rc" "$out"
@@ -93,7 +104,13 @@ GREEN="$WORK/green.sh"
 printf '#!/usr/bin/env bash\necho "ALL 3 SUITES PASSED"\n: > "%s/green-ran"\nexit 0\n' "$WORK" > "$GREEN"
 CRASH="$WORK/crash.sh"
 printf '#!/usr/bin/env bash\necho "killed"\nexit 137\n' > "$CRASH"
-base=(CLOCK_SHIFT=+365d CLOCK_SHIFT_SECONDS=31536000 FAKETIME_LIB="$WORK/fake.so" SHIFTED_CLOCK_ROOT="$R" SHIFTED_CLOCK_READER="$READER" GITHUB_STEP_SUMMARY="$WORK/summary")
+# Stand ins for a program AppArmor confines: one the preload loads into, which says nothing on
+# stderr, and one the loader refuses it in, which prints the loader's own words as glibc does.
+LOADS="$WORK/loads.sh"
+printf '#!/usr/bin/env bash\necho a-host-name\n' > "$LOADS"; chmod +x "$LOADS"
+REFUSES="$WORK/refuses.sh"
+printf '#!/usr/bin/env bash\necho "ERROR: ld.so: object '"'"'/home/runner/work/_temp/libfaketime/src/libfaketime.so.1'"'"' from LD_PRELOAD cannot be preloaded (cannot open shared object file): ignored." >&2\necho a-host-name\n' > "$REFUSES"; chmod +x "$REFUSES"
+base=(CLOCK_SHIFT=+365d CLOCK_SHIFT_SECONDS=31536000 FAKETIME_LIB="$WORK/fake.so" SHIFTED_CLOCK_ROOT="$R" SHIFTED_CLOCK_READER="$READER" SHIFTED_CLOCK_CONFINED="$LOADS" GITHUB_STEP_SUMMARY="$WORK/summary")
 
 : > "$WORK/summary"
 rm -f "$WORK/part-report/part-1.md"
@@ -285,6 +302,50 @@ probe "${base[@]}" CLOCK_SHIFT=
 exits "a probe with no shift named is refused" 2 "$rc" "$out"
 probe "${base[@]}" FAKETIME_LIB="$WORK/missing.so"
 exits "a probe with no preload library is refused" 2 "$rc" "$out"
+
+# ---- the preload loads into the programs AppArmor confines ----
+# On the runner image AppArmor lets hostname, locale and others map libraries only from the system's
+# own folders, so a preload left in the workspace is refused in them: the program runs on the real
+# clock and the loader's refusal lands in the output of whatever started it, where claude-sync's
+# watch log put it in place of the line its tests read.
+probe "${base[@]}"
+has "a probe says the preload loaded into each confined program it started" "loaded: the preload went into '$LOADS'" "$out"
+: > "$WORK/summary"
+probe "${base[@]}" SHIFTED_CLOCK_CONFINED="$REFUSES"
+exits "a probe where the loader refused the preload in a confined program fails" 1 "$rc" "$out"
+has "... naming the program and quoting the loader" "NOT LOADED: the loader refused the preload in '$REFUSES': ERROR: ld.so: object '/home/runner/work/_temp/libfaketime/src/libfaketime.so.1' from LD_PRELOAD cannot be preloaded" "$out"
+has "... on the job's summary too" "NOT LOADED: the loader refused the preload in '$REFUSES'" "$(cat "$WORK/summary")"
+probe "${base[@]}" SHIFTED_CLOCK_CONFINED="$LOADS"$'\n'"$REFUSES"
+exits "... and one refusal among several programs is enough to fail" 1 "$rc" "$out"
+probe "${base[@]}" SHIFTED_CLOCK_CONFINED="$WORK/no-such-program"
+exits "a confined program that is not on this machine fails the probe, since nothing was checked" 1 "$rc" "$out"
+has "... saying so" "'$WORK/no-such-program' is not on this machine" "$out"
+probe "${base[@]}" SHIFTED_CLOCK_CONFINED=
+exits "a probe given no confined program to start checked nothing, so it fails" 1 "$rc" "$out"
+rm -f "$WORK/green-ran"
+run "${base[@]}" SHIFTED_CLOCK_CONFINED="$REFUSES" SHIFTED_CLOCK_RUNNER="$GREEN"
+exits "a run whose preload a confined program refused fails" 1 "$rc" "$out"
+[ ! -e "$WORK/green-ran" ] && ok || bad "... before any suite runs"
+
+# ---- place: the libraries copied where every confined program may map them ----
+mkdir -p "$WORK/built/src"; : > "$WORK/built/no-statx.so"; : > "$WORK/built/src/libfaketime.so.1"
+place(){ out="$(bash "$TOOL" place "$@" 2>&1)"; rc=$?; }
+place "$WORK/built/no-statx.so:$WORK/built/src/libfaketime.so.1" "$WORK/usr/lib/shifted-clock"
+exits "place copies each library and passes" 0 "$rc" "$out"
+[ "$out" = "$WORK/usr/lib/shifted-clock/no-statx.so:$WORK/usr/lib/shifted-clock/libfaketime.so.1" ] && ok \
+  || bad "... printing the new list in the same order, as LD_PRELOAD takes it" "$out"
+[ -f "$WORK/usr/lib/shifted-clock/no-statx.so" ] && [ -f "$WORK/usr/lib/shifted-clock/libfaketime.so.1" ] && ok \
+  || bad "... and both are there" "$(ls -R "$WORK/usr" 2>&1)"
+place "$WORK/built/no-statx.so:$WORK/built/missing.so" "$WORK/usr/lib/other"
+exits "place refuses a list with a library that is not there" 2 "$rc" "$out"
+has "... naming it" "'$WORK/built/missing.so' is not a file" "$out"
+[ ! -e "$WORK/usr/lib/other" ] && ok || bad "... before copying any of them"
+place "$WORK/built/no-statx.so:$WORK/built/no-statx.so" "$WORK/usr/lib/twice"
+exits "place refuses two libraries of one name, which would land on one file" 2 "$rc" "$out"
+place "$WORK/built/no-statx.so" ""
+exits "place refuses an empty folder" 2 "$rc" "$out"
+place "" "$WORK/usr/lib/none"
+exits "place refuses an empty list" 2 "$rc" "$out"
 
 # ---- named suites, run at the shift and judged one by one ----
 suites(){ out="$(env "${base[@]}" "$@" bash "$TOOL" suites ${SUITES[@]+"${SUITES[@]}"} 2>&1)"; rc=$?; }

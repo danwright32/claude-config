@@ -17,6 +17,10 @@
 #   shifted-clock.sh build <folder>   build the pinned libfaketime and the statx stand in into
 #                                     <folder> and print their paths on stdout as LD_PRELOAD takes
 #                                     them (stand in first, colon between), nothing else
+#   shifted-clock.sh place <libraries> <folder>
+#                                     copy the libraries build printed into <folder> and print the
+#                                     new list; the workflow puts them under /usr/lib, where the
+#                                     programs AppArmor confines may load them
 #   shifted-clock.sh run              the probe, then the suites at the shift (a dealt part when
 #                                     HOOK_TESTS_PART is set), then each failed suite again at the
 #                                     real clock; needs CLOCK_SHIFT (libfaketime's FAKETIME, as +365d
@@ -24,7 +28,8 @@
 #                                     FAKETIME_LIB (the libraries build printed). A suite stopped at its
 #                                     time limit is named as stopped and not run again
 #   shifted-clock.sh probe            the probe alone, with the same three settings: exit 0 when the
-#                                     shift reached every core clock
+#                                     shift reached every core clock and the preload loaded into each
+#                                     confined program it starts
 #   shifted-clock.sh suites <path>... the probe, then each suite named (from the repository's root)
 #                                     on its own at the shift, each that did not pass judged as run
 #                                     judges a part's; the pull request job's check of chosen suites
@@ -64,6 +69,14 @@ TOLERANCE=120
 # The most failed suites one part runs again at the real clock. Past it the rest are named as not
 # run again, so a harness fault failing a whole part cannot hold the job to its timeout.
 MAX_RERUNS=5
+# Programs AppArmor confines on the runner image, one a line, each started as the suites start them.
+# A confined program may map libraries only from the system's own folders, so a preload anywhere
+# else is refused in it: the program runs on the real clock, and the loader's refusal lands in the
+# output of whatever started it. claude-sync's `hostname -s` put it on the first line of the watch
+# log, where three of its checks read something else (claude-config#4987). place puts the libraries
+# where they load, and the probe starts each of these to see that they did.
+CONFINED_PROGRAMS='hostname -s
+locale'
 
 say(){ echo "shifted-clock: $*" >&2; }
 
@@ -154,6 +167,30 @@ build(){
       || { say "the statx stand in did not build, so node's file times would stay on the real clock"; return 1; }
   fi
   printf '%s\n' "$dir/no-statx.so:$dir/src/libfaketime.so.1"
+}
+
+# place <libraries> <folder>: copies each library build printed into <folder> and prints the new
+# list, in the same order. The workflow places them under /usr/lib, the folders AppArmor's base rules
+# let every confined program map (its abstractions/base), so the preload loads into those programs
+# too; it runs this under sudo for that. Every entry is checked before any is copied.
+place(){
+  local list="${1:-}" dest="${2:-}" one rest names="" out=""
+  [ -n "$list" ] && [ -n "$dest" ] || { say "usage: shifted-clock.sh place <libraries, as build printed them> <folder>"; return 2; }
+  rest="$list:"
+  while [ -n "$rest" ]; do
+    one="${rest%%:*}"; rest="${rest#*:}"
+    [ -f "$one" ] || { say "place needs each library to be a file, and '$one' is not a file"; return 2; }
+    case ":$names:" in *":${one##*/}:"*) say "place was given two libraries named ${one##*/}, which would land on one file"; return 2 ;; esac
+    names="$names:${one##*/}"
+  done
+  mkdir -p "$dest" || { say "could not make $dest"; return 1; }
+  rest="$list:"
+  while [ -n "$rest" ]; do
+    one="${rest%%:*}"; rest="${rest#*:}"
+    cp "$one" "$dest/${one##*/}" && chmod 0644 "$dest/${one##*/}" || { say "could not copy $one into $dest"; return 1; }
+    out="${out:+$out:}$dest/${one##*/}"
+  done
+  printf '%s\n' "$out"
 }
 
 # The statx stand in's source: every other system call goes on to the real syscall.
@@ -276,16 +313,51 @@ shift_setup(){
   REAL_CLOCK=(env -u LD_PRELOAD -u FAKETIME -u FAKETIME_DONT_FAKE_MONOTONIC -u FAKE_UTIME -u SUITE_WALL_TIMEOUT -u SUITE_WALL_SCALE)
 }
 
+# preload_loads: starts each confined program (SHIFTED_CLOCK_CONFINED in place of CONFINED_PROGRAMS,
+# for the tests) under SHIFTED and reads what it says on stderr; 1, naming the program and quoting the
+# loader, when the loader refused the preload in one, and 1 when one is not on this machine or none
+# is named, since then nothing was checked.
+preload_loads(){
+  local list="${SHIFTED_CLOCK_CONFINED-$CONFINED_PROGRAMS}" cmd err line said bad=0 checked=0
+  while IFS= read -r cmd; do
+    [ -n "$cmd" ] || continue
+    if ! command -v "${cmd%% *}" > /dev/null 2>&1; then
+      echo "NOT LOADED: '$cmd' is not on this machine, so whether the preload loads into the programs AppArmor confines was not checked"
+      bad=1; continue
+    fi
+    checked=$((checked + 1))
+    err="$("${SHIFTED[@]}" bash -c "$cmd" 2>&1 > /dev/null)"
+    said=""
+    while IFS= read -r line; do
+      case "$line" in *"cannot be preloaded"*) said="$line"; break ;; esac
+    done <<< "$err"
+    if [ -n "$said" ]; then
+      echo "NOT LOADED: the loader refused the preload in '$cmd': $said A program it is refused in runs on the real clock and prints that line into the output of whatever started it, which no real date does. Put the libraries under /usr/lib with shifted-clock.sh place."
+      bad=1
+    else
+      echo "loaded: the preload went into '$cmd', a program AppArmor may confine"
+    fi
+  done <<< "$list"
+  if [ "$checked" -eq 0 ] && [ "$bad" -eq 0 ]; then
+    echo "NOT LOADED: no confined program was named, so whether the preload loads into them was not checked"
+    bad=1
+  fi
+  [ "$bad" -eq 0 ]
+}
+
 # probe_shift: reads every clock under SHIFTED and judges the readings; 1, saying so on the summary,
 # when the shift did not reach one the suites stand on.
 probe_shift(){
-  local readings verdict
+  local readings verdict loaded rc=0
   if [ -n "${SHIFTED_CLOCK_READER:-}" ]; then
     readings="$("${SHIFTED[@]}" bash "$SHIFTED_CLOCK_READER")"
   else
     readings="$("${SHIFTED[@]}" bash "$SELF" read)"
   fi
-  if ! verdict="$(printf '%s\n' "$readings" | judge)"; then
+  verdict="$(printf '%s\n' "$readings" | judge)" || rc=1
+  loaded="$(preload_loads)" || rc=1
+  verdict="$verdict"$'\n'"$loaded"
+  if [ "$rc" -ne 0 ]; then
     printf '%s\n' "$verdict"
     summary "The shift did not reach every clock the suites read, so no suite was run: a pass would have measured nothing."
     summary ""
@@ -453,10 +525,11 @@ case "${1:-}" in
   direction) shift; direction "$@" ;;
   deal) shift; deal "$@" ;;
   build) shift; build "$@" ;;
+  place) shift; place "$@" ;;
   read) read_clocks ;;
   judge) judge ;;
   run) run ;;
   probe) probe ;;
   suites) shift; suites "$@" ;;
-  *) say "usage: shifted-clock.sh direction <epoch second> [choice] | deal <file> | build <folder> | run | probe | suites <path>... | read | judge"; exit 2 ;;
+  *) say "usage: shifted-clock.sh direction <epoch second> [choice] | deal <file> | build <folder> | place <libraries> <folder> | run | probe | suites <path>... | read | judge"; exit 2 ;;
 esac
