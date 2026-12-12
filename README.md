@@ -5283,20 +5283,24 @@ records itself in that Mac's merged ledger and keeps the breaker, and a run wait
 another says once that it is not tested ahead of its turn (`ahead-off`) and builds nothing. The
 reuse step reads the same file from main for its `accounts`, so from this stage on a run started by
 hand with the ahead input on a `merge-line/` branch by `danwright32` or `dwright-pennie` can be
-stood on by a pull request run, or a push to main, of exactly its tree. Those are the accounts of
+stood on by a pull request run, or a push to main, of exactly its tree, when its commit is a merge
+of exactly two parents as the line's own trees are. Those are the accounts of
 the personal and the work MacBook, and the only authors and mergers of the 60 pull requests merged
 up to 2026-12-12. That is how the round trip (an ahead run, then a real run of the same tree
 standing on it) is seen by hand on GitHub before the second stage turns `testAhead` on, the order
-Dan chose on 2026-12-12 (claude-config#5018). `reuse_inputs` lists what the reuse decision executes
+Dan chose on 2026-12-12 (claude-config#5018: "Switch with testAhead off, prove the round trip by
+hand, then turn it on"). `reuse_inputs` lists what the reuse decision executes
 or reads, so a pull request that changes any of it is never tested ahead: every workflow file,
 `tools/ci-reuse-green-tree.sh`, the switch itself and `hooks/lib/reuse-outcome.sh`. The switch sets
-no `brake`, and no cap on CI slots is built in its place: Dan decided on 2026-12-12
-(claude-config#5018) that the spending brake does not apply in this repository, which is public, so
-its CI is free. The brake's code still runs with its defaults once the ahead test is on. Every run
+no `brake`: Dan's decision of 2026-12-12 (claude-config#5018) was "Accept that the brake does not
+apply here", the repository being public and its CI free. Every run
 here prices at 0 (two pull request runs priced on 2026-12-11: 140 runner minutes each, billed 0), so
-its net figure stays at 0 and never passes the tolerance. `tests/test-merge-line-switch.sh` holds
-the file to the line's own readers and to its stage, and the #5018 cases of
-`tools/test-ci-reuse-green-tree.sh` to the reuse step's reading of its accounts.
+the brake's net figure stays at 0 and never passes the tolerance. A run it cannot price would still
+hold the ahead test, so the second stage also adds a setting that turns the brake off and sets it
+off here (Dan, 2026-12-12, claude-config#5018: "Add an off setting in stage two").
+`tests/test-merge-line-switch.sh` holds the file to the line's own readers, to its stage and to the
+two accounts it lists, and the #5018 cases of `tools/test-ci-reuse-green-tree.sh` to the reuse
+step's reading of its accounts.
 
 A pull request whose branch is under `merge-line/`, where the line keeps the code it tests
 ahead of its turn, is never merged: the helper refuses it at its first look, in every repository,
@@ -12123,7 +12127,11 @@ by hand with the `ahead` input on a `merge-line/` branch. A run started ahead ne
 the input, the name `ahead <branch>` and a record saying `ahead=true` with that branch as its
 `ref=`, and must have been started, and never run again, by an account the `accounts` of main's
 `.claude/merge-ahead.json` lists, read at the moment of deciding; a switch that cannot be read or
-names none stands on no run by hand. A push to main may stand on one too (claude-config#4772):
+names none stands on no run by hand. Its commit must be a merge of exactly two parents, the shape
+the line builds (claude-config#5018): a run by hand has no pull request base, so the step that runs
+each changed suite section alone reads the change from the commit's first parent, and the tip of a
+branch of several commits had the sections its earlier commits changed never run alone. A push to
+main may stand on one too (claude-config#4772):
 after a line hit the pull request's own run stood on the ahead run, so the push stands on that
 same run, one hop and never two, since the tree was already proved there and a second full run
 would only repeat it. A push run, a scheduled run and any other run by hand are never stood on, so a pull request no

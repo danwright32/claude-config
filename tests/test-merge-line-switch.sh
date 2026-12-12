@@ -34,7 +34,7 @@ command -v jq > /dev/null 2>&1 || {
 }
 
 SWITCH="$ROOT/.claude/merge-ahead.json"
-MA="$ROOT/payload/hooks/lib/merge-ahead.sh"
+MA="${MERGE_AHEAD_UNDER_TEST:-$ROOT/payload/hooks/lib/merge-ahead.sh}"
 WORKFLOWS="$ROOT/.github/workflows"
 REUSE_HELPER="$ROOT/tools/ci-reuse-green-tree.sh"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/merge-line-switch.XXXXXX")" || { echo "FAIL: no throwaway folder"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
@@ -61,6 +61,10 @@ unset GHA_RUN GHA_FAKE_ALLOWANCE GH_ALLOWANCE_FLOOR 2> /dev/null || true
 export MWR_LINE_DIR="$WORK/line"
 R=acme/widget
 NOW=2000000000
+# Who the switch lists, sorted: the accounts of the personal and the work MacBook. An account
+# listed is one whose run started by hand a real run may stand on, so a change to the list is a
+# decision of its own and changes this line with it.
+ACCOUNTS="danwright32 dwright-pennie"
 
 n=0
 serve(){   # serve <switch text> -> a new fake GitHub whose main holds that switch
@@ -87,7 +91,8 @@ declares_ahead_real(){ ( eval "$DECLARES"; declares_ahead "$1" ) > /dev/null 2>&
 #   holds the reuse step, the run's name and the record a green run leaves);
 #   every file of this repository the reuse step of tests.yml runs;
 #   every file the reuse helper reads through the contents API;
-#   the one pattern both readers on the Mac judge a reuse line by.
+#   the file the line's script takes the pattern of a reuse line from, as its load_reuse_re names
+#   it: the readers on the Mac judge by it whether a run stood on another.
 reuse_reads(){
   local f
   for f in "$WORKFLOWS"/*; do [ -f "$f" ] && printf '.github/workflows/%s\n' "${f##*/}"; done
@@ -97,7 +102,9 @@ reuse_reads(){
   grep -oE 'contents/[^?" ]+' "$REUSE_HELPER" | sed 's|^contents/||' | sort -u | while IFS= read -r f; do
     [ -f "$ROOT/$f" ] && printf '%s\n' "$f"
   done
-  printf 'payload/hooks/lib/reuse-outcome.sh\n'
+  sed -n '/^load_reuse_re(){/,/^}/p' "$MA" | sed -n 's|^ *\. "\$LIB_DIR/\([A-Za-z0-9_.-]*\)".*|payload/hooks/lib/\1|p' | while IFS= read -r f; do
+    [ -f "$ROOT/$f" ] && printf '%s\n' "$f"
+  done
 }
 READS="$(reuse_reads)"
 
@@ -121,6 +128,8 @@ faults(){
   [ "$got" = "tick: off account-not-listed calls=1" ] || echo "with the ahead test on the switch is not one the line accepts: a tick answered '$got'"
   accounts="$(printf '%s' "$sw" | jq -r 'if (.accounts | type) == "array" then .accounts[] | strings else empty end' 2> /dev/null)"
   [ -n "$accounts" ] || echo "it lists no account"
+  got="$(printf '%s' "$sw" | jq -r 'if (.accounts | type) == "array" then .accounts | map(tostring) | sort | join(" ") else "not a list" end' 2> /dev/null)"
+  [ "$got" = "$ACCOUNTS" ] || echo "the accounts it lists are '$got', not '$ACCOUNTS'"
   while IFS= read -r a; do
     [ -n "$a" ] || continue
     serve "$on"
@@ -176,6 +185,9 @@ refuses "#5018 a switch naming no workflow is refused" '.workflows = []' "is not
 refuses "#5018 a workflow that is not in this repository is refused" '.workflows += ["no-such-workflow.yml"]' "no-such-workflow.yml is not a file"
 refuses "#5018 a workflow that does not declare the ahead input is refused" '.workflows += ["account-limits-app.yml"]' "account-limits-app.yml does not declare the ahead input"
 refuses "#5018 a switch listing no account is refused" '.accounts = []' "it lists no account"
+refuses "#5018 a switch listing another account in place of the two is refused" '.accounts = ["someone-else"]' "the accounts it lists are"
+refuses "#5018 a switch listing a third account is refused" '.accounts += ["a-third-account"]' "the accounts it lists are"
+refuses "#5018 a switch listing one of the two accounts alone is refused" '.accounts = ["danwright32"]' "the accounts it lists are"
 refuses "#5018 a switch with no reuse inputs is refused" 'del(.reuse_inputs)' "is not one the line accepts"
 refuses "#5018 a switch that lets a change to the reuse helper be tested ahead is refused" '.reuse_inputs -= ["tools/ci-reuse-green-tree.sh"]' "touching tools/ci-reuse-green-tree.sh"
 refuses "#5018 a switch that lets a change to a workflow be tested ahead is refused" '.reuse_inputs -= [".github/workflows/*"]' "touching .github/workflows/tests.yml"
