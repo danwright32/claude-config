@@ -912,7 +912,10 @@ test('a new session on the same old Claude Code is told once again, and the firs
   expect(tooOld(w)).toHaveLength(2)
   expect(lines(w, 'too-old').map(l => l.session)).toEqual(['s1', 's2'])
   expect(w.errors()).toHaveLength(2)
-  expect(w.logs).toHaveLength(2)
+  // This world's sessions run with the refusal switched off, and the second one, which no start
+  // was heard for, is told so at its first change.
+  expect(w.logs.filter(l => !l.includes('is switched off for this session'))).toHaveLength(2)
+  expect(w.logs.filter(l => l.includes('is switched off for this session'))).toHaveLength(1)
 })
 
 for (const [release, isOld] of [

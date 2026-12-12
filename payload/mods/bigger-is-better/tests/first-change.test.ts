@@ -471,6 +471,43 @@ for (const value of [undefined, '', '0'])
     expect(w.logs.filter(l => l.includes('switched off'))).toEqual([])
   })
 
+test('the off switch is read where the session starts: set after the start it switches nothing off for that session', KIT, async ($, on) => {
+  const env: Record<string, string> = {}
+  const w = treeWorld($, on, { env })
+  w.trees[APP] = onBranch('12-faster-report', [12])
+  await start($, w)
+  env.CLAUDE_BIGGER_IS_BETTER_OFF = '1'
+  expect((await edit(w, $)).deny).toContain('which has no pass')
+  expect((await edit(w, $, FILE, { agentId: 'a1' })).deny).toContain('which has no pass')
+  expect(lines(w, 'switched-off')).toEqual([])
+  expect(w.logs.filter(l => l.includes('switched off'))).toEqual([])
+})
+
+test('the off switch is read where the session starts: taken away after the start, the session stays off under the one line its start wrote and said', KIT, async ($, on) => {
+  const env: Record<string, string> = { CLAUDE_BIGGER_IS_BETTER_OFF: '1' }
+  const w = treeWorld($, on, { env })
+  w.trees[APP] = onBranch('12-faster-report', [12])
+  await start($, w)
+  delete env.CLAUDE_BIGGER_IS_BETTER_OFF
+  expect(await edit(w, $)).toEqual(RAN)
+  expect(held(w)).toEqual([])
+  expect(lines(w, 'switched-off')).toHaveLength(1)
+  expect(w.logs.filter(l => l.includes('switched off'))).toEqual([SWITCHED_OFF])
+})
+
+test('a session whose start did not read the off switch reads it at its first change, and writes and says that the guard is off before it lets anything through, once', KIT, async ($, on) => {
+  const w = await offWorld($, on, '1')
+  w.logs.length = 0
+  // A session no start of this load of the mod was heard for, as after the mod is loaded again mid session.
+  w.tctl.session = 's2'
+  expect(await edit(w, $)).toEqual(RAN)
+  expect(lines(w, 'switched-off')).toHaveLength(2)
+  expect(w.logs.filter(l => l.includes('switched off'))).toEqual([SWITCHED_OFF])
+  expect(await edit(w, $, `${APP}/src/other.ts`)).toEqual(RAN)
+  expect(lines(w, 'switched-off')).toHaveLength(2)
+  expect(w.logs.filter(l => l.includes('switched off'))).toEqual([SWITCHED_OFF])
+})
+
 test('R13: a hook Claude Code cut before the call ran refuses a call of each tool known to write, in the guard\'s name, and answers nothing for any other tool', async () => {
   const cut = Object.assign(() => ({ result: 'ran' }), { called: false, error: { kind: 'timeout' } })
   for (const tool of ['Edit', 'Write', 'NotebookEdit', 'MultiEdit', 'Bash']) {

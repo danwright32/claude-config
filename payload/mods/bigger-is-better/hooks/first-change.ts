@@ -26,7 +26,9 @@
 //   reason and a tool;
 // - a change held for the lack of a pass alone while this Mac's baseline is being seeded
 //   (baseline.ts `seedingNow`), with a `let-through` line the same way;
-// - every call of a session started with OFF_ENV set, which its start writes down and says.
+// - every call of a session started with OFF_ENV set, which its start writes down and says. The
+//   variable is read once for a session, where it starts. A session started from that one (a
+//   `claude` its Bash runs) inherits the variable and is off too, under a line of its own.
 //
 // A hook Claude Code cut refuses the call, through mod-kit's shared catch.
 //
@@ -70,33 +72,48 @@ const toolOf = (e: unknown): string => {
 /** What Dan is told at the start of a session the off switch is set in. */
 export const OFF_SAID = `${GUARD_SAID} is switched off for this session, because ${OFF_ENV} is set: it refuses no first change here, and still writes down what it would have held.`
 
-// What the session's environment last said of the off switch, kept for the hook's catch, which
-// cannot ask. Unread, the switch counts as not set, so a hook cut before any reading refuses.
-let off: boolean | undefined
+// What a session's start read of the off switch, kept for that session: the variable set or
+// taken away later switches nothing on or off in it. `session` is whose reading it is. The hook's
+// catch, which cannot ask, reads `isOff`: unread, the switch counts as not set, so a hook cut
+// before any reading refuses.
+let kept: { session: string; isOff: boolean } | undefined
 
-async function switchedOff($: EngineInterface): Promise<boolean> {
+// The switch read for this session and kept. Where it is set, a line in the events file, which
+// the weekly line counts, and one said to Dan, each once a session and ahead of the keeping, so no
+// call is let through by a switch nothing has said.
+async function readOff($: EngineInterface): Promise<boolean> {
+  const session = await $.session.id()
   // The engine takes the name of a variable only as a literal: OFF_ENV, spelled out.
   const value = await $.env.get('CLAUDE_BIGGER_IS_BETTER_OFF')
-  off = value !== undefined && value !== '' && value !== '0'
-  return off
+  const isOff = value !== undefined && value !== '' && value !== '0'
+  if (isOff && (await firstThisSession($, 'off-said'))) {
+    await event($, 'switched-off', { by: OFF_ENV })
+    await $.ui.log(OFF_SAID)
+  }
+  kept = { session, isOff }
+  return isOff
+}
+
+// A session this load of the mod heard no start of has no reading kept, and reads the switch at
+// its first change.
+async function switchedOff($: EngineInterface): Promise<boolean> {
+  return kept !== undefined && kept.session === (await $.session.id()) ? kept.isOff : readOff($)
 }
 
 /**
- * The feature's part of a session start: where the off switch is set, a line in the events file,
- * which the weekly line counts, and one said to Dan. Never throws.
+ * The feature's part of a session start: the off switch read for the session, and where it is
+ * set, a line in the events file and one said to Dan. Never throws.
  */
 export async function offSaid($: EngineInterface): Promise<void> {
   await step($, 'read whether it is switched off for this session', 'whether it refuses a first change here was not said at the start', async () => {
-    if (!(await switchedOff($))) return
-    await event($, 'switched-off', { by: OFF_ENV })
-    await $.ui.log(OFF_SAID)
+    await readOff($)
   })
 }
 
 /**
  * Whether a call is one this feature judges ahead of its run, which is what its hook's catch
- * refuses when the hook was cut. `isOff` is what the session's environment last said of the off
- * switch, undefined where it was never read.
+ * refuses when the hook was cut. `isOff` is what the session's start read of the off switch,
+ * undefined where it was never read.
  */
 export const judgesAhead = (e: unknown, isOff: boolean | undefined): boolean => isOff !== true && WRITES.has(toolOf(e))
 
@@ -284,5 +301,5 @@ export const firstChange = (on: On, _tool: OffersTool) => {
     return r
     // A cut hook refuses a call of a tool this feature judges. Any other call it only watches, so
     // there the catch answers nothing and the call goes on.
-  }).catch(($, e, next) => cutCall(GUARD, e, next, { mine: () => judgesAhead(e, off) }))
+  }).catch(($, e, next) => cutCall(GUARD, e, next, { mine: () => judgesAhead(e, kept?.isOff) }))
 }
