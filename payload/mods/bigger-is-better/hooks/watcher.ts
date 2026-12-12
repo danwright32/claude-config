@@ -725,6 +725,13 @@ async function heldForJudging($: EngineInterface, limitMs: number, end: End): Pr
   })
 }
 
+// The failure ahead of a call that is not judged once it has returned: one a guard beneath refused,
+// which did not run, or one that names no file. Never throws.
+async function droppedSaid($: EngineInterface, tool: string, id: string | null, agent: string | null, err: unknown, ran: boolean): Promise<void> {
+  await event($, 'unjudged', { tool, call: id, agent, when: 'ahead', ran, error: readable(err) })
+  await fault($, `judge ${a(tool)} ${tool} call before it ran`, ran ? 'the call was let through, and names no file to judge once it had returned' : 'the call was let through to the guards beneath, and did not run', err)
+}
+
 /**
  * A call that has been answered, taken for its judgment: one that was refused, one of the guard's
  * own tools, a known reader and one that names no path are dropped. The first change feature's
@@ -737,10 +744,14 @@ export function heard($: EngineInterface, e: unknown, wasRefused: boolean): void
   const id = typeof x.tool_use_id === 'string' ? x.tool_use_id : null
   const ahead = id !== null && aheadFailed.has(id) ? { err: aheadFailed.get(id) } : undefined
   if (id !== null) aheadFailed.delete(id)
-  if (wasRefused || tool.startsWith(OWN_TOOLS) || READS_ONLY.has(tool)) return
+  const agent = typeof x.agentId === 'string' ? x.agentId : null
   const input = toolArgs(x)
-  if (tool !== 'Bash' && pathsOf(input).length === 0) return
-  const call: Returned = { tool, id, input, agent: typeof x.agentId === 'string' ? x.agentId : null, started: false, leftSaid: false, until: { at: null, what: '' }, ...(ahead !== undefined ? { ahead } : {}) }
+  if (wasRefused || tool.startsWith(OWN_TOOLS) || READS_ONLY.has(tool) || (tool !== 'Bash' && pathsOf(input).length === 0)) {
+    // No judgment follows a call dropped here, so a failure ahead of it is written and said now.
+    if (ahead !== undefined) void droppedSaid($, tool, id, agent, ahead.err, !wasRefused)
+    return
+  }
+  const call: Returned = { tool, id, input, agent, started: false, leftSaid: false, until: { at: null, what: '' }, ...(ahead !== undefined ? { ahead } : {}) }
   returned.push(call)
   $.clock.after(0, () => judgedOnce($, call))
 }

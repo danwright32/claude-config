@@ -364,6 +364,19 @@ test('rule 5: a failure only the judgment ahead of the call met is still said, o
   expect(lines(w, 'unjudged')[0]).toMatchObject({ tool: 'Edit', call: 'c7', when: 'ahead' })
 })
 
+test('rule 5, R13: a failure ahead of a call another guard then refuses is still written and said, though the call never returned to be judged', KIT, async ($, on) => {
+  const w = await app($, on)
+  w.tctl.unreadable.push(APP)
+  w.tctl.denied = 'Blocked by another guard.'
+  expect((await edit(w, $)).deny).toBe('Blocked by another guard.')
+  expect(lines(w, 'unjudged')).toHaveLength(1)
+  expect(lines(w, 'unjudged')[0]).toMatchObject({ tool: 'Edit', call: 'c1', when: 'ahead', ran: false })
+  expect(failures(w)).toHaveLength(1)
+  expect(failures(w)[0]).toContain(`${FAILED}judge an Edit call before it ran`)
+  expect(failures(w)[0]).toContain('the call was let through to the guards beneath, and did not run')
+  expect(held(w)).toEqual([])
+})
+
 test('rule 5: a command that may change files behind a cd mod-kit could not follow is let through, and once the call has returned it is logged as not judged and said to Dan', KIT, async ($, on) => {
   const w = await app($, on)
   const command = 'cd "$WHERE" && make > build.log'
