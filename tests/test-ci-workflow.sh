@@ -2251,6 +2251,12 @@ shifted_clock_rules(){ # shifted_clock_rules <workflow> <tests.yml> -> "<rule>\t
     && grep -qF 'bash tools/shifted-clock.sh run' <<< "$parts" \
     && printf '#4987 each part builds the pinned libfaketime and runs its suites through tools/shifted-clock.sh\tok\n' \
     || printf '#4987 each part builds the pinned libfaketime and runs its suites through tools/shifted-clock.sh\tthe build or the run is missing\n'
+  # AppArmor lets the programs it confines map libraries only from the system's folders, so a preload
+  # left in the workspace is refused in them, and the loader's refusal lands in suites' output.
+  grep -qF 'sudo bash tools/shifted-clock.sh place "$lib" /usr/lib/shifted-clock' <<< "$probe" \
+    && grep -qF 'sudo bash tools/shifted-clock.sh place "$lib" /usr/lib/shifted-clock' <<< "$parts" \
+    && printf '#4987 the probe and each part places the preload under /usr/lib, where AppArmor lets confined programs load it\tok\n' \
+    || printf '#4987 the probe and each part places the preload under /usr/lib, where AppArmor lets confined programs load it\tthe probe or the parts leave it elsewhere\n'
   # Every tool the pull request checks install before the suites, installed the same way, read from
   # the parts job of tests.yml so a tool added there and not here is named (L96).
   while IFS= read -r line; do
@@ -2388,6 +2394,12 @@ else
   sc_refuses "no recorded start" "$TMPROOT/sc-start.yml" "first step records"
   sed '/shifted-clock.sh build/d' "$SHIFTED" > "$TMPROOT/sc-build.yml"
   sc_refuses "no libfaketime built" "$TMPROOT/sc-build.yml" "builds the pinned libfaketime"
+  sed '/shifted-clock.sh place/d' "$SHIFTED" > "$TMPROOT/sc-place.yml"
+  sc_refuses "the preload left in the workspace, where AppArmor refuses it" "$TMPROOT/sc-place.yml" "places the preload under /usr/lib"
+  sed 's#place "$lib" /usr/lib/shifted-clock#place "$lib" "$RUNNER_TEMP/placed"#' "$SHIFTED" > "$TMPROOT/sc-place-where.yml"
+  sc_refuses "the preload placed outside /usr/lib" "$TMPROOT/sc-place-where.yml" "places the preload under /usr/lib"
+  awk '/shifted-clock.sh place/ && !d { d = 1; next } { print }' "$SHIFTED" > "$TMPROOT/sc-place-one.yml"
+  sc_refuses "the preload placed by one job and not the other" "$TMPROOT/sc-place-one.yml" "places the preload under /usr/lib"
   sed '/npm ci --prefix tools\/typescript/d' "$SHIFTED" > "$TMPROOT/sc-tsc.yml"
   sc_refuses "the TypeScript compiler not installed" "$TMPROOT/sc-tsc.yml" "installs every tool"
   sed '/install-claude-code/d' "$SHIFTED" > "$TMPROOT/sc-claude.yml"

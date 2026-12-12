@@ -11278,8 +11278,10 @@ while the change is fresh (#4987):
   within two nights of merging (Dan's decision, 2026-12-11). The suites are dealt into parts by the
   runner's own deal, as the pull request checks deal them, and each part runs its share through
   `tools/shifted-clock.sh`, which builds a pinned libfaketime, with a small stand in put before it
-  that makes node read file times through `stat`, which the preload shifts, proves the shift reaches
-  every clock the suites read before running any, and runs each suite that failed again at the real
+  that makes node read file times through `stat`, which the preload shifts, places both under
+  `/usr/lib`, where AppArmor lets the programs it confines (`hostname`, `locale`) load them, proves
+  the shift reaches every clock the suites read and loads into those programs before running any,
+  and runs each suite that failed again at the real
   clock. The runner times every suite on `/proc/uptime` (`payload/hooks/lib/run-clock.sh`), which
   no preload moves, because bash's own clock reads real for a process's first seconds under the
   preload and shifted after (#4987). The

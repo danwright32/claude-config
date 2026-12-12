@@ -89,6 +89,9 @@ jobs:
       - name: Build the pinned libfaketime
         run: |
           lib="$(bash tools/shifted-clock.sh build "$RUNNER_TEMP/libfaketime")"
+          # Under /usr/lib, where AppArmor lets the programs it confines (hostname, locale) map
+          # libraries; left in the workspace the preload is refused in them (tools/shifted-clock.sh).
+          lib="$(sudo bash tools/shifted-clock.sh place "$lib" /usr/lib/shifted-clock)"
           echo "FAKETIME_LIB=$lib" >> "$GITHUB_ENV"
 
       # The probe first, which runs nothing when a clock did not move, then each suite at the shift.
@@ -190,6 +193,9 @@ jobs:
       - name: Build the pinned libfaketime
         run: |
           lib="$(bash tools/shifted-clock.sh build "$RUNNER_TEMP/libfaketime")"
+          # Under /usr/lib, where AppArmor lets the programs it confines (hostname, locale) map
+          # libraries; left in the workspace the preload is refused in them (tools/shifted-clock.sh).
+          lib="$(sudo bash tools/shifted-clock.sh place "$lib" /usr/lib/shifted-clock)"
           echo "FAKETIME_LIB=$lib" >> "$GITHUB_ENV"
 
       # The tools the suites need, installed as tests.yml's parts install them, so a suite that
