@@ -112,8 +112,9 @@ jobs:
           bash tools/report-mods-on-newest-claude-code.sh "$RUNNER_TEMP/mods-logs"
 
       # The nightly run at a shifted clock cannot say it did not run, so this run, on a schedule of
-      # its own, says it for it: when that night has not run for more than a day, it opens or
-      # comments on its one issue (tools/report-shifted-clock.sh), whatever the mods did here.
+      # its own, says it for it: when the latest night shifted-clock.yml's schedule names, at least
+      # an hour before this step, did not run, it opens or comments on its one issue
+      # (tools/report-shifted-clock.sh), whatever the mods did here.
       - name: Tell Dan when the nightly run at a shifted clock has stopped
         if: always()
         env:

@@ -123,11 +123,28 @@ report CONCLUSION=failure STUB_JOBS_JSON="$(jobs_json 1=success 2=failure 3=succ
 exits "a night with a part that left no summary is reported" 0 "$code" "$out"
 body="$(cat "$GH_LOG.body" 2>/dev/null)"
 has "... reading the run's own jobs" "actions/runs/7/jobs" "$(cat "$GH_LOG")"
-has "... naming the part that left none, and how its job ended" "part-2 left no summary: its job ended failure" "$body"
+has "... naming the part that left none, and how its job ended, in words" "part-2 left no summary: its job failed" "$body"
 has "... beside the parts whose suites all passed" "Every suite passed in part-1, part-3." "$body"
 report CONCLUSION=failure STUB_GH_FAIL=jobs bash "$REPORT" failed "$D"
 exits "jobs that cannot be listed still let the night be reported" 0 "$code" "$out"
 has "... saying a part that left nothing cannot be named" "Which parts ran could not be read" "$(cat "$GH_LOG.body" 2>/dev/null)"
+
+# A part stopped mid run (the job's time limit, a lost runner) has written its heading and nothing
+# under it: that is no summary, and the part is named as stopped.
+H="$WORK/heading"; mkdir -p "$H"; passed_part "$H/part-1.md"
+printf '### Suites with the clock a year ahead (FAKETIME=+365d)\n\n' > "$H/part-2.md"
+report CONCLUSION=failure STUB_JOBS_JSON="$(jobs_json 1=success 2=cancelled)" bash "$REPORT" failed "$H"
+body="$(cat "$GH_LOG.body" 2>/dev/null)"
+has "a part that wrote only its heading is named as stopped, with how its job ended" "part-2 left no summary: its job was canceled" "$body"
+lacks "... and its bare heading is not shown as if it were its summary" "part-2:" "$body"
+report CONCLUSION=failure STUB_GH_FAIL=jobs bash "$REPORT" failed "$H"
+has "... and with the jobs unreadable, it is named from the file alone" "part-2 left only its heading" "$(cat "$GH_LOG.body" 2>/dev/null)"
+
+# A part whose job passed but whose summary did not arrive: the summary is what failed.
+report CONCLUSION=failure STUB_JOBS_JSON="$(jobs_json 1=success 2=failure 3=success 4=success)" bash "$REPORT" failed "$D"
+body="$(cat "$GH_LOG.body" 2>/dev/null)"
+has "a passed part whose summary is missing says its summary could not be read" "part-4's summary could not be read, though its job passed" "$body"
+lacks "... never that its job ended success and its suites were not run" "ended success" "$body"
 
 # Seventeen clean parts and one with many failing suites: the clean ones take one line, and the
 # count of what was cut is the count of lines left out.

@@ -78,18 +78,39 @@ outcome(){
   esac
 }
 
+# how_ended <conclusion>: how a run or a job ended, as the end of a sentence about it.
+how_ended(){
+  case "$1" in
+    success) echo "passed" ;;
+    failure|timed_out) outcome "$1" ;;
+    cancelled) echo "was canceled" ;;
+    *) echo "ended $(outcome "$1")" ;;
+  esac
+}
+
+# summarized <file>: true when the part's summary says something under its heading. A part stopped
+# mid run has written the heading alone, which is no summary.
+summarized(){ [ -f "$1" ] && grep -v -e '^### ' -e '^[[:space:]]*$' "$1" | grep -q .; }
+
 # part_lines <reports folder>: what the issue says of each part. A part whose job ran and left no
 # summary is named from the run's own jobs (read from GitHub, never from the parts' summaries, which
 # are what it is missing); the parts whose suites all passed share one line; every other part's
 # summary follows in full. Sets PART_LINES and PART_DETAIL.
 part_lines(){
-  local reports="$1" jobs part how f passed="" missing="" detail="" rest
+  local reports="$1" jobs part how f passed="" missing="" detail="" rest named=" "
   if jobs="$(gha_gh api "repos/$GH_REPO/actions/runs/$RUN_ID/jobs?per_page=100" --paginate \
       --jq '.jobs[] | select(.name | startswith("suites part ")) | "\(.name | capture("^suites part (?<n>[0-9]+)").n) \(.conclusion // .status)"')"; then
     while read -r part how; do
       [ -n "$part" ] || continue
-      [ -f "$reports/part-$part.md" ] || missing="$missing
-part-$part left no summary: its job ended $how before its suites were judged, so they were not all run. The run's log says where it stopped."
+      summarized "$reports/part-$part.md" && continue
+      named="$named$part "
+      if [ "$how" = success ]; then
+        missing="$missing
+part-$part's summary could not be read, though its job passed: keeping or fetching it failed, so its suites are not named here. The run's log has them."
+      else
+        missing="$missing
+part-$part left no summary: its job $(how_ended "$how") before its suites were judged, so they were not all run. The run's log says where it stopped."
+      fi
     done < <(printf '%s\n' "$jobs" | sort -n -u)
     if [ -z "$jobs" ]; then
       missing="
@@ -102,6 +123,12 @@ Which parts ran could not be read from GitHub, so a part that left no summary is
   fi
   while IFS= read -r f; do
     [ -n "$f" ] || continue
+    if ! summarized "$f"; then
+      part="$(basename "$f" .md)"; part="${part#part-}"
+      [[ "$named" == *" $part "* ]] || missing="$missing
+part-$part left only its heading: it stopped before its suites were judged, so they were not all run. The run's log says where."
+      continue
+    fi
     rest="$(grep -v -e '^### Suites with the clock ' -e '^$' "$f")"
     if [ "$(printf '%s\n' "$rest" | grep -c .)" -eq 1 ] && [[ "$rest" == "Every suite passed with the clock "* ]]; then
       passed="$passed, $(basename "$f" .md)"
@@ -143,11 +170,7 @@ failed(){
   fi
   today="$(TZ=America/New_York date +%Y-%m-%d)"
   word="$(outcome "$CONCLUSION")"
-  case "$CONCLUSION" in
-    failure|timed_out) how="$word" ;;
-    cancelled) how="was canceled" ;;
-    *) how="ended $word" ;;
-  esac
+  how="$(how_ended "$CONCLUSION")"
   part_lines "$reports"
   # The shift each part names on its summary's first line; every part of a night runs the same one.
   clock="$(cat "$reports"/part-*.md 2>/dev/null | sed -n 's/^### Suites with the clock \(.*\) (FAKETIME=.*$/\1/p' | sed -n 1p)"

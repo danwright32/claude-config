@@ -2309,6 +2309,17 @@ shifted_clock_rules(){ # shifted_clock_rules <workflow> <tests.yml> -> "<rule>\t
   else
     printf '#4987 a night that did not run is said by the daily mods run\tits report job does not run tools/report-shifted-clock.sh absent always, with actions: read\n'
   fi
+  # The report names a part that left no summary by its job's name, so the name the parts job
+  # gives itself and the one the report matches must be one name.
+  local part_name report_code
+  part_name="$(sed -n 's/^    name: \(.*\)\${{ matrix\.part }}.*$/\1/p' <<< "$parts" | sed -n 1p)"
+  report_code="$(cat "${5:-$DIR/../tools/report-shifted-clock.sh}" 2>/dev/null)"
+  if [ -n "$part_name" ] && grep -qF "startswith(\"$part_name\")" <<< "$report_code" \
+     && grep -qF "capture(\"^$part_name(?<n>" <<< "$report_code"; then
+    printf '#4987 the report finds each part by the name its job gives itself\tok\n'
+  else
+    printf '#4987 the report finds each part by the name its job gives itself\tthe parts job is named [%s] before its number, and tools/report-shifted-clock.sh does not match jobs by that name\n' "$part_name"
+  fi
 }
 if [ ! -f "$SHIFTED" ]; then
   check "#4987 the nightly run at a shifted clock exists" "no $SHIFTED"
@@ -2404,6 +2415,11 @@ else
   sc_mods_refuses "a watch that cannot read the runs" "$TMPROOT/sc-noactions.yml"
   awk '/^      - / { if (s ~ /report-shifted-clock\.sh absent/) gsub(/\n        if: always\(\)/, "", s); printf "%s", s; s = "" } { s = s $0 "\n" } END { if (s ~ /report-shifted-clock\.sh absent/) gsub(/\n        if: always\(\)/, "", s); printf "%s", s }' "$MODS_WF" > "$TMPROOT/sc-notalways.yml"
   sc_mods_refuses "a watch skipped when the mods' own report fails" "$TMPROOT/sc-notalways.yml"
+  sed 's/^    name: suites part \${{ matrix\.part }}/    name: part ${{ matrix.part }}/' "$SHIFTED" > "$TMPROOT/sc-renamed.yml"
+  sc_refuses "parts renamed without the report" "$TMPROOT/sc-renamed.yml" "by the name its job gives itself"
+  sed 's/startswith("suites part ")/startswith("part ")/' "$DIR/../tools/report-shifted-clock.sh" > "$TMPROOT/sc-report-renamed.sh"
+  v="$(shifted_clock_rules "$SHIFTED" "$REAL" "$MODS_WF" "$SC_REPORT" "$TMPROOT/sc-report-renamed.sh" | grep -F "by the name its job gives itself" | cut -f2)"
+  [ -n "$v" ] && [ "$v" != ok ] && check "#4987 refused: a report matching parts by another name" ok || check "#4987 refused: a report matching parts by another name" "the rule said: ${v:-nothing}"
 fi
 # The cost ceiling of a dealt part is half the wall limit its suites were armed with, and
 # SUITE_WALL_TIMEOUT raises that limit (#4987). Only the night's run at a shifted clock may set it:
