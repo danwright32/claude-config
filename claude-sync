@@ -11994,7 +11994,7 @@ pull_from_repo_or_die(){
   if ! err="$(fetch_shared_branch "$branch" 2>&1)"; then
     die_transient "could not reach the shared repo to take in its head, so NOTHING was received and $changed. git said: ${err:-<no output>}"
   fi
-  if ! err="$(git -C "$SYNC_REPO" merge --ff-only -q "refs/remotes/origin/$branch" 2>&1)"; then
+  if ! err="$(git -C "$SYNC_REPO" "${SYNC_GIT_IDENTITY[@]}" merge --ff-only -q "refs/remotes/origin/$branch" 2>&1)"; then
     # What stands in the way, named from what was measured above, so the reader is not left to work
     # out from git's words alone whose edits these are and what clears them (claude-config#947).
     local in_way=""
@@ -14185,8 +14185,8 @@ do_sync(){
           keep_m="$(git -C "$SYNC_REPO" rev-list --count "$target..HEAD" 2>/dev/null || true)"
         fi
       fi
-      # Counted around the pull because git DROPS the autostash on a clean restore and
-      # KEEPS it on a conflicted one. See the check after the pull for why that matters.
+      # Counted around the rebase because git DROPS the autostash on a clean restore and
+      # KEEPS it on a conflicted one. See the check after the rebase for why that matters.
       stash_before="$(git -C "$SYNC_REPO" stash list 2>/dev/null | wc -l | tr -d ' ')"
       # With a target, a rebase onto it, which leaves the shared head out. Without one, a rebase onto
       # the shared head, fetched and named (fetch_shared_branch says why). --fork-point picks the
