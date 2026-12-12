@@ -68,7 +68,7 @@ import {
 import { pageOf } from './page.ts'
 import { DECISIONS, TooOld, event, headlessOf, logged, readRecords, replacedSaid, writePage, type Replaced } from './records.ts'
 import { keepReplaced } from './replaced.ts'
-import { fault, step } from './step.ts'
+import { fault, step, unkept } from './step.ts'
 import { TRIES, readAt, setAt, versioned } from './versions.ts'
 
 // The lists of the format a new offer is taken under, for the tool's schema and for whoever reads
@@ -910,20 +910,17 @@ export async function takeOffer($: EngineInterface, input: Record<string, unknow
   if ('said' in storing) {
     // Sending it again mends nothing on a Claude Code too old to keep his answer to it: the one
     // line said for that stands alone, and he is never asked for a choice nothing could keep.
-    if (storing.err instanceof TooOld) {
-      await event($, 'refused', { offer: id, agent, problem: 'too-old' })
-      return { deny: storing.said }
-    }
-    return { deny: `${storing.said} Send the offer again, and if it fails again tell Dan.` }
+    if (storing.err instanceof TooOld) await event($, 'refused', { offer: id, agent, problem: 'too-old' })
+    return unkept(storing, 'Send the offer again, and if it fails again tell Dan.')
   }
   if (storing.value !== undefined) return storing.value
   const replaced: Replaced[] = []
-  let unkept: string | undefined
+  let notKept: string | undefined
   if (replaces !== undefined) {
     const kept = await step($, `record that offer ${id} takes the place of the pick under offer ${replaces}`, 'that pick still counts as one nothing was built under', async () =>
       keepReplaced($, { offer: replaces, by: id, at: iso(await $.clock.now()), session: await $.session.id() }),
     )
-    if ('said' in kept) unkept = kept.said
+    if ('said' in kept) notKept = kept.said
     else replaced.push({ what: 'pick', offer: replaces })
   }
   const picker = pickerOf(offer)
@@ -943,7 +940,7 @@ export async function takeOffer($: EngineInterface, input: Record<string, unknow
       agent === null
         ? `${worded} Ask him now: call AskUserQuestion with ${HANDED} ${call}`
         : `Only the main session asks Dan: hand the id ${id} back in your report with both versions, and start no work on either. ${worded} The main session asks him by calling AskUserQuestion with ${HANDED} ${call}`,
-    ...(unkept !== undefined ? { unkept } : {}),
+    ...(notKept !== undefined ? { unkept: notKept } : {}),
   }
 }
 
