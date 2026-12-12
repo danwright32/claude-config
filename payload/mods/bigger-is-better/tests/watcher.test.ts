@@ -5,7 +5,7 @@ import { STORE_VERSIONS_SINCE } from '../hooks/versions.ts'
 import { MERGE_ASK_AGAIN_MS, SESSION_END_HOLD_MS, SESSION_END_KEPT_MS, TURN_END_HOLD_MS, TURN_END_KEPT_MS, behind, pathsOf, sessionEndLimit, turnEndLimit } from '../hooks/watcher.ts'
 import { TWO } from './fixtures.ts'
 import { API_MERGE_FIXTURES } from './mod-kit/tests/api-merge-fixtures.ts'
-import { APP, KIT, OLD_RELEASE, T0, answered, onBranch, start, treeWorld, type R, type T$, type TW } from './world.ts'
+import { APP, KIT, OLD_RELEASE, REFUSAL_OFF, T0, answered, onBranch, start, treeWorld, type R, type T$, type TW } from './world.ts'
 
 const CLAIM = 'mcp__bigger-is-better__claim'
 const COVER = 'mcp__bigger-is-better__cover'
@@ -18,9 +18,11 @@ const SMALL = { reason: 'small mechanical edit', why: 'renaming one helper in tw
 const DOCS = { ...SMALL, reason: 'notes or docs only', why: 'two typos in the guide' }
 
 const app = async ($: T$, on: Parameters<typeof treeWorld>[1], branch = '12-faster-report', issues = [12]) => {
-  const w = treeWorld($, on)
+  const w = treeWorld($, on, REFUSAL_OFF)
   w.trees[APP] = onBranch(branch, issues)
   await start($, w)
+  // The start's line saying the refusal is off is first-change.test.ts's to read.
+  w.logs.length = 0
   return w
 }
 const own = async ($: T$, name: string, input: object) => (await $.tool.call({ tool: name, tool_use_id: 't1', ...input } as never)) as R
@@ -784,11 +786,12 @@ test('a merge of a branch this session read no checkout on ends what the pull re
 })
 
 test("a merge run in another folder than the session's is read in that folder's checkout, and the passes of its pull request are ended", KIT, async ($, on) => {
-  const w = treeWorld($, on)
+  const w = treeWorld($, on, REFUSAL_OFF)
   const OTHER = '/w/billing'
   w.trees[APP] = onBranch('main')
   w.trees[OTHER] = onBranch('12-faster-report', [12], { main: OTHER, remote: 'git@github.com:sam/billing.git' })
   await start($, w)
+  w.logs.length = 0
   await answered($, w, 'o1')
   expect((await own($, CLAIM, { offer: 'o1', path: `${OTHER}/src/report.ts` })).deny).toBeUndefined()
   w.tctl.prs['34'] = { ...MERGED, closingIssuesReferences: [] }
@@ -817,11 +820,12 @@ for (const [form, merge, run] of [
   ['the merge helper', ['bash', HELPER, '34', '--repo', 'sam/billing', '--squash', '--delete-branch'], HELPER_RUN],
 ] as const)
   test(`a merge run in another checkout by ${form} is followed by a reading of git status there and in the session's checkout, each judged against its own checkout's pass, and only then is the merged pass ended`, KIT, async ($, on) => {
-    const w = treeWorld($, on)
+    const w = treeWorld($, on, REFUSAL_OFF)
     w.trees[APP] = onBranch('main', [], { status: ' M src/local.ts\n' })
     w.trees[BILLING] = onBranch('12-faster-report', [12], { main: BILLING, remote: 'git@github.com:sam/billing.git', status: OVER_THE_BAR })
     w.tctl.notKnown = ['(', 'gh', 'bash']
     await start($, w)
+    w.logs.length = 0
     expect((await own($, EXEMPT, { ...SMALL, path: `${BILLING}/src/report.ts` })).deny).toBeUndefined()
     w.tctl.prs['34'] = { ...MERGED, closingIssuesReferences: [] }
     const command = `( cd ${BILLING} && ${merge.join(' ')} )`
@@ -1206,11 +1210,12 @@ const sessionEnd = ($: T$, reason = 'other') => ($ as unknown as Ends).session.e
 const turnEnd = ($: T$, extra: object = {}) => ($ as unknown as Ends).turn.complete({ reason: 'answer', answer: 'done', durationMs: 5, isAborted: false, turnId: 't1', ...extra } as never)
 // A session with nobody at the prompt, or with somebody there.
 const appAt = async ($: T$, on: Parameters<typeof treeWorld>[1], isInteractive: boolean) => {
-  const w = treeWorld($, on)
+  const w = treeWorld($, on, REFUSAL_OFF)
   w.trees[APP] = onBranch('12-faster-report', [12])
   on('session.end', ($e, e) => ({ sessionId: (e as { sessionId: string }).sessionId }) as never)
   on('turn.complete', () => ({ text: 'done' }) as never)
   await start($, w, isInteractive)
+  w.logs.length = 0
   return w
 }
 // A call that has returned and is not judged: the timer behind it has not fired.

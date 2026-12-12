@@ -152,7 +152,7 @@ const NONE = { pairings: [] }
   n++; say('the review of a folder prints what the mod counts from the same lines, and exits 0', r.status === 0 && r.stdout === want, `${shown(r)} want=${want}`)
   const each = [
     'The mod loaded in 3 session starts.',
-    '  Held: not measured (nothing writes a hold line until the guard refuses a change).',
+    '  Held: 0.',
     '  Would have held, recording only: 2.',
     '    then an offer and a pick before the claim (a catch): 1',
     '    then a claim of an offer picked earlier (a late claim): 0',

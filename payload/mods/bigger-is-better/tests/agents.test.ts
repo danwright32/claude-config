@@ -5,6 +5,7 @@ import {
   DISPATCH_SCHEMA,
   HAND_BACK,
   REVIEWER_BRANCH_SHAPE,
+  THROWAWAY_ENDING,
   agentClaimProblem,
   dispatchKey,
   dispatchProblem,
@@ -44,7 +45,8 @@ const app = async ($: T$, on: Parameters<typeof treeWorld>[1], branch = 'worktre
 const passesKept = (w: TW) => w.kept('pass:')
 const dispatchesKept = (w: TW) => w.kept('dispatch:')
 const lines = (w: TW, kind: string) => w.events().filter(l => l.kind === kind)
-const held = (w: TW) => lines(w, 'would-have-held')
+// A change the guard refused, and one it let run and wrote down as one it would have held.
+const held = (w: TW) => w.events().filter(l => l.kind === 'held' || l.kind === 'would-have-held')
 const edit = (w: TW, $: T$, file = WT_FILE, extra: object = BUILDER) => w.call($, 'Edit', { file_path: file, old_string: 'a', new_string: 'b' }, extra)
 /** The main session records a dispatch for issue 15 under an offer Dan picked the bigger version of. */
 const dispatched = async ($: T$, w: TW, id = 'o1', issue = 15) => {
@@ -128,9 +130,14 @@ test("#4743 R2: a builder's claim from a worktree on no branch is kept under the
   expect(w.kept('claimed:')[0]).toMatchObject({ offer: 'o1', jobs: [{ subject: issueSubject(APP, 15) }] })
   await edit(w, $)
   expect(held(w)).toEqual([])
-  // The pass is that builder's: a change there by another agent, or by the main session, is under none.
-  await edit(w, $, WT_FILE, { agentId: 'a2' })
-  expect(held(w).map(l => [l.subject, l.why, l.agent])).toEqual([[`tree:${WT}`, 'no-pass', 'a2']])
+  // The pass is that builder's: a change there by the main session is under none and is refused.
+  // Another agent's is under none too, and an agent with no pass in a linked worktree on no branch
+  // is not judged.
+  expect((await edit(w, $, WT_FILE, {})).deny).toContain('which has no pass')
+  expect(held(w).map(l => [l.kind, l.subject, l.why, l.agent])).toEqual([['held', `tree:${WT}`, 'no-pass', null]])
+  expect(await edit(w, $, WT_FILE, { agentId: 'a2' })).toEqual({ result: 'ran beneath' })
+  expect(held(w)).toHaveLength(1)
+  expect(lines(w, 'not-judged').map(l => [l.subject, l.why, l.agent])).toEqual([[`tree:${WT}`, 'worktree-on-no-branch', 'a2']])
 })
 
 test("#4743 R2: a result is recorded for a builder's claim made on no branch, from a path in its worktree", KIT, async ($, on) => {
@@ -297,9 +304,11 @@ test('R7: the same builder with no dispatch record is told to stop and hand back
   expect(w.decisions().filter(l => l.kind === 'claimed')).toEqual([])
   expect(lines(w, 'claim-refused')).toHaveLength(1)
   expect(lines(w, 'claim-refused')[0]).toMatchObject({ why: 'no-dispatch', agent: 'a1', issue: 15 })
-  await edit(w, $)
+  const refused = await edit(w, $)
+  expect(refused.deny).toContain('which has no pass')
+  expect(refused.deny).toContain('build nothing and hand both versions of the job back')
   expect(held(w)).toHaveLength(1)
-  expect(held(w)[0]).toMatchObject({ subject: `${APP}@worktree-agent-a1`, why: 'no-pass', agent: 'a1' })
+  expect(held(w)[0]).toMatchObject({ kind: 'held', subject: `${APP}@worktree-agent-a1`, why: 'no-pass', agent: 'a1' })
 })
 
 test('a dispatch for one issue passes no builder that names another', KIT, async ($, on) => {
@@ -330,21 +339,28 @@ test('a reviewer on a throwaway branch is never judged, and each such branch is 
   expect(held(w)).toEqual([])
   expect(lines(w, 'not-judged')).toHaveLength(1)
   expect(lines(w, 'not-judged')[0]).toMatchObject({ subject: `${APP}@review/4246-2-throwaway`, why: 'reviewer-branch', tool: 'Edit', agent: 'a1' })
-  for (const judged of ['review/4246-2-throwaway-more', 'review/notes', 'my-review/4246-2-throwaway', 'review/x-2-throwaway']) {
-    w.trees[WT] = onBranch(judged, [], { gitdir: `${APP}/.git/worktrees/agent-a1` })
-    await edit(w, $)
+  // Any branch ending -throwaway is one, whatever comes before the ending.
+  for (const throwaway of ['my-review/4246-2-throwaway', 'review/x-2-throwaway']) {
+    w.trees[WT] = onBranch(throwaway, [], { gitdir: `${APP}/.git/worktrees/agent-a1` })
+    expect(await edit(w, $)).toEqual({ result: 'ran beneath' })
   }
-  expect(held(w).map(l => l.subject)).toEqual([`${APP}@review/4246-2-throwaway-more`, `${APP}@review/notes`, `${APP}@my-review/4246-2-throwaway`, `${APP}@review/x-2-throwaway`])
+  expect(held(w)).toEqual([])
+  expect(lines(w, 'not-judged').map(l => l.subject)).toEqual([`${APP}@review/4246-2-throwaway`, `${APP}@my-review/4246-2-throwaway`, `${APP}@review/x-2-throwaway`])
+  for (const judged of ['review/4246-2-throwaway-more', 'review/notes']) {
+    w.trees[WT] = onBranch(judged, [], { gitdir: `${APP}/.git/worktrees/agent-a1` })
+    expect((await edit(w, $)).deny).toContain('which has no pass')
+  }
+  expect(held(w).map(l => [l.kind, l.subject])).toEqual([
+    ['held', `${APP}@review/4246-2-throwaway-more`],
+    ['held', `${APP}@review/notes`],
+  ])
 })
 
-test('the reviewer branch rule is one shape, and the test of a branch is made from it', () => {
+test('the reviewer branch rule is an ending, taken from the one shape the review brief gives its branch', () => {
   expect(REVIEWER_BRANCH_SHAPE).toBe('review/<pull request or issue number>-<round>-throwaway')
-  expect(isReviewerBranch('review/4246-2-throwaway')).toBe(true)
-  expect(isReviewerBranch('review/7-r3-throwaway')).toBe(true)
-  expect(isReviewerBranch('review/4246-2-throwaway/x')).toBe(false)
-  expect(isReviewerBranch('review/-2-throwaway')).toBe(false)
-  expect(isReviewerBranch('review/4246--throwaway')).toBe(false)
-  expect(isReviewerBranch('xreview/4246-2-throwaway')).toBe(false)
+  expect(THROWAWAY_ENDING).toBe('-throwaway')
+  for (const branch of ['review/4246-2-throwaway', 'review/7-r3-throwaway', 'review/-2-throwaway', 'review/4246--throwaway', 'xreview/4246-2-throwaway', 'check/7-widget-throwaway', 'x-throwaway']) expect([branch, isReviewerBranch(branch)]).toEqual([branch, true])
+  for (const branch of ['review/4246-2-throwaway/x', 'review/4246-2-throwaway-more', 'review/4246-2-throwaways', 'throwaway', '-throwaway', 'throwaway/41', '']) expect([branch, isReviewerBranch(branch)]).toEqual([branch, false])
   expect(isReviewerBranch(null)).toBe(false)
 })
 
@@ -727,25 +743,25 @@ const ENTRY = { ...UPKEEP, decided: '2026-12-01', issue: 4300 }
 const fileOf = (...entries: unknown[]) => JSON.stringify({ v: 1, pairings: entries })
 const owedKept = (w: TW) => w.kept('owed:')
 const builderPasses = (w: TW) => passesKept(w).filter(p => p.agent === 'a1')
-/** Dan away, and offer o1 made in this session and released, which keeps question t1 for his return. */
-const releasedAway = async ($: T$, w: TW, id = 'o1') => {
-  w.tctl.place = 'away'
+/** The Mac asleep, and offer o1 made in this session and released, which keeps question t1 for his return. */
+const releasedAsleep = async ($: T$, w: TW, id = 'o1') => {
+  w.tctl.asleep = true
   expect((await offer($, TWO, id)).deny).toBeUndefined()
   expect((await tool($, RELEASE, { offer: id, path: APP })).deny).toBeUndefined()
 }
 /** An urgent patch declared in this session, which keeps question t1 for the deeper fix. */
 const declared = async ($: T$) => expect((await tool($, URGENT, { broken: BROKEN, path: APP })).deny).toBeUndefined()
 
-test('R9: while Dan is away, a dispatch under an offer this session released passes its builder the version he asked for and nothing of the bigger one, and his question stays owed', KIT_SCOPE_LIVE, async ($, on) => {
+test('R9: while the Mac is asleep, a dispatch under an offer this session released passes its builder the version he asked for and nothing of the bigger one, and his question stays owed', KIT_SCOPE_LIVE, async ($, on) => {
   const w = await app($, on)
-  await releasedAway($, w)
+  await releasedAsleep($, w)
   w.logs.length = 0
   const r = await tool($, DISPATCH, { issue: 15, released: 'o1', path: APP })
   expect(r.deny).toBeUndefined()
   expect(dispatchesKept(w)).toHaveLength(1)
   expect(dispatchesKept(w)[0]).toMatchObject({ v: 2, subject: issueSubject(APP, 15), issue: 15, released: 'o1', session: 's1', kindOfWork: 'number goal', whatItIsFor: 'internal tool screen' })
   expect(w.logs).toEqual(['Dispatching an agent to build as asked, with no pick of yours: Cache the report query for ten minutes. For issue #15 in app, offer o1, which waits for your return.'])
-  expect(w.decisions().filter(l => l.kind === 'dispatched')[0]).toMatchObject({ issue: 15, released: 'o1', absent: 'away', kindOfWork: 'number goal' })
+  expect(w.decisions().filter(l => l.kind === 'dispatched')[0]).toMatchObject({ issue: 15, released: 'o1', absent: 'asleep', kindOfWork: 'number goal' })
   expect(said(r)).toContain('Cache the report query for ten minutes')
   expect(said(r)).not.toContain('Precompute')
   w.logs.length = 0
@@ -757,7 +773,7 @@ test('R9: while Dan is away, a dispatch under an offer this session released pas
   expect(said(c)).toContain('nothing of the bigger one')
   expect(said(c)).not.toContain('Precompute')
   expect(w.logs).toEqual(['Building as asked, with no pick of yours: Cache the report query for ten minutes. For worktree-agent-a1 in app, issue #15, by a dispatched agent, offer o1, which waits for your return. This session only.'])
-  expect(w.decisions().filter(l => l.kind === 'released').at(-1)).toMatchObject({ offer: 'o1', issue: 15, agent: 'a1', absent: 'away', subject: `${APP}@worktree-agent-a1` })
+  expect(w.decisions().filter(l => l.kind === 'released').at(-1)).toMatchObject({ offer: 'o1', issue: 15, agent: 'a1', absent: 'asleep', subject: `${APP}@worktree-agent-a1` })
   expect(w.decisions().filter(l => l.kind === 'picked')).toEqual([])
   expect(owedKept(w)).toHaveLength(1)
   expect(owedKept(w)[0]).toMatchObject({ kind: 'released', offer: 'o1' })
@@ -766,19 +782,19 @@ test('R9: while Dan is away, a dispatch under an offer this session released pas
   expect(held(w)).toEqual([])
 })
 
-test('R9: once Dan is back a released offer dispatches nothing, even before he has answered it, and a dispatch made while he was away passes no builder', KIT_SCOPE_LIVE, async ($, on) => {
+test('R9: once Dan is back a released offer dispatches nothing, even before he has answered it, and a dispatch made while the Mac was asleep passes no builder', KIT_SCOPE_LIVE, async ($, on) => {
   const w = await app($, on)
-  await releasedAway($, w)
-  w.tctl.place = undefined
+  await releasedAsleep($, w)
+  w.tctl.asleep = false
   w.logs.length = 0
   const r = await tool($, DISPATCH, { issue: 15, released: 'o1', path: APP })
   expect(r.deny).toContain('Dan is at the prompt, so nothing is dispatched under the release of offer o1')
   expect(dispatchesKept(w)).toEqual([])
   expect(w.logs).toEqual([])
   expect(lines(w, 'dispatch-refused').map(l => l.why)).toEqual(['at-the-prompt'])
-  w.tctl.place = 'away'
+  w.tctl.asleep = true
   expect((await tool($, DISPATCH, { issue: 15, released: 'o1', path: APP })).deny).toBeUndefined()
-  w.tctl.place = undefined
+  w.tctl.asleep = false
   w.logs.length = 0
   const c = await tool($, CLAIM, { issue: 15, path: WT_FILE }, BUILDER)
   expect(c.deny).toContain('The guard cannot see that Dan is away now (what it read: ')
@@ -791,7 +807,7 @@ test('R9: once Dan is back a released offer dispatches nothing, even before he h
 
 test('R7: a release dispatches only an offer this session released and Dan has not answered', KIT_SCOPE_LIVE, async ($, on) => {
   const w = await app($, on)
-  w.tctl.place = 'away'
+  w.tctl.asleep = true
   expect((await offer($, TWO, 'o1')).deny).toBeUndefined()
   const notReleased = (await tool($, DISPATCH, { issue: 15, released: 'o1', path: APP })).deny
   expect(notReleased).toContain('Offer o1 was not released')
@@ -807,7 +823,7 @@ test('R7: a release dispatches only an offer this session released and Dan has n
 
 test('R7: Dan answering a released offer after its dispatch moves no builder onto the release', KIT_SCOPE_LIVE, async ($, on) => {
   const w = await app($, on)
-  await releasedAway($, w)
+  await releasedAsleep($, w)
   expect((await tool($, DISPATCH, { issue: 15, released: 'o1', path: APP })).deny).toBeUndefined()
   w.store['offer:o1'] = { ...(w.store['offer:o1'] as object), state: 'picked', picked: { picked: 'bigger', at: '2026-12-02T15:00:00.000Z', session: 's1' } }
   const c = await tool($, CLAIM, { issue: 15, path: WT_FILE }, BUILDER)
@@ -818,7 +834,7 @@ test('R7: Dan answering a released offer after its dispatch moves no builder ont
 
 test('R7: once Dan has answered the question a release kept, nothing is dispatched or claimed under that release, even with him away again', KIT_SCOPE_LIVE, async ($, on) => {
   const w = await app($, on)
-  await releasedAway($, w)
+  await releasedAsleep($, w)
   expect((await tool($, DISPATCH, { issue: 15, released: 'o1', path: APP })).deny).toBeUndefined()
   w.store['owed:t1'] = { ...(w.store['owed:t1'] as object), answer: { at: '2026-12-02T15:00:00.000Z', session: 's1', chose: 'bigger' } }
   w.logs.length = 0
@@ -836,7 +852,7 @@ test('R7: once Dan has answered the question a release kept, nothing is dispatch
 
 test('R7: an offer released again after Dan answered its first release dispatches and claims nothing, though the new release waits unanswered', KIT_SCOPE_LIVE, async ($, on) => {
   const w = await app($, on)
-  await releasedAway($, w)
+  await releasedAsleep($, w)
   expect((await tool($, DISPATCH, { issue: 15, released: 'o1', path: APP })).deny).toBeUndefined()
   w.store['owed:t1'] = { ...(w.store['owed:t1'] as object), answer: { at: '2026-12-02T15:00:00.000Z', session: 's1', chose: 'bigger' } }
   expect((await tool($, RELEASE, { offer: 'o1', path: APP }, { tool_use_id: 't2' })).deny).toBeUndefined()
@@ -853,7 +869,7 @@ test('R7: an offer released again after Dan answered its first release dispatche
 
 test('a builder under a release whose guard cannot read scope modes is told what was read, never that Dan is back', KIT_SCOPE_LIVE, async ($, on) => {
   const w = await app($, on)
-  await releasedAway($, w)
+  await releasedAsleep($, w)
   expect((await tool($, DISPATCH, { issue: 15, released: 'o1', path: APP })).deny).toBeUndefined()
   w.tctl.scopeFails = true
   const c = await tool($, CLAIM, { issue: 15, path: WT_FILE }, BUILDER)
@@ -960,9 +976,9 @@ test('R8: an urgent dispatch names a patch this session declared that still wait
   const unknownUrgent = (await tool($, DISPATCH, { issue: 18, urgent: 'q9', path: APP })).deny
   expect(unknownUrgent).toContain('No urgent patch is kept under question q9')
   expect(unknownUrgent).toContain('load it with ToolSearch first: query "select:mcp__bigger-is-better__urgent"')
-  await releasedAway($, w)
+  await releasedAsleep($, w)
   expect((await tool($, DISPATCH, { issue: 18, urgent: 't1', path: APP })).deny).toContain('No urgent patch is kept under question t1')
-  w.tctl.place = undefined
+  w.tctl.asleep = false
   expect((await tool($, URGENT, { broken: BROKEN, path: WT_FILE }, { tool_use_id: 'u1' })).deny).toBeUndefined()
   w.store['owed:u1'] = { ...(w.store['owed:u1'] as object), due: { at: '2026-12-02T15:00:00.000Z', by: 'merged' } }
   expect((await tool($, DISPATCH, { issue: 18, urgent: 'u1', path: APP })).deny).toContain('The urgent patch under question u1 has already merged')
@@ -1273,7 +1289,7 @@ test('what an agent branch is built under is kept while its pass stands, at any 
 
 test('R9: a released job an agent built that grew past the version asked for is logged at its merge, as the main session own is', KIT_SCOPE_LIVE, async ($, on) => {
   const w = await app($, on)
-  await releasedAway($, w)
+  await releasedAsleep($, w)
   expect((await tool($, DISPATCH, { issue: 15, released: 'o1', path: APP })).deny).toBeUndefined()
   expect((await tool($, CLAIM, { issue: 15, path: WT_FILE }, BUILDER)).deny).toBeUndefined()
   w.tctl.prs['34'] = { number: 34, state: 'OPEN', headRefName: AGENT_BRANCH, closingIssuesReferences: [], additions: 900, deletions: 0, changedFiles: 3, files: [{ path: 'src/report.ts', additions: 900, deletions: 0, changeType: 'MODIFIED' }] }
@@ -1327,7 +1343,7 @@ const ROUTE_SETUP: Record<string, ($: T$, w: TW) => Promise<object>> = {
     return { offer: 'o1' }
   },
   released: async ($, w) => {
-    await releasedAway($, w)
+    await releasedAsleep($, w)
     return { released: 'o1' }
   },
   urgent: async $ => {

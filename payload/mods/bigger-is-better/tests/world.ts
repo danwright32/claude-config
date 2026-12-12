@@ -159,8 +159,8 @@ export const atRest = <T,>(kept: T): T => {
 }
 /** The bytes the engine keeps of what one process prints; a longer print comes back cut and marked. */
 export const ENGINE_KEEPS = 4_194_304
-/** `dir` is what CLAUDE_BIGGER_IS_BETTER_DIR names for the run; unset, the files are kept under HOME. */
-export type Init = { dir?: string; home?: string }
+/** `dir` is what CLAUDE_BIGGER_IS_BETTER_DIR names for the run; unset, the files are kept under HOME. `env` is every other variable the run has set. */
+export type Init = { dir?: string; home?: string; env?: Record<string, string> }
 type Sent = { questions?: { question: string; header: string; options: { label: string; description: string }[] }[]; metadata?: unknown }
 type StoreAsk = { key: string; value?: unknown; isVersioned?: true; ifVersion?: number }
 /**
@@ -262,7 +262,7 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
   // Every process the guard asked ps about, by number.
   const looked: number[] = []
   const clock = mock.clock(on, { now: T0 })
-  on('env.get', ($, e) => ({ value: e.name === 'HOME' ? home || undefined : e.name === 'CLAUDE_BIGGER_IS_BETTER_DIR' ? init.dir : undefined }) as never)
+  on('env.get', ($, e) => ({ value: e.name === 'HOME' ? home || undefined : e.name === 'CLAUDE_BIGGER_IS_BETTER_DIR' ? init.dir : init.env?.[e.name] }) as never)
   on('session.id', () => ({ value: ahead.session?.() ?? ctl.session ?? 's1' }) as never)
   on('session.cwd', () => ({ value: ctl.cwd ?? '/w/app' }) as never)
   on('session.version', () => (ctl.release === null ? { deny: 'the release could not be read' } : { value: { version: ctl.release ?? RELEASE } }) as never)
@@ -574,6 +574,11 @@ export type Tree = { main: string; head: string; gitdir?: string; defaultBranch:
 export const STAND_IN = 'ref: refs/heads/.invalid\n'
 
 export const APP = '/w/app'
+/**
+ * A run with the refusal at the first change switched off, for a test of what the guard writes down
+ * about a change that ran with no pass: with the refusal on, that change never runs.
+ */
+export const REFUSAL_OFF: Init = { env: { CLAUDE_BIGGER_IS_BETTER_OFF: '1' } }
 /** A checkout of an invented app on a branch naming issue 12. */
 export const onBranch = (branch: string, issues: number[] = [], over: Partial<Tree> = {}): Tree => ({
   main: APP,
@@ -1099,13 +1104,13 @@ export const night = async ($: T$, on: On, n: number) => {
   const w = treeWorld($, on)
   w.trees[APP] = onBranch('12-faster-report', [12])
   await start($, w)
-  w.tctl.place = 'away'
+  w.tctl.asleep = true
   const offered = await offer($, TWO, 'o1')
   if (offered.deny !== undefined) throw new Error(`the night's offer was refused: ${offered.deny}`)
   const released = (await $.tool.call({ tool: 'mcp__bigger-is-better__release', tool_use_id: 't1', offer: 'o1', path: `${APP}/src/report.ts` } as never)) as R
   if (released.deny !== undefined) throw new Error(`the night's release was refused: ${released.deny}`)
   w.trees[APP] = onBranch('12-faster-report', [12], { commits: [new Date(T0).toISOString()] })
-  w.tctl.place = undefined
+  w.tctl.asleep = false
   await end($, w)
   const first = w.store['owed:t1'] as { parts: { about: { what: string } } }
   const made = w.store['offer:o1'] as { offer: Record<string, unknown> }

@@ -95,10 +95,23 @@ test('the review says what it counted: each file by its lines, the days in US Ea
   expect(out).toContain('The mod loaded in 10 session starts.')
 })
 
-test('a hold line nothing has written prints as not measured, never as zero', () => {
-  expect(NOT_WRITTEN_YET).toContain('held')
-  expect(printed()).toContain('  Held: not measured (nothing writes a hold line until the guard refuses a change).')
-  expect(printed().some(l => l.startsWith('  Held: 0'))).toBe(false)
+test('with no hold line in the records holds print as zero: the guard refuses a first change with no pass and writes each one down, so no line is no hold', () => {
+  expect(NOT_WRITTEN_YET).not.toContain('held')
+  expect(printed()).toContain('  Held: 0.')
+  expect(printed().some(l => l.includes('Held: not measured'))).toBe(false)
+})
+
+test('a session started with the off switch set is counted in its window, printed by the review, and named by the weekly line as something to look into', () => {
+  const off = (at: number, session: string) => [rec('loaded', at, session, { cwd: '/w/app' }), rec('switched-off', at, session, { by: 'CLAUDE_BIGGER_IS_BETTER_OFF' })]
+  const events = read([...off(NOW - 9 * DAY, 's0'), ...off(NOW - 2 * DAY, 's1'), ...off(NOW - DAY, 's2'), rec('loaded', NOW - HOUR, 's3', { cwd: '/w/app' })])
+  const records: Records = { decisions: MISSING, events, errors: MISSING }
+  expect(tally(records, NONE_EXEMPT, { now: NOW, since: NOW - 7 * DAY }).switchedOff).toBe(2)
+  expect(tally(records, NONE_EXEMPT, { now: NOW }).switchedOff).toBe(3)
+  expect(printed(records, NONE_EXEMPT, NOW - 7 * DAY)).toContain('Its refusal at the first change was switched off in 2 of those session starts (CLAUDE_BIGGER_IS_BETTER_OFF was set).')
+  expect(printed().some(l => l.includes('switched off'))).toBe(false)
+  expect(weeklyLine(records, NOW)).toBe(
+    'Bigger is better guard, the last 7 days on this Mac: 2 session starts with its refusal at the first change switched off (CLAUDE_BIGGER_IS_BETTER_OFF was set). Ask this session to run the review and go through these with you: node --experimental-strip-types --no-warnings ~/.claude/hooks/lib/bigger-is-better-review.mjs',
+  )
 })
 
 test('what followed each would have held line is counted by the session and subject it was written for, once however many tools were held', () => {

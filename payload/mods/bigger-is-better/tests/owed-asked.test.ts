@@ -158,14 +158,14 @@ test('a deeper fix question asked before its patch is seen to merge says so, and
 
 // ---- On return ----
 
-/** Dan away, an offer made and released as asked, and Dan back. `commits` holds when each commit on the branch was made. */
+/** The Mac asleep, an offer made and released as asked, and Dan back. `commits` holds when each commit on the branch was made. */
 const released = async ($: T$, on: Parameters<typeof treeWorld>[1], input: object, commits: string[] = [], over: object = {}) => {
   const w = await app($, on, '12-faster-report', [12])
-  w.tctl.place = 'away'
+  w.tctl.asleep = true
   expect((await offer($, input, 'o1')).deny).toBeUndefined()
   expect((await tool($, RELEASE, { offer: 'o1', path: FILE })).deny).toBeUndefined()
   w.trees[APP] = onBranch('12-faster-report', [12], { commits, ...over })
-  w.tctl.place = undefined
+  w.tctl.asleep = false
   return w
 }
 const BUILT = [iso(T0)]
@@ -175,14 +175,14 @@ test('R1, R2, R3, R4: back after a job was built with a bigger version kept, Dan
   const held = await end($, w)
   expect(held.block).toContain(NEEDS)
   expect(() => callIn(held.block ?? '')).toThrow()
-  expect(kept(w, 't1')).toMatchObject({ v: 4, kind: 'released', offer: 'o1', called: 'what was built as asked while you were away for 12-faster-report in app' })
+  expect(kept(w, 't1')).toMatchObject({ v: 4, kind: 'released', offer: 'o1', called: 'what was built as asked while you were asleep for 12-faster-report in app' })
   expect(lines(w, 'owed-converted')).toMatchObject([{ owed: 't1', from: 1, to: 4 }])
   const call = await recommended($, 't1', 'bigger', 'It removes the slow query.')
   expect(call.questions[0]).toEqual({
     question: [
       'The bigger version of making the report page faster: build it as well?',
       '',
-      `What you asked for was built on ${T0_DAY}, while you were away.`,
+      `What you asked for was built on ${T0_DAY}, while you slept.`,
       '',
       "Risk: a failed nightly run leaves yesterday's figures",
       '',
@@ -225,7 +225,7 @@ test('R1, R4: back after a job with no bigger version was built, Dan is asked wh
     question: [
       'The job on 12-faster-report in app: look for a bigger version of it?',
       '',
-      `It was built as you asked on ${T0_DAY}, while you were away: Retry the nightly export once when the file server refuses it.`,
+      `It was built as you asked on ${T0_DAY}, while you slept: Retry the nightly export once when the file server refuses it.`,
       '',
       'No bigger version was offered then: one retry covers every refusal in 90 days of the export log, all of which cleared within a minute.',
       '',
@@ -266,11 +266,11 @@ test('where nothing was built under a release, the question says so, offers both
   const w = await released($, on, TWO_APART)
   const held = await end($, w)
   expect(held.block).toContain(NEEDS)
-  expect(kept(w, 't1')).toMatchObject({ called: 'what was to be built as asked while you were away for 12-faster-report in app' })
+  expect(kept(w, 't1')).toMatchObject({ called: 'what was to be built as asked while you were asleep for 12-faster-report in app' })
   const call = await recommended($, 't1', 'bigger', 'It removes the slow query.')
   const text = textOf(call).split('\n')
   expect(text[0]).toBe('No version of making the report page faster was built: build which?')
-  expect(text.filter(l => l !== '')[1]).toBe(`It was offered on ${T0_DAY}, while you were away.`)
+  expect(text.filter(l => l !== '')[1]).toBe(`It was offered on ${T0_DAY}, while you slept.`)
   for (const row of ['Risk', 'As asked: a stale figure for up to ten minutes', "Bigger: a failed nightly run leaves yesterday's figures", 'Recurring cost', 'Bigger: one scheduled job a night', 'You get (now 3.4 s)', 'As asked: Loads in 3.1 s (9% faster)', 'Bigger: the page loads in 0.4 seconds (88% faster)'])
     expect(text).toContain(row)
   expect(text.at(-1)).toBe('Recommended: Build the bigger version. It removes the slow query.')
@@ -326,7 +326,7 @@ test('where nothing was built and no bigger version was offered, the question as
   await end($, w)
   const call = await recommended($, 't1', 'asked', 'The export still fails each night.')
   expect(textOf(call).split('\n')[0]).toBe('The job on 12-faster-report in app was not built: build it as asked?')
-  expect(textOf(call)).toContain(`It was offered on ${T0_DAY}, while you were away: Retry the nightly export once when the file server refuses it.`)
+  expect(textOf(call)).toContain(`It was offered on ${T0_DAY}, while you slept: Retry the nightly export once when the file server refuses it.`)
   expect(labelsOf(call)).toEqual(['Build it as asked (Recommended)', 'Look for a bigger version'])
   const told = await pick($, w, call, 'Build it as asked (Recommended)')
   expect(w.store['offer:o1']).toMatchObject({ state: 'picked', picked: { picked: 'none-bigger-confirmed', recommended: 'none-bigger', session: 's1' } })
@@ -730,11 +730,11 @@ for (const [why, set] of UNREADABLE)
     const call = await recommended($, 't1', 'keep', 'Find out first what stands.')
     const text = textOf(call).split('\n')
     expect(text[0]).toBe('The bigger version of making the report page faster: build it?')
-    expect(text).toContain(`It went ahead as you asked on ${T0_DAY}, while you were away.`)
+    expect(text).toContain(`It went ahead as you asked on ${T0_DAY}, while you slept.`)
     expect(text).toContain(COULD_NOT_TELL)
     expect(`${why}: ${textOf(call)}`).not.toMatch(/was built on|No version|was not built/)
     expect(labelsOf(call)).toEqual(['Leave the job as it stands (Recommended)', 'Build the bigger version'])
-    expect(kept(w, 't1')).toMatchObject({ called: 'what was to be built as asked while you were away for 12-faster-report in app' })
+    expect(kept(w, 't1')).toMatchObject({ called: 'what was to be built as asked while you were asleep for 12-faster-report in app' })
     expect(w.logs.filter(l => l.startsWith(`${FAILED}read whether anything was built`)).length > 0).toBe(why.startsWith('the reading ran out of time'))
   })
 
@@ -754,10 +754,10 @@ test('at a session start a release not yet put into words is measured before the
   const w = await released($, on, TWO)
   await w.clock.advance(9 * HOUR)
   const measured = w.counts.revList
-  expect(await startedAgain($, w, 's2')).toEqual([`${WAITING}what was to be built as asked while you were away for 12-faster-report in app (made 9 hours ago).${ASKS}`])
+  expect(await startedAgain($, w, 's2')).toEqual([`${WAITING}what was to be built as asked while you were asleep for 12-faster-report in app (made 9 hours ago).${ASKS}`])
   expect(w.counts.revList).toBe(measured + 1)
-  expect(kept(w, 't1')).toMatchObject({ v: 4, called: 'what was to be built as asked while you were away for 12-faster-report in app' })
-  expect(kept(w, 't1').parts.facts[0]).toBe(`It was offered on ${T0_DAY}, while you were away.`)
+  expect(kept(w, 't1')).toMatchObject({ v: 4, called: 'what was to be built as asked while you were asleep for 12-faster-report in app' })
+  expect(kept(w, 't1').parts.facts[0]).toBe(`It was offered on ${T0_DAY}, while you slept.`)
   expect(lines(w, 'owed-converted')).toMatchObject([{ owed: 't1', from: 1, to: 4 }])
 })
 
@@ -765,7 +765,7 @@ test('at a session start a release with work built on its branch is named as wha
   const w = await released($, on, TWO)
   expect((await startedAgain($, w, 's2'))[0]).toContain('what was to be built as asked')
   w.trees[APP] = onBranch('12-faster-report', [12], { commits: [iso(T0 + HOUR)] })
-  expect(await startedAgain($, w, 's3')).toEqual([`${WAITING}what was built as asked while you were away for 12-faster-report in app (made just now).${ASKS}`])
+  expect(await startedAgain($, w, 's3')).toEqual([`${WAITING}what was built as asked while you were asleep for 12-faster-report in app (made just now).${ASKS}`])
   expect(kept(w, 't1').parts.wording).toBe(1)
 })
 
@@ -774,14 +774,14 @@ for (const [why, set] of UNREADABLE)
     const w = await released($, on, TWO)
     set(w)
     const said = (await startedAgain($, w, 's2')).filter(l => l.startsWith(WAITING))
-    expect(`${why}: ${said}`).toBe(`${why}: ${WAITING}what was to be built as asked while you were away for 12-faster-report in app (made just now).${ASKS}`)
+    expect(`${why}: ${said}`).toBe(`${why}: ${WAITING}what was to be built as asked while you were asleep for 12-faster-report in app (made just now).${ASKS}`)
   })
 
 test('at a session start a release whose words the store does not keep is listed without saying it was built, and the failure is said', KIT_SCOPE_LIVE, async ($, on) => {
   const w = await released($, on, TWO, BUILT)
   w.tctl.lost = 'owed:'
   const said = await startedAgain($, w, 's2')
-  expect(said.filter(l => l.startsWith(WAITING))).toEqual([`${WAITING}what was to be built as asked while you were away for 12-faster-report in app (made just now).${ASKS}`])
+  expect(said.filter(l => l.startsWith(WAITING))).toEqual([`${WAITING}what was to be built as asked while you were asleep for 12-faster-report in app (made just now).${ASKS}`])
   expect(said.some(l => l.startsWith(`${FAILED}word the question on t1 from its record`))).toBe(true)
   expect(kept(w, 't1').parts).toBeUndefined()
 })

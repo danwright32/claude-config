@@ -1,5 +1,8 @@
 import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
+import { GUARD } from '../hooks/feature.ts'
+import { judgesAhead } from '../hooks/first-change.ts'
+import { cutCall } from '../hooks/mod-kit/hold.ts'
 import { STORE_VERSIONS_SINCE } from '../hooks/versions.ts'
 import { TWO } from './fixtures.ts'
 import { APP, KIT, KIT_SCOPE_LIVE, OLD_RELEASE, answered, offer, onBranch, start, treeWorld, type R, type T$, type TW } from './world.ts'
@@ -79,7 +82,8 @@ test('hold and claim: the call refused with no pass goes through once the offer 
   await answered($, w, 'o1')
   expect((await own($, CLAIM, { offer: 'o1', path: FILE })).deny).toBeUndefined()
   expect(await edit(w, $)).toEqual(RAN)
-  expect(w.reached).toEqual(['Edit'])
+  // The picker Dan answered, then the change.
+  expect(w.reached).toEqual(['AskUserQuestion', 'Edit'])
   expect(held(w)).toHaveLength(1)
   expect(w.drawn).toHaveLength(1)
 })
@@ -112,7 +116,7 @@ test('a change on a branch whose pass ended at its merge is refused as a new job
   w.tctl.prs['34'] = { number: 34, state: 'MERGED', headRefName: '12-faster-report', closingIssuesReferences: [{ number: 12 }] }
   await w.call($, 'Bash', { command: 'gh pr merge 34 --squash' })
   const r = await edit(w, $)
-  expect(r.deny).toContain('whose pass ended when its pull request merged')
+  expect(r.deny).toContain('src/report.ts is in 12-faster-report in app, whose pass has ended (its pull request merged, or its pairing is no longer exempt), so a change there now is a new job')
   expect(held(w)[0]).toMatchObject({ subject: `${APP}@12-faster-report`, why: 'pass-ended' })
 })
 
@@ -310,6 +314,54 @@ test('rule 7, the away release: a headless session refused at its first change i
   expect((await own($, RELEASE, { offer: 'o1', path: FILE })).deny).toBeUndefined()
   expect(await edit(w, $)).toEqual(RAN)
   expect(w.decisions().filter(l => l.kind === 'released')[0]).toMatchObject({ absent: 'headless' })
+})
+
+// ---- The off switch, and a hook Claude Code cut ----
+
+const offWorld = async ($: T$, on: On, value: string | undefined) => {
+  const w = treeWorld($, on, value === undefined ? {} : { env: { CLAUDE_BIGGER_IS_BETTER_OFF: value } })
+  w.trees[APP] = onBranch('12-faster-report', [12])
+  await start($, w)
+  return w
+}
+const SWITCHED_OFF = 'The bigger is better guard is switched off for this session, because CLAUDE_BIGGER_IS_BETTER_OFF is set: it refuses no first change here, and still writes down what it would have held.'
+
+test('the off switch: with CLAUDE_BIGGER_IS_BETTER_OFF set the session start logs that the guard is off and says so, a first change with no pass runs, and the watcher still writes what it would have held', KIT, async ($, on) => {
+  const w = await offWorld($, on, '1')
+  expect(lines(w, 'switched-off')).toHaveLength(1)
+  expect(lines(w, 'switched-off')[0]).toMatchObject({ by: 'CLAUDE_BIGGER_IS_BETTER_OFF' })
+  expect(w.logs.filter(l => l.includes('switched off'))).toEqual([SWITCHED_OFF])
+  expect(await edit(w, $)).toEqual(RAN)
+  expect(await edit(w, $, FILE, { agentId: 'a1' })).toEqual(RAN)
+  expect(held(w)).toEqual([])
+  expect(w.drawn).toEqual([])
+  expect(wouldHold(w)).toHaveLength(1)
+  expect(lines(w, 'switched-off')).toHaveLength(1)
+})
+
+for (const value of [undefined, '', '0'])
+  test(`the off switch is off only when set: with CLAUDE_BIGGER_IS_BETTER_OFF ${value === undefined ? 'unset' : `set to "${value}"`} a first change with no pass is refused and no line says the guard is off`, KIT, async ($, on) => {
+    const w = await offWorld($, on, value)
+    expect((await edit(w, $)).deny).toContain('which has no pass')
+    expect(lines(w, 'switched-off')).toEqual([])
+    expect(w.logs.filter(l => l.includes('switched off'))).toEqual([])
+  })
+
+test('R13: a hook Claude Code cut before the call ran refuses a call of each tool known to write, in the guard\'s name, and answers nothing for any other tool', async () => {
+  const cut = Object.assign(() => ({ result: 'ran' }), { called: false, error: { kind: 'timeout' } })
+  for (const tool of ['Edit', 'Write', 'NotebookEdit', 'MultiEdit', 'Bash']) {
+    const e = { tool }
+    for (const isOff of [false, undefined])
+      expect(await cutCall(GUARD, e, cut, { mine: () => judgesAhead(e, isOff) })).toEqual({
+      deny: 'Blocked: the bigger is better guard could not check this call (it ran out of time), so the call was refused and did not run. This is not a judgement of what the call does: send the same call again. If it keeps happening, tell Dan.',
+      })
+  }
+  for (const tool of ['Read', 'mcp__some-server__read_file', 'AskUserQuestion', '']) expect(cutCall(GUARD, { tool }, cut, { mine: () => judgesAhead({ tool }, false) })).toBeUndefined()
+})
+
+test('R13: with the off switch read as set a cut hook refuses nothing, since the guard judges no call ahead of its run in that session', async () => {
+  const cut = Object.assign(() => ({ result: 'ran' }), { called: false, error: { kind: 'timeout' } })
+  for (const tool of ['Edit', 'Write', 'NotebookEdit', 'MultiEdit', 'Bash']) expect(cutCall(GUARD, { tool }, cut, { mine: () => judgesAhead({ tool }, true) })).toBeUndefined()
 })
 
 // ---- A Claude Code too old for passes ----

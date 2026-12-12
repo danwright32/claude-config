@@ -8,7 +8,7 @@ import { again } from './again.ts'
 import { agents, sweptDispatches } from './agents.ts'
 import { design } from './design.ts'
 import { UP_FRONT, type Tool } from './feature.ts'
-import { firstChange } from './first-change.ts'
+import { firstChange, offSaid } from './first-change.ts'
 import { artifactShapes } from './artifact-shapes.ts'
 import { offer } from './offer.ts'
 import { listed, owed } from './owed.ts'
@@ -35,8 +35,6 @@ export const register: Register = on => {
   agents(on, tool)
   passes(on, tool)
   watcher(on, tool)
-  // After the watcher: of two hooks on one tool the engine asks the one registered first, so the
-  // watcher hears a call this feature refused as refused, and judges none it did not let run.
   firstChange(on, tool)
   artifactShapes(on, tool)
   // After the shape log: of two hooks on one tool the engine asks the one registered first, so a
@@ -66,6 +64,7 @@ export const register: Register = on => {
     $.clock.after(0, () => {
       void (async () => {
         await opened($, e.cwd)
+        await offSaid($)
         await swept($)
         await sweptDispatches($)
         await listed($, e.cwd, await resultsWaiting($, e.cwd))

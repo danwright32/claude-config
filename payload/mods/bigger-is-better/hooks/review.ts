@@ -20,17 +20,21 @@ export const UNANSWERED_AFTER_MS = DAY_MS
 /** A pairing with fewer picks than this prints as not yet measured. A test bar: it only chooses what is printed, and is not measured from the spread of picks yet (#4186). */
 export const MIN_PICKS_TEST_BAR = 5
 
-/** The kind of the line a refused first change writes. The refusing hook (#4185) writes its line under this name, with the `subject` a would have held line carries. */
+/** The kind of the line a refused first change writes, with the `subject` a would have held line carries. */
 export const HOLD_KIND = 'held'
+/** The variable that, set to anything but nothing or 0, switches the refusal at the first change off for the session it is set in. */
+export const OFF_ENV = 'CLAUDE_BIGGER_IS_BETTER_OFF'
+/** The kind of the line a session start writes where the off switch is set. */
+export const OFF_KIND = 'switched-off'
 /** The kind of the line a pass seeded for a job that predates the guard writes (#4185), with the job's `subject`. */
 export const SEEDED_KIND = 'seeded'
 const WOULD_HOLD_KIND = 'would-have-held'
 /** Kinds the review counts from that no module writes yet. A count resting on one answers as not measured until a line of it is read. */
-export const NOT_WRITTEN_YET: readonly string[] = [HOLD_KIND, SEEDED_KIND]
+export const NOT_WRITTEN_YET: readonly string[] = [SEEDED_KIND]
 /** Every kind of line the review counts from, by the file it is written to. */
 export const COUNTED_KINDS = {
   decisions: ['offered', 'picked', 'declined', 'claimed', 'exempt', 'released', 'paired', SEEDED_KIND, 'result', 'owed', 'owed-due', 'owed-answered', 'owed-typed'],
-  events: ['loaded', 'refused', WOULD_HOLD_KIND, HOLD_KIND, 'exemption-crossed', 'unseen-change', 'unjudged', 'owed-withdrawn', 'result-missing', 'offers-read'],
+  events: ['loaded', OFF_KIND, 'refused', WOULD_HOLD_KIND, HOLD_KIND, 'exemption-crossed', 'unseen-change', 'unjudged', 'owed-withdrawn', 'result-missing', 'offers-read'],
   errors: ['error'],
 } as const
 /** How long Claude Code waits for a guard to answer before it refuses the call. */
@@ -78,6 +82,8 @@ export type Tallies = {
   last: number | undefined
   sessions: number
   loaded: number
+  /** The session starts with the off switch set. */
+  switchedOff: number
   holds: Holds
   wouldHold: Holds
   offers: { refused: number; runs: number; caught: number; neverFollowed: number }
@@ -170,6 +176,7 @@ export const tally = (records: Records, pairings: PairingsRead, o: { now: number
   let released = 0
   let seeded = 0
   let loaded = 0
+  let switchedOff = 0
   let crossed = 0
   let errors = 0
   const unseen = { lines: 0, files: 0 }
@@ -284,6 +291,8 @@ export const tally = (records: Records, pairings: PairingsRead, o: { now: number
     const ms = count(l.ms)
     if (kind === 'loaded') {
       if (inWindow(t)) loaded += 1
+    } else if (kind === OFF_KIND) {
+      if (inWindow(t)) switchedOff += 1
     } else if (kind === 'refused') step(session, { t, n: n++, what: 'refused', counted: inWindow(t) })
     else if (kind === HOLD_KIND || kind === WOULD_HOLD_KIND) {
       if (subject !== undefined) step(session, { t, n: n++, what: 'hold', kind, subject, counted: inWindow(t) })
@@ -452,6 +461,7 @@ export const tally = (records: Records, pairings: PairingsRead, o: { now: number
     last,
     sessions: sessions.size,
     loaded,
+    switchedOff,
     holds,
     wouldHold,
     offers,
@@ -526,10 +536,10 @@ export const reviewLines = (t: Tallies): string[] => {
   }
   if (t.newer > 0) out.push(`${many(t.newer, 'line')} came from a later format than this script reads, and ${t.newer === 1 ? 'was' : 'were'} counted for what it knows.`)
   out.push(t.loaded > 0 ? `The mod loaded in ${many(t.loaded, 'session start')}.` : 'The mod never started: no session start is recorded.')
+  if (t.switchedOff > 0) out.push(`Its refusal at the first change was switched off in ${t.switchedOff} of those session starts (${OFF_ENV} was set).`)
 
   out.push('', 'At the first change')
-  if (t.holds.measured) out.push(...holdLines(t.holds, 'Held'))
-  else out.push('  Held: not measured (nothing writes a hold line until the guard refuses a change).')
+  out.push(...holdLines(t.holds, 'Held'))
   out.push(...holdLines(t.wouldHold, 'Would have held, recording only'))
 
   out.push('', 'At the offer')
@@ -616,7 +626,8 @@ const TAIL = `Ask this session to run the review and go through these with you: 
 
 /**
  * The weekly line, or null on a week with nothing for Dan to look into. It speaks for a mod that
- * never started, which is what keeps a silent week meaning a healthy one, and for errors, calls the
+ * never started, which is what keeps a silent week meaning a healthy one, and for session starts
+ * with the refusal switched off, errors, calls the
  * watcher never judged, questions left unanswered, merges with no result, exemptions over their
  * bar, a file that cannot be read and a read of the stored offers before a merge slower than
  * SLOW_OFFERS_READ_MS. A line that goes out names the slowest such read.
@@ -631,6 +642,7 @@ export const weeklyLine = (records: Records, now: number, last?: number): string
   else if (t.files.events.state === 'read' && t.loaded === 0)
     parts.push(`the mod has recorded no session start in ${days} days. If a session was started here in that time, it is not loading: check it is installed with claude-sync status`)
   for (const name of FILES) if (t.files[name].state === 'unreadable') parts.push(`its ${name} file could not be read (${t.files[name].why ?? 'no reason given'}), so what rests on it is not counted`)
+  if (t.switchedOff > 0) parts.push(`${many(t.switchedOff, 'session start')} with its refusal at the first change switched off (${OFF_ENV} was set)`)
   if (t.errors > 0) parts.push(`${many(t.errors, 'error')} of its own, kept in ${DIR_SHOWN}/${ERRORS}`)
   if (t.neverJudged.calls > 0) parts.push(`${many(t.neverJudged.calls, 'call')} it watched and never judged`)
   if (t.owed.overdue > 0) parts.push(`${many(t.owed.overdue, 'question')} it owes you unanswered for over a day`)

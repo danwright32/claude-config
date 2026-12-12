@@ -308,8 +308,9 @@ test('R13: more changed and new files than the guard follows in one checkout is 
 
 test('NotebookEdit names its notebook under a key ending in path, so its change is judged at the call like any other tool', KIT, async ($, on) => {
   const w = await app($, on)
-  await w.call($, 'NotebookEdit', { notebook_path: `${APP}/notes/plan.ipynb`, cell_id: 'c1', new_source: 'x = 2' })
-  expect(lines(w, 'would-have-held').map(l => [l.tool, l.file, l.why])).toEqual([['NotebookEdit', 'notes/plan.ipynb', 'no-pass']])
+  const r = await w.call($, 'NotebookEdit', { notebook_path: `${APP}/notes/plan.ipynb`, cell_id: 'c1', new_source: 'x = 2' })
+  expect(r.deny).toContain('notes/plan.ipynb is in')
+  expect(lines(w, 'held').map(l => [l.tool, l.file, l.why])).toEqual([['NotebookEdit', 'notes/plan.ipynb', 'no-pass']])
 })
 
 test('another server’s tool that names its file under a key not ending in path is not judged at the call, and the file it made is logged at the next reading'.replace('’', "'"), KIT, async ($, on) => {

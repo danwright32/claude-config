@@ -2,7 +2,8 @@
 // returned. It refuses nothing, asks nothing and changes no call: the call runs as it was sent, and
 // everything here happens after its answer has gone back. The refusal ahead of a call is
 // first-change.ts's, which judges with what this module exports (`placedPaths`, `verdictOn`), so
-// the two cannot judge one change two ways.
+// the two cannot judge one change two ways. That feature's hook is the mod's one hook on every
+// call, and hands each answered call to `heard` here.
 //
 // What is judged is a call that by its shape can write a file: any tool but a known reader whose
 // input names a path, and a command, by the files mod-kit reads its words as writing. A file is
@@ -48,7 +49,6 @@ import { isReviewerBranch } from './agents.ts'
 import { MOD, type OffersTool } from './feature.ts'
 import { apiMerges } from './mod-kit/apimerge.ts'
 import { askAnyAccount } from './mod-kit/ghaccounts.ts'
-import { watchesOnly } from './mod-kit/hold.ts'
 import { errorText } from './mod-kit/skew.ts'
 import { toolArgs } from './mod-kit/toolargs.ts'
 import { isFields } from './offer-format-4.ts'
@@ -693,26 +693,30 @@ async function heldForJudging($: EngineInterface, limitMs: number, end: End): Pr
 }
 
 /**
- * The watcher feature: one hook that hears every call and, once a call that can write has returned,
- * logs what the guard would have held, and two that hold an end until the calls before it are judged.
+ * A call that has been answered, taken for its judgment: one that was refused, one of the guard's
+ * own tools, a known reader and one that names no path are dropped. The first change feature's
+ * hook hands every call here once it is answered, since the engine takes from a mod one hook with
+ * no matcher for an event. It starts a timer and returns at once, so nothing here holds the answer.
+ */
+export function heard($: EngineInterface, e: unknown, wasRefused: boolean): void {
+  const x = e as Record<string, unknown>
+  const tool = typeof x.tool === 'string' ? x.tool : ''
+  const id = typeof x.tool_use_id === 'string' ? x.tool_use_id : null
+  const ahead = id !== null && aheadFailed.has(id) ? { err: aheadFailed.get(id) } : undefined
+  if (id !== null) aheadFailed.delete(id)
+  if (wasRefused || tool.startsWith(OWN_TOOLS) || READS_ONLY.has(tool)) return
+  const input = toolArgs(x)
+  if (tool !== 'Bash' && pathsOf(input).length === 0) return
+  const call: Returned = { tool, id, input, agent: typeof x.agentId === 'string' ? x.agentId : null, started: false, leftSaid: false, until: { at: null, what: '' }, ...(ahead !== undefined ? { ahead } : {}) }
+  returned.push(call)
+  $.clock.after(0, () => judgedOnce($, call))
+}
+
+/**
+ * The watcher feature: two hooks that hold an end until the calls before it are judged. The calls
+ * themselves reach it through `heard`.
  */
 export const watcher = (on: On, _tool: OffersTool) => {
-  on('tool.call', async ($, e, next) => {
-    const r = await next(e)
-    const x = e as unknown as Record<string, unknown>
-    const tool = typeof x.tool === 'string' ? x.tool : ''
-    const id = typeof x.tool_use_id === 'string' ? x.tool_use_id : null
-    const ahead = id !== null && aheadFailed.has(id) ? { err: aheadFailed.get(id) } : undefined
-    if (id !== null) aheadFailed.delete(id)
-    if (r.deny !== undefined || tool.startsWith(OWN_TOOLS) || READS_ONLY.has(tool)) return r
-    const input = toolArgs(x)
-    if (tool !== 'Bash' && pathsOf(input).length === 0) return r
-    const call: Returned = { tool, id, input, agent: typeof x.agentId === 'string' ? x.agentId : null, started: false, leftSaid: false, until: { at: null, what: '' }, ...(ahead !== undefined ? { ahead } : {}) }
-    returned.push(call)
-    $.clock.after(0, () => judgedOnce($, call))
-    return r
-  }).catch(watchesOnly)
-
   // With nobody at the prompt a turn's end may be the session's, and its process is gone before a
   // timer fires. The answer has gone out by the time this is heard, so the wait holds back only
   // the exit. Where somebody is at the prompt the session goes on and the timer judges the call.
