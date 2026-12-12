@@ -1,7 +1,8 @@
-import { ghWords, type Cmd } from '../hooks/nobuild.ts'
+import { ghRepoWritten, ghWords, type Cmd } from '../hooks/nobuild.ts'
 import { gitRead } from '../hooks/gitplace.ts'
 import { git, pipeline } from './mod-kit/hooks/commands.ts'
 import { ghArgs, mergeHelperArgs } from './mod-kit/hooks/gh.ts'
+import { ghRepo } from './mod-kit/hooks/repo.ts'
 
 // A Bash call's commands as the mod reads them in a session (register.ts, readCommands): mod-kit's
 // pipeline, each command with its git reading and its gh readings (#961, the merge helper's #1251),
@@ -16,6 +17,8 @@ export const readCommands = (command: string): Cmd[] =>
     const ghAt = ghWords(c.words)
     const gh = ghAt ? ghArgs(ghAt) : undefined
     if (gh) cmd.gh = gh
+    const written = gh ? ghRepoWritten(c) : undefined
+    if (written !== undefined) cmd.ghRepoSet = written === null ? null : ghRepo(written)
     const helper = mergeHelperArgs(c)
     if (helper) cmd.mergeHelper = helper
     return cmd

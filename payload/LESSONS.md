@@ -6428,6 +6428,9 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: A platform's log store keeps the request's address beside your lines, so read one stored record on the real account before deciding what logs keep.
 
 ## UX completeness
+- **L920. A date shown as month and day alone must fall in the current year; one that can be older carries its year, or it reads as this year's and looks recent.**
+  (bidspoke#5069, 2026-12-11)
+  NO CHECK: whether a date can be old depends on the data, which no scan can see
 - **L909. A ticking elapsed count must sit outside any alert or live region, or a screen reader reads the whole message again on every tick.**
   (bidspoke#4884, 2026-12-09)
   NO CHECK: no shared check exists yet, #4884 tests one repo only
