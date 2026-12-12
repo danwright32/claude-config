@@ -17756,7 +17756,7 @@ through (offer and claim, claim an offer already answered, declare an exemption;
 where nobody is at the prompt; for an agent, claim under its dispatch or build nothing and hand
 both versions back) and writes one `held` line a session for a subject, a reason and a tool. Never
 refused, each written down in its place: an agent in a linked worktree on no branch, a branch
-ending `-throwaway`, a repository whose main working tree is under a system temp folder (all three
+under `review/` or ending `-throwaway`, a repository whose main working tree is under a system temp folder (all three
 `not-judged`), a tool that names a path and is not one of those five (judged once it has returned),
 a call the hook cannot judge (`unjudged`, with the failure said: a command that may change files
 behind a `cd` mod-kit could not follow, a `git push` it cannot place, or a call made while scope
@@ -17853,9 +17853,11 @@ a builder as to the main session (#4768). Every line of the decisions file that 
 replaced something lists it under `replaced`, in one shape whichever tool wrote it. A
 claim under a release or an urgent patch keeps a record beside its pass (`hooks/handed.ts`), so the
 agent's branch is judged at its merge as the main session's own: the deeper fix comes due when that
-branch merges, and a released job is sized against the version asked for. A reviewer's throwaway
+branch merges, and a released job is sized against the version asked for. A reviewer's
 branch is not judged, and is logged `not-judged` once a session: its shape is one constant in
-`hooks/agents.ts`, which the orchestrate skill's suite reads its brief against. Dispatch records
+`hooks/agents.ts`, which the orchestrate skill's suite reads its brief against, and every branch
+under the `review/` that shape opens with counts as one, as does every branch that ends as it does
+(Dan, 2026-12-12, #4185: "Widen rule 2 to every review/ branch"). Dispatch records
 `KEEP_DAYS` days old go at a session start, and so do the records beside an agent's pass that old,
 once the pass is gone or has ended. Its passes need Claude Code 2.1.333 or newer: on an older one
 none is kept, and it says once a session that this Claude Code is too old for it to judge changes

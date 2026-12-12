@@ -9677,7 +9677,9 @@ on a merge that grew past the version picked.
   back.
 - **A reviewer's branch.** The orchestrate skill puts a reviewer's worktree on a branch of one
   shape. That shape is the constant `REVIEWER_BRANCH_SHAPE` in `hooks/agents.ts`, and the test of
-  a branch is built from it, so there is one spelling. The watcher judges no change on such a
+  a branch is built from it, so there is one spelling: a branch is a reviewer's when it is in the
+  folder the shape opens with (`REVIEW_FOLDER`, `review/`), whatever follows, or ends as the shape
+  does (`THROWAWAY_ENDING`), whatever comes before. The watcher judges no change on such a
   branch and writes one `not-judged` line for each in a session. The orchestrate skill's suite
   reads the constant and fails when the brief spells a reviewer's branch another way.
 - **Two hooks on the claim tool.** The claim tool has the hook `hooks/passes.ts` registers and
@@ -9692,7 +9694,8 @@ on a merge that grew past the version picked.
   `KEEP_DAYS` is this part's choice. Dan's answer of 2026-12-02 quoted above was about offers and
   passes, and was not asked about these records.
 - **What this part does not see or stop.** A reviewer's branch is named by whoever makes the
-  branch, so any agent that puts its worktree on a branch of that shape is not judged; the
+  branch, so any agent that puts its worktree on a branch under `review/`, or on one with the
+  shape's ending, is not judged; the
   `not-judged` lines are the count of them. With nobody at the prompt there is no answer to
   dispatch under: the session releases the offer with the release tool (#4181) and dispatches
   the builder under `released` (#4331), and the builder claims as any builder does. The dispatch names
@@ -12862,10 +12865,14 @@ in the issue.
      refusal of the push, not a merge hold, because the push is the one step of that work the
      hook reads ahead of its run. Not seen: a push a script runs, and a push that names those
      commits from another checkout (the main checkout pushing a branch made in the worktree). A
-     reviewer's throwaway branch still pushes, as rule 2 says.
-  2. Any branch ending `-throwaway` is a reviewer's throwaway branch (`agents.ts`
-     `isReviewerBranch`), logged `not-judged` with `why: reviewer-branch`. A branch that only
-     holds the word is not one.
+     reviewer's branch still pushes, as rule 2 says.
+  2. Any branch under `review/`, and any branch ending `-throwaway`, is a reviewer's branch
+     (`agents.ts` `isReviewerBranch`), logged `not-judged` with `why: reviewer-branch`. A branch
+     that only holds either word elsewhere in its name is not one. The rule began as the ending
+     alone, which left an agent on `review/<number>-<round>-lab-<word>` refused, and Dan widened
+     it on 2026-12-12 (#4185): "Widen rule 2 to every review/ branch, and leave the 6 main
+     session lines held (a main session at the prompt can give its exemption)". Those 6 lines
+     are a main session's in a linked worktree on no branch, which rule 1 still refuses.
   3. A repository whose main working tree is under a system temp folder (`watcher.ts` `TEMP`:
      `/tmp`, `/var/tmp` and the per user folder under `/var/folders`, with or without `/private`,
      which is where Claude Code keeps a session's scratchpad too) is logged `not-judged` with
@@ -13053,10 +13060,12 @@ and the push of what was let through) failed 5 of their 6 checks.
   the rule reads the entry point and waits 10 minutes.
 - **The checks before the change**, read on 2026-12-11 from the guard's own log of 2026-12-02
   to 2026-12-11: 297 would have held lines, 356 unseen changes and 5,587 unjudged. 97 of the 297
-  were misreads, 77 of them by agents with no way through. 88 of the 97 are in a shape the seven
-  rules let through, and 9 are in two shapes no rule covers (6 by a main session in a linked
-  worktree on no branch, 3 by agents on a `review/<n>-<round>-lab-<word>` branch), which stay
-  refused and are listed for Dan in the pull request.
+  were misreads, 77 of them by agents with no way through. 88 of the 97 were in a shape the seven
+  rules let through as first built, and 9 were in two shapes no rule covered (6 by a main session
+  in a linked worktree on no branch, 3 by agents on a `review/<n>-<round>-lab-<word>` branch).
+  Dan's answer of 2026-12-12 widened rule 2 to every `review/` branch, so 91 of the 97 are now
+  let through and the 6 main session lines stay refused: a main session at the prompt can
+  declare its exemption.
 - Not measured: an interactive session, a real screen, Remote Control, the personal MacBook,
   and the suite on CI.
 
