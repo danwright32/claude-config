@@ -42,9 +42,12 @@
 # returns 124.
 #
 # A path that is not a pipe is refused rather than opened, since <> would make a plain file there.
-# Every failure prints "fifo gate: <step>: ..." on stderr and returns 1 (a reap, 124). After a wait
-# or a reap has failed, every later one in the same shell gets one second, since the exchange it belongs to is already
-# broken, so a suite with several gates in a row fails inside one ceiling rather than one per gate.
+# Every failure prints a line starting "fifo gate: " on stderr and returns 1 (a reap, 124). A call
+# given a step names it next, "fifo gate: <step>: ..."; fifo_gate_make, which takes none, names the
+# pipe it could not make, and a load refused (no hang ceiling, or no lib/whole-number.sh beside
+# this file) names what was missing. After a wait or a reap has failed, every later one in the same
+# shell gets one second, since the exchange it belongs to is already broken, so a suite with several
+# gates in a row fails inside one ceiling rather than one per gate.
 # Sourced, never executed. lib/fifo-gate-scan.py, run by test-fifo-gate.sh, fails a suite whose own
 # shell opens a pipe it made any other way.
 

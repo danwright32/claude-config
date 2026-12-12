@@ -514,8 +514,15 @@ def walk_line(w, line, n, background):
                 w.func_wait = True
                 if WAITPOS.search(line[:i]):
                     args = stmt_rest(line[m.end():])
-                    names = set(re.findall(r"\$\{?#?([A-Za-z_]\w*)", args))
-                    rest = REDIR.sub('', re.sub(r"\d*<\s*\S+", '', args)).strip()
+                    if word == 'fifo_gate_reap':
+                        # Only its first argument is the pid it waits for; the rest is a step label.
+                        # With none it waits for nothing, so it is never a bare wait.
+                        first = re.match(r"""\s*("[^"]*"|'[^']*'|[^\s;&|<>]+)?""", args).group(1) or ''
+                        names = set(re.findall(r"\$\{?#?([A-Za-z_]\w*)", first))
+                        rest = first or 'no pid'
+                    else:
+                        names = set(re.findall(r"\$\{?#?([A-Za-z_]\w*)", args))
+                        rest = REDIR.sub('', re.sub(r"\d*<\s*\S+", '', args)).strip()
                     # A loop's variable waits for the list that loop walks (#2040).
                     for var in list(names):
                         names |= w.loop_lists.get(var, set())
