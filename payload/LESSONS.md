@@ -3576,6 +3576,13 @@ for reference; L6 was reviewed and deliberately not adopted.
   by it, since it tells you to trust the exit code and this is the exit code lying)
   SHORT: A tool put on the path IN PLACE of another must be proved to reproduce the original's EXIT CODE on a case that genuinely FAILS.
 
+- **L922. Anything a session or person must act on after a step that PASSES never lives only in
+  that step's printed output, because output filters, summaries and truncation drop a passing
+  run's text first, so it needs a gate or a durable record.**
+  (slate#6061, 2026-12-11)
+  NO CHECK: whether a printed line is something a reader must act on is a judgment no scan can make
+  SHORT: What a reader must act on after a PASSING step never lives only in its printed output: filters drop a pass's text first. Use a gate or record.
+
 - **L406. A REMEDY a failure message tells somebody to RUN is executed by nothing until the
   moment it is needed, so a test must run it and assert what it produces**, because it is written
   once, read afterwards as authoritative, and its first real use is by somebody already dealing
