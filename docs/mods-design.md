@@ -10354,8 +10354,9 @@ with `tests/test-bigger-is-better-review.sh`. What ran in real sessions is under
   answers nothing for a clean week. It speaks for a mod that never wrote a record of a session
   start, for one that recorded none in the window, for a record file that could not be read,
   for errors of the mod's own, for calls the watcher never judged (each call with an `unjudged`
-  line in the window, counted once, #4333), for questions unanswered for over a day, for merges of a bigger
-  pick with no result, for exemptions past their bar, and for a read of the stored offers before
+  line in the window, counted once, #4333), for questions unanswered for over a day, for merges
+  of a bigger pick with no result, for exemptions past their bar, and for a read of the stored
+  offers before
   a merge that took more than half the 10 seconds Claude Code gives a guard (#4811); a line that
   goes out names the week's slowest such read. "Never started" is what keeps a silent
   week meaning a healthy one (R13). The window is the last 7 days, or everything since the last

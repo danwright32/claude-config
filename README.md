@@ -17729,8 +17729,9 @@ call still unjudged when the wait runs out writes one `unjudged` line naming it 
 the weekly line counts each call the watcher never judged, once however many lines it left. After
 that line the process can stay until the one program the judgment was waiting on ends or reaches
 its own time limit (10 seconds for a git read). A session with no call waiting ends as it did. What
-was measured is in `docs/mods-design.md`, "An end waits for the watcher (#4333)". At a session start, where no sweep has finished in
-the last day, the mod removes ended passes, passes their session left behind and offers no pass
+was measured is in `docs/mods-design.md`, "An end waits for the watcher (#4333)". At a session
+start, where no sweep has finished in the last day, the mod removes ended passes, passes their
+session left behind and offers no pass
 names, each `KEEP_DAYS` days old (`hooks/passes.ts`), so the store stays under the 4 MiB Claude Code
 allows; `decisions.jsonl` keeps every offer whole. The records are kept in
 `~/.claude-bigger-is-better/` (`CLAUDE_BIGGER_IS_BETTER_DIR` moves all three files, and a value that
