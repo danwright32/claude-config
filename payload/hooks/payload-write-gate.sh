@@ -933,10 +933,17 @@ def named_tree(front, before, base):
     for w in before:
         name, eq, value = w.lstrip("({").partition("=")
         value = value.strip("\"\x27")
+        # NAME+=value gives git what the name held with value after it (claude-config#4873): written
+        # here with ${NAME} in front, which only the shell can work out, so the folder is refused
+        # as unread and never taken for the one the command runs in.
+        adds = name.endswith("+")
+        if adds:
+            name, held = name[:-1], "${%s}%s" % (name[:-1], value)
+        how = "%s%s=%s" % (name, "+" if adds else "", value)
         if eq and value and name == "GIT_WORK_TREE":
-            tree = (value, "GIT_WORK_TREE=" + value)
+            tree = (held if adds else value, how)
         elif eq and value and name == "GIT_DIR":
-            gitdir = (value, "GIT_DIR=" + value)
+            gitdir = (held if adds else value, how)
     flagged = {}
     for i, w in enumerate(front):
         for flag in ("--work-tree", "--git-dir"):

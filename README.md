@@ -3634,7 +3634,26 @@ the filter every merge gate asks first, claude-config#3772, below). What counts 
 merge is held to the overnight judge's answer by one table both suites read,
 `payload/mods/scope-modes/tests/api-merge-cases.ts`. Merging one branch into another with no pull
 request (`repos/<o>/<r>/merges`, `mergeBranch`) is refused overnight but not judged by the gates,
-which have no pull request to read, and the table says so.
+which have no pull request to read, and the table says so. Which repository a merge lands in is
+held by the same table (claude-config#4873): every merge row names its repository or says why it
+can name none, and both suites fail on a row that does neither. The gates judge the pull request
+gh merges: the one `-R` or `--repo` names in each place `gh pr merge` takes it, the one a link
+names whatever the flag says, and the one `GH_REPO` names when it is written in front of a merge
+that names no repository itself (Dan, 2026-12-10: "Read the value (Recommended)"). A merge whose
+repository cannot be told is refused, never judged as this folder's: a `GH_REPO` that is empty,
+that the shell fills in, that is no repository gh can read, that is set elsewhere in the line (an
+export, an assignment standing alone, a setting in front of a shell or a function), or that
+`sudo` or `doas` gives or has `sudo`, `doas`, `env`, `exec` or `xargs` standing after it, or that
+stands in a command with a word in front of gh that is named gh too (an option's value, a folder)
+or whose gh is named by a path holding a `=`, and a
+merge through `gh api` carrying a repository flag after `api`, which gh api does not take. A
+setting written `NAME+=value` in front of a merge is read as a setting, so the merge behind it is
+judged like any other (Dan, 2026-12-10: "1.1 Fold into #4873 (Recommended)"); read as the
+command's name, it hid the merge from every gate. `GH_REPO+=` there is refused, and so is
+`GH_HOST+=` whatever repository the merge names: each adds to a value the session holds and the
+command does not show, and gh sends every call that names no host of its own to the host
+`GH_HOST` names. A `cd` behind a setting written either way decides the folder the merge is judged
+in.
 
 The overnight judge reads whether a `gh api` call is GraphQL from the address gh requests too
 (claude-config#4649), in one function its three judges ask (`graphqlCall` in mod-kit's
@@ -4194,7 +4213,11 @@ front of their subcommand, so `gh -R o/x pr create`, `gh pr -R o/x edit 3`, `env
 `sudo git commit` are seen by every gate (before, a flag in front walked a pull request past the
 closing keyword check, and env or sudo in front of git walked a push past every push gate). The bash
 gates ask it through `ps_runs_gh`, `ps_runs_git` and `ps_runs_at` in `lib/push-scope.sh`, from the
-one reading of the command they already hold. `test-gh-reader.sh` runs `lib/word-position-scan.py`,
+one reading of the command they already hold. That reading also says where the program stands
+among the command's words (`name_place`, kept as `PS__R_AT`), so a gate that asks what stands in
+front of the program, as the merge gates do for `GH_REPO`, never looks for the program's name among
+the words, where an option's value or a folder of that name is such a word too (claude-config#4873).
+`test-gh-reader.sh` runs `lib/word-position-scan.py`,
 which fails on a hook that reads a gh or git subcommand by word position again; the only lines it
 allows carry `gh-reader:` with a reason, in the reader itself and in the crude readings a few callers
 keep for when it cannot be loaded, which see more commands than are there, never fewer.
@@ -9582,6 +9605,20 @@ it, holds `.claude-plugin/plugin.json`. The sentence is added only for a `bun te
 types, in a folder the gate is certain of, and only to a refusal that is no finding of a post: a
 test file that posts is refused as a post and is told to save a draft, as before. Nothing is refused
 or allowed that was not before. Suite: `test-slack-drafts-mod-tests.sh`.
+
+A word that adds to a name in front of a command (`NAME+=value`) is read by this gate as the
+command's name, a program it does not know, where the shell and the other gates read it as a
+setting (claude-config#4873). The gate asks the shared reader for that reading (`load_reader`, the
+reader's `ADDS_NAME`), so the words behind such a word are read as a command it may run (the rule
+described next), and a builtin behind it changes nothing for the commands after it. That refuses
+lines the shell would run harmlessly (`X+=1 echo 'python3 post.py'`, a quoted command line handed
+to a program that runs nothing), and it leaves unread what only the shell's reading shows: a `cd`
+behind such a word is not followed (`X+=1 cd other && python3 post.py` is judged by the post.py of
+the folder the line starts in), `CURL_HOME=` and `NODE_OPTIONS=` behind `X+=1` are not read for
+what they load, nor is a `CURL_HOME+=`, `XDG_CONFIG_HOME+=` or `HOME+=` that adds to a value held
+from before the command, and a script with no extension run by its path behind `X+=1` is not
+opened. A `PYTHONPATH+=` and a `NODE_OPTIONS+=` in front of the program itself are read. Closing
+those gaps is claude-config#4967. Suite: `test-slack-drafts-settings-added-to.sh`.
 
 Since claude-config#3277 the words written after a program the gate does not know are read as the
 command they spell (`lib/unknown-program.py`, `judge_behind_unknown`), one more reading after the

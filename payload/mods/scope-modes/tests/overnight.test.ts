@@ -487,6 +487,14 @@ describe('gh overnight: a short list of reads anywhere, a short list of writes o
     expect(await bash('GH_CONFIG_DIR=/tmp/other gh pr merge 5 --squash')).toBe(hides('GH_CONFIG_DIR is set in the line'))
     expect(await bash('GH_PATH=/x gh issue comment 5 --body y')).toBe(hides('GH_PATH is set in the line'))
   })
+  // The shell runs gh with NAME+=value in front of it as it does with NAME=value, the value added to the name's.
+  test('a GH_ variable or a GitHub token added to with += before gh cannot be resolved either (#4873)', async () => {
+    expect(await bash('GH_TOKEN+=abc gh issue comment 5 --body y')).toBe(hides('GH_TOKEN is set in the line'))
+    expect(await bash('GH_HOST+=x gh pr comment 5 --body y')).toBe(hides('GH_HOST is set in the line'))
+    expect(await bash('GITHUB_TOKEN+=abc rtk gh issue comment 5 --body y')).toBe(hides('GITHUB_TOKEN is set in the line'))
+    // Still possible: the same write behind a setting of another name.
+    expect(await bash('NOTE+=x gh issue comment 5 --body y')).toBeUndefined()
+  })
   test('gh in command position after a shell keyword or an assignment is gh run directly (#834 review of 98a40f1)', async () => {
     expect(await bash('if gh pr view 5; then gh pr merge 5 --squash; fi')).toBeUndefined()
     expect(await bash('while ! gh pr checks 5; do sleep 30; done; gh pr merge 5 --squash')).toBeUndefined()

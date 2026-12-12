@@ -18,7 +18,15 @@
 #             (no value at all), claude-config#1186; and for a GraphQL document read from a file
 #             (claude-config#4360), filedoc (it merges a pull request) and nofile (the file could
 #             not be read); and address, for a call that names a merge and is sent to an address
-#             nothing here can place (claude-config#4599)
+#             nothing here can place (claude-config#4599); and for a merge naming no repository
+#             itself whose GH_REPO cannot be told (claude-config#4873), envempty (it is set to
+#             nothing), envfill (the shell fills its value in), envrepo (its value is no repository
+#             gh can read), envdrop (a word after it may keep it from gh), envset (it is set
+#             elsewhere in the line), envappend (it is written GH_REPO+=, which adds to a value
+#             the command does not show) and envunread (the setting could not be found among the
+#             command's words); and hostappend, for a merge with GH_HOST+= written in front,
+#             which adds to a host the command does not show; and apirepo, for a merge through
+#             gh api carrying a repository flag after `api`, which gh api does not take
 #   detail  for untold, the words concerned (the endpoint, the file, the address gh would
 #             request), for the sentence a gate says
 #
@@ -110,6 +118,83 @@ def repo_flag_problem(value):
 
 def untold_repo(problem, value):
     return {"route": "untold", "why": problem, "detail": value or ""}
+
+
+# ---- GH_REPO -----------------------------------------------------------------------------------
+# gh merges in the repository GH_REPO names whenever the command names none itself: gh pr merge with
+# no repository flag and no link, and gh api on an endpoint written with gh's placeholders (measured
+# on gh 2.88.1; the flag wins over it, a link wins over both, and an endpoint naming its repository
+# and a GraphQL merge are not moved by it). Read as naming no repository, such a merge would be
+# judged as the folder's pull request while gh merges another's (claude-config#4873).
+#
+# The command arrives from its own name on, past its settings, so lib/merge-target.sh writes the
+# setting that reaches gh back in front of it (mt__env_repo_front): GH_REPO=<value>, or, when
+# whether one reaches gh cannot be told, MT_GH_REPO_UNTOLD=<kind>:<what> (drop and the word that
+# may keep it from gh, set, fill, repo for a value that cannot be written here, append, unread).
+# Only words written in front of the command are read here, so a word of gh's own that spells a
+# setting is never one.
+SETTING = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)(\+?)=(.*)$", re.S)
+ENV_UNTOLD = {"drop": "envdrop", "set": "envset", "repo": "envrepo", "fill": "envfill", "append": "envappend"}
+# What a repository gh can read is spelled with: an owner and a name, a host, an address. A value
+# holding anything else is not read as one, whatever gh would make of it.
+ENV_SPELLING = re.compile(r"^[A-Za-z0-9_.:/@-]+$")
+
+
+def env_repo(words):
+    """(GH_REPO's value as written in front of the command, or MISSING; the MT_GH_REPO_UNTOLD
+    written there, or None). GH_REPO+= adds to a GH_REPO the command does not show, so it is one
+    that cannot be told (append) wherever it stands among them."""
+    value, untold, appended = MISSING, None, False
+    for w in words:
+        m = SETTING.match(w)
+        if not m:
+            break
+        if m.group(1) == "GH_REPO":
+            if m.group(2):
+                appended = True
+            else:
+                value = m.group(3)
+        elif m.group(1) == "MT_GH_REPO_UNTOLD" and not m.group(2):
+            untold = m.group(3)
+    return value, untold or ("append:" if appended else None)
+
+
+def host_appended(words):
+    """Whether GH_HOST+= stands among the settings written in front of the command, as itself or as
+    lib/merge-target.sh marks it there (MT_GH_HOST_UNTOLD, mt__env_host_front). It adds to whatever
+    GH_HOST holds in the session, which the command does not show, and gh sends every call that
+    names no host of its own to the host GH_HOST names, so a merge behind it is one whose host
+    cannot be told, whatever repository it names."""
+    for w in words:
+        m = SETTING.match(w)
+        if not m:
+            return False
+        if (m.group(1) == "GH_HOST" and m.group(2)) or (m.group(1) == "MT_GH_HOST_UNTOLD" and not m.group(2)):
+            return True
+    return False
+
+
+def from_env(found, env):
+    """found, with the repository GH_REPO gives a merge that names none itself, or the refusal of one
+    whose GH_REPO cannot be told: one that may not reach gh, one the shell fills in as it runs, one
+    that is no repository gh can read, and an empty one. gh reads an empty GH_REPO as none and
+    merges in the folder's, but an empty value is also what a variable never filled in leaves, so
+    it is refused with the rest."""
+    value, untold = env
+    if not found or found.get("route") not in ("pr", "rest") or found.get("repo"):
+        return found
+    if untold is not None:
+        kind, _, what = untold.partition(":")
+        return untold_repo(ENV_UNTOLD.get(kind, "envunread"), what)
+    if value is MISSING:
+        return found
+    if value == "":
+        return untold_repo("envempty", "")
+    if "$" in value or "`" in value or value.startswith("~"):
+        return untold_repo("envfill", value)
+    if not ENV_SPELLING.match(value) or repo_flag_problem(value):
+        return untold_repo("envrepo", value)
+    return dict(found, repo=norm(value))
 
 
 # ---- gh pr merge -------------------------------------------------------------------------------
@@ -358,14 +443,39 @@ def arg_value(args, name, variables):
     return None
 
 
-def read_api(front, after):
+def api_repo_flag(after):
+    """(the first repository flag written after `api`, as written, or None; the words without any).
+    Read as gh pr reads one: -R and --repo take the next word, --repo=x and -Rx carry theirs."""
+    flagged, stripped = None, []
+    j, n = 0, len(after)
+    while j < n:
+        a = after[j]
+        if a in ("-R", "--repo"):
+            flagged = flagged or (a + " " + after[j + 1] if j + 1 < n else a)
+            j += 2
+            continue
+        if a.startswith("--repo=") or (a.startswith("-R") and len(a) > 2):
+            flagged = flagged or a
+        else:
+            stripped.append(a)
+        j += 1
+    return flagged, stripped
+
+
+def read_api(front, after, env):
     """The merge a gh api call makes, as read_api_route reads it from the flags written in front of
-    `api` and the words after it, held to a repository flag in front (claude-config#1186). gh api
-    takes no -R and refuses a call carrying one, but the overnight judge reads one in front as
-    naming the repository of an endpoint written with gh's placeholders, and the shared table holds
-    the two to one answer: that repository when gh can read it, a refusal when it cannot. Only one in
-    front counts, because after `api` both read -R as taking no value, its value as the endpoint,
-    and the call as no merge."""
+    `api` and the words after it, held to a repository flag in front (claude-config#1186) and to
+    GH_REPO (from_env). gh api takes no -R and refuses a call carrying one, but the overnight judge
+    reads one in front as naming the repository of an endpoint written with gh's placeholders, and
+    the shared table holds the two to one answer: that repository when gh can read it, a refusal
+    when it cannot.
+
+    A repository flag AFTER `api` is read two ways, since nothing says which a later gh would
+    choose: as the words stand, where -R takes no value and the word after it is the endpoint, and
+    with the flag and its value taken out. A call that merges under either is a merge whose
+    repository cannot be told (claude-config#4873), so no call read as a merge without this is
+    read as none with it."""
+    flagged, stripped = api_repo_flag(after)
     named, rest = MISSING, []
     j, n = 0, len(front)
     while j < n:
@@ -382,11 +492,15 @@ def read_api(front, after):
             rest.append(a)
         j += 1
     found = read_api_route(rest + list(after), named)
+    if flagged is not None:
+        if found or read_api_route(rest + stripped, named):
+            return untold_repo("apirepo", flagged)
+        return None
     if found and named is not MISSING:
         problem = repo_flag_problem(named)
         if problem:
             return untold_repo(problem, named)
-    return found
+    return from_env(found, env)
 
 
 # ---- a document gh reads from a file -------------------------------------------------------------
@@ -787,10 +901,13 @@ while i < n:
         g = SW.gh_command(toks[i:k])
         if g:
             sub, act, front, after = g
+            env = env_repo(toks[i:k])
             if sub == "pr" and act == "merge":
-                found = read_pr_merge(front + after)
+                found = from_env(read_pr_merge(front + after), env)
             elif sub == "api":
-                found = read_api(front, after)
+                found = read_api(front, after, env)
+            if found and found.get("route") != "untold" and host_appended(toks[i:k]):
+                found = untold_repo("hostappend", "")
             if found:
                 break
         i = k

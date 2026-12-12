@@ -386,6 +386,115 @@ out="$(python3 "$SCAN" "$WORK/unseen" --unseen 2>&1)"
 check "--unseen lists a TypeScript reader the scan cannot judge" "mods/reader.ts" "$out"
 out="$(python3 "$SCAN" "$WORK/js-page-loop" --unseen 2>&1)"
 check_not "and leaves out one whose read it judged" "tools/gather.js" "$out"
+# A file whose reads go through the helper is not unseen: they reach the floor.
+plant unseen-helper mods/reader.ts <<'TS'
+import { viaAllowance } from './mod-kit/ghallowance.ts'
+const r = await ask(['api', `repos/${repo}/issues?per_page=100&page=${p}`])
+TS
+out="$(python3 "$SCAN" "$WORK/unseen-helper" --unseen 2>&1)"
+check_not "--unseen leaves out a TypeScript reader that goes through the helper" "mods/reader.ts" "$out"
+plant unseen-helper-js tools/gather.js <<'JS'
+const ALLOWANCE_PATH = path.join(__dirname, 'lib', 'gh-allowance.sh')
+const r = spawnSync('bash', [ALLOWANCE_PATH, 'call', 'api', 'repos/a/b/pulls?per_page=100&page=' + page])
+JS
+out="$(python3 "$SCAN" "$WORK/unseen-helper-js" --unseen 2>&1)"
+check_not "and a JavaScript reader that runs the helper's call mode" "tools/gather.js" "$out"
+
+# 9b. The three shapes the scan was blind to (claude-config#4946), each seen to fail.
+# gh through a variable whose name does not say gh, but whose value is gh.
+plant js-var-value tools/each.js <<'JS'
+const bin = process.env.READER_BIN || 'gh'
+for (const n of numbers) spawnSync(bin, ['api', `repos/a/b/issues/${n}`])
+JS
+scan js-var-value
+exits "a read per item through a variable holding gh fails" 1 "$rc" "$out"
+check "as a loop" "tools/each.js:2: loop:" "$out"
+plant js-fn-value tools/each.js <<'JS'
+function binary() { return process.env.READER_BIN || '/opt/homebrew/bin/gh' }
+for (const n of numbers) spawnSync(binary(), ['issue', 'view', String(n)])
+JS
+scan js-fn-value
+exits "a read per item through a function returning gh fails" 1 "$rc" "$out"
+check "as a loop" "tools/each.js:2: loop:" "$out"
+plant js-member tools/each.js <<'JS'
+class Reader {
+  views(numbers) { return numbers.map(n => spawnSync(this.gh, ['pr', 'view', String(n)])) }
+  paths(o, numbers) { for (const n of numbers) execFileSync(o.ghPath, ['api', `x/${n}`]) }
+}
+JS
+scan js-member
+exits "a read per item through a property naming gh fails" 1 "$rc" "$out"
+check "through this.gh" "tools/each.js:2: loop:" "$out"
+check "and through another object's property" "tools/each.js:3: loop:" "$out"
+plant js-var-other tools/one.js <<'JS'
+const bin = process.env.READER_BIN || 'git'
+for (const n of numbers) spawnSync(bin, ['log', String(n)])
+JS
+scan js-var-other
+exits "a variable holding another program is not gh" 0 "$rc" "$out"
+# gh later in the list, behind words holding brackets of their own.
+plant js-later tools/each.js <<'JS'
+for (const n of numbers) {
+  spawnSync('env', [`GH_TOKEN=${tokens[n % 2]}`, 'gh', 'api', `repos/a/b/issues/${n}`])
+}
+JS
+scan js-later
+exits "a read per item behind a word holding brackets fails" 1 "$rc" "$out"
+check "as a loop" "tools/each.js:2: loop:" "$out"
+plant js-later-var tools/each.js <<'JS'
+const GH = process.env.GH_BIN || 'gh'
+for (const n of numbers) spawnSync('timeout', [limits[0], GH, 'issue', 'view', String(n)])
+JS
+scan js-later-var
+exits "a read per item with gh as a variable later in the list fails" 1 "$rc" "$out"
+check "as a loop" "tools/each.js:2: loop:" "$out"
+# Array.from given a type argument still calls back once per item.
+plant ts-from-typed mods/each.ts <<'TS'
+export const views = (run: Run, items: string[]) =>
+  Array.from<string, Ran>(items, i => run(['gh', 'pr', 'view', i]))
+TS
+scan ts-from-typed
+exits "Array.from with a type argument calling gh once per item fails" 1 "$rc" "$out"
+check "as a loop" "mods/each.ts:2: loop:" "$out"
+
+# 9c. --callers: every file the scan sees run gh at all, a write or a call through the helper
+#     included, so what really ran gh can be held against it (tools/gh-call-check.py).
+plant callers bin/write.sh <<'SH'
+#!/usr/bin/env bash
+gh issue comment 1 --body hi
+SH
+mkdir -p "$WORK/callers/lib" "$WORK/callers/tools" "$WORK/callers/mods"
+printf '%s\n' "import gh_allowance" "gh_allowance.run(['gh', 'pr', 'list'])" > "$WORK/callers/lib/twin.py"
+printf '%s\n' "const words = ['api', path]" "spawnSync(ghBin(), words)" > "$WORK/callers/tools/apart.js"
+printf '%s\n' "spawnSync(GH, ['label', 'create', name])" > "$WORK/callers/mods/label.ts"
+printf '%s\n' "#!/usr/bin/env bash" '. "$LIB/gh-allowance.sh"' 'gha_gh api "repos/$r/pulls"' > "$WORK/callers/bin/floor.sh"
+printf '%s\n' "#!/usr/bin/env bash" 'echo "gh is not run here"' > "$WORK/callers/bin/quiet.sh"
+printf '%s\n' "#!/usr/bin/env bash" 'gh pr view 1' > "$WORK/callers/bin/test-own.sh"
+printf '%s\n' 'held_run() { # <seconds> <command...>' '  local s="$1"; shift' '  perl -e "alarm shift; exec @ARGV" "$s" "$@"' '}' > "$WORK/callers/lib/held.sh"
+printf '%s\n' "#!/usr/bin/env bash" '. "$LIB/held.sh"' 'held_run "$3" gh api "repos/$slug/issues/$2"' > "$WORK/callers/bin/wrapped.sh"
+printf '%s\n' "#!/usr/bin/env bash" 'timeout 20 gh label list' > "$WORK/callers/bin/timed.sh"
+printf '%s\n' "import os, subprocess" "def read(args):" "    exe = os.environ.get('OLD_PRS_GH') or 'gh'" "    return subprocess.Popen([exe] + args)" > "$WORK/callers/lib/seam.py"
+printf '%s\n' "import gh_allowance" "def read(args, exe):" "    return gh_allowance.run(args, exe=exe)" > "$WORK/callers/lib/helped.py"
+printf '%s\n' "import subprocess" "def run(args, exe='gh'):" "    return subprocess.run([exe] + args)" > "$WORK/callers/lib/runner.py"
+printf '%s\n' "import os, subprocess" "def read(args):" "    exe = os.environ.get('X') or 'git'" "    return subprocess.run([exe] + args)" > "$WORK/callers/lib/notgh.py"
+printf '%s\n' "#!/usr/bin/env bash" 'echo gh api failed; printf "%s\n" gh' '. "$LIB/held.sh"' 'held_run 5 "the merge waited: gh answered nothing"' > "$WORK/callers/bin/said.sh"
+git -C "$WORK/callers" add -A
+out="$(python3 "$SCAN" "$WORK/callers" --callers 2>&1)"; rc=$?
+exits "--callers exits 0" 0 "$rc" "$out"
+check "lists a file running a gh write" "bin/write.sh" "$out"
+check "a Python file through the helper" "lib/twin.py" "$out"
+check "a file handing gh words built apart from it" "tools/apart.js" "$out"
+check "a file running gh through a variable" "mods/label.ts" "$out"
+check "a shell file through gha_gh" "bin/floor.sh" "$out"
+check "a shell file handing gh to a function that runs its arguments" "bin/wrapped.sh	api" "$out"
+check "a shell file running gh behind timeout" "bin/timed.sh	label" "$out"
+check "a Python file running a variable that falls back to gh" "lib/seam.py	*" "$out"
+check "a Python file handing its words to the helper's run" "lib/helped.py	*" "$out"
+check "a Python function whose program defaults to gh" "lib/runner.py	*" "$out"
+check_not "and not one whose program falls back to git" "lib/notgh.py" "$out"
+check_not "and not a file that only prints the word gh" "bin/said.sh" "$out"
+check_not "and not a file that runs no gh" "bin/quiet.sh" "$out"
+check_not "nor a test" "bin/test-own.sh" "$out"
 
 # 10. The exemptions: each entry is Dan's, names its reason, and still names a read the scan would
 #    report, so an entry whose line was rewritten or removed, or that never held such a read, fails

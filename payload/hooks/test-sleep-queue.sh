@@ -35,7 +35,7 @@ mkdir -p "$HOME/.claude/state/sleep" "$HOME/.claude/state/sessions"
 # Any real gh is unreachable: a gh first on PATH records the call and fails.
 mkdir -p "$WORK/bin"
 cat > "$WORK/bin/gh" <<EOF
-#!/bin/sh
+#!/bin/bash
 echo "\$*" >> "$WORK/gh-called"
 exit 97
 EOF

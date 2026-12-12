@@ -121,10 +121,12 @@ VALUED_ELSEWHERE = {"-m", "--message", "-F", "--file", "-o", "--push-option", "-
 
 
 def _assignment(word):
+    """(name, value) of a word that sets a name, or None. One written NAME+=value is given as
+    NAME=value, which is what it leaves where the session holds nothing for the name."""
     m = sw.ASSIGNMENT.match(word)
     if not m:
         return None
-    return word[:m.end() - 1], word[m.end():]
+    return word[:m.end() - 1].rstrip("+"), word[m.end():]
 
 
 UNTOLD = ("only a crude cut can read the command, which may leave out a command it hands a shell: one "
