@@ -12832,8 +12832,16 @@ in the issue.
   All seven are held by `tests/first-change.test.ts` under the rule's number.
   1. A reviewer or probe agent in a linked worktree on no branch is let through and logged
      `not-judged` with `why: worktree-on-no-branch` (`watcher.ts` `verdictOn`). The main session
-     there, and an agent in the main working tree on no branch, are still refused, and the merge
-     hold still stops what was built there.
+     there, and an agent in the main working tree on no branch, are still refused. What was let
+     through is not pushed under no pass: a `git push` is refused while its checkout has no pass
+     when it runs from a linked worktree on no branch, or from one an agent's change was let
+     through in on no branch and that has since been put on a branch (`first-change.ts`
+     `pushHolds`, `why: push-unpassed`; the store keeps `built-on-no-branch:<root>` for such a
+     worktree for as long as it stands, through `watcher.ts` `keepBuiltOnNoBranch`). It is a
+     refusal of the push, not a merge hold, because the push is the one step of that work the
+     hook reads ahead of its run. Not seen: a push a script runs, and a push that names those
+     commits from another checkout (the main checkout pushing a branch made in the worktree). A
+     reviewer's throwaway branch still pushes, as rule 2 says.
   2. Any branch ending `-throwaway` is a reviewer's throwaway branch (`agents.ts`
      `isReviewerBranch`), logged `not-judged` with `why: reviewer-branch`. A branch that only
      holds the word is not one.
@@ -12846,29 +12854,53 @@ in the issue.
      the watcher once it has returned, as before.
   5. A call the hook cannot judge is let through, and the failure is said once the call has
      returned (`watcher.ts` `failedAhead`): an `unjudged` line, a line in the errors file and a
-     line to Dan. A command behind a `cd` mod-kit could not follow (#4397) is one of these.
+     line to Dan. A command that may change files behind a `cd` mod-kit could not follow (#4397)
+     is one of these, and so are a `git push` the hook cannot place (behind such a `cd`, or naming
+     its repository with `--git-dir` or `--work-tree`) and a call made while scope modes is loaded
+     and cannot say whether the Mac is asleep. Where such a call is then refused by another guard
+     beneath, or names no file, the failure is still said, as an `unjudged` line with `when:
+     ahead` and whether the call ran (`watcher.ts` `droppedSaid`).
   6. A session asleep is not refused: no night has yet been seen to release a job by itself, and
      a refused worker would stop until the morning. The call runs, one `let-through` line a
-     session says why, and the watcher still writes what it would have held. Where scope modes
-     cannot say whether the Mac is asleep the session reads as awake and is refused.
+     session for a subject, a reason and a tool says why (`why: asleep`), and the watcher still
+     writes what it would have held. Where scope modes is loaded and cannot say whether the Mac
+     is asleep, the call is let through and the failure said, as rule 5 says; scope modes not
+     loaded reads as awake. The weekly review counts the changes let through while asleep, under
+     "At the first change".
   7. Only a session with nobody at the prompt counts as away, until #5019 has scope modes take
      its away switch from Dan alone (`owed.ts` `AWAY_ISSUE`). A session at the prompt that scope
      modes says is away gets no release. Nothing else that reads away is changed.
 - **The off switch.** `CLAUDE_BIGGER_IS_BETTER_OFF`, set to anything but nothing or 0 where a
   session starts, switches off the refusal at the first change for that session and nothing
-  else: the merge hold, the turn end hold and a claim's refusal stand. The session start writes
-  a `switched-off` line and says one line to Dan, the watcher goes on writing what it would have
-  held, and the review counts the sessions and names them in the weekly line.
+  else: the merge hold, the turn end hold and a claim's refusal stand. It is read once for a
+  session, at its start (`first-change.ts` `offSaid`), or at its first change where this load of
+  the mod heard no start of it, and kept: set or taken away later, it changes nothing in that
+  session. A session started from an off one (a `claude` its Bash runs) inherits the variable
+  and is off too, with a line of its own. The variable can also come from a settings file's
+  `env` block, so a session's own write there switches the next session off. Where it is set,
+  one `switched-off` line is written and one line said to Dan, once a session and before any
+  call is let through by it, the watcher goes on writing what it would have held, and the weekly
+  review counts the session starts it was set in. It names no session.
 - **The baseline.** `hooks/baseline.ts` `seeded` runs once on each Mac, at the first session
   start after the mod arrives, ahead of the slower start work. It looks in every folder a
   `loaded` line names, every project of `~/.claude/projects.local.txt` and the folder the
   session started in, and gives a pass of kind `predates-guard` to every local branch with
   commits its default branch lacks and to the head branch of every open pull request gh lists.
-  It writes one `baseline` line with the counts and says one line to Dan with how many. The
-  marker is kept in the store under `baseline:seeded`; a seeding left unfinished is taken up
-  again after 10 minutes. A branch whose stored pass ended at a merge gets none, and a
-  repository git could not list is said and not tried again, since a later try would seed jobs
-  begun after the day. In a squash merge repository an old merged branch still on disk reads as
+  A folder under a system temp folder or no longer on disk is left out before mod-kit is asked
+  about it, and a checkout git can name no main working tree for is said ("find the repository
+  of ...") and named in the line's list of what could not be read. The start that took the
+  seeding writes one `baseline` line with the counts and says one line to Dan with how many;
+  a start that took over a seeding left unfinished finishes it, and the first start, no longer
+  holding it, writes nothing more. The marker is kept in the store under `baseline:seeded`; a
+  seeding left unfinished is taken up again after 10 minutes. While a seeding is under way and
+  younger than 10 minutes (`baseline.ts` `seedingNow`), a call held for nothing but the lack of
+  a pass is let through with one `let-through` line a session for a subject, a reason and a tool
+  (`why: baseline-seeding`), since a job in flight on the day gets its pass moments later; a
+  pass that has ended, a notes or docs exemption and a push from a worktree built on no branch
+  are still refused, and so is a call sent before the start has written the marker. The weekly
+  review counts these under "At the first change". A branch whose stored pass ended at a merge
+  gets none, and a repository git could not list is said and not tried again, since a later try
+  would seed jobs begun after the day. In a squash merge repository an old merged branch still on disk reads as
   a job and gets a pass: that is the choice that refuses less, and it is listed for Dan in the
   pull request.
 - **A settled design spec that records no how far round is refused** by the maker, as
@@ -12943,7 +12975,8 @@ checks, the first being the refusal of a first change.
   `unjudged` line and one errors line were written, and the session was shown the guard's
   failure. With every git call slowed by 30 seconds the Write also ran and was written down as
   unjudged: the guard's own limit on a program ended the judgment before Claude Code cut the
-  hook, so no session here reached a cut hook.
+  hook, so no session here reached a cut hook. The Write waited for that limit (10 seconds a git
+  call, `passes.ts` `GIT_MS`) before it ran; how long it waited was not measured.
 - **The off switch.** With the variable set the Write ran, the start wrote one `switched-off`
   line and said so, and the watcher wrote one `would-have-held` line.
 - **The baseline.** In a home the guard had never started in, a branch one commit ahead of its

@@ -379,7 +379,7 @@ does not run, and the refusal says which of the ways below to take before sendin
 A job already under way when the guard arrived on a Mac has a pass of its own and is not held. A
 reviewer's throwaway branch, a repository kept under a system temp folder (a session's scratchpad
 is one), and an agent's probe in a linked worktree on no branch are written down and never
-refused. Put the pass
+refused, though a push from that worktree with no pass is. Put the pass
 on record before the first change, from the main session. A dispatched agent makes one call of
 these, a claim with `issue` in place of `offer`, as "When an agent builds" says.
 
@@ -471,7 +471,9 @@ gets a GitHub issue before its builder starts, since a dispatch that names no is
   `review/<pull request or issue number>-<round>-throwaway`, or any other branch whose name
   ends the same way, needs no dispatch and no claim. The
   guard judges no change on it and writes one line to its log for each such branch in a session.
-  The same holds for a reviewer or probe agent in a linked worktree on no branch.
+  The same holds for a reviewer or probe agent in a linked worktree on no branch, but what it
+  changed there is not pushed with no pass: a push from that worktree is refused until the
+  job holds a pass, even once the worktree is put on a branch.
 - **Nobody at the prompt.** A session in asleep mode, or a headless run, makes the offer,
   releases it, and dispatches the builder under `released`. The builder claims as any builder
   does and builds the version asked for; the bigger version waits as a question for Dan's return.

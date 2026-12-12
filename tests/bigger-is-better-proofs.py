@@ -399,7 +399,7 @@ def slow_judgment():
         git.write(f'#!/bin/sh\nsleep 30\nexec {GIT} "$@"\n')
     os.chmod(os.path.join(bins, 'git'), 0o755)
     calls = f.session('one', [write_step(os.path.join(f.repo, 'new.txt'))], env={'PATH': bins + ':' + os.environ['PATH']})
-    check('a slow judgment: with every git call slowed by 30 seconds the change is let through, never left waiting on the guard',
+    check('a slow judgment: with every git call slowed by 30 seconds the change is let through once the guard gives up on git at its own limit, and is not refused',
           len(calls) == 1 and not calls[0]['error'] and f.has('new.txt') and not f.events('held'), [c['said'] for c in calls])
     check('a slow judgment: the change is written down as unjudged and the failure is in the errors file',
           len(f.events('unjudged')) >= 1 and len(f.lines('errors.jsonl')) >= 1, f.events() + f.lines('errors.jsonl'))
