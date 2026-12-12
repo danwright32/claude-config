@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# lib/gate-deadline.sh, the deadline both push gates keep inside their 120 second hook limit
-# (claude-config#4969): the clock and what a suite's clock file adds to it, the test of the
+# lib/gate-deadline.sh, the deadline both push gates keep inside their 120 second hook limit (a
+# setting, not measured; claude-config#4969): the clock and what a suite's clock file adds to it, the test of the
 # deadline, and the refusal for time, which must exit 2, say where the time ran out, name the
 # gate's override and be recorded as cantjudge. The two gates' suites drive it through the gates;
 # this one holds each part to its contract alone, with no gate around it.

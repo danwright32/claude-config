@@ -2756,7 +2756,8 @@ case "$call" in *lib/other.js*) pass=$((pass+1)) ;; *) fail=$((fail+1)); echo "F
 PASSED_KEEP=0
 
 # --- #4969: the gate's work grows with the files a push carries by work in the shell ----------
-# Claude Code stops a hook at its 120 second limit and refuses the push with no reason, so the work
+# Claude Code stops a hook at its 120 second limit (a setting, not measured) and refuses the push
+# with no reason, so the work
 # before a reading must not start programs per pattern or rescan the whole diff for each file.
 # Every program the gate starts is counted through stand ins that log their name, on a push of 10
 # files and on one of 70: the 60 more files may cost fewer than two programs each.

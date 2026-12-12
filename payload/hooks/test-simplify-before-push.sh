@@ -715,7 +715,8 @@ if grep -q '"symbol"' "$ARGS_FILE" 2>/dev/null; then pass=$((pass+1)); else fail
 if grep -qi 'lines the diff does not show' "$ARGS_FILE" 2>/dev/null; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: #1722 the rubric does not tell the judge the diff is not the whole file"; fi
 
 # --- #4969: the gate keeps to a deadline inside its 120 second limit ----------------------------
-# Claude Code stops a hook at its limit and refuses the push with no reason. So the gate starts the
+# Claude Code stops a hook at its limit (a setting, not measured) and refuses the push with no
+# reason. So the gate starts the
 # review only with time left, gives it no longer than what is left, and refuses in words, recorded
 # as cantjudge, where the time runs out. SIMPLIFY_CLOCK_FILE moves the gate's clock forward.
 LIMIT_STUB="$TMPROOT/limit-4969"; mkdir -p "$LIMIT_STUB"
@@ -736,7 +737,7 @@ if [ "$(ledger_last 3)" = simplify ] && [ "$(ledger_last 4)" = cantjudge ]; then
 else fail=$((fail+1)); echo "FAIL: #4969 the refusal for time was not recorded as cantjudge, got [$(ledger_last 3) $(ledger_last 4)]"; fi
 
 # With 50 seconds gone the review gets the 60 left of the gate's 110, not its full 90, and a review
-# cut short there refuses in words.
+# cut short there refuses in words. Every number here is a setting or the clock file, not measured.
 W="$(mk_repo)"; seed_source "$W"
 printf '50\n' > "$CLOCK_4969"; rm -f "$LIMIT_ARG_4969"
 SIMPLIFY_CLOCK_FILE="$CLOCK_4969" STUB_CLAUDE_OUT="" STUB_CLAUDE_EXIT=124 run_hook "$W" "git push" "$LIMIT_STUB:$PATH_STUB"
@@ -755,7 +756,8 @@ report_4969="$(python3 "$DIR/lib/push-gate-report.py" --ledger "$TMPROOT/ledger-
 if grep -Fq "ran out of time before a verdict 1 times, 1 of them with the judge already called" <<< "$report_4969"; then pass=$((pass+1))
 else fail=$((fail+1)); echo "FAIL: #4969 the report did not read the review cut short as a refusal for time:"; echo "$report_4969"; fi
 
-# Control: a review given its full 90 seconds that times out still fails open, as before.
+# Control: a review given its full JUDGE_TIMEOUT (90 seconds, a setting, not measured) that times
+# out still fails open, as before.
 W="$(mk_repo)"; seed_source "$W"
 rm -f "$LIMIT_ARG_4969"
 STUB_CLAUDE_OUT="" STUB_CLAUDE_EXIT=124 run_hook "$W" "git push" "$LIMIT_STUB:$PATH_STUB"

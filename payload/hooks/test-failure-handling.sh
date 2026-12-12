@@ -249,7 +249,7 @@ printf 'echo start\n  delay=$(( delay * 2 ))  # backoff\n  mt_retry_read 3 2 sle
 git -C "$SPACE_REPO" diff > "$WORK/spacediff"
 if grep -q $'^+++ b/my script.sh\t$' "$WORK/spacediff"; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: #4969 the fixture's git diff did not end the +++ line of a path with a space with a tab, so the case below measures nothing"; fi
 got="$(fh_files < "$WORK/spacediff")"
-if [ "$got" = "my script.sh" ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: #4969 fh_files listed [$(printf '%s' "$got" | od -c | head -3 | tr -s ' ')] for a path with a space, expected [my script.sh]"; fi
+if [ "$got" = "my script.sh" ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: #4969 fh_files listed [$(printf '%q' "$got")] for a path with a space, expected [my script.sh]"; fi
 
 # FH_STOP names a function asked before each path: answering 0, the reading stops with status 3
 # and nothing past it is listed; answering 1, the list is the whole one and the status 0.
