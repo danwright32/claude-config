@@ -12,8 +12,9 @@
 //
 // A reviewer's worktree is on a throwaway branch and is not judged. The name the orchestrate
 // skill's brief gives that branch is REVIEWER_BRANCH_SHAPE, here and nowhere else in the mod, and
-// that skill's suite fails when the two differ. Any branch that ends as that shape does counts as
-// one, whatever comes before the ending.
+// that skill's suite fails when the two differ. Any branch in the folder that shape opens with
+// counts as one, whatever follows the folder, and so does any branch that ends as the shape does,
+// whatever comes before the ending.
 //
 // It holds and refuses no edit. What it refuses is input to the mod's own tools.
 //
@@ -87,13 +88,18 @@ import { TRIES, deleteAt, readAt, setAt } from './versions.ts'
 
 /** The branch an orchestrated reviewer's worktree is put on, as the orchestrate skill's brief spells it. */
 export const REVIEWER_BRANCH_SHAPE = 'review/<pull request or issue number>-<round>-throwaway'
+/** The folder a reviewer's branch is in: what the shape holds ahead of its first named part. */
+export const REVIEW_FOLDER = REVIEWER_BRANCH_SHAPE.slice(0, REVIEWER_BRANCH_SHAPE.indexOf('<'))
 /** How the name of a throwaway branch ends: what the shape holds after its last named part. */
 export const THROWAWAY_ENDING = REVIEWER_BRANCH_SHAPE.slice(REVIEWER_BRANCH_SHAPE.lastIndexOf('>') + 1)
+const inReviewFolder = (branch: string) => REVIEW_FOLDER.length > 0 && branch.length > REVIEW_FOLDER.length && branch.startsWith(REVIEW_FOLDER)
+const endsThrowaway = (branch: string) => THROWAWAY_ENDING.length > 0 && branch.length > THROWAWAY_ENDING.length && branch.endsWith(THROWAWAY_ENDING)
 /**
- * Whether a branch is a reviewer's throwaway one, which the guard does not judge: any branch whose
- * name ends as the shape does, with something ahead of the ending.
+ * Whether a branch is a reviewer's, which the guard does not judge: any branch in the folder the
+ * shape opens with, with something after the folder, and any branch whose name ends as the shape
+ * does, with something ahead of the ending.
  */
-export const isReviewerBranch = (branch: string | null): boolean => branch !== null && THROWAWAY_ENDING.length > 0 && branch.length > THROWAWAY_ENDING.length && branch.endsWith(THROWAWAY_ENDING)
+export const isReviewerBranch = (branch: string | null): boolean => branch !== null && (inReviewFolder(branch) || endsThrowaway(branch))
 
 // What follows the guard's own failure line in a refusal of each tool. `unkept` leaves it off on a
 // Claude Code too old, which no second send can mend.
@@ -714,7 +720,7 @@ async function agentClaim($: EngineInterface, input: Record<string, unknown>, ag
   if (!('subject' in at)) return at
   const noBranch = at.subject.branch === null
   const subject = noBranch ? onIssue(at.subject, issue) : at.subject
-  if (isReviewerBranch(subject.branch)) return { result: `${subject.shown} is a reviewer's throwaway branch, which the guard does not judge, so there is nothing to claim. Carry on with the review.` }
+  if (isReviewerBranch(subject.branch)) return { result: `${subject.shown} is a reviewer's branch, which the guard does not judge, so there is nothing to claim. Carry on with the review.` }
   const of = `issue #${issue} of ${base(subject.main)}`
   const session = await $.session.id()
   const dispatchStep = await step($, `read the dispatch for issue #${issue}`, 'nothing was claimed', async () => (await dispatchAt($, issueSubject(subject.main, issue))).dispatch)

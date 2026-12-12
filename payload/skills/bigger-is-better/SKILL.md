@@ -376,8 +376,13 @@ and resuming this one in a new process (`claude --resume`), is what brings the g
 The guard keeps a pass for each branch a job changes, and refuses a first change made with no
 pass (#4185): an Edit, Write, NotebookEdit, MultiEdit or Bash call that would change a file there
 does not run, and the refusal says which of the ways below to take before sending the call again.
-A job already under way when the guard arrived on a Mac has a pass of its own and is not held. A
-reviewer's throwaway branch, a repository kept under a system temp folder (a session's scratchpad
+A job already under way when the guard arrived on a Mac (a branch with an open pull request, or
+with a commit in the 14 days before that came after any pull request of its that merged) has a
+pass of its own and is not held; an older branch, or one with no commit since its pull request
+merged, got none, and work picked up again on it needs a pass like any new job. A Mac the guard
+seeded before that rule keeps the passes it gave, one for every branch with commits of its own,
+so an old or merged branch there is not held. A
+reviewer's branch, a repository kept under a system temp folder (a session's scratchpad
 is one), and an agent's probe in a linked worktree on no branch are written down and never
 refused, though a push from that worktree with no pass is. Put the pass
 on record before the first change, from the main session. A dispatched agent makes one call of
@@ -469,8 +474,9 @@ gets a GitHub issue before its builder starts, since a dispatch that names no is
   record no other way: claiming an offer, covering issues and declaring an exemption are the main
   session's.
 - **A reviewer is not judged.** A branch named as the orchestrate skill names a reviewer's,
-  `review/<pull request or issue number>-<round>-throwaway`, or any other branch whose name
-  ends the same way, needs no dispatch and no claim. The
+  `review/<pull request or issue number>-<round>-throwaway`, any other branch whose name starts
+  with review and a slash, or any other branch whose name ends the same way, needs no dispatch
+  and no claim. The
   guard judges no change on it and writes one line to its log for each such branch in a session.
   The same holds for a reviewer or probe agent in a linked worktree on no branch, but what it
   changed there is not pushed with no pass: a push from that worktree is refused until the
