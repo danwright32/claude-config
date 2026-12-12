@@ -6,23 +6,28 @@
 // reads is not the offer he chooses on. So every call of a publishing tool (publishing.ts, the one
 // list the shape log reads too) is read ahead of the tool, for three things:
 //
-//   A page the guard let through. Each such page is recorded under the address claude.ai gave it
-//   (page-state.ts). A call that can change an artifact and names that address anywhere in its
-//   input (as the artifact it edits, publishes over, copies into or out of, adds to or deletes) is
-//   refused, whichever tool it is. A call that only reads, lists, opens or pins goes ahead.
+//   A page the guard let through. Each such page is recorded under every address the tool's
+//   answer gave it, its slug and the id in each link to it (page-state.ts). A call that can change
+//   an artifact and names any of them anywhere in its input (as the artifact it edits, publishes
+//   over, copies into or out of, or adds an asset to or takes one from) is refused, whichever tool
+//   it is. A call that only reads, lists, opens or pins goes ahead, and so does one that deletes
+//   the artifact whole: Dan confirms each delete himself, and what he chose from is on record in
+//   the decisions file.
 //
 //   The page sent as text. Text that carries an offer's mark (page.ts) is held to the page drawn
 //   from that offer as one whole document: the same text, under the page's own name, as a new
 //   artifact, is passed on; anything else is refused and said as what differs. The mark in any
 //   other text of a call (an edit, a name) is refused: a page of an offer is published whole.
 //
-//   The page sent as a file. A file in the folder the guard keeps its pages in is held to the page
-//   of the offer it is named for, in the form the tool takes: a changed one, one of more bytes than
-//   that page can be, or one that is not there, is refused and written from the offer, so the same
-//   call then publishes the right page. A file anywhere else that is published as a page is
-//   searched for the mark, and one that carries it is held to the page the same way and left as it
-//   is. The page is published by itself: never beside another file, and never as a file of
-//   another artifact.
+//   The page sent as a file. Each file a call names is judged where it really is, with a path
+//   from the home folder read as a shell reads it and every link followed, so the file read here
+//   is the one the tool will open. A file in the folder the guard keeps its pages in is held to
+//   the page of the offer it is named for, in the form the tool takes: a changed one, one of more
+//   bytes than that page can be, or one that is not there, is refused and written from the offer,
+//   so the same call then publishes the right page. A file anywhere else that is published as a
+//   page is searched for the mark, read as it is read in text, and one that carries it is held to
+//   the page the same way and left as it is. The page is published by itself, by either route:
+//   never beside another file, and never as a file of another artifact.
 //
 // Every refusal is said in a `publish-refused` events line naming the offer, the tool and which
 // of these it was. A page let through is followed to what the tool answered: a publish that came
@@ -35,7 +40,8 @@
 // but these tools, and a page whose address the tool's answer did not give, which is said when it
 // happens. A record of a page is kept on the Mac that let it through and is not known to another.
 // Where the check itself cannot be made, that is said as the guard's own failure and the call goes
-// ahead, told to the session as not checked.
+// ahead, told to the session as not checked whatever the call then came to. A call that names more
+// than MAX_SEARCHED pages outside the pages folder is one such: it is not searched, and says so.
 
 import type { EngineInterface, On, ToolCallResult } from 'claude-code'
 import { GUARD, GUARD_SAID, type OffersTool } from './feature.ts'
@@ -44,10 +50,10 @@ import { toolArgs } from './mod-kit/toolargs.ts'
 import { OFFER_ID } from './offer-format-4.ts'
 import { SHOWN_PAGE, askCallFor, pageFor, pageNameFor, pageUnshown, storedOffer, type Stored } from './offer.ts'
 import { OFFER_MARK, markedFor } from './page.ts'
-import { ADDRESS, PUBLISHED_PREFIX, keepPageState, keepPublished, pageState, publishedAt } from './page-state.ts'
-import { ARTIFACT, PUBLISHING_TOOLS, PUBLISH_FILES, PUBLISH_VERSION, artifactPublishes, changes, formFor, type Hooked, type PageForm } from './publishing.ts'
-import { DECISIONS, PAGES, event, logged, marksIn, pagesFolder, readCopy, readPage, writePage, type PageOver } from './records.ts'
-import { fault, step } from './step.ts'
+import { ADDRESS, keepPageState, keepPublished, pageState, publishedAt } from './page-state.ts'
+import { ARTIFACT, PUBLISHING_TOOLS, PUBLISH_FILES, PUBLISH_VERSION, artifactPublishes, changes, deletes, formFor, type Hooked, type PageForm } from './publishing.ts'
+import { DECISIONS, DIR_SHOWN, PAGES, event, logged, marksIn, pagesFolder, plain, readCopy, readPage, realPaths, writePage, type PageOver } from './records.ts'
+import { fault, step, unkept } from './step.ts'
 
 export const REFUSED_KIND = 'publish-refused'
 /** The kind of the decisions line written each time a publish of an offer's page came back with no error. */
@@ -55,17 +61,6 @@ export const PAGE_SHOWN = 'page-shown'
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 const named = (v: unknown): string[] => (typeof v === 'string' && v !== '' ? [v] : [])
-
-/** A full path with its empty parts, its dots and its steps back taken out. */
-export const plain = (path: string): string => {
-  const parts: string[] = []
-  for (const part of path.split('/')) {
-    if (part === '' || part === '.') continue
-    if (part === '..') parts.pop()
-    else parts.push(part)
-  }
-  return `/${parts.join('/')}`
-}
 
 // ---- What a call names ----
 
@@ -134,16 +129,21 @@ export const addressesIn = (input: Record<string, unknown>): string[] => {
 }
 
 const VERSION_KEY = /^version(?:[_-]?id)?$/i
+/** The most addresses of one page the guard records. An answer that gives more is said. */
+export const MAX_ADDRESSES = 8
 
 /**
- * Where a publish put its page, read from what the tool answered: the artifact's slug where the
- * answer names one, else the id in the first artifact link in it, and the version where a key
- * named for one holds it. An answer given as text that is a record is read as that record. Null
- * for each the answer does not give.
+ * Where a publish put its page, read from what the tool answered: every address the answer gives
+ * the page, which is the artifact's slug where it names one and the id in each artifact link in
+ * it (a link's id is not the slug, and a later call may name the page by either), and the version
+ * where a key named for one holds it. An answer given as text that is a record is read as that
+ * record. The slug comes first, no more than MAX_ADDRESSES are answered, and `more` says the
+ * answer gave more than that. No address and a null version are what an answer that gives none
+ * reads as.
  */
-export const whereOf = (r: { result?: unknown; text?: unknown }): { address: string | null; version: string | null } => {
+export const whereOf = (r: { result?: unknown; text?: unknown }): { addresses: string[]; more: boolean; version: string | null } => {
   let slug: string | undefined
-  let linked: string | undefined
+  const linked = new Set<string>()
   let version: string | undefined
   let visited = 0
   const walk = (v: unknown, depth: number): void => {
@@ -158,7 +158,10 @@ export const whereOf = (r: { result?: unknown; text?: unknown }): { address: str
           // Text that is no record is read as text.
         }
       }
-      linked ??= [...v.matchAll(LINKED)][0]?.[1]
+      for (const m of v.matchAll(LINKED)) {
+        if (linked.size > MAX_ADDRESSES) break
+        if (m[1] !== undefined) linked.add(m[1])
+      }
       return
     }
     if (Array.isArray(v)) {
@@ -174,7 +177,8 @@ export const whereOf = (r: { result?: unknown; text?: unknown }): { address: str
   }
   walk(r.result, 0)
   walk(r.text, 0)
-  return { address: slug ?? linked ?? null, version: version ?? null }
+  const all = [...new Set([...(slug === undefined ? [] : [slug]), ...linked])]
+  return { addresses: all.slice(0, MAX_ADDRESSES), more: all.length > MAX_ADDRESSES, version: version ?? null }
 }
 
 // ---- What is refused ----
@@ -194,19 +198,16 @@ const AS_IT_IS = 'from the offer on record. Publish that file as it is and chang
 
 const otherForm = (form: PageForm): PageForm => (form === 'artifact' ? 'document' : 'artifact')
 
-// A page of the guard's that some artifact already is: no call changes it.
+// A page of the guard's that some artifact already is: no call changes it. Each address the call
+// names is read by its own key, so the read costs what the call names and never what the store holds.
 async function recordedRefusal($: EngineInterface, input: Record<string, unknown>): Promise<Refusal | undefined> {
-  const sent = addressesIn(input)
-  if (sent.length === 0) return undefined
-  const kept = new Set(await $.store.keys())
-  for (const address of sent) {
-    if (!kept.has(`${PUBLISHED_PREFIX}${address}`)) continue
+  for (const address of addressesIn(input)) {
     const page = await publishedAt($, address)
     if (page === undefined) continue
     return {
       offer: page.offer,
       why: 'published-page',
-      deny: `${address} is the page the guard published for offer ${page.offer}: it shows that offer as it is on record, so no call edits it, publishes over it, copies into or out of it, adds to it or deletes it. ${UNCHANGED} A page that should say something else is the page of a new offer, and Dan can delete this one himself on claude.ai.`,
+      deny: `${address} is the page the guard published for offer ${page.offer}: it shows that offer as it is on record, so no call edits it, publishes over it, copies into or out of it, or adds an asset to it or takes one from it. ${UNCHANGED} A page that should say something else is the page of a new offer. A delete of the whole artifact is not refused: Dan confirms each one himself.`,
     }
   }
   return undefined
@@ -316,17 +317,19 @@ async function copyJudged($: EngineInterface, at: string, form: PageForm, pages:
 
 // The most files of one call the guard searches for the mark: each is one program run.
 const MAX_SEARCHED = 32
+// A path a shell reads from the home folder.
+const fromHome = (path: string): boolean => path === '~' || path.startsWith('~/')
 
 // What a call that publishes the guard's page must also be: the page by itself, under its own name,
-// as a new artifact.
-function alsoRefused(tool: string, input: Record<string, unknown>, stored: Stored, sources: readonly Source[], main: boolean): Refusal | undefined {
+// as a new artifact. `others` is how many files the call names besides the page.
+function alsoRefused(tool: string, input: Record<string, unknown>, stored: Stored, others: number, main: boolean): Refusal | undefined {
   const id = stored.id
   const the = `The page the guard wrote for offer ${id}`
-  if (!main || sources.length > 1)
+  if (!main || others > 0)
     return {
       offer: id,
       why: 'not-alone',
-      deny: `${the} is published by itself, as the page of an artifact of its own, and this call publishes it ${main ? `with ${sources.length - 1} other ${sources.length === 2 ? 'file' : 'files'}` : 'as a file that is not the page of the artifact'}. ${NOTHING} Publish that page alone.`,
+      deny: `${the} is published by itself, as the page of an artifact of its own, and this call publishes it ${main ? `with ${others} other ${others === 1 ? 'file' : 'files'}` : 'as a file that is not the page of the artifact'}. ${NOTHING} Publish that page alone.`,
     }
   if (tool !== ARTIFACT) {
     const name = pageNameFor(stored)
@@ -349,20 +352,21 @@ function alsoRefused(tool: string, input: Record<string, unknown>, stored: Store
 
 // What one call of a publishing tool is found to be, before the tool runs.
 async function judged($: EngineInterface, tool: string, input: Record<string, unknown>): Promise<Judged> {
-  if (!changes(tool, input)) return undefined
+  // A delete of an artifact whole is Dan's to confirm, in the client, and is read for nothing here.
+  if (!changes(tool, input) || deletes(tool, input)) return undefined
   const recorded = await recordedRefusal($, input)
   if (recorded !== undefined) return { refusal: recorded }
   if (tool === ARTIFACT && !artifactPublishes(input)) return undefined
 
-  // The mark in text the call sends.
-  let carried: { page: Stored; main: boolean } | undefined
+  // The mark in text the call sends. `files` is how many of the call's files the page itself is.
+  let carried: { page: Stored; main: boolean; files: 0 | 1 } | undefined
   for (const { at, text } of stringsIn(input)) {
     const id = markedFor(text)
     if (id === undefined) continue
     if (tool === PUBLISH_VERSION && at === 'content') {
       const sent = await textJudged($, text)
       if ('refusal' in sent) return sent
-      carried = { page: sent.page, main: true }
+      carried = { page: sent.page, main: true, files: 0 }
       continue
     }
     const offer = id !== null && OFFER_ID.test(id) ? id : null
@@ -375,16 +379,25 @@ async function judged($: EngineInterface, tool: string, input: Record<string, un
     }
   }
 
-  // The files the call names.
+  // The files the call names, each judged where it really is.
   const sources = sourcesOf(tool, input)
   if (sources.length > 0) {
-    const folder = plain(await pagesFolder($))
     const form = formFor(tool)
-    const cwd = sources.some(s => !s.path.startsWith('/')) || (typeof input.root === 'string' && !input.root.startsWith('/')) ? await $.session.cwd() : ''
-    const root = typeof input.root === 'string' && input.root !== '' ? (input.root.startsWith('/') ? input.root : `${cwd}/${input.root}`) : cwd
+    const sentRoot = typeof input.root === 'string' ? input.root : ''
+    const home = [sentRoot, ...sources.map(s => s.path)].some(fromHome) ? ((await $.env.get('HOME')) ?? '') : ''
+    const placed = (path: string): string => {
+      if (!fromHome(path)) return path
+      if (!home.startsWith('/')) throw new Error('HOME is not set, so a path from the home folder could not be placed')
+      return `${home}${path.slice(1)}`
+    }
+    const paths = sources.map(s => placed(s.path))
+    const rootSent = placed(sentRoot)
+    const cwd = paths.some(p => !p.startsWith('/')) || (rootSent !== '' && !rootSent.startsWith('/')) ? await $.session.cwd() : ''
+    const root = rootSent === '' ? cwd : rootSent.startsWith('/') ? rootSent : `${cwd}/${rootSent}`
+    const [folder = '', ...real] = await realPaths($, [await pagesFolder($), ...sources.map((s, i) => ((paths[i] as string).startsWith('/') ? (paths[i] as string) : `${s.rooted ? root : cwd}/${paths[i] as string}`))])
     let searched = 0
-    for (const source of sources) {
-      const at = plain(source.path.startsWith('/') ? source.path : `${source.rooted ? root : cwd}/${source.path}`)
+    for (const [i, source] of sources.entries()) {
+      const at = real[i] as string
       let found: { refusal: Refusal } | { page: Stored } | undefined
       if (at.startsWith(`${folder}/`)) found = await keptJudged($, at, at.slice(folder.length + 1), form)
       else if (source.page) {
@@ -393,11 +406,11 @@ async function judged($: EngineInterface, tool: string, input: Record<string, un
       }
       if (found === undefined) continue
       if ('refusal' in found) return found
-      carried ??= { page: found.page, main: source.main }
+      carried ??= { page: found.page, main: source.main, files: 1 }
     }
   }
   if (carried === undefined) return undefined
-  const also = alsoRefused(tool, input, carried.page, sources, carried.main)
+  const also = alsoRefused(tool, input, carried.page, sources.length - carried.files, carried.main)
   return also === undefined ? { page: carried.page } : { refusal: also }
 }
 
@@ -415,51 +428,77 @@ async function settled($: EngineInterface, tool: string, stored: Stored, r: Resu
     const said = `The page that explains offer ${id} was not published: ${why === 'refused' ? 'the publish was refused before it ran' : 'the publishing tool answered with an error'}.`
     // What Dan was already shown, and an offer he already answered, are not unsaid by a later publish that failed.
     const stood = await step($, `read where offer ${id} and its page stand`, 'the picker he is asked in next may not say the page was not shown', async () => ({ now: await storedOffer($, id), page: await pageState($, id) }))
-    if ('said' in stood || stood.value.now?.state !== 'pending' || stood.value.page?.state === 'shown') return r.deny !== undefined ? r : told(r, said)
+    if ('said' in stood) return r.deny !== undefined ? { ...r, ...unkept(stood, '', `${r.deny} ${GUARD_SAID} adds: ${said}`) } : told(r, `${said} ${stood.said}`)
+    if (stood.value.now?.state !== 'pending' || stood.value.page?.state === 'shown') return r.deny !== undefined ? r : told(r, said)
     const call = await pageUnshown($, stood.value.now, why, tool)
     const next = `${said} Publish it again where that can work, as the guard handed it over; otherwise tell Dan in one line and ask him with the picker that says the page was not shown: AskUserQuestion with ${call}`
     return r.deny !== undefined ? { ...r, deny: `${r.deny} ${GUARD_SAID} adds: ${next}` } : told(r, next)
   }
-  const { address, version } = whereOf(r)
+  // The page is kept under each address the answer gave it, so a later call is refused by whichever it names.
+  const { addresses, more, version } = whereOf(r)
+  const address = addresses[0] ?? null
   const said: string[] = [`What this call published is the page the guard wrote for offer ${id}.`]
   if (address === null)
     said.push(await fault($, `read where the page that explains offer ${id} was published`, 'a later change to it is not refused', new Error('what the tool answered names no slug and no artifact link the guard can read')), 'Tell Dan so in one line.')
   else {
-    const kept = await step($, `record the page published for offer ${id}`, 'a later change to it is not refused', () => keepPublished($, { address, offer: id, version, tool }))
+    const kept = await step($, `record the page published for offer ${id}`, 'a later change to it is not refused', async () => {
+      for (const each of addresses) await keepPublished($, { address: each, offer: id, version, tool })
+    })
     said.push('said' in kept ? `${kept.said} Tell Dan so in one line.` : 'The guard refuses any later change to that artifact.')
+    if (more)
+      said.push(
+        await fault($, `record every address of the page published for offer ${id}`, `a later change that names it by an address past its first ${MAX_ADDRESSES} is not refused`, new Error(`what the tool answered gives it more than ${MAX_ADDRESSES}`)),
+        'Tell Dan so in one line.',
+      )
   }
   const shown = await step($, `record that the page that explains offer ${id} was shown`, 'the picker he is asked in next says the page was not shown', () => keepPageState($, id, { state: 'shown', tool, address, version }))
   if ('said' in shown) said.push(shown.said)
-  await logged($, DECISIONS, PAGE_SHOWN, { offer: id, shown: SHOWN_PAGE, tool, address, version }, `write the decisions line for the published page of offer ${id}`, `the page is published and its line is missing from ${DECISIONS}`)
+  await logged($, DECISIONS, PAGE_SHOWN, { offer: id, shown: SHOWN_PAGE, tool, address, addresses, version }, `write the decisions line for the published page of offer ${id}`, `the page is published and its line is missing from ${DECISIONS}`)
   said.push('Open nothing and run no command on its link: where the publish did not show him the page by itself, its link in your reply is how he opens it.')
   const now = await step($, `read offer ${id}`, 'the session is not handed the call to ask him with', () => storedOffer($, id))
   if (!('said' in now) && now.value?.state === 'pending') said.push(`Offer ${id} still waits on his choice. Ask him again now: AskUserQuestion with ${await askCallFor($, now.value)}`)
   return told(r, said.join(' '))
 }
 
-// Whether a cut hook's call may be one this check refuses, read without the engine: a call that
-// can change an artifact and names what may be an address, carries the mark, or names a file that
-// may be a page.
-const mayJudge = (tool: string, e: unknown): boolean => {
-  const input = toolArgs(e as Record<string, unknown>)
-  if (!changes(tool, input)) return false
-  if (addressesIn(input).length > 0 || stringsIn(input).some(s => markedFor(s.text) !== undefined)) return true
-  if (tool === ARTIFACT && !artifactPublishes(input)) return false
-  return sourcesOf(tool, input).some(s => s.page || !s.path.startsWith('/') || plain(s.path).includes(`/${PAGES}/`))
+// The folder the guard keeps its pages in, as any path into it reads wherever the home folder is.
+const KEPT_PAGES = `/${DIR_SHOWN.slice(2)}/${PAGES}/`
+const inKeptPages = (path: string): boolean => `${plain(`/${path}`)}/`.includes(KEPT_PAGES)
+
+/**
+ * Whether a cut hook's call is one its catch refuses, read with no engine: one whose text carries
+ * the mark, or that names a file or a root in the folder the guard keeps its pages in, by its
+ * path as written. A cut hook cannot read the store, so it cannot tell an artifact that is a
+ * recorded page from any other, and every other call goes on: one that names an address, one that
+ * publishes a page from anywhere else, and one too large to read. Where the records folder was
+ * moved by its variable, or is reached through a link, a file in it is not known for one here.
+ */
+export const mayJudge = (tool: string, e: unknown): boolean => {
+  try {
+    const input = toolArgs(e as Record<string, unknown>)
+    if (!changes(tool, input) || deletes(tool, input)) return false
+    if (stringsIn(input).some(s => markedFor(s.text) !== undefined)) return true
+    if (tool === ARTIFACT && !artifactPublishes(input)) return false
+    return (typeof input.root === 'string' && inKeptPages(input.root)) || sourcesOf(tool, input).some(s => inKeptPages(s.path))
+  } catch {
+    return false
+  }
 }
 
 /** The page check feature: one hook on each call of each publishing tool, ahead of the tool. */
 export const published = (on: On, _tool: OffersTool) => {
   for (const tool of PUBLISHING_TOOLS) {
-    // The catch hands on every call this check would not judge, so a cut of any hook of this mod on
-    // a publishing tool refuses no call but one that may publish or change a page of the guard's.
+    // A cut of any hook of this mod on a publishing tool reaches this catch for every call of that
+    // tool. It refuses only a call mayJudge takes for one that may carry a page of the guard's, and
+    // answers nothing for every other, so that call goes on. The shape log's catch on the same call
+    // (artifact-shapes.ts) is the one that says the cut, the page check not finishing included.
     on('tool.call', { tool: tool as Hooked }, async ($, e, next) => {
       const checked = await step($, 'check a publish against the offer on record', 'the call went ahead unchecked', () => judged($, tool, toolArgs(e as unknown as Record<string, unknown>)))
       if ('said' in checked) {
-        // The mod's own failure never holds the call: it goes ahead as it was sent, and says so.
+        // The mod's own failure never holds the call: it goes ahead as it was sent, and the failure
+        // is said to the session whatever the call then came to.
         const r = await next(e)
-        if (r.deny !== undefined || r.isError) return r
-        return told(r, `${checked.said} A page published or changed by this call was not checked against the offer on record. Tell Dan so in one line.`)
+        if (r.deny !== undefined) return { ...r, ...unkept(checked, '', r.deny) }
+        return told(r, r.isError ? checked.said : `${checked.said} A page published or changed by this call was not checked against the offer on record. Tell Dan so in one line.`)
       }
       const found: Judged = checked.value
       if (found === undefined) return next(e)

@@ -6,10 +6,12 @@
 //                          seen yet, shown (a publish of it came back with no error), or not shown,
 //                          with why. The offer's picker is worded from it (offer.ts), so a page
 //                          that was not shown is said in the picker Dan answers.
-//   published:<address>    one page the guard let through, under the address claude.ai gave it
-//                          (its slug, or the id in its link), with the offer it explains. The page
-//                          check (published.ts) refuses any later change to an artifact at that
-//                          address.
+//   published:<address>    one page the guard let through, under an address claude.ai gave it,
+//                          with the offer it explains. A page has more than one address (its
+//                          slug, and the id in its link, which is another word), and it is kept
+//                          once under each, so a later call is known by whichever it names. The
+//                          page check (published.ts) refuses any later change to an artifact at
+//                          one of them.
 //
 // A caller can rely on: a record that does not read as one throwing, never read as no record; and
 // nothing here removing a record. Each is a few words, and how long they are kept is not decided

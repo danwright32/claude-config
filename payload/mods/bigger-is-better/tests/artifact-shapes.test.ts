@@ -219,7 +219,9 @@ test('R13: a call whose hook was cut before it passed the call on is answered no
   await said(w)
   expect(w.errors().map(l => [l.doing, l.error])).toEqual([['finish its hooks on an Artifact call at tool.call', 'it ran out of time']])
   expect(w.logs).toHaveLength(1)
-  expect(w.logs[0]).toContain(`${FAILED}finish its hooks on an Artifact call at tool.call (it ran out of time), so that call's shape lines may be missing from events.jsonl, and the call went on unchanged`)
+  // The page check is a hook on the same call and was cut with this one, so the line says that too,
+  // and claims the call went on only where the page check's own catch lets it.
+  expect(w.logs[0]).toContain(`${FAILED}finish its hooks on an Artifact call at tool.call (it ran out of time), so that call's shape lines may be missing from events.jsonl and the page check did not finish on it: unless it carried a page of the guard's, it went on unchecked`)
   expect(JSON.stringify(w.files)).not.toContain(SECRETS[0] as string)
 })
 
@@ -230,6 +232,7 @@ test('R13: a call whose hook was cut after the call ran answers exactly what the
   expect(next.times).toBe(1)
   await said(w)
   expect(w.errors().map(l => l.doing)).toEqual(['finish its hooks on an Artifact call at tool.call'])
+  expect(w.logs[0]).toContain("so that call's shape lines may be missing from events.jsonl, and a page of the guard's it published may not be recorded")
 })
 
 test('R13: a permission check whose hook was cut is answered nothing, so the verdict beneath stands, and the cut is said and kept', async () => {
@@ -238,6 +241,9 @@ test('R13: a permission check whose hook was cut is answered nothing, so the ver
   expect(await catchOf('tool.check')(w.$, { tool: 'Artifact', input: INPUT }, next)).toBeUndefined()
   await said(w)
   expect(w.errors().map(l => [l.doing, l.error])).toEqual([['finish its hooks on an Artifact call at tool.check', 'it ran out of time']])
+  // The page check runs at the call, which is still to come, so nothing is said of it here.
+  expect(w.logs[0]).toContain("so that call's shape lines may be missing from events.jsonl, and the call went on unchanged")
+  expect(w.logs[0]).not.toContain('page')
 })
 
 test('a catch whose own saying fails still answers nothing, and never refuses the call', async () => {

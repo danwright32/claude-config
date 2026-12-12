@@ -10813,21 +10813,35 @@ it is 21 rows at most.
 - **A changed page is not published, by any tool, and a published one is not changed
   (`hooks/published.ts`, #4195's R15).** A hook on each call of each publishing tool reads the
   call ahead of the tool for three things. First, a page the guard let through: each is recorded
-  under `published:<address>`, the slug or link id the tool answered, and a call that can change
-  an artifact and names that address anywhere in its input (to edit it, publish over it, copy
-  into or out of it, add to it, or delete it) is refused, `why` `published-page`; a read, a list,
-  an open and a pin go ahead. Second, the page sent as text: text under `publish_version`'s
+  under `published:<address>` once for every address the tool's answer gave it, its slug and the
+  id in each link to it (a real answer carries a slug and a link whose id is another word, so a
+  record under one alone let a call that named the other through), no more than eight, with more
+  said as the guard's own failure. A call that can change an artifact and names any of them
+  anywhere in its input (to edit it, publish over it, copy into or out of it, add an asset to it
+  or take one from it) is refused, `why` `published-page`, each address read by its own key and
+  the store never listed. A read, a list, an open and a pin go ahead, and so does a delete of the
+  artifact whole, by `delete_artifact` or the Artifact tool's `delete` action (Dan, 2026-12-12,
+  recorded by the main session on #4195: he confirms each delete himself, and what he chose from
+  is in `decisions.jsonl`). Second, the page sent as text: text under `publish_version`'s
   `content` that carries an offer's mark is held to `documentOf` for that offer, and passed on
   only as that text, under the page's own name (`other-title`), as a new artifact
   (`onto-another`); other text is refused and said by where it first differs, runs on or stops,
   and the mark in any other text of a call, an edit's included, is refused (`not-whole`), since
-  a page of an offer is published whole. Third, the page sent as a file: a file in the pages
+  a page of an offer is published whole. Third, the page sent as a file. Each file a call names
+  is judged where it really is: a path from the home folder is read as a shell reads it, and one
+  program (`REAL_SCRIPT`) follows every link and takes every step back from where it leads, so
+  the file read is the one the tool will open, and a path that only reads as the guard's own
+  page is not taken for it. A file in the pages
   folder is held to the page of the offer it is named for in the form the call's tool takes, as
   below, and a file anywhere else that is published as a page (the page of the call, or a file
   whose name or served name ends `.html`) is searched for the mark by one bounded `grep`, and
-  one that carries it is held to the page too and left as it is (`changed-copy`). The page is
-  published by itself (`not-alone`): never beside another file, and never as a file that is not
-  the page of its artifact. Every refusal's events line names the `tool`.
+  one that carries it is held to the page too and left as it is (`changed-copy`). The mark is
+  read one way by both routes: any meta tag that names it, in capitals, far into its attributes
+  or split over lines, with a line end read as a space (`markedFor` on text, `MARKS_SCRIPT` on a
+  file), so neither route passes what the other refuses; `tests/page-programs.fixture.ts` holds
+  the real programs and the test world's stand ins to the same cases. The page is
+  published by itself by either route (`not-alone`): never beside another file, and never as a
+  file that is not the page of its artifact. Every refusal's events line names the `tool`.
   For a file in the pages folder: the same text is passed on. A changed one is refused before the
   tool runs, said in a `publish-refused` events line (`offer`, `why`), and written again from
   the offer, so the same call then publishes the right page. One that is not there is refused
@@ -10844,8 +10858,15 @@ it is 21 rows at most.
   offer on record, or for an offer with no plan to explain, is refused and left as it is. A read, a list, an open
   and a publish that carries no mark are passed on. Where the check
   cannot be made, that is the guard's own failure, said, and the call goes ahead with the
-  session told it was not checked; a call that names more than 32 pages to search is such a
-  case. A publish of the page that was passed on is followed to what the tool answered: with no
+  session told it was not checked, whatever the call then came to; a call that names more than
+  32 pages to search is such a case. A call then refused beneath the guard keeps that refusal
+  whole, and the guard's failure line is said after it, joined by `unkept` in `hooks/step.ts` as
+  every refusal that words a failure is. Where Claude Code cuts a hook on a publishing tool (out of
+  time, or the hooks worker restarted), the catch has no engine to read the store with and
+  cannot tell a recorded page from any other artifact, so it refuses only a call whose text
+  carries the mark or that names a file of the pages folder by its path (`mayJudge`), and every
+  other call goes on; the shape log's catch on the same call says the cut, and that the page
+  check did not finish. A publish of the page that was passed on is followed to what the tool answered: with no
   error, its address and version are recorded and the session is told to open nothing and to ask
   again; refused beneath the guard or answered with an error, the page is recorded as not shown
   and the session is handed the picker that says so. An answer that gives no slug and no
@@ -10853,9 +10874,10 @@ it is 21 rows at most.
   refused. Not held: a page the session words itself with no mark on it, a file changed after
   the check and before the tool reads it (nothing holds a file between a hook and the tool), a
   change made to a page by anything but these tools (Dan's own hand on claude.ai, another Mac:
-  the records are in this Mac's store), and a publish made while a hook of the check was cut
-  after the tool ran. The records under `page:` and `published:` are a few words each and are
-  never removed.
+  the records are in this Mac's store), a publish made while a hook of the check was cut
+  after the tool ran, a change to a recorded page made by a call whose hook was cut, and a marked
+  copy among more than 32 pages of one call. The records under `page:` and `published:` are a few
+  words each and are never removed, a deleted page's included.
   What the check rests on, and what of it nobody has yet seen, is in
   [what was measured of an Artifact publish](#what-was-measured-of-an-artifact-publish).
 
@@ -11009,11 +11031,21 @@ Measured again on 2026-12-12, on Claude Code 2.1.346, on both Macs (#4195):
   (`tests/bigger-is-better-proofs.py`) asks for the page in a headless session, where the list
   named ToolSearch and no tool of either family, and the guard then took only the picker that
   says no publish reached it.
+- What `publish_files` answered, read from this Mac's transcripts on 2026-12-12 by the review of
+  #4195 (keys only): a record given as text with `slug` (a UUID), `url`
+  (`https://claude.ai/artifact/<id>`, where the id is a short word that is not the slug),
+  `version`, `title`, `read`, `seq`, `history`, `warnings` and others, and a second piece of
+  plain text beside it. So a page has two addresses, and the guard records both.
+- macOS `grep` takes no repetition count over 255, and its `-m` counts lines, so the search for
+  the mark reads a file with its line ends turned to spaces and prints each tag that names the
+  mark with no more than 200 bytes after the name.
 
 Not yet seen, and so said here and not assumed: the guard's own hooks on a real publish by either
-tool; what either tool's answer looks like to a hook, which the page check reads the address and
-version from (it reads a slug or a link under any key, in a record or in text, and says so when it
-finds neither; the shape log records the first real one); whether `$.tool.list()` names a tool a
+tool; what either tool's answer looks like to a hook, which the page check reads the addresses and
+version from (it reads a slug and each link under any key, in a record or in text, and says so when
+it finds none; the shape log records the first real one); whether a tool of the server takes the
+id in a link where it asks for a slug; whether either tool reads `~` in a path as the home folder,
+which the check does; whether `$.tool.list()` names a tool a
 session has and has not loaded; whether the Artifact tool is let read the guard's pages folder
 on the work MacBook since 2026-12-05; and the published page on both Macs in light and dark.
 

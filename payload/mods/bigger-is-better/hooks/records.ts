@@ -295,29 +295,71 @@ export async function readCopy($: EngineInterface, path: string, page: string): 
 }
 
 /**
- * Prints each stretch of a file that holds a mark, one a line: the mark with up to 120 bytes before
- * it and up to 200 after, which is the whole of the line of a page the mark is written on (grep
- * on macOS takes no count over 255). It reads
- * a file of any size and any bytes, prints nothing for a file that holds no mark, stops after its
- * fourth word's count of lines that hold one, and exits with its second word where no file is at
- * the path. Its third word is the mark, which must be plain letters and dashes.
+ * Prints each meta tag of a file that names a mark, one a line, with the file's line ends read as
+ * spaces: from the tag's opening through the mark and up to 200 bytes on, which reaches the end of
+ * the tag a page of the guard's is marked with (grep on macOS takes no count over 255). A tag is
+ * found however it is written: in capitals, far into its attributes, split over lines. That is the
+ * reading page.ts's markedFor makes of a text, so a file and a text that hold the same bytes are
+ * read as marked or not alike; tests/page-programs.fixture.ts holds both to the same cases. It
+ * reads a file of any size and any bytes, prints nothing for a file that names no mark, fails for
+ * a file it cannot read, and exits with its second word where no file is at the path. Its third
+ * word is the mark, which must be plain letters and dashes.
  */
-export const MARKS_SCRIPT = 'if [ -f "$1" ]; then LC_ALL=C grep -a -o -m "$4" ".\\{0,120\\}$3.\\{0,200\\}" "$1" || [ "$?" -eq 1 ]; else exit "$2"; fi'
-// The most lines holding a mark that one search prints. A page of the guard's holds one.
-const MARK_LINES = 8
-/** The call that prints where the file at `path` holds `mark`. */
-export const marksArgv = (path: string, mark: string): string[] => ['/bin/sh', '-c', MARKS_SCRIPT, MOD, path, String(PAGE_ABSENT), mark, String(MARK_LINES)]
+export const MARKS_SCRIPT =
+  'if [ ! -f "$1" ]; then exit "$2"; fi; if [ ! -r "$1" ]; then echo "the file cannot be read" >&2; exit 2; fi; LC_ALL=C tr "\\n" " " < "$1" | LC_ALL=C grep -a -o -i "<meta[^A-Za-z0-9_>][^>]*$3[^>]\\{0,200\\}>\\{0,1\\}" || [ "$?" -eq 1 ]'
+/** The call that prints where the file at `path` names `mark`. */
+export const marksArgv = (path: string, mark: string): string[] => ['/bin/sh', '-c', MARKS_SCRIPT, MOD, path, String(PAGE_ABSENT), mark]
 /**
- * Each stretch of the file at `path` that holds `mark`, as MARKS_SCRIPT prints them: an empty text
- * for a file that holds none, and undefined where no file is there. `path` is a full path. Throws
- * when the file cannot be searched, or holds more of the mark than one call hands back.
+ * Each meta tag of the file at `path` that names `mark`, as MARKS_SCRIPT prints them: an empty
+ * text for a file that names none, and undefined where no file is there. `path` is a full path. A
+ * file that names the mark more often than one call hands back is answered with what came back:
+ * it is marked, which is all a caller reads of a print that was cut. Throws when the file cannot
+ * be searched.
  */
 export async function marksIn($: EngineInterface, path: string, mark: string): Promise<string | undefined> {
   const { r } = await started($, marksArgv(path, mark), { timeoutMs: READ_MS })
   if (r.exitCode === PAGE_ABSENT) return undefined
   if (r.exitCode !== 0) throw new Error(`the file could not be searched for the guard's mark: ${firstLine(r.stderr) || `exit ${r.exitCode}`}`)
-  if (r.isStdoutTruncated) throw new Error("the file holds more of the guard's mark than could be read whole")
   return r.stdout
+}
+
+/** A full path with its empty parts, its dots and its steps back taken out. */
+export const plain = (path: string): string => {
+  const parts: string[] = []
+  for (const part of path.split('/')) {
+    if (part === '' || part === '.') continue
+    if (part === '..') parts.pop()
+    else parts.push(part)
+  }
+  return `/${parts.join('/')}`
+}
+// A full path with its empty parts and its dots taken out and every step back left in: a step back
+// from a link leads to where the link points, which only the disk knows.
+const tidy = (path: string): string => `/${path.split('/').filter(part => part !== '' && part !== '.').join('/')}`
+/**
+ * Prints where each path handed as a word really is, one a line. A last name that is a link is
+ * followed, no more than 40 times, and the folder it is in is entered as the disk has it, so a link
+ * or a step back anywhere in the path leads where the system would take a program that opens it. A
+ * file that is not there in a folder that is prints where it would be. A path whose folder cannot
+ * be entered is printed as it was handed over. Each word is a full path with no empty part.
+ */
+export const REAL_SCRIPT =
+  'for p do n=0; while [ -L "$p" ] && [ "$n" -lt 40 ]; do t=$(readlink "$p") || break; case $t in /*) p=$t ;; *) p=${p%/*}/$t ;; esac; n=$((n + 1)); done; d=${p%/*}; [ -n "$d" ] || d=/; r=$(cd -P "$d" 2>/dev/null && pwd -P) && p=${r%/}/${p##*/}; printf "%s\\n" "$p"; done'
+/** The call that prints where each of `paths` really is. */
+export const realArgv = (paths: readonly string[]): string[] => ['/bin/sh', '-c', REAL_SCRIPT, MOD, ...paths.map(tidy)]
+/**
+ * Where each of `paths` really is, in their order, as REAL_SCRIPT finds it: with every link
+ * followed and every step back taken from where it leads, and then made plain. Each is a full
+ * path. Throws when the read fails, or answers with another count of lines than it was handed
+ * paths (a name with a line end in it).
+ */
+export async function realPaths($: EngineInterface, paths: readonly string[]): Promise<string[]> {
+  if (paths.length === 0) return []
+  const { r } = await started($, realArgv(paths), { timeoutMs: READ_MS })
+  if (r.exitCode !== 0) throw new Error(`where the files of the call really are could not be read: ${firstLine(r.stderr) || `exit ${r.exitCode}`}`)
+  const lines = r.stdout.split('\n').slice(0, -1)
+  if (r.isStdoutTruncated || lines.length !== paths.length) throw new Error('where the files of the call really are could not be read: the read answered for another count of paths than it was handed')
+  return lines.map(plain)
 }
 
 /**

@@ -146,7 +146,8 @@ const chart = (offer: TwoVersions): string => {
 export const OFFER_MARK = 'bigger-is-better-offer'
 const mark = (id: string): string => `<meta name="${OFFER_MARK}" content="${esc(id)}">`
 const MARKED = new RegExp(`<meta name="${OFFER_MARK}" content="([^"]*)">`, 'g')
-// Any line of a page's head that carries the mark's name, however it is written.
+// Any meta tag that carries the mark's name, however it is written: in capitals, far into its
+// attributes, or split over lines. records.ts's MARKS_SCRIPT finds the same tags in a file.
 const MARK_SEEN = new RegExp(`<meta\\b[^>]*${OFFER_MARK}`, 'i')
 
 /**
@@ -155,9 +156,13 @@ const MARK_SEEN = new RegExp(`<meta\\b[^>]*${OFFER_MARK}`, 'i')
  * that differ, or a mark written any other way than the guard writes it). The mark's name in
  * words a reader sees, as in a page about the guard, is no mark. The id is not yet known to be an
  * offer's: the caller reads the store.
+ *
+ * A line end reads as a space, which is how the search of a file prints what it finds, so the text
+ * of a page and the tags found in a file of the same bytes are read alike.
  */
-export const markedFor = (text: string): string | null | undefined => {
-  if (!MARK_SEEN.test(text)) return undefined
+export const markedFor = (sent: string): string | null | undefined => {
+  if (!MARK_SEEN.test(sent)) return undefined
+  const text = sent.replace(/\n/g, ' ')
   const ids = new Set([...text.matchAll(MARKED)].map(m => m[1] ?? ''))
   const [id] = [...ids]
   return ids.size === 1 && id !== undefined && id !== '' ? id : null

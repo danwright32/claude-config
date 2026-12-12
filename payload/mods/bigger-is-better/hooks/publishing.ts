@@ -30,6 +30,8 @@ export const PUBLISH_FILES = served('publish_files')
 export const EDIT_VERSION = served('edit_version')
 /** Copies published files from one artifact into another. */
 export const COPY_FILE = served('copy_file')
+/** Deletes an artifact whole. The client asks the person to confirm each one. */
+export const DELETE_ARTIFACT = served('delete_artifact')
 
 /**
  * Every tool that can put a page up or change an artifact that is there: publish one, edit one,
@@ -47,7 +49,7 @@ export const PUBLISHING_TOOLS: readonly PublishingTool[] = [
   served('copy_asset'),
   served('upload_asset'),
   served('delete_asset'),
-  served('delete_artifact'),
+  DELETE_ARTIFACT,
 ]
 
 /**
@@ -104,6 +106,9 @@ const ARTIFACT_KEEPS: readonly string[] = ['read', 'list', 'open', 'pin', 'unpin
 
 /** Whether a call of a publishing tool can put a page up or change one: every call but an Artifact call whose action only reads, lists, opens or pins. */
 export const changes = (tool: string, input: Record<string, unknown>): boolean => tool !== ARTIFACT || typeof input.action !== 'string' || !ARTIFACT_KEEPS.includes(input.action)
+
+/** Whether a call deletes an artifact whole, by either family's tool: taking an asset from one is a change to it, and is no such call. */
+export const deletes = (tool: string, input: Record<string, unknown>): boolean => tool === DELETE_ARTIFACT || (tool === ARTIFACT && input.action === 'delete')
 
 /** Whether an Artifact call publishes: the tool reads a call with no action as a publish. */
 export const artifactPublishes = (input: Record<string, unknown>): boolean => input.action === undefined || input.action === 'publish'

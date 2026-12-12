@@ -123,10 +123,23 @@ function later($: EngineInterface, line: Record<string, unknown>): void {
 /**
  * A cut hook's catch saying so: the mod's own failure, kept and said, started and never waited on.
  * Never throws, and answers false, so the catch that asks it answers nothing for the call.
+ *
+ * The page check (published.ts) is a hook on the same call and is cut with this one, and this catch
+ * is the one asked for every such call, so its line says what the cut means for the page check too:
+ * at the call, before it ran, that the check did not finish and the call went on unless the page
+ * check's own catch refused it; after it ran (`ran`), that a page it published may not be on
+ * record. The permission check comes ahead of the page check, so nothing is said of it there.
  */
-function cutSaid($: EngineInterface, tool: string, at: string, cut: Cut): false {
+function cutSaid($: EngineInterface, tool: string, at: 'tool.check' | 'tool.call', cut: Cut, ran = false): false {
+  const lines = `that call's shape lines may be missing from ${EVENTS}`
+  const so =
+    at === 'tool.check'
+      ? `${lines}, and the call went on unchanged`
+      : ran
+        ? `${lines}, and a page of the guard's it published may not be recorded`
+        : `${lines} and the page check did not finish on it: unless it carried a page of the guard's, it went on unchecked`
   try {
-    void fault($, `finish its hooks on ${tool === ARTIFACT ? 'an Artifact' : `a ${tool}`} call at ${at}`, `that call's shape lines may be missing from ${EVENTS}, and the call went on unchanged`, cutWhy(cut)).catch(() => undefined)
+    void fault($, `finish its hooks on ${tool === ARTIFACT ? 'an Artifact' : `a ${tool}`} call at ${at}`, so, cutWhy(cut)).catch(() => undefined)
   } catch {
     // The call goes on all the same.
   }
@@ -154,6 +167,6 @@ export const artifactShapes = (on: On, _tool: OffersTool) => {
       const r = await next(e)
       later($, { event: 'result', tool, action, ...resultOf(r) })
       return r
-    }).catch(($, e, next) => cutCall(GUARD, e, next, { mine: () => next.called || cutSaid($, tool, 'tool.call', next.error), after: () => (cutSaid($, tool, 'tool.call', next.error), next(e)) }))
+    }).catch(($, e, next) => cutCall(GUARD, e, next, { mine: () => next.called || cutSaid($, tool, 'tool.call', next.error), after: () => (cutSaid($, tool, 'tool.call', next.error, true), next(e)) }))
   }
 }

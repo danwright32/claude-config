@@ -4,7 +4,7 @@ import type {} from '../types/index.d.ts'
 import type { ModKit } from '../.claude-plugin/types/mod-kit/index.d.ts'
 import { PROCESS_SCRIPT } from '../hooks/asking.ts'
 import { BASELINE_KEY, PROJECTS_FILE } from '../hooks/baseline.ts'
-import { APPEND_SCRIPT, MARKS_SCRIPT, PAGE_ABSENT, PAGE_OVER, PAGE_READ_SCRIPT, PAGE_SCRIPT, READ_SCRIPT, ROTATE_SCRIPT, SEEN_SCRIPT } from '../hooks/records.ts'
+import { APPEND_SCRIPT, MARKS_SCRIPT, PAGE_ABSENT, PAGE_OVER, PAGE_READ_SCRIPT, PAGE_SCRIPT, READ_SCRIPT, REAL_SCRIPT, ROTATE_SCRIPT, SEEN_SCRIPT } from '../hooks/records.ts'
 import { SESSION_RECORDS_SCRIPT } from '../hooks/unguarded.ts'
 import { HOW_FAR_SCRIPT } from '../hooks/design.ts'
 import { FIND_SCRIPT } from '../hooks/programs.ts'
@@ -164,6 +164,39 @@ export const atRest = <T,>(kept: T): T => {
 /** The bytes the engine keeps of what one process prints; a longer print comes back cut and marked. */
 export const ENGINE_KEEPS = 4_194_304
 /**
+ * What the search of a file for the guard's mark prints for a file holding `text`, standing in for
+ * MARKS_SCRIPT. tests/world.test.ts holds it to the cases the real script is held to.
+ */
+export const marksPrinted = (text: string, mark: string): string =>
+  (text.replace(/\n/g, ' ').match(new RegExp(`<meta[^A-Za-z0-9_>][^>]*${mark}[^>]{0,200}>?`, 'gi')) ?? []).map(found => `${found}\n`).join('')
+/**
+ * Where a full path really is on a disk whose links are `links` (a link's full path, and what it
+ * points at: a full path, or one from the link's own folder), standing in for REAL_SCRIPT.
+ * tests/world.test.ts holds it to the cases the real script is held to.
+ */
+export const reallyAt = (path: string, links: Record<string, string>): string => {
+  const parts = (p: string) => p.split('/').filter(part => part !== '' && part !== '.')
+  let rest = parts(path)
+  let at: string[] = []
+  let followed = 0
+  while (rest.length > 0) {
+    const part = rest.shift() as string
+    if (part === '..') {
+      at.pop()
+      continue
+    }
+    const to = links[`/${[...at, part].join('/')}`]
+    if (to === undefined || followed >= 40) {
+      at.push(part)
+      continue
+    }
+    followed += 1
+    if (to.startsWith('/')) at = []
+    rest = [...parts(to), ...rest]
+  }
+  return `/${at.join('/')}`
+}
+/**
  * `dir` is what CLAUDE_BIGGER_IS_BETTER_DIR names for the run; unset, the files are kept under HOME. `env` is every other variable the run has set.
  * `unseeded` is a Mac whose baseline of jobs already under way was never seeded: without it the
  * world answers that it was, before the test began, so a session start seeds nothing.
@@ -271,6 +304,10 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
     recordsUnread?: boolean
     // The write of a page that explains an offer failing.
     pageFails?: boolean
+    // The links on the disk, each by its full path with what it points at; and the read of where
+    // paths really are failing.
+    links?: Record<string, string>
+    realFails?: boolean
     // The tools the session has, by name: left unset, a session with the Artifact tool; null, a
     // Claude Code that cannot list them.
     tools?: string[] | null
@@ -280,8 +317,8 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
     // How far the test clock moves while the store answers one read of a stored offer.
     offerReadMs?: number
   } = { appendFails: [], rotated: {}, running: {} }
-  // Every read the store answered, by key.
-  const storeAsks = { gets: {} as Record<string, number> }
+  // Every read the store answered, by key, and how often it was asked for every key it holds.
+  const storeAsks = { gets: {} as Record<string, number>, keys: 0 }
   // Every process the guard asked ps about, by number.
   const looked: number[] = []
   const clock = mock.clock(on, { now: T0 })
@@ -324,7 +361,7 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
     if (at !== undefined || before !== 0) versions[e.key] = before + 1
     return { value: at === undefined ? undefined : { isSet: true, version: before + 1 } } as never
   })
-  on('store.keys', () => ({ value: Object.keys(store) }) as never)
+  on('store.keys', () => ((storeAsks.keys += 1), { value: Object.keys(store) }) as never)
   on('store.delete', ($, e) => {
     const first = ahead.storeDelete?.(e)
     if (first !== undefined) return first as never
@@ -468,10 +505,16 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
       if (ctl.recordsUnread) return answer({ exitCode: 2, stdout: '', stderr: 'Permission denied' })
       const file = pages[argv[4] as string]
       if (file === undefined) return answer({ exitCode: PAGE_ABSENT, stdout: '', stderr: '' })
-      if (!/^[a-z-]+$/.test(argv[6] ?? '') || !/^[1-9][0-9]*$/.test(argv[7] ?? '')) throw new Error(`a search for the mark that names no mark, or no most lines to print: ${argv.join(' ')}`)
-      const holds = file.split('\n').filter(line => line.includes(argv[6] as string)).slice(0, Number(argv[7]))
-      const found = holds.flatMap(line => line.match(new RegExp(`.{0,120}${argv[6]}.{0,200}`, 'g')) ?? [])
-      return answer(ok(found.map(f => `${f}\n`).join('')))
+      if (!/^[a-z-]+$/.test(argv[6] ?? '')) throw new Error(`a search for the mark that names no mark: ${argv.join(' ')}`)
+      return answer(ok(marksPrinted(file, argv[6] as string)))
+    }
+    // A read of where paths really are, answered as the script answers: one line a path, each
+    // followed through the links a test put on the disk.
+    if (argv[0] === '/bin/sh' && argv[2] === REAL_SCRIPT) {
+      const paths = argv.slice(4)
+      if (paths.length === 0 || paths.some(p => !p.startsWith('/') || (p !== '/' && p.slice(1).split('/').some(part => part === '' || part === '.')))) throw new Error(`a read of where paths are that names none, or one that is no tidy full path: ${argv.join(' ')}`)
+      if (ctl.realFails) return answer({ exitCode: 2, stdout: '', stderr: 'Permission denied' })
+      return answer(ok(paths.map(p => `${reallyAt(p, ctl.links ?? {})}\n`).join('')))
     }
     // A read of one page, answered as the script answers: with the exit the call names where no
     // page is at that path, with the exit it names for a file of as many bytes as the most it
