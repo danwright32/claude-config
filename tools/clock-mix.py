@@ -21,7 +21,7 @@ a clock setting pinned and without it, where:
     (jq fromdateiso8601, date -d), or a variable every assignment of which in the file is one of
     those. A value read from the real clock (date +%s, time.time, a file's mtime) moves with it, so
     a call pinned to one is not a pin, and a value this cannot resolve is not judged;
-  - the other call is the same text after its assignments, its redirects left out, with that
+  - the other call is the same text after its assignments, its output redirects left out, with that
     setting absent;
   - the setting is not assigned for the whole file on a line of its own, and the call is not a
     function of this file whose own body names the setting, since either way the call carries it.
@@ -229,8 +229,9 @@ REDIRECT = re.compile(r'(?:[0-9]+)?(?:<<<|<<-|<<|>>|>&|<&|>\||<>|>|<)|&>>?')
 
 
 def without_redirects(call):
-    """The call's words with each redirect and its target left out: where a call's output goes is not
-    which call it is, so `price >/dev/null` and `price` are the same call."""
+    """The call's words with each output redirect and its target left out: where a call's output goes
+    is not which call it is, so `price >/dev/null` and `price` are the same call. A redirect of input
+    stays, since what a call reads is part of which call it is: `hook < "$A"` is not `hook < "$B"`."""
     words = []
     i = 0
     n = len(call)
@@ -239,11 +240,19 @@ def without_redirects(call):
             i += 1
             continue
         m = REDIRECT.match(call, i)
-        if m:
+        if m and not m.group(0).lstrip('0123456789').startswith('<'):
             i = m.end()
             while i < n and call[i] in ' \t':
                 i += 1
             i = max(read_word(call, i), i)
+            continue
+        if m:
+            j = m.end()
+            while j < n and call[j] in ' \t':
+                j += 1
+            end = max(read_word(call, j), j)
+            words.append(m.group(0) + ' ' + call[j:end])
+            i = end
             continue
         end = read_word(call, i)
         if end == i:

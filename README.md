@@ -11286,9 +11286,12 @@ while the change is fresh (#4987):
   suite's own two deadlines stay as the pull request checks set them, and the cost ceiling judges
   half of the raised limit, in that run alone. A night on main that fails opens one issue for Dan, or comments on the one already
   open, naming each suite as its part did (`.github/workflows/shifted-clock-report.yml`, which runs
-  once the night's run ends, and `tools/report-shifted-clock.sh`); a clean night posts nothing. A
-  night that did not run for more than 30 hours is said on the same issue by the daily
-  `mods-on-newest-claude-code.yml`, whose schedule does not depend on this one. Every suite runs
+  once the night's run ends, and `tools/report-shifted-clock.sh`); a part that died before its
+  suites is named from the run's own list of jobs, and a clean night posts nothing. A night that did
+  not run is said on the same issue by the daily `mods-on-newest-claude-code.yml`, whose schedule
+  does not depend on this one: it judges the latest night the shifted clock schedule names that is
+  at least an hour old, read from that workflow file, so one missed night is said at its next run
+  that day. Every suite runs
   only on the schedule or by hand, never on a push or a pull request. A pull request that changes the
   workflow or `tools/shifted-clock.sh` gets its probe job alone: libfaketime built on the runner
   image, the probe each way, and the two suites #4987 named run at each shift

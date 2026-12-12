@@ -126,6 +126,15 @@ exits "... so two calls differing after the redirect are not the same call" 0 "$
 scan closefd 'X_@NOW=1796938000 run <&- one
 run <&- two'
 exits "... nor after a descriptor closed" 0 "$rc" "$out"
+scan input 'X_@NOW=1796938000 hook < "$A"
+hook < "$B"'
+exits "two calls reading different input are not the same call, since input is part of a call" 0 "$rc" "$out"
+scan herestring 'X_@NOW=1796938000 hook <<< "$A"
+hook <<< "$B"'
+exits "... nor two given different text to read" 0 "$rc" "$out"
+scan sameinput 'X_@NOW=1796938000 hook < "$A" >/dev/null
+hook < "$A"'
+found "... while the same input with its output sent elsewhere is the same call" sameinput 2 'hook < "$A"'
 scan continued 'out="$(A_@NOW=1796938000 \
   bash "$TOOL" price)"
 out="$(bash "$TOOL" \

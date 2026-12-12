@@ -50,6 +50,8 @@ jobs:
       - name: Tell Dan when the night failed, and nobody when it passed
         env:
           CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          # Its jobs name a part that died before writing its summary.
+          RUN_ID: ${{ github.event.workflow_run.id }}
           RUN_URL: ${{ github.event.workflow_run.html_url }}
           GH_REPO: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}

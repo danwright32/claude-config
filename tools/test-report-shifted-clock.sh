@@ -46,6 +46,10 @@ case "$1 $2" in
   api\ *commits*)
     [ "${STUB_GH_FAIL:-}" = commits ] && exit 1
     printf '%s' "${STUB_COMMITS_JSON:-[]}" | jq -r "$jqx" ;;
+  api\ */jobs*)
+    [ "${STUB_GH_FAIL:-}" = jobs ] && exit 1
+    jobs="${STUB_JOBS_JSON:-}"; [ -n "$jobs" ] || jobs='{"jobs":[]}'
+    printf '%s' "$jobs" | jq -r "$jqx" ;;
   api\ *runs*)
     [ "${STUB_GH_FAIL:-}" = runs ] && exit 1
     runs="${STUB_RUNS_JSON:-}"; [ -n "$runs" ] || runs='{"workflow_runs":[]}'
@@ -60,8 +64,15 @@ unset GHA_RUN GHA_FAKE_ALLOWANCE GH_ALLOWANCE_FLOOR 2>/dev/null || true
 
 report(){   # env words, then the command and its arguments -> out, code; what gh was asked in GH_LOG
   : > "$GH_LOG"; rm -f "$GH_LOG.body" "$GH_LOG.comment"
-  out="$(env PATH="$GHD:$PATH" GH_LOG="$GH_LOG" GH_REPO=o/r RUN_URL=https://example.invalid/run/7 "$@" 2>&1)"; code=$?
+  out="$(env PATH="$GHD:$PATH" GH_LOG="$GH_LOG" GH_REPO=o/r RUN_ID=7 RUN_URL=https://example.invalid/run/7 "$@" 2>&1)"; code=$?
 }
+# jobs_json <part>=<conclusion>...: the run's jobs as GitHub lists them, a deal job and one per part.
+jobs_json(){
+  local p out='{"name":"deal","conclusion":"success"}'
+  for p in "$@"; do out="$out,{\"name\":\"suites part ${p%%=*}, a year ahead\",\"conclusion\":\"${p#*=}\"}"; done
+  printf '{"jobs":[%s]}' "$out"
+}
+passed_part(){ printf '### Suites with the clock a year ahead (FAKETIME=+365d)\n\nEvery suite passed with the clock a year ahead.\n' > "$1"; }
 iso(){ python3 -c 'import sys, time; print(time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(int(sys.argv[1]))))' "$1"; }
 
 # ---- a night's result ----
@@ -84,7 +95,7 @@ for want in '--label priority-p1' '--label bug' '--label ci' '--milestone Ungrou
 done
 has "... its body carrying the marker the next night finds it by" "<!-- shifted-clock-night -->" "$body"
 has "... naming the shift, as the parts named it" "Clock: a year ahead" "$body"
-has "... how the run ended" "The run ended: failure" "$body"
+has "... how the run ended" "The run ended: failed" "$body"
 has "... the run" "https://example.invalid/run/7" "$body"
 has "... and each suite the part named, in its words" "test-dated.sh (b/test-dated.sh): fails with the clock a year ahead and passes at the real clock" "$body"
 has "... under the part that named it" "part-3:" "$body"
@@ -98,16 +109,44 @@ E="$WORK/empty"; mkdir -p "$E"
 report CONCLUSION=cancelled bash "$REPORT" failed "$E"
 exits "a night that ended before any part said anything is reported too" 0 "$code" "$out"
 body="$(cat "$GH_LOG.body" 2>/dev/null)"
-has "... saying no part left a summary, so nothing ran" "No part left a summary" "$body"
+has "... saying no part ran, so no suite did" "No part ran, so no suite did" "$body"
 has "... that the shift is not known" "Clock: not known, because no part said" "$body"
-has "... and how the run ended" "The run ended: cancelled" "$body"
+has "... and that the run was canceled, in so many words" "The run ended: canceled" "$body"
+has "... from its first line" "The nightly run of every suite at a shifted clock was canceled on" "$body"
+lacks "... never calling a canceled night failed" "failed on" "$body"
+has "... nor in its title" "was canceled" "$(grep '^issue create' "$GH_LOG")"
+has "the issue a failing night opens asks its open questions" "## Open questions" "$(report CONCLUSION=failure bash "$REPORT" failed "$R"; cat "$GH_LOG.body" 2>/dev/null)"
 
-M="$WORK/many"; mkdir -p "$M"
-for i in $(seq 1 120); do echo "test-$i.sh (t/test-$i.sh): fails at the real clock too"; done > "$M/part-1.md"
-report CONCLUSION=failure bash "$REPORT" failed "$M"
+# A part that died before its suites wrote nothing, and is named from the run's own jobs.
+D="$WORK/died"; mkdir -p "$D"; passed_part "$D/part-1.md"; passed_part "$D/part-3.md"
+report CONCLUSION=failure STUB_JOBS_JSON="$(jobs_json 1=success 2=failure 3=success)" bash "$REPORT" failed "$D"
+exits "a night with a part that left no summary is reported" 0 "$code" "$out"
+body="$(cat "$GH_LOG.body" 2>/dev/null)"
+has "... reading the run's own jobs" "actions/runs/7/jobs" "$(cat "$GH_LOG")"
+has "... naming the part that left none, and how its job ended" "part-2 left no summary: its job ended failure" "$body"
+has "... beside the parts whose suites all passed" "Every suite passed in part-1, part-3." "$body"
+report CONCLUSION=failure STUB_GH_FAIL=jobs bash "$REPORT" failed "$D"
+exits "jobs that cannot be listed still let the night be reported" 0 "$code" "$out"
+has "... saying a part that left nothing cannot be named" "Which parts ran could not be read" "$(cat "$GH_LOG.body" 2>/dev/null)"
+
+# Seventeen clean parts and one with many failing suites: the clean ones take one line, and the
+# count of what was cut is the count of lines left out.
+M="$WORK/many"; mkdir -p "$M"; jobs=()
+for i in $(seq 1 17); do passed_part "$M/part-$i.md"; jobs+=("$i=success"); done
+printf '### Suites with the clock a year ahead (FAKETIME=+365d)\n\nEach suite that failed or was stopped with the clock a year ahead, and each that failed run again at the real clock:\n\n' > "$M/part-18.md"
+for i in $(seq 1 30); do echo "- test-$i.sh (t/test-$i.sh): fails at the real clock too"; done >> "$M/part-18.md"
+report CONCLUSION=failure STUB_JOBS_JSON="$(jobs_json "${jobs[@]}" 18=failure)" bash "$REPORT" failed "$M"
+body="$(cat "$GH_LOG.body" 2>/dev/null)"
+has "seventeen clean parts leave room for every failing suite of the last" "test-30.sh" "$body"
+lacks "... so nothing is cut" "more lines" "$body"
+for i in $(seq 31 120); do echo "- test-$i.sh (t/test-$i.sh): fails at the real clock too"; done >> "$M/part-18.md"
+report CONCLUSION=failure STUB_JOBS_JSON="$(jobs_json "${jobs[@]}" 18=failure)" bash "$REPORT" failed "$M"
 body="$(cat "$GH_LOG.body" 2>/dev/null)"
 has "a flood of lines is capped, saying how many more" "more lines, on the run's own page" "$body"
 lacks "... leaving the last out" "test-120.sh" "$body"
+shown="$(printf '%s\n' "$body" | grep -c '^- test-')"
+said="$(printf '%s\n' "$body" | sed -n 's/^\.\.\.and \([0-9]*\) more lines.*/\1/p')"
+[ -n "$said" ] && [ $((shown + said)) -eq 120 ] && ok || bad "... and the lines it says it left out are the lines it left out" "shown $shown, said ${said:-nothing}"
 
 report CONCLUSION=failure STUB_GH_FAIL=list bash "$REPORT" failed "$R"
 [ "$code" -eq 1 ] && ! grep -qE '^issue (create|comment)' "$GH_LOG" && ok || bad "open issues that cannot be listed fail the run, posting nothing rather than a second issue" "exit=$code gh: $(cat "$GH_LOG")"
@@ -122,34 +161,56 @@ report bash "$REPORT"
 exits "no command is refused" 2 "$code" "$out"
 
 # ---- a night that did not run ----
-T=1797100000
+# Judged at the instant the daily watch is scheduled for, both schedules read from the workflows
+# themselves, so a move of either one is judged as it will run.
+cron_of(){ sed -n "s/^ *- cron: '\([0-9]*\) \([0-9]*\) \* \* \*'.*/\2 \1/p" "$ROOT/.github/workflows/$1" | sed -n 1p; }
+read -r night_h night_m <<< "$(cron_of shifted-clock.yml)"
+read -r watch_h watch_m <<< "$(cron_of mods-on-newest-claude-code.yml)"
+[ -n "${night_m:-}" ] && [ -n "${watch_m:-}" ] && ok || bad "both schedules are read from their workflows" "night '${night_h:-}:${night_m:-}', watch '${watch_h:-}:${watch_m:-}'"
+DAY=1797033600   # a midnight UTC
 HOUR=3600
+NIGHT=$((DAY + 10#${night_h:-0} * HOUR + 10#${night_m:-0} * 60))
+T=$((DAY + 10#${watch_h:-0} * HOUR + 10#${watch_m:-0} * 60))
+[ "$T" -le "$NIGHT" ] && T=$((T + 86400))
 COMMITS="[{\"commit\":{\"committer\":{\"date\":\"$(iso $((T - 20 * 24 * HOUR)))\"}}}]"
 runs_at(){ printf '{"workflow_runs":[{"created_at":"%s"}]}' "$(iso "$1")"; }
-report SHIFTED_CLOCK_REPORT_NOW=$T STUB_COMMITS_JSON="$COMMITS" STUB_RUNS_JSON="$(runs_at $((T - 3 * HOUR)))" bash "$REPORT" absent
-exits "a night that ran three hours ago succeeds" 0 "$code" "$out"
+report SHIFTED_CLOCK_REPORT_NOW=$T STUB_COMMITS_JSON="$COMMITS" STUB_RUNS_JSON="$(runs_at $((NIGHT + 120)))" bash "$REPORT" absent
+exits "at the watch's own instant, a night that ran succeeds" 0 "$code" "$out"
 ! grep -q '^issue' "$GH_LOG" && ok || bad "... posting nothing" "$(cat "$GH_LOG")"
 has "... reading the scheduled runs alone" "actions/workflows/shifted-clock.yml/runs?event=schedule" "$(cat "$GH_LOG")"
-report SHIFTED_CLOCK_REPORT_NOW=$T STUB_COMMITS_JSON="$COMMITS" STUB_RUNS_JSON="$(runs_at $((T - 30 * HOUR + 60)))" bash "$REPORT" absent
-! grep -q '^issue' "$GH_LOG" && ok || bad "... as does one just inside thirty hours, a late start allowed for" "$(cat "$GH_LOG")"
-report SHIFTED_CLOCK_REPORT_NOW=$T STUB_COMMITS_JSON="$COMMITS" STUB_RUNS_JSON="$(runs_at $((T - 31 * HOUR)))" STUB_LIST_JSON='[]' bash "$REPORT" absent
-exits "a night missed is reported" 0 "$code" "$out"
+report SHIFTED_CLOCK_REPORT_NOW=$T STUB_COMMITS_JSON="$COMMITS" STUB_RUNS_JSON="$(runs_at $((T - 600)))" bash "$REPORT" absent
+! grep -q '^issue' "$GH_LOG" && ok || bad "... as does a night GitHub started late, minutes before the watch" "$(cat "$GH_LOG")"
+report SHIFTED_CLOCK_REPORT_NOW=$T STUB_COMMITS_JSON="$COMMITS" STUB_RUNS_JSON="$(runs_at $((NIGHT - 86400 + 120)))" STUB_LIST_JSON='[]' bash "$REPORT" absent
+exits "one night missed is said at the watch's next run" 0 "$code" "$out"
 create="$(grep '^issue create' "$GH_LOG")"; body="$(cat "$GH_LOG.body" 2>/dev/null)"
 [ -n "$create" ] && ok || bad "... opening the issue" "$(cat "$GH_LOG")"
-has "... titled by when it last ran" "has not run since $(TZ=America/New_York python3 -c 'import sys, time; print(time.strftime("%Y-%m-%d", time.localtime(int(sys.argv[1]))))' $((T - 31 * HOUR)))" "$create"
+has "... titled by when it last ran" "has not run since $(TZ=America/New_York python3 -c 'import sys, time; print(time.strftime("%Y-%m-%d", time.localtime(int(sys.argv[1]))))' $((NIGHT - 86400 + 120)))" "$create"
 has "... in Eastern time" " ET" "$create"
 has "... its body carrying the one marker" "<!-- shifted-clock-night -->" "$body"
-has "... saying how long" "has not run for more than 30 hours" "$body"
-report SHIFTED_CLOCK_REPORT_NOW=$T STUB_COMMITS_JSON="$COMMITS" STUB_RUNS_JSON="$(runs_at $((T - 31 * HOUR)))" STUB_LIST_JSON="$OPEN" bash "$REPORT" absent
+has "... naming the night it missed" "did not run at its scheduled time, $(TZ=America/New_York python3 -c 'import sys, time; print(time.strftime("%Y-%m-%d", time.localtime(int(sys.argv[1]))))' "$NIGHT")" "$body"
+has "... asking its open questions" "## Open questions" "$body"
+report SHIFTED_CLOCK_REPORT_NOW=$((T + 3 * HOUR)) STUB_COMMITS_JSON="$COMMITS" STUB_RUNS_JSON="$(runs_at $((NIGHT - 86400 + 120)))" STUB_LIST_JSON='[]' bash "$REPORT" absent
+grep -q '^issue create' "$GH_LOG" && ok || bad "... and by a watch GitHub started hours late" "$(cat "$GH_LOG")"
+report SHIFTED_CLOCK_REPORT_NOW=$T STUB_COMMITS_JSON="$COMMITS" STUB_RUNS_JSON="$(runs_at $((NIGHT - 86400 + 120)))" STUB_LIST_JSON="$OPEN" bash "$REPORT" absent
 grep -q '^issue comment 61 ' "$GH_LOG" && ! grep -q '^issue create' "$GH_LOG" && ok || bad "... and with the issue open, commented on it" "$(cat "$GH_LOG")"
 has "... saying the night is still missing" "Still no night" "$(cat "$GH_LOG.comment" 2>/dev/null)"
 report SHIFTED_CLOCK_REPORT_NOW=$T STUB_COMMITS_JSON="$COMMITS" bash "$REPORT" absent
 grep -q '^issue create' "$GH_LOG" && ok || bad "a workflow that never ran on its schedule, changed long ago, is reported" "$(cat "$GH_LOG")"
 has "... saying it never ran since it changed" "has not run on its schedule since" "$(cat "$GH_LOG.body" 2>/dev/null)"
-report SHIFTED_CLOCK_REPORT_NOW=$T STUB_COMMITS_JSON="[{\"commit\":{\"committer\":{\"date\":\"$(iso $((T - 10 * HOUR)))\"}}}]" bash "$REPORT" absent
-! grep -q '^issue' "$GH_LOG" && ok || bad "a workflow merged ten hours ago, before its first night, is not reported" "$(cat "$GH_LOG")"
-report SHIFTED_CLOCK_REPORT_NOW=$T STUB_COMMITS_JSON="[{\"commit\":{\"committer\":{\"date\":\"$(iso $((T - 5 * HOUR)))\"}}}]" STUB_RUNS_JSON="$(runs_at $((T - 50 * HOUR)))" bash "$REPORT" absent
-! grep -q '^issue' "$GH_LOG" && ok || bad "... nor one changed since its last night" "$(cat "$GH_LOG")"
+report SHIFTED_CLOCK_REPORT_NOW=$T STUB_COMMITS_JSON="[{\"commit\":{\"committer\":{\"date\":\"$(iso $((T - HOUR)))\"}}}]" bash "$REPORT" absent
+! grep -q '^issue' "$GH_LOG" && ok || bad "a workflow merged after its night was due, before its first night, is not reported" "$(cat "$GH_LOG")"
+report SHIFTED_CLOCK_REPORT_NOW=$T STUB_COMMITS_JSON="[{\"commit\":{\"committer\":{\"date\":\"$(iso $((T - HOUR)))\"}}}]" STUB_RUNS_JSON="$(runs_at $((T - 50 * HOUR)))" bash "$REPORT" absent
+! grep -q '^issue' "$GH_LOG" && ok || bad "... nor one changed since its night was due" "$(cat "$GH_LOG")"
+# A night scheduled minutes before the watch is given the hour to start, and the night before it is
+# the one judged; seen through a schedule of its own.
+SOON="$WORK/soon.yml"
+printf "on:\n  schedule:\n    - cron: '%s %s * * *'\n" $(((T - 600) % 3600 / 60)) $(((T - 600) % 86400 / 3600)) > "$SOON"
+report SHIFTED_CLOCK_REPORT_NOW=$T SHIFTED_CLOCK_WORKFLOW_FILE="$SOON" STUB_COMMITS_JSON="$COMMITS" STUB_RUNS_JSON="$(runs_at $((T - 86400 - 300)))" bash "$REPORT" absent
+! grep -q '^issue' "$GH_LOG" && ok || bad "a night due minutes ago is not yet missed" "$(cat "$GH_LOG")"
+printf "on:\n  schedule:\n    - cron: '*/30 * * * *'\n" > "$WORK/odd.yml"
+report SHIFTED_CLOCK_REPORT_NOW=$T SHIFTED_CLOCK_WORKFLOW_FILE="$WORK/odd.yml" STUB_COMMITS_JSON="$COMMITS" bash "$REPORT" absent
+[ "$code" -eq 1 ] && ! grep -q '^issue' "$GH_LOG" && ok || bad "a schedule that is not once a day fails the run, posting nothing" "exit=$code gh: $(cat "$GH_LOG") $out"
+has "... saying it cannot judge it" "is not once a day" "$out"
 report SHIFTED_CLOCK_REPORT_NOW=$T STUB_COMMITS_JSON='[]' bash "$REPORT" absent
 exits "a workflow not on the default branch has no night to watch" 0 "$code" "$out"
 ! grep -q '^issue' "$GH_LOG" && ok || bad "... and posts nothing" "$(cat "$GH_LOG")"

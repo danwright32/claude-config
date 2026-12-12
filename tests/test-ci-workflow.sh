@@ -2288,13 +2288,14 @@ shifted_clock_rules(){ # shifted_clock_rules <workflow> <tests.yml> -> "<rule>\t
      && ! grep -qiE 'secrets\.|slack' <<< "$rcode" \
      && grep -qF 'run-id: ${{ github.event.workflow_run.id }}' <<< "$rjob" \
      && grep -qF 'CONCLUSION: ${{ github.event.workflow_run.conclusion }}' <<< "$rjob" \
+     && grep -qF 'RUN_ID: ${{ github.event.workflow_run.id }}' <<< "$rjob" \
      && grep -qF 'bash tools/report-shifted-clock.sh failed "$RUNNER_TEMP/shifted-clock-report"' <<< "$rjob" \
      && ! grep -qE 'shifted-clock\.sh (run|suites|build)|run-all-tests|tests/test-|/test-' <<< "$rcode" \
      && grep -qF 'SHIFTED_CLOCK_REPORT: ${{ runner.temp }}/shifted-clock-report/part-${{ matrix.part }}.md' <<< "$parts" \
      && grep -qF 'name: shifted-clock-report-${{ matrix.part }}' <<< "$parts"; then
     printf '#4987 a failing night on main is reported into one issue, by a workflow that writes to issues alone and runs no suite\tok\n'
   else
-    printf '#4987 a failing night on main is reported into one issue, by a workflow that writes to issues alone and runs no suite\tshifted-clock-report.yml'"'"'s trigger, condition, concurrency, permissions, conclusion or command, or the parts'"'"' summaries it reads, are missing, or it runs a suite\n'
+    printf '#4987 a failing night on main is reported into one issue, by a workflow that writes to issues alone and runs no suite\tshifted-clock-report.yml'"'"'s trigger, condition, concurrency, permissions, conclusion, run id or command, or the parts'"'"' summaries it reads, are missing, or it runs a suite\n'
   fi
   # A night that did not run is said by the daily mods run, on a schedule that is not this one's
   # (L13, L71), whatever that run's own tests did.
