@@ -719,6 +719,109 @@ says "#4970 and that refusal is the posting" "chat.postMessage"
 typed in-substitution.txt
 refused "#4970 a read named in a comment inside a command substitution is followed as it was"
 
+# zsh takes its comment character from histchars, and with interactive comments off a # starts no
+# comment at all. A text that names either, setopt, emulate or a set +k may leave the # of a text
+# read after it an ordinary word, so that the read behind it runs. From the first such text on, no
+# read is taken for one in a comment, and every read is followed as it was before this rule.
+cat > "$S/hist.sh" <<'EOF'
+: # ; read -r cmd < posts.sh
+$cmd
+EOF
+cat > "$S/sets.sh" <<'EOF'
+histchars='!^%'
+EOF
+cat > "$S/outer.sh" <<'EOF'
+source ./sets.sh
+: # ; read -r cmd < posts.sh
+$cmd
+EOF
+cat > "$S/hist-typed.txt" <<'EOF'
+histchars='!^%'
+: # ; read -r cmd < posts.sh
+$cmd
+EOF
+cat > "$S/hist-joined.txt" <<'EOF'
+typeset hist\
+chars='!^%'
+: # ; read -r cmd < posts.sh
+$cmd
+EOF
+run_plain "source ./hist.sh"
+allowed "#4970 a sourced file whose comment names a read, with nothing said of how comments are read, still passes"
+run_plain "history | tail -n 2; grep -E '^ +kill -9' posts.sh; echo set; source ./hist.sh"
+allowed "#4970 nor do history, a + before a word in a pattern and the word set make a comment a command"
+run_plain "histchars='!^%'; source ./hist.sh"
+refused "#4970 histchars set before a file is sourced: the read behind its # is followed"
+says "#4970 and that refusal is the posting" "chat.postMessage"
+run_plain "histchars='!^%'; . ./hist.sh"
+refused "#4970 the same file read with a dot"
+typed hist-typed.txt
+refused "#4970 histchars set in the lines typed, above the comment"
+typed hist-joined.txt
+refused "#4970 histchars named across a line a backslash joins"
+run_plain "source ./sets.sh; source ./hist.sh"
+refused "#4970 histchars set in a file sourced before it"
+run_plain "source ./outer.sh"
+refused "#4970 histchars set in a file a sourced file sources, above its own comment"
+run_plain "source ./hist.sh; source ./sets.sh; source ./hist.sh"
+refused "#4970 a file sourced before histchars is set and again after it"
+# The setting can be read after the comment was judged and still take effect before it runs.
+run_plain "f() { source ./hist.sh; }; g() { source ./sets.sh; }; g; f"
+refused "#4970 a function that sources the file, written before the one that sets histchars and called after it"
+says "#4970 and that refusal is that the gate could not check, with the setting named" "could not check whether this command posts to Slack: it reads a text that names a setting of zsh's comments"
+run_plain "f() { source ./hist.sh; }; f; source ./sets.sh; f"
+refused "#4970 a function that sources the file, called before histchars is set and again after it"
+run_plain "for x in hist sets hist; do source ./\$x.sh; done"
+refused "#4970 a loop that sources the file, the file that sets histchars and the file again"
+run_plain "zsh --no-interactive-comments ./hist.sh"
+refused "#4970 the file handed to a zsh started with the option off by its long name"
+# Read on a descriptor of its own: the gate under test is handed its call on standard input.
+while IFS= read -r setting <&3; do
+  [ -n "$setting" ] || continue
+  run_plain "$setting; source ./hist.sh"
+  refused "#4970 comments read another way by: $setting"
+done 3<<'EOF'
+typeset histchars='!^%'
+typeset -g histchars='!^%'
+declare histchars='!^%'
+f() { local histchars='!^%'; source ./hist.sh; }; f
+export histchars='!^%'
+HISTCHARS='!^%'
+histchars[3]=%
+typeset "histchars"='!^%'
+: ${histchars::='!^%'}
+setopt no_interactive_comments
+setopt nointeractivecomments
+setopt NO_INTERACTIVE_COMMENTS
+setopt NoInter_Active_Comments
+setopt "nointeractive"comments
+unsetopt interactive_comments
+unsetopt interactivecomments
+unsetopt INTERACTIVECOMMENTS
+unsetopt inter\active_comments
+typeset hist\chars='!^%'
+set +o interactivecomments
+set -o nointeractivecomments
+set -o no_interactive_comments
+set -o "nointeractive"comments
+options[interactivecomments]=off
+setopt +k
+unsetopt -k
+unsetopt -m 'inter*'
+setopt -m 'no*comments'
+o=comments; unsetopt interactive$o
+zsh --no-interactive-comments -c :
+zsh --no-inter-active-com-ments -c :
+set +k
+set	+k
+set -e +k
+set +ek
+set '+k'
+emulate -R zsh
+emulate zsh
+emulate csh
+EOF
+
 # The gate's answer held to the reader's own: wherever it takes a read for one in a comment, the
 # shared reader, asked where the comments of that text are, has a comment there. Over scripts made
 # up here of comments, quoted strings, heredocs, case patterns, groups and joined lines, and over

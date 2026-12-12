@@ -100,6 +100,48 @@ READS = re.compile(r"(?:^|(?<=[\s;&|({]))(read|mapfile|readarray)(?=\s)([^;&|\n(
 READ_WORD = re.compile(r"read|mapfile")
 # A command that is one backquoted substitution, quoted or not (line_run asks it of every command).
 TICKED = re.compile(r'"?`[^`]*`"?(?=[\s;&|<>]|\Z)')
+# How comment_setting_in spells a text before it looks: as bytes, capitals lowered, and its
+# backslashes, quotes, underscores and hyphens taken out. Then three of the ways a text can change
+# what zsh takes for a comment, asked of that spelling: the emulate builtin, a word of options to
+# turn off that holds k (interactive comments), and what must stand before that word in its
+# command: set, or a shell.
+SETTING_LOWER = bytes.maketrans(b"ABCDEFGHIJKLMNOPQRSTUVWXYZ", b"abcdefghijklmnopqrstuvwxyz")
+SETTING_DROPS = b"\\'\"_-"
+EMULATES = re.compile(rb"\bemulate\b")
+OPTIONS_OFF_K = re.compile(rb"\+[a-z0-9]*k")
+SET_OR_SHELL = re.compile(rb"(?:\bset|sh)\b")
+
+
+def comment_setting_in(s):
+    """Whether the text s names something that can change what zsh takes for a comment in a text
+    it reads afterwards: histchars, whose third character is the comment character, the option
+    interactive comments, without which a # starts no comment, setopt or unsetopt (which take an
+    option by its letter, by a pattern and by a name put together as they run), emulate, or
+    `set +k` (a shell started with +k too).
+
+    Every mention counts, whatever it does, and a text that names one only in passing is taken
+    for one that sets it: the cost of that is a read in a comment followed, as every read was
+    before a comment was passed over. The text is lowered and its quotes, backslashes, underscores
+    and hyphens are taken out first, since zsh reads an option's name whatever its case and
+    underscores, a name through its quotes, and an option handed to a shell by its long name with
+    hyphens anywhere in it (claude-config#4970)."""
+    if "\\\n" in s:
+        s = s.replace("\\\n", "")
+    t = s.encode("utf-8", "replace").translate(SETTING_LOWER, SETTING_DROPS)
+    if b"histchars" in t or b"interactivecomments" in t or b"setopt" in t:
+        return True
+    if b"emulate" in t and EMULATES.search(t):
+        return True
+    at = t.find(b"+")
+    while at >= 0:
+        if at and t[at - 1] in b" \t" and OPTIONS_OFF_K.match(t, at):
+            start = max(t.rfind(end, 0, at) for end in (b"\n", b";", b"&", b"|")) + 1
+            if SET_OR_SHELL.search(t, start, at):
+                return True
+        at = t.find(b"+", at + 1)
+    return False
+
+
 # xargs' options that take a value, glued or as the next word (as the shared reader's RUNNERS has
 # them), and a backslash in front of a $ or a backquote.
 XARGS_VALUED = "EIJLnPRSsad"
@@ -1022,6 +1064,32 @@ def make(sh_special, sh_param, unknown_dir=None):
         # ended for a comment ends, the stretches a heredoc's text may fill, {where a stretch
         # between commands starts: its comments}).
         read_places = {}
+        # Whether a text read so far in this judgement may change what zsh takes for a comment,
+        # which stays so once it is, and how many reads were passed over as a comment's before.
+        comments_unsure = False
+        comment_skips = 0
+        # What comment_setting_in said of each text: one judgement can be handed the same text many
+        # times, and the look at it is paid once.
+        setting_texts = {}
+
+        def comment_text(self, s):
+            """Told each text read as shell commands, before any of it is judged (Judge.line): one
+            that names a setting of zsh's comments (comment_setting_in) ends the passing over of
+            reads in comments for the rest of the judgement.
+
+            True where a read was passed over before this text was reached. The setting can take
+            effect before that read's text runs, whatever the order the two were read in (a
+            function written first and called after), and what was judged on it cannot be judged
+            again, so the judgement cannot stand (claude-config#4970)."""
+            if self.comments_unsure:
+                return False
+            named = self.setting_texts.get(s)
+            if named is None:
+                named = self.setting_texts[s] = comment_setting_in(s)
+            if not named:
+                return False
+            self.comments_unsure = True
+            return self.comment_skips > 0
 
         def read_in_comment(self, s, d, at):
             """Whether offset at of the text s is in a comment, so that a read named there is prose
@@ -1040,7 +1108,11 @@ def make(sh_special, sh_param, unknown_dir=None):
 
             Anything else is False, and the read is followed as it was: a case pattern on a line
             between, a comment inside a command substitution, one after a heredoc's closing line
-            and before the next command, and a text the reader cannot read."""
+            and before the next command, and a text the reader cannot read. And every read is
+            followed once a text of this judgement may have changed what zsh takes for a comment
+            (comment_text): its # may then be an ordinary word, and the read behind it a command."""
+            if self.comments_unsure:
+                return False
             # A comment ends with its line, so a read with no # before it on its line is in none:
             # most reads, settled without a look at the text's commands.
             if s.find("#", s.rfind("\n", 0, at) + 1, at) < 0:
@@ -1104,7 +1176,10 @@ def make(sh_special, sh_param, unknown_dir=None):
                             break
                         comments.append((mark, end))
                     here = end + 1
-            return any(lo <= at < hi for lo, hi in comments)
+            if any(lo <= at < hi for lo, hi in comments):
+                self.comment_skips += 1  # comment_text asks whether any read was passed over
+                return True
+            return False
 
         def read_feed(self, name, d, text, whole):
             """What the read, mapfile or readarray that fills the variable name reads, as pieces, or

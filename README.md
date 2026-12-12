@@ -9982,7 +9982,15 @@ A `read` named only in a comment fills no variable, and since 2026-12-11 the gat
 one (#4970, Dan's decision of that day). The reader asks the shared reader of shell text where the
 comments of the script stand (`read_in_comment`), so a `#` inside quotes, in a here document's
 text or joined to a word by a backslash is no comment and a read after it is followed as before,
-and so is a read in a comment inside a command substitution. Nothing else about what the gate
+and so is a read in a comment inside a command substitution. zsh takes its comment character from
+`histchars`, and with the option interactive comments off a `#` starts no comment, so a text that
+names either, `setopt`, `unsetopt`, `emulate` or a `set +k` (in any case, through quotes,
+backslashes, underscores and hyphens) ends the rule for the rest of the judgement
+(`comment_setting_in`): every read is followed again, as it was before. Where such a text is
+reached after a read was already passed over, the gate refuses the call as one it could not check,
+since a function written first and called after can run that read with the setting changed. The
+look is at the text as written, so a name put together as the command runs (`typeset $a$b=...`)
+is not seen. Nothing else about what the gate
 follows changed: a script that posts through a read in its code is refused as it was. The rule
 saves no steps: one lesson is 23,938 steps of the gate's step clock before and after, measured
 2026-12-11.
