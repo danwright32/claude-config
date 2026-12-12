@@ -9291,9 +9291,10 @@ landed in the folder the variable named, with none made under the session's home
 
 The second built part: `hooks/passes.ts` (what a change is about, the pass it is made under, and
 the tools that write one) and `hooks/watcher.ts` (what the guard would have held, written
-down once a call has returned). It refuses no call that is not one of the mod's own tools. The
-refusal at the first change is turned on by #4185, and the numbers named as test bars below are
-measured and set by #4186.
+down once a call has returned). As this part was built it refused no call that was not one of the
+mod's own tools. The refusal at the first change came with #4185
+([refusing is turned on](#refusing-is-turned-on-4185-built-2026-12-12)), and the numbers named as
+test bars below are measured and set by #4186.
 
 - **The subject of a change** is a branch of a repository (`<main working tree>@<branch>`), one
   issue of it (`issue:<main working tree>#<number>`), or a checkout on no branch
@@ -9397,8 +9398,9 @@ measured and set by #4186.
   For <branch> in <repository>.", each ending "This session only." where the pass does not last.
   What the mod cannot know is whether the line reached the screen: `$.ui.log` gives nothing
   back, and a line a hook beneath refuses is dropped without a throw (seen in the test engine,
-  which reports "$.ui.log dropped"). So the pass stands on the write, and #4185 proves the line on
-  a real screen. Each line as a real session drew it is under
+  which reports "$.ui.log dropped"). So the pass stands on the write. #4185's suite reads the
+  exemption line in what a headless session is shown, and the line on a real screen and over
+  Remote Control waits for Dan. Each line as a real session drew it is under
   [what was measured](#what-was-measured-of-passes-and-the-watcher).
 - **His answer outranks a tool's, and writes are versioned.** A pass carries who it is from,
   `dan` for a claim and `tool` for an exemption. `keepPass` reads the pass with the store's
@@ -9480,8 +9482,9 @@ measured and set by #4186.
   side of an Edit, nothing for a command or a change found by git status). Past 3 files or 30
   changed lines (`SMALL_EDIT_TEST_BAR`, a test bar) one `exemption-crossed` line is written and
   the change still passes. Declaring the same reason again keeps the count. Under `notes or docs
-  only` a file whose name does not end md, mdx, markdown, txt, rst or adoc writes a
-  `would-have-held` line with `why: not-docs`.
+  only` a file whose name does not end md, mdx, markdown, txt, rst or adoc is refused since
+  #4185, with a `held` line saying `why: not-docs` (a `would-have-held` line where the session
+  is asleep or switched off).
 - **The watcher runs once the call has returned.** Its one hook hears every tool call, hands the
   call on, and after the answer is back schedules the judging with `$.clock.after(0, ...)`, so
   the call waits on nothing of the watcher's (how long after the answer a line is written is
@@ -9500,8 +9503,10 @@ measured and set by #4186.
   after a command that may have changed a file the reader cannot name, the checkout is read with
   git status and the changed and new files not already judged are logged as `unseen-change`, as
   [the watcher reads what a command changed](#the-watcher-reads-what-a-command-changed-4206)
-  sets out. A first change with no pass writes one
-  `would-have-held` line a session for a subject, a reason and a tool. When the watcher cannot
+  sets out. A first change with no pass that ran anyway (the session asleep or switched off, a
+  tool not known to write, a change no word of a command names) writes one
+  `would-have-held` line a session for a subject, a reason and a tool; one refused ahead of its
+  run writes a `held` line in its place (#4185). When the watcher cannot
   judge a call it writes `unjudged` and says the guard's own failure to Dan, every time, and
   refuses nothing. On a Claude Code too old for the guard's passes each call still gets its
   `unjudged` line and Dan is told once a session. Its catch is mod-kit's `watchesOnly`.
@@ -9601,8 +9606,10 @@ A dispatched agent cannot ask Dan which of two versions to build. His decision o
 that case is "Agents propose, you pick" (the `bigger-is-better` skill, "When the picker cannot
 come first"). This part lets a builder get a pass only under a record the main session wrote from
 his answer, and tells a builder with none to hand both versions back. It is `hooks/agents.ts` and
-`tests/agents.test.ts`. It refuses nothing but its own two tools: #4185 turns the refusal of a
-change on, and #4182 adds the hold on a merge that grew past the version picked.
+`tests/agents.test.ts`. As built it refused nothing but its own two tools: #4185 turned the
+refusal of a change on, with the strict rule that every builder claims
+([refusing is turned on](#refusing-is-turned-on-4185-built-2026-12-12)), and #4182 adds the hold
+on a merge that grew past the version picked.
 
 - **The dispatch.** `mcp__bigger-is-better__dispatch` takes the issue a builder will work on, a
   path in that issue's repository, and either an offer Dan picked a version on or an exemption
@@ -9766,8 +9773,8 @@ only (Recommended)" the urgent one. It is `hooks/agents.ts`, `hooks/handed.ts` a
   part of #4375 that writes urgent questions under it needs a format that carries both first.
 - **A kind of pass with no route.** `unrouted` returns each kind in `PASS_KINDS` that no route
   writes and `NEEDS_NO_ROUTE` does not name, and a test fails when it returns any. The one kind
-  named is `predates-guard`: it is seeded for a job already under way when the guard began, never
-  written for an agent that starts now.
+  named is `predates-guard`: it is seeded for a job already under way when the guard began, by
+  `hooks/baseline.ts` once on each Mac (#4185), never written for an agent that starts now.
 - **What a refused builder is told.** `ROUTES_TOLD`, built from `DISPATCH_ROUTES`, is added to a
   refusal that finds no dispatch to build under (none, another session's, or one whose offer,
   release or patch is gone), so the builder's report can name the route its job fits. A builder
@@ -9878,8 +9885,8 @@ with one answer, and makes the answer reach the branch as a pass.
 What this part does not do:
 
 - It does not bind anything by itself. The skill tells the session to call the tool, and a session
-  that does not is caught where every job with no pass is: logged as `would-have-held` now, and
-  refused once #4185 lands.
+  that does not is caught where every job with no pass is: refused at its first change, since
+  #4185.
 - It cannot tell that the two versions of the offer were the two tabs on screen. The offer's
   fields are what Dan read in the picker; what the switcher drew is the skill's to get right.
 - `make-switcher.py` and its spec are unchanged, so nothing marks a switcher as the how far to go
@@ -9955,7 +9962,11 @@ due, and records only his own choice.
 - **Who set the mode cannot be read from here.** The noun hands back a boolean and nothing about
   who wrote the place. Scope modes itself takes the place only from a prompt that mod-kit's
   `isDans` reads as Dan's (`payload/mods/scope-modes/`), so that rule is scope modes' to keep and
-  phase 9 (#4185) tests whether a session can get past it. The `released` line keeps what was
+  phase 9 (#4185) tested whether a session can get past it. It can: a session's own command can
+  put the next session in away mode (#5019). So since #4185 a release no longer rests on that
+  reading: at the prompt, scope modes saying Dan is away passes nothing, and only a session with
+  nobody at the prompt, or the Mac asleep, gets a release, until #5019 lands (`owed.ts`
+  `AWAY_ISSUE`). The `released` line keeps what was
   read (`absent`, `read`), so a release made under a mode a session set would be on record.
 - **The list at a session start.** `listed` runs under the sweep. It removes an answered question
   `KEEP_DAYS` days after its answer and never an unanswered one. In an interactive session, awake
@@ -10313,9 +10324,11 @@ with `tests/test-bigger-is-better-review.sh`. What ran in real sessions is under
   judgement time, and the reads of the stored offers merge judgments timed, with the slowest
   (#4811). Releases are counted apart from the picks.
 - **A count whose line nothing writes prints as not measured, never as zero.** Until the guard
-  refuses a change (#4185) no module writes a `held` line or a `seeded` one, so the review joins
-  from the would have held lines and says so, and prints holds and seeded passes as not
-  measured. A wrongly refused offer has no line at all and is always printed as not measured.
+  refused a change (#4185) no module wrote a `held` line or a `seeded` one, and the review
+  printed holds and seeded passes as not measured. Both are written now (`hooks/first-change.ts`
+  and `hooks/baseline.ts`), `NOT_WRITTEN_YET` in `hooks/review.ts` is empty, and the review
+  counts them, with the sessions the off switch was set in. A wrongly refused offer has no line
+  at all and is always printed as not measured.
   `tests/test-bigger-is-better-review.sh` fails when a module starts to name `held` or `seeded`
   while `NOT_WRITTEN_YET` in `hooks/review.ts` still lists it, and when a kind the review counts
   is written by no module.
@@ -10385,8 +10398,8 @@ What this part leaves open, each for the phase named:
 - A job of an exempt pairing handed to a builder had no dispatch of its own here; #4331 adds
   the `pairing` route ("Every route a builder starts under" above).
 - The two reviews, one month and three months after the guard refuses everywhere, are rows on
-  Dan's list made when #4185 ships. Each Mac runs the command above with `--since` set to the
-  day that shipped.
+  Dan's list made when #4185 ships, by the main session once it merges (`/check-later`). Each
+  Mac runs the command above with `--since` set to the day that shipped.
 
 ### What was measured of the reviews
 
@@ -12787,6 +12800,174 @@ jobs. A session started from a terminal and a background session started from on
 `/opt/homebrew/bin`, where gh is, on the PATH the engine was started with, and so did every
 launchd job's plist. The desktop app is not installed on that Mac, so a session it starts was not
 measured; launchd's own PATH for an app is unset, which macOS reads as one with no gh on it.
+
+### Refusing is turned on (#4185), built 2026-12-12
+
+The last phase: a first change with no pass is refused before it runs, in every project, from the
+day the mod is installed. Dan chose that on 2026-12-02 (no staged start, in the issue's first
+paragraph). On 2026-12-11 he chose, each by picker and each quoted in the issue's comments: "Bigger:
+proofs as a suite (Recommended)" for the version to build, "Let work through (Recommended)" for a
+Claude Code too old for passes, "Say it at next session start (Recommended)" for a session open
+before the guard arrived, and "Build with all seven picks (Recommended)" for the seven rules
+below. His three picks of 2026-12-03 ("Strict from phase 9 (Recommended)", "File an issue first
+(Recommended)", "Allow it, one picker per item (Recommended)") are under "Decided on 2026-12-03"
+in the issue.
+
+- **The refusing hook.** `hooks/first-change.ts` is the mod's one hook on every call. Ahead of a
+  call of a tool known to write (`WRITES`: Edit, Write, NotebookEdit, MultiEdit, Bash) it places
+  the files the call names as the watcher does and judges them with the watcher's own judgment
+  (`placedPaths`, `verdictOn`), so the refusal and the record cannot judge one change two ways.
+  A file with no pass, with a pass that has ended, or outside a notes or docs exemption is
+  refused: the call does not run, one `held` line is written a session for a subject, a reason
+  and a tool, and mod-kit's blocked card is drawn for the call, which is how a guard that asked
+  Dan about the same call gives his answer back (#3811). The refusal names the ways through for
+  who is asking: the main session is told to offer and claim, to claim an offer already
+  answered, or to declare an exemption; a session with nobody at the prompt is also told to
+  release its offer; an agent is told to claim under its dispatch or build nothing and hand both
+  versions back. Once the call is answered the hook hands it to the watcher (`heard`), which
+  writes the pass's use, an exemption's count and everything it wrote before. The hook writes no
+  pass and counts nothing. A hook Claude Code cut refuses a call of a tool in `WRITES`, through
+  mod-kit's `cutCall`, and answers nothing for any other tool.
+- **The seven rules of what is let through**, as Dan picked them, each with what keeps it true.
+  All seven are held by `tests/first-change.test.ts` under the rule's number.
+  1. A reviewer or probe agent in a linked worktree on no branch is let through and logged
+     `not-judged` with `why: worktree-on-no-branch` (`watcher.ts` `verdictOn`). The main session
+     there, and an agent in the main working tree on no branch, are still refused, and the merge
+     hold still stops what was built there.
+  2. Any branch ending `-throwaway` is a reviewer's throwaway branch (`agents.ts`
+     `isReviewerBranch`), logged `not-judged` with `why: reviewer-branch`. A branch that only
+     holds the word is not one.
+  3. A repository whose main working tree is under a system temp folder (`watcher.ts` `TEMP`:
+     `/tmp`, `/var/tmp` and the per user folder under `/var/folders`, with or without `/private`,
+     which is where Claude Code keeps a session's scratchpad too) is logged `not-judged` with
+     `why: scratch-repository` and never refused. The main working tree is what is read, so a
+     linked worktree under a temp folder of a repository kept elsewhere is still refused.
+  4. Of the tools that name a path, only those in `WRITES` are refused. Any other is judged by
+     the watcher once it has returned, as before.
+  5. A call the hook cannot judge is let through, and the failure is said once the call has
+     returned (`watcher.ts` `failedAhead`): an `unjudged` line, a line in the errors file and a
+     line to Dan. A command behind a `cd` mod-kit could not follow (#4397) is one of these.
+  6. A session asleep is not refused: no night has yet been seen to release a job by itself, and
+     a refused worker would stop until the morning. The call runs, one `let-through` line a
+     session says why, and the watcher still writes what it would have held. Where scope modes
+     cannot say whether the Mac is asleep the session reads as awake and is refused.
+  7. Only a session with nobody at the prompt counts as away, until #5019 has scope modes take
+     its away switch from Dan alone (`owed.ts` `AWAY_ISSUE`). A session at the prompt that scope
+     modes says is away gets no release. Nothing else that reads away is changed.
+- **The off switch.** `CLAUDE_BIGGER_IS_BETTER_OFF`, set to anything but nothing or 0 where a
+  session starts, switches off the refusal at the first change for that session and nothing
+  else: the merge hold, the turn end hold and a claim's refusal stand. The session start writes
+  a `switched-off` line and says one line to Dan, the watcher goes on writing what it would have
+  held, and the review counts the sessions and names them in the weekly line.
+- **The baseline.** `hooks/baseline.ts` `seeded` runs once on each Mac, at the first session
+  start after the mod arrives, ahead of the slower start work. It looks in every folder a
+  `loaded` line names, every project of `~/.claude/projects.local.txt` and the folder the
+  session started in, and gives a pass of kind `predates-guard` to every local branch with
+  commits its default branch lacks and to the head branch of every open pull request gh lists.
+  It writes one `baseline` line with the counts and says one line to Dan with how many. The
+  marker is kept in the store under `baseline:seeded`; a seeding left unfinished is taken up
+  again after 10 minutes. A branch whose stored pass ended at a merge gets none, and a
+  repository git could not list is said and not tried again, since a later try would seed jobs
+  begun after the day. In a squash merge repository an old merged branch still on disk reads as
+  a job and gets a pass: that is the choice that refuses less, and it is listed for Dan in the
+  pull request.
+- **A settled design spec that records no how far round is refused** by the maker, as
+  [a settled design binds its pick](#a-settled-design-binds-its-pick-4183-built-2026-12-03)
+  now says. Phase 7 shipped it as a warning.
+- **Every builder claims.** The agent rules, `builder-type-head.md` and part 8 of a brief carry
+  the strict rule: a builder claims with the issue its brief names, and one whose claim is
+  refused, or whose brief names no picked version, builds nothing and hands both versions back.
+  The orchestrate skill files an issue for a build item before its builder starts, and
+  `hooks/agents.ts` refuses a dispatch that names no issue in words that say to file one first.
+  One investigating agent may hand back an offer for each of several items of one repository:
+  each gets its own picker, and a pick on one passes no builder of another (R14).
+- **Sessions the guard is not loaded in.** A session open before the mod arrived does not load
+  it, and `/reload-plugins` does not bring it in. `hooks/unguarded.ts` `unguardedSaid` runs at
+  each session start with somebody at the prompt: it reads the records under
+  `~/.claude/sessions`, keeps the sessions at the prompt open 10 minutes or more that have no
+  line of their own in the guard's events files and whose process still runs with the record's
+  start, and says them once, with one `unguarded` line. A start with nobody at the prompt says
+  nothing. The events line keeps the id, the pid, the start and the folder, never the session's
+  name.
+- **A Claude Code too old for passes** is as before: the guard says once a session that it
+  cannot judge changes there and holds nothing.
+- **The proofs.** `tests/test-bigger-is-better-proofs.sh` runs each refusing path once in a real
+  headless session, with a scratch home, mod-kit and the guard as its only mods and the scripted
+  stand in model. Its fixture repositories are made under `~/.cache`, outside every temp folder,
+  because of rule 3. A picker is answered by the suite through the permission channel
+  (`--permission-prompt-tool stdio`), standing in for Dan's click. Each proof and what it showed
+  is under [what was measured](#what-was-measured-of-the-refusing-paths).
+- **What no headless session can prove.** The turn end hold holds only with somebody at the
+  prompt, and its run is in `payload/mods/bigger-is-better/tests/live-run-4181.txt`. The
+  exemption line on a real screen and over Remote Control waits for Dan, and so does the check
+  on the personal MacBook. A session asleep needs scope modes' place record.
+
+### What was measured of the refusing paths
+
+Measured on Claude Code 2.1.346, on the work MacBook on 2026-12-12 at about 1:10 AM ET, by
+`tests/test-bigger-is-better-proofs.sh` at commit 1d14bde5b: 40 of 40 checks passed in 73
+seconds, each session headless (`headless: true` on its `loaded` line), costing no tokens. Given
+the guard as it was on main before this phase (7eade2afa) the same suite failed 17 of its then 38
+checks, the first being the refusal of a first change.
+
+- **Hold and claim.** A Write on `12-faster-report` with no pass was answered "Held by the
+  bigger is better guard: new.txt is in 12-faster-report in repo, which has no pass, so this
+  Write call did not run." with the ways through, and one `held` line was written (`why:
+  no-pass`, judged in 33 ms in the first run). After the offer, the picker answered "Bigger
+  (Recommended)" and the claim, the same Write made the file.
+- **Hold and exempt.** After the same refusal, an exemption for a small mechanical edit put "No
+  bigger version offered: small mechanical edit (fixing one typo in the app text)" in what the
+  session was shown and one `exempt` line in the decisions file, and the Write made the file.
+- **An exemption crossing its bar.** A Write of 40 lines under that exemption wrote one
+  `exemption-crossed` line and ran, and so did the Write after it.
+- **Beside the other guards.** With session-registry, the area check, ask before saving and the
+  design round guard loaded too, all six mods loaded, the refusal was the guard's own and the
+  claim cleared it.
+- **Builders.** A dispatch naming no issue was refused with "file an issue for the item first".
+  A subagent that claimed issue 12 under the dispatch wrote its file. One that claimed issue 99
+  was told "No dispatch is recorded for issue #99 of repo" and to stop, and its Write was
+  refused. One that never claimed had its Write refused in the words for an agent. The log held
+  one `claim-refused` line and two `held` lines, each with its agent's id.
+- **One agent, two items.** A subagent stored an offer for each of two items and was told only
+  the main session asks Dan. The main session asked about the first, with the picker the
+  subagent's report carried, and dispatched issue 12 under it. The builder of issue 12 wrote its
+  file. The builder of issue 13 had its claim refused with no dispatch and its Write refused.
+- **The merge hold.** With a stand in for gh that answered one open pull request, number 5, from
+  the job's branch, `gh pr merge 5 --squash` was refused: "The bigger is better guard is holding
+  this merge of pull request #5 (12-faster-report in repo), a job built under Dan's pick of the
+  bigger version", with no result recorded, and one `merge-held` line. The merge never reached
+  gh.
+- **The away release.** The headless session's refusal said "Nobody is at the prompt in this
+  session" and named the release. After the offer and the release the same Write made the file.
+- **The failure line.** With a stand in for git that fails every call, the Write ran, one
+  `unjudged` line and one errors line were written, and the session was shown the guard's
+  failure. With every git call slowed by 30 seconds the Write also ran and was written down as
+  unjudged: the guard's own limit on a program ended the judgment before Claude Code cut the
+  hook, so no session here reached a cut hook.
+- **The off switch.** With the variable set the Write ran, the start wrote one `switched-off`
+  line and said so, and the watcher wrote one `would-have-held` line.
+- **The baseline.** In a home the guard had never started in, a branch one commit ahead of its
+  default branch got its pass at the start (`baseline` line: 1 job, 1 repository), the session
+  was shown the line, and a Write there two seconds later was not held. In the other proofs the
+  `baseline` line was written about 0.8 seconds after `loaded`, and a Write sent 50 ms after
+  the start was judged before it, so a job in flight is covered from about a second into the
+  first start on a Mac and not before.
+- **Never refused.** A Write on `probe-12-throwaway`, one in a repository under
+  `/var/folders/.../T`, and a subagent's in a linked worktree on no branch each ran and wrote
+  one `not-judged` line (`reviewer-branch`, `scratch-repository`, `worktree-on-no-branch`).
+- **Sessions with no line of the guard's.** The two shell calls of `hooks/unguarded.ts`, run by
+  hand the same night, read 11 session records in 118 ms: 9 with a line in the guard's events
+  files and 2 with none, one a session open since December 2 and one a `claude -p` run 18
+  seconds old whose record says kind `interactive` and entry point `sdk-cli`. That run is why
+  the rule reads the entry point and waits 10 minutes.
+- **The checks before the change**, read on 2026-12-11 from the guard's own log of 2026-12-02
+  to 2026-12-11: 297 would have held lines, 356 unseen changes and 5,587 unjudged. 97 of the 297
+  were misreads, 77 of them by agents with no way through. 88 of the 97 are in a shape the seven
+  rules let through, and 9 are in two shapes no rule covers (6 by a main session in a linked
+  worktree on no branch, 3 by agents on a `review/<n>-<round>-lab-<word>` branch), which stay
+  refused and are listed for Dan in the pull request.
+- Not measured: an interactive session, a real screen, Remote Control, the personal MacBook,
+  and the suite on CI.
 
 ## Not design decisions
 
