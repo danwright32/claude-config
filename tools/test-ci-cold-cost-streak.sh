@@ -455,6 +455,46 @@ readings middle 80.0 "${HEALTHY[@]}"
 for n in 1 2 3 4 5 6 7 8 9; do budget_row middle "$n" 5.5; done
 drifted "#4370 a row in the middle of its limit is green" green "every one of the drafts gate's 2 cost rows was within its line*budget-test-pr-review 0.500 (line 0.813)*" middle
 
+# SHORT OF ROOM (#4970): a row whose middle leaves under 5 percent of room against its line is
+# named in a warning of its own in the step's log, by tools/gate-cost-rows.py room. It is a report:
+# the two answers and the exit are what they were, and a walk where every row has room prints no
+# such line. The budget row's line is read from the rule and its seconds made from it, 0.020 of the
+# budget under the line (the fixture's seconds, not measured).
+ROOM_MARK="::warning title=Drafts gate cost rows short of room::"
+room_lines(){ grep -c "^$ROOM_MARK" "$TMPROOT/$1.err" || true; }
+budget_line="$(python3 -B "$DIR/gate-cost-rows.py" line budget-test-pr-review within 2>&1)"
+TIGHT="$(python3 -c 'import sys; print("%.1f" % (11 * (float(sys.argv[1]) - 0.020)))' "$budget_line" 2>&1)"
+TIGHT_S="$(share "$TIGHT" 11)"
+check "#4970 the walk's steps log said nothing of room where the budget row sat in the middle of its limit" "$([ "$(room_lines middle)" = 0 ] && ! grep -q "short of room" "$TMPROOT/middle.err" && echo ok || echo "it said: $(grep "short of room" "$TMPROOT/middle.err" | cut -c1-400)")"
+make_case tight "$(rep M 9)"
+readings tight 80.0 "${HEALTHY[@]}"
+for n in 1 2 3 4 5 6 7 8 9; do budget_row tight "$n" "$TIGHT"; done
+drifted "#4970 a row short of room is still within its line, so the second check is green as before" green "every one of the drafts gate's 2 cost rows was within its line*budget-test-pr-review $TIGHT_S (line $budget_line)*" tight
+tight_said="$(grep "^$ROOM_MARK" "$TMPROOT/tight.err")"
+# shellcheck disable=SC2254
+case "$tight_said" in
+  "$ROOM_MARK"*"budget-test-pr-review has "*" percent of room under its line of $budget_line: the middle one of the last 9 runs with a reading took $TIGHT_S of its limit"*) check "#4970 and the step's log names it in one warning: its room, its line and its middle" "$([ "$(room_lines tight)" = 1 ] && echo ok || echo "it printed $(room_lines tight) such lines")" ;;
+  *) check "#4970 and the step's log names it in one warning: its room, its line and its middle" "it said: '${tight_said:0:500}' stderr: $(tr '\n' '|' < "$TMPROOT/tight.err" | cut -c1-500)" ;;
+esac
+check "#4970 that warning names no row that has room" "$([[ "$tight_said" != *suite-cold* ]] && echo ok || echo "it said: ${tight_said:0:500}")"
+check "#4970 and says what to do about it, for a control as for any other row, and that a line is not moved to make room" "$([[ "$tight_said" == *"away from its line"*"a control's up"*"only Dan"* && "$tight_said" != *"Cut what the row costs"* ]] && echo ok || echo "it said: ${tight_said:0:700}")"
+got="$(run_case rise)"
+check "#4970 a row past its line is named there as past it, beside the red that already names it" "$([[ "$got" == *"cost-drift=red"*"exit 0" ]] && grep -q "^${ROOM_MARK}.*budget-test-pr-review is .* percent past its line of $budget_line" "$TMPROOT/rise.err" && echo ok || echo "answered: $(tr '\n' '|' <<< "$got" | cut -c1-300) stderr: $(grep "short of room" "$TMPROOT/rise.err" | cut -c1-400)")"
+# A room reader that fails is said as that, in a warning of its own, never left as a silence that
+# reads as every row having room; the answers still stand. The tool is run from a folder where the
+# reader beside it is the real one for every mode but room, which is made to fail.
+mkdir -p "$TMPROOT/no-room"
+cp "$TOOL" "$TMPROOT/no-room/ci-cold-cost-streak.sh"
+cat > "$TMPROOT/no-room/gate-cost-rows.py" <<PY
+import subprocess, sys
+if sys.argv[1:2] == ["room"]:
+    print("made to fail by the suite", file=sys.stderr)
+    sys.exit(3)
+sys.exit(subprocess.call([sys.executable, "-B", "$DIR/gate-cost-rows.py"] + sys.argv[1:]))
+PY
+got="$(FAKE="$TMPROOT/tight" STREAK_GH="$TMPROOT/bin/gh" STREAK_REPO=owner/repo RUNNER_TEMP="$TMPROOT" bash "$TMPROOT/no-room/ci-cold-cost-streak.sh" 2> "$TMPROOT/no-room.err"; echo "exit $?")"
+check "#4970 a room reader that fails is said in a warning of its own, and both answers still stand" "$([[ "$got" == *"cost-drift=green"*"exit 0" ]] && grep -q "^::warning title=Drafts gate cost rows short of room not read::tools/gate-cost-rows.py room exited 3, saying: made to fail by the suite" "$TMPROOT/no-room.err" && [ "$(room_lines no-room)" = 0 ] && echo ok || echo "answered: $(tr '\n' '|' <<< "$got" | cut -c1-300) stderr: $(grep -i "room" "$TMPROOT/no-room.err" | cut -c1-400)")"
+
 # suite-live (#4870), this tree's own copy of the suite, fails no run alone, so a sustained rise
 # past its line is red here with its own advice, and never says a pull request will fail on it.
 # Its line is read from the rule, as the cold row's is, and its readings are made from it.

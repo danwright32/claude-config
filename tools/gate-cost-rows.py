@@ -65,6 +65,7 @@ a control writes ("held past this ceiling, a control") is held to read past its 
     python3 tools/gate-cost-rows.py keep <log>
     python3 tools/gate-cost-rows.py shares <log>
     python3 tools/gate-cost-rows.py judge <shares file>
+    python3 tools/gate-cost-rows.py room <shares file>
     python3 tools/gate-cost-rows.py margins <log, newest first>...
     python3 tools/gate-cost-rows.py runs
     python3 tools/gate-cost-rows.py window
@@ -84,6 +85,11 @@ row, "verdict<TAB>case<TAB>words<TAB>brief", the verdict red, green, unmeasured,
 the row was printed in enough runs but its cache was never filled in too many of them, and the
 brief its middle share and line. It exits 0 only when every row is green, so an unfilled row
 exits 1 like an unmeasured one.
+room reads the same lines and names each row judge gave a middle whose room against its line is
+under ROOM_PERCENT of the line (#4970), a sentence a row: for a row held within its limit the room
+is how far its middle is under its line, for a control how far over. A row past its line is named
+as past it; a row judge could not give a middle is left to judge. It is a report, so it prints
+nothing when every row has room and exits 0 either way, and 2 on lines it cannot read.
 margins is the same rule over saved logs, one per run, for a person reading CI's logs (#4619).
 runs prints RUNS, window WINDOW, and line a row's line.
 
@@ -119,6 +125,10 @@ RUNS = 9
 WINDOW = 12
 # The line, as #4619 asked: a margin of 20 percent, on either side of the limit.
 LINE = {"within": 0.800, "past": 1.200}
+# A row whose middle leaves less room than this many percent of its line is named by room, before
+# it passes the line and turns main red (#4970). Shares and lines are printed to three places, so
+# the room is counted in thousandths and a row at this share exactly is not named.
+ROOM_PERCENT = 5
 # A row's own line, where its middle share on a healthy main passes 0.800 by chance more often than
 # once in 2,000 windows of nine, the rate the cold row's line below was set at: there a margin of 20
 # percent would cry wolf. Most of these rows are held to a fixed share over a reference gate run
@@ -516,11 +526,12 @@ def line(case, held):
     return ROW_LINES.get(case, LINE[held]) if held == "within" else LINE[held]
 
 
-def judge_runs(runs):
+def judge_runs(runs, middles=None):
     """One (verdict, case, words, one figure) for each row of the runs, judged by THE ONE RULE above.
 
     runs: [(run name, {case: (share, held)})], newest first, a run with no row an empty dict. Only
-    the newest WINDOW of them are read."""
+    the newest WINDOW of them are read. middles, a list, is given (case, which way it is held, its
+    middle share as printed, its line) for each row judged red or green."""
     runs = runs[:WINDOW]
     out = []
     for case in sorted({c for _, got in runs for c in got}):
@@ -554,6 +565,8 @@ def judge_runs(runs):
         # The middle one, as printed: the verdict reads the figure the words give.
         mid = sorted(read, key=lambda r: float(r[1]))[(RUNS + 1) // 2 - 1][1]
         lim = line(case, held)
+        if middles is not None:
+            middles.append((case, held, mid, lim))
         if held == "within":
             bad, side = float(mid) > lim, "past its line of %.3f" % lim if float(mid) > lim else "at or under its line of %.3f" % lim
         else:
@@ -562,10 +575,12 @@ def judge_runs(runs):
     return out
 
 
-def judge(path):
+def shares_runs(path):
+    """The runs a shares file holds, as judge_runs takes them, or None, said on stderr, where it
+    cannot be read or holds a line that is not one of its own."""
     text = read_text(path)
     if text is None:
-        return 2
+        return None
     runs, index = [], {}
     for raw in text.splitlines():
         f = raw.split("\t")
@@ -577,13 +592,36 @@ def judge(path):
         if len(f) != 4 or f[3] not in LINE or not (re.fullmatch(NUM, f[2]) or f[2] == "unfilled"):
             if raw.strip():
                 print("%s: a line that is not run, case, share and which way it is held: %s" % (path, raw[:200]), file=sys.stderr)
-                return 2
+                return None
             continue
         if f[0] not in index:
             index[f[0]] = len(runs)
             runs.append((f[0], {}))
         runs[index[f[0]]][1][f[1]] = (f[2], f[3])
-    return say(judge_runs(runs))
+    return runs
+
+
+def judge(path):
+    runs = shares_runs(path)
+    return 2 if runs is None else say(judge_runs(runs))
+
+
+def room(path):
+    runs = shares_runs(path)
+    if runs is None:
+        return 2
+    middles = []
+    judge_runs(runs, middles)
+    for case, held, mid, lim in middles:
+        mid_k, lim_k = round(float(mid) * 1000), round(lim * 1000)
+        left = lim_k - mid_k if held == "within" else mid_k - lim_k
+        if left * 100 >= ROOM_PERCENT * lim_k:
+            continue
+        who = case if held == "within" else "%s, a control held to read past its limit," % case
+        side = ("under" if left >= 0 else "past") if held == "within" else ("over" if left >= 0 else "under")
+        how = "has %.1f percent of room %s" % (100 * left / lim_k, side) if left >= 0 else "is %.1f percent %s" % (-100 * left / lim_k, side)
+        print("%s %s its line of %.3f: the middle one of the last %d runs with a reading took %s of its limit" % (who, how, lim, RUNS, mid))
+    return 0
 
 
 def say(verdicts):
@@ -613,6 +651,8 @@ def main(argv):
         return shares(argv[1])
     if len(argv) == 2 and argv[0] == "judge":
         return judge(argv[1])
+    if len(argv) == 2 and argv[0] == "room":
+        return room(argv[1])
     if len(argv) >= 2 and argv[0] == "margins":
         return margins(argv[1:])
     if argv == ["runs"]:
@@ -628,7 +668,7 @@ def main(argv):
         return verdicts(argv[1:])
     if len(argv) == 2 and argv[0] == "check":
         return check(argv[1])
-    print("usage: gate-cost-rows.py rows|check|verdicts|keep|shares|judge|margins|runs|window|line ...; see the docstring", file=sys.stderr)
+    print("usage: gate-cost-rows.py rows|check|verdicts|keep|shares|judge|room|margins|runs|window|line ...; see the docstring", file=sys.stderr)
     return 2
 
 

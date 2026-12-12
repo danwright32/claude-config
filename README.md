@@ -10020,6 +10020,45 @@ commands; twelve calls under an `exec`: 4,002 looks at 337 commands), holds the 
 the time of the search it replaces, and compares each new look with the one it replaces over 300
 scripts made up there and over `claude-sync` and its suite.
 
+A `read` named behind a `#` is followed as any other read is (#4970, Dan's decision of 2026-12-11).
+A rule that passed such a read over was tried that day and not kept. zsh takes its comment
+character from `histchars`, and with the option interactive comments off a `#` starts no comment.
+Either can be set by a name put together as the command runs (`typeset $a$b=...`, `${c}late csh`),
+which no look at the text finds, and the read behind the `#` is then a command. The rule could act
+only at a command that is one variable, which is itself such a name, so closing that gap switched
+the rule off wherever it applied. It had saved no time: the step clock counted the same steps with
+it and without it (measured 2026-12-11). The held once suite keeps the commands that showed this,
+each refused as a post.
+
+A change of 2026-12-11 (#4970) cut what the gate costs without changing a verdict, to give three
+cost rows room under their lines. On main's CI on 2026-12-11 (nine runs ending about 3:58 PM ET) the budget row
+for the pull request review suite stood at 0.808 against its line of 0.813, the live suite row at
+0.834 against 0.896 and the gate's own suite row at 0.722 against 0.800. The savings:
+
+- the endpoint pattern was tried at every character of every script read. It is now tried only
+  where one of the three words an endpoint can open with stands (`marker_search`), and the
+  pattern's own search still answers for a text holding a character that lower casing changes the
+  length of, or the long s;
+- patterns written out at each call in the shell reader are compiled once;
+- a folder that starts at the root is written out in full once for each folder (`abs_dir`);
+- alias lines, function names and a file's name are looked for only in a text that holds the
+  word, the brackets or the name they need (`alias_lines`, `sh_funcs_of`, `names_file`).
+
+Timed main against the branch in interleaved rounds on the personal MacBook on 2026-12-11
+(processor seconds, middle reading of seven rounds, twice each about 9:10 PM ET, load 6 to 9): the
+budget row's judgement 4.673 s and 4.225 s (9.6 percent less) then 4.744 s and 4.160 s (12.3
+percent less), and the live suite's 5.769 s and 5.566 s (3.5 percent less) then 5.818 s and
+5.589 s (3.9 percent less). Earlier that day, on a build that still held the comment rule, the
+gate's own suite read 1.035 s and 1.003 s (3.0 percent less, nine rounds, load 17 to 16) and one
+lesson 2.919 s and 2.822 s (3.3 percent less, five rounds, load 16 to 13). The step clock counted
+the same steps on main and on the branch for the first two (73,988 and 47,203), and on main and
+that earlier build for the other two (3,175 and 23,938). No limit and no line was changed. What the rows read on CI is known only once nine runs of main
+carry the change. The budget row is wall seconds with no yardstick, and across 25 runs of main on
+2026-12-11 it read from 0.418 to 1.265 of its limit, so its room depends more on the runners a
+window drew than on this saving. The suite compares each new look with the one it replaces: every
+text the endpoint pattern can match and every character it takes for a letter, 20,000 made up
+texts and `claude-sync`, and holds the endpoint search to half the time of the pattern's own.
+
 Three things that pull request left were settled on 2026-11-21 (#3255), all measured that day on the
 personal MacBook with a unit at 0.097 s:
 
@@ -10174,6 +10213,18 @@ reads the cold row, which was measured on those runs, so nothing else watches a 
 unfilled. The same suite holds it, on lines written as a
 part's log holds them. The same rule over saved logs, one per run, newest first, is
 `python3 tools/gate-cost-rows.py margins <logs>`, for a person reading CI's logs.
+
+A row short of room is named before it turns main red (#4970). Once the walk has judged the rows
+it asks `python3 tools/gate-cost-rows.py room` of the same shares, and each row whose middle leaves
+under 5 percent of room against its line (`ROOM_PERCENT`) is named in one warning in the deal
+job's log, titled "Drafts gate cost rows short of room", with its room, its line and its middle.
+For a row held within its limit the room is how far its middle is under its line, as a share of the
+line; for a control, how far over. A row already past its line is named there as past it. It is a
+report: neither answer reads it, no exit code changes, and a walk where every row has room prints
+no such line. A room reader that fails says so in a warning of its own, so silence only ever means
+room. Over the rows main's CI printed on 2026-12-11 it names the budget row alone on the newest
+window read that day (a middle of 0.808 against its line of 0.813, 0.6 percent of room) and no row
+on a window from earlier the same day. The suites of the rule and of the walk hold it.
 
 Unmeasured cannot last (#3863, Dan's decision of 2026-11-29). After every walk the deal job runs
 the tool's `settle` mode, which counts the pushes to main in a row on which the second check gave

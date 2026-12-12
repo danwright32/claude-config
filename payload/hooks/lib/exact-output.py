@@ -157,6 +157,20 @@ def defined(text):
     return names
 
 
+def alias_lines(text):
+    """ALIAS_LINE.findall(text), with the pattern tried only where the word alias stands: it opens
+    on a look behind, so re tries it at every character of a text, and every text around a command
+    is asked (claude-config#4970). Each match starts at that word, and the next is looked for from
+    where the last one ended, as findall does."""
+    found, at = [], text.find("alias")
+    while at >= 0:
+        m = ALIAS_LINE.match(text, at)
+        if m:
+            found.append(m.group(0))
+        at = text.find("alias", m.end() if m else at + 1)
+    return found
+
+
 def bracket(raw, i):
     """(the Python class for the bracket expression opening at raw[i], the offset past it)."""
     j, n, items, first = i + 1, len(raw), [], True
@@ -761,7 +775,7 @@ def make(unknown_dir, system_bin):
 
         def exact_alias_lines(self, text):
             """Each stretch of text an alias can be set in (ALIAS_LINE), joined."""
-            return self.exact_once(("alias lines", text), lambda: "\n".join(ALIAS_LINE.findall(text)))
+            return self.exact_once(("alias lines", text), lambda: "\n".join(alias_lines(text)))
 
         def exact_context(self):
             """Everything system_doubt reads of the texts around a command, for script()'s key: for
