@@ -4747,7 +4747,12 @@ merged pull request against 4,500 calls an hour above the floor, so 2,000 merged
 those two figures). Every wait and retry sleeps through `GH_ALLOWANCE_SLEEP`, so the suites
 record what was asked for and never sleep (`hooks/test-gh-allowance.sh`). `tools/gh-bulk-scan.py`, run by
 `tests/test-gh-allowance-scan.sh`, fails on a script that reads in bulk without it, and
-`--unseen` lists the readers it cannot see. A run waiting for its turn (below) leaves GitHub to the run holding it (claude-config#2715):
+`--unseen` lists the readers it cannot see. The Python twin starts the shell helper once per
+process (`gh-allowance-serve.sh`, kept out of the file readers source) and sends it every call, each run as a command of its own would
+be, so the rule stays in the shell without a bash start for every call; a helper that ends, or does
+not answer within `GH_ALLOWANCE_HELPER_LIMIT` seconds (30), fails the call as `HelperFailed`, and
+`hooks/test-gh-allowance-one-helper.sh` fails if any Python caller starts it once a call again
+(claude-config#4977). A run waiting for its turn (below) leaves GitHub to the run holding it (claude-config#2715):
 on 2026-11-10 one session's 102 merge logs held 2,845 waits on that cap, 251 of them by the run
 holding the turn, with a median of 8 runs in line behind it. A run in line reads the turn, and the
 line moving, from the queue on this Mac, and reads GitHub only every ten minutes
