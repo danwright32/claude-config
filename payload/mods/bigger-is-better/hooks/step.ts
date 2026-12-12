@@ -18,10 +18,19 @@
 
 import type { EngineInterface } from 'claude-code'
 import { started, type StartInit, type Started } from './programs.ts'
-import { event, failed, newlyGone, type GoneList } from './records.ts'
+import { TooOld, event, failed, newlyGone, type GoneList } from './records.ts'
 
 /** What a step came to: its value, or the line said for its failure and the failure itself. */
 export type Stepped<T> = { value: T } | { said: string; err: unknown }
+
+/**
+ * A tool's refusal where a step failed: the line the step said, then what to do about it. A Claude
+ * Code too old is not mended by sending the call again, so its line stands alone. Every refusal
+ * that words a step's failure goes through here (tests/test-bigger-is-better-refusals.sh).
+ */
+export function unkept(s: { said: string; err: unknown }, then: string): { deny: string } {
+  return { deny: s.err instanceof TooOld ? s.said : `${s.said} ${then}` }
+}
 
 /**
  * One step, its failure kept and said as the guard's own. `doing` completes "could not", and `so`
@@ -68,8 +77,8 @@ async function firstFallback($: EngineInterface, folder: string): Promise<boolea
  * is written anyway.
  */
 export async function ran($: EngineInterface, argv: readonly string[], init: StartInit): Promise<Started> {
-  const { r, gone, unkept } = await started($, argv, init)
-  for (const err of unkept) await fault($, `keep where it found ${argv[0] ?? 'a program'}`, `the Bash tool's shell is asked where ${argv[0] ?? 'it'} is again the next time`, err)
+  const { r, gone, unkept: notKept } = await started($, argv, init)
+  for (const err of notKept) await fault($, `keep where it found ${argv[0] ?? 'a program'}`, `the Bash tool's shell is asked where ${argv[0] ?? 'it'} is again the next time`, err)
   if (gone !== null) {
     const first = await step($, `keep that ${gone} is gone`, 'its folder-gone line is written again the next time a program falls back from it', () => firstFallback($, gone))
     if ('said' in first || first.value) await event($, 'folder-gone', { folder: gone, program: argv[0] ?? '', instead: init.instead ?? null })

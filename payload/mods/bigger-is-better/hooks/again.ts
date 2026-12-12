@@ -25,7 +25,7 @@ import { cutOwn } from './mod-kit/hold.ts'
 import { toolArgs } from './mod-kit/toolargs.ts'
 import { OFFER_ID } from './offer-format-4.ts'
 import { OFFER_TOOL, OfferUnread, offerId, storedOffer, takeOffer, type Stored } from './offer.ts'
-import { replacedTold, toolParts } from './passes.ts'
+import { replacedTold, toolParts, unkept } from './passes.ts'
 import { event } from './records.ts'
 import { picksUnnamed } from './results.ts'
 import { step } from './step.ts'
@@ -96,7 +96,7 @@ async function offered($: EngineInterface, input: Record<string, unknown>, callI
   }
   if (typeof replaces !== 'string' || !OFFER_ID.test(replaces)) return refusedReplaces($, id, agent, 'not-an-id', '"replaces" is not the id of an offer')
   const old = await step($, `read the pick offer ${id} says it replaces`, 'the offer was not stored', () => oldPick($, replaces))
-  if ('said' in old) return { deny: `${old.said} Send the offer again, and if it fails again tell Dan.` }
+  if ('said' in old) return unkept(old, 'Send the offer again, and if it fails again tell Dan.')
   const found: Old = old.value
   if (!('pick' in found)) return refusedReplaces($, id, agent, found.why, found.said)
   const taken = await takeOffer($, offer, id, agent, replaces)

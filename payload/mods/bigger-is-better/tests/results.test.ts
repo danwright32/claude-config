@@ -5008,6 +5008,26 @@ test('R28: on a Claude Code too old for the guard, a first result is refused in 
   expect(kept(w)).toEqual([])
 })
 
+// A merge is read through the store's versioned read, which a release this old refuses, so its job
+// is reached only where the store keeps a live pass and neither its offer nor its record of claimed
+// jobs: the read of the job's result is then the first to meet the old release.
+test('R28: on a Claude Code too old for the guard, a merge held because its result cannot be read is never told to send the same merge again', KIT, async ($, on) => {
+  const w = await app($, on)
+  w.ctl.release = null
+  await built($, w)
+  w.tctl.prs['34'] = pr()
+  for (const k of Object.keys(w.store)) if (k.startsWith('claimed:') || k.startsWith('offer:')) delete w.store[k]
+  w.ctl.release = OLD_RELEASE
+  const first = await merge($, w)
+  expect(first.deny).toBe(`${HELD_JOB}${TOO_OLD}`)
+  expect(of(w.events(), 'merge-held').at(-1)).toMatchObject({ pr: 34, offers: ['o1'], why: ['result-unread'] })
+  expect(w.drawn.at(-1)).toMatchObject({ reason: `This merge of pull request #34 is held: the guard cannot read the result it keeps for ${SHOWN}.` })
+  expect(JSON.stringify(w.drawn.at(-1))).not.toContain('again')
+  const second = await merge($, w)
+  expect(second.deny).toBe(`${HELD_JOB}${TOLD_BEFORE}`)
+  expect(w.logs.filter(l => l === TOO_OLD)).toHaveLength(1)
+})
+
 test('on a Claude Code new enough, a result the store cannot be read for is still refused with the advice to send it again', KIT, async ($, on) => {
   const w = await app($, on)
   await built($, w)

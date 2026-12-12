@@ -14,7 +14,8 @@
 #   - A clean week's line is nothing; a folder with no session start says the mod never started; the
 #     line is said once and then not for a week; what cannot be built is said once a week.
 #   - Every kind of line the review counts is written by some module of the mod, and the two it
-#     prints as not measured are written by none.
+#     prints as not measured are written by none. A kind counts as written where a module hands
+#     it to the call that writes a line, never where its name is only an option value or a label.
 set -u
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$DIR/.." && pwd)"
@@ -37,7 +38,7 @@ fi
 
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/test-bigger-is-better-review.XXXXXX")"
 trap 'chmod -R u+rwx "$TMP" 2>/dev/null; rm -rf "$TMP"' EXIT
-EXPECTED=29
+EXPECTED=30
 
 cat >"$TMP/run.mjs" <<'JS'
 import { spawnSync } from 'node:child_process'
@@ -322,7 +323,23 @@ const tree = pairings => {
 {
   const hooks = readdirSync(`${MOD}/hooks`).filter(f => f.endsWith('.ts') && f !== 'review.ts')
   const sources = hooks.map(f => readFileSync(`${MOD}/hooks/${f}`, 'utf8'))
-  const written = kind => sources.some(s => s.includes(`'${kind}'`))
+  // The kinds a module hands to a call that writes a line, `event($, kind, ...)`,
+  // `lineFor($, kind, ...)` or `logged($, file, kind, ...)`: each quoted name in that argument.
+  const writtenIn = texts => {
+    const named = new Set()
+    for (const s of texts)
+      for (const m of s.matchAll(/(?<![\w$.])(?:(?:event|lineFor)\(\s*\$\s*,|logged\(\s*\$\s*,\s*[^,]+,)\s*([^,]*?)\s*,/g))
+        for (const q of m[1].matchAll(/'([^']+)'/g)) named.add(q[1])
+    return kind => named.has(kind)
+  }
+  const written = writtenIn(sources)
+  // A kind's name used as an option value, a label or a refusal's reason is no line of that kind.
+  const planted = writtenIn(["await refused($, 'result', 'claimed', 'No.')\nconst x = { kind: 'error' }\nawait event($, 'loaded', { cwd })"])
+  n++; say(
+    'a kind is counted as written only where a module hands it to the call that writes a line, never where its name is an option value, a label or a reason',
+    planted('loaded') && !planted('result') && !planted('claimed') && !planted('error'),
+    `read as written: loaded=${planted('loaded')} result=${planted('result')} claimed=${planted('claimed')} error=${planted('error')}`,
+  )
   const kinds = [...COUNTED_KINDS.decisions, ...COUNTED_KINDS.events, ...COUNTED_KINDS.errors]
   const orphans = kinds.filter(kind => !NOT_WRITTEN_YET.includes(kind) && !written(kind))
   const early = NOT_WRITTEN_YET.filter(written)

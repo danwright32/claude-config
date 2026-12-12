@@ -38,7 +38,9 @@ SKILL="$ROOT/payload/skills/design-rounds"
 MOD="$ROOT/payload/mods/bigger-is-better"
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/test-bigger-is-better-design-rounds.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
-EXPECTED=11
+EXPECTED=12
+# Whether the skill's folder held a bytecode folder before this run, which it then must not leave behind.
+cached_before=no; [ -e "$SKILL/__pycache__" ] && cached_before=yes
 
 # An invented design: one page of late orders in a made up shop's admin.
 mkdir -p "$TMP/design" "$TMP/home/.claude/skills/design-rounds" "$TMP/bare/.claude/skills/design-rounds"
@@ -79,7 +81,7 @@ spec none ', "howFar": {"none": "One confirmation line, with no further directio
 spec plain ''
 written=ok
 for name in ambitious expected none plain; do
-  out="$(python3 -I "$SKILL/make-settled.py" "$TMP/design/$name.json" "$TMP/design/$name.html" 2>&1)" || written="make-settled.py refused the $name spec: $out"
+  out="$(python3 -I -B "$SKILL/make-settled.py" "$TMP/design/$name.json" "$TMP/design/$name.html" 2>&1)" || written="make-settled.py refused the $name spec: $out"
 done
 check "make-settled.py writes a settled design for each how far record, and for none" "$written"
 # One settled design edited after it was sealed.
@@ -152,7 +154,7 @@ for (const [file, fixture, record] of [
 }
 {
   n++
-  const py = spawnSync('python3', ['-I', '-c', 'import sys; sys.path.insert(0, sys.argv[1]); import design_file; print(design_file.OFFER_ID.pattern)', skillPath], { encoding: 'utf8' })
+  const py = spawnSync('python3', ['-I', '-B', '-c', 'import sys; sys.path.insert(0, sys.argv[1]); import design_file; print(design_file.OFFER_ID.pattern)', skillPath], { encoding: 'utf8' })
   say('an offer id is one pattern in the skill and in the mod', py.status === 0 && py.stdout.trim() === O.OFFER_ID.source, `the skill holds ${JSON.stringify(py.stdout.trim() || py.stderr)}, the mod ${JSON.stringify(O.OFFER_ID.source)}`)
 }
 {
@@ -166,7 +168,7 @@ console.log(`DONE\t${n}`)
 JS
 
 out="$(node --experimental-strip-types --no-warnings "$TMP/run.mjs" "$MOD/hooks/design.ts" "$MOD/tests/fixtures.ts" "$MOD/hooks/offer-format-1.ts" "$SKILL" "$TMP" 2>&1)"; rc=$?
-RAN=$((EXPECTED - 2))
+RAN=$((EXPECTED - 3))
 if [ "$rc" -ne 0 ]; then
   check "the design tool's reading was run against the real skill under node" "exit=$rc out=$out"
 else
@@ -180,6 +182,16 @@ else
   done_line="$(printf '%s\n' "$out" | grep -c "^DONE	$RAN\$")"
   # Judged by the count run against the count expected, so a check that never ran is a failure.
   [ "$seen" -eq "$RAN" ] && [ "$done_line" -eq 1 ] && check "all $RAN checks under node ran" ok || check "all $RAN checks under node ran" "$seen ran: $out"
+fi
+
+# Importing design_file from the skill's own folder writes no bytecode beside it, which the sync
+# would carry to the other Mac. A folder that was there before the run cannot say who wrote it.
+if [ "$cached_before" = yes ]; then
+  echo "SUITE-PART-UNMEASURED the run leaves no bytecode folder in the design rounds skill: $SKILL/__pycache__ was there before this run, so whether the run writes one could not be seen"
+  # Not counted as a pass: a check that measured nothing must not read as green (L411).
+  EXPECTED=$((EXPECTED - 1))
+else
+  [ ! -e "$SKILL/__pycache__" ] && check "the run leaves no bytecode folder in the design rounds skill" ok || check "the run leaves no bytecode folder in the design rounds skill" "$SKILL/__pycache__ was written by this run: $(ls "$SKILL/__pycache__" | tr '\n' ' ')"
 fi
 
 echo "passed: $pass, failed: $fail"

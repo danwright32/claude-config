@@ -132,7 +132,7 @@ type Merged = { number: number; at: number }
 const sinceOnly = (merged: readonly Merged[], sinceMs: number): Merged[] => merged.filter(m => m.at >= sinceMs).sort((a, b) => a.at - b.at)
 // One pull request of gh's answer: its merge, or none where it says it has not merged. One that
 // does not say whether or when it merged throws: left out, it would read as not merged.
-const mergeOf = (p: unknown, merged: (p: Record<string, unknown>) => unknown): Merged[] => {
+const mergesOf = (p: unknown, merged: (p: Record<string, unknown>) => unknown): Merged[] => {
   const is = isFields(p) ? merged(p) : undefined
   if (is === false) return []
   if (!isFields(p) || is !== true || !isCount(p.number) || !isTime(p.mergedAt)) throw new Error('gh listed a pull request without saying whether or when it merged')
@@ -150,7 +150,7 @@ async function branchMerged($: EngineInterface, main: string, branch: string, si
   const listed = await answered($, main, ['pr', 'list', '--head', branch, '--state', 'merged', '--json', 'number,mergedAt', '--limit', '20'])
   if (!Array.isArray(listed)) throw new Error("gh's answer does not read as a list of pull requests")
   return sinceOnly(
-    listed.flatMap((p: unknown) => mergeOf(p, () => true)),
+    listed.flatMap((p: unknown) => mergesOf(p, () => true)),
     sinceMs,
   )
 }
@@ -167,7 +167,7 @@ async function issueMerged($: EngineInterface, main: string, issue: number, sinc
   // One left out could be the merge, so a list cut short is no answer.
   if (closers.totalCount > closers.nodes.length) throw new Error(`GitHub lists ${closers.totalCount} pull requests as closing the issue and gave ${closers.nodes.length} of them`)
   return sinceOnly(
-    closers.nodes.flatMap((p: unknown) => mergeOf(p, x => x.merged)),
+    closers.nodes.flatMap((p: unknown) => mergesOf(p, x => x.merged)),
     sinceMs,
   )
 }
