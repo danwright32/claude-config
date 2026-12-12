@@ -11049,8 +11049,9 @@ Then one error is kept and said: "The bigger is better guard could not judge a B
 watched before the turn ended (the judgment was still running after the 5000 ms the end of a turn
 waits for one), so whether that change had a pass is not known, and nothing was held". A call is
 said as left once: a later end writes no second line for it. Where the session goes on, its
-judgment is not finished later: what it had left to run is refused and said as cut off (#5005,
-below).
+judgment starts no further program: one it still needed is refused and said as cut off, and a
+judgment that needs none, its running program having answered, finishes and writes its line
+(#5005, below).
 
 **The review.** Every `unjudged` line the watcher writes carries the call's id, and the review
 counts a call once however many lines it left (one when an end stopped waiting and one when its

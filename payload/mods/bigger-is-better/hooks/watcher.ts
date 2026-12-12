@@ -33,7 +33,8 @@
 // `unjudged` line naming it (`why: end-wait-ran-out`, with the tool, the call's id, which end it
 // was and how long it waited) and Dan is told. A program the guard's runner starts for such a
 // judgment during the wait is stopped when the wait runs out, or not started after it, and leaves a
-// `program-cut-off` line; the judgment is then not finished later. An end with no call waiting asks
+// `program-cut-off` line; the judgment then starts no further program, and finishes only where it
+// needs none. An end with no call waiting asks
 // and waits on nothing. A session killed outright is heard by no hook, and its last calls leave no
 // line.
 
@@ -569,8 +570,8 @@ type End = 'turn' | 'session'
 // its line, once, and Dan is told. With no call waiting it asks nothing and waits on nothing.
 // Every git and gh program those judgments start after the wait began ends by the time the wait
 // does, and none is started after it, since Claude Code does not exit while a program a hook
-// started runs (#5005). So a judgment the wait gave up on is not finished later either; what it
-// had left is said as cut off. A program already running when the wait began, mod-kit's own
+// started runs (#5005). So a judgment the wait gave up on starts no further program later either;
+// one it still needed is said as cut off, and one that needs none finishes. A program already running when the wait began, mod-kit's own
 // reads and the guard's record writes keep their own limits (#5009). Never throws.
 async function heldForJudging($: EngineInterface, limitMs: number, end: End): Promise<void> {
   if (!returned.length) return
