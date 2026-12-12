@@ -14,8 +14,8 @@
 #
 # COST. A project with no local settings file costs one test of a path and no process at all. With a
 # file: python3 reads it once, and runs the one redactor (bash and sed) once over all its rules
-# together, however many there are; the said record is read only when something is flagged. Measured
-# in test-per-prompt-hook-cost.sh.
+# together, however many there are; its record of the rules seen and said is one small file, opened
+# once. Measured in test-per-prompt-hook-cost.sh.
 #
 # A detached headless run (CLAUDE_DETACHED_RUN) has nobody to tell, and saying it there would record
 # it as said. Never blocks: every path exits 0. stdout on exit 0 is added to the session's context.

@@ -13520,14 +13520,66 @@ Every "Yes, don't ask again" saves that exact command as an allow rule in the pr
 `.claude/settings.local.json`, which is out of git and never syncs. `hooks/local-allow-sweep.sh`, a
 SessionStart hook, reads that one file and, when any rule is one off (a `*` inside the command, a path
 into `dist/` or a temp folder, or an exact command with literal arguments) or holds a key or token,
-tells you once and offers a picker to remove them (#1582). It removes nothing on its own.
+tells you once and offers a picker to remove them (#1582). It removes nothing on its own. A
+repository's own `.claude/worktrees` is not a temp folder; `/tmp` and `/var/tmp` are (#4608).
 
-- **What is said.** Each flagged rule by position, tool, the first word of its command and why, such as
-  `rule 6 (Bash curl): holds a key or token`. No rule's text is ever printed, secret or not. A key is
-  whatever `lib/review-redact.sed` would redact, the same rules the lessons review uses.
-- **Once.** The flagged set it said is kept as hashes in `~/.claude/state/local-allow-sweep/`. It says
-  it again only when a rule is flagged that it has not said before; keeping them, or removing some, is
-  not repeated. Delete that folder to hear everything again.
+- **What is said.** Each offered rule by position, name and why, such as
+  `rule 4 (Bash cat ~/Apps/repo/notes.txt): one off: literal arguments`, and each option that removes
+  one rule carries the same name (#4608). The name is the tool, the program and where the rule's first
+  path starts, to 64 characters, written from `~` under the home folder. Nothing is in a name but
+  one of Claude Code's own tool names, a program name or a path already on this Mac:
+  - every part of a shown path exists on disk; the first part that does not, and all after it, is
+    `...`, so `gh api repos/<org>/<repo>` in a project with a `repos` folder reads `Bash gh repos/...`;
+  - a part that exists is `[hidden]` when it holds an `@`, a long run of hex, a long run of mixed
+    letters and digits, or more than 32 characters, as in `~/Library/CloudStorage/[hidden]/...`;
+  - a first word with a slash is named as the program only where that path exists, so a rule that
+    starts with a URL, or runs a script since deleted, reads `Bash`;
+  - a bare first word is named as the program only where a folder on the PATH holds a file of that
+    name, so a token run as a command is not printed. A shell builtin, an alias or a function reads
+    `Bash` for the same reason, and so does a program the hook's PATH lacks;
+  - the command is read with quotes honored, and no program is named after a quoted or escaped
+    value, after an assignment with nothing behind its `=`, or for a first word starting with a
+    dash: a word inside `NAME="several words"` is never taken for the program. Neither is a word
+    after a value holding `$`, a backtick, an opening bracket, or one of `| & ; < >`, so one
+    inside `NAME=$( ... )`, backticks, `${NAME:- ... }` or an array is not named;
+  - a program's name passes the same tests as a path part (plain characters, 32 at most, no long
+    run of hex or of mixed letters and digits); one that fails reads `Bash`;
+  - for a rule that is not a Bash rule, the name before the bracket is never shown as typed
+    (Dan, 2026-12-09). One of Claude Code's own tools shows as that tool (`Read`, `Edit`, `Write`,
+    `WebFetch` and the rest, from the one list `CLAUDE_CODE_TOOLS` in `lib/local-allow-rules.py`),
+    a name starting `mcp__` shows as `an MCP tool`, and anything else shows as `rule`. So a rule
+    for a connected server's tool is not told apart by its server, and a tool Claude Code adds
+    later reads `rule` until it is added to that list. The suite fails in a checkout when the
+    list lacks a tool that `tools/typescript/claude-code-types/claude-code-tools/` declares;
+  - a rule holding a key or token is named by its program alone, such as
+    `rule 6 (Bash curl): holds a key or token`.
+
+  No rule's text is ever printed, secret or not. A key is whatever `lib/review-redact.sed` would
+  redact, the same rules the lessons review uses. Paths and programs are looked up only for an
+  offer, inside a limit of 2 seconds for the whole sweep (a setting, not a measurement); past it the offer says some rules are
+  named by their tool alone or without their path.
+- **Only a new session offers, and only a rule an earlier one saw** (#4608). A rule you just saved is
+  never in the next picker: a new session records each flagged rule it has not met as seen, and a
+  rule is offered from the new session after that. A resume, a `/clear` and a compaction neither
+  offer nor record. An offer leaves out the rules first seen at that start and says how many; with
+  more than three to offer, the grouped option reads
+  `Remove all N seen at an earlier start (M newer left out)` and removes those N alone. The counts
+  are of entries in the file, so a rule saved three times counts three times in each, and in the
+  lines said when nothing is offered. If the hook's input does not say how the start began, nothing
+  is offered. It says so only at such a start where a flagged rule is not in the record or is seen
+  and not yet offered, and at each one while that holds; with every flagged rule already offered,
+  such a start says nothing.
+- **Once, from a record of hashes.** What was seen and what was offered is kept per settings file in
+  `~/.claude/state/local-allow-sweep/`, as hashes of the rules and never their text, on this Mac only
+  (the sync does not carry `~/.claude/state`). It speaks again only when a rule seen at an earlier
+  start has not been offered; keeping the rules, or removing some, is not repeated. A rule taken out
+  of the file leaves the record, so the same rule saved again counts as new. When the record is
+  missing or cannot be read, nothing is offered at that start, one line says so, and a new record is
+  written; expect that line the first time a project has a flagged rule. A record that could not be
+  read was the only copy of which rules you had already been offered and kept, so the next offer
+  holds those once more, and that line says so ("including any Dan was already offered and kept").
+  Delete the folder to start over: every flagged rule is then seen at the next new session and
+  offered at the one after.
 - **Removing.** The picker's options carry the command, which you can also run by hand:
   `python3 ~/.claude/hooks/lib/local-allow-rules.py remove --project <dir> --rules <pos:fingerprint,...>`.
   It takes a backup first, to `~/.claude-allow-rule-backups/` (never inside `~/.claude`, which syncs to
@@ -13537,8 +13589,9 @@ tells you once and offers a picker to remove them (#1582). It removes nothing on
 - **A file it cannot judge** (unreadable, not JSON, an allow that is not a list) is said once in those
   words and left alone. A detached headless run says nothing.
 - **Cost.** No process at all for a project without the file; otherwise one read of it and three
-  processes whatever the rule count, about 80 ms when measured on 2026-10-23 (DESIGN.md has the
-  measurements).
+  processes whatever the rule count, about 80 ms when measured on 2026-10-23, and 86 ms (nothing to
+  offer) to 106 ms (offering every flagged rule) for a file of 731 rules on 2026-12-09 (DESIGN.md
+  has the measurements).
 - Tests: `hooks/test-local-allow-sweep.sh`, and the process counts in `hooks/test-per-prompt-hook-cost.sh`.
 
 ## The running agent cap is announced at session start
