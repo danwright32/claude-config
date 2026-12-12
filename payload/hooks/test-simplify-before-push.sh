@@ -120,6 +120,39 @@ want_code 2 "canary: judge BLOCK must block"
 want_stderr "unused import sys" "canary: the block names the finding"
 want_stderr "SKIP_SIMPLIFY_CHECK=1" "canary: the block names the override"
 
+# --- A name git prints in quotes is judged like any other (claude-config#3955) ---
+# git prints a name holding a double quote or a character outside ASCII in quotes with escapes. Read
+# as printed, the line ends in a quote, so the file is not source and the judge is never called.
+# Each row is the canary with one such name, beside the same push under an ordinary name: the judge
+# must be shown the file's change, and its block must block.
+seed_named_source() {   # $1 = repo  $2 = file name under lib/  $3 = commit, or pending to leave it uncommitted
+  (
+    cd "$1" || exit 1
+    mkdir -p lib
+    printf 'import os\nimport sys\n\ndef named_area(w, h):\n    return w * h\n' > "lib/$2"
+    [ "${3:-commit}" = pending ] && exit 0
+    git add lib
+    git commit -qm "add a file"
+  ) >/dev/null 2>&1
+}
+NAMED_IN="$TMPROOT/named-judge-stdin"
+want_named_block() {   # $1 = file name under lib/  $2 = command  $3 = commit or pending  $4 = label
+  local name
+  for name in weird.py "$1"; do
+    W="$(mk_repo)"; seed_named_source "$W" "$name" "$3"
+    rm -f "$NAMED_IN"
+    STUB_CLAUDE_STDIN="$NAMED_IN" STUB_CLAUDE_OUT="$BLOCK_OUT" run_hook "$W" "$2"
+    want_code 2 "#3955 $4 (lib/$name)"
+    if grep -q 'named_area' "$NAMED_IN" 2>/dev/null; then pass=$((pass+1))
+    else fail=$((fail+1)); echo "FAIL: #3955 $4 (lib/$name): the file's change never reached the judge"; fi
+  done
+}
+NAME_3955_UTF8="$(printf 'caf\303\251.py')"
+want_named_block 'we"ird.py' "git push" commit "a pushed source file with a double quote in its name is judged, and a block blocks"
+want_named_block "$NAME_3955_UTF8" "git push" commit "a pushed source file with a name outside ASCII is judged, and a block blocks"
+want_named_block 'we"ird.py' "git add -A && git commit -m x && git push" pending "a source file with a double quote in its name that the command's commit takes is judged"
+want_named_block "$NAME_3955_UTF8" "git add -A && git commit -m x && git push" pending "a source file with a name outside ASCII that the command's commit takes is judged"
+
 # --- judge PASS allows, silently ------------------------------------------
 W="$(mk_repo)"; seed_source "$W"
 STUB_CLAUDE_OUT="$PASS_OUT" run_hook "$W" "git push"

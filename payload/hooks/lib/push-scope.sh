@@ -20,6 +20,7 @@
 #                      bracket or a backquote (claude-config#3091).
 #   ps_add_scope / ps_pending_files: what that pending commit will take beyond
 #                      the index, as a scope word or as the files themselves
+#   ps_names_from_z:   names git wrote null separated, one a line, each as it is on disk
 #   ps_add_takes_all: does a git add in the command take more than it names
 #   ps_base_ref: the ref a push is judged against
 #   ps_merge_base / ps_pending_base / ps_pushed_base: where the range starts, one
@@ -2462,8 +2463,15 @@ ps_add_takes_all() {   # $1 = command  $2 = the session directory, to read the s
 # Then one path per line, relative to the repository root wherever the command runs: tracked files
 # changed against the index (a deletion included, so a caller checks the file exists) and untracked
 # files. Nothing for a command with no commit's worth of extra work (INDEX).
-ps_pending_files() {   # $1 = command
+#
+# Each path is as git prints it, so a name holding a double quote, a backslash or a character
+# outside ASCII is in quotes with escapes and names no file. With "real" as $2 each is as it is on
+# disk instead (ps_names_from_z), for a caller that classifies a path or looks it up. The gates
+# that read this list directly still take the printed form (claude-config#3936).
+ps_pending_files() {   # $1 = command  $2 = real, for each name as it is on disk
   local scope kind pth verdict=EXACT paths
+  local -a z=()
+  [ "${2:-}" != real ] || z=(-z)
   scope="$(ps_add_scope "$1")"
   kind="${scope%%$'\n'*}"
   # The paths under the first line, read whole here and fed to each loop from a here document,
@@ -2485,15 +2493,15 @@ LOOP_INPUT
   printf '%s\n' "$verdict"
   {
     if [ "$verdict" = WIDENED ] || [ "$kind" = ALL ]; then
-      git diff --name-only 2>/dev/null
-      git ls-files --others --exclude-standard --full-name -- ':/' 2>/dev/null
+      git diff --name-only ${z[@]+"${z[@]}"} 2>/dev/null
+      git ls-files --others --exclude-standard --full-name ${z[@]+"${z[@]}"} -- ':/' 2>/dev/null
     else
       case "$kind" in
         TRACKED)
-          git diff --name-only 2>/dev/null
+          git diff --name-only ${z[@]+"${z[@]}"} 2>/dev/null
           while IFS= read -r pth; do
             [ -n "$pth" ] || continue
-            git ls-files --others --exclude-standard --full-name -- "$pth" 2>/dev/null
+            git ls-files --others --exclude-standard --full-name ${z[@]+"${z[@]}"} -- "$pth" 2>/dev/null
           done <<LOOP_INPUT
 $paths
 LOOP_INPUT
@@ -2501,15 +2509,55 @@ LOOP_INPUT
         PATHS)
           while IFS= read -r pth; do
             [ -n "$pth" ] || continue
-            git diff --name-only -- "$pth" 2>/dev/null
-            git ls-files --others --exclude-standard --full-name -- "$pth" 2>/dev/null
+            git diff --name-only ${z[@]+"${z[@]}"} -- "$pth" 2>/dev/null
+            git ls-files --others --exclude-standard --full-name ${z[@]+"${z[@]}"} -- "$pth" 2>/dev/null
           done <<LOOP_INPUT
 $paths
 LOOP_INPUT
           ;;
       esac
     fi
-  } | awk 'NF && !seen[$0]++'
+  } | { if [ "${2:-}" = real ]; then ps_names_from_z; else cat; fi; } | awk 'NF && !seen[$0]++'
+}
+
+# Names git wrote null separated (-z), on stdin, as one name a line, each as it is on disk. Read as
+# git prints them, a name holding a double quote, a backslash or a character outside ASCII comes in
+# quotes with escapes: that line ends in a quote and names no file, so a reader that classifies a
+# path by its ending, or looks the file up, misses it.
+#
+# A name a line list or its readers cannot carry stays in quotes on one line, with the bytes that
+# make it so escaped: one holding a control byte (a line break or a tab would split it, and an
+# escape byte would reach whatever prints it), and one that is not UTF-8 (the Mac's grep, sed and
+# awk stop at such a byte under a UTF-8 locale). That line ends in a quote too, so no reader counts
+# it, where the name itself would be counted in pieces or cost the lines around it. Where iconv is
+# missing, no name outside ASCII can be shown to be UTF-8, and each of them stays in quotes.
+# A subshell, so the C locale that makes each character one byte ends with it.
+ps_names_from_z() (
+  LC_ALL=C
+  while IFS= read -r -d '' f; do
+    case "$f" in
+      *[[:cntrl:]]*) f="$(ps__name_in_quotes "$f")" ;;
+      *[!\ -~]*) printf '%s' "$f" | iconv -f UTF-8 -t UTF-8 >/dev/null 2>&1 || f="$(ps__name_in_quotes "$f")" ;;
+    esac
+    printf '%s\n' "$f"
+  done
+)
+
+# Run under the C locale, where one character is one byte.
+ps__name_in_quotes() {   # $1 = name
+  local s="$1" out="" c n
+  while [ -n "$s" ]; do
+    c="${s:0:1}"; s="${s:1}"
+    case "$c" in
+      '"'|'\') out="$out\\$c" ;;
+      $'\n') out="$out\\n" ;;
+      $'\t') out="$out\\t" ;;
+      [\ -~]) out="$out$c" ;;
+      # A byte above 0x7f reads as a negative number, so only its low eight bits are written.
+      *) printf -v n '%d' "'$c"; printf -v c '\\%03o' "$((n & 255))"; out="$out$c" ;;
+    esac
+  done
+  printf '"%s"' "$out"
 }
 
 # ps_pending_files read in the folder the command runs in, for a hook that stands somewhere else
