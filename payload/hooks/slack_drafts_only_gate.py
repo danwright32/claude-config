@@ -2002,6 +2002,8 @@ py_follow = _py_aliases.make(PY_INERT)
 NoNetworkRoute = load_lib("no_network_route", "no-network-route.py").make(HERE)
 # The words written after a program the gate does not know, judged as a command (claude-config#3277).
 UnknownProgram = load_lib("unknown_program", "unknown-program.py").make(judged_by_name, SH_REDIRECT)
+# The command zsh runs behind one of its short forms, judged as a command (claude-config#4663).
+ZshShortForms = load_lib("zsh_short_forms", "zsh-short-forms.py").make()
 # A file, a module or a command that code given to python3 names in its own text (claude-config#3397).
 PyFileRuns = load_lib("py_file_runs", "py-file-runs.py").make(py_nodes, SH_UNKNOWN_DIR)
 # A script's own $0 and $1..., from the command that runs it (claude-config#3395).
@@ -2194,7 +2196,7 @@ def budget_clock():
 
 
 class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, ShWalkShapes, NoNetworkRoute,
-            UnknownProgram, PyFileRuns, ScriptParams, ExactOutput, WalkOnce):
+            UnknownProgram, ZshShortForms, PyFileRuns, ScriptParams, ExactOutput, WalkOnce):
     def __init__(self, sw):
         self.sw = sw
         self.walk_start()  # the walks of scripts' variables, kept for every directory (#4328)
@@ -6681,6 +6683,9 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         # then run, xargs, \$( ) in a double quoted string (lib/sh-walk-shapes.py, claude-config#3251),
         # and a string whose outer shell fills something in inside its own single quotes (#3316).
         reason = reason or self.judge_unread_shapes(d, text, wrapper, depth, whole)
+        # And the command zsh runs behind one of its short forms (`for x (1) curl ...`), which stands
+        # in the text of the form's own command (lib/zsh-short-forms.py, #4663).
+        reason = reason or self.judge_behind_form(d, text, depth, whole, fed_by or text)
         # And the words after a program the gate does not know, which may run them, read as the
         # command they spell (`op run -- node --test x.test.js`; lib/unknown-program.py, #3277).
         reason = reason or self.judge_behind_unknown(d, text, wrapper, depth, whole, fed_by or text)
