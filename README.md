@@ -14220,7 +14220,27 @@ done`, which is read once for each word as if typed with it, and only where ever
 is plain characters as typed and nothing else in the line could have given the variable another
 value: a list from a variable, a substitution, a pattern, braces or a file, a quoted word, the name
 handed to a builtin or set in a sum, any other value the shell fills in, a pattern character or a
-brace the shell may act on, `eval`, `source`, a trap, an alias or a heredoc each leave it unread),
+brace the shell may act on, `eval`, `source`, a trap, an alias, zsh's `emulate` (any of them
+wherever its word stands in a command, since a shell lets a command begin after many of its own
+words, as in zsh's `if { true } . ./env.sh`; a `.` that ends its command names a folder, and a
+path ending in such a word, `/usr/local`, is no such word, while a variable the line sets plainly
+is still asked only by the word each command begins with), text of
+several words holding the variable's name, which a builtin may keep and run (zsh's `zstyle -e`),
+or a heredoc each leave it unread;
+since #4329 a shell in such a loop's body, typed or named by the loop, is read once for each word
+too, each word of its own that holds the variable filled in, so `for t in tests/a.sh tests/b.sh; do
+bash $t; done` is read as `bash tests/a.sh` and `bash tests/b.sh` and `sh -c "$c"` as what each
+word runs, while every other program keeps its words as written; for a shell's words a word of the
+list may be typed in one pair of quotes, holding plain text and spaces, and its variable is then
+read only inside double quotes, where bash and zsh both hand the value on whole, a use written bare
+leaving the line as written since bash cuts the value into words and zsh does not; a heredoc
+whose marker is quoted no longer leaves the loop unread, since the shell fills nothing in there;
+text a builtin may keep and run later (text of several words holding a word that runs text or
+works out a sum, or any text holding a `$` the shell fills in only when it is run, handed to
+anything but a shell or an interpreter the reader knows) leaves every word of a shell as written;
+and a loop whose variable is a name a shell may keep for itself (all capitals, or all small letters
+of two or more, as `PATH` and zsh's `path` are) leaves every word of a shell as written, since such
+a name may decide where each program is found),
 setting an alias,
 `ssh`, a trap whose text the shell expands, and a single word `rtk proxy` splits into a command, so
 every guard holds or refuses it rather than judging its words alone), and `env` (#3093), the
@@ -16382,7 +16402,17 @@ is the variable of a loop over words written out, `for sh in /bin/bash /bin/zsh;
 done`, is read as each of those programs running that string and judged as if typed so, after a
 loop of that shape that merged nothing was held on 2026-11-19 as one that may run the merge helper,
 and where a value still names the program the hold names the word, `$sh`, and says to write the
-command out where it stands and send it again), code the reader cannot read (inline code that uses
+command out where it stands and send it again; since #4329 a shell in such a loop's body is read
+once for each word as well, so a loop of test suites, `for t in tests/a.sh tests/b.sh; do bash $t;
+done`, or of commands handed to a shell, `for c in "make test" "npm test"; do sh -c "$c"; done`, is
+judged by what each word runs and no longer held as one that may run the merge helper, while a
+word that is the merge helper, a `gh pr merge`, a deploy or a push to the default branch is judged
+as that, and a list the line does not write out, a value holding a space written bare, a loop
+variable in all capitals or in all small letters of two or more (a name a shell may keep for
+itself, as `PATH`), text the shell of the line may run (`eval`, `source`, zsh's `emulate`, a `.`
+with a file after it anywhere in a command, or quoted text a builtin may keep and run later), the
+variable set again in the body or any other value the shell fills in on the line still holds it),
+code the reader cannot read (inline code that uses
 exec, eval or the like, or a program piped in), which since #3287 is refused saying what was seen
 ("inline python that uses exec") and the one way to write it so that it is read, the code in the
 command itself with nothing built or loaded as it runs, never a file run by name, which no reader

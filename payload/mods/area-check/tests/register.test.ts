@@ -90,7 +90,16 @@ const WRITES: Record<string, unknown> = {
   // a script quoted search terms, plain words, and words it cannot read.
   'bash check.sh src/': { files: [], changes: [], unnamed: [], runs: [{ what: 'a bash script file', script: 'check.sh', path: '/w/app/check.sh', args: [{ word: 'src/', path: '/w/app/src' }] }] },
   "for t in \"*push*\" 'gate'; do bash check.sh --like \"$t\"; done": { files: [], changes: [], unnamed: [], runs: [{ what: 'a bash script file', script: 'check.sh', path: '/w/app/check.sh', args: [{ word: '*push*', folder: '/w/app', quoted: true }, { word: '$t', path: '/w/app/gate' }] }] },
-  'for t in "a" "b"; do bash check.sh --like "$t"; done': { files: [], changes: [], unnamed: [], runs: [{ what: 'a bash script file', script: 'check.sh', path: '/w/app/check.sh', args: [{ word: '$t', path: '/w/app/a' }, { word: '$t', path: '/w/app/b' }] }] },
+  // A shell in a loop over plain words is read once for each word, so each is a run of its own (#4329).
+  'for t in "a" "b"; do bash check.sh --like "$t"; done': {
+    files: [],
+    changes: [],
+    unnamed: [],
+    runs: [
+      { what: 'a bash script file', script: 'check.sh', path: '/w/app/check.sh', args: [{ word: 'a', path: '/w/app/a' }] },
+      { what: 'a bash script file', script: 'check.sh', path: '/w/app/check.sh', args: [{ word: 'b', path: '/w/app/b' }] },
+    ],
+  },
   'for t in $(cat list); do bash check.sh "$t"; done': { files: [], changes: [], unnamed: [], runs: [{ what: 'a bash script file', script: 'check.sh', path: '/w/app/check.sh', args: [{ word: '$t' }] }] },
   // #2823: a test runner handed folders, the same with an update flag or an output option, and a runner
   // beside a redirect, tee, cp, sed -i or a python heredoc. Since #4332 each run is handed every word
