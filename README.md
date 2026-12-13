@@ -10174,7 +10174,9 @@ past the row's line. The line is 0.800, a margin of 20 percent under the limit (
 row's own middles on a healthy main pass 0.800 more often than once in 2,000 windows of nine; those
 rows have lines of their own, measured on 2026-12-10 over 93 runs that proved main's trees
 (three-lessons 0.928, one-lesson 0.826, short-budget 0.841, the budget row 0.813, long-lines-binds
-0.944, long-lines-outside 0.826). The cold row's line is 0.958, refit on 2026-12-10 from the nine
+0.944, long-lines-outside 0.826). The budget row is wall seconds with no yardstick, and its middle
+crossed 0.813 on runner speed alone, so Dan set its line to 0.900 on 2026-12-12 until #4991 judges
+it against a yardstick. The cold row's line is 0.958, refit on 2026-12-10 from the nine
 main runs that turned main red (#4870). Since #4870 the cold row reads the reference commit's copy
 of `tests/test-claude-sync.sh` (the reference gate, below), so its share moves only when the gate's
 own code does, never with an edit to `claude-sync`, its libs, the suite or a program the suite

@@ -144,7 +144,10 @@ ROW_LINES = {
     "three-lessons": 0.928,
     "one-lesson": 0.826,
     "short-budget": 0.841,
-    "budget-test-pr-review": 0.813,
+    # Fitted at 0.813, but this row is wall seconds with no yardstick, and its middle of nine
+    # crossed that on runner speed alone (readings 0.51 to 1.77 of the limit) with every run green.
+    # Dan set 0.900 on 2026-12-12 until #4991 judges it against a yardstick and refits it.
+    "budget-test-pr-review": 0.900,
     "long-lines-binds": 0.944,
     "long-lines-outside": 0.826,
 }
