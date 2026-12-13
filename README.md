@@ -194,6 +194,11 @@ any other way. The tracker's `--scan` keeps its ignore list in `scan-state.local
 `config.local.json` and kept local the same way, and the copy of the sheet it saves before writing
 in `~/.claude-tracker-snapshots`, outside `~/.claude`, so no copy of the sheet ever travels (#1032).
 
+A file whose name holds a line break or another control character stays on the Mac that holds it
+in the same way: the send never carries it and a pull never deletes or replaces it. Unlike a
+`*.local.json` it is not meant to stay, so every run that meets one names it, and renaming it lets
+the next send carry it (#3540).
+
 The /pennie-dev-update registry is one of these: `skills/pennie-dev-update/repos.local.json`,
 which names the work repositories the manager update covers and the account that reads each one,
 so it stays out of this public repository (#1526). The skill's scripts and the changelog merge gate
@@ -292,14 +297,27 @@ and `claude-sync sync` is the way on. A clone that is not on top of that commit 
 all and says the push was not tried.
 The work names scan, the secret scan's list of files outside the payload and the list of staged
 copies a sync or a pull sets aside read file names NUL separated too (#3499), so a name git would
-quote is scanned and set aside like any other. One kind is left in the clone and said: a staged
-copy whose name holds a line break, because the apply reads its lists a line at a time and, with
-that copy set aside, removed the file from the config (measured 2026-11-23). Where the shared repo
-changes the same file the receive refuses and says to rename it. Measured on 2026-11-22 against a clone of main with
+quote is scanned and set aside like any other. Measured on 2026-11-22 against a clone of main with
 1,446 payload files, at a load average between 104 and 178 on 12 cores, 10 samples a case: the
 check adds 53 to 72 ms to a send with nothing in the payload to read, 85 to 149 ms to a send of one
 edited hook and one new file, and 4.1 to 4.3 seconds to a replay of the 2026-11-22 send, nearly all
 of it the check's own handling of lines a megabyte long (#3479).
+
+A file whose name holds a line break or another control character (a carriage return, a bell; a
+tab is not one) is not carried by the sync at all (#3540). The steps that decide what an apply may
+overwrite or delete pass their lists of files one name to a line, and rsync prints such a name with
+the character escaped, so before this a plain pull deleted this Mac's unsent file of that name
+(measured 2026-11-25, with no refused send before it). Now every mirror leaves such a name alone
+both ways: a send never stages or sends it, a receive never removes or replaces this Mac's copy,
+and a copy the shared repo already holds under such a name is never received. Everything else in
+the run goes on as usual. Each run that meets one says so on its own line ("NOT carried, and left
+exactly where they are on this Mac", or "NOT received onto this Mac"), naming each file with the
+character written as `\n`, `\r` or a backslash and three digits, and `claude-sync status` lists
+them under "files the sync does not carry". Rename the file so its name holds no such character
+and the next send carries it. A staged copy of one that an older version of the tool left in the
+clone is left there and said: no receive changes it, and a send that goes out commits it as it
+stands. Where the shared repo changes the same file the receive refuses and says to move that copy
+out of the clone, which lets the next pull receive.
 
 Text that is never a file is held to the same rule (#1995), because this repository squash merges
 with the commit messages as the body: a name in a message lands in main. The scanner reads labelled
@@ -5254,8 +5272,13 @@ a new holder cancels the run by its recorded id and builds again from the new ma
 one wait, which is said. A red ahead run is said in the helper's status line with its failed job and
 that the fault may be in either pull request, and noted in the issue spool, never on a pull request;
 the waiting pull request keeps its place and its own run decides. Once it takes the turn, a passed
-test has it updated at once, a test still running is waited on for no longer than the repository's
-recent check runs took (30 minutes unmeasured), and anything else lets its own run decide. After the
+test has it updated as soon as the reuse record of the tree the update will make (an artifact named
+`green-tree-<tree>`) is stored, waited on for at most five minutes; a test still running is waited on
+for no longer than the repository's recent ahead runs took plus those five minutes (its recent check
+runs plus five minutes when no ahead run has passed yet or the ahead runs cannot be read, 30 minutes
+when neither is measured, and
+never more than an hour, claude-config#5083); and anything else lets its own run decide. Each wait
+says what it waits for and how long is left, and one that runs out says so and updates. After the
 update, `after-update` says whether its own run stood on the ahead run, priced by `price-runs`; a
 predicted hit that ran in full writes the breaker at once. The merge itself is the usual squash of
 the updated head, so its closing keywords act as they always did.
@@ -13750,14 +13773,66 @@ Every "Yes, don't ask again" saves that exact command as an allow rule in the pr
 `.claude/settings.local.json`, which is out of git and never syncs. `hooks/local-allow-sweep.sh`, a
 SessionStart hook, reads that one file and, when any rule is one off (a `*` inside the command, a path
 into `dist/` or a temp folder, or an exact command with literal arguments) or holds a key or token,
-tells you once and offers a picker to remove them (#1582). It removes nothing on its own.
+tells you once and offers a picker to remove them (#1582). It removes nothing on its own. A
+repository's own `.claude/worktrees` is not a temp folder; `/tmp` and `/var/tmp` are (#4608).
 
-- **What is said.** Each flagged rule by position, tool, the first word of its command and why, such as
-  `rule 6 (Bash curl): holds a key or token`. No rule's text is ever printed, secret or not. A key is
-  whatever `lib/review-redact.sed` would redact, the same rules the lessons review uses.
-- **Once.** The flagged set it said is kept as hashes in `~/.claude/state/local-allow-sweep/`. It says
-  it again only when a rule is flagged that it has not said before; keeping them, or removing some, is
-  not repeated. Delete that folder to hear everything again.
+- **What is said.** Each offered rule by position, name and why, such as
+  `rule 4 (Bash cat ~/Apps/repo/notes.txt): one off: literal arguments`, and each option that removes
+  one rule carries the same name (#4608). The name is the tool, the program and where the rule's first
+  path starts, to 64 characters, written from `~` under the home folder. Nothing is in a name but
+  one of Claude Code's own tool names, a program name or a path already on this Mac:
+  - every part of a shown path exists on disk; the first part that does not, and all after it, is
+    `...`, so `gh api repos/<org>/<repo>` in a project with a `repos` folder reads `Bash gh repos/...`;
+  - a part that exists is `[hidden]` when it holds an `@`, a long run of hex, a long run of mixed
+    letters and digits, or more than 32 characters, as in `~/Library/CloudStorage/[hidden]/...`;
+  - a first word with a slash is named as the program only where that path exists, so a rule that
+    starts with a URL, or runs a script since deleted, reads `Bash`;
+  - a bare first word is named as the program only where a folder on the PATH holds a file of that
+    name, so a token run as a command is not printed. A shell builtin, an alias or a function reads
+    `Bash` for the same reason, and so does a program the hook's PATH lacks;
+  - the command is read with quotes honored, and no program is named after a quoted or escaped
+    value, after an assignment with nothing behind its `=`, or for a first word starting with a
+    dash: a word inside `NAME="several words"` is never taken for the program. Neither is a word
+    after a value holding `$`, a backtick, an opening bracket, or one of `| & ; < >`, so one
+    inside `NAME=$( ... )`, backticks, `${NAME:- ... }` or an array is not named;
+  - a program's name passes the same tests as a path part (plain characters, 32 at most, no long
+    run of hex or of mixed letters and digits); one that fails reads `Bash`;
+  - for a rule that is not a Bash rule, the name before the bracket is never shown as typed
+    (Dan, 2026-12-09). One of Claude Code's own tools shows as that tool (`Read`, `Edit`, `Write`,
+    `WebFetch` and the rest, from the one list `CLAUDE_CODE_TOOLS` in `lib/local-allow-rules.py`),
+    a name starting `mcp__` shows as `an MCP tool`, and anything else shows as `rule`. So a rule
+    for a connected server's tool is not told apart by its server, and a tool Claude Code adds
+    later reads `rule` until it is added to that list. The suite fails in a checkout when the
+    list lacks a tool that `tools/typescript/claude-code-types/claude-code-tools/` declares;
+  - a rule holding a key or token is named by its program alone, such as
+    `rule 6 (Bash curl): holds a key or token`.
+
+  No rule's text is ever printed, secret or not. A key is whatever `lib/review-redact.sed` would
+  redact, the same rules the lessons review uses. Paths and programs are looked up only for an
+  offer, inside a limit of 2 seconds for the whole sweep (a setting, not a measurement); past it the offer says some rules are
+  named by their tool alone or without their path.
+- **Only a new session offers, and only a rule an earlier one saw** (#4608). A rule you just saved is
+  never in the next picker: a new session records each flagged rule it has not met as seen, and a
+  rule is offered from the new session after that. A resume, a `/clear` and a compaction neither
+  offer nor record. An offer leaves out the rules first seen at that start and says how many; with
+  more than three to offer, the grouped option reads
+  `Remove all N seen at an earlier start (M newer left out)` and removes those N alone. The counts
+  are of entries in the file, so a rule saved three times counts three times in each, and in the
+  lines said when nothing is offered. If the hook's input does not say how the start began, nothing
+  is offered. It says so only at such a start where a flagged rule is not in the record or is seen
+  and not yet offered, and at each one while that holds; with every flagged rule already offered,
+  such a start says nothing.
+- **Once, from a record of hashes.** What was seen and what was offered is kept per settings file in
+  `~/.claude/state/local-allow-sweep/`, as hashes of the rules and never their text, on this Mac only
+  (the sync does not carry `~/.claude/state`). It speaks again only when a rule seen at an earlier
+  start has not been offered; keeping the rules, or removing some, is not repeated. A rule taken out
+  of the file leaves the record, so the same rule saved again counts as new. When the record is
+  missing or cannot be read, nothing is offered at that start, one line says so, and a new record is
+  written; expect that line the first time a project has a flagged rule. A record that could not be
+  read was the only copy of which rules you had already been offered and kept, so the next offer
+  holds those once more, and that line says so ("including any Dan was already offered and kept").
+  Delete the folder to start over: every flagged rule is then seen at the next new session and
+  offered at the one after.
 - **Removing.** The picker's options carry the command, which you can also run by hand:
   `python3 ~/.claude/hooks/lib/local-allow-rules.py remove --project <dir> --rules <pos:fingerprint,...>`.
   It takes a backup first, to `~/.claude-allow-rule-backups/` (never inside `~/.claude`, which syncs to
@@ -13767,8 +13842,9 @@ tells you once and offers a picker to remove them (#1582). It removes nothing on
 - **A file it cannot judge** (unreadable, not JSON, an allow that is not a list) is said once in those
   words and left alone. A detached headless run says nothing.
 - **Cost.** No process at all for a project without the file; otherwise one read of it and three
-  processes whatever the rule count, about 80 ms when measured on 2026-10-23 (DESIGN.md has the
-  measurements).
+  processes whatever the rule count, about 80 ms when measured on 2026-10-23, and 86 ms (nothing to
+  offer) to 106 ms (offering every flagged rule) for a file of 731 rules on 2026-12-09 (DESIGN.md
+  has the measurements).
 - Tests: `hooks/test-local-allow-sweep.sh`, and the process counts in `hooks/test-per-prompt-hook-cost.sh`.
 
 ## The running agent cap is announced at session start
@@ -18427,11 +18503,13 @@ spec that records neither a round nor a reason it had none, and writes nothing (
 </tbody>
 </table>
 
-Two things are deliberately not carried:
+Three things are deliberately not carried:
 
 - `.claude-plugin/types/`, which Claude Code writes into every plugin folder on every load,
   describing that Mac's build and MCP tools. It is excluded on both sides of the mirror.
 - A `*.local.json`, which every synced folder keeps to its own Mac (see "What NEVER syncs").
+- A file whose name holds a line break or another control character (#3540), which the sync's
+  lists cannot hold. It is excluded on both sides and named in every run that meets it.
 - Nothing else. A mod's own `tsconfig.json` IS carried: the engine writes one only where none
   exists and leaves an existing one alone (measured on 2.1.288). So every mod ships its own:
   `tools/check-mods.sh` fails a mod without one, because the copy the engine would generate is
