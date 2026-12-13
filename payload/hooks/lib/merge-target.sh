@@ -353,7 +353,7 @@ mt_split_assignments() {  # $1 = one segment
   MT_ASSIGNS=""
   s="${s#"${s%%[![:space:]]*}"}"
   MT_REST="$s"
-  [[ "$s" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]] || return 0
+  [[ "$s" =~ ^[A-Za-z_][A-Za-z0-9_]*\+?= ]] || return 0
   # The sentinel is printed only when the reader SUCCEEDED, so a crash falls through to the plain
   # reading below rather than answering with an empty command (L42, L490).
   out=""
@@ -364,7 +364,7 @@ mt_split_assignments() {  # $1 = one segment
     MT_REST="${out#*$'\x1f'}"; MT_REST="${MT_REST#$'\n'}"
     return 0
   fi
-  while [[ "$s" =~ ^[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+(.*)$ ]]; do
+  while [[ "$s" =~ ^[A-Za-z_][A-Za-z0-9_]*\+?=[^[:space:]]*[[:space:]]+(.*)$ ]]; do
     s="${BASH_REMATCH[1]}"
   done
   MT_REST="$s"
@@ -2398,8 +2398,9 @@ sys.stdout.write("".join("\x1dunread\x1f" + kind + "\x1f" + clean(what) + "\x1f\
 #
 # THE GATES OF ONE CALL START TOGETHER, so the first to ask claims the reading and the others wait
 # for its record: for as long as the claiming process lives and holds its claim, and no longer than
-# the two bounds below. A gate whose wait ends without a record walks for itself, so a claim left
-# by a gate that died costs the others one look.
+# the two bounds below. The claiming process is known by its number and its start together, so a
+# later process given the number of a gate that died is not waited on. A gate whose wait ends
+# without a record walks for itself, so a claim left by a gate that died costs the others one look.
 #
 # THE WAIT IS CHARGED TO THE WAITING GATE'S OWN CLOCK, which its time for reading GitHub is counted
 # on as well. A wait for a gate that is reading stands in for this gate's own walk of the same
@@ -2409,18 +2410,40 @@ sys.stdout.write("".join("\x1dunread\x1f" + kind + "\x1f" + clean(what) + "\x1f\
 # lives and is not the reader, and the bounds below are for that.
 MT_CALL_PAYLOAD=""
 MT__SHARE_DIR=""; MT__SHARE_KEY=""; MT__SHARE_MINE=0; MT__SHARE_RC=1; MT__SHARE_SAID=""
-# A gate stops waiting once its pauses come to MT__SHARE_WAIT_TENTHS tenths of a second, or once
-# the gate itself has been running MT__SHARE_WAIT_SECONDS by bash's own clock, which counts what
-# each look costs as well: whichever comes first. test-merge-reading-share.sh holds the second
-# under the shortest time any merge gate is registered with, so a gate whose wait runs out still
-# has time to read an ordinary script for itself. It is no shorter because a long reading is the
-# one worth waiting for: a gate that gives up starts the same walk again from nothing, beside the
-# gate still making it.
-MT__SHARE_WAIT_TENTHS=200
-MT__SHARE_WAIT_SECONDS=20
+# A gate stops waiting on a reader that lives once its pauses come to MT__SHARE_WAIT_TENTHS tenths
+# of a second, or once the gate itself has been running MT__SHARE_WAIT_SECONDS by bash's own clock,
+# which counts what each look costs as well: whichever comes first.
+#
+# HOW LONG. A reader that lives is ahead of any reading a waiting gate could start: the gates start
+# together, it has the same script files to walk, and a gate that starts its own walk only adds a
+# process to share the processor with. So waiting for it is never slower than reading alone, give
+# or take one look, and giving up on it early is what makes a gate slower: every gate that gives up
+# walks beside the reader and beside each other, and each walk is slowed by the rest. The
+# wait ends at once when the reader is
+# gone (mt__share_alive) or lets go of its claim, so the time bound is only for a reader that lives
+# and never finishes. It is set as late as leaves MT__SHARE_OWN_READ_SECONDS of the shortest time
+# any merge gate is registered with, MT__SHARE_GATE_SECONDS, for the gate's own reading; most
+# readings take under a second. test-merge-reading-share.sh holds MT__SHARE_GATE_SECONDS to the
+# hooks block.
+MT__SHARE_GATE_SECONDS=30
+MT__SHARE_OWN_READ_SECONDS=5
+MT__SHARE_WAIT_SECONDS=$((MT__SHARE_GATE_SECONDS - MT__SHARE_OWN_READ_SECONDS))
+MT__SHARE_WAIT_TENTHS=$((MT__SHARE_WAIT_SECONDS * 10))
 # The process a claim names: the gates beside this one wait on it for as long as it lives.
 MT__SHARE_PID="$$"
 mt__share_pause() { sleep "0.$1"; }  # $1 = tenths of a second, 1 to 9
+
+# True while the process a claim names is the one that made it: a process has that number, and its
+# start is the one the claim holds, read as lib/merge-reading-share.py reads it. A number alone can
+# have been given to a later process by the time a gate looks.
+mt__share_alive() {  # $1 = pid, $2 = its start as the claim holds it
+  local now a b c d e
+  [ -n "$2" ] || return 1
+  kill -0 "$1" 2>/dev/null || return 1
+  now="$(LC_ALL=C TZ=UTC0 ps -o lstart= -p "$1" 2>/dev/null)" || return 1
+  read -r a b c d e <<< "$now"
+  [ "$a $b $c $d $e" = "$2" ]
+}
 
 # The record keeper's answer for this reading, into MT__SHARE_SAID: empty when it could not be asked.
 mt__share_ask() {  # $1 = command ; the cut's output is mt__script_route's $out
@@ -2448,7 +2471,7 @@ mt__share_hit() {
 # 0 when a record of this reading was taken. 1 when the caller must walk, with MT__SHARE_KEY the
 # name its answer is to be given under, or empty where nothing is shared.
 mt__share_take() {  # $1 = command ; the cut's output is mt__script_route's $out
-  local cmd="$1" head key pid waited=0 tick
+  local cmd="$1" head key pid start waited=0 tick
   # Held by name from here: bash 3.2 copies a function's arguments for every function it calls.
   set --
   MT__SHARE_KEY=""; MT__SHARE_MINE=0
@@ -2463,7 +2486,9 @@ mt__share_take() {  # $1 = command ; the cut's output is mt__script_route's $out
   mt__share_ask "$cmd"
   mt__share_hit && return 0
   head="${MT__SHARE_SAID%%$'\n'*}"
+  # "held <key> <pid> <start>": the start is the rest, words and all.
   key="${head#* }"; pid="${key#* }"; key="${key%% *}"
+  start=""; case "$pid" in *" "*) start="${pid#* }"; pid="${pid%% *}" ;; esac
   case "$key" in *[!0-9a-f]*) return 1 ;; esac
   [ "${#key}" -eq 64 ] || return 1
   case "$head" in
@@ -2471,9 +2496,10 @@ mt__share_take() {  # $1 = command ; the cut's output is mt__script_route's $out
     "held "*) ;;
     *) return 1 ;;
   esac
-  # A claim that names no process, this process, or one that is gone is nobody reading.
+  # A claim that names no process, this process, or one that is gone is nobody reading, and so is
+  # one whose number a later process has taken.
   pid="$(whole_above_zero "$pid")" || pid=""
-  while [ -n "$pid" ] && [ "$pid" != "$MT__SHARE_PID" ] && kill -0 "$pid" 2>/dev/null && [ "$waited" -lt "$MT__SHARE_WAIT_TENTHS" ] && [ "$SECONDS" -lt "$MT__SHARE_WAIT_SECONDS" ]; do
+  while [ -n "$pid" ] && [ "$pid" != "$MT__SHARE_PID" ] && mt__share_alive "$pid" "$start" && [ "$waited" -lt "$MT__SHARE_WAIT_TENTHS" ] && [ "$SECONDS" -lt "$MT__SHARE_WAIT_SECONDS" ]; do
     # Looked for often at first, since most readings are done in under a second, then less often:
     # each look is a process started, and a long reading is waited for by every other gate.
     if [ "$waited" -lt 10 ]; then tick=1; elif [ "$waited" -lt 50 ]; then tick=3; else tick=9; fi
@@ -3386,13 +3412,15 @@ mt__push_elsewhere() {  # $1 = command
     i="${PS__M_FIRST[$PS__HIT]}"; end=$((i + PS__M_COUNT[PS__HIT]))
     while [ "$i" -lt "$end" ]; do
       case $'\n'"${PS__R_ASSIGNS[$i]}" in
-        *$'\n'GIT_DIR=*) MT__PUSH_ELSE=GIT_DIR ;;
-        *$'\n'GIT_WORK_TREE=*) MT__PUSH_ELSE=GIT_WORK_TREE ;;
+        *$'\n'GIT_DIR=*|*$'\n'GIT_DIR+=*) MT__PUSH_ELSE=GIT_DIR ;;
+        *$'\n'GIT_WORK_TREE=*|*$'\n'GIT_WORK_TREE+=*) MT__PUSH_ELSE=GIT_WORK_TREE ;;
       esac
       case "${PS__R_CMD[$i]}" in
         pushd|pushd[[:space:]]*) MT__PUSH_ELSE=pushd ;;
         export[[:space:]]*GIT_DIR=*|declare[[:space:]]*GIT_DIR=*|typeset[[:space:]]*GIT_DIR=*) MT__PUSH_ELSE=GIT_DIR ;;
+        export[[:space:]]*GIT_DIR+=*|declare[[:space:]]*GIT_DIR+=*|typeset[[:space:]]*GIT_DIR+=*) MT__PUSH_ELSE=GIT_DIR ;;
         export[[:space:]]*GIT_WORK_TREE=*|declare[[:space:]]*GIT_WORK_TREE=*|typeset[[:space:]]*GIT_WORK_TREE=*) MT__PUSH_ELSE=GIT_WORK_TREE ;;
+        export[[:space:]]*GIT_WORK_TREE+=*|declare[[:space:]]*GIT_WORK_TREE+=*|typeset[[:space:]]*GIT_WORK_TREE+=*) MT__PUSH_ELSE=GIT_WORK_TREE ;;
         *--git-dir*) if ps_runs_at git "$i" push; then MT__PUSH_ELSE=--git-dir; fi ;;
         *--work-tree*) if ps_runs_at git "$i" push; then MT__PUSH_ELSE=--work-tree; fi ;;
       esac
@@ -3407,8 +3435,8 @@ mt__push_elsewhere() {  # $1 = command
 $seg
 MTCRUDE
     case "$seg" in
-      *GIT_DIR=*) MT__PUSH_ELSE=GIT_DIR ;;
-      *GIT_WORK_TREE=*) MT__PUSH_ELSE=GIT_WORK_TREE ;;
+      *GIT_DIR=*|*GIT_DIR+=*) MT__PUSH_ELSE=GIT_DIR ;;
+      *GIT_WORK_TREE=*|*GIT_WORK_TREE+=*) MT__PUSH_ELSE=GIT_WORK_TREE ;;
       *--git-dir*) MT__PUSH_ELSE=--git-dir ;;
       *--work-tree*) MT__PUSH_ELSE=--work-tree ;;
     esac
@@ -3975,24 +4003,168 @@ mt_merge_each() {  # $1 = command, $2 = session cwd
 # asks, past gh's flags written in front of the subcommand (claude-config#1186, #1188). Each command
 # is handed over from its own name on (PS__R_CMD): `rtk gh pr merge`, `then gh pr merge` and an
 # assignment in front are the same merge, and the selector reads it from a command start.
+#
+# GH_REPO is the one setting written back in front of a command handed over (claude-config#4873):
+# gh merges in the repository it names when the command names none, and the selector, which reads
+# only from the command's own name on, would otherwise never see it (mt__env_repo_front). A command
+# that nothing here could read into records is handed over marked as one whose GH_REPO cannot be
+# told wherever the line names the variable at all.
+#
+# GH_HOST+= among a command's own settings is marked in front of it the same way
+# (mt__env_host_front): what it adds to is the session's GH_HOST, which the command does not show,
+# and gh sends every call that names no host of its own to the host GH_HOST names. A command that
+# nothing here could read into records is marked wherever the line spells GH_HOST+= at all.
 mt__selector_input() {  # $1 = command
-  local i end seg
+  local i end seg env=0 host=0
+  case "$1" in *GH_REPO*) env=1 ;; esac
+  case "$1" in *'GH_HOST+='*) host=1 ;; esac
+  local MT__ENV_FRONT="" MT__HOST_FRONT=""
   if ps__read "$1" || [ "$?" -eq 3 ]; then
     i="${PS__M_FIRST[$PS__HIT]}"; end=$((i + PS__M_COUNT[PS__HIT]))
     while [ "$i" -lt "$end" ]; do
       mt__flat "${PS__R_CMD[$i]}"; seg="$MT__FLAT"
-      if ps_runs_at gh "$i" pr merge; then printf '%s\n' "$seg"; return 0; fi
-      [ "$PS_RUN_SUB" = api ] && printf '%s\n' "$seg"
+      if ps_runs_at gh "$i" pr merge; then
+        [ "$env" -eq 0 ] || mt__env_repo_front "$i"
+        [ "$host" -eq 0 ] || mt__env_host_front "$i"
+        printf '%s\n' "$MT__HOST_FRONT$MT__ENV_FRONT$seg"; return 0
+      fi
+      if [ "$PS_RUN_SUB" = api ]; then
+        [ "$env" -eq 0 ] || mt__env_repo_front "$i"
+        [ "$host" -eq 0 ] || mt__env_host_front "$i"
+        printf '%s\n' "$MT__HOST_FRONT$MT__ENV_FRONT$seg"
+      fi
       i=$((i + 1))
     done
     return 0
   fi
+  [ "$env" -eq 0 ] || MT__ENV_FRONT="MT_GH_REPO_UNTOLD='unread:' "
+  [ "$host" -eq 0 ] || MT__HOST_FRONT="MT_GH_HOST_UNTOLD='append:' "
   while IFS= read -r seg; do
-    if ps_runs_gh "$seg" pr merge; then printf '%s\n' "$seg"; return 0; fi
-    ps_runs_gh "$seg" api && printf '%s\n' "$seg"
+    if ps_runs_gh "$seg" pr merge; then printf '%s\n' "$MT__HOST_FRONT$MT__ENV_FRONT$seg"; return 0; fi
+    ps_runs_gh "$seg" api && printf '%s\n' "$MT__HOST_FRONT$MT__ENV_FRONT$seg"
   done <<MTSEOF
 $(mt_command_segments "$1")
 MTSEOF
+  return 0
+}
+
+# Whether the gh command at record $1 of the reading this shell holds has GH_HOST+= among its own
+# settings, as the word mt__selector_input writes in front of that command, into MT__HOST_FRONT:
+# MT_GH_HOST_UNTOLD='append:' where it has, and nothing where it has not (lib/merge-selector.py,
+# host_appended, reads it).
+MT__HOST_FRONT=""
+mt__env_host_front() {  # $1 = record index
+  local line
+  MT__HOST_FRONT=""
+  while IFS= read -r line; do
+    case "$line" in GH_HOST+=*) MT__HOST_FRONT="MT_GH_HOST_UNTOLD='append:' "; return 0 ;; esac
+  done <<MTHOSTEOF
+${PS__R_ASSIGNS[$1]-}
+MTHOSTEOF
+  return 0
+}
+
+# What GH_REPO is for the gh command at record $1 of the reading this shell holds, as the words
+# mt__selector_input writes in front of that command, into MT__ENV_FRONT: GH_REPO='<value>' where a
+# setting written in front of the command reaches gh, MT_GH_REPO_UNTOLD='<kind>:<what>' where
+# whether one reaches it cannot be told, and nothing where the line gives gh none
+# (lib/merge-selector.py, from_env, reads them and says what each kind is).
+#
+# The setting is the last GH_REPO among the command's own settings, found again among the words in
+# front of gh, where its place is known. Which word is gh is the reader's to say (PS__R_AT), never
+# found here by its name. The setting is not read (unread) when the reader gives no place; when a
+# reading of the words alone could take another word for the program or the program for a
+# setting, which is a word in front that is no setting and is named as the program is (an
+# option's value, a folder) and a program whose path holds a =; and when the words in front of gh
+# hold another count of GH_REPO settings than the reader's list does: a setting whose value holds
+# a line spelling one shows in that list as a setting nobody made. It may not reach gh (drop) when sudo,
+# doas, env, exec or xargs stands anywhere after it, or when sudo or doas is the word that gives
+# it: each can start gh without the settings in front of it, or with words the command does not
+# show, and which of their options do that is not read. A setting env gives stands after env, so
+# env in front of it takes nothing away. One written GH_REPO+= adds to whatever GH_REPO holds in
+# the session, which the command does not show, so it cannot be told (append) wherever it stands.
+#
+# A command with no GH_REPO of its own can still get one from the line (set): an export, an
+# assignment standing alone, a setting in front of a shell or a function that runs the merge. So
+# any other command of the line that names GH_REPO marks it, but for another gh or git command,
+# whose setting reaches only itself, an unset, and the string a wrapper runs, whose commands are
+# records of their own.
+MT__ENV_FRONT=""
+mt__env_repo_front() {  # $1 = record index
+  local line own="" has=0 append=0 n=0 g p=-1 k w prog base giver="" j end sq="'"
+  MT__ENV_FRONT=""
+  while IFS= read -r line; do
+    case "$line" in
+      GH_REPO=*) has=$((has + 1)); own="${line#GH_REPO=}" ;;
+      GH_REPO+=*) append=1 ;;
+    esac
+  done <<MTENVEOF
+${PS__R_ASSIGNS[$1]-}
+MTENVEOF
+  if [ "$append" -eq 1 ]; then MT__ENV_FRONT="MT_GH_REPO_UNTOLD='append:' "; return 0; fi
+  if [ "$has" -gt 0 ]; then
+    # A value the shell fills in is cut into several words where it holds a substitution, so it is
+    # told apart here, before the setting is looked for among the words.
+    case "$own" in *'$'*|*'`'*) MT__ENV_FRONT="MT_GH_REPO_UNTOLD='fill:' "; return 0 ;; esac
+    ps__words_at "$1"
+    g="${PS__R_AT[$1]-}"
+    if [ -z "$g" ] || [ "$g" -ge "${#PS__W[@]}" ]; then MT__ENV_FRONT="MT_GH_REPO_UNTOLD='unread:' "; return 0; fi
+    prog="${PS__W[$g]}"
+    case "$prog" in *=*) MT__ENV_FRONT="MT_GH_REPO_UNTOLD='unread:' "; return 0 ;; esac
+    prog="${prog##*/}"
+    k=0
+    while [ "$k" -lt "$g" ]; do
+      w="${PS__W[$k]}"
+      case "$w" in
+        GH_REPO=*) n=$((n + 1)); p=$k ;;
+        *=*) ;;
+        *) if [ "${w##*/}" = "$prog" ]; then MT__ENV_FRONT="MT_GH_REPO_UNTOLD='unread:' "; return 0; fi ;;
+      esac
+      k=$((k + 1))
+    done
+    if [ "$n" -ne "$has" ] || [ "${PS__W[$p]}" != "GH_REPO=$own" ]; then
+      MT__ENV_FRONT="MT_GH_REPO_UNTOLD='unread:' "; return 0
+    fi
+    # The last such word in front of the setting is the one that gives it, when one does.
+    giver=""; k=0
+    while [ "$k" -lt "$p" ]; do
+      case "${PS__W[$k]}" in
+        *=*) ;;
+        *) base="${PS__W[$k]##*/}"; case "$base" in sudo|doas|env|exec|xargs) giver="$base" ;; esac ;;
+      esac
+      k=$((k + 1))
+    done
+    case "$giver" in ""|env) ;; *) MT__ENV_FRONT="MT_GH_REPO_UNTOLD='drop:$giver' "; return 0 ;; esac
+    k=$((p + 1))
+    while [ "$k" -lt "${#PS__W[@]}" ]; do
+      base="${PS__W[$k]##*/}"
+      case "$base" in sudo|doas|env|exec|xargs) MT__ENV_FRONT="MT_GH_REPO_UNTOLD='drop:$base' "; return 0 ;; esac
+      k=$((k + 1))
+    done
+    # A value that cannot be written between single quotes, or is far longer than any repository's
+    # name, is one the selector is told of and not shown.
+    case "$own" in
+      *"$sq"*|*$'\n'*) MT__ENV_FRONT="MT_GH_REPO_UNTOLD='repo:' " ;;
+      *) if [ "${#own}" -gt 300 ]; then MT__ENV_FRONT="MT_GH_REPO_UNTOLD='repo:' "; else MT__ENV_FRONT="GH_REPO='$own' "; fi ;;
+    esac
+    return 0
+  fi
+  j="${PS__M_FIRST[$PS__HIT]}"; end=$((j + PS__M_COUNT[PS__HIT]))
+  while [ "$j" -lt "$end" ]; do
+    if [ "$j" -ne "$1" ]; then
+      case "${PS__R_TOOL[$j]-}" in
+        gh$'\x1d'*|git$'\x1d'*) ;;
+        *)
+          line="${PS__R_ASSIGNS[$j]-}"
+          [ -n "${PS__R_WRAP[$j]-}" ] || line="$line${PS__R_WORDS[$j]-}"
+          case "${PS__R_CMD[$j]-}" in
+            unset|unset[[:space:]]*) ;;
+            *) case "$line" in *GH_REPO*) MT__ENV_FRONT="MT_GH_REPO_UNTOLD='set:' "; return 0 ;; esac ;;
+          esac ;;
+      esac
+    fi
+    j=$((j + 1))
+  done
   return 0
 }
 
@@ -4180,6 +4352,7 @@ mt_api_merge_untold() {  # $1 = command
     untold) ;;
     *) return 1 ;;
   esac
+  local name_repo="Name the repository in the command itself: gh pr merge <number> --repo <owner>/<name>, or, for a merge through gh api, the endpoint repos/<owner>/<name>/pulls/<number>/merge."
   case "$MT_SEL_WHY" in
     doc) MT_API_WHY="this command sends GitHub a GraphQL document that is not written in the command (it comes from ${MT_SEL_DETAIL:---input}), so nothing here can read whether it merges a pull request, or which one. Write the query into the command with -f query='...', or merge with gh pr merge." ;;
     filedoc) MT_API_WHY="this command sends GitHub a GraphQL document that is not written in the command, and what it sends merges a pull request ($MT_SEL_DETAIL). A merge gate judges a merge that is written in the command, so this one is refused whatever state its pull request is in. Write the mutation into the command with -f query='...', or merge with gh pr merge." ;;
@@ -4192,6 +4365,18 @@ mt_api_merge_untold() {  # $1 = command
     repo) MT_API_WHY="this command names the repository to merge in as \"$MT_SEL_DETAIL\" (with -R or --repo), which is not a repository gh can read: gh takes owner/name, with a host in front for GitHub Enterprise, and refuses to run anything else. So no gate can tell which pull request it merges, and judging this folder's pull request in its place would judge the wrong one. Name the repository as owner/name." ;;
     stopped) MT_API_WHY="this command could not be read: the reader of the merge a command runs ($MT_SELECTOR) stopped before it answered ($MT_SEL_DETAIL), so nothing here can say whether this command merges a pull request, or which one. A reader that stopped is not a command that merges nothing. Run the command again. If the reader stops again, write the merge as gh pr merge <number> --repo <owner>/<name> in a command of its own, or reinstall the hooks with claude-sync pull." ;;
     norepo) MT_API_WHY="this command gives -R or --repo no value, so which repository it merges in cannot be read here, and gh refuses to run it. Name the repository as owner/name after the flag, or leave the flag out to merge in this folder's repository." ;;
+    # GH_REPO (claude-config#4873). gh merges in the repository it names when the merge names none
+    # (measured on gh 2.88.1), so each of these is a merge whose repository cannot be told, and each
+    # ends with the two ways of naming it that every gate reads.
+    envempty) MT_API_WHY="this command sets GH_REPO to nothing in front of a merge that names no repository itself. gh reads an empty GH_REPO as none and merges in this folder's repository, but an empty value is also what a variable that was never filled in leaves, so no gate can tell which pull request was meant. Leave GH_REPO out to merge in this folder's repository. $name_repo" ;;
+    envfill) MT_API_WHY="this command sets GH_REPO in front of a merge that names no repository itself, to a value the shell fills in only when the command runs. gh merges in whichever repository it turns out to name, which nothing here can read, so no gate can tell which pull request this merges. $name_repo" ;;
+    envrepo) MT_API_WHY="this command sets GH_REPO${MT_SEL_DETAIL:+ to \"$MT_SEL_DETAIL\"} in front of a merge that names no repository itself, and that value is not a repository written the way gh reads one: owner/name, with a host in front for GitHub Enterprise. So no gate can tell which pull request this merges, and judging this folder's pull request in its place would judge the wrong one. $name_repo" ;;
+    envdrop) MT_API_WHY="this command sets GH_REPO in front of a merge that names no repository itself, and runs gh through $MT_SEL_DETAIL. A command run through sudo, doas, env, exec or xargs may be started without the settings written in front of it, or with words this command does not show, so whether gh merges in the repository GH_REPO names or in this folder's cannot be told here. $name_repo" ;;
+    envset) MT_API_WHY="this command runs a merge that names no repository itself, in a line that names GH_REPO somewhere other than in front of that merge: an export, an assignment standing alone, a setting in front of a shell or a function, or a word of another command. Whether that GH_REPO reaches gh, and so whether gh merges in its repository or in this folder's, cannot be told here. $name_repo" ;;
+    envappend) MT_API_WHY="this command writes GH_REPO+= in front of a merge that names no repository itself. That adds to whatever GH_REPO already holds in this session, which the command does not show, so no gate can tell which repository gh merges in. $name_repo" ;;
+    envunread) MT_API_WHY="this command sets GH_REPO in front of a merge that names no repository itself, and where that setting stands among the command's words could not be read here (it may be part of another setting's value), so whether it reaches gh cannot be told. $name_repo" ;;
+    hostappend) MT_API_WHY="this command writes GH_HOST+= in front of a merge. That adds to whatever GH_HOST already holds in this session, which the command does not show, so no gate can tell which host gh sends the merge to, and a repository named owner/name is on that host too. Take GH_HOST+= out of the command. Where the merge is on another host than github.com, name the host with the repository: gh pr merge <number> --repo <host>/<owner>/<name>." ;;
+    apirepo) MT_API_WHY="this command merges a pull request through gh api and carries a repository flag ($MT_SEL_DETAIL). gh api takes no -R or --repo and refuses a call that carries one (measured on gh 2.88.1), so as written it merges nothing, and no gate can tell which repository was meant. Take the flag out: a merge endpoint names its repository itself, as repos/<owner>/<name>/pulls/<number>/merge, and a GraphQL merge names its pull request by id. Or merge with gh pr merge <number> --repo <owner>/<name>." ;;
     *) MT_API_WHY="this command merges a pull request through the GitHub API in a way nothing here can read. Merge with gh pr merge instead." ;;
   esac
   return 0
@@ -4242,6 +4427,15 @@ mt_repo_flag() {  # $1 = command ; prints owner/name, or nothing
     mt__node_target "$MT_SEL_NODE" && printf '%s' "$MT_NODE_REPO"
     return 0
   fi
+  printf '%s' "$MT_SEL_REPO"
+}
+
+# The same answer from the command's own words alone, with GitHub not asked, for a caller that
+# must not wait on GitHub or cannot reach it. Returns 1, printing nothing, for a GraphQL merge:
+# only GitHub can say which repository a pull request node is in, so there is no answer to give.
+mt_repo_flag_unasked() {  # $1 = command ; prints owner/name, or nothing
+  mt__read_selector "$1"
+  [ "$MT_SEL_ROUTE" != graphql ] || return 1
   printf '%s' "$MT_SEL_REPO"
 }
 

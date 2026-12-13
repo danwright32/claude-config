@@ -20,8 +20,10 @@ export type GhArgs = {
   /** Every word that is not a flag or a flag's value, after the subcommand and action. */
   positionals: string[]
   /**
-   * The repository the command names itself, as owner/name in lower case: -R or --repo, else a
-   * github.com link among its positionals, else (for `gh repo`) an owner/name positional.
+   * The repository the command names itself, as owner/name in lower case: for `gh pr` and `gh
+   * issue`, a github.com link standing where the pull request or issue is named; else -R or
+   * --repo, else a github.com link among its positionals, else (for `gh repo`) an owner/name
+   * positional.
    * Undefined when it names none, so gh takes GH_REPO or the checkout's; null when it names one
    * that cannot be read.
    */
@@ -90,11 +92,20 @@ export const ghArgs = (words: readonly string[]): GhArgs | undefined => {
   // The subcommand and action are then the first two words that are not flags.
   const subAt = rest.findIndex((w, n) => n >= lead && !w.startsWith('-'))
   const sub = subAt < 0 ? '' : (rest[subAt] as string)
-  const actAt = sub === 'api' || subAt < 0 ? -1 : rest.findIndex((w, n) => n > subAt && !w.startsWith('-'))
+  // The repository flag is one gh takes between the subcommand and the action (`gh pr -R o/r merge
+  // 5`), so it is passed over there with its value, which is then never taken for the action. The
+  // loop below reads it as the flag it is.
+  let past = subAt + 1
+  for (; subAt >= 0 && past < rest.length; past++) {
+    const w = rest[past] as string
+    if (w === '-R' || w === '--repo') past++
+    else if (!w.startsWith('--repo=') && !/^-R./.test(w)) break
+  }
+  const actAt = sub === 'api' || subAt < 0 ? -1 : rest.findIndex((w, n) => n >= past && !w.startsWith('-'))
   const act = actAt < 0 ? '' : (rest[actAt] as string)
-  // gh takes the action straight after the subcommand. A flag between them could pass its own
-  // value off as the action (`gh pr --body view close`), so the call cannot be read (#834 review).
-  if (actAt > subAt + 1) unreadable = true
+  // gh takes the action straight after the subcommand. Any other flag between them could pass its
+  // own value off as the action (`gh pr --body view close`), so the call cannot be read (#834 review).
+  if (actAt > past) unreadable = true
   const shortValues = shortValuesFor(sub, act)
   // The global flags before the subcommand are read above, so this reading starts past them.
   let k = lead
@@ -143,6 +154,13 @@ export const ghArgs = (words: readonly string[]): GhArgs | undefined => {
 }
 
 const namedRepo = (sub: string, flags: GhArgs['flags'], positionals: string[]): string | null | undefined => {
+  // gh acts on the pull request or the issue a link names whatever -R says (measured on gh 2.88.1
+  // for `gh pr` and `gh issue`), so where the word gh takes for one is a link, the link's
+  // repository is the one named, and the flag's would be another repository's (#4873).
+  if (sub === 'pr' || sub === 'issue') {
+    const linked = linkRepo(positionals[0])
+    if (linked !== null) return ghRepo(linked)
+  }
   const r = flags.filter(f => f.name === '-R' || f.name === '--repo').pop()
   if (r) return typeof r.value === 'string' ? ghRepo(r.value) : null
   for (const p of positionals) {

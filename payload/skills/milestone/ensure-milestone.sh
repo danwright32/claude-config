@@ -38,6 +38,8 @@
 #   6  the milestone list could not be read (fails loud, never creates blind)
 #   8  a new title is not shaped like a feature name
 #  10  a new milestone was asked for without a count, or for fewer than 2 issues
+#  75  the milestone list stopped at the GitHub allowance floor kept for merges
+#      (hooks/lib/gh-allowance.sh); nothing was created, run it after the reset
 
 set -uo pipefail
 
@@ -106,6 +108,12 @@ if ! command -v gh >/dev/null 2>&1; then
   echo "Cannot resolve a milestone: gh is not on PATH. Refusing to file an issue without one." >&2
   exit 6
 fi
+# The list is read through the allowance floor kept for merges (#4841).
+# shellcheck source=../../hooks/lib/gh-allowance.sh
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../hooks/lib/gh-allowance.sh" || {
+  echo "Cannot resolve a milestone: hooks/lib/gh-allowance.sh could not be loaded, so the allowance floor could not be kept. Refusing to file an issue without one." >&2
+  exit 6
+}
 
 # --- read every milestone, both states, all pages -------------------------
 # GitHub pages this endpoint at 30 by default, so a repo with a long milestone
@@ -114,8 +122,12 @@ fi
 # middle of the JSON, which reads as an unparseable list and blocks filing.
 gh_err="$(mktemp)"
 trap 'rm -f "$gh_err"' EXIT
-raw="$(gh api --paginate "repos/$repo/milestones?state=all&per_page=100" 2>"$gh_err")"
-if [[ $? -ne 0 ]]; then
+raw="$(gha_gh api --paginate "repos/$repo/milestones?state=all&per_page=100" 2>"$gh_err")"
+rc=$?
+if [[ $rc -eq $GHA_STOP_EXIT ]] && gha_stopped; then
+  gha_stop_exit "ensure-milestone, creating nothing,"
+fi
+if [[ $rc -ne 0 ]]; then
   echo "Could not read the milestone list for $repo: $(tr '\n' ' ' <"$gh_err")" >&2
   exit 6
 fi

@@ -134,8 +134,22 @@ export const bareIssuesIn = (question: string): number[] => {
   return out
 }
 
-/** A question's own words, without the issues /sleep puts in front of them ("o/r#12 and #14: "). */
-export const questionWords = (question: string): string => question.replace(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+#\d+(?: and #\d+)*:\s*/, '').trim()
+// The line /sleep's before bed dialog puts under a question (#4734): which answer it recommends and
+// why, or that it has none. Named here, since /sleep writes it and picker manners must read past it.
+export const RECOMMENDED_LEAD = 'Recommended: '
+export const NO_RECOMMENDATION_LEAD = 'No recommendation: '
+const SLEEP_ISSUES = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+#\d+(?: and #\d+)*:\s*/
+const RECOMMENDATION_LINE = new RegExp(`\\n(?:${RECOMMENDED_LEAD}|${NO_RECOMMENDATION_LEAD})[^\\n]*$`)
+
+/**
+ * A question's own words, without the issues /sleep puts in front of them ("o/r#12 and #14: ") or
+ * the line it puts under them saying what it recommends. Only a question naming its issues first
+ * is /sleep's, so only there is that line taken off.
+ */
+export const questionWords = (question: string): string => {
+  const issues = SLEEP_ISSUES.exec(question)
+  return (issues ? question.slice(issues[0].length).replace(RECOMMENDATION_LINE, '') : question).trim()
+}
 
 const ET_DATE = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' })
 /** A moment's calendar date in ET, as an answer is dated in the section. */

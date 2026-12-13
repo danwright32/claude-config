@@ -970,6 +970,7 @@ bash_call(){ python3 -c 'import json, sys; print(json.dumps({"command": sys.argv
   judged check-add-scope.sh           Bash "$(bash_call 'git add -A')" '{}' refuse
   judged no-verify-gate.sh            Bash "$(bash_call 'git commit --no-verify -m wip')" "$AGENT" refuse
   judged amend-force-push-gate.sh     Bash "$(bash_call 'git commit --amend -m wip')" "$AGENT" refuse
+  judged env-print-gate.sh            Bash "$(bash_call 'declare -p')" "$AGENT" refuse
   judged temp-worktree-gate.sh        Bash "$(bash_call 'git worktree add /tmp/wt-2528 -b fix/2528')" '{}' refuse
   judged check-gh-watch-interval.sh   Bash "$(bash_call 'gh run watch 5')" '{}' "notice #1912"
   judged check-gh-view-comments.sh    Bash "$(bash_call 'gh issue view 5 --comments')" '{}' "notice #1912"

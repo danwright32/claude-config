@@ -7,8 +7,10 @@ import {
   issueRefsIn,
   itemChoices,
   leavesUnanswered,
+  NO_RECOMMENDATION_LEAD,
   openQuestionsIn,
   questionWords,
+  RECOMMENDED_LEAD,
   SKIP_QUESTION,
   withQuestion,
 } from '../hooks/openquestions.ts'
@@ -157,6 +159,17 @@ test("a question's words, without the issues /sleep puts in front of them", () =
   expect(questionWords('o/r#7: Keep the old flag?')).toBe('Keep the old flag?')
   expect(questionWords('o/r#12 and #14: Keep the old flag?')).toBe('Keep the old flag?')
   expect(questionWords('Should o/r#7 keep it?')).toBe('Should o/r#7 keep it?')
+})
+
+// #4734: /sleep says under its question which answer it recommends, or that there is none; that
+// line is not the question, so the item it is checked off or added by keeps the question's words.
+test("a question's words, without the line /sleep puts under them saying what it recommends", () => {
+  expect(questionWords(`o/r#7: Keep the old flag?\n${RECOMMENDED_LEAD}Keep it. Why: nothing reads the new one.`)).toBe('Keep the old flag?')
+  expect(questionWords(`o/r#7 and #9: Keep the old flag?\n${NO_RECOMMENDATION_LEAD}the choice is your preference.`)).toBe('Keep the old flag?')
+  // Only a question /sleep asks, which names its issues first, carries the line.
+  expect(questionWords(`Keep the old flag?\n${RECOMMENDED_LEAD}Keep it.`)).toBe(`Keep the old flag?\n${RECOMMENDED_LEAD}Keep it.`)
+  expect(RECOMMENDED_LEAD).toBe('Recommended: ')
+  expect(NO_RECOMMENDATION_LEAD).toBe('No recommendation: ')
 })
 
 test('the date an answer is given, in ET', () => {

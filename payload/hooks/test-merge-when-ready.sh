@@ -31,6 +31,11 @@ set -uo pipefail
 suite_deadline_arm || exit $?
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$DIR/lib/hang-wait.sh" && . "$DIR/lib/fifo-gate.sh" || {
+  echo "FAIL: $(basename "$0"): lib/hang-wait.sh or lib/fifo-gate.sh could not be read, so its gates would have no ceiling."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
 . "$DIR/lib/merge-when-ready-harness.sh" || {
   echo "FAIL: $(basename "$0"): lib/merge-when-ready-harness.sh is missing, so there is no world to run the helper in. Refusing to run."
   printf 'SUITE-RESULT passed=0 failed=1\n'
@@ -159,6 +164,92 @@ out="$(run 7 --squash)"; rc=$?
 check_eq "#851 main moving again means a second update, then the merge" "0" "$rc"
 check_eq "#851 two updates" "2" "$(count gh-calls 'pr update-branch 7')"
 check "#851 merging the newest head" "--match-head-commit $NEWER" "$(grep 'pr merge' "$ST/gh-calls")"
+
+# =================================================================================================
+# 4b. A head whose run already has a failed job is not updated (claude-config#4604). Updating makes
+#     GitHub cancel the old head's run, which then reads as cancelled, and the helper spent a whole
+#     CI cycle on the new head before reporting the same red. Jobs still running do not stop it.
+# =================================================================================================
+mwr_job(){ # mwr_job <name> <status> <conclusion> <job id> [<started at>]
+  jq -nc --arg n "$1" --arg s "$2" --arg c "$3" --arg j "$4" --arg t "${5:-2026-10-06T10:00:00Z}" \
+    '{__typename:"CheckRun",name:$n,workflowName:"tests",status:$s,conclusion:$c,startedAt:$t,detailsUrl:"https://github.com/acme/widget/actions/runs/5001/job/\($j)"}'
+}
+ONE_FAILED="$(jq -sc . <(mwr_job "Test (worker unit 4 of 4)" COMPLETED FAILURE 71) <(mwr_job "Test (fan in)" IN_PROGRESS "" 72))"
+fresh "$OLD" 4 "$ONE_FAILED"
+out="$(run 7 --squash)"; rc=$?
+check_eq "#4604 a behind head with a failed job stops" "1" "$rc"
+check_eq "#4604 and is not updated" "0" "$(count gh-calls 'pr update-branch')"
+check "#4604 naming the failed job and its link" "Test (worker unit 4 of 4) (https://github.com/acme/widget/actions/runs/5001/job/71)" "$out"
+check_not "#4604 never naming a job still running as failed" "Test (fan in) (" "$out"
+check_eq "#4604 nothing was merged" "0" "$(count gh-calls 'pr merge')"
+
+# A job that timed out has failed as surely as one that failed.
+fresh "$OLD" 4 "$(jq -sc . <(mwr_job "Test (worker)" COMPLETED TIMED_OUT 73))"
+out="$(run 7 --squash)"; rc=$?
+check_eq "#4604 a behind head with a timed out job stops, not updated" "1 0" "$rc $(count gh-calls 'pr update-branch')"
+check "#4604 naming the timed out job" "Test (worker) (https://github.com/acme/widget/actions/runs/5001/job/73)" "$out"
+
+# Control: every job passed, running or queued, so the head is updated and merged as in section 3.
+fresh "$OLD" 4 "$(jq -sc . <(mwr_job "Test (worker unit 1 of 4)" COMPLETED SUCCESS 74) <(mwr_job "Test (worker unit 2 of 4)" IN_PROGRESS "" 75) <(mwr_job "Test (fan in)" QUEUED "" 76))"
+printf '%s\n' "$NEW" > "$ST/next-heads"
+printf '%s\n%s\n' ":" "printf '%s' '$GREEN' > \"\$ST/rollup\"" > "$ST/on-sleep"
+out="$(run 7 --squash)"; rc=$?
+check_eq "#4604 a behind head with no failed job is updated and merged" "0" "$rc"
+check_eq "#4604 updated once" "1" "$(count gh-calls 'pr update-branch 7')"
+check "#4604 merging the updated head" "--match-head-commit $NEW" "$(grep 'pr merge' "$ST/gh-calls")"
+
+# Checks GitHub's answer does not list are unknown, never no failed job: said, and not updated.
+fresh "$OLD" 4 'null'
+out="$(run 7 --squash)"; rc=$?
+check_eq "#4604 a behind head whose checks cannot be read stops, not updated" "1 0" "$rc $(count gh-calls 'pr update-branch')"
+check "#4604 saying the checks could not be read" "did not list its checks" "$out"
+
+# The stop names the way on when the failure may be the base's: update by hand, then run again.
+fresh "$OLD" 4 "$ONE_FAILED"
+out="$(run 7 --squash)"; rc=$?
+check "#4604 the stop names updating the branch by hand" "update the branch by hand with: gh pr update-branch 7 --repo acme/widget" "$out"
+check "#4604 for a base broken since fixed, or a flaky job" "a base broken since fixed, or a flaky job" "$out"
+
+# Each check is judged by its newest run, as block-red-merge.sh judges it (#382): a failure a later
+# run of the same check passed is superseded, so the head is updated and merged.
+fresh "$OLD" 4 "$(jq -sc . <(mwr_job "Test (worker)" COMPLETED FAILURE 77 2026-10-06T10:00:00Z) <(mwr_job "Test (worker)" COMPLETED SUCCESS 78 2026-10-06T10:20:00Z))"
+printf '%s\n' "$NEW" > "$ST/next-heads"
+printf '%s\n%s\n' ":" "printf '%s' '$GREEN' > \"\$ST/rollup\"" > "$ST/on-sleep"
+out="$(run 7 --squash)"; rc=$?
+check_eq "#4604 an old failure a later run passed does not stop the update" "0 1" "$rc $(count gh-calls 'pr update-branch 7')"
+check_not "#4604 and is never named as a failed job" "already has a failed job" "$out"
+
+# A failure whose rerun is still running is pending, not failed: the head is updated.
+fresh "$OLD" 4 "$(jq -sc . <(mwr_job "Test (worker)" COMPLETED FAILURE 79 2026-10-06T10:00:00Z) <(mwr_job "Test (worker)" IN_PROGRESS "" 80 2026-10-06T10:20:00Z))"
+printf '%s\n' "$NEW" > "$ST/next-heads"
+printf '%s\n%s\n' ":" "printf '%s' '$GREEN' > \"\$ST/rollup\"" > "$ST/on-sleep"
+out="$(run 7 --squash)"; rc=$?
+check_eq "#4604 an old failure with a rerun still running does not stop the update" "0 1" "$rc $(count gh-calls 'pr update-branch 7')"
+check_not "#4604 and is never named as a failed job" "already has a failed job" "$out"
+
+# The order the rollup lists runs in decides nothing: the newer passing run listed FIRST still
+# supersedes the older failure.
+fresh "$OLD" 4 "$(jq -sc . <(mwr_job "Test (worker)" COMPLETED SUCCESS 82 2026-10-06T10:20:00Z) <(mwr_job "Test (worker)" COMPLETED FAILURE 81 2026-10-06T10:00:00Z))"
+printf '%s\n' "$NEW" > "$ST/next-heads"
+printf '%s\n%s\n' ":" "printf '%s' '$GREEN' > \"\$ST/rollup\"" > "$ST/on-sleep"
+out="$(run 7 --squash)"; rc=$?
+check_eq "#4604 a newer pass listed before the older failure does not stop the update" "0 1" "$rc $(count gh-calls 'pr update-branch 7')"
+
+# A lib/merge-read.sh older than the helper, without mt_check_verdicts, stops it before anything is
+# read or updated, naming the function, rather than reaching the update with a read that cannot run.
+stale="$WORKDIR/stale-merge-read"; rm -rf "$stale"; mkdir -p "$stale"
+cp -R "$DIR/lib" "$stale/lib"
+python3 - "$stale/lib/merge-read.sh" <<'PY'
+import sys
+p = sys.argv[1]; s = open(p).read()
+assert s.count("mt_check_verdicts() {") == 1
+open(p, "w").write(s.replace("mt_check_verdicts() {", "mt_check_verdicts_not_yet_written() {"))
+PY
+fresh "$OLD" 4 "$ONE_FAILED"
+out="$(cd "$REPO" && bash "$stale/lib/merge-when-ready.sh" 7 --squash 2>&1)"; rc=$?
+check_eq "#4604 a stale lib/merge-read.sh stops the helper, with no update" "1 0" "$rc $(count gh-calls 'pr update-branch')"
+check "#4604 naming the missing function" "mt_check_verdicts" "$out"
+rm -rf "$stale"
 
 
 # =================================================================================================
@@ -292,15 +383,20 @@ check_eq "#1700 and the typed key then merges" "0" "$rc"
 # waits on a clock (L290).
 fresh "$OLD" 0 "$GREEN"
 mkdir -p "$AI_REVIEW_STATE_DIR"; printf 'short' > "$AI_REVIEW_STATE_DIR/helper-keys.secret"
-RACE="$WORKDIR/race"; rm -f "$RACE.reached" "$RACE.go"; mkfifo "$RACE.reached" "$RACE.go"
-# B says "done" on the same fifo when it ends, so a B that never pauses cannot leave this waiting.
-( AR_HELPER_SECRET_PAUSE="$RACE" present "PR_REVIEW_READ=bbbb2222 bash ~/.claude/hooks/lib/merge-when-ready.sh 7 --squash" > "$WORKDIR/race-b.out"; echo $? > "$WORKDIR/race-b.rc"; printf 'done\n' > "$RACE.reached" ) &
+RACE="$WORKDIR/race"; rm -f "$RACE.reached" "$RACE.go"; fifo_gate_make "$RACE.reached" "$RACE.go"
+# Both pipes are held before B starts, so neither side's open waits, and each wait here is bounded by
+# the hang ceiling and names its step (lib/fifo-gate.sh, claude-config#5000). B says "done" on the
+# same pipe when it ends, so a B that never pauses cannot leave this waiting.
+fifo_gate_hold 3 "$RACE.reached" "#1700 race: holding what B says"
+fifo_gate_hold 4 "$RACE.go" "#1700 race: holding B's gate"
+( AR_HELPER_SECRET_PAUSE="$RACE" present "PR_REVIEW_READ=bbbb2222 bash ~/.claude/hooks/lib/merge-when-ready.sh 7 --squash" > "$WORKDIR/race-b.out"; echo $? > "$WORKDIR/race-b.rc"; fifo_gate_say "$RACE.reached" "#1700 race: B saying it is done" done ) &
 race_b=$!
-read -r race_said < "$RACE.reached"
+fifo_gate_wait 3 "#1700 race: waiting for B to pause"; race_said="$FIFO_GATE_LINE"
 check_eq "#1700 race: the second gate is held after seeing the secret damaged" "reached" "$race_said"
 gate_out="$(present "PR_REVIEW_READ=aaaa1111 bash ~/.claude/hooks/lib/merge-when-ready.sh 7 --squash")"; grc=$?
-if [ "$race_said" = reached ]; then printf 'go\n' > "$RACE.go"; read -r _ < "$RACE.reached"; fi
-wait "$race_b"
+if [ "$race_said" = reached ]; then fifo_gate_say 4 "#1700 race: letting B go" go; fifo_gate_wait 3 "#1700 race: waiting for B to end" || bad "#1700 race: B never said it was done"; fi
+fifo_gate_reap "$race_b" "#1700 race: waiting for B's run to end" || bad "#1700 race: B's run did not end cleanly"
+fifo_gate_drop 3 4
 check_eq "#1700 race: the first gate to replace the damaged secret records its key" "0" "$grc"
 check_eq "#1700 race: and so does the second" "0" "$(cat "$WORKDIR/race-b.rc" 2>/dev/null)"
 check_eq "#1700 race: the first gate's key still counts once the second has run" "yes" "$( (. "$DIR/lib/ai-review-common.sh" && ar_helper_key_typed aaaa1111) && echo yes || echo no)"

@@ -1265,7 +1265,15 @@ const restructure = async ($: EngineInterface, h: Held, decideId: string) => {
   }
   if (await isAsleep($)) {
     let noted = true
-    for (const note of sleepNotes(h)) noted = (await sleepNote($, note)) && noted
+    for (const note of sleepNotes(h)) {
+      // A note the writer refuses is said and counted as not noted, so Dan is still asked below.
+      try {
+        noted = (await sleepNote($, note)) && noted
+      } catch (err) {
+        noted = false
+        await $.ui.log(`The area check could not note the question whether to restructure ${names} first for the morning (${msg(err)}), so it is asked the way it is when no note can be written.`)
+      }
+    }
     if (noted) {
       await $.store.set(k, pending)
       return { result: `Dan is asleep, so the question whether to restructure ${names} first is noted for his morning report, and ${h.more?.length ? 'the files stay' : 'the file stays'} held. Go on with work that does not edit ${h.more?.length ? 'them' : 'it'}.` }

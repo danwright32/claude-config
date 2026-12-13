@@ -88,7 +88,7 @@ const KEEP_WHY = 'Ten minutes is fresh enough.'
 const RETURN_QUESTION = [
   'The bigger version of making the report page faster: build it as well?',
   '',
-  `What you asked for was built on ${T0_DAY}, while you were away.`,
+  `What you asked for was built on ${T0_DAY}, while you slept.`,
   '',
   "Risk: a failed nightly run leaves yesterday's figures",
   '',
@@ -209,6 +209,22 @@ test("a branch already built under Dan's pick gets no urgent pass, and nothing i
   expect(passesKept(w)).toHaveLength(1)
   expect(passesKept(w)[0]).toMatchObject({ kind: 'claimed' })
   expect(owedKept(w)).toEqual([])
+})
+
+// A worktree's folder before the worktree is made: inside the main checkout, and not on disk.
+const UNMADE = `${APP}/.claude/worktrees/hotfix-signin`
+const NOT_THERE = `${UNMADE} is not on disk yet, so the guard cannot tell which checkout and branch this job is built in. Nothing was recorded.`
+
+test("an urgent patch refuses a path that is not on disk, and is not judged by the pass of the checkout above it", KIT, async ($, on) => {
+  const w = await app($, on, '12-faster-report', [12])
+  await answered($, w, 'o1')
+  await tool($, 'mcp__bigger-is-better__claim', { offer: 'o1', path: FILE })
+  w.tctl.gone = [UNMADE]
+  const r = await tool($, URGENT, { broken: BROKEN, path: UNMADE })
+  expect(r.deny).toBe(`${NOT_THERE} Make the worktree, then send the urgent patch again with its folder as the path.`)
+  expect(passesKept(w).map(p => p.kind)).toEqual(['claimed'])
+  expect(owedKept(w)).toEqual([])
+  expect(w.events().filter(e => e.kind === 'urgent-refused').map(e => e.why)).toEqual(['path-not-there'])
 })
 
 test('an urgent patch declared again for the same branch keeps one owed record, with the newer words', KIT, async ($, on) => {
@@ -364,7 +380,7 @@ test('awake and at the prompt the turn end is held, and the sleep predicate is r
   expect(w.events().filter(e => e.kind === 'owed-held')).toHaveLength(2)
 })
 
-test('scope modes not loaded reads as home and awake, and so does a scope modes that cannot answer', KIT, async ($, on) => {
+test('scope modes not loaded reads as home and awake', KIT, async ($, on) => {
   const w = await app($, on)
   await tool($, URGENT, PATCH)
   await merged($, w)
@@ -1050,10 +1066,10 @@ test("a picker that is not the guard's passes the hook as it was sent, and the o
 
 // ---- Release ----
 
-/** Dan away, an offer made and still waiting on him, on a branch naming issue 12. */
-const awayWith = async ($: T$, on: Parameters<typeof treeWorld>[1], input: object = TWO) => {
+/** The Mac asleep, an offer made and still waiting on him, on a branch naming issue 12. */
+const asleepWith = async ($: T$, on: Parameters<typeof treeWorld>[1], input: object = TWO) => {
   const w = await app($, on, '12-faster-report', [12])
-  w.tctl.place = 'away'
+  w.tctl.asleep = true
   expect((await offer($, input, 'o1')).deny).toBeUndefined()
   return w
 }
@@ -1062,7 +1078,7 @@ const wasBuilt = (w: TW) => void (w.trees[APP] = onBranch('12-faster-report', [1
 
 test('a release with no stored offer is refused, and nothing is written', KIT_SCOPE_LIVE, async ($, on) => {
   const w = await app($, on, '12-faster-report', [12])
-  w.tctl.place = 'away'
+  w.tctl.asleep = true
   const r = await tool($, RELEASE, { offer: 'o9', path: FILE })
   expect(r.deny).toContain('No offer is stored under o9. A job is released only once its offer is stored: make the offer with mcp__bigger-is-better__offer first.')
   expect(passesKept(w)).toEqual([])
@@ -1071,26 +1087,36 @@ test('a release with no stored offer is refused, and nothing is written', KIT_SC
   expect(kinds(w.decisions())).toEqual([])
 })
 
-test('R9: away, a stored offer is released as asked: its own kind of pass and record, never a pick, with the bigger version kept as a question', KIT_SCOPE_LIVE, async ($, on) => {
-  const w = await awayWith($, on)
+test('a release refuses a path that is not on disk, and nothing is written', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await asleepWith($, on)
+  w.tctl.gone = [UNMADE]
+  const r = await tool($, RELEASE, { offer: 'o1', path: UNMADE })
+  expect(r.deny).toBe(`${NOT_THERE} Make the worktree, then send the release again with its folder as the path.`)
+  expect(passesKept(w)).toEqual([])
+  expect(owedKept(w)).toEqual([])
+  expect(w.events().filter(e => e.kind === 'release-refused').map(e => e.why)).toEqual(['path-not-there'])
+})
+
+test('R9: asleep, a stored offer is released as asked: its own kind of pass and record, never a pick, with the bigger version kept as a question', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await asleepWith($, on)
   const r = await tool($, RELEASE, { offer: 'o1', path: FILE })
   expect(r.deny).toBeUndefined()
   expect(said(r)).toContain('build the version Dan asked for (Cache the report query for ten minutes) and nothing of the bigger one')
   expect(passesKept(w)).toHaveLength(1)
   expect(passesKept(w)[0]).toMatchObject({ kind: 'released', from: 'tool', subject: `${APP}@12-faster-report`, lasting: true, kindOfWork: 'number goal', whatItIsFor: 'internal tool screen' })
   expect(passesKept(w)[0]?.picked).toBeUndefined()
-  expect(owedKept(w)[0]).toMatchObject({ kind: 'released', offer: 'o1', absent: 'away', due: { by: 'released' }, asked: 'Cache the report query for ten minutes.', bigger: 'Precompute the report nightly and serve it from a table.' })
+  expect(owedKept(w)[0]).toMatchObject({ kind: 'released', offer: 'o1', absent: 'asleep', due: { by: 'released' }, asked: 'Cache the report query for ten minutes.', bigger: 'Precompute the report nightly and serve it from a table.' })
   expect(w.store['offer:o1']).toMatchObject({ state: 'pending' })
   expect(kinds(w.decisions())).toEqual(['offered', 'owed', 'released'])
-  expect(w.decisions()[2]).toMatchObject({ offer: 'o1', owed: 't1', absent: 'away', read: 'scope modes says Dan is away', kindOfWork: 'number goal', whatItIsFor: 'internal tool screen' })
+  expect(w.decisions()[2]).toMatchObject({ offer: 'o1', owed: 't1', absent: 'asleep', read: 'scope modes says the Mac is asleep', kindOfWork: 'number goal', whatItIsFor: 'internal tool screen' })
   expect(w.logs).toEqual([
-    'Built as asked while you are away, with no pick of yours: Cache the report query for ten minutes. For 12-faster-report in app, offer o1. The bigger version waits as a question for your return.',
+    'Built as asked while you are asleep, with no pick of yours: Cache the report query for ten minutes. For 12-faster-report in app, offer o1. The bigger version waits as a question for your return.',
   ])
 })
 
-test('a release names why nobody could answer: asleep before away, and a headless session before either', KIT_SCOPE_LIVE, async ($, on) => {
-  const w = await awayWith($, on)
-  w.tctl.asleep = true
+test('a release names why nobody could answer: asleep before away', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await asleepWith($, on)
+  w.tctl.place = 'away'
   await tool($, RELEASE, { offer: 'o1', path: FILE })
   expect(owedKept(w)[0]).toMatchObject({ absent: 'asleep' })
   expect(w.decisions().at(-1)).toMatchObject({ absent: 'asleep', read: 'scope modes says the Mac is asleep' })
@@ -1123,7 +1149,7 @@ test('an offer Dan answered, one he closed, one of another session and a subagen
   await offer($, TWO, 'o3')
   w.tctl.session = undefined
   await offer($, TWO, 'o4')
-  w.tctl.place = 'away'
+  w.tctl.asleep = true
   expect((await tool($, RELEASE, { offer: 'o1', path: FILE })).deny).toContain('Offer o1 was already answered by Dan, so there is nothing to release: claim it with mcp__bigger-is-better__claim')
   expect((await tool($, RELEASE, { offer: 'o2', path: FILE })).deny).toContain('Offer o2 was closed with no pick')
   expect((await tool($, RELEASE, { offer: 'o3', path: FILE })).deny).toContain('Offer o3 was made in another session')
@@ -1135,7 +1161,7 @@ test('an offer Dan answered, one he closed, one of another session and a subagen
 })
 
 test('a release whose question cannot be kept passes nothing: the stored question comes before the pass', KIT_SCOPE_LIVE, async ($, on) => {
-  const w = await awayWith($, on)
+  const w = await asleepWith($, on)
   w.tctl.lost = 'owed:'
   const r = await tool($, RELEASE, { offer: 'o1', path: FILE })
   expect(r.deny).toContain(`${FAILED}keep the question this release owes Dan`)
@@ -1144,8 +1170,8 @@ test('a release whose question cannot be kept passes nothing: the stored questio
   expect(kinds(w.decisions())).toEqual(['offered'])
 })
 
-test('R9: a stored offer from an ended session is listed at the next session start once Dan is back, and not while he is away or nobody is at the prompt', KIT_SCOPE_LIVE, async ($, on) => {
-  const w = await awayWith($, on)
+test('R9: a stored offer from an ended session is listed at the next session start once Dan is no longer asleep, and not while he is asleep or nobody is at the prompt', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await asleepWith($, on)
   await tool($, RELEASE, { offer: 'o1', path: FILE })
   wasBuilt(w)
   const logged = w.logs.length
@@ -1154,10 +1180,10 @@ test('R9: a stored offer from an ended session is listed at the next session sta
   expect(w.logs).toHaveLength(logged)
   await again($, w, 's3', false)
   expect(w.logs).toHaveLength(logged)
-  w.tctl.place = undefined
+  w.tctl.asleep = false
   await again($, w, 's4')
   expect(w.logs.slice(logged)).toEqual([
-    'The bigger is better guard has 1 question waiting on you in app: what was built as asked while you were away for 12-faster-report in app (made 9 hours ago). The session asks at the end of its first turn.',
+    'The bigger is better guard has 1 question waiting on you in app: what was built as asked while you were asleep for 12-faster-report in app (made 9 hours ago). The session asks at the end of its first turn.',
   ])
   expect(w.events().filter(e => e.kind === 'owed-listed').map(e => [e.due, e.waiting, e.said])).toEqual([[1, 0, false], [1, 0, false], [1, 0, true]])
   expect((await end($, w)).block).toContain(NEEDS)
@@ -1166,10 +1192,10 @@ test('R9: a stored offer from an ended session is listed at the next session sta
 })
 
 test('R9: on his return Dan keeping what was built, or choosing the bigger one next, is its own kind of record and never a pick', KIT_SCOPE_LIVE, async ($, on) => {
-  const w = await awayWith($, on)
+  const w = await asleepWith($, on)
   await tool($, RELEASE, { offer: 'o1', path: FILE })
   wasBuilt(w)
-  w.tctl.place = undefined
+  w.tctl.asleep = false
   await end($, w)
   const call = await recommended($, 't1', 'keep', KEEP_WHY)
   w.ctl.answer = 'Build the bigger version too'
@@ -1185,10 +1211,10 @@ test('R9: on his return Dan keeping what was built, or choosing the bigger one n
 })
 
 test('keeping what was built closes the question', KIT_SCOPE_LIVE, async ($, on) => {
-  const w = await awayWith($, on)
+  const w = await asleepWith($, on)
   await tool($, RELEASE, { offer: 'o1', path: FILE })
   wasBuilt(w)
-  w.tctl.place = undefined
+  w.tctl.asleep = false
   await end($, w)
   w.ctl.answer = 'Stop at what was built (Recommended)'
   const r = await ask($, await recommended($, 't1', 'keep', KEEP_WHY))
@@ -1198,10 +1224,10 @@ test('keeping what was built closes the question', KIT_SCOPE_LIVE, async ($, on)
 })
 
 test('a released offer of no bigger version asks whether to keep it or look for a bigger one', KIT_SCOPE_LIVE, async ($, on) => {
-  const w = await awayWith($, on, NONE)
+  const w = await asleepWith($, on, NONE)
   await tool($, RELEASE, { offer: 'o1', path: FILE })
   wasBuilt(w)
-  w.tctl.place = undefined
+  w.tctl.asleep = false
   await end($, w)
   const call = await recommended($, 't1', 'keep', 'One retry has covered every refusal.')
   expect(call.questions).toEqual([
@@ -1209,7 +1235,7 @@ test('a released offer of no bigger version asks whether to keep it or look for 
       question: [
         'The job on 12-faster-report in app: look for a bigger version of it?',
         '',
-        `It was built as you asked on ${T0_DAY}, while you were away: Retry the nightly export once when the file server refuses it.`,
+        `It was built as you asked on ${T0_DAY}, while you slept: Retry the nightly export once when the file server refuses it.`,
         '',
         'No bigger version was offered then: one retry covers every refusal in 90 days of the export log, all of which cleared within a minute.',
         '',
@@ -1231,13 +1257,13 @@ test('a released offer of no bigger version asks whether to keep it or look for 
 // ---- What the store keeps of a question ----
 
 test('an answered question is removed from the store once it is as old as the store keeps things, and an unanswered one never is', KIT_SCOPE_LIVE, async ($, on) => {
-  const w = await awayWith($, on)
+  const w = await asleepWith($, on)
   await tool($, RELEASE, { offer: 'o1', path: FILE })
   await w.clock.advance((KEEP_DAYS + 30) * DAY)
   await again($, w, 's2')
   expect(owedKept(w)).toHaveLength(1)
   wasBuilt(w)
-  w.tctl.place = undefined
+  w.tctl.asleep = false
   await end($, w)
   w.ctl.answer = 'Stop at what was built (Recommended)'
   await ask($, await recommended($, 't1', 'keep', KEEP_WHY))

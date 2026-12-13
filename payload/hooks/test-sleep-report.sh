@@ -150,7 +150,7 @@ CUR="$SLEEPDIR/current.json"
 record g5 '["aaaa1111"]' "$CUR"
 NOW_ASLEEP=$((SINCE + 1000))
 note(){ HOME="$WORK/hm" SLEEP_REPORT_NOW_MS="${NOW:-$NOW_ASLEEP}" sleep_note "$1" "$CUR" "$NOW_ASLEEP" 1759800000; }
-out="$(note '{"kind":"question","by":"aaaa1111","repo":"o/r","issue":12,"text":"Should the cache be per account?","options":["Yes","No"]}' 2>&1)"; rc=$?
+out="$(note '{"kind":"question","by":"aaaa1111","repo":"o/r","issue":12,"text":"Should the cache be per account?","options":["Yes, one cache per account","No, one cache for all"],"recommended":"Yes, one cache per account","reason":"Accounts never share data."}' 2>&1)"; rc=$?
 check_eq "a note while asleep is written" 0 "$rc"
 has "the report is rendered after the note" "Should the cache be per account?" "$(report_of g5)"
 has "a question sits under its heading with its issue" "o/r#12" "$(report_of g5)"
@@ -213,7 +213,7 @@ has "#1279 a question left before bed says why" "o/r#14: Keep the old flag? (lef
 FYI3056='Build order for tonight: the schema change lands before the importer. This is not a question, nothing to answer.'
 note '{"kind":"question","by":"aaaa1111","repo":"o/r","text":"'"$FYI3056"'"}' >/dev/null 2>&1
 note '{"kind":"question","by":"aaaa1111","cwd":"/r/repo","questions":["'"$FYI3056"'"]}' >/dev/null 2>&1
-note '{"kind":"question","by":"aaaa1111","repo":"o/r","issue":41,"text":"Apply the migration in PR #52?","options":["Apply it","Leave it"]}' >/dev/null 2>&1
+note '{"kind":"question","by":"aaaa1111","repo":"o/r","issue":41,"text":"Apply the migration in PR #52?","options":["Apply it","Leave it"],"recommended":"Apply it","reason":"It is reviewed and green."}' >/dev/null 2>&1
 note '{"kind":"question","by":"aaaa1111","cwd":"/r/repo","questions":["Apply the  migration in PR #52?"]}' >/dev/null 2>&1
 note '{"kind":"question","by":"aaaa1111","cwd":"/r/repo","questions":["Merge #5 now? No decision needed on the rename."]}' >/dev/null 2>&1
 r5="$(report_of g5)"
@@ -232,6 +232,7 @@ has "#3056 review: a question with no words at all is still listed (L215)" "/r/o
 # #3056: the report and the morning pickers decide which notes are questions by one rule, held to one
 # set of cases both suites run (L83, L342). The mod's suite runs them against notAQuestion and
 # distinctQuestions; this runs the same cases against the report's own. Everything after each `=` is JSON.
+# #4734: the writer's check of a bedtime question is held to the before bed picker's the same way.
 QFIX="$DIR/../mods/scope-modes/tests/night-question-fixtures.ts"
 qfix_json(){ sed -n "/^export const $1 = /,/^]/p" "$QFIX" | sed "1s/^export const $1 = //"; }
 qfix_out="$(python3 -B -c '
@@ -239,8 +240,8 @@ import importlib.util, json, sys
 spec = importlib.util.spec_from_file_location("sleep_report", sys.argv[1])
 m = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(m)
-nq, dq = json.loads(sys.argv[2]), json.loads(sys.argv[3])
-print("cases %d" % (len(nq) + len(dq)))
+nq, dq, bq = json.loads(sys.argv[2]), json.loads(sys.argv[3]), json.loads(sys.argv[4])
+print("cases %d" % (len(nq) + len(dq) + len(bq)))
 for f in nq:
     got = m.not_a_question(f["text"], f.get("options"))
     if got != f["notAQuestion"]:
@@ -249,7 +250,11 @@ for f in dq:
     got = m.distinct_questions(f["questions"])
     if got != f["distinct"]:
         print("MISMATCH distinct_questions: %s (expected %s, got %s)" % (f["name"], json.dumps(f["distinct"]), json.dumps(got)))
-' "$PY" "$(qfix_json NOT_A_QUESTION_FIXTURES)" "$(qfix_json DISTINCT_FIXTURES)" 2>&1)"
+for f in bq:
+    got = m.bedtime_question_faults(f["note"])
+    if got != f["faults"]:
+        print("MISMATCH bedtime_question_faults: %s (expected %s, got %s)" % (f["name"], json.dumps(f["faults"]), json.dumps(got)))
+' "$PY" "$(qfix_json NOT_A_QUESTION_FIXTURES)" "$(qfix_json DISTINCT_FIXTURES)" "$(qfix_json BEDTIME_QUESTION_FIXTURES)" 2>&1)"
 check_eq "#3056 the shared question cases read as JSON, every one" "cases $(grep -c '"name": ' "$QFIX")" "$(printf '%s\n' "$qfix_out" | grep '^cases ')"
 check_eq "#3056 the report decides every shared question case as the pickers do" "" "$(printf '%s\n' "$qfix_out" | grep -v '^cases ')"
 
@@ -348,6 +353,28 @@ out="$(note '{"kind":"question","repo":"o/r","issue":12,"text":"Which copy?","op
 check_eq "#1771 one answer, a blank and the same answer again is refused" 1 "$rc"
 out="$(note '{"kind":"question","repo":"o/r","issue":12,"text":"Which copy?","options":"Short or Long"}' 2>&1)"; rc=$?
 check_eq "#1771 options that are not a list are refused" 1 "$rc"
+# #4734: a bedtime question is a question Dan can answer, with answers that each say what picking it
+# does, and the one the session thinks best marked with why. Each refusal names every field to fix,
+# so the session can write it again in one go.
+GOOD4734='"options":["Keep the short copy","Use the long copy"],"recommended":"Keep the short copy","reason":"It fits on one line."'
+out="$(note '{"kind":"question","repo":"o/r","issue":12,"text":"Which copy?","options":["Keep the short copy","Use the long copy"]}' 2>&1)"; rc=$?
+check_eq "#4734 a question with answers and no recommendation is refused" 1 "$rc"
+has "#4734 naming the recommended answer and its reason as what it needs" "recommended must name the answer you think best, with reason as one line of why" "$out"
+has "#4734 and the preference it may give in place of one" "preference as true" "$out"
+out="$(note '{"kind":"question","repo":"o/r","issue":12,"text":"The copy is ready for your sign off.",'"$GOOD4734"'}' 2>&1)"; rc=$?
+check_eq "#4734 a status line noted as a question is refused" 1 "$rc"
+has "#4734 saying a question mark must end it or one of its sentences" "with a question mark ending it or one of its sentences" "$out"
+has "#4734 and where information for Dan goes instead" "kind finding" "$out"
+out="$(note '{"kind":"question","repo":"o/r","issue":12,"text":"How many agents may run?","options":["5","4"],"recommended":"4","reason":"It is the rule."}' 2>&1)"; rc=$?
+check_eq "#4734 bare answers that say nothing of what happens are refused" 1 "$rc"
+has "#4734 naming the answers that say nothing" 'each answer must say what happens if Dan picks it, and "5", "4" do not' "$out"
+out="$(note '{"kind":"question","repo":"o/r","issue":12,"text":"Which copy?","options":["Keep the short copy","Use the long copy"],"recommended":"The medium copy"}' 2>&1)"; rc=$?
+check_eq "#4734 a recommended answer not among the answers, with no reason, is refused" 1 "$rc"
+has "#4734 naming the answer it named" 'recommended must be one of the options word for word, got "The medium copy"' "$out"
+has "#4734 and the missing reason in the same refusal" "reason must say in one line why the recommended answer is best" "$out"
+out="$(note '{"kind":"question","repo":"o/r","issue":12,"text":"Which copy?","options":["Keep the short copy","Use the long copy"],"recommended":"Keep the short copy","reason":"It fits.","preference":true}' 2>&1)"; rc=$?
+check_eq "#4734 a recommendation and a preference both are refused" 1 "$rc"
+has "#4734 saying to give one" "give one or the other" "$out"
 check_eq "no refused note was written" "$before" "$(notes_of g5 | wc -l | tr -d ' ')"
 # What may still go without: a question naming no issue (a refused question, #841, and a repository
 # closed for the night, #843), which no dialog asks; and one the before bed round left, which says
@@ -356,8 +383,14 @@ note '{"kind":"question","cwd":"/r","questions":["Merge PR #31?"]}' >/dev/null 2
 check_eq "#1771 a question naming no issue needs no options" 0 "$rc"
 note '{"kind":"question","repo":"o/r","issue":14,"text":"Which copy?","why":"you skipped it"}' >/dev/null 2>&1; rc=$?
 check_eq "#1771 a question the before bed round left, with why, needs no options" 0 "$rc"
-note '{"kind":"question","repo":"o/r","issue":12,"text":"Which copy?","options":["Short","Long"]}' >/dev/null 2>&1; rc=$?
-check_eq "#1771 a question with two answers is written" 0 "$rc"
+note '{"kind":"question","repo":"o/r","issue":12,"text":"Which copy?",'"$GOOD4734"'}' >/dev/null 2>&1; rc=$?
+check_eq "#4734 a question with two answers, the one recommended and why, is written" 0 "$rc"
+check_eq "#4734 the note keeps its recommended answer and reason for the picker" "Keep the short copy|It fits on one line." \
+  "$(notes_of g5 | tail -1 | python3 -c 'import json,sys; j=json.load(sys.stdin); print("%s|%s" % (j["recommended"], j["reason"]))')"
+note '{"kind":"question","repo":"o/r","issue":12,"text":"Which color should the band be?","options":["A deep blue band","A dark gray band"],"preference":true}' >/dev/null 2>&1; rc=$?
+check_eq "#4734 a choice that is only Dan's preference, saying so in place of a recommendation, is written" 0 "$rc"
+note '{"kind":"question","repo":"o/r","issue":12,"text":"Key by folder, by branch, or by both? A branch can move between folders.",'"$GOOD4734"'}' >/dev/null 2>&1; rc=$?
+check_eq "#4734 a question with its context after the question mark is written" 0 "$rc"
 before="$(notes_of g5 | wc -l | tr -d ' ')"
 out="$(HOME="$WORK/hm" sleep_note '{"kind":"finding","text":"late"}' "$CUR" "$((SINCE + 86400000))" 1759800000 2>&1)"; rc=$?
 check_eq "a note when the Mac is not asleep is refused" 1 "$rc"

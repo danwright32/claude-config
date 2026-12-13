@@ -19,6 +19,11 @@ suite_deadline_arm || exit $?
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LIB="$DIR/lib/merge-turn.sh"
+. "$DIR/lib/hang-wait.sh" && . "$DIR/lib/fifo-gate.sh" || {
+  echo "FAIL: $(basename "$0"): lib/hang-wait.sh or lib/fifo-gate.sh could not be read, so its gates would have no ceiling."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
 WORKDIR="$(mktemp -d)"
 trap 'rm -rf "$WORKDIR"' EXIT
 
@@ -188,9 +193,10 @@ check_eq "#1515 a number once given is not given again" "3" "$c"
 #    They are held together by fifos, so nothing here waits on a clock.
 # =================================================================================================
 reset
-mkfifo "$WORKDIR/report" "$WORKDIR/look" "$WORKDIR/done"
+fifo_gate_make "$WORKDIR/report" "$WORKDIR/look" "$WORKDIR/done"
 exec 4<>"$WORKDIR/report" 5<>"$WORKDIR/look" 6<>"$WORKDIR/done"
 N=6
+racers=""
 for i in 1 2 3 4 5 6; do
   bash -c '
     . "$1"; turn_open acme/widget; turn_join "$2" 1000 || { echo "join-failed" > "$3/report"; exit 1; }
@@ -200,21 +206,30 @@ for i in 1 2 3 4 5 6; do
     echo "mine $TURN_MINE $TURN_TICKET" > "$3/report"
     read -r _ < "$3/done"
   ' racer "$LIB" "$i" "$WORKDIR" &
+  racers="$racers $!"
 done
-tickets=""; for _ in 1 2 3 4 5 6; do read -r line <&4; tickets="$tickets ${line#ticket }"; done
+# The waits on the claimants are bounded by the hang ceiling and name their step (lib/fifo-gate.sh,
+# claude-config#5000), so a claimant that never reports fails here rather than at the deadline.
+tickets=""
+for _ in 1 2 3 4 5 6; do
+  fifo_gate_wait 4 "#1515 racing claimants: waiting for six places" || { bad "#1515 racing claimants: not every claimant reported its place"; break; }
+  tickets="$tickets ${FIFO_GATE_LINE#ticket }"
+done
 distinct="$(printf '%s\n' $tickets | sort -u | grep -c .)"
 check_eq "#1515 six racing claimants get six different places" "$N" "$distinct"
 check_eq "#1515 numbered one to six" "1 2 3 4 5 6" "$(printf '%s\n' $tickets | sort -n | tr '\n' ' ' | sed 's/ $//')"
 for _ in 1 2 3 4 5 6; do printf 'go\n' >&5; done
 holders=0; holder_ticket=""
 for _ in 1 2 3 4 5 6; do
-  read -r line <&4
-  case "$line" in "mine 1 "*) holders=$((holders + 1)); holder_ticket="${line#mine 1 }" ;; esac
+  fifo_gate_wait 4 "#1515 racing claimants: waiting for six looks" || { bad "#1515 racing claimants: not every claimant reported its look"; break; }
+  case "$FIFO_GATE_LINE" in "mine 1 "*) holders=$((holders + 1)); holder_ticket="${FIFO_GATE_LINE#mine 1 }" ;; esac
 done
 check_eq "#1515 exactly one of the six holds the turn" "1" "$holders"
 check_eq "#1515 and it is the first place" "1" "$holder_ticket"
 for _ in 1 2 3 4 5 6; do printf 'go\n' >&6; done
-wait
+for p in $racers; do
+  fifo_gate_reap "$p" "#1515 racing claimants: waiting for each claimant to end" || bad "#1515 racing claimants: claimant $p did not end cleanly"
+done
 exec 4>&- 5>&- 6>&-
 
 # =================================================================================================
@@ -498,6 +513,58 @@ turn_look 1003 3600
 turn_line_moved "$seen_head" "$seen_ahead"; rc=$?
 check_eq "turn_line_moved: the turn passing is movement" "0" "$rc"
 check_eq "turn_line_moved fixture: and the turn is now this run's" "1" "$TURN_MINE"
+
+# turn_line: every ticket, held or waiting, for a reader outside the line (claude-config#4676). A
+# ticket holds only while its mark names its own pid; a mark left by an earlier ticket naming
+# another pid does not make it hold, and the reader writes nothing.
+reset
+other_joins acme/widget 1 1000 "$LIVE" "$LIVE_START" >/dev/null
+other_joins acme/widget 2 1001 "$DEAD" "gone" >/dev/null
+other_joins acme/widget 3 1002 "$LIVE" "$LIVE_START" >/dev/null
+check_eq "turn_line: before anyone looks, no ticket holds, and a dead run's ticket is listed too" "waits $LIVE 1000|waits $DEAD 1001|waits $LIVE 1002" \
+  "$( ( turn_open acme/widget; turn_line ) | paste -sd '|' - )"
+observer_looks 1003 >/dev/null
+printf '1000 %s\n' "$DEAD" > "$MWR_TURN_DIR/acme/widget/3.head"
+check_eq "turn_line: the ticket a look marked holds, and a mark naming another pid holds nothing" \
+  "held $LIVE 1000|waits $LIVE 1002" "$( ( turn_open acme/widget; turn_line ) | paste -sd '|' - )"
+check_eq "turn_line fixture: the look passed over the dead run's ticket" "" "$(ls "$MWR_TURN_DIR/acme/widget" | grep -x 2)"
+printf 'pr 4\npid 77\n' > "$MWR_TURN_DIR/acme/widget/4"
+before="$(ls -l "$MWR_TURN_DIR/acme/widget" | sort)"
+check_eq "turn_line: a field left empty is written -, so every line keeps three words" \
+  "held $LIVE 1000|waits $LIVE 1002|waits 77 -" "$( ( turn_open acme/widget; turn_line ) | paste -sd '|' - )"
+check_eq "turn_line: reading the line changes nothing in it" "$before" "$(ls -l "$MWR_TURN_DIR/acme/widget" | sort)"
+
+# THE HOLDER'S HINT (claude-config#4772). The holder writes the head it has brought up to date with
+# the base beside its ticket, so the run next in line can start testing ahead at once, from the queue
+# on this Mac, rather than at its next look at GitHub. The hint is removed on every path that
+# removes its ticket, so a hint never outlives the ticket it belongs to.
+reset
+turn_open acme/widget; turn_join 7 1000 >/dev/null
+turn_hint_write 1111111111111111111111111111111111111111
+check_eq "#4772 the holder's hint is read back by its ticket" "1111111111111111111111111111111111111111" "$(turn_hint_read "$TURN_TICKET")"
+check_eq "#4772 a ticket with no hint reads as none" "" "$(turn_hint_read 99)"
+turn_hint_write 2222222222222222222222222222222222222222
+check_eq "#4772 a newer head replaces the hint" "2222222222222222222222222222222222222222" "$(turn_hint_read "$TURN_TICKET")"
+check_eq "#4772 the hint is not a ticket in the line" "$TURN_TICKET" "$(turn_tickets | paste -sd ' ' -)"
+hint_ticket="$TURN_TICKET"
+turn_leave
+check_eq "#4772 leaving removes the hint with the ticket" "no" "$([ -e "$MWR_TURN_DIR/acme/widget/$hint_ticket.updated" ] && echo yes || echo no)"
+# A dead holder's ticket is passed over, and its hint goes with it.
+reset
+t_dead="$(other_joins acme/widget 1 1000 "$DEAD" gone)"
+printf '3333333333333333333333333333333333333333\n' > "$MWR_TURN_DIR/acme/widget/$t_dead.updated"
+observer_looks 1001 >/dev/null
+check_eq "#4772 a dead run's hint is removed with its ticket" "no" "$([ -e "$MWR_TURN_DIR/acme/widget/$t_dead.updated" ] && echo yes || echo no)"
+# A holder past its bound is passed over by a waiter, and its hint goes with it.
+reset
+t_old="$(other_joins acme/widget 1 1000 "$LIVE" "$LIVE_START")"
+printf '4444444444444444444444444444444444444444\n' > "$MWR_TURN_DIR/acme/widget/$t_old.updated"
+t_wait="$(other_joins acme/widget 2 1001 "$LIVE" "$LIVE_START")"
+waiter_looks "$t_wait" 1002 9000 >/dev/null
+check_eq "#4772 a holder passed over for its bound loses its hint with its ticket" "no" "$([ -e "$MWR_TURN_DIR/acme/widget/$t_old.updated" ] && echo yes || echo no)"
+# A hint that is not a commit is read as none.
+printf 'not a commit\n' > "$MWR_TURN_DIR/acme/widget/$t_wait.updated"
+check_eq "#4772 a hint that is not a commit reads as none" "" "$(turn_hint_read "$t_wait")"
 
 echo
 echo "passed: $pass, failed: $fail"

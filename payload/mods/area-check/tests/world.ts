@@ -120,6 +120,8 @@ export const world = ($: unknown, on: On, init: Init = {}) => {
   const ctl: {
     answer?: string | 'afk'
     asleep?: boolean
+    /** scope-modes' sleepNote throws, as it does when sleep_note refuses the note. */
+    noteFails?: boolean
     away?: boolean
     issues: Issue[]
     gh: (env?: Record<string, string>) => Run | 'slow'
@@ -335,6 +337,7 @@ export const world = ($: unknown, on: On, init: Init = {}) => {
       if (argv[1] === 'isAsleep') return answer(ok(JSON.stringify(!!ctl.asleep)))
       if (argv[1] === 'sleepNote') {
         if (!ctl.asleep) return answer(ok(JSON.stringify({ isNoted: false })))
+        if (ctl.noteFails) return answer({ exitCode: 1, stdout: '', stderr: 'sleep_note: not written: a question about an issue is asked before bed, so it was not written' })
         notes.push(input)
         return answer(ok(JSON.stringify({ isNoted: true })))
       }

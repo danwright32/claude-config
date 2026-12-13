@@ -1624,6 +1624,17 @@ test('#3990: a setting that names a program for git to run is held before any wo
     ['git --config-env=core.fsmonitor=FSM status', `(--config-env core.fsmonitor) ${NAMES} from a variable (FSM) whose value the guard could not read`],
     ['git --config-env core.fsmonitor=FSM status', `(--config-env core.fsmonitor) ${NAMES} from a variable (FSM) whose value the guard could not read`],
     ['git --config-env=core.pager=PAGER lg', `(--config-env core.pager) ${NAMES} from a variable (PAGER) whose value the guard could not read`],
+    // git takes the value of --config-env or --attr-source as a word of its own, so a setting
+    // written after such a pair is still one of the command's (#4120).
+    ["FSM='git merge other-branch #' git --config-env core.fsmonitor=FSM status", `(--config-env core.fsmonitor) ${NAMES}`, GIT],
+    ["X=1 FSM='git merge other-branch #' git --config-env user.name=X --config-env core.fsmonitor=FSM status", `(--config-env core.fsmonitor) ${NAMES}`, GIT],
+    ["X=1 git --config-env user.name=X -c core.fsmonitor='git merge other-branch #' status", `(-c core.fsmonitor) ${NAMES}`, GIT],
+    ["FSM='git merge other-branch #' git --attr-source HEAD --config-env core.fsmonitor=FSM status", `(--config-env core.fsmonitor) ${NAMES}`, GIT],
+    ["FSM='git merge other-branch #' git --attr-source HEAD --config-env=core.fsmonitor=FSM status", `(--config-env core.fsmonitor) ${NAMES}`, GIT],
+    ["git --attr-source HEAD -c core.fsmonitor='git merge other-branch #' status", `(-c core.fsmonitor) ${NAMES}`, GIT],
+    // The same written in one word each, held as it was.
+    ["FSM='git merge other-branch #' git --attr-source=HEAD --config-env=core.fsmonitor=FSM status", `(--config-env core.fsmonitor) ${NAMES}`, GIT],
+    ["git --attr-source=HEAD -c core.fsmonitor='git merge other-branch #' status", `(-c core.fsmonitor) ${NAMES}`, GIT],
     ['git -c core.fsmonitor="$FSM" status', `(-c core.fsmonitor) ${NAMES}`, FILLED],
     ['git -c core.pager="$PAGER" log', `(-c core.pager) ${NAMES}`, FILLED],
     ['git -c core.editor="$(echo git merge other-branch)" commit --allow-empty', `(-c core.editor) ${NAMES}`, FILLED],
@@ -7519,7 +7530,7 @@ function buildScreen(variant) {
 JS
   printf '{"open": {"Tue": 42, "Wed": 17}}\n' > "$CH/fixture.json"
   cat > "$CH/settled.json" <<'JSON'
-{"title": "Chain", "builder": "builder.js", "fixture": "fixture.json",
+{"title": "Chain", "howFar": {"none": "A fixture design, with no further direction to take it in"}, "builder": "builder.js", "fixture": "fixture.json",
  "chrome": {"captured": "chrome.html", "from": "the fixture app, 2026-10-19", "slot": "#main", "width": 600},
  "frames": [{"id": "f1", "title": "Tuesday", "width": 600, "height": 200, "variant": {"day": "Tue"}},
             {"id": "f2", "title": "Wednesday", "width": 600, "height": 200, "variant": {"day": "Wed"}}],
@@ -7601,7 +7612,7 @@ function buildScreen(variant) {
 JS
   printf '{"open": {"Tue": 42, "Wed": 17}}\n' > "$MC/fixture.json"
   cat > "$MC/settled.json" <<'JSON'
-{"title": "Lead validation", "builder": "builder.js", "fixture": "fixture.json",
+{"title": "Lead validation", "howFar": {"none": "A fixture design, with no further direction to take it in"}, "builder": "builder.js", "fixture": "fixture.json",
  "chromes": [{"name": "edit", "captured": "edit.html", "from": "the fixture app, edit mode, 2026-10-22", "slot": "#main", "width": 600},
              {"name": "view", "captured": "view.html", "from": "the fixture app, view mode, 2026-10-22", "slot": "#card", "width": 600}],
  "frames": [{"id": "f1", "title": "The panel, editing", "chrome": "edit", "width": 600, "height": 200, "variant": {"day": "Tue"}},

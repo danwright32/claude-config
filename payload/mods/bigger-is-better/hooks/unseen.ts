@@ -73,6 +73,18 @@ export async function mayChange($: EngineInterface, c: Ran, cwd: string, home: s
 /** What a command ran in a folder mod-kit could not follow comes to: nowhere git can be asked about it. */
 const UNFOLLOWED = Symbol('unfollowed')
 
+/**
+ * The folder a git command acts in: where its -C points, read from the folder the command runs in,
+ * or that folder. Null where the command runs in a folder mod-kit could not follow and its -C does
+ * not name one from the root.
+ */
+export const gitFolder = (git: { dir?: string | undefined }, c: Ran, cwd: string): string | null => {
+  if (git.dir?.startsWith('/')) return git.dir
+  if (c.folder === null) return null
+  const ran = c.folder ?? cwd
+  return git.dir === undefined ? ran : `${ran}/${git.dir}`
+}
+
 // Where git is asked after one command: a folder, null where the command calls for no reading, or
 // UNFOLLOWED where it may have changed a file and the folder it ran in is not known. That folder
 // is never taken to be the session's.
@@ -80,10 +92,7 @@ async function readAfter($: EngineInterface, c: Ran, cwd: string, home: string):
   const git = await $.modkit.git({ words: c.words, ...(c.env !== undefined ? { env: c.env } : {}) })
   if (git !== undefined) {
     if (git.sub === undefined || GIT_READS.has(git.sub)) return null
-    if (git.dir?.startsWith('/')) return git.dir
-    if (c.folder === null) return UNFOLLOWED
-    const ran = c.folder ?? cwd
-    return git.dir === undefined ? ran : `${ran}/${git.dir}`
+    return gitFolder(git, c, cwd) ?? UNFOLLOWED
   }
   if (!(await mayChange($, c, cwd, home))) return null
   return c.folder === null ? UNFOLLOWED : (c.folder ?? cwd)

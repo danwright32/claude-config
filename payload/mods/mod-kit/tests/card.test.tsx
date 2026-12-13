@@ -337,7 +337,7 @@ test('where a checkout stands is shared as $.modkit.branch: null in no checkout,
     const sub = e.argv.slice(3).join(' ')
     if (sub === 'branch --show-current') return out('41-header\n')
     if (sub === 'worktree list --porcelain') return out('worktree /tmp/repo\nHEAD a\n')
-    if (sub.startsWith('rev-parse --path-format=absolute')) return out('/tmp/repo/.git/HEAD\n/tmp/repo/.git/refs/remotes/origin/HEAD\n')
+    if (sub.startsWith('rev-parse --path-format=absolute')) return out('/tmp/repo/.git/HEAD\n/tmp/repo/.git/refs/remotes/origin/HEAD\n/tmp/repo/.git/reftable/tables.list\n/tmp/repo/.git\n')
     return out('origin/main\n')
   })
   // The files the answer stands on (#4469), as the engine's own $.fs reads them.
@@ -352,7 +352,7 @@ test('where a checkout stands is shared as $.modkit.branch: null in no checkout,
   expect(JSON.parse(String(await ask('/tmp/repo/app/page.tsx')))).toEqual(answer)
   expect(runs.map(r => r.argv).sort()).toEqual([
     'git -C /tmp/repo branch --show-current',
-    'git -C /tmp/repo rev-parse --path-format=absolute --git-path HEAD --git-path refs/remotes/origin/HEAD',
+    'git -C /tmp/repo rev-parse --path-format=absolute --git-path HEAD --git-path refs/remotes/origin/HEAD --git-path reftable/tables.list --git-common-dir',
     'git -C /tmp/repo symbolic-ref --short refs/remotes/origin/HEAD',
     'git -C /tmp/repo worktree list --porcelain',
   ])

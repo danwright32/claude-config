@@ -632,7 +632,7 @@ mkdir -p "$DEP"
 cp "$RUNNER" "$DEP/run-all-tests.sh"
 # The libraries it cannot run without, as an installed copy always has them beside it (#1948,
 # #2156: the list of throwaway records every suite is handed).
-python3 "$DIR/lib/install-hook-libs.py" "$DIR/lib" "$DEP/lib" whole-number.sh suite-isolation.sh pid-lock.sh >/dev/null \
+python3 "$DIR/lib/install-hook-libs.py" "$DIR/lib" "$DEP/lib" whole-number.sh suite-isolation.sh pid-lock.sh run-clock.sh >/dev/null \
   || check "#2204 the runner's helpers could be installed with what they source" "the install refused"
 mk_suite "$DEP" plain 0
 mk_notrun_suite "$DEP" auditsrepo "needs the repository, and there is none here"
@@ -3069,6 +3069,42 @@ out_fl2="$(HOOK_TESTS_TIMINGS= HOOK_TESTS_FLAKE_RECHECK=1 bash "$RUNNER" "$FL" 2
 case "$out_fl2" in
   *FLAKY*) check "#245 a suite that fails twice is not called a flake" "out=$out_fl2" ;;
   *) [ "$code_fl2" -ne 0 ]        && check "#245 a suite that fails twice is not called a flake" ok        || check "#245 a suite that fails twice is not called a flake" "exit=$code_fl2" ;;
+esac
+
+# Under GitHub Actions a red run names its failed suites in one annotation on the job, FLAKY where
+# the recheck passed, which the merge helper reads instead of the log (claude-config#4777). Outside
+# Actions it prints none, and a green run prints none either.
+FN="$TMPROOT/failed-note"; FN_MARK="$TMPROOT/failed-note-marker"
+mk_suite "$FN" solid 1
+mk_suite "$FN" fine 0
+{
+  printf '#!/usr/bin/env bash\n'
+  printf 'if [ -e "%s" ]; then echo "SUITE-RESULT passed=1 failed=0"; exit 0; fi\n' "$FN_MARK"
+  printf 'touch "%s"\n' "$FN_MARK"
+  printf 'echo "FAIL: it failed the first time only"\n'
+  printf 'echo "SUITE-RESULT passed=0 failed=1"\n'
+  printf 'exit 1\n'
+} > "$FN/test-flaky.sh"
+chmod +x "$FN/test-flaky.sh"
+rm -f "$FN_MARK"
+out_fn="$(GITHUB_ACTIONS=true HOOK_TESTS_DEADLINE="$(( $(date +%s) + 3600 ))" HOOK_TESTS_TIMINGS= HOOK_TESTS_FLAKE_RECHECK=1 bash "$RUNNER" "$FN" 2>&1)"; code_fn=$?
+fn_note="$(printf '%s\n' "$out_fn" | grep '^::error title=Suites failed::' || true)"
+check_eq_fn(){ if [ "$2" = "$3" ]; then check "$1" ok; else check "$1" "expected '$2', got '$3'; out=$out_fn"; fi; }
+check_eq_fn "#4777 a red run under Actions prints one note naming its failed suites" 1 "$(printf '%s' "$fn_note" | grep -c . || true)"
+check_eq_fn "#4777 one suite a line, FLAKY where the recheck passed, and never a suite that passed" \
+  "$(printf 'test-flaky.sh FLAKY\ntest-solid.sh')" "$(printf '%s' "${fn_note#*::error title=Suites failed::}" | sed 's/%0A/\n/g' | tail -n +2 | sort)"
+[ "$code_fn" -ne 0 ] && check "#4777 and the run is still red" ok || check "#4777 and the run is still red" "exit=$code_fn"
+rm -f "$FN_MARK"
+out_fn2="$(env -u GITHUB_ACTIONS HOOK_TESTS_TIMINGS= HOOK_TESTS_FLAKE_RECHECK=1 bash "$RUNNER" "$FN" 2>&1)"
+case "$out_fn2" in
+  *"::error title=Suites failed"*) check "#4777 outside Actions the run prints no note" "out=$out_fn2" ;;
+  *) check "#4777 outside Actions the run prints no note" ok ;;
+esac
+rm -f "$FN/test-solid.sh" "$FN/test-flaky.sh"
+out_fn3="$(GITHUB_ACTIONS=true HOOK_TESTS_DEADLINE="$(( $(date +%s) + 3600 ))" HOOK_TESTS_TIMINGS= bash "$RUNNER" "$FN" 2>&1)"
+case "$out_fn3" in
+  *"::error title=Suites failed"*) check "#4777 a green run under Actions prints no note" "out=$out_fn3" ;;
+  *) check "#4777 a green run under Actions prints no note" ok ;;
 esac
 
 # ---------------------------------------------------------------------------

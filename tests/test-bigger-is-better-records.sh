@@ -37,13 +37,15 @@ fi
 
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/test-bigger-is-better-records.XXXXXX")"
 trap 'chmod -R u+rwx "$TMP" 2>/dev/null; rm -rf "$TMP"' EXIT
-EXPECTED=19
+EXPECTED=22
 
 cat >"$TMP/run.mjs" <<'JS'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync, chmodSync, rmSync, symlinkSync, lstatSync } from 'node:fs'
-const [recordsPath, base] = process.argv.slice(2)
+import { mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync, chmodSync, rmSync, symlinkSync, lstatSync, realpathSync } from 'node:fs'
+const [recordsPath, base, casesPath] = process.argv.slice(2)
 const R = await import(recordsPath)
+// The cases the test world's stand ins for the two page programs are held to.
+const F = await import(casesPath)
 const { DECISIONS, EVENTS, ERRORS, ROTATE_BYTES, ROTATE_SCRIPT, appendArgv, lineOf, linesIn, readArgv, recordFolder, rotateArgv } = R
 const say = (name, ok, evidence) => console.log(ok ? `PASS\t${name}` : `FAIL\t${name}\t${evidence}`)
 const unmeasured = (name, why) => console.log(`UNMEASURED\t${name}\t${why}`)
@@ -309,10 +311,76 @@ const seeded = () => {
     R.PAGE_OVER > 1 && R.PAGE_OVER !== R.PAGE_ABSENT && Buffer.byteLength(page) <= most && own.status === 0 && own.stdout === page && at.status === 0 && at.stdout === 'x'.repeat(most) && isOver(over) && isOver(far) && isOver(endless) && put,
     `over=${R.PAGE_OVER} most=${most} page=${Buffer.byteLength(page)}b own=${size(own)} at=${size(at)} over=${size(over)} far=${size(far)} endless=${size(endless)} signal=${endless.signal} put=${put}`)
 }
+{
+  // The search of a file for the guard's mark, on this machine's own grep, which bounds how often a
+  // pattern may repeat: the line a page is marked on comes back whole from a file of any size and
+  // any bytes, a file with no mark prints nothing and is no failure, a file that cannot be read is
+  // a failure and never a file with no mark, and a path with no file at it exits as absent. A copy
+  // of a page is read through the same bounded read as the page itself.
+  n++
+  const h = home()
+  const MARK = 'bigger-is-better-offer'
+  const line = `<meta name="${MARK}" content="${'o'.repeat(80)}">`
+  const put = (name, bytes) => {
+    writeFileSync(`${h}/${name}`, bytes)
+    return `${h}/${name}`
+  }
+  const got = (r) => `${r.status}:${JSON.stringify((r.stdout ?? '').slice(0, 160))}:${(r.stderr ?? '').trim().slice(0, 80)}`
+  const marked = run(R.marksArgv(put('marked.html', Buffer.concat([Buffer.from(`<!DOCTYPE html>\n<head>\n${line}\n</head>\n<p>`), Buffer.from([0xff, 0xfe, 0x00]), Buffer.from('</p>\n')])), MARK))
+  const plain = run(R.marksArgv(put('plain.html', '<p>no mark here</p>\n'), MARK))
+  const big = run(R.marksArgv(put('big.html', `${'x'.repeat(3_000_000)}\n${line}\n${'y'.repeat(3_000_000)}`), MARK))
+  const shut = put('shut.html', `${line}\n`)
+  chmodSync(shut, 0o000)
+  // Root reads a file whatever its mode, so there the unreadable file cannot be made and is not judged.
+  const unread = process.getuid?.() === 0 ? { status: 2, stdout: '', stderr: 'not judged as root' } : run(R.marksArgv(shut, MARK))
+  const absent = run(R.marksArgv(`${h}/absent.html`, MARK))
+  const folder = run(R.marksArgv(h, MARK))
+  const page = `${line}\n<main>café</main>\n`
+  const copy = put('copy.html', page)
+  const whole = run(R.copyReadArgv(copy, R.pageMost(page)))
+  const over = run(R.copyReadArgv(put('long.html', 'x'.repeat(R.pageMost(page) + 1)), R.pageMost(page)))
+  const gone = run(R.copyReadArgv(`${h}/absent.html`, R.pageMost(page)))
+  say("the search of a file for the guard's mark runs on this machine's grep and prints the marked line whole, from a file of any size or bytes, nothing for a file with no mark, fails for a file it cannot read, and exits as absent where no file is; and a copy of a page is read whole, as over, or as absent",
+    marked.status === 0 && marked.stdout === `${line}\n` && plain.status === 0 && plain.stdout === '' && big.status === 0 && big.stdout === `${line}\n`
+      && unread.status !== 0 && unread.status !== R.PAGE_ABSENT && unread.stdout === ''
+      && absent.status === R.PAGE_ABSENT && folder.status === R.PAGE_ABSENT && whole.status === 0 && whole.stdout === page && over.status === R.PAGE_OVER && over.stdout === '' && gone.status === R.PAGE_ABSENT,
+    `marked=${got(marked)} plain=${got(plain)} big=${got(big)} unread=${got(unread)} absent=${got(absent)} folder=${got(folder)} whole=${got(whole)} over=${got(over)} gone=${got(gone)}`)
+}
+{
+  // The same search, held to the cases the test world's stand in for it is held to
+  // (tests/page-programs.fixture.ts): a mark is read wherever a meta tag names it, across line
+  // ends, and what is printed is what the text route's own reading of a mark is made on.
+  n++
+  const h = home()
+  const wrong = []
+  for (const [i, c] of F.MARK_CASES.entries()) {
+    const file = `${h}/case-${i}.html`
+    writeFileSync(file, c.text)
+    const r = run(R.marksArgv(file, F.MARK))
+    const want = c.prints.map(p => `${p}\n`).join('')
+    if (r.status !== 0 || r.stdout !== want) wrong.push(`${c.name}: ${r.status}:${JSON.stringify((r.stdout ?? '').slice(0, 200))}:${(r.stderr ?? '').trim().slice(0, 80)}`)
+  }
+  say(`the search of a file for the guard's mark prints, on this machine's grep, what each of the ${F.MARK_CASES.length} cases the test world's stand in is held to says it prints`, F.MARK_CASES.length >= 10 && wrong.length === 0, wrong.join(' | '))
+}
+{
+  // The read of where paths really are, on this machine's own shell and disk, held to the cases the
+  // test world's stand in is held to: a link is followed wherever in the path it stands, a step
+  // back is taken from where the link points, and a path nothing is at comes back as it was sent.
+  n++
+  const b = realpathSync(home())
+  for (const d of F.REAL_CASES.folders) mkdirSync(`${b}/${d}`, { recursive: true })
+  for (const f of F.REAL_CASES.files) writeFileSync(`${b}/${f}`, 'x')
+  for (const [name, to] of F.REAL_CASES.links) symlinkSync('fromBase' in to ? `${b}/${to.fromBase}` : to.beside, `${b}/${name}`)
+  const r = run(R.realArgv(F.REAL_CASES.cases.map(([path]) => `${b}/${path}`)))
+  const printed = (r.stdout ?? '').split('\n').slice(0, -1)
+  const wrong = F.REAL_CASES.cases.map(([path, real], i) => (printed[i] !== undefined && R.plain(printed[i]) === `${b}/${real}` ? '' : `${path}: ${printed[i]}`)).filter(Boolean)
+  say(`the read of where paths really are prints one line a path and, on this machine's shell and disk, where each of the ${F.REAL_CASES.cases.length} cases the test world's stand in is held to says it is`,
+    r.status === 0 && printed.length === F.REAL_CASES.cases.length && wrong.length === 0, `status=${r.status} lines=${printed.length} stderr=${(r.stderr ?? '').trim().slice(0, 120)} wrong=${wrong.join(' | ')}`)
+}
 console.log(`DONE\t${n}`)
 JS
 
-out="$(node --experimental-strip-types --no-warnings "$TMP/run.mjs" "$ROOT/payload/mods/bigger-is-better/hooks/records.ts" "$TMP" 2>&1)"; rc=$?
+out="$(node --experimental-strip-types --no-warnings "$TMP/run.mjs" "$ROOT/payload/mods/bigger-is-better/hooks/records.ts" "$TMP" "$ROOT/payload/mods/bigger-is-better/tests/page-programs.fixture.ts" 2>&1)"; rc=$?
 if [ "$rc" -ne 0 ]; then
   check "the record calls ran under node" "exit=$rc out=$out"
 else

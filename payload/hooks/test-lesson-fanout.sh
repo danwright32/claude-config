@@ -7,7 +7,8 @@
 #   LESSON_FANOUT_SYNC_TOOL    a fake claude-sync answering `lesson Lnnn` from fixtures
 #   LESSON_FANOUT_HELPERS_DIR  fake ensure-priority-labels.sh and ensure-milestone.sh
 #   CLAUDE_HOME                a temp dir, so the ledger it writes is this suite's own
-#   LESSON_FANOUT_RATE_FLOOR and LESSON_FANOUT_LIST_LIMIT  unset, so the script's defaults apply
+#   GH_ALLOWANCE_FLOOR and LESSON_FANOUT_LIST_LIMIT  unset, so the defaults apply
+#   GH_ALLOWANCE_STATE_DIR     a temp dir, so the allowance stop a run writes is this suite's own
 # The fake gh records every call with the token it was given, so the tests can assert which
 # account each write went out as and that no write happened on the paths that must refuse.
 set -uo pipefail
@@ -45,6 +46,10 @@ cat >"$TMP/bin/gh" <<'STUB'
 #!/usr/bin/env bash
 # Answers from files under $FAKE; records "<token> <args>" for every call.
 printf '%s %s\n' "${GH_TOKEN:-<none>}" "$*" >>"$FAKE/calls"
+# Under GH_DEBUG=api it logs the allowance GHA_FAKE_ALLOWANCE names, as gh does (gh-allowance.sh).
+# The one kind of call $FAKE/unlogged names is answered with no allowance in its log.
+[ -f "$FAKE/unlogged" ] && [ "$1 $2" = "$(cat "$FAKE/unlogged")" ] && unset GHA_FAKE_ALLOWANCE
+. "$GHA_FAKE_LOG_LIB" && gha_fake_log
 key(){ printf '%s' "$1" | tr '/' '_'; }
 case "$1 $2" in
   "auth status")
@@ -76,6 +81,10 @@ case "$1 $2" in
     [ -n "$body" ] && cat "$body" >>"$FAKE/bodies" && cp "$body" "$FAKE/body-$(key "$repo")"
     echo "https://github.com/$repo/issues/77"; exit 0 ;;
   "label create")
+    repo=""; prev=""
+    for a in "$@"; do [ "$prev" = "--repo" ] && repo="$a"; prev="$a"; done
+    # GitHub's own answer to a write in an archived repository.
+    [ -f "$FAKE/archived-$(key "$repo")" ] && { echo "HTTP 403: Repository was archived so is read-only." >&2; exit 1; }
     exit 0 ;;
 esac
 if [ "$1 $2" = "api rate_limit" ]; then
@@ -97,10 +106,14 @@ if [ "$1" = "api" ]; then
       echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;;
     repos/*)
       r="${path#repos/}"
-      if [ -f "$FAKE/push/${GH_TOKEN:-none}/$(key "$r")" ]; then
-        echo '{"permissions":{"push":true}}'
+      push=false; archived=false
+      [ -f "$FAKE/push/${GH_TOKEN:-none}/$(key "$r")" ] && push=true
+      [ -f "$FAKE/archived-$(key "$r")" ] && archived=true
+      # GitHub's repository answer always carries archived; $FAKE/noarchived-<repo> leaves it out.
+      if [ -f "$FAKE/noarchived-$(key "$r")" ]; then
+        echo "{\"permissions\":{\"push\":$push}}"
       else
-        echo '{"permissions":{"push":false}}'
+        echo "{\"permissions\":{\"push\":$push},\"archived\":$archived}"
       fi
       exit 0 ;;
   esac
@@ -142,7 +155,10 @@ export LESSON_FANOUT_SYNC_TOOL="$TMP/bin/claude-sync"
 export LESSON_FANOUT_HELPERS_DIR="$TMP/helpers"
 # The script's own defaults are what these cases assert against, so a value left in the caller's
 # environment must not move them; the cases that need another value set it on that one run.
-unset GH_TOKEN GITHUB_TOKEN CLAUDE_DETACHED_RUN LESSON_FANOUT_RATE_FLOOR LESSON_FANOUT_LIST_LIMIT
+unset GH_TOKEN GITHUB_TOKEN CLAUDE_DETACHED_RUN LESSON_FANOUT_LIST_LIMIT
+unset GHA_RUN GHA_FAKE_ALLOWANCE GH_ALLOWANCE_FLOOR GH_ALLOWANCE_NOW 2>/dev/null || true
+export GHA_FAKE_LOG_LIB="$DIR/gh-allowance-fixtures/fake-log.sh"
+export GH_ALLOWANCE_STATE_DIR="$TMP/allowance"; mkdir -p "$GH_ALLOWANCE_STATE_DIR"
 
 # The structural guard: if the fake is not the gh this suite will run, stop before anything does.
 if [ "$(command -v gh)" != "$TMP/bin/gh" ]; then
@@ -284,6 +300,38 @@ check "noaccess: names the repo it could not reach" "danwright32/overture" "$out
 check "noaccess: says why" "no signed in account can write" "$out"
 check "noaccess: still files the others" "Acme-Corp/storefront" "$(cat "$FAKE/created")"
 check_eq "noaccess: ledger not written, so it is offered again" "" "$(cat "$CLAUDE_HOME/state/lesson-fanout.done" 2>/dev/null)"
+
+# ---- 6b. an archived repo is nothing to file, so the lesson is recorded (claude-config#4694) ----
+# GitHub refuses every write in an archived repo, so filing there can never succeed and the lesson
+# would be offered again after every cooldown.
+reset_world archived
+touch "$FAKE/archived-danwright32_overture"
+run L900
+check_eq "archived: exits 0" "0" "$rc"
+check "archived: says the repo was skipped as archived" "SKIPPED L900 danwright32/overture: it is archived" "$out"
+check_not "archived: the run is not reported incomplete" "NOT COMPLETE" "$out"
+check_not "archived: nothing is filed in it" "danwright32/overture" "$(cat "$FAKE/created")"
+check_not "archived: no write is tried in it" "label create lesson-sweep --repo danwright32/overture" "$(cat "$FAKE/calls")"
+check "archived: still files the others" "--repo Acme-Corp/storefront" "$(cat "$FAKE/created")"
+check "archived: ledger records the lesson" "L900 abc1234567" "$(cat "$CLAUDE_HOME/state/lesson-fanout.done" 2>/dev/null)"
+# Whether a repo is archived comes from the answer that chose its account, read once per run.
+reset_world archived-many
+touch "$FAKE/archived-danwright32_overture"
+run L900 L901
+check_eq "archived-many: exits 0" "0" "$rc"
+check "archived-many: the second lesson skips it too" "SKIPPED L901 danwright32/overture: it is archived" "$out"
+check_eq "archived-many: the repo is read once for two lessons" "1" \
+  "$(grep -c "tok-personal api repos/danwright32/overture" "$FAKE/calls")"
+check "archived-many: both lessons recorded" "L901 def7654321" "$(cat "$CLAUDE_HOME/state/lesson-fanout.done" 2>/dev/null)"
+# An answer that does not say whether the repo is archived is not taken as archived.
+reset_world archived-unknown
+touch "$FAKE/noarchived-danwright32_overture"
+run L900
+check_eq "archived-unknown: exits 1" "1" "$rc"
+check "archived-unknown: says it could not tell" "FAILED L900 danwright32/overture: could not read whether it is archived" "$out"
+check "archived-unknown: the run is reported incomplete" "NOT COMPLETE" "$out"
+check_not "archived-unknown: nothing is filed in it" "danwright32/overture" "$(cat "$FAKE/created")"
+check_eq "archived-unknown: ledger not written, so it is offered again" "" "$(cat "$CLAUDE_HOME/state/lesson-fanout.done" 2>/dev/null)"
 
 # ---- 7. an unreadable existing issue list never creates blind ----
 reset_world listfail
@@ -493,7 +541,8 @@ check "bf-sourced: the source wording" "This lesson was recorded from a defect f
   "$(cat "$FAKE/body-Acme-Corp_bidboard" 2>/dev/null)"
 check "bf-sourced: the same title as a fan out" \
   "Lesson L900 sweep: A clock bounded partitioned query locks every partition; pass literal bounds." "$created"
-check "bf-sourced: the allowance is read as the account that writes" "tok-work api rate_limit" "$(cat "$FAKE/calls")"
+# The allowance is read from the answers themselves (gh-allowance.sh), never asked for (#4841).
+check_not "bf-sourced: no call is spent asking for the allowance" "rate_limit" "$(cat "$FAKE/calls")"
 check "bf-sourced: says what it made" "CREATED L900 Acme-Corp/bidboard" "$out"
 check "bf-sourced: summary" "SUMMARY: checked 1, with a source 1, CREATED 1, EXISTS 0, FAILED 0" "$out"
 check_eq "bf-sourced: the ledger is left exactly as it was" "L900 abc1234567" "$(cat "$CLAUDE_HOME/state/lesson-fanout.done")"
@@ -501,6 +550,26 @@ reset_world bf-label
 backfill L902
 check "bf-label: a source cited by its digest label is found" "--repo Acme-Corp/storefront" "$(cat "$FAKE/created" 2>/dev/null)"
 check_eq "bf-label: and the ledger is never written" "" "$(cat "$CLAUDE_HOME/state/lesson-fanout.done" 2>/dev/null)"
+
+# ---- 23b. a backfill skips an archived source repo the same way a fan out does (claude-config#4694) ----
+reset_world bf-archived
+touch "$FAKE/archived-Acme-Corp_bidboard"
+backfill L900
+check_eq "bf-archived: exits 0" "0" "$rc"
+check "bf-archived: says the repo was skipped as archived" "SKIPPED L900 Acme-Corp/bidboard: it is archived" "$out"
+check_not "bf-archived: the run is not reported incomplete" "NOT COMPLETE" "$out"
+check_eq "bf-archived: nothing is filed" "" "$(cat "$FAKE/created" 2>/dev/null)"
+check_not "bf-archived: no write is tried in it" "label create" "$(cat "$FAKE/calls")"
+check "bf-archived: summary counts it skipped, not failed" \
+  "SUMMARY: checked 1, with a source 1, CREATED 0, EXISTS 0, FAILED 0, SKIPPED 1" "$out"
+reset_world bf-archived-unknown
+touch "$FAKE/noarchived-Acme-Corp_bidboard"
+backfill L900
+check_eq "bf-archived-unknown: exits 1" "1" "$rc"
+check "bf-archived-unknown: says it could not tell" "FAILED L900 Acme-Corp/bidboard: could not read whether it is archived" "$out"
+check "bf-archived-unknown: the run is reported incomplete" "NOT COMPLETE" "$out"
+check_eq "bf-archived-unknown: nothing is filed" "" "$(cat "$FAKE/created" 2>/dev/null)"
+check "bf-archived-unknown: summary counts it failed" "CREATED 0, EXISTS 0, FAILED 1, SKIPPED 0" "$out"
 
 # ---- 24. a source issue already there is EXISTS, by number or by id ----
 reset_world bf-exists
@@ -540,18 +609,29 @@ check "bf-renum: names both ids" "fff9999999" "$out"
 check_eq "bf-renum: nothing filed" "" "$(cat "$FAKE/created" 2>/dev/null)"
 
 # ---- 27. a low allowance stops the run cleanly and says how many are left ----
+# The allowance is read from the first answer's headers (gh-allowance.sh, #4841), so the list read
+# that reveals it is the one call made; nothing is written once it is under the floor.
 reset_world bf-low
 add_uncited
-echo '{"resources":{"core":{"remaining":4000,"reset":1794697200},"graphql":{"remaining":12,"reset":1794697200}}}' >"$FAKE/rate-tok-work.json"
+export GHA_FAKE_ALLOWANCE="graphql 12 5000 1794697200" GH_ALLOWANCE_NOW=1794690000
 backfill L903 L900 L902
+unset GHA_FAKE_ALLOWANCE GH_ALLOWANCE_NOW
 check_eq "bf-low: exits 3, stopped early" "3" "$rc"
 check "bf-low: says it stopped on the allowance" "STOPPED" "$out"
-check "bf-low: names the remaining allowance" "has 12 GitHub API requests left" "$out"
+check "bf-low: names the remaining allowance" "has 12 of 5000 left" "$out"
 check "bf-low: says when it resets, in ET" "6:00 PM ET" "$out"
 check "bf-low: says how many are left" "Lessons left to check: 2" "$out"
 check_eq "bf-low: nothing filed" "" "$(cat "$FAKE/created" 2>/dev/null)"
-check_not "bf-low: no issue is read after the stop" "issue list" "$(cat "$FAKE/calls")"
+check_eq "bf-low: one issue read, the one that showed the allowance" "1" "$(grep -c "issue list" "$FAKE/calls")"
+check_not "bf-low: no label is made after the stop" "label create" "$(cat "$FAKE/calls")"
+check_not "bf-low: the priority labels are not ensured after the stop" "ensure-priority-labels" "$(cat "$FAKE/calls")"
 check "bf-low: still prints the summary" "SUMMARY: checked 1, with a source 0" "$out"
+reset_world bf-floor
+export GHA_FAKE_ALLOWANCE="graphql 12 5000" GH_ALLOWANCE_FLOOR=10
+backfill L900
+unset GHA_FAKE_ALLOWANCE GH_ALLOWANCE_FLOOR
+check_eq "bf-floor: the one floor setting, GH_ALLOWANCE_FLOOR, moves it" "0" "$rc"
+check "bf-floor: and the lesson is filed" "--repo Acme-Corp/bidboard" "$(cat "$FAKE/created" 2>/dev/null)"
 
 # ---- 28. a rate limit answer mid run stops it the same way ----
 reset_world bf-limited
@@ -564,14 +644,30 @@ check "bf-limited: and not as checked" "SUMMARY: checked 0, with a source 0" "$o
 check_not "bf-limited: GitHub's closing full stop is not doubled" "1.." "$out"
 check_not "bf-limited: the next lesson is not attempted" "Acme-Corp/storefront" "$(cat "$FAKE/calls")"
 
-# ---- 29. an allowance that cannot be read stops rather than spending blind ----
-reset_world bf-ratefail
-touch "$FAKE/ratefail"
+# ---- 29. a fan out under the floor asks nothing more and records nothing done ----
+reset_world fo-low
+export GHA_FAKE_ALLOWANCE="graphql 12 5000"
+run L900
+unset GHA_FAKE_ALLOWANCE
+check_eq "fo-low: exits 1, not done" "1" "$rc"
+check "fo-low: says why each repo was left" "FAILED L900 Acme-Corp/storefront: the graphql allowance has 12 of 5000 left" "$out"
+check_eq "fo-low: one issue read, the one that showed the allowance" "1" "$(grep -c "issue list" "$FAKE/calls")"
+check_eq "fo-low: nothing filed" "" "$(cat "$FAKE/created" 2>/dev/null)"
+check_eq "fo-low: the ledger is not written" "" "$(cat "$CLAUDE_HOME/state/lesson-fanout.done" 2>/dev/null)"
+
+# ---- 29b. what the allowance helper says about a create stays out of the line naming the issue ----
+# The helper notes on stderr, once a run, a good answer whose log carried no allowance. The create
+# is the first such answer here, so its note arrives with the issue's address.
+reset_world bf-note
+echo "issue create" >"$FAKE/unlogged"
+export GHA_FAKE_ALLOWANCE="graphql 4000 5000"
 backfill L900
-check_eq "bf-ratefail: exits 3" "3" "$rc"
-check "bf-ratefail: says it could not read the allowance" "could not read GitHub's rate limit" "$out"
-check "bf-ratefail: and how many are left" "Lessons left to check: 1" "$out"
-check_eq "bf-ratefail: nothing filed" "" "$(cat "$FAKE/created" 2>/dev/null)"
+unset GHA_FAKE_ALLOWANCE
+check_eq "bf-note: exits 0" "0" "$rc"
+check "bf-note: the created line ends in the issue's address" \
+  "CREATED L900 Acme-Corp/bidboard https://github.com/Acme-Corp/bidboard/issues/77" "$out"
+check_not "bf-note: and holds none of the helper's note" "allowance header" "$(printf '%s\n' "$out" | grep '^CREATED')"
+check "bf-note: the note is still said" "no allowance header was read" "$out"
 
 # ---- 30. backfill usage ----
 reset_world bf-usage
