@@ -41,6 +41,8 @@
 # Exit 5 = the public CLAUDE.md lists this Mac's projects today, so it keeps no list of its own.
 # Exit 6 = the file already there says it lists another Mac's projects, or its lines do not name
 #          one Mac. It is left exactly as it is.
+# Exit 7 = the file already there cannot be read, so whose list it is could not be told. It is
+#          left exactly as it is.
 #
 # Environment:
 #   PROJECT_LIST_HOST        write for this machine instead of the real hostname
@@ -70,6 +72,11 @@ if [ -z "$HOST" ]; then
 fi
 
 if [ -e "$OUT" ]; then
+  # A file that cannot be opened answers a read as one with no line would, so it is asked first.
+  if [ ! -r "$OUT" ]; then
+    echo "write-project-list-local: $OUT is already there and cannot be read, so whose list it is could not be told and it was left exactly as it is. Nothing was written. Let this user read it with: chmod u+r \"$OUT\"" >&2
+    exit 7
+  fi
   list_mac="$(pl_list_mac < "$OUT" 2>/dev/null)"; mac_rc=$?
   case "$mac_rc" in
     0)

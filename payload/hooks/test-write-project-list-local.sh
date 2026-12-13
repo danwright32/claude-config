@@ -196,6 +196,49 @@ else
 fi
 chmod 755 "$STUCK"
 
+# A file already there that cannot be read is not one that fails to say its Mac: nothing in it was
+# read, so the writer says that, with a code of its own, and leaves it whole.
+SHUT="$TMPROOT/shut/projects.local.txt"
+mkdir -p "$TMPROOT/shut"
+printf '%s\n' "- \`$TMPROOT/here/EditedByHand\`" > "$SHUT"
+cp "$SHUT" "$TMPROOT/before-shut.txt"
+chmod 000 "$SHUT"
+if [ -r "$SHUT" ]; then
+  # Root reads a file whatever its mode says, so the state cannot be set up there.
+  echo "UNMEASURED: a list that cannot be read could not be made (this user reads a file of mode 000), so those cases did not run."
+else
+  out_u="$(write MacTwo "$SHUT")"; code_u=$?
+  [ "$code_u" -eq 7 ] \
+    && check "a file already there that cannot be read has an exit code of its own (#4852)" ok \
+    || check "a file already there that cannot be read has an exit code of its own (#4852)" "exit=$code_u out=$out_u"
+  case "$out_u" in
+    *"is already there and cannot be read"*"left exactly as it is"*)
+      check "and the writer says it is there, cannot be read and was left as it is (#4852)" ok ;;
+    *) check "and the writer says it is there, cannot be read and was left as it is (#4852)" "out=$out_u" ;;
+  esac
+  case "$out_u" in
+    *"does not say which Mac"*|*"could not be added"*|*"could not be written"*)
+      check "and it is not said to lack its Mac line or to be unwritable (#4852)" "out=$out_u" ;;
+    *) check "and it is not said to lack its Mac line or to be unwritable (#4852)" ok ;;
+  esac
+  [ "$(grep -c . <<< "$out_u")" = "1" ] \
+    && check "and that is the one line it prints (#4852)" ok \
+    || check "and that is the one line it prints (#4852)" "out=$out_u"
+  [ "$(ls -A "$TMPROOT/shut" | grep -c .)" = "1" ] \
+    && check "and nothing is left beside it (#4852)" ok \
+    || check "and nothing is left beside it (#4852)" "dir=$(ls -A "$TMPROOT/shut")"
+  chmod 600 "$SHUT"
+  cmp -s "$SHUT" "$TMPROOT/before-shut.txt" \
+    && check "and the list is left whole (#4852)" ok \
+    || check "and the list is left whole (#4852)" "file=$(cat "$SHUT")"
+  # (control) made readable again, the same file gets its line.
+  out_v="$(write MacTwo "$SHUT")"; code_v=$?
+  [ "$code_v" -eq 0 ] && [ "$(head -1 "$SHUT")" = "Mac: MacTwo" ] \
+    && check "(control) made readable again, that file gets its line (#4852)" ok \
+    || check "(control) made readable again, that file gets its line (#4852)" "exit=$code_v out=$out_v"
+fi
+chmod 600 "$SHUT"
+
 # ---------------------------------------------------------------------------
 # A Mac whose projects the public CLAUDE.md lists today keeps no list of its own, so the writer
 # refuses there and writes nothing (claude-config#4852). MacOne's block lists its project in the
