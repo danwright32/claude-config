@@ -1152,8 +1152,8 @@ PR_REVIEW_STEPS=110000
 # the judgement and 4 after, as the judgement is timed, and the walk over main's runs reads the
 # judgement's seconds over their median against the budget over this figure: the share of the
 # budget the same work would take on that Mac, whatever the runner's speed or load. It is the
-# median of `python3 -B lib/gate-yardstick.py 20` on that Mac, the same median the note takes;
-# measure it again there whenever the workload changes (L316).
+# median of `python3 -B lib/gate-yardstick.py 20` on that Mac, measured 2026-12-13, the same
+# median the note takes; measure it again there whenever the workload changes (L316).
 BUDGET_YARD_MAC=0.0953
 budget_s="$(sed -n 's/^BUDGET_SECONDS = \([0-9][0-9]*\)$/\1/p' "$DIR/slack_drafts_only_gate.py")"
 case "$budget_s" in
@@ -1270,7 +1270,9 @@ if not m:
 ys = [float(x) for x in m.group(4).split(", ")]
 if int(m.group(3)) != 8 or len(ys) != 8:
     print("the note has %s samples listing %d, where 4 are timed before the judgement and 4 after" % (m.group(3), len(ys))); sys.exit()
-print("budget-test-pr-review\t%.3f\twithin" % ((float(m.group(1)) / statistics.median(ys)) / (float(m.group(2)) / float(m.group(5)))))
+# The reader prints the reading and the limit to three places and divides those, so this does too.
+units, limit = "%.3f" % (float(m.group(1)) / statistics.median(ys)), "%.3f" % (float(m.group(2)) / float(m.group(5)))
+print("budget-test-pr-review\t%.3f\twithin" % (float(units) / float(limit)))
 ' "$budget_note" 2>&1)"
           case "$budget_want" in
             "budget-test-pr-review"$'\t'*) [ "$budget_read" = "$budget_want" ] && budget_read=ok || budget_read="the reader gave '${budget_read:0:200}' where the note's figures give '$budget_want'" ;;

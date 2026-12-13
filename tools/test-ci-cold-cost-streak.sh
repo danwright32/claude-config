@@ -423,7 +423,8 @@ budget_row(){ row "$1" "$2" "$(printf '2026-12-09T09:34:29.4688035Z           no
 # The budget row's line is read from the rule, as every other row's is, and the readings near it
 # are made from it, so a line Dan moves in tools/gate-cost-rows.py moves these with it.
 budget_line="$(python3 -B "$DIR/gate-cost-rows.py" line budget-test-pr-review within 2>&1)"
-# over_line <thousandths>: the seconds of the 11 second budget that sit that far past the line.
+# over_line <thousandths>: the seconds of the 11 second budget that sit that far past the line
+# (the budget is the gate's setting and the seconds are the fixture's, not measured).
 over_line(){ python3 -c 'import sys; print("%.3f" % (11 * (float(sys.argv[1]) + float(sys.argv[2]) / 1000)))' "$budget_line" "$1"; }
 # A planted slow rise in the budget row alone (not measured, the fixture plants every reading):
 # from 6.6 s to 8.4 s over nine runs, every one of

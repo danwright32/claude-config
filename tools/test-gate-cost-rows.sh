@@ -244,8 +244,9 @@ has "#4370 and of its second" "$(printf 'other-suites.txt\tlong-lines-binds\t0.3
 # Since #4991 the budget note also times a yardstick by the wall clock, before and after the
 # judgement, and names what one sample of it takes on the personal MacBook. The row is then the
 # judgement's seconds over the median sample, held to the budget over the MacBook's sample: the
-# share of the budget the same work would take there. The fixture's figures are made up so the
-# share is 0.500: 13.2 s over a median of 0.24 s is 55.0 units, and 11 s over 0.1 s is 110.0.
+# share of the budget the same work would take there. The fixture's figures are made up, not
+# measured, so the share is 0.500: 13.2 s over a median of 0.24 s is 55.0 units, and 11 s over 0.1
+# s is 110.0.
 YARD_NOTE='          note: drafts gate budget on Linux, judging bash payload/hooks/test-pr-review.sh: 13.200 s of the 11 second budget (120 percent), 9.000 s of processor time; yardstick 8 wall samples 0.2300, 0.2400, 0.2500, 0.2400, 0.2600, 0.2400, 0.2300, 0.2500, at 0.1000 s a sample on the personal MacBook, so 50 percent of the budget there (#4328)'
 printf '%s\n' "$YARD_NOTE" > "$WORK/yard-note.txt"
 out="$(python3 -B "$TOOL" rows "$WORK/yard-note.txt" 2>&1)"; rc=$?

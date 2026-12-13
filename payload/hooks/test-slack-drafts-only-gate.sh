@@ -1605,10 +1605,8 @@ def unit_of(samples):
         print("the runner's speed could not be measured: the %s yardstick sample read %r s, which is no time a unit of work can take, so no reading can be held to a limit and this case fails (#3863)" % (UNIT_KIND, unit)); sys.exit()
     return unit
 samples = [yard() for _ in range(5)]
-# The call's folder, / unless SLACK_GATE_COST_CWD names one (#4991).
-COST_CWD = os.environ.get("SLACK_GATE_COST_CWD") or "/"
 def payload_for(command):
-    return json.dumps({"session_id": "s", "transcript_path": "/tmp/t.jsonl", "cwd": COST_CWD, "permission_mode": "auto",
+    return json.dumps({"session_id": "s", "transcript_path": "/tmp/t.jsonl", "cwd": "/", "permission_mode": "auto",
                        "hook_event_name": "PreToolUse", "tool_name": "Bash",
                        "tool_input": {"command": command, "description": "d"}, "tool_use_id": "t"})
 PAYLOAD = payload_for(line)
@@ -3173,15 +3171,6 @@ PY
   own_warm="$(mktemp -d "$T/warm.XXXXXX")"
   cost="$(SLACK_GATE_COST_LABEL=own-suite SLACK_GATE_COST_SAMPLES=3 SLACK_GATE_CACHE_DIR="$own_warm" env -u SLACK_GATE_TICK_BUDGET -u HOOK_TESTS_RUNNING python3 -B "$T/cost.py" "$HOOK" "$CS" "$own_ceiling" --line "bash $DIR/test-slack-drafts-only-gate.sh" 2>&1)"
   check "the command that starts this suite is judged within $own_ceiling units of the yardstick on $(uname -s) (#3255)" "$cost"
-  # The own suite cases are judged from /, where the gate does not follow the suite into what it
-  # names; a session in the checkout pays about six times as much (#4991). SLACK_GATE_COST_CWD
-  # moves a case's folder, and a stand in for the gate shows it arrives.
-  printf '#!/bin/bash\ncat > "%s"\n' "$T/cwd-payload.json" > "$T/cwd-hook.sh"
-  SLACK_GATE_COST_CWD="$(dirname "$CS")" SLACK_GATE_COST_ATTEMPTS=1 env -u SLACK_GATE_COST_LOG -u SLACK_GATE_CACHE_DIR \
-    python3 -B "$T/cost.py" "$T/cwd-hook.sh" "$CS" 1000 --line "bash x.sh" > /dev/null 2>&1
-  own_said="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["cwd"])' "$T/cwd-payload.json" 2>&1)"
-  [ "$own_said" = "$(dirname "$CS")" ] && own_said=ok || own_said="it handed the gate '${own_said:0:150}'"
-  check "a cost case given SLACK_GATE_COST_CWD hands the gate that folder (#4991)" "$own_said"
   # Judged a second time with nothing changed, it is answered from the judgement cache, as the
   # claude-sync suite's command is above and inside the same 6 units (#3255). Until 2026-11-21 it
   # never was: the first of the three cold judgements above, the one made in this cache, was not
