@@ -557,6 +557,10 @@ check_eq "#4769 a bot flag given as a string is a no, never read as false" "elig
 check_eq "#4769 an empty head repository is a no" "eligible: no invalid:head_repo all=invalid:head_repo" "$(elig '.prs[0].head_repo = ""')"
 check_eq "#4769 a queue whose applied is null is a no" "eligible: no invalid:queue.applied all=invalid:queue.applied" "$(elig '.queue = {"applied": null, "queued": 0}')"
 check_eq "#4769 a queued count that is not a number is a no" "eligible: no invalid:queued all=invalid:queued" "$(elig '.queue.queued = null')"
+check_eq "#5069 old queued runs left out are named on a yes" "eligible: yes stale-queued=9" "$(elig '.queue.stale = 9')"
+check_eq "#5069 and on a no" "eligible: no queue:both all=queue:both stale-queued=9" "$(elig '.queue.queued = 1 | .queue.stale = 9')"
+check_eq "#5069 none left out says nothing" "eligible: yes" "$(elig '.queue.stale = 0')"
+check_eq "#5069 a left out count that is not a number is a no" "eligible: no invalid:stale all=invalid:stale" "$(elig '.queue.stale = "9"')"
 check_eq "#4769 a null approval rule is a no" "eligible: no invalid:approval_required all=invalid:approval_required" "$(elig '.approval_required = null')"
 out="$(printf 'not json' | bash "$MA" eligible)"; rc=$?
 check_eq "#4769 input that is not JSON is a no, exit 0" "eligible: no missing:facts all=missing:facts|0" "$out|$rc"
