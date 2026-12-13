@@ -74,7 +74,9 @@
 # line naming the commits and runs it read>, then cost-drift=<answer> and cost-drift-why=<the
 # same for the second question>, then runner-wait=<answer> and runner-wait-why=<the same for the
 # third>, and a seventh, cost-rows-seen=<rows>, when the walk judged any row, which settle reads.
-# Every step is explained on stderr, the job's log. Exit
+# Every step is explained on stderr, the job's log, where a row short of room against its line is
+# named in a warning of its own (tools/gate-cost-rows.py room, #4970): a report no answer reads,
+# and no line at all where every row has room. Exit
 # 0 for every answer, in both modes; the workflow hands the walk's exit status to settle. It never
 # judges a run by its conclusion alone: a tree is read only when its run handed back a record for
 # every one of its parts.
@@ -492,6 +494,18 @@ if [ -z "$reader_missing" ] && [ "$with_rows" -gt 0 ]; then
   [ "$judged" -gt 1 ] || rows_seen="$(awk -F'\t' 'NF >= 2 { print $2 }' <<< "$verdicts" | sort -u | paste -s -d, -)"
   echo "Each row of the drafts gate's cost, by the rule in tools/gate-cost-rows.py:" >&2
   awk -F'\t' '{ print "  " $1 ": " $3 }' <<< "$verdicts" >&2
+  # A row short of room against its line is named before it passes the line, in a warning of its
+  # own in this step's log (#4970). It is a report: neither answer and no exit code reads it, and
+  # where every row has room nothing is printed. A reader that fails is said, so that silence
+  # only ever means room.
+  if [ "$judged" -le 1 ]; then
+    tight="$(python3 -B "$ROWS" room "$SHARES" 2> "$dl_root/room.err")"; roomed=$?
+    if [ "$roomed" -ne 0 ]; then
+      echo "::warning title=Drafts gate cost rows short of room not read::tools/gate-cost-rows.py room exited $roomed, saying: $(tr '\n' ' ' < "$dl_root/room.err" | cut -c1-300), so whether a row is short of room over main's last runs is not known." >&2
+    elif [ -n "$tight" ]; then
+      echo "::warning title=Drafts gate cost rows short of room::Over main's last runs: $(awk '{ printf "%s%s", (n++ ? "; " : ""), $0 }' <<< "$tight"). Move what the row costs away from its line (a control's up, any other row's down) before its middle crosses it and main turns red; its line, in tools/gate-cost-rows.py, is one only Dan moves." >&2
+    fi
+  fi
 fi
 # words <verdict>: what the reader said of each row given that verdict; brief <verdict>: one figure each.
 words(){ awk -F'\t' -v v="$1" '$1 == v { printf "%s%s", (n++ ? "; " : ""), $3 }' <<< "$verdicts"; }

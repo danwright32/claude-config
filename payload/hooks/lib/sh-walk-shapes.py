@@ -98,6 +98,8 @@ READS = re.compile(r"(?:^|(?<=[\s;&|({]))(read|mapfile|readarray)(?=\s)([^;&|\n(
 # Where one of those three words can start (readarray starts as read does): READS is tried there
 # and nowhere else (reads_in).
 READ_WORD = re.compile(r"read|mapfile")
+# A command that is one backquoted substitution, quoted or not (line_run asks it of every command).
+TICKED = re.compile(r'"?`[^`]*`"?(?=[\s;&|<>]|\Z)')
 # xargs' options that take a value, glued or as the next word (as the shared reader's RUNNERS has
 # them), and a backslash in front of a $ or a backquote.
 XARGS_VALUED = "EIJLnPRSsad"
@@ -960,7 +962,7 @@ def make(sh_special, sh_param, unknown_dir=None):
             line that was read, and one that is a whole command substitution, which runs what the
             substitution prints (`$(cat F)` runs F's text). What was read is judged as commands: the
             file the read is given, or what feeds the command, as a shell's input is read."""
-            ticked = re.match(r'"?`[^`]*`"?(?=[\s;&|<>]|\Z)', rest)
+            ticked = TICKED.match(rest)
             first = ticked.group(0) if ticked else rest[:self.sh_word_end(rest, 0)]
             if not first or SHELL_NAMED.match(rest):
                 return None

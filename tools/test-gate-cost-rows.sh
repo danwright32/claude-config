@@ -410,6 +410,43 @@ out="$(python3 -B "$TOOL" judge "$WORK/warm.tsv" 2>&1)"; rc=$?
 check "#4370 a row printed in every run but unfilled in a third of them is not judged, and says its cache was never filled" "$([[ "$out" == *"unfilled"$'\t'"suite-warm"$'\t'*"never filled"*"r3"* ]] && echo ok || echo "exit $rc: $out")"
 check "#4370 and it leaves the answer short of all green, while the other row is still judged green" "$([ "$rc" = 1 ] && [[ "$out" == *"green"$'\t'"one-lesson"$'\t'* ]] && echo ok || echo "exit $rc: $out")"
 
+# SHORT OF ROOM (#4970): room names each judged row whose middle leaves under 5 percent of room
+# against its line, one line each, by the same middle and the same line as judge. It is a report:
+# it exits 0 with rows named and with none, and says nothing when every row has room. The shares
+# below are made up around each row's line, which is read from the rule.
+room_of(){ python3 -B "$TOOL" room "$WORK/$1.tsv" 2>&1; }
+out="$(room_of middle)"; rc=$?
+check "#4970 room says nothing of a row in the middle of its limit, and exits 0" "$([ "$rc" = 0 ] && [ -z "$out" ] && echo ok || echo "exit $rc: $out")"
+judge_tsv room-tight own-suite within 0.761 0.761 0.761 0.761 0.761 0.700 0.700 0.700 0.700
+out="$(room_of room-tight)"; rc=$?
+check "#4970 a row whose middle of 0.761 leaves 4.9 percent of room under its line of 0.800 is named, and the exit is still 0" "$([ "$rc" = 0 ] && [ "$out" = "own-suite has 4.9 percent of room under its line of 0.800: the middle one of the last 9 runs with a reading took 0.761 of its limit" ] && echo ok || echo "exit $rc: $out")"
+judge_tsv room-at own-suite within 0.760 0.760 0.760 0.760 0.760 0.700 0.700 0.700 0.700
+out="$(room_of room-at)"; rc=$?
+check "#4970 at 0.760, 5 percent of room exactly, it is not named: the warning is for under 5 percent" "$([ "$rc" = 0 ] && [ -z "$out" ] && echo ok || echo "exit $rc: $out")"
+live_tight="$(python3 -c 'import sys; print("%.3f" % (float(sys.argv[1]) - 0.030))' "$live_line" 2>&1)"
+judge_tsv room-live suite-live within "$live_tight" "$live_tight" "$live_tight" "$live_tight" "$live_tight" "$live_tight" "$live_tight" "$live_tight" "$live_tight"
+out="$(room_of room-live)"; rc=$?
+check "#4970 a row with a line of its own is read against that line: suite-live at $live_tight, 0.030 under $live_line" "$([ "$rc" = 0 ] && [[ "$out" == "suite-live has "*" percent of room under its line of $live_line: "*"took $live_tight of its limit" ]] && echo ok || echo "exit $rc: $out")"
+out="$(room_of creep-on)"; rc=$?
+check "#4970 a row past its line is named as past it, by how much" "$([ "$rc" = 0 ] && [ "$out" = "own-suite is 1.2 percent past its line of 0.800: the middle one of the last 9 runs with a reading took 0.810 of its limit" ] && echo ok || echo "exit $rc: $out")"
+judge_tsv room-ctrl slow-reader past 1.250 1.250 1.250 1.250 1.250 1.900 1.900 1.900 1.900
+out="$(room_of room-ctrl)"; rc=$?
+check "#4970 a control's room is how far past its limit it still reads: 1.250 is 4.2 percent over its line of 1.200" "$([ "$rc" = 0 ] && [ "$out" = "slow-reader, a control held to read past its limit, has 4.2 percent of room over its line of 1.200: the middle one of the last 9 runs with a reading took 1.250 of its limit" ] && echo ok || echo "exit $rc: $out")"
+out="$(room_of ctrl-close)"; rc=$?
+check "#4970 a control under its line is named as under it" "$([ "$rc" = 0 ] && [[ "$out" == "slow-reader, a control held to read past its limit, is 4.2 percent under its line of 1.200: "*"took 1.150 of its limit" ]] && echo ok || echo "exit $rc: $out")"
+out="$(room_of ctrl-far)"; rc=$?
+check "#4970 a control well past its limit has room and is not named" "$([ "$rc" = 0 ] && [ -z "$out" ] && echo ok || echo "exit $rc: $out")"
+out="$(room_of eight)"; rc=$?
+check "#4970 a row with too few readings to judge has no middle, so room says nothing of it: judge names it unmeasured" "$([ "$rc" = 0 ] && [ -z "$out" ] && echo ok || echo "exit $rc: $out")"
+{ cat "$WORK/room-tight.tsv"; for n in 1 2 3 4 5 6 7 8 9; do printf 'r%s\tone-lesson\t0.500\twithin\n' "$n"; done; } > "$WORK/room-two.tsv"
+out="$(room_of room-two)"; rc=$?
+check "#4970 of two rows only the one short of room is named" "$([ "$rc" = 0 ] && [ "$(grep -c . <<< "$out")" = 1 ] && [[ "$out" == "own-suite has 4.9 percent"* ]] && echo ok || echo "exit $rc: $out")"
+out="$(python3 -B "$TOOL" room "$WORK/no-such-file.tsv" 2>&1)"; rc=$?
+check "#4970 shares that cannot be read are an error of its own, never a silence that reads as room" "$([ "$rc" = 2 ] && [ -n "$out" ] && echo ok || echo "exit $rc: $out")"
+printf 'r1\town-suite\tnot-a-share\twithin\n' > "$WORK/room-bad.tsv"
+out="$(room_of room-bad)"; rc=$?
+check "#4970 and so is a line that is no share" "$([ "$rc" = 2 ] && [[ "$out" == *"a line that is not run, case, share and which way it is held"* ]] && echo ok || echo "exit $rc: $out")"
+
 # margins (#4619): the same rule over saved logs, one file per run, newest first, for a person
 # reading CI's logs by hand. It reads the rows each log holds and judges them as the walk does.
 for n in 1 2 3 4 5 6 7 8 9; do cp "$WORK/run.txt" "$WORK/m$n.txt"; done
