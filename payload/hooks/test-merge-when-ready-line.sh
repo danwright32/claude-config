@@ -33,6 +33,13 @@ DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 mwr_harness_build
 # Section 30 waits on its simulated runs with hang_wait (lib/hang-wait.sh), as section 20 does.
 . "$DIR/lib/hang-wait.sh"
+# The pipes a stand in waits at so as never to answer are made by lib/fifo-gate.sh, which holds
+# each open until the same ceiling: the stand in waits in its read, and never past that.
+. "$DIR/lib/fifo-gate.sh" || {
+  echo "FAIL: $(basename "$0"): lib/fifo-gate.sh could not be read, so this suite's pipes would have no keeper."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
 
 # =================================================================================================
 # 27. A conflict confined to README.md's mods table rows is merged here (claude-config#1867). On
@@ -663,8 +670,9 @@ ls_make crash 'echo "boom: a simulated crash" >&2; exit 7'
 ls_make garbage 'echo hello'
 ls_make two-lines 'echo "enabled: on switched-on read=clean calls=1"; echo "enabled: on switched-on read=clean calls=1"'
 ls_make odd-verdict 'echo "enabled: perhaps later read=clean calls=1"'
-# Never answers: it reads a pipe nothing writes to, until the helper's bound stops it.
-ls_make hang 'mkfifo "$ST/never-written" && read -r _ < "$ST/never-written"'
+# Never answers: it reads a pipe nothing writes to, which the case that runs it makes, until the
+# helper's bound stops it.
+ls_make hang 'read -r _ < "$ST/never-written"'
 ls_make answers-then-crashes "bash '$DIR/lib/merge-ahead.sh' \"\$@\"; exit 9"
 ls_make sweep-crashes "[ \"\$1\" = sweep ] && exit 3; exec bash '$DIR/lib/merge-ahead.sh' \"\$@\""
 ls_make record-crashes "[ \"\$1\" = record-merge ] && exit 3; exec bash '$DIR/lib/merge-ahead.sh' \"\$@\""
@@ -693,7 +701,7 @@ check_eq "#4839 R8 a file that is not a switch: the read is recorded as failed" 
 # case is run again with a longer one until the read was in flight when the bound ran out: a bound
 # that ran out before the script reached GitHub measures the script never answering, below, not this.
 for r8_bound in 2 8 32; do
-  r8_world; switch_on; : > "$ST/switch-hangs"
+  r8_world; switch_on; fifo_gate_make "$ST/switch-hangs"
   out="$(MWR_LINE_TIMEOUT_SECONDS="$r8_bound" run 7 --squash --delete-branch)"; rc=$?
   [ ! -s "$ST/switch-hung-pid" ] || break
 done
@@ -727,7 +735,8 @@ for bad_script in garbage two-lines odd-verdict; do
   check "#4770 R8 an answer that cannot be read ($bad_script): said as a fault" "The merge line's script faulted (enabled " "$out"
 done
 # A script that never answers is stopped at its bound, a second here, and the run goes on.
-r8_world; switch_on; out="$(MWR_LINE_SCRIPT="$LS/hang.sh" MWR_LINE_TIMEOUT_SECONDS=1 run 7 --squash --delete-branch)"; rc=$?
+r8_world; switch_on; fifo_gate_make "$ST/never-written"
+out="$(MWR_LINE_SCRIPT="$LS/hang.sh" MWR_LINE_TIMEOUT_SECONDS=1 run 7 --squash --delete-branch)"; rc=$?
 r8_way script-hanging "the line's script never answering" 0
 check "#4770 R8 the line's script never answering: said as a fault, with the bound" "The merge line's script faulted (enabled did not answer within 1s and was stopped)" "$out"
 # THE CONTROL: with the switch on, the same comparison fails, on the one read the line then makes.

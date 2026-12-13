@@ -2,7 +2,8 @@ import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
 import { STORED_FORMAT, TWO_VERSION_ROWS, WINDOW_ROWS, askInput, offerProblem, pickedBy, pickerFault, pickerOf, pickerRows, readOffer, storedOffer } from '../hooks/offer.ts'
 import { rowsAt } from '../hooks/mod-kit/shown.ts'
-import { PAGE_WAITING, pageOf } from '../hooks/page.ts'
+import { PAGE_WAITING, documentOf, pageOf } from '../hooks/page.ts'
+import { NOT_SHOWN_LINES } from '../hooks/page-state.ts'
 import { TOLD_BEFORE, tooOldLine } from '../hooks/records.ts'
 import { STORE_VERSIONS_SINCE, TRIES } from '../hooks/versions.ts'
 import offerSample from './bigger-is-better-offer.fixture.ts'
@@ -241,39 +242,47 @@ test('D13: choosing Explain in a page records no pick, writes the page from the 
   expect(STORED_FORMAT).toBe(4)
   expect((w.store['offer:o1'] as { picked?: unknown }).picked).toBeUndefined()
   expect(w.decisions().map(l => l.kind)).toEqual(['offered', 'explained'])
-  expect(w.decisions()[1]).toMatchObject({ kind: 'explained', offer: 'o1', page: PAGE })
+  expect(w.decisions()[1]).toMatchObject({ kind: 'explained', offer: 'o1', page: PAGE, route: 'Artifact', listed: ['Artifact'] })
   // The page is the stored offer's own, drawn by pageOf and by nothing else.
-  expect(w.pages[PAGE]).toBe(pageOf(sample() as never, (w.store['offer:o1'] as { at: string }).at))
+  expect(w.pages[PAGE]).toBe(pageOf(sample() as never, (w.store['offer:o1'] as { at: string }).at, 'o1'))
   expect(w.pages[PAGE]).toContain(PAGE_WAITING)
   const told = said(r)
   expect(told).toContain('Dan chose Explain in a page, which is no pick')
   expect(told).toContain('offer o1 is still waiting on his choice')
   expect(told).toContain(PAGE)
   expect(told).toContain('private')
-  // A publish alone opened nothing on his screen when it was measured, so the session is told to open it.
-  expect(told).toContain("then open the published page for him with that tool's open action")
+  expect(told).toContain(`with the Artifact tool (file_path "${PAGE}")`)
+  // A publish opened the page by itself on both Macs when it was measured (2026-12-12), so the
+  // session is told to open nothing: no command, no browser and no open action.
+  expect(told).not.toMatch(/open -a|Google Chrome|open action|then open/)
   expect(told).toContain('the guard refuses a publish of that file once it is changed')
-  expect(told).toContain(`open -a "Google Chrome" "${PAGE}"`)
   expect(told).toContain(`AskUserQuestion with ${JSON.stringify(call)}`)
-  // The same call is asked again, and a version chosen then is his pick.
-  w.ctl.answer = 'Bigger (Recommended)'
-  const again = await ask($, call)
-  expect(again.deny).toBeUndefined()
-  expect(w.store['offer:o1']).toMatchObject({ state: 'picked', picked: { picked: 'bigger' } })
-  expect(w.decisions().map(l => l.kind)).toEqual(['offered', 'explained', 'picked'])
+  expect(w.store['page:o1']).toMatchObject({ v: 1, offer: 'o1', state: 'asked' })
 })
 
-test('an offered line says Dan was shown the picker, and the explained line after it that he was shown the page', KIT, async ($, on) => {
+test('an offered line says Dan was shown the picker, and the explained line after it claims no page shown: it says where the page was written and which tool publishes it', KIT, async ($, on) => {
   const w = world($, on)
   await start($, w)
   const call = handed(await offer($, SAMPLE))
   expect(w.decisions()[0]).toMatchObject({ kind: 'offered', offer: 'o1', shown: 'picker' })
   w.ctl.answer = 'Explain in a page'
   await ask($, call)
-  expect(w.decisions()[1]).toEqual({ v: 1, kind: 'explained', at: AT, session: 's1', headless: false, offer: 'o1', shown: 'page', page: PAGE })
+  expect(w.decisions()[1]).toEqual({ v: 1, kind: 'explained', at: AT, session: 's1', headless: false, offer: 'o1', page: PAGE, route: 'Artifact', listed: ['Artifact'] })
 })
 
-test('when the page cannot be written, Explain in a page says so to Dan and the session, claims no page, and the offer still waits', KIT, async ($, on) => {
+// ---- The page as backup to nothing, and the picker as backup to the page (#4195) ----
+
+type Call = ReturnType<typeof handed>
+// The call the guard hands over where the page was not shown: the same facts, the line that says
+// so and why, and no answer that asks for the page.
+const unshownCall = (call: Call, why: keyof typeof NOT_SHOWN_LINES): Call => {
+  const q = call.questions[0] as { question: string; options: { label: string }[] }
+  return { ...call, questions: [{ ...q, question: `${q.question}\n${NOT_SHOWN_LINES[why]}`, options: q.options.filter(o => o.label !== 'Explain in a page') }] }
+}
+const SERVED = ['Bash', 'Read', 'AskUserQuestion', 'mcp__claude-artifacts__publish_version', 'mcp__claude-artifacts__publish_files', 'mcp__claude-artifacts__edit_version', 'mcp__claude-artifacts__read_artifact']
+const publish = async ($: Parameters<typeof ask>[0], tool: string, input: object) => (await $.tool.call({ tool, tool_use_id: 'p1', ...input } as never)) as { deny?: string; context?: string[] }
+
+test('R13: when the page cannot be written, Explain in a page says so, claims no page, and hands over the picker that tells Dan the page was not shown and why', KIT, async ($, on) => {
   const w = world($, on)
   await start($, w)
   const call = handed(await offer($, SAMPLE))
@@ -281,13 +290,194 @@ test('when the page cannot be written, Explain in a page says so to Dan and the 
   w.ctl.answer = 'Explain in a page'
   const r = await ask($, call)
   expect(w.pages[PAGE]).toBeUndefined()
-  expect(w.decisions().map(l => l.kind)).toEqual(['offered'])
+  expect(w.decisions().map(l => l.kind)).toEqual(['offered', 'page-not-shown'])
+  expect(w.decisions()[1]).toMatchObject({ kind: 'page-not-shown', offer: 'o1', shown: 'picker', why: 'unwritten' })
   expect(w.store['offer:o1']).toMatchObject({ state: 'pending' })
+  expect(w.store['page:o1']).toMatchObject({ state: 'unshown', why: 'unwritten' })
   expect(w.logs.join(' ')).toContain('write the page that explains offer o1')
   const told = said(r)
   expect(told).toContain('no page was written')
   expect(told).not.toContain('Publish')
+  expect(told).toContain(`AskUserQuestion with ${JSON.stringify(unshownCall(call, 'unwritten'))}`)
+})
+
+test('in a session with the claude-artifacts tools and no Artifact tool, the page is written as one whole document and the session is told to publish that text with the tool it has, under the page\'s own name', KIT, async ($, on) => {
+  const w = world($, on)
+  w.ctl.tools = SERVED
+  await start($, w)
+  const call = handed(await offer($, SAMPLE))
+  w.ctl.answer = 'Explain in a page'
+  const told = said(await ask($, call))
+  const whole = documentOf(sample() as never, (w.store['offer:o1'] as { at: string }).at, 'o1')
+  expect(w.pages[PAGE] === whole).toBe(true)
+  expect(whole.startsWith('<!DOCTYPE html>\n')).toBe(true)
+  expect(told).toContain('mcp__claude-artifacts__publish_version')
+  expect(told).toContain('title exactly "Two versions of making the report page faster"')
+  expect(told).toContain('no slug')
+  // The text to send is handed over whole, since a session may not be let read the guard's folder.
+  expect(told.includes(whole)).toBe(true)
+  expect(told).toContain(PAGE)
+  expect(told).not.toMatch(/Artifact tool|open -a|Google Chrome|open action|then open/)
   expect(told).toContain(`AskUserQuestion with ${JSON.stringify(call)}`)
+  expect(w.decisions()[1]).toMatchObject({ kind: 'explained', offer: 'o1', page: PAGE, route: 'mcp__claude-artifacts__publish_version' })
+})
+
+test('in a session whose only publishing tool takes a page from a file, the session is told to copy the page unchanged and publish the copy', KIT, async ($, on) => {
+  const w = world($, on)
+  w.ctl.tools = ['Bash', 'AskUserQuestion', 'mcp__claude-artifacts__publish_files']
+  await start($, w)
+  const call = handed(await offer($, SAMPLE))
+  w.ctl.answer = 'Explain in a page'
+  const told = said(await ask($, call))
+  expect(w.pages[PAGE]?.startsWith('<!DOCTYPE html>\n')).toBe(true)
+  expect(told).toContain('mcp__claude-artifacts__publish_files')
+  expect(told).toContain(`cp "${PAGE}"`)
+  expect(told).toContain('as "index.html"')
+  expect(told).toContain('title exactly "Two versions of making the report page faster"')
+  expect(told).not.toMatch(/Artifact tool|open -a|Google Chrome|open action/)
+  expect(w.decisions()[1]).toMatchObject({ kind: 'explained', route: 'mcp__claude-artifacts__publish_files' })
+})
+
+test('R13: in a session with no tool that publishes a page, no page is written, the record says the picker and why, and the session is handed the picker that tells Dan so', KIT, async ($, on) => {
+  const w = world($, on)
+  w.ctl.tools = ['Bash', 'Read', 'AskUserQuestion', 'mcp__claude-artifacts__read_artifact']
+  await start($, w)
+  const call = handed(await offer($, SAMPLE))
+  w.ctl.answer = 'Explain in a page'
+  const told = said(await ask($, call))
+  expect(w.pages[PAGE]).toBeUndefined()
+  expect(w.decisions().map(l => l.kind)).toEqual(['offered', 'page-not-shown'])
+  expect(w.decisions()[1]).toMatchObject({ kind: 'page-not-shown', offer: 'o1', shown: 'picker', why: 'no-tool' })
+  expect(w.store['page:o1']).toMatchObject({ state: 'unshown', why: 'no-tool' })
+  expect(told).toContain('Dan chose Explain in a page, which is no pick')
+  expect(told).toContain('this session has no tool that publishes a page')
+  expect(told).not.toMatch(/Publish that|publish_version|Artifact tool|open -a/)
+  const backup = unshownCall(call, 'no-tool')
+  expect(told).toContain(`AskUserQuestion with ${JSON.stringify(backup)}`)
+  // The picker that says so carries every fact the first picker did, to the character, and is the only one asked now.
+  expect((backup.questions[0] as { question: string }).question.startsWith(`${(call.questions[0] as { question: string }).question}\n`)).toBe(true)
+  const plain = await ask($, call)
+  expect(plain.deny).toContain('This is not the picker')
+  expect(plain.deny).toContain(JSON.stringify(backup))
+  w.ctl.answer = 'As asked'
+  const r = await ask($, backup)
+  expect(r.deny).toBeUndefined()
+  expect(w.asked.at(-1)?.questions?.[0]?.question).toBe((backup.questions[0] as { question: string }).question)
+  expect(w.store['offer:o1']).toMatchObject({ state: 'picked', picked: { picked: 'asked' } })
+  expect(w.decisions().at(-1)).toMatchObject({ kind: 'picked', offer: 'o1', picked: 'asked', shown: 'picker', pageNotShown: 'no-tool', question: (backup.questions[0] as { question: string }).question })
+})
+
+test('R13: where the session\'s tools cannot be read, the guard says so as its own failure and names both ways to publish, each for the session that has it', KIT, async ($, on) => {
+  const w = world($, on)
+  w.ctl.tools = null
+  await start($, w)
+  const call = handed(await offer($, SAMPLE))
+  w.ctl.answer = 'Explain in a page'
+  const told = said(await ask($, call))
+  expect(w.logs.join(' ')).toContain('The bigger is better guard could not read which tools this session has')
+  expect(told).toContain(`with the Artifact tool (file_path "${PAGE}")`)
+  expect(told).toContain('mcp__claude-artifacts__publish_version')
+  expect(told).not.toMatch(/open -a|Google Chrome|open action/)
+  expect(w.pages[PAGE]?.startsWith('<title>')).toBe(true)
+  expect(w.decisions()[1]).toMatchObject({ kind: 'explained', route: null, listed: w.ctl.tools === null ? null : ['ToolSearch'] })
+})
+
+test('R13: a tool of either family that the guard has on neither of its lists is said, at the moment a page is asked for, as a tool nothing checks', KIT, async ($, on) => {
+  const w = world($, on)
+  w.ctl.tools = [...SERVED, 'mcp__claude-artifacts__publish_folder']
+  await start($, w)
+  const call = handed(await offer($, SAMPLE))
+  w.ctl.answer = 'Explain in a page'
+  await ask($, call)
+  expect(w.logs.join(' ')).toContain('mcp__claude-artifacts__publish_folder')
+  expect(w.logs.join(' ')).toContain('The bigger is better guard could not check every tool that can publish a page')
+})
+
+test('R13: after Explain in a page, the picker with no word of the page is asked only once a publish of the page has come back, and until then the only picker asked says no publish reached the guard', KIT, async ($, on) => {
+  const w = world($, on)
+  await start($, w)
+  const call = handed(await offer($, SAMPLE))
+  w.ctl.answer = 'Explain in a page'
+  await ask($, call)
+  const before = await ask($, call)
+  expect(before.deny).toContain('This is not the picker')
+  expect(before.deny).toContain(JSON.stringify(unshownCall(call, 'no-publish')))
+  expect(w.asked).toHaveLength(1)
+  expect((await publish($, 'Artifact', { file_path: PAGE })).deny).toBeUndefined()
+  expect(w.store['page:o1']).toMatchObject({ state: 'shown', tool: 'Artifact' })
+  // Now the page is shown, the picker that says it was not is the one refused.
+  expect((await ask($, unshownCall(call, 'no-publish'))).deny).toContain('This is not the picker')
+  w.ctl.answer = 'Bigger (Recommended)'
+  const again = await ask($, call)
+  expect(again.deny).toBeUndefined()
+  expect(w.store['offer:o1']).toMatchObject({ state: 'picked', picked: { picked: 'bigger' } })
+  expect(w.decisions().map(l => l.kind)).toEqual(['offered', 'explained', 'page-shown', 'picked'])
+  expect(w.decisions().at(-1)).toMatchObject({ kind: 'picked', shown: 'page' })
+  expect(w.decisions().at(-1)).not.toHaveProperty('pageNotShown')
+})
+
+test('with publishing made to fail, the picker carries every fact and the record says picker', KIT, async ($, on) => {
+  const failing = { isError: true, result: 'the server could not be reached', text: 'the server could not be reached' }
+  const w = world($, on, {}, { call: e => (e.tool === 'mcp__claude-artifacts__publish_version' ? failing : undefined) })
+  w.ctl.tools = SERVED
+  await start($, w)
+  const call = handed(await offer($, SAMPLE))
+  w.ctl.answer = 'Explain in a page'
+  await ask($, call)
+  const r = await publish($, 'mcp__claude-artifacts__publish_version', { title: 'Two versions of making the report page faster', content: w.pages[PAGE] })
+  const backup = unshownCall(call, 'failed')
+  expect((r.context ?? []).join(' ')).toContain(`AskUserQuestion with ${JSON.stringify(backup)}`)
+  w.ctl.answer = 'Bigger (Recommended)'
+  expect((await ask($, backup)).deny).toBeUndefined()
+  const shown = w.asked.at(-1)?.questions?.[0]
+  // Every fact of the first picker, to the character, and then the line.
+  expect(shown?.question).toBe(`${(call.questions[0] as { question: string }).question}\nPage not shown: the publishing tool answered with an error.`)
+  expect(shown?.options.map(o => o.label)).toEqual(['Bigger (Recommended)', 'As asked'])
+  expect(w.decisions().map(l => l.kind)).toEqual(['offered', 'explained', 'page-not-shown', 'picked'])
+  expect(w.decisions().at(-1)).toMatchObject({ kind: 'picked', picked: 'bigger', shown: 'picker', pageNotShown: 'failed' })
+})
+
+test('a pick made with no page ever asked for says the picker and names no page', KIT, async ($, on) => {
+  const w = world($, on)
+  await start($, w)
+  const call = handed(await offer($, SAMPLE))
+  w.ctl.answer = 'As asked'
+  await ask($, call)
+  expect(w.decisions().at(-1)).toMatchObject({ kind: 'picked', picked: 'asked', shown: 'picker' })
+  expect(w.decisions().at(-1)).not.toHaveProperty('pageNotShown')
+  expect(w.store['page:o1']).toBeUndefined()
+})
+
+test('the line that says the page was not shown costs the window nothing: it takes one row, the answer that asked for the page gives its row up, and the tallest picker still shows its first fact', () => {
+  for (const line of Object.values(NOT_SHOWN_LINES)) {
+    expect(rowsAt(line)).toBe(1)
+    expect(line.startsWith('Page not shown: ')).toBe(true)
+    expect(line.split(' ').every(word => word.length <= 30)).toBe(true)
+  }
+  expect(new Set(Object.values(NOT_SHOWN_LINES)).size).toBe(5)
+  for (const offer of [sample(), readOffer(TWO), readOffer(TWO_APART), readOffer(TWO_DELETES)]) {
+    const plain = pickerOf(offer)
+    for (const why of Object.keys(NOT_SHOWN_LINES) as (keyof typeof NOT_SHOWN_LINES)[]) {
+      const backup = pickerOf(offer, why)
+      expect(backup.question).toBe(`${plain.question}\n${NOT_SHOWN_LINES[why]}`)
+      expect(backup.options.map(o => o.label)).toEqual(plain.options.map(o => o.label).filter(l => l !== 'Explain in a page'))
+      expect(pickerRows(backup).total).toBe(pickerRows(plain).total)
+      expect(pickerRows(backup).hidden).toBeLessThanOrEqual(4)
+    }
+  }
+})
+
+test('R5: what a version takes away and its new recurring cost each stand on a line of their own in every picker Dan can be asked, the one that says the page was not shown included', () => {
+  const taking = readOffer(withPath(withPath(withPath(SAMPLE, 'bigger.removes', ['the per user report cache', 'the CSV export button']), 'bigger.recurringCost', 'a nightly job somebody must watch'), 'asked.recurringCost', 'none'))
+  for (const picker of [pickerOf(taking), ...(Object.keys(NOT_SHOWN_LINES) as (keyof typeof NOT_SHOWN_LINES)[]).map(why => pickerOf(taking, why))]) {
+    const lines = picker.question.split('\n')
+    expect(lines.filter(l => l.includes('the per user report cache') && l.includes('the CSV export button') && /^Bigger: |^Takes away, bigger: /.test(l))).toHaveLength(1)
+    expect(lines.filter(l => l.includes('a nightly job somebody must watch'))).toHaveLength(1)
+    expect(lines.some(l => l.includes('Takes away'))).toBe(true)
+    expect(lines.some(l => l.includes('Recurring cost'))).toBe(true)
+    // The line of one is never the line of the other.
+    expect(lines.filter(l => l.includes('the CSV export button') && l.includes('a nightly job'))).toEqual([])
+  }
 })
 
 test('Explain in a page from a dialog that answered for other words than the guard sent writes no page and no explained line, and says so', KIT, async ($, on) => {
@@ -681,7 +871,28 @@ test('the page is written again whole each time he asks for it, never added to',
   w.ctl.answer = 'Explain in a page'
   await ask($, call)
   const first = w.pages[PAGE]
+  // The page is published, so the same picker comes back, and he asks for the page again.
+  await $.tool.call({ tool: 'Artifact', tool_use_id: 'p1', file_path: PAGE } as never)
   await ask($, call)
   expect(w.pages[PAGE]).toBe(first)
-  expect(w.decisions().map(l => l.kind)).toEqual(['offered', 'explained', 'explained'])
+  expect(w.decisions().map(l => l.kind)).toEqual(['offered', 'explained', 'page-shown', 'explained'])
+  // He asked again, and no publish has come back since: the page stands as asked for.
+  expect(w.store['page:o1']).toMatchObject({ state: 'asked' })
+})
+
+test('R13: a session that lists no publishing tool and can load tools it has not loaded is never told it can publish no page: it is told each way to publish, and the picker until then says no publish reached the guard', KIT, async ($, on) => {
+  const w = world($, on)
+  w.ctl.tools = ['Bash', 'Read', 'AskUserQuestion', 'ToolSearch']
+  await start($, w)
+  const call = handed(await offer($, SAMPLE))
+  w.ctl.answer = 'Explain in a page'
+  const told = said(await ask($, call))
+  expect(w.logs).toEqual([])
+  expect(w.pages[PAGE]?.startsWith('<title>')).toBe(true)
+  expect(w.decisions().map(l => l.kind)).toEqual(['offered', 'explained'])
+  expect(w.decisions()[1]).toMatchObject({ kind: 'explained', route: null, listed: w.ctl.tools === null ? null : ['ToolSearch'] })
+  expect(told).toContain(`with the Artifact tool (file_path "${PAGE}")`)
+  expect(told).toContain('mcp__claude-artifacts__publish_version (load it with ToolSearch first')
+  expect(told).not.toContain('this session has no tool that publishes a page')
+  expect(told).toContain(`AskUserQuestion with ${JSON.stringify(unshownCall(call, 'no-publish'))}`)
 })

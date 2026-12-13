@@ -11404,6 +11404,19 @@ with `fifo_gate_reap`, which stops it at the same limit. A plain open of a pipe 
 and on macOS bash 3.2 a child ending during it makes it fail rather than wait on, leaving the other
 side waiting for ever. `hooks/test-fifo-gate.sh` fails a suite whose own shell opens a pipe it made
 any other way.
+Every pipe a suite makes is made by `fifo_gate_make` (#5036), which leaves a keeper process
+(`hooks/lib/fifo-gate-keeper.py`) holding the pipe open, so an open of it by any process returns at
+once and a line said before its reader arrives is kept. At the pipe's end, `HANG_S` seconds after it
+was made or when the shell that made it is gone, the keeper removes the pipe and lets it go, so a
+read still waiting there ends. A held pipe gives no end of file when a writer closes, so a reader
+takes a line and never reads to the end. `fifo_gate_make --unheld` leaves the pipe plain, for a test
+that needs an open to wait or a reader to see the end of file, and the keeper then only ends those
+waits at the pipe's end. Each unheld pipe is named, with its reason, in
+`hooks/lib/fifo-gate-exceptions.tsv`, and the same suite fails on the word `mkfifo` in any shell or
+Python file outside the helper, on `--unheld` for a pipe the list does not name, and on a list entry
+that no longer matches a line. An entry answers only for the path its line hands the make, so its
+name in a comment or beside another pipe excuses nothing. `FIFO_GATE_LOG=<file>` makes each keeper record how long its pipe
+lived and what ended it.
 `hooks/test-hand-rolled-wait.sh` fails any suite that hand rolls a wait bounded by its own clock or
 tick count instead (#1679), and any `window_wait` whose running out is not asserted that way, which
 would be a short ceiling under another name (#1721), with no list of suites excused from either. It
@@ -17761,14 +17774,17 @@ answers are "As asked", "Bigger" and "Explain in a page", the recommended one fi
 page" is no pick: the guard writes a page explaining the two versions from the stored offer to
 `pages/<offer id>.html` in its records folder, with a part "Files deleted" naming every file of each
 version where either deletes one, writes an `explained` line, and tells the session to publish that
-file as it is as a private artifact, open it for him, and ask again with the same call. It writes
+page unchanged with the publishing tool the session has (the Artifact tool, or the claude-artifacts
+tools in its place, #4195), open nothing more, and ask again with the same call. It writes
 neither the page nor the line for an answer a pick would not be recorded from: a dialog that
 answered for other words than the guard sent, or an offer no longer waiting as it was asked. A
 publish of a file from that folder that is not the page as the guard wrote it is refused and the
 page is written again (`hooks/published.ts`), and one naming a page that is not there is refused as
 that, a file not there, with the page written from the offer; a file there of more bytes than the
 guard's page can be is refused as that, with the size it was held to, and the page written again; a
-copy kept elsewhere is not seen. An offer of no bigger version keeps its one fact to a line wording,
+copy kept elsewhere, and the page sent as text, are found by the offer's mark and held to the same
+page, and once published the page is changed by no call (`docs/mods-design.md`). An offer of no
+bigger version keeps its one fact to a line wording,
 with what the version removes and its new recurring cost each on a line of their own and the files
 it deletes on one more where it lists any. Under its source the mod refuses any other wording, a
 description on an answer, a second question, a field sent beside the questions, answers already
@@ -17955,10 +17971,12 @@ columns by 24 rows: the dialog's own rows are 10, so a picker of two versions, 2
 fits whole. The window cuts it from the top: the chip and up to six rows of the question (the line
 of labels, then the start of the version asked for) are above the top edge, the dialog says how many
 lines are above, and the bigger version, the recommendation and the answers stay in view. Since
-#4195 the mod logs the shape of each Artifact call and never a value: at the permission check, at
-the call and for its result, one `artifact-shape` line in `events.jsonl` with the action, each key
-and the type of its value, and whether the result carries a claude.ai link and a version id. It
-refuses and changes nothing (`docs/mods-design.md`, "The Artifact shape log"). Since #4181 two more
+#4195 the mod logs the shape of each call of a publishing tool and never a value: the Artifact
+tool, and the claude-artifacts tools a session has in its place, one list (`hooks/publishing.ts`)
+that the page check reads too. At the permission check, at the call and for its result, one
+`artifact-shape` line in `events.jsonl` names the tool, the action, each key and the type of its
+value, and whether the result carries a claude.ai link and a version id. It refuses and changes
+nothing (`docs/mods-design.md`, "The Artifact shape log"). Since #4181 two more
 tools pass a job with no pick of Dan's, for the main session only. Each first writes the question it
 owes him to the store (`owed:<id>`) and reads it back, and where that record cannot be kept no pass
 is made. `mcp__bigger-is-better__urgent` takes `broken`, one sentence saying what is broken and for

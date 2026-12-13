@@ -36,6 +36,14 @@ DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
   exit 1
 }
 
+# The one pipe here (a time log that cannot be written) is made by lib/fifo-gate.sh, whose keeper
+# ends a wait at it by the hang ceiling (lib/hang-wait.sh).
+. "$DIR/lib/hang-wait.sh" && . "$DIR/lib/fifo-gate.sh" || {
+  echo "FAIL: $(basename "$0"): lib/hang-wait.sh or lib/fifo-gate.sh could not be read, so this suite's pipe would have no keeper."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
+
 # The helpers every case is driven through, copied as they are into each of the six suites: the
 # gate knows a shell function only where the text calling it defines it (lib/unknown-program.py,
 # #3304), so with these in a sourced file it would read `run_bash "<a command that posts>"` as an
@@ -1161,7 +1169,9 @@ SLACK_GATE_TIME_LOG="$T/budget-time-dir" run_bash "bash -c 'echo hi'"
 allowed "a SLACK_GATE_TIME_LOG the gate cannot open leaves an allowed call allowed, with nothing printed (#4328)"
 # A log that opens and then cannot be written: a pipe whose reader has gone by the time the reading
 # is written, after the verdict.
-mkfifo "$T/budget-time-pipe"
+# The pipe is unheld, since the reader has to be gone again before the gate writes: a held pipe
+# takes the line. Its keeper ends the gate's open if that reader never comes.
+fifo_gate_make --unheld "$T/budget-time-pipe"
 (exec 3<"$T/budget-time-pipe") &
 budget_reader=$!
 SLACK_GATE_TIME_LOG="$T/budget-time-pipe" run_bash "bash -c 'echo hi'"

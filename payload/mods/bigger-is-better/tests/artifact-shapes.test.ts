@@ -1,6 +1,8 @@
 import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
 import { ACTIONS, KEY_CHARS, MAX_KEYS, artifactShapes, keysOf, resultOf } from '../hooks/artifact-shapes.ts'
+import { published } from '../hooks/published.ts'
+import { PUBLISHING_TOOLS } from '../hooks/publishing.ts'
 import { KIT, engine, start, world, type T$, type W } from './world.ts'
 
 const FAILED = 'The bigger is better guard could not '
@@ -217,7 +219,9 @@ test('R13: a call whose hook was cut before it passed the call on is answered no
   await said(w)
   expect(w.errors().map(l => [l.doing, l.error])).toEqual([['finish its hooks on an Artifact call at tool.call', 'it ran out of time']])
   expect(w.logs).toHaveLength(1)
-  expect(w.logs[0]).toContain(`${FAILED}finish its hooks on an Artifact call at tool.call (it ran out of time), so that call's shape lines may be missing from events.jsonl, and the call went on unchanged`)
+  // The page check is a hook on the same call and was cut with this one, so the line says that too,
+  // and claims the call went on only where the page check's own catch lets it.
+  expect(w.logs[0]).toContain(`${FAILED}finish its hooks on an Artifact call at tool.call (it ran out of time), so that call's shape lines may be missing from events.jsonl and the page check did not finish on it: unless it carried a page of the guard's, it went on unchecked`)
   expect(JSON.stringify(w.files)).not.toContain(SECRETS[0] as string)
 })
 
@@ -228,6 +232,7 @@ test('R13: a call whose hook was cut after the call ran answers exactly what the
   expect(next.times).toBe(1)
   await said(w)
   expect(w.errors().map(l => l.doing)).toEqual(['finish its hooks on an Artifact call at tool.call'])
+  expect(w.logs[0]).toContain("so that call's shape lines may be missing from events.jsonl, and a page of the guard's it published may not be recorded")
 })
 
 test('R13: a permission check whose hook was cut is answered nothing, so the verdict beneath stands, and the cut is said and kept', async () => {
@@ -236,6 +241,9 @@ test('R13: a permission check whose hook was cut is answered nothing, so the ver
   expect(await catchOf('tool.check')(w.$, { tool: 'Artifact', input: INPUT }, next)).toBeUndefined()
   await said(w)
   expect(w.errors().map(l => [l.doing, l.error])).toEqual([['finish its hooks on an Artifact call at tool.check', 'it ran out of time']])
+  // The page check runs at the call, which is still to come, so nothing is said of it here.
+  expect(w.logs[0]).toContain("so that call's shape lines may be missing from events.jsonl, and the call went on unchanged")
+  expect(w.logs[0]).not.toContain('page')
 })
 
 test('a catch whose own saying fails still answers nothing, and never refuses the call', async () => {
@@ -249,12 +257,73 @@ test('a catch whose own saying fails still answers nothing, and never refuses th
   expect(await catchOf('tool.call')({}, CALL, cutNext(false))).toBeUndefined()
 })
 
-test('the feature hooks only Artifact calls, at the permission check and at the call', () => {
+test('the feature hooks every publishing tool of the one shared list and no other, each at the permission check and at the call', () => {
   const seen: [string, unknown][] = []
   const record = (name: string, matcher: unknown) => (seen.push([name, matcher]), { catch: () => undefined })
   artifactShapes(record as never, () => {})
-  expect(seen).toEqual([
-    ['tool.check', { tool: 'Artifact' }],
-    ['tool.call', { tool: 'Artifact' }],
+  expect(seen).toEqual(PUBLISHING_TOOLS.flatMap(tool => [['tool.check', { tool }], ['tool.call', { tool }]]))
+  expect(PUBLISHING_TOOLS).toContain('Artifact')
+  expect(PUBLISHING_TOOLS).toContain('mcp__claude-artifacts__publish_version')
+})
+
+test('the page check hooks the same tools as the shape log, each at the call: the two read one list', () => {
+  const seen: [string, unknown][] = []
+  const record = (name: string, matcher: unknown) => (seen.push([name, matcher]), { catch: () => undefined })
+  published(record as never, () => {})
+  expect(seen).toEqual(PUBLISHING_TOOLS.map(tool => ['tool.call', { tool }]))
+})
+
+test('a call of a claude-artifacts tool that carries a key named action is logged with no action, since the action words belong to the Artifact tool', KIT, async ($, on) => {
+  const w = world($, on, {}, { call: e => (e.tool.startsWith('mcp__claude-artifacts__') ? { result: 'ok', text: '{}' } : undefined) })
+  await start($, w)
+  const tool = 'mcp__claude-artifacts__declare_capabilities'
+  await $.tool.call({ tool, tool_use_id: 'a1', slug: SECRETS[5], action: 'publish' } as never)
+  await w.clock.settle()
+  const lines = shapes(w).filter(l => l.tool === tool)
+  expect(lines.map(l => [l.event, l.action])).toEqual([
+    ['tool.call', null],
+    ['tool.check', null],
+    ['result', null],
   ])
+})
+
+test('a call of a publishing tool a session has in place of Artifact writes the same three shape lines under its own name, with no action and no value', KIT, async ($, on) => {
+  const kept: Record<string, unknown>[] = []
+  const answer = { result: 'published', text: JSON.stringify({ slug: SECRETS[5], version: 'ver_9', url: LINK }) }
+  const w = world($, on, {}, { call: e => (e.tool.startsWith('mcp__claude-artifacts__') ? (kept.push(JSON.parse(JSON.stringify(e))), answer) : undefined) })
+  on('tool.check', async () => ({ decision: 'allow' }) as never)
+  await start($, w)
+  const tool = 'mcp__claude-artifacts__publish_version'
+  await $.tool.call({ tool, tool_use_id: 'p1', title: SECRETS[2], icon: 'chart', content: `<!DOCTYPE html>\n<title>${SECRETS[2]}</title>\n<p>${SECRETS[3]}</p>` } as never)
+  await ($ as unknown as { tool: { check: (e: never) => Promise<unknown> } }).tool.check({ tool, input: { title: SECRETS[2], content: SECRETS[3] } } as never)
+  await w.clock.settle()
+  expect(kept).toHaveLength(1)
+  const lines = shapes(w)
+  expect(lines.map(l => [l.event, l.tool, l.action])).toContainEqual(['tool.call', tool, null])
+  expect(lines.map(l => [l.event, l.tool])).toContainEqual(['tool.check', tool])
+  const result = lines.find(l => l.event === 'result')
+  expect(result).toMatchObject({ tool, action: null, link: true, linkAt: ['text'], version: false })
+  expect(lines.find(l => l.event === 'tool.call')?.input).toEqual([
+    { key: 'content', type: 'string' },
+    { key: 'icon', type: 'string' },
+    { key: 'title', type: 'string' },
+  ])
+  const written = Object.values(w.appended).join('')
+  for (const secret of SECRETS) expect(written).not.toContain(secret)
+  // Every other publishing tool writes its lines too.
+  for (const other of PUBLISHING_TOOLS.filter(t => t !== 'Artifact' && t !== tool)) await $.tool.call({ tool: other, tool_use_id: 'p2', slug: SECRETS[5] } as never)
+  await w.clock.settle()
+  expect([...new Set(shapes(w).map(l => l.tool))].sort()).toEqual(PUBLISHING_TOOLS.filter(t => t !== 'Artifact').sort())
+})
+
+test('R13: a cut hook on a tool that is not Artifact is said under that tool\'s name', async () => {
+  const w = engine()
+  let caught: Catch | undefined
+  const record = (name: string, matcher: unknown) => ({
+    catch: (c: Catch) => void (name === 'tool.call' && (matcher as { tool?: string } | undefined)?.tool === 'mcp__claude-artifacts__edit_version' && (caught = c)),
+  })
+  artifactShapes(record as never, () => {})
+  expect(await caught?.(w.$, { tool: 'mcp__claude-artifacts__edit_version', slug: SECRETS[5] }, cutNext(false))).toBeUndefined()
+  await said(w)
+  expect(w.errors().map(l => l.doing)).toEqual(['finish its hooks on a mcp__claude-artifacts__edit_version call at tool.call'])
 })

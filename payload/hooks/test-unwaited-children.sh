@@ -297,6 +297,28 @@ rl_got="$(printf '%s\n' "$rl" | awk -F': ' 'NF { split($1, p, ":"); printf "%s:%
   && check "#5000 fifo_gate_reap waits only for its first argument, never a job named in its step label, and with none for nothing" ok \
   || check "#5000 fifo_gate_reap waits only for its first argument, never a job named in its step label, and with none for nothing" "exit $rl_rc, got '$rl_got' where '4:background ' was wanted:
 $rl"
+# A setting given in front of a wait for that one command (HANG_S=5 fifo_gate_reap ...) leaves it
+# the command run, so it is still a wait (#5036). A wait that is an argument, or a name handed to
+# export, has no such standing whatever comes before it.
+{
+  printf '#!/usr/bin/env bash\n'                                      # 1
+  printf 'sleep 1 &\nb=$!\n'                                          # 2-3 not: reaped with a setting in front
+  printf 'HANG_S=5 fifo_gate_reap "$b" "the job"\n'                   # 4
+  printf 'sleep 1 &\nc=$!\n'                                          # 5-6 not: waited for with two in front
+  printf 'A=1 B="two words" wait "$c"\n'                              # 7
+  printf 'sleep 1 &\nd=$!\n'                                          # 8-9 not: after a test, a setting read from a command
+  printf 'if LIMIT="$(cat "$lim")" fifo_gate_reap "$d" "third"; then :; fi\n'   # 10
+  printf 'sleep 2 &\ne=$!\n'                                          # 11-12 background: the wait is an argument
+  printf 'echo A=1 wait "$e"\n'                                       # 13
+  printf 'sleep 2 &\nf=$!\n'                                          # 14-15 background: export is the command
+  printf 'export A=1 wait "$f"\n'                                     # 16
+} > "$TMPROOT/probe-reap-setting.sh"
+rs="$(printf 'probe-reap-setting.sh\n' | python3 "$SCAN" --root "$TMPROOT" --background)"; rs_rc=$?
+rs_got="$(printf '%s\n' "$rs" | awk -F': ' 'NF { split($1, p, ":"); printf "%s:%s ", p[2], $2 }')"
+[ "$rs_rc" = 1 ] && [ "$rs_got" = "11:background 14:background " ] \
+  && check "#5036 a wait or a reap with a setting in front of it is a wait, and a wait that is an argument is not" ok \
+  || check "#5036 a wait or a reap with a setting in front of it is a wait, and a wait that is an argument is not" "exit $rs_rc, got '$rs_got' where '11:background 14:background ' was wanted:
+$rs"
 
 # Fixture text against code, in files named as suites are, both ways (#1989). A suite that writes the
 # shape into a fixture for the scanner it tests, through a heredoc, a quoted string or a check whose
