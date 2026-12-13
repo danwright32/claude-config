@@ -662,6 +662,28 @@ put GET "repos/$R/actions/runs/801/jobs?per_page=100" '{"jobs":[{"id":901}]}'
 put GET "repos/$R/actions/jobs/901/logs" "NOT RUN AGAIN. Tree $TREE_A already passed in run https://github.com/$R/actions/runs/501 on commit $M"
 check "#4772 once that push has finished, standing on it, the branch goes" "deleted=1" "$(sweep)"
 check_eq "#4772 and a push that stood on it costs the line nothing" "0" "$(entry "$H" | jq -r .cost.main_push)"
+# GitHub keeps no log for a job it skipped or canceled before it started, and answers 404 for one.
+consumed; put GET "repos/$R/actions/runs?head_sha=$MSQ&event=push&per_page=10" '{"workflow_runs":[{"id":801,"status":"completed"}]}'
+put GET "repos/$R/actions/runs/801/jobs?per_page=100" '{"jobs":[{"id":900,"conclusion":"skipped"},{"id":902,"conclusion":"cancelled","steps":[]},{"id":901,"conclusion":"success"}]}'
+status GET "repos/$R/actions/jobs/900/logs" 404; status GET "repos/$R/actions/jobs/902/logs" 404
+put GET "repos/$R/actions/jobs/901/logs" "NOT RUN AGAIN. Tree $TREE_A already passed in run https://github.com/$R/actions/runs/501 on commit $M"
+sweep >/dev/null
+check_eq "#5092 a push holding jobs that never ran reads its reuse from the jobs that did" "0" "$(entry "$H" | jq -r .cost.main_push)"
+consumed; put GET "repos/$R/actions/runs?head_sha=$MSQ&event=push&per_page=10" '{"workflow_runs":[{"id":801,"status":"completed"}]}'
+put GET "repos/$R/actions/runs/801/jobs?per_page=100" '{"jobs":[{"id":900,"conclusion":"skipped"},{"id":901,"conclusion":"success"}]}'
+status GET "repos/$R/actions/jobs/900/logs" 404
+put GET "repos/$R/actions/jobs/901/logs" "ran every suite"
+put GET "repos/$R/actions/runs/801/jobs?filter=all&per_page=100&page=1" "$(job_json 2033-05-18T03:07:00Z)"
+sweep >/dev/null
+check_eq "#5092 and a push that ran in full beside a skipped job is priced as the line's cost" "7" "$(entry "$H" | jq -r .cost.main_push)"
+consumed; put GET "repos/$R/actions/runs?head_sha=$MSQ&event=push&per_page=10" '{"workflow_runs":[{"id":801,"status":"completed"}]}'
+put GET "repos/$R/actions/runs/801/jobs?per_page=100" '{"jobs":[{"id":902,"conclusion":"cancelled","steps":[{"name":"Set up job"}]},{"id":901,"conclusion":"success"}]}'
+status GET "repos/$R/actions/jobs/902/logs" 404
+put GET "repos/$R/actions/jobs/901/logs" "ran every suite"
+put GET "repos/$R/actions/runs/801/jobs?filter=all&per_page=100&page=1" "$(job_json 2033-05-18T03:07:00Z)"
+sweep >/dev/null
+check_eq "#5092 a job that started and holds no log is still a fault, never read past" "null" "$(entry "$H" | jq -r .cost.main_push)"
+unstatus GET "repos/$R/actions/jobs/900/logs"; unstatus GET "repos/$R/actions/jobs/902/logs"
 consumed; put GET "repos/$R/actions/runs?head_sha=$MSQ&event=push&per_page=10" '{"workflow_runs":[{"id":801,"status":"completed"}]}'
 put GET "repos/$R/actions/runs/801/jobs?per_page=100" '{"jobs":[{"id":901}]}'
 put GET "repos/$R/actions/jobs/901/logs" "ran every suite"

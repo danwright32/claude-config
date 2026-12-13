@@ -1673,7 +1673,10 @@ reused_from(){   # reused_from <repo> <run ids, one a line>
   while IFS= read -r id; do
     [ -n "$id" ] || continue
     api "repos/$1/actions/runs/$id/jobs?per_page=100" || return 1
-    for jid in $(printf '%s' "$ans" | jq -r '.jobs[]?.id' 2>/dev/null); do
+    # A job skipped, or canceled before its first step, never ran, so GitHub keeps no log for it
+    # and answers 404 for it however often it is asked, so it is left out rather than read as a fault.
+    for jid in $(printf '%s' "$ans" | jq -r '.jobs[]? | select((.conclusion == "skipped"
+        or (.conclusion == "cancelled" and ((.steps // []) | length) == 0)) | not) | .id' 2>/dev/null); do
       api "repos/$1/actions/jobs/$jid/logs" || return 1
       if [[ "$ans" =~ $REUSE_OUTCOME_RE ]]; then reused="${BASH_REMATCH[3]}"; return 0; fi
     done
