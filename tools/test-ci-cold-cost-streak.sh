@@ -420,15 +420,24 @@ row(){
   printf '%s\n' "$3" >> "$d/cost-rows.txt"
 }
 budget_row(){ row "$1" "$2" "$(printf '2026-12-09T09:34:29.4688035Z           note: drafts gate budget on Linux, judging bash payload/hooks/test-pr-review.sh: %s s of the 11 second budget (60 percent), 6.100 s of processor time (#4328)' "$3")"; }
+# The budget row's line is read from the rule, as every other row's is, and the readings near it
+# are made from it, so a line Dan moves in tools/gate-cost-rows.py moves these with it.
+budget_line="$(python3 -B "$DIR/gate-cost-rows.py" line budget-test-pr-review within 2>&1)"
+# over_line <thousandths>: the seconds of the 11 second budget that sit that far past the line.
+over_line(){ python3 -c 'import sys; print("%.3f" % (11 * (float(sys.argv[1]) + float(sys.argv[2]) / 1000)))' "$budget_line" "$1"; }
 # A planted slow rise in the budget row alone (not measured, the fixture plants every reading):
 # from 6.6 s to 8.4 s over nine runs, every one of
 # them well inside the 11 second budget (0.600 to 0.764), the middle at 7.5 s (0.682). Each later
-# push adds a run a little slower (10.0 s up to 10.8 s, 0.909 to 0.982), as a change that adds a
-# little each time does, and once five runs have passed the row's line of 0.900 the middle one has
+# push adds a run a little slower (0.009 to 0.082 of the budget past the row's line), as a change
+# that adds a little each time does, and once five runs have passed the line the middle one has
 # too and main is red, while every run alone passes.
 make_case rise "$(rep M 18)"
 readings rise 80.0 "${HEALTHY[@]}" "${HEALTHY[@]}"
-RISE=(10.8 10.7 10.6 10.5 10.4 10.3 10.2 10.1 10.0 8.4 8.2 8.0 7.8 7.5 7.3 7.1 6.8 6.6)
+RISE=()
+for d in 82 73 64 55 45 36 27 18 9; do RISE+=("$(over_line "$d")"); done
+RISE+=(8.4 8.2 8.0 7.8 7.5 7.3 7.1 6.8 6.6)
+RISE_TOP="$(share "${RISE[0]}" 11)"
+RISE_MID="$(share "${RISE[4]}" 11)"
 for n in $(seq 1 18); do budget_row rise "$n" "${RISE[$((n - 1))]}"; done
 pushed=0; red_at=""; first=""
 for keep in 9 8 7 6 5 4 3 2 1 0; do
@@ -441,19 +450,31 @@ for keep in 9 8 7 6 5 4 3 2 1 0; do
   pushed=$((pushed + 1))
 done
 case "$first" in
-  *"cost-drift=green"$'\n'"cost-drift-why=every one of the drafts gate's 2 cost rows was within its line"*"budget-test-pr-review 0.682 (line 0.900), suite-cold $HMID_S (line $cold_line)"*) check "#4370 a planted rise in one row, nine runs each well inside its limit, is green while the middle is under its line" ok ;;
+  *"cost-drift=green"$'\n'"cost-drift-why=every one of the drafts gate's 2 cost rows was within its line"*"budget-test-pr-review 0.682 (line $budget_line), suite-cold $HMID_S (line $cold_line)"*) check "#4370 a planted rise in one row, nine runs each well inside its limit, is green while the middle is under its line" ok ;;
   *) check "#4370 a planted rise in one row, nine runs each well inside its limit, is green while the middle is under its line" "answered: $(tr '\n' '|' <<< "$first" | cut -c1-600)" ;;
 esac
 [ "$red_at" = 5 ] \
-  && check "#4370 as the rise goes on, each run at most 0.982 of the 11 seconds, main is red within nine pushes: at the fifth, when the middle passes its line of 0.900" ok \
-  || check "#4370 as the rise goes on, each run at most 0.982 of the 11 seconds, main is red within nine pushes: at the fifth, when the middle passes its line of 0.900" "red at push '${red_at:-never}': $(tr '\n' '|' <<< "$got" | cut -c1-600)"
-drifted "#4370 and that red names the row and its runs, and only that row as past its line" red "1 of the drafts gate's cost rows ran close to their limit over main's last runs. budget-test-pr-review: the middle one of the last 9 runs with a reading took 0.945 of its limit, past its line of 0.900 (newest first: c000000001 (run 1001) 0.982*Within their line: suite-cold $HMID_S (line $cold_line)." rise
+  && check "#4370 as the rise goes on, each run at most $RISE_TOP of the 11 seconds, main is red within nine pushes: at the fifth, when the middle passes its line of $budget_line" ok \
+  || check "#4370 as the rise goes on, each run at most $RISE_TOP of the 11 seconds, main is red within nine pushes: at the fifth, when the middle passes its line of $budget_line" "red at push '${red_at:-never}': $(tr '\n' '|' <<< "$got" | cut -c1-600)"
+drifted "#4370 and that red names the row and its runs, and only that row as past its line" red "1 of the drafts gate's cost rows ran close to their limit over main's last runs. budget-test-pr-review: the middle one of the last 9 runs with a reading took $RISE_MID of its limit, past its line of $budget_line (newest first: c000000001 (run 1001) $RISE_TOP*Within their line: suite-cold $HMID_S (line $cold_line)." rise
 
 # A row in the middle of its limit stays green beside a cold row that is green too.
 make_case middle "$(rep M 9)"
 readings middle 80.0 "${HEALTHY[@]}"
 for n in 1 2 3 4 5 6 7 8 9; do budget_row middle "$n" 5.5; done
-drifted "#4370 a row in the middle of its limit is green" green "every one of the drafts gate's 2 cost rows was within its line*budget-test-pr-review 0.500 (line 0.900)*" middle
+drifted "#4370 a row in the middle of its limit is green" green "every one of the drafts gate's 2 cost rows was within its line*budget-test-pr-review 0.500 (line $budget_line)*" middle
+
+# A YARDSTICK CANCELS RUNNER SPEED (#4991). Nine runs of the same work, five on runners three times
+# as slow as the other four: 5.5 s against 16.5 s, each with its yardstick slowed alike, so every
+# run is 0.500 of the budget at the MacBook's speed. Read as raw seconds the five slow ones are 1.500
+# of the budget and the middle of nine is past any line under 1.5; read with the yardstick it is
+# 0.500. The figures are the fixture's, not measured.
+yard_row(){ row "$1" "$2" "$(printf '2026-12-13T04:31:51.1413696Z           note: drafts gate budget on Linux, judging bash payload/hooks/test-pr-review.sh: %s s of the 11 second budget (50 percent), 5.100 s of processor time; yardstick 8 wall samples %s, at 0.1000 s a sample on the personal MacBook, so 50 percent of the budget there (#4328)' "$3" "$4")"; }
+make_case speeds "$(rep M 9)"
+readings speeds 80.0 "${HEALTHY[@]}"
+for n in 1 3 5 7 9; do yard_row speeds "$n" 16.500 "0.3000, 0.3000, 0.3000, 0.3000, 0.3000, 0.3000, 0.3000, 0.3000"; done
+for n in 2 4 6 8; do yard_row speeds "$n" 5.500 "0.1000, 0.1000, 0.1000, 0.1000, 0.1000, 0.1000, 0.1000, 0.1000"; done
+drifted "#4991 nine runs of the same judgement, five on runners three times as slow, are green at 0.500 once each is read against its yardstick" green "every one of the drafts gate's 2 cost rows was within its line*budget-test-pr-review 0.500 (line $budget_line)*" speeds
 
 # SHORT OF ROOM (#4970): a row whose middle leaves under 5 percent of room against its line is
 # named in a warning of its own in the step's log, by tools/gate-cost-rows.py room. It is a report:
@@ -462,7 +483,6 @@ drifted "#4370 a row in the middle of its limit is green" green "every one of th
 # budget under the line (the fixture's seconds, not measured).
 ROOM_MARK="::warning title=Drafts gate cost rows short of room::"
 room_lines(){ grep -c "^$ROOM_MARK" "$TMPROOT/$1.err" || true; }
-budget_line="$(python3 -B "$DIR/gate-cost-rows.py" line budget-test-pr-review within 2>&1)"
 TIGHT="$(python3 -c 'import sys; print("%.1f" % (11 * (float(sys.argv[1]) - 0.020)))' "$budget_line" 2>&1)"
 TIGHT_S="$(share "$TIGHT" 11)"
 check "#4970 the walk's steps log said nothing of room where the budget row sat in the middle of its limit" "$([ "$(room_lines middle)" = 0 ] && ! grep -q "short of room" "$TMPROOT/middle.err" && echo ok || echo "it said: $(grep "short of room" "$TMPROOT/middle.err" | cut -c1-400)")"

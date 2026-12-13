@@ -10201,7 +10201,7 @@ limit, with room for one run's scatter, so a steady rise smaller than that room 
 until one change crosses the limit and fails a pull request that did little to cause it. The rows
 are every one the drafts suites print: the main suite's cold row and every other case of its cost
 log, suite-live included (below), the scripts suite's budget row (how much of the gate's 11 seconds, a budget it sets and not a measurement, judging
-`bash payload/hooks/test-pr-review.sh` took, #4328) and the runners suite's two long lines rows
+`bash payload/hooks/test-pr-review.sh` would take on the personal MacBook, #4328) and the runners suite's two long lines rows
 (#4427). Each part keeps the cost lines `python3 tools/gate-cost-rows.py keep` picks out of its log
 and hands them on as `part-cost-rows-<part>`, kept 7 days; the part that ran the main suite still
 hands on its cold line alone as `part-cold-cost-<part>`, which is all a run from before #4370 has.
@@ -10213,9 +10213,14 @@ past the row's line. The line is 0.800, a margin of 20 percent under the limit (
 row's own middles on a healthy main pass 0.800 more often than once in 2,000 windows of nine; those
 rows have lines of their own, measured on 2026-12-10 over 93 runs that proved main's trees
 (three-lessons 0.928, one-lesson 0.826, short-budget 0.841, long-lines-binds 0.944,
-long-lines-outside 0.826). The budget row's line is 0.900 and was not fitted: the row is wall
-seconds with no yardstick, its fitted 0.813 turned main red on runner speed alone, and Dan set
-0.900 on 2026-12-12 until #4991 judges it against a yardstick. The cold row's line is 0.958, refit on 2026-12-10 from the nine
+long-lines-outside 0.826). The budget row's line is 0.900 and is not fitted. The budget row is
+read against a yardstick (#4991): the scripts suite times the yardstick the cost cases use
+(`payload/hooks/lib/gate-yardstick.py`) by the wall clock, 4 samples before the judgement and 4
+after, and prints them with the seconds a sample takes on the personal MacBook. The row is the
+judgement's seconds over the median sample, held to the 11 seconds over the MacBook's sample, so
+a runner that is slower or busier moves both sides alike and the share is what the same work would
+take of the budget on that Mac. A note printed before the yardstick is read as raw seconds of the
+budget, as it always was, so a window of nine can hold both kinds of reading. The cold row's line is 0.958, refit on 2026-12-10 from the nine
 main runs that turned main red (#4870). Since #4870 the cold row reads the reference commit's copy
 of `tests/test-claude-sync.sh` (the reference gate, below), so its share moves only when the gate's
 own code does, never with an edit to `claude-sync`, its libs, the suite or a program the suite
