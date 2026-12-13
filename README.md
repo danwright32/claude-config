@@ -11275,7 +11275,7 @@ while the change is fresh (#4987):
   (`tools/clock-mix.py` says exactly what counts).
 - `.github/workflows/shifted-clock.yml` runs every suite each night with the clock moved: a year
   ahead on one night and a day behind on the next, by the date, so a test tied to the date fails
-  within two nights of merging (Dan's decision, 2026-12-11). The suites are dealt into parts by the
+  within two nights of merging, whichever way its fault runs. The suites are dealt into parts by the
   runner's own deal, as the pull request checks deal them, and each part runs its share through
   `tools/shifted-clock.sh`, which builds a pinned libfaketime, with a small stand in put before it
   that makes node read file times through `stat`, which the preload shifts, places both under
@@ -11290,8 +11290,8 @@ while the change is fresh (#4987):
   preload and shifted after (#4987). The
   run's summary says which failures are tied to the date, which to the preload, which fail on any clock, and which suites
   were stopped at a time limit. The preload makes every suite about twice as slow, so the night sets
-  `SUITE_WALL_SCALE` to 2, which doubles each suite's own limit exactly, in that run alone (Dan,
-  2026-12-12): a suite that arms the default runs under twice the default, one that arms its own
+  `SUITE_WALL_SCALE` to 2, which doubles each suite's own limit exactly, in that run alone, so a
+  limit stays in proportion to the suite it bounds: a suite that arms the default runs under twice the default, one that arms its own
   number under twice that number, one that arms 0 still has none, the sync suite's `SUITE_TIMEOUT`
   and stall limit are doubled inside it, and the cost ceiling judges half of the doubled default. A night on main that fails opens one issue for Dan, or comments on the one already
   open, naming each suite as its part did (`.github/workflows/shifted-clock-report.yml`, which runs

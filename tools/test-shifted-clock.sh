@@ -13,12 +13,34 @@ set -uo pipefail
 }
 suite_deadline_arm || exit $?
 
-# Started from a git hook the suite inherits git's own variables, and a GIT_DIR outranks every -C
-# below, so the fixture repositories' files would be staged in the hook's repository. Every case
-# runs without them; the list is the one payload/hooks/test-merge-override-scope.sh clears.
+# Every case sets what it means the tool and the runner to read, so whatever they read from outside
+# is cleared here, and a case that leaves one unset gets the default rather than the caller's. The
+# night runs this suite from the step that names its report in SHIFTED_CLOCK_REPORT, and a git hook
+# hands it GIT_DIR and GIT_INDEX_FILE, which outrank every -C below; inherited, the cases would write
+# to that report and stage their fixtures in that repository. The git names are the ones
+# payload/hooks/test-merge-override-scope.sh clears. Kept: the platform's settings, the preload the
+# suite is judged under, its own deadline's, and the guards the runner sets to keep a suite off real
+# state; the case at the end names each one kept and fails on any other read and not cleared here.
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX GIT_COMMON_DIR GIT_OBJECT_DIRECTORY \
   GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_QUARANTINE_PATH GIT_NAMESPACE GIT_CONFIG_PARAMETERS \
-  GIT_CONFIG_COUNT
+  GIT_CONFIG_COUNT \
+  SHIFTED_CLOCK_CONFINED SHIFTED_CLOCK_READER SHIFTED_CLOCK_REPORT SHIFTED_CLOCK_ROOT \
+  SHIFTED_CLOCK_RUNNER CLOCK_SHIFT CLOCK_SHIFT_SECONDS FAKETIME_LIB \
+  GITHUB_ACTIONS GITHUB_JOB GITHUB_STEP_SUMMARY GITHUB_WORKFLOW_REF GITHUB_WORKSPACE \
+  HOOK_KILL_TREE LOAD_AVERAGE_CMD LOAD_AVERAGE_CORES RUN_ALL_TESTS_CHECKOUT SUITE_NOTE_MAX \
+  SUITE_PART_UNMEASURED_MAX KEPT_OUTPUT_KEEP KEPT_OUTPUT_MAX_DAYS KEPT_OUTPUT_MAX_KB \
+  KEPT_OUTPUT_NOW_EPOCH KEPT_OUTPUT_PER_LABEL \
+  HOOK_TESTS_BEGUN_FILE HOOK_TESTS_BUDGET HOOK_TESTS_CORES HOOK_TESTS_DEADLINE \
+  HOOK_TESTS_DEADLINE_RESERVE HOOK_TESTS_DEAL HOOK_TESTS_DEAL_MAX_PARTS \
+  HOOK_TESTS_DEAL_PART_SECONDS HOOK_TESTS_DEALT HOOK_TESTS_FAIL_DETAIL_MAX \
+  HOOK_TESTS_FLAKE_RECHECK HOOK_TESTS_FLAKE_RECHECK_MAX HOOK_TESTS_FLAKE_RECHECK_POLL \
+  HOOK_TESTS_FLAKY_OUTPUT HOOK_TESTS_JOB_STARTED HOOK_TESTS_JOBS HOOK_TESTS_LIST_ONLY \
+  HOOK_TESTS_LIVE_BRACKETED HOOK_TESTS_LIVE_BRACKETED_RUN HOOK_TESTS_LOCK_WAIT HOOK_TESTS_NOW \
+  HOOK_TESTS_PART HOOK_TESTS_PARTS HOOK_TESTS_RESULTS HOOK_TESTS_ROOT HOOK_TESTS_RUN_CLOCK \
+  HOOK_TESTS_SLOT HOOK_TESTS_SLOT_DIR HOOK_TESTS_SLOT_HOLD HOOK_TESTS_SLOT_NOW \
+  HOOK_TESTS_SLOT_POLL HOOK_TESTS_SLOT_SAY_EVERY HOOK_TESTS_SLOT_SLEEP HOOK_TESTS_SLOT_STILL \
+  HOOK_TESTS_SLOT_WAIT HOOK_TESTS_SLOTS HOOK_TESTS_SUITE_SECONDS HOOK_TESTS_TIMINGS \
+  HOOK_TESTS_UNMEASURED_FILE
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TOOL="$DIR/shifted-clock.sh"
@@ -135,6 +157,14 @@ has "... the summary names a suite that passes at the real clock as tied to the 
 has "... and one that fails at the real clock too as not a clock finding" "test-always.sh (a/test-always.sh): fails at the real clock too, so this run says nothing about its clock" "$summary"
 has "... and says which shift it ran" "a year ahead (FAKETIME=+365d)" "$summary"
 lacks "... and never names a suite that passed" "test-fine.sh" "$summary"
+# A repository that cannot be listed is said to be one, never taken for a suite with no file of its name.
+U="$WORK/unlisted"; cp -R "$R" "$U" && rm -rf "$U/.git"
+: > "$WORK/summary"
+run "${base[@]}" SHIFTED_CLOCK_ROOT="$U" GIT_CEILING_DIRECTORIES="$WORK" SHIFTED_CLOCK_RUNNER="$RUNNER"
+exits "a run whose repository cannot be listed still fails on its failed suites" 1 "$rc" "$out"
+summary="$(cat "$WORK/summary")"
+has "... saying the repository's files could not be listed" "test-dated.sh: failed with the clock a year ahead, and the files of $U could not be listed, so which file it is is not known and it was not run again" "$summary"
+lacks "... never that no tracked file has its name" "no tracked file" "$summary"
 
 : > "$WORK/summary"
 run "${base[@]}" SHIFTED_CLOCK_RUNNER="$GREEN"
@@ -474,19 +504,51 @@ exits "the real runner's deal of a small tree passes" 0 "$rc" "$out"
 has "... into the parts its cap allows" "count=2" "$out"
 [ "$(grep -c 't/test-' "$WORK/deal.tsv" 2>/dev/null)" = 4 ] && ok || bad "... with every suite dealt once" "$(cat "$WORK/deal.tsv")"
 
-# ---- started from a git hook, the suite stages nothing in the hook's repository ----
-# Git hands a hook GIT_DIR and GIT_INDEX_FILE, and a git -C elsewhere still writes to the
-# repository they name. This suite run again under them, naming a decoy, must leave the decoy's
-# index as it found it.
+# ---- run where every setting it clears is already set, the suite touches nothing outside ----
+# The night runs this suite from the step that set SHIFTED_CLOCK_REPORT, and a git hook hands it
+# GIT_DIR and GIT_INDEX_FILE, which outrank a git -C elsewhere. Each setting cleared at the top, and
+# each the tool and the runner read that it may not keep, is planted here naming a place outside the
+# suite, the git ones a decoy repository, and the suite run
+# again must leave every one of them as it found it, and still pass.
 if [ -z "${SHIFTED_CLOCK_SUITE_NESTED:-}" ]; then
-  D="$WORK/decoy"; mkdir -p "$D"
+  cleared="$(awk '/^unset GIT_DIR / { on = 1 } on { print } on && !/\\$/ { exit }' "$DIR/test-shifted-clock.sh" \
+    | tr ' \\' '\n\n' | grep -E '^[A-Z][A-Z0-9_]+$' | sort -u)"
+  # Every setting the tool and the runner read from outside is cleared, but these, which the suite
+  # may inherit: the platform's, the preload it is judged under, its own deadline's, and the guards
+  # the runner sets to keep a suite off real state. A setting either reads later is named here until
+  # it is cleared or added to this list.
+  may_keep='CI CLAUDE_HOME CLAUDE_ISSUE_SPOOL_DIR CLAUDE_SUITE_RUN_ID EPOCHSECONDS HOOK_TESTS_RUNNING SUITE_WALL_SCALE SUITE_WALL_TIMEOUT SYNC_CLAUDE_BIN SYNC_CLONE_REGISTRY SYNC_HOLD_FILE SYNC_WATCH_PID_FILE SYNC_ZSHRC TMPDIR WORK XDG_CACHE_HOME'
+  reads=("$DIR/shifted-clock.sh" "$DIR/../payload/hooks/run-all-tests.sh" "$DIR/../payload/hooks/lib/run-clock.sh" \
+    "$DIR/../payload/hooks/lib/suite-isolation.sh" "$DIR/../payload/hooks/lib/workflow-job-timeout.sh" \
+    "$DIR/../payload/hooks/lib/kept-output.sh" "$DIR/../payload/hooks/lib/load-average.sh")
+  read_names="$( { grep -ohE '\b(SHIFTED_CLOCK_[A-Z0-9_]+|CLOCK_SHIFT[A-Z0-9_]*|FAKETIME_LIB|GITHUB_[A-Z0-9_]+|HOOK_TESTS_[A-Z0-9_]+)' "${reads[@]}"
+    grep -ohE '\$\{[A-Z][A-Z0-9_]*(:-|-|:\+|\+)' "${reads[@]}" | sed -E 's/^\$\{//; s/(:-|-|:\+|\+)$//'; } | sort -u)"
+  uncleared=""; to_plant="$cleared"
+  for n in $read_names; do
+    case " $may_keep " in *" $n "*) continue ;; esac
+    grep -qx "$n" <<< "$cleared" || { uncleared="$uncleared $n"; to_plant="$to_plant
+$n"; }
+  done
+  [ -n "$cleared" ] && [ -z "$uncleared" ] && ok || bad "every setting the tool and the runner read from outside is cleared at the suite's top, or named as one it may keep" "not cleared:$uncleared"
+
+  O="$WORK/outside"; D="$O/decoy"; mkdir -p "$D"
   printf 'kept\n' > "$D/kept.txt"
   git -C "$D" init -q && git -C "$D" add kept.txt
-  # The index's bytes, compared whole: any file staged there, or any rewrite of it, changes them.
-  before="$(cksum < "$D/.git/index" 2>&1)"
-  nested="$(export GIT_DIR="$D/.git" GIT_INDEX_FILE="$D/.git/index"; SHIFTED_CLOCK_SUITE_NESTED=1 bash "$DIR/test-shifted-clock.sh" 2>&1)"
-  after="$(cksum < "$D/.git/index" 2>&1)"
-  [ -s "$D/.git/index" ] && [ "$before" = "$after" ] && ok || bad "run under a GIT_DIR naming another repository, the suite left that repository's index as it was" "index checksum before: [$before] after: [$after]; staged now: $(git -C "$D" diff --cached --name-only 2>&1 | tr '\n' ' ')"
+  planted=()
+  for n in $to_plant; do
+    case "$n" in
+      GIT_DIR) planted+=("GIT_DIR=$D/.git") ;;
+      GIT_INDEX_FILE) planted+=("GIT_INDEX_FILE=$D/.git/index") ;;
+      *) printf "the night's %s\n" "$n" > "$O/$n"; planted+=("$n=$O/$n") ;;
+    esac
+  done
+  # Every name and byte outside, the decoy's index among them: a file written, staged, made or
+  # appended to there changes this.
+  snap(){ find "$O" -print | sort; find "$O" -type f -exec cksum {} + | sort; }
+  before="$(snap)"
+  nested="$(env "${planted[@]}" SHIFTED_CLOCK_SUITE_NESTED=1 bash "$DIR/test-shifted-clock.sh" 2>&1)"
+  after="$(snap)"
+  [ -s "$D/.git/index" ] && [ "$before" = "$after" ] && ok || bad "run with every setting it clears planted outside it, the suite left all of them as it found them" "changed: $(diff <(printf '%s\n' "$before") <(printf '%s\n' "$after") | awk '/^[<>]/ && n++ < 20' | tr '\n' ' ')"
   has "... and passed there" "SUITE-RESULT passed=" "$nested"
   lacks "... with nothing failed" "FAIL:" "$nested"
 fi

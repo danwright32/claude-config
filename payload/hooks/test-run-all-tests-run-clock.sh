@@ -129,6 +129,8 @@ out="$(HOOK_TESTS_FLAKE_RECHECK=1 run_fixture "$R" "$C")"
 has "a recheck whose run clock fails while it runs is stopped for that" \
   "recheck stopped: the run clock could not be read while it ran, so how long it ran is not measured" "$out"
 lacks "... and is never said to have timed out" "timed out after" "$out"
+has "... and how long it ran is said to be unread, in words" "still running after a time the run clock could not read" "$out"
+lacks "... never as a number of seconds that was not read" "unread number" "$out"
 
 # ---- a suite stopped at its own wall clock is named with how long it really ran ----
 # Its record has the lock wait taken off; the line naming it says how long after it started it was
@@ -140,6 +142,14 @@ chmod +x "$R/suites/test-zeta.sh"
 out="$(HOOK_TESTS_FLAKE_RECHECK=0 run_fixture "$R" "$C")"
 has "a stopped suite is named with the whole time since it started, its lock wait included" \
   "STOPPED test-zeta.sh ran past its own wall clock of 1200s and was stopped, 10s after it started" "$out"
+R="$TMPROOT/stopped-unread"; C="$R/clock"; mkdir -p "$R/suites"
+printf '1000.50 5.00\n' > "$C"
+printf '#!/usr/bin/env bash\nprintf "gone 5.00\\n" > "%s"\necho "FAIL: test-kappa.sh ran past its own wall clock of 1200s and was stopped (SUITE_WALL_TIMEOUT)."\nprintf "SUITE-RESULT passed=0 failed=1\\n"\nexit 1\n' "$C" > "$R/suites/test-kappa.sh"
+chmod +x "$R/suites/test-kappa.sh"
+out="$(HOOK_TESTS_FLAKE_RECHECK=0 run_fixture "$R" "$C")"
+has "a stopped suite whose end the run clock could not read is named, with its time said to be unread" \
+  "STOPPED test-kappa.sh ran past its own wall clock of 1200s and was stopped, at a time the run clock could not read" "$out"
+lacks "... never as a number of seconds that was not read" "unread number" "$out"
 
 # ---- a clock file that cannot be read, or holds no time, is refused before any suite runs ----
 R="$TMPROOT/missing"; mkdir -p "$R"

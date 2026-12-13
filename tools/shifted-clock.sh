@@ -38,8 +38,8 @@
 #   shifted-clock.sh judge            those lines on stdin, judged; exit 0 when every core clock moved
 #
 # Why the library is built, not installed: Ubuntu's package (0.9.10) shifts `date` but not the
-# file times python, find and perl read, so a file written a moment ago read as a year old and
-# hundreds of suites failed on the harness, not on a date (measured in a Linux VM, 2026-12-11).
+# file times python, find and perl read (measured in a Linux VM, 2026-12-11), so a file written a
+# moment ago reads as a year old and a suite fails on the harness, not on a date.
 # 0.9.14 shifts every stat entry point glibc has, and with FAKE_UTIME=1 a time set with touch -d
 # reads back as set. node's file times (libuv calls statx through a raw system call) are reached
 # through the statx stand in build puts first, which makes node fall back to stat. What is still not
@@ -52,7 +52,8 @@
 # own deadlines measure durations, and a year added to them changes nothing a test means.
 #
 # Exit codes: 0 every suite passed at the shift; 1 a suite failed, the probe found a clock not
-# shifted, or the build failed; 2 bad arguments.
+# shifted, the build failed, or a deal put no suite in a part or more parts than it may start;
+# 2 bad arguments. deal exits with the runner's own status when the runner's deal fails.
 # Seams, for tools/test-shifted-clock.sh: SHIFTED_CLOCK_ROOT (the repository), SHIFTED_CLOCK_RUNNER
 # (in place of run-all-tests.sh), SHIFTED_CLOCK_READER (a script printing the readings).
 set -uo pipefail
@@ -69,12 +70,13 @@ TOLERANCE=120
 # The most failed suites one part runs again at the real clock. Past it the rest are named as not
 # run again, so a harness fault failing a whole part cannot hold the job to its timeout.
 MAX_RERUNS=5
+# What a summary line says in place of a suite's path when none was found for it.
+NO_PATH="no tracked file"
 # Programs AppArmor confines on the runner image, one a line, each started as the suites start them.
 # A confined program may map libraries only from the system's own folders, so a preload anywhere
 # else is refused in it: the program runs on the real clock, and the loader's refusal lands in the
-# output of whatever started it. claude-sync's `hostname -s` put it on the first line of the watch
-# log, where three of its checks read something else (claude-config#4987). place puts the libraries
-# where they load, and the probe starts each of these to see that they did.
+# output of whatever started it, where a suite reading that output reads the refusal. place puts
+# the libraries where they load, and the probe starts each of these to see that they did.
 CONFINED_PROGRAMS='hostname -s
 locale'
 
@@ -384,7 +386,7 @@ probe_shift(){
 judge_failed(){
   local name="$1" path="$2" stopped="$3" n="$4" out_rc
   if [ "$stopped" -eq 1 ]; then
-    summary "- $name (${path:-no tracked file}): stopped at its time limit with the clock $WORDS, so it timed out rather than failed. The log above says where it stopped; it was not run again, since a pass at the real clock says nothing about a limit."
+    summary "- $name (${path:-$NO_PATH}): stopped at its time limit with the clock $WORDS, so it timed out rather than failed. The log above says where it stopped; it was not run again, since a pass at the real clock says nothing about a limit."
     return 0
   fi
   if [ "$n" -gt "$MAX_RERUNS" ]; then
@@ -499,7 +501,10 @@ run(){
   summary "Each suite that failed or was stopped with the clock $words, and each that failed run again at the real clock:"
   summary ""
   local name path n=0 outs out stopped paths
-  local tracked; tracked="$(git -C "$ROOT" ls-files 2>/dev/null)"
+  # A listing that fails is said to be one: read as empty, every failed suite would be named as
+  # having no file, which is a different fault.
+  local tracked unlisted=0; tracked="$(git -C "$ROOT" ls-files 2>/dev/null)" || unlisted=1
+  [ "$unlisted" -eq 0 ] || NO_PATH="the files of $ROOT could not be listed"
   while IFS= read -r name; do
     [ -n "$name" ] || continue
     # The runner's own entry for its cost ceiling, which names suites rather than being one.
@@ -522,6 +527,10 @@ run(){
       while IFS= read -r path; do
         judge_failed "$name" "$path" 1 0
       done <<< "${paths:-}"
+      continue
+    fi
+    if [ -z "$paths" ] && [ "$unlisted" -eq 1 ]; then
+      summary "- $name: failed with the clock $words, and the files of $ROOT could not be listed, so which file it is is not known and it was not run again"
       continue
     fi
     if [ -z "$paths" ]; then
