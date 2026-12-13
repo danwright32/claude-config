@@ -70,11 +70,16 @@ report knows, and the fields each reads (every other field is kept, and shown no
                                             claims and their ends say which issues it fell on (#3223)
   redone     tool, redoes, text             a call refused with no verdict was sent again unchanged
                                             and ran: redoes lists the toolUseIds it made good (#3158)
-  question   repo, issue, text, options     something only Dan can answer, asked before bed in a
-                                            dialog, so options (at least two answers he can pick)
-                                            are required (#1771) unless the note says why the
-                                            before bed round left it; or cwd, questions (a
-                                            list), as scope modes notes a refused question (#841)
+  question   repo, issue, text, options,    something only Dan can answer, asked before bed in a
+             recommended, reason,           dialog, so a question mark ends text or one of its
+             preference?                    sentences, options are at least two answers that
+                                            each say what picking it does (#1771), and
+                                            recommended names the best of them
+                                            with reason as one line of why, or preference is true
+                                            when the choice is only his (#4734); all required
+                                            unless the note says why the before bed round left
+                                            it; or cwd, questions (a list), as scope modes notes a
+                                            refused question (#841)
   save       files, rule                    a save ask before saving held for Dan (#841)
   issue      repo, title, priority?, labels?, milestone?, text
                                             a proposed issue (nothing is filed overnight): priority
@@ -307,6 +312,86 @@ def read_notes(path):
     return notes, bad
 
 
+# ---- what a bedtime question needs (#4734) ----
+# A question asked before bed must be one Dan can answer there: a question mark ends it or one of
+# its sentences, at least two answers each say what picking it does, and the answer the session
+# thinks best is named as recommended with one line of why; or, where the choice is only his
+# preference, preference is true in its place. The before bed picker refuses to ask a noted one
+# that is not (questionFaults in mods/scope-modes/hooks/bedtime.ts); the two are held to one set of
+# cases, BEDTIME_QUESTION_FIXTURES in mods/scope-modes/tests/night-question-fixtures.ts, run by
+# test-sleep-report.sh and the mod's own suite, so change both or neither.
+
+# A question mark ending a sentence: past any quote, bracket, bold or code mark closing around it,
+# then a space or the end. One inside a web address ends nothing.
+QUESTION_END = re.compile("\\?[\"'\u201d\u2019)\\]*`]*(?:\\s|$)")
+
+
+def plain_answer(o):
+    """An answer's own words: spacing collapsed and any (Recommended) label taken off."""
+    return re.sub(r"\s*\(recommended\)$", "", " ".join(o.split()), flags=re.I)
+
+
+def _answers(note):
+    options = note.get("options")
+    out = []
+    for o in options if isinstance(options, list) else []:
+        a = plain_answer(o) if isinstance(o, str) else ""
+        if a and a not in out:
+            out.append(a)
+    return out
+
+
+def bedtime_question_faults(note):
+    """Every fault a question about an issue has, in the order the shared cases list them."""
+    faults = []
+    text = note.get("text")
+    if not QUESTION_END.search(" ".join(text.split()) if isinstance(text, str) else ""):
+        faults.append("not-a-question")
+    answers = _answers(note)
+    if len(answers) < 2:
+        faults.append("too-few-answers")
+    # One word cannot say what picking it does: "Yes", "5".
+    if any(len(a.split(" ")) < 2 for a in answers):
+        faults.append("answer-says-nothing")
+    rec = note.get("recommended")
+    rec = plain_answer(rec) if isinstance(rec, str) else ""
+    preference = note.get("preference") is True
+    if rec and preference:
+        faults.append("recommendation-and-preference")
+    elif not rec and not preference:
+        faults.append("no-recommendation")
+    if rec:
+        if rec not in answers:
+            faults.append("recommended-not-an-answer")
+        reason = note.get("reason")
+        reason = reason.strip() if isinstance(reason, str) else ""
+        if not reason:
+            faults.append("no-reason")
+        elif "\n" in reason or "\r" in reason:
+            faults.append("reason-not-one-line")
+    return faults
+
+
+def fault_said(fault, note):
+    """A fault as the writing session reads it, naming the field to fix."""
+    if fault == "not-a-question":
+        return "its text must ask Dan to choose, with a question mark ending it or one of its sentences (information that asks nothing is kind finding)"
+    if fault == "too-few-answers":
+        return "options must hold at least two answers Dan can pick, got %s" % json.dumps(note.get("options"))
+    if fault == "answer-says-nothing":
+        bare = [a for a in _answers(note) if len(a.split(" ")) < 2]
+        return "each answer must say what happens if Dan picks it, and %s %s" % (", ".join(json.dumps(a) for a in bare), "does not" if len(bare) == 1 else "do not")
+    if fault == "recommendation-and-preference":
+        return "it sets both recommended and preference; give one or the other"
+    if fault == "no-recommendation":
+        return "recommended must name the answer you think best, with reason as one line of why, or set preference as true when the choice is only Dan's preference"
+    if fault == "recommended-not-an-answer":
+        return "recommended must be one of the options word for word, got %s" % json.dumps(note.get("recommended"))
+    if fault == "no-reason":
+        return "reason must say in one line why the recommended answer is best"
+    return "reason must be one line"
+
+
 def append_note(record_path, record, line):
     try:
         note = json.loads(line)
@@ -330,16 +415,15 @@ def append_note(record_path, record, line):
     if kind == "done" and not (isinstance(note.get("repo"), str) and REPO.match(note["repo"])
                                and (note.get("pr") is not None or note.get("issue") is not None)):
         raise Refused("a done note must name repo as owner/name and the pr or issue it finished, so it can be checked against GitHub; a step that finished neither is kind progress")
-    # A question about an issue is asked before bed in a dialog (#1771): without answers to pick it
-    # showed only "Skip this one" and "Go to sleep now". The one exempt is the before bed round's own
-    # record of a question it left, which carries `why` and whatever choices the question had, since
-    # an older note had none; the round, in scope-modes' register.ts, is its reviewer.
+    # A question about an issue is asked before bed in a dialog (#1771, #4734), so it must be one Dan
+    # can answer there: see bedtime_question_faults. The one exempt is the before bed round's own
+    # record of a question it left, which carries `why` and whatever the question had, since an older
+    # note had less; the round, in scope-modes' register.ts, is its reviewer.
     why = note.get("why")
     if kind == "question" and note.get("issue") is not None and not (isinstance(why, str) and why.strip()):
-        options = note.get("options")
-        answers = {" ".join(o.split()) for o in options if isinstance(o, str) and o.strip()} if isinstance(options, list) else set()
-        if len(answers) < 2:
-            raise Refused("a question about an issue must carry options, at least two answers Dan can pick (Yes and No for a yes or no question), got %s" % json.dumps(options))
+        faults = bedtime_question_faults(note)
+        if faults:
+            raise Refused("a question about an issue is asked before bed, so it was not written: %s" % "; ".join(fault_said(f, note) for f in faults))
     note["v"] = 1
     note["generation"] = record["generation"]
     # The claude.ai link of the session writing the note, from the environment Claude Code gives its
@@ -690,17 +774,61 @@ def issues_named(keys):
     return and_list(names)
 
 
-def undone_row(n, held):
+# A refusal listed on its own names the call and the work it fell on (#3210). On 2026-11-18 a wake
+# message listed 45 rows of "Failed a repo not named: the auto mode classifier refused Bash:
+# Classifier unavailable", with nothing to act on. The refusal note never records a repository or
+# an issue (scope modes refusalNote writes tool, reason, what, by and cwd), so the row names the
+# issues its session held then, and says "not recorded" for each of these the record lacks rather
+# than calling an absent field a repository not named.
+REFUSED_PREFIX = "the auto mode classifier refused "
+
+
+def is_refusal(n):
+    """A failed note for a refusal by auto mode's check, as scope modes writes it, or as it did
+    before #3158 recorded the reason (its text, and its tool)."""
+    tool = n.get("tool")
+    return (n["kind"] == "failed" and isinstance(tool, str) and tool.strip() != ""
+            and (isinstance(n.get("reason"), str) and n["reason"].strip() != "" or text_of(n).startswith(REFUSED_PREFIX)))
+
+
+def _call(n):
     what = " ".join(str(n.get("what") or "").split())
-    tool = str(n.get("tool") or "a call not named")
-    if not held:
+    return "%s: %s" % (str(n.get("tool") or "a call not named"), what or "what it was not recorded")
+
+
+def _at(n):
+    return et_time(n["at"]) if num(n.get("at")) else "a time not recorded"
+
+
+def _session_unrecorded(n):
+    return not isinstance(n.get("by"), str) or not n["by"]
+
+
+def refusal_row(n, held):
+    reason = " ".join(str(n.get("reason") or "").split())
+    if not reason:
+        text, prefix = text_of(n), "%s%s: " % (REFUSED_PREFIX, n.get("tool"))
+        reason = text[len(prefix):].strip() if text.startswith(prefix) else ""
+    if _session_unrecorded(n):
+        during = "by a session not recorded, so the issue it was for is not known"
+    elif not held:
+        during = "the issue it was for not recorded (its session held no claim then)"
+    else:
+        during = "while %s %s being worked" % (issues_named(held), "was" if len(held) == 1 else "were")
+    return "Refused by auto mode's safety check at %s (%s), %s: %s" % (
+        _at(n), reason or "reason not recorded", during, _call(n))
+
+
+def undone_row(n, held):
+    if _session_unrecorded(n):
+        why = "by a session not recorded, so whether its work went on is not known"
+    elif not held:
         why = "and its session finished no work after it"
     elif len(held) == 1:
         why = "while %s was being worked and not finished after it" % issues_named(held)
     else:
         why = "while %s were being worked, not all finished after it" % issues_named(held)
-    return "Refused with no verdict at %s and not sent again unchanged, %s: %s%s" % (
-        et_time(n["at"]) if num(n.get("at")) else "an unknown time", why, tool, ": %s" % what if what else "")
+    return "Refused with no verdict at %s and not sent again unchanged, %s: %s" % (_at(n), why, _call(n))
 
 
 def no_verdict_folds(notes):
@@ -1084,6 +1212,9 @@ def build(record, notes, bad, final, now, github, session=None, all_notes=None, 
             continue
         if n["kind"] == "parked":
             row = "Parked %s%s: %s" % (where(n), " (branch %s)" % n["branch"] if n.get("branch") else "", text_of(n))
+        elif is_refusal(n):
+            # Listed one per line, whether the check judged it or a group too small to fold (#3210).
+            row = refusal_row(n, held_at(notes, n.get("by"), n["at"]) if num(n.get("at")) else [])
         elif n["kind"] == "failed":
             row = "Failed %s: %s" % (where(n), text_of(n))
         else:

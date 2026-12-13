@@ -1048,7 +1048,7 @@ out_err="$(printf '%s' "$review_payload" | bash "$REVIEW" 2>/dev/null)"
 
 # ...but a failure still gets REPORTED once the cooldown lets the review speak,
 # or a broken harvest becomes invisible instead of merely quiet.
-rm -f "${TMPDIR:-/tmp}/claude-feature-issue-review-$(printf '%s' "$REPO" | shasum | cut -c1-12).stamp"
+rm -f "${TMPDIR:-/tmp}/claude-feature-issue-review-$(printf '%s' "$REPO" | shasum | cut -c1-12).$(basename "$REVIEW_TRANSCRIPT" .jsonl).stamp"
 out_err_cold="$(printf '%s' "$review_payload" | bash "$REVIEW" 2>/dev/null)"
 contains "HARVEST FAILED" "$(carried "$out_err_cold")" \
   && check "a failure is still reported at the next ordinary review" ok \
@@ -1065,7 +1065,7 @@ out_quiet="$(printf '%s' "$review_payload" | bash "$REVIEW" 2>/dev/null)"
 # cooldown has expired. Silence is the correct answer to a warm cooldown and a
 # fatal error looks exactly the same from outside, so this asserts the ordinary
 # path the spool lookup sits in front of still works at all.
-rm -f "${TMPDIR:-/tmp}/claude-feature-issue-review-$(printf '%s' "$REPO" | shasum | cut -c1-12).stamp"
+rm -f "${TMPDIR:-/tmp}/claude-feature-issue-review-$(printf '%s' "$REPO" | shasum | cut -c1-12).$(basename "$REVIEW_TRANSCRIPT" .jsonl).stamp"
 out_cold="$(printf '%s' "$review_payload" | bash "$REVIEW" 2>/dev/null)"
 grep -q '"decision"' <<< "$out_cold" \
   && check "an empty spool does not stop the ordinary review" ok \
@@ -1084,7 +1084,7 @@ grep -q '"decision"' <<< "$out_cold" \
 # action a person can take on one, so it is filed as soon as it has been
 # delivered. A real finding keeps the old rule and waits for the picker.
 # ---------------------------------------------------------------------------
-REVIEW_STAMP="${TMPDIR:-/tmp}/claude-feature-issue-review-$(printf '%s' "$REPO" | shasum | cut -c1-12).stamp"
+REVIEW_STAMP="${TMPDIR:-/tmp}/claude-feature-issue-review-$(printf '%s' "$REPO" | shasum | cut -c1-12).$(basename "$REVIEW_TRANSCRIPT" .jsonl).stamp"
 reset_spool
 stub 'exit 9'
 payload "$REPO" | bash "$HARVEST" >/dev/null 2>&1
@@ -1349,7 +1349,7 @@ fi
 reset_spool
 stub 'echo "FINDING: injector failure case."'
 payload "$REPO" | bash "$HARVEST" >/dev/null 2>&1
-rm -f "${TMPDIR:-/tmp}/claude-feature-issue-review-$(printf '%s' "$REPO" | shasum | cut -c1-12).stamp"
+rm -f "${TMPDIR:-/tmp}/claude-feature-issue-review-$(printf '%s' "$REPO" | shasum | cut -c1-12).$(basename "$REVIEW_TRANSCRIPT" .jsonl).stamp"
 out_inj="$(printf '%s' "$review_payload" | CLAUDE_REVIEW_REASON_FORCE_FAIL=1 bash "$REVIEW" 2>/dev/null)"
 grep -q '"decision"' <<< "$out_inj" \
   && check "a broken injector does not cancel the review" ok \
@@ -1366,7 +1366,7 @@ with open(p, 'w') as fh:
     for i in range(4000):
         fh.write(json.dumps({'ts':'t','status':'found','findings':['finding number %d %s' % (i, 'y'*200)]}) + '\n')
 " "$(bash "$SPOOL_LIB" path "$REPO" "$PARENT_TRANSCRIPT")"
-rm -f "${TMPDIR:-/tmp}/claude-feature-issue-review-$(printf '%s' "$REPO" | shasum | cut -c1-12).stamp"
+rm -f "${TMPDIR:-/tmp}/claude-feature-issue-review-$(printf '%s' "$REPO" | shasum | cut -c1-12).$(basename "$REVIEW_TRANSCRIPT" .jsonl).stamp"
 out_big="$(printf '%s' "$review_payload" | bash "$REVIEW" 2>/dev/null)"
 grep -q '"decision"' <<< "$out_big" \
   && check "a very large pending list does not break the review" ok \
@@ -1485,9 +1485,11 @@ esac
 # "still happening" from "stopped" (L98).
 reset_spool
 bash "$SPOOL_LIB" note "$REPO" "only a finding here" "tester" "$PARENT_TRANSCRIPT" >/dev/null 2>&1
-bash "$SPOOL_LIB" muted-summary "$REPO" "$PARENT_TRANSCRIPT" >/dev/null 2>&1 \
-  && check "no held-back failures reports nothing" "it reported something" \
-  || check "no held-back failures reports nothing" ok
+# It says so with exit 5, which no failure gives, because the review starts the week on it (#4796).
+none_rc=0; none_out="$(bash "$SPOOL_LIB" muted-summary "$REPO" "$PARENT_TRANSCRIPT" 2>/dev/null)" || none_rc=$?
+[ "$none_rc" -eq 5 ] && [ -z "$none_out" ] \
+  && check "no held-back failures reports nothing, with exit 5" ok \
+  || check "no held-back failures reports nothing, with exit 5" "rc=$none_rc out=${none_out:0:160}"
 
 # Filing the failures a review CARRIED must not sweep up the muted ones: they
 # were never shown, and filing them resets the count the periodic line reads,
@@ -1623,6 +1625,54 @@ out_garbled="$(printf '%s' "$review_payload" | bash "$REVIEW" 2>/dev/null)"
 contains "could not be read" "$out_garbled" \
   && check "#2296 an unreadable stamp is said in the count's line" ok \
   || check "#2296 an unreadable stamp is said in the count's line" "out=${out_garbled:0:400}"
+
+# A COUNT THAT FINDS NOTHING HELD BACK STARTS THE WEEK TOO (claude-config#4796). The count costs up to
+# 0.77 s and runs at every turn end it is due, so with no stamp it ran at every one. A held back
+# failure planted after the empty count is the probe: a count that ran would find it and send it.
+reset_spool
+rm -f "$REVIEW_STAMP" "$MUTED_STAMP"
+printf '%s' "$review_payload" | bash "$REVIEW" >/dev/null 2>&1
+[ -f "$MUTED_STAMP" ] \
+  && check "#4796 a count that finds nothing held back writes the week's stamp" ok \
+  || check "#4796 a count that finds nothing held back writes the week's stamp" "no stamp at ${MUTED_STAMP:-none}"
+rm -f "$REVIEW_STAMP"
+bash "$SPOOL_LIB" append "$REPO" '{"ts":"2026-08-29T09:00:00Z","status":"error","agent":"subagent","count":6,"error":"the named agent transcript does not exist"}' "$PARENT_TRANSCRIPT" >/dev/null 2>&1
+out_same_week="$(printf '%s' "$review_payload" | bash "$REVIEW" 2>/dev/null)"
+contains "HARVEST UNREADABLE" "$out_same_week" \
+  && check "#4796 a second review in the same week does not run the count" "it ran: ${out_same_week:0:300}" \
+  || check "#4796 a second review in the same week does not run the count" ok
+contains "the named agent transcript does not exist" "$(bash "$SPOOL_LIB" raw "$REPO" "$PARENT_TRANSCRIPT" 2>/dev/null)" \
+  && check "#4796 and the failure it did not count stays pending" ok \
+  || check "#4796 and the failure it did not count stays pending" "it was filed unseen"
+# The control: once the week has passed the same review runs the count, sends what it found, and
+# writes a fresh stamp.
+printf '1' > "$MUTED_STAMP"
+rm -f "$REVIEW_STAMP"
+out_next_week="$(printf '%s' "$review_payload" | bash "$REVIEW" 2>/dev/null)"
+contains "6 agent harvest" "$out_next_week" \
+  && check "#4796 a new week runs the count again and sends what it found" ok \
+  || check "#4796 a new week runs the count again and sends what it found" "out=${out_next_week:0:300}"
+next_week_stamp="$(cat "$MUTED_STAMP" 2>/dev/null)"
+[ "${next_week_stamp:-1}" -gt 1 ] 2>/dev/null \
+  && check "#4796 and a count that found something writes the stamp" ok \
+  || check "#4796 and a count that found something writes the stamp" "stamp=${next_week_stamp:-none}"
+
+# A count that FAILED is not a count that found nothing, so it writes no stamp and runs again at the
+# next review. A record whose count is not a number makes the count's reader fail, and it fails with
+# the exit a count that found nothing used to give, so this is the case the two could be confused on.
+reset_spool
+rm -f "$REVIEW_STAMP" "$MUTED_STAMP"
+bash "$SPOOL_LIB" append "$REPO" '{"ts":"2026-08-29T09:00:00Z","status":"error","agent":"subagent","count":"many","error":"the named agent transcript does not exist"}' "$PARENT_TRANSCRIPT" >/dev/null 2>&1
+failed_rc=0; failed_out="$(bash "$SPOOL_LIB" muted-summary "$REPO" "$PARENT_TRANSCRIPT" 2>/dev/null)" || failed_rc=$?
+if [ "$failed_rc" -ne 0 ] && [ -z "$failed_out" ]; then
+  check "#4796 the fixture really makes the count fail" ok
+else
+  check "#4796 the fixture really makes the count fail" "rc=$failed_rc out=${failed_out:0:200}"
+fi
+printf '%s' "$review_payload" | bash "$REVIEW" >/dev/null 2>&1
+[ -f "$MUTED_STAMP" ] \
+  && check "#4796 a count that failed writes no stamp" "stamp written: $(cat "$MUTED_STAMP" 2>/dev/null)" \
+  || check "#4796 a count that failed writes no stamp" ok
 
 # Like every writer, the stamp is never written into the real spool from a test run (claude-config#278).
 real_muted="$(HOME="$TMPROOT/fakehome" CLAUDE_ISSUE_SPOOL_DIR="" CLAUDE_SUITE_RUN_ID=suite-x bash "$SPOOL_LIB" muted-sent "$REPO" 2>&1)"; real_rc=$?
@@ -3011,7 +3061,7 @@ contains "cannot be filed from this review" "$(cat "$r381_nofile" 2>/dev/null)" 
 # render and the line it writes are the two halves that must agree (L70).
 R1011_B="$TMPROOT/r1011-b.jsonl"; : > "$R1011_B"     # another session, in the same project
 r1011_hash="$(printf '%s' "$CLEARK/proj" | shasum | cut -c1-12)"
-r1011_cool="${TMPDIR%/}/claude-feature-issue-review-${r1011_hash}.stamp"
+r1011_cool="${TMPDIR%/}/claude-feature-issue-review-${r1011_hash}.$(basename "$CLEAR_TRANSCRIPT" .jsonl).stamp"
 r1011_review() { rm -f "$r1011_cool"; r381_render; }   # past the cooldown, so only content decides
 r1011_shown() { [ -n "$1" ] && cat "$1" 2>/dev/null; }
 

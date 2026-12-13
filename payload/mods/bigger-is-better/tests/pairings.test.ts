@@ -130,6 +130,20 @@ test('a job of an exempt pairing gets its pass, a line Dan reads with the day he
   expect(lines(w, 'would-have-held')).toEqual([])
 })
 
+test('a job of an exempt pairing whose path is not on disk is refused, with no pass, no line and no record', KIT, async ($, on) => {
+  const w = await app($, on, ENTRY)
+  const unmade = `${APP}/.claude/worktrees/4300-tidy`
+  w.tctl.gone = [unmade]
+  const r = await tool($, { ...UPKEEP, path: unmade })
+  expect(r.deny).toBe(
+    `${unmade} is not on disk yet, so the guard cannot tell which checkout and branch this job is built in. Nothing was recorded. Make the worktree, then send the exempt pairing again with its folder as the path.`,
+  )
+  expect(w.logs).toEqual([])
+  expect(w.decisions()).toEqual([])
+  expect(passesKept(w)).toEqual([])
+  expect(lines(w, 'pairing-refused').map(l => l.why)).toEqual(['path-not-there'])
+})
+
 test('R12: a job of a pairing that is not in the file is refused, with no pass, no line and no record', KIT, async ($, on) => {
   const w = await app($, on, ENTRY)
   const r = await tool($, { ...FEATURE, path: FILE })
@@ -139,8 +153,9 @@ test('R12: a job of a pairing that is not in the file is refused, with no pass, 
   expect(passesKept(w)).toEqual([])
   expect(lines(w, 'pairing-refused')).toHaveLength(1)
   expect(lines(w, 'pairing-refused')[0]).toMatchObject({ why: 'not-exempt', ...FEATURE })
-  await edit(w, $)
-  expect(lines(w, 'would-have-held')).toHaveLength(1)
+  expect((await edit(w, $)).deny).toContain('which has no pass')
+  expect(lines(w, 'held')).toHaveLength(1)
+  expect(lines(w, 'would-have-held')).toEqual([])
 })
 
 test('R12: with the file as it ships, no pairing is exempt', KIT, async ($, on) => {
@@ -149,15 +164,17 @@ test('R12: with the file as it ships, no pairing is exempt', KIT, async ($, on) 
   expect(passesKept(w)).toEqual([])
 })
 
-test('R12: a pairing switched back stops passing: once its entry is out of the file, the next change is one that would have held', KIT, async ($, on) => {
+test('R12: a pairing switched back stops passing: once its entry is out of the file, the next change is refused as one whose pass has ended', KIT, async ($, on) => {
   const w = await app($, on, ENTRY)
   await tool($, { ...UPKEEP, path: FILE })
-  await edit(w, $)
-  expect(lines(w, 'would-have-held')).toEqual([])
+  expect(await edit(w, $)).toEqual({ result: 'ran beneath' })
+  expect(lines(w, 'held')).toEqual([])
   w.tctl.pairings = fileOf({ ...FEATURE, decided: '2026-12-02', issue: 4301 })
-  await w.call($, 'Write', { file_path: `${APP}/src/other.ts`, content: 'a\n' })
-  expect(lines(w, 'would-have-held')).toHaveLength(1)
-  expect(lines(w, 'would-have-held')[0]).toMatchObject({ subject: `${APP}@12-faster-report`, why: 'pass-ended' })
+  const r = await w.call($, 'Write', { file_path: `${APP}/src/other.ts`, content: 'a\n' })
+  expect(r.deny).toContain('whose pass has ended (its pull request merged, or its pairing is no longer exempt)')
+  expect(lines(w, 'held')).toHaveLength(1)
+  expect(lines(w, 'held')[0]).toMatchObject({ subject: `${APP}@12-faster-report`, why: 'pass-ended' })
+  expect(lines(w, 'would-have-held')).toEqual([])
   w.tctl.pairings = fileOf(ENTRY)
   expect((await tool($, { ...UPKEEP, path: FILE })).deny).toBeUndefined()
 })

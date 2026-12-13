@@ -39,7 +39,8 @@
 # Every row is labelled from that one split, so the groups can never overlap (#2614's check).
 #
 # Exit 0 when the record was written (or printed), 1 when a run could not be read and nothing was
-# written, 2 for a usage error or a record it cannot work from.
+# written, 2 for a usage error or a record it cannot work from, 75 when it stopped at the GitHub
+# allowance floor (payload/hooks/lib/gh-allowance.sh) and wrote nothing.
 
 set -uo pipefail
 
@@ -55,6 +56,9 @@ HEADER="$(printf '%s\treference_ms\tjudged_seconds' "$OLD_HEADER")"
 ME="ci-section-time-readings"
 
 say() { printf '%s: %s\n' "$ME" "$*" >&2; }
+# Every GitHub call keeps the allowance floor (payload/hooks/lib/gh-allowance.sh, #4841): once an
+# answer leaves the hour's allowance under it, the refresh stops at its next call, exit 75.
+. "$ROOT/payload/hooks/lib/gh-allowance.sh" || { say "payload/hooks/lib/gh-allowance.sh could not be loaded, so the allowance floor could not be kept; nothing was asked"; exit 2; }
 usage() { sed -n '3,12p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
 since=""; split=""; print=0; runs=""; logs=""; cache=""
@@ -132,12 +136,15 @@ if [ -z "$runs" ]; then
   # a run #2614's record holds, so a refresh through it would have quietly lost readings.
   list_runs() {  # list_runs <event> [more gh run list arguments]
     local ev="$1"; shift
-    if ! gh run list --repo "$REPO" --workflow "$WORKFLOW" --event "$ev" "$@" \
+    gha_gh run list --repo "$REPO" --workflow "$WORKFLOW" --event "$ev" "$@" \
          --created ">=$since" --limit "$LIST_LIMIT" \
          --json databaseId,createdAt,headSha,event,conclusion,status \
-         --jq '.[] | [.databaseId, .createdAt, .headSha, .event, .conclusion, .status] | @tsv' > "$TMP/list-$ev" 2>"$TMP/list-$ev.err"; then
-      say "gh could not list the $ev runs: $(head -1 "$TMP/list-$ev.err")"; exit 1
-    fi
+         --jq '.[] | [.databaseId, .createdAt, .headSha, .event, .conclusion, .status] | @tsv' > "$TMP/list-$ev" 2>"$TMP/list-$ev.err"
+    case $? in
+      0) ;;
+      "$GHA_STOP_EXIT") gha_stop_exit "$ME, writing nothing," ;;
+      *) say "gh could not list the $ev runs: $(head -1 "$TMP/list-$ev.err")"; exit 1 ;;
+    esac
     if [ "$(grep -c . "$TMP/list-$ev")" -ge "$LIST_LIMIT" ]; then
       say "the $ev listing reached gh's limit of $LIST_LIMIT, so older runs may be missing from it; their rows are kept from the record"
     fi
@@ -154,8 +161,12 @@ if [ -z "$runs" ]; then
   while IFS=$'\t' read -r id _rest; do
     [ -n "$id" ] || continue
     [ -f "$logs/$id.log" ] && continue   # a finished run's log never changes, so a cached one is final
-    if gh run view "$id" --repo "$REPO" --log > "$logs/$id.log.part" 2>"$TMP/view.err"; then
+    gha_gh run view "$id" --repo "$REPO" --log > "$logs/$id.log.part" 2>"$TMP/view.err"; rc=$?
+    if [ "$rc" -eq 0 ]; then
       mv "$logs/$id.log.part" "$logs/$id.log"
+    elif [ "$rc" -eq "$GHA_STOP_EXIT" ]; then
+      rm -f "$logs/$id.log.part"
+      gha_stop_exit "$ME, writing nothing,"
     else
       rm -f "$logs/$id.log.part"
       why="$(sed -n '1p' "$TMP/view.err")"

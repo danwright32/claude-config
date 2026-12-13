@@ -253,6 +253,11 @@ link_refused "ruby FileUtils.ln_s" "ruby -rfileutils -e 'FileUtils.ln_s \"payloa
 link_refused "node symlinkSync" "node -e 'require(\"fs\").symlinkSync(\"payload/hooks\", \"$FIX/elsewhere/l6\")'"
 link_refused "node linkSync" "node -e 'require(\"fs\").linkSync(\"payload/LESSONS.md\", \"$FIX/elsewhere/h6\")'"
 link_refused "a script that runs ln itself" "python3 -c \"import subprocess; subprocess.run(['ln', '-s', 'payload/hooks', '$FIX/elsewhere/l7'])\""
+# The same list of words in the other quoting the shell allows inside a body in double quotes.
+runbash "python3 -c \"import subprocess; subprocess.run([\\\"ln\\\", \\\"-s\\\", \\\"payload/hooks\\\", \\\"$FIX/elsewhere/l7e\\\"])\"" "$FIX/dev"
+refused "#3923 a script that runs ln itself, its words in escaped double quotes"
+runbash "python3 -c \"import subprocess; subprocess.run([\\\"ls\\\", \\\"-l\\\", \\\"payload/hooks\\\"])\"" "$FIX/dev"
+allowed "#3923 control: a list in the same quoting that only lists the folder is let through"
 link_refused "a script that runs ln as one string" "python3 -c \"import os; os.system('ln -s payload/hooks $FIX/elsewhere/l8')\""
 link_refused "a perl script that runs ln" "perl -e 'system \"ln -s payload/hooks $FIX/elsewhere/l8b\"'"
 link_refused "the link command" "link payload/LESSONS.md $FIX/elsewhere/h8"
@@ -275,6 +280,23 @@ runbash "grep -n 'see the link (below)' 'payload/LESSONS.md'" "$FIX/dev"
 allowed "#3537 control: nor a search for prose that has the word before a bracket"
 runbash "python3 -c \"import os; os.symlink('$FIX/elsewhere/a.txt', '$FIX/elsewhere/l11')\"" "$FIX/elsewhere"
 allowed "#3537 control: a link between two files outside any checkout is let through"
+
+echo "payload write gate: a work tree or git folder the command adds to with += (claude-config#4873)"
+# GIT_WORK_TREE+=<more> gives git what the name held with more after it, which this gate cannot
+# read, so the write is refused as one whose folder could not be read. Passed over as no setting, the
+# write was judged in the folder the command runs in.
+runbash "GIT_WORK_TREE=$FIX/dev git checkout -- payload/LESSONS.md" "$FIX/elsewhere"
+refused "#4873 the control: GIT_WORK_TREE=<dir> written before git names the checkout"
+runbash "GIT_WORK_TREE+=$FIX/dev git checkout -- payload/LESSONS.md" "$FIX/elsewhere"
+refused "#4873 a work tree added to with += before git is refused as unread"
+says "#4873 naming the setting" "GIT_WORK_TREE+=$FIX/dev"
+runbash "GIT_DIR+=$FIX/dev/.git git checkout -- payload/LESSONS.md" "$FIX/elsewhere"
+refused "#4873 and so is a git folder added to with +="
+says "#4873 naming that setting" "GIT_DIR+=$FIX/dev/.git"
+runbash "X4873+=1 GIT_WORK_TREE+=$FIX/dev git checkout -- payload/LESSONS.md" "$FIX/elsewhere"
+refused "#4873 and a work tree added to behind a word that adds to another name"
+runbash "X4873+=1 git checkout -- a.txt" "$FIX/elsewhere"
+allowed "#4873 control: a git write outside any checkout, behind a word that adds to another name, is let through"
 
 echo
 echo "passed: $pass, failed: $fail"

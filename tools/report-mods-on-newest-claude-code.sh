@@ -3,8 +3,9 @@
 # the newest Claude Code failed, and say nothing when it passed (claude-config#3297).
 #
 # Run by the report job of .github/workflows/mods-on-newest-claude-code.yml, after the job that
-# installs the newest release and runs tests/test-mods.sh and tests/test-mods-load-engine.sh. That job
-# leaves in the logs folder: version (the release it installed), test-mods.log and load-engine.log.
+# installs the newest release and runs tests/test-mods.sh, tests/test-mods-load-engine.sh and the
+# bigger is better guard's proofs, tests/test-bigger-is-better-proofs.sh (#4185). That job leaves in
+# the logs folder: version (the release it installed), test-mods.log, load-engine.log and proofs.log.
 # Any of them can be missing, when the install itself failed, and that is reported too.
 #
 # A failure opens ONE issue, labelled priority-p1, bug and mods, in the Ungrouped milestone, naming the
@@ -18,10 +19,23 @@
 #   RUN_URL  the workflow run, linked from what is posted
 #   GH_REPO  owner/name to post in; gh reads it, with GH_TOKEN
 # Exit 0 when nothing needed saying or it was posted; 1 when posting failed, which turns the run red,
-# and GitHub then emails whoever last changed the workflow's schedule.
+# and GitHub then emails whoever last changed the workflow's schedule; 75 when the run was already held
+# at the GitHub allowance floor kept for merges (payload/hooks/lib/gh-allowance.sh, #4841), so the
+# list was not read and nothing was posted, which turns the run red too. Its own list answering under
+# the floor still lets the report post: that one write is what Dan needs.
 set -uo pipefail
 
 LOGS="${1:-}"
+# shellcheck source=../payload/hooks/lib/gh-allowance.sh
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../payload/hooks/lib/gh-allowance.sh" || {
+  echo "report-mods-on-newest-claude-code: payload/hooks/lib/gh-allowance.sh could not be loaded, so nothing was read or posted." >&2
+  exit 1
+}
+# shellcheck source=lib/nightly-issue.sh
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/nightly-issue.sh" || {
+  echo "report-mods-on-newest-claude-code: tools/lib/nightly-issue.sh could not be loaded, so nothing was read or posted." >&2
+  exit 1
+}
 MARKER="<!-- mods-on-newest-claude-code -->"
 say(){ echo "report-mods-on-newest-claude-code: $*" >&2; }
 
@@ -38,16 +52,17 @@ version="$(tr -d '[:space:]' < "$LOGS/version" 2>/dev/null)"
 [ -n "$version" ] || version="unknown, because the install did not finish"
 today="$(date -u +%Y-%m-%d)"
 
-# The mods named failing by check-mods, inside test-mods.sh's real tree case, and the load test's
-# mods never seen loading. Sorted and said once each.
+# The mods named failing by check-mods, inside test-mods.sh's real tree case, the load test's
+# mods never seen loading, and the guard whose proofs failed. Sorted and said once each.
 mods="$( { sed -nE 's/^(FAIL: .* out=)?check-mods: ([A-Za-z0-9._-]+) (refused by claude plugin validate|failed claude plugin test|draws side panes).*/\2/p' "$LOGS/test-mods.log" 2>/dev/null
-  sed -nE 's/.*never seen loading:(.*)\).*/\1/p' "$LOGS/load-engine.log" 2>/dev/null | tr ' ' '\n'; } | grep . | LC_ALL=C sort -u | paste -sd, - | sed 's/,/, /g')"
+  sed -nE 's/.*never seen loading:(.*)\).*/\1/p' "$LOGS/load-engine.log" 2>/dev/null | tr ' ' '\n'
+  if grep -q '^FAIL: ' "$LOGS/proofs.log" 2>/dev/null; then echo bigger-is-better; fi; } | grep . | LC_ALL=C sort -u | paste -sd, - | sed 's/,/, /g')"
 [ -n "$mods" ] || mods="none named by a check; the lines below say what failed"
 
 # What failed, in the suites' own words: each FAIL line's first line, each mod check-mods refused or
 # failed with its reason, and each UNMEASURED part, cut to a length a reader can scan. Capped, saying
 # so, because a flood would hide the first cause.
-lines="$( { for f in test-mods load-engine; do
+lines="$( { for f in test-mods load-engine proofs; do
     [ -f "$LOGS/$f.log" ] || { echo "$f.log: not written, so that suite did not run"; continue; }
     grep -E '^(FAIL: |SUITE-PART-UNMEASURED |SUITE-RESULT |check-mods: [^ ]+ (refused by|failed claude plugin test|draws side panes)|check-mods: FAILED)' "$LOGS/$f.log" | sed "s|^|$f: |"
   done; } | cut -c1-500)"
@@ -66,21 +81,10 @@ $lines
 \`\`\`"
 
 body_file="$(mktemp "${TMPDIR:-/tmp}/mods-newest-report.XXXXXX")" || { say "could not make a scratch file."; exit 1; }
-trap 'rm -f "$body_file"' EXIT
+comment_file="$(mktemp "${TMPDIR:-/tmp}/mods-newest-comment.XXXXXX")" || { rm -f "$body_file"; say "could not make a scratch file."; exit 1; }
+trap 'rm -f "$body_file" "$comment_file"' EXIT
 
-open="$(gh issue list --state open --label mods --limit 200 --json number,body \
-  --jq "[.[] | select(.body | contains(\"$MARKER\"))][0].number // empty")" || {
-  say "gh could not list the open issues, so whether one is already open is unknown and nothing was posted."
-  exit 1
-}
-
-if [ -n "$open" ]; then
-  printf 'Still failing on %s.\n\n%s\n' "$today" "$details" > "$body_file"
-  gh issue comment "$open" --body-file "$body_file" >/dev/null || { say "gh could not comment on issue #$open."; exit 1; }
-  say "the mods failed on Claude Code $version again; said on issue #$open."
-  exit 0
-fi
-
+printf 'Still failing on %s.\n\n%s\n' "$today" "$details" > "$comment_file"
 cat > "$body_file" <<EOF
 $MARKER
 The daily run of the mods' own tests on the newest Claude Code failed on $today. Pull requests are not affected: their checks test the mods on the version written in \`.github/claude-code-version\`, and raising that file to this version is the pull request that would turn red the same way.
@@ -94,9 +98,10 @@ While this issue is open, each later failing day adds a comment here instead of 
 - Is this a change in Claude Code that the mods must follow, or a fault in Claude Code to report?
 - Which mod changes make the tests pass on this version without breaking them on the one in \`.github/claude-code-version\`?
 EOF
-url="$(gh issue create --title "Mods fail their tests on the newest Claude Code, $version" \
-  --label priority-p1 --label bug --label mods --milestone Ungrouped --body-file "$body_file")" || {
-  say "gh could not open the issue."
-  exit 1
-}
-say "the mods failed on Claude Code $version; opened $url"
+nightly_issue_post "$MARKER" mods "$comment_file" "Mods fail their tests on the newest Claude Code, $version" "$body_file" \
+  --label priority-p1 --label bug --label mods --milestone Ungrouped
+case $? in
+  0) say "the mods failed on Claude Code $version; said on $NIGHTLY_ISSUE_AT." ;;
+  75) gha_stop_exit "report-mods-on-newest-claude-code, posting nothing," ;;
+  *) say "$NIGHTLY_ISSUE_SAID"; exit 1 ;;
+esac

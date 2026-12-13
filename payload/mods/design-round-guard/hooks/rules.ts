@@ -473,9 +473,10 @@ export const mentionedLookFiles = (text: string): string[] => {
 
 /**
  * How much of a text one reading takes before it pauses (#2948): 256 KB, about 5 ms of either name
- * reader. Measured 2026-11-15 on Claude Code 2.1.325, a hook reading for 7 s in stretches of 50 ms
- * with a `$.clock.now()` between them kept the hooks worker answering its heartbeat, where the same
- * 7 s in one stretch lost the worker (tests/test-large-git-apply-engine.sh holds both).
+ * reader. A hook reading past the heartbeat window (5 s on Claude Code 2.1.337, 20 s on 2.1.339) in
+ * stretches of 50 ms with a `$.clock.now()` between them kept the hooks worker answering its
+ * heartbeat, where one stretch past the window lost the worker (tests/test-large-git-apply-engine.sh
+ * holds both).
  */
 export const PIECE_CHARS = 256 * 1024
 
@@ -2449,7 +2450,8 @@ const endsCommand = (text: string, at: number): boolean => {
   }
 }
 // The command a command's words run, past the shell's own words for running a builtin.
-const ranBy = (c: RunCommand): string => c.words.find(w => w !== 'builtin' && w !== 'command') ?? ''
+const ranAt = (c: RunCommand): number => c.words.findIndex(w => w !== 'builtin' && w !== 'command')
+const ranBy = (c: RunCommand): string => c.words[ranAt(c)] ?? ''
 // A command the shell itself runs: one behind `timeout`, `env`, `command`, a new shell, `xargs` or
 // `find` is a program of that name, which knows nothing of the script's functions.
 const plainCall = (c: RunCommand): boolean => !c.behind?.length && !c.xargs && !c.found?.length
@@ -2467,6 +2469,18 @@ const OWN_SETS = new Set(['export', 'declare', 'typeset', 'local', 'readonly', '
 const sameWords = (a: readonly string[] | undefined, b: readonly string[]): boolean => a !== undefined && a.length === b.length && a.every((w, i) => w === b[i])
 const liveWord = (c: RunCommand, i: number): boolean => /[$`]/.test(c.words[i] ?? '') && !c.unexpanded?.[i]
 const safeWord = (word: string): string => word.replace(/[^A-Za-z0-9_@%+=:,./-]/g, '_')
+// A trap whose text the shell fills in (#3460): `trap "$LATER" DEBUG`, a substitution, typed text
+// joined to a value, or every word from one value (`trap "$@"`, `trap $SPEC`). What it runs later
+// is text nobody can read before then, as an eval's is. So it is one with a value in the word
+// where its text would stand, the first after `trap` and a typed `--`, which takes in every trap
+// mod-kit's pipeline marks unread (unreadOf asks the same word, and only of a trap with a signal
+// after it). A trap whose word there is typed is not one: its text is read as the commands it
+// runs (mod-kit's trapText), and `-`, '' or a signal's name there runs no text, whatever value
+// names the signal after it.
+const trapUnseen = (c: RunCommand): boolean => {
+  const o = ranAt(c)
+  return c.words[o] === 'trap' && liveWord(c, o + (c.words[o + 1] === '--' ? 2 : 1))
+}
 
 /**
  * Where a shell text defines the function `name`, as mod-kit's pipeline gives its commands: `braces`,
@@ -2594,7 +2608,10 @@ const wholeGroup = async (io: OwnCallIo, inner: string): Promise<readonly RunCom
  *   at the top (a function that would define the name again once it is called);
  * - text that may run after the definition and that this reading cannot follow, wherever it is
  *   typed, since a function typed above the definition can be called below it: an eval anywhere in
- *   the script; a file the guard read, before the definition or after, that holds an eval, an
+ *   the script; a trap whose text the shell fills in (trapUnseen, #3460), anywhere in the script or
+ *   in a file the guard read, on any signal, since which signals fire and when is not followed (a
+ *   typed trap's text is read as the commands it runs, so it holds only where they do); a file the
+ *   guard read, before the definition or after, that holds an eval, an
  *   alias, an unset or a file it reads in itself; a file the guard did not read, unless it is read
  *   in above the definition at the top of the script as a command of its own, where it has ended
  *   before the definition. NOT told: a function such a file defined under another name, called
@@ -2602,8 +2619,8 @@ const wholeGroup = async (io: OwnCallIo, inner: string): Promise<readonly RunCom
  *   the definition", says what closing that was measured to cost);
  * - a helper from a file read in only sometimes (in a branch, a loop, a function, a subshell, after
  *   `&&`, in a pipe), read in twice, read in with words of its own, or from a file that may leave
- *   (`return`, `exit`) before the definition, or that holds an eval, an alias, an unset or a file
- *   it reads in itself;
+ *   (`return`, `exit`) before the definition, or that holds an eval, an alias, an unset, a file it
+ *   reads in itself or a trap whose text the shell fills in;
  * - a file read in by a path the guard cannot work out, from outside the script's folder, or one
  *   the command or a script it runs writes (readInFile);
  * - a call behind a program that runs its words (`timeout 5 run f`, `env`, `command`, `xargs`,
@@ -2901,9 +2918,10 @@ export const withoutOwnCalls = async (given: OwnCallIo, text: string, commands: 
     const again = ownDefinitions(cmds, name)
     return again.braces.length > 0 || again.other > 0
   }
-  // What a file read in may not hold: text run as commands, a file it reads in itself (a file read
-  // in is followed one file deep, and no deeper), or a change to which function a name runs.
-  const rereads = (cmds: readonly RunCommand[]): boolean => cmds.some(r => ['eval', 'source', '.', 'alias', 'unset'].includes(ranBy(r)))
+  // What a file read in may not hold: text run as commands, now or later by a trap whose text the
+  // shell fills in (#3460), a file it reads in itself (a file read in is followed one file deep,
+  // and no deeper), or a change to which function a name runs.
+  const rereads = (cmds: readonly RunCommand[]): boolean => cmds.some(r => ['eval', 'source', '.', 'alias', 'unset'].includes(ranBy(r)) || trapUnseen(r))
   const found = new Map<string, Promise<Own | undefined>>()
   const find = async (name: string): Promise<Own | undefined> => {
     if (!OWN_NAME.test(name) || marked) return undefined
@@ -2911,6 +2929,9 @@ export const withoutOwnCalls = async (given: OwnCallIo, text: string, commands: 
       const first = ranBy(c)
       if (first === 'alias') return undefined
       if (first === 'unset' && c.words.slice(1).some(w => w === name || /[$`*?[\]{}]/.test(w))) return undefined
+      // A trap whose text the shell fills in holds every helper's calls, whatever its signal and
+      // wherever it is typed (#3460): which signals fire, and when, this reading does not follow.
+      if (trapUnseen(c)) return undefined
     }
     // Where the name is defined, and after which of the script's commands it is: by the script's
     // own text, or, where that defines it nowhere, by the one file read in that does (Dan,
@@ -3273,6 +3294,8 @@ type ModRead = {
   localsOf: (k: number, x: string) => readonly Local[]
   fnsNamed: (x: string) => readonly number[]
   topsNamed: (x: string) => readonly Statement[]
+  // The top level statement holding an offset, by a search.
+  statementAt: (i: number) => Statement | undefined
 }
 
 /**
@@ -4152,11 +4175,12 @@ const readWhole = (f: ModFile): ModRead | null => {
     notText.push([from, to])
     for (const k of stringsInside(from, to)) notHeard.add((strings[k] as Span)[0])
   }
+  const messageStarts = new Set(messages.map(([s]) => s))
   for (const m of blank.matchAll(NOT_TEXT_CALL)) {
     const paren = (m.index as number) + m[0].length - 1
     const end = close.get(paren)
     // A notifier run is a message: its words are heard.
-    if (end === undefined || messages.some(([s]) => s === m.index)) continue
+    if (end === undefined || messageStarts.has(m.index as number)) continue
     let to = end
     // What replace puts in is text; only what it looks for is not.
     if (/replace(?:All)?\s*\($/.test(m[0])) {
@@ -4311,7 +4335,7 @@ const readWhole = (f: ModFile): ModRead | null => {
   }
   const fnsNamed = (x: string): readonly number[] => fnsBy.get(x) ?? none
   const topsNamed = (x: string): readonly Statement[] => topsBy.get(x) ?? []
-  return { name: f.name, statements, imports, units, messages, stringsIn, code, refs, isTop: x => tops.has(x), refsAt, fns, locals, calls, args, ownParen, returns, cutCode, strings: spans.strings, text, around, localsOf, fnsNamed, topsNamed }
+  return { name: f.name, statements, imports, units, messages, stringsIn, code, refs, isTop: x => tops.has(x), refsAt, fns, locals, calls, args, ownParen, returns, cutCode, strings: spans.strings, text, around, localsOf, fnsNamed, topsNamed, statementAt }
 }
 
 /**
@@ -4609,19 +4633,18 @@ const messageReading = (others: readonly ModFile[], name: string, text: string):
   // Everything a call is handed of each top level function that sends a message, itself or through
   // another such function (the goal tracker's waitingOnYou, through notifySoon's promise, to
   // notify's terminal-notifier, which the values followed do not reach).
-  const fnsAt = r.statements.filter(s => s.name !== undefined && !s.isType)
+  // Found by walking once outward from the messages through each sender's call sites, so the cost
+  // grows with the file rather than with statements times senders (#4916).
   const sends = new Set<string>()
-  for (let grew = true; grew; ) {
-    grew = false
-    for (const s of fnsAt) {
-      if (sends.has(s.name as string)) continue
-      const inS = (p: number) => s.from <= p && p < s.to
-      if (r.messages.some(([a]) => inS(a)) || [...sends].some(x => (r.calls.get(x) ?? []).some(inS))) {
-        sends.add(s.name as string)
-        grew = true
-      }
-    }
+  const queue: string[] = []
+  const reach = (p: number) => {
+    const s = r.statementAt(p)
+    if (s?.name === undefined || s.isType || sends.has(s.name)) return
+    sends.add(s.name)
+    queue.push(s.name)
   }
+  for (const [a] of r.messages) reach(a)
+  for (let x = queue.pop(); x !== undefined; x = queue.pop()) for (const p of r.calls.get(x) ?? []) reach(p)
   const spans: Span[] = [...d.parts, ...d.followed]
   for (const x of sends) for (const p of r.calls.get(x) ?? []) spans.push(...(r.args(p) ?? []))
   // Each wording once: the same words moved into a helper, or said from one more place, say
@@ -5729,8 +5752,9 @@ export const givesGitSettings = (lead: readonly string[], env: readonly string[]
 
 /**
  * Why a git command is held for `--config-env` written with its setting as a word of its own
- * (#3990, #4120): git takes the next word for the setting, and mod-kit's git reader takes that
- * word for the git command, so the command the guard would judge is not the one git runs.
+ * (#3990): the guard holds that form whatever the command is and tells the session to write the
+ * setting in one word. mod-kit's git reader takes the setting as the option's value, so the hold
+ * rests on that decision and on no gap in the reading.
  * `lead` is how many of the command's words come before the word that reader took for the git
  * command, or all of them where it took none. Undefined where no such word stands among them;
  * the one word form (`--config-env=<name>=<variable>`) is read as written.

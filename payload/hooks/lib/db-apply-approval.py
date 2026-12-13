@@ -1037,7 +1037,7 @@ def list_shell_change(command, cwd, sw, strip, session_id=None, transcript_path=
             before.append((text, why))
             continue
         front, assigns = g[1], sw.command_rest(text)[1]
-        if any(w.startswith(("--git-dir", "--work-tree")) for w in front) or re.search(r"\bGIT_(DIR|WORK_TREE)=", assigns):
+        if any(w.startswith(("--git-dir", "--work-tree")) for w in front) or re.search(r"\bGIT_(DIR|WORK_TREE)\+?=", assigns):
             return ("the command `" + _shown(text) + "` commits with git pointed at a checkout this hook "
                     "cannot read, so whether it adds a project to a " + TEST_LIST + " could not be told")
         where = sw.git_dir(sw.command_rest(text)[0])

@@ -42,8 +42,9 @@
 # Guards:
 #   - CLAUDE_DETACHED_RUN set: a headless run has nobody to approve a rule. Skip.
 #   - SKIP_LESSON_CHECK=1 inline prefix: documented override, same style as the others.
-#   - Cooldown stamp (120s per project): when one turn files several issues, the check
-#     fires once and evaluates them together instead of interrupting per issue.
+#   - Cooldown stamp (120s per session in each project): when one turn files several issues, the
+#     check fires once and evaluates them together instead of interrupting per issue. Another
+#     session filing in the same project keeps its own window, so its issues are still checked.
 #
 # Fails QUIET: any parse error exits 0 with no output. A library it cannot load is said once, on a
 # call naming an issue create (claude-config#1922).
@@ -106,11 +107,14 @@ $segs
 LOOP_INPUT
 [ "$is_create" -eq 1 ] || exit 0
 
-# Cooldown: several creates in one turn get one combined evaluation.
+# Cooldown: several creates in one turn get one combined evaluation. A payload naming no session
+# falls back to one window for the project, where a second such session's create inside the window
+# goes unchecked.
 COOLDOWN_SECONDS=120
 proj="${CLAUDE_PROJECT_DIR:-$PWD}"
 hash=$(printf '%s' "$proj" | shasum | cut -c1-12)
-stamp="${TMPDIR:-/tmp}/claude-lesson-check-${hash}.stamp"
+session_name="$(printf '%s' "$payload" | jq -r '.session_id // empty' 2>/dev/null | tr -cd 'A-Za-z0-9_-')"
+stamp="${TMPDIR:-/tmp}/claude-lesson-check-${hash}.${session_name:-no-session}.stamp"
 now=$(date +%s)
 last=0
 [ -f "$stamp" ] && last=$(cat "$stamp" 2>/dev/null || echo 0)

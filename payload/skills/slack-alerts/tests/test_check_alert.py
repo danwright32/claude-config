@@ -110,6 +110,18 @@ GOOD = {
         DOT + "<https://example.com/people/31|Sam Whitfield>",
         DOT + "<https://example.com/people/47|Priya Nolan>",
     ])),
+    # One listed thing linked to its own page is the same rule with a list of one: its link is the
+    # one the reader acts on, so no closing link is asked for under it.
+    "an alert naming one booking linked to its own page": ("alert", False, "\n".join([
+        "*1 booking for Nov 21 has no advisor assigned*",
+        DOT + "<https://example.com/bookings/1041|Booking 1041>, Ridgeway Dental",
+    ])),
+    # One link is judged as several are: a listed thing with no page of its own stays unlinked.
+    "an alert naming two bookings, only one with a page": ("alert", False, "\n".join([
+        "*2 bookings for Nov 21 have no advisor assigned*",
+        DOT + "<https://example.com/bookings/1041|Booking 1041>, Ridgeway Dental",
+        DOT + "A booking with no page, Corner Bakery",
+    ])),
     "linked list lines and a closing link to a different page": ("alert", False, "\n".join([
         "*2 advisors have no shifts set for next week*",
         DOT + "<https://example.com/people/12|Maya Ortiz>",
@@ -147,7 +159,7 @@ BAD = [
     ("two links to the same page", "alert", False, (), alert(LEAD, "<https://example.com/runs/88/|Open run log>"), "link-repeat"),
     ("two links on one list line", "alert", False, (), alert(LEAD, DOT + "<https://example.com/p/1|Maya Ortiz> and <https://example.com/p/2|Sam Whitfield>"), "link-count"),
     ("a link in the first line beside a closing link", "alert", False, (), alert("*Pull request <https://example.com/pulls/641|641> has a check stuck on pending*"), "link-count"),
-    ("a single link on a list line", "alert", False, (), alert(LEAD, DOT + "<https://example.com/p/1|Maya Ortiz>", link=None), "link-count"),
+    ("a single link in the first line", "alert", False, (), alert("*Pull request <https://example.com/pulls/641|641> has a check stuck on pending*", link=None), "link-count"),
     ("a sentence after two closing links", "alert", False, (), "\n".join([LEAD, "<https://example.com/rota|Open rota>", LINK, "A CI re-run finished without reporting its result."]), "link-last"),
     ("a one word label on the first of two closing links", "alert", False, (), alert(LEAD, "<https://example.com/rota|rota>"), "link-label"),
     ("a link inside a sentence", "alert", False, (), alert(LEAD, "Start with the <https://example.com/a|runbook section>."), "link-count"),

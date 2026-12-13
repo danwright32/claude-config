@@ -87,6 +87,7 @@ settings:Stop:turn-end-sound.sh
 settings:Stop:check-later-nudge.sh
 settings:Stop:feature-issue-review.sh
 settings:Stop:session-reflection.sh
+settings:Stop:session-open-prs.sh
 settings:Stop:pr-merge-quiz.sh
 settings:SubagentStop:agent-leftovers-gate.sh
 settings:SubagentStop:limit-messages.py
@@ -118,6 +119,7 @@ settings:Stop:turn-end-sound.sh
 settings:Stop:check-later-nudge.sh
 settings:Stop:feature-issue-review.sh
 settings:Stop:session-reflection.sh
+settings:Stop:session-open-prs.sh
 settings:SubagentStop:agent-leftovers-gate.sh
 EOF
 
@@ -390,6 +392,7 @@ transcript() {   # a turn that did real work, so the end of turn hooks take thei
     '{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","name":"Edit","id":"t1","input":{}}]}}' \
     '{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"ok"}]}}' \
     "{\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"${RUN_LAST_TEXT:-done}\"}]}}" > "$1"
+  [ -z "${RUN_TURN:-}" ] || printf '%s\n' "$RUN_TURN" >> "$1"
 }
 run_route() {   # run_route <script> <event> [arguments...] -> stdout of the hook, run in the current world
   local t="$WORK/t.$RANDOM.jsonl"; transcript "$t"
@@ -411,6 +414,7 @@ seed_route() {   # seed_route <script> <arguments>
   RUN_LAST_TEXT=""
   RUN_EXTRA=""
   RUN_STDERR=""
+  RUN_TURN=""
   case "$1 $2" in
     "limit-messages.py record")
       # It speaks only when it fails (#3308), on stderr, so each world is given a record it cannot
@@ -428,11 +432,24 @@ seed_route() {   # seed_route <script> <arguments>
       # A turn that promises to look again on a later day (#2079), the thing it speaks about.
       RUN_LAST_TEXT="I'll check again tomorrow."
       ;;
+    "session-open-prs.sh ")
+      # A pull request the turn opened itself, still open, which GitHub (the next-issue skill's
+      # fake gh, reading this world's files) says is Dan's.
+      RUN_SESSION="sleep-silence-open-prs-1"
+      RUN_TURN='{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","name":"Bash","id":"t2","input":{"command":"gh pr create --fill"}}]}}
+{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t2","content":"https://github.com/acme/widget/pull/12"}]}}'
+      mkdir -p "$H/bin" "$H/fake-gh"
+      printf '["dan-a"]\n' > "$H/fake-gh/accounts.json"
+      printf '[{"number":12,"title":"Change 12","state":"OPEN","author":{"login":"dan-a"},"createdAt":"2026-10-26T19:43:00Z","body":"","headRefName":"fix/x","closingIssuesReferences":[]}]\n' \
+        > "$H/fake-gh/prs-acme_widget.json"
+      printf '#!/bin/bash\nFAKE_GH_DIR=%s exec python3 -I %s "$@"\n' "'$H/fake-gh'" "'$PAYLOAD/skills/next-issue/tests/fake-gh.py'" > "$H/bin/gh"
+      chmod +x "$H/bin/gh"
+      ;;
     "pr-merge-quiz.sh --release-held")
       # A merge held while it ran in the background (#1768), which GitHub now says merged.
       RUN_SESSION="sleep-silence-held-1"
       mkdir -p "$H/bin" "$H/.claude-quiz-verdicts/held"
-      printf '#!/bin/sh\ncase "$*" in *"pr view"*) printf %s ;; esac\n' \
+      printf '#!/bin/bash\ncase "$*" in *"pr view"*) printf %s ;; esac\n' \
         "'{\"number\":12,\"url\":\"https://github.com/acme/widget/pull/12\",\"state\":\"MERGED\",\"mergedAt\":\"2026-10-26T19:43:00Z\",\"labels\":[]}'" > "$H/bin/gh"
       chmod +x "$H/bin/gh"
       jq -nc --arg dir "$H" --arg sid "$RUN_SESSION" --argjson at "$(date +%s)" \
@@ -566,7 +583,7 @@ quiz() {
     | env HOME="$H" CLAUDE_HOME="$H/.claude" CLAUDE_QUIZ_VERDICT_DIR="$H/verdicts" PATH="$STUBS:$PATH" bash "$HOOKS/pr-merge-quiz.sh" 2>/dev/null
 }
 # gh is stubbed to know nothing, so the quiz cannot read a label that would silence it.
-printf '#!/bin/sh\nexit 1\n' > "$STUBS/gh"; chmod +x "$STUBS/gh"
+printf '#!/bin/bash\nexit 1\n' > "$STUBS/gh"; chmod +x "$STUBS/gh"
 world quiz awake; out="$(quiz)"
 [ -n "$out" ] && check "a merge is quizzed while awake (the control)" ok || check "a merge is quizzed while awake (the control)" "no quiz"
 world quiz asleep; out="$(quiz)"

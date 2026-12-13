@@ -86,7 +86,9 @@ These come from a 2026-07-06 audit of roughly 850 historical GitHub issues acros
 - **Assume it runs twice.** Any multi step write (reschedule, cancel, retry, background job, an operation spanning a database write plus an external API call) must be designed assuming it can run concurrently with itself, be retried, or crash mid way. Use a database constraint, a lock, or an idempotency key. Do not rely on careful ordering in application code alone.
 - **Security scoping by default.** Before considering a new API route or endpoint done, explicitly state and enforce two things: who is allowed to call it (authentication) and whose data it can touch (tenant or org scoping). Do not treat authorization and data scoping as a later security pass; build them in with the route.
 - **Check platform limits, not just schema.** The existing rule to read the full database schema before writing SQL also covers the platform's real operational limits: default row caps (for example Supabase PostgREST's 1,000 row cap), pagination defaults, and rate limits. Verify these before writing code that depends on a query returning everything or a request always succeeding.
+- **Bulk GitHub reads give way to merges.** A script that reads GitHub in bulk sends its calls through `hooks/lib/gh-allowance.sh` (Python: `gh_allowance.py`), which stops it under the floor of hourly allowance kept for merges (claude-config#4841).
 - **An alert posts only when Dan has something to look into** (his words, 2026-11-05: "if nothing is wrong, don't send the alert. only alert if I need to look into something. this is rule across all alerts in all projects unless we specifically exempt something"). Every alert, report and read back post in every project: when every finding is a normal outcome (arrived, explainably skipped, replaced by a later run), post nothing. An exemption is Dan's call, recorded in that project's CLAUDE.md naming the alert and the date he made it. Silence must still mean healthy, so a check that stops posting on a clean day needs a missed run alert (L13) in the same change, or a dead job and a clean one look alike. The wording of every message code posts to Slack follows the `slack-alerts` skill (Dan, 2026-11-17), and the rendered message passes that skill's `check_alert.py`.
+- **Dan sees every message code posts to Slack drawn before its wording merges** (his words, 2026-11-30: "for all slack posts in all projects, I want to see a rendering, almost like /design-rounds . in fact maybe exactly like that"). Before a change that adds or rewords a message code posts to Slack merges, show him every message it can post as the Slack kind of design round (`design-rounds`, `"screen": "slack"`), each built from the values the code produces and never retyped, and he chooses the wording by picker once the page is open. The steps are in the `slack-alerts` skill, "Show Dan the message before its wording merges" (claude-config#3971).
 
 ## Code Editing Rules
 
@@ -200,14 +202,9 @@ Global hooks and skills in `~/.claude` fire in every project:
 
 Active projects, each carrying its own CLAUDE.md at its root, or an AGENTS.md where that is what
 the repository already uses, so a session started there reads that project's own context instead of
-whatever instructions happen to sit above it. Grouped by which Mac holds the checkout, because this
-file is shared between both and a path that is right on one is wrong on the other.
-`hooks/check-project-list.sh` reads this section and fails on both halves of that: when a path
-listed under the machine it is running on is not there, and when a listed project carries neither
-file. It checks only the block for the machine it runs on, so each Mac confirms its own half.
-
-Paths use a tilde, never a real home directory: the sync rewrites this file for every Mac and
-`check-home-paths.sh` refuses an absolute one.
+whatever instructions happen to sit above it. Each Mac's list is kept in that Mac's own file, so no
+session reads the other Mac's projects. `hooks/check-project-list.sh` reads the list of the Mac it
+runs on and fails when a listed path is not there, and when a listed project carries neither file.
 
 Name the Macs as Dan does (his words, 2026-10-07): Dans-MacBook-Pro is the work MacBook and
 Daniels-MacBook-Pro-2 the personal MacBook. In replies, steps cards and pickers say "the work
@@ -215,20 +212,10 @@ MacBook" or "the personal MacBook", never "the other Mac" or a hostname; hostnam
 issues and logs.
 
 On Daniels-MacBook-Pro-2 (personal MacBook):
-- `~/Non-icloudDocuments/Apps/Overture`: moved here 2026-09-08, from `Photography Assets/Dan Wright Photography/Marketing/Outreach/`, after that checkout was deleted while the disk was full and the repo was re-cloned. It no longer lives anywhere surprising.
-- `~/Non-icloudDocuments/Apps/Ovation`: the invoicing app. Absent from this list until 2026-09-17, so the check that reports a moved project did not cover it while it was the project being worked in.
-- `~/Non-icloudDocuments/Apps/backstage`: the shared Swift packages Ovation, Overture and Downbeat all consume, starting with Google sign in and Gmail sending. Public while building, for the Actions minutes, and private after.
-- `~/Non-icloudDocuments/Apps/Downbeat`
-- `~/Non-icloudDocuments/Apps/NurseDex`
-- `~/Non-icloudDocuments/Apps/PostRoll`
-- `~/Non-icloudDocuments/Apps/playeditapp`
-- `~/Non-icloudDocuments/Apps/Intonation`: judging and correcting color on Lightroom Classic concert galleries (private repo danwright32/Intonation, made 2026-11-13).
-- `~/Non-icloudDocuments/Apps/repo-digest`
-- `~/Non-icloudDocuments/Apps/claude-config`: this config and the sync tool, where they are developed
-- `~/claude-config-sync`: the clone the scheduled sync actually runs from
+- Its projects are listed in that Mac's own projects.local.txt, which the sync never carries, so no session on the work MacBook reads them. The import in the work MacBook's line below loads it on this Mac too.
 
 On Dans-MacBook-Pro:
-- Its projects are work repositories and this file is public, so they are listed in that Mac's own @projects.local.txt instead, which the sync never carries. Claude Code loads it from beside this file where it exists and skips it silently everywhere else. `hooks/check-project-list.sh` reads it on that Mac and says so when it is missing, and `hooks/lib/write-project-list-local.sh` writes it from the last version of this file that listed them (claude-config#2112). The import sits inside this sentence on purpose, because the sync refuses a pull whose line start import is missing.
+- Its projects are work repositories and this file is public, so they are listed in that Mac's own @projects.local.txt instead, which the sync never carries. That one import loads each Mac's own file: Claude Code reads it from beside this file where it exists and skips it silently everywhere else. `hooks/check-project-list.sh` reads it on each Mac, says so when it is missing, and refuses a project written back into this list, and `hooks/lib/write-project-list-local.sh` writes it from the last version of this file that listed them (claude-config#2112). The import sits inside this sentence on purpose, because the sync refuses a pull whose line start import is missing.
 
 This list records where each project should be, never whether it is there today. That is
 `hooks/check-project-list.sh`'s answer, given fresh on each Mac every time it runs, so trust its

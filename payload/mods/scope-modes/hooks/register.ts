@@ -20,7 +20,7 @@ import type {
   ScopeModesTarget,
 } from '../types/index.d.ts'
 import { awayAllows, heldCard, heldRefusal, heldTool, isTestBuild, needsTheMac, typedTarget, type TestBuildFs } from './away.ts'
-import { EDITORS, ghWords, lessonsEdit, noBuildRefusal, type Cmd } from './nobuild.ts'
+import { EDITORS, ghRepoWritten, ghWords, lessonsEdit, noBuildRefusal, type Cmd } from './nobuild.ts'
 import {
   addAnswer,
   closedSentence,
@@ -55,8 +55,9 @@ import { committedHosts, groupAfter, tabsAfter, type Browser, type BrowserTabs, 
 import { wakeCheck, workedOn } from './wakecheck.ts'
 import { lastSource, powerChange, powerOf, sleepRefusal, type Power } from './power.ts'
 import {
-  answerChoices,
   answerKey,
+  answerPicked,
+  type Advice,
   askOptions,
   askText,
   BEDTIME_HEADER,
@@ -70,10 +71,12 @@ import {
   groupQuestions,
   heldGuardsSaid,
   type HeldIssueState,
-  sameText as oneSpaced,
   orderQuestions,
   priorityRank,
   questionsIn,
+  RECOMMENDED,
+  refusedWhy,
+  sectionQuestion,
   SKIP_QUESTION,
   unansweredText,
   type IssueQuestion,
@@ -83,12 +86,12 @@ import {
   LIMITS, SLEEP_START, blockTold, endEvery, overdueClaim, parkedWith, parkedWithUnsaved, stuckWhy, decideFailure, decideStop, driverPath, freshDriver, heldClaim, overnightRules, progressOf, readDriver, releaseTold, resumeDue, resumeWords, sendItselfAsk, startFailBecause, startPrompt, unstartedSaid,
   type ClaimReading, type DriverReading, type DriverRecord, type Note, type Release, type Unstarted, type UnsavedPark,
 } from './driver.ts'
-import { busyNow } from './busy.ts'
+import { busyNow, noteStartedMonitor } from './busy.ts'
 import { overnightData } from './overnightdata.ts'
 import { errorText, missingOf, skewNews } from './mod-kit/skew.ts'
 import { HOLD_MAX_MS, whileHeld } from './mod-kit/held.ts'
 import { type AskedIo, type AskedOptions, recordedAsk } from './mod-kit/asked.ts'
-import { itemChoices, openQuestionsIn, withQuestion } from './mod-kit/openquestions.ts'
+import { openQuestionsIn, withQuestion } from './mod-kit/openquestions.ts'
 import { guardQuestion } from './mod-kit/designquestions.ts'
 import { askAnyAccount } from './mod-kit/ghaccounts.ts'
 import { answeredLook, failedLook, nextWaitMs, pollLib, takeLook, type Poll } from './mod-kit/ghpoll.ts'
@@ -976,7 +979,7 @@ const settleGoals = async ($: EngineInterface, seats: Seat[], repos: Map<string,
 // Which questions, in what order, and what is posted are bedtime.ts's; here they are read, asked,
 // posted and written down.
 
-type Left = { repo: string; issue: number; text: string; options: string[]; why: string; skippedAt?: number }
+type Left = { repo: string; issue: number; text: string; options: string[]; why: string; skippedAt?: number; advice?: Advice }
 type IssueRound = {
   /** Every issue whose question went unanswered tonight, for sleep-queue.sh to leave out. */
   left: Left[]
@@ -1103,12 +1106,10 @@ const openQuestions = async ($: EngineInterface, dir: string, repos: string[], g
       problems.push(`${g.repo}#${g.issue} has no Open questions section, so nothing in it was asked.`)
       continue
     }
-    // Each item with the answers it names, or Yes and No for a yes or no question (#1771); its words
-    // without them are the question, as an answer is recorded and checked off by.
-    for (const item of section.open) {
-      const { words, choices } = itemChoices(item)
-      found.push({ repo: g.repo, issue: g.issue, text: oneSpaced(words), options: answerChoices(words, choices), at: 0, inSection: [g.issue] })
-    }
+    // Each item with the answers it names and the one it recommends (#4757), or Yes and No for a yes
+    // or no question (#1771); its words without them are the question, as an answer is recorded and
+    // checked off by.
+    for (const item of section.open) found.push(sectionQuestion(g.repo, g.issue, item))
   }
   const open: IssueQuestion[] = []
   // A design round guard question is settled only by the guard's own picker (#2261): asked here, its
@@ -1198,10 +1199,21 @@ const askIssues = async ($: EngineInterface, dir: string, repos: string[], round
   // way they went.
   const leftSaid: string[] = []
   const leave = (q: OpenQuestion, why: string, issues = q.issues, skippedAt?: number) => {
-    left.push(...issues.map(issue => ({ repo: q.repo, issue, text: q.text, options: q.options, why, ...(skippedAt !== undefined ? { skippedAt } : {}) })))
+    // An old note's own "(Recommended)" label goes back with it, so the morning still sees it.
+    const options = q.advice || !q.marked ? q.options : q.options.map(o => (o === q.marked ? `${o}${RECOMMENDED}` : o))
+    left.push(...issues.map(issue => ({ repo: q.repo, issue, text: q.text, options, why, ...(skippedAt !== undefined ? { skippedAt } : {}), ...(q.advice ? { advice: q.advice } : {}) })))
     leftSaid.push(`${issues.map(issue => `${q.repo}#${issue}`).join(' and ')}, "${q.text}" (${why})`)
   }
-  for (const [i, q] of ordered.entries()) {
+  // One with no answers, no question or a broken recommendation is never put to Dan (#4734); it is
+  // left for the morning saying what it lacks, its issues out of tonight like any unanswered.
+  const refused = new Map(ordered.map(q => [q, refusedWhy(q)]))
+  const lastAsked = ordered.filter(q => !refused.get(q)).pop()
+  for (const q of ordered) {
+    const why = refused.get(q)
+    if (why) {
+      leave(q, why)
+      continue
+    }
     const waitMs = round.until - (await $.clock.now())
     if (!interactive || round.slept || waitMs <= 0) {
       leave(q, !interactive ? 'not asked: nobody was at this session to ask' : round.slept ? 'not asked: you chose to go to sleep first' : 'not asked: the 10 minutes for bedtime questions ran out')
@@ -1209,9 +1221,11 @@ const askIssues = async ($: EngineInterface, dir: string, repos: string[], round
     }
     // The last question offers no skip when it has answers (#1771): nothing follows it. Nor does
     // one with three answers or more, so none is hidden (#1792).
-    const asked = await askOne($, 'bedtime issue question', askText(q), askOptions(q, i === ordered.length - 1), BEDTIME_HEADER, waitMs, async a => {
+    // An answer picked under its (Recommended) label is posted as the answer itself (#4734).
+    const asked = await askOne($, 'bedtime issue question', askText(q), askOptions(q, q === lastAsked), BEDTIME_HEADER, waitMs, async picked => {
       // Answered after the wait: posted for the nights after; tonight its issues stay out.
-      if (a === SKIP_QUESTION) return
+      if (picked === SKIP_QUESTION) return
+      const a = answerPicked(q, picked)
       for (const issue of q.issues) {
         const p = await postAnswer($, dir, q.repo, issue, q.text, a)
         if ('failed' in p) {
@@ -1242,10 +1256,11 @@ const askIssues = async ($: EngineInterface, dir: string, repos: string[], round
       continue
     }
     let landed = false
+    const answer = answerPicked(q, asked.answer)
     for (const issue of q.issues) {
-      const p = await postAnswer($, dir, q.repo, issue, q.text, asked.answer)
+      const p = await postAnswer($, dir, q.repo, issue, q.text, answer)
       if ('failed' in p) {
-        const why = `Your answer on ${q.repo}#${issue} ("${asked.answer}") could not be posted (${p.failed}), so the issue is skipped tonight and the question is asked again next time.`
+        const why = `Your answer on ${q.repo}#${issue} ("${answer}") could not be posted (${p.failed}), so the issue is skipped tonight and the question is asked again next time.`
         unposted.push(why)
         notes.push({ kind: 'finding', repo: q.repo, issue, text: why })
         leave(q, 'its answer could not be posted', [issue])
@@ -1256,7 +1271,7 @@ const askIssues = async ($: EngineInterface, dir: string, repos: string[], round
       // Checked off in the issue's Open questions too, when it was asked from there (#1279). Read
       // afresh and written whole, so an item already checked off by another /sleep stays as it is.
       if (q.inSection?.includes(issue)) {
-        const off = await checkOff($, q.repo, issue, q.text, asked.answer)
+        const off = await checkOff($, q.repo, issue, q.text, answer)
         if (off) unposted.push(`Your answer on ${q.repo}#${issue} is posted, but it could not be checked off in its Open questions (${off}), so the issue still shows it open; it is not asked again, and /sleep checks it off when it next reads that issue.`)
       }
       if (p.unkept) unposted.push(`Your answer on ${q.repo}#${issue} is posted, but the record that it was could not be kept (${p.unkept}), so it may be asked again.`)
@@ -1264,8 +1279,8 @@ const askIssues = async ($: EngineInterface, dir: string, repos: string[], round
     if (landed) answered++
   }
   // The questions left are noted for the morning report as the same words, with the same answers to
-  // pick (#1771), so they are asked again as they were tonight.
-  for (const l of left) notes.push({ kind: 'question', repo: l.repo, issue: l.issue, text: l.text, options: l.options, why: l.why, ...(l.skippedAt !== undefined ? { skippedAt: l.skippedAt } : {}) })
+  // pick (#1771) and the same recommendation (#4734), so they are asked again as they were tonight.
+  for (const l of left) notes.push({ kind: 'question', repo: l.repo, issue: l.issue, text: l.text, options: l.options, why: l.why, ...(l.skippedAt !== undefined ? { skippedAt: l.skippedAt } : {}), ...(l.advice ? { recommended: l.advice.recommended, reason: l.advice.reason, preference: l.advice.preference } : {}) })
   let said = ''
   if (answered) said += ` Before bed: ${plural(answered, 'question')} answered and posted on ${andList([...new Set(posted)])}.`
   if (leftSaid.length) said += ` Left for the morning, so tonight the queue skips them: ${leftSaid.join('; ')}.`
@@ -3764,6 +3779,9 @@ const readCommands = async ($: EngineInterface, raw: string): Promise<Cmd[]> => 
     const ghAt = ghWords(c.words)
     const gh = ghAt ? await $.modkit.gh({ words: ghAt }) : undefined
     if (gh) cmd.gh = gh
+    // A reader that fails is a repository that cannot be read, as for the session's own GH_REPO.
+    const written = gh ? ghRepoWritten(c) : undefined
+    if (written !== undefined) cmd.ghRepoSet = written === null ? null : await $.modkit.ghRepo({ spelling: written }).catch(() => null)
     const helper = await $.modkit.mergeHelper(c)
     if (helper) cmd.mergeHelper = helper
     out.push(cmd)
@@ -4037,7 +4055,7 @@ const refusedHere = new Map<string, Map<number, string>>()
 
 // One Stop of an enrolled session: a block keeping it working, or null to let it stop.
 // backgroundTasks is Claude Code's list of the session's work in flight sent with the stop, from which
-// a running Monitor is work (#2897).
+// a running Monitor this session started is work (#2897, #4580).
 const driveStop = ($: EngineInterface, backgroundTasks?: unknown): Promise<{ block: string } | null | 'not-driven'> =>
   oneAtATime(async () => {
     const en = await enrolledNow($)
@@ -6831,6 +6849,8 @@ export const register: Register = on => {
       if (ownMorningPicker && answered !== undefined) ownMorningPicker[answered ? 'answered' : 'unanswered']++
       // The morning picker asked after the morning turn (the read back of its page, a row asked again) is that morning's too.
       if (ownMorning && !ownMorningPicker && pickerAnswered(r) !== undefined) await noteMorningCount($, morningIo($), morningGeneration, 1)
+      // A Monitor the session's own call started is the only kind a sleeping session rests on (#4580).
+      if (tool === 'Monitor' && input.agentId === undefined && !r.deny) await noteStartedMonitor($, r)
       if (mayOpen && !r.deny) await noteOpened($, raw, r)
       if (filing && !r.deny) await noteProposalFiled($, filing.dir, r)
       // A morning picker of proposals Dan answered: what he left is declined (#1389).

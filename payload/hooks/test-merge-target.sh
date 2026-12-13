@@ -36,6 +36,13 @@ suite_deadline_arm || exit $?
 export FAKE_HANG_S="$HANG_S"
 
 HOOK_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# The one pipe here (a pipe named as a document) is made by lib/fifo-gate.sh, which holds it open
+# until the same ceiling.
+. "$HOOK_DIR/lib/fifo-gate.sh" || {
+  echo "FAIL: $(basename "$0"): lib/fifo-gate.sh could not be read, so this suite's pipe would have no keeper."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
 # The record of refused sign ins (claude-config#1626) is this suite's own, so the refusals it fakes
 # are never counted as this Mac's.
 SIGNIN_WORK="$(mktemp -d "${TMPDIR:-/tmp}/mt-signin.XXXXXX")"
@@ -210,6 +217,17 @@ eq "$(printf '%s' 'a; b && c || d' | sw_texts)" "a"$'\n'" b "$'\n'" c "$'\n'" d"
 eq "$(printf '%s' 'echo "a; b" && c' | sw_texts)" 'echo "a; b" '$'\n'' c' "and not inside them"
 eq "$(printf '%s' 'A="x y" B=$(p q) cmd arg' | python3 "$SW" split)" "A=x y"$'\n'"B=\$(p q)"$'\n'$'\x1f'$'\n'"cmd arg" "shell-words splits leading assignments from the command"
 printf 'x' | python3 "$SW" nonsense >/dev/null 2>&1; eq "$?" "64" "shell-words refuses an unknown mode"
+# The readers that tell a setting from a word by its shape read NAME+=value as one, as the split
+# above does (claude-config#4873): the cd behind it, the words a caller split written back with the
+# settings they give, and env's settings in front of its -S. A word that only resembles one is none.
+sw_plus="$(python3 -B -c '
+import importlib.util, sys
+s = importlib.util.spec_from_file_location("sw", sys.argv[1]); m = importlib.util.module_from_spec(s); s.loader.exec_module(m)
+print(m.cd_target("NOTE+=x cd /w"), m.cd_target("NOTE=x cd /w"), m.cd_target("1NOTE+=x cd /w"))
+words = ["NOTE+=a b", "gh", "pr", "merge", "7"]
+print(m.rejoin(words), m.command_settings(words), m.rejoin(["1NOTE+=a b", "gh"]))
+print(m._env_split_string(["env", "NOTE+=x", "-S", "gh pr merge 7"]), m._env_split_string(["env", "note", "-S", "gh pr merge 7"]))' "$SW" 2>&1)"
+eq "$sw_plus" "/w /w None"$'\n'"NOTE+='a b' gh pr merge 7 ['NOTE+=a b'] '1NOTE+=a b' gh"$'\n'"('env -S', 'gh pr merge 7', '') None" "#4873 shell-words reads NAME+=value as a setting in front of a cd, in words written back and in front of env -S"
 # A reader that CRASHES must fall back to the plain reading, never answer "no merge" (L42, L490).
 BROKEN_SW="$(mktemp "${TMPDIR:-/tmp}/broken-sw.XXXXXX")"
 printf 'import sys\nsys.exit(3)\n' > "$BROKEN_SW"
@@ -413,6 +431,13 @@ eq "$(mt_repo_dir $'cat > /dev/null <<\'EOF\'\nit\'s a note\nEOF\ncd '"$root/pla
 eq "$(mt_repo_dir "cd $root/deep && git status; cd $root/plain && $MERGE 7" "$root/parent")" "$root/plain" "of two cds the last before the merge decides"
 eq "$(mt_repo_dir "cd $root/plain && $MERGE 7 && cd $root/deep" "$root/parent")" "$root/plain" "a cd after the merge does not decide"
 eq "$(mt_repo_dir "(cd $root/deep && git status); $MERGE 7" "$root/plain")" "$root/plain" "a cd in a subshell closed before the merge does not decide"
+# A cd behind a setting moves the shell all the same, written NAME=value or NAME+=value: the shell
+# runs the cd itself, with the setting in force for it alone (claude-config#4873).
+eq "$(mt_repo_dir "NOTE=x cd $root/plain && $MERGE 7" "$root/parent")" "$root/plain" "a cd behind a setting written NAME=value decides"
+eq "$(mt_repo_dir "NOTE+=x cd $root/plain && $MERGE 7" "$root/parent")" "$root/plain" "#4873 a cd behind a setting written NAME+=value decides"
+eq "$(mt_repo_dir "NOTE+=x NOTE=y builtin cd $root/plain && $MERGE 7" "$root/parent")" "$root/plain" "#4873 a cd behind both spellings of a setting and builtin decides"
+# Still: a first word that is no setting names a command, and the cd after it is a word of that command.
+eq "$(mt_repo_dir "1NOTE+=x cd $root/plain && $MERGE 7" "$root/parent")" "$root/parent/pet" "#4873 a cd after a word that is no setting does not decide"
 
 echo "merge-target: a command merging more than one pull request (#1062)"
 
@@ -572,6 +597,20 @@ case "$( PS_SHELL_WORDS="$nopy_root/no-such-shell-words.py"; mt_reader_absent_wh
   *) fail "the sentence about an absent shell-words.py does not name it" ;;
 esac
 
+# GIT_DIR or GIT_WORK_TREE added to with += names another repository just as = does, whether it is
+# exported first or read from the crude cut when the reader is gone (claude-config#4873).
+for c in 'export GIT_DIR+=/x; git push origin HEAD:main' 'declare -x GIT_WORK_TREE+=/x; git push origin HEAD:main' \
+  'export GIT_DIR=/x; git push origin HEAD:main'; do
+  if mt__push_elsewhere "$c"; then pass; else fail "#4873 a push after $c is not seen as in another repository"; fi
+done
+for c in 'GIT_DIR+=/x git push origin HEAD:main' 'GIT_WORK_TREE+=/x git push origin HEAD:main' \
+  'GIT_DIR=/x git push origin HEAD:main'; do
+  if ( PS_SHELL_WORDS="$nopy_root/no-such-shell-words.py"; mt__push_elsewhere "$c" ); then pass; else
+    fail "#4873 with no reader, a push behind ${c%% *} is not seen as in another repository"; fi
+done
+if mt__push_elsewhere 'NOTE+=/x git push origin HEAD:main'; then
+  fail "#4873 control: a push behind another name added to is taken as in another repository"; else pass; fi
+
 # The sentence every gate says it with, one vocabulary rather than one wording per gate (L613).
 # It has to NAME the interpreter, or it is the message this issue exists to replace.
 reader_why="$(mt_reader_absent_why)"
@@ -612,18 +651,32 @@ for line in open(sys.argv[1]):
         continue
     row = json.loads(s.rstrip(","))
     want = row.get("gates", row["merge"])
-    # The repository the row says the merge is about (#1186): "-" for a row naming none, "!" for one
-    # that cannot be told, which every gate must refuse, else owner/name.
-    repo = "-" if "repo" not in row else ("!" if row["repo"] is None else row["repo"])
-    print(("yes" if want else "no") + "\x1f" + repo + "\x1f" + row["command"])
+    # The repository the gates must say the merge is about (#1186, #4873): `gatesRepo` where the row
+    # holds them to another than the mod, else `repo`. "-" for a row that holds them to none (it says
+    # why instead) and for one that is no merge to the gates, "!" for one that cannot be told, which
+    # every gate must refuse, "=" for a merge naming no repository, which is the folder's, else
+    # owner/name.
+    named = row["gatesRepo"] if "gatesRepo" in row else row.get("repo", "-")
+    repo = "-" if named == "-" or not want else ("!" if named is None else ("=" if named == "" else named))
+    # A merge to either recogniser whose row neither names its repository nor says why it names none.
+    silent = (row["merge"] or row.get("gates")) and "repo" not in row and "gatesRepo" not in row and not row.get("why")
+    print(("yes" if want else "no") + "\x1f" + repo + "\x1f" + ("silent" if silent else "said") + "\x1f" + row["command"])
 PY
 api_rows="$(python3 -c "$api_rows_prog" "$API_CASES" </dev/null 2>&1)"
 n_rows="$(printf '%s\n' "$api_rows" | grep -c $'\x1f')"
 # The control: a table that read as empty would agree with any recogniser at all (L98).
 if [ "$n_rows" -ge 20 ]; then pass; else fail "#1181 the shared table read as $n_rows rows from $API_CASES: $api_rows"; fi
+# And the control of the check below that every merge row names its repository: the reader does
+# mark a merge row that says nothing, and does not mark one that names a repository or says why.
+SILENT_ROWS="$(mktemp)"
+printf '%s\n' '  {"command": "gh pr m''erge 7", "merge": true},' '  {"command": "gh pr m''erge 8", "merge": true, "repo": ""},' '  {"command": "gh pr m''erge 9", "merge": false, "gates": true},' '  {"command": "gh pr view 7", "merge": false},' > "$SILENT_ROWS"
+eq "$(python3 -c "$api_rows_prog" "$SILENT_ROWS" </dev/null 2>&1 | cut -d $'\x1f' -f 3 | tr '\n' ' ')" "silent said silent said " "#4873 the table's reader marks a merge row that names no repository and says no why, and no other"
+rm -f "$SILENT_ROWS"
 while IFS= read -r row; do
   [ -n "$row" ] || continue
-  want="${row%%$'\x1f'*}"; row="${row#*$'\x1f'}"; want_repo="${row%%$'\x1f'*}"; c="${row#*$'\x1f'}"
+  want="${row%%$'\x1f'*}"; row="${row#*$'\x1f'}"; want_repo="${row%%$'\x1f'*}"; row="${row#*$'\x1f'}"; said="${row%%$'\x1f'*}"; c="${row#*$'\x1f'}"
+  # A row that leaves the repository out holds neither recogniser to where the merge lands (#4873).
+  eq "$said" "said" "#4873 a merge row of the shared table names its repository, or says why it can name none: $c"
   # No gh reaches GitHub from here: a GraphQL row's node is never resolved by a question of merge or not.
   got=no; PATH="$NO_GH:$PATH" mt_runs_merge "$c" </dev/null && got=yes
   eq "$got" "$want" "#1181 the gates' recogniser on the shared table row: $c"
@@ -634,6 +687,10 @@ while IFS= read -r row; do
   # refusal for one that cannot be told, never the checkout's pull request read in its place (L75).
   case "$want_repo" in
     -) ;;
+    =)
+      got=refused; PATH="$NO_GH:$PATH" mt_api_merge_untold "$c" </dev/null || got=judged
+      eq "$got" "judged" "#4873 a merge naming no repository is judged, not refused: $c"
+      eq "$(PATH="$NO_GH:$PATH" mt_repo_flag "$c" </dev/null)" "" "#4873 a merge naming no repository is read as naming none: $c" ;;
     !)
       got=judged; PATH="$NO_GH:$PATH" mt_api_merge_untold "$c" </dev/null && got=refused
       eq "$got" "refused" "#1186 a merge naming a repository that cannot be told is refused: $c" ;;
@@ -695,6 +752,156 @@ if mt_api_merge_untold "gh pr merge 7 --squash -R"; then
 else fail "#1186 a repository flag with no value was judged"; fi
 # A spelling gh reads as an address is left to gh, as before: refusing it would stop a real merge.
 if mt_api_merge_untold "gh -R https://github.com/acme/widget pr merge 7"; then fail "#1186 an address gh reads was refused: $MT_API_WHY"; else pass; fi
+
+# GH_REPO WRITTEN IN FRONT OF A MERGE (#4873). gh merges in the repository it names whenever the
+# command names none itself (measured on gh 2.88.1; the shared table's header has the readings), so
+# a gate that reads no repository there judges the folder's pull request while gh merges another's.
+# The table holds the plain spellings; these are the ones about whether the setting REACHES gh.
+eq "$(mt_repo_flag "GH_REPO=acme/widget gh pr merge 7 --squash")" "acme/widget" "#4873 GH_REPO in front names the repository of a merge that names none"
+eq "$(mt_pr_number "GH_REPO=acme/widget gh pr merge 7 --squash")" "7" "#4873 and the merge still names its number"
+eq "$(mt_repo_flag "GH_TOKEN=\$(gh auth token -u x; true) GH_REPO=acme/widget gh pr merge 7")" "acme/widget" "#4873 GH_REPO is read beside a setting whose value is a substitution"
+eq "$(mt_repo_flag "GH_REPO=github.com/Acme/Widget.git gh pr merge 7")" "Acme/Widget" "#4873 GH_REPO is read in each spelling gh takes for a repository"
+eq "$(mt_repo_flag "if true; then GH_REPO=acme/widget gh pr merge 7; fi")" "acme/widget" "#4873 GH_REPO is read on a merge inside a compound command"
+eq "$(mt_repo_flag "bash -c 'GH_REPO=acme/widget gh pr merge 7'")" "acme/widget" "#4873 GH_REPO is read on a merge a shell is handed as a string"
+# Still possible: what GH_REPO does not move is judged as before.
+eq "$(mt_repo_flag "GH_REPO=acme/other gh pr merge https://github.com/acme/widget/pull/4")" "acme/widget" "#4873 a link still wins over GH_REPO"
+eq "$(mt_repo_flag "GH_REPO=acme/other sudo gh pr merge 7 -R acme/widget")" "acme/widget" "#4873 the flag wins over a GH_REPO that may not reach gh"
+if mt_api_merge_untold "GH_REPO=acme/other sudo gh pr merge 7 -R acme/widget"; then fail "#4873 a merge naming its repository by flag was refused for a GH_REPO it does not use: $MT_API_WHY"; else pass; fi
+if mt_api_merge_untold "export GH_REPO=acme/other && gh pr merge 7 --repo acme/widget"; then fail "#4873 a merge naming its repository by flag was refused for an exported GH_REPO: $MT_API_WHY"; else pass; fi
+eq "$(mt_repo_flag "GH_REPO=acme/other gh pr view 7 && gh pr merge 7")" "" "#4873 GH_REPO set on another gh command reaches only that command"
+if mt_api_merge_untold "GH_REPO=acme/other gh pr view 7 && gh pr merge 7"; then fail "#4873 a merge was refused for a GH_REPO set on another gh command: $MT_API_WHY"; else pass; fi
+if mt_api_merge_untold "GH_REPO=acme/other git fetch && gh pr merge 7"; then fail "#4873 a merge was refused for a GH_REPO set on a git command: $MT_API_WHY"; else pass; fi
+if mt_api_merge_untold "unset GH_REPO; gh pr merge 7"; then fail "#4873 a merge was refused for a GH_REPO the line unsets: $MT_API_WHY"; else pass; fi
+
+# THE FAILURE PATH (#4873): a GH_REPO that may not reach gh, or one gh may get from elsewhere in the
+# line, is a repository that cannot be told. Read as the setting's, a merge behind `env -u GH_REPO`
+# would be judged as one repository's pull request while gh merges the folder's.
+for c in "GH_REPO=acme/widget env -u GH_REPO gh pr merge 7" "GH_REPO=acme/widget env -i gh pr merge 7" \
+         "GH_REPO=acme/widget sudo gh pr merge 7" "GH_REPO=acme/widget doas gh pr merge 7" \
+         "sudo GH_REPO=acme/widget gh pr merge 7" "doas GH_REPO=acme/widget gh pr merge 7" \
+         "env GH_REPO=acme/widget env -u GH_REPO gh pr merge 7" \
+         "GH_REPO=acme/widget exec -c gh pr merge 7" "GH_REPO=acme/widget xargs gh pr merge 7" \
+         "GH_REPO=acme/widget env -u GH_REPO gh pr merge 7 --body GH_REPO=acme/widget" \
+         "GH_REPO=acme/widget env -u GH_REPO gh api -X PUT 'repos/{owner}/{repo}/pulls/7/merge'"; do
+  if mt_api_merge_untold "$c"; then
+    case "$MT_API_WHY" in *GH_REPO*"--repo"*) pass ;; *) fail "#4873 the refusal of a GH_REPO that may not reach gh does not name it and say how to name the repository [$c]: $MT_API_WHY" ;; esac
+  else fail "#4873 a merge behind a word that can drop GH_REPO was judged as GH_REPO's repository or the folder's [$c]"; fi
+  eq "$(mt_repo_flag "$c")" "" "#4873 and names no repository a gate could ask about [$c]"
+done
+if mt_api_merge_untold "GH_REPO=acme/widget sudo gh pr merge 7"; then
+  case "$MT_API_WHY" in *sudo*) pass ;; *) fail "#4873 the refusal does not name the word that can drop GH_REPO: $MT_API_WHY" ;; esac
+else fail "#4873 a merge behind sudo with GH_REPO in front was judged"; fi
+for c in "export GH_REPO=acme/widget && gh pr merge 7" "export GH_REPO=acme/widget; gh pr merge 7 --squash" \
+         "GH_REPO=acme/widget; gh pr merge 7" "declare -x GH_REPO=acme/widget; gh pr merge 7" \
+         "GH_REPO=acme/widget bash -c 'gh pr merge 7'" "env GH_REPO=acme/widget sh -c 'gh pr merge 7'" \
+         "land() { gh pr merge 7; }; GH_REPO=acme/widget land" \
+         "export GH_REPO=acme/widget && gh api -X PUT 'repos/{owner}/{repo}/pulls/7/merge'"; do
+  if mt_api_merge_untold "$c"; then
+    case "$MT_API_WHY" in *GH_REPO*"--repo"*) pass ;; *) fail "#4873 the refusal of a GH_REPO set elsewhere in the line does not name it and say how to name the repository [$c]: $MT_API_WHY" ;; esac
+  else fail "#4873 a merge in a line that sets GH_REPO for the shell, or for a command that runs it, was judged as the folder's [$c]"; fi
+done
+# An empty one is what a variable never filled in leaves behind. gh reads it as none and merges in
+# the folder's, and it is refused here all the same. The last is a setting whose value holds a line
+# that spells another: the reader's list of settings shows a GH_REPO the command's words do not.
+for c in 'GH_REPO="$R" gh pr merge 7' 'GH_REPO=$(cat repo) gh pr merge 7' "GH_REPO=nonsense gh pr merge 7" "GH_REPO=a/b/c/d gh pr merge 7" \
+         "GH_REPO= gh pr merge 7" "GH_REPO='' gh pr merge 7" "GH_REPO=~/widget gh pr merge 7" "GH_REPO='acme/wid get' gh pr merge 7" \
+         "GH_REPO=nonsense gh api -X PUT 'repos/{owner}/{repo}/pulls/7/merge'" \
+         "NOTE='a"$'\n'"GH_REPO=acme/widget' gh pr merge 7"; do
+  if mt_api_merge_untold "$c"; then
+    case "$MT_API_WHY" in *GH_REPO*"--repo"*) pass ;; *) fail "#4873 the refusal of a GH_REPO gh cannot read, or the shell fills in, does not name it and say how to name the repository [$c]: $MT_API_WHY" ;; esac
+  else fail "#4873 a merge with a GH_REPO that cannot be read was judged [$c]"; fi
+done
+eq "$MT_API_ROUTE" "untold" "#4873 its route is one that cannot be told"
+
+# WHERE gh STANDS AMONG THE COMMAND'S WORDS (#4873) is the reader's to say (PS__R_AT), never found
+# by looking for its name among them. THE FAILURE PATH: a word in front that spells the program's
+# name, or a program whose path holds a =, is one a reading of the words alone takes for the
+# program or for a setting, so which words stand in front of gh is not read from such a command and
+# its GH_REPO is one that cannot be told.
+for c in "env -C /tmp/gh GH_REPO=acme/widget gh pr merge 7" "sudo -u gh GH_REPO=acme/widget gh pr merge 7" \
+         "env -u gh GH_REPO=acme/widget gh pr merge 7" "GH_REPO=acme/widget /opt/a=b/gh pr merge 7" \
+         "GH_REPO=acme/widget nice -n gh gh pr merge 7" "GH_REPO=acme/widget timeout -s gh 30 gh pr merge 7" \
+         "GH_REPO=acme/widget /opt/a=b/gh pr merge gh"; do
+  if mt_api_merge_untold "$c"; then
+    case "$MT_API_WHY" in *GH_REPO*"--repo"*) pass ;; *) fail "#4873 the refusal of a GH_REPO among words that spell the program in front of it does not name it and say how to name the repository [$c]: $MT_API_WHY" ;; esac
+  else fail "#4873 a merge with GH_REPO in front and a word in front of gh that spells gh was judged [$c]"; fi
+  eq "$(mt_repo_flag "$c")" "" "#4873 and names no repository a gate could ask about [$c]"
+done
+# Still possible: a word of gh's own, or a setting's value, that spells the program moves nothing.
+for c in "GH_REPO=acme/widget gh pr merge 7 --body gh" "X=gh GH_REPO=acme/widget gh pr merge 7" \
+         "GH_REPO=acme/widget X=/usr/bin/gh gh pr merge 7" "GH_REPO=acme/widget /opt/homebrew/bin/gh pr merge 7" \
+         "GH_REPO=acme/widget rtk gh pr merge 7" "GH_REPO=acme/widget timeout 30 gh pr merge 7"; do
+  eq "$(mt_repo_flag "$c")" "acme/widget" "#4873 GH_REPO is read where no word in front of gh spells it [$c]"
+done
+# The place is kept with each record of a reading, for a command read within its line and for the
+# same command read on its own, which is answered from the reading already held.
+ps__read "cd /tmp && GH_REPO=acme/widget env -u A gh pr merge 7"
+eq "${PS__R_AT[$((PS__M_FIRST[PS__HIT] + 1))]-unset}" "4" "#4873 a reading keeps the place of each command's own name among its words"
+ps__read "GH_REPO=acme/widget env -u A gh pr merge 7"
+eq "${PS__R_AT[${PS__M_FIRST[$PS__HIT]}]-unset}" "4" "#4873 and keeps it for a command of the line read on its own"
+
+# A SETTING WRITTEN NAME+=value IN FRONT OF A MERGE (#4873). The shell adds the value to what the
+# name holds and runs the command all the same, so the merge behind it is a merge. The table holds
+# the plain spellings on each route; these are the places a setting can stand.
+for c in "NOTE+=x gh pr merge 7" "NOTE+=x NOTE+=y gh pr merge 7" "NOTE=a NOTE+=b gh pr merge 7" "NOTE+='a b' gh pr merge 7" \
+         "if true; then NOTE+=x gh pr merge 7; fi" "NOTE+=x env gh pr merge 7" "env NOTE+=x gh pr merge 7" \
+         "bash -c 'NOTE+=x gh pr merge 7'" "NOTE+=x 2>/dev/null gh pr merge 7"; do
+  if mt_runs_merge "$c" </dev/null; then pass; else fail "#4873 a merge behind a setting written NAME+=value was read as no merge [$c]"; fi
+  eq "$(mt_pr_number "$c")" "7" "#4873 a merge behind a setting written NAME+=value names its pull request [$c]"
+  if mt_api_merge_untold "$c"; then fail "#4873 a merge behind a setting written NAME+=value was refused, where one behind NAME=value is judged [$c]: $MT_API_WHY"; else pass; fi
+done
+# Still possible: a command that only adds to a name merges nothing.
+if mt_runs_merge "NOTE+=x" </dev/null; then fail "#4873 a command that only adds to a name was read as a merge"; else pass; fi
+# THE FAILURE PATH: GH_REPO+= adds to whatever GH_REPO holds in the session, which the command does
+# not show, so the repository gh merges in cannot be told.
+for c in "GH_REPO+=acme/widget gh pr merge 7" "GH_REPO=acme/widget GH_REPO+=x gh pr merge 7" "GH_REPO+=x GH_REPO=acme/widget gh pr merge 7" \
+         "GH_REPO+=acme/widget rtk gh pr merge 7" "env GH_REPO+=acme/widget gh pr merge 7" "GH_REPO+=acme/widget; gh pr merge 7" \
+         "GH_REPO+=acme/widget gh api -X PUT 'repos/{owner}/{repo}/pulls/7/merge'"; do
+  if mt_api_merge_untold "$c"; then
+    case "$MT_API_WHY" in *GH_REPO*"--repo"*) pass ;; *) fail "#4873 the refusal of a merge with GH_REPO+= in front does not name it and say how to name the repository [$c]: $MT_API_WHY" ;; esac
+  else fail "#4873 a merge with GH_REPO+= in front was judged [$c]"; fi
+  if mt_runs_merge "$c" </dev/null; then pass; else fail "#4873 a merge with GH_REPO+= in front was read as no merge [$c]"; fi
+done
+if mt_api_merge_untold "GH_REPO+=acme/widget gh pr merge 7"; then
+  case "$MT_API_WHY" in *"GH_REPO+="*) pass ;; *) fail "#4873 the refusal does not say it is GH_REPO+= that cannot be told: $MT_API_WHY" ;; esac
+else fail "#4873 a merge with GH_REPO+= in front was judged"; fi
+# Still possible: a merge that names its repository itself is not moved by it.
+eq "$(mt_repo_flag "GH_REPO+=acme/other gh pr merge 7 -R acme/widget")" "acme/widget" "#4873 the flag wins over GH_REPO+="
+if mt_api_merge_untold "GH_REPO+=acme/other gh pr merge 7 -R acme/widget"; then fail "#4873 a merge naming its repository by flag was refused for a GH_REPO+= it does not use: $MT_API_WHY"; else pass; fi
+# THE FAILURE PATH: GH_HOST+= adds to whatever GH_HOST holds in the session, which the command does
+# not show, so the host gh sends the merge to cannot be told. A repository named owner/name is on
+# that host too, so naming the repository does not settle it.
+for c in "GH_HOST+=x gh pr merge 7" "GH_HOST+=x gh pr merge 7 -R acme/widget" "GH_HOST=github.com GH_HOST+=x gh pr merge 7" \
+         "GH_HOST+=x GH_HOST=github.com gh pr merge 7" "GH_HOST+=x rtk gh pr merge 7" "env GH_HOST+=x gh pr merge 7" \
+         "NOTE=a GH_HOST+=x NOTE+=b gh pr merge 7" "GH_HOST+=x GH_REPO=acme/widget gh pr merge 7" \
+         "GH_HOST+=x gh api -X PUT repos/acme/widget/pulls/7/merge" \
+         "GH_HOST+=x gh api graphql -f query='mutation { mergePullRequest(input: {pullRequestId: \"PR_kwDOA1\"}) { clientMutationId } }'"; do
+  if mt_api_merge_untold "$c"; then
+    case "$MT_API_WHY" in *"GH_HOST+="*"which host"*"Take GH_HOST+= out"*) pass ;; *) fail "#4873 the refusal of a merge with GH_HOST+= in front does not name it, say the host cannot be told and say to take it out [$c]: $MT_API_WHY" ;; esac
+  else fail "#4873 a merge with GH_HOST+= in front was judged [$c]"; fi
+  if mt_runs_merge "$c" </dev/null; then pass; else fail "#4873 a merge with GH_HOST+= in front was read as no merge [$c]"; fi
+done
+# Still possible: GH_HOST written with = is a setting like any other, and so is a name that only
+# starts the same, so the merge behind each is judged as it was.
+for c in "GH_HOST=github.com gh pr merge 7" "GH_HOSTS+=x gh pr merge 7" "NOTE+=GH_HOST+=x gh pr merge 7"; do
+  if mt_api_merge_untold "$c"; then fail "#4873 a merge with no GH_HOST+= in front was refused [$c]: $MT_API_WHY"; else pass; fi
+  eq "$(mt_pr_number "$c")" "7" "#4873 a merge with no GH_HOST+= in front names its pull request [$c]"
+done
+# A read with GH_HOST+= in front merges nothing.
+if mt_runs_merge "GH_HOST+=x gh pr view 7 --json mergeable" </dev/null; then fail "#4873 a read with GH_HOST+= in front was read as a merge"; else pass; fi
+
+# gh api takes no repository flag (#4873): gh refuses a call carrying one, so a call that would
+# merge and carries one after `api` is refused here too, never judged as the folder's pull request,
+# and never passed as no merge because the flag's value was taken for the endpoint.
+for c in "gh api --repo=acme/widget -X PUT 'repos/{owner}/{repo}/pulls/7/merge'" "gh api -R acme/widget -X PUT repos/acme/other/pulls/7/merge" \
+         "gh api -X PUT repos/acme/other/pulls/7/merge -Racme/widget" "gh api repos/acme/widget/pulls/7/merge -R -X PUT"; do
+  if mt_api_merge_untold "$c"; then
+    case "$MT_API_WHY" in *"gh api"*"repos/<owner>/<name>/pulls/<number>/merge"*) pass ;; *) fail "#4873 the refusal of a repository flag on gh api does not say gh api takes none and how to name the repository [$c]: $MT_API_WHY" ;; esac
+  else fail "#4873 a merge through gh api carrying a repository flag was judged [$c]"; fi
+  if mt_runs_merge "$c" </dev/null; then pass; else fail "#4873 a merge through gh api carrying a repository flag was read as no merge [$c]"; fi
+done
+# Still possible: a call that merges nothing is no merge with the flag either.
+if mt_runs_merge "gh api --repo acme/widget repos/acme/widget/pulls/7" </dev/null; then fail "#4873 a read through gh api was read as a merge for carrying a repository flag"; else pass; fi
 
 # The reading behind the table's wrapper rows (lib/shell-words.py past_runners): each runner's options
 # and settings are passed over. env -S, whose command is a string split at run time, stays a command
@@ -798,6 +1005,275 @@ got="$( export PATH="$NODE_DIR:$PATH" NODE_LOG="$NODE_DIR/log" NODE_ANSWER="$PR_
   mt_api_merge_untold "$GQL"; printf '%s|%s' "$(mt_pr_number "$GQL")" "$(mt_repo_flag "$GQL")" )"
 eq "$got" "42|acme/widget" "#1181 the remembered answer is the one GitHub gave"
 eq "$(grep -c '^api graphql' "$NODE_DIR/log")" "1" "#1181 one gate asks GitHub about the node once"
+
+echo "merge-target: the address a gh api call is sent to (#4599)"
+
+# gh sends a gh api call wherever its address leads, and the bare word graphql is one spelling of
+# GitHub's GraphQL endpoint among several. Each row is one spelling: what is sent (g, a mutation
+# that merges a pull request; r, a PUT of a pull request's merge endpoint), the flags in front, the
+# address as typed, the address the real gh requests for it, and what the gates make of it:
+# graphql or rest (read, and judged as any merge is), address (refused, because nothing here can
+# place where it leads) or endpoint (refused, because its repository cannot be read). The rows are
+# put to the reader first and to the real gh after, so the two are held to one list.
+ADDR_ROWS="$(cat <<'ROWS'
+g|-|graphql|https://api.github.com/graphql|graphql
+g|-|/graphql|https://api.github.com/graphql|graphql
+g|-|https://api.github.com/graphql|https://api.github.com/graphql|graphql
+g|-|HTTPS://api.github.com/graphql|https://api.github.com/graphql|graphql
+g|-|https://API.GITHUB.COM/graphql|https://API.GITHUB.COM/graphql|graphql
+g|-|graphql?x=1|https://api.github.com/graphql?x=1|graphql
+g|-|/graphql?x=1|https://api.github.com/graphql?x=1|graphql
+g|-|https://api.github.com/graphql?x=1|https://api.github.com/graphql?x=1|graphql
+g|-|graphql#f|https://api.github.com/graphql#f|graphql
+g|-|graphql/|https://api.github.com/graphql/|address
+g|-|/graphql/|https://api.github.com/graphql/|address
+g|-|https://api.github.com/graphql/|https://api.github.com/graphql/|address
+g|-|GRAPHQL|https://api.github.com/GRAPHQL|address
+g|-|/GRAPHQL|https://api.github.com/GRAPHQL|address
+g|-|Graphql|https://api.github.com/Graphql|address
+g|-|https://api.github.com/GRAPHQL|https://api.github.com/GRAPHQL|address
+g|-|//graphql|https://api.github.com//graphql|address
+g|-|./graphql|https://api.github.com/./graphql|address
+g|-|repos/../graphql|https://api.github.com/repos/../graphql|address
+g|-|%67raphql|https://api.github.com/%67raphql|address
+g|-|api/graphql|https://api.github.com/api/graphql|address
+g|-|http://api.github.com/graphql|http://api.github.com/graphql|address
+g|-|https://api.github.com:443/graphql|https://api.github.com:443/graphql|address
+g|-|https://github.com/graphql|https://github.com/graphql|address
+g|-|https://ghe.example.invalid/api/graphql|https://ghe.example.invalid/api/graphql|address
+g|--hostname github.com|graphql|https://api.github.com/graphql|graphql
+g|--hostname github.com|/graphql|https://api.github.com/graphql|graphql
+g|--hostname GitHub.com|graphql|https://api.GitHub.com/graphql|graphql
+g|--hostname GitHub.com|/graphql|https://api.GitHub.com/graphql|graphql
+g|--hostname ghe.example.invalid|graphql|https://ghe.example.invalid/api/graphql|address
+g|--hostname ghe.example.invalid|/graphql|https://ghe.example.invalid/api/v3/graphql|address
+g|--hostname ghe.example.invalid|https://api.github.com/graphql|https://api.github.com/graphql|graphql
+g|--hostname tenant.ghe.com|graphql|https://api.tenant.ghe.com/graphql|address
+g|--hostname tenant.ghe.com|/graphql|https://api.tenant.ghe.com/graphql|address
+g|--hostname www.github.com|graphql|https://api.www.github.com/graphql|address
+g|--hostname github.localhost|graphql|http://api.github.localhost/graphql|address
+r|-|repos/acme/widget/pulls/7/merge|https://api.github.com/repos/acme/widget/pulls/7/merge|rest
+r|-|/repos/acme/widget/pulls/7/merge|https://api.github.com/repos/acme/widget/pulls/7/merge|rest
+r|-|repos/acme/widget/pulls/7/merge/|https://api.github.com/repos/acme/widget/pulls/7/merge/|rest
+r|-|https://api.github.com/repos/acme/widget/pulls/7/merge|https://api.github.com/repos/acme/widget/pulls/7/merge|rest
+r|-|repos/acme/widget/pulls/7/merge?x=1|https://api.github.com/repos/acme/widget/pulls/7/merge?x=1|rest
+r|-|repos/acme/widget/pulls/7/merge#f|https://api.github.com/repos/acme/widget/pulls/7/merge#f|rest
+r|-|https://api.github.com/repos/acme/widget/pulls/7/merge?x=1|https://api.github.com/repos/acme/widget/pulls/7/merge?x=1|rest
+r|-|repos/acme/widget/pulls/7/Merge|https://api.github.com/repos/acme/widget/pulls/7/Merge|address
+r|-|REPOS/acme/widget/pulls/7/merge|https://api.github.com/REPOS/acme/widget/pulls/7/merge|address
+r|-|repos/acme/widget/pulls/7/./merge|https://api.github.com/repos/acme/widget/pulls/7/./merge|address
+r|-|repos/acme/widget/pulls/7/x/../merge|https://api.github.com/repos/acme/widget/pulls/7/x/../merge|address
+r|-|repos/x/../acme/widget/pulls/7/merge|https://api.github.com/repos/x/../acme/widget/pulls/7/merge|address
+r|-|repos/acme/widget/pull%73/7/merge|https://api.github.com/repos/acme/widget/pull%73/7/merge|address
+r|-|repos/acme/widget//pulls/7/merge|https://api.github.com/repos/acme/widget//pulls/7/merge|address
+r|-|repos/acme/widget/pulls/7/merge//|https://api.github.com/repos/acme/widget/pulls/7/merge//|address
+r|-|https://API.github.com/repos/acme/widget/pulls/7/merge|https://API.github.com/repos/acme/widget/pulls/7/merge|endpoint
+r|--hostname ghe.example.invalid|repos/acme/widget/pulls/7/merge|https://ghe.example.invalid/api/v3/repos/acme/widget/pulls/7/merge|rest
+r|--hostname ghe.example.invalid|https://api.github.com/repos/acme/widget/pulls/7/merge|https://api.github.com/repos/acme/widget/pulls/7/merge|rest
+r|-|https://ghe.example.invalid/api/v3/repos/acme/widget/pulls/7/merge|https://ghe.example.invalid/api/v3/repos/acme/widget/pulls/7/merge|endpoint
+g|-|graphql;x|https://api.github.com/graphql;x|address
+g|-|%252525252525252567raphql|https://api.github.com/%252525252525252567raphql|address
+r|-|repos/acme/widget/pull%252525252525252573/7/merge|https://api.github.com/repos/acme/widget/pull%252525252525252573/7/merge|address
+g|-|/graphql;x|https://api.github.com/graphql;x|address
+g|-|graphql,x|https://api.github.com/graphql,x|address
+g|-|graphql:x|https://api.github.com/graphql:x|address
+g|-|graphql!|https://api.github.com/graphql!|address
+g|-|graphql-x|https://api.github.com/graphql-x|address
+g|-|graphql\|https://api.github.com/graphql%5C|address
+g|-|x\..\graphql|https://api.github.com/x%5C..%5Cgraphql|address
+g|-|https://api.github.com/graphql;x|https://api.github.com/graphql;x|address
+g|-|https://api.github.com/graphql\|https://api.github.com/graphql%5C|address
+r|-|repos/acme/widget/pulls/7/merge;x|https://api.github.com/repos/acme/widget/pulls/7/merge;x|address
+r|-|repos/acme/widget/pulls/7;x/merge|https://api.github.com/repos/acme/widget/pulls/7;x/merge|address
+r|-|repos/acme/widget/pulls;x/7/merge|https://api.github.com/repos/acme/widget/pulls;x/7/merge|address
+r|-|repos/acme/widget/pulls\7\merge|https://api.github.com/repos/acme/widget/pulls%5C7%5Cmerge|address
+r|-|repos/acme/widget/pulls/7\merge|https://api.github.com/repos/acme/widget/pulls/7%5Cmerge|address
+r|-|repos\acme\widget\pulls\7\merge|https://api.github.com/repos%5Cacme%5Cwidget%5Cpulls%5C7%5Cmerge|address
+ROWS
+)"
+ADDR_DOC="-f query='mutation { mergePullRequest(input: {pullRequestId: \"PR_kwDOA1\"}) { clientMutationId } }'"
+addr_cmd() {  # $1 = g or r, $2 = the flags in front, or -, $3 = the address ; prints the command
+  local flags=""
+  [ "$2" = "-" ] || flags=" $2"
+  case "$1" in
+    g) printf "gh api%s '%s' %s" "$flags" "$3" "$ADDR_DOC" ;;
+    r) printf "gh api%s -X PUT '%s'" "$flags" "$3" ;;
+  esac
+}
+n_addr=0
+while IFS='|' read -r a_kind a_flags a_addr a_url a_reads; do
+  [ -n "$a_kind" ] || continue
+  n_addr=$((n_addr + 1))
+  c="$(addr_cmd "$a_kind" "$a_flags" "$a_addr")"
+  got="$(untold "$PR_NODE" "" "$c")"
+  case "$a_reads" in
+    graphql|rest) eq "$got" "1|$a_reads||" "#4599 [$a_flags $a_addr] is read as a merge by the $a_reads route" ;;
+    address)
+      case "$got" in 0\|untold\|*"$a_url"*) pass ;; *) fail "#4599 [$a_flags $a_addr] is not refused as an address nothing here can place, naming $a_url: $got" ;; esac ;;
+    endpoint)
+      case "$got" in 0\|untold\|*"which repository its endpoint names"*) pass ;; *) fail "#4599 [$a_flags $a_addr] is not refused as an endpoint whose repository cannot be read: $got" ;; esac ;;
+    *) fail "#4599 a row names a reading this suite does not know: [$a_reads]" ;;
+  esac
+  if PATH="$NO_GH:$PATH" mt_is_pr_merge "$c" </dev/null; then pass; else fail "#4599 [$a_flags $a_addr] is no merge to the question every gate asks first: $c"; fi
+done <<ADDR
+$ADDR_ROWS
+ADDR
+# The control: a list that read as empty would agree with any reader at all (L98).
+if [ "$n_addr" -ge 50 ]; then pass; else fail "#4599 the list of address spellings read as $n_addr rows"; fi
+
+# A call gh does not send as GraphQL itself (any spelling but the bare word) carries its fields
+# at the top of the body, so only a field written under variables[...] is a variable there. A
+# decoy beside it names nothing, and the gates must ask GitHub about the node the mutation gets.
+GQL_SLASH_VAR="gh api /graphql -f query='mutation(\$id: ID!, \$sha: GitObjectID) { mergePullRequest(input: {pullRequestId: \$id, expectedHeadOid: \$sha}) { clientMutationId } }'"
+eq "$(untold "$PR_NODE" "" "$GQL_SLASH_VAR -f 'variables[id]=PR_kwDOA1' -f 'variables[sha]=d4e5f6'")" "1|graphql|d4e5f6|" "#4599 a node and a pin written under variables[...] are read for /graphql"
+: > "$NODE_DIR/log"
+eq "$(untold "$PR_NODE" "" "$GQL_SLASH_VAR -f id=PR_decoy -f 'variables[id]=PR_kwDOA1'")" "1|graphql||" "#4599 a field beside variables[id] is no variable for /graphql"
+if grep -q 'id=PR_kwDOA1' "$NODE_DIR/log" && ! grep -q 'PR_decoy' "$NODE_DIR/log"; then pass
+else fail "#4599 the lookup for /graphql did not ask about the node under variables[id], or asked about the decoy: $(cat "$NODE_DIR/log")"; fi
+got="$(untold "$PR_NODE" "" "$GQL_SLASH_VAR -f id=PR_kwDOA1")"
+case "$got" in 0\|untold\|*"pull request id it names cannot be read"*) pass ;; *) fail "#4599 a node passed as a plain field to /graphql, which gh sends as no variable, is not refused: $got" ;; esac
+got="$(untold "$PR_NODE" "" "$GQL_SLASH_VAR -f 'variables={\"id\":\"PR_kwDOA1\"}'")"
+case "$got" in 0\|untold\|*"pull request id it names cannot be read"*) pass ;; *) fail "#4599 variables sent to /graphql as one string, which nothing here reads, are not refused: $got" ;; esac
+eq "$(untold "$PR_NODE" "" "gh api /graphql -f query='mutation(\$input: MergePullRequestInput!) { mergePullRequest(input: \$input) { clientMutationId } }' -f 'variables[input][pullRequestId]=PR_kwDOA1'")" "1|graphql||" "#4599 a whole input written under variables[input] is read for /graphql"
+eq "$(untold "$PR_NODE" "" "$GQL_VAR")" "1|graphql|d4e5f6|" "#4599 control: the bare word still takes a plain field as a variable"
+
+# Every mutation that merges is refused at an address nothing places, and so is a body that only
+# names one, since what stands at that address and how it reads the body are both unknown.
+got="$(untold "" "" "gh api graphql/ -f query='mutation { enablePullRequestAutoMerge(input: {pullRequestId: \"PR_x\"}) { clientMutationId } }'")"
+case "$got" in 0\|untold\|*"https://api.github.com/graphql/"*) pass ;; *) fail "#4599 auto merge turned on at an address nothing places is not refused: $got" ;; esac
+got="$(untold "" "" "gh api GRAPHQL -f query='query { viewer { login } }' -f note=mergePullRequest")"
+case "$got" in 0\|untold\|*"https://api.github.com/GRAPHQL"*) pass ;; *) fail "#4599 a body naming the mutation outside its query, at an address nothing places, is not refused: $got" ;; esac
+# The harmless side: a read is no merge at any address, and neither is a body that names the
+# mutation where the address is plainly no GraphQL endpoint.
+ADDR_LOOK="-f query='query { repository(owner: \"acme\", name: \"widget\") { pullRequest(number: 7) { mergeable } } }'"
+for a in /graphql https://api.github.com/graphql GRAPHQL graphql/ %67raphql "'graphql;x'" "'graphql\\'" "--hostname ghe.example.invalid graphql"; do
+  eq "$(untold "" "" "gh api $a $ADDR_LOOK")" "1|||" "#4599 control: a read sent to [$a] is no merge"
+done
+eq "$(untold "" "" "gh api repos/acme/widget/issues -f title=x -f body='it should call mergePullRequest'")" "1|||" "#4599 control: an issue naming the mutation, sent where no GraphQL endpoint stands, is no merge"
+eq "$(untold "" "" "gh api -X PATCH repos/graphql/graphql-js -f description='a client, with no mutation named'")" "1|||" "#4599 control: a write to a repository whose name starts with the word graphql, naming no merge, is no merge"
+eq "$(untold "" "" "gh api 'repos/acme/widget/pulls/7/merge?x=1'")" "1|||" "#4599 control: a GET of the merge endpoint with a query string is no merge"
+eq "$(untold "" "" "gh api 'repos/acme/widget/pulls/7/./merge'")" "1|||" "#4599 control: a GET of a merge endpoint nothing places is no merge"
+# gh fills {owner}, {repo} and {branch}, and their :name forms, in from the checkout before it
+# sends the call, so an address holding one anywhere but repos/{owner}/{repo} ends wherever that
+# checkout says: on a branch named graphql, {branch} is GitHub's GraphQL address.
+for a in "'{branch}'" ":branch" "'/{branch}'" "'gra{branch}'" "'{repo}'" "'{owner}'"; do
+  got="$(untold "$PR_NODE" "" "gh api $a $ADDR_DOC")"
+  case "$got" in 0\|untold\|*"nothing here can place"*) pass ;; *) fail "#4599 a merge mutation sent to the placeholder address [$a] is not refused as an address nothing here can place: $got" ;; esac
+done
+for a in "repos/acme/widget/pulls/7/{branch}" "repos/acme/widget/pulls/{branch}/merge" "repos/acme/{branch}/pulls/7/merge" "repos/acme/widget/pulls/7/{repo}" "repos/acme/widget/pulls/{branch}" "repos/acme/widget/pulls/:branch"; do
+  got="$(untold "" "" "gh api -X PUT '$a' -f merge_method=squash")"
+  case "$got" in 0\|untold\|*"https://api.github.com/$a"*) pass ;; *) fail "#4599 a PUT of [$a], which the checkout may make a merge endpoint, is not refused as an address nothing here can place: $got" ;; esac
+done
+# The same call holding none of a merge's words: the word is what the checkout fills in, or is
+# written with an escape or in other capitals, and the call is read all the same.
+for a in "repos/acme/widget/pulls/7/{repo}" "repos/acme/widget/pulls/7/%6Derge" "repos/acme/widget/pulls/7/MERGE" "repos/acme/widget/pulls/7/mERGE" "repos/acme/widget/pulls/7/%4D%45%52%47%45" "repos/acme/widget/pulls/7/{branch}" "repos/acme/widget/pulls/7/:branch" "repos/acme/widget/pulls/7/{owner}" "repos/acme/widget/pulls/{branch}"; do
+  got="$(untold "" "" "gh api -X PUT '$a'")"
+  case "$got" in 0\|untold\|*"https://api.github.com/$a"*) pass ;; *) fail "#4599 a PUT of [$a], which holds none of a merge's words and may be a merge endpoint, is not refused as an address nothing here can place: $got" ;; esac
+  if mt_is_pr_merge "gh api -X PUT '$a'" && mt_runs_merge "gh api -X PUT '$a'"; then pass; else fail "#4599 a PUT of [$a], which holds none of a merge's words, is not read as a merge by both questions"; fi
+  eq "$(untold "" "" "gh api '$a'")" "1|||" "#4599 control: a GET of [$a] is no merge"
+done
+for call in "gh api --method PUT 'repos/acme/widget/pulls/7/{repo}'" "gh api 'repos/acme/widget/pulls/7/{repo}' -f sha=a1b2c3" "gh api --method PUT repos/acme/widget/pulls/7/%6Derge" "gh api repos/acme/widget/pulls/7/%6Derge -f sha=a1b2c3"; do
+  got="$(untold "" "" "$call")"
+  case "$got" in 0\|untold\|*"nothing here can place"*) pass ;; *) fail "#4599 [$call], which holds none of a merge's words and is no GET, is not refused as an address nothing here can place: $got" ;; esac
+done
+eq "$(untold "" "" "gh api -X PUT 'repos/{owner}/{repo}/issues/7/labels' -f 'labels[]=bug'")" "1|||" "#4599 control: a PUT to a path in the checkout's repository that names no merge is no merge"
+eq "$(untold "" "" "gh api -X PATCH 'repos/{owner}/{repo}' -f description=x")" "1|||" "#4599 control: a change to the checkout's repository, whose address ends in a placeholder, is no merge"
+eq "$(untold "" "" "gh api -X POST 'repos/acme/widget/issues/7/comments' -f body='100%25 done'")" "1|||" "#4599 control: a comment holding an escape, sent where no merge endpoint stands, is no merge"
+eq "$(untold "" "" "gh api -X PUT 'repos/{owner}/{repo}/pulls/7/merge'")" "1|rest||" "#4599 control: gh's placeholders for the repository, where gh's own form has them, are read as before"
+eq "$(untold "" "" "gh api -X PUT 'repos/:owner/:repo/pulls/7/merge'")" "1|rest||" "#4599 control: and so are their :name forms"
+eq "$(untold "" "" "gh api -X PATCH 'repos/{owner}/{repo}' -f allow_merge_commit=false")" "1|||" "#4599 control: a change to the checkout's repository that names the word merge is no merge"
+eq "$(untold "" "" "gh api -X DELETE 'repos/{owner}/{repo}/git/refs/heads/{branch}' -f note=merged")" "1|||" "#4599 control: deleting the checkout's branch is no merge"
+# A whole address is where gh sends the call whatever --hostname says, so the repository is the
+# address's own.
+eq "$(mt_repo_flag "gh api --hostname ghe.example.invalid -X PUT https://api.github.com/repos/acme/widget/pulls/7/merge")" "acme/widget" "#4599 a whole address names its own host, whatever --hostname says"
+eq "$(mt_repo_flag "gh api --hostname ghe.example.invalid -X PUT repos/acme/widget/pulls/7/merge")" "ghe.example.invalid/acme/widget" "#4599 control: --hostname still names the host of an address written without one"
+eq "$(mt_pr_number "gh api -X PUT 'repos/acme/widget/pulls/7/merge?x=1'")" "7" "#4599 a merge endpoint with a query string names its number"
+eq "$(mt_repo_flag "gh api -X PUT 'repos/acme/widget/pulls/7/merge?x=1'")" "acme/widget" "#4599 and its repository"
+
+# The real gh, asked where it sends each spelling above. Every connection is handed to a proxy on
+# a closed local port, so no request leaves this machine; what is sent is a read, with a token
+# that is none, and a merge endpoint is asked with GET. gh logs the request before it connects.
+# A guard or a stand in for gh is a script, and the real one is a program.
+ADDR_DIR="$(mktemp -d "${TMPDIR:-/tmp}/mt-addr.XXXXXX")"
+ADDR_CLOSED="http://127.0.0.1:1"
+# gh asks git for the checkout's branch and remote, so git's own folder is on the path it is given.
+addr_git="$(command -v git 2>/dev/null)"; addr_git="${addr_git%/*}"
+real_gh=""
+IFS=: read -r -a addr_path <<<"${PATH:-}"
+for d in "${addr_path[@]}"; do
+  [ -n "$d" ] && [ -f "$d/gh" ] && [ -x "$d/gh" ] || continue
+  [ "$(LC_ALL=C head -c 2 "$d/gh" 2>/dev/null | LC_ALL=C tr -d '\000')" = "#!" ] && continue
+  real_gh="$d/gh"; break
+done
+gh_asks() {  # gh api's arguments ; prints what the real gh logs of the request it makes
+  ( cd "$ADDR_DIR" && env -i PATH="/usr/bin:/bin${addr_git:+:$addr_git}" HOME="$ADDR_DIR" GH_CONFIG_DIR="$ADDR_DIR/gh" \
+      GH_TOKEN=not-a-token GH_ENTERPRISE_TOKEN=not-a-token GH_NO_UPDATE_NOTIFIER=1 GH_PROMPT_DISABLED=1 \
+      NO_COLOR=1 GH_DEBUG=api HTTPS_PROXY="$ADDR_CLOSED" HTTP_PROXY="$ADDR_CLOSED" ALL_PROXY="$ADDR_CLOSED" \
+      "$real_gh" api "$@" 2>&1 </dev/null )
+}
+gh_sent_to() { printf '%s\n' "$1" | sed -n 's/^\* Request to //p' | sed -n 1p; }
+addr_unmeasured=""
+if [ -z "$real_gh" ]; then
+  addr_unmeasured="no gh that is a program is on PATH"
+else
+  # Asked first of a host that does not exist: only a gh that hands its connection to the closed
+  # proxy is asked about GitHub's own address after it.
+  probe="$(gh_asks --hostname ghe.example.invalid graphql -f 'query=query{__typename}')"
+  case "$probe" in
+    *"Request to https://ghe.example.invalid/api/graphql"*"proxyconnect"*"127.0.0.1:1: connect: connection refused"*) ;;
+    *) addr_unmeasured="$real_gh did not log its request and stop at the closed proxy $ADDR_CLOSED when asked about a host that does not exist ($(printf '%s' "$probe" | tail -1))" ;;
+  esac
+fi
+if [ -n "$addr_unmeasured" ]; then
+  echo "SUITE-PART-UNMEASURED #4599: where the real gh sends each spelling of a gh api address, because $addr_unmeasured"
+else
+  n_asked=0
+  while IFS='|' read -r a_kind a_flags a_addr a_url a_reads; do
+    [ -n "$a_kind" ] || continue
+    n_asked=$((n_asked + 1))
+    [ "$a_flags" = "-" ] && a_flags=""
+    # shellcheck disable=SC2086 # the flags are two words by design
+    case "$a_kind" in
+      g) out="$(gh_asks $a_flags "$a_addr" -f 'query=query{__typename}')" ;;
+      *) out="$(gh_asks $a_flags "$a_addr")" ;;
+    esac
+    eq "$(gh_sent_to "$out")" "$a_url" "#4599 the real gh's request for [$a_flags $a_addr]"
+    case "$out" in
+      *"127.0.0.1:1: connect: connection refused"*) pass ;;
+      *) fail "#4599 the real gh's request for [$a_flags $a_addr] did not stop at the closed proxy: $(printf '%s' "$out" | tail -1)" ;;
+    esac
+  done <<ADDR
+$ADDR_ROWS
+ADDR
+  eq "$n_asked" "$n_addr" "#4599 the real gh was asked about every row the reader was"
+  # Which fields gh sends as variables, which the reader's reading of a node rests on.
+  out="$(gh_asks graphql -f 'query=query($a:String){__typename}' -f a=1 -f 'variables[b]=2')"
+  case "$out" in *'GraphQL variables: {"a":"1","variables":{"b":"2"}}'*) pass ;; *) fail "#4599 the real gh no longer sends every field of the bare word graphql as a variable: $out" ;; esac
+  out="$(gh_asks /graphql -f 'query=query($a:String){__typename}' -f a=1 -f 'variables[b]=2' -f 'variables[input][c]=3')"
+  case "$out" in *'GraphQL variables: {"b":"2","input":{"c":"3"}}'*) pass ;; *) fail "#4599 the real gh no longer sends only the fields under variables[...] as variables for /graphql: $out" ;; esac
+  out="$(gh_asks /graphql -f 'query=query{__typename}' -f 'variables[id]=A' -f 'variables=B')"
+  case "$out" in *"Request to"*) fail "#4599 the real gh now sends a call that writes variables both ways, which the reader takes as one it refuses to send: $out" ;; *) pass ;; esac
+  # What gh fills in for a placeholder, asked in a throwaway checkout whose branch is named
+  # graphql and whose repository is named merge.
+  if git -C "$ADDR_DIR" init -q -b graphql >/dev/null 2>&1 \
+    && git -C "$ADDR_DIR" remote add origin https://github.com/acme/merge.git >/dev/null 2>&1; then
+    eq "$(gh_sent_to "$(gh_asks '{branch}' -f 'query=query{__typename}')")" "https://api.github.com/graphql" "#4599 the real gh's request for [{branch}] on a branch named graphql"
+    eq "$(gh_sent_to "$(gh_asks ':branch' -f 'query=query{__typename}')")" "https://api.github.com/graphql" "#4599 the real gh's request for [:branch] on a branch named graphql"
+    eq "$(gh_sent_to "$(gh_asks 'gra{branch}' -f 'query=query{__typename}')")" "https://api.github.com/gragraphql" "#4599 the real gh fills a placeholder in the middle of a word"
+    eq "$(gh_sent_to "$(gh_asks '{repo}')")" "https://api.github.com/merge" "#4599 the real gh's request for [{repo}] in a repository named merge"
+    eq "$(gh_sent_to "$(gh_asks 'repos/acme/widget/pulls/7/{repo}')")" "https://api.github.com/repos/acme/widget/pulls/7/merge" "#4599 the real gh's request for a merge endpoint whose last word is [{repo}]"
+    eq "$(gh_sent_to "$(gh_asks 'repos/{owner}/{repo}/pulls/7/merge')")" "https://api.github.com/repos/acme/merge/pulls/7/merge" "#4599 the real gh's request for gh's own form of the checkout's repository"
+    # A branch's name may hold slashes, and gh keeps them.
+    if git -C "$ADDR_DIR" symbolic-ref HEAD refs/heads/7/merge >/dev/null 2>&1; then
+      eq "$(gh_sent_to "$(gh_asks 'repos/acme/widget/pulls/{branch}')")" "https://api.github.com/repos/acme/widget/pulls/7/merge" "#4599 the real gh's request for [pulls/{branch}] on a branch named 7/merge"
+    else
+      echo "SUITE-PART-UNMEASURED #4599: what the real gh fills in for a branch whose name holds a slash, because git could not name the throwaway checkout's branch 7/merge in $ADDR_DIR"
+    fi
+  else
+    echo "SUITE-PART-UNMEASURED #4599: what the real gh fills in for a placeholder in a gh api address, because git could not make a throwaway checkout on a branch named graphql in $ADDR_DIR"
+  fi
+fi
+rm -rf "$ADDR_DIR"
 rm -rf "$NODE_DIR"
 
 # With no python3, a gh api call naming a merge cannot be told from a read, so it is answered as a
@@ -1774,7 +2250,10 @@ cp "$DOCS/look.graphql" "$DOCS/sub/look.graphql"
 cp "$DOCS/look.graphql" "$DOCS/two/look.graphql"
 cp "$DOCS/look.graphql" "$DOCS/status-of-merge.graphql"
 printf '%s\n' '{"query": "mutation { mergePullRequest(input: {pullRequestId: \"PR_x\"}) { clientMutationId } }", "variables": {}}' > "$DOCS/body.json"
-printf '%s\n' '{"query": "mutation { mergePullRequest(input: {pullRequestId: \"PR_x\"}) { clientMutationId } }"}' > "$DOCS/escaped.json"
+# The escape is joined from two pieces so this file holds the backslash and the four digits apart.
+printf '%s\n' '{"query": "mutation { m\'"u0065"'rgePullRequest(input: {pullRequestId: \"PR_x\"}) { clientMutationId } }"}' > "$DOCS/escaped.json"
+if grep -q -F 'm\'"u0065rgePullRequest" "$DOCS/escaped.json" && ! grep -q -F 'mergePullRequest' "$DOCS/escaped.json"; then pass
+else fail "control: the fixture escaped.json spells the mutation with no JSON escape, so its row is about a plain body: $(cat "$DOCS/escaped.json")"; fi
 printf '%s\n' '{"query": "query { viewer { login } }"}' > "$DOCS/look.json"
 printf 'not json, and it names mergePullRequest\n' > "$DOCS/broken.json"
 
@@ -1847,9 +2326,10 @@ fi
 # Only a regular file is read. A pipe made in the session's folder hands the next reader what its
 # writer holds, and that reader is this one and then gh, so it is refused without being opened.
 # The writer here hands every reader a query that merges nothing, which is what a reader that
-# opened the pipe would pass on.
-if mkfifo "$DOCS/pipe.graphql" 2>/dev/null; then
-  ( while :; do printf 'query { viewer { login } }\n' > "$DOCS/pipe.graphql"; done ) 2>/dev/null &
+# opened the pipe would pass on. It writes for as long as the pipe stands, and the pipe's keeper
+# (lib/fifo-gate.sh) takes it away at the hang ceiling, so a reader that did open it is not held.
+if pipe_said="$(fifo_gate_make "$DOCS/pipe.graphql" 2>&1)"; then
+  ( while [ -p "$DOCS/pipe.graphql" ]; do printf 'query { viewer { login } }\n' > "$DOCS/pipe.graphql"; done ) 2>/dev/null &
   pipe_writer=$!
   ln -s pipe.graphql "$DOCS/to-pipe.graphql"
   doc_merges "gh api graphql -F query=@pipe.graphql" "pipe.graphql" "a pipe named as the document"
@@ -1858,7 +2338,7 @@ if mkfifo "$DOCS/pipe.graphql" 2>/dev/null; then
   kill "$pipe_writer" 2>/dev/null
   wait "$pipe_writer" 2>/dev/null
 else
-  echo "SUITE-PART-UNMEASURED the rows of a pipe named as the document, because mkfifo made none in $DOCS"
+  echo "SUITE-PART-UNMEASURED the rows of a pipe named as the document, because no pipe could be made in $DOCS: ${pipe_said:-the pipe helper gave no reason}"
 fi
 # A document is read up to a cap and no further: one byte over is refused as unread, never judged
 # on the part that fits, and one at the cap is read to its last byte.
@@ -2044,6 +2524,308 @@ else
     *) fail "#4360 the reader's answer about a document named by a word that is not UTF-8 does not say that file could not be read: $odd_answer" ;;
   esac
 fi
+
+echo "merge-target: a document sent to another spelling of the GraphQL address (#4599)"
+
+# The file is read wherever the address may lead to a GraphQL endpoint: one that merges is
+# refused by the file's name where the address is GitHub's own, and by the address where nothing
+# here can place it, and one that only reads passes at every spelling.
+doc_merges "gh api /graphql -F query=@land.graphql" "land.graphql" "#4599 a merge in a file sent to /graphql"
+doc_merges "gh api https://api.github.com/graphql --input body.json" "body.json" "#4599 a request body that merges, sent to the whole address"
+doc_merges "gh api GRAPHQL -F query=@land.graphql" "https://api.github.com/GRAPHQL" "#4599 a merge in a file sent to the address in capitals"
+doc_merges "gh api Graphql --input body.json" "https://api.github.com/Graphql" "#4599 a request body that merges, sent to the address with one capital"
+doc_merges "gh api %67raphql --input body.json" "https://api.github.com/%67raphql" "#4599 a request body that merges, sent to the address spelled with an escape"
+doc_merges "gh api %67raphql -F query=@land.graphql" "https://api.github.com/%67raphql" "#4599 a merge in a file sent to the address spelled with an escape"
+doc_merges "gh api --hostname ghe.example.invalid graphql -F query=@land.graphql" "https://ghe.example.invalid/api/graphql" "#4599 a merge in a file sent to another host"
+doc_merges "gh api GRAPHQL -F query=@gone.graphql" "could not be read" "#4599 a file that does not exist, sent to the address in capitals"
+doc_merges "gh api %67raphql --input gone.json" "could not be read" "#4599 a request body that does not exist, sent to the address spelled with an escape"
+doc_passes "gh api /graphql -F query=@look.graphql" "#4599 a file that only reads, sent to /graphql"
+doc_passes "gh api GRAPHQL -F query=@look.graphql" "#4599 a file that only reads, sent to the address in capitals"
+doc_passes "gh api %67raphql --input look.json" "#4599 a request body that only reads, sent to the address spelled with an escape"
+doc_merges "gh api '{branch}' --input body.json" "https://api.github.com/{branch}" "#4599 a request body that merges, sent to an address that is the checkout's branch"
+doc_merges "gh api :branch --input body.json" "https://api.github.com/:branch" "#4599 the same with the placeholder's other form"
+doc_passes "gh api '{branch}' --input look.json" "#4599 a request body that only reads, sent to an address that is the checkout's branch"
+# Every placeholder gh fills in may be the word, in a repository or for an owner named graphql.
+for a in "'{repo}'" "'{owner}'" ":repo" ":owner"; do
+  bare="$(printf '%s' "$a" | tr -d "'")"
+  doc_merges "gh api $a --input body.json" "https://api.github.com/$bare" "#4599 a request body that merges, sent to an address that is the placeholder [$bare]"
+  doc_merges "gh api $a -F query=@land.graphql" "https://api.github.com/$bare" "#4599 a merge in a file sent to an address that is the placeholder [$bare]"
+  doc_passes "gh api $a --input look.json" "#4599 a request body that only reads, sent to an address that is the placeholder [$bare]"
+done
+doc_passes "gh api 'repos/{owner}/{repo}/issues/7/comments' -F body=@land.graphql" "#4599 control: a file that names the mutation, sent to the checkout's repository where no GraphQL endpoint stands"
+# One filter stands in front of the reader for a document in a file: mfw_names_graphql in
+# lib/merge-first-words.sh, which mt__gh_may_send_document asks too. Another stands in front of
+# it for a call to a merge endpoint that holds none of a merge's words and needs no file:
+# mfw_names_merge_endpoint in the same file, which mt__gh_read_on asks. Each answers from a
+# command's text, so both are held here to the reader's own placing of each address (api_address
+# in lib/merge-selector.py): every address the reader may place at a GraphQL or a merge endpoint
+# is sent on, and a placeholder inside a path that goes on, which names the checkout's repository
+# and no endpoint, is not.
+# shellcheck source=lib/merge-first-words.sh
+. "$HOOK_DIR/lib/merge-first-words.sh"
+if declare -F mfw_names_graphql >/dev/null && declare -F mfw_names_merge_endpoint >/dev/null && declare -F mfw_may_merge >/dev/null; then pass
+else fail "#4599 control: lib/merge-first-words.sh did not load with mfw_names_graphql and mfw_names_merge_endpoint, so the rows below ask nothing"; fi
+filled_names="$(sed -n 's/^FILLED = re\.compile(r":(?:\([a-z|]*\))\\b|\\{(?:\([a-z|]*\))\\}")$/\1 \2/p' "$HOOK_DIR/lib/merge-selector.py")"
+n_filled=0
+MT_SESSION_DIR="$DOCS"
+if [ -n "$filled_names" ] && [ "${filled_names% *}" = "${filled_names#* }" ]; then
+  for name in $(printf '%s' "${filled_names% *}" | tr '|' ' '); do
+    n_filled=$((n_filled + 1))
+    for form in "{$name}" ":$name"; do
+      if mfw_names_graphql "gh api $form --input body.json"; then pass; else fail "#4599 mfw_names_graphql does not send on an address that is the placeholder [$form], which lib/merge-selector.py fills in"; fi
+      if mt__gh_may_send_document "gh api $form --input body.json"; then pass; else fail "#4599 mt__gh_may_send_document does not read on a file sent to an address that is the placeholder [$form], which lib/merge-selector.py fills in"; fi
+    done
+    # The guard's last resort, for when the file holding the filter did not load, is written by
+    # hand in bin/gh and is asked nothing here, so its words are read.
+    n_lines="$(grep -c -F '*[Gg][Rr][Aa][Pp][Hh][Qq][Ll]*' "$HOOK_DIR/bin/gh")"
+    line="$(grep -F '*[Gg][Rr][Aa][Pp][Hh][Qq][Ll]*' "$HOOK_DIR/bin/gh")"
+    case "$n_lines|$line" in
+      1\|*"*\"{$name}\"*"*"*:$name*"*) pass ;;
+      *) fail "#4599 the last resort in bin/gh does not hold the placeholder [$name] in both its forms, which lib/merge-selector.py fills in ($n_lines lines hold it): $line" ;;
+    esac
+  done
+fi
+# The control: a pattern that read as no names would agree with any filter at all.
+if [ "$n_filled" -ge 3 ]; then pass; else fail "#4599 the placeholders lib/merge-selector.py fills in read as $n_filled names: [$filled_names]"; fi
+# The addresses are built from each placeholder with what may stand before and after it, as
+# written and as a loose reading undoes it, and the reader places each one. The reader prints its
+# own answer as it loads, so the rows go to a file.
+cat > "$DOCS/addresses.py" <<'PY'
+import importlib.util
+import itertools
+import sys
+
+spec = importlib.util.spec_from_file_location("merge_selector", sys.argv[1])
+reader = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(reader)
+
+marks = [form % name for name in sys.argv[3].split("|") for form in ("{%s}", ":%s")]
+front = ["", "/", "repos/", "repos/acme/", "repos/{owner}/", "repos/:owner/", "orgs/", "x/", "gra", "x",
+         "https://api.github.com/", "https://", "repos/acme/widget/pulls/7/", "//", "./", "a/../"]
+back = ["", "/", "/issues", "/issues/7/comments", "/..", "/x/..", "/x/../..", "/x/ ..", "/.", "/./x",
+        "?x=1", "#x", "/x?y=..", "x", "ql", ".git", "\\x", "\\..", "/x\\..", "/ ", "/ /x", "//x",
+        "/{repo}", "/:repo", "/{repo}/pulls", "/x/y/../..", "/x/y/..", "/-x", "/_x", "/7", "s", "_x",
+        "/{branch}", "/{x}", "/:x", "/x/\u00a0.."]
+spelled = ["graphql", "/graphql", "GRAPHQL", "Graphql", "graphql/", "graphql;x", "graphql.json",
+           "https://api.github.com/graphql", "https://ghe.example.invalid/api/graphql", "%67raphql",
+           "gra%70hql", "x/%2e%2e/graphql", "x/%2E%2E/%67raphql", "%2567raphql", "api/v3/../graphql"]
+merges = ["repos/acme/widget/pulls/7/merge", "repos/acme/widget/pulls/7/merge/", "repos/acme/widget/pulls/7/Merge",
+          "repos/acme/widget/pulls/7/MERGE", "repos/acme/widget/pulls/7/mERGE", "repos/acme/widget/pulls/7/%6Derge",
+          "repos/acme/widget/pulls/7/%6derge", "repos/acme/widget/pulls/7/merg%65",
+          "repos/acme/widget/pulls/7/%4D%45%52%47%45", "repos/acme/widget/pulls/7/%256Derge",
+          "repos/acme/widget/pulls/7/x/%2e%2e/%6Derge", "repos/acme/widget/pulls/7/x/../MERGE",
+          "repos/acme/widget/pulls/7/MERGE/", "repos/acme/widget/pulls/7/MERGE;x",
+          "repos/acme/widget/pulls/7/MERGE.json", "repos/acme/widget/pulls/7/MERGE?x=1",
+          "repos/acme/widget/PULLS/7/MERGE", "repos/acme/widget/pulls\\7\\MERGE", "repos/acme/widget/pulls/7/ MERGE",
+          "repos/acme/widget/pull%73/7/MERGE", "repos/acme/widget/pulls/%37/MERGE", "/repos/acme/widget/pulls/7/MERGE",
+          "https://api.github.com/repos/acme/widget/pulls/7/%6Derge",
+          "https://ghe.example.invalid/api/v3/repos/acme/widget/pulls/7/MERGE",
+          "repos/{owner}/{repo}/pulls/7/MERGE", "repos/:owner/:repo/pulls/7/%6Derge"]
+ordinary = ["repos/{owner}/{repo}/issues/7/comments", "repos/:owner/:repo/issues/7/comments",
+            "/repos/{owner}/{repo}/pulls?state=open", "repos/{owner}/{repo}/contents/README.md",
+            "repos/{owner}/{repo}/git/refs/heads/main", "repos/acme/widget/branches/{branch}/protection",
+            "repos/{owner}/{repo}/branches/:branch/protection", "orgs/{owner}/repos",
+            "repos/{owner}/{repo}/issues/7/comments?per_page=100", "repos/acme/widget/issues/7/comments"]
+
+with open(sys.argv[2], "w") as rows:
+    seen = set()
+    for kind, addresses in (("ordinary", ordinary), ("merge", merges), ("spelled", spelled),
+                            ("built", (f + m + b for f, m, b in itertools.product(front, marks, back)))):
+        for address in addresses:
+            if address in seen:
+                continue
+            seen.add(address)
+            where = reader.api_address(address, "")
+            rows.write("%s\t%s\t%s\t%s\n" % (kind, where["graphql"] or "-", where["merge"] or "-", address))
+PY
+n_may=0; n_not=0; n_ordinary=0; n_merge=0
+if MT_CMD="" python3 -B "$DOCS/addresses.py" "$HOOK_DIR/lib/merge-selector.py" "$DOCS/addresses.tsv" "${filled_names% *}" >/dev/null 2>"$DOCS/addresses.err"; then
+  while IFS=$'\t' read -r kind in_graphql in_merge address; do
+    case "$kind|$in_graphql|$in_merge" in
+      ordinary\|-\|-)
+        n_ordinary=$((n_ordinary + 1))
+        if mfw_names_graphql " gh api $address --input - "; then fail "#4599 mfw_names_graphql sends on [$address], an ordinary path the reader places at no GraphQL or merge endpoint"; else pass; fi
+        if mt__gh_may_send_document "gh api '$address' -F body=@note.md"; then fail "#4599 mt__gh_may_send_document reads on a file sent to [$address], an ordinary path the reader places at no GraphQL or merge endpoint"; else pass; fi ;;
+      ordinary\|*)
+        fail "#4599 control: the reader places the ordinary path [$address] at an endpoint (graphql [$in_graphql], merge [$in_merge]), so it is no row of a path that names none" ;;
+      *\|-\|-) n_not=$((n_not + 1)) ;;
+      merge\|-\|*) ;;
+      *)
+        n_may=$((n_may + 1))
+        if mfw_names_graphql " gh api $address --input - "; then pass; else fail "#4599 mfw_names_graphql does not send on [$address], which the reader may place at an endpoint (graphql [$in_graphql], merge [$in_merge])"; fi
+        if mt__gh_may_send_document "gh api '$address' --input body.json"; then pass; else fail "#4599 mt__gh_may_send_document does not read on a file sent to [$address], which the reader may place at an endpoint (graphql [$in_graphql], merge [$in_merge])"; fi ;;
+    esac
+    # A merge endpoint is asked with any method but GET and needs no file, so a call that names
+    # none is held to the reader's placing too. The first filter is handed the call's words, as
+    # the guard on gh hands them.
+    case "$kind|$in_merge" in
+      merge\|-)
+        fail "#4599 control: the reader places [$address], a merge endpoint in another spelling, at no merge endpoint, so it is no row of one" ;;
+      ordinary\|*)
+        # The question of a merge endpoint in another spelling is still answered no for it. The
+        # call can write, so it is sent on all the same, and the reader places it at no merge.
+        if mfw_names_merge_endpoint "gh api -X PUT '$address'"; then fail "#4599 mfw_names_merge_endpoint says a PUT of [$address], an ordinary path the reader places at no merge endpoint, may name one"; else pass; fi
+        if mt__gh_may_name_endpoint "gh api -X PUT '$address'" 2>/dev/null; then fail "#4599 mt__gh_may_name_endpoint says a PUT of [$address], an ordinary path the reader places at no merge endpoint, may name one"; else pass; fi
+        if mfw_may_merge "gh api -X PUT '$address'"; then pass; else fail "#4650 the first filter drops a PUT of [$address], a gh api call that can write"; fi
+        if mt__gh_read_on "gh api -X PUT '$address'" 2>/dev/null; then pass; else fail "#4650 the reader's own filter drops a PUT of [$address], a gh api call that can write"; fi
+        if mt_runs_merge "gh api -X PUT '$address'" "$DOCS" </dev/null; then fail "#4650 a PUT of [$address], an ordinary path, is read as a merge once the reader has it"; else pass; fi ;;
+      *\|-) ;;
+      *)
+        n_merge=$((n_merge + 1))
+        if mfw_may_merge "gh api -X PUT '$address'"; then pass; else fail "#4599 the first filter does not send on a PUT of [$address], which names no file and which the reader may place at a merge endpoint [$in_merge]"; fi
+        if mt__gh_read_on "gh api -X PUT '$address'"; then pass; else fail "#4599 the reader does not read on a PUT of [$address], which names no file and which it may place at a merge endpoint [$in_merge]"; fi ;;
+    esac
+  done < "$DOCS/addresses.tsv"
+else
+  fail "#4599 the reader could not be asked where each address leads: $(tail -1 "$DOCS/addresses.err")"
+fi
+# The control: rows that asked about few addresses, or of one kind only, would hold the filter to little.
+if [ "$n_may" -ge 500 ] && [ "$n_not" -ge 500 ] && [ "$n_ordinary" -ge 10 ]; then pass
+else fail "#4599 control: the reader placed $n_may addresses at an endpoint and $n_not at none, with $n_ordinary ordinary paths, so the rows above held the filter to few of them"; fi
+if [ "$n_merge" -ge 100 ]; then pass
+else fail "#4599 control: the reader placed $n_merge addresses at a merge endpoint, so the rows above held the filters to few of them"; fi
+MT_SESSION_DIR=""
+# The gates' first filter is asked directly, with the payload a gate hands it. A call that holds
+# none of a merge's words is sent on where its address may be a merge endpoint, file or no file.
+for c in "gh api -X PUT repos/acme/widget/pulls/7/{repo}" "gh api -X PUT repos/acme/widget/pulls/7/%6Derge" "gh api -X PUT repos/acme/widget/pulls/7/MERGE" "gh api --method PUT repos/acme/widget/pulls/7/:branch" "gh api repos/acme/widget/pulls/{branch} -f sha=a1b2c3" "gh api -X PUT repos/acme/widget/pulls/7/MERGE --input body.json"; do
+  if mfw_may_merge "{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"$c\"}}"; then pass; else fail "#4599 the first filter does not send on [$c], which holds none of a merge's words and may be sent to a merge endpoint"; fi
+done
+for c in "printf '%02d' 7" "git log --format=%ad -1" "git rebase MERGE_HEAD" "ls {repo}"; do
+  if mfw_may_merge "{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"$c\"}}"; then fail "#4599 the first filter sends on [$c], which runs no gh api call that may reach a merge endpoint"; else pass; fi
+done
+# A gh api call that can write is sent on whatever its address spells (#4650), a path in the
+# checkout's repository included.
+for c in "gh api -X PUT repos/{owner}/{repo}/issues/7/labels" "gh api -X PUT repos/acme/widget/issues/7/labels" "gh api repos/{owner}/{repo}/issues/7/comments --input -"; do
+  if mfw_may_merge "{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"$c\"}}"; then pass; else fail "#4650 the first filter drops [$c], a gh api call that can write"; fi
+done
+if mfw_may_merge '{"tool_name":"Bash","tool_input":{"command":"gh api {repo} --input -"}}'; then pass; else fail "#4599 the first filter does not send on a request body for an address that is the placeholder {repo}"; fi
+if mfw_may_merge '{"tool_name":"Bash","tool_input":{"command":"gh api orgs/{owner} -F query=@land.gql"}}'; then pass; else fail "#4599 the first filter does not send on a file for an address that ends in the placeholder {owner}"; fi
+doc_passes "gh api repos/acme/widget/issues/7/comments -F body=@land.graphql" "#4599 control: a file that names the mutation, sent where no GraphQL endpoint stands"
+
+echo "merge-target: every spelling of a merge GitHub serves reaches the reader (claude-config#4650)"
+
+# THE SHARED TABLE of spellings (lib/merge-spellings.tsv), which test-gh-merge-gates.sh holds the
+# guard on gh to as well. A row reaches the reader past the gates' first filter when the filter
+# sends its payload on. It reaches the reader past the reader's own filter when a stand in reader
+# that stops is what answers: a command read on is then refused as one the reader stopped on,
+# where one the filter dropped is passed with the reader never started.
+SPELLINGS="$HOOK_DIR/lib/merge-spellings.tsv"
+SP="$(mktemp -d)"
+spelled_payload() {  # $1 = command ; the hook payload a gate is handed for it
+  local c="${1//\\/\\\\}"
+  printf '{"tool_name":"Bash","tool_input":{"command":"%s"}}' "${c//\"/\\\"}"
+}
+n_spelled=0; n_files=0; spelled_kinds=" "
+while IFS=$'\t' read -r api by what c; do
+  case "$api" in
+    file) printf '%s' "$what" > "$SP/$by"; n_files=$((n_files + 1)); continue ;;
+    rest|graphql) ;;
+    *) continue ;;
+  esac
+  n_spelled=$((n_spelled + 1))
+  case "$spelled_kinds" in *" $api/$by "*) ;; *) spelled_kinds+="$api/$by " ;; esac
+  if mfw_may_merge "$(spelled_payload "$c")"; then pass; else fail "#4650 the gates' first filter drops a spelling GitHub serves ($api, $what): $c"; fi
+  MT_SESSION_DIR="$SP"
+  if mt__gh_read_on "$c"; then pass; else fail "#4650 the reader's own filter drops a spelling GitHub serves ($api, $what): $c"; fi
+  MT_SELECTOR="$DOCS/stops.py"
+  if mt_runs_merge "$c" "$SP" </dev/null && mt_api_merge_untold "$c" </dev/null; then
+    case "$MT_API_WHY" in *stopped*) pass ;; *) fail "#4650 a spelling GitHub serves ($api, $what) was refused in other words than the reader stopping, so nothing shows the reader was started for it: $c: $MT_API_WHY" ;; esac
+  else fail "#4650 a spelling GitHub serves ($api, $what) passed with a reader that stops, so the reader was never started for it: $c"; fi
+  MT_SELECTOR="$real_selector"
+done < "$SPELLINGS"
+MT_SESSION_DIR=""
+# The control: a table that read as few rows, or of one kind, would hold the filters to little.
+if [ "$n_spelled" -ge 40 ] && [ "$n_files" -ge 3 ]; then pass
+else fail "#4650 control: the shared table read as $n_spelled rows and $n_files files from $SPELLINGS"; fi
+for kind in rest/github rest/gh rest/shell graphql/github graphql/gh graphql/shell; do
+  case "$spelled_kinds" in *" $kind "*) pass ;; *) fail "#4650 control: the shared table holds no row of the kind $kind: [$spelled_kinds]" ;; esac
+done
+# The JSON escapes are in the files as written, or the rows naming them ask about plain bodies.
+if grep -q -F 'm\'"u0065rgePullRequest" "$SP/escaped.json" && ! grep -q -F 'mergePullRequest' "$SP/escaped.json" \
+  && grep -q -F 'qu\'"u0065ry" "$SP/escaped-key.json" && ! grep -q -F '"query"' "$SP/escaped-key.json"; then pass
+else fail "#4650 control: the bodies with a JSON escape were not written as the table holds them"; fi
+# The control for the stand in reader: with it in place a command the filter drops still passes.
+MT_SELECTOR="$DOCS/stops.py"
+if mt_runs_merge "gh api repos/acme/widget/pulls/7" "$SP" </dev/null; then fail "#4650 control: a read through gh api, which no filter sends on, was refused with a reader that stops, so the rows above show nothing about the filters"; else pass; fi
+MT_SELECTOR="$real_selector"
+rm -rf "$SP"
+
+# Which calls can write is said once, by mfw_api_may_write: gh api with a method, a field, a
+# request body or GraphQL's address, in each form gh takes the flag. The method is not read here,
+# so a GET named by its flag is sent on for the reader to place.
+for c in "gh api -X PUT repos/acme/widget/issues/7/labels" "gh api -XDELETE repos/acme/widget/git/refs/heads/topic" \
+  "gh api -X=PATCH repos/acme/widget/pulls/7" "gh api --method POST repos/acme/widget/issues" \
+  "gh api --method=PUT repos/acme/widget/issues/7/lock" "gh api -iX PUT repos/acme/widget/issues/7/lock" \
+  "gh api -iXPUT repos/acme/widget/issues/7/lock" "gh api repos/acme/widget/issues/7/comments -f body=hello" \
+  "gh api repos/acme/widget/issues/7/comments -fbody=hello" "gh api repos/acme/widget/issues/7/comments -F body=@note.md" \
+  "gh api repos/acme/widget/issues/7/comments --raw-field body=hello" "gh api repos/acme/widget/issues/7/comments --field body=hello" \
+  "gh api -if body=hello repos/acme/widget/issues/7/comments" "gh api -iF body=hello repos/acme/widget/issues/7/comments" \
+  "gh api repos/acme/widget/issues/7/comments --input note.json" "gh api repos/acme/widget/issues/7/comments --input=note.json" \
+  "gh api graphql -f query='{ viewer { login } }'" "gh api -X GET repos/acme/widget/pulls -f state=open"; do
+  if mfw_api_may_write "$c"; then pass; else fail "#4650 mfw_api_may_write says a gh api call that can write cannot: $c"; fi
+  if mfw_may_merge "$(spelled_payload "$c")"; then pass; else fail "#4650 the gates' first filter drops a gh api call that can write: $c"; fi
+  MT_SESSION_DIR="$DOCS"
+  if mt__gh_read_on "$c"; then pass; else fail "#4650 the reader's own filter drops a gh api call that can write: $c"; fi
+  if mt_runs_merge "$c" "$DOCS" </dev/null; then fail "#4650 control: a gh api call that writes and merges nothing is read as a merge once the reader has it: $c"; else pass; fi
+done
+# A GraphQL call that names no document sends one nothing here read, so the reader does not pass it.
+MT_SESSION_DIR="$DOCS"
+if mt_runs_merge "gh api graphql" "$DOCS" </dev/null && mt_api_merge_untold "gh api graphql" </dev/null; then pass
+else fail "#4650 a GraphQL call that names no document is passed as one that merges nothing, and no document was read"; fi
+for c in "gh api repos/acme/widget/pulls/7" "gh api repos/acme/widget/pulls/7 --jq .title" \
+  "gh api --paginate repos/acme/widget/pulls" "gh api -H 'Accept: application/vnd.github+json' repos/acme/widget/pulls/7" \
+  "git status" "ls -la src/api" "rm -f notes.txt" "git log -X theirs" "ls src/api/x-files" \
+  "git diff -- src/api/auto-fix.ts" "cat docs/api/pre-Flight.md" "ls api/re--input api/a--method"; do
+  if mfw_api_may_write "$c"; then fail "#4650 mfw_api_may_write says a command that is no gh api call that can write may be one: $c"; else pass; fi
+  if mfw_may_merge "$(spelled_payload "$c")"; then fail "#4650 the gates' first filter sends on a command that is no gh api call that can write: $c"; else pass; fi
+  if mt__gh_read_on "$c"; then fail "#4650 the reader's own filter reads on a command that is no gh api call that can write: $c"; else pass; fi
+done
+# A flag on a line of its own follows a newline or a tab, which a payload's JSON writes as a
+# backslash and a letter, and the command's own text as the character.
+for c in '{"tool_name":"Bash","tool_input":{"command":"gh api repos/acme/widget/issues/7/labels \\\n-X PUT"}}' \
+  '{"tool_name":"Bash","tool_input":{"command":"gh api repos/acme/widget/issues/7/labels\t-f name=bug"}}' \
+  '{"tool_name":"Bash","tool_input":{"command":"gh api \"-XPUT\" repos/acme/widget/issues/7/lock"}}' \
+  '{"tool_name":"Bash","tool_input":{"command":"-F body=@note.md gh api repos/acme/widget/issues/7/comments"}}'; do
+  if mfw_may_merge "$c"; then pass; else fail "#4650 the gates' first filter drops a gh api call whose flag follows a newline, a tab or a quote: $c"; fi
+done
+if mfw_api_may_write "-X PUT api repos/acme/widget/issues/7/lock"; then pass; else fail "#4650 mfw_api_may_write misses a flag that is the first of a call's words"; fi
+if mt__gh_read_on $'gh api repos/acme/widget/issues/7/labels \\\n-X PUT'; then pass; else fail "#4650 the reader's own filter drops a gh api call whose flag starts a line"; fi
+# A command that is no gh api call, holds api and holds one of the flags as a word is sent on by
+# both filters, and the reader answers that it merges nothing. So does a gh api write whose address
+# holds a variable the command does not set.
+MT_SESSION_DIR="$DOCS"
+for c in "rm -f src/api/tmp.log" "curl -X POST https://example.com/api/v1/things -d '{}'" \
+  "git commit -F msg.txt -- src/api/x.ts" "grep -iF api notes.txt" "kubectl logs -f deploy/api" \
+  "tail -f logs/api.log" 'gh api -X PATCH "repos/$R/pulls/$N" -f base=main'; do
+  if mfw_may_merge "$(spelled_payload "$c")"; then pass; else fail "#4650 the gates' first filter drops a command that holds api and a flag as a word, which the README says it sends on: $c"; fi
+  if mt__gh_read_on "$c"; then pass; else fail "#4650 the reader's own filter drops a command that holds api and a flag as a word: $c"; fi
+  if mt_runs_merge "$c" "$DOCS" </dev/null; then fail "#4650 a command that holds api and a flag as a word and merges nothing is read as a merge: $c"; else pass; fi
+  if mt_api_merge_untold "$c" </dev/null; then fail "#4650 a command that holds api and a flag as a word and merges nothing is read as a merge nothing can name: $c: $MT_API_WHY"; else pass; fi
+done
+# A document in a file is read only with the session's folder. So a call that may send GraphQL one
+# is not read on when asked with the command alone or of a script's own commands, and neither is
+# any call where no reader is installed. A write that names a file and no GraphQL address has no
+# document to read, so it is read on in both, and its address is read as the shell hands it over.
+AT_ME="gh api -X PUT repos/acme/widget/pulls/7/m''erge -f commit_title='by @me'"
+MT_SESSION_DIR=""
+if mt__gh_read_on "gh api graphql --input body.json"; then fail "#4650 asked with no session folder, a call naming GraphQL, a file and no merge is read on, and the file it names is one nothing reads"; else pass; fi
+if mt__gh_read_on "gh api gra''phql -f query='{viewer{login}}'"; then pass; else fail "#4650 asked with no session folder, a call that can write and names no file is not read on"; fi
+if mt__gh_read_on "$AT_ME" && mt__is_pr_merge_read "$AT_ME" </dev/null; then pass
+else fail "#4650 asked with no session folder, a PUT to a merge endpoint cut by a quote is not read as a merge once a field holds an at sign: $AT_ME"; fi
+if mt__gh_read_on "gh api repos/acme/widget/issues/7/comments -F body=@note.md" && ! mt__is_pr_merge_read "gh api repos/acme/widget/issues/7/comments -F body=@note.md" </dev/null; then pass
+else fail "#4650 asked with no session folder, a comment whose body is a file is not read on, or is read as a merge"; fi
+MT_SESSION_DIR="$DOCS"
+if (MT__DOC_OFF=1; mt__gh_read_on "$AT_ME" && mt__is_pr_merge_read "$AT_ME" </dev/null); then pass
+else fail "#4650 asked of a script's own commands, a PUT to a merge endpoint cut by a quote is not read as a merge once a field holds an at sign: $AT_ME"; fi
+if (MT__DOC_OFF=1; mt__gh_read_on "gh api graphql -F query=@land.graphql"); then fail "#4650 asked of a script's own commands, a call that may send GraphQL a document from a file is read on, and no file is read for a script"; else pass; fi
+mkdir -p "$DOCS/scripts"
+printf '%s\n' '#!/usr/bin/env bash' "gh api -X PUT repos/acme/widget/pulls/7/merge -f commit_title='by @me'" > "$DOCS/scripts/land.sh"
+if (cd "$DOCS/scripts" && mt_runs_merge "bash land.sh" "$DOCS/scripts" </dev/null); then pass
+else fail "#4650 a script that PUTs to a merge endpoint, with an at sign in a field, is not read as a merge"; fi
+printf '%s\n' '#!/usr/bin/env bash' "gh api repos/acme/widget/issues/7/comments -F body=@note.md" > "$DOCS/scripts/land.sh"
+if (cd "$DOCS/scripts" && mt_runs_merge "bash land.sh" "$DOCS/scripts" </dev/null); then fail "#4650 control: a script that posts a comment from a file is read as a merge, so the row above shows nothing"; else pass; fi
+MT_SESSION_DIR=""
+if (MT_SELECTOR="$DOCS/no-such-reader.py"; mt__gh_read_on "gh api -X PUT repos/acme/widget/issues/7/labels"); then fail "#4650 with no reader installed, a gh api call that can write and names no merge is read on, and nothing can read it"; else pass; fi
 rm -rf "$DOCS" "$OTHER"
 
 echo "  $passed passed, $failed failed"

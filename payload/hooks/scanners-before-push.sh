@@ -165,7 +165,7 @@ HOOK_DIR="$(cd "${HOOK_DIR:-/}" && pwd)"
 payload="$(ps_read_payload)"
 # What the segmented form hides is judged in a run of its own, in what is left of this hook's
 # registered time limit, which is the number here (claude-config#3739).
-ps_both_readings "$payload" 180
+ps_both_readings "$payload" 640
 parsed="$(ps_parse_payload "$payload" segmented)" \
   || ps_unparsed_refuse "$payload" scanners-before-push.sh SKIP_SCANNERS_CHECK "a push" '*push*'
 cmd="${parsed%%$'\x1f'*}"
@@ -175,9 +175,18 @@ cwd="${parsed#*$'\x1f'}"
 ps_is_git_push "$cmd" || exit 0
 ps_has_override "$cmd" SKIP_SCANNERS_CHECK && exit 0
 
-# THE GATE'S OWN BUDGET for the wait on its scanners (claude-config#1881); why it is what it is is
+# THE GATE'S OWN BUDGET for the wait on its scanners (claude-config#1881); why there is one is
 # written where the wait is, further down.
-_sc_budget_default=140
+#
+# TEN MINUTES (claude-config#4359). A push refused only because its scanners were still running
+# is sent again through every gate, with nothing found either time, so the push waits for them
+# and goes through once they finish clean. The wait is a signal and never a poll, so a push whose
+# scanners finish in two seconds waits two. The suite holds this budget and the registration's
+# timeout apart.
+#
+# WHAT A LONG WAIT COSTS. A scanner that fails beside one still running is said only when the
+# slow one finishes or the budget ends, so up to ten minutes after it failed.
+_sc_budget_default=600
 _sc_budget="${SCANNERS_BUDGET_SECONDS:-$_sc_budget_default}"
 if _wn_got="$(whole_above_zero "$_sc_budget")"; then _sc_budget="$_wn_got"; else
   # Unreadable is the default, never zero (which would refuse every push) and never no budget
@@ -206,18 +215,18 @@ fi
 # process refuses in its own words, saying what the run was doing, and exits 2. The stop itself is
 # builtins only, so a machine too busy to start a process still gets the refusal out.
 #
-# WHERE IT STOPS. Claude Code's limit is 180 seconds (the registration), and its clock starts
+# WHERE IT STOPS. Claude Code's limit is 640 seconds (the registration), and its clock starts
 # before it has even started this hook's shell (2.1.330: the timeout signal is made before the hook
 # input is prepared and the shell spawned), while this gate's clock starts at its first line. So
 # the stop is at the budget plus 20 seconds for the run to write its own refusal, and never past
-# 160: the 20 seconds left of Claude Code's 180 are for whatever happened before the clock started,
+# 620: the 20 seconds left of Claude Code's 640 are for whatever happened before the clock started,
 # which the stop measures and says (its clock started N seconds after its process did), and for the
 # stop itself: on 2026-11-20, at a load average of about 70, the suite's case for this returned in 4
 # seconds against a stop at 4, and in 7 with its start held 3, so the stop costs under a second. The
 # suite fails if the cap ever reaches the declared timeout.
 #
 # A push it could not finish scanning stays refused: the stop exits 2, and passes nothing on.
-_sc_stop_cap=160
+_sc_stop_cap=620
 _sc_stop_grace=20
 # A test may shorten the grace, never lengthen it, and only under the hooks' test marker
 # (claude-config#2231): ending sooner can only refuse a push that would have been scanned.
@@ -244,13 +253,22 @@ _sc_etime_seconds(){
   else printf '%s' $(( 10#$d * 86400 + 10#$a * 60 + 10#$b )); fi
 }
 
+# What the run had said about the runs without a key it stopped or could not record (claude-config
+# #4809), from the file it keeps in the supervisor's folder, with builtins.
+_sc_stop_keyless_said(){   # $1 = the supervisor's folder
+  local l
+  [ -s "$1/keyless-said" ] || return 0
+  while IFS= read -r l; do echo "$l"; done < "$1/keyless-said"
+  echo ""
+}
+
 # The refusal at the stop, from builtins only.
 _sc_stop_refuse(){   # $1 = the supervisor's folder
   local phase="" before="" etime="" age lag
   read -r phase < "$1/phase" 2>/dev/null
   {
-    echo "PUSH BLOCKED: the whole tree scanners gate stopped itself after ${_sc_stop_at} seconds, before Claude Code's"
-    echo "own limit for it, so this push was not scanned and has not gone out."
+    echo "PUSH BLOCKED: out of time, and not a finding. The whole tree scanners gate stopped itself after ${_sc_stop_at}"
+    echo "seconds, before Claude Code's own limit for it, so this push was not scanned and has not gone out."
     echo ""
     echo "When it stopped it was ${phase:-starting its run}."
     if [ -f "$1/age" ] && { read -r before; read -r etime; } < "$1/age" 2>/dev/null \
@@ -272,6 +290,7 @@ _sc_stop_refuse(){   # $1 = the supervisor's folder
       echo "push of the same tree counts its result rather than starting it again."
     fi
     echo ""
+    _sc_stop_keyless_said "$1"
     echo "OVERRIDE, this one push: SKIP_SCANNERS_CHECK=1 <your original git push command>"
     echo "Explain to the user first why skipping is legitimate. Never override silently."
   } >&2
@@ -299,6 +318,7 @@ _sc_stop_refuse_no_code(){   # $1 = what bash gave for the run  $2 = the supervi
       echo "later push could count their result, so the next push starts them again."
     fi
     echo ""
+    _sc_stop_keyless_said "$2"
     echo "OVERRIDE, this one push: SKIP_SCANNERS_CHECK=1 <your original git push command>"
     echo "Explain to the user first why skipping is legitimate. Never override silently."
     if [ -s "$2/err" ]; then
@@ -417,9 +437,23 @@ _sc_supervise(){
   # there is none yet, the run's own pid (_sc_kill_run), and waits on the run and then on the
   # timer, each already killed. The signal is never put back to its default, under which one
   # already on its way would end this process before it had refused.
-  perl -e 'my ($end, $pid) = @ARGV; my $d = $end - time; sleep $d if $d > 0;
-    while (getppid() == $pid && kill("USR1", $pid)) { sleep 1 }' \
-    "$(( _sc_t0 + _sc_stop_at ))" "$$" </dev/null >/dev/null 2>&1 &
+  #
+  # A GATE KILLED OUTRIGHT stops nothing itself, and its run would go on to the end of its budget
+  # holding this Mac's turn at the scan, which is taken in the run's name, with nothing left to
+  # hear its answer (claude-config#4359). So the timer looks for this process four times a second
+  # while it waits, and once this process is no longer its parent it kills the run as
+  # _sc_kill_run does and ends itself. It signals the run's group only while the run's pid still
+  # leads one, and the pid alone only while that is still in this process's own group, where the
+  # run is until it has made its own, so a number that has gone to another process is neither. A
+  # scanner left running is in a session of its own and goes on, as at the stop.
+  perl -e 'my ($end, $pid, $run) = @ARGV;
+    sub gate_gone { return 0 if getppid() == $pid;
+      my $g = getpgrp($run);
+      if ($g == $run) { kill("-KILL", $run) } elsif ($g == getpgrp(0)) { kill("KILL", $run) }
+      exit 0 }
+    while (time < $end) { gate_gone(); select(undef, undef, undef, 0.25) }
+    while (1) { gate_gone(); last unless kill("USR1", $pid); sleep 1 }' \
+    "$(( _sc_t0 + _sc_stop_at ))" "$$" "$body" </dev/null >/dev/null 2>&1 &
   timer=$!
   _sc_sup_says "waiting for its run to finish"
   # Standard error closed on each wait, because bash reports a job it reaps after a kill ("Killed:
@@ -659,8 +693,9 @@ _sc_take_turn(){
     _sc_phase "waiting its turn behind another push's scan: pid ${hpid:-?}, a push from $hlabel, scanning for $(turn_dur $(( t - ${TURN_HEAD_SINCE:-$t} )))"
     if _sc_budget_spent; then
       {
-        echo "PUSH BLOCKED: this push waited $(turn_dur $(( t - t0 ))) for its turn behind another push's scan on this Mac, and"
-        echo "the gate's time ran out before that turn came, so this push was not scanned and has not gone out."
+        echo "PUSH BLOCKED: out of time, and not a finding. This push waited $(turn_dur $(( t - t0 ))) for its turn behind another push's scan"
+        echo "on this Mac, and the gate's time ran out before that turn came, so this push was not scanned and has"
+        echo "not gone out."
         echo ""
         printf 'The scan it waited behind: pid %s, a push from %s, scanning for %s' "${hpid:-?}" "$hlabel" "$(turn_dur $(( t - ${TURN_HEAD_SINCE:-$t} )))"
         if [ "$ahead" -eq 1 ]; then printf ', and 1 other push is waiting ahead of this one'
@@ -1138,7 +1173,7 @@ fi
 # reaches the line below that removes it, leaves nothing behind (claude-config#3357).
 _sc_work="$(mktemp -d "${_sc_work_parent:-${TMPDIR:-/tmp}}/scanners-before-push.XXXXXXXX")" || exit 0
 # The turn at the scan is given back on the same way out (claude-config#3536).
-trap '_sc_turn_leave; rm -rf "$_sc_work"' EXIT
+trap '_sc_turn_leave; rm -rf "$_sc_work"; [ -z "${_sc_unkeyed_rec:-}" ] || rm -f "$_sc_unkeyed_rec"' EXIT
 _sc_n=0
 
 # SKIPPING A SCANNER WHOSE INPUTS HAVE NOT CHANGED (claude-config#531). Measured 2026-09-21: the
@@ -1393,6 +1428,94 @@ _sc_run_stop(){   # $1 = a run's folder
   kill -KILL -- "-$p" 2>/dev/null
   return 0
 }
+# EVERY SCANNER THIS GATE STARTS HAS A RUN KEY (claude-config#4809). A run with a key for what it
+# reads is kept in the state folder under that key, where the next push finds it. A run without one
+# is this gate run's own to stop, at the budget or at the hard stop, and a gate killed outright stops
+# neither: its timer ends its run, but each scanner leads a session of its own and went on, beside
+# every later push's scanners, adding to the load that had the gate killed. So each one is recorded
+# in the state folder too, under a run key naming this gate run: its pid and start time, then each
+# run's folder, written before that run starts so a kill between the two leaves none unrecorded. The
+# record goes on the way out with the work folder (the EXIT trap), and the next push stops the runs
+# under the record of a gate run that has gone (_sc_reap_unkeyed) before it starts any of its own.
+_sc_unkeyed_dir="$_sc_state_dir/unkeyed"
+_sc_unkeyed_rec=""
+_sc_reaped_note=""
+_sc_unrecorded=0
+# A run that could not be recorded is still started, since a missing record must not refuse the
+# push, and every way out that speaks says so (_sc_keyless_said).
+_sc_unkeyed_note(){   # $1 = the folder of a run without a key, before the run is started
+  local startc=""
+  if [ -z "$_sc_unkeyed_rec" ]; then
+    mkdir -p "$_sc_unkeyed_dir" 2>/dev/null
+    # The start in merge-turn.sh's fixed form, which turn_alive reads back. Without that library a
+    # record names the pid alone, and turn_alive then judges it by the pid.
+    command -v turn_proc_start >/dev/null 2>&1 && startc="$(turn_proc_start "$$" c)"
+    if printf 'owner %s\nstartc %s\n' "$$" "$startc" > "$_sc_unkeyed_dir/$$.${_sc_work##*/}" 2>/dev/null; then
+      _sc_unkeyed_rec="$_sc_unkeyed_dir/$$.${_sc_work##*/}"
+    fi
+  fi
+  if [ -z "$_sc_unkeyed_rec" ] || ! printf 'run %s\n' "$1" >> "$_sc_unkeyed_rec" 2>/dev/null; then
+    _sc_unrecorded=$(( _sc_unrecorded + 1 ))
+    _sc_keyless_tell
+  fi
+  return 0
+}
+# What this run says about the runs without a key it stopped or could not record, on every way out
+# that speaks. Kept in the supervisor's folder too, where its refusal at the hard stop reads it.
+_sc_keyless_said(){
+  [ -z "$_sc_reaped_note" ] || printf '%s\n' "$_sc_reaped_note"
+  [ "$_sc_unrecorded" -eq 0 ] || printf 'scanners-before-push: %s scanner run(s) without a key could not be recorded in %s, so a gate killed before it stopped them would leave them running, and no later push would stop them (claude-config#4809).\n' "$_sc_unrecorded" "$_sc_unkeyed_dir"
+  return 0
+}
+_sc_keyless_tell(){
+  [ -n "${_sc_work_parent:-}" ] || return 0
+  _sc_keyless_said > "$_sc_work_parent/keyless-said" 2>/dev/null
+  return 0
+}
+_sc_keyless_block(){   # the same as a paragraph of a refusal, or nothing
+  local s
+  s="$(_sc_keyless_said)"
+  [ -n "$s" ] || return 0
+  printf '%s\n\n' "$s"
+}
+# A gate run is judged gone only on evidence (turn_alive: no such process, or its pid now running
+# with another start time), so the runs of a gate still going are never touched. Each run is stopped
+# by its recorded pid's group, and only while that pid is still the run (_sc_run_stop); one that has
+# written its exit code has finished, and its pid may be another process's, so it is left. Without
+# merge-turn.sh nothing can judge a gate run gone, so nothing is stopped and every record is kept.
+_sc_reap_unkeyed(){
+  local rec key val owner startc runs rd n=0
+  command -v turn_alive >/dev/null 2>&1 || return 0
+  for rec in "$_sc_unkeyed_dir"/*; do
+    [ -f "$rec" ] || continue
+    [ "$rec" = "$_sc_unkeyed_rec" ] && continue
+    owner=""; startc=""; runs=""
+    while read -r key val; do
+      case "$key" in
+        owner) owner="$val" ;;
+        startc) startc="$val" ;;
+        run) runs="$runs$val"$'\n' ;;
+      esac
+    done < "$rec"
+    case "$owner" in ''|*[!0-9]*) continue ;; esac
+    turn_alive "$owner" "" "$startc" && continue
+    while IFS= read -r rd; do
+      [ -n "$rd" ] || continue
+      [ -f "$rd/rc" ] && continue
+      _sc_run_alive "$rd" || continue
+      _sc_run_stop "$rd"
+      n=$(( n + 1 ))
+    done <<RUNS
+$runs
+RUNS
+    rm -f "$rec"
+  done
+  if [ "$n" -gt 0 ]; then
+    _sc_reaped_note="scanners-before-push: stopped $n scanner(s) an earlier push had started without a key and left running when it was killed, before starting this push's own (claude-config#4809)."
+    _sc_keyless_tell
+  fi
+  return 0
+}
 _sc_age(){   # $1 = a file -> its age in whole seconds, or nothing when it cannot be read
   perl -e 'my @s = stat(shift) or exit 1; print time - $s[9]' "$1" 2>/dev/null
 }
@@ -1471,6 +1594,7 @@ _sc_launch(){        # $1 = run index   $2 = the runs in flight at once
   printf '%s' "$_sc_key" > "$rd/input"
   printf '%s' "$_sc_checkout" > "$rd/checkout"
   date +%s > "$rd/started"
+  [ -n "$_sc_detach" ] || _sc_unkeyed_note "$rd"
   perl -e "$_SC_LAUNCHER" "$_SC_RUN" "$rd" "$s" "$sec" "$2" "$(cat "$_sc_work/$1.last")" </dev/null >/dev/null 2>&1
   _sc_watch "$1"
 }
@@ -1571,8 +1695,8 @@ _sc_relaunch(){   # $1 = run index   $2 = the runs in flight at once
 #
 # So the gate stops ITSELF first, at a budget below the declared timeout, stops waiting, and refuses
 # the push saying its scanners have not finished. Those still running are left running in the
-# background (above, where runs are started) and counted by the next push of the same input. 140
-# seconds by default (150 until claude-config#3357); the suite fails if this default ever reaches
+# background (above, where runs are started) and counted by the next push of the same input. 600
+# seconds by default (see _sc_budget_default); the suite fails if this default ever reaches
 # the declared timeout. The registration also carries onFailure "block", so a gate that overruns
 # even its own budget is a blocked push, never a passed one; but Claude Code then says only "timed
 # out", which on 2026-11-20 is all four refused pushes said. So this budget bounds the WAIT, and the
@@ -1695,6 +1819,8 @@ $walkers
 EOF
 fi
 
+_sc_phase "stopping any scanners an earlier push started without a key and left running when it was killed"
+_sc_reap_unkeyed
 _sc_phase "deciding about each scanner's run, which waits up to 5 seconds for each scanner another push is deciding about at the same moment"
 _sc_i=1
 while [ "$_sc_i" -le "$_sc_n" ]; do
@@ -1716,7 +1842,7 @@ _sc_wait_bounded 2>/dev/null
 #
 # The deadline is counted in ATTEMPTS, so an injected sleep (SCANNERS_SLEEP, for the tests) cannot
 # turn it into a spin (L524, L704). 90 seconds by default, a setting: the bound that matters is the
-# gate's own budget, 140 seconds (150 until #3357, see _sc_budget_default) (#1881), which the wait is spent out of and stops at, and a run
+# gate's own budget, 600 seconds (see _sc_budget_default) (#1881), which the wait is spent out of and stops at, and a run
 # of every scanner was measured at 15 to 18 seconds on 2026-09-21, so a wait of 90 plus a rerun fits
 # inside it on a quiet machine. On a busy one the budget, not this wait, decides, and a rerun it
 # cuts short is refused as out of time.
@@ -1839,6 +1965,7 @@ INFLIGHT
     echo "Retry the push when that run finishes. The line above names the process holding the lock"
     echo "and, when it is an orphan of a run that was killed, the command that ends it."
     echo ""
+    _sc_keyless_block
     echo "OVERRIDE, this one push: SKIP_SCANNERS_CHECK=1 <your original git push command>"
     echo "Explain to the user first why skipping is legitimate. Never override silently."
   } >&2
@@ -2142,6 +2269,7 @@ if [ -z "$failed" ] && [ -n "$unmeasured" ]; then
     echo "Retry the push. If it says this again, run the scanner directly to see the whole of it:"
     echo "    bash <the suite named above>"
     echo ""
+    _sc_keyless_block
     echo "OVERRIDE, this one push: SKIP_SCANNERS_CHECK=1 <your original git push command>"
     echo "Explain to the user first why skipping is legitimate. Never override silently."
   } >&2
@@ -2152,10 +2280,14 @@ fi
 # success branch below, which would otherwise count the stopped runs among those that "passed".
 if [ -z "$failed" ] && [ -n "$unfinished" ]; then
   {
-    echo "PUSH BLOCKED: the whole tree scanners did not finish in ${_sc_budget} seconds, so this push was not scanned."
+    # Time that ran out is said first and apart from a finding (claude-config#4359): a reader who
+    # takes this for a failing scanner goes looking for something to fix where nothing failed.
+    echo "PUSH BLOCKED: out of time, and not a finding. The whole tree scanners did not finish in ${_sc_budget} seconds,"
+    echo "the longest this push waits for them, so this push was not scanned."
     echo ""
     _sc_unfinished_note
     echo ""
+    _sc_keyless_block
     echo "OVERRIDE, this one push: SKIP_SCANNERS_CHECK=1 <your original git push command>"
     echo "Explain to the user first why skipping is legitimate. Never override silently."
   } >&2
@@ -2186,6 +2318,8 @@ if [ -z "$failed" ]; then
   # The turn at the scan, when there was a wait or a holder passed over, said first (#3536).
   _sc_turn_said_line=""
   [ -n "$_sc_turn_note" ] && _sc_turn_said_line="${_sc_turn_note}"$'\n'
+  _sc_turn_said_line="${_sc_turn_said_line}$(_sc_keyless_said)"
+  [ -n "$_sc_reaped_note" ] || [ "$_sc_unrecorded" -gt 0 ] && _sc_turn_said_line="${_sc_turn_said_line}"$'\n'
   hook_allow_notice "${_sc_turn_said_line}${_sc_unremembered}${_sc_bg}${_sc_covered}"
 fi
 
@@ -2214,6 +2348,7 @@ fi
   echo "Reproduce any of them directly:"
   echo "    bash <the suite named above>"
   echo ""
+  _sc_keyless_block
   echo "OVERRIDE: if this is genuinely a false positive, re-run with:"
   echo "    SKIP_SCANNERS_CHECK=1 <your original git push command>"
   echo "BEFORE overriding you MUST explain to the user, in plain non-technical"

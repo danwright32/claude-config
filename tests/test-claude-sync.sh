@@ -1399,8 +1399,18 @@ fi
   printf 'SUITE-RESULT passed=0 failed=1\n'
   exit 1
 }
-if [ "$SUITE_TIMEOUT" -gt 0 ]; then
-  suite_deadline_arm "$(( SUITE_TIMEOUT + 60 ))" || exit $?
+# A run that multiplies every wall limit (SUITE_WALL_SCALE, the nightly run at a shifted clock)
+# multiplies this suite's two deadlines too, since they are its limits. Arming multiplies the number
+# it is given, so it is given the one before the factor, and it takes the factor out of the
+# environment; the shards read the deadlines already multiplied, exported here.
+_sw_given="$SUITE_TIMEOUT"
+_sw_scale="$(suite_deadline_scale)" || exit $?
+if [ "$_sw_scale" -gt 1 ]; then
+  SUITE_TIMEOUT=$(( SUITE_TIMEOUT * _sw_scale )); SUITE_STALL_TIMEOUT=$(( SUITE_STALL_TIMEOUT * _sw_scale ))
+  export SUITE_TIMEOUT SUITE_STALL_TIMEOUT
+fi
+if [ "$_sw_given" -gt 0 ]; then
+  suite_deadline_arm "$(( _sw_given + 60 ))" || exit $?
 else
   suite_deadline_arm 0 || exit $?
 fi
@@ -2228,7 +2238,7 @@ esac
 # The SOURCE is part of the answer: a number that surprises somebody is only actionable once it
 # says who chose it (L11).
 if [ -n "${SUITE_PLAN_ONLY:-}" ]; then
-  printf 'SUITE-PLAN jobs=%s source=%s\n' "$SUITE_JOBS" "$_sj_src"
+  printf 'SUITE-PLAN jobs=%s source=%s timeout=%s stall=%s\n' "$SUITE_JOBS" "$_sj_src" "$SUITE_TIMEOUT" "$SUITE_STALL_TIMEOUT"
   exit 0
 fi
 # ---- what this run COST, in a unit the rest of the machine cannot move (claude-config#149) ----
@@ -7146,6 +7156,87 @@ git -C "$LKGR" remote set-url origin "$LKB"
 out_lka="$(CLAUDE_HOME="$LKGH" SYNC_REPO="$LKGR" SYNC_LOCK="$LOCK" SYNC_NO_NOTIFY=1 SYNC_LOCK_WAIT=1 bash "$SCRIPT" sync 2>&1)"; rc_lka=$?
 check "#21 the next run after a failure is not blocked" "[ $rc_lka -eq 0 ]"
 
+section "== a lock taken a moment before its owner is written in is held, not broken (#4728) =="
+# A run takes the lock with mkdir and writes its pid into it just after, so a run meeting the lock in
+# between finds no owner. Read as a dead owner, the lock was removed and two runs worked in one clone
+# at once. A stand in mkdir holds that gap open here until the test lets it go, so the second run
+# meets it every time rather than on a busy runner now and then.
+IGH="$WORK/idgap-home"; IGR="$WORK/idgap-repo"; IGLOCK="$WORK/idgap-lock"; IGBIN="$WORK/idgap-bin"
+mkdir -p "$IGH/skills/g" "$IGR/payload" "$IGBIN"
+echo '{"hooks":{}}' > "$IGH/settings.json"; mkskill "$IGH/skills/g/SKILL.md" 'G'
+igenv(){ echo "CLAUDE_HOME=$IGH SYNC_REPO=$IGR SYNC_LOCK=$IGLOCK SYNC_NO_GIT=1 SYNC_NO_NOTIFY=1 SYNC_LOCK_WAIT=1"; }
+# The real mkdir is reached by name through the default path (command -p), never by a full path to a
+# system binary: the drafts gate's cost check judges this suite, and the gate reads every program a
+# line names by path, which on GitHub's Linux runners is a file of megabytes (#4870).
+cat > "$IGBIN/mkdir" <<MK
+#!/usr/bin/env bash
+command -p mkdir "\$@" || exit \$?
+if [ "\${!#}" = "$IGLOCK" ]; then
+  n=0
+  while [ ! -f "$WORK/idgap-go" ] && [ "\$n" -lt $((HANG_S * 10)) ]; do sleep 0.1; n=\$((n + 1)); done
+fi
+exit 0
+MK
+chmod +x "$IGBIN/mkdir"
+rm -rf "$IGLOCK" "$WORK/idgap-go"
+env $(igenv) PATH="$IGBIN:$PATH" bash "$SCRIPT" push > "$WORK/idgap-first.out" 2>&1 & IG_FIRST=$!
+hang_wait '[ -d "$IGLOCK" ]' || true
+check "(fixture) the first run has made the lock and not yet written its pid" "[ -d '$IGLOCK' ] && [ ! -s '$IGLOCK/pid' ]"
+out_ig="$(env $(igenv) bash "$SCRIPT" push 2>&1)"; rc_ig=$?
+check "#4728 a run meeting a lock whose owner is not yet written declines" \
+  "[ $rc_ig -ne 0 ] && grep -q 'already running' <<< \"\$out_ig\"" "$out_ig"
+check "#4728 and leaves that lock where it is, for the run that took it" "[ -d '$IGLOCK' ]"
+touch "$WORK/idgap-go"
+wait "$IG_FIRST"; rc_ig1=$?
+check "#4728 the run that took it finishes, and releases it" "[ $rc_ig1 -eq 0 ] && [ ! -d '$IGLOCK' ]" "$(cat "$WORK/idgap-first.out")"
+
+# A run that dies in that gap leaves a lock with no owner for good, so the folder's own age decides:
+# older than SYNC_LOCK_ID_MAX_AGE, it is broken as a dead owner's is.
+rm -rf "$IGLOCK" "$IGR/payload/skills"; mkdir -p "$IGLOCK"
+touch -t "$(date_minus_days_stamp 1)" "$IGLOCK"
+out_igd="$(env $(igenv) bash "$SCRIPT" push 2>&1)"; rc_igd=$?
+check "#4728 a lock that never got an owner and is older than SYNC_LOCK_ID_MAX_AGE is taken over" \
+  "[ $rc_igd -eq 0 ] && [ -f '$IGR/payload/skills/g/SKILL.md' ]" "$out_igd"
+check "#4728 and the run says it broke it, and why" "line_has \"\$out_igd\" 'recorded no process' 'SYNC_LOCK_ID_MAX_AGE'" "$out_igd"
+# A young one is waited out rather than refused: a run patient enough to outlast the setting takes it
+# over once the folder reaches that age, and not before. Whole seconds on both clocks, and the age
+# is set here, not measured: older than the floor of 5 is reached no sooner than 6 after the second
+# the folder is dated.
+rm -rf "$IGLOCK" "$IGR/payload/skills"; mkdir -p "$IGLOCK"
+ig_m0="$(stat -c %Y "$IGLOCK" 2>/dev/null || stat -f %m "$IGLOCK")"
+out_igy="$(env $(igenv) SYNC_LOCK_ID_MAX_AGE=5 SYNC_LOCK_WAIT=60 bash "$SCRIPT" push 2>&1)"; rc_igy=$?
+ig_took=$(( $(date +%s) - ig_m0 ))
+check "#4728 a young lock with no owner is taken over once it is older than SYNC_LOCK_ID_MAX_AGE" \
+  "[ $rc_igy -eq 0 ] && [ -f '$IGR/payload/skills/g/SKILL.md' ] && line_has \"\$out_igy\" 'recorded no process' 'SYNC_LOCK_ID_MAX_AGE=5s'" "$out_igy"
+check "#4728 and the run waited for that age before taking it (${ig_took}s after the folder was made)" "[ $ig_took -ge 6 ]" "$out_igy"
+# Below that floor the setting is refused for the default, since at 0 a live run's folder would be
+# broken a second after its mkdir: a young ownerless lock is still held through a short wait.
+rm -rf "$IGLOCK" "$IGR/payload/skills"; mkdir -p "$IGLOCK"
+out_ig0="$(env $(igenv) SYNC_LOCK_ID_MAX_AGE=0 SYNC_LOCK_WAIT=3 bash "$SCRIPT" push 2>&1)"; rc_ig0=$?
+check "#4728 SYNC_LOCK_ID_MAX_AGE=0 does not let a young lock with no owner be broken" \
+  "[ $rc_ig0 -ne 0 ] && [ -d '$IGLOCK' ] && [ ! -f '$IGR/payload/skills/g/SKILL.md' ]" "$out_ig0"
+
+# A folder dated ahead of now was made before the clock went back, so its age cannot be judged and
+# it is treated as before: no live owner, broken at once rather than waited on until the clock
+# catches up.
+rm -rf "$IGLOCK" "$IGR/payload/skills"; mkdir -p "$IGLOCK"
+touch -t "$(date -v+1d '+%Y%m%d%H%M' 2>/dev/null || date -d '1 day' '+%Y%m%d%H%M')" "$IGLOCK"
+out_igf="$(env $(igenv) bash "$SCRIPT" push 2>&1)"; rc_igf=$?
+check "#4728 a lock with no owner dated a day ahead is taken over at once, not waited on" \
+  "[ $rc_igf -eq 0 ] && [ -f '$IGR/payload/skills/g/SKILL.md' ]" "$out_igf"
+
+# A typed pull meeting a lock whose owner is not yet written waits in turn as it does for a live
+# holder: it says so, naming the holder as just starting, and holds the place at the front.
+rm -rf "$IGLOCK" "$IGLOCK.next"; mkdir -p "$IGLOCK"
+env $(igenv) SYNC_LOCK_ID_MAX_AGE=600 SYNC_PULL_LOCK_WAIT=600 bash "$SCRIPT" pull > "$WORK/idgap-pull.out" 2>&1 & IG_PULL=$!
+hang_wait '[ "$(cat "$IGLOCK.next" 2>/dev/null)" = "$IG_PULL" ] && grep -q "waiting for" "$WORK/idgap-pull.out"' || true
+check "#4728 a typed pull holds the place at the front behind a lock whose owner is not yet written" \
+  "[ \"\$(cat '$IGLOCK.next' 2>/dev/null)\" = '$IG_PULL' ]" "$(cat "$WORK/idgap-pull.out")"
+check "#4728 and says it waits, naming the holder as just starting" \
+  "line_has \"\$(cat '$WORK/idgap-pull.out')\" 'waiting for' 'just starting' 'holds the next turn'" "$(cat "$WORK/idgap-pull.out")"
+kill "$IG_PULL" 2>/dev/null; wait "$IG_PULL" 2>/dev/null
+rm -rf "$IGLOCK" "$IGLOCK.next"
+
 section "== a brief outage is logged, a sustained one alerts (#22) =="
 # An unreachable remote is now correctly told apart from a two-Mac conflict (#22's parent),
 # but it still raised a desktop alert on the FIRST occurrence. A laptop changing networks
@@ -7609,7 +7700,7 @@ ut_send(){   # $1 = the CI state of every commit -> the watcher send's output on
   UT_CI="$1" SYNC_GH="$UTBIN/gh" SYNC_REPO_SLUG="acme/widgets" SYNC_IN_WATCH=1 \
     CLAUDE_HOME="$UTHA" SYNC_REPO="$UTA" SYNC_HOSTNAME=mac-ut-A SYNC_CLONE_REGISTRY="$UTREG" \
     SYNC_NOTIFIER="$UTNOTIFIER" SYNC_NO_NOTIFY=0 SYNC_NO_HOOK_TESTS=1 SYNC_NO_SEND_TESTS=1 \
-    SYNC_RECONCILE_RETRY=0 bash "$SCRIPT" send 2>&1 || true
+    SYNC_RECONCILE_RETRY="${UT_RETRY:-0}" bash "$SCRIPT" send 2>&1 || true
 }
 ut_shared(){ git -C "$UTB" show "main:payload/skills/$1/SKILL.md" 2>/dev/null || true; }
 # Read into a variable and matched with case, never piped into grep -q, which can stop reading
@@ -7672,7 +7763,7 @@ check "#1398 the clone is not reported as holding unsent work it has sent" \
 # rather than reconciled, since a reconcile would write the record straight back.
 mv "$UTA/.sent-over-untested" "$UTA/.sent-over-untested.aside"
 printf '1 %s %s %s unknown\n' "$(date +%s)" "$(date +%s)" "$(date +%s)" > "$UTA/.behind-skips"
-out_ut_ctl="$(SYNC_SEND_STUCK_AFTER=0 SYNC_RECONCILE_RETRY=3600 ut_send in_progress)"
+out_ut_ctl="$(SYNC_SEND_STUCK_AFTER=0 UT_RETRY=3600 ut_send in_progress)"
 mv "$UTA/.sent-over-untested.aside" "$UTA/.sent-over-untested"; rm -f "$UTA/.behind-skips"
 check "#1398 without that record the same clone does report this clone has not sent" \
   "grep -q 'this clone has not sent' <<< \"\$out_ut_ctl\""
@@ -12553,6 +12644,23 @@ _pl_def="$(_pl -u HOOK_TESTS_SLOTS -u SUITE_JOBS)"
 check "#136 with no grant and nothing asked for, the suite picks its own default" \
   "line_has \"\$_pl_def\" 'SUITE-PLAN' 'jobs=4' 'source=default'"
 
+# The nightly run at a shifted clock multiplies every wall limit by SUITE_WALL_SCALE (#4987), and
+# this suite's own two deadlines are its limits, so they take the same factor; unset, they are as
+# given. A part hands the factor on to the suite it starts, since arming takes it out of the
+# environment.
+_pl_wall="$(_pl -u SUITE_WALL_SCALE SUITE_TIMEOUT=1800 SUITE_STALL_TIMEOUT=480)"
+check "#4987 with no factor, the suite's two deadlines are as given" \
+  "line_has \"\$_pl_wall\" 'SUITE-PLAN' 'timeout=1800' 'stall=480'"
+_pl_wall="$(_pl SUITE_WALL_SCALE=2 SUITE_TIMEOUT=1800 SUITE_STALL_TIMEOUT=480)"
+check "#4987 a factor of 2 doubles both of the suite's deadlines, exactly" \
+  "line_has \"\$_pl_wall\" 'SUITE-PLAN' 'timeout=3600' 'stall=960'"
+_pl_wall="$(SUITE_PLAN_ONLY=1 SUITE_NO_LOCK=1 SUITE_DEPTH="$SUITE_CHILD_DEPTH" SCRIPT_SELF="$SCRIPT_SELF" SUITE_WALL_SCALE=2 SUITE_TIMEOUT=1800 SUITE_STALL_TIMEOUT=480 bash "${SCRIPT%/*}/tests/test-claude-sync-part2.sh" 2>&1)"
+check "#4987 ... and so do they when a part starts the suite" \
+  "line_has \"\$_pl_wall\" 'SUITE-PLAN' 'timeout=3600' 'stall=960'"
+_pl_wall="$(_pl SUITE_WALL_SCALE=two)"
+check "#4987 a factor that is not a whole number above zero is refused" \
+  "line_has \"\$_pl_wall\" \"SUITE_WALL_SCALE='two'\" 'not a whole number above zero'"
+
 _pl_grant="$(_pl -u SUITE_JOBS HOOK_TESTS_SLOTS=2)"
 check "#136 a grant from the runner decides how many shards run" \
   "line_has \"\$_pl_grant\" 'jobs=2' 'source=HOOK_TESTS_SLOTS'"
@@ -13847,13 +13955,19 @@ dbg "send carrying the organisation in a file whose name holds a double quote: r
 check "#3499 a file whose name holds a double quote is scanned for work names, and the send refused" \
   "[ '$rc_wng2' -ne 0 ] && line_has \"\$out_wng2\" 'names a work organisation' 'agents/quo\"ted\.md:1' && out_lacks \"\$out_wng2\" 'acme-hq'"
 rm -f "$WNG/agents/quo\"ted.md"
-printf 'see acme-hq/widgets#12 for the history\n' > "$WNG/agents/two
+# Since claude-config#3540 the send never stages a name holding a line break, so such a file reaches
+# the scan only as a staged copy an older version of the tool left in the clone, which the send
+# commits. Made here by hand, as that version made it, so the scan still meets one.
+mkdir -p "$WNC/payload/agents"
+printf 'see acme-hq/widgets#12 for the history\n' > "$WNC/payload/agents/two
 lines.md"
 if out_wng3="$(_wng)"; then rc_wng3=0; else rc_wng3=$?; fi
 dbg "send carrying the organisation in a file whose name holds a line break: rc=$rc_wng3 $out_wng3"
 check "#3499 a file whose name holds a line break is scanned for work names, and the send refused" \
   "[ '$rc_wng3' -ne 0 ] && line_has \"\$out_wng3\" 'names a work organisation' 'lines\.md:1' && out_lacks \"\$out_wng3\" 'acme-hq'"
 check "#3499 and neither reached the shared repo" "[ \"\$(git -C '$WNB' rev-parse main)\" = '$wn_head0' ]"
+rm -f "$WNC/payload/agents/two
+lines.md"
 
 section "== a refused send is reported by status and stuck until a send gets through, and a lesson naming a work organisation is caught when written (#2530) =="
 # On one Mac the change watcher's send was refused 71 times by the work names scan, and the only
@@ -14155,6 +14269,12 @@ check "#3465 a file whose name holds a backslash is read by the check, and the s
 rm -f "$HPH/hooks/runq/back\\slash.json"
 printf '{"cwd":"%s/projects/site"}\n' "$HP_BAD" > "$HPH/hooks/runq/new
 line.json"
+# Since claude-config#3540 the send never stages a name holding a line break, so such a file reaches a
+# send only as a staged copy an older version of the tool left in the clone, which the send commits.
+# Made here by hand, as that version made it, so the check still meets one.
+mkdir -p "$HPC/payload/hooks/runq"
+cp "$HPH/hooks/runq/new
+line.json" "$HPC/payload/hooks/runq/"
 if out_hpq3="$(_hp bash "$SCRIPT" send)"; then rc_hpq3=0; else rc_hpq3=$?; fi
 dbg "send carrying a file whose name holds a newline: rc=$rc_hpq3 $out_hpq3"
 # The check prints that name across two lines, so reading its output line by line found no file and
@@ -14169,7 +14289,7 @@ out_hpq3_st="$(_hp bash "$SCRIPT" stuck)"
 check "#3499 and stuck names the same file on its one line" \
   "line_has \"\$out_hpq3_st\" 'send-refused' 'did not pass that check' 'runq/new.nline\.json:1'"
 check "#3465 and none of the three reached the shared repo" "[ \"\$(git -C '$HPB' rev-parse main)\" = '$hp_head_q' ]"
-rm -rf "$HPH/hooks/runq"
+rm -rf "$HPH/hooks/runq" "$HPC/payload/hooks/runq"
 if out_hpq4="$(_hp bash "$SCRIPT" send)"; then rc_hpq4=0; else rc_hpq4=$?; fi
 check "#3465 control: with those files gone the send goes through" "[ '$rc_hpq4' -eq 0 ]"
 # A commit the shared repo lacks is read even when the clone has no upstream set, as a commit made by
@@ -14674,6 +14794,11 @@ printf 'echo backslash\n' > "$HPH/hooks/back\\slash.sh"
 printf 'echo tab\n' > "$HPH/hooks/tab$(printf '\t')name.sh"
 printf 'echo two lines\n' > "$HPH/hooks/two
 lines.sh"
+# Since claude-config#3540 a send never stages a name holding a line break, so the only staged copy
+# of one a clone can hold is a copy an older version of the tool left there. Made here by hand, as
+# that version made it, so the set aside still meets one.
+printf 'echo two lines\n' > "$HPC/payload/hooks/two
+lines.sh"
 _hp_held_kept(){   # every file held with the failing one is still in this Mac's config, as written
   grep -q 'projects/site' "$HPH/hooks/run/k.json" && grep -qx 'echo quoted' "$HPH/hooks/quo\"ted.sh" \
     && grep -qx 'echo backslash' "$HPH/hooks/back\\slash.sh" && grep -qx 'echo tab' "$HPH/hooks/tab$(printf '\t')name.sh" \
@@ -14689,9 +14814,11 @@ check "#3499 and receives what the other Mac sent, into the clone and into this 
 check "#3499 and the held files are all still in this Mac's config, whatever their names hold" "_hp_held_kept"
 hp_left14="$(git -C "$HPC" status --porcelain --untracked-files=all -- payload 2>/dev/null || true)"
 dbg "what the held sync left uncommitted in the clone: $hp_left14"
-# A name holding a line break is the one kind left in the clone, on purpose and said: the apply that
-# follows reads its lists a line at a time, and with that staged copy set aside it removed the file
-# from this Mac's config (measured here on 2026-11-23, which is why it is left).
+# A name holding a line break is the one kind left in the clone, on purpose and said: a copy set
+# aside under such a name would be reported through lists read one name to a line (claude-config#3540,
+# see set_aside_payload_edits).
+check "#3540 and no comparison in the held sync fails on a name holding a line break" \
+  "out_lacks \"\$out_hp14\" 'newline in string'"
 check "#3499 and no staged copy with a quote, a backslash or a tab in its name is left behind in the clone" \
   "out_lacks \"\$hp_left14\" 'quo|slash|tab|k\.json'"
 # Each is a whole status line, as git spells the name in quotes, so a match is that one file in the
@@ -14737,7 +14864,7 @@ dbg "pull over a staged copy whose name holds a line break: rc=$rc_hp17 $out_hp1
 check "#3499 a pull that cannot receive over a staged copy whose name holds a line break refuses, and receives nothing" \
   "[ '$rc_hp17' -ne 0 ] && [ \"\$(git -C '$HPC' rev-parse HEAD)\" = '$hp_head4' ] && line_has \"\$out_hp17\" 'git refused to fast-forward' 'NOTHING was received'"
 check "#3499 and says which file stands in the way, why it was left there, and what clears it" \
-  "line_has \"\$out_hp17\" 'left where they were' 'line break' 'hooks/two.nlines\.sh' 'Rename each in this Mac.s config'"
+  "line_has \"\$out_hp17\" 'left where they were' 'line break or another control character' 'hooks/two.nlines\.sh' 'Move each out of'"
 check "#3499 and never calls it an edit outside the payload to commit or discard" \
   "out_lacks \"\$out_hp17\" 'OUTSIDE the payload|discard'"
 # The name is held in a variable the expression expands, so a failure prints the expression on one
@@ -14745,9 +14872,118 @@ check "#3499 and never calls it an edit outside the payload to commit or discard
 hp_nl_name=$'two\nlines.sh'
 check "#3499 and this Mac's own copy, and the staged one, are as they were" \
   "grep -qx 'echo two lines' \"$HPH/hooks/\$hp_nl_name\" && grep -qx 'echo two lines' \"$HPC/payload/hooks/\$hp_nl_name\""
+# What the refusal says clears it does (L111): since claude-config#3540 no receive changes such a
+# staged copy, so renaming this Mac's file alone left it standing in the way. Moved out of the
+# clone, the next pull receives, and this Mac's own copy is not touched.
+mv "$HPC/payload/hooks/$hp_nl_name" "$WORK/homepath-legacy-staged.aside"
+if out_hp18="$(_hp bash "$SCRIPT" pull)"; then rc_hp18=0; else rc_hp18=$?; fi
+dbg "pull once the staged copy is moved out of the clone: rc=$rc_hp18 $out_hp18"
+check "#3540 with that staged copy moved out of the clone, as the refusal says, the pull receives" \
+  "[ '$rc_hp18' -eq 0 ] && [ \"\$(git -C '$HPC' rev-parse HEAD)\" = \"\$(git -C '$HPB' rev-parse main)\" ]"
+check "#3540 and this Mac's own copy of it is untouched by what arrived under its name" \
+  "grep -qx 'echo two lines' \"$HPH/hooks/\$hp_nl_name\""
 rm -f "$HPH/hooks/quo\"ted.sh" "$HPH/hooks/back\\slash.sh" "$HPH/hooks/tab$(printf '\t')name.sh" "$HPH/hooks/two
 lines.sh" "$HPH/hooks/other.sh"
 rm -f "$HPH"/hooks/*.conflict-* 2>/dev/null || true
+# THIS MAC'S UNSENT FILE WHOSE NAME HOLDS A LINE BREAK, THROUGH AN APPLY (claude-config#3540). The
+# apply holds back this Mac's unsent files by reading rsync's itemized lines, and rsync prints a line
+# break in a name as \#012, so the name it printed matched no file, nothing was held back, and the
+# mirror's --delete removed the file. A plain pull did it, with no refused send before it. Such a
+# name is now never carried: never staged, never sent, never received, and never removed or replaced
+# on this Mac, and every run that meets one says so, the character written as an escape. Every odd
+# name is written here as an escape, and held in a variable the checks expand, so a failure prints
+# on one line (test-fail-margin.sh).
+LBB="$WORK/linebreak-bare.git"; git init -q --bare -b main "$LBB"
+LBC="$WORK/linebreak-clone"; git clone -q "$LBB" "$LBC" 2>/dev/null
+LBH="$WORK/linebreak-home"; mkdir -p "$LBH/hooks"; echo '{"hooks":{}}' > "$LBH/settings.json"
+printf 'echo base\n' > "$LBH/hooks/base.sh"
+LBO="$WORK/linebreak-other"
+_lb(){ env HOME="$HPE" HOOK_TESTS_RUNNING=1 SYNC_LOG_FILE="$WORK/linebreak-sync.log" SYNC_NO_HOOK_TESTS=1 SYNC_NO_SEND_TESTS=1 SYNC_NO_NOTIFY=1 SYNC_HOSTNAME=lbmac CLAUDE_HOME="$LBH" SYNC_REPO="$LBC" "$@" 2>&1; }
+_lb_other_sends(){   # $1 = a name under payload/hooks  $2 = its one line: the other Mac sends it
+  [ -d "$LBO" ] || git clone -q "$LBB" "$LBO" 2>/dev/null
+  git -C "$LBO" pull -q origin main 2>/dev/null
+  printf '%s\n' "$2" > "$LBO/payload/hooks/$1"
+  git -C "$LBO" add payload/hooks
+  git -C "$LBO" -c user.email=t@example.com -c user.name=t commit -q -m "the other Mac sends a hook"
+  git -C "$LBO" push -q origin HEAD:main
+}
+_lb bash "$SCRIPT" sync >/dev/null || true
+check "#3540 control: the line break fixture's first sync sends" "git -C '$LBB' rev-parse -q --verify main >/dev/null"
+lb_nl=$'two\nlines.sh'; lb_cr=$'car\rret.sh'; lb_ctl=$'bell\007.sh'
+lb_tab=$'tab\tname.sh'; lb_dash='-dash.sh'; lb_trail='trail.sh '; lb_bs='back\slash.sh'
+printf 'echo two lines\n' > "$LBH/hooks/$lb_nl"
+printf 'echo cr\n' > "$LBH/hooks/$lb_cr"
+printf 'echo bell\n' > "$LBH/hooks/$lb_ctl"
+printf 'echo tab\n' > "$LBH/hooks/$lb_tab"
+printf 'echo dash\n' > "$LBH/hooks/$lb_dash"
+printf 'echo trail\n' > "$LBH/hooks/$lb_trail"
+printf 'echo backslash\n' > "$LBH/hooks/$lb_bs"
+printf 'echo plain\n' > "$LBH/hooks/plain.sh"
+_lb_other_sends other1.sh 'echo from the other Mac'
+if out_lb1="$(_lb bash "$SCRIPT" pull)"; then rc_lb1=0; else rc_lb1=$?; fi
+dbg "plain pull over unsent files with awkward names: rc=$rc_lb1 $out_lb1"
+check "#3540 control: a plain pull receives, and keeps an unsent file with an ordinary name" \
+  "[ '$rc_lb1' -eq 0 ] && grep -qx 'echo from the other Mac' '$LBH/hooks/other1.sh' && grep -qx 'echo plain' '$LBH/hooks/plain.sh'"
+check "#3540 a plain pull keeps this Mac's unsent file whose name holds a line break" \
+  "grep -qx 'echo two lines' \"$LBH/hooks/\$lb_nl\""
+check "#3540 and one whose name holds a carriage return or another control character" \
+  "grep -qx 'echo cr' \"$LBH/hooks/\$lb_cr\" && grep -qx 'echo bell' \"$LBH/hooks/\$lb_ctl\""
+check "#3540 and says they are not carried, naming each on one line with the character written as an escape" \
+  "line_has \"\$out_lb1\" 'NOT carried' 'left exactly where' 'hooks/two.nlines\.sh' 'hooks/car.rret\.sh' 'hooks/bell.007\.sh' 'Rename each'"
+check "#3540 control: names with a tab, a leading dash, a trailing space or a backslash are kept, and held back as unsent edits" \
+  "grep -qx 'echo tab' \"$LBH/hooks/\$lb_tab\" && grep -qx 'echo dash' \"$LBH/hooks/\$lb_dash\" && grep -qx 'echo trail' \"$LBH/hooks/\$lb_trail\" && grep -qx 'echo backslash' \"$LBH/hooks/\$lb_bs\" && line_has \"\$out_lb1\" 'left them alone' 'hooks/-dash\.sh' 'hooks/back.slash\.sh'"
+check "#3540 and none of those four is named as not carried" \
+  "! printf '%s\n' \"\$out_lb1\" | grep 'NOT carried' | grep -qE 'hooks/(tab|-dash|trail|back)'"
+# The issue's own sequence: a refused send leaves its staged copies in the clone, and they are set
+# aside before an apply, as a held sync sets them aside. A name the sync does not carry was never
+# staged, so this Mac's copy is the only one, and the apply that follows still keeps it.
+mkdir -p "$LBH/hooks/run"; printf '{"cwd":"%s/projects/site"}\n' "$HP_BAD" > "$LBH/hooks/run/k.json"
+if out_lb2="$(_lb bash "$SCRIPT" send)"; then rc_lb2=0; else rc_lb2=$?; fi
+dbg "send held by the home path check: rc=$rc_lb2 $out_lb2"
+lb_left2="$(git -C "$LBC" status --porcelain --untracked-files=all -- payload 2>/dev/null || true)"
+dbg "what the held send staged: $lb_left2"
+check "#3540 control: the send is held, and leaves the files it staged in the clone" \
+  "[ '$rc_lb2' -ne 0 ] && grep -qE '^\?\? payload/hooks/plain\.sh$' <<< \"\$lb_left2\""
+check "#3540 and the send never staged a name holding a line break" \
+  "[ ! -e \"$LBC/payload/hooks/\$lb_nl\" ]"
+git -C "$LBC" checkout -q HEAD -- payload 2>/dev/null || true
+git -C "$LBC" clean -q -f -- payload 2>/dev/null || true
+rm -rf "$LBH/hooks/run"
+_lb_other_sends other2.sh 'echo from the other Mac again'
+if out_lb3="$(_lb bash "$SCRIPT" pull)"; then rc_lb3=0; else rc_lb3=$?; fi
+dbg "pull after the staged copies were set aside: rc=$rc_lb3 $out_lb3"
+check "#3540 with the staged copies set aside after a held send, the pull still keeps it" \
+  "[ '$rc_lb3' -eq 0 ] && grep -qx 'echo from the other Mac again' '$LBH/hooks/other2.sh' && grep -qx 'echo two lines' \"$LBH/hooks/\$lb_nl\""
+check "#3540 and no comparison fails on its name" "out_lacks \"\$out_lb3\" 'newline in string'"
+# A send that goes out carries everything else and never the name it cannot carry.
+if out_lb4="$(_lb bash "$SCRIPT" sync)"; then rc_lb4=0; else rc_lb4=$?; fi
+dbg "a sync that sends: rc=$rc_lb4 $out_lb4"
+lb_tree4="$(git -C "$LBB" ls-tree -r --name-only main -- payload/hooks 2>/dev/null || true)"
+check "#3540 a sync sends the ordinary files and never the one whose name holds a line break" \
+  "[ '$rc_lb4' -eq 0 ] && grep -q '^payload/hooks/plain\.sh$' <<< \"\$lb_tree4\" && ! grep -q 'lines\.sh' <<< \"\$lb_tree4\""
+check "#3540 and it is still on this Mac afterwards" "grep -qx 'echo two lines' \"$LBH/hooks/\$lb_nl\""
+# A copy the shared repo holds under such a name, put there by an older version, is never received,
+# so it can neither replace this Mac's copy nor be removed again by the next apply, and it is said.
+lb_in=$'in\ncoming.sh'
+_lb_other_sends "$lb_in" 'echo from an older version'
+if out_lb5="$(_lb bash "$SCRIPT" pull)"; then rc_lb5=0; else rc_lb5=$?; fi
+dbg "pull with such a name arriving: rc=$rc_lb5 $out_lb5"
+check "#3540 a name the shared repo holds with a line break in it is not received, and the pull says so" \
+  "[ '$rc_lb5' -eq 0 ] && [ ! -e \"$LBH/hooks/\$lb_in\" ] && line_has \"\$out_lb5\" 'NOT received' 'hooks/in.ncoming\.sh'"
+# The comparison that decides whether a set aside copy still holds anything, given a live file whose
+# name holds a backslash (claude-config#3540). It took that name as awk -v, which reads a backslash as
+# an escape (and refuses a line break outright, "newline in string"), so it read no live file and
+# counted every line of the copy as only there. A copy that is the live file re-wrapped holds nothing.
+lb_bsw='wrap\name.md'
+mkdir -p "$LBH/agents"; printf 'the same words wrapped again\n' > "$LBH/agents/$lb_bsw"
+printf 'the same words\nwrapped again\n' > "$LBH/agents/$lb_bsw.conflict-lbmac"
+out_lb6="$(_lb bash "$SCRIPT" status)"
+dbg "status with uncarried names and a re-wrapped conflict copy: $out_lb6"
+check "#3540 status names both, under its own heading" \
+  "line_has \"\$out_lb6\" 'never sent and never removed' 'hooks/two.nlines\.sh' && line_has \"\$out_lb6\" 'never received' 'hooks/in.ncoming\.sh'"
+check "#3540 a conflict copy beside a live file whose name holds a backslash is compared with that file" \
+  "line_has \"\$out_lb6\" 'wrap.name\.md\.conflict-lbmac' 'nothing in it is missing from the live file' && out_lacks \"\$out_lb6\" 'wrap.name\.md\.conflict-lbmac.*STILL only here'"
+rm -f "$LBH/agents/$lb_bsw" "$LBH/agents/$lb_bsw.conflict-lbmac"
 rm -rf "$HPH/hooks/run"
 # A check that could not run judged nothing, so the send is refused and says so, never passed
 # (L98): a copy of the tool with no check beside it, without git, where every file is being sent.
@@ -16277,6 +16513,13 @@ if [ "\${CI_STATE:-}" = "ratelimited" ]; then
   esac
   exit 1
 fi
+# A 502, logged as gh 2.89 logs one under GH_DEBUG=api, so the allowance helper reads its status.
+if [ "\${CI_STATE:-}" = "server502" ]; then
+  . "${SCRIPT%/*}/payload/hooks/gh-allowance-fixtures/fake-log.sh"
+  GHA_FAKE_STATUS="502 Bad Gateway" gha_fake_log core 4000
+  echo "gh: Server Error (HTTP 502)" >&2
+  exit 1
+fi
 printf '%s\n' "\$CI_STATE"
 STUB
 chmod +x "$CIBIN/gh"
@@ -16310,6 +16553,9 @@ CI_REG="$WORK/ci-clone-registry"; : > "$CI_REG"
 # is lost, so each publish records whether it landed, and one check at the end of the section reads
 # the record.
 ci_publish_a(){   # ci_publish_a <text> -> a commit making from-A.sh hold that text lands on the shared main
+  # Each publish asked is recorded before it is tried, so the check counts what the cases asked for
+  # rather than a number written down, and a publish that ended before saying how it went is seen.
+  printf 'asked %s\n' "$1" >> "$WORK/ci-publish.log"
   printf '%s\n' "$1" > "$WORK/ci-from-A.sh"
   # To stderr, so a FAIL it prints is seen in the run's log rather than captured as B's output.
   if fixture_land "$CIA" hooks/from-A.sh "$WORK/ci-from-A.sh" >&2; then
@@ -16436,6 +16682,78 @@ check "#593 an HTTP 429 is read as a rate limit, and as the short secondary kind
 out_rl4="$(CI_RL_KIND=other403 CI_RESET="$_rl_reset" ci_case ratelimited4 ratelimited)"
 check "#593 a 403 that is not a rate limit is not called one" \
   "case \"\$out_rl4\" in *'rate limit'*) false ;; *'could not read whether'*) true ;; *) false ;; esac"
+
+# THE ALLOWANCE FLOOR (claude-config#4841). The watcher's verdict reads go through
+# lib/gh-allowance.sh, so a run that has already seen the account's allowance fall under the floor
+# kept for merges asks GitHub nothing more and says so, rather than spending the reserve one commit
+# at a time. The run is held here by a call made through the helper first, under the same GHA_RUN,
+# with a stand in gh that answers as gh does under GH_DEBUG=api with 100 of 5000 left.
+_gha_dir="$WORK/ci-gha-state"; mkdir -p "$_gha_dir"
+cat > "$WORK/ci-low-gh" <<STUB
+#!/usr/bin/env bash
+. "${SCRIPT%/*}/payload/hooks/gh-allowance-fixtures/fake-log.sh"
+gha_fake_log core 100
+printf '[]\n'
+STUB
+chmod +x "$WORK/ci-low-gh"
+GH_ALLOWANCE_GH="$WORK/ci-low-gh" GH_ALLOWANCE_STATE_DIR="$_gha_dir" GHA_RUN=ci-held \
+  bash "${SCRIPT%/*}/payload/hooks/lib/gh-allowance.sh" call api user >/dev/null 2>&1
+check "#4841 the fixture really holds the run (its stop is recorded)" \
+  "[ -f '$_gha_dir/gh-allowance-stop.ci-held' ]"
+: > "$CI_CALLS"
+out_floor="$(GH_ALLOWANCE_STATE_DIR="$_gha_dir" GHA_RUN=ci-held ci_case floor success)"
+dbg "#4841 allowance floor: $out_floor"
+check "#4841 a run held at the allowance floor does not ask GitHub for the verdict" \
+  "! grep -q 'check-runs' '$CI_CALLS'"
+check "#4841 so the head is not applied on a verdict nobody read" "! ci_applied floor"
+check "#4841 and it names the allowance floor as the cause, not gh's login" \
+  "case \"\$out_floor\" in *'allowance'*'floor'*) true ;; *) false ;; esac"
+check "#4841 and it is the unreadable outcome, on the same clock as a rate limit" \
+  "case \"\$out_floor\" in *'SEND-OUTCOME ci-unreadable'*) true ;; *) false ;; esac"
+# The control: the same tick in a run nobody held reads the verdict and applies a green head, so
+# the refusal above is the floor's and not the fixture's.
+: > "$CI_CALLS"
+out_floor_ok="$(GH_ALLOWANCE_STATE_DIR="$_gha_dir" GHA_RUN=ci-free ci_case floor-free success)"
+check "#4841 a run not held reads the verdict through the helper and applies a green head" \
+  "grep -q 'check-runs' '$CI_CALLS' && ci_applied floor-free"
+# status, in the held run, on the clone the floor left behind main: the line saying it is behind
+# names the floor and the allowance left, and sends nobody to check a login that is fine.
+out_floor_st="$(GH_ALLOWANCE_STATE_DIR="$_gha_dir" GHA_RUN=ci-held CI_STATE=success SYNC_GH="$CIBIN/gh" \
+  SYNC_REPO_SLUG="$CI_SLUG" SYNC_CLONE_REGISTRY="$CI_REG" CLAUDE_HOME="$(ci_home floor)" SYNC_REPO="$(ci_repo floor)" \
+  SYNC_NO_NOTIFY=1 bash "$SCRIPT" status 2>&1)"
+dbg "#4841 allowance floor, status: $out_floor_st"
+check "#4841 status says the allowance floor held the read of whether main's commits passed" \
+  "case \"\$out_floor_st\" in *'behind main'*'allowance floor'*'100 of 5000'*) true ;; *) false ;; esac"
+check "#4841 and sends nobody to check gh's login for it" \
+  "case \"\$out_floor_st\" in *'Check that gh is installed and logged in'*) false ;; *) true ;; esac"
+# The run is more than a process id, which the system hands out again: a stop an older process left
+# under the id alone does not hold the claude-sync that is given the same id. The driver files that
+# stop under its own process id and then becomes claude-sync, so the two ids are one.
+cat > "$WORK/ci-reuse.sh" <<DRV
+#!/usr/bin/env bash
+printf '9999999999\tan older process\n' > "$_gha_dir/gh-allowance-stop.claude-sync_\$\$"
+exec bash "$SCRIPT" "\$@"
+DRV
+: > "$CI_CALLS"
+out_reuse="$(unset GHA_RUN; GH_ALLOWANCE_STATE_DIR="$_gha_dir" SCRIPT="$WORK/ci-reuse.sh" ci_case reuse success)"
+dbg "#4841 a reused process id: $out_reuse"
+check "#4841 a stop filed under a process id alone does not hold the claude-sync given that id" \
+  "grep -q 'check-runs' '$CI_CALLS' && ci_applied reuse"
+# The verdict read is made once per commit of a walk, so a server error there is never tried again
+# after a sleep inside the sync, nor waited on for a reset (#4830): the helper's retries are off for
+# it. The sleep is a stand in that records what it was asked for, so nothing here waits.
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$1" >> "%s"\n' "$WORK/ci-5xx-sleeps" > "$WORK/ci-5xx-sleep"
+chmod +x "$WORK/ci-5xx-sleep"
+: > "$CI_CALLS"; : > "$WORK/ci-5xx-sleeps"
+out_5xx="$(GH_ALLOWANCE_SLEEP="$WORK/ci-5xx-sleep" GH_ALLOWANCE_WAIT=1 \
+  GH_ALLOWANCE_STATE_DIR="$_gha_dir" GHA_RUN=ci-5xx ci_case server5xx server502)"
+dbg "#4830 a 502 on the verdict read: $out_5xx"
+check "#4830 the fixture really answers the verdict read with a 502" "grep -q 'check-runs' '$CI_CALLS'"
+check "#4830 a 502 on the verdict read is never slept on and tried again inside the sync" \
+  "[ ! -s '$WORK/ci-5xx-sleeps' ]"
+check "#4830 so each commit's verdict is asked once" \
+  "[ \"\$(grep -c 'check-runs' '$CI_CALLS')\" = \"\$(sort -u '$CI_CALLS' | grep -c 'check-runs')\" ]"
+check "#4830 and the head is not applied on a verdict nobody read" "! ci_applied server5xx"
 
 # AN UNREADABLE VERDICT MUST NOT BLOCK FOR EVER (claude-config#327). Failing closed is right while
 # the answer might still arrive, and wrong once it is clear no answer is coming: gh not logged in,
@@ -16668,10 +16986,10 @@ rm -f "$(ci_repo red)/.ci-red-since"
 out_rdstk2="$(CLAUDE_HOME="$(ci_home red)" SYNC_REPO="$(ci_repo red)" SYNC_NO_NOTIFY=1 bash "$SCRIPT" stuck 2>&1 || true)"
 check "#391 and says nothing at all once there is no record" \
   "[ -z \"\$out_rdstk2\" ]"
-# The record ci_publish_a keeps: 15 cases and the two clock commits, every one on the shared main
-# when it was published, so no refusal above passed on a commit that was never there (#2460).
-check "#2460 every commit A published reached the shared main, all 17 of them" \
-  "[ \"\$(grep -c '^landed ' '$WORK/ci-publish.log')\" -eq 17 ] && ! grep -q '^MISSING ' '$WORK/ci-publish.log'"
+# The record ci_publish_a keeps: each case's commit and the two clock commits, every one on the
+# shared main when it was published, so no refusal above passed on a commit that was never there (#2460).
+check "#2460 every commit A published reached the shared main, as many as the cases asked for" \
+  "[ \"\$(grep -c '^asked ' '$WORK/ci-publish.log')\" -gt 0 ] && [ \"\$(grep -c '^landed ' '$WORK/ci-publish.log')\" -eq \"\$(grep -c '^asked ' '$WORK/ci-publish.log')\" ] && ! grep -q '^MISSING ' '$WORK/ci-publish.log'"
 
 section "== the Mac that SENT a commit learns when its tests failed (#340) =="
 # needs: only a commit CI has passed is applied automatically
@@ -20095,7 +20413,7 @@ echo '{"hooks":{}}' > "$RT20H/settings.json"; printf '# rules\n' > "$RT20H/CLAUD
 rt20_src="$(cd "$(dirname "$SCRIPT")" && pwd)/payload/hooks"
 cp "$rt20_src/test-run-all-tests-real-tree.sh" "$rt20_src/run-all-tests.sh" "$RT20H/hooks/"
 python3 "$rt20_src/lib/install-hook-libs.py" "$rt20_src/lib" "$RT20H/hooks/lib" suite-deadline.sh suite-isolation.sh \
-  recorded-pid.sh repo-files.sh whole-number.sh load-average.sh checkout-root.sh >/dev/null \
+  recorded-pid.sh repo-files.sh whole-number.sh load-average.sh checkout-root.sh run-clock.sh >/dev/null \
   || bad "#2204 the runner's helpers could not be installed into the #2020 home"
 mkskill "$RT20H/skills/milestone/SKILL.md" 'a skill holding a suite'
 printf '#!/usr/bin/env bash\necho "SUITE-RESULT passed=1 failed=0"\n' > "$RT20H/skills/milestone/test-ms.sh"

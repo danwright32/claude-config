@@ -10,7 +10,7 @@ import { ghArgs, mergeHelperArgs } from './gh.ts'
 import { GOAL_TIMEOUT_MS, goalCached } from './goal.ts'
 import { sendTwice } from './send.ts'
 import { ghRepo, githubRepo, linkRepo, repoName } from './repo.ts'
-import { branchAt } from './branch.ts'
+import { branchAt, branchCache } from './branch.ts'
 import { workingTree } from './tree.ts'
 import { callShell, commandWrites, pipelineIn } from './writes.ts'
 import { pythonText } from './code.ts'
@@ -279,6 +279,10 @@ const atTurnStart = async ($: EngineInterface, turnStart: number) => {
 let passes: Promise<void> = Promise.resolve()
 const onePass = (fn: () => Promise<void>) => (passes = passes.then(fn, fn))
 
+// Where each checkout stands, kept for as long as this module is loaded and shared by every mod's
+// ask, since each mod's $ is built apart (hooks/branch.ts).
+const branches = branchCache()
+
 export const register: Register = (on, options) => {
   // Read from the options each time the module loads, never kept in a session (#1012).
   const isAppleTerminalTrusted = appleTerminalTrusted(options)
@@ -335,8 +339,12 @@ export const register: Register = (on, options) => {
       },
       commands: async ({ command }) => commands(command),
       // Read as the shell the call runs in reads it (#1834), found from the session's environment.
-      writes: async ({ command, cwd, home }) =>
-        commandWrites(command, cwd, home, callShell({ CLAUDE_CODE_SHELL: await built.env.get('CLAUDE_CODE_SHELL'), SHELL: await built.env.get('SHELL') })),
+      // The two reads are asked together: each is a turn on the session's one hooks worker, and
+      // asked in turn the noun waits behind other mods' work twice (#4469).
+      writes: async ({ command, cwd, home }) => {
+        const [CLAUDE_CODE_SHELL, SHELL] = await Promise.all([built.env.get('CLAUDE_CODE_SHELL'), built.env.get('SHELL')])
+        return commandWrites(command, cwd, home, callShell({ CLAUDE_CODE_SHELL, SHELL }))
+      },
       git: async ({ words, env }) => git(words, env),
       gh: async ({ words }) => ghArgs(words),
       mergeHelper: async command => mergeHelperArgs(command),
@@ -376,6 +384,7 @@ export const register: Register = (on, options) => {
           path,
           p => workingTree(p, dir => built.fs.exists(`${dir === '/' ? '' : dir}/.git`)),
           argv => built.process.run(argv, { timeoutMs: 3_000 }),
+          { disk: { read: p => built.fs.read(p), exists: p => built.fs.exists(p), kind: async p => (await built.fs.stat(p)).kind }, cache: branches },
         ),
       ghRepo: async ({ spelling }) => ghRepo(spelling),
       linkRepo: async ({ link }) => linkRepo(link),

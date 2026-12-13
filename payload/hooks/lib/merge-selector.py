@@ -17,8 +17,18 @@
 #             repository flag gh cannot read, repo (a value that is not [HOST/]OWNER/REPO) and norepo
 #             (no value at all), claude-config#1186; and for a GraphQL document read from a file
 #             (claude-config#4360), filedoc (it merges a pull request) and nofile (the file could
-#             not be read)
-#   detail  for untold, the words concerned (the endpoint, the file), for the sentence a gate says
+#             not be read); and address, for a call that names a merge and is sent to an address
+#             nothing here can place (claude-config#4599); and for a merge naming no repository
+#             itself whose GH_REPO cannot be told (claude-config#4873), envempty (it is set to
+#             nothing), envfill (the shell fills its value in), envrepo (its value is no repository
+#             gh can read), envdrop (a word after it may keep it from gh), envset (it is set
+#             elsewhere in the line), envappend (it is written GH_REPO+=, which adds to a value
+#             the command does not show) and envunread (the setting could not be found among the
+#             command's words); and hostappend, for a merge with GH_HOST+= written in front,
+#             which adds to a host the command does not show; and apirepo, for a merge through
+#             gh api carrying a repository flag after `api`, which gh api does not take
+#   detail  for untold, the words concerned (the endpoint, the file, the address gh would
+#             request), for the sentence a gate says
 #
 # The line is printed once, at the end, and a run that finished exits 0. A run that ends without
 # the line, or with any other exit status, is read by mt__read_selector as a reader that stopped,
@@ -45,6 +55,7 @@ import os
 import re
 import stat
 import sys
+import urllib.parse
 
 # A word of the command that is not UTF-8 arrives as text that cannot be encoded again, and the
 # answer that names it is still printed, with a mark where that text was.
@@ -105,6 +116,83 @@ def repo_flag_problem(value):
 
 def untold_repo(problem, value):
     return {"route": "untold", "why": problem, "detail": value or ""}
+
+
+# ---- GH_REPO -----------------------------------------------------------------------------------
+# gh merges in the repository GH_REPO names whenever the command names none itself: gh pr merge with
+# no repository flag and no link, and gh api on an endpoint written with gh's placeholders (measured
+# on gh 2.88.1; the flag wins over it, a link wins over both, and an endpoint naming its repository
+# and a GraphQL merge are not moved by it). Read as naming no repository, such a merge would be
+# judged as the folder's pull request while gh merges another's (claude-config#4873).
+#
+# The command arrives from its own name on, past its settings, so lib/merge-target.sh writes the
+# setting that reaches gh back in front of it (mt__env_repo_front): GH_REPO=<value>, or, when
+# whether one reaches gh cannot be told, MT_GH_REPO_UNTOLD=<kind>:<what> (drop and the word that
+# may keep it from gh, set, fill, repo for a value that cannot be written here, append, unread).
+# Only words written in front of the command are read here, so a word of gh's own that spells a
+# setting is never one.
+SETTING = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)(\+?)=(.*)$", re.S)
+ENV_UNTOLD = {"drop": "envdrop", "set": "envset", "repo": "envrepo", "fill": "envfill", "append": "envappend"}
+# What a repository gh can read is spelled with: an owner and a name, a host, an address. A value
+# holding anything else is not read as one, whatever gh would make of it.
+ENV_SPELLING = re.compile(r"^[A-Za-z0-9_.:/@-]+$")
+
+
+def env_repo(words):
+    """(GH_REPO's value as written in front of the command, or MISSING; the MT_GH_REPO_UNTOLD
+    written there, or None). GH_REPO+= adds to a GH_REPO the command does not show, so it is one
+    that cannot be told (append) wherever it stands among them."""
+    value, untold, appended = MISSING, None, False
+    for w in words:
+        m = SETTING.match(w)
+        if not m:
+            break
+        if m.group(1) == "GH_REPO":
+            if m.group(2):
+                appended = True
+            else:
+                value = m.group(3)
+        elif m.group(1) == "MT_GH_REPO_UNTOLD" and not m.group(2):
+            untold = m.group(3)
+    return value, untold or ("append:" if appended else None)
+
+
+def host_appended(words):
+    """Whether GH_HOST+= stands among the settings written in front of the command, as itself or as
+    lib/merge-target.sh marks it there (MT_GH_HOST_UNTOLD, mt__env_host_front). It adds to whatever
+    GH_HOST holds in the session, which the command does not show, and gh sends every call that
+    names no host of its own to the host GH_HOST names, so a merge behind it is one whose host
+    cannot be told, whatever repository it names."""
+    for w in words:
+        m = SETTING.match(w)
+        if not m:
+            return False
+        if (m.group(1) == "GH_HOST" and m.group(2)) or (m.group(1) == "MT_GH_HOST_UNTOLD" and not m.group(2)):
+            return True
+    return False
+
+
+def from_env(found, env):
+    """found, with the repository GH_REPO gives a merge that names none itself, or the refusal of one
+    whose GH_REPO cannot be told: one that may not reach gh, one the shell fills in as it runs, one
+    that is no repository gh can read, and an empty one. gh reads an empty GH_REPO as none and
+    merges in the folder's, but an empty value is also what a variable never filled in leaves, so
+    it is refused with the rest."""
+    value, untold = env
+    if not found or found.get("route") not in ("pr", "rest") or found.get("repo"):
+        return found
+    if untold is not None:
+        kind, _, what = untold.partition(":")
+        return untold_repo(ENV_UNTOLD.get(kind, "envunread"), what)
+    if value is MISSING:
+        return found
+    if value == "":
+        return untold_repo("envempty", "")
+    if "$" in value or "`" in value or value.startswith("~"):
+        return untold_repo("envfill", value)
+    if not ENV_SPELLING.match(value) or repo_flag_problem(value):
+        return untold_repo("envrepo", value)
+    return dict(found, repo=norm(value))
 
 
 # ---- gh pr merge -------------------------------------------------------------------------------
@@ -286,8 +374,8 @@ def args_after(doc, i):
 
 
 def operations(doc):
-    """The document's operations and their top level fields, as scope-modes nobuild.ts operations()
-    reads them, each field with the text of its arguments."""
+    """The document's operations and their top level fields, as operations() in mod-kit's
+    hooks/apimerge.ts reads them, each field with the text of its arguments."""
     out = []
     depth = parens = 0
     pending = None
@@ -353,14 +441,39 @@ def arg_value(args, name, variables):
     return None
 
 
-def read_api(front, after):
+def api_repo_flag(after):
+    """(the first repository flag written after `api`, as written, or None; the words without any).
+    Read as gh pr reads one: -R and --repo take the next word, --repo=x and -Rx carry theirs."""
+    flagged, stripped = None, []
+    j, n = 0, len(after)
+    while j < n:
+        a = after[j]
+        if a in ("-R", "--repo"):
+            flagged = flagged or (a + " " + after[j + 1] if j + 1 < n else a)
+            j += 2
+            continue
+        if a.startswith("--repo=") or (a.startswith("-R") and len(a) > 2):
+            flagged = flagged or a
+        else:
+            stripped.append(a)
+        j += 1
+    return flagged, stripped
+
+
+def read_api(front, after, env):
     """The merge a gh api call makes, as read_api_route reads it from the flags written in front of
-    `api` and the words after it, held to a repository flag in front (claude-config#1186). gh api
-    takes no -R and refuses a call carrying one, but the overnight judge reads one in front as
-    naming the repository of an endpoint written with gh's placeholders, and the shared table holds
-    the two to one answer: that repository when gh can read it, a refusal when it cannot. Only one in
-    front counts, because after `api` both read -R as taking no value, its value as the endpoint,
-    and the call as no merge."""
+    `api` and the words after it, held to a repository flag in front (claude-config#1186) and to
+    GH_REPO (from_env). gh api takes no -R and refuses a call carrying one, but the overnight judge
+    reads one in front as naming the repository of an endpoint written with gh's placeholders, and
+    the shared table holds the two to one answer: that repository when gh can read it, a refusal
+    when it cannot.
+
+    A repository flag AFTER `api` is read two ways, since nothing says which a later gh would
+    choose: as the words stand, where -R takes no value and the word after it is the endpoint, and
+    with the flag and its value taken out. A call that merges under either is a merge whose
+    repository cannot be told (claude-config#4873), so no call read as a merge without this is
+    read as none with it."""
+    flagged, stripped = api_repo_flag(after)
     named, rest = MISSING, []
     j, n = 0, len(front)
     while j < n:
@@ -377,11 +490,15 @@ def read_api(front, after):
             rest.append(a)
         j += 1
     found = read_api_route(rest + list(after), named)
+    if flagged is not None:
+        if found or read_api_route(rest + stripped, named):
+            return untold_repo("apirepo", flagged)
+        return None
     if found and named is not MISSING:
         problem = repo_flag_problem(named)
         if problem:
             return untold_repo(problem, named)
-    return found
+    return from_env(found, env)
 
 
 # ---- a document gh reads from a file -------------------------------------------------------------
@@ -519,6 +636,198 @@ def named_document(flags, fields, has_input):
     return file_document(name, body)
 
 
+# ---- where gh sends a gh api call ----------------------------------------------------------------
+# gh sends a call wherever its address leads, so what a call does is read from the address gh
+# requests, never from one spelling of it (claude-config#4599). Measured on gh 2.89.0, and held to
+# the real gh by test-merge-target.sh, which asks it for each spelling against a closed port:
+# The bare word graphql is the host's GraphQL address, and the one spelling gh sends as GraphQL
+# itself, with every field but the query a variable. An address holding :// is requested as
+# written, whatever --hostname says, its scheme in lower case. Anything else is put after the
+# host's REST prefix, less one leading slash, so /graphql is GitHub's GraphQL address too, with its
+# fields left as the body's own keys. {owner}, {repo}, {branch} and their :name forms are filled in
+# from the checkout first, so an address holding one outside repos/{owner}/{repo} ends wherever
+# that checkout says.
+# What GitHub's servers make of a path that is not written exactly (capitals, a trailing slash,
+# an escape, a dot segment, a second slash, a backslash, punctuation after the word, another host
+# or port) is not measured, since asking them is a request to GitHub. So an address is PLACED only when it is exactly GitHub's GraphQL
+# address or a plainly written merge endpoint, and one that could be either under a looser
+# reading is unplaced: a call sent there is refused when it names a merge.
+GITHUB_GRAPHQL = ("https", "api.github.com", "/graphql")
+FILLED = re.compile(r":(?:owner|repo|branch)\b|\{(?:owner|repo|branch)\}")
+# Stand ins for a placeholder in a path: the branch's, which may hold slashes, and a name's.
+BRANCH_MARK, NAME_MARK = "\x00", "\x01"
+NAME = r"(?!\.{1,2}/)(?:[A-Za-z0-9._-]+|\{owner\}|:owner|\{repo\}|:repo)"
+PLAIN_MERGE = re.compile(r"^(?:/api/v3)?/repos/" + NAME + "/" + NAME + r"/pulls/[0-9]+/merge/?$")
+
+
+def api_bases(host):
+    """The REST prefix and the GraphQL address gh uses for --hostname's value, as written."""
+    h = host.lower()
+    if h == "github.localhost":
+        return "http://api.%s/" % host, "http://api.%s/graphql" % host
+    if h == "github.com" or h.endswith((".github.com", ".ghe.com")):
+        return "https://api.%s/" % host, "https://api.%s/graphql" % host
+    return "https://%s/api/v3/" % host, "https://%s/api/graphql" % host
+
+
+def requested(endpoint, host):
+    """The address gh requests for an endpoint, its placeholders left as written. gh sends a
+    backslash in a path as its escape."""
+    rest, graphql = api_bases(host or "github.com")
+    if endpoint == "graphql":
+        return graphql
+    endpoint = endpoint.replace("\\", "%5C")
+    if "://" in endpoint:
+        scheme, after = endpoint.split("://", 1)
+        return scheme.lower() + "://" + after
+    return rest + (endpoint[1:] if endpoint.startswith("/") else endpoint)
+
+
+def url_parts(url):
+    """An address as (scheme, authority, path), its query and fragment left out."""
+    scheme, after = url.split("://", 1)
+    cut = min([k for k in (after.find(c) for c in "/?#") if k != -1] or [len(after)])
+    return scheme, after[:cut], re.split(r"[?#]", after[cut:], maxsplit=1)[0]
+
+
+def loose_segments(path):
+    """The path's segments as a server reading it loosely might take them: escapes undone,
+    capitals lowered, a backslash taken as a slash, spaces at an edge dropped, and empty and dot
+    segments resolved. A placeholder gh fills in is a mark, but for {owner} and {repo} standing
+    whole where repos/{owner}/{repo} has them, which name a repository and nothing else. None for
+    a path whose escapes are nested deeper than this undoes, which was read to no end."""
+    text = FILLED.sub(lambda m: BRANCH_MARK if "branch" in m.group(0) else NAME_MARK, path)
+    for _ in range(8):
+        text = urllib.parse.unquote(text)
+    if urllib.parse.unquote(text) != text:
+        return None
+    segs = []
+    for seg in text.lower().replace("\\", "/").split("/"):
+        seg = seg.strip()
+        if seg == "..":
+            del segs[-1:]
+        elif seg not in ("", "."):
+            segs.append(seg)
+    return ["{}" if seg == NAME_MARK and "repos" in segs[max(i - 2, 0):i] else seg
+            for i, seg in enumerate(segs)]
+
+
+def filled(seg):
+    """Whether a loosely read segment holds a placeholder, and so is whatever the checkout says."""
+    return BRANCH_MARK in seg or NAME_MARK in seg
+
+
+def could_be(seg, word):
+    """Whether a loosely read segment may be `word` to a server: the word, the word with anything
+    but a letter or a digit after it (a format after a dot, a parameter after a semicolon), or a
+    segment holding a placeholder."""
+    return (seg.startswith(word) and not seg[len(word):len(word) + 1].isalnum()) or filled(seg)
+
+
+def could_be_number(seg):
+    """The same for a pull request's number: digits, with anything but a letter or a digit after
+    them, or a segment holding a placeholder."""
+    digits = re.match(r"[0-9]+", seg)
+    return bool(digits and not seg[digits.end():digits.end() + 1].isalnum()) or filled(seg)
+
+
+def api_address(endpoint, host):
+    """Where gh sends the call and what may stand there: the address, then for GitHub's GraphQL
+    address and for a pull request's merge endpoint each "placed" (it is exactly that), "unplaced"
+    (a looser reading of the address could be that) or "" (it is not that)."""
+    url = requested(endpoint, host)
+    scheme, authority, path = url_parts(url)
+    segs = loose_segments(path)
+    if segs is None:
+        # A path not read to its end may be either one, and holding an escape it is exactly neither.
+        return {"url": url, "graphql": "unplaced", "merge": "unplaced"}
+    graphql = merge = ""
+    if (scheme, authority.lower(), path) == GITHUB_GRAPHQL:
+        graphql = "placed"
+    elif segs and could_be(segs[-1], "graphql"):
+        graphql = "unplaced"
+    if PLAIN_MERGE.match(path):
+        merge = "placed"
+    elif len(segs) >= 3 and could_be(segs[-3], "pulls") and could_be(segs[-1], "merge") \
+            and could_be_number(segs[-2]):
+        merge = "unplaced"
+    elif segs and BRANCH_MARK in segs[-1] and "pulls" in segs[:-1]:
+        # A branch's name may hold slashes, so one filled in last may be the number and the word.
+        merge = "unplaced"
+    return {"url": url, "graphql": graphql, "merge": merge}
+
+
+def sent_variables(sent, grouped):
+    """The variables gh sends with a document. Sent by the bare word graphql, every field but the
+    query is one. Any other spelling leaves the fields as the body's own keys, so only a field
+    written under variables[...] is a variable, and a variables field of its own is one string
+    nothing here reads."""
+    if grouped:
+        return {k: v for k, v in sent.items() if k != "query"}
+    if "variables" in sent:
+        return {}
+    out = {}
+    for key, value in sent.items():
+        m = re.match(r"^variables\[([^\[\]]+)\](.*)$", key)
+        if m:
+            out[m.group(1) + m.group(2)] = value
+    return out
+
+
+def read_graphql(flags, fields, has_input, sent, grouped):
+    """The merge a call sent to GitHub's GraphQL address makes, from its document."""
+    # The document, from its query field, as mod-kit's queryOf reads it: none from --input, or
+    # from a file through -F query=@file.
+    query = None
+    if not has_input:
+        q = [(k, v) for k, v in fields if v.startswith("query=")]
+        if q:
+            k, v = q[-1]
+            v = v[len("query="):]
+            query = None if (k in ("-F", "--field") and v.startswith("@")) else v
+    if query is None:
+        if READ_DOCS:
+            return named_document(flags, fields, has_input)
+        detail = ""
+        for k, v in fields:
+            if v.startswith("query="):
+                detail = v[len("query="):]
+        return {"route": "untold", "why": "doc", "detail": detail or ("--input" if has_input else "")}
+    merges = []
+    for op in operations(query):
+        if op["kind"] != "mutation":
+            continue
+        if op["spreads"]:
+            return {"route": "untold", "why": "spread"}
+        merges.extend(f for f in op["fields"] if PR_MERGE_MUTATION.match(f[0]))
+    if not merges:
+        return None
+    if len(merges) > 1:
+        return {"route": "untold", "why": "many"}
+    variables = sent_variables(sent, grouped)
+    node = arg_value(merges[0][1], "pullRequestId", variables)
+    if not node:
+        return {"route": "untold", "why": "noid", "detail": merges[0][0]}
+    pin = arg_value(merges[0][1], "expectedHeadOid", variables) or ""
+    return {"route": "graphql", "node": node, "pin": pin}
+
+
+def read_unplaced(flags, fields, has_input, url):
+    """The answer for a call sent where a GraphQL address may stand and nothing here can say: an
+    untold merge when what it sends names one, None when it names none. What stands there, and
+    how it reads the body, are both unknown, so a name is looked for as plain text in every
+    field, and a document from a file is read as it is for GitHub's own address. One that cannot
+    be read keeps the refusal that says so."""
+    if any(merge_name_in(v) for _, v in fields):
+        return {"route": "untold", "why": "address", "detail": url}
+    if not has_input and not any(k in ("-F", "--field") and v.startswith("query=@") for k, v in fields):
+        return None
+    found = read_graphql(flags, fields, has_input, {}, False)
+    if found and found.get("why") == "filedoc":
+        return {"route": "untold", "why": "address", "detail": url}
+    return found
+
+
 def read_api_route(args, named):
     flags, plain = api_flags(args)
     endpoint = plain[0] if plain else ""
@@ -526,8 +835,10 @@ def read_api_route(args, named):
     has_input = any(k == "--input" for k, _ in flags)
     methods = [v for k, v in flags if k in ("-X", "--method") and isinstance(v, str)]
     method = methods[-1].upper() if methods else ("POST" if fields or has_input else "GET")
-    host = [v for k, v in flags if k == "--hostname" and isinstance(v, str)]
-    host = host[-1].lower() if host else ""
+    named_host = [v for k, v in flags if k == "--hostname" and isinstance(v, str)]
+    named_host = named_host[-1] if named_host else ""
+    # An address written whole names its own host, and --hostname says nothing about it.
+    host = "" if "://" in endpoint else named_host.lower()
     # Each field as the variable or parameter it sends; a -F value read from a file is unknown.
     sent = {}
     for k, v in fields:
@@ -536,46 +847,22 @@ def read_api_route(args, named):
         key, value = v.split("=", 1)
         sent[key] = None if (k in ("-F", "--field") and value.startswith("@")) else value
 
-    if endpoint == "graphql":
-        # The document, from its query field, as mod-kit's queryOf reads it: none from --input, or
-        # from a file through -F query=@file.
-        query = None
-        if not has_input:
-            q = [(k, v) for k, v in fields if v.startswith("query=")]
-            if q:
-                k, v = q[-1]
-                v = v[len("query="):]
-                query = None if (k in ("-F", "--field") and v.startswith("@")) else v
-        if query is None:
-            if READ_DOCS:
-                return named_document(flags, fields, has_input)
-            detail = ""
-            for k, v in fields:
-                if v.startswith("query="):
-                    detail = v[len("query="):]
-            return {"route": "untold", "why": "doc", "detail": detail or ("--input" if has_input else "")}
-        merges = []
-        for op in operations(query):
-            if op["kind"] != "mutation":
-                continue
-            if op["spreads"]:
-                return {"route": "untold", "why": "spread"}
-            merges.extend(f for f in op["fields"] if PR_MERGE_MUTATION.match(f[0]))
-        if not merges:
-            return None
-        if len(merges) > 1:
-            return {"route": "untold", "why": "many"}
-        variables = {k: v for k, v in sent.items() if k != "query"}
-        node = arg_value(merges[0][1], "pullRequestId", variables)
-        if not node:
-            return {"route": "untold", "why": "noid", "detail": merges[0][0]}
-        pin = arg_value(merges[0][1], "expectedHeadOid", variables) or ""
-        return {"route": "graphql", "node": node, "pin": pin}
+    where = api_address(endpoint, named_host)
+    if where["graphql"] == "placed":
+        return read_graphql(flags, fields, has_input, sent, endpoint == "graphql")
+    if where["graphql"] == "unplaced":
+        found = read_unplaced(flags, fields, has_input, where["url"])
+        if found:
+            return found
 
     # REST: a pull request's merge endpoint, by any method but GET, as the overnight judge reads it.
-    m = re.search(r"/pulls/([0-9]+)/merge/?$", endpoint)
-    if method == "GET" or not m:
+    if method == "GET" or not where["merge"]:
         return None
+    if where["merge"] == "unplaced":
+        return {"route": "untold", "why": "address", "detail": where["url"]}
+    # The query and the fragment say nothing about which pull request the endpoint names.
+    endpoint = re.split(r"[?#]", endpoint, maxsplit=1)[0]
+    m = re.search(r"/pulls/([0-9]+)/merge/?$", endpoint)
     kind, repo = endpoint_repo(endpoint)
     # gh's placeholders name the checkout's repository, and a repository flag in front names another.
     if kind == "checkout" and isinstance(named, str) and named:
@@ -612,10 +899,13 @@ while i < n:
         g = SW.gh_command(toks[i:k])
         if g:
             sub, act, front, after = g
+            env = env_repo(toks[i:k])
             if sub == "pr" and act == "merge":
-                found = read_pr_merge(front + after)
+                found = from_env(read_pr_merge(front + after), env)
             elif sub == "api":
-                found = read_api(front, after)
+                found = read_api(front, after, env)
+            if found and found.get("route") != "untold" and host_appended(toks[i:k]):
+                found = untold_repo("hostappend", "")
             if found:
                 break
         i = k

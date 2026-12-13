@@ -19,7 +19,7 @@ import { OFFER_TOOL } from './offer.ts'
 import { QuestionUnworded, askSaid, converted, dayOf, oweAsked, questionAt, withdrawn, type Owed } from './owed.ts'
 import { exemptPairings } from './pairings-file.ts'
 import { PAIRINGS_FILE, pairingName, samePairing, type KindOfWork, type Pairing, type WhatItIsFor } from './pairings-format-1.ts'
-import { PASS_FORMAT, SUBAGENT, clip, iso, keepPass, oneOf, passKey, pathFault, placed, refusal, refused, storeRead, storeWrite, strangers, subjectAt, unkept, type Answer } from './passes.ts'
+import { PASS_FORMAT, SUBAGENT, clip, iso, keepPass, oneOf, passKey, pathFault, placedThere, refusal, refused, replacedBy, replacedSaid, storeRead, storeWrite, strangers, subjectAt, unkept, type Answer } from './passes.ts'
 import { DECISIONS, event, headlessOf, logged, readRecords } from './records.ts'
 import { PAIRING_TOOL, tally } from './review.ts'
 import { fault, step } from './step.ts'
@@ -38,7 +38,7 @@ export const PAIRING_SCHEMA = {
   properties: {
     kindOfWork: { type: 'string', enum: [...KINDS_OF_WORK], description: 'The kind of work.' },
     whatItIsFor: { type: 'string', enum: [...WHAT_IT_IS_FOR], description: 'What the work is for.' },
-    path: text('To build a job of the pairing: the absolute path of a file or folder the job is about to change. It says which checkout and branch the pass is for. Leave it out when asking.'),
+    path: text('To build a job of the pairing: the absolute path of a file or folder the job is about to change, one that is on disk already: for a job in a worktree, the folder of the worktree once it is made. It says which checkout and branch the pass is for. Leave it out when asking.'),
     asking: { type: 'string', enum: [...ASKS], description: 'To have Dan asked about the pairing instead: "exempt" for whether to stop offering two versions for it, "switch back" for whether to offer them again. Leave it out when building.' },
   },
   required: ['kindOfWork', 'whatItIsFor'],
@@ -264,7 +264,7 @@ async function takeBuild($: EngineInterface, p: { kindOfWork: KindOfWork; whatIt
   const name = pairingName(p)
   const entry = list.find(e => samePairing(e, p))
   if (entry === undefined) return refused($, 'pairing', 'not-exempt', notExemptSaid(p), p)
-  const at = await placed($, path, 'pairing', 'exempt pairing')
+  const at = await placedThere($, path, 'pairing', 'exempt pairing')
   if (!('subject' in at)) return at
   const { subject } = at
   const now = await $.clock.now()
@@ -294,7 +294,7 @@ async function takeBuild($: EngineInterface, p: { kindOfWork: KindOfWork; whatIt
     $,
     DECISIONS,
     'paired',
-    { ...p, decided: entry.decided, issue: entry.issue, subject: subject.key, lasting: subject.lasting, ...(kept.replaced !== undefined ? { replaced: kept.replaced.kind } : {}) },
+    { ...p, decided: entry.decided, issue: entry.issue, subject: subject.key, lasting: subject.lasting, ...replacedSaid(replacedBy(kept)) },
     'write the decisions line for this exempt pairing',
     `the pass stands in the guard's store and is missing from ${DECISIONS}`,
   )
@@ -308,7 +308,7 @@ async function takePairing($: EngineInterface, input: Record<string, unknown>, c
   const read = pairingInput(input)
   if ('problem' in read) return refused($, 'pairing', 'input', read.problem)
   const listStep = await step($, LIST_UNREAD.what, LIST_UNREAD.then, () => exemptPairings($))
-  if ('said' in listStep) return { deny: `${listStep.said} Make the offer with ${OFFER_TOOL} for this job, and tell Dan.` }
+  if ('said' in listStep) return unkept(listStep, `Make the offer with ${OFFER_TOOL} for this job, and tell Dan.`)
   const list: Pairing[] = listStep.value
   const p = { kindOfWork: read.kindOfWork, whatItIsFor: read.whatItIsFor }
   return 'path' in read ? takeBuild($, p, read.path, list) : takeAsk($, p, read.asking, list, callId)
