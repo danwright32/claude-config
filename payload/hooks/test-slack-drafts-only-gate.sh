@@ -58,6 +58,11 @@ DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
   printf 'SUITE-RESULT passed=0 failed=1\n'
   exit 1
 }
+. "$DIR/lib/slack-drafts-gate-cost-reads.sh" || {
+  echo "FAIL: $(basename "$0"): lib/slack-drafts-gate-cost-reads.sh is missing, so what the cost cases judged cannot be read. Refusing to run."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
 
 # The helpers every case is driven through, copied as they are into each of the six suites: the
 # gate knows a shell function only where the text calling it defines it (lib/unknown-program.py,
@@ -1139,6 +1144,7 @@ several=""
 # readings must come before the cap, and this count is how the suite knows it did (#3170).
 notes_n=0
 phase_notes=""
+live_phase_notes=""
 suite_note() { notes_n=$((notes_n + 1)); printf 'SUITE-NOTE %s\n' "$1"; }
 # A cost case's answer from cost.py, counted: ok or a failure as every check is, and where cost.py
 # answered unmeasured, a part this machine could not measure, in the one shape run-all-tests reads
@@ -1149,6 +1155,15 @@ cost_case() {  # <the check's name> <cost.py's answer> [<the issue the line is f
   case "$2" in
     "unmeasured: "*) echo "SUITE-PART-UNMEASURED ${3:-#3170}: $1: ${2#unmeasured: }" ;;
     *) check "$1" "$2" ;;
+  esac
+}
+# The answer for this tree's own copy of the claude-sync suite (suite-live, #4870), which main's
+# runs watch and no run fails on alone: a reading past its limit passes, its figures in the cost
+# log as every reading's are, and any answer that is no reading goes to cost_case as before.
+live_case() {  # <the check's name> <cost.py's answer>
+  case "$2" in
+    "judging it took"*) check "$1" ok ;;
+    *) cost_case "$1" "$2" "#3406" ;;
   esac
 }
 # The limit each cost case is held to, in units of the yardstick, for a platform (uname -s; this
@@ -1195,12 +1210,20 @@ cost_case() {  # <the check's name> <cost.py's answer> [<the issue the line is f
 # percent. The line is two measured numbers, so when the gate's work for this command or GitHub's
 # processors change a lot, fit it again from the notes a passing run prints (L316). macOS keeps 67
 # by the least sample: nothing was read on a Mac.
+#
+# SUITE-LIVE, THIS TREE'S OWN COPY OF THAT SUITE (#4870): no run fails on it alone, so its limit
+# sets only the share main's runs watch, by the line tools/gate-cost-rows.py gives the row. The same
+# line, with the headroom refit so the middle reading sits at 0.850 of the limit: measured on
+# 2026-12-10 over main's 20 tests runs from 48465213790 to 48681895601, whose cold case then judged
+# this same copy, the reading over the line had a median of 1.099 with no trend by runner speed, and
+# 1.099 over 0.850 is 1.293. macOS takes 67 scaled the same way, 74: nothing was read on a Mac.
 cost_limit() {
   local platform="${2:-$(uname -s)}"
   case "$1" in
     one-lesson) case "$platform" in Darwin) echo 36 ;; *) echo 46 ;; esac ;;
     short-budget) cost_limit one-lesson "$platform" ;;
     suite-cold) case "$platform" in Darwin) echo 67 ;; *) echo line:1.178:2.25:53.5:0.0768 ;; esac ;;
+    suite-live) case "$platform" in Darwin) echo 74 ;; *) echo line:1.293:2.25:53.5:0.0768 ;; esac ;;
     own-suite) case "$platform" in Darwin) echo 17 ;; *) echo 18 ;; esac ;;
     *) echo "no cost limit is set for $1" >&2; return 1 ;;
   esac
@@ -1238,7 +1261,7 @@ limit_words() {  # <a limit, as cost_limit gives it> <the yardstick sample, as c
 cost_unit() {
   local platform="${2:-$(uname -s)}"
   case "$1" in
-    suite-cold) case "$platform" in Darwin) echo least ;; *) echo median ;; esac ;;
+    suite-cold|suite-live) case "$platform" in Darwin) echo least ;; *) echo median ;; esac ;;
     one-lesson|short-budget|own-suite) echo least ;;
     *) echo "no yardstick sample is set for $1" >&2; return 1 ;;
   esac
@@ -1270,6 +1293,7 @@ check "one claude-sync lesson is held to 36 units on macOS and 46 on Linux (#317
 check "where the gate's seconds run out it is held to the one lesson limit on each platform (#3170)" \
   "$(limit_tied short-budget one-lesson)"
 check "bash tests/test-claude-sync.sh is held to 67 units on macOS and, on Linux, to 17.8 percent over the line of 2.25 s and 53.5 units, read no faster than 0.0768 s a unit (#3406, #3863)" "$(limit_is suite-cold 67/line:1.178:2.25:53.5:0.0768)"
+check "this tree's own copy of bash tests/test-claude-sync.sh is read against 74 units on macOS and, on Linux, 29.3 percent over the same line (#4870)" "$(limit_is suite-live 74/line:1.293:2.25:53.5:0.0768)"
 check "a limit is worded for a check's name as its units, or as the line it follows (#3863)" \
   "$(got="$(limit_words 67 least) | $(limit_words line:1.178:2.25:53.5:0.0768 median)"; want="67 units of the yardstick's least sample | 17.8 percent of the line by the runner's speed, 2.25 s and 53.5 units of the yardstick's median sample,"; [ "$got" = "$want" ] && echo ok || echo "it worded them '$got'")"
 # The yardstick sample each case's readings are divided by, asked for by platform name as the
@@ -1277,6 +1301,7 @@ check "a limit is worded for a check's name as its units, or as the line it foll
 unit_pair() { printf '%s/%s' "$(cost_unit "$1" Darwin 2>&1)" "$(cost_unit "$1" Linux 2>&1)"; }
 unit_is() { if [ "$(unit_pair "$1")" = "$2" ]; then echo ok; else echo "$1 divides by the $(unit_pair "$1") sample on Darwin/Linux, not $2"; fi; }
 check "bash tests/test-claude-sync.sh is divided by the least yardstick sample on macOS and the median on Linux (#3406)" "$(unit_is suite-cold least/median)"
+check "this tree's own copy of it is divided as the cold case is (#4870)" "$(unit_is suite-live least/median)"
 check "every other cost case is divided by the least yardstick sample on each platform (#3406)" \
   "$(for c in one-lesson short-budget own-suite; do [ "$(unit_pair "$c")" = least/least ] || printf '%s divides by %s; ' "$c" "$(unit_pair "$c")"; done | sed 's/; $//' | grep . || echo ok)"
 check "a cost case with no unit of its own is refused rather than given one (#3406)" \
@@ -1464,7 +1489,7 @@ PY
   fi
 
   cat > "$T/cost.py" <<'PY'
-import json, math, os, re, resource, statistics, subprocess, sys, tempfile, time
+import importlib.util, json, math, os, re, resource, statistics, subprocess, sys, tempfile, time
 hook, cs = sys.argv[1], sys.argv[2]
 # The limit is a number of units, or a line by the runner's speed (#3863), written
 # line:<headroom>:<seconds>:<units>:<fastest unit>: a judgement on a runner whose unit is u may take
@@ -1518,35 +1543,16 @@ def ceiling_at(unit):
     return unit_ceiling_at(unit)
 # --line <command line> judges that line instead of claude-sync lessons (#2918).
 line = sys.argv[5] if sys.argv[4] == "--line" else " ; ".join("%s lesson %s" % (cs, l) for l in sys.argv[4:])
-# The yardstick is a fixed workload sharing no code and no input with the gate (#2918, Dan's decision
-# of 2026-11-15): it cuts a made up shell-like text into tokens with a pattern, counts them in a dict
-# through a small function, and walks each line's quotes with str.find, the kinds of work the gate
-# does, so a slower machine or Python slows both alike. It was the gate's own reader reading
-# claude-sync, which a cut to that reader shrank along with the gate (a 6% cut read as 5% dearer),
-# and which grew whenever claude-sync did. One unit took 0.095 s of processor time on the personal
-# MacBook on 2026-11-15.
-WORDS = ("alpha", "beta", "gamma", "delta", "eps", "zeta", "theta", "iota", "kappa", "lambda", "mu")
-LINES = []
-for i in range(2400):
-    a, b, c, d = (WORDS[(i * k) % len(WORDS)] for k in (1, 3, 5, 7))
-    LINES.append("%s_%d \"%s ${%s}\" | %s=%d; %s '%s' # %s %d" % (a, i % 97, b, c, d, i, a, c, b, i * 7))
-TOKEN = re.compile(r"\"[^\"]*\"|'[^']*'|\$\{?\w+\}?|[A-Za-z_]\w*=|\w+|[|;&#]")
-def keep(tok, seen):
-    k = tok[:3]
-    seen[k] = seen.get(k, 0) + 1
-    return len(tok)
+# The yardstick (#2918) has one home, lib/gate-yardstick.py, named by SLACK_GATE_YARDSTICK, which
+# says why it is the workload it is; the scripts suite's budget row reads it too (#4991).
+try:
+    spec = importlib.util.spec_from_file_location("gate_yardstick", os.environ["SLACK_GATE_YARDSTICK"])
+    ys = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(ys)
+except Exception as e:
+    print("the yardstick could not be loaded from SLACK_GATE_YARDSTICK (%r): %s" % (os.environ.get("SLACK_GATE_YARDSTICK"), e)); sys.exit()
 def yard():
-    t = time.process_time()
-    seen, total = {}, 0
-    for _ in range(10):
-        for text in LINES:
-            for m in TOKEN.finditer(text):
-                total += keep(m.group(0), seen)
-            q = text.find('"')
-            while q >= 0:
-                q = text.find('"', q + 1)
-            total += len(text.split()) + (text.rfind("#") > 0)
-    return time.process_time() - t
+    return ys.sample(time.process_time)
 # SLACK_GATE_COST_REPLAY names a doctored record to judge in place of the gate (#3170): a JSON list
 # of judgements, each with its "units", what the cache "said" of it and, for a refusal, its "exit"
 # and "stderr". With it set no gate is run and no yardstick is timed (the code sets the unit to one
@@ -1603,9 +1609,7 @@ def payload_for(command):
     return json.dumps({"session_id": "s", "transcript_path": "/tmp/t.jsonl", "cwd": "/", "permission_mode": "auto",
                        "hook_event_name": "PreToolUse", "tool_name": "Bash",
                        "tool_input": {"command": command, "description": "d"}, "tool_use_id": "t"})
-PAYLOAD = json.dumps({"session_id": "s", "transcript_path": "/tmp/t.jsonl", "cwd": "/", "permission_mode": "auto",
-                      "hook_event_name": "PreToolUse", "tool_name": "Bash",
-                      "tool_input": {"command": line, "description": "d"}, "tool_use_id": "t"})
+PAYLOAD = payload_for(line)
 # One judgement is one sample, and one sample cannot be told from noise (L656, L395): on a CI runner
 # one reading of 12.5 crossed a ceiling of 12 that the personal MacBook measures at 10.8 (#2915). So
 # a judgement past the ceiling is measured again, up to three in all, and the least is judged, each
@@ -1848,7 +1852,11 @@ if log:
                    # No bar, bracket or colon here either. "by the unit limit alone" is read by
                    # tools/gate-cost-rows.py verdicts.
                    + ("; ceiling by the reference gate, %g percent over its least of %d readings, %s s; by the unit limit alone, %.1f, %s"
-                      % (REF_OVER, len(ref_secs), " and ".join("%.3f" % r for r in ref_secs), unit_ceiling, "inside" if ratio <= unit_ceiling else "past") if REF_HOOK else "")))
+                      % (REF_OVER, len(ref_secs), " and ".join("%.3f" % r for r in ref_secs), unit_ceiling, "inside" if ratio <= unit_ceiling else "past") if REF_HOOK else "")
+                   # A control, which this suite holds to read PAST its ceiling. Read by
+                   # tools/gate-cost-rows.py, which holds such a row past its limit over main's
+                   # runs rather than within it (#4370). No bar, bracket or colon, as above.
+                   + ("; held past this ceiling, a control" if os.environ.get("SLACK_GATE_COST_HELD_PAST") == "1" else "")))
 if unfit:
     print("%d of the %d samples of this measurement from %s, so the least of them (%s) is not the cost this limit is for: %s"
           % (len(unfit), len(ratios),
@@ -2056,7 +2064,7 @@ print("ok" if not off else "the limit a case falls back to with no reference gat
 PY
 )"
   check "with no reference gate a case is held to the very limit its records print as by the unit limit alone (#4054)" "$one_limit"
-  export SLACK_GATE_COST_LOG="$T/cost.log"
+  export SLACK_GATE_COST_LOG="$T/cost.log" SLACK_GATE_YARDSTICK="$DIR/lib/gate-yardstick.py"
   # The reference gate's tree (cost_reference above), unpacked once from whichever checkout holds
   # the commit: this one, or the clone claude-sync is read from where the suite runs installed.
   ref_commit="$(cost_reference commit)"
@@ -2163,14 +2171,46 @@ if isinstance(before, str) and re.fullmatch("[0-9a-f]{40}", before) and before.s
   within() {  # <case> <the limit in units, in words>
     if [ -n "$ref_tree" ]; then printf '%s percent of what the gate at %s takes on this machine in the same run' "$(cost_reference "$1")" "${ref_commit:0:9}"; else printf '%s' "$2"; fi
   }
+  # Seen on kept judgements made up here: one that only asks whether a checkout file is there,
+  # lists a checkout folder and matches a pattern in one has still asked about the checkout, and a
+  # question kept with two parts, or one about a file elsewhere, is not counted and breaks nothing.
+  # Against a control that asked about one of those paths, two are left.
+  if [ -n "$REPO" ]; then
+    asked_dir="$(mktemp -d "$T/asked.XXXXXX")"; asked_ctl="$(mktemp -d "$T/asked-control.XXXXXX")"
+    python3 -B -c 'import json, sys; r = sys.argv[1]; json.dump({"reads": [["isfile", [r + "/claude-sync"], ["ok", True]], ["listdir", [r + "/tests"], ["ok", []]], ["glob", [r + "/payload/hooks/*.sh"], ["ok", []]], ["read", ["/etc/hosts"], ["ok", "x"]], ["env", ["HOME"]]]}, open(sys.argv[2], "w"))' "$REPO" "$asked_dir/entry.json"
+    python3 -B -c 'import json, sys; json.dump({"reads": [["realpath", [sys.argv[1] + "/claude-sync"], ["ok", sys.argv[1] + "/claude-sync"]]]}, open(sys.argv[2], "w"))' "$REPO" "$asked_ctl/entry.json"
+    asked="$(reads_under "$asked_dir" "$REPO")"
+    check "a judgement that only asks whether a checkout file is there, lists a checkout folder and matches a pattern in one is counted as asking about three checkout paths (#4870)" "$([ "$asked" = 3 ] && echo ok || echo "it counted '$asked'")"
+    asked="$(reads_under "$asked_dir" "$REPO" count "$asked_ctl")/$(reads_under "$asked_dir" "$REPO" list "$asked_ctl")"
+    check "a checkout path a control judgement also asked about is left out of that count, and the others are not (#4870)" "$([ "$asked" = "2/$(realpath "$REPO")/payload/hooks, $(realpath "$REPO")/tests" ] && echo ok || echo "it gave '$asked'")"
+    # Seen on a folder of kept caches made up here: only the one whose judgement asked about the named
+    # gate's folder is counted, so the reference gate's caches beside it are not (#4932).
+    asked_row="$(mktemp -d "$T/asked-row.XXXXXX")"; asked_none="$(mktemp -d "$T/asked-none.XXXXXX")"; mkdir -p "$asked_row/tree" "$asked_row/reference"
+    python3 -B -c 'import json, sys; r, g = sys.argv[1], sys.argv[2]; json.dump({"reads": [["exists", [g + "/lib"], ["ok", True]], ["read", [r + "/claude-sync"], ["ok", "x"]]]}, open(sys.argv[3], "w"))' "$REPO" "$asked_row/gate" "$asked_row/tree/entry.json"
+    python3 -B -c 'import json, sys; r = sys.argv[1]; json.dump({"reads": [["read", [r + "/tests/x.sh"], ["ok", "x"]]]}, open(sys.argv[2], "w"))' "$REPO" "$asked_row/reference/entry.json"
+    python3 -B -c 'import json, sys; json.dump({"reads": [["read", ["/etc/hosts"], ["ok", "x"]]]}, open(sys.argv[1], "w"))' "$asked_none/entry.json"
+    asked="$(reads_under "$asked_row" "$REPO" list "$asked_none" "$asked_row/gate")"
+    check "over a folder of caches, only the judgements of the gate named are counted (#4932)" "$([ "$asked" = "$(realpath "$REPO")/claude-sync" ] && echo ok || echo "it gave '$asked'")"
+  fi
+  cost_control
+  # EVERY ROW THAT JUDGES CLAUDE-SYNC JUDGES THE REFERENCE COMMIT'S COPY (#4932), as the cold row
+  # judges its copy of the suite (#4870): claude-sync and the libs it sources grow with most merges,
+  # and judged against the reference gate's reading of the commit's own copy, that growth moved the
+  # share with no change to the gate. On one frozen input the share moves only when the gate's code
+  # does. With no reference tree there is no frozen copy, and the rows judge this tree's.
+  lesson_cs="$CS"; [ -z "$ref_tree" ] || lesson_cs="$ref_tree/claude-sync"
   several="one-lesson"
   lesson_ceiling="$(cost_limit one-lesson)"
   ref_on one-lesson "$ref_tree/claude-sync lesson L174"
-  cost="$(SLACK_GATE_COST_LABEL=one-lesson SLACK_GATE_COST_SAMPLES=3 SLACK_GATE_CACHE_DIR="$(mktemp -d "$T/cold.XXXXXX")" env -u SLACK_GATE_TICK_BUDGET -u HOOK_TESTS_RUNNING python3 -B "$T/cost.py" "$HOOK" "$CS" "$lesson_ceiling" L174 2>&1)"
+  one_cache="$(row_cache)"
+  cost="$(SLACK_GATE_COST_LABEL=one-lesson SLACK_GATE_COST_SAMPLES=3 SLACK_GATE_CACHE_DIR="$one_cache" env -u SLACK_GATE_TICK_BUDGET -u HOOK_TESTS_RUNNING python3 -B "$T/cost.py" "$HOOK" "$lesson_cs" "$lesson_ceiling" L174 2>&1)"
   cost_case "one claude-sync lesson is judged within $(within one-lesson "$lesson_ceiling units of the yardstick") on $(uname -s) (#2784, #3170, #4054)" "$cost" "#4054"
+  frozen_reads one-lesson "$(dirname "$one_cache")" "$DIR"
   ref_on three-lessons "$ref_tree/claude-sync lesson L174 ; $ref_tree/claude-sync lesson L290 ; $ref_tree/claude-sync lesson L656"
-  cost="$(SLACK_GATE_COST_LABEL=three-lessons SLACK_GATE_CACHE_DIR="$(mktemp -d "$T/cold.XXXXXX")" env -u SLACK_GATE_TICK_BUDGET -u HOOK_TESTS_RUNNING python3 -B "$T/cost.py" "$HOOK" "$CS" 66 L174 L290 L656 2>&1)"
+  three_cache="$(row_cache)"
+  cost="$(SLACK_GATE_COST_LABEL=three-lessons SLACK_GATE_CACHE_DIR="$three_cache" env -u SLACK_GATE_TICK_BUDGET -u HOOK_TESTS_RUNNING python3 -B "$T/cost.py" "$HOOK" "$lesson_cs" 66 L174 L290 L656 2>&1)"
   cost_case "three claude-sync lessons in one line are judged within $(within three-lessons "66 units of the yardstick") (#2784, #4054)" "$cost" "#4054"
+  frozen_reads three-lessons "$(dirname "$three_cache")" "$DIR"
   ref_off
   # The rule itself, on records (SLACK_GATE_COST_REPLAY): each judgement carries its processor
   # seconds and, as "reference", the reference gate's readings taken after it, in order. The tree's
@@ -2440,12 +2480,14 @@ PY
     # rise: the slowed copy against the gate itself as its reference, on this machine in this run,
     # must fail, on every run, so the rule is seen to catch a rise wherever it is seen to pass one.
     # And in units, as before: its reading must be past a quarter over the one lesson reading.
-    cost="$(SLACK_GATE_COST_REFERENCE_HOOK="$HOOK" SLACK_GATE_COST_OVER_REFERENCE="$(cost_reference one-lesson)" SLACK_GATE_COST_LABEL=slow-reader SLACK_GATE_COST_ATTEMPTS=1 SLACK_GATE_CACHE_DIR="$(mktemp -d "$T/cold.XXXXXX")" HOOK_TESTS_RUNNING=1 SLACK_GATE_TICK_BUDGET=1000000000 python3 -B "$T/cost.py" "$slow/slack-drafts-only-gate.sh" "$CS" "$over" L174 2>&1)"
+    slow_cache="$(row_cache)"
+    cost="$(SLACK_GATE_COST_REFERENCE_HOOK="$HOOK" SLACK_GATE_COST_OVER_REFERENCE="$(cost_reference one-lesson)" SLACK_GATE_COST_LABEL=slow-reader SLACK_GATE_COST_HELD_PAST=1 SLACK_GATE_COST_ATTEMPTS=1 SLACK_GATE_CACHE_DIR="$slow_cache" HOOK_TESTS_RUNNING=1 SLACK_GATE_TICK_BUDGET=1000000000 python3 -B "$T/cost.py" "$slow/slack-drafts-only-gate.sh" "$lesson_cs" "$over" L174 2>&1)"
     case "$cost" in
       "judging it took"*"the reference gate took"*) planted=ok ;;
       *) planted="the slowed gate was not failed against the gate itself: ${cost:0:400}" ;;
     esac
     check "a gate whose reader is eleven times as slow fails against the gate itself as its reference, past $(cost_reference one-lesson) percent over it (#4054)" "$planted"
+    frozen_reads slow-reader "$(dirname "$slow_cache")" "$slow"
     slow_units="$(sed -n 's/^slow-reader .*: \([0-9.]*\) (.*/\1/p' "$T/cost.log" | sed -n 1p)"
     cost="$(awk -v u="$slow_units" -v o="$over" 'BEGIN { if (u == "") print "no slow-reader line in the cost log"; else if (u + 0 > o + 0) print "ok"; else printf "the slowed gate read %s units, no dearer than %s, so the yardstick moved with the gate", u, o }')"
     check "a gate whose reader is eleven times as slow is measured as dearer, past $over against $base (#2918)" "$cost"
@@ -2515,29 +2557,81 @@ cold_unit="$(cost_unit suite-cold)"
 cold_within="$(limit_words "$cold_ceiling" "$cold_unit")"
 if [ -n "$CS" ] && [ -n "$REPO" ] && [ -f "$REPO/tests/test-claude-sync.sh" ]; then
   warm="$(mktemp -d "$T/warm.XXXXXX")"
-  ref_on suite-cold "bash $ref_tree/tests/test-claude-sync.sh"
-  cost="$(SLACK_GATE_COST_LABEL=suite-cold SLACK_GATE_COST_UNIT="$cold_unit" SLACK_GATE_COST_RAN_OUT_UNMEASURED=1 SLACK_GATE_PHASE_LOG="$T/phases.log" SLACK_GATE_CACHE_DIR="$warm" env -u SLACK_GATE_TICK_BUDGET -u HOOK_TESTS_RUNNING python3 -B "$T/cost.py" "$HOOK" "$CS" "$cold_ceiling" --line "bash $REPO/tests/test-claude-sync.sh" 2>&1)"
+  # BOTH GATES JUDGE THE REFERENCE COMMIT'S COPY OF THE SUITE (#4870). This tree's copy reaches this
+  # tree's claude-sync and hooks/lib, and a program the suite names by path is read in full, so
+  # judged against the reference gate's reading of the commit's own copy, any edit to those would
+  # move the share with no change to the gate. On one frozen input the share moves only when the
+  # gate's code does. This tree's copy is judged after it (suite-live, below), watched over main's
+  # runs. With no reference tree there is no frozen copy, and the case judges this tree's copy in
+  # units.
+  if [ -n "$ref_tree" ]; then
+    cold_cache="$(mktemp -d "$T/frozen.XXXXXX")"; cold_cmd="bash $ref_tree/tests/test-claude-sync.sh"
+    cold_copy=", both gates judging its copy at ${ref_commit:0:9}"; warm_phases="$T/phases-live.log"
+    # The words the cold note and the phases notes give for which copy each one reports.
+    cold_as=" as it stands at ${ref_commit:0:9}"
+  else
+    cold_cache="$warm"; cold_cmd="bash $REPO/tests/test-claude-sync.sh"; cold_copy=""; warm_phases="$T/phases.log"; cold_as=""
+  fi
+  ref_on suite-cold "$cold_cmd"
+  cost="$(SLACK_GATE_COST_LABEL=suite-cold SLACK_GATE_COST_UNIT="$cold_unit" SLACK_GATE_COST_RAN_OUT_UNMEASURED=1 SLACK_GATE_PHASE_LOG="$T/phases.log" SLACK_GATE_CACHE_DIR="$cold_cache" env -u SLACK_GATE_TICK_BUDGET -u HOOK_TESTS_RUNNING python3 -B "$T/cost.py" "$HOOK" "$CS" "$cold_ceiling" --line "$cold_cmd" 2>&1)"
   # tools/ci-cold-cost-streak.sh finds this case's unmeasured line by its start, "#3406: bash
-  # tests/test-claude-sync.sh is judged within", and its suite holds the two equal.
+  # tests/test-claude-sync.sh is judged within", and its suite holds the two equal. suite-live's
+  # line starts the same way, so the streak reads either one running out.
   ref_off
   # The name says what held this run of the case; every later check named with $cold_within is held
   # to the limit in units, so those words are put back after it.
   cold_units_within="$cold_within"
   cold_within="$(within suite-cold "$cold_units_within")"
-  cost_case "bash tests/test-claude-sync.sh is judged within $cold_within on $(uname -s) (#2918, #3167, #4054)" "$cost" "#3406"
+  cost_case "bash tests/test-claude-sync.sh is judged within $cold_within on $(uname -s)$cold_copy (#2918, #3167, #4054, #4870)" "$cost" "#3406"; cold_cost="$cost"
   cold_within="$cold_units_within"
+  # What the cold judgement asked about, from the judgement its cache kept (#4870): with a reference
+  # tree, the reference commit's copy of the suite and no path of this checkout, so an edit here
+  # cannot move the share. A judgement that ran out of the gate's seconds is not kept, so there it
+  # is not known, and the run says so (L411).
+  if [ -n "$ref_tree" ]; then
+    # control_cache is the control the lesson rows are read against, made where they are.
+    cold_reads="$(reads_under "$cold_cache" "$REPO" count "$control_cache")/$(reads_under "$cold_cache" "$ref_tree")"
+    case "$cold_reads" in
+      0/[1-9]*) check "the cold judgement of bash tests/test-claude-sync.sh asks about the reference commit's copy and no path of this checkout, so an edit here cannot move its share (#4870)" ok ;;
+      *"none kept"*) echo "SUITE-PART-UNMEASURED #4870: the cold judgement of bash tests/test-claude-sync.sh kept no judgement in its cache, having run out of the gate's seconds, so which copy of the suite it read is not known" ;;
+      *) check "the cold judgement of bash tests/test-claude-sync.sh asks about the reference commit's copy and no path of this checkout, so an edit here cannot move its share (#4870)" "it asked about ${cold_reads%%/*} path(s) of this checkout ($(reads_under "$cold_cache" "$REPO" list "$control_cache")) and ${cold_reads#*/} of the reference commit's copy ($ref_tree)" ;;
+    esac
+    # THIS TREE'S OWN COPY (suite-live, #4870), read against a limit of its own and printed with the
+    # other cases, failing no run alone: it moves with every edit to what it reads, so main's runs
+    # watch its share instead (tools/gate-cost-rows.py), where a sustained rise turns main red. Its
+    # name starts as the cold case's, so tools/ci-cold-cost-streak.sh reads it running out too.
+    live_ceiling="$(cost_limit suite-live)"
+    live_within="$(limit_words "$live_ceiling" "$(cost_unit suite-live)")"
+    cost="$(SLACK_GATE_COST_LABEL=suite-live SLACK_GATE_COST_UNIT="$(cost_unit suite-live)" SLACK_GATE_COST_RAN_OUT_UNMEASURED=1 SLACK_GATE_PHASE_LOG="$warm_phases" SLACK_GATE_CACHE_DIR="$warm" env -u SLACK_GATE_TICK_BUDGET -u HOOK_TESTS_RUNNING python3 -B "$T/cost.py" "$HOOK" "$CS" "$live_ceiling" --line "bash $REPO/tests/test-claude-sync.sh" 2>&1)"
+    live_case "bash tests/test-claude-sync.sh is judged within $live_within on $(uname -s), this tree's copy of it, watched over main's runs and failing no run alone (#2918, #3167, #4870)" "$cost"
+    live_reads="$(reads_under "$warm" "$REPO")"
+    case "$live_reads" in
+      [1-9]*) check "this tree's copy of bash tests/test-claude-sync.sh is judged too, asking about this checkout's paths (#4870)" ok ;;
+      "none kept") echo "SUITE-PART-UNMEASURED #4870: the cold judgement of this tree's bash tests/test-claude-sync.sh kept no judgement in its cache, having run out of the gate's seconds, so which copy of the suite it read is not known" ;;
+      *) check "this tree's copy of bash tests/test-claude-sync.sh is judged too, asking about this checkout's paths (#4870)" "it asked about $live_reads path(s) of this checkout ($REPO)" ;;
+    esac
+    # Where its time went, as for the cold judgement below, printed in the same note (#3170).
+    live_phases="$(grep -c '^phases: ' "$warm_phases" 2>/dev/null || true)"
+    if [ "${live_phases:-0}" -ge 1 ] 2>/dev/null; then
+      live_phase_notes="$(sed -n "s/^phases: /drafts gate phases on $(uname -s), bash tests\/test-claude-sync.sh as this tree has it cold (#3170): /p" "$warm_phases")"
+      live_phases=ok
+    else
+      live_phases="the gate wrote no phases line to SLACK_GATE_PHASE_LOG: $(cat "$warm_phases" 2>&1)"
+    fi
+    check "the cold judgement of this tree's bash tests/test-claude-sync.sh says where its time went (#3170, #4870)" "$live_phases"
+  fi
   # The reading, on a passing run too (#3167). run-all-tests prints a suite's output only when it
   # fails, so until 2026-11-17 CI's log held this measurement only for runs past the ceiling, and the
   # runner's own distribution, the premise of the ceiling (L316), could not be read from any log. A
   # SUITE-NOTE is the one line the runner prints under a passing suite (#505). Composed from the cost
   # log by matching, so a change to that log's shape that matches nothing is a failure here rather
   # than a note that silently stops (L100).
-  case "$cost" in
-    "the line was refused"*) cold_note="refused it: ${cost:0:160}" ;;
+  case "$cold_cost" in
+    "the line was refused"*) cold_note="refused it: ${cold_cost:0:160}" ;;
     *) cold_note="$(sed -n 's/^suite-cold .*: \([0-9][0-9.]* (.*)\)$/at \1/p' "$T/cost.log" | sed -n 1p)" ;;
   esac
   if [ -n "$cold_note" ]; then
-    cold_note_text="$(printf 'drafts gate on %s, bash tests/test-claude-sync.sh from an empty cache: %s (#3167)' "$(uname -s)" "$cold_note")"
+    cold_note_text="$(printf 'drafts gate on %s, bash tests/test-claude-sync.sh%s from an empty cache: %s (#3167)' "$(uname -s)" "$cold_as" "$cold_note")"
     suite_note "$cold_note_text"
     cold_note=ok
   else
@@ -2546,14 +2640,15 @@ if [ -n "$CS" ] && [ -n "$REPO" ] && [ -f "$REPO/tests/test-claude-sync.sh" ]; t
   check "the cold reading of bash tests/test-claude-sync.sh is printed for a passing run too (#3167)" "$cold_note"
   # Where that judgement's time went, phase by phase (#3170): the gate writes one line per judgement
   # to SLACK_GATE_PHASE_LOG, collected here for each cold judgement cost.py made and printed at the
-  # end of this part, so a slow runner's log says which part of the gate grew. The warm judgement below names the same file, since the
-  # variable is part of the cache's key, and is answered from the cache.
+  # end of this part, so a slow runner's log says which part of the gate grew. The warm judgement
+  # below reads this judgement's cache back, the frozen copy's where there is a reference tree
+  # (#4932), and names this same file, since the variable is part of the cache's key.
   cold_phases="$(grep -c '^phases: ' "$T/phases.log" 2>/dev/null || true)"
   if [ "${cold_phases:-0}" -ge 1 ] 2>/dev/null; then
-    # Printed after the note with every cost reading, below: these are one line per cold judgement,
-    # so more than one when the first was past its limit, and the note cap must drop them rather
-    # than the readings (#3170).
-    phase_notes="$(sed -n "s/^phases: /drafts gate phases on $(uname -s), bash tests\/test-claude-sync.sh cold (#3170): /p" "$T/phases.log")"
+    # Printed after the note with every cost reading, below, in one note with this tree's copy's:
+    # one entry per cold judgement, so more than one when the first was past its limit, and the
+    # note cap must never drop the readings for them (#3170).
+    phase_notes="$(sed -n "s/^phases: /drafts gate phases on $(uname -s), bash tests\/test-claude-sync.sh$cold_as cold (#3170): /p" "$T/phases.log")"
     cold_phases=ok
   else
     cold_phases="the gate wrote no phases line to SLACK_GATE_PHASE_LOG: $(cat "$T/phases.log" 2>&1)"
@@ -2572,12 +2667,14 @@ if [ -n "$CS" ] && [ -n "$REPO" ] && [ -f "$REPO/tests/test-claude-sync.sh" ]; t
   # cannot refuse it first and the units decide. Measured 2026-11-17: 95.6 units on the personal
   # MacBook against 41.0 for the gate itself.
   if [ -f "$T/slow-gate/slack-drafts-only-gate.sh" ]; then
-    cost="$(SLACK_GATE_COST_LABEL=suite-slowed SLACK_GATE_COST_UNIT="$cold_unit" SLACK_GATE_COST_ATTEMPTS=1 SLACK_GATE_CACHE_DIR="$(mktemp -d "$T/cold.XXXXXX")" HOOK_TESTS_RUNNING=1 SLACK_GATE_TICK_BUDGET=1000000000 python3 -B "$T/cost.py" "$T/slow-gate/slack-drafts-only-gate.sh" "$CS" "$cold_ceiling" --line "bash $REPO/tests/test-claude-sync.sh" 2>&1)"
+    slowed_cache="$(row_cache)"
+    cost="$(SLACK_GATE_COST_LABEL=suite-slowed SLACK_GATE_COST_HELD_PAST=1 SLACK_GATE_COST_UNIT="$cold_unit" SLACK_GATE_COST_ATTEMPTS=1 SLACK_GATE_CACHE_DIR="$slowed_cache" HOOK_TESTS_RUNNING=1 SLACK_GATE_TICK_BUDGET=1000000000 python3 -B "$T/cost.py" "$T/slow-gate/slack-drafts-only-gate.sh" "$CS" "$cold_ceiling" --line "$cold_cmd" 2>&1)"
     case "$cost" in
       "judging it took"*) cost=ok ;;
       ok) cost="the slowed gate read within $cold_within so this limit passes a gate that slow: $(grep '^suite-slowed' "$T/cost.log")" ;;
     esac
     check "a gate whose reader is eleven times as slow is past the limit of $cold_within for bash tests/test-claude-sync.sh on $(uname -s) (#3167)" "$cost"
+    frozen_reads suite-slowed "$(dirname "$slowed_cache")" "$T/slow-gate"
   else
     # With a claude-sync to judge the copy is always made above, so its absence is a fault, not a skip.
     check "a gate whose reader is eleven times as slow is past the limit of $cold_within for bash tests/test-claude-sync.sh on $(uname -s) (#3167)" "the slowed copy of the gate was not made at $T/slow-gate, so this limit was not seen to fail"
@@ -2586,8 +2683,10 @@ if [ -n "$CS" ] && [ -n "$REPO" ] && [ -f "$REPO/tests/test-claude-sync.sh" ]; t
   # filled, it is unmeasured.
   # Judged again with nothing changed, it is answered from the judgement cache: every file it read
   # and every disk test it answered is checked again, and nothing is walked.
-  cost="$(SLACK_GATE_COST_LABEL=suite-warm SLACK_GATE_PHASE_LOG="$T/phases.log" SLACK_GATE_CACHE_DIR="$warm" env -u SLACK_GATE_TICK_BUDGET -u HOOK_TESTS_RUNNING python3 -B "$T/cost.py" "$HOOK" "$CS" 6 --line "bash $REPO/tests/test-claude-sync.sh" 2>&1)"
+  warm_cache="$cold_cache"
+  cost="$(SLACK_GATE_COST_LABEL=suite-warm SLACK_GATE_PHASE_LOG="$T/phases.log" SLACK_GATE_CACHE_DIR="$warm_cache" env -u SLACK_GATE_TICK_BUDGET -u HOOK_TESTS_RUNNING python3 -B "$T/cost.py" "$HOOK" "$CS" 6 --line "$cold_cmd" 2>&1)"
   cost_case "judged a second time, bash tests/test-claude-sync.sh takes at most 6 units of the yardstick, from the cache (#2918)" "$cost"
+  frozen_reads suite-warm "$warm_cache"
   # What a cached case answers, on doctored records in place of the gate (#3170, L1): cost.py's own
   # loop and verdict, replayed (SLACK_GATE_COST_REPLAY), so no gate runs and each takes a fraction of
   # a second. The first is run 44965167694's own record (2026-11-21, a Linux runner at 0.151 s a
@@ -2805,6 +2904,22 @@ if [ -n "$CS" ] && [ -n "$REPO" ] && [ -f "$REPO/tests/test-claude-sync.sh" ]; t
     "$(got="$(counted "$(planted 0 6.648)")"; [ "$got" = "0 1" ] && echo ok || echo "cost_case counted $got passes and failures")"
   check "an ordinary reading handed to cost_case the same way is counted as a pass, so that count reads the answer (#3863)" \
     "$(got="$(counted "$(planted 0.0822 6.648)")"; [ "$got" = "1 0" ] && echo ok || echo "cost_case counted $got passes and failures")"
+  # This tree's own copy of the suite (suite-live, #4870) is watched over main's runs and fails no
+  # run alone: a reading past its limit, which cost.py answers as past, counts as a pass, while an
+  # answer that is no reading at all still fails. 95.0 units at 0.1314 s a unit is past both its
+  # limit (91.3 there) and the cold case's (83.2), so the record is one the old hard limit failed.
+  live_limit="$(cost_limit suite-live Linux)"
+  live_counted() {  # <a record>: the passes and failures live_case counts for cost.py's answer to it
+    local pass=0 fail=0
+    live_case "a planted suite-live case" "$(replay_at "$live_limit" median "$1" | sed -n 1p)" > /dev/null
+    echo "$pass $fail"
+  }
+  replayed "a planted suite-live record of 95.0 units is past its limit, the answer live_case is handed (#4870)" \
+    "judging it took at least*past 91.3, in each of 3 samples (95.0, 95.0, 95.0)*" "$(replay_at "$live_limit" median "$(planted 0.1314 12.483 12.483 12.483)")"
+  check "a suite-live reading past its limit is counted as a pass, never failing the run (#4870)" \
+    "$(got="$(live_counted "$(planted 0.1314 12.483 12.483 12.483)")"; [ "$got" = "1 0" ] && echo ok || echo "live_case counted $got passes and failures")"
+  check "a suite-live answer that is no reading, a runner whose speed could not be measured, still fails (#4870)" \
+    "$(got="$(live_counted "$(planted 0 6.648)")"; [ "$got" = "0 1" ] && echo ok || echo "live_case counted $got passes and failures")"
   # A limit cost.py cannot read is refused, never read as a number or given a default.
   replayed "a line with a number missing is refused (#3863)" \
     "the limit line:1.178:2.25:53.5 is not one this check reads*" "$(replay_at line:1.178:2.25:53.5 median "$(planted 0.0822 6.648)")"
@@ -2966,12 +3081,12 @@ PY
   mkdir -p "$short" && cp "$HOOK" "$short/" && cp -R "$DIR/lib" "$short/lib" \
     && sed 's/^BUDGET_SECONDS = 11$/BUDGET_SECONDS = 0.2/' "$DIR/slack_drafts_only_gate.py" > "$short/slack_drafts_only_gate.py"
   if grep -q '^BUDGET_SECONDS = 0\.2$' "$short/slack_drafts_only_gate.py" 2>/dev/null; then
-    short_cold="$(mktemp -d "$T/cold.XXXXXX")"
+    short_cold="$(row_cache)"
     ref_on short-budget "$ref_tree/claude-sync lesson L174"
     # The gate judged here is the copy in $short, where no changed path can be.
     check "the short budget case, handed the list of what a change touches, names the gate's folder in the checkout (#4054)" \
       "$(if [ -z "${SLACK_GATE_COST_CHANGED:-}" ] || [ "${SLACK_GATE_COST_GATE_DIR:-}" = "$DIR" ]; then echo ok; else echo "it is handed the list and names '${SLACK_GATE_COST_GATE_DIR:-}' as the gate's folder, not $DIR, so a change to the gate's code is looked for beside the copy"; fi)"
-    cost="$(SLACK_GATE_COST_LABEL=short-budget SLACK_GATE_COST_SAMPLES=3 SLACK_GATE_CACHE_DIR="$short_cold" env -u SLACK_GATE_TICK_BUDGET -u HOOK_TESTS_RUNNING python3 -B "$T/cost.py" "$short/slack-drafts-only-gate.sh" "$CS" "$(cost_limit short-budget)" L174 2>&1)"
+    cost="$(SLACK_GATE_COST_LABEL=short-budget SLACK_GATE_COST_SAMPLES=3 SLACK_GATE_CACHE_DIR="$short_cold" env -u SLACK_GATE_TICK_BUDGET -u HOOK_TESTS_RUNNING python3 -B "$T/cost.py" "$short/slack-drafts-only-gate.sh" "$lesson_cs" "$(cost_limit short-budget)" L174 2>&1)"
     if [ "$cost" = ok ] && ! grep -q '^short-budget .*ran out on this machine' "$T/cost.log"; then
       cost="the copy with a budget of 0.2 s did not run out of it, so the step clock reading was never taken: $(grep '^short-budget' "$T/cost.log")"
     fi
@@ -2990,19 +3105,22 @@ PY
       sb_n="judged from ${sb_n:-0} reading(s), ${sb_out:-0} of them where the seconds ran out: ${sb_line:-no short-budget line in the cost log}"
     fi
     check "where the gate's seconds run out, it is judged from at least 3 readings, each on the step clock (#3170)" "$sb_n"
-    cost="$(SLACK_GATE_COST_LABEL=short-budget-over SLACK_GATE_COST_ATTEMPTS=1 SLACK_GATE_CACHE_DIR="$(mktemp -d "$T/cold.XXXXXX")" env -u SLACK_GATE_TICK_BUDGET -u HOOK_TESTS_RUNNING python3 -B "$T/cost.py" "$short/slack-drafts-only-gate.sh" "$CS" 1 L174 2>&1)"
+    frozen_reads short-budget "$(dirname "$short_cold")" "$short"
+    over_cache="$(row_cache)"
+    cost="$(SLACK_GATE_COST_LABEL=short-budget-over SLACK_GATE_COST_HELD_PAST=1 SLACK_GATE_COST_ATTEMPTS=1 SLACK_GATE_CACHE_DIR="$over_cache" env -u SLACK_GATE_TICK_BUDGET -u HOOK_TESTS_RUNNING python3 -B "$T/cost.py" "$short/slack-drafts-only-gate.sh" "$lesson_cs" 1 L174 2>&1)"
     case "$cost" in
       "judging it took"*) cost=ok ;;
       ok) cost="a ceiling of 1 unit passed, so a gate whose seconds run out is held to nothing: $(grep '^short-budget-over' "$T/cost.log")" ;;
     esac
     check "where the gate's seconds run out, a gate past its ceiling still fails (#3170)" "$cost"
+    frozen_reads short-budget-over "$(dirname "$over_cache")" "$short"
     # The never filled cache, made by this machine and not doctored (L48, L3): the first judgement
     # of the short-budget measurement above was made in $short_cold and ran out, so nothing is kept
     # there. Asked for the one lesson line in that folder as a cached case is, the gate itself must
     # be reported unmeasured: cost.py wrote down that the judgement ran out, read that back here, and
     # the cache's own trace for the first sample says it found nothing. Its record is kept out of the
     # cost log, in a log of its own, so the notes and the counts above hold the measurements only.
-    cost="$(SLACK_GATE_COST_LABEL=unfilled-warm SLACK_GATE_COST_LOG="$T/cost-unfilled.log" SLACK_GATE_CACHE_DIR="$short_cold" env -u SLACK_GATE_TICK_BUDGET -u HOOK_TESTS_RUNNING python3 -B "$T/cost.py" "$HOOK" "$CS" 6 L174 2>&1)"
+    cost="$(SLACK_GATE_COST_LABEL=unfilled-warm SLACK_GATE_COST_LOG="$T/cost-unfilled.log" SLACK_GATE_CACHE_DIR="$short_cold" env -u SLACK_GATE_TICK_BUDGET -u HOOK_TESTS_RUNNING python3 -B "$T/cost.py" "$HOOK" "$lesson_cs" 6 L174 2>&1)"
     case "$cost" in
       "unmeasured: the cache this case was handed was never filled"*"short-budget"*"ran out of the gate's seconds"*) cost=ok ;;
       *) cost="cost.py answered: ${cost:0:700}; the record of judgements that ran out: $(head -c 300 "$T/cost-cache-unfilled.log" 2>&1)" ;;
@@ -3065,7 +3183,7 @@ PY
   # Its readings are printed with every other cost case's, in the one note at the end of this part
   # (#3170), which took the place of a note of its own when the note cap was full.
   if [ -f "$unheld_made/slack-drafts-only-gate.sh" ]; then
-    cost="$(SLACK_GATE_COST_LABEL=own-suite-unheld SLACK_GATE_COST_ATTEMPTS=1 SLACK_GATE_CACHE_DIR="$(mktemp -d "$T/cold.XXXXXX")" HOOK_TESTS_RUNNING=1 SLACK_GATE_TICK_BUDGET=1000000000 python3 -B "$T/cost.py" "$unheld_made/slack-drafts-only-gate.sh" "$CS" "$own_ceiling" --line "bash $DIR/test-slack-drafts-only-gate.sh" 2>&1)"
+    cost="$(SLACK_GATE_COST_LABEL=own-suite-unheld SLACK_GATE_COST_HELD_PAST=1 SLACK_GATE_COST_ATTEMPTS=1 SLACK_GATE_CACHE_DIR="$(mktemp -d "$T/cold.XXXXXX")" HOOK_TESTS_RUNNING=1 SLACK_GATE_TICK_BUDGET=1000000000 python3 -B "$T/cost.py" "$unheld_made/slack-drafts-only-gate.sh" "$CS" "$own_ceiling" --line "bash $DIR/test-slack-drafts-only-gate.sh" 2>&1)"
     case "$cost" in
       "judging it took"*) cost=ok ;;
       ok) cost="the gate that holds no reading read within $own_ceiling, so this limit passes the gate as it was before #3255: $(grep '^own-suite-unheld' "$T/cost.log")" ;;
@@ -3123,6 +3241,11 @@ if [ -f "$T/cost.log" ]; then
     rows_got="$(printf '%s\n' "$rows" | awk -F'\t' 'NR > 1 && NF == 14 && $6 != "-" && $8 != "-" && $9 != "-"' | grep -c . || true)"
     [ "$rows_got" = "$rows_want" ] && rows=ok || rows="the reader found ${rows_got:-0} cases with seconds and yardstick in the notes, of the cost log's ${rows_want:-0}: $rows"
     check "tools/gate-cost-rows.py reads every case's seconds and yardstick from the notes a passing run shows (#3170)" "$rows"
+    # The walk over main's runs holds a row the reader calls a control past its limit, and every
+    # other row within it (#4370), so a row marked a control must read past its ceiling here: a row
+    # held within its limit that carried the mark would never be watched for creeping up to it.
+    held_past="$(python3 -B "$REPO/tools/gate-cost-rows.py" shares "$T/notes.txt" 2>&1 | awk -F'\t' '$3 == "past" && $2 + 0 <= 1 { printf "%s at %s of its ceiling; ", $1, $2 } $3 == "past" { n++ } END { if (n == 0) print "no row of the notes is marked a control" }')"
+    check "every row marked a control reads past its ceiling, and the notes hold at least one (#4370)" "${held_past:-ok}"
     # The verdict never reads a printed only figure (#3170): every reading must be its seconds over
     # the yardstick sample its record names, the least of those taken by then or, for the cold case
     # off macOS, the median of every sample the case took (#3406), and the judged reading the least
@@ -3130,7 +3253,7 @@ if [ -f "$T/cost.log" ]; then
     # verdict taken from a median, a greatest or any other figure printed beside it fails here.
     held="$(python3 -B "$REPO/tools/gate-cost-rows.py" check "$T/cost.log" 2>&1)"
     check "every cost case is judged by its least reading, each its seconds over the yardstick sample its record names, the least or the median of those taken by then, never a figure printed beside it (#3170, #3406)" "$held"
-    # Which sample a record names is held too (#3406): the cold case and its slowed copy by the
+    # Which sample a record names is held too (#3406): the cold case, suite-live and the slowed copy by the
     # sample cost_unit gives this platform, every other case by the least, so a case cannot change
     # its unit by printing another word.
     units_named() {  # <cost log>: ok, or each record whose unit is not the one cost_unit gives it
@@ -3145,7 +3268,7 @@ for l in open(sys.argv[1]):
     if not m:
         continue
     seen += 1
-    want = sys.argv[2] if case in ("suite-cold", "suite-slowed") else "least"
+    want = sys.argv[2] if case in ("suite-cold", "suite-live", "suite-slowed") else "least"
     kinds = {"median" if " median of " in " " + p else "least" for p in m.group(1).split(", ")}
     if kinds != {want}:
         wrong.append("%s is divided by the %s sample, not the %s" % (case, " and ".join(sorted(kinds)), want))
@@ -3198,10 +3321,22 @@ PY
   fi
   check "the note with every cost reading is among the notes a passing run shows (#3170)" "$notes_before"
 fi
+# One note for every cold judgement's phases, the frozen copy's then this tree's, separated by " | ",
+# so both fit under run-all-tests' cap after the cold note and the costs note.
 if [ -n "$phase_notes" ]; then
-  while IFS= read -r ph; do
-    suite_note "$ph"
-  done <<< "$phase_notes"
+  suite_note "$(printf '%s\n%s\n' "$phase_notes" "$live_phase_notes" | awk 'NF { printf "%s%s", (n++ ? " | " : ""), $0 }')"
+fi
+# Where the time of both cold judgements went must be in the notes a passing run shows, the frozen
+# copy's and, with a reference tree, this tree's, since main's runs watch both rows (#4870).
+if [ -n "$phase_notes" ] && [ -n "${note_max:-}" ]; then
+  if [ "$notes_n" -gt "$note_max" ]; then
+    phase_shown="the phases end at note $notes_n and run-all-tests shows $note_max, so a passing run's log drops some"
+  elif [ -n "$ref_tree" ] && [[ "$phase_notes$live_phase_notes" != *"as this tree has it"* ]]; then
+    phase_shown="no phases of this tree's copy were printed: $phase_notes"
+  else
+    phase_shown=ok
+  fi
+  check "where both cold judgements of bash tests/test-claude-sync.sh spent their time is among the notes a passing run shows (#3170, #4870)" "$phase_shown"
 fi
 unset SLACK_GATE_COST_LOG
 

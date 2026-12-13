@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # merge-first-words.sh: whether a hook payload could hold a merge of a pull request at all, read off
-# the payload's raw text before any reader loads (claude-config#3772). Source it; it defines three
+# the payload's raw text before any reader loads (claude-config#3772). Source it; it defines four
 # functions.
 #
 #   mfw_may_merge PAYLOAD   exit 0 when the payload names a merge, by the words every merge typed
@@ -10,14 +10,17 @@
 #                           command none (mt__may_send_document in lib/merge-target.sh), names
 #                           another spelling of that address beside a file (mfw_names_graphql),
 #                           may ask gh api for a pull request's merge endpoint in a spelling that
-#                           holds none of those words (mfw_names_merge_endpoint), or may run a
-#                           script file, whose merge is in the file and not in the command
+#                           holds none of those words (mfw_names_merge_endpoint), may be a gh api
+#                           call that can write (mfw_api_may_write), or may run a script file,
+#                           whose merge is in the file and not in the command
 #                           (srw_may_run_script in lib/script-run-words.sh); exit 1 otherwise.
 #   mfw_names_graphql TEXT  exit 0 when the text may name a GraphQL address, as written or in
 #                           another spelling gh requests; exit 1 otherwise.
 #   mfw_names_merge_endpoint TEXT
 #                           exit 0 when the text names gh api and may name a pull request's merge
 #                           endpoint in another spelling gh requests; exit 1 otherwise.
+#   mfw_api_may_write TEXT  exit 0 when the text names gh api and a method, a field, a request
+#                           body or a GraphQL address, so the call may write; exit 1 otherwise.
 #
 # It is a cheap filter, never an answer: it says only when lib/merge-target.sh is worth loading, so
 # it errs wide. Every merge gate asks it first, so that one copy decides which commands they read.
@@ -91,6 +94,29 @@ mfw_names_merge_endpoint() {   # $1 = a payload, or a call's words
   mfw__respelled "$1"
 }
 
+# A gh api call that can write is sent on whatever its address spells (claude-config#4650). The
+# shell hands gh the word merge from a text that does not hold it, cut by a quote or a backslash
+# or filled in from a variable, and which texts arrive as the word is the reader's to work out,
+# as it is which document a GraphQL call sends. So no word of the address is matched: a call can
+# write when it names a method, a field or a request body, or GraphQL's address in any spelling.
+# The flags are matched as text, in each form gh takes one (-X PUT, -XPUT, --method=PUT, -f, -F,
+# --field, --raw-field, --input, and a short flag behind -i in one cluster), and the method is
+# not read: a GET named by its flag is sent on too, as is any other command that holds api and
+# one of those flags (rm -f src/api/x). Either costs a read and refuses nothing the reader would
+# not. A flag starts a word, so its dash counts only after something that can end the word
+# before it: any character but a letter, a digit, an underscore, a dot, a slash or a dash, or the
+# n, t or r that ends a newline, a tab or a return as a payload's JSON writes one. That keeps a
+# dash inside a name (auto-fix, x-files) from sending every command beside it to the reader.
+mfw_api_may_write() {   # $1 = a payload, or a call's words
+  local flag
+  case "$1" in *api*) ;; *) return 1 ;; esac
+  for flag in -X -f -F --method --input --field --raw-field '-i[XfF]' -ii; do
+    # shellcheck disable=SC2254 # each flag is a pattern by design
+    case " $1" in *[!A-Za-z0-9_./-]$flag*|*\\[ntr]$flag*) return 0 ;; esac
+  done
+  mfw_names_graphql "$1"
+}
+
 mfw_may_merge() {   # $1 = the hook payload, as received
   case "$1" in *merge*|*Merge*|*enqueuePullRequest*) return 0 ;; esac
   command -v python3 >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 || return 1
@@ -102,5 +128,6 @@ mfw_may_merge() {   # $1 = the hook payload, as received
     case "$1" in *@*|*--input*) return 0 ;; esac
   fi
   if mfw_names_merge_endpoint "$1"; then return 0; fi
+  if mfw_api_may_write "$1"; then return 0; fi
   srw_may_run_script "$1"
 }

@@ -356,7 +356,14 @@ if [ -f "$SPOOL_LIB" ]; then
     esac
   fi
   if [ $(( $(date +%s) - muted_last )) -ge "$MUTED_REPORT_SECONDS" ]; then
-    muted_line=$(CLAUDE_ISSUE_SPOOL_READ_KEYS="$spool_keys" bash "$SPOOL_LIB" muted-summary "$proj" "$transcript" 2>/dev/null) || muted_line=""
+    muted_rc=0
+    muted_line=$(CLAUDE_ISSUE_SPOOL_READ_KEYS="$spool_keys" bash "$SPOOL_LIB" muted-summary "$proj" "$transcript" 2>/dev/null) || muted_rc=$?
+    if [ "$muted_rc" -ne 0 ]; then muted_line=""; fi
+    # A count that found nothing held back starts the week too, or the count runs at every turn end
+    # (#4796). Exit 5 is the library's ISSUE_SPOOL_NONE_HELD_RC, which no failure gives, so a count
+    # that could not run writes nothing and runs again next time. There is nothing to deliver, so
+    # this does not wait for the review to speak.
+    if [ "$muted_rc" -eq 5 ]; then bash "$SPOOL_LIB" muted-sent "$proj" >/dev/null 2>&1 || true; fi
     if [ -n "$muted_line" ] && [ -n "$muted_note" ]; then muted_line="$muted_line $muted_note"; fi
   fi
 fi
@@ -437,9 +444,13 @@ if [ -n "$pending" ]; then
   _matcher="$SELF_DIR/lib/match-open-issues.py"
   _match_deadline=""
   [ -n "$RTM_LIMIT_SECONDS" ] && _match_deadline=$(( _rv_epoch + RTM_LIMIT_SECONDS - MATCH_RESERVE_SECONDS ))
+  # The open issue list is kept for a few minutes beside the stamp, where the clear this review writes
+  # removes it, so an issue filed from the picker is read at the next review (#4478).
+  _issue_lists=""
+  [ -f "$SPOOL_LIB" ] && { _issue_lists="$(bash "$SPOOL_LIB" issue-list-dir "$stamp_file" 2>/dev/null)" || _issue_lists=""; }
   if [ -f "$_matcher" ]; then
     _annotated="$(printf '%s\n' "$pending" | CLAUDE_ISSUE_MATCH_DEADLINE="$_match_deadline" \
-      python3 "$_matcher" "$proj" 2>/dev/null)" || _annotated=""
+      CLAUDE_ISSUE_LIST_CACHE_DIR="$_issue_lists" python3 "$_matcher" "$proj" 2>/dev/null)" || _annotated=""
     [ -n "$_annotated" ] && pending="$_annotated"
   fi
   printf '%s\n' "$pending" > "$findings_file" 2>/dev/null || findings_file=""

@@ -54,6 +54,15 @@
 # The two cases say what to do next. RECORD NOT READ says what could not be read, and the next
 # step where there is one.
 #
+# ITS OWN TIME (claude-config#4715). The gate ends its own run before the limit Claude Code gives
+# it, and refuses as RECORD NOT READ, naming the step it was in and how long it had run: ended at
+# that limit by Claude Code, nothing of the gate's is said. The numbers are where the run is split
+# off, below, and the mechanism is lib/gate-budget.sh. The reader's wait for the call is cut to
+# what is left of the time the gate gives its waits, and a call not in the record when that wait
+# was cut is RECORD NOT READ too, never passed as a record that is behind. For the suite, read
+# only under the hooks' test marker: REVIEW_BEFORE_PR_BUDGET_SECONDS, a shorter time for waits,
+# and REVIEW_BEFORE_PR_STOP_WHEN, a file whose presence brings the stop.
+#
 # A RECORD THAT HAS STOPPED changes the words of an answer and never the answer
 # (claude-config#4653). Claude Code can stop writing a session's calls to its record while the
 # session goes on working, and then no report, stop or later call of that session is ever read
@@ -188,7 +197,10 @@ ledger_bounded() {
   return 0
 }
 
-refuse() { printf '%s\n' "$1" >&2; ledger_bounded 2>/dev/null; exit 2; }
+# A refusal made inside the run the gate times is marked as made before its ledger line is
+# written (lib/gate-budget.sh), so a stop that comes during that write passes the refusal on and
+# adds neither a second refusal nor a second line.
+refuse() { printf '%s\n' "$1" >&2; declare -F gb_refused >/dev/null && gb_refused; ledger_bounded 2>/dev/null; exit 2; }
 WHY="A fix pushed after a pull request opens starts every check again, so every review of a branch finishes before its pull request opens (claude-config#4358)."
 not_read() { led_cases="RECORD NOT READ"; refuse "Refusing to open the pull request: RECORD NOT READ: $1 Whether a review of this branch is still running or has unread findings is therefore not known, and a pull request is not opened unjudged. $WHY"; }
 
@@ -275,6 +287,43 @@ ps_is_gh_pr_create "$command" || exit 0
   printf '%s\n' "$1" >&2
   printf '{"systemMessage": "%s (lib/hook-notice.sh is missing beside this hook)"}\n' "${1//[^A-Za-z0-9 .,:;()\/_=+#-]/}"; exit 0; }
 
+# THE GATE'S OWN TIME (claude-config#4715). Claude Code ends this hook at the limit its
+# registration gives it and then refuses the call with nothing of the gate's said, so the gate
+# ends its own run first and says what it was reading (lib/gate-budget.sh). Everything from here
+# on, which is every step that reads a review, is the function judge_opening, run in a shell of
+# its own against a stop this shell keeps. Time that runs out is a refusal like any other record
+# the gate could not read, never a pass.
+#
+# The numbers, in seconds from this shell's start. The limit is the registration's, and the suite
+# holds the two equal. The stop leaves 15 of it: a refusal's ledger line may take LEDGER_SECONDS
+# after the refusal is printed, and the rest is for what runs before this shell's clock (Claude
+# Code's starts first) and for the stop itself. The waits end 5 before the stop, so a step whose
+# wait was cut has time to refuse in its own words and write its ledger line.
+GB_NAME=review-before-pr-gate.sh
+GB_LIMIT=60
+GB_STOP=45
+GB_BUDGET=40
+if ! . "$HOOK_DIR/lib/gate-budget.sh" 2>/dev/null \
+  || ! declare -F gb_supervise gb_test_settings gb_left gb_phase gb_run_printed gb_refused >/dev/null; then
+  not_read "lib/gate-budget.sh is missing beside review-before-pr-gate.sh, or is not the version this gate reads with, so the gate could not keep its own time inside the ${GB_LIMIT}s Claude Code gives it, and the reviews of the branch were not asked. Reinstall the hooks with claude-sync pull, which this gate does not refuse, then run this gh pr create again."
+fi
+gb_test_settings REVIEW_BEFORE_PR
+# What the run has resolved for the ledger, kept where the shell that stops it can read it: the
+# run's own variables end with its shell.
+led_known() {
+  [ -n "$GB_DIR" ] && printf '%s\n%s\n%s\n' "$led_repo" "$led_branch" "$led_head" > "$GB_DIR/led" 2>/dev/null
+  return 0
+}
+out_of_time() {
+  if [ -f "$GB_DIR/led" ]; then { read -r led_repo; read -r led_branch; read -r led_head; } < "$GB_DIR/led"; fi
+  # A run stopped while it was writing an answer of its own is not left unheard.
+  gb_run_printed
+  not_read "$GB_SAID Nothing here is a finding about the branch: the step named did not finish in time, because this Mac is busy or because the step hung. What to do next: run this gh pr create again as it is. If this refusal comes back, report it to Dan with these words: the gate ran out of time while it was $GB_PHASE, so it cannot say whether a review of the branch is still running, and the pull request stays unopened until it can."
+}
+
+# The rest of the gate, to the end of the file. Its lines stand at the margin, as a gate's do.
+judge_opening() {
+gb_phase "reading which pull request this command opens"
 # The opening's own words: the repository, the branch and the base it names. One opening a
 # command, so each is judged against its own branch's reviews. A gh pr create that only prints
 # (--help, -h, --dry-run) opens nothing and is not counted, so a command made of those alone
@@ -292,6 +341,7 @@ creates="$PO_CREATES"; repo_flag="$PO_REPO"; head_flag="$PO_HEAD"; base_flag="$P
 
 command -v git >/dev/null 2>&1 \
   || not_read "git is not on PATH, so the branch this pull request opens on could not be read. Put git on PATH, then run this gh pr create again."
+gb_phase "finding the folder and the branch this pull request opens on"
 
 # The folder the command runs in, then a checkout of the repository it names.
 dirs_out="$(ps_repo_dirs "$command" "$cwd" ps_is_gh_pr_create 2>&1)"; dirs_rc=$?
@@ -309,6 +359,7 @@ esac
 top="$PO_TOP"
 # The repository as GitHub names it, for the ledger.
 led_repo="$PO_SLUG"
+led_known
 
 if [ -n "$head_flag" ]; then
   branch="$head_flag"
@@ -326,6 +377,7 @@ else
     || not_read "the checkout at $top has no commit, so there is nothing a review could have read."
 fi
 led_branch="$branch"; led_head="$head"
+led_known
 short="${head:0:7}"
 label="$(basename "$top")"
 
@@ -365,7 +417,9 @@ WORKTREES
 args=(--dir "$top" --sha "$head")
 check_args=(check --gate push "${args[@]}" --branch "$branch")
 [ -n "$base_flag" ] && check_args+=(--base-ref "origin/$base_flag")
+gb_phase "asking the lessons review of $branch at $short (lib/pr-review.sh check)"
 verdict="$(PR_REVIEW_READ="" bash "$HOOK_DIR/lib/pr-review.sh" "${check_args[@]}" 2>&1 </dev/null)"; vrc=$?
+gb_phase "reading the lessons review's record of $branch at $short (lib/pr-review.sh outcome)"
 facts="$(bash "$HOOK_DIR/lib/pr-review.sh" outcome "${args[@]}" 2>/dev/null </dev/null)"; frc=$?
 IFS=$'\t' read -r r_state r_status r_seconds r_deadline <<< "$facts" || true
 span() { if [ "$1" -ge 60 ] 2>/dev/null; then printf '%dm %02ds' "$(($1 / 60))" "$(($1 % 60))"; else printf '%ss' "$1"; fi; }
@@ -399,7 +453,11 @@ esac
   || not_read "$HOOK_DIR/lib/session_record.py is missing, and lib/review-agents.py asks it which file is this session's record, so the review agents this session declared for $branch could not be read. Reinstall the hooks with claude-sync pull."
 command -v python3 >/dev/null 2>&1 \
   || not_read "python3 is not on PATH, and lib/review-agents.py reads the session's transcript with it, so the review agents this session declared for $branch could not be read. Install python3."
-agents="$(printf '%s' "$payload" | python3 "$HOOK_DIR/lib/review-agents.py" judge --branch "$branch" 2>&1)"; arc=$?
+gb_phase "reading the review agents this session declared for $branch from the session's record, which waits for this call to be written there"
+# The reader's waits for the call get what is left of the time this gate gives its waits.
+gb_left
+agents="$(printf '%s' "$payload" | python3 "$HOOK_DIR/lib/review-agents.py" judge --branch "$branch" --within "$GB_LEFT" 2>&1)"; arc=$?
+gb_phase "writing its answer"
 case "$arc" in
   0|3) ;;
   4) not_read "${agents%$'\n'}." ;;
@@ -478,3 +536,5 @@ if [ -n "$behind" ]; then
   fi
 fi
 exit 0
+}
+gb_supervise judge_opening out_of_time

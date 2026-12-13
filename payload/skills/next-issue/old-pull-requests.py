@@ -25,10 +25,11 @@ BUCKETS. Each old pull request is sorted into one of three, by the first rule th
          confirmed an issue at the issues endpoint, because GitHub answers a pull request's number
          as readily as an issue's; one that is a pull request or nothing is left out. With one
          issue still open, or none named, the pull request is sorted by the rules below.
-  ask    it is not ready to merge: it is a draft, its description says it waits on Dan's sign
-         off, an issue it names could not be read, a reviewer asked for changes or a required
-         review is missing, it conflicts with its base or GitHub has not said whether it does, a
-         check did not pass or has not finished, or no check has reported on it.
+  ask    it is not ready to merge: it is a draft, its description mentions Dan's sign off on
+         any line but one recording it as given ("Dan's sign off: given on 2026-12-09"), an
+         issue it names could not be read, a reviewer asked for changes or a required review is
+         missing, it conflicts with its base or GitHub has not said whether it does, a check did
+         not pass or has not finished, or no check has reported on it.
   merge  none of those: it has no conflict and every check on it is green.
 What a pull request changes is not judged here. Dan's rule: "if it's ready to merge and all checks
 are green, it can merge". The merge itself is merge-when-ready.sh's, whose gates judge it again.
@@ -79,7 +80,9 @@ Usage:
   OLD_PRS_LISTS the folder the lists are kept in.
 
 Exit 0 done, 2 GitHub could not be read or the arguments are wrong (said on stderr, and for list
-with nothing on stdout), 3 a listing reached its --limit, 4 check refused the pull request.
+with nothing on stdout), 3 a listing reached its --limit, 4 check refused the pull request, 75 a call
+was held by the GitHub allowance floor kept for merges (hooks/lib/gh-allowance.sh): what it printed
+is partial, each read it did not make saying so.
 """
 import json
 import os
@@ -102,7 +105,42 @@ GREEN_CONCLUSIONS = {"SUCCESS", "NEUTRAL", "SKIPPED"}
 MERGE, ASK, CLOSING = "merge", "ask", "ask about closing"
 NO_ANSWER = "GitHub has not said whether it conflicts with its base"
 REPO = re.compile(r"[\w.-]+/[\w.-]+")
-SIGN_OFF_BODY = re.compile(r"sign[ -]?off|signs off|revers(e|es|ed|ing|al)\b", re.I)
+# Whether a description holds the pull request for Dan's sign off. A miss merges it, and no reading
+# of prose tells a sign off given from one still to come every time, so every mention of a sign off
+# (sign off, sign-off, signoff, signs off, signed off, signing off, broken across a line or not)
+# holds it. The one exception is a record line: a line that is exactly the record, "Dan's sign off:
+# given on 2026-12-09", where only a list marker, bold around the label, a missing "on" and a final
+# period may differ, and the date must be a real one. A record line clears its own mention, never
+# another.
+SIGN_OFF_MENTION = re.compile(r"\bsign(?:s|ed|ing)?(?:[ \t]*\r?\n[ \t]*|[ -])?offs?\b", re.I)
+_RECORD_LABEL = r"Dan[\u2019']s sign[ -]?off"
+SIGN_OFF_RECORD = re.compile(
+    r"(?:[-*] )?(?:\*\*" + _RECORD_LABEL + r"(?::\*\*|\*\*:)|" + _RECORD_LABEL + r":)"
+    r" given (?:on )?(\d{4}-\d{2}-\d{2})\.?[ \t]*\r?", re.I)
+
+
+def is_sign_off_record(line):
+    """Whether line is a record line whose date is a real date."""
+    m = SIGN_OFF_RECORD.fullmatch(line)
+    if not m:
+        return False
+    try:
+        datetime.strptime(m.group(1), "%Y-%m-%d")
+    except ValueError:
+        return False
+    return True
+
+
+def waits_on_sign_off(body):
+    for m in SIGN_OFF_MENTION.finditer(body):
+        start = body.rfind("\n", 0, m.start()) + 1
+        end = body.find("\n", m.end())
+        line = body[start:] if end < 0 else body[start:end]
+        if "\n" in m.group(0) or not is_sign_off_record(line):
+            return True
+    return False
+
+
 # The door to mod-kit's issuesOfBranch, the one reader of the issues a branch names, which sits in
 # the hooks folder beside the skills folder both in the checkout and once installed.
 HEAD_READER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "hooks", "lib", "branch-issues.mjs")
@@ -150,8 +188,38 @@ def parse_time(text):
     return when if when.tzinfo else None
 
 
+# No bytecode cache beside the helper: hooks/lib is carried by the sync (#2919).
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "hooks", "lib"))
+import gh_allowance  # noqa: E402
+
+# The helper's sentence once a call is held by the allowance floor, so the run ends with its exit.
+HELD = None
+# The modes that read one pull request, a call or two before a merge Dan was offered, which the floor
+# keeps room for: they read without it (Dan, 2026-12-10, #4841). The listing modes stay held.
+UNHELD_MODES = ("check", "close")
+MODE = "list"
+
+
+def _plain(exe, args, env, timeout):
+    """gh run as itself, in its own process group so a timeout stops it and anything it started."""
+    proc = subprocess.Popen([exe] + args, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            stdin=subprocess.DEVNULL, start_new_session=True, env=env)
+    try:
+        out, err = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except OSError:
+            proc.kill()
+        proc.communicate()
+        raise
+    return subprocess.CompletedProcess(proc.args, proc.returncode, out, err)
+
+
 def gh(args, where=HERE):
-    """Runs gh and returns its stdout, or raises Unread naming why."""
+    """Runs gh through the allowance helper and returns its stdout, or raises Unread naming why."""
+    global HELD
     exe = os.environ.get("OLD_PRS_GH") or "gh"
     try:
         timeout = float(os.environ.get("OLD_PRS_GH_TIMEOUT") or 60)
@@ -166,20 +234,19 @@ def gh(args, where=HERE):
     if where.token:
         env["GH_TOKEN"] = where.token
     try:
-        # Its own process group, so a timeout stops gh and anything it started.
-        proc = subprocess.Popen([exe] + args, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                start_new_session=True, env=env)
+        if MODE in UNHELD_MODES:
+            proc = _plain(exe, args, env, timeout)
+        else:
+            # The helper runs it in its own process group, so a timeout stops gh and anything it started.
+            proc = gh_allowance.run(args, exe=exe, env=env, text=False, stdin=subprocess.DEVNULL, timeout=timeout)
+    except gh_allowance.Stopped as e:
+        HELD = e.said
+        raise Unread(f"{gh_allowance.MARK} {e.said}")
     except OSError as e:
         raise Unread(f"could not run gh ({e})")
-    try:
-        out, err = proc.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
-        try:
-            os.killpg(proc.pid, signal.SIGKILL)
-        except OSError:
-            proc.kill()
-        proc.communicate()
         raise Unread(f"gh did not answer within {timeout:.3g} seconds")
+    out, err = proc.stdout, proc.stderr
     if proc.returncode != 0:
         said = err.decode("utf-8", errors="replace").strip().splitlines()
         raise Unread(f"gh exited {proc.returncode}: {said[0] if said else 'it printed nothing'}")
@@ -390,8 +457,8 @@ def bucket(pr, where=HERE, own=False):
         return ASK, "it is a draft", True
     if unread:
         return ASK, unread, False
-    if SIGN_OFF_BODY.search(pr.get("body") or ""):
-        return ASK, "its description says it waits on Dan's sign off", True
+    if waits_on_sign_off(pr.get("body") or ""):
+        return ASK, "its description mentions Dan's sign off and has no line recording it as given", True
     if pr.get("reviewDecision") == "CHANGES_REQUESTED":
         return ASK, "a reviewer asked for changes", True
     if pr.get("reviewDecision") == "REVIEW_REQUIRED":
@@ -876,9 +943,12 @@ def cmd_mine(argv):
 def main(argv):
     cmds = {"list": cmd_list, "offer": cmd_offer, "check": cmd_check, "close": cmd_close, "count": cmd_count,
             "mine": cmd_mine}
-    if argv and argv[0] in cmds:
-        return cmds[argv[0]](argv[1:])
-    return cmd_list(argv)
+    global MODE
+    MODE = argv[0] if argv and argv[0] in cmds else "list"
+    code = cmds[MODE](argv[1:]) if argv and argv[0] in cmds else cmd_list(argv)
+    if HELD is not None:
+        gh_allowance.stop_exit("old-pull-requests")
+    return code
 
 
 if __name__ == "__main__":

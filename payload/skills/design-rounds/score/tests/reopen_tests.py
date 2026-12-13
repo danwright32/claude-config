@@ -121,6 +121,180 @@ rc, out, _ = run(w)
 check("a Match issue closed at 100% is left alone", rc == 0 and w.repo(REPO).issues[9]["state"] == "closed"
       and w.writes() == [], out + json.dumps(w.writes()))
 
+# 1b. Closed by the squash merge of a branch that was brought up to date after it was scored
+# (claude-config#4474): the commit it was closed on has a new tree, and the score is carried to it when
+# none of the files its preview reads differs there, so the close stands. One that differs is reopened.
+SQUASH, SQUASH_TREE = "6" * 40, "f" * 40
+READS = [DESIGN, "src/app/capacity/page.tsx", "src/styles/tokens.css"]
+AT_SCORED = dict({p: "%040x" % (n + 1) for n, p in enumerate(READS)}, **{"README.md": "9" * 40})
+
+
+def squashed(at_squash, reads=READS, at_scored=AT_SCORED):
+    w = world(comments=[score_comment(dict(MATCHED, reads=reads, capturedAt="2026-10-19T19:30:00Z"))], commit_id=SQUASH)
+    r = w.repo(REPO)
+    r.commits[SQUASH] = SQUASH_TREE
+    r.files[(DESIGN, SQUASH)] = design_bytes
+    r.trees = {TREE: at_scored, SQUASH_TREE: at_squash}
+    return w
+
+
+w = squashed(dict(AT_SCORED, **{"README.md": "8" * 40}))
+rc, out, _ = run(w)
+check("a Match issue closed on an updated branch's squash, its preview's files untouched, is left closed",
+      rc == 0 and w.repo(REPO).issues[9]["state"] == "closed" and w.writes() == [], out + json.dumps(w.writes()))
+w = squashed(dict(AT_SCORED, **{"src/styles/tokens.css": "8" * 40}))
+rc, out, _ = run(w)
+body = (posted(w) or [""])[0]
+check("one closed on a squash that changed a file its preview reads is reopened, naming the file",
+      w.repo(REPO).issues[9]["state"] == "open" and "src/styles/tokens.css" in body and "not carried" in body, out + body)
+
+# 1b1. A commit a score names that GitHub could not be asked about is not a commit GitHub no longer
+# holds (claude-config#4837): the close could not be checked, so it is left closed and the next run
+# tries again. Each line is one gh 2.89 prints for `gh api`, the second as recorded in
+# hooks/gh-allowance-fixtures/gh-2.89-no-host.stderr.
+SCORED_COMMIT = {"method": "GET", "path": "repos/%s/commits/%s" % (REPO, HEAD)}
+for label, said in [("a 502", "gh: HTTP 502"),
+                    ("no answer", "error connecting to nonexistent.invalid\nlookup nonexistent.invalid: no such host\n"
+                                  "check your internet connection or https://githubstatus.com")]:
+    w = squashed(dict(AT_SCORED, **{"README.md": "8" * 40}))
+    w.failures.append(dict(SCORED_COMMIT, times=99, err=said))
+    sd = tempfile.mkdtemp(dir=T)
+    rc, out, _ = run(w, state=sd)
+    check("a Match issue closed at 100%% is left closed while GitHub gives %s for the commit its score names" % label,
+          w.repo(REPO).issues[9]["state"] == "closed" and w.writes() == [], out + json.dumps(w.writes()))
+    check("and with %s the run says it could not check that issue, exit 1" % label,
+          rc == 1 and "Could not check acme/widgets#9" in out and "left closed" in out, out)
+    check("and with %s the issue is not counted as handled" % label,
+          not os.path.exists(os.path.join(sd, "since", "acme__widgets")), os.listdir(sd))
+    del w.failures[:]
+    rc, out, _ = run(w, state=sd, now="2026-10-20T13:00:00Z")
+    check("and after %s the next run, GitHub answering again, checks it and leaves it closed" % label,
+          rc == 0 and w.repo(REPO).issues[9]["state"] == "closed" and w.writes() == []
+          and os.path.exists(os.path.join(sd, "since", "acme__widgets")), out + json.dumps(w.writes()))
+for label, said in [("404", "gh: Not Found (HTTP 404)"), ("422", "gh: No commit found for SHA: %s (HTTP 422)" % HEAD)]:
+    w = squashed(dict(AT_SCORED, **{"README.md": "8" * 40}))
+    w.failures.append(dict(SCORED_COMMIT, times=99, err=said))
+    rc, out, _ = run(w)
+    body = (posted(w) or [""])[0]
+    check("one whose score names a commit GitHub answers %s for is reopened, unmeasured on the code it was closed on" % label,
+          w.repo(REPO).issues[9]["state"] == "open" and "could not read the commit it was measured on" in body, out + body)
+
+# 1b2. A close is judged on the scores posted by the time it was made, and on no other. A comment on
+# a closed issue brings it back to this check, so a score posted since would be read as if the close
+# had stood on it. None is: not one for the code main moved on to, and not
+# one measured on the very code closed on, whichever way it reads.
+AFTER_CLOSE = "2026-10-20T10:05:00Z"
+README_ONLY = dict(AT_SCORED, **{"README.md": "8" * 40})
+
+
+def since_close(score=MATCHED, commit=LATER, **fields):
+    c = score_comment(dict(score, commit=commit, capturedAt="2026-10-20T10:00:00Z", **fields), at=AFTER_CLOSE)
+    return dict(c, html_url=c["html_url"].replace("issuecomment-1", "issuecomment-2"))
+
+
+w = squashed(README_ONLY)
+w.repo(REPO).comments[9].append(since_close())
+rc, out, _ = run(w)
+check("a carried close stays closed when a score with no list of what its preview reads is posted after it",
+      rc == 0 and w.repo(REPO).issues[9]["state"] == "closed" and w.writes() == [], out + json.dumps(w.writes()))
+w = squashed(README_ONLY)
+w.repo(REPO).comments[9].append(since_close(reads=READS))
+w.repo(REPO).trees[LATER_TREE] = dict(AT_SCORED, **{"src/styles/tokens.css": "7" * 40})
+rc, out, _ = run(w)
+check("and when a score for later code, where a file its preview reads differs, is posted after it",
+      rc == 0 and w.repo(REPO).issues[9]["state"] == "closed" and w.writes() == [], out + json.dumps(w.writes()))
+w = squashed(README_ONLY)
+w.repo(REPO).comments[9].append(since_close(BELOW, commit=SQUASH))
+rc, out, _ = run(w)
+check("and when a score below 100%, measured on the very code closed on, is posted after it",
+      rc == 0 and w.repo(REPO).issues[9]["state"] == "closed" and w.writes() == [], out + json.dumps(w.writes()))
+w = squashed(README_ONLY)
+w.repo(REPO).comments[9] = [since_close(commit=HEAD, reads=READS)]
+rc, out, _ = run(w)
+body = (posted(w) or [""])[0]
+check("a close with no score posted by then is not saved by one posted after it for other code, however alike",
+      w.repo(REPO).issues[9]["state"] == "open" and "posted after it was closed" in body, out + body)
+w = squashed(README_ONLY)
+w.repo(REPO).comments[9] = [since_close(commit=SQUASH)]
+rc, out, _ = run(w)
+body = (posted(w) or [""])[0]
+check("nor by a matched one posted after it that was measured on the very code closed on",
+      w.repo(REPO).issues[9]["state"] == "open" and "no design match score posted on it when it was closed" in body,
+      out + body)
+check("and the comment says the score posted since was not read, and that closing it again reads it",
+      "1 design match score posted after it was closed was not read" in body and "Closing it again" in body, body)
+w = squashed(dict(AT_SCORED, **{"src/styles/tokens.css": "8" * 40}))
+w.repo(REPO).comments[9].append(since_close(commit=SQUASH))
+rc, out, _ = run(w)
+body = (posted(w) or [""])[0]
+check("a close its scores by then did not allow says so, and that the one posted since was not read",
+      w.repo(REPO).issues[9]["state"] == "open" and "not carried" in body
+      and "1 design match score posted after it was closed was not read" in body, out + body)
+BRANCH, BRANCH_TREE = "7" * 40, "b" * 40
+w = world(issue_state="open", milestone_state="closed", ms_closed_at=CLOSED_AT,
+          comments=[score_comment(dict(MATCHED, commit=BRANCH, reads=READS, capturedAt="2026-10-19T19:30:00Z")),
+                    since_close()])
+w.repo(REPO).commits[BRANCH] = BRANCH_TREE
+w.repo(REPO).trees = {BRANCH_TREE: AT_SCORED, TREE: README_ONLY}
+rc, out, _ = run(w)
+check("a milestone closed on a carried score stays closed when a score for later code is posted after it",
+      rc == 0 and w.repo(REPO).milestones[3]["state"] == "closed" and w.writes() == [], out + json.dumps(w.writes()))
+
+# 1c.A carried close is only as right as the list it was carried on, and the judge that carried it
+# cannot see a file the list left off. So this check takes its own reading of a close that stood on a
+# carried score: every file that differs between the two commits, is not on the list, and sits in the
+# same folder as a listed file, the likeliest place for one the lister missed. It names them on the issue,
+# once, and leaves the issue closed, since a changed file the preview does not read is no fault.
+
+
+def carried_notes(w, n=9):
+    return [c["body"] for c in w.repo(REPO).comments.get(n, []) if "<!-- design-score-carried {" in c["body"]]
+
+
+w = squashed(dict(AT_SCORED, **{"README.md": "8" * 40, "src/app/capacity/Panel.tsx": "7" * 40,
+                               "src/styles/theme.json": "4" * 40, "src/other/New.tsx": "3" * 40,
+                               "src/notes.md": "6" * 40, "src/app/capacity/parts/Row.tsx": "2" * 40,
+                               "tools/build.tsx": "5" * 40}))
+rc, out, _ = run(w)
+note = (carried_notes(w) or [""])[0]
+check("a carried close that a file off the list could have changed is left closed, with one comment on the issue",
+      rc == 0 and w.repo(REPO).issues[9]["state"] == "closed" and len(carried_notes(w)) == 1 and posted(w) == [],
+      out + json.dumps(w.writes()))
+check("naming the file, the commit the score was measured on and the commit it was closed on",
+      "src/app/capacity/Panel.tsx" in note and HEAD[:7] in note and SQUASH[:7] in note, note)
+check("a file in a listed file's folder is named whatever its ending", "src/styles/theme.json" in note, note)
+check("and no file outside the listed files' own folders, above them, beside them or below them",
+      "README.md" not in note and "src/other/New.tsx" not in note and "src/notes.md" not in note
+      and "src/app/capacity/parts/Row.tsx" not in note and "tools/build.tsx" not in note, note)
+check("and saying what to do if the preview reads one of them: reopen the issue and score the code again",
+      "design_score.py" in note and "reopen this issue" in note, note)
+check("and that a score posted while it stays closed changes nothing",
+      "A score posted while the issue stays closed changes nothing" in note, note)
+check("and the run says so too", "src/app/capacity/Panel.tsx" in out and "carried" in out, out)
+rc, out, _ = run(w)
+check("a second run does not comment again", len(carried_notes(w)) == 1 and w.repo(REPO).issues[9]["state"] == "closed", out)
+w = squashed(dict(AT_SCORED, **{"src/app/capacity/Panel.tsx": "7" * 40}))
+rc, out, _ = run(w, "--dry-run")
+check("a dry run says what it would note and writes nothing",
+      "src/app/capacity/Panel.tsx" in out and w.writes() == [], out + json.dumps(w.writes()))
+ONE_READ = ["src/b/y.ts"]
+ONE_AT_SCORED = {"src/b/y.ts": "1" * 40, "src/a/x.ts": "2" * 40, "src/b/z.ts": "3" * 40}
+w = squashed(dict(ONE_AT_SCORED, **{"src/a/x.ts": "8" * 40}), ONE_READ, ONE_AT_SCORED)
+rc, out, _ = run(w)
+check("a change in src/a/x.ts with only src/b/y.ts listed gets no note",
+      rc == 0 and carried_notes(w) == [] and w.repo(REPO).issues[9]["state"] == "closed", out + json.dumps(w.writes()))
+w = squashed(dict(ONE_AT_SCORED, **{"src/b/z.ts": "8" * 40}), ONE_READ, ONE_AT_SCORED)
+rc, out, _ = run(w)
+check("a change in src/b/z.ts with only src/b/y.ts listed gets a note naming it",
+      rc == 0 and "src/b/z.ts" in (carried_notes(w) or [""])[0] and w.repo(REPO).issues[9]["state"] == "closed",
+      out + json.dumps(w.writes()))
+many_changed = dict(AT_SCORED, **{"src/styles/File%02d.css" % n: "7" * 40 for n in range(14)})
+w = squashed(many_changed)
+rc, out, _ = run(w)
+note = (carried_notes(w) or [""])[0]
+check("many such files are counted, and only the first ten named",
+      "14 files" in note and "src/styles/File09.css" in note and "src/styles/File10.css" not in note and "4 more" in note, note)
+
 # 2. Closed below 100%: reopened, with a comment carrying the score read and the way to 100%.
 w = world(comments=[score_comment(BELOW)])
 rc, out, _ = run(w)
@@ -142,11 +316,16 @@ check("and its comment says no score was posted", posted(w) and "no design match
 
 # 4. A score comment that cannot be read is never skipped.
 broken = {"body": sg.SCORE_MARK + "\n<details><summary>Score file</summary>\n\n```json\n{nope\n```\n</details>",
-          "created_at": "2026-10-19T22:00:00Z", "html_url": "u"}
+          "created_at": "2026-10-19T21:00:00Z", "html_url": "u"}
 w = world(comments=[score_comment(MATCHED), broken])
 rc, out, _ = run(w)
 check("a Match issue whose newest score comment cannot be read is reopened",
       w.repo(REPO).issues[9]["state"] == "open" and "not JSON" in (posted(w) or [""])[0], out)
+# One posted after the close is no part of that close, like any other score posted since.
+w = world(comments=[score_comment(MATCHED), dict(broken, created_at="2026-10-19T22:00:00Z")])
+rc, out, _ = run(w)
+check("a score comment that cannot be read, posted after a close at 100%, leaves it closed",
+      rc == 0 and w.repo(REPO).issues[9]["state"] == "closed" and w.writes() == [], out + json.dumps(w.writes()))
 
 # 5. Judged on the code it was closed on, not on whatever main holds today.
 w = world()  # the score is for HEAD, the head of main at the close; main has moved to LATER since
@@ -343,6 +522,19 @@ check("and a new one is started", wait_for(os.path.join(sd, "stub-ran")), out)
 sd = tempfile.mkdtemp(dir=T)
 rc, out = hook(sd, 1_000_000, CLAUDE_DETACHED_RUN="1")
 check("a detached headless run starts nothing", not os.path.exists(os.path.join(sd, "last-start")) and rc == 0, out)
+
+# The check reads every listed repository's closed issues and milestones, page after page, so the
+# GitHub it makes for itself asks for the allowance floor kept for merges (claude-config#4841).
+mod = load_check()
+asked, made = {}, sg.GitHub
+w = world()
+mod.sg.GitHub = lambda *a, **kw: asked.update(kw) or made(runner=w.run)
+try:
+    rc = mod.main(["design-score-reopen.py", "--state-dir", tempfile.mkdtemp(dir=T), "--repo", REPO],
+                  now="2026-10-20T12:00:00Z", out=io.StringIO())
+finally:
+    mod.sg.GitHub = made
+check("the check's own GitHub reader asks for the allowance floor", rc == 0 and asked == {"floor": True}, asked)
 
 shutil.rmtree(T, ignore_errors=True)
 print()

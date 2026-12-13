@@ -385,6 +385,100 @@ write_projects "$GOOD_PROJECTS"
 run 'gh issue comment 5 --repo danwright-test/public-notes --body "nothing to see"'
 check "(control) the project list restored, a clean comment passes: $out" passed
 
+# claude-config#4852: since #4845 each Mac keeps its own projects.local.txt, and the personal
+# MacBook's lists that Mac's own projects, the repository these posts go to among them. Read as work
+# names they refused every post there, with the name only in --repo. The list now says which Mac it
+# lists ("Mac: <name>") and is read as work names only where that is the work MacBook; and on the
+# work MacBook the repository a call posts to, and a project the public CLAUDE.md lists, are never
+# work names for being on that Mac's list. The hashes and the work repository list hold throughout.
+LOCAL_PROJECTS='## Projects
+
+On Daniels-MacBook-Pro-2 (personal MacBook):
+- Its projects are listed in that Mac'"'"'s own projects.local.txt, which the sync never carries.
+
+On Dans-MacBook-Pro:
+- Its projects are work repositories, so they are listed in that Mac'"'"'s own @projects.local.txt instead.
+
+## Writing Style
+'
+PLOCAL="$WORK/projects.local.txt"
+write_projects "$LOCAL_PROJECTS"
+PROJ_HASHES="$(printf '%s' "inkwellcove" | shasum -a 256 | cut -d' ' -f1)"
+cp "$VIS" "$VIS.kept"
+printf 'danwright-test/other-notes PUBLIC\ndanwright-test/zephyr PUBLIC\ndanwright-test/inkwellcove PUBLIC\n' >> "$VIS"
+CLEAN_POST='gh issue comment 5 --repo danwright-test/public-notes --body "nothing to see"'
+HASHED_POST='gh issue comment 5 --repo danwright-test/public-notes --body "moved from the InkwellCove checkout"'
+# The personal MacBook's list.
+printf 'Mac: Daniels-MacBook-Pro-2\n- `~/Apps/public-notes`: this repository\n- `~/Apps/home-garden`: a personal project\n' > "$PLOCAL"
+run "$CLEAN_POST"
+check "#4852 with the personal MacBook's list, a post naming its repository only in --repo passes: $out" passed
+run 'gh issue comment 5 --repo danwright-test/public-notes --body "seen in the home-garden checkout"'
+check "#4852 and so does one naming another project of that list: $out" passed
+run "$HASHED_POST"
+check "#4852 and a hashed work project is still refused with the list on the personal MacBook: $out" refused
+# A list that does not say which Mac it lists.
+# It is judged by the Mac it is on, handed in as WORK_NAMES_HOST (believed only in a test run).
+printf -- '- `~/Apps/public-notes`: this repository\n- `~/Apps/home-garden`: a personal project\n' > "$PLOCAL"
+WORK_NAMES_HOST=Daniels-MacBook-Pro-2 run "$CLEAN_POST"
+check "#4852 with a list that does not say which Mac it lists, the same post passes: $out" passed
+WORK_NAMES_HOST=Daniels-MacBook-Pro-2 run "$HASHED_POST"
+check "#4852 and a hashed work project is still refused: $out" refused
+# On the work MacBook such a list is that Mac's, from before the line existed, and is read at once.
+printf -- '- `~/Apps/public-notes`: a checkout\n- `~/Apps/Lanternwick`: a work app\n' > "$PLOCAL"
+LW_POST='gh issue comment 5 --repo danwright-test/public-notes --body "from the Lanternwick checkout"'
+WORK_NAMES_HOST=Dans-MacBook-Pro run "$LW_POST"
+check "#4852 on the work MacBook a list with no line refuses a post naming a project only it holds: $out" refused
+WORK_NAMES_HOST=Daniels-MacBook-Pro-2 run "$LW_POST"
+check "#4852 (control) the same list and post on the personal MacBook pass, so the Mac is what decided: $out" passed
+WORK_NAMES_HOST=Dans-MacBook-Pro run "$CLEAN_POST"
+check "#4852 and there too the repository posted to is not a work name: $out" passed
+# No list at all.
+rm -f "$PLOCAL"
+run "$HASHED_POST"
+check "#4852 a hashed work project is refused with no local list at all: $out" refused
+run "$CLEAN_POST"
+check "#4852 (control) and a clean post passes there: $out" passed
+# The work MacBook's list, which holds a checkout of the repository posted to.
+printf 'Mac: Dans-MacBook-Pro\n- `~/Apps/public-notes`: a checkout\n- `~/Apps/Lanternwick`: a work app\n- `~/Apps/zephyr`: a work app\n- `~/Apps/InkwellCove`: a work app\n' > "$PLOCAL"
+run "$CLEAN_POST"
+check "#4852 with the work MacBook's list, the repository a call posts to is not a work name in --repo: $out" passed
+run 'gh issue comment 5 --repo danwright-test/public-notes --body "the public-notes suite is green"'
+check "#4852 nor in the text posted there: $out" passed
+run 'gh issue create --title "Tidy" --body "the public-notes suite is green" --milestone Ungrouped'
+check "#4852 nor when the repository is read from the checkout: $out" passed
+run 'gh api -X PATCH repos/danwright-test/public-notes/issues/7 -f body="the public-notes suite is green"'
+check "#4852 nor in a gh api write to it: $out" passed
+run 'gh issue comment 5 --repo danwright-test/public-notes --body "from the Lanternwick checkout"'
+check "#4852 (control) another project of that list is refused there, so the list was read: $out" refused
+run 'gh issue comment 5 --repo danwright-test/other-notes --body "see the public-notes checkout"'
+check "#4852 the name is let through only where it is the repository posted to: $out" refused
+run 'gh issue comment 5 --repo danwright-test/zephyr --body "nothing to see"'
+check "#4852 a repository posted to whose name is on the work repository list is still refused: $out" refused
+run 'gh issue comment 5 --repo danwright-test/inkwellcove --body "nothing to see"'
+check "#4852 and so is one whose name is a hashed work project: $out" refused
+# A project the public CLAUDE.md lists is public already.
+write_projects '## Projects
+
+On Daniels-MacBook-Pro-2 (personal MacBook):
+- `~/Apps/home-garden`: a personal project
+
+On Dans-MacBook-Pro:
+- Its projects are work repositories, so they are listed in that Mac'"'"'s own @projects.local.txt instead.
+
+## Writing Style
+'
+printf 'Mac: Dans-MacBook-Pro\n- `~/src/home-garden`: a checkout\n- `~/Apps/Lanternwick`: a work app\n' > "$PLOCAL"
+run 'gh issue comment 5 --repo danwright-test/other-notes --body "the home-garden notes"'
+check "#4852 a project the public CLAUDE.md lists is not a work name though the work MacBook's list has it: $out" passed
+run 'gh issue comment 5 --repo danwright-test/other-notes --body "from the Lanternwick checkout"'
+check "#4852 (control) a project only that list has is refused: $out" refused
+rm -f "$PLOCAL"
+mv "$VIS.kept" "$VIS"
+PROJ_HASHES=""
+write_projects "$GOOD_PROJECTS"
+run "$CLEAN_POST"
+check "#4852 (control) the fixtures restored, a clean comment passes: $out" passed
+
 # ---------------------------------------------------------------- 8. a gate that fails refuses
 BROKEN="$WORK/broken"; mkdir -p "$BROKEN"
 printf '#!/usr/bin/env bash\nexit 3\n' > "$BROKEN/python3"; chmod +x "$BROKEN/python3"

@@ -6,10 +6,12 @@
 // or interpreter runs as its program (program.ts) and judges inline code (code.ts), so a shell fed
 // its script on standard input is read as the commands it runs, as a shell's -c always was.
 import { codeVerdict, type CodeVerdict } from './code.ts'
-import { SHELLS, execsOf, findRoots, kindOf, languageOf, readProgram, splitsWords, type Lang, type Program, type Script, type Stdin } from './program.ts'
+import { SHELLS, execsOf, findRoots, kindOf, languageOf, readProgram, splitsWords, type Lang, type Program, type Reading, type Script, type Stdin } from './program.ts'
 
 export { SHELLS }
-const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/
+// NAME+=value is a setting too: the shell adds the value to what the name holds and runs the
+// command after it all the same, so read as the command's name it hid that command (#4873).
+const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*\+?=/
 // The reserved words that lead a command inside a compound one, looked past so the command is in
 // command position (lessons review of #724: `then git commit` was a command named then); and the
 // words that open and close a group whose body shares one standard input, as a subshell's does. A
@@ -1832,10 +1834,11 @@ const ownRedirects = (words: readonly string[]): string[] => {
 const emit = (words: string[], fed: Fed, feed: Feed, out: Line, opts: ReadOptions, splits?: number[][], literal?: boolean[], unexpanded?: boolean[], derived?: (Derived | null)[], worked?: (string | null)[], compares?: boolean[], followed?: (string | null)[]) => {
   const stdin = ownStdin(words, fed) ?? feed.stdin
   const kind = kindOf(words[0])
-  const { program, script } = kind ? readProgram(words, stdin) : {}
+  const { program, script, splits: emulated } = kind ? readProgram(words, stdin) : ({} as Reading)
   if (kind === 'shell' && program && 'text' in program) {
     const inner: Feed = program.stdin ? { stdin: { unreadable: 'fed the rest of the script the shell reads' } } : { pipedFrom: feed.pipedFrom, stdin }
-    const splitting = splitsWords(words[0]) ? { splits: true } : {}
+    // zsh told to emulate sh or ksh splits words as they do (#3621, `zsh --emulate sh -c '...'`).
+    const splitting = splitsWords(words[0]) || emulated ? { splits: true } : {}
     // A shell whose own command the reader stops in (#3491): each command of its script is unread.
     const stopped = feed.stops && !feed.unread ? { unread: feed.stops } : {}
     out.push(...readLine(program.text, opts, { ...inner, ...carried(feed), ...stopped, ...splitting, behind: behindIt(feed, words[0]) }))
@@ -3036,7 +3039,8 @@ const chainedDir = (values: readonly string[]): Chain => {
   }
   return chain
 }
-const GIT_GLOBAL_WITH_VALUE = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace'])
+// git takes the word after each of these for the option's value, so that word is no subcommand.
+const GIT_GLOBAL_WITH_VALUE = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--config-env', '--attr-source'])
 const GIT_NAMES_APART: Readonly<Record<string, 'gitDir' | 'workTree'>> = { '--git-dir': 'gitDir', '--work-tree': 'workTree', GIT_DIR: 'gitDir', GIT_WORK_TREE: 'workTree' }
 export type GitCommand = { sub: string | undefined; args: string[]; dir: string | undefined; chained?: string | null; gitDir?: string; workTree?: string }
 export const git = (words: string[], env: readonly string[] = []): GitCommand | undefined => {
@@ -3055,7 +3059,9 @@ export const git = (words: string[], env: readonly string[] = []): GitCommand | 
   const names = (name: string) => (Object.prototype.hasOwnProperty.call(GIT_NAMES_APART, name) ? GIT_NAMES_APART[name] : undefined)
   for (const set of env) {
     const eq = set.indexOf('=')
-    const field = eq > 0 ? names(set.slice(0, eq)) : undefined
+    // NAME+=value adds the value to what the name holds, which is nothing where the session sets
+    // none, so it is read as the name set to the value.
+    const field = eq > 0 ? names(set.slice(0, set[eq - 1] === '+' ? eq - 1 : eq)) : undefined
     if (field) apart[field] = set.slice(eq + 1)
   }
   for (let i = 1; i < words.length; i++) {

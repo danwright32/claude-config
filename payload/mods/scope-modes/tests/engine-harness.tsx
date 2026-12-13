@@ -18,6 +18,12 @@ import { ghRepo, githubRepo, linkRepo, repoName } from './mod-kit/hooks/repo.ts'
 import { branchAt } from './mod-kit/hooks/branch.ts'
 import { isDans } from './mod-kit/hooks/origin.ts'
 import { isOwnDialog } from '../hooks/mod-kit/asked.ts'
+import { NO_RECOMMENDATION_LEAD, RECOMMENDED_LEAD } from '../hooks/mod-kit/openquestions.ts'
+import { allowanceCall } from '../hooks/mod-kit/ghallowance.ts'
+
+// The line a before bed question carries under it, saying what it recommends or that it has none
+// (#4734). A test names a question by its words; askedFull holds it as Dan saw it.
+const RECOMMENDATION_LINE = new RegExp(`\\n(?:${RECOMMENDED_LEAD}|${NO_RECOMMENDATION_LEAD})[^\\n]*$`)
 
 // The three mods this one depends on, standing in (a mod cannot import another mod's files):
 // mod-kit's band, card and send retry, the status bar's setModes, and the session registry's list.
@@ -566,11 +572,15 @@ export const world = (on: On, o: Opts = {}) => {
     sent: [] as { to: unknown; text: string }[],
     prompts: [] as string[],
     runs: [] as string[][],
+    /** The run id of each read made through the GitHub allowance floor, in order (#4886). */
+    allowanceRuns: [] as string[],
     /** Each time the wake check dated the installed LESSONS.md through $.fs.stat (#2016). */
     lessonsStats: 0,
     /** Every mv, ln and rm, in order, as the Mac saw them (#843). */
     fileOps: [] as string[][],
     asked: [] as string[],
+    /** Each question as the dialog showed it, with any line under it saying what it recommends (#4734). */
+    askedFull: [] as string[],
     /** The timeout each read of an issue's state was given, in order (#2585: /sleep reads while Dan waits). */
     issueViewTimeouts: [] as (number | undefined)[],
     /** The choices each question offered, in the order asked (#836). */
@@ -696,7 +706,10 @@ export const world = (on: On, o: Opts = {}) => {
   // Each wake check read already moved on the engine's clock, so answering it moves it no further.
   const timed = new WeakSet<object>()
   on('process.run', function answer($, e) {
-    const argv = [...e.argv]
+    // A read through the allowance floor is answered, and recorded, as the gh command it runs.
+    const viaFloor = allowanceCall(e.argv)
+    if (viaFloor && !timed.has(e)) w.allowanceRuns.push(viaFloor.run)
+    const argv = viaFloor ? ['gh', ...viaFloor.words] : [...e.argv]
     const [cmd, ...a] = argv
     if (o.refuseFrom && argv.join(' ').includes(o.refuseFrom)) w.refusing = true
     if (w.refusing) return refused(`process.run(${cmd})`)
@@ -1173,7 +1186,8 @@ export const world = (on: On, o: Opts = {}) => {
     // $.ui.ask raises the AskUserQuestion dialog as a tool call; Dan answers it here.
     if (e.tool === 'AskUserQuestion') {
       const first = (e as unknown as { questions: { question: string; options?: unknown[] }[] }).questions[0]
-      const q = String(first?.question)
+      const full = String(first?.question)
+      const q = full.replace(RECOMMENDATION_LINE, '')
       // A question the mod asks through $.ui.ask: the engine gives its call a generated toolu_ id,
       // where a test's own call for Claude carries a short one of its own ('q1', 'p1').
       if (/^toolu_/.test(String((e as unknown as { tool_use_id?: unknown }).tool_use_id))) {
@@ -1181,6 +1195,7 @@ export const world = (on: On, o: Opts = {}) => {
         if (!w.holding.size) w.unheld.push(`ask ${q.slice(0, 60)}`)
       }
       w.asked.push(q)
+      w.askedFull.push(full)
       w.askedOptions.push((first?.options ?? []).map(x => (x && typeof x === 'object' ? String((x as { label?: unknown }).label) : String(x))))
       if (o.pickerAnswers) {
         const qs = (e as unknown as { questions: { question: string }[] }).questions
@@ -1191,7 +1206,7 @@ export const world = (on: On, o: Opts = {}) => {
       if (o.issueAnswers && Object.prototype.hasOwnProperty.call(o.issueAnswers, q)) {
         const given = o.issueAnswers[q]
         const qs = (e as unknown as { questions: unknown[] }).questions
-        const reply = (a: string) => ({ result: { questions: qs, answers: { [q]: a } }, text: `answered ${a}` })
+        const reply = (a: string) => ({ result: { questions: qs, answers: { [full]: a } }, text: `answered ${a}` })
         if (given === null || given === undefined) return never() as never
         if (given === '__dismissed') throw new Error('the dialog was dismissed')
         if (typeof given === 'string') return reply(given) as never
@@ -1201,14 +1216,14 @@ export const world = (on: On, o: Opts = {}) => {
       // An answer Dan gives only when the test lets it go: after the wait, as late as it likes (#843).
       if (q.endsWith('what may Claude do?') && o.repoAnswerLate) {
         const qs = (e as unknown as { questions: unknown[] }).questions
-        return o.repoAnswerLate.then(a => ({ result: { questions: qs, answers: { [q]: a } }, text: `answered ${a}` })) as never
+        return o.repoAnswerLate.then(a => ({ result: { questions: qs, answers: { [full]: a } }, text: `answered ${a}` })) as never
       }
       if (q.endsWith('what may Claude do?') && o.repoAnswer === '__dismissed') throw new Error('the dialog was dismissed')
       if (q.endsWith('what may Claude do?') && o.repoAnswer !== undefined) {
         const a = o.repoAnswer
-        return { result: { questions: (e as unknown as { questions: unknown[] }).questions, answers: { [q]: a } }, text: `answered ${a}` } as never
+        return { result: { questions: (e as unknown as { questions: unknown[] }).questions, answers: { [full]: a } }, text: `answered ${a}` } as never
       }
-      return { result: { questions: (e as unknown as { questions: unknown[] }).questions, answers: { [q]: o.ask ?? 'Yes' } }, text: `answered ${o.ask ?? 'Yes'}` } as never
+      return { result: { questions: (e as unknown as { questions: unknown[] }).questions, answers: { [full]: o.ask ?? 'Yes' } }, text: `answered ${o.ask ?? 'Yes'}` } as never
     }
     const command = (e as { command?: string }).command
     // A call a guard beneath refuses (#1108): it never ran, so it wrote nothing.

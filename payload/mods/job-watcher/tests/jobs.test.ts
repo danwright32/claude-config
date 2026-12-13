@@ -75,6 +75,34 @@ describe('a background job, from what starting it said', () => {
     })
     expect(startedJob(`warning: something\n${MESSAGE_TEXT}`, { inBackground: false, taskId: 'other1' })).toBeUndefined()
   })
+  // #4005: a fifth way, for an agent run in the background. Claude Code moves its foreground command
+  // at a limit of its own, shorter than the one the call asked for, and says so in other words. The
+  // text is a real result's, read from this Mac's session records on 2026-12-03 (written by the
+  // 2.1.327 to 2.1.335 builds, each naming its task too), with the id and the path changed.
+  const CAPPED_TEXT =
+    'Command was moved to the background (ID: bcap4005x) after running for 180s. Output is being written to: /private/tmp/x/tasks/bcap4005x.output. You will be notified when it completes. It is running now: do not start a second copy while it runs. If it is no longer needed, stop it with TaskStop. No output had been read from it when it was moved. A program that buffers its output, or a pipe into one such as tail, can keep the output file empty until the command finishes. To check interim output, use Read on that file path.'
+  const CAPPED = { id: 'bcap4005x', outputPath: '/private/tmp/x/tasks/bcap4005x.output' }
+  test("an agent's command moved to the background at the limit on its foreground commands is a job", () => {
+    expect(startedJob(CAPPED_TEXT, { inBackground: false, taskId: 'bcap4005x' })).toEqual(CAPPED)
+    expect(startedJob(CAPPED_TEXT, { inBackground: false })).toEqual(CAPPED)
+  })
+  test('one moved at that limit after it printed something is read by the task its result names', () => {
+    expect(startedJob(`compiling\n${CAPPED_TEXT}`, { inBackground: false, taskId: 'bcap4005x' })).toEqual(CAPPED)
+  })
+  test('a move at that limit is read whatever its number of seconds', () => {
+    expect(startedJob(CAPPED_TEXT.replace('180s', '45s'), { inBackground: false, taskId: 'bcap4005x' })).toEqual(CAPPED)
+    expect(startedJob(CAPPED_TEXT.replace('180s', '600s'), { inBackground: false })).toEqual(CAPPED)
+  })
+  test("that notice quoted by a foreground command's own output still started nothing", () => {
+    expect(startedJob(`line 1\n${CAPPED_TEXT}\n`, { inBackground: false })).toBeUndefined()
+    expect(startedJob(`line 1\n${CAPPED_TEXT}\n`, { inBackground: false, taskId: 'other1' })).toBeUndefined()
+  })
+  test('the same words naming no task started nothing', () => {
+    const unnamed = CAPPED_TEXT.replace(' (ID: bcap4005x)', '')
+    expect(unnamed).not.toBe(CAPPED_TEXT)
+    expect(startedJob(unnamed, { inBackground: false })).toBeUndefined()
+    expect(startedJob(unnamed, { inBackground: false, taskId: 'bcap4005x' })).toBeUndefined()
+  })
   // Lessons review of #1302: a background call's start read by the looser pattern it always was
   // read by stays a job when its result also names the task, and only as that task.
   test('a background start the looser pattern reads is still a job when its result names the task', () => {

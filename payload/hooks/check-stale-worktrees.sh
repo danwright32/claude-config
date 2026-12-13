@@ -189,6 +189,9 @@ _HD="$(cd "${_HD:-/}" && pwd)"
   echo "check-stale-worktrees: lib/merged-prs.sh is missing, so whether any work landed cannot be read." >&2
   exit 2
 }
+# The sweep reads every pull request list of the repository, so it keeps the GitHub allowance floor
+# kept for merges. --just-merged is run by a merge, for the one worktree it landed, and is not held.
+[ -n "$ONLY" ] || MERGED_PRS_FLOOR=1
 . "$_HD/lib/agent-lock.sh" || {
   echo "check-stale-worktrees: lib/agent-lock.sh is missing, so whether a locked worktree's agent is still running cannot be read." >&2
   exit 2

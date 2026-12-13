@@ -71,6 +71,7 @@ REFUSING=(
   check-add-scope.sh
   no-verify-gate.sh
   amend-force-push-gate.sh
+  env-print-gate.sh
   temp-worktree-gate.sh
   fresh-worktree-base-gate.sh
   builder-project-rules-gate.sh

@@ -7,6 +7,13 @@ import type { On, Register } from 'claude-code'
 import DESIGN_FIXTURE from './1563-goal-box.fixture.ts'
 import { CLOSE_HEADING, CLOSE_TITLE, PROCESS_TIMEOUT_MS, QUIET_MS } from '../hooks/close.ts'
 import { answeredCommand, answersMainReview, canBeTurnWork, reviewRead } from '../hooks/review.ts'
+import { allowanceCall } from '../hooks/mod-kit/ghallowance.ts'
+
+/** A command as the gh command it runs, for a read sent through the GitHub allowance floor. */
+const asGh = (argv: string[]) => {
+  const c = allowanceCall(argv)
+  return c ? ['gh', ...c.words] : argv
+}
 
 // The Goal accomplished box (claude-config#1563) in a session: shown once when a /goal is met (the
 // session is sent a prompt of its own asking for it once the turn has ended, since the met record
@@ -241,6 +248,8 @@ type World = {
   links: string[]
   /** What `gh pr list --state open` answers per repository; absent answers an empty list. */
   open: Record<string, Gh>
+  /** #4886: every read through the GitHub allowance floor is refused, as a stopped run's are. */
+  floorStops?: boolean
   /** #4197: scope modes' record of the pull requests Dan chose to leave as they are, as its tool next writes it. */
   left?: unknown
   /** null stands for an entry of the list that is not an agent at all, handed over as it is. */
@@ -486,9 +495,14 @@ const world = (on: On, init: Partial<World> = {}) => {
       if (e.argv[e.argv.length - 1] !== T) return ok('', 2, `grep: ${e.argv[e.argv.length - 1]}: No such file or directory`)
       return w.links.length ? ok(`${w.links.join('\n')}\n`) : ok('', 1)
     }
-    const a = e.argv.join(' ')
+    // A read through the allowance floor is answered as the gh command it runs; the library's notice
+    // comes before its stop line on a refused read's stderr.
+    const viaFloor = allowanceCall(e.argv)
+    if (viaFloor && w.floorStops) return ok('', 75, `${FLOOR_NOTICE}\n${FLOOR_STOP}\n`)
+    const argv = viaFloor ? ['gh', ...viaFloor.words] : e.argv
+    const a = argv.join(' ')
     if (a.startsWith('gh pr list')) {
-      const repo = e.argv[e.argv.indexOf('--repo') + 1] as string
+      const repo = argv[argv.indexOf('--repo') + 1] as string
       const g = w.open[repo] ?? { exitCode: 0, stdout: '[]' }
       return ok(g.stdout, g.exitCode, g.stderr ?? '')
     }
@@ -848,7 +862,7 @@ test('not while a pull request this session touched is still open: GitHub asked 
   const r = await box($, ASKED)
   expect(r.deny).toMatch(/danwright32\/claude-config#1701 is still open/)
   expect(r.deny).not.toMatch(/1700|1650|4694/)
-  expect(runs().filter(a => a[0] === 'gh' && a[1] === 'pr').map(a => a[a.indexOf('--repo') + 1])).toEqual(['danwright32/claude-config', 'danwright32/overture'])
+  expect(runs().map(asGh).filter(a => a[0] === 'gh' && a[1] === 'pr').map(a => a[a.indexOf('--repo') + 1])).toEqual(['danwright32/claude-config', 'danwright32/overture'])
   w.open = {}
   expect((await box($, ASKED, 'b2')).deny).toBeUndefined()
 })
@@ -880,7 +894,7 @@ for (const spelled of ['DanWright32/Overture', 'danwright32/overture'])
     expect((await box($, ASKED, 'b2')).deny).toBeUndefined()
     expect(await cards()).toHaveLength(1)
     // GitHub is asked which commit each open pull request is on, in the one list it already asks for.
-    expect(runs().filter(a => a[0] === 'gh' && a[1] === 'pr').map(a => a[a.indexOf('--json') + 1])).toEqual(['number,headRefOid', 'number,headRefOid'])
+    expect(runs().map(asGh).filter(a => a[0] === 'gh' && a[1] === 'pr').map(a => a[a.indexOf('--json') + 1])).toEqual(['number,headRefOid', 'number,headRefOid'])
   })
 
 test('a pull request pushed to after Dan chose to leave it open holds the box again, saying so, until he chooses at the new commit (#4197)', withLeave, async ($, on) => {
@@ -941,6 +955,32 @@ test('a pull request GitHub cannot be asked about holds the box, saying it could
   await says($, 'Add the goal box')
   const r = await box($, ASKED)
   expect(r.deny).toMatch(/could not ask GitHub whether danwright32\/claude-config's pull requests .*are still open \(error connecting to api.github.com\)/)
+  expect(await cards()).toEqual([])
+})
+
+// #4886: the open pull requests of every repository the session touched are read through the
+// GitHub allowance floor, as one run, so a stop on one repository's read holds the others.
+const FLOOR_STOP = 'STOPPED FOR THE GITHUB ALLOWANCE: the core allowance has 300 of 5000 left this hour, under the floor of 500 that bulk reads leave for merges and status checks (GH_ALLOWANCE_FLOOR). This call was not made.'
+const FLOOR_NOTICE = 'gh-allowance: GitHub answered HTTP 502 to `gh api x`; trying again in 2s (try 2 of 4).'
+
+test("every repository's open pull requests are read through the allowance floor, all in one run", withKit, async ($, on) => {
+  const { runs } = world(on, { links: [link('danwright32/claude-config', 1700), link('danwright32/overture', 4694)] })
+  await start($)
+  await says($, 'Add the goal box')
+  await box($, ASKED)
+  const lists = runs().filter(r => (allowanceCall(r)?.words ?? r).slice(0, 2).join(' ') === 'pr list' || r.slice(0, 3).join(' ') === 'gh pr list')
+  expect(lists.map(r => allowanceCall(r)?.words[3])).toEqual(['danwright32/claude-config', 'danwright32/overture'])
+  expect(new Set(lists.map(r => allowanceCall(r)?.run)).size).toBe(1)
+  expect(lists.every(r => r[r.indexOf('bash') + 1] === `${'/Users'}/dan/.claude/hooks/lib/gh-allowance.sh`)).toBe(true)
+})
+
+test("a run the floor stopped holds the box for every repository, each in the floor's words", withKit, async ($, on) => {
+  const { cards } = world(on, { links: [link('danwright32/claude-config', 1700), link('danwright32/overture', 4694)], floorStops: true })
+  await start($)
+  await says($, 'Add the goal box')
+  const r = await box($, ASKED)
+  expect(r.deny?.split(`are still open (${FLOOR_STOP})`).length).toBe(3)
+  expect(r.deny).not.toContain(FLOOR_NOTICE)
   expect(await cards()).toEqual([])
 })
 
