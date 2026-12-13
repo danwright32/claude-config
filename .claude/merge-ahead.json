@@ -1,7 +1,8 @@
 {
   "enabled": true,
-  "testAhead": false,
+  "testAhead": true,
   "depth": 2,
+  "brake": "off",
   "workflows": ["tests.yml"],
   "accounts": ["danwright32", "dwright-pennie"],
   "reuse_inputs": [

@@ -6,9 +6,9 @@
 # tools/test-ci-reuse-green-tree.sh holds the same file against the reuse step, which reads its
 # accounts.
 #
-# The switch is in its first stage: the line is on and the ahead test is off. Turning the ahead test
-# on is a change of its own, made once an ahead run and a real run of the same tree standing on it
-# have been seen on GitHub, and it changes the stage this suite states.
+# The switch is in its second stage: the line is on, the ahead test is on, and the spending brake is
+# off, since this repository is public and every run prices at nothing. Leaving the brake on, or
+# listing another account, is a decision of its own and changes what this suite states.
 #
 # Every rule is judged by one function, and that function is then run against copies of the switch
 # with one thing wrong in each, so a rule that stopped judging is a failure here. GitHub is a fake
@@ -110,32 +110,47 @@ READS="$(reuse_reads)"
 
 # faults <switch text> -> one line for each thing wrong with it, nothing for a switch that is right.
 faults(){
-  local sw="$1" on got a wf f pats accounts
+  local sw="$1" got a wf f pats accounts first brake="$MWR_LINE_DIR/acme/widget/brake"
   printf '%s' "$sw" | jq -e 'type == "object"' > /dev/null 2>&1 || { echo "it is not a JSON object"; return 0; }
   serve "$sw"
   got="$(bash "$MA" enabled --repo "$R" 2> /dev/null)"
   [ "$got" = "enabled: on switched-on read=clean calls=1" ] || echo "enabled answered '$got', not on"
-  # The stage: the line on, the ahead test off, and nothing asked past the switch.
+  # The stage: the line on and the ahead test on. An account the switch does not list is refused
+  # by name, which only a switch the line reads as right, with the ahead test on, reaches.
   serve "$sw"
-  got="$(tick_as helper)"
-  [ "$got" = "tick: off ahead-off calls=1" ] || echo "the ahead test is not off: a tick answered '$got', not 'tick: off ahead-off calls=1'"
-  [ "$(grep -c . "$FAKE/calls")" = 1 ] || echo "a tick with the ahead test off asked GitHub $(grep -c . "$FAKE/calls") things, not the switch alone"
-  # Everything else the ahead test will need, read as it will be once the ahead test is on: an
-  # account the switch does not list is refused by name, which only a switch read as right reaches.
-  on="$(printf '%s' "$sw" | jq -c '.testAhead = true')"
-  serve "$on"
   got="$(tick_as an-account-the-switch-does-not-list)"
-  [ "$got" = "tick: off account-not-listed calls=1" ] || echo "with the ahead test on the switch is not one the line accepts: a tick answered '$got'"
+  case "$got" in
+    "tick: off account-not-listed calls=1") ;;
+    "tick: off ahead-off calls=1") echo "the ahead test is not on: a tick answered '$got'" ;;
+    *) echo "the switch is not one the line accepts: a tick answered '$got'" ;;
+  esac
   accounts="$(printf '%s' "$sw" | jq -r 'if (.accounts | type) == "array" then .accounts[] | strings else empty end' 2> /dev/null)"
   [ -n "$accounts" ] || echo "it lists no account"
   got="$(printf '%s' "$sw" | jq -r 'if (.accounts | type) == "array" then .accounts | map(tostring) | sort | join(" ") else "not a list" end' 2> /dev/null)"
   [ "$got" = "$ACCOUNTS" ] || echo "the accounts it lists are '$got', not '$ACCOUNTS'"
   while IFS= read -r a; do
     [ -n "$a" ] || continue
-    serve "$on"
+    serve "$sw"
     got="$(tick_as "$a")"
     [ "$got" = "tick: unreadable api-error repository calls=2" ] || echo "the account $a is not taken past the switch: a tick answered '$got'"
   done <<< "$accounts"
+  # The brake: off. A brake standing on this Mac holds a tick under the same switch saying nothing
+  # of the brake, which is asked first so the standing brake is known to count in this suite, and
+  # must not hold a tick under the switch as it is.
+  first="$(head -1 <<< "$accounts")"
+  if [ -n "$first" ]; then
+    mkdir -p "${brake%/*}"
+    printf 'until %s\nsince %s\nwhy held by this suite\n' "$((NOW + 1000))" "$((NOW - 100))" > "$brake"
+    serve "$(printf '%s' "$sw" | jq -c 'del(.brake)')"
+    got="$(tick_as "$first")"
+    [ "$got" = "tick: off brake until=$((NOW + 1000)) calls=1" ] \
+      || echo "a brake standing in this suite does not hold a tick under this switch with its brake setting taken out, so whether the switch turns the brake off was not measured: a tick answered '$got'"
+    printf 'until %s\nsince %s\nwhy held by this suite\n' "$((NOW + 1000))" "$((NOW - 100))" > "$brake"
+    serve "$sw"
+    got="$(tick_as "$first")"
+    [ "$got" = "tick: unreadable api-error repository calls=2" ] || echo "the brake is not off: with a brake standing on this Mac a tick answered '$got'"
+    rm -f "$brake"
+  fi
   while IFS= read -r wf; do
     [ -n "$wf" ] || continue
     if [ ! -f "$WORKFLOWS/$wf" ]; then echo "the workflow $wf is not a file in .github/workflows"
@@ -161,12 +176,12 @@ done
 
 # ---- 2. this repository's switch, as it stands ----
 if [ ! -f "$SWITCH" ]; then
-  check "#5018 this repository's switch (.claude/merge-ahead.json) turns the line on with the ahead test off, in a shape the line accepts" "there is no $SWITCH"
+  check "#5018 this repository's switch (.claude/merge-ahead.json) turns the line and the ahead test on with the brake off, in a shape the line accepts" "there is no $SWITCH"
   REAL=""
 else
   REAL="$(cat "$SWITCH")"
   got="$(faults "$REAL")"
-  check "#5018 this repository's switch (.claude/merge-ahead.json) turns the line on with the ahead test off, in a shape the line accepts" "${got:-ok}"
+  check "#5018 this repository's switch (.claude/merge-ahead.json) turns the line and the ahead test on with the brake off, in a shape the line accepts" "${got:-ok}"
 fi
 
 # ---- 3. the same rules, each seen to refuse a switch with one thing wrong ----
@@ -177,7 +192,11 @@ refuses(){
   got="$(faults "$(printf '%s' "$REAL" | jq -c "$2")")"
   case "$got" in *"$3"*) check "$1" ok ;; *) check "$1" "expected a fault holding '$3', got: ${got:-none}" ;; esac
 }
-refuses "#5018 a switch with the ahead test already on is not this stage" '.testAhead = true' "the ahead test is not off"
+refuses "#5018 a switch with the ahead test off is not this stage" '.testAhead = false' "the ahead test is not on"
+refuses "#5018 a switch that does not say the ahead test is on is not this stage" 'del(.testAhead)' "the ahead test is not on"
+refuses "#5018 a switch that says nothing of the brake leaves it on, and is not this stage" 'del(.brake)' "the brake is not off"
+refuses "#5018 a switch that only sets the brake's level leaves it on, and is not this stage" '.brake = {tolerance: 5}' "the brake is not off"
+refuses "#5018 a switch whose brake is misspelled is one the line refuses, never a brake that is off" '.brake = "of"' "is not one the line accepts"
 refuses "#5018 a switch that is off is refused" '.enabled = false' "enabled answered"
 refuses "#5018 a depth the line has not built is refused" '.depth = 3' "is not one the line accepts"
 refuses "#5018 a switch with no depth is refused" 'del(.depth)' "is not one the line accepts"

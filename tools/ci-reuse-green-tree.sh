@@ -32,7 +32,11 @@
 #      two parents, the shape the merge line builds (claude-config#5018): such a run has no pull
 #      request base, so tests.yml runs alone only the suite sections changed since its commit's
 #      first parent, and the tip of a branch of several commits had the sections its earlier
-#      commits changed never run alone;
+#      commits changed never run alone. For the same reason that first parent must hold the tree
+#      of THIS run's base, the commit tests.yml's own such step would read the change from (the
+#      pull request's base, or what main was at before the push), each read from GitHub by its
+#      sha: a merge made by hand whose first parent already holds the change has two parents
+#      too, and its run ran no section alone;
 #   7. the workflow files of that commit, which must be main's as main stands now: a tree that
 #      changes how the suites are run is never proof for another run.
 # Anything else, including any API call failing or an answer that will not parse, is the full suite.
@@ -54,6 +58,9 @@
 #   REUSE_REF     github.ref, read for a push: only a push to refs/heads/main reuses
 #   REUSE_RUN_ID  github.run_id, so a run never stands on its own record
 #   REUSE_NODE    this run's Node (node --version); a run that names none reuses nothing
+#   REUSE_BASE    this run's base, a commit: github.event.pull_request.base.sha, or for a push
+#                 github.event.before. Read only to stand on a run started ahead (rule 6); a run
+#                 that names none stands on no such run
 #   REUSE_GH      the gh to call (default gh); the tests point it at a fake
 # Output: on a reuse ONLY, three lines on stdout for GITHUB_OUTPUT, reused-run=, reused-sha= and
 # reused-url=. Every decision, either way, is explained on stderr, which is the job's log.
@@ -67,6 +74,7 @@ event="${REUSE_EVENT:-}"
 ref="${REUSE_REF:-}"
 me="${REUSE_RUN_ID:-}"
 node="${REUSE_NODE:-}"
+base="${REUSE_BASE:-}"
 workflow_path=".github/workflows/tests.yml"
 # The step of tests.yml that only a run standing on an earlier one runs.
 reuse_step="Reused a green run of this exact tree"
@@ -205,6 +213,25 @@ if [ "$run_event" = workflow_dispatch ]; then
     ''|unread) full "the parents of commit $tested, which run $run_id tested ahead, could not be read, and only a merge of exactly two parents is stood on." ;;
     *) full "commit $tested, which run $run_id tested ahead, has $parents parent(s), and only a merge of exactly two, the shape the merge line builds, is stood on." ;;
   esac
+  # Two parents is the shape, not proof of what the run was built on. Its sections were run alone
+  # against its first parent, and this run's would be against its base, so the two must hold one
+  # tree: the line builds on the head of the pull request holding the turn, and main after that
+  # one's squash holds the same tree under another commit, which is why trees are compared.
+  is_sha "$base" \
+    || full "this run named '$base' as its base, which is not a commit, and a run started ahead is stood on only when its first parent holds the tree of this run's base."
+  first="$(jq -r '.parents[0].sha // empty' <<< "$commit" 2> /dev/null)" || first=""
+  is_sha "$first" || full "commit $tested, which run $run_id tested ahead, names no first parent."
+  tree_of(){ # tree_of <commit> -> the tree it holds, or nothing
+    local c
+    c="$("$gh" api "repos/$repo/git/commits/$1" 2> /dev/null)" || return 1
+    jq -r '.tree.sha // empty' <<< "$c" 2> /dev/null
+  }
+  first_tree="$(tree_of "$first")" && is_sha "$first_tree" \
+    || full "could not read commit $first, the first parent of commit $tested, which run $run_id tested ahead."
+  base_tree="$(tree_of "$base")" && is_sha "$base_tree" \
+    || full "could not read commit $base, this run's base."
+  [ "$first_tree" = "$base_tree" ] \
+    || full "commit $tested, which run $run_id tested ahead, was built on its first parent $first, which holds tree $first_tree, and this run's base $base holds tree $base_tree, so the suite sections that run ran alone are not the ones this run would."
 fi
 
 # 7. Its workflow files against main's. GitHub's listing of .github gives the workflows folder the
@@ -223,7 +250,7 @@ main_workflows="$(workflows_at refs/heads/main)" && is_sha "$main_workflows" \
 
 started=""
 if [ "$run_event" = workflow_dispatch ]; then
-  started=" That run was started ahead on refs/heads/$branch by ${actor:-nobody GitHub names}."
+  started=" That run was started ahead on refs/heads/$branch by ${actor:-nobody GitHub names}, on a merge whose first parent $first holds the tree of this run's base $base."
 fi
 echo "Reusing run $run_id ($url): it passed on commit $tested, whose tree is exactly this run's tree $tree. The suites are NOT run again in this run.$started" >&2
 printf 'reused-run=%s\nreused-sha=%s\nreused-url=%s\n' "$run_id" "$tested" "$url"

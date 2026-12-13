@@ -134,10 +134,12 @@ jobs:
       # a fork's), the parts and the fan in still run and report under their own names (L305), but
       # skip their work and say in their logs which run and commit they stood on. Proof only, never
       # a path (L312); the helper says what the proof is, and ANY doubt, an API failure included, is
-      # the full suite. A push to main reuses only a PULL REQUEST run of its exact tree, the run its
-      # merge followed (Dan, 2026-11-10, #2717), so every tree on main still has a verdict of its own
-      # (#594); a sync push, a push elsewhere and a run by hand run in full. The tree is the
-      # checkout's, so for a pull request it is GitHub's merge commit, the tree this run would test.
+      # the full suite. A push to main stands on a PULL REQUEST run of its exact tree, the run its
+      # merge followed (Dan, 2026-11-10, #2717), or, after a merge line hit, on the ahead run that
+      # pull request's run stood on, one hop and never two (#4772), so every tree on main still
+      # has a verdict of its own (#594); a sync push, a push elsewhere and a run by hand run in
+      # full. The tree is the checkout's, so for a pull request it is GitHub's merge commit, the
+      # tree this run would test.
       # A helper that exits non zero is a full run too, whatever it printed before failing.
       - name: A green run of this exact tree
         id: reuse
@@ -147,6 +149,12 @@ jobs:
           REUSE_REF: ${{ github.ref }}
           REUSE_REPO: ${{ github.repository }}
           REUSE_RUN_ID: ${{ github.run_id }}
+          # This run's base, taken as the step that runs each changed suite section alone takes
+          # it: the pull request's base, then what the branch was at before the push. The helper
+          # stands on a run the merge line started ahead only when the first parent of that run's
+          # commit holds this commit's tree, so the sections that run ran alone are the ones this
+          # run would (claude-config#5018). tests/test-ci-workflow.sh holds the two steps together.
+          REUSE_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
           tree="$(git rev-parse 'HEAD^{tree}')"
           sha="$(git rev-parse HEAD)"

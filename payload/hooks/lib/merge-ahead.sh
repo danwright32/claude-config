@@ -212,8 +212,9 @@
 # The switch for it is the same file as ENABLED's, which must also say {"testAhead": true, "depth":
 # 2, "workflows": ["<file>.yml", ...], "accounts": ["<the helper's login>", ...], "reuse_inputs":
 # ["<pattern>", ...]} and may say "brake": {"tolerance": <Linux minutes>, "window_days": <n>,
-# "min_merges": <n>, "expiry_hours": <n>}. It is read again before every ahead run. A depth above
-# 2, the most this script builds, is refused as depth-unbuilt.
+# "min_merges": <n>, "expiry_hours": <n>}, or "brake": "off" to turn the spending brake off in that
+# repository. It is read again before every ahead run. A depth above 2, the most this script
+# builds, is refused as depth-unbuilt.
 #
 # TICK, run by the helper next behind the holder while it waits. With no entry, it reads both pull
 # requests and judges them by ELIGIBLE (files, closing issues, the branch's approval rule, the queue
@@ -262,7 +263,10 @@
 # expiry_hours, and while it stands every tick is "off brake". When it ends, the window starts at its
 # end, so recovery is judged on samples after it, never on those that tripped it; a change of main's
 # workflows folder hash starts the window again (a new baseline), and only entries built under the
-# current workflows count.
+# current workflows count. It is on unless the switch says "brake": "off". Then it is not judged,
+# and nothing it would have said holds a tick, a brake already standing on this Mac included, which
+# is why a tick reads the switch before it answers for a standing brake. Any other value in that
+# place is a malformed switch, never a brake that is off. The line's runs are priced either way.
 #
 # SWEEP, at every helper start: the branches under merge-line/ the repository holds on GitHub, its
 # first hundred, in one call, and this Mac's ledger. An entry whose helper is alive (the pid that built it running
@@ -1022,7 +1026,8 @@ entry_for_pr(){   # entry_for_pr <pr>
 }
 
 # THE SWITCH, read again before every ahead run (the file .claude/merge-ahead.json on the default
-# branch). Sets sw, its workflows in wfs (one a line), and the brake's settings; or answers off.
+# branch). Sets sw, its workflows in wfs (one a line), the brake's settings, and b_off where the
+# switch turns the brake off; or answers off.
 read_switch(){   # read_switch <repo> <prefix>
   local v
   api_s "repos/$1/contents/.claude/merge-ahead.json" -H "Accept: application/vnd.github.raw" || {
@@ -1040,14 +1045,17 @@ read_switch(){   # read_switch <repo> <prefix>
     elif (.workflows | strs | not) or (.workflows | length) == 0 or any(.workflows[]; test("^[A-Za-z0-9_.-]+\\.ya?ml$") | not) then "malformed-workflows"
     elif (.accounts | strs | not) or (.accounts | length) == 0 then "malformed-accounts"
     elif (.reuse_inputs | strs | not) then "malformed-reuse_inputs"
-    elif has("brake") and ((.brake | type) != "object" or any(.brake | to_entries[]; (.value | type) != "number" or .value < 0
+    elif has("brake") and .brake != "off" and ((.brake | type) != "object" or any(.brake | to_entries[]; (.value | type) != "number" or .value < 0
         or (.key != "tolerance" and (.value | floor) != .value))) then "malformed-brake"
     else "ok" end' 2>/dev/null)"
   [ -n "$v" ] || v=malformed
   [ "$v" = ok ] || say_as "$2" "off $v"
   wfs="$(printf '%s' "$sw" | jq -r '.workflows[]')"
+  # Off only by the exact word, which the check above has already told from every other value.
+  b_off=""
+  [ "$(printf '%s' "$sw" | jq -r 'if .brake == "off" then "off" else "on" end' 2>/dev/null)" != off ] || b_off=1
   read -r b_tol b_days b_min b_exp <<< "$(printf '%s' "$sw" | jq -r --argjson t "$BRAKE_TOLERANCE" --argjson d "$BRAKE_WINDOW_DAYS" --argjson m "$BRAKE_MIN_MERGES" --argjson e "$BRAKE_EXPIRY_HOURS" \
-    '(.brake // {}) as $b | "\($b.tolerance // $t) \($b.window_days // $d) \($b.min_merges // $m) \($b.expiry_hours // $e)"')"
+    '(if (.brake | type) == "object" then .brake else {} end) as $b | "\($b.tolerance // $t) \($b.window_days // $d) \($b.min_merges // $m) \($b.expiry_hours // $e)"')"
 }
 
 # THE SPENDING BRAKE. Its record is <line dir>/brake while it stands ("until", "since", "why"), and
@@ -1316,7 +1324,7 @@ dispatch_all(){   # dispatch_all <repo> <h>
 }
 
 cmd_tick(){
-  local repo="" pr="" hpr="" ticket="" pid="" account="" h hold e why_prev="" restarts=0 facts verdict wf wsha rc
+  local repo="" pr="" hpr="" ticket="" pid="" account="" h hold e why_prev="" restarts=0 facts verdict wf wsha rc standing
   now=""
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -1336,8 +1344,11 @@ cmd_tick(){
   [ "$pr" != "$hpr" ] || die "tick: --pr and --holder-pr must be two pull requests."
   mktmp
   [ ! -e "$LINE_DIR/OFF" ] || say_as tick "off off-file"
-  brake_standing "$now" && say_as tick "off brake until=$b_until"
+  # A standing brake answers only once the switch is read, since the switch can turn the brake off.
+  standing=""
+  if brake_standing "$now"; then standing=1; fi
   read_switch "$repo" tick
+  [ -z "$standing" ] || [ -n "$b_off" ] || say_as tick "off brake until=$b_until"
   # A helper merging as gh's active account may not know its login: it is the account gh answers as.
   if [ -z "$account" ]; then
     api user || say_as tick "unreadable api-error user"
@@ -1428,12 +1439,14 @@ cmd_tick(){
     printf '%s\n' "$ans" > "$tmp/wf"
     declares_ahead "$tmp/wf" || say_as tick "off undeclared $wf"
   done
-  brake_judge "$now" "$wsha"; rc=$?
-  case "$rc" in
-    0) say_as tick "off brake-tripped until=$b_until net=$b_net merges=$b_merges tolerance=$b_tol" ;;
-    2) say_as tick "off brake-unreadable the ledger or the merge record under $line_dir could not be read" ;;
-    3) say_as tick "off brake-unpriced entries=$b_unpriced" ;;
-  esac
+  if [ -z "$b_off" ]; then
+    brake_judge "$now" "$wsha"; rc=$?
+    case "$rc" in
+      0) say_as tick "off brake-tripped until=$b_until net=$b_net merges=$b_merges tolerance=$b_tol" ;;
+      2) say_as tick "off brake-unreadable the ledger or the merge record under $line_dir could not be read" ;;
+      3) say_as tick "off brake-unpriced entries=$b_unpriced" ;;
+    esac
+  fi
 
   # The tree's name: the base, the ordered pull requests and heads, and the workflows, so a retry, a
   # restart or the other Mac building the same tree arrive at the same branch.

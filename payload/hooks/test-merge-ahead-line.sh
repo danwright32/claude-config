@@ -405,8 +405,9 @@ out="$(tick)"
 check "#4772 wasted ahead runs above the tolerance step the line down, with an expiry" "tick: off brake-tripped until=$((NOW + 86400)) net=6.00 merges=10 tolerance=0" "$out"
 check_eq "#4772 a step down writes nothing to GitHub" "" "$(grep -e '-X POST' -e '-X DELETE' "$FX/gh-calls")"
 check_eq "#4772 the brake never prices total CI spend" "0" "$(callsof 'actions/runs?created')"
-out="$(tick)"
-check "#4772 while it stands every tick is off, asking GitHub nothing" "tick: off brake until=$((NOW + 86400)) calls=0" "$out"
+: > "$FX/gh-calls"; out="$(tick)"
+check "#4772 while it stands every tick is off, asking GitHub only for the switch, which could turn the brake off" "tick: off brake until=$((NOW + 86400)) calls=1" "$out"
+check_eq "#5018 and that one read is the switch" "1" "$(callsof 'contents/.claude/merge-ahead.json')"
 world; seed 3 20 20 miss-tree; merges 9
 out="$(tick)"
 check "#4772 below the minimum sample the brake judges nothing" "tick: running run=501" "$out"
@@ -447,6 +448,37 @@ printf '%s %s\n' "$(sha 0 9)" "$((NOW - 1000))" > "$LD/workflows"
 out="$(tick)"
 check "#4772 a change to main's workflows re-baselines the brake" "tick: running run=501" "$out"
 check_eq "#4772 the new workflows are recorded from this look" "$W $NOW" "$(cat "$LD/workflows")"
+# The brake is turned off for a repository by its switch alone, "brake": "off" (claude-config#5018).
+# Then nothing the brake would have said holds an ahead test, a brake already standing included.
+brake_off(){ world; put GET "repos/$R/contents/.claude/merge-ahead.json" "$(printf '%s' "$SWITCH" | jq -c '.brake = "off"')"; }
+brake_off; seed 3 20 20 miss-tree; merges 10
+out="$(tick)"
+check "#5018 with the brake off in the switch, spend above the tolerance does not step the line down" "tick: running run=501" "$out"
+[ ! -e "$LD/brake" ] && ok || bad "#5018 and no brake is written on this Mac"
+brake_off; seed 10 20 0 hit; merges 10
+f="$LD/ahead/seed1.json"; jq -c '.cost.ahead = null' "$f" > "$f.t" && mv "$f.t" "$f"
+check "#5018 with the brake off, an ahead run whose price could not be read does not hold the ahead test" "tick: running run=501" "$(tick)"
+brake_off; seed 10 20 0 hit null; merges 10
+check "#5018 with the brake off, a main push whose price could not be read does not hold the ahead test" "tick: running run=501" "$(tick)"
+brake_off; seed 10 20 0 hit; merges 10; printf 'not json' > "$LD/ahead/seed1.json"
+check "#5018 with the brake off, a ledger entry that cannot be read does not hold the ahead test" "tick: running run=501" "$(tick)"
+brake_off; seed 3 20 20 miss-tree; merges 10; chmod 000 "$LD/merged.jsonl"
+out="$(tick)"; chmod 644 "$LD/merged.jsonl"
+check "#5018 with the brake off, a merge record that cannot be read does not hold the ahead test" "tick: running run=501" "$out"
+brake_off; mkdir -p "$LD"; printf 'until %s\nsince %s\nwhy x\n' "$((NOW + 1000))" "$((NOW - 100))" > "$LD/brake"
+check "#5018 with the brake off, a brake already standing on this Mac does not hold the ahead test" "tick: running run=501" "$(tick)"
+# On unless the switch says off: the same standing brake holds under a switch that says nothing of
+# it, and any other value in place of "off" is a malformed switch, never a brake that is off.
+world; mkdir -p "$LD"; printf 'until %s\nsince %s\nwhy x\n' "$((NOW + 1000))" "$((NOW - 100))" > "$LD/brake"
+check "#5018 a brake standing on this Mac holds the ahead test under a switch that does not turn it off" "tick: off brake until=$((NOW + 1000)) calls=1" "$(tick)"
+world; put GET "repos/$R/contents/.claude/merge-ahead.json" "$(printf '%s' "$SWITCH" | jq -c '.brake = {tolerance: 10}')"
+mkdir -p "$LD"; printf 'until %s\nsince %s\nwhy x\n' "$((NOW + 1000))" "$((NOW - 100))" > "$LD/brake"
+check "#5018 and under a switch that only sets the brake's level" "tick: off brake until=$((NOW + 1000)) calls=1" "$(tick)"
+for v in '"on"' '"OFF"' '"of"' '"off "' '""' true false null '["off"]' '{"off":true}' 0; do
+  world; put GET "repos/$R/contents/.claude/merge-ahead.json" "$(printf '%s' "$SWITCH" | jq -c --argjson v "$v" '.brake = $v')"; seed 3 20 20 miss-tree; merges 10
+  out="$(tick)"
+  check "#5018 a switch whose brake is $v is malformed and starts no ahead test, never a brake that is off" "tick: off malformed-brake" "$out"; nowrite "a brake set to $v"
+done
 
 # =================================================================================================
 # 5. at-turn: when the holder has merged and this run takes the turn.

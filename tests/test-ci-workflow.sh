@@ -1123,6 +1123,14 @@ grep -q 'actions:' <<< "$top_perms" \
   && check "#2690 and the workflow wide token is not widened" "the top level permissions grant actions" \
   || check "#2690 and the workflow wide token is not widened" ok
 
+step_lines(){ # step_lines <workflow> <job> <step name> -> that step's lines, comments stripped
+  local block; block="$(wf_job_block "$1" "$2")"
+  awk -v want="$3" '
+    /^      - / { s = 0 }
+    /^      - name:/ { l = $0; sub(/^      - name:[[:space:]]*/, "", l); s = (l == want) }
+    s { print }' <<< "$block"
+}
+
 # The deal's decision step, RUN: a helper that answers reuse is passed on, and one that exits non
 # zero after printing a reuse is discarded, so a crash in the helper can only ever be a full run.
 deal_step_body(){ # deal_step_body <workflow> <step name> -> that step's run: body, unindented
@@ -1161,7 +1169,57 @@ else
   [ "$(cat "$RT/node-seen" 2>/dev/null)" = v99.1.2 ] \
     && check "#4771 the deal's reuse step tells the helper which Node this run has" ok \
     || check "#4771 the deal's reuse step tells the helper which Node this run has" "the helper saw: '$(cat "$RT/node-seen" 2>/dev/null)'"
+  # #5018: the helper is handed a base only by the step's own env line, so the body is run with one
+  # only when that line names it, and the body must then leave it as it was given.
+  base_env=(-u REUSE_BASE)
+  grep -qE '^[[:space:]]+REUSE_BASE:[[:space:]]*[^[:space:]]' <<< "$(step_lines "$REAL" deal "A green run of this exact tree")" \
+    && base_env=(REUSE_BASE=the-base-it-was-given)
+  printf '#!/usr/bin/env bash\nprintf "%%s" "${REUSE_BASE-not passed}" > "$SEEN"\n' > "$RT/tools/ci-reuse-green-tree.sh"
+  (cd "$RT" && env "${base_env[@]}" SEEN="$RT/base-seen" GITHUB_OUTPUT="$RT/out" RUNNER_TEMP="$RT/tmp" bash -e -o pipefail -c "$rbody" > /dev/null 2>&1)
+  [ "$(cat "$RT/base-seen" 2>/dev/null)" = the-base-it-was-given ] \
+    && check "#5018 the deal's reuse step hands the helper the base its own env line names" ok \
+    || check "#5018 the deal's reuse step hands the helper the base its own env line names" "the helper saw: '$(cat "$RT/base-seen" 2>/dev/null)'"
 fi
+
+# #5018: the reuse step hands the helper this run's base, and it is the base the step that runs each
+# changed suite section alone reads, taken in the same order: the pull request's base, then what
+# the branch was at before the push. The helper stands on a run started ahead only when that run's
+# first parent holds this base's tree, so the two steps must never come to read different commits.
+base_handed(){ # base_handed <workflow> -> ok, or each thing that is wrong
+  local reuse alone out=""
+  reuse="$(step_lines "$1" deal "A green run of this exact tree")"
+  alone="$(step_lines "$1" parts "Each changed suite section, run on its own")"
+  [ -n "$reuse" ] || out="$out no step named 'A green run of this exact tree' was read;"
+  [ -n "$alone" ] || out="$out no step named 'Each changed suite section, run on its own' was read;"
+  grep -qE '^[[:space:]]+REUSE_BASE:[[:space:]]*\$\{\{ github\.event\.pull_request\.base\.sha \|\| github\.event\.before \}\}[[:space:]]*$' <<< "$reuse" \
+    || out="$out the reuse step does not hand over the pull request's base, then the push's before, as REUSE_BASE;"
+  grep -qE '^[[:space:]]+PR_BASE:[[:space:]]*\$\{\{ github\.event\.pull_request\.base\.sha \}\}[[:space:]]*$' <<< "$alone" \
+    || out="$out the step running each changed section alone does not read the pull request's base as PR_BASE;"
+  grep -qE '^[[:space:]]+PUSH_BEFORE:[[:space:]]*\$\{\{ github\.event\.before \}\}[[:space:]]*$' <<< "$alone" \
+    || out="$out the step running each changed section alone does not read the push's before as PUSH_BEFORE;"
+  { grep -qE '^[[:space:]]+base="\$PR_BASE"[[:space:]]*$' <<< "$alone" && grep -qE '^[[:space:]]+\[ -n "\$base" \] \|\| base="\$PUSH_BEFORE"[[:space:]]*$' <<< "$alone"; } \
+    || out="$out the step running each changed section alone does not take the pull request's base first and the push's before second;"
+  [ -z "$out" ] && echo ok || echo "${out# }"
+}
+r="$(base_handed "$REAL")"
+check "#5018 the reuse step hands the helper this run's base, the one the step running each changed section alone reads, in the same order" "$r"
+# The same reading, seen to refuse a workflow with one thing wrong in each.
+base_refuses(){ # base_refuses <name> <sed script that breaks a copy of tests.yml> <words the fault must hold>
+  local f="$TMPROOT/base-broken.yml" got
+  sed -E "$2" "$REAL" > "$f"
+  if cmp -s "$f" "$REAL"; then check "$1" "the sed script changed nothing in tests.yml, so nothing was judged"; return; fi
+  got="$(base_handed "$f")"
+  case "$got" in *"$3"*) check "$1" ok ;; *) check "$1" "expected a fault holding '$3', got: $got" ;; esac
+}
+base_refuses "#5018 a reuse step that hands over no base is refused" '/^[[:space:]]+REUSE_BASE:/d' "does not hand over the pull request's base"
+base_refuses "#5018 a reuse step that takes the push's before ahead of the pull request's base is refused" \
+  's/(REUSE_BASE:[[:space:]]*)\$\{\{ github\.event\.pull_request\.base\.sha \|\| github\.event\.before \}\}/\1${{ github.event.before || github.event.pull_request.base.sha }}/' "does not hand over the pull request's base"
+base_refuses "#5018 a reuse step handed the head in place of the base is refused" \
+  's/(REUSE_BASE:[[:space:]]*)\$\{\{ github\.event\.pull_request\.base\.sha \|\|/\1${{ github.event.pull_request.head.sha ||/' "does not hand over the pull request's base"
+base_refuses "#5018 a step running each changed section alone that reads another base than the reuse step hands over is refused" \
+  's/(PR_BASE:[[:space:]]*)\$\{\{ github\.event\.pull_request\.base\.sha \}\}/\1${{ github.event.pull_request.head.sha }}/' "does not read the pull request's base as PR_BASE"
+base_refuses "#5018 a step running each changed section alone that takes the push's before first is refused" \
+  's/^([[:space:]]+)base="\$PR_BASE"[[:space:]]*$/\1base="$PUSH_BEFORE"/' "does not take the pull request's base first"
 
 # The deal step, RUN with a runner that deals three parts: the matrix is the deal's own parts, the
 # summary page carries what the deal said, a deal past the cap is refused, and a run whose tree
@@ -1280,13 +1338,6 @@ grep -q 'green-tree-' "$DIR/../tools/ci-reuse-green-tree.sh" \
 # it failed, and the fan in lists them on the summary and as notices, compares them with main's last
 # full run, and keeps main's own record only from a green run on main. All of it reports: every new
 # step continues on an error, so it can never turn a green check red.
-step_lines(){ # step_lines <workflow> <job> <step name> -> that step's lines, comments stripped
-  local block; block="$(wf_job_block "$1" "$2")"
-  awk -v want="$3" '
-    /^      - / { s = 0 }
-    /^      - name:/ { l = $0; sub(/^      - name:[[:space:]]*/, "", l); s = (l == want) }
-    s { print }' <<< "$block"
-}
 step_run_body(){ # step_run_body <workflow> <job> <step name> -> its run: body, unindented
   local job; job="$(awk -v j="$2" '$0 ~ "^  "j":[[:space:]]*$" { s = 1; next } s && /^  [A-Za-z0-9_-]+:[[:space:]]*$/ { s = 0 } s { print }' "$1")"
   awk -v want="$3" '
