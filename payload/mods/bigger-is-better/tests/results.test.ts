@@ -2705,7 +2705,8 @@ const PLAIN_WORDS =
 const OPEN_FOR_JOB = `Pull request #34 (${SHOWN}, built under Dan's pick of the bigger version) is open, and its merge is judged before it runs.`
 /** Each time the guard looked for a merge's pull request another way, and how that ended. */
 const placed = (w: TW) => of(w.events(), 'merge-placed').map(e => Object.fromEntries(['why', 'outcome', 'by', 'pr'].flatMap(k => (e[k] === undefined ? [] : [[k, e[k]]]))))
-const lists = (w: TW) => w.counts.gh.filter(a => a[1] === 'pr' && a[2] === 'list')
+/** The lists of pull requests the hold asked gh for. The look after a command, which asks for the merged ones of a branch, is not the hold's. */
+const lists = (w: TW) => w.counts.gh.filter(a => a[1] === 'pr' && a[2] === 'list' && !a.includes('merged'))
 /** The lines that say a merge was let through because the guard could not read which pull request it is of. */
 const letThrough = (w: TW) => w.logs.filter(l => l.includes('which pull request a merge command is for') || l.includes('before its merge'))
 
@@ -4426,10 +4427,11 @@ test('Dan choosing Roll it back is kept on the result and starts a new job with 
     'Keep it as shipped: nothing more is built for it',
     'Roll it back, two versions first: a new job, nothing rolled back yet',
   ])
-  // The job's own pass ended at its merge, so a change made now has no pass unless his answer wrote one.
+  // The job's own pass ended at its merge, so a change made now has no pass unless his answer wrote one, and is refused.
+  expect(of(w.events(), 'held')).toEqual([])
+  expect((await w.call($, 'Edit', { file_path: FILE, old_string: 'a', new_string: 'b' })).deny).toContain('whose pass has ended')
+  expect(of(w.events(), 'held')).toMatchObject([{ subject: SUBJECT, tool: 'Edit', file: 'src/export.ts', why: 'pass-ended' }])
   expect(of(w.events(), 'would-have-held')).toEqual([])
-  await w.call($, 'Edit', { file_path: FILE, old_string: 'a', new_string: 'b' })
-  expect(of(w.events(), 'would-have-held')).toMatchObject([{ subject: SUBJECT, tool: 'Edit', file: 'src/export.ts' }])
   expect(w.kept('pass:')).toHaveLength(1)
   expect(JSON.stringify(w.kept('pass:'))).toBe(passes)
   await again($, w, 's3')
@@ -4769,8 +4771,9 @@ test('a question the results feature worded is never rewritten under the format 
 type Catch = ($: unknown, e: unknown, next: unknown) => unknown
 const mergeCatch = (): Catch => {
   let caught: Catch | undefined
+  // The hold is the first hook the feature registers on Bash; the one after it only looks once a command has returned.
   const record = (name: string, matcher: unknown) => ({
-    catch: (c: Catch) => void (name === 'tool.call' && (matcher as { tool?: string } | undefined)?.tool === 'Bash' && (caught = c)),
+    catch: (c: Catch) => void (name === 'tool.call' && (matcher as { tool?: string } | undefined)?.tool === 'Bash' && (caught ??= c)),
   })
   resultsFeature(record as never, () => {})
   if (caught === undefined) throw new Error('the results feature registered no catch on the hook that holds a merge')
@@ -5004,6 +5007,26 @@ test('R28: on a Claude Code too old for the guard, a first result is refused in 
   expect(w.errors()).toHaveLength(1)
   expect(of(w.events(), 'too-old')).toHaveLength(1)
   expect(kept(w)).toEqual([])
+})
+
+// A merge is read through the store's versioned read, which a release this old refuses, so its job
+// is reached only where the store keeps a live pass and neither its offer nor its record of claimed
+// jobs: the read of the job's result is then the first to meet the old release.
+test('R28: on a Claude Code too old for the guard, a merge held because its result cannot be read is never told to send the same merge again', KIT, async ($, on) => {
+  const w = await app($, on)
+  w.ctl.release = null
+  await built($, w)
+  w.tctl.prs['34'] = pr()
+  for (const k of Object.keys(w.store)) if (k.startsWith('claimed:') || k.startsWith('offer:')) delete w.store[k]
+  w.ctl.release = OLD_RELEASE
+  const first = await merge($, w)
+  expect(first.deny).toBe(`${HELD_JOB}${TOO_OLD}`)
+  expect(of(w.events(), 'merge-held').at(-1)).toMatchObject({ pr: 34, offers: ['o1'], why: ['result-unread'] })
+  expect(w.drawn.at(-1)).toMatchObject({ reason: `This merge of pull request #34 is held: the guard cannot read the result it keeps for ${SHOWN}.` })
+  expect(JSON.stringify(w.drawn.at(-1))).not.toContain('again')
+  const second = await merge($, w)
+  expect(second.deny).toBe(`${HELD_JOB}${TOLD_BEFORE}`)
+  expect(w.logs.filter(l => l === TOO_OLD)).toHaveLength(1)
 })
 
 test('on a Claude Code new enough, a result the store cannot be read for is still refused with the advice to send it again', KIT, async ($, on) => {

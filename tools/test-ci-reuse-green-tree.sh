@@ -5,7 +5,9 @@
 # yes on proof (L312): an index artifact named for the tree, a completed green run of this
 # repository's own tests.yml that is not a fork's, and the commit that run tested, read by its own
 # sha from GitHub, holding exactly this tree and belonging to that run. The run must be a pull
-# request's, or one started by hand with the ahead input on a merge-line/ branch, on its first
+# request's, or one started by hand with the ahead input on a merge-line/ branch (and then on a
+# merge of exactly two parents whose first parent holds the tree of this run's base,
+# claude-config#5018), on its first
 # attempt, never one that itself reused, on this run's Node, and its workflow files main's
 # (claude-config#4771). Every other answer, an API that fails included, is the full suite.
 #
@@ -47,7 +49,10 @@ T="1111111111111111111111111111111111111111"     # the tree this run tests
 OTHER_T="2222222222222222222222222222222222222222"
 S="aaaa000000000000000000000000000000000001"     # the commit the earlier run tested
 HEAD="bbbb000000000000000000000000000000000002"  # that run's pull request head
-BASE="cccc000000000000000000000000000000000003"
+BASE="cccc000000000000000000000000000000000003"  # the first parent of the commit the earlier run tested
+NOW_BASE="dddd000000000000000000000000000000000004" # this run's base: main under its pull request, or before its push
+BASE_T="6666666666666666666666666666666666666666"  # the tree both of those hold
+OLDER="eeee000000000000000000000000000000000005"
 RUN=900
 ME=901
 ART=77
@@ -94,6 +99,10 @@ fresh(){ # fresh -> sets C to a new case directory holding a valid proof: a pull
 JSON
   run_json pull_request "$HEAD" success completed "$REPO" ".github/workflows/tests.yml" > "$C/run-$RUN.json"
   commit_json "$S" "$T" "$BASE" "$HEAD" > "$C/commit-$S.json"
+  # The first parent of that commit and this run's base: two commits holding one tree, as the
+  # head of the pull request holding the turn and its squash on main do.
+  commit_json "$BASE" "$BASE_T" "$OLDER" > "$C/commit-$BASE.json"
+  commit_json "$NOW_BASE" "$BASE_T" "$OLDER" > "$C/commit-$NOW_BASE.json"
   # The record, line for line as tests.yml's "Write down the tree this run proved" step writes it.
   printf 'sha=%s\ntree=%s\nrun=%s\nahead=false\nref=refs/pull/7/merge\nactor=someone\nnode=%s\n' "$S" "$T" "$RUN" "$NODE" > "$C/artifact-$RUN.txt"
   jobs_json skipped > "$C/jobs-$RUN.json"
@@ -108,12 +117,13 @@ push_proof(){ # push_proof -> case $C's proof becomes a push run's, which tested
   record_set ref refs/heads/main
 }
 ahead_proof(){ # ahead_proof [branch] -> case $C's proof becomes a run started by hand with the ahead
-  # input on that branch (merge-line/x unless given), which tested its own head
+  # input on that branch (merge-line/x unless given), which tested its own head: the merge the
+  # line builds, whose two parents are the pull request holding the turn and the one behind it
   local b="${1:-merge-line/x}"
   mutate "run-$RUN.json" --arg b "$b" --arg s "$S" \
     '.event = "workflow_dispatch" | .head_sha = $s | .head_branch = $b | .display_title = "ahead " + $b | .actor.login = "line-runner" | .triggering_actor.login = "line-runner"'
   mutate artifacts.json --arg s "$S" '.artifacts[0].workflow_run.head_sha = $s'
-  commit_json "$S" "$T" "$BASE" > "$C/commit-$S.json"
+  commit_json "$S" "$T" "$BASE" "$HEAD" > "$C/commit-$S.json"
   record_set ahead true; record_set ref "refs/heads/$b"; record_set actor line-runner
 }
 mutate(){ # mutate <file in the case> <jq arguments>... -> rewrites that answer through jq
@@ -148,10 +158,11 @@ commit_json(){ # commit_json <sha> <tree> <parent>...
   for p in "$@"; do parents="$parents${parents:+,}{\"sha\":\"$p\"}"; done
   printf '{"sha":"%s","tree":{"sha":"%s"},"parents":[%s]}\n' "$sha" "$tree" "$parents"
 }
-decide(){ # decide [event] [tree] -> sets out, err, rc for the helper run against case $C
+decide(){ # decide [event] [tree] -> sets out, err, rc for the helper run against case $C. The
+  # run's base is $NOW_BASE unless DECIDE_BASE names another, or names none.
   : > "$C/calls"
   out="$(FAKE="$C" REUSE_GH="$TMPROOT/bin/gh" REUSE_REPO="$REPO" REUSE_TREE="${2:-$T}" REUSE_EVENT="${1:-pull_request}" REUSE_RUN_ID="$ME" \
-    REUSE_REF="${DECIDE_REF-refs/pull/7/merge}" REUSE_NODE="${DECIDE_NODE-$NODE}" bash "$HELPER" 2> "$C/err")"; rc=$?
+    REUSE_REF="${DECIDE_REF-refs/pull/7/merge}" REUSE_NODE="${DECIDE_NODE-$NODE}" REUSE_BASE="${DECIDE_BASE-$NOW_BASE}" bash "$HELPER" 2> "$C/err")"; rc=$?
   err="$(cat "$C/err")"
 }
 # A full suite: exit 0, no reuse line, and a log line saying the full suite runs and why.
@@ -307,6 +318,29 @@ fresh; DECIDE_REF=refs/heads/main decide push
   && check "#4772 a pull request run's proof needs no read of the switch" ok \
   || check "#4772 a pull request run's proof needs no read of the switch" "called: $(tr '\n' ' ' < "$C/calls")"
 
+# This repository's own switch (.claude/merge-ahead.json, claude-config#5018), served as main will
+# hold it: a run started ahead by each account it lists is stood on, by a pull request and by a
+# push to main, and one any other account started is not. tests/test-merge-line-switch.sh holds
+# the rest of the file.
+OWN_SWITCH="$DIR/../.claude/merge-ahead.json"
+own_accounts="$(jq -r '.accounts[] | strings' "$OWN_SWITCH" 2> /dev/null)"
+[ -n "$own_accounts" ] \
+  && check "#5018 this repository's own switch names the accounts whose ahead runs are stood on" ok \
+  || check "#5018 this repository's own switch names the accounts whose ahead runs are stood on" "no account could be read from $OWN_SWITCH"
+own_proof(){ # own_proof <login> -> an ahead run that login started, against this repository's switch
+  fresh; ahead_proof; cp "$OWN_SWITCH" "$C/switch.json" 2> /dev/null || rm -f "$C/switch.json"
+  mutate "run-$RUN.json" --arg a "$1" '.actor.login = $a | .triggering_actor.login = $a'; record_set actor "$1"
+}
+while IFS= read -r who; do
+  [ -n "$who" ] || continue
+  own_proof "$who"; decide
+  reused_ok "#5018 a pull request stands on an ahead run started by $who, whom this repository's switch lists" "refs/heads/merge-line/x" "$who"
+  own_proof "$who"; DECIDE_REF=refs/heads/main decide push
+  reused_ok "#5018 a push to main stands on an ahead run started by $who, whom this repository's switch lists" "refs/heads/merge-line/x" "$who"
+done <<< "$own_accounts"
+own_proof an-account-the-switch-does-not-list; decide
+full_because "#5018 an ahead run started by an account this repository's switch does not list is never stood on" "an-account-the-switch-does-not-list"
+
 # The ahead input leaves two marks, the run's name and a line of its record, and both are needed.
 # A run by hand without the input, or with it false, has neither: GitHub's own title and ahead=false.
 fresh; ahead_proof; mutate "run-$RUN.json" '.display_title = "tests"'; record_set ahead false; decide
@@ -329,6 +363,74 @@ fresh; ahead_proof; record_set ref refs/heads/merge-line/other; decide
 full_because "#4771 a run started ahead whose record names another branch is never stood on" "names ref 'refs/heads/merge-line/other'"
 fresh; ahead_proof; record_set ref refs/tags/merge-line/x; decide
 full_because "#4771 a run started ahead on a tag named like a merge-line/ branch is never stood on" "names ref 'refs/tags/merge-line/x'"
+
+# Only the merge the line builds (claude-config#5018). A run by hand has no pull request base, so
+# tests.yml runs alone only the suite sections changed since its commit's first parent. A commit
+# that is no merge of two leaves the sections its earlier commits changed never run alone.
+fresh; ahead_proof; commit_json "$S" "$T" "$BASE" > "$C/commit-$S.json"; decide
+full_because "#5018 a run started ahead on a commit with one parent, the tip of a branch of several commits, is never stood on" "has 1 parent"
+fresh; ahead_proof; commit_json "$S" "$T" "$BASE" > "$C/commit-$S.json"; DECIDE_REF=refs/heads/main decide push
+full_because "#5018 a push to main never stands on a run started ahead on a commit with one parent either" "has 1 parent"
+fresh; ahead_proof; commit_json "$S" "$T" "$BASE" "$HEAD" "$OTHER_T" > "$C/commit-$S.json"; decide
+full_because "#5018 a run started ahead on a merge of three is never stood on" "has 3 parent"
+fresh; ahead_proof; commit_json "$S" "$T" > "$C/commit-$S.json"; decide
+full_because "#5018 a run started ahead on a commit with no parent is never stood on" "has 0 parent"
+fresh; ahead_proof; mutate "commit-$S.json" 'del(.parents)'; decide
+full_because "#5018 a run started ahead on a commit whose parents GitHub does not list is never stood on" "tested ahead, could not be read"
+
+# The first parent of that merge must hold the tree of this run's base (claude-config#5018). Two
+# parents is the line's shape, not proof of what the run was built on: a merge made by hand whose
+# first parent already holds the change has two parents as well, and the step that runs each
+# changed suite section alone read that run's change from its first parent, so it ran nothing
+# alone. tests.yml hands this run's base over, the one its own such step reads from.
+fresh; ahead_proof; decide
+reused_ok "#5018 a pull request stands on a run started ahead whose first parent holds the tree of the pull request's base, and the log names both commits" \
+  "$BASE" "$NOW_BASE"
+fresh; ahead_proof; DECIDE_REF=refs/heads/main decide push
+reused_ok "#5018 a push to main stands on a run started ahead whose first parent holds the tree main had before the push, and the log names both commits" \
+  "$BASE" "$NOW_BASE"
+fresh; ahead_proof; DECIDE_BASE="$BASE" decide
+reused_ok "#5018 a run started ahead on a merge whose first parent is this run's base itself, as one built by hand on main's tip is, is stood on" "$BASE"
+fresh; ahead_proof; commit_json "$BASE" "$OTHER_T" "$OLDER" > "$C/commit-$BASE.json"; decide
+full_because "#5018 a run started ahead on a merge whose first parent already holds the change, a tree this pull request's base does not hold, is never stood on" \
+  "holds tree $OTHER_T, and this run's base $NOW_BASE holds tree $BASE_T"
+fresh; ahead_proof; commit_json "$BASE" "$OTHER_T" "$OLDER" > "$C/commit-$BASE.json"; DECIDE_REF=refs/heads/main decide push
+full_because "#5018 a push to main never stands on a run started ahead whose first parent holds another tree than main had before the push" \
+  "holds tree $OTHER_T, and this run's base $NOW_BASE holds tree $BASE_T"
+fresh; ahead_proof; commit_json "$NOW_BASE" "$OTHER_T" "$OLDER" > "$C/commit-$NOW_BASE.json"; decide
+full_because "#5018 a run started ahead is never stood on once this run's base holds another tree than the one it was built on" \
+  "this run's base $NOW_BASE holds tree $OTHER_T"
+# The first parent, never the second: the base's tree under the second parent proves nothing.
+fresh; ahead_proof; commit_json "$S" "$T" "$HEAD" "$BASE" > "$C/commit-$S.json"
+commit_json "$HEAD" "$OTHER_T" "$OLDER" > "$C/commit-$HEAD.json"; decide
+full_because "#5018 a run started ahead whose second parent, not its first, holds the base's tree is never stood on" "first parent $HEAD"
+fresh; ahead_proof; DECIDE_BASE="" decide
+full_because "#5018 a run started ahead is never stood on by a run that was handed no base" "named '' as its base"
+[ "$(grep -c "git/commits/$BASE" "$C/calls")" = 0 ] \
+  && check "#5018 and with no base named the first parent is not read" ok \
+  || check "#5018 and with no base named the first parent is not read" "called: $(tr '\n' ' ' < "$C/calls")"
+fresh; ahead_proof; DECIDE_BASE=main decide
+full_because "#5018 a base that is a branch's name, not a commit, stands on no run started ahead" "named 'main' as its base"
+fresh; ahead_proof; DECIDE_BASE=0000000000000000000000000000000000000000 decide
+full_because "#5018 a base GitHub has no commit for, as a first push names, stands on no run started ahead" "could not read commit 0000000000000000000000000000000000000000, this run's base"
+fresh; ahead_proof; rm "$C/commit-$NOW_BASE.json"; decide
+full_because "#5018 the read of this run's base failing runs the full suite" "could not read commit $NOW_BASE, this run's base"
+fresh; ahead_proof; rm "$C/commit-$BASE.json"; decide
+full_because "#5018 the read of the first parent failing runs the full suite" "could not read commit $BASE, the first parent"
+fresh; ahead_proof; printf '{"sha":"%s"}\n' "$BASE" > "$C/commit-$BASE.json"; decide
+full_because "#5018 a first parent whose answer names no tree runs the full suite" "could not read commit $BASE, the first parent"
+fresh; ahead_proof; printf 'not json at all\n' > "$C/commit-$NOW_BASE.json"; decide
+full_because "#5018 a base whose answer is not JSON runs the full suite" "could not read commit $NOW_BASE, this run's base"
+fresh; ahead_proof; mutate "commit-$S.json" '.parents[0] = {}'; decide
+full_because "#5018 a run started ahead whose first parent GitHub does not name is never stood on" "names no first parent"
+# A pull request run's proof is judged as it always was: it needs no base and reads none.
+fresh; DECIDE_BASE="" decide
+reused_ok "#5018 a pull request run is still stood on by a run that was handed no base"
+[ "$(grep -c -e "git/commits/$BASE" -e "git/commits/$NOW_BASE" "$C/calls")" = 0 ] \
+  && check "#5018 and a pull request run's proof reads neither its first parent nor a base" ok \
+  || check "#5018 and a pull request run's proof reads neither its first parent nor a base" "called: $(tr '\n' ' ' < "$C/calls")"
+fresh; commit_json "$NOW_BASE" "$OTHER_T" "$OLDER" > "$C/commit-$NOW_BASE.json"; DECIDE_REF=refs/heads/main decide push
+reused_ok "#5018 a push to main still stands on a pull request run of its tree whatever its own base holds"
 
 # R9: a run that itself stood on an earlier run is never stood on, so reuse never chains.
 fresh; jobs_json success > "$C/jobs-$RUN.json"; decide

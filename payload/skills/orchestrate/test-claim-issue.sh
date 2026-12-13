@@ -797,12 +797,14 @@ is "#3804 another session, same Mac and same branch name, after it: exit 1" 1 "$
 has "#3804 another session, same Mac and same branch name, after it: says held" "HELD" "$out"
 is "#3804 another session, same Mac and same branch name, after it: still one comment posted" 1 "$(posted_count)"
 
-# This session's own claim under another branch name holds too, and is said to be its own.
+# This session's own claim under another branch name does not hold it: the claim call adds the
+# branch to that claim (section 19, claude-config#4754).
 new_case
 mine 600 claim fix/3317-first-name >"$FAKE/markers"
 run claim "$REPO" 3317 "$MINE"
-is "#3804 this session's claim under another branch name: exit 1" 1 "$code"
-has "#3804 this session's claim under another branch name: says it is its own" "this session's own claim, under another branch name" "$out"
+is "#4754 this session's claim under another branch name: exit 0" 0 "$code"
+has "#4754 this session's claim under another branch name: the branch is claimed" "CLAIMED: $REPO#3317 for branch $MINE" "$out"
+has "#4754 this session's claim under another branch name: says which claim it joined" "added to this session's claim on the issue, which now covers branches fix/3317-first-name and $MINE" "$out"
 
 # 11c. #3546: `claim` under a branch name that already existed on GitHub (another session's pushed,
 # unfinished build, with no pull request and no live claim) answered CLAIMED. A branch or a pull
@@ -1903,6 +1905,294 @@ new_case
 lapsed_run lapsed "not a repo"
 is "#4598 lapsed with a bad repository: exit 2" 2 "$code"
 is "#4598 lapsed with a bad repository: gh never called" "" "$(cat "$FAKE/calls")"
+
+# ---- 19. a second branch joins this session's claim by its own claim call (claude-config#4754) ----
+# A session can build one issue on several branches. A claim call for another branch adds it to the
+# session's claim, so the session is not held by its own claim, pull requests or branches. A branch
+# never joins from its name alone, and whatever another session holds still holds. Branch names and
+# pull request numbers are fixtures.
+BR_A=fix/4754-claim-every-branch
+BR_B=fix/4754-second-part
+BR_C=fix/4754-never-claimed
+own_pr="this session's own, by its claim on the issue: pull request"
+own_branch="this session's own, by its claim on the issue: remote branch"
+
+# 19a. Write then read: claim A, then B, with the pull request and branch of each up as its builder
+# pushes them. Every answer is exit 0, and each is told the other's pull request is its own.
+new_case
+run claim "$REPO" 4754 "$BR_A"
+has "#4754 the first branch: claimed" "CLAIMED: $REPO#4754 for branch $BR_A" "$out"
+pr_row 4801 "$BR_A" "Claim every branch, part one" "Part of #4754" >"$FAKE/prs"
+printf 'main\n%s\n' "$BR_A" >"$FAKE/branches"
+for mode in check claim; do
+  run "$mode" "$REPO" 4754 "$BR_B"
+  is "#4754 $mode of a second branch under this session's claim: exit 0" 0 "$code"
+  lacks "#4754 $mode of a second branch under this session's claim: not held" "HELD" "$out"
+  has "#4754 $mode of a second branch under this session's claim: the first branch's pull request is its own" "$own_pr #4801 ($BR_A)" "$out"
+  has "#4754 $mode of a second branch under this session's claim: the first branch is its own" "$own_branch $BR_A" "$out"
+  if [ "$mode" = check ]; then
+    has "#4754 check of a second branch: free" "FREE" "$out"
+    has "#4754 check of a second branch: names the branch already claimed" "this session's own claim on the issue also covers branch $BR_A" "$out"
+    has "#4754 check of a second branch: says only a claim call adds it" "branch $BR_B is not in that claim until a claim call adds it" "$out"
+    is "#4754 check of a second branch: nothing posted" 1 "$(posted_count)"
+  fi
+done
+has "#4754 the second branch: claimed" "CLAIMED: $REPO#4754 for branch $BR_B" "$out"
+has "#4754 the second branch: the answer lists every branch in the claim" "added to this session's claim on the issue, which now covers branches $BR_A and $BR_B" "$out"
+is "#4754 the second branch: its own comment is posted" 2 "$(posted_count)"
+body="$(cat "$FAKE/posted.2" 2>/dev/null)"
+has "#4754 the second branch's comment carries its own marker" "<!-- orchestrate-claim branch=$BR_B host=$THIS_MAC,session=$SID -->" "$body"
+lacks "#4754 the second branch's comment carries no marker for the first" "orchestrate-claim branch=$BR_A " "$body"
+has "#4754 the second branch's comment lists every branch in the claim" "which now covers branches \`$BR_A\` and \`$BR_B\`" "$body"
+has "#4754 the second branch's comment opens with the sentence the lapsed search finds" "Claimed for building by an orchestrating session" "$(sed -n 1p "$FAKE/posted.2" 2>/dev/null)"
+{ pr_row 4801 "$BR_A" "Claim every branch, part one" "Part of #4754"; pr_row 4802 "$BR_B" "Claim every branch, part two" "Closes #4754"; } >"$FAKE/prs"
+printf 'main\n%s\n%s\n' "$BR_A" "$BR_B" >"$FAKE/branches"
+run claim "$REPO" 4754 "$BR_A"
+is "#4754 the first branch again, both pull requests open: exit 0" 0 "$code"
+has "#4754 the first branch again, both pull requests open: renewed" "ALREADY CLAIMED: RENEWED" "$out"
+has "#4754 the first branch again: its own pull request is its own" "$own_pr #4801 ($BR_A)" "$out"
+has "#4754 the first branch again: the second branch's pull request is its own" "$own_pr #4802 ($BR_B)" "$out"
+has "#4754 the first branch again: the second branch is its own" "$own_branch $BR_B" "$out"
+has "#4754 the first branch again: names the other branch in the claim" "this session's own claim on the issue also covers branch $BR_B" "$out"
+has "#4754 the first branch again: the renewed comment lists every branch in the claim" "This session's claim on this issue covers branches \`$BR_A\` and \`$BR_B\`." "$(cat "$FAKE/edited.1" 2>/dev/null)"
+run claim "$REPO" 4754 "$BR_B"
+is "#4754 the second branch again, both pull requests open: exit 0" 0 "$code"
+has "#4754 the second branch again, both pull requests open: renewed" "ALREADY CLAIMED: RENEWED" "$out"
+has "#4754 the second branch again: the first branch's pull request is its own" "$own_pr #4801 ($BR_A)" "$out"
+is "#4754 two branches claimed: two comments posted in all" 2 "$(posted_count)"
+# Any other session is held by both claims and both pull requests, under any name it tries.
+for name in "$BR_A" "$BR_B" fix/4754-a-third-session; do
+  SESSION_OVERRIDE="$OTHER_SESSION" run claim "$REPO" 4754 "$name"
+  is "#4754 another session under $name: exit 1" 1 "$code"
+  has "#4754 another session under $name: held" "HELD" "$out"
+  has "#4754 another session under $name: held by the claim on the first branch" "claimed it at 11:25 AM ET on 2026-11-19, branch $BR_A" "$out"
+  has "#4754 another session under $name: held by the claim on the second branch" "claimed it at 11:25 AM ET on 2026-11-19, branch $BR_B" "$out"
+  has "#4754 another session under $name: held by the first pull request" "pull request: #4801 ($BR_A)" "$out"
+  has "#4754 another session under $name: held by the second pull request" "pull request: #4802 ($BR_B)" "$out"
+  lacks "#4754 another session under $name: nothing is called its own" "this session's own" "$out"
+done
+# The same session id on the other Mac is another claimant, as it always was.
+HOST_OVERRIDE=Dans-MacBook-Pro run claim "$REPO" 4754 "$BR_B"
+is "#4754 the same session id on the other Mac: exit 1" 1 "$code"
+has "#4754 the same session id on the other Mac: held" "HELD" "$out"
+is "#4754 no other session posted anything" 2 "$(posted_count)"
+# A third branch: its comment and the answer list all three.
+run claim "$REPO" 4754 fix/4754-third-part
+has "#4754 a third branch: the answer lists all three" "which now covers branches $BR_A, $BR_B and fix/4754-third-part" "$out"
+has "#4754 a third branch: its comment lists all three" "which now covers branches \`$BR_A\`, \`$BR_B\` and \`fix/4754-third-part\`." "$(cat "$FAKE/posted.3" 2>/dev/null)"
+
+# 19b. A branch never joins from its name alone: a pull request on a branch this session never
+# claimed holds the issue against every claim of its, the claim on that very name included.
+for name in "$BR_A" "$BR_B" "$BR_C"; do
+  new_case
+  mine 3600 claim "$BR_A" >"$FAKE/markers"
+  pr_row 4803 "$BR_C" "Never claimed" "Closes #4754" >"$FAKE/prs"
+  printf 'main\n%s\n' "$BR_C" >"$FAKE/branches"
+  run claim "$REPO" 4754 "$name"
+  is "#4754 a pull request on a branch never claimed, claiming $name: exit 1" 1 "$code"
+  has "#4754 a pull request on a branch never claimed, claiming $name: held" "HELD" "$out"
+  has "#4754 a pull request on a branch never claimed, claiming $name: the pull request holds" "pull request: #4803 ($BR_C)" "$out"
+  has "#4754 a pull request on a branch never claimed, claiming $name: the branch holds" "remote branch: $BR_C" "$out"
+  is "#4754 a pull request on a branch never claimed, claiming $name: nothing posted" 0 "$(posted_count)"
+done
+
+# 19c. Another session's live claim beside this session's own still holds a second branch.
+new_case
+{ mine 3600 claim "$BR_A"; theirs 1800 claim fix/4754-their-try; } >"$FAKE/markers"
+run claim "$REPO" 4754 "$BR_B"
+is "#4754 a second branch under another session's live claim: exit 1" 1 "$code"
+has "#4754 a second branch under another session's live claim: held by that claim" "claim: another session on the personal MacBook claimed it at 10:55 AM ET on 2026-11-19, branch fix/4754-their-try" "$out"
+is "#4754 a second branch under another session's live claim: nothing posted" 0 "$(posted_count)"
+
+# 19d. Racing another session while adding a branch. A claim of theirs that reached GitHub before
+# the added branch's wins, though this session's first claim is older than both: the added branch
+# is released and the first claim left standing. One that landed after it loses, as it always did.
+new_case
+mine 3600 claim "$BR_A" >"$FAKE/markers"
+theirs 1 claim fix/4754-their-try >"$FAKE/race"
+run claim "$REPO" 4754 "$BR_B"
+is "#4754 adding a branch, another session's claim landed first: exit 1" 1 "$code"
+has "#4754 adding a branch, another session's claim landed first: held" "HELD: another session claimed" "$out"
+is "#4754 adding a branch, another session's claim landed first: the claim and its release posted" 2 "$(posted_count)"
+has "#4754 adding a branch, another session's claim landed first: the release is the added branch's" "<!-- orchestrate-release branch=$BR_B host=$THIS_MAC,session=$SID -->" "$(cat "$FAKE/posted.2" 2>/dev/null)"
+lacks "#4754 adding a branch, another session's claim landed first: the first branch's claim is not released" "orchestrate-release branch=$BR_A " "$(cat "$FAKE/markers")"
+new_case
+mine 3600 claim "$BR_A" >"$FAKE/markers"
+theirs 0 claim fix/4754-their-try >"$FAKE/late"
+run claim "$REPO" 4754 "$BR_B"
+is "#4754 adding a branch, another session's claim landed after it: exit 0" 0 "$code"
+has "#4754 adding a branch, another session's claim landed after it: claimed" "CLAIMED: $REPO#4754 for branch $BR_B" "$out"
+SESSION_OVERRIDE="$OTHER_SESSION" run check "$REPO" 4754 fix/4754-their-try
+is "#4754 adding a branch, another session's claim landed after it: that session is held" 1 "$code"
+
+# 19e. A release ends the one branch it names, as it always did. The other branch's claim stands,
+# and the released branch's pull request holds the issue for as long as it is open.
+new_case
+{ mine 7200 claim "$BR_A"; mine 3600 claim "$BR_B"; } >"$FAKE/markers"
+{ pr_row 4801 "$BR_A" "Part one" "Part of #4754"; pr_row 4802 "$BR_B" "Part two" "Closes #4754"; } >"$FAKE/prs"
+run release "$REPO" 4754 "$BR_B" "handed back unfinished"
+is "#4754 release of one of two branches: exit 0" 0 "$code"
+has "#4754 release of one of two branches: released" "RELEASED: $REPO#4754, branch $BR_B." "$out"
+is "#4754 release of one of two branches: one comment posted" 1 "$(posted_count)"
+has "#4754 release of one of two branches: the release names that branch" "<!-- orchestrate-release branch=$BR_B host=$THIS_MAC,session=$SID -->" "$(cat "$FAKE/posted.1" 2>/dev/null)"
+lacks "#4754 release of one of two branches: the other branch is not released" "branch=$BR_A " "$(cat "$FAKE/posted.1" 2>/dev/null)"
+run check "$REPO" 4754 "$BR_A"
+is "#4754 after the release, the released branch's pull request still open: exit 1" 1 "$code"
+has "#4754 after the release, the released branch's pull request still open: it holds" "pull request: #4802 ($BR_B)" "$out"
+pr_row 4801 "$BR_A" "Part one" "Part of #4754" >"$FAKE/prs"
+run check "$REPO" 4754 "$BR_A"
+is "#4754 after the release, the released branch's pull request closed: exit 0" 0 "$code"
+has "#4754 after the release, the released branch's pull request closed: the other claim stands" "ALREADY CLAIMED" "$out"
+lacks "#4754 after the release, the released branch is no longer listed in the claim" "also covers branch $BR_B" "$out"
+SESSION_OVERRIDE="$OTHER_SESSION" run release "$REPO" 4754 "$BR_A" "not mine"
+has "#4754 another session cannot release either branch" "NOTHING TO RELEASE" "$out"
+is "#4754 another session cannot release either branch: nothing posted" 1 "$(posted_count)"
+
+# 19f. Both claims lapsed with both pull requests open. The session claims again and is not held by
+# its own pull requests, as one branch never was (section 11d); any other session still is.
+lapsed_pair() {
+  new_case
+  { mine $((26 * 3600)) claim "$BR_A"; mine $((25 * 3600)) claim "$BR_B"; } >"$FAKE/markers"
+  { pr_row 4801 "$BR_A" "Part one" "Part of #4754"; pr_row 4802 "$BR_B" "Part two" "Closes #4754"; } >"$FAKE/prs"
+  printf 'main\n%s\n%s\n' "$BR_A" "$BR_B" >"$FAKE/branches"
+}
+lapsed_pair
+run claim "$REPO" 4754 "$BR_A"
+is "#4754 both claims lapsed, the session claims the first again: exit 0" 0 "$code"
+has "#4754 both claims lapsed, the session claims the first again: claimed" "CLAIMED: $REPO#4754 for branch $BR_A" "$out"
+has "#4754 both claims lapsed: the other branch's pull request is its own" "$own_pr #4802 ($BR_B)" "$out"
+run claim "$REPO" 4754 "$BR_B"
+is "#4754 both claims lapsed, then the second again: exit 0" 0 "$code"
+has "#4754 both claims lapsed, then the second again: claimed" "CLAIMED: $REPO#4754 for branch $BR_B" "$out"
+lapsed_pair
+SESSION_OVERRIDE="$OTHER_SESSION" run claim "$REPO" 4754 "$BR_A"
+is "#4754 both claims lapsed, another session: exit 1" 1 "$code"
+has "#4754 both claims lapsed, another session: held by the first pull request" "pull request: #4801 ($BR_A)" "$out"
+has "#4754 both claims lapsed, another session: held by the second pull request" "pull request: #4802 ($BR_B)" "$out"
+is "#4754 both claims lapsed, another session: nothing posted" 0 "$(posted_count)"
+
+# 19g. What is up under another branch of the claim is this session's only when that branch's name
+# is its own. Its claim on the second branch was posted under another session's live claim and so
+# never held the issue: the pull request under that name is the other session's, and holds.
+new_case
+{ theirs 90000 claim "$BR_B"; mine 89999 claim "$BR_B"; mine 600 claim "$BR_A"; } >"$FAKE/markers"
+pr_row 4804 "$BR_B" "The other session's" "Closes #4754" >"$FAKE/prs"
+printf 'main\n%s\n' "$BR_B" >"$FAKE/branches"
+run claim "$REPO" 4754 "$BR_A"
+is "#4754 a second branch whose name is another session's: exit 1" 1 "$code"
+has "#4754 a second branch whose name is another session's: its pull request holds" "pull request: #4804 ($BR_B)" "$out"
+has "#4754 a second branch whose name is another session's: its branch holds" "remote branch: $BR_B" "$out"
+lacks "#4754 a second branch whose name is another session's: nothing under it is called its own" "this session's own, by its claim" "$out"
+# Taken over by another session, a branch leaves the claim: the name and what is up under it pass
+# to the session that took it over.
+new_case
+{
+  mine $((30 * 3600)) claim "$BR_A"
+  mine $((29 * 3600)) claim "$BR_B"
+  mine 3600 release "$BR_B"
+  echo "$((NOW - 3600)) <!-- orchestrate-takeover branch=$BR_B host=$THIS_MAC,session=$OSID from=$THIS_MAC,session=$SID -->"
+} >"$FAKE/markers"
+pr_row 4802 "$BR_B" "Part two" "Closes #4754" >"$FAKE/prs"
+run claim "$REPO" 4754 "$BR_A"
+is "#4754 a second branch another session took over: exit 1" 1 "$code"
+has "#4754 a second branch another session took over: its pull request holds" "pull request: #4802 ($BR_B)" "$out"
+
+# 19h. Two claims that record no session are never taken for one session's. The second was posted
+# under the first, live, so it never held the issue and has no branch name to pass on.
+new_case
+{ unnamed 7200 claim "$BR_A"; unnamed 3600 claim "$BR_B"; } >"$FAKE/markers"
+run takeover "$REPO" 4754 "$BR_B" "this session posted it before claims named their session"
+has "#4754 a claim with no session recorded, posted under another such claim: taken over" "TAKEN OVER" "$out"
+has "#4754 a claim with no session recorded, posted under another such claim: it had no name to pass on" "The branch name was not that claim's to pass on" "$out"
+
+# ---- 20. a claim says how a peer reaches its session (claude-config#4515) ----
+# The short name in the marker matches nothing ListAgents prints, so a session that needed the
+# claimant guessed a session and messaged the wrong one. A claim made with the ref ListAgents shows
+# for the claiming session (the "[aad18f]" of its "This session is" line) carries it; one made
+# without says its session cannot be messaged, so a peer comments on the issue instead.
+REF=aad18f
+reach() { echo "$((NOW - $1)) <!-- orchestrate-reach branch=${3:-$MINE} host=$2 ref=$4 -->"; }
+
+# 20a. With a ref: the comment says which ListAgents row to message, and a hidden line carries it.
+new_case
+run claim "$REPO" 4515 "$MINE" "$REF"
+is "#4515 a claim with a ref: exit 0" 0 "$code"
+body="$(cat "$FAKE/posted.1" 2>/dev/null)"
+has "#4515 a claim with a ref names the ListAgents row to message" "message the session ListAgents shows with the ref \`[$REF]\`" "$body"
+has "#4515 a claim with a ref says another Mac lists that row only under Remote Control" "elsewhere it is listed only while the session is on Remote Control" "$body"
+has "#4515 a claim with a ref says which Mac lists it to every session" "Sessions on the personal MacBook see it listed" "$body"
+has "#4515 a claim with a ref says what to do when no row carries it" "Where no row carries that ref, comment on this issue instead." "$body"
+has "#4515 a claim with a ref carries it in a hidden line beside the claim" "<!-- orchestrate-reach branch=$MINE host=$THIS_MAC,session=$SID ref=$REF -->" "$body"
+is "#4515 the claim marker is still the six words every earlier version reads" 1 \
+  "$(awk 'NF == 5 && $1 == "<!--" && $2 == "orchestrate-claim" && $3 ~ /^branch=/ && $4 ~ /^host=/ && $5 == "-->"' "$FAKE/posted.1" 2>/dev/null | wc -l | tr -d ' ')"
+# Every earlier version reads a seven word marker only when its second word is takeover or
+# renewed, so the reach line is passed over there and changes nothing an earlier version decides.
+is "#4515 the reach line is seven words, a shape no earlier version takes for a claim, release, renewal or take over" 1 \
+  "$(awk 'NF == 6 && $1 == "<!--" && $2 == "orchestrate-reach" && $6 == "-->"' "$FAKE/posted.1" 2>/dev/null | wc -l | tr -d ' ')"
+is "#4515 the first line a person reads is unchanged by the ref" \
+  "Claimed for building by an orchestrating session on the personal MacBook at 11:25 AM ET on 2026-11-19, on branch \`$MINE\`. Another session should not start on this issue while the claim stands. If the work is dropped or handed back unfinished, a release is posted here; a claim with no release stops counting after 24 hours." \
+  "$(sed -n 1p "$FAKE/posted.1" 2>/dev/null)"
+
+# 20b. Without a ref: the comment says plainly that its session cannot be messaged.
+new_case
+run claim "$REPO" 4515 "$MINE"
+is "#4515 a claim with no ref: exit 0" 0 "$code"
+body="$(cat "$FAKE/posted.1" 2>/dev/null)"
+has "#4515 a claim with no ref says its session cannot be messaged, and to comment instead" "This claim carries no ListAgents ref, so the session holding it cannot be found to message: to reach it, comment on this issue." "$body"
+lacks "#4515 a claim with no ref carries no reach line" "orchestrate-reach" "$body"
+
+# 20c. A ref that is not a ListAgents ref is refused before anything is read or posted: only hex
+# digits go into the public comment, never a session's title or name.
+for bad_ref in "Project notes/ops" "AAD18F" "aad18f extra" "[aad18f]" "abc" "aad18faad18faad18f"; do
+  new_case
+  run claim "$REPO" 4515 "$MINE" "$bad_ref"
+  is "#4515 a ref that is not one ('$bad_ref'): exit 2" 2 "$code"
+  is "#4515 a ref that is not one ('$bad_ref'): nothing posted" 0 "$(posted_count)"
+  has "#4515 a ref that is not one ('$bad_ref'): says what a ref is" "is not a ListAgents ref" "$out"
+done
+
+# 20d. A peer held by a claim that carries a ref is told which row to message.
+new_case
+{ theirs 3600 claim; reach 3600 "$THIS_MAC,session=$OSID" "$MINE" "$REF"; } >"$FAKE/markers"
+run claim "$REPO" 4515 "$MINE"
+is "#4515 held by a claim with a ref: exit 1" 1 "$code"
+has "#4515 held by a claim with a ref: names the row to message" "to reach its session, message the session ListAgents shows with the ref [$REF]" "$out"
+# The same from the other Mac's claim, read by check.
+new_case
+{ marker 3600 claim "$MINE" "Dans-MacBook-Pro,session=$OSID"; reach 3600 "Dans-MacBook-Pro,session=$OSID" "$MINE" "$REF"; } >"$FAKE/markers"
+run check "$REPO" 4515 "$MINE"
+is "#4515 the other Mac's claim with a ref: exit 1" 1 "$code"
+has "#4515 the other Mac's claim with a ref: names the row and Remote Control" "message the session ListAgents shows with the ref [$REF], listed on this Mac only while it is on Remote Control" "$out"
+
+# 20e. Claims made before refs, or without one, still hold and say to comment on the issue.
+for fixture in theirs unnamed other_mac; do
+  new_case
+  case "$fixture" in
+    theirs) theirs 3600 claim >"$FAKE/markers" ;;
+    unnamed) unnamed 3600 claim "$MINE" Dans-MacBook-Pro >"$FAKE/markers" ;;
+    other_mac) marker 3600 claim "$MINE" "Dans-MacBook-Pro,session=$OSID" >"$FAKE/markers" ;;
+  esac
+  run claim "$REPO" 4515 "$MINE"
+  is "#4515 held by a claim with no ref ($fixture): exit 1" 1 "$code"
+  has "#4515 held by a claim with no ref ($fixture): says to comment on the issue" "it carries no ListAgents ref, so its session cannot be messaged: comment on the issue to reach it" "$out"
+done
+
+# 20f. A ref belongs to the claim it was posted with: a claim the session released and posted again
+# without one carries none, and a reach line naming another session gives this claim nothing.
+new_case
+{
+  theirs 7200 claim; reach 7200 "$THIS_MAC,session=$OSID" "$MINE" "$REF"
+  theirs 5400 release
+  theirs 3600 claim
+} >"$FAKE/markers"
+run claim "$REPO" 4515 "$MINE"
+is "#4515 a claim posted again without its ref: exit 1" 1 "$code"
+lacks "#4515 a claim posted again without its ref: the released claim's ref is not shown" "[$REF]" "$out"
+has "#4515 a claim posted again without its ref: says to comment on the issue" "comment on the issue to reach it" "$out"
+new_case
+{ theirs 3600 claim; reach 3600 "$THIS_MAC,session=$SID" "$MINE" "$REF"; } >"$FAKE/markers"
+run claim "$REPO" 4515 "$MINE"
+lacks "#4515 a reach line naming another session gives the claim no ref" "[$REF]" "$out"
 
 echo ""
 echo "passed: $pass, failed: $fail"

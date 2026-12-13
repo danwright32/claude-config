@@ -308,7 +308,7 @@ async function takePairing($: EngineInterface, input: Record<string, unknown>, c
   const read = pairingInput(input)
   if ('problem' in read) return refused($, 'pairing', 'input', read.problem)
   const listStep = await step($, LIST_UNREAD.what, LIST_UNREAD.then, () => exemptPairings($))
-  if ('said' in listStep) return { deny: `${listStep.said} Make the offer with ${OFFER_TOOL} for this job, and tell Dan.` }
+  if ('said' in listStep) return unkept(listStep, `Make the offer with ${OFFER_TOOL} for this job, and tell Dan.`)
   const list: Pairing[] = listStep.value
   const p = { kindOfWork: read.kindOfWork, whatItIsFor: read.whatItIsFor }
   return 'path' in read ? takeBuild($, p, read.path, list) : takeAsk($, p, read.asking, list, callId)

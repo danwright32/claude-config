@@ -276,6 +276,12 @@
             "timeout": 45,
             "onFailure": "block",
             "statusMessage": "Checking public PR and issue text names no work organisation or repository"
+          },
+          {
+            "type": "command",
+            "command": "__CLAUDE_HOME__/hooks/env-print-gate.sh",
+            "timeout": 15,
+            "onFailure": "block"
           }
         ]
       },

@@ -134,10 +134,12 @@ jobs:
       # a fork's), the parts and the fan in still run and report under their own names (L305), but
       # skip their work and say in their logs which run and commit they stood on. Proof only, never
       # a path (L312); the helper says what the proof is, and ANY doubt, an API failure included, is
-      # the full suite. A push to main reuses only a PULL REQUEST run of its exact tree, the run its
-      # merge followed (Dan, 2026-11-10, #2717), so every tree on main still has a verdict of its own
-      # (#594); a sync push, a push elsewhere and a run by hand run in full. The tree is the
-      # checkout's, so for a pull request it is GitHub's merge commit, the tree this run would test.
+      # the full suite. A push to main stands on a PULL REQUEST run of its exact tree, the run its
+      # merge followed (Dan, 2026-11-10, #2717), or, after a merge line hit, on the ahead run that
+      # pull request's run stood on, one hop and never two (#4772), so every tree on main still
+      # has a verdict of its own (#594); a sync push, a push elsewhere and a run by hand run in
+      # full. The tree is the checkout's, so for a pull request it is GitHub's merge commit, the
+      # tree this run would test.
       # A helper that exits non zero is a full run too, whatever it printed before failing.
       - name: A green run of this exact tree
         id: reuse
@@ -147,6 +149,12 @@ jobs:
           REUSE_REF: ${{ github.ref }}
           REUSE_REPO: ${{ github.repository }}
           REUSE_RUN_ID: ${{ github.run_id }}
+          # This run's base, taken as the step that runs each changed suite section alone takes
+          # it: the pull request's base, then what the branch was at before the push. The helper
+          # stands on a run the merge line started ahead only when the first parent of that run's
+          # commit holds this commit's tree, so the sections that run ran alone are the ones this
+          # run would (claude-config#5018). tests/test-ci-workflow.sh holds the two steps together.
+          REUSE_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
           tree="$(git rev-parse 'HEAD^{tree}')"
           sha="$(git rev-parse HEAD)"
@@ -709,9 +717,17 @@ jobs:
           # Every part a suite said it could not measure here, with its reason, for the fan in to
           # put on the run's summary (claude-config#3312). The log caps them and nothing reads it.
           HOOK_TESTS_UNMEASURED_FILE: ${{ runner.temp }}/unmeasured.tsv
+          # The commit main was at before this push, for the bigger is better guard's proofs
+          # (claude-config#4185). On main they run only when the change touches the guard, and a
+          # push can carry several commits, so the change there is everything since this commit and
+          # never the last commit alone. Empty on a pull request, which is read against origin/main.
+          BIB_PROOFS_BEFORE: ${{ github.event_name == 'push' && github.event.before || '' }}
           # Where the first, failing output of a suite that then passed its recheck is kept (#1788),
           # in a folder of this job's own so the step below can upload it (claude-config#3170).
           HOOK_TESTS_FLAKY_OUTPUT: ${{ runner.temp }}/flaky-first-output
+          # Each suite's own seconds, output and exit status as it ends, read by the step that
+          # collects this part's records for the check on suites that slowed (claude-config#4934).
+          HOOK_TESTS_RESULTS: ${{ runner.temp }}/suite-results
         # Captured as well as printed, so the step below can assert on what it said. `tee` keeps
         # the log identical to what it was, and the pipeline's exit status is taken from the
         # runner rather than from tee, or a failing suite would be reported as a pass.
@@ -899,13 +915,16 @@ jobs:
       # kept its cache only on a pass.
       - name: Collect what this part measured
         if: needs.deal.outputs.reused-run == ''
+        env:
+          PART: ${{ matrix.part }}
         run: |
           mkdir -p "$RUNNER_TEMP/measured"
+          # In a subshell, so the steps below still run from the checkout.
           if [ -d "$HOME/.cache/claude-config" ]; then
-            cd "$HOME/.cache/claude-config"
-            # Never mod-test-failures, where tools/check-mods.sh keeps a failing mod's whole output:
-            # it measures nothing, and what is kept here is restored into every later run (#3325).
-            find . -path ./mod-test-failures -prune -o -type f -newer "$RUNNER_TEMP/before-suites" -exec cp --parents {} "$RUNNER_TEMP/measured/" \;
+            ( cd "$HOME/.cache/claude-config" || exit 1
+              # Never mod-test-failures, where tools/check-mods.sh keeps a failing mod's whole output:
+              # it measures nothing, and what is kept here is restored into every later run (#3325).
+              find . -path ./mod-test-failures -prune -o -type f -newer "$RUNNER_TEMP/before-suites" -exec cp --parents {} "$RUNNER_TEMP/measured/" \; )
           fi
           n="$(find "$RUNNER_TEMP/measured" -type f | wc -l)"
           echo "$n record(s) written by this part's suites."
@@ -916,8 +935,13 @@ jobs:
           # The Node this part's suites ran on, for the record the fan in leaves of this tree. The
           # image supplies Node and can change it between two runs of one tree (claude-config#4771).
           node --version > "$RUNNER_TEMP/node-version.txt"
+          # Each passing suite's seconds as it ran here, for the fan in to judge against its recent
+          # median (claude-config#4934). The ranked figures in the store are not raw readings. That
+          # check only reports, so a part whose seconds cannot be read says so and still passes.
+          python3 -B tools/ci-suite-growth.py collect --results "$RUNNER_TEMP/suite-results" --root "$GITHUB_WORKSPACE" --part "$PART" > "$RUNNER_TEMP/suite-seconds.tsv" \
+            || echo "This part's suite seconds could not be read, so the check on suites that slowed does not judge its suites on this run."
 
-      # Both files ride in the one artifact, so a part uploads no more artifacts than it did.
+      # All three files ride in the one artifact, so a part uploads no more artifacts than it did.
       - name: Hand what this part measured to the suite job
         if: needs.deal.outputs.reused-run == ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -926,6 +950,7 @@ jobs:
           path: |
             ${{ runner.temp }}/measured.tar
             ${{ runner.temp }}/node-version.txt
+            ${{ runner.temp }}/suite-seconds.tsv
           retention-days: 1
           if-no-files-found: error
 
@@ -997,6 +1022,12 @@ jobs:
         run: |
           echo "deal: $DEAL; parts: $PARTS"
           if [ "$DEAL" != success ] || [ "$PARTS" != success ]; then
+            # Red only because a part failed: said under the title the merge helper reads, so this
+            # red is read as that part's, whose own note names its suites (#4777). The title is
+            # held equal to lib/suites-failed-note.sh's by tests/test-ci-workflow.sh.
+            if [ "$DEAL" = success ] && [ "$PARTS" = failure ]; then
+              echo "::error title=Suites failed in another job::Red only because a part of this run failed. That part's own note names its suites."
+            fi
             echo "Not every job that runs the suites passed (the deal $DEAL, the parts $PARTS), so neither do the suites. The failing part's own log names the suite." >&2
             exit 1
           fi
@@ -1162,6 +1193,18 @@ jobs:
           mkdir -p "$HOME/.cache/claude-config"
           find "$RUNNER_TEMP/parts" -name measured.tar -type f -exec tar -C "$HOME/.cache/claude-config" -xf {} \;
           echo "The store now holds $(find "$HOME/.cache/claude-config/suite-timings" -type f 2>/dev/null | wc -l) suite record(s)."
+
+      # Names any suite whose seconds on this run grew by more than half against its own median over
+      # its last runs, kept in the store this job saves next, with where the time went where the
+      # store records it (claude-config#4934; the rule and its calibration are in the tool's header,
+      # tested in tools/test-ci-suite-growth.sh). Before the save, so this run's readings join the
+      # history the next run judges against. It reports and never gates: a run where nothing grew
+      # adds no warning and no summary, and a failure of its own cannot turn the run red. Priced on
+      # 2026-12-11: 0.2 seconds over 563 suites, in a job that already runs, so no runner minute.
+      - name: Name any suite that slowed by more than half
+        if: needs.deal.outputs.reused-run == ''
+        continue-on-error: true
+        run: python3 -B tools/ci-suite-growth.py judge --parts "$RUNNER_TEMP/parts" --store "$HOME/.cache/claude-config" --summary "$GITHUB_STEP_SUMMARY"
 
       - name: Save the merged store for the next run
         if: needs.deal.outputs.reused-run == ''

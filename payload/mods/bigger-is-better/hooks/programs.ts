@@ -13,14 +13,40 @@
 //   cannot start it in a folder that is there, it is looked for the way the Bash tool finds a
 //   program, in the PATH of the session's shell snapshot, and started by the path found there for
 //   the rest of the session. Where that finds none either, the throw says both.
+// - A program given `until` runs no longer than it leaves, the finding of where it is included,
+//   and is not started once it has passed; either way `CutOff` is thrown, never its answer. The
+//   engine stops a program at its time limit with every process under it, so a program cut off
+//   leaves nothing running (measured, #5005).
 
 import type { EngineInterface } from 'claude-code'
 import { MOD } from './feature.ts'
 import { errorText } from './mod-kit/skew.ts'
 
 export type Started = Awaited<ReturnType<EngineInterface['process']['run']>>
-/** How a program is started. `cwd` is where it runs, and `instead` the folder it runs in once `cwd` is gone. */
-export type StartInit = { cwd?: string; instead?: string; env?: Record<string, string>; stdin?: string; timeoutMs: number }
+/**
+ * When something waiting on a program by the clock stops waiting: `at`, on the guard's clock, and
+ * `what` names what waits, as a line says it ("the wait at the end of the turn").
+ */
+export type Until = { at: number; what: string }
+/**
+ * How a program is started. `cwd` is where it runs, and `instead` the folder it runs in once `cwd`
+ * is gone. `timeoutMs` is its own limit, and `until` the end of whatever waits on it, where sooner.
+ */
+export type StartInit = { cwd?: string; instead?: string; env?: Record<string, string>; stdin?: string; timeoutMs: number; until?: Until | undefined }
+
+/** A program stopped, or never started, because what waited on it stopped waiting. `ranMs` is null for one never started. */
+export class CutOff extends Error {
+  readonly program: string
+  readonly ranMs: number | null
+  readonly what: string
+  constructor(program: string, ranMs: number | null, what: string) {
+    super(ranMs === null ? `${program} was not started, since ${what} had run out` : `${program} was stopped after ${ranMs} ms, when ${what} ran out`)
+    this.name = 'CutOff'
+    this.program = program
+    this.ranMs = ranMs
+    this.what = what
+  }
+}
 
 /** A folder a program was to run in that is no longer there, with nowhere it could run instead. */
 export class FolderGone extends Error {
@@ -96,10 +122,27 @@ async function keepFound($: EngineInterface, program: string, at: string): Promi
 }
 
 // Where the Bash tool finds a program.
-async function bashFinds($: EngineInterface, program: string): Promise<{ at: string } | { why: string }> {
+async function bashFinds($: EngineInterface, program: string, until: Until | undefined): Promise<{ at: string } | { why: string }> {
   const home = (await $.env.get('HOME')) ?? ''
   if (!home.startsWith('/')) return { why: "HOME is not set, so the Bash tool's shell snapshot could not be found" }
-  return foundIn(await $.process.run(findArgv(home, program), { timeoutMs: FIND_MS }))
+  return foundIn(await within($, program, findArgv(home, program), { timeoutMs: FIND_MS }, until))
+}
+
+// One run of the engine's, no longer than `until` leaves and none once it has passed. `name` is
+// the program as the caller named it, which a cut off line says.
+async function within($: EngineInterface, name: string, argv: readonly string[], opts: { timeoutMs: number }, until: Until | undefined): Promise<Started> {
+  if (until === undefined) return $.process.run(argv, opts)
+  const from = await $.clock.now()
+  const left = until.at - from
+  if (left <= 0) throw new CutOff(name, null, until.what)
+  try {
+    return await $.process.run(argv, { ...opts, timeoutMs: Math.min(opts.timeoutMs, left) })
+  } catch (err) {
+    const now = await $.clock.now()
+    // Past the end, whatever the engine said: its limit was the end's, or the program ran on to it.
+    if (now >= until.at && !notStarted(err)) throw new CutOff(name, now - from, until.what)
+    throw err
+  }
 }
 
 /**
@@ -122,10 +165,10 @@ export async function started($: EngineInterface, argv: readonly string[], init:
     cwd = init.instead
   }
   const opts = { timeoutMs: init.timeoutMs, ...(cwd !== undefined ? { cwd } : {}), ...(init.env ? { env: init.env } : {}), ...(init.stdin !== undefined ? { stdin: init.stdin } : {}) }
-  if (program.includes('/')) return { r: await $.process.run(argv, opts), gone, unkept }
+  if (program.includes('/')) return { r: await within($, program, argv, opts, init.until), gone, unkept }
   let first: unknown
   try {
-    return { r: await $.process.run(argv, opts), gone, unkept }
+    return { r: await within($, program, argv, opts, init.until), gone, unkept }
   } catch (err) {
     if (!notStarted(err)) throw err
     first = err
@@ -137,7 +180,7 @@ export async function started($: EngineInterface, argv: readonly string[], init:
   } catch (err) {
     unkept.push(err)
   }
-  const found = before !== null ? { at: before } : await bashFinds($, program)
+  const found = before !== null ? { at: before } : await bashFinds($, program, init.until)
   if ('why' in found) throw new Error(`${program} could not be started (${errorText(first, MOD)}), and the Bash tool's shell was asked where it is: ${found.why}`)
   // A state that could not be read is not written to either: the one failure is the one said.
   if (before === null && unkept.length === 0) {
@@ -147,5 +190,5 @@ export async function started($: EngineInterface, argv: readonly string[], init:
       unkept.push(err)
     }
   }
-  return { r: await $.process.run([found.at, ...argv.slice(1)], opts), gone, unkept }
+  return { r: await within($, program, [found.at, ...argv.slice(1)], opts, init.until), gone, unkept }
 }

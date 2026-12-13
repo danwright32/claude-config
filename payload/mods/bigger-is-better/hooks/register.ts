@@ -8,7 +8,9 @@ import { again } from './again.ts'
 import { agents, sweptDispatches } from './agents.ts'
 import { design } from './design.ts'
 import { UP_FRONT, type Tool } from './feature.ts'
+import { firstChange, offSaid } from './first-change.ts'
 import { artifactShapes } from './artifact-shapes.ts'
+import { seeded } from './baseline.ts'
 import { offer } from './offer.ts'
 import { listed, owed } from './owed.ts'
 import { pairings } from './pairings.ts'
@@ -17,6 +19,7 @@ import { published } from './published.ts'
 import { keepHeadless, opened } from './records.ts'
 import { results, resultsWaiting, typedShown } from './results.ts'
 import { step } from './step.ts'
+import { unguardedSaid } from './unguarded.ts'
 import { watcher } from './watcher.ts'
 
 export const register: Register = on => {
@@ -34,6 +37,7 @@ export const register: Register = on => {
   agents(on, tool)
   passes(on, tool)
   watcher(on, tool)
+  firstChange(on, tool)
   artifactShapes(on, tool)
   // After the shape log: of two hooks on one tool the engine asks the one registered first, so a
   // publish this check refuses is still logged as it arrived.
@@ -62,9 +66,14 @@ export const register: Register = on => {
     $.clock.after(0, () => {
       void (async () => {
         await opened($, e.cwd)
+        await offSaid($)
+        // Ahead of everything slower, so a change made right after the first start on a Mac finds
+        // the pass of a job already under way.
+        await seeded($, e.cwd)
         await swept($)
         await sweptDispatches($)
         await listed($, e.cwd, await resultsWaiting($, e.cwd))
+        await unguardedSaid($, e.isInteractive)
         // Last: it asks nothing of Dan, so what waits on him is said first.
         await typedShown($)
       })()

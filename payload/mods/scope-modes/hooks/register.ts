@@ -20,7 +20,7 @@ import type {
   ScopeModesTarget,
 } from '../types/index.d.ts'
 import { awayAllows, heldCard, heldRefusal, heldTool, isTestBuild, needsTheMac, typedTarget, type TestBuildFs } from './away.ts'
-import { EDITORS, ghWords, lessonsEdit, noBuildRefusal, type Cmd } from './nobuild.ts'
+import { EDITORS, ghRepoWritten, ghWords, lessonsEdit, noBuildRefusal, type Cmd } from './nobuild.ts'
 import {
   addAnswer,
   closedSentence,
@@ -3784,6 +3784,9 @@ const readCommands = async ($: EngineInterface, raw: string): Promise<Cmd[]> => 
     const ghAt = ghWords(c.words)
     const gh = ghAt ? await $.modkit.gh({ words: ghAt }) : undefined
     if (gh) cmd.gh = gh
+    // A reader that fails is a repository that cannot be read, as for the session's own GH_REPO.
+    const written = gh ? ghRepoWritten(c) : undefined
+    if (written !== undefined) cmd.ghRepoSet = written === null ? null : await $.modkit.ghRepo({ spelling: written }).catch(() => null)
     const helper = await $.modkit.mergeHelper(c)
     if (helper) cmd.mergeHelper = helper
     out.push(cmd)

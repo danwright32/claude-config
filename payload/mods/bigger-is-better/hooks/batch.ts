@@ -9,6 +9,7 @@
 // kept as built only where he gave an answer that says so: a question with no answer, and words he
 // typed, choose nothing.
 import { TICK_ROWS, type MorningQuestion, type Ticks } from './mod-kit/morningpicker.ts'
+import { bare } from './passes.ts'
 
 export const BATCH_FORMAT = 1
 /** The most rows a stated answer lists in the dialog: with its answers under it, what fits a question's height. */
@@ -32,9 +33,9 @@ export type BatchRow = { id: string; wording: number; job: string; gets: string 
  */
 export type Batch = { v: 1; id: string; at: string; session: string; form: 'ticks' | 'stated' | 'readback'; rows: BatchRow[]; recommended: string[]; ticked?: string[]; why: string; question: MorningQuestion }
 
-const clip = (text: string, max: number): string => (text.length > max ? `${text.slice(0, max - 3).trimEnd()}...` : text)
+// Unlike passes.ts's `clip`, it trims the space a cut leaves before the ellipsis.
+const clipEnd = (text: string, max: number): string => (text.length > max ? `${text.slice(0, max - 3).trimEnd()}...` : text)
 const capital = (s: string): string => `${s.slice(0, 1).toUpperCase()}${s.slice(1)}`
-const bare = (text: string) => text.replace(/[.\s]+$/, '')
 const listOf = (items: readonly (string | number)[]): string => (items.length <= 1 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`)
 
 // What each row is called in the dialog: its job, cut to one row, and numbered where two would read the same.
@@ -42,7 +43,7 @@ const namesOf = (rows: readonly BatchRow[]): Map<string, string> => {
   const names = new Map<string, string>()
   const seen = new Map<string, number>()
   for (const r of rows) {
-    const name = clip(capital(bare(r.job)), LABEL_MAX - RECOMMENDED.length - 5)
+    const name = clipEnd(capital(bare(r.job)), LABEL_MAX - RECOMMENDED.length - 5)
     const n = (seen.get(name) ?? 0) + 1
     seen.set(name, n)
     names.set(r.id, n === 1 ? name : `${name} (${n})`)
@@ -85,7 +86,7 @@ export const batchQuestion = (rows: readonly BatchRow[], recommended: readonly s
   }
   if (n <= TICK_ROWS) {
     const none = { label: `${noneLabel(n)}${recommended.length ? '' : RECOMMENDED}`, description: 'No bigger version is built.' }
-    const ticks = inOrder.map(r => ({ label: `${name(r)}${recommended.includes(r.id) ? RECOMMENDED : ''}`, description: clip(`You get: ${bare(r.gets)}`, GETS_MAX) }))
+    const ticks = inOrder.map(r => ({ label: `${name(r)}${recommended.includes(r.id) ? RECOMMENDED : ''}`, description: clipEnd(`You get: ${bare(r.gets)}`, GETS_MAX) }))
     const says = recommended.length ? `tick ${listOf(inOrder.filter(r => recommended.includes(r.id)).map(name))}` : `tick None, and keep ${n === 1 ? 'it' : 'each'} as built`
     const asks =
       n === 1
@@ -131,7 +132,7 @@ export const batchOf = (x: { id: string; at: string; session: string; rows: read
 /** Each row as a page offers it for ticking: its id, its name and what its bigger version gets. */
 export const pageRows = (b: Batch): { key: string; label: string; description: string; recommended: boolean }[] => {
   const names = namesOf(b.rows)
-  return ordered(b.rows, b.recommended).map(r => ({ key: r.id, label: names.get(r.id) ?? r.id, description: clip(`You get: ${bare(r.gets)}`, GETS_MAX), recommended: b.recommended.includes(r.id) }))
+  return ordered(b.rows, b.recommended).map(r => ({ key: r.id, label: names.get(r.id) ?? r.id, description: clipEnd(`You get: ${bare(r.gets)}`, GETS_MAX), recommended: b.recommended.includes(r.id) }))
 }
 
 /**

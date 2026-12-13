@@ -78,8 +78,24 @@
 #   Reasons: too-many-runs <n> (above the limit), no-merged-pull-requests (never a division by
 #   zero), unfinished-jobs <n> (a job in the window has not finished, so its minutes are not known
 #   yet), unknown-runner <n> <up to five labels> (jobs it has no rate for), runs-incomplete,
-#   jobs-incomplete, window-not-whole-days, api-error <what was read>. An unreadable answer is never
-#   a zero.
+#   jobs-incomplete, window-not-whole-days, api-error <what was read> (with "(GitHub answered HTTP
+#   <status> on each of <n> tries)" when GitHub's server errors, or a secondary rate limit, outlasted
+#   the helper's retries),
+#   allowance-floor, another-run <pid> (a price with the same arguments still has the checkpoint
+#   open, so this one asked nothing). An unreadable answer is never a zero.
+#
+#   So that one run prices a whole window, price (and price-check, whose prices it runs) waits for
+#   GitHub's hourly reset when the allowance falls under the floor, rather than stopping, unless the
+#   caller set GH_ALLOWANCE_WAIT=0; a reset more than an hour and five minutes away still stops it, as
+#   allowance-floor. It keeps a checkpoint for its repository, window and source (gh-allowance.sh,
+#   THE CHECKPOINT): a price stopped at the floor or killed, run again with the same arguments within
+#   a day, reads back what it had read and asks GitHub for the rest, saying so on stderr, and calls=
+#   counts only what it asked. So does one unreadable for api-error, so a read GitHub did not answer
+#   costs none of the good ones; any other answer closes the checkpoint. Pricing reads GitHub about 6 to
+#   10 times per merged pull request, against 4,500 calls an hour above the default floor, so 1,000
+#   merged pull requests are 6,000 to 10,000 calls: about 1.3 to 2.2 hours of allowance, and as
+#   many waits for the reset as there are hours past the first. That is an estimate from those two
+#   figures, not a measurement.
 #
 # PRICE-RUNS: the same rule for runs the caller names, for a caller that knows which runs are its
 # own (the spending brake prices only the line's runs, a few an hour). One call for the repository
@@ -122,21 +138,24 @@
 #   design-issue         neither closes a "Match the settled design" issue
 #   approval             an update does not leave the second needing a fresh approval: the
 #                        repository requires none, or the helper's own pull request bypass applies
-#   queue                no jobs are queued in the owner's recently pushed repositories, unless the
-#                        caller says the clause could not be applied and why (a personal account
-#                        whose queue the token cannot read), which the answer then names
+#   queue                no runs were queued in the last hour in the owner's recently pushed
+#                        repositories, unless the caller says the clause could not be applied and
+#                        why (a personal account whose queue the token cannot read), which the
+#                        answer then names; older queued runs, counted as stale, are named and
+#                        never hold it back
 # A fact the input lacks is a "no", naming it (missing:<fact>), and so is one of the wrong type, a
 # null included (invalid:<fact>): never a pass. Flags are true or false, names are non empty
-# strings, file lists and patterns are lists of strings, and the queued count is a number.
+# strings, file lists and patterns are lists of strings, and the queued and stale counts are numbers.
 #   Input (stdin):  {"repo": "o/r", "default_branch": "main", "approval_required": false,
 #                    "reuse_inputs": [".github/workflows/*", ...],
-#                    "queue": {"applied": true, "queued": 0} or {"applied": false, "why": "<word>"},
+#                    "queue": {"applied": true, "queued": 0, "stale": 0} (stale optional)
+#                             or {"applied": false, "why": "<word>"},
 #                    "prs": [<first>, <second>]}, each pull request
 #                   {"number": 1, "head_repo": "o/r", "author_is_bot": false, "base": "main",
 #                    "draft": false, "stacked": false, "files": ["a.sh"], "closes_design_issue": false,
 #                    "bypass_applies": true}
-#   Answer:  eligible: yes [queue-not-applied=<why>]
-#   or:      eligible: no <first failing clause>:<1|2|both> all=<every failing clause, comma separated>
+#   Answer:  eligible: yes [queue-not-applied=<why>|stale-queued=<n>]
+#   or:      eligible: no <first failing clause>:<1|2|both> all=<every failing clause, comma separated> [stale-queued=<n>]
 #
 # ENABLED: whether the line is switched on for a repository (claude-config#4770). The switch is the
 # file .claude/merge-ahead.json on the repository's default branch, read raw through the contents API
@@ -166,10 +185,15 @@
 #   leaves merged.jsonl.<pid> and merged.jsonl.lock.<pid> beside the ledger; the next record,
 #   holding the lock, removes those whose pid is no longer running.
 #   Answer:  record-merge: recorded sha=<merge commit|none>
-#   or:      record-merge: already sha=<merge commit|none>
+#   once the merge stands recorded, whether this record wrote its line or found it there: a record
+#   run again after one killed past its last write answers as that one would have.
 #
 #   The merge's commit and time are also written into the ledger entry of the ahead tree this merge
-#   consumed (claude-config#4772), from which the sweep keeps that tree's branch.
+#   consumed (claude-config#4772), from which the sweep keeps that tree's branch. That mark is
+#   written when the line is already there too, so a record killed between its ledger line and a
+#   mark leaves nothing the next record of the same merge does not finish; it answers only once
+#   every mark is in. A mark made with no merge commit gets the commit from a later record of the
+#   same merge that has it, since the sweep finds the push to main after the merge by that commit.
 #
 # THE AHEAD LINE AT DEPTH 2 (claude-config#4772). While the holder of the repository's turn (PR1) runs
 # its own checks, the helper next behind it (PR2) tests PR2 on top of PR1 on top of main, so when
@@ -188,8 +212,9 @@
 # The switch for it is the same file as ENABLED's, which must also say {"testAhead": true, "depth":
 # 2, "workflows": ["<file>.yml", ...], "accounts": ["<the helper's login>", ...], "reuse_inputs":
 # ["<pattern>", ...]} and may say "brake": {"tolerance": <Linux minutes>, "window_days": <n>,
-# "min_merges": <n>, "expiry_hours": <n>}. It is read again before every ahead run. A depth above
-# 2, the most this script builds, is refused as depth-unbuilt.
+# "min_merges": <n>, "expiry_hours": <n>}, or "brake": "off" to turn the spending brake off in that
+# repository. It is read again before every ahead run. A depth above 2, the most this script
+# builds, is refused as depth-unbuilt.
 #
 # TICK, run by the helper next behind the holder while it waits. With no entry, it reads both pull
 # requests and judges them by ELIGIBLE (files, closing issues, the branch's approval rule, the queue
@@ -198,7 +223,8 @@
 # finds its run by its head. With an entry for the same main and heads it reports the run. When main
 # moved, either head moved or the holder changed, the run is canceled by its recorded id (once its
 # head reads as the line's commit), its branch deleted by its exact name, and the tree built again
-# from the new main, at most twice in one wait.
+# from the new main, at most twice in one wait, counted from the ledger: a tick killed between a
+# cancel and the next tree reads the count back from the tree it canceled.
 #   Answer:  tick: started branch=<b> run=pending prev=<why the last tree was canceled|none> calls=<n>
 #   or:      tick: running run=<id> since=<epoch> url=<url> prev=<...> calls=<n>
 #   or:      tick: passed run=<id> url=<url> calls=<n>
@@ -216,6 +242,8 @@
 #   or:      at-turn: failed run=<id> url=<url> calls=<n> job=<name>      (PR2's own real run decides)
 #   or:      at-turn: canceled <outside-move sha=<tip>|new-head-2 sha=<head>|run-canceled|no-run> calls=<n>
 #   or:      at-turn: none calls=<n>   or   at-turn: unreadable <what> calls=<n>
+#   A run again after one that canceled the tree and was killed before it answered gives the cancel
+#   that run recorded, while the newest tree of the pull request is the one an at-turn ended.
 #
 # AFTER-UPDATE, run once PR2's real head after its update has finished its runs: whether those runs
 # stood on the ahead run (the reuse line, lib/reuse-outcome.sh, in a job's log naming its run), and
@@ -224,6 +252,8 @@
 # own minutes; otherwise it is the ahead runs'. A run it cannot price is unmeasured, never 0.
 #   Answer:  after-update: <hit|full-despite-match|miss-tree|reused-other|wasted-<state>> run=<id> net=<n|unmeasured> calls=<n>
 #   or:      after-update: waiting <no-run|running> calls=<n>   or   after-update: none calls=<n>
+#   A run again for a head whose tree is already consumed by it (a run killed after writing the
+#   outcome and before answering) gives the outcome, run and net in the ledger, reading nothing.
 #
 # THE SPENDING BRAKE, judged in TICK before anything is built, from this Mac's ledger and merged
 # ledger alone, never from total CI spend: the net Linux minutes of the line's ahead runs and of the
@@ -233,7 +263,10 @@
 # expiry_hours, and while it stands every tick is "off brake". When it ends, the window starts at its
 # end, so recovery is judged on samples after it, never on those that tripped it; a change of main's
 # workflows folder hash starts the window again (a new baseline), and only entries built under the
-# current workflows count.
+# current workflows count. It is on unless the switch says "brake": "off". Then it is not judged,
+# and nothing it would have said holds a tick, a brake already standing on this Mac included, which
+# is why a tick reads the switch before it answers for a standing brake. Any other value in that
+# place is a malformed switch, never a brake that is off. The line's runs are priced either way.
 #
 # SWEEP, at every helper start: the branches under merge-line/ the repository holds on GitHub, its
 # first hundred, in one call, and this Mac's ledger. An entry whose helper is alive (the pid that built it running
@@ -246,10 +279,14 @@
 # the merge. A consumed tree with no recorded merge time is kept, never deleted. A branch under
 # merge-line/ with no entry here (the other Mac's, or a lost record) is deleted only once its commit
 # is older than --orphan-age, its own runs canceled by its head.
-#   Answer:  sweep: clean calls=1   (nothing under merge-line/ and nothing in the ledger)
+#   Answer:  sweep: clean calls=1   (nothing under merge-line/, nothing in the ledger and no note
+#            left by a killed sweep; with such a note it answers done, carrying it)
 #   or:      sweep: done deleted=<n> canceled=<n> kept=<n> orphans=<n> unread=<n> uncanceled=<n> repriced=<n> unpriced=<n> calls=<n>
-#   (repriced and unpriced: the prices written as unreadable that it took again, and those still unread)
+#   (repriced and unpriced: the prices written as unreadable that it took again, and those still unread;
+#   deleted, orphans and canceled also count the branches deleted and the runs canceled by a sweep
+#   killed before its answer, so a sweep run again after one answers what that one did as well)
 #   or:      sweep: unreadable api-error calls=1
+#   or:      sweep: unreadable notes-locked calls=<n>   (another sweep on this Mac held its notes)
 #
 # The line's folder is MWR_LINE_DIR, by default ~/.claude/state/merge-line, never synced.
 #
@@ -257,6 +294,7 @@
 # MERGE_AHEAD_NOW (epoch seconds) when set, a test seam. Otherwise nothing here reads a clock: a
 # subcommand that records a time takes it from its caller. MERGE_AHEAD_FIND_TRIES and
 # MERGE_AHEAD_FIND_WAIT (3 looks, 3 seconds apart) bound how long a dispatch waits for its run.
+# MERGE_AHEAD_KILL_AT, a test seam, kills the script just after its nth write (see wrote, below).
 set -uo pipefail
 
 MAX_RUNS_CEILING=1000
@@ -274,16 +312,44 @@ LIB_DIR="${BASH_SOURCE[0]%/*}"; [ "$LIB_DIR" != "${BASH_SOURCE[0]}" ] || LIB_DIR
 # shellcheck source=gh-allowance.sh
 . "$LIB_DIR/gh-allowance.sh" 2>/dev/null || die "gh-allowance.sh is missing beside this script, so it could not keep the GitHub allowance floor."
 
-calls=0
+# A run's extra tries are counted for the whole run, which a child shares (price-check runs both
+# prices as children), so this process counts only those made after it started.
+gha_read_counts
+calls=0; api_failed=""; replays=0; tries="$GHA_N_TRIES"; refused="$GHA_N_REFUSED"
 # Sets ans to the answer and returns gh's exit. Never in a command substitution, which would lose the
 # count and the stop. A call through it keeps the allowance floor (gh-allowance.sh, #4841): once an
 # answer leaves the hour's allowance under it, the next call is not made and the subcommand answers
-# unreadable allowance-floor, saying why on stderr.
+# unreadable allowance-floor, saying why on stderr, unless the subcommand waits for the reset
+# (GH_ALLOWANCE_WAIT, set by price and price-check). calls counts every try GitHub was asked, the
+# helper's tries again after a server error or a secondary rate limit included, and no answer read
+# back from a checkpoint. A read GitHub answered with either on every try leaves its cause in
+# api_failed, which
+# say_unreadable names.
 api(){
-  local rc
+  local rc r
   calls=$((calls + 1)); ans="$(gha_gh api "$@" 2>/dev/null)"; rc=$?
-  floor_held "$rc"
+  # Read with no subshell: this runs after every call.
+  if [ -n "${GHA_CHECKPOINT:-}" ]; then
+    gha_read_replays; r="$GHA_N_REPLAYS"; [ "$r" = "$replays" ] || { replays="$r"; calls=$((calls - 1)); }
+  fi
+  gha_read_counts
+  r="$GHA_N_TRIES"; [ "$r" = "$tries" ] || { calls=$((calls + r - tries)); tries="$r"; }
+  if [ "$rc" -eq "$GHA_STOP_EXIT" ]; then
+    # A call GitHub refused for the rate limit was made; one the stop held was not.
+    r="$GHA_N_REFUSED"; if [ "$r" = "$refused" ]; then calls=$((calls - 1)); else refused="$r"; fi
+    gha_stopped
+    r=""; [ -z "${GHA_CHECKPOINT:-}" ] || r=" Run the same price again after the reset and it picks up from its checkpoint."
+    printf '%s merge-ahead %s stopped, because %s.%s\n' "$GHA_MARK" "$sub" "$GHA_SAID" "$r" >&2
+    say_unreadable "$sub" allowance-floor
+  fi
+  api_failed=""; [ "$rc" -eq 0 ] || api_failed="$(gha_failed)"
   return "$rc"
+}
+# A bulk price waits for GitHub's reset rather than stopping, unless its caller set GH_ALLOWANCE_WAIT,
+# and shows the helper's notices (a wait, a retry) on its own stderr, which api() keeps gh's from.
+bulk_reader(){
+  export GH_ALLOWANCE_WAIT="${GH_ALLOWANCE_WAIT:-1}"
+  if [ -z "${GH_ALLOWANCE_NOTICE_FD:-}" ]; then exec 4>&2; export GH_ALLOWANCE_NOTICE_FD=4; fi
 }
 # A call the floor held was not made: it is not counted, and the subcommand ends there.
 floor_held(){
@@ -388,6 +454,16 @@ run_jobs(){   # run_jobs <repo> <run id> <out file>
 }
 
 tmp=""; held_lock=""
+# A test seam: MERGE_AHEAD_KILL_AT=<n> kills this process outright just after its nth write lands
+# (the merged ledger, a tree's entry, the brake's files, or a write to GitHub), as a caller's bound
+# kills it, so a suite can run a step again from every point a kill can leave it. Unset, it does
+# nothing. Every write a step makes calls it, in this process and never in a subshell, or the count
+# misses that write.
+writes=0
+wrote(){
+  writes=$((writes + 1))
+  [ "${MERGE_AHEAD_KILL_AT:-}" != "$writes" ] || kill -KILL $$
+}
 cleanup(){ [ -z "$held_lock" ] || rm -f "$held_lock" "${held_lock%.lock}.$$"; [ -z "$tmp" ] || rm -rf "$tmp"; }
 trap cleanup EXIT
 mktmp(){ tmp="$(mktemp -d)" || die "could not make a temporary folder."; }
@@ -436,7 +512,14 @@ price_listed_runs(){   # price_listed_runs <repo> <answer prefix>
   mills="$b"; list_mills="$l"; minutes="$mi"; free="$f"; selfhosted="$s"; jobs="$j"; skus="$sk"
 }
 
-say_unreadable(){ printf '%s: unreadable %s calls=%s\n' "$1" "$2" "$calls"; exit 0; }
+# A price stopped at the floor, or unreadable for a read GitHub did not answer, keeps its checkpoint
+# and lets go of its lock, so the same price run again picks up from it; any other end closes it.
+say_unreadable(){
+  local why="$2"
+  case "$why" in api-error*) [ -z "$api_failed" ] || why="$why (GitHub answered $api_failed)" ;; esac
+  case "$2" in allowance-floor|api-error*) gha_checkpoint_release ;; *) gha_checkpoint_close ;; esac
+  printf '%s: unreadable %s calls=%s\n' "$1" "$why" "$calls"; exit 0
+}
 
 default_branch(){   # default_branch <repo> [<answer prefix>]: sets def and repo_json, or answers
   local ans
@@ -484,6 +567,14 @@ cmd_price(){
   case "$source" in jobs|billing) ;; *) die "price: --source is jobs or billing." ;; esac
   linux_rate
   mktmp
+  bulk_reader
+  # The same window and source is the same price: one stopped or killed part way picks up from what
+  # it had read (gh-allowance.sh, THE CHECKPOINT).
+  local ckpt=0
+  gha_checkpoint_open merge-ahead-price "$repo $since $until $source" || ckpt=$?
+  # Another price with the same arguments still has it open, as the helper said on stderr.
+  [ "$ckpt" != 2 ] || say_unreadable price "another-run $GHA_CKPT_HOLDER"
+  [ "$ckpt" = 0 ] && [ -n "$GHA_CKPT_RESUMED" ] && printf 'merge-ahead: price resumes the run started at %s, reading back the %s answers it kept.\n' "$(gha_et "$GHA_CKPT_RESUMED")" "$GHA_CKPT_KEPT" >&2
 
   if [ "$source" = billing ]; then
     case "$since$until" in *T00:00:00Z*T00:00:00Z) ;; *) say_unreadable price "window-not-whole-days" ;; esac
@@ -529,6 +620,7 @@ cmd_price(){
       | ($it | map({s: sku, q: .quantity, p: .pricePerUnit}) | group_by(.s)) as $g
       | "\([$it[].quantity] | add // 0 | ceil) \([$it[].grossAmount] | add // 0 | . * 1000 | round) \([$it[].netAmount] | add // 0 | . * 1000 | round) \([$it[] | if $public and .grossAmount > 0 and .discountAmount >= .grossAmount then 0 else .grossAmount end] | add // 0 | . * 1000 | round) \($g | map("\(.[0].s):\(map(.q) | add | ceil)") | join(",") | if . == "" then "none" else . end) \($g | map("\(.[0].s):\(map(.p) | unique | map(tostring) | join("+"))") | join(",") | if . == "" then "none" else . end)"' "$tmp/usage" 2>/dev/null)"
     case "$minutes$mills$net_mills$billed_mills" in ''|*[!0-9]*) say_unreadable price "api-error billing usage could not be summed" ;; esac
+    gha_checkpoint_close
     printf 'price: %s billed=%s usd=%s list_usd=%s net_usd=%s minutes=%s free_minutes=unmeasured selfhosted_minutes=unmeasured runs=unmeasured jobs=unmeasured merged=%s skus=%s prices=%s calls=%s source=billing rates=github-bill window=%s..%s\n' \
       "$(per_pr "$billed_mills" "$merged")" "$(lmin "$billed_mills")" "$(usd "$net_mills")" "$(usd "$mills")" "$(usd "$net_mills")" "$minutes" "$merged" "$skus" "$prices" "$calls" "$since" "$until"
     return 0
@@ -553,6 +645,7 @@ cmd_price(){
   visibility price
   merged_count "$repo" "$since" "$until"
   price_listed_runs "$repo" price
+  gha_checkpoint_close
   printf 'price: %s billed=%s usd=%s list_usd=%s minutes=%s free_minutes=%s selfhosted_minutes=%s runs=%s jobs=%s merged=%s skus=%s calls=%s source=jobs rates=%s window=%s..%s\n' \
     "$(per_pr "$mills" "$merged")" "$(lmin "$mills")" "$(usd "$mills")" "$(usd "$list_mills")" "$minutes" "$free" "$selfhosted" "$total" "$jobs" "$merged" "$skus" "$calls" "$(rates_read)" "$since" "$until"
 }
@@ -613,6 +706,7 @@ cmd_price_check(){
     printf 'price-check: unmeasured window-not-over last day %s is not over in UTC calls=0\n' "$(jq -rn --arg u "$until" '($u | fromdateiso8601) - 86400 | strftime("%Y-%m-%d")')"; return 0
   fi
   self="${BASH_SOURCE[0]}"
+  bulk_reader
   # The bill first: it is a call a month, and without it there is nothing to compare the jobs with.
   bill="$(bash "$self" price --repo "$repo" --since "$since" --until "$until" --source billing)" || die "price-check: the billing price crashed."
   # A line that is not an answer is said before any field of it is read; its calls are not known.
@@ -701,7 +795,8 @@ FILES
            (if ($f.queue | has("applied") | not) then "missing:queue.applied"
             elif $f.queue.applied == true then need($f.queue; "queued"; "num")
             elif $f.queue.applied == false then need($f.queue; "why"; "str")
-            else "invalid:queue.applied" end)
+            else "invalid:queue.applied" end),
+           (if $f.queue | has("stale") then need($f.queue; "stale"; "num") else empty end)
          else empty end)
       ] | unique as $missing
     | if ($missing | length) > 0 then "no \($missing[0]) all=\($missing | join(","))"
@@ -716,9 +811,10 @@ FILES
           clause("approval"; [false, ($f.approval_required == true and $p[1].bypass_applies != true)]),
           clause("queue"; (($f.queue.applied == true and ($f.queue.queued // 0) > 0)) as $q | [$q, $q])
         ] as $fails
-        | if ($fails | length) > 0 then "no \($fails[0]) all=\($fails | join(","))"
+        | (if ($f.queue.stale // 0) > 0 then " stale-queued=\($f.queue.stale)" else "" end) as $stale
+        | if ($fails | length) > 0 then "no \($fails[0]) all=\($fails | join(","))\($stale)"
           elif $f.queue.applied == false then "yes queue-not-applied=\($f.queue.why | tostring | gsub("[^A-Za-z0-9_.-]"; "-"))"
-          else "yes" end
+          else "yes\($stale)" end
       end' 2>/dev/null)"
   [ -n "$verdict" ] || verdict="no missing:facts all=missing:facts"
   printf 'eligible: %s\n' "$verdict"
@@ -768,7 +864,7 @@ cmd_enabled(){
 }
 
 cmd_record_merge(){
-  local repo="" pr="" head="" sha="" at="" now="" file line new rc old
+  local repo="" pr="" head="" sha="" at="" now="" file rc old
   while [ $# -gt 0 ]; do
     case "$1" in
       --repo) need_value "$1" $#; repo="$2"; shift 2 ;;
@@ -806,11 +902,30 @@ cmd_record_merge(){
     [ "$rc" -ne 1 ] || rm -f "$old" 2>/dev/null
   done
   # Read a line at a time, so one line that is not JSON hides no line after it.
-  if [ -f "$file" ] && jq -R -e -n --arg pr "$pr" --arg head "$head" --arg sha "$sha" \
-      'any(inputs | fromjson? | select(type == "object"); .pr == ($pr | tonumber) and .head == $head and (.sha // "") == $sha)' "$file" >/dev/null 2>&1; then
-    rm -f "$held_lock"; held_lock=""
-    printf 'record-merge: already sha=%s\n' "${sha:-none}"; return 0
+  if ! { [ -f "$file" ] && jq -R -e -n --arg pr "$pr" --arg head "$head" --arg sha "$sha" \
+      'any(inputs | fromjson? | select(type == "object"); .pr == ($pr | tonumber) and .head == $head and (.sha // "") == $sha)' "$file" >/dev/null 2>&1; }; then
+    record_ledger_line
   fi
+  # The ahead tree this merge consumed (claude-config#4772) gets the merge's commit and time beside
+  # it, from which the sweep keeps its branch for the push to main that may stand on it. A merge
+  # already in the ledger is marked too: a record killed after its ledger line and before a mark
+  # left that tree without one, and only a record run again writes it. A mark already there keeps
+  # its first record's time and takes only the commit and merge time it lacks.
+  local ch
+  for ch in $(all_entries | jq -r --argjson pr "$pr" --arg head "$head" --arg sha "$sha" '.[]
+      | select(.prs[1].pr == $pr and .consumer.head == $head and (.merged == null or (.merged.sha == null and $sha != ""))) | .h' 2>/dev/null); do
+    entry_set "$ch" 'def or_null: if . == "" then null else . end;
+      if .merged == null then .merged = {sha: ($sha | or_null), at: ($at | or_null), recorded: $now}
+      else .merged.sha = $sha | .merged.at = (.merged.at // ($at | or_null)) end' \
+      --arg sha "$sha" --arg at "$at" --argjson now "$now"
+  done
+  rm -f "$held_lock"; held_lock=""
+  printf 'record-merge: recorded sha=%s\n' "${sha:-none}"
+}
+# The merge's line, written into the ledger by a rename, every line recorded before the cut dropped.
+# Uses record-merge's repo, pr, head, sha, at, now and file.
+record_ledger_line(){
+  local line new
   line="$(jq -nc --arg repo "$repo" --arg pr "$pr" --arg head "$head" --arg sha "$sha" --arg at "$at" --arg now "$now" '
     def or_null: if . == "" then null else . end;
     {v: 1, repo: $repo, pr: ($pr | tonumber), head: $head, sha: ($sha | or_null), merged_at: ($at | or_null),
@@ -829,15 +944,7 @@ cmd_record_merge(){
   fi
   { printf '%s\n' "$line" >> "$new"; } 2>/dev/null || die "record-merge: could not write $new, the ledger's next copy, so $file is as it was."
   mv -f "$new" "$file" 2>/dev/null || die "record-merge: could not put $new in place of $file, which is as it was."
-  # The ahead tree this merge consumed (claude-config#4772) gets the merge's commit and time beside
-  # it, from which the sweep keeps its branch for the push to main that may stand on it.
-  local ch
-  for ch in $(all_entries | jq -r --argjson pr "$pr" --arg head "$head" '.[] | select(.prs[1].pr == $pr and .consumer.head == $head and .merged == null) | .h' 2>/dev/null); do
-    entry_set "$ch" '.merged = {sha: (if $sha == "" then null else $sha end), at: (if $at == "" then null else $at end), recorded: $now}' \
-      --arg sha "$sha" --arg at "$at" --argjson now "$now"
-  done
-  rm -f "$held_lock"; held_lock=""
-  printf 'record-merge: recorded sha=%s\n' "${sha:-none}"
+  wrote
 }
 
 # =================================================================================================
@@ -873,6 +980,7 @@ api_s(){
     st="$(sed -n 's/.*(HTTP \([0-9][0-9][0-9]\)).*/\1/p' "$tmp/api.err" 2>/dev/null | tail -1)"
     st="${st:-0}"
   fi
+  if [ "$rc" -eq 0 ]; then case " $* " in *" -X POST "*|*" -X DELETE "*) wrote ;; esac; fi
   return "$rc"
 }
 # The answer of a line subcommand that went no further, and its exit 0. say_as <prefix> <words>
@@ -896,6 +1004,7 @@ entry_put(){
   local f; f="$(entry_file "$1")"
   mkdir -p "$(ledger_dir)" 2>/dev/null || die "could not make $(ledger_dir)."
   { printf '%s\n' "$2" > "$f.$$" && mv -f "$f.$$" "$f"; } 2>/dev/null || { rm -f "$f.$$" 2>/dev/null; die "could not write the ledger entry $f."; }
+  wrote
 }
 # entry_set <h> <jq filter> [jq arguments...]: the entry changed by that filter, written back.
 entry_set(){
@@ -917,7 +1026,8 @@ entry_for_pr(){   # entry_for_pr <pr>
 }
 
 # THE SWITCH, read again before every ahead run (the file .claude/merge-ahead.json on the default
-# branch). Sets sw, its workflows in wfs (one a line), and the brake's settings; or answers off.
+# branch). Sets sw, its workflows in wfs (one a line), the brake's settings, and b_off where the
+# switch turns the brake off; or answers off.
 read_switch(){   # read_switch <repo> <prefix>
   local v
   api_s "repos/$1/contents/.claude/merge-ahead.json" -H "Accept: application/vnd.github.raw" || {
@@ -935,14 +1045,17 @@ read_switch(){   # read_switch <repo> <prefix>
     elif (.workflows | strs | not) or (.workflows | length) == 0 or any(.workflows[]; test("^[A-Za-z0-9_.-]+\\.ya?ml$") | not) then "malformed-workflows"
     elif (.accounts | strs | not) or (.accounts | length) == 0 then "malformed-accounts"
     elif (.reuse_inputs | strs | not) then "malformed-reuse_inputs"
-    elif has("brake") and ((.brake | type) != "object" or any(.brake | to_entries[]; (.value | type) != "number" or .value < 0
+    elif has("brake") and .brake != "off" and ((.brake | type) != "object" or any(.brake | to_entries[]; (.value | type) != "number" or .value < 0
         or (.key != "tolerance" and (.value | floor) != .value))) then "malformed-brake"
     else "ok" end' 2>/dev/null)"
   [ -n "$v" ] || v=malformed
   [ "$v" = ok ] || say_as "$2" "off $v"
   wfs="$(printf '%s' "$sw" | jq -r '.workflows[]')"
+  # Off only by the exact word, which the check above has already told from every other value.
+  b_off=""
+  [ "$(printf '%s' "$sw" | jq -r 'if .brake == "off" then "off" else "on" end' 2>/dev/null)" != off ] || b_off=1
   read -r b_tol b_days b_min b_exp <<< "$(printf '%s' "$sw" | jq -r --argjson t "$BRAKE_TOLERANCE" --argjson d "$BRAKE_WINDOW_DAYS" --argjson m "$BRAKE_MIN_MERGES" --argjson e "$BRAKE_EXPIRY_HOURS" \
-    '(.brake // {}) as $b | "\($b.tolerance // $t) \($b.window_days // $d) \($b.min_merges // $m) \($b.expiry_hours // $e)"')"
+    '(if (.brake | type) == "object" then .brake else {} end) as $b | "\($b.tolerance // $t) \($b.window_days // $d) \($b.min_merges // $m) \($b.expiry_hours // $e)"')"
 }
 
 # THE SPENDING BRAKE. Its record is <line dir>/brake while it stands ("until", "since", "why"), and
@@ -956,8 +1069,8 @@ brake_standing(){   # brake_standing <now>: 0 with b_until while it stands
   [ -f "$f" ] || return 1
   u="$(num_or "$(field_of "$f" until)" 0)"
   if [ "$u" -gt "$1" ]; then b_until="$u"; return 0; fi
-  { printf 'ended %s\n' "$u" > "$line_dir/brake.ended.$$" && mv -f "$line_dir/brake.ended.$$" "$line_dir/brake.ended"; } 2>/dev/null
-  rm -f "$f" 2>/dev/null
+  { printf 'ended %s\n' "$u" > "$line_dir/brake.ended.$$" && mv -f "$line_dir/brake.ended.$$" "$line_dir/brake.ended"; } 2>/dev/null && wrote
+  rm -f "$f" 2>/dev/null && wrote
   return 1
 }
 # brake_judge <now> <workflows hash>: sets b_net (net Linux minutes per merged pull request, or
@@ -976,7 +1089,7 @@ brake_judge(){
     # of other workflows are left out by their own recorded hash either way.
     if [ -n "$wf_line" ]; then rebase="$now"; else rebase=0; fi
     mkdir -p "$line_dir" 2>/dev/null
-    { printf '%s %s\n' "$wsha" "$rebase" > "$line_dir/workflows.$$" && mv -f "$line_dir/workflows.$$" "$line_dir/workflows"; } 2>/dev/null
+    { printf '%s %s\n' "$wsha" "$rebase" > "$line_dir/workflows.$$" && mv -f "$line_dir/workflows.$$" "$line_dir/workflows"; } 2>/dev/null && wrote
   else
     rebase="$(num_or "${wf_line#* }" 0)"
   fi
@@ -1008,6 +1121,7 @@ brake_judge(){
   { printf 'until %s\nsince %s\nwhy net %s Linux minutes per merged pull request over %s merges since %s, above the tolerance %s\n' \
       "$(( now + b_exp * 3600 ))" "$now" "$b_net" "$b_merges" "$since" "$b_tol" > "$line_dir/brake.$$" && mv -f "$line_dir/brake.$$" "$line_dir/brake"; } 2>/dev/null \
     || die "could not write the brake to $line_dir/brake."
+  wrote
   b_until=$(( now + b_exp * 3600 ))
   return 0
 }
@@ -1045,14 +1159,27 @@ closes_design(){   # closes_design <repo> <number> <prefix>
       else any(.nodes[]; (.title // "") | startswith("Match the settled design")) | tostring end' 2>/dev/null)"
   case "$dz" in true|false) ;; *) say_as "$3" "unreadable api-error closing issues of $2" ;; esac
 }
-# The queue clause's facts as JSON in qf: whether any job is queued in the owner's most recently
-# pushed repositories. A personal account's full list is readable only by the owner itself, so for
+# The queue clause's facts as JSON in qf: how many runs were queued in the last hour in the owner's
+# most recently pushed repositories, and how many older ones were left out as stale. A personal
+# account's full list is readable only by the owner itself, so for
 # anyone else the clause is not applied, and the answer says so.
 QUEUE_REPOS=5
-# In the line's own repository the runs queued at the holder's head (<head>) are left out: they are
-# the run the line waits on, never a reason to hold back.
-queue_facts(){   # queue_facts <repo> <owner type> <account> <prefix> <head>
-  local owner="${1%%/*}" r total=0 n own
+# Only runs queued in the last QUEUE_RECENT_SECONDS count. GitHub can leave a run queued for ever
+# with no job in it, one that refuses both cancel and delete (#5069), and counted it would hold every
+# ahead run back for good. Those older runs are counted apart as stale, which the eligible answer
+# names, so a stuck run is still seen.
+QUEUE_RECENT_SECONDS=3600
+queued_count(){   # queued_count <prefix> <repo> <query>: sets qn, or exits unreadable
+  api "repos/$2/actions/runs?status=queued&$3&per_page=1" || say_as "$1" "unreadable api-error queued runs of $2"
+  qn="$(printf '%s' "$ans" | jq -r '.total_count // empty' 2>/dev/null)"
+  case "$qn" in ''|*[!0-9]*) say_as "$1" "unreadable api-error queued runs of $2" ;; esac
+}
+# In the line's own repository the recent runs queued at the holder's head (<head>) are left out:
+# they are the run the line waits on, never a reason to hold back.
+queue_facts(){   # queue_facts <repo> <owner type> <account> <prefix> <head> <now>
+  local owner="${1%%/*}" r total=0 stale=0 n own cut
+  cut="$(jq -rn --argjson n "$6" '$n - '"$QUEUE_RECENT_SECONDS"' | strftime("%Y-%m-%dT%H:%M:%SZ")' 2>/dev/null)"
+  iso_ok "$cut" || die "$4: could not compute the queue clause's cutoff from --now."
   if [ "$2" = User ]; then
     [ "$3" = "$owner" ] || { qf='{"applied":false,"why":"personal-account-not-owner"}'; return 0; }
     api "user/repos?sort=pushed&affiliation=owner&per_page=$QUEUE_REPOS" || say_as "$4" "unreadable api-error recently pushed repositories"
@@ -1063,18 +1190,16 @@ queue_facts(){   # queue_facts <repo> <owner type> <account> <prefix> <head>
     || say_as "$4" "unreadable api-error recently pushed repositories"
   while IFS= read -r r; do
     [ -n "$r" ] || continue
-    api "repos/$r/actions/runs?status=queued&per_page=1" || say_as "$4" "unreadable api-error queued runs of $r"
-    n="$(printf '%s' "$ans" | jq -r '.total_count // empty' 2>/dev/null)"
-    case "$n" in ''|*[!0-9]*) say_as "$4" "unreadable api-error queued runs of $r" ;; esac
+    queued_count "$4" "$r" "created=%3E%3D$cut"; n="$qn"
     if [ "$r" = "$1" ]; then
-      api "repos/$r/actions/runs?status=queued&head_sha=$5&per_page=1" || say_as "$4" "unreadable api-error queued runs of $r"
-      own="$(printf '%s' "$ans" | jq -r '.total_count // empty' 2>/dev/null)"
-      case "$own" in ''|*[!0-9]*) say_as "$4" "unreadable api-error queued runs of $r" ;; esac
+      queued_count "$4" "$r" "created=%3E%3D$cut&head_sha=$5"; own="$qn"
       n=$(( n > own ? n - own : 0 ))
     fi
-    total=$((total + n))
+    queued_count "$4" "$r" "created=%3C$cut"
+    total=$((total + n)); stale=$((stale + qn))
   done < "$tmp/pushed"
-  qf="{\"applied\":true,\"queued\":$total}"
+  [ "$stale" -eq 0 ] || printf '%s: %s runs queued before %s were left out of the queue clause, as runs GitHub may never start.\n' "$4" "$stale" "$cut" >&2
+  qf="{\"applied\":true,\"queued\":$total,\"stale\":$stale}"
 }
 # Whether a workflow file on main declares the ahead input of a run started by hand: a
 # workflow_dispatch block whose inputs name ahead. Read as text: the line under workflow_dispatch's
@@ -1116,8 +1241,9 @@ delete_branch(){   # delete_branch <repo> <branch>: 0 when gone (already gone in
   return 1
 }
 # Cancels an entry's runs by their recorded ids, each only after reading that its head is the
-# commit the line made, then deletes its branch by its exact name. Sets the state and why.
-cancel_entry(){   # cancel_entry <repo> <h> <state> <why>
+# commit the line made, then deletes its branch by its exact name. Sets the state and why, and which
+# subcommand ended it, in the one write, so a run of it killed before answering can be answered again.
+cancel_entry(){   # cancel_entry <repo> <h> <state> <why> <subcommand>
   local e id msha branch
   e="$(entry_get "$2")"
   msha="$(printf '%s' "$e" | jq -r '.merge_sha // ""')"; branch="$(printf '%s' "$e" | jq -r '.branch')"
@@ -1128,7 +1254,7 @@ cancel_entry(){   # cancel_entry <repo> <h> <state> <why>
     api_s -X POST "repos/$1/actions/runs/$id/cancel" || true
   done
   delete_branch "$1" "$branch" || true
-  entry_set "$2" '.state = $s | .why = $w | .ended = $now' --arg s "$3" --arg w "$4" --argjson now "$now"
+  entry_set "$2" '.state = $s | .why = $w | .ended = $now | .ended_by = $by' --arg s "$3" --arg w "$4" --argjson now "$now" --arg by "$5"
 }
 # The state of an entry's runs, read from GitHub: sets a_word (running, passed, failed, canceled or
 # pending), a_run, a_url, a_since and a_job (a failed job's name).
@@ -1160,7 +1286,7 @@ runs_state(){   # runs_state <repo> <h>
 }
 # Looks for, and if needed starts, the run of every workflow on the entry's commit.
 dispatch_all(){   # dispatch_all <repo> <h>
-  local e wf branch msha i id tries
+  local e wf branch msha i id finds
   resent=""
   e="$(entry_get "$2")"; branch="$(printf '%s' "$e" | jq -r .branch)"; msha="$(printf '%s' "$e" | jq -r .merge_sha)"
   line_ref "$branch"
@@ -1183,10 +1309,11 @@ dispatch_all(){   # dispatch_all <repo> <h>
           entry_set "$2" '.runs |= .[:$i] | .state = (if $i == 0 then "merged" else "dispatched" end)' --argjson i "$i"
           say_as tick "unreadable api-error dispatch of $wf on $branch ($st)"
         fi
-        tries=0
-        while [ -z "$f_id" ] && [ "$tries" -lt "$FIND_TRIES" ]; do
+        # Not named tries: api() counts GitHub's own tries in the global of that name.
+        finds=0
+        while [ -z "$f_id" ] && [ "$finds" -lt "$FIND_TRIES" ]; do
           [ "$FIND_WAIT" -eq 0 ] || sleep "$FIND_WAIT"
-          tries=$((tries + 1))
+          finds=$((finds + 1))
           find_run "$1" "$wf" "$branch" "$msha" || break
         done
       fi
@@ -1197,7 +1324,7 @@ dispatch_all(){   # dispatch_all <repo> <h>
 }
 
 cmd_tick(){
-  local repo="" pr="" hpr="" ticket="" pid="" account="" h hold e why_prev="" restarts=0 facts verdict wf wsha rc
+  local repo="" pr="" hpr="" ticket="" pid="" account="" h hold e why_prev="" restarts=0 facts verdict wf wsha rc standing
   now=""
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -1217,8 +1344,11 @@ cmd_tick(){
   [ "$pr" != "$hpr" ] || die "tick: --pr and --holder-pr must be two pull requests."
   mktmp
   [ ! -e "$LINE_DIR/OFF" ] || say_as tick "off off-file"
-  brake_standing "$now" && say_as tick "off brake until=$b_until"
+  # A standing brake answers only once the switch is read, since the switch can turn the brake off.
+  standing=""
+  if brake_standing "$now"; then standing=1; fi
   read_switch "$repo" tick
+  [ -z "$standing" ] || [ -n "$b_off" ] || say_as tick "off brake until=$b_until"
   # A helper merging as gh's active account may not know its login: it is the account gh answers as.
   if [ -z "$account" ]; then
     api user || say_as tick "unreadable api-error user"
@@ -1256,9 +1386,21 @@ cmd_tick(){
     elif [ "$(printf '%s' "$e" | jq -r '.prs[0].pr')" != "$hpr" ]; then why_prev="new-holder:$hpr"
     elif [ "$(printf '%s' "$e" | jq -r '.prs[0].head')" != "$h1" ]; then why_prev="new-head-1:$h1"
     else why_prev="new-head-2:$h2"; fi
-    cancel_entry "$repo" "$h" canceled "$why_prev"
+    cancel_entry "$repo" "$h" canceled "$why_prev" tick
     restarts=$((restarts + 1))
     [ "$restarts" -le "$MAX_RESTARTS" ] || say_as tick "off restarts-spent prev=$why_prev"
+  else
+    # A tick killed after canceling a moved tree and before writing the next one leaves no live
+    # entry, so this wait's restarts and the reason are read back from the tree it canceled: the
+    # newest of this pull request under this ticket and pid, when a move canceled it.
+    e="$(all_entries | jq -c --argjson pr "$pr" --argjson t "$ticket" --argjson p "$pid" '
+      [.[] | select(.prs[1].pr == $pr and .holder.ticket == $t and .holder.pid == $p)] | sort_by(.restarts // 0, .ended // 0) | last
+      | select(.state == "canceled" and ((.why // "") | test("^(outside-move|new-holder|new-head-1|new-head-2):")))' 2>/dev/null)"
+    if [ -n "$e" ]; then
+      why_prev="$(printf '%s' "$e" | jq -r .why)"
+      restarts=$(( $(printf '%s' "$e" | jq -r '.restarts // 0') + 1 ))
+      [ "$restarts" -le "$MAX_RESTARTS" ] || say_as tick "off restarts-spent prev=$why_prev"
+    fi
   fi
 
   # The holder's head must already hold main's tip: before its update there is nothing to test on.
@@ -1273,7 +1415,7 @@ cmd_tick(){
   case "$approval" in true|false) ;; *) say_as tick "unreadable api-error rules of $def" ;; esac
   closes_design "$repo" "$hpr" tick; d1="$dz"
   closes_design "$repo" "$pr" tick; d2="$dz"
-  queue_facts "$repo" "$owner_type" "$account" tick "$h1"
+  queue_facts "$repo" "$owner_type" "$account" tick "$h1" "$now"
   facts="$(jq -nc --arg repo "$repo" --arg def "$def" --argjson appr "$approval" --argjson q "$qf" --argjson pats "$(printf '%s' "$sw" | jq -c .reuse_inputs)" \
     --arg p1 "$p1" --rawfile f1 "$tmp/files-$hpr" --rawfile f2 "$tmp/files-$pr" --argjson d1 "$d1" --argjson d2 "$d2" \
     --argjson n1 "$hpr" --argjson n2 "$pr" --arg r2 "$p_repo" --arg t2 "$p_type" --arg b2 "$p_base" --argjson dr2 "$p_draft" '
@@ -1297,12 +1439,14 @@ cmd_tick(){
     printf '%s\n' "$ans" > "$tmp/wf"
     declares_ahead "$tmp/wf" || say_as tick "off undeclared $wf"
   done
-  brake_judge "$now" "$wsha"; rc=$?
-  case "$rc" in
-    0) say_as tick "off brake-tripped until=$b_until net=$b_net merges=$b_merges tolerance=$b_tol" ;;
-    2) say_as tick "off brake-unreadable the ledger or the merge record under $line_dir could not be read" ;;
-    3) say_as tick "off brake-unpriced entries=$b_unpriced" ;;
-  esac
+  if [ -z "$b_off" ]; then
+    brake_judge "$now" "$wsha"; rc=$?
+    case "$rc" in
+      0) say_as tick "off brake-tripped until=$b_until net=$b_net merges=$b_merges tolerance=$b_tol" ;;
+      2) say_as tick "off brake-unreadable the ledger or the merge record under $line_dir could not be read" ;;
+      3) say_as tick "off brake-unpriced entries=$b_unpriced" ;;
+    esac
+  fi
 
   # The tree's name: the base, the ordered pull requests and heads, and the workflows, so a retry, a
   # restart or the other Mac building the same tree arrive at the same branch.
@@ -1316,7 +1460,8 @@ cmd_tick(){
       conflict) say_as tick "conflict branch=merge-line/${h:0:16}" ;;
       declined) say_as tick "off $(entry_get "$h" | jq -r '.why // "declined"')" ;;
       canceled|cleaned)
-        entry_set "$h" '.state = "planned" | .merge_sha = null | .runs = [] | .consumer = null | .cost = {} | .restarts = $r | .created = $now' --argjson r "$restarts" --argjson now "$now" ;;
+        # Who ended it, why and when go with it, or a later cancel by another reads as theirs.
+        entry_set "$h" '.state = "planned" | .merge_sha = null | .runs = [] | .consumer = null | .cost = {} | .restarts = $r | .created = $now | del(.ended_by, .why, .ended)' --argjson r "$restarts" --argjson now "$now" ;;
     esac
     entry_set "$h" '.holder = $hold' --argjson hold "$hold"
   else
@@ -1423,7 +1568,18 @@ cmd_at_turn(){
   for v in "$pr" "$now"; do case "$v" in ''|*[!0-9]*) die "at-turn: --pr and --now must be whole numbers." ;; esac; done
   mktmp
   h="$(entry_for_pr "$pr")"
-  [ -n "$h" ] || say_as at-turn none
+  if [ -z "$h" ]; then
+    # An at-turn killed after its cancel was written and before it answered left the tree ended, so
+    # no live entry is found: the cancel it recorded is the answer, while that tree is still the
+    # pull request's newest, so an older wait's cancel never answers for this one.
+    e="$(all_entries | jq -r --argjson pr "$pr" '[.[] | select(.prs[1].pr == $pr)] | sort_by(.created) | last
+      | select(. != null and (.state == "canceled" or .state == "cleaned") and .ended_by == "at-turn" and .consumer == null) | .why // empty' 2>/dev/null)"
+    case "$e" in
+      '') say_as at-turn none ;;
+      *:*) say_as at-turn "canceled ${e%%:*} sha=${e#*:}" ;;
+      *) say_as at-turn "canceled $e" ;;
+    esac
+  fi
   e="$(entry_get "$h")"
   h1="$(printf '%s' "$e" | jq -r '.prs[0].head')"; h2="$(printf '%s' "$e" | jq -r '.prs[1].head')"
   default_branch "$repo" at-turn
@@ -1436,9 +1592,9 @@ cmd_at_turn(){
   api "repos/$repo/pulls/$pr" || say_as at-turn "unreadable api-error pull request $pr"
   head="$(printf '%s' "$ans" | jq -r '.head.sha // empty' 2>/dev/null)"
   is_sha "$tip" && is_sha "$head" && [ -n "$t_tip" ] && [ -n "$t_h1" ] || say_as at-turn "unreadable api-error trees"
-  if [ "$head" != "$h2" ]; then cancel_entry "$repo" "$h" canceled "new-head-2:$head"; say_as at-turn "canceled new-head-2 sha=$head"; fi
+  if [ "$head" != "$h2" ]; then cancel_entry "$repo" "$h" canceled "new-head-2:$head" at-turn; say_as at-turn "canceled new-head-2 sha=$head"; fi
   # Main as predicted is the holder's squash: its tree is exactly the holder's head's tree.
-  if [ "$t_tip" != "$t_h1" ]; then cancel_entry "$repo" "$h" canceled "outside-move:$tip"; say_as at-turn "canceled outside-move sha=$tip"; fi
+  if [ "$t_tip" != "$t_h1" ]; then cancel_entry "$repo" "$h" canceled "outside-move:$tip" at-turn; say_as at-turn "canceled outside-move sha=$tip"; fi
   entry_set "$h" '.squash = $t' --arg t "$tip"
   runs_state "$repo" "$h"
   case "$a_word" in
@@ -1446,7 +1602,7 @@ cmd_at_turn(){
     running) say_as at-turn "running run=$a_run elapsed=$(( now - ${a_since:-$now} )) url=$a_url" ;;
     failed) printf 'at-turn: failed run=%s url=%s calls=%s job=%s\n' "$a_run" "$a_url" "$calls" "${a_job//$'\n'/ }"; exit 0 ;;
     canceled) say_as at-turn "canceled run-canceled" ;;
-    *) cancel_entry "$repo" "$h" canceled "no-run"; say_as at-turn "canceled no-run" ;;
+    *) cancel_entry "$repo" "$h" canceled "no-run" at-turn; say_as at-turn "canceled no-run" ;;
   esac
 }
 
@@ -1478,7 +1634,7 @@ reused_from(){   # reused_from <repo> <run ids, one a line>
 }
 
 cmd_after_update(){
-  local repo="" pr="" head="" h e runs ids outcome from t_head t_ahead ahead_ids c_ahead c_cons net msha
+  local repo="" pr="" head="" h e runs ids outcome from t_head t_ahead ahead_ids c_ahead c_cons msha
   now=""
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -1495,7 +1651,15 @@ cmd_after_update(){
   mktmp
   load_reuse_re
   h="$(entry_for_pr "$pr")"
-  [ -n "$h" ] || say_as after-update none
+  if [ -z "$h" ]; then
+    # An after-update killed after writing the outcome and before answering left the tree consumed
+    # by this head, so no unconsumed entry is found: the outcome it wrote is the answer.
+    e="$(all_entries | jq -c --argjson pr "$pr" --arg head "$head" '[.[] | select(.prs[1].pr == $pr and .consumer.head == $head
+      and (.consumer.outcome | type) == "string")] | sort_by(.created) | last | select(. != null)' 2>/dev/null)"
+    [ -n "$e" ] || say_as after-update none
+    after_said "$(printf '%s' "$e" | jq -r .consumer.outcome)" "$(printf '%s' "$e" | jq -r '[.runs[]? | .id // empty] | map(tostring) | join(",")')" \
+      "$(printf '%s' "$e" | jq -r '.cost.ahead // ""')" "$(printf '%s' "$e" | jq -r '.cost.consumer // ""')"
+  fi
   e="$(entry_get "$h")"
   msha="$(printf '%s' "$e" | jq -r '.merge_sha // ""')"
   api "repos/$repo/actions/runs?head_sha=$head&event=pull_request&per_page=30" || say_as after-update "unreadable api-error runs of the head"
@@ -1530,10 +1694,17 @@ cmd_after_update(){
   entry_set "$h" '.consumer = {head: $head, outcome: $o, runs: ($ids | split("\n") | map(select(length > 0) | tonumber)), at: $now}
     | .cost.ahead = (if $ca == "" then null else ($ca | tonumber) end) | .cost.consumer = (if $cc == "" then null else ($cc | tonumber) end)' \
     --arg head "$head" --arg o "$outcome" --arg ids "$ids" --argjson now "$now" --arg ca "$c_ahead" --arg cc "$c_cons"
-  if [ -n "$c_ahead" ] && [ -n "$c_cons" ]; then
-    net="$(awk -v a="$c_ahead" -v c="$c_cons" -v hit="$([ "$outcome" = hit ] && echo 1 || echo 0)" 'BEGIN { d = a - c; if (d < 0) d = 0; n = hit ? a - d : a; printf "%.2f", n }')"
+  after_said "$outcome" "$ahead_ids" "$c_ahead" "$c_cons"
+}
+# after_said <outcome> <ahead run ids, comma separated> <their minutes> <the real head's minutes>:
+# after-update's answer, either price empty when unpriced. On a hit the real head skipped what the
+# ahead runs ran, so the net is less that saving; with either price unknown it is unmeasured.
+after_said(){
+  local net
+  if [ -n "$3" ] && [ -n "$4" ]; then
+    net="$(awk -v a="$3" -v c="$4" -v hit="$([ "$1" = hit ] && echo 1 || echo 0)" 'BEGIN { d = a - c; if (d < 0) d = 0; n = hit ? a - d : a; printf "%.2f", n }')"
   else net=unmeasured; fi
-  say_as after-update "$outcome run=${ahead_ids%%,*} net=$net"
+  say_as after-update "$1 run=${2%%,*} net=$net"
 }
 
 # What a push to main that has finished cost the line after a hit (<outcome>): sets pc to 0 when it
@@ -1597,7 +1768,7 @@ holder_alive(){   # holder_alive <entry json> <turn dir or empty>
   return 0
 }
 cmd_sweep(){
-  local repo="" turn_dir="" orphan="" keep="" ans n refs entries h e state branch msha runs id deleted=0 canceled=0 kept=0 orphans=0 unread=0 uncanceled=0 cons merged at pushes c live ids
+  local repo="" turn_dir="" orphan="" keep="" ans n refs entries h e state branch msha runs id deleted=0 canceled=0 kept=0 orphans=0 unread=0 uncanceled=0 cons merged at pushes c live ids said gone_now="" rst
   now=""
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -1622,7 +1793,8 @@ cmd_sweep(){
     else error("not a list of branches") end' 2>/dev/null)" || say_unreadable sweep api-error
   reprice_all "$repo"
   entries="$(all_entries | jq -c '[.[] | select(.repo == $r and .state != "cleaned")]' --arg r "$repo")"
-  if [ "$(printf '%s' "$refs" | jq length)" -eq 0 ] && [ "$(printf '%s' "$entries" | jq length)" -eq 0 ] && [ $(( repriced + still_unpriced )) -eq 0 ]; then
+  if [ "$(printf '%s' "$refs" | jq length)" -eq 0 ] && [ "$(printf '%s' "$entries" | jq length)" -eq 0 ] && [ $(( repriced + still_unpriced )) -eq 0 ] \
+      && [ -z "$(unsaid_list)" ]; then
     printf 'sweep: clean calls=%s\n' "$calls"; return 0
   fi
   for h in $(printf '%s' "$entries" | jq -r '.[].h'); do
@@ -1643,14 +1815,10 @@ cmd_sweep(){
     fi
     for id in $ids; do
       read_run "$repo" "$id" || { unread=$((unread + 1)); live=unread; continue; }
-      [ "$r_status" != completed ] && [ "$r_head" = "$msha" ] || continue
-      if api_s -X POST "repos/$repo/actions/runs/$id/cancel"; then
-        canceled=$((canceled + 1)); [ -n "$live" ] || live=running
-      else
-        uncanceled=$((uncanceled + 1)); live=uncanceled
-      fi
+      [ "$r_head" = "$msha" ] || continue
+      sweep_cancel "$repo" "$id" "$([ "$r_status" != completed ] && echo 1)"
     done
-    case "$state" in planned|ref-created|merged|dispatched) entry_set "$h" '.state = "canceled" | .why = "holder-gone" | .ended = $now' --argjson now "$now" ;; esac
+    case "$state" in planned|ref-created|merged|dispatched) entry_set "$h" '.state = "canceled" | .why = "holder-gone" | .ended = $now | .ended_by = "sweep"' --argjson now "$now" ;; esac
     case "$live" in running) kept=$((kept + 1)); continue ;; unread|uncanceled) continue ;; esac
     cons="$(printf '%s' "$e" | jq -r '.consumer.outcome // ""')"
     merged="$(printf '%s' "$e" | jq -r '.merged.recorded // ""')"
@@ -1686,8 +1854,8 @@ cmd_sweep(){
       fi
     fi
     if delete_branch "$repo" "$branch"; then
+      unsaid_add "tree $h"
       entry_set "$h" '.state = "cleaned" | .cleaned = $now' --argjson now "$now"
-      deleted=$((deleted + 1))
     else
       unread=$((unread + 1))
     fi
@@ -1702,14 +1870,122 @@ cmd_sweep(){
     [ $(( now - at )) -ge "$orphan" ] || { kept=$((kept + 1)); continue; }
     api "repos/$repo/actions/runs?head_sha=$msha&per_page=20" || { unread=$((unread + 1)); continue; }
     live=""
-    for id in $(printf '%s' "$ans" | jq -r --arg b "$branch" '.workflow_runs[]? | select(.head_branch == $b and .status != "completed") | .id' 2>/dev/null); do
-      if api_s -X POST "repos/$repo/actions/runs/$id/cancel"; then canceled=$((canceled + 1)); [ -n "$live" ] || live=running
-      else uncanceled=$((uncanceled + 1)); live=uncanceled; fi
-    done
+    while read -r id rst; do
+      [ -n "$id" ] || continue
+      sweep_cancel "$repo" "$id" "$([ "$rst" != completed ] && echo 1)"
+    done <<< "$(printf '%s' "$ans" | jq -r --arg b "$branch" '.workflow_runs[]? | select(.head_branch == $b) | "\(.id) \(.status)"' 2>/dev/null)"
     case "$live" in running) kept=$((kept + 1)); continue ;; uncanceled) continue ;; esac
-    if delete_branch "$repo" "$branch"; then orphans=$((orphans + 1)); else unread=$((unread + 1)); fi
+    # No entry keeps this branch's record, so it is noted before the delete: a sweep killed between
+    # the two finds the branch still listed and deletes it then. One GitHub refuses is taken back out.
+    unsaid_add "branch $branch"
+    if delete_branch "$repo" "$branch"; then gone_now="$gone_now $branch"
+    else unsaid_drop "branch $branch"; unread=$((unread + 1)); fi
   done
+  # What this answer carries: every note, but a branch noted by a killed sweep that GitHub still lists
+  # and this sweep did not delete, which is left for the sweep that does.
+  unsaid_lock
+  said="$(unsaid_list | while read -r k v; do
+    if [ "$k" = branch ] && [[ " $gone_now " != *" $v "* ]] && printf '%s' "$refs" | jq -e --arg b "$v" 'any(.[]; .name == $b)' >/dev/null 2>&1; then continue; fi
+    printf '%s %s\n' "$k" "$v"
+  done)"
+  sweep_hold
+  deleted="$(printf '%s\n' "$said" | grep -c '^tree ')"; orphans="$(printf '%s\n' "$said" | grep -c '^branch ')"
+  canceled="$(printf '%s\n' "$said" | grep -c '^run ')"
   printf 'sweep: done deleted=%s canceled=%s kept=%s orphans=%s unread=%s uncanceled=%s repriced=%s unpriced=%s calls=%s\n' "$deleted" "$canceled" "$kept" "$orphans" "$unread" "$uncanceled" "$repriced" "$still_unpriced" "$calls"
+  unsaid_clear "$said"
+  unsaid_unlock
+  [ -z "$said" ] || wrote
+}
+# What a sweep did that no answer has carried yet, one note a line in <line dir>/sweep-unsaid: "tree
+# <h>" for an entry's deleted branch, "branch <name>" for a branch with no entry deleted by age, and
+# "run <id>" for a canceled run. Each is noted before the step is counted as done (a tree's just
+# after its delete, since its entry is marked cleaned only after; a branch's and a run's just before
+# the call, since nothing else records them), so a sweep killed after the step leaves a note the next
+# sweep's answer counts, and one killed before it does the step again. The answer is counted from
+# the notes, and the notes it carried are cleared only after it is printed. The caller drops the
+# answer of a run it killed, so a kill between the print and the clear is counted once, by the rerun;
+# the error this order keeps is a kill after the clear and before the exit, which loses that answer's
+# counts. The other order, clearing first, would lose them for a kill anywhere between the clear and
+# the print, a wider window, so the narrow one is kept.
+
+# A test seam: MERGE_AHEAD_SWEEP_HOLD=<file> stops the sweep once it has listed its notes, writes
+# <file>.held to say so, and goes on when <file> appears, or after a bound of 30 seconds (a setting,
+# not a measurement), so a test can run a second sweep while this one stands between its list and
+# its clear.
+sweep_hold(){
+  local f="${MERGE_AHEAD_SWEEP_HOLD:-}" i=0
+  [ -n "$f" ] || return 0
+  : > "$f.held"
+  while [ ! -e "$f" ] && [ "$i" -lt 300 ]; do sleep 0.1; i=$((i + 1)); done
+}
+unsaid_file(){ printf '%s/sweep-unsaid' "$line_dir"; }
+unsaid_list(){   # only the three kinds of note, one pattern each
+  sort -u "$(unsaid_file)" 2>/dev/null | grep -E \
+    -e '^tree [0-9a-f]+$' \
+    -e '^run [0-9]+$' \
+    -e '^branch merge-line/[^ ]+$'
+}
+unsaid_has(){ grep -q -x -F "$1" "$(unsaid_file)" 2>/dev/null; }
+# Two helpers starting at once sweep at once, so every change to the notes, and one sweep's list,
+# answer and clear together, happen under one lock (lib/pid-lock.sh, sweep-unsaid.lock): a note is
+# then carried by exactly one answer, and a clear never puts back a copy without another's note. A
+# lock not taken inside MERGE_AHEAD_LEDGER_LOCK_SECONDS stops the sweep as unreadable notes-locked,
+# never a count it cannot stand behind; a tree deleted and not yet noted is left unmarked, so the
+# next sweep deletes it again and counts it.
+unsaid_lock(){
+  local f rc old; f="$(unsaid_file).lock"
+  mkdir -p "$line_dir" 2>/dev/null || die "sweep: could not make $line_dir."
+  if ! declare -F take_pid_lock >/dev/null; then
+    # shellcheck source=pid-lock.sh
+    . "$LIB_DIR/pid-lock.sh" 2>/dev/null
+    declare -F take_pid_lock >/dev/null || die "sweep: $LIB_DIR/pid-lock.sh is missing, so the lock on its notes cannot be taken."
+  fi
+  rc=0; take_pid_lock "$f" "$LEDGER_LOCK_SECONDS" 2>/dev/null || rc=$?
+  case "$rc" in
+    0) ;;
+    1) say_unreadable sweep notes-locked ;;
+    *) die "sweep: could not take the lock on its notes, $f, because nothing can be written beside it." ;;
+  esac
+  held_lock="$f"
+  # A sweep killed holding the lock leaves its copy of the notes and the file its lock was linked
+  # from, each named by its pid; they are removed once that pid has gone, and only then.
+  for old in "$(unsaid_file)".[0-9]* "$f".[0-9]*; do
+    [ -f "$old" ] || continue
+    case "${old##*.}" in ''|*[!0-9]*) continue ;; esac
+    rc=0; pid_running "${old##*.}" || rc=$?
+    [ "$rc" -ne 1 ] || rm -f "$old" 2>/dev/null
+  done
+}
+unsaid_unlock(){ rm -f "$held_lock"; held_lock=""; }
+unsaid_add(){   # unsaid_add <note>
+  unsaid_lock
+  { printf '%s\n' "$1" >> "$(unsaid_file)"; } 2>/dev/null || die "sweep: could not write the note $1 in $(unsaid_file)."
+  unsaid_unlock
+  wrote
+}
+# unsaid_clear <notes, one a line>: only those, so a note another sweep wrote since stays for its own
+# answer; the caller holds the lock. unsaid_drop <note>: one note, for a step GitHub refused.
+unsaid_clear(){
+  local f new; f="$(unsaid_file)"
+  [ -n "$1" ] && [ -f "$f" ] || return 0
+  new="$f.$$"
+  { grep -v -x -F -f /dev/stdin "$f" > "$new" <<< "$1"; mv -f "$new" "$f"; } 2>/dev/null || { rm -f "$new" 2>/dev/null; die "sweep: could not clear the notes its answer carried from $f."; }
+}
+unsaid_drop(){
+  unsaid_lock
+  if unsaid_has "$1"; then unsaid_clear "$1"; unsaid_unlock; wrote; else unsaid_unlock; fi
+}
+# sweep_cancel <repo> <run id> <1 when GitHub reads the run as still going>: cancels a run still going,
+# noted first, and sets live to running while a cancel this sweep or a killed one sent is ending,
+# so its branch is kept this pass as the sweep that sent it would have kept it.
+sweep_cancel(){
+  if [ "$3" = 1 ]; then
+    unsaid_has "run $2" || unsaid_add "run $2"
+    if api_s -X POST "repos/$1/actions/runs/$2/cancel"; then [ -n "$live" ] || live=running
+    else unsaid_drop "run $2"; uncanceled=$((uncanceled + 1)); live=uncanceled; fi
+  elif unsaid_has "run $2"; then
+    [ -n "$live" ] || live=running
+  fi
 }
 
 sub="${1:-}"; [ $# -gt 0 ] && shift

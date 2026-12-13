@@ -5,6 +5,7 @@ clause saying what the failure looks like. Read the whole entry before a rule de
 anything: `~/claude-config-sync/claude-sync lesson L174`, or the entry in ~/.claude/LESSONS.md,
 which is NOT loaded into the session.
 
+- L921. A CI check reading a pull request's title or body must read it live from the API; a re-run replays the old event and misses a fix.
 - L913. Send Supabase API keys on the apikey header; Bearer only for a legacy JWT key, since new sb_ keys are refused there as Invalid JWT.
 - L906. Before capping replies to a caller's timeout, check whether it still used late replies; hang-up times alone hide what a cap throws away.
 - L903. Never spread a whole byte buffer into one call (String.fromCharCode(...bytes)): past 100 KB it overflows the stack, so encode in chunks.
@@ -61,3 +62,4 @@ which is NOT loaded into the session.
 - L866. Never export or pass as an argument a value of unbounded size (commit message, diff, API body): pipe it or use a file, or every later exec fails.
 - L902. A Worker fetching another Worker on its own Cloudflare zone needs a service binding or global_fetch_strictly_public; probe through the caller.
 - L904. Count a vendor's answer as success only once its body's own verdict says so: many answer 200 with a failure inside.
+- L917. Put a framework and the adapter that runs it in one dependency update group, or separate cooldowns ship one ahead of the version that supports it.

@@ -38,6 +38,7 @@ which is NOT loaded into the session.
 - L514. A signal that records THAT something ran must be written on every exit path, in a `finally`, never only on the success path
 - L184. Judge a command by its EXIT CODE, never a line of its output: a tool's final line is often a different measurement, and the more reassuring one.
 - L404. A tool put on the path IN PLACE of another must be proved to reproduce the original's EXIT CODE on a case that genuinely FAILS.
+- L922. What a reader must act on after a PASSING step never lives only in its printed output: filters drop a pass's text first. Use a gate or record.
 - L406. A REMEDY a failure message tells somebody to RUN is executed by nothing until the moment it is needed, so a test must run it and assert what it produces
 - L10. An error state and an empty state are different screens.
 - L199. A marker meant to be READ BY CODE (a prefix, an error code, a sentinel) must reach its reader unwrapped

@@ -7,7 +7,7 @@
 // A record names the format that wrote it (`v`) and is read by that format's reader and no other.
 
 import type { EngineInterface } from 'claude-code'
-import { isTime } from './kept-values.ts'
+import { isTime, isWords as words } from './kept-values.ts'
 import { isFields } from './offer-format-4.ts'
 import { passOf, sha256 } from './passes.ts'
 import { TRIES, deleteAt, readAt, setAt } from './versions.ts'
@@ -29,8 +29,6 @@ export type Handed = {
 }
 
 export const handedKey = async (subject: string): Promise<string> => `${HANDED_PREFIX}${await sha256(subject)}`
-
-const words = (v: unknown): v is string => typeof v === 'string' && v.trim() !== ''
 
 /** A stored record read for `subject`, or why it does not read as one. */
 export const readHanded = (subject: string, kept: unknown): { handed: Handed } | { unread: string } => {

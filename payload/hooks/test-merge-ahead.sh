@@ -22,6 +22,7 @@ suite_deadline_arm || exit $?
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 MA="$DIR/lib/merge-ahead.sh"
+. "$DIR/lib/fifo-gate.sh" || { echo "FAIL: $(basename "$0"): lib/fifo-gate.sh could not be read, so its gates would have no ceiling."; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 WORKDIR="$(mktemp -d)"
 trap 'rm -rf "$WORKDIR"' EXIT
 
@@ -38,11 +39,14 @@ export FX="$WORKDIR/fx"
 # Under GH_DEBUG=api it logs the allowance GHA_FAKE_ALLOWANCE names, as gh does (gh-allowance.sh).
 export GHA_FAKE_LOG_LIB="$DIR/gh-allowance-fixtures/fake-log.sh"
 export GH_ALLOWANCE_STATE_DIR="$WORKDIR/allowance"; mkdir -p "$GH_ALLOWANCE_STATE_DIR"
-unset GHA_RUN GHA_FAKE_ALLOWANCE GH_ALLOWANCE_FLOOR 2>/dev/null || true
+# Checkpoints in the suite's own folder; every wait and retry recorded, never slept (L524). The
+# recording sleep is a stand in for GitHub's reset too: it puts the allowance back.
+export GH_ALLOWANCE_CHECKPOINT_DIR="$WORKDIR/checkpoints"
+export GH_ALLOWANCE_SLEEP="$WORKDIR/bin/fake-sleep"
+unset GHA_RUN GHA_FAKE_ALLOWANCE GH_ALLOWANCE_FLOOR GH_ALLOWANCE_WAIT GHA_CHECKPOINT GH_ALLOWANCE_NOTICE_FD GHA_FAKE_REMAINING_FILE 2>/dev/null || true
 cat > "$BIN/gh" <<'EOS'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$FX/gh-calls"
-. "$GHA_FAKE_LOG_LIB" && gha_fake_log
 [ "${1:-}" = api ] || { echo "fake gh: only api is faked" >&2; exit 3; }
 shift
 ep=""
@@ -50,6 +54,17 @@ while [ $# -gt 0 ]; do
   case "$1" in -X|-f|-F|-H) shift 2 ;; *) [ -z "$ep" ] && ep="$1"; shift ;; esac
 done
 key="$(printf '%s' "$ep" | tr -c 'A-Za-z0-9' '_')"
+# <name>.502 answers HTTP 502 with gh's log of it, so the helper sees a server error.
+# <name>.502once answers so once, and then as the endpoint's own file says.
+once=""; [ ! -e "$FX/$key.502once" ] || { once=1; rm -f "$FX/$key.502once"; }
+# GHA_FAKE_REFUSE=1 refuses every call for the rate limit, a 403 as the allowance names.
+if [ -n "${GHA_FAKE_REFUSE:-}" ]; then
+  GHA_FAKE_STATUS="403 Forbidden"; . "$GHA_FAKE_LOG_LIB" && gha_fake_log
+  printf '%s' '{"message":"API rate limit exceeded"}'; echo "gh: API rate limit exceeded (HTTP 403)" >&2; exit 1
+fi
+[ -e "$FX/$key.502" ] || [ -n "$once" ] && GHA_FAKE_STATUS="502 Bad Gateway"
+. "$GHA_FAKE_LOG_LIB" && gha_fake_log
+[ -e "$FX/$key.502" ] || [ -n "$once" ] && { printf '%s' '{"message":"Server Error"}'; echo "gh: Server Error (HTTP 502)" >&2; exit 1; }
 [ -e "$FX/$key.fail" ] && { echo "gh: HTTP 502" >&2; exit 1; }
 # GitHub's own answer for a path that is not there, read with gh 2.89 on 2026-12-09.
 [ -e "$FX/$key.404" ] && { printf '%s' '{"message":"Not Found","status":"404"}'; echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
@@ -57,6 +72,12 @@ key="$(printf '%s' "$ep" | tr -c 'A-Za-z0-9' '_')"
 echo "fake gh: unexpected call $ep" >&2; exit 3
 EOS
 chmod +x "$BIN/gh"
+cat > "$BIN/fake-sleep" <<'EOS'
+#!/usr/bin/env bash
+printf '%s after %s\n' "$1" "$(grep -c . "$FX/gh-calls" 2>/dev/null || echo 0)" >> "$FX/sleeps"
+[ -z "${GHA_FAKE_REMAINING_FILE:-}" ] || echo 5000 > "$GHA_FAKE_REMAINING_FILE"
+EOS
+chmod +x "$BIN/fake-sleep"
 export PATH="$BIN:$PATH"
 key(){ printf '%s' "$1" | tr -c 'A-Za-z0-9' '_'; }
 put(){ printf '%s' "$2" > "$FX/$(key "$1")"; }
@@ -65,7 +86,7 @@ calls(){ grep -c . "$FX/gh-calls" 2>/dev/null || echo 0; }
 # The line's state on this Mac (claude-config#4770) is kept in the suite's own folder, emptied with
 # the fixtures, so no case reads or writes this Mac's own.
 export MWR_LINE_DIR="$WORKDIR/line"
-reset(){ rm -rf "$FX" "$MWR_LINE_DIR"; mkdir -p "$FX"; }
+reset(){ rm -rf "$FX" "$MWR_LINE_DIR" "$GH_ALLOWANCE_CHECKPOINT_DIR"; mkdir -p "$FX"; }
 
 R=acme/widget
 S=2026-11-01T00:00:00Z; U=2026-11-08T00:00:00Z
@@ -125,10 +146,67 @@ check_eq "#4769 the call count printed is the calls made" "9" "$(calls)"
 # Under the allowance floor (#4841) a price stops at its next call and answers unreadable for that
 # reason, exit 0 as every answer here is, saying why on stderr; never a price of what it had read.
 world
-out="$(GHA_FAKE_ALLOWANCE="core 300" price)"; rc=$?
+out="$(GH_ALLOWANCE_WAIT=0 GHA_FAKE_ALLOWANCE="core 300" price)"; rc=$?
 check_eq "#4841 under the allowance floor a price is unreadable for the floor, after the one call" "price: unreadable allowance-floor calls=1|0" "$out|$rc"
 check "#4841 ... saying why on stderr" "STOPPED FOR THE GITHUB ALLOWANCE: merge-ahead price stopped" "$(cat "$WORKDIR/stderr")"
 check_eq "#4841 ... and GitHub was asked once" "1" "$(calls)"
+# A call GitHub refuses for the rate limit was made, though it returns 75 as one the stop held does.
+world
+out="$(GH_ALLOWANCE_WAIT=0 GHA_FAKE_REFUSE=1 GHA_FAKE_ALLOWANCE="core 0" price)"
+check_eq "#4830 a price whose first call GitHub refuses for the rate limit counts that call" "price: unreadable allowance-floor calls=1|1" "$out|$(calls)"
+
+# One run prices the whole window (#4830): under the floor part way, a price waits for GitHub's reset
+# and carries on, rather than stopping. The allowance runs down a call at a time from 502, so the
+# fourth answer leaves it under the floor of 500; the reset puts it back.
+WHOLE="price: 16.00 billed=64 usd=0.384 list_usd=0.384 minutes=64 free_minutes=0 selfhosted_minutes=4 runs=3 jobs=6 merged=4 skus=actions_linux:64 calls=9 source=jobs rates=$RATES_READ window=$S..$U"
+world; echo 502 > "$FX/remaining"
+out="$(GH_ALLOWANCE_NOW=1796938000 GHA_FAKE_ALLOWANCE="core 0 5000 1796938557" GHA_FAKE_REMAINING_FILE="$FX/remaining" price)"; rc=$?
+check_eq "#4830 a price that goes under the floor part way waits and finishes in one run, the same price" "$WHOLE|0" "$out|$rc"
+check_eq "#4830 ... waiting once, for the reset, after the fourth call and before the fifth" "562 after 4" "$(cat "$FX/sleeps" 2>/dev/null)"
+check "#4830 ... saying it waits, on stderr" "gh-allowance: waiting until 4:35 PM ET" "$(cat "$WORKDIR/stderr")"
+check_eq "#4830 ... and its checkpoint is closed once it answers" "" "$(ls "$GH_ALLOWANCE_CHECKPOINT_DIR"/merge-ahead-price/ 2>/dev/null)"
+
+# Stopped (GH_ALLOWANCE_WAIT=0) and run again: it picks up from its checkpoint, asking GitHub only
+# for what it had not read, and gives the same price.
+world; echo 502 > "$FX/remaining"
+out="$(GH_ALLOWANCE_WAIT=0 GH_ALLOWANCE_NOW=1796938000 GHA_FAKE_ALLOWANCE="core 0 5000 1796938557" GHA_FAKE_REMAINING_FILE="$FX/remaining" price)"
+check_eq "#4830 a price stopped at the floor without the wait is unreadable for the floor" "price: unreadable allowance-floor calls=4" "$out"
+check "#4830 ... and says it picks up from its checkpoint" "picks up from its checkpoint" "$(cat "$WORKDIR/stderr")"
+# The checkpoint's age is read on the helper's clock, so a run again on the real clock would find
+# the pinned first run more than a day old, once the real date passes it, and start afresh.
+AGAIN=1796938600
+out="$(GH_ALLOWANCE_WAIT=0 GH_ALLOWANCE_NOW=$AGAIN price)"
+check_eq "#4830 run again, it gives the same price, counting as calls only the five it asked" "${WHOLE/calls=9/calls=5}" "$out"
+check_eq "#4830 ... nine calls over both runs, as one whole run makes" "9" "$(calls)"
+check "#4830 ... saying it resumed" "price resumes the run started at" "$(cat "$WORKDIR/stderr")"
+
+# Two prices with the same arguments at once: the second is unreadable, asking nothing, while the
+# first lives.
+world; echo 502 > "$FX/remaining"
+GH_ALLOWANCE_WAIT=0 GH_ALLOWANCE_NOW=1796938000 GHA_FAKE_ALLOWANCE="core 0 5000 1796938557" GHA_FAKE_REMAINING_FILE="$FX/remaining" price >/dev/null
+ck="$(ls -d "$GH_ALLOWANCE_CHECKPOINT_DIR"/merge-ahead-price/*)"; lock="${ck%/*}/.${ck##*/}.lock"
+check_eq "#4830 a price stopped at the floor lets go of its checkpoint's lock, keeping the folder" "gone|kept" "$([ -e "$lock" ] && echo left || echo gone)|$([ -d "$ck" ] && echo kept || echo gone)"
+printf '%s\n' "$$" > "$lock"; : > "$FX/gh-calls"
+out="$(GH_ALLOWANCE_WAIT=0 GH_ALLOWANCE_NOW=$AGAIN price)"
+check_eq "#4830 a price whose checkpoint another live run holds is unreadable for it, before any call" "price: unreadable another-run $$ calls=0" "$out"
+check "#4830 ... the helper saying which run and what to do" "another run (pid $$) has the checkpoint" "$(cat "$WORKDIR/stderr")"
+check_eq "#4830 ... asking GitHub nothing" "0" "$(grep -c . "$FX/gh-calls")"
+check_eq "#4830 ... and leaving the first run's checkpoint" "yes" "$([ -f "$ck/started" ] && echo yes || echo no)"
+rm -f "$lock"
+
+# A server error on every try is named in the unreadable answer, and never waited on as a reset.
+world; : > "$FX/$(key "$(jobs_ep 102 1)").502"
+out="$(GHA_FAKE_ALLOWANCE="core 4000" price)"
+check_eq "#4830 a run's jobs GitHub answers 502 on every try are unreadable, naming the server error" \
+  "price: unreadable api-error jobs of run 102 (GitHub answered HTTP 502 on each of 4 tries) calls=10" "$out"
+check_eq "#4830 ... tried four times, waiting 2, 8 and 32 seconds, never for a reset" "2 after 7|8 after 8|32 after 9" "$(tr '\n' '|' < "$FX/sleeps" | sed 's/|$//')"
+ck="$(ls -d "$GH_ALLOWANCE_CHECKPOINT_DIR"/merge-ahead-price/* 2>/dev/null)"; lock="${ck%/*}/.${ck##*/}.lock"
+check_eq "#4830 ... and the checkpoint is kept, so the good answers are not lost, with its lock let go" "kept|gone" "$([ -n "$ck" ] && [ -f "$ck/started" ] && echo kept || echo gone)|$([ -e "$lock" ] && echo left || echo gone)"
+rm -f "$FX/$(key "$(jobs_ep 102 1)").502"; : > "$FX/gh-calls"
+out="$(GHA_FAKE_ALLOWANCE="core 4000" price)"
+check_eq "#4830 run again once GitHub answers, it gives the whole price, counting the three it asked" "${WHOLE/calls=9/calls=3}|3" "$out|$(grep -c . "$FX/gh-calls")"
+check "#4830 ... beginning with the read that failed" "runs/102/jobs" "$(head -1 "$FX/gh-calls")"
+check_eq "#4830 ... and closing the checkpoint once whole" "" "$(ls "$GH_ALLOWANCE_CHECKPOINT_DIR"/merge-ahead-price/ 2>/dev/null)"
 
 # Rounding, alone, through price-runs: 1s is 1 minute, 60s is 1, 61s is 2, 0s is 0 (fixture times,
 # not measured).
@@ -387,6 +465,12 @@ check_world
 out="$(bash "$MA" price-check --repo "$R" --since "$CS" --until "$CU")"; rc=$?
 check_eq "#4833 the check: jobs priced at the table's rates match the bill, SKU by SKU, and the calls of both reads are counted" \
   "price-check: gap_pct=0.0 gap_billed=0 jobs_list_billed=30.67 bill_billed=30.67 gap_usd=0.000 jobs_list_usd=0.184 bill_usd=0.184 jobs_minutes=12 bill_minutes=12 rates=match rate_diffs=none compared=jobs-list_usd-vs-bill-gross skus=actions_linux:10/10,actions_macos:2/2 calls=7 window=$CS..$CU|0" "$out|$rc"
+# A retry in the billing price is counted once: the jobs price, a child of its own in the same run,
+# does not count it again.
+check_world; : > "$FX/$(key "$CB").502once"
+out="$(GHA_FAKE_ALLOWANCE="core 4000" bash "$MA" price-check --repo "$R" --since "$CS" --until "$CU")"
+check "#4830 the check: a server error the billing price tried again past is one more call, counted once" " calls=8 window=" "$out"
+check_eq "#4830 ... eight calls asked in all" "8" "$(calls)"
 check_world; put "$CB" "$(jq -sc '{usageItems: .}' <(usage 2026-11-29T00:00:00Z widget 10) <(usage 2026-11-29T00:00:00Z widget 2 Minutes "Actions macOS" 0.07) <(usage 2026-11-29T00:00:00Z widget 3 Minutes "Actions Windows" 0.01))"
 out="$(bash "$MA" price-check --repo "$R" --since "$CS" --until "$CU")"
 check_eq "#4833 the check: a rate the table holds wrong and minutes the jobs never priced are each said, and the gap printed" \
@@ -473,6 +557,11 @@ check_eq "#4769 a bot flag given as a string is a no, never read as false" "elig
 check_eq "#4769 an empty head repository is a no" "eligible: no invalid:head_repo all=invalid:head_repo" "$(elig '.prs[0].head_repo = ""')"
 check_eq "#4769 a queue whose applied is null is a no" "eligible: no invalid:queue.applied all=invalid:queue.applied" "$(elig '.queue = {"applied": null, "queued": 0}')"
 check_eq "#4769 a queued count that is not a number is a no" "eligible: no invalid:queued all=invalid:queued" "$(elig '.queue.queued = null')"
+check_eq "#5069 old queued runs left out are named on a yes" "eligible: yes stale-queued=9" "$(elig '.queue.stale = 9')"
+check_eq "#5069 and on a no" "eligible: no queue:both all=queue:both stale-queued=9" "$(elig '.queue.queued = 1 | .queue.stale = 9')"
+check_eq "#5069 none left out says nothing" "eligible: yes" "$(elig '.queue.stale = 0')"
+check_eq "#5069 a left out count that is not a number is a no" "eligible: no invalid:stale all=invalid:stale" "$(elig '.queue.stale = "9"')"
+check_eq "#5069 and so it is beside a queue not applied" "eligible: no invalid:stale all=invalid:stale" "$(elig '.queue = {"applied": false, "why": "x", "stale": "9"}')"
 check_eq "#4769 a null approval rule is a no" "eligible: no invalid:approval_required all=invalid:approval_required" "$(elig '.approval_required = null')"
 out="$(printf 'not json' | bash "$MA" eligible)"; rc=$?
 check_eq "#4769 input that is not JSON is a no, exit 0" "eligible: no missing:facts all=missing:facts|0" "$out|$rc"
@@ -534,7 +623,7 @@ out="$(rec --sha "$SHA_A" --merged-at 2026-12-09T03:15:20Z)"; rc=$?
 check_eq "#4770 a merge is recorded with its merge commit" "record-merge: recorded sha=$SHA_A|0" "$out|$rc"
 check_eq "#4770 the ledger line holds the pull request, its head, the merge commit and both times" \
   "{\"v\":1,\"repo\":\"$R\",\"pr\":7,\"head\":\"$HEAD_A\",\"sha\":\"$SHA_A\",\"merged_at\":\"2026-12-09T03:15:20Z\",\"recorded\":1000000}" "$(cat "$LEDGER" 2>/dev/null)"
-check_eq "#4770 the same merge recorded again leaves one line" "record-merge: already sha=$SHA_A|1" "$(rec --sha "$SHA_A" --merged-at 2026-12-09T03:15:20Z)|$(grep -c . "$LEDGER")"
+check_eq "#4770 the same merge recorded again leaves one line" "record-merge: recorded sha=$SHA_A|1" "$(rec --sha "$SHA_A" --merged-at 2026-12-09T03:15:20Z)|$(grep -c . "$LEDGER")"
 reset
 check_eq "#4770 a merge whose commit was not read is recorded without one" "record-merge: recorded sha=none" "$(rec)"
 check_eq "#4770 and its line holds a null commit, never an empty string a reader could match" "null|null" "$(jq -r '"\(.sha | tojson)|\(.merged_at | tojson)"' "$LEDGER" 2>/dev/null)"
@@ -573,30 +662,43 @@ check_eq "#4839 a merge recorded over a ledger with old lines is recorded" "reco
 check_eq "#4839 lines recorded more than 90 days before it are dropped, one of exactly 90 days is kept, and the new line is last" "3 4 5 9" "$(led_prs)"
 check_eq "#4839 a line that cannot be read is kept as it was, in its place" "2:not a ledger line" "$(grep -n -x 'not a ledger line' "$LEDGER" 2>/dev/null)"
 check_eq "#4839 nothing is left beside the ledger: no lock and no half written copy" "merged.jsonl" "$(ls "${LEDGER%/*}" | paste -sd ' ' -)"
-check_eq "#4839 a merge already in a ledger holding a line that cannot be read is still found there" "record-merge: already sha=none|3 4 5 9" "$(rec_at 9)|$(led_prs)"
+check_eq "#4839 a merge already in a ledger holding a line that cannot be read is still found there" "record-merge: recorded sha=none|3 4 5 9" "$(rec_at 9)|$(led_prs)"
 # Nothing is dropped but when a new merge is written: the same merge again changes no line.
 reset; mkdir -p "${LEDGER%/*}"
 { led_line 1 $(( NOW - 400 * DAY )); led_line 9 $(( NOW - DAY )); } > "$LEDGER"
-check_eq "#4839 a merge already recorded drops nothing" "record-merge: already sha=none|1 9" "$(rec_at 9)|$(led_prs)"
+check_eq "#4839 a merge already recorded drops nothing" "record-merge: recorded sha=none|1 9" "$(rec_at 9)|$(led_prs)"
 # A ledger with nothing old in it keeps every line.
 reset; mkdir -p "${LEDGER%/*}"
 { led_line 1 $(( NOW - 89 * DAY )); led_line 2 $(( NOW - 1 )); } > "$LEDGER"
 check_eq "#4839 a ledger with no line older than 90 days keeps every line" "record-merge: recorded sha=none|1 2 9" "$(rec_at 9)|$(led_prs)"
 # Six merges recorded at once over a ledger with lines to drop, each a process of its own as the
 # helper's is, and each held at a gate until all six are there: every one is in the ledger after.
+# Each holds its own gate, says it has arrived, and records once it is let go (lib/fifo-gate.sh,
+# claude-config#5000), so a gate that is never opened fails at the hang ceiling, naming its step.
 reset; mkdir -p "${LEDGER%/*}"; pids=""
 { led_line 1 $(( NOW - 400 * DAY )); led_line 2 $(( NOW - 91 * DAY )); led_line 3 $(( NOW - DAY )); } > "$LEDGER"
+rm -f "$WORKDIR"/rec-gate.* "$WORKDIR"/rec-err.*
+fifo_gate_make "$WORKDIR/rec-here"
+fifo_gate_hold 3 "$WORKDIR/rec-here" "#4839 six merges at once: holding the arrivals"
 for i in 3 4 5 6 7 8; do
-  mkfifo "$WORKDIR/rec-gate.$i"
-  bash -c 'read -r _ < "$1"; exec bash "$2" record-merge --repo "$3" --pr "10$4" --head "$5" --now "$6"' \
-    _ "$WORKDIR/rec-gate.$i" "$MA" "$R" "$i" "$HEAD_A" "$NOW" > "$WORKDIR/rec-said.$i" 2>/dev/null &
+  fifo_gate_make "$WORKDIR/rec-gate.$i"
+  bash -c '. "$1"; . "$2"; fifo_gate_hold 4 "$3" "record $6 holding its gate" && fifo_gate_say "$4" "record $6 arriving" "here $6" && fifo_gate_wait 4 "record $6 waiting to be let go" || exit 1
+    fifo_gate_drop 3 4; exec bash "$5" record-merge --repo "$7" --pr "10$6" --head "$8" --now "$9" 2>/dev/null' \
+    _ "$DIR/lib/hang-wait.sh" "$DIR/lib/fifo-gate.sh" "$WORKDIR/rec-gate.$i" "$WORKDIR/rec-here" "$MA" "$i" "$R" "$HEAD_A" "$NOW" \
+    > "$WORKDIR/rec-said.$i" 2> "$WORKDIR/rec-err.$i" &
   pids="$pids $!"
 done
-exec 3> "$WORKDIR/rec-gate.3"; exec 4> "$WORKDIR/rec-gate.4"; exec 5> "$WORKDIR/rec-gate.5"
-exec 6> "$WORKDIR/rec-gate.6"; exec 7> "$WORKDIR/rec-gate.7"; exec 8> "$WORKDIR/rec-gate.8"
-exec 3>&- 4>&- 5>&- 6>&- 7>&- 8>&-
-# shellcheck disable=SC2086
-wait $pids
+for _ in 3 4 5 6 7 8; do
+  fifo_gate_wait 3 "#4839 six merges at once: waiting for all six to arrive" || { bad "#4839 six merges at once: not every record reached its gate"; break; }
+done
+for i in 3 4 5 6 7 8; do fifo_gate_say "$WORKDIR/rec-gate.$i" "#4839 six merges at once: letting record $i go"; done
+fifo_gate_drop 3
+for p in $pids; do
+  fifo_gate_reap "$p" "#4839 six merges at once: waiting for each record to end"
+  [ $? != 124 ] || bad "#4839 six merges at once: record process $p never ended"
+done
+gate_said="$(cat "$WORKDIR"/rec-err.* 2>/dev/null)"
+[ -z "$gate_said" ] || bad "#4839 six merges at once: a record's gate failed: $gate_said"
 check_eq "#4839 six merges recorded at once each answer recorded" "6" "$(cat "$WORKDIR"/rec-said.* 2>/dev/null | grep -c -x 'record-merge: recorded sha=none')"
 check_eq "#4839 and each is in the ledger once, beside the line kept, with the old lines dropped" "3 103 104 105 106 107 108" "$(jq -r '.pr' "$LEDGER" 2>/dev/null | sort -n | paste -sd ' ' -)"
 check_eq "#4839 and no lock or half written copy is left behind" "merged.jsonl" "$(ls "${LEDGER%/*}" | paste -sd ' ' -)"
@@ -625,7 +727,7 @@ check_eq "#4839 and it removes the copy and the lock's pid file of a process tha
 # A merge already in the ledger writes nothing, and still clears them.
 led_line 77 "$NOW" > "$LEDGER.$gone"; printf '%s\n' "$gone" > "$LEDGER.lock.$gone"
 check_eq "#4839 a merge already recorded removes them too" \
-  "record-merge: already sha=none|merged.jsonl merged.jsonl.$$ merged.jsonl.bak merged.jsonl.lock.$$" "$(rec_at 9)|$(ls "${LEDGER%/*}" | paste -sd ' ' -)"
+  "record-merge: recorded sha=none|merged.jsonl merged.jsonl.$$ merged.jsonl.bak merged.jsonl.lock.$$" "$(rec_at 9)|$(ls "${LEDGER%/*}" | paste -sd ' ' -)"
 
 # =================================================================================================
 # 9. The sweep (claude-config#4770, #4772): the branches under merge-line/ the repository holds on

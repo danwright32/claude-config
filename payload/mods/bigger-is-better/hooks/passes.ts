@@ -35,9 +35,10 @@ import { toolArgs } from './mod-kit/toolargs.ts'
 import { OFFER_ID, isFields, type Fields, type StoredPick } from './offer-format-4.ts'
 import { KINDS_OF_WORK, OFFER_PREFIX, OFFER_TOOL, WHAT_IT_IS_FOR, offersKept, storedOffer, type Stored } from './offer.ts'
 import { pairingStands } from './pairings-file.ts'
-import { DECISIONS, TooOld, errorKept, errorsShown, event, headlessOf, logged, replacedSaid, type Replaced } from './records.ts'
+import type { Until } from './programs.ts'
+import { DECISIONS, errorKept, errorsShown, event, headlessOf, logged, replacedSaid, type Replaced } from './records.ts'
 import { REPLACED_PREFIX } from './replaced.ts'
-import { ran, step } from './step.ts'
+import { ran, step, unkept } from './step.ts'
 import { TRIES, deleteAt, readAt, setAt } from './versions.ts'
 
 // ---- The bars ----
@@ -100,6 +101,17 @@ export const branchSubject = (root: string, main: string, branch: string, isDefa
 export const treeSubject = (root: string, main: string, git: string): Subject => ({ key: `tree:${root}`, root, main, branch: null, issues: [], lasting: false, shown: `the detached checkout ${base(root)}`, git })
 /** The subject one issue of a repository is. */
 export const issueSubject = (main: string, issue: number): string => `issue:${main}#${issue}`
+/** Where a pass's subject stands in the repository `main`: its branch, or its issue where it is an issue's, and how Dan reads it. Undefined for a subject of another repository. */
+export const placedIn = (subject: string, main: string): { branch: string | null; issue: number | null; shown: string } | undefined => {
+  if (subject.startsWith(`${main}@`)) {
+    const branch = subject.slice(main.length + 1)
+    return { branch, issue: null, shown: `${branch} in ${base(main)}` }
+  }
+  // An issue's subject is read back as issueSubject wrote it, so a number spelled any other way names none.
+  const lead = `issue:${main}#`
+  const issue = subject.startsWith(lead) ? Number(subject.slice(lead.length)) : 0
+  return Number.isSafeInteger(issue) && issue > 0 && subject === issueSubject(main, issue) ? { branch: null, issue, shown: `issue ${issue} in ${base(main)}` } : undefined
+}
 
 // ---- A pass ----
 
@@ -419,7 +431,7 @@ const cachedIn = (kept: unknown): Record<string, Cached> => {
 // Where a checkout keeps its HEAD. A linked worktree keeps it outside its own folder, so git is
 // asked where, once, and the place is kept for as long as the file there can be read. What the
 // file holds decides nothing here: it does not name the branch for every way git keeps its refs.
-async function headPlace($: EngineInterface, root: string, kept: string | undefined): Promise<string> {
+async function headPlace($: EngineInterface, root: string, kept: string | undefined, until: () => Until | undefined): Promise<string> {
   if (kept !== undefined) {
     try {
       await $.fs.read(kept)
@@ -428,7 +440,7 @@ async function headPlace($: EngineInterface, root: string, kept: string | undefi
       // Asked of git again below: the checkout may have been made anew.
     }
   }
-  const r = await ran($, ['git', '--no-optional-locks', '-C', root, 'rev-parse', '--git-path', 'HEAD'], { timeoutMs: GIT_MS })
+  const r = await ran($, ['git', '--no-optional-locks', '-C', root, 'rev-parse', '--git-path', 'HEAD'], { timeoutMs: GIT_MS, until: until() })
   const said = r.stdout.trim()
   if (r.exitCode !== 0 || !said) throw new Error(`git could not say where ${root} keeps its HEAD: ${(r.stderr || r.stdout).trim().slice(0, 200) || `it exited ${r.exitCode}`}`)
   const at = tidy(said.startsWith('/') ? said : `${root}/${said}`)
@@ -486,9 +498,10 @@ const sameSubject = (a: Subject, b: Subject): boolean =>
  * knows whether a branch it read still stands: a checkout's HEAD file does not say so for every
  * way git keeps its refs. What the session keeps is where git keeps the checkout's HEAD, asked of
  * git once, and the subject, written only when either differs. It throws when the checkout cannot
- * be read, which is the guard's own failure and never a verdict.
+ * be read, which is the guard's own failure and never a verdict. `until` is read as git is asked,
+ * for the end of whatever waits on that read by the clock (programs.ts `Until`).
  */
-export async function subjectAt($: EngineInterface, path: string): Promise<Subject | null> {
+export async function subjectAt($: EngineInterface, path: string, until: () => Until | undefined = () => undefined): Promise<Subject | null> {
   const root = await $.modkit.workingTree({ path: tidy(path) })
   if (!root) return null
   let kept: Record<string, Cached> = {}
@@ -499,7 +512,7 @@ export async function subjectAt($: EngineInterface, path: string): Promise<Subje
   }
   const was = kept[root]
   // Asked at once: each is a wait of its own, and neither needs the other's answer.
-  const [headAt, b] = await Promise.all([headPlace($, root, was?.headAt), $.modkit.branch({ path: root })])
+  const [headAt, b] = await Promise.all([headPlace($, root, was?.headAt, until), $.modkit.branch({ path: root })])
   const git = folderOf(headAt)
   if (b === null) return null
   let subject: Subject
@@ -526,6 +539,8 @@ export const PASS_PREFIX = 'pass:'
 const SWEPT_KEY = 'sweep:last'
 /** The key a subject's pass is kept under: its subject, and its session too where it does not last past one. */
 export const passKey = async (subject: string, lasting: boolean, session: string): Promise<string> => `${PASS_PREFIX}${await sha256(lasting ? subject : `${subject}\n${session}`)}`
+/** The key the pass seeded for a branch under way before the guard refused is kept under: its branch's alone, whichever session works there and whether or not the branch names an issue. */
+export const seededKey = (subject: string): Promise<string> => passKey(subject, true, '')
 
 type Held = { key: string; version: number; pass?: Pass }
 
@@ -869,11 +884,15 @@ export async function passFor($: EngineInterface, subject: Subject, agent: strin
   const places: [string, string][] = [[subject.key, await passKey(subject.key, subject.lasting, session)]]
   for (const n of subject.issues) places.push([issueSubject(subject.main, n), await passKey(issueSubject(subject.main, n), true, session)])
   if (subject.branch === null && agent !== null) for (const name of await claimedOnNoBranch($, subject.main, agent, session)) places.push([name, await passKey(name, true, session)])
+  // A branch that names no issue keeps its own pass for one session only, so the pass seeded for it
+  // before the guard refused is read from the key that pass alone is written under.
+  const seededAt = subject.branch !== null && !subject.lasting ? await seededKey(subject.key) : undefined
+  if (seededAt !== undefined) places.push([subject.key, seededAt])
   let found: { pass: Pass; key: string } | undefined
   let ended = false
   for (const [name, key] of places) {
     const held = await heldAt($, key, name)
-    if (held.pass === undefined) continue
+    if (held.pass === undefined || (key === seededAt && held.pass.kind !== 'predates-guard')) continue
     if (!live(held.pass) || !(await pairingStands($, held.pass))) ended = true
     else if (found === undefined || (held.pass.kind === 'claimed' && found.pass.kind !== 'claimed')) found = { pass: held.pass, key }
   }
@@ -1084,11 +1103,8 @@ export async function swept($: EngineInterface): Promise<void> {
 
 // ---- The tools ----
 
-// A tool's refusal where what it reads or keeps could not be: the line the step said for the
-// failure, then what to do about it. A Claude Code too old is not mended by sending the call again, so its line stands alone.
-export function unkept(s: { said: string; err: unknown }, then: string): { deny: string } {
-  return { deny: s.err instanceof TooOld ? s.said : `${s.said} ${then}` }
-}
+// `unkept` is step.ts's, handed on here for the tools that import their parts from this module.
+export { unkept }
 
 export type Answer = { deny: string } | { result: string }
 
@@ -1104,7 +1120,7 @@ export async function refused($: EngineInterface, tool: string, why: string, den
 // the call to send again where the offer could not be read.
 export async function pickedHere($: EngineInterface, id: string, tool: string, boundElsewhere = false, called: string = tool): Promise<{ stored: Stored; picked: StoredPick } | Answer> {
   const read = await step($, `read offer ${id}`, 'nothing was recorded', () => storedOffer($, id))
-  if ('said' in read) return { deny: `${read.said} Send the ${called} again, and if it fails again tell Dan.` }
+  if ('said' in read) return unkept(read, `Send the ${called} again, and if it fails again tell Dan.`)
   const s: Stored | undefined = read.value
   if (s === undefined) return refused($, tool, 'unknown-offer', `No offer is stored under ${id}. Make the offer with ${OFFER_TOOL} and ask Dan first.`, { offer: id })
   if (s.state === 'pending') return refused($, tool, 'unanswered', `Offer ${id} still waits on Dan's choice, so there is nothing to build under yet. Ask him with the call the offer tool handed over.`, { offer: id })
@@ -1119,7 +1135,7 @@ export async function pickedHere($: EngineInterface, id: string, tool: string, b
 // the tool's own name, and `called` is the word Dan reads for what the tool records.
 export async function placed($: EngineInterface, path: string, tool: string, called: string = tool): Promise<{ subject: Subject } | Answer> {
   const read = await step($, `read which branch this ${called} is for`, 'nothing was recorded', () => subjectAt($, path))
-  if ('said' in read) return { deny: `${read.said} Send it again, and if it fails again tell Dan.` }
+  if ('said' in read) return unkept(read, 'Send it again, and if it fails again tell Dan.')
   const subject: Subject | null = read.value
   if (subject === null) return refused($, tool, 'no-checkout', `${clip(path)} is in no git checkout. The guard judges only changes inside one, so there is nothing to record a pass for.`)
   return { subject }

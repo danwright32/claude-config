@@ -201,7 +201,8 @@ def read_how_far(value):
                              "say why, in more than one word")
         return {"none": reason.strip()}
     offer, chose = value.get("offer"), value.get("chose")
-    if not isinstance(offer, str) or not OFFER_ID.match(offer):
+    # fullmatch, since match lets "$" stand before a newline at the end, and the mod's test does not.
+    if not isinstance(offer, str) or not OFFER_ID.fullmatch(offer):
         raise ValueError('"howFar" names no offer: "offer" must be the id of the bigger is better offer the '
                          "round was asked under (it was read as %s)" % json.dumps(offer))
     if not isinstance(chose, str) or chose not in HOW_FAR_CHOICES:

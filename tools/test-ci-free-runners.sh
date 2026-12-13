@@ -62,6 +62,8 @@ mkdir -p "$TMPROOT/bin"
 cat > "$TMPROOT/bin/gh" <<'GH'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$FAKE/calls"
+# The allowance headers gh logs under GH_DEBUG=api, only when a case sets GHA_FAKE_ALLOWANCE.
+. "$GHA_FAKE_LOG_LIB" && gha_fake_log
 serve(){ if [ -f "$FAKE/$1" ]; then cat "$FAKE/$1"; else echo "gh: Not Found (HTTP 404)" >&2; exit 1; fi; }
 case "$1 $2" in
   "api repos/owner/repo/actions/runs?status=in_progress&per_page=100") serve runs-in_progress.json ;;
@@ -71,6 +73,10 @@ case "$1 $2" in
 esac
 GH
 chmod +x "$TMPROOT/bin/gh"
+export GHA_FAKE_LOG_LIB="$DIR/../payload/hooks/gh-allowance-fixtures/fake-log.sh"
+# The allowance floor's stops (payload/hooks/lib/gh-allowance.sh) are kept here, never in TMPDIR.
+export GH_ALLOWANCE_STATE_DIR="$TMPROOT/allowance"; mkdir -p "$GH_ALLOWANCE_STATE_DIR"
+unset GHA_RUN GHA_FAKE_ALLOWANCE GHA_FAKE_REMAINING_FILE GH_ALLOWANCE_FLOOR GH_ALLOWANCE_WAIT GH_ALLOWANCE_NOTICE_FD 2>/dev/null || true
 
 NOW=1796299200
 # runs <case> <status> <id:event:branch[:workflow file]>...: the runs API's answer for that status.
@@ -226,6 +232,25 @@ case "$got" in
 esac
 # A cap under the floor is the cap: the floor never raises a run above what the deal allows.
 answers "#4523 a cap under the floor is never raised to the floor" 4 "*leaving 4 of the 20 runners*cap of 4 parts*" busy feat/mine pull_request 4
+
+# THE ALLOWANCE FLOOR (payload/hooks/lib/gh-allowance.sh, #4886). Every read goes through it, so a
+# run the floor has stopped asks GitHub nothing and deals up to the cap, saying it was the floor.
+printf '9999999999\tthe core allowance has 90 of 1000 left this hour, under the floor of 100\n' > "$GH_ALLOWANCE_STATE_DIR/gh-allowance-stop.freerunners-stopped"
+rm -f "$TMPROOT/two/calls"
+GHA_RUN=freerunners-stopped answers "#4886 a run the allowance floor stopped deals up to the cap, saying the floor held its read" 16 "Free runners: NOT MEASURED, the GitHub allowance floor held the read of the list of in_progress runs, because the core allowance has 90 of 1000 left this hour, under the floor of 100*as it would without this read." two
+[ ! -s "$TMPROOT/two/calls" ] && check "#4886 ... and asks GitHub nothing" ok || check "#4886 ... and asks GitHub nothing" "asked: $(tr '\n' '|' < "$TMPROOT/two/calls")"
+# The list of queued runs leaves the bucket under the floor (99 of 1,000, the floor 100): that answer
+# is good and read, and the run stops there, so the read of each run's jobs after it is held.
+printf '100\n' > "$TMPROOT/remaining"; rm -f "$TMPROOT/two/calls"
+GHA_FAKE_ALLOWANCE="core 0 1000" GHA_FAKE_REMAINING_FILE="$TMPROOT/remaining" \
+  answers "#4886 a run the floor stops partway holds the reads after the stop, and says which it held" 16 "Free runners: NOT MEASURED, the GitHub allowance floor held the read of the jobs of run 400, because the core allowance has 99 of 1000 left this hour, under the floor of 100*" two
+[ "$(grep -c . "$TMPROOT/two/calls")" = 2 ] && check "#4886 ... having asked GitHub only the two lists" ok || check "#4886 ... having asked GitHub only the two lists" "asked: $(tr '\n' '|' < "$TMPROOT/two/calls")"
+answers "#4886 a run with allowance left still deals as before" 16 "Free runners: 10 job(s) of 2 other run(s) were running or queued (10 of them part jobs), leaving 10 of the 20 runners*" two
+# The fake gh writes no GH_DEBUG=api log, so no read carries an allowance header: the floor's warning
+# reaches the tool's stderr, which the workflow prints, once for the run.
+n_warn="$(grep -c '^gh-allowance: no allowance header was read' "$TMPROOT/two.err")"
+[ "$n_warn" = 1 ] && check "#4886 the floor's warning that no allowance header was read reaches stderr once a run" ok \
+  || check "#4886 the floor's warning that no allowance header was read reaches stderr once a run" "said $n_warn times: $(tr '\n' '|' < "$TMPROOT/two.err" | cut -c1-600)"
 
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"

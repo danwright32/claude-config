@@ -36,6 +36,14 @@ DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
   exit 1
 }
 
+# The one pipe here (a time log that cannot be written) is made by lib/fifo-gate.sh, whose keeper
+# ends a wait at it by the hang ceiling (lib/hang-wait.sh).
+. "$DIR/lib/hang-wait.sh" && . "$DIR/lib/fifo-gate.sh" || {
+  echo "FAIL: $(basename "$0"): lib/hang-wait.sh or lib/fifo-gate.sh could not be read, so this suite's pipe would have no keeper."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
+
 # The helpers every case is driven through, copied as they are into each of the six suites: the
 # gate knows a shell function only where the text calling it defines it (lib/unknown-program.py,
 # #3304), so with these in a sourced file it would read `run_bash "<a command that posts>"` as an
@@ -1139,12 +1147,32 @@ fi
 # includes the gate's start, which its own clock leaves out, so the share can only read high. The
 # budget is read from the gate's own source.
 PR_REVIEW_STEPS=110000
+# The seconds a wall clock sample of the yardstick (lib/gate-yardstick.py) takes on the personal
+# MacBook, the machine the 11 second budget is set for (#4991). The note times 4 samples before
+# the judgement and 4 after, as the judgement is timed, and the walk over main's runs reads the
+# judgement's seconds over their median against the budget over this figure: the share of the
+# budget the same work would take on that Mac, whatever the runner's speed or load. It is the
+# median of `python3 -B lib/gate-yardstick.py 20` on that Mac, measured 2026-12-13, the same
+# median the note takes; measure it again there whenever the workload changes (L316).
+BUDGET_YARD_MAC=0.0953
 budget_s="$(sed -n 's/^BUDGET_SECONDS = \([0-9][0-9]*\)$/\1/p' "$DIR/slack_drafts_only_gate.py")"
 case "$budget_s" in
   [1-9]*) budget_said=ok ;;
   *) budget_said="slack_drafts_only_gate.py has no line 'BUDGET_SECONDS = <seconds>', it read '$budget_s'" ;;
 esac
 check "the gate's budget is read from its source for the margin note (#4328)" "$budget_said"
+# The yardstick the budget row is divided by (#4991): the cost cases' own workload, from its one
+# home, timed by the wall clock as the judgement is. Each sample a time, and a count it cannot take
+# refused in words, never printed as no samples.
+yard_got="$(python3 -B "$DIR/lib/gate-yardstick.py" 3 2>&1)"
+case "$(printf '%s\n' "$yard_got" | grep -c -E '^0*[0-9]\.[0-9]{4}$')/$(printf '%s\n' "$yard_got" | grep -c .)/$(printf '%s\n' "$yard_got" | grep -c -x -E '0*0\.0000')" in
+  3/3/0) yard_said=ok ;;
+  *) yard_said="it printed '${yard_got:0:200}'" ;;
+esac
+check "lib/gate-yardstick.py times the yardstick by the wall clock and prints each sample, above no time (#4991)" "$yard_said"
+yard_got="$(python3 -B "$DIR/lib/gate-yardstick.py" 0 2>&1)"; yard_rc=$?
+[ "$yard_rc" = 2 ] && [[ "$yard_got" == *"a number of samples"* ]] && yard_said=ok || yard_said="exit $yard_rc: ${yard_got:0:200}"
+check "lib/gate-yardstick.py refuses a count of no samples in words (#4991)" "$yard_said"
 # The time log itself. A call the gate allows without judging says so, never a reading of zero, and
 # a log that cannot be opened or written leaves the verdict exactly as it would have been.
 rm -f "$T/budget-time.log"
@@ -1161,7 +1189,9 @@ SLACK_GATE_TIME_LOG="$T/budget-time-dir" run_bash "bash -c 'echo hi'"
 allowed "a SLACK_GATE_TIME_LOG the gate cannot open leaves an allowed call allowed, with nothing printed (#4328)"
 # A log that opens and then cannot be written: a pipe whose reader has gone by the time the reading
 # is written, after the verdict.
-mkfifo "$T/budget-time-pipe"
+# The pipe is unheld, since the reader has to be gone again before the gate writes: a held pipe
+# takes the line. Its keeper ends the gate's open if that reader never comes.
+fifo_gate_make --unheld "$T/budget-time-pipe"
 (exec 3<"$T/budget-time-pipe") &
 budget_reader=$!
 SLACK_GATE_TIME_LOG="$T/budget-time-pipe" run_bash "bash -c 'echo hi'"
@@ -1175,10 +1205,12 @@ for sw_suite in hooks/test-context-size-notice.sh hooks/test-pr-review.sh hooks/
     rm -f "$T/budget-time.log"
     if [ "$sw_suite" = hooks/test-pr-review.sh ]; then
       budget_payload="$(payload Bash "$(bash_input "cd $sw_from && bash $sw_pre$sw_suite")")"
+      budget_yard="$(python3 -B "$DIR/lib/gate-yardstick.py" 4)"
       budget_began="$(python3 -c 'import time; print(time.time())')"
       HOOK_TESTS_RUNNING=1 SLACK_GATE_TICK_BUDGET="$PR_REVIEW_STEPS" SLACK_GATE_TIME_LOG="$T/budget-time.log" \
         run_raw "$budget_payload"
       budget_ended="$(python3 -c 'import time; print(time.time())')"
+      budget_yard="$budget_yard"$'\n'"$(python3 -B "$DIR/lib/gate-yardstick.py" 4)"
     else
       run_bash "cd $sw_from && bash $sw_pre$sw_suite"
     fi
@@ -1198,9 +1230,20 @@ for sw_suite in hooks/test-context-size-notice.sh hooks/test-pr-review.sh hooks/
           "$sw_pre$sw_suite" "$budget_ticks" "$PR_REVIEW_STEPS" \
           "$(awk -v s="$budget_ticks" -v b="$PR_REVIEW_STEPS" 'BEGIN { printf "%.0f", 100 * s / b }')"
         budget_wall="$(awk -v a="$budget_began" -v b="$budget_ended" 'BEGIN { printf "%.3f", b - a }')"
-        budget_note="$(printf 'drafts gate budget on %s, judging bash %s: %s s of the %s second budget (%s percent), %s s of processor time (#4328)' \
+        # Only the samples go in the note, "none" where none was timed, and "no percent" where no
+        # share can be worked out: tools/gate-cost-rows.py reads both as a fault and fails that run.
+        budget_samples="$(printf '%s\n' "$budget_yard" | grep -E '^[0-9]+\.[0-9]+$' | paste -s -d, - | sed 's/,/, /g')"
+        budget_mac_share="$(printf '%s\n' "$budget_yard" | grep -E '^[0-9]+\.[0-9]+$' | python3 -c '
+import statistics, sys
+ys = [float(x) for x in sys.stdin.read().split()]
+wall, budget, mac = (float(a) for a in sys.argv[1:])
+print("%.0f" % (100 * (wall / statistics.median(ys)) / (budget / mac)) if ys and statistics.median(ys) > 0 else "no")
+' "$budget_wall" "$budget_s" "$BUDGET_YARD_MAC" 2> "$T/budget-share.err")"
+        case "$budget_mac_share" in [0-9]*) ;; *) budget_mac_share=no ;; esac
+        budget_note="$(printf 'drafts gate budget on %s, judging bash %s: %s s of the %s second budget (%s percent), %s s of processor time; yardstick %s wall samples %s, at %s s a sample on the personal MacBook, so %s percent of the budget there (#4328)' \
           "$(uname -s)" "$sw_pre$sw_suite" "$budget_wall" "$budget_s" \
-          "$(awk -v s="$budget_wall" -v b="$budget_s" 'BEGIN { printf "%.0f", 100 * s / b }')" "$budget_cpu")"
+          "$(awk -v s="$budget_wall" -v b="$budget_s" 'BEGIN { printf "%.0f", 100 * s / b }')" "$budget_cpu" \
+          "$(printf '%s\n' "$budget_yard" | grep -c -E '^[0-9]+\.[0-9]+$')" "${budget_samples:-none}" "$BUDGET_YARD_MAC" "$budget_mac_share")"
         printf 'SUITE-NOTE %s\n' "$budget_note"
         budget_said=ok
         # The walk over main's runs reads this note through tools/gate-cost-rows.py (#4370), so the
@@ -1214,6 +1257,28 @@ for sw_suite in hooks/test-context-size-notice.sh hooks/test-pr-review.sh hooks/
             *) budget_read="the reader gave '${budget_read:0:300}'" ;;
           esac
           check "tools/gate-cost-rows.py reads the budget note as a row held to the budget (#4370)" "$budget_read"
+          # The row is the seconds over the median yardstick sample timed beside them, held to the
+          # budget over the MacBook's sample (#4991), so a runner's speed moves both alike. Worked
+          # out here from the note's own figures and held against what the reader gave.
+          budget_read="$(python3 -B "$MODS_REPO/tools/gate-cost-rows.py" shares "$T/budget-note.txt" 2>&1)"
+          budget_want="$(python3 -c '
+import re, statistics, sys
+note = sys.argv[1]
+m = re.search(r": ([0-9.]+) s of the ([0-9]+) second budget .*; yardstick ([0-9]+) wall samples ([0-9., ]+), at ([0-9.]+) s a sample on the personal MacBook, so [0-9]+ percent of the budget there \(#4328\)$", note)
+if not m:
+    print("the note carries no yardstick: " + note[-200:]); sys.exit()
+ys = [float(x) for x in m.group(4).split(", ")]
+if int(m.group(3)) != 8 or len(ys) != 8:
+    print("the note has %s samples listing %d, where 4 are timed before the judgement and 4 after" % (m.group(3), len(ys))); sys.exit()
+# The reader prints the reading and the limit to three places and divides those, so this does too.
+units, limit = "%.3f" % (float(m.group(1)) / statistics.median(ys)), "%.3f" % (float(m.group(2)) / float(m.group(5)))
+print("budget-test-pr-review\t%.3f\twithin" % (float(units) / float(limit)))
+' "$budget_note" 2>&1)"
+          case "$budget_want" in
+            "budget-test-pr-review"$'\t'*) [ "$budget_read" = "$budget_want" ] && budget_read=ok || budget_read="the reader gave '${budget_read:0:200}' where the note's figures give '$budget_want'" ;;
+            *) budget_read="$budget_want" ;;
+          esac
+          check "the budget row is the judgement's seconds over the median of 8 yardstick samples timed beside it, held to the budget at the MacBook's sample (#4991)" "$budget_read"
         fi
       else
         budget_said="the gate wrote '${budget_line:0:200}'"

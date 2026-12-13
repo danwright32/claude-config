@@ -241,6 +241,53 @@ check "#4370 rows reads the budget note and the long lines note" "$([ "$rc" = 0 
 has "#4370 the budget note is a row held to the budget it names" "$(printf 'other-suites.txt\tbudget-test-pr-review\t11\t6.710\t6.710\t')" "$out"
 has "#4370 the long lines note gives the row of its first shortcut" "$(printf 'other-suites.txt\tlong-lines-outside\t0.513\t0.423\t0.423\t')" "$out"
 has "#4370 and of its second" "$(printf 'other-suites.txt\tlong-lines-binds\t0.362\t0.339\t0.339\t')" "$out"
+# Since #4991 the budget note also times a yardstick by the wall clock, before and after the
+# judgement, and names what one sample of it takes on the personal MacBook. The row is then the
+# judgement's seconds over the median sample, held to the budget over the MacBook's sample: the
+# share of the budget the same work would take there. The fixture's figures are made up, not
+# measured, so the share is 0.500: 13.2 s over a median of 0.24 s is 55.0 units, and 11 s over 0.1
+# s is 110.0.
+YARD_NOTE='          note: drafts gate budget on Linux, judging bash payload/hooks/test-pr-review.sh: 13.200 s of the 11 second budget (120 percent), 9.000 s of processor time; yardstick 8 wall samples 0.2300, 0.2400, 0.2500, 0.2400, 0.2600, 0.2400, 0.2300, 0.2500, at 0.1000 s a sample on the personal MacBook, so 50 percent of the budget there (#4328)'
+printf '%s\n' "$YARD_NOTE" > "$WORK/yard-note.txt"
+out="$(python3 -B "$TOOL" rows "$WORK/yard-note.txt" 2>&1)"; rc=$?
+has "#4991 a budget note with a yardstick is a row of units of the median sample, held to the budget in the MacBook's samples" "$(printf 'yard-note.txt\tbudget-test-pr-review\t110.000\t55.000\t55.000\t')" "$out"
+out="$(python3 -B "$TOOL" shares "$WORK/yard-note.txt" 2>&1)"; rc=$?
+check "#4991 its share is the judgement's units over the budget's, 55.0 of 110.0" "$([ "$rc" = 0 ] && [ "$out" = "$(printf 'budget-test-pr-review\t0.500\twithin')" ] && echo ok || echo "exit $rc: $out")"
+# The same work on a runner twice as slow: twice the seconds and every sample twice as long.
+YARD_SLOW="${YARD_NOTE/13.200 s/26.400 s}"
+YARD_SLOW="${YARD_SLOW/0.2300, 0.2400, 0.2500, 0.2400, 0.2600, 0.2400, 0.2300, 0.2500/0.4600, 0.4800, 0.5000, 0.4800, 0.5200, 0.4800, 0.4600, 0.5000}"
+printf '%s\n' "$YARD_SLOW" > "$WORK/yard-slow.txt"
+out="$(python3 -B "$TOOL" shares "$WORK/yard-slow.txt" 2>&1)"; rc=$?
+check "#4991 the same judgement on a runner twice as slow has the same share, so runner speed alone moves no verdict" "$([ "$rc" = 0 ] && [ "$out" = "$(printf 'budget-test-pr-review\t0.500\twithin')" ] && echo ok || echo "exit $rc: $out")"
+# Twice the seconds on the same runner is twice the share: the yardstick cancels speed, not cost.
+printf '%s\n' "${YARD_NOTE/13.200 s/26.400 s}" > "$WORK/yard-dear.txt"
+out="$(python3 -B "$TOOL" shares "$WORK/yard-dear.txt" 2>&1)"
+check "#4991 a judgement twice as dear on the same runner has twice the share" "$([ "$out" = "$(printf 'budget-test-pr-review\t1.000\twithin')" ] && echo ok || echo "$out")"
+# A yardstick that cannot place a limit gives no share, never one of zero or of the raw seconds, and
+# shares exits 4 naming it, so the walk over main's runs says the reader failed on that run rather
+# than reading it as a run with one row fewer. The two notes below are what the scripts suite
+# prints when its samples' median took no time and when it timed none.
+printf '%s\n' "${YARD_NOTE/yardstick 8 wall samples/yardstick 7 wall samples}" > "$WORK/yard-count.txt"
+out="$(python3 -B "$TOOL" shares "$WORK/yard-count.txt" 2>&1)"; rc=$?
+check "#4991 a note whose sample count is not the samples it lists gives no share, says why and exits 4" "$([ "$rc" = 4 ] && [[ "$out" != *"budget-test-pr-review"$'\t'* ]] && [[ "$out" == *"budget-test-pr-review"*"says 7 yardstick samples and lists 8"* ]] && echo ok || echo "exit $rc: $out")"
+YARD_ZERO="${YARD_NOTE/0.2300, 0.2400, 0.2500, 0.2400, 0.2600, 0.2400, 0.2300, 0.2500/0.0000, 0.0000, 0.0000, 0.0000, 0.0000, 0.0000, 0.0000, 0.0000}"
+printf '%s\n' "${YARD_ZERO/so 50 percent/so no percent}" > "$WORK/yard-zero.txt"
+out="$(python3 -B "$TOOL" shares "$WORK/yard-zero.txt" 2>&1)"; rc=$?
+check "#4991 a note whose median sample took no time, as the suite prints it, gives no share, says why and exits 4" "$([ "$rc" = 4 ] && [[ "$out" != *"budget-test-pr-review"$'\t'* ]] && [[ "$out" == *"budget-test-pr-review"*"no time"* ]] && echo ok || echo "exit $rc: $out")"
+YARD_NONE="${YARD_NOTE/yardstick 8 wall samples 0.2300, 0.2400, 0.2500, 0.2400, 0.2600, 0.2400, 0.2300, 0.2500/yardstick 0 wall samples none}"
+printf '%s\n' "${YARD_NONE/so 50 percent/so no percent}" > "$WORK/yard-none.txt"
+out="$(python3 -B "$TOOL" shares "$WORK/yard-none.txt" 2>&1)"; rc=$?
+check "#4991 a note that timed no yardstick sample, as the suite prints it, gives no share, says why and exits 4" "$([ "$rc" = 4 ] && [[ "$out" != *"budget-test-pr-review"$'\t'* ]] && [[ "$out" == *"budget-test-pr-review"*"no time"* ]] && echo ok || echo "exit $rc: $out")"
+# A budget note the reader cannot read at all fails the same way and is still handed on whole, so
+# it never vanishes from a run.
+YARD_ODD="${YARD_NOTE/so 50 percent/so most of the budget}"
+printf '%s\n' "$YARD_ODD" > "$WORK/yard-odd.txt"
+out="$(python3 -B "$TOOL" shares "$WORK/yard-odd.txt" 2>&1)"; rc=$?
+check "#4991 a budget note the reader cannot read gives no share, names the note and exits 4" "$([ "$rc" = 4 ] && [[ "$out" == *"budget-test-pr-review"*"cannot be read"* ]] && [[ "$out" != *"holds no drafts gate cost line"* ]] && echo ok || echo "exit $rc: $out")"
+out="$(python3 -B "$TOOL" keep "$WORK/yard-odd.txt" 2>&1)"; rc=$?
+check "#4991 keep hands on a budget note it cannot read, whole, for the walk to fail on" "$([ "$rc" = 0 ] && [ "$out" = "$YARD_ODD" ] && echo ok || echo "exit $rc: $out")"
+out="$(python3 -B "$TOOL" keep "$WORK/yard-note.txt" 2>&1)"
+check "#4991 keep hands on the budget note with its yardstick whole" "$([ "$out" = "$YARD_NOTE" ] && echo ok || echo "printed: $out")"
 printf '%s\n' "$LONG_OLD" > "$WORK/long-old.txt"
 out="$(python3 -B "$TOOL" rows "$WORK/long-old.txt" 2>&1)"
 has "#4370 a long lines note that prints no limit gives its rows without one" "$(printf 'long-old.txt\tlong-lines-binds\t-\t0.339\t')" "$out"
@@ -409,6 +456,118 @@ done
 out="$(python3 -B "$TOOL" judge "$WORK/warm.tsv" 2>&1)"; rc=$?
 check "#4370 a row printed in every run but unfilled in a third of them is not judged, and says its cache was never filled" "$([[ "$out" == *"unfilled"$'\t'"suite-warm"$'\t'*"never filled"*"r3"* ]] && echo ok || echo "exit $rc: $out")"
 check "#4370 and it leaves the answer short of all green, while the other row is still judged green" "$([ "$rc" = 1 ] && [[ "$out" == *"green"$'\t'"one-lesson"$'\t'* ]] && echo ok || echo "exit $rc: $out")"
+
+# SHORT OF ROOM (#4970): room names each judged row whose middle leaves under 5 percent of room
+# against its line, one line each, by the same middle and the same line as judge. It is a report:
+# it exits 0 with rows named and with none, and says nothing when every row has room. The shares
+# below are made up around each row's line, which is read from the rule.
+room_of(){ python3 -B "$TOOL" room "$WORK/$1.tsv" 2>&1; }
+out="$(room_of middle)"; rc=$?
+check "#4970 room says nothing of a row in the middle of its limit, and exits 0" "$([ "$rc" = 0 ] && [ -z "$out" ] && echo ok || echo "exit $rc: $out")"
+judge_tsv room-tight own-suite within 0.761 0.761 0.761 0.761 0.761 0.700 0.700 0.700 0.700
+out="$(room_of room-tight)"; rc=$?
+check "#4970 a row whose middle of 0.761 leaves 4.875 percent of room under its line of 0.800 is named with it cut down to 4.8 (#5075), and the exit is still 0" "$([ "$rc" = 0 ] && [ "$out" = "own-suite has 4.8 percent of room under its line of 0.800: the middle one of the last 9 runs with a reading took 0.761 of its limit" ] && echo ok || echo "exit $rc: $out")"
+judge_tsv room-at own-suite within 0.760 0.760 0.760 0.760 0.760 0.700 0.700 0.700 0.700
+out="$(room_of room-at)"; rc=$?
+check "#4970 at 0.760, 5 percent of room exactly, it is not named: the warning is for under 5 percent" "$([ "$rc" = 0 ] && [ -z "$out" ] && echo ok || echo "exit $rc: $out")"
+live_tight="$(python3 -c 'import sys; print("%.3f" % (float(sys.argv[1]) - 0.030))' "$live_line" 2>&1)"
+judge_tsv room-live suite-live within "$live_tight" "$live_tight" "$live_tight" "$live_tight" "$live_tight" "$live_tight" "$live_tight" "$live_tight" "$live_tight"
+out="$(room_of room-live)"; rc=$?
+check "#4970 a row with a line of its own is read against that line: suite-live at $live_tight, 0.030 under $live_line" "$([ "$rc" = 0 ] && [[ "$out" == "suite-live has "*" percent of room under its line of $live_line: "*"took $live_tight of its limit" ]] && echo ok || echo "exit $rc: $out")"
+out="$(room_of creep-on)"; rc=$?
+check "#4970 a row past its line is named as past it, by how much" "$([ "$rc" = 0 ] && [ "$out" = "own-suite is 1.2 percent past its line of 0.800: the middle one of the last 9 runs with a reading took 0.810 of its limit" ] && echo ok || echo "exit $rc: $out")"
+judge_tsv room-ctrl slow-reader past 1.250 1.250 1.250 1.250 1.250 1.900 1.900 1.900 1.900
+out="$(room_of room-ctrl)"; rc=$?
+check "#4970 a control's room is how far past its limit it still reads: 1.250 is 4.17 percent over its line of 1.200, printed cut down to 4.1 (#5075)" "$([ "$rc" = 0 ] && [ "$out" = "slow-reader, a control held to read past its limit, has 4.1 percent of room over its line of 1.200: the middle one of the last 9 runs with a reading took 1.250 of its limit" ] && echo ok || echo "exit $rc: $out")"
+out="$(room_of ctrl-close)"; rc=$?
+check "#4970 a control under its line is named as under it" "$([ "$rc" = 0 ] && [[ "$out" == "slow-reader, a control held to read past its limit, is 4.2 percent under its line of 1.200: "*"took 1.150 of its limit" ]] && echo ok || echo "exit $rc: $out")"
+out="$(room_of ctrl-far)"; rc=$?
+check "#4970 a control well past its limit has room and is not named" "$([ "$rc" = 0 ] && [ -z "$out" ] && echo ok || echo "exit $rc: $out")"
+out="$(room_of eight)"; rc=$?
+check "#4970 a row with too few readings to judge has no middle, so room says nothing of it: judge names it unmeasured" "$([ "$rc" = 0 ] && [ -z "$out" ] && echo ok || echo "exit $rc: $out")"
+{ cat "$WORK/room-tight.tsv"; for n in 1 2 3 4 5 6 7 8 9; do printf 'r%s\tone-lesson\t0.500\twithin\n' "$n"; done; } > "$WORK/room-two.tsv"
+out="$(room_of room-two)"; rc=$?
+check "#4970 of two rows only the one short of room is named" "$([ "$rc" = 0 ] && [ "$(grep -c . <<< "$out")" = 1 ] && [[ "$out" == "own-suite has 4.8 percent"* ]] && echo ok || echo "exit $rc: $out")"
+out="$(python3 -B "$TOOL" room "$WORK/no-such-file.tsv" 2>&1)"; rc=$?
+check "#4970 shares that cannot be read are an error of its own, never a silence that reads as room: the room mode names the file, where a tool without the mode would only print its usage (#5075)" "$([ "$rc" = 2 ] && [[ "$out" == "$WORK/no-such-file.tsv could not be read: "* ]] && [[ "$out" != *"usage:"* ]] && echo ok || echo "exit $rc: $out")"
+# A row named under 5 percent of room never prints 5.0 (#5075): the room is cut down to one decimal,
+# never rounded up. Every line from 0.600 to 1.199 for a row held within its limit, and from 1.000
+# to 1.599 for a control, is read with every middle that leaves it under 6 percent of room, by the
+# room mode itself with the lines set for the read, so no line of the rule is leaned on.
+edge="$(python3 -B - "$TOOL" "$WORK/edge.tsv" <<'PY' 2>&1
+import contextlib, importlib.util, io, re, sys
+spec = importlib.util.spec_from_file_location("gate_cost_rows", sys.argv[1])
+rows = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(rows)
+path, said, problems, edges = sys.argv[2], {}, [], 0
+SAID = re.compile(r"^(\S+?)(?:, a control held to read past its limit,)? (has|is) ([0-9]+\.[0-9]) percent (?:of room )?(\S+) its line of ([0-9.]+): ")
+
+
+def read(cases, held):
+    with open(path, "w") as f:
+        for n in range(1, 10):
+            for case, mid_k in cases:
+                f.write("r%d\t%s\t%.3f\t%s\n" % (n, case, mid_k / 1000, held))
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        rc = rows.room(path)
+    if rc != 0:
+        problems.append("room exited %r" % rc)
+    return out.getvalue().splitlines()
+
+
+def judge(lines, wanted):
+    global edges
+    got = {}
+    for text in lines:
+        m = SAID.match(text)
+        if not m:
+            problems.append("a sentence room should not say: %s" % text)
+            continue
+        got[m.group(1)] = (m.group(3), text)
+    for case, (lim_k, left) in wanted.items():
+        named = left * 100 < 5 * lim_k
+        if named != (case in got):
+            problems.append("%s, %d thousandths of room on a line of %d: named %s, should be %s" % (case, left, lim_k, case in got, named))
+            continue
+        if not named:
+            continue
+        cut = "%d.%d" % divmod(1000 * left // lim_k, 10)
+        if got[case][0] != cut or float(got[case][0]) >= 5:
+            problems.append("%s printed %s percent of room where its room cut down is %s: %s" % (case, got[case][0], cut, got[case][1]))
+        if 100 * left / lim_k >= 4.95:
+            edges += 1
+        said[case] = got[case][1]
+
+
+wanted, cases = {}, []
+for lim_k in range(600, 1200):
+    for left in range(0, lim_k * 6 // 100 + 1):
+        case = "w%d-%d" % (lim_k, left)
+        rows.ROW_LINES[case] = lim_k / 1000
+        wanted[case] = (lim_k, left)
+        cases.append((case, lim_k - left))
+judge(read(cases, "within"), wanted)
+for lim_k in range(1000, 1600):
+    rows.LINE["past"] = lim_k / 1000
+    wanted, cases = {}, []
+    for left in range(0, lim_k * 6 // 100 + 1):
+        case = "c%d-%d" % (lim_k, left)
+        wanted[case] = (lim_k, left)
+        cases.append((case, lim_k + left))
+    judge(read(cases, "past"), wanted)
+print(said.get("w826-41", "w826-41 not named"))
+print("rows at the edge, with 4.95 percent of room or more and under 5: %d" % edges)
+print("problems: %d" % len(problems))
+for p in problems[:5]:
+    print(p)
+PY
+)"
+check "#5075 a row with 4.96 percent of room, 0.785 on a line of 0.826 as one-lesson read on main, is named with 4.9 percent, never 5.0" "$([[ "$edge" == "w826-41 has 4.9 percent of room under its line of 0.826: the middle one of the last 9 runs with a reading took 0.785 of its limit"$'\n'* ]] && echo ok || echo "${edge:0:600}")"
+check "#5075 and on every line read, every row named under 5 percent prints its room cut down, under 5.0, the edge itself among them" "$([[ "$edge" == *$'\n'"problems: 0" ]] && [[ "$edge" =~ "the edge, with 4.95 percent of room or more and under 5: "[1-9] ]] && echo ok || echo "${edge:0:600}")"
+printf 'r1\town-suite\tnot-a-share\twithin\n' > "$WORK/room-bad.tsv"
+out="$(room_of room-bad)"; rc=$?
+check "#4970 and so is a line that is no share" "$([ "$rc" = 2 ] && [[ "$out" == *"a line that is not run, case, share and which way it is held"* ]] && echo ok || echo "exit $rc: $out")"
 
 # margins (#4619): the same rule over saved logs, one file per run, newest first, for a person
 # reading CI's logs by hand. It reads the rows each log holds and judges them as the walk does.
