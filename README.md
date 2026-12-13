@@ -5276,6 +5276,32 @@ tally of every outcome, outside moves and correct declines by their own names. S
 `hooks/test-merge-ahead-line.sh` for the script, section 37 of `hooks/test-merge-when-ready-line.sh`
 for the helper.
 
+This repository's own switch is `.claude/merge-ahead.json` (claude-config#5018), and it is in the
+first of two stages: the line is on and the ahead test is off (`"testAhead": false`). Every merge
+the helper makes here says the line is on, sweeps `merge-line/`, runs the missed run detector,
+records itself in that Mac's merged ledger and keeps the breaker, and a run waiting next behind
+another says once that it is not tested ahead of its turn (`ahead-off`) and builds nothing. The
+reuse step reads the same file from main for its `accounts`, so from this stage on a run started by
+hand with the ahead input on a `merge-line/` branch by `danwright32` or `dwright-pennie` can be
+stood on by a pull request run, or a push to main, of exactly its tree, when its commit is a merge
+of exactly two parents as the line's own trees are. Those are the accounts of
+the personal and the work MacBook, and the only authors and mergers of the 60 pull requests merged
+up to 2026-12-12. That is how the round trip (an ahead run, then a real run of the same tree
+standing on it) is seen by hand on GitHub before the second stage turns `testAhead` on, the order
+Dan chose on 2026-12-12 (claude-config#5018: "Switch with testAhead off, prove the round trip by
+hand, then turn it on"). `reuse_inputs` lists what the reuse decision executes
+or reads, so a pull request that changes any of it is never tested ahead: every workflow file,
+`tools/ci-reuse-green-tree.sh`, the switch itself and `hooks/lib/reuse-outcome.sh`. The switch sets
+no `brake`: Dan's decision of 2026-12-12 (claude-config#5018) was "Accept that the brake does not
+apply here", the repository being public and its CI free. Every run
+here prices at 0 (two pull request runs priced on 2026-12-11: 140 runner minutes each, billed 0), so
+the brake's net figure stays at 0 and never passes the tolerance. A run it cannot price would still
+hold the ahead test, so the second stage also adds a setting that turns the brake off and sets it
+off here (Dan, 2026-12-12, claude-config#5018: "Add an off setting in stage two").
+`tests/test-merge-line-switch.sh` holds the file to the line's own readers, to its stage and to the
+two accounts it lists, and the #5018 cases of `tools/test-ci-reuse-green-tree.sh` to the reuse
+step's reading of its accounts.
+
 A pull request whose branch is under `merge-line/`, where the line keeps the code it tests
 ahead of its turn, is never merged: the helper refuses it at its first look, in every repository,
 and `block-red-merge.sh` refuses the same for a merge made any other way, with no override. That
@@ -7904,17 +7930,30 @@ comes back with the same 124 at the limit. Stock macOS ships neither command, an
 call then ran with no limit at all: on the personal MacBook, which had neither on 2026-12-06, a
 judge that never answered held the hook until Claude Code stopped it at the 120 seconds of its
 registration. A call the limit ends is named as timed out, and each gate does with that what it
-does on a Mac that has `timeout`: the simplify gate and a full length first reading of the test
-gate allow the push unjudged and say so, and a shortened first reading or a further reading
-refuses as could not judge. So on a Mac with neither command, a judge that hangs past its 90
-seconds now ends as that notice or that refusal, where the hook's own stop at 120 used to refuse
-the push. The runner sends KILL 2 seconds after its TERM, so a call can end up to 2 seconds past
-its limit, still inside the 110 the test gate keeps to. The judge is never started with no
+does on a Mac that has `timeout`: a simplify review given its full 90 seconds and a full length
+first reading of the test gate allow the push unjudged and say so, and a simplify review the
+gate's own deadline cut short, a shortened first reading or a further reading refuses as could not
+judge. So on a Mac with neither command, a judge that hangs past its 90 seconds now ends as that
+notice or that refusal, where the hook's own stop at 120 used to refuse the push. The runner sends
+KILL 2 seconds after its TERM, so a call can end up to 2 seconds past its limit, still inside the
+110 each gate keeps to. The judge is never started with no
 limit: with no `timeout` command and no runner beside the library, or with a runner that starts
 nothing (a limit that is not a whole number of seconds from 1, no usable `python3`), the error
 names which, and no call is counted. One real haiku call through the runner answered in 3
 seconds and one given a limit of 1 second came back as timed out after 2 (2026-12-06, one run
 each).
+
+Both gates keep that deadline through all their work, not only around the judge (#4969). Claude
+Code stops a hook at the 120 seconds of its registration and refuses the push with no reason, and
+the stopped hook writes no record, so the gates read the clock through `hooks/lib/gate-deadline.sh`
+for every file they read, and past 110 seconds refuse in words, saying where the time ran out and
+naming the override, recorded as could not judge. The simplify gate starts its review only with 20
+seconds left and gives it no more than what is left; a review cut short that way refuses in words,
+while a review given its full 90 seconds that times out is let through unjudged, as before. On
+2026-12-10 a push of 760 files timed out the test gate three times: reading which files were tests
+cost up to 25 programs a path each time it was asked, and the failure handling scan read the whole diff twice for every
+file. Both now read in the shell and in one pass, which took a fixture of 543 files from 67 seconds
+in the test gate to about 5, and the same 760 files from past 445 seconds to 27.
 
 The simplify judge is shown the diff's hunks, never whole files, so it cannot see a use on an
 unchanged line away from them. On 2026-10-25 it blocked a work project's push calling an import unused
@@ -8012,7 +8051,7 @@ by why it stopped: send the same push again when a reading failed or time ran ou
 contained part of the work to its own branch only when the cap on readings was reached. The
 record's detail for such a refusal starts with why. The suite moves the gate's clock with
 `REQUIRE_TESTS_CLOCK_FILE`, a whole number of seconds added to it, which can only bring the
-deadline closer.
+deadline closer, and the simplify gate's with `SIMPLIFY_CLOCK_FILE`.
 
 A branch that merges main and then pushes is judged on its own change, not on everything main
 gained since the branch was last pushed (#2028). On 2026-11-01 four pull requests in a work project were each
@@ -8264,7 +8303,10 @@ how often the gate was overridden on the same content it had just blocked, match
 push delivers so a commit made in the push's own command still matches (the nearest the record comes to
 a false positive rate, and what decides whether the simplify judge should move from haiku to
 sonnet), the judge's time and cost, and on how many pushes both judges were called and whether the
-two calls ran at the same time (#1077). A rate over fewer than five pushes prints as UNMEASURED. The
+two calls ran at the same time (#1077). A refusal because a gate ran out of time has a line of its
+own and counts neither as a block nor toward the false positive rate (#4969): it is read from the
+start of the record's detail, so a new wording for such a refusal is added to `TIME_CUTS` in the
+report. A rate over fewer than five pushes prints as UNMEASURED. The
 suites point the gates at a throwaway ledger (`PUSH_GATE_LEDGER_DIR`, which `run-all-tests.sh` and
 `tools/time-push-gates.sh` also set), so no test push is ever counted.
 
@@ -11107,6 +11149,27 @@ and again only when the answer changes. That record holds a hash of the answer, 
 because on the work MacBook the paths name work repositories. Tests point it elsewhere with
 `TRUSTED_PATHS_SETTINGS_FILE`. Suites: `test-check-trusted-paths.sh`, `test-project-list-nudge.sh`.
 
+Each Mac's own project list, `~/.claude/projects.local.txt`, says which Mac it lists on a line
+`Mac: <short hostname>` (#4852). The work name guard reads its entries as work names only where
+that line names the work MacBook, so the personal MacBook's own projects are never taken for work
+names. `hooks/lib/write-project-list-local.sh` writes the line, and adds it above everything a
+file without one held, saying so. `hooks/check-project-list.sh` writes nothing: it reads a file
+with no line as this Mac's own, checks its entries, and says in one line that the writer adds the
+line. Until then such a file is read as work names on the work MacBook and on no other Mac. A file
+that names another Mac, or whose lines do not name one Mac, is exit 9 from the check and exit 6 from
+the writer, which leave it as it is: change the line where the entries are this Mac's projects, or
+move the file away and run the writer. A file that is there and cannot be read is exit 10 from the
+check and exit 7 from the writer, which say so, read nothing in it and leave it as it is. The
+writer exits 5 and writes nothing on a Mac whose
+projects the public CLAUDE.md lists. A repository's own text names it, and the work MacBook's list
+can hold a checkout of that repository, so every reader of that list leaves out the name of the
+repository its text belongs to, where the list alone gave it: the publish gate (the repository a
+gh call posts to), the posted text scan (the repository scanned) and the message checks before a
+push and a merge
+(`lib/work-names.py --work-repos --posted-to`). Suites: `test-check-project-list.sh`,
+`test-write-project-list-local.sh`, `test-work-names.sh`, `test-work-names-publish.sh`,
+`test-posted-text-scan.sh`, `test-check-work-names-merge.sh`.
+
 ## Tests
 
 ```bash
@@ -11219,7 +11282,11 @@ any are left out its last line says how many more there are and that the run's s
 all. The run is compared, suite by suite, with the record of main's last green
 full run, kept in the Actions cache under `claude-config-untested-main-`: a run that left more
 untested says so on the summary's first line and in a second notice,
-`Not tested by the checks and more than on main`, held to the same length the same way. A part that handed back no record is named, and
+`Not tested by the checks and more than on main`, held to the same length the same way. A part
+its suite skipped by its own cadence rule, as the bigger is better guard's proofs are when a change
+does not touch the guard (#4185), is listed with the rest and left out of that comparison on both
+sides, and the summary says how many: the tool knows such a part by the words
+"not run by its cadence rule" in its reason (`CADENCE_MARK`). A part that handed back no record is named, and
 such a run is neither compared nor kept as main's baseline. None of it can turn a run red: the tool
 exits 0 and every step it adds continues on an error. `merge-when-ready.sh` reads those notices back
 from each check's annotations before it merges and prints them, so a merge's log says what its green
@@ -11298,6 +11365,54 @@ named to the two mods suites alone, in `MODS_CLAUDE`, because many other suites 
 whenever they find a `claude`. A daily run, `.github/workflows/mods-on-newest-claude-code.yml`, tests
 the mods on the newest release instead; it never runs on a push or a pull request, so a release that
 breaks a mod turns nobody's pull request red. Details under "Mods" below.
+
+### Tests tied to the real date
+
+A test that pins a clock and then reads the real one passes on every pull request until the real
+date moves off the pin, then turns main red with no commit to blame (#4985). Two checks find one
+while the change is fresh (#4987):
+
+- `tools/test-clock-mix.sh`, a whole tree scan, fails a shell suite that makes the same call twice in
+  one case, once with a clock setting pinned to a fixed moment and once without it
+  (`tools/clock-mix.py` says exactly what counts).
+- `.github/workflows/shifted-clock.yml` runs every suite each night with the clock moved: a year
+  ahead on one night and a day behind on the next, by the date, so a test tied to the date fails
+  within two nights of merging, whichever way its fault runs. The suites are dealt into parts by the
+  runner's own deal, as the pull request checks deal them, and each part runs its share through
+  `tools/shifted-clock.sh`, which builds a pinned libfaketime, with a small stand in put before it
+  that makes node read file times through `stat`, which the preload shifts, places both under
+  `/usr/lib`, where AppArmor lets the programs it confines (`hostname`, `locale`) load them, proves
+  the shift reaches every clock the suites read and loads into those programs before running any,
+  and runs each suite that failed again at the real
+  clock, first under the same preload and then without it, so a suite failing on the preload's own
+  cost is not named as tied to the date. Each part checks out the whole history, as the pull request
+  checks do, so the drafts gate's cost cases are held to a share over the reference gate, which runs
+  under the same preload. The runner times every suite on `/proc/uptime` (`payload/hooks/lib/run-clock.sh`), which
+  no preload moves, because bash's own clock reads real for a process's first seconds under the
+  preload and shifted after (#4987). The
+  run's summary says which failures are tied to the date, which to the preload, which fail on any clock, and which suites
+  were stopped at a time limit. The preload makes every suite about twice as slow, so the night sets
+  `SUITE_WALL_SCALE` to 2, which doubles each suite's own limit exactly, in that run alone, so a
+  limit stays in proportion to the suite it bounds: a suite that arms the default runs under twice the default, one that arms its own
+  number under twice that number, one that arms 0 still has none, the sync suite's `SUITE_TIMEOUT`
+  and stall limit are doubled inside it, and the cost ceiling judges half of the doubled default. A night on main that fails opens one issue for Dan, or comments on the one already
+  open, naming each suite as its part did (`.github/workflows/shifted-clock-report.yml`, which runs
+  once the night's run ends, and `tools/report-shifted-clock.sh`); a part that died before its
+  suites is named from the run's own list of jobs, and a clean night posts nothing. A night that did
+  not run is said on the same issue by the daily `mods-on-newest-claude-code.yml`, whose schedule
+  does not depend on this one: it judges the latest night the shifted clock schedule names that is
+  at least an hour old, read from that workflow file, so one missed night is said at its next run
+  that day. Every suite runs
+  only on the schedule or by hand, never on a push or a pull request. A pull request that changes the
+  workflow or `tools/shifted-clock.sh` gets its probe job alone: libfaketime built on the runner
+  image, the probe each way, and the two suites #4987 named run at each shift
+  (`tools/shifted-clock.sh suites`). That check must stay out of any list of required checks, since
+  the path filter skips it on every other pull request. By hand: `gh workflow run shifted-clock.yml`,
+  with `-f direction='a day behind'` (or `'a year ahead'`) to choose the direction, and
+  `--ref <branch>` to run a branch's copy once any run has made GitHub know the workflow.
+
+A suite that needs the real date reads it through a setting it can be handed (a clock seam), never
+through an exemption from either check.
 
 ### Proving a check would notice
 
@@ -11379,6 +11494,28 @@ suite exports the ceiling as `FAKE_HANG_S` and the stand in bounds its clock by
 `${FAKE_HANG_S:-300}`. A wait the PASSING case is meant to run out (a window a fault is given to
 show itself in) is a different thing and calls `window_wait <seconds> "<condition>"` with its length
 stated, captures its status in the same statement (`; NAME=$?`) and asserts NAME is 1, ran out.
+A suite that holds a process at a named pipe until another lets it go does it through
+`hooks/lib/fifo-gate.sh` (#5000): every pipe is held read and write (`<>`) by the process that reads
+it, or by the suite's shell on its behalf, from before anyone speaks into it, so no open waits for
+the other side; every wait gives up at `HANG_S`, saying `fifo gate: <step>: ...`; a line said by path
+into a pipe nobody holds fails rather than being lost; and a process let go at a gate is waited for
+with `fifo_gate_reap`, which stops it at the same limit. A plain open of a pipe waits with no limit,
+and on macOS bash 3.2 a child ending during it makes it fail rather than wait on, leaving the other
+side waiting for ever. `hooks/test-fifo-gate.sh` fails a suite whose own shell opens a pipe it made
+any other way.
+Every pipe a suite makes is made by `fifo_gate_make` (#5036), which leaves a keeper process
+(`hooks/lib/fifo-gate-keeper.py`) holding the pipe open, so an open of it by any process returns at
+once and a line said before its reader arrives is kept. At the pipe's end, `HANG_S` seconds after it
+was made or when the shell that made it is gone, the keeper removes the pipe and lets it go, so a
+read still waiting there ends. A held pipe gives no end of file when a writer closes, so a reader
+takes a line and never reads to the end. `fifo_gate_make --unheld` leaves the pipe plain, for a test
+that needs an open to wait or a reader to see the end of file, and the keeper then only ends those
+waits at the pipe's end. Each unheld pipe is named, with its reason, in
+`hooks/lib/fifo-gate-exceptions.tsv`, and the same suite fails on the word `mkfifo` in any shell or
+Python file outside the helper, on `--unheld` for a pipe the list does not name, and on a list entry
+that no longer matches a line. An entry answers only for the path its line hands the make, so its
+name in a comment or beside another pipe excuses nothing. `FIFO_GATE_LOG=<file>` makes each keeper record how long its pipe
+lived and what ended it.
 `hooks/test-hand-rolled-wait.sh` fails any suite that hand rolls a wait bounded by its own clock or
 tick count instead (#1679), and any `window_wait` whose running out is not asserted that way, which
 would be a short ceiling under another name (#1721), with no list of suites excused from either. It
@@ -12127,7 +12264,11 @@ by hand with the `ahead` input on a `merge-line/` branch. A run started ahead ne
 the input, the name `ahead <branch>` and a record saying `ahead=true` with that branch as its
 `ref=`, and must have been started, and never run again, by an account the `accounts` of main's
 `.claude/merge-ahead.json` lists, read at the moment of deciding; a switch that cannot be read or
-names none stands on no run by hand. A push to main may stand on one too (claude-config#4772):
+names none stands on no run by hand. Its commit must be a merge of exactly two parents, the shape
+the line builds (claude-config#5018): a run by hand has no pull request base, so the step that runs
+each changed suite section alone reads the change from the commit's first parent, and the tip of a
+branch of several commits had the sections its earlier commits changed never run alone. A push to
+main may stand on one too (claude-config#4772):
 after a line hit the pull request's own run stood on the ahead run, so the push stands on that
 same run, one hop and never two, since the tree was already proved there and a second full run
 would only repeat it. A push run, a scheduled run and any other run by hand are never stood on, so a pull request no
@@ -12589,7 +12730,8 @@ execve), by the rule `hooks/lib/recorded-pid.sh` holds for every check of a reco
 (claude-config#1909). The limit is
 `SUITE_WALL_DEFAULT`, one number for every suite, derived and dated in DESIGN.md's measured numbers
 table from the slowest suite that takes it, and overridden for one run by `SUITE_WALL_TIMEOUT`,
-which set to 0 turns the deadline off. `tests/test-claude-sync.sh` is the one suite with a limit of
+which set to 0 turns the deadline off. `SUITE_WALL_SCALE`, a whole number above zero, multiplies
+whatever limit a suite arms for one run, and anything else refuses the run. `tests/test-claude-sync.sh` is the one suite with a limit of
 its own, its `SUITE_TIMEOUT` plus a margin, because a healthy run of it on a loaded Mac outlasts the
 shared default. A suite that does not arm it is a failure in `test-suite-deadline.sh`, which scans
 the suites the runner runs, so the next suite added cannot quietly have no bound
@@ -17732,14 +17874,17 @@ answers are "As asked", "Bigger" and "Explain in a page", the recommended one fi
 page" is no pick: the guard writes a page explaining the two versions from the stored offer to
 `pages/<offer id>.html` in its records folder, with a part "Files deleted" naming every file of each
 version where either deletes one, writes an `explained` line, and tells the session to publish that
-file as it is as a private artifact, open it for him, and ask again with the same call. It writes
+page unchanged with the publishing tool the session has (the Artifact tool, or the claude-artifacts
+tools in its place, #4195), open nothing more, and ask again with the same call. It writes
 neither the page nor the line for an answer a pick would not be recorded from: a dialog that
 answered for other words than the guard sent, or an offer no longer waiting as it was asked. A
 publish of a file from that folder that is not the page as the guard wrote it is refused and the
 page is written again (`hooks/published.ts`), and one naming a page that is not there is refused as
 that, a file not there, with the page written from the offer; a file there of more bytes than the
 guard's page can be is refused as that, with the size it was held to, and the page written again; a
-copy kept elsewhere is not seen. An offer of no bigger version keeps its one fact to a line wording,
+copy kept elsewhere, and the page sent as text, are found by the offer's mark and held to the same
+page, and once published the page is changed by no call (`docs/mods-design.md`). An offer of no
+bigger version keeps its one fact to a line wording,
 with what the version removes and its new recurring cost each on a line of their own and the files
 it deletes on one more where it lists any. Under its source the mod refuses any other wording, a
 description on an answer, a second question, a field sent beside the questions, answers already
@@ -17774,18 +17919,86 @@ after days unused, which for now is only logged (#4186). A watcher runs once eac
 and costs the call nothing: it writes `would-have-held` to `events.jsonl` for a first change with no
 pass, reads git status after every command mod-kit's reader cannot call read only (a script, a tool,
 a git command that changes files) and logs each changed or new file with no pass once, as
-`unseen-change`, and logs a small edit that grows past 3 files or 30 changed lines. It refuses
-nothing; #4185 turns the refusal on. What it still does not see is in `docs/mods-design.md`, "The
+`unseen-change`, and logs a small edit that grows past 3 files or 30 changed lines. The watcher
+refuses nothing. Since #4185 the refusal comes ahead of the call (`hooks/first-change.ts`): an
+Edit, Write, NotebookEdit, MultiEdit or Bash call that would change a file with no pass, with a
+pass that has ended, or outside a notes or docs exemption does not run. The refusal says the ways
+through (offer and claim, claim an offer already answered, declare an exemption; release the offer
+where nobody is at the prompt; for an agent, claim under its dispatch or build nothing and hand
+both versions back) and writes one `held` line a session for a subject, a reason and a tool. Never
+refused, each written down in its place: an agent in a linked worktree on no branch, a branch
+under `review/` or ending `-throwaway`, a repository whose main working tree is under a system
+temp folder (all three
+`not-judged`), a tool that names a path and is not one of those five (judged once it has returned),
+a call the hook cannot judge (`unjudged`, with the failure said: a command that may change files
+behind a `cd` mod-kit could not follow, a `git push` it cannot place, or a call made while scope
+modes is loaded and cannot say whether the Mac is asleep), and a session while the Mac is asleep
+(`let-through`). What an agent built in a linked worktree on no branch is not pushed under no
+pass: a `git push` from such a worktree, or from one an agent's change was let through in that has
+since been put on a branch, is refused while it has no pass (`why: push-unpassed`). The guard
+keeps that of the worktree, by its path and when git made it, so a worktree made again at the same
+path is not held for what was built in the one before it. A push a
+script runs, or one naming those commits from another checkout, is not seen.
+`CLAUDE_BIGGER_IS_BETTER_OFF`, set where a session starts (in its environment or a settings
+file's `env` block), switches the refusal at the first change off for that session alone. It is
+read once, at the start, and set or taken away later changes nothing in that session; a session
+started from an off one inherits it and is off too. The start writes a `switched-off` line and says
+so, the watcher still writes what it would have held, and the weekly line counts the session
+starts it was set in. At the first session start on each Mac the guard gives a pass to every job
+already under way and says how many: a branch with commits its default branch lacks whose tip was
+committed in the 14 days before that start, or the branch of an open pull request whatever its age
+(Dan, 2026-12-12, #4185: "Count only branches with a commit in the last 14 days, plus open pull
+request branches (old merged branches get no pass)"). An older branch gets none, and neither does a
+branch with a commit in those 14 days that has no open pull request and no commit since its newest
+pull request merged, since a branch merged by a squash days ago is a finished job. A branch
+committed to after that merge holds new work and is judged by the 14 days like any other. The line
+says how many there were of each, and work picked up again on one needs a pass like any new job.
+Where GitHub does not say which branches have a merged pull request, the branches with a recent
+commit keep their passes and the line names the repository; where it does not list every open pull
+request (the list fails, or is as long as the 200 asked for), the older branches are asked about by
+name, so one with an open pull request still gets its pass, and the line names the repository. A
+Mac seeded before that rule is not seeded again and keeps the passes it was given, old and merged
+branches included: the rule takes no pass away. While that seeding is under way, for up to 10
+minutes, a change held only for the
+lack of a pass is let through (`let-through`, `why: baseline-seeding`). The review script
+counts those beside the ones let through while asleep ("Let through where it would have held");
+the weekly line counts neither. At each start
+with somebody at the prompt it names, once, the sessions open since before it arrived, which do
+not load it until they are restarted. `tests/test-bigger-is-better-proofs.sh` runs each refusing
+path once on the real Claude Code, in a headless session with a stand in model; what it showed is
+in `docs/mods-design.md`, "What was measured of the refusing paths". It runs only when the change
+touches a file the proofs exercise (the guard's folder, the mods loaded beside it, the proofs' own
+files and what bounds them, and what decides which Claude Code CI runs them on: everything under
+`.github/` and `tools/install-claude-code.sh`), read from what differs between the checkout and
+where its branch left `origin/main`, and on main itself from the head commit, or on CI from the
+commit main was at before the push, which CI hands over in `BIB_PROOFS_BEFORE`, so a push of
+several commits is read whole (Dan, 2026-12-12, #4185: "Only when a
+change touches the guard files (saves the usage and time on every other push)"). Otherwise it
+starts nothing and prints one `SUITE-PART-UNMEASURED` line saying it was not run by its cadence
+rule and why, which is never counted as a pass; `BIB_PROOFS_ALWAYS=1` runs it anyway, and it runs
+wherever git cannot tell what the change touches. The daily run on the newest Claude Code runs it
+whatever changed, with `BIB_PROOFS_MUST_MEASURE=1`, under which anything it could not measure is a
+failure. The rule is `tests/bigger-is-better-proofs-touched.sh`, held by
+`tests/test-bigger-is-better-proofs-cadence.sh`. What the watcher still does
+not see is in `docs/mods-design.md`, "The
 watcher reads what a command changed (#4206)". An end waits for the watcher (#4333): a call not yet
 judged when a session ends is judged by the end itself, because the timer behind it never fires in
 a process that has gone, and the end waits for that judgment for at most 1 second of the 1.5 Claude
 Code gives a session's end. The end of a turn with nobody at the prompt, which is the last thing a
 `claude -p` run does, waits the same way for at most 5 seconds, after the answer has gone out. A
 call still unjudged when the wait runs out writes one `unjudged` line naming it and an error, and
-the weekly line counts each call the watcher never judged, once however many lines it left. After
-that line the process can stay until the one program the judgment was waiting on ends or reaches
-its own time limit (10 seconds for a git read). A session with no call waiting ends as it did. What
-was measured is in `docs/mods-design.md`, "An end waits for the watcher (#4333)". At a session
+the weekly line counts each call the watcher never judged, once however many lines it left. A
+program the guard's own runner starts for the judgment during the wait stops when the wait runs
+out, and none starts after (#5005): one cut
+off writes a `program-cut-off` line naming it and how long it ran, the judgment says it as its
+failure, and in a session that goes on the judgment starts no further program. A program the timer
+started just before the wait began, mod-kit's own git reads and the guard's record writes still
+keep their own limits and
+can hold a `claude -p` exit past the line, up to those limits (a git read 10 seconds, a `gh` read
+of a merge 20, mod-kit's git 3); bounding them is #5009. A session with no call
+waiting ends as it did. What
+was measured is in `docs/mods-design.md`, "An end waits for the watcher (#4333)" and "The programs
+an end waits on stop with its wait (#5005)". At a session
 start, where no sweep has finished in the last day, the mod removes ended passes, passes their
 session left behind and offers no pass
 names, each `KEEP_DAYS` days old (`hooks/passes.ts`), so the store stays under the 4 MiB Claude Code
@@ -17838,9 +18051,11 @@ a builder as to the main session (#4768). Every line of the decisions file that 
 replaced something lists it under `replaced`, in one shape whichever tool wrote it. A
 claim under a release or an urgent patch keeps a record beside its pass (`hooks/handed.ts`), so the
 agent's branch is judged at its merge as the main session's own: the deeper fix comes due when that
-branch merges, and a released job is sized against the version asked for. A reviewer's throwaway
+branch merges, and a released job is sized against the version asked for. A reviewer's
 branch is not judged, and is logged `not-judged` once a session: its shape is one constant in
-`hooks/agents.ts`, which the orchestrate skill's suite reads its brief against. Dispatch records
+`hooks/agents.ts`, which the orchestrate skill's suite reads its brief against, and every branch
+under the `review/` that shape opens with counts as one, as does every branch that ends as it does
+(Dan, 2026-12-12, #4185: "Widen rule 2 to every review/ branch"). Dispatch records
 `KEEP_DAYS` days old go at a session start, and so do the records beside an agent's pass that old,
 once the pass is gone or has ended. Its passes need Claude Code 2.1.333 or newer: on an older one
 none is kept, and it says once a session that this Claude Code is too old for it to judge changes
@@ -17856,10 +18071,12 @@ columns by 24 rows: the dialog's own rows are 10, so a picker of two versions, 2
 fits whole. The window cuts it from the top: the chip and up to six rows of the question (the line
 of labels, then the start of the version asked for) are above the top edge, the dialog says how many
 lines are above, and the bigger version, the recommendation and the answers stay in view. Since
-#4195 the mod logs the shape of each Artifact call and never a value: at the permission check, at
-the call and for its result, one `artifact-shape` line in `events.jsonl` with the action, each key
-and the type of its value, and whether the result carries a claude.ai link and a version id. It
-refuses and changes nothing (`docs/mods-design.md`, "The Artifact shape log"). Since #4181 two more
+#4195 the mod logs the shape of each call of a publishing tool and never a value: the Artifact
+tool, and the claude-artifacts tools a session has in its place, one list (`hooks/publishing.ts`)
+that the page check reads too. At the permission check, at the call and for its result, one
+`artifact-shape` line in `events.jsonl` names the tool, the action, each key and the type of its
+value, and whether the result carries a claude.ai link and a version id. It refuses and changes
+nothing (`docs/mods-design.md`, "The Artifact shape log"). Since #4181 two more
 tools pass a job with no pick of Dan's, for the main session only. Each first writes the question it
 owes him to the store (`owed:<id>`) and reads it back, and where that record cannot be kept no pass
 is made. `mcp__bigger-is-better__urgent` takes `broken`, one sentence saying what is broken and for
@@ -17868,7 +18085,9 @@ pass ended by a merge, or gh listing the branch's pull request as merged, the br
 it on included) or the is it live card says live, never on the session's word.
 `mcp__bigger-is-better__release` takes a stored offer's id and passes the version asked for only
 where nobody can answer: the session start said nobody is at the prompt, or scope modes says asleep
-or away (scope modes not loaded reads as home and awake). A release is a pass of kind `released` and
+(scope modes not loaded reads as home and awake). Scope modes saying away passes nothing at the
+prompt since #4185, because a session's own command can set it, until #5019 has scope modes take
+that switch from Dan alone. A release is a pass of kind `released` and
 a `released` line in `decisions.jsonl`, never a pick, and the offer stays pending. What is owed is
 listed to Dan at every session start in that repository until he answers, and noted for the morning
 report while he is asleep. A patch whose checkout has no GitHub remote is told to him once, then
@@ -18153,8 +18372,8 @@ record from the sealed file with the skill's own `design_file.py --how-far`, che
 pick the offer holds, and writes the pass with the claim tool's code, showing Dan the claim's line,
 so the build of a settled design is not asked for two versions again. It binds nothing when the file
 is not as `make-settled.py` wrote it, records no round, names an offer holding no pick of his in
-this session, or says one direction where the offer holds the other. `make-settled.py` warns when a
-design records neither a round nor a reason it had none, and #4185 turns that into a refusal.
+this session, or says one direction where the offer holds the other. `make-settled.py` refuses a
+spec that records neither a round nor a reason it had none, and writes nothing (#4185).
 `tests/test-bigger-is-better-design-rounds.sh` runs the tool's reading against the real
 `make-settled.py` and `design_file.py`.
 
@@ -18223,11 +18442,19 @@ change the version line in `.github/claude-code-version` and open a pull request
 Once a day (6:17 AM ET in winter), `.github/workflows/mods-on-newest-claude-code.yml` installs the
 newest release and runs the real tree's parts and the load test on it, so a release that breaks a
 mod is found within a day without turning any pull request red (it never runs on a push or a pull
-request). A passing day posts
+request). It runs the bigger is better guard's proofs there too
+(`tests/test-bigger-is-better-proofs.sh`, #4185), asked for by name and into a `proofs.log` of
+their own: a pull request runs them only when it touches the guard, and on the pinned version, so
+this is the one run where they meet a new release. A proof that could not be measured fails that
+run (`BIB_PROOFS_MUST_MEASURE=1`), and a failing proof names bigger-is-better among the failing
+mods. A passing day posts
 nothing. A failing day opens one issue (labels `priority-p1`, `bug`, `mods`, milestone Ungrouped)
 naming the version and the failing mods, or, while that issue is open, comments on it instead
-(`tools/report-mods-on-newest-claude-code.sh`). Only the job that posts has write access, and it
-runs no Claude Code. A run that dies before reporting is red in the Actions tab, and GitHub emails
+(`tools/report-mods-on-newest-claude-code.sh`, which finds the open issue through
+`tools/lib/nightly-issue.sh`, shared with the shifted clock report). Only the job that posts has
+write access, and it runs no Claude Code. Its last step also says when the nightly run at a shifted
+clock has missed a night (`tools/report-shifted-clock.sh absent`, with
+`actions: read` to list that workflow's runs). A run that dies before reporting is red in the Actions tab, and GitHub emails
 whoever last changed its schedule. Nothing else notices a run that never starts: the list of runs
 (`gh run list --workflow mods-on-newest-claude-code.yml`) shows one a day while it is alive.
 

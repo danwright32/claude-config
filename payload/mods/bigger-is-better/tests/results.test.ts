@@ -4427,10 +4427,11 @@ test('Dan choosing Roll it back is kept on the result and starts a new job with 
     'Keep it as shipped: nothing more is built for it',
     'Roll it back, two versions first: a new job, nothing rolled back yet',
   ])
-  // The job's own pass ended at its merge, so a change made now has no pass unless his answer wrote one.
+  // The job's own pass ended at its merge, so a change made now has no pass unless his answer wrote one, and is refused.
+  expect(of(w.events(), 'held')).toEqual([])
+  expect((await w.call($, 'Edit', { file_path: FILE, old_string: 'a', new_string: 'b' })).deny).toContain('whose pass has ended')
+  expect(of(w.events(), 'held')).toMatchObject([{ subject: SUBJECT, tool: 'Edit', file: 'src/export.ts', why: 'pass-ended' }])
   expect(of(w.events(), 'would-have-held')).toEqual([])
-  await w.call($, 'Edit', { file_path: FILE, old_string: 'a', new_string: 'b' })
-  expect(of(w.events(), 'would-have-held')).toMatchObject([{ subject: SUBJECT, tool: 'Edit', file: 'src/export.ts' }])
   expect(w.kept('pass:')).toHaveLength(1)
   expect(JSON.stringify(w.kept('pass:'))).toBe(passes)
   await again($, w, 's3')

@@ -105,6 +105,33 @@ export const READ_SCRIPT = 'if [ -e "$1" ]; then cat "$1"; fi'
 /** The call that prints `file` in `dir`. */
 export const readArgv = (dir: string, file: string): string[] => ['/bin/sh', '-c', READ_SCRIPT, MOD, `${dir}/${file}`]
 
+/**
+ * Prints each session among $2 onward that an events file in the folder $1 holds a line of, one to
+ * a line, the files moved aside by a rotation included. A session counts only where a line is its
+ * own, named at the head of the line as lineOf writes it, never where another session's line
+ * names it further in. The file being written to is read first, since a session at work has a
+ * line there. A file that cannot be read fails the call: a session whose lines were not read must
+ * never pass for one that wrote none. Each session is a word of letters, digits and dashes.
+ */
+export const SEEN_SCRIPT = [
+  'd=$1; shift',
+  'for s in "$@"; do',
+  '  for f in "$d/events.jsonl" "$d"/rotated/*.events.jsonl; do',
+  '    [ -f "$f" ] || continue',
+  '    grep -q -e "^{\\"v\\":[0-9]*,\\"kind\\":\\"[^\\"]*\\",\\"at\\":\\"[^\\"]*\\",\\"session\\":\\"$s\\"" "$f"; rc=$?',
+  '    if [ "$rc" -eq 0 ]; then printf "%s\\n" "$s"; break; fi',
+  '    if [ "$rc" -ne 1 ]; then echo "$f could not be read" >&2; exit 1; fi',
+  '  done',
+  'done',
+  'exit 0',
+].join('\n')
+
+/** The call that prints which of `sessions` the events files in `dir` hold a line of. */
+export const seenArgv = (dir: string, sessions: readonly string[]): string[] => ['/bin/sh', '-c', SEEN_SCRIPT, MOD, dir, ...sessions]
+
+/** How a session is named where it is handed to a shell call: a word of letters, digits and dashes. */
+export const SESSION_WORD = /^[A-Za-z0-9-]{1,100}$/
+
 export type Lines = { lines: Record<string, unknown>[]; unread: number }
 
 /**
@@ -250,13 +277,89 @@ export type PageOver = { over: number }
  */
 export async function readPage($: EngineInterface, id: string, page: string): Promise<string | undefined | PageOver> {
   const { dir } = await folderOf($)
-  const most = pageMost(page)
-  const { r } = await started($, pageReadArgv(dir, id, most), { timeoutMs: READ_MS })
+  return readFor($, pageReadArgv(dir, id, pageMost(page)), pageMost(page))
+}
+async function readFor($: EngineInterface, argv: string[], most: number): Promise<string | undefined | PageOver> {
+  const { r } = await started($, argv, { timeoutMs: READ_MS })
   if (r.exitCode === PAGE_ABSENT) return undefined
   if (r.exitCode === PAGE_OVER) return { over: most }
   if (r.exitCode !== 0) throw new Error(`the page could not be read: ${firstLine(r.stderr) || `exit ${r.exitCode}`}`)
   if (r.isStdoutTruncated) throw new Error('the page holds more than could be read whole')
   return r.stdout
+}
+/** The call that prints the file at `path`, wherever it is, where it holds no more than `most` bytes: the read of a page, of a copy of one. */
+export const copyReadArgv = (path: string, most: number): string[] => ['/bin/sh', '-c', PAGE_READ_SCRIPT, MOD, path, String(PAGE_ABSENT), String(most + 1), String(PAGE_OVER)]
+/** A file anywhere, read for `page` as readPage reads the file at a page's place, and answered the same three ways. `path` is a full path. */
+export async function readCopy($: EngineInterface, path: string, page: string): Promise<string | undefined | PageOver> {
+  return readFor($, copyReadArgv(path, pageMost(page)), pageMost(page))
+}
+
+/**
+ * Prints each meta tag of a file that names a mark, one a line, with the file's line ends read as
+ * spaces: from the tag's opening through the mark and up to 200 bytes on, which reaches the end of
+ * the tag a page of the guard's is marked with (grep on macOS takes no count over 255). A tag is
+ * found however it is written: in capitals, far into its attributes, split over lines. That is the
+ * reading page.ts's markedFor makes of a text, so a file and a text that hold the same bytes are
+ * read as marked or not alike; tests/page-programs.fixture.ts holds both to the same cases. It
+ * reads a file of any size and any bytes, prints nothing for a file that names no mark, fails for
+ * a file it cannot read, and exits with its second word where no file is at the path. Its third
+ * word is the mark, which must be plain letters and dashes.
+ */
+export const MARKS_SCRIPT =
+  'if [ ! -f "$1" ]; then exit "$2"; fi; if [ ! -r "$1" ]; then echo "the file cannot be read" >&2; exit 2; fi; LC_ALL=C tr "\\n" " " < "$1" | LC_ALL=C grep -a -o -i "<meta[^A-Za-z0-9_>][^>]*$3[^>]\\{0,200\\}>\\{0,1\\}" || [ "$?" -eq 1 ]'
+/** The call that prints where the file at `path` names `mark`. */
+export const marksArgv = (path: string, mark: string): string[] => ['/bin/sh', '-c', MARKS_SCRIPT, MOD, path, String(PAGE_ABSENT), mark]
+/**
+ * Each meta tag of the file at `path` that names `mark`, as MARKS_SCRIPT prints them: an empty
+ * text for a file that names none, and undefined where no file is there. `path` is a full path. A
+ * file that names the mark more often than one call hands back is answered with what came back:
+ * it is marked, which is all a caller reads of a print that was cut. Throws when the file cannot
+ * be searched.
+ */
+export async function marksIn($: EngineInterface, path: string, mark: string): Promise<string | undefined> {
+  const { r } = await started($, marksArgv(path, mark), { timeoutMs: READ_MS })
+  if (r.exitCode === PAGE_ABSENT) return undefined
+  if (r.exitCode !== 0) throw new Error(`the file could not be searched for the guard's mark: ${firstLine(r.stderr) || `exit ${r.exitCode}`}`)
+  return r.stdout
+}
+
+/** A full path with its empty parts, its dots and its steps back taken out. */
+export const plain = (path: string): string => {
+  const parts: string[] = []
+  for (const part of path.split('/')) {
+    if (part === '' || part === '.') continue
+    if (part === '..') parts.pop()
+    else parts.push(part)
+  }
+  return `/${parts.join('/')}`
+}
+// A full path with its empty parts and its dots taken out and every step back left in: a step back
+// from a link leads to where the link points, which only the disk knows.
+const tidy = (path: string): string => `/${path.split('/').filter(part => part !== '' && part !== '.').join('/')}`
+/**
+ * Prints where each path handed as a word really is, one a line. A last name that is a link is
+ * followed, no more than 40 times, and the folder it is in is entered as the disk has it, so a link
+ * or a step back anywhere in the path leads where the system would take a program that opens it. A
+ * file that is not there in a folder that is prints where it would be. A path whose folder cannot
+ * be entered is printed as it was handed over. Each word is a full path with no empty part.
+ */
+export const REAL_SCRIPT =
+  'for p do n=0; while [ -L "$p" ] && [ "$n" -lt 40 ]; do t=$(readlink "$p") || break; case $t in /*) p=$t ;; *) p=${p%/*}/$t ;; esac; n=$((n + 1)); done; d=${p%/*}; [ -n "$d" ] || d=/; r=$(cd -P "$d" 2>/dev/null && pwd -P) && p=${r%/}/${p##*/}; printf "%s\\n" "$p"; done'
+/** The call that prints where each of `paths` really is. */
+export const realArgv = (paths: readonly string[]): string[] => ['/bin/sh', '-c', REAL_SCRIPT, MOD, ...paths.map(tidy)]
+/**
+ * Where each of `paths` really is, in their order, as REAL_SCRIPT finds it: with every link
+ * followed and every step back taken from where it leads, and then made plain. Each is a full
+ * path. Throws when the read fails, or answers with another count of lines than it was handed
+ * paths (a name with a line end in it).
+ */
+export async function realPaths($: EngineInterface, paths: readonly string[]): Promise<string[]> {
+  if (paths.length === 0) return []
+  const { r } = await started($, realArgv(paths), { timeoutMs: READ_MS })
+  if (r.exitCode !== 0) throw new Error(`where the files of the call really are could not be read: ${firstLine(r.stderr) || `exit ${r.exitCode}`}`)
+  const lines = r.stdout.split('\n').slice(0, -1)
+  if (r.isStdoutTruncated || lines.length !== paths.length) throw new Error('where the files of the call really are could not be read: the read answered for another count of paths than it was handed')
+  return lines.map(plain)
 }
 
 /**
@@ -270,6 +373,21 @@ export async function readRecords($: EngineInterface, file: string): Promise<Lin
   if (r.exitCode !== 0) throw new Error(`${file} could not be read: ${firstLine(r.stderr) || `exit ${r.exitCode}`}`)
   if (r.isStdoutTruncated) throw new Error(`${file} holds more than could be read whole`)
   return linesIn(r.stdout)
+}
+
+/**
+ * Which of `sessions` have a line of their own in the events file, the files a rotation moved
+ * aside included. It throws when a file cannot be read, and for a session that is no SESSION_WORD.
+ */
+export async function sessionsSeen($: EngineInterface, sessions: readonly string[]): Promise<Set<string>> {
+  if (sessions.length === 0) return new Set()
+  const odd = sessions.find(s => !SESSION_WORD.test(s))
+  if (odd !== undefined) throw new Error(`a session is named ${JSON.stringify(odd).slice(0, 60)}, which is no session's id`)
+  const { dir } = await folderOf($)
+  const { r } = await started($, seenArgv(dir, sessions), { timeoutMs: READ_MS })
+  if (r.exitCode !== 0) throw new Error(`${EVENTS} could not be searched: ${firstLine(r.stderr) || `exit ${r.exitCode}`}`)
+  if (r.isStdoutTruncated) throw new Error(`the search of ${EVENTS} printed more than could be read whole`)
+  return new Set(r.stdout.split('\n').filter(Boolean))
 }
 
 // The errors file's line for one failure, by a write of its own. Never throws. It answers the

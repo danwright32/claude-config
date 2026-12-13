@@ -48,7 +48,7 @@ import type { EngineInterface, On } from 'claude-code'
 import type { BiggerIsBetterResults } from '../types/index.d.ts'
 import { READER_ROWS, asked, readAbout, readTyped, rowsFact, typedSaid, type About, type Answer as Choice, type Parts, type Step, type Typed } from './asked.ts'
 import type { Claimed, ClaimedJob } from './claimed.ts'
-import { GUARD, GUARD_SAID, MOD, type OffersTool } from './feature.ts'
+import { CARD_GUARD, GUARD, GUARD_SAID, MOD, type OffersTool } from './feature.ts'
 import { among, isCount, isTime, isWords as words, writtenLater } from './kept-values.ts'
 import { biggerOwed } from './mod-kit/biggerisbetter.ts'
 import { askAnyAccount, type GhRunner } from './mod-kit/ghaccounts.ts'
@@ -2753,8 +2753,6 @@ async function namedUnread($: EngineInterface, at: Repo, named: string, error: s
     },
   ]
 }
-
-const CARD_GUARD = 'Bigger is better guard'
 
 // What the session is told for a held merge: each job once, with every reason it is held for.
 const heldSaid = (holds: readonly Hold[]): string => {

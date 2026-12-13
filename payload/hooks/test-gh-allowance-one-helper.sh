@@ -15,6 +15,12 @@ set -uo pipefail
   exit 1
 }
 suite_deadline_arm || exit $?
+# Every wait on a condition gives up at the one ceiling only a hang reaches (lib/hang-wait.sh).
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/hang-wait.sh" || {
+  echo "FAIL: $(basename "$0"): lib/hang-wait.sh is missing, so this suite's waits have no ceiling."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # The checkout, from the one shared test; empty for an installed copy, whose section 1 is then not
@@ -78,6 +84,44 @@ unset GHA_RUN GHA_CHECKPOINT GH_ALLOWANCE_FLOOR GH_ALLOWANCE_WAIT GH_ALLOWANCE_R
 fresh(){ : > "$HELPER_STARTS"; : > "$FAKE_LOG"; rm -f "$HOLD_PID"; }
 starts(){ awk 'END { print NR }' "$HELPER_STARTS"; }
 asked(){ awk 'END { print NR }' "$FAKE_LOG"; }
+# Read once the scenario's Python has exited, so a folder here outlived the process that made it.
+# It is cleared after, so each scenario's check is about that scenario alone.
+leftover(){
+  local left
+  left="$(ls -A "$TMPDIR")"
+  check_eq "#5037 $1: no gh-allowance folder outlived the Python process that made it" "" "$left"
+  [ -z "$left" ] || rm -rf "${TMPDIR:?}"/*
+}
+
+# The rm the helper's own cleanup runs (the one naming helper.log), on PATH for two scenarios only.
+# HOLD_RM=gone holds it, when the Python process PY_PID has already exited, until the suite has read
+# TMPDIR and released it; HOLD_RM=always holds it until released whatever. Held, the folder is
+# still there when the suite reads TMPDIR unless Python waited for the cleanup or did it itself.
+mkdir -p "$WORKDIR/holdbin"
+export HANG_WAIT_LIB="$DIR/lib/hang-wait.sh"
+printf '#!%s\n' "$REAL_BASH" > "$WORKDIR/holdbin/rm"
+cat >> "$WORKDIR/holdbin/rm" <<'SH'
+case " $* " in
+  *"/helper.log "*)
+    if [ "${HOLD_RM:-}" = always ] || { [ "${HOLD_RM:-}" = gone ] && ! kill -0 "${PY_PID:-}" 2>/dev/null; }; then
+      echo "$$" > "$RM_HELD"
+      # Released by the suite, or let go when the suite's folder is gone.
+      . "$HANG_WAIT_LIB" && hang_wait '[ -e "$RM_RELEASE" ] || [ ! -d "${RM_RELEASE%/*}" ]' 0.05
+    fi ;;
+esac
+exec /bin/rm "$@"
+SH
+chmod +x "$WORKDIR/holdbin/rm"
+export RM_RELEASE="$WORKDIR/rm-released" RM_HELD="$WORKDIR/rm-held.pid"
+# Lets a held rm go and waits for it to end, so none outlives its scenario or the suite.
+release_rm(){
+  local pid
+  : > "$RM_RELEASE"
+  pid="$(cat "$RM_HELD" 2>/dev/null)"
+  [ -n "$pid" ] || return 0
+  hang_wait '! kill -0 "$pid" 2>/dev/null' 0.05 || bad "#5037 a held rm ended once released (pid $pid)"
+  rm -f "$RM_HELD"
+}
 
 # =================================================================================================
 # 1. Each Python caller's own gh path, three calls in one process, starts the helper once.
@@ -131,6 +175,7 @@ if [ -n "$ROOT" ]; then
 fresh
 out="$(python3 -B "$WORKDIR/callers.py" "$ROOT" control 2>&1)"
 check_eq "#4977 control: the recording bash counts two helpers started by hand as two" "control done|2" "$out|$(starts)"
+leftover "control"
 
 for caller in match-open-issues posted-text-scan score_github old-pull-requests; do
   fresh
@@ -138,6 +183,7 @@ for caller in match-open-issues posted-text-scan score_github old-pull-requests;
   check_eq "#4977 $caller: its gh path ran, asking GitHub three times" "0|3" "$rc|$(asked)"
   [ "$rc" = 0 ] || echo "  output: ${out:0:1500}"
   check_eq "#4977 $caller: ... and started the allowance helper once, never once a call" "1" "$(starts)"
+  leftover "$caller"
 done
 
 fresh
@@ -145,6 +191,7 @@ out="$(python3 -B "$WORKDIR/callers.py" "$ROOT" twin 2>&1)"
 check "#4977 the twin's floor, calls, failed and checkpoint all ran" "twin done" "$out"
 check_eq "#4977 ... asking GitHub twice" "2" "$(asked)"
 check_eq "#4977 ... through one helper" "1" "$(starts)"
+leftover "twin"
 
 # Every Python file that calls GitHub through the twin is driven above, so a new one cannot start
 # a shell per call unseen.
@@ -330,6 +377,140 @@ elif mode == "helper-stuck":
         print("HelperFailed within bound:", time.monotonic() - start < 10, str(e)[:400])
     h.proc.wait(10)
     print("helper ended:", h.proc.poll() is not None)
+elif mode == "end-between-check-and-pipes":
+    # Puts the helper's ending in the worst order, by order rather than by time, wherever the code
+    # lets it: the ending lists the folder after the call found the helper alive and before the
+    # call has made its pipes there.
+    g.run(["api", "x"])
+    h = g._state["helper"]
+    caller = threading.current_thread()
+    listed, made, killed = threading.Event(), threading.Event(), []
+    real_listdir, real_mkfifo = os.listdir, os.mkfifo
+
+    def listdir_stand_in(path):
+        names = real_listdir(path)
+        if path == h.dir and threading.current_thread() is not caller:
+            listed.set()
+            made.wait(10)
+        return names
+
+    def mkfifo(helper_pipe_path, *a, **kw):
+        if not killed:
+            killed.append(True)
+            os.kill(h.proc.pid, signal.SIGKILL)
+            # While this call holds the lock that marks the helper ended, the ending cannot list
+            # the folder, and waiting would only wait out the bound.
+            if not h.cond._is_owned():
+                listed.wait(10)
+        real_mkfifo(helper_pipe_path, *a, **kw)
+        made.set()
+    os.listdir, os.mkfifo = listdir_stand_in, mkfifo
+    try:
+        g.run(["api", "x"])
+        print("answered")
+    except g.HelperFailed as e:
+        print("call HelperFailed:", str(e)[:80])
+    except OSError as e:
+        print("call raised", type(e).__name__, e)
+    finally:
+        os.listdir, os.mkfifo = real_listdir, real_mkfifo
+    print("ending done:", h.ended.wait(10))
+    print("folder left:", os.path.isdir(h.dir), sorted(os.listdir(h.dir)) if os.path.isdir(h.dir) else [])
+elif mode == "no-signal-after-reaped":
+    # The helper ends whole, as it does at every exit, and the thread reading it reaps it before
+    # ending it: its process group id is free for reuse from then, so nothing may be sent to it.
+    g.run(["api", "x"])
+    h = g._state["helper"]
+    sent, real_killpg = [], os.killpg
+
+    def killpg(pgid, sig):
+        if pgid == h.proc.pid:
+            sent.append("after reaped" if h.proc.returncode is not None else "while alive")
+        return real_killpg(pgid, sig)
+    os.killpg = killpg
+    try:
+        h.proc.stdin.close()
+        print("ending done:", h.ended.wait(10))
+    finally:
+        os.killpg = real_killpg
+    print("signals to the helper's group:", sent)
+elif mode == "kill-while-reaping":
+    # The helper is killed while the thread reading it is about to reap it: the kill lets the
+    # reap in between its look at the helper and its signal wherever the code allows it.
+    g.run(["api", "x"])
+    h = g._state["helper"]
+    lock = getattr(h, "reap_lock", None)
+    entered, sent, real_killpg = threading.Event(), [], os.killpg
+
+    def killpg(pgid, sig):
+        if pgid == h.proc.pid and threading.current_thread().name == "ender":
+            entered.set()
+            # While the killer holds what the reap waits on, no reap can come, and waiting would
+            # only wait out the bound.
+            if lock is None or not lock._is_owned():
+                end = time.monotonic() + 10
+                while h.proc.returncode is None and time.monotonic() < end:
+                    time.sleep(0.01)
+            sent.append("after reaped" if h.proc.returncode is not None else "while alive")
+        return real_killpg(pgid, sig)
+    os.killpg = killpg
+    ender = threading.Thread(target=h._end, args=("ended by the test",), name="ender")
+    ender.start()
+    print("kill started:", entered.wait(10))
+    try:
+        h.proc.stdin.close()
+    except OSError:
+        pass
+    ender.join(20)
+    os.killpg = real_killpg
+    print("signals to the helper's group:", sent)
+elif mode == "settle-past-limit":
+    # Exit's wait for the cleanup runs out (the suite holds it): the helper is ended all the
+    # same, and its ending marked done, so nothing waiting on it waits on.
+    os.environ["PY_PID"] = str(os.getpid())
+    g.run(["api", "x"])
+    h = g._state["helper"]
+    g._settle()
+    print("ending marked done:", h.ended.is_set(), "folder left:", os.path.isdir(h.dir))
+elif mode == "send-after-close":
+    # A call still going when exit closes the helper's requests sends after the close, once the
+    # system has handed the closed descriptor's number to another file.
+    g.run(["api", "x"])
+    h = g._state["helper"]
+    paused, go, said, real_b = threading.Event(), threading.Event(), [], g._b
+
+    def b(s):
+        if threading.current_thread().name == "late call" and not paused.is_set():
+            paused.set()
+            go.wait(20)
+        return real_b(s)
+
+    def late():
+        try:
+            said.append("answered %s" % g.run(["api", "x"]).returncode)
+        except g.HelperFailed:
+            said.append("HelperFailed")
+        except OSError as e:
+            said.append("raised %s" % type(e).__name__)
+    g._b = b
+    t = threading.Thread(target=late, name="late call", daemon=True)
+    t.start()
+    print("call paused before sending:", paused.wait(20))
+    number = h.w
+    g._settle()
+    fd = os.open(sys.argv[3], os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    if fd != number:
+        os.dup2(fd, number)
+        os.close(fd)
+    go.set()
+    t.join(20)
+    g._b = real_b
+    print("late call:", said)
+    print("bytes sent to the file now holding that number:", os.path.getsize(sys.argv[3]))
+elif mode == "exit-held":
+    # The helper's cleanup is held by the suite's rm; this process only makes a call and exits.
+    os.environ["PY_PID"] = str(os.getpid())
+    print("call", g.run(["api", "x"]).returncode, "exit-held done")
 PY
 served(){ python3 -B "$WORKDIR/served.py" "$DIR/lib" "$@" 2>&1; }
 
@@ -339,6 +520,7 @@ check "#4977 a read over the floor: the same output, errors and exit as a comman
 check "#4977 a call gh fails: the same partial output, gh's own error and its exit" "api fail/x same" "$out"
 check "#4977 an answer naming the call's arguments: the same" "api echo/x same" "$out"
 check "#4977 text mode decodes as subprocess does" "text 3 'part of an answer\n' 'gh: no such thing (HTTP 404)'" "$out"
+leftover "parity"
 
 fresh
 out="$(served env "$WORKDIR/elsewhere")"
@@ -347,6 +529,7 @@ check "#4977 a call takes the caller's environment and folder" "\"args\": \"api 
 check "#4977 ... and the next call has neither" "\"args\": \"api echo/b\", \"token\": \"\", \"pwd\": \"$(pwd -P)\"" "$out"
 check "#4977 a call runs in the folder the process is in now, not the one it started the helper in" "\"args\": \"api echo/c\", \"token\": \"\", \"pwd\": \"$here\"" "$out"
 check "#4977 a folder that is not there raises as subprocess does" "missing folder: FileNotFoundError" "$out"
+leftover "env"
 
 fresh
 out="$(served universal)"
@@ -354,6 +537,7 @@ check "#4977 universal_newlines=True gives text, as subprocess does" "[('univers
 check "#4977 universal_newlines=False leaves text on, as text defaults to on" "[('universal_newlines', False)] str str" "$out"
 check "#4977 text off with universal_newlines on gives text" "[('text', False), ('universal_newlines', True)] str str" "$out"
 check "#4977 text and universal_newlines both off give bytes" "[('text', False), ('universal_newlines', False)] bytes bytes" "$out"
+leftover "universal"
 
 fresh
 start_s=$SECONDS
@@ -362,38 +546,47 @@ took=$((SECONDS - start_s))
 check "#4977 a helper that ends whole, folder and all, is seen to end" "helper ended: True" "$out"
 check "#4977 ... and the next call fails loudly at once rather than waiting out the limit" "HelperFailed within bound: True the GitHub allowance helper" "$out"
 check_eq "#4977 ... and the process exits without waiting out the limit (took ${took}s)" "yes" "$([ "$took" -lt 20 ] && echo yes)"
+leftover "helper-ends-whole"
 
 fresh
 out="$(served helper-refuses)"
 check "#4977 a helper that refuses a request ends, and the next call fails loudly at once" "HelperFailed within bound: True the GitHub allowance helper" "$out"
 check "#4977 ... with what the helper said about it" "It said: gh-allowance: serve was sent 'nonsense', which is not a request, so it stops." "$out"
+leftover "helper-refuses"
 
 fresh
 out="$(served folder-gone)"
 check "#4977 a call that finds the helper's folder gone fails with HelperFailed, not a missing file" "HelperFailed within bound: True the GitHub allowance helper" "$out"
 check "#4977 ... saying so" "removed the folder its calls use" "$out"
+leftover "folder-gone"
 
 fresh
 out="$(served stdin)"
 check_eq "#4977 input reaches gh, and DEVNULL gives it none" $'in:hello\nin:' "$out"
+leftover "stdin"
+
 fresh
 out="$(printf 'from the caller' | served stdin-inherit)"
 check_eq "#4977 with no stdin named, gh reads the Python process's own, as before" "in:from the caller" "$out"
+leftover "stdin-inherit"
 
 fresh
 out="$(served threads)"
 check_eq "#4977 six calls at once each get their own answer" "kept apart" "$out"
 check_eq "#4977 ... through one helper" "1" "$(starts)"
+leftover "threads"
 
 fresh
 out="$(served timeout)"
 check "#4977 a call past its timeout raises TimeoutExpired" "TimeoutExpired after 1" "$out"
 check "#4977 ... with gh, in the call's process group, killed" "gh killed: True within bound: True" "$out"
 check "#4977 ... and the helper answers the next call" "next call 0" "$out"
+leftover "timeout"
 
 fresh
 out="$(served killgroup)"
 check_eq "#4977 a call killed by a signal gives the same negative exit as a command of its own, and the helper goes on" "own -9 served -9 next 0" "$out"
+leftover "killgroup"
 
 fresh
 out="$(GH_ALLOWANCE_HELPER_LIMIT=2 served helper-killed)"
@@ -401,19 +594,75 @@ check "#4977 the helper ended: the next call raises HelperFailed, an OSError, at
 check "#4977 ... and so does every later call: it is not started again" "call 2 HelperFailed True True" "$out"
 check "#4977 ... and neither asked GitHub" "asked 1" "$out"
 check_eq "#4977 ... one helper was started in all" "1" "$(starts)"
+leftover "helper-killed"
 
 fresh
 out="$(served helper-killed-mid-call)"
 check "#4977 the helper ended during a call: the call ends with HelperFailed, not when gh would have" "call ended: True ['HelperFailed: the GitHub allowance helper" "$out"
 check "#4977 ... and the call's gh is killed" "gh killed: True" "$out"
+leftover "helper-killed-mid-call"
 
 fresh
 out="$(GH_ALLOWANCE_HELPER_LIMIT=1 served helper-stuck)"
 check "#4977 a helper that stops answering fails the call within GH_ALLOWANCE_HELPER_LIMIT" "HelperFailed within bound: True" "$out"
 check "#4977 ... naming the limit" "did not start a call within 1 seconds" "$out"
 check "#4977 ... and is ended" "helper ended: True" "$out"
+leftover "helper-stuck"
 
-check_eq "#4977 no helper left its folder of pipes behind, ended whole or not" "" "$(ls -A "$TMPDIR")"
+fresh
+out="$(served end-between-check-and-pipes)"
+check "#5037 the helper ending as a call starts: the call fails with HelperFailed" "call HelperFailed: the GitHub allowance helper" "$out"
+check "#5037 ... and its ending removes the folder, the call's pipes made in it or not" "folder left: False []" "$out"
+leftover "end-between-check-and-pipes"
+
+fresh
+out="$(served no-signal-after-reaped)"
+check "#5037 a helper that ended whole is seen to end" "ending done: True" "$out"
+check "#5037 ... and no signal goes to its process group once it is reaped, whose id is free for reuse" "signals to the helper's group: []" "$out"
+leftover "no-signal-after-reaped"
+
+fresh
+out="$(served kill-while-reaping)"
+check "#5037 a kill racing the reap of the helper started" "kill started: True" "$out"
+check "#5037 ... and reached the helper before it was reaped, never its freed group id" "signals to the helper's group: ['while alive']" "$out"
+leftover "kill-while-reaping"
+
+fresh
+out="$(served send-after-close "$WORKDIR/stray")"
+check "#5037 a call still going at exit reached its send after exit closed the helper's requests" "call paused before sending: True" "$out"
+check "#5037 ... and fails with HelperFailed" "late call: ['HelperFailed']" "$out"
+check "#5037 ... sending nothing to whatever file now holds the closed descriptor's number" "bytes sent to the file now holding that number: 0" "$out"
+leftover "send-after-close"
+rm -f "$WORKDIR/stray"
+
+fresh
+rm -f "$RM_RELEASE"
+out="$(PATH="$WORKDIR/holdbin:$PATH" HOLD_RM=always GH_ALLOWANCE_HELPER_LIMIT=1 served settle-past-limit)"
+check "#5037 exit's wait past the limit ends the helper and marks its ending done, folder removed" "ending marked done: True folder left: False" "$out"
+leftover "settle-past-limit"
+release_rm
+
+# A helper still going when Python exits: Python waits for its cleanup, so the folder is gone by the
+# time the process is. The cleanup's rm here is held only once Python has gone.
+fresh
+rm -f "$RM_RELEASE"
+out="$(PATH="$WORKDIR/holdbin:$PATH" HOLD_RM=gone served exit-held)"
+check "#5037 a helper still going at exit answered its call" "call 0 exit-held done" "$out"
+leftover "exit-held: Python waits at exit for the helper's cleanup"
+release_rm
+
+# A helper whose cleanup does not finish: Python waits no longer than the helper's own limit, then
+# ends it and removes the folder itself.
+fresh
+rm -f "$RM_RELEASE"
+start_s=$SECONDS
+out="$(PATH="$WORKDIR/holdbin:$PATH" HOLD_RM=always GH_ALLOWANCE_HELPER_LIMIT=1 served exit-held)"
+took=$((SECONDS - start_s))
+check "#5037 a helper whose cleanup is held answered its call" "call 0 exit-held done" "$out"
+leftover "exit-held past the limit: Python removes the folder itself"
+check_eq "#5037 ... and the exit waited no longer than about the limit (took ${took}s)" "yes" "$([ "$took" -lt 10 ] && echo yes)"
+release_rm
+
 
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"

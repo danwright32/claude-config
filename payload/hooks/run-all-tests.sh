@@ -37,7 +37,9 @@
 #                             on, the failed suite's FAIL line says FLAKY, recheck timed out,
 #                             recheck could not run because another run holds the suite lock,
 #                             naming who (#1312), not rechecked because the run's deadline leaves
-#                             no time, or recheck stopped after Ns to report before it (#1901)
+#                             no time, recheck stopped after Ns to report before it (#1901), not
+#                             rechecked because the run clock could not be read, or recheck
+#                             stopped because the run clock could not be read while it ran (#4987)
 #   HOOK_TESTS_FLAKE_RECHECK_MAX   seconds on the clock a recheck may take before it is called hung
 #                             (default 60, raised to three times the suite's first run)
 #   HOOK_TESTS_FLAKE_RECHECK_POLL  how often the recheck is looked at, in seconds (default 1)
@@ -51,6 +53,8 @@
 #   HOOK_TESTS_SUITE_SECONDS  a directory, set for tests (#4116): a suite with a file there, named as its
 #                             record is, has that file's whole number of seconds read as its time in
 #                             place of the clock; every other suite is timed by the clock
+#   HOOK_TESTS_RUN_CLOCK      a file, set for tests (#4987): read in place of /proc/uptime as the
+#                             clock every duration is measured on (lib/run-clock.sh)
 #   HOOK_TESTS_JOB_STARTED    the epoch second the CI job started, recorded by the workflow's first step
 #   HOOK_TESTS_JOBS           how many suites run at once
 #   HOOK_TESTS_BUDGET         processes this whole run may have in flight (default: the cores up
@@ -226,7 +230,7 @@ FAIL_DETAIL_MAX="${HOOK_TESTS_FAIL_DETAIL_MAX:-40}"
 # On by default because the cost is paid only by a run that is already red, and off inside the
 # recheck itself so a suite that fails every time cannot recurse.
 FLAKE_RECHECK="${HOOK_TESTS_FLAKE_RECHECK:-1}"
-# The floor on how long a recheck may take, in SECONDS on the clock. Raised to three times what the
+# The floor on how long a recheck may take, in seconds on the run clock. Raised to three times what the
 # suite measured on its first run, so a slow suite is not called hung for being slow, and a suite
 # with no measurement at all still has this bound. It was a count of polls until #1901, printed as
 # seconds: an allowance of 200 with a poll of 0.05 gave up after ten seconds and said 200, and on a
@@ -277,7 +281,7 @@ esac
 # so the time a case leaves before its deadline is SET rather than whatever the machine has left of
 # it once this run has started and the suite has run once: counted on the real clock, a busy Mac
 # spent all of a two second deadline before the recheck it was testing began (L290). The wait
-# itself stays on SECONDS, so a recheck held to a deadline still really waits for the time left.
+# itself stays on the run clock, so a recheck held to a deadline still really waits for the time left.
 # Refused when it is not an epoch second, for the same reason as the deadline (L50).
 case "${HOOK_TESTS_NOW:-}" in
   *[!0-9]*)
@@ -285,6 +289,10 @@ case "${HOOK_TESTS_NOW:-}" in
     exit 1 ;;
 esac
 run_now() { if [ -n "${HOOK_TESTS_NOW:-}" ]; then printf '%s\n' "$HOOK_TESTS_NOW"; else date +%s; fi; }
+# Every duration is read on run_clock, never SECONDS (claude-config#4987, lib/run-clock.sh says why).
+. "$SELF_DIR/lib/run-clock.sh" || { echo "run-all-tests: refusing to run: lib/run-clock.sh is missing, so no suite could be timed." >&2; exit 1; }
+run_clock_check || exit 1
+run_clock; RUN_CLOCK_BEGAN="$_rc_now"
 
 # The same seam for a suite's own time (claude-config#4116): a test of how readings become records
 # and launch order sets each reading, because a fixture suite that does nothing reads 0 or 1 by where
@@ -894,8 +902,9 @@ rank_key(){   # rank_key <whole seconds> -> sets _rank_key
 # drift apart into a shape some reader does match.
 progress_say(){   # progress_say <what happened> <seconds since the run began> <the suite, and what it did>
   local _pl_s="$2" _pl_t
-  case "$_pl_s" in ''|*[!0-9]*) _pl_s=0 ;; esac
-  if [ "$_pl_s" -ge 3600 ]; then _pl_t="$(( _pl_s / 3600 ))h $(( _pl_s % 3600 / 60 ))m"
+  case "$_pl_s" in ''|*[!0-9]*) _pl_s="" ;; esac
+  if [ -z "$_pl_s" ]; then _pl_t="an unread time"
+  elif [ "$_pl_s" -ge 3600 ]; then _pl_t="$(( _pl_s / 3600 ))h $(( _pl_s % 3600 / 60 ))m"
   elif [ "$_pl_s" -ge 60 ]; then _pl_t="$(( _pl_s / 60 ))m $(( _pl_s % 60 ))s"
   else _pl_t="${_pl_s}s"
   fi
@@ -1362,12 +1371,13 @@ fi
 # Which part of a deal this run is, or empty for a run that is not one. Read again at the end, where
 # a dealt part holds each suite's cost to a fraction of the wall limit (claude-config#3575).
 dealt_part=""
-if [ -n "${HOOK_TESTS_DEALT:-}${HOOK_TESTS_PART:-}${HOOK_TESTS_PARTS:-}" ]; then
-  _part="${HOOK_TESTS_PART:-}"; _parts="${HOOK_TESTS_PARTS:-}"; _deal="${HOOK_TESTS_DEALT:-}"
-  # This run's alone, never its suites': a suite that starts the runner on a fixture tree would
-  # otherwise inherit the part and refuse a deal that names none of its fixture's suites (seen on
-  # the first CI run of the parts, test-fixture-runner-home.sh, 2026-11-09).
-  unset HOOK_TESTS_PART HOOK_TESTS_PARTS HOOK_TESTS_DEALT
+_part="${HOOK_TESTS_PART:-}"; _parts="${HOOK_TESTS_PARTS:-}"; _deal="${HOOK_TESTS_DEALT:-}"
+# This run's alone, never its suites': a suite that starts the runner on a fixture tree would
+# otherwise inherit the part and refuse a deal that names none of its fixture's suites
+# (test-fixture-runner-home.sh). Every setting lib/suite-isolation.sh names as a run's own goes
+# here, each read above, so the list there is the one the runner keeps.
+suite_isolation_unset_run_own
+if [ -n "$_deal$_part$_parts" ]; then
   if _wn_got="$(whole_above_zero "$_part")" && _wn_got2="$(whole_above_zero "$_parts")" && [ "$_wn_got" -le "$_wn_got2" ]; then
     _part="$_wn_got"; _parts="$_wn_got2"
   else
@@ -1974,8 +1984,8 @@ LIVECOPY
       done
       [ "$lane" -eq 0 ] && sleep 0.2
     done
-    # SECONDS is a bash builtin reset to zero in this subshell, so timing a suite costs no
-    # process of its own and cannot perturb what it is measuring. The exit status is written
+    # Timed on run_clock, read by the shell itself, so timing a suite costs no process of its own
+    # and cannot perturb what it is measuring. The exit status is written
     # LAST, because that file is what marks a suite finished and a reader of it must not find a
     # suite that has an exit status but no duration.
     #
@@ -1988,15 +1998,17 @@ LIVECOPY
     # the bare wait after this loop the runner writes nothing (it only reads the list, looks and
     # sleeps), so no exit can interrupt one of its writes; the suite's own progress line is written by
     # the job itself, whose children are all waited for in the foreground.
-    # _run_at is this run's own clock when the suite launched, read before SECONDS is reset, so its
-    # progress line can say how long the whole run has been going.
-    ( _run_at="$SECONDS"; SECONDS=0
+    # _run_at is the run clock's reading when the suite launched; its progress line says how long
+    # the whole run has been going from RUN_CLOCK_BEGAN, on the same clock.
+    ( run_clock; _run_at="$_rc_now"
       [ -z "$GHR_CHECK" ] || ghr_arm "$suite" "$WORK/$idx.ghrec"
       HOOK_TESTS_SLOTS="${LANES[$lane]}" bash "$suite" > "$WORK/$idx.out" 2>&1; _src=$?
       # Less any time it said it spent waiting for a lock another run held (#1297): that is the
       # other run's cost, and recorded as this suite's it would set launch order and the slowest
       # list by how busy the machine was rather than by the suite (L323). Never below zero.
-      _spent="$SECONDS"
+      # Empty when the run clock could not be read at either end, which leaves the suite not measured.
+      # _elapsed stays the whole time since it started, for the line naming a suite that was stopped.
+      run_clock_since "$_run_at"; _spent="$_rc_since"; _elapsed="$_rc_since"
       if [ -n "${HOOK_TESTS_SUITE_SECONDS:-}" ]; then
         _ss_k="$(suite_key "$suite")"
         if [ -n "$_ss_k" ] && [ -f "$HOOK_TESTS_SUITE_SECONDS/$_ss_k" ]; then
@@ -2008,7 +2020,9 @@ LIVECOPY
       _waited="${_waited#SUITE-LOCK-WAITED }"
       case "$_waited" in
         ''|*[!0-9]*) ;;
-        *) if [ "$_waited" -ge "$_spent" ]; then _spent=0; else _spent=$(( _spent - _waited )); fi ;;
+        # Nothing to take it from when the suite was not measured.
+        *) if [ -z "$_spent" ]; then :
+           elif [ "$_waited" -ge "$_spent" ]; then _spent=0; else _spent=$(( _spent - _waited )); fi ;;
       esac
       printf '%s' "$_spent" > "$WORK/$idx.sec"
       # A suite STOPPED AT ITS OWN WALL CLOCK is named now, not only in the report (claude-config#1901).
@@ -2018,7 +2032,7 @@ LIVECOPY
       # name, so a suite whose output merely quotes the wording is not named for it.
       _stopped="$(grep -E "^(FAIL|STOPPED, UNMEASURED): $(basename "$suite" | sed 's/[.[\*^$]/\\&/g') ran past its own wall clock of [0-9]+s and was stopped" "$WORK/$idx.out" 2>/dev/null | sed -n '1s/.*ran past its own wall clock of \([0-9][0-9]*\)s.*/\1/p')"
       if [ -n "$_stopped" ]; then
-        printf 'run-all-tests: STOPPED %s ran past its own wall clock of %ss and was stopped, %ss after it started. Named now, while other suites may still be running; its verdict is printed with the rest.\n' "$(basename "$suite")" "$_stopped" "$SECONDS"
+        printf 'run-all-tests: STOPPED %s ran past its own wall clock of %ss and was stopped after it ran for %s. Named now, while other suites may still be running; its verdict is printed with the rest.\n' "$(basename "$suite")" "$_stopped" "$(run_clock_words "$_elapsed")"
       fi
       # The load the moment it finished, read for every suite because a failure is only known once
       # its output is judged below, by which time the moment has passed (claude-config#1083).
@@ -2036,7 +2050,8 @@ LIVECOPY
         _done_n=$(( _done_n + 1 ))
         [ "$_done_n" -le "$ran" ] || { _done_n='?'; break; }
       done
-      progress_line "$_done_n" "$ran" "${suite##*/}" "$_src" "$(( _run_at + SECONDS ))" ) < /dev/null &
+      run_clock_since "$RUN_CLOCK_BEGAN"
+      progress_line "$_done_n" "$ran" "${suite##*/}" "$_src" "$_rc_since" ) < /dev/null &
     lane_pid[$lane]=$!
     # The share it was granted, kept beside its time, because its time means nothing without it: a
     # suite that divides its work by its share measures a fraction of its ordinary time in lane 1
@@ -2477,8 +2492,13 @@ run-all-tests: this suite left no exit status, so it was killed or never started
         if [ "$_fl_left" -le 0 ]; then
           _fl_skip=" (not rechecked: $DEADLINE_WHAT leaves no time to run it again)"
         else
-          _fl_stop_at=$(( SECONDS + _fl_left ))
+          if run_clock; then _fl_stop_at=$(( _rc_now + _fl_left )); else _fl_skip=" (not rechecked: the run clock could not be read, so the recheck's wait could not be timed, nor $DEADLINE_WHAT kept)"; fi
         fi
+      fi
+      # The recheck's own limit is on the run clock too, so with no reading it is not started: a
+      # limit counted from nothing would stop it at once, and read as it running too long.
+      if [ -z "$_fl_skip" ] && [ "$FLAKE_RECHECK" = "1" ] && ! run_clock; then
+        _fl_skip=" (not rechecked: the run clock could not be read, so the recheck's wait could not be timed)"
       fi
       if [ -n "$_fl_skip" ]; then
         _flake="$_fl_skip"
@@ -2504,20 +2524,25 @@ run-all-tests: this suite left no exit status, so it was killed or never started
         # cannot read them as repeating. The end line gives the exit status, never FLAKY: that is
         # decided below from the recheck's whole output (L11).
         rechecks=$(( rechecks + 1 ))
-        progress_say "flake recheck $rechecks started" "$SECONDS" "$name allowed up to ${_fl_max}s"
+        run_clock_since "$RUN_CLOCK_BEGAN"
+        progress_say "flake recheck $rechecks started" "$_rc_since" "$name allowed up to ${_fl_max}s"
         # Nothing is written while it runs (the loop below only looks and sleeps), and it is reaped on
         # both paths before the next line is, so its exit cannot interrupt a write (L1035, #1989).
         ( HOOK_TESTS_FLAKE_RECHECK=0 SUITE_LOCK_WAIT=0 bash "$suite" > "$WORK/$((idx - 1)).recheck" 2>&1; _fl_rc=$?; exit "$_fl_rc" ) < /dev/null &
         _fl_pid=$!
-        # Both limits on one clock, SECONDS, in seconds: whichever comes first ends the wait, and
+        # Both limits on one clock, run_clock, in seconds: whichever comes first ends the wait, and
         # the poll only decides how often that is looked at (#1901).
-        _fl_began="$SECONDS"
-        _fl_cut=$(( _fl_began + _fl_max ))
+        # A reading that fails ends the wait (run_clock has said why) and is named as the reason it
+        # was stopped, since no limit was measured to have passed.
+        _fl_unread=0; _fl_began=""; _fl_cut=""
+        if run_clock; then _fl_began="$_rc_now"; _fl_cut=$(( _fl_began + _fl_max )); else _fl_unread=1; fi
         _fl_by_deadline=0
-        if [ -n "$_fl_stop_at" ] && [ "$_fl_stop_at" -lt "$_fl_cut" ]; then
+        if [ "$_fl_unread" -eq 0 ] && [ -n "$_fl_stop_at" ] && [ "$_fl_stop_at" -lt "$_fl_cut" ]; then
           _fl_cut="$_fl_stop_at"; _fl_by_deadline=1
         fi
-        while pid_not_gone "$_fl_pid" && [ "$SECONDS" -lt "$_fl_cut" ]; do
+        while [ "$_fl_unread" -eq 0 ] && pid_not_gone "$_fl_pid"; do
+          run_clock || { _fl_unread=1; break; }
+          [ "$_rc_now" -lt "$_fl_cut" ] || break
           sleep "$FLAKE_RECHECK_POLL"
         done
         if pid_not_gone "$_fl_pid"; then
@@ -2531,15 +2556,21 @@ run-all-tests: this suite left no exit status, so it was killed or never started
           # Reaped here, before the line below, or its exit lands while that line is being written and
           # bash 3.2 cuts the write short (L1035, #1989). After a KILL the wait returns at once.
           wait "$_fl_pid" 2>/dev/null || true
-          progress_say "flake recheck $rechecks stopped" "$SECONDS" "$name still running after $(( SECONDS - _fl_began ))s"
-          if [ "$_fl_by_deadline" -eq 1 ]; then
-            _flake=" (recheck stopped after $(( SECONDS - _fl_began ))s, so this report is printed before $DEADLINE_WHAT)"
+          run_clock_since "$_fl_began"; _fl_took="$(run_clock_words "$_rc_since")"
+          run_clock_since "$RUN_CLOCK_BEGAN"
+          progress_say "flake recheck $rechecks stopped" "$_rc_since" "$name still running after $_fl_took"
+          if [ "$_fl_unread" -eq 1 ]; then
+            _flake=" (recheck stopped: the run clock could not be read while it ran, so how long it ran is not measured and its limit could not be kept)"
+          elif [ "$_fl_by_deadline" -eq 1 ]; then
+            _flake=" (recheck stopped after $_fl_took, so this report is printed before $DEADLINE_WHAT)"
           else
-            _flake=" (recheck timed out after $(( SECONDS - _fl_began ))s, its allowance of ${_fl_max}s)"
+            _flake=" (recheck timed out after $_fl_took, its allowance of ${_fl_max}s)"
           fi
         else
           wait "$_fl_pid"; _fl_rc=$?
-          progress_say "flake recheck $rechecks ended" "$SECONDS" "$name exited $_fl_rc after $(( SECONDS - _fl_began ))s"
+          run_clock_since "$_fl_began"; _fl_took="$(run_clock_words "$_rc_since")"
+          run_clock_since "$RUN_CLOCK_BEGAN"
+          progress_say "flake recheck $rechecks ended" "$_rc_since" "$name exited $_fl_rc after $_fl_took"
           _fl_out="$(cat "$WORK/$((idx - 1)).recheck" 2>/dev/null)"
           _fl_holder="$(suite_lock_holder "$_fl_out")"
           if [ "$_fl_rc" -eq 0 ] && suite_output_clean "$_fl_out"; then
@@ -2872,16 +2903,46 @@ fi
 # On 2026-11-25 the deal of run 45648140157 came from a run of the night before, made before two
 # suite splits merged, and put the sync suite at 777 seconds while the same run measured it at 328.
 #
-# The limit is read from lib/suite-deadline.sh, its one home, never copied here. Every real suite
-# arms that default or a longer limit of its own (the sync suite's halves), so a suite under half
-# the default is under half its own. A run on a Mac is never judged: it deals nothing, and its
+# The limit is the one this run armed every suite with: SUITE_WALL_TIMEOUT when the run sets it,
+# otherwise the default read from lib/suite-deadline.sh, its one home, never copied here, and either
+# times SUITE_WALL_SCALE when the run sets that. Every real
+# suite arms that limit or a longer one of its own (the sync suite's halves), so a suite under half
+# of it is under half its own. A run on a Mac is never judged: it deals nothing, and its
 # figures move with the machine's load (L294), so a red there would only stop the sync.
 if [ -n "$dealt_part" ] && [ "$ran" -gt 0 ]; then
   SUITE_COST_PERCENT=50
   _cl_lib="$SELF_DIR/lib/suite-deadline.sh"
-  _cl_limit="$(sed -n 's/^SUITE_WALL_DEFAULT=\([0-9][0-9]*\)$/\1/p' "$_cl_lib" 2>/dev/null)"
-  if ! _cl_limit="$(whole_above_zero "$_cl_limit")"; then
-    echo "SUITE COST NOT JUDGED: the wall limit could not be read from $_cl_lib (no SUITE_WALL_DEFAULT=<seconds> line), so no suite of this part was held to $SUITE_COST_PERCENT percent of it."
+  _cl_from=""
+  # SUITE_WALL_TIMEOUT, when set, is the limit every suite of this run was armed with in place of the
+  # default, so it is the limit judged.
+  if [ -n "${SUITE_WALL_TIMEOUT+set}" ]; then
+    _cl_limit="$SUITE_WALL_TIMEOUT"; _cl_from=" SUITE_WALL_TIMEOUT sets for this run"
+  else
+    _cl_limit="$(sed -n 's/^SUITE_WALL_DEFAULT=\([0-9][0-9]*\)$/\1/p' "$_cl_lib" 2>/dev/null)"
+  fi
+  # SUITE_WALL_SCALE, when set, multiplies every suite's limit in this run, the one above included
+  # (the nightly run at a shifted clock, whose preload slows every suite), so the limit judged is
+  # the product.
+  _cl_scale_bad=""
+  if [ -n "${SUITE_WALL_SCALE+set}" ]; then
+    if ! _cl_scale="$(whole_above_zero "$SUITE_WALL_SCALE")"; then
+      _cl_scale_bad=1
+    elif _cl_base="$(whole_above_zero "$_cl_limit")"; then
+      if [ -n "$_cl_from" ]; then _cl_from=", SUITE_WALL_TIMEOUT's ${_cl_base}s"; else _cl_from=", the default ${_cl_base}s"; fi
+      _cl_from="$_cl_from times the SUITE_WALL_SCALE of $_cl_scale this run sets"
+      _cl_limit=$(( _cl_base * _cl_scale ))
+    fi
+  fi
+  if [ -n "$_cl_scale_bad" ]; then
+    echo "SUITE COST NOT JUDGED: SUITE_WALL_SCALE='$SUITE_WALL_SCALE' multiplies every suite's wall limit in this run, and it is not a whole number above zero, so no suite of this part was held to $SUITE_COST_PERCENT percent of a limit."
+    failed=$((failed + 1))
+    failed_names="$failed_names suite-cost-ceiling"
+  elif ! _cl_limit="$(whole_above_zero "$_cl_limit")"; then
+    if [ -n "$_cl_from" ]; then
+      echo "SUITE COST NOT JUDGED: SUITE_WALL_TIMEOUT='$SUITE_WALL_TIMEOUT' arms every suite of this run, and it is not a whole number of seconds above zero, so no suite of this part was held to $SUITE_COST_PERCENT percent of a limit."
+    else
+      echo "SUITE COST NOT JUDGED: the wall limit could not be read from $_cl_lib (no SUITE_WALL_DEFAULT=<seconds> line), so no suite of this part was held to $SUITE_COST_PERCENT percent of it."
+    fi
     failed=$((failed + 1))
     failed_names="$failed_names suite-cost-ceiling"
   else
@@ -2906,9 +2967,9 @@ if [ -n "$dealt_part" ] && [ "$ran" -gt 0 ]; then
       _ci=$((_ci + 1))
     done
     if [ "$_cl_n" -gt 0 ]; then
-      echo "run-all-tests: cost ceiling ${_cl_ceil}s ($_cl_of ${_cl_limit}s wall limit): $_cl_n of $ran suite(s) of this part measured, the slowest $_cl_topname at ${_cl_top}s."
+      echo "run-all-tests: cost ceiling ${_cl_ceil}s ($_cl_of ${_cl_limit}s wall limit$_cl_from): $_cl_n of $ran suite(s) of this part measured, the slowest $_cl_topname at ${_cl_top}s."
     else
-      echo "run-all-tests: cost ceiling ${_cl_ceil}s ($_cl_of ${_cl_limit}s wall limit): 0 of $ran suite(s) of this part measured, so none was judged."
+      echo "run-all-tests: cost ceiling ${_cl_ceil}s ($_cl_of ${_cl_limit}s wall limit$_cl_from): 0 of $ran suite(s) of this part measured, so none was judged."
     fi
     # Named, never passed as zero and never failed: a suite that left no result line, or no time, has
     # no cost this run can vouch for, and its own verdict above already says why (L90, L411).

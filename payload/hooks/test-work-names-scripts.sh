@@ -184,6 +184,50 @@ r = subprocess.run(["gh", "issue", "comment", "5", "--repo", "danwright-test/pub
 sys.exit(r.returncode)'
 check "the real gh's own failure comes back as its exit code, not the guard's: rc=$rc" [ "$rc" -eq 4 ]
 
+# claude-config#4852: the personal MacBook's own projects.local.txt lists the repository its posts
+# go to, and is not a list of work names. A script's post there goes through, and the guard adds
+# nothing to the call's error output, which a script may capture together with gh's own answer.
+PROJECTS_KEPT="$PROJECTS"
+mkdir -p "$WORK/local-list"
+PROJECTS="$WORK/local-list/CLAUDE.md"
+printf '%s' '## Projects
+
+On Daniels-MacBook-Pro-2 (personal MacBook):
+- Its projects are listed in that Mac'"'"'s own projects.local.txt, which the sync never carries.
+
+On Dans-MacBook-Pro:
+- Its projects are work repositories, so they are listed in that Mac'"'"'s own @projects.local.txt instead.
+
+## Writing Style
+' > "$PROJECTS"
+CAPTURED_POST='import subprocess, sys
+r = subprocess.run(["gh", "issue", "comment", "5", "--repo", "danwright-test/public-notes", "--body", "clean"], capture_output=True, text=True)
+sys.stdout.write("OUT[" + r.stdout.strip() + "]ERR[" + r.stderr.strip() + "]")
+sys.exit(r.returncode)'
+printf 'Mac: Daniels-MacBook-Pro-2\n- `~/Apps/public-notes`: this repository\n' > "$WORK/local-list/projects.local.txt"
+guard "$CAPTURED_POST"
+check "#4852 with the personal MacBook's list, a script's post to that repository goes through: rc=$rc $out" [ "$rc" -eq 0 ]
+check "#4852 and is posted by the real gh" has "$(cat "$CALLS")" "POST|issue comment 5 --repo danwright-test/public-notes --body clean"
+check "#4852 and the guard writes nothing into the call's error output: $out" has "$out" "]ERR[]"
+printf -- '- `~/Apps/public-notes`: this repository\n' > "$WORK/local-list/projects.local.txt"
+WORK_NAMES_HOST=Daniels-MacBook-Pro-2 guard "$CAPTURED_POST"
+check "#4852 with a list that does not say which Mac it lists, the same post goes through: rc=$rc $out" [ "$rc" -eq 0 ]
+check "#4852 and the guard writes nothing into the call's error output there either: $out" has "$out" "]ERR[]"
+printf 'Mac: Dans-MacBook-Pro\n- `~/Apps/Lanternwick`: a work app\n' > "$WORK/local-list/projects.local.txt"
+guard 'import subprocess, sys
+r = subprocess.run(["gh", "issue", "comment", "5", "--repo", "danwright-test/public-notes", "--body", "from the Lanternwick checkout"])
+sys.exit(r.returncode)'
+check "#4852 (control) the work MacBook's list is read by the guard on gh, and a project on it refused: rc=$rc $out" [ "$rc" -ne 0 ]
+check "#4852 and never posted" not_posted
+printf -- '- `~/Apps/Lanternwick`: a work app\n' > "$WORK/local-list/projects.local.txt"
+WORK_NAMES_HOST=Dans-MacBook-Pro guard 'import subprocess, sys
+r = subprocess.run(["gh", "issue", "comment", "5", "--repo", "danwright-test/public-notes", "--body", "from the Lanternwick checkout"])
+sys.exit(r.returncode)'
+check "#4852 on the work MacBook the guard on gh reads a list with no line, and refuses a project only it holds: rc=$rc $out" [ "$rc" -ne 0 ]
+check "#4852 and never posted" not_posted
+rm -f "$WORK/local-list/projects.local.txt"
+PROJECTS="$PROJECTS_KEPT"
+
 guard 'import subprocess, sys
 r = subprocess.run(["gh", "api", "-X", "PATCH", "repos/danwright-test/public-notes/issues/7", "-f", "body=the Zephyr board"])
 sys.exit(r.returncode)'

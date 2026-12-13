@@ -1099,7 +1099,7 @@ that is added both fail until this table is updated.
 | 2 seconds | `SUITE_POLL_INTERVAL=2` | How finely the suite's watchdog notices a run has stopped, and how long the SUITE_SLOW_IN seam pauses in a section | One number rather than two, because these only mean anything relative to each other: the pause exists to keep a run moving faster than the watchdog can call it stopped, and they were two constants three hundred lines apart. Neither deadline is affected, both being read off a clock, so what this sets is the smallest stall the suite can STAGE. Unchanged from the constants it replaces, so a production run polls exactly as it did. The three sections that prove the deadlines set it to a tenth and scale their bounds with it, which took #152 from 35 to 13 seconds of section time measured 2026-08-30, proved by #152 | 2026-08-30 |
 | 0.1 seconds | `SYNC_POLL_INTERVAL=0.1` | How finely claude-sync notices that the hook suite runner it started has ended, and that a held sync lock has been released | Beside a hook suite measured between 220 and 441 seconds, the difference between this and the two seconds it replaces is invisible, and the granularity was never load bearing. It is the whole cost in the test suite, where real pulls run against a stub runner that returns in milliseconds: measured 2026-08-30, a pull noticed such a runner 306ms after it finished against 4,203ms at a four second poll. No deadline moves with it, both being measured against the clock, which had to be made true of the lock's own ceiling in the same change because that one was counting turns of its loop, proved by #205 | 2026-08-30 |
 | 1 nested run | `SUITE_MAX_DEPTH=1` | The suite's own depth allowance | Every place the suite spawns itself is one level down and nothing in it legitimately needs a run nested two deep, proved by #34 | 2026-08-17 |
-| 20 minutes | `SUITE_WALL_DEFAULT=1200` in hooks/lib/suite-deadline.sh, the limit every suite arms with, overridden for one run by `SUITE_WALL_TIMEOUT` | Any suite, started directly or by the runner, is stopped as hung, and everything it started is killed | One number for all of them, derived from the slowest suite that takes it. Measured 2026-09-18 on this Mac: test-run-all-tests.sh, the slowest of those, took 89 seconds alone at load 6 and 70 to 76 seconds with three copies at once at load 25. Re-read 2026-09-19 from the runner's own timings store (~/.cache/claude-config/suite-timings), where the slowest suite armed with this default is test-run-all-tests.sh at 90 seconds and the next is test-subagent-issue-harvest.sh at 62, so every other suite has more headroom still. The worst slowdown on record is 5.6x, the sync suite's 348 seconds idle against 1943 at load 160 to 188 on 2026-08-22, which would put the slowest of these near 500 seconds, so the limit is 13x its idle time and 2.4x that worst case. Before this only one suite had a bound at all, and 152 copies of that one were found at zero CPU the day it was measured, the oldest seven hours old. tests/test-claude-sync.sh is the one suite that does NOT take this default: it legitimately runs for 1943 seconds under load, so it arms at its own `SUITE_TIMEOUT` plus 60 seconds, which is 30 of its watchdog's 2 second polls, so the watchdog that can name the section it stopped in is always the one that speaks at the ceiling, proved by #444 | 2026-09-19 |
+| 20 minutes | `SUITE_WALL_DEFAULT=1200` in hooks/lib/suite-deadline.sh, the limit every suite arms with, overridden for one run by `SUITE_WALL_TIMEOUT` and multiplied for one run by `SUITE_WALL_SCALE` (2 in the nightly run at a shifted clock) | Any suite, started directly or by the runner, is stopped as hung, and everything it started is killed | One number for all of them, derived from the slowest suite that takes it. Measured 2026-09-18 on this Mac: test-run-all-tests.sh, the slowest of those, took 89 seconds alone at load 6 and 70 to 76 seconds with three copies at once at load 25. Re-read 2026-09-19 from the runner's own timings store (~/.cache/claude-config/suite-timings), where the slowest suite armed with this default is test-run-all-tests.sh at 90 seconds and the next is test-subagent-issue-harvest.sh at 62, so every other suite has more headroom still. The worst slowdown on record is 5.6x, the sync suite's 348 seconds idle against 1943 at load 160 to 188 on 2026-08-22, which would put the slowest of these near 500 seconds, so the limit is 13x its idle time and 2.4x that worst case. Before this only one suite had a bound at all, and 152 copies of that one were found at zero CPU the day it was measured, the oldest seven hours old. tests/test-claude-sync.sh is the one suite that does NOT take this default: it legitimately runs for 1943 seconds under load, so it arms at its own `SUITE_TIMEOUT` plus 60 seconds, which is 30 of its watchdog's 2 second polls, so the watchdog that can name the section it stopped in is always the one that speaks at the ceiling, proved by #444 | 2026-09-19 |
 | 5 syncs | `SYNC_MOD_CHECK_TIMEOUTS_TO_NOTIFY=5` | A mod whose `claude plugin validate` was stopped at `SYNC_CLAUDE_CHECK_TIMEOUT` on this many syncs in a row notifies, once per run of them; fewer are said as could not check in the output and in status, and notify nobody | Read from this Mac's whole sync log on 2026-11-26 (2.7 MB, 2026-09-09 to 2026-11-26): 677 runs in which the mod check ran (an apply, or a logged time out), 41 of them with a time out, which formed 43 runs of time outs for one mod: 33 of one sync, 9 of two, and one of four (mod-kit, 6:40 PM to 8:14 PM ET on 2026-11-25, at a load average near 60). 5 is the smallest number none of them reached, so not one measured slow answer would have notified, while a check that never finishes is heard after five syncs that check: the run of four took an hour and a half on a busy evening, and the log averages about nine such syncs a day. The count only grows on syncs that check, so a quiet day stretches it, which is the price of not notifying on load, proved by #3759 | 2026-11-26 |
 | 30 seconds | `SYNC_CLAUDE_CHECK_TIMEOUT=30` | One `claude plugin list` or `claude plugin validate` asked about the mods is stopped, and the pull says the mods could not be checked | Measured 2026-10-03 on this Mac, three runs each: `plugin list --json` took 0.37 to 0.40 seconds and `plugin validate` 0.31 to 0.44, so this is about 70x the slowest. The check runs under the sync lock on the watcher's and the timer's path, so the cost of waiting too long is every sync behind a hung claude (a login prompt, a self update), while a slow first launch still fits inside it, proved by #606 | 2026-10-03 |
 | 30 seconds | `SYNC_SCRATCH_DU_TIMEOUT=30` | A `du` sizing abandoned scratch is stopped and the size is reported as not known | Measured 2026-09-18 on this Mac: one `du` over 792 flat scratch items holding 950 MB in 12,124 entries took 0.2 seconds, so this is 150x that, and the 1,139 items and 1.4 GB the pile left would be under a second at the same rate. A `du` still going at 30 seconds is reading a tree something is writing, and the four found that day had run 23 to 51 minutes, proved by #444 | 2026-09-18 |
@@ -2034,6 +2034,44 @@ prose. The domain rule tries every way of putting one or two hyphens back into t
 hashes, so the login is never written down. `tests/test-work-names-tree.sh` reads the real block,
 printing only its count, so an edit to CLAUDE.md that breaks it fails a suite before it is
 installed rather than refusing every public write on both Macs.
+
+Whose list a Mac's own file is (#4852). Since #4845 each Mac keeps a `projects.local.txt`, and the
+personal MacBook's lists that Mac's own projects, this repository among them. `work_mac_projects`
+read whichever file was beside the CLAUDE.md as the work MacBook's, so on the personal MacBook the
+gate took this repository's own name for a work name and refused every post to it, with the name
+only in `--repo`. The file now says which Mac it lists, on a line `Mac: <short hostname>`:
+`lib/write-project-list-local.sh` writes it, and adds it above everything an older file held, with
+nothing else changed. `check-project-list.sh` never writes it: a check that rewrote the file it
+inspects would be run by somebody only looking, so it reads a file with no line as this Mac's own,
+checks its entries and says the writer adds the line. The scanner reads a file's entries as
+work names only where that line names the work MacBook. A file naming another Mac, or whose lines
+do not name one Mac, is not read on any Mac, and the check gives it its own exit code. A file with
+no line was written before the line existed, on the Mac it is on, since the sync never carries it.
+So it is the one case judged by the Mac the scanner runs on, asked of `lib/this-mac.sh`: on the
+work MacBook it is read, and anywhere else, or where the name cannot be read, it is not. Without
+that, the work MacBook would pass the names only its file holds from the day this is installed
+until somebody ran the writer there. The two readers of the line, `pl_list_mac` for the check and
+the writer and `list_mac` for the scanner, are held to one answer by the case "both readers of the
+Mac line say" in `test-write-project-list-local.sh`, for the shapes it lists. The scanner says on
+stderr which of these it did. `WORK_NAMES_HOST` sets that Mac for a suite and is believed only under
+`HOOK_TESTS_RUNNING=1`, so no case depends on the Mac it runs on. Two names the
+work MacBook's file gives are still not work names: a project the public CLAUDE.md lists under
+another Mac, which is public already, and the repository a gh call posts to (`posting_to`), since
+that Mac's list holds a checkout of this repository. Only a name that list alone gave is left out,
+so neither lets through a name that the hashes, the work repository list, the registry or the work
+MacBook's block in the public file holds; the hashes and the work repository list each have a
+check of that in `test-work-names-publish.sh`. `lib/posted-text-scan.py` applies the same
+`posting_to` to the repository it scans, since text already posted there names it
+(`test-posted-text-scan.sh`). The message checks do too: `--work-repos` takes the repository the
+messages belong to as `--posted-to`, which `check-work-names-merge.sh` hands it from the pull
+request's own address and `lib/work-names-messages.sh` from the last part of the checkout's origin
+(the name alone, since the address can hold a credential). With none handed in nothing is left
+out (`test-work-names.sh`, `test-check-work-names-merge.sh`). So every reader of the work
+MacBook's own list asks one rule about the repository its text belongs to. The writer refuses on a
+Mac whose
+projects the public CLAUDE.md lists today, which keeps no file of its own. The guard on gh does not
+print the scanner's sentence: its error output belongs to the calling script, which may capture it
+with gh's answer.
 
 GitHub writes made inside a script (#2183). On 2026-11-03 a scrub made 239 GitHub edits as gh calls
 inside a Python script, and the gate judged none of them: a PreToolUse hook sees the Bash command,
@@ -5567,3 +5605,50 @@ no one pull request to read (two merges in one command, an API merge nothing can
 holding several checkouts), so those are not asked there and the notice does not name them. And
 a gate that could not load `lib/merge-first-words.sh` goes on under the override with a filter of
 its own, saying nothing of the missing file.
+
+## Every receive names the branch it takes in, and none runs git pull (#4986)
+
+Two runs at once in `tests/test-sync-send-pr.sh` both stopped on CI with `fatal: Cannot rebase
+onto multiple branches`, on #4903 and #4974 (run 48858362506), and passed on the personal MacBook.
+git says that when a pull reads more than one line marked for merge. A pull reads them from
+FETCH_HEAD, which every fetch in the clone empties and then appends to, so a second fetch running at
+the same moment leaves two lines there; a bare `git pull` also reads them from
+`branch.<name>.merge`, where a second entry does the same. The sync ran two pulls: `pull --rebase
+--autostash origin <branch>` in `do_sync`, and a bare `pull --ff-only` in `pull_from_repo_or_die`.
+
+Both are now a fetch of `+refs/heads/<branch>:refs/remotes/origin/<branch>` with
+`--no-write-fetch-head`, then `rebase --autostash --fork-point refs/remotes/origin/<branch>` or
+`merge --ff-only refs/remotes/origin/<branch>`. `--fork-point` is how the pull chose which commits
+to replay. The rebase onto the tested commit when the head is still being tested, and the
+`--onto` rebase in `adopt_sent_over_untested`, already named their base. So every rebase and
+fast forward the sync runs names its base, and reads nothing else to choose it. `tests/test-sync-named-upstream.sh`
+plants a second `branch.main.merge` and a hook that adds a second line marked for merge to
+FETCH_HEAD whenever a ref transaction commits, checks a plain `git pull` in that clone is refused
+both ways, then walks a typed pull, a sync, a tick onto a tested commit and the tick that adopts.
+Against the two pulls, the checks for a typed pull, a sync and the tick that adopts failed with the
+CI's own words.
+
+What was and was not measured. The mechanism was reproduced on this Mac only; no Linux run was
+made. CI ran git 2.56.1 and this Mac 2.51.1, and the two versions' `builtin/fetch.c` and
+`builtin/pull.c` write and read FETCH_HEAD the same way. Which fetch overlapped on CI is not known.
+With every git call in that suite logged on this Mac, the runs at once were kept apart by the lock,
+and the one fetch made in a clone outside it was a run's own, after it let go of the lock and before
+it exited (`clear_behind_skips_if_caught_up`, from the exit trap), 1.1 seconds before the next run's
+first fetch. `status` fetches without the lock by design. Neither explains both runs failing in the
+same row, which both CI failures showed. `@{upstream}` is still read for counts, which takes the
+first `branch.<name>.merge` entry.
+
+Those fetches no longer leave anything for a pull. The end of run steps (the sent stamp, the stuck
+notice, then the fetch that asks whether the record of skipped sends can go) are one function,
+`end_of_run_records`, that runs once per run: `with_lock` calls it before it lets go of the lock,
+and the exit trap's call does nothing after that, so the trap runs it only for a run that leaves
+through `die`, which still holds the lock there. The stamp and the notice still come before that
+fetch, so they read the shared branch as the run last fetched it. `status` and `verify` keep taking
+no lock, since waiting on or being refused by a running sync would change what they are for, and
+their fetches now pass `--no-write-fetch-head`. What the status fetch still does is move
+`refs/remotes/origin/<branch>` to what the shared repo holds, the commit the receive's own fetch
+would take a moment later; git moves that ref only from the value the fetch read, so a slower fetch
+cannot put it back. The suite logs every fetch a sync, a status, a verify and a send held back while
+behind make in the clone, and checks each holds the lock or writes no FETCH_HEAD. A fetch of the
+shared branch that fails is said as the shared repo not being reached, never as git refusing to
+combine the two sides.

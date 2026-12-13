@@ -1399,8 +1399,18 @@ fi
   printf 'SUITE-RESULT passed=0 failed=1\n'
   exit 1
 }
-if [ "$SUITE_TIMEOUT" -gt 0 ]; then
-  suite_deadline_arm "$(( SUITE_TIMEOUT + 60 ))" || exit $?
+# A run that multiplies every wall limit (SUITE_WALL_SCALE, the nightly run at a shifted clock)
+# multiplies this suite's two deadlines too, since they are its limits. Arming multiplies the number
+# it is given, so it is given the one before the factor, and it takes the factor out of the
+# environment; the shards read the deadlines already multiplied, exported here.
+_sw_given="$SUITE_TIMEOUT"
+_sw_scale="$(suite_deadline_scale)" || exit $?
+if [ "$_sw_scale" -gt 1 ]; then
+  SUITE_TIMEOUT=$(( SUITE_TIMEOUT * _sw_scale )); SUITE_STALL_TIMEOUT=$(( SUITE_STALL_TIMEOUT * _sw_scale ))
+  export SUITE_TIMEOUT SUITE_STALL_TIMEOUT
+fi
+if [ "$_sw_given" -gt 0 ]; then
+  suite_deadline_arm "$(( _sw_given + 60 ))" || exit $?
 else
   suite_deadline_arm 0 || exit $?
 fi
@@ -2228,7 +2238,7 @@ esac
 # The SOURCE is part of the answer: a number that surprises somebody is only actionable once it
 # says who chose it (L11).
 if [ -n "${SUITE_PLAN_ONLY:-}" ]; then
-  printf 'SUITE-PLAN jobs=%s source=%s\n' "$SUITE_JOBS" "$_sj_src"
+  printf 'SUITE-PLAN jobs=%s source=%s timeout=%s stall=%s\n' "$SUITE_JOBS" "$_sj_src" "$SUITE_TIMEOUT" "$SUITE_STALL_TIMEOUT"
   exit 0
 fi
 # ---- what this run COST, in a unit the rest of the machine cannot move (claude-config#149) ----
@@ -12634,6 +12644,23 @@ _pl_def="$(_pl -u HOOK_TESTS_SLOTS -u SUITE_JOBS)"
 check "#136 with no grant and nothing asked for, the suite picks its own default" \
   "line_has \"\$_pl_def\" 'SUITE-PLAN' 'jobs=4' 'source=default'"
 
+# The nightly run at a shifted clock multiplies every wall limit by SUITE_WALL_SCALE (#4987), and
+# this suite's own two deadlines are its limits, so they take the same factor; unset, they are as
+# given. A part hands the factor on to the suite it starts, since arming takes it out of the
+# environment.
+_pl_wall="$(_pl -u SUITE_WALL_SCALE SUITE_TIMEOUT=1800 SUITE_STALL_TIMEOUT=480)"
+check "#4987 with no factor, the suite's two deadlines are as given" \
+  "line_has \"\$_pl_wall\" 'SUITE-PLAN' 'timeout=1800' 'stall=480'"
+_pl_wall="$(_pl SUITE_WALL_SCALE=2 SUITE_TIMEOUT=1800 SUITE_STALL_TIMEOUT=480)"
+check "#4987 a factor of 2 doubles both of the suite's deadlines, exactly" \
+  "line_has \"\$_pl_wall\" 'SUITE-PLAN' 'timeout=3600' 'stall=960'"
+_pl_wall="$(SUITE_PLAN_ONLY=1 SUITE_NO_LOCK=1 SUITE_DEPTH="$SUITE_CHILD_DEPTH" SCRIPT_SELF="$SCRIPT_SELF" SUITE_WALL_SCALE=2 SUITE_TIMEOUT=1800 SUITE_STALL_TIMEOUT=480 bash "${SCRIPT%/*}/tests/test-claude-sync-part2.sh" 2>&1)"
+check "#4987 ... and so do they when a part starts the suite" \
+  "line_has \"\$_pl_wall\" 'SUITE-PLAN' 'timeout=3600' 'stall=960'"
+_pl_wall="$(_pl SUITE_WALL_SCALE=two)"
+check "#4987 a factor that is not a whole number above zero is refused" \
+  "line_has \"\$_pl_wall\" \"SUITE_WALL_SCALE='two'\" 'not a whole number above zero'"
+
 _pl_grant="$(_pl -u SUITE_JOBS HOOK_TESTS_SLOTS=2)"
 check "#136 a grant from the runner decides how many shards run" \
   "line_has \"\$_pl_grant\" 'jobs=2' 'source=HOOK_TESTS_SLOTS'"
@@ -20258,7 +20285,7 @@ echo '{"hooks":{}}' > "$RT20H/settings.json"; printf '# rules\n' > "$RT20H/CLAUD
 rt20_src="$(cd "$(dirname "$SCRIPT")" && pwd)/payload/hooks"
 cp "$rt20_src/test-run-all-tests-real-tree.sh" "$rt20_src/run-all-tests.sh" "$RT20H/hooks/"
 python3 "$rt20_src/lib/install-hook-libs.py" "$rt20_src/lib" "$RT20H/hooks/lib" suite-deadline.sh suite-isolation.sh \
-  recorded-pid.sh repo-files.sh whole-number.sh load-average.sh checkout-root.sh >/dev/null \
+  recorded-pid.sh repo-files.sh whole-number.sh load-average.sh checkout-root.sh run-clock.sh >/dev/null \
   || bad "#2204 the runner's helpers could not be installed into the #2020 home"
 mkskill "$RT20H/skills/milestone/SKILL.md" 'a skill holding a suite'
 printf '#!/usr/bin/env bash\necho "SUITE-RESULT passed=1 failed=0"\n' > "$RT20H/skills/milestone/test-ms.sh"

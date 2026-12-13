@@ -80,11 +80,12 @@ Dan decided these three cases on 2026-12-02, and the guard carries each one out.
 - **Urgent** ("Patch first, deeper fix right after"): the patch ships under the guard's urgent
   pass. Once it is live the guard has you ask Dan about the deeper fix. "An urgent patch" below has
   the steps.
-- **Nobody at the prompt**, the session is in away or asleep mode or the run is headless ("Build as
+- **Nobody at the prompt**, the session is in asleep mode or the run is headless ("Build as
   asked, save the offer"): make the offer, so the bigger version is stored with its ceiling and
   every field from "Write the two versions", have the guard release the job, and build the version
   asked for. Say in the report Dan reads on his return that the bigger version waits as the
-  guard's question. "While Dan is away" below has the steps.
+  guard's question. "While Dan is away" below has the steps. A session at the prompt in away
+  mode gets no release until #5019 lands (Dan, 2026-12-11): ask him the picker there.
 - **Agents** ("Agents propose, you pick"): an agent makes an offer with the tool only when its
   brief asks for one. It then starts work on neither version, and hands the offer's id back in its
   report with both versions: the tool says the same, and only the main session asks Dan. "When an
@@ -288,13 +289,18 @@ What Dan does next decides what is recorded:
 
 - He chooses a version: that is the pick, written with which version you recommended.
 - He chooses "Explain in a page": nothing is picked and the offer still waits. The guard writes a
-  page explaining the two versions from the offer on record and tells you where it is. Publish
-  that file as it is, as a private artifact, with the Artifact tool, open the published page for
-  him with that tool's open action, and then make the same call again. With no Artifact tool, open
-  the file in Chrome with the command the guard gives. Change nothing in the file and write no page
-  of your own for the offer: the guard refuses a publish of that file once it is changed, and
-  writes it again. Where the guard says the page could not be made, tell him so in one line,
-  explain the two versions in your own words, and make the same call again.
+  page explaining the two versions from the offer on record, and tells you where it is and how to
+  publish it with the tool this session has: the Artifact tool, or a claude-artifacts tool where
+  the session has those in its place, with the title and the text it hands you. Publish the page
+  exactly as told, as a new private artifact, by itself. Open nothing and run no command on the
+  link: a publish shows him the page, and where it does not, the link in your reply does. Change
+  nothing in the page and write no page of your own for the offer: the guard refuses a publish
+  of it once it is changed, by whichever tool, and refuses any later edit, copy or republish of
+  the published page. Once the publish has come back, make the same call again. Where no publish
+  of the page came back (the session has no tool for it, the page could not be written, the
+  publish failed or was refused), the guard hands you another call: the same picker with a last
+  line saying the page was not shown and why, and no "Explain in a page" answer. Tell him in one
+  line and make that call, the only one the guard then takes for the offer.
 - He chooses "Look for a bigger version" on an offer with no bigger one: nothing is picked, the
   offer is closed and nothing is built on it. Look again and make a new offer.
 - He types an answer: nothing is recorded. Answer what he typed, then make the same call again.
@@ -372,8 +378,18 @@ and resuming this one in a new process (`claude --resume`), is what brings the g
 
 ## Before the first change
 
-The guard keeps a pass for each branch a job changes. Until its refusal is turned on (#4185) it
-only records: a change made with no pass is written to its log, and nothing is held. Put the pass
+The guard keeps a pass for each branch a job changes, and refuses a first change made with no
+pass (#4185): an Edit, Write, NotebookEdit, MultiEdit or Bash call that would change a file there
+does not run, and the refusal says which of the ways below to take before sending the call again.
+A job already under way when the guard arrived on a Mac (a branch with an open pull request, or
+with a commit in the 14 days before that came after any pull request of its that merged) has a
+pass of its own and is not held; an older branch, or one with no commit since its pull request
+merged, got none, and work picked up again on it needs a pass like any new job. A Mac the guard
+seeded before that rule keeps the passes it gave, one for every branch with commits of its own,
+so an old or merged branch there is not held. A
+reviewer's branch, a repository kept under a system temp folder (a session's scratchpad
+is one), and an agent's probe in a linked worktree on no branch are written down and never
+refused, though a push from that worktree with no pass is. Put the pass
 on record before the first change, from the main session. A dispatched agent makes one call of
 these, a claim with `issue` in place of `offer`, as "When an agent builds" says.
 
@@ -417,8 +433,10 @@ first. An exemption never replaces a claim, so under his pick carry on under the
 ## When an agent builds
 
 A dispatched agent cannot ask Dan anything, so the main session puts the agent's build under his
-pick before sending it, and the agent claims under that record. Until the guard's refusal is turned
-on (#4185) it only records here too: a change an agent makes with no pass is written to its log.
+pick before sending it, and the agent claims under that record. A change an agent makes with no
+pass is refused like any other (#4185), so every builder claims: one whose claim is refused, or
+whose brief names no picked version, builds nothing and hands both versions back. A build item
+gets a GitHub issue before its builder starts, since a dispatch that names no issue is refused.
 
 - **The main session records the dispatch.** Before sending a builder, load
   `mcp__bigger-is-better__dispatch` with ToolSearch, then call it with `issue`, the number of the
@@ -427,9 +445,10 @@ on (#4185) it only records here too: a change an agent makes with no pass is wri
     version the agent is sent to build. An offer he answered in another session is taken only
     where his pick already covers that issue, through `mcp__bigger-is-better__cover` (loaded
     with ToolSearch).
-  - `released`, the id of an offer this session released, only while Dan is away. The agent
-    builds the version he asked for and no more, and the bigger one waits as his picker. Once he
-    is back nothing is dispatched under it, even before he has answered it: ask him first.
+  - `released`, the id of an offer this session released, only while nobody can answer it: the
+    Mac asleep, or a session with nobody at the prompt. The agent builds the version Dan asked
+    for and no more, and the bigger one waits as his picker. Once he is at the prompt nothing is
+    dispatched under it, even before he has answered it: ask him first.
   - `urgent`, the id of the question kept for an urgent patch this session declared. The agent
     builds the patch and no more; the deeper fix waits for his pick. One patch is for one issue:
     the first dispatch under it names the issue, and another issue needs its own patch or an offer.
@@ -460,9 +479,14 @@ on (#4185) it only records here too: a change an agent makes with no pass is wri
   record no other way: claiming an offer, covering issues and declaring an exemption are the main
   session's.
 - **A reviewer is not judged.** A branch named as the orchestrate skill names a reviewer's,
-  `review/<pull request or issue number>-<round>-throwaway`, needs no dispatch and no claim. The
+  `review/<pull request or issue number>-<round>-throwaway`, any other branch whose name starts
+  with review and a slash, or any other branch whose name ends the same way, needs no dispatch
+  and no claim. The
   guard judges no change on it and writes one line to its log for each such branch in a session.
-- **Nobody at the prompt.** A session in away or asleep mode, or a headless run, makes the offer,
+  The same holds for a reviewer or probe agent in a linked worktree on no branch, but what it
+  changed there is not pushed with no pass: a push from that worktree is refused until the
+  job holds a pass, even once the worktree is put on a branch.
+- **Nobody at the prompt.** A session in asleep mode, or a headless run, makes the offer,
   releases it, and dispatches the builder under `released`. The builder claims as any builder
   does and builds the version asked for; the bigger version waits as a question for Dan's return.
   Once he is back, or once he has answered that question, nothing more is dispatched or claimed
@@ -523,15 +547,16 @@ it, and is asked with the input that call hands back; any other comes with the c
 
 ## While Dan is away
 
-The session is in away or asleep mode, or the run has nobody at the prompt. Nobody can answer a
-picker, and the job still goes ahead as it was asked for.
+The session is in asleep mode, or the run has nobody at the prompt. Nobody can answer a
+picker, and the job still goes ahead as it was asked for. Away mode with somebody at the prompt
+is not such a case until #5019 lands: the guard refuses a release there, so ask the picker.
 
 1. Make the offer first, with `mcp__bigger-is-better__offer`, as for any job. The guard stores it.
    Do not ask the picker.
 2. Load `mcp__bigger-is-better__release` with ToolSearch, then call it with `offer`, the id the offer tool gave, and `path`, the
    absolute path of a file or folder the job is about to change. The guard reads for itself whether
    anybody can answer: the session start's own word on whether somebody is at the prompt, then
-   scope modes for asleep and away. With Dan at the prompt it refuses, and you ask him.
+   scope modes for asleep. With Dan at the prompt it refuses, and you ask him.
 3. Build the version he asked for and nothing of the bigger one. A release is no pick of his: the
    offer still waits, and nothing built under a release counts as his choice of a version. Say in
    your report that the bigger version waits as the guard's question.

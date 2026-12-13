@@ -93,8 +93,8 @@ The spec, with paths resolved against the spec's own folder:
                                          direction Dan chose there, or the reason there was no such
                                          round. Given, the page says it and carries it in a block the
                                          bigger is better guard reads before it binds the pick to the
-                                         job (design_file.py --how-far). Left out, the design is written
-                                         as it always was, with a warning (claude-config#4183)
+                                         job (design_file.py --how-far). Required: a spec that leaves it
+                                         out is refused (claude-config#4183, #4185)
     }
 
 It writes NOTHING when it refuses, and refuses: a chrome that is not a captured one (no stand ins), a
@@ -117,10 +117,9 @@ source's, that names a frame for a decision exception or a decision for a frame 
 frame of another width or a decision of that id saying something else, a "notCarried" that is not a list
 of ids, a "carriedFrom" or "notCarried" naming an exception the source does not hold, or given with no
 "frozenFrom", an exception giving "carriedFromDesign" itself, which only this tool writes, and a "howFar"
-that is not one of its two shapes (design_file.read_how_far says which part). Exit 2 with the reason.
-
-It WARNS, and still writes, when the spec gives no "howFar": the design records neither its how far to
-go round nor a reason it had none.
+that is left out, since the design would record neither its how far to go round nor a reason it had
+none, or that is not one of its two shapes (design_file.read_how_far says which part). Exit 2 with the
+reason.
 """
 import html
 import json
@@ -297,14 +296,19 @@ def main(argv):
             design_file.read_requirements(requirements)
         except ValueError as err:
             fail(str(err))
-    # The how far to go round (claude-config#4183). Present and unreadable is refused rather than read
-    # as absent, as the two fields above are; absent is warned of once the design is written.
-    how_far = None
-    if "howFar" in spec:
-        try:
-            how_far = design_file.read_how_far(spec["howFar"])
-        except ValueError as err:
-            fail(str(err))
+    # The how far to go round (claude-config#4183). Absent is refused as unreadable is: the bigger is
+    # better guard refuses the first change of a job with no pass, and a design with no record gives
+    # it no pick to bind to the job (claude-config#4185).
+    if "howFar" not in spec:
+        fail('the spec gives no "howFar", so the design would record neither its how far to go round nor a reason it '
+             'had none, and nothing was written. Give "howFar" in the spec: the id of the bigger is better offer the '
+             'round was asked through and the direction Dan chose, {"offer": "<id>", "chose": "expected" or '
+             '"ambitious"}, or {"none": "<the reason>"}. Without it the guard has no pick to bind to this job, and '
+             "refuses the first change of the build.")
+    try:
+        how_far = design_file.read_how_far(spec["howFar"])
+    except ValueError as err:
+        fail(str(err))
 
     exceptions = spec.get("exceptions", [])
     if not isinstance(exceptions, list):
@@ -333,7 +337,7 @@ def main(argv):
         frames_block["kind"] = chrome["page"]
     # Sealed as its last line (claude-config#1524), so the design round guard lets the file be committed
     # under docs/design unasked while it is exactly what was written here, and holds any hand edit.
-    page = design_file.seal(render_page(spec, chrome, decisions, exceptions, frames, frames_block, template, variants, chromes, how_far))
+    page = design_file.seal(render_page(spec, chrome, decisions, exceptions, frames, frames_block, template, variants, how_far, chromes))
 
     # The decision map is held to check-decision-map.py's own rule, on the file as written, before it
     # is put where anyone can use it.
@@ -370,14 +374,6 @@ def main(argv):
         if named:
             print('make-settled: the decisions name Requirement %s, and the spec gives no "requirements", so the '
                   "page shows those numbers without their sentences" % ", ".join(named), file=sys.stderr)
-    if how_far is None:
-        # A warning and no refusal, so a design settled before the round existed is still written. It
-        # becomes a refusal with the bigger is better guard's own refusal at the first change, #4185.
-        print('make-settled: warning: this design is written, and %s and no reason it had none. Give "howFar" in the spec: '
-              'the id of the bigger is better offer the round was asked through and the direction Dan chose, '
-              '{"offer": "<id>", "chose": "expected" or "ambitious"}, or {"none": "<the reason>"}. Without '
-              "it the guard has no pick to bind to this job, and Dan is asked the two version question "
-              "again before the first change." % design_file.NO_HOW_FAR, file=sys.stderr)
     return 0
 
 
@@ -604,10 +600,9 @@ def requirement_anchors(numbers, taken):
 
 
 def how_far_parts(how_far, e):
-    """What the page says of the design's how far to go round and the block it carries it in, each empty
-    for a design that records none, so such a page is written exactly as it was (claude-config#4183)."""
-    if how_far is None:
-        return "", ""
+    """What the page says of the design's how far to go round and the block it carries it in. how_far is
+    the record as design_file.read_how_far gave it, the round's pick or the reason the design had no
+    such round: a spec that gives neither is refused before any page is written (claude-config#4185)."""
     if "none" in how_far:
         said = "How far to go: this design had no such round. %s" % closed(e(how_far["none"]))
     else:
@@ -619,10 +614,11 @@ def how_far_parts(how_far, e):
     return '<p class="dr-meta">%s</p>\n' % said, block
 
 
-def render_page(spec, chrome, decisions, exceptions, frames, frames_block, template, variants, chromes=None, how_far=None):
-    """The settled page. With chromes, a design in several captured pages (claude-config#1474): template
-    is {name: document}, each frame names its own, and the page lists each page once, with where it
-    was captured, under Frames. With how_far, the record of the design's how far to go round."""
+def render_page(spec, chrome, decisions, exceptions, frames, frames_block, template, variants, how_far, chromes=None):
+    """The settled page. how_far is the record of the design's how far to go round, which every settled
+    page carries. With chromes, a design in several captured pages (claude-config#1474): template is
+    {name: document}, each frame names its own, and the page lists each page once, with where it was
+    captured, under Frames."""
     e = lambda v: html.escape(str(v), quote=True)  # noqa: E731
     how_far_html, how_far_block = how_far_parts(how_far, e)
     requirements = spec.get("requirements")

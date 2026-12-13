@@ -315,16 +315,18 @@ check "#2112 (control) with that hash absent the same text passes, so the hit ca
 local_texts "" 'commit 1a2b3c4\0clean\n'
 check "#2112 no hash and no local file is refused, never read as clean (exit $text_rc): $text_out" [ "$text_rc" -eq 2 ]
 check "and says the project list lists no project: $text_out" has "$text_out" "lists no project"
-printf -- '- `~/Apps/Lanternwick`: a work app\n' > "$LOCALDIR/projects.local.txt"
+# The local file says which Mac it lists on a "Mac:" line (claude-config#4852), and these are the work
+# MacBook's.
+printf -- 'Mac: Dans-MacBook-Pro\n- `~/Apps/Lanternwick`: a work app\n' > "$LOCALDIR/projects.local.txt"
 local_texts "" 'commit 5d6e7f8\0Move it\n\nfrom the Lanternwick checkout\n'
 check "#2112 a project in the local file beside the CLAUDE.md is found with no hash (exit $text_rc): $text_out" [ "$text_rc" -eq 1 ]
 check "and never repeated: $text_out" lacks "$(printf '%s' "$text_out" | tr '[:upper:]' '[:lower:]')" "lanternwick"
 # claude-config#2190: the work MacBook's own shape, its local file listing the project spelled as an
 # organisation without its hyphens.
-printf -- '- `~/Apps/%s`: a work app\n' "$FAKE_PLAIN" > "$LOCALDIR/projects.local.txt"
+printf -- 'Mac: Dans-MacBook-Pro\n- `~/Apps/%s`: a work app\n' "$FAKE_PLAIN" > "$LOCALDIR/projects.local.txt"
 local_texts "" 'commit 5d6e7f8\0Move it\n\nthe %s notes are done\n' "$FAKE_PLAIN_LOWER"
 check "#2190 that project in the local file is refused as a plain word (exit $text_rc): $text_out" [ "$text_rc" -eq 1 ]
-printf 'nothing listed\n' > "$LOCALDIR/projects.local.txt"
+printf 'Mac: Dans-MacBook-Pro\nnothing listed\n' > "$LOCALDIR/projects.local.txt"
 local_texts "" 'commit 1a2b3c4\0clean\n'
 check "#2112 a local file listing nothing, with no hash, is refused (exit $text_rc): $text_out" [ "$text_rc" -eq 2 ]
 rm -f "$LOCALDIR/projects.local.txt"
@@ -334,13 +336,186 @@ check "and the six committed hashes are counted beside the list's four names: $t
 # claude-config#2626: what moved that count on the work MacBook, set here instead of found there. A
 # projects.local.txt beside the placed CLAUDE.md is read outside a test run, and its projects are
 # counted on top of the ten and found in a message.
-printf -- '- `~/Apps/Thistledown`: a work app\n- `~/Apps/Marrowgate`: another\n' > "$PLACED/projects.local.txt"
+printf -- 'Mac: Dans-MacBook-Pro\n- `~/Apps/Thistledown`: a work app\n- `~/Apps/Marrowgate`: another\n' > "$PLACED/projects.local.txt"
 local_texts unset 'commit 1a2b3c4\0clean\n'
 check "#2626 outside a test run the placed copy's own projects.local.txt is read (exit $text_rc): $text_out" [ "$text_rc" -eq 0 ]
 check "and its two projects are counted beside the ten: $text_out" has "$text_out" "12 work repository and owner names"
 local_texts unset 'commit 5d6e7f8\0Move it\n\nfrom the Thistledown checkout\n'
 check "#2626 and a project it lists is found in a message (exit $text_rc): $text_out" [ "$text_rc" -eq 1 ]
+# claude-config#4852: the same placed list saying it is the personal MacBook's. Its projects are not
+# work names, and the six committed hashes, the real set outside a test run, are counted all the same.
+printf -- 'Mac: Daniels-MacBook-Pro-2\n- `~/Apps/Thistledown`: an app\n- `~/Apps/Marrowgate`: another\n' > "$PLACED/projects.local.txt"
+local_texts unset 'commit 5d6e7f8\0Move it\n\nfrom the Thistledown checkout\n'
+check "#4852 outside a test run a list naming the personal MacBook is not read as work names (exit $text_rc): $text_out" [ "$text_rc" -eq 0 ]
+check "#4852 and the six committed hashes are still counted beside the list's four names, with none of the file's: $text_out" has "$text_out" "10 work repository and owner names"
 rm -f "$PLACED/projects.local.txt"
+
+# claude-config#4852: a projects.local.txt is on each Mac since #4845, and the personal MacBook's
+# lists that Mac's own projects, this repository among them. Read as work names, they made the
+# guard refuse every post naming this repository. So the list says which Mac it lists, on a line
+# "Mac: <name>", and its entries are work names only where that line names the work MacBook. A
+# list with no such line, one naming another Mac, or lines that do not name one Mac is not read, and
+# the scanner says why. The hashes cover the work MacBook's projects whatever the file says.
+LW_TEXT='commit 5d6e7f8\0Move it\n\nfrom the Lanternwick checkout\n'
+lower_out(){ printf '%s' "$text_out" | tr '[:upper:]' '[:lower:]'; }
+# A list with no line is judged by the Mac it is on, handed in here as WORK_NAMES_HOST, which the
+# scanner honors only under HOOK_TESTS_RUNNING=1, so no case depends on the Mac the suite runs on.
+printf -- '- `~/Apps/Lanternwick`: an app\n' > "$LOCALDIR/projects.local.txt"
+WORK_NAMES_HOST=Daniels-MacBook-Pro-2 local_texts "$OTHER_HASH" "$LW_TEXT"
+check "#4852 a local list that does not say which Mac it lists is not read as work names (exit $text_rc): $text_out" [ "$text_rc" -eq 0 ]
+check "#4852 and the scanner says why: $text_out" has "$text_out" 'has no "Mac:" line'
+check "#4852 and that the hashes still cover the work MacBook: $text_out" has "$text_out" "built in hashes still cover"
+check "#4852 and none of its entries is counted: $text_out" has "$text_out" "5 work repository and owner names"
+check "#4852 and the entry is never printed: $text_out" lacks "$(lower_out)" "lanternwick"
+printf -- 'Mac: Daniels-MacBook-Pro-2\n- `~/Apps/Lanternwick`: an app\n' > "$LOCALDIR/projects.local.txt"
+local_texts "$OTHER_HASH" "$LW_TEXT"
+check "#4852 a local list naming the personal MacBook is not read as work names (exit $text_rc): $text_out" [ "$text_rc" -eq 0 ]
+check "#4852 and the scanner says which Mac it names: $text_out" has "$text_out" "Daniels-MacBook-Pro-2, which is not the work MacBook"
+check "#4852 and the entry is never printed: $text_out" lacks "$(lower_out)" "lanternwick"
+printf -- 'Mac: Dans-MacBook-Pro\n- `~/Apps/Lanternwick`: a work app\n' > "$LOCALDIR/projects.local.txt"
+local_texts "$OTHER_HASH" "$LW_TEXT"
+check "#4852 (control) the same list naming the work MacBook is read, so the line is what decided (exit $text_rc): $text_out" [ "$text_rc" -eq 1 ]
+check "#4852 and nothing is said about a list that was read: $text_out" lacks "$text_out" "not read as work names"
+printf -- 'Mac: Dans-MacBook-Pro\nMac: Daniels-MacBook-Pro-2\n- `~/Apps/Lanternwick`: an app\n' > "$LOCALDIR/projects.local.txt"
+local_texts "$OTHER_HASH" "$LW_TEXT"
+check "#4852 two lines naming different Macs are not read as the work MacBook's (exit $text_rc): $text_out" [ "$text_rc" -eq 0 ]
+check "#4852 and the scanner says they do not name one Mac: $text_out" has "$text_out" "do not name one Mac"
+printf -- 'Mac: Dans-MacBook-Pro\nMac: Dans-MacBook-Pro\n- `~/Apps/Lanternwick`: a work app\n' > "$LOCALDIR/projects.local.txt"
+local_texts "$OTHER_HASH" "$LW_TEXT"
+check "#4852 the same line twice still names one Mac, so the list is read (exit $text_rc): $text_out" [ "$text_rc" -eq 1 ]
+# On the work MacBook itself a list with no line is that Mac's, written before the line existed, so
+# its entries are work names whether or not the writer has been run there to add the line. Only a
+# list with no line is judged by the Mac it is on: one naming another Mac,
+# or whose lines name no one Mac, stays unread there too.
+printf -- '- `~/Apps/Lanternwick`: a work app\n' > "$LOCALDIR/projects.local.txt"
+WORK_NAMES_HOST=Dans-MacBook-Pro local_texts "$OTHER_HASH" "$LW_TEXT"
+check "#4852 on the work MacBook a list with no line is read as work names (exit $text_rc): $text_out" [ "$text_rc" -eq 1 ]
+check "#4852 and the scanner says the list has no line and was read all the same: $text_out" has "$text_out" "were read as work names all the same"
+check "#4852 and the entry is never printed: $text_out" lacks "$(lower_out)" "lanternwick"
+WORK_NAMES_HOST=Dans-MacBook-Pro.lan.example.com local_texts "$OTHER_HASH" "$LW_TEXT"
+check "#4852 and under that Mac's longer network name too (exit $text_rc): $text_out" [ "$text_rc" -eq 1 ]
+WORK_NAMES_HOST="" local_texts "$OTHER_HASH" "$LW_TEXT"
+check "#4852 on a Mac whose name cannot be read a list with no line is not read as work names (exit $text_rc): $text_out" [ "$text_rc" -eq 0 ]
+check "#4852 and the scanner says the name could not be read: $text_out" has "$text_out" "which Mac this is could not be read"
+printf -- 'Mac: Daniels-MacBook-Pro-2\n- `~/Apps/Lanternwick`: an app\n' > "$LOCALDIR/projects.local.txt"
+WORK_NAMES_HOST=Dans-MacBook-Pro local_texts "$OTHER_HASH" "$LW_TEXT"
+check "#4852 on the work MacBook a list naming another Mac is still not read (exit $text_rc): $text_out" [ "$text_rc" -eq 0 ]
+printf -- 'Mac: Dans-MacBook-Pro\nMac: Daniels-MacBook-Pro-2\n- `~/Apps/Lanternwick`: an app\n' > "$LOCALDIR/projects.local.txt"
+WORK_NAMES_HOST=Dans-MacBook-Pro local_texts "$OTHER_HASH" "$LW_TEXT"
+check "#4852 and so is one whose lines name two Macs (exit $text_rc): $text_out" [ "$text_rc" -eq 0 ]
+# Outside a test run WORK_NAMES_HOST is not believed. The placed copy has no lib/this-mac.sh beside
+# it, so which Mac it is on cannot be read, on either Mac, and the list stays unread.
+printf -- '- `~/Apps/Thistledown`: an app\n' > "$PLACED/projects.local.txt"
+WORK_NAMES_HOST=Dans-MacBook-Pro local_texts unset 'commit 5d6e7f8\0Move it\n\nfrom the Thistledown checkout\n'
+check "#4852 outside a test run the Mac handed in is not believed (exit $text_rc): $text_out" [ "$text_rc" -eq 0 ]
+check "#4852 and the scanner says which Mac this is could not be read: $text_out" has "$text_out" "which Mac this is could not be read"
+rm -f "$PLACED/projects.local.txt"
+# The hashes hold whatever the file says: an invented hashed project is refused with the list on the
+# personal MacBook, with a list saying nothing of its Mac, and (above, #2112) with no file at all.
+printf -- 'Mac: Daniels-MacBook-Pro-2\n- `~/Apps/InkwellCove`: an app\n' > "$LOCALDIR/projects.local.txt"
+local_texts "$INKWELL_HASH" "$INKWELL_TEXT"
+check "#4852 a hashed work project is still refused with the list on the personal MacBook, even one listing it (exit $text_rc): $text_out" [ "$text_rc" -eq 1 ]
+printf -- '- `~/Apps/Lanternwick`: an app\n' > "$LOCALDIR/projects.local.txt"
+WORK_NAMES_HOST=Daniels-MacBook-Pro-2 local_texts "$INKWELL_HASH" "$INKWELL_TEXT"
+check "#4852 and with a list that does not say which Mac it lists (exit $text_rc): $text_out" [ "$text_rc" -eq 1 ]
+# A project the public CLAUDE.md itself lists is public already, so the work MacBook's own list
+# naming it too does not make it a work name. The fixture's personal block lists home-garden.
+HG_TEXT='commit 5d6e7f8\0Move it\n\nthe home-garden notes\n'
+HG_HASH="$(printf '%s' "home-garden" | shasum -a 256 | cut -d' ' -f1)"
+printf -- 'Mac: Dans-MacBook-Pro\n- `~/src/home-garden`: a checkout\n- `~/Apps/Lanternwick`: a work app\n' > "$LOCALDIR/projects.local.txt"
+local_texts "$OTHER_HASH" "$HG_TEXT"
+check "#4852 a project the public CLAUDE.md lists is not a work name though the work MacBook's own list has it (exit $text_rc): $text_out" [ "$text_rc" -eq 0 ]
+local_texts "$OTHER_HASH" "$LW_TEXT"
+check "#4852 (control) a project only that list has is still refused, so the list was read (exit $text_rc): $text_out" [ "$text_rc" -eq 1 ]
+local_texts "$HG_HASH" "$HG_TEXT"
+check "#4852 a hashed project stays refused though the public CLAUDE.md lists it (exit $text_rc): $text_out" [ "$text_rc" -eq 1 ]
+# The same for a name the work repository list holds: listing it publicly lets nothing through.
+cp "$PROJECTS_LOCAL" "$PROJECTS_LOCAL.kept"
+printf '## Projects\n\nOn Daniels-MacBook-Pro-2 (personal MacBook):\n- `~/Apps/halcyon`\n\nOn Dans-MacBook-Pro:\n- Its projects are kept in that Mac'"'"'s own @projects.local.txt instead, which the sync never carries.\n\n## Writing Style\n' > "$PROJECTS_LOCAL"
+printf -- 'Mac: Dans-MacBook-Pro\n- `~/src/halcyon`: a checkout\n' > "$LOCALDIR/projects.local.txt"
+local_texts "$OTHER_HASH" 'commit 5d6e7f8\0Move it\n\nfrom the Halcyon checkout\n'
+check "#4852 a name on the work repository list stays refused though the public CLAUDE.md lists it (exit $text_rc): $text_out" [ "$text_rc" -eq 1 ]
+mv "$PROJECTS_LOCAL.kept" "$PROJECTS_LOCAL"
+# The repository the messages belong to (claude-config#4852). A repository's own messages name it,
+# and the work MacBook's own list holds a checkout of the repository this configuration lives in.
+# So --posted-to hands the scanner that repository, and its name is left out where that list alone
+# gave it, by the rule the publish gate applies to the repository a call posts to (posting_to).
+# With none handed in nothing changes, and a name anything else holds is found as before.
+posted_texts(){   # <repository> <hashes> <printf format and arguments> -> text_out, text_rc
+  local to="$1" h="$2"; shift 2
+  text_out="$( printf "$@" | PATH="$GHBIN:$PATH" FAKE_LIST="$LIST" HOME="$EMPTY_HOME" WORK_NAMES_EXTRA_HASHES="$FAKE_HASH" \
+    WORK_NAMES_PROJECT_LIST="$PROJECTS_LOCAL" HOOK_TESTS_RUNNING=1 WORK_NAMES_PROJECT_HASHES="$h" \
+    python3 "$SCAN" --texts0-from - --work-repos --posted-to "$to" 2>&1 )"; text_rc=$?
+}
+TD_TEXT='commit 5d6e7f8\0Move it\n\nfrom the Thistledown checkout\n'
+HALCYON_TEXT='commit 5d6e7f8\0Move it\n\nfrom the Halcyon checkout\n'
+printf -- 'Mac: Dans-MacBook-Pro\n- `~/Apps/Lanternwick`: a checkout\n- `~/Apps/Thistledown`: a work app\n- `~/Apps/InkwellCove`: a work app\n- `~/src/halcyon`: a checkout\n' > "$LOCALDIR/projects.local.txt"
+posted_texts acme/Lanternwick "$OTHER_HASH" "$LW_TEXT"
+check "#4852 a message naming only the repository it belongs to passes where the work MacBook's own list holds a checkout of it (exit $text_rc): $text_out" [ "$text_rc" -eq 0 ]
+posted_texts Lanternwick "$OTHER_HASH" "$LW_TEXT"
+check "#4852 and the repository can be handed in by its name alone (exit $text_rc): $text_out" [ "$text_rc" -eq 0 ]
+local_texts "$OTHER_HASH" "$LW_TEXT"
+check "#4852 with no repository handed in nothing changes, so the name is refused (exit $text_rc): $text_out" [ "$text_rc" -eq 1 ]
+posted_texts "" "$OTHER_HASH" "$LW_TEXT"
+check "#4852 and an empty one is none (exit $text_rc): $text_out" [ "$text_rc" -eq 1 ]
+posted_texts acme/Lanternwick "$OTHER_HASH" "$TD_TEXT"
+check "#4852 another project only that list holds is still refused in that repository's messages (exit $text_rc): $text_out" [ "$text_rc" -eq 1 ]
+posted_texts Globex-Corp/halcyon "$OTHER_HASH" "$HALCYON_TEXT"
+check "#4852 a repository whose name is on the work repository list is still refused in its own messages (exit $text_rc): $text_out" [ "$text_rc" -eq 1 ]
+posted_texts acme/InkwellCove "$INKWELL_HASH" "$INKWELL_TEXT"
+check "#4852 and so is one whose name is a hashed work project (exit $text_rc): $text_out" [ "$text_rc" -eq 1 ]
+text_out="$( printf 'commit 1a2b3c4\0clean\n' | HOME="$EMPTY_HOME" HOOK_TESTS_RUNNING=1 python3 "$SCAN" --texts0-from - --posted-to acme/Lanternwick 2>&1 )"; text_rc=$?
+check "#4852 --posted-to without --work-repos is refused, since only that mode reads the list it bears on (exit $text_rc): $text_out" [ "$text_rc" -eq 2 ]
+check "#4852 and says which mode it belongs to: $text_out" has "$text_out" "--work-repos"
+text_out="$( printf 'commit 1a2b3c4\0clean\n' | HOME="$EMPTY_HOME" HOOK_TESTS_RUNNING=1 python3 "$SCAN" --texts0-from - --work-repos --posted-to 2>&1 )"; text_rc=$?
+check "#4852 --posted-to with nothing after it is refused (exit $text_rc): $text_out" [ "$text_rc" -eq 2 ]
+# The push side reads that repository itself: lib/work-names-messages.sh takes its name from the
+# checkout's origin. Driven through wnm_push_messages in a checkout made here, with nothing pushed.
+# The command handed in matters only for a commit in its chain, which is not what is under test.
+PUSHED="$WORK/pushed"
+pushed_messages(){   # <origin address or ""> <hashes> <commit message> -> text_out, text_rc
+  rm -rf "$PUSHED"; mkdir -p "$PUSHED"
+  git -C "$PUSHED" init -q >/dev/null 2>&1
+  [ -z "$1" ] || git -C "$PUSHED" remote add origin "$1" >/dev/null 2>&1
+  git -C "$PUSHED" -c user.name=fixture -c user.email=fixture@example.invalid -c core.hooksPath=/dev/null \
+    -c commit.gpgsign=false commit -q --allow-empty -m "$3" >/dev/null 2>&1
+  text_out="$(
+    exec 2>&1
+    cd "$PUSHED" || exit 9
+    export PATH="$GHBIN:$PATH" FAKE_LIST="$LIST" HOME="$EMPTY_HOME" WORK_NAMES_EXTRA_HASHES="$FAKE_HASH"
+    export WORK_NAMES_PROJECT_LIST="$PROJECTS_LOCAL" HOOK_TESTS_RUNNING=1 WORK_NAMES_PROJECT_HASHES="$2"
+    set +u
+    . "$HERE/lib/push-scope.sh" || exit 9
+    . "$HERE/lib/work-names-messages.sh" || exit 9
+    wnm_push_messages "git status"; rc=$?
+    printf '%s\n' "$WNM_OUT"
+    exit "$rc"
+  )"; text_rc=$?
+}
+LW_MESSAGE='Move it
+
+from the Lanternwick checkout'
+pushed_messages "https://github.com/acme/Lanternwick.git" "$OTHER_HASH" "$LW_MESSAGE"
+check "#4852 a commit message naming only the repository pushed to passes the push side, with that repository on the work MacBook's own list (exit $text_rc): $text_out" [ "$text_rc" -eq 0 ]
+pushed_messages "git@github.com:acme/Lanternwick.git" "$OTHER_HASH" "$LW_MESSAGE"
+check "#4852 with the origin written the ssh way (exit $text_rc): $text_out" [ "$text_rc" -eq 0 ]
+pushed_messages "https://someone:made-up@github.com/acme/Lanternwick/" "$OTHER_HASH" "$LW_MESSAGE"
+check "#4852 and with no .git, a closing slash and a credential in it (exit $text_rc): $text_out" [ "$text_rc" -eq 0 ]
+pushed_messages "" "$OTHER_HASH" "$LW_MESSAGE"
+check "#4852 a checkout with no origin hands nothing over, so the name is refused (exit $text_rc): $text_out" [ "$text_rc" -eq 1 ]
+pushed_messages "https://github.com/acme/Lanternwick.git" "$OTHER_HASH" 'Move it
+
+from the Thistledown checkout'
+check "#4852 another project only that list holds is still refused on the push side (exit $text_rc): $text_out" [ "$text_rc" -eq 1 ]
+pushed_messages "https://github.com/Globex-Corp/halcyon.git" "$OTHER_HASH" 'Move it
+
+from the Halcyon checkout'
+check "#4852 a repository pushed to whose name is on the work repository list is still refused (exit $text_rc): $text_out" [ "$text_rc" -eq 1 ]
+pushed_messages "https://github.com/acme/InkwellCove.git" "$INKWELL_HASH" 'Move it
+
+from the InkwellCove checkout'
+check "#4852 and so is one whose name is a hashed work project (exit $text_rc): $text_out" [ "$text_rc" -eq 1 ]
+rm -f "$LOCALDIR/projects.local.txt"
 # Cannot tell is refused, never passed (L98, L345).
 rm -f "$LIST"
 repo_texts "$STREAM_REPO"

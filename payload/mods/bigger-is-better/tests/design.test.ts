@@ -26,7 +26,8 @@ const app = async ($: T$, on: Parameters<typeof treeWorld>[1], record: Run = ok(
 const passesKept = (w: TW) => w.kept('pass:')
 const kinds = (w: TW, kind: string) => w.decisions().filter(l => l.kind === kind)
 const refusals = (w: TW) => w.events().filter(l => l.kind === 'design-refused')
-const held = (w: TW) => w.events().filter(l => l.kind === 'would-have-held')
+// A change the guard refused, and one it let run and wrote down as one it would have held.
+const held = (w: TW) => w.events().filter(l => l.kind === 'held' || l.kind === 'would-have-held')
 const edit = (w: TW, $: T$) => w.call($, 'Write', { file_path: FILE, content: 'the settled design' })
 const BOUND = 'Building under your pick, the bigger version (chosen just now): Precompute the report nightly and serve it from a table. For 42-late-orders in app, offer o1.'
 
@@ -89,13 +90,13 @@ test('the first change of a job whose settled design bound the pick is passed: n
   expect(held(w)).toEqual([])
 })
 
-test('the same first change, after a settled design that bound nothing, is logged as one the guard would have held', KIT, async ($, on) => {
+test('the same first change, after a settled design that bound nothing, is refused as a change with no pass', KIT, async ($, on) => {
   const w = await app($, on, ok(HOW_FAR_EXPECTED))
   await answered($, w, 'o1')
   expect((await tool($, { design: SETTLED, path: FILE })).deny).toContain('Nothing was bound')
-  expect(await edit(w, $)).toEqual({ result: 'ran beneath' })
+  expect((await edit(w, $)).deny).toContain('docs/design/late-orders.html is in 42-late-orders in app, which has no pass')
   expect(held(w)).toHaveLength(1)
-  expect(held(w)[0]).toMatchObject({ subject: `${APP}@42-late-orders`, tool: 'Write', why: 'no-pass' })
+  expect(held(w)[0]).toMatchObject({ kind: 'held', subject: `${APP}@42-late-orders`, tool: 'Write', why: 'no-pass' })
 })
 
 test('the expected direction binds his pick of the version he asked for', KIT, async ($, on) => {

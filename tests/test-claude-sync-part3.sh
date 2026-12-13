@@ -31,6 +31,10 @@ esac
   printf 'SUITE-RESULT passed=0 failed=1\n'
   exit 1
 }
+# Arming takes the run's wall limit factor out of the environment, and the suite started next
+# multiplies its own deadlines by it, so it is handed on.
+_p2_scale="$(suite_deadline_scale)" || exit $?
 suite_deadline_arm 0 || exit $?
+[ "$_p2_scale" -eq 1 ] || export SUITE_WALL_SCALE="$_p2_scale"
 
 SUITE_PART="$_p2_part" exec bash "$_p2_dir/test-claude-sync.sh" "$@"

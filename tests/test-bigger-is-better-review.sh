@@ -152,7 +152,7 @@ const NONE = { pairings: [] }
   n++; say('the review of a folder prints what the mod counts from the same lines, and exits 0', r.status === 0 && r.stdout === want, `${shown(r)} want=${want}`)
   const each = [
     'The mod loaded in 3 session starts.',
-    '  Held: not measured (nothing writes a hold line until the guard refuses a change).',
+    '  Held: 0.',
     '  Would have held, recording only: 2.',
     '    then an offer and a pick before the claim (a catch): 1',
     '    then a claim of an offer picked earlier (a late claim): 0',
@@ -161,7 +161,7 @@ const NONE = { pairings: [] }
     '  Offers refused: 1, in 1 run. Followed by an accepted offer in that session (a catch): 1. Never followed: 0.',
     '  Offers wrongly refused: not measured (no line records one).',
     '  new feature, customer screen: 5 picks. Asked for 3, bigger 2, no bigger version confirmed 0. Followed the recommendation in 4 of 5 (bigger against it 0, asked for against it 1). Bigger picks: ceiling met 1, short 0, not judged 0, still pending 0, no result yet 1.',
-    '  Left out of the picks: 0 releases, seeded passes not measured (nothing writes a line for one yet), 0 picks whose job was offered again.',
+    '  Left out of the picks: 0 releases, 0 seeded passes, 0 picks whose job was offered again.',
     '  By reason: small mechanical edit 1.',
     '  Crossed their bar: 1.',
     '  None is exempt.',
