@@ -1,6 +1,7 @@
 import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
 import { askInput, offer as offerFeature, pickedAt, pickerOf, readOffer } from '../hooks/offer.ts'
+import { NOT_SHOWN_LINES } from '../hooks/page-state.ts'
 import { OWED_SOURCE, callFor, owed as owedFeature, readOwed } from '../hooks/owed.ts'
 import { NONE, TWO, TWO_QUESTION } from './fixtures.ts'
 import { FORMAT_4_JUDGE } from './stored-format-4.ts'
@@ -150,7 +151,10 @@ for (const [how, answer, denied] of [
     w.ctl.askDenied = undefined
     w.ctl.answer = 'As asked'
     const before = w.asked.length
-    const second = await elsewhere(w, undefined, () => ask($, call))
+    // A page asked for with no publish of it since is said in the picker the guard then takes.
+    const q = call.questions[0] as { question: string; options: { label: string }[] }
+    const then = answer === 'Explain in a page' ? { ...call, questions: [{ ...q, question: `${q.question}\n${NOT_SHOWN_LINES['no-publish']}`, options: q.options.filter(o => o.label !== 'Explain in a page') }] } : call
+    const second = await elsewhere(w, undefined, () => ask($, then))
     expect(second.deny).toBeUndefined()
     expect(w.asked).toHaveLength(before + 1)
     expect(w.store['offer:o1']).toMatchObject({ state: 'picked', picked: { picked: 'asked', session: 's2' } })
