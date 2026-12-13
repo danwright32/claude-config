@@ -10820,9 +10820,10 @@ it is 21 rows at most.
   anywhere in its input (to edit it, publish over it, copy into or out of it, add an asset to it
   or take one from it) is refused, `why` `published-page`, each address read by its own key and
   the store never listed. A read, a list, an open and a pin go ahead, and so does a delete of the
-  artifact whole, by `delete_artifact` or the Artifact tool's `delete` action (Dan, 2026-12-12,
-  recorded by the main session on #4195: he confirms each delete himself, and what he chose from
-  is in `decisions.jsonl`). Second, the page sent as text: text under `publish_version`'s
+  artifact whole, by `delete_artifact` or the Artifact tool's `delete` action (decided by the session
+  that built #4195 on 2026-12-12, under Dan's standing rule that sessions in this repository take
+  the recommended answer and record it in the pull request: he confirms each delete himself, and
+  what he chose from is in `decisions.jsonl`). Second, the page sent as text: text under `publish_version`'s
   `content` that carries an offer's mark is held to `documentOf` for that offer, and passed on
   only as that text, under the page's own name (`other-title`), as a new artifact
   (`onto-another`); other text is refused and said by where it first differs, runs on or stops,
