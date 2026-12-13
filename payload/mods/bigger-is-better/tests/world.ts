@@ -1131,7 +1131,7 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
     if (argv[0] === 'ssh' && argv[1] === '-G') {
       const host = argv[argv.length - 1] as string
       const told = tctl.sshHosts?.[host]
-      if (told === null) return answer({ exitCode: 255, stdout: '', stderr: '/Users/sam/.ssh/config: terminating, 1 bad configuration options' })
+      if (told === null) return answer({ exitCode: 255, stdout: '', stderr: '~/.ssh/config: terminating, 1 bad configuration options' })
       return answer(ok(`host ${host}\nuser sam\n${told === '' ? '' : `hostname ${told ?? host}\n`}port 22\n`))
     }
     if (argv[0] === '__scope') {
