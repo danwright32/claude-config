@@ -693,6 +693,48 @@ else
 fi
 chmod 755 "$TMPROOT/stuckcase"
 
+# A list that is there and cannot be read is not a list with no Mac line: the check opened nothing,
+# so it says that, in a sentence and with a code of its own, and names no line and no entry.
+printf '%s\n' "- \`$TMPROOT/here/AppOne\`" > "$TMPROOT/unreadable.txt"
+chmod 000 "$TMPROOT/unreadable.txt"
+if [ -r "$TMPROOT/unreadable.txt" ]; then
+  # Root reads a file whatever its mode says, so the state cannot be set up there.
+  echo "UNMEASURED: a list that cannot be read could not be made (this user reads a file of mode 000), so those cases did not run."
+else
+  out_ur="$(PROJECT_LIST_LOCAL_FILE="$TMPROOT/unreadable.txt" run "$LOCALLIST" MacTwo)"; code_ur=$?
+  [ "$code_ur" -eq 10 ] \
+    && check "a list that is there and cannot be read has an exit code of its own (#4852)" ok \
+    || check "a list that is there and cannot be read has an exit code of its own (#4852)" "exit=$code_ur out=$out_ur"
+  case "$out_ur" in
+    *"unreadable.txt, and that file is on this Mac and cannot be read"*"none of this Mac's projects were checked"*)
+      check "and the check says the file is there, cannot be read and that nothing was checked (#4852)" ok ;;
+    *) check "and the check says the file is there, cannot be read and that nothing was checked (#4852)" "out=$out_ur" ;;
+  esac
+  case "$out_ur" in
+    *'has no "Mac:" line'*|*"lists no project"*|*"is not on this Mac"*)
+      check "and it is not said to have no Mac line, to list nothing or to be missing (#4852)" "out=$out_ur" ;;
+    *) check "and it is not said to have no Mac line, to list nothing or to be missing (#4852)" ok ;;
+  esac
+  [ "$(grep -c . <<< "$out_ur")" = "1" ] \
+    && check "and that is the one line it prints (#4852)" ok \
+    || check "and that is the one line it prints (#4852)" "out=$out_ur"
+  # The same answer where the file would say it is this Mac's, so the answer is not the line's.
+  chmod 600 "$TMPROOT/unreadable.txt"
+  printf '%s\n' "Mac: MacTwo" "- \`$TMPROOT/here/AppOne\`" > "$TMPROOT/unreadable.txt"
+  chmod 000 "$TMPROOT/unreadable.txt"
+  out_us="$(PROJECT_LIST_LOCAL_FILE="$TMPROOT/unreadable.txt" run "$LOCALLIST" MacTwo)"; code_us=$?
+  [ "$code_us" -eq 10 ] \
+    && check "a list naming this Mac that cannot be read gives the same code (#4852)" ok \
+    || check "a list naming this Mac that cannot be read gives the same code (#4852)" "exit=$code_us out=$out_us"
+  # (control) made readable again, the same file is checked.
+  chmod 600 "$TMPROOT/unreadable.txt"
+  out_ut="$(PROJECT_LIST_LOCAL_FILE="$TMPROOT/unreadable.txt" run "$LOCALLIST" MacTwo)"; code_ut=$?
+  [ "$code_ut" -eq 0 ] && grep -q '1 project(s)' <<< "$out_ut" \
+    && check "(control) made readable again, that list is checked (#4852)" ok \
+    || check "(control) made readable again, that list is checked (#4852)" "exit=$code_ut out=$out_ut"
+fi
+chmod 600 "$TMPROOT/unreadable.txt"
+
 # A block kept in the local file that ALSO lists a project in the shared file is refused: the
 # shared file is public, and an entry there is the list creeping back into the file it left. The
 # message gives a count and the file to move it to, never the entry, which may be a work name.

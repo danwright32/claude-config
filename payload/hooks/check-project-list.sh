@@ -64,6 +64,9 @@
 # Exit 9 = this machine's projects.local.txt says it is not this machine's list
 #          (claude-config#4852): its "Mac:" line names another Mac, or its lines do not name one
 #          Mac. Nothing in it was checked.
+# Exit 10 = this machine's projects.local.txt is there and cannot be read, so nothing in it was
+#          checked. Its own code and sentence, because a file that cannot be opened is neither
+#          missing nor a list without a "Mac:" line, and its remedy is neither of theirs.
 #
 # It writes nothing. A projects.local.txt with no "Mac:" line is read as this machine's own, since
 # the sync never carries the file, and one line on stdout says the line is missing and that
@@ -174,6 +177,12 @@ EOF
   if [ ! -f "$LOCAL" ]; then
     echo "check-project-list: the list says $HOST keeps its projects in its own $LOCAL, and that file is not on this Mac, so none of this Mac's projects were checked and no session here is told where they are. Write it from the last version of the list that held them with: bash ~/.claude/hooks/lib/write-project-list-local.sh" >&2
     exit 6
+  fi
+  # A file that cannot be opened holds no line and no entry as far as a read can tell, so it is
+  # asked first: otherwise it is reported as a list with no Mac line that lists nothing.
+  if [ ! -r "$LOCAL" ]; then
+    echo "check-project-list: the list says $HOST keeps its projects in its own $LOCAL, and that file is on this Mac and cannot be read, so none of this Mac's projects were checked. Let this user read it with: chmod u+r \"$LOCAL\"" >&2
+    exit 10
   fi
   # Whose list the file says it is. One that names another Mac is not read as this Mac's; one that
   # does not say is read as this Mac's and left as it is, since the sync never carries the file, so
