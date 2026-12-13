@@ -699,7 +699,7 @@ printf '%s\n' "- \`$TMPROOT/here/AppOne\`" > "$TMPROOT/unreadable.txt"
 chmod 000 "$TMPROOT/unreadable.txt"
 if [ -r "$TMPROOT/unreadable.txt" ]; then
   # Root reads a file whatever its mode says, so the state cannot be set up there.
-  echo "UNMEASURED: a list that cannot be read could not be made (this user reads a file of mode 000), so those cases did not run."
+  echo "SUITE-PART-UNMEASURED the unreadable project list cases: this user reads a file of mode 000, so a list that cannot be read could not be made."
 else
   out_ur="$(PROJECT_LIST_LOCAL_FILE="$TMPROOT/unreadable.txt" run "$LOCALLIST" MacTwo)"; code_ur=$?
   [ "$code_ur" -eq 10 ] \

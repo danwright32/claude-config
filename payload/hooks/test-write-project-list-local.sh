@@ -205,7 +205,7 @@ cp "$SHUT" "$TMPROOT/before-shut.txt"
 chmod 000 "$SHUT"
 if [ -r "$SHUT" ]; then
   # Root reads a file whatever its mode says, so the state cannot be set up there.
-  echo "UNMEASURED: a list that cannot be read could not be made (this user reads a file of mode 000), so those cases did not run."
+  echo "SUITE-PART-UNMEASURED the unreadable file already there cases: this user reads a file of mode 000, so a list that cannot be read could not be made."
 else
   out_u="$(write MacTwo "$SHUT")"; code_u=$?
   [ "$code_u" -eq 7 ] \
