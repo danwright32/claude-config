@@ -57,15 +57,23 @@ jobs:
         # test-mods-real-tree-2.sh and -3.sh, each a part of the mods (#3622), into the one
         # test-mods.log the report reads. The others, test-mods-fixtures.sh and
         # test-mods-shared-parts.sh, run on a stub, so this build changes nothing they say.
+        #
+        # The bigger is better guard's proofs run here too (#4185): real headless sessions that
+        # show its refusals reach a session. A pull request runs them only when it touches the
+        # guard, on the pinned version, so this is the one run that meets a release nobody pinned.
+        # They are asked for by name, since on main the suite would skip itself, and whatever they
+        # cannot measure fails here, since a run that proved nothing would otherwise pass. They
+        # start no model but a stand in on this runner, so they spend no tokens.
         run: |
           set +e
           bash tests/test-mods.sh > "$RUNNER_TEMP/mods-logs/test-mods.log" 2>&1; mods_rc=$?
           bash tests/test-mods-real-tree-2.sh >> "$RUNNER_TEMP/mods-logs/test-mods.log" 2>&1; part2_rc=$?
           bash tests/test-mods-real-tree-3.sh >> "$RUNNER_TEMP/mods-logs/test-mods.log" 2>&1; part3_rc=$?
           bash tests/test-mods-load-engine.sh > "$RUNNER_TEMP/mods-logs/load-engine.log" 2>&1; load_rc=$?
-          grep -E '^(FAIL: |SUITE-NOTE |SUITE-PART-UNMEASURED |SUITE-RESULT )' "$RUNNER_TEMP/mods-logs/test-mods.log" "$RUNNER_TEMP/mods-logs/load-engine.log"
-          echo "the real tree's parts exited $mods_rc, $part2_rc and $part3_rc, test-mods-load-engine.sh exited $load_rc"
-          [ "$mods_rc" -eq 0 ] && [ "$part2_rc" -eq 0 ] && [ "$part3_rc" -eq 0 ] && [ "$load_rc" -eq 0 ]
+          BIB_PROOFS_ALWAYS=1 BIB_PROOFS_MUST_MEASURE=1 bash tests/test-bigger-is-better-proofs.sh > "$RUNNER_TEMP/mods-logs/proofs.log" 2>&1; proofs_rc=$?
+          grep -E '^(FAIL: |SUITE-NOTE |SUITE-PART-UNMEASURED |SUITE-RESULT )' "$RUNNER_TEMP/mods-logs/test-mods.log" "$RUNNER_TEMP/mods-logs/load-engine.log" "$RUNNER_TEMP/mods-logs/proofs.log"
+          echo "the real tree's parts exited $mods_rc, $part2_rc and $part3_rc, test-mods-load-engine.sh exited $load_rc, test-bigger-is-better-proofs.sh exited $proofs_rc"
+          [ "$mods_rc" -eq 0 ] && [ "$part2_rc" -eq 0 ] && [ "$part3_rc" -eq 0 ] && [ "$load_rc" -eq 0 ] && [ "$proofs_rc" -eq 0 ]
 
       - name: Keep the logs for the report
         if: always()

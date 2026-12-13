@@ -158,6 +158,12 @@ cat > "$LOGS/load-engine.log" <<'LOG'
 FAIL: all: every mod given was seen loading (the control) (never seen loading: picker-manners)
 SUITE-RESULT passed=3 failed=1
 LOG
+cat > "$LOGS/proofs.log" <<'LOG'
+Proving on Claude Code 2.1.340: one headless session a proof, a stand in model and a 60s deadline each.
+ok: hold and claim: a first change with no pass is refused
+FAIL: the baseline: a change on the month old branch, which got no pass, is held (it ran)
+SUITE-RESULT passed=48 failed=1
+LOG
 export GHA_FAKE_LOG_LIB="$ROOT/payload/hooks/gh-allowance-fixtures/fake-log.sh"
 export GH_ALLOWANCE_STATE_DIR="$TMPROOT/allowance"; mkdir -p "$GH_ALLOWANCE_STATE_DIR"
 unset GHA_RUN GHA_FAKE_ALLOWANCE GH_ALLOWANCE_FLOOR 2>/dev/null || true
@@ -182,7 +188,8 @@ done
 [ -z "$miss" ] && check "#3297 labelled priority-p1, bug and mods, in Ungrouped, its title naming the version" ok \
   || check "#3297 labelled priority-p1, bug and mods, in Ungrouped, its title naming the version" "missing$miss in: $create"
 miss=""
-for want in '<!-- mods-on-newest-claude-code -->' '## Open questions' 'Claude Code: 2.1.340' 'Mods failing: mod-kit, picker-manners, secret-guard' 'https://example.invalid/run/1' 'secret-guard failed claude plugin test'; do
+for want in '<!-- mods-on-newest-claude-code -->' '## Open questions' 'Claude Code: 2.1.340' 'Mods failing: bigger-is-better, mod-kit, picker-manners, secret-guard' 'https://example.invalid/run/1' 'secret-guard failed claude plugin test' \
+  'proofs: FAIL: the baseline: a change on the month old branch, which got no pass, is held (it ran)' 'proofs: SUITE-RESULT passed=48 failed=1'; do
   case "$body" in *"$want"*) ;; *) miss="$miss [$want]" ;; esac
 done
 case "$body" in *goal-box*) miss="$miss [names goal-box, which passed]" ;; esac
@@ -212,9 +219,19 @@ report RESULT=failure GHA_RUN=mods-low
 report RESULT=failure STUB_GH_FAIL=create
 [ "$code" -ne 0 ] && check "#3297 an issue that cannot be opened fails the run, so GitHub's own failure email goes out" ok \
   || check "#3297 an issue that cannot be opened fails the run, so GitHub's own failure email goes out" "exit=$code out=$out"
-rm -f "$LOGS/version" "$LOGS/test-mods.log" "$LOGS/load-engine.log"
+# The guard's proofs on the real Claude Code (#4185): a day they pass names the guard nowhere.
+printf 'ok: hold and claim: a first change with no pass is refused\nSUITE-RESULT passed=49 failed=0\n' > "$LOGS/proofs.log"
 report RESULT=failure
 body="$(cat "$GH_LOG.body" 2>/dev/null)"
+case "$body" in
+  *"Mods failing: mod-kit, picker-manners, secret-guard"*"proofs: SUITE-RESULT passed=49 failed=0"*) check "#4185 a day the guard's proofs passed does not name the guard among the failing mods, and still shows their count" ok ;;
+  *) check "#4185 a day the guard's proofs passed does not name the guard among the failing mods, and still shows their count" "body: $body" ;;
+esac
+rm -f "$LOGS/version" "$LOGS/test-mods.log" "$LOGS/load-engine.log" "$LOGS/proofs.log"
+report RESULT=failure
+body="$(cat "$GH_LOG.body" 2>/dev/null)"
+case "$body" in *"proofs.log: not written, so that suite did not run"*) check "#4185 a run that died before the guard's proofs says their log was not written" ok ;;
+  *) check "#4185 a run that died before the guard's proofs says their log was not written" "body: $body" ;; esac
 case "$body" in *"unknown, because the install did not finish"*"test-mods.log: not written"*)
   check "#3297 a run that died before the tests is still reported, saying the install did not finish" ok ;;
   *) check "#3297 a run that died before the tests is still reported, saying the install did not finish" "exit=$code body: $body" ;; esac
@@ -332,6 +349,16 @@ done <<< "$(grep -l -E '^[[:space:]]*(\.|source)[[:space:]].*mods-real-tree\.sh'
 [ -n "$(grep -l -E '^[[:space:]]*(\.|source)[[:space:]].*mods-real-tree\.sh' "$ROOT"/tests/test-*.sh 2>/dev/null)" ] && [ -z "$rt_missing" ] \
   && check "#3622 the daily run runs every part of the real tree into test-mods.log" ok \
   || check "#3622 the daily run runs every part of the real tree into test-mods.log" "not run into test-mods.log:${rt_missing:- no part found}"
+# The guard's proofs run there too. They are real sessions, so a pull request runs them only when it
+# touches what they exercise, and this run is the one place they meet a release nobody pinned. It
+# asks for them by name, since on main the suite would otherwise skip itself, and a run of them that
+# measured nothing must fail there, since nothing else would say so.
+grep -qF 'BIB_PROOFS_ALWAYS=1 BIB_PROOFS_MUST_MEASURE=1 bash tests/test-bigger-is-better-proofs.sh > "$RUNNER_TEMP/mods-logs/proofs.log" 2>&1; proofs_rc=$?' <<< "$dtests" \
+  && check "#4185 the daily run runs the guard's proofs on the newest release, asked for by name, where an unmeasured run fails, into a log of their own" ok \
+  || check "#4185 the daily run runs the guard's proofs on the newest release, asked for by name, where an unmeasured run fails, into a log of their own" "not found in its tests job"
+last_test="$(grep -E '^[[:space:]]*\[ "\$mods_rc" -eq 0 \]' <<< "$dtests" | tail -1)"
+case "$last_test" in *'[ "$proofs_rc" -eq 0 ]'*) check "#4185 and the step fails when the proofs did" ok ;;
+  *) check "#4185 and the step fails when the proofs did" "the step's last line: $last_test" ;; esac
 top_perm="$(printf '%s\n' "$dw" | awk '/^permissions:/ { on = 1; next } on && /^[A-Za-z]/ { on = 0 } on')"
 ! grep -qE ':[[:space:]]*write' <<< "$top_perm
 $dtests" &&grep -qE '^      issues:[[:space:]]*write' <<< "$dreport" \

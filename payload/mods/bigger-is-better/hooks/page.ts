@@ -2,13 +2,18 @@
 // bars on one scale, what could break with who would notice, every file a version deletes, and the
 // recommendation. Its look is the settled design docs/design/bigger-is-better-explainer.html.
 //
-// Pure. The page is drawn from the offer and the time it was stored at, and from nothing else, so
-// the same stored offer always makes the same text, to the character.
+// Pure. The page is drawn from the offer, the id it is stored under and the time it was stored at,
+// and from nothing else, so the same stored offer always makes the same text, to the character.
+//
+// It has two forms that show the same thing. pageOf is the page as the Artifact tool takes a file:
+// its name and styles first and no document tags of its own. documentOf is one whole document,
+// which a tool that publishes a page as text or from files takes. Which tool a session has differs
+// by Mac and account (publishing.ts).
 //
 // A caller can rely on: every word of the offer reaching the page as text, never as markup; the
 // text holding no character past ASCII, so it reads the same whatever a browser takes the file
-// for; the page holding no control, link or script; and its being written as claude.ai takes an
-// artifact, its name and styles first and no document tags of its own.
+// for; the page holding no control, link or script; each form carrying the offer's mark, read back
+// by markedFor; and the part both forms show being the same text.
 
 import { ASKED_NAME, BIGGER_NAME } from './feature.ts'
 import { recommendLine } from './mod-kit/questionlayout.ts'
@@ -135,11 +140,43 @@ const chart = (offer: TwoVersions): string => {
 }
 
 /**
- * The page for an offer of two versions stored at `at`, whole, as the file to publish: its name,
- * its styles, then the title and day, the plans, the figures, what could go wrong, every file a
- * version deletes where either deletes one, the recommendation and the closing line.
+ * The name of the line each form of the page carries above what it shows: the offer it was drawn
+ * for. A publish is known as a page of that offer by it, whatever file or text the page is sent as.
  */
-export const pageOf = (offer: TwoVersions, at: string): string => {
+export const OFFER_MARK = 'bigger-is-better-offer'
+const mark = (id: string): string => `<meta name="${OFFER_MARK}" content="${esc(id)}">`
+const MARKED = new RegExp(`<meta name="${OFFER_MARK}" content="([^"]*)">`, 'g')
+// Any meta tag that carries the mark's name, however it is written: in capitals, far into its
+// attributes, or split over lines. records.ts's MARKS_SCRIPT finds the same tags in a file.
+const MARK_SEEN = new RegExp(`<meta\\b[^>]*${OFFER_MARK}`, 'i')
+
+/**
+ * The offer a text is marked as a page of: its id as the mark holds it, undefined for a text with
+ * no mark, and null for one that carries the mark and names no one offer by it (an empty id, two
+ * that differ, or a mark written any other way than the guard writes it). The mark's name in
+ * words a reader sees, as in a page about the guard, is no mark. The id is not yet known to be an
+ * offer's: the caller reads the store.
+ *
+ * A line end reads as a space, which is how the search of a file prints what it finds, so the text
+ * of a page and the tags found in a file of the same bytes are read alike.
+ */
+export const markedFor = (sent: string): string | null | undefined => {
+  if (!MARK_SEEN.test(sent)) return undefined
+  const text = sent.replace(/\n/g, ' ')
+  const ids = new Set([...text.matchAll(MARKED)].map(m => m[1] ?? ''))
+  const [id] = [...ids]
+  return ids.size === 1 && id !== undefined && id !== '' ? id : null
+}
+
+/**
+ * What claude.ai is told a page published as a document is, for its search. It names nothing of
+ * any offer, since everyone who can open the page can read it.
+ */
+export const PAGE_SEARCH =
+  'A page that explains two versions of one job before a choice is made between them. It sets out each plan, the result of each beside where things stand now, what could go wrong and the files each version would delete. It is read only, one column in black and gray, like a short comparison sheet.'
+
+// What stands above the page in both forms, and what the page shows.
+const parts = (offer: TwoVersions, at: string, id: string): { name: string; above: string[]; shown: string[] } => {
   const title = pageTitle(offer)
   const risk = (which: (typeof VERSIONS)[number]): string =>
     el('p', 'r-line', `${text('span', 'r-breaks', offer[which].breaks)}${text('span', 'r-sep', ' / ')}${text('span', 'r-notices', `noticed by ${offer[which].noticedBy}`)}`)
@@ -150,22 +187,58 @@ export const pageOf = (offer: TwoVersions, at: string): string => {
     return paths.length ? paths.map(path => text('p', 'f-path', path)).join('') : text('p', 'f-none', NO_FILE)
   }
   const deletes = VERSIONS.some(which => offer[which].removesPaths.length > 0)
+  return {
+    name: `<title>${esc(title)}</title>`,
+    above: [mark(id), '<meta name="claude:viewport-fit-sides" content="cover">', `<style>\n${STYLE}\n</style>`],
+    shown: [
+      '<main class="p-page">',
+      el('header', 'p-head', `${text('h1', 'p-title', title)}${text('p', 'p-date', pageDay(at))}`),
+      section(
+        PARTS.plans,
+        pair(which => text('p', 'p-text', offer[which].plan)),
+      ),
+      section(PARTS.picture, chart(offer)),
+      section(PARTS.risks, pair(risk)),
+      ...(deletes ? [section(PARTS.files, pair(files))] : []),
+      text('p', 'p-rec', recommendLine(NAMES[offer.recommended], offer.reason)),
+      text('p', 'p-foot', PAGE_WAITING),
+      '</main>',
+    ],
+  }
+}
+
+/**
+ * The page for the offer of two versions stored under `id` at `at`, as the Artifact tool takes a
+ * file to publish: its name, the offer's mark, its styles, then the title and day, the plans, the
+ * figures, what could go wrong, every file a version deletes where either deletes one, the
+ * recommendation and the closing line.
+ */
+export const pageOf = (offer: TwoVersions, at: string, id: string): string => {
+  const { name, above, shown } = parts(offer, at, id)
+  return [name, ...above, ...shown, ''].join('\n')
+}
+
+/**
+ * The same page as one whole document, which is what a tool that publishes a page as text, or from
+ * a file, takes: it begins with the doctype, keeps its name, the line for claude.ai's search, the
+ * offer's mark and its styles in a head, and shows what pageOf shows, to the character.
+ */
+export const documentOf = (offer: TwoVersions, at: string, id: string): string => {
+  const { name, above, shown } = parts(offer, at, id)
   return [
-    `<title>${esc(title)}</title>`,
-    '<meta name="claude:viewport-fit-sides" content="cover">',
-    `<style>\n${STYLE}\n</style>`,
-    '<main class="p-page">',
-    el('header', 'p-head', `${text('h1', 'p-title', title)}${text('p', 'p-date', pageDay(at))}`),
-    section(
-      PARTS.plans,
-      pair(which => text('p', 'p-text', offer[which].plan)),
-    ),
-    section(PARTS.picture, chart(offer)),
-    section(PARTS.risks, pair(risk)),
-    ...(deletes ? [section(PARTS.files, pair(files))] : []),
-    text('p', 'p-rec', recommendLine(NAMES[offer.recommended], offer.reason)),
-    text('p', 'p-foot', PAGE_WAITING),
-    '</main>',
+    '<!DOCTYPE html>',
+    '<html lang="en">',
+    '<head>',
+    '<meta charset="utf-8">',
+    name,
+    `<meta name="claude:search" content="${PAGE_SEARCH}">`,
+    '<meta name="viewport" content="width=device-width, initial-scale=1">',
+    ...above,
+    '</head>',
+    '<body>',
+    ...shown,
+    '</body>',
+    '</html>',
     '',
   ].join('\n')
 }

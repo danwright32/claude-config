@@ -405,13 +405,13 @@ case "$*" in
   # it, and with none GitHub answers 404, as it does for every repository never switched on.
   # switch-fails and switch-down make the read fail, and switch-asked records which account asked.
   # With switch-hangs GitHub never answers (claude-config#4839): the call writes its pid to
-  # switch-hung-pid and waits on a pipe nothing writes to, until whatever bounds it stops it.
+  # switch-hung-pid and waits on switch-hangs itself, a pipe the suite made with fifo_gate_make
+  # (lib/fifo-gate.sh) that nothing writes to, until whatever bounds the call stops it.
   "api repos/acme/widget/contents/.claude/merge-ahead.json"*)
     who >> "$ST/switch-asked"; echo >> "$ST/switch-asked"
     if [ -e "$ST/switch-hangs" ]; then
       printf '%s\n' "$$" > "$ST/switch-hung-pid"
-      mkfifo "$ST/switch-never-answered" 2>/dev/null
-      read -r _ < "$ST/switch-never-answered"
+      read -r _ < "$ST/switch-hangs"
     fi
     fail_read switch
     [ -e "$ST/switch" ] && { cat "$ST/switch"; exit 0; }

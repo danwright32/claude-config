@@ -70,7 +70,10 @@ them: the work repository list (repos.json in the repo digest, the list lib/less
 through each signed in account until one can read it), the owners and repositories in this Mac's dev
 update registry (lib/dev-update-registry.js, a file each Mac keeps for itself), every project on the
 work MacBook's project list in the global CLAUDE.md (claude-config#2184), and the two built in
-organisation hashes of lib/work-names.py. The match is that scanner's own rule (its Matcher): a
+organisation hashes of lib/work-names.py. A Mac's own projects.local.txt adds names only where it
+says it is the work MacBook's, or says nothing of its Mac and is on the work MacBook, and never
+the name of the repository the text is posted to
+(claude-config#4852, see "WHOSE LIST THE LOCAL FILE IS" there). The match is that scanner's own rule (its Matcher): a
 whole hyphenated run inside a token, in any letter case, and an organisation's login without its
 hyphens written as a web or email domain (after an @, or before a dot and a top level domain; as a
 bare word it is prose, #2184). Repository names are matched here although
@@ -237,10 +240,20 @@ def visibility(slug, cwd, gh_repo):
 _NAMES = []
 
 
+def _unsaid(_note):
+    return None
+
+
 def names():
-    """-> (Matcher, work owners, odd names), read once per run, or raises CannotTell."""
+    """-> (Matcher, work owners, odd names), read once per run, or raises CannotTell. A local
+    project list that is not read as the work MacBook's (claude-config#4852) is written to stderr
+    under the command hook, where check-work-names-publish.sh shows it only beside a judge that
+    failed. The guard on gh does not write it: its error output is the calling script's, and a
+    script that captures gh's error output together with its answer, to take a new issue's address
+    from it, would be handed the sentence as part of that address. The message checks
+    (work-names.py --work-repos) and check-project-list.sh are where a person reads it."""
     if not _NAMES:
-        _NAMES.append(wn.work_repo_names(GH))
+        _NAMES.append(wn.work_repo_names(GH, say=_unsaid if _WITHHOLD else wn.on_stderr))
     return _NAMES[0]
 
 
@@ -408,13 +421,18 @@ def judge(what, slug, cwd, gh_repo, command, bodies, unseen=(), place=None):
     full = published(slug, cwd, gh_repo)
     if full is None:
         return None
-    return judge_public(what, "to %s, %s," % (full, standing(full)), command, bodies, unseen, place)
+    return judge_public(what, "to %s, %s," % (full, standing(full)), command, bodies, unseen, place,
+                        posted_to=full)
 
 
-def judge_public(what, to, command, bodies, unseen=(), place=None):
+def judge_public(what, to, command, bodies, unseen=(), place=None, posted_to=None):
     """judge() once the text is known to be public: to says where it posts, "to o/x, a public
-    repository," or "as a public gist," (claude-config#2398)."""
+    repository," or "as a public gist," (claude-config#2398). posted_to: the repository it posts
+    to, whose own name is not a work name for being on the work MacBook's project list
+    (wn.posting_to, claude-config#4852)."""
     matcher, _owners, odd = names()
+    if posted_to:
+        matcher, odd = wn.posting_to(matcher, odd, posted_to)
     hit = find(command, matcher, odd)
     if hit:
         return "%s posts %s and its text names %s." % (what, to, _shown(hit))

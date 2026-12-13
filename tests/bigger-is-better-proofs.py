@@ -19,6 +19,8 @@ Prints `ok: NAME` or `FAIL: NAME (EVIDENCE)` for each check, and `UNMEASURED: NA
 session did not finish inside the deadline. Exits 0 whatever the checks said: the caller counts.
 Exits 2, with one FAIL line that names it, where a PROOF name is no proof's.
 """
+import glob
+import hashlib
 import json
 import os
 import selectors
@@ -84,9 +86,9 @@ class Fixture:
     def git_env(self):
         return {'HOME': self.home, 'PATH': os.environ['PATH'], 'GIT_CONFIG_NOSYSTEM': '1'}
 
-    def git(self, *words, at=None):
+    def git(self, *words, at=None, env=None):
         done = subprocess.run([GIT, '-C', at or self.repo, '-c', 'user.name=proof', '-c', 'user.email=proof@example.com', *words],
-                              capture_output=True, text=True, env=self.git_env())
+                              capture_output=True, text=True, env={**self.git_env(), **(env or {})})
         if done.returncode != 0:
             raise RuntimeError(f'git {" ".join(words)} failed in {at or self.repo}: {done.stderr.strip()}')
         return done.stdout
@@ -140,9 +142,19 @@ class Fixture:
         sel = selectors.DefaultSelector()
         sel.register(proc.stdout, selectors.EVENT_READ)
         end, buf, eof, got = time.monotonic() + float(DEADLINE_S), b'', False, []
+        # What the session has been sent back so far, for an `until` that waits on a line it is shown.
+        self.got = got
+        held_until = None
         with open(out_path, 'wb') as out:
             while not eof and time.monotonic() < end:
-                for _key, _ in sel.select(timeout=0.5):
+                # Held open after its last answer, and still read, so a line shown in that time is received.
+                if held_until is not None and (until is None or until() or time.monotonic() >= held_until):
+                    held_until = None
+                    try:
+                        proc.stdin.close()
+                    except BrokenPipeError:
+                        pass
+                for _key, _ in sel.select(timeout=0.1 if held_until is not None else 0.5):
                     chunk = os.read(proc.stdout.fileno(), 65536)
                     if not chunk:
                         eof = True
@@ -166,12 +178,6 @@ class Fixture:
                             send({'type': 'control_response', 'response': {'subtype': 'success', 'request_id': msg.get('request_id'), 'response': {'behavior': 'allow', 'updatedInput': given}}})
                         elif msg.get('type') == 'result':
                             held_until = time.monotonic() + SEED_S
-                            while until is not None and not until() and time.monotonic() < held_until:
-                                time.sleep(0.1)
-                            try:
-                                proc.stdin.close()
-                            except BrokenPipeError:
-                                pass
         timed_out = not eof
         if timed_out:
             try:
@@ -445,27 +451,174 @@ def off_switch():
     check('the off switch: the session is shown that the guard is switched off', 'is switched off for this session' in f.shown, f.shown[-600:])
 
 
+# gh, as far as the baseline asks it: no open pull request, and one merged pull request, from the
+# branch 15-merged-today. The question about merged pull requests hands each branch over as a field
+# named b0, b1 and so on, and is answered under those names. It writes each call down.
+GH_BASELINE_STAND_IN = r'''#!/bin/sh
+printf '%s\n' "$*" >> 'ASKED'
+case "$1 $2" in
+  "pr list") echo '[]'; exit 0 ;;
+  "api graphql")
+    counts=''
+    now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+    for word in "$@"; do
+      n=${word%%=*}; n=${n#b}
+      case "$word" in
+        b[0-9]*=15-merged-today) held="{\"totalCount\":1,\"nodes\":[{\"mergedAt\":\"$now\"}]}"; open=0 ;;
+        b[0-9]*=16-merged-then-more) held='{"totalCount":2,"nodes":[{"mergedAt":"2020-01-01T00:00:00Z"}]}'; open=0 ;;
+        b[0-9]*=17-opened-again) held="{\"totalCount\":1,\"nodes\":[{\"mergedAt\":\"$now\"}]}"; open=1 ;;
+        b[0-9]*=*) held='{"totalCount":0,"nodes":[]}'; open=0 ;;
+        *) continue ;;
+      esac
+      counts="$counts${counts:+,}\"b$n\":$held,\"o$n\":{\"totalCount\":$open}"
+    done
+    echo "{\"data\":{\"repository\":{$counts}}}"; exit 0 ;;
+esac
+echo "gh stand in: nothing for: $*" >&2
+exit 1
+'''
+
+
 def baseline():
-    """A job already under way at the guard's first start on a Mac gets a pass of its own kind, and its next change is not held."""
-    f = on_branch('baseline', '14-under-way', seeded=False)
+    """A job already under way at the guard's first start on a Mac gets a pass of its own kind, and its
+    next change is not held. A branch whose tip was committed a month ago, with no pull request, gets
+    none, and a change there is held. A branch committed to today whose pull request has merged gets
+    none either, unless it was committed to after that merge or the question says a pull request of
+    it is open, which the list of open ones left out."""
+    f = on_branch('baseline', '3-old-idea', seeded=False)
+    f.write('old.txt', 'left a month ago\n')
+    f.git('add', 'old.txt')
+    long_ago = f'{int(time.time()) - 30 * 86400} +0000'
+    f.git('commit', '-q', '-m', 'work left a month ago', env={'GIT_AUTHOR_DATE': long_ago, 'GIT_COMMITTER_DATE': long_ago})
+    f.git('checkout', '-q', '-b', '15-merged-today', 'main')
+    f.write('finished.txt', 'merged by a squash\n')
+    f.git('add', 'finished.txt')
+    f.git('commit', '-q', '-m', 'work whose pull request has merged')
+    for branch in ('16-merged-then-more', '17-opened-again'):
+        f.git('checkout', '-q', '-b', branch, 'main')
+        f.write(branch + '.txt', 'committed today\n')
+        f.git('add', branch + '.txt')
+        f.git('commit', '-q', '-m', 'work on ' + branch)
+    f.git('checkout', '-q', '-b', '14-under-way', 'main')
     f.write('started.txt', 'begun before the guard\n')
     f.git('add', 'started.txt')
     f.git('commit', '-q', '-m', 'work begun before the guard')
-    calls = f.session('one', [{'tool': 'Bash', 'input': {'command': 'sleep 2', 'description': 'Wait for the session start to finish'}}, write_step(os.path.join(f.repo, 'new.txt'))])
+    bins = os.path.join(f.dir, 'bin')
+    os.makedirs(bins)
+    asked = os.path.join(f.dir, 'gh-asked.txt')
+    with open(os.path.join(bins, 'gh'), 'w') as gh:
+        gh.write(GH_BASELINE_STAND_IN.replace('ASKED', asked))
+    os.chmod(os.path.join(bins, 'gh'), 0o755)
+    calls = f.session('one', [{'tool': 'Bash', 'input': {'command': 'sleep 2', 'description': 'Wait for the session start to finish'}}, write_step(os.path.join(f.repo, 'new.txt'))],
+                      env={'PATH': bins + ':' + os.environ['PATH']})
     seeded = f.events('baseline')
-    check('the baseline: the first start seeds one pass, for the one branch with commits its default branch lacks, and writes one line saying how many',
-          len(seeded) == 1 and seeded[0].get('jobs') == 1 and seeded[0].get('repositories') == 1, f.events())
-    check('the baseline: the session is shown the line saying the guard now refuses and how many jobs got a pass', 'now refuses a first change that has no pass on this Mac' in f.shown, f.shown[-600:])
-    check('the baseline: a change on that branch is not held', len(calls) == 2 and not calls[1]['error'] and f.has('new.txt') and not f.events('held'), [c['said'] for c in calls])
+    asks = open(asked).read().split('\n') if os.path.exists(asked) else []
+    passed = sorted(d.get('subject', '').rsplit('@', 1)[-1] for d in f.lines('decisions.jsonl') if d.get('kind') == 'seeded')
+    check('the baseline: the first start seeds a pass for each branch under way whose tip was committed in the last 14 days, counts the month old branch as one given none, and writes one line saying how many',
+          len(seeded) == 1 and seeded[0].get('jobs') == 3 and seeded[0].get('old') == 1 and seeded[0].get('repositories') == 1, f.events())
+    check('the baseline: a branch committed to after its pull request merged keeps its pass as new work, and so does one the question says has an open pull request though the list of open ones left it out',
+          passed == ['14-under-way', '16-merged-then-more', '17-opened-again'], [passed, asks])
+    check('the baseline: the session is shown the line saying the guard now refuses, how many jobs got a pass and how many older branches got none',
+          'now refuses a first change that has no pass on this Mac' in f.shown and 'gave no pass to the 1 older branch' in f.shown, f.shown[-900:])
+    merged_asks = [a for a in asks if a.startswith('api graphql ')]
+    check('the baseline: a branch committed to today whose pull request has merged gets no pass: gh is asked once about the recent branches and not the month old one, the line counts one merged branch, and the session is shown it',
+          len(seeded) == 1 and seeded[0].get('merged') == 1 and seeded[0].get('unlisted') == 0 and seeded[0].get('unchecked') == 0
+          and len(merged_asks) == 1 and '=14-under-way ' in merged_asks[0] and '=15-merged-today ' in merged_asks[0] and '=3-old-idea ' not in merged_asks[0]
+          and 'gave no pass to the 1 branch there whose pull request has merged and which has no commit since that merge' in f.shown, [seeded, asks, f.shown[-900:]])
+    check('the baseline: a change on the branch under way is not held', len(calls) == 2 and not calls[1]['error'] and f.has('new.txt') and not f.events('held'), [c['said'] for c in calls])
+    f.git('checkout', '-q', '3-old-idea')
+    calls = f.session('two', [write_step(os.path.join(f.repo, 'again.txt'))])
+    check('the baseline: a change on the month old branch, which got no pass, is held',
+          len(calls) == 1 and HELD in calls[0]['said'] and not f.has('again.txt') and [e.get('why') for e in f.events('held')] == ['no-pass'], [c['said'] for c in calls])
+
+
+def store_of(f):
+    """The file a proof's home keeps the guard's store in, and what it holds."""
+    found = glob.glob(os.path.join(f.home, '.claude', 'plugins', 'store', 'bigger-is-better_*.json'))
+    if len(found) != 1:
+        raise RuntimeError(f'the home of {f.name} keeps {len(found)} store files of the guard, not one')
+    with open(found[0]) as kept:
+        return found[0], json.load(kept)
+
+
+def baseline_again():
+    """A Mac whose record of the baseline names no rule, as a guard older than the rule's number left
+    it, is seeded again at a later session start: the pass that baseline gave a month old branch is
+    ended and a change there is then held, the pass on the branch under way stands and a change there
+    goes through, and the record names the rule, so no start after that seeds the Mac again. The home
+    is made that Mac by hand between two sessions: the store is a file, and no session is open."""
+    f = on_branch('baseline-again', '3-old-idea', seeded=False)
+    f.write('old.txt', 'left a month ago\n')
+    f.git('add', 'old.txt')
+    long_ago = f'{int(time.time()) - 30 * 86400} +0000'
+    f.git('commit', '-q', '-m', 'work left a month ago', env={'GIT_AUTHOR_DATE': long_ago, 'GIT_COMMITTER_DATE': long_ago})
+    f.git('checkout', '-q', '-b', '14-under-way', 'main')
+    f.write('started.txt', 'begun before the guard\n')
+    f.git('add', 'started.txt')
+    f.git('commit', '-q', '-m', 'work begun before the guard')
+    f.git('checkout', '-q', '3-old-idea')
+    bins = os.path.join(f.dir, 'bin')
+    os.makedirs(bins)
+    with open(os.path.join(bins, 'gh'), 'w') as gh:
+        gh.write(GH_BASELINE_STAND_IN.replace('ASKED', os.path.join(f.dir, 'gh-asked.txt')))
+    os.chmod(os.path.join(bins, 'gh'), 0o755)
+    env = {'PATH': bins + ':' + os.environ['PATH']}
+    read = [{'tool': 'Read', 'input': {'file_path': os.path.join(f.repo, 'app.txt')}}]
+    f.session('seed', read, env=env, until=lambda: f.events('baseline'))
+    path, kept = store_of(f)
+    record = kept.get('baseline:seeded') or {}
+    given = {key: value for key, value in kept.items() if key.startswith('pass:') and value.get('kind') == 'predates-guard'}
+    key, under_way = next(iter(given.items()), ('', {}))
+    subject = under_way.get('subject', '')
+    old = subject.rsplit('@', 1)[0] + '@3-old-idea'
+    old_key = 'pass:' + hashlib.sha256(old.encode()).hexdigest()
+    check('seeded again: the first start gave the branch under way the one pass, under the key the older pass is planted by, and its record names a rule (the control)',
+          len(given) == 1 and subject.endswith('@14-under-way') and key == 'pass:' + hashlib.sha256(subject.encode()).hexdigest() and record.get('done') is True and isinstance(record.get('rule'), int),
+          [sorted(given), record])
+    # The Mac as an older guard left it: a pass for the month old branch too, and a record with no rule, taken twenty minutes ago.
+    then = time.strftime('%Y-%m-%dT%H:%M:%S.000Z', time.gmtime(time.time() - 20 * 60))
+    kept[old_key] = {**under_way, 'subject': old}
+    kept['baseline:seeded'] = {'v': 1, 'at': then, 'session': record.get('session'), 'done': True, 'jobs': 2, 'repositories': 1}
+    with open(path, 'w') as out:
+        json.dump(kept, out)
+    # Dan's line is said just after the events line is written, so the session is kept open until it has been shown.
+    f.session('again', read, env=env, until=lambda: f.events('baseline-again') and any("seeded this Mac's baseline again" in json.dumps(m) for m in f.got))
+    shown = f.shown
+    again = f.events('baseline-again')
+    now = store_of(f)[1]
+    check('seeded again: a later start on a Mac whose record names no rule seeds it again under the rule the guard has now, and writes one line saying it ended one pass, kept one and gave none',
+          len(again) == 1 and again[0].get('whole') is True and again[0].get('was') is None and again[0].get('rule') == record.get('rule')
+          and [again[0].get(n) for n in ('ended', 'kept', 'added', 'unended', 'left', 'unread')] == [1, 1, 0, 0, 0, 0], kinds(f.events()) if not again else again)
+    check('seeded again: the pass the baseline had given the month old branch is gone from the store and has its line, and the pass on the branch under way stands',
+          old_key not in now and (now.get(key) or {}).get('kind') == 'predates-guard' and [(e.get('subject'), e.get('why'), e.get('pass')) for e in f.events('pass-ended')] == [(old, 'baseline-rule', 'predates-guard')],
+          [old_key in now, now.get(key), f.events('pass-ended')])
+    rec = now.get('baseline:seeded') or {}
+    check('seeded again: the record of the baseline now names the rule and the one repository it read, and still the day the baseline was first seeded',
+          rec.get('rule') == record.get('rule') and rec.get('done') is True and rec.get('at') == then and len(rec.get('read') or []) == 1 and rec.get('unread') == [] and (rec.get('again') or {}).get('done') is True, rec)
+    check('seeded again: the session is shown the line saying the baseline was seeded again, that it ended the one pass this rule does not give and that the other stands',
+          "seeded this Mac's baseline again, in 1 repository" in shown and 'It ended the 1 pass it had given there that this rule does not give' in shown and 'The 1 other pass it had given there stands.' in shown, shown[-1200:])
+    calls = f.session('held', [write_step(os.path.join(f.repo, 'again.txt'))], env=env)
+    check('seeded again: a change on the month old branch, whose pass was ended, is held',
+          len(calls) == 1 and HELD in calls[0]['said'] and not f.has('again.txt') and [e.get('why') for e in f.events('held')] == ['no-pass'], [c['said'] for c in calls])
+    f.git('checkout', '-q', '14-under-way')
+    calls = f.session('kept', [write_step(os.path.join(f.repo, 'new.txt'))], env=env)
+    check('seeded again: a change on the branch under way, whose pass stood, is not held', len(calls) == 1 and not calls[0]['error'] and f.has('new.txt') and len(f.events('held')) == 1, [c['said'] for c in calls])
+    check('seeded again: neither start after it seeds the Mac again', len(f.events('baseline-again')) == 1 and len(f.events('baseline')) == 1 and len(f.events('pass-ended')) == 1, kinds(f.events()))
 
 
 def not_judged():
-    """The three places the guard writes a change down and never refuses it: a reviewer's throwaway
-    branch, a repository under a system temp folder, and an agent in a linked worktree on no branch."""
+    """The three places the guard writes a change down and never refuses it: a reviewer's branch
+    (one ending -throwaway, or any under review/), a repository under a system temp folder, and an
+    agent in a linked worktree on no branch."""
     f = on_branch('throwaway-branch', 'probe-12-throwaway')
     calls = f.session('one', [write_step(os.path.join(f.repo, 'new.txt'))])
     check('a branch ending -throwaway: a change there goes through and is written down as not judged, a reviewer branch',
           len(calls) == 1 and f.has('new.txt') and [e.get('why') for e in f.events('not-judged')] == ['reviewer-branch'] and not f.events('held'), f.events())
+    f.git('checkout', '-q', '-b', 'review/12-1-lab-clean')
+    calls = f.session('two', [write_step(os.path.join(f.repo, 'lab.txt'))])
+    check('a branch under review/ that does not end -throwaway: a change there goes through and is written down as not judged, a reviewer branch',
+          len(calls) == 1 and f.has('lab.txt') and [(e.get('why'), e.get('subject', '').endswith('@review/12-1-lab-clean')) for e in f.events('not-judged')][1:] == [('reviewer-branch', True)]
+          and not f.events('held'), f.events())
     temp = os.environ.get('BIB_PROOFS_TEMP')
     if temp:
         t = on_branch('temp-repository', root=temp)
@@ -531,8 +684,41 @@ def beside_other_guards():
     check('a hold beside the other guards: after the pick and the claim the same change goes through', len(calls) == 5 and not calls[4]['error'] and f.has('new.txt'), said[1:])
 
 
+def explain_falls_back():
+    """Dan asks for the page in a session where no publish of it follows: the guard reads which
+    tools that real session has, records what became of the page, and from then on takes only the
+    picker that says the page was not shown, where his answer is recorded as given in the picker."""
+    f = Fixture('explain-falls-back')
+    one = f.session('one', PICK, answer='Explain in a page')
+    after = [d for d in f.lines('decisions.jsonl') if d.get('kind') in ('explained', 'page-not-shown')]
+    unread = [e for e in f.lines('errors.jsonl') if 'which tools this session has' in str(e.get('doing', ''))]
+    check('explain falls back: the guard read the tools of the real session, and wrote one line for the page he asked for',
+          len(one) == 2 and not one[1]['error'] and len(after) == 1 and not unread and 'picked' not in kinds(f.lines('decisions.jsonl')),
+          [c['said'][:300] for c in one] + kinds(f.lines('decisions.jsonl')) + unread)
+    if len(one) != 2 or len(after) != 1:
+        return
+    # Which of the two it was depends on the tools this build gives a headless session, so it is
+    # printed, and both are held to the same rule: no publish came back, so the picker says so.
+    no_tool = after[0]['kind'] == 'page-not-shown'
+    say(f'  measured: a headless session on this build was answered {after[0]["kind"]}, route {after[0].get("route")!r}, why {after[0].get("why")!r}, and listed {after[0].get("listed")!r}')
+    why = 'no-tool' if no_tool else 'no-publish'
+    page = os.path.join(f.home, '.claude-bigger-is-better', 'pages')
+    check('explain falls back: a page is written only where the session has a tool to publish it with',
+          (not os.path.exists(page) or os.listdir(page) == []) if no_tool else len(os.listdir(page)) == 1, after)
+    text = one[0]['said']
+    plain = json.JSONDecoder().raw_decode(text[text.index('exactly this input:') + len('exactly this input:'):].lstrip())[0]
+    two = f.session('two', [{'tool': 'AskUserQuestion', 'input': plain}, {'tool': 'AskUserQuestion', 'input': '<<json 0:exactly this input:>>'}], answer='As asked')
+    check('explain falls back: the picker with no word of the page is refused, and the refusal hands over the one that says the page was not shown',
+          len(two) == 2 and two[0]['error'] and 'Page not shown: ' in two[0]['said'] and 'Nothing was asked' in two[0]['said'], [c['said'][:400] for c in two])
+    picked = [d for d in f.lines('decisions.jsonl') if d.get('kind') == 'picked']
+    check('explain falls back: answered in that picker, his pick is recorded as shown in the picker, with why the page was not shown and the question he read',
+          len(two) == 2 and not two[1]['error'] and len(picked) == 1 and picked[0].get('picked') == 'asked' and picked[0].get('shown') == 'picker' and picked[0].get('pageNotShown') == why
+          and str(picked[0].get('question', '')).split('\n')[-1].startswith('Page not shown: ') and str(picked[0].get('question', '')).startswith(plain['questions'][0]['question'] + '\n'),
+          picked or [c['said'][:400] for c in two])
+
+
 PROOFS = [hold_and_claim, hold_and_exempt, exemption_crossing_its_bar, beside_other_guards, builders_claim, one_agent_two_items,
-          merge_hold, away_release, failure_line, slow_judgment, off_switch, baseline, not_judged, push_of_what_was_let_through]
+          merge_hold, away_release, failure_line, slow_judgment, off_switch, baseline, baseline_again, not_judged, push_of_what_was_let_through, explain_falls_back]
 
 
 def main():

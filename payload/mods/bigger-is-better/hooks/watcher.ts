@@ -149,7 +149,7 @@ async function wouldHold($: EngineInterface, call: Call, subject: Subject, file:
 /**
  * Why a change is judged nowhere, ahead of its call or after it:
  *
- *   reviewer-branch        its branch is a reviewer's throwaway one
+ *   reviewer-branch        its branch is a reviewer's
  *   scratch-repository     its repository's main working tree is under a system temp folder
  *   worktree-on-no-branch  an agent made it with no pass in a linked worktree on no branch
  */

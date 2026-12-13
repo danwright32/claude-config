@@ -101,6 +101,21 @@ printf '%s' "$VERIFICATION_URL" > "$FAKE_DIR/drive-url"
 '''
 
 
+# Every named pipe a suite makes is made by the keeper beside the hooks, which ends any wait at the
+# pipe by a limit and takes the pipe away with this process (claude-config#5036).
+KEEPER = os.path.join(HERE, "..", "..", "..", "hooks", "lib", "fifo-gate-keeper.py")
+PIPE_LIMIT_S = 300  # only a hang reaches it: every wait a test makes at a pipe gives up far sooner
+
+
+def make_pipe(*words):
+    """Makes the named pipe the last of WORDS names, and returns its path."""
+    made = subprocess.run([sys.executable, "-I", KEEPER, "make", str(PIPE_LIMIT_S), str(os.getpid())] + list(words),
+                          capture_output=True, text=True)
+    if made.returncode != 0:
+        raise AssertionError("no pipe could be made at %s: %s" % (words[-1], made.stderr.strip() or made.returncode))
+    return words[-1]
+
+
 def git(repo, *args):
     r = subprocess.run(["git", "-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.com",
                         "-c", "commit.gpgsign=false"] + list(args), capture_output=True, text=True)
@@ -217,7 +232,8 @@ class RunFixture(unittest.TestCase):
         self.fake = os.path.join(base, "fake")
         os.makedirs(self.repo)
         os.makedirs(self.fake)
-        os.mkfifo(os.path.join(self.fake, "ready.fifo"))
+        # Unheld: the fake app's open of it must wait for the ready command's, which is the readiness.
+        make_pipe("--unheld", os.path.join(self.fake, "ready.fifo"))
         git(self.repo, "init", "-q")
         self.started = []
         self.held = None
@@ -547,8 +563,8 @@ class RunSessionTests(RunFixture):
         rid = json.loads(r.stdout)["receipt_id"]
         rdir = os.path.join(self.home, "receipts", rid)
         rec = self.receipt(rid)
-        fifo = os.path.join(rdir, "stop-reason")
-        os.mkfifo(fifo)
+        # Unheld: nobody may be at it before the supervisor, whose arrival the wait below reads.
+        fifo = make_pipe("--unheld", os.path.join(rdir, "stop-reason"))
         try:
             run_session.request_stop(rdir, "stop")
             # Wait on the condition, the supervisor having the reason open to read: only then can

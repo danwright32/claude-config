@@ -9677,7 +9677,9 @@ on a merge that grew past the version picked.
   back.
 - **A reviewer's branch.** The orchestrate skill puts a reviewer's worktree on a branch of one
   shape. That shape is the constant `REVIEWER_BRANCH_SHAPE` in `hooks/agents.ts`, and the test of
-  a branch is built from it, so there is one spelling. The watcher judges no change on such a
+  a branch is built from it, so there is one spelling: a branch is a reviewer's when it is in the
+  folder the shape opens with (`REVIEW_FOLDER`, `review/`), whatever follows, or ends as the shape
+  does (`THROWAWAY_ENDING`), whatever comes before. The watcher judges no change on such a
   branch and writes one `not-judged` line for each in a session. The orchestrate skill's suite
   reads the constant and fails when the brief spells a reviewer's branch another way.
 - **Two hooks on the claim tool.** The claim tool has the hook `hooks/passes.ts` registers and
@@ -9692,7 +9694,8 @@ on a merge that grew past the version picked.
   `KEEP_DAYS` is this part's choice. Dan's answer of 2026-12-02 quoted above was about offers and
   passes, and was not asked about these records.
 - **What this part does not see or stop.** A reviewer's branch is named by whoever makes the
-  branch, so any agent that puts its worktree on a branch of that shape is not judged; the
+  branch, so any agent that puts its worktree on a branch under `review/`, or on one with the
+  shape's ending, is not judged; the
   `not-judged` lines are the count of them. With nobody at the prompt there is no answer to
   dispatch under: the session releases the offer with the release tool (#4181) and dispatches
   the builder under `released` (#4331), and the builder claims as any builder does. The dispatch names
@@ -10407,8 +10410,8 @@ What this part leaves open, each for the phase named:
 
 - A job of an exempt pairing handed to a builder had no dispatch of its own here; #4331 adds
   the `pairing` route ("Every route a builder starts under" above).
-- The two reviews, one month and three months after the guard refuses everywhere, are rows on
-  Dan's list made when #4185 ships, by the main session once it merges (`/check-later`). Each
+- The two reviews come one month and three months after the guard refuses everywhere. #4185
+  shipped that on 2026-12-12, so they fall due on 2027-01-12 and 2027-03-12 (`/check-later`). Each
   Mac runs the command above with `--since` set to the day that shipped.
 
 ### What was measured of the reviews
@@ -10622,7 +10625,16 @@ other (Dan, 2026-12-02).
 
 The offer page is built on three things about an Artifact call that a session without a claude.ai
 login cannot show, so the mod first records them from real use. `hooks/artifact-shapes.ts` hooks
-Artifact alone, at `tool.check` and at `tool.call`, and writes an `artifact-shape` line to
+every publishing tool, at `tool.check` and at `tool.call`: the Artifact tool, and the
+claude-artifacts tools a session has in its place (`publish_version`, `publish_files`,
+`edit_version`, `copy_file`, `create_from_type`, `declare_capabilities`, `copy_asset`,
+`upload_asset`, `delete_asset`, `delete_artifact`). Which of the two a session has differs by Mac
+(see [what was measured](#what-was-measured-of-an-artifact-publish)), so the tools are one list,
+`PUBLISHING_TOOLS` in `hooks/publishing.ts`, that this log and the page check both register on,
+and `tests/publishing.test.ts` fails when a tool known to publish or change a page is in neither
+that list nor the list of tools that leave every page as it is. A line names the tool it was
+written for, and a tool that is not Artifact has no action, so its `action` is null. It writes an
+`artifact-shape` line to
 `events.jsonl` at each of three points: the call as it arrives (`event` `tool.call`), the permission
 check (`tool.check`), and what the call came back with (`result`). A line holds the event, the tool,
 the action when it is one of the tool's own words (`other` for any other value, null for none), and
@@ -10634,7 +10646,8 @@ under. No value is written, nor any part of one; in `linkAt` and `versionAt` a k
 read as a name (a file's path, say) is written `?`. Each line is written off the call's path, so
 the call never waits on it. The hook refuses nothing and changes nothing; a write that fails, and
 a hook Claude Code cuts, are the mod's own failure, said to Dan and kept in `errors.jsonl`
-("finish its hooks on an Artifact call"), and the cut call goes on as if the hook were absent.
+("finish its hooks on an Artifact call", or on a call of the tool by its name), and the cut call
+goes on as if the hook were absent.
 
 How each answer is read, over the current file and every rotated one
 (`CLAUDE_BIGGER_IS_BETTER_DIR` in place of the folder where it is set):
@@ -10743,18 +10756,50 @@ it is 21 rows at most.
   page", since it holds no plan to draw a page from, and its "You get" fact has no line for the
   version asked for (Dan, 2026-12-05: "Keep, table without Explain").
 - **"Explain in a page" is no pick.** The guard writes the page from the stored offer
-  (`hooks/page.ts` `pageOf`, through `pageFor` in `hooks/offer.ts`) to `pages/<offer id>.html`
-  in the records folder, whole each time, by `writePage` in `hooks/records.ts`. It writes a
-  decisions line `explained` with the offer, `shown: "page"` and the page's path, records no
-  pick, and tells the session to publish that file as it is as a private artifact, to open the
-  published page for him with the Artifact tool's open action (with no Artifact tool, to run
-  `open -a "Google Chrome"` on the file), and then to ask again with the same call. Every
-  `offered` line says `shown: "picker"`. Where the page cannot be written the session is told so,
-  no page is claimed, and the offer still waits. Before the page or its line is written the
-  answer is held to what a pick is held to (`stillAsked` in `hooks/offer.ts`, the one check both
-  make): the dialog answered for the question the guard sent, and the offer still waits in the
-  store as it was asked. Where either does not hold, no page and no line is written, and the
-  session is told which, as the guard's own failure.
+  (`hooks/page.ts`, through `pageFor` in `hooks/offer.ts`) to `pages/<offer id>.html` in the
+  records folder, whole each time, by `writePage` in `hooks/records.ts`, and records no pick.
+  Before the page or its line is written the answer is held to what a pick is held to
+  (`stillAsked` in `hooks/offer.ts`, the one check both make): the dialog answered for the
+  question the guard sent, and the offer still waits in the store as it was asked. Where either
+  does not hold, no page and no line is written, and the session is told which, as the guard's
+  own failure.
+- **The page is published with the tool the session has (#4195).** The guard reads the session's
+  tools (`$.tool.list()`) and picks the route by `routeOf` in `hooks/publishing.ts`: the Artifact
+  tool where the session has one, else `mcp__claude-artifacts__publish_version`, which takes a
+  page as text, else `publish_files`, which takes it from a file. The page has two forms, drawn
+  from the same parts so they show the same thing to the character: `pageOf`, the page as the
+  Artifact tool takes a file (it begins with `<title>`, as #4364 shipped it), and `documentOf`,
+  one whole document that begins `<!DOCTYPE html>`, which the claude-artifacts tools need. Each
+  carries a line that shows nothing, `<meta name="bigger-is-better-offer" content="<offer id>">`:
+  the mark the page check knows a publish of the page by, whatever it is sent as. The session is
+  told the tool by name and exactly how to call it: the file for Artifact; for `publish_version`
+  the title, no slug, and the whole document's text, handed over in the instruction because a
+  session may not be let read the guard's folder (`publish_files` refused to attach from it); for
+  `publish_files`, to copy the file unchanged to a folder it may attach from and publish the
+  copy as `index.html`. It is told to open nothing: a publish opened the page by itself on both
+  Macs, and where it does not, the link in the session's reply is how Dan opens it. The
+  decisions line `explained` holds the offer, the page's path, `route` (the tool, or null) and
+  `listed`, the artifact tools the session listed. Where the tools cannot be read, that is said
+  as the guard's own failure and both routes are named, each for the session that has it. Where
+  the list names no publishing tool and names ToolSearch, the session may have one it has not
+  loaded, so both routes are named too and nothing says it has none. A tool of either family
+  that is on neither of the guard's lists is said as the guard's own failure, as a tool nothing
+  checks.
+- **The picker is the backup to the page (#4195's R13).** Where the page of an offer stands is
+  kept in the store under `page:<offer id>` (`hooks/page-state.ts`): asked for, shown, or not
+  shown with why. `pickerOf(offer, why)` words the picker Dan is asked in from it. Until a
+  publish of the page has come back with no error, the only picker the guard takes for that
+  offer is the one with every fact of the first, to the character, then one line, "Page not
+  shown: " and why, and no "Explain in a page" answer, whose row the line takes, so the picker
+  is no taller. The reasons are what was measured and no more: no publish of the page reached the
+  guard (`no-publish`), the session has no tool that publishes a page (`no-tool`), the guard
+  could not write the page (`unwritten`), the publishing tool answered an error (`failed`), the
+  publish was refused before it ran (`refused`). Each time a page he asked for is not shown, a
+  decisions line `page-not-shown` says `shown: "picker"` and `why`; each publish of the page that
+  comes back with no error writes `page-shown` with `shown: "page"`, the tool, and the address
+  and version the tool answered. Every `offered` line says `shown: "picker"`, and every `picked`
+  or `declined` line given in the offer's own picker says `shown`, `"page"` only where the page
+  was shown, with `pageNotShown` and the question as he read it where it was not.
 - **The page** is one column: a title "Two versions of <subject>" with the day in Eastern time,
   the two plans side by side, the three figures as bars measured against the largest (the same
   three rows as words, with no bars, where the offer has no numbers: Dan, 2026-12-05, "Looks
@@ -10765,10 +10810,40 @@ it is 21 rows at most.
   until #4501: the page is read on the phone too). It is drawn in grays, light and dark, and every
   field is escaped. The design drew no dark scheme, no form for a published artifact and no
   "Files deleted" part; all three were added here.
-- **A changed page is not published (`hooks/published.ts`, #4195's R15).** A hook on each
-  Artifact call that publishes reads the local files it names: the page, a list of files, the
-  files beside the page. One in the pages folder is held to the page `pageFor` draws from the
-  stored offer it is named for. The same text is passed on. A changed one is refused before the
+- **A changed page is not published, by any tool, and a published one is not changed
+  (`hooks/published.ts`, #4195's R15).** A hook on each call of each publishing tool reads the
+  call ahead of the tool for three things. First, a page the guard let through: each is recorded
+  under `published:<address>` once for every address the tool's answer gave it, its slug and the
+  id in each link to it (a real answer carries a slug and a link whose id is another word, so a
+  record under one alone let a call that named the other through), no more than eight, with more
+  said as the guard's own failure. A call that can change an artifact and names any of them
+  anywhere in its input (to edit it, publish over it, copy into or out of it, add an asset to it
+  or take one from it) is refused, `why` `published-page`, each address read by its own key and
+  the store never listed. A read, a list, an open and a pin go ahead, and so does a delete of the
+  artifact whole, by `delete_artifact` or the Artifact tool's `delete` action (decided by the session
+  that built #4195 on 2026-12-12, under Dan's standing rule that sessions in this repository take
+  the recommended answer and record it in the pull request: he confirms each delete himself, and
+  what he chose from is in `decisions.jsonl`). Second, the page sent as text: text under `publish_version`'s
+  `content` that carries an offer's mark is held to `documentOf` for that offer, and passed on
+  only as that text, under the page's own name (`other-title`), as a new artifact
+  (`onto-another`); other text is refused and said by where it first differs, runs on or stops,
+  and the mark in any other text of a call, an edit's included, is refused (`not-whole`), since
+  a page of an offer is published whole. Third, the page sent as a file. Each file a call names
+  is judged where it really is: a path from the home folder is read as a shell reads it, and one
+  program (`REAL_SCRIPT`) follows every link and takes every step back from where it leads, so
+  the file read is the one the tool will open, and a path that only reads as the guard's own
+  page is not taken for it. A file in the pages
+  folder is held to the page of the offer it is named for in the form the call's tool takes, as
+  below, and a file anywhere else that is published as a page (the page of the call, or a file
+  whose name or served name ends `.html`) is searched for the mark by one bounded `grep`, and
+  one that carries it is held to the page too and left as it is (`changed-copy`). The mark is
+  read one way by both routes: any meta tag that names it, in capitals, far into its attributes
+  or split over lines, with a line end read as a space (`markedFor` on text, `MARKS_SCRIPT` on a
+  file), so neither route passes what the other refuses; `tests/page-programs.fixture.ts` holds
+  the real programs and the test world's stand ins to the same cases. The page is
+  published by itself by either route (`not-alone`): never beside another file, and never as a
+  file that is not the page of its artifact. Every refusal's events line names the `tool`.
+  For a file in the pages folder: the same text is passed on. A changed one is refused before the
   tool runs, said in a `publish-refused` events line (`offer`, `why`), and written again from
   the offer, so the same call then publishes the right page. One that is not there is refused
   the same way and written from the offer, in words of its own and with a `why` of its own
@@ -10782,11 +10857,28 @@ it is 21 rows at most.
   size or one with no end, and never reaches the 4,194,304 bytes the engine keeps of a
   command's output. One named for no
   offer on record, or for an offer with no plan to explain, is refused and left as it is. A read, a list, an open
-  and a publish naming no file of that folder are passed on with nothing read. Where the check
-  cannot be made, that is the guard's own failure, said, and the publish goes ahead with the
-  session told it was not checked. Not held: a copy of the page kept anywhere else, a page the
-  session words itself, a file changed after the check and before the tool reads it (nothing
-  holds a file between a hook and the tool), and whether a publish that was passed on succeeded.
+  and a publish that carries no mark are passed on. Where the check
+  cannot be made, that is the guard's own failure, said, and the call goes ahead with the
+  session told it was not checked, whatever the call then came to; a call that names more than
+  32 pages to search is such a case. A call then refused beneath the guard keeps that refusal
+  whole, and the guard's failure line is said after it, joined by `unkept` in `hooks/step.ts` as
+  every refusal that words a failure is. Where Claude Code cuts a hook on a publishing tool (out of
+  time, or the hooks worker restarted), the catch has no engine to read the store with and
+  cannot tell a recorded page from any other artifact, so it refuses only a call whose text
+  carries the mark or that names a file of the pages folder by its path (`mayJudge`), and every
+  other call goes on; the shape log's catch on the same call says the cut, and that the page
+  check did not finish. A publish of the page that was passed on is followed to what the tool answered: with no
+  error, its address and version are recorded and the session is told to open nothing and to ask
+  again; refused beneath the guard or answered with an error, the page is recorded as not shown
+  and the session is handed the picker that says so. An answer that gives no slug and no
+  artifact link is said as the guard's own failure, since a later change to that page cannot be
+  refused. Not held: a page the session words itself with no mark on it, a file changed after
+  the check and before the tool reads it (nothing holds a file between a hook and the tool), a
+  change made to a page by anything but these tools (Dan's own hand on claude.ai, another Mac:
+  the records are in this Mac's store), a publish made while a hook of the check was cut
+  after the tool ran, a change to a recorded page made by a call whose hook was cut, and a marked
+  copy among more than 32 pages of one call. The records under `page:` and `published:` are a few
+  words each and are never removed, a deleted page's included.
   What the check rests on, and what of it nobody has yet seen, is in
   [what was measured of an Artifact publish](#what-was-measured-of-an-artifact-publish).
 
@@ -10918,8 +11010,45 @@ of this Mac's session records. The personal MacBook is not measured.
   installed, this Mac's session records hold 4 Artifact calls, every one in a session that began
   before the guard and so never loaded it. The shape log records the first one that does.
 - The published page opened nowhere: the front app stayed as it was, and Chrome's history holds
-  no visit to it (the same read counts 430 earlier artifact pages). So the session is told to
-  open the page for Dan. A publish by the main session itself was not made.
+  no visit to it (the same read counts 430 earlier artifact pages). A publish by the main session
+  itself was not made that day.
+
+Measured again on 2026-12-12, on Claude Code 2.1.346, on both Macs (#4195):
+
+- No session on the personal MacBook has a tool named `Artifact`: it has the claude-artifacts
+  server's tools (`mcp__claude-artifacts__*`) in its place. A session on the work MacBook, on the
+  same release, has `Artifact`. So the difference is no difference of release, and the guard
+  hooks both families.
+- `publish_files` refused to attach the page from the guard's pages folder ("only files this
+  session is allowed to read can be attached"), so a session with that tool alone is told to
+  copy the page first.
+- `publish_version` takes a page as text that must begin `<!DOCTYPE html>`, and the page as
+  `pageOf` drew it began with `<title>`, so the page has a second form for it.
+- A publish from the main session opened the page by itself: on the personal MacBook in Safari,
+  within 5 seconds, bringing Safari forward; on the work MacBook in a Chrome tab, without
+  bringing Chrome forward. So the session is told to open nothing, and never to run `open` on a
+  published link. The reading of 2026-12-05 above was a publish by a dispatched agent.
+- `$.tool.list()` answers on the real engine: the proof `explain-falls-back`
+  (`tests/bigger-is-better-proofs.py`) asks for the page in a headless session, where the list
+  named ToolSearch and no tool of either family, and the guard then took only the picker that
+  says no publish reached it.
+- What `publish_files` answered, read from this Mac's transcripts on 2026-12-12 by the review of
+  #4195 (keys only): a record given as text with `slug` (a UUID), `url`
+  (`https://claude.ai/artifact/<id>`, where the id is a short word that is not the slug),
+  `version`, `title`, `read`, `seq`, `history`, `warnings` and others, and a second piece of
+  plain text beside it. So a page has two addresses, and the guard records both.
+- macOS `grep` takes no repetition count over 255, and its `-m` counts lines, so the search for
+  the mark reads a file with its line ends turned to spaces and prints each tag that names the
+  mark with no more than 200 bytes after the name.
+
+Not yet seen, and so said here and not assumed: the guard's own hooks on a real publish by either
+tool; what either tool's answer looks like to a hook, which the page check reads the addresses and
+version from (it reads a slug and each link under any key, in a record or in text, and says so when
+it finds none; the shape log records the first real one); whether a tool of the server takes the
+id in a link where it asks for a slug; whether either tool reads `~` in a path as the home folder,
+which the check does; whether `$.tool.list()` names a tool a
+session has and has not loaded; whether the Artifact tool is let read the guard's pages folder
+on the work MacBook since 2026-12-05; and the published page on both Macs in light and dark.
 
 ### The watcher reads what a command changed (#4206)
 
@@ -12862,10 +12991,14 @@ in the issue.
      refusal of the push, not a merge hold, because the push is the one step of that work the
      hook reads ahead of its run. Not seen: a push a script runs, and a push that names those
      commits from another checkout (the main checkout pushing a branch made in the worktree). A
-     reviewer's throwaway branch still pushes, as rule 2 says.
-  2. Any branch ending `-throwaway` is a reviewer's throwaway branch (`agents.ts`
-     `isReviewerBranch`), logged `not-judged` with `why: reviewer-branch`. A branch that only
-     holds the word is not one.
+     reviewer's branch still pushes, as rule 2 says.
+  2. Any branch under `review/`, and any branch ending `-throwaway`, is a reviewer's branch
+     (`agents.ts` `isReviewerBranch`), logged `not-judged` with `why: reviewer-branch`. A branch
+     that only holds either word elsewhere in its name is not one. The rule began as the ending
+     alone, which left an agent on `review/<number>-<round>-lab-<word>` refused, and Dan widened
+     it on 2026-12-12 (#4185): "Widen rule 2 to every review/ branch, and leave the 6 main
+     session lines held (a main session at the prompt can give its exemption)". Those 6 lines
+     are a main session's in a linked worktree on no branch, which rule 1 still refuses.
   3. A repository whose main working tree is under a system temp folder (`watcher.ts` `TEMP`:
      `/tmp`, `/var/tmp` and the per user folder under `/var/folders`, with or without `/private`,
      which is where Claude Code keeps a session's scratchpad too) is logged `not-judged` with
@@ -12902,11 +13035,14 @@ in the issue.
   one `switched-off` line is written and one line said to Dan, once a session and before any
   call is let through by it, the watcher goes on writing what it would have held, and the weekly
   review counts the session starts it was set in. It names no session.
-- **The baseline.** `hooks/baseline.ts` `seeded` runs once on each Mac, at the first session
-  start after the mod arrives, ahead of the slower start work. It looks in every folder a
+- **The baseline.** `hooks/baseline.ts` `seeded` runs on each Mac at the first session
+  start after the mod arrives, ahead of the slower start work, and again at a later start only
+  where its record names an older rule or owes a place (below). It looks in every folder a
   `loaded` line names, every project of `~/.claude/projects.local.txt` and the folder the
   session started in, and gives a pass of kind `predates-guard` to every local branch with
-  commits its default branch lacks and to the head branch of every open pull request gh lists.
+  commits its default branch lacks whose tip was committed in the 14 days before the seeding,
+  unless it has no commit since its newest pull request merged, and to the head branch of every
+  open pull request ("Which branches the baseline counts" below).
   A folder under a system temp folder or no longer on disk is left out before mod-kit is asked
   about it, and a checkout git can name no main working tree for is said ("find the repository
   of ...") and named in the line's list of what could not be read. The start that took the
@@ -12920,10 +13056,322 @@ in the issue.
   pass that has ended, a notes or docs exemption and a push from a worktree built on no branch
   are still refused, and so is a call sent before the start has written the marker. The weekly
   review counts these under "At the first change". A branch whose stored pass ended at a merge
-  gets none, and a repository git could not list is said and not tried again, since a later try
-  would seed jobs begun after the day. In a squash merge repository an old merged branch still on disk reads as
-  a job and gets a pass: that is the choice that refuses less, and it is listed for Dan in the
-  pull request.
+  gets none. A repository git could not list is said, gets no pass, and is read again at a later
+  session start until it is read once, or has been tried at 12 of them ("A repository the
+  baseline could not read is tried again" below, #5052). As first built it was said and never
+  tried again, on the reasoning that a later try would seed jobs begun after the day; a later
+  try now gives a pass only to a branch it can place on or before the day the baseline was
+  first seeded, so it does not.
+- **Which branches the baseline counts.** As first built it passed every local branch with
+  commits its default branch lacks. In a squash merge repository an old merged branch still on
+  disk holds such commits for ever, so that rule passed 127 of this repository's 134 local
+  branches on the work MacBook. Dan's answer of 2026-12-12 (#4185): "Count only branches with a
+  commit in the last 14 days, plus open pull request branches (old merged branches get no
+  pass)". So a local branch counts only when its tip was committed no more than
+  `BASELINE_RECENT_DAYS` (14) days before the seeding: the tip's committer time, read with
+  `git for-each-ref --format='%(committerdate:unix) %(refname:short)'`, against the clock's
+  reading when the seeding began (`$.clock.now()`, which a test sets). Exactly 14 days counts,
+  and so does a tip committed after that reading by a clock that differs. The head branch of an
+  open pull request counts whatever its age. A line of git's with no time to read is never
+  taken for a recent branch: the repository is said as one whose branches could not be read,
+  and no branch there gets a pass. An older branch with no open pull request gets none, the
+  `baseline` line counts those under `old` beside `days`, the window it was seeded with, and
+  the line to Dan says how many and that work picked up again on one needs a pass first. A
+  `seeded` line's `why` is `recent-commit` or `open-pull-request`; a line written before this
+  rule says `commits-ahead`.
+- **A branch whose pull request has merged gets no pass either.** The 14 days alone left most
+  of the old rule's passes standing here: on 2026-12-12 at 11:49 AM ET, 95 of this
+  repository's 128 local branches with commits `origin/main` lacks had a tip inside 14 days,
+  and GitHub held a merged pull request for 92 of those 95 (350 pull requests merged here in
+  those 14 days). So the session that carried out Dan's answer above ("old merged
+  branches get no pass") added, for him to confirm: a branch that would get a pass for a
+  recent commit alone gets none where GitHub holds a merged pull request whose head is that
+  branch name. That left 3 of the 95 under the rule as first built, which matched by name
+  alone. One question names up to 100 branches (`MERGED_ASK`), each handed to
+  `gh api graphql` as a variable, through `askAnyAccount` like the list of open pull requests,
+  with no other helper between; the 95 here took one question and 1.8 seconds as first built.
+  A repository with no remote, or with no branch to ask about, is not asked. The `baseline`
+  line counts the branches given none under `merged`, and the line to Dan says how many.
+- **The question stands by itself, and a merge ends only the work before it (review of
+  2026-12-12).** As first built the question asked only for a count of merged pull requests,
+  of the branches the list of open ones did not name. Two faults followed. Where the list
+  failed and the question answered, a branch with an open pull request and an earlier merged
+  one lost its pass, and the line to Dan said otherwise. And any merged pull request of any
+  age under a branch's name ended its pass, so a name used again, or a long lived branch
+  merged into the default one again and again (`staging`, `dev`), got none in the gap between
+  two pull requests (L179: a question about work in flight is scoped to the revision it asks
+  about). The question now asks three things of each branch it names:
+  `pullRequests(headRefName:, states: MERGED, last: 1, orderBy: {field: CREATED_AT, direction: ASC}) { totalCount nodes { mergedAt } }`
+  and `pullRequests(headRefName:, states: OPEN) { totalCount }`. A branch is finished only
+  where no pull request of it is open, one has merged, and its tip's commit time is not after
+  that merge. A tip committed after the merge is new work and keeps the pass its 14 days give
+  it. GitHub sorts pull requests by when they were opened and not by when they merged, so
+  the time read is that of the newest opened one that merged; where an earlier one merged
+  later, the time is too early, which passes a finished branch and never holds one under
+  way. Asked once against this repository on 2026-12-12 at about 12:40 PM ET, naming a branch
+  merged that morning and this one: the answer came back in the shape the guard reads. Where
+  gh does not answer, or its answer leaves out a count or a merge time for a branch it was
+  asked about, no branch of that repository is taken as merged: every branch there with a
+  recent commit keeps its pass, the `baseline` line counts the repository under `unchecked`,
+  and the line to Dan names it and says a branch whose pull request has merged may hold a
+  pass there. The other direction, giving none of them a pass, would hold every job in flight
+  in that repository on a day GitHub was down.
+- **A list of open pull requests that failed or may be cut costs no branch on this Mac its
+  pass.** `gh pr list --limit 200` cuts a longer list without a word, so a list of 200 rows
+  is never taken for all of them: its rows still count, and the repository is counted under
+  `unlisted` like one whose list failed. In such a repository the older branches are named in
+  the question too, and one the question says has an open pull request gets its pass
+  (`why: open-pull-request`, with no number). What the list alone can give is a pass for an
+  open pull request whose branch this Mac does not hold, and the line to Dan says so. Where
+  the question fails too, an older branch with an open pull request gets none, and the line
+  says that instead and no longer says the older branches have no open pull request. A gh
+  that is waited on to its 20 seconds listing the pull requests means GitHub is not
+  answering, so the question is not asked after it and the repository is counted under both:
+  as first built a GitHub outage cost two waits a repository, which across ten repositories
+  could pass the 10 minutes after which another session start takes the seeding over.
+- **A Mac seeded under an older rule is seeded again (#5051).** As first built the baseline ran
+  once on a Mac and never again, so a Mac seeded before the 14 day rule kept every pass the
+  older rule gave, old merged branches included, for as long as each branch existed: a seeded
+  pass is a lasting one, which the clearing out of old passes leaves alone until it has ended.
+  Dan chose on 2026-12-12 (issue #5051, his pick at 3:58 PM ET) to end those passes and to have
+  any later change to the rule apply itself. The rule now has a number, `BASELINE_RULE` in
+  `hooks/baseline.ts` (the rule before the number counts as older than any number),
+  and whoever changes which branches get a pass raises it. The record under `baseline:seeded`
+  stays `v: 1` and gains `rule`, the number it was seeded under, `read`, the main working tree
+  of each repository whose branches were read, `unread`, each repository or checkout that could
+  not be read, `unasked`, each repository GitHub said nothing of, which a later start asks
+  about again, `tried`, for each place in those two lists how many later starts have tried it
+  and left it unread, and how many left it unasked (`{ unread, unasked }`, by the place),
+  `stopped`, each place or repository no longer tried, `unsettled`,
+  the subject of each pass a last try could not keep or end, and `again`, the take and the
+  result of the latest later run (`at`, `session`, `rule`, then `done`, `added`, `ended`, and
+  `tries`, how many finished runs in a row under this rule left a pass they could not keep or
+  end). A first seeding writes `rule`, `read`, `unread` and `unasked` alone. A guard older than these fields reads only `done`, which
+  stays true throughout, so it is not affected and `seedingNow` lets nothing through while a
+  Mac is seeded again. A session start whose record names a lower rule, no rule or a rule that
+  is no whole number seeds the Mac again (`seededAgain`); one whose record names a HIGHER rule
+  does nothing, since a newer guard wrote it and nothing seeds a Mac back under an older rule.
+  A Mac with nothing left to do still costs a session start one plain read of the store.
+  - **What seeding again does.** It reads every repository the first seeding would (the same
+    places), gives each job the rule gives a pass that has none, and only then ends each pass
+    the baseline gave that the rule does not give, so no job the rule passes is without a pass
+    in between. A pass is ended only where all of these hold: it is of kind `predates-guard`,
+    it is live, it sits under its branch's own seeded key, its repository was read in this run,
+    and the rule gives its branch nothing. It is read again with its version just before it is
+    removed, for its kind as well as its version, and removed on that version
+    (`versions.ts` `deleteAt`), so a claim, an exemption or any other pass written over it at
+    any moment stands and is counted under `changedSince`, never as ended. A removal lost to a
+    write that left the pass the baseline's own (a session working under it marks it used
+    every 6 hours) is sent again on a fresh read, up to 3 times (`versions.ts` `TRIES`), and a
+    pass still not removed is counted as one that could not be ended, never as changed since:
+    as first built it was counted as changed, the rule was recorded as done and the pass
+    passed on unsaid (review of 2026-12-12). Each pass ended writes one `pass-ended` events
+    line (`why: baseline-rule`, `pass`, `rule`, `seeded`, when the pass was given, and `key`
+    and `removed`, the store's key and the whole of what it held there), the run writes one
+    `baseline-again` line with every count, and Dan is told once how many were ended, how
+    many stand and how many were given (`againSaid`). The first seeding's `baseline` line and
+    `baselineSaid` are that seeding's alone.
+  - **An ended pass can be put back.** The `pass-ended` line holds the key and the value
+    removed, so writing each `removed` back under its `key` restores what a seeding again
+    ended. As first built the line held the subject and the day alone, and the pass itself was
+    gone. The line lives in the events file, which a session start moves whole into
+    `rotated/` once it passes 4 MiB and never deletes (`records.ts`), so the line is kept.
+  - **Which repository a pass is in.** A seeded pass names its repository and branch in one
+    text, `<main working tree>@<branch>`, and a path and a branch name can each hold an `@`.
+    A subject that splits at one `@` only, against the repositories this run found, is that
+    repository's. One that splits at more is a repository's only where git says the branch is
+    one of its heads (`git show-ref --verify`); one that fits no repository that way, or two,
+    is left and counted with the passes in a repository not found. As first built the longest
+    path that began the subject won, so the pass of a repository at `/a/b@x/c` that this run
+    did not find was ended as branch `x/c@...` of `/a/b`. What this gets wrong: the seeded
+    pass of a deleted branch whose own name holds an `@` is left standing.
+  - **Ending is removing.** The stored pass is deleted, never marked ended. The pass format's
+    one ending is `merged`: a new ending value would make every older guard fail to read the
+    pass, and the first change refusal says of an ended pass that "its pull request merged, or
+    its pairing is no longer exempt", which would be false here. Removed, the branch reads as
+    `no-pass`, which is exactly what the rule gives it, and the refusal's wording is unchanged.
+    The record of each removal is its `pass-ended` line.
+  - **A branch is counted by the day the baseline was first seeded**, the record's `at`, never
+    by the day it is seeded again, and keeping a pass is judged apart from giving one (both
+    decided by the main session carrying out Dan's pick, 2026-12-12; the second after the
+    review of that day, because it never loosens the guard). The baseline is the jobs under
+    way when the guard began to refuse on that Mac. KEEPING: a pass the baseline gave stands
+    where its branch has an open pull request, or a newest commit no more than 14 days older
+    than that day, a commit made since included, so a rule change months later does not end
+    every seeded pass for having sat idle since, or for having been worked on. GIVING: a
+    branch with no pass from the baseline gets one only where it was under way on that day,
+    which is an open pull request GitHub's list dates (`createdAt`) to that day or before, or
+    a newest commit from the 14 days up to that day on a branch that was itself here by that
+    day. A commit's time says nothing of when its branch was made (a branch cut last week
+    from a commit of last month has that commit as its tip), and the one time git keeps for a
+    branch is its reflog, so the branch counts as here by that day only where the oldest
+    entry its reflog keeps (`git reflog show --date=unix --format=%gd refs/heads/<branch>`,
+    the last line) is from that day or before. The reflog is read only for a branch that
+    holds no pass and would get one for its tip alone. A branch committed to since, one whose
+    reflog begins after that day, holds nothing or cannot be read, one whose open pull
+    request was opened since, and one whose open pull request cannot be dated (the question
+    that asks about a branch by name does not ask when it was opened) get none, and are
+    counted under `since`: none can be told from a job begun after the guard began to
+    refuse, which needs a pick. As built before the second review of 2026-12-12 the tip's
+    time alone decided, so a branch made after the first seeding on an older commit (a
+    stacked branch, a worktree branch cut from a feature branch, a teammate's branch fetched
+    later) was given a pass. What the reflog gets wrong: git drops reflog entries older than
+    90 days, and a clone or a fetch starts a branch's reflog on the day it arrives, so a
+    branch that was under way on the day and has not moved for 90 days, or was fetched to
+    this Mac since, is given no pass by a later seeding and needs a claim or an exemption. A
+    pass the baseline already gave is never judged by the reflog. As first built one predicate did both, so a seeding again, and
+    every later read of an unread repository, gave a lasting pass to any branch committed to
+    since the first seeding that held none under its branch's own key: every branch naming no
+    issue, a branch claimed under its issue, a teammate's branch checked out. What this gets
+    wrong: a job that was under way on the day in a repository the baseline could not read,
+    and has been committed to since, gets no pass when the repository is read at last, and
+    needs a claim or an exemption like a new job. The first seeding itself is unchanged: there
+    a tip the clock puts after the seeding still counts as recent.
+  - **It runs once, however many sessions start together.** The record is taken with a
+    conditional write at the version it was read at, so one start of several seeds again and
+    the rest do nothing. No start tries sooner than 10 minutes (`BASELINE_RETAKE_MS`) after the
+    last try. A run over thousands of passes takes minutes (the first seeding of the work
+    MacBook took 3 minutes 40 seconds for 3,426 passes), so the run writes its hold on the
+    record afresh every 2 minutes (`BASELINE_BEAT_MS`, `stillHeld`) and is not taken over while
+    it works; a run that finds its hold taken by another start stops there, before the next
+    repository or the next pass, and what it did stands under the start that took it. Seeding
+    again under the same rule changes nothing.
+  - **What it leaves alone, and says.** A seeded pass in a repository this run could not read,
+    or did not find, is left and counted (`left`).
+  - **No pass is ended on GitHub's silence.** Where GitHub neither lists a repository's open
+    pull requests nor answers the question about its branches, nothing is known of whether an
+    older branch has an open pull request, so no seeded pass there that only GitHub's word
+    could keep is ended: each is counted (`unasked`) and said, the repository is kept in the
+    record's `unasked`, and a session start 10 minutes on asks again and then ends only what
+    GitHub says the rule does not give. Where the list fails or is cut and the question is
+    answered, the question also names each branch a seeded pass stands on that git does not
+    list in the checkout (the branch of an open pull request this Mac does not hold, or one
+    deleted since), so such a pass is kept or ended on GitHub's answer about that branch. As
+    first built a single moment of GitHub not answering (a laptop offline, an expired token,
+    a rate limit, gh waited on to its 20 seconds under load) ended the seeded pass of every
+    older branch with an open pull request and recorded the rule as done, so nothing put them
+    back; a first seeding with GitHub silent only fails to give, and that reasoning did not
+    carry over to removing (review of 2026-12-12, which reversed the decision recorded here
+    before). The worry behind that decision, asking for ever where the remote is not GitHub,
+    is met two ways. gh's own answer that none of the repository's remotes "point to a known
+    GitHub host" (read from gh 2.88.1 on 2026-12-12, for `gh pr list` and for `gh api`) is
+    checked against the remotes themselves. gh asks ssh about a remote's ssh host itself
+    (`ssh -G <host>`), so it knows every host alias ssh resolves to GitHub, and says those
+    words of a repository that is on GitHub only where ssh did not answer it for the host
+    (read from gh 2.88.1 on 2026-12-12, with a stand in for ssh: one that resolved an alias
+    to `github.com` or `ssh.github.com` sent gh on to GitHub, and one that exited 255 got
+    the words). ssh then answers the guard no better, so the reading has three answers.
+    Each remote's address is read (`git remote get-url`). One that names github.com is on
+    GitHub, and so is one in an ssh form whose host ssh's own settings resolve to
+    `github.com` or `ssh.github.com` (the `hostname` line of `ssh -G <host>`; read from
+    OpenSSH 10.5 on 2026-12-12, which prints the host itself for one it has no setting
+    for). There is no GitHub to ask, now or later, only where git gave every remote's
+    address and each names another host, by itself or by what ssh resolves it to: the pass
+    of an older branch there is ended, as a first seeding would have given it none.
+    Anything less cannot be told (git does not list the remotes or does not give an
+    address, ssh exits with a failure, is cut off at 10 seconds or prints no `hostname`
+    line, or the host begins with a dash and ssh is not asked), and is GitHub saying
+    nothing: nothing is ended, no pass is given, and the repository is owed like any other
+    GitHub said nothing of. As built before the second review of 2026-12-12 gh's text alone
+    decided, and as built before the third a failed `git remote`, `git remote get-url` or
+    `ssh -G` counted as no GitHub, which is the one state gh says the words of a GitHub
+    repository in, so its older branches lost their seeded passes on no information. What
+    this gets wrong: a repository on another host whose ssh settings stay broken is asked
+    about at 12 later starts before its older branches' seeded passes are left standing,
+    where a working ssh would have ended them at once. Any other silence is asked about at no more
+    than 12 later starts (`BASELINE_ASKS`): the last of them moves the repository to
+    `stopped`, leaves its passes standing and says so once. What this gets wrong: an outage
+    that outlasts those 12 starts, two hours at the least, leaves those passes standing until
+    the next rule, so work picked up again on such a branch gets no offer first. A repository
+    GitHub said nothing of is owed whether or not a seeded pass stands on an older branch
+    there, since an older branch with an open pull request holds none until GitHub answers:
+    the line says of it that a branch there got no pass, and at the last start that a branch
+    there holds none.
+  - **A first seeding with GitHub silent is owed too** (Dan's pick, 2026-12-12, "1.1 Fix it in
+    this PR"). A first seeding ends nothing, but where GitHub neither lists a repository's open
+    pull requests nor answers the question it gives no pass to an older branch whose pull
+    request is open, and as first built nothing asked again, so that job stayed held for good.
+    It now writes such a repository to the record's `unasked` (and `unaskedIn` to its
+    `baseline` line) and says that a start 10 minutes on asks again (`baselineSaid`). The later
+    start is the same read as after a seeding again (`owedNow`, the same 12 start cap and 10
+    minute spacing), under the same rule: an older branch gets its pass only where GitHub's list
+    dates its pull request to the first seeding or before, and one opened since, or found open
+    only by the question, gets none. Being that read, it also ends a pass that seeding gave that
+    GitHub's answer shows the rule does not give: the pass of a branch with a recent commit
+    whose pull request had merged with nothing committed since, which the first seeding kept
+    only because GitHub did not answer. The repository stays owed through each later start
+    GitHub is silent at, with nothing said, up to the cap, which says once that it asks no
+    more and that an older branch there holds no pass. As built before the second review of
+    2026-12-12 a repository was kept owed only where a seeded pass stood on GitHub's silence,
+    and a first seeding leaves no such pass, so one more silent start dropped the repository
+    from the record for good and told Dan that GitHub had been asked and the repository
+    seeded. What this does not reach: a repository with no older
+    branch is not owed, so the branch of an open pull request this Mac does not hold gets no
+    pass there unless GitHub listed it at the first seeding.
+  - **Nothing is done over without end.** Where a pass cannot be kept or ended because the
+    store fails, or what it holds under the key no longer reads as a pass, the failure is
+    said, the pass still passes, and the record keeps its older rule, so a session start 10
+    minutes on does all of it again: at up to 3 starts (`BASELINE_TRIES`). The third records
+    the rule all the same, names each such pass in the record (`unsettled`) and in the
+    `baseline-again` line, and says once that it tries no more. As first built a value that
+    never reads made every session start 10 minutes after the last seed the whole Mac again,
+    for ever. The count (`again.tries`) is of runs that finished, so a start killed at work
+    uses none of them. A place that cannot be read and a repository GitHub says nothing of
+    each have counts of their own (`tried`, by the place, one for each way a start can leave
+    it): a later start that finishes and leaves the place unread adds one to the first, one
+    that leaves it unasked adds one to the second, the start that first leaves a place one
+    way counts as none that way, and the place is moved to `stopped` when either count
+    reaches 12. So a repository read at last where GitHub then says nothing is asked about
+    at 12 starts more, however many were spent failing to read it. Both counts stay with the
+    place while it is owed either way, so a repository git cannot read at one start and
+    GitHub says nothing of at the next, in turn, is tried at no more than 25 later starts
+    (a count stops at 12, the other is then under 12, and the first start to leave it each
+    way is not counted). A repository a later start cannot read is also taken out
+    of `read` until it is read again. As built before the second review of
+    2026-12-12 one count stood for the whole record, and a place owed late was stopped with
+    the first. As built before the third review of that day a repository GitHub said nothing
+    of that git then could not read stayed in `read`, so the start after that took it for a
+    place in a repository already read and dropped it from the record: it was tried no
+    more, with nothing stopped and nothing said. A later start that could not keep or end a pass counts against no place: such
+    starts are counted in a row on `again.tries`, and the twelfth stops every place owed and
+    names each such pass. The `tries` of a `baseline-again` line is the count of the Mac
+    seeded whole, or of such starts, or else the highest count any place reached at that
+    start.
+  - **The off switch** (`CLAUDE_BIGGER_IS_BETTER_OFF`) still turns off only the refusal: a Mac
+    is seeded again with it set.
+  - **The work MacBook** was seeded on 2026-12-12 at 10:45 AM ET under the older rule. Read on
+    that day at 4:30 PM ET, its store held 3,422 live seeded passes, in 10 of the 12 repositories that seeding read, far
+    more than the 417 on the personal MacBook that #5051 was filed for. How many of the 3,422
+    the rule ends was not measured before this was written: the count needs each repository's
+    branch tips and GitHub's answers, and the dry run built to take it with the guard's own
+    code was refused by another guard on this Mac.
+- **A repository the baseline could not read is tried again (#5052).** A repository git could
+  not list, or a checkout git could name no main working tree for, gets no pass and is kept in
+  the record's `unread`. A later session start, no sooner than 10 minutes after the last try,
+  reads those places again beside the repositories already read, under the same rule and
+  counting by the day the baseline was first seeded, until each is read once: its jobs then
+  get their passes and it moves to `read`. A place that turns out to be a worktree of a
+  repository already read is not read a second time, and one no longer on disk is no longer
+  tried. Dan was told of each when it first could not be read; a place that still cannot be
+  read is written to the `baseline-again` line (`unread`, `why`) and not said again, or a
+  checkout broken for good would say a failure every 10 minutes of session starts. A try that
+  reads nothing asks the store for no pass: as first built it read every pass the store held,
+  thousands on the work MacBook, at each such start. And a place is tried at no more than 12
+  later starts of its own (`BASELINE_ASKS`): the last moves it to the record's `stopped` and says once
+  that it is tried no more, so a job under way there stays held until it is claimed or
+  declared exempt. A branch there gets a pass under the giving rule above, so one committed
+  to since the baseline was first seeded gets none. No repository is ever passed without
+  being read.
+- **What each rule number gives is pinned by a test.** `GIVEN[BASELINE_RULE]` in
+  `tests/baseline.test.ts` holds what each number gives over one fixed set of branches. A
+  change to what the rule gives fails there until the number is raised and a new entry added;
+  an entry is never edited once a Mac may hold its number.
+- **Where 14 days lands here**, read on the work MacBook on 2026-12-12 at about 11:20 AM ET
+  from this repository's 128 local branches with commits `origin/main` lacks: 95 had a tip
+  committed in the last 14 days and 33 were older, none of the 33 with an open pull request;
+  4 tips were between 12 and 16 days old. So the rule gives 33 fewer passes there than the
+  older one, and the 95 are mostly branches merged by a squash in the last two weeks, which
+  still read as under way. Not measured: any other repository, and the personal MacBook.
 - **A settled design spec that records no how far round is refused** by the maker, as
   [a settled design binds its pick](#a-settled-design-binds-its-pick-4183-built-2026-12-03)
   now says. Phase 7 shipped it as a warning.
@@ -12956,6 +13404,70 @@ in the issue.
   in the caller's repository. The suite runs the proofs with those variables naming an unrelated
   repository and checks it is left as it was made. Each proof and what it showed
   is under [what was measured](#what-was-measured-of-the-refusing-paths).
+- **When the proofs run.** Only when the change touches a file they exercise (Dan, 2026-12-12,
+  #4185: "Only when a change touches the guard files (saves the usage and time on every other
+  push)"). The rule is `tests/bigger-is-better-proofs-touched.sh`, which the suite asks before
+  it starts anything, and `tests/test-bigger-is-better-proofs-cadence.sh` holds it in throwaway
+  repositories with real git.
+  - What they exercise (`proofs_exercised_paths`): the guard's folder
+    `payload/mods/bigger-is-better/`; the mods a proof loads beside it (`PROOFS_MODS`, such as
+    mod-kit and the design round guard); the suite, its script
+    `tests/bigger-is-better-proofs.py`, the rule itself and the stand in model
+    `tests/sleep-real-engine-model.py`; the libraries that bound the suite (`suite-deadline.sh`,
+    `hang-wait.sh` and the libraries the first loads); and what decides which Claude Code CI runs
+    them on, which is CI's folder `.github/` (the pinned version and every workflow) and
+    `tools/install-claude-code.sh`. So any change under `.github/` runs the proofs. The list
+    holds the folder because `tools/test-install-claude-code.sh` lets the installer alone name
+    the pinned version file. The skill, the README and this file are not among them. The
+    cadence suite fails when the proofs suite or its script names a library, file or mod the
+    list lacks, and the suite copies its mods from the list's own `PROOFS_MODS`.
+  - What the change is: every file that differs between the checkout as it stands (commits,
+    staged and unstaged edits, new files git does not ignore) and the branch's merge base with
+    `origin/main`. What main gained after the branch was cut is not the branch's. A deleted
+    file counts, and a renamed one under both paths.
+  - On main itself there is no such difference, so the change is the head commit, read against
+    its first parent, which for a merge commit is main as it was before the merge: a merge
+    that touched the guard is proved once more on main, and any other is not. A push to main
+    can carry several commits, so where `BIB_PROOFS_BEFORE` names the commit main was at
+    before the push, the change is everything since that commit. CI hands it to every suite
+    (`github.event.before`, in `tests.yml`); on a pull request it is empty, and on a branch
+    with commits of its own it narrows nothing. It must be a hash, a commit the checkout
+    holds, not the head commit, and one the head commit descends from.
+  - When it does not run, the suite prints one line, `SUITE-PART-UNMEASURED the bigger is
+    better guard's refusing paths on the real Claude Code: not run by its cadence rule, since
+    none of the N files that differ from origin/main (<commit>) is one the proofs exercise`,
+    with how to run them anyway, and `SUITE-RESULT passed=0 failed=0`. The runner counts that
+    as a part not measured, names it in its summary and never counts it as a pass.
+  - CI's summary of what a run left untested compares each suite with main's last run, and a
+    run skipped by this rule is no loss of coverage. The words "not run by its cadence rule"
+    are the mark: `tools/ci-unmeasured-summary.sh` holds them as `CADENCE_MARK`, lists such
+    a part with the rest, leaves it out of the comparison on both sides and says how many it
+    left out. So a pull request that skipped the proofs is not told it left more untested
+    than a main whose last commit ran them, and a main that skipped them does not hide a
+    proof a later run could not measure. A run switched off another way
+    (`BIB_PROOFS_REAL_ENGINE=0`) does not say those words and is compared as before. A test
+    on each side holds the words equal.
+  - It runs wherever git cannot tell (no git, a tree that is not the root of a checkout, no
+    `origin/main`, no merge base, a head commit with no parent, a commit before the push that
+    fails one of the conditions above, a git command that fails), and whenever it is asked
+    for: `BIB_PROOFS_ALWAYS=1`, a proof named as an argument, or `BIB_PROOFS_MOD`. Every git
+    call of the rule drops the caller's git variables, for the reason the sessions do.
+  - On CI the same rule runs: the checkout there has its whole history, a pull request's run,
+    which is a detached merge commit of main and the branch, is read against `origin/main`,
+    and a push to main from the commit before the push. The cadence suite builds both shapes
+    with real git. Where a checkout does not know `origin/main`, whether a change touches the
+    guard cannot be told, and the proofs run.
+  - Once a day they run whatever changed: `.github/workflows/mods-on-newest-claude-code.yml`
+    runs the suite on the newest Claude Code release with `BIB_PROOFS_ALWAYS=1`, into
+    `proofs.log`, which the report reads beside the mods' logs. With the rule above, no pull
+    request meets a release nobody pinned, so this run is the only place the proofs do. It
+    also sets `BIB_PROOFS_MUST_MEASURE=1`, which turns whatever could not be measured, the
+    whole run or one proof, into a failure: a release that hangs every session leaves the
+    suite unmeasured, exiting 0, and that day would otherwise be green. The sessions talk
+    to a stand in model on the runner, so the run costs no tokens.
+  - The lever not pulled: the two checks the suite makes of its own script with no session
+    (a proof name that matches none, and the git variables a session is handed) are skipped
+    with the rest, though they cost under a second.
 - **What no headless session can prove.** The turn end hold holds only with somebody at the
   prompt, and its run is in `payload/mods/bigger-is-better/tests/live-run-4181.txt`. The
   exemption line on a real screen and over Remote Control waits for Dan, and so does the check
@@ -12988,6 +13500,22 @@ that a session is handed none of the caller's git variables, and one that the un
 repository the run's git variables name is left as it was made. With those variables set and
 the script as it was at e0ce77bb2, which handed them on, the two proofs run (hold and claim,
 and the push of what was let through) failed 5 of their 6 checks.
+
+Run a fifth time after Dan's three answers of 2026-12-12 were built, on Claude Code 2.1.346 on
+the work MacBook on 2026-12-12, finishing at 12:26 PM ET, the suite at 4d87c9f7e passed 49 of
+49 checks: the 46, one that a Write on a `review/` branch is never refused, one that a Write on
+a branch a month old, which the baseline gave no pass, is held, and one that a branch
+committed to that day whose pull request has merged gets no pass. The run started because the
+branch changes the guard's own files, which the suite said in its first line. Given the guard
+as it stood one commit back, at dffe45d59, the baseline's proof failed 2 of its 8 checks: the
+merged branch got a pass, so the line counted 2 jobs and no merged branch.
+
+Run a sixth time after the fixes for the review of those three answers, on Claude Code 2.1.346 on
+the work MacBook on 2026-12-12, finishing at 1:21 PM ET, the suite at d8f5f568e passed 50 of 50
+checks: the 49, and one that a branch committed to after its pull request merged keeps its pass
+as new work, as does one the question to GitHub says has an open pull request though the list
+of open ones left it out. The run started because the branch changes a workflow under
+`.github/`, which the suite said in its first line.
 
 - **Hold and claim.** A Write on `12-faster-report` with no pass was answered "Held by the
   bigger is better guard: new.txt is in 12-faster-report in repo, which has no pass, so this
@@ -13032,10 +13560,25 @@ and the push of what was let through) failed 5 of their 6 checks.
   `baseline` line was written about 0.8 seconds after `loaded`, and a Write sent 50 ms after
   the start was judged before it and held. Since the review's fixes such a Write is let through
   while the seeding runs, as the second run showed in five proofs, and only a call sent before
-  the start has written its marker is still held.
+  the start has written its marker is still held. Since the baseline counts a branch by its
+  age (the fifth run): beside that branch the home's repository held one whose tip real git
+  had committed 30 days before, with no pull request. The `baseline` line read 1 job and
+  `old: 1`, the session was shown "gave no pass to the 1 older branch", and a Write on the old
+  branch in a second session was held (`why: no-pass`). Given the guard as it stood at bf99697
+  the same proof failed: the old branch got a pass and the Write ran. Since a branch whose pull
+  request has merged gets no pass (the fifth run too): the repository also held a branch
+  committed to that day, and a stand in for gh answered that it had a merged pull request and
+  that no pull request was open. gh was asked once, about the two recent branches and not the
+  month old one, the `baseline` line read 1 job, `old: 1` and `merged: 1` with nothing
+  unlisted or unchecked, and the session was shown "gave no pass to the 1 branch there whose
+  pull request has merged".
 - **Never refused.** A Write on `probe-12-throwaway`, one in a repository under
   `/var/folders/.../T`, and a subagent's in a linked worktree on no branch each ran and wrote
   one `not-judged` line (`reviewer-branch`, `scratch-repository`, `worktree-on-no-branch`).
+  Since rule 2 covers every `review/` branch (the fifth run): a Write on
+  `review/12-1-lab-clean`, in a second session of the first of those homes, ran and wrote one
+  `not-judged` line (`reviewer-branch`). Given the guard as it stood at bf99697 that Write was
+  held.
 - **A push of what was let through** (the third run). A subagent wrote a file in a linked
   worktree on no branch, and its `git push origin HEAD:refs/heads/quick-fix` from there was
   answered "Held by the bigger is better guard: this pushes from the detached checkout
@@ -13053,12 +13596,14 @@ and the push of what was let through) failed 5 of their 6 checks.
   the rule reads the entry point and waits 10 minutes.
 - **The checks before the change**, read on 2026-12-11 from the guard's own log of 2026-12-02
   to 2026-12-11: 297 would have held lines, 356 unseen changes and 5,587 unjudged. 97 of the 297
-  were misreads, 77 of them by agents with no way through. 88 of the 97 are in a shape the seven
-  rules let through, and 9 are in two shapes no rule covers (6 by a main session in a linked
-  worktree on no branch, 3 by agents on a `review/<n>-<round>-lab-<word>` branch), which stay
-  refused and are listed for Dan in the pull request.
-- Not measured: an interactive session, a real screen, Remote Control, the personal MacBook,
-  and the suite on CI.
+  were misreads, 77 of them by agents with no way through. 88 of the 97 were in a shape the seven
+  rules let through as first built, and 9 were in two shapes no rule covered (6 by a main session
+  in a linked worktree on no branch, 3 by agents on a `review/<n>-<round>-lab-<word>` branch).
+  Dan's answer of 2026-12-12 widened rule 2 to every `review/` branch, so 91 of the 97 are now
+  let through and the 6 main session lines stay refused: a main session at the prompt can
+  declare its exemption.
+- Not measured by the proofs: an interactive session, a real screen, Remote Control and the
+  personal MacBook.
 
 ## Not design decisions
 

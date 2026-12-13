@@ -13,7 +13,7 @@
 # mods load, only the probe mod tests/fs-kind-probe, handed over with --plugin-dir), whose model is
 # the scripted stand-in tests/sleep-real-engine-model.py on 127.0.0.1 with a key that is not a real
 # one, so it spends no tokens and needs no network. The stand-in makes one Bash call; the probe
-# mod's tool.call hook asks $.fs about a mktemp folder holding a real fifo (mkfifo), a link to
+# mod's tool.call hook asks $.fs about a mktemp folder holding a real fifo (a named pipe), a link to
 # /dev/stdin and an ordinary file (the control, which must read as `file`), and asks about
 # /dev/null and /dev/stdin themselves. Every probe file is deleted afterwards, however the run ends.
 # What each answer must be is in judge, below.
@@ -37,6 +37,8 @@ DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$DIR/.." && pwd)"
 SELF="$DIR/$(basename "${BASH_SOURCE[0]}")"
 . "$ROOT/payload/hooks/lib/hang-wait.sh" || { echo "FS-KIND-VERDICT unmeasured lib/hang-wait.sh is missing"; exit 3; }
+# The probe's fifo is made by lib/fifo-gate.sh, so nothing that opens it is held for ever.
+. "$ROOT/payload/hooks/lib/fifo-gate.sh" || { echo "FS-KIND-VERDICT unmeasured lib/fifo-gate.sh could not be read"; exit 3; }
 
 WORK=""
 MODEL_PID=""
@@ -59,7 +61,6 @@ if [ -n "${FS_KIND_CLAUDE+set}" ]; then CLAUDE_BIN="$FS_KIND_CLAUDE"; else CLAUD
 [ -n "$CLAUDE_BIN" ] || verdict unmeasured "there is no claude command on PATH to run the engine with"
 [ -x "$CLAUDE_BIN" ] || verdict unmeasured "there is no claude at $CLAUDE_BIN to run the engine with"
 command -v python3 >/dev/null 2>&1 || verdict unmeasured "there is no python3 to run the stand-in model and the session with"
-command -v mkfifo >/dev/null 2>&1 || verdict unmeasured "there is no mkfifo to make the fifo with"
 VERSION="$("$CLAUDE_BIN" --version 2>/dev/null)"
 VERSION="${VERSION%%$'\n'*}"
 VERSION="${VERSION%% *}"
@@ -145,7 +146,6 @@ fi
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/fs-kind-probe.XXXXXX")" || verdict unmeasured "no scratch folder could be made for the probe"
 FIX="$WORK/fixture"
 mkdir -p "$FIX" "$WORK/home" "$WORK/run"
-mkfifo "$FIX/probe.fifo" || verdict unmeasured "mkfifo could not make the fifo in $FIX"
 ln -s /dev/stdin "$FIX/stdin.link"
 printf 'plain\n' > "$FIX/plain.txt"
 cp -R "$PROBE_SRC" "$WORK/probe"
@@ -157,6 +157,11 @@ MODEL_PID=$!
 hang_wait '[ -s "$WORK/model.port" ]'
 [ -s "$WORK/model.port" ] || verdict unmeasured "the stand-in model did not start within ${HANG_S}s"
 PORT="$(cat "$WORK/model.port")"
+# The fifo is made last, and its keeper's limit is the probe's deadline and a hang ceiling more, so
+# the fifo stands for as long as the probe may still answer about it.
+FIFO_S="$(whole_above_zero "$DEADLINE")" || FIFO_S="$HANG_S"
+FIFO_SAID="$(HANG_S=$(( FIFO_S + HANG_S )) fifo_gate_make "$FIX/probe.fifo" 2>&1)" \
+  || verdict unmeasured "no fifo could be made in $FIX: ${FIFO_SAID:-the pipe helper gave no reason}"
 
 echo "Measuring Claude Code $VERSION now: one headless session with the probe mod, a stand-in model and a ${DEADLINE}s deadline."
 STARTED="$(date +%s)"
