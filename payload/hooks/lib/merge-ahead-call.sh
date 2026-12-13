@@ -65,6 +65,22 @@
 #                             whose last clean answer was on, set once for each such run of them, and
 #                             MAH_SWITCH_UNKEPT is 1 when the record could not be written, or its
 #                             lock not taken inside MAH_LOCK_SECONDS
+#   mah_trip <now> <why>      writes the breaker at once (claude-config#4772), for a predicted hit
+#                             that still ran in full: MAH_TRIPPED is 1 when this call wrote it, with
+#                             MAH_UNTIL and MAH_WHY, and empty when one already stood
+#   mah_missed <timings file> <K>
+#                             THE MISSED RUN DETECTOR (claude-config#4772): over this Mac's own merges
+#                             in the repository (its merged ledger, so the other Mac's merges are never
+#                             counted), each joined to that merge's timing record by pull request and
+#                             head. A merge the line should have handled and did not is one whose run
+#                             was next behind the holder with no answer from the line (unhandled), or
+#                             one with no timing record at all, since a writer that stopped is a miss,
+#                             not silence. MAH_MISSED is how many of the latest merges running are
+#                             misses; MAH_TALLY counts every merge by what the line did, correct
+#                             declines and outside moves by their own names; MAH_MISS_NOTE is 1 once
+#                             MAH_MISSED reaches K, set once for each run of them. A record from
+#                             before the line kept its outcome (no line field) ends a run of misses
+#                             and counts as before-line
 
 # Its own folder by parameter expansion, never dirname (claude-config#1104, test-lib-self-locate.sh).
 _MAH_LIB="${BASH_SOURCE[0]%/*}"; [ "$_MAH_LIB" != "${BASH_SOURCE[0]}" ] || _MAH_LIB=.
@@ -276,5 +292,41 @@ mah_switch_read(){
     MAH_SWITCH_UNKEPT=1
   fi
   rm -f "$f.lock" 2>/dev/null
+  return 0
+}
+
+mah_trip(){
+  local t="$1" why
+  why="$(_mah_one_line "$2")"
+  MAH_TRIPPED=""; MAH_UNTIL=""; MAH_WHY=""
+  mkdir -p "$MAH_DIR" 2>/dev/null
+  # Made with noclobber, as mah_fault makes it: a breaker already standing is left as it is.
+  if ( set -C; printf 'until %s\nsince %s\nwhy %s\n' "$(( t + MAH_BREAKER_SECONDS ))" "$t" "$why" > "$MAH_DIR/breaker" ) 2>/dev/null; then
+    rm -f "$MAH_DIR"/faults.* 2>/dev/null
+    MAH_TRIPPED=1; MAH_UNTIL=$(( t + MAH_BREAKER_SECONDS )); MAH_WHY="$why"
+  fi
+  return 0
+}
+
+MAH_MISSED=""; MAH_TALLY=""; MAH_MISS_NOTE=""
+mah_missed(){
+  local tf="$1" k="$2" out
+  MAH_MISSED=0; MAH_TALLY=""; MAH_MISS_NOTE=""
+  [ -f "$MAH_DIR/merged.jsonl" ] || return 0
+  # Each of this Mac's merges, oldest first, as what the line did for it.
+  out="$(jq -R -r -n --slurpfile t <(if [ -f "$tf" ]; then jq -R -c 'fromjson? | select(type == "object")' "$tf" 2>/dev/null; fi) '
+    [inputs | fromjson? | select(type == "object" and (.pr | type) == "number")] as $m
+    | [$m[] | . as $x | ([$t[] | select(.pr == $x.pr and .head == $x.head)] | last) as $r
+       | if $r == null then "no-record"
+         elif ($r | has("line") | not) then "before-line"
+         else ($r.line | tostring) end] as $o
+    | ($o | reverse | (map(. == "no-record" or . == "unhandled") | index(false)) // length) as $run
+    | "\($run) \($o | group_by(.) | map("\(.[0])=\(length)") | join(","))"' "$MAH_DIR/merged.jsonl" 2>/dev/null)" || { MAH_MISSED=""; return 1; }
+  MAH_MISSED="${out%% *}"; MAH_TALLY="${out#* }"
+  # A count that cannot be read is answered as such (1, no count), never as no misses.
+  case "$MAH_MISSED" in ''|*[!0-9]*) MAH_MISSED=""; MAH_TALLY=""; return 1 ;; esac
+  if [ "$MAH_MISSED" -lt "$k" ]; then rm -f "$MAH_DIR/missed.noted" 2>/dev/null; return 0; fi
+  # Noted once for each run of misses, the mark removed once a merge breaks the run.
+  ( set -C; : > "$MAH_DIR/missed.noted" ) 2>/dev/null && MAH_MISS_NOTE=1
   return 0
 }

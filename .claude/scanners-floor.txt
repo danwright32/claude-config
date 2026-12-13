@@ -20,12 +20,14 @@ payload/hooks/test-checkout-root.sh
 payload/hooks/test-db-write-ask-git-fails.sh
 payload/hooks/test-embedded-python-quotes.sh
 payload/hooks/test-fail-margin.sh
+payload/hooks/test-fifo-gate.sh
 payload/hooks/test-hand-rolled-heredoc-marker.sh
 payload/hooks/test-hand-rolled-wait.sh
 payload/hooks/test-hand-written-lib-list.sh
 payload/hooks/test-heredoc-in-substitution.sh
 payload/hooks/test-lib-bytecode-importers.sh
 payload/hooks/test-lib-self-locate.sh
+payload/hooks/test-payload-filter-shape.sh
 payload/hooks/test-pipefail-shortcircuit.sh
 payload/hooks/test-push-changes.sh
 payload/hooks/test-python-c-ascii.sh
@@ -56,6 +58,7 @@ tests/test-stat-order.sh
 tests/test-suite-runs-pass-write-gate.sh
 tests/test-undated-measurements.sh
 tests/test-work-names-tree.sh
+tools/test-clock-mix.sh
 tools/test-repo-only-reads.sh
 WHEN-A-SUITE-CHANGES payload/hooks/test-bad-byte-locale.sh
 WHEN-A-SUITE-CHANGES payload/hooks/test-headless-claude-config.sh

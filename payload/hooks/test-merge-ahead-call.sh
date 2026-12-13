@@ -14,6 +14,11 @@ set -uo pipefail
 suite_deadline_arm || exit $?
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$DIR/lib/hang-wait.sh" && . "$DIR/lib/fifo-gate.sh" || {
+  echo "FAIL: $(basename "$0"): lib/hang-wait.sh or lib/fifo-gate.sh could not be read, so its gates would have no ceiling."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
 WORKDIR="$(mktemp -d)"
 trap 'rm -rf "$WORKDIR"' EXIT
 
@@ -84,7 +89,8 @@ for said in 'echo hello' 'echo "enabled: on"; echo "enabled: on"' 'echo "sweep: 
 done
 # Never answering: it reads a pipe nothing writes to, and is stopped at a bound of one second.
 reset; mah_init "$R" "$SCRIPT" 1
-script "mkfifo '$WORKDIR/never-written' && read -r _ < '$WORKDIR/never-written'"
+fifo_gate_make "$WORKDIR/never-written"
+script "read -r _ < '$WORKDIR/never-written'"
 mah_run "$T" "" enabled; rc=$?
 check_eq "#4770 a script that does not answer inside the bound is stopped, and that is a fault" "1|enabled did not answer within 1s and was stopped" "$rc|$MAH_FAULT"
 mah_fault "$T" enabled "the caller could not read it"
@@ -233,20 +239,30 @@ check_eq "#4770 a record that cannot be written is said to its caller" "1" "$MAH
 # 7. Several helpers at once in one repository, each a process of its own as the helper is: each
 #    reads what its own run of the script said, and no read of the switch is lost.
 # =================================================================================================
-# Two runs whose scripts fault at once. Each script speaks and then waits at a gate. Opening a gate
-# to write returns once that script is reading it, so both have spoken before either is let go.
-reset; pids=""
-script 'echo "said by $TAG" >&2; read -r _ < "$GATE"; exit 7'
+# Two runs whose scripts fault at once. Each script speaks, holds its own gate, says it has arrived
+# and waits there (lib/fifo-gate.sh, claude-config#5000), so both have spoken before either is let
+# go, and a gate nobody opens fails at the hang ceiling, naming its step, into gate.<tag>.err.
+reset; pids=""; rm -f "$WORKDIR"/gate.*
+script 'echo "said by $TAG" >&2; { . "$FG_LIB/hang-wait.sh" && . "$FG_LIB/fifo-gate.sh" && fifo_gate_hold 4 "$GATE" "run $TAG holding its gate" && fifo_gate_say "$HERE" "run $TAG arriving" "here $TAG" && fifo_gate_wait 4 "run $TAG waiting to be let go"; } 2>> "$GATE.err"; exit 7'
+fifo_gate_make "$WORKDIR/gate-here"
+fifo_gate_hold 3 "$WORKDIR/gate-here" "#4770 two runs at once: holding the arrivals"
 for tag in one two; do
-  mkfifo "$WORKDIR/gate.$tag"
-  TAG="$tag" GATE="$WORKDIR/gate.$tag" bash -c '. "$1"; mah_init "$2" "$3" 600; mah_run "$4" "" enabled; printf "%s" "$MAH_FAULT" > "$5"' \
+  fifo_gate_make "$WORKDIR/gate.$tag"
+  FG_LIB="$DIR/lib" HERE="$WORKDIR/gate-here" TAG="$tag" GATE="$WORKDIR/gate.$tag" bash -c '. "$1"; mah_init "$2" "$3" 600; mah_run "$4" "" enabled; printf "%s" "$MAH_FAULT" > "$5"' \
     _ "$DIR/lib/merge-ahead-call.sh" "$R" "$SCRIPT" "$T" "$WORKDIR/said.$tag" &
   pids="$pids $!"
 done
-exec 7> "$WORKDIR/gate.one"; exec 8> "$WORKDIR/gate.two"
-exec 7>&- 8>&-
-# shellcheck disable=SC2086
-wait $pids
+for _ in one two; do
+  fifo_gate_wait 3 "#4770 two runs at once: waiting for both scripts to speak" || { bad "#4770 two runs at once: not every script reached its gate"; break; }
+done
+for tag in one two; do fifo_gate_say "$WORKDIR/gate.$tag" "#4770 two runs at once: letting $tag go"; done
+fifo_gate_drop 3
+for p in $pids; do
+  fifo_gate_reap "$p" "#4770 two runs at once: waiting for each run to end"
+  [ $? != 124 ] || bad "#4770 two runs at once: run process $p never ended"
+done
+gate_said="$(cat "$WORKDIR"/gate.*.err 2>/dev/null)"
+[ -z "$gate_said" ] || bad "#4770 two runs at once: a script's gate failed: $gate_said"
 check_eq "#4770 two runs faulting at once each read what their own script said" "enabled exited 7: said by one|enabled exited 7: said by two" \
   "$(cat "$WORKDIR/said.one" 2>/dev/null)|$(cat "$WORKDIR/said.two" 2>/dev/null)"
 check_eq "#4770 and neither leaves the file it read behind" "stderr*" "$(cd "$D" && echo stderr*)"
@@ -257,21 +273,85 @@ reset; mkdir -p "$D"; script 'echo "enabled: on"'
 mah_run "$T" "" enabled
 check_eq "#4770 a dead run's leftover is removed, and a live run's file is left alone" "no|yes" "$(there "$D/stderr.$gone")|$(there "$D/stderr.$PPID")"
 # Six failed reads of the switch at once, each held at a gate until all six are there.
-reset; mah_switch_read "$T" on clean; pids=""
+reset; mah_switch_read "$T" on clean; pids=""; rm -f "$WORKDIR"/start.*
+fifo_gate_make "$WORKDIR/start-here"
+fifo_gate_hold 3 "$WORKDIR/start-here" "#4770 six reads at once: holding the arrivals"
 for i in 3 4 5 6 7 8; do
-  mkfifo "$WORKDIR/start.$i"
-  bash -c '. "$1"; mah_init "$2" "$3" 600; read -r _ < "$5"; mah_switch_read "$4" off failed; printf "%s" "$MAH_SWITCH_LOST$MAH_SWITCH_UNKEPT" > "$6"' \
-    _ "$DIR/lib/merge-ahead-call.sh" "$R" "$SCRIPT" "$T" "$WORKDIR/start.$i" "$WORKDIR/lost.$i" &
+  fifo_gate_make "$WORKDIR/start.$i"
+  bash -c '. "$1"; . "$2"; . "$3"; mah_init "$4" "$5" 600
+    { fifo_gate_hold 4 "$7" "read ${7##*.} holding its gate" && fifo_gate_say "$9" "read ${7##*.} arriving" "here" && fifo_gate_wait 4 "read ${7##*.} waiting to be let go"; } 2> "$7.err" || exit 1
+    fifo_gate_drop 3 4; mah_switch_read "$6" off failed; printf "%s" "$MAH_SWITCH_LOST$MAH_SWITCH_UNKEPT" > "$8"' \
+    _ "$DIR/lib/hang-wait.sh" "$DIR/lib/fifo-gate.sh" "$DIR/lib/merge-ahead-call.sh" "$R" "$SCRIPT" "$T" "$WORKDIR/start.$i" "$WORKDIR/lost.$i" "$WORKDIR/start-here" &
   pids="$pids $!"
 done
-exec 3> "$WORKDIR/start.3"; exec 4> "$WORKDIR/start.4"; exec 5> "$WORKDIR/start.5"
-exec 6> "$WORKDIR/start.6"; exec 7> "$WORKDIR/start.7"; exec 8> "$WORKDIR/start.8"
-exec 3>&- 4>&- 5>&- 6>&- 7>&- 8>&-
-# shellcheck disable=SC2086
-wait $pids
+for _ in 3 4 5 6 7 8; do
+  fifo_gate_wait 3 "#4770 six reads at once: waiting for all six to arrive" || { bad "#4770 six reads at once: not every read reached its gate"; break; }
+done
+for i in 3 4 5 6 7 8; do fifo_gate_say "$WORKDIR/start.$i" "#4770 six reads at once: letting read $i go"; done
+fifo_gate_drop 3
+for p in $pids; do
+  fifo_gate_reap "$p" "#4770 six reads at once: waiting for each read to end"
+  [ $? != 124 ] || bad "#4770 six reads at once: read process $p never ended"
+done
+gate_said="$(cat "$WORKDIR"/start.*.err 2>/dev/null)"
+[ -z "$gate_said" ] || bad "#4770 six reads at once: a read's gate failed: $gate_said"
 check_eq "#4770 six failed reads at once are each counted" "failed 6" "$(grep '^failed ' "$D/switch" 2>/dev/null)"
 check_eq "#4770 and the third of them is the one flagged, once" "3" "$(cat "$WORKDIR"/lost.* 2>/dev/null)"
 check_eq "#4770 and no lock is left behind" "switch.lock*" "$(cd "$D" && echo switch.lock*)"
+
+# mah_trip (claude-config#4772): a predicted hit that still ran in full writes the breaker at once,
+# and one already standing is left as it is.
+reset
+mah_trip "$T" "a predicted hit ran in full"
+check_eq "#4772 a trip writes the breaker at once" "1 $(( T + DAY ))" "$MAH_TRIPPED $MAH_UNTIL"
+check_eq "#4772 with its reason" "why a predicted hit ran in full" "$(grep '^why ' "$D/breaker")"
+mah_trip "$(( T + 5 ))" "again"
+check_eq "#4772 a breaker already standing is not written again" "|why a predicted hit ran in full" "$MAH_TRIPPED|$(grep '^why ' "$D/breaker")"
+
+# mah_missed (claude-config#4772): the missed run detector, over this Mac's own merges only.
+TF="$WORKDIR/timings.jsonl"
+merged_line(){ printf '{"v":1,"pr":%s,"head":"h%s","recorded":1}\n' "$1" "$1" >> "$D/merged.jsonl"; }
+timing(){ printf '{"v":2,"pr":%s,"head":"h%s","outcome":"merged","line":"%s"}\n' "$1" "$1" "$2" >> "$TF"; }
+reset; rm -f "$TF"; mkdir -p "$D"
+merged_line 1; timing 1 hit
+merged_line 2; timing 2 unhandled
+merged_line 3
+mah_missed "$TF" 3
+check_eq "#4772 a merge next behind the holder with no answer, and one with no timing record, are misses" "2" "$MAH_MISSED"
+check_eq "#4772 below K no note is due" "" "$MAH_MISS_NOTE"
+merged_line 4; timing 4 unhandled
+mah_missed "$TF" 3
+check_eq "#4772 K misses running make one note" "3 1" "$MAH_MISSED $MAH_MISS_NOTE"
+mah_missed "$TF" 3
+check_eq "#4772 and only one for that run of them" "3 " "$MAH_MISSED $MAH_MISS_NOTE"
+check "#4772 every merge is tallied by what the line did" "hit=1" "$MAH_TALLY"
+check "#4772 misses are tallied by their kind" "no-record=1" "$MAH_TALLY"
+# Correct declines and outside moves end a run of misses and are their own tallies.
+merged_line 5; timing 5 "declined:not-own"
+merged_line 6; timing 6 "canceled:outside-move"
+merged_line 7; timing 7 not-next
+mah_missed "$TF" 3
+check_eq "#4772 correct declines, outside moves and the first of a stretch are never misses" "0" "$MAH_MISSED"
+check "#4772 and are tallied by their clause" "declined:not-own=1" "$MAH_TALLY"
+check "#4772 outside moves by their own name" "canceled:outside-move=1" "$MAH_TALLY"
+check_eq "#4772 the note's mark goes once a merge breaks the run" "no" "$(there "$D/missed.noted")"
+# A merge whose record predates the line's outcome field ends a run, and is not counted as a miss.
+reset; rm -f "$TF"; mkdir -p "$D"
+merged_line 1; printf '{"v":1,"pr":1,"head":"h1","outcome":"merged"}\n' >> "$TF"
+mah_missed "$TF" 1
+check_eq "#4772 a record from before the line kept its outcome is not a miss" "0" "$MAH_MISSED"
+check "#4772 and is tallied as before-line" "before-line=1" "$MAH_TALLY"
+# The other Mac's merges are not in this Mac's ledger, so a timing record with no ledger line is not counted.
+reset; rm -f "$TF"; mkdir -p "$D"; timing 9 unhandled; : > "$D/merged.jsonl"
+mah_missed "$TF" 1
+check_eq "#4772 only merges in this Mac's own ledger are counted" "0 " "$MAH_MISSED $MAH_TALLY"
+# A count it cannot read is unreadable, never 0 misses.
+reset; rm -f "$TF"; mkdir -p "$D"; merged_line 1; chmod 000 "$D/merged.jsonl"
+mah_missed "$TF" 1; rc=$?; chmod 644 "$D/merged.jsonl"
+check_eq "#4772 a ledger it cannot read answers 1 with no count, never 0 misses" "1|" "$rc|$MAH_MISSED"
+reset; rm -f "$TF"; mkdir -p "$D"; merged_line 1
+mah_missed "$TF" 1; rc=$?
+check_eq "#4772 a ledger it can read answers 0" "0|1" "$rc|$MAH_MISSED"
 
 echo
 echo "passed: $pass, failed: $fail"

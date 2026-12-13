@@ -71,7 +71,10 @@ left out and that closing the issue again reads them. A close judged as it is ma
 no such time and reads every score.
 
 Every reading that fails refuses, saying what could not be read: unmeasured is never 100%, and a
-close that waits loses nothing (fail closed). There is no override. A deliberate difference is
+close that waits loses nothing (fail closed). A score naming a commit GitHub answers it does not hold
+(404 or 422, the status gh reports) is a score for other code. Any other failed read of that commit,
+a 502 or no answer at all, is GitHub unread like the rest, never that commit judged missing
+(claude-config#4837). There is no override. A deliberate difference is
 settled by a new design round, or by an exception Dan approves, recorded in the design file in his
 words, which the score then skips.
 
@@ -309,6 +312,9 @@ MEASURED = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\Z")
 # posted well after it was measured, from a clock running ahead, can still be stamped later than a
 # score measured after it. judge_issue refuses to carry where the times posted say otherwise.
 CLOCK_ALLOWANCE = timedelta(minutes=2)
+# GitHub's answers that it holds nothing at the address asked for. 422 is the one it gives for a
+# commit it has none for, by id or by name. Any other failure is not an answer about the commit.
+COMMIT_NOT_HELD = (404, 422)
 
 
 def _utc(text):
@@ -393,6 +399,18 @@ class Gate:
                                   for e in data["tree"] if isinstance(e, dict)} if whole else None
         return self.listings[key]
 
+    def scored_tree(self, repo, commit):
+        """The tree of `commit`, which a score names as the one it was measured on, or None where
+        GitHub answers that it holds no such commit. Every other failed read is raised as GitHub
+        unread: an outage says nothing about the commit, and read as a missing one it would pass
+        over a score, or have the daily check reopen an issue closed at 100% (claude-config#4837)."""
+        try:
+            return self.tree(repo, commit)[1]
+        except sg.GitHubError as err:
+            if err.status in COMMIT_NOT_HELD:
+                return None
+            raise
+
     def carry(self, repo, score, tree, posted):
         """(how many files were compared, None) when `score`, posted at `posted`, may be carried to
         `tree`, else (0, why it may not). Carried only where its time measured can be trusted and
@@ -400,9 +418,8 @@ class Gate:
         commit = score.get("commit")
         if not isinstance(commit, str) or not commit:
             return 0, "it names no commit"
-        try:
-            _, scored = self.tree(repo, commit)
-        except sg.GitHubError:
+        scored = self.scored_tree(repo, commit)
+        if scored is None:
             return 0, "GitHub could not read the commit it was measured on"
         reads = score.get("reads")
         if reads is None:
@@ -500,11 +517,8 @@ class Gate:
             commit = s.get("commit")
             if not isinstance(commit, str) or not commit:
                 continue
-            try:
-                _, t = self.tree(repo, commit)
-            except sg.GitHubError:
-                continue
-            if t == tree:
+            # None, for a commit GitHub no longer holds, is never the tree being closed on.
+            if self.scored_tree(repo, commit) == tree:
                 chosen = (url, s)
                 break
         carried = ""

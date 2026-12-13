@@ -31,7 +31,7 @@ SLEEPDIR="$HOME/.claude/state/sleep"
 mkdir -p "$SLEEPDIR" "$HOME/.claude/state/sessions" "$WORK/bin"
 # GitHub, standing in: issue 21 closed tonight, and nothing else.
 cat > "$WORK/bin/gh" <<EOF
-#!/bin/sh
+#!/bin/bash
 echo "\$*" >> "$WORK/gh-called"
 if [ "\$1 \$2" = "issue list" ]; then cat "$WORK/closed.json"; else echo '[]'; fi
 EOF

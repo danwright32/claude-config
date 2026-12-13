@@ -5,6 +5,7 @@ clause saying what the failure looks like. Read the whole entry before a rule de
 anything: `~/claude-config-sync/claude-sync lesson L174`, or the entry in ~/.claude/LESSONS.md,
 which is NOT loaded into the session.
 
+- L916. A job moved to a new login runs every trigger its writes fire under that login, so list those triggers and what each needs before switching.
 - L907. A count read then written back on eventually consistent storage like Workers KV loses increments; keep alert counts where writes are ordered.
 - L897. Work a Worker must finish even if its caller hangs up goes in ctx.waitUntil, since a disconnect cancels every pending await and strands it half done.
 - L894. A pre-push hook must check the refs git gives it on standard input, never HEAD: a push can name a branch that is not checked out.

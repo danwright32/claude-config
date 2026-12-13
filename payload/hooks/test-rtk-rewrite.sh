@@ -1234,7 +1234,7 @@ json.dump({"number": 1, "title": "T", "body": body, "state": "OPEN", "author": {
            "labels": [{"name": "priority-p1"}], "milestone": {"title": "Fixture milestone 1428"},
            "url": "https://example.invalid/1"}, open(w + "/issue.json", "w"))
 PY
-  printf '#!/bin/sh\ncase "$1" in api) cat "%s/arr.json" ;; issue) cat "%s/issue.json" ;; *) exit 1 ;; esac\n' \
+  printf '#!/bin/bash\ncase "$1" in api) cat "%s/arr.json" ;; issue) cat "%s/issue.json" ;; *) exit 1 ;; esac\n' \
     "$FX1428" "$FX1428" > "$FX1428/bin/gh"
   chmod +x "$FX1428/bin/gh"
   run1428() { # run1428 <command>  -> runs it in the fixture with the stub gh first and HOME emptied

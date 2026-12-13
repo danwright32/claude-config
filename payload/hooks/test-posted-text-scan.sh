@@ -346,6 +346,54 @@ check "it never prints a name it found (the repository name)" lacks_any_case "$a
 check "it never prints a name it found (the product)" lacks_any_case "$all" "zephyr"
 check "it never prints a name it found (the owner)" lacks_any_case "$all" "acme-corp"
 
+# ================================================================ 3b. the repository scanned, on the work MacBook's own list
+# The work MacBook's own project list holds a checkout of the repository this configuration lives
+# in, and text already posted to that repository names it. So the scan leaves out the scanned
+# repository's name where that list alone gave it, by the rule the publish gate applies to the
+# repository a call posts to (posting_to in lib/work-names.py, claude-config#4852). The clean
+# fixture's description, topics and release notes hold the word "notes", the name of the repository
+# scanned, and its titles and comments hold "Breeze".
+OWNLIST="$WORK/ownlist"; mkdir -p "$OWNLIST"
+printf '%s\n' "## Projects" "" "On Dans-MacBook-Pro:" \
+  "- Its projects are work repositories, so they are listed in that Mac's own @projects.local.txt instead." "" \
+  "## Writing Style" > "$OWNLIST/CLAUDE.md"
+SCANNED="${REPO##*/}"
+own_scan(){   # $@ = the folder names on the work MacBook's own list; scans the clean fixture under it
+  local entry kept="$PROJECTS"
+  printf 'Mac: Dans-MacBook-Pro\n' > "$OWNLIST/projects.local.txt"
+  for entry in "$@"; do printf -- '- `~/Apps/%s`: a checkout\n' "$entry" >> "$OWNLIST/projects.local.txt"; done
+  fixture clean
+  PROJECTS="$OWNLIST/CLAUDE.md"
+  scan "$REPO" --since "$SINCE"
+  PROJECTS="$kept"
+}
+found(){ grep -c -E ':[0-9]+: a ' <<< "$out" || true; }
+own_scan "$SCANNED" Quillfeather
+check "#4852 text naming only the repository scanned is clean where the work MacBook's own list holds a checkout of it: rc=$rc $out $err" [ "$rc" -eq 0 ]
+check "#4852 and says none were found: $out" has "$out" "none found"
+own_scan Breeze
+breeze_only="$(found)"
+check "#4852 a name only that list gives is found in posted text: rc=$rc $err" [ "$rc" -eq 1 ]
+check "#4852 on more than one line: $breeze_only" [ "$breeze_only" -gt 1 ]
+own_scan "$SCANNED" Breeze
+check "#4852 and is still found beside the repository scanned: rc=$rc $err" [ "$rc" -eq 1 ]
+check "#4852 on the same lines and no more, so only the repository scanned is left out: $(found) against $breeze_only" [ "$(found)" = "$breeze_only" ]
+# The repository scanned is still a work name where anything but that list holds it.
+kept_list="$LIST"
+LIST="$WORK/list-scanned.json"
+printf '%s\n' "{\"tokenByOwner\":{\"Acme-Corp\":\"X\"},\"repos\":[{\"owner\":\"Acme-Corp\",\"name\":\"acme-widgets\",\"label\":\"widgets\"},{\"owner\":\"Acme-Corp\",\"name\":\"$SCANNED\",\"label\":\"Notes\"}]}" > "$LIST"
+own_scan "$SCANNED" Quillfeather
+LIST="$kept_list"
+check "#4852 a repository scanned whose name is on the work repository list is still found: rc=$rc $err" [ "$rc" -eq 1 ]
+check "#4852 and its lines are reported: $(found)" [ "$(found)" -gt 0 ]
+SCANNED_HASH="$(printf '%s' "$SCANNED" | shasum -a 256 | cut -d' ' -f1)"
+printf 'Mac: Dans-MacBook-Pro\n- `~/Apps/%s`: a checkout\n' "$SCANNED" > "$OWNLIST/projects.local.txt"
+fixture clean
+: > "$CALLS"
+out="$(fixture_env WORK_NAMES_PROJECT_LIST="$OWNLIST/CLAUDE.md" WORK_NAMES_PROJECT_HASHES="$SCANNED_HASH" python3 "$SCAN" "$REPO" --since "$SINCE" 2>"$WORK/err")"; rc=$?
+check "#4852 and so is one whose name is a hashed work project: rc=$rc $(cat "$WORK/err")" [ "$rc" -eq 1 ]
+check "#4852 with its lines reported: $(found)" [ "$(found)" -gt 0 ]
+
 # ================================================================ 4. a failure is never a short clean result
 broken(){   # $1 = what the case is; the pages were already damaged
   scan "$REPO" --since "$SINCE"
@@ -470,10 +518,11 @@ check "and at least one was made" [ "$(grep -c '^api graphql' "$CALLS")" -ge 1 ]
 check "none is a mutation" [ "$(grep -c -i 'mutation' "$CALLS")" = "0" ]
 # It loads the library by path, which must leave no bytecode in the installed lib/ (#2080). Judged
 # on a copy in a folder of its own, so what else sits in the real lib/ cannot answer for it. The
-# copy is made by the one installer of hook helpers, which brings what each file needs; the library
-# is named because the command loads it by path, which no import statement shows.
+# copy is made by the one installer of hook helpers, which brings what each file needs; the allowance
+# helper is named because the library starts it by path, which no import statement shows, and the
+# installer follows its source line to gh-allowance.sh.
 mkdir -p "$WORK/copy/lib"
-installed="$(python3 "$HERE/lib/install-hook-libs.py" "$HERE/lib" "$WORK/copy/lib" posted-text-scan.py work-names.py dev-update-registry.js gh-allowance.sh 2>&1)"; irc=$?
+installed="$(python3 "$HERE/lib/install-hook-libs.py" "$HERE/lib" "$WORK/copy/lib" posted-text-scan.py work-names.py dev-update-registry.js gh-allowance-serve.sh 2>&1)"; irc=$?
 check "the command and what it loads install into a folder of their own: rc=$irc ${installed:0:300}" [ "$irc" -eq 0 ]
 : > "$CALLS"
 out="$(fixture_env python3 "$WORK/copy/lib/posted-text-scan.py" "$REPO" --since "$SINCE" 2>&1)"; rc=$?

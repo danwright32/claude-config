@@ -20,8 +20,10 @@ export type GhArgs = {
   /** Every word that is not a flag or a flag's value, after the subcommand and action. */
   positionals: string[]
   /**
-   * The repository the command names itself, as owner/name in lower case: -R or --repo, else a
-   * github.com link among its positionals, else (for `gh repo`) an owner/name positional.
+   * The repository the command names itself, as owner/name in lower case: for `gh pr` and `gh
+   * issue`, a github.com link standing where the pull request or issue is named; else -R or
+   * --repo, else a github.com link among its positionals, else (for `gh repo`) an owner/name
+   * positional.
    * Undefined when it names none, so gh takes GH_REPO or the checkout's; null when it names one
    * that cannot be read.
    */
@@ -152,6 +154,13 @@ export const ghArgs = (words: readonly string[]): GhArgs | undefined => {
 }
 
 const namedRepo = (sub: string, flags: GhArgs['flags'], positionals: string[]): string | null | undefined => {
+  // gh acts on the pull request or the issue a link names whatever -R says (measured on gh 2.88.1
+  // for `gh pr` and `gh issue`), so where the word gh takes for one is a link, the link's
+  // repository is the one named, and the flag's would be another repository's (#4873).
+  if (sub === 'pr' || sub === 'issue') {
+    const linked = linkRepo(positionals[0])
+    if (linked !== null) return ghRepo(linked)
+  }
   const r = flags.filter(f => f.name === '-R' || f.name === '--repo').pop()
   if (r) return typeof r.value === 'string' ? ghRepo(r.value) : null
   for (const p of positionals) {

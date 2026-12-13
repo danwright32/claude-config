@@ -59,6 +59,16 @@ suite_isolation_seams(){
     'CLAUDE_SLEEP_RECORD sleep-record/current.json'
 }
 
+# Takes out of the environment the settings that belong to one run of run-all-tests.sh alone. The
+# runner reads each for itself and calls this before any suite starts, so a suite that starts the
+# runner on a fixture tree inherits none of them; anything that starts a suite in a run's place calls
+# it too (tools/shifted-clock.sh, running a failed suite again). The names are written out, never
+# read from a list, so a reader of the scripts that call it can still follow their variables.
+suite_isolation_unset_run_own(){
+  unset HOOK_TESTS_PART HOOK_TESTS_PARTS HOOK_TESTS_DEALT HOOK_TESTS_RESULTS HOOK_TESTS_BEGUN_FILE \
+    HOOK_TESTS_UNMEASURED_FILE
+}
+
 # Every seam this file points somewhere, one per line: the seams, then the claude binary.
 # PYTHONDONTWRITEBYTECODE, set by suite_isolation_no_bytecode, is left out on purpose: it is a flag,
 # not a place, and arming sets it whatever came down rather than only when it is unset.

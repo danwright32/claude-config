@@ -779,7 +779,10 @@ ps__crude_cut() {   # $1 = command
 # wrapped, claude-config#1478), so the wrapper's record is a container, never an action of its own
 # (ps__action_records). A script file run by its path or sourced is `direct` or `source` with 0x1d and
 # the reason (claude-config#1623): unreadable, but holding no records, so it is the command itself and
-# stays an action. A command that read on its own is exactly
+# stays an action; PS__R_AT, the place among PS__R_WORDS of the word that is the command's own name,
+# counted from 0, so the words before it are the settings, runners and runners' options in front of
+# the program (shell-words.py name_place), or empty when the reader gives none, and a caller then
+# has no reading of which words stand in front. A command that read on its own is exactly
 # that one command (no substitution in it) is kept as a reading of its own as well, so a question
 # about one command of the line, the push itself, is answered with no second start.
 # Its own folder by parameter expansion, never dirname, which under a PATH without it gave the
@@ -797,6 +800,7 @@ PS__HIT=0
 PS__REC=0
 PS__M_KEY=(); PS__M_RC=(); PS__M_FIRST=(); PS__M_COUNT=()
 PS__R_DIR=(); PS__R_TEXT=(); PS__R_WORDS=(); PS__R_GITDIR=(); PS__R_CMD=(); PS__R_ASSIGNS=(); PS__R_TOOL=(); PS__R_WRAP=()
+PS__R_AT=()
 # Where each reading is, for a lookup. PS__M_LEN lists, by the length of a text, the places in
 # PS__M_KEY of the texts that long, in the order they were kept: one append to keep a reading and
 # a short list to compare. A list that has grown long is moved into the lists by number, which
@@ -861,6 +865,7 @@ ps__forget() {
     PS__M_AT_60 PS__M_AT_61 PS__M_AT_62 PS__M_AT_63 PS__M_AT_64 PS__M_AT_65 PS__M_AT_66 PS__M_AT_67 \
     PS__M_AT_70 PS__M_AT_71 PS__M_AT_72 PS__M_AT_73 PS__M_AT_74 PS__M_AT_75 PS__M_AT_76 PS__M_AT_77
   PS__R_DIR=(); PS__R_TEXT=(); PS__R_WORDS=(); PS__R_GITDIR=(); PS__R_CMD=(); PS__R_ASSIGNS=(); PS__R_TOOL=(); PS__R_WRAP=()
+  PS__R_AT=()
 }
 
 # Sets PS__K to the number the readings of a text are filed under. The number is made
@@ -1138,30 +1143,35 @@ ps__read() {   # $1 = command
 # commands read several to a start (ps__read_each), so the two keep the same reading for the same
 # text. Points PS__HIT at it and returns the exit code.
 ps__keep() {   # $1 = command  $2 = the reader's exit code for it  $3 = what the reader printed for it
-  local IFS=$' \t\n' whole=${#1} rc="$2" out="$3" k n rec dir text words gitdir alone first count cmd assigns tool wrap r j v
+  local IFS=$' \t\n' whole=${#1} rc="$2" out="$3" k n rec dir text words gitdir alone first count cmd assigns tool wrap at r j v
   # Every element kept here is set by its place, the next one past the end, and never appended
   # with +=: in bash 3.2 an append costs a walk of the whole array, so keeping the records of a
   # script cost the square of its length, and setting the place past the end costs the same
   # however much is held. The lists are never thinned, so the count of one is its next place.
   n=${#PS__M_KEY[@]}; first=${#PS__R_TEXT[@]}; count=0; r=$first; j=0
-  local -a a_text=() a_words=() a_gitdir=() a_cmd=() a_assigns=() a_tool=() a_wrap=()
+  local -a a_text=() a_words=() a_gitdir=() a_cmd=() a_assigns=() a_tool=() a_wrap=() a_at=()
   # The command and its reading are held by name from here and no longer as arguments: bash 3.2
   # copies a function's arguments for every function it calls, and one is called for each record.
   local all="$1"; set --
   while IFS= read -r -d $'\x1e' rec; do
     # Split by read, never by pattern removal, which tries every prefix of a 26 KB command.
-    IFS=$'\x1c' read -r -d '' dir text words gitdir alone cmd assigns tool wrap <<< "$rec"
+    IFS=$'\x1c' read -r -d '' dir text words gitdir alone cmd assigns tool wrap at <<< "$rec"
     # The last field takes read's trailing newline. Each is tested before anything is removed: a
     # pattern removal that matches nowhere tries every position, and bash 3.2 measures the rest of
     # the string at each, so on a field as long as the command (a commit's words hold its whole
     # message) the cost grew with the square of the length: measured on 2026-11-16 on the personal
     # MacBook, 2 seconds at 79 KB, 5 at 159 KB, 19 at 319 KB, and a 1.6 MB command was not read
     # inside 60 (claude-config#3111). A case reads the field once.
+    case "$at" in *$'\n') at="${at%$'\n'}" ;; esac
     case "$wrap" in *$'\n') wrap="${wrap%$'\n'}" ;; esac
     case "$tool" in *$'\n') tool="${tool%$'\n'}" ;; esac
     case "$assigns" in *$'\n') assigns="${assigns%$'\n'}" ;; esac
+    # A place is a number or nothing. Anything else is a reader that printed some other record, and
+    # is kept as no place, which a caller reads as the words in front not being told.
+    case "$at" in *[!0-9]*) at="" ;; esac
     PS__R_DIR[$r]="$dir"; PS__R_TEXT[$r]="$text"; PS__R_WORDS[$r]="$words"; PS__R_GITDIR[$r]="$gitdir"
     PS__R_CMD[$r]="$cmd"; PS__R_ASSIGNS[$r]="$assigns"; PS__R_TOOL[$r]="$tool"; PS__R_WRAP[$r]="$wrap"
+    PS__R_AT[$r]="$at"
     # Filed for ps__record_of. The copies made below of the commands that are alone are not: each
     # stands after the record it copies, and the lowest index is the one that answers.
     ps__file "$text" "$r" 1
@@ -1170,7 +1180,7 @@ ps__keep() {   # $1 = command  $2 = the reader's exit code for it  $3 = what the
     # the square of a long script's length.
     if [ "$alone" = 1 ] && { [ "${#text}" -ne "$whole" ] || [ "$text" != "$all" ]; }; then
       a_text[$j]="$text"; a_words[$j]="$words"; a_gitdir[$j]="$gitdir"; a_cmd[$j]="$cmd"; a_assigns[$j]="$assigns"
-      a_tool[$j]="$tool"; a_wrap[$j]="$wrap"; j=$((j + 1))
+      a_tool[$j]="$tool"; a_wrap[$j]="$wrap"; a_at[$j]="$at"; j=$((j + 1))
     fi
     count=$((count + 1))
   done <<LOOP_INPUT
@@ -1196,6 +1206,7 @@ LOOP_INPUT
     k=$r; for v in "${a_assigns[@]}"; do PS__R_ASSIGNS[$k]="$v"; k=$((k + 1)); done
     k=$r; for v in "${a_tool[@]}"; do PS__R_TOOL[$k]="$v"; k=$((k + 1)); done
     k=$r; for v in "${a_wrap[@]}"; do PS__R_WRAP[$k]="$v"; k=$((k + 1)); done
+    k=$r; for v in "${a_at[@]}"; do PS__R_AT[$k]="$v"; k=$((k + 1)); done
     n=$((n - j))
     for v in "${a_text[@]}"; do ps__file "$v" "$n"; n=$((n + 1)); done
   fi

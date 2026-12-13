@@ -112,7 +112,7 @@ case "$1 $2" in
     printf '{"data":{"repository":{"nameWithOwner":"%s/%s","object":%s}}}\n' "$o" "$n" "$object"; exit 0 ;;
 esac
 for a in "$@"; do
-  case "$a" in -|*=@-) cat > "$FAKE_STDIN_SAVE" ;; esac
+  case "$a" in -|--input=-|*=@-) cat > "$FAKE_STDIN_SAVE" ;; esac
 done
 printf 'POST|%s\n' "$*" >> "$FAKE_CALLS"
 echo "fake gh ran: $*"
@@ -184,6 +184,50 @@ r = subprocess.run(["gh", "issue", "comment", "5", "--repo", "danwright-test/pub
 sys.exit(r.returncode)'
 check "the real gh's own failure comes back as its exit code, not the guard's: rc=$rc" [ "$rc" -eq 4 ]
 
+# claude-config#4852: the personal MacBook's own projects.local.txt lists the repository its posts
+# go to, and is not a list of work names. A script's post there goes through, and the guard adds
+# nothing to the call's error output, which a script may capture together with gh's own answer.
+PROJECTS_KEPT="$PROJECTS"
+mkdir -p "$WORK/local-list"
+PROJECTS="$WORK/local-list/CLAUDE.md"
+printf '%s' '## Projects
+
+On Daniels-MacBook-Pro-2 (personal MacBook):
+- Its projects are listed in that Mac'"'"'s own projects.local.txt, which the sync never carries.
+
+On Dans-MacBook-Pro:
+- Its projects are work repositories, so they are listed in that Mac'"'"'s own @projects.local.txt instead.
+
+## Writing Style
+' > "$PROJECTS"
+CAPTURED_POST='import subprocess, sys
+r = subprocess.run(["gh", "issue", "comment", "5", "--repo", "danwright-test/public-notes", "--body", "clean"], capture_output=True, text=True)
+sys.stdout.write("OUT[" + r.stdout.strip() + "]ERR[" + r.stderr.strip() + "]")
+sys.exit(r.returncode)'
+printf 'Mac: Daniels-MacBook-Pro-2\n- `~/Apps/public-notes`: this repository\n' > "$WORK/local-list/projects.local.txt"
+guard "$CAPTURED_POST"
+check "#4852 with the personal MacBook's list, a script's post to that repository goes through: rc=$rc $out" [ "$rc" -eq 0 ]
+check "#4852 and is posted by the real gh" has "$(cat "$CALLS")" "POST|issue comment 5 --repo danwright-test/public-notes --body clean"
+check "#4852 and the guard writes nothing into the call's error output: $out" has "$out" "]ERR[]"
+printf -- '- `~/Apps/public-notes`: this repository\n' > "$WORK/local-list/projects.local.txt"
+WORK_NAMES_HOST=Daniels-MacBook-Pro-2 guard "$CAPTURED_POST"
+check "#4852 with a list that does not say which Mac it lists, the same post goes through: rc=$rc $out" [ "$rc" -eq 0 ]
+check "#4852 and the guard writes nothing into the call's error output there either: $out" has "$out" "]ERR[]"
+printf 'Mac: Dans-MacBook-Pro\n- `~/Apps/Lanternwick`: a work app\n' > "$WORK/local-list/projects.local.txt"
+guard 'import subprocess, sys
+r = subprocess.run(["gh", "issue", "comment", "5", "--repo", "danwright-test/public-notes", "--body", "from the Lanternwick checkout"])
+sys.exit(r.returncode)'
+check "#4852 (control) the work MacBook's list is read by the guard on gh, and a project on it refused: rc=$rc $out" [ "$rc" -ne 0 ]
+check "#4852 and never posted" not_posted
+printf -- '- `~/Apps/Lanternwick`: a work app\n' > "$WORK/local-list/projects.local.txt"
+WORK_NAMES_HOST=Dans-MacBook-Pro guard 'import subprocess, sys
+r = subprocess.run(["gh", "issue", "comment", "5", "--repo", "danwright-test/public-notes", "--body", "from the Lanternwick checkout"])
+sys.exit(r.returncode)'
+check "#4852 on the work MacBook the guard on gh reads a list with no line, and refuses a project only it holds: rc=$rc $out" [ "$rc" -ne 0 ]
+check "#4852 and never posted" not_posted
+rm -f "$WORK/local-list/projects.local.txt"
+PROJECTS="$PROJECTS_KEPT"
+
 guard 'import subprocess, sys
 r = subprocess.run(["gh", "api", "-X", "PATCH", "repos/danwright-test/public-notes/issues/7", "-f", "body=the Zephyr board"])
 sys.exit(r.returncode)'
@@ -201,6 +245,24 @@ r = subprocess.run(["gh", "issue", "edit", "7", "--repo", "danwright-test/public
 sys.exit(r.returncode)'
 check "(control) a clean body on standard input posts: rc=$rc $out" [ "$rc" -eq 0 ]
 check "and the real gh reads the same bytes the script sent" [ "$(cat "$STDIN_SAVE" 2>/dev/null)" = "Clean notes" ]
+
+# claude-config#4606: gh api is told to read standard input in each spelling lib/gh-stdin-words.txt
+# lists, and a body a script sends in any of them is read and judged, then handed to the real gh as
+# the same bytes.
+api_stdin(){   # $1 = the words that tell gh api to read standard input, as python strings ; $2 = the body
+  guard 'import subprocess, sys
+r = subprocess.run(["gh", "api", "-X", "POST", "repos/danwright-test/public-notes/issues/7/comments", '"$1"'], input=b"'"$2"'\n")
+sys.exit(r.returncode)'
+}
+for form in '"--input", "-"' '"--input=-"' '"-F", "body=@-"'; do
+  api_stdin "$form" "Notes from acme-hq"
+  check "#4606 a body a script sends gh api on standard input, spelled $form, is read and judged: rc=$rc $out" [ "$rc" -ne 0 ]
+  check "#4606 and never posted ($form)" not_posted
+  check "#4606 and says why ($form): $out" has "$out" "WORK NAME IN PUBLIC TEXT"
+  api_stdin "$form" "Clean notes"
+  check "#4606 (control) a clean body on standard input, spelled $form, posts: rc=$rc $out" [ "$rc" -eq 0 ]
+  check "#4606 and the real gh reads the same bytes the script sent ($form)" [ "$(cat "$STDIN_SAVE" 2>/dev/null)" = "Clean notes" ]
+done
 
 # claude-config#2909: a body file's path is not posted, so a notes folder named after a work project
 # does not refuse it; its text still does, and a file that cannot be read is refused for that.
@@ -338,6 +400,45 @@ check "#4360 a word that could be an alias, when the aliases cannot be read, is 
 check "#4360 and the answer says the aliases could not be read: $out" has "$out" "aliases could not be read"
 check "#4360 (control) one of gh's own commands is still none when the aliases cannot be read: $(alias_of pr view 5)" [ "$(alias_of pr view 5)" = $'none\n\n-' ]
 ALIAS_SRC="$ALIASES"
+
+# claude-config#4606: the spellings of standard input come from one list, lib/gh-stdin-words.txt,
+# which the guard reads for the merge gates too. With no list to read, or one it cannot use, the
+# judge refuses a call holding a word that could be a spelling, and the alias reader answers cannot.
+cat > "$WORK/with-list.py" <<'PY'
+import importlib.util, sys
+s = importlib.util.spec_from_file_location("g", sys.argv[1]); g = importlib.util.module_from_spec(s); s.loader.exec_module(g)
+g.STDIN_WORDS_FILE = sys.argv[2]
+if sys.argv[3] == "gh":
+    sys.exit(g.gh_main(sys.argv[4], sys.argv[5:]))
+sys.exit(g.alias_main(sys.argv[4:]))
+PY
+with_list(){   # $1 = the list's file, $2 = gh or alias, the rest = gh's arguments ; output in out, code in rc
+  local list="$1" mode="$2"; shift 2
+  : > "$CALLS"
+  if [ "$mode" = gh ]; then set -- gh "$BIN/gh" "$@"; else set -- alias "$@"; fi
+  out="$(cd "$CO" && GATE_DIR="$HERE" fixture_env PATH="$BIN:$PATH" python3 -B "$WORK/with-list.py" "$HERE/work_names_publish_gate.py" "$list" "$@" 2>&1 <<<"Clean notes")"; rc=$?
+}
+printf '# no spelling\n\n' > "$WORK/list-empty.txt"
+printf '%s\n' '-' '--input=-' '*=@-' '--input' > "$WORK/list-no-dash.txt"
+with_list "$HERE/lib/gh-stdin-words.txt" gh api -X POST repos/danwright-test/public-notes/issues/7/comments --input=-
+check "#4606 (control) with the real list, a clean body sent as --input=- posts: rc=$rc $out" [ "$rc" -eq 0 ]
+check "#4606 (control) and it was posted" has "$(cat "$CALLS")" "POST|api -X POST repos/danwright-test/public-notes/issues/7/comments --input=-"
+for list in "$WORK/no-such-list.txt" "$WORK/list-empty.txt" "$WORK/list-no-dash.txt"; do
+  for form in "--input -" "--input=-" "-F body=@-"; do
+    # shellcheck disable=SC2086 # the form is one or two words by design
+    with_list "$list" gh api -X POST repos/danwright-test/public-notes/issues/7/comments $form
+    check "#4606 with ${list##*/} for the list of standard input spellings, a call that may read it ($form) is refused: rc=$rc $out" [ "$rc" -eq 1 ]
+    check "#4606 and never posted (${list##*/}, $form)" not_posted
+    check "#4606 and names the list (${list##*/}, $form): $out" has "$out" "${list##*/}"
+  done
+  with_list "$list" gh issue comment 5 --repo danwright-test/public-notes --body "a clean comment"
+  check "#4606 (control) with ${list##*/}, a call with no word that could be a spelling still posts: rc=$rc $out" [ "$rc" -eq 0 ]
+  with_list "$list" alias gq --input -
+  check "#4606 with ${list##*/}, an alias handed --input - is answered cannot: $out" [ "${out%%$'\n'*}" = "cannot" ]
+  check "#4606 and the answer names the list (${list##*/}): $out" has "$out" "${list##*/}"
+  with_list "$list" alias co 5
+  check "#4606 (control) with ${list##*/}, an alias with no word that could be a spelling is still read: $out" [ "$out" = $'plain\nco\n-\ngh pr checkout 5' ]
+done
 
 # Programs gh starts itself (claude-config#2207). gh runs a shell alias's command, an extension, a
 # pager, an editor and git with its own PATH, so the real gh the guard hands a command to must get the

@@ -148,6 +148,37 @@ body = (posted(w) or [""])[0]
 check("one closed on a squash that changed a file its preview reads is reopened, naming the file",
       w.repo(REPO).issues[9]["state"] == "open" and "src/styles/tokens.css" in body and "not carried" in body, out + body)
 
+# 1b1. A commit a score names that GitHub could not be asked about is not a commit GitHub no longer
+# holds (claude-config#4837): the close could not be checked, so it is left closed and the next run
+# tries again. Each line is one gh 2.89 prints for `gh api`, the second as recorded in
+# hooks/gh-allowance-fixtures/gh-2.89-no-host.stderr.
+SCORED_COMMIT = {"method": "GET", "path": "repos/%s/commits/%s" % (REPO, HEAD)}
+for label, said in [("a 502", "gh: HTTP 502"),
+                    ("no answer", "error connecting to nonexistent.invalid\nlookup nonexistent.invalid: no such host\n"
+                                  "check your internet connection or https://githubstatus.com")]:
+    w = squashed(dict(AT_SCORED, **{"README.md": "8" * 40}))
+    w.failures.append(dict(SCORED_COMMIT, times=99, err=said))
+    sd = tempfile.mkdtemp(dir=T)
+    rc, out, _ = run(w, state=sd)
+    check("a Match issue closed at 100%% is left closed while GitHub gives %s for the commit its score names" % label,
+          w.repo(REPO).issues[9]["state"] == "closed" and w.writes() == [], out + json.dumps(w.writes()))
+    check("and with %s the run says it could not check that issue, exit 1" % label,
+          rc == 1 and "Could not check acme/widgets#9" in out and "left closed" in out, out)
+    check("and with %s the issue is not counted as handled" % label,
+          not os.path.exists(os.path.join(sd, "since", "acme__widgets")), os.listdir(sd))
+    del w.failures[:]
+    rc, out, _ = run(w, state=sd, now="2026-10-20T13:00:00Z")
+    check("and after %s the next run, GitHub answering again, checks it and leaves it closed" % label,
+          rc == 0 and w.repo(REPO).issues[9]["state"] == "closed" and w.writes() == []
+          and os.path.exists(os.path.join(sd, "since", "acme__widgets")), out + json.dumps(w.writes()))
+for label, said in [("404", "gh: Not Found (HTTP 404)"), ("422", "gh: No commit found for SHA: %s (HTTP 422)" % HEAD)]:
+    w = squashed(dict(AT_SCORED, **{"README.md": "8" * 40}))
+    w.failures.append(dict(SCORED_COMMIT, times=99, err=said))
+    rc, out, _ = run(w)
+    body = (posted(w) or [""])[0]
+    check("one whose score names a commit GitHub answers %s for is reopened, unmeasured on the code it was closed on" % label,
+          w.repo(REPO).issues[9]["state"] == "open" and "could not read the commit it was measured on" in body, out + body)
+
 # 1b2. A close is judged on the scores posted by the time it was made, and on no other. A comment on
 # a closed issue brings it back to this check, so a score posted since would be read as if the close
 # had stood on it. None is: not one for the code main moved on to, and not

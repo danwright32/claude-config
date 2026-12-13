@@ -3576,6 +3576,13 @@ for reference; L6 was reviewed and deliberately not adopted.
   by it, since it tells you to trust the exit code and this is the exit code lying)
   SHORT: A tool put on the path IN PLACE of another must be proved to reproduce the original's EXIT CODE on a case that genuinely FAILS.
 
+- **L922. Anything a session or person must act on after a step that PASSES never lives only in
+  that step's printed output, because output filters, summaries and truncation drop a passing
+  run's text first, so it needs a gate or a durable record.**
+  (slate#6061, 2026-12-11)
+  NO CHECK: whether a printed line is something a reader must act on is a judgment no scan can make
+  SHORT: What a reader must act on after a PASSING step never lives only in its printed output: filters drop a pass's text first. Use a gate or record.
+
 - **L406. A REMEDY a failure message tells somebody to RUN is executed by nothing until the
   moment it is needed, so a test must run it and assert what it produces**, because it is written
   once, read afterwards as authoritative, and its first real use is by somebody already dealing
@@ -4804,6 +4811,14 @@ for reference; L6 was reviewed and deliberately not adopted.
   (bidspoke#4893, 2026-12-09)
   NO CHECK: which cases a fault hits is domain knowledge no scan can read
 ## State and identity
+
+- **L919. When two fields on one record disagree about the question being answered, report the
+  disagreement and ask whoever owns the answer; never pick the field that fits the expected story
+  and call the other stale, because the pick reads as a finding and every step built on it inherits
+  the guess.**
+  (claude-config#4959, 2026-12-11)
+  NO CHECK: which field is current depends on business meaning that no script can read
+  SHORT: When two fields on one record disagree about the question asked, the finding is the disagreement: name both and ask the owner, never pick one.
 
 - **L900. Give each app that writes to an external system its own service login, since a shared one makes that system's audit trail name the wrong writer.**
   (automations-stopgap#19, 2026-12-09)
@@ -6420,6 +6435,9 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: A platform's log store keeps the request's address beside your lines, so read one stored record on the real account before deciding what logs keep.
 
 ## UX completeness
+- **L920. A date shown as month and day alone must fall in the current year; one that can be older carries its year, or it reads as this year's and looks recent.**
+  (bidspoke#5069, 2026-12-11)
+  NO CHECK: whether a date can be old depends on the data, which no scan can see
 - **L909. A ticking elapsed count must sit outside any alert or live region, or a screen reader reads the whole message again on every tick.**
   (bidspoke#4884, 2026-12-09)
   NO CHECK: no shared check exists yet, #4884 tests one repo only
@@ -7752,6 +7770,10 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: Join a time to its AM or PM, and a figure to its unit, with a non-breaking space, or a narrow column wraps the suffix alone.
 
 ## External systems
+- **L921. A CI check that reads a pull request's title or description must read it live from the API, not from the event that started the run, because a re-run replays that event and cannot see a fixed description.**
+  (bidspoke#5110, 2026-12-11)
+  NO CHECK: not built yet; a scan of workflow files for the event body would hold it, tracked in bidspoke#5110
+  SHORT: A CI check reading a pull request's title or body must read it live from the API; a re-run replays the old event and misses a fix.
 - **L913. Send a Supabase publishable or secret key only on the apikey header, and put a key on Authorization Bearer only when it is a legacy JWT, because Supabase refuses its new sb_ keys there as Invalid JWT and retires the legacy keys in early 2027.**
   (automations-stopgap#33, 2026-12-10)
   NO CHECK: the header pairing is written by hand in each app, so only a sweep of each repo for Bearer beside apikey can find it
@@ -8293,8 +8315,16 @@ for reference; L6 was reviewed and deliberately not adopted.
   (bidspoke#4834, 2026-12-09)
   NO CHECK: a vendor's in-body failure field is a fact of its own API that only a real answer reveals
   SHORT: Count a vendor's answer as success only once its body's own verdict says so: many answer 200 with a failure inside.
+- **L917. Packages that must move together, a framework and the adapter that runs it, belong in one
+  dependency update group: separate groups and cooldowns let one ship ahead of the version of the
+  other that supports it, and the build breaks only at deploy.** (new-agent-onboarding#1210, 2026-12-11)
+  NO CHECK: which packages are coupled is a judgment per project, read from peer ranges and release notes
+  SHORT: Put a framework and the adapter that runs it in one dependency update group, or separate cooldowns ship one ahead of the version that supports it.
 
 ## Building with AI
+- **L918. Before saying what a total includes, search for every line that adds to it; a comment or the code near one addition shows only that one.**
+  (launchpad#95, 2026-12-11)
+  NO CHECK: it governs a claim written in prose, which no hook can trace to the code behind it.
 - **L884. A change to what a proof, judge or guard decides gets an independent read before it merges, however small it looks, and the automatic push review does not count as that read. A quick patch made to answer a review finding is new unreviewed code of its own: it can replace one wrong assumption with another that the finding never tested. (Slate PR 5619, 2026-12-03: a push review found that the let through record took the last stored booking fence as the newest; the orchestrating session patched it in three lines to sort by the booking's commit time, the automatic review of that patch found nothing, and it merged within the hour. An independent read then showed a retried booking keeps its old commit time, so the patch could make a paid load run count an unproven time as explained.)**
   (slate#5619, 2026-12-03)
   NO CHECK: no script knows which files hold a proof, judge or guard, so a reader decides when the rule applies
@@ -9223,6 +9253,12 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: A plan shipped with its own audit unresolved is read as THE plan, so file the correction as a gating issue alongside the phase issues.
 
 ## Cross-system reliability
+- **L916. When a job moves to a different login or service account, every trigger, flow or webhook
+  its writes set off in the other system runs with that account's permissions, so list those
+  automations and what each needs before the switch, because their failures land in the other system
+  where nothing on our side sees them.** (bidspoke#5020, 2026-12-11)
+  NO CHECK: the triggers live in each external system's own config, so no repository check can enumerate them; bidspoke#5020 tracks a per port script
+  SHORT: A job moved to a new login runs every trigger its writes fire under that login, so list those triggers and what each needs before switching.
 - **L907. A count kept by reading a value and writing it back plus one on an eventually consistent
   store, such as Workers KV, loses increments when a writer reads a stale copy, so keep any count an
   alert depends on where writes are ordered (a Durable Object or a database row).** (bidspoke#4868, 2026-12-09)

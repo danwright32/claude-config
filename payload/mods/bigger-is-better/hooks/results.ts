@@ -48,18 +48,18 @@ import type { EngineInterface, On } from 'claude-code'
 import type { BiggerIsBetterResults } from '../types/index.d.ts'
 import { READER_ROWS, asked, readAbout, readTyped, rowsFact, typedSaid, type About, type Answer as Choice, type Parts, type Step, type Typed } from './asked.ts'
 import type { Claimed, ClaimedJob } from './claimed.ts'
-import { GUARD, GUARD_SAID, MOD, type OffersTool } from './feature.ts'
-import { among, isCount, isTime, writtenLater } from './kept-values.ts'
+import { CARD_GUARD, GUARD, GUARD_SAID, MOD, type OffersTool } from './feature.ts'
+import { among, isCount, isTime, isWords as words, writtenLater } from './kept-values.ts'
 import { biggerOwed } from './mod-kit/biggerisbetter.ts'
 import { askAnyAccount, type GhRunner } from './mod-kit/ghaccounts.ts'
-import { cutCall, cutOwn } from './mod-kit/hold.ts'
+import { cutCall, cutOwn, watchesOnly } from './mod-kit/hold.ts'
 import { shownFault } from './mod-kit/shown.ts'
-import { errorText } from './mod-kit/skew.ts'
 import { apiMergeRepos, namesApiMerge } from './mod-kit/apimerge.ts'
 import { toolArgs } from './mod-kit/toolargs.ts'
 import { DIRECTIONS, OFFER_ID, isFields, type Fields, type Promises, type StoredPick } from './offer-format-4.ts'
 import { KINDS_OF_WORK, OFFER_PREFIX, OFFER_TOOL, OfferUnread, WHAT_IT_IS_FOR, storedOffer, type Stored } from './offer.ts'
 import { handedOf } from './handed.ts'
+import { SEEK_AT_START, mergedLooked, mergedSaid, picksMerged } from './merged.ts'
 import { PARTS_SCHEMA, partsFaults, readParts, verdictFrom, type PromisePart } from './promise-parts.ts'
 import { OFFER_FIRST, QuestionUnread, QuestionUnworded, absence, askSaid, converted, dayOf, oweAsked, questionAt, releasedFrom, withdrawn, type Owed, type Waiting } from './owed.ts'
 import {
@@ -81,6 +81,7 @@ import {
   offerFault,
   oneOf,
   passKey,
+  placedIn,
   readPass,
   refusal,
   refused,
@@ -96,11 +97,11 @@ import {
   type Pass,
 } from './passes.ts'
 import { FolderGone } from './programs.ts'
-import { DECISIONS, errorKept, event, headlessOf, logged } from './records.ts'
+import { DECISIONS, TooOld, errorKept, event, headlessOf, logged } from './records.ts'
 import { fault, ran, step } from './step.ts'
 import { namedBy, offeredAgain, pickListed, pickNamed, unclaimedPicks, type Unclaimed } from './unclaimed.ts'
 import { TRIES } from './versions.ts'
-import { behind, expands, mergeOf, originOf, type MergeCommand } from './watcher.ts'
+import { behind, expands, mergeOf, originOf, readable, type MergeCommand } from './watcher.ts'
 
 // ---- The bars and the limits ----
 
@@ -115,9 +116,8 @@ const DAY_MS = 24 * 60 * 60 * 1000
 // All of one lookup ahead of a merge, every account gh is asked as included.
 const LOOKUP_MS = 7_000
 const LOOKUP_LEAST_MS = 500
-// A lookup off the call's path: after a merge returned, and at a session start.
+// A lookup off the call's path, after a merge returned.
 const AFTER_MS = 15_000
-const SEEK_AT_ONCE = 3
 const TEXT_MAX = 500
 const QUOTED_MAX = 300
 const QUOTED_TIGHT = 120
@@ -176,7 +176,6 @@ export type Result = {
   parts?: PromisePart[]
 }
 
-const words = (v: unknown): v is string => typeof v === 'string' && v.trim() !== ''
 const CHOSE = /^[a-z][a-z-]{0,30}$/
 
 // A day is Dan's own: the calendar day where this Mac is.
@@ -390,15 +389,6 @@ export const readResultAsked = (offer: string, kept: unknown): { asked: ResultAs
 
 // ---- The words ----
 
-const msg = (err: unknown) => errorText(err, MOD)
-// A failure's words for a line, where the failure itself may not read.
-const readable = (err: unknown): string => {
-  try {
-    return msg(err)
-  } catch {
-    return 'a failure that could not be read'
-  }
-}
 const firstLine = (s: string) => s.trim().split('\n')[0] ?? ''
 const many = (n: number, one: string, more = `${one}s`) => `${n} ${n === 1 ? one : more}`
 const quoted = (text: string, max = QUOTED_MAX) => clip(bare(text), max)
@@ -406,18 +396,6 @@ const some = (items: readonly string[]): string => `${items.slice(0, LISTED_MAX)
 // A file's name as a line said or asked can carry it: one the dialog could not show would make its question unaskable.
 const showable = (file: string) => (shownFault(file) === undefined ? clip(file, 200) : 'a file whose name cannot be shown here')
 const filesSaid = (files: readonly string[]) => `${files.slice(0, FILES_SAID).map(showable).join(', ')}${files.length > FILES_SAID ? ` and ${files.length - FILES_SAID} more` : ''}`
-
-/** Where a pass's subject stands in the repository `main`: its branch (null for an issue's) and how Dan reads it, or undefined for a subject of another repository. */
-const placedIn = (subject: string, main: string): { branch: string | null; shown: string } | undefined => {
-  if (subject.startsWith(`${main}@`)) {
-    const branch = subject.slice(main.length + 1)
-    return { branch, shown: `${branch} in ${base(main)}` }
-  }
-  const lead = `issue:${main}#`
-  const issue = subject.startsWith(lead) ? subject.slice(lead.length) : ''
-  const numbered = /^\d+$/.test(issue)
-  return numbered ? { branch: null, shown: `issue ${issue} in ${base(main)}` } : undefined
-}
 
 const promisedSaid = (p: Promises, max: number) => `${quoted(p.text, max)}${p.number !== undefined ? ` (target ${p.number} ${p.unit ?? ''}, ${p.direction ?? ''} is better)` : ''}`
 
@@ -1561,9 +1539,11 @@ const jobsAmong = (mine: readonly Standing[], subjects: ReadonlySet<string>): St
  * job either: the offers of this session's bigger picks that nothing names, the newest first.
  * `handedBack` marks one said to an agent, whose way out is the main session's: it ends by handing
  * back, and is never told to send the merge again. `maybe` is there for a hold of a command that
- * only may be a merge: what is said of that, once, after everything else.
+ * only may be a merge: what is said of that, once, after everything else. `unmended` marks one no
+ * second send can clear, a Claude Code too old for the guard: it is never told to send the merge
+ * again either, and its `safe` is empty, so its card shows no safe way.
  */
-export type Hold = { offer: string; pr: number | null; shown: string; why: string; said: string; card: string; safe: string; earlier?: string | null; note?: string; unclaimed?: readonly string[]; handedBack?: true; maybe?: string }
+export type Hold = { offer: string; pr: number | null; shown: string; why: string; said: string; card: string; safe: string; earlier?: string | null; note?: string; unclaimed?: readonly string[]; handedBack?: true; unmended?: true; maybe?: string }
 
 const SAFE_ASK ='The session asks you the question, then sends the same merge again.'
 const SAFE_TOLD = 'The session tells you what failed, then sends the same merge again.'
@@ -1702,7 +1682,9 @@ async function jobJudged($: EngineInterface, callId: unknown, job: Standing, mai
   const read = await resultForMerge($, job.offer)
   if ('err' in read) {
     const said = await fault($, `read the result of offer ${job.offer}, kept in its store as ${keyOf(job.offer)}`, 'its merge is held', read.err)
-    return [hold('result-unread', `${said} ${read.route}`, `the guard cannot read the result it keeps for ${at.shown}.`, read.safe)]
+    const { deny } = unkept({ said, err: read.err }, read.route)
+    const card = `the guard cannot read the result it keeps for ${at.shown}.`
+    return [read.err instanceof TooOld ? { ...hold('result-unread', deny, card, ''), unmended: true } : hold('result-unread', deny, card, read.safe)]
   }
   const held = read.held
   if (held.result === undefined || held.result.label === UNRECORDED) {
@@ -2772,8 +2754,6 @@ async function namedUnread($: EngineInterface, at: Repo, named: string, error: s
   ]
 }
 
-const CARD_GUARD = 'Bigger is better guard'
-
 // What the session is told for a held merge: each job once, with every reason it is held for.
 const heldSaid = (holds: readonly Hold[]): string => {
   const blocks: string[] = []
@@ -2792,8 +2772,9 @@ const heldSaid = (holds: readonly Hold[]): string => {
     blocks.push(`${GUARD_SAID} is holding this merge of pull request #${h.pr} (${h.shown})${job} ${reasons.join(' ')}`)
   }
   const notes = once(holds.flatMap(h => (h.note !== undefined ? [h.note] : [])))
-  // A caller told to hand back has no step of its own that ends the hold, so it is not told to send again.
-  const again = holds.some(h => h.pr !== null && !h.handedBack)
+  // Neither a caller told to hand back, which has no step of its own that ends the hold, nor a hold
+  // on a Claude Code too old for the guard, which a second send cannot clear, is told to send again.
+  const again = holds.some(h => h.pr !== null && !h.handedBack && !h.unmended)
   const maybes = once(holds.flatMap(h => (h.maybe !== undefined ? [h.maybe] : [])))
   return [...(blocks.length ? [`${blocks.join(' ')}${again ? ' Then send the same merge again.' : ''}`] : []), ...notes, ...unplaced, ...maybes].join(' ').replace(/\n /g, '\n')
 }
@@ -2887,7 +2868,7 @@ async function mergeJudged($: EngineInterface, callId: unknown, command: string,
           toolUseId: callId,
           guard: CARD_GUARD,
           reason: first.pr === null ? first.card : `This merge of pull request #${first.pr} is held: ${first.card}`,
-          safeWay: first.safe,
+          ...(first.safe ? { safeWay: first.safe } : {}),
           ...(notes.length ? { note: notes.join(' ') } : {}),
         }),
       )
@@ -3151,23 +3132,53 @@ async function unrecorded($: EngineInterface, p: Picked, main: string, pr: numbe
   return 'said' in s ? undefined : s.value
 }
 
-type Merged = { number: number; at: number }
+// Every bigger pick claimed: the one a pass names, and each its subject was claimed under before.
+const picksOf = (passes: readonly Pass[], earlier: readonly Earlier[]): Picked[] => [
+  ...passes.flatMap(p => (p.kind === 'claimed' && p.picked === 'bigger' && p.offer !== undefined ? [{ offer: p.offer, subject: p.subject, at: p.at, used: p.used, kindOfWork: p.kindOfWork, whatItIsFor: p.whatItIsFor, ...(p.ended !== undefined ? { ended: p.ended } : {}) }] : [])),
+  ...earlier.flatMap(e =>
+    e.ended !== undefined || e.live ? [{ offer: e.offer, subject: e.job.subject, at: e.job.at, used: e.used ?? e.job.at, kindOfWork: e.job.kindOfWork, whatItIsFor: e.job.whatItIsFor, ...(e.ended !== undefined ? { ended: e.ended } : {}) }] : [],
+  ),
+]
 
-// The pull requests of `branch` merged since `sinceMs`, earliest first, as GitHub lists them, or undefined where it could not be asked. Never throws.
-async function mergedSince($: EngineInterface, main: string, branch: string, sinceMs: number, shown: string): Promise<Merged[] | undefined> {
-  // The failure reaches the step as it was thrown, so a gone folder is still said as one.
-  const s = await step($, `ask GitHub whether the bigger pick for ${shown} merged with no result`, 'it is not listed at this start', () => mergedAsked($, main, branch, sinceMs))
-  return 'said' in s ? undefined : s.value
+const TELL = 'Tell the session to measure each and record it with the result tool.'
+// The line that says the bigger picks of one repository merged with no result, at a session start and after a look alike.
+const missingSaid = (missing: readonly Result[], repo: string): string =>
+  `${GUARD_SAID} found ${many(missing.length, 'bigger pick')} in ${repo} whose pull request merged with no result recorded: ${some(
+    missing.map(r => `${r.shown} (offer ${r.offer}, ${r.pr !== undefined ? `pull request #${r.pr}, ` : ''}promised ${quoted(r.promised.text, QUOTED_TIGHT)})`),
+  )}. ${TELL}`
+
+// What a look after a command is handed (merged.ts): every bigger pick with no result on record,
+// in whichever repository it was claimed, with the main working trees they are kept for. A result
+// or a record that cannot be read is said at a session start, and its pick is left out here.
+async function picksWaiting($: EngineInterface): Promise<{ picks: Picked[]; mains: string[] }> {
+  const keys = await $.store.keys()
+  const kept = await passesKept($, keys)
+  const claimed = await claimedKept($, keys)
+  const bigger = picksOf(kept.passes, earlierPicks(claimed.records, kept.passes))
+  if (!bigger.length) return { picks: [], mains: [] }
+  const all = await allResults($, keys)
+  const have = new Set([...all.results.map(r => r.offer), ...all.unread])
+  const picks = bigger.filter(p => !have.has(p.offer))
+  return { picks, mains: await mainsOf($, picks.map(p => p.subject)) }
 }
 
-async function mergedAsked($: EngineInterface, main: string, branch: string, sinceMs: number): Promise<Merged[]> {
-  const r = await askAnyAccount((argv, env) => ran($, argv, { cwd: main, timeoutMs: AFTER_MS, ...(env ? { env } : {}) }), ['pr', 'list', '--head', branch, '--state', 'merged', '--json', 'number,mergedAt', '--limit', '20'])
-  if ('failures' in r) throw new Error(clip(firstLine(r.failures[0]?.stderr ?? '') || 'gh gave no reason'))
-  const listed: unknown = JSON.parse(r.stdout)
-  if (!Array.isArray(listed)) throw new Error("gh's answer does not read as a list of pull requests")
-  return listed
-    .flatMap((p: unknown) => (isFields(p) && isCount(p.number) && isTime(p.mergedAt) && Date.parse(p.mergedAt) >= sinceMs ? [{ number: p.number, at: Date.parse(p.mergedAt) }] : []))
-    .sort((a, b) => a.at - b.at)
+// The lines for the picks of `offers` that still have no result recorded, one a repository.
+async function missingLines($: EngineInterface, offers: readonly string[]): Promise<string[]> {
+  const byMain = new Map<string, Result[]>()
+  for (const offer of offers) {
+    const held = await resultHeld($, offer)
+    if ('unread' in held || held.result === undefined || held.result.label !== UNRECORDED) continue
+    byMain.set(held.result.main, [...(byMain.get(held.result.main) ?? []), held.result])
+  }
+  return [...byMain].map(([main, missing]) => missingSaid(missing, base(main)))
+}
+
+// Looks are run one after another, so two commands returning together read and write what the looks keep in turn.
+let looking: Promise<void> = Promise.resolve()
+
+// A look for bigger picks merged with no result, once a command has returned. Never throws.
+async function mergedAfter($: EngineInterface): Promise<void> {
+  await mergedLooked($, { picks: () => picksWaiting($), write: (p, main, pr, by) => unrecorded($, p, main, pr, by), lines: offers => missingLines($, offers) })
 }
 
 /**
@@ -3176,9 +3187,10 @@ async function mergedAsked($: EngineInterface, main: string, branch: string, sin
  * old, no pass names its offer and no subject claimed under its offer still has a pass, and none
  * is removed while a pass or a record of an offer's claimed jobs does not read; a bigger pick whose
  * pull request merged with no result is written down, the one a pass names and each its subject was
- * claimed under before, from an ended pass or, for a branch still passing, from what GitHub lists; and the
- * results due after shipping and the picks merged with no result in this repository are handed
- * back as lines for Dan. Never throws.
+ * claimed under before, from an ended pass or, for a branch or an issue still passing, from what
+ * GitHub lists (merged.ts `picksMerged`, which a look after a command calls too); and the results
+ * due after shipping and the picks merged with no result in this repository are handed back as
+ * lines for Dan. Never throws.
  */
 export async function resultsWaiting($: EngineInterface, cwd: string): Promise<Waiting> {
   const none: Waiting = { lines: [], counts: {} }
@@ -3236,55 +3248,19 @@ export async function resultsWaiting($: EngineInterface, cwd: string): Promise<W
     }
     if (here === null) return none
     const have = new Set([...results.map(r => r.offer), ...all.unread])
-    // Every bigger pick claimed in this repository: the one a pass names, and each its subject was claimed under before.
-    const bigger: Picked[] = [
-      ...kept.passes.flatMap(p => (p.kind === 'claimed' && p.picked === 'bigger' && p.offer !== undefined ? [{ offer: p.offer, subject: p.subject, at: p.at, used: p.used, kindOfWork: p.kindOfWork, whatItIsFor: p.whatItIsFor, ...(p.ended !== undefined ? { ended: p.ended } : {}) }] : [])),
-      ...earlier.flatMap(e =>
-        e.ended !== undefined || e.live ? [{ offer: e.offer, subject: e.job.subject, at: e.job.at, used: e.used ?? e.job.at, kindOfWork: e.job.kindOfWork, whatItIsFor: e.job.whatItIsFor, ...(e.ended !== undefined ? { ended: e.ended } : {}) }] : [],
-      ),
-    ].filter(p => placedIn(p.subject, here) !== undefined)
-    for (const p of bigger) {
-      if (p.ended === undefined || have.has(p.offer)) continue
-      const r = await unrecorded($, p, here, p.ended.pr, 'pass-ended')
-      have.add(p.offer)
-      if (r !== undefined) results.push(r)
-    }
-    // The branches worked on last are asked about first: one long idle is the least likely to have merged since.
-    // SEEK_AT_ONCE counts branches, so a branch claimed under several picks is asked once, from its earliest claim.
-    const sought = new Map<string, { shown: string; picks: Picked[] }>()
-    for (const p of bigger.filter(p => p.ended === undefined && !have.has(p.offer)).sort((a, b) => Date.parse(b.used) - Date.parse(a.used))) {
-      const at = placedIn(p.subject, here)
-      if (at === undefined || at.branch === null) continue
-      const held = sought.get(at.branch)
-      if (held !== undefined) held.picks.push(p)
-      else sought.set(at.branch, { shown: at.shown, picks: [p] })
-    }
-    for (const [branch, { shown, picks }] of [...sought].slice(0, SEEK_AT_ONCE)) {
-      const merged = await mergedSince($, here, branch, Math.min(...picks.map(p => Date.parse(p.at))), shown)
-      if (merged === undefined) continue
-      for (const p of picks) {
-        // Each pick takes the first merge since its own claim, as it would asked alone.
-        const pr = merged.find(m => m.at >= Date.parse(p.at))?.number
-        if (pr === undefined || have.has(p.offer)) continue
-        const r = await unrecorded($, p, here, pr, 'github')
-        have.add(p.offer)
-        if (r !== undefined) results.push(r)
-      }
-    }
+    // Every bigger pick claimed in this repository with no result on record.
+    const open = picksOf(kept.passes, earlier).filter(p => !have.has(p.offer) && placedIn(p.subject, here) !== undefined)
+    const seek = await picksMerged($, open, [here], (p, main, pr, by) => unrecorded($, p, main, pr, by), { asks: SEEK_AT_START, mid: false })
+    results.push(...seek.written.map(w => w.result))
     const mine = results.filter(r => r.main === here)
     const due = mine.filter(r => r.label === 'after-ship' && r.date !== undefined && now >= dueFrom(r.date))
     const missing = mine.filter(r => r.label === UNRECORDED)
     const repo = base(here)
-    const tell = 'Tell the session to measure each and record it with the result tool.'
     const lines: string[] = []
-    if (due.length) lines.push(`${GUARD_SAID} has ${many(due.length, 'result')} due after shipping in ${repo}: ${some(due.map(r => `${r.shown} (offer ${r.offer}, due after ${r.date ?? ''}, promised ${quoted(r.promised.text, QUOTED_TIGHT)})`))}. ${tell}`)
-    if (missing.length)
-      lines.push(
-        `${GUARD_SAID} found ${many(missing.length, 'bigger pick')} in ${repo} whose pull request merged with no result recorded: ${some(
-          missing.map(r => `${r.shown} (offer ${r.offer}, ${r.pr !== undefined ? `pull request #${r.pr}, ` : ''}promised ${quoted(r.promised.text, QUOTED_TIGHT)})`),
-        )}. ${tell}`,
-      )
-    return { lines, counts: { resultsDue: due.length, resultsUnrecorded: missing.length } }
+    if (due.length) lines.push(`${GUARD_SAID} has ${many(due.length, 'result')} due after shipping in ${repo}: ${some(due.map(r => `${r.shown} (offer ${r.offer}, due after ${r.date ?? ''}, promised ${quoted(r.promised.text, QUOTED_TIGHT)})`))}. ${TELL}`)
+    if (missing.length) lines.push(missingSaid(missing, repo))
+    // Once the start's list has said them, a look after a command says none of them again.
+    return { lines, counts: { resultsDue: due.length, resultsUnrecorded: missing.length }, ...(missing.length ? { said: () => mergedSaid($, missing.map(r => r.offer), seek.outage) } : {}) }
   })
   return 'said' in s ? none : s.value
 }
@@ -3367,4 +3343,15 @@ export const results = (on: On, tool: OffersTool) => {
       })
     return r
   }).catch(($, e, next) => cutCall(GUARD, e, next, { mine: () => mergeIn(e) !== undefined }))
+
+  // Registered after the hold, so it hears only a command the hold let run, and it judges none: a
+  // merge the hold could not see is looked for once the command has returned, off its path.
+  on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
+    const r = await next(e)
+    if (r.deny === undefined)
+      $.clock.after(0, () => {
+        looking = behind(looking, () => mergedAfter($))
+      })
+    return r
+  }).catch(watchesOnly)
 }

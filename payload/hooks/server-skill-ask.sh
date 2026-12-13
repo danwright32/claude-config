@@ -69,13 +69,16 @@ plain_name() { local LC_ALL=C; [[ $1 =~ ^[A-Za-z0-9_.-]+$ ]]; }
 # The screen. Anything it does not pass goes to python3, which reads the payload whole.
 tool=""
 named=""
-case "$payload" in
-  # Two such keys: which is the call's is python3's to say, further down. The note sits on a line of
-  # its own because test-gate-payload-reader.sh reads a code line that names the reader as a use of it.
-  *'"tool_name"'*'"tool_name"'*) ;;
-  *)
-    if payload_match "$payload" '"tool_name"[[:space:]]*:[[:space:]]*"([^"\]*)"'; then tool="${BASH_REMATCH[1]}"; fi ;;
-esac
+# Two such keys: which is the call's is python3's to say, further down. The note sits on a line of
+# its own because test-gate-payload-reader.sh reads a code line that names the reader as a use of it.
+# The two are asked as one regular expression anchored by ^.* and read byte by byte, never a case
+# pattern with a star before each key, the shape test-payload-filter-shape.sh fails in a first
+# filter (claude-config#4570).
+TWO_TOOL_NAMES='^.*"tool_name".*"tool_name"'
+two_tool_names() { local LC_ALL=C; [[ $1 =~ $TWO_TOOL_NAMES ]]; }
+if ! two_tool_names "$payload"; then
+  if payload_match "$payload" '"tool_name"[[:space:]]*:[[:space:]]*"([^"\]*)"'; then tool="${BASH_REMATCH[1]}"; fi
+fi
 if [ -n "$tool" ] && [ "$tool" != "Skill" ]; then exit 0; fi
 if [ "$tool" = "Skill" ]; then
   shopt -s nocasematch

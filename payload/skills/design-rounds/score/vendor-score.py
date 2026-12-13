@@ -12,11 +12,11 @@ COPY writes every file the score needs, flat in one folder (capture-web.mjs, des
 helpers it imports, including design_file.py from the design rounds skill one folder up, the
 headless-dom.sh Chrome is started through (copied runnable, claude-config#1537), headless_chrome.py,
 which finds the separate build every hidden Chrome runs (claude-config#2191), the shared
-Playwright's settings, the GitHub allowance helper score_github.py imports, gh_allowance.py
-and gh-allowance.sh from hooks/lib (claude-config#4841), and this tool itself), then vendor-manifest.json: the sha256 of each file as
+Playwright's settings, the GitHub allowance helper score_github.py imports, gh_allowance.py,
+gh-allowance.sh and gh-allowance-serve.sh from hooks/lib (claude-config#4841, #4977), and this tool itself), then vendor-manifest.json: the sha256 of each file as
 claude-config had it. It copies from the folder this script is in, or from --from, which must be
-claude-config's own copy (the score folder with design_file.py one folder up), never another vendored
-copy. A file in the folder that is not part of the copy is left alone and named.
+claude-config's own copy (the score folder with design_file.py one folder up and the allowance
+helpers in hooks/lib), never another vendored copy. A file in the folder that is not part of the copy is left alone and named.
 
 CHECK compares the copy two ways, and says which it did:
   1. against its own manifest, always. This needs nothing but the folder, so it runs in the app's CI,
@@ -62,9 +62,11 @@ FILES = {
     "headless_chrome.py": "headless_chrome.py",
     "vendor-score.py": "vendor-score.py",
     # The GitHub allowance helper score_github.py imports, which the reads of a reader that asks for
-    # the floor go through (claude-config#4841): the Python twin, and the shell it runs.
+    # the floor go through (claude-config#4841): the Python twin, the shell it runs, and the
+    # helper it starts once to run it (#4977).
     "gh_allowance.py": os.path.join("..", "..", "..", "hooks", "lib", "gh_allowance.py"),
     "gh-allowance.sh": os.path.join("..", "..", "..", "hooks", "lib", "gh-allowance.sh"),
+    "gh-allowance-serve.sh": os.path.join("..", "..", "..", "hooks", "lib", "gh-allowance-serve.sh"),
 }
 INSTALLED = os.path.join("~", ".claude", "skills", "design-rounds", "score")
 USAGE = ("usage: vendor-score.py copy <folder> [--from <claude-config score folder>]\n"
@@ -89,8 +91,8 @@ def sources(score_dir):
 
 
 def is_claude_config_copy(score_dir):
-    """claude-config's own score folder: every source in place, design_file.py one folder up, and no
-    manifest (which only a vendored copy carries)."""
+    """claude-config's own score folder: every source in place, design_file.py one folder up and the
+    allowance helpers in hooks/lib included, and no manifest (which only a vendored copy carries)."""
     if not os.path.isdir(score_dir) or os.path.exists(os.path.join(score_dir, MANIFEST)):
         return False
     return all(os.path.isfile(p) for p in sources(score_dir).values())
@@ -108,8 +110,8 @@ def write_atomic(path, data, mode=None):
 def copy(folder, from_dir):
     src = os.path.abspath(from_dir or HERE)
     if not is_claude_config_copy(src):
-        say("%s is not claude-config's copy of the score (its files with design_file.py one folder up, and no "
-            "manifest), so there is nothing to copy from. Run copy from claude-config's copy, %s/vendor-score.py, "
+        say("%s is not claude-config's copy of the score (its files with design_file.py one folder up and the "
+            "allowance helpers in hooks/lib, and no manifest), so there is nothing to copy from. Run copy from claude-config's copy, %s/vendor-score.py, "
             "or name it with --from <claude-config's payload/skills/design-rounds/score>." % (src, INSTALLED))
         return 2
     os.makedirs(folder, exist_ok=True)
@@ -124,7 +126,8 @@ def copy(folder, from_dir):
     # path from this Mac: it is committed in another repository.
     manifest = {
         "format": FORMAT, "version": VERSION,
-        "from": "claude-config payload/skills/design-rounds/score (design_file.py from design-rounds)",
+        "from": "claude-config payload/skills/design-rounds/score (design_file.py from design-rounds,"
+                " gh_allowance.py, gh-allowance.sh and gh-allowance-serve.sh from payload/hooks/lib)",
         "copiedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "refresh": "python3 %s/vendor-score.py copy <this folder>" % INSTALLED,
         "files": dict(sorted(hashes.items())),
@@ -161,7 +164,7 @@ def check(folder, against):
         upstream = os.path.abspath(against)
         if not is_claude_config_copy(upstream):
             say("--against %s is not claude-config's copy of the score (its files with design_file.py one folder "
-                "up), so the copy cannot be compared with it" % against)
+                "up and the allowance helpers in hooks/lib), so the copy cannot be compared with it" % against)
             return 2
     else:
         installed = os.path.expanduser(INSTALLED)

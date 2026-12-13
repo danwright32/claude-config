@@ -907,7 +907,8 @@ except Exception:
 #   untested   the test gate: source with no test at all, refused without a model
 #   pass       the judge passed it
 #   block      the judge refused it
-#   cantjudge  the test gate: the judge said untested, over test changes it could not see all of
+#   cantjudge  refused as could not judge: the test gate's judge said untested over test changes it
+#              could not see all of, or either gate ran out of time before its deadline (#4969)
 #   failopen   the gate wanted to decide and could not; the detail says why
 PC_OUTCOMES="override nosource empty docsonly untested pass block cantjudge failopen"
 PC_LEDGER_NAME="push-gates.tsv"

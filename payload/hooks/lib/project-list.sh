@@ -19,11 +19,63 @@
 # work MacBook's did (#2112). The import sits INSIDE a sentence on purpose: Claude Code loads an
 # inline import, and skips one whose file is missing without a word (both measured headless on
 # 2026-11-04), while claude-sync refuses a pull whose line start import is missing
-# (verify_rule_imports). The file is missing on every other Mac by design.
+# (verify_rule_imports). A Mac whose block names no such file has none, by design.
+#
+# The local file's own shape: a line "Mac: <short hostname>" saying which Mac it lists, then
+# entries written as the section's are. Prose around them is for people.
 
 # The local file's name, beside the CLAUDE.md it belongs to. *.local.txt is a shape the sync
 # already keeps on the Mac that wrote it (LOCAL_FILE_GLOBS in claude-sync, and .gitignore).
 PL_LOCAL_NAME="projects.local.txt"
+
+# The start of the line by which a Mac's own file says which Mac it lists, "Mac: <short hostname>"
+# (claude-config#4852). Each Mac keeps a file of this name, and lib/work-names.py reads its entries
+# as work names only where the line names the work MacBook, by a reader of its own (list_mac). The
+# case "both readers of the Mac line say ..." in test-write-project-list-local.sh hands both the
+# same lists and holds them to one answer for each shape it lists, and names the shapes it leaves
+# out because the two differ on them.
+PL_MAC_KEY="Mac:"
+
+# stdin: a Mac's own list. stdout: the Mac its "Mac:" line says it lists.
+# Status 0 with the name. Status 1 with nothing where no line says. Status 2 with nothing where the
+# lines there do not name one Mac: two that differ, or one holding no name or more than one word.
+# The same line twice names one Mac.
+pl_list_mac() {
+  local line value found="" bad=0
+  while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in "$PL_MAC_KEY"*) ;; *) continue ;; esac
+    value="${line#"$PL_MAC_KEY"}"
+    value="${value#"${value%%[![:space:]]*}"}"
+    value="${value%"${value##*[![:space:]]}"}"
+    case "$value" in ''|*[[:space:]]*) bad=1; continue ;; esac
+    if [ -z "$found" ]; then found="$value"; elif [ "$found" != "$value" ]; then bad=1; fi
+  done
+  [ "$bad" -eq 0 ] || return 2
+  [ -n "$found" ] || return 1
+  printf '%s\n' "$found"
+}
+
+# Adds the line naming <host> above everything <file> holds, for a list that has no such line. The
+# new copy is written beside the file and moved over it only once its entries are seen to be the
+# ones the file held and its line reads back as <host>, so a run cut short, or two at once, leaves
+# either the old list or the new one whole. Fails, with the file as it was, where that cannot be done.
+pl_add_mac_line() { # <file> <host>
+  local f="$1" host="$2" dir tmp before
+  [ -f "$f" ] && [ -n "$host" ] || return 1
+  case "$f" in */*) dir="${f%/*}" ;; *) dir=. ;; esac
+  tmp="${dir:-/}/.${f##*/}.naming.$$"
+  before="$(pl_entry_lines < "$f")" || return 1
+  # Copied first so the new file keeps the old one's permissions, then written whole.
+  if ! cp -p "$f" "$tmp" 2>/dev/null \
+    || ! { printf '%s %s\n' "$PL_MAC_KEY" "$host" && cat "$f"; } > "$tmp" 2>/dev/null \
+    || [ "$(pl_entry_lines < "$tmp")" != "$before" ] \
+    || [ "$(pl_list_mac < "$tmp")" != "$host" ] \
+    || ! mv "$tmp" "$f" 2>/dev/null; then
+    rm -f "$tmp" 2>/dev/null
+    return 1
+  fi
+  return 0
+}
 
 # stdin: a CLAUDE.md. stdout: the lines of its Projects section, heading excluded.
 pl_section() {

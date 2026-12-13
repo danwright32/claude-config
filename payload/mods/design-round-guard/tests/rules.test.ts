@@ -1415,6 +1415,17 @@ test("#1823, #2845: a notification's title reaching terminal-notifier through a 
   expect(messageWords([], 'register.tsx', NOTIFY_TSX, later)).toBe(undefined)
 })
 
+// The title goes through a promise, so only the senders found by walking out from notify, two calls
+// deep to askLater, reach these words; the values followed do not.
+test('#4916: a promised title handed to a function that sends through two others (askLater, to notifySoon, to notify) is wording', () => {
+  const stuck = NOTIFY_TSX.replace('export const register', [
+    "const askLater = ($: EngineInterface, title: () => Promise<string>) => notifySoon($, title, 'later')",
+    "const stuck = ($: EngineInterface) => askLater($, async () => 'the card is stuck')",
+    'export const register',
+  ].join('\n'))
+  expect(messageWords([], 'register.tsx', stuck, stuck.replace('the card is stuck', 'the card is still stuck'))).toBe('the card is still stuck')
+})
+
 test('#1823: an edit naming the card that changes what is drawn is still held', () => {
   const held = (after: string) => expect(modHookDrawingUntouched(MS_FILES, 'register.tsx', MS_TSX, after)).toBe(false)
   // The words drawn: JSX text, and what a band row is handed.

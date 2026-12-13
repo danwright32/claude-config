@@ -5,6 +5,7 @@ clause saying what the failure looks like. Read the whole entry before a rule de
 anything: `~/claude-config-sync/claude-sync lesson L174`, or the entry in ~/.claude/LESSONS.md,
 which is NOT loaded into the session.
 
+- L918. Before saying what a total includes, search for every line that adds to it; a comment or the code near one addition shows only that one.
 - L884. A change to what a proof, judge or guard decides gets an independent read before merge; a patch answering a review finding is new unreviewed code.
 - L1042. A model writes record fields in order and cannot go back: ask for evidence before the verdict, and give the verdict a withdrawn value.
 - L860. A review that says safe means merge and file its optional items as issues; a build round for them brings another review that finds more.

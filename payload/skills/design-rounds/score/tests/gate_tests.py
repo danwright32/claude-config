@@ -694,12 +694,12 @@ class CarryGh:
         if endpoint.startswith("repos/%s/commits/" % REPO):
             sha = endpoint.rsplit("/", 1)[1]
             if sha not in self.commits:
-                raise sg.GitHubError("HTTP 422: No commit found for SHA: %s" % sha)
+                raise sg.GitHubError("gh: No commit found for SHA: %s (HTTP 422)" % sha, status=422)
             return {"sha": sha, "commit": {"tree": {"sha": self.commits[sha]}}}
         if endpoint.startswith("repos/%s/git/trees/" % REPO) and endpoint.endswith("?recursive=1"):
             tree = endpoint.rsplit("/", 1)[1].split("?")[0]
             if tree in self.unlisted:
-                raise sg.GitHubError("HTTP 502: Bad Gateway")
+                raise sg.GitHubError("gh: HTTP 502", status=502)
             return tree_listing(tree, self.blobs[tree], tree in self.truncated)
         raise sg.GitHubError("the test's GitHub has no answer for %s" % endpoint)
 
@@ -927,6 +927,130 @@ routes(comments=[comment(WITH_READS)], trees={HEAD: TREE, SCORED: SCORED_TREE}, 
 rc, reason, out = gate("gh issue close 9")
 check("and refuses the close when the update touched a file the preview reads, naming it",
       "src/styles/tokens.css" in reason and "not carried" in reason, out)
+
+# 14. A scored commit GitHub could not be asked about is GitHub unread, never a commit it no longer
+# holds (claude-config#4837). gh here stands in for subprocess.run under the real score_github.GitHub,
+# so the status is read from gh's own error line. Each line is one gh 2.89 prints for `gh api`: the
+# status alone where the answer carried no message, GitHub's message and then the status where it
+# did, and no status where gh reached nothing (gh-allowance-fixtures/gh-2.89-no-host.stderr).
+NO_ANSWER = ("error connecting to nonexistent.invalid\nlookup nonexistent.invalid: no such host\n"
+             "check your internet connection or https://githubstatus.com\n")
+OUTAGES = [("a 502 with no message", lambda sha: "gh: HTTP 502\n", 502),
+           ("a 502 with a message", lambda sha: "gh: Server Error (HTTP 502)\n", 502),
+           ("no answer from GitHub", lambda sha: NO_ANSWER, None)]
+GONE = [("a 404", lambda sha: "gh: Not Found (HTTP 404)\n", 404),
+        ("a 422", lambda sha: "gh: No commit found for SHA: %s (HTTP 422)\n" % sha, 422)]
+NOT_HELD = "GitHub could not read the commit it was measured on"
+
+
+class GhProcess:
+    """subprocess.run for score_github.GitHub: `gh api` answered from a CarryGh's memory, but for the
+    commits in `failing`, where gh exits 1 with those words on stderr."""
+    def __init__(self, memory, failing):
+        self.memory, self.failing = memory, failing
+
+    def __call__(self, argv, capture_output=True, text=False, env=None, cwd=None, errors=None):
+        args = list(argv[1:])
+        if args[:1] != ["api"]:
+            # `gh auth status`, asked when a 404 sends the walk to the other accounts: there are none.
+            return subprocess.CompletedProcess(argv, 0, "", "")
+        if "-H" in args:
+            return subprocess.CompletedProcess(argv, 0, self.memory.raw(args[-1], REPO), b"")
+        endpoint = args[1]
+        for sha, said in self.failing.items():
+            if endpoint == "repos/%s/commits/%s" % (REPO, sha):
+                self.memory.asked.append(endpoint)
+                return subprocess.CompletedProcess(argv, 1, b"", said.encode())
+        data = self.memory.api(endpoint, REPO)
+        return subprocess.CompletedProcess(argv, 0, json.dumps([data] if "--paginate" in args else data).encode(), b"")
+
+
+def through_gh(comments, failing):
+    memory = CarryGh(comments)
+    return sg.GitHub(runner=GhProcess(memory, failing)), memory
+
+
+def unread(run):
+    """(what `run` returned, None), or (None, the GitHubError it raised)."""
+    try:
+        return run(), None
+    except sg.GitHubError as err:
+        return None, err
+
+
+def names(err, status):
+    return err is not None and (str(status) if status else "error connecting") in str(err)
+
+
+for label, said, status in OUTAGES + GONE:
+    gh, memory = through_gh([], {SCORED: said(SCORED)})
+    got, err = unread(lambda: gh.api("repos/%s/commits/%s" % (REPO, SCORED), REPO))
+    check("a read gh fails with %s is a GitHubError carrying %s" % (label, status or "no status"),
+          err is not None and getattr(err, "status", "none recorded") == status,
+          "%r, status %r" % (err, getattr(err, "status", "none recorded")))
+fails = lambda out, err: lambda argv, **kw: subprocess.CompletedProcess(argv, 1, out, err)  # noqa: E731
+got, err = unread(lambda: sg.GitHub(runner=fails(b'{"message": "No commit (HTTP 422)"}\n',
+                                                 b"gh: No commit (HTTP 422) upstream (HTTP 502)\n")).api("repos/a/b", "a/b"))
+check("the status is the one gh ends its line with, never one inside GitHub's message or its answer",
+      getattr(err, "status", "none recorded") == 502, repr(err))
+got, err = unread(lambda: sg.GitHub(runner=fails(b"gh: HTTP 502\n", b"")).api("repos/a/b", "a/b"))
+check("and words on gh's standard output are GitHub's answer, which carries no status of gh's",
+      err is not None and getattr(err, "status", "none recorded") is None, repr(err))
+
+POSTED = "2026-10-19T20:00:00Z"
+gh, memory = through_gh([], {})
+check("control: carry() with the scored commit readable compares the files its preview reads",
+      gate_mod.Gate(gh).carry(REPO, WITH_READS, UPDATED_TREE, POSTED) == (len(READS), None))
+for label, said, status in OUTAGES:
+    gh, memory = through_gh([], {SCORED: said(SCORED)})
+    got, err = unread(lambda: gate_mod.Gate(gh).carry(REPO, WITH_READS, UPDATED_TREE, POSTED))
+    check("carry(): %s for the scored commit is GitHub unread, never a commit GitHub no longer holds" % label,
+          got is None and names(err, status) and listed(memory) == [], "returned %r, raised %r" % (got, err))
+for label, said, status in GONE:
+    gh, memory = through_gh([], {SCORED: said(SCORED)})
+    got, err = unread(lambda: gate_mod.Gate(gh).carry(REPO, WITH_READS, UPDATED_TREE, POSTED))
+    check("carry(): %s for the scored commit is a commit GitHub no longer holds, so nothing is carried" % label,
+          got == (0, NOT_HELD) and err is None and listed(memory) == [], "returned %r, raised %r" % (got, err))
+
+# The tree loop: an older score was measured on the very code being closed on, and a newer one names a
+# commit GitHub fails to read, which may have been measured on that same code and found it wanting.
+on_this_code = comment(variant(commit=UPDATED, capturedAt="2026-10-19T19:00:00Z"), "2026-10-19T19:01:00Z", 1)
+newer_score = comment(variant(commit=NEWER, capturedAt="2026-10-19T19:40:00Z"), "2026-10-19T19:41:00Z", 2)
+got, err = unread(lambda: judged(through_gh([on_this_code, newer_score], {})[0]))
+check("control: with every scored commit readable, the score measured on the code being closed on is read",
+      err is None and got[:2] == ("", []), "returned %r, raised %r" % (got and got[:2], err))
+for label, said, status in OUTAGES:
+    got, err = unread(lambda: judged(through_gh([on_this_code, newer_score], {NEWER: said(NEWER)})[0]))
+    check("the tree loop: %s for a scored commit is GitHub unread, never a score passed over" % label,
+          got is None and names(err, status), "returned %r, raised %r" % (got and got[:2], err))
+for label, said, status in GONE:
+    got, err = unread(lambda: judged(through_gh([on_this_code, newer_score], {NEWER: said(NEWER)})[0]))
+    check("the tree loop: %s for a scored commit passes over that score, as a commit GitHub no longer holds" % label,
+          err is None and got[:2] == ("", []), "returned %r, raised %r" % (got and got[:2], err))
+
+# The one score posted names a commit GitHub fails to read: the shape the daily reopen check meets.
+for label, said, status in OUTAGES:
+    got, err = unread(lambda: judged(through_gh([comment(WITH_READS)], {SCORED: said(SCORED)})[0]))
+    check("a close whose one score names a commit gh fails on with %s is GitHub unread, never refused as unmeasured" % label,
+          got is None and names(err, status), "returned %r, raised %r" % (got and got[:2], err))
+for label, said, status in GONE:
+    got, err = unread(lambda: judged(through_gh([comment(WITH_READS)], {SCORED: said(SCORED)})[0]))
+    check("a close whose one score names a commit GitHub answers %s for is refused as unmeasured on that code" % label,
+          err is None and "no score posted on it was measured on the code" in got[0] and NOT_HELD in got[0]
+          and got[1] == [], "returned %r, raised %r" % (got and got[:2], err))
+
+# Through the hook itself, with gh a process: the same two scores, the newer one's commit failing.
+at_head = comment(variant(capturedAt="2026-10-19T19:00:00Z"), "2026-10-19T19:01:00Z", 1)
+newer_route = {"args": ["api", "repos/%s/commits/%s" % (REPO, NEWER)], "rc": 1, "err": "gh: HTTP 502"}
+routes(comments=[at_head, newer_score], extra=[newer_route])
+rc, reason, out = gate("gh issue close 9")
+check("the hook refuses a close while GitHub answers 502 for a scored commit, as GitHub it could not read",
+      "GitHub could not be read" in reason and "HTTP 502" in reason and "Nothing was closed" in reason, out)
+newer_route["err"] = "gh: No commit found for SHA: %s (HTTP 422)" % NEWER
+routes(comments=[at_head, newer_score], extra=[newer_route])
+rc, reason, out = gate("gh issue close 9")
+check("and lets it through on the score for that code when GitHub answers 422 for the newer one's commit",
+      rc == 0 and not reason, out)
 
 
 # Posting: the list travels in the score comment, and one too long for a GitHub comment is left out,

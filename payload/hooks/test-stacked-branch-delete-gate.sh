@@ -434,6 +434,19 @@ for c in \
   check_eq "#1723 a delete as a token or host the gate cannot read is refused: $c" "2" "$rc"
   check_eq "#1723 and nothing is listed as some other account: $c" "" "$calls"
 done
+# A token, host or repository added to with += holds the session's value with the addition after
+# it, which only the running shell can tell: refused the same way, never read as not set.
+for c in \
+  'GH_TOKEN+=x gh api -X DELETE repos/acme/widget/git/refs/heads/feat/x' \
+  'GITHUB_TOKEN+=x gh api -X DELETE repos/acme/widget/git/refs/heads/feat/x' \
+  'GH_HOST+=x gh api -X DELETE repos/acme/widget/git/refs/heads/feat/x' \
+  'GH_REPO+=x gh api -X DELETE repos/{owner}/{repo}/git/refs/heads/feat/x'; do
+  fresh
+  echo '[]' > "$ST/stacked"
+  judge "$c"
+  check_eq "#4873 a delete behind a token, host or repository added to with += is refused: $c" "2" "$rc"
+  check_eq "#4873 and nothing is listed as some other account: $c" "" "$calls"
+done
 fresh
 echo '[]' > "$ST/stacked"
 judge 'GH_TOKEN=literal123 gh api -X DELETE repos/acme/widget/git/refs/heads/feat/x'

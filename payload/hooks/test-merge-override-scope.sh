@@ -16,16 +16,18 @@
 #      lib/merge-gates.sh) has rows in the table, and reads exactly the words its rows name.
 #   2. The README. Its table of the words says what the rows say. Measured only in a checkout,
 #      since the README is not installed.
-#   3. The rules. For a hook that takes more than one word, each rule's refusal is produced by the
-#      real hook against a stand in gh, and tried with no word, with each word alone and with each
-#      pair of words. The merge is refused unless one of the words given lifts that rule by the
-#      table, and a refusal names the rule's own word.
+#   3. The rules. For a hook that takes a word and has a second rule, each rule's refusal is
+#      produced by the real hook against a stand in gh, and tried with no word, with each word
+#      alone and with each pair of words. The merge is refused unless one of the words given lifts
+#      that rule by the table, and a refusal names the rule's own word. A rule no word lifts has a
+#      row too, with - as its word: every word is tried against it, none may let the merge past,
+#      and its refusal holds the words the case names as that rule's own.
 #
 # What this cannot see. A word is found in a hook's file where it is read as a glob (*WORD=1*) or
 # as a grep pattern, or anywhere outside a comment when its name starts ALLOW_ or SKIP_, so a word
 # of another name read another way is not listed. And a rule is tried only through the case this
-# file holds for it, so a rule with no row in the table (one no word lifts) is not tried here; each
-# hook's own suite holds those.
+# file holds for it, so a rule with no row in the table is not tried here; each hook's own suite
+# holds those.
 #
 # The merge command is assembled from $MERGE rather than written out, because writing it literally
 # makes this file trip the merge gates on the way in.
@@ -43,6 +45,16 @@ suite_deadline_arm || exit $?
 HOOK_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TABLE="$HOOK_DIR/lib/merge-overrides.tsv"
 MERGE="gh pr me""rge"
+# Started from a git hook the suite inherits git's own variables, and a GIT_DIR outranks every cd
+# and -C below, so the hooks the cases run and the README check would read the hook's repository.
+# Every case runs without them. rct_repo still clears them itself, so the case that sets them
+# can show it does. This is the one list of them.
+clear_git_env() {
+  unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX GIT_COMMON_DIR GIT_OBJECT_DIRECTORY \
+    GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_QUARANTINE_PATH GIT_NAMESPACE GIT_CONFIG_PARAMETERS \
+    GIT_CONFIG_COUNT
+}
+clear_git_env
 
 passed=0
 failed=0
@@ -55,7 +67,7 @@ finish() {
   [ "$failed" -eq 0 ]
 }
 
-for tool in jq python3; do
+for tool in jq python3 node; do
   command -v "$tool" >/dev/null 2>&1 || {
     echo "FAIL: $(basename "$0"): $tool is not on PATH, so this suite cannot run."
     printf 'SUITE-RESULT passed=0 failed=1\n'
@@ -129,25 +141,31 @@ lifts() {  # $1 = a hook's file, $2 = a word, $3 = a rule
   return 1
 }
 
-# A word names one rule, a rule has one word, and a rule a row says it is a part of is a rule of
+# A word names one rule, a rule has one row, and a rule a row says it is a part of is a rule of
 # the same hook: a table that broke any of those would make the cases below mean something else.
 shape=""
 for ((i = 0; i < ROWS; i++)); do
-  if [ "${T_WORD[$i]}" = - ]; then
-    { [ "${T_RULE[$i]}" = - ] && [ "${T_IN[$i]}" = - ]; } || shape="$shape [${T_HOOK[$i]}: a row with no word names a rule]"
+  if [ "${T_RULE[$i]}" = - ]; then
+    if [ "${T_WORD[$i]}" != - ]; then shape="$shape [${T_WORD[$i]}: no rule]"
+    elif [ "${T_IN[$i]}" != - ]; then shape="$shape [${T_HOOK[$i]}: a row with no rule is a part of ${T_IN[$i]}]"; fi
     continue
   fi
-  [ "${T_RULE[$i]}" != - ] || shape="$shape [${T_WORD[$i]}: no rule]"
   for ((j = i + 1; j < ROWS; j++)); do
-    [ "${T_WORD[$j]}" != "${T_WORD[$i]}" ] || shape="$shape [${T_WORD[$i]}: two rows]"
-    { [ "${T_HOOK[$j]}" = "${T_HOOK[$i]}" ] && [ "${T_RULE[$j]}" = "${T_RULE[$i]}" ]; } && shape="$shape [${T_HOOK[$i]} ${T_RULE[$i]}: two words]"
+    { [ "${T_WORD[$i]}" != - ] && [ "${T_WORD[$j]}" = "${T_WORD[$i]}" ]; } && shape="$shape [${T_WORD[$i]}: two rows]"
+    { [ "${T_HOOK[$j]}" = "${T_HOOK[$i]}" ] && [ "${T_RULE[$j]}" = "${T_RULE[$i]}" ]; } && shape="$shape [${T_HOOK[$i]} ${T_RULE[$i]}: two rows]"
   done
+  if [ "${T_WORD[$i]}" = - ]; then
+    # A rule no word lifts is a part of no other: lifting a rule lifts its parts, so as a part of
+    # one it would be lifted by that rule's word.
+    [ "${T_IN[$i]}" = - ] || shape="$shape [${T_HOOK[$i]} ${T_RULE[$i]}: no word lifts it, and it is a part of ${T_IN[$i]}, whose word would]"
+    continue
+  fi
   if [ "${T_IN[$i]}" != - ]; then
     row_of "${T_HOOK[$i]}" "${T_IN[$i]}" >/dev/null || shape="$shape [${T_WORD[$i]}: a part of ${T_IN[$i]}, which is no rule of ${T_HOOK[$i]}]"
     [ "${T_IN[$i]}" != "${T_RULE[$i]}" ] || shape="$shape [${T_WORD[$i]}: a part of itself]"
   fi
 done
-if [ -z "$shape" ]; then pass; else fail "the table does not hold one word to a rule and one rule to a word:$shape"; fi
+if [ -z "$shape" ]; then pass; else fail "the table does not hold one word to a rule and one rule to a row:$shape"; fi
 
 # ---- 1. the hooks ----
 echo "merge-override-scope: each hook that reads a merge reads exactly the words its rows name"
@@ -244,15 +262,67 @@ case "$*" in
 esac
 SH
 chmod +x "$WORK/brm/bin/gh"
-brm_view() {  # $1 = the one check's conclusion
-  printf '{"number":7,"baseRefName":"main","headRefName":"feat/x","url":"https://github.com/acme/widget/pull/7","statusCheckRollup":[{"name":"tests","conclusion":"%s"}],"headRefOid":"%s"}' "$1" "$BRM_SHA"
+brm_view() {  # $1 = the one check's conclusion, $2 = the head's branch
+  printf '{"number":7,"baseRefName":"main","headRefName":"%s","url":"https://github.com/acme/widget/pull/7","statusCheckRollup":[{"name":"tests","conclusion":"%s"}],"headRefOid":"%s"}' "$2" "$1" "$BRM_SHA"
 }
 BRM_LEVEL='{"status":"ahead","ahead_by":1,"behind_by":0}'
 BRM_BEHIND='{"status":"diverged","ahead_by":1,"behind_by":3}'
-brm_run() {  # $1 = plain or tool, $2 = the check's conclusion, $3 = the comparison, $4 = the command ; sets OUT and RC
-  OUT="$(printf '{"tool_input":{"command":%s},"cwd":%s}' "$(json "$4")" "$(json "$WORK/brm/$1")" \
-    | (cd "$WORK/brm/$1" && PATH="$WORK/brm/bin:$PATH" SCOPE_VIEW="$(brm_view "$2")" SCOPE_COMPARE="$3" \
+brm_run() {  # $1 = plain or tool, or above for the folder that holds both, $2 = the check's conclusion, $3 = the comparison, $4 = the command, $5 = the head's branch, where the case is about it ; sets OUT and RC
+  local in="$WORK/brm/$1"
+  [ "$1" != above ] || in="$WORK/brm"
+  OUT="$(printf '{"tool_input":{"command":%s},"cwd":%s}' "$(json "$4")" "$(json "$in")" \
+    | (cd "$in" && PATH="$WORK/brm/bin:$PATH" SCOPE_VIEW="$(brm_view "$2" "${5:-feat/x}")" SCOPE_COMPARE="$3" \
         BRM_SLEEP=true BRM_READ_BUDGET_SECONDS=3600 BRM_OVERRIDE_READ_SECONDS=3600 bash "$HOOK_DIR/block-red-merge.sh" 2>&1))"; RC=$?
+}
+
+# require-changelog-tag.sh: a checkout of a repository its registry gates and that announces, and
+# a gh that answers with the pull request a case hands it and says that it closes no issue, unless
+# the case hands it the issues too. The record of approved wording is this fixture's own folder,
+# never this Mac's.
+mkdir -p "$WORK/rct/bin" "$WORK/rct/approvals"
+# Started from a git hook the suite inherits git's own variables, and a GIT_DIR there outranks
+# -C: the remote below would be added to the repository the hook belongs to. So the checkout is
+# made with none of them carried.
+rct_repo() {  # $1 = the folder to make the checkout in
+  ( clear_git_env; git init -q "$1" && git -C "$1" remote add origin "https://github.com/acme/widget.git" )
+}
+rct_repo "$WORK/rct/repo"
+# Under a GIT_DIR naming another repository, the fixture's checkout is still made where it was
+# asked for and that repository is left as it was. The decoy is this suite's own.
+( clear_git_env; git init -q "$WORK/decoy" )
+( export GIT_DIR="$WORK/decoy/.git"; git -C "$WORK" remote add control "https://github.com/acme/control.git" ) >/dev/null 2>&1
+if holds "$(cat "$WORK/decoy/.git/config" 2>/dev/null)" "acme/control"; then pass; else
+  fail "control: with GIT_DIR naming a decoy repository, a git -C elsewhere did not write to the decoy, so the case below cannot see a fixture that does"
+fi
+decoy_was="$(cat "$WORK/decoy/.git/config" 2>/dev/null)"
+( export GIT_DIR="$WORK/decoy/.git"; rct_repo "$WORK/rct-under-git-dir" ) >/dev/null 2>&1
+made_origin="$(clear_git_env; git -C "$WORK/rct-under-git-dir" remote get-url origin 2>/dev/null)"
+if [ "$(cat "$WORK/decoy/.git/config" 2>/dev/null)" = "$decoy_was" ] && [ "$made_origin" = "https://github.com/acme/widget.git" ]; then pass; else
+  fail "started under a GIT_DIR naming another repository, the changelog fixture wrote to that repository, or did not make its own checkout (its origin reads [$made_origin]). From a git hook that repository is the real one. The other repository's config: $(cat "$WORK/decoy/.git/config" 2>/dev/null | tr '\n' ' ')"
+fi
+printf '%s' '{"repos":[{"name":"Widget","repo":"acme/widget","changelogFrom":"2026-01-01","announceChannel":"C0000TEST02"}]}' > "$WORK/rct/repos.json"
+cat > "$WORK/rct/bin/gh" <<'SH'
+#!/usr/bin/env bash
+case "$*" in
+  *"auth status"*) printf 'Logged in to github.com account someone (keyring)\n' ;;
+  *"auth token -u "*) printf 'tok\n' ;;
+  *"pr view"*) printf '%s\n' "$SCOPE_VIEW" ;;
+  *"api graphql"*closingIssuesReferences*) printf '%s\n' "$SCOPE_CLOSES" ;;
+esac
+SH
+chmod +x "$WORK/rct/bin/gh"
+RCT_CLOSES_NONE='{"data":{"repository":{"pullRequest":{"closingIssuesReferences":{"totalCount":0,"nodes":[]}}}}}'
+# The last open issue of a milestone whose description holds a yes to announcing it to agents.
+RCT_CLOSES_YES='{"data":{"repository":{"pullRequest":{"closingIssuesReferences":{"totalCount":1,"nodes":[{"number":12,"repository":{"nameWithOwner":"acme/widget"},"milestone":{"number":28,"title":"Hand back","description":"Rework the hand back.\n\nAnnounce to agents: yes (Dan answered \"Announce it\" on 2026-11-20)","issues":{"totalCount":1,"nodes":[{"number":12}]}}}]}}}}}'
+rct_view() {  # $1 = the pull request's one label, $2 = its body as the inside of a JSON string
+  printf '{"number":7,"url":"https://github.com/acme/widget/pull/7","author":{"login":"someone"},"labels":[{"name":"%s"}],"body":"%s"}' "$1" "${2:-prose only}"
+}
+rct_run() {  # $1 = the pull request's one label, $2 = the command, $3 = its body, $4 = the issues it closes, where the case is about them ; sets OUT and RC
+  OUT="$(printf '{"tool_input":{"command":%s},"cwd":%s}' "$(json "$2")" "$(json "$WORK/rct/repo")" \
+    | (cd "$WORK/rct/repo" && PATH="$WORK/rct/bin:$PATH" SCOPE_VIEW="$(rct_view "$1" "${3:-}")" \
+        SCOPE_CLOSES="${4:-$RCT_CLOSES_NONE}" \
+        CHANGELOG_REGISTRY="$WORK/rct/repos.json" ANNOUNCE_APPROVALS_DIR="$WORK/rct/approvals" \
+        bash "$HOOK_DIR/require-changelog-tag.sh" 2>&1))"; RC=$?
 }
 
 # require-verification-run.sh: the fixture its own suite runs it against.
@@ -268,29 +338,73 @@ vr_run() {  # $1 = the fixture's spec, $2 = the command ; sets OUT and RC
 }
 
 # The case that trips one rule of one hook and no other, run with the words given in front.
-# Returns 3 where this file holds no case for the rule.
+# Returns 3 where this file holds no case for the rule. A rule no word lifts has no word for its
+# refusal to name, so its case says in RULE_SAYS which words are that rule's refusal alone.
+# A merge whose repository flag names no repository, so no gate can tell its pull request.
+UNTOLD="gh -R nonsense ${MERGE#gh } 7 --squash"
 drive() {  # $1 = a hook's file, $2 = a rule, $3 = the words in front, each with its =1 and a space after
+  RULE_SAYS=""
   case "$1 $2" in
+    "block-red-merge.sh several-merges")
+      RULE_SAYS="this command merges more than one pull request"
+      brm_run plain SUCCESS "$BRM_LEVEL" "$3$MERGE 7 --squash --match-head-commit $BRM_SHA; $MERGE 8 --squash --match-head-commit $BRM_SHA" ;;
+    "block-red-merge.sh untold-pull-request")
+      RULE_SAYS="which is not a repository gh can read"
+      brm_run plain SUCCESS "$BRM_LEVEL" "$3$UNTOLD --match-head-commit $BRM_SHA" ;;
+    "block-red-merge.sh several-checkouts")
+      RULE_SAYS="is not a checkout and holds more than one below it"
+      brm_run above SUCCESS "$BRM_LEVEL" "$3$MERGE 7 --squash --match-head-commit $BRM_SHA" ;;
+    "require-changelog-tag.sh several-merges")
+      RULE_SAYS="with several merges in one command this gate cannot rule one out among them"
+      rct_run changelog/technical "$3$MERGE 7 --squash; $MERGE 8 --squash" ;;
+    "require-changelog-tag.sh untold-pull-request")
+      RULE_SAYS="a command written so that its pull request cannot be told may be merging one"
+      rct_run changelog/technical "$3$UNTOLD" ;;
+    "require-changelog-tag.sh announced-feature")
+      RULE_SAYS="only Dan's answer in a picker does"
+      rct_run changelog/technical "$3$MERGE 7 --squash" "" "$RCT_CLOSES_YES" ;;
     "block-red-merge.sh checks")      brm_run plain FAILURE "$BRM_LEVEL" "$3$MERGE 7 --squash --match-head-commit $BRM_SHA" ;;
     "block-red-merge.sh merge-tool")  brm_run tool SUCCESS "$BRM_LEVEL" "$3$MERGE 7 --squash --match-head-commit $BRM_SHA" ;;
     "block-red-merge.sh up-to-date")  brm_run plain SUCCESS "$BRM_BEHIND" "$3$MERGE 7 --squash --match-head-commit $BRM_SHA" ;;
     "block-red-merge.sh commit-pin")  brm_run plain SUCCESS "$BRM_LEVEL" "$3$MERGE 7 --squash" ;;
+    "block-red-merge.sh merge-line")
+      RULE_SAYS="is under merge-line/, where"
+      brm_run plain SUCCESS "$BRM_LEVEL" "$3$MERGE 7 --squash --match-head-commit $BRM_SHA" merge-line/7-on-6 ;;
     "require-verification-run.sh verification")
       [ -n "$vr_fixture" ] || return 3
       vr_run '{"no_record": true}' "$3$MERGE 7 --squash --match-head-commit $HEAD" ;;
     "require-verification-run.sh screenshots")
       [ -n "$vr_fixture" ] || return 3
       vr_run '{"screens": true, "shots_mode": "block"}' "$3$MERGE 7 --squash --match-head-commit $HEAD" ;;
+    "require-changelog-tag.sh changelog-record") rct_run priority-p2 "$3$MERGE 7 --squash" ;;
+    "require-changelog-tag.sh announce")
+      RULE_SAYS="does not cover a pull request carrying changelog/announce"
+      rct_run changelog/announce "$3$MERGE 7 --squash" ;;
     *) return 3 ;;
   esac
   return 0
 }
+# The cases drive() holds, each as hook:rule, read out of its own arms so that an arm cannot be
+# added and left out of them. An arm is "<hook's file> <rule>") at the head of its line. Arms are
+# counted a second way, by the ;; each ends with, so one written in a form the reading misses is
+# said. One of those ends the arm for any other rule.
+drive_text="$(sed -n '/^drive() {/,/^}/p' "${BASH_SOURCE[0]}")"
+CASES="$(printf '%s\n' "$drive_text" | sed -n 's/^    "\([a-z0-9.-]*\) \([a-z0-9-]*\)").*/\1:\2/p' | tr '\n' ' ')"
+arms_held="$(($(printf '%s\n' "$drive_text" | grep -c ';;') - 1))"
+# shellcheck disable=SC2086 # split into one case to a line by design
+arms_read="$(printf '%s\n' $CASES | grep -c .)"
+if [ "$arms_held" -ge 1 ] && [ "$arms_held" = "$arms_read" ]; then pass; else
+  fail "control: drive() holds $arms_held arms for a rule and $arms_read of them were read as a hook's file and a rule [$CASES], so a case is held to no row. Write each arm as \"<hook's file> <rule>\") at the head of its line, ending in one ;; ."
+fi
 refused() { denied "$OUT" || [ "$RC" -ne 0 ]; }
 
+TRIED=" "
 try() {  # $1 = a hook's file, $2 = a rule, the rest = the words given
-  local hook="$1" rule="$2" front="" lifted="" w own
+  local hook="$1" rule="$2" front="" lifted="" w own only
   shift 2
+  TRIED="$TRIED$hook:$rule "
   own="${T_WORD[$(row_of "$hook" "$rule")]}"
+  if [ "$own" = - ]; then only="which no word lifts"; else only="which only $own=1 lifts"; fi
   for w in "$@"; do
     front="$front$w=1 "
     lifts "$hook" "$w" "$rule" && lifted="$w"
@@ -301,7 +415,11 @@ try() {  # $1 = a hook's file, $2 = a rule, the rest = the words given
       fail "$hook: the merge its $rule rule refuses was still refused with [$front] in front, and $lifted lifts that rule by lib/merge-overrides.tsv, so either the case trips a second rule or the word no longer lifts its own: ${OUT:0:500}"
     else pass; fi
   elif ! refused; then
-    fail "$hook: [${front:-no word}] let a merge past the $rule rule, which only $own=1 lifts by lib/merge-overrides.tsv. A word that lifts a rule other than its own widens every use of it (claude-config#4867): ${OUT:0:300}"
+    fail "$hook: [${front:-no word}] let a merge past the $rule rule, $only by lib/merge-overrides.tsv. A word that lifts a rule other than its own widens every use of it (claude-config#4867): ${OUT:0:300}"
+  elif [ "$own" = - ]; then
+    if [ -n "$RULE_SAYS" ] && holds "$OUT" "$RULE_SAYS"; then pass; else
+      fail "$hook: with [${front:-no word}] in front the merge was refused, but not in the words of its $rule rule, which no word lifts and whose refusal says [$RULE_SAYS], so the case did not reach that rule: ${OUT:0:500}"
+    fi
   elif holds "$OUT" "$own=1"; then pass
   else
     fail "$hook: with [${front:-no word}] in front the merge was refused, but not in the words of its $rule rule, which name $own=1, so the case did not reach that rule: ${OUT:0:500}"
@@ -311,7 +429,8 @@ try() {  # $1 = a hook's file, $2 = a rule, the rest = the words given
 tried_hooks=0
 for h in $(table_hooks); do
   words=($(hook_words "$h"))
-  [ "${#words[@]}" -ge 2 ] || continue
+  # A word can meet a rule that is not its own only where its hook has a second rule.
+  { [ "${#words[@]}" -ge 1 ] && [ "$(hook_rules "$h" | grep -c .)" -ge 2 ]; } || continue
   tried_hooks=$((tried_hooks + 1))
   before="$passed"
   for rule in $(hook_rules "$h"); do
@@ -325,9 +444,19 @@ for h in $(table_hooks); do
   done
   echo "  $h: $((passed - before)) cases held, of ${#words[@]} words against $(hook_rules "$h" | grep -c .) rules"
 done
-# Two hooks take more than one word today. A table read as holding none would try nothing above.
-if [ "$tried_hooks" -ge 2 ]; then pass; else
-  fail "control: $tried_hooks hooks were found to take more than one word, and block-red-merge.sh and require-verification-run.sh both do, so the rules of one of them were tried against nothing"
+# The loop above walks the table's rows, so a rule whose row is gone is tried against nothing and
+# nothing above says so. Every case this file holds is held to a row and to having been tried.
+for c in $CASES; do
+  if ! row_of "${c%%:*}" "${c#*:}" >/dev/null; then
+    fail "this suite holds a case that trips the ${c#*:} rule of ${c%%:*}, and lib/merge-overrides.tsv has no row for that rule, so no word was tried against it. Give the rule a row, with - as its word where no word lifts it."
+  elif holds "$TRIED" " $c "; then pass
+  else
+    fail "this suite holds a case that trips the ${c#*:} rule of ${c%%:*}, which has a row in lib/merge-overrides.tsv, and no word was tried against it, so the rules of that hook were passed over"
+  fi
+done
+# A table read as holding no hook with a second rule would try nothing above.
+if [ "$tried_hooks" -ge 3 ]; then pass; else
+  fail "control: $tried_hooks hooks were found to take a word and have a second rule, and block-red-merge.sh, require-verification-run.sh and require-changelog-tag.sh all do, so the rules of one of them were tried against nothing"
 fi
 
 finish
