@@ -35,7 +35,7 @@
 # is eating the disk is the skill's job, from measurements taken at the time (L11: a message may
 # claim only what its check measured).
 #
-# ONE SUSPECT IS NAMED, AND SAID TO BE UNMEASURED. This does not contradict the paragraph above:
+# SUSPECTS ARE NAMED, AND SAID TO BE UNMEASURED. This does not contradict the paragraph above:
 # the message still says nothing measured a cause, and names the folder as somewhere to look, never
 # as what is using the disk. Measured 2026-10-04 on
 # Daniels-MacBook-Pro-2: the disk fell from 25 GB to 8 GB free more than once while Overture agents
@@ -51,7 +51,8 @@
 # flag (ls -lO shows none), so sudo can empty it. `find -mindepth 1 -delete` rather than `rm -rf
 # dir/*`: it takes hidden files too, and needs no glob, which Dan's zsh would refuse before sudo ran
 # because his user cannot list the folder. Emptying rather than removing the folder keeps its root
-# only permissions in place.
+# only permissions in place. The second suspect is a process left running with no parent, named the
+# same way and never stopped (orphan_note, claude-config#3561).
 #
 # Environment, all of it a seam so the suite measures this code rather than the machine (L2, L504):
 #   FREE_SPACE_PATH           the volume to measure (default the data volume, else /)
@@ -63,17 +64,27 @@
 #   FREE_SPACE_WINDOW_HOURS   readings older than this are pruned and never used (default 6)
 #   FREE_SPACE_RECOVERY_GB    a rise larger than this means the disk recovered, so no rate
 #   FREE_SPACE_PERSIST_MIN    only a fall that has lasted this long is projected (default 30, #1754)
+#   FREE_SPACE_STOPPED_MIN    a fast fall stands down once this many minutes on their own no longer
+#                             reach zero within the horizon (default FREE_SPACE_PERSIST_MIN, 0 off, #3608)
+#   FREE_SPACE_GIVEBACK_MIN   a rise after which free space falls to the level it rose from, or lower,
+#                             within this many minutes is no recovery, so the trend runs on across it
+#                             (default FREE_SPACE_PERSIST_MIN, 0 off, #3636)
 #   FREE_SPACE_STATE_DIR      where the readings are kept
 #   FREE_SPACE_WARNINGS_DIR   where each warning's copy of its readings is kept (claude-config#3157;
 #                             default beside the readings when FREE_SPACE_STATE_DIR moves them, else
 #                             ~/.claude/state/free-space-warnings)
 #   FREE_SPACE_WARNING_KEEP_DAYS  how long each of those copies is kept (default 14, Dan's decision)
+#   FREE_SPACE_SWAP_DAYS_DIR  where the daily swap record is kept (claude-config#1781; chosen by the
+#                             same rule as the copies: beside the readings when FREE_SPACE_STATE_DIR
+#                             moves them, else ~/.claude/state/free-space-swap-days)
 #   FREE_SPACE_SYMBOL_CACHE   the macOS symbol cache folder to look for (default the real one)
 #   FREE_SPACE_SWAP_SHARE_PCT swap above this share of the disk names the memory holders (default 2)
 #   FREE_SPACE_SWAP_FULL_PCT  swap above this share of its own total is nearly full (default 90, #2559)
 #   FREE_SPACE_TOP_SECONDS    the bound on `top` when it names them (default 2, 0 turns it off)
 #   FREE_SPACE_SWAP_CMD, FREE_SPACE_TOP_CMD, FREE_SPACE_DISK_BYTES  the swap, top and disk size
 #                             readers, described where swap is read (claude-config#1770)
+#   FREE_SPACE_PS_CMD, FREE_SPACE_PS_SECONDS  the process table reader and its bound (default 1, 0
+#                             off), described at orphan_note (claude-config#3561)
 #
 # ONE CAUSE IS MEASURED: SWAP (claude-config#1770). Swap lives on a volume of its own that shares
 # the disk and that no folder size reaches, so when it is over its share of the disk the verdict says
@@ -122,6 +133,8 @@ HORIZON_HOURS="${FREE_SPACE_HORIZON_HOURS:-6}"
 MIN_SPAN_MIN="${FREE_SPACE_MIN_SPAN_MIN:-10}"
 WINDOW_HOURS="${FREE_SPACE_WINDOW_HOURS:-6}"
 PERSIST_MIN="${FREE_SPACE_PERSIST_MIN:-30}"
+STOPPED_MIN="${FREE_SPACE_STOPPED_MIN:-$PERSIST_MIN}"
+GIVEBACK_MIN="${FREE_SPACE_GIVEBACK_MIN:-$PERSIST_MIN}"
 SWAP_SHARE_PCT="${FREE_SPACE_SWAP_SHARE_PCT:-2}"
 SWAP_FULL_PCT="${FREE_SPACE_SWAP_FULL_PCT:-90}"
 TOP_SECONDS="${FREE_SPACE_TOP_SECONDS:-2}"
@@ -146,7 +159,8 @@ is_number(){ case "${1:-}" in ''|*[!0-9]*) return 1 ;; *) return 0 ;; esac; }
 # because a message that does not say which of the four is wrong cannot be acted on (L11, L80).
 for _setting in FREE_SPACE_FLOOR_GB:"$FLOOR_GB" FREE_SPACE_HORIZON_HOURS:"$HORIZON_HOURS" \
                 FREE_SPACE_MIN_SPAN_MIN:"$MIN_SPAN_MIN" FREE_SPACE_WINDOW_HOURS:"$WINDOW_HOURS" FREE_SPACE_RECOVERY_GB:"$RECOVERY_GB" \
-                FREE_SPACE_PERSIST_MIN:"$PERSIST_MIN" FREE_SPACE_SWAP_SHARE_PCT:"$SWAP_SHARE_PCT" \
+                FREE_SPACE_PERSIST_MIN:"$PERSIST_MIN" FREE_SPACE_STOPPED_MIN:"$STOPPED_MIN" FREE_SPACE_GIVEBACK_MIN:"$GIVEBACK_MIN" \
+                FREE_SPACE_SWAP_SHARE_PCT:"$SWAP_SHARE_PCT" \
                 FREE_SPACE_SWAP_FULL_PCT:"$SWAP_FULL_PCT" FREE_SPACE_TOP_SECONDS:"$TOP_SECONDS" \
                 FREE_SPACE_WARNING_KEEP_DAYS:"$KEEP_DAYS"; do
   is_number "${_setting#*:}" || cannot "${_setting%%:*} is set to '${_setting#*:}', which is not a number"
@@ -248,10 +262,20 @@ tmp="$STATE.$$"
 # A COPY THAT CANNOT BE WRITTEN NEVER COSTS THE WARNING. A full disk is exactly when this runs: the
 # warning prints and keeps its exit code, the failure is one line, the episode record is removed so
 # the next warning tries again, and nothing the shell says on the way spills into the warning.
-if [ -n "${FREE_SPACE_WARNINGS_DIR:-}" ]; then WARN_DIR="$FREE_SPACE_WARNINGS_DIR"
-elif [ -n "${FREE_SPACE_STATE_DIR:-}" ]; then WARN_DIR="$STATE_DIR/warnings"
-elif [ -n "${HOME:-}" ]; then WARN_DIR="$HOME/.claude/state/free-space-warnings"
-else WARN_DIR=""; fi
+#
+# The one rule for where a record that must outlive a restart is kept, used by these copies and by
+# the daily swap record (claude-config#1781): the folder named outright, else the given place beside
+# the readings when FREE_SPACE_STATE_DIR moved them, else ~/.claude/state/<name>, else none (HOME is
+# not set). Printed for the caller to capture, never set through printf -v into a variable the caller
+# names: the Slack drafts gate cannot follow a name bound that way, and stops following this script's
+# variables at it, so it refuses every command that runs this check (claude-config#2465).
+per_mac_dir(){ # per_mac_dir <folder named outright> <folder when the readings moved> <name under ~/.claude/state>
+  if [ -n "$1" ]; then printf '%s' "$1"
+  elif [ -n "${FREE_SPACE_STATE_DIR:-}" ]; then printf '%s' "$2"
+  elif [ -n "${HOME:-}" ]; then printf '%s' "$HOME/.claude/state/$3"
+  fi
+}
+WARN_DIR="$(per_mac_dir "${FREE_SPACE_WARNINGS_DIR:-}" "$STATE_DIR/warnings" free-space-warnings)"
 EPISODE="$STATE.warning-copy"
 COPY_RE='^free-space-warning-[A-Za-z0-9_]+-([0-9]{1,12})-exit[34]\.readings(\.tmp[0-9]+)?$'
 LATEST_COPY=""   # the newest copy kept for this volume, which --report names
@@ -375,7 +399,7 @@ EOF
          echo "# exit $rc"
          echo "# volume: $VOLUME"
          echo "# at: $now${at:+ ($at)}"
-         echo "# settings: FREE_SPACE_FLOOR_GB=$FLOOR_GB FREE_SPACE_HORIZON_HOURS=$HORIZON_HOURS FREE_SPACE_MIN_SPAN_MIN=$MIN_SPAN_MIN FREE_SPACE_WINDOW_HOURS=$WINDOW_HOURS FREE_SPACE_RECOVERY_GB=$RECOVERY_GB FREE_SPACE_PERSIST_MIN=$PERSIST_MIN"
+         echo "# settings: FREE_SPACE_FLOOR_GB=$FLOOR_GB FREE_SPACE_HORIZON_HOURS=$HORIZON_HOURS FREE_SPACE_MIN_SPAN_MIN=$MIN_SPAN_MIN FREE_SPACE_WINDOW_HOURS=$WINDOW_HOURS FREE_SPACE_RECOVERY_GB=$RECOVERY_GB FREE_SPACE_GIVEBACK_MIN=$GIVEBACK_MIN FREE_SPACE_PERSIST_MIN=$PERSIST_MIN FREE_SPACE_STOPPED_MIN=$STOPPED_MIN"
          echo "# To replay it, run the check once per line below, oldest first, with FREE_SPACE_NOW and FREE_SPACE_BYTES set to that line's two numbers, the settings above and a FREE_SPACE_STATE_DIR of its own."
          printf '%s\n' "$series"
        } 2>/dev/null > "$tmp" && mv -f "$tmp" "$name" 2>/dev/null; then
@@ -429,10 +453,54 @@ seg_lines=""   # every reading of the current segment, oldest first, for the per
 _prev_b=""
 # Kept whole, because a warning's copy of its readings is this same series (claude-config#3157).
 series="$(printf '%s%s %s\n' "$kept" "$now" "$free_bytes" | sort -n -k1,1)"
+
+# A GIVE BACK THAT IS TAKEN AGAIN IS NOT A RECOVERY (claude-config#3636). The rule above restarted
+# the trend at every rise of more than FREE_SPACE_RECOVERY_GB, however briefly it lasted. Measured on
+# 2026-11-25 on Daniels-MacBook-Pro-2 (the fixture check-free-space-fixtures/2026-11-25-drop-then-flat
+# .readings): free space fell from 67.1 GB at 10:25 AM ET to 55.7 GB at 11:10, about 15 GB an hour,
+# which reaches zero in under four hours, and gave back 1 to 3 GB three times on the way (60.4 to
+# 63.2 GB at 10:58, 58.3 to 59.5 GB at 11:05, 55.7 to 58.0 GB at 11:15). Each rise restarted the
+# trend, no stretch lasted the 30 minutes a fall needs before it is projected, and the check exited 0
+# at every reading from 10:58 on.
+#
+# So a rise is a recovery only while it is not taken back: if, within FREE_SPACE_GIVEBACK_MIN minutes
+# of it (default the persistence window, 30), free space falls to the level it rose FROM or lower,
+# the give back did not last, and the trend runs on across it. The 10:58 and 11:05 rises were taken
+# back within minutes and no longer restart it; the 11:15 one held, and still does.
+#
+# WHY "TO THE LEVEL IT ROSE FROM", NOT "TO WITHIN FREE_SPACE_RECOVERY_GB OF IT". Both were replayed
+# on 2026-11-26, with every warning kept on Daniels-MacBook-Pro-2 (nine files, 696 readings) and the
+# fixture above (97). The margin also counted as taken back a 1.1 GB rise at 2:13 AM ET on
+# 2026-11-22 that held 0.6 to 1.1 GB above where it rose from: the trend then ran back to midnight,
+# and seven readings between 3:25 and 3:35 AM, 24.6 to 25.8 GB free and falling about 9 GB an hour,
+# went from exit 4 to 0 (with one more on 2026-11-21). Falling back to the level it rose from turned
+# no warning silent, and warned at five readings of the 2026-11-25 fall, 11:01 to 11:10 AM.
+#
+# A RISE NOT YET TAKEN BACK IS STILL A RECOVERY, at the reading it happens and after. Treating a
+# rise as no recovery until it had held for the whole window warned on the 2026-11-25 fall from
+# 10:58, but went on warning after the fall had stopped at 11:15 (to 11:29), warned at 17 readings
+# on 2026-11-18 and 11-19 where the old rule was silent, free space rising 27.5 to 32.8 GB, and broke the
+# suite's case that --report after a recovery names the recovery.
+# What this costs (L93): a fall broken by give backs is reported only once a give back has been
+# taken back, at the first reading at or under the level it rose from: on 2026-11-25 the first
+# warning came at 11:01:51 AM, 4 minutes after the 10:58 give back. 0 turns this off, which is the
+# rule of #436 as it was: every rise restarts the trend.
+# The undone list is every rise's epoch that was taken back, between spaces, for the loop below.
+undone=" "
+if [ "$GIVEBACK_MIN" -gt 0 ]; then
+  undone=" $(printf '%s\n' "$series" | awk -v r="$((RECOVERY_GB * GIB))" -v h="$((GIVEBACK_MIN * 60))" '
+    $1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+$/ { n++; t[n] = $1 + 0; b[n] = $2 + 0 }
+    END {
+      for (i = 2; i <= n; i++) {
+        if (b[i] - b[i - 1] <= r) continue
+        for (j = i + 1; j <= n && t[j] <= t[i] + h; j++) if (b[j] <= b[i - 1]) { printf "%d ", t[i]; break }
+      }
+    }') "
+fi
 while IFS=' ' read -r _t _b; do
   is_number "${_t:-}" || continue
   is_number "${_b:-}" || continue
-  if [ -n "$_prev_b" ] && [ $((_b - _prev_b)) -gt $((RECOVERY_GB * GIB)) ]; then
+  if [ -n "$_prev_b" ] && [ $((_b - _prev_b)) -gt $((RECOVERY_GB * GIB)) ] && [ "${undone#* $_t }" = "$undone" ]; then
     recovered=1; seg_t="$_t"; seg_b="$_b"; seg_n=1; seg_lines=""
   elif [ -z "$seg_t" ]; then
     seg_t="$_t"; seg_b="$_b"; seg_n=1
@@ -562,6 +630,110 @@ EOF
   fi
 fi
 
+# ---------- a fall that has stopped is stood down on recent readings (claude-config#3608) ----------
+# The rate above runs from the start of the segment, which for a drop that happens once and stops
+# stays at the level before the drop until that reading ages out of the window. Measured on
+# 2026-11-25 on Daniels-MacBook-Pro-2: free space fell from 155.1 GB to 67.2 GB between 9:41 and
+# 10:12 AM ET and then held within 1.7 GB until 10:48, and this said "zero in under an hour"
+# (exit 4) at every reading from 10:19 to 10:57, and would have gone on to about 3:50 PM. A session
+# reads exit 4 as "start nothing", and through the 36 minutes the level held it was a false alarm
+# (L36). It is the shape L695 names: an alarm judged by one aggregate over a trailing window cannot
+# stand down until the window clears.
+#
+# So a fall the rule above calls fast is judged again on the last FREE_SPACE_STOPPED_MIN minutes on
+# their own (default the persistence window, 30): from the latest reading at least that old to now,
+# the most free space seen minus the least, over that span, projected from the least. Every dip in
+# there counts as space lost, even one that came back, so this can only overstate the pace. When
+# that pace does not reach zero within the horizon, it is not falling fast now, and the warning
+# stands down. It can only turn an exit 4 into 0: it never adds a warning, the floor (exit 3) is
+# decided below without it, and 0 turns it off, which is the rule as it was.
+#
+# NOT the recovery margin the issue suggested (stand down once the level holds within
+# FREE_SPACE_RECOVERY_GB for 30 minutes). On that day the level moved by 1.5 GB in the 30 minutes
+# before 10:45 AM, so a 1 GB margin would still have warned then. A pace judged against the horizon
+# is the question the warning asks in the first place.
+#
+# WHAT THIS COSTS (L93). A fall going at a steady pace fills the last 30 minutes, so it is reported
+# at the same reading as before; the suite replays a 19 GB an hour fall, sampled four ways, to the
+# same verdict at every reading. What is now reported later is a fall that PAUSES for 30 minutes or
+# more and then starts again: before, the stale aggregate was still warning when it restarted; now
+# the warning returns once the last 30 minutes reach zero within the horizon, never more than 30
+# minutes after the restart, about 9.5 GB at the 19 GB an hour of 2026-09-10 (15 minutes in the
+# suite's fixture).
+stood_down=""
+if [ "$falling_fast" -eq 1 ] && [ "$STOPPED_MIN" -gt 0 ]; then
+  _w=$((STOPPED_MIN * 60))
+  anc_t=""; r_max=""; r_min=""
+  # Sorted oldest first, so the anchor is the LAST reading at least the window old, and the band is
+  # every reading from it to now.
+  while IFS=' ' read -r _t _b; do
+    is_number "${_t:-}" || continue
+    is_number "${_b:-}" || continue
+    if [ "$_t" -le $((now - _w)) ]; then
+      anc_t="$_t"; r_max="$_b"; r_min="$_b"
+    elif [ -n "$anc_t" ]; then
+      [ "$_b" -gt "$r_max" ] && r_max="$_b"
+      [ "$_b" -lt "$r_min" ] && r_min="$_b"
+    fi
+  done <<EOF
+$series
+EOF
+  if [ -n "$anc_t" ]; then
+    r_span=$((now - anc_t)); r_range=$((r_max - r_min))
+    if [ "$r_range" -le 0 ] || [ $((r_min * r_span)) -gt $((HORIZON_HOURS * 3600 * r_range)) ]; then
+      falling_fast=0
+      stood_down=1
+    fi
+  fi
+fi
+
+# The words for a fall that has stood down: how much went, between which times, and how little it
+# has moved since. The drop ended at the first reading after the last one more than
+# FREE_SPACE_RECOVERY_GB above the recent band, and began at the last reading before that at the
+# level the rate above started from. Times are given in ET, as Dan reads every time.
+et_time(){ # et_time <epoch>: "9:41 AM", with the day when it is not today's
+  local f='%-I:%M %p' w
+  [ "$(TZ=America/New_York date -r "$1" '+%Y%m%d' 2>/dev/null || TZ=America/New_York date -d "@$1" '+%Y%m%d' 2>/dev/null)" = \
+    "$(TZ=America/New_York date -r "$now" '+%Y%m%d' 2>/dev/null || TZ=America/New_York date -d "@$now" '+%Y%m%d' 2>/dev/null)" ] || f='%a %-I:%M %p'
+  w="$(TZ=America/New_York date -r "$1" "+$f" 2>/dev/null || TZ=America/New_York date -d "@$1" "+$f" 2>/dev/null || true)"
+  [ -n "$w" ] && printf '%s' "$w" || printf '%s minute(s) before now' "$(((now - $1) / 60))"
+}
+if [ -n "$stood_down" ]; then
+  _tol=$((RECOVERY_GB * GIB)); set_t=""; set_b=""; out_b=""
+  while IFS=' ' read -r _t _b; do
+    is_number "${_t:-}" || continue
+    is_number "${_b:-}" || continue
+    if [ "$_b" -gt $((r_max + _tol)) ] || [ "$_b" -lt $((r_min - _tol)) ]; then
+      out_b="$_b"; set_t=""; set_b=""
+    elif [ -z "$set_t" ]; then
+      set_t="$_t"; set_b="$_b"; s_max="$_b"; s_min="$_b"
+    else
+      [ "$_b" -gt "$s_max" ] && s_max="$_b"
+      [ "$_b" -lt "$s_min" ] && s_min="$_b"
+    fi
+  done <<EOF
+$series
+EOF
+  start_t=""; start_b=""
+  if [ -n "$set_t" ] && [ -n "$out_b" ] && [ "$out_b" -gt "$r_max" ] && [ "$oldest_b" -gt $((r_max + _tol)) ]; then
+    while IFS=' ' read -r _t _b; do
+      is_number "${_t:-}" || continue
+      is_number "${_b:-}" || continue
+      [ "$_t" -lt "$set_t" ] && [ "$_b" -ge "$oldest_b" ] && { start_t="$_t"; start_b="$_b"; }
+    done <<EOF
+$series
+EOF
+  fi
+  if [ -n "$start_t" ]; then
+    _moved=$((s_max - s_min))
+    if [ "$_moved" -gt 0 ]; then _moved_words="has moved by no more than $(fs_words "$_moved")"; else _moved_words="has not moved"; fi
+    rate_clause=" That fall stopped at $(et_time "$set_t") ET: $(fs_words $((start_b - set_b))) went between $(et_time "$start_t") and $(et_time "$set_t"), and in the $(((now - set_t) / 60)) minute(s) since free space $_moved_words. At its pace over the last $((r_span / 60)) minute(s) it would not reach zero within $HORIZON_HOURS hour(s)."
+  else
+    if [ "$r_range" -gt 0 ]; then _moved_words="has moved by no more than $(fs_words "$r_range")"; else _moved_words="has not moved"; fi
+    rate_clause=" It is not falling fast now: in the last $((r_span / 60)) minute(s) free space $_moved_words, a pace that would not reach zero within $HORIZON_HOURS hour(s)."
+  fi
+fi
+
 # ---------- swap, which fills this disk where no folder size reaches (claude-config#1770) ----------
 # On 2026-10-26 the disk on Daniels-MacBook-Pro-2 reached 1.1 GB free and the cause was 95 GB of
 # swap (`sysctl vm.swapusage`), held by two processes leaking memory: Backblaze's bzserv at 117 GB
@@ -585,9 +757,9 @@ fi
 # and the nudge says it once per session (see swap_full).
 #
 # THE READINGS ARE RECORDED so the 2% can be recalibrated rather than re-argued: the highest reading
-# of each day (UTC), with the disk's size, one line per day in <state dir>/<volume>.swap-days, the
-# newest 120 days kept. The readings file beside it keeps six hours, too short to show an ordinary
-# day. That is a sysctl and an awk on every prompt; `top`, which takes most of a second (0.6 s
+# of each day (UTC), with the disk's size, one line per day in <volume>.swap-days, kept per Mac (see
+# where it is written, claude-config#1781), the newest 120 days kept. The readings file keeps six
+# hours, too short to show an ordinary day. That is a sysctl and an awk on every prompt; `top`, which takes most of a second (0.6 s
 # measured on 2026-10-26 at a load average of 159), runs only when swap is over the share AND the
 # verdict is low or falling, or swap is nearly full (#2559), and is bounded by FREE_SPACE_TOP_SECONDS (default 2, 0 turns it off),
 # its whole process group killed when the bound runs out, so the prompt hook stays inside its 10
@@ -646,25 +818,107 @@ if [ "$swap_over" -eq 1 ] && [ -n "$swap_total" ] && [ "$swap_total" -gt 0 ] \
 fi
 
 # The day's highest swap reading, kept so the share above can be recalibrated (L172).
+#
+# KEPT PER MAC, NOT IN THE TEMPORARY FOLDER (claude-config#1781). The record needs a month of days,
+# and beside the readings it would be in TMPDIR, which macOS empties at every restart. So it is
+# kept where the warning copies are, by per_mac_dir: ~/.claude/state/free-space-swap-days, which the
+# sync never carries, or FREE_SPACE_SWAP_DAYS_DIR, or beside the readings when FREE_SPACE_STATE_DIR
+# moved them (every suite does), so no suite writes into the real folder.
+#
+# CARRIED ONCE FROM WHERE THE VERSION BEFORE KEPT IT. A record still in the temporary folder is
+# merged in, a day both hold keeping the higher reading, since each line is that day's highest. It is
+# removed only by a later run that finds every one of its days already in the new record, never by
+# the run that merged it: a session writing its own reading in the same instant can replace the
+# merged file with one read just before it, and the old record is then still there to carry again
+# (L5). Two sessions merging at once write the same lines.
+#
+# A RECORD THAT CANNOT BE KEPT NEVER COSTS THE VERDICT. Its reason is said beside a warning and
+# under --report (swap_days_note), never on a prompt with room, which prints nothing; the exit code
+# is the same either way. A record that cannot be read is left as it is rather than replaced by
+# today alone.
+SWAP_DAYS_WHY=""; SWAP_DAYS=""; SWAP_DAYS_CARRY_FAILED=0
+SWAP_DAYS_DIR="$(per_mac_dir "${FREE_SPACE_SWAP_DAYS_DIR:-}" "$STATE_DIR" free-space-swap-days)"
+SWAP_DAYS_OLD="$STATE.swap-days"
+# Prints, per day, the line holding its highest reading from the files given, oldest day first. A
+# line that is not "<YYYY-MM-DD> <bytes> ..." is not a reading and is left out.
+swap_days_merge(){
+  awk 'BEGIN { D = "^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$" }
+    $1 ~ D && $2 ~ /^[0-9]+$/ { if (!($1 in v) || $2 + 0 > v[$1] + 0) { v[$1] = $2; s[$1] = ($3 == "" ? "-" : $3) } }
+    END { for (d in v) print d, v[d], s[d] }' "$@" | sort
+}
+# Succeeds when every day of the old record is in the new one with a reading as high. A day older
+# than every day in a new record holding its 120 days counts as carried: the cap took it, as it would
+# have taken it from the old record, so asking for it again would merge on every prompt for ever.
+swap_days_carried(){
+  awk 'BEGIN { D = "^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$" }
+    FILENAME == ARGV[1] { if ($1 ~ D && $2 ~ /^[0-9]+$/) { have[$1] = $2; n++; if (oldest == "" || $1 < oldest) oldest = $1 }; next }
+    $1 ~ D && $2 ~ /^[0-9]+$/ && !(n >= 120 && $1 < oldest) && (!($1 in have) || have[$1] + 0 < $2 + 0) { missing = 1 }
+    END { exit missing }' "$SWAP_DAYS" "$SWAP_DAYS_OLD" 2>/dev/null
+}
 swap_day="$(date -u -r "$now" +%F 2>/dev/null || date -u -d "@$now" +%F 2>/dev/null || true)"
 if [ -n "$swap_bytes" ] && [ -n "$swap_day" ]; then
-  SWAP_DAYS="$STATE.swap-days"
-  _days=""; _today_max="$swap_bytes"
-  if [ -f "$SWAP_DAYS" ]; then
-    while IFS=' ' read -r _d _s _rest; do
-      [ -n "${_d:-}" ] || continue
-      if [ "$_d" = "$swap_day" ]; then
-        is_number "${_s:-}" && [ "$_s" -gt "$_today_max" ] && _today_max="$_s"
-        continue
-      fi
-      _days="$_days$_d ${_s:-} ${_rest:-}
-"
-    done < "$SWAP_DAYS"
+  if [ -z "$SWAP_DAYS_DIR" ]; then
+    SWAP_DAYS_WHY="HOME is not set"
+  elif ! { [ -d "$SWAP_DAYS_DIR" ] || mkdir -p "$SWAP_DAYS_DIR" 2>/dev/null; }; then
+    SWAP_DAYS_WHY="the folder could not be made"
+  else
+    SWAP_DAYS="$SWAP_DAYS_DIR/$key.swap-days"
+    if [ -e "$SWAP_DAYS" ] && [ ! -r "$SWAP_DAYS" ]; then
+      SWAP_DAYS_WHY="the record there could not be read, so it was left as it is"
+    fi
+    # A run cut short between writing a temporary copy and moving it into place leaves the copy here,
+    # where no restart empties it, so each one whose writer is no longer running is removed.
+    for _sd_left in "$SWAP_DAYS".[0-9]* "$SWAP_DAYS".carry[0-9]*; do
+      [ -f "$_sd_left" ] || continue
+      _sd_pid="${_sd_left##*.}"; _sd_pid="${_sd_pid#carry}"
+      case "$_sd_pid" in ''|*[!0-9]*) continue ;; esac
+      [ "$_sd_pid" != "$$" ] && ! kill -0 "$_sd_pid" 2>/dev/null && rm -f "$_sd_left" 2>/dev/null
+    done
   fi
-  _tmp="$SWAP_DAYS.$$"
-  { printf '%s' "$_days"; printf '%s %s %s\n' "$swap_day" "$_today_max" "${disk_bytes:--}"; } | tail -n 120 > "$_tmp" 2>/dev/null \
-    && mv -f "$_tmp" "$SWAP_DAYS" 2>/dev/null || rm -f "$_tmp" 2>/dev/null || true
+  # Compared as files too: the readings folder named as the record's folder in another spelling (a
+  # trailing slash, a link, /private/tmp for /tmp) holds this run's own record, never an old one.
+  if [ -z "$SWAP_DAYS_WHY" ] && [ "$SWAP_DAYS_OLD" != "$SWAP_DAYS" ] && ! [ "$SWAP_DAYS_OLD" -ef "$SWAP_DAYS" ] \
+     && [ -f "$SWAP_DAYS_OLD" ]; then
+    if [ -f "$SWAP_DAYS" ] && swap_days_carried; then
+      rm -f "$SWAP_DAYS_OLD" 2>/dev/null
+    else
+      _new="$SWAP_DAYS"; [ -f "$_new" ] || _new=/dev/null
+      _tmp="$SWAP_DAYS.carry$$"
+      if ! { swap_days_merge "$_new" "$SWAP_DAYS_OLD" | tail -n 120 > "$_tmp" && mv -f "$_tmp" "$SWAP_DAYS"; } 2>/dev/null; then
+        rm -f "$_tmp" 2>/dev/null
+        # An old record gone by now was removed by another run that found all its days kept.
+        [ -e "$SWAP_DAYS_OLD" ] && SWAP_DAYS_CARRY_FAILED=1
+      fi
+    fi
+  fi
+  if [ -n "$SWAP_DAYS" ] && { [ -r "$SWAP_DAYS" ] || [ ! -e "$SWAP_DAYS" ]; }; then
+    _days=""; _today_max="$swap_bytes"
+    if [ -f "$SWAP_DAYS" ]; then
+      while IFS=' ' read -r _d _s _rest; do
+        [ -n "${_d:-}" ] || continue
+        if [ "$_d" = "$swap_day" ]; then
+          is_number "${_s:-}" && [ "$_s" -gt "$_today_max" ] && _today_max="$_s"
+          continue
+        fi
+        _days="$_days$_d ${_s:-} ${_rest:-}
+"
+      done < "$SWAP_DAYS"
+    fi
+    # Written to a temp file and moved into place, so two sessions writing at once each leave a
+    # whole file and a run cut short leaves the one before (L5).
+    _tmp="$SWAP_DAYS.$$"
+    if ! { { printf '%s' "$_days"; printf '%s %s %s\n' "$swap_day" "$_today_max" "${disk_bytes:--}"; } | tail -n 120 > "$_tmp" \
+           && mv -f "$_tmp" "$SWAP_DAYS"; } 2>/dev/null; then
+      rm -f "$_tmp" 2>/dev/null
+      SWAP_DAYS_WHY="${SWAP_DAYS_WHY:+$SWAP_DAYS_WHY; }writing it failed"
+    fi
+  fi
 fi
+swap_days_note(){
+  [ "$SWAP_DAYS_CARRY_FAILED" -eq 1 ] && echo "claude-sync: could not carry the daily swap readings kept in $SWAP_DAYS_OLD into $SWAP_DAYS, so those days are gone at the next restart, and the month of readings the swap share is to be re-set from (claude-config#1781) is missing them."
+  [ -n "$SWAP_DAYS_WHY" ] && echo "claude-sync: could not keep today's swap reading in ${SWAP_DAYS:-${SWAP_DAYS_DIR:-<no folder>}} ($SWAP_DAYS_WHY), so the month of daily readings the swap share is to be re-set from (claude-config#1781) is missing it."
+  return 0
+}
 
 # How full swap is of its own total, in words, for the swap verdict's first line and the sentence beside the
 # holders, so the two say it one way (L118).
@@ -774,6 +1028,128 @@ symbol_cache_note(){
   echo "Only if that shows it is large, and you decide to clear it, this empties the folder (hidden files included) and keeps the folder itself:"
   echo '```'
   echo "sudo find $REAL_SYMBOL_CACHE -mindepth 1 -delete"
+  echo '```'
+}
+
+# ---------- a process left running with no parent, named only when the verdict is low or falling ----------
+# On 2026-11-24 a builder agent's harness started generated command texts with `bash -c` and no time
+# limit. 19 never ended, and after the agent ended they ran on with no parent for about 90 minutes,
+# churning here document temp files: free space fell from 68.7 GB to 26.3 GB at up to 24 GB an hour,
+# through the file event log and swap. Nothing under the home folder grew, so no folder size pointed
+# at them (claude-config#3561). This names a process of that shape; it never stops one, and says
+# that whether to is Dan's decision (the issue's second open question).
+#
+# THE RULE, each term measured on this Mac's process table on 2026-11-26 (the personal MacBook, 967
+# processes, load average 34 to 385; the numbers are in the pull request for #3561):
+#   - NO PARENT is parent 1 AND a process group whose leader is gone. Parent 1 alone is nothing on
+#     macOS: launchd is the parent of 905 of the 967, every app and daemon. A launchd job leads its
+#     own group (pgid = pid: 889 of the 905), and 12 more had a living leader (9 of them Backblaze's
+#     bztransmit, beside the bzserv that leads it). A process a Bash tool shell started keeps that
+#     shell's group after the shell ends (5 of 5, measured for agent-leftovers.py on 2026-11-25, and
+#     again here on two stand in shells), so its leader is the one thing gone. 4 of the 905 matched,
+#     every one a crashpad handler.
+#   - A LONG TIME is the check's own FREE_SPACE_MIN_SPAN_MIN (10 minutes), the shortest span a fall
+#     is stated over: a process younger than that cannot have been running across the fall the
+#     warning measured. The 11-24 shells were 90 minutes old.
+#   - STEADY PROCESSOR USE is processor time (ps -S, which adds the time of children it has reaped)
+#     of at least ORPHAN_SHARE_PERMILLE thousandths of the time it has been alive. The 4 crashpad
+#     handlers had used 0 seconds in about 30 hours. Two stand in shells started the 11-24 way used
+#     28% (writing their here string files themselves) and 0.43% (running cat for each, where most
+#     of the cost is in the children). 1 in 1,000 sits between them, and it is a setting chosen from
+#     those, not a measurement of a boundary (L172). Of the 881 parent 1 processes 10 minutes old,
+#     the 90th percentile was 0.08%, so the group rule, not this one, is what keeps daemons out.
+#   The processor term is also what keeps out crashpad handlers, which match the group rule.
+#
+# NOT SEEN: a process that left its shell's group (setsid, a time limit runner that makes a group of
+# its own) leads its group and looks like a launchd job, the limit agent-leftovers.py records too;
+# and a group id taken again by an unrelated process makes the leader look alive.
+#
+# COST: nothing on a disk with room, where this is never called. On a warning, one ps of the whole
+# table, 40 to 70 ms in 7 runs at a load average of 306 on 2026-11-26, bounded by
+# FREE_SPACE_PS_SECONDS (default 1) with its process group killed, so the prompt hook stays inside its
+# 10 second timeout beside top's 2 and the Xcode step's 6.
+#
+# Environment (seams, so the suite never reads this machine's table, L2):
+#   FREE_SPACE_PS_CMD      an executable printing `ps -axS -o pid=,ppid=,pgid=,etime=,time=,ucomm=`
+#   FREE_SPACE_PS_SECONDS  the bound on it (default 1; 0 turns the reading off)
+# The ages are read by lib/suite-pile.sh's etime_secs and said by its etime_units, the one copy of
+# ps's time formats (claude-config#3033); the bound is lib/bounded-run.sh's.
+ORPHAN_SHARE_PERMILLE=1
+orphan_note(){
+  local seconds="${FREE_SPACE_PS_SECONDS:-1}" why="" found="" said="" pids="" shown
+  # Zero written any way (0, 00) is off; anything else not a whole number is bounded_run's to refuse.
+  case "$seconds" in
+    ''|*[!0]*) ;;
+    *) echo ""
+       echo "Looking for a process left running with no parent is turned off here (FREE_SPACE_PS_SECONDS=0)."
+       return 0 ;;
+  esac
+  # The folder the check found its own library in at the top (_fs_here), never derived again.
+  . "$_fs_here/lib/bounded-run.sh" 2>/dev/null || bounded_run() { BOUNDED_OUT="lib/bounded-run.sh is missing, so ps was not run"; BOUNDED_RC=127; }
+  . "$_fs_here/lib/suite-pile.sh" 2>/dev/null
+  if [ -z "${SUITE_PILE_AWK_ETIME:-}" ]; then
+    why="lib/suite-pile.sh, which reads ps's times, is missing"
+  else
+    if [ -n "${FREE_SPACE_PS_CMD:-}" ]; then
+      bounded_run "$seconds" "$FREE_SPACE_PS_CMD"
+    else
+      bounded_run "$seconds" env LC_ALL=C ps -axS -o pid=,ppid=,pgid=,etime=,time=,ucomm=
+    fi
+    case "$BOUNDED_RC" in
+      0) ;;
+      124) why="ps did not answer within ${seconds}s" ;;
+      125) why="FREE_SPACE_PS_SECONDS is '$seconds', not a whole number of seconds, so ps was not run" ;;
+      *) said="${BOUNDED_OUT:-<nothing>}"; said="${said//$'\n'/ }"; why="ps exited $BOUNDED_RC and said '${said:0:120}'" ;;
+    esac
+  fi
+  if [ -z "$why" ]; then
+    # pid ppid pgid etime time ucomm. ps writes processor time as minutes:seconds.hundredths, so the
+    # hundredths go before etime_secs reads it.
+    # The name is printed into the session, so no argument may reach it. ucomm is the kernel's short
+    # name (at most 16 characters, never arguments); comm would be argv[0], which a process that sets
+    # its own title (node under npm exec) fills with its whole command line. In case a ps answers
+    # with more than ucomm, only the first word is kept (an argument starts after a space), then its
+    # last path piece, only the characters a program name needs, and at most 16 of them.
+    found="$(LC_ALL=C awk -v minage=$((MIN_SPAN_MIN * 60)) -v permille="$ORPHAN_SHARE_PERMILLE" "$SUITE_PILE_AWK_ETIME"'
+      NF >= 6 && $1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+$/ && $3 ~ /^[0-9]+$/ {
+        n++; alive[$1] = 1; pid[n] = $1; ppid[n] = $2; pgid[n] = $3; et[n] = $4
+        t = $5; sub(/\.[0-9]+$/, "", t); cpu[n] = etime_secs(t)
+        k = split($6, part, "/"); nm = part[k]
+        gsub(/[^A-Za-z0-9._+-]/, "", nm); nm = substr(nm, 1, 16)
+        name[n] = (nm == "" ? "unprintable name" : nm)
+      }
+      END {
+        if (!n) { print "NOROWS"; exit }
+        for (i = 1; i <= n; i++) {
+          if (ppid[i] != 1 || pgid[i] == pid[i] || (pgid[i] in alive)) continue
+          age = etime_secs(et[i])
+          if (age <= 0 || age < minage || cpu[i] < 0 || cpu[i] * 1000 < age * permille) continue
+          printf "%s\t%s\t%s\t%.1f\n", pid[i], name[i], etime_units(et[i]), cpu[i] * 100 / age
+        }
+      }' <<< "$BOUNDED_OUT" 2>/dev/null)" || why="its table could not be read"
+    [ "$found" = NOROWS ] && why="ps printed no row that could be read"
+  fi
+  if [ -n "$why" ]; then
+    echo ""
+    echo "Could not read the process table ($why), so whether a process left running with no parent is behind this is not known. No folder size shows one."
+    return 0
+  fi
+  [ -n "$found" ] || return 0
+  echo ""
+  echo "Nothing measured what these write, so each is a suspect, not a measured cause. Each has no parent (its parent and the shell that led its group are gone), has run at least $MIN_SPAN_MIN minute(s), and has used the processor over that time (each share below is an average since it started, not a reading of now): the shape that filled the disk on Daniels-MacBook-Pro-2 on 2026-11-24, when shells a builder agent's commands had started ran on for 90 minutes and no folder size showed them."
+  shown=0
+  while IFS=$'\t' read -r _pid _name _age _share; do
+    [ -n "$_pid" ] || continue
+    pids="${pids:+$pids,}$_pid"
+    shown=$((shown + 1))
+    [ "$shown" -le 10 ] && echo "  $_name (pid $_pid): running $_age, $_share% of one processor on average"
+  done <<< "$found"
+  [ "$shown" -gt 10 ] && echo "  and $((shown - 10)) more, listed by the command below."
+  echo "Whether to stop any of them is Dan's decision, and nothing here stops anything. To list them again (this only reads):"
+  # By short name, never the command line: what a session runs here lands in its transcript, and an
+  # argument can hold a secret.
+  echo '```'
+  echo "ps -o pid,ppid,etime,time,ucomm -p $pids"
   echo '```'
 }
 
@@ -903,7 +1279,9 @@ if [ "$free_gb" -lt "$FLOOR_GB" ]; then
   keep_copy 3 "$verdict_line"
   scan_note
   swap_note
+  swap_days_note
   symbol_cache_note
+  orphan_note
   exit 3
 fi
 
@@ -913,7 +1291,9 @@ if [ "$falling_fast" -eq 1 ]; then
   keep_copy 4 "$verdict_line"
   scan_note
   swap_note
+  swap_days_note
   symbol_cache_note
+  orphan_note
   exit 4
 fi
 
@@ -924,11 +1304,13 @@ if [ "$swap_full" -eq 1 ]; then
   # disk that moves while swap stays full is not a new answer about memory.
   echo "claude-sync: swap is nearly full: $(swap_full_words), while $VOLUME has $free_words to spare, so this is memory that processes are holding, not files."
   swap_note full
+  swap_days_note
   [ "$REPORT" -eq 1 ] && echo "claude-sync: $free_words free on $VOLUME, above the $floor_words floor.$rate_clause$no_rate_clause"
   exit 5
 fi
 
 if [ "$REPORT" -eq 1 ]; then
   echo "claude-sync: $free_words free on $VOLUME, above the $floor_words floor.$rate_clause$no_rate_clause"
+  swap_days_note
 fi
 exit 0

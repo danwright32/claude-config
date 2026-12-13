@@ -261,6 +261,17 @@ describe('the repository a gh command names', () => {
     const a2 = gh('gh -R o/x api repos/o/r/pulls')
     expect([a2.named, a2.api?.endpoint]).toEqual(['o/x', 'repos/o/r/pulls'])
   })
+  test('the repository flag between the subcommand and the action is read with its value, which is never taken for the action (#4788)', () => {
+    for (const line of ['gh pr --repo other/x merge 34', 'gh pr -R other/x merge 34', 'gh pr --repo=other/x merge 34', 'gh pr -Rother/x merge 34']) {
+      const a = gh(line)
+      expect([line, a.sub, a.act, a.positionals, a.named, a.unreadable]).toEqual([line, 'pr', 'merge', ['34'], 'other/x', false])
+    }
+    const filled = gh('gh pr -R other/x $ACT 34')
+    expect([filled.act, filled.named, filled.unreadable]).toEqual(['$ACT', 'other/x', false])
+    // Any other flag there could pass its own value off as the action, so the call still cannot be read.
+    expect(gh('gh pr --body view close').unreadable).toBe(true)
+    expect(gh('gh pr -R other/x --body view close').unreadable).toBe(true)
+  })
   test('an unknown flag before the subcommand makes the repository unresolvable', () => {
     const a = gh('gh --frob x pr close 5')
     expect(a.named).toBeNull()
@@ -271,6 +282,22 @@ describe('the repository a gh command names', () => {
     expect(gh('gh issue comment https://github.com/my.org/x/issues/9 -b hi').named).toBe('my.org/x')
     // A link that names no repository gh could have is one that cannot be read, never none.
     expect(gh('gh pr ready https://github.com/o/.git/pull/5').named).toBeNull()
+  })
+  // A link standing where gh takes the pull request or issue names the repository gh acts on, so
+  // it wins over -R wherever the flag stands (measured on gh 2.88.1: `gh pr view <link> -R <other>`
+  // and `gh issue view <link> -R <other>` ask about the link's repository).
+  test('a link to a pull request or an issue wins over the repository flag, wherever the flag stands', () => {
+    expect(gh('gh pr merge https://github.com/acme/other/pull/4 -R acme/widget').named).toBe('acme/other')
+    expect(gh('gh pr -R acme/widget merge https://github.com/acme/other/pull/4').named).toBe('acme/other')
+    expect(gh('gh --repo acme/widget pr merge https://github.com/acme/other/pull/4 --squash').named).toBe('acme/other')
+    expect(gh('gh issue comment https://github.com/acme/other/issues/9 -R acme/widget -b hi').named).toBe('acme/other')
+    // A link that names no repository gh could have is one that cannot be read, never the flag's.
+    expect(gh('gh pr merge https://github.com/o/.git/pull/5 -R acme/widget').named).toBeNull()
+    // Still possible: a number is the flag's repository's, and only the word gh takes for the
+    // pull request or issue counts, on the two subcommands this was measured for.
+    expect(gh('gh pr merge 4 -R acme/widget').named).toBe('acme/widget')
+    expect(gh('gh pr comment 4 https://github.com/acme/other/pull/4 -R acme/widget').named).toBe('acme/widget')
+    expect(gh('gh release view https://github.com/acme/other/releases/tag/v1 -R acme/widget').named).toBe('acme/widget')
   })
   test('then, for gh repo, an owner/name positional', () => {
     expect(gh('gh repo delete other/x --yes').named).toBe('other/x')

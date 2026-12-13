@@ -81,6 +81,7 @@ import bisect
 import faulthandler
 import fnmatch
 import functools
+import gc
 import glob
 import hashlib
 import importlib.machinery
@@ -124,6 +125,41 @@ def unworked_paths_refused():
 # string of its own it would make this file one the gate refuses to run, its suites with it.
 MARKER = re.compile(r"chat[._](postMessage|scheduleMessage|postEphemeral|meMessage)|hooks\.slack\.com|"
                     r"(?P<name>slack_webhook)", re.I)
+# The plain word each alternative of MARKER opens on, lowered: marker_search looks only where one
+# stands. An alternative added to MARKER needs its word here, and the held once suite, which spells
+# every text MARKER matches out of the pattern, fails on one that opens on none of these.
+MARKER_OPENS = ("chat", "hooks", "slack")
+# The long s, which MARKER takes for an s and str.lower leaves as it is (marker_search).
+LONG_S = chr(0x17F)
+
+
+def marker_search(text):
+    """MARKER.search(text), the same match or the same None, for a text the size of a script: the
+    pattern is tried only where one of MARKER_OPENS stands in the text lowered, where MARKER.search
+    tries it at every character (no word opens every alternative, so re has nothing to scan for).
+
+    A match opens on characters MARKER takes for the letters of one of those words, and lowering
+    turns each such character into its letter, so no match is passed over. Two texts are left to
+    MARKER.search: one holding a long s, which MARKER takes for an s and lowering leaves as it is,
+    and one that lowering makes longer, where a place in the lowered text is no longer the same
+    place in the text (claude-config#4970)."""
+    low = text.lower()
+    if len(low) != len(text) or LONG_S in low:
+        return MARKER.search(text)
+    best = None
+    for word in MARKER_OPENS:
+        # Only a match that starts before the best so far can replace it.
+        end = len(low) if best is None else best.start() + len(word) - 1
+        at = low.find(word, 0, end)
+        while at >= 0:
+            hit = MARKER.match(text, at)
+            if hit:
+                best = hit
+                break
+            at = low.find(word, at + 1, end)
+    return best
+
+
 SEND_TOOLS = {"slack_send_message", "slack_schedule_message", "slack_post_message", "slack_reply_to_thread"}
 
 SENDERS = {"curl", "wget", "http", "https", "xh", "httpie", "curlie"}
@@ -797,7 +833,7 @@ def py_marker(text, docs_read=False, held=None):
 def py_marker_read(text, docs_read, want_held):
     """py_marker's reading of one text: (what it returns, a tuple of the one thing it puts in held,
     empty where it puts nothing there)."""
-    hit = MARKER.search(text)
+    hit = marker_search(text)
     if not hit:
         return None, ()
     try:
@@ -853,7 +889,7 @@ def py_marker_read(text, docs_read, want_held):
                 continue
             out += [text[last:a], " " * (b - a)]
             last = b
-        return MARKER.search("".join(out) + text[last:])
+        return marker_search("".join(out) + text[last:])
     sent = blanked(spans + data)
     return sent, ((blanked(spans),) if sent is None and data else ())
 
@@ -1123,8 +1159,9 @@ JS_DYNAMIC = re.compile(r"""\b(require|getBuiltinModule)\b(?!\s*\(\s*['"`])|\bim
 # unnamed), plus a require or import() of a computed name (JS_DYNAMIC), which loads a data: URL as
 # readily as a file. A string reaches a sink through a variable, a function or another module the gate
 # cannot trace, so when any file the walk reaches names one, every string in the walk is followed
-# (Judge.modules). Read from the text, comments included, which can only follow more. setTimeout and
-# setInterval are not here: node, deno and bun each refuse a string callback (measured 2026-11-09).
+# (Judge.modules). For that the walk reads it from the code with its comments blanked (js_code), as
+# JS_DYNAMIC is read, since a comment runs nothing (claude-config#4558). In a string it still counts,
+# since a name in a string can reach what it names. setTimeout and setInterval are not here: node, deno and bun each refuse a string callback (measured 2026-11-09).
 JS_SINK = re.compile(r"\b(eval|Function|Worker|SharedWorker|importScripts|ShadowRealm|vm|SourceTextModule|"
                      r"SyntheticModule|runInContext|runInNewContext|runInThisContext|compileFunction|_compile|"
                      r"Module|Miniflare|miniflare|child_process|execSync|execFile|execFileSync|spawn|spawnSync|"
@@ -1135,6 +1172,17 @@ JS_SINK = re.compile(r"\b(eval|Function|Worker|SharedWorker|importScripts|Shadow
                      r"\b(globalThis|global|self|window)\s*(\?\.\s*)?\[|\b(data|blob):(?:[A-Za-z]+/|['\"`,;])|"
                      r"\$\s*`")
 SINK = object()  # what Judge.walk gives on reaching a file that names a JS_SINK
+
+
+class InString(str):
+    """An import's name as Judge.import_targets gives it, where the import was found as text inside
+    a string: the name, with the line of its file the text is on, for a refusal to say so
+    (Judge.in_string, claude-config#4558). It reads as the name everywhere else."""
+
+    def __new__(cls, spec, line):
+        self = super().__new__(cls, spec)
+        self.line = line
+        return self
 # The hand list this replaced, still read from the code. Until 2026-11-12 a package's name (got, ky,
 # axios) refused a script however it was used (measured 2026-11-07: 13 of 268 real scripts were refused
 # only by one of these words); mod-kit's writes.ts names a variable got, which refused every script
@@ -1398,8 +1446,22 @@ SH_BINDERS = (r"\b(?:read|for|select|local|declare|typeset|export|readonly|unset
               r"[^\n;&|]*?(?<![\w$]){0}\b|\bprintf\b[^\n;&|]*?\s-v\s*['\"]?{0}\b|\$\{{{0}:?=")
 # export and readonly with no = keep a name's value, so sh_binds does not count them as binding it.
 SH_VALUE_KEPT = re.compile(r"(?:export|readonly)\b")
+# What the walk asks of every command or word it reads, each compiled here once: asked through the
+# re module's own functions, a pattern is looked up again among those it holds on every call, and
+# every command of a script asks these again (claude-config#4970).
+SH_EXPANDS = re.compile(r"[$`]")
+SH_EXPANDS_OR_SLASH = re.compile(r"[$`/]")
+SH_FUNCTION_NAMED = re.compile(r"function\s+[A-Za-z_][\w:.-]*")
+SH_QUOTE_MARK = re.compile(r"""['"]""")
+SH_PLAIN_NAME = re.compile(r"[A-Za-z_]\w*")
+SH_ASSIGN_HEAD = re.compile(r"(?:export\s+)?([A-Za-z_]\w*)=")
+SH_ARITH_ASSIGN = re.compile(r"\(\([^()]*\$\{?\w+\}?\s*(?:[-+*/%&|^]|<<|>>)?=(?!=)")
+# The brackets every function written `name()` holds (sh_funcs_of).
+SH_BRACKETS = re.compile(r"\(\s*\)")
 # A run of word characters, as the lookarounds in SH_BINDERS and sh_bind_pattern see one.
 SH_WORD_RUN = re.compile(r"\w+")
+# The names already found to be a run of word characters (SH_WORD_RUN), for Judge.sh_binds_any.
+SH_WORD_RUNS = set()
 # Where a word cd can be spelled: the reader's cd_target joins continued lines and splits as shlex
 # does, which takes out only quotes, backslashes and those line breaks, so cd as a word needs a c and
 # a d with nothing else between them (load_reader, claude-config#2918).
@@ -1426,6 +1488,67 @@ def sh_cut(text, spans):
     return text
 
 
+def sh_cut_sorted(text, spans):
+    """text with each span [a, b) taken out, in order of where each starts, and the pieces joined:
+    the cut text Judge.sh_binds_outside stands in for."""
+    pieces, upto = [], 0
+    for a, b in sorted(spans):
+        if a > upto:
+            pieces.append(text[upto:a])
+        upto = max(upto, b)
+    return "".join(pieces) + text[upto:]
+
+
+def sh_kept_parts(text, order):
+    """The parts [p0, p1) of text that sh_cut_sorted(text, spans) keeps, in order, for spans already
+    sorted (order): the pieces it joins."""
+    kept, upto = [], 0
+    for a, b in order:
+        if a > upto:
+            kept.append((upto, min(a, len(text))))
+        upto = max(upto, b)
+    if upto < len(text):
+        kept.append((upto, len(text)))
+    return kept
+
+
+# The longest cut line Judge.sh_binds_outside reads by itself. Where every assignment on a line is
+# quoted that reading finds nothing, and sh_binds over the cut text reads the same assignments again,
+# each costing the line's length up to it, so a longer line is left to that reading alone.
+SH_CUT_LINE_MOST = 500
+
+
+def sh_cut_line(text, kept, at):
+    """(where it starts in text, the line) of the line of the cut text (sh_cut_sorted) that holds
+    offset at of text, from its pieces kept (sh_kept_parts), without its line breaks; None where the
+    cut leaves at out."""
+    i = bisect.bisect_right(kept, (at, len(text) + 1)) - 1
+    if i < 0 or at >= kept[i][1]:
+        return None
+    back, j, b = [], i, at
+    begin = kept[0][0]
+    while j >= 0:
+        r = text.rfind("\n", kept[j][0], b)
+        if r >= 0:
+            back.append(text[r + 1:b])
+            begin = r + 1
+            break
+        back.append(text[kept[j][0]:b])
+        begin = kept[j][0]
+        j -= 1
+        b = kept[j][1] if j >= 0 else b
+    ahead, j, a = [], i, at
+    while j < len(kept):
+        r = text.find("\n", a, kept[j][1])
+        if r >= 0:
+            ahead.append(text[a:r])
+            break
+        ahead.append(text[a:kept[j][1]])
+        j += 1
+        a = kept[j][0] if j < len(kept) else a
+    return begin, "".join(reversed(back)) + "".join(ahead)
+
+
 def sh_words_in(text):
     """Every name sh_binds could find text binding: each run of word characters, and each one that
     follows a v, for printf -vNAME, the one form whose name has a word character before it."""
@@ -1444,21 +1567,40 @@ def sh_comment_at(text, at):
 SH_QUOTED_BINDER = re.compile(r"(?:^|[\s;&|(){}!`])(?:export|local|declare|typeset|readonly)\s[^;&|]*\Z")
 
 
+# The characters that change sh_quote_open's reading outside quotes, and inside double quotes. Inside
+# single quotes only the closing ' does.
+SH_QUOTE_OR_ESCAPE = re.compile(r"[\\'\"]")
+SH_DOUBLE_END_OR_ESCAPE = re.compile(r'[\\"]')
+
+
 def sh_quote_open(text, at):
     """Where the quoted string holding offset at opens, read from the start of its line (the index
     of its ' or "), or -1 where at is in no quotes on its line. A string that began on an earlier
-    line is not seen, so what it holds still counts as code."""
+    line is not seen, so what it holds still counts as code. A backslash outside single quotes
+    escapes the character after it. The reading jumps from one character that can change it to the
+    next: read one character at a time in Python, a line of thousands was most of what sh_binds cost
+    beyond its search there (#4816)."""
     i, q, open_at = text.rfind("\n", 0, at) + 1, None, -1
     while i < at:
-        c = text[i]
-        if q != "'" and c == "\\":
-            i += 2
+        if q == "'":
+            j = text.find("'", i, at)
+            if j < 0:
+                break
+            q, open_at, i = None, -1, j + 1
             continue
-        if q is None and c in "'\"":
-            q, open_at = c, i
-        elif c == q:
+        m = (SH_QUOTE_OR_ESCAPE if q is None else SH_DOUBLE_END_OR_ESCAPE).search(text, i, at)
+        if not m:
+            break
+        j = m.start()
+        c = text[j]
+        if c == "\\":
+            i = j + 2
+            continue
+        if q is None:
+            q, open_at = c, j
+        else:
             q, open_at = None, -1
-        i += 1
+        i = j + 1
     return open_at if q else -1
 
 
@@ -1538,22 +1680,80 @@ SH_ASSIGN_TAIL = re.compile(r"(?:\[[^\]\n]*\])?\+?=")
 SH_WORD_BEFORE = re.compile(r"[\w$]")
 
 
-def sh_assign_starts(name, text):
+def sh_assign_starts(name, text, start=0, end=None):
     """Where sh_bind_pattern("assign", name).finditer(text) finds a match, in order, found with
     str.find and two patterns compiled once rather than one compiled for each name (claude-config#2918).
-    A name that is not one run of word characters is left to that pattern."""
+    A name that is not one run of word characters is left to that pattern. start and end, for a run
+    of word characters only, look for the name only from start and wholly before end, the text around
+    it still read as it is."""
     if not SH_WORD_RUN.fullmatch(name):
+        if start or end is not None:
+            raise ValueError("sh_assign_starts reads a part of a text only for a run of word characters")
         for m in sh_bind_pattern("assign", name).finditer(text):
             yield m.start()
         return
-    width, at = len(name), text.find(name)
+    width, at = len(name), text.find(name, start, end)
     while at >= 0:
         tail = None if at and SH_WORD_BEFORE.match(text, at - 1) else SH_ASSIGN_TAIL.match(text, at + width)
         if tail:
             yield at
-            at = text.find(name, tail.end())
+            at = text.find(name, tail.end(), end)
         else:
-            at = text.find(name, at + 1)
+            at = text.find(name, at + 1, end)
+
+
+# Each place a run of word characters is assigned (NAME=, NAME+=, NAME[i]=) as sh_assign_starts reads
+# one: the run whole, with no [\w$] before it, and the tail after it. \b with a lookahead and a
+# backreference take the run, so re neither tries a lookbehind at every character nor gives the run
+# back a character at a time where no tail follows.
+SH_ASSIGN_RUN = re.compile(r"\b(?<!\$)(?=(\w+))\1(?=((?:\[[^\]\n]*\])?\+?=))")
+# The first character of a name sh_walk counts among a text's assigned names.
+SH_NAME_START = re.compile(r"[A-Za-z_]")
+
+
+@functools.lru_cache(maxsize=None)
+def sh_assigns_of(s):
+    """(by name, names) for s, from one pass over it. by name: {run: ((where it starts, where its tail
+    ends), ...)}, every place sh_assign_starts(run, s) could yield, in order, including one inside
+    the brackets of another, which a scan for that run alone steps over (Judge.sh_binds_outside
+    steps over them as it does). names: those of the runs that start with a letter or _, taken
+    left to right with none inside the tail of the one before, as re.findall of one pattern for
+    every assignment gives them, for sh_walk's allnames."""
+    by_name, names, upto = {}, set(), 0
+    for m in SH_ASSIGN_RUN.finditer(s):
+        n, at, tail = m.group(1), m.start(), m.end(2)
+        by_name.setdefault(n, []).append((at, tail))
+        if at >= upto and SH_NAME_START.match(n):
+            names.add(n)
+            upto = tail
+    return {n: tuple(v) for n, v in by_name.items()}, frozenset(names)
+
+
+# A parenthesis, where the (( )) a name can be bound in (Judge.sh_binds) can reach no further.
+SH_PAREN = re.compile(r"[()]")
+
+
+@functools.lru_cache(maxsize=None)
+def sh_could_bind(text):
+    """The runs of word characters Judge.sh_binds could find text binding, and more besides: each
+    one assigned (sh_assigns_of), each between a (( and the next parenthesis after it, and each word
+    (sh_words_in) of a line holding one of SH_BINDER_WORDS. Every form sh_binds counts has its name
+    in one of those places, so a run that is in none of them it finds unbound, and need not be asked."""
+    could = set(sh_assigns_of(text)[0])
+    at = text.find("((")
+    while at >= 0:
+        m = SH_PAREN.search(text, at + 2)
+        could.update(SH_WORD_RUN.findall(text, at + 2, m.start() if m else len(text)))
+        at = text.find("((", at + 1)
+    end = -1
+    for m in SH_BINDER_WORDS.finditer(text):
+        if m.start() < end:
+            continue  # a line already read
+        start = text.rfind("\n", 0, m.start()) + 1
+        end = text.find("\n", m.start())
+        end = len(text) if end < 0 else end
+        could |= sh_words_in(text[start:end])
+    return frozenset(could)
 
 
 @functools.lru_cache(maxsize=None)
@@ -1573,6 +1773,28 @@ def sh_strip_openers_of(t):
         if not m or m.end() == 0:
             return t
         t = t[m.end():].lstrip()
+
+
+@functools.lru_cache(maxsize=None)
+def sh_funcs_of(s):
+    """What Judge.sh_funcs finds in s, searched afresh: (the names written `name()`, the names
+    written `function name`), each in the order found, as tuples every caller can share. The walk
+    of a text's variables, the reading of a sed or git command's output (once for each such name)
+    and the reading of the words after an unknown program each searched the whole text for them,
+    six searches of the claude-sync suite's 1.8 MB where one serves (claude-config#3406)."""
+    # Each pattern is tried at every character or line of a text, and each needs a piece of text of
+    # its own: a pair of brackets, the word. A text without the piece is not searched for the
+    # pattern, and most texts asked are one command (claude-config#4970).
+    return (tuple(re.findall(r"(?m)^\s*(?:function\s+)?([A-Za-z_][\w:.-]*)\s*\(\s*\)", s)) if SH_BRACKETS.search(s) else (),
+            tuple(re.findall(r"\bfunction\s+([A-Za-z_][\w:.-]*)", s)) if "function" in s else ())
+
+
+@functools.lru_cache(maxsize=None)
+def sh_runs_shopt(s):
+    """Whether s holds the word shopt, which can change how a case's patterns match (Judge.sh_case),
+    searched for once for each text: the walk of a text's variables asks, and the reading of its
+    locals asked again, a second search of the whole text (claude-config#3406)."""
+    return bool(re.search(r"\bshopt\b", s))
 
 
 # The builtins after which a NAME=value in front of them outlives the command (POSIX special builtins,
@@ -1596,6 +1818,22 @@ SH_GLUED_NAME = re.compile(r"""((?:[^\s'"\\<>&|;()`$]|\\.|'[^']*'|"(?:[^"\\$`]|\
 SH_GLUED_INPUT = re.compile(r"(?<!<)<(?![<(&>\s])")
 # The redirections that give a command its input (Judge.input_redirs).
 SH_INPUT_OP = re.compile(r"0?(<<<|<<-|<<|<>|<&|<)")
+# What a line must hold for any of its text to reach a command's input: a redirection of the input,
+# a pipe, a process substitution, a coprocess, zsh's sysopen (which opens a file on a descriptor
+# with no redirection at all), the name of a program found to type into the terminal of a program
+# it started (zpty, screen), or the input copied from another descriptor with `0>&` (`0>&-` closes
+# it and feeds nothing). A list of what was found, so any other program that types into a terminal
+# is not read (Judge.nothing_fed).
+SH_FEED_NAME = re.compile(r"\b(?:coproc|sysopen|zpty|screen)\b")
+SH_MAY_FEED = re.compile(r"[<|]|>\(|" + SH_FEED_NAME.pattern + r"|(?<!\d)0>&(?!\s*-)")
+# The quoting the shell takes out of a word: a quote, a backslash, a backslash and line break, and
+# the `$` of `$'..'`. The list's names are looked for again without it, so `z''pty` counts as zpty.
+# A name built from a variable, a substitution or an escape is not read (Judge.nothing_fed).
+SH_WORD_QUOTING = re.compile(r"""\\\n|\$(?=['"])|['"\\]""")
+# Words that make the shell read text a second time, which turns a quoted operator into a real
+# one: `eval exec 0\>\&3` copies descriptor 3 onto the input, where `echo "exit 0">&2` alone
+# copies nothing. A list of what was found, so any other such word is not read (Judge.nothing_fed).
+SH_READS_AGAIN = re.compile(r"\b(?:eval|[gs]?alias(?:es)?|trap|source|functions|emulate)\b|(?<![^\s;&|({])\.(?=[ \t])")
 # The programs whose output is exactly their words or the files they name (Judge.sh_prints).
 SH_PRINTERS = frozenset({"printf", "gprintf", "echo", "gecho", "cat", "gcat"})
 # A directory the resolver does not know (claude-config#2465): where a command runs when that is not
@@ -1622,15 +1860,27 @@ LIBS = []
 CODE = {}
 
 
-def load_lib(name, file):
+def load_lib(name, file, **asked):
+    """The library run from its file, with each name in `asked` set on it before its code runs,
+    which is how a library is asked for a reading in the loader's own call."""
     path = os.path.join(HERE, "lib", file)
     with open(path, "rb") as f:
         source = f.read()
     mod = importlib.util.module_from_spec(importlib.util.spec_from_file_location(name, path))
+    vars(mod).update(asked)
     exec(compile(source, path, "exec"), vars(mod))
     CODE[file] = hashlib.sha256(source).hexdigest()
     LIBS.append(mod)
     return mod
+
+
+@functools.lru_cache(maxsize=256)
+def abs_dir(d):
+    """os.path.abspath(d) for a folder written from the root, worked out once: such a folder is the
+    same one whatever folder the gate itself runs in, and every command of a script asks for the
+    folder it runs in (Judge.record), so a script's few folders are asked for again and again
+    (claude-config#4970)."""
+    return os.path.abspath(d)
 
 
 @functools.lru_cache(maxsize=8)
@@ -1654,14 +1904,45 @@ def remember_readings(mod):
     names a sourced file binds, 40 readings for the 11 files of the merge helper (claude-config#2576),
     and two whole readings of claude-sync's 973,000 characters for every claude-sync line, about a
     second each; command_rest() three times for each of its 14,000 commands (claude-config#2784).
-    Only this run's own copy of the reader is changed. Each caller gets lists of its own. A call
+    Only this run's own copy of the reader is changed. Each caller gets lists of its own. A text
+    asked for from a second directory is not cut into commands again: the directory changes only
+    where each command runs, which lib/walk-once.py's read_once writes in (claude-config#4328). A call
     asking for heredoc bodies, their spans or the runners passed is read afresh, and a text the
-    reader cannot read raises as it did, every time it is asked for."""
+    reader cannot read raises as it did, every time it is asked for. So is one asking where the
+    comments are (claude-config#3464).
+
+    Every reading asks the reader which # it took for a comment without being sure the shell does,
+    and which heredoc it cannot find the end of (its `unsure`, claude-config#3492), and one that
+    names any is not used: UnsureComment, which main() refuses as a check it could not make. It is
+    never kept, in this run or between runs."""
     plain, memo = mod.commands, {}
 
-    def commands(s, cwd="", heredocs=None, parts=None, spans=None):
-        if heredocs is not None or spans is not None:
-            return plain(s, cwd, heredocs=heredocs, parts=parts, spans=spans)
+    def sure(s, cwd, **asked):
+        marks = []
+        try:
+            return plain(s, cwd, unsure=marks, **asked)
+        finally:
+            # Whether the reading ended or gave up (Unreadable, which a # read as a comment can
+            # cause by itself: it hides the ) or the quote that closes something).
+            if marks:
+                # Which kind of heredoc was named, for the reason alone: one whose opener line
+                # ends in a backslash ("joined"), one whose marker holds a line break ("split"),
+                # or one whose marker holds a dollar quote ("dollar", claude-config#3600).
+                at, joins, doubts = marks[0][0], [], []
+                opener = mod.heredoc_opener(s, at, joins=joins, doubts=doubts) if s.startswith("<<", at) else None
+                raise UnsureComment(s, at, "joined" if joins else "split" if opener and "\n" in opener[0] else
+                                    "dollar" if doubts else "")
+
+    def read(s, cwd):
+        where = []
+        return sure(s, cwd, parts=where), where
+
+    # A text read from several directories is cut into commands once (lib/walk-once.py).
+    once = WALK_ONCE.read_once(read)
+
+    def commands(s, cwd="", heredocs=None, parts=None, spans=None, comments=None):
+        if heredocs is not None or spans is not None or comments is not None:
+            return sure(s, cwd, heredocs=heredocs, parts=parts, spans=spans, comments=comments)
         key = (s, cwd)
         if key not in memo:
             # A large text's parse is kept between runs too, keyed on its contents, wherever the
@@ -1674,8 +1955,7 @@ def remember_readings(mod):
                 for name in sorted(_cache.tilde_names(s) or ()):
                     os.path.expanduser("~" + name)
             else:
-                where = []
-                got = (plain(s, cwd, parts=where), where)
+                got = once(s, cwd)
                 if kept is not None:
                     kept.put(s, cwd, got)
             memo[key] = got
@@ -1728,7 +2008,13 @@ PARSES = [None]
 
 
 def load_reader():
-    mod = load_lib("shell_words", "shell-words.py")
+    # This gate judges builtin, noglob and the shell's other words in front of a command itself,
+    # and refuses a program it does not know, so it asks the reader for them as the command's name
+    # (claude-config#4526). Its own reading of what stands behind them is claude-config#4049.
+    # A word that adds to a name (NAME+=value) is asked for as the command's name as well (the
+    # reader's ADDS_NAME, claude-config#4873): what this gate refuses behind a program it does not
+    # know, and its reading of a PYTHONPATH+= among a command's words (py_appended), rest on it.
+    mod = load_lib("shell_words", "shell-words.py", MODIFIERS_NAME=True, ADDS_NAME=True)
     remember_readings(mod)
     return mod
 
@@ -1781,6 +2067,9 @@ PyFileRuns = load_lib("py_file_runs", "py-file-runs.py").make(py_nodes, SH_UNKNO
 ScriptParams = load_lib("script_params", "script-params.py").make(SHELLS, SH_REDIRECT, SH_UNKNOWN_DIR)
 # What a sed filter or a git show of one file prints, where that is known exactly (claude-config#3395).
 ExactOutput = load_lib("exact_output", "exact-output.py").make(SH_UNKNOWN_DIR, SYSTEM_BIN)
+# One walk of a script's variables for every directory it is read from (claude-config#4328).
+WALK_ONCE = load_lib("walk_once", "walk-once.py")
+WalkOnce = WALK_ONCE.make(MAX_DEPTH, SH_UNKNOWN_DIR)
 # The cache of the calls this gate allowed (claude-config#2918).
 _cache = load_lib("judgement_cache", "judgement-cache.py")
 # The scheduling priority the gate judges at, raised so a busy Mac keeps it on a performance core
@@ -1791,8 +2080,8 @@ raise_qos = gate_qos.raise_qos
 QOS = [(None, "")]
 
 
-def draft_advice(where):
-    return (f"Save it as a draft instead: call slack_send_message_draft {where}, then tell Dan where the draft is "
+def draft_advice(where, opening="Save it as a draft instead"):
+    return (f"{opening}: call slack_send_message_draft {where}, then tell Dan where the draft is "
             "(the channel, or the person for a direct message, and the thread) and that nothing was sent. "
             f"Sessions never send or schedule a Slack message (Dan, 2026-11-05: \"it should only ever save as "
             f"draft in slack, never send directly\"; {ISSUE}). If he asked you to post it, still save the draft "
@@ -1841,6 +2130,108 @@ class NulPath(BaseException):
 
 NUL_WHY = ("it names a path holding a NUL byte, which bash drops, zsh keeps inside the word and every program "
            "reads as the end of the name, so which file it is cannot be worked out (claude-config#2892)")
+HANDED_WHY = ("it hands a shell behind `builtin` commands the reader cannot read before they run (another "
+              "program's output, or commands deeper than the reader follows), so whether it posts cannot be "
+              "checked. Write the commands into the command itself, or hand the shell the file by name with "
+              "no `builtin` in front (claude-config#4507)")
+
+
+def handed_unread(sw, cmd, cwd):
+    """Whether cmd hands a shell behind `builtin` a text that is in no record of the reading (the
+    reader's handed_unread()). The walk judges what every shell it sees is handed, and reads more
+    of it than the reader does (a file `cat` copies, a script on disk), so its answer stands for
+    those. It takes `builtin` for the command's name and sees no shell behind it, where the reader
+    does (`builtin command sh`). A reading that fails, or a first word that cannot be told, is not
+    one that found none (L11)."""
+    try:
+        for rest, _made in sw.handed_unread(cmd, cwd):
+            name = sw.first_word(rest)[0]
+            if name is None or name.split("/")[-1] == "builtin":
+                return True
+        return False
+    except Exception:
+        return True
+
+
+class UnsureComment(BaseException):
+    """Raised by this run's reader (remember_readings) for a text holding a # that the reader took for
+    a comment where it cannot be told whether the shell does (lib/shell-words.py word_starts):
+    right after a closing parenthesis whose kind is not known or that bash and zsh read
+    differently, and inside backquotes. The shell may run the rest of that line, which the reading
+    left out, so a post written there was allowed (claude-config#3464). Where every shell keeps the
+    # inside its word (after an escaped space or separator, right after the ) of a substitution, on
+    a line a backslash joined to a word) the reader reads the rest of the line as the shell does
+    and names nothing, unless that reading then cannot be read to its end, when the # is named and
+    this is raised all the same (claude-config#3481). A BaseException, as NulPath is, so nothing in
+    the walk reads it as a text that merely could not be read; main() refuses the call as one it
+    could not check.
+
+    Raised too for a heredoc the reader names there, by its <<, as one whose end it cannot vouch
+    for (claude-config#3492): an unquoted one the shells do not close at the first line that is
+    its marker, because a backslash joins that line to the one before, or close in different
+    places, or never close, where every shell runs the substitutions in the rest of the text as
+    its body and the reading took that rest for commands. heredoc says which of the two, a # or a
+    heredoc, was named. opener says what about the heredoc's opener had it named, for the reason
+    given: "joined" where its line ends in a backslash, which every shell joins to the next line,
+    so that the end marker is not the word that line shows, "split" where its quoted marker holds
+    a line break, which no line of a body can be, "dollar" where its marker holds a dollar quote,
+    which shells read differently (claude-config#3566, #3600), and "" otherwise (review of #3495)."""
+
+    def __init__(self, text, at, opener=""):
+        super().__init__(at)
+        start = text.rfind("\n", 0, at) + 1
+        end = text.find("\n", at)
+        self.line = text[start:len(text) if end < 0 else end].strip()[:120]
+        self.heredoc = text.startswith("<<", at)
+        self.opener = opener
+        # A text with no line break: the reader names a heredoc there for the one line, quoted or
+        # not, since no shell gives it a body (claude-config#3492), so the reason says that.
+        self.one_line = "\n" not in text
+
+
+def comment_why(line):
+    return ("it holds a # the gate cannot tell from a comment, in the line `%s`: a shell can read a # "
+            "inside a word where a closing parenthesis or a backslash stands right before it, or inside "
+            "backquotes, and then runs the rest of that line, which the gate could not read for certain. "
+            "Write that # in quotes, or put the comment on a line of its own (claude-config#3464)" % line)
+
+
+def heredoc_why(line, one_line=False, opener=""):
+    if one_line:
+        return ("it opens a heredoc on the one line `%s`, and the gate cannot tell whether the commands "
+                "after it on that line are its body or commands: typed on one line, no shell gives the "
+                "heredoc a body and every one of them runs. Put the heredoc's body and its end marker on "
+                "lines of their own after the line that opens it (claude-config#3492)" % line)
+    # What a shell that keeps an unquoted heredoc open does with the rest of the text.
+    keeps = ("A shell that keeps the heredoc open takes the rest of the text for its body: it runs every "
+             "$( ) there, in single quotes or not, and feeds the rest to the heredoc's command, which the "
+             "gate could not read for certain.")
+    if opener == "joined":
+        return ("it opens a heredoc the gate cannot find the end of, in the line `%s`: that line ends in a "
+                "backslash before the heredoc's end marker is whole, and a shell joins it to the next "
+                "line, so the end marker is the word the two lines make, which that backslash does not "
+                "quote. %s Write the << and its whole end marker on one line (claude-config#3492)"
+                % (line, keeps))
+    if opener == "split":
+        return ("it opens a heredoc the gate cannot find the end of, in the line `%s`: its end marker is "
+                "quoted and holds a line break, and no line of the text can be that marker, so some shells "
+                "never end the heredoc where others end it at the lines that spell the marker. A shell "
+                "that keeps the heredoc open feeds the rest of the text to the heredoc's command, which "
+                "the gate could not read for certain. Write the end marker as one word on the line that "
+                "opens the heredoc (claude-config#3492)" % line)
+    if opener == "dollar":
+        return ("it opens a heredoc the gate cannot find the end of, in the line `%s`: its end marker holds "
+                "a dollar quote ($'...' or $\"...\"), which shells read differently, so the heredoc ends at "
+                "one line in bash and zsh and at another, or at none, in dash and the shells that read as it "
+                "does. A shell that keeps the heredoc open feeds the rest of the text to the heredoc's "
+                "command, which the gate could not read for certain. Write the end marker in plain single "
+                "quotes (<<'EOF'), which every shell reads alike (claude-config#3566)" % line)
+    return ("it opens a heredoc the gate cannot find the end of, in the line `%s`: the end marker is not "
+            "quoted, and it either never stands on a line of its own or stands right after a line that "
+            "ends in a backslash, which a shell joins to the marker's line, so that the heredoc does not "
+            "end there or ends there in some shells only. %s End the heredoc with its marker alone on a "
+            "line that follows no backslash, or quote the marker (<<'EOF') where nothing in the body is "
+            "to be expanded (claude-config#3492)" % (line, keeps))
 
 
 def budget_clock():
@@ -1862,9 +2253,10 @@ def budget_clock():
 
 
 class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, ShWalkShapes, NoNetworkRoute,
-            UnknownProgram, PyFileRuns, ScriptParams, ExactOutput):
+            UnknownProgram, PyFileRuns, ScriptParams, ExactOutput, WalkOnce):
     def __init__(self, sw):
         self.sw = sw
+        self.walk_start()  # the walks of scripts' variables, kept for every directory (#4328)
         # The walk's clock and budget (budget_clock), the moment it started, and the script whose
         # commands are being judged (None for the command line itself), for the refusal late()
         # raises, from tick() and from the budget's timer (claude-config#2432, #2571).
@@ -1877,6 +2269,11 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         self.no_network = self.installed_wrapper()  # no-network-run.sh beside this file (#3173)
         self.acting = set()  # the real path of each script acts() is judging, so a cycle ends
         self.unfollowed = []  # each thing the walk could not follow or read (unfollow)
+        self.from_strings = []  # the words said of each import found as text inside a string (in_string)
+        self.string_missing = []  # each refusal over such an import that names a module nothing finds
+        self.named_only = []  # each refusal for a file that only names an endpoint (name_only, #3410)
+        self.py_ran = 0  # commands judged so far whose program is a python (py_seen_started)
+        self.unseen = []  # each refusal for code the gate could not tell the command runs (unseen_run, #3600)
         # (the reason, the mod's folder) of a refused `bun test` the call's own line runs in a mod's
         # folder, for the sentence that names the command to run instead (mod_tests_seen, #3356).
         self.mod_tests = None
@@ -1888,7 +2285,9 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         # the line, or the session's), its directory, and the interpreter it names. record() sets it
         # for each command and puts the previous one back after.
         self.exported = None
-        self.py_cmd = {"path": self.py_path(os.environ.get("PYTHONPATH", ""), os.getcwd()),
+        # The session's own PYTHONPATH, read once here, as record() uses it for every command.
+        self.session_pythonpath = os.environ.get("PYTHONPATH", "")
+        self.py_cmd = {"path": self.py_path(self.session_pythonpath, os.getcwd()),
                        "cwd": os.getcwd(), "interp": None}
         # The shell variables of the text line() is reading (claude-config#2449), and the script file
         # it is, as its BASH_SOURCE names it, which script() hands to the line() it calls.
@@ -1914,6 +2313,7 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         self.next_cwd_known = True
         self.known_memo = {}
         self.binds_memo = {}  # {a sourced file's text: {name: whether it binds it}}, for sh_bound_in
+        self.bound_marks = {}  # {(that text, the directory): its commands sh_bound_in stops at}
         # Whether the command being judged is one sh_placed wrote out (claude-config#2678), and the
         # script files found clean under such a command, each by the way it was read, with what was
         # exported once it had been (script).
@@ -1995,6 +2395,8 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         read whole (its path). Raises OutOfTime once the budget has passed, so the gate refuses with
         its own reason inside its timeout rather than being killed at it, saying which file it was
         about to read, or whose commands it was judging."""
+        if self.walk_frames and not self.walk_frames[-1]["inside"]:
+            self.dir_reads += 1  # a step a walk of variables counts itself is not one made again (#4328)
         if self.clock() - self.started <= self.budget:
             return
         self.late(reading)
@@ -2081,6 +2483,7 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
             raise NulPath(word)  # never handed to os.path, which raises on it (claude-config#2892)
         p = os.path.expanduser(word)
         if not os.path.isabs(p):
+            self.dir_reads += 1  # the directory decides which file this is (lib/walk-once.py)
             p = os.path.join(d or os.getcwd(), p)
         return p
 
@@ -2142,7 +2545,10 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
 
     def is_file(self, path):
         """Whether path is a file to read: on disk, or made by an earlier command of this call."""
-        return os.path.isfile(path) or bool(self.made_from(path)) or bool(self.made_built and self.built_from(path))
+        got = os.path.isfile(path) or bool(self.made_from(path)) or bool(self.made_built and self.built_from(path))
+        if self.walk_frames:
+            self.walk_note("files", (path, got))  # asked again before the walk is given again (#4328)
+        return got
 
     @staticmethod
     def binary(data):
@@ -2315,11 +2721,14 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
                                              copier=True)
             else:
                 self.note_copy(name, vals[1:], d)
+            # Believed only of the system's own program (lib/exact-output.py, claude-config#3440).
+            self.copy_believed(name, args, vals, d, text)
             out = []
         elif name in SH_PRINTERS:
-            out = self.sh_prints(name, args, vals, d, stdin)
+            out = self.believed(self.sh_prints(name, args, vals, d, stdin), vals[0], name, text)
         elif name in ("tee", "gtee"):
             append = any(v and re.fullmatch(r"-[a-zA-Z]*a[a-zA-Z]*", v) for v in vals[1:]) or "--append" in vals[1:]
+            stdin = self.believed(stdin, vals[0], name, text)
             for a, v in zip(args[1:], vals[1:]):
                 if v is not None and (v == "-" or v.startswith("-")):
                     continue
@@ -2556,6 +2965,46 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         text as the commands or code it is (a heredoc's, as before, where the command is)."""
         pieces = self.fed_pieces(d, text, whole)
         return None if pieces is False else self.pieces_reason(name, pieces, d, depth, shell_hint, lang)
+
+    def input_script(self, name, d, text, whole, depth, lang, here, fed_by):
+        """The reason the script an interpreter reads from its input posts, or None: the text that
+        feeds it by the endpoint it names, a file or text fed to it as the code it is (input_code),
+        and the imports of a heredoc's body, which for Python is read as code given by -c is
+        (lib/py-file-runs.py, claude-config#3397). The one reading of an interpreter's input as its
+        script: of one given no script at all, and of one that goes on to run its input after the
+        script or the code it was given (python3 -i, node -i, perl -d; claude-config#3600)."""
+        fed, is_body = self.fed(fed_by, whole)
+        hit = MARKER.search(fed)
+        if hit:
+            return f"{name} runs a script from its input that names {hit.group(0)}"
+        reason = self.input_code(name, d, text, whole, depth, False, lang)
+        if reason:
+            return reason
+        reason = self.imports(f"the script {name} reads from its input", None, here, fed, lang) if lang else None
+        if lang == "py" and is_body and not reason:
+            reason = self.py_fed_runs(f"the code {name} reads from its input", fed, here, d, depth, fed_by)
+        return reason
+
+    def nothing_fed(self, text, whole, fed_by):
+        """Whether nothing the line writes can reach this command's input (claude-config#3600):
+        what is around it hands it no pipe or file (held_input), it is not after a pipe or inside
+        a process substitution, and neither it nor the line it is in holds an input redirection,
+        a pipe, a process substitution, a coprocess or anything else SH_MAY_FEED lists. The line is then
+        not what a program that goes on to run its input is fed (fed), so an endpoint the line
+        only mentions, in a comment or in another command, is no script that program runs. Any
+        doubt answers no, and the line is read as what feeds it, as it was: so does a line of
+        a script on disk, whose commands read what the command that runs the script is fed."""
+        if self.sh_in_script() or self.shell.get("after_pipe") or self.shell.get("in_proc") \
+                or self.held_input(whole) is not None:
+            return False
+        line = "\n".join((text, whole, fed_by))
+        bare = SH_WORD_QUOTING.sub("", line)
+        if SH_MAY_FEED.search(line) or SH_FEED_NAME.search(bare):
+            return False
+        # An operator that shows only with the quoting taken out is real where the shell joins a
+        # backslash and line break, or where a word on the line makes it read the text again.
+        return not (SH_MAY_FEED.search(bare)
+                    and (SH_MAY_FEED.search(line.replace("\\\n", "")) or SH_READS_AGAIN.search(bare)))
 
     def pieces_reason(self, name, pieces, d, depth, shell_hint, lang, file_how="runs what it reads on its input",
                       text_how="runs commands from its input", unread=None):
@@ -2956,7 +3405,9 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         is read the same way: a suite runs one hook by a variable hundreds of times, and each of those
         is now a read of the hook and of everything it runs and sources (claude-config#2678). The same
         way is the file, whether it is sourced, the word, label and directory it is read by, the
-        depth, the program, and where the Python it starts looks for imports and what it is handed.
+        depth, the program, where the Python it starts looks for imports and what it is handed, and
+        what the texts around the reading say of the programs it runs by name (exact_context in
+        lib/exact-output.py: a function or an alias of a program's name, or PATH named).
         What a sourced file exports is kept with it and put back, since that reaches the commands
         after it. Nothing is kept while an earlier command of this call has written a file
         (made_from), since what a file reads as then depends on that write. Every reading under such
@@ -3010,7 +3461,8 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
             key = (real, sourced, word, label, d if there else None, depth, shell_hint, lang,
                    self.sh_cwd(d) != SH_UNKNOWN_DIR, repr(sorted(py.items())), repr(self.exported),
                    self.shell.get("program") if sourced else None,
-                   self.script_reads_by(word, sourced, real))  # its $0, the words it is handed (#3395)
+                   self.script_reads_by(word, sourced, real),  # its $0, the words it is handed (#3395)
+                   self.exact_context())
             if key in self.clean:
                 if sourced:
                     self.exported = self.clean[key]
@@ -3035,7 +3487,7 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
             body = self.content(real).decode("utf-8", "replace")
         except OSError:
             return None  # unreadable to us is unreadable to the shell that would run it
-        hit = MARKER.search(body)
+        hit = marker_search(body)
         first = body.split("\n", 1)[0]
         is_shell = shell_hint or real.endswith(SHELL_EXT) or bool(SHELL_BANG.match(first))
         prog = self.reading_shell(shell_hint, sourced, first) if is_shell else None
@@ -3054,7 +3506,7 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
             # as any file run that is not a script is, and only the rest is read as commands. A NUL
             # left in that rest is past a first line: bash drops it and runs the word without it,
             # zsh keeps it, so the commands cannot be worked out.
-            binary_hit = MARKER.search(binary.decode("utf-8", "replace"))
+            binary_hit = marker_search(binary.decode("utf-8", "replace"))
             if binary_hit:
                 return f"{label} posts to Slack (it names {binary_hit.group(0)})"
             body = self.content(real, part="text").decode("utf-8", "replace")
@@ -3062,7 +3514,7 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
                 return self.unfollow(f"{label} holds a NUL byte after its first line, which bash drops and zsh "
                                      "keeps inside a word, so the commands it runs cannot be worked out "
                                      "(claude-config#2892)")
-            hit = MARKER.search(body)
+            hit = marker_search(body)
         if is_shell and depth < MAX_DEPTH:
             # Read as commands even with no endpoint in it: it can run another script that posts.
             # Only a text the reader itself says it cannot read (its Unreadable) is judged by what
@@ -3192,6 +3644,34 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         finally:
             self.past = None  # late() has already said how far the reading got, where it ran out
 
+    @staticmethod
+    def runs_strings(text):
+        """Whether a JavaScript or TypeScript file's code names something that can run a string as
+        code (JS_SINK, JS_DYNAMIC), read with its comments blanked: a word in a comment runs
+        nothing (claude-config#4558)."""
+        code = js_code(text)
+        return bool(JS_SINK.search(code) or JS_DYNAMIC.search(code))
+
+    def in_string(self, spec, path):
+        """The words a refusal gains where the import it names was found as text inside a string
+        (InString), with the line and the file it is in, path, None for code given inline
+        (claude-config#4558); "" for an import written as code. Each is kept for string_note."""
+        if not isinstance(spec, InString):
+            return ""
+        words = f" in a string (line {spec.line} of {path or 'that code'})"
+        self.from_strings.append(words)
+        return words
+
+    def string_note(self, reason):
+        """The sentence a refusal gains where an import it names was found in a string, saying why
+        the gate read it as one. It is asked only once a call is refused and adds words to that
+        refusal, so it moves no verdict."""
+        if not any(words in reason for words in self.from_strings):
+            return ""
+        return (" An import said above to be in a string is text inside a string, not an import statement of "
+                "that file: the gate follows it because something the command reaches can run a string as code, "
+                "and it cannot see which strings that code is handed (claude-config#2484).")
+
     def walk_modules(self, start, origin, root, body, kind, strings, held=None):
         """walk()'s reading. Each module reached is kept with how it was reached (seen), so that past
         IMPORT_MAX_FILES the one found outside the repository can be named (beyond)."""
@@ -3211,14 +3691,14 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
             top = False
             if kind == "py":
                 self.py_inserts(text, cur, inserts)
-            elif not strings and (JS_SINK.search(text) or JS_DYNAMIC.search(js_code(text))):
+            elif not strings and self.runs_strings(text):
                 yield SINK
                 return
             elif held is not None and not held["changed"] and _data_names.JS_MATCHER_CHANGED.search(text):
                 held["changed"] = True
             for spec, targets in self.import_targets(text, kind, cur_dir, root, inserts, strings, cur is not None,
                                                              path=cur, held=held):
-                via = f"{chain}, which imports {spec}"
+                via = f"{chain}, which imports {spec}{self.in_string(spec, cur)}"
                 lead, first = first, None  # only the first import given can be that statement's
                 if targets == "path":
                     yield self.unfollow(f"{via}, a path PHP works out only when it runs, so the gate cannot see "
@@ -3229,8 +3709,11 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
                 if targets is False:
                     where = ("" if kind != "py" or spec.startswith(".") else
                              " beside the script, on its PYTHONPATH or sys.path, in the standard library or installed")
-                    yield self.unfollow(f"{via}, a module the gate cannot find{where}, so it cannot see what that "
-                                        "runs"), None, None, None
+                    why = self.unfollow(f"{via}, a module the gate cannot find{where}, so it cannot see what that "
+                                        "runs")
+                    if isinstance(spec, InString):
+                        self.string_missing.append(why)
+                    yield why, None, None, None
                     return
                 for target in targets:
                     written = self.raw_modules.get(target)  # a module the script wrote (#2854)
@@ -3321,6 +3804,30 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         self.unfollowed.append(why)
         return why
 
+    def name_only(self, why):
+        """Record a refusal that is no post the gate found, and give it back: a file that only names
+        an endpoint, handed to a script not seen to be unable to act on it (claude-config#3410).
+        main() then says the check could not be made, keyed on this cause as it is on unfollow's.
+        Kept apart from unfollowed, which the readings of a script's own words consult to decide
+        what is refused: inside a script on disk they drop a reason found there (judge_unread_shapes,
+        lib/unknown-program.py), and this refusal stands wherever it stood (Dan, 2026-11-21, #3218).
+        Nothing reads this list but main(), so recording here changes no verdict."""
+        self.named_only.append(why)
+        return why
+
+    def unseen_run(self, why):
+        """Record a refusal for code that posts where the gate did not see the command run it,
+        and give it back: a file PYTHONSTARTUP names, a module a PYTHONWARNINGS value names
+        that stands only beside the command or in front of a program not seen to start a
+        python3, either one in front of a python3 given -E or -I (py_env_loads in
+        lib/py-file-runs.py, claude-config#3600), and a later match of a pattern handed to
+        source, which the first match is handed and was not seen to run (sourced_pattern in
+        lib/program-runs.py). main() then says the check could not be made. Kept apart from
+        unfollowed as named_only is, and for its reason: nothing reads this list but main(), so
+        recording here changes no verdict."""
+        self.unseen.append(why)
+        return why
+
     def import_targets(self, text, kind, cur_dir, root, inserts=((), ()), strings=True, tagged=False, path=None,
                        held=None):
         """(the import as written, the files it runs, or False when it names a local file not there,
@@ -3335,7 +3842,9 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         argument of a matcher that only compares, on an expect() the file does not bind itself
         (lib/data-names.py js_compared and js_expect_own, claude-config#3146), and sets
         held["skipped"] so modules() can follow it after all where a file names a way to change what a
-        matcher does."""
+        matcher does. A from inside a string with no import or export word before it in a string of
+        its statement is a sentence and is left out by every walk (lib/data-names.py js_from_worded,
+        claude-config#4558), and an import found inside a string is given as an InString."""
         if kind == "php":
             yield from self.php_includes(text, cur_dir, root, tagged)
             return
@@ -3349,8 +3858,12 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
                 if getattr(self, "mock_runner", False) else set()
             own_expect = None  # js_expect_own, asked once the file holds a string a matcher may compare
             for m in IMPORT_SPEC.finditer(code):
-                if not strings and quoted[m.start()] == 1:
+                in_string = quoted[m.start()] == 1
+                if not strings and in_string:
                     continue
+                if in_string and m.group(0).startswith("from") and \
+                        not _data_names.js_from_worded(text, code, quoted, m.start()):
+                    continue  # a sentence: no import or export word comes before its from (#4558)
                 if held is not None and _data_names.js_compared(text, code, quoted, m.start()):
                     own_expect = _data_names.js_expect_own(code, quoted) if own_expect is None else own_expect
                     if own_expect:
@@ -3365,6 +3878,8 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
                 if target and target in mocked and not quoted[m.start()]:
                     continue  # the runner hands it the mock's object, never loading the file (#2359)
                 if target is not None:
+                    if in_string:
+                        spec = InString(spec, text.count("\n", 0, m.start()) + 1)
                     yield spec, ([target] if target else False)
             return
         for level, module, names in self.py_imports(text):
@@ -3706,7 +4221,7 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
             name, exported = words[1].split("=", 1)[0], True
         else:
             return
-        if not re.fullmatch(r"[A-Za-z_]\w*", name):
+        if not SH_PLAIN_NAME.fullmatch(name):
             return
         self.shell["pending"][name] = (text, d)
         if exported:
@@ -3854,7 +4369,7 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
     def sh_keeps_positional(self, text, d):
         """Whether a command of a `bash -c` string certainly leaves its positional parameters as they
         were: not shift or a set that can set them, and not a sourced file (which shares them, and
-        may do either) unless that file is one whose text holds neither."""
+        may do either) unless that file is one sh_file_keeps_positional finds to keep them."""
         words = self.sw.command_words(self.sw.command_rest(text)[0])
         if not words:
             return True
@@ -3866,16 +4381,101 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
                        for j, w in enumerate(words[1:], 1))
         if words[0] not in (".", "source"):
             return True
-        v, bad = self.sh_source_word(text, self.sh_cwd(d), self.sh_source_var, self.shell["script"])
+        wd = self.sh_cwd(d)
+        v, bad = self.sh_source_word(text, wd, self.sh_source_var, self.shell["script"])
         if bad or v is None:
             return False
+        return self.sh_file_keeps_positional(self.resolve(v, d), d, wd != SH_UNKNOWN_DIR, v, 0, set())
+
+    # What can move a sourced file's caller's positional parameters with no shift or set in the
+    # file's own text (claude-config#3474): eval, whose text is read nowhere here, and a dot command
+    # or source, whose file is another text. A dot is one standing as a word of its own with a word
+    # after it, in quotes or behind a backslash too, so `find . -name x` is one as well: each is
+    # only a place to look at, and sh_file_keeps_positional says what the command there is.
+    SH_POS_UNSEEN = re.compile(
+        r"""(?<![\w-])(?:eval|source)(?![\w-])|(?<![^\s;&|()`])[\\'"$]*\.['"]*[ \t]+(?![;&|)])\S""")
+
+    def sh_file_keeps_positional(self, path, cwd, cwd_known, word, depth, seen):
+        """Whether a file read in with . or source certainly leaves its caller's positional
+        parameters as they were: its text holds no shift and no set that can set them, and every
+        eval and every read of another file in it is accounted for (claude-config#3474). An eval's
+        text is not read here, and a second file is another text, so a file whose own words moved
+        nothing was taken to keep them while the shell had moved on: `eval "$PREPARE"`, and
+        `. lib/mover.sh` whose file is the one line shift, each read in before `. "$1/lib/x.sh"`,
+        had the gate read one x.sh while bash and zsh read in another (measured 2026-11-24).
+
+        One is accounted for inside a function's body, a subshell or a substitution, which have
+        positional parameters of their own, or where it is a read of a file whose path is worked
+        out from this file's own variables (sh_known; word is its BASH_SOURCE, cwd the directory
+        it runs in) and which, followed the same way to its end, keeps them too. Anything else is
+        not: an eval at the file's top level, a read behind `command` or in quotes, one whose path
+        is not certain or names no file, a file past MAX_DEPTH, and a word the reader places in no
+        command. A file read already from the same directory under the same name, further up or
+        before, answered there for its own text; from another directory it is read again, as a
+        relative path in it names another file there."""
+        real = os.path.realpath(path)
+        once = (real, cwd, cwd_known, word)
+        if once in seen:
+            return True
+        if depth > MAX_DEPTH:
+            return False
+        seen.add(once)
+        if depth:
+            self.tick(path)
         try:
-            body = self.content(os.path.realpath(self.resolve(v, d))).decode("utf-8", "replace")
+            text = self.content(real).decode("utf-8", "replace")
         except OSError:
             return False
-        body = re.sub(r"(?m)(^|\s)#.*$", r"\1", body)  # comments, which say "set" in prose
+        # Comments, which say "set" in prose, are left out: the ones the reader itself reads as
+        # comments, and of those only one that starts the text or follows white space. A pattern
+        # took every # after white space for one, quoted or not, so a quoted # before a shift on
+        # its line hid the shift, and the string's $1 stayed where the shell had moved on
+        # (claude-config#3464). A file the reader cannot read is not known to keep them.
+        try:
+            body = self.sw.uncommented(text, spaced=True)
+        except self.sw.Unreadable:
+            return False
         # shift, or a set with an operand or -- after any options (set -e -- x sets them too).
-        return not re.search(r"(?<![\w-])(shift|set(?:\s+[-+][A-Za-z]+)*\s+(?:--|[^-+\s]))", body)
+        if re.search(r"(?<![\w-])(shift|set(?:\s+[-+][A-Za-z]+)*\s+(?:--|[^-+\s]))", body):
+            return False
+        places = [m.start() for m in self.SH_POS_UNSEEN.finditer(body)]
+        if not places:
+            return True  # most files: nothing more is read or worked out for them
+        if text == self.shell["text"]:
+            return False  # the text being read, whose walk takes up that text's own $1 (#3395)
+        try:
+            cmds, parts = self.parsed(text, cwd)
+        except self.sw.Unreadable:
+            return False
+        items = list(zip(cmds, parts))
+        struct = self.sh_struct_of(text, cwd, items)
+        known, followed = None, set()
+        for at in places:
+            # The command the word is in: the innermost, as a substitution's is inside another's.
+            k = max((j for j, p in enumerate(parts) if p["start"] <= at < p["end"]),
+                    key=lambda j: parts[j]["start"], default=None)
+            if k is None:
+                return False
+            (d, t), p = items[k]
+            if len(p["scope"]) > 1 or k in followed:
+                continue
+            if struct and struct[0][k] and any(struct[1][b]["kind"] == "func" for b in struct[0][k][0]):
+                continue
+            head = SH_CASE_PATTERN.sub("", self.sh_strip_openers(t), count=1)
+            if self.sh_source_target(head) is None:
+                return False
+            if known is None:
+                known = self.sh_known(text, cwd, word, cwd_known, depth)
+            wd = self.sh_dir(d) if cwd_known and self.sh_cwd_at(known, p["start"]) else SH_UNKNOWN_DIR
+            # Only what this file's own text makes certain: its $1 is the caller's, and its HOME may be.
+            v, bad = self.sh_source_word(head, wd, lambda n, at=p["start"]: None if n[:1].isdigit() else
+                                         self.sh_at(known, n, at), word)
+            if bad or v is None or not self.is_file(self.resolve(v, d)):
+                return False
+            if not self.sh_file_keeps_positional(self.resolve(v, d), d, wd != SH_UNKNOWN_DIR, v, depth + 1, seen):
+                return False
+            followed.add(k)
+        return True
 
     def sh_home(self, name, text, v):
         """v, or for HOME unknown in a text that never binds it, the session's HOME: the command runs
@@ -3902,8 +4502,10 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
             if len(words) < 2:
                 return None, False
             v = words[1]
-        if not os.path.isabs(os.path.expanduser(v)) and wd == SH_UNKNOWN_DIR:
-            return None, True
+        if not os.path.isabs(os.path.expanduser(v)):
+            self.dir_reads += 1  # the directory decides whether it is worked out (lib/walk-once.py)
+            if wd == SH_UNKNOWN_DIR:
+                return None, True
         return v, False
 
     def sh_pythonpath(self, value, text, d):
@@ -3925,15 +4527,9 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         parts = []
         return self.sw.commands(s, cwd, parts=parts), parts
 
-    def sh_known(self, s, cwd, script, cwd_known=True, depth=0):
-        """sh_walk(), worked out once for each text, which is asked about from several places. A text
-        that sources itself finds nothing certain on the way back in."""
-        key = (s, cwd, script, cwd_known, self.script_walk_key(s))  # and its $0 and $1... (#3395)
-        if key not in self.known_memo:
-            self.known_memo[key] = {"regions": {}, "top": 0, "lost": [], "bodies": []}
-            self.known_memo[key] = self.sh_walk(s, cwd, script, cwd_known, depth)
-        return self.known_memo[key]
-
+    # sh_known(s, cwd, script, cwd_known, depth), which every reader of a text's variables asks, is
+    # sh_walk() worked out once for each text and kept for every directory the text is read from
+    # where the walk never turned on its own (lib/walk-once.py, claude-config#4328).
     def sh_walk(self, s, cwd, script, cwd_known, depth):
         """What is certain about the variables in s: {"regions": {name: [(start, end, value)]}, "top",
         "lost", "bodies"}, each value certain for every command starting from start to before end.
@@ -3989,11 +4585,17 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         except self.sw.Unreadable:  # a text the reader cannot read; any other error is a fault (#2573)
             return {"regions": {}, "top": 0, "lost": [], "bodies": []}
         items = list(zip(cmds, parts))
+        # What lib/walk-once.py needs to give this walk again for another directory (#4328): the
+        # commands it read, each reading of a sourced file it makes (walk_bound) and its evals as
+        # the walk starts. frame is None for a walk nothing keeps.
+        frame = self.walk_frames[-1] if self.walk_frames else None
+        if frame is not None:
+            frame["shape"] = ([t for _, t in cmds], parts)
         struct = self.sh_struct_of(s, cwd, items)
         rows, blocks = struct if struct else (None, None)
-        allnames = set(re.findall(r"(?<![\w$])([A-Za-z_]\w*)(?:\[[^\]\n]*\])?\+?=", s))
+        allnames = set(sh_assigns_of(s)[1])
         funcs = self.sh_funcs(s)
-        shopt = bool(re.search(r"\bshopt\b", s))
+        shopt = sh_runs_shopt(s)
         env, since, regions, spans, tainted, handled = {}, {}, {}, {}, set(), set()
         lost = [] if cwd_known else [(0, len(s))]
         bodies, fbody = [], {}
@@ -4012,6 +4614,15 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
             if at >= top or any(a <= at < b for a, b in lost + bodies):
                 return SH_UNKNOWN_DIR
             return self.sh_dir(d)
+
+        def strayed(at):
+            """Whether the walk itself lost the directory at offset at, however certain the
+            directory it started in was: where() less that, and less whether the folder is there."""
+            return at >= top or any(a <= at < b for a, b in lost[0 if cwd_known else 1:] + bodies)
+
+        def cd_works(d, at):
+            self.dir_reads += 1  # the directory decides it (lib/walk-once.py)
+            return self.sh_cd_works(where(d, at))
 
         def look(n):
             if n == "0":
@@ -4036,6 +4647,8 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
                     if ev and ev[0] in fbody:
                         evals.setdefault(ev[0], set()).add(ev[1])
                         self_evals.add(k)
+        if frame is not None:
+            frame["evals"] = {f: set(v) for f, v in evals.items()}
         loops = self.sh_for_loops(s, items, blocks)
         allnames |= {lp[2] for lp in loops}  # so what a call or a sourced file binds is asked of them too
         # A loop whose name something in its body may set has values the walk cannot trust (spoiled),
@@ -4148,7 +4761,8 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
                     path = self.resolve(word, d)
                     if not self.is_file(path):
                         return "dead"
-                    for n in self.sh_bound_in(path, allnames, d, wd != SH_UNKNOWN_DIR, word, depth + 1, set(), evals):
+                    how = ("walk", next(k for k, it in enumerate(items) if it[1] is p), strayed(p["start"]))
+                    for n in self.walk_bound(how, path, allnames, d, wd != SH_UNKNOWN_DIR, word, depth + 1, evals):
                         if n in own_names and spoil({n}, p["start"]):
                             return "dead"
                         tainted.add(n)
@@ -4233,7 +4847,7 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
                     top, whole = p["start"], whole and res == "stop"
                     break
                 if items[j][1]["how"] not in ("&&", "||"):
-                    if chain == "and" and not (chain_lead and self.sh_cd_works(where(d, p["start"]))):
+                    if chain == "and" and not (chain_lead and cd_works(d, p["start"])):
                         lost.append((end, len(s)))
                     chain = None
                 i, prev, test, all_and, lead_cd = j + 1, items[j][1]["how"], None, False, False
@@ -4261,7 +4875,7 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
                 res = None
                 if a:
                     runs = None if test is None else test == (prev == "&&")
-                    if runs is None and prev == "&&" and lead_cd and self.sh_cd_works(where(d, p["start"])):
+                    if runs is None and prev == "&&" and lead_cd and cd_works(d, p["start"]):
                         runs = True  # `cd X && S=...`, X a folder that is there (#2910)
                     if runs is False:
                         spans.setdefault(a[0], []).append((p["start"], p["end"]))  # written, never run
@@ -4285,7 +4899,7 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
                 top, whole = p["end"], whole and res == "stop"
                 break
             if how not in ("&&", "||"):
-                if chain == "and" and not (chain_lead and self.sh_cd_works(where(d, p["start"]))):
+                if chain == "and" and not (chain_lead and cd_works(d, p["start"])):
                     lost.append((p["end"], len(s)))  # `cd X && a; b`: b runs whether or not the cd worked
                 chain = None
             prev = how
@@ -4409,7 +5023,7 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
                 # lasts (test-scanners-before-push.sh; claude-config#2538). Each call the script makes
                 # to such a function then binds what its condition binds, or everything where the
                 # condition cannot be read.
-                bound |= self.sh_bound_in(self.resolve(v, d), cand, d, False, v, depth + 1, set(), evals)
+                bound |= self.walk_bound(("last", k), self.resolve(v, d), cand, d, False, v, depth + 1, evals)
             for k in unfollowed if evals and bound != cand else ():
                 h, dk = head_of(k), items[k][0][0]
                 if self.sh_eval_unsafe(h, evals, dk):
@@ -4423,7 +5037,7 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
 
     def sh_assignment(self, head):
         """(name, raw value) for a command that only sets one name (NAME=value, export NAME=value)."""
-        m = re.match(r"(?:export\s+)?([A-Za-z_]\w*)=", head)
+        m = SH_ASSIGN_HEAD.match(head)
         if not m:
             return None
         end = self.sh_word_end(head, m.end())
@@ -4431,9 +5045,10 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
 
     @staticmethod
     def sh_funcs(s):
-        """The names of the functions s defines."""
-        return set(re.findall(r"(?m)^\s*(?:function\s+)?([A-Za-z_][\w:.-]*)\s*\(\s*\)", s)) | \
-            set(re.findall(r"\bfunction\s+([A-Za-z_][\w:.-]*)", s))
+        """The names of the functions s defines, as a set of the caller's own, searched for once
+        for each text (sh_funcs_of) and built as it always was, so it lists them in the same order."""
+        plain, keyword = sh_funcs_of(s)
+        return set(plain) | set(keyword)
 
     @staticmethod
     def sh_binds(name, text, allowed=0):
@@ -4497,8 +5112,10 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
                 # a stale value was believed); text a fixture writes, the builtin in the quotes too or
                 # the name inside a longer quoted word (`local top='NAME=...'`), still binds nothing.
                 nm = m.end() - len(name)
-                handed = sh_quote_open(text, nm) == nm - 1 and text[nm - 2:nm - 1] in (" ", "\t") and \
-                    sh_quote_open(text, m.start() + 1) < 0
+                # A quote opening at nm - 1 is first read from the character there, which settles
+                # most names without reading the line (#4816).
+                handed = text[nm - 1:nm] in ("'", '"') and text[nm - 2:nm - 1] in (" ", "\t") and \
+                    sh_quote_open(text, nm) == nm - 1 and sh_quote_open(text, m.start() + 1) < 0
                 if not SH_VALUE_KEPT.match(m.group(0)) and (m.group(0).startswith("$")
                                                              or (sh_command_at(text, start, m.start()) and
                                                                  (handed or not sh_quoted_word_at(text, nm)))):
@@ -4513,9 +5130,85 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         name that is one of text's words (sh_words_in). Every form sh_binds matches has the name with no
         word character either side, except printf -vNAME, so any other name it cannot bind; asked of
         each of claude-sync's 1,100 names for each compound command and function body, the asking
-        alone was a sixth of judging one claude-sync line (claude-config#2918)."""
+        alone was a sixth of judging one claude-sync line (claude-config#2918). Of the names that are
+        words, only those sh_could_bind finds a place for are asked."""
         words = sh_words_in(text)
-        return {n for n in names if (n in words or not SH_WORD_RUN.fullmatch(n)) and Judge.sh_binds(n, text)}
+        names = set(names)
+        asked = names & sh_could_bind(text)
+        # Which names are a run of word characters is asked once for each name, not again for every
+        # text: each compound command asks it of every name of its script (#4328).
+        for n in names - words - SH_WORD_RUNS:
+            if SH_WORD_RUN.fullmatch(n):
+                SH_WORD_RUNS.add(n)
+            else:
+                asked.add(n)
+        return {n for n in asked if Judge.sh_binds(n, text)}
+
+    def sh_binds_outside(self, name, s, spans):
+        """sh_binds(name, cut), nothing allowed, where cut is s with each span [a, b) of spans taken out
+        and the pieces joined, as sh_locals asks it of every local in s. An assignment sh_binds counts
+        is read on its own line alone (the character before it, what follows it, a comment and its
+        quotes all stop at the line's ends), so one in s on a line the cut keeps whole, both line
+        breaks around it included, is on the same line of cut and settles it. Those are looked for
+        in s, in the parts the cut keeps alone: a local's cut leaves out every other function body,
+        and cutting s and reading it again for each of claude-sync's locals was most of judging its
+        suite's locals (#4328). Where none is found, s is cut and asked as before.
+        The assignments of name in s come from sh_assigns_of, found once for every name of s. A line
+        from lo (the line break before it, or 0) to hi (the one after it, or the last character) lies
+        whole in a part the cut keeps exactly when no span [a, b) has a <= hi and b > lo: a span with
+        b > a covers a character of the line, and an empty one ends a part inside it. Read through
+        the spans in order of start, with the furthest end up to each, that is one bisect a line.
+        A line the cut does not keep whole, where an assignment of name starts in a part it keeps, is
+        put together as cut has it (sh_cut_line) and its assignments read there as sh_binds reads
+        them, so a local set twice on one line (`rc=0; run || rc=$?`) settles it without the reread.
+        Only a cut line of at most SH_CUT_LINE_MOST characters is read so: where it finds nothing the
+        reread reads the same assignments again, and on a long line that doubles the work of the
+        reread alone."""
+        if not SH_WORD_RUN.fullmatch(name) or any(not 0 <= a <= b for a, b in spans):
+            return self.sh_binds(name, sh_cut_sorted(s, spans))
+        order = reach = kept = None
+        read = set()  # the cut lines already read, by where each starts in s
+        found = set()  # the lines of s whose cut line is already found, by the line break before each
+        upto = 0  # a scan for name alone steps over a match inside the tail of the one before it
+        hi = -1
+        for at, tail in sh_assigns_of(s)[0].get(name, ()):
+            if at < upto:
+                continue
+            upto = tail
+            if at > hi:  # each line's ends are found once for all its assignments, which come in order
+                brk = s.rfind("\n", 0, at)
+                lo = max(brk, 0)
+                hi = s.find("\n", at)
+                hi = hi if hi >= 0 else len(s) - 1
+            if order is None:
+                order, reach, top = sorted(spans), [], 0
+                for _, b in order:
+                    top = b if b > top else top
+                    reach.append(top)
+            k = bisect.bisect_left(order, (hi + 1,))  # the spans that start at or before hi
+            if not (k and reach[k - 1] > lo):
+                if not sh_comment_at(s, at) and not sh_quoted_word_at(s, at):
+                    return True
+                continue
+            k = bisect.bisect_left(order, (at + 1,))
+            if k and reach[k - 1] > at:
+                continue  # the cut takes out where it starts, as it takes out the local's own
+            if brk in found:
+                continue  # one line of s lies on one line of cut
+            if kept is None:
+                kept = sh_kept_parts(s, order)
+            line = sh_cut_line(s, kept, at)
+            if line is None:
+                continue
+            found.add(brk)
+            if line[0] in read:
+                continue
+            read.add(line[0])
+            if len(line[1]) <= SH_CUT_LINE_MOST and \
+                    any(not sh_comment_at(line[1], x) and not sh_quoted_word_at(line[1], x)
+                        for x in sh_assign_starts(name, line[1])):
+                return True
+        return self.sh_binds(name, sh_cut_sorted(s, spans))
 
     def sh_indirect(self, text):
         """Whether a command can bind a name it does not spell out, so no name is certain past it: eval,
@@ -4531,7 +5224,7 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
 
     def sh_indirect_read(self, text):
         """sh_indirect, read afresh."""
-        if re.search(r"\(\([^()]*\$\{?\w+\}?\s*(?:[-+*/%&|^]|<<|>>)?=(?!=)", text):
+        if SH_ARITH_ASSIGN.search(text):
             return True
         # A case branch's pattern comes with its first command (`unset) : ;;` read as unset ":"), and
         # a word closed by ) can open nothing but a pattern, so the command is read past it
@@ -4544,7 +5237,7 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
             if kind == "op":
                 k += 2 if SH_REDIRECT.fullmatch(raw) else 1  # a redirection and its target
                 continue
-            words.append(raw if re.search(r"[$`]", raw) else re.sub(r"""['"]""", "", raw))
+            words.append(raw if SH_EXPANDS.search(raw) else SH_QUOTE_MARK.sub("", raw))
             k += 1
             if raw.endswith("=") and k < len(toks) and toks[k] == ("op", "("):
                 # NAME=( ... ): the words inside are the array's values, not names (local -a q=("" x)
@@ -4561,7 +5254,7 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         if w0 == "eval":
             return True
         if w0 == "let":
-            return any(re.search(r"[$`]", a) for a in args)
+            return any(SH_EXPANDS.search(a) for a in args)
         if w0 in ("declare", "typeset", "local", "export", "readonly"):
             if w0 in ("declare", "typeset") and any(re.fullmatch(r"-[A-Za-z]*[fFp][A-Za-z]*", a) for a in args):
                 # declare -F, -f and -p only print what is defined, or (-fx) mark a function, and bind
@@ -4643,17 +5336,26 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
             out = (vals[1] == "") == (vals[0] == "-z")
         elif len(vals) == 2 and vals[0] in ("-f", "-e", "-d") and vals[1]:
             path = os.path.expanduser(vals[1])
-            if not os.path.isabs(path) and (d == SH_UNKNOWN_DIR or not d):
-                return None
-            path = self.resolve(path, d)
-            isfile, isdir = self.is_file(path), os.path.isdir(path) or os.path.realpath(path) in self.made_dirs
-            # -e is any path that exists, a device, fifo or socket too (lessons review of #2538:
-            # `[ -e /dev/null ] || P=other` read as replacing P, so the file really sourced went unread).
-            out = isfile if vals[0] == "-f" else isdir if vals[0] == "-d" else \
-                (isfile or isdir or os.path.exists(path))
+            if not os.path.isabs(path):
+                self.dir_reads += 1  # the directory decides whether it has an answer (lib/walk-once.py)
+                if d == SH_UNKNOWN_DIR or not d:
+                    return None
+            out = self.sh_path_test(vals[0], self.resolve(path, d))
         elif len(vals) == 1:
             out = vals[0] != ""
         return None if out is None else out != negate
+
+    def sh_path_test(self, flag, path):
+        """What `[ flag path ]` gives for -f, -e or -d, answered from the disk and from what an
+        earlier command of the call makes. A walk of variables that asks keeps the answer, to ask
+        again before it is given again for another directory (lib/walk-once.py)."""
+        isfile, isdir = self.is_file(path), os.path.isdir(path) or os.path.realpath(path) in self.made_dirs
+        # -e is any path that exists, a device, fifo or socket too (lessons review of #2538:
+        # `[ -e /dev/null ] || P=other` read as replacing P, so the file really sourced went unread).
+        out = isfile if flag == "-f" else isdir if flag == "-d" else (isfile or isdir or os.path.exists(path))
+        if self.walk_frames:
+            self.walk_note("tests", (flag, path, out))
+        return out
 
     def sh_case(self, s, items, k, var, setv, spans, where, script, shopt, expect):
         """Follow the case at items[k] for sh_walk: True where it was followed, its esac the command
@@ -4873,9 +5575,9 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         rows, blocks = struct
         sealed = None
         shopt = []  # whether s runs shopt, read once for all its locals: one search of claude-sync is 10 ms
-        # Every function body's span and words (sh_words_in), found once, and the bodies that can bind
-        # each name: a body that does not hold the name as a word cannot bind it, and for each of
-        # claude-sync's 449 locals every body was cut and asked afresh (claude-config#2918).
+        # Every function body's span and the names it could bind (sh_could_bind), found once, and the
+        # bodies that can bind each name: a body that does not list the name cannot bind it, and for
+        # each of claude-sync's locals every body was cut and asked afresh (claude-config#2918).
         bodies, binders = [], {}
 
         def func_bodies():
@@ -4883,7 +5585,7 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
                 for x in blocks:
                     if x["kind"] == "func":
                         a0, b0 = items[x["open"]][1]["start"], items[x["close"]][1]["end"]
-                        bodies.append((a0, b0, sh_words_in(s[a0:b0])))
+                        bodies.append((a0, b0, sh_could_bind(s[a0:b0])))
                 bodies.append(None)
             return bodies[:-1]
 
@@ -4925,7 +5627,7 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
                 last, spans = idx, [(p["start"], p["end"])]
                 if v is not None:
                     if not shopt:
-                        shopt.append(bool(re.search(r"\bshopt\b", s)))
+                        shopt.append(sh_runs_shopt(s))
                     v, last, spans = self.sh_local_settles(s, items, rows, blocks, stack, idx, end, n, v, known,
                                                            script, here, shopt[0])
                 if v is None or sum(1 for x in words if re.match(re.escape(n) + r"(?:=|$)", x)) > 1:
@@ -4942,13 +5644,7 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
                                       if n in words and self.sh_binds(n, s[a0:b0])]
                     is_local = any(not a0 <= p["start"] < b0 for a0, b0 in binders[n])
                     spans += others
-                cut, upto = [], 0
-                for a0, b0 in sorted(spans):
-                    if a0 > upto:
-                        cut.append(s[upto:a0])
-                    upto = max(upto, b0)
-                cut = "".join(cut) + s[upto:]
-                if self.sh_binds(n, cut):
+                if self.sh_binds_outside(n, s, spans):
                     continue
                 b = items[end][1]["start"]
                 if sealed is None:
@@ -5047,7 +5743,7 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         path = os.path.expanduser(v)
         if not self.is_file(path):
             return False
-        return n not in self.sh_bound_in(path, {n}, SH_UNKNOWN_DIR, False, v, 1, set())
+        return n not in self.walk_bound(("fixed",), path, {n}, SH_UNKNOWN_DIR, False, v, 1)
 
     def sh_keeps(self, head):
         """Whether a command certainly sets no shell variable but those it spells out: nothing, a
@@ -5196,6 +5892,34 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
                 return True
         return False
 
+    def sh_bound_stops(self, key, items):
+        """For sh_bound_in: each command of items, in order, that can bind a name through a variable
+        (k, True) or sources a file (k, False), a subshell's and a substitution's left out (h="$(eval
+        ...)" binds nothing here). Which they are depends on the text and the directory it is read
+        from alone (key), and they are few: asked of every command on every call, a library sourced
+        by several scripts was searched whole each time (claude-config#4328). Found as far as the
+        caller reads on and kept, so a command is asked about once, in the order it always was."""
+        found = self.bound_marks.setdefault(key, [[], 0])  # [those found, how many commands were asked]
+        i = 0
+        while True:
+            if i < len(found[0]):
+                yield found[0][i]
+                i += 1
+                continue
+            k = found[1]
+            if k >= len(items):
+                return
+            (d, t), p = items[k]
+            hit = None
+            if len(p["scope"]) == 1:
+                if self.sh_indirect(self.sh_strip_openers(t)):
+                    hit = (k, True)
+                elif self.sh_source_target(t) is not None:
+                    hit = (k, False)
+            found[1] = k + 1
+            if hit:
+                found[0].append(hit)
+
     def sh_bound_in(self, path, names, cwd, cwd_known, word, depth, seen, evals=None):
         """The names among names that a sourced file binds, anywhere in it (a function's body too, as
         it can be called later), or in a file it sources, whose path is worked out from the file's
@@ -5208,12 +5932,19 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         of its own arguments (sh_evaluator) binds nothing by being defined: it is added to evals, and
         a call to it binds what the condition it is handed binds, so the caller judges each call
         (sh_eval_call). This file's own calls to one are judged here (claude-config#2538)."""
+        frame = self.walk_frames[-1] if self.walk_frames else None
+        if frame is not None:  # a walk being made keeps how deep its readings go (lib/walk-once.py)
+            if not frame["inside"]:
+                self.dir_reads += 1  # a reading the walk did not keep as a call it can make again
+            elif not frame["fixed"]:
+                frame["rel"] = max(frame["rel"], depth - frame["depth"])
         if not names and evals is None:
             return set()  # with evals, still read for the functions it defines that evaluate (#2912)
         real = os.path.realpath(path)
         if real in seen:
             return set()
         if depth > MAX_DEPTH:
+            self.dir_reads += 1  # how deep the walk is decided this (lib/walk-once.py)
             return set(names)
         seen.add(real)
         self.tick(path)
@@ -5225,25 +5956,24 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         # with mostly the same names: lib/ai-review-common.sh was read whole 8 times judging the
         # merge helper. Whether a text binds a name depends on nothing else, so each answer is kept
         # for the run, by the text itself (claude-config#2576).
-        # A name that is not one of the text's words it cannot bind (sh_binds_any), and most names a
+        # A name sh_could_bind does not list the text cannot bind (sh_binds_any), and most names a
         # file is asked about are not in it (claude-config#2918).
         told = self.binds_memo.setdefault(text, {})
-        words = None
+        could = None
         for n in names:
             if n not in told:
-                if words is None:
-                    words = sh_words_in(text)
-                told[n] = (n in words or not SH_WORD_RUN.fullmatch(n)) and self.sh_binds(n, text)
+                if could is None:
+                    could = sh_could_bind(text)
+                told[n] = (n in could or not SH_WORD_RUN.fullmatch(n)) and self.sh_binds(n, text)
         bound = {n for n in names if told[n]}
         try:
             cmds, parts = self.parsed(text, cwd)
         except self.sw.Unreadable:  # a text the reader cannot read; any other error is a fault (#2573)
             return set(names)
         known, items, struct = None, list(zip(cmds, parts)), None
-        for k, ((d, t), p) in enumerate(items):
-            if len(p["scope"]) > 1:
-                continue  # a subshell's or a substitution's (h="$(eval ...)"): it binds nothing here
-            if self.sh_indirect(self.sh_strip_openers(t)):
+        for k, indirect in self.sh_bound_stops((text, cwd), items):
+            (d, t), p = items[k]
+            if indirect:
                 if evals is None:
                     return set(names)
                 if struct is None:
@@ -5252,8 +5982,6 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
                 if ev is None:
                     return set(names)
                 evals.setdefault(ev[0], set()).add(ev[1])
-                continue
-            if self.sh_source_target(t) is None:
                 continue
             if known is None:
                 known = self.sh_known(text, cwd, word, cwd_known, depth)
@@ -5619,6 +6347,7 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         # where a relative cd goes, are not either.
         here = None if self.sh_dir(d) == SH_UNKNOWN_DIR else os.path.abspath(d or os.getcwd())
         if vals in (["pwd"], ["pwd", "-P"]):
+            self.dir_reads += 1  # the directory is the answer (lib/walk-once.py)
             return None if here is None else here if len(vals) == 1 else os.path.realpath(here)
         if len(vals) == 2 and vals[0] == "dirname":
             p = vals[1].rstrip("/")
@@ -5634,6 +6363,8 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
                                                          and not target.startswith((".", "/"))):
                 return None
             target = os.path.expanduser(target) if target.startswith("~") else target
+            if not os.path.isabs(target):
+                self.dir_reads += 1  # the directory decides where a relative cd goes (lib/walk-once.py)
             if here is None and not os.path.isabs(target):
                 return None
             p = os.path.normpath(os.path.join(here or "/", target))
@@ -5766,7 +6497,10 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
             # it (headed_filled in lib/sh-walk-shapes.py, claude-config#3252), while the reader's
             # commands for that string, which that reading stands in for, are passed over.
             headed = None
-            for d, text, wrapper, why, wdepth in self.sw.every_command(s, cwd):
+            # What a shell is handed on its input, or in a file s writes, is read by this walk (fed,
+            # note_writes, script), with the rules of a script and not of a typed command. The walk
+            # does not look behind `builtin`, so the reader gives what such a command is handed.
+            for d, text, wrapper, why, wdepth in self.sw.every_command(s, cwd, feed="builtin"):
                 if headed is not None:
                     if wdepth > headed:
                         continue
@@ -5870,7 +6604,7 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         # it runs was never judged (claude-config#2832). It is judged from past the opener, as the
         # same command on a line of its own is.
         lead = text.lstrip()
-        if SH_FUNC_DEF.match(lead) or re.match(r"function\s+[A-Za-z_][\w:.-]*", lead):
+        if SH_FUNC_DEF.match(lead) or SH_FUNCTION_NAMED.match(lead):
             body = self.sh_strip_openers(text)
             if body:
                 text = body
@@ -5882,20 +6616,40 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
             for w in self.words_of(a) if a.strip() else ():
                 if w.startswith("PYTHONPATH="):
                     value = self.sh_pythonpath(w[len("PYTHONPATH="):], text, d)
+        # An assignment the reader left among the words, behind one that adds to a variable
+        # (py_appended in lib/py-file-runs.py, #3600); one adding to PYTHONPATH adds to the session's.
+        # Where the command itself, or the text before it, gave the variable a value, the shell
+        # adds to that one: it is kept as a second PYTHONPATH (also), which a PYTHONWARNINGS
+        # module is looked for through as well (py_env_loads), so it can only refuse more.
+        also = None
+        for w in words[:self.py_appended(words)]:
+            if w.startswith("PYTHONPATH="):
+                value, also = self.sh_pythonpath(w[len("PYTHONPATH="):], text, d), None
+            elif w.startswith("PYTHONPATH+="):
+                held = also if also is not None else self.sh_var("PYTHONPATH") if value is None else value
+                if held is not None:
+                    also = self.sh_pythonpath(held + w[len("PYTHONPATH+="):], text, d)
+                value = self.sh_pythonpath(self.session_pythonpath + w[len("PYTHONPATH+="):], text, d)
         if words and words[0] == "export":
             for w in words[1:]:
                 if w.startswith("PYTHONPATH="):
                     self.exported = self.py_path(self.sh_pythonpath(w[len("PYTHONPATH="):], text, d), d)
         elif not words and value is not None:
             self.exported = self.py_path(value, d)
-        here = os.path.abspath(d or os.getcwd())
+        here = abs_dir(d) if d and d[0] == "/" else os.path.abspath(d or os.getcwd())
         if value is not None:
-            path = self.py_path(value, d)
+            path, raw = self.py_path(value, d), value
         elif self.exported is not None:
-            path = self.exported
+            path, raw = self.exported, self.sh_var("PYTHONPATH")
         else:
-            path = self.py_path(os.environ.get("PYTHONPATH", ""), d)
-        interp = next((w for w in words[:3] if PY_RUNTIME.match(os.path.basename(w))), None)
+            raw = self.session_pythonpath
+            path = self.py_path(raw, d)
+        # An empty entry in PYTHONPATH is the folder the command runs in, which py_path leaves out
+        # (py_only_beside in lib/py-file-runs.py, claude-config#3600).
+        empty = bool(raw) and "" in raw.split(os.pathsep)
+        # The word past its last slash, as os.path.basename gives it, without a call for each word.
+        interp = next((w for w in words[:3] if PY_RUNTIME.match(w[w.rfind("/") + 1:])), None)
+        self.py_ran += bool(interp)
         # plain: the interpreter is the command itself (run by name, or by its path, which the shell
         # words call a "direct" wrapper), as written, past only reserved words and assignments: not
         # one a runner command_rest reads past runs (sudo, env, exec), nor a wrapper's string (bash
@@ -5907,15 +6661,35 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
             while typed and (typed[0] in self.sw.RESERVED or SH_ASSIGN_LIKE.match(typed[0].lstrip("\"'"))):
                 typed = typed[1:]
             plain = typed[:1] == [interp] and not PY_ENV_CHANGE.search(whole or "")
-        saved, self.py_cmd = self.py_cmd, {"path": path, "cwd": here, "interp": interp, "plain": plain}
+        saved, self.py_cmd = self.py_cmd, {"path": path, "cwd": here, "interp": interp, "plain": plain,
+                                           "empty": empty}
+        if also:
+            self.py_cmd["also"] = {"path": self.py_path(also, d), "empty": "" in also.split(os.pathsep)}
         # An export read inside a script this command runs in its own shell ends with that shell; one
         # read inside a sourced script (`source`, `.`) really exports into the caller, so it is kept
         # (claude-config#2409).
         sourced = bool(words) and words[0] in ("source", ".")
         saved_exported = self.exported
         try:
-            # The modules a NODE_OPTIONS it sets has node load, whatever it runs (#2912).
-            reason = self.node_options(text, d, depth) or self.judge(d, text, wrapper, why, depth, whole)
+            # The modules a NODE_OPTIONS it sets has node load, whatever it runs (#2912), and what a
+            # PYTHONWARNINGS or PYTHONSTARTUP it sets has python3 load (lib/py-file-runs.py, #3600).
+            # The line past this command, where a python3 a module exported before it reaches may
+            # be started: from the last place the command is written, so none before it counts.
+            # Worked out only where py_env_loads asks for it: the search and the copy are as long
+            # as the whole text, so made for every command of a script they cost its length squared.
+            def later():
+                at = (whole or "").rfind(text.strip())
+                return whole[at + len(text.strip()):] if at >= 0 and text.strip() else ""
+            reason = self.node_options(text, d, depth) \
+                or self.py_env_loads(text, d, depth, lambda: self.judge(d, text, wrapper, why, depth, whole), later) \
+                or self.judge(d, text, wrapper, why, depth, whole)
+            if not reason and wrapper and words[:1] == ["builtin"]:
+                # The reader names the wrapper behind `builtin` (claude-config#4507), and the
+                # readings above then take the command for that wrapper, which the walk does not
+                # see behind `builtin`. Read with no wrapper named as well, the words after
+                # `builtin` are judged as a command it may run. A second reading after the first,
+                # so it can refuse a command the first let through and never the reverse.
+                reason = self.judge(d, text, "", "", depth, whole)
             if not reason:
                 codes = len(self.made_code)
                 self.note_writes(d, text, whole)  # for a later command that runs what it wrote (#2525, #2721)
@@ -6065,7 +6839,7 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         if "$" not in text and "`" not in text:
             return None
         rest = self.rest_of(text)[0].lstrip()
-        if not re.search(r"[$`]", rest):
+        if not SH_EXPANDS.search(rest):
             return None
         # Only a command judge_written reads files or addresses for: a program named through a
         # variable or by a path, a shell, an interpreter, a launcher, a package manager or a sender.
@@ -6074,7 +6848,7 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         # alone, before the rest is cut into words.
         first = rest[:self.sh_word_end(rest, 0)]
         name = os.path.basename(first.strip("'\""))
-        if not first or first in ("source", ".") or not (re.search(r"[$`/]", first) or judged_by_name(name)):
+        if not first or first in ("source", ".") or not (SH_EXPANDS_OR_SLASH.search(first) or judged_by_name(name)):
             return None
         toks = self.sh_tokens(rest)
         if not toks or toks[0][0] != "word":
@@ -6084,7 +6858,7 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         for kind, raw in toks:
             if kind == "op" and not SH_REDIRECT.fullmatch(raw):
                 break  # one command's words end at an operator that is not a redirection
-            if kind == "word" and re.search(r"[$`]", raw):
+            if kind == "word" and SH_EXPANDS.search(raw):
                 v, splits = self.sh_word(raw, wd, self.sh_source_var, script, False)
                 if v is not None and not splits and (wd != SH_UNKNOWN_DIR or os.path.isabs(os.path.expanduser(v))):
                     raw, changed = shlex.quote(v), True
@@ -6172,6 +6946,11 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
                 return self.split_here(name, operand, d, text, whole, depth, name, None) or \
                     self.unworked_path(text, "operand", d, "runs")
             fed, is_body = self.fed(fed_by, whole)
+            if is_body and not re.search(r"<<-?\s*['\"]", fed_by):
+                # The outer shell takes the backslash off before \, $, ` and a line break in an
+                # unquoted body, so `\$(curl ...)` there runs: read as the shell is handed it, as the
+                # reader reads it (claude-config#4497).
+                fed = sw.HEREDOC_LOOSE_ESCAPE.sub(lambda m: "" if m.group(1) == "\n" else m.group(1), fed)
             if is_body and depth < MAX_DEPTH:
                 try:
                     self.next_program = name
@@ -6189,6 +6968,13 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
             operand, inline, stdin = self.operands(words)
             lang = "js" if JS_RUNTIME.match(name) else "py" if PY_RUNTIME.match(name) else "php" if name == "php" else None
             here = os.path.abspath(d or os.getcwd())
+
+            # What a program that goes on to run its input once what it was given ends (python3 -i,
+            # node -i, perl -d) is fed, read as its script: nothing where nothing feeds it.
+            def run_on():
+                return None if self.nothing_fed(text, whole, fed_by) else \
+                    self.input_script(name, d, text, whole, depth, lang, here, fed_by)
+
             if name == "perl":
                 # A name perl's <> runs as a command, written out or from a glob (#2912).
                 reason = self.perl_pipe_names(words, {inline[1]} if inline else set(), d, depth, text)
@@ -6197,6 +6983,15 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
             if lang == "py":
                 # What sys.argv and os.environ hold, for a sys.path change built from them (#2449).
                 self.py_cmd["argv"], self.py_cmd["env"] = self.py_args(text, name, d)
+                # And the command as python3 itself reads its options, where the table above places
+                # what runs otherwise (py_own_reading in lib/py-file-runs.py, claude-config#3539):
+                # judged first, and then as the table reads it below, so this can only refuse more.
+                # Given -i it goes on to run its input, read as its script is (claude-config#3600).
+                reason = self.py_own_reading(
+                    name, words, text, here,
+                    lambda again: self.judge_written(d, again, wrapper, why, depth, whole, fed_by), run_on)
+                if reason:
+                    return reason
             if inline:
                 before, code, after = inline
                 label = f"the code given to {name}"
@@ -6219,6 +7014,9 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
                     reason = self.imports(label, None, here, more, lang)
                     if reason:
                         break
+                # node given -i and perl given -d go on to run their input once the code ends
+                # (input_after_code in lib/code-loaders.py, claude-config#3600).
+                reason = reason or self.input_after_code(name, [w for w in words[1:] if w is not code], run_on)
                 if reason:
                     return reason
                 # The files after it are the code's arguments, never a script the program runs: each is
@@ -6248,7 +7046,11 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
             if module:
                 return self.py_module_run(words[0], name, module, d, depth, here)
             fed, is_body = self.fed(fed_by, whole) if operand == "-" else (None, False)
-            if is_body and "-m" not in words[1:]:
+            # A module python3 runs with -m is judged above. The word -m anywhere else is an argument
+            # of the script or the code, or another option's value, and the files are read all the
+            # same: read for no command holding the word, `python3 posts.py -m x` and `node post.js
+            # -m x` ran a script nothing had read (claude-config#3539).
+            if is_body:
                 # Code fed in a heredoc (python3 - a.md b.md <<'EOF'): the files after - are its
                 # arguments, judged as those of code given by -c are, against what that code can do
                 # with them (claude-config#2786); the files before it are read as code, as before.
@@ -6259,8 +7061,18 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
                                              held_code=True))
                 if reason:
                     return reason
-            elif "-m" not in words[1:]:
-                reason = self.every_file(words, d, depth, False, lang)
+            else:
+                # An installed package's own command, run by its file, is the package: judged as
+                # the package a launcher runs is, the files it is handed read and its own not
+                # (own_command in lib/program-runs.py, claude-config#4558). The words before the
+                # file are the runtime's, read as before.
+                own = self.own_command(words, d) if lang == "js" else None
+                if own:
+                    before, handed, actor = own
+                    reason = self.every_file(before, d, depth, False, lang) or \
+                        self.every_file(handed, d, depth, False, actor=actor)
+                else:
+                    reason = self.every_file(words, d, depth, False, lang)
                 if reason:
                     return reason
             if operand and operand != "-":
@@ -6268,23 +7080,25 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
                 return self.split_here(name, operand, d, text, whole, depth, False, lang) or \
                     self.unworked_path(text, "operand", d, "runs")
             if stdin:
-                fed, is_body = self.fed(fed_by, whole)
-                hit = MARKER.search(fed)
-                if hit:
-                    return f"{name} runs a script from its input that names {hit.group(0)}"
-                reason = self.input_code(name, d, text, whole, depth, False, lang)
-                if reason:
-                    return reason
-                reason = self.imports(f"the script {name} reads from its input", None, here, fed, lang) if lang else None
-                if lang == "py" and is_body and not reason:
-                    # Code in a heredoc, read as code given by -c is (lib/py-file-runs.py, #3397).
-                    reason = self.py_fed_runs(f"the code {name} reads from its input", fed, here, d, depth, fed_by)
-                return reason
+                return self.input_script(name, d, text, whole, depth, lang, here, fed_by)
             return None
         # A launcher handed `.` runs the package in the folder it is in, never the shell's builtin (#3083).
         if name in ("source", ".") and not (launcher and name == "."):
             if len(words) < 2:
                 return None
+            # After --, the next word is the file whatever it starts with: judged spelled without
+            # the -- first (source_past_dashes in lib/program-runs.py, claude-config#3600), and
+            # then as written below, as before, so this can only refuse more.
+            reason = self.source_past_dashes(words, text, lambda again: self.judge_written(
+                d, again, wrapper, why, depth, whole, fed_by))
+            if reason:
+                return reason
+            # A file given by a pattern the shell fills in is each file the pattern matches
+            # (sourced_pattern in lib/program-runs.py, claude-config#3600), read before the word as
+            # written below, so this can only refuse more.
+            reason = self.sourced_pattern(words, d, lambda found: self.script(found, d, depth, True, sourced=True))
+            if reason:
+                return reason
             # A path built from a variable or a substitution is worked out with the resolver (#2449)
             # and the file it names read (claude-config#2465): `. "$ROOT/lib/x.sh"` was never read, so a
             # sourced helper that posts passed. A literal path is read as it always was, ~ included. One
@@ -6337,6 +7151,13 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
                 # Nothing there, or no script: a path it cannot work out is refused with the switch on.
                 return self.script(words[0], d, depth, False) or self.unworked_path(text, 0, d, "runs")
             lang = "js" if JS_BANG.match(first) else "py" if PY_BANG.match(first) else self.php_lang(first)
+            # The link a package manager puts in node_modules/.bin, run by its own path, is the
+            # package's command, and is judged as node run on the package's own file is (own_link,
+            # claude-config#4558). The path is the one whose first line was just read, so it is no
+            # less certain than the script it was read as.
+            own = self.own_link(words, d) if lang == "js" else None
+            if own:
+                return self.every_file(own[0], d, depth, False, actor=own[1]) or self.unworked_path(text, 0, d, "runs")
             # Run by its path, a Python script is started by the python its #! names, so what it runs
             # is judged as that python typed in the command is: its imports are placed in that
             # python's environment too (placed(), claude-config#3144: a tool Homebrew installs in a
@@ -6542,12 +7363,44 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         # #3251): the words are read as written, as before, and then again with each pattern
         # replaced by its matches, so the second reading can only refuse more.
         if not expanded:
-            more, unread = self.patterned(words, d, bool(actor))
+            more, unread = self.patterned(words, d, bool(actor), bool(inline or actor))
             if unread:
                 return unread
             if more != words:
                 rest = (d, depth, shell_hint, lang, inline, held_code, actor, True)
-                return self.every_file(words, *rest) or self.every_file(more, *rest)
+                reason = self.every_file(words, *rest) or self.every_file(more, *rest)
+                # And once more for each later match of a pattern after <, as the one file fed on
+                # the input (fed_patterned in lib/program-runs.py, claude-config#3600).
+                for fed in () if reason else self.fed_patterned(words, d, bool(actor), bool(inline or actor)):
+                    reason = self.every_file(fed, *rest)
+                    if reason:
+                        break
+                return reason
+        # A word that starts with a dash and names a file, where the program reads no option of its
+        # own, is that file (dash_named in lib/program-runs.py, claude-config#3600): the words are
+        # read with ./ in front of each, and then as written below, so this can only refuse more.
+        dashed = self.dash_named(words, d, bool(inline or actor))
+        if dashed is not words:
+            reason = self.every_file(dashed, d, depth, shell_hint, lang, inline, held_code, actor, expanded)
+            if reason:
+                prog = os.path.basename(words[0])
+                where = (f"since every word {prog} is given here is an argument it is handed, whatever the word "
+                         "starts with" if inline or actor else
+                         f"which is what {prog} runs or is handed after --, a lone - or its script")
+                return (f"{reason} (read with each word that starts with a dash and names a file as that file, "
+                        f"{where}: claude-config#3600)")
+        if lang == "py":
+            # A folder Python is handed is the __main__.py in it, and an archive it runs is one the
+            # gate does not open (py_run_words in lib/py-file-runs.py, claude-config#3441): the
+            # words are read with each such folder replaced by that file, and then as written
+            # below, as before, so this reading can only refuse more.
+            swapped, unread = self.py_run_words(words, d, not (inline or actor))
+            if unread:
+                return unread
+            if swapped != words:
+                reason = self.every_file(swapped, d, depth, shell_hint, lang, inline, held_code, actor, expanded)
+                if reason:
+                    return reason
         code, data = [], []
         names_before = len(self.held_names())
         on_disk = {}  # each script read from a file, by its label: what it writes is not otherwise noted
@@ -6677,7 +7530,10 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
                 # A file naming an endpoint is still read against a script that writes, as before.
                 acts = script_acts(runs_only=True) if unread else script_acts()
                 if acts:
-                    return f"{script_label} {acts}, and is handed {what}"
+                    reason = f"{script_label} {acts}, and is handed {what}"
+                    # A file that names an endpoint is not a post found (#3410); unread() has
+                    # already recorded one the gate could not read.
+                    return reason if unread else self.name_only(reason)
                 if unread and script_label in on_disk and script_acts():
                     self.note_handed(on_disk[script_label], words, d, script_label)
             # Data every script beside it only reads; none sends or runs what it is handed.
@@ -7296,7 +8152,7 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
             names |= found
         handed = re.compile(given)
         try:
-            records = self.sw.every_command(body, d)
+            records = self.sw.every_command(body, d, feed="builtin")
         except self.sw.Unreadable:  # as in script_body: any other error is a fault (#2573, #2593)
             return "could not be read as commands to see what it does with its arguments"
         flow = self.sh_flow(body, d, records)
@@ -7999,6 +8855,45 @@ def phase_times():
     return times
 
 
+# How long the judgement took on the clock its budget is held to, for a suite that records how close
+# a real judgement comes to that budget (claude-config#4328). With SLACK_GATE_TIME_LOG naming a file,
+# one line is appended once the verdict is printed: the seconds (or, under a test run's step clock,
+# the steps) from the moment the walk's clock started, and the processor seconds of the whole
+# process. Unlike the phase log nothing is wrapped, so the judgement costs what it costs unlogged.
+# Opened before any judgement starts, so the cache's recording never sees it. Unset, nothing is kept.
+JUDGE_CLOCK = [None]  # (the walk's clock, the moment it started), once a Judge is made
+
+
+def time_log():
+    where = os.environ.get("SLACK_GATE_TIME_LOG")
+    if not where:
+        return None
+    try:
+        return open(where, "a", encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+
+
+def write_time(log):
+    """Runs after the verdict is printed, so a log that cannot be written must not fail the run: the
+    wrapper would refuse a call the gate allowed as one it could not judge. The reading is lost, and
+    the suite that set the log says so when it finds no reading there."""
+    if JUDGE_CLOCK[0] is None:
+        line = "no judgement was made: %.3f s of processor time\n" % time.process_time()
+    else:
+        clock, started = JUDGE_CLOCK[0]
+        unit = "s of the budget clock" if clock is time.monotonic else "steps of the step clock"
+        line = "judged in %.3f %s, %.3f s of processor time\n" % (clock() - started, unit, time.process_time())
+    try:
+        log.write(line)
+        log.close()
+    except OSError:
+        try:
+            log.close()
+        except OSError:
+            pass
+
+
 def main():
     # First, so all of the judging runs on a performance core when the Mac is busy (claude-config#2918),
     # and traced, so a suite reads the level the kernel really gave it.
@@ -8047,12 +8942,17 @@ def main():
         PARSES[0] = _cache.Parses(kept.dirpath, CODE["shell-words.py"])
         recorder = kept.record([globals(), vars(sw)] + [vars(m) for m in LIBS if m is not _cache])
     judge = Judge(sw)
+    JUDGE_CLOCK[0] = (judge.clock, judge.started)
     try:
         judge.watch()
         try:
             reason = judge.line(cmd, cwd, 0, cmd)
+            if reason is None and handed_unread(sw, cmd, cwd):
+                reason = judge.unfollow(HANDED_WHY)
         except NulPath:
             reason = judge.unfollow(NUL_WHY)  # never kept: only an allowed judgement is
+        except UnsureComment as e:
+            reason = judge.unfollow(heredoc_why(e.line, e.one_line, e.opener) if e.heredoc else comment_why(e.line))
         finally:
             judge.unwatch()
         if judge.overran:
@@ -8068,9 +8968,28 @@ def main():
         # cannot read; never matched by its wording) is not a post it found, so it says the check
         # could not be made rather than claiming a post (#2922).
         unfollowed = any(why in reason for why in judge.unfollowed)
+        # Nor is a file that only names an endpoint, handed to a script the gate could not see to be
+        # unable to act on it (name_only): it stays refused, and says what was measured (#3410).
+        named_only = not unfollowed and any(why in reason for why in judge.named_only)
+        # Nor is code that posts where the gate could not tell whether the command has it run
+        # (unseen_run): it stays refused, and says so (claude-config#3600).
+        unseen = not unfollowed and not named_only and any(why in reason for why in judge.unseen)
         lead = ("REFUSED: the gate could not check whether this command posts to Slack: "
-                if unfollowed else "REFUSED: this command posts to Slack: ")
-        if unfollowed and not MARKER.search(cmd):
+                if unfollowed or named_only or unseen else "REFUSED: this command posts to Slack: ")
+        if unseen:
+            advice = ("This is not a finding that it posts: the code named above posts, and the gate did not "
+                      "see this command run it. Take that code out of what the command sets or names, or, "
+                      "if it must run as written, say so to Dan (claude-config#3600).")
+        elif named_only:
+            # The file may be a message's payload or a text that mentions the name, and the gate
+            # cannot tell which, so both are answered: the draft rule, and where to go with neither.
+            advice = ("This is not a finding that it posts: the file only names a Slack posting endpoint, and "
+                      "the gate could not tell whether the script sends anything to it. If the command sends no "
+                      "Slack message, there is no message to save as a draft: if it must run as written, say so "
+                      "to Dan (claude-config#3410). "
+                      + draft_advice("with the same channel and thread",
+                                     "If it does send one, save that message as a draft instead"))
+        elif unfollowed and not MARKER.search(cmd):
             # Nothing in the command names a posting endpoint, so it is no message, and telling the
             # session to save one as a draft only misleads it (claude-config#2631).
             advice = ("This is not a finding that it posts: the gate could not follow what it runs, and the "
@@ -8080,8 +8999,12 @@ def main():
             advice += judge.mod_tests_note(reason)  # claude plugin test, for bun test in a mod's folder (#3356)
         else:
             advice = draft_advice("with the same channel and thread")
-        if not unfollowed:
-            advice += judge.route_note(reason)  # the no network wrapper, for a file's imports (#3173)
+        advice += judge.string_note(reason)  # an import the reason says was found in a string (#4558)
+        # The no network wrapper, for a file's imports (#3173). A refusal over something the gate
+        # could not follow names no route, but for one: text in a string that reads as an import
+        # of a module nothing finds, which may be no import at all (claude-config#4558).
+        if not unfollowed or any(why in reason for why in judge.string_missing):
+            advice += judge.route_note(reason)
         print("refuse\n" + lead + reason + ". " + advice)
         if kept:
             _cache.trace("not stored: refused")
@@ -8092,7 +9015,14 @@ def main():
 
 
 if __name__ == "__main__":
+    # One judgement is one short process that keeps nearly all it builds until it exits, so the cycle
+    # collector walks the same objects over and over for little: off, judging the claude-sync suite
+    # took about 4 percent less processor time and peaked about 37 MB higher (#4328).
+    gc.disable()
     PHASE_TIMES = phase_times()
+    TIME_LOG = time_log()
     main()
     if PHASE_TIMES:
         PHASE_TIMES.write()
+    if TIME_LOG:
+        write_time(TIME_LOG)

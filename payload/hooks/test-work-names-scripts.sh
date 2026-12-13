@@ -24,7 +24,6 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 GATE="$HERE/check-work-names-publish.sh"
 GUARD="$HERE/bin/gh"
 GUARD_BIN="$HERE/bin"
-START="$HERE/gh-guard-path.sh"
 . "$HERE/lib/suite-deadline.sh" || {
   echo "FAIL: $(basename "$0"): lib/suite-deadline.sh is missing, so this suite cannot bound its own wall clock. Refusing to run unbounded."
   printf 'SUITE-RESULT passed=0 failed=1\n'
@@ -97,9 +96,23 @@ case "$1 $2" in
       [ -f "$FAKE_LIST" ] || { echo "HTTP 404: Not Found" >&2; exit 1; }
       cat "$FAKE_LIST"; exit 0 ;;
     esac ;;
+  "api graphql")
+    # What a repository's default branch holds at .github/expected-visibility, as GitHub's GraphQL
+    # API hands it over (claude-config#3582): a file saying public for a repository FAKE_DECLARED
+    # lists, one saying nothing this can understand for one FAKE_GARBLED lists, no such file for
+    # any other.
+    o=""; n=""
+    for a in "$@"; do case "$a" in owner=*) o="${a#owner=}" ;; name=*) n="${a#name=}" ;; esac; done
+    object=null
+    if grep -qix "$o/$n" "${FAKE_DECLARED:-/dev/null}" 2>/dev/null; then
+      object='{"__typename":"Blob","text":"public\n","isBinary":false,"isTruncated":false}'
+    elif grep -qix "$o/$n" "${FAKE_GARBLED:-/dev/null}" 2>/dev/null; then
+      object='{"__typename":"Blob","text":"sometimes\n","isBinary":false,"isTruncated":false}'
+    fi
+    printf '{"data":{"repository":{"nameWithOwner":"%s/%s","object":%s}}}\n' "$o" "$n" "$object"; exit 0 ;;
 esac
 for a in "$@"; do
-  case "$a" in -|*=@-) cat > "$FAKE_STDIN_SAVE" ;; esac
+  case "$a" in -|--input=-|*=@-) cat > "$FAKE_STDIN_SAVE" ;; esac
 done
 printf 'POST|%s\n' "$*" >> "$FAKE_CALLS"
 echo "fake gh ran: $*"
@@ -126,7 +139,8 @@ fixture_env(){   # the environment every run shares, then the command
   # judges the same names.
   env HOOK_TESTS_RUNNING=1 HOME="$HOMEDIR" FAKE_CALLS="$CALLS" FAKE_LIST="$LIST" FAKE_VIS="$VIS" FAKE_STDIN_SAVE="$STDIN_SAVE" \
     WORK_NAMES_EXTRA_HASHES="$FAKE_HASH" WORK_NAMES_PROJECT_LIST="$PROJECTS" WN_SESSION_ENV_DIR="$ENVDIR" \
-    WN_SCRIPTS_NOTICE_DIR="$NOTICED" FAKE_ALIASES="$ALIAS_SRC" "$@"
+    WN_SCRIPTS_NOTICE_DIR="$NOTICED" FAKE_ALIASES="$ALIAS_SRC" FAKE_DECLARED="$WORK/declared" \
+    FAKE_GARBLED="$WORK/garbled" "$@"
 }
 
 # The aliases, in the form gh alias list prints them (measured on gh 2.89.0 with invented aliases).
@@ -135,7 +149,10 @@ ALIAS_SRC="$ALIASES"
 printf '%s\n' 'cm: issue comment $1 --repo danwright-test/public-notes --body "$2"' 'co: pr checkout' 'lv: pr view' \
   'ml: |-' '    issue comment 5 --repo danwright-test/public-notes --body "line one' '    the zephyr board"' \
   "sx: '!python3 inner.py'" 'vx: notely' 'vz: ext exec notely' \
-  'd1: issue comment 5 --repo danwright-test/public-notes --body "$1"' 'd2: d1' > "$ALIASES"
+  'd1: issue comment 5 --repo danwright-test/public-notes --body "$1"' 'd2: d1' \
+  'pp: api graphql --input -' 'ppq: api graphql --input=-' 'ppf: api graphql -F query=@-' \
+  'ppn: api graphql --input=body.json' 'gq: api graphql' 'gi: api graphql --input=$1' \
+  'gj: api graphql $1-' > "$ALIASES"
 
 # ================================================================ 1. the guard on PATH
 guard(){   # $1 = a python script body run with the guard first on PATH; output in out, code in rc
@@ -167,6 +184,50 @@ r = subprocess.run(["gh", "issue", "comment", "5", "--repo", "danwright-test/pub
 sys.exit(r.returncode)'
 check "the real gh's own failure comes back as its exit code, not the guard's: rc=$rc" [ "$rc" -eq 4 ]
 
+# claude-config#4852: the personal MacBook's own projects.local.txt lists the repository its posts
+# go to, and is not a list of work names. A script's post there goes through, and the guard adds
+# nothing to the call's error output, which a script may capture together with gh's own answer.
+PROJECTS_KEPT="$PROJECTS"
+mkdir -p "$WORK/local-list"
+PROJECTS="$WORK/local-list/CLAUDE.md"
+printf '%s' '## Projects
+
+On Daniels-MacBook-Pro-2 (personal MacBook):
+- Its projects are listed in that Mac'"'"'s own projects.local.txt, which the sync never carries.
+
+On Dans-MacBook-Pro:
+- Its projects are work repositories, so they are listed in that Mac'"'"'s own @projects.local.txt instead.
+
+## Writing Style
+' > "$PROJECTS"
+CAPTURED_POST='import subprocess, sys
+r = subprocess.run(["gh", "issue", "comment", "5", "--repo", "danwright-test/public-notes", "--body", "clean"], capture_output=True, text=True)
+sys.stdout.write("OUT[" + r.stdout.strip() + "]ERR[" + r.stderr.strip() + "]")
+sys.exit(r.returncode)'
+printf 'Mac: Daniels-MacBook-Pro-2\n- `~/Apps/public-notes`: this repository\n' > "$WORK/local-list/projects.local.txt"
+guard "$CAPTURED_POST"
+check "#4852 with the personal MacBook's list, a script's post to that repository goes through: rc=$rc $out" [ "$rc" -eq 0 ]
+check "#4852 and is posted by the real gh" has "$(cat "$CALLS")" "POST|issue comment 5 --repo danwright-test/public-notes --body clean"
+check "#4852 and the guard writes nothing into the call's error output: $out" has "$out" "]ERR[]"
+printf -- '- `~/Apps/public-notes`: this repository\n' > "$WORK/local-list/projects.local.txt"
+WORK_NAMES_HOST=Daniels-MacBook-Pro-2 guard "$CAPTURED_POST"
+check "#4852 with a list that does not say which Mac it lists, the same post goes through: rc=$rc $out" [ "$rc" -eq 0 ]
+check "#4852 and the guard writes nothing into the call's error output there either: $out" has "$out" "]ERR[]"
+printf 'Mac: Dans-MacBook-Pro\n- `~/Apps/Lanternwick`: a work app\n' > "$WORK/local-list/projects.local.txt"
+guard 'import subprocess, sys
+r = subprocess.run(["gh", "issue", "comment", "5", "--repo", "danwright-test/public-notes", "--body", "from the Lanternwick checkout"])
+sys.exit(r.returncode)'
+check "#4852 (control) the work MacBook's list is read by the guard on gh, and a project on it refused: rc=$rc $out" [ "$rc" -ne 0 ]
+check "#4852 and never posted" not_posted
+printf -- '- `~/Apps/Lanternwick`: a work app\n' > "$WORK/local-list/projects.local.txt"
+WORK_NAMES_HOST=Dans-MacBook-Pro guard 'import subprocess, sys
+r = subprocess.run(["gh", "issue", "comment", "5", "--repo", "danwright-test/public-notes", "--body", "from the Lanternwick checkout"])
+sys.exit(r.returncode)'
+check "#4852 on the work MacBook the guard on gh reads a list with no line, and refuses a project only it holds: rc=$rc $out" [ "$rc" -ne 0 ]
+check "#4852 and never posted" not_posted
+rm -f "$WORK/local-list/projects.local.txt"
+PROJECTS="$PROJECTS_KEPT"
+
 guard 'import subprocess, sys
 r = subprocess.run(["gh", "api", "-X", "PATCH", "repos/danwright-test/public-notes/issues/7", "-f", "body=the Zephyr board"])
 sys.exit(r.returncode)'
@@ -184,6 +245,24 @@ r = subprocess.run(["gh", "issue", "edit", "7", "--repo", "danwright-test/public
 sys.exit(r.returncode)'
 check "(control) a clean body on standard input posts: rc=$rc $out" [ "$rc" -eq 0 ]
 check "and the real gh reads the same bytes the script sent" [ "$(cat "$STDIN_SAVE" 2>/dev/null)" = "Clean notes" ]
+
+# claude-config#4606: gh api is told to read standard input in each spelling lib/gh-stdin-words.txt
+# lists, and a body a script sends in any of them is read and judged, then handed to the real gh as
+# the same bytes.
+api_stdin(){   # $1 = the words that tell gh api to read standard input, as python strings ; $2 = the body
+  guard 'import subprocess, sys
+r = subprocess.run(["gh", "api", "-X", "POST", "repos/danwright-test/public-notes/issues/7/comments", '"$1"'], input=b"'"$2"'\n")
+sys.exit(r.returncode)'
+}
+for form in '"--input", "-"' '"--input=-"' '"-F", "body=@-"'; do
+  api_stdin "$form" "Notes from acme-hq"
+  check "#4606 a body a script sends gh api on standard input, spelled $form, is read and judged: rc=$rc $out" [ "$rc" -ne 0 ]
+  check "#4606 and never posted ($form)" not_posted
+  check "#4606 and says why ($form): $out" has "$out" "WORK NAME IN PUBLIC TEXT"
+  api_stdin "$form" "Clean notes"
+  check "#4606 (control) a clean body on standard input, spelled $form, posts: rc=$rc $out" [ "$rc" -eq 0 ]
+  check "#4606 and the real gh reads the same bytes the script sent ($form)" [ "$(cat "$STDIN_SAVE" 2>/dev/null)" = "Clean notes" ]
+done
 
 # claude-config#2909: a body file's path is not posted, so a notes folder named after a work project
 # does not refuse it; its text still does, and a file that cannot be read is refused for that.
@@ -211,6 +290,31 @@ guard 'import subprocess, sys
 r = subprocess.run(["gh", "issue", "comment", "5", "--repo", "danwright-test/private-notes", "--body", "acme-widgets"])
 sys.exit(r.returncode)'
 check "a private repository passes: rc=$rc $out" [ "$rc" -eq 0 ]
+check "#3582 after its declaration was looked for on GitHub" grep -q 'api graphql' "$CALLS"
+
+# A private repository that declares itself public is judged by the guard as by the command hook
+# (claude-config#3582): the write a script makes is refused before it runs.
+printf 'danwright-test/meant-public PRIVATE\ndanwright-test/garbled PRIVATE\n' >> "$VIS"
+printf 'danwright-test/meant-public\n' > "$WORK/declared"
+printf 'danwright-test/garbled\n' > "$WORK/garbled"
+guard 'import subprocess, sys
+r = subprocess.run(["gh", "issue", "comment", "5", "--repo", "danwright-test/meant-public", "--body", "seen in acme-widgets"])
+sys.exit(r.returncode)'
+check "#3582 a script's comment naming a work repository, to a private repository that declares itself public, is refused: rc=$rc $out" [ "$rc" -ne 0 ]
+check "#3582 and never posted" not_posted
+check "#3582 it says the repository's own declaration is why: $out" has "$out" "expected-visibility"
+check "#3582 and withholds the name, as the guard does: $out" lacks "$out" "acme-widgets"
+guard 'import subprocess, sys
+r = subprocess.run(["gh", "issue", "comment", "5", "--repo", "danwright-test/meant-public", "--body", "nothing to see"])
+sys.exit(r.returncode)'
+check "#3582 (control) clean text to it is posted: rc=$rc $out" [ "$rc" -eq 0 ]
+check "#3582 (control) by the real gh" grep -q '^POST|' "$CALLS"
+guard 'import subprocess, sys
+r = subprocess.run(["gh", "issue", "comment", "5", "--repo", "danwright-test/garbled", "--body", "nothing to see"])
+sys.exit(r.returncode)'
+check "#3582 a declaration that cannot be understood refuses a script's write, whatever its text: rc=$rc $out" [ "$rc" -ne 0 ]
+check "#3582 and never posted" not_posted
+check "#3582 saying it could not tell: $out" has "$out" "could not tell"
 
 guard 'import subprocess, sys
 r = subprocess.run(["gh", "issue", "comment", "5", "--repo", "danwright-test/nowhere", "--body", "clean"])
@@ -254,6 +358,87 @@ r = subprocess.run(["gh", "pr", "view", "5"])
 sys.exit(r.returncode)'
 check "(control) gh's own commands still run when the aliases cannot be read: rc=$rc $out" [ "$rc" -eq 0 ]
 ALIAS_SRC="$ALIASES"
+
+# What an alias runs, as the guard on gh asks it for the merge gates before this judge
+# (claude-config#4360): the same reader's answer, as the command a shell would be typed.
+alias_of(){ (cd "$CO" && fixture_env PATH="$BIN:$PATH" python3 "$HERE/work_names_publish_gate.py" --alias -- "$@" 2>&1); }
+check "#4360 a plain alias is the gh command it runs, with the arguments after it: $(alias_of co 5)" \
+  [ "$(alias_of co 5)" = $'plain\nco\n-\ngh pr checkout 5' ]
+check "#4360 a placeholder takes its argument, as one word: $(alias_of cm 5 'two words')" \
+  [ "$(alias_of cm 5 'two words')" = $'plain\ncm\n-\ngh issue comment 5 --repo danwright-test/public-notes --body \'two words\'' ]
+check "#4360 a shell alias is sh -c with its text, and its arguments stand after --: $(alias_of sx a 'b c')" \
+  [ "$(alias_of sx a 'b c')" = $'shell\nsx\n-\nsh -c \'python3 inner.py\' -- a \'b c\'' ]
+check "#4360 a shell alias given no arguments is sh -c with its text alone: $(alias_of sx)" \
+  [ "$(alias_of sx)" = $'shell\nsx\n-\nsh -c \'python3 inner.py\'' ]
+check "#4360 a plain alias whose own words read standard input says so: $(alias_of pp)" \
+  [ "$(alias_of pp)" = $'plain\npp\nstdin\ngh api graphql --input -' ]
+check "#4360 and so does one that writes the flag and the dash as one word: $(alias_of ppq)" \
+  [ "$(alias_of ppq)" = $'plain\nppq\nstdin\ngh api graphql --input=-' ]
+check "#4360 and one whose field reads it: $(alias_of ppf)" \
+  [ "$(alias_of ppf)" = $'plain\nppf\nstdin\ngh api graphql -F query=@-' ]
+check "#4360 (control) a plain alias whose --input names a file does not: $(alias_of ppn)" \
+  [ "$(alias_of ppn)" = $'plain\nppn\n-\ngh api graphql --input=body.json' ]
+# gh runs an alias with the call's own arguments after it, so standard input spelled there is
+# read by the command the alias runs as much as when the alias spells it.
+check "#4360 a plain alias handed --input - after it reads standard input: $(alias_of gq --input -)" \
+  [ "$(alias_of gq --input -)" = $'plain\ngq\nstdin\ngh api graphql --input -' ]
+check "#4360 and handed --input=-: $(alias_of gq --input=-)" \
+  [ "$(alias_of gq --input=-)" = $'plain\ngq\nstdin\ngh api graphql --input=-' ]
+check "#4360 and handed a field that reads it: $(alias_of gq -F query=@-)" \
+  [ "$(alias_of gq -F query=@-)" = $'plain\ngq\nstdin\ngh api graphql -F query=@-' ]
+check "#4360 and one whose placeholder is filled with the dash: $(alias_of gi -)" \
+  [ "$(alias_of gi -)" = $'plain\ngi\nstdin\ngh api graphql --input=-' ]
+check "#4360 and one whose placeholder makes the spelling with the alias's own text: $(alias_of gj --input=)" \
+  [ "$(alias_of gj --input=)" = $'plain\ngj\nstdin\ngh api graphql --input=-' ]
+check "#4360 (control) the same alias handed a file's name does not: $(alias_of gq --input body.json)" \
+  [ "$(alias_of gq --input body.json)" = $'plain\ngq\n-\ngh api graphql --input body.json' ]
+check "#4360 one of gh's own commands is no alias: $(alias_of pr view 5)" [ "$(alias_of pr view 5)" = $'none\n\n-' ]
+check "#4360 a first word that is no alias is none: $(alias_of notely 5)" [ "$(alias_of notely 5)" = $'none\n\n-' ]
+ALIAS_SRC="$WORK/no-such-aliases"
+out="$(alias_of co 5)"
+check "#4360 a word that could be an alias, when the aliases cannot be read, is answered cannot: $out" [ "${out%%$'\n'*}" = "cannot" ]
+check "#4360 and the answer says the aliases could not be read: $out" has "$out" "aliases could not be read"
+check "#4360 (control) one of gh's own commands is still none when the aliases cannot be read: $(alias_of pr view 5)" [ "$(alias_of pr view 5)" = $'none\n\n-' ]
+ALIAS_SRC="$ALIASES"
+
+# claude-config#4606: the spellings of standard input come from one list, lib/gh-stdin-words.txt,
+# which the guard reads for the merge gates too. With no list to read, or one it cannot use, the
+# judge refuses a call holding a word that could be a spelling, and the alias reader answers cannot.
+cat > "$WORK/with-list.py" <<'PY'
+import importlib.util, sys
+s = importlib.util.spec_from_file_location("g", sys.argv[1]); g = importlib.util.module_from_spec(s); s.loader.exec_module(g)
+g.STDIN_WORDS_FILE = sys.argv[2]
+if sys.argv[3] == "gh":
+    sys.exit(g.gh_main(sys.argv[4], sys.argv[5:]))
+sys.exit(g.alias_main(sys.argv[4:]))
+PY
+with_list(){   # $1 = the list's file, $2 = gh or alias, the rest = gh's arguments ; output in out, code in rc
+  local list="$1" mode="$2"; shift 2
+  : > "$CALLS"
+  if [ "$mode" = gh ]; then set -- gh "$BIN/gh" "$@"; else set -- alias "$@"; fi
+  out="$(cd "$CO" && GATE_DIR="$HERE" fixture_env PATH="$BIN:$PATH" python3 -B "$WORK/with-list.py" "$HERE/work_names_publish_gate.py" "$list" "$@" 2>&1 <<<"Clean notes")"; rc=$?
+}
+printf '# no spelling\n\n' > "$WORK/list-empty.txt"
+printf '%s\n' '-' '--input=-' '*=@-' '--input' > "$WORK/list-no-dash.txt"
+with_list "$HERE/lib/gh-stdin-words.txt" gh api -X POST repos/danwright-test/public-notes/issues/7/comments --input=-
+check "#4606 (control) with the real list, a clean body sent as --input=- posts: rc=$rc $out" [ "$rc" -eq 0 ]
+check "#4606 (control) and it was posted" has "$(cat "$CALLS")" "POST|api -X POST repos/danwright-test/public-notes/issues/7/comments --input=-"
+for list in "$WORK/no-such-list.txt" "$WORK/list-empty.txt" "$WORK/list-no-dash.txt"; do
+  for form in "--input -" "--input=-" "-F body=@-"; do
+    # shellcheck disable=SC2086 # the form is one or two words by design
+    with_list "$list" gh api -X POST repos/danwright-test/public-notes/issues/7/comments $form
+    check "#4606 with ${list##*/} for the list of standard input spellings, a call that may read it ($form) is refused: rc=$rc $out" [ "$rc" -eq 1 ]
+    check "#4606 and never posted (${list##*/}, $form)" not_posted
+    check "#4606 and names the list (${list##*/}, $form): $out" has "$out" "${list##*/}"
+  done
+  with_list "$list" gh issue comment 5 --repo danwright-test/public-notes --body "a clean comment"
+  check "#4606 (control) with ${list##*/}, a call with no word that could be a spelling still posts: rc=$rc $out" [ "$rc" -eq 0 ]
+  with_list "$list" alias gq --input -
+  check "#4606 with ${list##*/}, an alias handed --input - is answered cannot: $out" [ "${out%%$'\n'*}" = "cannot" ]
+  check "#4606 and the answer names the list (${list##*/}): $out" has "$out" "${list##*/}"
+  with_list "$list" alias co 5
+  check "#4606 (control) with ${list##*/}, an alias with no word that could be a spelling is still read: $out" [ "$out" = $'plain\nco\n-\ngh pr checkout 5' ]
+done
 
 # Programs gh starts itself (claude-config#2207). gh runs a shell alias's command, an extension, a
 # pager, an editor and git with its own PATH, so the real gh the guard hands a command to must get the
@@ -459,12 +644,22 @@ check "a guard whose judge cannot run refuses the write rather than passing it: 
 check "and never posted" not_posted
 
 # ================================================================ 2. the SessionStart hook
+# Every case here starts the hook through a link to this hooks folder, so the folder is reached by a
+# spelling that is not the one it resolves to, wherever this checkout sits. The hook names the folder
+# it resolves to (pwd -P), so the line expected is derived from that, never from a spelling: a suite
+# that expected the spelling it was started by failed 7 checks from a checkout under /var, which is a
+# link to /private/var, and passed from a checkout on a real path (measured 2026-11-26, one run each;
+# claude-config#3619, PR 3630).
+LINKED="$WORK/linked-hooks"; ln -s "$HERE" "$LINKED"
+START="$LINKED/gh-guard-path.sh"
+REAL_BIN="$(cd "$LINKED/bin" && pwd -P)"
 SID="11111111-2222-3333-4444-555555555555"
 mkdir -p "$ENVDIR/$SID"
 : > "$ENVDIR/$SID/sessionstart-hook-0.sh"
 out="$(printf '{"session_id":"%s","hook_event_name":"SessionStart"}' "$SID" | CLAUDE_ENV_FILE="$ENVDIR/$SID/sessionstart-hook-0.sh" bash "$START" 2>&1)"; rc=$?
 check "the SessionStart hook exits cleanly: rc=$rc $out" [ "$rc" -eq 0 ]
-env_line="export PATH=\"$GUARD_BIN:\$PATH\""
+env_line="export PATH=\"$REAL_BIN:\$PATH\""
+check "the link reaches this hooks folder by another spelling, so the cases below measure the hook's own resolving: $LINKED/bin and $REAL_BIN" [ "$REAL_BIN" = "$(cd "$HERE/bin" && pwd -P)" -a -x "$REAL_BIN/gh" -a "$LINKED/bin" != "$REAL_BIN" ]
 check "and puts the guard first on PATH in the session's env file" grep -q -F "$env_line" "$ENVDIR/$SID/sessionstart-hook-0.sh"
 # A shell that sources that file must run the guard as gh. The file is one the hook writes while
 # this suite runs, so the Slack drafts gate cannot read it before the suite starts, and a shell that
@@ -475,7 +670,68 @@ check "and puts the guard first on PATH in the session's env file" grep -q -F "$
 env_file="$(cat "$ENVDIR/$SID/sessionstart-hook-0.sh")"
 check "and that line is the whole of the file, so nothing else in it can undo the line: $env_file" [ "$env_file" = "$env_line" ]
 got_path="$(env -i HOME="$HOMEDIR" PATH="/usr/bin:/bin" bash -c "$env_line; command -v gh")"
-check "and a shell that runs that line, as one that sources the file does, runs the guard as gh: $got_path" [ "$got_path" = "$GUARD" ]
+check "and a shell that runs that line, as one that sources the file does, runs the guard as gh: $got_path" [ "$got_path" = "$REAL_BIN/gh" ]
+
+# The hook runs at every SessionStart of one session (a start, a resume, a clear, a compaction)
+# against the same env file, and one shell was seen carrying the line 33 times (claude-config#3619).
+# The line goes in once. The lines are counted with grep -c alone: it prints 0 and exits 1 on none.
+start_hook(){   # $1 = the env file; output in out, exit code in rc
+  out="$(printf '{"session_id":"%s","hook_event_name":"SessionStart"}' "$SID" | CLAUDE_ENV_FILE="$1" bash "$START" 2>&1)"; rc=$?
+}
+line_count(){ grep -c -x -F -e "$env_line" "$1"; }
+ONCE="$ENVDIR/once.sh"; : > "$ONCE"
+start_hook "$ONCE"; start_hook "$ONCE"
+n="$(line_count "$ONCE")"
+check "the hook run twice against one env file leaves the line there once, not $n times: $(cat "$ONCE")" [ "$n" = 1 ]
+check "and the second run exits cleanly: rc=$rc $out" [ "$rc" -eq 0 ]
+check "and says nothing: $out" [ -z "$out" ]
+# One folder reached by two spellings is one line: started by the link and then by the folder's own
+# path against one env file, the hook leaves its line there once.
+SPELLED="$ENVDIR/spelled.sh"; : > "$SPELLED"
+start_hook "$SPELLED"
+out="$(printf '{"session_id":"%s","hook_event_name":"SessionStart"}' "$SID" | CLAUDE_ENV_FILE="$SPELLED" bash "$(cd "$LINKED" && pwd -P)/gh-guard-path.sh" 2>&1)"; rc=$?
+check "the hook started by a link and then by its own path leaves the line there once: $(cat "$SPELLED")" [ "$(cat "$SPELLED")" = "$env_line" ]
+check "and that second run exits cleanly and says nothing: rc=$rc $out" [ "$rc" -eq 0 -a -z "$out" ]
+
+OLDER="$ENVDIR/older.sh"
+printf '%s\n' "export SOMETHING_ELSE=1" "$env_line" > "$OLDER"
+before="$(cat "$OLDER")"
+start_hook "$OLDER"
+check "a file already holding the line from an older run is not added to: $(cat "$OLDER")" [ "$(cat "$OLDER")" = "$before" ]
+
+# An older line naming another guard folder is a different line: the newer one goes in after it,
+# so it is first on PATH, and the older one is left where it was.
+MOVED="$ENVDIR/moved.sh"
+moved_line="export PATH=\"/an/older/guard/bin:\$PATH\""
+printf '%s\n' "$moved_line" > "$MOVED"
+start_hook "$MOVED"
+check "a line naming another guard folder gets the newer line after it, and is kept: $(cat "$MOVED")" [ "$(cat "$MOVED")" = "$(printf '%s\n%s' "$moved_line" "$env_line")" ]
+
+# Where the file cannot be read, whether the line is there cannot be known, so it is written as
+# before: a session is never left without the guard because of the check.
+UNREAD="$ENVDIR/unreadable.sh"
+printf '%s\n' "$env_line" > "$UNREAD"; chmod 200 "$UNREAD"
+if [ -r "$UNREAD" ]; then
+  echo "SUITE-PART-UNMEASURED a file set to write only is still readable here (running as root?), so whether the hook writes the line to a file it cannot read is not measured."
+else
+  start_hook "$UNREAD"; chmod 600 "$UNREAD"
+  n="$(line_count "$UNREAD")"
+  check "a file that cannot be read still gets the line, since its presence cannot be checked: $n" [ "$n" = 2 ]
+  check "and that run exits cleanly: rc=$rc $out" [ "$rc" -eq 0 ]
+fi
+
+# Where the file cannot be written and the line is not in it, the hook says so, as it always has.
+NOWRITE="$ENVDIR/readonly.sh"; : > "$NOWRITE"; chmod 400 "$NOWRITE"
+if [ -w "$NOWRITE" ]; then
+  echo "SUITE-PART-UNMEASURED a file set to read only is still writable here (running as root?), so what the hook says when it cannot write is not measured."
+else
+  start_hook "$NOWRITE"
+  check "a file that cannot be written, without the line, has the hook say the guard is not on PATH: $out" has "$out" "could not write"
+  printf '%s\n' "$env_line" > "$ENVDIR/readonly-held.sh"; chmod 400 "$ENVDIR/readonly-held.sh"
+  start_hook "$ENVDIR/readonly-held.sh"
+  check "and one that already holds the line has nothing to write, so the hook says nothing: rc=$rc $out" [ -z "$out" ]
+  chmod 600 "$NOWRITE" "$ENVDIR/readonly-held.sh"
+fi
 
 out="$(printf '{"session_id":"%s"}' "$SID" | env -u CLAUDE_ENV_FILE bash "$START" 2>&1)"; rc=$?
 check "with no env file the hook still exits cleanly: rc=$rc" [ "$rc" -eq 0 ]

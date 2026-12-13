@@ -42,7 +42,8 @@ WHAT IT REPORTS, one line per site, `<path>:<line>: <kind>: <text>`:
                    on one line, `ok(){ ...; }`, ends on that line, so it neither hides a bare wait
                    from the job before it nor lends its own to the top level after it (#2838);
                  - the statement straight after it keeps its pid (`p=$!`, `lane[$i]=$!`,
-                   `inflight="$inflight $!"`) and the file has a `wait` naming that variable. A
+                   `inflight="$inflight $!"`) and the file has a `wait` naming that variable
+                   (or a `fifo_gate_reap`, lib/fifo-gate.sh's bounded wait, which ends in one). A
                    wait on a loop's variable, `for p in $pids; do wait "$p"`, names the list the
                    nearest `for` before it walks (#2040);
                  - it is in a function that calls `wait` (#1984's rule).
@@ -89,7 +90,12 @@ try:
         "shell_words", os.path.join(os.path.dirname(os.path.abspath(__file__)), "shell-words.py"))
     _sw = importlib.util.module_from_spec(_spec)
     _spec.loader.exec_module(_sw)
-    heredoc_opener = _sw.heredoc_opener
+    # Read for a walk handed one line at a time: an opener whose line ends in a backslash before
+    # the end of its marker is joined to the next line by every shell, so the marker is not the
+    # word this line shows and no heredoc is read for it (line_opener, claude-config#3504). The
+    # lines after are then judged as code. Read as E and a backslash, which no line is, the marker
+    # never came and every site after it went unread.
+    heredoc_opener = _sw.line_opener
 except Exception as e:  # noqa: BLE001  missing, or failing to load: either way there is no reader
     sys.stderr.write("unwaited-children: cannot load lib/shell-words.py, which reads every heredoc "
                      "this scan judges, so it judges nothing (%s: %s)\n" % (type(e).__name__, e))
@@ -103,6 +109,20 @@ WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 CMDPOS = re.compile(r"(^|[;&|({]|\bthen|\bdo|\belse)\s*$")
 # Where `wait` is the command run, a test's included, so `echo wait` is no wait.
 WAITPOS = re.compile(r"(^|[;&|({!]|\bthen|\bdo|\belse|\bif|\belif|\bwhile|\buntil)\s*$")
+# A setting given in front of a command for that one command, `HANG_S=5 fifo_gate_reap "$p" step`:
+# the word after it is still the command run.
+SETTING = re.compile(r"""(?:^|(?<=[\s;&|({!]))[A-Za-z_]\w*(?:\[[^\]]*\])?\+?="""
+                     r"""(?:"(?:[^"\\]|\\.)*"|'[^']*'|\$\([^()]*\)|[^\s;&|()<>'"])*\s+$""")
+
+
+def wait_position(before):
+    """Whether a word that follows BEFORE on its line is the command run, any settings given in
+    front of it for that one command set aside."""
+    while True:
+        m = SETTING.search(before)
+        if not m:
+            return bool(WAITPOS.search(before))
+        before = before[:m.start()]
 # The statement straight after a background job keeping its pid: `p=$!`, `local p=$!`,
 # `lane[$i]=$!`, `inflight="$inflight $!"`.
 KEEPS = re.compile(r"^(?:local\s+|declare\s+)?([A-Za-z_]\w*)(?:\[[^\]]*\])?\+?=(\"[^\"]*\"|\S*)")
@@ -503,12 +523,20 @@ def walk_line(w, line, n, background):
                 else:
                     what = ('named', set(re.findall(r"\$\{?([A-Za-z_]\w*)", ' '.join(args))))
                 w.disowns.append((n, w.func_id, what))
-            elif boundary and word == 'wait':
+            # lib/fifo-gate.sh's fifo_gate_reap ends in `wait` on the pid it names (#5000).
+            elif boundary and word in ('wait', 'fifo_gate_reap'):
                 w.func_wait = True
-                if WAITPOS.search(line[:i]):
+                if wait_position(line[:i]):
                     args = stmt_rest(line[m.end():])
-                    names = set(re.findall(r"\$\{?#?([A-Za-z_]\w*)", args))
-                    rest = REDIR.sub('', re.sub(r"\d*<\s*\S+", '', args)).strip()
+                    if word == 'fifo_gate_reap':
+                        # Only its first argument is the pid it waits for; the rest is a step label.
+                        # With none it waits for nothing, so it is never a bare wait.
+                        first = re.match(r"""\s*("[^"]*"|'[^']*'|[^\s;&|<>]+)?""", args).group(1) or ''
+                        names = set(re.findall(r"\$\{?#?([A-Za-z_]\w*)", first))
+                        rest = first or 'no pid'
+                    else:
+                        names = set(re.findall(r"\$\{?#?([A-Za-z_]\w*)", args))
+                        rest = REDIR.sub('', re.sub(r"\d*<\s*\S+", '', args)).strip()
                     # A loop's variable waits for the list that loop walks (#2040).
                     for var in list(names):
                         names |= w.loop_lists.get(var, set())

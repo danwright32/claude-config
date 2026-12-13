@@ -226,6 +226,18 @@ judge "cd /tmp && gh api -X DELETE repos/acme/widget/git/refs/heads/feat/x"
 check_eq "#1723 after a cd" "2" "$rc"
 judge "bash -c 'gh api -X DELETE repos/acme/widget/git/refs/heads/feat/x'"
 check_eq "#1723 inside bash -c" "2" "$rc"
+# A heredoc a shell reads its commands from runs each line of its body (claude-config#4497).
+HD_DELETE='gh api -X DELETE repos/acme/widget/git/refs/heads/feat/x'
+judge "bash <<'EOF'"$'\n'"$HD_DELETE"$'\nEOF'
+check_eq "#4497 inside a quoted heredoc to bash" "2" "$rc"
+judge 'bash <<EOF'$'\n'"$HD_DELETE"$'\nEOF'
+check_eq "#4497 inside an unquoted heredoc to bash" "2" "$rc"
+judge "sh <<'EOF'"$'\n'"$HD_DELETE"$'\nEOF'
+check_eq "#4497 inside a quoted heredoc to sh" "2" "$rc"
+judge 'zsh <<EOF'$'\n'"$HD_DELETE"$'\nEOF'
+check_eq "#4497 inside an unquoted heredoc to zsh" "2" "$rc"
+judge "cat <<'EOF' | bash"$'\n'"$HD_DELETE"$'\nEOF'
+check_eq "#4497 inside a quoted heredoc to cat piped to bash" "2" "$rc"
 fresh
 echo '[{"number":9}]' > "$ST/stacked"
 judge "gh api -X DELETE repos/{owner}/{repo}/git/refs/heads/feat/x"
@@ -258,7 +270,28 @@ judge "git push https://github.com/acme/widget.git --delete feat/x" "/tmp"
 check_eq "#1723 a remote given as a URL is read" "2" "$rc"
 check "#1723 as its repository" "pr list --repo acme/widget --base feat/x" "$calls"
 
-# 7. With no merged pull request to read a base from, the refusal still names the stacked one and
+# 6a. The word that makes a push a delete, written across a backslash and line break, is in the
+# payload in two pieces, and the shell that reads the string or the backquotes deletes all the
+# same (claude-config#3739).
+fresh
+echo '[{"number":9}]' > "$ST/stacked"
+echo '[{"number":7,"baseRefName":"develop"}]' > "$ST/merged"
+judge $'bash -c \'git push origin --del\\\nete feat/x\''
+check_eq "#3739 a --delete split by a backslash and line break inside a wrapper's string is refused" "2" "$rc"
+check "#3739 naming the stacked pull request" "#9" "$out"
+judge $'echo `git push origin --del\\\nete feat/x`'
+check_eq "#3739 and inside backquotes" "2" "$rc"
+judge $'bash -c \'git push origin :\\\nfeat/x\''
+check_eq "#3739 and a bare :branch split from its colon" "2" "$rc"
+judge $'git push origin --del\\\nete feat/x'
+check_eq "#3739 and in the open" "2" "$rc"
+fresh
+echo '[{"number":9}]' > "$ST/stacked"
+judge $'echo one \\\ntwo'
+check_eq "#3739 control: a command continued over a line that deletes nothing passes" "0" "$rc"
+check_eq "#3739 and nothing is asked of GitHub" "" "$calls"
+
+# 7.With no merged pull request to read a base from, the refusal still names the stacked one and
 # says where to move it, never a guessed branch.
 fresh
 echo '[{"number":9}]' > "$ST/stacked"
@@ -400,6 +433,19 @@ for c in \
   judge "$c"
   check_eq "#1723 a delete as a token or host the gate cannot read is refused: $c" "2" "$rc"
   check_eq "#1723 and nothing is listed as some other account: $c" "" "$calls"
+done
+# A token, host or repository added to with += holds the session's value with the addition after
+# it, which only the running shell can tell: refused the same way, never read as not set.
+for c in \
+  'GH_TOKEN+=x gh api -X DELETE repos/acme/widget/git/refs/heads/feat/x' \
+  'GITHUB_TOKEN+=x gh api -X DELETE repos/acme/widget/git/refs/heads/feat/x' \
+  'GH_HOST+=x gh api -X DELETE repos/acme/widget/git/refs/heads/feat/x' \
+  'GH_REPO+=x gh api -X DELETE repos/{owner}/{repo}/git/refs/heads/feat/x'; do
+  fresh
+  echo '[]' > "$ST/stacked"
+  judge "$c"
+  check_eq "#4873 a delete behind a token, host or repository added to with += is refused: $c" "2" "$rc"
+  check_eq "#4873 and nothing is listed as some other account: $c" "" "$calls"
 done
 fresh
 echo '[]' > "$ST/stacked"

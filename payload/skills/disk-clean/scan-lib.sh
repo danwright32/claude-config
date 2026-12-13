@@ -17,6 +17,13 @@
 #                           "end", which a kill partway through a write leaves.
 #   <module> judge <target> prints exactly one line: offerable, "not offerable: <reason>" or
 #                           "unmeasured: <reason>". disk-remove.sh runs it again just before removing.
+# A kind counted in Claude's share of the disk (its header carries the line "# claude-share: counted")
+# answers a third call, for everything it covers, offered or not (#3235):
+#   <module> size           prints exactly one line, from dcs_size:
+#                             size \037 <KiB> \037 measured|partial: <why> \037 <what it covers>
+#                             status \037 unmeasured: <why no figure could be read>
+#                           The Claude kinds cover parts of the disk that do not overlap, so their
+#                           figures add up. scan.sh --sizes runs it for each of them.
 #
 # TEST MODE is the harness's (hooks/lib/disk-clean-harness.sh): DISK_CLEAN_TEST_ROOT set and HOME
 # physically inside it, judged by hooks/lib/disk-clean-predicates.sh, the predicate disk-remove.sh
@@ -192,6 +199,77 @@ dcs_measure() { # <file of paths>
     }' "$out" "$err" "$ids" "$list"
   rm -f "$out" "$err" "$ids" "$dl" "$plain" "$part"
 }
+
+# The size call's one line for every path listed in <file>, sized by dcs_measure and added up. A path
+# du could not read in full makes the figure a lower bound (partial), and so does <why short> when
+# the list itself could not be made whole; when no path could be sized at all there is no figure,
+# never 0 (L90). An empty list is a real 0: there is nothing there.
+dcs_size() { # <file of paths> <what the kind covers> [<why the list is short>]
+  local sized="$DCS_WORK/size.sized.$$" total=0 got=0 short=0 n=0 p kib size ident why="${3:-}"
+  if [ -s "$1" ]; then dcs_measure "$1" > "$sized"; else : > "$sized"; fi
+  while IFS="$S" read -r p kib size ident; do
+    n=$((n + 1))
+    case "$kib" in ''|*[!0-9]*) short=$((short + 1)); continue ;; esac
+    total=$((total + kib)); got=$((got + 1))
+    [ "$size" = measured ] || short=$((short + 1))
+  done < "$sized"
+  rm -f "$sized"
+  if [ "$n" -gt 0 ] && [ "$got" -eq 0 ]; then
+    dcs_status "unmeasured: du could not size any of the $n path(s) it covers"
+    return 0
+  fi
+  [ "$short" -eq 0 ] || why="${why:+$why; }$short of $n path(s) could not be read in full"
+  if [ -n "$why" ]; then printf 'size%s%s%spartial: %s%s%s\n' "$S" "$total" "$S" "$why" "$S" "$2"
+  else printf 'size%s%s%smeasured%s%s\n' "$S" "$total" "$S" "$S" "$2"; fi
+}
+
+# dcs_size for a list taken from the walk (dcs_walk_ready has run): a walk that could not be taken
+# leaves no figure, and a partial one a lower bound. A path under ~/.claude or Claude Code's temp
+# folder is left out, since those kinds size their whole folder and it would be counted twice.
+dcs_size_walked() { # <file of paths> <what the kind covers>
+  local p why=""
+  case "$DCS_WALK_STATE" in
+    unmeasured:*) dcs_status "unmeasured: the walk of the home folder could not be taken (${DCS_WALK_STATE#unmeasured: })"; return 0 ;;
+    partial:*) why="the walk of the home folder was partial (${DCS_WALK_STATE#partial: })" ;;
+  esac
+  : > "$1.own"
+  while IFS= read -r p; do
+    case "$p" in "$HOME/.claude/"*|"$DCS_HOME/.claude/"*|"$DCS_CLAUDE_TMP/"*) continue ;; esac
+    printf '%s\n' "$p"
+  done < "$1" >> "$1.own"
+  dcs_size "$1.own" "$2" "$why"
+}
+
+# What a Claude Code transcript is, relative to ~/.claude/projects (#1851): a session's
+# <project>/<session id>.jsonl, or a subagent's <project>/<session id>/subagents/[...]/agent-<id>.jsonl.
+# A workflow's journal, tool output and a plugin's own .jsonl are not. The one predicate the
+# transcripts kind's scan, judge and size and the tool output kind's size use.
+DCS_TR_ID='[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}'
+DCS_TR_SESSION="^[^/]+/${DCS_TR_ID}\\.jsonl\$"
+DCS_TR_SUBAGENT="^[^/]+/${DCS_TR_ID}/subagents/([^/]+/)*agent-[0-9A-Za-z_-]+\\.jsonl\$"
+dcs_is_transcript() { # <path relative to ~/.claude/projects>
+  [[ "$1" =~ $DCS_TR_SESSION ]] || [[ "$1" =~ $DCS_TR_SUBAGENT ]]
+}
+
+# Every file under ~/.claude/projects, split: transcripts into <transcripts>, everything else into
+# <others>, so the two kinds sharing the folder each size their own part and none twice. Sets
+# DCS_WHY when find could not read all of it, which makes both figures lower bounds.
+dcs_projects_split() { # <transcripts out> <others out>
+  local P="$HOME/.claude/projects" f rc
+  : > "$1"; : > "$2"; DCS_WHY=""
+  [ -d "$P" ] || return 0
+  find "$P" -type f -print > "$DCS_WORK/ps.found" 2> "$DCS_WORK/ps.err"; rc=$?
+  if [ -s "$DCS_WORK/ps.err" ]; then DCS_WHY="part of ~/.claude/projects could not be read ($(awk 'NR == 1' "$DCS_WORK/ps.err"))"
+  elif [ "$rc" -ne 0 ]; then DCS_WHY="find exited $rc reading ~/.claude/projects"; fi
+  # Each list opened once for the whole loop, never once per file: the folder holds tens of thousands.
+  while IFS= read -r f; do
+    case "$f" in
+      *.jsonl) if dcs_is_transcript "${f#"$P/"}"; then printf '%s\n' "$f" >&3; else printf '%s\n' "$f" >&4; fi ;;
+      *) printf '%s\n' "$f" >&4 ;;
+    esac
+  done < "$DCS_WORK/ps.found" 3>> "$1" 4>> "$2"
+  rm -f "$DCS_WORK/ps.found" "$DCS_WORK/ps.err"
+}
 # Prints every folder at or beneath the paths listed in <file> that the walk's test (DCS_DL) says
 # iCloud keeps only in the cloud, never going into one. One find per 200 paths, never one per path.
 dcs_dl_beneath() { # <file of paths>
@@ -362,6 +440,19 @@ dcs_floor_ref() {
   [ -n "$stamp" ] || { DCS_WHY="date could not write $then as a time"; return 1; }
   touch -t "$stamp" "$f" 2>/dev/null || { DCS_WHY="touch could not write $f"; return 1; }
   DCS_FLOOR_REF="$f"
+}
+
+# Sets DCS_UT to the user temp folder's physical path, or DCS_UT_WHY to why it is not known. Outside
+# test mode the folder is TMPDIR only when it is under /private/var/folders; otherwise which folder is
+# the user's is not known. The one reading of it, for every kind that reads that folder (#3235).
+dcs_user_temp() {
+  DCS_UT=""; DCS_UT_WHY=""
+  [ -n "${TMPDIR:-}" ] || { DCS_UT_WHY="TMPDIR is not set, so the user temp folder is not known"; return; }
+  DCS_UT="$(CDPATH= cd -P "$TMPDIR" 2>/dev/null && pwd -P)" || DCS_UT=""
+  [ -n "$DCS_UT" ] || { DCS_UT_WHY="the user temp folder $TMPDIR could not be read"; return; }
+  if [ -z "$DCS_TEST_ROOT" ]; then
+    case "$DCS_UT" in /private/var/folders/?*) ;; *) DCS_UT_WHY="TMPDIR is $TMPDIR, not a folder under /var/folders, so the user temp folder is not known"; DCS_UT=""; return ;; esac
+  fi
 }
 
 # Physical path of a folder, or of a file's folder plus its name.

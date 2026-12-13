@@ -25,7 +25,7 @@ webhook and an HTTP 503 are, and they have never seen your code.
 | 2. One sentence | The one fact that neither the first line nor the error block carries: a cause, or a next step that is specific. Empty on most alerts. Slots 1 and 2 together come to 200 characters at most. |
 | 3. List | The affected things, one per line, up to 5 lines, then `and N more`. |
 | 4. Error block | What the other system answered, as it sent it, in one code block of up to 500 characters cut on a word boundary. |
-| 5. Link | The last line: a link straight to the failed thing, labelled with a verb and the thing it opens (`View run`, `Open sync page`). When the reader has to open several pages to fix it, each listed thing links its own page instead, or more closing lines do. |
+| 5. Link | The last line: a link straight to the failed thing, labeled with a verb and the thing it opens (`View run`, `Open sync page`). When the reader opens each listed thing's own page to fix it, each listed thing that has one links it on its list line instead (one link or several), or more closing lines do. |
 
 A brief usually holds more facts than the message has slots. Fill the slots, and the message is
 finished: every other fact (what it means for customers, how the check decides, when it posts
@@ -122,6 +122,35 @@ the bot that posts, which already tells the reader which app is speaking. Exit 0
 `FAIL` line names the rule and what it measured, so fix that and run it again. The checker cannot
 tell whether the first line is true, whether the link opens the failed thing, or whether the
 problem is urgent: read the rendered message once for those.
+
+## Show Dan the message before its wording merges
+
+Dan, 2026-11-30: "for all slack posts in all projects, I want to see a rendering, almost like
+/design-rounds . in fact maybe exactly like that" (claude-config#3971). He asked for a wording
+change from the first drawing he was shown, which the same text in a picker preview had not drawn
+out of him.
+
+So before a change that adds or rewords a message code posts to Slack merges, Dan is shown every
+message that change can post, drawn as Slack shows it, and chooses the wording by picker once the
+page is open. The drawing is the Slack kind of design round (`design-rounds`, "Rounds about a Slack
+message"): a spec with `"screen": "slack"`, one tab per message or per wording, and a builder that
+hands the drawing the payload the code sends.
+
+- **Build each message from the values the code produces**, never retyped: run the code that words
+  the message (or its test) with the longest values it can produce, and put the payload it returns
+  in the round, text or blocks as it sends them. A retyped message is a second copy, and the copy
+  is what gets approved.
+- **Blocks are not drawn yet** (claude-config#4343). A message sent with blocks shows its text, when it
+  has any, and a line counting its blocks, so tell Dan, when the page opens, that the round does not show that
+  message as Slack will.
+- **Every message the change can post gets a tab**: each kind, each state (the alert, its reminder,
+  its recovery), and an empty or longest case where the wording changes with it.
+- **Run the checker first.** A message that fails `check_alert.py` is fixed before it is drawn.
+- **Never a saved copy of the real channel.** It carries other people's names and whatever customers
+  were being discussed, and it was 85 MB the one time it was tried. The drawing shows the channel's
+  name, the app and the message, and nothing else.
+- The round closes as every round does: the picker of its tabs, read from the picker file the tool
+  writes, then "Is this design settled?".
 
 ## A project's record
 

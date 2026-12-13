@@ -1,0 +1,5 @@
+// Copy this file to Local.xcconfig beside it, which git ignores, and fill in the team id Xcode shows
+// under Settings, Accounts. Never put the team id in any other file: the repository is public, and
+// tools/scan-account-limits-app.sh fails on a DEVELOPMENT_TEAM with a value anywhere it can see.
+
+DEVELOPMENT_TEAM =

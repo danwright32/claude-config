@@ -1,0 +1,156 @@
+/* How a Slack message looks, on Slack's light and dark themes, for screens/slack.js.
+
+   Every class is prefixed slack-, so a round's own stylesheet cannot collide with it; a round
+   whose variable IS part of Slack's look overrides a rule here in its own stylesheet, which comes
+   after. Each pane sets its own color scheme and every color is a light and dark pair read from
+   the pane, so the two themes can never drift apart rule by rule. */
+
+.slack-round {
+  font-family: "Slack-Lato", Lato, -apple-system, BlinkMacSystemFont, "Segoe UI", "Helvetica Neue", Helvetica, Arial, sans-serif;
+  font-size: 15px;
+  line-height: 22px;
+  text-align: left;
+  font-variant-ligatures: common-ligatures;
+  -webkit-font-smoothing: antialiased;
+}
+.slack-round *, .slack-round *::before { box-sizing: border-box; }
+
+.slack-pane {
+  --slack-surface: light-dark(#ffffff, #1a1d21);
+  --slack-text: light-dark(#1d1c1d, #d1d2d3);
+  --slack-quiet: light-dark(#616061, #ababad);
+  --slack-line: light-dark(rgba(29, 28, 29, 0.13), rgba(209, 210, 211, 0.13));
+  --slack-link: light-dark(#1264a3, #1d9bd1);
+  --slack-code-text: light-dark(#c01343, #e8912d);
+  --slack-wash: light-dark(rgba(29, 28, 29, 0.04), rgba(232, 232, 232, 0.04));
+  --slack-badge: light-dark(rgba(29, 28, 29, 0.13), rgba(232, 232, 232, 0.13));
+  --slack-badge-text: light-dark(rgba(29, 28, 29, 0.7), rgba(232, 232, 232, 0.7));
+  --slack-mention: light-dark(rgba(29, 155, 209, 0.1), rgba(29, 155, 209, 0.2));
+  --slack-quote-bar: light-dark(#dddddd, #35373b);
+  --slack-standin: light-dark(#868686, #696b6f);
+  background: var(--slack-surface);
+  color: var(--slack-text);
+}
+.slack-pane.slack-light { color-scheme: only light; }
+.slack-pane.slack-dark { color-scheme: only dark; }
+
+/* The bar naming the channel. */
+.slack-channel-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 49px;
+  padding: 0 20px;
+  border-bottom: 1px solid var(--slack-line);
+  font-size: 18px;
+  font-weight: 900;
+  line-height: 24px;
+}
+.slack-hash { color: var(--slack-quiet); font-weight: 400; }
+.slack-channel-name { min-width: 0; overflow-wrap: anywhere; }
+
+.slack-messages { padding: 12px 0 20px; }
+
+/* One message: the sender's picture, then its name, mark and time over what it said. */
+.slack-message {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr);
+  column-gap: 8px;
+  padding: 8px 20px;
+}
+.slack-avatar {
+  display: block;
+  width: 36px;
+  height: 36px;
+  margin-top: 3px;
+  border-radius: 4px;
+  object-fit: cover;
+}
+.slack-avatar-standin {
+  display: grid;
+  place-items: center;
+  background: var(--slack-standin);
+  color: #ffffff;
+  font-size: 17px;
+  font-weight: 900;
+}
+.slack-message-head { display: flex; flex-wrap: wrap; align-items: baseline; }
+.slack-sender { font-weight: 900; overflow-wrap: anywhere; }
+.slack-app-badge {
+  align-self: center;
+  margin-left: 4px;
+  padding: 1px 3px;
+  border-radius: 2px;
+  background: var(--slack-badge);
+  color: var(--slack-badge-text);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 12px;
+}
+.slack-time { margin-left: 8px; color: var(--slack-quiet); font-size: 12px; }
+
+/* What the message says. Line breaks are the ones that were sent. */
+.slack-body { white-space: pre-wrap; overflow-wrap: anywhere; }
+.slack-body b { font-weight: 700; }
+.slack-body i { font-style: italic; }
+.slack-body s { text-decoration: line-through; }
+.slack-link { color: var(--slack-link); text-decoration: none; }
+.slack-link:hover { text-decoration: underline; }
+.slack-mention {
+  padding: 0 2px 1px;
+  border-radius: 3px;
+  background: var(--slack-mention);
+  color: var(--slack-link);
+}
+.slack-emoji { font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif; }
+.slack-code, .slack-codeblock {
+  border: 1px solid var(--slack-line);
+  background: var(--slack-wash);
+  font-family: Monaco, Menlo, Consolas, "Courier New", monospace;
+  font-size: 12px;
+  font-variant-ligatures: none;
+}
+.slack-code { padding: 2px 3px 1px; border-radius: 3px; color: var(--slack-code-text); line-height: 1.5; }
+.slack-codeblock {
+  display: block;
+  margin: 4px 0;
+  padding: 8px;
+  border-radius: 4px;
+  color: var(--slack-text);
+  line-height: 18px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.slack-codeblock .slack-code { padding: 0; border: 0; background: none; color: inherit; }
+.slack-quote { position: relative; margin: 4px 0; padding-left: 16px; }
+.slack-quote::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 4px;
+  border-radius: 8px;
+  background: var(--slack-quote-bar);
+}
+
+/* What the drawing says itself, where Slack would show something it does not draw: the line inside
+   a message sent with blocks, and the strip under both themes. Both are the same warm paper on
+   either theme, and the line is dashed, so neither can be taken for part of Slack. */
+.slack-undrawn, .slack-notes {
+  background: #f6f3ee;
+  color: #3d342e;
+  color-scheme: only light;
+  font-size: 13px;
+  line-height: 19px;
+}
+.slack-undrawn {
+  width: fit-content;
+  max-width: 100%;
+  margin: 4px 0;
+  padding: 4px 10px;
+  border: 1px dashed #a3978a;
+  border-radius: 4px;
+  white-space: normal;
+}
+.slack-notes { padding: 12px 20px 14px; border-top: 1px solid #e3ddd3; }
+.slack-notes-title { margin: 0 0 4px; font-weight: 700; }
+.slack-notes ul { margin: 0; padding-left: 18px; }

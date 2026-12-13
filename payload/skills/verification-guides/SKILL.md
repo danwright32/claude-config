@@ -33,7 +33,7 @@ starts and stops serve is [scripts/run_session.py](scripts/run_session.py). Both
 | `commands.drive` | The project's drive helper. Called with the arguments the runner passes, and with `VERIFICATION_URL` (when the run serves), `VERIFICATION_AREA`, `VERIFICATION_WORKTREE` and `VERIFICATION_RECEIPT_DIR` set; it saves screenshots into `VERIFICATION_RECEIPT_DIR`. |
 | `commands.stamp` | Optional. Prints the commit the SERVED build reports (a `/__build` route, a footer). Recorded as the receipt's `build_stamp`; the merge check wants it to equal the head SHA. |
 | `commands.native_shot` | Required when any screen is native, else absent. Runs the offscreen test that photographs one native screen, from the checkout root, with the shot named in `VERIFICATION_SHOT_*` (below). |
-| `timeouts` | Optional seconds: `ready_s` 300, `ready_interval_s` 2, `max_run_s` 3600 (the run's deadline, longer than `ready_s`), `stop_s` 60, `egress_s` 30 (how long the egress monitor's canary may take to show up, at the start and at the end). |
+| `timeouts` | Optional seconds: `ready_s` 300, `ready_interval_s` 2, `max_run_s` 3600 (the run's deadline, longer than `ready_s`), `stop_s` 60, `egress_s` 30 (how long each of the egress monitor's canaries may take to show up, at the start and at the end). |
 | `egress` | Optional `{"allow": [<host>, ...]}`: the hosts serve and the drive helper may reach during a run, as bare host names or IP addresses (no scheme, port, path or wildcard). `127.0.0.1`, `localhost` and `::1` are always allowed, and by default nothing else is. A run's egress verdict is `clean` only when nothing outside this list was reached. |
 | `areas` | A list of `{"name", "guide", "owns", "screens"}`: a lower case hyphenated name, the guide's repository path, the glob patterns of the files the area owns, and optionally the screens its pull requests are pictured at (below). |
 | `exempt` | A list of `{"glob", "why"}`: files no area verifies, each with its reason. |
@@ -74,7 +74,11 @@ each and the touched areas out, exit 7 on any unowned or ambiguous file.
 
 A guide, `.claude/verification/guides/<area>.md`, follows [guide-template.md](guide-template.md):
 the sections Roles, Reach, State setup, Checks and Known traps, with three to six checks written
-`- [C1] <one sentence>`. `verification.py guide check <guide>` refuses any other shape.
+`- [C1] <one sentence>`. That is a by hand guide. A model check guide, for a rule about the order
+things happen in, follows [model-check-template.md](model-check-template.md) instead (Model check
+guides, below). A guide is one kind or the other by its sections, the way a screen is web or native
+by its keys: a guide with sections of both is refused as `guide-mixed-kinds`.
+`verification.py guide check <guide>` refuses any other shape and prints the guide's `kind`.
 
 The run record is one fenced block per area in the run's PR comment, under a table a person reads.
 It is rendered by `verification.py record render`, never typed. Render also keeps a fingerprint of
@@ -114,11 +118,25 @@ receipt folder holds screenshots of private apps. Beside it are the screenshots,
 of every record `record render` wrote from this run, which the merge check matches the posted
 record against), and the copies of areas.json and the guides the run used. It records the machine, the head and the commit checked out, when serve
 started, became ready and stopped and why (`stop`, `ready_failed`, `serve_exited`, `deadline`,
-`recovered`, `start_failed`, `start_error`, `start_interrupted`, `supervisor_error`), the build
+`recovered`, `start_failed`, `start_error`, `start_interrupted`, `supervisor_error`, and
+`caller_gone`, which only a run started with a lifeline, as the tests start theirs, can record), the build
 stamp, and `egress` (below). The three `start_` reasons mean setup failed before serve started, and
 `worktree_removed` says whether the worktree went: `start_failed` a named refusal, `start_error` any other error (a full disk, a
 failed copy), `start_interrupted` an interrupt. `stop_detail` carries the error itself and any
-cleanup step that also failed, which `start` reports too, as `start-cleanup-failed`.
+cleanup step that also failed, which `start` reports too, as `start-cleanup-failed`. A stop that
+could not finish is cut off (a killed serve that could not be collected, or a run whose caller was
+gone and whose stop was still going after the longest a working stop can take): `stop_detail` then
+says the run was cut off and why, and `egress` reads `unmeasured`, never a verdict. `recovered`
+means `stop` found the supervisor gone with no ending recorded. `stop` then ends the run's process
+groups by the numbers in the receipt only if the supervisor was killed outright before it began to
+end them itself, which the file `recover-by-receipt` beside the receipt says for as long as it is
+there. Once the supervisor has removed that file, `stop` signals nothing, because those numbers may
+by then be another program's: `stop_detail` names the groups it did not signal, and anything left
+of the run under them may still be running. Where one of those groups was serve's, `stop` exits 8
+with `serve-unconfirmed`, as it does for a run that was cut off with serve's group not signaled
+or not read, and for an ordinary stop whose `ps` failed or could not be started, which kills
+serve's group without listing it and records `egress` as `unmeasured` where the monitor would have
+said clean: nothing has checked that the app is gone or its port free, so look before the next run.
 
 The receipt's `egress` is the verdict of the egress monitor, [scripts/egress.py](scripts/egress.py),
 which the run's supervisor starts before serve and settles after serve's whole process group is
@@ -130,13 +148,61 @@ proves the stream live at the start and again at the end. The field holds `verdi
 `allowed_hosts`, `destinations` (each `{address, port, reports, processes, allowed}`) and
 `unnamed` (connections whose address was never read, each with `name_error`: null when the
 connection closed before lsof could read it, else why lsof could not). `clean` means the monitor
-was proved live for the whole run and every destination was allowed; `not-clean` names what was
-reached, and an unnamed connection is never clean; `unmeasured` gives the reason the monitor could
-not see (not a Mac, `sandbox-exec` missing or refused, the canary never reported, the supervisor
+was proved live for the whole run, every report it asked for itself arrived, and every destination
+was allowed; `not-clean` names what was reached, and an unnamed connection is never clean;
+`unmeasured` gives the reason the monitor could not see (not a Mac, `sandbox-exec` missing or
+refused, the canary never reported, a report the monitor asked for never arrived, the supervisor
 killed). A request body or header is never recorded: the monitor never sees one. Two limits,
 stated: a serve or drive helper that applies its own macOS sandbox fails under this one, which
 shows as serve stopping, and the kernel collapses repeated reports, so `reports` is a lower bound.
-`egress.jsonl` beside the receipt is the monitor's own log of every report as it arrived.
+`egress.jsonl` beside the receipt is the monitor's own log of every report as it arrived, and of
+every canary and test connection as it was made.
+
+A Mac may not write every report it is asked for (#3576). Measured on macOS 26.6.2 on 2026-11-24:
+in each window of about a minute the kernel did not write 8 of the reports for programs not
+signed by Apple (node, a Homebrew python, the helper browser: the ordinary serve and drive
+helper), usually the first 8, so a serve that connected out a few times a minute went wholly
+unreported and the run read `clean`. The monitor cannot see a report that was never written, so it asks for reports of
+its own and counts them. It copies `/bin/bash` into the receipt folder, signs the copy ad hoc with
+`codesign` (so it is a program not signed by Apple, with no compiler needed), and has that beat
+program make a test connection of the canary's kind before the first canary, about once a second
+for the whole run, and once more after serve is gone; the copy is removed when the run stops.
+The receipt's `egress` records what was asked for and what came back: `beats` (`fired`,
+`reported`, the first 20 `unreported`, and `failure` when the beat program could not be made or
+run, or ended badly), `canaries` (`fired`, `seen`) and `attach` (the canaries that show the stream
+is attached before anything is counted). One test connection or canary that was never reported
+makes the run `unmeasured`, saying that this Mac did not report every connection it was asked to,
+and so does a beat program that could not be made or started, or that ended badly: the monitor
+reads its exit status when it stops, and one that had ended by itself before the run was over,
+that exited non zero, or that had to be killed makes the run `unmeasured` with that reason
+(`egress.jsonl` records every ending as `beat-ended`). A connection that was seen outside the
+allowed hosts still reads `not-clean`, with the gap said beside it.
+
+Test connections are also made where the heartbeat alone leaves a stretch open: one right before
+serve is started and one right after, and one right before each drive call's helper starts and one
+right after it ends. The kernel's limit on reports is one for the whole Mac, so every monitor also
+writes each test connection and canary it makes, and each report of one, to a ledger every run on
+the Mac shares (`~/.claude-verification/egress-ledger`, one file a run, removed a day after its
+last line; `VERIFICATION_HOME` does not move it). A run reads `unmeasured` when a test connection
+around one of its drive calls was never reported or could not be made, when a drive call has none
+after it (its helper was still running when the run ended, `drive` was killed, or `drives.jsonl`
+logs more calls than the ledger closes), when another
+run's test connection made while this run measured was never reported, or when the ledger could
+not be written or read. The receipt records it as `egress.ledger`: `drive_beats` (`fired`,
+`reported`, `unmade`, `unclosed`, `failure`), `other_runs` (`runs`, `unreported`, the receipt ids
+they came `from`, `failure`) and `failure`.
+
+So on a Mac that withholds reports this check cannot be relied on for a clean reading, and in
+`block` mode a pull request that needs an area's run cannot merge on a receipt from that Mac,
+until the monitor refuses every host the project has not allowed instead of watching for them
+(#3576, not built). A Mac that reports everything reads as before. Three things are not covered,
+stated: a run on a withholding Mac that starts and ends after a window's withheld reports are
+spent (a second run within the minute) can still read `clean`, with every one of its test
+connections reported; a window whose withheld reports all fall on connections by serve or the
+drive helper, between two test connections, leaves no test connection unreported; and a report
+withheld from a program that is no verification run's, or from a run whose monitor predates the
+ledger, is seen by nobody.
+Whether the work MacBook or another macOS version withholds reports is not established.
 
 ## CREATE
 
@@ -221,6 +287,8 @@ The runner's brief:
 >    For `guide`, write the new check and why. Judge every done when item too.
 > 5. Stop, always, also when something above failed:
 >    `python3 ~/.claude/skills/verification-guides/scripts/run_session.py stop <receipt id>`.
+>    When `stop` exits non zero, report its refusal word for word in your hand back and start no
+>    further run: the app may still be running and holding its port.
 > 6. Write the draft `{"receipt_id", "nonce", "areas": [{"area", "checks": [{"id", "result", "note", "blame"}], "done_when": [{"id", "result", "note"}], "screenshots", "guide_edits": [{"check_id", "new", "why"}]}]}`
 >    to `<scratchpad>/verify-<n>/draft.json`, render it with
 >    `python3 ~/.claude/skills/verification-guides/scripts/verification.py record render --pr-body <scratchpad>/verify-<n>/body.md < <scratchpad>/verify-<n>/draft.json > <scratchpad>/verify-<n>/comment.md`,
@@ -277,6 +345,101 @@ If the runner ends without stopping, `run_session.py stop <receipt id>` from the
 stops serve, runs the project's stop command and removes the worktree; the run's deadline does the
 same unattended.
 
+## Model check guides
+
+A by hand guide checks what a person sees. Some rules are about the order things happen in: a
+retry after a slow reply, a timeout that fires while the reply is on its way, two requests for one
+record at once. No screen shows those, and a test covers only the orders somebody thought to write.
+A model check writes the code's steps down as a small TLA+ model and has the TLC checker try every
+order they can happen in, against rules Dan approved. A rule about every input to a calculation is
+not this kind: that is a property test (claude-config#3450).
+
+What one cost, measured once on 2026-11-22 in a work repository (#3471): one agent, about 376,000
+tokens and 35 minutes, 61 checker runs, on one defect where an update to an outside system could be
+delivered twice after a slow reply. It reproduced that defect, ruled out two of three proposed
+fixes and found a gap a code read had missed. One sample: say the cost when proposing one, since
+the agent is paid.
+
+The guide is the guide of an area like any other: areas.json lists it, the area's `owns` patterns
+are the files the model was written from, and `bucket` finds it touched as it finds any area. Its
+`## Last checked` section records the commit it was last checked against and the result.
+`verification.py guide stale <areas.json> <area> [--repo <checkout>]` lists the owned files changed
+since that commit, committed or not (a new file git ignores is left out), and exits 9
+(`guide-stale`) when there are any or the guide says `never`, so a change to those files means
+running it again; 3 (`commit-missing`) when the checkout lacks the commit. A model check area is
+never served or driven: leave it out of the runner's `--areas`, and run it by the steps below
+instead.
+
+When a plan's `Must always be true` list ([../milestone/MUST-ALWAYS-BE-TRUE.md](../milestone/MUST-ALWAYS-BE-TRUE.md),
+claude-config#3457) holds a rule about order that nothing keeps true yet, the session offers a model
+check for it by AskUserQuestion picker. Offered, never required: whether a plan must name one is
+Dan's open question on #3471. The guide keeps the plan's rule numbers, and once it exists the plan's
+rule names it as a `model check`, by the guide's path.
+
+### The tools
+
+A model check needs a Java runtime and the TLA+ tools jar (`tla2tools.jar`). Before anything else:
+
+    python3 ~/.claude/skills/verification-guides/scripts/model_tools.py check
+
+Exit 0 with `"ready": true` means java starts and the jar's SHA-256 equals the 64 hex characters
+recorded beside it (`<jar>.sha256`), and nothing more: the script compares the jar with that file
+and cannot tell where either came from. Any other exit means the model check could not run, with
+one `verification: model-tools-<kind>:` line per reason: never report that as a pass, and never
+fall back to reasoning about orders by hand and calling it checked.
+
+On first use the tools are absent. Installing them is an asked step, for two reasons: it downloads
+and installs software on Dan's Mac, and it decides what the jar is trusted against. Ask him by
+AskUserQuestion picker first, naming what goes where (a Java runtime, and the jar from the TLA+
+project's own release page into `~/.claude-verification/tools/`, outside `~/.claude`, so the sync
+never carries it) and what would be written into `tla2tools.jar.sha256`. The TLA+ project's release
+notes give a SHA-1 for the files of some releases and a SHA-256 for none: of its five newest
+releases, v1.8.0, v1.7.4 and v1.7.2 had a SHA-1 and v1.7.3 and rolling had none. For the two newest
+(v1.8.0 and rolling) GitHub shows a SHA-256 digest of its own beside each file, worked out by
+GitHub when the file was uploaded and not by the project. All of that was read from GitHub on
+2026-11-29, and it differs from one release to the next, so read the release being installed. A
+SHA-1 in the record is refused as `model-tools-unverified`, and so is GitHub's digest with its
+`sha256:` prefix left on. A SHA-256 the session computes from the file it has just downloaded
+proves nothing, because it matches whatever arrived: never write that into the record and call the
+jar verified. Which of these, if any, the jar is trusted against is Dan's decision. Dan decides what
+to trust (#3471); until he has, the record stays unwritten and the model check could not run.
+
+### The steps, in order
+
+The agent doing a model check is held to each step, and says in its report which it did.
+
+1. **Rules first.** Write each rule as one sentence in the words a user of the feature would use,
+   with its good outcome (what must still be able to happen beside it), and one line on what the
+   rules leave out. Take them from the plan's list when there is one. Each rule is approved by Dan,
+   one sentence at a time, before anything is modeled: ask with AskUserQuestion, show him what the
+   rules leave out in the same question, and wait for his answer. If Dan is asleep or away (sleep
+   mode is on), the session holds the question for his return, writes nothing modeled, and goes
+   on with other work: it never picks for him, and silence is never approval. His approval date
+   goes on each rule's `Approved by Dan:` line.
+2. **The model is written from the code**, read at the commit being checked, never from an issue,
+   a plan or a memory of how it works. Each step in the model names the file and function it stands
+   for in `## Model`, and every bound the model sets is written beside what the code allows.
+3. **Each rule is shown not to pass emptily.** For every rule, check that its good outcome can
+   happen in the model (state its opposite as a rule and see the checker break it). A rule that
+   holds in a model where nothing happens proves nothing; fix the model.
+4. **A known defect must fail first.** Where a defect is known, the model of today's code must
+   fail the rule it breaks before any fix is modeled. A model of broken code that passes is a
+   wrong model: fix the model, never the rule.
+5. **Each proposed fix is checked**, one model per fix. Each fix that passes is then broken on
+   purpose (take out the part that is meant to matter) and the check must fail; a fix that passes
+   both ways is not proved.
+6. **No rule is loosened to get a pass**: not its sentence, not a bound made smaller than the code
+   allows, not a step left out. A rule that needs changing goes back to Dan as step 1.
+7. **The shortest failing path is reported in plain words**: numbered steps of what happens (the
+   update is sent, the reply is slow, the retry fires), never a dump of the checker's states.
+8. **Record it.** Write the commit and the result under `## Last checked` in the same pull request,
+   and run `verification.py guide check` on the guide.
+
+### Where it came from
+
+The steps above are adapted, in our own words, from the `create-formal-verification-skill` skill in
+the pstack plugin (MIT license), first tried on 2026-11-22 (#3471). No text of it is copied here.
+
 ## The merge check
 
 `hooks/require-verification-run.sh` (claude-config#1529) judges every merge in a repository whose
@@ -285,8 +448,11 @@ pull request's BASE commit holds `.claude/verification/areas.json`, through
 `verification.py`. It reads areas.json and the guides from the base commit, so a pull request
 cannot change what judges it: a new file needs an owner merged first, and a guide the pull request
 edits counts only once it has merged. A merge passes when every changed file lands in exactly one
-bucket and each touched area's newest record at the head (or at an earlier commit whose later
-changes, in the pull request's own files, leave the area alone) passes every check and done when
+bucket and each touched area's newest record at the head (or at an earlier commit since which the
+pull request's own patch leaves the area alone; a file the base branch alone changed, merged into
+the branch since, does not count, claude-config#3574, and a file the pull request changed at the
+run and no longer changes makes the record stale whichever area owns it, claude-config#3838)
+passes every check and done when
 item, with its receipt on the merging machine showing serve stopped, a clean egress verdict, a
 build stamp equal to the record's commit, and a successful drive call for the area, and the record
 exactly as `record render` wrote it from that receipt (its fingerprint in `rendered.jsonl`). The
@@ -300,7 +466,10 @@ the repository to `block`. The override is `ALLOW_UNVERIFIED_MERGE=1 <the same c
 The same check judges the pictures (claude-config#2516), under `screenshots.mode` rather than
 `mode`. For a UI pull request it names, by area, screen, side, width and theme, every picture the
 body's `## Screenshots` block lacks, and refuses a block that is missing, malformed, edited after
-render, stale (taken before a later change to a pictured area), linking a file the branch does not
+render, stale (taken before a later change of the pull request's own to a pictured area, taking
+back a change the pictures show included; whose change a file of a pictured area was is told by
+the rules a run record is held to, so a merge of the base branch alone does not make them stale,
+claude-config#3838), linking a file the branch does not
 hold, or showing pictures of a seed not declared synthetic in a public repository. In `warn` the
 merge is allowed and the verdict reaches the session even when the run records pass in `block`;
 the screenshot kinds are added to the warn tally. The block switch is present and off: a project
@@ -318,3 +487,10 @@ These are what the merge check expects that nothing here can supply yet, said ra
   (shoot_web.mjs for a route, shoot_native.py for a native screen).
 - **The native app's frame list.** The camera ships here (native/VerificationShot.swift); each
   native app's test supplies its frames.
+- **A model check's record.** The merge check reads no model check guide's `## Last checked`, and
+  no run record verifies a model check area, because a served run checks no model. So the merge
+  check refuses the area as `model-check-area` whatever record the pull request carries: the guide
+  on the base branch decides the kind, and a pull request that rewrites that guide as a by hand
+  guide is judged by the guide it found, not the one it wrote. A pull request touching one is
+  reported as unverified in `warn`, and in `block` it merges only on the deliberate override
+  (#3471).

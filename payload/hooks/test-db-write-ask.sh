@@ -327,6 +327,14 @@ expect_bash "--command= with a select, its output redirected and piped" none 'ps
 expect_bash "two -c, the second a write" ask 'psql -c "select 1" -c "truncate runs"'
 expect_bash "an assignment, cd and sudo in front" ask 'cd /srv && PGPASSWORD=x sudo -u postgres psql -c "drop table runs"'
 expect_bash "inside bash -c" ask "bash -c 'psql -c \"delete from runs\"'"
+# A heredoc a shell reads its commands from runs each line of its body (claude-config#4497).
+expect_bash "inside a quoted heredoc to bash" ask "bash <<'EOF'"$'\npsql -c "delete from runs"\nEOF'
+expect_bash "inside an unquoted heredoc to bash" ask 'bash <<EOF'$'\npsql -c "delete from runs"\nEOF'
+expect_bash "inside a quoted heredoc to sh" ask "sh <<'EOF'"$'\npsql -c "delete from runs"\nEOF'
+expect_bash "inside an unquoted heredoc to zsh" ask 'zsh <<EOF'$'\npsql -c "delete from runs"\nEOF'
+expect_bash "inside a quoted heredoc to cat piped to bash" ask "cat <<'EOF' | bash"$'\npsql -c "delete from runs"\nEOF'
+expect_bash "inside a heredoc to bash, a select" none "bash <<'EOF'"$'\npsql -c "select 1"\nEOF'
+expect_bash "inside a heredoc to cat alone, which runs nothing" none "cat <<'EOF'"$'\npsql -c "delete from runs"\nEOF'
 expect_bash "inside a substitution" ask 'n="$(psql -Atc "delete from runs returning 1")"'
 expect_bash "after then, in an if" ask 'if true; then psql -c "alter table runs add column x int"; fi'
 expect_bash "through docker exec, a write" ask 'docker exec -i supabase_db psql -U postgres -c "update runs set note = 1"'
@@ -752,6 +760,24 @@ print(" ".join(sorted(w for w in m.asked_words() if not any(s in w.lower() for s
 PY
 )"
 [ -z "$unscreened" ] && check "every client, tool and key the classifier knows holds a screen word" ok || check "every client, tool and key the classifier knows holds a screen word" "not screened: $unscreened"
+
+# A reader whose read_crudely() fails has not read every command, so the call is taken as one it
+# may have left a command out of (claude-config#4507), as lib/agent-overrides.py takes it.
+IFS= read -r -d '' failed_read_prog <<'PY' || true
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("db_write_calls_shared", sys.argv[1])
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+class Failing:
+    def read_crudely(self, s, cwd=""):
+        raise RuntimeError("stand in")
+try:
+    print(m.read_crudely("psql -c 'select 1'", Failing(), ""))
+except Exception as e:
+    print("raised " + type(e).__name__)
+PY
+failed_read="$(python3 -I -B -c "$failed_read_prog" "$DIR/lib/db-write-calls.py" </dev/null)"
+[ "$failed_read" = True ] && check "a reader whose read_crudely() fails counts as one that may leave a command out" ok || check "a reader whose read_crudely() fails counts as one that may leave a command out" "got $failed_read"
 
 # --- one Apply covers one migration (claude-config#2763) -----------------------------------------
 # Applying one migration through /db-apply was a dry run, a push and a read back, each asked about
@@ -1196,6 +1222,11 @@ shell_list "a commit that could add a new list in a subfolder is asked about" as
 rm -rf "$TESTP/app"
 shell_list "a commit naming a checkout held in a variable is asked about" ask 'git -C "$REPO" commit -m x'
 shell_list "a commit outside any checkout passes" none 'git commit -m x' "$APPLY"
+# A git folder or work tree the command sets, or adds to with +=, points git at a checkout this hook
+# does not read, so the commit is asked about wherever it is typed (claude-config#4873).
+shell_list "a commit with GIT_DIR set before git is asked about" ask "GIT_DIR=$TESTP/.git git commit -m x" "$APPLY"
+shell_list "a commit with GIT_DIR added to with += before git is asked about" ask "GIT_DIR+=$TESTP/.git git commit -m x" "$APPLY"
+shell_list "a commit with GIT_WORK_TREE added to with += behind another setting is asked about" ask "X4873=1 GIT_WORK_TREE+=$TESTP git commit -m x" "$APPLY"
 FRESH="$APPLY/fresh"; mkdir -p "$FRESH/.claude"; git -C "$FRESH" init -q
 printf 'liveprojectref000009\n' > "$FRESH/.claude/supabase-test-projects"; git -C "$FRESH" add -f .claude/supabase-test-projects
 shell_list "a first commit of a list holding a ref is asked about" ask 'git commit -m first' "$FRESH"
@@ -1355,6 +1386,11 @@ both "a heredoc query piped into python that opens a file is asked about" none a
 both "a query of a file no heredoc in the command wrote is asked about" none ask "$(apply_payload "$(scripted $'cat > @NOTES@/eight.sql <<EOF\nselect 1;\nEOF\nsupabase db query --linked -f '"$APPLY"$'/readback.sql')" "$PROJ" s1 "$NONE_T")"
 both "a heredoc query sent to the background is asked about" none ask "$(apply_payload "$(scripted $'cat > @NOTES@/nine.sql <<EOF\nselect 1;\nEOF\nsupabase db query --linked -f @NOTES@/nine.sql &')" "$PROJ" s1 "$NONE_T")"
 both "a folder held in a substitution is asked about" none ask "$(apply_payload "$(scripted $'D=$(mktemp -d); cat > "$D/ten.sql" <<EOF\nselect 1;\nEOF\nsupabase db query --linked -f "$D/ten.sql"')" "$PROJ" s1 "$NONE_T")"
+# A name added to with += holds another value than the one this reading keeps for it, so the file
+# the run reads is not the one the heredoc wrote (claude-config#4873).
+printf 'delete from runs;\n' > "$NOTES/thirtyx.sql"
+both "control: a file named through a variable the command sets is approved" allow none "$(apply_payload "$(scripted $'d=@NOTES@/thirty; cat > "$d.sql" <<EOF\nselect 1;\nEOF\nsupabase db query --linked -f "$d.sql"')" "$PROJ" s1 "$NONE_T")"
+both "#4873 a file named through a variable added to with += is asked about" none ask "$(apply_payload "$(scripted $'d=@NOTES@/thirty; cat > "$d.sql" <<EOF\nselect 1;\nEOF\nd+=x\nsupabase db query --linked -f "$d.sql"')" "$PROJ" s1 "$NONE_T")"
 printf 'delete from runs;\n' > "$NOTES/eleven.sql"
 both "a file already holding a write, which a failed heredoc would leave, is asked about" none ask "$(apply_payload "$(scripted $'cat > @NOTES@/eleven.sql <<EOF\nselect 1;\nEOF\nsupabase db query --linked -f @NOTES@/eleven.sql')" "$PROJ" s1 "$NONE_T")"
 both "a heredoc write to a file no query reads is asked about" none ask "$(apply_payload "$(scripted $'cat > @NOTES@/never-read.sql <<EOF\nselect 2;\nEOF\ncat > @NOTES@/thirteen.sql <<EOF\nselect 1;\nEOF\nsupabase db query --linked -f @NOTES@/thirteen.sql')" "$PROJ" s1 "$NONE_T")"

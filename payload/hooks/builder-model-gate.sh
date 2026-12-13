@@ -27,6 +27,12 @@
 # Plan, claude-code-guide, statusline-setup, plan-*). A fork is never refused: it ignores `model`
 # and runs on the session's own model, so asking it for one cannot be satisfied.
 #
+# THE BUILDER AGENT TYPE (claude-config#3389). A dispatch of the agent type named builder is a
+# builder by its type alone, with or without a worktree or a session line, and counts toward the
+# session being an orchestrating one. The type sets no model of its own (test-builder-type.sh holds
+# it to that), so a builder typed dispatch naming none would run on the session default exactly as
+# a general-purpose one does. This only adds refusals: nothing refused before is let through.
+#
 # Fails OPEN on a payload it cannot read, loudly, through a systemMessage (lib/hook-notice.sh):
 # Claude Code discards a PreToolUse hook's stderr on exit 0 (#1906).
 
@@ -45,6 +51,7 @@ import json, sys
 sys.stdout.reconfigure(errors="replace")
 ORCHESTRATING = 2  # earlier builder dispatches in this session that make it an orchestrating one
 RO = ("Explore", "Plan", "claude-code-guide", "statusline-setup")
+BUILDER_TYPE = "builder"  # the agent type skills/orchestrate/render-builder-type.py renders
 def is_builder(inp):
     t = inp.get("subagent_type") or ""
     p = inp.get("prompt") or ""
@@ -52,6 +59,8 @@ def is_builder(inp):
         return False
     if t == "fork" or t in RO or t.startswith("plan-"):
         return False
+    if t == BUILDER_TYPE:
+        return True
     return inp.get("isolation") == "worktree" or "Claude-Session:" in p
 try:
     d = json.loads(sys.stdin.buffer.read().decode("utf-8", "replace"))
@@ -75,51 +84,69 @@ if isinstance(model, str) and model.strip():
     print("allow"); sys.exit()
 # Only a session orchestrating builders is refused (Dan, 2026-11-13). Read only now, because the
 # transcript can run past 100 MB and every cheaper answer above has already been given.
-tp = d.get("transcript_path")
-if not isinstance(tp, str) or not tp:
-    print("unknown\tthe hook payload names no transcript_path"); sys.exit()
+# The shared reader says which file is the record of this session, from the payload alone. This
+# call is left out of the count where the record holds it, and is never looked for: Claude Code
+# can write it there after this hook has ended (claude-config#4585).
+import importlib.util, os, time
+sys.dont_write_bytecode = True  # no cache folder is left beside the hooks
+try:
+    spec =importlib.util.spec_from_file_location("session_record", os.path.join(sys.argv[1], "lib", "session_record.py"))
+    sr = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(sr)
+except Exception as e:
+    print("unknown\tlib/session_record.py beside the hook could not be loaded: " + type(e).__name__); sys.exit()
+try:
+    tp, session = sr.named(d)
+except sr.NotTied as e:
+    print("unknown\t" + str(e)); sys.exit()
 own = d.get("tool_use_id")
 earlier = 0
 # A deadline well inside the hook timeout of 10 seconds, after which the call is let through saying
 # so: a hook killed by its timeout is a failure, and onFailure block would refuse the call. The
 # 101 MB transcript of the busiest session took 0.08 seconds to scan, measured on 2026-11-13.
-import os, time
 try:
     budget = float(os.environ.get("BUILDER_MODEL_GATE_SCAN_SECONDS") or 5)
 except ValueError:
     budget = 5.0
 stop_at = time.monotonic() + budget
+record = sr.Record(tp, session)
+class Enough(Exception):
+    pass
+def count(number, raw):
+    global earlier
+    if time.monotonic() > stop_at:
+        print("unknown\treading the session transcript took longer than %g seconds" % budget); sys.exit()
+    if b"\"Agent\"" in raw:
+        try:
+            e = json.loads(raw.decode("utf-8", "replace"))
+        except ValueError:
+            e = None
+        c = (e.get("message") or {}).get("content") if isinstance(e, dict) and e.get("type") == "assistant" \
+            and isinstance(e.get("message"), dict) else None
+        for b in c if isinstance(c, list) else []:
+            if isinstance(b, dict) and b.get("type") == "tool_use" and b.get("name") == "Agent" \
+                    and b.get("id") != own and isinstance(b.get("input"), dict) and is_builder(b["input"]):
+                earlier += 1
+    # Once the record is known to belong to this session, no later line changes the answer.
+    if earlier >= ORCHESTRATING and record.tied:
+        raise Enough()
 try:
-    with open(tp, "rb") as f:
-        for raw in f:
-            if time.monotonic() > stop_at:
-                print("unknown\treading the session transcript took longer than %g seconds" % budget); sys.exit()
-            if b"\"Agent\"" not in raw:
-                continue
-            try:
-                e = json.loads(raw.decode("utf-8", "replace"))
-            except ValueError:
-                continue
-            if not isinstance(e, dict) or e.get("type") != "assistant":
-                continue
-            c = (e.get("message") or {}).get("content") if isinstance(e.get("message"), dict) else None
-            if not isinstance(c, list):
-                continue
-            for b in c:
-                if isinstance(b, dict) and b.get("type") == "tool_use" and b.get("name") == "Agent" \
-                        and b.get("id") != own and isinstance(b.get("input"), dict) and is_builder(b["input"]):
-                    earlier += 1
-            if earlier >= ORCHESTRATING:
-                break
+    try:
+        record.read(count)
+    except Enough:
+        pass
+    record.must_be_tied()
+except sr.NotTied as e:
+    print("unknown\t" + str(e)); sys.exit()
 except OSError as e:
     print("unknown\tthe session transcript could not be read: " + type(e).__name__); sys.exit()
 print("refuse" if earlier >= ORCHESTRATING else "allow")
-' 2>&1)"
+' "$HOOK_DIR" 2>&1)"
 
 case "$verdict" in
   allow) exit 0 ;;
   refuse)
-    echo "REFUSED: this builder dispatch names no model, so it would run on the session default with nothing said (claude-config#2027). Set model on the Agent call by the kind of task: \"sonnet\" only for work that needs no judgement (a rename or move that changes no behaviour, a comment or wording fix, tests for code that already exists); \"fable\" for design, security and compliance work; \"opus\" for everything else, a review fix that changes logic or behaviour included. The rule is in \"Which model a builder runs on\" in ~/.claude/skills/orchestrate/SKILL.md. To use another model for one brief, suggest it to Dan with the reason first." >&2
+    echo "REFUSED: this builder dispatch names no model, so it would run on the session default with nothing said (claude-config#2027). Set model on the Agent call by the kind of task: \"sonnet\" only for work that needs no judgement (a rename or move that changes no behaviour, a comment or wording fix, tests for code that already exists); \"fable\" for a change to what a design, security or compliance control decides or shows, and reviews of one; \"opus\" for everything else, a review fix that changes logic or behaviour included, and follow on work on such an item that changes neither (a red check, a flake, finishing a merge). The rule is in \"Which model a builder runs on\" in ~/.claude/skills/orchestrate/SKILL.md. To use another model for one brief, suggest it to Dan with the reason first." >&2
     exit 2
     ;;
   unreadable$'\t'*)

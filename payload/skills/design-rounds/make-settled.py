@@ -45,6 +45,10 @@ The spec, with paths resolved against the spec's own folder:
       "screen":   "email" | "document" | "new-product",   in place of "chrome", for a design with no
                                          product page around it: each frame is drawn alone at its own
                                          width (claude-config#1393)
+                | "slack",               for a message code posts to Slack: each frame carries the
+                                         shared drawing of screens/, with "project", the checkout
+                                         whose CLAUDE.md records the app that posts, and "app" where
+                                         it records more than one (claude-config#3971)
                 | "terminal",            for a Claude Code mod's design: each frame is the shared
                                          terminal alone, drawn as the switcher draws it, at the size
                                          its builder gives the window (claude-config#1413), which is
@@ -81,11 +85,21 @@ The spec, with paths resolved against the spec's own folder:
                                          refusal lists each with the entries that carry it (claude-config#2942)
       "notCarried": ["X3"],              with "frozenFrom" only: the source's exceptions Dan chose not to
                                          carry, or to carry onto some frames only
-      "idioms": ["what is an idiom of the medium rather than a decision"]   optional
+      "idioms": ["what is an idiom of the medium rather than a decision"],   optional
+      "howFar": {"offer": "<the offer's id>", "chose": "expected" | "ambitious"}
+              | {"none": "why this design had no how far to go round"}
+                                         the design's one round whose variable was how far to go, asked
+                                         as the job's bigger is better offer: the offer's id and the
+                                         direction Dan chose there, or the reason there was no such
+                                         round. Given, the page says it and carries it in a block the
+                                         bigger is better guard reads before it binds the pick to the
+                                         job (design_file.py --how-far). Required: a spec that leaves it
+                                         out is refused (claude-config#4183, #4185)
     }
 
 It writes NOTHING when it refuses, and refuses: a chrome that is not a captured one (no stand ins), a
-"screen" that is not one of the three kinds or the terminal, or one named beside a captured chrome,
+"screen" that is not in NO_PAGE_KINDS or the terminal, or one named beside a captured chrome, a
+Slack design naming no project or whose sender cannot be read (slack_app.py),
 "chromes" beside "chrome" or a "screen", a "chromes" that is empty, a chrome in it with no name, two
 sharing a name, or one no frame is drawn in, a frame naming a chrome the design does not hold, naming
 none in a design of several, or naming one in a design of one, a builder calling the terminal in a design that does not ask for it or declaring its name, a frame with
@@ -102,8 +116,10 @@ neither carried nor in "notCarried", a carried exception whose words, date, sour
 source's, that names a frame for a decision exception or a decision for a frame one, or that goes onto a
 frame of another width or a decision of that id saying something else, a "notCarried" that is not a list
 of ids, a "carriedFrom" or "notCarried" naming an exception the source does not hold, or given with no
-"frozenFrom", and an exception giving "carriedFromDesign" itself, which only this tool writes. Exit 2 with
-the reason.
+"frozenFrom", an exception giving "carriedFromDesign" itself, which only this tool writes, and a "howFar"
+that is left out, since the design would record neither its how far to go round nor a reason it had
+none, or that is not one of its two shapes (design_file.read_how_far says which part). Exit 2 with the
+reason.
 """
 import html
 import json
@@ -192,12 +208,17 @@ def main(argv):
         else:
             # The same reader as the switcher's, so a builder calling the terminal in a design that does
             # not ask for it is refused here as it is in the rounds, never drawn as a builder that threw.
-            chrome_frame.load_screen(kind, builder, builder_name)
+            drawing, drawing_styles = chrome_frame.load_screen(kind, builder, builder_name)
             if several:
                 chromes = chrome_frame.load_chromes(spec["chromes"], base)
                 chrome = None
             else:
                 chrome = chrome_frame.no_page(kind) if kind is not None else chrome_frame.load_chrome(spec.get("chrome"), base)
+            if kind == "slack":
+                # The kind that ships its own drawing (claude-config#3971): every frame carries it ahead
+                # of the builder, told who posts, as each option of its rounds did.
+                chrome["script"] = drawing + chrome_frame.slack_sender(chrome, spec, base)
+                chrome["styles"] = drawing_styles
     except chrome_frame.ChromeError as err:
         fail(str(err))
     styles = read(os.path.join(base, spec["styles"]), "styles") if spec.get("styles") else ""
@@ -275,6 +296,19 @@ def main(argv):
             design_file.read_requirements(requirements)
         except ValueError as err:
             fail(str(err))
+    # The how far to go round (claude-config#4183). Absent is refused as unreadable is: the bigger is
+    # better guard refuses the first change of a job with no pass, and a design with no record gives
+    # it no pick to bind to the job (claude-config#4185).
+    if "howFar" not in spec:
+        fail('the spec gives no "howFar", so the design would record neither its how far to go round nor a reason it '
+             'had none, and nothing was written. Give "howFar" in the spec: the id of the bigger is better offer the '
+             'round was asked through and the direction Dan chose, {"offer": "<id>", "chose": "expected" or '
+             '"ambitious"}, or {"none": "<the reason>"}. Without it the guard has no pick to bind to this job, and '
+             "refuses the first change of the build.")
+    try:
+        how_far = design_file.read_how_far(spec["howFar"])
+    except ValueError as err:
+        fail(str(err))
 
     exceptions = spec.get("exceptions", [])
     if not isinstance(exceptions, list):
@@ -303,7 +337,7 @@ def main(argv):
         frames_block["kind"] = chrome["page"]
     # Sealed as its last line (claude-config#1524), so the design round guard lets the file be committed
     # under docs/design unasked while it is exactly what was written here, and holds any hand edit.
-    page = design_file.seal(render_page(spec, chrome, decisions, exceptions, frames, frames_block, template, variants, chromes))
+    page = design_file.seal(render_page(spec, chrome, decisions, exceptions, frames, frames_block, template, variants, how_far, chromes))
 
     # The decision map is held to check-decision-map.py's own rule, on the file as written, before it
     # is put where anyone can use it.
@@ -539,7 +573,7 @@ DOC_STYLE = """
 """
 
 # The ids the page itself writes, which no requirement's anchor may take.
-PAGE_IDS = ("decision-map", "design-frames", "design-exceptions")
+PAGE_IDS = ("decision-map", "design-frames", "design-exceptions", design_file.HOW_FAR_BLOCK)
 
 
 def closed(text):
@@ -565,11 +599,28 @@ def requirement_anchors(numbers, taken):
     return anchors
 
 
-def render_page(spec, chrome, decisions, exceptions, frames, frames_block, template, variants, chromes=None):
-    """The settled page. With chromes, a design in several captured pages (claude-config#1474): template
-    is {name: document}, each frame names its own, and the page lists each page once, with where it
-    was captured, under Frames."""
+def how_far_parts(how_far, e):
+    """What the page says of the design's how far to go round and the block it carries it in. how_far is
+    the record as design_file.read_how_far gave it, the round's pick or the reason the design had no
+    such round: a spec that gives neither is refused before any page is written (claude-config#4185)."""
+    if "none" in how_far:
+        said = "How far to go: this design had no such round. %s" % closed(e(how_far["none"]))
+    else:
+        other = [c for c in design_file.HOW_FAR_CHOICES if c != how_far["chose"]][0]
+        said = ("How far to go: Dan chose the %s direction over the %s one, his answer to bigger is better "
+                "offer %s." % (e(how_far["chose"]), e(other), e(how_far["offer"])))
+    block = '<script type="application/json" id="%s">\n%s\n</script>\n' % (
+        design_file.HOW_FAR_BLOCK, chrome_frame.script_text(json.dumps(how_far, indent=1, sort_keys=True)))
+    return '<p class="dr-meta">%s</p>\n' % said, block
+
+
+def render_page(spec, chrome, decisions, exceptions, frames, frames_block, template, variants, how_far, chromes=None):
+    """The settled page. how_far is the record of the design's how far to go round, which every settled
+    page carries. With chromes, a design in several captured pages (claude-config#1474): template is
+    {name: document}, each frame names its own, and the page lists each page once, with where it was
+    captured, under Frames."""
     e = lambda v: html.escape(str(v), quote=True)  # noqa: E731
+    how_far_html, how_far_block = how_far_parts(how_far, e)
     requirements = spec.get("requirements")
     # Dan, 2026-10-20, on claude-config#1429: a decision shows its requirement's number as a link to the
     # requirement in the list, and the sentence is on the page once, there. With no list, the number
@@ -680,7 +731,7 @@ Array.prototype.forEach.call(document.querySelectorAll("iframe[data-frame]"), fu
 <body><div class="dr-doc">
 <h1>%s</h1>
 %s<p class="dr-meta">The settled design. %s, from the committed fixture the built page renders too. The build is done when it scores 100%% against this file on both halves.</p>
-%s<h2>Decisions</h2>
+%s%s<h2>Decisions</h2>
 <ol class="dr-decisions">%s</ol>
 <h2>Exceptions Dan approved</h2>
 %s
@@ -697,13 +748,13 @@ Array.prototype.forEach.call(document.querySelectorAll("iframe[data-frame]"), fu
 <script type="application/json" id="design-exceptions">
 %s
 </script>
-<script>%s</script>
+%s<script>%s</script>
 </body></html>
 """ % (e(spec.get("title", "Design")), DOC_STYLE + (REQUIREMENTS_STYLE if requirements else ""),
-       e(spec.get("title", "Design")), intro_html, drawn, req_html,
+       e(spec.get("title", "Design")), intro_html, drawn, how_far_html, req_html,
        "".join(items), exc, frame_html, idiom_html,
        chrome_frame.script_text(json.dumps(dmap, indent=1)), chrome_frame.script_text(json.dumps(frames_block, indent=1)),
-       chrome_frame.script_text(json.dumps({"exceptions": exceptions}, indent=1)), script)
+       chrome_frame.script_text(json.dumps({"exceptions": exceptions}, indent=1)), how_far_block, script)
 
 
 if __name__ == "__main__":

@@ -86,7 +86,7 @@ Before any data-modifying statement (INSERT, UPDATE, DELETE, ALTER, migration) a
 
 Write both pickers below (Apply and Trust) in plain words. The hooks hold each to the same check of text Dan approves in a picker that every guard uses (claude-config#3321): a picker holding a character he cannot see, markup such as a tag or a link, more than 1,500 characters or more than 20 rows is not taken as his approval, and the write is asked about again, saying what was at fault.
 
-For a migration on path 1, or a change file on path 3, the picker is one question whose options are labelled exactly `Apply` and `Cancel`, and it carries this metadata, filled in from the files themselves just before asking (never typed from memory):
+For a migration on path 1, or a change file on path 3, the picker is one question whose options are labeled exactly `Apply` and `Cancel`, and it carries this metadata, filled in from the files themselves just before asking (never typed from memory):
 
 ```json
 {"source": "db-apply", "migration": "<absolute path of the migration or change file>", "sha256": "<its sha256>", "project_ref": "<the linked project ref>", "pending": ["<each migration file name the dry run listed>"]}
@@ -96,7 +96,7 @@ For a migration on path 1, or a change file on path 3, the picker is one questio
 
 The sha256 is the first word `shasum -a 256 <file>` prints, and the project ref is the text of `supabase/.temp/project-ref` in the project directory. Never fill in `answers` yourself. `hooks/db-write-ask.sh` lets the push (path 1) or the `supabase db query --linked --yes -f <file>` run (path 3) through on that answer, in this session, while the file is unchanged and the run goes to that project; a push also needs `pending` to be exactly that one migration, the migration to be the newest file in `supabase/migrations`, and a successful dry run of that project directory before the picker with nothing in the folder changed since it ran (`hooks/lib/db-apply-approval.py`). A missing, empty or longer list, or one naming another file, is asked about, and the question names the other migrations. Run it as a command of its own, with only a `cd` to the project directory before it. Anything else is asked about, saying why. A path 3 run on a project the checkout lists as test, in `.claude/supabase-test-projects` beside its `supabase` folder (one ref per line), needs no picker: the hook lets it through silently (#2643). The list counts only as git has committed it, so a ref added and not yet committed is asked about, and an Edit or Write of the list is asked about too, as is a shell command that writes it and a `git commit` that would add a line to it (#2989).
 
-A line of that list counts only once Dan himself has approved it (#3023), whatever commit, merge or pull carried it there. Ask him from the main session, never from a subagent, with a picker of one question whose options are labelled exactly `Trust` and `Cancel`, naming the project and the list in the question, and carrying this metadata:
+A line of that list counts only once Dan himself has approved it (#3023), whatever commit, merge or pull carried it there. Ask him from the main session, never from a subagent, with a picker of one question whose options are labeled exactly `Trust` and `Cancel`, naming the project and the list in the question, and carrying this metadata:
 
 ```json
 {"source": "db-test-project", "list": "<absolute path of the .claude/supabase-test-projects file>", "project_ref": "<the ref on the line>"}

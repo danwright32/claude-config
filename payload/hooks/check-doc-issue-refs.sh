@@ -95,6 +95,9 @@ HOOK_DIR="$(cd "${HOOK_DIR:-/}" && pwd)"
 SCANNER="$HOOK_DIR/lib/doc-issue-refs.py"
 
 payload="$(ps_read_payload)"
+# What the segmented form hides is judged in a run of its own, in what is left of this hook's
+# registered time limit, which is the number here (claude-config#3739).
+ps_both_readings "$payload" 60
 
 # THE DETECTOR'S OWN READER, asked before anything is measured (claude-config#486, L490).
 #
@@ -144,6 +147,14 @@ fi
 repo_dir="$(ps_repo_dir "$cmd" "$cwd")" || exit 0
 [ -n "$repo_dir" ] || exit 0
 cd "$repo_dir" 2>/dev/null || exit 0
+# Every path git names below is written from the top of the repository, so a pending doc is
+# opened from there: looked for under a subfolder the push was typed in, it was never found and
+# its claims went unread (claude-config#4050). The folder the command runs in is kept for the one
+# reading written relative to it: the paths its git add names.
+run_dir="$PWD"
+top="$(git rev-parse --show-toplevel 2>/dev/null)" || top=""
+[ -n "$top" ] || hook_allow_notice "note: skipping the doc issue reference check: git could not name the top of the repository holding $run_dir, so no doc was read and nothing was checked."
+cd "$top" 2>/dev/null || hook_allow_notice "note: skipping the doc issue reference check: $top, the top of the repository holding $run_dir, could not be entered, so no doc was read and nothing was checked."
 
 [ -f "$SCANNER" ] || hook_allow_notice "note: skipping the doc issue reference check: its scanner is missing at $SCANNER, so nothing was checked."
 
@@ -208,7 +219,16 @@ pending_paths=""
 pending_widened=0
 if [ "$commit_in_chain" -eq 1 ]; then
   pending_paths="$(git diff --cached --name-only --diff-filter=AMR 2>/dev/null)"
-  pending_list="$(ps_pending_files "$cmd")"
+  pending_list="$(ps_pending_files_in "$run_dir" "$cmd")"
+  # Its first line is always a verdict, so an empty answer is a reading that did not happen: the
+  # folder could not be entered. Taken for a commit that carries nothing beyond the index, it left
+  # the docs the commit takes unread.
+  [ -n "$pending_list" ] || {
+    echo "PUSH BLOCKED: check-doc-issue-refs.sh could not go back to $run_dir, the folder this command was typed in, so the docs its git add names were not listed and their claims about issues were not checked against GitHub. A push it cannot judge is not let through as clean." >&2
+    echo "Nothing here is a finding about your change. Run the command again from a folder that still exists." >&2
+    echo "OVERRIDE, this one push: SKIP_DOC_REFS_CHECK=1 <your original git push command>" >&2
+    exit 2
+  }
   [ "${pending_list%%$'\n'*}" = "WIDENED" ] && pending_widened=1
   pending_paths="${pending_paths}
 $(printf '%s\n' "$pending_list" | tail -n +2)"

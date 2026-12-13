@@ -1,0 +1,83 @@
+name: account limits app
+
+# The account limits Mac app (claude-config#3981), built unsigned and its Swift tests run, on macOS,
+# the one place they can run: tests.yml runs on Linux, where tests/test-account-limits-app.sh names
+# them unmeasured.
+#
+# It runs only on a pull request that changes the app, the helper the app starts, the board fixtures
+# its Swift tests decode, the two suites below, or this file. No other pull request gets a check from
+# it, and the merge flow waits for the checks a pull request has, never for one by name, so it holds
+# up nothing else. It must stay out of any list of required checks on GitHub: a required check that
+# a path filter skips never reports, and the pull request waits for it forever.
+# tests/test-ci-workflow.sh holds the trigger, the paths and the rules the job below keeps.
+on:
+  pull_request:
+    paths:
+      - 'apps/account-limits/**'
+      - 'payload/mods/account-room/**'
+      - 'tests/fixtures/account-limits-board/**'
+      - 'tests/test-account-limits-app.sh'
+      - 'tests/test-account-limits-app-scan.sh'
+      - '.github/workflows/account-limits-app.yml'
+
+# A newer push to a pull request supersedes the older run, which writes nothing, so the older one is
+# canceled. The condition names main, where this workflow never runs, so that a push trigger added
+# later could not cancel a landed commit's run (tests.yml says why that matters).
+concurrency:
+  group: account-limits-app-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+permissions:
+  contents: read
+
+jobs:
+  app:
+    # The image and the Xcode on it (DEVELOPER_DIR below) are both named by number, so neither
+    # changes without a commit here.
+    runs-on: macos-26
+    # This long only because tests/test-claude-sync.sh holds every job of every workflow above that
+    # suite's own deadline (#210). The limits that bound this job are the ones on its steps.
+    timeout-minutes: 61
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Record the Xcode and the machine the app is judged on
+        timeout-minutes: 5
+        run: |
+          sw_vers
+          xcodebuild -version
+          xcrun swift --version
+          echo "processor: $(sysctl -n machdep.cpu.brand_string)"
+          echo "cores: $(sysctl -n hw.ncpu)"
+
+      - name: The scan of the app folder for anything that identifies a person
+        timeout-minutes: 5
+        run: bash tests/test-account-limits-app-scan.sh
+
+      - name: Build the app, unsigned, in Release
+        timeout-minutes: 20
+        run: >
+          xcodebuild -project apps/account-limits/AccountLimits.xcodeproj -scheme AccountLimits
+          -configuration Release -destination 'generic/platform=macOS'
+          -derivedDataPath "$RUNNER_TEMP/release" CODE_SIGNING_ALLOWED=NO build
+
+      - name: The Swift tests, run and counted
+        # Longer than the wall clock the suite stops itself at, so the suite is the one to say where
+        # it hung. tests/test-ci-workflow.sh holds the two apart.
+        timeout-minutes: 25
+        run: |
+          out="$RUNNER_TEMP/app-suite.txt"
+          rc=0
+          ACCOUNT_LIMITS_DERIVED_DATA="$RUNNER_TEMP/tests" bash tests/test-account-limits-app.sh > "$out" 2>&1 || rc=$?
+          cat "$out"
+          if grep -qE '^SUITE-[A-Z-]*UNMEASURED' "$out"; then
+            echo "::error::The suite left the Swift tests unmeasured. This runner is a Mac with Xcode, where they must run."
+            exit 1
+          fi
+          if ! grep -qE '^Swift tests: [0-9]+ passed, [0-9]+ failed$' "$out"; then
+            echo "::error::The suite printed no count of the Swift tests, so nothing says they ran."
+            exit 1
+          fi
+          exit "$rc"

@@ -184,8 +184,22 @@ def hook_files(hooks_dir):
     )
 
 
-def whole_name(name):
-    return re.compile(r"(^|[^A-Za-z0-9_-])%s([^A-Za-z0-9_-]|$)" % re.escape(name))
+NAME_CHARS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-")
+
+
+def names_whole(text, name):
+    """Whether `text` names `name` as a whole name, as the ERE
+    (^|[^A-Za-z0-9_-])<name>([^A-Za-z0-9_-]|$) of test-hook-coverage.sh's hook_name_pattern asks it:
+    `x-helper.py` does not name helper.py, and `lib.helper.py` and `"helper.py"` do. Found with
+    str.find and its two neighbors read directly, because a regex that opens with that class has no
+    literal to search for and tries every position of every file, once for each pair of hooks."""
+    i = text.find(name)
+    while i != -1:
+        end = i + len(name)
+        if (i == 0 or text[i - 1] not in NAME_CHARS) and (end == len(text) or text[end] not in NAME_CHARS):
+            return True
+        i = text.find(name, i + 1)
+    return False
 
 
 def registered_events(settings, hooks_dir):
@@ -203,17 +217,22 @@ def registered_events(settings, hooks_dir):
                     if base.endswith(".sh") or base.endswith(".py"):
                         runs.setdefault(base, set()).add(event)
     texts = {os.path.basename(p): open(p, errors="replace").read() for p in hook_files(hooks_dir)}
+    # Which hook names which does not change while the events spread, so it is read once, and the
+    # spreading repeats over those pairs alone until nothing new resolves.
+    calls = [
+        (caller, callee)
+        for caller, text in texts.items()
+        for callee in texts
+        if callee != caller and names_whole(text, callee)
+    ]
     changed = True
     while changed:
         changed = False
-        for caller, text in texts.items():
-            for callee in texts:
-                if callee == caller or not whole_name(callee).search(text):
-                    continue
-                inherited = runs.get(caller, set()) - runs.get(callee, set())
-                if inherited:
-                    runs.setdefault(callee, set()).update(inherited)
-                    changed = True
+        for caller, callee in calls:
+            inherited = runs.get(caller, set()) - runs.get(callee, set())
+            if inherited:
+                runs.setdefault(callee, set()).update(inherited)
+                changed = True
     return runs
 
 

@@ -37,7 +37,7 @@ Back mid flow; someone driving error paths (offline, expired session, double sub
        bash ~/.claude/skills/bug-bash/target-guard.sh "<url>"
 
    It prints `LOCAL <url>`, or refuses a host that is not this machine (real users), a redirect off
-   it, or a dev server it recognises (Next.js, Vite and what serves through it, webpack's): a first
+   it, or a dev server it recognizes (Next.js, Vite and what serves through it, webpack's): a first
    compile reads as a dead link. Against a deployment Dan names, only ever run it with
    `--read-only`, behind the read only proxy, which refuses every request that could change
    something and every WebSocket, outside the browser, and behind the egress rule, which refuses
@@ -61,7 +61,7 @@ Back mid flow; someone driving error paths (offline, expired session, double sub
    with `readOnly: true`, and every finding is at most a risk. `<run dir>/proxy/requests.log`
    lists what was forwarded and refused. Stop the proxy (the `pid` in proxy.json) when the run
    ends: it takes the egress rule away as it stops. Until then Dan's own browser cannot reach that
-   site either (nor, on a shared hosting address, its neighbours there); a rule left by a proxy
+   site either (nor, on a shared hosting address, its neighbors there); a rule left by a proxy
    killed outright is removed by the next egress call of any kind.
    If a site ever seems blocked on this Mac, Dan runs `bash ~/.claude/skills/bug-bash/egress.sh status`: it removes a rule whose run has ended and says whether one is still loaded, and for whom.
 

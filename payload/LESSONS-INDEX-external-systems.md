@@ -5,7 +5,14 @@ clause saying what the failure looks like. Read the whole entry before a rule de
 anything: `~/claude-config-sync/claude-sync lesson L174`, or the entry in ~/.claude/LESSONS.md,
 which is NOT loaded into the session.
 
+- L921. A CI check reading a pull request's title or body must read it live from the API; a re-run replays the old event and misses a fix.
+- L913. Send Supabase API keys on the apikey header; Bearer only for a legacy JWT key, since new sb_ keys are refused there as Invalid JWT.
+- L906. Before capping replies to a caller's timeout, check whether it still used late replies; hang-up times alone hide what a cap throws away.
+- L903. Never spread a whole byte buffer into one call (String.fromCharCode(...bytes)): past 100 KB it overflows the stack, so encode in chunks.
+- L871. A quota that refuses everything at its cap warns of nothing, so read each such meter on a schedule and alert at a share of the cap.
+- L870. A launchd service with no ProcessType is throttled as a background daemon, so set it on any service whose speed matters and read the spawn type back.
 - L846. npm 11 skips install scripts missing from allowScripts and only warns; commit the list and prove a clean install by building, not tests.
+- L883. Dependabot and CI can run different npm majors over one lockfile; declare npm once in packageManager and stop any job running another.
 - L826. A request timeout cleared when headers arrive leaves the body read unbounded; keep the timer running until the body is fully read.
 - L825. In Next.js delete a cookie with Max-Age=0 AND a past Expires, checked in a browser: Next drops a zero Max-Age.
 - L819. Wire two managed services by the guide for that exact pair; the host's default string can work lightly and hang under concurrency.
@@ -24,7 +31,7 @@ which is NOT loaded into the session.
 - L25. Pin everything.
 - L26. Twin implementations in two languages consume one shared committed fixture
 - L127. An identifier you SUPPLY to an external system is a request, never a fact, so read back the one it assigned before storing it as a key.
-- L157. An atomic operation guarantees only its own span, so acting on a judgement formed BEFORE it reintroduces the race the atomicity appears to close.
+- L157. An atomic operation guarantees only its own span, so acting on a judgment formed BEFORE it reintroduces the race the atomicity appears to close.
 - L159. A test asserting something did NOT happen is satisfied by a fixture where it COULD not, so prove the positive fires in the SAME fixture first.
 - L181. Inferring a person DID something must key on the provider's own committed state marker, never an attribute a merely started attempt also has.
 - L237. Addressing something by its POSITION measures whatever currently occupies that position, so prove the thing you named is there, and refuse if not.
@@ -50,5 +57,9 @@ which is NOT loaded into the session.
 - L742. On a rejected token reply, refresh the token and retry that call once; evicting and failing loses every in-flight request.
 - L745. An existence check must treat a record marked deleted, such as Google's status cancelled or a trash label, as absent, never only a 404.
 - L746. Order every OFFSET or range paged read by a unique key, or pages silently skip and repeat rows while the total looks right.
+- L867. Page a table that is written during the read by key position, never OFFSET: a row landing between pages repeats or skips one even under a unique order.
 - L753. In a Next.js error boundary wire Try again to retry, never reset: reset re-renders the payload the browser holds, so the button looks dead.
 - L866. Never export or pass as an argument a value of unbounded size (commit message, diff, API body): pipe it or use a file, or every later exec fails.
+- L902. A Worker fetching another Worker on its own Cloudflare zone needs a service binding or global_fetch_strictly_public; probe through the caller.
+- L904. Count a vendor's answer as success only once its body's own verdict says so: many answer 200 with a failure inside.
+- L917. Put a framework and the adapter that runs it in one dependency update group, or separate cooldowns ship one ahead of the version that supports it.

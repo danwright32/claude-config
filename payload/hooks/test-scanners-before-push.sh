@@ -127,6 +127,11 @@ checkout_parts(){
   grep -q '^SUITE payload/hooks/test-check-home-paths\.sh$' <<< "$_sel" \
     && check "#1734 and the home path check is among them" ok \
     || check "#1734 and the home path check is among them" "got=$_sel"
+  # The settings file suite reads every suite the payload ships for a second copy of the settings
+  # lookup, so a push carrying one is refused only while the gate selects it (claude-config#3859).
+  grep -q '^SUITE payload/hooks/test-settings-file\.sh$' <<< "$_sel" \
+    && check "#3859 and the settings file suite, which reads every suite for a copy of the settings lookup, is among them" ok \
+    || check "#3859 and the settings file suite, which reads every suite for a copy of the settings lookup, is among them" "got=$_sel"
   # The recorded floor names exactly the suites selected here, so it can never again sit far below
   # the selection (claude-config#1744: on 2026-10-25 it recorded 6 while 21 were selected). A scanner added is
   # named in the same change; one removed on purpose is taken out.
@@ -141,6 +146,13 @@ checkout_parts(){
   grep -q -x 'WHEN-A-SUITE-CHANGES payload/hooks/test-scan-absence-needles.sh' <<< "$_sel" \
     && check "#3183 the real repo's absence needle scan is run when a push changes a suite" ok \
     || check "#3183 the real repo's absence needle scan is run when a push changes a suite" "got=$_sel"
+  # The Slack gate's runners suite walks nothing of the checkout: it names the helper only in a
+  # command it hands that gate, and the walk the old rule saw is that gate's own, in a lib program
+  # the suite names in a heredoc (claude-config#3662, Dan's decision of 2026-11-25). If it ever does
+  # walk the checkout, with the helper run in its own code, this check is the one to change.
+  grep -q 'test-slack-drafts-only-gate-runners[.]sh' <<< "$_sel" \
+    && check "#3662 the real repo's Slack gate runners suite, which walks nothing of the checkout, is not selected" "got=$_sel" \
+    || check "#3662 the real repo's Slack gate runners suite, which walks nothing of the checkout, is not selected" ok
   _real_floor="$(awk '/^[[:space:]]*#/ { next } $1 ~ /[.]sh$/ { print $1 } $1 == "WHEN-A-SUITE-CHANGES" { print $1 " " $2 }' "$REAL/.claude/scanners-floor.txt" 2>/dev/null | sort -u)"
   _real_n="$(grep -c . <<< "$_real_sel")"
   [ "$_real_n" -ge 21 ] && [ "$_real_sel" = "$_real_floor" ] \
@@ -221,6 +233,17 @@ checkout_parts(){
       check "#3357 the hard stop sits above the budget and at least 15 seconds below the declared timeout" ok
     else
       check "#3357 the hard stop sits above the budget and at least 15 seconds below the declared timeout" "budget=${_default:-unread} stop=${_cap:-unread} timeout=${_declared:-unread}"
+    fi
+    # The budget is the ten minutes a push waits for its scanners (claude-config#4359; settings,
+    # not measured), and the
+    # hard stop still leaves the 20 seconds before the declared timeout that the gate's own
+    # comment gives the time before its clock starts.
+    [ "$_default" = 600 ] && check "#4359 the default budget is the ten minutes a push waits for its scanners" ok \
+      || check "#4359 the default budget is the ten minutes a push waits for its scanners" "budget=${_default:-unread}"
+    if [ -n "$_declared" ] && [ -n "$_cap" ] && [ $(( _cap + 20 )) -le "$_declared" ]; then
+      check "#4359 the hard stop is 20 seconds or more before the declared timeout" ok
+    else
+      check "#4359 the hard stop is 20 seconds or more before the declared timeout" "stop=${_cap:-unread} timeout=${_declared:-unread}"
     fi
     [ "$_onfail" = "block" ] && check "#1881 the registration blocks the push if the gate is killed anyway" ok \
       || check "#1881 the registration blocks the push if the gate is killed anyway" "onFailure=${_onfail:-absent}"
@@ -363,6 +386,32 @@ grep -q 'alpha' <<< "$o2" \
   && check "and does not accuse the one that passed" "it named alpha too: $o2" \
   || check "and does not accuse the one that passed" ok
 
+# --- the same push typed from a subfolder is this repository's push too (claude-config#4050): the
+#     marker is looked for at the top of the repository, not in the folder the command runs in.
+o2s="$(fire "$R2/payload/hooks" "git push")"; c2s=$?
+[ "$c2s" -eq 2 ] && check "#4050 a failing scanner blocks a push typed from a subfolder" ok \
+                 || check "#4050 a failing scanner blocks a push typed from a subfolder" "exit=$c2s out=$o2s"
+grep -q 'gamma' <<< "$o2s" \
+  && check "#4050 and names the scanner that failed" ok || check "#4050 and names the scanner that failed" "out=$o2s"
+# A commit and push typed there, adding a suite by a path written from that folder, is refused as it
+# is at the top: the message of a commit the command has not made yet cannot be read. That refusal
+# comes before the gate lists the push's files, so a path a git add names is never resolved by this
+# gate; test-push-hooks-read-from-top.sh holds the gate to the folder it would be resolved in.
+printf '#!/usr/bin/env bash\necho new\n' > "$R2/payload/hooks/test-x.sh"
+o2c="$(fire "$R2/payload/hooks" "git add test-x.sh && git commit -q -m suite && git push")"; c2c=$?
+[ "$c2c" -eq 2 ] && grep -q -F "commits before it pushes" <<< "$o2c" \
+  && check "#4050 a commit and push typed from a subfolder, adding a suite by a path written from it, is refused before the push" ok \
+  || check "#4050 a commit and push typed from a subfolder, adding a suite by a path written from it, is refused before the push" "exit=$c2c out=$o2c"
+rm -f "$R2/payload/hooks/test-x.sh"
+# A work tree whose top git cannot name: whether it is the repository whose scanners run cannot be
+# told, so the push is let through and that is said. It read as some other repository, in silence.
+. "$DIR/lib/test_push_hook_git.sh" || check "#4050 lib/test_push_hook_git.sh loads" "it is missing"
+topless_git "$TMPROOT/topless-git" || check "#4050 the stand in for git is written" "it could not be"
+o2t="$(PATH="$TMPROOT/topless-git:$PATH" fire "$R2" "git push")"; c2t=$?
+[ "$c2t" -eq 0 ] && grep -q -F "git could not name the top of the repository" <<< "$o2t" \
+  && check "#4050 a push in a work tree whose top git cannot name is let through, saying nothing was scanned" ok \
+  || check "#4050 a push in a work tree whose top git cannot name is let through, saying nothing was scanned" "exit=$c2t out=$o2t"
+
 # --- a suite that reads only its own fixtures is not a scanner and must not be run, or this gate
 #     becomes the whole suite and costs what the whole suite costs.
 grep -q 'plain beta ran' <<< "$o1" \
@@ -488,36 +537,8 @@ _alpha_last="$(ls "$LOCKSTATE"/runs/*/"$(_slot_of alpha)-last" 2>/dev/null)"
   && check "#2033 and a run that scanned still records one" ok \
   || check "#2033 and a run that scanned still records one" "nothing under $LOCKSTATE/runs"
 
-# THE BUDGET RUNNING OUT WHILE A SCANNER WAITS ITS TURN ON THE LOCK is a lock refusal, said as one
-# (claude-config#2033, L11). On 2026-11-01 seven pushes were refused as "did not finish in 150
-# seconds" over a run started again for the lock 1 or 2 seconds earlier, which read as a scanner too
-# slow for the budget and sent the fix after the budget. Here a refusal takes 3 seconds on every try
-# after the first, so the budget of 2 runs out while a retry is in flight, as it did under load.
-add_slow_locked_scanner(){   # $1 = repo  $2 = name: refuses at once, then after 3 seconds, for ever
-  cat > "$1/payload/hooks/test-$2.sh" <<EOF
-#!/usr/bin/env bash
-git ls-files '*.sh' >/dev/null
-n="\$(cat "$TMPROOT/$2.tries" 2>/dev/null || echo 0)"; n=\$((n + 1)); echo "\$n" > "$TMPROOT/$2.tries"
-[ "\$n" -le 1 ] || sleep 3
-echo "test suite: another run is already going: a suite run, process 4242 on here, started 30s ago. Refusing rather than queueing behind it." >&2
-exit 5
-EOF
-  chmod +x "$1/payload/hooks/test-$2.sh"
-}
-R2033="$(mkrepo lockbudget)"; add_scanner "$R2033" alpha 0; add_slow_locked_scanner "$R2033" phi; commit_all "$R2033"
-o2033="$(HOOK_TESTS_RUNNING=1 SCANNERS_STATE_DIR="$TMPROOT/lockbudget-state" SCANNERS_SLEEP=true SCANNERS_LOCK_WAIT_SECONDS=60 SCANNERS_LOCK_POLL_SECONDS=2 SCANNERS_BUDGET_SECONDS=2 fire "$R2033" "git push")"; c2033=$?
-[ "$c2033" -eq 2 ] \
-  && check "#2033 a scanner still waiting its turn on the lock when the budget runs out blocks the push" ok \
-  || check "#2033 a scanner still waiting its turn on the lock when the budget runs out blocks the push" "exit=$c2033 out=$o2033"
-grep -q 'another test run' <<< "$o2033" && grep -q 'phi' <<< "$o2033" \
-  && check "#2033 and says another test run held the lock, naming the scanner" ok \
-  || check "#2033 and says another test run held the lock, naming the scanner" "out=$o2033"
-grep -q 'did not finish in' <<< "$o2033" \
-  && check "#2033 and never calls it a scanner that did not finish in the budget" "out=$o2033" \
-  || check "#2033 and never calls it a scanner that did not finish in the budget" ok
-grep -q 'process 4242' <<< "$o2033" \
-  && check "#2033 and names the run holding the lock, from the refusal before the retry" ok \
-  || check "#2033 and names the run holding the lock, from the refusal before the retry" "out=$o2033"
+# The budget running out while a scanner waits its turn on the lock (claude-config#2033) is checked
+# further down, after the held scanners, whose hold and budget file its stand in shares (#3541).
 
 # The lock wait's sleep names a command the gate runs, so it is honoured only under the test marker
 # (claude-config#2399, the class #2317 closed for the gate settings): outside a test run the sleep
@@ -734,7 +755,8 @@ o36="$(H="$FAKEHOOKS/scanners-before-push.sh" SCANNERS_STATE_DIR="$UNREAD_STATE"
 [ "$c36" -eq 0 ] && grep -q 'reading an unknown number of uncommitted file(s)' <<< "$o36" \
   && check "#1146 an uncommitted listing that fails is counted as unknown, never as zero" ok \
   || check "#1146 an uncommitted listing that fails is counted as unknown, never as zero" "exit=$c36 out=$o36"
-[ -z "$(ls -A "$UNREAD_STATE" 2>/dev/null)" ] \
+# The record of runs without a key (#4809) is no pass, so its folder is left out of the look.
+[ -z "$(ls -A "$UNREAD_STATE" 2>/dev/null | grep -v -x unkeyed)" ] \
   && check "#1146 and no pass is remembered while the uncommitted files went unread" ok \
   || check "#1146 and no pass is remembered while the uncommitted files went unread" "it wrote: $(cat "$UNREAD_STATE"/* 2>/dev/null)"
 
@@ -774,6 +796,11 @@ o9="$(fire "$R7" "git push")"; c9=$?
 [ "$c9" -eq 2 ] && grep -q 'epsilon' <<< "$o9" \
   && check "a scanner not yet committed is run like any other" ok \
   || check "a scanner not yet committed is run like any other" "exit=$c9 out=$o9"
+# A failing scanner is refused as a finding, in a finding's words, with nothing about time
+# (claude-config#4359).
+grep -q 'a scanner that reads the WHOLE repository fails' <<< "$o9" && ! grep -q -i 'out of time' <<< "$o9" \
+  && check "#4359 a failing scanner is still refused as a finding, with nothing about time" ok \
+  || check "#4359 a failing scanner is still refused as a finding, with nothing about time" "out=$o9"
 
 # --- a scanner that lists the repository through lib/repo-files.sh, the one way scanners here do
 #     it now, is recognised as a scanner. Keyed only on the git command, the gate would stop seeing
@@ -1279,6 +1306,11 @@ budget_ready(){   # $1 = repo -> the file its held scanner writes once holding
   printf '%s' "$TMPROOT/$(basename "$1").budget-ready"
 }
 add_held_scanner(){   # $1 = repo  $2 = name  $3 = the hold file  $4 = exit code once released  [$5 = siblings it waits for, by name]
+  # The record of runs and the process id are kept by name, so a name given twice adds one case's
+  # runs to another's count.
+  grep -q -x -F -e "$2" "$TMPROOT/held-names" 2>/dev/null \
+    && check "every held scanner in this suite has a name of its own" "$2 is already another case's held scanner, whose record of runs and process id this one would add to"
+  printf '%s\n' "$2" >> "$TMPROOT/held-names"
   cat > "$1/payload/hooks/test-$2.sh" <<EOF
 #!/usr/bin/env bash
 [ -z "\${HELD_STARTS_LATE:-}" ] || sleep "\$HELD_STARTS_LATE"
@@ -1330,6 +1362,199 @@ trap 'reap_held; rm -rf "$TMPROOT"' EXIT
 BUDGETSTATE="$TMPROOT/budget-state"
 budgetfire(){ SCANNERS_STATE_DIR="$BUDGETSTATE" SCANNERS_BUDGET_SECONDS=20 SCANNERS_BUDGET_ENDS_WHEN="$(budget_ready "$1")" SCANNERS_BUDGET_ENDS_NOT_BEFORE=2 fire "$@"; }
 
+# THE BUDGET RUNNING OUT WHILE A SCANNER WAITS ITS TURN ON THE LOCK is a lock refusal, said as one
+# (claude-config#2033, L11). On 2026-11-01 seven pushes were refused as "did not finish in 150
+# seconds" over a run started again for the lock 1 or 2 seconds earlier, which read as a scanner too
+# slow for the budget and sent the fix after the budget.
+#
+# THE CASE WAITS ON THE RETRY BEING IN FLIGHT, NOT ON TWO SLEEPS (claude-config#3541, L290). It gave
+# the gate a budget of 2 seconds, counted from the gate's start, against a stand in whose retry slept
+# 3, so the budget had to run out during the retry. On a busy Mac it ran out before the FIRST try had
+# reported (2026-11-23 near 10:00 PM ET at a load average near 200; 2026-11-24 at 7:28 AM ET in a
+# merge helper's run; 2 of 8 tries in a load window at a load average of 30 to 35 on 2026-11-25),
+# and the case failed over a first try, never a retry. Now the stand in refuses at once on its first
+# try and HOLDS its retry while a hold file exists, writing the budget file once it is holding, so
+# the budget ends while the retry is in flight at any load. The budget of 40 is a ceiling only a
+# hang reaches. The hold is at most 60 seconds, so a leaked stand in ends on its own.
+add_held_locked_scanner(){   # $1 = repo  $2 = name  $3 = the hold file  $4 = the try it holds on (1 its first, 2 its first retry)  [$5 = once released, run and exit this code rather than refuse]
+  cat > "$1/payload/hooks/test-$2.sh" <<EOF
+#!/usr/bin/env bash
+git ls-files '*.sh' >/dev/null
+n="\$(cat "$TMPROOT/$2.tries" 2>/dev/null || echo 0)"; n=\$((n + 1)); echo "\$n" > "$TMPROOT/$2.tries"
+if [ "\$n" -eq $4 ]; then
+  echo \$\$ > "$TMPROOT/$2.pid"
+  : > "$(budget_ready "$1")"
+  i=0
+  while [ -e "$3" ] && [ "\$i" -lt 600 ]; do sleep 0.1; i=\$((i+1)); done
+  if [ -n "${5:-}" ]; then echo "scanner $2 ran"; exit ${5:-0}; fi
+fi
+echo "test suite: another run is already going: a suite run, process 4242 on here, started 30s ago. Refusing rather than queueing behind it." >&2
+exit 5
+EOF
+  chmod +x "$1/payload/hooks/test-$2.sh"
+}
+R2033="$(mkrepo lockbudget)"; HOLD2033="$TMPROOT/hold-2033"; : > "$HOLD2033"
+add_scanner "$R2033" alpha 0; add_held_locked_scanner "$R2033" phi "$HOLD2033" 2; commit_all "$R2033"
+o2033="$(HOOK_TESTS_RUNNING=1 SCANNERS_STATE_DIR="$TMPROOT/lockbudget-state" SCANNERS_SLEEP=true SCANNERS_LOCK_WAIT_SECONDS=60 SCANNERS_LOCK_POLL_SECONDS=2 \
+          SCANNERS_BUDGET_SECONDS=40 SCANNERS_BUDGET_ENDS_WHEN="$(budget_ready "$R2033")" fire "$R2033" "git push")"; c2033=$?
+note_held phi; rm -f "$HOLD2033"
+[ "$c2033" -eq 2 ] \
+  && check "#2033 a scanner still waiting its turn on the lock when the budget runs out blocks the push" ok \
+  || check "#2033 a scanner still waiting its turn on the lock when the budget runs out blocks the push" "exit=$c2033 out=$o2033"
+grep -q 'another test run' <<< "$o2033" && grep -q 'phi' <<< "$o2033" \
+  && check "#2033 and says another test run held the lock, naming the scanner" ok \
+  || check "#2033 and says another test run held the lock, naming the scanner" "out=$o2033"
+grep -q 'did not finish in' <<< "$o2033" \
+  && check "#2033 and never calls it a scanner that did not finish in the budget" "out=$o2033" \
+  || check "#2033 and never calls it a scanner that did not finish in the budget" ok
+grep -q 'process 4242' <<< "$o2033" \
+  && check "#2033 and names the run holding the lock, from the refusal before the retry" ok \
+  || check "#2033 and names the run holding the lock, from the refusal before the retry" "out=$o2033"
+# What the case is about, read from the stand in's own record rather than believed (L1): the budget
+# ended on its first retry, not on a first try.
+[ "$(cat "$TMPROOT/phi.tries" 2>/dev/null)" = "2" ] \
+  && check "#3541 and the budget ended while the first retry was in flight" ok \
+  || check "#3541 and the budget ended while the first retry was in flight" "tries=$(cat "$TMPROOT/phi.tries" 2>/dev/null)"
+held_gone phi && check "#3541 and the held retry ends once released" ok \
+  || check "#3541 and the held retry ends once released" "pid $(cat "$TMPROOT/phi.pid" 2>/dev/null) still running"
+
+# A FIRST TRY THAT REFUSES ON THE LOCK JUST AFTER THE BUDGET RAN OUT is a lock refusal too
+# (claude-config#3541, L11). The gate judged which runs had refused on the lock in one pass and read
+# every exit code again in a second, so on a busy Mac a first try still starting when the budget ran
+# out, whose refusal landed between the two passes, was read back as "a scanner that reads the WHOLE
+# repository fails" and "it exited 5 with no FAIL line", quoting the refusal line itself. That is
+# what the case above saw under load. Here the refusal lands at exactly that moment: the first try
+# holds, the budget ends, and a stand in for head, which the read back calls for each scanner before
+# it reads that scanner's exit code, releases the try and waits for its exit code before answering.
+# It acts only while the hold and the budget file both exist, so every other call reaches head.
+add_late_head(){   # $1 = repo  $2 = the hold file  $3 = the state folder  $4 = the line the released run prints -> the folder holding the stand in
+  local bin="$TMPROOT/$(basename "$1").latebin"
+  mkdir -p "$bin"
+  cat > "$bin/head" <<EOF
+#!/usr/bin/env bash
+if [ -e "$(budget_ready "$1")" ] && [ -e "$2" ]; then
+  rm -f "$2"
+  i=0
+  until [ "\$i" -ge 600 ]; do
+    for o in "$3"/runs/*/*/out; do
+      grep -q '$4' "\$o" 2>/dev/null && [ -f "\${o%/out}/rc" ] && break 2
+    done
+    sleep 0.1; i=\$((i+1))
+  done
+fi
+exec /usr/bin/head "\$@"
+EOF
+  chmod +x "$bin/head"
+  printf '%s' "$bin"
+}
+latefire(){   # $1 = repo  $2 = the folder holding the stand in for head  $3 = the state folder -> the gate's output and exit code
+  PATH="$2:$PATH" HOOK_TESTS_RUNNING=1 SCANNERS_STATE_DIR="$3" SCANNERS_SLEEP=true SCANNERS_LOCK_WAIT_SECONDS=60 SCANNERS_LOCK_POLL_SECONDS=2 \
+    SCANNERS_BUDGET_SECONDS=40 SCANNERS_BUDGET_ENDS_WHEN="$(budget_ready "$1")" fire "$1" "git push"
+}
+LOCKLINE_RE='^test suite: another run is already going'
+R3541="$(mkrepo latelock)"; HOLD3541="$TMPROOT/hold-3541"; : > "$HOLD3541"; LATESTATE="$TMPROOT/latelock-state"
+add_scanner "$R3541" alpha 0; add_held_locked_scanner "$R3541" late "$HOLD3541" 1; commit_all "$R3541"
+LATEBIN="$(add_late_head "$R3541" "$HOLD3541" "$LATESTATE" "$LOCKLINE_RE")"
+o3541="$(latefire "$R3541" "$LATEBIN" "$LATESTATE")"; c3541=$?
+note_held late; rm -f "$HOLD3541"
+[ "$c3541" -eq 2 ] && grep -q 'another test run' <<< "$o3541" && grep -q 'test-late.sh' <<< "$o3541" \
+  && check "#3541 a first try that refuses on the lock just after the budget ran out is said as a lock refusal" ok \
+  || check "#3541 a first try that refuses on the lock just after the budget ran out is said as a lock refusal" "exit=$c3541 out=$o3541"
+grep -q -e 'reads the WHOLE repository fails' -e 'no FAIL line' <<< "$o3541" \
+  && check "#3541 and is never reported as a failing scanner" "out=$o3541" \
+  || check "#3541 and is never reported as a failing scanner" ok
+grep -q 'tried again' <<< "$o3541" \
+  && check "#3541 and never says a try that was never repeated was tried again" "out=$o3541" \
+  || check "#3541 and never says a try that was never repeated was tried again" ok
+[ "$(cat "$TMPROOT/late.tries" 2>/dev/null)" = "1" ] \
+  && check "#3541 and the refusal came from the first try, the one in flight at the budget" ok \
+  || check "#3541 and the refusal came from the first try, the one in flight at the budget" "tries=$(cat "$TMPROOT/late.tries" 2>/dev/null)"
+held_gone late && check "#3541 and the held first try ends once released" ok \
+  || check "#3541 and the held first try ends once released" "pid $(cat "$TMPROOT/late.pid" 2>/dev/null) still running"
+
+# JUDGING EACH RUN ONCE MAY ONLY REFUSE AS MUCH AS BEFORE, AND SAY AS MUCH (claude-config#3541). An
+# independent review of the first version of that change drove both gates through 31 pushes, each
+# with a result landing just after the budget ended, and found three that changed more than words.
+# Each is staged here the same way as the case above.
+#
+# A retry still in flight when the budget ended is refused whatever it reports afterwards. The gate
+# judged it "waiting on the lock, whether it got the lock this time is not known" at the moment the
+# budget ended and refused; reading its exit code only in the read back let a pass landing in
+# between through, a refusal turned into a pass.
+R3541a="$(mkrepo lateretrypass)"; HOLD3541a="$TMPROOT/hold-3541a"; : > "$HOLD3541a"; ST3541a="$TMPROOT/lateretrypass-state"
+add_scanner "$R3541a" alpha 0; add_held_locked_scanner "$R3541a" rpass "$HOLD3541a" 2 0; commit_all "$R3541a"
+o3541a="$(latefire "$R3541a" "$(add_late_head "$R3541a" "$HOLD3541a" "$ST3541a" '^scanner rpass ran')" "$ST3541a")"; c3541a=$?
+note_held rpass; rm -f "$HOLD3541a"
+[ "$c3541a" -eq 2 ] && grep -q 'another test run' <<< "$o3541a" && grep -q 'is not known' <<< "$o3541a" \
+  && check "#3541 a retry in flight when the budget ended still refuses the push when it passes just after" ok \
+  || check "#3541 a retry in flight when the budget ended still refuses the push when it passes just after" "exit=$c3541a out=$o3541a"
+[ "$(cat "$TMPROOT/rpass.tries" 2>/dev/null)" = "2" ] && held_gone rpass \
+  && check "#3541 and that retry was released and passed" ok \
+  || check "#3541 and that retry was released and passed" "tries=$(cat "$TMPROOT/rpass.tries" 2>/dev/null)"
+
+# A refusal for the lock still shows what FAILED beside it. Reported as a failing scanner, the late
+# refusal used to come with its sibling's FAIL line; said as the lock, it came alone.
+R3541b="$(mkrepo latefailsib)"; HOLD3541b="$TMPROOT/hold-3541b"; : > "$HOLD3541b"; ST3541b="$TMPROOT/latefailsib-state"
+add_locked_scanner "$R3541b" gammab 0 1; add_held_locked_scanner "$R3541b" lateb "$HOLD3541b" 1; commit_all "$R3541b"
+o3541b="$(latefire "$R3541b" "$(add_late_head "$R3541b" "$HOLD3541b" "$ST3541b" "$LOCKLINE_RE")" "$ST3541b")"; c3541b=$?
+note_held lateb; rm -f "$HOLD3541b"
+[ "$c3541b" -eq 2 ] && grep -q 'another test run' <<< "$o3541b" && grep -q 'test-lateb.sh' <<< "$o3541b" \
+  && check "#3541 a late lock refusal beside a failing scanner is said as the lock" ok \
+  || check "#3541 a late lock refusal beside a failing scanner is said as the lock" "exit=$c3541b out=$o3541b"
+grep -q 'test-gammab.sh' <<< "$o3541b" && grep -q 'FAIL: scanner gammab found something' <<< "$o3541b" \
+  && check "#3541 and still names the failing scanner with its FAIL line" ok \
+  || check "#3541 and still names the failing scanner with its FAIL line" "out=$o3541b"
+held_gone lateb && check "#3541 and that held first try ends once released" ok \
+  || check "#3541 and that held first try ends once released" "pid $(cat "$TMPROOT/lateb.pid" 2>/dev/null) still running"
+
+# A refusal for the lock still names what did NOT FINISH beside it, which the failure report did.
+R3541c="$(mkrepo latebusysib)"; HOLD3541c="$TMPROOT/hold-3541c"; HOLDSIB3541c="$TMPROOT/hold-3541c-sib"; : > "$HOLD3541c"; : > "$HOLDSIB3541c"
+ST3541c="$TMPROOT/latebusysib-state"
+add_held_scanner "$R3541c" sibc "$HOLDSIB3541c" 0; add_held_locked_scanner "$R3541c" latec "$HOLD3541c" 1; commit_all "$R3541c"
+o3541c="$(latefire "$R3541c" "$(add_late_head "$R3541c" "$HOLD3541c" "$ST3541c" "$LOCKLINE_RE")" "$ST3541c")"; c3541c=$?
+note_held latec; note_held sibc; rm -f "$HOLD3541c" "$HOLDSIB3541c"
+[ "$c3541c" -eq 2 ] && grep -q 'another test run' <<< "$o3541c" && grep -q 'test-latec.sh' <<< "$o3541c" \
+  && check "#3541 a late lock refusal beside a scanner still running is said as the lock" ok \
+  || check "#3541 a late lock refusal beside a scanner still running is said as the lock" "exit=$c3541c out=$o3541c"
+grep -q 'test-sibc.sh: running for' <<< "$o3541c" \
+  && check "#3541 and still names the scanner that did not finish" ok \
+  || check "#3541 and still names the scanner that did not finish" "out=$o3541c"
+held_gone latec && held_gone sibc && check "#3541 and both held scanners end once released" ok \
+  || check "#3541 and both held scanners end once released" "pids $(cat "$TMPROOT/latec.pid" "$TMPROOT/sibc.pid" 2>/dev/null | tr '\n' ' ')"
+
+# --- A PUSH WAITS FOR ITS SCANNERS AND GOES THROUGH ONCE THEY FINISH CLEAN (claude-config#4359).
+#     With the budget the gate ships with, a scanner still running is waited for. The scanner is
+#     held on a file and says, in a file of its own, once it is holding. The gate runs behind this
+#     suite, and the suite lets the scanner go only once it holds and the gate has not answered.
+#     Nothing waits a length of time (L290): the call's own deadline of 120 seconds is a setting
+#     only a hang reaches, since the held scanner lets go by itself at 60 (both not measured).
+R4359="$(mkrepo waitspass)"; HOLD4359="$TMPROOT/hold-4359"; : > "$HOLD4359"
+add_scanner "$R4359" alpha 0; add_held_scanner "$R4359" omicron "$HOLD4359" 0 alpha; commit_all "$R4359"
+READY4359="$(budget_ready "$R4359")"
+printf '{"tool_name":"Bash","tool_input":{"command":"git push"},"cwd":"%s"}' "$R4359" > "$TMPROOT/4359.payload"
+rm -f "$TMPROOT/4359.rc" "$TMPROOT/4359.out" "$TMPROOT/4359.err"
+( SCANNERS_STATE_DIR="$TMPROOT/waitspass-state" \
+    bounded_run 120 bash -c 'bash "$1" < "$2" > "$3" 2> "$4"' _ "$H" "$TMPROOT/4359.payload" "$TMPROOT/4359.out" "$TMPROOT/4359.err"
+  echo "$BOUNDED_RC" > "$TMPROOT/4359.rc.new"; mv "$TMPROOT/4359.rc.new" "$TMPROOT/4359.rc" ) &
+_bg4359=$!
+hang_wait '[ -s "$TMPROOT/4359.rc" ] || [ -e "$READY4359" ]' \
+  || check "#4359 a push whose scanner is held reached that scanner, or answered" "neither came inside the hang ceiling"
+if [ -e "$READY4359" ] && [ ! -e "$TMPROOT/4359.rc" ] && [ -e "$HOLD4359" ]; then
+  check "#4359 a push whose scanner is still running waits for it, with no answer yet" ok
+else
+  check "#4359 a push whose scanner is still running waits for it, with no answer yet" "exit=$(cat "$TMPROOT/4359.rc" 2>/dev/null) said=$(head -c 600 "$TMPROOT/4359.err" 2>/dev/null)"
+fi
+note_held omicron; rm -f "$HOLD4359"
+wait "$_bg4359" 2>/dev/null
+[ "$(cat "$TMPROOT/4359.rc" 2>/dev/null)" = 0 ] \
+  && check "#4359 and goes through once they finish clean, with no second push" ok \
+  || check "#4359 and goes through once they finish clean, with no second push" "exit=$(cat "$TMPROOT/4359.rc" 2>/dev/null) out=$(_o4359="$(cat "$TMPROOT/4359.out" "$TMPROOT/4359.err" 2>/dev/null)"; printf '%s' "${_o4359:0:1200}")"
+grep -q 'whole tree scan(s) passed before this push' "$TMPROOT/4359.out" 2>/dev/null \
+  && check "#4359 saying what it scanned" ok \
+  || check "#4359 saying what it scanned" "out=$(head -c 600 "$TMPROOT/4359.out" 2>/dev/null)"
+[ "$(held_runs omicron)" = "1" ] && check "#4359 after one run of the scanner it waited for" ok \
+  || check "#4359 after one run of the scanner it waited for" "omicron runs=$(held_runs omicron)"
+
 R1881="$(mkrepo outoftime)"; HOLD1881="$TMPROOT/hold-1881"; : > "$HOLD1881"
 add_scanner "$R1881" alpha 0; add_held_scanner "$R1881" omega "$HOLD1881" 0 alpha; commit_all "$R1881"
 _t0="$(date +%s)"
@@ -1343,6 +1568,9 @@ note_held omega
 grep -q -E 'did not finish in ([2-9]|1[0-9]) seconds' <<< "$o1881" \
   && check "#1881 and says the scanners ran out of time, with the budget" ok \
   || check "#1881 and says the scanners ran out of time, with the budget" "out=$o1881"
+grep -q '^PUSH BLOCKED: out of time, and not a finding\.' <<< "$o1881" \
+  && check "#4359 and opens in the words for time that ran out, apart from a finding's" ok \
+  || check "#4359 and opens in the words for time that ran out, apart from a finding's" "out=$o1881"
 grep -q 'test-omega.sh' <<< "$o1881" && ! grep -q 'payload/hooks/test-alpha.sh' <<< "$o1881" \
   && check "#1881 and names the scanner that did not finish, not the one that passed" ok \
   || check "#1881 and names the scanner that did not finish, not the one that passed" "out=$o1881"
@@ -1678,6 +1906,9 @@ echo "MEASURED #3357: a gate stuck working out its key, with a stop at 4 seconds
 grep -q 'PUSH BLOCKED' <<< "$o3357" && grep -q 'not scanned' <<< "$o3357" \
   && check "#3357 and says the push was not scanned, so nothing went out unscanned" ok \
   || check "#3357 and says the push was not scanned, so nothing went out unscanned" "out=$o3357"
+grep -q '^PUSH BLOCKED: out of time, and not a finding\. The whole tree scanners gate stopped itself' <<< "$o3357" \
+  && check "#4359 and opens in the words for time that ran out, apart from a finding's" ok \
+  || check "#4359 and opens in the words for time that ran out, apart from a finding's" "out=$o3357"
 grep -q 'working out what the scanners will read' <<< "$o3357" \
   && check "#3357 and names what it was doing when it stopped" ok \
   || check "#3357 and names what it was doing when it stopped" "out=$o3357"
@@ -2615,6 +2846,15 @@ out="$(fire "$RFW" "git push")"; rc=$?
 [ "$rc" -eq 2 ] && grep -q -F "payload/hooks/test-pwalk.sh" <<< "$out" \
   && check "#3183 a named walker that stops walking the checkout blocks the push, naming it" ok \
   || check "#3183 a named walker that stops walking the checkout blocks the push, naming it" "exit=$rc out=$out"
+# The refusal says how a walker is recognised in the words the rule now has (claude-config#3662), and
+# names the one way out a branch has when main stopped selecting the suite after the branch was cut:
+# its floor still names the suite, and taking main in removes the line.
+grep -q -F "its own code runs lib/checkout-root.sh" <<< "$out" \
+  && check "#3662 the refusal says a walker is a suite whose own code runs the helper" ok \
+  || check "#3662 the refusal says a walker is a suite whose own code runs the helper" "exit=$rc out=$out"
+grep -q -F "bring main into this branch" <<< "$out" \
+  && check "#3662 and tells a branch cut before main stopped selecting a suite to bring main in" ok \
+  || check "#3662 and tells a branch cut before main stopped selecting a suite to bring main in" "exit=$rc out=$out"
 # A walker that already passed on this exact tree is skipped like a scanner, and the line saying what
 # ran counts only the walkers that ran: a retry that ran none must not say it included them.
 RWP="$(pub_repo walkpass)"
@@ -2633,6 +2873,104 @@ out="$(SCANNERS_STATE_DIR="$WPSTATE" wn_fire "$RWP" "git push -u origin add-suit
   || check "#3183 and a retry that skipped it, having passed on this tree, does not say it was included" "exit=$rc out=$out"
 git -C "$RWP" checkout -q main
 
+# --- claude-config#3662: a suite FINDS its checkout only when its own code RUNS lib/checkout-root.sh.
+#     The helper's name inside text the suite hands to something else is not a run. Until
+#     2026-11-25 any code line naming the helper counted, and the gate took
+#     test-slack-drafts-only-gate-runners.sh for a walker on two mentions that are both text: a
+#     fixture command it hands the Slack gate names the helper, and a heredoc names a lib program
+#     holding that gate's own walk of a folder a command names. It walks nothing of the checkout,
+#     and it was the slowest suite the gate ran (85 to 89 seconds of processor time alone, 3 runs
+#     on 2026-11-25).
+#     Measured 2026-11-25 on main: of the 68 suites whose code names the helper, 66 run it inside a
+#     command substitution, and the 2 that never run it are that suite and the sync suite, which
+#     copies the helper into a scratch lib by name.
+#     One stand in per way the recogniser knows a suite reads the whole tree, so a tightening that
+#     drops a real kind fails here by name (L247), beside the shapes that are only text.
+RK="$(mkrepo kinds)"; mkdir -p "$RK/payload/hooks/lib"
+printf 'import os\nfor b, d, n in os.walk("."):\n    pass\n' > "$RK/payload/hooks/kwalk-beside.py"
+printf 'import pathlib\nfor p in pathlib.Path(".").rglob("*.sh"):\n    pass\n' > "$RK/payload/hooks/lib/kwalk-inlib.py"
+kind(){   # $1 = name, then the suite's lines, one per argument
+  local f="$RK/payload/hooks/test-k-$1.sh"; shift
+  { printf '#!/usr/bin/env bash\n'; printf '%s\n' "$@"; printf 'exit 0\n'; } > "$f"; chmod +x "$f"
+}
+K_RUN='REPO="$(bash "$DIR/lib/checkout-root.sh" "$DIR/.." 2>/dev/null || true)"'
+K_WALK='python3 -c "import os, sys; list(os.walk(sys.argv[1]))" "$REPO"'
+# Every way a walk is spelled, with the helper run inside a command substitution, as the real
+# walkers run it.
+kind oswalk "$K_RUN" "$K_WALK"
+kind rglob "$K_RUN" 'python3 -c "import pathlib, sys; list(pathlib.Path(sys.argv[1]).rglob(sys.argv[2]))" "$REPO" "*.sh"'
+kind find "$K_RUN" 'find "$REPO" \( -name .git -o -name worktrees \) -prune -o -type f -print >/dev/null'
+kind beside "$K_RUN" 'SCAN="$DIR/kwalk-beside.py"' 'python3 "$SCAN" "$REPO" >/dev/null'
+kind inlib "$K_RUN" 'AUDIT="$DIR/lib/kwalk-inlib.py"' 'python3 "$AUDIT" "$REPO" >/dev/null'
+# Every way the helper is run: behind a default, in backticks, inside another substitution, as a
+# command of its own (alone, after another command, as a condition, on the line after the
+# substitution opens), sourced, and through a variable holding its path.
+kind default 'REPO="${KIND_ROOT:-$(bash "$DIR/lib/checkout-root.sh" "$DIR/.." 2>/dev/null || true)}"' "$K_WALK"
+kind backtick 'REPO=`bash "$DIR/lib/checkout-root.sh" "$DIR/.."`' "$K_WALK"
+kind nested 'REPO="$(bash "$(dirname "$HOOK")/lib/checkout-root.sh" "$(dirname "$HOOK")")"' "$K_WALK"
+kind ownline 'bash "$DIR/lib/checkout-root.sh" "$DIR/.." > "$T/root" 2>/dev/null' 'read -r REPO < "$T/root"' "$K_WALK"
+kind chained 'cd "$DIR" && bash lib/checkout-root.sh "$DIR/.." > "$T/root"' 'read -r REPO < "$T/root"' "$K_WALK"
+kind tested 'if ! bash "$DIR/lib/checkout-root.sh" "$DIR/.." > "$T/root" 2>/dev/null; then exit 0; fi' 'read -r REPO < "$T/root"' "$K_WALK"
+kind split 'REPO="$(' '  bash "$DIR/lib/checkout-root.sh" "$DIR/.."' ')"' "$K_WALK"
+kind sourced '. "$DIR/lib/checkout-root.sh"' "$K_WALK"
+kind heldvar 'HELPER="$DIR/lib/checkout-root.sh"' 'REPO="$(bash "$HELPER" "$DIR/..")"' "$K_WALK"
+# The two ways a suite lists the repository's files, which every push runs.
+kind lsfiles 'git ls-files "*.sh" >/dev/null'
+kind repofiles 'bash "$DIR/lib/repo-files.sh" . "*.sh" >/dev/null'
+# Text only. The first is the runners suite's own shape, its line naming the helper copied from
+# that suite: commands in a list handed to another gate, and a lib program that walks named in a
+# heredoc. The second names the helper every other way that is not a run: among the lib files it
+# copies to a scratch folder, in a pattern, and in two messages, and it walks that scratch folder.
+kind fixturetext \
+  'for c in "bash $T/plain.sh" \' \
+  "         \"cat > \$T/h.py <<'EOF'" \
+  'print(2)' \
+  'EOF' \
+  'python3 $T/h.py" "bash $DIR/lib/checkout-root.sh $DIR/.." "source $DIR/lib/checkout-root.sh; ls" \' \
+  '         "curl -s https://example.invalid/x"; do' \
+  '  run_bash "$c"' \
+  'done' \
+  "cat > \"\$T/where.py\" <<'PY'" \
+  'print("ok" if where == {"kwalk-inlib.py"} else "no")' \
+  'PY'
+kind nametext \
+  'python3 "$DIR/lib/install-hook-libs.py" "$DIR/lib" "$T/lib" kill-tree.sh whole-number.sh \' \
+  '  load-average.sh checkout-root.sh >/dev/null' \
+  'cp "$DIR/lib/checkout-root.sh" "$T/lib/"' \
+  'case "$body" in *"lib/checkout-root.sh"*) uses=yes ;; *) uses=no ;; esac' \
+  'no_checkout="this suite is not in a checkout (lib/checkout-root.sh found none above $DIR)"' \
+  'check_eq "each suite asks lib/checkout-root.sh" \' \
+  '  "yes" "$uses"' \
+  'python3 -c "import os, sys; list(os.walk(sys.argv[1]))" "$T/lib"'
+commit_all "$RK"
+_kl="$(printf '{"tool_name":"Bash","tool_input":{"command":"git push"},"cwd":"%s"}' "$RK" | SCANNERS_LIST=1 bash "$H" 2>&1)"
+for _k in oswalk rglob find beside inlib; do
+  grep -q -x "WHEN-A-SUITE-CHANGES payload/hooks/test-k-$_k.sh" <<< "$_kl" \
+    && check "#3662 a suite that runs the helper and walks the tree ($_k) is still a walker" ok \
+    || check "#3662 a suite that runs the helper and walks the tree ($_k) is still a walker" "got=$_kl"
+done
+for _k in default backtick nested ownline chained tested split sourced heldvar; do
+  grep -q -x "WHEN-A-SUITE-CHANGES payload/hooks/test-k-$_k.sh" <<< "$_kl" \
+    && check "#3662 a suite that runs the helper another way ($_k) and walks is still a walker" ok \
+    || check "#3662 a suite that runs the helper another way ($_k) and walks is still a walker" "got=$_kl"
+done
+for _k in lsfiles repofiles; do
+  grep -q -x "SUITE payload/hooks/test-k-$_k.sh" <<< "$_kl" \
+    && check "#3662 a suite that lists the repository's files ($_k) is still a scanner every push runs" ok \
+    || check "#3662 a suite that lists the repository's files ($_k) is still a scanner every push runs" "got=$_kl"
+done
+grep -q 'test-k-fixturetext[.]sh' <<< "$_kl" \
+  && check "#3662 a suite naming the helper only in a command it hands another gate is not taken for a walker" "got=$_kl" \
+  || check "#3662 a suite naming the helper only in a command it hands another gate is not taken for a walker" ok
+grep -q 'test-k-nametext[.]sh' <<< "$_kl" \
+  && check "#3662 nor one naming it only as a file to copy, in a pattern and in messages, while walking a scratch folder" "got=$_kl" \
+  || check "#3662 nor one naming it only as a file to copy, in a pattern and in messages, while walking a scratch folder" ok
+# The stand ins are 16 selected and 2 not, so a listing that came back empty or refused cannot pass
+# the two absence checks above unseen (L98).
+[ "$(grep -c 'test-k-' <<< "$_kl")" -eq 16 ] \
+  && check "#3662 and the listing those were read from names all 16 stand ins that read the tree" ok \
+  || check "#3662 and the listing those were read from names all 16 stand ins that read the tree" "got=$_kl"
+
 # --- claude-config#3160: the Slack alert guard is retired, and with it the step that ran its suite
 #     before any push changing a file in its folder (#2834). A branch cut before the retirement can
 #     still carry such a file; the gate now judges it with the scanners alone, never refusing the
@@ -2647,6 +2985,313 @@ out="$(wn_fire "$RG" "git push -u origin stale")"; rc=$?
   && check "#3160 a push carrying a file in the retired guard's folder runs no guard suite and is judged by the scanners alone" ok \
   || check "#3160 a push carrying a file in the retired guard's folder runs no guard suite and is judged by the scanners alone" "exit=$rc out=$out"
 git -C "$RG" checkout -q main
+
+# --- PUSHES TAKE TURNS AT THE SCAN (claude-config#3536). Every push started every scanner at once,
+#     and nothing spaced two pushes apart, so several agents pushing on a loaded Mac each ran the
+#     whole selection beside the others' and every one of them was starved: on the night of
+#     2026-11-23 seven pushes from five agents were stopped at the hard stop of 160 seconds, and two
+#     more on 2026-11-25. Now one push at a time on this Mac scans, through the queue the full suite
+#     runs already take turns in (lib/merge-turn.sh), and a push waits its turn inside the time the
+#     gate has. Proved by condition, never a stopwatch (L290): the first push's scanner holds until
+#     this suite releases it, and the second push's budget is made to end, by the file this suite
+#     writes, while the first still holds the turn. Today the second push starts its own scanner at
+#     once beside the first's; it must instead start nothing and refuse, saying it waited.
+TURNSTATE="$TMPROOT/turn-state"
+RTA="$(mkrepo turn-first)"; HOLDTA="$TMPROOT/hold-3536a"; : > "$HOLDTA"
+add_held_scanner "$RTA" lambda "$HOLDTA" 0; commit_all "$RTA"
+RTB="$(mkrepo turn-second)"; MU_COUNT="$TMPROOT/mu-3536.count"
+add_counting_scanner "$RTB" mu "$MU_COUNT"; commit_all "$RTB"
+TURN_B_ENDS="$TMPROOT/turn-b-ends"; : > "$TURN_B_ENDS"
+turnfire_b(){ SCANNERS_STATE_DIR="$TURNSTATE" SCANNERS_BUDGET_SECONDS=20 SCANNERS_BUDGET_ENDS_WHEN="$TURN_B_ENDS" SCANNERS_BUDGET_ENDS_NOT_BEFORE=2 fire "$@"; }
+# A push that must go through gets the gate's own budget, as every passing case here does, never an
+# early end: that would fail a slow machine as out of time (L290).
+turnfire_ok(){ SCANNERS_STATE_DIR="$TURNSTATE" fire "$@"; }
+( SCANNERS_STATE_DIR="$TURNSTATE" SCANNERS_BUDGET_SECONDS=50 fire "$RTA" "git push" > "$TMPROOT/turn-a.out"; echo $? > "$TMPROOT/turn-a.rc" ) &
+_turn_a=$!
+if hang_wait '[ -s "$TMPROOT/lambda.pid" ]'; then
+  note_held lambda
+  o3536b="$(turnfire_b "$RTB" "git push")"; c3536b=$?
+  # A scanner that never ran wrote no count file at all, which counted reads as nothing.
+  _mu="$(counted "$MU_COUNT")"
+  [ "$c3536b" -eq 2 ] && [ "${_mu:-0}" = "0" ] \
+    && check "#3536 a push while another push's scan holds the turn starts no scanner of its own and is refused" ok \
+    || check "#3536 a push while another push's scan holds the turn starts no scanner of its own and is refused" "exit=$c3536b mu runs=$(counted "$MU_COUNT") out=$o3536b"
+  grep -q '^PUSH BLOCKED: out of time, and not a finding\. This push waited ' <<< "$o3536b" \
+    && check "#4359 and opens in the words for time that ran out, apart from a finding's" ok \
+    || check "#4359 and opens in the words for time that ran out, apart from a finding's" "out=$o3536b"
+  grep -q 'waited .* for its turn behind another push' <<< "$o3536b" && grep -q 'turn-first' <<< "$o3536b" \
+    && grep -q 'Send the same push again' <<< "$o3536b" && ! grep -q 'did not finish in' <<< "$o3536b" \
+    && check "#3536 and says it waited its turn behind the named checkout's push, and that the push can be sent again" ok \
+    || check "#3536 and says it waited its turn behind the named checkout's push, and that the push can be sent again" "out=$o3536b"
+  # A listing runs no scanner, so it takes no turn: with the turn held and the same early end, a
+  # listing that waited would be refused at it.
+  o3536l="$(SCANNERS_LIST=1 turnfire_b "$RTB" "git push")"; c3536l=$?
+  [ "$c3536l" -eq 0 ] && grep -q '^SUITE .*test-mu.sh' <<< "$o3536l" \
+    && check "#3536 a listing of the scanners takes no turn and answers while another push scans" ok \
+    || check "#3536 a listing of the scanners takes no turn and answers while another push scans" "exit=$c3536l out=$o3536l"
+else
+  check "#3536 the first push's scanner started" "it never recorded its process id; first push: $(cat "$TMPROOT/turn-a.out" 2>/dev/null)"
+fi
+rm -f "$HOLDTA"
+wait "$_turn_a"
+[ "$(cat "$TMPROOT/turn-a.rc" 2>/dev/null)" = "0" ] \
+  && check "#3536 the push holding the turn goes through once its scan finishes" ok \
+  || check "#3536 the push holding the turn goes through once its scan finishes" "exit=$(cat "$TMPROOT/turn-a.rc" 2>/dev/null) out=$(cat "$TMPROOT/turn-a.out" 2>/dev/null)"
+# Once the turn is free the same push takes it and is scanned.
+rm -f "$TURN_B_ENDS"
+o3536b2="$(turnfire_ok "$RTB" "git push")"; c3536b2=$?
+[ "$c3536b2" -eq 0 ] && [ "$(counted "$MU_COUNT")" = "1" ] \
+  && check "#3536 once the turn is free the waiting push takes it and is scanned" ok \
+  || check "#3536 once the turn is free the waiting push takes it and is scanned" "exit=$c3536b2 mu runs=$(counted "$MU_COUNT") out=$o3536b2"
+
+# A HOLDER THAT DIED NEVER BLOCKS THE NEXT (L409, L617). Proved by killing a real holder rather
+# than by a ticket written by hand: a push holding the turn has its whole run killed, as the hard stop
+# does, and leaves its ticket behind; the next push passes over it and is scanned.
+RTC="$(mkrepo turn-killed)"; HOLDTC="$TMPROOT/hold-3536c"; : > "$HOLDTC"
+add_held_scanner "$RTC" nu "$HOLDTC" 0; commit_all "$RTC"
+( SCANNERS_STATE_DIR="$TURNSTATE" SCANNERS_BUDGET_SECONDS=50 fire "$RTC" "git push" > /dev/null; echo $? > "$TMPROOT/turn-c.rc" ) &
+_turn_c=$!
+_tc_pid=""
+if hang_wait '[ -s "$TMPROOT/nu.pid" ]'; then
+  note_held nu
+  for _tf in "$TURNSTATE"/turn/*/[0-9]*; do
+    case "$_tf" in *.head) continue ;; esac
+    _tc_pid="$(awk '$1 == "pid" { print $2; exit }' "$_tf" 2>/dev/null)"
+  done
+fi
+if [ -n "$_tc_pid" ] && kill -0 "$_tc_pid" 2>/dev/null; then
+  kill -KILL -- "-$_tc_pid" 2>/dev/null || kill -KILL "$_tc_pid" 2>/dev/null
+  wait "$_turn_c"
+  printf 'changed\n' > "$RTB/payload/hooks/changed-3536.sh"; commit_all "$RTB"
+  o3536d="$(turnfire_ok "$RTB" "git push")"; c3536d=$?
+  [ "$c3536d" -eq 0 ] && [ "$(counted "$MU_COUNT")" = "2" ] \
+    && check "#3536 a push whose holder was killed mid scan is not blocked by the ticket it left" ok \
+    || check "#3536 a push whose holder was killed mid scan is not blocked by the ticket it left" "exit=$c3536d mu runs=$(counted "$MU_COUNT") out=$o3536d"
+else
+  check "#3536 a push holding the turn left a ticket naming its run" "no live pid found in $(ls -R "$TURNSTATE/turn" 2>/dev/null | tr '\n' ' ')"
+  wait "$_turn_c"
+fi
+rm -f "$HOLDTC"
+
+# A GATE KILLED OUTRIGHT DOES NOT LEAVE ITS RUN HOLDING THE TURN (claude-config#4359). The gate's
+# own process is killed with a signal it cannot act on, while its run waits on a held scanner with
+# the budget the gate ships with. The run is found by the process id on the turn's ticket and the
+# gate by being that run's parent. The gate's timer must then end the run. That it was ended, and
+# did not end because its scan finished, is read from the file the held scanner keeps for as long
+# as it holds and removes when it finishes. State and temporary folders of its own, since a gate
+# killed this way leaves its ticket and its folder behind.
+RTK="$(mkrepo gate-killed)"; HOLDTK="$TMPROOT/hold-4359k"; : > "$HOLDTK"
+add_held_scanner "$RTK" xi "$HOLDTK" 0; commit_all "$RTK"
+READYTK="$(budget_ready "$RTK")"
+mkdir -p "$TMPROOT/gate-killed-tmp"
+( TMPDIR="$TMPROOT/gate-killed-tmp" SCANNERS_STATE_DIR="$TMPROOT/gate-killed-state" fire "$RTK" "git push" > /dev/null; echo $? > "$TMPROOT/gate-killed.rc" ) &
+_gk_bg=$!
+_gk_run=""; _gk_gate=""
+if hang_wait '[ -e "$READYTK" ]'; then
+  note_held xi
+  for _tf in "$TMPROOT"/gate-killed-state/turn/*/[0-9]*; do
+    case "$_tf" in *.head) continue ;; esac
+    _gk_run="$(awk '$1 == "pid" { print $2; exit }' "$_tf" 2>/dev/null)"
+  done
+  [ -n "$_gk_run" ] && _gk_gate="$(ps -o ppid= -p "$_gk_run" 2>/dev/null | tr -d ' ')"
+fi
+# Pid 1 is launchd, which a gate whose parent has gone is handed to, so it is never the gate.
+if _wn_got="$(whole_above_zero "$_gk_gate")" && [ "$_wn_got" != 1 ]; then _gk_gate="$_wn_got"; else _gk_gate=""; fi
+if [ -n "$_gk_run" ] && [ -n "$_gk_gate" ] && kill -0 "$_gk_run" 2>/dev/null; then
+  kill -KILL "$_gk_gate" 2>/dev/null
+  if hang_wait '! kill -0 "$_gk_run" 2>/dev/null' && [ -e "$READYTK" ] && [ -e "$HOLDTK" ]; then
+    check "#4359 a gate killed outright has its run ended by its timer, while the scanner it waited on still holds" ok
+  else
+    check "#4359 a gate killed outright has its run ended by its timer, while the scanner it waited on still holds" "run pid $_gk_run still running: $(kill -0 "$_gk_run" 2>/dev/null && echo yes || echo no), its scanner still holding: $([ -e "$READYTK" ] && echo yes || echo no)"
+    kill -KILL -- "-$_gk_run" 2>/dev/null || kill -KILL "$_gk_run" 2>/dev/null
+  fi
+else
+  check "#4359 a push waiting on a held scanner left a ticket naming its run, whose parent is its gate" "run='${_gk_run:-none}' gate='${_gk_gate:-none}' in $(ls -R "$TMPROOT/gate-killed-state/turn" 2>/dev/null | tr '\n' ' ')"
+fi
+rm -f "$HOLDTK"
+wait "$_gk_bg" 2>/dev/null
+held_gone xi || check "#4359 and the scanner that gate had started ends once it is let go" "pid $(cat "$TMPROOT/xi.pid" 2>/dev/null) still running"
+
+# A GATE KILLED OUTRIGHT LEAVES NO SCANNER WITHOUT A KEY RUNNING INTO THE NEXT PUSH (claude-config#4809).
+# Without a key for what its scanners read, a gate's scanners are its own to stop, and a gate killed
+# outright stops nothing. Staged with a copy of the gate whose listing of the files that differ from
+# the commit fails, so it has no key, carrying the libraries a real push loads, and a held scanner
+# that writes down, as it starts, whether the copy an earlier push started is still running. The gate
+# is killed as in the case above; the next push must have stopped that copy before it starts its own.
+F4809="$TMPROOT/fakehooks-4809"; mkdir -p "$F4809/lib"
+cp "$H" "$F4809/scanners-before-push.sh"
+python3 "$DIR/lib/install-hook-libs.py" "$DIR/lib" "$F4809/lib" push-scope.sh whole-number.sh work-names-messages.sh work-names.py dev-update-registry.js push-changes.sh suite-arms-check.sh hook-notice.sh load-average.sh merge-turn.sh pid-lock.sh recorded-pid.sh \
+  || check "#4809 the install of the keyless gate's helpers" "the install refused"
+cat > "$F4809/lib/repo-files.sh" <<EOF
+#!/usr/bin/env bash
+case "\$1" in --uncommitted|--changed) echo "repo-files: git could not list the files under \$2 that are not committed." >&2; exit 1 ;; esac
+exec bash "$DIR/lib/repo-files.sh" "\$@"
+EOF
+S4809="$TMPROOT/keyless-killed-state"; mkdir -p "$TMPROOT/keyless-killed-tmp"
+R4809="$(mkrepo keyless-killed)"; HOLD4809="$TMPROOT/hold-4809"; : > "$HOLD4809"; READY4809="$TMPROOT/keyless-killed.ready"
+cat > "$R4809/payload/hooks/test-rho.sh" <<EOF
+#!/usr/bin/env bash
+git ls-files '*.sh' >/dev/null
+prev="\$(cat "$TMPROOT/rho.pid" 2>/dev/null)"
+if [ -n "\$prev" ] && kill -0 "\$prev" 2>/dev/null; then echo beside >> "$TMPROOT/rho.starts"; else echo alone >> "$TMPROOT/rho.starts"; fi
+echo \$\$ > "$TMPROOT/rho.pid"
+echo \$\$ >> "$HELD_PIDS"
+: > "$READY4809"
+n=0
+while [ -e "$HOLD4809" ] && [ "\$n" -lt 1200 ]; do sleep 0.1; n=\$((n+1)); done
+rm -f "$READY4809"
+exit 0
+EOF
+chmod +x "$R4809/payload/hooks/test-rho.sh"; commit_all "$R4809"
+fire4809(){ TMPDIR="$TMPROOT/keyless-killed-tmp" SCANNERS_STATE_DIR="$S4809" H="$F4809/scanners-before-push.sh" fire "$@"; }
+( fire4809 "$R4809" "git push" > /dev/null ) &
+_kk_bg=$!
+_kk_run=""; _kk_gate=""; _kk_scan=""
+if hang_wait '[ -e "$READY4809" ]'; then
+  _kk_scan="$(cat "$TMPROOT/rho.pid" 2>/dev/null)"
+  for _tf in "$S4809"/turn/*/[0-9]*; do
+    case "$_tf" in *.head) continue ;; esac
+    _kk_run="$(awk '$1 == "pid" { print $2; exit }' "$_tf" 2>/dev/null)"
+  done
+  [ -n "$_kk_run" ] && _kk_gate="$(ps -o ppid= -p "$_kk_run" 2>/dev/null | tr -d ' ')"
+fi
+if _wn_got="$(whole_above_zero "$_kk_gate")" && [ "$_wn_got" != 1 ]; then _kk_gate="$_wn_got"; else _kk_gate=""; fi
+if [ -n "$_kk_run" ] && [ -n "$_kk_gate" ] && [ -n "$_kk_scan" ]; then
+  grep -q -x "owner $_kk_run" "$S4809"/unkeyed/* 2>/dev/null \
+    && check "#4809 a scanner started without a key is recorded under a run key naming the gate run that started it" ok \
+    || check "#4809 a scanner started without a key is recorded under a run key naming the gate run that started it" "run=$_kk_run records: $(cat "$S4809"/unkeyed/* 2>/dev/null | tr '\n' ' ')"
+  kill -KILL "$_kk_gate" 2>/dev/null
+  hang_wait '! kill -0 "$_kk_run" 2>/dev/null' \
+    || check "#4809 the killed gate's run is ended by its timer" "run pid $_kk_run still running"
+  wait "$_kk_bg" 2>/dev/null
+  # Seen running once its gate and run have gone, so the stop below can only be the next push's.
+  kill -0 "$_kk_scan" 2>/dev/null \
+    && check "#4809 the scanner a killed gate started without a key is still running once that gate has gone" ok \
+    || check "#4809 the scanner a killed gate started without a key is still running once that gate has gone" "pid $_kk_scan had already ended"
+  ( fire4809 "$R4809" "git push" > "$TMPROOT/keyless-killed.out2"; echo $? > "$TMPROOT/keyless-killed.rc2" ) &
+  _kk_bg2=$!
+  hang_wait '[ "$(grep -c . "$TMPROOT/rho.starts" 2>/dev/null)" -ge 2 ]'
+  [ "$(sed -n 2p "$TMPROOT/rho.starts" 2>/dev/null)" = alone ] \
+    && check "#4809 the next push stops the scanner a killed gate started without a key before it starts its own" ok \
+    || check "#4809 the next push stops the scanner a killed gate started without a key before it starts its own" "its scanner started $(sed -n 2p "$TMPROOT/rho.starts" 2>/dev/null || echo never) the earlier one, pid $_kk_scan running now: $(kill -0 "$_kk_scan" 2>/dev/null && echo yes || echo no)"
+  rm -f "$HOLD4809"
+  wait "$_kk_bg2" 2>/dev/null
+  [ "$(cat "$TMPROOT/keyless-killed.rc2" 2>/dev/null)" = 0 ] && grep -q 'stopped 1 scanner(s) an earlier push had started without a key' "$TMPROOT/keyless-killed.out2" \
+    && check "#4809 and the push goes through saying what it stopped" ok \
+    || check "#4809 and the push goes through saying what it stopped" "exit=$(cat "$TMPROOT/keyless-killed.rc2" 2>/dev/null) out=$(head -c 900 "$TMPROOT/keyless-killed.out2" 2>/dev/null)"
+  [ -z "$(ls -A "$S4809/unkeyed" 2>/dev/null)" ] \
+    && check "#4809 and no record of a run without a key is left once both pushes have gone" ok \
+    || check "#4809 and no record of a run without a key is left once both pushes have gone" "left: $(cat "$S4809"/unkeyed/* 2>/dev/null | tr '\n' ' ')"
+else
+  check "#4809 a keyless push waiting on a held scanner left a ticket naming its run, whose parent is its gate" "run='${_kk_run:-none}' gate='${_kk_gate:-none}' scanner='${_kk_scan:-none}'"
+  rm -f "$HOLD4809"; wait "$_kk_bg" 2>/dev/null
+fi
+rm -f "$HOLD4809"
+[ -n "$_kk_scan" ] && { hang_wait '! kill -0 "$_kk_scan" 2>/dev/null' || kill -KILL "$_kk_scan" 2>/dev/null; }
+
+# THE RUNS OF A GATE RUN STILL GOING ARE NEVER STOPPED (claude-config#4809). Staged as a record whose
+# gate run is this suite's own shell, alive, and whose run is a held process leading a session of its
+# own, its command line naming its folder as a gate's run does. A push must leave both alone.
+LIVE4809="$TMPROOT/keyless-live-run"; HOLDL4809="$TMPROOT/hold-4809-live"; mkdir -p "$LIVE4809" "$S4809/unkeyed"; : > "$HOLDL4809"
+_kl_pid="$(perl -e 'use POSIX (); my $pid = fork(); exit 1 unless defined $pid;
+  if ($pid == 0) { POSIX::setsid(); open(STDIN, "<", "/dev/null"); open(STDOUT, ">", "/dev/null"); open(STDERR, ">", "/dev/null");
+    exec("bash", "-c", q{n=0; while [ -e "$1" ] && [ "$n" -lt 1200 ]; do sleep 0.1; n=$((n+1)); done}, "staged-run", @ARGV); exit 127 }
+  print $pid' "$HOLDL4809" "$LIVE4809")"
+printf '%s' "$_kl_pid" > "$LIVE4809/pid"; date +%s > "$LIVE4809/started"; echo "$_kl_pid" >> "$HELD_PIDS"
+printf 'owner %s\nstartc %s\nrun %s\n' "$$" "$(LC_ALL=C TZ=UTC0 ps -o lstart= -p "$$" | sed -e 's/^ *//' -e 's/ *$//')" "$LIVE4809" > "$S4809/unkeyed/live.staged"
+fire4809 "$R4809" "git push" > "$TMPROOT/keyless-live.out"; _kl_rc=$?
+if [ -n "$_kl_pid" ] && kill -0 "$_kl_pid" 2>/dev/null && [ -f "$S4809/unkeyed/live.staged" ]; then
+  check "#4809 a push leaves the runs of a gate run still going, and their record" ok
+else
+  check "#4809 a push leaves the runs of a gate run still going, and their record" "exit=$_kl_rc staged run pid ${_kl_pid:-none} running: $(kill -0 "$_kl_pid" 2>/dev/null && echo yes || echo no) record there: $([ -f "$S4809/unkeyed/live.staged" ] && echo yes || echo no)"
+fi
+rm -f "$HOLDL4809"
+[ -n "$_kl_pid" ] && { hang_wait '! kill -0 "$_kl_pid" 2>/dev/null' || kill -KILL -- "-$_kl_pid" 2>/dev/null; }
+
+# A PUSH REFUSED AFTER IT STOPPED AN EARLIER PUSH'S SCANNER SAYS SO TOO (claude-config#4809). Staged
+# as a record whose gate run has ended (a process this suite started and waited for) over a held
+# run, and a push whose own scanner fails.
+DEAD4809="$TMPROOT/keyless-dead-run"; HOLDD4809="$TMPROOT/hold-4809-dead"; mkdir -p "$DEAD4809"; : > "$HOLDD4809"
+_kd_pid="$(perl -e 'use POSIX (); my $pid = fork(); exit 1 unless defined $pid;
+  if ($pid == 0) { POSIX::setsid(); open(STDIN, "<", "/dev/null"); open(STDOUT, ">", "/dev/null"); open(STDERR, ">", "/dev/null");
+    exec("bash", "-c", q{n=0; while [ -e "$1" ] && [ "$n" -lt 1200 ]; do sleep 0.1; n=$((n+1)); done}, "staged-run", @ARGV); exit 127 }
+  print $pid' "$HOLDD4809" "$DEAD4809")"
+printf '%s' "$_kd_pid" > "$DEAD4809/pid"; date +%s > "$DEAD4809/started"; echo "$_kd_pid" >> "$HELD_PIDS"
+: & _kd_owner=$!; wait "$_kd_owner"
+printf 'owner %s\nstartc \nrun %s\n' "$_kd_owner" "$DEAD4809" > "$S4809/unkeyed/dead.staged"
+RF4809="$(mkrepo keyless-refused)"; add_scanner "$RF4809" sigma 1; commit_all "$RF4809"
+o4809f="$(fire4809 "$RF4809" "git push" 2>&1)"; c4809f=$?
+if [ "$c4809f" -eq 2 ] && grep -q 'stopped 1 scanner(s) an earlier push had started without a key' <<< "$o4809f" \
+   && hang_wait '! kill -0 "$_kd_pid" 2>/dev/null'; then
+  check "#4809 a push refused after it stopped an earlier push's scanner says it stopped it" ok
+else
+  check "#4809 a push refused after it stopped an earlier push's scanner says it stopped it" "exit=$c4809f staged run running: $(kill -0 "$_kd_pid" 2>/dev/null && echo yes || echo no) out=${o4809f:0:900}"
+fi
+rm -f "$HOLDD4809" "$S4809/unkeyed/dead.staged"
+[ -n "$_kd_pid" ] && { hang_wait '! kill -0 "$_kd_pid" 2>/dev/null' || kill -KILL -- "-$_kd_pid" 2>/dev/null; }
+
+# A SCANNER RUN THAT COULD NOT BE RECORDED STILL RUNS, AND THE PUSH SAYS SO (claude-config#4809). The
+# folder for the records is a plain file here, so nothing can be written into it.
+S4809u="$TMPROOT/keyless-unrecorded-state"; mkdir -p "$S4809u"; : > "$S4809u/unkeyed"
+RU4809="$(mkrepo keyless-unrecorded)"; add_scanner "$RU4809" tau 0; commit_all "$RU4809"
+o4809u="$(TMPDIR="$TMPROOT/keyless-killed-tmp" SCANNERS_STATE_DIR="$S4809u" H="$F4809/scanners-before-push.sh" fire "$RU4809" "git push" 2>&1)"; c4809u=$?
+[ "$c4809u" -eq 0 ] && grep -q '1 whole tree scan(s) passed' <<< "$o4809u" \
+  && grep -q "could not be recorded in ${S4809u}/unkeyed" <<< "$o4809u" \
+  && check "#4809 a scanner run that could not be recorded still runs, and the push names the folder it could not write" ok \
+  || check "#4809 a scanner run that could not be recorded still runs, and the push names the folder it could not write" "exit=$c4809u out=${o4809u:0:900}"
+
+# A LIVE HOLDER STUCK PAST THE HARD STOP is passed over (L523): no gate run lives past the hard
+# stop's cap from its start (a setting the gate sets, not a measurement), so a ticket that has held
+# the turn longer is not a push being scanned. Staged with a live process this suite owns and a mark
+# saying it took the turn long before.
+sleep 300 </dev/null >/dev/null 2>&1 &
+_stuck=$!
+_stuck_dir=""
+for _sd in "$TURNSTATE"/turn/*/; do [ -d "$_sd" ] && { _stuck_dir="$_sd"; break; }; done
+if [ -n "$_stuck_dir" ]; then
+  printf 'pr %s\npid %s\nstart %s\njoined %s\norder 2\n' "stuck-checkout" "$_stuck" "$(ps -o lstart= -p "$_stuck" | sed -e 's/^ *//' -e 's/ *$//')" "$(( $(date +%s) - 1000 ))" > "${_stuck_dir}999"
+  printf '%s %s\n' "$(( $(date +%s) - 1000 ))" "$_stuck" > "${_stuck_dir}999.head"
+  printf 'changed again\n' > "$RTB/payload/hooks/changed-3536.sh"; commit_all "$RTB"
+  o3536s="$(turnfire_ok "$RTB" "git push")"; c3536s=$?
+  [ "$c3536s" -eq 0 ] && [ "$(counted "$MU_COUNT")" = "3" ] && [ ! -e "${_stuck_dir}999" ] \
+    && check "#3536 a live holder that has held the turn past the hard stop is passed over, and its ticket removed" ok \
+    || check "#3536 a live holder that has held the turn past the hard stop is passed over, and its ticket removed" "exit=$c3536s mu runs=$(counted "$MU_COUNT") ticket left=$([ -e "${_stuck_dir}999" ] && echo yes || echo no) out=$o3536s"
+  grep -q 'stuck-checkout' <<< "$o3536s" \
+    && check "#3536 and the push says which holder it passed over" ok \
+    || check "#3536 and the push says which holder it passed over" "out=$o3536s"
+else
+  check "#3536 the gate keeps its turn in a folder under its state folder" "found none under $TURNSTATE/turn"
+fi
+kill -9 "$_stuck" 2>/dev/null; wait "$_stuck" 2>/dev/null
+
+# --- a push carrying a second copy of the settings lookup is refused (claude-config#3859). The scan
+#     that keeps lib/settings-file.sh the only lookup reads every suite the payload ships, so a copy
+#     in any one of them fails it. The fixture holds the real suite, the shell libraries it loads,
+#     and plain suites enough to clear that suite's own floor on how many it must have read, so the
+#     planted copy is all that differs between the two pushes. The first push must say a scan RAN:
+#     going through is also what a gate that never selected the suite does (L98).
+R3859="$(mkrepo settingscopy)"
+: > "$R3859/claude-sync"
+mkdir -p "$R3859/payload/hooks/lib"
+cp "$DIR"/lib/*.sh "$R3859/payload/hooks/lib/"
+cp "$DIR/test-settings-file.sh" "$R3859/payload/hooks/test-settings-file.sh"
+_i3859=1
+while [ "$_i3859" -le 55 ]; do add_plain "$R3859" "pad$_i3859"; _i3859=$(( _i3859 + 1 )); done
+commit_all "$R3859"
+o3859a="$(fire "$R3859" "git push")"; c3859a=$?
+[ "$c3859a" -eq 0 ] && grep -q -F '1 whole tree scan(s) passed' <<< "$o3859a" \
+  && check "#3859 with every suite asking the shared settings lookup, the settings file suite is run and the push goes through" ok \
+  || check "#3859 with every suite asking the shared settings lookup, the settings file suite is run and the push goes through" "exit=$c3859a out=$o3859a"
+# The spelling is handed to printf apart from the path before it, so no line of this suite holds
+# the copy it plants, which the real scan would report here.
+printf '#!/usr/bin/env bash\nSETTINGS="$DIR/../%s"\necho "plain ownlookup ran"\nexit 0\n' "settings.hooks.json" > "$R3859/payload/hooks/test-ownlookup.sh"
+commit_all "$R3859"
+o3859b="$(fire "$R3859" "git push")"; c3859b=$?
+[ "$c3859b" -eq 2 ] && check "#3859 a push carrying a second copy of the settings lookup is refused" ok \
+  || check "#3859 a push carrying a second copy of the settings lookup is refused" "exit=$c3859b out=$o3859b"
+grep -q -F '=== payload/hooks/test-settings-file.sh ' <<< "$o3859b" && grep -q -F 'its own copy of the settings lookup' <<< "$o3859b" \
+  && check "#3859 and the refusal names the settings file suite and the copy it found" ok \
+  || check "#3859 and the refusal names the settings file suite and the copy it found" "out=$o3859b"
 
 # --- no fixture reached the REAL pass cache (claude-config#789). The gate keys its record of passed
 #     scans by the repository's origin, or its path when it has none, as the fixtures do, so a

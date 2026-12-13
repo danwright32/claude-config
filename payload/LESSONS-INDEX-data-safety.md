@@ -5,12 +5,13 @@ clause saying what the failure looks like. Read the whole entry before a rule de
 anything: `~/claude-config-sync/claude-sync lesson L174`, or the entry in ~/.claude/LESSONS.md,
 which is NOT loaded into the session.
 
+- L911. A record meant to build up over days never lives in a temp or cache folder the OS empties: each restart silently cuts it back to the days since.
 - L770. A test or preview of unsaved work runs on a resource named apart from production's, or it ships the draft unseen.
 - L285. A store several consumers draw from must be drained by the key it is written by, or a coarser clear destroys work belonging to consumers it cannot see.
 - L206. A tool mode whose NAME reads like an inspection must not create or modify live data: it gets run to look around by somebody in a hurry.
 - L201. A seam or flag that keeps a test off live data on the way IN (a loadingSaved flag, an injected path the loader alone uses) does not cover the way OUT
 - L5. Never destroy good state before its replacement is verified to exist.
-- L567. A stored verification that AUTHORISES an irreversible action must be refused on its AGE at use: a past measurement looks exactly like a current one.
+- L567. A stored verification that AUTHORIZES an irreversible action must be refused on its AGE at use: a past measurement looks exactly like a current one.
 - L95. Adding a WRITE to an error path re-audits every error that can reach it
 - L7. User data gets a rotating backup and a restore path from day one.
 - L8. Own your paths.

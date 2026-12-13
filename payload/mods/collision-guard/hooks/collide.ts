@@ -38,9 +38,12 @@ export const watchedGit = (g: { sub: string | undefined; args: string[] }): stri
   }
 }
 
-// Other open sessions, never this one: a subagent of this session works as this session.
-export const othersEditing = <R extends Rec>(open: R[], selfId: string | null, path: string): R[] =>
-  open.filter(r => r.sessionId !== selfId && r.edits.includes(path))
+// Other open sessions, never this one: a subagent of this session works as this session. `mine` is
+// every id this session goes by; with none given, every open record counts as another's, this
+// session's own included, so a caller that could not learn an id must not name what comes back as
+// another session (#4383).
+export const othersEditing = <R extends Rec>(open: R[], mine: readonly string[], path: string): R[] =>
+  open.filter(r => !mine.includes(r.sessionId) && r.edits.includes(path))
 
 // Whether a path is the folder itself or anything under it.
 export const insideRoot = (path: string, root: string): boolean => root === '/' || path === root || path.startsWith(root + '/')
@@ -55,10 +58,10 @@ export const isScratch = (path: string, tmpdir: string | undefined): boolean => 
 
 // The files other open sessions edited inside a folder an rm -r takes away (#674), each once, in
 // the order first found, so each can be judged by othersEditing like a single write.
-export const editedUnder = <R extends Rec>(open: R[], selfId: string | null, folder: string): string[] => {
+export const editedUnder = <R extends Rec>(open: R[], mine: readonly string[], folder: string): string[] => {
   const out: string[] = []
   for (const r of open) {
-    if (r.sessionId === selfId) continue
+    if (mine.includes(r.sessionId)) continue
     for (const p of r.edits) if (insideRoot(p, folder) && !out.includes(p)) out.push(p)
   }
   return out
@@ -66,10 +69,10 @@ export const editedUnder = <R extends Rec>(open: R[], selfId: string | null, fol
 
 // A session whose repository could not be read when it started is matched by its folder, so a
 // failed lookup there cannot hide it from a branch switch here (the empty answer is not "elsewhere").
-export const othersInRepo = <R extends Rec>(open: R[], selfId: string | null, root: string | null): R[] =>
+export const othersInRepo = <R extends Rec>(open: R[], mine: readonly string[], root: string | null): R[] =>
   root === null
     ? []
-    : open.filter(r => r.sessionId !== selfId && (r.repoRoot === root || (r.repoRoot === null && (r.cwd === root || r.cwd.startsWith(root + '/')))))
+    : open.filter(r => !mine.includes(r.sessionId) && (r.repoRoot === root || (r.repoRoot === null && (r.cwd === root || r.cwd.startsWith(root + '/')))))
 
 // #3398: a folder a git command names (-C, --git-dir, --work-tree, GIT_DIR, GIT_WORK_TREE) as git is
 // handed it once the shell has read the word: the home folder written out for a leading ~ or $HOME,
@@ -243,8 +246,9 @@ export const latestRequest = (tail: string): string | undefined => {
 // files this cannot see, and those are neither judged nor noted; nor is a folder made or a mode
 // changed, which touches no other session's work. Since #1592 a file handed to a script file as its
 // argument (mod-kit's `runs`, #1586) is judged and noted as an edit of it, as an Edit of that file is:
-// what the script does with it cannot be read before it runs. What a script writes that no argument
-// names is still not seen.
+// what the script does with it cannot be read before it runs (noted unless nothing wrote it, #3606,
+// handedOnly below, or it is the folder a find starts from, #4014, foundOnly below). What a script
+// writes that no argument names is still not seen.
 // Since #3323 (Dan, 2026-11-21: "Turn it round, with the list (Recommended)") a file handed to a
 // program mod-kit's reader does not know (a run marked `unknown`) is judged the same way, and is
 // marked `unknown` with the program and what the reader calls it, so the question names it and the
@@ -263,7 +267,7 @@ type Written = {
   files: { path?: string; sources?: string[]; mayBeFolder?: true; tree?: true }[]
   changes: { path?: string; does: string; tree?: true }[]
   byGit?: { path?: string; does: 'write' | 'remove'; tree?: true }[]
-  runs?: { script?: string; what?: string; unknown?: true; args: { path?: string }[] }[]
+  runs?: { script?: string; what?: string; unknown?: true; args: { path?: string; found?: true }[] }[]
 }
 /**
  * One more reading of a path already kept, folded in: a removal keeps its flags whichever came
@@ -274,11 +278,20 @@ export const foldWrite = (had: ShellWrite, extra: Omit<ShellWrite, 'path'>): voi
   Object.assign(had, extra.removes ? { removes: true } : {}, extra.tree ? { tree: true } : {})
   if (!extra.unknown) delete had.unknown
 }
-export const judgedWrites = (w: Written): ShellWrite[] => {
+// One pass over a reading gives every answer below, so they can never part on which words of a
+// call are a write: `writes` as judgedWrites gives them, `handed` as handedOnly does, and `found`
+// as foundOnly does.
+const readWritten = (w: Written): { writes: ShellWrite[]; handed: string[]; found: string[] } => {
   const out: ShellWrite[] = []
+  // The paths a write the words themselves name reaches: every reading but a word a run is handed.
+  const named = new Set<string>()
+  // The paths a run the reader knows is handed by name, as a word of its own and not where a
+  // find's {} stood.
+  const byName = new Set<string>()
   // A path named twice is kept once, and a removal of it keeps its flags whichever came first, so
   // `echo > d; rm -r d` is still judged as taking the folder away (lessons review of #691).
-  const add = (path: string, extra: Omit<ShellWrite, 'path'>) => {
+  const add = (path: string, extra: Omit<ShellWrite, 'path'>, handed = false) => {
+    if (!handed) named.add(path)
     const had = out.find(x => x.path === path)
     if (!had) out.push({ path, ...extra })
     else foldWrite(had, extra)
@@ -296,7 +309,49 @@ export const judgedWrites = (w: Written): ShellWrite[] => {
   }
   for (const r of w.runs ?? []) {
     const unknown = r.unknown ? { unknown: { program: r.script ?? 'a program', what: r.what ?? 'a program the write reader does not know' } } : {}
-    for (const a of r.args) if (a.path) add(a.path, unknown)
+    for (const a of r.args) {
+      if (!a.path) continue
+      add(a.path, unknown, true)
+      if (!r.unknown && !a.found) byName.add(a.path)
+    }
   }
-  return out
+  const handed = out.filter(x => !x.unknown && !named.has(x.path)).map(x => x.path)
+  return { writes: out, handed, found: handed.filter(p => !byName.has(p)) }
 }
+export const judgedWrites = (w: Written): ShellWrite[] => readWritten(w).writes
+
+// #3606: the paths among judgedWrites that are only a word a script file, a module or a tool was
+// handed (a run the reader knows), which no write the words themselves name also reaches. Such a
+// word may be no file at all: the `check` of `bash signs-copy.sh check` spells <folder>/check, and
+// noted as an edit it stops every other session in that folder that runs a script with the same
+// word. Each is judged before the call like any other write. Only what is noted afterwards turns
+// on it: the hook leaves out one that was not on the disk before the call and is not there after
+// it, which nothing wrote. A path another write kept above names in the same words is not one of
+// these: content going into a file, a removal, a touch or a truncate, and git's own checkout of a
+// path, restore, rm or mv. A git command that changes no file (git add) names nothing here, and
+// the file a cp or mv lands at inside a folder is worked out later by the hook, so that path stays
+// one. A word handed only to a program the reader does not know is not one either: it is never
+// noted.
+export const handedOnly = (w: Written): string[] => readWritten(w).handed
+
+// #4014: the paths among handedOnly that no run was handed by name: each is only a folder a find
+// starts from, standing where its -exec's {} stood (mod-kit's `found`). The run is handed what find
+// finds at or under it, one entry at a time, which only the disk and find's own tests can say, so
+// the path is the folder and no file the run was handed. Noted as an edit, the `.` of `find .
+// -exec bash x.sh {} \;` would put the whole checkout on the session's record. Each is judged
+// before the call like any other write. Only what is noted afterwards turns on it: the hook leaves
+// out one the disk says is a folder, and notes one that is a file, which is then the one thing find
+// handed on. A folder a run of the same call is also handed by name (`bash x.sh docs`) is not one
+// of these: that run was handed the folder itself. Nor is one handed only to a program the reader
+// does not know, which is never noted.
+export const foundOnly = (w: Written): string[] => readWritten(w).found
+
+// #3606: whether a Bash call that has answered may have left its command running, read from what
+// Claude Code answered: the task it says it started, or the word background anywhere in its
+// answer. Claude Code moves a running call to the background in several ways, each in words of its
+// own (the job watcher's jobs.ts reads them exactly), and a command still running can write a file
+// after the guard has looked at the disk. Read loosely on purpose: taking a call that finished for
+// one still running only notes a word that is no file, where the other mistake would lose a real
+// edit, so a script whose own output says background is taken as one too.
+export const mayStillRun = (answered: { text?: unknown; result?: unknown }): boolean =>
+  typeof (answered.result as { backgroundTaskId?: unknown } | null | undefined)?.backgroundTaskId === 'string' || /background/i.test(String(answered.text ?? ''))

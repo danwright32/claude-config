@@ -330,7 +330,7 @@ fi
 # count, never in a runaway.
 LOOP="$TMPROOT/loop"; mkdir -p "$LOOP/guard" "$LOOP/real"
 cat > "$LOOP/guard/gh" <<'GUARD'
-#!/bin/sh
+#!/bin/bash
 n="$(cat "$FUSE" 2>/dev/null || echo 0)"; n=$((n + 1)); echo "$n" > "$FUSE"
 [ "$n" -le 20 ] || { echo tripped > "$FUSE.tripped"; echo "fuse: the guard ran $n times" >&2; exit 99; }
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -343,7 +343,7 @@ done
 exit 127
 GUARD
 cat > "$LOOP/real/gh" <<'REALGH'
-#!/bin/sh
+#!/bin/bash
 echo reached >> "$REACHED"
 echo 'Unknown JSON field: "currentBranch"' >&2
 exit 1
@@ -362,7 +362,7 @@ check "and every run of the guard reaches the real gh behind it ($ran runs)" \
 # guard here ignores PATH and always runs the stub, the one shape the PATH fix cannot cover.
 mkdir -p "$LOOP/stubborn"
 cat > "$LOOP/stubborn/gh" <<'STUBBORN'
-#!/bin/sh
+#!/bin/bash
 n="$(cat "$FUSE" 2>/dev/null || echo 0)"; n=$((n + 1)); echo "$n" > "$FUSE"
 [ "$n" -le 20 ] || { echo tripped > "$FUSE.tripped"; echo "fuse: the guard ran $n times" >&2; exit 99; }
 # The newest probe folder is this run's: an older one can be left behind by a run that was killed.

@@ -1,5 +1,5 @@
 import type { ModKitChange, ModKitWrite, ModKitWrites } from '../types/index.d.ts'
-import { git, pipeline, placed, readLine, type Command, type Line, type ReadOptions } from './commands.ts'
+import { git, pipeline, placed, READ_STOPPED, readLine, type Command, type Line, type ReadOptions } from './commands.ts'
 import { codeOnly, codeTargets, codeVerdict } from './code.ts'
 import { kindOf, readProgram, splitsWords } from './program.ts'
 import { isDevice } from './inputs.ts'
@@ -22,18 +22,23 @@ import { isDevice } from './inputs.ts'
 //
 // Inline code is judged by the reader's per language judge (code.ts), which each command already
 // carries, and a shell fed its script is read as the commands it runs, so this keeps no list of
-// interpreters or write idioms of its own. A command substitution the shell runs, on the command line,
+// write idioms of its own. It keeps one list of runners (RUNNERS, #4332): each way a command starts
+// code it cannot read, read as a run whose writes are not known. A command substitution the shell runs, on the command line,
 // in an unquoted heredoc's body or in a shell's own script, and a process substitution, is read as
 // the command line it is (#965, #974, #975, commandWrites). A script run from a file (python3
 // build.py, bash x.sh, ./tool, make-settled.py) writes what no word names, which is not guessed at
 // (#654); since #1586 each argument it is handed is given apart, in `runs`, for a guard judging what
 // a script's arguments name (the design round guard, whose refusal says so in its rules.ts
 // scriptUnread; ask before saving, the collision guard and the overnight LESSONS.md check, #1592).
-// Since #1682 a module python runs with -m and a tool npx runs are given there the same way. Still
-// unread: a file a run writes that no argument names (a path in its own text), what is under a
-// folder it is handed (`npx codemod app/`, given as the folder alone), npx's -c command line, and a
-// tool run through another runner (pnpm dlx, yarn dlx, npm exec, bunx, uv run, uvx), none of which
-// ran on this Mac in the 14 days measured.
+// Since #1682 a module python runs with -m and a tool npx runs are given there the same way, and
+// since #4332 a file run with . or source, an awk or sed program file, what deno runs (its inline
+// code too), a tool bunx or pnpm runs and a test runner typed as its own program. Each of them is a
+// run even handed no word (`./gen.sh`, `. ./gen.sh`, `deno fmt`), with `args` empty: what it starts
+// writes what it likes either way (#4332); prettier or eslint run as a tool is one only when handed
+// a word or an edit flag (TOOL_EDITS). Still unread: a file a run writes that no
+// argument names (a path in its own text), what is under a folder it is handed (`npx codemod app/`,
+// given as the folder alone), npx's -c command line, and a tool run through yarn dlx, npm exec, uv
+// run or uvx, read as a program the reader does not know.
 
 const WRITE_REDIRECT = /^(\d*>>?|\d*>\||&>>?)$/
 // The redirects among them that send standard output, with `>& file` and `1>& file` (#1976).
@@ -696,10 +701,11 @@ const splitInputs = (words: string[], comparing?: ReadonlySet<number>): { rest: 
 // writing that file (Dan, 2026-11-21, picker answer "Turn it round, with the list (Recommended)").
 // Before, such a program was read as writing nothing, so the next writer nobody had listed was
 // exempt from every guard (L96). The programs below are the exemption: the ones that only read, each
-// signed off by Dan by name, thirteen with that answer and nineteen with "Add them now" the same
-// day. NOTHING IS ADDED HERE WITHOUT HIS SIGN OFF: no name, no pattern, no rule that reads some other
-// program as harmless. docs/mods-design.md ("The programs that only read") holds the same list with
-// his words, and tests/test-read-only-programs.sh fails when the two differ or a name has no reason.
+// signed off by Dan by name, thirteen with that answer, nineteen with "Add them now" the same day,
+// and `[[` on 2026-12-06 (#3602). NOTHING IS ADDED HERE WITHOUT HIS SIGN OFF: no name, no pattern,
+// no rule that reads some other program as harmless. docs/mods-design.md ("The programs that only
+// read") holds the same list with his words, and tests/test-read-only-programs.sh fails when the
+// two differ or a name has no reason.
 //
 // `why` is why it only reads, checked against this Mac's own manual page or help text on
 // 2026-11-21: what it sends anywhere goes to standard output, and a redirect is read as the write
@@ -729,6 +735,10 @@ export const READ_ONLY: Readonly<Record<string, ReadOnly>> = {
   head: { why: 'prints the start of a file' },
   cksum: { why: 'prints a checksum' },
   '[': { why: "the shell's test: answers a question about a file with its exit code" },
+  // Signed off by Dan on 2026-12-06 (#3602), picker answer "Add [[ to the read only list and free
+  // disk full; leave the other two held". A redirect after its closing `]]` and a command it runs
+  // to get one of its words are each still read as what they are.
+  '[[': { why: "the shell's own test written with two brackets: answers with its exit code" },
   stat: { why: "prints a file's details" },
   echo: { why: 'prints its words and opens no file at all' },
   cut: { why: 'prints chosen columns or characters' },
@@ -784,6 +794,166 @@ const READ_EXAMPLES = ['cat', 'grep', 'head', 'tail', 'wc', 'diff'].filter(n => 
 // the count Dan decided on took as known (87 names read out of this file on 2026-11-21);
 // tests/test-read-only-programs.sh fails when a name this file compares against is read as unknown.
 const READ_BY_RULE: ReadonlySet<string> = new Set(['printf', 'npx', ...RUNS_TEXT, ...RUNS_TEXT_LATER])
+
+// The one list of runners (#4332): every program, shell word and wrapper this reader knows that
+// starts code whose writes it cannot see, each read as a run whose writes are not known, as `./gen.sh`
+// is: handed every word after it that may name a file (`runs`), and a command whose changes the reader
+// cannot all give. A runner's code is never read here, so no entry may say what it writes; a program
+// that only reads belongs on READ_ONLY, which only Dan adds to. A versioned interpreter (python3.12,
+// node20) is the runner its name starts with (runnerOf).
+//   a script file          an interpreter or shell given a file to run (`python3 gen.py`)
+//   a sourced script file  the shell itself running a file (`. ./gen.sh`, `source gen.sh`)
+//   a module               python's -m, whatever the module (Dan, #4332: "Every module")
+//   a program file         awk's or sed's -f, a program in a file this reader cannot read
+//   a tool                 a tool run through npx, bunx or pnpm, or by deno, its own code unread
+//   inline code            code given on the command line that no judge in code.ts reads (deno eval)
+//   a test runner          the test files it finds under what it is handed, keyed by the name its run
+//                          is given (`script`: vitest, pytest, bun test), and typed as its own program
+//                          (`pytest tests/`) or run by pnpm by that name. Its run is handed every word,
+//                          as a module's is (Dan, #4332: "Include them now"), and carries `tests`, the
+//                          words it changes by its own flags (#2823), read from `flags` here
+//   text                   text the shell runs now or later, read as commands where it can be
+//   the command after it   a wrapper: commands.ts reads the command it runs as that command. builtin
+//                          is the one it leaves in place: it looks past builtin only to a word that
+//                          runs text (eval, source, a trap, an alias), and this file leaves builtin
+//                          off the front of a command's words, so the shell word after it is read
+// tests/test-runners-listed.sh fails when a runner named in program.ts, commands.ts or the tables
+// above is missing here, and when an example, handed a file or nothing, is read as only reading. A program no
+// list here names is read as one the reader does not know (#3323), which also hands on its words.
+type Starts = 'a script file' | 'a sourced script file' | 'a module' | 'a program file' | 'a tool' | 'inline code' | 'a test runner' | 'text' | 'the command after it'
+// A test runner's flags (#2823), from each runner's own documentation, in every spelling its parser
+// takes (jest's and vitest's read --update-snapshot as --updateSnapshot): `edits`, a flag that makes it
+// rewrite what it is handed (vitest -u); `outputs`, an option whose value is a file it writes;
+// `within`, an output option whose value holds its file after a prefix (pytest's --cov-report=xml:c.xml),
+// and gives none where the prefix is missing (--cov-report=html).
+type Flags = { edits: ReadonlySet<string>; outputs: ReadonlySet<string>; within?: ReadonlyMap<string, RegExp> }
+// `more` holds further examples, each read by the same checks as `example`: a tool whose own flags say
+// when it edits (TOOL_EDITS) is a run handed nothing only with an edit flag, so each is shown here.
+type Runner = { starts: readonly Starts[]; example: string; more?: readonly string[]; why: string; flags?: Flags }
+const shellRunner = (name: string): Runner => ({ starts: ['a script file'], example: `${name} gen.sh`, why: `${name} runs the script file it is given; its -c text is read as the commands it runs` })
+const wrapper = (example: string, why: string): Runner => ({ starts: ['the command after it'], example, why })
+const testRun = (example: string, why: string, edits: readonly string[], outputs: readonly string[], within: Readonly<Record<string, RegExp>> = {}): Runner => ({ starts: ['a test runner'], example, why, flags: { edits: new Set(edits), outputs: new Set([...outputs, ...Object.keys(within)]), within: new Map(Object.entries(within)) } })
+export const RUNNERS: Readonly<Record<string, Runner>> = {
+  sh: shellRunner('sh'),
+  bash: shellRunner('bash'),
+  zsh: shellRunner('zsh'),
+  dash: shellRunner('dash'),
+  ksh: shellRunner('ksh'),
+  source: { starts: ['a sourced script file'], example: 'source gen.sh', why: 'the shell itself runs every command of the file it is given' },
+  '.': { starts: ['a sourced script file'], example: '. ./gen.sh', why: 'the shell itself runs every command of the file it is given, as source does' },
+  python: { starts: ['a script file', 'a module'], example: 'python3 -m pytest', why: 'python runs a script file, or with -m any module, whose code is not read here' },
+  node: { starts: ['a script file'], example: 'node gen.js', why: 'node runs a script file; with --test it is the test runner node --test' },
+  nodejs: { starts: ['a script file'], example: 'nodejs gen.js', why: 'the name some systems give node, run the same way' },
+  bun: { starts: ['a script file'], example: 'bun gen.ts', why: 'bun runs a script file; with test it is the test runner bun test' },
+  vitest: testRun('npx vitest run', 'vitest runs each test file it finds under what it is handed; with -u it rewrites their snapshots', ['-u', '--update'], ['--outputFile', '--output-file', '--coverage.reportsDirectory']),
+  jest: testRun('npx jest', 'jest runs each test file it finds under what it is handed; with -u it rewrites their snapshots, with --init writes its config', ['-u', '--updateSnapshot', '--update-snapshot', '--init'], ['--outputFile', '--output-file', '--coverageDirectory', '--coverage-directory', '--cacheDirectory', '--cache-directory']),
+  // pytest-cov's --cov-report=<kind>:<file> names its file after the kind, and -o cache_dir=<folder>
+  // moves pytest's own cache there.
+  pytest: testRun('python3 -m pytest', 'pytest runs each test file it finds under what it is handed; a snapshot plugin\'s flag rewrites them', ['--snapshot-update', '--force-regen', '--regen-all', '--inline-snapshot'], ['--basetemp', '--junitxml', '--junit-xml', '--log-file', '--resultlog', '--result-log', '--report-log', '--html', '--json-report-file'], { '--cov-report': /^[\w-]+:(.+)$/, '-o': /^cache_dir=(.+)$/, '--override-ini': /^cache_dir=(.+)$/ }),
+  unittest: testRun('python3 -m unittest', 'unittest runs the tests in each file or module it is handed', [], []),
+  'bun test': testRun('bun test', 'bun\'s test runner runs each test file it finds under what it is handed; with -u it rewrites their snapshots', ['-u', '--update-snapshots'], ['--coverage-dir', '--reporter-outfile']),
+  // --test-update-snapshots writes a separate <test>.snapshot file, never a test it is handed.
+  'node --test': testRun('node --test', 'node\'s test runner runs each test file it is handed, or finds under a folder', [], ['--test-reporter-destination']),
+  // Its --coverage=<folder> writes a folder of its own, never a test it is handed.
+  'deno test': testRun('deno test', 'deno\'s test runner runs each test file it finds under what it is handed; with -u or --update after -- it rewrites their snapshots', ['-u', '--update'], ['--junit-path']),
+  deno: { starts: ['a script file', 'a tool', 'inline code'], example: 'deno run gen.ts', why: 'deno runs a script file (run, serve, or the file alone), its eval code, which no judge here reads, and its other commands (fmt, task) run code or change files as they see fit' },
+  bunx: { starts: ['a tool'], example: 'bunx tsx gen.ts', more: ['bunx eslint --fix'], why:'bunx runs a package\'s tool, as npx does, whose code is not read here' },
+  pnpm: { starts: ['a tool'], example: 'pnpm exec tsx gen.ts', more: ['pnpm exec eslint --fix', 'pnpm dlx prettier --write'], why:'pnpm runs a package\'s tool with exec or dlx, or a test runner by its name (pnpm vitest); its other commands are read as a program the reader does not know' },
+  ruby: { starts: ['a script file'], example: 'ruby gen.rb', why: 'ruby runs the script file it is given' },
+  perl: { starts: ['a script file'], example: 'perl gen.pl', why: 'perl runs the script file it is given' },
+  osascript: { starts: ['a script file'], example: 'osascript gen.scpt', why: 'osascript runs the AppleScript or JavaScript file it is given' },
+  awk: { starts: ['a program file'], example: 'awk -f gen.awk', why: 'an awk program can write any file (print > file) and run a program (system); with -f it is in a file' },
+  gawk: { starts: ['a program file'], example: 'gawk -f gen.awk', why: 'GNU awk, whose program file can write and run as awk can' },
+  mawk: { starts: ['a program file'], example: 'mawk -f gen.awk', why: 'another awk, whose program file can write and run as awk can' },
+  nawk: { starts: ['a program file'], example: 'nawk -f gen.awk', why: 'another awk, whose program file can write and run as awk can' },
+  sed: { starts: ['a program file'], example: 'sed -f fix.sed', why: 'a sed program can write a file (its w command); with -f it is in a file' },
+  gsed: { starts: ['a program file'], example: 'gsed -f fix.sed', why: 'GNU sed, whose program file can also run a command (its e command)' },
+  npx: { starts: ['a tool'], example: 'npx tsx gen.ts', more: ['npx eslint --fix', 'npx eslint --init', 'npx prettier --write', 'npx prettier -w'], why:'npx runs a package\'s tool, whose code is not read here' },
+  // Quoted: the Slack drafts gate reads a bare eval in code as code that runs, and would refuse every
+  // script that imports this file.
+  'eval': { starts: ['text'], example: 'eval "$STEP"', why: 'runs its words as a command line, read as one where they can be and marked unread where not' },
+  trap: { starts: ['text'], example: 'trap "$STEP" EXIT', why: 'runs its text when the shell gets the signal, read as commands where it can be' },
+  alias: { starts: ['text'], example: 'alias gen=./gen.sh', why: 'gives a name text the shell runs in its place later, which cannot be read here' },
+  builtin: wrapper('builtin source gen.sh', 'runs the shell word after it, which is read as itself'),
+  sudo: wrapper('sudo ./gen.sh', 'runs the command after it as another user'),
+  doas: wrapper('doas ./gen.sh', 'runs the command after it as another user'),
+  env: wrapper('env ./gen.sh', 'runs the command after it with the settings it is given'),
+  command: wrapper('command ./gen.sh', 'runs the command after it, past any function of that name; with -v or -V it only prints'),
+  exec: wrapper('exec ./gen.sh', 'runs the command after it in place of the shell'),
+  nohup: wrapper('nohup ./gen.sh', 'runs the command after it, kept going after the terminal closes'),
+  time: wrapper('time ./gen.sh', 'runs the command after it and prints how long it took'),
+  nice: wrapper('nice -n 5 ./gen.sh', 'runs the command after it at another priority'),
+  timeout: wrapper('timeout 60 ./gen.sh', 'runs the command after it, stopped after the time it is given'),
+  gtimeout: wrapper('gtimeout 60 ./gen.sh', 'GNU timeout, under the name Homebrew gives it'),
+  stdbuf: wrapper('stdbuf -oL ./gen.sh', 'runs the command after it with its output buffered another way'),
+  xargs: wrapper('xargs ./gen.sh', 'runs the command after it, handed the words of its input'),
+  caffeinate: wrapper('caffeinate -i ./gen.sh', 'runs the command after it, keeping the Mac awake'),
+  setsid: wrapper('setsid ./gen.sh', 'runs the command after it in a session of its own'),
+  flock: wrapper('flock gen.lock ./gen.sh', 'runs the command after it holding the lock file it names'),
+  ionice: wrapper('ionice -c3 ./gen.sh', 'runs the command after it at another disk priority'),
+  arch: wrapper('arch -arm64 ./gen.sh', 'runs the command after it as the architecture it names'),
+  rtk: wrapper('rtk ./gen.sh', 'runs the command after it, its output made shorter'),
+}
+/** The runner a command's program is, a versioned interpreter's by the name it starts with. */
+const runnerOf = (word: string | undefined): Runner | undefined => {
+  const name = baseOf(word ?? '')
+  return own(RUNNERS, name) ?? own(RUNNERS, name.replace(/\d+(?:\.\d+)*$/, ''))
+}
+/** Whether a command's program is a runner that starts code this way. */
+const startsAs = (word: string | undefined, how: Starts) => runnerOf(word)?.starts.includes(how) === true
+/** Whether a word names a test runner that is a program of its own (pytest, vitest), never `bun test`. */
+const isTestRunner = (word: string) => !word.includes(' ') && own(RUNNERS, toolName(word))?.starts.includes('a test runner') === true
+
+// The script file `.` or `source` runs, past a `--`: the first word that is no option. bash 5.3's -p
+// takes a folder to look in as the next word. Standard input is read by commands.ts as the commands
+// it holds (SOURCE_UNREAD), so a device is no file here.
+const sourcedScript = (rest: readonly string[]): number | undefined => {
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i] as string
+    if (a === '--') return rest[i + 1] === undefined || isDevice(rest[i + 1] as string) ? undefined : i + 1
+    if (a === '-p') i++
+    else if (!a.startsWith('-')) return isDevice(a) ? undefined : i
+  }
+  return undefined
+}
+
+// What deno runs (#4332), by its first word that is no option: inline code with eval, which no judge
+// in code.ts reads, so it is a tool `deno eval` handed the words after the code (Deno.args); a script
+// file with run or serve (the next word that is no option), or named alone; anything else (test,
+// fmt, task, bench, x) a tool of deno's, handed the words after it. An option of deno's taking its
+// value as the next word (-c deno.json) may be taken for the script, which hands on the script too:
+// the side that claims more. deno with no word but its options (--version) runs nothing.
+const denoRunOf = (args: readonly string[]): { file: number } | { tool: string; args: number } | undefined => {
+  const word = (from: number) => {
+    for (let i = from; i < args.length; i++) if (!(args[i] as string).startsWith('-')) return i
+    return undefined
+  }
+  const sub = word(1)
+  if (sub === undefined) return undefined
+  if (args[sub] === 'eval') {
+    const code = word(sub + 1)
+    return { tool: 'deno eval', args: code === undefined ? args.length : code + 1 }
+  }
+  const s = args[sub] as string
+  if (s === 'run' || s === 'serve') {
+    const file = word(sub + 1)
+    return file === undefined ? { tool: `deno ${s}`, args: sub + 1 } : { file }
+  }
+  if (SCRIPT_NAME.test(s) || s.includes('/')) return { file: sub }
+  return { tool: `deno ${s}`, args: sub + 1 }
+}
+
+// The word naming an awk or sed program file, the last when there are several (`-f a.awk`,
+// `-fa.awk`, `--file=a.awk`): the files it reads follow it. -1 where none spells it.
+const namingAt = (args: readonly string[], file: string): number => {
+  for (let i = args.length - 1; i > 0; i--) {
+    const a = args[i] as string
+    if (a === file || (a.startsWith('-') && a.endsWith(file))) return i
+  }
+  return -1
+}
+// An awk operand that sets a variable (`n=1`) rather than naming a file it reads.
+const AWK_ASSIGNS = /^[A-Za-z_][A-Za-z0-9_]*=/
 
 // #3323 (Dan, 2026-11-21, picker answer "Yes, in the same change (Recommended)"): unpacking an
 // archive is a write into the folder it unpacks into, and a member named on the command line is a
@@ -968,10 +1138,14 @@ const isAddress = (w: string) => /^[A-Za-z][A-Za-z0-9+.-]*:\/\//.test(w)
 // this Mac, only the measured option and its other spelling. An option whose value the tool writes
 // (tsc --outDir, eslint -o, pytest --basetemp) is never listed, so its value is still handed on. A
 // script file's own options are not known, and on this Mac they carry the files it writes (--out,
-// --out-html, --out-tsv, --log, --results-dir), so none is skipped for a script.
+// --out-html, --out-tsv, --log, --results-dir), so none is skipped for a script. node --test's run
+// starts at node's own options (testRunner), so those that take a module to load, a name or a number
+// are listed, from `node --help` (v26).
 const TOOL_READS: ReadonlyMap<string, ReadonlySet<string>> = new Map(Object.entries({
+  'node --test': new Set(['--import', '-r', '--require', '--loader', '--experimental-loader', '--env-file', '--test-reporter', '--test-name-pattern', '--test-skip-pattern', '--test-concurrency', '--test-timeout']),
   tsc: new Set(['-p', '--project']),
   vitest: new Set(['-c', '--config', '-r', '--root']),
+  'deno test': new Set(['-c', '--config', '--import-map', '--filter', '--reporter']),
   prettier: new Set(['--stdin-filepath']),
   eslint: new Set(['-c', '--config']),
   ruff: new Set(['--config']),
@@ -989,32 +1163,21 @@ const TOOL_READS: ReadonlyMap<string, ReadonlySet<string>> = new Map(Object.entr
 // eslint 28, none with --fix. ruff is not listed: `fix = true` in its config makes `ruff check` fix
 // with no flag, so its flags alone cannot say it writes nothing; nor is black, run once.
 //
-// A test runner (#2823) is handed the tests to run, and rewrites them only when told to update their
-// snapshots: vitest -u or --update, jest -u or --updateSnapshot (--init writes its config), bun test
-// -u or --update-snapshots, and for pytest a plugin's update flag (syrupy and pytest-snapshot
-// --snapshot-update, pytest-regressions --force-regen and --regen-all, inline-snapshot
-// --inline-snapshot=...). unittest has none; node --test's --test-update-snapshots writes a separate
-// <test>.snapshot file, never a test it is handed. Each writes a report through an option of its
-// own (`outputs`; vitest's per reporter --outputFile.junit is --outputFile's). What a run with no
-// such flag still writes, named here because it is not read: a snapshot that does not exist yet
-// (into a __snapshots__ file, or an empty toMatchInlineSnapshot() filled in inside the test file
-// whose call an edit put there), a file the test's own code writes, and an update a config sets
-// (vitest's `update`, inline-snapshot's default flags). Before this, `npx vitest run <tests>` was held
-// for every file under a test folder it named, while `pytest <tests>`, `pnpm vitest` and `bunx
-// vitest` were never read as writing at all; the 14 day sweep is in the pull request closing #2823.
-const TOOL_EDITS: ReadonlyMap<string, { edits: ReadonlySet<string>; outputs: ReadonlySet<string> }> = new Map(Object.entries({
+// A test runner (#2823, RUNNERS) is handed the tests to run, and rewrites them only when told to
+// update their snapshots; each writes a report through an option of its own (vitest's per reporter
+// --outputFile.junit is --outputFile's). Since #4332 its run is handed every word, as every runner's
+// is, since a test's own code can write any file; what its flags alone say it changes is kept
+// beside that, in `tests`, for a guard that keeps #2823's exemption (the area check; Dan, #4332:
+// "Keep #2823's exemption"). What a run with no such flag still writes, named here because `tests`
+// does not give it: a snapshot that does not exist yet (into a __snapshots__ file, or an empty
+// toMatchInlineSnapshot() filled in inside the test file whose call an edit put there), a file the
+// test's own code writes, and an update a config sets (vitest's `update`, inline-snapshot's default
+// flags). Before #2823, `npx vitest run <tests>` was held for every file under a test folder it named,
+// while `pytest <tests>`, `pnpm vitest` and `bunx vitest` were never read as writing at all; the 14
+// day sweep is in the pull request closing #2823.
+const TOOL_EDITS: ReadonlyMap<string, Flags> = new Map(Object.entries({
   prettier: { edits: new Set(['--write', '-w']), outputs: new Set(['--cache-location']) },
   eslint: { edits: new Set(['--fix', '--init']), outputs: new Set(['-o', '--output-file', '--cache-location', '--cache-file']) },
-  vitest: { edits: new Set(['-u', '--update']), outputs: new Set(['--outputFile', '--coverage.reportsDirectory']) },
-  jest: { edits: new Set(['-u', '--updateSnapshot', '--init']), outputs: new Set(['--outputFile', '--coverageDirectory', '--cacheDirectory']) },
-  pytest: {
-    edits: new Set(['--snapshot-update', '--force-regen', '--regen-all', '--inline-snapshot']),
-    // pytest-cov's --cov-report=xml:<file> names its file after a kind, so it is not read here.
-    outputs: new Set(['--basetemp', '--junitxml', '--junit-xml', '--log-file', '--resultlog', '--report-log', '--html', '--json-report-file']),
-  },
-  unittest: { edits: new Set(), outputs: new Set() },
-  'bun test': { edits: new Set(['-u', '--update-snapshots']), outputs: new Set(['--coverage-dir', '--reporter-outfile']) },
-  'node --test': { edits: new Set(), outputs: new Set(['--test-reporter-destination']) },
 }))
 // Whether an option is one a tool writes a file through, vitest's per reporter form included.
 const isOutput = (outputs: ReadonlySet<string>, name: string) => outputs.has(name) || (name.includes('.') && outputs.has(name.slice(0, name.indexOf('.'))))
@@ -1046,25 +1209,40 @@ const mayHoldFlag = (w: string) => /[$`\s]/.test(withoutSubstitutions(w))
 const toolArgs = (name: string, args: readonly string[]): string[] => {
   const tool = toolName(name)
   const modes = TOOL_EDITS.get(tool)
-  if (!modes) return scriptArgs(args, TOOL_READS.get(tool))
+  return modes ? byFlags(modes, args, TOOL_READS.get(tool)) : scriptArgs(args, TOOL_READS.get(tool))
+}
+// Whether a tool's words hold an edit flag, written alone, with a value (--write=true), or in a
+// cluster of short flags (-uw), or a word that may become one.
+const mayEdit = (modes: Flags, args: readonly string[]): boolean => {
   const short = [...modes.edits].filter(e => /^-[A-Za-z]$/.test(e)).map(e => e.slice(1))
-  // An edit flag, written alone, with a value (--write=true), or in a cluster of short flags (-uw).
   const edits = (a: string) => modes.edits.has(a.split('=')[0] as string) || (/^-[A-Za-z]{2,}$/.test(a) && short.some(l => a.includes(l)))
-  if (args.some(a => edits(a) || mayHoldFlag(a))) return scriptArgs(args, TOOL_READS.get(tool))
+  return args.some(a => edits(a) || mayHoldFlag(a))
+}
+// The words a tool changes by its flags alone: its output options' values, or with an edit flag, or a
+// word that may become one, every word but the values it only reads (`reads`).
+const byFlags = (modes: Flags, args: readonly string[], reads: ReadonlySet<string> | undefined): string[] => {
+  if (mayEdit(modes, args)) return scriptArgs(args, reads)
   const out: string[] = []
+  // The file an output option's value names: the value, or for one whose file sits within it, what
+  // follows its prefix, and none without one.
+  const fileOf = (name: string, value: string) => {
+    const within = modes.within?.get(name)
+    return within ? within.exec(value)?.[1] : value
+  }
   for (let i = 0; i < args.length; i++) {
     const a = args[i] as string
     const eq = a.indexOf('=')
     // Written with =, the value is the file; only an option written alone takes the next word.
-    if (eq > 0) {
-      if (isOutput(modes.outputs, a.slice(0, eq))) out.push(a.slice(eq + 1))
-    } else if (isOutput(modes.outputs, a) && args[i + 1] !== undefined) out.push(args[++i] as string)
+    const at = eq > 0 && isOutput(modes.outputs, a.slice(0, eq)) ? [a.slice(0, eq), a.slice(eq + 1)] : eq <= 0 && isOutput(modes.outputs, a) && args[i + 1] !== undefined ? [a, args[++i] as string] : undefined
+    const file = at && fileOf(at[0] as string, at[1] as string)
+    if (file) out.push(file)
   }
   return scriptArgs(out)
 }
 // Each word a script is handed that may name a file (#1586): an option is none, and one written
-// --name=value gives its value; - is standard input; an address or another machine's path is none.
-// `reads` is a known tool's options whose value is the next word and is only read (#1726).
+// --name=value gives its value (a name may hold a dot: vitest's --outputFile.junit=r.xml); - is
+// standard input; an address or another machine's path is none. `reads` is a known tool's options
+// whose value is the next word and is only read (#1726).
 const scriptArgs = (args: readonly string[], reads: ReadonlySet<string> = new Set()): string[] => {
   const out: string[] = []
   for (let i = 0; i < args.length; i++) {
@@ -1073,7 +1251,7 @@ const scriptArgs = (args: readonly string[], reads: ReadonlySet<string> = new Se
       i++
       continue
     }
-    const value = /^--?[A-Za-z][\w-]*=(.*)$/.exec(a)?.[1]
+    const value = /^--?[A-Za-z][\w.-]*=(.*)$/.exec(a)?.[1]
     const w = value ?? a
     if (!w || w === '-' || (value === undefined && a.startsWith('-')) || isAddress(w) || isRemote(w)) continue
     out.push(w)
@@ -1094,6 +1272,23 @@ const npxTool = (args: readonly string[]): { name: string; args: number } | unde
     else if (!a.startsWith('-')) return { name: a, args: i + 1 }
   }
   return undefined
+}
+
+// The tool a runner of tools runs, and where its own arguments start (#1682, #4332): npx's, and
+// bunx's, past the same options; pnpm's with exec or dlx, or a test runner pnpm runs by its name
+// (`pnpm vitest`), where pnpm running anything else (a script, install) is left as it was read; and
+// a test runner typed as its own program (`pytest tests/`). `name` is the program's own name.
+const toolRunOf = (name: string, args: readonly string[]): { name: string; args: number } | undefined => {
+  if (name === 'npx' || name === 'bunx') return npxTool(args)
+  if (name === 'pnpm') {
+    const sub = args[1]
+    if (sub === 'exec' || sub === 'dlx') {
+      const tool = npxTool(args.slice(1))
+      return tool && { name: tool.name, args: tool.args + 1 }
+    }
+    return sub !== undefined && isTestRunner(sub) ? { name: sub, args: 2 } : undefined
+  }
+  return isTestRunner(name) ? { name, args: 1 } : undefined
 }
 
 // The test runner bun or node carries (#2823), read as a tool run, as one npx runs is: `bun test` is
@@ -1117,7 +1312,22 @@ const testRunner = (name: string, args: readonly string[], script: string | unde
  * patch, a program that writes or runs a process or cannot be read, a script on standard input, a
  * command xargs gives its files), each with the files to read to find out, such as the patch.
  */
-export const writes = (cmds: readonly Command[], cwd: string | undefined, home: string): ModKitWrites => readWrites(cmds, cwd, home).writes
+export const writes = (cmds: readonly Command[], cwd: string | undefined, home: string): ModKitWrites => settleMoves(readWrites(cmds, cwd, home).writes)
+
+// #3626: how many times the reader has held one write or change against another, counted where it
+// does so, for its tests to hold its cost to a number of steps rather than a time (L290). One mv
+// of 8,000 sources took 4 s here on 2026-11-25 (median of 5, load 17 on 12 cores), each source held
+// against every other in `changed` and in settleMoves, where ask before saving gives its looks 3 s.
+let compared = 0
+export const comparisonsSoFar = (): number => compared
+// The first entry kept at each path, and of those with no path, at each word (readWrites).
+type Firsts<T> = { path: Map<string, T>; word: Map<string, T> }
+const placesFor = <T>(): Firsts<T> => ({ path: new Map(), word: new Map() })
+const firstAt = <T>(at: Firsts<T>, path: string | undefined, word: string, entry: T) => {
+  const by = path ? at.path : at.word
+  const key = path ? path : word
+  if (!by.has(key)) by.set(key, entry)
+}
 
 // The writes, and the folder each command runs in, by its place in `cmds` (#2000): where a cd before
 // it leaves the shell, followed as a relative path is, undefined where that cannot be followed.
@@ -1142,6 +1352,10 @@ const readWrites = (cmds: readonly Command[], cwd: string | undefined, home: str
     byGit.push({ word: asWritten.get(word) ?? word, ...(path ? { path } : {}), does, ...(tree && path ? { tree: true as const } : {}), ...(from === undefined ? {} : { from }) })
   }
   const seen = new Set<string>()
+  // #3478: the command being read, kept against each write and change it makes (madeBy), and whether
+  // any command here changes files in a way this reader gives no write or change for (settleMoves).
+  let now: object = {}
+  let unsure = false
   let dir: string | undefined = cwd
   let vars: Vars = new Map()
   // #2171: every value each variable is given anywhere in the command, null once anything else may
@@ -1175,8 +1389,14 @@ const readWrites = (cmds: readonly Command[], cwd: string | undefined, home: str
   // For a command a find -exec runs, the folders find starts from: a change at one of them is one
   // its {} stood for, which reaches everything under it (#760); a path it names itself does not.
   let foundRoots: readonly string[] = []
+  // #3626: the first write, and the first change of each kind, at each path, or with no path of
+  // each word, kept as each is given, so one given again is found in one step rather than by
+  // holding it against every one before it. Neither list is ever reordered or shortened, and no
+  // entry's path, word or kind is ever changed, so the first kept is the one a search would find.
+  const fileAt = placesFor<ModKitWrite>()
+  const changeAt = new Map<ModKitChange['does'], Firsts<ModKitChange>>()
   // `shown`, where the caller knows it, is the word as the command spells it (#752).
-  const add = (word: string, path: string | undefined, extra?: { sources?: string[]; edits?: true; mayBeFolder?: true; tree?: true }, shown?: string) => {
+  const add = (word: string, path: string | undefined, extra?: { sources?: string[]; edits?: true; mayBeFolder?: true; tree?: true; shared?: true }, shown?: string) => {
     // Where a find -exec's {} stood, the write reaches every file under that folder (#760), as does
     // a copy of what a folder holds (#2372).
     const tree = foundRoots.includes(word) || !!extra?.tree
@@ -1184,8 +1404,18 @@ const readWrites = (cmds: readonly Command[], cwd: string | undefined, home: str
     const key = path ?? `word:${word}`
     // A path written twice is kept once, a tree on either keeping the tree, as a change does.
     if (seen.has(key)) {
-      const had = files.find(f => (path ? f.path === path : !f.path && f.word === (shown ?? asWritten.get(word) ?? word)))
+      // The first write of that path, or with no path the first of that word, as a search of every
+      // write before it finds it, in one step (#3626).
+      compared++
+      const had = path ? fileAt.path.get(path) : fileAt.word.get(shown ?? asWritten.get(word) ?? word)
+      // Who wrote it a second time is kept (#3478); a write that cannot be found again is one no
+      // move can be checked against.
+      if (had) madeBy(had, now)
+      else unsure = true
       if (had && tree) had.tree = true
+      // Said by either write of the path, it stays said (#3505): the second of two sources of one
+      // name lands here, on the write the first one made.
+      if (had && extra?.shared) had.shared = true
       if (had && alone.has(had) && aloneIn(had.word) === null) alone.set(had, null)
       return
     }
@@ -1200,8 +1430,11 @@ const readWrites = (cmds: readonly Command[], cwd: string | undefined, home: str
       ...(extra?.edits ? { edits: true as const } : {}),
       ...(extra?.mayBeFolder ? { mayBeFolder: true as const } : {}),
       ...(tree ? { tree: true as const } : {}),
+      ...(extra?.shared ? { shared: true as const } : {}),
     }
     files.push(entry)
+    firstAt(fileAt, entry.path, entry.word, entry)
+    madeBy(entry, now)
     const set = path ? undefined : aloneIn(entry.word)
     if (set !== undefined) alone.set(entry, set)
   }
@@ -1217,21 +1450,31 @@ const readWrites = (cmds: readonly Command[], cwd: string | undefined, home: str
     stdout.push({ word, ...(path ? { path } : {}), ...(folder ? { folder } : {}) })
   }
   // `names`: the -name patterns a find -delete is limited to (findNames), kept only on a tree.
-  const changed = (word: string, does: ModKitChange['does'], tree?: boolean, names?: string[]) => {
+  // `to`: where a mv puts the source it takes away (#3478), given by mv alone.
+  const changed = (word: string, does: ModKitChange['does'], tree?: boolean, names?: string[], to?: ModKitChange['to']) => {
     tree = tree || foundRoots.includes(word)
     const path = pathOf(word, dir)
     if (!word || isPipe(word) || isDevice(path ?? word)) return
     const written = asWritten.get(word) ?? word
     // A path changed the same way twice is kept once, a tree on either keeping the tree. It stays
-    // limited to names only where both were limited to the same ones.
-    const had = changes.find(x => x.does === does && (path ? x.path === path : !x.path && x.word === written))
+    // limited to names only where both were limited to the same ones, and says where it goes only
+    // where both were moves to the same place.
+    let at = changeAt.get(does)
+    if (!at) changeAt.set(does, (at = placesFor<ModKitChange>()))
+    compared++
+    const had = path ? at.path.get(path) : at.word.get(written)
     if (had) {
+      madeBy(had, now)
       if (tree) had.tree = true
       if (had.names && (!names || names.join('\n') !== had.names.join('\n'))) delete had.names
+      if (!sameTo(had.to, to)) delete had.to
       return
     }
     const folder = path ? undefined : patternFolder(word, dir, home)
-    changes.push({ word: written, ...(path ? { path } : {}), ...(folder ? { folder } : {}), does, ...(tree ? { tree: true as const } : {}), ...(tree && names ? { names } : {}) })
+    const entry: ModKitChange = { word: written, ...(path ? { path } : {}), ...(folder ? { folder } : {}), does, ...(tree ? { tree: true as const } : {}), ...(tree && names ? { names } : {}), ...(to ? { to } : {}) }
+    changes.push(entry)
+    firstAt(at, entry.path, entry.word, entry)
+    madeBy(entry, now)
   }
   const abs = (p: string) => pathOf(p, dir)
   const absAll = (ps: string[]) => ps.map(abs).filter((p): p is string => !!p)
@@ -1326,6 +1569,7 @@ const readWrites = (cmds: readonly Command[], cwd: string | undefined, home: str
   const eachOutside: Map<string, string[]>[] = []
   for (const c of cmds) {
     folders.push(dir)
+    now = c
     const written = c.words
     for (const w of written) for (const m of w.matchAll(SETS_IF_UNSET)) setBy.set(m[1] as string, null)
     // What stands inside `(( ))` is a sum the shell works out (#3415, Command.arithmetic): it runs
@@ -1439,7 +1683,10 @@ const readWrites = (cmds: readonly Command[], cwd: string | undefined, home: str
       else words.push(w)
     }
     if (raw[0] === ')') continue
-    const { rest: args, files: inputs } = splitInputs(words, comparing)
+    // builtin runs the shell word after it (#4332, on RUNNERS), so the command is read as that word.
+    // `comparing` counts places in `words`, so each moves down with the words when builtin is left off.
+    const led = words[0] === 'builtin' ? 1 : 0
+    const { rest: args, files: inputs } = splitInputs(words.slice(led), led ? new Set([...comparing].map(i => i - led)) : comparing)
     const name = baseOf(args[0] ?? '')
     const kind = kindOf(args[0])
     const rest = args.slice(1)
@@ -1571,11 +1818,66 @@ const readWrites = (cmds: readonly Command[], cwd: string | undefined, home: str
         // disk can say (the collision guard's reading, #654), so the write says so.
         else add(dest, abs(dest), { sources: absAll(sources), mayBeFolder: true })
       }
+      // For each source, whether another source of the same command may land on the name it lands
+      // on in the folder they go into. Two cannot where one folder holds both, or both are named
+      // outright by names that differ by more than letter case and the Unicode form of an accent:
+      // a disk that ignores case, macOS's own, keeps a.md and A.md as one file, so names alike but
+      // for those are taken as one name on every disk, the side that claims less (lessons review
+      // of 9dd4eb16c0). A pattern in another folder may match the name, and a word no path names
+      // may hold it.
+      const sharesName = (among: readonly string[]): boolean[] => {
+        const placeOf = (s: string): { folder: string; name?: string } | undefined => {
+          const p = abs(s)
+          if (p) return { folder: p.slice(0, p.lastIndexOf('/')) || '/', name: baseOf(p) }
+          const folder = patternFolder(s, dir, home)
+          return folder ? { folder } : undefined
+        }
+        const places = among.map(placeOf)
+        // A name as a disk that ignores letter case and the Unicode form of an accent compares it:
+        // decomposed, then in small letters and in capitals, either of which two names may share
+        // (#3505). Small letters alone, as this was until then, keep a sharp s apart from SS, a
+        // long s from s, a final sigma from a capital one and the ff ligature from FF, each of
+        // which this Mac's APFS disk keeps as one file (measured 2026-11-23). It is the rule ask
+        // before saving compares a moved name with the names a folder holds by (its foldedName),
+        // and it can take two names the disk keeps apart as one (a dotless i and I), the side
+        // that claims less.
+        const folded = (n: string): string[] => {
+          const form = n.normalize('NFD')
+          return [form.toLowerCase().normalize('NFD'), form.toUpperCase().normalize('NFD')]
+        }
+        // One pass over the sources, never each against each: a command can name thousands, and
+        // this runs inside the time a guard has to judge the call. A source no path places may
+        // share with any other. Otherwise the folders that hold a pattern, and for each form of a
+        // name the folders that hold one alike, say whether another folder holds a match.
+        if (places.length < 2) return places.map(() => false)
+        if (places.some(p => p === undefined)) return places.map(() => true)
+        const known = places as { folder: string; name?: string }[]
+        const patternIn = new Set<string>()
+        const nameIn = new Map<string, Set<string>>()
+        for (const p of known) {
+          if (p.name === undefined) patternIn.add(p.folder)
+          else
+            for (const f of folded(p.name)) {
+              const at = nameIn.get(f) ?? new Set<string>()
+              at.add(p.folder)
+              nameIn.set(f, at)
+            }
+        }
+        const folders = new Set(known.map(p => p.folder))
+        const elsewhere = (holding: ReadonlySet<string> | undefined, folder: string): boolean => holding !== undefined && (holding.size > 1 || (holding.size === 1 && !holding.has(folder)))
+        return known.map(p => (p.name === undefined ? elsewhere(folders, p.folder) : elsewhere(patternIn, p.folder) || folded(p.name).some(f => elsewhere(nameIn.get(f), p.folder))))
+      }
       if (copied && into !== undefined) {
         const intoPath = abs(into)
         // The word keeps the folder as written, so one reached through a variable still says so (#752).
         const folder = (asWritten.get(into) ?? into).replace(/\/+$/, '')
-        for (const s of sources) add(`${into.replace(/\/+$/, '')}/${baseOf(s)}`, intoPath ? `${intoPath}/${baseOf(s)}` : undefined, { sources: absAll([s]) }, `${folder}/${baseOf(s)}`)
+        // #3505: a write another source of this command may also land on says so. One of the two
+        // replaces the other there (measured on macOS, 2026-11-23: of `mv mem/a.md full/A.md
+        // archive/` and of two sources named a.md, the source named last is the one kept, and cp
+        // does the same), which the write alone, naming its one source, did not say: ask before
+        // saving read it as where the first source "can be moved back" from.
+        const shares = sharesName(sources)
+        sources.forEach((s, i) => add(`${into.replace(/\/+$/, '')}/${baseOf(s)}`, intoPath ? `${intoPath}/${baseOf(s)}` : undefined, { sources: absAll([s]), ...(shares[i] ? { shared: true as const } : {}) }, `${folder}/${baseOf(s)}`))
       }
       // macOS cp (BSD) copies what a source ending in a slash holds into the destination, and makes
       // the destination as that copy where it does not exist, so either way the write reaches every
@@ -1598,8 +1900,32 @@ const readWrites = (cmds: readonly Command[], cwd: string | undefined, home: str
         if (contents.length) add(word, abs(dest), { sources: absAll(contents), tree: true }, (asWritten.get(dest) ?? dest).replace(/\/+$/, '') || '/')
       }
       // mv takes each source away whole: a folder with everything under it, as rm -r does (the
-      // collision guard's reading, lessons review of #691).
-      if (name === 'mv' && copied) for (const s of sources) changed(s, 'remove', true)
+      // collision guard's reading, lessons review of #691). Each removal says where this mv puts it
+      // (#3478): the write above carries only the sources a path names, so a pattern or a variable
+      // moved into a folder read as taken away with nowhere to go, which is a deletion. The folder
+      // is given as the writes above spell it, and one name as its own write does.
+      // It is said only for a mv that can leave each source there: never onto a device, which holds
+      // no file (macOS mv refuses, "Operation not permitted", and keeps the source; measured
+      // 2026-11-22), and never where two sources may land on one name, the second replacing the
+      // first (sharesName above, which the writes of such sources say too, as `shared`). What
+      // the rest of the command does to the place is judged once it is all read (settleMoves).
+      if (name === 'mv' && copied) {
+        const dest = (into ?? ops[ops.length - 1]) as string
+        const destPath = abs(dest)
+        const apart = !sharesName(sources).some(Boolean)
+        // mv -n (--no-clobber) replaces nothing: a source whose name is taken there stays where it was.
+        // Of -n, -f and -i the last one given wins (`mv -n -f` replaces), so it is said only where
+        // neither of the other two is given at all, the side that never calls a replaced file kept.
+        const flags = [...opts.keys()]
+        const keeps = flags.some(k => k === '--no-clobber' || /^-[A-Za-z]*n/.test(k)) && !flags.some(k => k === '--force' || k === '--interactive' || /^-[A-Za-z]*[fi]/.test(k)) ? { keeps: true as const } : {}
+        const to: ModKitChange['to'] =
+          isDevice(destPath ?? dest) || !apart
+            ? undefined
+            : into !== undefined
+              ? { word: (asWritten.get(dest) ?? dest).replace(/\/+$/, '') || '/', ...(destPath ? { path: destPath } : {}), into: true, ...keeps }
+              : { word: asWritten.get(dest) ?? dest, ...(destPath ? { path: destPath } : {}), ...keeps }
+        for (const s of sources) changed(s, 'remove', true, undefined, to)
+      }
     } else if (changer) {
       const ch = changer
       const { ops, opts } = operands(rest, ch.valued)
@@ -1665,6 +1991,9 @@ const readWrites = (cmds: readonly Command[], cwd: string | undefined, home: str
     } else {
       const g = git(args, c.env)
       onNoList = g === undefined
+      // git changes files this reader names only for four of its subcommands (byGit): clean, reset,
+      // stash and the rest take files away with no write or change given for them (#3478).
+      if (g !== undefined) unsure = true
       // #3337: the folder git reads a relative path from. Told where its working folder is
       // (--work-tree, GIT_WORK_TREE), git reads one from the folder the command runs in when that is
       // inside the working folder, and from the top of the working folder when it is not (measured
@@ -1697,11 +2026,31 @@ const readWrites = (cmds: readonly Command[], cwd: string | undefined, home: str
         }
       } else if (g?.sub) for (const [word, does, tree, from] of gitOwn(g.sub, g.args)) byGitAdd(word, gitFolder(), does, tree, from)
     }
-    // A script file it runs (#1586): an interpreter's script operand (never one on standard input, nor
-    // awk's or sed's program file, whose files are read above), or a script run by its own name. Every
-    // word after it is the script's own argument, each given as a file it may write.
+    // A script file it runs (#1586): an interpreter's script operand (never one on standard input), or
+    // a script run by its own name. Every word after it is the script's own argument, each given as a
+    // file it may write. Since #4332, so is each other file a runner on RUNNERS runs: one the shell
+    // itself runs with . or source, an awk or sed program file (its words after it the files it reads,
+    // an awk assignment `n=1` among them no file), and one deno runs.
     // The script's word as the command reads it, variables read as their values.
-    const scriptFile = c.script && !c.script.stdin && !c.program ? expand(c.script.files[0] ?? '') : kind === undefined && runsDirectly(args[0]) ? args[0] : undefined
+    const deno = kind === 'deno' ? denoRunOf(args) : undefined
+    const sourcedAt = startsAs(name, 'a sourced script file') ? sourcedScript(rest) : undefined
+    const programFile = c.script && !c.script.stdin && c.program && 'unreadable' in c.program && startsAs(args[0], 'a program file') ? expand(c.script.files[c.script.files.length - 1] ?? '') : undefined
+    const scriptFile =
+      sourcedAt !== undefined ? rest[sourcedAt]
+      : programFile !== undefined ? programFile
+      : deno && 'file' in deno ? args[deno.file]
+      : c.script && !c.script.stdin && !c.program ? expand(c.script.files[0] ?? '')
+      : kind === undefined && runsDirectly(args[0]) ? args[0]
+      : undefined
+    // The word naming it, and what it is called.
+    const scriptWord = sourcedAt !== undefined ? sourcedAt + 1
+      : programFile !== undefined ? namingAt(args, programFile)
+      : deno && 'file' in deno ? deno.file
+      : kind === undefined ? 0
+      : scriptFile === undefined ? -1 : args.indexOf(scriptFile, 1)
+    const scriptWhat = sourcedAt !== undefined ? `a script file run with ${name}`
+      : programFile !== undefined ? `${/^[aeiou]/.test(name) ? 'an' : 'a'} ${name} program file`
+      : kind === undefined ? 'a script file run directly' : `a ${name} script file`
     // Each word a run is handed, as a path where its words name one. A pattern whose every pattern
     // character is quoted is marked `quoted` (#1951): the shell matched it against no file, so the
     // run is handed its characters as written. A loop's value handed on so (#2527) is given by those
@@ -1713,7 +2062,14 @@ const readWrites = (cmds: readonly Command[], cwd: string | undefined, home: str
     // the word's place among the others, so there it stays a word the shell fills in. A word holding
     // no `$[`, whose sums are all `$((...))` (#3088), is given only worked out: every shell works
     // that out, and none hands it on as typed.
+    // A word that is a folder find starts from, in a command its -exec runs, is marked `found`
+    // (#4014): {} stood there, so the run is handed each thing find finds at or under that folder,
+    // one at a time, and a guard noting the files a run was handed must not take the folder for one.
+    // The word alone is compared, as written and as the shell fills it in, so the value of an option
+    // ({} after --file=) is marked, a word built around {} (`{}.bak`) is the path it spells, and a
+    // word the command spells exactly as that folder is marked as if {} stood there.
     type Handed = NonNullable<ModKitWrites['runs']>[number]['args'][number]
+    const stoodForFound = (w: string) => foundRoots.includes(w) || foundRoots.includes(asWritten.get(w) ?? w)
     const asText = (w: string): Handed => {
       const p = absolutePath(w, dir, home, true)
       const folder = p ? undefined : patternFolder(w, dir, home)
@@ -1731,6 +2087,7 @@ const readWrites = (cmds: readonly Command[], cwd: string | undefined, home: str
           ...(folder ? { folder } : {}),
           ...(folder && quotedOnly(w) ? { quoted: true as const } : {}),
           ...(textOnly(w) ? { unexpanded: true as const } : {}),
+          ...(stoodForFound(w) ? { found: true as const } : {}),
         }]
       })
     // The settings a run is given in front of it (#3093, Command.env), so a guard judging a script by
@@ -1739,22 +2096,50 @@ const readWrites = (cmds: readonly Command[], cwd: string | undefined, home: str
     // bun's or node's test runner (#2823) runs no script file, so its words are read as a tool's below.
     const runner = kind === 'node' ? testRunner(name, args, scriptFile) : undefined
     if (scriptFile && !runner) {
-      const at = kind === undefined ? 0 : args.indexOf(scriptFile, 1)
-      const handed = at < 0 ? [] : handedOf(scriptArgs(args.slice(at + 1)))
-      if (handed.length) {
-        const path = abs(scriptFile)
-        runs.push({ what: kind === undefined ? 'a script file run directly' : `a ${name} script file`, script: asWritten.get(scriptFile) ?? scriptFile, ...(path ? { path } : {}), args: handed, ...ranWith })
-      }
+      const words = scriptWord < 0 ? [] : scriptArgs(args.slice(scriptWord + 1)).filter(w => kind !== 'awk' || !AWK_ASSIGNS.test(w))
+      const path = abs(scriptFile)
+      runs.push({ what: scriptWhat, script: asWritten.get(scriptFile) ?? scriptFile, ...(path ? { path } : {}), args: handedOf(words), ...ranWith })
     }
     // A module python runs with -m, or a tool npx runs (#1682): what either writes cannot be read
     // before it runs, as a script file's cannot, so each is a run, the module or tool its `script`,
-    // with no file of its own. So is bun's or node's test runner (#2823).
-    const tool = runner ?? (kind === 'python' ? readProgram(args, undefined).module : name === 'npx' ? npxTool(args) : undefined)
+    // with no file of its own. So is bun's or node's test runner (#2823), and a tool of deno's
+    // (#4332). A module is handed every word but an option's value it only reads (#1726), whatever
+    // the module: no module is taken to change only what a flag tells it to (Dan, #4332: "Every
+    // module"). So is a test runner on RUNNERS (Dan, #4332: "Include them now", "Add them"), typed as
+    // its own program or run by npx, bunx, pnpm or deno too, whose run also carries `tests`, what its
+    // flags alone say it changes (#2823). Each of these, and a script file, is a run even handed no
+    // word (Dan, #4332: "Fix it in #4332"): what it starts writes what it likes either way. The one
+    // exception is a tool whose own flags say it changes nothing it is handed (TOOL_EDITS, #1827):
+    // prettier or eslint with no edit flag only prints, so it is no run, as before. With one
+    // (`npx eslint --fix`) it rewrites the files it finds by itself, so it is a run handed none.
+    const pyModule = startsAs(args[0], 'a module') ? readProgram(args, undefined).module : undefined
+    const tool = runner ?? pyModule ?? (deno ? ('tool' in deno ? { name: deno.tool, args: deno.args } : undefined) : kind === undefined ? toolRunOf(name, args) : undefined)
     if (tool) {
-      const handed = handedOf(toolArgs(tool.name, args.slice(tool.args)))
-      const what = runner ? `the test runner ${tool.name}` : kind === 'python' ? `a ${name} module run with -m` : 'a tool run through npx'
-      if (handed.length) runs.push({ what, script: tool.name, tool: true, args: handed, ...ranWith })
+      const named = toolName(tool.name)
+      const flags = own(RUNNERS, named)?.flags
+      const words = args.slice(tool.args)
+      const every = scriptArgs(words, TOOL_READS.get(named))
+      const byItsFlags = flags ? byFlags(flags, words, TOOL_READS.get(named)) : undefined
+      // `args` holds every word `tests` holds: a file an output option names inside a word
+      // (--cov-report=xml:cov.xml, -o cache_dir=out) is no word of `every`, and only the area check
+      // judges `tests`, so each is handed on in `args` too, after the words as typed.
+      const handed = handedOf(pyModule || flags ? [...every, ...(byItsFlags ?? []).filter(w => !every.includes(w))] : toolArgs(tool.name, words))
+      const tests = byItsFlags ? { tests: handedOf(byItsFlags) } : {}
+      const what = pyModule ? `a ${name} module run with -m`
+        : runner || (!deno && name === named) ? `the test runner ${tool.name}`
+        : named === 'deno eval' ? 'inline code deno runs'
+        : deno ? 'a tool deno runs'
+        : `a tool run through ${name}`
+      const modes = TOOL_EDITS.get(named)
+      if (handed.length || !modes || mayEdit(modes, words)) runs.push({ what, script: tool.name, tool: true, args: handed, ...tests, ...ranWith })
     }
+    // #3478: a script file, a module, a tool, a test runner and a command xargs hands its words to
+    // change files this reader gives no write or change for, whatever each is handed.
+    if (scriptFile || tool || c.xargs) unsure = true
+    // The second fix round of #3478. A link made here gives a place, or a file, a second name that
+    // no comparing of paths shows. And an
+    // rsync told to remove what it sent takes its sources away with no removal given for them.
+    if (name === 'ln' || name === 'link' || (name === 'rsync' && rest.some(a => a === '--remove-source-files' || a === '--remove-sent-files'))) unsure = true
     // #3323: a program on none of the lists above, read by no rule of its own, is read as writing
     // each file it is handed, as a tool is: what it does with one cannot be read before it runs. It
     // is a run marked `unknown`, so each guard that judges a run's arguments judges these, and says
@@ -1763,8 +2148,11 @@ const readWrites = (cmds: readonly Command[], cwd: string | undefined, home: str
     // standard input and one handed over by xargs are not, since none was counted before Dan decided
     // (the count is in docs/mods-design.md). A program on the list of those that only read
     // (READ_ONLY) writes nothing, but in a form of it that writes a file or runs a program.
-    // A command pipeline marks `unread` is already given as one, which every guard holds.
-    if (onNoList && kind === undefined && !scriptFile && !tool && name && !c.unread && !READ_BY_RULE.has(name)) {
+    // A command pipeline marks `unread` is already given as one, which every guard holds. One it
+    // marks only because the reader stopped in it (#3491, READ_STOPPED) is still read by its words
+    // here, as it was before it was marked: the count for #3491 found six recorded calls where the
+    // mark alone would have taken this run away from the guards that judge it.
+    if (onNoList && kind === undefined && !scriptFile && !tool && name && (!c.unread || READ_STOPPED.has(c.unread)) && !READ_BY_RULE.has(name)) {
       const reader = own(READ_ONLY, name)
       const writing = reader?.writes?.find(w => w.when(rest))
       if (!reader || writing) {
@@ -1822,7 +2210,9 @@ const readWrites = (cmds: readonly Command[], cwd: string | undefined, home: str
     const given = name === null || textSets ? null : setBy.get(name)
     if (given?.length) f.values = given
   }
-  return { writes: { files, changes, unnamed: readable, ...(byGit.length ? { byGit } : {}), ...(runs.length ? { runs } : {}), ...(stdout.length ? { stdout } : {}) }, folders }
+  const read: ModKitWrites = { files, changes, unnamed: readable, ...(byGit.length ? { byGit } : {}), ...(runs.length ? { runs } : {}), ...(stdout.length ? { stdout } : {}) }
+  if (unsure) UNSURE.add(read)
+  return { writes: read, folders }
 }
 
 // The options of git mv, rm, checkout and restore that take the next word as their value.
@@ -1888,21 +2278,203 @@ const sameGitChange = (a: { word: string; path?: string; does: string; from?: st
 // The words that change the folder a relative path is read against.
 const MOVES = new Set(['cd', 'pushd', 'popd'])
 
+// Whether two removals of one thing go to the same place (#3478): both moved by a mv to one
+// destination, read the same way. One with nowhere to go (rm, find -delete, a packer) beside a move
+// is no match, so a thing a command also removes outright is never said to have gone somewhere.
+const sameTo = (a: ModKitChange['to'], b: ModKitChange['to']): boolean => (a === undefined || b === undefined ? a === b : a.word === b.word && a.path === b.path && a.into === b.into && a.keeps === b.keeps)
+
+// #3478, the fix round. Where a mv puts a file is a claim about the disk once the whole command has
+// run, and ask before saving words it as "can be moved back". At first the mark was dropped only
+// when the same spelling of the same thing was removed again, so `mv notes/*.md archive/ && rm -rf
+// archive` and `mv ~/notes/*.md gone/; rm $HOME/notes/*.md` both said the notes had been moved, and
+// each deletes them. So the mark is settled once every line and substitution is read (settleMoves):
+// it stays only where nothing else in the command can take the file from where the mv put it.
+//
+// Which commands made each write and change, kept beside them and never handed on: what a mv does
+// to its own sources and its own destination is the move, and anything a second command does there
+// is not.
+const MADE_BY = new WeakMap<object, Set<object>>()
+const madeBy = (entry: object, command: object) => {
+  const by = MADE_BY.get(entry)
+  if (by) by.add(command)
+  else MADE_BY.set(entry, new Set([command]))
+}
+// What was read holding a command that changes files in a way no write or change is given for: git
+// (every git command, the four subcommands in byGit included), a script file, a module, a tool, a
+// command fed by xargs, a command that makes a link (ln, link), an rsync told to remove what it
+// sent (--remove-source-files, --remove-sent-files), and a second write that cannot be found again.
+const UNSURE = new WeakSet<ModKitWrites>()
+// Whether one of two places is the other, is under it or holds it. A pattern stands for the folder
+// it is matched in, since no name in that folder can be shown not to match it.
+const isUnder = (a: string, b: string): boolean => a !== b && a.startsWith(b.endsWith('/') ? b : `${b}/`)
+const onOneBranch = (a: string, b: string): boolean => a === b || isUnder(a, b) || isUnder(b, a)
+const placeOfChange = (x: { path?: string; folder?: string }): string | undefined => x.path ?? x.folder
+// Where a removal's mv may put it: the one path a source named outright has there, the whole folder
+// for a pattern or a variable, and undefined for a folder no path names. None for a removal with no
+// mark.
+const landsOf = (m: ModKitChange): (string | undefined)[] => {
+  if (m.to === undefined) return []
+  const name = m.path === undefined ? undefined : baseOf(m.path)
+  return m.to.path === undefined ? [undefined] : name === undefined ? [m.to.path] : m.to.into ? [`${m.to.path}/${name}`] : [m.to.path, `${m.to.path}/${name}`]
+}
+// macOS keeps /tmp, /var and /etc as links into /private, so each is one place under two names
+// whatever is on the disk. Said the /private way. On a system where they are folders of their own
+// this takes two places for one, which only ever takes a mark off.
+const knownPlace = (path: string): string => path.replace(/^\/(tmp|var|etc)(?=\/|$)/, '/private/$1')
+// Whether a write or change is where it may be on one branch with one of `places`: anywhere, for
+// one with no place or a place that is not known.
+const reachesFrom = (x: { path?: string; folder?: string }, places: readonly (string | undefined)[], where: (p: string | undefined) => string | undefined): boolean => {
+  const at = where(placeOfChange(x))
+  return at === undefined || places.some(p => p === undefined || onOneBranch(at, p))
+}
+// Every place a path is under, as isUnder reads it: the text before each slash in it, with and
+// without that slash, but never the path itself. isUnder(a, b) holds exactly where b is one of
+// these for a (#3626), which is what lets settleMoves look a branch up instead of comparing.
+const holders = (a: string): string[] => {
+  const out = new Set<string>()
+  for (let i = a.indexOf('/'); i >= 0; i = a.indexOf('/', i + 1)) {
+    out.add(a.slice(0, i))
+    if (i + 1 < a.length) out.add(a.slice(0, i + 1))
+  }
+  return [...out]
+}
+/**
+ * The writes or changes of a command filed by where they are (#3626), to say in a few steps what
+ * settleMoves once found by holding every move against every entry: whether any entry made by a
+ * command other than the move's own (none of its makers, or one the move was not made by) is
+ * anywhere at all where a place is not known, has no place, or is on one branch with a place: at
+ * it, holding it, or under it. Entries made by the same commands are filed once together, since
+ * only who made them is asked of them, so a mv's thousands of sources are one entry to step over.
+ */
+const branchIndex = <T extends object>(entries: readonly T[], placeOf: (x: T) => string | undefined) => {
+  // Each bucket keeps one entry's makers for each set of makers among its entries, undefined for
+  // none, keyed by that set.
+  type Bucket = Map<string, ReadonlySet<object> | undefined>
+  const ids = new Map<object, number>()
+  const id = (c: object) => {
+    let n = ids.get(c)
+    if (n === undefined) ids.set(c, (n = ids.size))
+    return n
+  }
+  const all: Bucket = new Map()
+  const placeless: Bucket = new Map()
+  const at = new Map<string, Bucket>()
+  const under = new Map<string, Bucket>()
+  const file = (bucket: Bucket, key: string, by: ReadonlySet<object> | undefined) => {
+    if (!bucket.has(key)) bucket.set(key, by)
+  }
+  const fileAt = (buckets: Map<string, Bucket>, place: string, key: string, by: ReadonlySet<object> | undefined) => {
+    let bucket = buckets.get(place)
+    if (!bucket) buckets.set(place, (bucket = new Map()))
+    file(bucket, key, by)
+  }
+  for (const x of entries) {
+    const by = MADE_BY.get(x)
+    const key = by ? [...by].map(id).sort((a, b) => a - b).join(',') : 'none'
+    const place = placeOf(x)
+    file(all, key, by)
+    if (place === undefined) file(placeless, key, by)
+    else {
+      fileAt(at, place, key, by)
+      for (const h of holders(place)) fileAt(under, h, key, by)
+    }
+  }
+  // Whether a bucket holds an entry made by another command than any of `own`.
+  const another = (bucket: Bucket | undefined, own: ReadonlySet<object>): boolean => {
+    if (!bucket) return false
+    for (const by of bucket.values()) {
+      compared++
+      if (!by || [...by].some(c => !own.has(c))) return true
+    }
+    return false
+  }
+  return {
+    reaches: (places: readonly (string | undefined)[], own: ReadonlySet<object>): boolean =>
+      another(placeless, own) || places.some(p => (p === undefined ? another(all, own) : another(at.get(p), own) || another(under.get(p), own) || holders(p).some(h => another(at.get(h), own)))),
+  }
+}
+
+/**
+ * Takes `to` off every removal whose file the command, read whole, may not leave where its mv put
+ * it (#3478). It stays only where all of this holds, and anything the reader cannot be sure of
+ * takes it off, since a reader of `to` then says what was said before there was one:
+ * - every command is one whose changes are all given as writes and changes: none is unread (eval, a
+ *   command a value names, an alias, a trap), none writes what its words do not name (an inline
+ *   program, a patch, an archive, what xargs feeds it), none is a run (a script, a tool, a program
+ *   the reader does not know handed a file), none is git, none makes a link (ln, link), which gives
+ *   a place a second name no path shows, and none is an rsync told to remove what it sent, which
+ *   takes its sources away with no removal given for them;
+ * - no other command removes or empties what may be the source under another spelling, or anything
+ *   that may be where it lands, what holds that or what is under it. Places are compared as paths,
+ *   so home spelled any way, a dot, a doubled slash and a cd are one place; a change with no place
+ *   (a variable, a command's output, a loop's value) may be anywhere;
+ * - no other command writes where it lands, since a write there replaces what was moved.
+ * Where it lands is the one path a source named outright has there, and the whole folder for a
+ * pattern or a variable, whose names cannot be told; a folder no path names is no place to compare
+ * with, so any removal or write by another command takes the mark off. The order of the commands is
+ * not read: one that runs before the mv counts as one after it does, the side that claims less.
+ * A program the reader does not know that is handed no file is read as changing none, as it is
+ * everywhere in this reader (#3323).
+ *
+ * This is a reading of the words, and it cannot be finished: one place has more names than paths
+ * can show (a link, a path that climbs out of a linked folder with `..`, another case of a name
+ * on a disk that ignores case). Until the third fix round the mark was settled a second time
+ * against the disk (settleOnDisk), which followed links and still missed the other two. That is
+ * gone: a reader that words anything by `to` must itself show the command holds nothing that could
+ * take a file away, as ask before saving does (its rules.ts `moveAlone`), and may take this
+ * settling only as the first of its reasons to say less.
+ */
+const settleMoves = (w: ModKitWrites): ModKitWrites => {
+  const moved = w.changes.filter(c => c.to !== undefined)
+  if (!moved.length) return w
+  const blind = UNSURE.has(w) || w.unnamed.length > 0 || !!w.unread?.length || !!w.runs?.length || !!w.byGit?.length
+  if (blind) {
+    for (const m of moved) delete m.to
+    return w
+  }
+  const where = (p: string | undefined): string | undefined => (p === undefined ? undefined : knownPlace(p))
+  // #3626: every removal and every write is filed once by where it is, so each move asks only about
+  // the places on its own branch, never every removal and write in turn, which made one mv of
+  // thousands of sources take seconds.
+  const removals = branchIndex(w.changes.filter(x => x.does === 'remove' || x.does === 'truncate'), x => where(placeOfChange(x)))
+  const written = branchIndex(w.files, f => where(placeOfChange(f)))
+  for (const m of moved) {
+    const source = where(placeOfChange(m))
+    const lands = landsOf(m).map(where)
+    const own = MADE_BY.get(m)
+    // Every change the reader gives was made by a command (madeBy), so a removal with none is never
+    // met; read as it always was, each other entry held against it in turn.
+    const byAnyone = (x: object) => (MADE_BY.get(x)?.size ?? 1) > 0
+    const taken = own ? removals.reaches([source, ...lands], own) : w.changes.some(x => (compared++, x !== m && (x.does === 'remove' || x.does === 'truncate') && byAnyone(x) && reachesFrom(x, [source, ...lands], where)))
+    const writtenOver = own ? written.reaches(lands, own) : w.files.some(f => (compared++, byAnyone(f) && reachesFrom(f, lands, where)))
+    if (taken || writtenOver) delete m.to
+  }
+  return w
+}
+
 // Each change in `from` that `into` lacks is added to it: a path once, keeping what either says of it
 // (a tree, an in place edit, a copy's sources and that it may land in a folder), so a substitution
 // that edits or copies onto a file the line also writes is not reported as a plain write (lessons
 // review of #972). A write its words do not name is kept once, since a heredoc never ended is read
 // both as a body and as commands.
 const merge = (into: ModKitWrites, from: ModKitWrites) => {
+  // #3478: what one of the two cannot be sure of, the whole cannot; and a write or change both make
+  // was made by the commands of both.
+  if (UNSURE.has(from)) UNSURE.add(into)
+  const alsoMadeBy = (had: object, other: object) => {
+    for (const c of MADE_BY.get(other) ?? []) madeBy(had, c)
+  }
   for (const f of from.files) {
     const had = into.files.find(x => (f.path ? x.path === f.path : !x.path && x.word === f.word))
     if (!had) {
       into.files.push(f)
       continue
     }
+    alsoMadeBy(had, f)
     if (f.tree) had.tree = true
     if (f.edits) had.edits = true
     if (f.mayBeFolder) had.mayBeFolder = true
+    if (f.shared) had.shared = true
     if (f.sources?.length) had.sources = [...new Set([...(had.sources ?? []), ...f.sources])]
     // #2171: values hold only where both writes of the word have them; the line's assignments never
     // reach a substitution's write.
@@ -1911,8 +2483,14 @@ const merge = (into: ModKitWrites, from: ModKitWrites) => {
   }
   for (const c of from.changes) {
     const had = into.changes.find(x => x.does === c.does && (c.path ? x.path === c.path : !x.path && x.word === c.word))
-    if (!had) into.changes.push(c)
-    else if (c.tree) had.tree = true
+    if (!had) {
+      into.changes.push(c)
+      continue
+    }
+    alsoMadeBy(had, c)
+    if (c.tree) had.tree = true
+    // Where a mv puts it holds only where both say the same place (#3478), as within one line.
+    if (!sameTo(had.to, c.to)) delete had.to
   }
   for (const u of from.unnamed) if (!into.unnamed.some(x => JSON.stringify(x) === JSON.stringify(u))) into.unnamed.push(u)
   for (const b of from.byGit ?? []) {
@@ -1997,7 +2575,7 @@ const lineFolders = (line: Line, cwd: string | undefined, home: string, inSubsti
  * that only sets a value (`T=x;`) is given too, as its assignments, with the folder it stands in.
  */
 export const pipelineIn = (command: string, cwd: string, home: string, opts: ReadOptions = {}): (Command & { folder: string | null })[] => {
-  const read = lineFolders(readLine(command, { assignments: true }), cwd, home)
+  const read =lineFolders(readLine(command, { assignments: true }), cwd, home)
   const same = (a: Command, b: Command) => a.words.length === b.words.length && a.words.every((w, i) => w === b.words[i])
   let at = 0
   return pipeline(command, opts).map(c => {
@@ -2022,4 +2600,4 @@ export const callShell = (env: { CLAUDE_CODE_SHELL?: string | null; SHELL?: stri
  * words (#1834: bash splits it, zsh does not).
  */
 export const commandWrites = (command: string, cwd: string, home: string, shell?: string): ModKitWrites =>
-  lineWrites(readLine(command, { assignments: true }, splitsWords(shell) ? { splits: true } : {}), cwd, home)
+  settleMoves(lineWrites(readLine(command, { assignments: true }, splitsWords(shell) ? { splits: true } : {}), cwd, home))

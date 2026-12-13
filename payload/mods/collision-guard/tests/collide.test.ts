@@ -1,6 +1,6 @@
 import { describe, expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { editedUnder, followedFolders, insideRoot, isScratch, judgedWrites, latestRequest, namedFolder, othersEditing, othersInRepo, parseVerdict, quoteNames, wantedFiles, watchedGit, whereGit } from '../hooks/collide.ts'
+import { editedUnder, followedFolders, foundOnly, handedOnly, insideRoot, isScratch, judgedWrites, latestRequest, mayStillRun, namedFolder, othersEditing, othersInRepo, parseVerdict, quoteNames, wantedFiles, watchedGit, whereGit } from '../hooks/collide.ts'
 
 const rec = (id: string, over: Partial<{ repoRoot: string | null; edits: string[] }> = {}) => ({
   v: 1 as const,
@@ -50,19 +50,28 @@ describe('which git commands are checkout wide (the spec list)', () => {
 describe('who else is there', () => {
   const open = [rec('me', { edits: ['/repo/a.ts'] }), rec('them', { edits: ['/repo/a.ts', '/repo/b.ts'] }), rec('elsewhere', { repoRoot: '/other', edits: ['/other/a.ts'] })]
   test('other open sessions that edited the file, never this one', () => {
-    expect(othersEditing(open, 'me', '/repo/a.ts').map(r => r.sessionId)).toEqual(['them'])
-    expect(othersEditing(open, 'me', '/repo/c.ts')).toEqual([])
+    expect(othersEditing(open, ['me'], '/repo/a.ts').map(r => r.sessionId)).toEqual(['them'])
+    expect(othersEditing(open, ['me'], '/repo/c.ts')).toEqual([])
   })
   test('a subagent of this same session is this session, so never a collision', () => {
-    expect(othersEditing([rec('me', { edits: ['/repo/a.ts'] })], 'me', '/repo/a.ts')).toEqual([])
+    expect(othersEditing([rec('me', { edits: ['/repo/a.ts'] })], ['me'], '/repo/a.ts')).toEqual([])
+  })
+  test("a record under any id this session goes by is this session's, and with no id given every record is another's (#4383)", () => {
+    const two = [rec('me', { edits: ['/repo/a.ts', '/repo/src/a.ts'] }), rec('earlier', { edits: ['/repo/a.ts'] }), rec('them', { edits: ['/repo/a.ts', '/repo/src/b.ts'] })]
+    expect(othersEditing(two, ['earlier', 'me'], '/repo/a.ts').map(r => r.sessionId)).toEqual(['them'])
+    expect(othersInRepo(two, ['earlier', 'me'], '/repo').map(r => r.sessionId)).toEqual(['them'])
+    expect(editedUnder(two, ['earlier', 'me'], '/repo/src')).toEqual(['/repo/src/b.ts'])
+    expect(othersEditing(two, [], '/repo/a.ts').map(r => r.sessionId)).toEqual(['me', 'earlier', 'them'])
+    expect(othersInRepo(two, [], '/repo').map(r => r.sessionId)).toEqual(['me', 'earlier', 'them'])
+    expect(editedUnder(two, [], '/repo/src')).toEqual(['/repo/src/a.ts', '/repo/src/b.ts'])
   })
   test('a session whose repository could not be read still counts when its folder is inside the checkout (lessons check)', () => {
     const unknown = [rec('me'), { ...rec('lost', { repoRoot: null }), cwd: '/repo/app' }, { ...rec('away', { repoRoot: null }), cwd: '/repository-else' }]
-    expect(othersInRepo(unknown, 'me', '/repo').map(r => r.sessionId)).toEqual(['lost'])
+    expect(othersInRepo(unknown, ['me'], '/repo').map(r => r.sessionId)).toEqual(['lost'])
   })
   test('other open sessions in the same checkout', () => {
-    expect(othersInRepo(open, 'me', '/repo').map(r => r.sessionId)).toEqual(['them'])
-    expect(othersInRepo(open, 'me', null)).toEqual([])
+    expect(othersInRepo(open, ['me'], '/repo').map(r => r.sessionId)).toEqual(['them'])
+    expect(othersInRepo(open, ['me'], null)).toEqual([])
   })
 })
 
@@ -183,17 +192,104 @@ describe('the files a shell command writes, as this guard judges them', () => {
   })
 })
 
+// #3606: the paths that are only a word a run was handed, which the hook leaves out of the session's
+// edits when nothing wrote them. Every other path keeps being noted whatever the disk says.
+describe('the words a run was only handed', () => {
+  const script = { args: [{ word: 'check', path: '/repo/check' }, { word: 'draft.txt', path: '/repo/draft.txt' }] }
+  test('each word a script is handed that spells a path is one, once however often it is named', () => {
+    expect(handedOnly({ files: [], changes: [], runs: [script, { args: [{ word: './check', path: '/repo/check' }] }] })).toEqual(['/repo/check', '/repo/draft.txt'])
+  })
+  test('a word handed to a module or a tool the reader knows is one too', () => {
+    expect(handedOnly({ files: [], changes: [], runs: [{ script: 'tools.gen', what: 'a python3 module run with -m', args: [{ path: '/repo/report' }] }] })).toEqual(['/repo/report'])
+  })
+  test('a path a redirect, a removal, a touch or git also names is not one, whichever came first', () => {
+    const byGit = [{ path: '/repo/draft.txt', does: 'write' as const }]
+    expect(handedOnly({ files: [{ path: '/repo/check' }], changes: [], byGit, runs: [script] })).toEqual([])
+    expect(handedOnly({ files: [], changes: [{ path: '/repo/check', does: 'remove' }, { path: '/repo/draft.txt', does: 'touch' }], runs: [script] })).toEqual([])
+    expect(handedOnly({ files: [{ path: '/repo/draft.txt' }], changes: [], runs: [script] })).toEqual(['/repo/check'])
+  })
+  test('a change the guard does not judge (a folder made, a mode changed) leaves the word one', () => {
+    expect(handedOnly({ files: [], changes: [{ path: '/repo/check', does: 'mkdir' }], runs: [script] })).toEqual(['/repo/check', '/repo/draft.txt'])
+  })
+  test('a word handed only to a program the reader does not know is not one, since it is never noted; handed to a script as well, it is', () => {
+    const prettier = { unknown: true as const, script: 'prettier', what: 'a program the write reader does not know', args: [{ path: '/repo/check' }, { path: '/repo/pr' }] }
+    expect(handedOnly({ files: [], changes: [], runs: [prettier] })).toEqual([])
+    expect(handedOnly({ files: [], changes: [], runs: [prettier, script] })).toEqual(['/repo/check', '/repo/draft.txt'])
+  })
+  test('a reading with no run has none, and the writes judged are as they were', () => {
+    const w = { files: [{ path: '/repo/a.txt' }], changes: [{ path: '/repo/b.txt', does: 'remove' }] }
+    expect(handedOnly(w)).toEqual([])
+    expect(judgedWrites({ ...w, runs: [script] })).toEqual([{ path: '/repo/a.txt' }, { path: '/repo/b.txt', removes: true }, { path: '/repo/check' }, { path: '/repo/draft.txt' }])
+  })
+})
+
+// #4014: the paths among those that are only the folder a find starts from, standing where its {}
+// stood. The hook leaves one out of the session's edits when the disk says it is a folder: the run
+// was handed what find found under it, never the folder as a file.
+describe('the folders a find hands a run in place of what it finds', () => {
+  const swept = { script: 'tools/x.sh', what: 'a bash script file', args: [{ word: '.', path: '/repo', found: true as const }] }
+  const byName = { script: 'tools/y.sh', what: 'a bash script file', args: [{ word: '.', path: '/repo' }] }
+  test('the folder find starts from is one, and is still judged before the call as it was', () => {
+    expect(foundOnly({ files: [], changes: [], runs: [swept] })).toEqual(['/repo'])
+    expect(handedOnly({ files: [], changes: [], runs: [swept] })).toEqual(['/repo'])
+    expect(judgedWrites({ files: [], changes: [], runs: [swept] })).toEqual([{ path: '/repo' }])
+  })
+  test('a word the same run is handed by name is not one', () => {
+    const both = { ...swept, args: [{ word: 'out.txt', path: '/repo/out.txt' }, ...swept.args] }
+    expect(foundOnly({ files: [], changes: [], runs: [both] })).toEqual(['/repo'])
+    expect(handedOnly({ files: [], changes: [], runs: [both] })).toEqual(['/repo/out.txt', '/repo'])
+  })
+  test('a folder another run of the call is handed by name is not one, whichever came first', () => {
+    expect(foundOnly({ files: [], changes: [], runs: [swept, byName] })).toEqual([])
+    expect(foundOnly({ files: [], changes: [], runs: [byName, swept] })).toEqual([])
+    expect(handedOnly({ files: [], changes: [], runs: [byName, swept] })).toEqual(['/repo'])
+  })
+  test("a folder a write of the call's own names is not one", () => {
+    expect(foundOnly({ files: [], changes: [{ path: '/repo', does: 'remove', tree: true }], runs: [swept] })).toEqual([])
+    expect(foundOnly({ files: [{ path: '/repo', tree: true }], changes: [], runs: [swept] })).toEqual([])
+  })
+  test('one handed only to a program the reader does not know is not one, since it is never noted; handed to a script through find as well, it is', () => {
+    const prettier = { unknown: true as const, script: 'prettier', what: 'a program the write reader does not know', args: [{ path: '/repo', found: true as const }] }
+    const named = { unknown: true as const, script: 'prettier', what: 'a program the write reader does not know', args: [{ path: '/repo' }] }
+    expect(foundOnly({ files: [], changes: [], runs: [prettier] })).toEqual([])
+    expect(foundOnly({ files: [], changes: [], runs: [named, swept] })).toEqual(['/repo'])
+  })
+  test('a reading with no run through find has none', () => {
+    expect(foundOnly({ files: [{ path: '/repo/a.txt' }], changes: [], runs: [byName] })).toEqual([])
+    expect(foundOnly({ files: [], changes: [] })).toEqual([])
+  })
+})
+
+// #3606: a call that may have left its command running keeps every word noted.
+describe('whether a call that answered may have left its command running', () => {
+  // Claude Code's own words, each as a Bash call in the session that built this was answered on
+  // 2026-11-30, the output file's folder shortened.
+  const atTimeout = 'Command did not complete within its 180s timeout and was moved to the background (ID: bx5l6dujx). Output is being written to: /tmp/tasks/bx5l6dujx.output.'
+  const afterRunning = 'Command was moved to the background (ID: bhj7jfxlz) after running for 180s. Output is being written to: /tmp/tasks/bhj7jfxlz.output.'
+  test('the task the answer says it started, or the word background in it, says it may', () => {
+    expect(mayStillRun({ text: 'done', result: { backgroundTaskId: 'bx5l6dujx' } })).toBe(true)
+    expect(mayStillRun({ text: atTimeout })).toBe(true)
+    expect(mayStillRun({ text: afterRunning })).toBe(true)
+    expect(mayStillRun({ text: 'Command running in background with ID: b1. Output is being written to: /tmp/b1.output' })).toBe(true)
+  })
+  test('an answer that says neither is a call that finished', () => {
+    expect(mayStillRun({ text: 'check: 3 signs, all current', result: { stdout: 'x' } })).toBe(false)
+    expect(mayStillRun({})).toBe(false)
+    expect(mayStillRun({ text: 'ran', result: null })).toBe(false)
+  })
+})
+
 describe('what a removed folder holds of the other sessions', () => {
   test('every file another session edited under the folder, once, and never this session', () => {
     const open = [rec('me', { edits: ['/repo/src/mine.ts'] }), rec('a', { edits: ['/repo/src/a.ts', '/repo/srcx/no.ts'] }), rec('b', { edits: ['/repo/src/a.ts', '/repo/src/deep/b.ts'] })]
-    expect(editedUnder(open, 'me', '/repo/src')).toEqual(['/repo/src/a.ts', '/repo/src/deep/b.ts'])
-    expect(editedUnder(open, 'me', '/repo/other')).toEqual([])
+    expect(editedUnder(open, ['me'], '/repo/src')).toEqual(['/repo/src/a.ts', '/repo/src/deep/b.ts'])
+    expect(editedUnder(open, ['me'], '/repo/other')).toEqual([])
   })
   test('the folder itself, when another session recorded it, counts', () => {
-    expect(editedUnder([rec('a', { edits: ['/repo/src'] })], 'me', '/repo/src')).toEqual(['/repo/src'])
+    expect(editedUnder([rec('a', { edits: ['/repo/src'] })], ['me'], '/repo/src')).toEqual(['/repo/src'])
   })
   test('the root folder holds everything', () => {
-    expect(editedUnder([rec('a', { edits: ['/repo/x.ts'] })], 'me', '/')).toEqual(['/repo/x.ts'])
+    expect(editedUnder([rec('a', { edits: ['/repo/x.ts'] })], ['me'], '/')).toEqual(['/repo/x.ts'])
   })
 })
 

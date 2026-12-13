@@ -60,6 +60,10 @@ type WorldOpts = {
   existsFails?: Record<string, string>
   // The search for a transcript by its id refused (as a run cut off at its timeout is), or failing.
   findFails?: { deny: string } | { exitCode: number; stderr: string }
+  // The folder Claude Code says the caller is working in.
+  cwd?: () => string
+  // A read of a file that is there and fails, by path, for as long as the path is named here.
+  readFails?: Record<string, string>
 }
 const world = (on: On, opts: WorldOpts = {}) => {
   const files: Record<string, string> = { ...(opts.files ?? {}) }
@@ -100,9 +104,14 @@ const world = (on: On, opts: WorldOpts = {}) => {
     }
     if (e.path === vanishing) delete files[e.path]
     if (!(e.path in files)) throw new Error(`no file ${e.path}`)
+    const failed = opts.readFails?.[e.path]
+    if (failed !== undefined) throw new Error(failed)
     return { value: files[e.path] as string }
   })
+  // Every path asked about, in the order asked (#3673).
+  const exists: string[] = []
   on('fs.exists', ($, e) => {
+    exists.push(e.path)
     const failed = opts.existsFails?.[e.path]
     // Refused, which is how a check the engine could not finish reaches the mod.
     if (failed !== undefined) return { deny: failed } as never
@@ -131,13 +140,20 @@ const world = (on: On, opts: WorldOpts = {}) => {
     } as never
   })
   // A gate the test can close to hold every move into place, so a save can be caught part way.
-  const gate = { held: false, release: () => undefined as void, wait: Promise.resolve() }
-  const hold = () => {
+  // `only` holds just the moves it picks, so a start can be held in its cleanup while a save lands.
+  const gate = { held: false, only: undefined as ((argv: string[]) => boolean) | undefined, release: () => undefined as void, wait: Promise.resolve() }
+  let atGate = () => undefined as void
+  const gateReached = new Promise<void>(r => (atGate = r))
+  const hold = (only?: (argv: string[]) => boolean) => {
     gate.held = true
+    gate.only = only
     gate.wait = new Promise<void>(r => (gate.release = () => { gate.held = false; r() }))
   }
   on('process.run', async ($, e) => {
-    if (e.argv[0] === 'mv' && gate.held) await gate.wait
+    if (e.argv[0] === 'mv' && gate.held && (gate.only?.(e.argv as string[]) ?? true)) {
+      atGate()
+      await gate.wait
+    }
     bounds.push([e.argv[0] as string, (e.init as { timeoutMs?: number } | undefined)?.timeoutMs])
     // Refused, which is how a run the engine cut off at its timeout reaches the mod.
     if (e.argv[0] === 'mv' && opts.mvThrows) return { deny: 'mv did not answer within 5 seconds' } as never
@@ -185,6 +201,7 @@ const world = (on: On, opts: WorldOpts = {}) => {
     return { value: { exitCode: 1, stdout: '', stderr: 'unexpected', isStdoutTruncated: false, isStderrTruncated: false } }
   })
   on('session.id', () => ({ value: (opts.id ?? (() => 's1'))() }) as never)
+  on('session.cwd', () => ({ value: (opts.cwd ?? (() => '/repo/app'))() }) as never)
   // A /clear or a /resume as Claude Code runs one: the session ends inside the command (the debug
   // log of a real /clear: session.end settled, then the command), and the command finishes under
   // whatever id the session then has. opts.during is what happens inside it.
@@ -202,7 +219,7 @@ const world = (on: On, opts: WorldOpts = {}) => {
   const own = (id = 's1') => JSON.parse(files[`${DIR}/${id}.json`] ?? 'null')
   // A file written by someone other than the registry (its owner in another session, or the test).
   const touch = put
-  return { files, writes, reads, finds, lists, logs, removed, bounds, clock, own, touch, hang: (p: string) => void (hangs = p), vanish: (p: string) => void (vanishing = p), unhang: () => unhang(), hangReached, hold, release: () => gate.release() }
+  return { files, writes, reads, finds, lists, exists, logs, removed, bounds, clock, own, touch, hang: (p: string) => void (hangs = p), vanish: (p: string) => void (vanishing = p), unhang: () => unhang(), hangReached, hold, gateReached, release: () => gate.release() }
 }
 
 const start = ($: { session: { start: (e: never) => Promise<unknown> } }) =>
@@ -1068,6 +1085,104 @@ test('a list that cannot read every record within its own time refuses, naming h
   expect(said).toMatch(/^list failed: session-registry read 2 of 3 session records within 8 seconds/)
 })
 
+// #3673: every step of a list is a question put to Claude Code's main thread, which every agent of a
+// session shares, and Claude Code ends the whole list at 10 seconds however little of that the
+// registry itself used. On the personal MacBook, 2026-11-20 to 2026-11-27, 26 calls the collision
+// guard refused had the list ended that way; around them 59 of 82 quick calls by any agent of the
+// same session took 5 seconds or more (ordinarily 0.9 seconds at the middle), and one process's
+// main thread was seen at 90% or more of a processor for 6 seconds on end. Each step taken one
+// after another waits its own turn on that thread, so the look for each open session's transcript,
+// where an earlier list found it, is begun with the read of that session's record, not once every
+// record has been read: three steps in turn where there were four, whenever every open session's
+// transcript is remembered. One that is not, and the first list after a start, still take four.
+test("a list looks for an open session's transcript while its record is being read, not in a step after (#3673)", withConsumer, async ($, on) => {
+  const T = `${'/Users'}/x/.claude/projects/-Users-x-app/o1.jsonl`
+  const w = world(on, { files: { [`${DIR}/o1.json`]: other('o1', `${'/Users'}/x/app`), [`${DIR}/slow.json`]: other('slow', `${'/Users'}/x/slow`), [T]: '' } })
+  await start($)
+  // A first list finds where o1's transcript is, and the registry remembers it.
+  expect((await openOf($, 'o1'))?.transcriptPath).toBe(T)
+  const first = w.exists.length
+  w.hang(`${DIR}/slow.json`)
+  const pending = call($, 'list')
+  await w.hangReached
+  // One record's read is still out, and the transcript already known has been looked for.
+  const early = w.exists.slice(first).filter(p => p === T).length
+  w.unhang()
+  const l = JSON.parse(await pending) as { open: { sessionId: string; transcriptPath: string | null }[] }
+  expect(early).toBe(1)
+  expect(l.open.find(r => r.sessionId === 'o1')?.transcriptPath).toBe(T)
+  // Looked for once in this list, never a second time in a step of its own.
+  expect(w.exists.slice(first).filter(p => p === T).length).toBe(1)
+})
+
+test('a transcript gone since the last list is still looked for where its folder puts it, and never handed on from memory (#3673)', withConsumer, async ($, on) => {
+  const OLD = `${'/Users'}/x/.claude/projects/-Users-x-elsewhere/o1.jsonl`
+  const NEW = `${'/Users'}/x/.claude/projects/-Users-x-app/o1.jsonl`
+  const w = world(on, { files: { [`${DIR}/o1.json`]: other('o1', `${'/Users'}/x/app`), [OLD]: '' } })
+  await start($)
+  expect((await openOf($, 'o1'))?.transcriptPath).toBe(OLD)
+  // The file the registry remembers is gone and the session's transcript is now in its own folder.
+  delete w.files[OLD]
+  w.files[NEW] = ''
+  expect((await openOf($, 'o1'))?.transcriptPath).toBe(NEW)
+  // And one that is nowhere is said to be nowhere.
+  delete w.files[NEW]
+  expect((await openOf($, 'o1'))?.transcriptPath).toBeNull()
+})
+
+test('a look for a remembered transcript that fails is said on the record, as a failed look in its own step was (#3673, #1636)', withConsumer, async ($, on) => {
+  const T = `${'/Users'}/x/.claude/projects/-Users-x-app/o1.jsonl`
+  const fails: Record<string, string> = {}
+  const w = world(on, { files: { [`${DIR}/o1.json`]: other('o1', `${'/Users'}/x/app`), [T]: '' }, existsFails: fails })
+  await start($)
+  expect((await openOf($, 'o1'))?.transcriptPath).toBe(T)
+  fails[T] = 'EIO'
+  delete w.files[T]
+  const r = (JSON.parse(await call($, 'list')) as { open: { sessionId: string; transcriptPath: string | null; transcriptUnread?: string }[] }).open.find(o => o.sessionId === 'o1')
+  expect(r?.transcriptPath).toBeNull()
+  expect(r?.transcriptUnread).toContain(`whether ${T} is there could not be checked (session-registry: $.fs.exists: EIO)`)
+})
+
+// The test above cannot see an early look's failure being swallowed: its remembered path is also the
+// one the session's folder spells, so a fresh look at that same path fails the same way and says the
+// same words. Here the remembered path is in another folder, so only the early look can say it.
+test('a failed look begun before the reads, at a remembered path in another folder, is said on the record, never read as no file (#3673, #1636)', withConsumer, async ($, on) => {
+  const OLD = `${'/Users'}/x/.claude/projects/-Users-x-elsewhere/o1.jsonl`
+  const fails: Record<string, string> = {}
+  const w = world(on, { files: { [`${DIR}/o1.json`]: other('o1', `${'/Users'}/x/app`), [OLD]: '' }, existsFails: fails })
+  await start($)
+  expect((await openOf($, 'o1'))?.transcriptPath).toBe(OLD)
+  fails[OLD] = 'EIO'
+  delete w.files[OLD]
+  const first = w.exists.length
+  const r = (JSON.parse(await call($, 'list')) as { open: { sessionId: string; transcriptPath: string | null; transcriptUnread?: string }[] }).open.find(o => o.sessionId === 'o1')
+  // Looked at once in this list, by the look begun before the reads.
+  expect(w.exists.slice(first).filter(p => p === OLD).length).toBe(1)
+  expect(r?.transcriptPath).toBeNull()
+  expect(r?.transcriptUnread).toContain(`whether ${OLD} is there could not be checked (session-registry: $.fs.exists: EIO)`)
+})
+
+// A known difference from the list before #3673, kept on purpose. A remembered transcript's presence
+// is judged by the look begun before the records are read, so one deleted while they are still being
+// read is handed on as there. The list before looked only once every record was read and said none.
+// Matching that means a second look at every remembered transcript on every list, which is the step
+// #3673 takes away; the window is the time the reads take, at most the registry's 8 second limit.
+test('a transcript deleted while the records are still being read is handed on as there, judged as of the start of the list (#3673, a known difference)', withConsumer, async ($, on) => {
+  const T = `${'/Users'}/x/.claude/projects/-Users-x-app/o1.jsonl`
+  const w = world(on, { files: { [`${DIR}/o1.json`]: other('o1', `${'/Users'}/x/app`), [`${DIR}/slow.json`]: other('slow', `${'/Users'}/x/slow`), [T]: '' } })
+  await start($)
+  expect((await openOf($, 'o1'))?.transcriptPath).toBe(T)
+  w.hang(`${DIR}/slow.json`)
+  const pending = call($, 'list')
+  await w.hangReached
+  delete w.files[T]
+  w.unhang()
+  const l = JSON.parse(await pending) as { open: { sessionId: string; transcriptPath: string | null }[] }
+  expect(l.open.find(r => r.sessionId === 'o1')?.transcriptPath).toBe(T)
+  // The next list looks again and says it is gone.
+  expect((await openOf($, 'o1'))?.transcriptPath).toBeNull()
+})
+
 test('a record moved away between the listing and its read is left out, never named unreadable (#911)', withConsumer, async ($, on) => {
   const w = world(on, { files: { [`${DIR}/o1.json`]: recOf('o1', { lastSeen: NOW - MIN }), [`${DIR}/moved.json`]: recOf('moved', { lastSeen: NOW - MIN }) } })
   await start($)
@@ -1075,4 +1190,208 @@ test('a record moved away between the listing and its read is left out, never na
   const l = await listed($)
   expect(l.unreadable).toEqual([])
   expect(ids(l.open)).toEqual(['o1', 's1'])
+})
+
+// #4476: the registry never answers a caller without saying which session is asking. The module
+// keeps this session's record in a variable, which a fresh load of the mod (a hot reload) leaves
+// empty until session.start has run again, and for good where that start fails. A list then named no
+// session, so a reader leaving itself out by that id took this session's own record for another's
+// (#4383), and a write was dropped with nothing said. `own4476` is this session's record as the
+// module before the reload left it.
+const own4476 = (over: Record<string, unknown> = {}) => recOf('s1', { cwd: '/repo/app', startedAt: 10 * MIN, lastSeen: 99 * MIN, edits: ['/repo/a.ts'], ...over })
+// A record that ended long ago, which the start's cleanup moves to the archive, and the hold on
+// that one move: the start stays in its cleanup while every other move goes through.
+const ENDED = { [`${DIR}/old.json`]: recOf('old', { lastSeen: MIN, closedAt: MIN }) }
+const toArchive = (argv: string[]) => String(argv[argv.length - 1]).startsWith(ARCH)
+const noId = (): string => {
+  throw new Error('session.id did not answer within 10000ms')
+}
+// A start whose hook may fail: the engine may hand the failure on or say the hook was skipped.
+const tried = ($: Parameters<typeof start>[0]) => start($).catch(() => undefined)
+
+test('while a freshly loaded mod is still starting, a list names this session by the id Claude Code gives and goes on with its own record (#4476)', withConsumer, async ($, on) => {
+  const w = world(on, { files: { [`${DIR}/s1.json`]: own4476(), ...ENDED } })
+  w.hold(toArchive)
+  const starting = start($)
+  await w.gateReached
+  const during = await listed($)
+  expect(during.selfId).toBe('s1')
+  expect(ids(during.open)).toEqual(['s1'])
+  // Taken up as a start takes it: stamped as seen now, with what it held.
+  expect(w.own()).toMatchObject({ startedAt: 10 * MIN, lastSeen: 100 * MIN, edits: ['/repo/a.ts'] })
+  w.release()
+  await starting
+  expect((await listed($)).selfId).toBe('s1')
+  expect(w.own()).toMatchObject({ startedAt: 10 * MIN, edits: ['/repo/a.ts'], closedAt: null })
+  // One beat, though the list began it and the start came after.
+  const before = w.writes.length
+  await w.clock.advance(MIN + 1)
+  expect(w.writes.length - before).toBe(1)
+})
+
+test("an edit noted while a freshly loaded mod is still starting lands on this session's record, and the start keeps it (#4476)", withConsumer, async ($, on) => {
+  const w = world(on, { files: { [`${DIR}/s1.json`]: own4476(), ...ENDED } })
+  w.hold(toArchive)
+  const starting = start($)
+  await w.gateReached
+  await call($, 'edit /repo/b.ts')
+  expect(w.own().edits).toEqual(['/repo/a.ts', '/repo/b.ts'])
+  w.release()
+  await starting
+  expect(w.own()).toMatchObject({ startedAt: 10 * MIN, edits: ['/repo/a.ts', '/repo/b.ts'], closedAt: null })
+})
+
+test("a list that comes before a new session's start has finished names the session and makes no record of its own (#4476)", withConsumer, async ($, on) => {
+  const w = world(on, { files: { ...ENDED } })
+  w.hold(toArchive)
+  const starting = start($)
+  await w.gateReached
+  const during = await listed($)
+  expect(during.selfId).toBe('s1')
+  expect(during.open).toEqual([])
+  expect(w.own()).toBeNull()
+  w.release()
+  await starting
+  expect(w.own()).toMatchObject({ sessionId: 's1', cwd: '/repo/app', startedAt: 100 * MIN })
+})
+
+test("a write that comes before a new session's start has finished makes the session's record, and the start gives it the folder the session started in (#4476)", withConsumer, async ($, on) => {
+  // The caller is a subagent in a worktree; the session started in /repo/app.
+  const w = world(on, { files: { ...ENDED }, cwd: () => '/repo/app/.claude/worktrees/agent-1' })
+  w.hold(toArchive)
+  const starting = start($)
+  await w.gateReached
+  await call($, 'extra job-1')
+  expect(w.own()).toMatchObject({ sessionId: 's1', cwd: '/repo/app/.claude/worktrees/agent-1', closedAt: null, extra: { jobs: ['job-1'] } })
+  w.release()
+  await starting
+  expect(w.own()).toMatchObject({ sessionId: 's1', cwd: '/repo/app', startedAt: 100 * MIN, closedAt: null, extra: { jobs: ['job-1'] } })
+})
+
+test("a mod whose start failed goes on with this session's record at the next call, notes its edits and keeps it open (#4476)", withConsumer, async ($, on) => {
+  let id = noId
+  const w = world(on, { files: { [`${DIR}/s1.json`]: own4476() }, id: () => id() })
+  await tried($)
+  id = () => 's1'
+  const l = await listed($)
+  expect(l.selfId).toBe('s1')
+  expect(ids(l.open)).toEqual(['s1'])
+  await call($, 'edit /repo/b.ts')
+  expect(w.own()).toMatchObject({ startedAt: 10 * MIN, edits: ['/repo/a.ts', '/repo/b.ts'] })
+  // The beat the failed start never began: one write a minute, and the record still open past the
+  // five minutes a record nobody stamps is counted closed after.
+  const before = w.writes.length
+  await w.clock.advance(MIN + 1)
+  expect(w.writes.length - before).toBe(1)
+  await w.clock.advance(5 * MIN)
+  const later = await listed($)
+  expect(later.selfId).toBe('s1')
+  expect(ids(later.open)).toEqual(['s1'])
+})
+
+test('a list that cannot tell which session is asking refuses in its own words, never answering with no session named (#4476)', withConsumer, async ($, on) => {
+  const w = world(on, { files: { [`${DIR}/s1.json`]: own4476() }, id: noId })
+  await tried($)
+  const answer = await call($, 'list')
+  expect(answer).toContain('list failed: ')
+  expect(answer).toContain('session-registry cannot say which session is asking')
+  // The record is as the module before the reload left it: nothing was taken up under a guess.
+  expect(w.own().lastSeen).toBe(99 * MIN)
+})
+
+test('a list refuses a session id that is empty, never answering it as this session (#4476)', withConsumer, async ($, on) => {
+  world(on, { id: () => '' })
+  await tried($)
+  const answer = await call($, 'list')
+  expect(answer).toContain('list failed: ')
+  expect(answer).toContain('session-registry cannot say which session is asking')
+})
+
+test("writes made while a mod whose start failed cannot read the session's id are held, said once in the debug log, and land once it reads (#4476)", withConsumer, async ($, on) => {
+  let id = noId
+  const w = world(on, { files: { [`${DIR}/s1.json`]: own4476() }, id: () => id() })
+  await tried($)
+  expect(await call($, 'edit /repo/b.ts')).toBe('done')
+  expect(await call($, 'extra job-1')).toBe('done')
+  expect(w.own()).toMatchObject({ edits: ['/repo/a.ts'], extra: {} })
+  expect(w.logs.filter(l => l.includes("could not read this session's id"))).toHaveLength(1)
+  id = () => 's1'
+  await call($, 'edit /repo/c.ts')
+  expect(w.own()).toMatchObject({ edits: ['/repo/a.ts', '/repo/b.ts', '/repo/c.ts'], extra: { jobs: ['job-1'] } })
+})
+
+test('a record a crashed process left quiet is never taken up by a call either: a list names the session with no record, and a write makes a new one (#4476, #1703)', withConsumer, async ($, on) => {
+  let id = noId
+  const w = world(on, { files: { [`${DIR}/s1.json`]: QUIET_RECORD }, id: () => id() })
+  await tried($)
+  id = () => 's1'
+  const l = await listed($)
+  expect(l.selfId).toBe('s1')
+  expect(l.open).toEqual([])
+  expect(w.own().edits).toEqual(['/repo/old.ts'])
+  await call($, 'edit /repo/b.ts')
+  expect(w.own()).toMatchObject({ sessionId: 's1', cwd: '/repo/app', repoRoot: '/repo', startedAt: 100 * MIN, closedAt: null, edits: ['/repo/b.ts'] })
+})
+
+test("a record of this session that is there and cannot be read is neither gone on with nor written over by a call: the list still names the session, and a write is held until it reads (#4476)", withConsumer, async ($, on) => {
+  let id = noId
+  const readFails: Record<string, string> = {}
+  const w = world(on, { files: { [`${DIR}/s1.json`]: own4476() }, id: () => id(), readFails })
+  await tried($)
+  id = () => 's1'
+  readFails[`${DIR}/s1.json`] = 'the read did not answer within 10000ms'
+  const l = await listed($)
+  expect(l.selfId).toBe('s1')
+  expect(l.unreadable).toEqual(['s1.json'])
+  expect(await call($, 'edit /repo/b.ts')).toBe('done')
+  expect(await call($, 'edit /repo/c.ts')).toBe('done')
+  // Still the record the module before the reload left, never a blank one in its place.
+  expect(w.own()).toMatchObject({ startedAt: 10 * MIN, lastSeen: 99 * MIN, edits: ['/repo/a.ts'] })
+  expect(w.logs.filter(t => t.includes('is there and could not be read'))).toHaveLength(1)
+  delete readFails[`${DIR}/s1.json`]
+  await call($, 'edit /repo/d.ts')
+  expect(w.own()).toMatchObject({ startedAt: 10 * MIN, edits: ['/repo/a.ts', '/repo/b.ts', '/repo/c.ts', '/repo/d.ts'] })
+})
+
+test("a write that needs a new record while the caller's folder cannot be read is held, said in the debug log, and lands once it reads (#4476)", withConsumer, async ($, on) => {
+  let id = noId
+  let cwd = (): string => {
+    throw new Error('session.cwd did not answer within 10000ms')
+  }
+  const w = world(on, { id: () => id(), cwd: () => cwd() })
+  await tried($)
+  id = () => 's1'
+  expect(await call($, 'edit /repo/a.ts')).toBe('done')
+  expect(w.own()).toBeNull()
+  expect(w.logs.filter(t => t.includes("could not make this session's record"))).toHaveLength(1)
+  cwd = () => '/repo/app'
+  await call($, 'edit /repo/b.ts')
+  expect(w.own()).toMatchObject({ sessionId: 's1', cwd: '/repo/app', edits: ['/repo/a.ts', '/repo/b.ts'] })
+})
+
+test('a start that works after one that failed keeps the record a call went on with, and does not double the beat that call began (#4476)', withConsumer, async ($, on) => {
+  let id = noId
+  const w = world(on, { files: { [`${DIR}/s1.json`]: own4476() }, id: () => id() })
+  await tried($)
+  id = () => 's1'
+  await call($, 'edit /repo/b.ts')
+  await start($)
+  expect(w.own()).toMatchObject({ startedAt: 10 * MIN, edits: ['/repo/a.ts', '/repo/b.ts'], closedAt: null })
+  const before = w.writes.length
+  await w.clock.advance(MIN + 1)
+  expect(w.writes.length - before).toBe(1)
+})
+
+test("a write held while a mod still starting could not read the session's id lands on the record the start makes (#4476)", withConsumer, async ($, on) => {
+  let id = noId
+  const w = world(on, { files: { ...ENDED }, id: () => id() })
+  w.hold(toArchive)
+  const starting = start($)
+  await w.gateReached
+  expect(await call($, 'edit /repo/a.ts')).toBe('done')
+  expect(w.own()).toBeNull()
+  id = () => 's1'
+  w.release()
+  await starting
+  expect(w.own()).toMatchObject({ sessionId: 's1', cwd: '/repo/app', edits: ['/repo/a.ts'] })
 })

@@ -1,7 +1,7 @@
 import { update } from 'claude-code'
 import type { EngineInterface, Hook, MatchedHook, Register } from 'claude-code'
 import { errorText } from './mod-kit/skew.ts'
-import { neverThrows } from './mod-kit/hold.ts'
+import { cutCall, cutCheck } from './mod-kit/hold.ts'
 import { currentText, inputTexts, type Current } from './mod-kit/inputs.ts'
 import { toolArgs } from './mod-kit/toolargs.ts'
 // The one check of text Dan approves in a picker (#3321), read from mod-kit's copy by name, which
@@ -20,9 +20,15 @@ import {
   LESSON_SHORT_KEY,
   LESSON_SKIP,
   LESSON_SOURCE,
+  LOOKS_MS,
   MAX_CHECK,
   MAX_SHORT,
   MAX_SHORT_TEXT,
+  MOVE_LOOK_MS,
+  NO_ANSWER,
+  WORDS_MS,
+  madeFirst,
+  moveAlone,
   MIN_RULE,
   addsThis,
   readCheckLine,
@@ -59,6 +65,7 @@ import {
   THIS_SESSION,
   addedText,
   askInstruction,
+  askedAbout,
   askedBeforeSave,
   asksBeforeTheSave,
   callShown,
@@ -76,6 +83,7 @@ import {
   lastingFiles,
   lastingMemory,
   madePermanent,
+  memoryNote,
   mentioned,
   mentionsAny,
   patchNames,
@@ -84,8 +92,8 @@ import {
   saveIdOf,
   saveKey,
   savesThis,
-  sendFirstNote,
   stands,
+  viaMain,
   withoutPythonText,
   writesWhat,
   unknownRemedy,
@@ -99,22 +107,47 @@ import {
   lessonsAtAnswer,
   removalAsleep,
   removalCandidates,
+  type RemovalCandidate,
   removalInstruction,
   removalNote,
   removalOptions,
   removalSaid,
   removalUnread,
   removalWords,
+  removalsUnseen,
   removedNames,
+  replacedBy,
   splitAtAnswer,
   splitBy,
   splitRefusal,
   takesAway,
+  DO_NOT_RUN,
+  NOT_RUN,
+  RUN_HEADER,
+  RUN_IT,
+  forCommand,
+  nothingDone,
+  onlyHands,
+  runAgentRefusal,
+  runGone,
+  runInstruction,
+  runLoopNote,
+  runNamed,
+  runOptions,
+  runSaid,
+  runWhat,
 } from './rules.ts'
 
 // Ask before saving (claude-config#618). Before a standing rule reaches lasting memory, by Write,
 // Edit or Bash, Dan decides: For good, Just this session, or Not at all. Settled with Dan on
 // 2026-10-03 (the spec), 2026-10-04 (the question's shape) and 2026-10-05 (#777, below).
+//
+// Since #4336 that question is switched off for every place but a lessons file (rules.ts
+// `askedAbout`): a save to the memory folder, MEMORY.md, CLAUDE.md or AGENTS.md goes through
+// unasked, and what follows describes what a save naming a lessons file, or a command that names
+// lasting memory where the reader cannot name every file it writes (a program's own code, a patch,
+// xargs, a script file handed the file, a command it could not read), still meets. A subagent's
+// save, a removal and a lesson entry are judged as they were.
 //
 // Claude Code's own question dialog asks (#777, after #744 decided it for every question): the write
 // is refused with an instruction to Claude to ask Dan with AskUserQuestion, naming the file and the
@@ -163,6 +196,15 @@ const taken = new Map<string, AskBeforeSavingApproval>()
 // The index lines let through on a saved memory file's For good (#1794), by tool_use_id, read back
 // by the tool.call hook the same way, to say so and give the cover back when the write did not land.
 const coverTaken = new Map<string, AskBeforeSavingIndexCover>()
+// The calls among those that the check beneath then refused, by tool_use_id, with its reason: read
+// back by the tool.call hook the same way, which is handed that refusal as an errored result with
+// no deny, as it is handed a command that ran and failed (#3811).
+const refusedBeneath = new Map<string, string>()
+// The ids a run's question was asked under (#3811): a question that no longer waits leaves nothing
+// in $.state to say which kind it was, and Claude asking under its id again is told so in a run's
+// words. Kept past the session's end, which is one of the reasons such a question no longer waits,
+// and lost with a reload of the mod, after which such an id is told as a save's is.
+const runAsked = new Set<string>()
 
 let saves = 0
 // An error as words: a call to another mod's noun that failed for a member its loaded copy lacks is
@@ -190,7 +232,10 @@ type ScopeModes = {
 // modes, which reads the one sleep record, and refused without asking him. Answers the refusal, or
 // null while awake. Scope modes not loaded, or a check that fails, is awake: the save is asked about
 // as usual, and a question while asleep is refused by scope modes itself.
-const whileAsleep = async ($: EngineInterface, { files, guessed, handed, unknown }: Targets, rule: string): Promise<string | null> => {
+// `run` says the call is a run that only hands lasting memory to a script (#3811): refused and
+// noted the same way, and said as a command that did not run. The note scope modes is handed keeps
+// its kind, since how the report words it is that mod's.
+const whileAsleep = async ($: EngineInterface, { files, guessed, handed, unknown }: Targets, rule: string, run: boolean): Promise<string | null> => {
   // The noun is spelled out at each call, as the engine requires.
   try {
     if (!(await ($ as unknown as { scopeModes: ScopeModes }).scopeModes.isAsleep())) return null
@@ -198,17 +243,20 @@ const whileAsleep = async ($: EngineInterface, { files, guessed, handed, unknown
     return null
   }
   const where = files.join(', ')
+  const said = run
+    ? { not: NOT_RUN, what: runWhat(files, unknown), noted: 'The command', carry: 'the command', verb: 'run' }
+    : { not: 'Not saved', what: writesWhat(files, guessed, handed, unknown), noted: 'The save', carry: 'the rule', verb: 'write' }
   // What to do about a program the write reader does not know (#3323), where the save hands it one.
   const remedy = unknownRemedy(handed, unknown).trimEnd()
-  const head = `Not saved: ${writesWhat(files, guessed, handed, unknown)}, and Dan is asleep (sleep mode), so he is not asked tonight.${remedy ? ` ${remedy}` : ''}`
-  const tail = 'Do not write it any other way; carry on with the rest of the work.'
+  const head = `${said.not}: ${said.what}, and Dan is asleep (sleep mode), so he is not asked tonight.${remedy ? ` ${remedy}` : ''}`
+  const tail = `Do not ${said.verb} it any other way; carry on with the rest of the work.`
   try {
     const r = await ($ as unknown as { scopeModes: ScopeModes }).scopeModes.sleepNote({ kind: 'save', files, rule })
     // Woken between the two reads: asked as usual.
     if (!r.isNoted) return null
-    return `${head} The save is noted for his morning report, where he decides. ${tail}`
+    return `${head} ${said.noted} is noted for his morning report, where he decides. ${tail}`
   } catch (err) {
-    return `${head} It could not be noted for his morning report (${message(err)}), so put the rule and ${where} in your final message. ${tail}`
+    return `${head} It could not be noted for his morning report (${message(err)}), so put ${said.carry} and ${where} in your final message. ${tail}`
   }
 }
 
@@ -249,7 +297,17 @@ const isSetIn = async ($: EngineInterface, home: string): Promise<IsSet> => {
 // file handed to a script as its argument (#1592), each of which the refusal says.
 // `writes`, on a Bash call, is what mod-kit's reader said the command changes, kept so the removals
 // among its changes are judged from the same read (#3402).
-type Targets = { files: string[]; guessed: string[]; handed: string[]; unknown: HandedUnknown[]; writes?: Writes }
+// `asked` is whether the main session is asked about the call at all (#4336, rules.ts `askedAbout`):
+// only where it names a lessons file, or names lasting memory where the reader cannot name every
+// file the command writes, since nothing says such a call is a save.
+type Targets = { files: string[]; guessed: string[]; handed: string[]; unknown: HandedUnknown[]; writes?: Writes; asked: boolean }
+// Whether the question is asked about every place again, as it was before #4336: only while Claude
+// Code's environment sets the variable rules.ts names ASK_EVERYWHERE to 1. $.env.get takes a
+// literal name alone, so it is spelled out here, and the mod's tests hold the two to one spelling.
+const asksEverywhere = async ($: EngineInterface): Promise<boolean> => (await $.env.get('ASK_BEFORE_SAVING_EVERYWHERE')) === '1'
+// Whether a call is a run that only hands lasting memory to a script (#3811): asked once here, so
+// the question, the refusals that ask Dan nothing and the result all read the same answer.
+const isRun = (tool: string, targets: Pick<Targets, 'files' | 'handed'>): boolean => tool === 'Bash' && onlyHands(targets.files, targets.handed)
 
 // A Bash command as its mentions are read (#940): each python program in it that only writes files,
 // found in the command as written, with the lasting memory its comments and sentences name taken out
@@ -319,21 +377,38 @@ const withoutText = async ($: EngineInterface, code: string): Promise<string> =>
 // files alone (#830). A file in a temporary folder counts inside a checkout there, found by mod-kit's
 // one walk for it (#726). A file that exists and cannot be read, or a disk that cannot say whether a
 // temporary file is in a checkout, fails the hook, and the hook fails closed.
-const lastingTargets = async ($: EngineInterface, tool: string, input: Record<string, unknown>, { cwd, home }: Where): Promise<Targets> => {
-  const inCheckout: InCheckout = async abs => (await $.modkit.workingTree({ path: abs })) !== null
+//
+// `disk` is what the judgement asks of the disk and the environment, handed in so the reading from
+// the words alone (fromWords, #3478) is this same judgement with nothing asked: by default each is
+// asked as it always was (diskOf).
+type Disk = { inCheckout: InCheckout; isSet: IsSet; texts: (paths: readonly string[]) => Promise<string[]> }
+const diskOf = async ($: EngineInterface, home: string): Promise<Disk> => ({
+  inCheckout: async abs => (await $.modkit.workingTree({ path: abs })) !== null,
+  isSet: await isSetIn($, home),
+  texts: paths => inputTexts({ exists: p => $.fs.exists(p), stat: (p, o) => $.fs.stat(p, o), read: p => $.fs.read(p) }, paths),
+})
+const lastingTargets = async ($: EngineInterface, tool: string, input: Record<string, unknown>, { cwd, home }: Where, disk?: Disk): Promise<Targets> => {
+  const { inCheckout, isSet, texts } = disk ?? (await diskOf($, home))
+  const everywhere = await asksEverywhere($)
   if (tool !== 'Bash') {
     const abs = resolvePath(String(input.file_path ?? ''), cwd, home)
-    return { files: (await lastingMemory(abs, home, inCheckout)) ? [display(abs, home)] : [], guessed: [], handed: [], unknown: [] }
+    const files = (await lastingMemory(abs, home, inCheckout)) ? [display(abs, home)] : []
+    return { files, guessed: [], handed: [], unknown: [], asked: askedAbout({ files }, everywhere) }
   }
   const command = String(input.command ?? '')
-  const isSet = await isSetIn($, home)
   const w = await $.modkit.writes({ command, cwd, home })
   // Read only where the command mentions lasting memory at all, the one case it can change anything.
   const text = mentionsAny(command) ? await mentionText($, command) : command
   const guessed: string[] = []
   const handed: string[] = []
   const unknown: HandedUnknown[] = []
-  const out = await lastingFiles(w, home, inCheckout, command, isSet, { text, guessed, handed, unknown })
+  const ran: string[] = []
+  const out = await lastingFiles(w, home, inCheckout, command, isSet, { text, guessed, handed, unknown, ran })
+  // Whether the reader could not name every file the command writes to lasting memory (#4336,
+  // rules.ts `askedAbout`): what such a write does to the file cannot be read, a removal included,
+  // so the call is asked about wherever the file is. Set by each write below that names lasting
+  // memory, whether or not a plain write beside it names the same file.
+  let unnamed = ran.length > 0
   for (const u of w.unnamed) {
     // A program whose text names every file it writes is judged by those files, never by every path
     // its text quotes (#830: a heredoc editing a test file quoted a memory path as test data).
@@ -348,11 +423,13 @@ const lastingTargets = async ($: EngineInterface, tool: string, input: Record<st
     if (u.program !== undefined) {
       const own = text.includes(u.program) ? u.program : await withoutText($, u.program)
       const said = [own, ...u.words.filter(x => x !== u.program)].join('\n')
-      for (const m of await mentioned(said, home, inCheckout, isSet, u.folder, command))
+      for (const m of await mentioned(said, home, inCheckout, isSet, u.folder, command)) {
+        unnamed = true
         if (!out.includes(m)) {
           out.push(m)
           guessed.push(m)
         }
+      }
       continue
     }
     // What the command mentions is a guess at the file; what a patch it reads names is what it writes.
@@ -361,13 +438,19 @@ const lastingTargets = async ($: EngineInterface, tool: string, input: Record<st
     // A patch is judged by the lines naming the files it changes (#1883, patchNames), in a patch
     // file and in a heredoc feeding the patch alike; one naming none is read whole, as before.
     const patch = u.what === PATCH
-    for (const m of await mentioned(patch ? await patchHeredocsCut($, command, text, u.words) : text, home, inCheckout, isSet))
+    for (const m of await mentioned(patch ? await patchHeredocsCut($, command, text, u.words) : text, home, inCheckout, isSet)) {
+      unnamed = true
       if (!out.includes(m)) {
         out.push(m)
         guessed.push(m)
       }
-    const read = await inputTexts({ exists: p => $.fs.exists(p), stat: (p, o) => $.fs.stat(p, o), read: p => $.fs.read(p) }, u.inputs)
-    for (const t of read) for (const m of await mentioned(patch ? (patchNames(t) ?? t) : t, home, inCheckout, isSet)) if (!out.includes(m)) out.push(m)
+    }
+    const read = await texts(u.inputs)
+    for (const t of read)
+      for (const m of await mentioned(patch ? (patchNames(t) ?? t) : t, home, inCheckout, isSet)) {
+        unnamed = true
+        if (!out.includes(m)) out.push(m)
+      }
   }
   // #3021: a command mod-kit marks `unread` (eval, a command a value names, an alias, ssh, a trap
   // whose text the shell expands, a word rtk's proxy splits) runs what its words do not say, so its
@@ -375,12 +458,16 @@ const lastingTargets = async ($: EngineInterface, tool: string, input: Record<st
   // as a program the reader read is, from the lasting memory its words name, a bare name placed in
   // the folder mod-kit says it runs in and asked about where that cannot be followed.
   for (const u of w.unread ?? [])
-    for (const m of await mentioned(u.words.join('\n'), home, inCheckout, isSet, u.folder, command))
+    for (const m of await mentioned(u.words.join('\n'), home, inCheckout, isSet, u.folder, command)) {
+      unnamed = true
       if (!out.includes(m)) {
         out.push(m)
         guessed.push(m)
       }
-  return { files: out, guessed, handed, unknown, writes: w }
+    }
+  // A file found only by what the command mentions, beside a target the words cannot name (#743),
+  // is in `guessed` already and counts the same.
+  return { files: out, guessed, handed, unknown, writes: w, asked: askedAbout({ files: out, unnamed: unnamed || guessed.length > 0 }, everywhere) }
 }
 
 // Whether git can bring a file back once it is deleted or emptied (#3402), asked of git itself in the file's
@@ -415,20 +502,139 @@ const kindAt = async ($: EngineInterface, path: string) => {
   }
 }
 
+// What the disk says of where a move lands (#3402, #3478): whether it goes inside a folder, and
+// whether a file is there for it to replace.
+//
+// Onto one name: something is there, and it is not known to be a folder, so it is said as replaced.
+// One that cannot be looked at is taken as a file, since "can be moved back" would be the claim
+// nothing measured.
+//
+// Into a folder (the words say so, or the one name it is moved onto is a folder on the disk): the
+// file lands inside under its own name, so that is where to look. Until #3478 a note moved onto a
+// folder with no trailing slash was said to be one that "can be moved back" whatever the folder
+// held. A file named outright replaces the one of its name there. A pattern replaces each name it
+// can match that both folders hold. Where that cannot be looked at (a folder no path names, a guess
+// at the file, a place that is there and is no folder), it says so, and claims neither.
+const movedOnto = async (look: Look, c: RemovalCandidate): Promise<{ into?: true; replaces?: true; unseen?: true }> => {
+  const there = c.toPath !== undefined && (await look.exists(c.toPath)) ? ((await look.kind(c.toPath)) ?? 'unread') : undefined
+  // Onto one name no path names (a variable): nothing there can be looked at, so nothing is
+  // claimed of it, where it used to be said as one that "can be moved back".
+  if (!c.into && c.toPath === undefined && c.to !== undefined) return { unseen: true }
+  if (!c.into && !(c.onto && there === 'dir')) return there !== undefined && there !== 'dir' ? { replaces: true } : {}
+  const into = { into: true as const }
+  if (c.toPath === undefined || c.guessed || (there !== undefined && there !== 'dir')) return { ...into, unseen: true }
+  // No folder there yet (one the same command makes first): nothing in it to replace.
+  if (there === undefined) return into
+  if (!c.pattern) {
+    if (c.path === undefined) return { ...into, unseen: true }
+    const at = `${c.toPath}/${c.path.replace(/\/+$/, '').split('/').pop() ?? ''}`
+    return (await look.exists(at)) && (await look.kind(at)) !== 'dir' ? { ...into, replaces: true } : into
+  }
+  // A pattern: `path` is the folder it is matched in, and its own last part is the pattern.
+  if (c.path === undefined || !(await look.exists(c.path))) return { ...into, unseen: true }
+  return replacedBy(c.file.split('/').pop() ?? '', await look.names(c.path), await look.names(c.toPath)).length ? { ...into, replaces: true } : into
+}
+
+// The looks at the disk a removal's wording rests on: whether something is at a path, what it is,
+// and the names a folder holds.
+type Look = { exists: (path: string) => Promise<boolean>; kind: (path: string) => ReturnType<typeof kindAt>; names: (folder: string) => Promise<string[]> }
+// As main looks: with no time of its own, only the one the hook gives all its looks (LOOKS_MS,
+// `judged` below), and a failure failing the hook, which fails closed.
+const plainLook = ($: EngineInterface): Look => ({ exists: path => $.fs.exists(path), kind: path => kindAt($, path), names: async folder => (await $.fs.list(folder)).map(e => e.name) })
+
+// A look that failed, or that did not answer inside MOVE_LOOK_MS (#3478, the third fix round).
+class LookFailed extends Error {}
+// The same looks for a move the reader marked, each bounded: MOVE_LOOK_MS for all of them together,
+// on the engine's clock, and a look that fails or is still out when the time is up throws
+// LookFailed, as does a clock that cannot be set. Until this, a disk that never answered (a hung
+// mount where the archive is) held the hook to its 10 second budget, and a hook cut there lets the
+// command run with no question.
+const boundedLook = ($: EngineInterface): Look => {
+  const late = new Promise<never>((_, reject) => {
+    try {
+      $.clock.after(MOVE_LOOK_MS, () => reject(new LookFailed('the disk did not answer in time')))
+    } catch (err) {
+      reject(new LookFailed(message(err)))
+    }
+  })
+  late.catch(() => undefined)
+  const within = <T>(read: () => Promise<T>): Promise<T> =>
+    Promise.race([
+      (async () => {
+        try {
+          return await read()
+        } catch (err) {
+          throw new LookFailed(message(err))
+        }
+      })(),
+      late,
+    ])
+  return { exists: path => within(() => $.fs.exists(path)), kind: path => within(async () => (await $.fs.stat(path)).kind), names: folder => within(async () => (await $.fs.list(folder)).map(e => e.name)) }
+}
+
+// Whether the moves mod-kit's reader marked in a command may be worded as moves (#3478, the third
+// fix round): the command is the mv and nothing that could take a file away (rules.ts moveAlone),
+// every marked move goes to a place a path names that is there now, or that a plain mkdir earlier
+// in the command makes under the same text, and each copy before the mv lands where nothing is.
+// A destination that is not there is otherwise one the mv cannot be shown to reach: under a name
+// that differs only by case it is another command's folder on a disk that ignores case.
+const movesStand = async ($: EngineInterface, command: string, w: Writes, look: Look): Promise<boolean> => {
+  const alone = moveAlone(command, await $.modkit.pipeline({ command, assignments: true }))
+  if (alone === undefined) return false
+  for (const c of w.changes ?? []) {
+    if (c.to === undefined) continue
+    if (c.to.path === undefined) return false
+    if (!(await look.exists(c.to.path)) && !madeFirst(alone, c.to.word)) return false
+  }
+  for (const word of alone.copies) {
+    const copy = w.files.find(f => f.word === word)
+    if (copy?.path === undefined || (await look.exists(copy.path))) return false
+  }
+  return true
+}
+// The same writes with no move marked, which is what main's reader gives: a pattern a mv takes
+// away is then a deletion, and a note named outright is said as main says it.
+const unmarked = (w: Writes): Writes => ({ ...w, changes: (w.changes ?? []).map(({ to: _to, ...c }) => c) })
+
 // The lasting memory a Bash call would remove, move away or empty (#3402), each as the removal's question
 // says it, or none. From the changes mod-kit's reader reported for the command (lastingTargets'
 // read), judged by the rule module, then asked of the disk: a file that is not there is no removal,
 // a folder taken whole counts only for the lasting memory found under it, a move says whether a
 // file is where it lands, and a deletion says what git holds. A disk that cannot say fails the
-// hook, which fails closed.
+// hook, which fails closed, but for the looks a marked move's wording rests on: those share
+// MOVE_LOOK_MS, and one that fails or runs out of it leaves the question main asks, read with
+// main's own looks (below). All of it, those looks and main's alike, runs inside the one time a
+// hook gives its looks (LOOKS_MS, `judged` below), past which the call is asked about from its
+// words alone.
+//
+// What the words would remove is read first, and a command that takes no lasting memory away ends
+// there, with no look at where anything lands (lessons review of 4800a64ad3: whether a marked move
+// stands was asked of the disk for every mv, so a move of any file to a slow place waited on it).
 const NO_REMOVALS: AskBeforeSavingRemoval[] = []
 const removalsOf = async ($: EngineInterface, tool: string, input: Record<string, unknown>, { home }: Where, w: Writes | undefined): Promise<AskBeforeSavingRemoval[]> => {
   if (tool !== 'Bash' || w === undefined || !(w.changes ?? []).some(c => takesAway(c.does))) return NO_REMOVALS
   const command = String(input.command ?? '')
-  const inCheckout: InCheckout = async abs => (await $.modkit.workingTree({ path: abs })) !== null
-  const text = mentionsAny(command) ? await mentionText($, command) : command
+  const disk = await diskOf($, home)
+  const candidates = await candidatesOf($, command, home, w, disk)
+  if (!candidates.length) return NO_REMOVALS
+  // A move the reader marked is worded as one only while the whole command and the disk bear it
+  // out, every look bounded; otherwise, and when a look fails or runs out of time, the removals are
+  // read again as main reads them, from writes with no move marked and with main's own looks.
+  if (!(w.changes ?? []).some(c => c.to !== undefined)) return removalsRead($, home, candidates, plainLook($))
+  const look = boundedLook($)
+  try {
+    if (await movesStand($, command, w, look)) return await removalsRead($, home, candidates, look)
+  } catch (err) {
+    if (!(err instanceof LookFailed)) throw err
+  }
+  return removalsRead($, home, await candidatesOf($, command, home, unmarked(w), disk), plainLook($))
+}
+// What a command's words would remove (rules.ts removalCandidates), read as its mentions are.
+const candidatesOf = async ($: EngineInterface, command: string, home: string, w: Writes, { inCheckout, isSet }: Disk): Promise<RemovalCandidate[]> =>
+  removalCandidates(w, home, inCheckout, command, isSet, { text: mentionsAny(command) ? await mentionText($, command) : command })
+const removalsRead = async ($: EngineInterface, home: string, candidates: readonly RemovalCandidate[], look: Look): Promise<AskBeforeSavingRemoval[]> => {
   const out: AskBeforeSavingRemoval[] = []
-  for (const c of await removalCandidates(w, home, inCheckout, command, await isSetIn($, home), { text })) {
+  for (const c of candidates) {
     const found: string[] = []
     if (c.holds) {
       for (const p of c.holds.paths) if (await $.fs.exists(p)) found.push(display(p, home))
@@ -450,14 +656,112 @@ const removalsOf = async ($: EngineInterface, tool: string, input: Record<string
       ...(c.guessed ? { guessed: true as const } : {}),
     }
     if (c.how === 'move') {
-      // Something is where the move lands, and it is not known to be a folder: said as replaced.
-      // One that cannot be looked at is taken as a file, since "can be moved back" would be the
-      // claim nothing measured.
-      const replaces = c.toPath !== undefined && (await $.fs.exists(c.toPath)) && (await kindAt($, c.toPath)) !== 'dir'
-      out.push({ ...shape, how: 'move', ...(c.to !== undefined ? { to: c.to } : {}), ...(replaces ? { replaces: true as const } : {}) })
-    } else out.push({ ...shape, how: c.how, ...(c.path !== undefined ? await gitHolds($, c.path) : { back: 'unknown' as const, why: 'its path could not be read from the command' }) })
+      const landed = await movedOnto(look, c)
+      // A mv told to replace nothing (-n) leaves both files as they are where it would have replaced one.
+      const { replaces, ...rest } = landed
+      const said = replaces && c.keeps ? { ...rest, stays: true as const } : landed
+      out.push({ ...shape, how: 'move', ...(c.to !== undefined ? { to: c.to } : {}), ...said })
+    } else
+      out.push({
+        ...shape,
+        how: c.how,
+        // A deletion that is a move onto a name another source of the command may take says where it was sent (#3505).
+        ...(c.how === 'delete' && c.sharedAt !== undefined ? { sharedAt: c.sharedAt } : {}),
+        ...(c.path !== undefined ? await gitHolds($, c.path) : { back: 'unknown' as const, why: 'its path could not be read from the command' }),
+      })
   }
   return out
+}
+
+// The one time a hook gives all its looks for a Bash call (#3478, the fifth fix round; the list of
+// them is in docs/mods-design.md). Every look is a call on the engine that answers later, none
+// reads the disk in the hook's own turn, so each can be left behind: `within` answers with the work
+// or, once the time is up, throws Late, and the work left waiting changes nothing when it ends,
+// since a reading only looks. Until this, only a marked move's looks had a time (MOVE_LOOK_MS);
+// the reading that followed them, what git holds, a patch file, a checkout under a temporary
+// folder and a shell profile had none, on main as here, so a disk that never answered held the
+// hook until Claude Code cut it, and a hook cut there lets the command run with no question.
+//
+// A clock that cannot be set (a reload drops it) leaves the looks with no time, as they were:
+// refusing instead would refuse every Bash call of the session.
+class Late extends Error {}
+type Due = { within: <T>(work: () => Promise<T>) => Promise<T> }
+let toldNoClock = false
+const dueIn = ($: EngineInterface, ms: number): Due => {
+  // A timer that is never set never comes, so `within` is then the work alone. In this mod's tests
+  // the engine keeps such a failure to itself ("$.clock.after refused", in its own report) and the
+  // call returns as if set, so the line below is for an engine that throws, which no test reaches.
+  const late = new Promise<never>((_, reject) => {
+    try {
+      $.clock.after(ms, () => reject(new Late(NO_ANSWER.message)))
+    } catch (err) {
+      if (toldNoClock) return
+      toldNoClock = true
+      $.ui.log(`Ask before saving could not time its looks at the disk (${message(err)}), so a Bash call waits on a disk that does not answer for as long as it takes. A new session sets the clock again.`)
+    }
+  })
+  late.catch(() => undefined)
+  return { within: work => Promise.race([work(), late]) }
+}
+const dueFor = ($: EngineInterface, tool: string): Due | undefined => (tool === 'Bash' ? dueIn($, LOOKS_MS) : undefined)
+
+// What a call saves and what it removes, as one hook judges it: `targets` and `removes`, or `held`,
+// the refusal for a call nothing could be said of. `late` marks a reading made from the words alone.
+type Judged = { targets: Targets; removes: AskBeforeSavingRemoval[]; late?: true }
+type Held = { held: string }
+
+// A Bash call read from its words alone, once its looks ran out of time (#3478, the fifth fix
+// round): the same judgement with nothing asked of the disk, each answer it would have given taken
+// on the side that asks. A rules file under a temporary folder counts as in a checkout, a variable
+// as set, and every file the words would remove as there (removalsUnseen: a deletion nothing can be
+// said to bring back, never a move). A patch or script file the command reads cannot be read, and
+// may name any file, so no question could name what the call writes: it is refused outright, as is
+// a call whose words name no lasting memory at all, since the look that ran out of time was made
+// for something. It never throws and has a time of its own, so a call is never passed, and a hook
+// never fails a second time, for want of this.
+const fromWords = async ($: EngineInterface, input: Record<string, unknown>, at: Where): Promise<Judged | Held> => {
+  const held = (why: string): Held => ({ held: cannotCheck({ message: why }) })
+  try {
+    return await dueIn($, WORDS_MS).within(async () => {
+      const unread = { inputs: false }
+      const always = async () => true
+      const none: Disk = {
+        inCheckout: always,
+        isSet: always,
+        texts: async paths => {
+          if (paths.length) unread.inputs = true
+          return []
+        },
+      }
+      const targets = await lastingTargets($, 'Bash', input, at, none)
+      if (unread.inputs) return held(NO_ANSWER.message)
+      const command = String(input.command ?? '')
+      const w = targets.writes
+      const removes = w === undefined || !(w.changes ?? []).some(c => takesAway(c.does)) ? NO_REMOVALS : removalsUnseen(await candidatesOf($, command, at.home, unmarked(w), none), at.home)
+      return targets.files.length || removes.length ? { targets, removes, late: true as const } : held(NO_ANSWER.message)
+    })
+  } catch (err) {
+    return held(err instanceof Late ? NO_ANSWER.message : `${NO_ANSWER.message}, and its words could not be read either: ${message(err)}`)
+  }
+}
+
+// One hook's judgement of a call: the files it saves to and, where `wants` says so, what it
+// removes, every look a Bash call needs inside `due`. A look that fails still fails the hook, which
+// judges once more and then refuses (main's rule, kept: a refusal passes nothing, and a question
+// there would let Dan approve what main refuses outright). Only time running out is answered from
+// the words.
+const judged = async ($: EngineInterface, tool: string, input: Record<string, unknown>, at: Where, due: Due | undefined, wants: (targets: Targets) => boolean = () => true): Promise<Judged | Held> => {
+  const read = async (): Promise<Judged> => {
+    const targets = await lastingTargets($, tool, input, at)
+    return { targets, removes: wants(targets) ? await removalsOf($, tool, input, at, targets.writes) : NO_REMOVALS }
+  }
+  if (due === undefined) return read()
+  try {
+    return await due.within(read)
+  } catch (err) {
+    if (!(err instanceof Late)) throw err
+  }
+  return fromWords($, input, at)
 }
 
 // What would be saved, as the rule's text: a new file's whole text, the lines a rewrite adds, an
@@ -494,11 +798,18 @@ const tell = async ($: EngineInterface, text: string) => {
   if (why !== undefined) $.ui.toast(`Claude was not told: ${text} (${why})`, { timeoutMs: 10_000 })
 }
 
+// A run as a sentence's first words (#3811): "The command that hands <file> to a script".
+const theRun = (files: readonly string[], run: NonNullable<AskBeforeSavingApproval['run']>): string => {
+  const named = runNamed(files, run.unknown)
+  return `${named.charAt(0).toUpperCase()}${named.slice(1)}`
+}
+
 // What Dan reads when an approval lapses: unused, or sent and refused by another guard before it
 // was saved, which is never called unused (#764, L11).
 const lapsedFor = (x: AskBeforeSavingApproval) => {
   // A removal's approval (#3402) lapses in its own words: no save was approved, and none was lost.
-  if (x.removes?.length)
+  // So does a run's (#3811).
+  if (forCommand(x))
     return x.refused !== undefined
       ? `The ${pressed(x)} you gave for ${approvedFor(x)} lapsed after ${MINUTES} minutes: Claude sent the command, but it was refused before it ran (${x.refused}), and it did not run within that time.`
       : `The ${pressed(x)} you gave for ${approvedFor(x)} lapsed after ${MINUTES} minutes unused, so it no longer lets that command through.`
@@ -520,11 +831,11 @@ const lapse = async ($: EngineInterface) => {
   for (const x of gone) {
     const where = x.files.join(', ')
     $.ui.toast(lapsedFor(x), { timeoutMs: 10_000 })
-    if (x.removes?.length) {
+    if (forCommand(x)) {
       await tell(
         $,
         x.refused !== undefined
-          ? `Dan's ${pressed(x)} on ${approvedFor(x)} lapsed after ${MINUTES} minutes: the command you sent was refused before it ran (${x.refused}), so ${removalWords(x.removes).nothing}, and sending it again asks him again.`
+          ? `Dan's ${pressed(x)} on ${approvedFor(x)} lapsed after ${MINUTES} minutes: the command you sent was refused before it ran (${x.refused}), so ${nothingDone(x)}, and sending it again asks him again.`
           : `Dan's ${pressed(x)} on ${approvedFor(x)} lapsed after ${MINUTES} minutes unused: it no longer lets that command through, and sending it again asks him again.`,
       )
       continue
@@ -555,7 +866,9 @@ const lapseAfter = ($: EngineInterface, ms: number, x: AskBeforeSavingApproval) 
 // call, whenever it was given, one stored before questions were kept among them. It is left
 // standing and handed back as `short`, with the names its question lacks, so the refusal says why
 // the call is asked about again.
-const takeApproval = async ($: EngineInterface, key: string, facts: LessonFacts) => {
+// `run` says the call is a run that only hands lasting memory to a script (#3811): it takes only a
+// Run it, and a save takes only an answer to a save's question, so neither answer stands in for the other.
+const takeApproval = async ($: EngineInterface, key: string, facts: LessonFacts, run: boolean) => {
   const now = await $.clock.now()
   let live: AskBeforeSavingApproval | undefined
   let short: AskBeforeSavingApproval | undefined
@@ -567,7 +880,7 @@ const takeApproval = async ($: EngineInterface, key: string, facts: LessonFacts)
     const keep: AskBeforeSavingApproval[] = []
     for (const x of a ?? []) {
       // An approval of a removal (#3402) is no approval of a save, whatever call it was given for.
-      const fits = savesThis(x, key) && !x.removes?.length
+      const fits = savesThis(x, key) && !x.removes?.length && (x.run !== undefined) === run
       if (fits && !stands(x.until, now)) lapsed.push(x)
       else if (fits && !coversFacts(facts, x.asked)) {
         short ??= x
@@ -740,9 +1053,27 @@ const indexLineOf = async ($: EngineInterface, tool: string, input: Record<strin
   return appended === undefined ? NOT_AN_APPEND : indexLineAdded(old, (old ?? '') + appended)
 }
 
+// Whether a line of the index already links `name`, read as the guard reads the line it covers
+// (linksOnlyTo), inside the time the hook gives its looks (#3478). Undefined when that cannot be
+// told: no ordinary file, a read that fails, or a disk that does not answer in time. Nothing is then
+// said of the line either way (#3506): whether the index already links the file is unknown, and the
+// guard covers no line written to an index it cannot read (indexLineOf).
+const indexLinks = async ($: EngineInterface, index: string, name: string): Promise<boolean | undefined> => {
+  try {
+    const now = await dueIn($, LOOKS_MS).within(() => textNow($, index))
+    if ('unreadable' in now) return undefined
+    return 'text' in now && now.text.split('\n').some(line => linksOnlyTo(line, name))
+  } catch {
+    return undefined
+  }
+}
+
 // A For good on one memory file, once its save lands, also covers the one line in its folder's index
 // linking to it (#1794), until the approval itself would lapse. Answers what Claude is told of it, or
-// nothing when the save was no memory file's, or more than one file's, which covers no line.
+// nothing when the save was no memory file's, or more than one file's, which covers no line. The
+// cover is made as before in every case; only what Claude reads of it follows the index as it is
+// (#3506): an index already linking the file is told so, with a change to that line asked about,
+// since a session told a line "may be added" read it as leave to rewrite the one already there.
 const coverFor = async ($: EngineInterface, used: AskBeforeSavingApproval): Promise<string | undefined> => {
   if (used.files.length !== 1) return undefined
   const { home } = await whereOf($)
@@ -750,6 +1081,9 @@ const coverFor = async ($: EngineInterface, used: AskBeforeSavingApproval): Prom
   if (!file) return undefined
   const made: AskBeforeSavingIndexCover = { ...file, files: used.files, until: used.until }
   await update($, coversRef, a => [...(a ?? []), made])
+  const linked = await indexLinks($, file.index, file.name)
+  if (linked === undefined) return undefined
+  if (linked) return `${display(file.index, home)} already links to ${file.name}, and this For good does not cover changing that line: a change to it is asked about.`
   return `The one line in ${display(file.index, home)} that links to ${file.name} may be added without asking him again until this For good lapses; any other change to that index is asked about.`
 }
 
@@ -758,13 +1092,21 @@ const coverFor = async ($: EngineInterface, used: AskBeforeSavingApproval): Prom
 // cover's file. Covers past their time are dropped in silence, here and wherever the list is written:
 // Dan never answered about the index, so there is nothing of his to say lapsed. A shell command not
 // read as a plain append takes nothing, and answers the covers that stand for that index (#2181).
-const takeCover = async ($: EngineInterface, tool: string, input: Record<string, unknown>, at: Where, { files, guessed, handed }: Targets): Promise<AskBeforeSavingIndexCover | { unread: AskBeforeSavingIndexCover[] } | undefined> => {
+// The index is read inside the time the hook gives its looks for a Bash call (`due`, #3478): one
+// that does not answer in it covers nothing, so the save is asked about.
+const takeCover = async ($: EngineInterface, tool: string, input: Record<string, unknown>, at: Where, { files, guessed, handed }: Targets, due: Due | undefined): Promise<AskBeforeSavingIndexCover | { unread: AskBeforeSavingIndexCover[] } | undefined> => {
   if (files.length !== 1 || guessed.length || handed.length) return undefined
   const now = await $.clock.now()
   const standing = ((await $.state.get(coversRef)).value ?? []).filter(c => stands(c.until, now) && display(c.index, at.home) === files[0])
   const index = standing[0]?.index
   if (index === undefined) return undefined
-  const line = await indexLineOf($, tool, input, at, index)
+  const read = () => indexLineOf($, tool, input, at, index)
+  const line = await (due === undefined
+    ? read()
+    : due.within(read).catch((err: unknown) => {
+        if (err instanceof Late) return undefined
+        throw err
+      }))
   if (line === NOT_AN_APPEND) return { unread: standing.filter(c => c.index === index) }
   if (line === undefined) return undefined
   let hit = undefined as AskBeforeSavingIndexCover | undefined
@@ -783,21 +1125,21 @@ const takeCover = async ($: EngineInterface, tool: string, input: Record<string,
 // What Claude reads when the approval for the call it sent has lapsed (#764: never "unused" for one
 // it sent that another guard refused).
 const lapsedNote = (x: AskBeforeSavingApproval) =>
-  x.removes?.length
+  forCommand(x)
     ? x.refused !== undefined
-      ? `Dan's earlier ${pressed(x)} on this removal lapsed after ${MINUTES} minutes; the command you sent before was refused (${x.refused}), so he has to be asked again.`
-      : `Dan's earlier ${pressed(x)} on this removal lapsed after ${MINUTES} minutes unused, so he has to be asked again.`
+      ? `Dan's earlier ${pressed(x)} on this ${x.run !== undefined ? 'run' : 'removal'} lapsed after ${MINUTES} minutes; the command you sent before was refused (${x.refused}), so he has to be asked again.`
+      : `Dan's earlier ${pressed(x)} on this ${x.run !== undefined ? 'run' : 'removal'} lapsed after ${MINUTES} minutes unused, so he has to be asked again.`
     : x.refused !== undefined
     ? `Dan's earlier ${pressed(x)} on this save lapsed after ${MINUTES} minutes; the save you sent before was refused (${x.refused}), so he has to be asked again.`
     : `Dan's earlier ${pressed(x)} on this save lapsed after ${MINUTES} minutes unused, so he has to be asked again.`
 
 // What a subagent is told when its write would save lasting memory: refused, never asked (#777).
-const agentRefusal = ({ files, guessed, handed, unknown }: Targets) =>
+const agentRefusal = ({ files, guessed, handed, unknown, asked }: Targets) =>
   (guessed.length || handed.length
-    ? `Not saved: ${writesWhat(files, guessed, handed, unknown)}. ${unknownRemedy(handed, unknown)}Only the main session may write it, after asking Dan; a subagent never asks him. `
-    : `Not saved: this would write lasting memory (${files.join(', ')}), which only the main session may do, after asking Dan; a subagent never asks him. `) +
+    ? `Not saved: ${writesWhat(files, guessed, handed, unknown)}. ${unknownRemedy(handed, unknown)}Only the main session may write it${viaMain(asked).after}. `
+    : `Not saved: this would write lasting memory (${files.join(', ')}), which only the main session may do${viaMain(asked).after}. `) +
   `If this is not a save to memory (a test fixture, or a file whose text only mentions one), make the change with Edit or Write on the file itself. ` +
-  `If it is a standing rule, put the rule and the file in your final report, and the main session will ask him.`
+  `If it is a standing rule, put the rule and the file in your final report, and the main session ${viaMain(asked).will('save it')}.`
 
 type AskInput = { questions?: { question?: unknown; header?: unknown; options?: unknown; multiSelect?: unknown }[]; answers?: unknown; metadata?: { source?: unknown; rule?: unknown; check?: unknown; short?: unknown } }
 type AskResult = { answers?: Record<string, unknown>; questions?: { question?: unknown }[]; response?: unknown; afkTimeoutMs?: unknown }
@@ -819,6 +1161,21 @@ const dansWords = async ($: EngineInterface, origin: { readonly kind?: string } 
   }
 }
 
+// The guard that kept mod-kit's blocked card for this call, which a guard does just before it
+// refuses: its word that the call was stopped before it ran (#3811). Only mod-kit's `blocked` sets
+// the name, so no other card and nothing a command prints can say it. A card that cannot be read is
+// no card: the answer is then used up, as a failed command's is.
+const blockedBy = async ($: EngineInterface, id: string): Promise<string | undefined> => {
+  if (!id) return undefined
+  try {
+    const kept = (await $.state.get({ plugin: 'mod-kit', key: 'cards', id })).value as { blockedBy?: unknown } | undefined
+    return typeof kept?.blockedBy === 'string' && kept.blockedBy ? kept.blockedBy : undefined
+  } catch (err) {
+    $.ui.log(`Ask before saving could not read whether a guard blocked this call (${message(err)}), so it read it as a command that ran and failed: Dan's answer for it is used up.`)
+    return undefined
+  }
+}
+
 // One hook over the three tools, matched as any one of them. Named, so its catch can run it again (#2026).
 const saveCall: MatchedHook<'tool.call', { tool: typeof TOOL_NAMES }> = async ($, e, next) => {
   const tool = e.tool
@@ -830,21 +1187,28 @@ const saveCall: MatchedHook<'tool.call', { tool: typeof TOOL_NAMES }> = async ($
   // lasting memory, and never asked about. One the tool.check hook beneath must let through.
   if (e.agentId !== undefined) {
     const at = await whereOf($)
-    const targets = await lastingTargets($, tool, input, at)
+    // What it removes is read only where it saves nothing, as it always was. A Bash call whose
+    // looks ran out of time is judged from its words, and one nothing can be said of is refused.
+    const read = await judged($, tool, input, at, dueFor($, tool), t => !t.files.length)
+    if ('held' in read) return { deny: read.held }
+    const { targets, removes: gone } = read
     if (targets.files.length) {
       const where = targets.files.join(', ')
       const listed = (await $.agent.list()).some(a => a.id === e.agentId)
+      // A run that only hands those files to a script (#3811) is refused the same, and said as a run.
+      const run = isRun(tool, targets)
       // Claude Code's own background loop (the memory writer): the main session decides with Dan.
       if (!listed)
         await tell(
           $,
-          `A background loop of Claude Code's (the memory writer, or another agent no list names) tried to save to ${where} and was refused, so nothing was saved. ` +
-            `What it would have saved: ${await savedText($, tool, input, at)}. If it is worth keeping, save it yourself, and you will be told how to ask Dan first.`,
+          run
+            ? runLoopNote(targets.files, targets.unknown, await savedText($, tool, input, at), targets.asked)
+            : `A background loop of Claude Code's (the memory writer, or another agent no list names) tried to save to ${where} and was refused, so nothing was saved. ` +
+                `What it would have saved: ${await savedText($, tool, input, at)}. If it is worth keeping, save it yourself${viaMain(targets.asked).told}.`,
         )
-      return { deny: agentRefusal(targets) }
+      return { deny: run ? runAgentRefusal(targets.files, targets.unknown, targets.asked) : agentRefusal(targets) }
     }
     // Nor does a subagent remove lasting memory, move it away or empty it (#3402): refused, never asked about.
-    const gone = await removalsOf($, tool, input, at, targets.writes)
     if (gone.length) return { deny: agentRemovalRefusal(gone) }
     const key = saveKey(tool, input, at.cwd, at.home)
     fromAgent.set(key, (fromAgent.get(key) ?? 0) + 1)
@@ -862,6 +1226,7 @@ const saveCall: MatchedHook<'tool.call', { tool: typeof TOOL_NAMES }> = async ($
   // said here, the one place its result can be read.
   let key: string | undefined
   let files: string[] = []
+  let handsOnly: AskBeforeSavingApproval['run']
   if (madePermanent((await $.state.get(promptRef)).value)) {
     const at = await whereOf($)
     // His words cover no lesson entry (lessons review of #3320, L450): one added or changed is
@@ -872,18 +1237,28 @@ const saveCall: MatchedHook<'tool.call', { tool: typeof TOOL_NAMES }> = async ($
     // leave unnamed is left for the tool.check hook to ask about, held to those facts.
     const edit = await lessonEdit($, tool, input, at)
     const entry = edit.touched.length > 0 || !coversFacts(edit.facts, (await $.state.get(promptRef)).value)
-    const targets = entry ? undefined : await lastingTargets($, tool, input, at)
+    // Nor a Bash call whose looks ran out of time (#3478, the fifth fix round), read from its words
+    // alone or not at all: nothing is taken as covered on such a reading, and the tool.check hook
+    // judges it again in its own time.
+    const read = entry ? undefined : await judged($, tool, input, at, dueFor($, tool), t => t.files.length > 0 && !shellLessons(tool, t, at.home))
+    const sure = read === undefined || 'held' in read || read.late ? undefined : read
     // Nor a shell command that writes or may write the lessons file (#3343): left for the
     // tool.check hook to refuse the same way, with the Edit route named.
-    files = targets === undefined || shellLessons(tool, targets, at.home) ? [] : targets.files
+    // Nor a save nobody is asked about (#4336): there is no question for his words to skip, so the
+    // call goes on as any other and nothing is said of it below.
+    files = sure === undefined || shellLessons(tool, sure.targets, at.home) || !sure.targets.asked ? [] : sure.targets.files
     // Nor a command that removes lasting memory, moves it away or empties it (#3402): his words made a rule
     // permanent, and said nothing of a file going, so it is left for the tool.check hook to ask about.
-    if (files.length && (await removalsOf($, tool, input, at, targets?.writes)).length) files = []
+    if (files.length && sure?.removes.length) files = []
     if (files.length) approved.add((key = saveKey(tool, input, at.cwd, at.home)))
+    // A command that only hands those files to a script (#3811) goes through as it did, and is said
+    // below as a run: nothing read says it saved anything.
+    if (files.length && sure !== undefined && isRun(tool, sure.targets)) handsOnly = { unknown: sure.targets.unknown }
   }
   let r: Awaited<ReturnType<typeof next>>
   let used: AskBeforeSavingApproval | undefined
   let covered: AskBeforeSavingIndexCover | undefined
+  let beneathWhy: string | undefined
   try {
     r = await next(e)
   } finally {
@@ -893,14 +1268,23 @@ const saveCall: MatchedHook<'tool.call', { tool: typeof TOOL_NAMES }> = async ($
     taken.delete(id)
     covered = coverTaken.get(id)
     coverTaken.delete(id)
+    beneathWhy = refusedBeneath.get(id)
+    refusedBeneath.delete(id)
   }
+  // A shell call sent on an answer and handed back errored with no deny: a command that ran and
+  // failed, or a refusal at the permission check after this mod's check passed it, which Claude Code
+  // reports the same way. It is read as a refusal, the command never having run, only on a guard's
+  // word: this mod's check heard the check beneath refuse, or a guard kept its blocked card for the
+  // call. On anything less it is a command that ran (#3811).
+  const stopped = tool === 'Bash' && r.isError && r.deny === undefined && (used !== undefined || covered !== undefined) ? (beneathWhy ?? (await blockedBy($, id))) : undefined
   // A save sent on an approval, For good or Dan's Add to LESSONS.md in the durable lesson picker
   // (#867). The approval is spent only once the write lands (#1691, L30): one that did not (an Edit
   // whose text was not found or whose file was not read yet, a guard or settings hook beneath
   // refusing it) gives it back for the rest of its time, so the call sent again is not asked about,
   // and records why, so its lapse never calls it unused; Dan, who answered believing it saved, is
   // told it was not. A shell command that ran and failed may have written part of what it does, so
-  // its approval is spent: running it again would write that part twice.
+  // its approval is spent: running it again would write that part twice. One a guard stopped at the
+  // permission check never ran (`stopped`), so its approval is given back as any refused call's is.
   // A removal Dan answered Delete, Move or Empty, sent again (#3402): said in its own words. The command
   // that ran is spent, landed or not, as a shell save's is; one refused beneath before it ran gives
   // the approval back for the rest of its time, and Dan, who answered, is told it did not go.
@@ -909,10 +1293,11 @@ const saveCall: MatchedHook<'tool.call', { tool: typeof TOOL_NAMES }> = async ($
     const where = removedNames(used.removes)
     if (r.deny === undefined && !r.isError) return { ...r, context: [...(r.context ?? []), `${words.done} ${where}, as Dan answered ${pressed(used)}.`] }
     const why = String(r.deny ?? r.text ?? 'the tool reported an error')
+    const refused = r.deny !== undefined || stopped !== undefined
     // Refused before it ran, nothing went. One that ran and failed may have taken some of its files
     // before it failed, so that is what Dan is told, never that nothing went (L11).
-    $.ui.toast(r.deny !== undefined ? `${where} ${words.was}: ${why}` : `The command to ${words.verb} ${where} ran and failed, so some of it may have gone: ${why}`, { timeoutMs: 10_000 })
-    if (r.deny === undefined) return r
+    $.ui.toast(refused ? `${where} ${words.was}: ${why}` : `The command to ${words.verb} ${where} ran and failed, so some of it may have gone: ${why}`, { timeoutMs: 10_000 })
+    if (!refused) return r
     const back: AskBeforeSavingApproval = { ...used, refused: why }
     if (!stands(back.until, await $.clock.now())) {
       $.ui.toast(lapsedFor(back), { timeoutMs: 10_000 })
@@ -924,15 +1309,20 @@ const saveCall: MatchedHook<'tool.call', { tool: typeof TOOL_NAMES }> = async ($
   if (used !== undefined) {
     const where = used.files.join(', ')
     const lesson = used.lesson !== undefined
+    // A run Dan answered Run it for (#3811) is said as a run in every word, and covers no index
+    // line: the mod read nothing of what the script wrote, so nothing here says a file was saved.
+    const ran = used.run !== undefined ? runNamed(used.files, used.run.unknown) : undefined
     if (r.deny === undefined && !r.isError) {
+      if (ran !== undefined) return { ...r, context: [...(r.context ?? []), `Ran ${ran}, as Dan answered ${pressed(used)}. What it did to ${where} was not read.`] }
       const saved = `${lesson ? 'Added' : 'Saved'} to ${where}, as Dan answered ${pressed(used)}.`
       const cover = lesson ? undefined : await coverFor($, used)
       return { ...r, context: [...(r.context ?? []), cover ? `${saved} ${cover}` : saved] }
     }
     const why = String(r.deny ?? r.text ?? 'the tool reported an error')
-    const not = lesson ? 'Not added' : 'Not saved'
-    $.ui.toast(`${not} to ${where}: ${why}`, { timeoutMs: 10_000 })
-    if (tool === 'Bash' && r.deny === undefined) return r
+    const not = ran !== undefined ? NOT_RUN : lesson ? 'Not added' : 'Not saved'
+    const failed = tool === 'Bash' && r.deny === undefined && stopped === undefined
+    $.ui.toast(used.run !== undefined ? `${theRun(used.files, used.run)} ${failed ? 'ran and failed' : 'did not run'}: ${why}` : `${not} to ${where}: ${why}`, { timeoutMs: 10_000 })
+    if (failed) return r
     const back: AskBeforeSavingApproval = { ...used, refused: why }
     if (!stands(back.until, await $.clock.now())) {
       $.ui.toast(lapsedFor(back), { timeoutMs: 10_000 })
@@ -941,8 +1331,13 @@ const saveCall: MatchedHook<'tool.call', { tool: typeof TOOL_NAMES }> = async ($
     await update($, approvalsRef, a => [...(a ?? []), back])
     // A refusal carries no context: Claude reads the refusal itself.
     if (r.deny !== undefined) return r
-    const again = lesson ? 'correct the call and send it again, and it is added' : 'send the same call again once what failed is put right, and it is saved'
-    return { ...r, context: [...(r.context ?? []), `${not} to ${where}. Dan's ${pressed(used)} still stands until it lapses: ${again} without asking him.`] }
+    const then = ran !== undefined ? 'it runs' : 'it is saved'
+    const again = lesson
+      ? 'correct the call and send it again, and it is added'
+      : stopped !== undefined
+        ? `send the same call again once what refused it is settled, and ${then}`
+        : `send the same call again once what failed is put right, and ${then}`
+    return { ...r, context: [...(r.context ?? []), `${ran !== undefined ? not : `${not} to ${where}`}. Dan's ${pressed(used)} still stands until it lapses: ${again} without asking him.`] }
   }
   // The index line a saved memory file's For good covered (#1794), spent once it lands. One that did
   // not land gives its cover back for the rest of the approval's time, as the approval itself is
@@ -951,7 +1346,7 @@ const saveCall: MatchedHook<'tool.call', { tool: typeof TOOL_NAMES }> = async ($
     const index = display(covered.index, (await whereOf($)).home)
     if (r.deny === undefined && !r.isError)
       return { ...r, context: [...(r.context ?? []), `Added the line linking ${covered.name} to ${index}, under Dan's For good on saving ${covered.files.join(', ')}.`] }
-    if ((tool === 'Bash' && r.deny === undefined) || !stands(covered.until, await $.clock.now())) return r
+    if ((tool === 'Bash' && r.deny === undefined && stopped === undefined) || !stands(covered.until, await $.clock.now())) return r
     const back = covered
     await update($, coversRef, a => [...(a ?? []), back])
     return r
@@ -978,7 +1373,14 @@ const saveCall: MatchedHook<'tool.call', { tool: typeof TOOL_NAMES }> = async ($
     if (hit) {
       // Typed again: the assignment above is inside a callback, which narrowing cannot see.
       const stood = hit as AskBeforeSavingApproval
-      $.ui.toast(stood.removes?.length ? `${removedNames(stood.removes)} ${removalWords(stood.removes).was}: ${refusedWhy}` : `Not saved to ${stood.files.join(', ')}: ${refusedWhy}`, { timeoutMs: 10_000 })
+      $.ui.toast(
+        stood.removes?.length
+          ? `${removedNames(stood.removes)} ${removalWords(stood.removes).was}: ${refusedWhy}`
+          : stood.run !== undefined
+            ? `${theRun(stood.files, stood.run)} did not run: ${refusedWhy}`
+            : `Not saved to ${stood.files.join(', ')}: ${refusedWhy}`,
+        { timeoutMs: 10_000 },
+      )
       return r
     }
     // And a lesson Dan approved in the durable lesson picker, added by a call another guard refused
@@ -995,6 +1397,8 @@ const saveCall: MatchedHook<'tool.call', { tool: typeof TOOL_NAMES }> = async ($
     return r
   }
   if (!files.length || r.deny !== undefined || r.isError) return r
+  if (handsOnly !== undefined)
+    return { ...r, context: [...(r.context ?? []), `Ran ${runNamed(files, handsOnly.unknown)} without asking, because Dan's message made it a standing rule. What it did to ${files.join(', ')} was not read. Now say in one line what you ran.`] }
   return { ...r, context: [...(r.context ?? []), `Saved to ${files.join(', ')} without asking, because Dan's message made it a standing rule. Now say in one line what you saved and where.`] }
 }
 
@@ -1015,20 +1419,31 @@ const saveCheck: Hook<'tool.check'> = async ($, e, next) => {
   const at = await whereOf($)
   const key = saveKey(tool, input, at.cwd, at.home)
   if (approved.delete(key) || fromAgent.has(key)) return next(e)
-  const targets = await lastingTargets($, tool, input, at)
+  // A call let through on an answer goes on beneath, and a refusal there is kept for the tool.call
+  // hook, which cannot tell it from a command that ran and failed (#3811).
+  const onAnswer = async () => {
+    const beneath = await next(e)
+    if (beneath.decision === 'deny') refusedBeneath.set(String(raw.tool_use_id ?? ''), String(beneath.reason ?? 'the permission check refused it'))
+    return beneath
+  }
+  // Every look this hook makes for a Bash call shares one time (#3478, the fifth fix round): past
+  // it the call is judged from its words alone, and one nothing can be said of is refused.
+  const due = dueFor($, tool)
+  const read = await judged($, tool, input, at, due)
+  if ('held' in read) return { decision: 'deny', reason: read.held }
+  const { targets, removes } = read
   const { files } = targets
   // A command that removes lasting memory, moves it away or empties it (#3402) is judged by itself, under the
   // removal's own question and approval: nothing below, which is all about a save, is reached.
   // The one exception is a command that also writes the lessons file by shell (a move that lands on
   // it among them): that was refused outright before #3402, with no question waiting (#3343), and it
   // still is, below, so no Delete, Move or Empty can approve what no For good could.
-  const removes = await removalsOf($, tool, input, at, targets.writes)
   if (removes.length && !shellLessons(tool, targets, at.home)) {
     const id = String(raw.tool_use_id ?? '')
     const mine = await takeRemoval($, key, removes, files)
     if (mine.live) {
       taken.set(id, mine.live)
-      return next(e)
+      return onAnswer()
     }
     // The settings hooks beneath decide first, as for a save (#707).
     const beneath = await next(e)
@@ -1036,7 +1451,7 @@ const saveCheck: Hook<'tool.check'> = async ($, e, next) => {
     // One question cannot cover a removal and a save that is not where its move lands, nor files
     // taken away in more than one way (deleted, moved, emptied): refused whole, and no question waits.
     const others = splitBy(removes, files)
-    if (others !== undefined) return { decision: 'deny', reason: splitRefusal(removes, others) }
+    if (others !== undefined) return { decision: 'deny', reason: splitRefusal(removes, others, targets.asked) }
     const night = await removalWhileAsleep($, removes, String(input.command ?? ''))
     if (night !== null) return { decision: 'deny', reason: night }
     const q: AskBeforeSavingQuestion = { id: id || `save-${++saves}`, tool: tool as AskBeforeSavingQuestion['tool'], input, files, key, removes }
@@ -1044,7 +1459,10 @@ const saveCheck: Hook<'tool.check'> = async ($, e, next) => {
     const ask = removalInstruction(q.id, removes)
     return { decision: 'deny', reason: mine.lapsed ? `${lapsedNote(mine.lapsed)} ${ask}` : ask }
   }
-  if (!files.length) return next(e)
+  // The question before a save is switched off (#4336): only a save that names a lessons file, or
+  // a command where the reader cannot name every file it writes, is asked about, and any other goes
+  // on to the checks beneath. Nothing below is reached for it.
+  if (!targets.asked) return next(e)
   // What the call does to the entries of the lessons file. One that adds or changes an entry is
   // covered by Dan's answer in the lesson picker or by nothing (independent review of #3320): a For
   // good is neither taken for it here nor asked for below.
@@ -1056,10 +1474,13 @@ const saveCheck: Hook<'tool.check'> = async ($, e, next) => {
   // beneath (the auto mode classifier among them), never asked about again.
   // Nor is one taken whose question did not name what the call takes out of that file, moves or
   // renames, as the file stands now (#3343 route 2): `short` is what that question lacks.
-  const { live, lapsed, short } = edit.touched.length || byShell ? { live: undefined, lapsed: undefined, short: undefined } : await takeApproval($, key, edit.facts)
+  // A command that only hands lasting memory to a script (#3811) is a run, asked about and answered
+  // as one: no answer to a save's question lets it through, and its answer lets no save through.
+  const run = isRun(tool, targets)
+  const { live, lapsed, short } = edit.touched.length || byShell ? { live: undefined, lapsed: undefined, short: undefined } : await takeApproval($, key, edit.facts, run)
   if (live) {
     taken.set(String(raw.tool_use_id ?? ''), live)
-    return next(e)
+    return onAnswer()
   }
   // A lesson Dan answered Add to LESSONS.md for in the durable lesson picker (#867), added by a call
   // that only adds it to the lessons file: on beneath like a For good save, never asked about again.
@@ -1067,14 +1488,14 @@ const saveCheck: Hook<'tool.check'> = async ($, e, next) => {
   const lesson = added === undefined ? { live: undefined, lapsed: undefined } : await takeLesson($, added)
   if (lesson.live) {
     taken.set(String(raw.tool_use_id ?? ''), lesson.live)
-    return next(e)
+    return onAnswer()
   }
   // The one index line a saved memory file's For good covers (#1794): on beneath the same way.
-  const byCover = await takeCover($, tool, input, at, targets)
+  const byCover = await takeCover($, tool, input, at, targets, due)
   const cover = byCover && !('unread' in byCover) ? byCover : undefined
   if (cover) {
     coverTaken.set(String(raw.tool_use_id ?? ''), cover)
-    return next(e)
+    return onAnswer()
   }
   // The settings hooks beneath (the payload write gate among them) decide first, so Dan is never
   // asked about a save one of them refuses (#707). next(e) here runs those hooks, never the write.
@@ -1087,7 +1508,7 @@ const saveCheck: Hook<'tool.check'> = async ($, e, next) => {
   // route 2): the text an Edit adds says nothing of what it removes.
   const does = factsSaid(edit.facts)
   const saved = await savedText($, tool, input, at)
-  const asleep = await whileAsleep($, targets, does ? `This ${tool} ${does}.${saved ? ` ${saved}` : ''}` : saved)
+  const asleep = await whileAsleep($, targets, does ? `This ${tool} ${does}.${saved ? ` ${saved}` : ''}` : saved, run)
   if (asleep !== null) return { decision: 'deny', reason: asleep }
 
   // An entry of the lessons file added or changed with no answer in the lesson picker covering it:
@@ -1108,12 +1529,14 @@ const saveCheck: Hook<'tool.check'> = async ($, e, next) => {
   if (unshown !== undefined) return { decision: 'deny', reason: cannotName(display(lessonsFile(at.home), at.home), unshown) }
 
   const id = String(raw.tool_use_id ?? '') || `save-${++saves}`
-  const q: AskBeforeSavingQuestion = { id, tool: tool as AskBeforeSavingQuestion['tool'], input, files, key }
+  const q: AskBeforeSavingQuestion = { id, tool: tool as AskBeforeSavingQuestion['tool'], input, files, key, ...(run ? { run: { unknown: targets.unknown } } : {}) }
+  if (run) runAsked.add(id)
   // One waiting question per save: the same save refused again replaces the one before.
   await update($, pendingRef, p => [...(p ?? []).filter(x => x.key !== key), q])
   // What the write takes out of the lessons file, moves or renames (#3343 route 2): the question
   // must name each, and is refused where it is asked until it does, so the instruction says which.
-  const asked = askInstruction(id, files, targets.guessed, targets.handed, factsAsk(tool, edit.facts), targets.unknown)
+  // A run is told to ask the run's own question (#3811).
+  const asked = run ? runInstruction(id, files, targets.unknown) : askInstruction(id, files, targets.guessed, targets.handed, factsAsk(tool, edit.facts), targets.unknown)
   // A shell command to an index a cover stands for, not read as a plain append (#2181): said first.
   const unread = byCover && 'unread' in byCover ? byCover.unread : []
   const ask = unread.length ? `${notAnAppendNote(unread.map(c => ({ name: c.name, files: c.files })), files[0] ?? '')} ${asked}` : asked
@@ -1151,7 +1574,8 @@ export const register: Register = on => {
         // Nor one that takes an entry out, moves one or changes a heading under a question that did
         // not name it (#3343 route 2).
         // Nor is an approval of a removal (#3402) an approval of a save: it answers false here.
-        return { isApproved: approvals.some(x => stands(x.until, now) && !x.removes?.length && ((edit.touched.length === 0 && savesThis(x, key) && coversFacts(edit.facts, x.asked)) || addsThis(x, edit.added))) }
+        // Nor is a Run it for a run that only hands lasting memory to a script (#3811).
+        return { isApproved: approvals.some(x => stands(x.until, now) && !forCommand(x) && ((edit.touched.length === 0 && savesThis(x, key) && coversFacts(edit.facts, x.asked)) || addsThis(x, edit.added))) }
       },
     }
     return { ...built, askBeforeSaving }
@@ -1196,11 +1620,11 @@ export const register: Register = on => {
   // replay runs OUTSIDE neverThrows: the call already ran beneath, so a refusal saying it did not run
   // would be untrue and could make Claude run it twice, and the tool's own failure reaches Claude
   // instead. Every catch before next stays inside neverThrows (#2039).
-  on('tool.call', { tool: TOOL_NAMES }, saveCall).catch(($, e, next) => next.called ? next(e) : neverThrows(() => rerunInGrace(next.budget, () => saveCall($, e, next), reason => ({ deny: reason })),() => ({ deny: cannotCheck(next.error) }), heldCall))
+  on('tool.call', { tool: TOOL_NAMES }, saveCall).catch(($, e, next) => cutCall('Ask before saving', e, next, { work: () => rerunInGrace(next.budget, () => saveCall($, e, next), reason => ({ deny: reason })), held: () => ({ deny: cannotCheck(next.error) }), last: heldCall }))
 
   // At tool.check `next` only reads the verdict beneath and runs nothing, so a failed check is judged
   // once more whether or not it had read it (#2026).
-  on('tool.check', saveCheck).catch(($, e, next) => neverThrows(() => rerunInGrace(next.budget, () => saveCheck($, e, next), reason => ({ decision: 'deny' as const, reason })),() => ({ decision: 'deny' as const, reason: cannotCheck(next.error) }), heldCheck))
+  on('tool.check', saveCheck).catch(($, e, next) => cutCheck('Ask before saving', next, { work: () => rerunInGrace(next.budget, () => saveCheck($, e, next), reason => ({ decision: 'deny' as const, reason })), held: () => ({ decision: 'deny' as const, reason: cannotCheck(next.error) }), last: heldCheck }))
 
   // Claude asks in Claude Code's own dialog (#777). A question tied to a waiting save is checked and
   // given the mod's own answers, and Dan's answer is read from the dialog's result.
@@ -1295,7 +1719,7 @@ export const register: Register = on => {
       const chosen = out.answers?.[asked] ?? out.answers?.[question]
       const say = (text: string) => ({ ...r, context: [...(r.context ?? []), text] })
       if (out.afkTimeoutMs !== undefined) return say(`Dan did not answer: the dialog closed by itself while he was away, so the lesson is not approved. Ask him again when he is back.`)
-      if (chosen === LESSON_PROJECT) return say(`Dan answered ${LESSON_PROJECT}: do not add it to ${file}. Save it to this project's memory instead; that save is asked about as usual.`)
+      if (chosen === LESSON_PROJECT) return say(`Dan answered ${LESSON_PROJECT}: do not add it to ${file}. Save it to this project's memory instead${(await asksEverywhere($)) ? '; that save is asked about as usual' : ''}.`)
       if (chosen === LESSON_SKIP) return say(`Dan answered ${LESSON_SKIP}: nothing is saved.`)
       if (typeof chosen === 'string' && chosen.trim() && chosen !== LESSON_ADD)
         return say(await typedSaid($, chosen, { still: 'the lesson is not approved', again: 'ask him the same question again, with the same metadata and the rule as it then stands' }))
@@ -1329,8 +1753,9 @@ export const register: Register = on => {
     // A question about no save is Claude Code's alone, its failures included (lessons review of #783:
     // a catch over the whole hook reported them as a save whose answer could not be read). One asked
     // before the save it is about (#3293) is refused before Dan reads it: his answer could approve
-    // nothing, and he would be asked it again. Judged by the question alone, so it needs no read.
-    if (id === undefined) return e.agentId === undefined && asksBeforeTheSave(ask) ? { deny: askedBeforeSave } : next(e)
+    // nothing, and he would be asked it again. Judged by the question alone, so it needs no read
+    // of the disk.
+    if (id === undefined) return e.agentId === undefined && asksBeforeTheSave(ask, await asksEverywhere($)) ? { deny: askedBeforeSave } : next(e)
     // The removal's question (#3402): Claude's sentence names what goes and says why, and the mod
     // adds what it measures as Dan is asked, where a move puts the file or whether git can bring a
     // deleted or emptied one back, with its own header and answers. What goes is read again here,
@@ -1338,8 +1763,12 @@ export const register: Register = on => {
     // typed answer approve nothing, and neither does any answer of a save's question.
     const removalAnswered = async (q: AskBeforeSavingQuestion) => {
       const at = await whereOf($)
-      const targets = await lastingTargets($, q.tool, q.input, at)
-      const removes = await removalsOf($, q.tool, q.input, at, targets.writes)
+      // Read in the one time a hook gives its looks, as when the call was sent (#3478, the fifth
+      // fix round): a disk that still does not answer leaves the question the words alone give,
+      // which says so, and his answer then holds exactly that.
+      const read = await judged($, q.tool, q.input, at, dueFor($, q.tool))
+      if ('held' in read) return { deny: `Ask before saving could not read what this removal takes now (${NO_ANSWER.message}), so nothing is approved. Ask him again.` }
+      const { targets, removes } = read
       const waitsNoMore = () => update($, pendingRef, p => (p ?? []).filter(x => x.id !== id))
       if (!removes.length) {
         await waitsNoMore()
@@ -1358,7 +1787,7 @@ export const register: Register = on => {
       const others = splitBy(removes, targets.files)
       if (others !== undefined) {
         await waitsNoMore()
-        return { deny: splitAtAnswer(id, removes, others) }
+        return { deny: splitAtAnswer(id, removes, others, targets.asked) }
       }
       const words = removalWords(removes)
       const where = removedNames(removes)
@@ -1370,7 +1799,10 @@ export const register: Register = on => {
       if (missing.length) return { deny: `The question must name what would go (${missing.join(', ')}) and say why in one plain sentence, such as ${example}.` }
       const full = `${question} ${removalSaid(removes)}`
       const shown = { ...e, questions: [{ ...questions[0], question: full, header: REMOVAL_HEADER, options: removalOptions(removes), multiSelect: false }] } as typeof e
-      const unread = askFault(shown as unknown as Record<string, unknown>, removes.flatMap(r => [r.file, ...(r.to !== undefined ? [r.to] : []), ...(r.holds ?? [])]))
+      // The mod's own text in the question, set aside before it is judged: what goes, where a move
+      // puts it, what a folder holds, and the place a file is sent to where another may land on its
+      // name (#3505), which ends in the file's own name and so in whatever that name holds.
+      const unread = askFault(shown as unknown as Record<string, unknown>, removes.flatMap(r => [r.file, ...(r.to !== undefined ? [r.to] : []), ...(r.sharedAt !== undefined ? [r.sharedAt] : []), ...(r.holds ?? [])]))
       if (unread !== undefined) return { deny: `${unread.what} would not reach Dan as written: ${unread.fault}. He decides on the words he can read whole, so reword it and ask again, with the same metadata. If it is too long, remove fewer files in one command.` }
       if (ask.answers !== undefined && (typeof ask.answers !== 'object' || ask.answers === null || Object.keys(ask.answers).length > 0))
         return { deny: 'Ask Dan without answers already filled in: only his choice in the dialog decides this removal.' }
@@ -1397,10 +1829,53 @@ export const register: Register = on => {
           `${callShown(q.tool, q.input)}. If it is not sent within ${MINUTES} minutes, or what he was told of the file changes first, this lapses and he is asked again.`,
       )
     }
+    // The run's question (#3811): a command that only hands lasting memory to a script or a program.
+    // Claude's sentence names the file and says what the command does and why; the mod adds what it
+    // measured, with its own header and two answers, and reads Dan's answer from the dialog alone.
+    // Run it lets that one command through once. Do not run it, a typed answer, an answer of a
+    // save's question and no answer at all approve nothing.
+    const runAnswered = async (q: AskBeforeSavingQuestion, run: NonNullable<AskBeforeSavingQuestion['run']>) => {
+      const named = runNamed(q.files, run.unknown)
+      const questions = Array.isArray(ask.questions) ? ask.questions : []
+      const example = `"Run <what the command does> on ${q.files[0]}: <why>?"`
+      if (questions.length !== 1 || typeof questions[0]?.question !== 'string')
+        return { deny: `Ask one question about this run, naming ${q.files.join(', ')} and saying in one plain sentence what the command does and why, such as ${example}.` }
+      const question = (questions[0].question as string).trim()
+      const missing = q.files.filter(f => !question.includes(f))
+      if (missing.length) return { deny: `The question must name the file the command hands over (${missing.join(', ')}) and say in one plain sentence what the command does and why, such as ${example}.` }
+      const full = `${question} ${runSaid(q.files, run.unknown)}`
+      const shown = { ...e, questions: [{ ...questions[0], question: full, header: RUN_HEADER, options: runOptions(), multiSelect: false }] } as typeof e
+      // The mod's own names in the question are set aside before it is judged: the files, and the
+      // programs they are handed to.
+      const unread = askFault(shown as unknown as Record<string, unknown>, [...q.files, ...run.unknown.map(u => u.program)])
+      if (unread !== undefined) return { deny: `${unread.what} would not reach Dan as written: ${unread.fault}. He decides on the words he can read whole, so reword it and ask again, with the same metadata.` }
+      if (ask.answers !== undefined && (typeof ask.answers !== 'object' || ask.answers === null || Object.keys(ask.answers).length > 0))
+        return { deny: 'Ask Dan without answers already filled in: only his choice in the dialog decides this run.' }
+
+      const r = await next(shown)
+      if (r.deny !== undefined || r.isError) return r
+      const out = (r.result ?? {}) as AskResult
+      const asked = typeof out.questions?.[0]?.question === 'string' ? (out.questions[0].question as string) : full
+      const chosen = out.answers?.[asked] ?? out.answers?.[full]
+      const say = (text: string) => ({ ...r, context: [...(r.context ?? []), text] })
+      if (out.afkTimeoutMs !== undefined) return say(`Dan did not answer: the dialog closed by itself while he was away, so nothing ran. Ask him again about running ${named} when he is back.`)
+      if (typeof chosen !== 'string' || !chosen.trim()) return say(`Dan gave no answer about running ${named}, so nothing ran. Ask him again, or leave it.`)
+      if (chosen !== RUN_IT && chosen !== DO_NOT_RUN) return say(await typedSaid($, chosen, { still: `${named} did not run`, again: 'ask him the same question again, with the same metadata' }))
+      await update($, pendingRef, p => (p ?? []).filter(x => x.id !== id))
+      if (chosen === DO_NOT_RUN) return say(`Dan answered ${DO_NOT_RUN} to running ${named}: nothing ran. Do not run it.`)
+      const key: string = q.key ?? (await whereOf($).then(w => saveKey(q.tool, q.input, w.cwd, w.home)))
+      const made: AskBeforeSavingApproval = { id: q.id, key, files: q.files, until: (await $.clock.now()) + APPROVAL_MS, asked: full, run }
+      await update($, approvalsRef, a => [...(a ?? []).filter(x => x.key !== key), made])
+      lapseAfter($, APPROVAL_MS, made)
+      return say(
+        `Dan answered ${RUN_IT} to running ${named}. Send the same ${q.tool} call again now, unchanged, and it runs once without asking him again: ` +
+          `${callShown(q.tool, q.input)}. If it is not sent within ${MINUTES} minutes, this lapses and he is asked again.`,
+      )
+    }
     const answered = async () => {
       if (e.agentId !== undefined) return { deny: 'Only the main session asks Dan about saving to lasting memory. Put the rule and the file in your final report instead.' }
       const q = ((await $.state.get(pendingRef)).value ?? []).find(x => x.id === id)
-      if (!q) return { deny: `No save is waiting under ${id}: it was answered already, or the session ended. Send the save again, and you will be told how to ask.` }
+      if (!q) return { deny: runAsked.has(id) ? runGone(id) : `No save is waiting under ${id}: it was answered already, or the session ended. Send the save again, and you will be told how to ask.` }
       // A removal's question (#3402) is its own, in every word Dan reads and every answer he can give.
       // One that cannot be read is refused as a save's is, below, in the removal's words: nothing
       // was to be saved, so "Not saved" would say the wrong thing was kept.
@@ -1409,6 +1884,14 @@ export const register: Register = on => {
           return await removalAnswered(q)
         } catch (err) {
           return { deny: removalUnread(q.removes, message(err)) }
+        }
+      }
+      // A run's question (#3811) is its own too: its header, its two answers and every word said of it.
+      if (q.run !== undefined) {
+        try {
+          return await runAnswered(q, q.run)
+        } catch (err) {
+          return { deny: `${NOT_RUN}: Ask before saving could not read Dan's answer (${message(err)}). Ask him again.` }
         }
       }
       const where = q.files.join(', ')
@@ -1489,7 +1972,7 @@ export const register: Register = on => {
     } catch (err) {
       return { deny: `Not saved: Ask before saving could not read Dan's answer (${message(err)}). Ask him again.` }
     }
-  })
+  }).catch(($, e, next) => cutCall('Ask before saving', e, next))
 
   // A reload drops the module's timers, never its approvals: each one waiting is timed again.
   on('session.start', async ($, e, next) => {
@@ -1504,11 +1987,12 @@ export const register: Register = on => {
 
   // The rules Dan gave for this session only ride the system prompt's memory section, which is
   // assembled afresh for every request, so a compaction of the conversation keeps them. The same
-  // section tells every session, before it asks anything, to send a save first (#3293): the id that
-  // ties Dan's answer to a save is handed out only in that save's refusal.
+  // section says where a lesson entry is approved. Only where the question is asked about every
+  // place (`everywhere`, #4336) does it also tell a session to send a save before asking (#3293).
   on('prompt.section', { name: 'memory' }, async ($, e, next) => {
     const r = await next(e)
-    const base = r.text ? `${r.text}\n\n${sendFirstNote}` : sendFirstNote
+    const note = memoryNote(await asksEverywhere($))
+    const base = r.text ? `${r.text}\n\n${note}` : note
     const rules = (await $.state.get(rulesRef)).value ?? []
     if (!rules.length) return { text: base }
     const section = ['# Rules for this session only', 'Dan gave these for this session only. Follow them until the session ends, and never save them to memory.', ...rules.map(x => `- ${x.replace(/\n/g, '\n  ')}`)].join('\n')
@@ -1528,9 +2012,9 @@ export const register: Register = on => {
     // One Claude sent that another guard refused was used, and says why it was not saved (#764, L11).
     for (const x of unused)
       $.ui.toast(
-        x.removes?.length
+        forCommand(x)
           ? x.refused !== undefined
-            ? `The ${pressed(x)} you gave for ${approvedFor(x)} ended with the session: Claude sent the command, but it was refused before it ran (${x.refused}), so ${removalWords(x.removes).nothing}.`
+            ? `The ${pressed(x)} you gave for ${approvedFor(x)} ended with the session: Claude sent the command, but it was refused before it ran (${x.refused}), so ${nothingDone(x)}.`
             : `The ${pressed(x)} you gave for ${approvedFor(x)} was never used before the session ended, so it no longer lets that command through.`
           : x.refused !== undefined
           ? `The ${pressed(x)} you gave for saving to ${x.files.join(', ')} ended with the session: Claude sent the save, but it was refused before it was saved (${x.refused}), so nothing was saved.`

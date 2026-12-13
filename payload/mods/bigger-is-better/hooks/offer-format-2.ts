@@ -1,0 +1,365 @@
+// Format 2 of an offer: what its fields may hold, and how an offer of this format lies in the
+// store with Dan's answer. Everything a format 2 offer is read by is in this file, which imports
+// nothing, so no change made outside it can change how an offer already stored is read.
+//
+// Each version carries the paths of the files it deletes (`removesPaths`) as a list of its own
+// beside the sentences in `removes`. A sentence says what people lose and a path names one file,
+// so a deleted file is matched against a path, whole, and never looked for inside a sentence.
+//
+// Frozen. Offers Dan has answered are stored under this format and are read back by these rules
+// for as long as they are kept, so a rule here is never edited in place: a rule that changes is a
+// new format, in a module of its own beside this one. docs/mods-design.md says how one is added
+// ("How a later part is added"), and the repository's tests/test-bigger-is-better-format-frozen.sh
+// fails on any edit to this file.
+//
+// A caller can rely on: readOffer2 giving the offer an input holds, its texts trimmed and each
+// version's list of paths there, empty where the input named none, or every fault of the input in
+// words that name its field, up to a count; and readStored2 giving a stored value back as an offer
+// with its id and its answer, or the one reason it does not read as one. Neither throws, and
+// neither reads anything but its arguments.
+
+/** The kind of work a job is. A fixed list: a label outside it is refused, so every pick on record can be counted by it. */
+export const KINDS_OF_WORK = ['number goal', 'new feature', 'bug fix', 'visual design', 'upkeep'] as const
+/** What the work is for. A fixed list, as above. */
+export const WHAT_IT_IS_FOR = ['customer screen', 'internal tool screen', 'alert or automated message', 'background job', 'config and tooling', 'integration or data'] as const
+export const CEILING_LABELS = ['measured', 'estimated'] as const
+export const RECOMMENDED = ['asked', 'bigger'] as const
+export const DIRECTIONS = ['higher', 'lower'] as const
+
+/** `removes` is what the version takes away that people use, a sentence each; `removesPaths` is each file it deletes, by its path from the repository's root. */
+export type Version = { what: string; size: { files: number; lines: number }; risk: string; removes: string[]; removesPaths: string[]; recurringCost: string; safetyControls: string }
+export type Promises = { text: string; number?: number; unit?: string; direction?: (typeof DIRECTIONS)[number] }
+export type Bigger = Version & { ceilingBasis: string; ceilingLabel: (typeof CEILING_LABELS)[number]; promises: Promises }
+type Labels = { kindOfWork: (typeof KINDS_OF_WORK)[number]; whatItIsFor: (typeof WHAT_IT_IS_FOR)[number] }
+export type TwoVersions = Labels & { asked: Version; bigger: Bigger; reason: string; recommended: (typeof RECOMMENDED)[number] }
+export type NoBigger = Labels & { asked: Version; noBigger: { basis: string } }
+export type Offer = TwoVersions | NoBigger
+
+export const ASKED = 'the version Dan asked for'
+export const BIGGER = 'the bigger version'
+
+/**
+ * Why a text would not reach Dan as written, or undefined where it would. The caller hands it in:
+ * what a screen can show changes with the screen, so it is no rule of a format and cannot be
+ * frozen with one.
+ */
+export type Shown = (text: string) => string | undefined
+
+const about = (path: string): string => {
+  const v = path.startsWith('bigger.') ? BIGGER : ASKED
+  const named: Record<string, string> = {
+    kindOfWork: 'the kind of work',
+    whatItIsFor: 'what the work is for',
+    asked: ASKED,
+    reason: 'why the recommended version is the one to build',
+    recommended: 'which version is recommended',
+    'bigger.ceilingBasis': 'what the ceiling of the bigger version rests on',
+    'bigger.ceilingLabel': 'whether that ceiling was measured or estimated',
+    'bigger.promises': 'what the bigger version promises',
+    'bigger.promises.text': 'what the bigger version promises, in words',
+    'bigger.promises.number': 'the number the bigger version promises',
+    'bigger.promises.unit': 'the unit of the number it promises',
+    'bigger.promises.direction': 'whether a higher or a lower number is better',
+    'noBigger.basis': `why ${ASKED} is already at its ceiling`,
+  }
+  const field: Record<string, string> = {
+    what: `what ${v} does`,
+    size: `the size of ${v}, as "files" and "lines"`,
+    'size.files': `how many files ${v} changes`,
+    'size.lines': `about how many lines ${v} changes`,
+    risk: `what could go wrong with ${v}`,
+    removes: `the list of what ${v} takes away that people use, empty when it takes nothing away`,
+    recurringCost: `any new cost of ${v} that recurs, or "none"`,
+    safetyControls: `the security, permission, compliance or data safety controls ${v} touches, or "none touched"`,
+  }
+  return named[path] ?? field[path.slice(path.indexOf('.') + 1)] ?? path
+}
+
+export type Fields = Record<string, unknown>
+export const isFields = (v: unknown): v is Fields => typeof v === 'object' && v !== null && !Array.isArray(v)
+const SHOWN_MAX = 80
+const show = (v: unknown): string => {
+  const s = JSON.stringify(v) ?? String(v)
+  return s.length > SHOWN_MAX ? `${s.slice(0, SHOWN_MAX - 3)}...` : s
+}
+const UNKNOWN_NAMED_MAX = 5
+// Set above what an offer with every field of both versions at fault comes to, so an honest
+// mistake still has each of its faults named.
+const PROBLEMS_MAX = 30
+
+// One reading of an input: the problems it has, each in words that name its field, and the values
+// read on the way. A reader returns undefined for a field it found fault with.
+class Reading {
+  readonly problems: string[] = []
+  readonly shown: Shown
+  constructor(shown: Shown) {
+    this.shown = shown
+  }
+  missing(path: string): undefined {
+    this.problems.push(`it is missing "${path}" (${about(path)})`)
+    return undefined
+  }
+  wrong(path: string, value: unknown, must: string): undefined {
+    this.problems.push(`"${path}" is ${show(value)}, and it must be ${must}`)
+    return undefined
+  }
+  says(problem: string): undefined {
+    this.problems.push(problem)
+    return undefined
+  }
+  /** One fact as Dan will read it: words, on one line, with nothing in them he could not see. */
+  text(from: Fields, key: string, path: string): string | undefined {
+    const v = from[key]
+    if (v === undefined) return this.missing(path)
+    if (typeof v !== 'string') return this.wrong(path, v, 'words')
+    const t = v.trim()
+    if (t === '') return this.missing(path)
+    return this.line(path, t)
+  }
+  line(path: string, t: string): string | undefined {
+    if (t.includes('\n')) return this.says(`"${path}" holds a line break, and each fact is one line of the picker`)
+    const fault = this.shown(t)
+    if (fault !== undefined) return this.says(`"${path}" would not reach Dan as written (${fault})`)
+    return t
+  }
+  wholeNumber(from: Fields, key: string, path: string): number | undefined {
+    const v = from[key]
+    if (v === undefined) return this.missing(path)
+    if (typeof v !== 'number' || !Number.isSafeInteger(v) || v < 0) return this.wrong(path, v, 'a whole number, 0 or more, written as a number')
+    return v
+  }
+  oneOf<T extends string>(from: Fields, key: string, path: string, list: readonly T[]): T | undefined {
+    const v = from[key]
+    if (v === undefined) return this.missing(path)
+    if (!list.some(l => l === v)) return this.wrong(path, v, `one of: ${list.join(', ')}`)
+    return v as T
+  }
+  /**
+   * Fields the offer has no place for: said, never dropped quietly, or the session believes they
+   * were kept. A name is the sender's own text, so it is cut as a value is, and past a few the
+   * rest are counted: what a refusal comes to must not grow with what was sent.
+   */
+  only(from: Fields, prefix: string, known: readonly string[]): void {
+    const unknown = Object.keys(from).filter(k => !known.includes(k))
+    for (const k of unknown.slice(0, UNKNOWN_NAMED_MAX)) this.says(`${show(`${prefix}${k}`)} is not a field of an offer`)
+    const more = unknown.length - UNKNOWN_NAMED_MAX
+    if (more > 0) this.says(`${prefix === '' ? 'it' : `"${prefix.slice(0, -1)}"`} holds ${more} more that ${more === 1 ? 'is not a field' : 'are not fields'} of an offer`)
+  }
+}
+
+// A reason or a basis has to say something Dan can weigh: it is more than one word, and more than
+// its own label said back. What it begins with is not judged: a quoted word, a sum of money or a
+// file's name in backticks begins a reason as well as a letter does.
+const FILLERS = ['the', 'a', 'an', 'it', 'is', 'was', 'one', 'version', 'option', 'recommended', 'this', 'that', 'be', 'and', 'of']
+const wordsOf = (text: string): string[] =>
+  text
+    .split(/\s+/)
+    .map(t => t.toLowerCase().replace(/[^\p{L}\p{N}]/gu, ''))
+    .filter(Boolean)
+const saysSomething = (r: Reading, path: string, text: string | undefined, labels: readonly string[]): string | undefined => {
+  if (text === undefined) return undefined
+  const said = wordsOf(text)
+  if (said.length < 2) return r.says(`"${path}" ${said.length ? 'is one word' : 'holds no word'}, which gives Dan nothing to weigh`)
+  const empty = new Set([...FILLERS, ...labels.flatMap(wordsOf)])
+  if (said.every(w => empty.has(w))) return r.says(`"${path}" only repeats its label, and says nothing more`)
+  return text
+}
+
+// Why a text is not the path of one file as the repository names it, or undefined where it is.
+// A listed path is compared whole with the path of a deleted file, so one written any other way
+// (from outside the repository, through a "." or ".." part, as a folder or as a pattern) would
+// match no file while reading as if it covered some.
+const pathFault = (path: string): string | undefined => {
+  if (path.startsWith('/') || path.startsWith('~/')) return 'it starts outside the repository'
+  if (path.includes('\\')) return 'it holds a backslash, and a path is written unquoted with "/" between its parts'
+  if (path.includes('*')) return 'it is a pattern, and each file is listed by itself'
+  if (path.endsWith('/')) return 'it names a folder, and each file is listed by itself'
+  if (path.split('/').some(part => part === '' || part === '.' || part === '..')) return 'it holds an empty part, or a part that is "." or ".."'
+  return undefined
+}
+
+// The paths of the files a version deletes. Left out, it deletes none.
+const readPaths = (r: Reading, v: Fields, path: string): string[] | undefined => {
+  const list = v.removesPaths
+  if (list === undefined) return []
+  if (!Array.isArray(list)) return r.wrong(path, list, 'a list of file paths, empty when the version deletes no file')
+  const seen = new Set<string>()
+  const read: (string | undefined)[] = list.map((entry: unknown, i) => {
+    if (typeof entry !== 'string' || entry.trim() === '') return r.says(`"${path}" holds an entry that says nothing (entry ${i + 1})`)
+    const t = r.line(path, entry.trim())
+    if (t === undefined) return undefined
+    const fault = pathFault(t)
+    if (fault !== undefined) return r.says(`"${path}" holds ${show(t)}, which is not one file's path from the root of the repository: ${fault} (entry ${i + 1})`)
+    if (seen.has(t)) return r.says(`"${path}" holds ${show(t)} twice (entry ${i + 1})`)
+    seen.add(t)
+    return t
+  })
+  return read.every(e => e !== undefined) ? (read as string[]) : undefined
+}
+
+const VERSION_KEYS = ['what', 'size', 'risk', 'removes', 'removesPaths', 'recurringCost', 'safetyControls'] as const
+const readVersion = (r: Reading, from: Fields, key: 'asked' | 'bigger', extra: readonly string[] = []): Version | undefined => {
+  const v = from[key]
+  if (v === undefined) return r.missing(key)
+  if (!isFields(v)) return r.wrong(key, v, 'the fields of a version')
+  r.only(v, `${key}.`, [...VERSION_KEYS, ...extra])
+  const what = r.text(v, 'what', `${key}.what`)
+  let size: Version['size'] | undefined
+  if (v.size === undefined) r.missing(`${key}.size`)
+  else if (!isFields(v.size)) r.wrong(`${key}.size`, v.size, 'two whole numbers, "files" and "lines"')
+  else {
+    r.only(v.size, `${key}.size.`, ['files', 'lines'])
+    const files = r.wholeNumber(v.size, 'files', `${key}.size.files`)
+    const lines = r.wholeNumber(v.size, 'lines', `${key}.size.lines`)
+    if (files !== undefined && lines !== undefined) size = { files, lines }
+  }
+  const risk = r.text(v, 'risk', `${key}.risk`)
+  let removes: string[] | undefined
+  if (v.removes === undefined) r.missing(`${key}.removes`)
+  else if (!Array.isArray(v.removes)) r.wrong(`${key}.removes`, v.removes, 'a list, empty when the version takes nothing away')
+  else {
+    const read: (string | undefined)[] = v.removes.map((entry: unknown, i) =>
+      typeof entry !== 'string' || entry.trim() === '' ? r.says(`"${key}.removes" holds an entry that says nothing (entry ${i + 1})`) : r.line(`${key}.removes`, entry.trim()),
+    )
+    if (read.every(e => e !== undefined)) removes = read as string[]
+  }
+  const removesPaths = readPaths(r, v, `${key}.removesPaths`)
+  const recurringCost = r.text(v, 'recurringCost', `${key}.recurringCost`)
+  const safetyControls = r.text(v, 'safetyControls', `${key}.safetyControls`)
+  if (what === undefined || size === undefined || risk === undefined || removes === undefined || removesPaths === undefined || recurringCost === undefined || safetyControls === undefined) return undefined
+  return { what, size, risk, removes, removesPaths, recurringCost, safetyControls }
+}
+
+const readPromises = (r: Reading, from: Fields): Promises | undefined => {
+  const p = from.promises
+  if (p === undefined) return r.missing('bigger.promises')
+  if (!isFields(p)) return r.wrong('bigger.promises', p, 'the promise in words as "text", with a number, its unit and its direction where there is one')
+  r.only(p, 'bigger.promises.', ['text', 'number', 'unit', 'direction'])
+  const text = r.text(p, 'text', 'bigger.promises.text')
+  if (p.number === undefined && p.unit === undefined && p.direction === undefined) return text === undefined ? undefined : { text }
+  // A number without its unit and direction cannot be checked against a result later.
+  let number: number | undefined
+  if (p.number === undefined) r.missing('bigger.promises.number')
+  else if (typeof p.number !== 'number' || !Number.isFinite(p.number)) r.wrong('bigger.promises.number', p.number, 'a number')
+  else number = p.number
+  const unit = r.text(p, 'unit', 'bigger.promises.unit')
+  const direction = r.oneOf(p, 'direction', 'bigger.promises.direction', DIRECTIONS)
+  if (text === undefined || number === undefined || unit === undefined || direction === undefined) return undefined
+  return { text, number, unit, direction }
+}
+
+const TOP_KEYS = ['kindOfWork', 'whatItIsFor', 'asked', 'bigger', 'noBigger', 'reason', 'recommended'] as const
+
+const read = (input: unknown, shown: Shown): { offer?: Offer; problems: string[] } => {
+  const r = new Reading(shown)
+  if (!isFields(input)) return { problems: [`it is ${show(input)}, and it must be the fields of an offer`] }
+  r.only(input, '', TOP_KEYS)
+  const kindOfWork = r.oneOf(input, 'kindOfWork', 'kindOfWork', KINDS_OF_WORK)
+  const whatItIsFor = r.oneOf(input, 'whatItIsFor', 'whatItIsFor', WHAT_IT_IS_FOR)
+  const asked = readVersion(r, input, 'asked')
+  const hasBigger = input.bigger !== undefined
+  const hasNone = input.noBigger !== undefined
+  if (hasBigger === hasNone) {
+    r.says(
+      hasBigger
+        ? 'it names both "bigger" and "noBigger": an offer carries a bigger version, or why there is none, never both'
+        : 'it names neither "bigger" nor "noBigger": an offer carries a bigger version, or why the version asked for is already at its ceiling',
+    )
+    return { problems: r.problems }
+  }
+  if (hasNone) {
+    const none = input.noBigger
+    let basis: string | undefined
+    if (!isFields(none)) r.wrong('noBigger', none, 'why there is no bigger version, as "basis"')
+    else {
+      r.only(none, 'noBigger.', ['basis'])
+      basis = saysSomething(r, 'noBigger.basis', r.text(none, 'basis', 'noBigger.basis'), ['no bigger version', 'ceiling', 'as asked'])
+    }
+    for (const k of ['reason', 'recommended'] as const)
+      if (input[k] !== undefined) r.says(`"${k}" does not belong on an offer of no bigger version, where there is nothing to choose between`)
+    if (r.problems.length || kindOfWork === undefined || whatItIsFor === undefined || asked === undefined || basis === undefined) return { problems: r.problems }
+    return { offer: { kindOfWork, whatItIsFor, asked, noBigger: { basis } }, problems: [] }
+  }
+  const version = readVersion(r, input, 'bigger', ['ceilingBasis', 'ceilingLabel', 'promises'])
+  const more = isFields(input.bigger) ? input.bigger : {}
+  const ceilingBasis = isFields(input.bigger) ? saysSomething(r, 'bigger.ceilingBasis', r.text(more, 'ceilingBasis', 'bigger.ceilingBasis'), [...CEILING_LABELS, 'ceiling']) : undefined
+  const ceilingLabel = isFields(input.bigger) ? r.oneOf(more, 'ceilingLabel', 'bigger.ceilingLabel', CEILING_LABELS) : undefined
+  const promises = isFields(input.bigger) ? readPromises(r, more) : undefined
+  const reason = saysSomething(r, 'reason', r.text(input, 'reason', 'reason'), ['as asked', 'bigger', kindOfWork ?? '', whatItIsFor ?? ''])
+  const recommended = r.oneOf(input, 'recommended', 'recommended', RECOMMENDED)
+  if (
+    r.problems.length ||
+    kindOfWork === undefined ||
+    whatItIsFor === undefined ||
+    asked === undefined ||
+    version === undefined ||
+    ceilingBasis === undefined ||
+    ceilingLabel === undefined ||
+    promises === undefined ||
+    reason === undefined ||
+    recommended === undefined
+  )
+    return { problems: r.problems }
+  return { offer: { kindOfWork, whatItIsFor, asked, bigger: { ...version, ceilingBasis, ceilingLabel, promises }, reason, recommended }, problems: [] }
+}
+
+/**
+ * The offer an input holds under format 2, its texts trimmed, or why it holds none: every fault in
+ * words that name its field, the first of them where there are very many, with the rest counted.
+ */
+export const readOffer2 = (input: unknown, shown: Shown): { offer?: Offer; problems: string[] } => {
+  const { offer, problems } = read(input, shown)
+  if (offer !== undefined) return { offer, problems: [] }
+  const more = problems.length - PROBLEMS_MAX
+  if (more <= 0) return { problems: problems.length ? problems : ['it could not be read'] }
+  return { problems: [...problems.slice(0, PROBLEMS_MAX), `${more} more ${more === 1 ? 'fault is' : 'faults are'} not named here`] }
+}
+
+// ---- A format 2 offer in the store ----
+
+/** What an offer's id is made of. It names a store key and is said back in sentences, so it is held to the characters a call id has. */
+export const OFFER_ID = /^[A-Za-z0-9_-]{1,80}$/
+
+export const STATES = ['pending', 'picked', 'declined'] as const
+/** A choice of Dan's that is a pick: one of the two versions, or that the one version goes ahead. */
+export type StoredPick = 'asked' | 'bigger' | 'none-bigger-confirmed'
+export type Recommended = 'asked' | 'bigger' | 'none-bigger'
+/** An offer as the store holds it. `picked` is there once Dan chose a version, and `declined` once he refused that there is no bigger one, which is no pick. */
+export type Stored2 = {
+  v: 2
+  id: string
+  state: (typeof STATES)[number]
+  at: string
+  session: string
+  headless: boolean | null
+  agent: string | null
+  offer: Offer
+  picked?: { picked: StoredPick; recommended: Recommended; at: string; session: string }
+  declined?: { at: string; session: string }
+}
+
+// The picks an offer has: a version of the two, or that the one version goes ahead.
+const picksOf = (offer: Offer): readonly string[] => ('bigger' in offer ? ['asked', 'bigger'] : ['none-bigger-confirmed'])
+
+// An offer in the store was checked for what Dan can read when it was taken. Asking that again
+// with a later screen's check would unread an offer he already answered.
+const asStored: Shown = () => undefined
+
+/**
+ * A value the store holds under an offer's id, read as a format 2 offer again, all of it, or the
+ * reason it is none. What comes back carries the id it was asked for, a picked offer carries a pick
+ * its own picker has, and a declined one is an offer of no bigger version with its record: a record
+ * that lost its answer is never read as one that has an answer.
+ */
+export const readStored2 = (id: string, kept: unknown): { stored: Stored2 } | { unread: string } => {
+  const x: Fields = isFields(kept) ? kept : {}
+  if (!STATES.some(s => s === x.state)) return { unread: 'its state is none an offer has' }
+  const { offer } = readOffer2(x.offer, asStored)
+  if (offer === undefined) return { unread: 'its fields are not those of an offer' }
+  if (x.id !== id) return { unread: `it carries the id ${typeof x.id === 'string' && OFFER_ID.test(x.id) ? x.id : 'of no offer'}` }
+  const pick: unknown = isFields(x.picked) ? x.picked.picked : undefined
+  if (x.state === 'picked' && !picksOf(offer).some(p => p === pick)) return { unread: 'it is marked picked and holds no pick this offer has' }
+  if (x.state === 'declined' && !isFields(x.declined)) return { unread: 'it is marked declined and holds no record of that' }
+  if (x.state === 'declined' && 'bigger' in offer) return { unread: 'it is marked declined, which only an offer of no bigger version can be' }
+  return { stored: { ...(x as unknown as Stored2), offer } }
+}

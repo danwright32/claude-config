@@ -1536,7 +1536,8 @@ test('each main request restarts the hour; a subagent request and the turn endin
 // stream, so a hook that only relays it is a risk to every call of every agent for nothing.
 test('status-bar registers no turn.step hook, so no model stream passes through the hooks worker for it (#2726)', async () => {
   const events: string[] = []
-  register(((event: string) => { events.push(event) }) as never, {} as never)
+  // The stand in answers what on() answers, a registration that takes a catch (#3655).
+  register(((event: string) => (events.push(event), { catch: () => undefined })) as never, {} as never)
   expect(events).toContain('turn.start')
   expect(events).not.toContain('turn.step')
 })
@@ -1767,6 +1768,18 @@ test('ASLEEP is a mode and leads the line beside a scope mode', { plugins: [modK
   const ui = await $.ui.mount(band)
   expect(await shown(ui as never)).toBe('ASLEEP | WINDING DOWN')
   expect((await ui.find({ type: 'Text', text: 'ASLEEP' }))?.props).toMatchObject({ color: 'warning', bold: true })
+  await ui.unmount()
+})
+
+// One session out of the night (#4437): the Mac still sleeps, and that session's band says it does not.
+test('AWAKE HERE is a mode and leads the line beside a scope mode', { plugins: [modKit, modes] }, async ($, on) => {
+  const { clock } = world(on)
+  on('tool.call', () => ({ result: 'ran', text: 'ran' }) as never)
+  await start($, clock)
+  expect(await call($, 'AWAKE HERE+NO BUILD')).toBe('done')
+  const ui = await $.ui.mount(band)
+  expect(await shown(ui as never)).toBe('AWAKE HERE | NO BUILD')
+  expect((await ui.find({ type: 'Text', text: 'AWAKE HERE' }))?.props).toMatchObject({ color: 'warning', bold: true })
   await ui.unmount()
 })
 
