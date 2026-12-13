@@ -1156,8 +1156,6 @@ closes_design(){   # closes_design <repo> <number> <prefix>
 # account's full list is readable only by the owner itself, so for
 # anyone else the clause is not applied, and the answer says so.
 QUEUE_REPOS=5
-# In the line's own repository the runs queued at the holder's head (<head>) are left out: they are
-# the run the line waits on, never a reason to hold back.
 # Only runs queued in the last QUEUE_RECENT_SECONDS count. GitHub can leave a run queued for ever
 # with no job in it, one that refuses both cancel and delete (#5069), and counted it would hold every
 # ahead run back for good. Those older runs are counted apart as stale, which the eligible answer
@@ -1168,6 +1166,8 @@ queued_count(){   # queued_count <prefix> <repo> <query>: sets qn, or exits unre
   qn="$(printf '%s' "$ans" | jq -r '.total_count // empty' 2>/dev/null)"
   case "$qn" in ''|*[!0-9]*) say_as "$1" "unreadable api-error queued runs of $2" ;; esac
 }
+# In the line's own repository the recent runs queued at the holder's head (<head>) are left out:
+# they are the run the line waits on, never a reason to hold back.
 queue_facts(){   # queue_facts <repo> <owner type> <account> <prefix> <head> <now>
   local owner="${1%%/*}" r total=0 stale=0 n own cut
   cut="$(jq -rn --argjson n "$6" '$n - '"$QUEUE_RECENT_SECONDS"' | strftime("%Y-%m-%dT%H:%M:%SZ")' 2>/dev/null)"
