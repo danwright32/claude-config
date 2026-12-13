@@ -524,6 +524,22 @@ class Judging(Base):
         out = self.judge(body, areas=areas_doc(synthetic=False), private=None)
         self.assertEqual(self.kinds(out), ["screenshots-github-unreadable"])
 
+    def test_visibility_github_could_not_tell_says_to_try_the_merge_again(self):
+        body, _ = self.good_body()
+        out = self.judge(body, private=None)
+        self.assertEqual([p["message"] for p in out["problems"]], [
+            "whether this repository is public could not be read from GitHub, so whether its pictures may be shown"
+            " here cannot be told. Try the merge again: this is a read of GitHub that failed, and no new run"
+            " replaces it"])
+
+    def test_a_folder_github_could_not_list_is_not_told_to_try_the_merge_again(self):
+        # GitHub's answer may be that the folder is not at that commit, which no second try changes.
+        body, m = self.good_body()
+        out = self.judge(body, listing={m["commit"]: "GitHub answered that it does not exist (HTTP 404)"})
+        self.assertEqual([p["message"] for p in out["problems"]], [
+            "GitHub could not list %s at %s (GitHub answered that it does not exist (HTTP 404)), so whether its"
+            " pictures exist cannot be told" % (m["folder"], m["commit"][:7])])
+
     def test_a_link_that_does_not_resolve_is_refused(self):
         body, m = self.good_body()
         self.assertEqual(self.kinds(self.judge(body, listing={m["commit"]: []})), ["screenshots-link-unresolved"])

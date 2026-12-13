@@ -21,10 +21,14 @@ export const MOD = 'ask-before-saving'
 // unlink, rmdir, a mv's source, find -delete, shred -u, a packer's source, and the ones that empty
 // a file in place: truncate, shred without -u), `folder` the folder a
 // pattern lands in, `names` what a find -delete is limited to; a file's `sources` are what a copy
-// or a move brings to it, absolute.
+// or a move brings to it, absolute, and `mayBeFolder` says one source was put onto one name, which
+// is inside it when that name is an existing folder. `to`, on a removal a mv makes (#3478), is
+// where that mv puts it: the folder it lands inside (`into`) or the one name it is moved onto.
+// `shared` (#3505) says another source of the same mv or cp may land on that file's name, so it is
+// no place a moved file can be said to go.
 export type Writes = {
-  files: { word: string; path?: string; sources?: string[] }[]
-  changes?: { word: string; path?: string; folder?: string; does: string; tree?: true; names?: string[] }[]
+  files: { word: string; path?: string; sources?: string[]; mayBeFolder?: true; shared?: true }[]
+  changes?: { word: string; path?: string; folder?: string; does: string; tree?: true; names?: string[]; to?: { word: string; path?: string; into?: true; keeps?: true } }[]
   unnamed: { what: string; words: string[]; inputs: string[]; targets?: string[] }[]
   runs?: { script?: string; unknown?: true; why?: string; remedy?: string; args: { word: string; path?: string }[] }[]
 }
@@ -61,6 +65,27 @@ const lastingByName = (abs: string, home: string): boolean => {
 
 export const lastingMemory = async (abs: string, home: string, inCheckout: InCheckout): Promise<boolean> =>
   lastingByName(abs, home) && (!TEMP.test(abs) || (await inCheckout(abs)))
+
+// The question before a save is switched off (#4336): it was in Dan's way, and a session may write
+// lasting memory as it needs to. A save is asked about only where it names a lessons file, whose
+// entries are approved in the durable lesson check's picker as before. Everything that asks about a
+// save to any other place is left where it was, by his choice, and is not reached unless Claude
+// Code's environment sets ASK_BEFORE_SAVING_EVERYWHERE (the name ASK_EVERYWHERE holds) to 1
+// (`everywhere` below). Nothing on either Mac sets it: it is how the tests of that code still run
+// it, and the one setting that asks again.
+// One kind of call that names another place is still asked about: one where the write reader
+// cannot name every file the command writes (`unnamed`). Nothing says such a call is a save, and
+// the question is the only thing that stops a removal of lasting memory inside it, which the
+// removal's own question never sees. That is a command the reader could not read, a program whose
+// own code names the file (one that deletes, renames or empties it reads the same as one that
+// writes it), a patch, a name handed over by xargs, a file handed to a script file, and a target
+// the words cannot name beside a mention of the file. A save the reader can name is not asked
+// about: a Write, an Edit, a shell write to a path the words name, and a program the reader reads
+// as only writing the files it names.
+export const ASK_EVERYWHERE = 'ASK_BEFORE_SAVING_EVERYWHERE'
+/** Whether a call naming these files as lasting memory, each as a refusal names it, is asked about at all. */
+export const askedAbout = ({ files, unnamed = false }: { files: readonly string[]; unnamed?: boolean }, everywhere: boolean): boolean =>
+  files.length > 0 && (everywhere || unnamed || files.some(f => f.split('/').pop() === 'LESSONS.md'))
 
 /** A path as a tool would reach it: home spelled out, relative to cwd, dot segments gone. */
 export const resolvePath = (p: string, cwd: string, home: string): string => {
@@ -130,6 +155,7 @@ export const lastingFiles = async (
     const byName = !f.path && NAMES.has(f.word.split('/').pop() ?? '') && (await throughSettable(f.word, command, isSet))
     const hit = f.path ? (await lastingMemory(f.path, home, inCheckout)) && display(f.path, home) : byName && f.word
     if (hit) {
+      if (f.run && read.ran && !read.ran.includes(hit)) read.ran.push(hit)
       if (f.run && !out.includes(hit)) {
         handed.push(hit)
         if (f.by) unknown.push({ file: hit, ...f.by })
@@ -157,9 +183,11 @@ export const lastingFiles = async (
  * are and a misfire shows; and `handed`, where the files found only as a script's argument are put
  * (#1592), so the refusal says what it measured: that the file is handed to a script. `unknown`,
  * where those of them handed to a program the write reader does not know are put (#3323), so the
- * refusal names that program, never a script nobody ran.
+ * refusal names that program, never a script nobody ran. `ran`, where every file handed to a script
+ * or program is put, one the words also write by name included, so a caller can tell that what is
+ * done to the file cannot be read.
  */
-export type MentionRead = { text?: string; guessed?: string[]; handed?: string[]; unknown?: HandedUnknown[] }
+export type MentionRead = { text?: string; guessed?: string[]; handed?: string[]; unknown?: HandedUnknown[]; ran?: string[] }
 
 /**
  * Whether a variable could hold a value when the command runs (#777). Each Bash call is a fresh
@@ -523,6 +551,111 @@ export const dialogOptions = (files: string[]) => [
   { label: NOT_AT_ALL, description: 'Nothing is saved' },
 ]
 
+/**
+ * Whether a shell command only hands lasting memory to a script or a program (#3811): every file it
+ * was found to reach is one it hands over (lastingFiles' `handed`), and none is one its own words
+ * write or mention beside a write. Such a run is asked about under its own question, since nothing
+ * the mod read says anything would be saved; a command that also writes a file itself is a save.
+ */
+export const onlyHands = (files: readonly string[], handed: readonly string[]): boolean => files.length > 0 && files.every(f => handed.includes(f))
+
+/** The two answers to a run's question, as Dan reads them in Claude Code's dialog (#3811). */
+export const RUN_IT = 'Run it'
+export const DO_NOT_RUN = 'Do not run it'
+
+/** The header chip over a run's question (at most 12 characters). */
+export const RUN_HEADER = 'Run command'
+
+/** The answers a run's question offers. The mod sets them on Claude's call itself, as a save's are set. */
+export const runOptions = () => [
+  { label: RUN_IT, description: 'The command runs once' },
+  { label: DO_NOT_RUN, description: 'Nothing runs' },
+]
+
+// The files of a run by what each is handed to: the programs the write reader does not know, each
+// with its files and the reader's why, and the files left over, which go to a script file.
+const runTakers = (files: readonly string[], unknown: readonly HandedUnknown[]) => {
+  const by = unknown.filter(u => files.includes(u.file))
+  return {
+    scripts: files.filter(f => !by.some(u => u.file === f)),
+    programs: [...new Set(by.map(u => u.program))].map(program => by.filter(u => u.program === program)),
+  }
+}
+
+/** A run as every notice names it (#3811): "the command that hands <file> to a script". */
+export const runNamed = (files: readonly string[], unknown: readonly HandedUnknown[] = []): string => {
+  const { scripts, programs } = runTakers(files, unknown)
+  const hands = [...(scripts.length ? [`${scripts.join(', ')} to a script`] : []), ...programs.map(of => `${of.map(u => u.file).join(', ')} to ${of[0]?.program}`)]
+  return `the command that hands ${hands.join(', and ')}`
+}
+
+/**
+ * What the mod measured of a run, said to Dan after Claude's own sentence in the question (#3811):
+ * which file goes to what, and that it may be changed, with why that cannot be told. It claims no
+ * more: nothing read says the file is written, and nothing says it is not.
+ */
+export const runSaid = (files: readonly string[], unknown: readonly HandedUnknown[] = []): string => {
+  const { scripts, programs } = runTakers(files, unknown)
+  const it = (n: number) => (n === 1 ? 'it' : 'them')
+  return [
+    ...(scripts.length ? [`A script is handed ${scripts.join(', ')} and may change ${it(scripts.length)}: what a script does with a file cannot be read before it runs.`] : []),
+    ...programs.map(of => `${of[0]?.program} is handed ${of.map(u => u.file).join(', ')} and may change ${it(of.length)}: ${of[0]?.why}.`),
+  ].join(' ')
+}
+
+/** A run that did not go, as the first words of every refusal of one (#3811). */
+export const NOT_RUN = 'Not run'
+
+/**
+ * What a run does, as every refusal of one says it (#3811): "this hands lasting memory (<file>) to a
+ * script, which may write it", or to the program by name with the reader's why. One clause for the
+ * refusal that asks Dan and for those that ask him nothing.
+ */
+export const runWhat = (files: string[], unknown: readonly HandedUnknown[] = []): string => writesWhat(files, [], files, unknown)
+
+/**
+ * What the refusal of a subagent's save or run says of the main session, which alone may make it
+ * (#777): that it asks Dan first, only where the main session's own call is asked about (#4336,
+ * `asked`, as askedAbout answers it). `after` follows who may do it, `will` what the main session
+ * does with what the report carries, and `told` what the main session itself reads after "save it
+ * yourself".
+ */
+export const viaMain = (asked: boolean): { after: string; will: (does: string) => string; told: string } =>
+  asked
+    ? { after: ', after asking Dan; a subagent never asks him', will: () => 'will ask him', told: ', and you will be told how to ask Dan first' }
+    : { after: '', will: does => `can ${does}`, told: '' }
+
+/**
+ * What a subagent is told when its command is a run (#3811): refused and never asked about, as its
+ * save is (#777), and what to carry back so the main session can ask Dan where it would be asked.
+ */
+export const runAgentRefusal = (files: string[], unknown: readonly HandedUnknown[], asked: boolean): string =>
+  `${NOT_RUN}: ${runWhat(files, unknown)}. ${unknownRemedy(files, unknown)}Only the main session may run it${viaMain(asked).after}. ` +
+  `Put the command and ${files.join(', ')} in your final report, and the main session ${viaMain(asked).will('run it')}.`
+
+/** What the main session is told of a run a background loop of Claude Code's tried (#3811): `command` is the command as sent. */
+export const runLoopNote = (files: readonly string[], unknown: readonly HandedUnknown[], command: string, asked: boolean): string =>
+  `A background loop of Claude Code's (the memory writer, or another agent no list names) tried to run ${runNamed(files, unknown)} and was refused, so nothing ran. ` +
+  `The command: ${command}. If it is worth running, run it yourself${viaMain(asked).told}.`
+
+/** What Claude is told when it asks under the id of a run's question that no longer waits (#3811). */
+export const runGone = (id: string): string => `No run is waiting under ${id}: it was answered already, or the session ended. Send the command again, and you will be told how to ask.`
+
+/**
+ * What Claude is told when a run that only hands lasting memory to a script is refused (#3811): ask
+ * Dan the run's own question, and on Run it send the same call again. No word of it is a save's.
+ */
+export const runInstruction = (id: string, files: string[], unknown: readonly HandedUnknown[] = []): string => {
+  const where = files.join(', ')
+  return (
+    `${NOT_RUN} yet: ${runWhat(files, unknown)}, so Dan decides first. ` +
+    unknownRemedy(files, unknown) +
+    `Ask him now with AskUserQuestion: one question, with metadata {"source": "${sourceOf(id)}"}, that names ${where} and says in one plain sentence what the command does and why, never the command or the raw text, ` +
+    `such as "Run <what the command does> on ${files[0]}: <why>?", with the options ${RUN_IT} and ${DO_NOT_RUN}. ` +
+    `If he answers ${RUN_IT}, send this same call again unchanged and it runs once. Until he answers, do not run it any other way.`
+  )
+}
+
 /** The AskUserQuestion `metadata.source` that ties a question to the save it is about. */
 export const sourceOf = (id: string) => `${MOD}:${id}`
 export const saveIdOf = (source: unknown): string | undefined => {
@@ -535,22 +668,25 @@ export const saveIdOf = (source: unknown): string | undefined => {
 // approve nothing: the save was refused and he was asked the identical question again (twice in
 // one session on 2026-11-19). Matching such an answer to a later save was ruled unsafe, since it
 // could approve a save he did not mean, so the question is refused before he is asked instead.
-// Recognised narrowly, by the mod's own answers: a question that names lasting memory (a file, as
-// `mentioned` reads one, or the word) and offers For good or Just this session. Counted over this
-// Mac's session records on 2026-11-21 before it refused anything: 4 of 1,651 pickers with no save id
-// took that shape, each followed by the refused save and the same question with the id; a question
+// Recognised narrowly, by the mod's own answers: a question that names a save still asked about (a
+// lessons file, as `mentioned` reads one) and offers For good or Just this session. Only where
+// `everywhere` is set does a question naming any lasting memory (a file or the word) count, the
+// shape counted over this Mac's session records on 2026-11-21 before it refused anything: 4 of
+// 1,651 pickers with no save id took it, each followed by the refused save and the same question with the id; a question
 // that only names a memory file (35) or says save and memory (10) was as often something else, a
 // choice of route or a question about a file's contents, so neither is refused. Another guard's
 // picker (a source of its own) and a subagent's are never this mod's to refuse.
 const SAVE_ANSWERS = new Set([FOR_GOOD, THIS_SESSION].map(x => x.toLowerCase()))
-export const asksBeforeTheSave = (ask: { questions?: unknown; metadata?: unknown }): boolean => {
+export const asksBeforeTheSave = (ask: { questions?: unknown; metadata?: unknown }, everywhere: boolean): boolean => {
   const source = typeof ask.metadata === 'object' && ask.metadata !== null ? (ask.metadata as { source?: unknown }).source : undefined
   if (source !== undefined && (typeof source !== 'string' || (source !== MOD && !source.startsWith(`${MOD}:`)) || saveIdOf(source) !== undefined)) return false
   const questions = Array.isArray(ask.questions) ? (ask.questions as { question?: unknown; options?: unknown }[]) : []
   return questions.some(q => {
     const text = typeof q?.question === 'string' ? q.question : ''
     const offers = Array.isArray(q?.options) ? (q.options as { label?: unknown }[]) : []
-    return (mentionsAny(text) || /\bmemory\b/i.test(text)) && offers.some(o => typeof o?.label === 'string' && SAVE_ANSWERS.has(o.label.trim().toLowerCase()))
+    // Only a save that is still asked about has a question to waste (#4336): one naming a lessons file.
+    const aboutASave = everywhere ? mentionsAny(text) || /\bmemory\b/i.test(text) : askedAbout({ files: text.match(MENTION) ?? [] }, false)
+    return aboutASave && offers.some(o => typeof o?.label === 'string' && SAVE_ANSWERS.has(o.label.trim().toLowerCase()))
   })
 }
 
@@ -561,10 +697,15 @@ export const askedBeforeSave =
   `Do not ask yet: ${SEND_FIRST} (the Write, Edit or Bash call that writes it). It is refused with the one question to ask him and the metadata "source" that ties his answer to it, and then you ask him once. ` +
   `A lesson entry in LESSONS.md is the exception: it is approved only in the durable lesson check's picker, which its refusal names. ` +
   `A question that is not about saving to memory offers neither ${FOR_GOOD} nor ${THIS_SESSION}.`
+// What the memory section carries (memoryNote): where a lesson entry is approved, and, only while
+// a save to the other places is asked about, to send that save before asking (#3293). With the
+// question switched off (#4336) no session is told to send a save and then ask.
+export const lessonNote = `A lesson entry in LESSONS.md is approved only in the durable lesson check's picker.`
 export const sendFirstNote =
-  `A lesson entry in LESSONS.md is approved only in the durable lesson check's picker. ` +
+  `${lessonNote} ` +
   `Before asking Dan whether to save anything else to lasting memory (the memory folder, MEMORY.md, CLAUDE.md or AGENTS.md), ${SEND_FIRST}. ` +
   `It is refused with the one question to ask him and the metadata "source" that ties his answer to it. A question asked before the save approves nothing, so he would be asked it twice.`
+export const memoryNote = (everywhere: boolean): string => (everywhere ? sendFirstNote : lessonNote)
 
 // The durable lesson check's picker (#867). payload/hooks/durable-lesson-check.sh tells Claude to ask
 // with this `metadata.source` and the rule in `metadata.rule`; its suite holds the two to these names.
@@ -587,15 +728,27 @@ export const lessonsFile = (home: string): string => `${home.replace(/\/$/, '')}
 
 /**
  * The answer Dan gave that made an approval, as he pressed it: For good, the lesson picker's add, or
- * for a removal (#3402) Delete, Move or Empty.
+ * for a removal (#3402) Delete, Move or Empty, or for a run (#3811) Run it.
  */
-export const pressed = (x: AskBeforeSavingApproval): string => (x.removes?.length ? removalWords(x.removes).label : x.lesson !== undefined ? LESSON_ADD : FOR_GOOD)
+export const pressed = (x: AskBeforeSavingApproval): string =>
+  x.removes?.length ? removalWords(x.removes).label : x.run !== undefined ? RUN_IT : x.lesson !== undefined ? LESSON_ADD : FOR_GOOD
 
 /**
  * What an approval was given for, as the words after "for" or "on" (#3402): saving to its files, or
- * deleting, moving or emptying what it removes, so a removal's lapse is never said as a save's.
+ * deleting, moving or emptying what it removes, so a removal's lapse is never said as a save's. Nor
+ * is a run's (#3811): running the command that hands its files to a script.
  */
-export const approvedFor = (x: AskBeforeSavingApproval): string => (x.removes?.length ? `${removalWords(x.removes).doing} ${removedNames(x.removes)}` : `saving to ${x.files.join(', ')}`)
+export const approvedFor = (x: AskBeforeSavingApproval): string =>
+  x.removes?.length ? `${removalWords(x.removes).doing} ${removedNames(x.removes)}` : x.run !== undefined ? `running ${runNamed(x.files, x.run.unknown)}` : `saving to ${x.files.join(', ')}`
+
+/**
+ * Whether an approval is for a command as a whole, a removal's (#3402) or a run's (#3811), so what
+ * is said of it speaks of the command that ran or did not, never of a save.
+ */
+export const forCommand = (x: AskBeforeSavingApproval): boolean => Boolean(x.removes?.length) || x.run !== undefined
+
+/** What did not happen when such a command did not run: nothing was deleted, moved or emptied, or nothing ran. */
+export const nothingDone = (x: AskBeforeSavingApproval): string => (x.removes?.length ? removalWords(x.removes).nothing : 'nothing ran')
 
 /**
  * What Dan reads when an approval's lapse cannot be timed, naming the answer he pressed (lessons
@@ -1648,6 +1801,162 @@ export const EMPTY_IT = 'Empty'
 export const KEEP_IT = 'Keep as is'
 export const REMOVAL_HEADER = 'Memory file'
 
+/**
+ * How long, in all, the looks at the disk that a move's wording rests on may take for one call
+ * (#3478, the third fix round). Chosen, not measured: a look answers in well under a millisecond on
+ * a local disk, a hook has 10 seconds, and what follows a look that ran out of time (the question
+ * main asks, read again from the start) needs most of them. That reading has the rest of LOOKS_MS,
+ * which this is inside.
+ */
+export const MOVE_LOOK_MS = 2000
+
+/**
+ * How long, in all, the looks one hook makes for a Bash call may take (#3478, the fifth fix round):
+ * every look at the disk, at git and at the environment that judging the call needs, the move's own
+ * (MOVE_LOOK_MS, inside this) and the reading that follows them alike. Past it the call is asked
+ * about from its words alone (removalsUnseen, and the files the words name), never passed. Chosen,
+ * not measured: on a disk that answers the whole reading is a few looks and a few short processes,
+ * and a hook has 10 seconds. The reading from the words that follows has WORDS_MS of its own, and
+ * a look that fails has the hook judge the call once more from the start (its catch), so the
+ * longest a hook can take is two of these and WORDS_MS: 7 seconds.
+ */
+export const LOOKS_MS = 3000
+
+/** How long the reading from the words alone may take, once the looks ran out of time. It asks the disk nothing. */
+export const WORDS_MS = 1000
+
+/** Why a call was read from its words alone, as Dan and Claude read it. */
+export const NO_ANSWER = { message: 'the disk did not answer in time' }
+
+/**
+ * The commands that may stand beside a move of lasting memory without changing how it is worded
+ * (#3478, the third fix round): each can remove, move, empty or write over no file, wherever its
+ * words point and whatever options it is given. The whole list, in this one place, and short on
+ * purpose. It never decides whether Dan is asked: a command off it gets the question main asks (a
+ * pattern moved away is asked about as a deletion), so adding a name here can only change which of
+ * two wordings a question has, and a name belongs here only if no form of it can destroy a file.
+ * Not here, each for a form that can: mv (a second one can replace what the first moved), cp but
+ * for the one form `moveAlone` reads, touch and printf (bash's `printf -v` sets a variable), `[[`
+ * (its arithmetic can set one), and every program that only reads but has an option that writes.
+ */
+export const CHANGES_NO_FILE: ReadonlySet<string> = new Set(['mkdir', 'ls', 'echo', 'cd', 'pwd', 'test', '[', 'true'])
+
+// What `pipeline` may say of a command that stands beside such a move: its words, and how they were
+// quoted. Anything else it says (a pipe feeding it, a heredoc, a setting it is run with, a runner it
+// is behind, a substitution, text that cannot be read) is more than a plain command.
+const PLAIN_SAID: ReadonlySet<string> = new Set(['words', 'literal', 'unexpanded', 'splits'])
+// The options of mv this reads: replace or not, say what it does, and GNU's folder first.
+const MV_OPTION = /^(?:-[finv]+|-t|--target-directory(?:=.*)?|--force|--interactive|--no-clobber|--verbose|--)$/
+// A path that climbs: the reader folds `..` away in the words, and the disk does not where a folder
+// on the way is a link, so the two can name different places.
+const CLIMBS = /(?:^|\/)\.\.(?:\/|$)/
+// A word that opens with home as the shell writes it: ~, $HOME or ${HOME}, alone or before a slash.
+const FROM_HOME = /^(?:~|\$HOME|\$\{HOME\})(?:\/|$)/
+// A ~ the shell may leave as text, one right after a quote or right before one (measured in bash
+// 3.2.57 and zsh 5.9: "~/x" and '~/x' are text to both, ~"/x" to bash), which mod-kit's reader
+// places at home all the same. Read from the whole text, so any word it could be loses the wording.
+const QUOTED_TILDE = /["']~|~["']/
+// Text in which a command that fails stops every command after it: nothing joins its commands but
+// `&&` (no `;`, no new line, no `||`), and no `!` turns a failure into a success. Measured in both
+// shells: `cd <no such folder> && mv` runs no mv, and `! cd <no such folder> && mv` runs it.
+const stopsAtAFailure = (command: string): boolean => !/[;\n!]|\|\|/.test(command)
+const noSlash = (word: string): string => word.replace(/\/+$/, '') || '/'
+type Said = { words: readonly string[]; unexpanded?: readonly boolean[] }
+// Whether a command's word says where it is whatever folder the command stands in: it opens at the
+// root, or at home with a ~ or a $ the shell expands (in single quotes a $ is text, and the word is
+// a name in the folder the command stands in).
+const fromRoot = (c: Said, at: number): boolean => {
+  const word = c.words[at] ?? ''
+  return word.startsWith('/') || (FROM_HOME.test(word) && c.unexpanded?.[at] !== true)
+}
+
+/**
+ * Whether a Bash call's text is commands one after another and nothing more: no backtick, no
+ * parenthesis (a substitution, a subshell, a function, a zsh pattern that runs code), no `<` or `>`
+ * (a redirect, a heredoc), no backslash, no `&` or `|` but doubled (a job left running, a pipe), and
+ * no `$` but before a plain name. Read from the text itself, quoted or not, so a quoted one counts
+ * too: the side that words fewer commands as a move.
+ */
+const plainText = (command: string): boolean => !/[`()<>\\]/.test(command) && !/[&|]/.test(command.replace(/&&|\|\|/g, '')) && !/\$(?![A-Za-z_][A-Za-z0-9_]*|\{[A-Za-z_][A-Za-z0-9_]*\})/.test(command)
+
+/** What `moveAlone` leaves to ask the disk: the folders a plain mkdir makes before the mv, as written, and where each copy before it lands, as written. */
+export type MoveAlone = { made: string[]; copies: string[] }
+
+/**
+ * Whether a mv in this command may be worded as a move (#3478, the third fix round), read from the
+ * command's text and from its commands as mod-kit's `pipeline` gives them, in order, assignments
+ * included. Three reviews each found a deletion still said to be a move that "can be moved back",
+ * each time by a new way for a later command to reach the place the files landed (the folder
+ * removed, another spelling, /tmp against /private/tmp, a link, a path climbing out of a link with
+ * `..`, another case of a name). Comparing where two paths lead cannot be finished, so it no longer
+ * decides this. The rule is the other way round: it is a move only when the command can be shown to
+ * hold nothing that could take a file away, which is when all of this holds:
+ * - its text is plain commands one after another (`plainText`);
+ * - every command is said by `pipeline` in its words alone (`PLAIN_SAID`), no word climbs with `..`,
+ *   and there is exactly one mv, typed as `mv`, with only the options this reads;
+ * - every other command is on `CHANGES_NO_FILE`, typed by that name; or, before the mv only, is
+ *   `cp` of one file to one place (options -p, -n and -v), which the caller then shows to be a
+ *   place where nothing is, so the copy makes a new file and replaces none.
+ * So a loop, a condition, a group, a function, a trap, an alias, a setting and a program nobody
+ * knows each make it not plain, by the word that opens, closes or names it. Undefined when it is
+ * not; otherwise what is left to ask the disk.
+ *
+ * And each word of the mv, of a copy and of a mkdir must be one the reader places where the shell
+ * does (the fourth review). A word from the root (`fromRoot`) is. A word that is not is read in the
+ * folder the command stands in, which is certain only where no cd stands before the mv, or where
+ * every cd before it is `cd` and one word from the root (no option, no second word, no `-`, no name
+ * CDPATH could find elsewhere) in a text where a command that fails stops the rest
+ * (`stopsAtAFailure`). Otherwise a cd that failed, or went elsewhere, leaves the mv running in
+ * another folder, on the files of the same name there. Three more words the shell places elsewhere
+ * than the reader: a ~ it leaves as text (`QUOTED_TILDE`, and one after an option's `=`), and a
+ * word opening with `=`, which zsh makes the path of a program. A folder a mkdir makes under a word
+ * not from the root counts only where no cd at all stands before the mv, as before.
+ */
+export const moveAlone = (command: string, cmds: readonly Said[]): MoveAlone | undefined => {
+  if (!plainText(command) || QUOTED_TILDE.test(command)) return undefined
+  const made: { word: string; rooted: boolean }[] = []
+  const copies: string[] = []
+  let moves = 0
+  // The cds before the mv, whether each is one word from the root, and whether a word of the mv
+  // or of a copy is not from the root.
+  let cds = 0
+  let cdsPlain = true
+  let loose = false
+  for (const c of cmds) {
+    const [name, ...rest] = c.words
+    if (name === undefined || Object.keys(c).some(k => !PLAIN_SAID.has(k)) || c.words.some(w => CLIMBS.test(w))) return undefined
+    const options = rest.filter(w => w.startsWith('-'))
+    const operands = c.words.flatMap((word, at) => (at === 0 || word.startsWith('-') ? [] : [{ word, rooted: fromRoot(c, at) }]))
+    const places = name === 'mv' || name === 'cp' || name === 'mkdir'
+    if (places && operands.some(o => o.word.startsWith('='))) return undefined
+    if (name === 'mv') {
+      if (++moves > 1 || options.some(o => !MV_OPTION.test(o))) return undefined
+      // The folder given as --target-directory=<folder>: a word of the mv too, and a ~ there is text.
+      for (const [at, word] of c.words.entries()) {
+        const given = /^--target-directory=(.*)$/.exec(word)?.[1]
+        if (given === undefined) continue
+        if (/^[~=]/.test(given)) return undefined
+        if (!fromRoot({ words: [given], unexpanded: [c.unexpanded?.[at] === true] }, 0)) loose = true
+      }
+      if (operands.some(o => !o.rooted)) loose = true
+    } else if (name === 'cp') {
+      if (moves || operands.length !== 2 || options.some(o => !/^-[pnv]+$/.test(o)) || operands.some(o => /[*?[\]{}]/.test(o.word))) return undefined
+      if (operands.some(o => !o.rooted)) loose = true
+      copies.push((operands[1] as { word: string }).word)
+    } else if (!CHANGES_NO_FILE.has(name)) return undefined
+    else if (!moves && name === 'cd') {
+      cds++
+      if (rest.length !== 1 || !fromRoot(c, 1)) cdsPlain = false
+    } else if (!moves && name === 'mkdir' && options.every(o => /^-[pv]+$/.test(o))) made.push(...operands.map(o => ({ word: noSlash(o.word), rooted: o.rooted })))
+  }
+  if (moves !== 1) return undefined
+  if (loose && cds && !(cdsPlain && stopsAtAFailure(command))) return undefined
+  return { made: made.filter(m => !cds || m.rooted).map(m => m.word), copies }
+}
+
+/** Whether a folder a move goes into, as the reader wrote it, is one a plain mkdir earlier in the command makes: the same text, a trailing slash aside. */
+export const madeFirst = (alone: MoveAlone, to: string): boolean => alone.made.includes(noSlash(to))
+
 /** Whether a change the write reader reports takes lasting memory away: a removal, or a file emptied in place. */
 export const takesAway = (does: string): boolean => does === 'remove' || does === 'truncate'
 
@@ -1656,7 +1965,9 @@ export const takesAway = (does: string): boolean => does === 'remove' || does ==
  * `path` is where to look for it and what to ask git about (the folder, for a pattern), `toPath`
  * where a move puts it, and `holds`, on a folder taken whole that is not itself lasting memory, the
  * lasting memory that may be under it: each path in `paths`, and each project's memory folder under
- * `projects`. `tree` says it may be a folder, which only the disk can say.
+ * `projects`. `tree` says it may be a folder, which only the disk can say. On a move (#3478), `into`
+ * says `to` is a folder it lands inside under its own name, and `onto` that it is one name the
+ * words move it onto, which is such a folder only if the disk says so.
  */
 export type RemovalCandidate = {
   file: string
@@ -1664,6 +1975,12 @@ export type RemovalCandidate = {
   how: 'delete' | 'move' | 'empty'
   to?: string
   toPath?: string
+  into?: true
+  onto?: true
+  /** The mv was told to replace nothing (-n) and given neither -f nor -i, so a file already where this one goes is kept. */
+  keeps?: true
+  /** A deletion only: where the command would put the file, as Dan reads it, when another source of the same mv or cp may land on the same name there (#3505). */
+  sharedAt?: string
   tree?: true
   names?: string[]
   pattern?: true
@@ -1676,16 +1993,96 @@ const lastPart = (p: string): string => p.replace(/\/+$/, '').split('/').pop() ?
 /**
  * Whether a shell pattern may match a name, ignoring case (find's -iname does, and asking is the
  * harmless side). A pattern this does not read (a brace, a backslash, anything a RegExp refuses) may
- * match anything.
+ * match anything. So may one of more than four stars (#3478, the second fix round): a search for
+ * such a pattern can try every way of sharing a name out between its stars, work that grows with
+ * each star and with the length of a name read off the disk. Chosen, not measured.
  */
 export const patternMayMatch = (pattern: string, name: string): boolean => {
   if (/[{}\\]/.test(pattern)) return true
+  const stars = pattern.replace(/\*+/g, '*')
+  if (stars.split('*').length - 1 > 4) return true
   try {
-    const re = pattern.replace(/[.+^$()|]/g, '\\$&').replace(/\[!/g, '[^').replace(/\*/g, '.*').replace(/\?/g, '.')
+    const re = stars.replace(/[.+^$()|]/g, '\\$&').replace(/\[!/g, '[^').replace(/\*/g, '.*').replace(/\?/g, '.')
     return new RegExp(`^${re}$`, 'i').test(name)
   } catch {
     return true
   }
+}
+
+// A brace list as the shell reads it: each alternative a pattern of its own, lists side by side
+// multiplied out. One this does not split (nested, a range, a single alternative, a backslash) is
+// handed on whole.
+//
+// The names are counted before any is made, and past MAX_BRACE_NAMES none is (#3478, the second fix
+// round). Multiplied out with no limit, six lists of ten are a million names, each then tried
+// against every name the two folders share: 2.3 seconds for one shared name and ten times that for
+// each further list (measured with bun on 2026-11-23, an idle Mac), where a hook has 10 seconds and
+// one cut at its budget lets the command run unasked. At 256 names, 200 shared names cost about 10
+// milliseconds (the middle of seven samples with bun on 2026-11-23, at a load average of 10 on 12
+// cores), so the bound stays far inside the budget on a loaded Mac, and a list of every note in a
+// folder by name still fits.
+export const MAX_BRACE_NAMES = 256
+
+/**
+ * How many names a brace pattern may be multiplied out into: the product of every list the shell
+ * would split, read in one pass, and no further once it passes MAX_BRACE_NAMES (so what it returns
+ * past the bound is only that it is past it). It can count a list `braceAlternatives` would hand on
+ * whole, which only ever errs toward not multiplying out.
+ */
+export const braceNames = (pattern: string): number => {
+  let names = 1
+  for (const m of pattern.matchAll(/\{([^{}\\]*)\}/g)) {
+    const list = m[1] ?? ''
+    if (!list.includes(',') || list.includes('..')) continue
+    names *= list.split(',').length
+    if (names > MAX_BRACE_NAMES) break
+  }
+  return names
+}
+
+/** A brace pattern multiplied out, or null where that would be more than MAX_BRACE_NAMES names. */
+export const braceAlternatives = (pattern: string): string[] | null => {
+  if (braceNames(pattern) > MAX_BRACE_NAMES) return null
+  const out = (p: string): string[] => {
+    const m = /^([^{}\\]*)\{([^{}\\]*)\}(.*)$/.exec(p)
+    const list = m?.[2] ?? ''
+    if (!m || !list.includes(',') || list.includes('..')) return [p]
+    return list.split(',').flatMap(alt => out(`${m[1] ?? ''}${alt}${m[3] ?? ''}`))
+  }
+  return out(pattern)
+}
+
+/**
+ * The names a move of `pattern` into a folder would replace there (#3478): each name in `from`, the
+ * folder the pattern is matched in, that it can match and that `there`, the folder it goes into,
+ * also holds. A brace list is split first, since patternMayMatch takes a brace as matching anything
+ * and every name the two folders share would then count as replaced. A pattern neither reads is
+ * left matching anything, which errs toward saying a file is replaced (L648).
+ *
+ * Two names are one where they differ only by letter case or by the Unicode form of an accent (the
+ * fourth review), on every disk: this Mac's holds `Notes.md` and `notes.md` as one file (measured:
+ * `mv src/*.md arch2/` put src/Notes.md over arch2/notes.md), and on a disk that tells them apart
+ * the fold can only say "replacing" of a file that stays, the harmless side.
+ */
+export const replacedBy = (pattern: string, from: readonly string[], there: readonly string[]): string[] => {
+  const alternatives = [...new Set((braceAlternatives(pattern) ?? [pattern]).flatMap(bothForms))]
+  const held = new Set(there.flatMap(foldedName))
+  return from.filter(n => foldedName(n).some(f => held.has(f)) && bothForms(n).some(form => alternatives.some(p => patternMayMatch(p, form))))
+}
+// A name or a pattern as written and in each Unicode form, once each: a name with no accent is
+// one text, so it costs what it did before the forms were tried.
+const bothForms = (text: string): string[] => [...new Set([text, text.normalize('NFC'), text.normalize('NFD')])]
+// A file name as a disk that ignores letter case and the Unicode form of an accent compares it:
+// decomposed, then in small letters and in capitals, either of which may be what two names share.
+// The capitals do not fold too far (#3505): this Mac's APFS disk keeps a sharp s and SS, a long s
+// and s, a final sigma and a capital one, and the ff ligature and FF each as one file (measured
+// 2026-11-23, each pair made in a scratch folder), and small letters alone keep every one of those
+// apart. Of the pairs tried, one the disk keeps apart is taken as one name here, a dotless i and I,
+// which can only add "replacing" to a question. mod-kit's reader compares two sources of one mv or
+// cp by the same rule (sharesName in its writes.ts).
+const foldedName = (name: string): string[] => {
+  const form = name.normalize('NFD')
+  return [form.toLowerCase().normalize('NFD'), form.toUpperCase().normalize('NFD')]
 }
 
 /**
@@ -1708,7 +2105,11 @@ const homeMemoryUnder = (abs: string, home: string): { paths: string[]; projects
  * where the call is judged. A file named by its path, or through a variable, is judged exactly as a
  * write of it is (lastingFiles, so a target the words cannot name is guessed at from what the
  * command mentions, and said as a guess). A removal is a move when the same command brings the file
- * to another place (mv, or a copy it then removes): `to` is that place.
+ * to another place (mv, or a copy it then removes): `to` is that place. Where no path names what a
+ * mv takes (a pattern, a variable), no write carries it as a source, so where it goes is read from
+ * the removal itself (#3478): until then such a move read as a deletion. The reader marks it only
+ * for a mv, and only where the command, read whole, leaves the file where that mv put it
+ * (mod-kit's settleMoves): with the mark off, a pattern is the deletion it was before.
  */
 export const removalCandidates = async (w: Writes, home: string, inCheckout: InCheckout, command: string, isSet: IsSet = ALWAYS_SET, read: MentionRead = {}): Promise<RemovalCandidate[]> => {
   const out: RemovalCandidate[] = []
@@ -1719,9 +2120,42 @@ export const removalCandidates = async (w: Writes, home: string, inCheckout: InC
   const changes = w.changes ?? []
   for (const c of [...changes.filter(x => x.does === 'remove'), ...changes.filter(x => x.does === 'truncate')]) {
     const emptied = c.does === 'truncate'
-    const dest = emptied ? undefined : w.files.find(f => f.sources?.some(s => (c.path ? s === c.path : lastPart(s) === lastPart(c.word))))
-    const to = dest === undefined ? undefined : dest.path ? display(dest.path, home) : dest.word
-    const base = { how: emptied ? ('empty' as const) : dest === undefined ? ('delete' as const) : ('move' as const), ...(to !== undefined ? { to } : {}), ...(dest?.path ? { toPath: dest.path } : {}) }
+    // Never a write another source of the same mv or cp may also land on (#3505, the reader's
+    // `shared`): one of the two replaces the other there, which of them rests on their order and
+    // on the disk, so it is no place the file can be said to go. With no other place it goes, it
+    // is the deletion main asks about, the worse of the two readings, and never a move that "can
+    // be moved back". A mv -n loses neither file and is said the same, the harmless side to be
+    // wrong on.
+    const lands = (f: Writes['files'][number]): boolean => !!f.sources?.some(s => (c.path ? s === c.path : lastPart(s) === lastPart(c.word)))
+    const dest = emptied ? undefined : w.files.find(f => !f.shared && lands(f))
+    // The shared place itself is kept for the question to name (#3505, the loss named): a deletion's
+    // words alone gave no reason why a command that says mv deletes. It is said only where no other
+    // place stands for the file to be had back from.
+    const shared = emptied || dest !== undefined ? undefined : w.files.find(f => f.shared === true && lands(f))
+    // A write that names it as a source says where it lands; failing that, its own mv does. Never
+    // for a brace pattern of more names than are multiplied out (MAX_BRACE_NAMES): what it would
+    // replace where it lands cannot be worked out inside a hook's time, so it is the deletion it
+    // was before the reader said where a pattern goes.
+    const moved = emptied || dest !== undefined || (!c.path && braceNames(lastPart(c.word)) > MAX_BRACE_NAMES) ? undefined : c.to
+    const at = dest ?? moved
+    const to = at === undefined ? undefined : at.path ? display(at.path, home) : at.word
+    const base = {
+      how: emptied ? ('empty' as const) : at === undefined ? ('delete' as const) : ('move' as const),
+      ...(to !== undefined ? { to } : {}),
+      ...(at?.path ? { toPath: at.path } : {}),
+      ...(moved?.into ? { into: true as const } : {}),
+      // Onto one name, the disk is asked whether that name is a folder the file lands inside, and
+      // the path it has in there is then taken as the move's own. That is done only on the reader's
+      // word that the command leaves the file where its mv put it (`c.to`, #3478's fix round):
+      // without it (a copy the command then removes, or a mv the rest of the command may undo) the
+      // move is said as it was before, by the name the words give, so a write inside that folder is
+      // still a save of its own that one question cannot cover.
+      ...(!emptied && c.to !== undefined && !c.to.into ? { onto: true as const } : {}),
+      // A mv told to replace nothing (-n, with neither -f nor -i): a file already where this one goes is kept, never replaced.
+      ...(!emptied && at !== undefined && c.to?.keeps ? { keeps: true as const } : {}),
+      // Only for a file a path names: a pattern and a guess have no one place they are sent to.
+      ...(at === undefined && shared !== undefined && c.path !== undefined ? { sharedAt: shared.path ? display(shared.path, home) : shared.word } : {}),
+    }
     // A pattern, in the folder it lands in: every file it matches in a folder of lasting memory, or
     // the lasting memory files by name that it may match anywhere else.
     if (!c.path && c.folder) {
@@ -1772,7 +2206,35 @@ export const removalCandidates = async (w: Writes, home: string, inCheckout: InC
 }
 
 type Removal = AskBeforeSavingRemoval
-const allMoves = (removes: readonly Removal[]): boolean => removes.length > 0 && removes.every(r => r.how === 'move')
+
+/**
+ * The removals a command's words would make, said with nothing asked of the disk (#3478, the fifth
+ * fix round): what is asked about when the looks ran out of time (LOOKS_MS). Every candidate
+ * stands, since none can be shown to be absent. A move is said as a deletion, with no place it
+ * goes: whether the file arrives there could not be looked at, so "can be moved back" is never
+ * said of it. An emptying stays one. Each says that what git holds could not be read, and why, so
+ * the question tells Dan to take it that the file cannot be got back. A folder taken whole is said
+ * by the lasting memory its path says it may hold, never by a list read off the disk, and whether
+ * a path is itself a folder is left unsaid.
+ */
+export const removalsUnseen = (candidates: readonly RemovalCandidate[], home: string): Removal[] =>
+  candidates.map(c => {
+    const holds = c.holds ? [...c.holds.paths.map(p => display(p, home)), ...(c.holds.projects !== undefined ? [`any memory folder under ${display(c.holds.projects, home)}`] : [])] : []
+    return {
+      file: c.file,
+      how: c.how === 'empty' ? ('empty' as const) : ('delete' as const),
+      ...(c.pattern ? { pattern: true as const } : {}),
+      ...(c.names ? { names: c.names } : {}),
+      ...(holds.length ? { holds } : {}),
+      ...(c.guessed ? { guessed: true as const } : {}),
+      // Read from the words alone, as the rest of this is: where the command sends it, and that another of its files may land there (#3505).
+      ...(c.how === 'delete' && c.sharedAt !== undefined ? { sharedAt: c.sharedAt } : {}),
+      back: 'unknown' as const,
+      why: NO_ANSWER.message,
+    }
+  })
+
+const allMoves =(removes: readonly Removal[]): boolean => removes.length > 0 && removes.every(r => r.how === 'move')
 const allEmptied = (removes: readonly Removal[]): boolean => removes.length > 0 && removes.every(r => r.how === 'empty')
 // `does` and `may` are what the command does to lasting memory, as a fact and as a guess; `takes` what
 // it does to a file its words do not name; `kept` and `press` the two answers' descriptions.
@@ -1790,7 +2252,44 @@ export const removalWords = (removes: readonly Removal[]): typeof DELETE_WORDS |
 export const removedNames = (removes: readonly Removal[]): string => removes.map(r => r.file).join(', ')
 
 const heldSaid = (r: Removal): string => `${(r.holds ?? []).join(', ')}${r.more ? ' and others' : ''}`
-const withWhere = (r: Removal): string => (r.how === 'move' && r.to !== undefined ? `${r.file}, to ${r.to}` : r.holds?.length ? `${r.file}, which holds ${heldSaid(r)}` : r.file)
+
+/**
+ * The path a file has once a move has put it inside the folder `to` under its own name (#3478).
+ * The one place this is worked out, for what Dan reads and for which save is the move's own.
+ */
+const insideTo = (r: Removal): string => `${(r.to ?? '').replace(/\/+$/, '')}/${lastPart(r.file)}`
+
+/**
+ * The one path a moved file ends up at, as Dan reads it (#3478): `to` itself, or its new path
+ * inside the folder `to`. Undefined where no one path can be said: the words do not say where it
+ * goes, or what goes into the folder is a pattern or a guess, which is said by the folder instead.
+ */
+const landsAt = (r: Removal): string | undefined => (r.to === undefined ? undefined : !r.into ? r.to : r.pattern || r.guessed ? undefined : insideTo(r))
+
+// A move as a list says it, `link` between the file and where it goes: "to" a path, "into" a folder.
+const movedSaid = (r: Removal, link: string): string => {
+  const at = landsAt(r)
+  return at !== undefined ? `${r.file}${link}to ${at}` : r.to !== undefined ? `${r.file}${link}into ${r.to}` : r.file
+}
+const withWhere = (r: Removal): string => (r.how === 'move' && r.to !== undefined ? movedSaid(r, ', ') : r.holds?.length ? `${r.file}, which holds ${heldSaid(r)}` : r.file)
+
+/**
+ * Whether a removal is a deletion of a file the command sends onto a name another of its sources
+ * may also land on (#3505). The one test of it, for what Dan reads and what Claude is told.
+ */
+const sentOntoAShared = (r: Removal): r is Removal & { sharedAt: string } => r.how === 'delete' && r.sharedAt !== undefined
+
+/**
+ * Why a command that moves or copies a file is asked about as a deletion (#3505), as the question
+ * says it. Measured on macOS on 2026-11-25, each command run once in a scratch folder: of two
+ * sources of one mv or cp whose names are the same, or differ only by letter case, the one named
+ * last is the one kept at that name, and `mv -n` keeps the first there and leaves the second where
+ * it was. On a disk that tells such names apart both are kept, and a pattern may match no such
+ * name. So the sentence claims what holds in all of them: only one of the two is kept at the name,
+ * and this file may be the one lost. It never says the file can be moved back.
+ */
+const sentWhere = (r: Removal & { sharedAt: string }, one: boolean): string =>
+  `The command sends ${one ? 'it' : r.file} to ${r.sharedAt}, and another file the same command names may land on that name too. Only one of the two would be kept there, so ${one ? 'this file' : r.file} may be lost.`
 
 /**
  * What a refused removal does, as every refusal says it: the files, where a move puts each, and for
@@ -1817,12 +2316,18 @@ export const removalInstruction = (id: string, removes: readonly Removal[]): str
   const w = removalWords(removes)
   const names = removes.map(r => r.file)
   const guessed = removes.filter(r => r.guessed).map(r => r.file)
+  // A command that moves or copies, asked about as a deletion (#3505): Claude is told why, or the
+  // refusal reads as a mistake about a command that says mv.
+  const sent = removes.filter(sentOntoAShared)
   return (
     `${w.not} yet: ${removesWhat(removes)}, so Dan decides first. ` +
+    sent.map(r => `The command sends ${r.file} to ${r.sharedAt}, and another file it names may land on that name too, so only one of the two would be kept there. `).join('') +
     (guessed.length ? `If it only quotes ${guessed.join(', ')} as text and removes another file, spell that file's path out in the command, with no variable in it. ` : '') +
     `Ask him now with AskUserQuestion: one question, with metadata {"source": "${sourceOf(id)}"}, that names ${names.join(', ')} and says in one plain sentence why ${names.length > 1 ? 'they' : 'it'} ${w.why}, never the command, ` +
     `such as "${w.lead} ${names[0]}: <why>?", with the options ${KEEP_IT} and ${w.label}. ` +
-    `${allMoves(removes) ? 'Where it goes' : 'Whether git can bring it back'} is added to your question as it is read then, so leave that out. ` +
+    (sent.length
+      ? 'Why it may be lost, and whether git can bring it back, are added to your question as they are read then, so leave them out. '
+      : `${allMoves(removes) ? 'Where it goes' : 'Whether git can bring it back'} is added to your question as it is read then, so leave that out. `) +
     `If he answers ${w.label}, send this same call again unchanged and it runs. Until he answers, do not ${w.other} it any other way.`
   )
 }
@@ -1830,11 +2335,41 @@ export const removalInstruction = (id: string, removes: readonly Removal[]): str
 /** The removal's answers, the one that changes nothing first (L609), each with what it does. */
 export const removalOptions = (removes: readonly Removal[]) => {
   const w = removalWords(removes)
-  const what = allMoves(removes) ? removes.map(r => (r.to !== undefined ? `${r.file} to ${r.to}` : r.file)).join(', ') : removedNames(removes)
+  // A file that stays where it is (a mv -n onto a name already taken) is not said to move there:
+  // the question above the answers says it stays, and the two must agree.
+  const moves = (r: Removal): string => {
+    const at = landsAt(r)
+    return r.stays && at !== undefined ? `${r.file} nowhere, since a file is at ${at} already` : movedSaid(r, ' ')
+  }
+  const what = allMoves(removes) ? removes.map(moves).join(', ') : removedNames(removes)
   return [
     { label: KEEP_IT, description: w.kept },
     { label: w.label, description: `${w.press} ${what}` },
   ]
+}
+
+/**
+ * Where a move puts one removal, as the question says it, and what happens to a file already
+ * there: said only as measured (L11), so a place that could not be looked at says so (`unseen`)
+ * and never "can be moved back". A file with one path to land at is said by that path, a trailing
+ * slash on the folder or none (#3478). A pattern or a guess has no one path, so it is said by the
+ * folder, and "each" stands for every file the pattern matches.
+ */
+const movedWhere = (r: Removal, one: boolean): string => {
+  const it = one ? 'it' : r.file
+  const It = one ? 'It' : r.file
+  if (r.to === undefined) return `Where ${it} goes could not be read from the command.`
+  const at = landsAt(r)
+  if (at !== undefined) {
+    if (r.unseen) return `${It} goes to ${at}. Whether a file is already there could not be read.`
+    if (r.stays) return `${It} stays where it is: a file is at ${at} already, and mv -n replaces nothing.`
+    return r.replaces ? `${It} goes to ${at}, replacing the file that is there now.` : `${It} goes to ${at}, and can be moved back.`
+  }
+  const each = r.pattern ? (one ? 'Each' : `Each file ${r.file} matches`) : It
+  const goes = `${each} goes into the folder ${r.to}`
+  if (r.unseen) return `${goes}. Whether a file of the same name is already there could not be read.`
+  if (r.stays) return `${goes} and can be moved back, but for one whose name a file there already has: that one stays where it is, since mv -n replaces nothing.`
+  return r.replaces ? `${goes}, replacing a file of the same name that is there now.` : `${goes}, and can be moved back.`
 }
 
 /**
@@ -1857,7 +2392,8 @@ export const removalSaid = (removes: readonly Removal[]): string => {
       if (r.names?.length) parts.push(`Only what is named ${r.names.join(' and ')} under ${it} goes.`)
       // Emptied in place: the file is still there afterwards, which a deletion's words would not say.
       if (r.how === 'empty') parts.push(`${one ? 'The file' : r.file} stays, and what is in it is cut short or wiped.`)
-      if (r.how === 'move') parts.push(r.to === undefined ? `Where ${it} goes could not be read from the command.` : r.replaces ? `${It} goes to ${r.to}, replacing the file that is there now.` : `${It} goes to ${r.to}, and can be moved back.`)
+      if (sentOntoAShared(r)) parts.push(sentWhere(r, one))
+      if (r.how === 'move') parts.push(movedWhere(r, one))
       else if (r.back === 'git') parts.push(`Git holds ${it} unchanged, so it can be restored from git.`)
       else if (r.back === 'changed') parts.push(`Git holds an older version of ${it}, so the changes since its last commit cannot be got back.`)
       else if (r.back === 'none') parts.push(`Git does not hold ${it}, so once ${r.how === 'empty' ? 'emptied' : 'deleted'} it cannot be got back from git.`)
@@ -1873,12 +2409,16 @@ const sameRemoval = (y: Removal, r: Removal): boolean =>
   y.file === r.file &&
   y.how === r.how &&
   y.to === r.to &&
+  y.into === r.into &&
   y.back === r.back &&
   y.replaces === r.replaces &&
+  y.stays === r.stays &&
+  y.unseen === r.unseen &&
   y.folder === r.folder &&
   y.pattern === r.pattern &&
   y.guessed === r.guessed &&
   y.more === r.more &&
+  y.sharedAt === r.sharedAt &&
   sameList(y.holds, r.holds) &&
   sameList(y.names, r.names)
 
@@ -1915,10 +2455,12 @@ const severalWays = (removes: readonly Removal[]): boolean => new Set(removes.ma
  * What a command is refused with when one question cannot cover it (#3402): it removes lasting
  * memory and also writes lasting memory that is not where a move lands, or it takes files away in
  * more than one way (one deleted, another moved or emptied). No question waits: each part is asked
- * about when it is sent by itself.
+ * about when it is sent by itself. `savesAsked` is whether the main session is asked about what it
+ * writes (#4336, askedAbout): where it is not, only what it takes away is said to be asked about.
  */
-export const splitRefusal = (removes: readonly Removal[], saves: readonly string[]): string =>
-  `Not run: this command ${splitSaid(removes, saves)}. Dan is asked about each by itself, since one answer cannot cover both. Send each as a command of its own.`
+export const splitRefusal = (removes: readonly Removal[], saves: readonly string[], savesAsked: boolean): string =>
+  `Not run: this command ${splitSaid(removes, saves)}. Dan is asked about ${eachAsked(saves, savesAsked)}, since one answer cannot cover both. Send each as a command of its own.`
+const eachAsked = (saves: readonly string[], savesAsked: boolean): string => (saves.length && !savesAsked ? 'what it takes away by itself' : 'each by itself')
 
 /**
  * Whether one question can cover a command that removes lasting memory (#3402): undefined when it
@@ -1928,7 +2470,10 @@ export const splitRefusal = (removes: readonly Removal[], saves: readonly string
  * from the disk both times and can differ (lessons review of #3430).
  */
 export const splitBy = (removes: readonly Removal[], files: readonly string[]): string[] | undefined => {
-  const lands = removes.flatMap(r => (r.how === 'move' && r.to !== undefined ? [r.to] : []))
+  // Where a move lands: `to` as the reader names it, and for one into a folder also its own name
+  // inside that folder, which is how the reader names the write of a pattern (#3478). A guess names
+  // no file for certain, so nothing inside the folder is taken as its landing place.
+  const lands = removes.flatMap(r => (r.how === 'move' && r.to !== undefined ? [r.to, ...(r.into && !r.guessed ? [insideTo(r)] : [])] : []))
   const others = files.filter(f => !lands.includes(f))
   return others.length || severalWays(removes) ? others : undefined
 }
@@ -1938,9 +2483,9 @@ export const splitBy = (removes: readonly Removal[], files: readonly string[]): 
  * question covers (lessons review of #3430): a file its other half takes away has arrived, or what
  * it applies has come to name lasting memory. Dan is not asked, and the waiting question is gone.
  */
-export const splitAtAnswer = (id: string, removes: readonly Removal[], saves: readonly string[]): string =>
+export const splitAtAnswer = (id: string, removes: readonly Removal[], saves: readonly string[], savesAsked: boolean): string =>
   `Dan is not asked: read again now, this command ${splitSaid(removes, saves)}, which it did not when it was first sent. ` +
-  `One answer cannot cover both, so nothing waits under ${id} any more. Send each as a command of its own, and he is asked about each by itself.`
+  `One answer cannot cover both, so nothing waits under ${id} any more. Send each as a command of its own, and he is asked about ${eachAsked(saves, savesAsked)}.`
 
 /**
  * The same, where the command has come to write the lessons file by shell, which no question

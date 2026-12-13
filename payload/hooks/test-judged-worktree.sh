@@ -207,6 +207,9 @@ chmod +x "$DC_ROOT/bin/gh"
 export GH_MERGED="$DC_ROOT/merged.tsv"; : > "$GH_MERGED"
 # The Mac's own sleep record and session registry are never read (#2943).
 export CLAUDE_SLEEP_RECORD="$DC_ROOT/sleep/current.json" CLAUDE_SESSION_REGISTRY_DIR="$DC_ROOT/sessions"
+# Empty, so no session is open; a registry that is missing keeps every worktree (#4516).
+export CLAUDE_PROJECTS_DIR="$DC_ROOT/projects"
+mkdir -p "$CLAUDE_SESSION_REGISTRY_DIR" "$CLAUDE_PROJECTS_DIR"
 # A git that refuses one removal, so the run reaches the status it asks for after a refusal.
 printf '#!/bin/sh\ncase " $* " in *" worktree remove "*"/refused ") echo "fatal: simulated refusal" >&2; exit 128 ;; esac\nexec "%s" "$@"\n' "$GIT" > "$DC_ROOT/shim/git"
 chmod +x "$DC_ROOT/shim/git"

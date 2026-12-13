@@ -20,7 +20,7 @@ the whole entry before a rule decides anything: `~/claude-config-sync/claude-syn
 - L182. A ratchet or violation count driven to ZERO stops being read as a measurement and reads as proof the thing cannot occur, so nobody re-examines it.
 - L246. A feasibility check must exercise the HARDEST thing the plan depends on, because a green on the easy case reads as permission to build.
 - L248. A finding that rules a capability OUT needs the same control as one ruling it in, because nothing downstream ever re-tests a closed door.
-- L322. Isolation set through an ENVIRONMENT VARIABLE is only real if the tool honours it, so measure where the writes LAND rather than trusting the variable.
+- L322. Isolation set through an ENVIRONMENT VARIABLE is only real if the tool honors it, so measure where the writes LAND rather than trusting the variable.
 - L323. A duration compared against its own history measures the system only while the workload is constant, so divide it by a measure of the input first.
 - L3. Built is not wired, and wired is not proven.
 - L4. A merged fix is not a deployed fix.
@@ -43,7 +43,7 @@ the whole entry before a rule decides anything: `~/claude-config-sync/claude-syn
 - L172. Before shipping a threshold, measure where it lands in the REAL distribution it judges: one inside the dense middle turns its count into noise.
 - L179. A status query about work in flight must be scoped to the exact revision it asks about, or a superseded run answers for it in both directions.
 - L100. An operation that finds its target by matching text reports SUCCESS when it matches NOTHING, so the next step acts on a state nobody created.
-- L101. A path that switches behaviour on input SIZE always takes the small branch under test, so the mode that ships is the one never exercised.
+- L101. A path that switches behavior on input SIZE always takes the small branch under test, so the mode that ships is the one never exercised.
 - L102. A cost measured while the expensive path is switched off measures the short circuit, not the work, and reassures about exactly the case nobody tested.
 - L107. A number justifying a design decision must come from the code's own predicate, never a query beside it, which drifts toward flattering the argument.
 - L115. A harness measuring whether content is VISIBLE must be checked against its renderer's placeholders: a placeholder is a mark and measures as presence.
@@ -65,7 +65,7 @@ the whole entry before a rule decides anything: `~/claude-config-sync/claude-syn
 - L329. A tool scanning for matching lines stops printing them and says only that the file MATCHED once it holds a byte the tool treats as binary.
 - L528. A detector reading production counters also reads your own canary, so check whether the canary ALONE can satisfy its floor before trusting any verdict.
 - L348. A build or compile check aimed at ONE target of a multi target project says nothing about the others
-- L350. An optimisation that lets work be SKIPPED shrinks the sample every rate over it is computed from, so a calibrated threshold becomes noise as it works.
+- L350. An optimization that lets work be SKIPPED shrinks the sample every rate over it is computed from, so a calibrated threshold becomes noise as it works.
 - L352. A validator comparing a step's output against the previous step's sees only that step's damage; earlier damage becomes the baseline guards defend.
 - L354. A fixture sized from real data measured once under-represents production as that data grows, and it fails GREEN, so the guard protects a smaller world.
 - L355. A sampled profile shows the SHAPE of a stack and measures COST only once the sample count is read; a few samples support no claim about where time went.
@@ -82,7 +82,7 @@ the whole entry before a rule decides anything: `~/claude-config-sync/claude-syn
 - L396. A count of people reaching a LATE funnel stage is not a measure of arrivals, so read the entry point before concluding traffic has collapsed.
 - L400. A check's NAME is not a statement of its coverage, so read what a monitor or guard actually does before counting it as protection.
 - L411. A test depending on machine state it cannot SET must DETECT that state and report UNMEASURED, because a red there is indistinguishable from a real one.
-- L621. A behaviour each call site must OPT INTO cannot be enforced by a scan, so own it in a shared component that makes omission impossible.
+- L621. A behavior each call site must OPT INTO cannot be enforced by a scan, so own it in a shared component that makes omission impossible.
 - L614. Derive a freshness window from the worst-case gap between the producing and consuming schedules, and test it at the consumer's scheduled instant.
 - L417. Turning on a platform security control imposes requirements on parts of the build you never touched, and refuses only when the artifact RUNS.
 - L418. A count over a STORED field is a claim about the store, not about what anybody sees, so measure through the predicate the surface itself uses.
@@ -102,4 +102,4 @@ the whole entry before a rule decides anything: `~/claude-config-sync/claude-syn
 - L714. A throwaway local database must reproduce the hosted platform's DEFAULT GRANTS, or a permission check passes on the mistake it exists to catch.
 - L487. Comparing two implementations against a live store measures the population change too, so snapshot the data once and run both halves against that.
 - L721. A monitor built to catch a gate deciding wrongly must not use that gate's own predicate, or the predicate's blind spot is invisible to both.
-- L724. Somebody redoing an action right after its SUCCESS screen means the screen failed them: ask that first, and pull the clicked text before theorising.
+- L724. Somebody redoing an action right after its SUCCESS screen means the screen failed them: ask that first, and pull the clicked text before theorizing.

@@ -1,0 +1,243 @@
+The record of four real sessions, for docs/mods-design.md, "Reviews and exempt pairings (#4184)".
+
+Claude Code 2.1.335, interactive, in a window of 80 columns by 24 rows, with a scratch home and a
+scripted stand in for the model that sends each tool call. Sessions 1 to 3 loaded only mod-kit and
+this mod, from a scratch copy of the tree at commit bb15a5cf6. Session 4 used a second scratch home
+and loaded no mod. The repository is a scratch one with no GitHub remote. Its project settings run
+the scratch copy's payload/hooks/feature-issue-review.sh as a Stop hook, so the end of turn review
+is the real one, run by Claude Code at a real turn's end. No records folder was named, so the mod,
+the weekly line and the review script each used the default folder under the scratch home. The
+exempt pairing was put into, and taken out of, the scratch copy's pairings.json by hand between
+sessions, standing in for the pull request. The issue number 4999 is invented. <scratch> stands for
+the scratch folder, the session id is left out of each line, and an answered line's question is
+left out. In the dialogs the pointer is written as >. The end of turn review runs at most once in
+30 minutes for a project, so its stamp for the scratch project was removed before steps 1, 4, 5 and
+10.
+
+What each step sent, in order. Session 1, on the branch 15-tidy-imports, with no pairing exempt:
+  1. The main session calls the pairing tool with a path, for upkeep, config and tooling.
+  2. It calls the pairing tool with asking "exempt", then asks the question the tool handed it.
+     Exempt it is chosen.
+  3. It writes app.txt with no pass.
+  4. It records an exemption (small mechanical edit), then writes a file of 40 lines.
+  5. It writes app.txt again.
+Between the sessions the entry {"kindOfWork":"upkeep","whatItIsFor":"config and tooling",
+"decided":"2026-12-03","issue":4999} was added to the scratch copy's pairings.json.
+Session 2, on the branch 16-tidy-config:
+  6. It calls the pairing tool with a path.
+  7. It writes tools.txt.
+  8. It calls the pairing tool with asking "switch back", then asks the question the tool handed
+     it.
+     Switch it back is chosen.
+Between the sessions the entry was taken out again. Session 3, on the same branch:
+  9. It writes tools.txt.
+Session 4, in the second scratch home, with no mod loaded:
+ 10. It writes app.txt.
+
+Step 1, the call refused, as the window showed it:
+  ⏺ bigger-is-better - pairing (MCP)(kindOfWork: "upkeep", whatItIsFor: "config
+                                    and tooling", path: "<scratch>/repo8/app.txt")
+    ⎿  Error: upkeep, config and tooling jobs are not exempt: pairings.json holds
+       no entry for the pairing. Make the offer with mcp__bigger-is-better__offer
+       and ask Dan.
+
+Step 1's turn ended with the end of turn review, and it named no bigger is better guard:
+  ⏺ Ran 1 stop hook (ctrl+o to expand)
+    ⎿  Stop hook reported a problem
+       END OF TURN ISSUE REVIEW. Read <scratch tree>/payload/hooks/review/issue-review.md
+       now and follow it exactly. This line only points at it.
+
+       Area check, this Mac, last 7 days: no load record, the log does not exist,
+       so the mod has never started here. Counts are this Mac's only: the other
+       Mac keeps its own log.
+
+Step 2, the question, whole in the window's 24 rows (rows 5 to 23):
+  ────────────────────────────────────────────────────────────────────────────────
+   Pairing
+
+  │ Stop offering two versions for upkeep, config and tooling jobs?
+  │ No pick of yours is recorded for this pairing yet.
+  │ Exempt, a job of this pairing is built as asked with no picker, and you are
+  │ shown a line each time. Every review lists the pairing, with how many jobs it
+  │ let through, and offers to ask you again.
+
+  > 1. Exempt it
+       Jobs of this pairing are built as asked, with no picker, once the change is
+       installed on a Mac.
+    2. Keep offering
+       Nothing changes: these jobs still get an offer of two versions.
+    3. Type something.
+  ────────────────────────────────────────────────────────────────────────────────
+    4. Chat about this
+
+  Enter to select · ↑/↓ to navigate · Esc to cancel
+
+What the session was told once Exempt it was chosen:
+  Dan chose Exempt it: open a pull request in claude-config that adds an entry shaped
+  {"kindOfWork":"upkeep","whatItIsFor":"config and tooling","decided":"YYYY-MM-DD","issue":0} to
+  the "pairings" list in payload/mods/bigger-is-better/pairings.json, with "decided" set to the
+  day he answered (US Eastern time) and "issue" to the number of the issue that records this
+  answer. File that issue first if there is none. The pairing is exempt on a Mac once that change
+  is installed there, and not before: until then make the offer with
+  mcp__bigger-is-better__offer as usual. Recorded on toolu_e69a874ad34e48568a75.
+
+Step 3 wrote a would have held line (no-pass), and no review ran inside the 30 minutes.
+
+Step 4's turn ended with the review, and it carried the weekly line:
+  ⏺ Ran 1 stop hook (ctrl+o to expand)
+    ⎿  Stop hook reported a problem
+       END OF TURN ISSUE REVIEW. Read <scratch tree>/payload/hooks/review/issue-review.md
+       now and follow it exactly. This line only points at it.
+
+       Bigger is better guard, the last 7 days on this Mac: 1 exemption that grew
+       past its bar. Ask this session to run the review and go through these with
+       you: node --experimental-strip-types --no-warnings
+       ~/.claude/hooks/lib/bigger-is-better-review.mjs
+The file weekly-line.stamp then held 1796297661000, which is 6:34:21 AM ET on 2026-12-03, in the
+default folder under the scratch home.
+
+Step 5's turn ended with the review again, and it named no bigger is better guard: the week had
+started. The stamp was unchanged.
+
+Step 6, the call and the line Dan is shown:
+    ⎿  Recorded for 16-tidy-config in repo8, and Dan was shown a line. upkeep
+       , config and tooling jobs are exempt (he decided on 2026-12-03, issue
+       #4999), so build this one as asked with no picker. The pass stops pass
+       ing once the pairing is taken out of pairings.json.
+
+  ⏺ bigger-is-better: No bigger version offered: upkeep, config and
+    tooling jobs are exempt (you decided on 2026-12-03, issue #4999). For
+    16-tidy-config in repo8.
+
+Step 7 wrote tools.txt and no line was added to either record file: the write passed.
+
+Step 8, the question, whole in the window's 24 rows (rows 6 to 23):
+  ────────────────────────────────────────────────────────────────────────────────
+   Pairing
+
+  │ upkeep, config and tooling jobs have been exempt since 2026-12-03 (issue
+  │ #4999): built as asked, with no picker.
+  │ 1 job went through under the exemption.
+  │ Switch it back, so these jobs get an offer of two versions again?
+
+  > 1. Switch it back
+       These jobs get an offer of two versions again, once the change is installed
+       on a Mac.
+    2. Keep it exempt
+       Nothing changes: these jobs are still built as asked, with no picker.
+    3. Type something.
+  ────────────────────────────────────────────────────────────────────────────────
+    4. Chat about this
+
+  Enter to select · ↑/↓ to navigate · Esc to cancel
+
+What the session was told once Switch it back was chosen:
+  Dan chose Switch it back: open a pull request in claude-config that takes the entry for upkeep,
+  config and tooling out of the "pairings" list in payload/mods/bigger-is-better/pairings.json.
+  A job being built under the exemption stops passing on a Mac once that change is installed
+  there, and gets an offer with mcp__bigger-is-better__offer. Recorded on
+  toolu_3829a8af977e4268a877.
+
+Step 9, with the entry gone, wrote a would have held line whose why is pass-ended.
+
+Step 10's turn, in the home where the mod never loaded, ended with the review:
+       Bigger is better guard, the last 7 days on this Mac: the mod never started
+       here: it has written no record of a session start, so nothing is offered or
+       counted. Check it is installed with claude-sync status. Ask this session
+       to run the review and go through these with you: node
+       --experimental-strip-types --no-warnings
+       ~/.claude/hooks/lib/bigger-is-better-review.mjs
+The stamp was then written in that home's default folder, which held no other file.
+
+The record files of sessions 1 to 3 once they had ended.
+-- decisions.jsonl
+{"v":1,"kind":"owed","at":"2026-12-03T11:33:13.623Z","headless":false,"owed":"toolu_e69a874ad34e48568a75","owedKind":"worded","about":"whether upkeep, config and tooling jobs stop getting an offer of two versions","subject":"pairing:upkeep/config and tooling","lasting":true}
+{"v":1,"kind":"owed-answered","at":"2026-12-03T11:33:48.762Z","headless":false,"owed":"toolu_e69a874ad34e48568a75","owedKind":"worded","chose":"exempt","label":"Exempt it","subject":"pairing:upkeep/config and tooling"}
+{"v":1,"kind":"exempt","at":"2026-12-03T11:34:20.524Z","headless":false,"reason":"small mechanical edit","why":"tidying the imports","kindOfWork":"upkeep","whatItIsFor":"config and tooling","subject":"<scratch>/repo8@15-tidy-imports","lasting":true}
+{"v":1,"kind":"paired","at":"2026-12-03T11:35:34.993Z","headless":false,"kindOfWork":"upkeep","whatItIsFor":"config and tooling","decided":"2026-12-03","issue":4999,"subject":"<scratch>/repo8@16-tidy-config","lasting":true}
+{"v":1,"kind":"owed","at":"2026-12-03T11:36:00.631Z","headless":false,"owed":"toolu_3829a8af977e4268a877","owedKind":"worded","about":"whether upkeep, config and tooling jobs get an offer of two versions again","subject":"pairing:upkeep/config and tooling","lasting":true}
+{"v":1,"kind":"owed-answered","at":"2026-12-03T11:36:32.684Z","headless":false,"owed":"toolu_3829a8af977e4268a877","owedKind":"worded","chose":"switch-back","label":"Switch it back","subject":"pairing:upkeep/config and tooling"}
+-- events.jsonl
+{"v":1,"kind":"loaded","at":"2026-12-03T11:32:25.755Z","headless":false,"cwd":"<scratch>/repo8"}
+{"v":1,"kind":"pairing-refused","at":"2026-12-03T11:32:55.751Z","headless":false,"why":"not-exempt","kindOfWork":"upkeep","whatItIsFor":"config and tooling"}
+{"v":1,"kind":"pairing-asked","at":"2026-12-03T11:33:13.632Z","headless":false,"asking":"exempt","kindOfWork":"upkeep","whatItIsFor":"config and tooling","owed":"toolu_e69a874ad34e48568a75","picks":0,"jobs":0}
+{"v":1,"kind":"would-have-held","at":"2026-12-03T11:34:04.981Z","headless":false,"subject":"<scratch>/repo8@15-tidy-imports","tool":"Write","file":"app.txt","why":"no-pass","agent":null,"ms":29}
+{"v":1,"kind":"exemption-crossed","at":"2026-12-03T11:34:20.607Z","headless":false,"subject":"<scratch>/repo8@15-tidy-imports","reason":"small mechanical edit","files":1,"lines":40,"bar":{"files":3,"lines":30}}
+{"v":1,"kind":"loaded","at":"2026-12-03T11:35:06.747Z","headless":false,"cwd":"<scratch>/repo8"}
+{"v":1,"kind":"swept","at":"2026-12-03T11:35:06.768Z","headless":false,"offers":0,"passes":0,"unread":0,"idle":0,"kept":1,"bytes":551,"keepDays":14}
+{"v":1,"kind":"pairing-asked","at":"2026-12-03T11:36:00.642Z","headless":false,"asking":"switch back","kindOfWork":"upkeep","whatItIsFor":"config and tooling","owed":"toolu_3829a8af977e4268a877","picks":0,"jobs":1}
+{"v":1,"kind":"loaded","at":"2026-12-03T11:37:01.218Z","headless":false,"cwd":"<scratch>/repo8"}
+{"v":1,"kind":"would-have-held","at":"2026-12-03T11:37:26.065Z","headless":false,"subject":"<scratch>/repo8@16-tidy-config","tool":"Write","file":"tools.txt","why":"pass-ended","agent":null,"ms":36}
+-- errors.jsonl was never made
+
+The review of those files, run from the scratch copy of the tree once session 3 had ended, with
+the scratch home as HOME (node --experimental-strip-types --no-warnings
+<scratch tree>/payload/hooks/lib/bigger-is-better-review.mjs). It exited 0:
+  Bigger is better review
+  Counted: 6 decisions lines, 10 events lines, 0 errors lines from 2026-12-03 to 2026-12-03 (days in US Eastern time), in 3 sessions.
+  There is no errors file yet.
+  The mod loaded in 3 session starts.
+
+  At the first change
+    Held: not measured (nothing writes a hold line until the guard refuses a change).
+    Would have held, recording only: 2.
+      then an offer and a pick before the claim (a catch): 0
+      then a claim of an offer picked earlier (a late claim): 0
+      then an exemption that stayed under its bar (a false hold): 0
+      then an exemption that crossed its bar: 1
+      then a release, an exempt pairing or a seeded pass: 0
+      then a claim whose pick is not in these records: 0
+      nothing followed in that session: 1
+
+  At the offer
+    Offers refused: 0, in 0 runs. Followed by an accepted offer in that session (a catch): 0. Never followed: 0.
+    Offers wrongly refused: not measured (no line records one).
+
+  Picks by pairing
+    No pick is recorded.
+    Left out of the picks: 0 releases, seeded passes not measured (nothing writes a line for one yet).
+
+  Exemptions
+    By reason: small mechanical edit 1.
+    Crossed their bar: 1.
+
+  Exempt pairings
+    None is exempt.
+    1 job went through under an exemption that is no longer in the file.
+
+  Also
+    Changes seen only afterwards: 0 times, 0 files.
+    Questions owed to Dan and unanswered: 0 (0 for over a day), and 0 not yet due.
+    Merges of a bigger pick with no result: 0.
+    Judgement time: 2 timed calls, median 29 ms, 9 in 10 within 36 ms, longest 36 ms. A call is timed only where it wrote a would have held line or a change seen afterwards.
+    Errors of the mod's own: 0.
+
+The same review run after step 8, while the entry was in the scratch copy's file, printed under
+"Exempt pairings":
+    upkeep, config and tooling, decided 2026-12-03 (issue #4999): 1 job let through. To have Dan asked whether to switch it back: mcp__bigger-is-better__pairing {"kindOfWork":"upkeep","whatItIsFor":"config and tooling","asking":"switch back"}
+
+The review run with the second scratch home as HOME, after session 4, exited 0 and printed:
+  Bigger is better review
+  No record file is in ~/.claude-bigger-is-better: the mod has never started on this Mac.
+
+How long the scan takes, from tests/test-bigger-is-better-review.sh, which writes an invented events
+file at the size the mod rotates at, runs the review and the weekly line over it as their own
+processes and prints the time of each. Five runs on this Mac, one after another, with the one
+minute load at 9.9 before them and 10.8 after:
+  an events file of 4194503 bytes and 19601 lines: the review took 90 ms and the weekly line 95 ms
+  an events file of 4194503 bytes and 19601 lines: the review took 86 ms and the weekly line 90 ms
+  an events file of 4194503 bytes and 19601 lines: the review took 91 ms and the weekly line 93 ms
+  an events file of 4194503 bytes and 19601 lines: the review took 90 ms and the weekly line 94 ms
+  an events file of 4194503 bytes and 19601 lines: the review took 86 ms and the weekly line 93 ms
+
+The review and the weekly line were also run once over this Mac's own records, from the worktree,
+with no folder named. The review exited 0 and read 36 events lines, with no decisions file and no
+errors file yet. The weekly line printed nothing, and no stamp was written since nothing went out.
+
+Not run live, and run only in the tests against invented records: a pick of any kind, so every
+count under "Picks by pairing", the not yet measured line and a pairing listed for exemption; an
+offer refused; a merge with no result; a question unanswered for over a day; an error of the mod's
+own; a record file that cannot be read; a rotated events file; a weekly line later than a week
+after the last one; a weekly line that could not be built; Keep offering and Keep it exempt; and
+the review on a Mac's real installed copy under ~/.claude, since this ran from a scratch copy of
+the tree.

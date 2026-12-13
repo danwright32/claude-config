@@ -14,7 +14,7 @@
 #
 # WHAT IT IS. One small file per run in $MWR_PHASE_DIR (by default ~/.claude/state/merge-phases,
 # this Mac's own state, never synced), named by the run's pid:
-#   pid <pid>     start <its start time, as ps prints it>     phase local|waiting
+#   pid <pid>     start <its start time, as ps prints it>     phase local|waiting|review|suites
 #   what <what it is doing>     since <when this phase began>     until <a waiting record's expiry>
 # written whole to a private file and moved into place, so a reader never sees half of one.
 #
@@ -40,6 +40,22 @@
 #                                         and MP_SINCE set; 1 (busy) for anything else
 #   mp_reviews_busy <now>                 one line per lessons review believed running, "<pid>" TAB
 #                                         "<what>"; nothing when none
+#   mp_suites_busy <now>                  one line per merge suites run believed running, "<pid>" TAB
+#                                         "<until>" TAB "checked" or "unread" TAB "<what>"; nothing
+#                                         when none
+#   mp_suites_clear <pid>                 removes that pid's record, only when it is a suites record
+#
+# THE SUITES A HELPER RUNS HERE PUBLISH THEIR OWN PHASE (claude-config#3927). While merge-when-ready.sh
+# runs the suites its checks left untested, other work on this Mac should start no long run, and
+# lib/mac-hold.sh tells an agent so. The helper's own "local" record cannot say it: it also covers
+# its gates and its lessons review, and it names the helper, while the suites run in a process group
+# of their own that a kill of the helper can leave running. So the helper writes a record of phase
+# "suites" for the runner's own pid, through mp_set, whose until is the start plus the suites' bound
+# plus MP_SLACK_SECONDS, and removes it when they end and in its exit trap. Like a review record it
+# counts only on positive evidence and only until that until, with one difference: a runner whose
+# start ps cannot read (or that recorded none) counts, marked "unread", since its run cannot be told
+# from one still going, and the until bounds that. The system saying the pid is gone, or the pid
+# running with another start time, ends it.
 #
 # A LESSONS REVIEW PUBLISHES ITS OWN PHASE (claude-config#1730). merge-when-ready.sh starts the review
 # detached, and it keeps running after the helper exits (a helper that stops on a red check), so the
@@ -79,7 +95,7 @@ mp_sweep(){
 # description of the same status (claude-config#2694). Kept per pid and per text, so a change of
 # either is worked out afresh.
 mp__start_pid=""; mp__start=""; mp__what_in=""; mp__what=""; mp__what_set=""
-mp_set(){   # $1 = phase (local, waiting or review), $2 = what, $3 = now, $4 = until (waiting, review) or empty
+mp_set(){   # $1 = phase (local, waiting, review or suites), $2 = what, $3 = now, $4 = until (all but local) or empty
   local dir pid="${TURN_PID:-$$}" start="${TURN_PID_START:-}" f tmp="" what since="$3"
   dir="$(mp_dir)"; f="$dir/$pid"
   if [ -z "$start" ]; then
@@ -147,5 +163,36 @@ mp_reviews_busy(){   # $1 = now
     [ -n "$cur" ] && [ "$cur" = "$st" ] || continue
     printf '%s\t%s\n' "$b" "$(turn_field "$f" what)"
   done
+  return 0
+}
+
+mp_suites_busy(){   # $1 = now
+  local dir f b until st how
+  case "${1:-}" in ''|*[!0-9]*) return 0 ;; esac
+  dir="$(mp_dir)"
+  for f in "$dir"/*; do
+    b="${f##*/}"
+    case "$b" in ''|*[!0-9]*) continue ;; esac
+    [ -s "$f" ] || continue
+    [ "$(turn_field "$f" pid)" = "$b" ] || continue
+    [ "$(turn_field "$f" phase)" = suites ] || continue
+    until="$(turn_field "$f" until)"
+    case "$until" in ''|*[!0-9]*) continue ;; esac
+    [ "$1" -le "$until" ] || continue
+    st="$(turn_field "$f" start)"
+    # Gone only on evidence, merge-turn.sh's one rule for it.
+    turn_alive "$b" "$st" || continue
+    how=checked
+    [ -n "$st" ] && [ -n "$(turn_proc_start "$b")" ] || how=unread
+    printf '%s\t%s\t%s\t%s\n' "$b" "$until" "$how" "$(turn_field "$f" what)"
+  done
+  return 0
+}
+
+mp_suites_clear(){   # $1 = pid
+  local f
+  case "${1:-}" in ''|*[!0-9]*) return 0 ;; esac
+  f="$(mp_dir)/$1"
+  [ "$(turn_field "$f" phase)" = suites ] && rm -f "$f" 2>/dev/null
   return 0
 }

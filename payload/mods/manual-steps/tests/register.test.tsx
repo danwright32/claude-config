@@ -3,10 +3,12 @@ import { test } from './mod-kit/tests/hang-ceiling.ts'
 import type { Mounted as KitMounted } from 'claude-code/testing'
 import type { On, Register } from 'claude-code'
 import type { ModKitBandRow, ModKitPane } from '../.claude-plugin/types/mod-kit/index.d.ts'
-import { DROPPED_AFTER_MS } from '../hooks/card.ts'
+import { DROPPED_AFTER_MS, EARLIER_SESSION } from '../hooks/card.ts'
+import { PAGE_MARK } from '../hooks/page.ts'
 import { ASKED_PANE, FOLLOW_MS, UNASKED_PANE } from '../hooks/place.ts'
+import { PROSE_MARK, REFUSED_MARK } from '../hooks/turn.ts'
 import { STEPS_DESCRIPTION, VERDICT_DESCRIPTION, VERDICT_INPUT } from '../hooks/register.tsx'
-import type { StepsCard } from '../types/index.d.ts'
+import type { StepsCard, StepsHeldRecord } from '../types/index.d.ts'
 
 // mod-kit, standing in: a mod cannot import another mod's files, and the kit loads this stand in as
 // a module of its own, so it keeps the rows and the pane in its own $.state and draws them in the
@@ -183,6 +185,7 @@ const ROOT = '/repo'
 // terminal, else 120, a laptop. `root` is where the session runs, `repoRoot` the repository's root
 // (the main checkout's for a worktree), null outside one.
 // `placesNoPanes` is a session whose attached surfaces place no panes at all, asked or not.
+// `rootGone` is a session whose working folder has been removed under it (#4516).
 // `opened` is how /usr/bin/open answers a press of Open: its exit code and what it printed, or an
 // Error the engine raises in its place.
 // `turn` is what the transcript reader prints for the turn (#1608): its records, or the reason the
@@ -192,9 +195,9 @@ const ROOT = '/repo'
 // at any width once asked for (#1752); `$.ui.panes()` lists them so, unless `panesFail`.
 // `files` is the disk the mod reads a published page from (#1811); a path not in it is missing. The
 // Artifact tool beneath publishes any page, and refuses one whose path holds REFUSED.
-type World = { opened: { exitCode: number; stderr: string } | Error; wide: boolean; columns?: number; copied: boolean; submitFails: boolean; storeFails: boolean; root: string; repoRoot: string | null; repoFails: boolean; isAsking: boolean; placesNoPanes: boolean; panesFail: boolean; turn: string | { fails: string } | 'truncated'; files: Record<string, string>; held: string[]; holdFails: string }
-const world = (on: On, init: Partial<World> = {}, store: Record<string, unknown> = {}, env: Record<string, string> = {}) => {
-  const w: World = { opened: { exitCode: 0, stderr: '' }, wide: false, copied: true, submitFails: false, storeFails: false, root: ROOT, repoRoot: ROOT, repoFails: false, isAsking: false, placesNoPanes: false, panesFail: false, turn: '', files: {}, held: [], holdFails: '', ...init }
+type World = { opened: { exitCode: number; stderr: string } | Error; rootGone: boolean; wide: boolean; columns?: number; copied: boolean; submitFails: boolean; storeFails: boolean; root: string; repoRoot: string | null; repoFails: boolean; isAsking: boolean; placesNoPanes: boolean; panesFail: boolean; turn: string | { fails: string } | 'truncated'; files: Record<string, string>; held: string[]; holdFails: string; sessionFails: boolean }
+const world =(on: On, init: Partial<World> = {}, store: Record<string, unknown> = {}, env: Record<string, string> = {}) => {
+  const w: World = { opened: { exitCode: 0, stderr: '' }, rootGone: false, wide: false, copied: true, submitFails: false, storeFails: false, root: ROOT, repoRoot: ROOT, repoFails: false, isAsking: false, placesNoPanes: false, panesFail: false, turn: '', files: {}, held: [], holdFails: '', sessionFails: false, ...init }
   const mem: Record<string, unknown> = { ...store }
   const asked = new Set<string>()
   // Each open pane, and whether it was opened asked, which Claude Code places at any width.
@@ -208,7 +211,7 @@ const world = (on: On, init: Partial<World> = {}, store: Record<string, unknown>
   const prompts: string[] = []
   const toasts: string[] = []
   const copies: string[] = []
-  const runs: { argv: readonly string[]; timeoutMs?: number }[] = []
+  const runs: { argv: readonly string[]; timeoutMs?: number; cwd?: string }[] = []
   const tools: string[] = []
   const commands: string[] = []
   const logs: string[] = []
@@ -218,11 +221,27 @@ const world = (on: On, init: Partial<World> = {}, store: Record<string, unknown>
   on('store.set', ($, e) => {
     if (w.storeFails) throw new Error('the store is over 4 MiB')
     mem[e.key] = JSON.parse(JSON.stringify(e.value))
+    // #4593: RACE is another session's record written in the same moment as this session's own.
+    if (env.RACE && e.key === 'held:s1') Object.assign(mem, JSON.parse(env.RACE) as Record<string, unknown>)
     return { value: undefined } as never
   })
   on('store.delete', ($, e) => {
     delete mem[e.key]
     return { value: undefined } as never
+  })
+  on('store.keys', () => ({ value: Object.keys(mem) }) as never)
+  // SESSION_ID is the id after a /clear, read at each call as Claude Code answers it.
+  on('session.id', () => {
+    if (w.sessionFails) throw new Error('the session has no id yet')
+    return { value: env.SESSION_ID ?? 's1' } as never
+  })
+  on('session.end', ($, e) => ({ sessionId: (e as { sessionId?: string }).sessionId }) as never)
+  // A /clear or a /resume as Claude Code runs one finishes under the new id, NEXT_ID; the test ends
+  // the old session first (clearSession), as Claude Code ends it inside the command.
+  on('command.run', async ($, e) => {
+    const c = (e as { command?: string }).command
+    if (c === 'clear' || c === 'resume') env.SESSION_ID = env.NEXT_ID ?? 's1b'
+    return { text: '' } as never
   })
   on('session.root', () => ({ value: w.root }) as never)
   on('session.cwd', () => ({ value: w.root }) as never)
@@ -278,8 +297,12 @@ const world = (on: On, init: Partial<World> = {}, store: Record<string, unknown>
       w.held.push(`${e.argv[1]} ${e.argv[2]}`)
       return { value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } } as never
     }
-    runs.push({ argv: e.argv, timeoutMs: e.init?.timeoutMs })
-    if (e.argv[0] === 'perl' && e.argv[3] === '--') {
+    runs.push({ argv: e.argv, timeoutMs: e.init?.timeoutMs, cwd: e.init?.cwd })
+    // A process started from a folder that is gone fails before it runs, as Node's spawn does
+    // (ENOENT, naming the program); with no cwd the engine starts it from the session's folder.
+    const from = e.init?.cwd ?? w.root
+    if (w.rootGone && (from === w.root || from.startsWith(`${w.root}/`) || !from.startsWith('/'))) throw new Error(`spawn ${e.argv[0]} ENOENT`)
+    if (e.argv[0] === 'perl' && e.argv[4] === '--') {
       const t = w.turn
       if (t === 'truncated') return { value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: true, isStderrTruncated: false } } as never
       if (typeof t === 'object') return { value: { exitCode: 1, stdout: '', stderr: t.fails, isStdoutTruncated: false, isStderrTruncated: false } } as never
@@ -348,7 +371,9 @@ const paneDrawn = async ($: Engine, w: { placedNow: (id: string) => boolean }) =
   return pane && w.placedNow(pane.id) ? pane : undefined
 }
 const bandText = async ($: Engine) => ((await band($))?.lines ?? []).map(textOf)
-const stored = (mem: Record<string, unknown>) => mem[`card:${ROOT}`] as StepsCard | undefined
+// What the store keeps for the next session: this session's own record since #4593, or the
+// project's key where a session's id could not be read or the card was kept before that.
+const stored = (mem: Record<string, unknown>) => ((mem['held:s1'] as { card?: StepsCard } | undefined)?.card ?? mem[`card:${ROOT}`]) as StepsCard | undefined
 const bandProps = { hasSurvey: false, isWorking: false, maxRows: 20, bodyColumns: 100, scroll: { offset: 0, bodyRows: 20 }, view: {} }
 // Dan pressing a button the card shows in the band, as he would: on mod-kit's drawing.
 // A button is keyed by what it does and its step's number (#1239): 'done-2' is step 2's Done.
@@ -646,6 +671,28 @@ test('Open says why when the link could not be opened, never that it was', withK
   expect(w.toasts.some(t => t.startsWith('Opened'))).toBe(false)
 })
 
+// #4516: the session's working folder was a worktree the sweep removed, and every press of Open
+// failed, since a process cannot be started from a folder that is gone. open is started from the
+// home folder, which always exists.
+test('Open still opens the link when the session\'s working folder has been removed', withKit, async ($, on) => {
+  const w = world(on, { rootGone: true }, {}, { HOME: '/fixture/home' })
+  await start($)
+  await hand($, [step({ url: 'https://dash.cloudflare.com/cache' })])
+  await press($, 'open-link-1')
+  expect(w.runs.map(r => r.argv)).toEqual([['/usr/bin/open', 'https://dash.cloudflare.com/cache']])
+  expect(w.runs[0]?.cwd).toBe('/fixture/home')
+  expect(w.toasts).toEqual(['Opened the link for step 1 in your browser.'])
+})
+
+test('Open starts from / when the home folder cannot be read, never the session\'s folder', withKit, async ($, on) => {
+  const w = world(on, { rootGone: true })
+  await start($)
+  await hand($, [step({ url: 'https://dash.cloudflare.com/cache' })])
+  await press($, 'open-link-1')
+  expect(w.runs[0]?.cwd).toBe('/')
+  expect(w.toasts).toEqual(['Opened the link for step 1 in your browser.'])
+})
+
 test('a step with no link shows no Open, and nothing is run', withKit, async ($, on) => {
   const w = world(on)
   await start($)
@@ -777,7 +824,9 @@ test('steps are kept under the repository root, so a worktree session and the ma
   const w = world(on, { root: `${ROOT}/.claude/worktrees/a1`, repoRoot: ROOT })
   await start($)
   await hand($, [step()])
-  expect(Object.keys(w.mem)).toEqual([`card:${ROOT}`])
+  // #4593: kept as this session's own record, naming the repository root as its project.
+  expect(Object.keys(w.mem)).toEqual(['held:s1'])
+  expect((w.mem['held:s1'] as { project: string }).project).toBe(ROOT)
   expect(stored(w.mem)?.heading).toBe('Cloudflare WAF')
 })
 
@@ -806,7 +855,8 @@ test('outside a repository the steps are kept under the folder', withKit, async 
   const w = world(on, { root: '/notes', repoRoot: null })
   await start($)
   await hand($, [step()])
-  expect(Object.keys(w.mem)).toEqual(['card:/notes'])
+  expect(Object.keys(w.mem)).toEqual(['held:s1'])
+  expect((w.mem['held:s1'] as { project: string }).project).toBe('/notes')
 })
 
 test('a card a worktree session kept under the worktree before #708 is found, and moved to the repository root', withKit, async ($, on) => {
@@ -815,7 +865,8 @@ test('a card a worktree session kept under the worktree before #708 is found, an
   const w = world(on, { root: tree, repoRoot: ROOT }, { [`card:${tree}`]: card })
   await start($)
   expect((await context($)).find(b => b.name === 'manualSteps')?.text).toMatch(/step 1: Purge the cache/)
-  expect(Object.keys(w.mem)).toEqual([`card:${ROOT}`])
+  // Carried in, it is this session's own record now (#4593), and nothing is left under either key.
+  expect(Object.keys(w.mem)).toEqual(['held:s1'])
   expect(stored(w.mem)?.heading).toBe('Cloudflare WAF')
 })
 
@@ -836,7 +887,7 @@ test('a card kept under the worktree beside one under the root is folded into th
   expect(note).toMatch(/step 1: Purge the cache \(https:\/\/b\.example\)/)
   expect(note).toMatch(/step 2: DNS: Add the CNAME \(https:\/\/d\.example\)/)
   expect(note).not.toMatch(/Made the record/)
-  expect(Object.keys(w.mem)).toEqual([`card:${ROOT}`])
+  expect(Object.keys(w.mem)).toEqual(['held:s1'])
   expect(stored(w.mem)?.steps.map(s => s.title)).toEqual(['Purge the cache', 'DNS: Add the CNAME'])
 })
 
@@ -1295,6 +1346,85 @@ test('a block another Stop hook gives is kept beside this one (#863)', withKit, 
   expect(r.block).toMatch(/steps tool/)
 })
 
+// ---- #3652: a slash command handed to Dan to type goes on the card as a step of its own ----
+
+// The 2026-11-25 hand off, as the issue tells it: two steps on the card, and the command to type next
+// in the reply, with its brief in a code block, on no step of the card.
+const TYPED_STEP = 'The file share and the draft are on the card.\n\nYour next move after those is to start `/plan-council` with this brief:\n\n```\n/plan-council Plan the import of last season\'s galleries\n```'
+const SHARE = step({ title: 'Share the gallery file', url: 'https://drive.example/f' })
+const DRAFT = step({ title: 'Send the draft to the venue', url: 'https://mail.example/d' })
+
+test('a slash command left for Dan to type blocks the turn end though the card holds two other steps (#3652)', withKit, async ($, on) => {
+  world(on)
+  await start($)
+  await hand($, [SHARE, DRAFT])
+  const r = await turnStop($, TYPED_STEP)
+  expect(r.block).toMatch(/`\/plan-council`/)
+  expect(r.block).toMatch(/paste it where you type your messages to me/)
+  expect(r.block).toMatch(/mcp__manual-steps__steps\b/)
+  // Pinning replaces the card, so the block says to keep the unfinished steps on it.
+  expect(r.block).toMatch(/unfinished steps/)
+  // Once a turn, so it cannot loop.
+  expect((await turnStop($, TYPED_STEP, true)).block).toBeUndefined()
+})
+
+test('a command to type that the prose check already knows is still blocked while the card holds only other steps (#3652)', withKit, async ($, on) => {
+  world(on)
+  await start($)
+  const said = 'Type `/plan-council` with the brief below.'
+  // With no card both checks find it: the command's, and the prose one ("type" before a code span,
+  // #863), which is all that held it before #3652. It is one step, so it gets one ask, the command's:
+  // two asks gave Dan about 1,200 characters and two different locations for it (review of 3677).
+  const bare = (await turnStop($, said)).block ?? ''
+  expect(bare).toMatch(/a command to type himself \(`\/plan-council`\)/)
+  expect(bare).not.toMatch(/no steps card holds it/)
+  expect(bare.split(PROSE_MARK).length - 1).toBe(1)
+  // Once a card of other steps is pinned the prose check passes, and only the command's ask holds it.
+  await hand($, [SHARE, DRAFT])
+  const pinned = (await turnStop($, said)).block ?? ''
+  expect(pinned).toMatch(/`\/plan-council`/)
+  expect(pinned).not.toMatch(/no steps card holds it/)
+})
+
+test('with no card, a command to type and another step left in prose are two steps and get an ask each (#3652)', withKit, async ($, on) => {
+  world(on)
+  await start($)
+  const said = `Type \`/plan-council\` with the brief below.\n\n${PROSE_STEP}`
+  const both = (await turnStop($, said)).block ?? ''
+  expect(both).toMatch(/a command to type himself \(`\/plan-council`\)/)
+  expect(both).toMatch(/\("waiting on you"\), and no steps card holds it/)
+  // The command's own words are not what the prose ask names.
+  expect(both).not.toMatch(/\("Type"\)/)
+})
+
+test('with no card at all, the command to type blocks the turn end (#3652)', withKit, async ($, on) => {
+  world(on)
+  await start($)
+  expect((await turnStop($, TYPED_STEP)).block).toMatch(/`\/plan-council`/)
+})
+
+test('once an unfinished step on the card holds the command, the same reply passes (#3652)', withKit, async ($, on) => {
+  world(on)
+  await start($)
+  const typed = { title: 'Start the planning panel', location: 'paste it where you type your messages to me', value: "/plan-council Plan the import of last season's galleries", checked: 'not-done' }
+  await hand($, [typed, SHARE, DRAFT])
+  expect((await turnStop($, TYPED_STEP)).block).toBeUndefined()
+  // A finished step no longer holds it. Only the command's step is finished here, and the card still
+  // shows the other two unfinished, so it is the finished step, not a closed card, that is tested
+  // (review of 3677: with all three finished the card was gone, which is the no card case again).
+  await call($, VERDICT, { step: 1, checked: 'checked' })
+  expect((await turnStop($, TYPED_STEP)).block).toMatch(/a command to type himself \(`\/plan-council`\)/)
+})
+
+test('a reply that only names a slash command, or offers one, passes (#3652)', withKit, async ($, on) => {
+  world(on)
+  await start($)
+  await hand($, [SHARE])
+  expect((await turnStop($, 'For a feature this size, `/plan-lite` is the lighter planner; `/plan-council` runs a whole panel.')).block).toBeUndefined()
+  expect((await turnStop($, 'If you want a fuller plan, you could start `/plan-council` on it later.')).block).toBeUndefined()
+  expect((await turnStop($, "I'll run `/next-issue` once this merges.")).block).toBeUndefined()
+})
+
 // ---- #1608: every message of the turn is read, not only the last ----
 
 // The turn as the transcript reader prints it: Dan's prompt, then Claude's messages, each record
@@ -1335,6 +1465,26 @@ test('once this mod has blocked in a turn, it never blocks that turn again, so i
   expect((await turnStop($, 'Nothing is left for Dan to do now.', true)).block).toBeUndefined()
 })
 
+// In a live session the turn is read from its transcript, and then only the mark stops a second hold:
+// `stop_hook_active` is not consulted (review of 3677). The transcript reader calls a record this
+// mod's own when its text holds one of the marks, so the ask's own words are what is tested here.
+test('the ask for a command to type carries the once a turn mark, so a turn that holds it is never held again (#3652)', withKit, async ($, on) => {
+  const { w } = world(on, { turn: [prompt(), wrote(TYPED_STEP)].join('\n') })
+  await start($)
+  const first = (await turnStop($, TYPED_STEP)).block ?? ''
+  expect(first).toMatch(/`\/plan-council`/)
+  expect(first.startsWith(PROSE_MARK)).toBe(true)
+  // The feedback record as Claude Code writes it, judged as the reader judges it (hooks/turn.ts).
+  const feedback = JSON.stringify({ type: 'user', promptId: 'p1', message: { role: 'user', content: `Stop hook feedback:\n${first}` } })
+  const isOurs = [PROSE_MARK, PAGE_MARK].some(mark => feedback.includes(mark))
+  expect(isOurs).toBe(true)
+  w.turn = [prompt(), wrote(TYPED_STEP), prompt(isOurs), wrote('It is not on the card yet.')].join('\n')
+  expect((await turnStop($, 'It is not on the card yet.')).block).toBeUndefined()
+  // The control: a turn whose feedback record is another hook's is held, so the mark is what stops it.
+  w.turn = [prompt(), wrote(TYPED_STEP), prompt(false), wrote('It is not on the card yet.')].join('\n')
+  expect((await turnStop($, 'It is not on the card yet.')).block).toMatch(/`\/plan-council`/)
+})
+
 test('a step said in the turn before this one is not judged again (#1608)', withKit, async ($, on) => {
   const earlier = JSON.stringify({ type: 'user', promptId: 'p0', isOurs: false })
   world(on, { turn: [earlier, wrote(DOWNBEAT_STEP), prompt(), wrote('Merged #12 and the deploy is live.')].join('\n') })
@@ -1351,10 +1501,12 @@ test('a transcript that cannot be read is said in the log, and the last message 
   expect((await turnStop($, PROSE_STEP, true)).block).toBeUndefined()
 })
 
-test('output the engine cut short is said in the log rather than read as the whole turn (#1608)', withKit, async ($, on) => {
+// #3860: a read that did not finish is no longer passed in silence, since a refused call in the
+// part never read would pass with it. The turn end is told once that the turn went unread.
+test('output the engine cut short is said in the log and to the turn end, rather than read as the whole turn (#1608, #3860)', withKit, async ($, on) => {
   const w = world(on, { turn: 'truncated' })
   await start($)
-  expect((await turnStop($, 'The tests pass.')).block).toBeUndefined()
+  expect((await turnStop($, 'The tests pass.')).block).toMatch(/^Manual steps could not read this whole turn, /)
   expect(w.logs.some(l => /more than could be read whole/.test(l))).toBe(true)
 })
 
@@ -1619,10 +1771,15 @@ const caller: { name: string; register: Register } = {
   register: on => {
     on('tool.call', async ($, e, next) => {
       const tool = String(e.tool)
-      if (tool !== 'AddStep' && tool !== 'FinishStep') return next(e)
+      // The card as manual steps holds it in the session's state, which no surface draws while held.
+      if (tool === 'HeldCard') {
+        const card = (await $.state.get({ plugin: 'manual-steps', key: 'card' } as never)).value ?? null
+        return { result: card, text: JSON.stringify(card) } as never
+      }
+      if (tool !== 'AddStep' && tool !== 'FinishStep' && tool !== 'WithdrawStep') return next(e)
       const input = (e as unknown as { input: object }).input
       try {
-        const r = tool === 'AddStep' ? await $.manualSteps.add(input as never) : await $.manualSteps.finish(input as never)
+        const r = tool === 'AddStep' ? await $.manualSteps.add(input as never) : tool === 'FinishStep' ? await $.manualSteps.finish(input as never) : await $.manualSteps.withdraw(input as never)
         return { result: r, text: JSON.stringify(r) } as never
       } catch (err) {
         return { deny: `threw: ${String((err as Error)?.message ?? err)}` }
@@ -1647,7 +1804,7 @@ test('another mod adds a step: a card of its own when none is pinned, shown as a
   const text = await bandText($)
   expect(text[0]).toMatch(/^The morning after sleep mode/)
   expect(text[1]).toBe(`1. ${MORNING.title}  [done-1]`)
-  expect(stored(w.mem)?.steps).toEqual([{ title: MORNING.title, location: MORNING.location, clicks: MORNING.clicks, isAdded: true }])
+  expect(stored(w.mem)?.steps).toEqual([{ title: MORNING.title, location: MORNING.location, clicks: MORNING.clicks, isAdded: true, pinnedBy: 's1' }])
 })
 
 test('a step added to a card already pinned goes at its end, under its heading, and never twice (#1107)', withCaller, async ($, on) => {
@@ -1712,11 +1869,113 @@ test('the only step taken off takes the card away (#1107)', withCaller, async ($
   expect(stored(w.mem)).toBeUndefined()
 })
 
+// #3770: the close this session card, pinned by the goal box through the noun. Its one step is for
+// this session alone (never kept for the next, where the session it names is gone), has no Done
+// (closing the session is the step, and a press would start a turn), and is taken off as withdrawn,
+// never as done, the moment the session works again.
+const CLOSE = { title: 'Close this session if you have nothing more for it', location: 'The Terminal tab showing this session', clicks: ['Type /exit and press Return', 'Or close the tab'], sessionOnly: true, noDone: true }
+const addClose = ($: Engine, s: object = CLOSE) => askNoun($, 'AddStep', { heading: 'Nothing is running or waiting in this session', step: s })
+const withdrawStep = ($: Engine, title = CLOSE.title) => askNoun($, 'WithdrawStep', { title })
+
+test('a session only step is shown with no Done and no "waiting on you", and is never kept for the next session (#3770)', withCaller, async ($, on) => {
+  const w = world(on)
+  await start($)
+  expect(await addClose($)).toEqual({ isShown: true })
+  const text = await bandText($)
+  expect(text[0]).toBe('Nothing is running or waiting in this session')
+  expect(text[1]).toBe(`1. ${CLOSE.title}`)
+  expect(text.join('\n')).not.toMatch(/done-1|waiting on you/)
+  expect(text.join('\n')).toMatch(/Type \/exit and press Return/)
+  // Nothing written for the next session in this project.
+  expect(stored(w.mem)).toBeUndefined()
+  // Beside a step that is kept, only that one is kept.
+  await addStep($)
+  expect(stored(w.mem)?.steps.map(s => s.title)).toEqual([MORNING.title])
+})
+
+test('withdraw takes a step off as withdrawn, never as done; the only one takes the card away; one not there withdraws nothing (#3770)', withCaller, async ($, on) => {
+  const w = world(on)
+  await start($)
+  await addClose($)
+  expect(await withdrawStep($)).toEqual({ isWithdrawn: true })
+  expect(await band($)).toBeUndefined()
+  expect(await withdrawStep($)).toEqual({ isWithdrawn: false })
+  // On a card with another step, it stays drawn as taken off, not done.
+  await hand($, [step()])
+  await addClose($)
+  expect(await withdrawStep($)).toEqual({ isWithdrawn: true })
+  const text = await bandText($)
+  expect(text.find(t => t.startsWith(`2. ${CLOSE.title}`))).toMatch(/taken off\b.*, not done$/)
+  expect(stored(w.mem)?.steps.map(s => s.title)).toEqual(['Turn on the WAF rule'])
+})
+
+// #3770, reopened: the close this session card waits only for steps this session itself pinned
+// (Dan, 2026-11-26: "Only that session's own steps"), so each step records the session that pinned
+// it, and the store keeps that for the sessions that carry the step in later.
+const owners = (mem: Record<string, unknown>) => stored(mem)?.steps.map(s => [s.title, s.pinnedBy])
+
+test('a step pinned through the steps tool, and one another mod adds, each record this session as the one that pinned it, in the store too (#3770)', withCaller, async ($, on) => {
+  const w = world(on)
+  await start($)
+  await hand($, [step()])
+  await addStep($)
+  expect(owners(w.mem)).toEqual([
+    ['Turn on the WAF rule', 's1'],
+    [MORNING.title, 's1'],
+  ])
+  // Pinned again by the same session, with a new step beside it: each is still this session's.
+  await hand($, [step(), step({ title: 'Purge the cache', url: 'https://b.example' })])
+  expect(owners(w.mem)).toEqual([
+    ['Turn on the WAF rule', 's1'],
+    ['Purge the cache', 's1'],
+    [MORNING.title, 's1'],
+  ])
+})
+
+test("steps carried in from an earlier session keep the session that pinned them, and one kept before a step recorded it is marked as an earlier session's; pinned again here after the check each keeps its first session, and only a new step is this session's (#3770)", withCaller, async ($, on) => {
+  const card: StepsCard = {
+    heading: 'Kept',
+    steps: [
+      { title: 'Rotate the key', url: 'https://a.example', pinnedBy: 's0' },
+      { title: 'Renew the certificate', url: 'https://b.example' },
+    ],
+  }
+  const w = world(on, {}, { [`card:${ROOT}`]: card })
+  await start($)
+  // Held, with a step another mod adds here beside them: the store shows whose each is.
+  expect(await addStep($)).toMatchObject({ isShown: false })
+  expect(owners(w.mem)).toEqual([
+    ['Rotate the key', 's0'],
+    ['Renew the certificate', 'an earlier session'],
+    [MORNING.title, 's1'],
+  ])
+  // Checked and pinned again by this session, as the carried note asks, with one new step.
+  await hand($, [step({ title: 'Rotate the key', url: 'https://a.example' }), step({ title: 'Renew the certificate', url: 'https://b.example' }), step({ title: 'Purge the cache', url: 'https://c.example' })], 'Kept')
+  expect(owners(w.mem)).toEqual([
+    ['Rotate the key', 's0'],
+    ['Renew the certificate', 'an earlier session'],
+    ['Purge the cache', 's1'],
+    [MORNING.title, 's1'],
+  ])
+})
+
+test('a session whose id cannot be read records no session on the steps it pins, never a made up one (#3770)', withCaller, async ($, on) => {
+  const w = world(on, { sessionFails: true })
+  await start($)
+  await hand($, [step()])
+  await addStep($)
+  expect(owners(w.mem)).toEqual([
+    ['Turn on the WAF rule', undefined],
+    [MORNING.title, undefined],
+  ])
+  expect(w.logs.join('\n')).toMatch(/could not read this session's id/)
+})
+
 test('a card carried from an earlier session takes the step but stays held, and says so (#1107)', withCaller, async ($, on) => {
   const card: StepsCard = { heading: 'Cloudflare WAF', steps: [{ title: 'Purge the cache', url: 'https://b.example' }] }
   const w = world(on, {}, { [`card:${ROOT}`]: card })
   await start($)
-  expect(await addStep($)).toEqual({ isShown: false, reason: 'the steps carried from an earlier session are held until Claude checks them again' })
+  expect(await addStep($)).toEqual({ isShown: false, held: 'unchecked', reason: 'the steps carried from an earlier session are held until Claude checks them again' })
   expect(await band($)).toBeUndefined()
   expect(stored(w.mem)?.steps.map(s => s.title)).toEqual(['Purge the cache', MORNING.title])
   // Taken off a held card too, so a review done elsewhere never leaves it behind.
@@ -1725,6 +1984,197 @@ test('a card carried from an earlier session takes the step but stays held, and 
     ['Purge the cache', undefined],
     [MORNING.title, 'checked'],
   ])
+})
+
+// #3817: what the goal box does to a held card, driven through the noun as it drives it. At each
+// quiet turn end it adds its close step, is answered held, and takes the step back; then the
+// session pins the carried steps. The close card can follow only for steps that stay the earlier
+// session's, which they do when pinned under the title and the link or location they were kept
+// with. One pinned under another title, or with a link where it was kept with a location, becomes
+// this session's own step, which the goal box counts as one Dan still has to do. Its prompt tells
+// the session to keep them (tests/test-close-card-carried-reason.sh holds the two together).
+test("a held card the goal box adds its close step to and takes it back from, twice, and the session then pins: a step pinned as it was kept stays the earlier session's, one reworded or given a link for its location becomes this session's, and no taken back step comes along (#3817)", withCaller, async ($, on) => {
+  const card: StepsCard = {
+    heading: 'Kept',
+    steps: [
+      { title: 'Rotate the key', url: 'https://a.example', pinnedBy: 's0' },
+      { title: 'Renew the certificate', location: 'The certificates page', pinnedBy: 's0' },
+      { title: 'Purge the cache', url: 'https://c.example', pinnedBy: 's0' },
+    ],
+  }
+  const w = world(on, {}, { [`card:${ROOT}`]: card })
+  await start($)
+  for (let i = 0; i < 2; i++) {
+    expect(await addClose($)).toEqual({ isShown: false, held: 'unchecked', reason: 'the steps carried from an earlier session are held until Claude checks them again' })
+    expect(await withdrawStep($)).toEqual({ isWithdrawn: true })
+  }
+  expect(await band($)).toBeUndefined()
+  // The close step is for this session alone, so the kept steps are still the three carried in.
+  const kept = [
+    ['Rotate the key', 's0'],
+    ['Renew the certificate', 's0'],
+    ['Purge the cache', 's0'],
+  ]
+  expect(owners(w.mem)).toEqual(kept)
+  await hand($, [step({ title: 'Rotate the key', url: 'https://a.example' }), step({ title: 'Renew the certificate', url: 'https://certs.example' }), step({ title: 'Purge the CDN cache', url: 'https://c.example' })], 'Kept')
+  expect(owners(w.mem)).toEqual([
+    ['Rotate the key', 's0'],
+    ['Renew the certificate', 's1'],
+    ['Purge the CDN cache', 's1'],
+  ])
+  // Shown now, with neither of the two close steps taken back while it was held.
+  expect((await bandText($)).join('\n')).not.toContain(CLOSE.title)
+  expect(await addClose($)).toEqual({ isShown: true })
+})
+
+// #3817 (Dan, 2026-11-27, by picker: "Ask only if unchecked"). A card is held for one of two
+// reasons: its steps were carried from an earlier session and nobody has checked them, or this
+// session pinned it while Dan was away. A mod adding a step is told which by a value, `held`,
+// beside the reason's words, so the goal box asks the session to check only in the first case.
+// Scope modes stands in for both of its parts here: Dan away or home, and the caller of the noun.
+// Each stand in above takes its name, so the two cannot be loaded together, and a stand in is
+// loaded from its own register alone, so the hooks of both are written out again in this one.
+const awayCaller: { name: string; register: Register } = {
+  name: 'scope-modes',
+  register: on => {
+    on('engine.create', async ($, e, next) => {
+      const built = await next(e)
+      const hold = async ({ label, prompt }: { label: string; prompt: string }) => {
+        if ((await built.env.get('AWAY')) !== '1') return { isHeld: false }
+        built.ui.toast(`held: ${label} | ${prompt}`)
+        return { isHeld: true }
+      }
+      return { ...built, scopeModes: { hold } }
+    })
+    on('tool.call', async ($, e, next) => {
+      const tool = String(e.tool)
+      if (tool !== 'AddStep' && tool !== 'WithdrawStep') return next(e)
+      const input = (e as unknown as { input: object }).input
+      try {
+        const r = tool === 'AddStep' ? await $.manualSteps.add(input as never) : await $.manualSteps.withdraw(input as never)
+        return { result: r, text: JSON.stringify(r) } as never
+      } catch (err) {
+        return { deny: `threw: ${String((err as Error)?.message ?? err)}` }
+      }
+    })
+  },
+}
+const withAwayCaller = { plugins: [modKit, awayCaller] }
+const KEPT: StepsCard = {
+  heading: 'Kept',
+  steps: [
+    { title: 'Rotate the key', url: 'https://a.example', pinnedBy: 's0' },
+    { title: 'Renew the certificate', location: 'The certificates page', pinnedBy: 's0' },
+  ],
+}
+// The session's check: each kept step pinned under the title and the link or location it had.
+const pinKept = ($: Engine) =>
+  hand($, [{ title: 'Rotate the key', url: 'https://a.example', checked: 'not-done' }, { title: 'Renew the certificate', location: 'The certificates page', checked: 'not-done' }], 'Kept')
+type Added = { isShown: boolean; held?: string; reason?: string }
+
+test('carried steps nobody has checked and a card held because Dan is away answer an added step by two values and in two sentences: unchecked until this session pins the carried steps, away from then for as long as the card is held, and shown once he is home and they are pinned again (#3817)', withAwayCaller, async ($, on) => {
+  const env: Record<string, string> = { AWAY: '1' }
+  const w = world(on, {}, { [`card:${ROOT}`]: KEPT }, env)
+  await start($)
+  const unchecked = (await addClose($)) as Added
+  expect(unchecked).toEqual({ isShown: false, held: 'unchecked', reason: 'the steps carried from an earlier session are held until Claude checks them again' })
+  expect(await withdrawStep($)).toEqual({ isWithdrawn: true })
+  // The session checks the carried steps and pins them as they were kept. Dan is away, so the
+  // card is held for him.
+  expect(await pinKept($)).toMatch(/Dan is away/)
+  const away = (await addClose($)) as Added
+  expect(away).toEqual({ isShown: false, held: 'away', reason: 'the steps this session pinned while Dan was away or asleep are held until they are pinned again once he is home and awake' })
+  // Two answers, never one: a caller that acts on the first must not act on the second.
+  expect(away.held).not.toBe(unchecked.held)
+  expect(away.reason).not.toBe(unchecked.reason)
+  expect(await withdrawStep($)).toEqual({ isWithdrawn: true })
+  // Added again, as at the quiet end of his next request: nothing has changed, so the same answer.
+  expect(await addClose($)).toEqual(away)
+  expect(await withdrawStep($)).toEqual({ isWithdrawn: true })
+  expect(await band($)).toBeUndefined()
+  // They stay the earlier session's steps, and the store keeps no mark of this session's check.
+  expect(owners(w.mem)).toEqual([
+    ['Rotate the key', 's0'],
+    ['Renew the certificate', 's0'],
+  ])
+  expect(stored(w.mem)).not.toHaveProperty('isPinnedAway')
+  expect(stored(w.mem)).not.toHaveProperty('isCarried')
+  // Home again and pinned once more: the card shows, and a step added to it shows with it.
+  env.AWAY = ''
+  expect(await pinKept($)).toMatch(/step 1 of 2 is next/)
+  expect(await addClose($)).toEqual({ isShown: true })
+})
+
+test('whether this session has checked its carried steps is never read from the store: a kept card carrying the mark is unchecked at the next session start (#3817)', withAwayCaller, async ($, on) => {
+  world(on, {}, { [`card:${ROOT}`]: { ...KEPT, isPinnedAway: true } }, { AWAY: '1' })
+  await start($)
+  expect(await addClose($)).toMatchObject({ isShown: false, held: 'unchecked' })
+})
+
+// #3817: the store's entry is the folder's, shared by every session started in it, and a session
+// holds only the copy it read at its start. A change that alters nothing of what is kept must write
+// nothing, or that old copy replaces what another session has kept since.
+const FOLDER = `card:${ROOT}`
+const THEIRS: StepsCard = {
+  heading: 'Kept',
+  steps: [
+    { title: 'Renew the certificate', location: 'The certificates page', pinnedBy: 's0' },
+    { title: 'Purge the cache', url: 'https://c.example', pinnedBy: 's2' },
+  ],
+}
+
+test('a held card the goal box adds its close step to and takes it back from, twice, writes nothing to the store: a step another session in this folder has marked done since stays done, and a step it added stays kept (#3817)', withCaller, async ($, on) => {
+  const w = world(on, {}, { [FOLDER]: KEPT })
+  await start($)
+  // Another session in this folder checks the same kept steps: one found done, and one new step.
+  w.mem[FOLDER] = THEIRS
+  for (let i = 0; i < 2; i++) {
+    expect(await addClose($)).toMatchObject({ isShown: false, held: 'unchecked' })
+    expect(w.mem[FOLDER]).toEqual(THEIRS)
+    expect(await withdrawStep($)).toEqual({ isWithdrawn: true })
+    expect(w.mem[FOLDER]).toEqual(THEIRS)
+  }
+})
+
+test('a step for this session alone, shown and then taken back in a session with no steps of its own, leaves what another session kept for this folder in the store (#3817)', withCaller, async ($, on) => {
+  const w = world(on)
+  await start($)
+  w.mem[FOLDER] = THEIRS
+  expect(await addClose($)).toEqual({ isShown: true })
+  expect(w.mem[FOLDER]).toEqual(THEIRS)
+  expect(await withdrawStep($)).toEqual({ isWithdrawn: true })
+  expect(w.mem[FOLDER]).toEqual(THEIRS)
+})
+
+test('steps pinned through the steps tool are always kept, the same steps pinned a second time included, since a pin is what this session found left to do (#3817)', withCaller, async ($, on) => {
+  const w = world(on)
+  await start($)
+  await pinKept($)
+  const pinned = stored(w.mem)
+  expect(pinned?.steps.map(s => s.title)).toEqual(['Rotate the key', 'Renew the certificate'])
+  // Another session found them all done, which removes the folder's entry.
+  delete w.mem[FOLDER]
+  await pinKept($)
+  expect(stored(w.mem)).toEqual(pinned)
+})
+
+test('a close step taken back from a held card leaves the card as it was, however many times it is added and taken back (#3817)', withCaller, async ($, on) => {
+  world(on, {}, { [FOLDER]: KEPT })
+  await start($)
+  const before = await askNoun($, 'HeldCard', {})
+  for (let i = 0; i < 3; i++) {
+    await addClose($)
+    expect(await withdrawStep($)).toEqual({ isWithdrawn: true })
+  }
+  expect(await askNoun($, 'HeldCard', {})).toEqual(before)
+  expect((before as StepsCard).steps.map(s => s.title)).toEqual(['Rotate the key', 'Renew the certificate'])
+})
+
+test('steps this session pins for the first time while Dan is away are held for him too, and a step added says away, never unchecked (#3817)', withAwayCaller, async ($, on) => {
+  world(on, {}, {}, { AWAY: '1' })
+  await start($)
+  expect(await hand($, [step()])).toMatch(/Dan is away/)
+  expect(await addStep($)).toMatchObject({ isShown: false, held: 'away' })
 })
 
 test('nothing is added where nobody is at the prompt, and a step with no place is refused loudly (#1107)', withCaller, async ($, on) => {
@@ -2077,4 +2527,677 @@ test('a held Done answered not done, pressed again while idle, goes once and is 
   await turnEnd($, 't2')
   await w.clock.settle()
   expect(w.prompts).toEqual(['step 1 done'])
+})
+
+// ---- The record that the card emptied (#3864) ----
+// The goal box asks the session about its box once the last open step has been recorded through
+// steps_done. This mod keeps, in its state, when that happened and how many of this session's own
+// steps were done, so the goal box can tell a card Dan worked through from one taken off undone.
+const emptiedSets = (on: On) => {
+  const sets: unknown[] = []
+  on('state.set', async ($s, e, next) => {
+    const x = e as { key?: string; value?: unknown }
+    if (x.key === 'emptied') sets.push(x.value)
+    return next(e)
+  })
+  return sets
+}
+const EMPTIED_AT = Date.UTC(2026, 10, 27, 20, 0)
+
+test('the last open step recorded as done leaves a record of when, and of how many steps were done; a step still open leaves none (#3864)', withKit, async ($, on) => {
+  mock.clock(on, { now: EMPTIED_AT })
+  const sets = emptiedSets(on)
+  world(on)
+  await start($)
+  await hand($, [step(), step({ title: 'Purge the cache' })])
+  expect(await call($, VERDICT, { step: 1, checked: 'checked' })).toMatch(/^Step 1 recorded/)
+  expect(sets).toEqual([])
+  expect(await call($, VERDICT, { step: 2, checked: 'per-you' })).toBe('Every step is finished, so the card is gone.')
+  expect(sets).toEqual([{ at: EMPTIED_AT, done: 2 }])
+})
+
+test('a card whose every step was taken off undone leaves a record that says none was done; one done beside one taken off says one (#3864)', withKit, async ($, on) => {
+  mock.clock(on, { now: EMPTIED_AT })
+  const sets = emptiedSets(on)
+  world(on)
+  await start($)
+  await hand($, [step()])
+  expect(await call($, VERDICT, { step: 1, checked: 'withdrawn' })).toMatch(/card is gone/)
+  expect(sets).toEqual([{ at: EMPTIED_AT, done: 0 }])
+  await hand($, [step(), step({ title: 'Purge the cache' })])
+  await call($, VERDICT, { step: 1, checked: 'checked' })
+  expect(await call($, VERDICT, { step: 2, checked: 'withdrawn' })).toMatch(/card is gone/)
+  expect(sets).toEqual([{ at: EMPTIED_AT, done: 0 }, { at: EMPTIED_AT, done: 1 }])
+})
+
+test('a step found done when it was pinned is not counted as done in this session (#3864)', withKit, async ($, on) => {
+  mock.clock(on, { now: EMPTIED_AT })
+  const sets = emptiedSets(on)
+  world(on)
+  await start($)
+  await hand($, [step({ checked: 'already-done' }), step({ title: 'Purge the cache' })])
+  expect(await call($, VERDICT, { step: 2, checked: 'checked' })).toMatch(/card is gone/)
+  expect(sets).toEqual([{ at: EMPTIED_AT, done: 1 }])
+})
+
+test('a step another session pinned, carried in and pinned again here, is not counted as this session\'s (#3864)', withKit, async ($, on) => {
+  mock.clock(on, { now: EMPTIED_AT })
+  const sets = emptiedSets(on)
+  const kept: StepsCard = { heading: 'Chrome sign out', steps: [{ title: 'Sign in again', url: 'https://b.example', pinnedBy: 's0' }] }
+  world(on, {}, { [`card:${ROOT}`]: kept })
+  await start($)
+  await hand($, [step({ title: 'Sign in again', url: 'https://b.example' })], 'Chrome sign out')
+  expect(await call($, VERDICT, { step: 1, checked: 'checked' })).toMatch(/card is gone/)
+  expect(sets).toEqual([{ at: EMPTIED_AT, done: 0 }])
+})
+
+test('a step pinned while the session\'s id could not be read is counted: whose it is cannot be told, and it was done here (#3864)', withKit, async ($, on) => {
+  mock.clock(on, { now: EMPTIED_AT })
+  const sets = emptiedSets(on)
+  world(on, { sessionFails: true })
+  await start($)
+  await hand($, [step()])
+  expect(await call($, VERDICT, { step: 1, checked: 'checked' })).toMatch(/card is gone/)
+  expect(sets).toEqual([{ at: EMPTIED_AT, done: 1 }])
+})
+
+test('a step another mod finishes or takes off through the noun leaves no record, though the card goes (#3864)', withCaller, async ($, on) => {
+  const sets = emptiedSets(on)
+  const w = world(on)
+  await start($)
+  await addStep($)
+  expect(await finishStep($)).toEqual({ isFinished: true })
+  expect(stored(w.mem)).toBeUndefined()
+  await addClose($)
+  expect(await withdrawStep($)).toEqual({ isWithdrawn: true })
+  expect(await band($)).toBeUndefined()
+  expect(sets).toEqual([])
+})
+
+test('a step another mod added and finished is not counted when the session then records the last step (#3864)', withCaller, async ($, on) => {
+  mock.clock(on, { now: EMPTIED_AT })
+  const sets = emptiedSets(on)
+  world(on)
+  await start($)
+  await hand($, [step()])
+  await addStep($)
+  expect(await finishStep($)).toEqual({ isFinished: true })
+  expect(await call($, VERDICT, { step: 1, checked: 'withdrawn' })).toMatch(/card is gone/)
+  expect(sets).toEqual([{ at: EMPTIED_AT, done: 0 }])
+})
+
+test('the record cannot be kept: the step is recorded all the same, and the debug log says the goal box is not told (#3864)', withKit, async ($, on) => {
+  const w = world(on)
+  on('state.set', async ($s, e, next) => ((e as { key?: string }).key === 'emptied' ? ({ deny: 'state store unavailable' } as never) : next(e)))
+  await start($)
+  await hand($, [step()])
+  expect(await call($, VERDICT, { step: 1, checked: 'checked' })).toBe('Every step is finished, so the card is gone.')
+  expect(stored(w.mem)).toBeUndefined()
+  expect(w.logs.filter(l => l.startsWith('manual-steps: could not record that the last step on the card was recorded, so the goal box is not told: '))).toHaveLength(1)
+})
+
+test('a step finished in an earlier session, pinned again here as already done, is not counted as done in this session (#3864)', withKit, async ($, on) => {
+  mock.clock(on, { now: EMPTIED_AT })
+  const sets = emptiedSets(on)
+  const kept: StepsCard = { heading: 'Chrome sign out', steps: [{ title: 'Sign out', url: 'https://a.example', finished: 'per-you', finishedAt: EMPTIED_AT - 3 * 86_400_000 }, { title: 'Sign in again', url: 'https://b.example' }] }
+  const w = world(on, {}, { [`card:${ROOT}`]: kept })
+  await start($)
+  await hand($, [step({ title: 'Sign out', url: 'https://a.example', checked: 'already-done' }), step({ title: 'Clear the cookies' })], 'Chrome sign out')
+  // The carried step keeps how it finished, marked as an earlier session's; the new one is this session's.
+  expect(stored(w.mem)?.steps[0]).toMatchObject({ finished: 'per-you', isEarlier: true })
+  expect(await call($, VERDICT, { step: 2, checked: 'checked' })).toMatch(/card is gone/)
+  expect(sets).toEqual([{ at: EMPTIED_AT, done: 1 }])
+})
+
+test('while the session\'s id cannot be read, a carried in step that names a session is counted, and one that names none is an earlier session\'s and is not (#3864)', withKit, async ($, on) => {
+  mock.clock(on, { now: EMPTIED_AT })
+  const sets = emptiedSets(on)
+  const kept: StepsCard = { heading: 'Chrome sign out', steps: [{ title: 'Sign out', url: 'https://a.example', pinnedBy: 's0' }, { title: 'Sign in again', url: 'https://b.example' }] }
+  const w = world(on, { sessionFails: true }, { [`card:${ROOT}`]: kept })
+  await start($)
+  await hand($, [step({ title: 'Sign out', url: 'https://a.example' }), step({ title: 'Sign in again', url: 'https://b.example' })], 'Chrome sign out')
+  expect(stored(w.mem)?.steps.map(s => s.pinnedBy)).toEqual(['s0', EARLIER_SESSION])
+  await call($, VERDICT, { step: 1, checked: 'checked' })
+  expect(await call($, VERDICT, { step: 2, checked: 'checked' })).toMatch(/card is gone/)
+  expect(sets).toEqual([{ at: EMPTIED_AT, done: 1 }])
+})
+
+// ---- #3842: a call the permission check refused, with no step pinned after it ----
+
+// The refused call as the transcript reader prints it, whole: Claude Code's own record of the tool
+// result, carrying the turn's promptId and which kind of refusal it was (measured 2026-11-27, see
+// tests/turn.test.ts). The session of 2026-11-27 told Dan in these words, which no phrase read.
+const refusedCall = (kind = 'automode-blocked') => JSON.stringify({ type: 'user', isSidechain: false, promptId: 'p1', toolDenialKind: kind, message: { content: [{ type: 'tool_result', is_error: true, content: 'refused' }] } })
+const pinnedAfter = JSON.stringify({ type: 'assistant', isPinning: true })
+const ROW_REPLY = 'I checked the deploy and it is live. The update to the row did not go through.'
+
+test('a turn in which the permission check refused a call, with nothing pinned after it, is held once and told both ways out (#3842)', withKit, async ($, on) => {
+  world(on, { turn: [prompt(), refusedCall(), wrote(ROW_REPLY)].join('\n') })
+  await start($)
+  const r = await turnStop($, ROW_REPLY)
+  expect(r.block).toMatch(/^The permission check refused a call of yours in this turn/)
+  expect(r.block).toMatch(/mcp__manual-steps__steps\b/)
+  expect(r.block).toContain('"Nothing from the refusal is yours to do."')
+  expect(r.block).toMatch(/refusal is final/i)
+  // No phrase of the prose check is in the reply, so that block is not given beside it.
+  expect(r.block).not.toMatch(/leaves Dan a step in prose/)
+})
+
+test('the hold says how many calls were refused when there were several (#3842)', withKit, async ($, on) => {
+  world(on, { turn: [prompt(), refusedCall(), refusedCall(), wrote(ROW_REPLY)].join('\n') })
+  await start($)
+  expect((await turnStop($, ROW_REPLY)).block).toMatch(/in this turn \(2 calls\)/)
+})
+
+// Dan, 2026-11-27, with both Macs' counts in front of him: "Merge with a shorter hold". A hold is
+// printed to him as well as to Claude, and most holds leave him nothing (70 of the 79 turns read
+// on the work MacBook), so its words are cut from 127 to about 40. It still says what happened and
+// both ways out, and still begins with the mark that stops a second hold in the turn.
+const wordsIn = (text: string | undefined) => (text ?? '').trim().split(/\s+/).filter(Boolean).length
+
+test('the hold for a refused call alone is at most 45 words, and still says what happened and both ways out (#3842)', withKit, async ($, on) => {
+  const { w } = world(on, { turn: [prompt(), refusedCall(), wrote(ROW_REPLY)].join('\n') })
+  await start($)
+  const one = (await turnStop($, ROW_REPLY)).block
+  expect(wordsIn(one)).toBeLessThanOrEqual(45)
+  expect(one?.startsWith(`${REFUSED_MARK}.`)).toBe(true)
+  expect(one).toMatch(/refusal is final/i)
+  expect(one).toMatch(/steps card/)
+  expect(one).toMatch(/mcp__manual-steps__steps\b/)
+  expect(one).toContain('"Nothing from the refusal is yours to do."')
+  // Several calls refused: the count is the only thing added.
+  w.turn = [prompt(), refusedCall(), refusedCall(), refusedCall(), wrote(ROW_REPLY)].join('\n')
+  const three = (await turnStop($, ROW_REPLY)).block
+  expect(three?.startsWith(`${REFUSED_MARK} (3 calls).`)).toBe(true)
+  expect(wordsIn(three)).toBe(wordsIn(one) + 2)
+})
+
+test('a step pinned after the refusal answers it, and one pinned before it does not (#3842)', withKit, async ($, on) => {
+  const { w } = world(on, { turn: [prompt(), refusedCall(), pinnedAfter, prompt(), wrote('The row is on the card.')].join('\n') })
+  await start($)
+  await hand($, [step()])
+  expect((await turnStop($, 'The row is on the card.')).block).toBeUndefined()
+  // An unfinished step already on the card when the call was refused is some other step.
+  w.turn = [prompt(), pinnedAfter, prompt(), refusedCall(), wrote(ROW_REPLY)].join('\n')
+  expect((await turnStop($, ROW_REPLY)).block).toMatch(/^The permission check refused a call of yours/)
+})
+
+test('the one line the hold asks for answers it, and so does saying none of the steps are his now (#3842)', withKit, async ($, on) => {
+  const line = 'The push was refused and I left it there. Nothing from the refusal is yours to do.'
+  const { w } = world(on, { turn: [prompt(), refusedCall(), wrote(line)].join('\n') })
+  await start($)
+  expect((await turnStop($, line)).block).toBeUndefined()
+  w.turn = [prompt(), refusedCall(), wrote('None of these steps are yours to do now.')].join('\n')
+  expect((await turnStop($, 'None of these steps are yours to do now.')).block).toBeUndefined()
+  // The line quoted, as in talk about this check, is not the line said.
+  const quoted = 'The hold asks me to say "Nothing from the refusal is yours to do." when that is true.'
+  w.turn = [prompt(), refusedCall(), wrote(quoted)].join('\n')
+  expect((await turnStop($, quoted)).block).toMatch(/^The permission check refused a call of yours/)
+})
+
+test('once held for a refusal, the same turn is never held again, so it cannot loop (#3842)', withKit, async ($, on) => {
+  const held = JSON.stringify({ type: 'user', promptId: 'p1', isOurs: true })
+  world(on, { turn: [prompt(), refusedCall(), wrote(ROW_REPLY), held, wrote('Carrying on without it.')].join('\n') })
+  await start($)
+  expect((await turnStop($, 'Carrying on without it.', true)).block).toBeUndefined()
+})
+
+test('no verdict, a hook\'s refusal and a prompt Dan declined hold nothing (#3842)', withKit, async ($, on) => {
+  const { w } = world(on, { turn: '' })
+  await start($)
+  for (const kind of ['automode-unavailable', 'permission-rule', 'user-rejected']) {
+    w.turn = [prompt(), refusedCall(kind), wrote(ROW_REPLY)].join('\n')
+    expect((await turnStop($, ROW_REPLY)).block).toBeUndefined()
+  }
+})
+
+test('a refusal in the turn before is not asked about in this one (#3842)', withKit, async ($, on) => {
+  const earlier = JSON.stringify({ type: 'user', promptId: 'p0', isOurs: false })
+  world(on, { turn: [earlier, refusedCall().replace('"promptId":"p1"', '"promptId":"p0"'), wrote('Stopped there.'), prompt(), wrote('Merged #12.')].join('\n') })
+  await start($)
+  expect((await turnStop($, 'Merged #12.')).block).toBeUndefined()
+})
+
+test('a step left in prose and a refused call in one turn are asked about together, in one block (#3842)', withKit, async ($, on) => {
+  world(on, { turn: [prompt(), refusedCall(), wrote(PROSE_STEP)].join('\n') })
+  await start($)
+  const r = await turnStop($, PROSE_STEP)
+  expect(r.block).toMatch(/leaves Dan a step in prose/)
+  expect(r.block).toMatch(/The permission check refused a call of yours in this turn/)
+})
+
+test('where nobody is at the prompt, or the turn could not be read, a refused call holds nothing (#3842)', withKit, async ($, on) => {
+  const { w } = world(on, { turn: [prompt(), refusedCall(), wrote(ROW_REPLY)].join('\n') })
+  await $.session.start({ cwd: ROOT, surface: null, isInteractive: false } as never)
+  expect((await turnStop($, ROW_REPLY)).block).toBeUndefined()
+  await start($)
+  w.turn = { fails: '/t: No such file or directory' }
+  expect((await turnStop($, ROW_REPLY)).block).toBeUndefined()
+})
+
+// ---- #3860: what the refused call check could not see ----
+
+const heldOnce = JSON.stringify({ type: 'user', promptId: 'p1', isOurs: true })
+const NOTHING_LINE = 'Nothing from the refusal is yours to do.'
+const UNREAD_LINE = 'No refused call left you anything to do.'
+const UNREAD_HOLD =
+  'Manual steps could not read this whole turn, so a call the permission check refused in it may have gone unseen. If one was refused and left Dan something to do, put that on the steps card (mcp__manual-steps__steps). If not, say exactly: "No refused call left you anything to do."'
+const readerStopped = JSON.stringify({ type: 'reader', isCutShort: true, at: 'bytes' })
+
+test('a call refused after this mod already held the turn is asked about once more, and never a third time (#3860)', withKit, async ($, on) => {
+  const { w } = world(on, { turn: [prompt(), refusedCall(), wrote(ROW_REPLY), heldOnce, wrote(NOTHING_LINE), refusedCall(), wrote(ROW_REPLY)].join('\n') })
+  await start($)
+  expect((await turnStop($, ROW_REPLY, true)).block).toMatch(/^The permission check refused a call of yours in this turn\. /)
+  // The line said after the later refusal answers it.
+  w.turn = [prompt(), refusedCall(), wrote(ROW_REPLY), heldOnce, wrote(NOTHING_LINE), refusedCall(), wrote(NOTHING_LINE)].join('\n')
+  expect((await turnStop($, NOTHING_LINE, true)).block).toBeUndefined()
+  // Only a refusal is asked about again: a step left in prose after the first hold is not.
+  w.turn = [prompt(), wrote('a'), heldOnce, wrote(PROSE_STEP)].join('\n')
+  expect((await turnStop($, PROSE_STEP, true)).block).toBeUndefined()
+  // Held for the later refusal too, the turn holds nothing new, so it cannot loop.
+  w.turn = [prompt(), refusedCall(), heldOnce, wrote(NOTHING_LINE), refusedCall(), wrote(ROW_REPLY), heldOnce, wrote('Carrying on.')].join('\n')
+  expect((await turnStop($, 'Carrying on.', true)).block).toBeUndefined()
+})
+
+test('a steps tool call that failed does not answer the refusal before it, and one that worked does (#3860)', withKit, async ($, on) => {
+  const call = JSON.stringify({ type: 'assistant', isSidechain: false, isPinning: true, callIds: ['t9'] })
+  const result = (isError: boolean) => JSON.stringify({ type: 'user', promptId: 'p1', isOurs: false, resultOf: 't9', isError })
+  const { w } = world(on, { turn: [prompt(), refusedCall(), call, result(true), wrote(ROW_REPLY)].join('\n') })
+  await start($)
+  expect((await turnStop($, ROW_REPLY)).block).toMatch(/^The permission check refused a call of yours in this turn\. /)
+  w.turn = [prompt(), refusedCall(), call, result(false), wrote(ROW_REPLY)].join('\n')
+  expect((await turnStop($, ROW_REPLY)).block).toBeUndefined()
+})
+
+test('a turn the reader could not read to its start is held once and says so in plain words, unless what it read settles it (#3860)', withKit, async ($, on) => {
+  const { w } = world(on, { turn: [readerStopped, prompt(), wrote(ROW_REPLY)].join('\n') })
+  await start($)
+  expect((await turnStop($, ROW_REPLY)).block).toBe(UNREAD_HOLD)
+  // Held for it already, the turn is not held again.
+  w.turn = [readerStopped, prompt(), wrote(ROW_REPLY), JSON.stringify({ type: 'user', promptId: 'p1', isOurs: true }), wrote(NOTHING_LINE)].join('\n')
+  expect((await turnStop($, NOTHING_LINE, true)).block).toBeUndefined()
+  // The one line, a step pinned in the part that was read, or saying none of the steps are his now settles it.
+  w.turn = [readerStopped, prompt(), wrote(NOTHING_LINE)].join('\n')
+  expect((await turnStop($, NOTHING_LINE)).block).toBeUndefined()
+  w.turn = [readerStopped, prompt(), pinnedAfter, prompt(), wrote(ROW_REPLY)].join('\n')
+  expect((await turnStop($, ROW_REPLY)).block).toBeUndefined()
+  w.turn = [readerStopped, prompt(), wrote('None of these steps are yours to do now.')].join('\n')
+  expect((await turnStop($, 'None of these steps are yours to do now.')).block).toBeUndefined()
+  // A refusal in the part that was read is asked about as itself, with nothing added.
+  w.turn = [readerStopped, prompt(), refusedCall(), wrote(ROW_REPLY)].join('\n')
+  const read = (await turnStop($, ROW_REPLY)).block
+  expect(read).toMatch(/^The permission check refused a call of yours in this turn\. /)
+  expect(read).not.toMatch(/could not read/)
+})
+
+test('a read of the turn that did not finish is held once in the same words, beside a step left in prose (#3860)', withKit, async ($, on) => {
+  // The reader stopped with no reason of its own, as one stopped at its time limit is.
+  const { w } = world(on, { turn: { fails: '' } })
+  await start($)
+  expect((await turnStop($, ROW_REPLY)).block).toBe(UNREAD_HOLD)
+  // The same chain's next turn end is not held again.
+  expect((await turnStop($, ROW_REPLY, true)).block).toBeUndefined()
+  // Its answer cut short by the engine is unread too.
+  w.turn = 'truncated'
+  expect((await turnStop($, ROW_REPLY)).block).toBe(UNREAD_HOLD)
+  // The last message still answers it, and is still checked for a step left in prose.
+  expect((await turnStop($, NOTHING_LINE)).block).toBeUndefined()
+  const both = (await turnStop($, PROSE_STEP)).block
+  expect(both).toMatch(/leaves Dan a step in prose/)
+  expect(both).toContain(UNREAD_HOLD)
+})
+
+test('the line the unread turn\'s hold asks for answers it, and answers the hold for a refused call too (#3860)', withKit, async ($, on) => {
+  const { w } = world(on, { turn: [readerStopped, prompt(), wrote(UNREAD_LINE)].join('\n') })
+  await start($)
+  expect((await turnStop($, UNREAD_LINE)).block).toBeUndefined()
+  w.turn = { fails: '' }
+  expect((await turnStop($, UNREAD_LINE)).block).toBeUndefined()
+  w.turn = [prompt(), refusedCall(), wrote(UNREAD_LINE)].join('\n')
+  expect((await turnStop($, UNREAD_LINE)).block).toBeUndefined()
+})
+
+test('a turn the reader stopped part way back through is said in the log with the limit it stopped at, once a turn end (#3860)', withKit, async ($, on) => {
+  const { w, logs } = world(on, { turn: [JSON.stringify({ type: 'reader', isCutShort: true, at: 'output' }), prompt(), wrote(ROW_REPLY)].join('\n') })
+  await start($)
+  await turnStop($, ROW_REPLY)
+  const said = logs.filter(l => /read this turn only part of the way back/.test(l))
+  expect(said).toHaveLength(1)
+  expect(said[0]).toContain('its limit on output')
+  // A turn read to its first record says nothing.
+  w.turn = [prompt(), wrote(ROW_REPLY)].join('\n')
+  await turnStop($, ROW_REPLY)
+  expect(logs.filter(l => /read this turn only part of the way back/.test(l))).toHaveLength(1)
+})
+
+test('a turn the reader stopped part way back through is still asked about a step left in prose in what it read (#3860)', withKit, async ($, on) => {
+  world(on, { turn: [JSON.stringify({ type: 'reader', isCutShort: true, at: 'output' }), prompt(), wrote(PROSE_STEP), prompt(), wrote('Done with the rest.')].join('\n') })
+  await start($)
+  const both = (await turnStop($, 'Done with the rest.')).block
+  expect(both).toMatch(/leaves Dan a step in prose/)
+  expect(both).toContain(UNREAD_HOLD)
+})
+
+test('the hold for refused calls counts only those the line was not said after (#3860)', withKit, async ($, on) => {
+  const { w } = world(on, { turn: [prompt(), refusedCall(), wrote(NOTHING_LINE), refusedCall(), wrote(ROW_REPLY)].join('\n') })
+  await start($)
+  const one = (await turnStop($, ROW_REPLY)).block
+  expect(one).toMatch(/^The permission check refused a call of yours in this turn\. /)
+  expect(one).not.toMatch(/calls\)/)
+  // Neither answered, both are counted.
+  w.turn = [prompt(), refusedCall(), wrote('a'), refusedCall(), wrote(ROW_REPLY)].join('\n')
+  expect((await turnStop($, ROW_REPLY)).block).toMatch(/^The permission check refused a call of yours in this turn \(2 calls\)\. /)
+})
+
+// Review of pull request 3854: the card could not be read, so the step left in prose is not asked
+// about (asking on a guess could ask for a card already there), and the log says so. The refused
+// call is judged from the turn alone, never from the card, so its ask is still given.
+// The card's own read, refused once `fails` is set, as #2437's read of the running turn is above:
+// refused rather than thrown, since a hook that throws is skipped and the engine beneath answers.
+const cardRead = (on: On) => {
+  const card = { fails: false }
+  on('state.get', async ($s, e, next) => (card.fails && (e as { key?: string }).key === 'card' ? ({ deny: 'the card could not be read' } as never) : next(e)))
+  return card
+}
+
+test('when the steps card cannot be read, a refused call is still asked about and a step left in prose is not (#3842)', withKit, async ($, on) => {
+  const { w, logs } = world(on, { turn: [prompt(), refusedCall(), wrote(PROSE_STEP)].join('\n') })
+  const card = cardRead(on)
+  await start($)
+  card.fails = true
+  const r = await turnStop($, PROSE_STEP)
+  expect(logs.filter(l => /could not read the steps card, so a step left in prose was not checked: .*the card could not be read/.test(l))).toHaveLength(1)
+  expect(r.block).toMatch(/^The permission check refused a call of yours in this turn/)
+  expect(r.block).not.toMatch(/leaves Dan a step in prose/)
+  // With no refused call in the turn, the unread card asks for nothing.
+  w.turn = [prompt(), wrote(PROSE_STEP)].join('\n')
+  expect((await turnStop($, PROSE_STEP)).block).toBeUndefined()
+  expect(logs.filter(l => /could not read the steps card/.test(l))).toHaveLength(2)
+})
+
+test('when the steps card cannot be read, the ask for a refused call is kept beside a block from beneath (#3842)', withKit, async ($, on) => {
+  world(on, { turn: [prompt(), refusedCall(), wrote(ROW_REPLY)].join('\n') }, {}, { STOP_BLOCK: 'Run the suite before you stop.' })
+  const card = cardRead(on)
+  await start($)
+  card.fails = true
+  expect((await turnStop($, ROW_REPLY)).block).toMatch(/^Run the suite before you stop\.\n\nThe permission check refused a call of yours in this turn/)
+})
+
+// ---- #4593: a step belongs to the live session whose card holds it ----
+
+// The session registry, standing in: this session, s1, and every session OPEN names are open; any
+// other is closed. REGISTRY=broken makes the list fail, as an unreadable registry does, and
+// REGISTRY=empty answers as the registry does when it cannot list its folder: nobody open, and why.
+// This session is whichever id SESSION_ID names, as after a /clear.
+const registry: { name: string; register: Register } = {
+  name: 'session-registry',
+  register: on => {
+    on('engine.create', async ($, e, next) => {
+      const built = await next(e)
+      const rec = (sessionId: string) => ({ v: 1 as const, sessionId, cwd: '/repo', repoRoot: '/repo', startedAt: 0, lastSeen: 0, closedAt: null, transcriptPath: null, edits: [] as string[], extra: {} as Record<string, unknown> })
+      const sessions = {
+        list: async () => {
+          const how = await built.env.get('REGISTRY')
+          const self = (await built.env.get('SESSION_ID')) ?? 's1'
+          if (how === 'broken') throw new Error('the sessions folder could not be read')
+          if (how === 'empty') return { open: [], closed: [], unreadable: ['the sessions folder'], selfId: self }
+          const open = ((await built.env.get('OPEN')) ?? '').split(',').filter(Boolean)
+          return { open: [self, ...open].map(rec), closed: [], unreadable: [] as string[], selfId: self }
+        },
+        noteEdit: async () => {
+          throw new Error("the registry's noteEdit is not stood in by these tests")
+        },
+        setExtra: async () => {
+          throw new Error("the registry's setExtra is not stood in by these tests")
+        },
+      }
+      return { ...built, sessions }
+    })
+  },
+}
+const withOwners = { plugins: [modKit, registry] }
+// What another session's card holds, as it keeps it in this mod's store.
+const heldBy = (session: string, steps: StepsCard['steps'], project = ROOT) => ({ [`held:${session}`]: { v: 1, session, project, card: { heading: 'Vercel env', steps } } })
+const EDIT = { title: 'Approve the Vercel env edit', url: 'https://vercel.com/team/app/settings/environment-variables', pinnedBy: 's2' }
+
+test('the steps tool refuses a step another live session\'s card holds, naming that session (#4593)', withOwners, async ($, on) => {
+  const { logs } = world(on, {}, heldBy('s2', [EDIT]), { OPEN: 's2' })
+  await start($)
+  const r = await hand($, [step({ title: EDIT.title, url: EDIT.url })])
+  expect(logs).toEqual([])
+  expect(r).toMatch(/^refused: /)
+  expect(r).toContain('session s2')
+  expect(r).toContain(EDIT.title)
+})
+
+test('the steps tool pins a step whose holding session has closed, and one nobody holds (the control) (#4593)', withOwners, async ($, on) => {
+  world(on, {}, heldBy('s2', [EDIT]), {})
+  await start($)
+  expect(await hand($, [step()])).toMatch(/^Pinned/)
+})
+
+test('a reply naming another session\'s card for a step draws no card request (#4593)', withOwners, async ($, on) => {
+  world(on, {}, {}, {})
+  await start($)
+  expect((await turnStop($, "The Vercel env edit is yours to approve, and the other session's card holds it.")).block).toBeUndefined()
+  // The same step with no owner named is this session's, and draws the ask.
+  expect((await turnStop($, 'The Vercel env edit is yours to approve.')).block).toMatch(/steps tool/)
+})
+
+test('a reply leaving in prose a step another live session\'s card holds draws no card request (#4593)', withOwners, async ($, on) => {
+  world(on, {}, heldBy('s2', [EDIT]), { OPEN: 's2' })
+  await start($)
+  const said = `One thing is still yours to approve: Approve the Vercel env edit at ${EDIT.url}.`
+  expect((await turnStop($, said)).block).toBeUndefined()
+})
+
+test('the same reply draws the ask once the session holding the step has closed (#4593)', withOwners, async ($, on) => {
+  world(on, {}, heldBy('s2', [EDIT], '/elsewhere'), {})
+  await start($)
+  expect((await turnStop($, `One thing is still yours to approve: Approve the Vercel env edit at ${EDIT.url}.`)).block).toMatch(/steps tool/)
+})
+
+test('a step of this session\'s own left in prose still draws a card request beside another session\'s card (the control) (#4593)', withOwners, async ($, on) => {
+  world(on, {}, heldBy('s2', [EDIT]), { OPEN: 's2' })
+  await start($)
+  expect((await turnStop($, PROSE_STEP)).block).toMatch(/steps tool/)
+})
+
+test('a pin keeps the steps under this session in the store, with its project, and a finished card takes them out (#4593)', withOwners, async ($, on) => {
+  const w = world(on)
+  await start($)
+  await hand($, [step()])
+  expect(w.mem['held:s1']).toMatchObject({ session: 's1', project: ROOT, card: { heading: 'Cloudflare WAF' } })
+  await call($, VERDICT, { step: 1, checked: 'checked' })
+  expect(w.mem['held:s1']).toBeUndefined()
+})
+
+test('a closed session\'s open steps reach the next session in the same project, once (#4593)', withOwners, async ($, on) => {
+  const w = world(on, {}, heldBy('s2', [EDIT]), {})
+  await start($)
+  expect((await context($)).find(b => b.name === 'manualSteps')?.text).toContain(EDIT.title)
+  // Claimed: the closed session's record is gone and this session's holds the step.
+  expect(w.mem['held:s2']).toBeUndefined()
+  expect((w.mem['held:s1'] as { card: StepsCard }).card.steps.map(s => s.title)).toEqual([EDIT.title])
+})
+
+test('a live session\'s steps are never carried into another session in the same project (#4593)', withOwners, async ($, on) => {
+  const w = world(on, {}, heldBy('s2', [EDIT]), { OPEN: 's2' })
+  await start($)
+  expect((await context($)).find(b => b.name === 'manualSteps')).toBeUndefined()
+  expect(w.mem['held:s2']).toBeDefined()
+})
+
+test('a closed session\'s steps in another project stay for that project (#4593)', withOwners, async ($, on) => {
+  const w = world(on, {}, heldBy('s2', [EDIT], '/elsewhere'), {})
+  await start($)
+  expect((await context($)).find(b => b.name === 'manualSteps')).toBeUndefined()
+  expect(w.mem['held:s2']).toBeDefined()
+})
+
+test('with the registry unreadable, nothing is carried from a session record and nothing is lost, and the log says why (#4593)', withOwners, async ($, on) => {
+  const { mem, logs } = world(on, {}, heldBy('s2', [EDIT]), { REGISTRY: 'broken' })
+  await start($)
+  expect((await context($)).find(b => b.name === 'manualSteps')).toBeUndefined()
+  expect(mem['held:s2']).toBeDefined()
+  expect(logs.some(l => /could not tell which sessions are open/.test(l))).toBe(true)
+})
+
+test('steps kept under the project\'s key that a still open session pinned stay there, and the rest are carried (#4593)', withOwners, async ($, on) => {
+  const kept: StepsCard = { heading: 'Vercel env', steps: [EDIT, { title: 'Purge the cache', url: 'https://b.example', pinnedBy: 's3' }] }
+  const w = world(on, {}, { [`card:${ROOT}`]: kept }, { OPEN: 's2' })
+  await start($)
+  const note = (await context($)).find(b => b.name === 'manualSteps')?.text ?? ''
+  expect(note).toContain('Purge the cache')
+  expect(note).not.toContain(EDIT.title)
+  expect((w.mem[`card:${ROOT}`] as StepsCard).steps.map(s => s.title)).toEqual([EDIT.title])
+  expect(stored(w.mem)?.steps.map(s => s.title)).toEqual(['Purge the cache'])
+})
+
+// Another mod asking the noun who holds each step, as the goal box does before asking a session to
+// pin carried steps.
+const asker: { name: string; register: Register } = {
+  name: 'goal-box',
+  register: on => {
+    on('tool.call', async ($, e, next) => {
+      if (String(e.tool) !== 'Owners') return next(e)
+      try {
+        const r = await ($ as unknown as { manualSteps: { owners: (i: object) => Promise<unknown> } }).manualSteps.owners({})
+        return { result: JSON.stringify(r) } as never
+      } catch (err) {
+        return { deny: `threw: ${String((err as Error)?.message ?? err)}` }
+      }
+    })
+  },
+}
+
+test('the owners noun answers every other open session with the steps its card holds, and throws when the registry cannot be read (#4593)', { plugins: [modKit, registry, asker] }, async ($, on) => {
+  const env: Record<string, string> = { OPEN: 's2' }
+  world(on, {}, { ...heldBy('s2', [EDIT]), ...heldBy('s3', [{ title: 'Purge the cache', url: 'https://b.example' }]) }, env)
+  await start($)
+  const r = JSON.parse(await call($, 'Owners', {})) as { self: string; holders: { session: string; steps: { title: string }[] }[] }
+  expect(r.self).toBe('s1')
+  expect(r.holders.map(h => [h.session, h.steps.map(s => s.title)])).toEqual([['s2', [EDIT.title]]])
+  env.REGISTRY = 'broken'
+  expect(await call($, 'Owners', {})).toMatch(/^refused: threw: .*could not be read/)
+})
+
+test('a carried step another open session has since pinned leaves this session\'s carried card, so it is not asked to pin it (#4593)', withOwners, async ($, on) => {
+  const env: Record<string, string> = {}
+  const w = world(on, {}, heldBy('s9', [EDIT, { title: 'Purge the cache', url: 'https://b.example' }]), env)
+  await start($)
+  // A second session carried the same closed session's steps at the same moment, and pinned this one.
+  Object.assign(w.mem, heldBy('s2', [EDIT]))
+  env.OPEN = 's2'
+  const note = (await context($)).find(b => b.name === 'manualSteps')?.text ?? ''
+  expect(note).toContain('Purge the cache')
+  expect(note).not.toContain(EDIT.title)
+  // Once it holds nothing else, the carried card goes and nothing is asked.
+  Object.assign(w.mem, heldBy('s2', [EDIT, { title: 'Purge the cache', url: 'https://b.example' }]))
+  expect((await context($)).find(b => b.name === 'manualSteps')).toBeUndefined()
+})
+
+// ---- #4593 review: a /clear, a carried card, an unlistable registry, and two pins at once ----
+
+const endSession = ($: Engine, reason: string, sessionId = 's1') => ($ as unknown as { session: { end: (e: object) => Promise<unknown> } }).session.end({ reason, sessionId })
+// A /clear as Claude Code runs it: the old session ends inside the command, which finishes under the new id.
+const clearSession = async ($: Engine) => {
+  await endSession($, 'clear')
+  await ($ as unknown as { command: { run: (e: object) => Promise<unknown> } }).command.run({ command: 'clear', args: '' })
+}
+const ownRecord = (mem: Record<string, unknown>, id = 's1') => mem[`held:${id}`] as (StepsHeldRecord & { unchecked?: boolean; movingAt?: number; pinnedAt?: number }) | undefined
+const withField = (session: string, steps: StepsCard['steps'], field: Record<string, unknown>) => ({ [`held:${session}`]: { ...heldBy(session, steps)[`held:${session}`], ...field } })
+const PURGE = { title: 'Purge the cache', url: 'https://b.example' }
+
+test('after a /clear the steps this session holds move to its new id at once, so a session started then takes nothing over (#4593)', withOwners, async ($, on) => {
+  const w = world(on, {}, {}, {})
+  await start($)
+  await hand($, [step()])
+  expect(ownRecord(w.mem)).toBeDefined()
+  await clearSession($)
+  expect(ownRecord(w.mem)).toBeUndefined()
+  expect(ownRecord(w.mem, 's1b')).toMatchObject({ session: 's1b', card: { heading: 'Cloudflare WAF' } })
+})
+
+test('an id that changed with no /clear seen moves the steps at the next turn (#4593)', withOwners, async ($, on) => {
+  const env: Record<string, string> = {}
+  const w = world(on, {}, {}, env)
+  await start($)
+  await hand($, [step()])
+  env.SESSION_ID = 's1c'
+  await turnStart($, 'go on', 't1')
+  expect(ownRecord(w.mem)).toBeUndefined()
+  expect(ownRecord(w.mem, 's1c')?.session).toBe('s1c')
+})
+
+test('a /clear marks the record as moving the moment the old session ends (#4593)', withOwners, async ($, on) => {
+  const w = world(on, {}, {}, {})
+  await start($)
+  await hand($, [step()])
+  await endSession($, 'clear')
+  expect(typeof ownRecord(w.mem)?.movingAt).toBe('number')
+})
+
+test('a record whose session ended in a /clear moments ago is not taken over, since its process carries it on (#4593)', withOwners, async ($, on) => {
+  const w = world(on, {}, withField('s2', [EDIT], { movingAt: Date.now() }), {})
+  await start($)
+  expect((await context($)).find(b => b.name === 'manualSteps')).toBeUndefined()
+  expect(w.mem['held:s2']).toBeDefined()
+})
+
+test('a record left moving long ago is taken over, so a process gone after its /clear loses nothing (the control) (#4593)', withOwners, async ($, on) => {
+  const w = world(on, {}, withField('s2', [EDIT], { movingAt: Date.now() - 11 * 60_000 }), {})
+  await start($)
+  expect((await context($)).find(b => b.name === 'manualSteps')?.text).toContain(EDIT.title)
+  expect(w.mem['held:s2']).toBeUndefined()
+})
+
+test('a step another open session only carried, not yet checked, does not refuse this session\'s pin (#4593)', withOwners, async ($, on) => {
+  world(on, {}, withField('s2', [EDIT], { unchecked: true }), { OPEN: 's2' })
+  await start($)
+  expect(await hand($, [step({ title: EDIT.title, url: EDIT.url })])).toMatch(/^Pinned/)
+})
+
+test('a carried step another open session only carried too stays on this session\'s carried card: the first to pin keeps it (#4593)', withOwners, async ($, on) => {
+  const env: Record<string, string> = {}
+  const w = world(on, {}, heldBy('s9', [EDIT, PURGE]), env)
+  await start($)
+  Object.assign(w.mem, withField('s2', [EDIT, PURGE], { unchecked: true }))
+  env.OPEN = 's2'
+  const note = (await context($)).find(b => b.name === 'manualSteps')?.text ?? ''
+  expect(note).toContain(EDIT.title)
+  expect(note).toContain('Purge the cache')
+})
+
+test('the record says a carried card is not yet checked, and a pin takes that back (#4593)', withOwners, async ($, on) => {
+  const w = world(on, {}, heldBy('s9', [EDIT]), {})
+  await start($)
+  expect(ownRecord(w.mem)?.unchecked).toBe(true)
+  await hand($, [step({ title: EDIT.title, url: EDIT.url })])
+  expect(ownRecord(w.mem)?.unchecked).toBeUndefined()
+})
+
+test('a registry that cannot list its folder is read as unread, never as every session closed: nothing is carried or removed, and owners is refused (#4593)', { plugins: [modKit, registry, asker] }, async ($, on) => {
+  const { mem, logs } = world(on, {}, heldBy('s2', [EDIT]), { REGISTRY: 'empty' })
+  await start($)
+  expect((await context($)).find(b => b.name === 'manualSteps')).toBeUndefined()
+  expect(mem['held:s2']).toBeDefined()
+  expect(logs.some(l => /could not tell which sessions are open/.test(l))).toBe(true)
+  expect(await call($, 'Owners', {})).toMatch(/^refused: .*could not be read/)
+})
+
+test('two sessions pinning one step at the same moment: the later pin stands down and names the earlier (#4593)', withOwners, async ($, on) => {
+  const w = world(on, {}, {}, { OPEN: 's2', RACE: JSON.stringify(withField('s2', [EDIT], { pinnedAt: 0 })) })
+  await start($)
+  const r = await hand($, [step({ title: EDIT.title, url: EDIT.url })])
+  expect(r).toMatch(/^refused: /)
+  expect(r).toContain('session s2')
+  expect(ownRecord(w.mem)).toBeUndefined()
+})
+
+test('of two pins at the same moment the earlier keeps the step (the control) (#4593)', withOwners, async ($, on) => {
+  const w = world(on, {}, {}, { OPEN: 's2', RACE: JSON.stringify(withField('s2', [EDIT], { pinnedAt: Number.MAX_SAFE_INTEGER })) })
+  await start($)
+  expect(await hand($, [step({ title: EDIT.title, url: EDIT.url })])).toMatch(/^Pinned/)
+  expect(typeof ownRecord(w.mem)?.pinnedAt).toBe('number')
 })

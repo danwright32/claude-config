@@ -124,6 +124,23 @@ refused "relative to the session folder, climbing into /tmp" 'git worktree add .
 refused "behind rtk" 'rtk git worktree add /tmp/wt-2528' "$SUGGEST"
 refused "behind env" 'env GIT_TRACE=0 git worktree add /tmp/wt-2528' "$SUGGEST"
 refused "inside bash -c" "bash -c 'git worktree add /tmp/wt-2528 -b fix/2528'" "$SUGGEST"
+# A heredoc a shell reads its commands from runs each line of its body (claude-config#4497).
+HD_ADD='git worktree add /tmp/wt-2528 -b fix/2528'
+refused "inside a quoted heredoc to bash" "bash <<'EOF'"$'\n'"$HD_ADD"$'\nEOF' "$SUGGEST"
+refused "inside an unquoted heredoc to bash" 'bash <<EOF'$'\n'"$HD_ADD"$'\nEOF' "$SUGGEST"
+refused "inside a quoted heredoc to sh" "sh <<'EOF'"$'\n'"$HD_ADD"$'\nEOF' "$SUGGEST"
+refused "inside an unquoted heredoc to zsh" 'zsh <<EOF'$'\n'"$HD_ADD"$'\nEOF' "$SUGGEST"
+refused "inside a quoted heredoc to cat piped to bash" "cat <<'EOF' | bash"$'\n'"$HD_ADD"$'\nEOF' "$SUGGEST"
+refused "inside a heredoc to bash, after another line of its body" "bash <<'EOF'"$'\necho start\n'"$HD_ADD"$'\nEOF' "$SUGGEST"
+refused "inside a tab stripped heredoc to bash -s" "bash -s <<-'EOF'"$'\n\t'"$HD_ADD"$'\n\tEOF' "$SUGGEST"
+unread_refused "inside a heredoc to bash, a path holding a variable" 'bash <<EOF'$'\ngit worktree add $DEST/wt-2528\nEOF'
+unread_refused "inside a heredoc to bash whose body holds a quote that never closes" "bash <<'EOF'"$'\necho "never closes\n'"$HD_ADD"$'\nEOF'
+HD_DEEP="$HD_ADD"
+for k in 0 1 2 3 4 5 6; do HD_DEEP="bash <<'E$k'"$'\n'"$HD_DEEP"$'\n'"E$k"; done
+unread_refused "inside heredocs to bash nested deeper than the reader follows" "$HD_DEEP"
+allowed "inside a heredoc to bash, placed in the repository's own folder" "bash <<'EOF'"$'\ngit worktree add .claude/worktrees/wt-2528 -b fix/2528\nEOF'
+allowed "inside a heredoc to cat, which runs nothing" "cat <<'EOF'"$'\n'"$HD_ADD"$'\nEOF'
+allowed "inside a heredoc to a script file bash runs, which is its input" "bash ./build.sh <<'EOF'"$'\n'"$HD_ADD"$'\nEOF'
 refused "after a chain" 'git fetch origin && git worktree add /tmp/wt-2528 -b fix/2528 origin/main' "$SUGGEST"
 refused "-b before the path" 'git worktree add -b fix/2528 /tmp/wt-2528 origin/main' "$SUGGEST"
 refused "-fb clustered before the path" 'git worktree add -fb fix/2528 /tmp/wt-2528' "$SUGGEST"
@@ -203,6 +220,116 @@ run_hook "$(payload EnterWorktree "{\"path\": \"$REPO/.claude/worktrees/fix-2528
 if [ "$RC" -eq 0 ] && [ -z "$ERR" ]; then check "EnterWorktree path under .claude/worktrees" ok; else check "EnterWorktree path under .claude/worktrees" "exit $RC: ${ERR:0:300}"; fi
 run_hook "$(payload EnterWorktree '{}')"
 if [ "$RC" -eq 0 ] && [ -z "$ERR" ]; then check "EnterWorktree with neither" ok; else check "EnterWorktree with neither" "exit $RC: ${ERR:0:300}"; fi
+
+# ---------------------------------------------------------------------------------------------
+echo "an issue spool note's quoted words are data, and whatever runs beside or inside it is judged"
+# The note hands each argument to a script that runs none of them, so a finding that quotes a
+# worktree command places no worktree (claude-config#3952).
+NOTE='bash ~/.claude/hooks/lib/issue-spool.sh note .'
+SUGGEST_X="$REPO/.claude/worktrees/x"
+allowed "#3952: a note whose finding quotes a worktree add" "$NOTE \"the gate refused git worktree add /tmp/x -b y\" \"a reviewer\""
+allowed "#3952: the same finding in single quotes" "$NOTE 'the gate refused git worktree add /tmp/x -b y' 'a reviewer'"
+allowed "#3952: a finding quoting a worktree move" "$NOTE \"the gate refused git worktree move a /tmp/x\" \"a reviewer\""
+allowed "#3952: a finding of several lines" "$NOTE \"the gate refused this:
+git worktree add /tmp/x -b y
+twice\" \"a reviewer\""
+allowed "#3952: a finding naming an issue by its number" "$NOTE \"git worktree add /tmp/x -b y was refused (claude-config#2528)\" \"a reviewer\""
+allowed "#3952: a note after a cd" "cd $REPO && $NOTE \"the gate refused git worktree add /tmp/x -b y\" \"a reviewer\""
+allowed "#3952: the helper run by its path" '~/.claude/hooks/lib/issue-spool.sh note . "the gate refused git worktree add /tmp/x -b y" "a reviewer"'
+allowed "#3952: the helper's path written from the home folder" "bash $HOME/.claude/hooks/lib/issue-spool.sh note . \"the gate refused git worktree add /tmp/x -b y\" \"a reviewer\""
+allowed "#3952: a note with its output cut short" "$NOTE \"the gate refused git worktree add /tmp/x -b y\" \"a reviewer\" 2>&1 | tail -1"
+# Single quotes hand a substitution over as text; no shell runs it.
+allowed "#3952: a substitution inside single quotes is text" "$NOTE 'it ran \$(git worktree add /tmp/x)' 'a reviewer'"
+allowed "#3952: backticks inside single quotes are text" "$NOTE 'it ran \`git worktree add /tmp/x\`' 'a reviewer'"
+# A worktree command that runs is judged as it always was: beside the note, and inside its double
+# quotes, where the shell runs a substitution before the helper ever starts.
+refused "#3952: a real worktree add after a note and ;" "$NOTE \"x\" \"y\"; git worktree add /tmp/x -b y" "$SUGGEST_X"
+refused "#3952: a real worktree add after a note and &&" "$NOTE \"x\" \"y\" && git worktree add /tmp/x -b y" "$SUGGEST_X"
+refused "#3952: a real worktree add before a note" "git worktree add /tmp/x -b y && $NOTE \"x\" \"y\"" "$SUGGEST_X"
+refused "#3952: a real worktree add after a note that quotes one" "$NOTE \"the gate refused git worktree add /tmp/quoted\" \"y\"; git worktree add /tmp/x -b y" "$SUGGEST_X"
+refused "#3952: a substitution inside double quotes runs" "$NOTE \"it ran \$(git worktree add /tmp/x)\" \"a reviewer\"" "$SUGGEST_X"
+refused "#3952: backticks inside double quotes run" "$NOTE \"it ran \`git worktree add /tmp/x\`\" \"a reviewer\"" "$SUGGEST_X"
+refused "#3952: a substitution in the reporter's double quotes runs" "$NOTE 'a finding' \"\$(git worktree add /tmp/x)\"" "$SUGGEST_X"
+# Only the declared call, in the shape the shared reader reads in full, has its quoted words set
+# aside; every other unread script file naming a worktree add is refused as before.
+unread_refused "#3952: a variable inside the note's double quotes" "$NOTE \"the gate refused git worktree add \$WT\" \"a reviewer\""
+unread_refused "#3952: the worktree words outside quotes" "$NOTE the gate refused git worktree add /tmp/x"
+unread_refused "#3952: a script of the same name elsewhere" 'bash /opt/elsewhere/issue-spool.sh note . "git worktree add /tmp/x -b y" "a reviewer"'
+unread_refused "#3952: another subcommand of the helper" 'bash ~/.claude/hooks/lib/issue-spool.sh clear "git worktree add /tmp/x -b y"'
+unread_refused "#3952: another script file handed the same words" 'bash ./notes.sh note . "git worktree add /tmp/x -b y" "a reviewer"'
+unread_refused "#3952: a note inside a string handed to a shell" "bash -c '$NOTE \"git worktree add /tmp/x -b y\" \"a reviewer\"'"
+unread_refused "#3952: a note with a variable set in front" "WHO=me $NOTE \"git worktree add /tmp/x -b y\" \"a reviewer\""
+unread_refused "#3952: a note with its output sent to a file" "$NOTE \"git worktree add /tmp/x -b y\" \"a reviewer\" >/dev/null"
+# The call is the whole pipeline it stands in: what the helper prints may go to grep, head, tail or
+# cut, which only read it, and never to a program that could run it.
+allowed "#3952: a note with its output searched" "$NOTE \"the gate refused git worktree add /tmp/x -b y\" \"a reviewer\" 2>&1 | grep -c 'worktree add'"
+unread_refused "#3952: a note piped into bash" "$NOTE \"git worktree add /tmp/x -b y\" \"a reviewer\" | bash"
+unread_refused "#3952: a note piped into sh" "$NOTE \"git worktree add /tmp/x -b y\" \"a reviewer\" | sh"
+unread_refused "#3952: the same note twice, once piped into a shell" "$NOTE \"git worktree add /tmp/x -b y\" \"a reviewer\" | tail -1; $NOTE \"git worktree add /tmp/x -b y\" \"a reviewer\" | bash"
+unread_refused "#3952: a note inside a subshell" "( $NOTE \"git worktree add /tmp/x -b y\" \"a reviewer\" )"
+unread_refused "#3952: a note on a line that sets BASH_ENV" "export BASH_ENV=./env.sh; $NOTE \"git worktree add /tmp/x -b y\" \"a reviewer\""
+# The reading of the helper that makes its arguments data is recorded where the wrapped commands
+# guard declares it. Dropped there, the call must stop being set aside here too.
+DECLARED_HERE="$(python3 -c '
+import re, sys
+m = re.search(r"^DATA_CALLS = \(([^)]*)\)", open(sys.argv[1], encoding="utf-8", errors="replace").read(), re.M)
+print("\n".join(re.findall(r"\"([^\"]+)\"", m.group(1))) if m else "")
+' "$LIB" 2>/dev/null)"
+if [ "$DECLARED_HERE" = "~/.claude/hooks/lib/issue-spool.sh note" ]; then
+  check "#3952: the reader sets aside the issue spool note and no other call" ok
+else
+  check "#3952: the reader sets aside the issue spool note and no other call" "it declares: ${DECLARED_HERE:-nothing}"
+fi
+if grep -qxF "  \"$DECLARED_HERE\"" "$DIR/check-wrapped-commands.sh" 2>/dev/null; then
+  check "#3952: the call set aside is one the wrapped commands guard declares as data" ok
+else
+  check "#3952: the call set aside is one the wrapped commands guard declares as data" "'$DECLARED_HERE' is not among DATA_ARGUMENT_SCRIPTS in check-wrapped-commands.sh"
+fi
+# A sync can leave the gate's reader newer than the shared reader beside it. Beside one that cannot
+# say which calls are data, the gate judges every command on all its words: nothing more is let
+# through, and no other worktree command is refused for it.
+OLDER="$WORK/older-reader"; mkdir -p "$OLDER"
+cp "$GATE" "$OLDER/temp-worktree-gate.sh"
+cp -R "$DIR/lib" "$OLDER/lib"
+printf '\ndel data_call_spans\n' >> "$OLDER/lib/shell-words.py"
+run_older() { # run_older <command>
+  local errf; errf="$(mktemp "$WORK/err.XXXXXXXX")"
+  OUT="$(bash_payload "$1" | PATH="$WORK/bin:$PATH" bash "$OLDER/temp-worktree-gate.sh" 2>"$errf")"; RC=$?
+  ERR="$(cat "$errf")"; rm -f "$errf"
+}
+if python3 -B -c '
+import importlib.util, sys
+sys.dont_write_bytecode = True
+spec = importlib.util.spec_from_file_location("shell_words", sys.argv[1])
+sw = importlib.util.module_from_spec(spec); spec.loader.exec_module(sw)
+sys.exit(0 if not hasattr(sw, "data_call_spans") and hasattr(sw, "data_blanked") else 1)
+' "$OLDER/lib/shell-words.py" 2>/dev/null; then
+  check "#3952: the stand in for an older reader lacks only the new function" ok
+else
+  check "#3952: the stand in for an older reader lacks only the new function" "it still has data_call_spans, or does not load"
+fi
+run_older "$NOTE \"the gate refused git worktree add /tmp/x -b y\" \"a reviewer\""
+case "$RC:$ERR" in
+  "2:REFUSED (temp-worktree-gate.sh):"*"cannot be read: it runs the script file"*) check "#3952: beside an older reader a note quoting a worktree add is refused as before" ok ;;
+  *) check "#3952: beside an older reader a note quoting a worktree add is refused as before" "exit $RC, stderr: ${ERR:0:400}" ;;
+esac
+run_older "$NOTE \"x\" \"y\"; git worktree add /tmp/x -b y"
+case "$RC:$ERR" in
+  "2:REFUSED (temp-worktree-gate.sh):"*"$SUGGEST_X"*) check "#3952: beside an older reader a real worktree add is refused by its path" ok ;;
+  *) check "#3952: beside an older reader a real worktree add is refused by its path" "exit $RC, stderr: ${ERR:0:400}" ;;
+esac
+run_older 'git worktree add .claude/worktrees/fix-2528 -b fix/2528 origin/main'
+if [ "$RC" -eq 0 ] && [ -z "$ERR" ]; then
+  check "#3952: beside an older reader a worktree in the repository goes through" ok
+else
+  check "#3952: beside an older reader a worktree in the repository goes through" "exit $RC, stderr: ${ERR:0:400}"
+fi
+run_older "bash ./notes.sh \"x\"; git worktree add .claude/worktrees/fix-2528 -b fix/2528"
+if [ "$RC" -eq 0 ] && [ -z "$ERR" ]; then
+  check "#3952: beside an older reader a script file beside a worktree in the repository goes through" ok
+else
+  check "#3952: beside an older reader a script file beside a worktree in the repository goes through" "exit $RC, stderr: ${ERR:0:400}"
+fi
 
 # ---------------------------------------------------------------------------------------------
 echo "a payload the gate cannot read"

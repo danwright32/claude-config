@@ -7,6 +7,11 @@
 # work_names_publish_gate.py with the real text it is about to send; everything else runs the real
 # gh at once.
 #
+# It is also where a merge a program runs meets the merge gates (claude-config#4485): a call that
+# merges a pull request is handed to every merge gate the hooks block registers, as the command a
+# session would have typed, before anything else here judges it, and is refused with the gate's own
+# message when one refuses.
+#
 # The real gh is the first one on PATH past this folder. The judge is handed it by path and runs the
 # real gh itself, with the same arguments, standard input and exit code, once the text is cleared.
 # A judge that cannot start refuses the write: a guard that did not run is not one that found nothing.
@@ -29,6 +34,67 @@ done
 if [ -z "$real" ]; then
   echo "gh: the work names guard ($here/gh) found no gh on PATH past itself, so there is no gh to run." >&2
   exit 127
+fi
+
+# The merge gates read a Bash command, and this call may be one a program made, which no gate was
+# handed. So a call that merges a pull request is put to every merge gate first, by
+# lib/merge-gates.sh, and runs only when each allows it. With that file not loadable nothing says
+# whether the call merges, so one naming a merge, by the words every merge gate filters on, is
+# refused: a guard that did not run is not one that found nothing. So is one that sends GraphQL a
+# document from a file or from standard input, which names no merge and may hold one, a gh api
+# call whose address may be a pull request's merge endpoint in a spelling that holds none of
+# those words, and any gh api call that can write, since which of those merge is the reader's to
+# say and nothing here read it (claude-config#4650). A gh api call that only reads runs, unless the
+# library is missing: the test written by hand below also refuses a read whose address holds a dash
+# inside a name, since it cannot tell where a word starts. The library
+# is named from this file's own folder as written, set plainly, which is the form a reader that
+# follows this file's sources without running it can work out. It is asked in this shell, never in
+# a substitution: it reads the standard input of a call that sends GraphQL a document on it, and
+# leaves this shell's standard input as the same bytes for gh.
+mg_bin="${BASH_SOURCE[0]%/*}"; [ "$mg_bin" != "${BASH_SOURCE[0]}" ] || mg_bin=.
+# shellcheck source=../lib/merge-gates.sh
+if { . "$mg_bin/../lib/merge-gates.sh" 2>/dev/null && declare -F mg_gh_judge >/dev/null; }; then
+  mg_gh_judge "$@" || exit 1
+else
+  mg_unread=0
+  # What the call holds beside a merge's words: a way of naming a file, which may hold a GraphQL
+  # document, and gh api, which is what requests an address.
+  mg_holds=""
+  case "$*" in *@*|*--input*) mg_holds=file ;; esac
+  case "$*" in *api*) mg_holds="${mg_holds}api" ;; esac
+  case "$*" in
+    *merge*|*Merge*|*enqueuePullRequest*) mg_unread=1 ;;
+    *)
+      # Which addresses may be GraphQL's, which a merge endpoint's, and which calls can write are
+      # mfw_names_graphql's, mfw_names_merge_endpoint's and mfw_api_may_write's to say, in
+      # lib/merge-first-words.sh, which loads without the library that did not. Where that is the
+      # file that did not load, or it lacks one of the three, nothing says: the last resort is
+      # either address in any spelling gh requests, with a placeholder wherever it stands, and a
+      # call naming api with a method, a field or a request body in any form gh takes the flag.
+      # The GraphQL address counts beside a file, or beside api.
+      # shellcheck source=../lib/merge-first-words.sh
+      if [ -z "$mg_holds" ]; then :
+      elif { declare -F mfw_names_graphql >/dev/null && declare -F mfw_names_merge_endpoint >/dev/null \
+          && declare -F mfw_api_may_write >/dev/null; } \
+        || { . "$mg_bin/../lib/merge-first-words.sh" 2>/dev/null && declare -F mfw_names_graphql >/dev/null \
+          && declare -F mfw_names_merge_endpoint >/dev/null && declare -F mfw_api_may_write >/dev/null; }; then
+        case "$mg_holds" in file*) if mfw_names_graphql "$*"; then mg_unread=1; fi ;; esac
+        if mfw_names_merge_endpoint "$*"; then mg_unread=1; fi
+        if mfw_api_may_write "$*"; then mg_unread=1; fi
+      else
+        case "$mg_holds $*" in
+          file*[Gg][Rr][Aa][Pp][Hh][Qq][Ll]*|*api\ *[Gg][Rr][Aa][Pp][Hh][Qq][Ll]*|*[Mm][Ee][Rr][Gg][Ee]*|*%[0-9A-Fa-f][0-9A-Fa-f]*|*"{owner}"*|*"{repo}"*|*"{branch}"*|*:owner*|*:repo*|*:branch*) mg_unread=1 ;;
+        esac
+        case "$mg_holds $*" in
+          *api\ *-X*|*api\ *-f*|*api\ *-F*|*api\ *--method*|*api\ *--input*|*api\ *-i[XfF]*|*api\ *-ii*) mg_unread=1 ;;
+        esac
+      fi ;;
+  esac
+  if [ "$mg_unread" -eq 1 ]; then
+    # The remedy stands first: a caller that shows only the start of this still shows it.
+    echo "gh: this call was not sent to GitHub. Reinstall the hooks with claude-sync pull, then run it again. The guard on gh ($here/gh) could not load $here/../lib/merge-gates.sh, or lib/merge-first-words.sh beneath it, which says whether a call merges a pull request and asks the merge gates about one that does, so this call, which names a merge, may ask for a pull request's merge endpoint in another spelling of its address, may send GraphQL a document from a file or from standard input, or is a gh api call that can write, was judged by nothing." >&2
+    exit 1
+  fi
 fi
 
 # Judged: any command naming pr, issue or api, and any whose first word is not one of gh's own

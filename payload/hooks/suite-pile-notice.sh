@@ -13,8 +13,9 @@
 # hooks/lib/suite-pile.sh, which `claude-sync status` calls too, so the two cannot disagree about
 # the same machine (L41, L370). It names the same `kill -9` line status names.
 #
-# CHEAP, because it runs on every prompt in every project: one `ps` and one `awk`, no claude-sync,
-# no network, no lock. Measured on this Mac, recorded in DESIGN.md beside SYNC_SUITE_PILE_REARM.
+# CHEAP, because it runs on every prompt in every project: one `ps`, one `awk` and a read of the
+# full suite slot's queue, no claude-sync, no network, no lock. Measured on this Mac, with and
+# without the queue read, recorded in DESIGN.md beside SYNC_SUITE_PILE_REARM.
 #
 # ONCE PER STRETCH, PER SESSION. A stretch starts when a pile is first seen and ends only once no
 # pile has been seen for SYNC_SUITE_PILE_REARM seconds of healthy samples in a row, so a pile that
@@ -100,6 +101,10 @@ if [ ! -f "$LIB" ]; then
 fi
 # shellcheck source=lib/suite-pile.sh
 . "$LIB" 2>/dev/null || fault_once lib-unreadable "suite-pile-notice: $LIB could not be read, so nothing was checked."
+# The full suite slot's queue reader, so a run waiting its turn behind a live holder is not called
+# stuck (#4676). Without it no run is spared, and every run is judged as before.
+# shellcheck source=lib/merge-turn.sh
+. "$_HD/lib/merge-turn.sh" 2>/dev/null && . "$_HD/lib/full-run-slot.sh" 2>/dev/null
 
 # TEN MINUTES, and a chosen number rather than a measurement. It has to be long enough that suites
 # starting and finishing around the breadth limit read as one stretch, and short enough that a pile

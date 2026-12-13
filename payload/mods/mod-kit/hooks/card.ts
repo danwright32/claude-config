@@ -42,5 +42,6 @@ export const blockedCard = (b: ModKitBlocked): ModKitCard => {
     toolUseId: b.toolUseId,
     title: [{ text: `Blocked by ${b.guard}` }],
     lines: [[{ text: b.reason }], ...dim(b.safeWay), ...dim(b.note)],
+    blockedBy: b.guard,
   }
 }

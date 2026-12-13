@@ -52,7 +52,7 @@ or, worse, resolves to whatever repo happens to be nearby.
 
 **Every repo is read as the GitHub account the registry names for it (`account`), whichever account
 gh has active** (claude-config#1182). Dan runs sessions under different GitHub accounts at once, and
-on the personal MacBook the active one is danwright32, which GitHub answers 404 for the work organisation's
+on the personal MacBook the active one is danwright32, which GitHub answers 404 for the work organization's
 private repos. `gather.js` takes the named account's token from gh's own store and hands it to each
 call in that call's environment only, the way the merge helper does. **Never switch the active
 account** (`gh auth switch`): other sessions are using it.
@@ -60,7 +60,8 @@ account** (`gh auth switch`): other sessions are using it.
 So **no gh command in this skill runs bare.** The issue check's commands (section 9) run through
 `gather.js gh`, which runs the command as the account of the repo it names, refuses one that names
 no repo, two repos or a repo missing from the registry, and passes gh's own output and exit code
-back unchanged:
+back unchanged. It runs gh through the GitHub allowance floor, as the gathering reads do, so when
+the floor has stopped the run it exits 75 having asked GitHub nothing, and says why on stderr:
 
 ```bash
 node ~/.claude/skills/pennie-dev-update/gather.js gh -- issue list --repo <owner>/<name> --state all --limit 200
@@ -120,7 +121,7 @@ in this skill. The one reader gives it back with `node ~/.claude/hooks/lib/dev-u
 channel`, which refuses a channel name such as `#updates` and asks for the id.
 
 **Every repo in the registry is treated identically, apart from its first appearance.** There is no
-per-repo behaviour of any kind. A product's first appearance (its repo has no `lastEnd` in state)
+per-repo behavior of any kind. A product's first appearance (its repo has no `lastEnd` in state)
 introduces it in general and never lists its changes one by one; every run after that is the
 recurring update, exactly as for PET. Section 2, "First appearance", says how.
 
@@ -147,7 +148,7 @@ Having no `lastEnd` makes its next run its first appearance, which introduces th
 (section 2) and then behaves exactly like PET forever after.
 
 An entry needs `name`, `repo` and `account`, the GitHub account that can see the repo
-(`dwright-pennie` for the work organisation's). Give it `changelogFrom` from the day its pull requests
+(`dwright-pennie` for the work organization's). Give it `changelogFrom` from the day its pull requests
 carry changelog records (section 3), and `deployRecord` with `deployRecordFrom` only if it has a
 verified deploy record (section 4): a name read by hand and passed with `--live`, or one of the
 records `gather.js` reads from GitHub itself, measured against the repo's real merges first.
@@ -168,7 +169,8 @@ state, not config.
 { "acme/widget": {
     "lastEnd": "2026-09-08T14:22:00Z",
     "heldBack": [1187, 1190],
-    "headings": ["COMMISSION AND FIRST PAY", "GOALS"] } }
+    "headings": ["COMMISSION AND FIRST PAY", "GOALS"],
+    "announcements": [{ "number": 1180, "mergedAt": "2026-09-05T15:10:00Z", "outcome": "drafted" }] } }
 ```
 
 - **Start** = `lastEnd` for that repo, exclusive. **End** = now. That is the whole rule.
@@ -178,6 +180,8 @@ state, not config.
   could not be confirmed live (section 4). Add them to this run's candidate set regardless of
   the window.
 - **`headings`** is the previous run's section names. See section 6.
+- **`announcements`** carries each announcement for agents not yet settled (only drafted, or with
+  no outcome), and a settled one only while it could come back into the window. See section 11.
 
 ### First appearance
 
@@ -241,9 +245,28 @@ The window simply grows until there is something to report.
 **Write `lastEnd` only after the draft file exists.** If the run dies partway the boundary must
 not move, or that period is skipped forever. `commit-state` takes `--draft` and refuses when the
 file is missing or empty, when a `--headings` entry is not a line of it, when a `--listed` PR was
-not gathered or was held back, and when the state moved since the gather (so running it twice
-changes nothing). It takes `lastEnd` from the gathered `merged_at` of the newest listed PR,
-`heldBack` from what gather found not yet live, and keeps every other field.
+not gathered or was held back, when an announcement for agents that is out has no outcome in
+`--outcomes` (section 11), and when the state moved since the gather (so running it twice changes
+nothing). It takes `lastEnd` from the gathered `merged_at` of the newest listed PR, `heldBack` from
+what gather found not yet live, `announcements` from what section 11 settled (every one only
+drafted or with no outcome is kept), and keeps every other field.
+
+**`commit-state` runs under the no network wrapper** (claude-config#3503), as step 7 of section 10
+gives it:
+
+```bash
+__CLAUDE_HOME__/hooks/no-network-run.sh node __CLAUDE_HOME__/skills/pennie-dev-update/gather.js commit-state --gathered <scratchpad>/gathered.json ...
+```
+
+It is handed the gathered file, which carries every gathered PR's body, and a body can name a Slack
+posting method: on 2026-11-23 one did, in a PR about Slack alerts. From then on the Slack drafts gate
+refused every command handed that file, though `commit-state` only reads it and the draft and
+writes the state file, and its refusal of `commit-state` offered no way forward. Under the wrapper
+the command cannot reach the network at all, so the gate lets it through. The gate takes that route
+only when the wrapper's path is the call's first word and no word after it holds a tilde or a
+variable, so every path in the command is written out in full. The gather itself reads GitHub and
+never runs under the wrapper. `tests/scripts.test.js` runs `commit-state` under it, so a change that
+gives it a network call fails there rather than partway through a run.
 
 ### `--since <ISO timestamp>` is an escape hatch
 
@@ -278,18 +301,26 @@ From a repo's `changelogFrom` date in the registry, every merged pull request ca
 judgment already, made at merge time by the person who made the change and enforced by
 `~/.claude/hooks/require-changelog-tag.sh`:
 
-| Label | Means | Body |
-|---|---|---|
-| `changelog/visible` | A manager would notice this | A `## Changelog` heading with the manager-facing sentence under it, required |
-| `changelog/technical` | Plumbing worth a roll-up line | Optional |
-| `changelog/none` | Not in the update at all | Must not carry a block |
+| Label | Means | `record.managerVisible` | Body |
+|---|---|---|---|
+| `changelog/visible` | A manager would notice this | true | A `## Changelog` heading with the manager-facing sentence under it, required |
+| `changelog/announce` | Agents must or can act differently, and they are told | true | The `## Changelog` sentence, and the post for agents under `## Announcement` |
+| `changelog/technical` | Plumbing worth a roll-up line | false | Optional |
+| `changelog/none` | Not in the update at all | false | Must not carry a block |
+
+The third column is the one that sorts: every recorded PR carries `record.managerVisible`, set
+in code from the parser's own map of the kinds, and the post reads that field, never the label's
+name, so a kind this table has never heard of still arrives sorted (claude-config#3668).
 
 `gather.js` reads each record through `hooks/lib/changelog-entry.js`, the same parser the merge
 gate uses, so the two cannot disagree about what a record is. A PR's `record.kind` is
-`visible` (with `record.line`, the block's sentence), `technical`, `none`, `gap` (merged on or
+`visible` or `announce` (each with `record.line`, the block's sentence; an announce record also
+carries `record.announcement`, the post for agents), `technical`, `none`, `gap` (merged on or
 after the cutover with no valid record; `record.code` and `record.reason` say what is wrong),
 `unrecorded` (merged before the cutover, judged by hand) or `dependency` (Dependabot). The
-cutover day is the local day the merge fell on, as the gate judged it.
+cutover day is the local day the merge fell on, as the gate judged it. An announce change is a
+change managers notice like any other in the post; what agents are told is section 11's, and the
+post for agents never goes in the managers' post.
 
 So for anything merged on or after that date: **read the label, and take the sentence from the
 block verbatim as the starting point.** Do not re-derive the judgment from the title. That
@@ -318,7 +349,7 @@ fix, the first-pay reschedule rule, terminated reps leaving phantom rows, every 
 change, the Achieve weekend cutoff, and PET noticing a rep became a manager.
 
 The reason is structural and applies to Slate too: **these are data pipelines with a thin board
-on top.** Most manager-visible behaviour lives in `scripts/` and `lib/`. Anything that changes
+on top.** Most manager-visible behavior lives in `scripts/` and `lib/`. Anything that changes
 what number appears or what Slack says is manager-visible, and most of that is pipeline code.
 
 So: read every title. No mechanical shortcut is trustworthy.
@@ -395,8 +426,11 @@ run for it. No repo is like this today.
 
 Every PR is **manager-visible** or **behind the scenes**.
 
-**Where a record exists (section 3), it decides.** `changelog/visible` is manager-visible,
-`changelog/technical` is behind the scenes, `changelog/none` is neither and does not appear.
+**Where a record exists (section 3), it decides by `record.managerVisible`.** True is
+manager-visible (`changelog/visible` and `changelog/announce` today), false is behind the scenes
+(`changelog/technical`), and a `none` record is neither and does not appear. Never sort by the
+label's name: the field is set in code, so a fourth label added since this was written is
+already sorted, and a sort by name would drop it.
 Overrule a record only when it is plainly wrong, and when you do, say so in the terminal and
 fix the label on the pull request, so the next run does not make the same correction again.
 A judgment corrected only in a draft is a judgment nobody recorded.
@@ -575,7 +609,7 @@ headings back to state.
 **What to cut**
 - **Justification.** "Rankings now run on three components" stays. "Reliability sat near 100%
   and was separating nobody" goes.
-- **Methodology numbers.** 319 rep-months modelled, 82 of 100 reps on a stale goal: cut.
+- **Methodology numbers.** 319 rep-months modeled, 82 of 100 reps on a stale goal: cut.
 - **Impact numbers stay.** 44 units lost, 4 to 5 points of inflation, 60 to 92 reversed
   payments. The test: a number quantifying an error in *their* numbers earns its place, a
   number describing *how it was validated* does not.
@@ -639,8 +673,13 @@ deleted "backend only" line. It reads the products from this Mac's registry (`--
 points it at another), and refuses to run if that cannot be read. Fix every finding before Dan sees the draft. A hyphenated
 word is only a warning: keep it if it is the literal name of something on screen, such as the
 Top-out column. Other people read this post, so run `/no-ai-tells` over it next, apply what it
-finds to the file, and run `lint-post.js` again until it is clean: what Dan reviews, and what any
-Slack draft holds, is the reviewed text. Then open it:
+finds to the file, and run `lint-post.js` again until it is clean: what Dan reviews is the
+reviewed text, and any Slack draft holds that text with no change but his own edits.
+
+Do not open it yet. Dan reads an open editor as the run being finished and starts editing (Dan,
+2026-11-23: "You shouldn't open bbedit until it's ready to post"), so it opens only at step 8 of
+section 10, after the issue check and the state commit and just before the run tells Dan it is
+finished. At that step, open it with:
 
 ```bash
 /Applications/BBEdit.app/Contents/Helpers/bbedit_tool --front-window <file>
@@ -651,7 +690,7 @@ Slack draft holds, is the reviewed text. Then open it:
 Dan sees nothing. Say in the same reply that focus is about to move.
 
 The file in the editor stays the whole post whatever happens next. Saving it as a Slack draft is
-an optional step after the editor opens, set out in section 10.
+an optional step once Dan has finished his edits, set out in section 10.
 
 Not archived. The window mechanism already prevents repeating content, so there is nothing to
 compare against.
@@ -669,7 +708,7 @@ at the top). Two categories:
 
 - **Defects**: something currently wrong they could bump into. Wrong or missing data, a
   control that does nothing, a misleading message, a page that contradicts itself.
-- **Rough edges**: unfinished behaviour they would call a gap. No empty state, no undo, no
+- **Rough edges**: unfinished behavior they would call a gap. No empty state, no undo, no
   loading state, an unverified layout, accessibility defects such as a missing skip link or
   an invisible focus ring.
 
@@ -705,7 +744,8 @@ node ~/.claude/skills/pennie-dev-update/gather.js gh -- issue edit <n> --repo <o
 node ~/.claude/skills/pennie-dev-update/gather.js gh -- issue edit <n> --repo <owner>/<name> --remove-label priority-p3 --add-label priority-p2
 ```
 
-A non zero exit is gh's own: the edit did not happen, so report it as failed, never as changed.
+A non zero exit is gh's own, or 75 from the allowance floor: the edit did not happen, so report it
+as failed, never as changed.
 
 - Add the **`user-facing`** label. This is the durable record of the judgment, so the priority
   change has a visible reason and later runs can see what was already decided.
@@ -726,7 +766,7 @@ A non zero exit is gh's own: the edit did not happen, so report it as failed, ne
 ### Report it
 
 Print exactly what changed, one line per issue, old and new priority. A silent bulk mutation of
-the backlog is not acceptable even when authorised.
+the backlog is not acceptable even when authorized.
 
 ---
 
@@ -748,42 +788,179 @@ files in the session scratchpad.
    `first_appearance` (section 2: introduce it, list nothing), `refused` or `unreachable`. A repo
    refused because its account is not signed in names the account and the command that signs it
    in; give Dan both, word for word.
-3. Classify (section 5) the `ok` repos' PRs. Read bodies where ambiguous.
+3. Classify (section 5) the `ok` repos' PRs. Read bodies where ambiguous. Read the gathered file
+   with the Read tool, or, for counts and summaries, with a command run under the no network
+   wrapper, every path written out in full, for the reason in section 2 (a PR body that names a
+   Slack posting method makes the Slack drafts gate refuse any command handed the file):
+
+   ```bash
+   __CLAUDE_HOME__/hooks/no-network-run.sh node -e 'const g = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); for (const r of g.repos) console.log(r.repo, r.status, (r.prs || []).length + " PRs", (r.heldBack || []).length + " held")' <scratchpad>/gathered.json
+   ```
 4. Draft in the format (section 6), applying the accuracy pass (section 7).
-5. Write it, run `lint-post.js` until it is clean, run `/no-ai-tells` and lint again, and open it
-   in BBEdit (section 8).
-6. Offer the Slack draft, as one picker: "Save as a Slack draft" or "Leave it in the editor". Skip
-   the picker when Dan already asked for it in Slack. On a yes:
-
-   ```bash
-   node ~/.claude/hooks/lib/dev-update-registry.js channel
-   ```
-
-   It prints `{state, file, why, channel}` from this Mac's registry. When `channel` is empty there
-   is no channel, say so and skip the draft: give Dan its `why` word for word. Never search Slack
-   for the earlier posts to find one, and never guess.
-
-   With a channel, read the file as it stands now (Dan may have edited it in BBEdit) and save it
-   unchanged, the whole post as one draft, with `slack_send_message_draft` to that channel and no
-   thread. Reword nothing after Dan chose. It is one draft rather than the opener alone because a
-   channel holds one draft, and a reply cannot be drafted to a post that does not exist yet. Use
-   that tool and no other: never a send or schedule tool, and if Dan says to post it, it is still
-   a draft.
-
-   Then tell Dan it is a draft waiting in that channel in Slack's Drafts and nothing was sent, and
-   where to split it: the opener and the product line go out as the post (the opener alone on a
-   one product post), and everything below them belongs in the thread, as a reply to it. The full
-   text is still in the editor.
-7. Run the issue check (section 9), every gh command through `gather.js gh` so it runs as the
+5. Write it, run `lint-post.js` until it is clean, run `/no-ai-tells` and lint again (section 8).
+   Do not open it yet: the editor opens at step 8, once nothing is left to run.
+6. Run the issue check (section 9), every gh command through `gather.js gh` so it runs as the
    repo's account, and print what it changed.
-8. Commit the state, once per repo that was `ok` or `first_appearance`, naming the PRs the post
-   listed and the headings it used:
+7. Settle the announcements for agents (section 11) of every `ok` repo first: the state commit
+   refuses while one that is out has no outcome. Then commit the state, once per repo that was
+   `ok` or `first_appearance`, naming the PRs the post listed, the headings it used and each
+   announcement's outcome:
 
    ```bash
-   node ~/.claude/skills/pennie-dev-update/gather.js commit-state --gathered <scratchpad>/gathered.json --draft <file> --repo <owner>/<name> --listed <n,n,...> --headings 'HEADING ONE|HEADING TWO'
+   __CLAUDE_HOME__/hooks/no-network-run.sh node __CLAUDE_HOME__/skills/pennie-dev-update/gather.js commit-state --gathered <scratchpad>/gathered.json --draft <file> --repo <owner>/<name> --listed <n,n,...> --headings 'HEADING ONE|HEADING TWO' --outcomes <n>=sent,<n>=drafted,<n>=not-announcing
    ```
 
-   Leave out `--listed` for a first appearance and for a repo the post listed nothing from.
-9. Tell Dan: the window covered, how many changes, how many held back and why, how many could
-   not be confirmed live and why (never folded into the held count), and what the issue check
-   changed.
+   Leave out `--listed` for a first appearance and for a repo the post listed nothing from, and
+   `--outcomes` where no announcement asks for one (`needsOutcome`). An announcement this run
+   drafted on Dan's "Draft it now" is passed as `<n>=drafted-now`, with `--drafts <the folder
+   holding its draft's files>` (section 11): the commit judges that draft again and refuses
+   the run unless Slack kept it. It runs under the no network wrapper with every path written out
+   in full, never with a tilde (section 2).
+
+   This records the post as checked, before Dan edits it, and does not wait for him. Waiting
+   would keep the run going after the editor opens, and a post that goes out with no later turn
+   would leave the boundary where it was, so the next update repeats it. The cost: a change Dan
+   deletes from the post in the editor is already behind the boundary and no later run offers it
+   again, and a heading he removes stays in the stored `headings`, which only steer wording. Say
+   so at step 9. To bring a cut change back, redo that period with `--since` (section 2).
+8. Open the file in BBEdit with the helper in section 8, saying in the same reply that focus is
+   about to move. This is the last thing the run does before telling Dan, because an open editor
+   tells him the post is ready to post.
+9. Tell Dan the run is finished, and: the window covered, how many changes, how many held back
+   and why, how many could not be confirmed live and why (never folded into the held count), and
+   what the issue check changed, and each announcement for agents with its outcome (section 11).
+   Add that anything he deletes from the post now is not offered by a later run (step 7).
+10. In the same reply, offer the Slack draft as one picker: "Save as a Slack draft" (choose it once
+    your edits in the editor are done) or "Leave it in the editor". Offer it even when Dan already
+    asked for it in Slack: choosing it is how he says his edits are done, and a draft saved before
+    then would hold text he has not finished. On a yes:
+
+    ```bash
+    node ~/.claude/hooks/lib/dev-update-registry.js channel
+    ```
+
+    It prints `{state, file, why, channel}` from this Mac's registry. When `channel` is empty there
+    is no channel, say so and skip the draft: give Dan its `why` word for word. Never search Slack
+    for the earlier posts to find one, and never guess.
+
+    With a channel, read the file as it stands now, with Dan's edits from the editor, and save it
+    unchanged, the whole post as one draft, with `slack_send_message_draft` to that channel and no
+    thread. Reword nothing after Dan chose. It is one draft rather than the opener alone because a
+    channel holds one draft, and a reply cannot be drafted to a post that does not exist yet. Use
+    that tool and no other: never a send or schedule tool, and if Dan says to post it, it is still
+    a draft.
+
+    Then tell Dan it is a draft waiting in that channel in Slack's Drafts and nothing was sent, and
+    where to split it: the opener and the product line go out as the post (the opener alone on a
+    one product post), and everything below them belongs in the thread, as a reply to it. The full
+    text is still in the editor.
+
+---
+
+## 11. Announcements for agents
+
+A change labeled `changelog/announce` also owes agents a post, written in its pull request under
+`## Announcement` and approved word for word by Dan at merge. Once the change is live the post is
+saved as a Slack draft in the repo's announcements channel and Dan sends it; this skill sends
+nothing, and saves a draft only when Dan picks "Draft it now" below. What it does is the safety net
+Dan chose on 2026-11-25: every run lists each announcement not yet settled, so an unsent one is
+seen.
+
+`gather.js` lists them per `ok` repo under `announcements`: each announce change in the window or
+in `heldBack`, plus every one an earlier run kept in the state file because it was only drafted or
+had no outcome, whatever its merge date. Each carries `number`, `title`, `mergedAt`, `oldest` (the
+merge as a Slack timestamp), `deploy` and `live`, `carried`, `state` (`owed`, or `unknown` with
+`why`), `channel`, `text` (the post) and `previousOutcome`, and `needsOutcome` says whether this
+run must settle it. A repo whose `announcements` is null was not read (refused, unreachable or a
+first appearance): say its announcements could not be read, never that it has none.
+
+For each announcement:
+
+- `needsOutcome` false: say it in one line, "not live yet" or "already sent" or "not being
+  announced" as `deploy` and `previousOutcome` give, and ask nothing.
+- `state` `unknown`: there is no channel on this Mac to read. Give its `why` word for word, then
+  ask the picker below.
+- Otherwise read the channel since the merge with `slack_read_channel`: `channel_id` its
+  `channel`, `oldest` its `oldest`, `limit` 100, and again with each `next_cursor` the answer
+  holds until one holds none. Write each answer, exactly as the tool returned it, to its own file
+  in the scratchpad, then compare:
+
+  ```bash
+  __CLAUDE_HOME__/hooks/no-network-run.sh node __CLAUDE_HOME__/skills/pennie-dev-update/gather.js posted --gathered <scratchpad>/gathered.json --repo <owner>/<name> --number <n> --read <scratchpad>/announce-<n>-1.txt,<scratchpad>/announce-<n>-2.txt
+  ```
+
+  It takes the post from the gathered file, never retyped, and compares words only, because a post
+  read back from Slack has its markup, links, bullets and blank lines changed and opens `<!here>`
+  (measured 2026-11-25, claude-config#3664). One answer goes in each file, never two: the tool's
+  answer is JSON, in which every line break is written as a backslash and an n, and a file that
+  parses as JSON holding a `messages` string is compared as that string, decoded, while any other
+  file is compared as the text it is (claude-config#3845). Where it says `found`, say "#<n> found posted at
+  <time>", the time of the message it is in, which the read shows just before it (`before`),
+  given in ET; its outcome is `sent` and nothing is asked. Where it says not found, ask the picker.
+
+A read that failed, or one cut short (a `next_cursor` left unread, or pages the scratchpad does not
+hold), is said as that, with the tool's own error or how far back the read reached, and never as
+"nothing posted": then ask the picker. `gather.js posted` refuses an empty read for the same
+reason.
+
+The picker: one picker per announcement still unsettled, never one for several, naming the PR
+number, its title, when it merged (ET) and what the read showed. The options are "Sent" (outcome
+`sent`: it is not listed again), "Drafted, not sent yet" (`drafted`: the next run lists it again)
+and "Not announcing" (`not-announcing`: it is not listed again). Pass each outcome to the state
+commit with `--outcomes` (section 10, step 7). An answer that is none of the options leaves the
+announcement unsettled, and the state commit refuses the run until it is settled: say so, and do
+not record the run.
+
+### Draft it now
+
+An announcement that is live and was never drafted has none of those three answers, so Dan chose a
+fourth on 2026-11-25: "Draft it now". Before the picker, for each unsettled announcement whose
+`live` is true, whose `state` is `owed` and which was not found posted, ask whether it may be
+drafted:
+
+```bash
+__CLAUDE_HOME__/hooks/no-network-run.sh node __CLAUDE_HOME__/skills/pennie-dev-update/gather.js draftable --gathered <scratchpad>/gathered.json --repo <owner>/<name> --number <n> --drafts <scratchpad>/announce-drafts
+```
+
+Where it answers `draftable` true, add "Draft it now" to that announcement's picker as a fourth
+option, and it has written the wording, exactly as gathered, to `messageFile`. Where it answers
+false, the picker keeps its three options and what the read showed is followed by its `said`, word
+for word: an announcement whose wording was changed in its pull request after Dan approved it, or
+whose approval cannot be read on this Mac, is never drafted, and Dan must be asked again about it.
+The check is the one the is it live card makes (`hooks/lib/announce-compare.js`): the wording's
+hash against the hash its pull request merged on.
+
+When Dan picks "Draft it now":
+
+1. Call `slack_send_message_draft` with `channel_id` the announcement's `channel`, no `thread_ts`,
+   and `message` set to exactly the contents of `messageFile`, every line and blank line as
+   written. Read the file for it; never retype the post from the gathered output or the picker.
+   Do not run `/no-ai-tells` or `lint-post.js` on it and do not change a word: the wording is
+   already approved. Never send or schedule it: the draft tool is the only Slack call made here.
+   This is the one call that drafts an announcement, the same one the is it live card asks for.
+2. Write the tool's answer, exactly as it returned it, to `answerFile`, then ask what it left:
+
+   ```bash
+   __CLAUDE_HOME__/hooks/no-network-run.sh node __CLAUDE_HOME__/skills/pennie-dev-update/gather.js drafted --gathered <scratchpad>/gathered.json --repo <owner>/<name> --number <n> --drafts <scratchpad>/announce-drafts
+   ```
+
+   Add `--tool-error yes` when the tool call itself failed: the state commit then judges that
+   answer as a failed call too, without being told again. Running `draftable` again for the same
+   announcement removes the earlier answer, so write the answer after it. A draft counts only when Slack's answer
+   holds a `draft_id`: with a draft already waiting in the channel the tool answers "Draft created"
+   with none and keeps nothing (measured 2026-11-25, claude-config#3664).
+3. `state` `saved`: tell Dan it is a draft waiting in that channel for him to send and that
+   nothing was sent, and pass `<n>=drafted-now` with `--drafts <scratchpad>/announce-drafts` to the
+   state commit, which judges the draft again and records it as drafted. Any other `state`: say its
+   `said` to Dan, word for word, record nothing for it, and ask its picker again with the three
+   options and no "Draft it now". Never pass `drafted` or `drafted-now` for a draft that was not
+   judged `saved`.
+
+With the is it live mod loaded, its own hook judges the same draft call and says so in the tool's
+answer. If that answer says the draft differs from the approved wording or was not kept, tell Dan
+that too.
+
+The announcement never goes through `lint-post.js`, which refuses @here for the managers' post:
+the post for agents opens with @here on purpose and its wording is already Dan's. It is never
+pasted into the managers' post either; the change appears there as its `## Changelog` sentence,
+like any change managers notice (section 5).

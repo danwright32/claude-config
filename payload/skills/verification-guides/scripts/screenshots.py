@@ -441,6 +441,12 @@ def render_into_body(m, body, home=None):
 # the merge check's question
 
 
+# What to do about a read of GitHub that a merge needs whatever its runs, and that no new run and no
+# new pictures replace. merge_check.py says the same words for its own such reads, so the sentence
+# lives here, in the one of the two modules the other imports.
+AGAIN = "Try the merge again: this is a read of GitHub that failed, and no new run replaces it"
+
+
 def judge(areas, touched, body, head, private, listings, changed_since, home=None):
     """Does this pull request's body carry the pictures its UI areas need?
 
@@ -516,7 +522,7 @@ def judge(areas, touched, body, head, private, listings, changed_since, home=Non
         out["need"]["repo"] = True
     elif private is None:
         add("screenshots-github-unreadable", names, "whether this repository is public could not be read from GitHub,"
-            " so whether its pictures may be shown here cannot be told")
+            " so whether its pictures may be shown here cannot be told. " + AGAIN)
     elif not private:
         real = [sc for sc in {(r["area"], r["screen"]) for r in required}
                 if not areas["seeds"][_screen(areas, *sc)["seed"]]["synthetic"]]
@@ -540,6 +546,8 @@ def judge(areas, touched, body, head, private, listings, changed_since, home=Non
         return out
     listed = listings[commit]
     if listed is None or isinstance(listed, str):
+        # AGAIN is not said here: GitHub's answer may be that the folder is not at that commit, which
+        # no second try changes, and the reason it gave is said instead.
         add("screenshots-github-unreadable", names, "GitHub could not list %s at %s (%s), so whether its pictures"
             " exist cannot be told" % (m["folder"], commit[:7], (listed or "no reason given").strip()[:300]))
         return out

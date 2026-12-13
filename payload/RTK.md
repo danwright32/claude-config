@@ -26,4 +26,7 @@ which rtk             # Verify correct binary
 All other commands are automatically rewritten by the Claude Code hook.
 Example: `git status` → `rtk git status` (transparent, 0 tokens overhead)
 
+A subagent's commands are left as typed: rewritten ones drew auto mode refusals with no verdict,
+almost only in subagents (claude-config#3548).
+
 Refer to CLAUDE.md for full command reference.

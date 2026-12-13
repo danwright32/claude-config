@@ -58,7 +58,7 @@ Every count comes from these two files. Never count fixes with `git log --grep`:
 bodies as well as titles, and on 2026-10-22 it turned one file's 5 real fixes into 59. measure.py
 reads titles only.
 
-## 3. Read the measurements (judgement)
+## 3. Read the measurements (judgment)
 
 **Kinds are the signal, not sizes.** `kinds.json` sorts every fix title into a kind by rule. A kind
 that recurs (3 or more in the window, and more so when its `paths` sit in one area) is a candidate

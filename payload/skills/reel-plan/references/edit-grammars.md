@@ -30,7 +30,7 @@ The professional method, when you do use a supplied track, is the music video me
 
 ## Driven by speech
 
-Play, comedy, spoken theatre, keynote, panel.
+Play, comedy, spoken theater, keynote, panel.
 
 **The cut lands on** the end of a line, a reaction, or a laugh.
 
@@ -52,7 +52,7 @@ A pocket earns its place only if it lands a beat the pictures cannot land alone.
 
 ## Driven by movement
 
-Dance, physical theatre, circus, movement based work.
+Dance, physical theater, circus, movement based work.
 
 **The cut lands on** a physical accent: the peak of a jump, a landing, a body hitting a shape, a line of dancers snapping into unison.
 
@@ -64,7 +64,7 @@ Dance, physical theatre, circus, movement based work.
 
 ## Hybrid
 
-Musical theatre, opera with spoken dialogue, a concert with introductions, a comedy set with songs.
+Musical theater, opera with spoken dialogue, a concert with introductions, a comedy set with songs.
 
 **The cut lands on** whichever grammar owns the current beat, and the reel moves between them.
 

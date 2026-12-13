@@ -1,0 +1,57 @@
+{
+  "loading": {
+    "notProduced": "the app shows it before any board.json exists, so no board holds it"
+  },
+  "a figure with its time read": {
+    "fixture": "figure-with-time-read.json"
+  },
+  "never read successfully": {
+    "fixture": "never-read-successfully.json"
+  },
+  "no accounts yet": {
+    "fixture": "no-accounts-yet.json"
+  },
+  "a failed lookup": {
+    "fixture": "reader-failed.json"
+  },
+  "sign in again": {
+    "notProduced": "lookup sign ins come in phase 6, and this helper runs no lookup"
+  },
+  "lookups stopped": {
+    "notProduced": "lookup sign ins come in phase 6, and this helper runs no lookup"
+  },
+  "a limit with no figure yet": {
+    "fixture": "limit-with-no-figure-yet.json"
+  },
+  "an account with no such limit": {
+    "notProduced": "a reading cannot say yet that a plan has no such limit, so a Fable week with no figure is on the board as a limit with no figure yet"
+  },
+  "not read for 8 days": {
+    "fixture": "not-read-for-8-days.json"
+  },
+  "more accounts than fit": {
+    "fixture": "more-accounts-than-fit.json"
+  },
+  "not updating": {
+    "fixture": "fresh-figures.json",
+    "where": "the last entry of every fixture"
+  },
+  "could not start the reader": {
+    "notProduced": "the app records it, since a reader that did not start writes no board (phase 4)"
+  },
+  "the app behind the code": {
+    "notProduced": "the app compares its own commit with the code on disk (phase 4)"
+  },
+  "\"Go live\" waiting": {
+    "notProduced": "Go live comes in phase 6"
+  },
+  "\"Go live\" timed out": {
+    "notProduced": "Go live comes in phase 6"
+  },
+  "\"Go live\" wrong account": {
+    "notProduced": "Go live comes in phase 6"
+  },
+  "\"Go live\" stopped": {
+    "notProduced": "Go live comes in phase 6"
+  }
+}

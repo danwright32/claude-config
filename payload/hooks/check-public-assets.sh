@@ -15,6 +15,10 @@
 #
 #   - Fires in every repo, on every push, and works out the repo's shape itself: `public/`,
 #     `static/` or `assets/` at the root. No opt in file, nothing to remember to run.
+#   - A push typed in a folder below the root is read twice (claude-config#4050): those folders at
+#     the root, and the same three names in the folder the push was typed in, where an app in a
+#     subfolder keeps them. A finding in either refuses, and each is printed under the folder its
+#     paths are written from.
 #   - Compares the pushed tree (HEAD) with its merge-base (or, when the branch merges the default
 #     branch in, the tree of that merge-base with the default branch merged into it, #3054), not a
 #     stored baseline, so a push fails only on what IT did: adding an unreferenced asset, removing the last reference to one, or
@@ -30,7 +34,9 @@
 #
 # Allowlist: `.claude/hygiene-allow.txt` in the repo, one path or glob per line, a reason after a
 # `#` (required). For an asset only loaded from outside the repo (a widget a partner page embeds, a
-# file fetched by name) or an image that genuinely has to be that large.
+# file fetched by name) or an image that genuinely has to be that large. The reading of the folder
+# a push was typed in takes its allowlist from that folder's own `.claude/hygiene-allow.txt`, and
+# the refusal names that file for a finding listed under the folder.
 #
 # A chained `git commit && git push` is judged on the commits that exist when the hook runs, so an
 # asset added by THAT commit is judged on the next push. A push on its own is the ordinary case.
@@ -48,6 +54,10 @@
 #                  was exit 1, the non-blocking error, until "onFailure": "block" made exit 1 a
 #                  refusal. Reserved for a detector that wanted to decide and could not.
 #   findings       exit 2, the refusal on stderr, naming each file and what to do.
+#   lib/push-scope.sh missing, or in place and leaving a function this check calls undefined
+#   (empty, or cut short)
+#                  exit 2 for a command naming a push, naming the file, with no override: the
+#                  check cannot then tell a push from any other command (#4117).
 #
 # Override: SKIP_ASSET_CHECK=1 git push ...  Explain to the user first, never skip silently.
 
@@ -66,10 +76,37 @@ did_not_run() {
   hook_allow_notice "ASSET CHECK DID NOT RUN ($1). Push allowed ungated."
 }
 
+# Every function of lib/push-scope.sh this check calls. A library cut between two functions loads
+# with no error and defines only those above the cut, so the load asks for each one, and
+# test-gates-fail-closed.sh fails on a call this list lacks. ps_base_ref is the last function that
+# library defines, so asking for it also covers, by where it sits, the helpers the others call.
+PS_NEEDS=(ps_read_payload ps_both_readings ps_parse_payload ps_is_git_push ps_has_override ps_repo_dir ps_folder_from_top ps_base_ref ps_merge_base ps_merged_apart)
 # shellcheck source=lib/push-scope.sh
-. "$HOOK_DIR/lib/push-scope.sh" 2>/dev/null || did_not_run "shared push-scope library missing"
+{ . "$HOOK_DIR/lib/push-scope.sh" 2>/dev/null && declare -F "${PS_NEEDS[@]}" >/dev/null; } || {
+  # Unlike what this check could not measure, this library gone is not let through. Missing, or in
+  # place and leaving a function this check calls undefined, it is not a push with nothing to
+  # check (claude-config#4117): the check can then not tell a push from any other command, so a
+  # command naming one is refused, naming the file, and any other passes. No override is read: the
+  # raw text cannot say where in the command one stands.
+  payload="$(cat)"
+  case "$payload" in *push*) ;; *) exit 0 ;; esac
+  if [ ! -e "$HOOK_DIR/lib/push-scope.sh" ]; then
+    echo "BLOCKED: check-public-assets.sh has no $HOOK_DIR/lib/push-scope.sh beside it. The file is missing, and this check reads whether a command pushes and what the push carries with it, so this command could not be checked for unreferenced or oversized assets. A library that is not there is not a push with nothing to check. Put the file back by copying payload/hooks/lib/push-scope.sh to that path from the clone claude-sync runs from (~/claude-config-sync), in a terminal of your own: from Claude, a command naming this file is refused as this one was." >&2
+    exit 2
+  fi
+  lacks=""
+  for needed in "${PS_NEEDS[@]}"; do declare -F "$needed" >/dev/null || lacks="$lacks $needed"; done
+  # With every name defined the load itself ended in an error, which a cut below them all does.
+  if [ -n "$lacks" ]; then why="loading that file did not define$lacks, which this check calls to read whether this command pushes and what the push carries"
+  else why="loading that file ended in an error, so what it defines cannot be relied on to read whether this command pushes and what the push carries"; fi
+  echo "BLOCKED: check-public-assets.sh has $HOOK_DIR/lib/push-scope.sh beside it, and $why. The file is empty, cut short or not the one this check reads with, so this command could not be checked for unreferenced or oversized assets. A library this check cannot rely on is not a push with nothing to check. Put the file back by copying payload/hooks/lib/push-scope.sh over it from the clone claude-sync runs from (~/claude-config-sync), in a terminal of your own: from Claude, a command naming this file is refused as this one was. A claude-sync pull can leave the file as it is, since it takes a file changed on this Mac for an edit made here." >&2
+  exit 2
+}
 
 payload="$(ps_read_payload)"
+# What the segmented form hides is judged in a run of its own, in what is left of this hook's
+# registered time limit, which is the number here (claude-config#3739).
+ps_both_readings "$payload" 30
 # A payload nothing can parse is not a push with no assets (claude-config#1922): one whose raw text
 # names a push is let through saying so, the way this gate lets through anything it could not measure.
 parsed="$(ps_parse_payload "$payload" segmented)" || {
@@ -90,6 +127,14 @@ fi
 repo_dir="$(ps_repo_dir "$cmd" "$cwd")" || exit 0
 [ -n "$repo_dir" ] || exit 0
 cd "$repo_dir" 2>/dev/null || exit 0
+# Everything stands at the top of the repository, and the folder the push runs in is kept by name.
+# The detector reads the folder it is handed, so a push typed in a subfolder is judged twice: at
+# the top, where an app at the top keeps public/, and in that folder, where an app that sits in a
+# subfolder of its repository keeps its own (claude-config#4050).
+run_dir="$PWD"
+top="$(git rev-parse --show-toplevel 2>/dev/null)" || top=""
+[ -n "$top" ] || did_not_run "git could not name the top of the repository holding $run_dir"
+cd "$top" 2>/dev/null || did_not_run "could not enter $top, the top of the repository holding $run_dir"
 
 [ -f "$SCANNER" ] || did_not_run "detector $SCANNER missing"
 command -v python3 >/dev/null 2>&1 || did_not_run "python3 not found"
@@ -113,27 +158,92 @@ if [ -n "$mb" ]; then
   esac
 fi
 
-out="$(python3 "$SCANNER" --repo "$repo_dir" --head HEAD --base "$from" 2>&1)"
-rc=$?
-
+# One reading of one folder. Sets R_OUT, and R_KIND to clean, none (no asset folder there), findings,
+# or unmeasured with R_WHY saying what failed.
+#
 # A judged run always ends with the detector's "Checked ..." summary. Python exits 1 on an uncaught
 # exception too, so exit 1 WITHOUT that line is a crash, not a set of findings, and is reported as
 # not having run rather than turned into a refusal about something nobody measured (L11).
-summary="$(printf '%s\n' "$out" | awk '/^Checked /{s = $0} END{print s}')"
-last_line="$(printf '%s\n' "$out" | awk 'NF{s = $0} END{print s}')"
+read_folder(){  # $1 = the folder handed to the detector
+  local rc summary last_line
+  R_OUT="$(python3 "$SCANNER" --repo "$1" --head HEAD --base "$from" 2>&1)"; rc=$?
+  R_WHY=""
+  summary="$(printf '%s\n' "$R_OUT" | awk '/^Checked /{s = $0} END{print s}')"
+  last_line="$(printf '%s\n' "$R_OUT" | awk 'NF{s = $0} END{print s}')"
+  case "$rc" in
+    0) R_KIND=clean ;;
+    2) R_KIND=none ;;
+    1) if [ -n "$summary" ]; then R_KIND=findings
+       else R_KIND=unmeasured; R_WHY="detector exited 1 without a summary: $last_line"; fi ;;
+    3) R_KIND=unmeasured; R_WHY="$(printf '%s\n' "$R_OUT" | awk 'NR == 1')" ;;
+    *) R_KIND=unmeasured; R_WHY="detector exited $rc: $last_line" ;;
+  esac
+}
 
-case "$rc" in
-  0)
-    hook_allow_notice "$out" ;;
-  2)
-    hook_allow_notice "ASSET CHECK SKIPPED: $out" ;;
-  1)
-    [ -n "$summary" ] || did_not_run "detector exited 1 without a summary: $last_line" ;;
-  3)
-    did_not_run "$(printf '%s\n' "$out" | awk 'NR == 1')" ;;
-  *)
-    did_not_run "detector exited $rc: $last_line" ;;
-esac
+# The folder the push was typed in, as git names it from the top: empty at the top itself, where
+# there is one folder and one reading.
+sub="$(ps_folder_from_top "$run_dir")" || {
+  # No name is also the answer for the top, so going on would judge the top alone and say nothing
+  # about the folder the push was typed in.
+  echo "PUSH BLOCKED: check-public-assets.sh could not go back to $run_dir, the folder this push was typed in, so public/, static/ and assets/ there were not judged. A push it cannot judge is not let through as clean." >&2
+  echo "Nothing here is a finding about your change. Push again from a folder that still exists." >&2
+  echo "OVERRIDE, this one push: SKIP_ASSET_CHECK=1 <your original git push command>" >&2
+  exit 2
+}
+sub_findings=0
+read_folder "$top"
+if [ -z "$sub" ]; then
+  case "$R_KIND" in
+    clean) hook_allow_notice "$R_OUT" ;;
+    none) hook_allow_notice "ASSET CHECK SKIPPED: $R_OUT" ;;
+    unmeasured) did_not_run "$R_WHY" ;;
+  esac
+  out="$R_OUT"
+else
+  # Typed in a subfolder, the push is judged in both places: the top, where an app at the top keeps
+  # its assets, and the typed folder, where an app in a subfolder keeps its own.
+  t_kind="$R_KIND"; t_out="$R_OUT"; t_why="$R_WHY"
+  read_folder "$run_dir"
+  s_kind="$R_KIND"; s_out="$R_OUT"; s_why="$R_WHY"
+  [ "$s_kind" = findings ] && sub_findings=1
+  no_dir="no public/, static/ or assets/ directory there, so no assets to judge."
+  if [ "$t_kind" != findings ] && [ "$s_kind" != findings ]; then
+    if [ "$t_kind" = none ] && [ "$s_kind" = none ]; then
+      hook_allow_notice "ASSET CHECK SKIPPED: No public/, static/ or assets/ directory at the top of the repository or in $sub, so there were no assets to judge."
+    fi
+    case "$t_kind" in
+      clean) t_line="At the top of the repository: $t_out" ;;
+      none) t_line="At the top of the repository: $no_dir" ;;
+      *) t_line="ASSET CHECK DID NOT RUN at the top of the repository ($t_why). Push allowed ungated there." ;;
+    esac
+    case "$s_kind" in
+      clean) s_line="In $sub, the folder this push was typed in: $s_out" ;;
+      none) s_line="In $sub, the folder this push was typed in: $no_dir" ;;
+      *) s_line="ASSET CHECK DID NOT RUN in $sub, the folder this push was typed in ($s_why). Push allowed ungated there." ;;
+    esac
+    hook_allow_notice "$t_line
+$s_line"
+  fi
+  # At least one reading has findings. Each is printed under the folder its paths are written from.
+  case "$t_kind" in
+    findings) t_part="At the top of the repository:
+$t_out" ;;
+    clean) t_part="At the top of the repository: $t_out" ;;
+    none) t_part="" ;;
+    *) t_part="At the top of the repository: not judged ($t_why)." ;;
+  esac
+  case "$s_kind" in
+    findings) s_part="In $sub, the folder this push was typed in (each path below is written from $sub):
+$s_out" ;;
+    clean) s_part="In $sub, the folder this push was typed in: $s_out" ;;
+    none) s_part="" ;;
+    *) s_part="In $sub, the folder this push was typed in: not judged ($s_why)." ;;
+  esac
+  out="$t_part${t_part:+${s_part:+
+
+}}$s_part"
+fi
+last_line="$(printf '%s\n' "$out" | awk 'NF{s = $0} END{print s}')"
 
 # Say only what was measured: the headline is built from the kinds of finding actually present.
 unref=0; oversize=0
@@ -177,6 +287,10 @@ done <<< "$out"
   echo "    fetched by name), or an image that has to be this large: add a line to"
   echo "    .claude/hygiene-allow.txt in this repo, with the reason after a #, then push again:"
   echo "        public/widget.js  # loaded by partner landing pages, never referenced here"
+  if [ "$sub_findings" -eq 1 ]; then
+    echo "    A file listed under $sub above is exempted in ${sub}.claude/hygiene-allow.txt instead,"
+    echo "    by its path written from $sub."
+  fi
   echo "OVERRIDE: if this is a false positive, re-run with:"
   echo "    SKIP_ASSET_CHECK=1 <your original git push command>"
   echo "BEFORE overriding you MUST explain to the user, in plain non-technical"

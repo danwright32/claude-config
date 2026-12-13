@@ -1,6 +1,6 @@
 # Milestones, categories and priority
 
-The single source of truth for how a filed issue is organised: which milestone it
+The single source of truth for how a filed issue is organized: which milestone it
 belongs to, what it is about, and how urgent it is. Every path that files an issue
 (`/milestone`, `/plan-council`, `/plan-lite`, `/production-ready`, `/next-issue`,
 the end of turn issue review) points here instead of restating the rules, so there
@@ -68,7 +68,7 @@ where the detail belongs and where GitHub actually shows it:
     Title:        Node test coloring in edit mode
     Description:  Failed node-test styling persists into view mode, the wider
                   code-panel default never applies, and there is no way to clear
-                  test-run coloring. Ships when a test run's colour is correct in
+                  test-run coloring. Ships when a test run's color is correct in
                   both modes and clearable.
 
 Nothing is lost, and the list becomes scannable.
@@ -97,7 +97,7 @@ forward looking sweep was reaching for it almost every time. The measurement:
 And the open ones were not standalone. In claude-config, roughly ten were the
 subagent findings spool, ten were test suite reliability, four were the lessons
 index. Three causes, all of them in the instruction rather than in anyone's
-judgement: it said "most of these ideas are standalone fixes", which primed the
+judgment: it said "most of these ideas are standalone fixes", which primed the
 answer before the backlog had been looked at; it banned opening a milestone
 outright; and it only ever compared an idea against milestone **titles**, so ten
 siblings could already be in the pen and the eleventh still read as a one off.
@@ -147,7 +147,7 @@ order:
 a single issue is not a feature, it is a label with extra steps, and inventing one
 on the spot to satisfy the gate is what produced the six essay titled milestones
 above. That is the whole reason the threshold exists, and it is why the threshold is
-counted in issues rather than left to judgement.
+counted in issues rather than left to judgment.
 
 **And it is enforced, not merely written here.** `ensure-milestone.sh` refuses to
 create anything but the catch-all without `--for-issues <n>`, and refuses a stated
@@ -223,7 +223,7 @@ Aim for **one type label plus every area label that fits**.
 **Type**, what kind of work it is. Pick exactly one:
 
     bug              something is broken
-    enhancement      new or improved behaviour
+    enhancement      new or improved behavior
     tech-debt        works, but the way it is built is a liability
     documentation    docs, comments, READMEs
 

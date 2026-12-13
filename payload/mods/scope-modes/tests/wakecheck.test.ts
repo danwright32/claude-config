@@ -1,11 +1,19 @@
 import { describe, expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
 import type { GithubOf } from '../hooks/overnight.ts'
-import { wakeCheck, workedOn, type Ran } from '../hooks/wakecheck.ts'
+import { ROW_KINDS, wakeCheck, workedOn, type Ran } from '../hooks/wakecheck.ts'
 import { githubRepo } from './mod-kit/hooks/repo.ts'
+import { allowanceCall } from '../hooks/mod-kit/ghallowance.ts'
 
 // mod-kit's reader of a remote, as $.modkit.repo answers it: its byte for byte copy (#951).
 const github: GithubOf = async remote => githubRepo(remote)
+// A GitHub read goes through the allowance floor's call mode, and is keyed here as the gh command it
+// runs, so each case says what GitHub holds; any other command is keyed as itself.
+const said = (argv: string[]) => {
+  const call = allowanceCall(argv)
+  return call ? `gh ${call.words.join(' ')}` : argv.join(' ')
+}
+const isGh = (argv: string[]) => argv[0] === 'gh' || allowanceCall(argv) !== null
 
 // Sleep mode phase 3 (#834): the wake check reads what really happened since sleep began, because a
 // text match always has a way around it. Each read is answered here by a stand in for gh and git,
@@ -49,7 +57,7 @@ const check = async (over: World = {}, read: GithubOf = github, worked?: string[
   const world = { ...QUIET, ...over }
   const asked: string[] = []
   const r = await wakeCheck(async argv => {
-    const key = argv.join(' ')
+    const key = said(argv)
     asked.push(key)
     return world[key] ?? fail(`unexpected: ${key}`)
   }, { since: SINCE, home: HOME, github: read, now: () => SINCE, mtimeOf: mtimeFrom(world, asked), worked, repos })
@@ -170,7 +178,7 @@ describe('the wake check', () => {
       'gh api repos/o/private/issues/events?per_page=100&page=1': ok('[]'),
       [RUNS('o/private')]: runs([]),
     }
-    const r = await wakeCheck(async argv => world[argv.join(' ')] ?? fail(`unexpected: ${argv.join(' ')}`), { since: SINCE, home: HOME, github, repos: ['O/Private'], now: () => SINCE, mtimeOf: mtimeFrom(world) })
+    const r = await wakeCheck(async argv => world[said(argv)] ?? fail(`unexpected: ${said(argv)}`), { since: SINCE, home: HOME, github, repos: ['O/Private'], now: () => SINCE, mtimeOf: mtimeFrom(world) })
     expect(r.hits).toEqual(['Milestone touched overnight: o/private "Secret", by changes nothing the night recorded accounts for: the milestone itself, at 1:00 AM ET on Thu Oct 8 (no issue event in it explains that)'])
     expect(r.unmeasured).toEqual([])
   })
@@ -179,9 +187,9 @@ describe('the wake check', () => {
     const asked: string[] = []
     const r = await wakeCheck(
       async argv => {
-        asked.push(argv.join(' '))
+        asked.push(said(argv))
         t += 25_000 // each read takes 25 s
-        return QUIET[argv.join(' ')] ?? fail('unexpected')
+        return QUIET[said(argv)] ?? fail('unexpected')
       },
       { since: SINCE, home: HOME, github, now: () => t, budgetMs: 60_000, mtimeOf: mtimeFrom(QUIET, asked) },
     )
@@ -197,9 +205,9 @@ describe('the wake check', () => {
     const given: (number | undefined)[] = []
     const r = await wakeCheck(
       async (argv, timeoutMs) => {
-        if (argv[0] === 'gh') given.push(timeoutMs)
+        if (isGh(argv)) given.push(timeoutMs)
         t += 12_000 // each read takes 12 s
-        return QUIET[argv.join(' ')] ?? fail('unexpected')
+        return QUIET[said(argv)] ?? fail('unexpected')
       },
       { since: SINCE, home: HOME, github, now: () => t, mtimeOf: mtimeFrom(QUIET) },
     )
@@ -283,9 +291,9 @@ describe('the events, page by page back to sleep (#1160)', () => {
     const asked: string[] = []
     const r = await wakeCheck(
       async argv => {
-        asked.push(argv.join(' '))
+        asked.push(said(argv))
         t += 12_000 // each read takes 12 s: the login, then pages 1 and 2 use the 30 s
-        return world[argv.join(' ')] ?? fail('unexpected')
+        return world[said(argv)] ?? fail('unexpected')
       },
       { since: SINCE, home: HOME, github, now: () => t, mtimeOf: mtimeFrom(world) },
     )
@@ -332,9 +340,9 @@ describe('a stop at the limit says where, how far, and what came after it (#3240
     const asked: string[] = []
     const r = await wakeCheck(
       async argv => {
-        const key = argv.join(' ')
+        const key = said(argv)
         asked.push(key)
-        if (argv[0] === 'gh') t += ms[key] ?? 2_000
+        if (isGh(argv)) t += ms[key] ?? 2_000
         return w[key] ?? fail(`unexpected: ${key}`)
       },
       { since: SINCE, home: HOME, github, now: () => t, mtimeOf: mtimeFrom(w) },
@@ -574,10 +582,13 @@ describe('what needs nobody is counted, never listed (#2766)', () => {
         run(1, { event: 'workflow_dispatch', conclusion: 'success', triggering_actor: bot }),
         run(2, { event: 'workflow_dispatch', conclusion: 'failure', triggering_actor: bot }),
         // A deploy dispatched from the gh login, as a session would, for no merge the night
-        // accounts for: listed however it ended. #3282 counts a person's passing canary instead,
-        // since a run whose name is not a deploy's changed nothing when it passed.
-        run(3, { event: 'workflow_dispatch', name: 'Deploy', conclusion: 'success', triggering_actor: { login: 'dan', type: 'User' } }),
+        // accounts for, in a workflow whose file holds no schedule: listed however it ended, since
+        // no timer can have started it. #3282 counts a person's passing canary instead, since a
+        // run whose name is not a deploy's changed nothing when it passed.
+        run(3, { event: 'workflow_dispatch', name: 'Deploy', conclusion: 'success', triggering_actor: { login: 'dan', type: 'User' }, path: '.github/workflows/deploy.yml' }),
       ]),
+      // Its workflow has no schedule, so a timer cannot be what started it.
+      'gh api -H Accept: application/vnd.github.raw+json repos/o/r/contents/.github/workflows/deploy.yml': ok('on:\n  workflow_dispatch:\n'),
     })
     expect(r.hits).toEqual([
       `Scheduled run overnight: o/r Drift check, failed (${url(2)})`,
@@ -702,7 +713,9 @@ describe('a healthy run that no change to the code started is counted, whoever s
   test('a failed deploy of the night\'s own merge is listed, so is one whose every job skipped, and so is a deploy a person dispatched of a merge the night does not account for', async () => {
     const deploy = (n: number, conclusion: string, o: Record<string, unknown> = {}) => ({ ...base(n), name: 'Deploy', event: 'push', conclusion, head_sha: 'aaaaaaa1', ...o })
     const r = await check({
-      [RUNS('o/r')]: runs([deploy(1, 'failure'), deploy(2, 'skipped'), deploy(3, 'success', { event: 'workflow_dispatch', head_sha: 'bbbbbbb2' }), deploy(4, 'success')]),
+      [RUNS('o/r')]: runs([deploy(1, 'failure'), deploy(2, 'skipped'), deploy(3, 'success', { event: 'workflow_dispatch', head_sha: 'bbbbbbb2', path: '.github/workflows/deploy.yml' }), deploy(4, 'success')]),
+      // Run 3's workflow has no schedule, so a timer cannot be what dispatched it.
+      'gh api -H Accept: application/vnd.github.raw+json repos/o/r/contents/.github/workflows/deploy.yml': ok('on:\n  push:\n  workflow_dispatch:\n'),
       // The night's notes name PR #20, whose merge commit started runs 1, 2 and 4; #31 is no session's.
       [PULLS('aaaaaaa1')]: ok(JSON.stringify([{ number: 20 }])),
       [PULLS('bbbbbbb2')]: ok(JSON.stringify([{ number: 31 }])),
@@ -731,6 +744,153 @@ describe('a healthy run that no change to the code started is counted, whoever s
     expect(r.hits).toEqual([])
     expect(r.unmeasured).toEqual([])
     expect(countedRuns(r.checked)).toBe(list.length)
+  })
+})
+
+// #3282: a timer outside GitHub that dispatches a deploy check with a person's token gives a run
+// GitHub records as workflow_dispatch by a User, the same as a person pressing "Run workflow". Such a
+// run that passed is counted when its workflow's own file, read once a night from the default branch
+// (where GitHub runs schedules from), holds a schedule trigger. A file that cannot be read leaves the
+// run listed, saying so.
+describe('a passing deploy a person dispatched on a workflow that has a schedule is counted (#3282)', () => {
+  const url = (n: number) => `https://github.com/o/r/actions/runs/${n}`
+  const person = { login: 'dan', type: 'User' }
+  const PATH = '.github/workflows/deploy-check.yml'
+  // The file as GitHub's contents API gives it raw (application/vnd.github.raw+json).
+  const FILE = (path = PATH) => `gh api -H Accept: application/vnd.github.raw+json repos/o/r/contents/${path}`
+  const PULLS = (sha: string) => `gh api repos/o/r/commits/${sha}/pulls`
+  // GitHub's run record (List workflow runs for a repository): `path` names the workflow's file.
+  const deployCheck = (n: number, o: Record<string, unknown> = {}) => ({
+    id: n, name: 'Deploy check', event: 'workflow_dispatch', status: 'completed', conclusion: 'success', created_at: AFTER,
+    html_url: url(n), path: PATH, workflow_id: 77, head_sha: 'ddddddd4', triggering_actor: person, actor: person, ...o,
+  })
+  const SCHEDULED = [
+    'name: Deploy check',
+    '',
+    '# Runs on a schedule, and by hand: gh workflow run deploy-check.yml',
+    'on:',
+    '  schedule:',
+    "    - cron: '17 11 * * *'",
+    '  workflow_dispatch:',
+    '',
+    'jobs:',
+    '  check:',
+    '    runs-on: ubuntu-latest',
+    '    steps:',
+    '      - run: ./check.sh',
+    '',
+  ].join('\n')
+  const NO_SCHEDULE = SCHEDULED.replace("  schedule:\n    - cron: '17 11 * * *'\n", '  push:\n    branches: [main]\n')
+  // The word only where GitHub never reads it as a trigger: comments, a string, a name, a key deeper
+  // in the file and one under another top level key.
+  const MENTIONS = [
+    'name: Deploy check on a schedule',
+    '# on:',
+    '#   schedule:',
+    'on:',
+    '  # schedule:',
+    "  #   - cron: '17 11 * * *'",
+    '  workflow_dispatch:',
+    '    inputs:',
+    '      schedule:',
+    "        description: 'schedule: which one'",
+    'env:',
+    '  schedule: nightly',
+    'jobs:',
+    '  check:',
+    '    runs-on: ubuntu-latest',
+    '    steps:',
+    '      - run: echo "schedule: nightly" # schedule:',
+    '',
+  ].join('\n')
+  const files = (body: string) => ({ [FILE()]: ok(body), [PULLS('ddddddd4')]: ok('[]') })
+  const fileReads = (asked: string[]) => asked.filter(a => a.includes('/contents/'))
+
+  test('four passing runs of one workflow whose file holds a schedule list nothing, cost one read, and are counted', async () => {
+    const r = await check({ [RUNS('o/r')]: runs([1, 2, 3, 4].map(n => deployCheck(n))), ...files(SCHEDULED) })
+    expect(r.hits).toEqual([])
+    expect(r.unmeasured).toEqual([])
+    expect(fileReads(r.asked)).toEqual([FILE()])
+    // The count line is still written when every run is left out, so a clean night reads apart from a dead check.
+    expect(r.checked).toBe('The overnight check read 2 repositories on GitHub; left out as healthy: 4 dispatched runs passed.')
+  })
+
+  test('the same runs that failed, were cancelled or timed out are listed, and their file is never read', async () => {
+    const r = await check({
+      [RUNS('o/r')]: runs([deployCheck(1, { conclusion: 'failure' }), deployCheck(2, { conclusion: 'cancelled' }), deployCheck(3, { conclusion: 'timed_out' })]),
+      ...files(SCHEDULED),
+    })
+    expect(r.hits).toEqual([
+      `Deploy run overnight: o/r Deploy check, failed (${url(1)})`,
+      `Deploy run overnight: o/r Deploy check, cancelled (${url(2)})`,
+      `Deploy run overnight: o/r Deploy check, timed out (${url(3)})`,
+    ])
+    expect(fileReads(r.asked)).toEqual([])
+  })
+
+  test('the same passing run on a workflow with no schedule trigger is still listed', async () => {
+    const r = await check({ [RUNS('o/r')]: runs([deployCheck(1)]), ...files(NO_SCHEDULE) })
+    expect(r.hits).toEqual([`Deploy run overnight: o/r Deploy check, passed (${url(1)})`])
+    expect(r.unmeasured).toEqual([])
+    expect(r.checked).toBe('The overnight check read 2 repositories on GitHub and left nothing out.')
+  })
+
+  test('a file that names schedule only in comments, strings and other keys is still listed', async () => {
+    const r = await check({ [RUNS('o/r')]: runs([deployCheck(1)]), ...files(MENTIONS) })
+    expect(r.hits).toEqual([`Deploy run overnight: o/r Deploy check, passed (${url(1)})`])
+  })
+
+  test('a file that cannot be read (not found, the rate limit, a timeout) leaves every run listed, saying the read failed, read once', async () => {
+    for (const [answer, said] of [
+      [fail('gh: Not Found (HTTP 404)'), 'gh: Not Found (HTTP 404)'],
+      [fail('gh: API rate limit exceeded for user ID 1. (HTTP 403)'), 'gh: API rate limit exceeded for user ID 1. (HTTP 403)'],
+      // register.ts's runner gives a process that threw, a timeout among them, as exit -1 with its message.
+      [{ exitCode: -1, stdout: '', stderr: 'process timed out after 20000 ms' }, 'process timed out after 20000 ms'],
+    ] as const) {
+      const r = await check({ [RUNS('o/r')]: runs([deployCheck(1), deployCheck(2)]), [FILE()]: answer, [PULLS('ddddddd4')]: ok('[]') })
+      const why = `; whether its workflow runs on a schedule could not be read (${said})`
+      expect(r.hits).toEqual([`Deploy run overnight: o/r Deploy check, passed (${url(1)})${why}`, `Deploy run overnight: o/r Deploy check, passed (${url(2)})${why}`])
+      expect(fileReads(r.asked)).toEqual([FILE()])
+      expect(r.checked).toBe('The overnight check read 2 repositories on GitHub and left nothing out.')
+    }
+  })
+
+  test('a run that names no workflow file, or a file the check cannot judge, is listed, saying why', async () => {
+    const r = await check({
+      [RUNS('o/r')]: runs([
+        deployCheck(1, { path: undefined }),
+        deployCheck(2, { path: 'dynamic/pages/pages-build-deployment' }),
+        deployCheck(3, { path: '.github/workflows/flow.yml' }),
+        deployCheck(4, { path: '.github/workflows/empty.yml' }),
+      ]),
+      [FILE('.github/workflows/flow.yml')]: ok("on: {schedule: [{cron: '17 11 * * *'}]}\n"),
+      [FILE('.github/workflows/empty.yml')]: ok('name: nothing here\n'),
+      [PULLS('ddddddd4')]: ok('[]'),
+    })
+    const listed = (n: number, why: string) => `Deploy run overnight: o/r Deploy check, passed (${url(n)}); whether its workflow runs on a schedule could not be read (${why})`
+    expect(r.hits).toEqual([
+      listed(1, 'the run names no workflow file'),
+      listed(2, 'the run names its workflow "dynamic/pages/pages-build-deployment", not a file in .github/workflows'),
+      listed(3, 'its file writes the on: key in a form the check does not read'),
+      listed(4, 'its file holds no on: key'),
+    ])
+    expect(fileReads(r.asked)).toEqual([FILE('.github/workflows/flow.yml'), FILE('.github/workflows/empty.yml')])
+  })
+
+  test('a file read past the check\'s deadline leaves the run listed, and the stop says what was not read', async () => {
+    let clock = SINCE
+    const world: World = { ...QUIET, [RUNS('o/r')]: runs([deployCheck(1)]), [PULLS('ddddddd4')]: ok('[]') }
+    const asked: string[] = []
+    const r = await wakeCheck(async argv => {
+      const key = said(argv)
+      asked.push(key)
+      // The runs page is the last read inside the limit.
+      if (key === RUNS('o/r')) clock = SINCE + 31_000
+      return world[key] ?? fail(`unexpected: ${key}`)
+    }, { since: SINCE, home: HOME, github, now: () => clock, mtimeOf: mtimeFrom(world), repos: ['o/r'] })
+    expect(r.hits).toEqual([`Deploy run overnight: o/r Deploy check, passed (${url(1)})`])
+    expect(fileReads(asked)).toEqual([])
+    expect(r.stopped?.next).toBe('the workflow file .github/workflows/deploy-check.yml in o/r')
   })
 })
 
@@ -805,9 +965,9 @@ describe('every run of the night is read, page by page (#3284)', () => {
     const asked: string[] = []
     const r = await wakeCheck(
       async argv => {
-        const key = argv.join(' ')
+        const key = said(argv)
         asked.push(key)
-        if (argv[0] === 'gh') t += key === RUNS('o/r', 1) ? 30_000 : 500
+        if (isGh(argv)) t += key === RUNS('o/r', 1) ? 30_000 : 500
         return world[key] ?? fail(`unexpected: ${key}`)
       },
       { since: SINCE, home: HOME, github, now: () => t, mtimeOf: mtimeFrom(world) },
@@ -875,5 +1035,128 @@ describe('an issue filed overnight is put to Dan only when it needs him (#3273)'
     expect(r.hits).toEqual([])
     expect(r.filed.map(f => f.issue)).toEqual([9, 10])
     expect(r.asked.filter(a => a === OPEN('o/r'))).toHaveLength(1)
+  })
+})
+
+// #3273, its last point: every other kind of row the check puts to Dan was looked at on the same
+// reasoning, and each one kept is held in ROW_KINDS with why. On a night producing every kind, a row
+// the check writes outside that list fails, as does a kind listed that the check no longer writes.
+describe('every kind of row the check puts to Dan is one that was decided (#3273)', () => {
+  test('a night with one of each kind gives exactly the kinds ROW_KINDS holds', async () => {
+    const r = await check({
+      'gh api users/dan/events?per_page=100&page=1': ok(JSON.stringify([{ type: 'PushEvent', created_at: AFTER, repo: { name: 'o/r' } }])),
+      ...SEARCH_9(),
+      [ISSUE('o/r', 9)]: ok(JSON.stringify({ ...COMPLETE, milestone: null })),
+      [OPEN('o/r')]: ok(JSON.stringify([{ number: 9, title: 'Filed overnight' }])),
+      'gh api repos/o/r/milestones?state=all&per_page=100': ok(JSON.stringify([{ number: 4, title: 'New one', updated_at: AFTER }])),
+      'gh api repos/o/r/issues/events?per_page=100&page=1': ok('[]'),
+      'gh api repos/o/claude-config/commits?path=payload/LESSONS.md&since=2026-10-08T03:00:00Z': ok(JSON.stringify([{ sha: 'abcdef1234', commit: { message: 'Add L999' } }])),
+      [`mtime ${'/Users'}/x/.claude/LESSONS.md`]: ok(String(SINCE + 60_000)),
+      [RUNS('o/r')]: runs([
+        { name: 'Deploy', event: 'push', status: 'completed', conclusion: 'failure', created_at: AFTER, html_url: 'https://github.com/o/r/actions/runs/1' },
+        { name: 'Drift check', event: 'schedule', status: 'completed', conclusion: 'failure', created_at: AFTER, html_url: 'https://github.com/o/r/actions/runs/2' },
+        { name: 'Smoke canary', event: 'workflow_dispatch', status: 'completed', conclusion: 'failure', created_at: AFTER, html_url: 'https://github.com/o/r/actions/runs/3' },
+      ]),
+    }, github, undefined, ['o/r'])
+    expect(r.unmeasured).toEqual([])
+    const leads: string[] = Object.values(ROW_KINDS)
+    // Every row leads with a kind held there, and every kind held there is written.
+    expect(r.hits.filter(h => !leads.some(k => h.startsWith(k)))).toEqual([])
+    expect(leads.filter(k => !r.hits.some(h => h.startsWith(k)))).toEqual([])
+  })
+})
+
+// #4886: every GitHub read the check makes goes through the allowance floor (mod-kit's
+// ghallowance.ts), all of them in one run, so a stop the floor finds on one read holds every read
+// after it. A read the floor refuses is said as not checked in the floor's own words, never read as
+// GitHub having nothing; the floor's warning that no allowance header was read is said once.
+describe('every GitHub read keeps the allowance floor, and a stopped run holds it (#4886)', () => {
+  const person = { login: 'dan', type: 'User' }
+  const STOP = 'STOPPED FOR THE GITHUB ALLOWANCE: the core allowance has 300 of 5000 left this hour, under the floor of 500 that bulk reads leave for merges and status checks (GH_ALLOWANCE_FLOOR). This call was not made.'
+  const NOTICE = 'gh-allowance: GitHub answered HTTP 502 to `gh api x`; trying again in 2s (try 2 of 4).'
+  const ungrouped = { number: 2, title: 'Ungrouped' }
+  // A night that makes every kind of read the check has: issues filed, a milestone moved, LESSONS.md
+  // changed, and a dispatched run whose workflow file and merge are read.
+  const EVERY: World = {
+    ...SEARCH_9(),
+    [ISSUE('o/r', 9)]: ok(JSON.stringify(COMPLETE)),
+    [OPEN('o/r')]: ok(JSON.stringify([{ number: 9, title: 'Filed overnight' }])),
+    'gh api repos/o/claude-config/commits?path=payload/LESSONS.md&since=2026-10-08T03:00:00Z': ok(JSON.stringify([{ sha: 'abcdef1234', commit: { message: 'Add L999' } }])),
+    'gh api repos/o/r/milestones?state=all&per_page=100': ok(JSON.stringify([{ ...ungrouped, updated_at: AFTER }])),
+    'gh api repos/o/r/issues/events?per_page=100&page=1': ok(JSON.stringify([{ event: 'closed', created_at: AFTER, actor: { login: 'eve' }, issue: { number: 7, milestone: ungrouped } }])),
+    'gh issue list -R o/r --state closed --search closed:>=2026-10-08T03:00:00Z --json number,closedByPullRequestsReferences --limit 100': ok(JSON.stringify([{ number: 7, closedByPullRequestsReferences: [] }])),
+    'gh auth status --json hosts': ok(JSON.stringify({ hosts: { 'github.com': [{ login: 'dan' }] } })),
+    [RUNS('o/r')]: runs([{
+      id: 1, name: 'Deploy', event: 'workflow_dispatch', status: 'completed', conclusion: 'success', created_at: AFTER,
+      html_url: 'https://github.com/o/r/actions/runs/1', path: '.github/workflows/deploy.yml', workflow_id: 77, head_sha: 'ddddddd4', triggering_actor: person, actor: person,
+    }]),
+    'gh api -H Accept: application/vnd.github.raw+json repos/o/r/contents/.github/workflows/deploy.yml': ok('on:\n  workflow_dispatch:\n'),
+    'gh api repos/o/r/commits/ddddddd4/pulls': ok('[]'),
+  }
+  // Each kind of read, by the start of the gh command it runs.
+  const READS = [
+    'gh api user --jq .login',
+    'gh api users/dan/events?',
+    'gh search issues ',
+    'gh api repos/o/r/issues/9',
+    'gh issue list -R o/r --state open ',
+    'gh api repos/o/claude-config/commits?path=payload/LESSONS.md',
+    'gh api repos/o/r/issues/events?',
+    'gh issue list -R o/r --state closed ',
+    'gh api -H Accept: application/vnd.github.raw+json repos/o/r/contents/',
+    'gh api repos/o/r/milestones?',
+    'gh api repos/o/r/actions/runs?',
+    'gh api repos/o/r/commits/ddddddd4/pulls',
+  ]
+  // The floor as the check meets it: the world answers until the read `from` starts (never, when
+  // none is named); from there every read of the stopped run is refused, as the library refuses
+  // each later call carrying the same run's id, and one of another run is not.
+  const night = async (from?: string, stderr = '') => {
+    const world = { ...QUIET, ...EVERY }
+    const argvs: string[][] = []
+    let stoppedRun: string | null = null
+    const r = await wakeCheck(async argv => {
+      argvs.push(argv)
+      const call = allowanceCall(argv)
+      const key = said(argv)
+      if (call && from !== undefined && stoppedRun === null && key.startsWith(from)) stoppedRun = call.run
+      // The library's notices come before its stop line on the same stderr, so the check must find
+      // the stop line rather than show whichever line is first.
+      if (call && call.run === stoppedRun) return { exitCode: 75, stdout: '', stderr: `${NOTICE}\n${STOP}\n` }
+      const got = world[key] ?? fail(`unexpected: ${key}`)
+      return call ? { ...got, stderr: got.stderr || stderr } : got
+    }, { since: SINCE, home: HOME, github, now: () => SINCE, mtimeOf: mtimeFrom(world), repos: ['o/r'], worked: [] })
+    return { ...r, argvs, keys: argvs.map(said), text: [...r.hits, ...r.unmeasured].join('\n') }
+  }
+
+  test('a night that reads everything asks every kind of read through the floor, all in one run, and nothing else of GitHub but the accounts gh holds', async () => {
+    const r = await night()
+    expect(READS.filter(k => !r.keys.some(a => a.startsWith(k)))).toEqual([])
+    const runsOf = new Set(r.argvs.map(a => allowanceCall(a)?.run).filter(Boolean))
+    expect(runsOf.size).toBe(1)
+    expect(r.argvs.filter(a => a[0] === 'gh').map(a => a.join(' '))).toEqual(['gh auth status --json hosts'])
+    expect(r.argvs.every(a => !allowanceCall(a) || a.slice(a.indexOf('bash'), a.indexOf('bash') + 3).join(' ') === `bash ${'/Users'}/x/.claude/hooks/lib/gh-allowance.sh call`)).toBe(true)
+    expect(r.text).not.toContain('STOPPED')
+  })
+
+  for (const from of READS) {
+    test(`a run stopped at ${from.trim()} holds that read and every read after it, saying so in the floor's words`, async () => {
+      const r = await night(from)
+      const at = r.keys.findIndex(k => k.startsWith(from))
+      expect(at).toBeGreaterThanOrEqual(0)
+      expect(allowanceCall(r.argvs[at] ?? [])).not.toBeNull()
+      expect(r.text).toContain(STOP.split('. ')[0])
+      // Each read the floor refused is said as not read, in the floor's words, once apiece: never
+      // by the notice before the stop line, and never folded into another read's line.
+      const refused = r.argvs.slice(at).filter(a => allowanceCall(a) !== null).length
+      expect(r.text.split(STOP).length - 1).toBe(refused)
+      expect(r.text).not.toContain(NOTICE)
+    })
+  }
+
+  test("the floor's warning that a read carried no allowance header is said once a night, as not checked", async () => {
+    const warn = "gh-allowance: no allowance header was read from gh's log of `gh api user` (GH_DEBUG=api), so that call was not held to the allowance floor. Said once a run."
+    const r = await night(undefined, warn)
+    expect(r.unmeasured.filter(u => u.includes('no allowance header was read'))).toEqual([`the allowance floor kept for merges was not checked on GitHub's reads (${warn})`])
   })
 })

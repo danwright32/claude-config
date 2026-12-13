@@ -21,6 +21,7 @@ For each friction file, launch one general-purpose agent. Prompt essentials (kee
 - Context: Dan is a product manager who does not write code; all code is written by Claude.
 - Read the whole file in chunks (offset/limit).
 - Hunt: interruptions and what he said right after; corrections and frustration ("no", "again", "still", "you didn't", "I already told you"); the same multi-step routine requested repeatedly; recurring tool-error signatures; preference violations (dashes, missing pickers, paid options); failed deploy/build/test loops.
+- Any count taken straight from session transcripts goes through the shared filter `~/.claude/hooks/lib/conversation_records.py` (shell: `python3 ~/.claude/hooks/lib/conversation_records.py < <transcript>.jsonl`; Python: its `conversation_records(lines)`, imported with bytecode off as its header shows), which keeps only the user and assistant records. Claude Code's api-request-blob records repeat earlier turns, tool calls and images included, so a count without it counts them again.
 - Return ONLY a markdown report: ranked friction themes (frequency, 2 to 4 verbatim dated quotes, root-cause category, one-line remedy type), then recurring routines (slash-command candidates), then what is working well (do not break).
 
 ## 3. Cluster across projects

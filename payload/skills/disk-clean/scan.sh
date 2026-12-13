@@ -3,6 +3,16 @@
 # scan.sh: disk-clean's read only scan (claude-config#1806, phase 3 of the Disk cleanup skill).
 #
 #   bash ~/.claude/skills/disk-clean/scan.sh [--only <category>[,<category>...]]
+#   bash ~/.claude/skills/disk-clean/scan.sh --sizes
+#
+# --sizes (#3235) measures instead how much each kind counted in Claude's share of the disk holds in
+# all, offered or not: the kinds whose module carries the line "# claude-share: counted", each
+# asked its size call under the same time bound, after the same walk. It prints one line per kind
+# on stdout, fields separated by \037:
+#   <kind> \037 <KiB, empty when unmeasured> \037 measured|partial: <why>|unmeasured: <why> \037 <what it covers>
+# and everything else it says on stderr. It writes no record and is not refused while a removal
+# runs, since it changes nothing a removal reads. hooks/claude-share.sh runs it for the low free space
+# warning and keeps what it found.
 #
 # Measures what could be removed, category by category, and writes it to
 # ~/.claude/state/disk-clean/last-scan.json (per Mac, never synced) through hooks/lib/
@@ -52,7 +62,7 @@ HERE="${BASH_SOURCE[0]%/*}"; [ "$HERE" != "${BASH_SOURCE[0]}" ] || HERE=.
 CATS="$DCS_LIB/categories"
 W="$DCS_WORK"
 
-ALL="trash caches xcode build-folders docker playwright claude-temp worktrees forgotten-worktrees transcripts transcript-extras claude-records claude-versions claude-user-temp gh-cache package-caches runaway-logs forgotten-tools large-files"
+ALL="trash caches xcode build-folders docker playwright claude-temp worktrees forgotten-worktrees transcripts transcript-extras claude-records claude-versions claude-user-temp temp-leftovers gh-cache package-caches runaway-logs forgotten-tools large-files"
 WALKERS=" build-folders worktrees forgotten-worktrees runaway-logs forgotten-tools large-files "
 
 
@@ -66,13 +76,16 @@ _whole="$(whole_above_zero "$LIMIT")" && LIMIT="$_whole" || { echo "disk-clean s
 _whole="$(whole_above_zero "$WALK_LIMIT")" && WALK_LIMIT="$_whole" || { echo "disk-clean scan: DISK_CLEAN_WALK_SECONDS is '$WALK_LIMIT', which is not a whole number of seconds, so it scanned nothing."; exit 2; }
 
 ONLY=""
+CALL=scan
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --only) [ "$#" -ge 2 ] || { echo "disk-clean scan: --only takes a comma separated list of categories."; exit 2; }; ONLY="$2"; shift 2 ;;
+    --sizes) CALL=size; shift ;;
     -h|--help) awk 'NR > 1 && /^set -uo/ { exit } NR > 1 { print }' "${BASH_SOURCE[0]}"; exit 0 ;;
-    *) echo "disk-clean scan: it does not know '$1' (the only option is --only), so it scanned nothing."; exit 2 ;;
+    *) echo "disk-clean scan: it does not know '$1' (the options are --only and --sizes), so it scanned nothing."; exit 2 ;;
   esac
 done
+[ "$CALL" = scan ] || [ -z "$ONLY" ] || { echo "disk-clean scan: --sizes measures every Claude kind and takes no --only, so it scanned nothing."; exit 2; }
 RUN="$ALL"
 if [ -n "$ONLY" ]; then
   RUN=""
@@ -81,11 +94,19 @@ if [ -n "$ONLY" ]; then
     case " $ALL " in *" $c "*) ;; *) echo "disk-clean scan: '$c' is not a category (they are: $ALL), so it scanned nothing."; exit 2 ;; esac
   done
 fi
+# --sizes: the kinds that say they are Claude's, in the scan's order. Their size lines go to fd 3,
+# the old stdout, and every other line this prints goes to stderr.
+if [ "$CALL" = size ]; then
+  RUN=""
+  for c in $ALL; do grep -qx '# claude-share: counted' "$CATS/$c.sh" 2>/dev/null && RUN="$RUN${RUN:+ }$c"; done
+  [ -n "$RUN" ] || { echo "disk-clean scan: no kind in $CATS says it is counted in Claude's share, so it measured nothing."; exit 2; }
+  exec 3>&1 1>&2
+fi
 
 # ---------- 1. never while a removal is running ----------
 holder="$(readlink "$DCS_STATE/remove.lock" 2>/dev/null)"
-case "$holder" in
-  ''|*[!0-9]*) ;;
+case "$CALL:$holder" in
+  size:*|*:|*:*[!0-9]*) ;;
   *) kill -0 "$holder" 2>/dev/null && { echo "disk-clean scan: a disk-remove run (pid $holder) is removing things now, and a new scan would replace the record it is working from, so it scanned nothing. Scan again once it has finished."; exit 75; } ;;
 esac
 mkdir -p "$DCS_STATE" 2>/dev/null || { echo "disk-clean scan: could not make $DCS_STATE, so it scanned nothing."; exit 2; }
@@ -134,25 +155,26 @@ run_module() { # <name>
   export DISK_CLEAN_WORK="$W" DISK_CLEAN_WALK="$W/walk" DISK_CLEAN_WALK_STATE="${WALK_STATE:-}"
   case "$1" in
     walk) dcs_walk ;;
-    trash) bash "$CATS/trash.sh" scan ;;
-    caches) bash "$CATS/caches.sh" scan ;;
-    xcode) bash "$CATS/xcode.sh" scan ;;
-    build-folders) bash "$CATS/build-folders.sh" scan ;;
-    docker) bash "$CATS/docker.sh" scan ;;
-    playwright) bash "$CATS/playwright.sh" scan ;;
-    claude-temp) bash "$CATS/claude-temp.sh" scan ;;
-    worktrees) bash "$CATS/worktrees.sh" scan ;;
-    forgotten-worktrees) bash "$CATS/forgotten-worktrees.sh" scan ;;
-    transcripts) bash "$CATS/transcripts.sh" scan ;;
-    transcript-extras) bash "$CATS/transcript-extras.sh" scan ;;
-    claude-records) bash "$CATS/claude-records.sh" scan ;;
-    claude-versions) bash "$CATS/claude-versions.sh" scan ;;
-    claude-user-temp) bash "$CATS/claude-user-temp.sh" scan ;;
-    gh-cache) bash "$CATS/gh-cache.sh" scan ;;
-    package-caches) bash "$CATS/package-caches.sh" scan ;;
-    runaway-logs) bash "$CATS/runaway-logs.sh" scan ;;
-    forgotten-tools) bash "$CATS/forgotten-tools.sh" scan ;;
-    large-files) bash "$CATS/large-files.sh" scan ;;
+    trash) bash "$CATS/trash.sh" "$CALL" ;;
+    caches) bash "$CATS/caches.sh" "$CALL" ;;
+    xcode) bash "$CATS/xcode.sh" "$CALL" ;;
+    build-folders) bash "$CATS/build-folders.sh" "$CALL" ;;
+    docker) bash "$CATS/docker.sh" "$CALL" ;;
+    playwright) bash "$CATS/playwright.sh" "$CALL" ;;
+    claude-temp) bash "$CATS/claude-temp.sh" "$CALL" ;;
+    worktrees) bash "$CATS/worktrees.sh" "$CALL" ;;
+    forgotten-worktrees) bash "$CATS/forgotten-worktrees.sh" "$CALL" ;;
+    transcripts) bash "$CATS/transcripts.sh" "$CALL" ;;
+    transcript-extras) bash "$CATS/transcript-extras.sh" "$CALL" ;;
+    claude-records) bash "$CATS/claude-records.sh" "$CALL" ;;
+    claude-versions) bash "$CATS/claude-versions.sh" "$CALL" ;;
+    claude-user-temp) bash "$CATS/claude-user-temp.sh" "$CALL" ;;
+    temp-leftovers) bash "$CATS/temp-leftovers.sh" "$CALL" ;;
+    gh-cache) bash "$CATS/gh-cache.sh" "$CALL" ;;
+    package-caches) bash "$CATS/package-caches.sh" "$CALL" ;;
+    runaway-logs) bash "$CATS/runaway-logs.sh" "$CALL" ;;
+    forgotten-tools) bash "$CATS/forgotten-tools.sh" "$CALL" ;;
+    large-files) bash "$CATS/large-files.sh" "$CALL" ;;
     *) echo "no such module: $1" >&2; return 2 ;;
   esac
 }
@@ -196,6 +218,22 @@ if [ -n "$need_walk" ]; then
         END { if (NR > 10) printf ", and %d more", NR - 10; printf "." }' "$W/walk.unread")"
     fi
   fi
+fi
+
+# ---------- 4 for --sizes: each Claude kind's size call, one line each, and nothing written ----------
+if [ "$CALL" = size ]; then
+  for c in $RUN; do
+    run_bounded "$c" "$LIMIT"
+    line="$(awk -F "$S" -v sep="$S" '
+      $1 == "size" && NF == 4 && $2 ~ /^[0-9]+$/ { got = $2 sep $3 sep $4 }
+      $1 == "status" && index($2, "unmeasured: ") == 1 { st = $2 }
+      END { if (st != "") print sep st sep; else if (got != "") print got }' "$W/$c.out")"
+    if [ -n "$BOUND_TIMED_OUT" ]; then line="${S}unmeasured: timed out after ${LIMIT}s$S"
+    elif [ "$BOUND_RC" -ne 0 ]; then line="${S}unmeasured: the $c module failed (exit $BOUND_RC$([ -s "$W/$c.err" ] && printf ': %s' "$(awk 'NR == 1' "$W/$c.err")"))$S"
+    elif [ -z "$line" ]; then line="${S}unmeasured: the $c module printed no size$S"; fi
+    printf '%s%s%s\n' "$c" "$S" "$line" >&3
+  done
+  exit 0
 fi
 
 # ---------- 4. each category ----------

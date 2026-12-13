@@ -41,7 +41,7 @@ SELF_DIR="$(cd "${SELF_DIR:-/}" && pwd)"
 
 # Asleep (claude-config#841): nobody is there to answer the skill's picker. A sleep record that
 # cannot be read counts as awake (lib/sleep.sh).
-if . "$SELF_DIR/lib/sleep.sh" 2>/dev/null && sleep_active; then
+if . "$SELF_DIR/lib/sleep.sh" 2>/dev/null && sleep_active --payload "$input"; then
   exit 0
 fi
 

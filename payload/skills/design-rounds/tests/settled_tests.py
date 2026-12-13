@@ -112,6 +112,9 @@ check("a picture chrome draws the window as the background, the slot where it sa
 
 
 # --- make-settled ----------------------------------------------------------------------------------
+NO_ROUND = "A fixture design, with no further direction to take it in"
+
+
 def spec(**changes):
     s = {
         "title": "Team capacity",
@@ -127,6 +130,8 @@ def spec(**changes):
         ],
         "exceptions": [],
         "idioms": ["the hover state, which a picture cannot hold"],
+        # A spec with no how far record is refused, so every spec here says it had no such round.
+        "howFar": {"none": NO_ROUND},
     }
     for k, v in changes.items():
         if v is None:
@@ -388,6 +393,80 @@ check("an edited page sealed again passes, so the seal proves unchanged since se
 rc, said = sealed_check(src, args=())
 check("run with no flag it says how it is run, exit 2", rc == 2 and "--sealed" in said, said)
 
+# --- the how far to go round (claude-config#4183) ------------------------------------------------------
+# A design has one round whose single variable is how far to go, and its choice is the pick the bigger
+# is better guard keeps for the job. The settled design records which direction Dan chose and under
+# which offer, or why it had no such round, and design_file.py --how-far is the one reader of that.
+WARNS = "records no how far to go round"
+rc, out, plain = make("how-far-absent", spec(howFar=None))
+check("a spec that gives no how far to go round and no reason is refused, writing nothing, in words that say what to give",
+      rc == 2 and not os.path.exists(plain) and '"howFar"' in out and '{"none": "<the reason>"}' in out
+      and "refuses the first change" in out and "warning" not in out, out)
+# A design settled before the how far round existed is still read. The saved page is what
+# make-settled.py at 806b73606, which had no how far round, wrote for spec() with no record and these
+# same files. It names no folder, clock or Chrome, so a page written now is compared with it exactly.
+with open(os.path.join(HERE, "settled-before-how-far.html"), "rb") as _fh:
+    BEFORE = _fh.read().decode("utf-8")
+rc, said = sealed_check(BEFORE)
+check("a design settled before the how far round existed still reads as a settled design, sealed as written", rc == 0, said)
+rc, out, chosen = make("how-far-chosen", spec(howFar={"offer": "o-7f3", "chose": "ambitious"}))
+chosen_src = open(chosen, encoding="utf-8").read() if os.path.isfile(chosen) else ""
+check("a design that records the round is written with no warning", rc == 0 and "warning" not in out and WARNS not in out, out)
+check("its page says which direction Dan chose and under which offer, in a block of its own",
+      "Dan chose the ambitious direction" in text_of(chosen_src) and "o-7f3" in text_of(chosen_src)
+      and chosen_src.count('id="how-far"') == 1, text_of(chosen_src)[:600])
+_said = re.search(r'<p class="dr-meta">How far to go:.*?</p>\n', chosen_src)
+_block = re.search(r'<script type="application/json" id="how-far">.*?</script>\n', chosen_src, re.S)
+_unsealed = lambda t: t[:t.rstrip("\n").rfind("\n") + 1]  # noqa: E731
+check("the record adds one sentence and one block to the page, and nothing else on it differs from a page without one",
+      bool(_said and _block) and _unsealed(chosen_src) != _unsealed(BEFORE)
+      and _unsealed(chosen_src).replace(_said.group(0), "").replace(_block.group(0), "") == _unsealed(BEFORE),
+      "sentence: %r\nblock: %r" % (_said and _said.group(0), _block and _block.group(0)))
+check("and still never carries the switcher's chooser", "picker" not in chosen_src and "dr-tabs" not in chosen_src)
+rc, said = sealed_check(chosen_src)
+check("a design carrying the record is sealed like any other", rc == 0, said)
+rc, said = sealed_check(chosen_src, args=("--how-far",))
+check("design_file.py --how-far gives the record of a sealed design, as one line of JSON",
+      rc == 0 and said == '{"chose": "ambitious", "offer": "o-7f3"}\n', said)
+rc, out, expected = make("how-far-expected", spec(howFar={"offer": "o-7f3", "chose": "expected"}))
+rc2, said = sealed_check(open(expected, encoding="utf-8").read() if os.path.isfile(expected) else "", args=("--how-far",))
+check("the expected direction is recorded the same way",
+      rc == 0 and rc2 == 0 and json.loads(said) == {"offer": "o-7f3", "chose": "expected"}, out + said)
+REASON = "One confirmation line, with no further direction to take it in"
+rc, out, reasoned = make("how-far-none", spec(howFar={"none": REASON}))
+reasoned_src = open(reasoned, encoding="utf-8").read() if os.path.isfile(reasoned) else ""
+check("a design with no such round and a recorded reason is written with no warning, and shows the reason",
+      rc == 0 and "warning" not in out and REASON in text_of(reasoned_src), out)
+rc, said = sealed_check(reasoned_src, args=("--how-far",))
+check("and --how-far gives the reason", rc == 0 and json.loads(said) == {"none": REASON}, said)
+rc, said = sealed_check(BEFORE, args=("--how-far",))
+check("--how-far on a design settled before the round existed, which has no record, says it has none, exit 1", rc == 1 and WARNS in said and "{" not in said, said)
+rc, said = sealed_check(chosen_src.replace("calls open", "calls waiting"), args=("--how-far",))
+check("--how-far reads no record from a design edited since it was sealed", rc == 1 and "not sealed" in said and "o-7f3" not in said, said)
+swapped = chosen_src[:chosen_src.rstrip("\n").rfind("\n") + 1].replace('"chose": "ambitious"', '"chose": "further"')
+rc, said = sealed_check(design_file.seal(swapped), args=("--how-far",))
+check("--how-far refuses a record naming a direction that is neither, even sealed again",
+      rc == 1 and "expected" in said and "ambitious" in said and '"further"' in said, said)
+doubled = chosen_src[:chosen_src.rstrip("\n").rfind("\n") + 1].replace(
+    "<script>", '<script type="application/json" id="how-far">{"none": "A second record of it"}</script>\n<script>', 1)
+rc, said = sealed_check(design_file.seal(doubled), args=("--how-far",))
+check("and a design carrying two records", rc == 1 and "2 how-far blocks" in said, said)
+for n, (label, value, needle) in enumerate([
+    ("a how far record that is a list", [], "object"),
+    ("an empty how far record", {}, '"offer"'),
+    ("one naming an offer and no direction", {"offer": "o-7f3"}, '"chose"'),
+    ("one naming a direction that is neither", {"offer": "o-7f3", "chose": "bigger"}, "expected"),
+    ("one whose offer is not an offer's id", {"offer": "the second one", "chose": "expected"}, "id"),
+    ("one whose offer id ends in a newline", {"offer": "o-7f3\n", "chose": "expected"}, "id"),
+    ("one naming a direction and no offer", {"chose": "expected"}, '"offer"'),
+    ("a reason of one word", {"none": "none"}, "reason"),
+    ("a reason that is blank", {"none": "   "}, "reason"),
+    ("a reason beside a chosen direction", {"offer": "o-7f3", "chose": "expected", "none": REASON}, "keep one"),
+    ("a field the record has no place for", {"offer": "o-7f3", "chose": "expected", "round": 2}, '"round"'),
+]):
+    rc, out, path = make("how-far-bad-%d" % n, spec(howFar=value))
+    check("%s is refused, writing nothing" % label, rc == 2 and needle in out and not os.path.exists(path), out)
+
 # --- a design whose frames were captured from different pages (claude-config#1474) -------------------
 # Bidspoke's lead validation design (bidspoke#2590) had its panel captured in edit mode and its
 # card in view mode, so it was split into two settled files. Each frame now names the captured page it
@@ -479,7 +558,7 @@ for kind, words in [("document", "A document, with no product page around it."),
     check("a design declaring itself %s is written and says so" % kind,
           rc == 0 and words in open(path, encoding="utf-8").read(), out)
 for n, (label, s, needle) in enumerate([
-    ("a kind that is not allowed", spec(chrome=None, screen="postcard"), "email, document, new-product, terminal"),
+    ("a kind that is not allowed", spec(chrome=None, screen="postcard"), "email, document, new-product, slack, terminal"),
     ("a kind beside a captured page", spec(screen="email"), "keep one"),
     ("no kind and no captured page", spec(chrome=None), "email, document, new-product"),
 ]):
@@ -495,6 +574,30 @@ try:
     check("an unknown kind is refused by the drawing too", False, "accepted")
 except chrome_frame.ChromeError as err:
     check("an unknown kind is refused by the drawing too, naming the allowed ones", "email, document, new-product" in str(err), str(err))
+
+# --- a design of a Slack message: a named kind, drawn by the shared drawing (claude-config#3971) ---
+# Its rounds name "screen": "slack" and the project whose CLAUDE.md records the app that posts, so its
+# settled design does too, and every frame carries the one drawing the rounds were drawn with.
+os.makedirs(os.path.join(T, "harbor"))
+write(os.path.join("harbor", "CLAUDE.md"), "# Harbor\n\n## Slack apps\n\n- Harbor Alerts\n")
+rc, out, slack_path = make("slack-design", spec(chrome=None, screen="slack", project=os.path.join(T, "harbor")))
+ssrc = open(slack_path, encoding="utf-8").read() if os.path.exists(slack_path) else ""
+check("a design declaring itself a Slack message is written", rc == 0, out)
+check("and says the kind and who it is sent as",
+      "A Slack message, with no product page around it. Sent as Harbor Alerts" in html_unescape(ssrc), ssrc[:1500])
+fm = re.search(r'<script type="application/json" id="design-frames">(.*?)</script>', ssrc, re.S)
+check("its frames block records the kind for the score", fm is not None and json.loads(fm.group(1)).get("kind") == "slack",
+      fm.group(1) if fm else ssrc[-800:])
+check("its frames carry the shared drawing and the app, ahead of the builder",
+      "var SlackMock = " in ssrc and "SlackMock.app = " in ssrc
+      and ssrc.find("var SlackMock = ") < ssrc.find("SlackMock.app = ") < ssrc.rfind("function buildScreen"),
+      "the drawing at %d, the app at %d, the builder at %d" % (
+          ssrc.find("var SlackMock = "), ssrc.find("SlackMock.app = "), ssrc.rfind("function buildScreen")))
+rc, out, path = make("slack-no-project", spec(chrome=None, screen="slack"))
+check("a Slack design naming no project is refused, writing nothing",
+      rc == 2 and '"project"' in out and not os.path.exists(path), out)
+sdoc = chrome_frame.frame_document(chrome_frame.no_page("email"), BUILDER, "", {"day": "Tue"}, {"open": {"Tue": 42}})
+check("a design of another kind carries no Slack drawing", "SlackMock" not in sdoc, sdoc[:400])
 
 # --- a design drawn in the shared terminal, a Claude Code mod's screen (claude-config#1413) -----------
 # The terminal is itself a mod's chrome, so a mod's settled design names it in "screen" as its rounds

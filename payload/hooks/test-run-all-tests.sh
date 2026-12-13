@@ -349,6 +349,41 @@ overlaps "$P" aaa ccc \
   && check "and one at a time they do not overlap, so the test can tell the difference" "they overlapped anyway" \
   || check "and one at a time they do not overlap, so the test can tell the difference" ok
 
+# A lane whose suite the runner may not signal-test is not freed (claude-config#4163). kill -0 exits
+# 1 for a process the shell may not signal, under a sandbox that refuses signals, as for one that has
+# gone, and the runner freed the lane and ran more suites at once than its cap. The first suite to
+# start names its lane's process; the stand in refuses kill -0 of it while it lives, in bash's words,
+# counts each refusal, and passes the rest to the real kill. The first suite waits for two looks at
+# its lane, or for the second suite to start beside it, and says which came first.
+LR="$TMPROOT/dir-lane-refused"
+mkdir -p "$LR"
+LR_LIB="$DIR/lib/hang-wait.sh"
+mk_lane_suite(){ # mk_lane_suite <name>
+  {
+    printf '#!/usr/bin/env bash\n'
+    printf 'if mkdir %q 2>/dev/null; then\n' "$LR/first"
+    printf '  echo "$PPID" > %q\n' "$LR/refused.pid"
+    printf '  . %q\n' "$LR_LIB"
+    printf '  hang_wait %q 0.05\n' "[ \"\$(wc -l < '$LR/looks' 2>/dev/null || echo 0)\" -ge 2 ] || [ -e '$LR/second.started' ]"
+    printf '  if [ -e %q ]; then echo overlapped > %q; else echo apart > %q; fi\n' "$LR/second.started" "$LR/verdict" "$LR/verdict"
+    printf 'else\n'
+    printf '  touch %q\n' "$LR/second.started"
+    printf 'fi\n'
+    printf 'echo "SUITE-RESULT passed=1 failed=0"\n'
+  } > "$LR/test-$1.sh"
+  chmod +x "$LR/test-$1.sh"
+}
+mk_lane_suite lanea
+mk_lane_suite laneb
+out_lr="$(kill(){ if [ "${1:-}" = -0 ] && [ "$#" -eq 2 ] && [ "$2" = "$(cat "$LR/refused.pid" 2>/dev/null)" ] && builtin kill -0 "$2" 2>/dev/null; then echo "$2" >> "$LR/looks"; echo "bash: kill: ($2) - Operation not permitted" >&2; return 1; fi; builtin kill "$@"; }
+  export -f kill; export LR; HOOK_TESTS_TIMINGS= HOOK_TESTS_FLAKE_RECHECK=0 HOOK_TESTS_JOBS=1 bash "$RUNNER" "$LR" 2>&1)"; code_lr=$?
+[ "$(cat "$LR/verdict" 2>/dev/null)" = apart ] \
+  && check "#4163 a lane whose suite cannot be signal-tested is not freed, so one at a time stays one at a time" ok \
+  || check "#4163 a lane whose suite cannot be signal-tested is not freed, so one at a time stays one at a time" "verdict=$(cat "$LR/verdict" 2>/dev/null) looks=$(wc -l < "$LR/looks" 2>/dev/null) exit=$code_lr"
+[ "$code_lr" -eq 0 ] && [ -e "$LR/second.started" ] \
+  && check "#4163 control: once that suite has gone its lane is freed and the next suite runs" ok \
+  || check "#4163 control: once that suite has gone its lane is freed and the next suite runs" "exit=$code_lr out=$out_lr"
+
 # A failure among them still fails the run and is still named, even though it finishes first.
 PF="$TMPROOT/dir-parallel-fail"
 mk_slow_suite "$PF" slow 2 0 0
@@ -597,7 +632,7 @@ mkdir -p "$DEP"
 cp "$RUNNER" "$DEP/run-all-tests.sh"
 # The libraries it cannot run without, as an installed copy always has them beside it (#1948,
 # #2156: the list of throwaway records every suite is handed).
-python3 "$DIR/lib/install-hook-libs.py" "$DIR/lib" "$DEP/lib" whole-number.sh suite-isolation.sh >/dev/null \
+python3 "$DIR/lib/install-hook-libs.py" "$DIR/lib" "$DEP/lib" whole-number.sh suite-isolation.sh pid-lock.sh run-clock.sh >/dev/null \
   || check "#2204 the runner's helpers could be installed with what they source" "the install refused"
 mk_suite "$DEP" plain 0
 mk_notrun_suite "$DEP" auditsrepo "needs the repository, and there is none here"
@@ -831,9 +866,9 @@ t_recs="$(ls "$TSTORE" 2>/dev/null | grep -c 'test-.*\.sh$' || true)"
 # `awk NR==1` rather than `head -1`, which leaves on its first line and can kill its own producer
 # under pipefail (#132, L183).
 t_slow_rec="$(ls "$TSTORE" 2>/dev/null | grep 'test-slowpoke\.sh$' | awk 'NR==1')"
-# The record is `<seconds>` or `<seconds> <checks>` since #219 put a second perishable number about
-# the same suite beside the first. Read the FIELD rather than the whole line, and pin the shape of
-# the whole record too, so a third field cannot be added without this saying so (L317).
+# The record is `<seconds> <checks> <share>` since #3388 added the share the seconds were measured
+# at, and #219 the check count before it. Read the FIELD rather than the whole line, and pin the
+# shape of the whole record too, so a fourth field cannot be added without this saying so (L317).
 t_slow_line="$(cat "$TSTORE/$t_slow_rec" 2>/dev/null)"
 case "$(printf '%s\n' "$t_slow_line" | awk 'NR == 1 { print $1 }')" in
   ''|*[!0-9]*) check "#144 and what it records is a whole number of seconds" "the record for test-slowpoke.sh reads '$t_slow_line'" ;;
@@ -841,15 +876,16 @@ case "$(printf '%s\n' "$t_slow_line" | awk 'NR == 1 { print $1 }')" in
 esac
 # Matched with `case` on a variable rather than `printf | grep -q`, which leaves on its first
 # match and can be killed by its own producer under pipefail (#132, L183). The shape is pinned in
-# three parts: it begins and ends with a digit, and taking the digits out leaves at most one
-# single space, so a third field cannot be added without this saying so (L317).
+# three parts: it begins and ends with a digit, and taking the digits out leaves at most two
+# single spaces, so a fourth field cannot be added without this saying so (L317). The third is the
+# share the seconds were measured at (#3388), and its rules are in test-run-all-tests-launch-order.sh.
 t_shape_ok=1
 case "$t_slow_line" in [0-9]*) ;; *) t_shape_ok=0 ;; esac
 case "$t_slow_line" in *[0-9]) ;; *) t_shape_ok=0 ;; esac
-case "$(printf '%s' "$t_slow_line" | tr -d '0-9')" in ''|' ') ;; *) t_shape_ok=0 ;; esac
+case "$(printf '%s' "$t_slow_line" | tr -d '0-9')" in ''|' '|'  ') ;; *) t_shape_ok=0 ;; esac
 [ "$t_shape_ok" -eq 1 ] \
-  && check "#219 and the record is that field, or that field and a check count, and nothing else" ok \
-  || check "#219 and the record is that field, or that field and a check count, and nothing else" "the record reads '$t_slow_line'"
+  && check "#219 and the record is that field, a check count and the share, and nothing else" ok \
+  || check "#219 and the record is that field, a check count and the share, and nothing else" "the record reads '$t_slow_line'"
 
 # Now the measurement disagrees with the file size, which is the case the issue is about. The
 # record is EDITED rather than fabricated from nothing, so the check runs against the same key the
@@ -1613,7 +1649,7 @@ HOOK_TESTS_ROOT="$RF" HOOK_TESTS_TIMINGS="$RFSTORE" HOOK_TESTS_BUDGET=4 bash "$R
   && check "#229 a good record survives a run in which that suite refused" ok \
   || check "#229 a good record survives a run in which that suite refused" "it now reads '$(cat "$RFSTORE/$RFK" 2>/dev/null)'"
 
-# And the run SAYS when the suite it launched first is not the one that took longest, which is the
+# And the run SAYS when the suite it launched first is not the one that costs the most, which is the
 # single line that would have made the original defect visible without reading the cache by hand
 # (L11). The refuser has no record so it is launched last by size among the unmeasured, and the
 # honest suite leads; the fixture below is the other way round.
@@ -1632,7 +1668,7 @@ printf '99\n' > "$LEADSTORE/$(printf '%s' "suites/test-quick.sh" | sed 's/%/%25/
 printf '0\n'  > "$LEADSTORE/$(printf '%s' "suites/test-slowest.sh" | sed 's/%/%25/g; s#/#%2F#g')"
 out_lead="$(HOOK_TESTS_ROOT="$LEAD" HOOK_TESTS_TIMINGS="$LEADSTORE" HOOK_TESTS_BUDGET=4 HOOK_TESTS_JOBS=2 bash "$RUNNER" "$LEAD/suites" 2>&1)"
 case "$out_lead" in
-  *"launched first is not the one that took longest"*)
+  *"launched first is not the one that costs the most"*)
     check "#229 the run says when the suite it launched first was not the slowest" ok ;;
   *)
     check "#229 the run says when the suite it launched first was not the slowest" "out=$out_lead" ;;
@@ -1642,7 +1678,7 @@ esac
 # the suite that really is slowest.
 out_lead2="$(HOOK_TESTS_ROOT="$LEAD" HOOK_TESTS_TIMINGS="$LEADSTORE" HOOK_TESTS_BUDGET=4 HOOK_TESTS_JOBS=2 bash "$RUNNER" "$LEAD/suites" 2>&1)"
 case "$out_lead2" in
-  *"launched first is not the one that took longest"*)
+  *"launched first is not the one that costs the most"*)
     check "#229 and a run that led with the slowest suite says nothing" "out=$out_lead2" ;;
   *)
     check "#229 and a run that led with the slowest suite says nothing" ok ;;
@@ -2310,6 +2346,17 @@ case "$out_ls5" in
   *)
     check "#272 and the change is reported rather than passed over in silence" "out=$out_ls5" ;;
 esac
+# The same marker, with the runner's kill -0 of its pid refused (claude-config#4163). kill -0 exits 1
+# for a process the shell may not signal, under a sandbox that refuses signals, as for one that has
+# gone, and the runner read the refusal as a dead watcher and blamed a suite. The stand in refuses
+# kill -0 of that one pid while it lives, in bash's words, and passes the rest to the real kill.
+# The marker is removed first, so the suite's write is a change the runner has to judge.
+rm -f "$LS/watch.pid"
+out_ls5r="$(kill(){ if [ "${1:-}" = -0 ] && [ "$#" -eq 2 ] && [ "$2" = "$RUN_ALL_REFUSED_PID" ] && builtin kill -0 "$2" 2>/dev/null; then echo "bash: kill: ($2) - Operation not permitted" >&2; return 1; fi; builtin kill "$@"; }
+  export -f kill; export RUN_ALL_REFUSED_PID="$$"; ls_run)"; code_ls5r=$?
+[ "$code_ls5r" -eq 0 ] \
+  && check "#4163 a watcher marker whose pid the runner may not signal-test does not fail the run" ok \
+  || check "#4163 a watcher marker whose pid the runner may not signal-test does not fail the run" "exit=$code_ls5r out=$out_ls5r"
 
 # The rule files have a legitimate writer too, and it is the sync itself (claude-config#277). The
 # watch daemon pulls whatever the other Mac recorded and applies it into the live config, which is
@@ -2979,6 +3026,41 @@ esac
   || check "#245 and the run is still red after a hung recheck" "exit=$code_hg"
 rm -f "$HG_MARKER"
 
+# The same hang, with the runner's kill -0 of the recheck refused (claude-config#4163). kill -0 exits
+# 1 for a process the shell may not signal, under a sandbox that refuses signals, as for one that has
+# gone, and the runner read the refusal as the recheck finished and waited on it with no deadline.
+# The recheck names its own process; the stand in refuses kill -0 of it while it lives, in bash's
+# words, and passes the rest to the real kill. The hang ends by itself after about eight seconds, so
+# the old reading costs that once rather than holding this suite.
+HGR="$TMPROOT/hangs-refused"
+mkdir -p "$HGR"
+HGR_MARKER="$TMPROOT/hang-refused-marker"
+{
+  printf '#!/usr/bin/env bash\n'
+  printf 'if [ -e %q ]; then\n' "$HGR_MARKER"
+  printf '  echo "$PPID" > %q\n' "$HGR/refused.pid"
+  printf '  SUITE_HANG_SECONDS=8 . %q\n' "$DIR/lib/hang-wait.sh"
+  printf "  hang_wait '! kill -0 %s 2>/dev/null' 0.2\n" "$$"
+  printf 'fi\n'
+  printf 'touch %q\n' "$HGR_MARKER"
+  printf 'echo "FAIL: it failed, and it will hang if run again"\n'
+  printf 'echo "SUITE-RESULT passed=0 failed=1"\n'
+  printf 'exit 1\n'
+} > "$HGR/test-hangsrefused.sh"
+chmod +x "$HGR/test-hangsrefused.sh"
+rm -f "$HGR_MARKER"
+out_hgr="$(kill(){ if [ "${1:-}" = -0 ] && [ "$#" -eq 2 ] && [ "$2" = "$(cat "$HGR/refused.pid" 2>/dev/null)" ] && builtin kill -0 "$2" 2>/dev/null; then echo "bash: kill: ($2) - Operation not permitted" >&2; return 1; fi; builtin kill "$@"; }
+  export -f kill; export HGR; HOOK_TESTS_TIMINGS= HOOK_TESTS_FLAKE_RECHECK=1 HOOK_TESTS_FLAKE_RECHECK_MAX=2 \
+  HOOK_TESTS_FLAKE_RECHECK_POLL=0.05 bash "$RUNNER" "$HGR" 2>&1)"; code_hgr=$?
+case "$out_hgr" in
+  *"recheck timed out"*) check "#4163 a hung recheck the runner may not signal-test is still cut off at its allowance" ok ;;
+  *) check "#4163 a hung recheck the runner may not signal-test is still cut off at its allowance" "out=$out_hgr" ;;
+esac
+[ "$code_hgr" -ne 0 ] \
+  && check "#4163 and the run is still red" ok \
+  || check "#4163 and the run is still red" "exit=$code_hgr"
+rm -f "$HGR_MARKER"
+
 # The control: a suite that fails BOTH times is a failure, not a flake. Without this the word
 # FLAKY would attach to every red suite and stop meaning anything (L159).
 mk_suite "$FL" solid 1
@@ -2987,6 +3069,42 @@ out_fl2="$(HOOK_TESTS_TIMINGS= HOOK_TESTS_FLAKE_RECHECK=1 bash "$RUNNER" "$FL" 2
 case "$out_fl2" in
   *FLAKY*) check "#245 a suite that fails twice is not called a flake" "out=$out_fl2" ;;
   *) [ "$code_fl2" -ne 0 ]        && check "#245 a suite that fails twice is not called a flake" ok        || check "#245 a suite that fails twice is not called a flake" "exit=$code_fl2" ;;
+esac
+
+# Under GitHub Actions a red run names its failed suites in one annotation on the job, FLAKY where
+# the recheck passed, which the merge helper reads instead of the log (claude-config#4777). Outside
+# Actions it prints none, and a green run prints none either.
+FN="$TMPROOT/failed-note"; FN_MARK="$TMPROOT/failed-note-marker"
+mk_suite "$FN" solid 1
+mk_suite "$FN" fine 0
+{
+  printf '#!/usr/bin/env bash\n'
+  printf 'if [ -e "%s" ]; then echo "SUITE-RESULT passed=1 failed=0"; exit 0; fi\n' "$FN_MARK"
+  printf 'touch "%s"\n' "$FN_MARK"
+  printf 'echo "FAIL: it failed the first time only"\n'
+  printf 'echo "SUITE-RESULT passed=0 failed=1"\n'
+  printf 'exit 1\n'
+} > "$FN/test-flaky.sh"
+chmod +x "$FN/test-flaky.sh"
+rm -f "$FN_MARK"
+out_fn="$(GITHUB_ACTIONS=true HOOK_TESTS_DEADLINE="$(( $(date +%s) + 3600 ))" HOOK_TESTS_TIMINGS= HOOK_TESTS_FLAKE_RECHECK=1 bash "$RUNNER" "$FN" 2>&1)"; code_fn=$?
+fn_note="$(printf '%s\n' "$out_fn" | grep '^::error title=Suites failed::' || true)"
+check_eq_fn(){ if [ "$2" = "$3" ]; then check "$1" ok; else check "$1" "expected '$2', got '$3'; out=$out_fn"; fi; }
+check_eq_fn "#4777 a red run under Actions prints one note naming its failed suites" 1 "$(printf '%s' "$fn_note" | grep -c . || true)"
+check_eq_fn "#4777 one suite a line, FLAKY where the recheck passed, and never a suite that passed" \
+  "$(printf 'test-flaky.sh FLAKY\ntest-solid.sh')" "$(printf '%s' "${fn_note#*::error title=Suites failed::}" | sed 's/%0A/\n/g' | tail -n +2 | sort)"
+[ "$code_fn" -ne 0 ] && check "#4777 and the run is still red" ok || check "#4777 and the run is still red" "exit=$code_fn"
+rm -f "$FN_MARK"
+out_fn2="$(env -u GITHUB_ACTIONS HOOK_TESTS_TIMINGS= HOOK_TESTS_FLAKE_RECHECK=1 bash "$RUNNER" "$FN" 2>&1)"
+case "$out_fn2" in
+  *"::error title=Suites failed"*) check "#4777 outside Actions the run prints no note" "out=$out_fn2" ;;
+  *) check "#4777 outside Actions the run prints no note" ok ;;
+esac
+rm -f "$FN/test-solid.sh" "$FN/test-flaky.sh"
+out_fn3="$(GITHUB_ACTIONS=true HOOK_TESTS_DEADLINE="$(( $(date +%s) + 3600 ))" HOOK_TESTS_TIMINGS= bash "$RUNNER" "$FN" 2>&1)"
+case "$out_fn3" in
+  *"::error title=Suites failed"*) check "#4777 a green run under Actions prints no note" "out=$out_fn3" ;;
+  *) check "#4777 a green run under Actions prints no note" ok ;;
 esac
 
 # ---------------------------------------------------------------------------

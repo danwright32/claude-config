@@ -53,7 +53,8 @@
 # ps_unparsed_refuse, #1922); one naming none passes, as every refusing gate does, and so does an
 # empty one. python3 missing or crashing on a call it would judge is refused too: letting a send
 # through unjudged is exactly the harm this exists to stop, and the remedy (save a draft) is always
-# open.
+# open. So is a call that reaches a pattern below that picks the calls the rule is started for,
+# when that pattern does not compile, the refusal naming it (claude-config#4048).
 
 set -uo pipefail
 
@@ -95,6 +96,9 @@ RUNS+='|[[:space:]]-(exec|execdir|ok|okdir)[[:space:]]'
 # NODE_OPTIONS set for any program, which loads the modules it names in every node that program
 # starts (claude-config#2912).
 RUNS+='|NODE_OPTIONS'
+# PYTHONWARNINGS or PYTHONSTARTUP set for any program, which has every python3 that program starts
+# import a module or run a file (claude-config#3600).
+RUNS+='|PYTHONWARNINGS|PYTHONSTARTUP'
 # eval, which runs text it is handed: `eval "$(cat cmd.txt)"` names no script, shell or interpreter,
 # so it went unjudged whatever the file held (claude-config#3020).
 RUNS+='|(^|[^A-Za-z0-9_]|\\[nrt])eval([^A-Za-z0-9_.]|$)'
@@ -134,19 +138,32 @@ done
 RUNS+='|(^|[^A-Za-z0-9_]|\\[nrt])(CURL_HOME|XDG_CONFIG_HOME|HOME)=|curlrc'
 # Under a UTF-8 locale bash's =~ stops at a byte that is not UTF-8, so a word after one would read as
 # absent and the call would pass unjudged (claude-config#1885); the C locale is tried as well.
+# Its answer is the last =~'s: 0 for a match, 1 for none, and 2 for a pattern that does not compile.
 payload_match() { [[ $1 =~ $2 ]] && return 0; local LC_ALL=C; [[ $1 =~ $2 ]]; }
-if ! { payload_match "$payload" "$MARKERS" || payload_match "$payload" "$SCRIPTS" || payload_match "$payload" "$RUNS"; }; then
+
+couldnt() {
+  printf 'BLOCKED: slack-drafts-only-gate.sh could not judge this call (%s), so whether it sends a Slack message was not checked, and a send is the one thing this gate exists to stop (claude-config#2302). To put a message in Slack, call slack_send_message_draft with the same channel and thread, then tell Dan where the draft is. If this call does not touch Slack, the gate itself is broken: say so to Dan.\n' "$1" >&2
+  exit 2
+}
+
+# payload_names <MARKERS, SCRIPTS or RUNS>: whether that pattern names the payload. A pattern that
+# does not compile matches nothing, which would read as a call the rule need not be started for
+# and pass every call only that pattern names, so the call is refused, naming the pattern
+# (claude-config#4048). Every match in this file is made here, so none reads that fault as a miss.
+# payload_match stays the one line every hook holds (test-payload-match-locale.sh), so the three
+# answers are told apart here.
+payload_names() {
+  payload_match "$payload" "${!1}"
+  case "$?" in 0) return 0 ;; 1) return 1 ;; esac
+  couldnt "its own pattern $1 does not compile as a regular expression, so no call can be matched against it until the lines that build $1 in ${BASH_SOURCE[0]} are repaired"
+}
+if ! { payload_names MARKERS || payload_names SCRIPTS || payload_names RUNS; }; then
   exit 0
 fi
 
 # Its own folder cut from its path in bash, never by dirname (claude-config#2081, #2130).
 case "${BASH_SOURCE[0]}" in */*) HOOK_DIR="${BASH_SOURCE[0]%/*}" ;; *) HOOK_DIR=. ;; esac
 HOOK_DIR="$(cd "${HOOK_DIR:-/}" && pwd)"
-
-couldnt() {
-  printf 'BLOCKED: slack-drafts-only-gate.sh could not judge this call (%s), so whether it sends a Slack message was not checked, and a send is the one thing this gate exists to stop (claude-config#2302). To put a message in Slack, call slack_send_message_draft with the same channel and thread, then tell Dan where the draft is. If this call does not touch Slack, the gate itself is broken: say so to Dan.\n' "$1" >&2
-  exit 2
-}
 
 # The shared reader cleans the payload before python3 parses it: a lone surrogate escape survives the
 # parse and raises when written back out (claude-config#1944). It is optional: without it the payload
@@ -189,7 +206,7 @@ case "$verdict" in
         '*hooks.slack.com*' '*slack_webhook*' '*slack_send_message*' '*slack_schedule_message*' \
         '*slack_post_message*' '*slack_reply_to_thread*'
     fi
-    if payload_match "$payload" "$MARKERS"; then
+    if payload_names MARKERS; then
       printf 'BLOCKED: slack-drafts-only-gate.sh could not read its hook payload as a call (%s), and the payload names a Slack send route, so whether this sends a Slack message could not be checked (claude-config#2302, #1922). Save a draft with slack_send_message_draft instead.\n' "$detail" >&2
       exit 2
     fi

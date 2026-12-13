@@ -5,7 +5,9 @@ handback-claims-gate.sh, so the gate that refuses a skip and the check that comp
 the commands cannot come to disagree about what a skip is (L263, L370).
 
     agent-overrides.py skips                 stdin: one command line
-        one line per git hook skip it runs, exit 0 when there is one, 10 when there is none.
+        one line per git hook skip it runs, exit 0 when there is one, 10 when there is none, and 3
+        saying why on standard error when it found none in a command only the crude cut can read,
+        which may leave one out (claude-config#4507). rewrite-refusal answers the same way.
 
     agent-overrides.py hooks-location-advice    stdin: one command line
         exit 0 printing the advice for a persistent change of where git reads the hooks from (a git
@@ -24,7 +26,9 @@ the commands cannot come to disagree about what a skip is (L263, L370).
 
     EXIT CODES. No mode answers "nothing found" with 1, which is what Python exits on an uncaught
     exception: a crash must never read as clean (claude-config#1856, #1869, L1033). Each answers it
-    with 10, and every caller reads any code it does not expect as could not read.
+    with 10, and every caller reads any code it does not expect as could not read. skips,
+    rewrite-refusal and environment-refusal answer 3 in place of 10 where the reading may have
+    left a command out.
     agent-overrides.py stdin-device          stdin: one command line
         one line per git command reading a file from standard input's device path (/dev/stdin,
         /dev/fd/0), exit 0 when there is one, 10 when there is none, never 1, which is what Python
@@ -39,6 +43,12 @@ the commands cannot come to disagree about what a skip is (L263, L370).
         made (commit --amend, push --force, -f, --force-with-lease, a +refspec), 10 printing nothing
         when there is none, never 1, which is what Python exits on a crash. Said by
         amend-force-push-gate.sh (claude-config#1856).
+    agent-overrides.py environment-refusal <agent>    stdin: one command line
+        exit 0 printing what agent <agent> is told for a command that prints the whole environment,
+        values included, where the transcript shows it (a `declare -p`, `env`, `printenv` or `set`
+        naming no variable and running no command; see environment_prints), 10 printing nothing
+        when there is none, 3 as rewrite-refusal answers it and also where a wrapper is deeper
+        than the reading follows, never 1. Said by env-print-gate.sh (claude-config#4762).
     agent-overrides.py runs-script <name>    stdin: one command line
         exit 0 when a command in it runs the script <name> (by name or path, directly or through a
         shell), 10 when none does.
@@ -85,6 +95,7 @@ import json
 import os
 import re
 import io
+import shlex
 import sys
 
 # Loading shell-words.py would otherwise leave a __pycache__ in lib/, which is the synced payload
@@ -110,10 +121,29 @@ VALUED_ELSEWHERE = {"-m", "--message", "-F", "--file", "-o", "--push-option", "-
 
 
 def _assignment(word):
+    """(name, value) of a word that sets a name, or None. One written NAME+=value is given as
+    NAME=value, which is what it leaves where the session holds nothing for the name."""
     m = sw.ASSIGNMENT.match(word)
     if not m:
         return None
-    return word[:m.end() - 1], word[m.end():]
+    return word[:m.end() - 1].rstrip("+"), word[m.end():]
+
+
+UNTOLD = ("only a crude cut can read the command, which may leave out a command it hands a shell: one "
+          "made as the line runs, one deeper than the reader follows, or one behind a quote that never "
+          "closes")
+# What a reading that found nothing exits with when it is one of those, so neither 0 nor 10: both
+# callers judge any other code by the words the command holds.
+UNTOLD_EXIT = 3
+
+
+def untold(s):
+    """Whether the reading of s may leave out a command s runs, because only the crude cut could
+    read it (claude-config#4507). A reading that fails is not one that read every command (L11)."""
+    try:
+        return bool(sw.read_crudely(s))
+    except Exception:
+        return True
 
 
 def _commands(s):
@@ -613,6 +643,262 @@ def rewrite_refusal(agent, found):
             % (agent, "\n  ".join(found), REWRITE_RULE))
 
 
+# ---- a listing of the whole environment (claude-config#4762) -------------------------------------
+# A command that prints every variable with its value puts whatever secret the environment holds
+# into the transcript, which is kept on disk and read back by later sessions. A LISTING is one of
+# the commands below naming no variable and running no command. It is SHOWN when what it prints
+# reaches the transcript whole: not sent to a file, not kept in a variable, and not piped into a
+# command that searches or counts it. One variable asked for by name is not a listing.
+
+# The commands that print every line they are given, or a run of them, as it came. cut is one: it
+# keeps the field asked for on every line, so the later lines of a value that spans several lines
+# reach the transcript through it, and what it prints is judged by what it is piped into next.
+PASSES_ON = frozenset(("cat", "sort", "head", "tail", "less", "more", "tee", "uniq", "nl", "cut"))
+# The commands that search or count what they are given. Any other command a listing is piped into
+# is taken to show it, so a printing filter nobody listed (sed, awk, tr, xargs, base64) is refused
+# rather than let through.
+HIDES = frozenset(("grep", "egrep", "fgrep", "rg", "wc"))
+SEARCHES = frozenset(("grep", "egrep", "fgrep", "rg"))
+# A file that is the transcript's own output.
+SHOWN_FILES = frozenset(("/dev/stdout", "/dev/stderr", "/dev/tty", "/dev/fd/1", "/dev/fd/2"))
+_OUT_REDIRECT = re.compile(r"^(?P<fd>\d*)(?P<op>&>>|&>|>>|>\||>&|>)\s*(?P<target>.*)$", re.S)
+# env's options that take the next word as their value.
+ENV_VALUED = frozenset(("-u", "--unset", "-C", "--chdir", "-P"))
+# env's options whose value is more of env's own words, written as one string for it to split.
+ENV_SPLITS = frozenset(("-S", "--split-string"))
+# env's options under which it prints nothing of the environment it was started in.
+ENV_PRINTS_NONE = frozenset(("-i", "-", "--ignore-environment", "--help", "--version"))
+# Why a split string could not be followed to the words env is given. Such an env is counted as
+# a listing: nothing shows that it runs a command.
+ENV_UNSPLIT = "a split string that cannot be split (a quote that never closes, or a backslash at its end)"
+ENV_DEEP = "split strings nested deeper than the reader follows"
+NAMES_ONLY = ("Print the names only: `compgen -v` in bash, `typeset +` in zsh, or "
+              "`awk 'BEGIN { for (n in ENVIRON) print n }'` for the exported ones in any shell. To read "
+              "one variable, name it: `declare -p NAME`.")
+
+
+def _env_lists(after):
+    """Whether env's words after its name leave it printing the environment: options and
+    assignments only, with no command to run and nothing that empties the environment first. A
+    split string's words are read where the string stands, as env reads them. Where a split
+    string cannot be followed the answer is the reason (ENV_UNSPLIT, ENV_DEEP), which is true as
+    any listing is."""
+    after, i, splits = list(after), 0, 0
+    while i < len(after):
+        w = after[i]
+        if w in ENV_PRINTS_NONE:
+            return False
+        if w in ENV_VALUED:
+            i += 2
+            continue
+        string, used = None, 1
+        if w in ENV_SPLITS:
+            string, used = (after[i + 1] if i + 1 < len(after) else ""), 2
+        elif w.startswith("--split-string="):
+            string = w.split("=", 1)[1]
+        elif w.startswith("-") and not w.startswith("--"):
+            # Short options written as one word: a letter that takes a value takes the rest of
+            # the word, or the next word when it is the last letter.
+            for n, ch in enumerate(w[1:], 1):
+                if ch == "i":
+                    return False
+                if ch == "S":
+                    string = w[n + 1:]
+                elif "-" + ch not in ENV_VALUED:
+                    continue
+                if n == len(w) - 1:
+                    string, used = (after[i + 1] if string is not None and i + 1 < len(after) else string), 2
+                break
+        if string is not None:
+            splits += 1
+            if splits > sw.MAX_DEPTH:
+                return ENV_DEEP
+            try:
+                shlex.split(string)
+            except ValueError:
+                return ENV_UNSPLIT
+            after[i:i + used] = sw.command_words(string)
+            continue
+        if w.startswith("-") or _assignment(w):
+            i += used
+            continue
+        return False
+    return True
+
+
+def _options_only(after, letters=None):
+    """Whether every word is an option written with a dash, its letters all among letters where
+    that is given. A word written with a plus asks for names alone, and any other word is a name."""
+    for w in after:
+        if not w.startswith("-"):
+            return False
+        if letters is not None and not w.startswith("--") and any(ch not in letters for ch in w[1:]):
+            return False
+    return True
+
+
+def _listing(text, rest):
+    """The listing one command is, as its name and options, or "" when it is none: text is the
+    command as commands() gives it and rest the same from its own name on (command_rest)."""
+    words = sw.tool_words(rest)
+    if not words:
+        # env in front of nothing but its own options and assignments runs no command, so the
+        # reading that looks past a runner for the command behind it finds none.
+        words = sw.command_words(sw.unredirected(text)[0])
+        while words and _assignment(words[0]):
+            words = words[1:]
+        if not words or words[0].rsplit("/", 1)[-1] != "env":
+            return ""
+    name, after = words[0], words[1:]
+    base = name.rsplit("/", 1)[-1]
+    if base == "env":
+        lists = _env_lists(after)
+        if isinstance(lists, str):
+            return "env, " + lists
+    elif base == "printenv":
+        lists = _options_only(after)
+    elif name == "set":
+        lists = not after
+    elif name in ("declare", "typeset"):
+        # Any other option lists the functions, or only the variables of one kind (the
+        # integers, the arrays, the read only ones), which is not the environment.
+        lists = _options_only(after, "pxg")
+    elif name == "export":
+        lists = _options_only(after, "p")
+    else:
+        lists = False
+    return " ".join([base] + [w for w in after if w.startswith("-")]) if lists else ""
+
+
+def _to_a_file(text):
+    """Whether one command's own redirections send its standard output to a file, the last of
+    them deciding as in the shell. The error stream and the terminal are the transcript."""
+    hidden = False
+    for r in sw.unredirected(text)[1]:
+        m = _OUT_REDIRECT.match(r)
+        if not m or m.group("fd") not in ("", "1"):
+            continue
+        target = m.group("target").strip().strip("'\"")
+        if m.group("op") == ">&" and (target.isdigit() or target == "-"):
+            hidden = target == "-"
+        else:
+            hidden = target not in SHOWN_FILES and not target.startswith(">(")
+    return hidden
+
+
+def _holder(parts, nth):
+    """The command whose substitution the command at parts[nth] is written in, the innermost one,
+    as its place in parts, or None when it is written in none."""
+    at, best = parts[nth]["start"], None
+    for j, p in enumerate(parts):
+        for start, end, _quoted in p["inner"]:
+            if start <= at < end and (best is None or end - start < best[1]):
+                best = (j, end - start)
+    return best[0] if best else None
+
+
+def _hides(words):
+    """Whether the command words name keeps what it is given from reaching the transcript whole.
+    A search that prints the lines it does not match shows nearly all of them, so an inverted one
+    does not hide; an option cluster holding a v, and any shortening of --invert-match grep
+    accepts, is read as one."""
+    name = words[0].rsplit("/", 1)[-1]
+    if name not in HIDES:
+        return False
+    if name in SEARCHES:
+        for w in words[1:]:
+            if w == "--":
+                break
+            long = w.split("=", 1)[0]
+            if (long.startswith("--inv") and "--invert-match".startswith(long)) or (
+                    w.startswith("-") and not w.startswith("--") and "v" in w[1:]):
+                return False
+    return True
+
+
+def _shown(s, cut, parts, nth, depth=0):
+    """Whether what the command at parts[nth] prints reaches the transcript whole. A reading
+    that cannot tell says it does."""
+    k = nth
+    while True:
+        if _to_a_file(cut[k][1]):
+            return False
+        if parts[k]["how"] != "|":
+            break
+        nxt = next((j for j in range(k + 1, len(parts)) if parts[j]["scope"] == parts[k]["scope"]), None)
+        if nxt is None or s[parts[k]["end"]:parts[nxt]["start"]].strip() not in ("|", "|&"):
+            # Piped into a group or a subshell, which is not followed.
+            return True
+        words = sw.tool_words(sw.command_rest(cut[nxt][1])[0])
+        if not words:
+            return True
+        if words[0].rsplit("/", 1)[-1] not in PASSES_ON:
+            return not _hides(words)
+        k = nxt
+    held = _holder(parts, nth)
+    if held is None or depth >= 8:
+        return True
+    rest = sw.command_rest(cut[held][1])[0]
+    words = sw.command_words(rest)
+    if not words or words[0] in DECLARERS or words[0] in ("[", "[[", "test"):
+        # Kept in a variable, or only tested.
+        return False
+    return _shown(s, cut, parts, held, depth + 1)
+
+
+def environment_prints(s, depth=0, unread=None):
+    """Every command s runs that prints the whole environment, values included, where the
+    transcript shows it: a `declare`, `typeset`, `export`, `env`, `printenv` or `set` that names no
+    variable and runs no command, alone, behind a runner, in a string or a text a shell is handed,
+    as short descriptions (claude-config#4762). A listing sent to a file, kept in a variable, or
+    piped into a command that searches or counts it is not one, and neither is a wrapper's
+    whose own output goes there. A wrapper deeper than the reader follows is added to unread
+    where that is a list, since what it runs is in no description."""
+    bodies, parts, spans = [], [], []
+    try:
+        cut = sw.commands(s, "", heredocs=bodies, parts=parts, spans=spans)
+    except sw.Unreadable:
+        # Where each command's output goes cannot be told, so every listing counts as shown.
+        cut, parts = sw.crude_commands(s), None
+    found, fed = [], None
+    for nth, (_d, text) in enumerate(cut):
+        rest = sw.command_rest(text)[0]
+        handed = sw.wrapped(rest)
+        # env's split string holds env's own words, so one with no command in it leaves env
+        # printing, which the reading of the string as a command line cannot see.
+        what = _listing(text, rest) if handed is None or handed[0] == "env -S" else ""
+        if handed is None and not what:
+            continue
+        if parts is not None and not _shown(s, cut, parts, nth):
+            continue
+        if what:
+            found.append("%s: %s" % (what, text.strip().split("\n")[0][:160]))
+            continue
+        wrapper, string, why = handed
+        if depth >= sw.MAX_DEPTH:
+            if unread is not None:
+                unread.append(text)
+            continue
+        if string is not None:
+            found.extend(environment_prints(string, depth + 1, unread))
+        elif parts is not None and (wrapper in sw.SHELLS or wrapper in ("source", "direct")):
+            if fed is None:
+                fed = sw._Fed(s, cut, parts, spans, bodies)
+            for script in fed.scripts(nth, wrapper, why):
+                found.extend(environment_prints(script, depth + 1, unread))
+    return found
+
+
+def environment_refusal(agent, found):
+    """What an agent whose command prints the whole environment is told, after the gate's own
+    `REFUSED (<who>): `. It ends on NAMES_ONLY, the forms that print no value."""
+    return ("agent %s ran a command that prints the whole environment, values included, into its "
+            "transcript:\n  %s\n"
+            "A transcript is kept on disk and read back by later sessions, so a secret printed there "
+            "spreads (claude-config#4762). %s"
+            % (agent, "\n  ".join(found), NAMES_ONLY))
+
+
 def runs_script(s, name):
     for _text, _pairs, words in _commands(s):
         if not words:
@@ -768,9 +1054,12 @@ def claims(report):
     return nv, gen
 
 
-def ran_commands(transcript):
-    """The Bash and Monitor commands the agent's transcript shows it RAN: a call a hook or the
-    platform refused never ran, and its result is an error that does not open with "Exit code"."""
+def tool_calls(transcript, names):
+    """Every call of the tools named that the agent's transcript holds, in order, each with the
+    result the transcript recorded for it: (input, result), where result is (is an error, its
+    text) or None while no result has been written. The ONE reading of a transcript's calls, so a
+    question about what an agent ran and a question about what it read cannot parse the file two
+    ways (L263): ran_commands and files_read below both ask it."""
     uses, results = [], {}
     with open(transcript, errors="replace") as f:
         for line in f:
@@ -784,21 +1073,43 @@ def ran_commands(transcript):
             for b in msg["content"]:
                 if not isinstance(b, dict):
                     continue
-                if b.get("type") == "tool_use" and b.get("name") in ("Bash", "Monitor"):
-                    cmd = (b.get("input") or {}).get("command") if isinstance(b.get("input"), dict) else None
-                    if isinstance(cmd, str):
-                        uses.append((b.get("id"), cmd))
+                if b.get("type") == "tool_use" and b.get("name") in names:
+                    if isinstance(b.get("input"), dict):
+                        uses.append((b.get("id"), b["input"]))
                 elif b.get("type") == "tool_result":
                     c = b.get("content")
                     if isinstance(c, list):
                         c = " ".join(x.get("text", "") for x in c if isinstance(x, dict))
                     results[b.get("tool_use_id")] = (bool(b.get("is_error")), str(c or ""))
+    return [(inp, results.get(tid)) for tid, inp in uses]
+
+
+def ran_commands(transcript):
+    """The Bash and Monitor commands the agent's transcript shows it RAN: a call a hook or the
+    platform refused never ran, and its result is an error that does not open with "Exit code"."""
     out = []
-    for tid, cmd in uses:
-        err, text = results.get(tid, (False, ""))
+    for inp, result in tool_calls(transcript, ("Bash", "Monitor")):
+        cmd = inp.get("command")
+        if not isinstance(cmd, str):
+            continue
+        err, text = result or (False, "")
         if err and not text.lstrip().startswith("Exit code"):
             continue
         out.append(cmd)
+    return out
+
+
+def files_read(transcript):
+    """The file paths the agent's transcript shows the Read tool RETURNED, in order
+    (claude-config#3389). Stricter than ran_commands, on purpose: a read counts only once its
+    result is in the transcript and is not an error, so a read that was refused, that named a file
+    that is not there, or whose result has not been written yet is not a read. A caller holding
+    work until a file has been read then errs toward holding."""
+    out = []
+    for inp, result in tool_calls(transcript, ("Read",)):
+        path = inp.get("file_path")
+        if isinstance(path, str) and path and result is not None and not result[0]:
+            out.append(path)
     return out
 
 
@@ -1119,6 +1430,9 @@ def main(argv):
         found = skips(data)
         for f in found:
             print(f)
+        if not found and untold(data):
+            sys.stderr.write(UNTOLD + "\n")
+            return UNTOLD_EXIT
         # Not 1: Python exits 1 on an uncaught exception, and a crash must never read as clean (#1869).
         return 0 if found else 10
     if mode == "hooks-location-advice":
@@ -1160,10 +1474,24 @@ def main(argv):
         return 0
     if mode == "rewrite-refusal" and len(argv) > 2 and argv[2]:
         found = rewrites(data)
+        if not found and untold(data):
+            sys.stderr.write(UNTOLD + "\n")
+            return UNTOLD_EXIT
         if not found:
             # Not 1: Python exits 1 on an uncaught exception, and a crash must never read as clean.
             return 10
         print(rewrite_refusal(argv[2], found))
+        return 0
+    if mode == "environment-refusal" and len(argv) > 2 and argv[2]:
+        unread = []
+        found = environment_prints(data, unread=unread)
+        if not found and (unread or untold(data)):
+            sys.stderr.write(UNTOLD + "\n")
+            return UNTOLD_EXIT
+        if not found:
+            # Not 1: Python exits 1 on an uncaught exception, and a crash must never read as clean.
+            return 10
+        print(environment_refusal(argv[2], found))
         return 0
     if mode == "runs-script" and len(argv) > 2:
         return 0 if runs_script(data, argv[2]) else 10
@@ -1176,7 +1504,7 @@ def main(argv):
         for line in lines:
             print(line)
         return 0 if lines else 10
-    sys.stderr.write("usage: agent-overrides.py skips | hooks-location-advice | config-edit | config-commands | stdin-device | stdin-device-refusal <agent> | rewrite-refusal <agent> | runs-script <name> | check-report <transcript>  (input on stdin)\n")
+    sys.stderr.write("usage: agent-overrides.py skips | hooks-location-advice | config-edit | config-commands | stdin-device | stdin-device-refusal <agent> | rewrite-refusal <agent> | environment-refusal <agent> | runs-script <name> | check-report <transcript>  (input on stdin)\n")
     return 64
 
 

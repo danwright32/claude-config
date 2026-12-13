@@ -13,6 +13,9 @@
 # moves its access time). Unmeasured when the claude command cannot be read, since then which version
 # is current is not known, and when lsof cannot say what is running. A link among the versions is
 # never listed.
+#
+# Its size call (#3235) covers the whole of ~/.local/share/claude, the current version included.
+# claude-share: counted
 set -uo pipefail
 HERE="${BASH_SOURCE[0]%/*}"; [ "$HERE" != "${BASH_SOURCE[0]}" ] || HERE=.
 . "$HERE/../scan-lib.sh" || { echo "unmeasured: scan-lib.sh is missing beside the categories folder"; exit 0; }
@@ -76,5 +79,7 @@ do_scan() {
 case "${1:-}" in
   scan) do_scan ;;
   judge) read_current; open_listing; cv_rules "${2:-}"; echo "$V" ;;
-  *) echo "usage: claude-versions.sh scan | claude-versions.sh judge <target>" >&2; exit 2 ;;
+  size) : > "$DCS_WORK/cv.whole"; [ -d "${VD%/versions}" ] && printf '%s\n' "${VD%/versions}" > "$DCS_WORK/cv.whole"
+        dcs_size "$DCS_WORK/cv.whole" "Claude Code's installed versions, ~/.local/share/claude" ;;
+  *) echo "usage: claude-versions.sh scan | claude-versions.sh judge <target> | claude-versions.sh size" >&2; exit 2 ;;
 esac
