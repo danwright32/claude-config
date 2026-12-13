@@ -17740,14 +17740,17 @@ answers are "As asked", "Bigger" and "Explain in a page", the recommended one fi
 page" is no pick: the guard writes a page explaining the two versions from the stored offer to
 `pages/<offer id>.html` in its records folder, with a part "Files deleted" naming every file of each
 version where either deletes one, writes an `explained` line, and tells the session to publish that
-file as it is as a private artifact, open it for him, and ask again with the same call. It writes
+page unchanged with the publishing tool the session has (the Artifact tool, or the claude-artifacts
+tools in its place, #4195), open nothing more, and ask again with the same call. It writes
 neither the page nor the line for an answer a pick would not be recorded from: a dialog that
 answered for other words than the guard sent, or an offer no longer waiting as it was asked. A
 publish of a file from that folder that is not the page as the guard wrote it is refused and the
 page is written again (`hooks/published.ts`), and one naming a page that is not there is refused as
 that, a file not there, with the page written from the offer; a file there of more bytes than the
 guard's page can be is refused as that, with the size it was held to, and the page written again; a
-copy kept elsewhere is not seen. An offer of no bigger version keeps its one fact to a line wording,
+copy kept elsewhere, and the page sent as text, are found by the offer's mark and held to the same
+page, and once published the page is changed by no call (`docs/mods-design.md`). An offer of no
+bigger version keeps its one fact to a line wording,
 with what the version removes and its new recurring cost each on a line of their own and the files
 it deletes on one more where it lists any. Under its source the mod refuses any other wording, a
 description on an answer, a second question, a field sent beside the questions, answers already
@@ -17934,10 +17937,12 @@ columns by 24 rows: the dialog's own rows are 10, so a picker of two versions, 2
 fits whole. The window cuts it from the top: the chip and up to six rows of the question (the line
 of labels, then the start of the version asked for) are above the top edge, the dialog says how many
 lines are above, and the bigger version, the recommendation and the answers stay in view. Since
-#4195 the mod logs the shape of each Artifact call and never a value: at the permission check, at
-the call and for its result, one `artifact-shape` line in `events.jsonl` with the action, each key
-and the type of its value, and whether the result carries a claude.ai link and a version id. It
-refuses and changes nothing (`docs/mods-design.md`, "The Artifact shape log"). Since #4181 two more
+#4195 the mod logs the shape of each call of a publishing tool and never a value: the Artifact
+tool, and the claude-artifacts tools a session has in its place, one list (`hooks/publishing.ts`)
+that the page check reads too. At the permission check, at the call and for its result, one
+`artifact-shape` line in `events.jsonl` names the tool, the action, each key and the type of its
+value, and whether the result carries a claude.ai link and a version id. It refuses and changes
+nothing (`docs/mods-design.md`, "The Artifact shape log"). Since #4181 two more
 tools pass a job with no pick of Dan's, for the main session only. Each first writes the question it
 owes him to the store (`owed:<id>`) and reads it back, and where that record cannot be kept no pass
 is made. `mcp__bigger-is-better__urgent` takes `broken`, one sentence saying what is broken and for

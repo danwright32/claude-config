@@ -684,8 +684,41 @@ def beside_other_guards():
     check('a hold beside the other guards: after the pick and the claim the same change goes through', len(calls) == 5 and not calls[4]['error'] and f.has('new.txt'), said[1:])
 
 
+def explain_falls_back():
+    """Dan asks for the page in a session where no publish of it follows: the guard reads which
+    tools that real session has, records what became of the page, and from then on takes only the
+    picker that says the page was not shown, where his answer is recorded as given in the picker."""
+    f = Fixture('explain-falls-back')
+    one = f.session('one', PICK, answer='Explain in a page')
+    after = [d for d in f.lines('decisions.jsonl') if d.get('kind') in ('explained', 'page-not-shown')]
+    unread = [e for e in f.lines('errors.jsonl') if 'which tools this session has' in str(e.get('doing', ''))]
+    check('explain falls back: the guard read the tools of the real session, and wrote one line for the page he asked for',
+          len(one) == 2 and not one[1]['error'] and len(after) == 1 and not unread and 'picked' not in kinds(f.lines('decisions.jsonl')),
+          [c['said'][:300] for c in one] + kinds(f.lines('decisions.jsonl')) + unread)
+    if len(one) != 2 or len(after) != 1:
+        return
+    # Which of the two it was depends on the tools this build gives a headless session, so it is
+    # printed, and both are held to the same rule: no publish came back, so the picker says so.
+    no_tool = after[0]['kind'] == 'page-not-shown'
+    say(f'  measured: a headless session on this build was answered {after[0]["kind"]}, route {after[0].get("route")!r}, why {after[0].get("why")!r}, and listed {after[0].get("listed")!r}')
+    why = 'no-tool' if no_tool else 'no-publish'
+    page = os.path.join(f.home, '.claude-bigger-is-better', 'pages')
+    check('explain falls back: a page is written only where the session has a tool to publish it with',
+          (not os.path.exists(page) or os.listdir(page) == []) if no_tool else len(os.listdir(page)) == 1, after)
+    text = one[0]['said']
+    plain = json.JSONDecoder().raw_decode(text[text.index('exactly this input:') + len('exactly this input:'):].lstrip())[0]
+    two = f.session('two', [{'tool': 'AskUserQuestion', 'input': plain}, {'tool': 'AskUserQuestion', 'input': '<<json 0:exactly this input:>>'}], answer='As asked')
+    check('explain falls back: the picker with no word of the page is refused, and the refusal hands over the one that says the page was not shown',
+          len(two) == 2 and two[0]['error'] and 'Page not shown: ' in two[0]['said'] and 'Nothing was asked' in two[0]['said'], [c['said'][:400] for c in two])
+    picked = [d for d in f.lines('decisions.jsonl') if d.get('kind') == 'picked']
+    check('explain falls back: answered in that picker, his pick is recorded as shown in the picker, with why the page was not shown and the question he read',
+          len(two) == 2 and not two[1]['error'] and len(picked) == 1 and picked[0].get('picked') == 'asked' and picked[0].get('shown') == 'picker' and picked[0].get('pageNotShown') == why
+          and str(picked[0].get('question', '')).split('\n')[-1].startswith('Page not shown: ') and str(picked[0].get('question', '')).startswith(plain['questions'][0]['question'] + '\n'),
+          picked or [c['said'][:400] for c in two])
+
+
 PROOFS = [hold_and_claim, hold_and_exempt, exemption_crossing_its_bar, beside_other_guards, builders_claim, one_agent_two_items,
-          merge_hold, away_release, failure_line, slow_judgment, off_switch, baseline, baseline_again, not_judged, push_of_what_was_let_through]
+          merge_hold, away_release, failure_line, slow_judgment, off_switch, baseline, baseline_again, not_judged, push_of_what_was_let_through, explain_falls_back]
 
 
 def main():

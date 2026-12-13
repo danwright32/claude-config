@@ -23,11 +23,15 @@
 # again, with the pass that rule no longer gives ended and the one it gives standing; the
 # three places a change is written down and never refused (a reviewer's branch, one ending
 # -throwaway and one under review/, a repository under a system temp folder, an agent in a linked
-# worktree on no branch); and the push
+# worktree on no branch); the push
 # of what an agent built in such a worktree, refused there on no branch and once put on a branch,
-# and not refused from a worktree made again at the same path.
+# and not refused from a worktree made again at the same path; and the picker as backup to the page
+# (#4195): asked for the page, the guard reads the real session's tools, and with no publish of
+# the page come back it takes only the picker that says the page was not shown, and records his
+# answer there as given in the picker.
 #
-# What it cannot prove, each being outside a headless session: the turn end hold, which holds only
+# What it cannot prove, each being outside a headless session: a publish of the page, which needs
+# an account and opens a browser (the mod's own tests hold the page check); the turn end hold, which holds only
 # with somebody at the prompt (its recorded run is payload/mods/bigger-is-better/tests/
 # live-run-4181.txt); the exemption line on a real screen and over Remote Control; and a session
 # asleep, which needs scope modes' place record (the mod's own tests hold that one). A hook Claude

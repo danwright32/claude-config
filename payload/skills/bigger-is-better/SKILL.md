@@ -289,13 +289,18 @@ What Dan does next decides what is recorded:
 
 - He chooses a version: that is the pick, written with which version you recommended.
 - He chooses "Explain in a page": nothing is picked and the offer still waits. The guard writes a
-  page explaining the two versions from the offer on record and tells you where it is. Publish
-  that file as it is, as a private artifact, with the Artifact tool, open the published page for
-  him with that tool's open action, and then make the same call again. With no Artifact tool, open
-  the file in Chrome with the command the guard gives. Change nothing in the file and write no page
-  of your own for the offer: the guard refuses a publish of that file once it is changed, and
-  writes it again. Where the guard says the page could not be made, tell him so in one line,
-  explain the two versions in your own words, and make the same call again.
+  page explaining the two versions from the offer on record, and tells you where it is and how to
+  publish it with the tool this session has: the Artifact tool, or a claude-artifacts tool where
+  the session has those in its place, with the title and the text it hands you. Publish the page
+  exactly as told, as a new private artifact, by itself. Open nothing and run no command on the
+  link: a publish shows him the page, and where it does not, the link in your reply does. Change
+  nothing in the page and write no page of your own for the offer: the guard refuses a publish
+  of it once it is changed, by whichever tool, and refuses any later edit, copy or republish of
+  the published page. Once the publish has come back, make the same call again. Where no publish
+  of the page came back (the session has no tool for it, the page could not be written, the
+  publish failed or was refused), the guard hands you another call: the same picker with a last
+  line saying the page was not shown and why, and no "Explain in a page" answer. Tell him in one
+  line and make that call, the only one the guard then takes for the offer.
 - He chooses "Look for a bigger version" on an offer with no bigger one: nothing is picked, the
   offer is closed and nothing is built on it. Look again and make a new offer.
 - He types an answer: nothing is recorded. Answer what he typed, then make the same call again.

@@ -25,11 +25,14 @@ export type Stepped<T> = { value: T } | { said: string; err: unknown }
 
 /**
  * A tool's refusal where a step failed: the line the step said, then what to do about it. A Claude
- * Code too old is not mended by sending the call again, so its line stands alone. Every refusal
- * that words a step's failure goes through here (tests/test-bigger-is-better-refusals.sh).
+ * Code too old is not mended by sending the call again, so its line stands alone. Where the call
+ * was refused beneath the guard, `after` is that refusal, and it stands whole ahead of the line.
+ * Every refusal that words a step's failure goes through here
+ * (tests/test-bigger-is-better-refusals.sh).
  */
-export function unkept(s: { said: string; err: unknown }, then: string): { deny: string } {
-  return { deny: s.err instanceof TooOld ? s.said : `${s.said} ${then}` }
+export function unkept(s: { said: string; err: unknown }, then: string, after?: string): { deny: string } {
+  const own = s.err instanceof TooOld || then === '' ? s.said : `${s.said} ${then}`
+  return { deny: after === undefined ? own : `${after} ${own}` }
 }
 
 /**
