@@ -139,6 +139,28 @@ test('git status is read in the checkout mod-kit says the command runs in, never
   expect(unseen(w).map(l => [l.subject, l.files])).toEqual([[`${OTHER}@7-other-job`, ['lib/x.ts']]])
 })
 
+test('a run the whole call is read as making is read in the folder its own command ran in, not the one the session is in', KIT, async ($, on) => {
+  const w = await app($, on)
+  w.trees[OTHER] = { ...onBranch('7-other-job', [7], { status: ' M lib/x.ts\n' }), main: OTHER }
+  changed(w, ' M src/a.ts\n')
+  const command = `cd ${OTHER} && make`
+  w.tctl.pipeline[command] = [{ words: ['cd', OTHER], folder: APP }, { words: ['make'], folder: OTHER }]
+  w.tctl.writes[command] = { files: [], changes: [], unnamed: [], runs: [{ what: 'a program the write reader does not know', script: 'make', unknown: true }] }
+  await bash(w, $, command)
+  expect(w.reads.status.map(a => a[3])).toEqual([OTHER])
+  expect(unseen(w).map(l => l.subject)).toEqual([`${OTHER}@7-other-job`])
+})
+
+test('a write the whole call cannot name is read in the folder it lands in', KIT, async ($, on) => {
+  const w = await app($, on, [])
+  w.trees[OTHER] = { ...onBranch('7-other-job', [7], { status: '?? downloads/a.zip\n' }), main: OTHER }
+  changed(w, ' M src/a.ts\n')
+  const command = `wget -i list.txt -P ${OTHER}/downloads`
+  w.tctl.writes[command] = { files: [], changes: [], unnamed: [{ what: 'a wget download of the addresses in a file', words: [], inputs: ['list.txt'], into: `${OTHER}/downloads`, folder: APP }] }
+  await bash(w, $, command)
+  expect(w.reads.status.map(a => a[3])).toEqual([OTHER])
+})
+
 test('a git command that can change the working tree is read in the folder it runs in', KIT, async ($, on) => {
   const w = await app($, on)
   w.trees[OTHER] = { ...onBranch('7-other-job', [7], { status: ' M lib/x.ts\n' }), main: OTHER }
@@ -286,8 +308,9 @@ test('R13: more changed and new files than the guard follows in one checkout is 
 
 test('NotebookEdit names its notebook under a key ending in path, so its change is judged at the call like any other tool', KIT, async ($, on) => {
   const w = await app($, on)
-  await w.call($, 'NotebookEdit', { notebook_path: `${APP}/notes/plan.ipynb`, cell_id: 'c1', new_source: 'x = 2' })
-  expect(lines(w, 'would-have-held').map(l => [l.tool, l.file, l.why])).toEqual([['NotebookEdit', 'notes/plan.ipynb', 'no-pass']])
+  const r = await w.call($, 'NotebookEdit', { notebook_path: `${APP}/notes/plan.ipynb`, cell_id: 'c1', new_source: 'x = 2' })
+  expect(r.deny).toContain('notes/plan.ipynb is in')
+  expect(lines(w, 'held').map(l => [l.tool, l.file, l.why])).toEqual([['NotebookEdit', 'notes/plan.ipynb', 'no-pass']])
 })
 
 test('another server’s tool that names its file under a key not ending in path is not judged at the call, and the file it made is logged at the next reading'.replace('’', "'"), KIT, async ($, on) => {

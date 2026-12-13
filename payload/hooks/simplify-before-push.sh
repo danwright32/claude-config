@@ -28,6 +28,10 @@
 # Fails OPEN, never quietly: any parse / git / judge error allows the push AND says why via
 # fail_open(), because blocking on infrastructure trouble is worse than allowing, but a push that was
 # never judged must not look identical to one the gate approved (L98, L42).
+# One exception refuses: a lib/push-scope.sh that is missing, or in place and leaving a function
+# this gate calls undefined, empty or cut short, where the gate cannot tell a push from any other
+# command. A command naming a push is refused then, naming the file, with no override (#4117). Any
+# other library missing is still let through saying so.
 #
 # Every push it reaches is recorded, override included (claude-config#1075), so whether the cheap
 # judge cries wolf is read from what it did rather than guessed: lib/push-gate-report.py.
@@ -37,6 +41,12 @@ JUDGE_MODEL="haiku"    # the simplification judgment is coarse (block only on bl
                        # record is what says whether it has (claude-config#1075).
 JUDGE_TIMEOUT=90       # seconds for the model call
 DIFF_BUDGET=60000      # max bytes of source diff sent to the model
+# The gate's own finish line, inside the 120 seconds its registration in settings.hooks.json sets,
+# as in require-tests-before-push.sh (settings, not measured). The review starts only with
+# JUDGE_MIN_SECONDS left and is given no more than what is left, so the hook ends inside its limit
+# (claude-config#4969). SIMPLIFY_CLOCK_FILE, set by the suite, holds seconds added to the clock.
+SIMPLIFY_DEADLINE=110
+JUDGE_MIN_SECONDS=20
 
 # Allow the push, but surface WHY the gate did not run: exit 0 with the notice as a JSON
 # systemMessage, which the person is shown (lib/hook-notice.sh, #1912). Not stderr alone, which
@@ -70,14 +80,48 @@ allow() {   # $1 = outcome  $2 = detail  $3 = judged
   hook_allow_notice "SIMPLIFY GATE allowed this push ($1), but its record could not be written to $(pc_ledger_path)."
 }
 
-# shellcheck source=lib/push-scope.sh
-. "$HOOK_DIR/lib/push-scope.sh" 2>/dev/null || fail_open "shared push-scope library missing"
-# shellcheck source=lib/source-class.sh
-. "$HOOK_DIR/lib/source-class.sh" 2>/dev/null || fail_open "shared source-class library missing"
-# What the push carries, the judge call and the record, shared with the test gate (#1076).
+# What the push carries, the judge call and the record, shared with the test gate (#1076). Loaded
+# first because it holds PC_PS_NEEDS, the functions of lib/push-scope.sh this gate reaches, which
+# the load of that library asks for. Asked with no names, declare -F answers yes, so a copy of this
+# library that holds no such list is said and let through, as with the file missing.
 # shellcheck source=lib/push-changes.sh
 . "$HOOK_DIR/lib/push-changes.sh" 2>/dev/null || fail_open "shared push-changes library missing"
 PC_GATE=simplify
+[ -n "${PC_PS_NEEDS+set}" ] || fail_open "shared push-changes library is older than this gate, or cut short, and holds no list of the push-scope functions to ask for"
+# shellcheck source=lib/push-scope.sh
+{ . "$HOOK_DIR/lib/push-scope.sh" 2>/dev/null && declare -F "${PC_PS_NEEDS[@]}" >/dev/null; } || {
+  # Unlike the other libraries this gate loads, this one is not let through when it is gone.
+  # Missing, or in place and leaving a function this gate calls undefined, it is not a push with
+  # nothing to check (claude-config#4117): the gate can then not tell a push from any other
+  # command, so a command naming one is refused, naming the file, and any other passes. No override
+  # is read: the raw text cannot say where in the command one stands, and an override is recorded,
+  # which takes this library.
+  payload="$(cat)"
+  case "$payload" in *push*) ;; *) exit 0 ;; esac
+  if [ ! -e "$HOOK_DIR/lib/push-scope.sh" ]; then
+    echo "BLOCKED: simplify-before-push.sh has no $HOOK_DIR/lib/push-scope.sh beside it. The file is missing, and this gate reads whether a command pushes and what the push carries with it, so this command could not be judged for simplification. A library that is not there is not a push with nothing to check. Put the file back by copying payload/hooks/lib/push-scope.sh to that path from the clone claude-sync runs from (~/claude-config-sync), in a terminal of your own: from Claude, a command naming this file is refused as this one was." >&2
+    exit 2
+  fi
+  lacks=""
+  for needed in "${PC_PS_NEEDS[@]}"; do declare -F "$needed" >/dev/null || lacks="$lacks $needed"; done
+  # With every name defined the load itself ended in an error, which a cut below them all does.
+  if [ -n "$lacks" ]; then why="loading that file did not define$lacks, which this gate calls to read whether this command pushes and what the push carries"
+  else why="loading that file ended in an error, so what it defines cannot be relied on to read whether this command pushes and what the push carries"; fi
+  echo "BLOCKED: simplify-before-push.sh has $HOOK_DIR/lib/push-scope.sh beside it, and $why. The file is empty, cut short or not the one this gate reads with, so this command could not be judged for simplification. A library this gate cannot rely on is not a push with nothing to check. Put the file back by copying payload/hooks/lib/push-scope.sh over it from the clone claude-sync runs from (~/claude-config-sync), in a terminal of your own: from Claude, a command naming this file is refused as this one was. A claude-sync pull can leave the file as it is, since it takes a file changed on this Mac for an edit made here." >&2
+  exit 2
+}
+# shellcheck source=lib/source-class.sh
+. "$HOOK_DIR/lib/source-class.sh" 2>/dev/null || fail_open "shared source-class library missing"
+# The one reader of a number above zero (claude-config#1948), for the suite's clock file only.
+# shellcheck source=lib/whole-number.sh
+. "$HOOK_DIR/lib/whole-number.sh" 2>/dev/null || true
+# The deadline and the refusal for time, shared with the test gate.
+# shellcheck source=lib/gate-deadline.sh
+. "$HOOK_DIR/lib/gate-deadline.sh" 2>/dev/null || fail_open "shared gate-deadline library missing"
+GD_DEADLINE=$SIMPLIFY_DEADLINE
+GD_CLOCK_FILE="${SIMPLIFY_CLOCK_FILE:-}"
+GD_WHO="the simplification review"
+GD_OVERRIDE=SKIP_SIMPLIFY_CHECK
 
 # ---------------------------------------------------------------------------
 # 1. Parse the hook payload (JSON on stdin) -> command + cwd.
@@ -131,6 +175,7 @@ esac
 SRC_PATHSPEC=()
 while IFS= read -r f; do
   [ -z "$f" ] && continue
+  gate_over && time_cut "reading the files this push carries"
   is_test "$f" && continue
   is_source "$f" && SRC_PATHSPEC+=("$f")
 done <<EOF
@@ -202,8 +247,21 @@ judge_input="$(printf 'COMMIT MESSAGES:\n%s\n%s\n%s\nSOURCE DIFF:\n%s\n' "$msgs"
 
 # One isolated model call, shared with the test gate (lib/push-changes.sh). It names a judge that was
 # missing, timed out, returned nothing, an error envelope or no JSON object, and this gate fails open
-# on each, saying which.
-pc_judge "$JUDGE_MODEL" "$JUDGE_TIMEOUT" "$RUBRIC" "$judge_input" || fail_open "$PC_JUDGE_ERR" judged
+# on each, saying which. The one exception is a review the gate's own deadline cut short, given less
+# than JUDGE_TIMEOUT because the reading before it ran long: that refuses in words, recorded as
+# cantjudge. A review given its full JUDGE_TIMEOUT that times out still fails open.
+gate_now
+judge_left=$(( GD_DEADLINE - GATE_NOW ))
+[ "$judge_left" -ge "$JUDGE_MIN_SECONDS" ] || time_cut "reading this push, before the review could start"
+judge_t=$JUDGE_TIMEOUT; [ "$judge_left" -lt "$judge_t" ] && judge_t=$judge_left
+if ! pc_judge "$JUDGE_MODEL" "$judge_t" "$RUBRIC" "$judge_input"; then
+  if [ "$judge_t" -lt "$JUDGE_TIMEOUT" ]; then
+    case "$PC_JUDGE_ERR" in
+      "judge timed out"*) gate_now; time_cut "the review was running, given only the $judge_t seconds left before the gate's deadline" judged ;;
+    esac
+  fi
+  fail_open "$PC_JUDGE_ERR" judged
+fi
 
 # AN UNUSED FINDING IS CHECKED AGAINST THE WHOLE FILE (claude-config#1722). The judge sees the diff's
 # hunks, never the whole file, so it cannot see a use on an unchanged line far from them. On

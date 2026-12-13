@@ -391,6 +391,30 @@ const ENTRIES: Entry[] = [
   {"method":"git","input":{"words":["echo","started"]},"want":null},
   {"method":"writes","input":{"command":"bash serve.sh 8080 & echo started","cwd":"/repo","home":""},"want":{"files":[],"changes":[],"unnamed":[],"runs":[{"what":"a bash script file","script":"serve.sh","path":"/repo/serve.sh","args":[{"word":"8080","path":"/repo/8080"}]}]}},
   {"method":"pipeline","input":{"command":"bash serve.sh 8080 & echo started","cwd":"/repo","home":""},"want":[{"words":["bash","serve.sh","8080"],"script":{"files":["serve.sh"]},"background":true,"folder":"/repo"},{"words":["echo","started"],"folder":"/repo"}]},
+  {"method":"commands","input":{"command":"find . -name '*.md' -exec bash tools/x.sh {} \\;"},"want":[["find",".","-name","*.md","-exec","bash","tools/x.sh","{}",";"],["bash","tools/x.sh","."]]},
+  {"method":"git","input":{"words":["find",".","-name","*.md","-exec","bash","tools/x.sh","{}",";"]},"want":null},
+  {"method":"git","input":{"words":["bash","tools/x.sh","."]},"want":null},
+  {"method":"writes","input":{"command":"find . -name '*.md' -exec bash tools/x.sh {} \\;","cwd":"/repo","home":""},"want":{"files":[],"changes":[],"unnamed":[],"runs":[{"what":"a bash script file","script":"tools/x.sh","path":"/repo/tools/x.sh","args":[{"word":".","path":"/repo","found":true}]}]}},
+  {"method":"commands","input":{"command":"find notes.txt -exec bash tools/x.sh {} \\;"},"want":[["find","notes.txt","-exec","bash","tools/x.sh","{}",";"],["bash","tools/x.sh","notes.txt"]]},
+  {"method":"git","input":{"words":["find","notes.txt","-exec","bash","tools/x.sh","{}",";"]},"want":null},
+  {"method":"git","input":{"words":["bash","tools/x.sh","notes.txt"]},"want":null},
+  {"method":"writes","input":{"command":"find notes.txt -exec bash tools/x.sh {} \\;","cwd":"/repo","home":""},"want":{"files":[],"changes":[],"unnamed":[],"runs":[{"what":"a bash script file","script":"tools/x.sh","path":"/repo/tools/x.sh","args":[{"word":"notes.txt","path":"/repo/notes.txt","found":true}]}]}},
+  {"method":"commands","input":{"command":"find . -exec bash tools/x.sh out.txt {} \\;"},"want":[["find",".","-exec","bash","tools/x.sh","out.txt","{}",";"],["bash","tools/x.sh","out.txt","."]]},
+  {"method":"git","input":{"words":["find",".","-exec","bash","tools/x.sh","out.txt","{}",";"]},"want":null},
+  {"method":"git","input":{"words":["bash","tools/x.sh","out.txt","."]},"want":null},
+  {"method":"writes","input":{"command":"find . -exec bash tools/x.sh out.txt {} \\;","cwd":"/repo","home":""},"want":{"files":[],"changes":[],"unnamed":[],"runs":[{"what":"a bash script file","script":"tools/x.sh","path":"/repo/tools/x.sh","args":[{"word":"out.txt","path":"/repo/out.txt"},{"word":".","path":"/repo","found":true}]}]}},
+  {"method":"pipeline","input":{"command":"find . -exec bash tools/x.sh out.txt {} \\;","cwd":"/repo","home":""},"want":[{"words":["find",".","-exec","bash","tools/x.sh","out.txt","{}",";"],"folder":"/repo"},{"words":["bash","tools/x.sh","out.txt","."],"found":["."],"behind":["find"],"script":{"files":["tools/x.sh"]},"folder":"/repo"}]},
+  {"method":"commands","input":{"command":"find build -exec bash tools/x.sh {} \\;"},"want":[["find","build","-exec","bash","tools/x.sh","{}",";"],["bash","tools/x.sh","build"]]},
+  {"method":"git","input":{"words":["find","build","-exec","bash","tools/x.sh","{}",";"]},"want":null},
+  {"method":"git","input":{"words":["bash","tools/x.sh","build"]},"want":null},
+  {"method":"writes","input":{"command":"find build -exec bash tools/x.sh {} \\;","cwd":"/repo","home":""},"want":{"files":[],"changes":[],"unnamed":[],"runs":[{"what":"a bash script file","script":"tools/x.sh","path":"/repo/tools/x.sh","args":[{"word":"build","path":"/repo/build","found":true}]}]}},
+  {"method":"pipeline","input":{"command":"find build -exec bash tools/x.sh {} \\;","cwd":"/repo","home":""},"want":[{"words":["find","build","-exec","bash","tools/x.sh","{}",";"],"folder":"/repo"},{"words":["bash","tools/x.sh","build"],"found":["build"],"behind":["find"],"script":{"files":["tools/x.sh"]},"folder":"/repo"}]},
+  {"method":"commands","input":{"command":"find . -name '*.md' -exec sed -i '' s/a/b/ {} \\;"},"want":[["find",".","-name","*.md","-exec","sed","-i","","s/a/b/","{}",";"],["sed","-i","","s/a/b/","."]]},
+  {"method":"git","input":{"words":["find",".","-name","*.md","-exec","sed","-i","","s/a/b/","{}",";"]},"want":null},
+  {"method":"git","input":{"words":["sed","-i","","s/a/b/","."]},"want":null},
+  {"method":"writes","input":{"command":"find . -name '*.md' -exec sed -i '' s/a/b/ {} \\;","cwd":"/repo","home":""},"want":{"files":[{"word":".","path":"/repo","edits":true,"tree":true}],"changes":[],"unnamed":[]}},
+  {"method":"commands","input":{"command":"bash tools/x.sh ."},"want":[["bash","tools/x.sh","."]]},
+  {"method":"writes","input":{"command":"bash tools/x.sh .","cwd":"/repo","home":""},"want":{"files":[],"changes":[],"unnamed":[],"runs":[{"what":"a bash script file","script":"tools/x.sh","path":"/repo/tools/x.sh","args":[{"word":".","path":"/repo"}]}]}},
 ]
 
 const ask = (e: Entry): unknown => {
@@ -411,8 +435,8 @@ const ask = (e: Entry): unknown => {
 }
 
 describe("the collision guard's table of mod-kit answers", () => {
-  test('holds 380 entries', () => {
-    expect(ENTRIES.length).toBe(380)
+  test('holds 404 entries', () => {
+    expect(ENTRIES.length).toBe(404)
   })
   for (const e of ENTRIES) {
     test(`${e.method} ${JSON.stringify(e.input)}`, () => {

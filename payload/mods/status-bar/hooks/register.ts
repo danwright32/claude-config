@@ -32,7 +32,7 @@ const TICK_MS = MIN
 // (it may have pushed or opened a PR), so what waits up to this long is only a change made from
 // outside the session: a PR opened, merged or re-run elsewhere.
 const PR_IDLE_MS = 10 * MIN
-const MODES: readonly StatusBarMode[] = ['ASLEEP', 'NO BUILD', 'WINDING DOWN', 'AWAY']
+const MODES: readonly StatusBarMode[] = ['ASLEEP', 'AWAKE HERE', 'NO BUILD', 'WINDING DOWN', 'AWAY']
 const SESSION_ID = /^[A-Za-z0-9-]+$/
 const MOD = 'status-bar'
 

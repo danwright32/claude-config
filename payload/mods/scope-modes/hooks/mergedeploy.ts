@@ -1,5 +1,6 @@
 import type { ModKitGh } from '../.claude-plugin/types/mod-kit/index.d.ts'
-import { deployWith, hasFlag, operations, runnerScript, type Cmd } from './nobuild.ts'
+import { apiMerges, graphqlCall, graphqlWords, mutationFields } from './mod-kit/apimerge.ts'
+import { deployWith, ghHostAdded, hasFlag, runnerScript, type Cmd } from './nobuild.ts'
 import { resolveDir, syncCall } from './overnight.ts'
 import { gitEnvNamed, gitFolder, gitGlobals, gitPlace, gitSpellsNaming } from './gitplace.ts'
 
@@ -190,12 +191,16 @@ const isFlag = (w: string) => w.startsWith('-') && w !== '-'
 const name = (w: string | undefined) => (w ?? '').split('/').pop() ?? ''
 // The merge helper hands its arguments to `gh pr merge`, so mod-kit alone finds it and reads them as
 // gh reads them (L613, #961, #1251), asked once per command: the repository it names, undefined for
-// none, null for one that cannot be read.
-const helperRepo = (h: ModKitGh): string | null | undefined => (h.unreadable ? null : h.named)
+// none, null for one that cannot be read. GH_REPO in front of the helper is not read here: the
+// helper names its repository to gh on every call, the one its --repo gives or else the origin of
+// the folder it runs in, and a repository a gh command names wins over GH_REPO, so judged by
+// GH_REPO a merge into the folder's repository would pass as another's. GH_HOST+= in front of it
+// is read (ghHostAdded): the helper's gh calls take the session's host as any gh command does, so
+// the host its repository is on cannot be told.
+const helperRepo = (c: Cmd, h: ModKitGh): string | null | undefined => (h.unreadable || ghHostAdded(c) ? null : h.named)
 // The word naming a command's program, where mod-kit's reader says a value the shell expands names
 // it (its `unread`, #3021): `$sh` in `$sh -c '...'`, past the `builtin` that only runs it.
 const valueNamed = (c: Cmd): string | undefined => (c.unread?.startsWith('named by a value') ? c.words[c.words[0] === 'builtin' ? 1 : 0] : undefined)
-const MERGE_MUTATION = /^(?:mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest|mergeBranch)$/
 // Mutations that write a branch directly, which can be the default branch: refused everywhere, as a push to it is.
 const BRANCH_MUTATION = /^(?:createCommitOnBranch|updateRef|updateRefs|createRef|deleteRef)$/
 
@@ -269,7 +274,7 @@ export const actsOf = (c: Cmd, where: Where): Act[] => {
         ? 'run a command that may run merge-when-ready.sh, which cannot be read'
         : 'merge a PR with merge-when-ready.sh'
     const rewrite = word ? { rewrite: `If it merges nothing, write the command out where \`${word}\` stands: written that way it can be read, and you may send it again.` } : {}
-    out.push({ kind: 'merge', what, repo: helperRepo(c.mergeHelper), ...rewrite })
+    out.push({ kind: 'merge', what, repo: helperRepo(c, c.mergeHelper), ...rewrite })
   }
   if (c.git?.sub === 'push') {
     const p = pushToDefault(c.git.args, where)
@@ -282,25 +287,38 @@ export const actsOf = (c: Cmd, where: Where): Act[] => {
     // reading for cannot be read either.
     const a = c.gh ?? { sub: '', act: '', flags: [], positionals: [], named: null, unreadable: true }
     const { sub, act } = a
-    const repo = a.unreadable ? null : a.named
+    const named = a.unreadable ? null : a.named
+    // GH_REPO written in front of the command (#4873). gh takes it for a call that names no
+    // repository itself: it merges a pull request there, and fills an endpoint's placeholders
+    // from it (measured on gh 2.88.1), so those are judged as that repository, or as one that
+    // cannot be told where the setting cannot be (ghRepoWritten). A GraphQL call is not moved by
+    // it (measured), so it is judged as before. What `gh workflow run` makes of it was not
+    // measured, so with the setting written such a run is one whose repository cannot be told.
+    const viaEnv = named === undefined && c.ghRepoSet !== undefined
+    // GH_HOST+= written in front of the command (#4873): the host it reaches cannot be told
+    // (ghHostAdded), so neither can the repository, one the command names itself included.
+    const hostAdded = ghHostAdded(c)
+    const repo = hostAdded ? null : viaEnv ? c.ghRepoSet : named
     if (a.unreadable) out.push({ kind: 'merge', what: 'run a gh command whose flags cannot be read', repo: null })
     if (sub === 'pr' && act === 'merge') out.push({ kind: 'merge', what: `merge a PR${hasFlag(a, '--auto') ? ' (auto merge)' : ''}`, repo })
-    if (sub === 'workflow' && act === 'run') out.push({ kind: 'deploy', what: 'run a workflow (gh workflow run)', repo })
+    if (sub === 'workflow' && act === 'run') out.push({ kind: 'deploy', what: 'run a workflow (gh workflow run)', repo: viaEnv || hostAdded ? null : named })
     if (sub === 'api' && a.api) {
       const { method, endpoint, query: doc } = a.api
       // The repository its endpoint names as gh reaches it, else the one the command names; an
       // endpoint whose repository cannot be read is one that cannot be told (null), never the
       // command's or the checkout's (#961).
-      const at = a.api.repo === undefined ? repo : a.api.repo
-      if (endpoint === 'graphql') {
-        const fields = doc === null ? null : operations(doc).filter(o => o.kind === 'mutation').flatMap(o => (o.spreads ? ['...'] : o.fields))
-        if (fields === null) out.push({ kind: 'merge', what: 'call the GitHub API with a query that could not be read', repo: at })
-        else {
-          if (fields.some(f => f === '...' || MERGE_MUTATION.test(f))) out.push({ kind: 'merge', what: 'merge a PR through the GitHub API', repo: at })
-          if (fields.some(f => BRANCH_MUTATION.test(f))) out.push({ kind: 'push-default', what: 'write a branch through the GitHub API, which can be the default branch', repo: at })
-        }
-      } else if (method !== 'GET' && endpoint) {
-        if (/\/pulls\/\d+\/merge\/?$/.test(endpoint) || /\/merges\/?$/.test(endpoint)) out.push({ kind: 'merge', what: `merge through the GitHub API (${endpoint})`, repo: at })
+      const at = hostAdded ? null : a.api.repo === undefined ? repo : a.api.repo
+      const atGraphql = hostAdded ? null : a.api.repo === undefined ? named : a.api.repo
+      const graphql = graphqlCall(a.api)
+      // Which calls merge, by a GraphQL document or by REST, is mod-kit's one reading of them.
+      const merges = apiMerges(a.api)
+      if (graphql) {
+        const said = graphqlWords(graphql, endpoint)
+        for (const m of merges) if (m.by === 'graphql') out.push({ kind: 'merge', what: said(m.isRead ? 'merge a PR through the GitHub API' : 'call the GitHub API with a query that could not be read'), repo: atGraphql })
+        if (doc !== null && mutationFields(doc).some(f => BRANCH_MUTATION.test(f))) out.push({ kind: 'push-default', what: said('write a branch through the GitHub API, which can be the default branch'), repo: atGraphql })
+      }
+      if (merges.some(m => m.by === 'rest')) out.push({ kind: 'merge', what: `merge through the GitHub API (${endpoint})`, repo: at })
+      if (graphql !== 'sure' && method !== 'GET' && endpoint) {
         if (/\/dispatches\/?$/.test(endpoint)) out.push({ kind: 'deploy', what: `start a workflow through the GitHub API (${endpoint})`, repo: at })
         const ref = /\/git\/refs\/heads\/(.+?)\/?$/.exec(endpoint)?.[1]
         const unread = unreadDefault(where)
@@ -481,6 +499,35 @@ export const closedSentence = (night: NightRepos): string => {
   if (night.listWhy) return ` Merging and deploying are off for every repository tonight: ${night.listWhy}.`
   if (!night.closed.length) return ''
   return ` No merge and no deploy tonight in ${night.closed.map(c => `${c.repo} (${c.why})`).join('; ')}.`
+}
+
+/**
+ * Why a comment or a new issue posted from a folder that is no checkout is refused tonight (#4382),
+ * or undefined to allow it: only a night worker posts that way, and only to a repository the night
+ * holds open, one that may deploy or may merge. A repository open for a merge is open for a comment,
+ * whatever a merge there does, so `mergeDeploys` is not weighed.
+ */
+export const postRefusal = (night: unknown, worker: boolean, repo: string): string | undefined => {
+  if (!worker) return "this session is not one of the night's workers"
+  const policy = policyOf(night, repo)
+  return policy.kind === 'closed' ? policy.why : undefined
+}
+
+/** The repositories open tonight, as the lists spell them: every one `postRefusal` allows a worker. */
+export const openTonight = (night: unknown): string[] =>
+  isNight(night) ? [...night.mayDeploy, ...night.mergeOnly.map(e => e.repo)].filter(repo => policyOf(night, repo).kind !== 'closed') : []
+
+/**
+ * The workers standing in no checkout, as one line for /sleep's answer, or empty for none (#4382):
+ * what they can write to GitHub tonight and where, read from the same lists the refusal reads.
+ */
+export const noCheckoutSaid = (who: string[], night: unknown): string => {
+  if (!who.length) return ''
+  const open = openTonight(night)
+  const can = open.length
+    ? `The only GitHub writes made from there are a comment on an issue or a pull request and a new issue, each naming its repository with --repo, in: ${open.join(', ')}.`
+    : 'No repository is open tonight, so nothing can be written to GitHub from there.'
+  return ` In no checkout tonight: ${who.join('; ')}. ${can}`
 }
 
 /** Whether tonight's policy refuses an act, and the sentence saying why. */

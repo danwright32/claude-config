@@ -52,3 +52,14 @@ Read a lesson in full, rather than its shortened index line, with:
 - To reproduce a failure under load, run `bash tools/load-window.sh`, never a hand written busy
   loop: it takes the Mac's one load window and waits until no merge or full suite is running, so
   it does not break other sessions' work (README "Reproducing a failure under load", #1618).
+
+## Building work runs on the Mac, never in a cloud thread
+
+A cloud thread reads this file and nothing else of the setup: none of the hooks, mods or settings
+in `~/.claude` load there (claude-config#4173). So a cloud thread does read only work here.
+Anything that commits, pushes, opens a pull request, posts or sends runs in a session on the Mac,
+or in a project thread run on the Mac through Remote Control.
+
+No commit credits Claude as an author, in its message or in the name it is made under. A
+`Claude-Session:` line is not credit. CI fails a pull request whose commits do
+(`tools/ci-commit-credit.sh`, README "Tests").

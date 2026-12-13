@@ -473,9 +473,10 @@ export const mentionedLookFiles = (text: string): string[] => {
 
 /**
  * How much of a text one reading takes before it pauses (#2948): 256 KB, about 5 ms of either name
- * reader. Measured 2026-11-15 on Claude Code 2.1.325, a hook reading for 7 s in stretches of 50 ms
- * with a `$.clock.now()` between them kept the hooks worker answering its heartbeat, where the same
- * 7 s in one stretch lost the worker (tests/test-large-git-apply-engine.sh holds both).
+ * reader. A hook reading past the heartbeat window (5 s on Claude Code 2.1.337, 20 s on 2.1.339) in
+ * stretches of 50 ms with a `$.clock.now()` between them kept the hooks worker answering its
+ * heartbeat, where one stretch past the window lost the worker (tests/test-large-git-apply-engine.sh
+ * holds both).
  */
 export const PIECE_CHARS = 256 * 1024
 
@@ -2232,7 +2233,7 @@ export type ScriptReading = {
   changes: readonly { word: string; path?: string; does: string }[]
   unnamed: readonly { targets?: readonly string[]; onlyLoads?: true }[]
   byGit?: readonly { word: string; path?: string }[]
-  runs?: readonly { unknown?: true }[]
+  runs?: readonly { what?: string; unknown?: true; args?: readonly unknown[] }[]
 }
 
 const placed = (p: string | undefined): boolean => p !== undefined && p !== UNPLACED && !p.startsWith(`${UNPLACED}/`)
@@ -2243,7 +2244,8 @@ const placed = (p: string | undefined): boolean => p !== undefined && p !== UNPL
  * same, each reading a trap's text as the commands it runs (#3021). It cannot where every file its commands write, empty, stamp
  * or take away, and every file git changes, is one its own text names by a path the reader places, or
  * a temporary file or folder it made (`temp`, madeTemp); every program in it names every file it
- * writes, or only loads a module; it runs no other script and hands none its words; and nothing in
+ * writes, or only loads a module; it runs no other script and hands none its words, and no inline
+ * code its own text holds (`deno eval`); and nothing in
  * it runs text or a command a value decides (a command named by an expansion, eval, exec, alias,
  * the runners RUNS_LATER names, and any command mod-kit marks unread), and each file it sources is one the guard read and found the same
  * (`sourced`). An argument reaches a command only through `$1`, `$@` or a variable holding it, which
@@ -2256,7 +2258,7 @@ const placed = (p: string | undefined): boolean => p !== undefined && p !== UNPL
  * counting each as a route would hold every script handed a file, which is what #2924 ended.
  * One limit is left (#3416): a script that passes what it was handed on to such a program
  * (`mystery "$1"`) is not caught. The reader hands on only a word that spells a path, which `$1`
- * never does, and it gives `case`, `[[`, `exit`, `shift` and `basename` as programs it does not
+ * never does, and it gives `case`, `exit`, `shift` and `basename` as programs it does not
  * know as it does `mystery`, so reading each one handed `$1` as a route would hold nearly every
  * script again. Telling them apart takes a list of the shell's own words, which only Dan may add.
  */
@@ -2275,7 +2277,13 @@ export const argumentUnreached = (reading: ScriptReading, commands: readonly Run
   for (const f of [...reading.files, ...reading.changes.filter(c => c.does !== 'folder' && c.does !== 'mode'), ...(reading.byGit ?? [])])
     if (!placed(f.path) && !temp(f.word)) return `it writes ${f.word}`
   for (const u of reading.unnamed) if (!u.onlyLoads && !(u.targets && u.targets.every(placed))) return 'it runs a program whose writes are not all named'
-  if (reading.runs?.some(r => !r.unknown)) return 'it hands another script its words'
+  // Inline code is a word of the script's own text, so the shell writes what the script was handed
+  // into the code itself, with no word after it (#4332).
+  if (reading.runs?.some(r => !r.unknown && r.what?.startsWith('inline code'))) return 'it runs inline code, which may hold what it was handed'
+  // A run handed no word (#4332: a sourced file, already judged above by `sourced`, or a module or
+  // tool with nothing after it) hands the script none of its words. One whose words are not given is
+  // read as handing them on.
+  if (reading.runs?.some(r => !r.unknown && (r.args === undefined || r.args.length > 0))) return 'it hands another script its words'
   return undefined
 }
 
@@ -3266,10 +3274,76 @@ type ModRead = {
   localsOf: (k: number, x: string) => readonly Local[]
   fnsNamed: (x: string) => readonly number[]
   topsNamed: (x: string) => readonly Statement[]
+  // The top level statement holding an offset, by a search.
+  statementAt: (i: number) => Statement | undefined
 }
 
-// One mod hook file as drawsChange reads it, or null for one its reader cannot follow.
+/**
+ * How much text the kept readings of mod files may hold between them (readMod), names included: two
+ * and a half mods of 765 KB of hook files. Past it the readings asked for longest ago are let go.
+ */
+export const READS_KEPT_CHARS = 2_000_000
+// Each reading kept, by its file's name and text, the one asked for longest ago first.
+const readsKept = new Map<string, ModRead | null>()
+let readsKeptChars = 0
+let readsMade = 0
+
+/** How many of a mod's files have been read whole since this module loaded, for a caller counting the files read in one stretch of plain code; a file whose reading is kept is not read again. */
+export const fileReads = (): number => readsMade
+
+// One mod hook file as drawsChange reads it, or null for one its reader cannot follow. The reading
+// depends on the file's name and text alone and nothing changes one once it is made, so it is kept
+// and answers every later question of the same file (#4591): judging one change reads the whole mod
+// several times over, and every file but the changed one is the same each time.
 const readMod = (f: ModFile): ModRead | null => {
+  const key = `${f.name}\n${f.text}`
+  const kept = readsKept.get(key)
+  if (kept !== undefined) {
+    // Asked for again, so the last to be let go.
+    readsKept.delete(key)
+    readsKept.set(key, kept)
+    return kept
+  }
+  const r = readWhole(f)
+  readsMade++
+  readsKept.set(key, r)
+  readsKeptChars += key.length
+  // The newest stays, though it alone holds more text than is kept.
+  for (const oldest of readsKept.keys()) {
+    if (readsKeptChars <= READS_KEPT_CHARS || oldest === key) break
+    readsKept.delete(oldest)
+    readsKeptChars -= oldest.length
+  }
+  return r
+}
+
+/**
+ * The files the rules here read to judge the mod hook file `name` changing between `texts` (each
+ * undefined for a file not there, which messageWords reads as one with no text) beside the mod's
+ * hook files in `files`.
+ */
+export const readWith = (files: readonly ModFile[], name: string, ...texts: (string | undefined)[]): ModFile[] => [
+  ...files.filter(f => f.name !== name),
+  ...texts.map(text => ({ name, text: text ?? '' })),
+]
+
+/**
+ * Reads each of `files` now, as every rule here that reads a mod will, awaiting `pause` after each
+ * one it reads (#4591); a file whose reading is kept costs no pause. The rules read a whole mod in
+ * one go, as plain code, and Claude Code replaces the hooks worker every mod shares when plain code
+ * runs 5 seconds without a wait that reaches the engine. So a caller reads the mod ahead through
+ * this, with a pause that reaches the engine, and the rule it then asks finds every reading kept:
+ * no stretch of plain code holds more than one file's reading. A `pause` that fails fails the reading.
+ */
+export const readEach = async (files: readonly ModFile[], pause: () => Promise<void>): Promise<void> => {
+  for (const f of files) {
+    const made = readsMade
+    readMod(f)
+    if (readsMade !== made) await pause()
+  }
+}
+
+const readWhole = (f: ModFile): ModRead | null => {
   const text = f.text
   const spans = sourceSpans(text, /\.(tsx|jsx)$/i.test(f.name))
   if (!spans) return null
@@ -4081,11 +4155,12 @@ const readMod = (f: ModFile): ModRead | null => {
     notText.push([from, to])
     for (const k of stringsInside(from, to)) notHeard.add((strings[k] as Span)[0])
   }
+  const messageStarts = new Set(messages.map(([s]) => s))
   for (const m of blank.matchAll(NOT_TEXT_CALL)) {
     const paren = (m.index as number) + m[0].length - 1
     const end = close.get(paren)
     // A notifier run is a message: its words are heard.
-    if (end === undefined || messages.some(([s]) => s === m.index)) continue
+    if (end === undefined || messageStarts.has(m.index as number)) continue
     let to = end
     // What replace puts in is text; only what it looks for is not.
     if (/replace(?:All)?\s*\($/.test(m[0])) {
@@ -4240,7 +4315,7 @@ const readMod = (f: ModFile): ModRead | null => {
   }
   const fnsNamed = (x: string): readonly number[] => fnsBy.get(x) ?? none
   const topsNamed = (x: string): readonly Statement[] => topsBy.get(x) ?? []
-  return { name: f.name, statements, imports, units, messages, stringsIn, code, refs, isTop: x => tops.has(x), refsAt, fns, locals, calls, args, ownParen, returns, cutCode, strings: spans.strings, text, around, localsOf, fnsNamed, topsNamed }
+  return { name: f.name, statements, imports, units, messages, stringsIn, code, refs, isTop: x => tops.has(x), refsAt, fns, locals, calls, args, ownParen, returns, cutCode, strings: spans.strings, text, around, localsOf, fnsNamed, topsNamed, statementAt }
 }
 
 /**
@@ -4538,19 +4613,18 @@ const messageReading = (others: readonly ModFile[], name: string, text: string):
   // Everything a call is handed of each top level function that sends a message, itself or through
   // another such function (the goal tracker's waitingOnYou, through notifySoon's promise, to
   // notify's terminal-notifier, which the values followed do not reach).
-  const fnsAt = r.statements.filter(s => s.name !== undefined && !s.isType)
+  // Found by walking once outward from the messages through each sender's call sites, so the cost
+  // grows with the file rather than with statements times senders (#4916).
   const sends = new Set<string>()
-  for (let grew = true; grew; ) {
-    grew = false
-    for (const s of fnsAt) {
-      if (sends.has(s.name as string)) continue
-      const inS = (p: number) => s.from <= p && p < s.to
-      if (r.messages.some(([a]) => inS(a)) || [...sends].some(x => (r.calls.get(x) ?? []).some(inS))) {
-        sends.add(s.name as string)
-        grew = true
-      }
-    }
+  const queue: string[] = []
+  const reach = (p: number) => {
+    const s = r.statementAt(p)
+    if (s?.name === undefined || s.isType || sends.has(s.name)) return
+    sends.add(s.name)
+    queue.push(s.name)
   }
+  for (const [a] of r.messages) reach(a)
+  for (let x = queue.pop(); x !== undefined; x = queue.pop()) for (const p of r.calls.get(x) ?? []) reach(p)
   const spans: Span[] = [...d.parts, ...d.followed]
   for (const x of sends) for (const p of r.calls.get(x) ?? []) spans.push(...(r.args(p) ?? []))
   // Each wording once: the same words moved into a helper, or said from one more place, say
@@ -5658,8 +5732,9 @@ export const givesGitSettings = (lead: readonly string[], env: readonly string[]
 
 /**
  * Why a git command is held for `--config-env` written with its setting as a word of its own
- * (#3990, #4120): git takes the next word for the setting, and mod-kit's git reader takes that
- * word for the git command, so the command the guard would judge is not the one git runs.
+ * (#3990): the guard holds that form whatever the command is and tells the session to write the
+ * setting in one word. mod-kit's git reader takes the setting as the option's value, so the hold
+ * rests on that decision and on no gap in the reading.
  * `lead` is how many of the command's words come before the word that reader took for the git
  * command, or all of them where it took none. Undefined where no such word stands among them;
  * the one word form (`--config-env=<name>=<variable>`) is read as written.
@@ -6081,15 +6156,21 @@ export const stale = (file: string): string =>
 // #2727: the words Claude Code fails a hook in when it heard nothing back in time, a missed heartbeat
 // of its hooks worker above all (#2726), or a hook timing out, each with its time, so a path or a
 // name in the failure that merely holds the word (`/w/timeout/page.tsx`) is no timeout.
-const TIMED_OUT = /\bno answer to a heartbeat within \d+ ?ms\b|\btimed out after \d+ ?m?s\b/i
+const WORKER_RESTARTED = /\bno answer to a heartbeat within \d+ ?ms\b/i
+const TIMED_OUT = /\btimed out after \d+ ?m?s\b/i
 /**
  * Why a call the guard could not check was stopped. A failure that was a timeout says so, and that it
  * is no refusal (#2727): the same call sent again is judged as any is, where a refusal would repeat.
+ * A missed heartbeat is no timeout of this guard's: Claude Code restarts the one hooks worker every
+ * mod shares and fails every hook in flight, whichever mod's hook held it, so the words say that and
+ * never that the guard timed out (#4591).
  */
 export const cannotCheck = (why: string): string =>
-  TIMED_OUT.test(why)
-    ? `Blocked: the design round guard could not check this call because it timed out (${why}), so it was stopped. This is not a refusal: try the same call again; if it keeps timing out, tell Dan.`
-    : `Blocked: the design round guard could not check this call (${why}), so it was stopped. Try again; if it keeps failing, tell Dan.`
+  WORKER_RESTARTED.test(why)
+    ? `Blocked: the design round guard could not check this call because Claude Code restarted the hooks worker every mod shares, which a slow hook in any mod can cause (${why}), so it was stopped. This is not a refusal: try the same call again; if it keeps happening, tell Dan.`
+    : TIMED_OUT.test(why)
+      ? `Blocked: the design round guard could not check this call because it timed out (${why}), so it was stopped. This is not a refusal: try the same call again; if it keeps timing out, tell Dan.`
+      : `Blocked: the design round guard could not check this call (${why}), so it was stopped. Try again; if it keeps failing, tell Dan.`
 
 /**
  * A call the guard passes on its tool and input alone, before reading anything (#2726): not the

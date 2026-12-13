@@ -595,6 +595,43 @@ want_code 0 "a push on its own judges the commits only, never the working tree"
 ( cd "$R" && printf '%s\n' "Unrelated." > docs/mine.md ) >/dev/null 2>&1
 run_hook "$BIN" "$R" "git add docs/mine.md && git commit -qm mine && git push"
 want_code 0 "an untracked doc the add does not name is not judged"
+# The same commit and push typed from a subfolder (claude-config#4050). The paths the commit takes
+# are written from the top of the repository, so the pending doc is opened from there: looked for
+# under the folder the command runs in it was never found, and its claims went unread.
+BIN="$(mk_bin)"; set_state "$BIN" 1041 CLOSED "x"
+R="$(mk_repo "$GH_URL")"
+( cd "$R" && printf '%s\n' "$PENDING_DOC" > docs/pii.md ) >/dev/null 2>&1
+run_hook "$BIN" "$R/docs" "git add pii.md && git commit -qm pii && git push"
+want_code 2 "#4050 a pending doc committed and pushed from a subfolder is judged"
+want_says "docs/pii.md:2" "#4050 and the refusal names it from the top of the repository"
+( cd "$R" && printf '%s\n' "Unrelated." > docs/mine.md ) >/dev/null 2>&1
+run_hook "$BIN" "$R/docs" "git add mine.md && git commit -qm mine && git push"
+want_code 0 "#4050 an untracked doc the add from a subfolder does not name is not judged"
+# The folder the command was typed in cannot be entered when the add's paths are read there, so the
+# docs the commit takes were never listed. That is refused: read as a commit taking nothing beyond
+# the index, the pending doc went unread with nothing said. The stand in for git takes the folder
+# away once the hook has asked for the top.
+. "$DIR/lib/test_push_hook_git.sh" || bad "#4050 lib/test_push_hook_git.sh is missing"
+BIN="$(mk_bin)"; set_state "$BIN" 1041 CLOSED "x"
+R="$(mk_repo "$GH_URL")"
+( cd "$R" && printf '%s\n' "$PENDING_DOC" > docs/pii.md ) >/dev/null 2>&1
+vanishing_folder_git "$WORKDIR/vanish-git" "$R/docs" || bad "#4050 the stand in for git could not be written"
+run_hook "$BIN" "$R/docs" "git add pii.md && git commit -qm pii && git push" "$WORKDIR/vanish-git:$BIN:$PATH"
+want_code 2 "#4050 a typed folder that cannot be entered when the add is read refuses the push"
+want_says "/docs, the folder this command was typed in" "#4050 and the refusal names the folder"
+[ -d "$R/docs.gone" ] && ok || bad "#4050 the stand in never took the folder away, so the row above measured nothing"
+# Git cannot name the top of the work tree the push is in, so no doc can be read from it. The push
+# is allowed, as it is when the scanner or gh is missing, and the notice says nothing was checked:
+# it went through in silence. The fixture's committed doc is refused when git can name the top.
+topless_git "$WORKDIR/topless-git" || bad "#4050 the stand in for git could not be written"
+BIN="$(mk_bin)"; set_state "$BIN" 1041 CLOSED "x"
+R="$(mk_repo "$GH_URL")"
+commit_file "$R" docs/pii.md "$PENDING_DOC"
+run_hook "$BIN" "$R" "git push"
+want_code 2 "#4050 control: the fixture's doc is refused when git can name the top"
+run_hook "$BIN" "$R" "git push" "$WORKDIR/topless-git:$BIN:$PATH"
+want_code 0 "#4050 a work tree whose top git cannot name lets the push through"
+want_notice 'git could not name the top of the repository' "#4050 and says nothing was checked, and why"
 # And a commit then push on a branch level with its upstream answers for its own commit, not for
 # the last one already on the remote (the plain push range re-read it).
 BIN="$(mk_bin)"; set_state "$BIN" 1041 CLOSED "x"

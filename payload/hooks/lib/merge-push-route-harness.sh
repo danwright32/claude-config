@@ -459,13 +459,19 @@ refused() { local re='"permissionDecision": *"deny"'; [[ "$1" =~ $re ]] || holds
 as_merge() { refused "$1" && { holds "$1" "the default branch" || holds "$1" "dev update registry"; }; }
 
 # Listed from the hooks block, never by hand (L96): every hook on Bash that asks the reader whether
-# the command merges.
+# the command merges. The list is lib/merge-gates.sh's, the one the guard on gh asks the gates
+# from, so a suite here and that guard cannot come to hold different gates. A library that did not
+# load leaves the list empty, and a suite looping over an empty list asks its rows of no gate, so
+# that is a failure here and not left to each suite's own control.
 . "$MPR_LIB/settings-file.sh"
 SETTINGS_FILE="$(hook_settings_file "$HOOK_DIR/..")"
-merge_gates="$(jq -r '.hooks.PreToolUse[]? | select((.matcher // "") | test("(^|[|])Bash($|[|])")) | .hooks[]? | .command' "$SETTINGS_FILE" 2>/dev/null \
-  | sed 's#.*/##' | sort -u | while IFS= read -r h; do
-      [ -f "$HOOK_DIR/$h" ] && grep -Eq 'mt_runs_merge|mt_is_pr_merge' "$HOOK_DIR/$h" && printf '%s\n' "$h"
-    done)"
+merge_gates=""
+# shellcheck source=lib/merge-gates.sh
+if { . "$MPR_LIB/merge-gates.sh" 2>/dev/null && declare -F mg_gate_files >/dev/null; }; then
+  merge_gates="$(mg_gate_files "$SETTINGS_FILE" "$HOOK_DIR")"
+else
+  fail "lib/merge-gates.sh did not load, so no merge gate is listed and every row asked of each gate was asked of none"
+fi
 }
 
 # What the suites of a word only zsh reads in front of a command ask with, moved unchanged from
@@ -479,6 +485,8 @@ spec = importlib.util.spec_from_file_location("shell_words", sys.argv[1])
 sw = importlib.util.module_from_spec(spec)
 if sys.argv[2] == "past":
     sw.COPROC_PAST = True
+if sys.argv[2] == "names":
+    sw.MODIFIERS_NAME = True
 spec.loader.exec_module(sw)
 if sys.argv[3:] == ["modifiers"]:
     print("\n".join(sw.ZSH_MODIFIERS))

@@ -75,7 +75,7 @@ export type ScopeModes = {
    */
   isAsleep: () => Promise<boolean>
   /**
-   * Notes something for Dan's morning report while asleep (#841), in the night's notes beside the
+   * Notes something for Dan's morning while asleep (#841), in the night's notes beside the
    * record, stamped with when and by which session. Answers whether it was noted: false while awake,
    * when nothing is written. Throws when the note could not be written, so the caller can say so.
    */
@@ -163,6 +163,8 @@ declare module 'claude-code' {
        * One with `why` is a merge, deploy or push the night's lists refused (#1285), put to Dan as a picker.
        */
       wakeHeld: { label: string; call: string; why?: string }[]
+      // This morning's one picker while it is asked, to the letter (#4561); null once it is answered.
+      morningPicker: unknown
       /**
        * The night this session last saw asleep (#1285), so its minute puts its own morning to Dan
        * once the record is gone: whether it worked that night, and whether it offers the night's
@@ -175,12 +177,37 @@ declare module 'claude-code' {
        * mark could not clear does not put that morning again. Null when none has gone in.
        */
       morningPut: { generation: string | null; calls: string[] } | null
+      /**
+       * What /wake-here put to Dan from this session's held list (#4437): the night it left, and the
+       * held calls that went in, written by a write of its own. The session's morning for that night
+       * leaves them out, so a reload whose held list could not be cleared does not put them again; a
+       * later night's record replaces it. Null when the session has left no night.
+       */
+      hereDelivered: { generation: string; calls: string[] } | null
+      /**
+       * The night this session's own /wake-here wrote its awake mark for, by its generation (#4498),
+       * written before the mark: a session that reads as out of a night this does not name has a mark
+       * something else may have written. Null when /wake-here has written none.
+       */
+      markedHere: string | null
+      /** The night whose unexplained awake mark this session has put in the night's report, by its generation: once a night (#4498), across a reload. */
+      markReported: string | null
       /** Whether this session's morning turn left a picker unanswered, asked again with Dan's next message (#1285). */
       morningUnanswered: boolean
+      /** The whole night's report this session's morning turn ended without reading, put to Dan with his next message (#4613); null once said. */
+      reportUnread: string | null
+      /**
+       * How many times the catch of the hook at a turn's end answered for a turn end the hook could
+       * not check (#3655), plus one for each run of those a judged turn end closed. It only grows,
+       * and an odd count means the last turn end was refused unchecked (hooks/cutstops.ts).
+       */
+      cutStops: number
       /** The night this session last asked Dan whether he is up, by its generation: once a night (#837), across a reload (#1703). */
       askedUp: string | null
       /** The repositories first met after sleep began that this session noted, as "generation:owner/name": once a night (#843), across a reload (#1703). */
       firstMet: string[]
+      /** The task ids of the Monitors this session's own calls started, newest last (#4580): only these are its own work in flight at a stop. */
+      ownMonitors: string[]
       /** The Chrome tabs this session created, by tab id, with the host each one's page was last seen on (#2064). */
       browserTabs: Record<string, { host: string | null }>
       /**

@@ -89,6 +89,9 @@ case "${BASH_SOURCE[0]}" in */*) DIR="${BASH_SOURCE[0]%/*}" ;; *) DIR=. ;; esac
 DIR="$(cd "${DIR:-/}" && pwd)"
 # shellcheck source=./lib/derived-data.sh
 . "$DIR/lib/derived-data.sh" || { echo "derived-data-sweep: lib/derived-data.sh is missing beside it, so it decided nothing."; exit 2; }
+# The lock, the in-progress mark and the detached start, shared with claude-share.sh's measure.
+# shellcheck source=./lib/detached-start.sh
+. "$DIR/lib/detached-start.sh" || { echo "derived-data-sweep: lib/detached-start.sh is missing beside it, so it decided nothing."; exit 2; }
 
 SWEEP_CMD="bash ~/.claude/hooks/derived-data-sweep.sh"
 
@@ -134,22 +137,10 @@ LOCK="$STATE_DIR/lock"
 RECORD="$STATE_DIR/last-result"
 IN_PROGRESS="$STATE_DIR/in-progress"
 
-# Succeeds when nobody holds the lock. A missing lock file is a free lock; a lock that cannot be
-# opened at all is reported as held, so an unreadable state never reads as a sweep that died (L11).
-lock_is_free() {
-  [ -e "$LOCK" ] || return 0
-  perl -e 'use Fcntl qw(:flock); open(my $fh, "<", $ARGV[0]) or exit 1; flock($fh, LOCK_EX | LOCK_NB) ? exit 0 : exit 1;' "$LOCK" 2>/dev/null
-}
+# Succeeds when nobody holds the lock (lib/detached-start.sh says how an unreadable one reads).
+lock_is_free() { detached_lock_free "$LOCK"; }
 
-age_words() {   # age_words <seconds>
-  local s="${1:-}"
-  is_number "$s" || { printf 'at a time not recorded'; return 0; }
-  if [ "$s" -lt 60 ]; then printf 'less than a minute ago'
-  elif [ "$s" -lt 3600 ]; then printf '%s minute(s) ago' "$((s / 60))"
-  elif [ "$s" -lt 86400 ]; then printf '%s hour(s) ago' "$((s / 3600))"
-  else printf '%s day(s) ago' "$((s / 86400))"
-  fi
-}
+age_words() { detached_age_words "$@"; }   # age_words <seconds>, worded by lib/detached-start.sh
 
 # Reads a record of key=value lines into REC_<key>, taking only the keys it knows and only numbers
 # where a number is meant (L50): a value that fails is left empty and the sentence says unknown.
@@ -228,42 +219,9 @@ start_sweep() {
   mkdir -p "$STATE_DIR" 2>/dev/null || { echo "derived-data-sweep: could not make $STATE_DIR, so no sweep was started."; exit 2; }
   now="$(date +%s)"
   log="$STATE_DIR/run-$now-$$.log"
-  # perl because it can take an flock and keep it across exec, which no shell builtin here can. The
-  # lock is taken BEFORE the fork, so a second --start is refused from that instant (exit 75). A mark
-  # left by a sweep that died is turned into its record first, while the lock proves nobody owns it.
-  # The child starts a session of its own (so the hook's timeout, which kills its process group,
-  # cannot reach it) with stdin from /dev/null and stdout and stderr in its log (so it holds nothing
-  # of the hook's capture open, L235, L240), and the parent writes the in-progress mark before it
-  # returns, so whoever asks next sees the sweep that is running.
-  perl -e '
-    use Fcntl qw(:flock); use POSIX ();
-    my ($lock, $mark, $record, $log, $now, @cmd) = @ARGV;
-    $^F = 255;
-    open(my $fh, ">>", $lock) or do { print "derived-data-sweep: could not open its lock $lock ($!), so no sweep was started.\n"; exit 2 };
-    flock($fh, LOCK_EX | LOCK_NB) or exit 75;
-    if (open(my $old, "<", $mark)) {
-      local $/; my $text = <$old>; close($old);
-      if (open(my $out, ">", "$record.tmp.$$")) { print $out $text, "died=1\n"; close($out); rename("$record.tmp.$$", $record); }
-      unlink($mark);
-    }
-    # Written BEFORE the fork: a sweep with nothing to do can finish, and remove its mark, before a
-    # parent writing it afterwards would get there, leaving a mark that reads as a sweep that died.
-    open(my $m, ">", "$mark.tmp.$$") or do { print "derived-data-sweep: could not write $mark ($!), so no sweep was started.\n"; exit 2 };
-    print $m "started=$now\nlog=$log\n"; close($m);
-    rename("$mark.tmp.$$", $mark) or do { print "derived-data-sweep: could not write $mark ($!), so no sweep was started.\n"; exit 2 };
-    my $pid = fork();
-    defined $pid or do { unlink($mark); print "derived-data-sweep: could not start a process ($!), so no sweep was started.\n"; exit 2 };
-    if ($pid == 0) {
-      POSIX::setsid();
-      open(STDIN, "<", "/dev/null");
-      open(STDOUT, ">", $log) or POSIX::_exit(127);
-      open(STDERR, ">&", \*STDOUT);
-      $ENV{DERIVED_DATA_SWEEP_LOCKED} = 1;
-      $ENV{DERIVED_DATA_SWEEP_LOG} = $log;
-      $ENV{DERIVED_DATA_SWEEP_STARTED} = $now;
-      exec(@cmd) or POSIX::_exit(127);
-    }
-    exit 0;' "$LOCK" "$IN_PROGRESS" "$RECORD" "$log" "$now" bash "$0" --auto
+  # The lock taken before the hand off, the in-progress mark written before it returns and the child
+  # in a session of its own are lib/detached-start.sh's, which says why each is so.
+  detached_start derived-data-sweep "$LOCK" "$IN_PROGRESS" "$RECORD" "$log" "$now" DERIVED_DATA_SWEEP bash "$0" --auto
   rc=$?
   case "$rc" in
     0)

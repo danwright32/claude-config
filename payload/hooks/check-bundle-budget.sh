@@ -33,6 +33,14 @@
 # record drifted 11 KB behind Slate's main and a branch changing no client code read +2.7%). What
 # that gives up is judging creep made of several small steps as a whole.
 #
+# A push typed in a folder below the top is weighed twice, the build in that folder and the build at
+# the top, each against a record of its own (claude-config#4050). The top's is the file above. A
+# folder below it has
+#     $HOME/.claude/state/bundle-budget/<sha256 of the origin remote URL>.part-<16 hex>.txt
+# where the 16 hex digits start the sha256 of the folder's path from the top. Until that file
+# exists the folder is judged against the repository's one record, where a push typed there was
+# recorded before, and the first total that passes or is accepted is written to its own.
+#
 # A REPOSITORY THAT COMMITS ITS OWN RECORD is not judged here at all (claude-config#586). Slate
 # keeps .githooks/bundle-budget.txt and judges growth against the copy at the merge base
 # (slate PR #2834), which is the stronger design; a global record beside it would be a
@@ -157,6 +165,14 @@ ps_has_override "$cmd" ACCEPT_BUNDLE_GROWTH && accept="--accept"
 repo_dir="$(ps_repo_dir "$cmd" "$cwd")" || exit 0
 [ -n "$repo_dir" ] || exit 0
 cd "$repo_dir" 2>/dev/null || exit 0
+# A repository's own record and whatever reads it are looked for from the top of the repository:
+# git lists and searches relative to the folder it runs in, so from a subfolder neither was found
+# (claude-config#4050). The folder the push runs in is kept, because build output is weighed there
+# as well as at the top: an app that sits in a subfolder of its repository builds into it.
+run_dir="$PWD"
+top="$(git rev-parse --show-toplevel 2>/dev/null)" || top=""
+[ -n "$top" ] || say_and_allow "bundle-budget: skipped. git could not name the top of the repository holding $run_dir, so the bundle was not weighed and nothing was recorded."
+cd "$top" 2>/dev/null || say_and_allow "bundle-budget: skipped. $top, the top of the repository holding $run_dir, could not be entered, so the bundle was not weighed and nothing was recorded."
 
 # The repository judges its own bundle against a committed record, so this stands down and says
 # which record does the judging (claude-config#586).
@@ -208,7 +224,9 @@ state_dir="${BUNDLE_BUDGET_STATE_DIR:-$HOME/.claude/state/bundle-budget}"
 # count repeated on every push is the noise a reader learns to skip (L36).
 lifetime_note(){
   local n
-  n="$(find "$state_dir" -name '*.txt' -type f 2>/dev/null | grep -c . || true)"
+  # A folder's own record carries its repository's name before the first dot, so the records of
+  # one repository count once.
+  n="$(find "$state_dir" -name '*.txt' -type f 2>/dev/null | sed 's|.*/||; s|\..*||' | sort -u | grep -c . || true)"
   case "${n:-0}" in
     0) printf ' This guard has never weighed any repository, so nothing here has ever been judged.' ;;
     1) printf ' This guard has weighed 1 repository ever.' ;;
@@ -231,8 +249,60 @@ case "$head_time" in
     say_and_allow "bundle-budget: could not read HEAD's commit time, so whether the build is fresh is unknown and the bundle was not judged." ;;
 esac
 
-out="$(python3 "$HOOK_DIR/lib/bundle-budget.py" --repo "$repo_dir" --head-time "$head_time" \
-  --remote "$remote" --state-dir "$state_dir" $accept 2>&1)"; rc=$?
+# One weighing of one folder. Sets W_RC and W_OUT. $2 is the folder as git names it from the top,
+# empty for the top itself: a folder below the top is judged against a record of its own.
+weigh(){  # $1 = folder, $2 = its name from the top
+  W_OUT="$(python3 "$HOOK_DIR/lib/bundle-budget.py" --repo "$1" --part "$2" --head-time "$head_time" \
+    --remote "$remote" --state-dir "$state_dir" $accept 2>&1)"; W_RC=$?
+}
+# What one weighing said, as a line for a push that is allowed.
+weighed_line(){  # $1 = its exit code, $2 = what it printed
+  case "$1" in
+    0|2|4) printf '%s' "${2:-bundle-budget: the bundle was not weighed.}" ;;
+    *) printf 'bundle-budget: the measurer could not run (exit %s), so the bundle was not judged. It said: %s' "$1" "${2:-nothing}" ;;
+  esac
+}
+
+# The folder the push was typed in, as git names it from the top: empty at the top itself, where
+# there is one folder and one weighing.
+sub="$(ps_folder_from_top "$run_dir")" || {
+  # No name is also the answer for the top, so going on would weigh the top alone and say nothing
+  # about the folder the push was typed in. Refused before anything is weighed or recorded.
+  echo "PUSH BLOCKED: check-bundle-budget.sh could not go back to $run_dir, the folder this push was typed in, so a build there was not weighed. A push it cannot judge is not let through as clean." >&2
+  echo "Nothing here is a finding about your change, and nothing was recorded. Push again from a folder that still exists." >&2
+  echo "OVERRIDE, this one push, recording nothing: SKIP_BUNDLE_BUDGET_CHECK=1 <your original git push command>" >&2
+  exit 2
+}
+if [ -z "$sub" ]; then
+  weigh "$top" ""
+  out="$W_OUT"; rc="$W_RC"
+else
+  # Typed in a subfolder, the push is weighed in both places: the top, where an app at the top
+  # builds, and the typed folder, where an app in a subfolder builds. Refused when either grew
+  # past its margin, and each is said under the folder its paths are written from. The typed
+  # folder goes first: with no record of its own yet it reads the repository's one record, which
+  # the top's weighing may move.
+  weigh "$run_dir" "$sub"
+  s_rc="$W_RC"; s_out="$W_OUT"
+  weigh "$top" ""
+  t_rc="$W_RC"; t_out="$W_OUT"
+  if [ "$t_rc" -eq 2 ]; then t_part="At the top of the repository:
+$t_out"
+  else t_part="At the top of the repository: $(weighed_line "$t_rc" "$t_out")"; fi
+  if [ "$s_rc" -eq 2 ]; then s_part="In $sub, the folder this push was typed in (each path below is written from $sub):
+$s_out"
+  else s_part="In $sub, the folder this push was typed in: $(weighed_line "$s_rc" "$s_out")"; fi
+  if [ "$t_rc" -eq 2 ] || [ "$s_rc" -eq 2 ]; then
+    rc=2; out="$t_part
+
+$s_part"
+  else
+    # Weighed when either was; otherwise neither reached a verdict, which carries the lifetime count.
+    if [ "$t_rc" -eq 0 ] || [ "$s_rc" -eq 0 ]; then rc=0; else rc=4; fi
+    out="$t_part
+$s_part"
+  fi
+fi
 
 case "$rc" in
   0)

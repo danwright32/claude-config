@@ -44,15 +44,16 @@ As a command:
       `read<TAB>cutCall=N cutCheck=N cutOwn=N watchesOnly=N none-of-them=N`, the tool hooks it read by
       the catch each ends in. Given mod-kit's hold.ts, the copy a catch imports from must match it
       byte for byte. Exit 1 when any hook is named. tools/check-mod-guard-catch.sh is its caller.
-      A hook at a turn's end, a subagent's end, a permission prompt or a refused permission whose
-      own lines can refuse is named the same way when it ends in neither a catch through
+      A hook before a tool call (classic.PreToolUse), at a submitted message, a turn's end, a
+      subagent's end, a permission prompt or a refused permission whose own lines can refuse is
+      named the same way when it ends in neither a catch through
       neverThrows nor the declared pass of mod-kit's hooks/cutpass.ts. One the owed list
-      (CATCH_OWED) excuses is printed as `owed<TAB><event><TAB><issue>`, a fault of that list as
-      `list<TAB><why>`, and before the last line always
-      `other<TAB>own=N pass=N owed=N none=N`, those hooks by what each ends in.
+      (CATCH_OWED, which holds no entry) would excuse is printed as
+      `owed<TAB><event><TAB><issue>`, a fault of that list as `list<TAB><why>`, and before the
+      last line always `other<TAB>own=N pass=N owed=N none=N`, those hooks by what each ends in.
   ts_source.py owed-list
       Prints CATCH_OWED whole, one entry per line as <mod><TAB><event><TAB><issue>, whichever mods
-      exist.
+      exist, then always a last line `entries<TAB>N`, how many it printed.
   ts_source.py uncounted-patterns <mod dir>
       Prints, one per line as <file>:<line><TAB><what>, each pattern run without counted() in a
       file of the mod that imports it (#3924), then always a last line `counted<TAB><files>`, the
@@ -913,31 +914,31 @@ REFUSES = re.compile(r"\bdeny\s*:|\bdecision\s*:|\{\s*(?:deny|decision)\s*[,}]")
 # The name as the kit file exports it: `x as cutCall` brings something else in under the kit's name.
 KIT_NAME_IMPORT = r"import\s*\{(?:[^}]*,)?\s*%s\s*(?:,[^}]*)?\}\s*from\s*['\"]\./mod-kit/%s(?:\.ts)?['\"]"
 
-# A hook on an event that is not a tool call can refuse too (#3655): a turn's end and a subagent's
-# end (a block), a permission prompt (a decision), a refused permission (its retry). Cut or thrown
-# with no catch it is skipped, and what it would have refused goes on with nothing said. So one
-# whose own lines can refuse ends in a catch of the mod's own answered through neverThrows, or in
+# A hook on an event that is not a tool call can refuse too (#3655, #4043): the classic check before
+# a tool call (a deny or an ask), a submitted message (a block), a turn's end and a subagent's end
+# (a block), a permission prompt (a decision), a refused permission (its retry). Cut or thrown with
+# no catch it is skipped, and what it would have refused goes on with nothing said. So one whose
+# own lines can refuse ends in a catch of the mod's own answered through neverThrows, or in
 # cutPasses, the declared pass of mod-kit's hooks/cutpass.ts. One whose lines never refuse needs no
 # catch; a catch it keeps all the same must still be one of those two or watchesOnly.
-# What OTHER_REFUSES cannot see: a refusal made in a function the hook calls, one under a computed
+# What OTHER_REFUSES and PRE_TOOL_REFUSES cannot see: a refusal made in a function the hook calls, one under a computed
 # key ({ ['block']: ... }), and one assigned to a property (r.block = ...). Each reads as a hook
 # that never refuses.
-OTHER_EVENTS = ("classic.Stop", "classic.SubagentStop", "classic.PermissionRequest", "classic.PermissionDenied")
+OTHER_EVENTS = ("classic.PreToolUse", "classic.UserPromptSubmit", "classic.Stop", "classic.SubagentStop", "classic.PermissionRequest", "classic.PermissionDenied")
 _REFUSING_KEY = r"(?:block|decision|retry|preventContinuation)"
 OTHER_REFUSES = re.compile(r"\b%s\s*:|[{,]\s*%s\s*[,}]" % (_REFUSING_KEY, _REFUSING_KEY))
+# classic.PreToolUse answers in the tool.call shape, so a deny or an ask refuses there too.
+_PRE_TOOL_KEY = r"(?:block|decision|retry|preventContinuation|deny|ask)"
+PRE_TOOL_REFUSES = re.compile(r"\b%s\s*:|[{,]\s*%s\s*[,}]" % (_PRE_TOOL_KEY, _PRE_TOOL_KEY))
 CATCH_OWN = re.compile(r"\s*(?:async\s+)?\(\s*\$\s*,\s*e\s*,\s*next\s*\)\s*=>\s*(?:next\s*\.\s*called\s*\?\s*next\s*\(\s*e\s*\)\s*:\s*)?neverThrows\s*\(")
 CATCH_PASS = re.compile(r"\s*\(\s*\)\s*=>\s*cutPasses\s*(\()")
-# The hooks owed such a catch: (mod, event, issue). Each excuses ONE hook of that mod on that event
-# that can refuse and has no catch. An entry whose hook ends in a catch, or that names no such hook,
-# fails the mod, so this can only shrink. tests/test-mod-guard-catch.sh holds both, and holds which
-# entries the list may carry (the ones it was written with, each naming a mod in the mods folder),
-# which a run cannot: it reads the list one mod at a time.
-CATCH_OWED = (
-    ("manual-steps", "classic.Stop", "#3655"),
-    ("scope-modes", "classic.PermissionDenied", "#3655"),
-    ("scope-modes", "classic.PermissionRequest", "#3655"),
-    ("scope-modes", "classic.Stop", "#3655"),
-)
+# The hooks owed such a catch: (mod, event, issue). It holds none, and
+# tests/test-mod-guard-catch.sh holds it empty: an entry is an exemption from the rule above, so a
+# new one is Dan's to sign off there first. An entry excuses ONE hook of that mod on that event that
+# can refuse and has no catch; one whose hook ends in a catch, or that names no such hook, fails the
+# mod. That suite holds both on a copy of this file with entries planted in the line below, which
+# it finds by its exact text.
+CATCH_OWED = ()
 
 
 def _same_bytes(a, b):
@@ -977,14 +978,14 @@ def _other_hook(text, code, raw_kinds, jsx, path, m, event, kit_hold):
         span = function_code(code, handler.group(1), raw_kinds)
         if span is None:
             return None, f"the {event} hook's function could not be found to read, so whether it can refuse is not known"
-    refuses = bool(OTHER_REFUSES.search(span))
+    refuses = bool((PRE_TOOL_REFUSES if event == "classic.PreToolUse" else OTHER_REFUSES).search(span))
     caught = CATCH_OPEN.match(code, end)
     if not caught:
         return ("bare" if refuses else "watch"), None
     passed = CATCH_PASS.match(code, caught.end())
     if CATCH_WATCH.match(code, caught.end()):
         if refuses:
-            return None, f"the {event} hook is declared watchesOnly and its own lines can refuse (a block, a decision, a retry): end it in a catch of its own answered through neverThrows, or in .catch(() => cutPasses('why'))"
+            return None, f"the {event} hook is declared watchesOnly and its own lines can refuse ({'a deny or an ask' if event == 'classic.PreToolUse' else 'a block, a decision, a retry'}): end it in a catch of its own answered through neverThrows, or in .catch(() => cutPasses('why'))"
         name, kit_file, kind = "watchesOnly", "hold", "watch"
     elif CATCH_OWN.match(code, caught.end()):
         name, kit_file, kind = "neverThrows", "hold", "own"
@@ -1238,8 +1239,12 @@ if __name__ == "__main__":
         sys.exit(1 if found else 0)
     if len(sys.argv) == 2 and sys.argv[1] == "owed-list":
         # The whole list, whichever mods are in the folder a run reads: `mod<TAB>event<TAB>issue`.
-        # tests/test-mod-guard-catch.sh holds which entries it may carry.
-        print("\n".join(f"{name}\t{event}\t{issue}" for name, event, issue in CATCH_OWED))
+        # tests/test-mod-guard-catch.sh holds that it carries none. An empty list prints nothing,
+        # and the last line says how many entries were printed, so nothing printed is never read
+        # as an empty list (`entries<TAB>0`).
+        for name, event, issue in CATCH_OWED:
+            print(f"{name}\t{event}\t{issue}")
+        print(f"entries\t{len(CATCH_OWED)}")
         sys.exit(0)
     if len(sys.argv) == 4 and sys.argv[1] == "strip-hooks":
         sys.exit(strip_hooks(sys.argv[2], sys.argv[3]))

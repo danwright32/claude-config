@@ -44,6 +44,18 @@ baseline records the reason each surviving one was accepted (L233).
 A RATCHET rather than a gate on the whole backlog: the count may not grow, and a count that is no
 longer real has to come down, or a number nobody has to tighten becomes a permanent allowance
 (L182).
+
+A SECOND RULE, read from the same functions in the same pass (claude-config#3943): a function that
+sets a locale (LC_ALL, LC_CTYPE, LANG or another LC_ name) with `local`, `declare` or `typeset`
+and no -x, and then runs a program whose reading of text depends on it (paste, grep, sed, awk,
+sort, tr, python3 and the rest of LOCALE_PROGRAMS). That copy is not exported, so the program
+never sees it, and where the caller's locale comes from LANG, as in a Mac's Terminal, the program
+still reads in UTF-8 and stops at a byte that is not valid there. bash's own `=~`, `case` and
+printf read the shell's copy, so a function running none of those programs (payload_match, for
+one) is right as it is and is not reported. A program given the locale by its own prefix or by
+env, one run before the declaration, and the locale exported after it are not findings either.
+This rule has no baseline: any finding fails the scan, and the count is said on every run.
+What it cannot see: a program reached through a variable, another function, or a script it runs.
 """
 import argparse
 import importlib.util
@@ -85,6 +97,14 @@ CLOSES = set(OPENS.values())
 # An assignment word's name, as the shell allows it: `n=`, `n+=`, `arr[i]=`, `arr[i]+=`. The value
 # after it is read by shell-words split(), which knows quotes and $( ) nesting but takes only `n=`.
 ASSIGN_WORD = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)(\[[^]]*\])?\+?=")
+# The second rule (claude-config#3943): the names that set a locale, and the programs whose reading
+# of text depends on it. Words in front of a program that run it with the same environment are
+# looked past; env is read on its own, since it can set or clear the locale itself.
+LOCALE_NAME = re.compile(r"^(LC_[A-Z]+|LANG|LANGUAGE)$")
+LOCALE_PROGRAMS = {"awk", "gawk", "mawk", "nawk", "sed", "gsed", "grep", "egrep", "fgrep", "ggrep",
+                   "paste", "sort", "tr", "cut", "uniq", "wc", "comm", "join", "fold", "fmt",
+                   "column", "expand", "unexpand", "rev", "iconv", "python", "python3", "perl"}
+PASS_THROUGH = {"command", "exec", "nice", "nohup", "xargs"}
 
 
 def assigned_names(text):
@@ -232,6 +252,78 @@ def functions_in(lines):
     return out
 
 
+def locale_program(words):
+    """The program in LOCALE_PROGRAMS one simple command's words run without giving it a locale of
+    its own, or "". A prefix assignment or env setting a locale name gives it one, and so does env
+    -i, which clears the locale. command -v or -V only looks the program up and runs nothing.
+    """
+    i, given = 0, False
+    while i < len(words) and ASSIGN_WORD.match(words[i]):
+        given = given or bool(LOCALE_NAME.match(ASSIGN_WORD.match(words[i]).group(1)))
+        i += 1
+    while i < len(words) and (words[i] in PASS_THROUGH or words[i] == "env"):
+        wrapper = words[i]
+        i += 1
+        while i < len(words) and (words[i].startswith("-") or (wrapper == "env" and ASSIGN_WORD.match(words[i]))):
+            w = words[i]
+            if wrapper == "command" and not w.startswith("--") and ("v" in w[1:] or "V" in w[1:]):
+                return ""
+            if wrapper == "env" and ASSIGN_WORD.match(w):
+                given = given or bool(LOCALE_NAME.match(ASSIGN_WORD.match(w).group(1)))
+            elif wrapper == "env" and (w == "-" or (not w.startswith("--") and "i" in w[1:]) or w == "--ignore-environment"):
+                given = True
+            elif wrapper == "env" and w in ("-u", "-C", "-S", "-P"):
+                i += 1
+            i += 1
+    if given or i >= len(words):
+        return ""
+    prog = words[i].rsplit("/", 1)[-1]
+    return prog if prog in LOCALE_PROGRAMS else ""
+
+
+def locale_leak(cmds, parts):
+    """-> (locale name, program) for the first program in LOCALE_PROGRAMS a function body runs while
+    a locale it set with local, declare or typeset and no -x is in force, or None (claude-config#3943).
+
+    A declaration counts when it is not inside a substitution or a ( ) group, is not itself a member
+    of a pipeline and is not sent to the background. Unlike function_globals, this keeps no frame for
+    a compound command, so a declaration inside a brace group, loop or if that is itself piped or
+    backgrounded is still counted; that can add a finding, never hide one. A program counts wherever
+    it runs, a pipeline or a substitution included, since neither gets a copy that was never
+    exported. export, or unset, of the name ends it being in force.
+    """
+    unexported = []
+    piped = False
+    for (_, text), p in zip(cmds, parts):
+        in_pipeline, piped = piped or p["how"] == "|", p["how"] == "|"
+        words = command_words(text)
+        if not words:
+            continue
+        here = len(p["scope"]) == 1 and not in_pipeline and p["how"] != "&"
+        if here and words[0] in ("local", "declare", "typeset"):
+            exported = any(w.startswith("-") and "x" in w[1:] for w in words[1:])
+            for w in words[1:]:
+                m = re.match(r"[A-Za-z_][A-Za-z0-9_]*", w)
+                if w.startswith("-") or not m or not LOCALE_NAME.match(m.group(0)):
+                    continue
+                if m.group(0) in unexported:
+                    unexported.remove(m.group(0))
+                if not exported:
+                    unexported.append(m.group(0))
+            continue
+        if here and words[0] in ("export", "unset") and "-n" not in words[1:]:
+            for w in words[1:]:
+                m = re.match(r"[A-Za-z_][A-Za-z0-9_]*", w)
+                if m and m.group(0) in unexported:
+                    unexported.remove(m.group(0))
+            continue
+        if unexported:
+            prog = locale_program(words)
+            if prog:
+                return unexported[0], prog
+    return None
+
+
 def unreadable_reason(e, body, at):
     """What the reader could not close in a function body defined on line `at`, in words."""
     if e.at is None:
@@ -240,9 +332,10 @@ def unreadable_reason(e, body, at):
 
 
 def function_globals(lines):
-    """-> [(name, first line, the names it sets without declaring them, why it was unreadable)], one
-    for every function. A function whose body shell-words cannot read has None for its names and the
-    reader's reason beside it, so the caller can say so; every other has None for the reason.
+    """-> [(name, first line, the names it sets without declaring them, why it was unreadable, its
+    locale leak)], one for every function. A function whose body shell-words cannot read has None
+    for its names and the reader's reason beside it, so the caller can say so; every other has None
+    for the reason. The locale leak is what locale_leak finds in the same commands, or None.
 
     Every simple command of the body is read by shell-words commands() (claude-config#2076), the
     one reading of a command the gates share, which knows quotes, $( ) nesting, comments and
@@ -267,7 +360,7 @@ def function_globals(lines):
         try:
             cmds = commands(body, parts=parts)
         except Unreadable as e:
-            out.append((name, at, None, unreadable_reason(e, body, at)))
+            out.append((name, at, None, unreadable_reason(e, body, at), None))
             continue
         # One entry for this shell and one for each compound command open around the command being
         # read, innermost last (claude-config#2083). What a compound's commands declare and set is
@@ -313,7 +406,7 @@ def function_globals(lines):
             if not f["piped"]:
                 frames[-1]["declared"] |= f["declared"]
                 frames[-1]["globals"] |= f["globals"]
-        out.append((name, at, frames[0]["globals"], None))
+        out.append((name, at, frames[0]["globals"], None, locale_leak(cmds, parts)))
     return out
 
 
@@ -326,11 +419,14 @@ def scan_file(path):
         # feeds is the whole verdict (L10, L11, L215). Reported and counted as a finding, so a
         # tree that has become unreadable fails rather than quietly shrinking what is scanned.
         print("  %s: could not be read (%s), so nothing in it was judged" % (path, e), file=sys.stderr)
-        return 0, [(0, "UNREADABLE", ["the file could not be read"])], []
+        return 0, [(0, "UNREADABLE", ["the file could not be read"])], [], []
     considered = 0
+    leaks = []
     found = []
     unread = []
-    for name, at, globals_set, why in function_globals(lines):
+    for name, at, globals_set, why, leak in function_globals(lines):
+        if leak is not None:
+            leaks.append((at, name) + leak)
         if why is not None:
             unread.append((at, name, why))
             continue
@@ -347,7 +443,7 @@ def scan_file(path):
                     if re.search(r"\$\([^)]*\b" + word + r"\b", l) or re.search(r"`[^`]*\b" + word + r"\b", l)]
         if len(captured) == len(calls):
             found.append((at, name, sorted(globals_set)))
-    return considered, found, unread
+    return considered, found, unread, leaks
 
 
 def main():
@@ -389,10 +485,12 @@ def main():
     now = {}
     detail = {}
     unread = []
+    leaks = []
     for f in files:
-        c, found, cannot = scan_file(f)
+        c, found, cannot, leaked = scan_file(f)
         considered += c
         rel = os.path.relpath(f, keyed_from).replace(os.sep, "/")
+        leaks.extend((rel,) + one for one in leaked)
         if found:
             now[rel] = len(found)
             detail[rel] = found
@@ -424,6 +522,11 @@ def main():
              ":" if unread else "."))
     for rel, at, name, why in unread:
         print("  %s:%d  %s: %s" % (rel, at, name, why))
+    # The second rule's count is said on every run, zero too (claude-config#3943).
+    print("scan-subshell-globals: %d locale(s) set in a function with local and no -x, before a "
+          "program it runs that never sees it%s" % (len(leaks), ":" if leaks else "."))
+    for rel, at, name, locale, prog in leaks:
+        print("  %s:%d  %s sets %s with local and no -x, then runs %s" % (rel, at, name, locale, prog))
 
     base, outside = ratchet.within(base, root, keyed_from)
     if outside:
@@ -444,6 +547,11 @@ def main():
               "stale. Lower it in the same change.")
         for r, b, c in stale:
             print("  %s: %d, baseline says %d" % (r, c, b))
+        rc = 1
+    if leaks:
+        print("\nFAIL: a function sets a locale for the programs it runs with local and no -x. That "
+              "copy is not exported, so where the caller's locale comes from LANG the programs still "
+              "read in UTF-8 and stop at a byte that is not valid there. Write local -x instead.")
         rc = 1
     if rc == 0:
         print("scan-subshell-globals: every finding is one the baseline already records.")

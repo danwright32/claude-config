@@ -235,7 +235,7 @@ console.log(JSON.stringify({
   removedFound: loopRead.removedFound,
   border: real('goal-box', 'box.ts', "border: 'success'", "border: 'warning'"),
   frame: real('scope-modes', 'away.ts', "slot: 'held', frame: { kind: 'box' }", "slot: 'held', frame: { kind: 'left-rule' }"),
-  colour: real('handoff', 'handoff.ts', "color: 'warning', bold: true }, { text: input.title }", "color: 'error', bold: true }, { text: input.title }"),
+  colour: real('handoff', 'handoff.ts', "color: 'warning', bold: true, whole: true }, { text: input.title }", "color: 'error', bold: true, whole: true }, { text: input.title }"),
 }))
 console.log(JSON.stringify({
   divider: once(each) ? drawsChange(files, 'card.ts', card, card.replace(each, `${each}    if (i > 1) lines.push({ divider: true })\n`)) : 'missing',

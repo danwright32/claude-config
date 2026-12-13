@@ -14,25 +14,37 @@
 # Claude Code's own temp folder, claude-<uid>, is the claude-temp kind's and is not counted here, and
 # entries under other names are the temp-leftovers kind's, apart from macOS's own (com.apple.* and
 # TemporaryItems), which no kind counts. Which folder is the user temp folder
-# is dcs_user_temp's answer (scan-lib.sh); when it is not known, the kind is unmeasured.
+# is dcs_user_temp's answer (scan-lib.sh); when it is not known, the kind is unmeasured. Its size
+# call (#3235) sizes the same entries.
+# claude-share: counted
 set -uo pipefail
 HERE="${BASH_SOURCE[0]%/*}"; [ "$HERE" != "${BASH_SOURCE[0]}" ] || HERE=.
 . "$HERE/../scan-lib.sh" || { echo "unmeasured: scan-lib.sh is missing beside the categories folder"; exit 0; }
 
-do_scan() {
+# The Claude named entries into ut.paths, one per line, the scan and the size call alike. Sets
+# UT, and DCS_UT_WHY when the folder is not known.
+ut_paths() {
+  local e
   dcs_user_temp
   UT="$DCS_UT"
-  if [ -n "$DCS_UT_WHY" ]; then dcs_status "unmeasured: $DCS_UT_WHY"; return 0; fi
-  local e n=0 oldest="" m
   : > "$DCS_WORK/ut.paths"
+  [ -z "$DCS_UT_WHY" ] || return 0
   for e in "$UT"/claude* "$UT"/.claude*; do
     [ -e "$e" ] || [ -L "$e" ] || continue
     [ "${e##*/}" = "claude-$DCS_UID" ] && continue
     printf '%s\n' "$e" >> "$DCS_WORK/ut.paths"
+  done
+}
+
+do_scan() {
+  ut_paths
+  if [ -n "$DCS_UT_WHY" ]; then dcs_status "unmeasured: $DCS_UT_WHY"; return 0; fi
+  local e n=0 oldest="" m
+  while IFS= read -r e; do
     n=$((n + 1))
     m="$(dcs_mtime "$e")"
     [ -n "$m" ] && { [ -z "$oldest" ] || [ "$m" -lt "$oldest" ]; } && oldest="$m"
-  done
+  done < "$DCS_WORK/ut.paths"
   [ "$n" -gt 0 ] || return 0
   dcs_measure "$DCS_WORK/ut.paths" > "$DCS_WORK/ut.sized"
   local p kib size ident total=0 short=""
@@ -46,5 +58,8 @@ do_scan() {
 case "${1:-}" in
   scan) do_scan ;;
   judge) echo "not offerable: the user temp folder's Claude named entries are working files of hooks and test runs, read by the run that made them, so none is offered" ;;
-  *) echo "usage: claude-user-temp.sh scan | claude-user-temp.sh judge <target>" >&2; exit 2 ;;
+  size) ut_paths
+        if [ -n "$DCS_UT_WHY" ]; then dcs_status "unmeasured: $DCS_UT_WHY"
+        else dcs_size "$DCS_WORK/ut.paths" "the Claude named entries in the user temp folder, $UT"; fi ;;
+  *) echo "usage: claude-user-temp.sh scan | claude-user-temp.sh judge <target> | claude-user-temp.sh size" >&2; exit 2 ;;
 esac

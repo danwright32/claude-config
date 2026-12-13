@@ -53,8 +53,13 @@ SESSION="sess-one"
 NOW=1795620000   # a fixed instant: every time below is this plus or minus seconds
 # The world a case stands in: fixture <name> then lines on stdin, each one of
 #   proc <pid> <ppid> <pgid> <started, seconds from NOW> <command...>
-#   mark <session> <pid> <made, seconds from NOW>          a shell that recorded itself
+#   mark <session> <pid> <made, seconds from NOW> [command...]   a shell that recorded itself: with a
+#        command, its marker holds the start string of a Bash tool shell running that command; with
+#        none it is empty, as a time limit runner's is and as every shell's was before commands
+#        were recorded
+#   raw  <session> <pid> <made> <text...>                  a marker holding that text and nothing else
 #   bash <agent file> <tool id> <began> <ended or -> <command...>   a Bash call in a transcript
+#   hook <agent file> <tool id> <at> <command...>          a hook rewrote that call to this command
 fixture() {
   local name="$1"
   mkdir -p "$WORK/$name"
@@ -62,6 +67,15 @@ fixture() {
 import json, os, sys, time
 out, root, now = sys.argv[1], sys.argv[2], int(sys.argv[3])
 iso = lambda t: time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(t)) + ".%03dZ" % int((t % 1) * 1000)
+# The shape of a start string a real Bash tool shell recorded (Claude Code 2.1.337, zsh): the
+# snapshot, the env file lines, the options, then the command as one quoted word after eval.
+START = ("source /a-home/.claude/shell-snapshots/snapshot-zsh-1796443211867-ygiq4m.sh 2>/dev/null || true"
+         " && export PATH=\"/a-home/.claude/hooks/bin:$PATH\"\n"
+         "{ \\builtin printf \x27%%s\x27 \"${ZSH_EXECUTION_STRING-}${BASH_EXECUTION_STRING-}\" >| \x27/marks/sess/\x27$$; } 2>/dev/null\n"
+         ": && \\builtin setopt NO_EXTENDED_GLOB NO_BARE_GLOB_QUAL NO_BRACE_CCL NO_MAGIC_EQUAL_SUBST NO_RC_QUOTES NO_EQUALS 2>/dev/null || true"
+         " && { \\builtin unalias -- \x27which\x27; \\builtin unset -f -- \x27which\x27; } >/dev/null 2>&1 || true"
+         " && eval %s < /dev/null && pwd -P >| /tmp/claude-5828-cwd")
+quoted = lambda c: "\x27" + c.replace("\x27", "\x27\"\x27\"\x27") + "\x27"
 table, scripts = [], {}
 for line in sys.stdin:
     w = line.split()
@@ -70,11 +84,13 @@ for line in sys.stdin:
     if w[0] == "proc":
         started = time.strftime("%a %b %e %H:%M:%S %Y", time.localtime(now + float(w[4])))
         table.append("%5s %5s %5s %s %s" % (w[1], w[2], w[3], started, " ".join(w[5:])))
-    elif w[0] == "mark":
+    elif w[0] in ("mark", "raw"):
         d = os.path.join(root, w[1])
         os.makedirs(d, exist_ok=True)
         p = os.path.join(d, w[2])
-        open(p, "w").close()
+        text = " ".join(w[4:])
+        with open(p, "w", encoding="utf-8", errors="replace") as f:
+            f.write(START % quoted(text) if text and w[0] == "mark" else text)
         os.utime(p, (now + float(w[3]), now + float(w[3])))
     elif w[0] == "bash":
         rows = scripts.setdefault(w[1], [])
@@ -83,6 +99,12 @@ for line in sys.stdin:
         if w[4] != "-":
             rows.append({"type": "user", "timestamp": iso(now + float(w[4])), "message": {"content": [
                 {"type": "tool_result", "tool_use_id": w[2], "content": "ok"}]}})
+    elif w[0] == "hook":
+        said = json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "updatedInput": {
+            "command": " ".join(w[4:]), "description": "x"}}}, indent=2)
+        scripts.setdefault(w[1], []).append({"type": "attachment", "timestamp": iso(now + float(w[3])), "attachment": {
+            "type": "hook_success", "hookName": "PreToolUse:Bash", "toolUseID": w[2], "hookEvent": "PreToolUse",
+            "content": "", "stdout": said, "stderr": "", "exitCode": 0, "command": "command hook 1", "durationMs": 249}})
 open(os.path.join(out, "ps.txt"), "w").write("\n".join(table) + "\n")
 for name, rows in scripts.items():
     with open(os.path.join(out, name), "w") as f:
@@ -123,15 +145,43 @@ printf '{"session_id":"%s","hook_event_name":"SessionStart"}' "$SESSION" | env C
 [ "$(wc -l < "$ENVF" | tr -d ' ')" = 1 ] && check "a second SessionStart of the same session adds no second copy of the line" ok || check "a second SessionStart of the same session adds no second copy of the line" "$(wc -l < "$ENVF") lines"
 for sh in /bin/bash /bin/zsh; do
   [ -x "$sh" ] || { echo "SUITE-PART-UNMEASURED the marker line in $sh, because $sh is not on this machine"; continue; }
-  # As Claude Code runs it: the env file's lines, then a line that starts a new list, then the command.
-  got="$("$sh" -c "set -o noclobber
+  # As Claude Code runs it: the env file's lines, then a line that starts a new list, then the
+  # command as one quoted word after eval, then the line that records the working folder.
+  whole="set -o noclobber
 $(cat "$ENVF")
-: && echo \"ran as \$\$\"" 2>&1)"
+: && eval 'echo \"it'\"'\"'s ran as \$\$\"' < /dev/null && pwd -P >| $WORK/cwd-of-$$"
+  got="$("$sh" -c "$whole" 2>&1)"
   pid="${got##*ran as }"
-  has "$sh: the command after the line still runs, and the line prints nothing" "$got" '^ran as [0-9]+$'
+  has "$sh: the command after the line still runs, and the line prints nothing" "$got" '^it.s ran as [0-9]+$'
   [ -e "$ROOT/$SESSION/$pid" ] && check "$sh: the shell left a marker named for its own process id" ok || check "$sh: the shell left a marker named for its own process id" "no $ROOT/$SESSION/$pid; got: $got"
-  [ ! -s "$ROOT/$SESSION/$pid" ] && check "$sh: the marker is an empty file" ok || check "$sh: the marker is an empty file" "it holds data"
+  [ "$(cat "$ROOT/$SESSION/$pid" 2>/dev/null)" = "$whole" ] && check "$sh: the marker holds the string the shell was started with, whole" ok \
+    || check "$sh: the marker holds the string the shell was started with, whole" "it holds: $(head -c 300 "$ROOT/$SESSION/$pid" 2>/dev/null)"
+  ran="$(python3 "$READER" ran "$ROOT/$SESSION/$pid" 2>&1)"
+  [ "$ran" = "echo \"it's ran as \$\$\"" ] && check "$sh: and the reader reads the command back from it, quotes and all" ok \
+    || check "$sh: and the reader reads the command back from it, quotes and all" "it read: $ran"
 done
+# Each marker holds a command, so a marker folder that was already there, open to others, is closed.
+mkdir -p "$ROOT/sess-loose"; chmod 755 "$ROOT/sess-loose"
+printf '{"session_id":"sess-loose","hook_event_name":"SessionStart"}' | env CLAUDE_ENV_FILE="$WORK/envfile-loose" AGENT_LEFTOVERS_ROOT="$ROOT" bash "$MARK" >/dev/null 2>&1
+mode="$(python3 -c 'import os, sys; print("%o" % (os.stat(sys.argv[1]).st_mode & 0o777))' "$ROOT/sess-loose")"
+[ "$mode" = 700 ] && check "a marker folder already there and open to others is kept to this user alone" ok || check "a marker folder already there and open to others is kept to this user alone" "mode $mode"
+# A session open when commands began to be recorded has the older line, which made an empty file,
+# and gets this one after it at its next SessionStart.
+ENVO="$WORK/envfile-older"
+printf "{ : >| '%s/'\$\$; } 2>/dev/null\n" "$ROOT/$SESSION" > "$ENVO"
+printf '{"session_id":"%s","hook_event_name":"SessionStart"}' "$SESSION" | env CLAUDE_ENV_FILE="$ENVO" AGENT_LEFTOVERS_ROOT="$ROOT" bash "$MARK" >/dev/null 2>&1
+[ "$(wc -l < "$ENVO" | tr -d ' ')" = 2 ] && check "an env file holding the older line gets this one after it" ok || check "an env file holding the older line gets this one after it" "$(cat "$ENVO")"
+for sh in /bin/bash /bin/zsh; do
+  [ -x "$sh" ] || continue
+  got="$("$sh" -c "$(cat "$ENVO")
+: && eval 'echo after-both \$\$' < /dev/null" 2>&1)"
+  ran="$(python3 "$READER" ran "$ROOT/$SESSION/${got##* }" 2>&1)"
+  [ "$ran" = 'echo after-both $$' ] && check "$sh: with both lines the marker still holds the command" ok || check "$sh: with both lines the marker still holds the command" "got: $got; read: $ran"
+done
+: > "$WORK/empty-marker"
+ran="$(python3 "$READER" ran "$WORK/empty-marker" 2>&1)"; rc=$?
+[ "$rc" -eq 1 ] && [ -z "$ran" ] && check "the reader reads no command from an empty marker, and says so by its exit" ok \
+  || check "the reader reads no command from an empty marker, and says so by its exit" "rc=$rc out=$ran"
 mv "$ROOT/$SESSION" "$ROOT/$SESSION.away" 2>/dev/null
 for sh in /bin/bash /bin/zsh; do
   [ -x "$sh" ] || continue
@@ -172,10 +222,10 @@ proc 8101 1 8100 -99 sleep 999
 proc 9001 1 9000 -50 sleep 555
 proc 7400 2068 7400 -20 /bin/zsh -c still-running-call
 proc 7401 7400 7400 -19 sleep 30
-mark sess-one 7318 -99.6
-mark sess-one 9000 -50.5
-mark sess-one 7400 -20.2
-mark sess-other 8100 -99.5
+mark sess-one 7318 -99.6 python3 harness.py --all
+mark sess-one 9000 -50.5 nohup sleep 555
+mark sess-one 7400 -20.2 sleep 30
+mark sess-other 8100 -99.5 python3 other-harness.py
 bash a1.jsonl t1 -100 -90 python3 harness.py --all
 bash a1.jsonl t2 -21 - sleep 30
 bash a2.jsonl t3 -51 -49 nohup sleep 555
@@ -212,7 +262,7 @@ silent "and the stop after it says nothing more of processes the report named" "
 echo "an agent that neither stops them nor names them is let through, and it is said"
 fixture two <<'EOF'
 proc 7322 1 7318 -99 sleep 240
-mark sess-one 7318 -99.6
+mark sess-one 7318 -99.6 python3 harness.py
 bash b1.jsonl t1 -100 -90 python3 harness.py
 EOF
 gate two PreToolUse b1 "Done."; r1=$RC
@@ -236,7 +286,7 @@ said "and what the agent left is still said" "$OUT" 'pid 7322.*could not keep co
 echo "an agent that ends without handing back: the stop is never refused, and it is said once"
 fixture three <<'EOF'
 proc 7322 1 7318 -99 sleep 240
-mark sess-one 7318 -99.6
+mark sess-one 7318 -99.6 python3 harness.py
 bash c1.jsonl t1 -100 -90 python3 harness.py
 EOF
 gate three SubagentStop c1
@@ -249,7 +299,7 @@ echo "nothing left running is silence"
 fixture clean <<'EOF'
 proc 2068 727 2068 -5000 claude
 proc 8101 1 8100 -99 sleep 999
-mark sess-one 7318 -99.6
+mark sess-one 7318 -99.6 make test
 bash d1.jsonl t1 -100 -90 make test
 EOF
 gate clean PreToolUse d1 "Done."
@@ -263,7 +313,7 @@ echo "a process id used again is not taken for the shell that had it before"
 # and left a child. Its child started long after the agent's call ended, so it is not the agent's.
 fixture reuse <<'EOF'
 proc 7999 1 7318 -10 sleep 777
-mark sess-one 7318 -99.6
+mark sess-one 7318 -99.6 make test
 bash e1.jsonl t1 -100 -90 make test
 EOF
 gate reuse PreToolUse e1 "Done."
@@ -278,12 +328,12 @@ echo "a process settled once does not settle a later one given the same number"
 # one sample). That later child is j1's and unnamed, so it is said.
 fixture againa <<'EOF'
 proc 7650 1 7610 -99 sleep 240
-mark sess-one 7610 -99.6
+mark sess-one 7610 -99.6 python3 harness.py
 bash j1.jsonl t1 -100 -90 python3 harness.py
 EOF
 fixture againb <<'EOF'
 proc 7650 1 7620 -39 sleep 888
-mark sess-one 7620 -40.2
+mark sess-one 7620 -40.2 python3 second.py
 bash j1.jsonl t1 -100 -90 python3 harness.py
 bash j1.jsonl t2 -40 -30 python3 second.py
 EOF
@@ -294,20 +344,163 @@ gate againb PreToolUse j1 "Done."
 has "and the refusal names it with its own command" "$ERR" 'pid 7650.*sleep 888'
 
 echo "a process that could not be told is still said when the same hand back is refused"
-# Agent l1's call left 7710 (its own) and, in another shell of that call, 7730, which started after
-# the call ended. The refusal is about 7710 only, so 7730 must still be said at a later pass.
+# Agent l1's call left 7710 (its own) and, in a group a time limit runner recorded during that call,
+# 7730. The runner's marker holds no command, so nothing shows whose 7730 is. The refusal is about
+# 7710 only, so 7730 must still be said at a later pass.
 fixture mixed <<'EOF'
 proc 7710 1 7700 -99 sleep 240
 proc 7730 1 7720 -10 sleep 666
-mark sess-one 7700 -99.6
+mark sess-one 7700 -99.6 python3 mixed.py
 mark sess-one 7720 -95.2
-bash l1.jsonl t1 -100 -90 python3 harness.py
+bash l1.jsonl t1 -100 -90 python3 mixed.py
 EOF
 gate mixed PreToolUse l1 "Done."
 [ "$RC" -eq 2 ] && check "the hand back is refused over the agent's own process" ok || check "the hand back is refused over the agent's own process" "rc=$RC out=$OUT err=$ERR"
 gate mixed PreToolUse l1 "Done. pid 7710 stays on purpose: it serves the next step."
 [ "$RC" -eq 0 ] && check "the next hand back, naming it, goes through" ok || check "the next hand back, naming it, goes through" "rc=$RC err=$ERR"
 said "and says the process that could not be told, which the refusal left unsaid" "$OUT" '7730.*could not be told|could not be told.*7730'
+
+echo "two agents at once: a finishing agent is not blamed for what another agent's command started"
+# Builder m1's call ran from -100 to -90 in shell 8300. While it ran, reviewer m2's call started
+# shell 8200, whose long job runs on in that dead shell's group and is still in use (8210, 8211).
+# Both shells started inside m1's call, so the time cannot tell them apart (claude-config#4004);
+# each shell's own record of the command it was started to run can.
+fixture other <<'EOF'
+proc 8210 1 8200 -99 bash bar.sh
+proc 8211 1 8200 -60 bash bar.sh
+mark sess-one 8200 -99.5 ( while true; do bash bar.sh; done ) &
+mark sess-one 8300 -99.7 python3 build.py
+bash m1.jsonl t1 -100 -90 python3 build.py
+bash m2.jsonl t1 -99.8 -95 ( while true; do bash bar.sh; done ) &
+EOF
+gate other PreToolUse m1 "Done."
+[ "$RC" -eq 0 ] && check "the finishing agent's hand back is not refused over the other agent's processes" ok \
+  || check "the finishing agent's hand back is not refused over the other agent's processes" "rc=$RC err=$ERR"
+lacks "and they are not named to it or to Dan as its own, or at all" "$OUT$ERR" '8210|8211|bar\.sh'
+lacks "nor spooled against it" "$(spooled)" '8210|8211'
+gate other SubagentStop m1
+lacks "nor said at its stop" "$OUT$ERR" '8210|8211|bar\.sh'
+gate other PreToolUse m2 "Done."
+[ "$RC" -eq 2 ] && check "the agent whose command did start them is still refused at its own hand back (the control)" ok \
+  || check "the agent whose command did start them is still refused at its own hand back (the control)" "rc=$RC out=$OUT err=$ERR"
+has "and its refusal names them" "$ERR" 'pid 8210.*bash bar\.sh'
+has "with the command of its own that started them" "$ERR" 'while true; do bash bar\.sh; done'
+# The same two agents, where the finishing one did leave something of its own.
+fixture both <<'EOF'
+proc 8215 1 8205 -99 bash bar.sh
+proc 8315 1 8305 -98 sleep 240
+mark sess-one 8205 -99.5 bash bar.sh --loop
+mark sess-one 8305 -99.7 python3 build-both.py
+bash m3.jsonl t1 -100 -90 python3 build-both.py
+bash m4.jsonl t1 -99.8 -95 bash bar.sh --loop
+EOF
+gate both PreToolUse m3 "Done."
+[ "$RC" -eq 2 ] && check "its own leftover is still refused at its hand back" ok || check "its own leftover is still refused at its hand back" "rc=$RC out=$OUT err=$ERR"
+has "naming its own process" "$ERR" 'pid 8315.*sleep 240'
+lacks "and not the other agent's" "$ERR" '8215|bar\.sh'
+gate both PreToolUse m3 "Done. pid 8315 stays on purpose: it serves the next step."
+[ "$RC" -eq 0 ] && check "and a report naming its own process goes through" ok || check "and a report naming its own process goes through" "rc=$RC err=$ERR"
+silent "with nothing said of the other agent's" "$OUT$ERR"
+
+echo "a command a hook rewrote is still tied to the agent that asked for it"
+# The shell ran the rewritten command; the transcript holds the command as asked and, beside it, the
+# hook's answer naming the rewritten one.
+fixture rewritten <<'EOF'
+proc 8710 1 8700 -99 sleep 240
+mark sess-one 8700 -99.6 rtk ls -R /big
+bash r1.jsonl t1 -100 -90 ls -R /big
+hook r1.jsonl t1 -99.9 rtk ls -R /big
+EOF
+gate rewritten PreToolUse r1 "Done."
+[ "$RC" -eq 2 ] && check "the hand back is refused over a child of the rewritten command" ok || check "the hand back is refused over a child of the rewritten command" "rc=$RC out=$OUT err=$ERR"
+has "naming it" "$ERR" 'pid 8710'
+
+echo "a process nothing ties to the agent is said as unplaced, never as the agent's and never passed over"
+# n1's call was running when shells 8400 and 8450 started. 8400's marker holds no command, as every
+# shell's did before commands were recorded and as a time limit runner's does; 8450's holds text
+# that is no start string.
+fixture noproof <<'EOF'
+proc 8410 1 8400 -99 sleep 240
+proc 8460 1 8450 -98 sleep 241
+mark sess-one 8400 -99.6
+raw sess-one 8450 -98.6 this is no 'start string
+bash n1.jsonl t1 -100 -90 python3 noproof.py
+EOF
+gate noproof PreToolUse n1 "Done."
+[ "$RC" -eq 0 ] && check "the hand back is not refused over a process nothing ties to the agent" ok || check "the hand back is not refused over a process nothing ties to the agent" "rc=$RC err=$ERR"
+said "it is said as one that could not be placed, by process id" "$OUT" 'could not be placed.*pid 8410'
+said "and so is one whose marker holds text that is no start string" "$OUT" 'could not be placed.*pid 8460'
+said "with why: the shell recorded no command" "$OUT" 'recorded no command'
+lacks "never as one the agent left" "$OUT$ERR" 'agent n1 left|your commands started'
+has "and it is spooled for the orchestrating session's review, so it is not lost" "$(spooled)" '8410'
+gate noproof SubagentStop n1
+[ -f "$GATE" ] && silent "and not said again at the stop after it" "$OUT$ERR" || check "and not said again at the stop after it" "no gate"
+# p1 and p2 each ran the same command at once, and one of the two shells left 8510.
+fixture shared <<'EOF'
+proc 8510 1 8500 -99 sleep 240
+mark sess-one 8500 -99.6 make shared-test
+mark sess-one 8520 -99.4 make shared-test
+bash p1.jsonl t1 -100 -90 make shared-test
+bash p2.jsonl t1 -100 -90 make shared-test
+EOF
+gate shared PreToolUse p1 "Done."
+[ "$RC" -eq 0 ] && check "the same command started in two shells at once: neither agent is refused over one shell's child" ok \
+  || check "the same command started in two shells at once: neither agent is refused over one shell's child" "rc=$RC err=$ERR"
+said "it is said as one that could not be placed" "$OUT" 'could not be placed.*pid 8510'
+said "with why: more shells ran that command than the agent's own calls of it" "$OUT" 'same command'
+# u1's shell 8800 recorded u1's command, but the marker folder can be entered and not listed, so
+# the other shells started with that command cannot be counted.
+fixture unlisted <<'EOF'
+proc 8810 1 8800 -99 sleep 240
+proc 8830 1 8820 -98 sleep 241
+mark sess-list 8800 -99.6 make unlisted-test
+mark sess-list 8820 -98.6 make something-else
+bash u1.jsonl t1 -100 -90 make unlisted-test
+bash u2.jsonl t1 -100 -90 make unlisted-test
+EOF
+if [ "$(id -u)" -eq 0 ]; then
+  echo "SUITE-PART-UNMEASURED a marker folder that cannot be listed, because the suite is running as root, which can list any folder"
+else
+  chmod 300 "$ROOT/sess-list"
+  GATE_SESSION="sess-list" gate unlisted PreToolUse u1 "Done."
+  chmod 700 "$ROOT/sess-list"
+  [ "$RC" -eq 0 ] && check "a marker folder that cannot be listed never refuses over a count it could not make" ok \
+    || check "a marker folder that cannot be listed never refuses over a count it could not make" "rc=$RC err=$ERR"
+  said "the process is said as one that could not be placed" "$OUT" 'could not be placed.*pid 8810'
+  said "with why: the folder could not be listed" "$OUT" 'could not be listed'
+  said "and so is one whose shell recorded another command, since the match could not be checked either" "$OUT" 'could not be placed.*pid 8830'
+  lacks "never with a claim that none of the agent's commands matched, which was not measured" "$OUT" 'none of agent'
+  # The control: the same world read through u2's identical transcript once the folder can be listed.
+  GATE_SESSION="sess-list" gate unlisted PreToolUse u2 "Done."
+  [ "$RC" -eq 2 ] && check "and with the folder listed again the same process is refused as the agent's own (the control)" ok \
+    || check "and with the folder listed again the same process is refused as the agent's own (the control)" "rc=$RC out=$OUT err=$ERR"
+  lacks "and the one whose shell recorded another command is passed over as another agent's" "$OUT$ERR" '8830'
+fi
+# w1 asked for the same command twice running, so two shells a moment apart recorded it, and both
+# are w1's own.
+fixture twice <<'EOF'
+proc 8910 1 8900 -99 sleep 240
+mark sess-one 8900 -99.6 make twice-test
+mark sess-one 8920 -89.4 make twice-test
+bash w1.jsonl t1 -100 -90 make twice-test
+bash w1.jsonl t2 -89.5 -80 make twice-test
+EOF
+gate twice PreToolUse w1 "Done."
+[ "$RC" -eq 2 ] && check "the same command asked for twice running is still the agent's own, and refused" ok \
+  || check "the same command asked for twice running is still the agent's own, and refused" "rc=$RC out=$OUT err=$ERR"
+has "naming its process" "$ERR" 'pid 8910'
+# q1's call was running when shell 8600 started. 8600 recorded a command q1's transcript does not
+# show, and no shell recorded any command of q1's either, so the match itself may not be working:
+# 8610 is not passed over as another agent's.
+fixture untied <<'EOF'
+proc 8610 1 8600 -99 sleep 240
+mark sess-one 8600 -99.6 python3 untied.py --as-the-shell-saw-it
+bash q1.jsonl t1 -100 -90 python3 untied.py
+EOF
+gate untied PreToolUse q1 "Done."
+[ "$RC" -eq 0 ] && check "an agent none of whose commands matches any shell is not refused" ok || check "an agent none of whose commands matches any shell is not refused" "rc=$RC err=$ERR"
+said "and a process in a shell started during its call is said as one that could not be placed" "$OUT" 'could not be placed.*pid 8610'
+said "with why: none of the agent's commands could be matched to a shell" "$OUT" 'none of agent q1.s (own )?commands'
 
 echo "an id ending in a line break is not a plain name"
 out="$(AGENT_LEFTOVERS_ROOT="$ROOT" python3 "$READER" dir "$(printf 'sess-two\nx')" 2>/dev/null)"; rc=$?
@@ -378,10 +571,10 @@ proc 7522 1 7518 -99 sleep 241
 proc 7622 1 7618 -59 sleep 242
 proc 7722 1 7718 -29 sleep 243
 proc 7822 1 7818 -9 sleep 244
-mark sess-one 7518 -99.6
-mark sess-one 7618 -59.6
-mark sess-one 7718 -29.6
-mark sess-one 7818 -9.6
+mark sess-one 7518 -99.6 python3 night-harness.py
+mark sess-one 7618 -59.6 python3 day-harness.py
+mark sess-one 7718 -29.6 python3 night-stop.py
+mark sess-one 7818 -9.6 python3 day-stop.py
 bash z1.jsonl t1 -100 -90 python3 night-harness.py
 bash z2.jsonl t1 -60 -50 python3 day-harness.py
 bash z3.jsonl t1 -30 -20 python3 night-stop.py

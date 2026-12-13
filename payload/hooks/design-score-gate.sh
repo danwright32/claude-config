@@ -13,7 +13,7 @@
 #   - reads the payload and any merge with the readers every gate shares (lib/push-scope.sh's
 #     ps_parse_payload, lib/merge-target.sh), so a pull request whose closing keywords name the Match
 #     issue is judged at its head, and merge-when-ready.sh, which merges inside a script no hook
-#     sees, asks this gate as it asks the others (test-merge-when-ready.sh holds that).
+#     sees, asks this gate as it asks the others (test-merge-when-ready-ci.sh holds that).
 #
 # Two closes it lets through below 100%, both decided in the judge: an issue that only QUOTES the
 # mark in code to document it is not a Match issue (#1394), and a close as "not planned" means the
@@ -88,7 +88,7 @@ cwd="${parsed#*$'\x1f'}"
 [ -n "$cwd" ] || cwd="$PWD"
 
 args=()
-if ! mt_is_pr_merge "$command" "$cwd"; then
+if ! mt_is_pr_merge "$command" "$cwd" "$payload"; then
   [ "$script_only" = 0 ] || exit 0
 else
   mt_reader_missing && refuse "$(mt_reader_absent_why) Which pull request this merge closes issues with could not be read."

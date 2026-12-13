@@ -109,7 +109,7 @@ parsed=$(ps_parse_payload "$payload" raw) \
 command="${parsed%%$'\x1f'*}"
 cwd="${parsed#*$'\x1f'}"
 
-mt_runs_merge "$command" "$cwd" || exit 0
+mt_runs_merge "$command" "$cwd" "$payload" || exit 0
 
 # Matched with the shell's own regex, never a producer piped into a quiet grep, which short circuits
 # under pipefail (test-pipefail-shortcircuit.sh, L183).

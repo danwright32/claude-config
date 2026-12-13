@@ -20,16 +20,26 @@
 # the traced id or its process group, never by matching command text (L1011, L321).
 #
 #   recorded_pid_young <pid> <epoch seconds it was recorded at>
-#     0 when the pid is running and was recorded under RECORDED_PID_YOUNG seconds ago. 1 otherwise,
-#     an unreadable pid or time, and a time in the future, included.
+#     0 when the pid is running, or the shell could not tell whether it is, and was recorded under
+#     RECORDED_PID_YOUNG seconds ago. 1 otherwise, an unreadable pid or time, and a time in the
+#     future, included.
+#
+# Could not tell counts as running (pid_running in pid-lock.sh): kill -0 is refused for a process
+# this shell may not signal, and a pid that is not gone and was seen running under a minute ago is
+# still that process, so a refusal never reads as the run having ended. A copy with no pid-lock.sh
+# beside it reads a refusal as gone, as lib/suite-deadline.sh's waiter does in the same case.
 RECORDED_PID_YOUNG=60
+_recorded_pid_dir="${BASH_SOURCE[0]%/*}"; [ "$_recorded_pid_dir" != "${BASH_SOURCE[0]}" ] || _recorded_pid_dir=.
+# shellcheck source=pid-lock.sh
+command -v pid_running >/dev/null 2>&1 || . "$_recorded_pid_dir/pid-lock.sh" 2>/dev/null
+command -v pid_running >/dev/null 2>&1 || pid_running(){ kill -0 "$1" 2>/dev/null || return 1; }
 recorded_pid_young(){   # $1 = pid  $2 = when it was recorded, in epoch seconds
   local age
   case "${1:-}" in ''|*[!0-9]*) return 1 ;; esac
   # kill -0 0 signals the caller's own process group and succeeds, so 0 would read as running.
   [ "$1" -gt 0 ] 2>/dev/null || return 1
   case "${2:-}" in ''|*[!0-9]*) return 1 ;; esac
-  kill -0 "$1" 2>/dev/null || return 1
+  pid_running "$1"; [ "$?" -ne 1 ] || return 1
   age=$(( $(date +%s) - $2 ))
   [ "$age" -ge 0 ] && [ "$age" -lt "$RECORDED_PID_YOUNG" ]
 }

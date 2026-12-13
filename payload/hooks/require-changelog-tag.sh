@@ -218,7 +218,7 @@ cwd="${parsed#*$'\x1f'}"
 # mt_is_pr_merge, because firing on the wrapper it has just recommended would be a
 # refusal nothing can clear (L109). This gate's rule has nothing to do with which route
 # is taken, so it asks about the merge itself.
-mt_runs_merge "$command" "$cwd" || exit 0
+mt_runs_merge "$command" "$cwd" "$payload" || exit 0
 
 # THE OVERRIDE, read once (claude-config#3665; the head of this file). It used to leave here, before
 # anything was read. `overridden` stays true until the pull request has been read and found to carry

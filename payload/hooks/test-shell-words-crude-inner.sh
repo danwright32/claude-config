@@ -125,12 +125,13 @@ got = pushes(sw._records(text, "", 0)[0]) if unreadable(text) else None
 row("a subshell holding only `git push`: the subcommand is `push`, no parenthesis on it",
     "" if got is not None and ("push", "") in got else "git commands read: %r" % (got,))
 
-# A string a wrapper runs is read the same way when it is the part that cannot be read.
+# A string a wrapper runs is read the same way when it is the part that cannot be read, and the
+# line's reading says so, since the string's commands are the line's (claude-config#4507).
 text = "bash -c 'x=$(git push origin main)\necho \"never closed'"
 records, crude = sw._records(text, "", 0)
 inner = [r for r in records if r[6] == 1]
 row("a wrapper's string the reader cannot read: the push inside its $( ) is listed",
-    "" if not crude and PUSH in pushes(inner) else "crude=%r inner git commands: %r" % (crude, pushes(inner)))
+    "" if crude and PUSH in pushes(inner) else "crude=%r inner git commands: %r" % (crude, pushes(inner)))
 
 # The two modes a shell caller reads, each exit 3 with the push among the records.
 text = "x=$(git push origin main)" + OPEN

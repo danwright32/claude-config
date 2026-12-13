@@ -7,7 +7,8 @@
 // Every count is a join a script can run over the lines the mod writes. A count whose line no
 // module writes yet answers as not measured, never as zero.
 
-import { KINDS_OF_WORK, WHAT_IT_IS_FOR } from './offer-format-1.ts'
+import { among } from './kept-values.ts'
+import { KINDS_OF_WORK, WHAT_IT_IS_FOR, isFields } from './offer-format-4.ts'
 import { pairingName, samePairing, type KindOfWork, type Pairing, type PairingsRead, type WhatItIsFor } from './pairings-format-1.ts'
 import { DIR_SHOWN, ERRORS, FORMAT, linesIn, type Lines } from './records.ts'
 
@@ -19,19 +20,29 @@ export const UNANSWERED_AFTER_MS = DAY_MS
 /** A pairing with fewer picks than this prints as not yet measured. A test bar: it only chooses what is printed, and is not measured from the spread of picks yet (#4186). */
 export const MIN_PICKS_TEST_BAR = 5
 
-/** The kind of the line a refused first change writes. The refusing hook (#4185) writes its line under this name, with the `subject` a would have held line carries. */
+/** The kind of the line a refused first change writes, with the `subject` a would have held line carries. */
 export const HOLD_KIND = 'held'
+/** The variable that, set to anything but nothing or 0, switches the refusal at the first change off for the session it is set in. */
+export const OFF_ENV = 'CLAUDE_BIGGER_IS_BETTER_OFF'
+/** The kind of the line a session start writes where the off switch is set. */
+export const OFF_KIND = 'switched-off'
 /** The kind of the line a pass seeded for a job that predates the guard writes (#4185), with the job's `subject`. */
 export const SEEDED_KIND = 'seeded'
 const WOULD_HOLD_KIND = 'would-have-held'
+/** The kind of the line written where a change that would have been refused was let through, with why. */
+export const LET_THROUGH_KIND = 'let-through'
 /** Kinds the review counts from that no module writes yet. A count resting on one answers as not measured until a line of it is read. */
-export const NOT_WRITTEN_YET: readonly string[] = [HOLD_KIND, SEEDED_KIND]
+export const NOT_WRITTEN_YET: readonly string[] = []
 /** Every kind of line the review counts from, by the file it is written to. */
 export const COUNTED_KINDS = {
-  decisions: ['offered', 'picked', 'declined', 'claimed', 'exempt', 'released', 'paired', SEEDED_KIND, 'result', 'owed', 'owed-due', 'owed-answered'],
-  events: ['loaded', 'refused', WOULD_HOLD_KIND, HOLD_KIND, 'exemption-crossed', 'unseen-change', 'owed-withdrawn', 'result-missing'],
+  decisions: ['offered', 'picked', 'declined', 'claimed', 'exempt', 'released', 'paired', SEEDED_KIND, 'result', 'owed', 'owed-due', 'owed-answered', 'owed-typed'],
+  events: ['loaded', OFF_KIND, 'refused', WOULD_HOLD_KIND, HOLD_KIND, LET_THROUGH_KIND, 'exemption-crossed', 'unseen-change', 'unjudged', 'owed-withdrawn', 'result-missing', 'offers-read'],
   errors: ['error'],
 } as const
+/** How long Claude Code waits for a guard to answer before it refuses the call. */
+export const GUARD_LIMIT_MS = 10_000
+/** A read of the stored offers before a merge slower than this sends the weekly line by itself: half the limit, so it is said before merges are refused. */
+export const SLOW_OFFERS_READ_MS = GUARD_LIMIT_MS / 2
 /** The verdicts of a result the review counts by name. */
 export const COUNTED_VERDICTS = ['met', 'short', 'unjudged', 'pending'] as const
 
@@ -73,25 +84,41 @@ export type Tallies = {
   last: number | undefined
   sessions: number
   loaded: number
+  /** The session starts with the off switch set. */
+  switchedOff: number
+  /** The let through lines, by why the change was let through: a line is written once a session for a reason, a subject, what held it and a tool. */
+  letThrough: { asleep: number; seeding: number; other: number }
   holds: Holds
   wouldHold: Holds
   offers: { refused: number; runs: number; caught: number; neverFollowed: number }
   pairs: PairTally[]
   unlabeled: number
   released: number
+  /** Picks left out because their job was offered again and Dan answered the offer made in their place. */
+  offeredAgain: number
   seeded: { measured: boolean; count: number }
   exempt: { byReason: [string, number][]; crossed: number }
   pairings: PairingsRead
   through: { pairing: Pairing; jobs: number }[]
   throughElsewhere: number
   unseen: { lines: number; files: number }
+  /** The calls the watcher did not judge, each counted once however many lines it left, and those of them the end of a turn or of a session stopped waiting for. */
+  neverJudged: { calls: number; atEnd: number }
   owed: { unanswered: number; overdue: number; notDue: number }
+  /** Answers to a question asked with the session's recommendation, and those Dan chose as recommended; at the judge step, each of its two answers apart. */
+  recommended: { answered: number; followed: number; judge: { met: number; metFollowed: number; notMet: number; notMetFollowed: number } }
+  /** The times Dan typed in place of choosing, and the questions he typed at. The lines counted hold none of his words. */
+  typed: { times: number; questions: number }
   mergesNoResult: number
   judged: { count: number; median: number; p90: number; max: number }
+  /** The reads of the stored offers a merge judgment timed, and the slowest of them with how many offers it read. */
+  offersRead: { count: number; slowest?: { ms: number; offers: number } }
   errors: number
 }
 
 const text = (v: unknown): string | undefined => (typeof v === 'string' && v !== '' ? v : undefined)
+// The offers whose pick a line says its offer was made in place of, from the line's `replaced` list.
+const picksReplaced = (v: unknown): string[] => (Array.isArray(v) ? v.flatMap((x: unknown) => (isFields(x) && x.what === 'pick' && typeof x.offer === 'string' ? [x.offer] : [])) : [])
 const timeOf = (v: unknown): number | undefined => {
   const s = text(v)
   if (s === undefined) return undefined
@@ -99,7 +126,6 @@ const timeOf = (v: unknown): number | undefined => {
   return Number.isNaN(t) ? undefined : t
 }
 const count = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : undefined)
-const among = <T extends string>(list: readonly T[], v: unknown): v is T => list.some(x => x === v)
 // A reason is printed only where it reads as one of the mod's own short labels.
 const REASON = /^[a-z][a-z ]{0,39}$/
 
@@ -136,6 +162,8 @@ export const tally = (records: Records, pairings: PairingsRead, o: { now: number
   }
   const picks = new Map<string, { t: number; k: KindOfWork; f: WhatItIsFor; picked: string; recommended: unknown }>()
   const results = new Map<string, { t: number; verdict: unknown }>()
+  const offeredInPlace = new Map<string, string>()
+  const answeredOffers = new Set<string>()
   const declined = new Map<string, number>()
   const byReason = new Map<string, number>()
   const paired: { t: number; k: unknown; f: unknown }[] = []
@@ -152,11 +180,19 @@ export const tally = (records: Records, pairings: PairingsRead, o: { now: number
   let released = 0
   let seeded = 0
   let loaded = 0
+  let switchedOff = 0
+  const letThrough = { asleep: 0, seeding: 0, other: 0 }
   let crossed = 0
   let errors = 0
   const unseen = { lines: 0, files: 0 }
+  // Each call the watcher did not judge, and whether an end stopped waiting for it.
+  const unjudgedCalls = new Map<string, boolean>()
+  const recommended: Tallies['recommended'] = { answered: 0, followed: 0, judge: { met: 0, metFollowed: 0, notMet: 0, notMetFollowed: 0 } }
+  let typedTimes = 0
+  const typedAt = new Set<string>()
+  const offersRead: Tallies['offersRead'] = { count: 0 }
 
-  const each = (name: keyof Records, take: (kind: string, t: number, session: string, l: Record<string, unknown>) => void) => {
+  const each =(name: keyof Records, take: (kind: string, t: number, session: string, l: Record<string, unknown>) => void) => {
     const src = records[name]
     if (src.state !== 'read') return
     for (const body of src.texts) {
@@ -186,8 +222,12 @@ export const tally = (records: Records, pairings: PairingsRead, o: { now: number
   each('decisions', (kind, t, session, l) => {
     const offer = text(l.offer)
     const subject = text(l.subject)
-    if (kind === 'offered') step(session, { t, n: n++, what: 'offered' })
-    else if (kind === 'picked' || kind === 'declined') {
+    if (kind === 'offered') {
+      step(session, { t, n: n++, what: 'offered' })
+      // The last offer made in place of a pick is the one the guard keeps for it.
+      if (offer !== undefined) for (const old of picksReplaced(l.replaced)) offeredInPlace.set(old, offer)
+    } else if (kind === 'picked' || kind === 'declined') {
+      if (offer !== undefined) answeredOffers.add(offer)
       if (!among(KINDS_OF_WORK, l.kindOfWork) || !among(WHAT_IT_IS_FOR, l.whatItIsFor)) {
         if (inWindow(t)) unlabeled += 1
         return
@@ -221,14 +261,33 @@ export const tally = (records: Records, pairings: PairingsRead, o: { now: number
       if (offer !== undefined && (results.get(offer)?.t ?? -1) <= t) results.set(offer, { t, verdict: l.verdict })
     } else if (kind === 'owed') {
       const id = text(l.owed)
-      // A worded question is due from the moment it is kept; the other two come due by a line of their own.
-      if (id !== undefined && !owed.has(id)) owed.set(id, { kind: l.owedKind, due: l.owedKind === 'worded' ? t : undefined })
+      // A worded question and a released job's are due from the moment they are kept; an urgent patch's comes due by a line of its own.
+      if (id !== undefined && !owed.has(id)) owed.set(id, { kind: l.owedKind, due: l.owedKind === 'worded' || l.owedKind === 'released' ? t : undefined })
     } else if (kind === 'owed-due') {
       const q = owed.get(text(l.owed) ?? '')
       if (q !== undefined && q.due === undefined) q.due = t
     } else if (kind === 'owed-answered') {
       const id = text(l.owed)
       if (id !== undefined) answered.add(id)
+      const advised = text(l.recommended)
+      if (advised !== undefined && inWindow(t)) {
+        const followed = text(l.chose) === advised
+        recommended.answered += 1
+        if (followed) recommended.followed += 1
+        if (l.step === 'judge' && advised === 'met') {
+          recommended.judge.met += 1
+          if (followed) recommended.judge.metFollowed += 1
+        } else if (l.step === 'judge' && advised === 'not-met') {
+          recommended.judge.notMet += 1
+          if (followed) recommended.judge.notMetFollowed += 1
+        }
+      }
+    } else if (kind === 'owed-typed') {
+      const id = text(l.owed)
+      if (id !== undefined && inWindow(t)) {
+        typedTimes += 1
+        typedAt.add(id)
+      }
     }
   })
 
@@ -237,6 +296,11 @@ export const tally = (records: Records, pairings: PairingsRead, o: { now: number
     const ms = count(l.ms)
     if (kind === 'loaded') {
       if (inWindow(t)) loaded += 1
+    } else if (kind === OFF_KIND) {
+      if (inWindow(t)) switchedOff += 1
+    } else if (kind === LET_THROUGH_KIND) {
+      const why = text(l.why)
+      if (inWindow(t)) letThrough[why === 'asleep' ? 'asleep' : why === 'baseline-seeding' ? 'seeding' : 'other'] += 1
     } else if (kind === 'refused') step(session, { t, n: n++, what: 'refused', counted: inWindow(t) })
     else if (kind === HOLD_KIND || kind === WOULD_HOLD_KIND) {
       if (subject !== undefined) step(session, { t, n: n++, what: 'hold', kind, subject, counted: inWindow(t) })
@@ -250,12 +314,26 @@ export const tally = (records: Records, pairings: PairingsRead, o: { now: number
         unseen.files += count(l.count) ?? 0
         if (ms !== undefined) times.push(ms)
       }
+    } else if (kind === 'unjudged') {
+      if (inWindow(t)) {
+        // One call can leave several lines: one at an end that stopped waiting, then one when its
+        // judgment fails, or one for each checkout it could not read. A line naming no call counts by itself.
+        const id = text(l.call)
+        const key = id === undefined ? `line ${unjudgedCalls.size}` : `${text(l.session) ?? ''} ${id}`
+        unjudgedCalls.set(key, (unjudgedCalls.get(key) ?? false) || l.why === 'end-wait-ran-out')
+      }
     } else if (kind === 'owed-withdrawn') {
       const id = text(l.owed)
       if (id !== undefined) withdrawn.add(id)
     } else if (kind === 'result-missing') {
       const offer = text(l.offer)
       if (offer !== undefined && inWindow(t)) missing.set(offer, Math.max(missing.get(offer) ?? 0, t))
+    } else if (kind === 'offers-read') {
+      const offers = count(l.offers)
+      if (ms !== undefined && offers !== undefined && inWindow(t)) {
+        offersRead.count += 1
+        if (offersRead.slowest === undefined || ms > offersRead.slowest.ms) offersRead.slowest = { ms, offers }
+      }
     }
   })
 
@@ -317,6 +395,16 @@ export const tally = (records: Records, pairings: PairingsRead, o: { now: number
     }
     for (const held of open.values()) held.into.nothing += 1
     if (refusedRun) offers.neverFollowed += 1
+  }
+
+  // A pick whose job was offered again, once Dan answered the offer made in its place, is the same
+  // job as that answer: counted once, under the later offer where he picked there.
+  let offeredAgain = 0
+  for (const [old, by] of offeredInPlace) {
+    const pick = picks.get(old)
+    if (pick === undefined || !answeredOffers.has(by)) continue
+    picks.delete(old)
+    if (inWindow(pick.t)) offeredAgain += 1
   }
 
   // The picks, by pairing. A release and a seeded pass write no picked line, so neither is one.
@@ -381,21 +469,28 @@ export const tally = (records: Records, pairings: PairingsRead, o: { now: number
     last,
     sessions: sessions.size,
     loaded,
+    switchedOff,
+    letThrough,
     holds,
     wouldHold,
     offers,
     pairs: [...pairs.values()].sort((a, b) => b.asked + b.bigger + b.noneBigger - (a.asked + a.bigger + a.noneBigger) || pairingName(a).localeCompare(pairingName(b))),
     unlabeled,
     released,
+    offeredAgain,
     seeded: { measured: measured(SEEDED_KIND), count: seeded },
     exempt: { byReason: [...byReason].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])), crossed },
     pairings,
     through,
     throughElsewhere,
     unseen,
+    neverJudged: { calls: unjudgedCalls.size, atEnd: [...unjudgedCalls.values()].filter(Boolean).length },
     owed: { unanswered, overdue, notDue },
+    recommended,
+    typed: { times: typedTimes, questions: typedAt.size },
     mergesNoResult,
     judged: { count: times.length, median: at(0.5), p90: at(0.9), max: times[times.length - 1] ?? 0 },
+    offersRead,
     errors,
   }
 }
@@ -450,11 +545,15 @@ export const reviewLines = (t: Tallies): string[] => {
   }
   if (t.newer > 0) out.push(`${many(t.newer, 'line')} came from a later format than this script reads, and ${t.newer === 1 ? 'was' : 'were'} counted for what it knows.`)
   out.push(t.loaded > 0 ? `The mod loaded in ${many(t.loaded, 'session start')}.` : 'The mod never started: no session start is recorded.')
+  if (t.switchedOff > 0) out.push(`Its refusal at the first change was switched off in ${t.switchedOff} of those session starts (${OFF_ENV} was set).`)
 
   out.push('', 'At the first change')
-  if (t.holds.measured) out.push(...holdLines(t.holds, 'Held'))
-  else out.push('  Held: not measured (nothing writes a hold line until the guard refuses a change).')
+  out.push(...holdLines(t.holds, 'Held'))
   out.push(...holdLines(t.wouldHold, 'Would have held, recording only'))
+  // Each is a change that ran, so the watcher counted it under would have held too.
+  out.push(
+    `  Let through where it would have held: ${t.letThrough.asleep} while the Mac was asleep, ${t.letThrough.seeding} while this Mac's baseline was being seeded${t.letThrough.other > 0 ? `, ${t.letThrough.other} for a reason this script does not know` : ''}.`,
+  )
 
   out.push('', 'At the offer')
   out.push(`  Offers refused: ${t.offers.refused}, in ${many(t.offers.runs, 'run')}. Followed by an accepted offer in that session (a catch): ${t.offers.caught}. Never followed: ${t.offers.neverFollowed}.`)
@@ -477,7 +576,7 @@ export const reviewLines = (t: Tallies): string[] => {
     )
   }
   if (t.unlabeled > 0) out.push(`  ${many(t.unlabeled, 'answer')} carried a label outside the two lists, or no pick, and ${t.unlabeled === 1 ? 'is' : 'are'} in no pairing.`)
-  out.push(`  Left out of the picks: ${many(t.released, 'release')}, ${t.seeded.measured ? many(t.seeded.count, 'seeded pass', 'seeded passes') : 'seeded passes not measured (nothing writes a line for one yet)'}.`)
+  out.push(`  Left out of the picks: ${many(t.released, 'release')}, ${t.seeded.measured ? many(t.seeded.count, 'seeded pass', 'seeded passes') : 'seeded passes not measured (nothing writes a line for one yet)'}, ${many(t.offeredAgain, 'pick')} whose job was offered again.`)
 
   out.push('', 'Exemptions')
   out.push(`  By reason: ${t.exempt.byReason.length ? t.exempt.byReason.map(([reason, n]) => `${reason} ${n}`).join(', ') : 'none recorded'}.`)
@@ -494,12 +593,30 @@ export const reviewLines = (t: Tallies): string[] => {
 
   out.push('', 'Also')
   out.push(`  Changes seen only afterwards: ${many(t.unseen.lines, 'time')}, ${many(t.unseen.files, 'file')}.`)
+  out.push(`  Calls the watcher never judged: ${t.neverJudged.calls}${t.neverJudged.atEnd > 0 ? `, of them ${t.neverJudged.atEnd} still unjudged when their turn or session ended` : ''}.`)
   out.push(`  Questions owed to Dan and unanswered: ${t.owed.unanswered} (${t.owed.overdue} for over a day), and ${t.owed.notDue} not yet due.`)
+  const r = t.recommended
+  out.push(r.answered > 0 ? `  Answers the session recommended to Dan: ${r.answered} answered, ${r.followed} as recommended.` : '  Answers the session recommended to Dan: none answered in this period.')
+  if (r.judge.met + r.judge.notMet > 0)
+    out.push(
+      `  Where the guard could not judge a result: the session recommended "it met it" ${many(r.judge.met, 'time')} and Dan chose it ${many(r.judge.metFollowed, 'time')}, and "partly or no" ${many(r.judge.notMet, 'time')} and Dan chose it ${many(r.judge.notMetFollowed, 'time')}.`,
+    )
+  out.push(
+    t.typed.times > 0
+      ? `  Dan typed in place of choosing: ${many(t.typed.times, 'time')}, at ${many(t.typed.questions, 'question')}. His words are kept in the guard's store on this Mac and in no record this review reads.`
+      : '  Dan typed in place of choosing: 0 times.',
+  )
   out.push(`  Merges of a bigger pick with no result: ${t.mergesNoResult}.`)
   out.push(
     t.judged.count > 0
       ? `  Judgement time: ${many(t.judged.count, 'timed call')}, median ${t.judged.median} ms, 9 in 10 within ${t.judged.p90} ms, longest ${t.judged.max} ms. A call is timed only where it wrote a would have held line or a change seen afterwards.`
       : '  Judgement time: not measured (no line in these records carries a time).',
+  )
+  const slowest = t.offersRead.slowest
+  out.push(
+    slowest !== undefined
+      ? `  Reads of the stored offers before a merge: ${t.offersRead.count} timed, the slowest ${slowest.ms} ms over ${many(slowest.offers, 'offer')}.`
+      : '  Reads of the stored offers before a merge: not measured (no merge was judged against stored offers in these records).',
   )
   out.push(`  Errors of the mod's own: ${t.errors}.`)
   return out
@@ -522,8 +639,11 @@ const TAIL = `Ask this session to run the review and go through these with you: 
 
 /**
  * The weekly line, or null on a week with nothing for Dan to look into. It speaks for a mod that
- * never started, which is what keeps a silent week meaning a healthy one, and for errors, questions
- * left unanswered, merges with no result, exemptions over their bar and a file that cannot be read.
+ * never started, which is what keeps a silent week meaning a healthy one, and for session starts
+ * with the refusal switched off, errors, calls the
+ * watcher never judged, questions left unanswered, merges with no result, exemptions over their
+ * bar, a file that cannot be read and a read of the stored offers before a merge slower than
+ * SLOW_OFFERS_READ_MS. A line that goes out names the slowest such read.
  */
 export const weeklyLine = (records: Records, now: number, last?: number): string | null => {
   const since = weeklySince(now, last)
@@ -535,9 +655,17 @@ export const weeklyLine = (records: Records, now: number, last?: number): string
   else if (t.files.events.state === 'read' && t.loaded === 0)
     parts.push(`the mod has recorded no session start in ${days} days. If a session was started here in that time, it is not loading: check it is installed with claude-sync status`)
   for (const name of FILES) if (t.files[name].state === 'unreadable') parts.push(`its ${name} file could not be read (${t.files[name].why ?? 'no reason given'}), so what rests on it is not counted`)
+  if (t.switchedOff > 0) parts.push(`${many(t.switchedOff, 'session start')} with its refusal at the first change switched off (${OFF_ENV} was set)`)
   if (t.errors > 0) parts.push(`${many(t.errors, 'error')} of its own, kept in ${DIR_SHOWN}/${ERRORS}`)
+  if (t.neverJudged.calls > 0) parts.push(`${many(t.neverJudged.calls, 'call')} it watched and never judged`)
   if (t.owed.overdue > 0) parts.push(`${many(t.owed.overdue, 'question')} it owes you unanswered for over a day`)
   if (t.mergesNoResult > 0) parts.push(`${many(t.mergesNoResult, 'merge')} of a bigger pick with no result recorded`)
   if (t.exempt.crossed > 0) parts.push(`${many(t.exempt.crossed, 'exemption')} that grew past ${t.exempt.crossed === 1 ? 'its' : 'their'} bar`)
-  return parts.length ? `${HEAD} ${parts.join('; ')}. ${TAIL}` : null
+  const slowest = t.offersRead.slowest
+  const slowRead = slowest !== undefined && slowest.ms > SLOW_OFFERS_READ_MS
+  if (slowest !== undefined && slowRead)
+    parts.push(`its slowest read of the stored offers before a merge took ${slowest.ms} ms over ${many(slowest.offers, 'offer')}, more than half the ${GUARD_LIMIT_MS} ms Claude Code gives a guard to answer before it refuses the merge`)
+  // A read under the bar is nothing to look into on its own, so it is named only on a line going out anyway.
+  const named = slowest !== undefined && !slowRead ? ` Its slowest read of the stored offers before a merge took ${slowest.ms} ms over ${many(slowest.offers, 'offer')}.` : ''
+  return parts.length ? `${HEAD} ${parts.join('; ')}.${named} ${TAIL}` : null
 }

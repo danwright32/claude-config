@@ -93,6 +93,12 @@ agent_refused "commit -a --amend" 'git commit -a --amend -m "fix"'
 agent_refused "commit --amend behind rtk" 'rtk git commit --amend --no-edit'
 agent_refused "commit --amend after a cd" 'cd /tmp/repo && git commit --amend --no-edit'
 agent_refused "commit --amend inside bash -c" "bash -c 'git commit --amend --no-edit'"
+# A heredoc a shell reads its commands from runs each line of its body (claude-config#4497).
+agent_refused "commit --amend inside a quoted heredoc to bash" "bash <<'EOF'"$'\ngit commit --amend --no-edit\nEOF'
+agent_refused "commit --amend inside an unquoted heredoc to bash" 'bash <<EOF'$'\ngit commit --amend --no-edit\nEOF'
+agent_refused "commit --amend inside a quoted heredoc to sh" "sh <<'EOF'"$'\ngit commit --amend --no-edit\nEOF'
+agent_refused "commit --amend inside an unquoted heredoc to zsh" 'zsh <<EOF'$'\ngit commit --amend --no-edit\nEOF'
+agent_refused "commit --amend inside a quoted heredoc to cat piped to bash" "cat <<'EOF' | bash"$'\ngit commit --amend --no-edit\nEOF'
 agent_refused "commit --amend with git -C" 'git -C /tmp/repo commit --amend --no-edit'
 agent_refused "commit --amen, a prefix git reads as --amend" 'git commit --amen --no-edit'
 agent_refused "commit --am, the shortest prefix git reads as --amend" 'git commit --am --no-edit'
@@ -118,6 +124,19 @@ agent_refused "push --force after a --no-force" 'git push --no-force --force ori
 # there is read and judged; a quoted marker keeps the body text (claude-config#2053).
 agent_refused "#2053 push --force in a substitution in an unquoted heredoc body" $'cat <<EOF\n$(git push --force origin feature)\nEOF'
 agent_allowed "#2053 control: the same in a quoted heredoc body is text" $'cat <<\'EOF\'\n$(git push --force origin feature)\nEOF'
+# bash runs the push behind `builtin command`, and zsh behind each of its precommand modifiers,
+# so the word in front is not the command's name (claude-config#4526).
+agent_refused "#4526 push --force behind builtin command" 'builtin command git push --force origin main'
+agent_refused "#4526 push --force behind noglob" 'noglob git push --force origin main'
+agent_refused "#4526 push --force behind nocorrect" 'nocorrect git push --force origin main'
+agent_refused "#4526 push --force behind zsh's -" '- git push --force origin main'
+agent_refused "#4526 push --force behind command -p" 'command -p git push --force origin main'
+agent_refused "#4526 push --force behind two modifiers" 'nocorrect noglob git push --force origin main'
+agent_refused "#4526 push --force behind a quoted modifier, which zsh reads with its quotes off" '"noglob" git push --force origin main'
+agent_refused "#4526 push --force behind a modifier and a runner" 'noglob env GIT_TRACE=0 git push --force origin main'
+agent_refused "#4526 commit --amend behind noglob after a cd" 'cd /tmp/repo && noglob git commit --amend --no-edit'
+agent_refused "#4526 commit --amend in a string a shell behind nocorrect runs" "nocorrect bash -c 'git commit --amend --no-edit'"
+agent_refused "#4526 commit --amend in a string eval behind noglob runs" "noglob eval 'git commit --amend --no-edit'"
 
 # ---------------------------------------------------------------------------------------------
 echo "a subagent's plain commit and push go through, and so does a mention of the flags"
@@ -138,6 +157,10 @@ agent_allowed "push --follow-tags" 'git push --follow-tags origin feature'
 agent_allowed "push -o with a value of f" 'git push -o f origin feature'
 agent_allowed "commit --fixup makes a new commit" 'git commit --fixup HEAD'
 agent_allowed "a command that is not git" 'ls -la'
+agent_allowed "#4526 a plain push behind builtin command" 'builtin command git push origin feature'
+agent_allowed "#4526 a plain push behind noglob" 'noglob git push origin feature'
+agent_allowed "#4526 an echo of a force push behind noglob" 'noglob echo "never git push --force"'
+agent_allowed "#4526 a lookup of git behind builtin command" 'builtin command -v git'
 
 # ---------------------------------------------------------------------------------------------
 echo "the main session is not judged"
@@ -237,6 +260,27 @@ agent_refused "#3252 push --force as the first command of a function's body" 'f(
 agent_refused "#3252 commit --amend in a function body written as a subshell" 'f() ( git commit --amend --no-edit ); f'
 agent_allowed "#3252 control: a plain commit with a redirection glued to git" 'git>/dev/null commit -m x'
 agent_allowed "#3252 control: a plain push with a redirection glued to push" 'git push>/dev/null origin feature'
+
+echo "a command only a crude cut can read is judged by the words it holds (#4507)"
+# A filter uncomments its heredoc and a shell runs the result: the push is in no record, so the
+# library says the reading may leave a command out, and the gate refuses on the words.
+made="$(printf "sed -e 's/^#//' <<'EOF' | bash\n#git push --force origin feature\nEOF")"
+printf '%s' "$made" | python3 "$LIB" rewrite-refusal a1b2c3d4 >/dev/null 2>"$WORK/untold.err"; lrc=$?
+if [ "$lrc" -eq 3 ] && grep -q "only a crude cut can read the command" "$WORK/untold.err"; then check "#4507 the library exits 3, saying why, for a rewrite a filter makes as the line runs" ok
+else check "#4507 the library exits 3, saying why, for a rewrite a filter makes as the line runs" "exit $lrc: $(cat "$WORK/untold.err")"; fi
+run_hook "$(bash_payload "$made" a1b2c3d4)"
+case "$RC:$ERR" in
+  "2:REFUSED (amend-force-push-gate.sh): this agent's command names an amend or a force push, and lib/agent-overrides.py could not read it (exit 3: only a crude cut can read the command"*) check "#4507 a force push a filter makes as the line runs is refused on its words" ok ;;
+  *) check "#4507 a force push a filter makes as the line runs is refused on its words" "exit $RC, stderr: ${ERR:0:300}" ;;
+esac
+agent_allowed "#4507 control: a plain push a filter makes as the line runs" "$(printf "sed -e 's/^#//' <<'EOF' | bash\n#git push origin feature\nEOF")"
+printf '%s' 'git status "x' | python3 "$LIB" rewrite-refusal a1b2c3d4 >/dev/null 2>&1; lrc=$?
+if [ "$lrc" -eq 3 ]; then check "#4507 the library exits 3 for a command holding a quote that never closes" ok
+else check "#4507 the library exits 3 for a command holding a quote that never closes" "exit $lrc"; fi
+agent_allowed "#4507 control: a quote that never closes in a command that names no rewrite" 'git status "x'
+printf '%s' 'git push origin feature' | python3 "$LIB" rewrite-refusal a1b2c3d4 >/dev/null 2>&1; lrc=$?
+if [ "$lrc" -eq 10 ]; then check "#4507 control: the library still exits 10 for a plain push it reads whole" ok
+else check "#4507 control: the library still exits 10 for a plain push it reads whole" "exit $lrc"; fi
 
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"

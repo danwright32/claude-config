@@ -792,8 +792,8 @@ merges './q1.sh' 'deep' "a script six deep that merges nothing, which is not rea
 nomerge './q2.sh' "a script five deep that merges nothing"
 
 # The limits README states, held here so a change to one is seen: a script run by make or npm, a
-# script on PATH named with no folder, and a file the command writes before it runs it are not
-# read.
+# script on PATH named with no folder, and a file the command copies into place before it runs
+# it are not read.
 script land <<'EOF'
 gh pr merge 7 --squash
 EOF
@@ -804,7 +804,20 @@ nomerge 'npm run land' "an npm script that runs the merging script, which is not
 if ( PATH="$REPO:$PATH"; mt_is_pr_merge 'land 7' "$REPO" || mt_runs_merge 'land 7' "$REPO" ); then
   fail "a merging script on PATH named with no folder is read now: README says it is not"
 else pass; fi
-nomerge "printf 'gh pr %s 7\\n' merge > ./fresh.sh && bash ./fresh.sh" "a script the command writes and then runs, which is not read,"
+nomerge 'cp ./ship.sh ./fresh.sh && bash ./fresh.sh' "a script the command copies into place and then runs, which is not read,"
+# A file the command writes and then runs (claude-config#4507): read where the text is written in
+# the command, and refused unread where it is made as the command runs.
+if mt_is_pr_merge "echo 'gh pr merge 7 --squash' > ./fresh.sh && bash ./fresh.sh" "$REPO"; then pass
+else fail "#4507 a script the command writes with echo and then runs is not read as the merge it runs"; fi
+nomerge "echo 'echo building' > ./fresh.sh && bash ./fresh.sh" "#4507 a script that merges nothing, written with echo and then run,"
+merges "printf 'gh pr %s 7\\n' merge > ./fresh.sh && bash ./fresh.sh" 'writes itself' "#4507 a script written from a printf format and then run"
+merges "sed -e 's/^#//' ./plain.sh > ./fresh.sh; bash ./fresh.sh" 'writes itself' "#4507 a script sed writes and bash then runs, which cannot be told from one that merges,"
+merges "sed -e 's/^#//' ./plain.sh > ./fresh.sh; source ./fresh.sh" 'writes itself' "#4507 a script sed writes and the command then sources"
+merges "sed -e 's/^#//' ./plain.sh > ./fresh.sh; bash < ./fresh.sh" 'writes itself' "#4507 a script sed writes, fed to bash on its input"
+merges "cat ./plain.sh ./plain.sh > ./fresh.sh; builtin command bash ./fresh.sh" 'writes itself' "#4507 a script cat copies together, run by a shell behind builtin"
+nomerge "sed -e 's/^#//' ./plain.sh > ./fresh.sh && bash -n ./fresh.sh" "#4507 a script sed writes that is only checked, never run,"
+nomerge "sed -e 's/^#//' ./plain.sh > ./notes.txt; bash ./plain.sh" "#4507 a file sed writes beside a script on disk that merges nothing"
+nomerge "sed -e 's/^#//' ./plain.sh > ./fresh.sh; cat ./fresh.sh" "#4507 a file sed writes that no shell runs"
 # And one more: the refusal of a shell fed down a pipe is of the command as typed. The same line
 # inside a script file is not refused, and what it runs is not read.
 script pipes.sh <<'EOF'
@@ -979,10 +992,8 @@ mkdir -p "$WORK/userhome"
 # the command merges.
 . "$HOOK_DIR/lib/settings-file.sh"
 SETTINGS_FILE="$(hook_settings_file "$HOOK_DIR/..")"
-merge_gates="$(jq -r '.hooks.PreToolUse[]? | select((.matcher // "") | test("(^|[|])Bash($|[|])")) | .hooks[]? | .command' "$SETTINGS_FILE" 2>/dev/null \
-  | sed 's#.*/##' | sort -u | while IFS= read -r h; do
-      [ -f "$HOOK_DIR/$h" ] && grep -Eq 'mt_runs_merge|mt_is_pr_merge' "$HOOK_DIR/$h" && printf '%s\n' "$h"
-    done)"
+. "$HOOK_DIR/lib/merge-gates.sh"
+merge_gates="$(mg_gate_files "$SETTINGS_FILE" "$HOOK_DIR")"
 case "$merge_gates" in *block-red-merge.sh*) pass ;; *) fail "control: the hooks block lists no block-red-merge.sh as a merge gate: [$merge_gates]" ;; esac
 # The changelog gate asks for this Mac's dev update registry before it asks which pull request a
 # merge names, and the scratch home holds none, so its refusal of a merge is the registry's. It is
@@ -1104,9 +1115,13 @@ while IFS= read -r h; do
   out="$(raw_gate "$h" '{"tool_name":"Bash","tool_input":{"command":["ls","-la"]}}')"
   if [ "$out" = "$silent_pass" ]; then pass; else fail "control: $h did not pass a command sent as a list of words that names no merge, push or script run in silence: $out"; fi
 done <<< "$merge_gates"
-# The gate's override is read off the same words, so the refusal is never a dead end.
+# The gate's override is read off the same words, so the refusal is never a dead end. It says its
+# override was used, of a payload it would have refused unread, and names the rules left unchecked
+# (claude-config#4867).
 out="$(raw_gate block-red-merge.sh 'this is not json: ALLOW_RED_MERGE=1 bash ./ship.sh')"
-if [ "$out" = "$silent_pass" ]; then pass; else fail "block-red-merge.sh did not pass a payload it could not read that holds its override: $out"; fi
+if holds "$out" "exit=0" && holds "$out" "ALLOW_RED_MERGE=1 let this command through" && holds "$out" "merge-line/"; then pass; else fail "block-red-merge.sh did not say its override let through a payload it could not read that names a shell: $out"; fi
+out="$(raw_gate block-red-merge.sh 'this is not json: ALLOW_RED_MERGE=1 ls -la')"
+if [ "$out" = "$silent_pass" ]; then pass; else fail "control: block-red-merge.sh did not pass in silence a payload it could not read that holds its override and names no merge, push or script run: $out"; fi
 # The changelog gate says its override was used, of a payload it would have refused unread.
 out="$(raw_gate require-changelog-tag.sh 'this is not json: ALLOW_UNTAGGED_MERGE=1 bash ./ship.sh')"
 if holds "$out" "exit=0" && holds "$out" "ALLOW_UNTAGGED_MERGE=1 let this command through"; then pass; else fail "require-changelog-tag.sh did not say its override let through a payload it could not read that names a shell: $out"; fi
@@ -1735,8 +1750,8 @@ each_dump() {  # $1 = command ; prints the reading this shell holds of it, or ma
   [ "$rc" -ne 1 ] || return 0
   i="${PS__M_FIRST[$PS__HIT]}"; end=$((i + PS__M_COUNT[PS__HIT]))
   while [ "$i" -lt "$end" ]; do
-    printf '\x1e%s\x1c%s\x1c%s\x1c%s\x1c%s\x1c%s\x1c%s\x1c%s' "${PS__R_DIR[$i]}" "${PS__R_TEXT[$i]}" "${PS__R_WORDS[$i]}" \
-      "${PS__R_GITDIR[$i]}" "${PS__R_CMD[$i]}" "${PS__R_ASSIGNS[$i]}" "${PS__R_TOOL[$i]}" "${PS__R_WRAP[$i]}"
+    printf '\x1e%s\x1c%s\x1c%s\x1c%s\x1c%s\x1c%s\x1c%s\x1c%s\x1c%s' "${PS__R_DIR[$i]}" "${PS__R_TEXT[$i]}" "${PS__R_WORDS[$i]}" \
+      "${PS__R_GITDIR[$i]}" "${PS__R_CMD[$i]}" "${PS__R_ASSIGNS[$i]}" "${PS__R_TOOL[$i]}" "${PS__R_WRAP[$i]}" "${PS__R_AT[$i]-not kept}"
     i=$((i + 1))
   done
 }
@@ -1867,6 +1882,7 @@ alone_text=$'git push origin topic\nX=1 env A=b git -C /tmp/alone commit -m "a b
         && [ "${PS__R_WORDS[$alone_j]}" = "${PS__R_WORDS[$alone_i]}" ] && [ "${PS__R_GITDIR[$alone_j]}" = "${PS__R_GITDIR[$alone_i]}" ] \
         && [ "${PS__R_CMD[$alone_j]}" = "${PS__R_CMD[$alone_i]}" ] && [ "${PS__R_ASSIGNS[$alone_j]}" = "${PS__R_ASSIGNS[$alone_i]}" ] \
         && [ "${PS__R_TOOL[$alone_j]}" = "${PS__R_TOOL[$alone_i]}" ] && [ "${PS__R_WRAP[$alone_j]}" = "${PS__R_WRAP[$alone_i]}" ] \
+        && [ "${PS__R_AT[$alone_j]-not copied}" = "${PS__R_AT[$alone_i]-not kept}" ] \
         || alone_bad="$alone_bad ${PS__R_TEXT[$alone_i]} |"
       PS__HIT=$alone_whole
     fi

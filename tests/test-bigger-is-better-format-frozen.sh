@@ -39,7 +39,10 @@ HOOKS="$ROOT/payload/mods/bigger-is-better/hooks"
 OFFER="$HOOKS/offer.ts"
 
 # One line a format that has shipped: its number, then the SHA-256 of its module's text.
-FROZEN='1 981385f85869eaab3c0ea51ff02c415c72be15abffa29c25a859c9d7fe921955'
+FROZEN='1 981385f85869eaab3c0ea51ff02c415c72be15abffa29c25a859c9d7fe921955
+2 38fe0590dde802fcc287d668e69f3d5cb1f261cfa732848f5770bc0ce5427004
+3 aa386bfae63e28b9271527705079187e208c81c2def024898274e4c636df44a7
+4 a2bb1baf5df9c6a90e55eff2ebc5262fd7adc015e924f484e565139f91f85fd6'
 
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/test-bigger-is-better-format-frozen.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT

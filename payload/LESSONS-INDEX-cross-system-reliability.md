@@ -5,6 +5,13 @@ clause saying what the failure looks like. Read the whole entry before a rule de
 anything: `~/claude-config-sync/claude-sync lesson L174`, or the entry in ~/.claude/LESSONS.md,
 which is NOT loaded into the session.
 
+- L916. A job moved to a new login runs every trigger its writes fire under that login, so list those triggers and what each needs before switching.
+- L907. A count read then written back on eventually consistent storage like Workers KV loses increments; keep alert counts where writes are ordered.
+- L897. Work a Worker must finish even if its caller hangs up goes in ctx.waitUntil, since a disconnect cancels every pending await and strands it half done.
+- L894. A pre-push hook must check the refs git gives it on standard input, never HEAD: a push can name a branch that is not checked out.
+- L892. A scheduler judging missed slots floors them at the job's last switch-on, not its creation, or each switch-on reports and replays slots never owed.
+- L891. A person's next step must never wait on a side report (a click report, analytics, a notify call): send it beside the step and log its failure.
+- L890. A job reading a capped batch in a fixed order each run must move past items it cannot settle, or they fill every batch and starve the rest.
 - L881. Before moving a suite or build to a different runner, run it there several times first: the old machine hid faults.
 - L880. Before changing a setting several projects share, enumerate every project reading it and watch each one's next run.
 - L879. A rerun of only the failed jobs never re-runs the passed ones, so put whatever is owed on the final outcome where a rerun reaches it.
@@ -133,3 +140,5 @@ which is NOT loaded into the session.
 - L829. Parallel branches can reuse a migration version, and the second is skipped as applied; check versions before applying, and fail CI on a duplicate.
 - L836. Close a PR as contained in main only if its CURRENT head is inside a merged PR; one that says it carried the branch names an older head.
 - L852. A call you stop waiting for may still land, so release the lock, lease or claim its late answer took, or have it expire before the work it guards.
+- L887. A compare and swap must check every value its decision read, not only those it writes, or a change to an unwritten input lands unseen.
+- L914. A test that runs git in a throwaway repository must drop every GIT_ variable it inherits, since a git hook exports GIT_DIR at the real repository.

@@ -763,8 +763,8 @@ asking('a program the write reader does not know, handed a lasting memory file, 
   const handed: [string, string, string][] = [
     ['prettier --write CLAUDE.md', '~/Apps/slate/CLAUDE.md', 'prettier'],
     ['mystery ~/.claude/projects/p/memory/MEMORY.md', '~/.claude/projects/p/memory/MEMORY.md', 'mystery'],
-    // The same test as `[`, and on no list Dan signed off.
-    ['[[ -f AGENTS.md ]]', '~/Apps/slate/AGENTS.md', '[['],
+    // `[[` only reads (#3602): a line with one in it is asked about for the program its test lets run.
+    ['[[ -f AGENTS.md ]] && mystery AGENTS.md', '~/Apps/slate/AGENTS.md', 'mystery'],
   ]
   for (const [command, file, program] of handed) {
     const why = refusalOf(await call($, { tool: 'Bash', command }))
@@ -777,7 +777,7 @@ asking('a program the write reader does not know, handed a lasting memory file, 
   const pre = refusalOf(await call($, { tool: 'Bash', command: 'rg --pre ./tool rule CLAUDE.md' }))
   expect(pre).toContain('this hands lasting memory (~/Apps/slate/CLAUDE.md) to rg, which may write it (rg with --pre runs a program on each file), so Dan decides first. Without --pre, rg only reads. ')
   expect(w.ran).toEqual([])
-  const reads = ['cat CLAUDE.md', 'grep -n rule ~/.claude/CLAUDE.md', 'rg rule CLAUDE.md', 'wc -l AGENTS.md', 'head -5 CLAUDE.md', '[ -f AGENTS.md ]', 'diff CLAUDE.md AGENTS.md', 'mystery notes.md', 'sleep 2', 'gh pr view 5']
+  const reads = ['cat CLAUDE.md', 'grep -n rule ~/.claude/CLAUDE.md', 'rg rule CLAUDE.md', 'wc -l AGENTS.md', 'head -5 CLAUDE.md', '[ -f AGENTS.md ]', '[[ -f AGENTS.md ]]', 'diff CLAUDE.md AGENTS.md', 'mystery notes.md', 'sleep 2', 'gh pr view 5']
   for (const command of reads) expect(`${command}: ${refusalOf(await call($, { tool: 'Bash', command }))}`).toBe(`${command}: `)
   expect(w.ran.length).toBe(reads.length)
 })

@@ -7,10 +7,10 @@ import { commands, git, pipeline } from './commands.ts'
 import { dependsOn, holdRefusal, holdsOf, judgeProviders, newestFile, reloadedUnder, withHold, withoutHold } from './dependents.ts'
 import type { Hold } from './dependents.ts'
 import { ghArgs, mergeHelperArgs } from './gh.ts'
-import { goalAt } from './goal.ts'
+import { GOAL_TIMEOUT_MS, goalCached } from './goal.ts'
 import { sendTwice } from './send.ts'
 import { ghRepo, githubRepo, linkRepo, repoName } from './repo.ts'
-import { branchAt } from './branch.ts'
+import { branchAt, branchCache } from './branch.ts'
 import { workingTree } from './tree.ts'
 import { callShell, commandWrites, pipelineIn } from './writes.ts'
 import { pythonText } from './code.ts'
@@ -279,6 +279,10 @@ const atTurnStart = async ($: EngineInterface, turnStart: number) => {
 let passes: Promise<void> = Promise.resolve()
 const onePass = (fn: () => Promise<void>) => (passes = passes.then(fn, fn))
 
+// Where each checkout stands, kept for as long as this module is loaded and shared by every mod's
+// ask, since each mod's $ is built apart (hooks/branch.ts).
+const branches = branchCache()
+
 export const register: Register = (on, options) => {
   // Read from the options each time the module loads, never kept in a session (#1012).
   const isAppleTerminalTrusted = appleTerminalTrusted(options)
@@ -335,14 +339,27 @@ export const register: Register = (on, options) => {
       },
       commands: async ({ command }) => commands(command),
       // Read as the shell the call runs in reads it (#1834), found from the session's environment.
-      writes: async ({ command, cwd, home }) =>
-        commandWrites(command, cwd, home, callShell({ CLAUDE_CODE_SHELL: await built.env.get('CLAUDE_CODE_SHELL'), SHELL: await built.env.get('SHELL') })),
+      // The two reads are asked together: each is a turn on the session's one hooks worker, and
+      // asked in turn the noun waits behind other mods' work twice (#4469).
+      writes: async ({ command, cwd, home }) => {
+        const [CLAUDE_CODE_SHELL, SHELL] = await Promise.all([built.env.get('CLAUDE_CODE_SHELL'), built.env.get('SHELL')])
+        return commandWrites(command, cwd, home, callShell({ CLAUDE_CODE_SHELL, SHELL }))
+      },
       git: async ({ words, env }) => git(words, env),
       gh: async ({ words }) => ghArgs(words),
       mergeHelper: async command => mergeHelperArgs(command),
-      // The one reader of a transcript's /goal (#1252), each read bounded at 5 seconds (chosen, not
-      // measured: a grep of one file).
-      goal: async ({ transcript }) => goalAt(transcript, argv => built.process.run(argv, { timeoutMs: 5_000 })),
+      // The one reader of a transcript's /goal (#1252), answering from what it kept of the transcript
+      // (#4381), its one process cut under the 10 s Claude Code gives this call.
+      goal: async ({ transcript }) =>
+        goalCached(transcript, {
+          // Without a home folder nothing is kept, and the transcript is read whole.
+          home: await built.env.get('HOME').catch(() => undefined),
+          stat: path => built.fs.stat(path),
+          text: path => built.fs.read(path),
+          write: (path, text) => built.fs.write(path, text),
+          said: line => void built.ui.log(line, { to: 'debug' }),
+          run: argv => built.process.run(argv, { timeoutMs: GOAL_TIMEOUT_MS }),
+        }),
       // Each command with the folder it runs in where the caller says where the call starts (#2000),
       // and the commands that only set a value where the caller asks for them (#3093), and what a
       // variable the call itself sets holds where the caller asks to follow one (#3398).
@@ -367,6 +384,7 @@ export const register: Register = (on, options) => {
           path,
           p => workingTree(p, dir => built.fs.exists(`${dir === '/' ? '' : dir}/.git`)),
           argv => built.process.run(argv, { timeoutMs: 3_000 }),
+          { disk: { read: p => built.fs.read(p), exists: p => built.fs.exists(p), kind: async p => (await built.fs.stat(p)).kind }, cache: branches },
         ),
       ghRepo: async ({ spelling }) => ghRepo(spelling),
       linkRepo: async ({ link }) => linkRepo(link),
@@ -418,7 +436,7 @@ export const register: Register = (on, options) => {
       typedAnswer: async input => {
         const missing = typedMissing(input)
         if (missing) throw new Error(missing)
-        await built.ui.toast(typedToast(input.guard))
+        await built.ui.toast(typedToast(input.guard, input.kept === true))
         return typedAnswerText(input)
       },
       // #2100: a mod holding back its reload while it waits on work a reload would drop, read by the

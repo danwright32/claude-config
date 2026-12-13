@@ -14,11 +14,15 @@ import {
   SWEEP_EVERY_MS,
   changedLines,
   isDocs,
+  issueSubject,
+  passKey,
+  placedIn,
   readPass,
   uncovered,
 } from '../hooks/passes.ts'
+import { readClaimed } from '../hooks/claimed.ts'
 import { NONE, TWO } from './fixtures.ts'
-import { APP, T0, KIT, OLD_RELEASE, answered, offer, onBranch, said, start, treeWorld, type R, type T$, type TW } from './world.ts'
+import { APP, T0, KIT, OLD_RELEASE, answered, answeredUnread, offer, onBranch, said, start, treeWorld, type R, type T$, type TW } from './world.ts'
 
 const CLAIM = 'mcp__bigger-is-better__claim'
 const COVER = 'mcp__bigger-is-better__cover'
@@ -88,27 +92,115 @@ test('a claim on the default branch, or on a branch naming no issue, is a pass f
   expect(passesKept(w)[1]).toMatchObject({ subject: `${APP}@tidy-names`, lasting: false })
 })
 
-test('a detached head is keyed on its worktree root, with no branch read', KIT, async ($, on) => {
+// A commit, as a checkout on no branch holds one in its HEAD.
+const NO_BRANCH = '4f2a9c1d0e\n'
+const WT = `${APP}/.claude/worktrees/side`
+/** The app's main checkout on a branch, with a linked worktree beside it whose HEAD holds a commit. */
+const beside = async ($: T$, on: Parameters<typeof treeWorld>[1], over: Parameters<typeof onBranch>[2] = {}) => {
   const w = await app($, on)
-  w.trees[APP] = onBranch('x', [], { head: '4f2a9c1d0e\n' })
+  w.trees[WT] = onBranch('x', [], { head: NO_BRANCH, gitdir: `${APP}/.git/worktrees/side`, ...over })
+  return w
+}
+
+test("#4743 R3: the main session's claim from a checkout on no branch is refused with the fix named, and nothing is kept", KIT, async ($, on) => {
+  const w = await beside($, on)
   await answered($, w, 'o1')
-  const r = await tool($, CLAIM, { offer: 'o1', path: FILE })
-  expect(r.deny).toBeUndefined()
-  expect(passesKept(w)[0]).toMatchObject({ subject: `tree:${APP}`, lasting: false })
-  expect(w.counts.branch).toBe(0)
-  expect(w.logs[0]).toContain('For the detached checkout app, offer o1. This session only.')
+  const r = await tool($, CLAIM, { offer: 'o1', path: `${WT}/src/report.ts` })
+  expect(r.deny).toContain(`${WT} is on no branch`)
+  expect(r.deny).toContain('Nothing was claimed.')
+  expect(r.deny).toContain("Check out the job's branch there, or name a path in the worktree the job is built in, then send the claim again.")
+  expect(passesKept(w)).toEqual([])
+  expect(w.kept('claimed:')).toEqual([])
+  expect(w.logs).toEqual([])
+  expect(w.decisions().filter(l => l.kind === 'claimed')).toEqual([])
+  expect(w.events().filter(l => l.kind === 'claim-refused').map(l => l.why)).toEqual(['detached'])
 })
 
-test('the subject is read once for a checkout and its HEAD, and again once HEAD moves', KIT, async ($, on) => {
+test('#4743 R1: a claim sent while a rebase is in progress is kept for the branch being rebased, and lasts as that branch does', KIT, async ($, on) => {
+  const w = await beside($, on, { rebasing: '14-export-retry', issues: [14] })
+  await answered($, w, 'o1')
+  const r = await tool($, CLAIM, { offer: 'o1', path: `${WT}/src/report.ts` })
+  expect(r.deny).toBeUndefined()
+  expect(passesKept(w)).toHaveLength(1)
+  expect(passesKept(w)[0]).toMatchObject({ subject: `${APP}@14-export-retry`, kind: 'claimed', lasting: true, offer: 'o1' })
+  expect(w.logs[0]).toContain('For 14-export-retry in app, offer o1.')
+})
+
+test('#4743 R1: a checkout whose HEAD holds a commit is read again at every change, so a rebase that begins or ends on that commit is seen', KIT, async ($, on) => {
+  const w = await beside($, on)
+  await answered($, w, 'o1')
+  const claim = { offer: 'o1', path: `${WT}/src/report.ts` }
+  expect((await tool($, CLAIM, claim)).deny).toContain('is on no branch')
+  // A rebase stopped on its first commit leaves HEAD holding the commit it held before.
+  w.trees[WT] = { ...(w.trees[WT] as NonNullable<(typeof w.trees)[string]>), rebasing: '14-export-retry', issues: [14] }
+  expect((await tool($, CLAIM, claim)).deny).toBeUndefined()
+  expect(passesKept(w).map(p => p.subject)).toEqual([`${APP}@14-export-retry`])
+  // A rebase given up with its notes removed leaves HEAD on the same commit, on no branch.
+  w.trees[WT] = onBranch('x', [], { head: NO_BRANCH, gitdir: `${APP}/.git/worktrees/side` })
+  expect((await tool($, CLAIM, claim)).deny).toContain('is on no branch')
+  expect(passesKept(w).map(p => p.subject)).toEqual([`${APP}@14-export-retry`])
+})
+
+test('#4743 R5: an exemption on a checkout on no branch is kept for that checkout, for this session only', KIT, async ($, on) => {
+  const w = await beside($, on)
+  const r = await tool($, EXEMPT, { ...SMALL, path: `${WT}/src/report.ts` })
+  expect(r.deny).toBeUndefined()
+  expect(passesKept(w)[0]).toMatchObject({ subject: `tree:${WT}`, kind: 'exempt', lasting: false })
+  expect(w.logs[0]).toContain('For the detached checkout side. This session only.')
+})
+
+test('#4743 R5: a cover from a linked worktree on no branch is still refused, with the rule it is refused by and the way out, and nothing is kept', KIT, async ($, on) => {
+  const w = await beside($, on)
+  await answered($, w, 'o1')
+  const r = await tool($, COVER, { offer: 'o1', issues: [21], path: WT })
+  expect(r.deny).toBe(
+    `${WT} is on no branch, and a cover is taken only from a checkout that is on a branch. Nothing was covered. Name a path in a checkout of the repository that is on a branch, such as a worktree a phase is built in, then send the cover again.`,
+  )
+  // The repository is read for such a checkout, so the refusal never says it cannot be.
+  expect(r.deny).not.toContain('cannot say which repository')
+  expect(passesKept(w)).toEqual([])
+  expect(w.events().filter(l => l.kind === 'cover-refused').map(l => l.why)).toEqual(['detached'])
+})
+
+test('#4831: mod-kit is asked which branch a checkout is on at every change, and what the session keeps is written only when the subject changes', KIT, async ($, on) => {
   const w = await app($, on)
   await answered($, w, 'o1')
   await tool($, CLAIM, { offer: 'o1', path: FILE })
-  await tool($, CLAIM, { offer: 'o1', path: `${APP}/README.md` })
   expect(w.counts.branch).toBe(1)
+  // A write of what the session keeps takes this, so it is still here when none was made.
+  const unwritten = { key: 'subjects', change: (value: unknown) => value }
+  w.ctl.stateWritten = unwritten
+  await tool($, CLAIM, { offer: 'o1', path: `${APP}/README.md` })
+  expect(w.counts.branch).toBe(2)
+  expect(w.ctl.stateWritten).toBe(unwritten)
   w.trees[APP] = onBranch('13-export-retry', [13])
   await tool($, CLAIM, { offer: 'o1', path: FILE })
-  expect(w.counts.branch).toBe(2)
+  expect(w.counts.branch).toBe(3)
+  expect(w.ctl.stateWritten).toBeUndefined()
   expect(passesKept(w).map(p => p.subject)).toEqual([`${APP}@12-faster-report`, `${APP}@13-export-retry`])
+})
+
+test('#4831: a reftable checkout whose branch is switched, its HEAD file as it was, has its next change placed under the new branch', KIT, async ($, on) => {
+  const w = treeWorld($, on)
+  w.trees[APP] = onBranch('12-faster-report', [12], { reftable: true })
+  await start($, w)
+  await answered($, w, 'o1')
+  expect((await tool($, CLAIM, { offer: 'o1', path: FILE })).deny).toBeUndefined()
+  expect(passesKept(w).map(p => p.subject)).toEqual([`${APP}@12-faster-report`])
+  w.trees[APP] = onBranch('13-export-retry', [13], { reftable: true })
+  expect((await tool($, CLAIM, { offer: 'o1', path: FILE })).deny).toBeUndefined()
+  expect(passesKept(w).map(p => p.subject)).toEqual([`${APP}@12-faster-report`, `${APP}@13-export-retry`])
+  expect(w.logs[1]).toContain('For 13-export-retry in app, offer o1.')
+})
+
+test('#4831: a default branch named since the last change reaches the subject, so a pass on what is now the default branch is for this session only', KIT, async ($, on) => {
+  const w = await app($, on)
+  expect((await tool($, EXEMPT, SMALL)).deny).toBeUndefined()
+  expect(passesKept(w).map(p => p.lasting)).toEqual([true])
+  w.trees[APP] = onBranch('12-faster-report', [12], { defaultBranch: '12-faster-report' })
+  expect((await tool($, EXEMPT, SMALL)).deny).toBeUndefined()
+  expect(passesKept(w).map(p => p.lasting)).toContain(false)
+  expect(w.logs[w.logs.length - 1]).toContain('This session only.')
 })
 
 test('git is asked where a checkout keeps its HEAD once, and the file is read from there after', KIT, async ($, on) => {
@@ -247,7 +339,7 @@ test('a claim replaces an exemption, since his answer outranks a tool', KIT, asy
   expect(r.deny).toBeUndefined()
   expect(passesKept(w)).toHaveLength(1)
   expect(passesKept(w)[0]).toMatchObject({ kind: 'claimed', from: 'dan', offer: 'o1' })
-  expect(w.decisions().filter(l => l.kind === 'claimed')[0]).toMatchObject({ replaced: 'exempt' })
+  expect(w.decisions().filter(l => l.kind === 'claimed')[0]).toMatchObject({ replaced: [{ what: 'pass', kind: 'exempt' }] })
 })
 
 test('writes are versioned: a claim another session landed while an exemption was being written is not overwritten', KIT, async ($, on) => {
@@ -279,6 +371,7 @@ test('R13: a claim the store does not keep is refused in a line of its own, ever
 test('R13: a cover the store stops keeping part way takes back the pass it had written, so no issue is covered', KIT, async ($, on) => {
   const w = await app($, on)
   await answered($, w, 'o1')
+  w.tctl.faultsOn = 'pass:'
   w.tctl.writesLeft = 1
   const r = await tool($, COVER, { offer: 'o1', issues: [13, 14], path: FILE })
   expect(r.deny).toContain(`${FAILED}keep the passes for this cover (the store could not be written)`)
@@ -294,6 +387,7 @@ test('R13: a cover that fails part way puts back the pass an issue had before it
   const before = JSON.parse(JSON.stringify(passesKept(w)))
   await answered($, w, 'o2')
   w.logs.length = 0
+  w.tctl.faultsOn = 'pass:'
   w.tctl.writeFailsAt = 3
   const r = await tool($, COVER, { offer: 'o2', issues: [12, 13, 14], path: FILE })
   expect(passesKept(w).map(p => [p.subject, p.offer])).toEqual([[`issue:${APP}#12`, 'o1']])
@@ -311,6 +405,7 @@ test('R13: a cover that fails part way leaves the ended pass an issue had as it 
   w.store[key] = { ...kept, ended: { at: '2026-12-01T10:00:00.000Z', why: 'merged', pr: 5 } }
   const before = JSON.parse(JSON.stringify(passesKept(w)))
   await answered($, w, 'o2')
+  w.tctl.faultsOn = 'pass:'
   w.tctl.writeFailsAt = 3
   const r = await tool($, COVER, { offer: 'o2', issues: [12, 13, 14], path: FILE })
   expect(r.deny).toContain('so no issue was covered and issue #12 keeps the pass it had before')
@@ -322,6 +417,7 @@ test('R13: when a pass a failed cover wrote cannot be taken back, the failure li
   const w = await app($, on)
   await answered($, w, 'o1')
   w.logs.length = 0
+  w.tctl.faultsOn = 'pass:'
   w.tctl.writeFailsAt = 2
   w.tctl.deleteFails = true
   const r = await tool($, COVER, { offer: 'o1', issues: [13, 14], path: FILE })
@@ -355,6 +451,7 @@ test('R13: when the pass an issue had before a failed cover cannot be put back e
   expect((await tool($, COVER, { offer: 'o1', issues: [12], path: FILE })).deny).toBeUndefined()
   await answered($, w, 'o2')
   w.logs.length = 0
+  w.tctl.faultsOn = 'pass:'
   w.tctl.writesLeft = 2
   const r = await tool($, COVER, { offer: 'o2', issues: [12, 13, 14], path: FILE })
   expect(r.deny).toContain('so issue #12 may still stand under offer o2, since the pass it had before could not be put back, and no other issue was covered')
@@ -371,7 +468,8 @@ test('R13: a pass a cover wrote and could not read back is taken back when the c
   const w = await app($, on)
   await answered($, w, 'o1')
   w.logs.length = 0
-  // The fourth read is the one that reads issue #14's write back.
+  // The fourth read of a pass is the one that reads issue #14's write back.
+  w.tctl.faultsOn = 'pass:'
   w.tctl.readFailsAt = 4
   const r = await tool($, COVER, { offer: 'o1', issues: [13, 14], path: FILE })
   expect(r.deny).toContain(`${FAILED}keep the passes for this cover (the store could not be read), so no issue was covered;`)
@@ -387,6 +485,7 @@ test('R13: a failed cover puts back the pass an issue had before a write it coul
   const before = JSON.parse(JSON.stringify(passesKept(w)))
   await answered($, w, 'o2')
   await w.clock.advance(5000)
+  w.tctl.faultsOn = 'pass:'
   w.tctl.readFailsAt = 2
   const r = await tool($, COVER, { offer: 'o2', issues: [12, 13], path: FILE })
   expect(r.deny).toContain('so no issue was covered and issue #12 keeps the pass it had before')
@@ -398,6 +497,7 @@ test('R13: when a pass a cover could not read back cannot be taken back either, 
   const w = await app($, on)
   await answered($, w, 'o1')
   w.logs.length = 0
+  w.tctl.faultsOn = 'pass:'
   w.tctl.readFailsAt = 4
   w.tctl.deleteFails = true
   const r = await tool($, COVER, { offer: 'o1', issues: [13, 14, 15], path: FILE })
@@ -410,7 +510,8 @@ test('R13: when the store cannot say whether a pass a failed cover wrote was kep
   const w = await app($, on)
   await answered($, w, 'o1')
   w.logs.length = 0
-  // Three reads are answered: the fourth, which reads issue #14's write back, and every one after it are refused.
+  // Three reads of a pass are answered: the fourth, which reads issue #14's write back, and every one after it are refused.
+  w.tctl.faultsOn = 'pass:'
   w.tctl.readsLeft = 3
   const r = await tool($, COVER, { offer: 'o1', issues: [13, 14, 15], path: FILE })
   expect(standing(w, 'o1')).toEqual([14])
@@ -424,6 +525,7 @@ test('a failed cover leaves alone a pass another writer put where its own write 
   const w = await app($, on)
   await answered($, w, 'o1')
   const theirs = { ...PASS, subject: `issue:${APP}#13`, offer: 'o9', session: 's7', at: '2026-12-02T16:00:00.000Z' }
+  w.tctl.faultsOn = 'pass:'
   w.tctl.over = { value: theirs }
   const r = await tool($, COVER, { offer: 'o1', issues: [13, 14], path: FILE })
   expect(r.deny).toContain(`${FAILED}keep the passes for this cover (the store did not keep it), so no issue was covered;`)
@@ -432,6 +534,7 @@ test('a failed cover leaves alone a pass another writer put where its own write 
 
 test('after a cover fails, every issue that still has a pass under its offer is named in the failure line, however the store failed', KIT, async ($, on) => {
   const w = await app($, on)
+  w.tctl.faultsOn = 'pass:'
   let n = 0
   for (const breakIt of [
     () => void (w.tctl.writeFailsAt = 2),
@@ -641,6 +744,73 @@ test('every refusal of the exempt tool is logged under one kind, a path in no ch
   expect(w.events().map(l => l.kind).filter(k => String(k).endsWith('-refused'))).toEqual(['exempt-refused', 'exempt-refused'])
 })
 
+// A worktree's folder before the worktree is made: inside the main checkout, and not on disk.
+const UNMADE = `${APP}/.claude/worktrees/5835-alert`
+const NOT_THERE = `${UNMADE} is not on disk yet, so the guard cannot tell which checkout and branch this job is built in.`
+
+test('a claim and an exemption refuse a path that is not on disk, with nothing kept for the checkout above it, and a cover still takes one', KIT, async ($, on) => {
+  const w = await app($, on)
+  w.tctl.gone = [UNMADE]
+  await answered($, w, 'o1')
+  w.logs.length = 0
+  const claim = await tool($, CLAIM, { offer: 'o1', path: UNMADE })
+  expect(claim.deny).toBe(`${NOT_THERE} Nothing was claimed. Make the worktree, then send the claim again with its folder as the path.`)
+  const exempt = await tool($, EXEMPT, { ...SMALL, path: UNMADE })
+  expect(exempt.deny).toBe(`${NOT_THERE} Nothing was recorded. Make the worktree, then send the exemption again with its folder as the path.`)
+  expect(passesKept(w)).toEqual([])
+  expect(w.logs).toEqual([])
+  expect(w.decisions().filter(l => l.kind === 'claimed' || l.kind === 'exempt')).toEqual([])
+  expect(w.events().filter(l => String(l.kind).endsWith('-refused')).map(l => [l.kind, l.why])).toEqual([
+    ['claim-refused', 'path-not-there'],
+    ['exempt-refused', 'path-not-there'],
+  ])
+  const cover = await tool($, COVER, { offer: 'o1', issues: [21], path: UNMADE })
+  expect(cover.deny).toBeUndefined()
+  expect(passesKept(w).map(p => p.subject)).toEqual([issueSubject(APP, 21)])
+})
+
+test("R13: a disk that cannot say whether a claim's path is there is the guard's own failure, never a path that is not there, and nothing is claimed", KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1')
+  w.tctl.existsFails = [FILE]
+  const r = await tool($, CLAIM, { offer: 'o1', path: FILE })
+  expect(r.deny).toContain(`${FAILED}look whether the path of this claim is on disk`)
+  expect(r.deny).not.toContain('is not on disk yet')
+  expect(passesKept(w)).toEqual([])
+  expect(w.events().filter(l => l.kind === 'claim-refused')).toEqual([])
+  expect(w.errors()).toHaveLength(1)
+  w.tctl.existsFails = []
+  expect((await tool($, CLAIM, { offer: 'o1', path: FILE })).deny).toBeUndefined()
+})
+
+test('a claim written over a live claim under another offer says so in its answer, and one over the same offer or over an exemption does not', KIT, async ($, on) => {
+  const w = await app($, on)
+  await tool($, EXEMPT, SMALL)
+  await answered($, w, 'o1')
+  expect(said(await tool($, CLAIM, { offer: 'o1', path: FILE }))).not.toContain('It replaces')
+  expect(said(await tool($, CLAIM, { offer: 'o1', path: FILE }))).not.toContain('It replaces')
+  await answered($, w, 'o2')
+  const r = await tool($, CLAIM, { offer: 'o2', path: FILE })
+  expect(r.deny).toBeUndefined()
+  expect(said(r)).toContain('It replaces the claim under offer o1 that 12-faster-report in app was built under.')
+  expect(passesKept(w).map(p => p.offer)).toEqual(['o2'])
+})
+
+test('a claim that replaces a live claim under another offer and sets aside a pass that does not read says both, the claim it replaced first', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1')
+  await tool($, CLAIM, { offer: 'o1', path: FILE })
+  const elsewhere = await passKey(`${APP}@12-faster-report`, false, 's9')
+  w.store[elsewhere] = { ...passesKept(w)[0], kind: 'mislaid' }
+  await answered($, w, 'o2')
+  const r = await tool($, CLAIM, { offer: 'o2', path: FILE })
+  expect(r.deny).toBeUndefined()
+  expect(said(r)).toContain(
+    " It lasts until the guard sees this branch's pull request merge. It replaces the claim under offer o1 that 12-faster-report in app was built under. The guard kept 1 pass for it that did not read as one (its kind is none a pass has), and this claim replaces it: it is kept in ~/.claude-bigger-is-better/errors.jsonl.",
+  )
+  expect(w.store[elsewhere]).toBeUndefined()
+})
+
 // ---- A Claude Code older than the store's versions ----
 
 const TOO_OLD =
@@ -654,8 +824,10 @@ const THREE_TOOLS = [
 /** The app on main with offer o1 answered, on a Claude Code older than the store's versions. */
 const onOld = async ($: T$, on: Parameters<typeof treeWorld>[1]) => {
   const w = await app($, on, 'main', [])
-  await answered($, w, 'o1')
+  await answeredUnread($, w, 'o1')
   w.logs.length = 0
+  // His pick was written over a version, so the store's versioned calls are counted from here.
+  w.counts.atVersion = 0
   w.ctl.release = OLD_RELEASE
   return w
 }
@@ -695,4 +867,266 @@ test('on a Claude Code too old for the guard, a session start with an offer in t
   expect(w.logs).toEqual([TOO_OLD])
   expect(Object.keys(w.store)).toContain('offer:o1')
   expect(w.errors()).toHaveLength(1)
+})
+
+// ---- The jobs claimed under each offer ----
+
+const jobsKept = (w: TW) => w.kept('claimed:')
+const BRANCH_SUBJECT = `${APP}@12-faster-report`
+
+test('a claim and a cover each keep their job under the offer, and a stored record of an offer is read back whole or not at all', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1')
+  expect((await tool($, CLAIM, { offer: 'o1', path: FILE })).deny).toBeUndefined()
+  expect((await tool($, COVER, { offer: 'o1', issues: [13], path: APP })).deny).toBeUndefined()
+  const kept = jobsKept(w)[0] as Record<string, unknown>
+  expect(jobsKept(w)).toHaveLength(1)
+  expect(kept).toMatchObject({
+    v: 1,
+    offer: 'o1',
+    jobs: [
+      { subject: BRANCH_SUBJECT, at: new Date(T0).toISOString(), session: 's1', agent: null, lasting: true, picked: 'bigger', kindOfWork: TWO.kindOfWork, whatItIsFor: TWO.whatItIsFor },
+      { subject: `issue:${APP}#13`, lasting: true, picked: 'bigger' },
+    ],
+  })
+  expect(readClaimed('o1', kept)).toEqual({ claimed: kept })
+  const job = (kept.jobs as Record<string, unknown>[])[0]
+  for (const [bad, why] of [
+    ['a pass', 'it is not a record'],
+    [{ ...kept, v: 2 }, 'it was written under format 2, and this version of the guard reads only format 1'],
+    [{ ...kept, offer: 'o2' }, 'it is the record of another offer'],
+    [{ ...kept, jobs: 'none' }, 'it holds no list of jobs'],
+    [{ ...kept, jobs: [{ ...job, picked: 'largest' }] }, 'one of its jobs does not read as one'],
+    [{ ...kept, jobs: [{ ...job, at: 'yesterday' }] }, 'one of its jobs does not read as one'],
+    [{ ...kept, jobs: [{ ...job, over: { kind: 'claimed' } }] }, 'one of its jobs does not read as one'],
+    [{ ...kept, jobs: [job, job] }, 'it holds one subject twice'],
+  ] as const)
+    expect(readClaimed('o1', bad)).toEqual({ unread: why })
+})
+
+test('a claim whose pass the store does not keep leaves no job under its offer', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1')
+  w.tctl.lost = 'pass:'
+  const r = await tool($, CLAIM, { offer: 'o1', path: FILE })
+  expect(r.deny).toContain(`${FAILED}keep the pass for this claim (the store did not keep it)`)
+  expect(jobsKept(w)).toEqual([])
+  expect(passesKept(w)).toEqual([])
+})
+
+test('a claim whose job the store does not keep under its offer is refused, and no pass is written for it', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1')
+  w.tctl.faultsOn = 'claimed:'
+  w.tctl.writesLeft = 0
+  const r = await tool($, CLAIM, { offer: 'o1', path: FILE })
+  expect(r.deny).toContain(`${FAILED}keep the pass for this claim (the store could not be written)`)
+  expect(passesKept(w)).toEqual([])
+  expect(jobsKept(w)).toEqual([])
+  w.tctl.writesLeft = undefined
+  expect((await tool($, CLAIM, { offer: 'o1', path: FILE })).deny).toBeUndefined()
+  expect(jobsKept(w)).toMatchObject([{ offer: 'o1', jobs: [{ subject: BRANCH_SUBJECT }] }])
+})
+
+test('a claim whose job the store keeps under its offer and cannot read back is refused, and leaves neither the job nor a pass', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1')
+  w.tctl.faultsOn = 'claimed:'
+  w.tctl.readFailsAt = 2
+  const r = await tool($, CLAIM, { offer: 'o1', path: FILE })
+  expect(r.deny).toContain(`${FAILED}keep the pass for this claim (the store could not be read)`)
+  expect(passesKept(w)).toEqual([])
+  expect(jobsKept(w)).toEqual([])
+})
+
+test('a claim that fails over a job of another offer leaves that job with no mark of being written over', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1')
+  await answered($, w, 'o2')
+  expect((await tool($, CLAIM, { offer: 'o1', path: FILE })).deny).toBeUndefined()
+  const before = JSON.parse(JSON.stringify(jobsKept(w)))
+  await w.clock.advance(5000)
+  w.tctl.lost = 'pass:'
+  expect((await tool($, CLAIM, { offer: 'o2', path: FILE })).deny).toContain(`${FAILED}keep the pass for this claim (the store did not keep it)`)
+  expect(jobsKept(w)).toEqual(before)
+  expect(passesKept(w).map(p => p.offer)).toEqual(['o1'])
+})
+
+test('when the mark a failed claim put on a job of another offer cannot be taken off, the failure line says the job is still marked', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1')
+  await answered($, w, 'o2')
+  expect((await tool($, CLAIM, { offer: 'o1', path: FILE })).deny).toBeUndefined()
+  await w.clock.advance(5000)
+  w.tctl.lost = 'pass:'
+  // The writes of a record of claimed jobs, in order: the claim's own job, the mark, and the mark taken off.
+  w.tctl.faultsOn = 'claimed:'
+  w.tctl.writeFailsAt = 3
+  const r = await tool($, CLAIM, { offer: 'o2', path: FILE })
+  expect(r.deny).toContain(`${FAILED}keep the pass for this claim (the store did not keep it, and the job kept under offer o1 is still marked written over (the store could not be written))`)
+  expect(jobsKept(w)).toMatchObject([{ offer: 'o1', jobs: [{ subject: BRANCH_SUBJECT, over: { kind: 'claimed', offer: 'o2' } }] }])
+  expect(passesKept(w).map(p => p.offer)).toEqual(['o1'])
+})
+
+test('an exemption refused for a claim that landed while it was being written leaves no mark of its own on the job of the ended claim it had read', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1')
+  expect((await tool($, CLAIM, { offer: 'o1', path: FILE })).deny).toBeUndefined()
+  const [key, claim] = Object.entries(w.store).find(([k]) => k.startsWith('pass:')) as [string, object]
+  w.store[key] = { ...claim, ended: { at: '2026-12-02T16:00:00.000Z', why: 'merged', pr: 5 } }
+  await w.clock.advance(2 * 60 * 60 * 1000)
+  w.tctl.race = { key, value: claim }
+  expect((await tool($, EXEMPT, SMALL)).deny).toContain("already being built under Dan's pick (offer o1)")
+  expect(w.store[key]).toEqual(claim)
+  const job = (jobsKept(w)[0]?.jobs as Record<string, unknown>[])[0]
+  expect(job).toMatchObject({ subject: BRANCH_SUBJECT })
+  expect(job?.over).toBeUndefined()
+})
+
+test('a cover that fails part way takes the mark of being written over off the job of an issue whose earlier pass it put back', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1')
+  await answered($, w, 'o2')
+  expect((await tool($, COVER, { offer: 'o1', issues: [12], path: APP })).deny).toBeUndefined()
+  const before = JSON.parse(JSON.stringify(jobsKept(w)))
+  await w.clock.advance(5000)
+  w.tctl.lost = await passKey(`issue:${APP}#14`, true, 's1')
+  expect((await tool($, COVER, { offer: 'o2', issues: [12, 14], path: APP })).deny).toContain(`${FAILED}keep the passes for this cover (the store did not keep it)`)
+  expect(jobsKept(w)).toEqual(before)
+  expect(passesKept(w).map(p => [p.subject, p.offer])).toEqual([[`issue:${APP}#12`, 'o1']])
+})
+
+test('a claim that fails over a job of the same offer puts that job back as it was', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1')
+  expect((await tool($, CLAIM, { offer: 'o1', path: FILE })).deny).toBeUndefined()
+  const before = JSON.parse(JSON.stringify(jobsKept(w)))
+  await w.clock.advance(5000)
+  w.tctl.lost = 'pass:'
+  expect((await tool($, CLAIM, { offer: 'o1', path: FILE })).deny).toContain(`${FAILED}keep the pass for this claim`)
+  expect(jobsKept(w)).toEqual(before)
+})
+
+test('a cover that fails part way leaves no job under its offer for an issue whose pass it took back', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1')
+  w.tctl.lost = await passKey(`issue:${APP}#14`, true, 's1')
+  const r = await tool($, COVER, { offer: 'o1', issues: [13, 14], path: FILE })
+  expect(r.deny).toContain(`${FAILED}keep the passes for this cover (the store did not keep it)`)
+  expect(passesKept(w)).toEqual([])
+  expect(jobsKept(w)).toEqual([])
+})
+
+test('a claim written over by another offer is kept under its own offer first, with the offer that replaced it, and a cover says in its decisions line which offers it replaced', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1')
+  await answered($, w, 'o2')
+  expect((await tool($, COVER, { offer: 'o1', issues: [12], path: APP })).deny).toBeUndefined()
+  await w.clock.advance(5000)
+  expect((await tool($, COVER, { offer: 'o2', issues: [12, 13], path: APP })).deny).toBeUndefined()
+  expect(jobsKept(w).find(j => j.offer === 'o1')).toMatchObject({
+    jobs: [{ subject: `issue:${APP}#12`, at: new Date(T0).toISOString(), over: { at: new Date(T0 + 5000).toISOString(), kind: 'claimed', offer: 'o2' } }],
+  })
+  expect(w.decisions().filter(l => l.kind === 'covered').at(-1)).toMatchObject({ offer: 'o2', issues: [12, 13], replaced: [{ issue: 12, kind: 'claimed', offer: 'o1' }] })
+  expect(w.decisions().filter(l => l.kind === 'covered')[0]?.replaced).toBeUndefined()
+})
+
+test('the jobs kept under an offer go with the offer, and an offer stays while a branch claimed under it still has a pass', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1')
+  expect((await tool($, CLAIM, { offer: 'o1', path: FILE })).deny).toBeUndefined()
+  await answered($, w, 'o2')
+  expect((await tool($, CLAIM, { offer: 'o2', path: FILE })).deny).toBeUndefined()
+  await answered($, w, 'gone')
+  // A job whose branch holds no pass any more, under an offer nothing else names.
+  w.store['claimed:gone'] = {
+    v: 1,
+    offer: 'gone',
+    jobs: [{ subject: `${APP}@9-long-merged`, at: new Date(T0).toISOString(), session: 's1', agent: null, lasting: true, picked: 'bigger', kindOfWork: TWO.kindOfWork, whatItIsFor: TWO.whatItIsFor }],
+  }
+  w.store['claimed:orphan'] = { v: 1, offer: 'orphan', jobs: [] }
+  await w.clock.advance((KEEP_DAYS + 1) * DAY)
+  await start($, w)
+  expect(passesKept(w).map(p => [p.subject, p.offer])).toEqual([[BRANCH_SUBJECT, 'o2']])
+  expect(Object.keys(w.store).filter(k => k.startsWith('offer:')).sort()).toEqual(['offer:o1', 'offer:o2'])
+  expect(Object.keys(w.store).filter(k => k.startsWith('claimed:')).sort()).toEqual(['claimed:o1', 'claimed:o2'])
+  expect(sweepLine(w).at(-1)).toMatchObject({ offers: 1, passes: 0, jobs: 2, unread: 0 })
+})
+
+test('a record of claimed jobs the sweep cannot read is left where it is and counted, and its offer is not cleared out', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1')
+  w.store['claimed:o1'] = { v: 9, offer: 'o1', jobs: [] }
+  await w.clock.advance((KEEP_DAYS + 1) * DAY)
+  await start($, w)
+  expect(Object.keys(w.store).filter(k => k.startsWith('offer:') || k.startsWith('claimed:')).sort()).toEqual(['claimed:o1', 'offer:o1'])
+  expect(sweepLine(w).at(-1)).toMatchObject({ offers: 0, jobs: 0, unread: 1 })
+})
+
+// ---- What a cover says it replaced (#4768) ----
+
+test('#4768: a cover written over a claim under another offer and over a pass that did not read says both in its answer, each by its issue, and one that replaced nothing says nothing of it', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1')
+  await answered($, w, 'o2')
+  const plain = await tool($, COVER, { offer: 'o1', issues: [12], path: APP })
+  expect(plain.deny).toBeUndefined()
+  expect(said(plain)).not.toContain('It replaces')
+  expect(said(plain)).not.toContain('did not read as one')
+  w.store[await passKey(`issue:${APP}#13`, true, 's1')] = { ...passesKept(w)[0], subject: `issue:${APP}#13`, kind: 'mislaid' }
+  const r = await tool($, COVER, { offer: 'o2', issues: [12, 13], path: APP })
+  expect(r.deny).toBeUndefined()
+  expect(said(r)).toContain(
+    " Each issue's pass lasts until the guard sees its pull request merge. It replaces the claim under offer o1 that issue #12 was built under. The guard kept 1 pass for issue #13 that did not read as one (its kind is none a pass has), and this cover replaces it: it is kept in ~/.claude-bigger-is-better/errors.jsonl.",
+  )
+  expect(w.decisions().filter(l => l.kind === 'covered').at(-1)).toMatchObject({
+    offer: 'o2',
+    replaced: [
+      { what: 'pass', kind: 'claimed', offer: 'o1', issue: 12 },
+      { what: 'unread', why: 'its kind is none a pass has', issue: 13 },
+    ],
+  })
+  expect(passesKept(w).map(p => [p.subject, p.offer])).toEqual([
+    [`issue:${APP}#12`, 'o2'],
+    [`issue:${APP}#13`, 'o2'],
+  ])
+})
+
+test('#4768: every decisions line that says a pass was replaced says it as a list of what was replaced, a claim, an exemption and a cover alike', KIT, async ($, on) => {
+  const w = await app($, on)
+  await tool($, EXEMPT, SMALL)
+  await tool($, EXEMPT, { ...SMALL, reason: 'notes or docs only' })
+  await answered($, w, 'o1')
+  await tool($, CLAIM, { offer: 'o1', path: FILE })
+  const elsewhere = await passKey(`${APP}@12-faster-report`, false, 's9')
+  w.store[elsewhere] = { ...passesKept(w)[0], kind: 'mislaid' }
+  await answered($, w, 'o2')
+  await tool($, CLAIM, { offer: 'o2', path: FILE })
+  const replaced = w.decisions().map(l => [l.kind, l.replaced])
+  expect(replaced.filter(([kind]) => kind === 'exempt')).toEqual([
+    ['exempt', undefined],
+    ['exempt', [{ what: 'pass', kind: 'exempt' }]],
+  ])
+  expect(replaced.filter(([kind]) => kind === 'claimed')).toEqual([
+    ['claimed', [{ what: 'pass', kind: 'exempt' }]],
+    [
+      'claimed',
+      [
+        { what: 'pass', kind: 'claimed', offer: 'o1' },
+        { what: 'unread', why: 'its kind is none a pass has' },
+      ],
+    ],
+  ])
+  for (const l of w.decisions()) expect(Object.keys(l)).not.toContain('replacedOffer')
+})
+
+test('where a subject stands is read only from a subject the guard writes: its branch, or its issue as the guard numbers it, and no other spelling of a number', () => {
+  expect(placedIn(`${APP}@12-faster-export`, APP)).toEqual({ branch: '12-faster-export', issue: null, shown: '12-faster-export in app' })
+  for (const n of [5, 13, 4767, 1234567]) expect(placedIn(issueSubject(APP, n), APP)).toEqual({ branch: null, issue: n, shown: `issue ${n} in app` })
+  // Another repository's, and one whose folder only starts with this one's.
+  expect(placedIn(issueSubject('/w/tools', 13), APP)).toBeUndefined()
+  expect(placedIn(issueSubject(`${APP}-old`, 13), APP)).toBeUndefined()
+  expect(placedIn(`tree:${APP}`, APP)).toBeUndefined()
+  // A number the guard never writes names no issue, and is never read as the one it resembles.
+  for (const odd of ['', '0', '007', '+7', '7.0', '1e3', ' 7', '7 ', '12abc', '-7', '99999999999999999999', '0x10']) expect(placedIn(`issue:${APP}#${odd}`, APP)).toBeUndefined()
 })

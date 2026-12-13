@@ -5,6 +5,8 @@ import {
   DISPATCH_SCHEMA,
   HAND_BACK,
   REVIEWER_BRANCH_SHAPE,
+  REVIEW_FOLDER,
+  THROWAWAY_ENDING,
   agentClaimProblem,
   dispatchKey,
   dispatchProblem,
@@ -14,15 +16,16 @@ import {
 import { KINDS_OF_WORK, WHAT_IT_IS_FOR } from '../hooks/offer.ts'
 import { readOwed } from '../hooks/owed.ts'
 import * as A from '../hooks/agents.ts'
-import { CLAIM_SCHEMA, EXEMPT_REASONS, KEEP_DAYS, PASS_KINDS, issueSubject } from '../hooks/passes.ts'
-import { NONE, TWO } from './fixtures.ts'
+import { CLAIM_DESCRIPTION, CLAIM_SCHEMA, EXEMPT_REASONS, KEEP_DAYS, PASS_KINDS, issueSubject } from '../hooks/passes.ts'
+import { HUNDRED, NONE, TWO } from './fixtures.ts'
 import { FORMAT_4_JUDGE } from './stored-format-4.ts'
-import { APP, KIT, KIT_SCOPE_LIVE, OLD_RELEASE, answered, offer, onBranch, said, start, treeWorld, type R, type T$, type TW } from './world.ts'
+import { APP, KIT, KIT_SCOPE_LIVE, OLD_RELEASE, answered, answeredUnread, offer, onBranch, said, start, treeWorld, type R, type T$, type TW } from './world.ts'
 
 const CLAIM = 'mcp__bigger-is-better__claim'
 const COVER = 'mcp__bigger-is-better__cover'
 const EXEMPT = 'mcp__bigger-is-better__exempt'
 const DISPATCH = 'mcp__bigger-is-better__dispatch'
+const RESULT = 'mcp__bigger-is-better__result'
 const DAY = 24 * 60 * 60 * 1000
 const FAILED = 'The bigger is better guard could not '
 // A builder's worktree as Claude Code makes one: a linked worktree on a branch that names no issue.
@@ -43,7 +46,8 @@ const app = async ($: T$, on: Parameters<typeof treeWorld>[1], branch = 'worktre
 const passesKept = (w: TW) => w.kept('pass:')
 const dispatchesKept = (w: TW) => w.kept('dispatch:')
 const lines = (w: TW, kind: string) => w.events().filter(l => l.kind === kind)
-const held = (w: TW) => lines(w, 'would-have-held')
+// A change the guard refused, and one it let run and wrote down as one it would have held.
+const held = (w: TW) => w.events().filter(l => l.kind === 'held' || l.kind === 'would-have-held')
 const edit = (w: TW, $: T$, file = WT_FILE, extra: object = BUILDER) => w.call($, 'Edit', { file_path: file, old_string: 'a', new_string: 'b' }, extra)
 /** The main session records a dispatch for issue 15 under an offer Dan picked the bigger version of. */
 const dispatched = async ($: T$, w: TW, id = 'o1', issue = 15) => {
@@ -102,6 +106,191 @@ test('R7: a builder in a fresh worktree whose branch names no issue claims under
   expect(held(w)).toEqual([])
 })
 
+// A commit, as a checkout on no branch holds one in its HEAD.
+const NO_BRANCH = '4f2a9c1d0e\n'
+/** The builder's worktree with its HEAD holding a commit: on no branch, or mid rebase of the branch `over` names. */
+const offBranch = (w: TW, over: Parameters<typeof onBranch>[2] = {}) => {
+  w.trees[WT] = onBranch('x', [], { head: NO_BRANCH, gitdir: `${APP}/.git/worktrees/agent-a1`, ...over })
+}
+const MEASURED = { label: 'measured', measured: 'the export wrote 110 rows a second', number: 110, basis: 'timed over 20 runs of the export on the test file' }
+
+test("#4743 R2: a builder's claim from a worktree on no branch is kept under the issue its dispatch names, in the main tree, and its changes are judged under it", KIT, async ($, on) => {
+  const w = await app($, on)
+  offBranch(w)
+  await dispatched($, w)
+  w.logs.length = 0
+  const r = await tool($, CLAIM, { issue: 15, path: WT_FILE }, BUILDER)
+  expect(r.deny).toBeUndefined()
+  expect(passesKept(w)).toHaveLength(1)
+  expect(passesKept(w)[0]).toMatchObject({ v: 1, subject: issueSubject(APP, 15), kind: 'claimed', from: 'dan', agent: 'a1', lasting: true, offer: 'o1', picked: 'bigger', session: 's1' })
+  expect(w.logs).toEqual(['Building under your pick, the bigger version (chosen just now): Precompute the report nightly and serve it from a table. For issue #15 in app, by a dispatched agent on no branch, offer o1.'])
+  expect(w.decisions().filter(l => l.kind === 'claimed')).toHaveLength(1)
+  expect(w.decisions().filter(l => l.kind === 'claimed')[0]).toMatchObject({ offer: 'o1', subject: issueSubject(APP, 15), lasting: true, issue: 15, agent: 'a1' })
+  expect(said(r)).toContain('Changes to issue #15 in app are now built under offer o1')
+  expect(said(r)).toContain('The claim is kept for the issue, since agent-a1 is on no branch.')
+  expect(w.kept('claimed:')[0]).toMatchObject({ offer: 'o1', jobs: [{ subject: issueSubject(APP, 15) }] })
+  await edit(w, $)
+  expect(held(w)).toEqual([])
+  // The pass is that builder's: a change there by the main session is under none and is refused.
+  // Another agent's is under none too, and an agent with no pass in a linked worktree on no branch
+  // is not judged.
+  expect((await edit(w, $, WT_FILE, {})).deny).toContain('which has no pass')
+  expect(held(w).map(l => [l.kind, l.subject, l.why, l.agent])).toEqual([['held', `tree:${WT}`, 'no-pass', null]])
+  expect(await edit(w, $, WT_FILE, { agentId: 'a2' })).toEqual({ result: 'ran beneath' })
+  expect(held(w)).toHaveLength(1)
+  expect(lines(w, 'not-judged').map(l => [l.subject, l.why, l.agent])).toEqual([[`tree:${WT}`, 'worktree-on-no-branch', 'a2']])
+})
+
+test("#4743 R2: a result is recorded for a builder's claim made on no branch, from a path in its worktree", KIT, async ($, on) => {
+  const w = await app($, on)
+  offBranch(w)
+  await answered($, w, 'o1', HUNDRED)
+  expect((await tool($, DISPATCH, { issue: 15, offer: 'o1', path: APP })).deny).toBeUndefined()
+  expect((await tool($, CLAIM, { issue: 15, path: WT_FILE }, BUILDER)).deny).toBeUndefined()
+  const r = await tool($, RESULT, { offer: 'o1', path: WT, ...MEASURED }, { tool_use_id: 'r1' })
+  expect(r.deny).toBeUndefined()
+  expect(w.kept('result:').map(x => [x.offer, x.subject])).toEqual([['o1', issueSubject(APP, 15)]])
+})
+
+test("#4743 R1: a builder's claim sent while its worktree is mid rebase is kept on the branch being rebased", KIT, async ($, on) => {
+  const w = await app($, on)
+  offBranch(w, { rebasing: 'worktree-agent-a1' })
+  await dispatched($, w)
+  const r = await tool($, CLAIM, { issue: 15, path: WT_FILE }, BUILDER)
+  expect(r.deny).toBeUndefined()
+  expect(passesKept(w).map(p => [p.subject, p.lasting])).toEqual([[`${APP}@worktree-agent-a1`, false]])
+  await edit(w, $)
+  expect(held(w)).toEqual([])
+})
+
+test('#4743 R5: a dispatch recorded from a linked worktree on no branch is kept under the main tree, and a builder on a branch of the repository claims under it', KIT, async ($, on) => {
+  const w = await app($, on)
+  const PARKED = `${APP}/.claude/worktrees/parked`
+  w.trees[PARKED] = onBranch('x', [], { head: NO_BRANCH, gitdir: `${APP}/.git/worktrees/parked` })
+  await answered($, w, 'o1')
+  expect((await tool($, DISPATCH, { issue: 15, offer: 'o1', path: PARKED })).deny).toBeUndefined()
+  expect(dispatchesKept(w).map(d => d.subject)).toEqual([issueSubject(APP, 15)])
+  const r = await tool($, CLAIM, { issue: 15, path: WT_FILE }, BUILDER)
+  expect(r.deny).toBeUndefined()
+  expect(passesKept(w).map(p => p.subject)).toEqual([`${APP}@worktree-agent-a1`])
+})
+
+/** A world whose main checkout is as given, with the builder's worktree not made yet, and a session started. */
+const unmade = async ($: T$, on: Parameters<typeof treeWorld>[1], main = onBranch('x', [], { head: NO_BRANCH })) => {
+  const w = treeWorld($, on)
+  w.trees[APP] = main
+  w.tctl.gone = [WT]
+  await start($, w)
+  return w
+}
+/** The builder's worktree is made: its folder is on disk, on a branch of its own. */
+const made = (w: TW, wt = WT, name = 'agent-a1') => {
+  w.tctl.gone = (w.tctl.gone ?? []).filter(g => g !== wt)
+  w.trees[wt] = onBranch(`worktree-${name}`, [], { gitdir: `${APP}/.git/worktrees/${name}` })
+}
+
+test('a builder that claims before its worktree is made is refused, and nothing is kept for the main checkout', KIT, async ($, on) => {
+  const w = await unmade($, on)
+  await dispatched($, w)
+  w.logs.length = 0
+  const r = await tool($, CLAIM, { issue: 15, path: WT }, BUILDER)
+  expect(r.deny).toContain(`${WT} is not on disk yet`)
+  expect(r.deny).toContain('Nothing was claimed, and this is no refusal of the job.')
+  expect(r.deny).not.toContain(HAND_BACK)
+  expect(r.deny).toContain('Make the worktree, then send the claim again with its folder as the path.')
+  expect(passesKept(w)).toEqual([])
+  expect(w.logs).toEqual([])
+  expect(w.decisions().filter(l => l.kind === 'claimed')).toEqual([])
+  expect(lines(w, 'claim-refused')).toHaveLength(1)
+  expect(lines(w, 'claim-refused')[0]).toMatchObject({ why: 'path-not-there', agent: 'a1', issue: 15 })
+})
+
+test('two builders of one session that each claim before their worktree is made, and again once it is, keep a pass each on their own branch, and a result is recorded for each offer', KIT, async ($, on) => {
+  const w = await unmade($, on)
+  const WT2 = `${APP}/.claude/worktrees/agent-a2`
+  w.tctl.gone = [WT, WT2]
+  for (const [id, issue] of [['o1', 15], ['o2', 16]] as const) {
+    await answered($, w, id, HUNDRED)
+    expect((await tool($, DISPATCH, { issue, offer: id, path: APP })).deny).toBeUndefined()
+  }
+  const first = { issue: 15, path: WT }
+  const second = { issue: 16, path: WT2 }
+  expect((await tool($, CLAIM, first, BUILDER)).deny).toContain('is not on disk yet')
+  expect((await tool($, CLAIM, second, { agentId: 'a2' })).deny).toContain('is not on disk yet')
+  expect(passesKept(w)).toEqual([])
+  made(w)
+  made(w, WT2, 'agent-a2')
+  expect((await tool($, CLAIM, first, BUILDER)).deny).toBeUndefined()
+  expect((await tool($, CLAIM, second, { agentId: 'a2' })).deny).toBeUndefined()
+  expect(passesKept(w).map(p => [p.subject, p.offer, p.agent])).toEqual([
+    [`${APP}@worktree-agent-a1`, 'o1', 'a1'],
+    [`${APP}@worktree-agent-a2`, 'o2', 'a2'],
+  ])
+  const claimed = w.decisions().filter(l => l.kind === 'claimed')
+  expect(claimed).toHaveLength(2)
+  expect(claimed.map(l => l.replaced)).toEqual([undefined, undefined])
+  const measured = { label: 'measured', measured: 'the export wrote 110 rows a second', number: 110, basis: 'timed over 20 runs of the export on the test file' }
+  expect((await tool($, RESULT, { offer: 'o1', path: WT, ...measured }, { tool_use_id: 'r1' })).deny).toBeUndefined()
+  expect((await tool($, RESULT, { offer: 'o2', path: WT2, ...measured }, { tool_use_id: 'r2' })).deny).toBeUndefined()
+  expect(w.kept('result:').map(r => r.offer)).toEqual(['o1', 'o2'])
+})
+
+test('a claim refused because its worktree is not made is taken on the branch of the worktree once it is, sent again unchanged', KIT, async ($, on) => {
+  const w = await unmade($, on)
+  await dispatched($, w)
+  const claim = { issue: 15, path: WT }
+  expect((await tool($, CLAIM, claim, BUILDER)).deny).toContain('is not on disk yet')
+  made(w)
+  const r = await tool($, CLAIM, claim, BUILDER)
+  expect(r.deny).toBeUndefined()
+  expect(passesKept(w).map(p => p.subject)).toEqual([`${APP}@worktree-agent-a1`])
+  expect(lines(w, 'claim-refused').map(l => l.why)).toEqual(['path-not-there'])
+  await edit(w, $)
+  expect(held(w)).toEqual([])
+})
+
+test('a builder that claims before its worktree is made is refused the same where the main checkout is on its default branch', KIT, async ($, on) => {
+  const w = await unmade($, on, onBranch('main', []))
+  await dispatched($, w)
+  const r = await tool($, CLAIM, { issue: 15, path: WT }, BUILDER)
+  expect(r.deny).toContain(`${WT} is not on disk yet`)
+  expect(passesKept(w)).toEqual([])
+  expect(lines(w, 'claim-refused').map(l => l.why)).toEqual(['path-not-there'])
+})
+
+test('a dispatch takes a path that is not on disk yet, since it reads only which repository the path is in', KIT, async ($, on) => {
+  const w = await unmade($, on, onBranch('main', []))
+  await answered($, w, 'o1')
+  const r = await tool($, DISPATCH, { issue: 15, offer: 'o1', path: WT })
+  expect(r.deny).toBeUndefined()
+  expect(dispatchesKept(w).map(d => d.subject)).toEqual([issueSubject(APP, 15)])
+  expect(lines(w, 'dispatch-refused')).toEqual([])
+})
+
+test('a dispatch tells the main session that the agent claims once its worktree is made, with the folder of the worktree as the path', KIT, async ($, on) => {
+  const w = await app($, on)
+  const r = await dispatched($, w)
+  expect(said(r)).toContain(`Tell the agent to call ${CLAIM} once its worktree is made and before its first change, with issue 15 and the worktree's folder as the path.`)
+  expect(said(r)).not.toContain('first call')
+  expect(A.DISPATCH_DESCRIPTION).toContain('once its worktree is made')
+  expect(A.DISPATCH_DESCRIPTION).not.toContain('first call')
+  expect(CLAIM_DESCRIPTION).toContain('once its worktree is made')
+  expect(CLAIM_DESCRIPTION).not.toContain('first call')
+})
+
+test("a builder's claim written over a live claim under another offer says so in its answer, and one over the same offer does not", KIT, async ($, on) => {
+  const w = await app($, on)
+  await dispatched($, w)
+  const claim = { issue: 15, path: WT_FILE }
+  expect(said(await tool($, CLAIM, claim, BUILDER))).not.toContain('It replaces')
+  expect(said(await tool($, CLAIM, claim, BUILDER))).not.toContain('It replaces')
+  await dispatched($, w, 'o2')
+  const r = await tool($, CLAIM, claim, BUILDER)
+  expect(r.deny).toBeUndefined()
+  expect(said(r)).toContain('It replaces the claim under offer o1 that worktree-agent-a1 in app was built under.')
+  expect(passesKept(w).map(p => p.offer)).toEqual(['o2'])
+})
+
 test('R7: the same builder with no dispatch record is told to stop and hand back both versions, and nothing is kept', KIT, async ($, on) => {
   const w = await app($, on)
   await answered($, w, 'o1')
@@ -116,9 +305,11 @@ test('R7: the same builder with no dispatch record is told to stop and hand back
   expect(w.decisions().filter(l => l.kind === 'claimed')).toEqual([])
   expect(lines(w, 'claim-refused')).toHaveLength(1)
   expect(lines(w, 'claim-refused')[0]).toMatchObject({ why: 'no-dispatch', agent: 'a1', issue: 15 })
-  await edit(w, $)
+  const refused = await edit(w, $)
+  expect(refused.deny).toContain('which has no pass')
+  expect(refused.deny).toContain('build nothing and hand both versions of the job back')
   expect(held(w)).toHaveLength(1)
-  expect(held(w)[0]).toMatchObject({ subject: `${APP}@worktree-agent-a1`, why: 'no-pass', agent: 'a1' })
+  expect(held(w)[0]).toMatchObject({ kind: 'held', subject: `${APP}@worktree-agent-a1`, why: 'no-pass', agent: 'a1' })
 })
 
 test('a dispatch for one issue passes no builder that names another', KIT, async ($, on) => {
@@ -142,28 +333,49 @@ test('R14: a dispatch another session recorded passes no builder of this one', K
   expect((await tool($, CLAIM, { issue: 15, path: WT_FILE }, BUILDER)).deny).toBeUndefined()
 })
 
-test('a reviewer on a throwaway branch is never judged, and each such branch is written down once', KIT, async ($, on) => {
+test('a reviewer on any branch under review/ or any branch ending -throwaway is never judged, and each such branch is written down once', KIT, async ($, on) => {
   const w = await app($, on, 'review/4246-2-throwaway')
   await edit(w, $)
   await edit(w, $, `${WT}/src/other.ts`)
   expect(held(w)).toEqual([])
   expect(lines(w, 'not-judged')).toHaveLength(1)
   expect(lines(w, 'not-judged')[0]).toMatchObject({ subject: `${APP}@review/4246-2-throwaway`, why: 'reviewer-branch', tool: 'Edit', agent: 'a1' })
-  for (const judged of ['review/4246-2-throwaway-more', 'review/notes', 'my-review/4246-2-throwaway', 'review/x-2-throwaway']) {
-    w.trees[WT] = onBranch(judged, [], { gitdir: `${APP}/.git/worktrees/agent-a1` })
-    await edit(w, $)
+  // Any branch ending -throwaway is one, whatever comes before the ending.
+  for (const throwaway of ['my-review/4246-2-throwaway', 'review/x-2-throwaway']) {
+    w.trees[WT] = onBranch(throwaway, [], { gitdir: `${APP}/.git/worktrees/agent-a1` })
+    expect(await edit(w, $)).toEqual({ result: 'ran beneath' })
   }
-  expect(held(w).map(l => l.subject)).toEqual([`${APP}@review/4246-2-throwaway-more`, `${APP}@review/notes`, `${APP}@my-review/4246-2-throwaway`, `${APP}@review/x-2-throwaway`])
+  expect(held(w)).toEqual([])
+  expect(lines(w, 'not-judged').map(l => l.subject)).toEqual([`${APP}@review/4246-2-throwaway`, `${APP}@my-review/4246-2-throwaway`, `${APP}@review/x-2-throwaway`])
+  // So is every branch under review/, whatever follows it.
+  for (const review of ['review/4246-2-lab-clean', 'review/notes']) {
+    w.trees[WT] = onBranch(review, [], { gitdir: `${APP}/.git/worktrees/agent-a1` })
+    expect(await edit(w, $)).toEqual({ result: 'ran beneath' })
+  }
+  expect(held(w)).toEqual([])
+  expect(lines(w, 'not-judged').slice(3).map(l => [l.subject, l.why])).toEqual([
+    [`${APP}@review/4246-2-lab-clean`, 'reviewer-branch'],
+    [`${APP}@review/notes`, 'reviewer-branch'],
+  ])
+  for (const judged of ['my-review/4246-2-throwaway-more', 'feat/review/notes']) {
+    w.trees[WT] = onBranch(judged, [], { gitdir: `${APP}/.git/worktrees/agent-a1` })
+    expect((await edit(w, $)).deny).toContain('which has no pass')
+  }
+  expect(held(w).map(l => [l.kind, l.subject])).toEqual([
+    ['held', `${APP}@my-review/4246-2-throwaway-more`],
+    ['held', `${APP}@feat/review/notes`],
+  ])
 })
 
-test('the reviewer branch rule is one shape, and the test of a branch is made from it', () => {
+test('the reviewer branch rule is every branch under review/ and every branch with the throwaway ending, both taken from the one shape the review brief gives its branch', () => {
   expect(REVIEWER_BRANCH_SHAPE).toBe('review/<pull request or issue number>-<round>-throwaway')
-  expect(isReviewerBranch('review/4246-2-throwaway')).toBe(true)
-  expect(isReviewerBranch('review/7-r3-throwaway')).toBe(true)
-  expect(isReviewerBranch('review/4246-2-throwaway/x')).toBe(false)
-  expect(isReviewerBranch('review/-2-throwaway')).toBe(false)
-  expect(isReviewerBranch('review/4246--throwaway')).toBe(false)
-  expect(isReviewerBranch('xreview/4246-2-throwaway')).toBe(false)
+  expect(REVIEW_FOLDER).toBe('review/')
+  expect(THROWAWAY_ENDING).toBe('-throwaway')
+  const under = ['review/4246-2-lab-clean', 'review/12-1-lab-word', 'review/notes', 'review/4246-2-throwaway/x', 'review/4246-2-throwaway-more', 'review/4246-2-throwaways', 'review/a/b', 'review/x']
+  const ending = ['review/4246-2-throwaway', 'review/7-r3-throwaway', 'review/-2-throwaway', 'review/4246--throwaway', 'xreview/4246-2-throwaway', 'check/7-widget-throwaway', 'x-throwaway']
+  for (const branch of [...under, ...ending]) expect([branch, isReviewerBranch(branch)]).toEqual([branch, true])
+  const neither = ['review', 'review/', 'reviews/12-1', 'xreview/12-1', 'my-review/notes', 'feat/review/12-1', 'Review/12-1', 'review-12-1', 'throwaway', '-throwaway', 'throwaway/41', '']
+  for (const branch of neither) expect([branch, isReviewerBranch(branch)]).toEqual([branch, false])
   expect(isReviewerBranch(null)).toBe(false)
 })
 
@@ -247,6 +459,19 @@ for (const [name, input, words] of [
     expect(lines(w, 'dispatch-refused')).toHaveLength(1)
   })
 
+test('a dispatch for an item with no issue is refused in words that say to file an issue first, and an issue that is no number is told only what an issue is', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1')
+  const none = await tool($, DISPATCH, { offer: 'o1', path: APP })
+  expect(none.deny).toContain('file an issue for the item first')
+  expect(none.deny).toContain('dispatch its builder under that number')
+  expect(dispatchesKept(w)).toEqual([])
+  const wrong = await tool($, DISPATCH, { issue: '15', offer: 'o1', path: APP })
+  expect(wrong.deny).toContain('"issue" must be the number')
+  expect(wrong.deny).not.toContain('file an issue')
+  expect(agentClaimProblem({ path: WT_FILE })).not.toContain('file an issue')
+})
+
 test('what a dispatch and an agent claim refuse, each fault once, the list cut at a count', () => {
   expect(dispatchProblem({ issue: 15, offer: 'o1', path: APP })).toBeUndefined()
   expect(dispatchProblem({ issue: 15, exempt: SMALL, path: APP })).toBeUndefined()
@@ -291,6 +516,23 @@ test('a later session dispatches a phase issue an earlier one covered under Danâ
   expect(passesKept(w).find(p => p.subject === `${APP}@worktree-agent-a1`)).toMatchObject({ kind: 'claimed', offer: 'o1', session: 's2', agent: 'a1' })
 })
 
+test('a later session dispatches a phase issue under the offer an earlier one covered it under, after another offer covered the same issue, and under no offer that never covered it', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1')
+  await answered($, w, 'o2')
+  await answered($, w, 'o3')
+  expect((await tool($, COVER, { offer: 'o1', issues: [15], path: APP })).deny).toBeUndefined()
+  expect((await tool($, COVER, { offer: 'o2', issues: [15], path: APP })).deny).toBeUndefined()
+  expect(passesKept(w).filter(p => p.subject === `issue:${APP}#15`).map(p => p.offer)).toEqual(['o2'])
+  w.tctl.session = 's2'
+  expect((await tool($, DISPATCH, { issue: 15, offer: 'o3', path: APP })).deny).toContain('Offer o3 was answered in another session')
+  expect((await tool($, DISPATCH, { issue: 16, offer: 'o1', path: APP })).deny).toContain('Offer o1 was answered in another session')
+  expect(dispatchesKept(w)).toEqual([])
+  const r = await tool($, DISPATCH, { issue: 15, offer: 'o1', path: APP })
+  expect(r.deny).toBeUndefined()
+  expect(dispatchesKept(w)[0]).toMatchObject({ issue: 15, offer: 'o1', session: 's2' })
+})
+
 test('his answer outranks a tool: an exemption is dispatched over neither a dispatch under his pick nor an issue covered by it', KIT, async ($, on) => {
   const w = await app($, on)
   await dispatched($, w)
@@ -312,7 +554,7 @@ test('a dispatch under his pick replaces one under an exemption, and a builder t
   expect(dispatchesKept(w)).toHaveLength(1)
   expect(dispatchesKept(w)[0]).toMatchObject({ offer: 'o1' })
   expect(dispatchesKept(w)[0]?.exempt).toBeUndefined()
-  expect(w.decisions().filter(l => l.kind === 'dispatched')[1]).toMatchObject({ offer: 'o1', replaced: 'exempt' })
+  expect(w.decisions().filter(l => l.kind === 'dispatched')[1]).toMatchObject({ offer: 'o1', replaced: [{ what: 'dispatch', route: 'exempt' }] })
   await tool($, CLAIM, { issue: 15, path: WT_FILE }, BUILDER)
   expect(passesKept(w)[0]).toMatchObject({ kind: 'claimed', offer: 'o1' })
 })
@@ -518,8 +760,8 @@ test('R13: a clearing out of dispatch records that cannot read the store says so
 
 // ---- Every route a builder starts under ----
 //
-// Invented: an app at /w/app, issues 15 to 18, a pairing Dan exempted on a made up day under a made
-// up issue, and a made up outage.
+// Invented: an app at /w/app, its issues, a pairing Dan exempted on a made up day under a made up
+// issue, and a made up outage.
 
 const RELEASE = 'mcp__bigger-is-better__release'
 const URGENT = 'mcp__bigger-is-better__urgent'
@@ -529,25 +771,25 @@ const ENTRY = { ...UPKEEP, decided: '2026-12-01', issue: 4300 }
 const fileOf = (...entries: unknown[]) => JSON.stringify({ v: 1, pairings: entries })
 const owedKept = (w: TW) => w.kept('owed:')
 const builderPasses = (w: TW) => passesKept(w).filter(p => p.agent === 'a1')
-/** Dan away, and offer o1 made in this session and released, which keeps question t1 for his return. */
-const releasedAway = async ($: T$, w: TW, id = 'o1') => {
-  w.tctl.place = 'away'
+/** The Mac asleep, and offer o1 made in this session and released, which keeps question t1 for his return. */
+const releasedAsleep = async ($: T$, w: TW, id = 'o1') => {
+  w.tctl.asleep = true
   expect((await offer($, TWO, id)).deny).toBeUndefined()
   expect((await tool($, RELEASE, { offer: id, path: APP })).deny).toBeUndefined()
 }
 /** An urgent patch declared in this session, which keeps question t1 for the deeper fix. */
 const declared = async ($: T$) => expect((await tool($, URGENT, { broken: BROKEN, path: APP })).deny).toBeUndefined()
 
-test('R9: while Dan is away, a dispatch under an offer this session released passes its builder the version he asked for and nothing of the bigger one, and his question stays owed', KIT_SCOPE_LIVE, async ($, on) => {
+test('R9: while the Mac is asleep, a dispatch under an offer this session released passes its builder the version he asked for and nothing of the bigger one, and his question stays owed', KIT_SCOPE_LIVE, async ($, on) => {
   const w = await app($, on)
-  await releasedAway($, w)
+  await releasedAsleep($, w)
   w.logs.length = 0
   const r = await tool($, DISPATCH, { issue: 15, released: 'o1', path: APP })
   expect(r.deny).toBeUndefined()
   expect(dispatchesKept(w)).toHaveLength(1)
   expect(dispatchesKept(w)[0]).toMatchObject({ v: 2, subject: issueSubject(APP, 15), issue: 15, released: 'o1', session: 's1', kindOfWork: 'number goal', whatItIsFor: 'internal tool screen' })
   expect(w.logs).toEqual(['Dispatching an agent to build as asked, with no pick of yours: Cache the report query for ten minutes. For issue #15 in app, offer o1, which waits for your return.'])
-  expect(w.decisions().filter(l => l.kind === 'dispatched')[0]).toMatchObject({ issue: 15, released: 'o1', absent: 'away', kindOfWork: 'number goal' })
+  expect(w.decisions().filter(l => l.kind === 'dispatched')[0]).toMatchObject({ issue: 15, released: 'o1', absent: 'asleep', kindOfWork: 'number goal' })
   expect(said(r)).toContain('Cache the report query for ten minutes')
   expect(said(r)).not.toContain('Precompute')
   w.logs.length = 0
@@ -559,7 +801,7 @@ test('R9: while Dan is away, a dispatch under an offer this session released pas
   expect(said(c)).toContain('nothing of the bigger one')
   expect(said(c)).not.toContain('Precompute')
   expect(w.logs).toEqual(['Building as asked, with no pick of yours: Cache the report query for ten minutes. For worktree-agent-a1 in app, issue #15, by a dispatched agent, offer o1, which waits for your return. This session only.'])
-  expect(w.decisions().filter(l => l.kind === 'released').at(-1)).toMatchObject({ offer: 'o1', issue: 15, agent: 'a1', absent: 'away', subject: `${APP}@worktree-agent-a1` })
+  expect(w.decisions().filter(l => l.kind === 'released').at(-1)).toMatchObject({ offer: 'o1', issue: 15, agent: 'a1', absent: 'asleep', subject: `${APP}@worktree-agent-a1` })
   expect(w.decisions().filter(l => l.kind === 'picked')).toEqual([])
   expect(owedKept(w)).toHaveLength(1)
   expect(owedKept(w)[0]).toMatchObject({ kind: 'released', offer: 'o1' })
@@ -568,19 +810,19 @@ test('R9: while Dan is away, a dispatch under an offer this session released pas
   expect(held(w)).toEqual([])
 })
 
-test('R9: once Dan is back a released offer dispatches nothing, even before he has answered it, and a dispatch made while he was away passes no builder', KIT_SCOPE_LIVE, async ($, on) => {
+test('R9: once Dan is back a released offer dispatches nothing, even before he has answered it, and a dispatch made while the Mac was asleep passes no builder', KIT_SCOPE_LIVE, async ($, on) => {
   const w = await app($, on)
-  await releasedAway($, w)
-  w.tctl.place = undefined
+  await releasedAsleep($, w)
+  w.tctl.asleep = false
   w.logs.length = 0
   const r = await tool($, DISPATCH, { issue: 15, released: 'o1', path: APP })
   expect(r.deny).toContain('Dan is at the prompt, so nothing is dispatched under the release of offer o1')
   expect(dispatchesKept(w)).toEqual([])
   expect(w.logs).toEqual([])
   expect(lines(w, 'dispatch-refused').map(l => l.why)).toEqual(['at-the-prompt'])
-  w.tctl.place = 'away'
+  w.tctl.asleep = true
   expect((await tool($, DISPATCH, { issue: 15, released: 'o1', path: APP })).deny).toBeUndefined()
-  w.tctl.place = undefined
+  w.tctl.asleep = false
   w.logs.length = 0
   const c = await tool($, CLAIM, { issue: 15, path: WT_FILE }, BUILDER)
   expect(c.deny).toContain('The guard cannot see that Dan is away now (what it read: ')
@@ -593,7 +835,7 @@ test('R9: once Dan is back a released offer dispatches nothing, even before he h
 
 test('R7: a release dispatches only an offer this session released and Dan has not answered', KIT_SCOPE_LIVE, async ($, on) => {
   const w = await app($, on)
-  w.tctl.place = 'away'
+  w.tctl.asleep = true
   expect((await offer($, TWO, 'o1')).deny).toBeUndefined()
   const notReleased = (await tool($, DISPATCH, { issue: 15, released: 'o1', path: APP })).deny
   expect(notReleased).toContain('Offer o1 was not released')
@@ -609,7 +851,7 @@ test('R7: a release dispatches only an offer this session released and Dan has n
 
 test('R7: Dan answering a released offer after its dispatch moves no builder onto the release', KIT_SCOPE_LIVE, async ($, on) => {
   const w = await app($, on)
-  await releasedAway($, w)
+  await releasedAsleep($, w)
   expect((await tool($, DISPATCH, { issue: 15, released: 'o1', path: APP })).deny).toBeUndefined()
   w.store['offer:o1'] = { ...(w.store['offer:o1'] as object), state: 'picked', picked: { picked: 'bigger', at: '2026-12-02T15:00:00.000Z', session: 's1' } }
   const c = await tool($, CLAIM, { issue: 15, path: WT_FILE }, BUILDER)
@@ -620,7 +862,7 @@ test('R7: Dan answering a released offer after its dispatch moves no builder ont
 
 test('R7: once Dan has answered the question a release kept, nothing is dispatched or claimed under that release, even with him away again', KIT_SCOPE_LIVE, async ($, on) => {
   const w = await app($, on)
-  await releasedAway($, w)
+  await releasedAsleep($, w)
   expect((await tool($, DISPATCH, { issue: 15, released: 'o1', path: APP })).deny).toBeUndefined()
   w.store['owed:t1'] = { ...(w.store['owed:t1'] as object), answer: { at: '2026-12-02T15:00:00.000Z', session: 's1', chose: 'bigger' } }
   w.logs.length = 0
@@ -638,7 +880,7 @@ test('R7: once Dan has answered the question a release kept, nothing is dispatch
 
 test('R7: an offer released again after Dan answered its first release dispatches and claims nothing, though the new release waits unanswered', KIT_SCOPE_LIVE, async ($, on) => {
   const w = await app($, on)
-  await releasedAway($, w)
+  await releasedAsleep($, w)
   expect((await tool($, DISPATCH, { issue: 15, released: 'o1', path: APP })).deny).toBeUndefined()
   w.store['owed:t1'] = { ...(w.store['owed:t1'] as object), answer: { at: '2026-12-02T15:00:00.000Z', session: 's1', chose: 'bigger' } }
   expect((await tool($, RELEASE, { offer: 'o1', path: APP }, { tool_use_id: 't2' })).deny).toBeUndefined()
@@ -655,7 +897,7 @@ test('R7: an offer released again after Dan answered its first release dispatche
 
 test('a builder under a release whose guard cannot read scope modes is told what was read, never that Dan is back', KIT_SCOPE_LIVE, async ($, on) => {
   const w = await app($, on)
-  await releasedAway($, w)
+  await releasedAsleep($, w)
   expect((await tool($, DISPATCH, { issue: 15, released: 'o1', path: APP })).deny).toBeUndefined()
   w.tctl.scopeFails = true
   const c = await tool($, CLAIM, { issue: 15, path: WT_FILE }, BUILDER)
@@ -762,9 +1004,9 @@ test('R8: an urgent dispatch names a patch this session declared that still wait
   const unknownUrgent = (await tool($, DISPATCH, { issue: 18, urgent: 'q9', path: APP })).deny
   expect(unknownUrgent).toContain('No urgent patch is kept under question q9')
   expect(unknownUrgent).toContain('load it with ToolSearch first: query "select:mcp__bigger-is-better__urgent"')
-  await releasedAway($, w)
+  await releasedAsleep($, w)
   expect((await tool($, DISPATCH, { issue: 18, urgent: 't1', path: APP })).deny).toContain('No urgent patch is kept under question t1')
-  w.tctl.place = undefined
+  w.tctl.asleep = false
   expect((await tool($, URGENT, { broken: BROKEN, path: WT_FILE }, { tool_use_id: 'u1' })).deny).toBeUndefined()
   w.store['owed:u1'] = { ...(w.store['owed:u1'] as object), due: { at: '2026-12-02T15:00:00.000Z', by: 'merged' } }
   expect((await tool($, DISPATCH, { issue: 18, urgent: 'u1', path: APP })).deny).toContain('The urgent patch under question u1 has already merged')
@@ -844,46 +1086,28 @@ test('R8: a dispatch record under an urgent patch that is not tied to its issue,
   expect(lines(w, 'claim-refused').map(l => l.why)).toEqual(['urgent-untied'])
 })
 
-test('R8: an urgent question built from parts is not rewritten under format 5, which would drop its parts: the dispatch is refused, taken back, and the question kept as it was', KIT, async ($, on) => {
+test('R8: an urgent question built from parts takes the tie to its issue under the format that holds both: the dispatch is kept, and the question keeps its parts', KIT, async ($, on) => {
   const w = await app($, on)
   await declared($)
   const built = { ...owedKept(w)[0], v: 4, called: 'the deeper fix for main in app', parts: FORMAT_4_JUDGE.parts }
   expect(readOwed('t1', built)).toMatchObject({ owed: { v: 4, kind: 'urgent' } })
   w.store['owed:t1'] = built
-  const r = await tool($, DISPATCH, { issue: 18, urgent: 't1', path: APP })
-  expect(r.deny).toContain('format 5 would drop called, parts from question t1')
-  expect(r.deny).toContain('nothing was dispatched')
-  expect(owedKept(w)[0]).toEqual(built)
-  expect(dispatchesKept(w)).toEqual([])
-  expect(w.decisions().filter(l => l.kind === 'dispatched')).toEqual([])
-})
-
-const FORMAT_4_URGENT = (w: TW) => ({ ...owedKept(w)[0], v: 4, called: 'the deeper fix for main in app', parts: FORMAT_4_JUDGE.parts })
-const TIED_AT = '2026-12-02T15:00:00.000Z'
-
-test('R8: an urgent question whose format cannot hold the issue refuses the dispatch with a way out that works, never a resend: the patch declared again keeps a new question, which is dispatched', KIT, async ($, on) => {
-  const w = await app($, on)
-  await declared($)
-  const built = FORMAT_4_URGENT(w)
-  w.store['owed:t1'] = built
-  const r = await tool($, DISPATCH, { issue: 18, urgent: 't1', path: APP })
-  expect(r.deny).toContain('nothing was dispatched')
-  expect(r.deny).toContain(`It will not change however often the dispatch is sent again. Declare the patch again with ${URGENT} (load it with ToolSearch first: query "select:${URGENT}"), which keeps a new question beside it, dispatch under the question it names, and tell Dan question t1 cannot hold the issue its patch is dispatched for.`)
-  expect(r.deny).not.toContain('Send the dispatch again')
-  const again = await tool($, URGENT, { broken: BROKEN, path: APP }, { tool_use_id: 't2' })
-  expect(again.deny).toBeUndefined()
-  expect(said(again)).toContain('question t2')
-  expect(owedKept(w).find(o => o.id === 't1')).toEqual(built)
-  expect((await tool($, DISPATCH, { issue: 18, urgent: 't2', path: APP })).deny).toBeUndefined()
+  expect((await tool($, DISPATCH, { issue: 18, urgent: 't1', path: APP })).deny).toBeUndefined()
+  expect(owedKept(w)[0]).toEqual({ ...built, v: 6, dispatched: { issue: 18, subject: issueSubject(APP, 18), at: (owedKept(w)[0]?.dispatched as { at: string }).at } })
   expect(dispatchesKept(w).map(d => d.issue)).toEqual([18])
+  expect(w.decisions().filter(l => l.kind === 'dispatched').map(l => l.issue)).toEqual([18])
 })
+
+// A question the store holds that no longer reads, as a write between the dispatch's two reads leaves it.
+const UNREAD_URGENT = (w: TW) => ({ key: 'owed:t1', value: { ...owedKept(w)[0], v: 5 } })
+const TIED_AT = '2026-12-02T15:00:00.000Z'
 
 test('R8: the dispatch a refused urgent dispatch replaced is written back, not removed, so the agent sent under it is still passed', KIT, async ($, on) => {
   const w = await app($, on)
   expect((await tool($, DISPATCH, { issue: 18, exempt: SMALL, path: APP })).deny).toBeUndefined()
   const before = dispatchesKept(w)
   await declared($)
-  w.store['owed:t1'] = FORMAT_4_URGENT(w)
+  w.tctl.race = UNREAD_URGENT(w)
   expect((await tool($, DISPATCH, { issue: 18, urgent: 't1', path: APP })).deny).toContain('nothing was dispatched')
   expect(dispatchesKept(w)).toEqual(before)
   expect((await tool($, CLAIM, { issue: 18, path: WT_FILE }, BUILDER)).deny).toBeUndefined()
@@ -910,9 +1134,9 @@ const TAKE_BACK_FAILS: [string, ($: T$, w: TW) => Promise<void>, string][] = [
     'that record may still stand, and a claim under it is refused, since the urgent patch under question t1 is dispatched for issue #19 of app',
   ],
   [
-    'a question whose format cannot hold the tie',
+    'a question that no longer reads',
     async ($, w) => {
-      w.store['owed:t1'] = FORMAT_4_URGENT(w)
+      w.tctl.race = UNREAD_URGENT(w)
       w.tctl.deleteFails = true
     },
     'that record may still stand, and a claim under it is refused, since question t1 is tied to no issue',
@@ -929,8 +1153,9 @@ const TAKE_BACK_FAILS: [string, ($: T$, w: TW) => Promise<void>, string][] = [
     'a dispatch replaced, whose write back fails',
     async ($, w) => {
       expect((await tool($, DISPATCH, { issue: 18, exempt: SMALL, path: APP })).deny).toBeUndefined()
-      w.store['owed:t1'] = FORMAT_4_URGENT(w)
-      w.tctl.writeFailsAt = 2
+      w.tctl.race = UNREAD_URGENT(w)
+      // The dispatch is written, the tie loses to the other write, and the third write is the write back.
+      w.tctl.writeFailsAt = 3
     },
     'that record may still stand, and a claim under it is refused, since question t1 is tied to no issue, and the dispatch it replaced, under an exemption, was not written back;',
   ],
@@ -1092,10 +1317,11 @@ test('what an agent branch is built under is kept while its pass stands, at any 
 
 test('R9: a released job an agent built that grew past the version asked for is logged at its merge, as the main session own is', KIT_SCOPE_LIVE, async ($, on) => {
   const w = await app($, on)
-  await releasedAway($, w)
+  await releasedAsleep($, w)
   expect((await tool($, DISPATCH, { issue: 15, released: 'o1', path: APP })).deny).toBeUndefined()
   expect((await tool($, CLAIM, { issue: 15, path: WT_FILE }, BUILDER)).deny).toBeUndefined()
   w.tctl.prs['34'] = { number: 34, state: 'OPEN', headRefName: AGENT_BRANCH, closingIssuesReferences: [], additions: 900, deletions: 0, changedFiles: 3, files: [{ path: 'src/report.ts', additions: 900, deletions: 0, changeType: 'MODIFIED' }] }
+  w.tctl.mergesLand = true
   await w.call($, 'Bash', { command: 'gh pr merge 34 --squash' })
   expect(w.decisions().filter(l => l.kind === 'grew')).toMatchObject([{ offer: 'o1', picked: 'released', pr: 34, stated: { files: 2, lines: 40 }, counted: { files: 3, lines: 900 }, subject: `${APP}@${AGENT_BRANCH}` }])
 })
@@ -1145,7 +1371,7 @@ const ROUTE_SETUP: Record<string, ($: T$, w: TW) => Promise<object>> = {
     return { offer: 'o1' }
   },
   released: async ($, w) => {
-    await releasedAway($, w)
+    await releasedAsleep($, w)
     return { released: 'o1' }
   },
   urgent: async $ => {
@@ -1203,7 +1429,7 @@ const TOLD_BEFORE = 'The bigger is better guard recorded nothing: this Claude Co
 
 test('R28: on a Claude Code too old for the guard, a first dispatch is refused in the one line Dan is shown, with no advice to send it again, and every dispatch and claim after it in a few words that point back to it', KIT, async ($, on) => {
   const w = await app($, on)
-  await answered($, w, 'o1')
+  await answeredUnread($, w, 'o1')
   w.logs.length = 0
   w.ctl.release = OLD_RELEASE
   expect((await tool($, DISPATCH, { issue: 15, exempt: SMALL, path: APP })).deny).toBe(TOO_OLD)
@@ -1241,4 +1467,40 @@ test("R28: on a Claude Code too old for the guard, a builder's first claim under
   expect(w.errors()).toHaveLength(1)
   expect(builderPasses(w)).toEqual([])
   expect(w.store[key]).toEqual(standing)
+})
+
+// ---- What a builder's claim says it replaced (#4768) ----
+
+test("#4768: a builder's claim written over a pass the guard kept and could not read says so in its answer and in its decisions line, and one that replaced nothing says nothing of it", KIT, async ($, on) => {
+  const w = await app($, on)
+  await dispatched($, w)
+  const first = await tool($, CLAIM, { issue: 15, path: WT_FILE }, BUILDER)
+  expect(first.deny).toBeUndefined()
+  expect(said(first)).not.toContain('did not read as one')
+  expect(w.decisions().filter(l => l.kind === 'claimed')[0]?.replaced).toBeUndefined()
+  const key = Object.keys(w.store).find(k => k.startsWith('pass:')) ?? ''
+  w.store[key] = { ...passesKept(w)[0], kind: 'mislaid' }
+  const r = await tool($, CLAIM, { issue: 15, path: WT_FILE }, BUILDER)
+  expect(r.deny).toBeUndefined()
+  expect(said(r)).toContain(
+    ' The guard kept 1 pass for it that did not read as one (its kind is none a pass has), and this claim replaces it: it is kept in ~/.claude-bigger-is-better/errors.jsonl.',
+  )
+  expect(w.decisions().filter(l => l.kind === 'claimed').at(-1)).toMatchObject({ offer: 'o1', agent: 'a1', replaced: [{ what: 'unread', why: 'its kind is none a pass has' }] })
+  expect(builderPasses(w).map(p => p.kind)).toEqual(['claimed'])
+})
+
+test("#4768: a builder's claim under a pairing sets no pass aside: over a pass the guard kept and could not read it is not kept, said as the guard's own failure, and no decisions line says it replaced one", KIT, async ($, on) => {
+  const w = await app($, on)
+  w.tctl.pairings = fileOf(ENTRY)
+  expect((await tool($, DISPATCH, { issue: 16, pairing: UPKEEP, path: APP })).deny).toBeUndefined()
+  expect((await tool($, CLAIM, { issue: 16, path: WT_FILE }, BUILDER)).deny).toBeUndefined()
+  const key = Object.keys(w.store).find(k => k.startsWith('pass:')) ?? ''
+  const mislaid = { ...passesKept(w)[0], kind: 'mislaid' }
+  w.store[key] = mislaid
+  const again = await tool($, CLAIM, { issue: 16, path: WT_FILE }, BUILDER)
+  expect(again.deny).toContain('The bigger is better guard could not keep the pass for this claim')
+  expect(again.deny).toContain('nothing was claimed')
+  expect(w.store[key]).toEqual(mislaid)
+  expect(w.decisions().filter(l => l.kind === 'paired')).toHaveLength(1)
+  expect(w.decisions().filter(l => l.kind === 'paired')[0]?.replaced).toBeUndefined()
 })

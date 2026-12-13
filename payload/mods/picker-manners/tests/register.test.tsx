@@ -7,6 +7,7 @@ import { checkOffAnswered, offTheDialog } from '../hooks/register.ts'
 import { GO_TO_SLEEP, itemChoices, openQuestionsIn, SKIP_QUESTION } from '../hooks/mod-kit/openquestions.ts'
 import { dialogOf } from '../hooks/mod-kit/asked.ts'
 import { rowsAt } from '../hooks/mod-kit/shown.ts'
+import { allowanceCall } from '../hooks/mod-kit/ghallowance.ts'
 
 // Picker manners (#615) leaves the asking to Claude Code's own dialog (#744, decided with Dan on
 // 2026-10-05): its band question waited for a press through the mod's own $ noun, which Claude Code
@@ -220,10 +221,11 @@ const kitWithRepo: { name: string; register: Register } = {
     })
   },
 }
-type IssueWorld = { answer: string | string[] | null; bodies: Record<number, string>; edits: { issue: number; repo: string; body: string }[]; logs: string[]; viewFails?: string; editFails?: string; noRepo?: boolean; onlyAccount?: string; pulls?: number[]; away?: boolean; repoAsked: number; settle: () => Promise<void> }
+type IssueWorld = { answer: string | string[] | null; bodies: Record<number, string>; edits: { issue: number; repo: string; body: string }[]; logs: string[]; runs: string[][]; floorStops?: boolean; viewFails?: string; editFails?: string; noRepo?: boolean; onlyAccount?: string; pulls?: number[]; away?: boolean; repoAsked: number; settle: () => Promise<void> }
 const issueWorld = (on: On, answer: string | string[] | null, bodies: Record<number, string> = {}): IssueWorld => {
   const clock = mock.clock(on, { now: 0 })
-  const w: IssueWorld = { answer, bodies: { ...bodies }, edits: [], logs: [], repoAsked: 0, settle: () => clock.settle() }
+  const w: IssueWorld = { answer, bodies: { ...bodies }, edits: [], logs: [], runs: [], repoAsked: 0, settle: () => clock.settle() }
+  on('env.get', ($, e) => ({ value: (e as unknown as { name: string }).name === 'HOME' ? `${'/Users'}/dan` : undefined }) as never)
   on('tool.call', ($, e) => {
     const q = String((e as unknown as { questions: { question: string }[] }).questions[0]?.question)
     // #2261: a dialog that closed while Dan was away can still carry the answer it closed on.
@@ -237,7 +239,12 @@ const issueWorld = (on: On, answer: string | string[] | null, bodies: Record<num
   const ok = (stdout = '') => ({ value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }) as never
   const fail = (stderr: string) => ({ value: { exitCode: 1, stdout: '', stderr, isStdoutTruncated: false, isStderrTruncated: false } }) as never
   on('process.run', ($, e) => {
-    const a = e.argv
+    w.runs.push([...e.argv])
+    // #4886: a read through the GitHub allowance floor is answered as the gh command it runs; the
+    // library's notice comes before its stop line on a refused read's stderr.
+    const viaFloor = allowanceCall(e.argv)
+    if (viaFloor && w.floorStops) return { value: { exitCode: 75, stdout: '', stderr: `${FLOOR_NOTICE}\n${FLOOR_STOP}\n`, isStdoutTruncated: false, isStderrTruncated: false } } as never
+    const a = viaFloor ? ['gh', ...viaFloor.words] : e.argv
     const env = (e as unknown as { init?: { env?: Record<string, string> } }).init?.env
     // Only one account can see the repository: the active one is told it does not exist.
     if (a[0] === 'gh' && a[1] === 'auth' && a[2] === 'status') return ok(`  Logged in to github.com account dan-personal\n  Logged in to github.com account ${w.onlyAccount ?? 'dan-personal'}\n`)
@@ -262,6 +269,32 @@ const issueWorld = (on: On, answer: string | string[] | null, bodies: Record<num
 }
 const askAbout = ($: T$, question: string) => $.tool.call({ tool: 'AskUserQuestion', tool_use_id: 'q2', questions: [{ ...QUESTION, question }] } as never) as Promise<Answered>
 const SECTION = 'The bug.\n\n## Open questions\n\nNone'
+const FLOOR_STOP = 'STOPPED FOR THE GITHUB ALLOWANCE: the core allowance has 300 of 5000 left this hour, under the floor of 500 that bulk reads leave for merges and status checks (GH_ALLOWANCE_FLOOR). This call was not made.'
+const FLOOR_NOTICE = 'gh-allowance: GitHub answered HTTP 502 to `gh api x`; trying again in 2s (try 2 of 4).'
+
+// #4886: each issue a question names is read through the GitHub allowance floor, every one of them
+// in one run; the edit that writes the question back is a write, made as before.
+test("the issues a question names are read through the allowance floor in one run, and written back as before", { plugins: [kitWithRepo] }, async ($, on) => {
+  const w = issueWorld(on, '7 days', { 7: SECTION, 8: SECTION })
+  await askAbout($ as never, 'For o/r#7 and o/r#8, how long should the registry keep a record?')
+  await w.settle()
+  const views = w.runs.filter(r => allowanceCall(r)?.words.slice(0, 2).join(' ') === 'issue view' || r.slice(0, 3).join(' ') === 'gh issue view')
+  expect(views.map(r => allowanceCall(r)?.words[2])).toEqual(['7', '8'])
+  expect(new Set(views.map(r => allowanceCall(r)?.run)).size).toBe(1)
+  expect(views.every(r => r[r.indexOf('bash') + 1] === `${'/Users'}/dan/.claude/hooks/lib/gh-allowance.sh`)).toBe(true)
+  expect(w.runs.filter(r => r.slice(0, 3).join(' ') === 'gh issue edit')).toHaveLength(2)
+  expect(w.edits.map(e => e.issue)).toEqual([7, 8])
+})
+
+test("a run the floor stopped says each issue it names was not read, in the floor's words, and edits none", { plugins: [kitWithRepo] }, async ($, on) => {
+  const w = issueWorld(on, '7 days', { 7: SECTION, 8: SECTION })
+  w.floorStops = true
+  await askAbout($ as never, 'For o/r#7 and o/r#8, how long should the registry keep a record?')
+  await w.settle()
+  expect(w.edits).toEqual([])
+  expect(w.logs.filter(l => l.includes(`(${FLOOR_STOP})`)).map(l => l.match(/o\/r#\d+/)?.[0])).toEqual(['o/r#7', 'o/r#8'])
+  expect(w.logs.join('\n')).not.toContain(FLOOR_NOTICE)
+})
 
 test('a question about an issue Dan answers is added to its Open questions, checked off with the answer (#1279)', { plugins: [kitWithRepo] }, async ($, on) => {
   const w = issueWorld(on, '7 days', { 7: SECTION })
@@ -433,6 +466,32 @@ test('a question naming an issue that Dan could not read as written is refused b
   expect(plain.deny).toBeUndefined()
   expect(plain.text).toBe('answered')
   expect(w.edits.map(x => x.body)).toEqual(['The bug.\n\n## Open questions\n\n- [x] How long should issue #12 keep a record? (answered 1969-12-31 ET: 7 days)'])
+})
+
+// #4512: a question set in columns by runs of spaces reads as one block in the phone app, so one
+// whose answer is written onto an issue is asked as labeled lines (Dan, 2026-12-05: "Redraw it,
+// refuse if it can't"). The world answers under the question the dialog was handed, so an answer
+// found, and the labeled lines on the issue, show the redrawn text is what was asked.
+test('a question naming an issue that is set in columns is asked as labeled lines, and one that cannot be redrawn is refused (#4512)', { plugins: [kitWithRepo] }, async ($, on) => {
+  const w = issueWorld(on, '7 days', { 12: SECTION })
+  const ask = async (question: string) =>
+    (await $.tool.call({ tool: 'AskUserQuestion', tool_use_id: 'q9', questions: [{ question, header: 'Keep', multiSelect: false, options: [{ label: '1 day', description: 'x' }, { label: '7 days', description: 'y' }] }] } as never)) as { deny?: string; text?: string }
+  const ragged = await ask(`How long should issue #12 keep a record?\n${'Kind'.padEnd(12)}${'Now'.padEnd(10)}After\n${'Logs'.padEnd(12)}1 day\n${'Records'.padEnd(12)}${'7 days'.padEnd(10)}30 days`)
+  await w.settle()
+  expect(ragged.text).toBeUndefined()
+  expect(ragged.deny).toContain('The question would not reach Dan as written: lines 2 to 4 of it set text in columns by runs of spaces')
+  expect(ragged.deny).toContain('so it cannot be redrawn as labeled lines')
+  expect(w.edits).toEqual([])
+  const columns = await ask(`How long should issue #12 keep a record?\n${'Logs'.padEnd(12)}1 day\n${'Records'.padEnd(12)}7 days`)
+  await w.settle()
+  expect(columns.deny).toBeUndefined()
+  expect(columns.text).toBe('answered')
+  expect(w.edits.length).toBe(1)
+  expect(w.edits[0]?.body).toContain('Logs: 1 day')
+  expect(w.edits[0]?.body).toContain('Records: 7 days')
+  expect(w.edits[0]?.body).toContain('- [x] How long should issue #12 keep a record?')
+  expect(w.edits[0]?.body).toContain('(answered 1969-12-31 ET: 7 days)')
+  expect(w.edits[0]?.body).not.toContain('Logs  ')
 })
 
 // #3321: the refusal covers only a picker whose answer this mod would write onto an issue. One
@@ -1061,4 +1120,71 @@ test('an issue that cannot be read or written is said, and the answer still reac
   await askAbout($ as never, 'For o/r#7, ship it?')
   await w.settle()
   expect(w.logs).toContain("Picker manners could not add this question to o/r#7's Open questions (HTTP 403), so /sleep will not see it there.")
+})
+
+// #4561: after a night of sleep mode every row that needs Dan is asked in one call of up to four
+// questions, which scope modes builds. That call is the one exception to one question per call,
+// and what tells it apart is scope modes' own word and nothing a session can set: scope modes
+// keeps the call it built in its own $.state, which only it can write. The stand in carries scope
+// modes' name and keeps whatever call it is handed, as scope modes keeps the one it built.
+const MORNING_BIGGER = { question: 'Tick any bigger version to build next.', header: 'Bigger', multiSelect: true, options: [{ label: 'Faster report', description: 'The page loads in 0.4 seconds.' }, { label: 'None: keep each as built', description: 'Nothing more is built.' }] }
+const MORNING_MERGE = { question: 'Tick the pull requests to merge for o/r#7.', header: 'Merge', multiSelect: true, options: [{ label: '3.1 Merge #41', description: 'Changes the push gate.' }, { label: 'None: hold each one', description: 'Each stays open and held.' }] }
+const MORNING = { questions: [MORNING_MERGE, MORNING_BIGGER], metadata: { source: 'scope-modes-morning:m1', parts: ['scope-modes-morning:m1', 'bigger-is-better-owed:b1'] } }
+const scopeMorning: { name: string; register: Register } = {
+  name: 'scope-modes',
+  register: on => {
+    on('command.run', { command: 'keep-morning' }, async ($, e) => {
+      await $.state.set({ plugin: 'scope-modes', key: 'morningPicker' } as never, JSON.parse(e.args) as never)
+      return { text: 'kept' }
+    })
+  },
+}
+const morningAsk = ($: T$, call: object = MORNING) => $.tool.call({ tool: 'AskUserQuestion', tool_use_id: 'q1', ...call } as never) as Promise<Answered>
+const ONE_PER_CALL = 'Ask one question per call: Dan answers pickers one at a time.'
+
+test('the morning picker scope modes built reaches the dialog with all its questions, and the same call before scope modes kept it, or changed by a word, is refused like any call of several (#4561)', { plugins: [modKit, scopeMorning] }, async ($, on) => {
+  const w = world(on)
+  expect(refused(await morningAsk($ as never))).toBe(ONE_PER_CALL)
+  expect(w.reachedEngine).toEqual([])
+  await $.command.run({ command: 'keep-morning', args: JSON.stringify({ id: 'm1', ...MORNING }) } as never)
+  const r = await morningAsk($ as never)
+  expect(r.deny).toBeUndefined()
+  expect(r.result?.answers).toEqual({ engine: 'picker' })
+  expect(w.reachedEngine).toEqual(['AskUserQuestion'])
+  const reworded = { ...MORNING, questions: [{ ...MORNING_MERGE, question: 'Tick the pull requests to merge, all of them.' }, MORNING_BIGGER] }
+  expect(refused(await morningAsk($ as never, reworded))).toBe(ONE_PER_CALL)
+  expect(refused(await morningAsk($ as never, { ...MORNING, answers: { [MORNING_MERGE.question]: '3.1 Merge #41' } }))).toBe(ONE_PER_CALL)
+  expect(refused(await morningAsk($ as never, { ...MORNING, agentId: 'a1' }))).toBe(ONE_PER_CALL)
+  expect(w.reachedEngine).toEqual(['AskUserQuestion'])
+})
+
+test('with scope modes not loaded, a call under the morning source is refused like any other call of several questions (#4561)', KIT, async ($, on) => {
+  const w = world(on)
+  expect(refused(await morningAsk($ as never))).toBe(ONE_PER_CALL)
+  expect(w.reachedEngine).toEqual([])
+})
+
+test('nothing of the morning picker is written onto an issue it names: the guards that worded its questions record them (#4561)', { plugins: [kitWithRepo, scopeMorning] }, async ($, on) => {
+  const w = issueWorld(on, '3.1 Merge #41', { 7: SECTION })
+  await $.command.run({ command: 'keep-morning', args: JSON.stringify(MORNING) } as never)
+  const r = await morningAsk($ as never)
+  await w.settle()
+  expect(r.deny).toBeUndefined()
+  expect(w.edits).toEqual([])
+  expect(w.bodies[7]).toBe(SECTION)
+  // The same words asked as a session's own question of one are written there as before.
+  await askAbout($ as never, MORNING_MERGE.question)
+  await w.settle()
+  expect(w.edits.length).toBe(1)
+})
+
+test('a morning picker of one question is the morning picker all the same: nothing of it is written onto the issue it names (#4561)', { plugins: [kitWithRepo, scopeMorning] }, async ($, on) => {
+  const w = issueWorld(on, '3.1 Merge #41', { 7: SECTION })
+  const one = { questions: [MORNING_MERGE], metadata: { source: 'scope-modes-morning:m1', parts: ['scope-modes-morning:m1'] } }
+  await $.command.run({ command: 'keep-morning', args: JSON.stringify(one) } as never)
+  const r = await morningAsk($ as never, one)
+  await w.settle()
+  expect(r.deny).toBeUndefined()
+  expect(w.edits).toEqual([])
+  expect(w.bodies[7]).toBe(SECTION)
 })

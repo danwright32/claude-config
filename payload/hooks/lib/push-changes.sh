@@ -3,7 +3,8 @@
 # push-changes.sh: what a push carries, for the two model judged push gates (claude-config#1076),
 # and the record of what each gate did with it (claude-config#1075).
 #
-# Sourced, never executed, after lib/push-scope.sh, whose readers it uses and never repeats.
+# Sourced, never executed. Its functions call lib/push-scope.sh's readers and never repeat them, so
+# a gate loads that library too, before it calls anything here, and asks it for PC_PS_NEEDS below.
 # require-tests-before-push.sh and simplify-before-push.sh each resolved the pushed range, folded in
 # the pending commit, built a diff under their own copy of one exclude list and launched their own
 # copy of one judge call. The copies had already drifted, and both drifts were silent:
@@ -15,10 +16,13 @@
 #     through unjudged, exactly like a push it had approved.
 # One copy now, which every gate calls:
 #
-#   pc_resolve <cmd> [stacked]
+#   pc_resolve <cmd> [stacked] [passed]
 #                         which files the push carries, and from where (sets PC_* below); with
 #                         "stacked", a branch cut from another open branch starts at that branch's
-#                         head when that is established (pc__stacked_start, claude-config#3444)
+#                         head when that is established (pc__stacked_start, claude-config#3444);
+#                         with "passed", the range starts after the last commit of it the gate
+#                         passed on an earlier push of the branch (pc__passed_start, #4555)
+#   pc_passed_record ...  one line in the gate's record of pushes it passed, which "passed" reads
 #   pc_diff <pathspec>..  the diff of what the push carries, limited to the pathspecs; nonzero, named
 #                         by pc_diff_failure, when git failed reading it
 #   pc_messages           the subjects of the commits it carries
@@ -38,6 +42,18 @@
 # name itself, so that case is this folder.
 _PC_LIB="${BASH_SOURCE[0]%/*}"; [ "$_PC_LIB" != "${BASH_SOURCE[0]}" ] || _PC_LIB=.
 . "$_PC_LIB/this-mac.sh" 2>/dev/null || this_mac_name() { return 1; }
+# The time limit runner beside this file, by a path from the root: pc_judge starts its call from a
+# scratch folder of its own, where a path that starts at the folder this was sourced in names
+# nothing.
+case "$_PC_LIB" in /*) _PC_RUNNER="$_PC_LIB/run-with-limit.sh" ;; *) _PC_RUNNER="$PWD/$_PC_LIB/run-with-limit.sh" ;; esac
+
+# Every function of lib/push-scope.sh a gate that judges through this file reaches: the ones the
+# two gates call to read the command, then the ones this file calls. A library cut between two
+# functions loads with no error and defines only those above the cut, so each gate hands this list
+# to declare -F as it loads that library, and test-gates-fail-closed.sh fails on a call it lacks.
+# ps_base_ref is the last function that library defines, so asking for it also covers, by where it
+# sits, the helpers the others call; the same suite fails when it stops being the last.
+PC_PS_NEEDS=(ps_read_payload ps_both_readings ps_parse_payload ps_is_git_push ps_repo_dir ps_has_override ps_commit_in_chain ps_pending_files ps_pending_base ps_merged_apart ps_base_ref)
 
 # Never shown to a judge: generated, locked, minified or binary content, which says nothing about
 # the change and spends the budget. One list for every gate (it was two copies).
@@ -67,6 +83,14 @@ pc_files_since() {   # $1 = commit or tree
 #                      the range starts where it always did (pc__stacked_start, claude-config#3444)
 #   PC_STACKED_WHY     when another branch lies under this one and was NOT taken as its base, why;
 #                      a refusal must say so, since that branch's changes are in what it judged
+#   PC_PASSED          the commit the range was moved to start after, because the gate passed it on
+#                      an earlier push of this branch (pc__passed_start, claude-config#4555); empty
+#                      when the range starts where it otherwise would
+#   PC_PASSED_WHY      when the gate passed a commit of the range earlier and the range was NOT
+#                      moved, because what comes after it changes or removes lines of a test, why;
+#                      a refusal says so, since the commits it passed are in what it judged again
+#   PC_PASSED_FROM     where the range started before that move, which a pass of this push is
+#                      recorded with, so the next push can rely on the whole of it
 #   PC_COMMIT_IN_CHAIN 1 when the command commits before it pushes
 #   PC_WIDENED         1 when the command's git add could not be read and the whole working tree
 #                      was counted instead; a refusal must say so (lib/push-scope.sh, #457)
@@ -80,7 +104,7 @@ pc_files_since() {   # $1 = commit or tree
 # (#736), and the caller must say so. Returns 3 when git failed a listing (#2349), whatever the
 # others found: PC_FILES is then only part of the push, and an empty one is not an empty push, so
 # the caller refuses or says it could not read, never passes quietly as it does on 1.
-pc_resolve() {   # $1 = command  $2 = stacked, for a gate that judges a stacked branch from its base
+pc_resolve() {   # $1 = command  $2 = stacked, for a gate that judges a stacked branch from its base  $3 = passed, for a gate that starts after what it passed on an earlier push
   local pending_list top f
   PC_UPSTREAM="$(git rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null)"
   PC_BASE="$(ps_base_ref)"
@@ -103,6 +127,8 @@ pc_resolve() {   # $1 = command  $2 = stacked, for a gate that judges a stacked 
   [ "$base_is_head" -eq 1 ] || PC_MB="$(ps_pending_base "$PC_BASE")"
   PC_STACKED=""; PC_STACKED_WHY=""
   if [ "${2:-}" = stacked ] && [ -n "$PC_MB" ]; then pc__stacked_start; fi
+  PC_PASSED=""; PC_PASSED_WHY=""; PC_PASSED_FROM="$PC_MB"
+  if [ "${3:-}" = passed ] && [ -n "$PC_MB" ]; then pc__passed_start; fi
   PC_FROM="$PC_MB"; PC_MERGED=""; PC_MERGE_UNSPLIT=""
   [ -n "$PC_MB" ] && pc__set_apart_merged
 
@@ -245,6 +271,186 @@ pc_base_judged() {   # $1 = the base's head  $2 = where the base's own range sta
     *) PC_BASE_JUDGED_WHY="this Mac's push gate ledger could not be read" ;;
   esac
   return 1
+}
+
+# ---- not judging again what the gate passed on an earlier push (claude-config#4555) ----
+# A branch whose upstream is not its own remote branch (one cut with `git worktree add -b <name>
+# origin/main` tracks origin/main) is read from where it left that upstream on every push, so each
+# push judged every commit of the branch again: in the push gate ledger on 2026-12-09 one branch was
+# passed ten times running, 250 to 360 KB sent to the judge in 4 to 6 readings each time, and a judge
+# asked again about a commit it passed can answer differently. The ledger (pc_record) holds what
+# each push came to, by HEAD and tree, and was read only for a stacked base (pc_base_judged); it
+# holds no branch and no start of a judged range, so nothing in it says which commits of THIS
+# branch a pass covered.
+#
+# The record is ${PUSH_GATE_LEDGER_DIR:-~/.claude/state/push-gates}/passed-pushes.tsv, one tab
+# separated line for each push a gate passed: written (epoch seconds), gate, repository (git's
+# common directory, which every worktree of one repository shares), branch, the tree and parents of
+# the commit the push ended at ("tree parent parent"), where the judged range started, and the
+# outcome. Its first lines, each starting with #, say the same to whoever opens it. It is this
+# Mac's own, like the ledger beside it, so a pass made on the other Mac is judged again here.
+#
+# A pass is of the push's commits TOGETHER (one commit's test can be in another), so it is recorded
+# for the commit the push ended at, never for each commit apart: a later push skips what was passed
+# only while it still holds that commit, and a branch rewritten to drop the commit carrying the
+# tests is judged whole. The commit is keyed by its tree and parents, which is what was judged: an
+# amended, rebased or otherwise rewritten commit has another tree or another parent and is judged
+# afresh, and the branch name alone never matches. A command that commits before it pushes is
+# recorded by the tree its commit will make and the commit it stands on, which is that commit's key
+# once it is made.
+#
+# The move is only FORWARD and only onto a commit of the range, and only when the recorded range
+# started at or before where this one starts, so every commit skipped was inside a range the gate
+# passed. Anything else judges again: no record, a file or a line that cannot be read, a line older
+# than PC_PASSED_DAYS, another branch, a detached HEAD, a range of more than PC_BASE_JUDGED_MAX
+# commits, git failing any of the readings, or anything after the passed commit changing or
+# removing lines of a test file (pc__passed_tests_changed). And a gate records no pass it knows to
+# be partial: the test gate leaves out one made over code no reading was shown whole.
+PC_PASSED_NAME="passed-pushes.tsv"
+# Days a line is believed. A setting, not measured: longer than a branch is usually under review,
+# short enough that the file stays small and a pass is not relied on for ever.
+PC_PASSED_DAYS=30
+# The outcomes that are the gate's own verdict that the push needs nothing more. An override, a
+# fail open and an empty push judged nothing and are never recorded.
+PC_PASSED_OUTCOMES="pass nosource docsonly"
+
+pc_passed_path() {
+  printf '%s/%s' "${PUSH_GATE_LEDGER_DIR:-$HOME/.claude/state/push-gates}" "$PC_PASSED_NAME"
+}
+
+# The repository and branch a line is written and read under; fails when either cannot be read.
+pc__passed_scope() {   # sets PC__PASSED_REPO and PC__PASSED_BRANCH
+  PC__PASSED_REPO="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || return 1
+  PC__PASSED_BRANCH="$(git symbolic-ref --quiet --short HEAD 2>/dev/null)" || return 1
+  [ -n "$PC__PASSED_REPO" ] && [ -n "$PC__PASSED_BRANCH" ]
+}
+
+pc__passed_start() {
+  local file commits now cutoff hits line sha s
+  file="$(pc_passed_path)"
+  [ -f "$file" ] && [ -r "$file" ] || return 0
+  pc__passed_scope || return 0
+  # Children before parents, so the first commit found is the one that skips the most. One more
+  # than the cap is asked for, so a range past it is seen to be past it.
+  commits="$(git log --topo-order --format='%H%x09%T %P' -n "$((PC_BASE_JUDGED_MAX + 1))" "$PC_MB..HEAD" 2>/dev/null)" || return 0
+  [ -n "$commits" ] || return 0
+  [ "$(printf '%s\n' "$commits" | awk 'END { print NR }')" -le "$PC_BASE_JUDGED_MAX" ] || return 0
+  now="$(date +%s)"; cutoff=$(( now - PC_PASSED_DAYS * 86400 ))
+  # The commits are read first, then the record. Printed: each commit of the range a live line
+  # names, followed by where each such line's range started, in the commits' order. A line of the
+  # wrong shape names nothing. The commit's key ends in a space when it has no parent, which the
+  # record's never does, so both are compared with that space taken off.
+  hits="$(printf '%s\n' "$commits" | LC_ALL=C awk -F '\t' -v gate="${PC_GATE:-}" -v repo="$PC__PASSED_REPO" \
+      -v branch="$PC__PASSED_BRANCH" -v cutoff="$cutoff" -v outcomes=" $PC_PASSED_OUTCOMES " '
+    FILENAME == ARGV[1] { if (NF == 2) { n++; sha[n] = $1; k = $2; sub(/ +$/, "", k); key[n] = k } next }
+    /^#/ || NF != 7 { next }
+    $1 !~ /^[0-9]+$/ || $1 + 0 < cutoff + 0 { next }
+    $2 != gate || $3 != repo || $4 != branch { next }
+    index(outcomes, " " $7 " ") == 0 || $6 !~ /^[0-9a-f]+$/ { next }
+    { starts[$5] = starts[$5] " " $6 }
+    END { for (i = 1; i <= n; i++) if (key[i] in starts) print sha[i] starts[key[i]] }' - "$file" 2>/dev/null)" || return 0
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    sha="${line%% *}"
+    for s in ${line#* }; do
+      if git merge-base --is-ancestor "$s" "$PC_MB" 2>/dev/null; then
+        # The pass rested on the tests as they stood at that commit, so it is not relied on once
+        # anything after it changes or removes lines of a test file: the range stays whole.
+        if pc__passed_tests_changed "$sha"; then
+          PC_PASSED_WHY="it passed this branch up to ${sha:0:9} on an earlier push, and $PC__PASSED_TEST_WHY"
+          return 0
+        fi
+        PC_PASSED="$sha"; PC_MB="$sha"; return 0
+      fi
+    done
+  done <<PASSED_HITS
+$hits
+PASSED_HITS
+  return 0
+}
+
+# Does anything after commit $1 change or remove lines of a test file? Read from what the commits
+# after it do and, for a command that commits before it pushes, from every change to a tracked
+# file in the working tree, which is at least what that commit takes. A commit that only loosens
+# or deletes a test is, alone, a push with no source, which the test gate lets through without a
+# judge, so with a pass recorded before it nothing would ever read the source beside its weaker
+# tests. Lines only ADDED to a test file, and new test files, do not count: they take nothing
+# from what the pass rested on. Renames are read as a removal and an addition, and a file git
+# counts no lines for (a binary one) counts as changed.
+#
+# Returns 0 for yes, and also when it cannot tell (the gate's test file classifier is not loaded,
+# or git fails a reading), which judges again. PC__PASSED_TEST_WHY then says which, in words that
+# finish a sentence of a refusal, naming the first such file.
+pc__passed_tests_changed() {   # $1 = the passed commit
+  local added removed path hit="" numstat worktree
+  PC__PASSED_TEST_WHY=""
+  declare -F is_test >/dev/null 2>&1 \
+    || { PC__PASSED_TEST_WHY="it could not tell whether what comes after changes a test (its list of test files is not loaded)"; return 0; }
+  # Each reading goes into a variable, so its exit status is its own and no child outlives the
+  # loop. git quotes a path holding a tab, a newline, a quote or a backslash, which no test name
+  # matches as written, so such a path counts as a test: unread, it judges again.
+  numstat="$(git -c core.quotePath=false diff --no-renames --numstat "$1" HEAD 2>/dev/null)" \
+    || { PC__PASSED_TEST_WHY="it could not tell whether what comes after changes a test (git could not read those commits)"; return 0; }
+  if [ "${PC_COMMIT_IN_CHAIN:-0}" = 1 ]; then
+    worktree="$(git -c core.quotePath=false diff --no-renames --numstat HEAD 2>/dev/null)" \
+      || { PC__PASSED_TEST_WHY="it could not tell whether the commit this command makes changes a test (git could not read the working tree)"; return 0; }
+    numstat="$numstat
+$worktree"
+  fi
+  while IFS=$'\t' read -r added removed path; do
+    [ -n "$path" ] || continue
+    [ "$removed" = 0 ] && continue
+    [ -n "$hit" ] && continue
+    case "$path" in \"*) hit="$path"; continue ;; esac
+    is_test "$path" && hit="$path"
+  done <<PASSED_NUMSTAT
+$numstat
+PASSED_NUMSTAT
+  [ -n "$hit" ] || return 1
+  PC__PASSED_TEST_WHY="what comes after changes or removes lines of a test ($hit)"
+  return 0
+}
+
+# Writes the line for a push the gate passed, and drops the lines past PC_PASSED_DAYS. Returns 0
+# when it wrote one or there was nothing to write (an outcome that is not a pass, no range read, a
+# detached HEAD, a key git could not give), and 1 when the line could not be written, which the
+# gate says: the only cost is that the next push of the branch is judged in full.
+#
+# Two pushes ending at once can each rewrite the file to drop old lines, and the slower one then
+# loses the other's new line. That only makes one push judge again, the safe side, so no lock is
+# taken. The rewrite is a new file moved into place, so a reader never sees half of one.
+pc_passed_record() {   # $1 = outcome
+  local file dir key head now cutoff tmp
+  case " $PC_PASSED_OUTCOMES " in *" $1 "*) ;; *) return 0 ;; esac
+  [ -n "${PC_PASSED_FROM:-}" ] || return 0
+  pc__passed_scope || return 0
+  if [ "${PC_COMMIT_IN_CHAIN:-0}" = 1 ]; then
+    key="$(pc_push_tree)"; [ -n "$key" ] || return 0
+    head="$(git rev-parse --verify --quiet HEAD 2>/dev/null)" || return 0
+    key="$key $head"
+  else
+    key="$(git log -1 --format='%T %P' HEAD 2>/dev/null)" || return 0
+  fi
+  key="${key% }"
+  [ -n "$key" ] || return 0
+  file="$(pc_passed_path)"; dir="${file%/*}"
+  mkdir -p "$dir" 2>/dev/null || return 1
+  # Something that is not a file under the record's name is never written over or into.
+  if [ -e "$file" ] && [ ! -f "$file" ]; then return 1; fi
+  now="$(date +%s)"; cutoff=$(( now - PC_PASSED_DAYS * 86400 ))
+  tmp="$(mktemp "$dir/passed.XXXXXXXX" 2>/dev/null)" || return 1
+  {
+    printf '# The pushes a push gate on this Mac passed (claude-config#4555). Written and read by hooks/lib/push-changes.sh.\n'
+    printf '# Tab separated: written (epoch seconds), gate, repository, branch, the tree and parents of the commit the push ended at, where the judged range started, outcome.\n'
+    printf '# A later push of the same branch that still holds that commit is judged from it on. Lines older than %s days are dropped.\n' "$PC_PASSED_DAYS"
+    printf '# Deleting this file loses only time: every push is then judged in full again.\n'
+    if [ -f "$file" ]; then
+      LC_ALL=C awk -F '\t' -v cutoff="$cutoff" '/^#/ { next } NF == 7 && $1 ~ /^[0-9]+$/ && $1 + 0 >= cutoff + 0' "$file" 2>/dev/null
+    fi
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$now" "${PC_GATE:-}" "$PC__PASSED_REPO" "$PC__PASSED_BRANCH" "$key" "$PC_PASSED_FROM" "$1"
+  } > "$tmp" 2>/dev/null || { rm -f "$tmp"; return 1; }
+  mv -f "$tmp" "$file" 2>/dev/null || { rm -f "$tmp"; return 1; }
+  return 0
 }
 
 # ---- leaving out what a merge of the default branch brought in (claude-config#2028) ----
@@ -558,14 +764,15 @@ pc_messages() {
 # command. A launch that names no tools is offered Claude Code's default set, a shell included.
 #
 # Sets PC_JUDGE_OBJ to the JSON object the judge answered, compact, and returns 0. On any failure
-# returns 1 with PC_JUDGE_ERR naming which one, in words a fail open notice can carry: no CLI, timed
-# out (GNU timeout's 124, which is "too slow" rather than "down", and they have different fixes),
-# returned nothing, an error envelope, or an answer that is not a JSON object. Never a verdict: the
-# gate reads its own fields from the object. Also sets PC_JUDGE_MODEL, PC_JUDGE_START and
-# PC_JUDGE_END (epoch seconds around the call), PC_JUDGE_MS and PC_JUDGE_COST (the envelope's own
-# duration_ms and total_cost_usd, empty when it carried none) and PC_JUDGE_BYTES (the input's size).
+# returns 1 with PC_JUDGE_ERR naming which one, in words a fail open notice can carry: no CLI, no way
+# to keep the time limit, timed out (124, which is "too slow" rather than "down", and they have
+# different fixes), returned nothing, an error envelope, or an answer that is not a JSON object.
+# Never a verdict: the gate reads its own fields from the object. Also sets PC_JUDGE_MODEL,
+# PC_JUDGE_START and PC_JUDGE_END (epoch seconds around the call), PC_JUDGE_MS and PC_JUDGE_COST
+# (the envelope's own duration_ms and total_cost_usd, empty when it carried none) and
+# PC_JUDGE_BYTES (the input's size).
 pc_judge() {   # $1 = model  $2 = timeout seconds  $3 = system prompt (the rubric)  $4 = the input
-  local tbin jtmp envelope status parsed
+  local tbin jtmp jerr line unstarted envelope status parsed
   PC_JUDGE_OBJ=""; PC_JUDGE_ERR=""; PC_JUDGE_MS=""; PC_JUDGE_COST=""
   # The model is named only once a call is launched, so a failure before that is never recorded as
   # a judge call (the report counts calls by it).
@@ -573,8 +780,14 @@ pc_judge() {   # $1 = model  $2 = timeout seconds  $3 = system prompt (the rubri
   if ! command -v claude >/dev/null 2>&1; then
     PC_JUDGE_ERR="judge unavailable: no claude CLI on PATH"; return 1
   fi
-  # GNU `timeout` is absent on stock macOS (it ships as `gtimeout` via coreutils).
+  # GNU `timeout` is absent on stock macOS (it ships as `gtimeout` via coreutils). With neither, the
+  # call runs under lib/run-with-limit.sh, which gives the same 124 at the limit. It is never
+  # started with no limit: a claude that does not answer would hold the hook until Claude Code
+  # stops it, and the push would be refused with no reason given.
   tbin="$(command -v timeout 2>/dev/null || command -v gtimeout 2>/dev/null || true)"
+  if [ -z "$tbin" ] && [ ! -f "$_PC_RUNNER" ]; then
+    PC_JUDGE_ERR="judge could not start: no timeout command on PATH and $_PC_RUNNER is missing, so nothing could keep its time limit"; return 1
+  fi
   jtmp="$(mktemp -d)" || { PC_JUDGE_ERR="judge could not start: no scratch directory"; return 1; }
   PC_JUDGE_START="$(date +%s)"; PC_JUDGE_MODEL="$1"
   # The FIVE MINUTE prompt cache (claude-config#1600). On a subscription a headless run otherwise
@@ -587,13 +800,30 @@ pc_judge() {   # $1 = model  $2 = timeout seconds  $3 = system prompt (the rubri
       claude -p --model "$1" --output-format json --tools "" \
         --strict-mcp-config --setting-sources "" --system-prompt "$3" ) 2>/dev/null )"
   else
-    envelope="$(printf '%s' "$4" | ( export CLAUDE_CODE_PROMPT_CACHE_TTL=5m; export CLAUDE_CODE_DISABLE_CLAUDE_MDS=1; cd "$jtmp" && \
+    # What the runner says is kept, outside the folder the call runs in, which stays empty.
+    jerr="$(mktemp 2>/dev/null)" || jerr=/dev/null
+    envelope="$(printf '%s' "$4" | ( export CLAUDE_CODE_PROMPT_CACHE_TTL=5m; export CLAUDE_CODE_DISABLE_CLAUDE_MDS=1; cd "$jtmp" && "${BASH:-bash}" "$_PC_RUNNER" "$2" \
       claude -p --model "$1" --output-format json --tools "" \
-        --strict-mcp-config --setting-sources "" --system-prompt "$3" ) 2>/dev/null )"
+        --strict-mcp-config --setting-sources "" --system-prompt "$3" ) 2>"$jerr" )"
   fi
   status=$?
   PC_JUDGE_END="$(date +%s)"
   rm -rf "$jtmp"
+  if [ -z "$tbin" ]; then
+    # 125 is the runner's code for having started nothing, and a code claude can exit with too, so
+    # the runner's own line is what says which. A call that never started is not counted as one.
+    unstarted=0
+    if [ "$status" -eq 125 ] && [ -f "$jerr" ]; then
+      while IFS= read -r line || [ -n "$line" ]; do
+        case "$line" in "run-with-limit: nothing was run"*) unstarted=1 ;; esac
+      done < "$jerr"
+    fi
+    [ ! -f "$jerr" ] || rm -f "$jerr"
+    if [ "$unstarted" -eq 1 ]; then
+      PC_JUDGE_MODEL=""; PC_JUDGE_START=""; PC_JUDGE_END=""
+      PC_JUDGE_ERR="judge could not start: the time limit runner ran nothing (lib/run-with-limit.sh, exit 125)"; return 1
+    fi
+  fi
   if [ -z "$envelope" ]; then
     if [ "$status" -eq 124 ]; then PC_JUDGE_ERR="judge timed out after ${2}s"
     else PC_JUDGE_ERR="judge unreachable: returned nothing (exit $status)"; fi
@@ -677,7 +907,8 @@ except Exception:
 #   untested   the test gate: source with no test at all, refused without a model
 #   pass       the judge passed it
 #   block      the judge refused it
-#   cantjudge  the test gate: the judge said untested, over test changes it could not see all of
+#   cantjudge  refused as could not judge: the test gate's judge said untested over test changes it
+#              could not see all of, or either gate ran out of time before its deadline (#4969)
 #   failopen   the gate wanted to decide and could not; the detail says why
 PC_OUTCOMES="override nosource empty docsonly untested pass block cantjudge failopen"
 PC_LEDGER_NAME="push-gates.tsv"
@@ -714,6 +945,8 @@ pc_record() {   # $1 = outcome  $2 = detail  $3 = judged (when a judge was calle
   # that read less must say what it read. It says where the range STARTED, never that it was
   # judged, since an override, a fail open or an empty push records the same prefix and judged
   # nothing. pc_base_judged reads the outcome and the tree columns, never this text.
+  # So is a range that started after a commit the gate passed on an earlier push (claude-config#4555).
+  [ -n "${PC_PASSED:-}" ] && detail="range started after ${PC_PASSED:0:9}, passed on an earlier push of this branch${detail:+; $detail}"
   [ -n "${PC_STACKED:-}" ] && detail="range started at the head of $PC_STACKED${detail:+; $detail}"
   # A judge that read the commit subjects with no note is said the same way, and for the same
   # reason: the record of a gate that showed the judge less must say so (claude-config#3901). It
@@ -752,13 +985,18 @@ pc_push_tree() {
   # cp -p keeps the index's modification time, which git's racy clean check reads: a plain copy is
   # newer than every entry, so a same size edit made in the second the index was written matched
   # its stat data and the copy kept the committed blob (claude-config#2258).
+  # Git runs the checkout's post-index-change hook each time it writes an index, this copy
+  # included, and that hook can put another index in the copy's place. So each call that writes
+  # the copy is told its hooks are under /dev/null, where there can be none; -c is read after the
+  # checkout's own core.hooksPath, so a folder set there does not win (claude-config#3948).
+  local -a nohooks=(git -c core.hooksPath=/dev/null)
   if [ -f "$idx" ]; then cp -p "$idx" "$tmp" 2>/dev/null || { rm -f "$tmp"; return 0; }
-  else rm -f "$tmp"; GIT_INDEX_FILE="$tmp" git read-tree HEAD 2>/dev/null || { rm -f "$tmp"; return 0; }; fi
+  else rm -f "$tmp"; GIT_INDEX_FILE="$tmp" "${nohooks[@]}" read-tree HEAD 2>/dev/null || { rm -f "$tmp"; return 0; }; fi
   while IFS= read -r f; do [ -n "$f" ] && paths+=("$f"); done <<< "$PC_PENDING_ALL"
   if [ "${#paths[@]}" -gt 0 ]; then
-    GIT_INDEX_FILE="$tmp" git add -A -- "${paths[@]}" >/dev/null 2>&1 || { rm -f "$tmp"; return 0; }
+    GIT_INDEX_FILE="$tmp" "${nohooks[@]}" add -A -- "${paths[@]}" >/dev/null 2>&1 || { rm -f "$tmp"; return 0; }
   fi
-  GIT_INDEX_FILE="$tmp" git write-tree 2>/dev/null
+  GIT_INDEX_FILE="$tmp" "${nohooks[@]}" write-tree 2>/dev/null
   rm -f "$tmp"
   return 0
 }

@@ -226,6 +226,18 @@ judge "cd /tmp && gh api -X DELETE repos/acme/widget/git/refs/heads/feat/x"
 check_eq "#1723 after a cd" "2" "$rc"
 judge "bash -c 'gh api -X DELETE repos/acme/widget/git/refs/heads/feat/x'"
 check_eq "#1723 inside bash -c" "2" "$rc"
+# A heredoc a shell reads its commands from runs each line of its body (claude-config#4497).
+HD_DELETE='gh api -X DELETE repos/acme/widget/git/refs/heads/feat/x'
+judge "bash <<'EOF'"$'\n'"$HD_DELETE"$'\nEOF'
+check_eq "#4497 inside a quoted heredoc to bash" "2" "$rc"
+judge 'bash <<EOF'$'\n'"$HD_DELETE"$'\nEOF'
+check_eq "#4497 inside an unquoted heredoc to bash" "2" "$rc"
+judge "sh <<'EOF'"$'\n'"$HD_DELETE"$'\nEOF'
+check_eq "#4497 inside a quoted heredoc to sh" "2" "$rc"
+judge 'zsh <<EOF'$'\n'"$HD_DELETE"$'\nEOF'
+check_eq "#4497 inside an unquoted heredoc to zsh" "2" "$rc"
+judge "cat <<'EOF' | bash"$'\n'"$HD_DELETE"$'\nEOF'
+check_eq "#4497 inside a quoted heredoc to cat piped to bash" "2" "$rc"
 fresh
 echo '[{"number":9}]' > "$ST/stacked"
 judge "gh api -X DELETE repos/{owner}/{repo}/git/refs/heads/feat/x"
@@ -421,6 +433,19 @@ for c in \
   judge "$c"
   check_eq "#1723 a delete as a token or host the gate cannot read is refused: $c" "2" "$rc"
   check_eq "#1723 and nothing is listed as some other account: $c" "" "$calls"
+done
+# A token, host or repository added to with += holds the session's value with the addition after
+# it, which only the running shell can tell: refused the same way, never read as not set.
+for c in \
+  'GH_TOKEN+=x gh api -X DELETE repos/acme/widget/git/refs/heads/feat/x' \
+  'GITHUB_TOKEN+=x gh api -X DELETE repos/acme/widget/git/refs/heads/feat/x' \
+  'GH_HOST+=x gh api -X DELETE repos/acme/widget/git/refs/heads/feat/x' \
+  'GH_REPO+=x gh api -X DELETE repos/{owner}/{repo}/git/refs/heads/feat/x'; do
+  fresh
+  echo '[]' > "$ST/stacked"
+  judge "$c"
+  check_eq "#4873 a delete behind a token, host or repository added to with += is refused: $c" "2" "$rc"
+  check_eq "#4873 and nothing is listed as some other account: $c" "" "$calls"
 done
 fresh
 echo '[]' > "$ST/stacked"

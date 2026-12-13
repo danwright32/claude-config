@@ -4,7 +4,9 @@ import { asked, askedPicker, dialogText, recordText, type Parts } from '../hooks
 import { callFor, questionAt, readOwed, withdrawn } from '../hooks/owed.ts'
 import { readResultAsked } from '../hooks/results.ts'
 import { FORMAT_1_RESULT_ASKED, FORMAT_4_JUDGE } from './stored-format-4.ts'
-import { APP, KIT, RELEASE, ask, engine, onBranch, said, start, treeWorld, type T$ } from './world.ts'
+import { APP, KIT, RELEASE, ask, daysMeasured, engine, onBranch, said, start, treeWorld, type T$ } from './world.ts'
+
+daysMeasured()
 
 // A question built from parts (format 4) and the record beside a result, as a later version of the
 // guard writes them, read by this one: listed, asked, answered and taken back, with what Dan typed
@@ -13,6 +15,8 @@ import { APP, KIT, RELEASE, ask, engine, onBranch, said, start, treeWorld, type 
 const TYPED_WORDS = FORMAT_4_JUDGE.parts.typed[0]?.words ?? ''
 const REPLY = FORMAT_4_JUDGE.parts.typed[0]?.reply?.text ?? ''
 const WHY = FORMAT_4_JUDGE.parts.recommend.why
+// The dialog gives a why one row beside the answer's label, so this one is drawn cut with the mark.
+const SHOWN_WHY = WHY.slice(0, 30)
 const read = (kept: unknown) => {
   const r = readOwed('r4', kept)
   if ('unread' in r) throw new Error(`format 4 did not read: ${r.unread}`)
@@ -41,8 +45,9 @@ test('a question format 4 holds is read whole, and asked in the text its parts m
   const picker = JSON.parse(callFor(o)).questions[0]
   expect(picker).toEqual(askedPicker(parts()))
   expect(picker.options.map((p: { label: string }) => p.label)).toEqual(['Partly or no (Recommended)', 'Yes, it met it'])
-  expect(picker.question.split('\n')[0]).toBe('You picked "Bigger (Recommended)" on 2026-12-01 for: Precompute the report nightly and serve it from a table.')
-  for (const shown of [TYPED_WORDS, REPLY, WHY]) expect(picker.question).toContain(shown)
+  expect(picker.question.split('\n').slice(0, 2)).toEqual([`You typed on 2026-12-03: "${TYPED_WORDS}"`, `Reply: ${REPLY}`])
+  expect(picker.question).toContain('You picked "Bigger (Recommended)" on 2026-12-01 for: Precompute the report')
+  expect(picker.question).toContain(SHOWN_WHY)
   expect(JSON.parse(callFor(o)).metadata).toEqual({ source: 'bigger-is-better-owed:r4' })
 })
 
@@ -93,17 +98,21 @@ test('R7: an answer to a format 4 question is recorded at the wording Dan was sh
   const line = w.decisions().find(l => l.kind === 'owed-answered')
   expect(line).toMatchObject({ owed: 'r4', owedKind: 'worded', chose: 'not-met', label: 'Partly or no (Recommended)', question: recordText(parts()) })
   const files = JSON.stringify([w.decisions(), w.events(), w.errors()])
-  for (const word of [TYPED_WORDS, REPLY, WHY]) expect(files).not.toContain(word)
+  for (const word of [TYPED_WORDS, REPLY, WHY, SHOWN_WHY]) expect(files).not.toContain(word)
   // The control: the dialog Dan answered holds all three.
-  for (const word of [TYPED_WORDS, REPLY, WHY]) expect(dialogText(parts())).toContain(word)
+  for (const word of [TYPED_WORDS, REPLY, SHOWN_WHY]) expect(dialogText(parts())).toContain(word)
 })
 
-test('R6: words typed at a format 4 question record no answer, and reach no record file', KIT, async ($, on) => {
+test('R6: words typed at a format 4 question record no answer, are kept with it in the store, and reach no record file', KIT, async ($, on) => {
   const w = await seeded($, on)
   const typed = 'which staging copy did it run on'
   w.ctl.answer = typed
   await ask($, JSON.parse(callFor(read(FORMAT_4_JUDGE))))
-  expect(w.store['owed:r4']).toEqual(FORMAT_4_JUDGE)
+  const kept = read(w.store['owed:r4'])
+  expect(kept.answer).toBeUndefined()
+  expect(kept.parts?.typed.map(t => t.words)).toEqual([TYPED_WORDS, typed])
+  expect(kept.parts?.typed.at(-1)).toEqual({ at: expect.any(String), day: '2026-12-02', words: typed, wording: 2 })
+  expect({ ...w.store['owed:r4'] as object, parts: undefined }).toEqual({ ...FORMAT_4_JUDGE, parts: undefined })
   expect(JSON.stringify([w.decisions(), w.events(), w.errors()])).not.toContain(typed)
   expect(w.events().filter(e => e.kind === 'owed-unanswered').map(e => e.why)).toEqual(['typed'])
 })

@@ -491,6 +491,11 @@ for reference; L6 was reviewed and deliberately not adopted.
   migration applied in production, the live site serving the new commit, behavior
   confirmed in a production build. CI must exercise the artifact production actually
   runs. (20 issues, 5 repos)
+- **L915. A check comparing a live system's configuration with the copy shipped in the
+  deployed build reads every change made on the live side first as drift until the deploy
+  lands, so a finding must be seen again by a later run before it pages.** (bidspoke#5002, 2026-12-10)
+  NO CHECK: which comparisons span a deploy is a design judgment no scan can see
+  SHORT: A check of live config against the deployed build's copy reads a config first change as drift until deploy, so page only when the next run sees it too.
 - **L581. A merge or conflict resolution that writes its result to the LOCAL copy must read
   back the SHARED copy and confirm the merged entries are there before reporting success,
   because a merge that resolved correctly and a merge that also propagated produce the
@@ -988,6 +993,9 @@ for reference; L6 was reviewed and deliberately not adopted.
   reports matched "digits and separators", so it turned every 2026-08-11 into [phone] and
   stripped the slot time out of exactly the booking errors it was built to surface)
   SHORT: A filter identifying data by its SHAPE must be tested against what it must PRESERVE, not only what it must catch; an over match reads as it working.
+- **L899. A redaction that finds a secret by the label beside it removes only that copy: once a
+  value is known to be secret, remove it by value everywhere.** (claude-config#4698, 2026-12-08)
+  CHECK: danwright32/claude-config:tests/test-memory-secrets.sh (partial)
 - **L107. A number measured to justify a design decision must be produced by the code's own
   predicate, never by a query written beside it, because an ad-hoc reimplementation is a second
   definition that drifts silently and in the direction that flatters the argument being made.**
@@ -2757,8 +2765,17 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: A maintenance command lacking privilege (ANALYZE) warns and carries on, so prove its effect by reading it back under the role that runs it.
 - **L797. A test runner told to reuse a server already listening on a fixed port tests whatever build that server is serving, so wherever checkouts run in parallel give each its own port and refuse a server that is not serving this checkout's build, or a run passes or fails for code it never built.** (project-enrollment-tracker#1844, 2026-10-21)
   SHORT: A test runner reusing a server on a fixed port tests whatever build it serves; with parallel checkouts give each its own port.
+- **L888. A function that looks back over past days must be handed data loaded for that whole span, because a loader shared with callers that only look forward drops the past, and a missing past exception then reads as an ordinary day.** (slate#5691, 2026-12-05)
+  NO CHECK: whether data covers the span a caller reads is a property of each call, so no general scan can see it; Slate#5691 adds its own test
+  SHORT: A lookback must get data loaded for its whole span: a loader shared with forward-only callers drops the past, so a missing exception reads as normal.
 
 ## Data safety
+
+- **L911. A record meant to build up over days or months must live in a folder that survives a
+  restart, never the system temporary folder or a cache folder the OS may empty, or each restart
+  silently cuts it back to the days since.** (claude-config#4847, 2026-12-10)
+  NO CHECK: no scan can tell from where a file is written whether it was meant to outlive a restart, so a reader holds it
+  SHORT: A record meant to build up over days never lives in a temp or cache folder the OS empties: each restart silently cuts it back to the days since.
 
 - **L770. A test or preview of unsaved work must run against a resource named apart from the one
   production serves, because a test path that writes the live name quietly ships the draft to real
@@ -3320,6 +3337,13 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: Judge a stored artifact by the rules it was written under: a new requirement fails every older one, and a restore gated on it refuses good data.
 
 ## Honest failure
+- **L908. A failure rate meant to detect a vendor outage counts each subject once, and counts the vendor's answer about a subject as an answer, never a failure.**
+  (bidspoke#4874, 2026-12-09)
+  NO CHECK: the unit an outage rate counts and which vendor replies are answers are design choices no scan can recognize
+- **L905. A failure helper that ends a request by sending an answer must throw, or be returned from at every call site, because code after an awaited call that only responded keeps running and does the work the failure meant to stop.**
+  (automations-stopgap#26, 2026-12-09)
+  NO CHECK: failure helpers differ per project so no single scan can tell which awaited calls must end their caller
+  SHORT: A failure helper that only sends an answer does not stop its caller: make it throw, or return it at every call site.
 - **L886. An alert that decides whether a post is new by comparing its text must ignore every per occurrence id (a request id, trace id or hash), not only digits, or each occurrence reads as new and the repeat limit never holds.**
   (slate#5648, 2026-12-04)
   NO CHECK: each project's alert sender differs, so the Slate test is filed in #5648
@@ -3551,6 +3575,13 @@ for reference; L6 was reviewed and deliberately not adopted.
   through both the real tool and its substitute. L184 is the reader side of this and is defeated
   by it, since it tells you to trust the exit code and this is the exit code lying)
   SHORT: A tool put on the path IN PLACE of another must be proved to reproduce the original's EXIT CODE on a case that genuinely FAILS.
+
+- **L922. Anything a session or person must act on after a step that PASSES never lives only in
+  that step's printed output, because output filters, summaries and truncation drop a passing
+  run's text first, so it needs a gate or a durable record.**
+  (slate#6061, 2026-12-11)
+  NO CHECK: whether a printed line is something a reader must act on is a judgment no scan can make
+  SHORT: What a reader must act on after a PASSING step never lives only in its printed output: filters drop a pass's text first. Use a gate or record.
 
 - **L406. A REMEDY a failure message tells somebody to RUN is executed by nothing until the
   moment it is needed, so a test must run it and assert what it produces**, because it is written
@@ -4775,7 +4806,30 @@ for reference; L6 was reviewed and deliberately not adopted.
   outgrown its limit goes dark and reads as healthy.**
   (slate#4880, 2026-11-13)
   SHORT: A job killed by its own time limit reports as cancelled, so an alert gated on not cancelled silences timeouts; tell the two apart another way.
+
+- **L910. An all clear for a fault that hits only some cases needs a success of a case like the one that failed; any other success is no evidence.**
+  (bidspoke#4893, 2026-12-09)
+  NO CHECK: which cases a fault hits is domain knowledge no scan can read
 ## State and identity
+
+- **L919. When two fields on one record disagree about the question being answered, report the
+  disagreement and ask whoever owns the answer; never pick the field that fits the expected story
+  and call the other stale, because the pick reads as a finding and every step built on it inherits
+  the guess.**
+  (claude-config#4959, 2026-12-11)
+  NO CHECK: which field is current depends on business meaning that no script can read
+  SHORT: When two fields on one record disagree about the question asked, the finding is the disagreement: name both and ask the owner, never pick one.
+
+- **L900. Give each app that writes to an external system its own service login, since a shared one makes that system's audit trail name the wrong writer.**
+  (automations-stopgap#19, 2026-12-09)
+  NO CHECK: which login an app uses is set outside the repo, so no scan of one repo sees two apps sharing it
+
+- **L893. When deriving an ASCII identifier (an email, alias, username or slug) from a person's
+  name, fold accents in every part of the name before stripping, because a strip-only rule
+  silently drops letters and a part left unnormalized keeps characters the identifier cannot
+  hold.** (new-agent-onboarding#987, 2026-12-07)
+  NO CHECK: each project derives identifiers in its own code, so only a test written there can hold it
+  SHORT: Deriving an ASCII email, alias or slug from a name: fold accents in every part before stripping, or letters vanish or survive as non-ASCII.
 
 - **L877. A status field named for one step must be computed from that step's own outcome, never
   from a later step's output, or it silently reports the later step while every reader trusts the
@@ -5835,6 +5889,27 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: Judge whether another writer moved a field by that field's own prior value, never the record's last modified time, which any write to any field moves.
 
 ## Security and privacy
+- **L912. A CI job that runs a pull request's own code must hold no write permission, because anything that code runs acts with the token; put writes in a separate job that runs none of it and takes the first job's output as an artifact.**
+  (new-agent-onboarding#1159, 2026-12-10)
+  NO CHECK: no shared check yet; each repository needs its own workflow test, the first filed as new-agent-onboarding#1159
+  SHORT: A CI job that runs pull request code holds no write permission; do the writes in a separate job that runs none of that code.
+- **L896. A server page that hands a whole record to a component running in the browser sends
+  every field of it to every visitor, used or not, so pass only the fields that component reads.**
+  (trypennie#765, 2026-12-08)
+  NO CHECK: no scan can tell which fields of a passed record a browser component needs; React taint marks could hold it per project
+  SHORT: A record passed whole to a browser component ships every field to every visitor, so pass only the fields it reads.
+- **L895. A signature must also cover every field its verifier reads to decide how to verify, such
+  as the key id or the hash format, because a writer who can change that field turns an altered
+  record into one that merely cannot be checked.**
+  (new-agent-onboarding#1030, 2026-12-08)
+  NO CHECK: which fields steer verification differs per design, so only a reviewer reading the verifier can see it
+  SHORT: A signature must cover every field the verifier reads to pick how to verify (key id, format), or a relabel turns altered into cannot be checked.
+- **L889. Error text from a database, CRM or partner API can repeat the value it refused, so any
+  alert, log or chat post that quotes it must treat it as personal data and post the error kind
+  and record id, never the raw text.**
+  (bidspoke#4502, 2026-12-05)
+  NO CHECK: each project posts errors through its own senders, so no one shared check can see every raw error that reaches a channel
+  SHORT: Upstream error text can repeat the refused value, so an alert quoting it posts the error kind and record id, never the raw text.
 - **L868. A key carried in a page address is read by every script on that page and by any app
   hosting the browser, so swap a link's key for a cookie and redirect to a clean address before
   the page renders. Otherwise whoever those scripts report to holds the key.**
@@ -6360,6 +6435,15 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: A platform's log store keeps the request's address beside your lines, so read one stored record on the real account before deciding what logs keep.
 
 ## UX completeness
+- **L920. A date shown as month and day alone must fall in the current year; one that can be older carries its year, or it reads as this year's and looks recent.**
+  (bidspoke#5069, 2026-12-11)
+  NO CHECK: whether a date can be old depends on the data, which no scan can see
+- **L909. A ticking elapsed count must sit outside any alert or live region, or a screen reader reads the whole message again on every tick.**
+  (bidspoke#4884, 2026-12-09)
+  NO CHECK: no shared check exists yet, #4884 tests one repo only
+- **L898. An error boundary over code split bundles reloads once by itself on a failed chunk download, guarded against a loop, instead of asking for a refresh.**
+  (skylink#60, 2026-12-08)
+  NO CHECK: each project owns its own error screen and its test, which no shared check in this config can reach.
 - **L839. Anything a customer or outside party can see is copy, including a link's path and query
   values, a file name, a calendar event title and an email subject, so name it in their vocabulary
   or make it opaque, never with an internal term. A marker added for our own routing lands in texts
@@ -7686,6 +7770,22 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: Join a time to its AM or PM, and a figure to its unit, with a non-breaking space, or a narrow column wraps the suffix alone.
 
 ## External systems
+- **L921. A CI check that reads a pull request's title or description must read it live from the API, not from the event that started the run, because a re-run replays that event and cannot see a fixed description.**
+  (bidspoke#5110, 2026-12-11)
+  NO CHECK: not built yet; a scan of workflow files for the event body would hold it, tracked in bidspoke#5110
+  SHORT: A CI check reading a pull request's title or body must read it live from the API; a re-run replays the old event and misses a fix.
+- **L913. Send a Supabase publishable or secret key only on the apikey header, and put a key on Authorization Bearer only when it is a legacy JWT, because Supabase refuses its new sb_ keys there as Invalid JWT and retires the legacy keys in early 2027.**
+  (automations-stopgap#33, 2026-12-10)
+  NO CHECK: the header pairing is written by hand in each app, so only a sweep of each repo for Bearer beside apikey can find it
+  SHORT: Send Supabase API keys on the apikey header; Bearer only for a legacy JWT key, since new sb_ keys are refused there as Invalid JWT.
+- **L906. Before capping a reply to a caller's observed timeout, match late replies against the caller's own record of acting on them: a caller that usually hangs up may still wait for and use some answers, so a cap set from hang-up times discards outcomes no hang-up count shows.**
+  (bidspoke#4857, 2026-12-09)
+  NO CHECK: acceptance records differ per partner integration
+  SHORT: Before capping replies to a caller's timeout, check whether it still used late replies; hang-up times alone hide what a cap throws away.
+- **L903. Never spread a whole byte buffer into one call, such as `String.fromCharCode(...bytes)` before `btoa`: past about 100 KB it overflows the stack, and workerd's stack is smaller than Node's, so encode in fixed size chunks through one shared helper.**
+  (bidspoke#4828, 2026-12-09)
+  NO CHECK: the scan planned in bidspoke#4828 covers only that repo
+  SHORT: Never spread a whole byte buffer into one call (String.fromCharCode(...bytes)): past 100 KB it overflows the stack, so encode in chunks.
 - **L871. A quota that refuses everything once it is reached (a spending cap, a plan limit, a storage allowance) warns of nothing and names no failed step, so read every such meter on a schedule and alert at a share of its cap.**
   (bidspoke#4087, 2026-11-26)
   NO CHECK: each platform meter needs its own scheduled reader, and bidspoke#4087 builds the one for GitHub Actions
@@ -8203,8 +8303,28 @@ for reference; L6 was reviewed and deliberately not adopted.
   (slate#5261, 2026-11-22)
   NO CHECK: unbounded sources have no fixed spelling a scan could list
   SHORT: Never export or pass as an argument a value of unbounded size (commit message, diff, API body): pipe it or use a file, or every later exec fails.
+- **L902. A Worker that fetches another Worker on its own Cloudflare zone needs a service binding or
+  the global_fetch_strictly_public flag, or Cloudflare refuses the call (error 1042, seen as a 403)
+  while the same request from outside works, so probe it through the calling Worker.**
+  (bidspoke#4808, 2026-12-09)
+  NO CHECK: the target hostname is a runtime value, so only a probe sent through the calling Worker shows the refusal
+  SHORT: A Worker fetching another Worker on its own Cloudflare zone needs a service binding or global_fetch_strictly_public; probe through the caller.
+- **L904. Count an outside API's answer as success only after reading the verdict its body gives,
+  because many vendors answer 200 with a failure inside, and a check on the status alone records
+  every refusal as delivered.**
+  (bidspoke#4834, 2026-12-09)
+  NO CHECK: a vendor's in-body failure field is a fact of its own API that only a real answer reveals
+  SHORT: Count a vendor's answer as success only once its body's own verdict says so: many answer 200 with a failure inside.
+- **L917. Packages that must move together, a framework and the adapter that runs it, belong in one
+  dependency update group: separate groups and cooldowns let one ship ahead of the version of the
+  other that supports it, and the build breaks only at deploy.** (new-agent-onboarding#1210, 2026-12-11)
+  NO CHECK: which packages are coupled is a judgment per project, read from peer ranges and release notes
+  SHORT: Put a framework and the adapter that runs it in one dependency update group, or separate cooldowns ship one ahead of the version that supports it.
 
 ## Building with AI
+- **L918. Before saying what a total includes, search for every line that adds to it; a comment or the code near one addition shows only that one.**
+  (launchpad#95, 2026-12-11)
+  NO CHECK: it governs a claim written in prose, which no hook can trace to the code behind it.
 - **L884. A change to what a proof, judge or guard decides gets an independent read before it merges, however small it looks, and the automatic push review does not count as that read. A quick patch made to answer a review finding is new unreviewed code of its own: it can replace one wrong assumption with another that the finding never tested. (Slate PR 5619, 2026-12-03: a push review found that the let through record took the last stored booking fence as the newest; the orchestrating session patched it in three lines to sort by the booking's commit time, the automatic review of that patch found nothing, and it merged within the hour. An independent read then showed a retried booking keeps its old commit time, so the patch could make a paid load run count an unproven time as explained.)**
   (slate#5619, 2026-12-03)
   NO CHECK: no script knows which files hold a proof, judge or guard, so a reader decides when the rule applies
@@ -8411,6 +8531,13 @@ for reference; L6 was reviewed and deliberately not adopted.
   STARTED. An issue filed weeks earlier had predicted this exact defect, down to the mutation check.)
 
 ## Codebase hygiene
+
+- **L901. A total several branches may change, pinned in a test or a baseline, is stored as the
+  list of its members, never as one number: two branches that each add one write the same new
+  total, and git merges that cleanly one short.**
+  (bidspoke#4791, 2026-12-09)
+  NO CHECK: a scan cannot tell a pinned total from any other number a test holds; Bidspoke #4791 converts the one known case
+  SHORT: Pin a total several branches change as a list of its members, never one number, or two additions merge cleanly to a total one short.
 
 - **L876. A guard that enumerates repository files by walking the tree counts a worktree inside
   the repository as a second full copy, so exclude nested checkouts or every declared in exactly
@@ -9126,6 +9253,37 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: A plan shipped with its own audit unresolved is read as THE plan, so file the correction as a gating issue alongside the phase issues.
 
 ## Cross-system reliability
+- **L916. When a job moves to a different login or service account, every trigger, flow or webhook
+  its writes set off in the other system runs with that account's permissions, so list those
+  automations and what each needs before the switch, because their failures land in the other system
+  where nothing on our side sees them.** (bidspoke#5020, 2026-12-11)
+  NO CHECK: the triggers live in each external system's own config, so no repository check can enumerate them; bidspoke#5020 tracks a per port script
+  SHORT: A job moved to a new login runs every trigger its writes fire under that login, so list those triggers and what each needs before switching.
+- **L907. A count kept by reading a value and writing it back plus one on an eventually consistent
+  store, such as Workers KV, loses increments when a writer reads a stale copy, so keep any count an
+  alert depends on where writes are ordered (a Durable Object or a database row).** (bidspoke#4868, 2026-12-09)
+  NO CHECK: the read and the write of one count often sit in different functions, so no scan can pair them reliably
+  SHORT: A count read then written back on eventually consistent storage like Workers KV loses increments; keep alert counts where writes are ordered.
+- **L897. Work a Worker must finish even if its caller hangs up goes in ctx.waitUntil, since a
+  disconnect cancels every pending await and strands it half done.** (bidspoke#4699, 2026-12-08)
+  NO CHECK: which awaited work must outlive a disconnect is a judgment no static scan can make
+- **L894. A pre-push hook must judge the refs git passes it on standard input, never HEAD, because
+  a push can name a branch other than the one checked out and the hook then passes or blocks the
+  wrong commits.** (new-agent-onboarding#1001, 2026-12-07)
+  NO CHECK: each repository writes its own hook, and reading the pushed ranges correctly is a judgment a scan cannot make
+  SHORT: A pre-push hook must check the refs git gives it on standard input, never HEAD: a push can name a branch that is not checked out.
+- **L892. A scheduler that reports or catches up missed slots must take its floor from the moment
+  the job was last switched on, never from when it was created, or every switch-on reports and
+  replays slots that were never owed.**
+  (bidspoke#4576, 2026-12-07)
+  NO CHECK: each scheduler stores its on and off state differently, so no shared static shape exists to scan for.
+  SHORT: A scheduler judging missed slots floors them at the job's last switch-on, not its creation, or each switch-on reports and replays slots never owed.
+- **L891. A person's next step must never wait on a side report (a click report, analytics, a notify call): send it beside the step and log its failure.**
+  (trypennie#760, 2026-12-06)
+  NO CHECK: whether a call is the hand off itself or only a report about it is a judgment no scan can make; a failure path test per flow, with the report failing, shows it.
+- **L890. A job reading a capped batch in a fixed order each run must move past items it cannot settle, or they fill every batch and starve the rest.**
+  (bidspoke#4544, 2026-12-06)
+  NO CHECK: starvation shows only once stuck items reach the cap, which no static scan can see; it needs a test planting more stuck items than the cap
 - **L881. Code is proven only on the kind of machine it was verified on, so before moving a suite
   or a build to a different runner, run it there several times first, because the old machine's
   speed, memory and tool versions were hiding faults.**
@@ -10439,6 +10597,11 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: Close a PR as contained in main only if its CURRENT head is inside a merged PR; one that says it carried the branch names an older head.
 - **L852. A call the caller stops waiting for is not canceled and may still land, so whenever it takes a lock, lease, claim or reservation, the give up path must release what the late answer shows was taken, or the thing taken must expire before the work it guards does. Otherwise the abandoned call holds the very thing every retry needs, and each retry is refused for as long as it lives.** (bidspoke#3630, 2026-11-12)
   SHORT: A call you stop waiting for may still land, so release the lock, lease or claim its late answer took, or have it expire before the work it guards.
+- **L887. A compare and swap must be conditioned on every value its decision read, not only the values it writes, or a concurrent change to an input it does not write slips through and the write lands on a judgment that no longer holds.** (slate#5686, 2026-12-05)
+  NO CHECK: which values a write decision depended on is semantic, so no scan can list them in general; Slate#5686 adds a test for its own case
+  SHORT: A compare and swap must check every value its decision read, not only those it writes, or a change to an unwritten input lands unseen.
+- **L914. A test that runs git in a throwaway repository must drop every GIT_ variable it inherits, since a git hook exports GIT_DIR at the real repository.** (bidspoke#4969, 2026-12-10)
+  NO CHECK: the guard that would hold it is filed as bidspoke#4969 and covers one repository only
 ## Test speed
 
 Distilled from the 2026-08-29 test speed audit of nine repos (Bidspoke, PET, Slate, NurseDex,

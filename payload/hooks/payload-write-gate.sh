@@ -74,6 +74,10 @@
 # With it: xargs running a command that writes is given the words the pipeline before it names,
 # and a symbolic link's relative target is read from the folder the link is made in.
 #
+# A git command is judged in the work tree it names (claude-config#3947): with -C, --work-tree,
+# --git-dir, or GIT_WORK_TREE and GIT_DIR written before git on the command. A named folder that
+# cannot be read is refused in words of its own, on the terms anything this gate cannot tell is.
+#
 # The questions come from lib/sync-clone.sh, shared with the warning hook, so the two cannot come
 # to two different answers about whether a hold is in force (L370).
 #
@@ -532,14 +536,32 @@ try:
     _sw = importlib.util.module_from_spec(_spec)
     _spec.loader.exec_module(_sw)
     git_command, GIT_VALUED = _sw.git_command, _sw.GIT_VALUED
+    read_settings = _sw.command_settings
 except Exception:
     GIT_VALUED = {"-C"}
+    read_settings = None
     def git_command(words):
         names = [w.lstrip("({").split("/")[-1] for w in words]
         for k, w in enumerate(words):
             if "git" in names and w in GIT_WRITERS:  # gh-reader: the crude reading, when there is no other
                 return (w, [], words[k + 1:])
         return None
+
+def command_settings(words):
+    """The settings a command gives git, for the folders they name, asked of the reading that finds
+    git (lib/shell-words.py command_settings), so a setting is never taken for the program. With
+    that reading missing or failing, every word before the first subcommand that writes is given
+    for the settings among them: more words than the settings there are, never fewer. A reading
+    left to fail here would be refused only for a command holding payload/ (refuse_unread), so a
+    checkout of the bare word payload in a folder a setting names would go through."""
+    if read_settings:
+        try:
+            return read_settings(words)
+        except Exception:
+            pass
+    cut = next((k for k, w in enumerate(words) if w in GIT_WRITERS), len(words))
+    return list(words[:cut])
+
 cwd = os.environ.get("GATE_CWD") or os.getcwd()
 targets = []
 
@@ -867,9 +889,105 @@ def past_launchers(words):
         past = words
     return past[0].lstrip("(").rsplit("/", 1)[-1], past[1:]
 
-def git_writes(found, base):
+# THE FOLDER A GIT COMMAND NAMES (claude-config#3947).
+#
+# Git writes in its work tree, and a command can name one four ways besides -C: --work-tree,
+# GIT_WORK_TREE written before git, and --git-dir or GIT_DIR, whose git folder may be set to a
+# work tree of its own (core.worktree). A path was read from -C alone, so the same checkout of
+# payload/ named any other way was judged where the session is and let through.
+#
+# Git reads a path from the folder the command runs in when that folder is inside the work tree,
+# and from the top of the work tree otherwise. A path is judged in the work tree only in the second
+# case, and beside the reading that was there, so this only ever adds a refusal. A git folder named
+# with no work tree writes in the folder the command runs in unless its own settings name another,
+# which only git reads in full, so git is asked. A folder that cannot be read (a value only the
+# shell knows, a git folder git cannot answer for) is given as one entry behind UNREAD_FOLDER,
+# holding what is refused, why and what to do instead, for the caller to note as untold.
+UNREAD_FOLDER = "\x06"
+ASKED_TREES = {}
+
+def asked_tree(gitdir, base):
+    """The work tree git gives a git folder named with no work tree, asked from the folder the
+    command runs in, or None when git cannot say."""
+    if (gitdir, base) not in ASKED_TREES:
+        top = None
+        try:
+            import subprocess
+            r = subprocess.run(["git", "--git-dir=" + gitdir, "rev-parse", "--show-toplevel"],
+                               cwd=base, capture_output=True, timeout=5)
+            line = r.stdout.decode("utf-8", "replace").strip()
+            if r.returncode == 0 and line.startswith("/") and "\n" not in line:
+                top = line
+        except Exception:
+            top = None
+        ASKED_TREES[(gitdir, base)] = top
+    return ASKED_TREES[(gitdir, base)]
+
+def named_tree(front, before, base):
+    """The work tree a git command names, read from base, the folder git runs in: (tree, None),
+    (None, None) when it names none, or (None, (how it was named, why it could not be read, what
+    to do instead)). front is the options git itself takes before the subcommand, before the
+    settings the command gives git (command_settings), or words holding them. An option on the
+    command is the one git takes over a setting written before it."""
+    tree = gitdir = None
+    for w in before:
+        name, eq, value = w.lstrip("({").partition("=")
+        value = value.strip("\"\x27")
+        # NAME+=value gives git what the name held with value after it (claude-config#4873): written
+        # here with ${NAME} in front, which only the shell can work out, so the folder is refused
+        # as unread and never taken for the one the command runs in.
+        adds = name.endswith("+")
+        if adds:
+            name, held = name[:-1], "${%s}%s" % (name[:-1], value)
+        how = "%s%s=%s" % (name, "+" if adds else "", value)
+        if eq and value and name == "GIT_WORK_TREE":
+            tree = (held if adds else value, how)
+        elif eq and value and name == "GIT_DIR":
+            gitdir = (held if adds else value, how)
+    flagged = {}
+    for i, w in enumerate(front):
+        for flag in ("--work-tree", "--git-dir"):
+            value = None
+            if w == flag and i + 1 < len(front):
+                value = front[i + 1]
+            elif w.startswith(flag + "="):
+                value = w[len(flag) + 1:]
+            if value and value.strip("\"\x27"):
+                flagged[flag] = (value.strip("\"\x27"), flag + "=" + value.strip("\"\x27"))
+    tree = flagged.get("--work-tree", tree)
+    gitdir = flagged.get("--git-dir", gitdir)
+    if tree:
+        p, known = place(tree[0], base)
+        if known:
+            return p, None
+        return None, (tree[1], "%s holds a value only the shell can work out (a variable or a command\x27s "
+                      "output), or is written from a folder that does." % tree[1],
+                      "Write that folder out in full, so the write can be judged where it really lands.")
+    if not gitdir:
+        return None, None
+    way = ("Name the work tree too, with --work-tree and its folder written out in full, so the "
+           "write can be judged where it really lands.")
+    p, known = place(gitdir[0], base)
+    if not known or base.startswith(UNKNOWN):
+        return None, (gitdir[1], "%s names no work tree, and holds a value only the shell can work out (a "
+                      "variable or a command\x27s output) or is written from a folder that does, so which "
+                      "work tree that git folder is set to cannot be asked." % gitdir[1], way)
+    top = asked_tree(p, base)
+    if top:
+        return top, None
+    return None, (gitdir[1], "%s names no work tree, and git could not say which work tree that git folder "
+                  "is set to." % gitdir[1], way)
+
+def within(folder, tree):
+    """Whether folder is tree or below it, by their real paths, which is how git compares them."""
+    a, b = os.path.realpath(folder), os.path.realpath(tree).rstrip("/")
+    return a == b or a.startswith(b + "/")
+
+def git_writes(found, base, before=()):
     """Each path a git command rewrites, with the directory it resolves in. found is what
-    git_command read: the subcommand, the options before it and the words after it."""
+    git_command read: the subcommand, the options before it and the words after it. before is
+    the settings the command gives git (command_settings), for the folders they name. A command
+    whose folder cannot be read adds one entry behind UNREAD_FOLDER (above)."""
     gbase, (sub, front, rest) = base, found
     # Past the options git itself takes to the subcommand: -C names the directory the paths
     # resolve against, and the others that take a value are not the subcommand.
@@ -899,7 +1017,17 @@ def git_writes(found, base):
         rest = rest[rest.index("--") + 1:]
     elif sub == "checkout":
         rest = []
-    return [(w, gbase) for w in rest if not w.startswith("-")]
+    out = [(w, gbase) for w in rest if not w.startswith("-")]
+    if not out:
+        return out
+    tree, unread = named_tree(front, before, gbase)
+    if unread:
+        out.append((UNREAD_FOLDER + "\t".join(("a git %s in the folder %s names" % (sub, unread[0]),
+                                                "payload-write-gate.sh could not read the folder that command "
+                                                "writes in: " + unread[1], unread[2])), gbase))
+    elif tree and (gbase.startswith(UNKNOWN) or not within(gbase, tree)):
+        out += [(w, tree) for w, _ in list(out)]
+    return out
 
 def plain_writes(head, args):
     """The words a command that is not git writes to. A flag is never a path, so none is given."""
@@ -978,6 +1106,66 @@ def script_link_reads(text, base):
 
 SEP = r"&&|\|\||;|\||\n"
 
+# A SEPARATOR INSIDE A QUOTED WORD CUTS NOTHING FOR THE SHELL (claude-config#4417). The cut into
+# segments is made at every separator, quoted or not, and a segment is judged by its first word
+# and the words after it. So a command whose quoted word holds a separator was judged as pieces
+# that each write nothing: sed -i with a pattern written s|a|b|g and a payload file after it was a
+# sed with no file. lib/shell-words.py reads such a command as the one command it is, so each
+# command it reads that the cut splits is judged whole as well. The cut is still made and every
+# piece of it still judged: this reading is only added. Each such command is read after every
+# other segment (whole_back, below), so it places and moves nothing for a segment read before it.
+class Whole(str):
+    """One command as lib/shell-words.py reads it, which the cut into segments splits. folder is
+    where that reading leaves the command from the folder its text starts in, "" for that folder."""
+    folder = ""
+
+WHOLE_READ = {}
+# Each text the shared reader could not read that holds a separator and a mark a word can hold
+# one behind (WORD_HOLDS). Which of its separators cut and which are part of a word cannot be
+# told from it, so the pieces of the cut are no reading of it: every payload path it holds is
+# taken for a write (where the targets are printed), never left to the pieces alone, the reading
+# that let such a write through. A text with no such mark has no separator inside a word, so its
+# pieces are its commands and it is judged by them as it was.
+WHOLE_UNREAD = []
+# What lets a word hold a separator: a quote, a backslash, a substitution or an arithmetic or
+# parameter expansion (each opens with a dollar sign or a backquote), and a process substitution.
+WORD_HOLDS = r"[\"\x27\\$`]|[<>]\("
+# A word of a command that names a payload path, as far as it can be read with no reading of the
+# command: taken for a write wherever the commands of a text cannot be read.
+PAYLOAD_WORD = r"[^\s\"\x27;&|<>()]*(?i:payload)/[^\s\"\x27;&|<>()]*"
+class Unrun(str):
+    """A heredoc body whose command runs no commands from it (cat, the input of a program): text the
+    shell never runs, so a body the shared reader cannot read is no unread command. A commit
+    message is the common one, prose holding a separator and a lone apostrophe."""
+
+def body_runs(command):
+    """Whether a command may run a string or its input as commands: a shell, eval, env -S or a
+    runner. A command the reader cannot read is taken to run one."""
+    try:
+        return _sw.wrapped(_sw.command_rest(command)[0]) is not None
+    except Exception:
+        return True
+
+def whole_commands(text):
+    """Each command of text the cut into segments splits, whole, or [] where the shared reader
+    cannot read text. Such a text is noted in WHOLE_UNREAD when a separator of it may be part of
+    a word, unless it is a heredoc body no command runs (Unrun)."""
+    if text not in WHOLE_READ:
+        found, unread = [], False
+        try:
+            for d, t in (_sw.commands(text) if re.search(SEP, text) else ()):
+                if re.search(SEP, t):
+                    found.append(Whole(t))
+                    found[-1].folder = d
+        except Exception:
+            found = []
+            unread = bool(re.search(WORD_HOLDS, text))
+        WHOLE_READ[text] = (found, unread)
+    found, unread = WHOLE_READ[text]
+    if unread and not isinstance(text, Unrun) and text not in WHOLE_UNREAD:
+        WHOLE_UNREAD.append(text)
+    return list(found)
+
 # A COMMAND XARGS RUNS IS GIVEN ITS WORDS BY THE PIPELINE BEFORE IT (claude-config#3855). xargs is
 # read as a launcher, so xargs rm payload/x is the remove it runs, but in echo payload/x | xargs rm
 # the remove was read with no words and nothing was judged (found in the review of 2026-11-27).
@@ -1024,7 +1212,9 @@ def xargs_writes(seg):
 
 def segments_of(text):
     """text cut into segments at each separator, as it always was, with one more after each xargs
-    that runs a command that writes: that command given the words the pipeline before it names."""
+    that runs a command that writes: that command given the words the pipeline before it names.
+    Ahead of them comes each command whose quoted word holds a separator, read whole (Whole), so
+    the cut never stands alone in judging it."""
     bits = re.split("(" + SEP + ")", text)
     out, fed = [], []
     for i in range(0, len(bits), 2):
@@ -1036,7 +1226,8 @@ def segments_of(text):
             fed = fed + fed_words(seg) if bits[i + 1:i + 2] == ["|"] else []
         except Exception:
             fed = []
-    return out
+    # First, so each is met in the folder text starts in, before a piece of the cut moves it.
+    return whole_commands(text) + out
 
 # WHERE THE SHELL REALLY RUNS EACH COMMAND (claude-config#3855).
 #
@@ -1168,11 +1359,15 @@ def shell_runs(text, start, shown=None, depth=0):
     for f in shells.values():
         if f["pipe"]:
             out.append((f["in"], " | ".join(f["pipe"])))
+    # What cat prints can still be run: piped into a shell, or handed to bash -c through a
+    # substitution. So a body is text only in a command run by no shell and holding no runner.
+    no_runner = bool(spans) and depth == 0 and not any(body_runs(t) for _, t in found)
     for opener, body_start, body_end in spans:
         at = next((k for k, p in enumerate(parts) if any(o[0] == opener for o in p["openers"])), None)
         if at is None:
             raise ValueError("a heredoc body no command was found for")
-        out.append((ran_in[at], (shown if shown is not None else text)[body_start:body_end]))
+        body = (shown if shown is not None else text)[body_start:body_end]
+        out.append((ran_in[at], Unrun(body) if no_runner else body))
     return out
 
 base = cwd
@@ -1197,8 +1392,13 @@ try:
             # The directory itself, never a cd segment: those are cut into words at each space,
             # so a checkout whose path holds one resolved against its first word (#2080). One the
             # reading could not work out is kept as its words, never as where the session is (#2128).
-            segments += [(CD_TO, move(d, cwd) if d else cwd)] + re.split(r"&&|\|\||;|\||\n", text)
+            segments += [(CD_TO, move(d, cwd) if d else cwd)] + whole_commands(text) + re.split(r"&&|\|\||;|\||\n", text)
+    # A reading that may leave out a command the line hands a shell, one made as the line runs or
+    # one behind a quote that never closes, is no reading of that command (claude-config#4507).
+    unread = _sw.read_crudely(cmd)
 except Exception:
+    unread = True
+if unread:
     # With no reading of the wrapped commands, a command naming a wrapper has every payload path it
     # holds taken for a write: the reading that sees more writes, never fewer (L42). So does one
     # with a heredoc, whose body lines the cut above reads as shell: a cd in a body moves the writes
@@ -1210,7 +1410,7 @@ except Exception:
         for m in re.finditer(r"(?:^|[\s;&|(])(?:cd|pushd)\s+([^\s;&|<>()]+)", cmd):
             last = move(m.group(1), last)
             bases += [move(m.group(1), cwd), last]
-        for m in re.finditer(r"[^\s\"\x27;&|<>()]*(?i:payload)/[^\s\"\x27;&|<>()]*", cmd):
+        for m in re.finditer(PAYLOAD_WORD, cmd):
             for b in bases:
                 add(m.group(0), b)
 # An inline script that can write, and names a payload path. Most of this repo own payload edits
@@ -1323,11 +1523,13 @@ for m in re.finditer(r"(?:^|[\s;&|(])(?:cd|pushd)\s+([^\s;&|<>()]+)", cmd):
         if b not in ALL_BASES:
             ALL_BASES.append(b)
 
-def untold(what, about, base):
+def untold(what, about, base, way=""):
     """Note a part of the command this gate could not tell the writes of, when the call names a
-    payload path or runs inside a payload folder."""
+    payload path or runs inside a payload folder. way is what to do instead, where that is not to
+    run the command directly; it stands before the last field, which is a folder or empty."""
     if re.search(NAMES_PAYLOAD, cmd) or re.search(IN_PAYLOAD, base.lstrip(UNKNOWN)):
         t = UNTOLD + re.sub(r"\s+", " ", what) + "\t" + re.sub(r"\s+", " ", about) + "\t"
+        t += re.sub(r"\s+", " ", way) + "\t" if way else ""
         if t not in targets:
             targets.append(t)
 
@@ -1358,9 +1560,9 @@ def string_segments(text, b):
     try:
         for d, inner, _, _, depth in _sw.every_command(text):
             if depth > 0 or "$(" in text or "`" in text or "<<" in text:
-                out += [(CD_TO, move(d, b) if d else b)] + re.split(SEP, inner)
+                out += [(CD_TO, move(d, b) if d else b)] + whole_commands(inner) + re.split(SEP, inner)
     except Exception:
-        for m in re.finditer(r"[^\s\"\x27;&|<>()]*(?i:payload)/[^\s\"\x27;&|<>()]*", text):
+        for m in re.finditer(PAYLOAD_WORD, text):
             add(m.group(0), b)
     # And each command of the string in the folder the shell really runs it in (claude-config#3855,
     # shell_runs). A string that reading cannot vouch for has each segment judged where the string
@@ -1583,18 +1785,30 @@ FOLDER_CHANGE = re.compile(r"cd|pushd")
 # and is then read in its turn (READ LAST, above).
 held_back = []
 reading_held = [False]
+# Each command read whole (Whole) waits here, with the folder it runs in, until every other
+# segment has been read, those held back included, and is then read as a segment put together
+# here is. One found while these are read waits for the next round the same way.
+whole_back = []
 def in_turn():
     at = 0
     while True:
         if at == len(segments):
-            if reading_held[0] or not held_back:
+            if not reading_held[0] and held_back:
+                reading_held[0] = True
+                segments.extend(held_back)
+                continue
+            if not whole_back:
                 return
             reading_held[0] = True
-            segments.extend(held_back)
+            segments.extend(whole_back)
+            del whole_back[:]
             continue
         yield at, segments[at]
         at += 1
 for at, seg in in_turn():
+    if isinstance(seg, Whole):
+        whole_back.extend([(CD_TO, move(seg.folder, base) if seg.folder else base), Fed(seg)])
+        continue
     # A segment put together here from the words a pipeline feeds xargs (Fed) is no segment of the
     # command itself, wherever it stands in the list.
     typed = at < OWN_SEGMENTS and not isinstance(seg, Fed)
@@ -1666,8 +1880,16 @@ for at, seg in in_turn():
     head, args = past_launchers(words[k:])
     found = git_command(words[k:])
     if found:
-        for w, gbase in git_writes(found, base):
-            add(w, gbase)
+        # Which words are settings the command gives git is asked of the reading that found git
+        # (command_settings): a setting whose folder is itself called git (GIT_WORK_TREE=/x/git)
+        # ends in the name of the program, so the program is never looked for among the words here.
+        for w, gbase in git_writes(found, base, command_settings(words)):
+            if w.startswith(UNREAD_FOLDER):
+                what, about, way = w[1:].split("\t")
+                for b in (base, gbase):
+                    untold(what, about, b, way)
+            else:
+                add(w, gbase)
         continue
     if head in ("cd", "pushd"):
         dest = next((w for w in args if w == "-" or not w.startswith("-")), "~")
@@ -2240,6 +2462,33 @@ except Exception:
     untold("a command whose script files this gate could not read",
            "payload-write-gate.sh could not tell which script files this command runs: the reading of them failed partway.", cwd)
 
+# Last, once every reading above has asked for its whole commands: each text none could be read
+# from (WHOLE_UNREAD) has every payload path it holds taken for a write, in every folder a cd of
+# the command could leave it in. That is the reading a command string that cannot be read is given
+# (string_segments): it sees more writes, never fewer, and still judges each path by where it is.
+# A write that names no payload path lands in one only where the command runs inside a payload
+# folder, and there the text is refused as one this gate could not read, on the terms a pattern
+# with more files than are read is: only where that folder is in a checkout at risk.
+for unread_text in WHOLE_UNREAD:
+    for b in ALL_BASES:
+        for m in re.finditer(PAYLOAD_WORD, unread_text):
+            add(m.group(0), b)
+        inside = b.lstrip(UNKNOWN)
+        if not re.search(IN_PAYLOAD, inside):
+            continue
+        while inside.startswith("/") and inside != "/" and not os.path.isdir(inside):
+            inside = os.path.dirname(inside) or "/"
+        t = (UNTOLD + re.sub(r"\s+", " ", "a command this gate could not read: " + unread_text[:80]) + "\t"
+             + "payload-write-gate.sh could not read this command: the reader every gate shares (lib/shell-words.py) "
+               "could not read it, most often because a quote or a bracket in it never closes. It holds a separator "
+               "and also a quote, a backslash or an expansion (a dollar sign, a backquote, a process substitution), so "
+               "which separators end a command and which are part of a word cannot be told, and it runs inside a "
+               "payload folder, where a write need not name one." + "\t"
+             + "Close every quote and bracket the command opens and run it again, or run its commands one at a time."
+             + "\t" + (inside if inside.startswith("/") else ""))
+        if t not in targets:
+            targets.append(t)
+
 seen = []
 for t in targets:
     if t not in seen:
@@ -2687,8 +2936,14 @@ fi
 if [ -n "$refuse_untold" ]; then
   untold_what="${refuse_untold%%$'\t'*}"
   untold_about="${refuse_untold#*$'\t'}"
+  untold_way="${untold_about#*$'\t'}"
   untold_about="${untold_about%%$'\t'*}"
-  untold_way="Run the command directly, where this gate can read it: the copy, move, redirect, remove or link itself as a shell command, with its paths written out in full."
+  # A fourth field is what to do instead, written by the reading that could not tell
+  # (claude-config#3947); with three, the last is a folder or empty and the way is the usual one.
+  case "$untold_way" in
+    *$'\t'*) untold_way="${untold_way%%$'\t'*}" ;;
+    *) untold_way="Run the command directly, where this gate can read it: the copy, move, redirect, remove or link itself as a shell command, with its paths written out in full." ;;
+  esac
   watcher_seen || refuse_watcher_unread "$untold_what" "$untold_about What this gate cannot tell is judged as the payload write it may be, never let through (claude-config#3689). $untold_way"
   others_note "the third way below"
   cat >&2 <<MSG

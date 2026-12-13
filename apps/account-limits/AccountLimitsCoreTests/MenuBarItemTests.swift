@@ -129,15 +129,25 @@ import Testing
     #expect(reads.map(\.size) == [[34, 20], [34, 20]])
   }
 
-  /// What a real status bar button, in no status bar, draws of its picture: a point of the box clear
-  /// of the gauges, and a point of the first gauge, which is full.
+  /// What a real status bar button, in no status bar, draws of its picture at this many pixels to the
+  /// point: a point of the box clear of the gauges, and a point of the first gauge, which is full.
+  /// The bitmap is made here at a stated scale, because the one the button offers takes the main
+  /// screen's, and the points are read as pixels at that scale.
   @MainActor
-  func drawn(by button: NSStatusBarButton) throws -> (box: NSColor, gauge: NSColor) {
-    let rep = try #require(button.bitmapImageRepForCachingDisplay(in: button.bounds))
-    button.cacheDisplay(in: button.bounds, to: rep)
+  func drawn(by button: NSStatusBarButton, scale: Int) throws -> (box: NSColor, gauge: NSColor) {
+    let bounds = button.bounds
+    let rep = try #require(NSBitmapImageRep(
+      bitmapDataPlanes: nil, pixelsWide: Int(bounds.width) * scale, pixelsHigh: Int(bounds.height) * scale,
+      bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+      colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+    rep.size = bounds.size
+    button.cacheDisplay(in: bounds, to: rep)
     let size = try #require(button.image?.size)
-    let left = Int((button.bounds.width - size.width) / 2), top = Int((button.bounds.height - size.height) / 2)
-    return (try #require(rep.colorAt(x: left + 2, y: top + 12)?.usingColorSpace(.sRGB)), try #require(rep.colorAt(x: left + 16, y: top + 5)?.usingColorSpace(.sRGB)))
+    let left = Int((bounds.width - size.width) / 2), top = Int((bounds.height - size.height) / 2)
+    func color(_ x: Int, _ y: Int) throws -> NSColor {
+      try #require(rep.colorAt(x: (left + x) * scale, y: (top + y) * scale)?.usingColorSpace(.sRGB))
+    }
+    return (try color(2, 12), try color(16, 5))
   }
 
   // The app never asks which menu bar the item is on: the one picture is drawn for the appearance
@@ -157,12 +167,14 @@ import Testing
     ]
     for (name, dark) in turns {
       button.appearance = try #require(NSAppearance(named: name))
-      let seen = try drawn(by: button)
-      let gauge = Int((seen.gauge.redComponent * 255).rounded())
-      #expect(dark ? gauge >= 240 : gauge <= 30, "on \(name.rawValue) the gauge is drawn at \(gauge) of 255")
-      #expect(seen.gauge.alphaComponent == 1)
-      #expect([seen.box.redComponent, seen.box.greenComponent, seen.box.blueComponent].allSatisfy { $0 > 0.99 }, "on \(name.rawValue) the box is not white: \(seen.box)")
-      #expect(abs(seen.box.alphaComponent - 0.28) < 0.005, "on \(name.rawValue) the box is drawn at \(seen.box.alphaComponent)")
+      for scale in [1, 2] {
+        let seen = try drawn(by: button, scale: scale)
+        let gauge = Int((seen.gauge.redComponent * 255).rounded())
+        #expect(dark ? gauge >= 240 : gauge <= 30, "on \(name.rawValue) at \(scale)x the gauge is drawn at \(gauge) of 255")
+        #expect(seen.gauge.alphaComponent == 1, "on \(name.rawValue) at \(scale)x the gauge is drawn at \(seen.gauge.alphaComponent)")
+        #expect([seen.box.redComponent, seen.box.greenComponent, seen.box.blueComponent].allSatisfy { $0 > 0.99 }, "on \(name.rawValue) at \(scale)x the box is not white: \(seen.box)")
+        #expect(abs(seen.box.alphaComponent - 0.28) < 0.005, "on \(name.rawValue) at \(scale)x the box is drawn at \(seen.box.alphaComponent)")
+      }
     }
     #expect(button.image === picture, "the button was handed another picture for the change")
   }

@@ -5,6 +5,8 @@ clause saying what the failure looks like. Read the whole entry before a rule de
 anything: `~/claude-config-sync/claude-sync lesson L174`, or the entry in ~/.claude/LESSONS.md,
 which is NOT loaded into the session.
 
+- L908. A failure rate meant to detect a vendor outage counts each subject once, and counts the vendor's answer about a subject as an answer, never a failure.
+- L905. A failure helper that only sends an answer does not stop its caller: make it throw, or return it at every call site.
 - L886. An alert deduped by its text must ignore per occurrence ids (request id, trace id, hash), not just digits, or every occurrence posts as new.
 - L885. An alert cleared by one clean check posts afresh each time a fault comes and goes, so clear only after a quiet period longer than the firing window.
 - L882. A check judging a past decision must read the facts stored with that decision, never today's values, or a later legitimate change reads as a defect.
@@ -36,6 +38,7 @@ which is NOT loaded into the session.
 - L514. A signal that records THAT something ran must be written on every exit path, in a `finally`, never only on the success path
 - L184. Judge a command by its EXIT CODE, never a line of its output: a tool's final line is often a different measurement, and the more reassuring one.
 - L404. A tool put on the path IN PLACE of another must be proved to reproduce the original's EXIT CODE on a case that genuinely FAILS.
+- L922. What a reader must act on after a PASSING step never lives only in its printed output: filters drop a pass's text first. Use a gate or record.
 - L406. A REMEDY a failure message tells somebody to RUN is executed by nothing until the moment it is needed, so a test must run it and assert what it produces
 - L10. An error state and an empty state are different screens.
 - L199. A marker meant to be READ BY CODE (a prefix, an error code, a sentinel) must reach its reader unwrapped
@@ -130,3 +133,4 @@ which is NOT loaded into the session.
 - L813. A rate monitor judging a sub-day window against whole days must match clock hours, and page only on a shift improbable at its count.
 - L850. A record that an alert was sent must be renewed while its condition stands, or the alert repeats when the record's fixed expiry lapses.
 - L853. A job killed by its own time limit reports as cancelled, so an alert gated on not cancelled silences timeouts; tell the two apart another way.
+- L910. An all clear for a fault that hits only some cases needs a success of a case like the one that failed; any other success is no evidence.

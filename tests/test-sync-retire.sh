@@ -4,7 +4,8 @@
 # A Mac being cleared for trade in kept com.claudesync.watch and com.claudesync.timer running, so
 # every file deleted from its ~/.claude by hand was sent on as a change to the shared config and
 # removed from every other Mac. retire is the inverse of install-autosync: it records the Mac as
-# retired, unloads and removes all three agents, and reads launchd back to confirm none is loaded.
+# retired, unloads and removes every agent agent_labels lists, and reads launchd back to confirm
+# none is loaded.
 #
 # Everything runs as a planted Mac: HOME is a throwaway inside WORK and CLAUDE_HOME is its own
 # ~/.claude, so claude-sync treats it as the user's own config and calls launchctl, which here is a
@@ -109,7 +110,7 @@ tree_of(){ (cd "$1" && find . -type f | LC_ALL=C sort | while IFS= read -r f; do
 remote_head(){ git -C "$BARE" rev-parse main 2>/dev/null; }
 loaded(){ LC_ALL=C sort "$LOADED" | paste -sd ' ' -; }
 
-# ==== 1. the controls: install-autosync loads all three agents, and a push from this Mac does reach the shared repo ====
+# ==== 1. the controls: install-autosync loads every agent, and a push from this Mac does reach the shared repo ====
 plant mac-a
 # A Mac that is not retired reads as it always has (claude-config#2633): no retired notice, and
 # the agents it lacks are offered through install-autosync, which here runs.
@@ -118,8 +119,8 @@ check "control: status on a Mac not retired says nothing of retiring" lacks "$ou
 check "control: status on a Mac not retired skips no check" lacks "$out" "Not checked while this Mac is retired"
 check "control: status on a Mac not retired still offers install-autosync" has "$out" "Install both with: claude-sync install-autosync"
 out="$(run install-autosync)"
-check "control: install-autosync wrote all three agents" test -f "$AGENTS/com.claudesync.timer.plist" -a -f "$AGENTS/com.claudesync.watch.plist" -a -f "$AGENTS/com.claudesync.leftovers.plist"
-check "control: install-autosync loaded all three agents" same "$(loaded)" "com.claudesync.leftovers com.claudesync.timer com.claudesync.watch"
+check "control: install-autosync wrote all nine agents" test -f "$AGENTS/com.claudesync.timer.plist" -a -f "$AGENTS/com.claudesync.watch.plist" -a -f "$AGENTS/com.claudesync.leftovers.plist" -a -f "$AGENTS/com.claudesync.processes.plist" -a -f "$AGENTS/com.claudesync.nightly-suite.plist" -a -f "$AGENTS/com.claudesync.lapsed-claims.plist" -a -f "$AGENTS/com.claudesync.old-prs.plist" -a -f "$AGENTS/com.claudesync.memory-backup.plist" -a -f "$AGENTS/com.claudesync.memory-drill.plist"
+check "control: install-autosync loaded all nine agents" same "$(loaded)" "com.claudesync.lapsed-claims com.claudesync.leftovers com.claudesync.memory-backup com.claudesync.memory-drill com.claudesync.nightly-suite com.claudesync.old-prs com.claudesync.processes com.claudesync.timer com.claudesync.watch"
 before_push="$(remote_head)"
 out="$(run push)"; rc=$?
 check "control: a push before retiring reaches the shared repo" test "$(remote_head)" != "$before_push"
@@ -133,10 +134,10 @@ out="$(run retire)"; rc=$?
 check "preview: exits 2, so nothing reads it as done" same "$rc" 2
 check "preview: says nothing was changed" has "$out" "Nothing was changed"
 check "preview: names the confirming flag" has "$out" "claude-sync retire --yes"
-check "preview: names all three agents it would remove" has "$out" "com.claudesync.timer, com.claudesync.watch, com.claudesync.leftovers"
+check "preview: names all nine agents it would remove" has "$out" "com.claudesync.timer, com.claudesync.watch, com.claudesync.leftovers, com.claudesync.processes, com.claudesync.nightly-suite, com.claudesync.lapsed-claims, com.claudesync.old-prs, com.claudesync.memory-backup, com.claudesync.memory-drill"
 check "preview: writes no retired record" test ! -e "$RECORD"
-check "preview: all three agents are still installed" test -f "$AGENTS/com.claudesync.timer.plist" -a -f "$AGENTS/com.claudesync.watch.plist" -a -f "$AGENTS/com.claudesync.leftovers.plist"
-check "preview: all three agents are still loaded" same "$(loaded)" "com.claudesync.leftovers com.claudesync.timer com.claudesync.watch"
+check "preview: all nine agents are still installed" test -f "$AGENTS/com.claudesync.timer.plist" -a -f "$AGENTS/com.claudesync.watch.plist" -a -f "$AGENTS/com.claudesync.leftovers.plist" -a -f "$AGENTS/com.claudesync.processes.plist" -a -f "$AGENTS/com.claudesync.nightly-suite.plist" -a -f "$AGENTS/com.claudesync.lapsed-claims.plist" -a -f "$AGENTS/com.claudesync.old-prs.plist" -a -f "$AGENTS/com.claudesync.memory-backup.plist" -a -f "$AGENTS/com.claudesync.memory-drill.plist"
+check "preview: all nine agents are still loaded" same "$(loaded)" "com.claudesync.lapsed-claims com.claudesync.leftovers com.claudesync.memory-backup com.claudesync.memory-drill com.claudesync.nightly-suite com.claudesync.old-prs com.claudesync.processes com.claudesync.timer com.claudesync.watch"
 check "preview: unloads nothing" lacks "$(cat "$LCLOG")" "unload"
 
 # ==== 3. retire --yes: recorded, unloaded, removed, confirmed from launchd, and nothing else touched ====
@@ -148,11 +149,16 @@ check "retire: writes the retired record outside ~/.claude" test -f "$RECORD"
 check "retire: unloads the timer" grep -q "^unload $AGENTS/com.claudesync.timer.plist" "$LCLOG"
 check "retire: unloads the watcher" grep -q "^unload $AGENTS/com.claudesync.watch.plist" "$LCLOG"
 check "retire: unloads the daily removal of leftovers" grep -q "^unload $AGENTS/com.claudesync.leftovers.plist" "$LCLOG"
-check "retire: removes every plist, the daily removal of leftovers (#3235) included" test ! -e "$AGENTS/com.claudesync.timer.plist" -a ! -e "$AGENTS/com.claudesync.watch.plist" -a ! -e "$AGENTS/com.claudesync.leftovers.plist"
+check "retire: unloads the process counter" grep -q "^unload $AGENTS/com.claudesync.processes.plist" "$LCLOG"
+check "retire: unloads the nightly full run of the hook suite" grep -q "^unload $AGENTS/com.claudesync.nightly-suite.plist" "$LCLOG"
+check "retire: unloads the nightly list of lapsed claims" grep -q "^unload $AGENTS/com.claudesync.lapsed-claims.plist" "$LCLOG"
+check "retire: unloads the memory backup" grep -q "^unload $AGENTS/com.claudesync.memory-backup.plist" "$LCLOG"
+check "retire: unloads the weekly memory drill" grep -q "^unload $AGENTS/com.claudesync.memory-drill.plist" "$LCLOG"
+check "retire: removes every plist, the daily removal of leftovers (#3235) and the process counter (#4036) included" test ! -e "$AGENTS/com.claudesync.timer.plist" -a ! -e "$AGENTS/com.claudesync.watch.plist" -a ! -e "$AGENTS/com.claudesync.leftovers.plist" -a ! -e "$AGENTS/com.claudesync.processes.plist" -a ! -e "$AGENTS/com.claudesync.nightly-suite.plist" -a ! -e "$AGENTS/com.claudesync.lapsed-claims.plist" -a ! -e "$AGENTS/com.claudesync.old-prs.plist" -a ! -e "$AGENTS/com.claudesync.memory-backup.plist" -a ! -e "$AGENTS/com.claudesync.memory-drill.plist"
 check "retire: no agent is loaded afterwards" same "$(loaded)" ""
 check "retire: reads launchd back rather than trusting unload" grep -q '^list$' "$LCLOG"
-check "retire: says it confirmed none is loaded" has "$out" "launchctl list shows none of com.claudesync.timer, com.claudesync.watch, com.claudesync.leftovers loaded"
-check "retire: says what it removed" has "$out" "Unloaded and removed: com.claudesync.timer, com.claudesync.watch, com.claudesync.leftovers"
+check "retire: says it confirmed none is loaded" has "$out" "launchctl list shows none of com.claudesync.timer, com.claudesync.watch, com.claudesync.leftovers, com.claudesync.processes, com.claudesync.nightly-suite, com.claudesync.lapsed-claims, com.claudesync.old-prs, com.claudesync.memory-backup, com.claudesync.memory-drill loaded"
+check "retire: says what it removed" has "$out" "Unloaded and removed: com.claudesync.timer, com.claudesync.watch, com.claudesync.leftovers, com.claudesync.processes, com.claudesync.nightly-suite, com.claudesync.lapsed-claims, com.claudesync.old-prs, com.claudesync.memory-backup, com.claudesync.memory-drill"
 check "retire: says what it left" has "$out" "Left alone:"
 check "retire: names the way back" has "$out" "rm $RECORD"
 check "retire: ~/.claude is untouched" same "$(tree_of "$OWN")" "$OWN_BEFORE"
@@ -175,7 +181,7 @@ check "watch after retire: says the Mac is retired" has "$out" "this Mac was ret
 : > "$LCLOG"
 out="$(run install-autosync)"; rc=$?
 check "install-autosync after retire: refused" test "$rc" -ne 0
-check "install-autosync after retire: writes no agent" test ! -e "$AGENTS/com.claudesync.timer.plist" -a ! -e "$AGENTS/com.claudesync.watch.plist" -a ! -e "$AGENTS/com.claudesync.leftovers.plist"
+check "install-autosync after retire: writes no agent" test ! -e "$AGENTS/com.claudesync.timer.plist" -a ! -e "$AGENTS/com.claudesync.watch.plist" -a ! -e "$AGENTS/com.claudesync.leftovers.plist" -a ! -e "$AGENTS/com.claudesync.processes.plist" -a ! -e "$AGENTS/com.claudesync.nightly-suite.plist" -a ! -e "$AGENTS/com.claudesync.lapsed-claims.plist" -a ! -e "$AGENTS/com.claudesync.old-prs.plist" -a ! -e "$AGENTS/com.claudesync.memory-backup.plist" -a ! -e "$AGENTS/com.claudesync.memory-drill.plist"
 check "install-autosync after retire: loads nothing" same "$(cat "$LCLOG")" ""
 check "install-autosync after retire: names the way back" has "$out" "rm $RECORD"
 out="$(run install-schedule)"; rc=$?
@@ -218,6 +224,12 @@ check "status, record with no time: still says this Mac is retired" has "$out" "
 check "status, record with no time: claims no date" lacks "$out" "retired from the sync on"
 check "status, record with no time: names the way back" has "$out" "To bring it back: rm $RECORD, then claude-sync install-autosync"
 cp "$WORK/record-kept" "$RECORD"
+
+# Every agent install-autosync writes is named when left on a retired Mac, the newest included.
+printf '<plist/>\n' > "$AGENTS/com.claudesync.memory-drill.plist"
+out="$(run status)"
+check "status on a retired Mac: a memory drill agent left on disk is named" has "$out" "com.claudesync.memory-drill is still installed"
+rm -f "$AGENTS/com.claudesync.memory-drill.plist"
 
 # ==== 6. an agent launchd will not let go of is reported, never claimed gone ====
 plant mac-stuck

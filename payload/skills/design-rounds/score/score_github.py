@@ -17,22 +17,64 @@ GitHub is read through `gh`, as whichever logged in account can see the reposito
 one first, then each other, its token scoped to the one call and never switched (Dan runs sessions
 under several accounts at once). That walk is lib/merge-target.sh's mt_pr_view, written again here
 because this is python; its cases are the same and so are its reasons (claude-config#463, #1173).
+
+The close gate and `design_score.py post` are what a merge waits on, which the GitHub allowance floor
+keeps room for (#4841), so their calls are plain gh and the floor never holds them. Only a reader
+that asks, GitHub(floor=True), as the daily reopen check does for its sweep of every listed
+repository, has its reads go through the allowance helper (gh_allowance.py), which stops the run
+under the floor; a read it holds is a GitHubError naming the allowance. A write is never held. The
+helper is beside this file in a vendored copy (vendor-score.py copies it), and in hooks/lib in
+claude-config.
 """
 import json
 import os
 import re
 import subprocess
+import sys
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+# Beside this file first (a vendored copy), then claude-config's hooks/lib. No bytecode cache by
+# either: a vendored folder must match its manifest, and hooks/lib is carried by the sync (#2919).
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.join(_HERE, "..", "..", "..", "hooks", "lib"))
+sys.path.insert(0, _HERE)
+import gh_allowance  # noqa: E402
 
 ISSUE_MARK = "design-score-issue"
 MILESTONE_MARK = "design-score-milestone"
 SCORE_MARK = "<!-- design-score v1 -->"
 MATCH_TITLE = "Match the settled design"
+# The longest comment GitHub takes is 65536 characters. Counted here in bytes, which are never fewer
+# than the characters, so a comment this allows is one GitHub takes.
+COMMENT_MAX_BYTES = 65536
 _MARK = re.compile(r"<!--\s*(design-score-issue|design-score-milestone)\s+(\{.*?\})\s*-->", re.S)
 _SCORE_JSON = re.compile(r"<summary>Score file</summary>\s*```json\n(.*?)\n```", re.S)
 
 
+# How `gh api` ends the line it prints for a call GitHub refused: GitHub's message and then the
+# status, or the status alone where the answer carried no message (gh 2.89).
+_GH_STATUS = re.compile(r"\(HTTP (\d{3})\)$|^gh: HTTP (\d{3})$")
+
+
 class GitHubError(Exception):
-    """GitHub could not be read or written, or answered with something that could not be used."""
+    """GitHub could not be read or written, or answered with something that could not be used.
+    `status` is the HTTP status gh reported GitHub refusing the call with. It is None where gh
+    reported none, so GitHub is not known to have answered the question asked: gh reached nothing or
+    could not be run, the call was held for the allowance, or an answer taken was then unusable."""
+
+    def __init__(self, message, status=None):
+        super().__init__(message)
+        self.status = status
+
+
+def gh_status(stderr):
+    """The HTTP status in what `gh api` printed on standard error for a failed call, or None where it
+    printed none. Read from the end of gh's own line, since the words before it are GitHub's."""
+    for line in reversed(stderr.splitlines()):
+        m = _GH_STATUS.search(line.rstrip())
+        if m:
+            return int(m.group(1) or m.group(2))
+    return None
 
 
 def mark(kind, design):
@@ -244,11 +286,15 @@ def read_score_comment(body):
 
 
 class GitHub:
-    """`gh` as whichever logged in account can see each repository."""
+    """`gh` as whichever logged in account can see each repository. With floor=True, which only a
+    bulk reader asks for, its reads keep the GitHub allowance floor; without it nothing here can be
+    held, so what a merge waits on cannot come under the floor by default."""
 
-    def __init__(self, gh="gh", runner=subprocess.run):
+    def __init__(self, gh="gh", runner=None, floor=False):
         self.gh = gh
-        self.run = runner
+        self.run = runner or subprocess.run
+        # A test that stands in for gh as a function is not GitHub, so has no allowance to keep.
+        self.floor = floor and runner is None
         self.accounts = {}   # repo -> the account that could see it ("" for the active one)
         self._others = None
 
@@ -258,11 +304,12 @@ class GitHub:
             self._others = sorted(set(re.findall(r"account ([A-Za-z0-9_.-]+)", proc.stdout + proc.stderr)))
         return self._others
 
-    def call(self, args, repo, cwd=None, binary=False):
+    def call(self, args, repo, cwd=None, binary=False, read=False):
         """Runs gh with `args` about `repo`, as the first account that can see it, and gives its output:
-        text, or the bytes exactly as gh printed them when `binary`."""
+        text, or the bytes exactly as gh printed them when `binary`. `read` marks a call that only
+        reads, the one kind the allowance floor holds, and only for a reader that asked for it."""
         order = [self.accounts[repo]] if repo in self.accounts else [""]
-        tried, last = set(), ""
+        tried, last, status = set(), "", None
         i = 0
         while i < len(order):
             account = order[i]
@@ -277,7 +324,12 @@ class GitHub:
                     continue
                 env["GH_TOKEN"] = tok.stdout.strip()
             try:
-                proc = self.run([self.gh] + args, capture_output=True, env=env, cwd=cwd)
+                if self.floor and read:
+                    proc = gh_allowance.run(args, exe=self.gh, env=env, cwd=cwd, text=False)
+                else:
+                    proc = self.run([self.gh] + args, capture_output=True, env=env, cwd=cwd)
+            except gh_allowance.Stopped as err:
+                raise GitHubError("%s %s" % (gh_allowance.MARK, err.said))
             except OSError as err:
                 raise GitHubError("gh could not be run (%s)" % err)
             if proc.returncode == 0:
@@ -285,6 +337,7 @@ class GitHub:
                 return proc.stdout if binary else proc.stdout.decode("utf-8", errors="replace")
             said = (proc.stderr or proc.stdout or b"").decode("utf-8", errors="replace").strip()
             last = said.splitlines()[0] if said else "gh printed nothing (exit %d)" % proc.returncode
+            status = gh_status((proc.stderr or b"").decode("utf-8", errors="replace"))
             # Only what a repository another account can see looks like sends the walk on; anything
             # else is GitHub's answer, believed the first time (mt_pr_view, claude-config#1173).
             if "Could not resolve to a Repository" in last or "HTTP 404" in last:
@@ -292,11 +345,12 @@ class GitHub:
                     order += [a for a in self._other_accounts() if a not in tried]
                 continue
             break
-        raise GitHubError("gh %s: %s" % (" ".join(args[:3]), last or "no logged in account could see %s" % repo))
+        raise GitHubError("gh %s: %s" % (" ".join(args[:3]), last or "no logged in account could see %s" % repo),
+                          status=status)
 
     def api(self, endpoint, repo, paginate=False):
         args = ["api", endpoint] + (["--paginate", "--slurp"] if paginate else [])
-        out = self.call(args, repo)
+        out = self.call(args, repo, read=True)
         try:
             data = json.loads(out)
         except ValueError as err:
@@ -308,7 +362,7 @@ class GitHub:
     def raw(self, path, repo, ref=None):
         """A file's bytes as GitHub holds it at `ref`, or on the default branch when none is named."""
         where = "repos/%s/contents/%s" % (repo, path) + ("?ref=%s" % ref if ref else "")
-        return self.call(["api", "-H", "Accept: application/vnd.github.raw", where], repo, binary=True)
+        return self.call(["api", "-H", "Accept: application/vnd.github.raw", where], repo, binary=True, read=True)
 
     def write(self, method, endpoint, repo, **fields):
         """Sends `fields` to `endpoint` with `method` (POST a comment, PATCH a state), as the account

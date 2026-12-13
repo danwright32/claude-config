@@ -53,10 +53,13 @@ PAYLOAD=""
 # builder makes, so past the budget somebody decides what a builder stops carrying rather than the
 # prompt growing unseen. claude-config#3389's trial on 2026-11-25 measured 2.85 characters a token
 # for this text (three runs). The payload rendered to 91,934 bytes on 2026-12-02 (one reading).
-BUDGET="${BUILDER_TYPE_BUDGET:-92000}"
+# The budget has to hold that prompt with the bulk GitHub reads rule (claude-config#4841) in it,
+# and with the rule that every builder claims before its first change (claude-config#4185). It is
+# set just over what the payload renders to with both, so the next rule added is still a decision.
+BUDGET="${BUILDER_TYPE_BUDGET:-92600}"
 # The same for the reader type, which leaves the lessons core out (claude-config#4412). The payload
-# rendered it to 39,210 bytes on 2026-12-04 (one reading).
-READER_BUDGET="${READER_TYPE_BUDGET:-41000}"
+# rendered it to 39,210 bytes on 2026-12-04 (one reading). It has to hold the same rule.
+READER_BUDGET="${READER_TYPE_BUDGET:-41250}"
 
 pass=0
 fail=0
@@ -442,6 +445,10 @@ TOOLS
   # sends a builder whose item works on a screen to them, by name, in the file that holds them.
   check "the Progress & Feedback (UI) section is not carried" "$(lacks "$REAL" "## Progress & Feedback (UI)")"
   check "the Building UI section is not carried" "$(lacks "$REAL" "## Building UI")"
+  # A builder commits and hands back without pushing (agent-rules.md), so the global standing
+  # authority to push is not carried to it (claude-config#4358).
+  check "the global authority to push is not carried to a builder" "$(lacks "$REAL" "**Never ask permission to push.**")"
+  check "the builder table carries no Workflow reason that has a builder push" "$(awk -F'\t' '$1 == "carry" && $2 == "Workflow" && /push/ { f = 1 } END { print f ? "the Workflow carry row names pushing" : "ok" }' "$DIR/builder-type-rules.tsv")"
   # A builder cannot show a picker, so the rule to offer two versions as one stays with the session.
   check "the rule to offer the bigger version as a picker is not carried" "$(lacks "$REAL" "Offer the bigger version")"
   check "the head tells a builder working on a screen to read the two UI sections first" \

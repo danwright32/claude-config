@@ -1,0 +1,543 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Harbor, the nightly export alert</title>
+<style>
+  :root { color-scheme: light; }
+  body { margin: 0; background: #F4F1ED; color: #1B1613; min-height: 100vh;
+         font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+  /* The frame is the window, so a short screen leaves no dead ground under it: the
+     stage takes whatever height is left over. */
+  .dr-sameness { margin: 0 0 16px; padding: 10px 12px; border-radius: 6px;
+         background: #FDECEA; color: #6B1A12; border: 1px solid #E4A9A1; font-weight: 600; }
+  /* No ceiling on the width: the stage is the window's width less its gutters. A ceiling of 1180px
+     drew the stage at 1132px in a 1900px window, so an option captured at 1280 was cut off at the
+     right, where the control being judged sat (claude-config#1499). The text keeps its own measure. */
+  .dr-frame { padding: 28px 24px 24px;
+           box-sizing: border-box; min-height: 100vh;
+           display: flex; flex-direction: column; }
+  .dr-eyebrow { font-size: 12px; letter-spacing: .08em; text-transform: uppercase;
+             color: #6E6259; margin: 0 0 6px; }
+  .dr-round { font-size: 26px; line-height: 1.2; margin: 0 0 10px; font-weight: 600; }
+  .dr-asks { margin: 0 0 6px; max-width: 62ch; color: #3D342E; }
+  .dr-measurement { margin: 0 0 20px; max-width: 62ch; color: #6E6259; font-size: 13px; }
+  .dr-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 16px; }
+  .dr-tab { display: inline-flex; align-items: center; gap: 8px; cursor: pointer;
+         background: #FFFDFB; border: 1px solid #DAD1C8; border-radius: 7px;
+         padding: 7px 12px; font: inherit; font-size: 13px; color: #1B1613; }
+  .dr-tab:hover { border-color: #B9AC9F; }
+  .dr-tab[aria-pressed="true"] { background: #1B1613; border-color: #1B1613; color: #FBFAF8; }
+  .dr-tab .dr-badge { display: inline-grid; place-items: center; width: 17px; height: 17px;
+                border-radius: 4px; background: #EDE7E1; color: #584D45; font-size: 11px;
+                font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .dr-tab[aria-pressed="true"] .dr-badge { background: #453B34; color: #F6F3F0; }
+  .dr-readout { border-left: 2px solid #D9D0C7; padding: 2px 0 2px 14px; margin: 0 0 20px;
+             max-width: 68ch; }
+  .dr-readout h2 { font-size: 15px; margin: 0 0 5px; font-weight: 600; }
+  .dr-readout p { margin: 0 0 6px; color: #3D342E; }
+  .dr-readout .dr-measured { color: #6E6259; font-size: 13px; margin: 0; }
+  /* The stage is a canvas, not leftover background: it fills the rest of the window and
+     says so, so the space around a small screen reads as room rather than as a void. */
+  .dr-stage { flex: 1; display: flex; background: #E9E4DE;
+           border: 1px solid #DDD5CD; border-radius: 10px; padding: 24px;
+           box-sizing: border-box; overflow: auto; }
+  /* Centred on the canvas, settled with Dan on 2026-09-07 against pinning it to the top:
+     centred holds its position while options of different heights are switched between,
+     which is the whole activity. Auto margins do the centring because, unlike
+     align-items, they never cut off the top of a screen taller than the window. */
+  /* `flex: none` because a flex item SHRINKS by default: a screen declaring a width
+     wider than the stage was silently squeezed to the stage's width, which is half of
+     how three options declaring 1100, 1440 and 1720 all rendered at the same size on
+     2026-09-08. So a declared width is the width laid out, and a screen wider than the
+     stage is scaled down whole with that width said, never squeezed (claude-config#1499). */
+  .dr-stage > * { margin: auto; flex: none; }
+  /* Each screen sits in a holder the page fits to the stage: a screen wider than the stage is scaled
+     down whole, never cut off, and the line above the stage says by how much (claude-config#1499).
+     The holder takes the scaled size; the screen inside keeps its own width, so an option's own
+     document is still as wide as its page was captured, and its media queries answer to that. */
+  .dr-scaled { display: flex; width: max-content; transform-origin: 0 0; }
+  .dr-scaled > * { flex: none; }
+  .dr-scale { margin: 0 0 8px; color: #6E6259; font-size: 13px; flex: none; }
+  .dr-hint { margin: 22px 0 0; color: #7C7168; font-size: 12px; flex: none; }
+</style>
+<style>
+.dr-kind { margin: 0 0 6px; max-width: 62ch; color: #3D342E; font-weight: 600; }
+</style>
+</head>
+<body>
+<div class="dr-frame">
+  <p class="dr-eyebrow">Harbor, the nightly export alert</p>
+  <h1 class="dr-round">Which wording says what to do</h1>
+  <p class="dr-kind">A Slack message, with no product page around it. Sent as Harbor Alerts, the app this project's AGENTS.md records.</p>
+  <p class="dr-asks">An invented alert, drawn as Slack shows it. Each tab is one wording of the message the code can post, built from the text it sends.</p>
+  
+  <div class="dr-tabs" id="dr-tabs"></div>
+  <div class="dr-readout" id="dr-readout"></div>
+  <p class="dr-scale" hidden></p>
+  <div class="dr-stage" id="dr-stage"></div>
+  <p class="dr-hint">Left and right arrows step through the options. The key on each tab jumps
+  straight to it, unless the design on the stage wants that key for itself.</p>
+</div>
+<script>
+/* Written by make-switcher.py for a round drawn in captured chrome (claude-config#1364): each option is
+   the captured page with the round's builder drawing into its slot, in an iframe of its own. */
+var DR_TEMPLATE = "<!doctype html>\n<html><head><meta charset=\"utf-8\">\n<style>\nhtml, body { margin: 0; }\n<\/style>\n<style>\n/* How a Slack message looks, on Slack's light and dark themes, for screens/slack.js.\n\n   Every class is prefixed slack-, so a round's own stylesheet cannot collide with it; a round\n   whose variable IS part of Slack's look overrides a rule here in its own stylesheet, which comes\n   after. Each pane sets its own color scheme and every color is a light and dark pair read from\n   the pane, so the two themes can never drift apart rule by rule. */\n\n.slack-round {\n  font-family: \"Slack-Lato\", Lato, -apple-system, BlinkMacSystemFont, \"Segoe UI\", \"Helvetica Neue\", Helvetica, Arial, sans-serif;\n  font-size: 15px;\n  line-height: 22px;\n  text-align: left;\n  font-variant-ligatures: common-ligatures;\n  -webkit-font-smoothing: antialiased;\n}\n.slack-round *, .slack-round *::before { box-sizing: border-box; }\n\n.slack-pane {\n  --slack-surface: light-dark(#ffffff, #1a1d21);\n  --slack-text: light-dark(#1d1c1d, #d1d2d3);\n  --slack-quiet: light-dark(#616061, #ababad);\n  --slack-line: light-dark(rgba(29, 28, 29, 0.13), rgba(209, 210, 211, 0.13));\n  --slack-link: light-dark(#1264a3, #1d9bd1);\n  --slack-code-text: light-dark(#c01343, #e8912d);\n  --slack-wash: light-dark(rgba(29, 28, 29, 0.04), rgba(232, 232, 232, 0.04));\n  --slack-badge: light-dark(rgba(29, 28, 29, 0.13), rgba(232, 232, 232, 0.13));\n  --slack-badge-text: light-dark(rgba(29, 28, 29, 0.7), rgba(232, 232, 232, 0.7));\n  --slack-mention: light-dark(rgba(29, 155, 209, 0.1), rgba(29, 155, 209, 0.2));\n  --slack-quote-bar: light-dark(#dddddd, #35373b);\n  --slack-standin: light-dark(#868686, #696b6f);\n  background: var(--slack-surface);\n  color: var(--slack-text);\n}\n.slack-pane.slack-light { color-scheme: only light; }\n.slack-pane.slack-dark { color-scheme: only dark; }\n\n/* The bar naming the channel. */\n.slack-channel-bar {\n  display: flex;\n  align-items: center;\n  gap: 6px;\n  height: 49px;\n  padding: 0 20px;\n  border-bottom: 1px solid var(--slack-line);\n  font-size: 18px;\n  font-weight: 900;\n  line-height: 24px;\n}\n.slack-hash { color: var(--slack-quiet); font-weight: 400; }\n.slack-channel-name { min-width: 0; overflow-wrap: anywhere; }\n\n.slack-messages { padding: 12px 0 20px; }\n\n/* One message: the sender's picture, then its name, mark and time over what it said. */\n.slack-message {\n  display: grid;\n  grid-template-columns: 36px minmax(0, 1fr);\n  column-gap: 8px;\n  padding: 8px 20px;\n}\n.slack-avatar {\n  display: block;\n  width: 36px;\n  height: 36px;\n  margin-top: 3px;\n  border-radius: 4px;\n  object-fit: cover;\n}\n.slack-avatar-standin {\n  display: grid;\n  place-items: center;\n  background: var(--slack-standin);\n  color: #ffffff;\n  font-size: 17px;\n  font-weight: 900;\n}\n.slack-message-head { display: flex; flex-wrap: wrap; align-items: baseline; }\n.slack-sender { font-weight: 900; overflow-wrap: anywhere; }\n.slack-app-badge {\n  align-self: center;\n  margin-left: 4px;\n  padding: 1px 3px;\n  border-radius: 2px;\n  background: var(--slack-badge);\n  color: var(--slack-badge-text);\n  font-size: 10px;\n  font-weight: 700;\n  line-height: 12px;\n}\n.slack-time { margin-left: 8px; color: var(--slack-quiet); font-size: 12px; }\n\n/* What the message says. Line breaks are the ones that were sent. */\n.slack-body { white-space: pre-wrap; overflow-wrap: anywhere; }\n.slack-body b { font-weight: 700; }\n.slack-body i { font-style: italic; }\n.slack-body s { text-decoration: line-through; }\n.slack-link { color: var(--slack-link); text-decoration: none; }\n.slack-link:hover { text-decoration: underline; }\n.slack-mention {\n  padding: 0 2px 1px;\n  border-radius: 3px;\n  background: var(--slack-mention);\n  color: var(--slack-link);\n}\n.slack-emoji { font-family: \"Apple Color Emoji\", \"Segoe UI Emoji\", \"Noto Color Emoji\", sans-serif; }\n.slack-code, .slack-codeblock {\n  border: 1px solid var(--slack-line);\n  background: var(--slack-wash);\n  font-family: Monaco, Menlo, Consolas, \"Courier New\", monospace;\n  font-size: 12px;\n  font-variant-ligatures: none;\n}\n.slack-code { padding: 2px 3px 1px; border-radius: 3px; color: var(--slack-code-text); line-height: 1.5; }\n.slack-codeblock {\n  display: block;\n  margin: 4px 0;\n  padding: 8px;\n  border-radius: 4px;\n  color: var(--slack-text);\n  line-height: 18px;\n  white-space: pre-wrap;\n  overflow-wrap: anywhere;\n}\n.slack-codeblock .slack-code { padding: 0; border: 0; background: none; color: inherit; }\n.slack-quote { position: relative; margin: 4px 0; padding-left: 16px; }\n.slack-quote::before {\n  content: \"\";\n  position: absolute;\n  inset: 0 auto 0 0;\n  width: 4px;\n  border-radius: 8px;\n  background: var(--slack-quote-bar);\n}\n\n/* What the drawing says itself, where Slack would show something it does not draw: the line inside\n   a message sent with blocks, and the strip under both themes. Both are the same warm paper on\n   either theme, and the line is dashed, so neither can be taken for part of Slack. */\n.slack-undrawn, .slack-notes {\n  background: #f6f3ee;\n  color: #3d342e;\n  color-scheme: only light;\n  font-size: 13px;\n  line-height: 19px;\n}\n.slack-undrawn {\n  width: fit-content;\n  max-width: 100%;\n  margin: 4px 0;\n  padding: 4px 10px;\n  border: 1px dashed #a3978a;\n  border-radius: 4px;\n  white-space: normal;\n}\n.slack-notes { padding: 12px 20px 14px; border-top: 1px solid #e3ddd3; }\n.slack-notes-title { margin: 0 0 4px; font-weight: 700; }\n.slack-notes ul { margin: 0; padding-left: 18px; }\n\n\n<\/style>\n<\/head><body><div id=\"dr-slot\"><\/div>\n<script>\n/* A Slack message as Slack shows it, on its light and dark themes, for design rounds about what\n   code posts to Slack (claude-config#3971).\n\n   A spec asks for it with \"screen\": \"slack\", and make-switcher.py puts this file and slack.css in\n   each option's document ahead of the round's own builder. The builder hands over what the code\n   sends, as it sends it, and states nothing about how Slack looks:\n\n     function buildScreen(variant) {\n       return SlackMock.channel({ channel: \"ops-alerts\", messages: [variant.message] });\n     }\n\n   A message is the payload the code hands Slack, by its API or a webhook: \"text\" in Slack's own markup\n   (*bold*, _italic_, ~struck~, `code`, a fenced code block, <https://address|label>, a line\n   starting with >, <!here>, <@U123>, <#C123|name>, :emoji_code:). The text is what is drawn.\n   \"blocks\", which Slack shows in place of the text, are not drawn yet (claude-config#4343): a\n   message sent with them carries a dashed line, in the drawing's own colors, counting them and\n   naming their types. Whatever else is left out is named in a strip under the drawing, once for\n   the option, so nothing missing passes for something Slack would not show.\n\n   The sender is SlackMock.app, { name, picture }, which the tool sets from the project's own\n   CLAUDE.md; with none it is a stand in. Options: channel (its name, no hash), messages (a list,\n   each drawn whole, oldest first) and time (the time shown on each, \"9:41 AM\" when left out, so a\n   round never depends on the clock).\n\n   Everything lives under the one name SlackMock and classes prefixed slack-, so a builder's own\n   names cannot collide with it. A mistake THROWS, naming what was wrong, and the switcher shows a\n   throwing builder's words on the page, so a typo is a sentence on screen and never a blank pane. */\nvar SlackMock = (function () {\n  \"use strict\";\n\n  var OPTIONS = [\"channel\", \"messages\", \"time\"];\n  var STAND_IN = { name: \"Slack app\", picture: null };\n  /* The emoji codes alerts use most, by Slack's own names, each as the code points Slack's rich\n     text gives for it. Any other code is shown as typed and named in the strip, since Slack would\n     draw a picture this file does not hold. */\n  var EMOJI = {\n    warning: \"26a0-fe0f\", white_check_mark: \"2705\", heavy_check_mark: \"2714-fe0f\", x: \"274c\",\n    rotating_light: \"1f6a8\", red_circle: \"1f534\", large_yellow_circle: \"1f7e1\",\n    large_green_circle: \"1f7e2\", no_entry: \"26d4\", octagonal_sign: \"1f6d1\", construction: \"1f6a7\",\n    fire: \"1f525\", bell: \"1f514\", eyes: \"1f440\", hourglass: \"231b\", information_source: \"2139-fe0f\",\n    calendar: \"1f4c5\", memo: \"1f4dd\", link: \"1f517\", email: \"2709-fe0f\", mag: \"1f50d\", bulb: \"1f4a1\",\n    rocket: \"1f680\", tada: \"1f389\", wave: \"1f44b\", thumbsup: \"1f44d\", \"+1\": \"1f44d\",\n    moneybag: \"1f4b0\", chart_with_upwards_trend: \"1f4c8\", chart_with_downwards_trend: \"1f4c9\",\n    robot_face: \"1f916\"\n  };\n\n  function refuse(message) { throw new Error(\"SlackMock: \" + message); }\n\n  function node(tag, cls, text) {\n    var e = document.createElement(tag);\n    if (cls) e.className = cls;\n    if (text !== undefined) e.textContent = text;\n    return e;\n  }\n\n  function isObject(value) { return !!value && typeof value === \"object\" && !Array.isArray(value); }\n\n  /* Slack receives &, < and > as these three escapes and shows the characters. */\n  function decode(text) {\n    return text.replace(/&lt;/g, \"<\").replace(/&gt;/g, \">\").replace(/&amp;/g, \"&\");\n  }\n\n  function emojiPicture(points, name) {\n    var characters = String.fromCodePoint.apply(String, points.split(\"-\").map(function (hex) { return parseInt(hex, 16); }));\n    var e = node(\"span\", \"slack-emoji\", characters);\n    e.setAttribute(\"role\", \"img\");\n    e.setAttribute(\"aria-label\", name.replace(/_/g, \" \"));\n    return e;\n  }\n\n  function emoji(name, notes) {\n    if (Object.prototype.hasOwnProperty.call(EMOJI, name)) return emojiPicture(EMOJI[name], name);\n    notes.add(\"The emoji code :\" + name + \": is shown as typed. Slack draws its picture when it knows the code.\");\n    return document.createTextNode(\":\" + name + \":\");\n  }\n\n  function mention(text) { return node(\"span\", \"slack-mention\", text); }\n\n  function link(address, label) {\n    var a = node(\"a\", \"slack-link\", label);\n    a.setAttribute(\"href\", address);\n    return a;\n  }\n\n  /* What sits between < and > in Slack's markup: a link, a person, a channel, or a broadcast. */\n  function angle(inside, notes) {\n    var bar = inside.indexOf(\"|\");\n    var target = bar < 0 ? inside : inside.slice(0, bar);\n    var label = bar < 0 ? \"\" : decode(inside.slice(bar + 1));\n    if (/^(https?:\\/\\/|mailto:|tel:)/.test(target)) {\n      return link(decode(target), label || decode(target).replace(/^(mailto|tel):/, \"\"));\n    }\n    if (target.charAt(0) === \"@\") {\n      if (!label) notes.add(\"The person \" + target.slice(1) + \" is shown by their id. Slack shows their name.\");\n      return mention(\"@\" + (label || target.slice(1)));\n    }\n    if (target.charAt(0) === \"#\") {\n      if (!label) notes.add(\"The channel \" + target.slice(1) + \" is shown by its id. Slack shows its name.\");\n      return mention(\"#\" + (label || target.slice(1)));\n    }\n    if (target === \"!here\" || target === \"!channel\" || target === \"!everyone\") return mention(\"@\" + target.slice(1));\n    if (/^!subteam\\^/.test(target)) {\n      if (!label) notes.add(\"The group \" + target.slice(9) + \" is shown by its id. Slack shows its handle.\");\n      return mention(label ? (label.charAt(0) === \"@\" ? label : \"@\" + label) : \"@\" + target.slice(9));\n    }\n    if (/^!date\\^/.test(target)) {\n      notes.add(\"A date is shown as its fallback text. Slack shows it in the reader's own time zone.\");\n      return document.createTextNode(label || target);\n    }\n    return document.createTextNode(\"<\" + decode(inside) + \">\");\n  }\n\n  var EMOJI_CODE = \":([a-z0-9_+'-]*[a-z_][a-z0-9_+'-]*|\\\\+1):\";\n  var ATOM = new RegExp(\"`([^`\\\\n]+)`|<([^<>\\\\n]+)>|(https?:\\\\/\\\\/[^\\\\s<>]*[^\\\\s<>.,;:!?'\\\")\\\\]])|\" + EMOJI_CODE, \"g\");\n  /* Two characters from the private use area, which no message holds, mark where a piece was set aside. */\n  var HOLD_OPEN = String.fromCharCode(0xE000);\n  var HOLD_CLOSE = String.fromCharCode(0xE001);\n  var HELD = new RegExp(HOLD_OPEN + \"(\\\\d+)\" + HOLD_CLOSE);\n  var EMPHASIS = /(^|[^\\w])([*_~])(?=\\S)([^\\n]*?\\S)\\2(?![\\w])/;\n  var EMPHASIS_TAG = { \"*\": \"b\", \"_\": \"i\", \"~\": \"s\" };\n\n  /* A colon right after a letter or digit is a time of day or a label, never an emoji code. */\n  function insideWord(text, at) { return at > 0 && /[A-Za-z0-9]/.test(text.charAt(at - 1)); }\n\n  /* One line of Slack's markup, as a fragment. Code, links and emoji codes are set aside first, so\n     emphasis is read around them and never inside an address or a code span. */\n  function inline(text, notes) {\n    var atoms = [];\n    var held = text.replace(ATOM, function (whole, code, inside, bare, name, at) {\n      var made;\n      if (code !== undefined) made = node(\"code\", \"slack-code\", decode(code));\n      else if (inside !== undefined) made = angle(inside, notes);\n      else if (bare !== undefined) made = link(decode(bare), decode(bare));\n      else if (insideWord(text, at)) return whole;\n      else made = emoji(name, notes);\n      atoms.push(made);\n      return HOLD_OPEN + (atoms.length - 1) + HOLD_CLOSE;\n    });\n\n    function plain(run, into) {\n      var parts = run.split(HELD), i;\n      for (i = 0; i < parts.length; i++) {\n        if (i % 2) into.append(atoms[Number(parts[i])]);\n        else if (parts[i]) into.append(document.createTextNode(decode(parts[i])));\n      }\n    }\n    function emphasis(run, into) {\n      var m;\n      while ((m = EMPHASIS.exec(run))) {\n        plain(run.slice(0, m.index) + m[1], into);\n        var e = node(EMPHASIS_TAG[m[2]]);\n        emphasis(m[3], e);\n        into.append(e);\n        run = run.slice(m.index + m[0].length);\n      }\n      plain(run, into);\n    }\n    var out = document.createDocumentFragment();\n    emphasis(held, out);\n    return out;\n  }\n\n  /* Text sent with Slack's markup off: shown as typed, emoji codes aside. */\n  function plainText(text, notes) {\n    var out = document.createDocumentFragment();\n    var last = 0;\n    text.replace(new RegExp(EMOJI_CODE, \"g\"), function (whole, name, at) {\n      if (insideWord(text, at)) return whole;\n      out.append(document.createTextNode(text.slice(last, at)));\n      out.append(emoji(name, notes));\n      last = at + whole.length;\n      return whole;\n    });\n    out.append(document.createTextNode(text.slice(last)));\n    return out;\n  }\n\n  /* A whole text in Slack's markup: fenced code blocks, quoted lines, and every other line as sent. */\n  function markup(text, notes) {\n    var out = document.createDocumentFragment();\n    var QUOTED = /^(&gt;|>) ?/;\n    var pieces = text.split(/```([\\s\\S]*?)```/);\n    pieces.forEach(function (piece, at) {\n      if (at % 2) {\n        out.append(node(\"pre\", \"slack-codeblock\", decode(piece.replace(/^\\n/, \"\").replace(/\\n$/, \"\"))));\n        return;\n      }\n      /* The line break beside a code block is the block's own edge, not an empty line. */\n      if (at > 0) piece = piece.replace(/^\\n/, \"\");\n      if (at < pieces.length - 1) piece = piece.replace(/\\n$/, \"\");\n      if (!piece) return;\n      var lines = piece.split(\"\\n\");\n      var quote = null;\n      lines.forEach(function (line, n) {\n        var quoted = QUOTED.exec(line);\n        if (quoted) {\n          if (!quote) { quote = node(\"blockquote\", \"slack-quote\"); out.append(quote); }\n          else quote.append(document.createTextNode(\"\\n\"));\n          quote.append(inline(line.slice(quoted[0].length), notes));\n          return;\n        }\n        quote = null;\n        out.append(inline(line, notes));\n        if (n < lines.length - 1 && !QUOTED.test(lines[n + 1])) out.append(document.createTextNode(\"\\n\"));\n      });\n    });\n    return out;\n  }\n\n  function list(value, where) {\n    if (!Array.isArray(value)) refuse(where + \" is a list, and was given \" + JSON.stringify(value) + \".\");\n    return value;\n  }\n\n  /* The line a message sent with blocks carries where Slack would show them: how many there are,\n     and each type once in the order sent. Slack shows blocks in place of the text, so the strip\n     says which of the two the drawing shows. */\n  function undrawnBlocks(blocks, where, hasText, notes) {\n    var types = [];\n    blocks.forEach(function (block) {\n      if (!isObject(block) || typeof block.type !== \"string\" || !block.type) {\n        refuse('every block has a \"type\", and one of ' + where + \" was \" + JSON.stringify(block) + \".\");\n      }\n      if (types.indexOf(block.type) < 0) types.push(block.type);\n    });\n    var named = where.charAt(0).toUpperCase() + where.slice(1);\n    notes.add(hasText\n      ? named + \" is sent with blocks, which Slack shows in place of its text. Blocks are not drawn yet, so the text drawn is the one Slack shows in a notification.\"\n      : named + \" is sent with blocks and no text. Blocks are not drawn yet, so none of its words are drawn.\");\n    return node(\"div\", \"slack-undrawn\", blocks.length + (blocks.length === 1 ? \" block is\" : \" blocks are\") +\n      \" not drawn yet: \" + types.join(\", \") + \".\");\n  }\n\n  function avatar(app) {\n    if (app.picture) {\n      var picture = node(\"img\", \"slack-avatar\");\n      picture.setAttribute(\"src\", app.picture);\n      picture.setAttribute(\"alt\", \"\");\n      picture.setAttribute(\"width\", \"36\");\n      picture.setAttribute(\"height\", \"36\");\n      return picture;\n    }\n    return node(\"span\", \"slack-avatar slack-avatar-standin\", app.name.charAt(0).toUpperCase());\n  }\n\n  function messageOf(message, at, app, time, notes) {\n    var where = \"message \" + (at + 1);\n    if (!isObject(message)) refuse(where + \" is the payload the code sends, an object, and was \" + JSON.stringify(message) + \".\");\n    var body = node(\"div\", \"slack-body\");\n    var hasText = typeof message.text === \"string\" && !!message.text;\n    var blocks = message.blocks === undefined ? [] : list(message.blocks, 'the \"blocks\" of ' + where);\n    if (!hasText && !blocks.length) refuse(where + ' has neither \"text\" nor \"blocks\", so there is nothing to draw for it.');\n    if (hasText) body.append(message.mrkdwn === false ? plainText(message.text, notes) : markup(message.text, notes));\n    if (blocks.length) body.append(undrawnBlocks(blocks, where, hasText, notes));\n    if (message.attachments !== undefined) notes.add(\"The message's attachments (the older layout with a colored bar) are not drawn.\");\n    if (message.username !== undefined) notes.add(\"The message's own username is not drawn: the sender shown is the app.\");\n    [\"icon_emoji\", \"icon_url\"].forEach(function (key) {\n      if (message[key] !== undefined) notes.add(\"The message's own \" + key + \" is not drawn: the picture shown is the app's.\");\n    });\n    if (message.thread_ts !== undefined) notes.add(\"A reply in a thread is drawn as a message in the channel.\");\n\n    var head = node(\"div\", \"slack-message-head\");\n    head.append(node(\"span\", \"slack-sender\", app.name), node(\"span\", \"slack-app-badge\", \"APP\"), node(\"span\", \"slack-time\", time));\n    var main = node(\"div\", \"slack-message-main\");\n    main.append(head, body);\n    var made = node(\"div\", \"slack-message\");\n    made.append(avatar(app), main);\n    return made;\n  }\n\n  function pane(theme, options, app, notes) {\n    var bar = node(\"div\", \"slack-channel-bar\");\n    bar.append(node(\"span\", \"slack-hash\", \"#\"), node(\"span\", \"slack-channel-name\", options.channel));\n    var messages = node(\"div\", \"slack-messages\");\n    options.messages.forEach(function (message, at) {\n      messages.append(messageOf(message, at, app, options.time, notes));\n    });\n    var made = node(\"div\", \"slack-pane slack-\" + theme);\n    made.append(bar, messages);\n    return made;\n  }\n\n  /* channel({ channel, messages, time }): the channel's pane with the messages in it, light above\n     dark, and under them the strip naming whatever was not drawn. */\n  function channel(given) {\n    if (!isObject(given)) refuse(\"channel() takes one object of options: \" + OPTIONS.join(\", \") + \".\");\n    Object.keys(given).forEach(function (key) {\n      if (OPTIONS.indexOf(key) < 0) refuse('unknown option \"' + key + '\". The options are ' + OPTIONS.join(\", \") + \".\");\n    });\n    var name = typeof given.channel === \"string\" ? given.channel.replace(/^#/, \"\").trim() : \"\";\n    if (!name) refuse('\"channel\" is the channel\\'s name, the one the code posts to, and was ' + JSON.stringify(given.channel) + \".\");\n    if (!Array.isArray(given.messages) || !given.messages.length) {\n      refuse('\"messages\" is a list of at least one message, each the payload the code sends, and was ' + JSON.stringify(given.messages) + \".\");\n    }\n    if (given.time !== undefined && (typeof given.time !== \"string\" || !given.time.trim())) {\n      refuse('\"time\" is the time shown on each message, as text, and was ' + JSON.stringify(given.time) + \".\");\n    }\n    var app = api.app || STAND_IN;\n    if (!isObject(app) || typeof app.name !== \"string\" || !app.name) {\n      refuse(\"SlackMock.app is { name, picture }, and was \" + JSON.stringify(app) + \".\");\n    }\n    var options = { channel: name, messages: given.messages, time: given.time || \"9:41 AM\" };\n    /* Both themes draw the same payload, so a thing left out is said once. */\n    var said = [];\n    var notes = { add: function (note) { if (said.indexOf(note) < 0) said.push(note); } };\n    var round = node(\"div\", \"slack-round\");\n    round.append(pane(\"light\", options, app, notes), pane(\"dark\", options, app, notes));\n    if (said.length) {\n      var strip = node(\"div\", \"slack-notes\");\n      strip.append(node(\"p\", \"slack-notes-title\", \"Not drawn as Slack shows it\"));\n      var lines = node(\"ul\");\n      said.forEach(function (note) { lines.append(node(\"li\", \"\", note)); });\n      strip.append(lines);\n      round.append(strip);\n    }\n    /* The drawing is looked at, never used: a link in it goes nowhere. */\n    round.addEventListener(\"click\", function (event) {\n      if (event.target && event.target.closest && event.target.closest(\"a.slack-link\")) event.preventDefault();\n    });\n    return round;\n  }\n\n  var api = { app: null, channel: channel };\n  return api;\n})();\n\nSlackMock.app = {\"name\": \"Harbor Alerts\", \"picture\": \"data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA3MiA3MiI+CiAgPHJlY3Qgd2lkdGg9IjcyIiBoZWlnaHQ9IjcyIiBmaWxsPSIjMWY0ZTc5Ii8+CiAgPHBhdGggZD0iTTM2IDE0djM2TTIyIDMwaDI4TTE4IDQ0YzQgMTAgMTIgMTQgMTggMTRzMTQtNCAxOC0xNCIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjZmZmZmZmIiBzdHJva2Utd2lkdGg9IjUiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCIvPgogIDxjaXJjbGUgY3g9IjM2IiBjeT0iMTQiIHI9IjUiIGZpbGw9Im5vbmUiIHN0cm9rZT0iI2ZmZmZmZiIgc3Ryb2tlLXdpZHRoPSI1Ii8+Cjwvc3ZnPgo=\"};\n\n/* The whole builder of a Slack round: the channel the code posts to, and the payload it sends.\n   How Slack looks is the shared drawing's, so nothing here says it. */\nfunction buildScreen(variant) {\n  return SlackMock.channel({ channel: \"ops-alerts\", messages: [variant.message] });\n}\n\n<\/script>\n<script>\n(function () {\n  \"use strict\";\n  var V = \"__DR_VARIANT__\";\n  var slot = document.getElementById(\"dr-slot\");\n  var report = { built: false, why: \"\" };\n  /* A slot the captured page's text names but its document does not hold (an id inside a comment)\n     is said as that, never as the builder throwing (lessons review of #1364). */\n  if (!slot) {\n    window.DR_FRAME = { built: false, noSlot: true, why: \"the captured page holds no element \" + \"dr-slot\" };\n    return;\n  }\n  try {\n    var node = buildScreen(V);\n    if (!node || !node.nodeType) throw new Error(\"buildScreen returned no element\");\n    slot.replaceChildren(node);\n    report.built = true;\n  } catch (err) {\n    report.why = String(err && err.message ? err.message : err);\n  }\n  window.DR_FRAME = report;\n  if (report.built) report.tell = function () {\n    if (typeof screenShown === \"function\") screenShown(V, slot.firstElementChild);\n  };\n  /* A key pressed while this frame has the focus goes to the page around it, unless the design took\n     it or it was typed into a field, as the switcher's own keys yield (claude-config#356). */\n  document.addEventListener(\"keydown\", function (event) {\n    if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;\n    var t = event.target;\n    if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT|OPTION)$/.test(t.tagName || \"\"))) return;\n    if (window.parent && window.parent !== window) window.parent.postMessage({ drKey: event.key }, \"*\");\n  });\n})();\n<\/script>\n<\/body><\/html>\n";
+var DR_OPTION_VARIANTS = {"1": "{\"key\": \"1\", \"name\": \"Leads with what failed\", \"why\": \"What failed first, then what was lost, the error as it came back, and the command to run.\", \"message\": {\"text\": \"*Nightly export failed* at the copy step of <https://example.com/runs/41|run 41>.\\n\\u2022 3 files were not written\\n\\u2022 the queue is paused until the export is retried\\n```\\nexit 2: no space left on device\\n  at step copy (orders.csv)\\n```\\nFree space on the volume, then run `retry.sh`. The steps are in <https://example.com/runbook|the runbook>.\"}}", "2": "{\"key\": \"2\", \"name\": \"Leads with what to do\", \"why\": \"The command first, for whoever is on call, then why it is needed and what it puts right.\", \"message\": {\"text\": \"*Free space on the export volume, then run* `retry.sh`.\\nThe nightly export stopped at the copy step of <https://example.com/runs/41|run 41> with no space left on device.\\n\\u2022 3 files were not written\\n\\u2022 the queue is paused until the export is retried\"}}", "3": "{\"key\": \"3\", \"name\": \"One line\", \"why\": \"The shortest wording that still says what failed and where to look.\", \"message\": {\"text\": \"*Nightly export failed*: no space left on the export volume, 3 files not written. <https://example.com/runs/41|Open run 41>\"}}"};
+var DR_WIDTH = 1000;
+var DR_HEIGHT = 0;
+var DR_SLOT = "dr-slot";
+var DR_SEEN = {};
+function buildScreen(variant) {
+  var frame = document.createElement("iframe");
+  frame.title = variant.name;
+  frame.setAttribute("data-dr-option", variant.key);
+  /* No display set here: an inline display would beat the hidden attribute show() sets, and the stage
+     lays its children out itself (lessons review of #1364). */
+  frame.style.cssText = "border:0;background:#fff;width:" + DR_WIDTH + "px;height:" + (DR_HEIGHT || 480) + "px";
+  frame.addEventListener("load", function () { drLoaded(frame, variant); });
+  frame.srcdoc = DR_TEMPLATE.split("\"__DR_VARIANT__\"").join(DR_OPTION_VARIANTS[variant.key]);
+  return frame;
+}
+/* Every option's frame, once loaded: its height, whether its builder drew, and what it drew, so two
+   options drawing the same thing are said, as the page says it for a round with no captured chrome. */
+/* The page calls screenShown after every switch, as it does for any builder, with the frame shown. Two
+   things happen to it. It is sized, since a frame hidden while it loaded has no layout and measures 0
+   tall. And the round's own screenShown, inside the frame, is told this option is showing, with the
+   element it drew in the slot (claude-config#1522). A throw there goes up to the page's banner. Sized
+   after it is told, throw or not, so whatever the builder draws then is inside the frame. */
+var DR_SAID = null;
+function screenShown(_variant, frame, said) {  /* the page hands the option first; only its frame is needed here */
+  DR_SAID = said;
+  try { drTell(frame); } finally { drSize(frame); }
+}
+/* A frame still loading its page has no root yet, and is left alone: its own load sizes it and tells
+   its builder. Reading the root anyway threw, and the page said the builder's screenShown had, whenever
+   an option was chosen before its frame loaded (claude-config#1467). */
+function drReady(frame) {
+  var doc = frame.contentDocument;
+  return !!(doc && doc.documentElement && !frame.hidden);
+}
+/* The frame is as tall as its page, and follows it (claude-config#1795): sized when the option is shown,
+   and again whenever the page changes height, a step revealing or a list opening after a click, read by
+   a ResizeObserver on the page's root. Before, it was sized only on show, so a page that grew after a
+   click stayed clipped inside its frame and scrolled.
+   The height read is the root's own, not its scroll height, which never reads less than the frame it
+   sits in, so a short screen would keep whatever height its frame started at. A root or body of h-full
+   height (Slate's) is as tall as the frame and never grows with its content, so both are given an
+   automatic height and a minimum of none, and report their content instead.
+   A page can still hold an area as tall as its frame (a min-height: 100vh under a header), which grows
+   each time the frame does, so sizing the frame to it again on every resize grew it for ever. So the
+   page is read again at once at the height just set, and a resize it then reports is that same
+   picture, already answered, and is left alone; only a page that changed since is sized again. Such a
+   page keeps the part its own frame height added scrolled inside the frame, as it would in a window. */
+function drSize(frame) {
+  if (DR_HEIGHT || !drReady(frame)) return;
+  drWatch(frame);
+  var root = frame.contentDocument.documentElement;
+  var tall = Math.ceil(root.getBoundingClientRect().height);
+  var last = frame.drSettled;
+  if (last && last.frame === frame.style.height && last.page === tall) return;
+  frame.style.height = tall + "px";
+  frame.drSettled = { frame: frame.style.height, page: Math.ceil(root.getBoundingClientRect().height) };
+}
+/* Once per loaded page, shown or hidden, before its picture is read: every option's root and body are
+   changed alike, so two options drawing the same thing still read as the same picture (#1512). The
+   observer is the frame's own window's, which is told of its own document's layout, and is kept on the
+   frame so it lives as long as the frame does. */
+function drWatch(frame) {
+  var doc = frame.contentDocument;
+  if (DR_HEIGHT || !doc || !doc.documentElement || frame.drWatching === doc) return;
+  frame.drWatching = doc;
+  [doc.documentElement, doc.body].forEach(function (node) {
+    if (!node) return;
+    node.style.setProperty("height", "auto", "important");
+    node.style.setProperty("min-height", "0", "important");
+  });
+  var Watch = frame.contentWindow && frame.contentWindow.ResizeObserver;
+  if (Watch) { frame.drWatcher = new Watch(function () { drSize(frame); }); frame.drWatcher.observe(doc.documentElement); }
+}
+/* Told only once its builder has run, through the frame's DR_FRAME.tell. Until then a frame shown is
+   owed the call and its load makes it, so an option is told once each time it is shown, never while
+   it is hidden. */
+function drTell(frame) {
+  var report = drReady(frame) && frame.contentWindow && frame.contentWindow.DR_FRAME;
+  frame.drOwed = !frame.hidden && !(report && report.tell);
+  if (report && report.tell) report.tell();
+}
+/* What an option draws, for telling two options apart. Its whole document, not only its slot: a round
+   set on the page root (the theme, the spacing) or in a stylesheet the builder adds draws different
+   pictures around identical slots, and the slot alone called them the same (claude-config#1512). So:
+   the document's markup with its scripts left out, since they carry each option's own variant and
+   always differ; what no markup holds, a canvas's pixels and a field's value; and the live rules of
+   every stylesheet, which a builder can change without touching the markup. A rendered picture cannot
+   be read from inside the page, so this is markup, and two documents alike in all of it draw alike. */
+function drPicture(doc, key) {
+  var copy = doc.documentElement.cloneNode(true);
+  Array.prototype.forEach.call(copy.querySelectorAll("script"), function (s) { s.remove(); });
+  var parts = [copy.outerHTML];
+  Array.prototype.forEach.call(doc.querySelectorAll("canvas, input, textarea, select"), function (node) {
+    /* One that cannot be read is never taken as alike, so it can never make two pictures the same. */
+    try { parts.push(node.tagName === "CANVAS" ? node.toDataURL() : node.type === "checkbox" || node.type === "radio" ? String(node.checked) : node.value); } catch (err) { parts.push("unread in " + key); }
+  });
+  Array.prototype.slice.call(doc.styleSheets).concat(doc.adoptedStyleSheets || []).forEach(function (sheet) {
+    var rules;
+    try { rules = Array.prototype.map.call(sheet.cssRules, function (r) { return r.cssText; }).join("\n"); } catch (err) { rules = "unread in " + key; }
+    parts.push((sheet.disabled ? "off " : "on ") + rules);
+  });
+  return parts.join("\n");
+}
+function drLoaded(frame, variant) {
+  var doc = frame.contentDocument;
+  var report = (frame.contentWindow && frame.contentWindow.DR_FRAME) || { built: false, why: "its frame never ran the builder" };
+  drWatch(frame);
+  /* An option shown while its frame was loading: the page's said is the banner its switch would have
+     used. It is always set by then, since a frame loads only once the page's first switch puts it on
+     the stage; the throw is left loud all the same if it is not. */
+  try {
+    if (frame.drOwed) {
+      try { drTell(frame); } catch (err) { if (DR_SAID) DR_SAID(variant, err); else throw err; }
+    }
+  } finally {
+    drSize(frame);
+  }
+  if (Object.prototype.hasOwnProperty.call(DR_SEEN, variant.key)) return;
+  var slot = doc && doc.getElementById(DR_SLOT);
+  DR_SEEN[variant.key] = { name: variant.name, report: report, noSlot: !!report.noSlot || (report.built && !slot), drawn: report.built && slot ? drPicture(doc, variant.key) : null };
+  if (Object.keys(DR_SEEN).length === Object.keys(DR_OPTION_VARIANTS).length) drVerdict();
+}
+function drVerdict() {
+  var said = [];
+  var marks = {};
+  Object.keys(DR_SEEN).forEach(function (key) {
+    var seen = DR_SEEN[key];
+    if (seen.noSlot) {
+      said.push(seen.name + " has nowhere to draw: its captured chrome holds no element #" + DR_SLOT + ", so nothing of the round is on it. Capture the chrome again, or name its slot.");
+      return;
+    }
+    if (!seen.report.built) {
+      said.push("The builder threw when it drew " + seen.name + ": " + seen.report.why + ". That option is empty.");
+      return;
+    }
+    if (Object.prototype.hasOwnProperty.call(marks, seen.drawn)) {
+      said.push(marks[seen.drawn] + " and " + seen.name + " draw the same picture. That is what a round whose options do not differ looks like. Check the builder actually reads its argument before reading anything into this round.");
+    } else {
+      marks[seen.drawn] = seen.name;
+    }
+  });
+  var page = document.querySelector(".dr-frame");
+  said.forEach(function (text) {
+    var strip = document.createElement("p");
+    strip.className = "dr-sameness";
+    strip.textContent = text;
+    page.insertBefore(strip, page.firstChild);
+  });
+}
+/* A key pressed inside an option's frame comes here, so the arrows and jump keys work wherever the
+   focus is; the frame already left alone a key the design took or one typed into a field. */
+window.addEventListener("message", function (event) {
+  if (event.data && typeof event.data.drKey === "string") {
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: event.data.drKey, bubbles: true }));
+  }
+});
+
+</script>
+<script>
+/* Everything this page needs is INSIDE this scope, and nothing it declares reaches the
+   page's top level.
+
+   The builder is a second top level script in this same page, so a global here is a
+   global the project can collide with. It did: on 2026-09-10 a project declaring var
+   stage and var tabs and its own function el took over this page's tab strip and stage,
+   show() threw on tabs.children at every press, and the stage kept whatever was already
+   on it. Every option then drew the identical screen, which is exactly what a round whose
+   options do not differ looks like, so nothing refused and the round read as a real
+   finding about the design (claude-config#355).
+
+   Same remedy as the chrome's CSS namespace, for the same reason: a project must not be
+   able to reach this by accident. buildScreen is still read from the top level, because
+   that is the one name this page and the builder agree on by contract. */
+(function () {
+  "use strict";
+
+  var VARIANTS = [
+  {
+    "key": "1",
+    "name": "Leads with what failed",
+    "why": "What failed first, then what was lost, the error as it came back, and the command to run.",
+    "message": {
+      "text": "*Nightly export failed* at the copy step of <https://example.com/runs/41|run 41>.\n\u2022 3 files were not written\n\u2022 the queue is paused until the export is retried\n```\nexit 2: no space left on device\n  at step copy (orders.csv)\n```\nFree space on the volume, then run `retry.sh`. The steps are in <https://example.com/runbook|the runbook>."
+    }
+  },
+  {
+    "key": "2",
+    "name": "Leads with what to do",
+    "why": "The command first, for whoever is on call, then why it is needed and what it puts right.",
+    "message": {
+      "text": "*Free space on the export volume, then run* `retry.sh`.\nThe nightly export stopped at the copy step of <https://example.com/runs/41|run 41> with no space left on device.\n\u2022 3 files were not written\n\u2022 the queue is paused until the export is retried"
+    }
+  },
+  {
+    "key": "3",
+    "name": "One line",
+    "why": "The shortest wording that still says what failed and where to look.",
+    "message": {
+      "text": "*Nightly export failed*: no space left on the export volume, 3 files not written. <https://example.com/runs/41|Open run 41>"
+    }
+  }
+];
+  /* With a captured chrome every option is an iframe, and an iframe taken out of the page reloads
+     when it is put back, losing its scroll and anything clicked open. So those options all stay in
+     the stage, one shown at a time (claude-config#1364). */
+  var KEEP_ALL = true;
+
+  function el(tag, cls, text) {
+    var node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  }
+
+  var frame = document.querySelector(".dr-frame");
+  var tabs = document.getElementById("dr-tabs");
+  var readout = document.getElementById("dr-readout");
+  var stage = document.getElementById("dr-stage");
+  var caption = document.querySelector(".dr-scale");
+  var current = 0;
+  var built = [];
+  var hookSaid = false;
+  var shown = null;
+  /* The screen showing is fitted again whenever the window changes the stage's width or the screen
+     changes its own size, as a captured page's frame does once it has loaded and is sized to its page. */
+  var watch = typeof ResizeObserver === "function" ? new ResizeObserver(function () { fit(); }) : null;
+  if (watch) watch.observe(stage);
+  else window.addEventListener("resize", function () { fit(); });
+
+  /* The holder a screen is drawn in, made the first time it is asked for: the holder sits on the stage
+     and takes the screen's size as drawn, and the box inside it is the one scaled (claude-config#1499). */
+  function holdOf(node) {
+    var inner = node.parentNode;
+    if (inner && inner.className === "dr-scaled") return inner.parentNode;
+    var hold = el("div", "dr-fit");
+    inner = el("div", "dr-scaled");
+    inner.append(node);
+    hold.append(inner);
+    if (watch) watch.observe(inner);
+    return hold;
+  }
+
+  /* The screen showing, drawn whole: at its own size when the stage has room for it, and otherwise
+     scaled to the stage's width with its true width and the percentage said above the stage, so a
+     scaled option can never be mistaken for one drawn at its own size. Never cut off, and never
+     scrolled sideways, since the part cut off or scrolled away is so often the part being judged. */
+  function fit() {
+    if (!shown) return;
+    var inner = shown.firstElementChild;
+    var pad = getComputedStyle(stage);
+    var room = stage.clientWidth - parseFloat(pad.paddingLeft) - parseFloat(pad.paddingRight);
+    var wide = inner.offsetWidth;
+    var scale = wide > room && room > 0 ? room / wide : 1;
+    inner.style.transform = scale < 1 ? "scale(" + scale + ")" : "";
+    shown.style.width = scale < 1 ? wide * scale + "px" : "";
+    shown.style.height = scale < 1 ? inner.offsetHeight * scale + "px" : "";
+    caption.textContent = scale < 1 ? "Shown at " + Math.floor(scale * 100) + "% of its true " + wide + "px width." : "";
+    caption.hidden = scale === 1;
+  }
+
+  function show(index) {
+    current = (index + VARIANTS.length) % VARIANTS.length;
+    var variant = VARIANTS[current];
+    Array.prototype.forEach.call(tabs.children, function (button, position) {
+      button.setAttribute("aria-pressed", String(position === current));
+    });
+    var lines = [el("h2", null, variant.name), el("p", null, variant.why)];
+    if (variant.measured) lines.push(el("p", "dr-measured", variant.measured));
+    readout.replaceChildren.apply(readout, lines);
+    /* The picture drawn at load, not a fresh one. See drawAll below: the builder is asked
+       for each option exactly once, and the same element is moved onto the stage every
+       time that option is chosen. The fallback covers the one case where drawAll could not
+       finish, so a page whose builder threw is still usable rather than blank. */
+    var incoming = built[current] || buildScreen(variant);
+    shown = holdOf(incoming);
+    var kept = [];
+    if (KEEP_ALL) {
+      built[current] = incoming;
+      built.forEach(function (node, position) {
+        if (!node) return;
+        var hold = holdOf(node);
+        if (hold.parentNode !== stage) stage.append(hold);
+        hold.hidden = node.hidden = position !== current;
+      });
+    } else {
+      var outgoing = stage.firstElementChild;
+      kept = outgoing ? scrolled(outgoing) : [];
+      stage.replaceChildren(shown);
+    }
+    /* A browser resets the scroll of an element taken out of the document, so every scrolling
+       region came back at the top on a switch, and a round about anything below the fold could not
+       be compared in place (claude-config#1206). The positions the outgoing screen was scrolled to
+       are put on the incoming one's regions, matched by where each sits in the screen, so options
+       are compared at the same place by default and no builder has to ask for it. */
+    kept.forEach(function (at) {
+      var region = nodeAt(shown, at.path);
+      if (region) {
+        region.scrollTop = at.top;
+        region.scrollLeft = at.left;
+      }
+    });
+    /* The builder is told which option is on the stage (claude-config#1206). Every option is built
+       once at load, so a builder keeping one global redraw function ends up holding the LAST option
+       built, and a click in the one showing redrew another off the stage. screenShown is read from
+       the top level, as buildScreen is. One that throws leaves the screen looking finished while
+       the redraw it asked for never happened, so the first throw is said on the page, as a
+       throwing buildScreen is, and the switch itself goes on (lessons review of #1206). The third
+       argument says a throw that comes later, for a builder told only once the option can be: a
+       captured page's, inside an option's frame still loading (claude-config#1522). */
+    if (typeof screenShown === "function") {
+      try {
+        screenShown(variant, incoming, hookThrew);
+      } catch (err) {
+        hookThrew(variant, err);
+      }
+    }
+    fit();
+  }
+
+  function hookThrew(variant, err) {
+    if (hookSaid) return;
+    hookSaid = true;
+    warn("The builder's screenShown threw when " + variant.name + " was shown: "
+         + String(err && err.message ? err.message : err) + ". Whatever it redraws after a "
+         + "switch did not happen, so the screen showing may not be this option's.");
+  }
+
+  /* Every element in a screen that is scrolled away from its start, each named by its path from
+     the screen (the child index at every level). The path, not its order among the regions that
+     overflow, is what matches one option's region to another's: every option is drawn by the one
+     builder, while an option whose list is short has one fewer overflowing region, which would
+     shift every later one onto the wrong partner (lessons review of #1206). */
+  function scrolled(root) {
+    var all = [root].concat(Array.prototype.slice.call(root.querySelectorAll("*")));
+    return all.filter(function (node) {
+      return node.scrollTop || node.scrollLeft;
+    }).map(function (node) {
+      return { path: pathOf(root, node), top: node.scrollTop, left: node.scrollLeft };
+    });
+  }
+  function pathOf(root, node) {
+    var path = [];
+    for (var at = node; at !== root; at = at.parentElement) {
+      path.unshift(Array.prototype.indexOf.call(at.parentElement.children, at));
+    }
+    return path;
+  }
+  function nodeAt(root, path) {
+    var at = root;
+    for (var i = 0; at && i < path.length; i++) at = at.children[path[i]];
+    return at || null;
+  }
+
+  /* Draw every option once, keep the pictures, and say whether any two are the same.
+
+     ONE call per option for the life of the page, which is fewer than this page used to
+     make: show() rebuilt on every press, so walking back and forth redrew each option
+     again and again. That matters for a builder that does anything besides return an
+     element, such as touching the page itself or starting a fetch, because the extra work
+     would happen far away from anything that would explain it (claude-config#357). The
+     contract is that buildScreen is a function of its argument; this makes the cost of
+     breaking it a fixed one rather than one that grows with how long somebody looks.
+
+     What it gives up, and it is worth stating: a builder that reads the window size draws
+     once and no longer refreshes on the next press. A design round is a comparison at one
+     size, and the pictures staying identical between presses is the property being
+     compared, so that is the right way round.
+
+     The sameness answer falls out of the same pass. Two options rendering the same markup
+     are either a collision between this page and the builder or a round whose options do
+     not differ, and both are worth saying out loud rather than handing somebody a page
+     that looks finished.
+
+     A builder that THROWS is a third answer with its own sentence, because a check that
+     could not run must never read as a check that passed. */
+  function drawAll() {
+    var seen = {};
+    var clashes = [];
+    for (var i = 0; i < VARIANTS.length; i++) {
+      var node;
+      try {
+        node = buildScreen(VARIANTS[i]);
+      } catch (err) {
+        return { ran: false, why: String(err && err.message ? err.message : err) };
+      }
+      built[i] = node;
+      var probe = document.createElement("div");
+      probe.appendChild(node);
+      var mark = probe.innerHTML;
+      if (Object.prototype.hasOwnProperty.call(seen, mark)) {
+        clashes.push(VARIANTS[seen[mark]].name + " and " + VARIANTS[i].name);
+      } else {
+        seen[mark] = i;
+      }
+    }
+    return { ran: true, clashes: clashes };
+  }
+
+  function warn(text) {
+    var strip = el("p", "dr-sameness", text);
+    frame.insertBefore(strip, frame.firstChild);
+  }
+
+  var verdict = drawAll();
+  if (!verdict.ran) {
+    warn("Whether these options draw the same picture could not be checked, because the "
+         + "builder threw when it was asked to draw one on its own: " + verdict.why
+         + ". Read the options against each other yourself before reading anything into "
+         + "this round.");
+  } else if (verdict.clashes.length) {
+    warn(verdict.clashes.join(", ") + " draw the same picture. That is what a round whose "
+         + "options do not differ looks like, and it is also what it looks like when the "
+         + "builder and this page collide over a name. Check the builder actually reads "
+         + "its argument before reading anything into this round.");
+  }
+
+  VARIANTS.forEach(function (variant, index) {
+    var button = el("button", "dr-tab");
+    button.type = "button";
+    button.setAttribute("aria-pressed", "false");
+    button.append(el("span", "dr-badge", variant.key), el("span", null, variant.name));
+    button.addEventListener("click", function () { show(index); });
+    tabs.append(button);
+  });
+
+  /* The listener has to stay on the document: nothing on this page is focusable, so
+     scoping it to the frame would stop the arrow keys working at all. What it does
+     instead is YIELD, because the document is the last surface this page shares with the
+     project and the project's screen is the thing being judged (claude-config#356, L452).
+
+     Two ways to lose the key, and both are the project winning on purpose:
+
+       the project CLAIMED it. Its own listener is registered first, because its script
+         runs first, so it sees the key first. If it called preventDefault, that key is
+         spoken for and this page must not also act on it.
+
+       the key was typed INTO the design. A design carrying a text field would otherwise
+         have every "1" and "2" jump tabs while somebody types in it, which is the key
+         being stolen rather than shared (L596). */
+  document.addEventListener("keydown", function (event) {
+    if (event.metaKey || event.ctrlKey || event.altKey) return;
+    if (event.defaultPrevented) return;
+    var target = event.target;
+    if (target && (target.isContentEditable
+        || /^(INPUT|TEXTAREA|SELECT|OPTION)$/.test(target.tagName || ""))) return;
+    if (event.key === "ArrowRight") { show(current + 1); event.preventDefault(); return; }
+    if (event.key === "ArrowLeft") { show(current - 1); event.preventDefault(); return; }
+    for (var i = 0; i < VARIANTS.length; i++) {
+      if (VARIANTS[i].key === event.key.toLowerCase()) { show(i); event.preventDefault(); return; }
+    }
+  });
+
+  show(0);
+})();
+</script>
+</body>
+</html>

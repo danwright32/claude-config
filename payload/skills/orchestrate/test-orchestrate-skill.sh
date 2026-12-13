@@ -130,10 +130,15 @@ check "#3173 agent rules keep a refusal that names no such route final" "$(has "
 check "#3173 agent rules say the run under the wrapper is a call of its own, after only a cd" "$(has "$RULES" 'in a call of its own, with the path it names as the first word of that command and nothing before it but a cd')"
 check "#3173 agent rules say nothing follows the wrapped command in that call" "$(has "$RULES" 'nothing after that command but its output sent to a file (no pipe, no second command, no second line)')"
 check "#3173 agent rules say a filter or a second step goes inside the wrapped command" "$(has "$RULES" 'A filter or a second step goes inside the wrapped command')"
-# On 2026-11-16 two builders decided area check holds on commands their briefs did not cover, and
-# the auto mode safety check refused what followed, so the exception for a resent hold is bounded.
-check "#3028 only a hold the brief lets the agent decide is resent" "$(has "$RULES" 'a hold your brief lets you decide')"
+# A call is resent only after a hold the agent may decide; any other hold is reported like a refusal.
+check "#3028 only a hold that is the agent's to decide is resent" "$(has "$RULES" 'A hold that is yours to decide, you decide')"
 check "#3028 a hold the brief does not cover is reported, not decided" "$(has "$RULES" 'is not yours to decide: stop and report it like any other refusal')"
+# An agent that reads a hold as a refusal hands back with its work unfinished, and the area check can
+# hold a resent command again under a new id, so the rules say whose a hold is and that both are its own.
+check "#4339 agent rules say a hold is not a refusal" "$(has "$RULES" 'The first is a hold, which is not a refusal')"
+check "#4339 agent rules make an area check hold on a command the agent's own to answer" "$(has "$RULES" 'An area check hold, on an edit or a command, is yours to answer')"
+check "#4339 agent rules answer a second hold of the resent call the same way" "$(has "$RULES" 'answer a new hold on the resent call, under a new id, the same way')"
+check "#4339 agent rules hand back a hold that should be restructured, naming it" "$(has "$RULES" 'hand back naming the hold')"
 
 # claude-config#3390: measured on 2026-11-21, of 1,102 builder runs that made a commit, 11 loaded
 # the skill the test first rule named, while 509 wrote a test, ran it and saw it fail before the
@@ -176,7 +181,10 @@ check "#3095 the tabs_context_mcp prohibition carries the one exception" "$(has 
 # item. Each check matches a phrase only that rule writes, so a later trim cannot drop one in silence.
 check "#3542 agent rules forbid the lessons review's read key" "$(has "$RULES" "Never use the lessons review's read key")"
 check "#3542 agent rules say a finding judged not real is handed back and the push waits" "$(has "$RULES" 'hand it back, and the push waits')"
-check "#3542 agent rules read the load before a push against the brief's limit" "$(has "$RULES" 'run `uptime` before each push')"
+# The load is read by whoever pushes. The session pushes and a builder does not, so the rule lives
+# in the skill's push step and not in the agent rules.
+check "#3542 the skill reads the load before a push against the run's limit" "$(has "$SKILL" 'run `uptime` before each push')"
+check "#4358 agent rules no longer tell a builder to read the load before a push it does not make" "$(grep -F -q -- 'run `uptime` before each push' "$RULES" && echo 'agent rules still read the load before a push' || echo ok)"
 check "#3542 agent rules run only the brief's suites, one at a time, on a quiet Mac" "$(has "$RULES" 'unless your brief says the Mac must stay quiet')"
 check "#3542 agent rules leave an hour long count to the main session" "$(has "$RULES" 'An hour long count')"
 check "#3542 agent rules let an agent decide an area check hold, never by restructure" "$(has "$RULES" 'never `restructure`')"
@@ -293,7 +301,22 @@ check "#3804 the skill says a branch or pull request holds a session that is not
 check "#3804 the skill says no command lets a session that is not the claimant through" "$(holds "$claiming" 'no command of this script lets it through' 'no word that nothing lets another session through')"
 check "#3804 Finish says what a NOT RELEASED answer means" "$(holds "$finish" '`NOT RELEASED`' 'Finish does not say what a NOT RELEASED answer means')"
 check "#3804 Finish never takes a claim over to clear it" "$(holds "$finish" '`takeover` is never part of finishing' 'Finish does not say takeover is never part of finishing')"
+# claude-config#4515: a claim's short name matches nothing ListAgents prints, so a peer messaged the
+# wrong session. The skill passes this session's ListAgents ref to the claim, says why a script
+# cannot read it, and keeps the session's name and title off the public issue.
+check "#4515 the claim command passes this session's ListAgents ref" "$(holds "$claiming" 'claim-issue.sh claim <owner/repo> <issue number> <branch> <ref>' 'no ref in the claim command')"
+check "#4515 the skill says where the ref is read" "$(holds "$claiming" 'the hex digits in brackets on the first line `ListAgents` prints' 'no word of where the ref comes from')"
+check "#4515 the skill says a script cannot read the ref for itself" "$(holds "$claiming" 'A script cannot read the ref for itself' 'no word of why the ref is passed in')"
+check "#4515 the skill keeps the session's name and title off the issue" "$(holds "$claiming" "never the session's name or title" 'no word that the title stays off the public issue')"
+check "#4515 the skill says what a claim with no ref tells a peer" "$(holds "$claiming" 'so a peer comments on the issue instead' 'no word of a claim with no ref')"
 check "#3804 the skill says a take over ends this session's own claim on that branch with it" "$(holds "$claiming" "this session's own claim on that branch, if it has one, ends with it" 'no word that a take over ends the caller own claim on the branch too')"
+# claude-config#4754: a session can build one issue on more than one branch. The skill says each
+# branch is claimed before its builder starts, that only a claim call adds a branch, and that a
+# release ends one branch's claim.
+check "#4754 the skill says each branch of one issue is claimed before its builder" "$(holds "$claiming" 'claims each branch before that branch'"'"'s builder is dispatched' 'no word of claiming each branch of one issue')"
+check "#4754 the skill says the second claim adds the branch to the session's claim" "$(holds "$claiming" 'answers `CLAIMED` and adds the branch to the session'"'"'s claim' 'no word that a second claim adds its branch')"
+check "#4754 the skill says a branch joins only by its own claim call" "$(holds "$claiming" 'A branch joins only by its own `claim` call, never from its name' 'no word that a branch never joins from its name')"
+check "#4754 the skill says a release ends one branch's claim" "$(holds "$claiming" '`release` names one branch and ends that branch'"'"'s claim alone' 'no word that a release ends one branch alone')"
 check "#3317 the board states include held by" "$(holds "$(section "## 4. While agents run")" '`held by <who>`' 'no held by state')"
 check "#3317 Finish releases claims left standing" "$(holds "$finish" 'claim-issue.sh release' 'Finish does not release claims')"
 check "#3317 the script the skill names is there and executable" "$([ -x "$DIR/claim-issue.sh" ] && echo ok || echo "$DIR/claim-issue.sh missing or not executable")"
@@ -317,10 +340,52 @@ check "#4180 the skill says what nobody at the prompt means, in the bigger is be
 check "#4180 with nobody at the prompt the item is dispatched once" "$(holds "$twice" 'is dispatched once, to build the version asked for' 'nobody at the prompt is not said to mean one dispatch')"
 check "#4180 the skill names the rule an agent works under, in the bigger is better skill's words" "$(holds "$twice" '"Agents propose, you pick"' 'the agents case is not named')"
 check "#4180 a brief has a named part for the picked version" "$(holds "$briefs" '8. For a `build` item only: the picked version, under the heading `PICKED VERSION`' 'section 3 has no part for the picked version')"
-check "#4180 the picked version part names the claim as the builder's first call" "$(holds "$briefs" 'mcp__bigger-is-better__claim' 'the picked version part does not name the claim')"
-check "#4180 agent rules: a builder claims before its first change" "$(has "$RULES" 'Before your first change, call `mcp__bigger-is-better__claim`')"
+check "#4180 the picked version part names the claim the builder makes" "$(holds "$briefs" 'mcp__bigger-is-better__claim' 'the picked version part does not name the claim')"
+check "#4180 agent rules: a builder claims before its first change" "$(has "$RULES" 'before your first change, call `mcp__bigger-is-better__claim`')"
+# claude-config#4722: the guard places a claim by the checkout its path is in, so a claim made
+# before the worktree's folder is on disk was kept for the main checkout. The builder claims once
+# the worktree is made, names its folder, and sends the claim again after the one refusal that
+# says the path is not on disk yet.
+check "#4722 agent rules: a builder claims once its worktree is made" "$(has "$RULES" 'Once your worktree is made, and before your first change, call `mcp__bigger-is-better__claim`')"
+check "#4722 agent rules: the claim's path is the worktree's folder" "$(has "$RULES" 'and `path`, your worktree'"'"'s folder')"
+check "#4722 agent rules: a claim refused for a path not on disk is sent again once the worktree is made" "$(has "$RULES" 'A refusal that says the path is not on disk yet is not a refusal of the job: make the worktree, then send the claim again with its folder as the path')"
+check "#4722 agent rules: any other refused claim still means hand back" "$(has "$RULES" 'If the claim is refused for any other reason, build nothing and hand back both versions')"
+check "#4722 the skill says the builder claims once its worktree is made" "$(holds "$twice" 'the builder claims under that record once its worktree is made' 'the two step dispatch does not say the claim follows the worktree')"
+check "#4722 the skill no longer calls the claim the builder's first call" "$(grep -q -F 'first call' <<< "$twice$briefs" && echo 'the skill still says first call' || echo ok)"
+check "#4722 the picked version part hands the builder the claim in that order" "$(holds "$briefs" 'Once your worktree is made, and before your first change, call `mcp__bigger-is-better__claim` with issue <number> and your worktree'"'"'s folder as the path.' 'the picked version part does not put the worktree before the claim')"
 check "#4180 agent rules: a refused claim means build nothing and hand back both versions" "$(has "$RULES" 'build nothing and hand back both versions')"
 check "#4180 agent rules: a builder builds the picked version and no other" "$(has "$RULES" 'Build that version and no other')"
+# claude-config#4185: the guard refuses a first change made with no pass, so the looser rule of
+# #4180 (a brief with no picked version part meant no claim, and the builder built as briefed) is
+# gone. Every builder claims, a brief with no picked version part stops its builder, a build item
+# has an issue before its builder starts, and one investigating agent may hand back several items,
+# each picked on its own.
+HEAD_FILE="${ORCHESTRATE_BUILDER_HEAD:-$DIR/builder-type-head.md}"
+check "#4185 agent rules: every builder claims, whatever its brief says" "$(has "$RULES" 'Every builder claims, whatever its brief says')"
+check "#4185 agent rules: a brief with no picked version part means build nothing and hand back" "$(has "$RULES" 'Where your brief has no `PICKED VERSION` part, or the part names no issue to claim under, build nothing and hand back the same way')"
+check "#4185 agent rules no longer tell a builder to make no claim" "$(grep -q -F 'make no claim' "$RULES" && echo 'agent rules still say to make no claim' || echo ok)"
+check "#4185 agent rules say what a builder does where the guard is not loaded in its session" "$(has "$RULES" 'the guard is not loaded in your session and no claim can be made')"
+check "#4185 the builder type's head carries the strict rule" "$(has "$HEAD_FILE" 'A brief with no `PICKED VERSION` part, or a claim refused for any reason but a path not on disk yet (make the worktree and claim again), means you change no file and hand back both versions of the job, whatever else the brief says')"
+# The head and the agent rules say one thing of a claim refused for a path not on disk yet: it is
+# no refusal of the job, and the claim is sent again once the worktree is made.
+check "#4722 agent rules: a claim refused for a path not on disk yet is no refusal of the job" "$(has "$RULES" 'A refusal that says the path is not on disk yet is not a refusal of the job: make the worktree, then send the claim again')"
+check "#4722 the builder type's head sends a claim refused for a path not on disk yet again, as the agent rules do" "$(has "$HEAD_FILE" 'a path not on disk yet (make the worktree and claim again)')"
+check "#4722 the builder type's head no longer calls every refused claim a refused job" "$(grep -q -F 'or a claim the guard refuses, means you change no file' "$HEAD_FILE" && echo 'the head still stops a builder at any refused claim' || echo ok)"
+check "#4185 the builder type's head points at the agent rules for the claim" "$(has "$HEAD_FILE" 'claim the version your brief'"'"'s `PICKED VERSION` part names with `mcp__bigger-is-better__claim`')"
+check "#4185 the skill no longer sends a builder with no dispatch recorded" "$(grep -q -i -F 'no dispatch is recorded' <<< "$twice$briefs" && echo 'the skill still has a builder sent with no dispatch recorded' || echo ok)"
+check "#4185 the skill no longer has a builder make no claim" "$(grep -q -i -e 'makes no claim' -e 'make no claim' <<< "$twice$briefs" && echo 'the skill still has a builder that makes no claim' || echo ok)"
+check "#4185 the skill says no builder is sent without a dispatch record" "$(holds "$twice" 'no builder is sent without one' 'the two step dispatch does not say every builder has a dispatch record')"
+check "#4185 a build item has an issue before its builder starts" "$(holds "$twice" 'A build item always has a GitHub issue before its builder starts' 'no step that files an issue first')"
+# The words the dispatch tool refuses an item with no issue in have one home, the guard's own code.
+file_first="file an issue for the item first"
+check "#4185 the guard refuses a dispatch that names no issue in words that say to file one first" "$(grep -q -F -- "$file_first" "$DIR/../../mods/bigger-is-better/hooks/agents.ts" 2>/dev/null && echo ok || echo "no '$file_first' in the bigger is better mod's hooks/agents.ts")"
+check "#4185 the skill says what the dispatch tool tells a session that names no issue" "$(holds "$twice" "$file_first" 'the skill does not give the words a dispatch with no issue is refused in')"
+check "#4185 one investigating agent may hand back several small items of one repository" "$(holds "$twice" 'One investigating agent may hand back both versions for several small items of one repository' 'no word of one agent investigating several items')"
+check "#4185 each of those items gets its own offer and its own picker" "$(holds "$twice" 'Each item then gets its own offer and its own picker' 'no one picker per item rule')"
+check "#4185 a pick on one item passes no builder of another" "$(holds "$twice" 'a pick on one item passes no builder of another' 'no word that a pick on one item passes no builder of another')"
+check "#4185 with nobody at the prompt the dispatch is recorded under the release" "$(holds "$twice" 'record the dispatch under `released`' 'nobody at the prompt is not dispatched under the release route')"
+check "#4185 away mode at the prompt releases nothing until scope modes takes it from Dan alone" "$(holds "$twice" 'releases nothing until scope modes takes that switch from Dan alone (claude-config#5019)' 'no word of away mode at the prompt')"
+check "#4185 every build brief carries the picked version part and its claim line" "$(holds "$briefs" 'Every `build` brief carries this part and its claim line' 'section 3 does not say every build brief carries the part')"
 # The reviewer branch's shape has one home, the guard's own constant. The brief spells the same.
 shape="$(sed -n "s/^export const REVIEWER_BRANCH_SHAPE = '\(.*\)'\$/\1/p" "$DIR/../../mods/bigger-is-better/hooks/agents.ts" 2>/dev/null)"
 check "#4180 the guard holds the shape of a reviewer's branch" "$([ -n "$shape" ] && echo ok || echo "no REVIEWER_BRANCH_SHAPE in the bigger is better mod's hooks/agents.ts")"
@@ -334,19 +399,26 @@ checks_heading='### Reading a pull request'"'"'s checks after every push'
 checks_rule="$(section "$checks_heading")"
 reports="$(section "## 5. When an agent reports")"
 check "#4011 the skill holds the section on reading checks exactly once" "$([ "$(grep -c -x -F -- "$checks_heading" "$SKILL" 2>/dev/null)" = "1" ] && echo ok || echo "the section is missing or repeated")"
-check "#4011 a step of section 5 reads the checks of the head the agent pushed" "$(holds "$reports" 'Read the checks of the head the agent pushed' 'section 5 has no step reading the pushed head checks')"
+check "#4011 a step of section 5 reads the checks of the head the session pushed" "$(holds "$reports" 'Read the checks of the head you pushed' 'section 5 has no step reading the pushed head checks')"
 check "#4011 the step reads them again after every later push, a fix round's included" "$(holds "$reports" "again after every later push to the pull request, each fix round's push included" 'section 5 does not read the checks after every push')"
 # No pipeline: grep stops at its own first match, and the line number is cut off in the shell.
-check_step="$(grep -n -m 1 -F 'Read the checks of the head the agent pushed' <<< "$reports")"
+check_step="$(grep -n -m 1 -F 'Read the checks of the head you pushed' <<< "$reports")"
 check_step="${check_step%%:*}"
-review_step_n="$(grep -n -m 1 -F 'Review the full diff against the item' <<< "$reports")"
+review_step_n="$(grep -n -m 1 -F 'Review the full diff of the local branch' <<< "$reports")"
 review_step_n="${review_step_n%%:*}"
-check "#4011 the checks are read before the diff is reviewed and findings go back" "$([ -n "$check_step" ] && [ -n "$review_step_n" ] && [ "$check_step" -lt "$review_step_n" ] && echo ok || echo "checks step line '${check_step}', review step line '${review_step_n}'")"
-check "#4011 the review step sends a failing check back among the problems" "$(holds "$reports" 'a failing check among them' 'the review step does not send a failing check back')"
+open_step_n="$(grep -n -m 1 -F 'Open the pull request yourself' <<< "$reports")"
+open_step_n="${open_step_n%%:*}"
+# The review comes before the first push because a fix pushed after the opening starts every check
+# again. The checks are still read once the pull request is open, and the two checks after this one
+# hold that a failing check goes back as a must fix and that its fix is reviewed.
+check "#4358 the diff is reviewed before the pull request opens, and the checks are read once it is open" "$([ -n "$check_step" ] && [ -n "$review_step_n" ] && [ -n "$open_step_n" ] && [ "$review_step_n" -lt "$open_step_n" ] && [ "$open_step_n" -lt "$check_step" ] && echo ok || echo "review step line '${review_step_n}', opening step line '${open_step_n}', checks step line '${check_step}'")"
+check "#4011 a failing check goes back to the agent as a must fix" "$(holds "$reports" 'A failing check goes back to the same agent as a must fix' 'section 5 does not send a failing check back')"
+check "#4358 the fix for a failing check is reviewed before it is pushed" "$(holds "$reports" 'its fix is reviewed as step 2 says before you push it' 'section 5 pushes the fix for a failing check unreviewed')"
+check "#4358 the review step has the agent commit again without pushing" "$(holds "$reports" 'it commits again without pushing' 'the review step does not say the agent commits without pushing')"
 check "#4011 the section says why: the push gates run only a share of the suites" "$(holds "$checks_rule" 'The push gates on the Mac run only a share of the suites' 'no reason given')"
 check "#4011 the section says gh pr checks names no commit" "$(holds "$checks_rule" '`gh pr checks <n>` names no commit' 'no word that gh pr checks names no commit')"
 check "#4011 the section reads the head and its checks in one answer" "$(holds "$checks_rule" 'gh pr view <n> --repo <owner/repo> --json headRefOid,mergeable,statusCheckRollup' 'no one call reading the head with its checks')"
-check "#4011 an answer about another head says nothing about the pushed one" "$(holds "$checks_rule" 'When `headRefOid` is not the commit the agent reported pushing' 'no comparison of the head with the pushed commit')"
+check "#4011 an answer about another head says nothing about the pushed one" "$(holds "$checks_rule" 'When `headRefOid` is not the commit you pushed' 'no comparison of the head with the pushed commit')"
 check "#4011 a check still running is not green" "$(holds "$checks_rule" 'A check still queued or running is not green' 'no word that a running check is not green')"
 check "#4011 a head with no checks at all is not green" "$(holds "$checks_rule" 'a head with no checks at all is not green either' 'no word that no checks is not green')"
 check "#4011 the wait never uses gh's own watch loop" "$(holds "$checks_rule" "never with gh's own \`--watch\`" 'no word against the watch loop')"

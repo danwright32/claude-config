@@ -456,14 +456,18 @@ for c in "repeat 1 ( cd $FEAT; ./ship.sh )" "for x (1) ( cd $FEAT && ./ship.sh )
 done
 nomerge "$FEAT" "repeat 1 ( cd $OWN; ./quiet.sh )" "a script that merges nothing, run after a cd in a group behind repeat"
 nomerge "$OWN" "repeat 1 ( cd $FEAT; git status ); ./quiet.sh" "a script that merges nothing, run after a group behind repeat that holds a cd"
-# The reader itself: asked for the merge gates' reading it reads through the words, and not asked
-# it reads each as the command's own name, which is what every other caller of it is answered.
+# The reader itself: asked for the merge gates' reading it reads through every word, asked for
+# nothing it reads through the modifiers and leaves `repeat` and the short forms as names
+# (claude-config#4526), and asked for names it reads each modifier as the command's own name.
 out="$(python3 "$WORK/zsh-words.py" "$HOOK_DIR/lib/shell-words.py" past 2>&1)"
 if [ "$out" = "['gh pr merge 7', 'git push', 'gh pr view 7', './ship.sh'] ['/x', '/x', '/x', '/x', None, None] ['{ true ', '} always ', '{ git status ', '}'] ['-', 'builtin', 'nocorrect', 'noglob', 'repeat']" ]; then pass
 else fail "the reader, asked for the merge gates' reading, did not read through zsh's words in front of a command: $out"; fi
 out="$(python3 "$WORK/zsh-words.py" "$HOOK_DIR/lib/shell-words.py" name 2>&1)"
+if [ "$out" = "['gh pr merge 7', 'repeat 2 git push', 'for x (1) gh pr view 7', './ship.sh'] ['/x', '/x', None, None, None, None] ['{ true } always { git status }'] ['-', 'builtin', 'nocorrect', 'noglob']" ]; then pass
+else fail "the reader, asked for nothing, did not read through the modifiers alone: $out"; fi
+out="$(python3 "$WORK/zsh-words.py" "$HOOK_DIR/lib/shell-words.py" names 2>&1)"
 if [ "$out" = "['noglob gh pr merge 7', 'repeat 2 git push', 'for x (1) gh pr view 7', '- ./ship.sh'] [None, None, None, None, None, None] ['{ true } always { git status }'] []" ]; then pass
-else fail "the reader, not asked for the merge gates' reading, read through zsh's words in front of a command: $out"; fi
+else fail "the reader, asked for the modifiers as names, read through zsh's words in front of a command: $out"; fi
 # Which modifiers leave a cd behind them moving the shell is zsh's own answer, written out here
 # for every word of the reader's list: handed `true; WORD cd /usr; pwd`, zsh prints /usr for the
 # words marked moves and not for the others. So a word dropped from the ones the reader reads a cd

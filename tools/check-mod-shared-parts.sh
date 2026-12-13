@@ -122,6 +122,12 @@
 #             call's own arguments off by hand (a line         eight mods did it by hand in twelve places,
 #             naming both agentId and consent: a destructure   so a key the engine added had to be learned
 #             or a list of the keys)                            by every copy). One key read alone passes.
+#   api-merge                                                   apiMerges(api) and namesApiMerge(text) from
+#             reading a merge sent through GitHub's API by     the copy of hooks/apimerge.ts kept at
+#             hand: a pull request's merge address in a        hooks/mod-kit/apimerge.ts (#4788: so scope
+#             pattern (pulls\/...\/merge), or the merging      modes' overnight judge and the bigger is
+#             mutation's name (mergePullRequest)               better guard's merge hold read a merge
+#                                                               sent through the API one way)
 #   unanswered-read                                             askedTwice from the copy of hooks/reask.ts
 #             reading by hand that a call to another mod's     kept at hooks/mod-kit/reask.ts (#3673: which
 #             noun went unanswered: a pattern written in       failure is asked again, how often in one
@@ -280,6 +286,9 @@ PARTS=(
   # both agentId and consent, as every copy did (a destructure, or a list of the keys). Reading one key
   # alone, such as whether a call came from a subagent, is another question and passes.
   "engine-keys|agentId.*consent|consent.*agentId|toolArgs (a key it takes off that is wanted, such as tool_use_id, read from the event itself) from the copy of hooks/toolargs.ts kept at hooks/mod-kit/toolargs.ts"
+  # #4788: a merge sent through GitHub's API read by hand, by the spellings scope-modes used: a
+  # pull request's merge address in a pattern (pulls\/...\/merge), or the merging mutation's name.
+  "api-merge|mergePullRequest|pulls\\\\/[^ ]*\\\\/merge|apiMerges(api) and namesApiMerge(text) from the copy of hooks/apimerge.ts kept at hooks/mod-kit/apimerge.ts"
 )
 
 n=0

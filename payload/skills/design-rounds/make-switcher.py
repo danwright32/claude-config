@@ -32,8 +32,12 @@ The spec, with paths resolved against the spec file's own directory:
       "fixture":     "fixture.json",              optional, the data, as window.DESIGN_FIXTURE
       "screen":      "terminal",                  optional, a shared screen from screens/, or the
                                                   kind of a screen with no product page around it:
-                                                  "email", "document" or "new-product"
+                                                  "email", "document", "new-product" or "slack"
       "width":       600,                         the width a kind is drawn at, with a kind only
+      "project":     "/path/to/the/checkout",     with "slack" only: the project whose CLAUDE.md
+                                                  records the app that posts (slack_app.py)
+      "app":         "Harbor Alerts",             with "slack" only, where that project records
+                                                  more than one app: the one that posts
       "variants": [
         {"key": "1", "name": "Espresso",
          "why": "what this option is testing",
@@ -54,9 +58,16 @@ one of the kinds below.
 A SCREEN WITH NO PRODUCT PAGE AROUND IT (Dan, 2026-10-20, claude-config#1393: "allow named kinds"): an
 email, a document (a PDF, an invoice export) or a new product whose page does not exist yet names its
 kind in "screen" and the width it is drawn at in "width". Each option is then its own document holding
-the round's drawing alone, at that width, and the page says the kind in one plain line. Those three and
-no other: an unknown kind is refused naming the allowed ones, and a kind named beside a captured chrome
+the round's drawing alone, at that width, and the page says the kind in one plain line. The kinds no_page_kinds()
+lists and no other: an unknown kind is refused naming the allowed ones, and a kind named beside a captured chrome
 is refused rather than either winning, since each says the other is wrong.
+
+A MESSAGE CODE POSTS TO SLACK is a named kind (claude-config#3971), "screen":
+"slack", and the one kind that ships its own drawing: screens/slack.js and slack.css go in each
+option's document ahead of the round's builder, which hands SlackMock.channel the payload the code
+sends and states nothing about how Slack looks. One tab per message or per wording. The sender is the
+app that really posts, read from the CLAUDE.md of the checkout the spec names in "project"; a project
+that records none gets a stand in, and the page says so.
 
 buildScreen(variant) receives the whole variant object and returns one element:
 the entire screen, chrome included (the slot's content, with a captured chrome). Every option goes through that one function
@@ -777,6 +788,13 @@ def main(argv):
                  'give the width it is drawn at as "width": <pixels>' % kind)
         chrome = chrome_frame.no_page(kind)
         chrome["width"] = width
+        if kind == "slack":
+            # The one kind that ships its own drawing (claude-config#3971): it goes ahead of the builder
+            # in each option's document, told who the project's own CLAUDE.md says posts.
+            try:
+                screen_script += chrome_frame.slack_sender(chrome, spec, base)
+            except chrome_frame.ChromeError as err:
+                fail(str(err))
     elif screen_script:
         if spec.get("chrome") is not None:
             fail('the spec asks for the shared screen "%s", which is its chrome, and names a captured '

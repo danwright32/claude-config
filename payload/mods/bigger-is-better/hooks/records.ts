@@ -18,6 +18,7 @@ import type { EngineInterface } from 'claude-code'
 import type {} from '../types/index.d.ts'
 import { GUARD_SAID, MOD } from './feature.ts'
 import { errorText } from './mod-kit/skew.ts'
+import { FolderGone, started } from './programs.ts'
 
 /** The variable that moves every record file, for a test or a proof run. The engine needs a variable's name written out where it is read, so overrideOf below spells this same name as a literal. */
 export const DIR_ENV = 'CLAUDE_BIGGER_IS_BETTER_DIR'
@@ -103,6 +104,33 @@ export const READ_SCRIPT = 'if [ -e "$1" ]; then cat "$1"; fi'
 
 /** The call that prints `file` in `dir`. */
 export const readArgv = (dir: string, file: string): string[] => ['/bin/sh', '-c', READ_SCRIPT, MOD, `${dir}/${file}`]
+
+/**
+ * Prints each session among $2 onward that an events file in the folder $1 holds a line of, one to
+ * a line, the files moved aside by a rotation included. A session counts only where a line is its
+ * own, named at the head of the line as lineOf writes it, never where another session's line
+ * names it further in. The file being written to is read first, since a session at work has a
+ * line there. A file that cannot be read fails the call: a session whose lines were not read must
+ * never pass for one that wrote none. Each session is a word of letters, digits and dashes.
+ */
+export const SEEN_SCRIPT = [
+  'd=$1; shift',
+  'for s in "$@"; do',
+  '  for f in "$d/events.jsonl" "$d"/rotated/*.events.jsonl; do',
+  '    [ -f "$f" ] || continue',
+  '    grep -q -e "^{\\"v\\":[0-9]*,\\"kind\\":\\"[^\\"]*\\",\\"at\\":\\"[^\\"]*\\",\\"session\\":\\"$s\\"" "$f"; rc=$?',
+  '    if [ "$rc" -eq 0 ]; then printf "%s\\n" "$s"; break; fi',
+  '    if [ "$rc" -ne 1 ]; then echo "$f could not be read" >&2; exit 1; fi',
+  '  done',
+  'done',
+  'exit 0',
+].join('\n')
+
+/** The call that prints which of `sessions` the events files in `dir` hold a line of. */
+export const seenArgv = (dir: string, sessions: readonly string[]): string[] => ['/bin/sh', '-c', SEEN_SCRIPT, MOD, dir, ...sessions]
+
+/** How a session is named where it is handed to a shell call: a word of letters, digits and dashes. */
+export const SESSION_WORD = /^[A-Za-z0-9-]{1,100}$/
 
 export type Lines = { lines: Record<string, unknown>[]; unread: number }
 
@@ -190,8 +218,148 @@ async function lineFor($: EngineInterface, kind: string, rest: Record<string, un
 
 async function append($: EngineInterface, file: string, record: Record<string, unknown>) {
   const { dir } = await folderOf($)
-  const r = await $.process.run(appendArgv(dir, file), { stdin: JSON.stringify(record) + '\n', timeoutMs: APPEND_MS })
+  const { r } = await started($, appendArgv(dir, file), { stdin: JSON.stringify(record) + '\n', timeoutMs: APPEND_MS })
   if (r.exitCode !== 0) throw new Error(`the record could not be written: ${firstLine(r.stderr) || `exit ${r.exitCode}`}`)
+}
+
+/** The folder, inside the records folder, of the pages that explain offers. */
+export const PAGES = 'pages'
+/**
+ * The script that writes one page whole, handed on stdin, over any page already there. The page
+ * is written beside its place and moved in, so a reader never finds half of one.
+ */
+export const PAGE_SCRIPT = 'mkdir -p "$1" && cat > "$2.new" && mv "$2.new" "$2"'
+/** The call that writes the page explaining offer `id` in `dir`. Its last word is where the page is. */
+export const pageArgv = (dir: string, id: string): string[] => ['/bin/sh', '-c', PAGE_SCRIPT, MOD, `${dir}/${PAGES}`, `${dir}/${PAGES}/${id}.html`]
+
+/**
+ * Writes the page that explains offer `id`, whole, and answers where it is. It throws when the page
+ * could not be written: a page that is not there is never named as one that is.
+ */
+export async function writePage($: EngineInterface, id: string, html: string): Promise<string> {
+  const { dir } = await folderOf($)
+  const argv = pageArgv(dir, id)
+  const { r } = await started($, argv, { stdin: html, timeoutMs: APPEND_MS })
+  if (r.exitCode !== 0) throw new Error(`the page could not be written: ${firstLine(r.stderr) || `exit ${r.exitCode}`}`)
+  return argv[argv.length - 1] as string
+}
+/** The folder the pages are kept in, as writePage names it. Throws where the records folder cannot be had. */
+export async function pagesFolder($: EngineInterface): Promise<string> {
+  const { dir } = await folderOf($)
+  return `${dir}/${PAGES}`
+}
+/** What the read of a page exits with where no file is at the page's place. */
+export const PAGE_ABSENT = 66
+/** What the read of a page exits with where the file holds more bytes than the read was handed as the most. */
+export const PAGE_OVER = 67
+/**
+ * Prints a page whole. Where no file is at its place it prints nothing and exits with its second
+ * word, so a page that is not there is told from one that is there and empty. Its third word is one
+ * more than the most bytes the file may hold: it reads no further into the file than that, and
+ * where the file reaches it, it prints nothing and exits with its fourth word. So what it prints is
+ * bounded by the call, whatever stands at the page's place.
+ */
+export const PAGE_READ_SCRIPT = 'if [ -e "$1" ]; then [ "$(($(head -c "$3" "$1" | wc -c)))" -lt "$3" ] || exit "$4"; head -c "$3" "$1"; else exit "$2"; fi'
+/** The call that prints the page explaining offer `id` in `dir`, where the file holds no more than `most` bytes. */
+export const pageReadArgv = (dir: string, id: string, most: number): string[] => ['/bin/sh', '-c', PAGE_READ_SCRIPT, MOD, `${dir}/${PAGES}/${id}.html`, String(PAGE_ABSENT), String(most + 1), String(PAGE_OVER)]
+/**
+ * The most bytes a file holding `page` can be. A page is written as UTF-8, which takes no more than
+ * three bytes for each unit of a string's length, so no file over this is that page.
+ */
+export const pageMost = (page: string): number => page.length * 3
+/** What readPage answers for a file of more bytes than the page it was read for can be: that most, in bytes. */
+export type PageOver = { over: number }
+/**
+ * The file at the place of the page that explains offer `id`, read for `page`, the page the guard
+ * draws for that offer: its text as it stands now, undefined where no file is there, or how many
+ * bytes it holds more than where it is larger than `page` can be. It throws when the file cannot be
+ * read, or when a file no larger than `page` can be is still more than one call hands back.
+ */
+export async function readPage($: EngineInterface, id: string, page: string): Promise<string | undefined | PageOver> {
+  const { dir } = await folderOf($)
+  return readFor($, pageReadArgv(dir, id, pageMost(page)), pageMost(page))
+}
+async function readFor($: EngineInterface, argv: string[], most: number): Promise<string | undefined | PageOver> {
+  const { r } = await started($, argv, { timeoutMs: READ_MS })
+  if (r.exitCode === PAGE_ABSENT) return undefined
+  if (r.exitCode === PAGE_OVER) return { over: most }
+  if (r.exitCode !== 0) throw new Error(`the page could not be read: ${firstLine(r.stderr) || `exit ${r.exitCode}`}`)
+  if (r.isStdoutTruncated) throw new Error('the page holds more than could be read whole')
+  return r.stdout
+}
+/** The call that prints the file at `path`, wherever it is, where it holds no more than `most` bytes: the read of a page, of a copy of one. */
+export const copyReadArgv = (path: string, most: number): string[] => ['/bin/sh', '-c', PAGE_READ_SCRIPT, MOD, path, String(PAGE_ABSENT), String(most + 1), String(PAGE_OVER)]
+/** A file anywhere, read for `page` as readPage reads the file at a page's place, and answered the same three ways. `path` is a full path. */
+export async function readCopy($: EngineInterface, path: string, page: string): Promise<string | undefined | PageOver> {
+  return readFor($, copyReadArgv(path, pageMost(page)), pageMost(page))
+}
+
+/**
+ * Prints each meta tag of a file that names a mark, one a line, with the file's line ends read as
+ * spaces: from the tag's opening through the mark and up to 200 bytes on, which reaches the end of
+ * the tag a page of the guard's is marked with (grep on macOS takes no count over 255). A tag is
+ * found however it is written: in capitals, far into its attributes, split over lines. That is the
+ * reading page.ts's markedFor makes of a text, so a file and a text that hold the same bytes are
+ * read as marked or not alike; tests/page-programs.fixture.ts holds both to the same cases. It
+ * reads a file of any size and any bytes, prints nothing for a file that names no mark, fails for
+ * a file it cannot read, and exits with its second word where no file is at the path. Its third
+ * word is the mark, which must be plain letters and dashes.
+ */
+export const MARKS_SCRIPT =
+  'if [ ! -f "$1" ]; then exit "$2"; fi; if [ ! -r "$1" ]; then echo "the file cannot be read" >&2; exit 2; fi; LC_ALL=C tr "\\n" " " < "$1" | LC_ALL=C grep -a -o -i "<meta[^A-Za-z0-9_>][^>]*$3[^>]\\{0,200\\}>\\{0,1\\}" || [ "$?" -eq 1 ]'
+/** The call that prints where the file at `path` names `mark`. */
+export const marksArgv = (path: string, mark: string): string[] => ['/bin/sh', '-c', MARKS_SCRIPT, MOD, path, String(PAGE_ABSENT), mark]
+/**
+ * Each meta tag of the file at `path` that names `mark`, as MARKS_SCRIPT prints them: an empty
+ * text for a file that names none, and undefined where no file is there. `path` is a full path. A
+ * file that names the mark more often than one call hands back is answered with what came back:
+ * it is marked, which is all a caller reads of a print that was cut. Throws when the file cannot
+ * be searched.
+ */
+export async function marksIn($: EngineInterface, path: string, mark: string): Promise<string | undefined> {
+  const { r } = await started($, marksArgv(path, mark), { timeoutMs: READ_MS })
+  if (r.exitCode === PAGE_ABSENT) return undefined
+  if (r.exitCode !== 0) throw new Error(`the file could not be searched for the guard's mark: ${firstLine(r.stderr) || `exit ${r.exitCode}`}`)
+  return r.stdout
+}
+
+/** A full path with its empty parts, its dots and its steps back taken out. */
+export const plain = (path: string): string => {
+  const parts: string[] = []
+  for (const part of path.split('/')) {
+    if (part === '' || part === '.') continue
+    if (part === '..') parts.pop()
+    else parts.push(part)
+  }
+  return `/${parts.join('/')}`
+}
+// A full path with its empty parts and its dots taken out and every step back left in: a step back
+// from a link leads to where the link points, which only the disk knows.
+const tidy = (path: string): string => `/${path.split('/').filter(part => part !== '' && part !== '.').join('/')}`
+/**
+ * Prints where each path handed as a word really is, one a line. A last name that is a link is
+ * followed, no more than 40 times, and the folder it is in is entered as the disk has it, so a link
+ * or a step back anywhere in the path leads where the system would take a program that opens it. A
+ * file that is not there in a folder that is prints where it would be. A path whose folder cannot
+ * be entered is printed as it was handed over. Each word is a full path with no empty part.
+ */
+export const REAL_SCRIPT =
+  'for p do n=0; while [ -L "$p" ] && [ "$n" -lt 40 ]; do t=$(readlink "$p") || break; case $t in /*) p=$t ;; *) p=${p%/*}/$t ;; esac; n=$((n + 1)); done; d=${p%/*}; [ -n "$d" ] || d=/; r=$(cd -P "$d" 2>/dev/null && pwd -P) && p=${r%/}/${p##*/}; printf "%s\\n" "$p"; done'
+/** The call that prints where each of `paths` really is. */
+export const realArgv = (paths: readonly string[]): string[] => ['/bin/sh', '-c', REAL_SCRIPT, MOD, ...paths.map(tidy)]
+/**
+ * Where each of `paths` really is, in their order, as REAL_SCRIPT finds it: with every link
+ * followed and every step back taken from where it leads, and then made plain. Each is a full
+ * path. Throws when the read fails, or answers with another count of lines than it was handed
+ * paths (a name with a line end in it).
+ */
+export async function realPaths($: EngineInterface, paths: readonly string[]): Promise<string[]> {
+  if (paths.length === 0) return []
+  const { r } = await started($, realArgv(paths), { timeoutMs: READ_MS })
+  if (r.exitCode !== 0) throw new Error(`where the files of the call really are could not be read: ${firstLine(r.stderr) || `exit ${r.exitCode}`}`)
+  const lines = r.stdout.split('\n').slice(0, -1)
+  if (r.isStdoutTruncated || lines.length !== paths.length) throw new Error('where the files of the call really are could not be read: the read answered for another count of paths than it was handed')
+  return lines.map(plain)
 }
 
 /**
@@ -201,10 +369,25 @@ async function append($: EngineInterface, file: string, record: Record<string, u
  */
 export async function readRecords($: EngineInterface, file: string): Promise<Lines> {
   const { dir } = await folderOf($)
-  const r = await $.process.run(readArgv(dir, file), { timeoutMs: READ_MS })
+  const { r } = await started($, readArgv(dir, file), { timeoutMs: READ_MS })
   if (r.exitCode !== 0) throw new Error(`${file} could not be read: ${firstLine(r.stderr) || `exit ${r.exitCode}`}`)
   if (r.isStdoutTruncated) throw new Error(`${file} holds more than could be read whole`)
   return linesIn(r.stdout)
+}
+
+/**
+ * Which of `sessions` have a line of their own in the events file, the files a rotation moved
+ * aside included. It throws when a file cannot be read, and for a session that is no SESSION_WORD.
+ */
+export async function sessionsSeen($: EngineInterface, sessions: readonly string[]): Promise<Set<string>> {
+  if (sessions.length === 0) return new Set()
+  const odd = sessions.find(s => !SESSION_WORD.test(s))
+  if (odd !== undefined) throw new Error(`a session is named ${JSON.stringify(odd).slice(0, 60)}, which is no session's id`)
+  const { dir } = await folderOf($)
+  const { r } = await started($, seenArgv(dir, sessions), { timeoutMs: READ_MS })
+  if (r.exitCode !== 0) throw new Error(`${EVENTS} could not be searched: ${firstLine(r.stderr) || `exit ${r.exitCode}`}`)
+  if (r.isStdoutTruncated) throw new Error(`the search of ${EVENTS} printed more than could be read whole`)
+  return new Set(r.stdout.split('\n').filter(Boolean))
 }
 
 // The errors file's line for one failure, by a write of its own. Never throws. It answers the
@@ -223,6 +406,22 @@ async function keepError($: EngineInterface, doing: string, error: string): Prom
     }
     return `the error could not be kept in ${where} either${why === error ? ', for the same reason' : ` (${why})`}`
   }
+}
+
+/**
+ * One line of the errors file that keeps, beside a failure to read a stored value, the value itself
+ * in `replaced`, for a caller about to write over it. It answers the words saying where it went.
+ * Throws where the line is not written, and says nothing itself: the caller then writes nothing
+ * over the value.
+ */
+export async function errorKept($: EngineInterface, doing: string, error: string, replaced: unknown): Promise<string> {
+  await append($, ERRORS, await lineFor($, 'error', { doing, error, replaced }))
+  return `it is kept in ${await errorsShown($)}`
+}
+
+/** The errors file as Dan reads its path. */
+export async function errorsShown($: EngineInterface): Promise<string> {
+  return `${await shownOf($)}/${ERRORS}`
 }
 
 /**
@@ -278,15 +477,79 @@ async function tooOld($: EngineInterface, err: TooOld): Promise<string> {
   return said
 }
 
+const goneToldRef = { plugin: 'bigger-is-better', key: 'goneTold' } as const
+
+const GONE_MAX = 200
+/**
+ * The folders a kept list of gone folders holds for this session. A list is kept as the session's
+ * id and its folders, like the release above, so one a past session left counts for nothing.
+ */
+const goneThisSession =(kept: unknown, session: string): string[] => {
+  const x = typeof kept === 'object' && kept !== null ? (kept as { session?: unknown; folders?: unknown }) : {}
+  return x.session === session && Array.isArray(x.folders) ? x.folders.filter((f): f is string => typeof f === 'string') : []
+}
+
+/** A kept list of gone folders: read with its version, and written only at the version read. */
+export type GoneList = {
+  read: () => Promise<{ value: unknown; version: number }>
+  write: (kept: { session: string; folders: string[] }, version: number) => Promise<{ isSet: boolean }>
+}
+
+const GONE_TRIES = 3
+
+/**
+ * Whether `folder` is new this session to a kept list of gone folders, which then holds it. A
+ * write refused at its version says only that it did not land: another call wrote the list first,
+ * or the state would not take the write. So the list is read again, and the folder counts as
+ * already there only where the list holds it. Throws where no write lands in GONE_TRIES tries, so
+ * a folder nobody noted is never taken for one already told.
+ */
+export async function newlyGone(list: GoneList, session: string, folder: string): Promise<boolean> {
+  for (let tries = 0; tries < GONE_TRIES; tries++) {
+    const held = await list.read()
+    const folders = goneThisSession(held.value, session)
+    if (folders.includes(folder)) return false
+    if ((await list.write({ session, folders: [...folders, folder].slice(-GONE_MAX) }, held.version)).isSet) return true
+  }
+  throw new Error('the state did not take the note of it')
+}
+
+// Whether this is the first telling in this session that `folder` is gone. Told again where that
+// cannot be read or written.
+async function firstGone($: EngineInterface, folder: string): Promise<boolean> {
+  try {
+    const told: GoneList = { read: () => $.state.get(goneToldRef), write: (kept, version) => $.state.set(goneToldRef, kept, { ifVersion: version }) }
+    return await newlyGone(told, await $.session.id(), folder)
+  } catch {
+    return true
+  }
+}
+
+// A folder a program was to run in that is gone: kept in the errors file every time, and said once
+// a session for that folder, since it stays gone however often it is met. Never throws.
+async function goneSaid($: EngineInterface, doing: string, so: string, err: FolderGone): Promise<string> {
+  const where = await keepError($, doing, err.message)
+  const said = `${GUARD_SAID} could not ${doing}: the folder ${err.folder} it runs ${err.program} in is gone, so ${so}. This is said once a session for that folder; ${where}.`
+  if (!(await firstGone($, err.folder))) return said
+  try {
+    await $.ui.log(said)
+  } catch {
+    // Nothing more can be said.
+  }
+  return said
+}
+
 /**
  * The mod's own failure: kept in the errors file and said to Dan, every time it happens and never
  * once a session, since a guard that broke on the second job is as broken as on the first. `doing`
  * completes "could not", and `so` says what that means. Each step is caught on its own, so nothing
- * here can reach the call. It answers the line it said. One failure is said once a session
- * instead, in a line of its own: a Claude Code too old for what was asked of it (`TooOld`).
+ * here can reach the call. It answers the line it said. Two failures are said once a session
+ * instead, each in a line of its own: a Claude Code too old for what was asked of it (`TooOld`),
+ * and a folder a program was to run in that is gone (`FolderGone`), once for each folder.
  */
 export async function failed($: EngineInterface, doing: string, so: string, err: unknown): Promise<string> {
   if (err instanceof TooOld) return tooOld($, err)
+  if (err instanceof FolderGone) return goneSaid($, doing, so, err)
   let error = 'a failure that could not be read'
   try {
     error = msg(err)
@@ -304,11 +567,39 @@ export async function failed($: EngineInterface, doing: string, so: string, err:
 }
 
 /**
+ * One thing a line says its write took the place of:
+ *
+ *   pass      a live pass written over: its kind, the offer where it was a claim, and the issue
+ *             where the write is one of a cover's
+ *   unread    a pass the guard kept that did not read as one, written over or removed for a claim
+ *             under Dan's pick: why it did not read, and the issue as above
+ *   pick      a bigger pick whose job is offered again, by its offer
+ *   dispatch  a dispatch written over, by the route it recorded
+ *   result    a result written over, by the label it was recorded with
+ */
+export type Replaced =
+  | { what: 'pass'; kind: string; offer?: string; issue?: number }
+  | { what: 'unread'; why: string; issue?: number }
+  | { what: 'pick'; offer: string }
+  | { what: 'dispatch'; route: string }
+  | { what: 'result'; label: string }
+
+/**
+ * What a line holds beside its kind. A line that says something was replaced says it as a list
+ * under `replaced`, and nothing else is taken under that name, so a reader of the files meets one
+ * shape whichever tool wrote the line.
+ */
+export type LineRest = Record<string, unknown> & { replaced?: readonly Replaced[] }
+
+/** The `replaced` field of a line: the list where it holds anything, and no field where it holds nothing. */
+export const replacedSaid = (list: readonly Replaced[]): { replaced?: readonly Replaced[] } => (list.length ? { replaced: list } : {})
+
+/**
  * One line appended to `file`, and whether it was written. A line whose write fails is a failure
  * of its own, said through `failed` with `doing` and `so`: whatever the line was about stands.
  * Never throws.
  */
-export async function logged($: EngineInterface, file: string, kind: string, rest: Record<string, unknown>, doing: string, so: string): Promise<boolean> {
+export async function logged($: EngineInterface, file: string, kind: string, rest: LineRest, doing: string, so: string): Promise<boolean> {
   try {
     await append($, file, await lineFor($, kind, rest))
     return true
@@ -318,13 +609,13 @@ export async function logged($: EngineInterface, file: string, kind: string, res
   }
 }
 /** One line appended to the events file: what the mod did that is no decision. Never throws. */
-export async function event($: EngineInterface, kind: string, rest: Record<string, unknown>): Promise<void> {
+export async function event($: EngineInterface, kind: string, rest: LineRest): Promise<void> {
   await logged($, EVENTS, kind, rest, `write its ${kind} line`, `the line is missing from ${EVENTS} and nothing else changed`)
 }
 
 async function rotate($: EngineInterface) {
   const { dir } = await folderOf($)
-  const r = await $.process.run(rotateArgv(dir, rotationStamp(await $.clock.now(), await $.session.id())), { timeoutMs: ROTATE_MS })
+  const { r } = await started($, rotateArgv(dir, rotationStamp(await $.clock.now(), await $.session.id())), { timeoutMs: ROTATE_MS })
   if (r.exitCode !== 0) throw new Error(firstLine(r.stderr) || `the rotation exited ${r.exitCode}`)
 }
 

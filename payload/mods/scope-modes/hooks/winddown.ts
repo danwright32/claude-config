@@ -1,6 +1,7 @@
 import type { ModKitGh, ModKitWrites } from '../.claude-plugin/types/mod-kit/index.d.ts'
 import type { ScopeModesLeftAsIs, ScopeModesLeftBranch, ScopeModesLeftClosed, ScopeModesLeftOpen } from '../types/index.d.ts'
 import { EDITORS, type Cmd } from './nobuild.ts'
+import { choiceFor, leftByChoice } from './mod-kit/leftasis.ts'
 
 // Winding down (#616). Finished means the PR merged, the is it live mod's card for it saying Live
 // or no deploy step recorded (#687), the worktree and branch cleaned, and the issue closed. Until then the turn end is refused. Fixing
@@ -38,9 +39,9 @@ export type LeftAsIs = ScopeModesLeftAsIs
 /** Whether an answer was about a PR closed without merging, told by its own field (#1033). */
 export const isLeftClosed = (d: LeftAsIs): d is LeftClosed => 'closed' in d && d.closed === true
 
-/** Dan's choice about this PR, by repository (in any case) and number, or undefined when he made none. */
-export const choiceFor = (all: readonly LeftAsIs[], repo: string, number: number): LeftAsIs | undefined =>
-  all.find(d => d.number === number && d.repo.toLowerCase() === repo.toLowerCase())
+// Which choice is about a PR, and whether it leaves that PR as it is, are mod-kit's (#4197): the
+// Goal accomplished box asks the same two questions of the same record.
+export { choiceFor, leftByChoice }
 
 /** Dan's own answer that a branch stays as it is (#1074): never deleted here, its worktree kept. */
 export type LeftBranch = ScopeModesLeftBranch
@@ -546,19 +547,6 @@ export function settledByDan(r: Reading): boolean {
 }
 
 /**
- * The one rule for whether a PR, in the state and at the head it was read at, is left as it is on
- * Dan's choice `d`. settledByDan asks it of a reading, and the finish check of the reading it kept from
- * an earlier check (#2433), so the two never disagree (L261).
- */
-export const leftByChoice = (pr: { state: string; head?: string }, d: LeftAsIs | undefined): boolean => {
-  if (!d) return false
-  // Left closed on a pick of his whose picker named another number (#3779) only once GitHub has
-  // said that number is no PR, which takes it off the record, and never on one not kept as his choice.
-  if (isLeftClosed(d)) return pr.state === 'CLOSED' && !d.unless?.length && !d.notKept
-  return pr.state === 'OPEN' && !!pr.head && pr.head === d.head
-}
-
-/**
  * Whether Dan's answer to leave this branch as it is (#1074) settled anything in this reading: less is
  * outstanding with it than without it. Only then is the branch said to be left as it is by his choice.
  */
@@ -588,9 +576,11 @@ export const mergeRunOf = (h: ModKitGh | undefined, moved = false): MergeRun | u
 }
 
 const MOVES_FOLDER = new Set(['cd', 'pushd'])
+/** Whether a command line changes folder, after which the repository a command of it runs in cannot be told. */
+export const movesFolder = (cmds: readonly Pick<Cmd, 'words'>[]): boolean => cmds.some(c => MOVES_FOLDER.has(c.words[0] ?? ''))
 /** The merge runs one command line starts, from mod-kit's reading of each of its commands. */
 export const mergeRunsIn = (cmds: readonly Pick<Cmd, 'words' | 'mergeHelper'>[]): MergeRun[] => {
-  const moved = cmds.some(c => MOVES_FOLDER.has(c.words[0] ?? ''))
+  const moved = movesFolder(cmds)
   return cmds.flatMap(c => {
     const run = mergeRunOf(c.mergeHelper, moved)
     return run ? [run] : []

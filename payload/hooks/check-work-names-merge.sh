@@ -103,7 +103,7 @@ parsed=$(ps_parse_payload "$payload" raw) \
 command="${parsed%%$'\x1f'*}"
 cwd="${parsed#*$'\x1f'}"
 
-mt_runs_merge "$command" "$cwd" || exit 0
+mt_runs_merge "$command" "$cwd" "$payload" || exit 0
 
 deny() {
   jq -nc --arg reason "$1" '{
@@ -307,7 +307,9 @@ printf '%s' "$view" | jq -j '
 wn_clock_catch_up
 repos_budget=$(( READ_DEADLINE + 12 - SECONDS ))
 [ "$repos_budget" -ge 3 ] || deny "$WHAT: $BUDGET_SPENT: the work repository list, which the messages are checked against, had no time left to be read."
-findings=$(WORK_NAMES_REPOS_BUDGET_SECONDS="$repos_budget" python3 "$SCANNER" --texts0-from "$STREAM" --work-repos 2>&1); scan_rc=$?
+# --posted-to: the pull request's own repository, whose name its messages carry. The scanner leaves
+# that name out only where the work MacBook's own project list alone gave it (claude-config#4852).
+findings=$(WORK_NAMES_REPOS_BUDGET_SECONDS="$repos_budget" python3 "$SCANNER" --texts0-from "$STREAM" --work-repos --posted-to "$api_slug" 2>&1); scan_rc=$?
 case "$scan_rc" in
   0) exit 0 ;;
   1) ;;

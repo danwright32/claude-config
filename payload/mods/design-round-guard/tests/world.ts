@@ -208,6 +208,9 @@ export const world = (engine: Engine, on: On, init: Init = {}) => {
     // JSON), and a question with no answer there is noted in `unanswered` and fails as git does.
     // While set, every git process the guard or the branch reader runs is answered from it alone.
     real?: { says: Record<string, { code: number; out: string; err: string }>; unanswered: string[] }
+    // #4591: told each time the guard asks the engine for the time or anything of the disk, by the
+    // noun asked. Between two such calls the guard runs plain code, which holds the hooks worker.
+    engineCall?: (noun: string) => void
   } = { storeGetFails: false, storeSetFails: false, settingsRefuse: false }
   // Each time the guard asked design_file.py whether a text is sealed: how it ran it, and the text.
   const sealChecks: { argv: string[]; stdin: string }[] = []
@@ -232,7 +235,17 @@ export const world = (engine: Engine, on: On, init: Init = {}) => {
   // Every line the guard writes to its log, and where to (#2288).
   const logged: { text: string; to?: string }[] = []
   const at ={ cwd: init.cwd ?? '/w/slate', session: 's1' }
-  const clock = mock.clock(on, { now: T0 })
+  // The mock clock's hooks, each telling `ctl.engineCall` before it answers.
+  const heard = ((name: string, ...rest: unknown[]) => {
+    const hook = rest[rest.length - 1] as (...a: unknown[]) => unknown
+    const told = (...a: unknown[]) => {
+      ctl.engineCall?.(name)
+      return hook(...a)
+    }
+    Object.defineProperty(told, 'length', { value: hook.length })
+    return (on as unknown as (name: string, ...rest: unknown[]) => unknown)(name, ...rest.slice(0, -1), told)
+  }) as On
+  const clock = mock.clock(heard, { now: T0 })
   on('env.get', ($, e) => ({ value: e.name === 'HOME' ? HOME : init.env?.[e.name] }) as never)
   on('session.cwd', () => ({ value: at.cwd }) as never)
   on('session.id', () => ({ value: at.session }) as never)
@@ -414,6 +427,7 @@ export const world = (engine: Engine, on: On, init: Init = {}) => {
     attempted = () => resolve('read attempted')
   })
   on('fs.exists', ($, e) => {
+    ctl.engineCall?.('fs.exists')
     if (ctl.existsFails) throw new Error(`EIO: ${e.path}`)
     return { value: files[e.path] !== undefined || isOther(e.path) || Object.keys(files).some(f => f.startsWith(`${e.path}/`)) } as never
   })
@@ -427,6 +441,7 @@ export const world = (engine: Engine, on: On, init: Init = {}) => {
   })
   // A folder's entries: the files the test put directly in it (#1275, a mod's hooks folder).
   on('fs.list', ($, e) => {
+    ctl.engineCall?.('fs.list')
     if (ctl.listFails) throw new Error(`EACCES: ${e.path}`)
     const dir = `${e.path.replace(/\/$/, '')}/`
     const names = Object.keys(files).filter(f => f.startsWith(dir) && !f.slice(dir.length).includes('/'))
@@ -440,6 +455,7 @@ export const world = (engine: Engine, on: On, init: Init = {}) => {
     } as never
   })
   on('fs.read', async ($, e) => {
+    ctl.engineCall?.('fs.read')
     reads.push(e.path)
     if (isOther(e.path)) {
       opened.push(e.path)
