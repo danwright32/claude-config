@@ -769,8 +769,9 @@ described_payload() {
 }
 GH_READ='gh api "repos/o/r/milestones?state=open&per_page=100"'
 # A payload holding no screen word leaves having started nothing but the read of its input. The
-# trace shows a command run inside a substitution two levels deep.
-nested="$(cd "$WORK" && printf '%s' "$(described_payload "$GH_READ" "Find the open milestone")" | env -u CLAUDE_HOME HOME="$EMPTY_HOME" bash -x "$HOOK" 2>&1 >/dev/null | grep '^++' | tr '\n' ';')"
+# trace shows a command run inside a substitution two levels deep. BASH_ENV is unset because a
+# recorded run points it at lib/gh-call-record.sh, whose own trap lines would show in the trace.
+nested="$(cd "$WORK" && printf '%s' "$(described_payload "$GH_READ" "Find the open milestone")" | env -u BASH_ENV -u CLAUDE_HOME HOME="$EMPTY_HOME" bash -x "$HOOK" 2>&1 >/dev/null | grep '^++' | tr '\n' ';')"
 [ "$nested" = "++ cat;" ] && check "a gh call holding no screen word leaves having started only the read of its input" ok || check "a gh call holding no screen word leaves having started only the read of its input" "started: ${nested:0:300}"
 
 # lib/push-scope.sh takes one thing out of a payload, a lone surrogate escape, and hands any other
