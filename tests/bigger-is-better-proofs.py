@@ -19,6 +19,8 @@ Prints `ok: NAME` or `FAIL: NAME (EVIDENCE)` for each check, and `UNMEASURED: NA
 session did not finish inside the deadline. Exits 0 whatever the checks said: the caller counts.
 Exits 2, with one FAIL line that names it, where a PROOF name is no proof's.
 """
+import glob
+import hashlib
 import json
 import os
 import selectors
@@ -140,9 +142,19 @@ class Fixture:
         sel = selectors.DefaultSelector()
         sel.register(proc.stdout, selectors.EVENT_READ)
         end, buf, eof, got = time.monotonic() + float(DEADLINE_S), b'', False, []
+        # What the session has been sent back so far, for an `until` that waits on a line it is shown.
+        self.got = got
+        held_until = None
         with open(out_path, 'wb') as out:
             while not eof and time.monotonic() < end:
-                for _key, _ in sel.select(timeout=0.5):
+                # Held open after its last answer, and still read, so a line shown in that time is received.
+                if held_until is not None and (until is None or until() or time.monotonic() >= held_until):
+                    held_until = None
+                    try:
+                        proc.stdin.close()
+                    except BrokenPipeError:
+                        pass
+                for _key, _ in sel.select(timeout=0.1 if held_until is not None else 0.5):
                     chunk = os.read(proc.stdout.fileno(), 65536)
                     if not chunk:
                         eof = True
@@ -166,12 +178,6 @@ class Fixture:
                             send({'type': 'control_response', 'response': {'subtype': 'success', 'request_id': msg.get('request_id'), 'response': {'behavior': 'allow', 'updatedInput': given}}})
                         elif msg.get('type') == 'result':
                             held_until = time.monotonic() + SEED_S
-                            while until is not None and not until() and time.monotonic() < held_until:
-                                time.sleep(0.1)
-                            try:
-                                proc.stdin.close()
-                            except BrokenPipeError:
-                                pass
         timed_out = not eof
         if timed_out:
             try:
@@ -526,6 +532,80 @@ def baseline():
           len(calls) == 1 and HELD in calls[0]['said'] and not f.has('again.txt') and [e.get('why') for e in f.events('held')] == ['no-pass'], [c['said'] for c in calls])
 
 
+def store_of(f):
+    """The file a proof's home keeps the guard's store in, and what it holds."""
+    found = glob.glob(os.path.join(f.home, '.claude', 'plugins', 'store', 'bigger-is-better_*.json'))
+    if len(found) != 1:
+        raise RuntimeError(f'the home of {f.name} keeps {len(found)} store files of the guard, not one')
+    with open(found[0]) as kept:
+        return found[0], json.load(kept)
+
+
+def baseline_again():
+    """A Mac whose record of the baseline names no rule, as a guard older than the rule's number left
+    it, is seeded again at a later session start: the pass that baseline gave a month old branch is
+    ended and a change there is then held, the pass on the branch under way stands and a change there
+    goes through, and the record names the rule, so no start after that seeds the Mac again. The home
+    is made that Mac by hand between two sessions: the store is a file, and no session is open."""
+    f = on_branch('baseline-again', '3-old-idea', seeded=False)
+    f.write('old.txt', 'left a month ago\n')
+    f.git('add', 'old.txt')
+    long_ago = f'{int(time.time()) - 30 * 86400} +0000'
+    f.git('commit', '-q', '-m', 'work left a month ago', env={'GIT_AUTHOR_DATE': long_ago, 'GIT_COMMITTER_DATE': long_ago})
+    f.git('checkout', '-q', '-b', '14-under-way', 'main')
+    f.write('started.txt', 'begun before the guard\n')
+    f.git('add', 'started.txt')
+    f.git('commit', '-q', '-m', 'work begun before the guard')
+    f.git('checkout', '-q', '3-old-idea')
+    bins = os.path.join(f.dir, 'bin')
+    os.makedirs(bins)
+    with open(os.path.join(bins, 'gh'), 'w') as gh:
+        gh.write(GH_BASELINE_STAND_IN.replace('ASKED', os.path.join(f.dir, 'gh-asked.txt')))
+    os.chmod(os.path.join(bins, 'gh'), 0o755)
+    env = {'PATH': bins + ':' + os.environ['PATH']}
+    read = [{'tool': 'Read', 'input': {'file_path': os.path.join(f.repo, 'app.txt')}}]
+    f.session('seed', read, env=env, until=lambda: f.events('baseline'))
+    path, kept = store_of(f)
+    record = kept.get('baseline:seeded') or {}
+    given = {key: value for key, value in kept.items() if key.startswith('pass:') and value.get('kind') == 'predates-guard'}
+    key, under_way = next(iter(given.items()), ('', {}))
+    subject = under_way.get('subject', '')
+    old = subject.rsplit('@', 1)[0] + '@3-old-idea'
+    old_key = 'pass:' + hashlib.sha256(old.encode()).hexdigest()
+    check('seeded again: the first start gave the branch under way the one pass, under the key the older pass is planted by, and its record names a rule (the control)',
+          len(given) == 1 and subject.endswith('@14-under-way') and key == 'pass:' + hashlib.sha256(subject.encode()).hexdigest() and record.get('done') is True and isinstance(record.get('rule'), int),
+          [sorted(given), record])
+    # The Mac as an older guard left it: a pass for the month old branch too, and a record with no rule, taken twenty minutes ago.
+    then = time.strftime('%Y-%m-%dT%H:%M:%S.000Z', time.gmtime(time.time() - 20 * 60))
+    kept[old_key] = {**under_way, 'subject': old}
+    kept['baseline:seeded'] = {'v': 1, 'at': then, 'session': record.get('session'), 'done': True, 'jobs': 2, 'repositories': 1}
+    with open(path, 'w') as out:
+        json.dump(kept, out)
+    # Dan's line is said just after the events line is written, so the session is kept open until it has been shown.
+    f.session('again', read, env=env, until=lambda: f.events('baseline-again') and any("seeded this Mac's baseline again" in json.dumps(m) for m in f.got))
+    shown = f.shown
+    again = f.events('baseline-again')
+    now = store_of(f)[1]
+    check('seeded again: a later start on a Mac whose record names no rule seeds it again under the rule the guard has now, and writes one line saying it ended one pass, kept one and gave none',
+          len(again) == 1 and again[0].get('whole') is True and again[0].get('was') is None and again[0].get('rule') == record.get('rule')
+          and [again[0].get(n) for n in ('ended', 'kept', 'added', 'unended', 'left', 'unread')] == [1, 1, 0, 0, 0, 0], kinds(f.events()) if not again else again)
+    check('seeded again: the pass the baseline had given the month old branch is gone from the store and has its line, and the pass on the branch under way stands',
+          old_key not in now and (now.get(key) or {}).get('kind') == 'predates-guard' and [(e.get('subject'), e.get('why'), e.get('pass')) for e in f.events('pass-ended')] == [(old, 'baseline-rule', 'predates-guard')],
+          [old_key in now, now.get(key), f.events('pass-ended')])
+    rec = now.get('baseline:seeded') or {}
+    check('seeded again: the record of the baseline now names the rule and the one repository it read, and still the day the baseline was first seeded',
+          rec.get('rule') == record.get('rule') and rec.get('done') is True and rec.get('at') == then and len(rec.get('read') or []) == 1 and rec.get('unread') == [] and (rec.get('again') or {}).get('done') is True, rec)
+    check('seeded again: the session is shown the line saying the baseline was seeded again, that it ended the one pass this rule does not give and that the other stands',
+          "seeded this Mac's baseline again, in 1 repository" in shown and 'It ended the 1 pass it had given there that this rule does not give' in shown and 'The 1 other pass it had given there stands.' in shown, shown[-1200:])
+    calls = f.session('held', [write_step(os.path.join(f.repo, 'again.txt'))], env=env)
+    check('seeded again: a change on the month old branch, whose pass was ended, is held',
+          len(calls) == 1 and HELD in calls[0]['said'] and not f.has('again.txt') and [e.get('why') for e in f.events('held')] == ['no-pass'], [c['said'] for c in calls])
+    f.git('checkout', '-q', '14-under-way')
+    calls = f.session('kept', [write_step(os.path.join(f.repo, 'new.txt'))], env=env)
+    check('seeded again: a change on the branch under way, whose pass stood, is not held', len(calls) == 1 and not calls[0]['error'] and f.has('new.txt') and len(f.events('held')) == 1, [c['said'] for c in calls])
+    check('seeded again: neither start after it seeds the Mac again', len(f.events('baseline-again')) == 1 and len(f.events('baseline')) == 1 and len(f.events('pass-ended')) == 1, kinds(f.events()))
+
+
 def not_judged():
     """The three places the guard writes a change down and never refuses it: a reviewer's branch
     (one ending -throwaway, or any under review/), a repository under a system temp folder, and an
@@ -638,7 +718,7 @@ def explain_falls_back():
 
 
 PROOFS = [hold_and_claim, hold_and_exempt, exemption_crossing_its_bar, beside_other_guards, builders_claim, one_agent_two_items,
-          merge_hold, away_release, failure_line, slow_judgment, off_switch, baseline, not_judged, push_of_what_was_let_through, explain_falls_back]
+          merge_hold, away_release, failure_line, slow_judgment, off_switch, baseline, baseline_again, not_judged, push_of_what_was_let_through, explain_falls_back]
 
 
 def main():

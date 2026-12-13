@@ -3,7 +3,7 @@ import type { On, Register } from 'claude-code'
 import type {} from '../types/index.d.ts'
 import type { ModKit } from '../.claude-plugin/types/mod-kit/index.d.ts'
 import { PROCESS_SCRIPT } from '../hooks/asking.ts'
-import { BASELINE_KEY, PROJECTS_FILE } from '../hooks/baseline.ts'
+import { BASELINE_KEY, BASELINE_RULE, PROJECTS_FILE } from '../hooks/baseline.ts'
 import { APPEND_SCRIPT, MARKS_SCRIPT, PAGE_ABSENT, PAGE_OVER, PAGE_READ_SCRIPT, PAGE_SCRIPT, READ_SCRIPT, REAL_SCRIPT, ROTATE_SCRIPT, SEEN_SCRIPT } from '../hooks/records.ts'
 import { SESSION_RECORDS_SCRIPT } from '../hooks/unguarded.ts'
 import { HOW_FAR_SCRIPT } from '../hooks/design.ts'
@@ -202,8 +202,8 @@ export const reallyAt = (path: string, links: Record<string, string>): string =>
  * world answers that it was, before the test began, so a session start seeds nothing.
  */
 export type Init = { dir?: string; home?: string; env?: Record<string, string>; unseeded?: true }
-/** What the store answers for the baseline's record on a Mac seeded before the test began. */
-const SEEDED_BEFORE = { v: 1, at: '2026-12-01T12:00:00.000Z', session: 'before', done: true, jobs: 0, repositories: 0 }
+/** What the store answers for the baseline's record on a Mac seeded before the test began, under the rule the guard has now and with nothing left unread. */
+const SEEDED_BEFORE = { v: 1, at: '2026-12-01T12:00:00.000Z', session: 'before', done: true, jobs: 0, repositories: 0, rule: BASELINE_RULE, read: [], unread: [] }
 type Sent = { questions?: { question: string; header: string; options: { label: string; description: string }[] }[]; metadata?: unknown }
 type StoreAsk = { key: string; value?: unknown; isVersioned?: true; ifVersion?: number }
 /**
@@ -749,8 +749,11 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
     writeFailsAt?: number
     // The store refusing every conditional delete.
     deleteFails?: boolean
-    // A writer that got to a key first, once: its value lands before the next conditional delete there.
-    raceAtDelete?: { key: string; value: unknown }
+    // A writer that got to a key first: its value lands before the next conditional delete there,
+    // once, or before every one where `always` is set.
+    raceAtDelete?: { key: string; value: unknown; always?: true }
+    // A writer that got to a key first, once: its value lands before the next versioned read there.
+    raceAtRead?: { key: string; value: unknown }
     // A store that answers a versioned read with no version, as an engine without them would.
     noVersions?: boolean
     // The one versioned read the store refuses, counted from the next: 1 is the next one.
@@ -803,6 +806,8 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
     mergedFailsAfter?: number
     // git failing to list a checkout's remotes.
     remotesFail?: boolean
+    // git listing a checkout's remotes and failing to give the address of one.
+    remoteUrlFails?: boolean
     // The programs mod-kit's write reader does not know: asked about a command of one, it answers a run.
     notKnown?: string[]
     // A write reader that marks no program at all, as a copy of mod-kit without that rule would.
@@ -853,6 +858,15 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
     // A branch given by name alone has a tip committed at T0; `tip` is when another's was, in
     // milliseconds, or the very text git prints for it.
     aheadOf?: Record<string, (string | { branch: string; tip: number | string })[] | string>
+    // Every head of a repository, by its main working tree, where that is more than `aheadOf` lists for it.
+    heads?: Record<string, string[]>
+    // When the oldest entry a branch's reflog keeps was written, by the branch, in milliseconds;
+    // null is a branch whose reflog holds nothing, and a string git's failure. A branch not listed
+    // has a reflog that begins when its tip was committed.
+    reflogFirst?: Record<string, number | null | string>
+    // The host name ssh's settings give a host it is asked about, by that host, where it is not
+    // the host itself; null is ssh failing to answer, and '' ssh answering with no host name.
+    sshHosts?: Record<string, string | null>
     // The text of the Mac's project list, where it has one.
     projects?: string
   } = { kitFails: [], unreadable: [], writes: {}, pipeline: {}, helper: {}, prs: {}, headFails: [], notes: [], verdicts: {}, lists: {} }
@@ -958,6 +972,12 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
       if (tctl.readsLeft === 0) return { deny: 'the store could not be read' }
       tctl.readsLeft -= 1
     }
+    if (tctl.raceAtRead !== undefined && tctl.raceAtRead.key === e.key) {
+      const first = ver(e.key)
+      store[e.key] = copy(tctl.raceAtRead.value)
+      versions[e.key] = first + 1
+      tctl.raceAtRead = undefined
+    }
     return tctl.noVersions ? { value: copy(store[e.key]) } : { value: copy(store[e.key]), version: ver(e.key) }
   }
   const storeSet = (e: { key: string; value?: unknown; ifVersion?: number }) => {
@@ -1004,7 +1024,7 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
       const first = ver(e.key)
       store[e.key] = copy(tctl.raceAtDelete.value)
       versions[e.key] = first + 1
-      tctl.raceAtDelete = undefined
+      if (tctl.raceAtDelete.always !== true) tctl.raceAtDelete = undefined
     }
     if (ver(e.key) !== e.ifVersion) return { value: { isDeleted: false, version: ver(e.key) } }
     delete store[e.key]
@@ -1014,7 +1034,7 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
   const run = (named: string[], cwd?: string, timeoutMs?: number) => {
     // A hook that throws is skipped, so the run is refused here, which rejects it as a start that failed does.
     if (cwd !== undefined && isGone(cwd)) return { deny: `ENOENT: no such file or directory, posix_spawn '${named[0]}'` } as never
-    if (named[0] === 'git' || named[0] === 'gh') limits.push({ argv: named, timeoutMs })
+    if (named[0] === 'git' || named[0] === 'gh' || named[0] === 'ssh') limits.push({ argv: named, timeoutMs })
     if (tctl.hangs?.(named) === true) {
       // The engine's own limit when a run names none.
       const limit = timeoutMs ?? 30_000
@@ -1120,6 +1140,7 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
         if ((tctl.statusFailsIn ?? []).includes(rootOf(dir) ?? '')) return answer({ exitCode: 128, stdout: '', stderr: 'fatal: index file corrupt' })
         return { value: { ...ok(asZ(t.status)), isStdoutTruncated: tctl.statusCut === true, isStderrTruncated: false } } as never
       }
+      if (argv.includes('get-url') && tctl.remoteUrlFails) return answer({ exitCode: 128, stdout: '', stderr: 'fatal: unable to read the config file' })
       if (argv.includes('get-url')) return t.remote === null ? answer({ exitCode: 2, stdout: '', stderr: "error: No such remote 'origin'" }) : answer(ok(`${t.remote}\n`))
       if (argv[argv.length - 1] === 'remote') return tctl.remotesFail ? answer({ exitCode: 128, stdout: '', stderr: 'fatal: unable to read the config file' }) : answer(ok(t.remote === null ? '' : 'origin\n'))
       // Every checkout of the repository, as `git worktree list --porcelain` prints them.
@@ -1151,7 +1172,32 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
         }
         return answer(ok(listed.map(line).join('')))
       }
+      // Whether a branch is one of the repository's heads, as `git show-ref --verify --quiet` says by its exit code.
+      if (argv.includes('show-ref')) {
+        const ahead = tctl.aheadOf?.[t.main]
+        const heads = tctl.heads?.[t.main] ?? (Array.isArray(ahead) ? ahead.map(b => (typeof b === 'string' ? b : b.branch)) : [])
+        return answer({ exitCode: heads.includes((argv[argv.length - 1] as string).replace('refs/heads/', '')) ? 0 : 1, stdout: '', stderr: '' })
+      }
+      // A branch's reflog, newest entry first, as `git reflog show --date=unix --format=%gd` prints it.
+      if (argv.includes('reflog')) {
+        const branch = (argv[argv.length - 1] as string).replace('refs/heads/', '')
+        const ahead = tctl.aheadOf?.[t.main]
+        const row = Array.isArray(ahead) ? ahead.find(b => (typeof b === 'string' ? b : b.branch) === branch) : undefined
+        const tip = row !== undefined && typeof row !== 'string' && typeof row.tip === 'number' ? row.tip : T0
+        const first = tctl.reflogFirst?.[branch]
+        if (typeof first === 'string') return answer({ exitCode: 128, stdout: '', stderr: first })
+        if (first === null) return answer(ok(''))
+        const entry = (at: number) => `${branch}@{${Math.floor(at / 1000)}}\n`
+        return answer(ok(first === undefined ? entry(tip) : first < tip ? `${entry(tip)}${entry(first)}` : entry(first)))
+      }
       throw new Error(`unexpected git: ${argv.join(' ')}`)
+    }
+    // The settings ssh would connect to a host with, as `ssh -G <host>` prints them.
+    if (argv[0] === 'ssh' && argv[1] === '-G') {
+      const host = argv[argv.length - 1] as string
+      const told = tctl.sshHosts?.[host]
+      if (told === null) return answer({ exitCode: 255, stdout: '', stderr: '~/.ssh/config: terminating, 1 bad configuration options' })
+      return answer(ok(`host ${host}\nuser sam\n${told === '' ? '' : `hostname ${told ?? host}\n`}port 22\n`))
     }
     if (argv[0] === '__scope') {
       if (tctl.scopeFails) return answer({ exitCode: 1, stdout: '', stderr: 'scope modes could not answer' })
