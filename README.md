@@ -17749,7 +17749,8 @@ page is written again (`hooks/published.ts`), and one naming a page that is not 
 that, a file not there, with the page written from the offer; a file there of more bytes than the
 guard's page can be is refused as that, with the size it was held to, and the page written again; a
 copy kept elsewhere, and the page sent as text, are found by the offer's mark and held to the same
-page, and once published the page is changed by no call (`docs/mods-design.md`). An offer of no bigger version keeps its one fact to a line wording,
+page, and once published the page is changed by no call (`docs/mods-design.md`). An offer of no
+bigger version keeps its one fact to a line wording,
 with what the version removes and its new recurring cost each on a line of their own and the files
 it deletes on one more where it lists any. Under its source the mod refuses any other wording, a
 description on an answer, a second question, a field sent beside the questions, answers already
