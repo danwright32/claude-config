@@ -147,6 +147,12 @@ jobs:
           REUSE_REF: ${{ github.ref }}
           REUSE_REPO: ${{ github.repository }}
           REUSE_RUN_ID: ${{ github.run_id }}
+          # This run's base, taken as the step that runs each changed suite section alone takes
+          # it: the pull request's base, then what the branch was at before the push. The helper
+          # stands on a run the merge line started ahead only when the first parent of that run's
+          # commit holds this commit's tree, so the sections that run ran alone are the ones this
+          # run would (claude-config#5018). tests/test-ci-workflow.sh holds the two steps together.
+          REUSE_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
           tree="$(git rev-parse 'HEAD^{tree}')"
           sha="$(git rev-parse HEAD)"

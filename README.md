@@ -5235,7 +5235,8 @@ must then also say `"testAhead": true, "depth": 2`, the workflows to start (`"wo
 pull requests are tested and whose runs are stood on (`"accounts"`), the file patterns that rule a
 pull request out (`"reuse_inputs"`), and may say a `"brake"` (`tolerance` in Linux minutes per merge;
 its defaults are set by the code, not measured: `tolerance` 0, `window_days` 7, `min_merges` 10,
-`expiry_hours` 24). A depth above 2 is refused,
+`expiry_hours` 24), or `"brake": "off"`, which turns the brake off for that repository (below). A
+depth above 2 is refused,
 since no more is built. While one run holds the turn and runs its own checks, the run next behind it
 asks `merge-ahead.sh tick`, at each look at GitHub and at once when the holder says it has brought its
 head up to date (a hint beside its ticket in the turn's folder). Only that run starts an ahead test,
@@ -5263,7 +5264,14 @@ The spending brake judges, before anything is built, the line's net Linux minute
 request from that Mac's ledger alone: the ahead runs and any full push to main after a hit, less what
 a real run skipped on a hit, over the window, once `min_merges` merges are in it. Above the tolerance
 it stands for `expiry_hours`, and recovery is judged only on what happened after it ended; a change
-of main's workflows starts the window again. The sweep, at every helper start, leaves alone a tree
+of main's workflows starts the window again. While it stands a tick reads the switch and nothing
+more. The brake is on in every repository whose switch does not turn it off. A switch that says
+`"brake": "off"` turns it off there (claude-config#5018): no tick judges it, and nothing it would
+have said holds an ahead test, whether spend above the tolerance, a run it could not price, a
+ledger it could not read, or a brake already standing on that Mac. The line's runs are still
+priced into the ledger. Any other value in that place (`"on"`, `"OFF"`, `true`, a misspelling) is
+a malformed switch, which starts no ahead test, so a slip never turns the brake off. The sweep, at
+every helper start, leaves alone a tree
 whose run still holds its ticket, cancels a run left going by its id, and deletes a branch only once
 nothing can read it again: at once for a tree never consumed, and for a consumed one once the push to
 main after its merge has finished (or a day after the merge when none is found). A branch under
@@ -5277,30 +5285,35 @@ tally of every outcome, outside moves and correct declines by their own names. S
 for the helper.
 
 This repository's own switch is `.claude/merge-ahead.json` (claude-config#5018), and it is in the
-first of two stages: the line is on and the ahead test is off (`"testAhead": false`). Every merge
-the helper makes here says the line is on, sweeps `merge-line/`, runs the missed run detector,
-records itself in that Mac's merged ledger and keeps the breaker, and a run waiting next behind
-another says once that it is not tested ahead of its turn (`ahead-off`) and builds nothing. The
-reuse step reads the same file from main for its `accounts`, so from this stage on a run started by
-hand with the ahead input on a `merge-line/` branch by `danwright32` or `dwright-pennie` can be
-stood on by a pull request run, or a push to main, of exactly its tree, when its commit is a merge
-of exactly two parents as the line's own trees are. Those are the accounts of
+second of two stages: the line is on, the ahead test is on (`"testAhead": true`) and the spending
+brake is off (`"brake": "off"`). Every merge the helper makes here says the line is on, sweeps
+`merge-line/`, runs the missed run detector, records itself in that Mac's merged ledger and keeps
+the breaker, and a run waiting next behind another has its pull request tested ahead of its turn
+when the pair is eligible. The reuse step reads the same file from main for its `accounts`, so a
+run started with the ahead input on a `merge-line/` branch by `danwright32` or `dwright-pennie` can
+be stood on by a pull request run, or a push to main, of exactly its tree, when its commit is a
+merge of exactly two parents whose first parent holds the tree of that run's base (the paragraph
+"Only two kinds of run are ever stood on" says why). Those are the accounts of
 the personal and the work MacBook, and the only authors and mergers of the 60 pull requests merged
-up to 2026-12-12. That is how the round trip (an ahead run, then a real run of the same tree
-standing on it) is seen by hand on GitHub before the second stage turns `testAhead` on, the order
+up to 2026-12-12. The first stage had the ahead test off, so that the round trip (an ahead run,
+then a real run of the same tree standing on it) was seen by hand on GitHub first, the order
 Dan chose on 2026-12-12 (claude-config#5018: "Switch with testAhead off, prove the round trip by
-hand, then turn it on"). `reuse_inputs` lists what the reuse decision executes
+hand, then turn it on"). It was seen that afternoon: a pull request's run (49025412004) stood on
+an ahead run started by hand (49023937405), and an earlier try ran in full because main's workflow
+files had changed while the ahead run was going, so a hit needs main's workflow files to stay as
+they are for the length of an ahead run. `reuse_inputs` lists what the reuse decision executes
 or reads, so a pull request that changes any of it is never tested ahead: every workflow file,
-`tools/ci-reuse-green-tree.sh`, the switch itself and `hooks/lib/reuse-outcome.sh`. The switch sets
-no `brake`: Dan's decision of 2026-12-12 (claude-config#5018) was "Accept that the brake does not
-apply here", the repository being public and its CI free. Every run
-here prices at 0 (two pull request runs priced on 2026-12-11: 140 runner minutes each, billed 0), so
-the brake's net figure stays at 0 and never passes the tolerance. A run it cannot price would still
-hold the ahead test, so the second stage also adds a setting that turns the brake off and sets it
-off here (Dan, 2026-12-12, claude-config#5018: "Add an off setting in stage two").
-`tests/test-merge-line-switch.sh` holds the file to the line's own readers, to its stage and to the
-two accounts it lists, and the #5018 cases of `tools/test-ci-reuse-green-tree.sh` to the reuse
-step's reading of its accounts.
+`tools/ci-reuse-green-tree.sh`, the switch itself and `hooks/lib/reuse-outcome.sh`. The brake is
+off here by Dan's decisions of 2026-12-12 (claude-config#5018): "Accept that the brake does not
+apply here", the repository being public and its CI free, and "Add an off setting in stage two".
+Every run here prices at 0 (two pull request runs priced on 2026-12-11: 140 runner minutes each,
+billed 0), so the brake's net figure could never pass the tolerance, while a run it could not
+price would still have held the ahead test. What the line costs here is runner slots, which the
+brake never judged. A Mac whose installed `lib/merge-ahead.sh` is older
+than this setting reads the switch as malformed and tests nothing ahead until it has synced.
+`tests/test-merge-line-switch.sh` holds the file to the line's own readers, to its stage, to the
+brake being off and to the two accounts it lists, and the #5018 cases of
+`tools/test-ci-reuse-green-tree.sh` to the reuse step's reading of its accounts.
 
 A pull request whose branch is under `merge-line/`, where the line keeps the code it tests
 ahead of its turn, is never merged: the helper refuses it at its first look, in every repository,
@@ -12216,7 +12229,21 @@ the input, the name `ahead <branch>` and a record saying `ahead=true` with that 
 names none stands on no run by hand. Its commit must be a merge of exactly two parents, the shape
 the line builds (claude-config#5018): a run by hand has no pull request base, so the step that runs
 each changed suite section alone reads the change from the commit's first parent, and the tip of a
-branch of several commits had the sections its earlier commits changed never run alone. A push to
+branch of several commits had the sections its earlier commits changed never run alone. For the
+same reason that first parent must hold the tree of the base of the run that would stand on it
+(Dan, 2026-12-12, claude-config#5018: "Close it in stage two"): a merge made by hand whose first
+parent already holds the change has two parents too, and its run ran no section alone. The reuse
+step hands the helper that base as `REUSE_BASE`, the commit the step that runs each changed
+section alone would read the change from, taken in the same order (the pull request's base, then
+what main was at before the push), and the helper reads both commits from GitHub and compares
+their trees, since the line builds on the head of the pull request holding the turn and main
+after that one's squash holds the same tree under another commit. A run handed no base, or
+either commit unread, is the full suite; a pull request run's proof needs no base and reads
+none. Measured on 16 pull request runs of 2026-12-12: the 11 whose head held main's tip were all
+handed the commit GitHub built their merge on, and 4 of the 5 whose head was behind main were
+handed an older commit of main, which stands on a run started ahead only if it holds that run's
+first parent's tree. `tests/test-ci-workflow.sh` holds the two
+steps to one base. A push to
 main may stand on one too (claude-config#4772):
 after a line hit the pull request's own run stood on the ahead run, so the push stands on that
 same run, one hop and never two, since the tree was already proved there and a second full run

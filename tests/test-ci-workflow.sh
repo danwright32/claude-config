@@ -1161,7 +1161,56 @@ else
   [ "$(cat "$RT/node-seen" 2>/dev/null)" = v99.1.2 ] \
     && check "#4771 the deal's reuse step tells the helper which Node this run has" ok \
     || check "#4771 the deal's reuse step tells the helper which Node this run has" "the helper saw: '$(cat "$RT/node-seen" 2>/dev/null)'"
+  # #5018: the base the step was given reaches the helper as it was given.
+  printf '#!/usr/bin/env bash\nprintf "%%s" "${REUSE_BASE-not passed}" > "$SEEN"\n' > "$RT/tools/ci-reuse-green-tree.sh"
+  (cd "$RT" && REUSE_BASE=the-base-it-was-given SEEN="$RT/base-seen" GITHUB_OUTPUT="$RT/out" RUNNER_TEMP="$RT/tmp" bash -e -o pipefail -c "$rbody" > /dev/null 2>&1)
+  [ "$(cat "$RT/base-seen" 2>/dev/null)" = the-base-it-was-given ] \
+    && check "#5018 the deal's reuse step leaves the base it was given for the helper to read" ok \
+    || check "#5018 the deal's reuse step leaves the base it was given for the helper to read" "the helper saw: '$(cat "$RT/base-seen" 2>/dev/null)'"
 fi
+
+# #5018: the reuse step hands the helper this run's base, and it is the base the step that runs each
+# changed suite section alone reads, taken in the same order: the pull request's base, then what
+# the branch was at before the push. The helper stands on a run started ahead only when that run's
+# first parent holds this base's tree, so the two steps must never come to read different commits.
+step_lines(){ # step_lines <workflow> <step name> -> that step's lines, comments stripped
+  code_of "$1" | awk -v want="$2" '/^      - (name|uses):/ { l = $0; sub(/^      - name:[[:space:]]*/, "", l); s = (l == want) } s'
+}
+base_handed(){ # base_handed <workflow> -> ok, or each thing that is wrong
+  local reuse alone out=""
+  reuse="$(step_lines "$1" "A green run of this exact tree")"
+  alone="$(step_lines "$1" "Each changed suite section, run on its own")"
+  [ -n "$reuse" ] || out="$out no step named 'A green run of this exact tree' was read;"
+  [ -n "$alone" ] || out="$out no step named 'Each changed suite section, run on its own' was read;"
+  grep -qE '^[[:space:]]+REUSE_BASE:[[:space:]]*\$\{\{ github\.event\.pull_request\.base\.sha \|\| github\.event\.before \}\}[[:space:]]*$' <<< "$reuse" \
+    || out="$out the reuse step does not hand over the pull request's base, then the push's before, as REUSE_BASE;"
+  grep -qE '^[[:space:]]+PR_BASE:[[:space:]]*\$\{\{ github\.event\.pull_request\.base\.sha \}\}[[:space:]]*$' <<< "$alone" \
+    || out="$out the step running each changed section alone does not read the pull request's base as PR_BASE;"
+  grep -qE '^[[:space:]]+PUSH_BEFORE:[[:space:]]*\$\{\{ github\.event\.before \}\}[[:space:]]*$' <<< "$alone" \
+    || out="$out the step running each changed section alone does not read the push's before as PUSH_BEFORE;"
+  { grep -qE '^[[:space:]]+base="\$PR_BASE"[[:space:]]*$' <<< "$alone" && grep -qE '^[[:space:]]+\[ -n "\$base" \] \|\| base="\$PUSH_BEFORE"[[:space:]]*$' <<< "$alone"; } \
+    || out="$out the step running each changed section alone does not take the pull request's base first and the push's before second;"
+  [ -z "$out" ] && echo ok || echo "${out# }"
+}
+r="$(base_handed "$REAL")"
+check "#5018 the reuse step hands the helper this run's base, the one the step running each changed section alone reads, in the same order" "$r"
+# The same reading, seen to refuse a workflow with one thing wrong in each.
+base_refuses(){ # base_refuses <name> <sed script that breaks a copy of tests.yml> <words the fault must hold>
+  local f="$TMPROOT/base-broken.yml" got
+  sed -E "$2" "$REAL" > "$f"
+  if cmp -s "$f" "$REAL"; then check "$1" "the sed script changed nothing in tests.yml, so nothing was judged"; return; fi
+  got="$(base_handed "$f")"
+  case "$got" in *"$3"*) check "$1" ok ;; *) check "$1" "expected a fault holding '$3', got: $got" ;; esac
+}
+base_refuses "#5018 a reuse step that hands over no base is refused" '/^[[:space:]]+REUSE_BASE:/d' "does not hand over the pull request's base"
+base_refuses "#5018 a reuse step that takes the push's before ahead of the pull request's base is refused" \
+  's/(REUSE_BASE:[[:space:]]*)\$\{\{ github\.event\.pull_request\.base\.sha \|\| github\.event\.before \}\}/\1${{ github.event.before || github.event.pull_request.base.sha }}/' "does not hand over the pull request's base"
+base_refuses "#5018 a reuse step handed the head in place of the base is refused" \
+  's/(REUSE_BASE:[[:space:]]*)\$\{\{ github\.event\.pull_request\.base\.sha \|\|/\1${{ github.event.pull_request.head.sha ||/' "does not hand over the pull request's base"
+base_refuses "#5018 a step running each changed section alone that reads another base than the reuse step hands over is refused" \
+  's/(PR_BASE:[[:space:]]*)\$\{\{ github\.event\.pull_request\.base\.sha \}\}/\1${{ github.event.pull_request.head.sha }}/' "does not read the pull request's base as PR_BASE"
+base_refuses "#5018 a step running each changed section alone that takes the push's before first is refused" \
+  's/^([[:space:]]+)base="\$PR_BASE"[[:space:]]*$/\1base="$PUSH_BEFORE"/' "does not take the pull request's base first"
 
 # The deal step, RUN with a runner that deals three parts: the matrix is the deal's own parts, the
 # summary page carries what the deal said, a deal past the cap is refused, and a run whose tree

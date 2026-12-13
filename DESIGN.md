@@ -5480,6 +5480,15 @@ decided, and why:
   hit would run in full on main and spend what the hit saved. One hop and never two (a run that
   itself reused is never stood on), and only a run an account in main's switch started, and never
   ran again, on a `merge-line/` branch.
+- **An ahead run is stood on only when it was built on the standing run's base** (#5018). A run by
+  hand has no pull request base, so the step that runs each changed suite section alone read its
+  change from its commit's first parent. The helper therefore asks for a merge of exactly two
+  parents whose first parent holds the tree of the base of the run that would stand on it, the
+  one that run's own such step would read (`REUSE_BASE`). Trees are compared, never commits: the
+  line builds on the head of the pull request holding the turn, and main after its squash holds
+  the same tree under another commit. The base is the event's, not the first parent of the merge
+  GitHub tested, so a pull request whose head is behind main is handed an older commit of main
+  and runs in full: the careful side, and never the line's own case, which follows an update.
 - **The brake is net, per merge, from this Mac's ledger.** It judges the line's own cost (its ahead
   runs and any full push after a hit, less what real runs skipped) per merged pull request against
   a tolerance, 0 unless the switch says, never total CI spend. **Open:** the level Dan set on
@@ -5488,6 +5497,14 @@ decided, and why:
   on #4772 asks; until it is, the brake trips on any net spend. A ledger or merge record it cannot
   read, or a run whose price could not be read, keeps the line off and is said and noted, never
   counted as nothing spent; a price not taken yet is no fault.
+- **A repository's switch can turn the brake off, and only by saying so** (#5018, Dan on
+  2026-12-12: "Add an off setting in stage two"). In a public repository every run prices at
+  nothing, so the brake could never trip there and could only hold the line on a run it failed
+  to price. `"brake": "off"` skips the judgment and a brake already standing; any other value in
+  its place is a malformed switch that starts nothing, so a misspelling fails toward no ahead
+  test, and an installed script older than the setting reads `"off"` the same way. To honor the
+  setting over a brake already standing, a tick reads the switch before it answers for one, which
+  costs one read where a standing brake used to cost none.
 - **The sweep deletes only what nothing can read again**, and the other Mac's branches only by age
   past a run's time in line, its deadline and the longest turn together, plus an hour.
 - **The missed run detector counts only this Mac's helper merges** (its merged ledger), so the other
