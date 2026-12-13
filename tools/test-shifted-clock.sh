@@ -406,6 +406,17 @@ has "... one that passes at the real clock as tied to the date" "test-dated.sh (
 has "... one that fails at the real clock too as not a clock finding" "test-always.sh (a/test-always.sh): fails at the real clock too, so this run says nothing about its clock" "$summary"
 has "... one stopped at its time limit as stopped" "test-stops.sh (b/test-stops.sh): stopped at its time limit with the clock a year ahead, so it timed out rather than failed" "$summary"
 [ ! -e "$WORK/stops-rerun" ] && ok || bad "... and never run again at the real clock"
+# A suite that reads the declared shift, as one holding a kernel time to the real clock does, fails
+# on the preload and on any shift declared; run again without the preload, it is at the real clock,
+# so the shift it is told must be none.
+printf '#!/usr/bin/env bash\necho "[${LD_PRELOAD:-}] [${CLOCK_SHIFT_SECONDS:-}]" >> "%s/shift-told"\nif [ -n "${LD_PRELOAD:-}" ] || [ "${CLOCK_SHIFT_SECONDS:-0}" != 0 ]; then echo "FAIL: told a shift"; exit 1; fi\nexit 0\n' "$WORK" > "$R/b/test-told.sh"
+git -C "$R" add -A
+: > "$WORK/summary"; rm -f "$WORK/shift-told"
+SUITES=(b/test-told.sh)
+suites
+has "a suite run again without the preload is told the real clock's shift, none" \
+  "test-told.sh (b/test-told.sh): fails with the clock a year ahead and with the preload at the real clock too, and passes without the preload" "$(cat "$WORK/summary")"
+[ "$(tail -1 "$WORK/shift-told" 2>/dev/null)" = "[] [0]" ] && ok || bad "... its last run had no preload and a shift of 0" "$(cat "$WORK/shift-told" 2>&1)"
 : > "$WORK/summary"
 SUITES=(b/test-sees.sh b/test-fine.sh)
 suites

@@ -310,9 +310,10 @@ shift_setup(){
   WORDS="$(label "$shift_s")"
   SHIFTED=(env LD_PRELOAD="$lib" FAKETIME="$shift" FAKETIME_DONT_FAKE_MONOTONIC=1 FAKE_UTIME=1 CLOCK_SHIFT_SECONDS="$shift_s")
   # At the real clock a suite runs under its own wall limit, not the one raised for the slower
-  # shifted run, and without the settings that were the run's own.
+  # shifted run, and without the settings that were the run's own. It is told the shift is none,
+  # since a suite holding a time no shift moves to the real clock subtracts the shift it is told.
   # The run's own are taken out by suite_isolation_unset_run_own, in the rerun's subshell.
-  REAL_CLOCK=(env -u LD_PRELOAD -u FAKETIME -u FAKETIME_DONT_FAKE_MONOTONIC -u FAKE_UTIME -u SUITE_WALL_TIMEOUT -u SUITE_WALL_SCALE)
+  REAL_CLOCK=(env -u LD_PRELOAD -u FAKETIME -u FAKETIME_DONT_FAKE_MONOTONIC -u FAKE_UTIME -u SUITE_WALL_TIMEOUT -u SUITE_WALL_SCALE CLOCK_SHIFT_SECONDS=0)
   # The real clock with the same preload loaded (libfaketime moving it by nothing), and the wall
   # limit the run raised for the preload's slowdown: what a suite fails on here is the preload's,
   # since only the clock differs from the shifted run.
