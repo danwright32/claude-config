@@ -213,7 +213,8 @@ expect_dir "#1104 sourced by a bare name from its own folder, it knows it too" "
 # throwaway folder, so whatever a hook writes lands there. Each hook is traced, and passes only once
 # the trace shows it changing into its own folder: a hook that stopped before locating itself has
 # shown nothing, and is not counted as having passed (L98). It is tried with nothing on stdin, then
-# with a command naming the words the hooks that answer at once look for first.
+# with a command naming the words the hooks that answer at once look for first. psql is among them
+# because db-write-ask.sh locates its folder only after a command names a database tool (#4362).
 # shellcheck source=lib/bounded-run.sh
 . "$LIBDIR/bounded-run.sh" || { check "lib/bounded-run.sh loads" "it is missing, so no hook could be run"; }
 DECOY="$TMPROOT/decoy"
