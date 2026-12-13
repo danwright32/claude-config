@@ -61,7 +61,7 @@
 #   REUSE_BASE    this run's base, a commit: github.event.pull_request.base.sha, or for a push
 #                 github.event.before. Read only to stand on a run started ahead (rule 6); a run
 #                 that names none stands on no such run
-#   REUSE_GH     the gh to call (default gh); the tests point it at a fake
+#   REUSE_GH      the gh to call (default gh); the tests point it at a fake
 # Output: on a reuse ONLY, three lines on stdout for GITHUB_OUTPUT, reused-run=, reused-sha= and
 # reused-url=. Every decision, either way, is explained on stderr, which is the job's log.
 # Exit 0 for both decisions; the workflow treats any other exit as the full suite as well.

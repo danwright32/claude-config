@@ -1123,6 +1123,14 @@ grep -q 'actions:' <<< "$top_perms" \
   && check "#2690 and the workflow wide token is not widened" "the top level permissions grant actions" \
   || check "#2690 and the workflow wide token is not widened" ok
 
+step_lines(){ # step_lines <workflow> <job> <step name> -> that step's lines, comments stripped
+  local block; block="$(wf_job_block "$1" "$2")"
+  awk -v want="$3" '
+    /^      - / { s = 0 }
+    /^      - name:/ { l = $0; sub(/^      - name:[[:space:]]*/, "", l); s = (l == want) }
+    s { print }' <<< "$block"
+}
+
 # The deal's decision step, RUN: a helper that answers reuse is passed on, and one that exits non
 # zero after printing a reuse is discarded, so a crash in the helper can only ever be a full run.
 deal_step_body(){ # deal_step_body <workflow> <step name> -> that step's run: body, unindented
@@ -1161,25 +1169,26 @@ else
   [ "$(cat "$RT/node-seen" 2>/dev/null)" = v99.1.2 ] \
     && check "#4771 the deal's reuse step tells the helper which Node this run has" ok \
     || check "#4771 the deal's reuse step tells the helper which Node this run has" "the helper saw: '$(cat "$RT/node-seen" 2>/dev/null)'"
-  # #5018: the base the step was given reaches the helper as it was given.
+  # #5018: the helper is handed a base only by the step's own env line, so the body is run with one
+  # only when that line names it, and the body must then leave it as it was given.
+  base_env=(-u REUSE_BASE)
+  grep -qE '^[[:space:]]+REUSE_BASE:[[:space:]]*[^[:space:]]' <<< "$(step_lines "$REAL" deal "A green run of this exact tree")" \
+    && base_env=(REUSE_BASE=the-base-it-was-given)
   printf '#!/usr/bin/env bash\nprintf "%%s" "${REUSE_BASE-not passed}" > "$SEEN"\n' > "$RT/tools/ci-reuse-green-tree.sh"
-  (cd "$RT" && REUSE_BASE=the-base-it-was-given SEEN="$RT/base-seen" GITHUB_OUTPUT="$RT/out" RUNNER_TEMP="$RT/tmp" bash -e -o pipefail -c "$rbody" > /dev/null 2>&1)
+  (cd "$RT" && env "${base_env[@]}" SEEN="$RT/base-seen" GITHUB_OUTPUT="$RT/out" RUNNER_TEMP="$RT/tmp" bash -e -o pipefail -c "$rbody" > /dev/null 2>&1)
   [ "$(cat "$RT/base-seen" 2>/dev/null)" = the-base-it-was-given ] \
-    && check "#5018 the deal's reuse step leaves the base it was given for the helper to read" ok \
-    || check "#5018 the deal's reuse step leaves the base it was given for the helper to read" "the helper saw: '$(cat "$RT/base-seen" 2>/dev/null)'"
+    && check "#5018 the deal's reuse step hands the helper the base its own env line names" ok \
+    || check "#5018 the deal's reuse step hands the helper the base its own env line names" "the helper saw: '$(cat "$RT/base-seen" 2>/dev/null)'"
 fi
 
 # #5018: the reuse step hands the helper this run's base, and it is the base the step that runs each
 # changed suite section alone reads, taken in the same order: the pull request's base, then what
 # the branch was at before the push. The helper stands on a run started ahead only when that run's
 # first parent holds this base's tree, so the two steps must never come to read different commits.
-step_lines(){ # step_lines <workflow> <step name> -> that step's lines, comments stripped
-  code_of "$1" | awk -v want="$2" '/^      - (name|uses):/ { l = $0; sub(/^      - name:[[:space:]]*/, "", l); s = (l == want) } s'
-}
 base_handed(){ # base_handed <workflow> -> ok, or each thing that is wrong
   local reuse alone out=""
-  reuse="$(step_lines "$1" "A green run of this exact tree")"
-  alone="$(step_lines "$1" "Each changed suite section, run on its own")"
+  reuse="$(step_lines "$1" deal "A green run of this exact tree")"
+  alone="$(step_lines "$1" parts "Each changed suite section, run on its own")"
   [ -n "$reuse" ] || out="$out no step named 'A green run of this exact tree' was read;"
   [ -n "$alone" ] || out="$out no step named 'Each changed suite section, run on its own' was read;"
   grep -qE '^[[:space:]]+REUSE_BASE:[[:space:]]*\$\{\{ github\.event\.pull_request\.base\.sha \|\| github\.event\.before \}\}[[:space:]]*$' <<< "$reuse" \
@@ -1329,13 +1338,6 @@ grep -q 'green-tree-' "$DIR/../tools/ci-reuse-green-tree.sh" \
 # it failed, and the fan in lists them on the summary and as notices, compares them with main's last
 # full run, and keeps main's own record only from a green run on main. All of it reports: every new
 # step continues on an error, so it can never turn a green check red.
-step_lines(){ # step_lines <workflow> <job> <step name> -> that step's lines, comments stripped
-  local block; block="$(wf_job_block "$1" "$2")"
-  awk -v want="$3" '
-    /^      - / { s = 0 }
-    /^      - name:/ { l = $0; sub(/^      - name:[[:space:]]*/, "", l); s = (l == want) }
-    s { print }' <<< "$block"
-}
 step_run_body(){ # step_run_body <workflow> <job> <step name> -> its run: body, unindented
   local job; job="$(awk -v j="$2" '$0 ~ "^  "j":[[:space:]]*$" { s = 1; next } s && /^  [A-Za-z0-9_-]+:[[:space:]]*$/ { s = 0 } s { print }' "$1")"
   awk -v want="$3" '
