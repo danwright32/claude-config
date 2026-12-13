@@ -91,7 +91,10 @@ check_eq "a start time that cannot be parsed is not preboot either" dead "$(verd
 check_eq "an injected boot time that is not a number reads as unknown" 1 "$(AGENT_LOCK_BOOT_EPOCH=soon agent_lock_boot_epoch >/dev/null; echo $?)"
 real="$(unset AGENT_LOCK_BOOT_EPOCH; agent_lock_boot_epoch)"; rc=$?
 if [ "$rc" -eq 0 ]; then
-  check_eq "the real boot time is a number in the past" yes "$([ "$real" -gt 0 ] && [ "$real" -le "$(date +%s)" ] && echo yes || echo no)"
+  # The boot time is the kernel's, which no clock shift moves, so it is held to the real time: under
+  # a shifted clock, date's reading less the shift the run declares in CLOCK_SHIFT_SECONDS.
+  case "${CLOCK_SHIFT_SECONDS:-0}" in -[0-9]*|[0-9]*) shift_s="${CLOCK_SHIFT_SECONDS:-0}" ;; *) shift_s=0 ;; esac
+  check_eq "the real boot time is a number in the past" yes "$([ "$real" -gt 0 ] && [ "$real" -le "$(( $(date +%s) - shift_s ))" ] && echo yes || echo no)"
 else
   echo "SUITE-PART-UNMEASURED neither sysctl kern.boottime nor /proc/stat gives a boot time here"
 fi

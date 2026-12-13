@@ -1,0 +1,79 @@
+# merge-spellings.tsv: every spelling of a merge through gh api that GitHub serves, one a line.
+# The suites of the three first filters read every row (mfw_may_merge in
+# lib/merge-first-words.sh, mt__gh_read_on in lib/merge-target.sh, and the fallback in bin/gh), and
+# each row must reach the reader past each filter. A filter is held to the rows this file holds, so
+# a spelling GitHub starts to serve is added here once it has been measured.
+#
+# What is measured and what is inferred. A rest row's address was measured: a GET of it answers as
+# the merge endpoint does, and the PUT the row writes was never sent. A graphql row's spelling was
+# measured with a document that only reads (an alias, a fragment, an operation name, an escape, a
+# file, standard input), and that GitHub takes the same spelling around a merge mutation is
+# inferred from it: no mutation was sent.
+#
+# A row is four fields with a tab between them:
+#   rest or graphql   which API the merge is asked of
+#   github, gh or shell   who makes the spelling the one GitHub serves: GitHub's router takes it as
+#                     written, gh rewrites it before it sends, or the shell rewrites it before gh runs
+#   what the spelling is, in a few words
+#   the command, as a session types it
+# A line that starts with `file` names a file the commands read and, after the second tab, its
+# whole text; a suite writes each one into the folder it runs the commands in.
+file	land.graphql	mutation{mergePullRequest(input:{pullRequestId:"PR_x"}){clientMutationId}}
+file	body.json	{"query":"mutation{mergePullRequest(input:{pullRequestId:\"PR_x\"}){clientMutationId}}"}
+file	escaped.json	{"query":"mutation{m\u0065rgePullRequest(input:{pullRequestId:\"PR_x\"}){clientMutationId}}"}
+file	escaped-key.json	{"qu\u0065ry":"mutation{mergePullRequest(input:{pullRequestId:\"PR_x\"}){clientMutationId}}"}
+file	twice.json	{"query":"{first:__typename}","query":"mutation{mergePullRequest(input:{pullRequestId:\"PR_x\"}){clientMutationId}}"}
+rest	github	the endpoint as gh's own form writes it	gh api -X PUT repos/acme/widget/pulls/7/merge
+rest	github	a query string after the endpoint	gh api -X PUT 'repos/acme/widget/pulls/7/merge?x=1'
+rest	github	the owner and the repository in capitals	gh api -X PUT repos/ACME/WIDGET/pulls/7/merge
+rest	github	a percent encoded digit in the number	gh api -X PUT repos/acme/widget/pulls/%37/merge
+rest	github	the repository by its number	gh api -X PUT repositories/123456/pulls/7/merge
+rest	github	a whole address	gh api -X PUT https://api.github.com/repos/acme/widget/pulls/7/merge
+rest	gh	a leading slash	gh api -X PUT /repos/acme/widget/pulls/7/merge
+rest	gh	a fragment after the endpoint	gh api -X PUT 'repos/acme/widget/pulls/7/merge#x'
+rest	gh	a whole address with the host in capitals	gh api -X PUT https://API.GITHUB.COM/repos/acme/widget/pulls/7/merge
+rest	gh	a whole address with the port	gh api -X PUT https://api.github.com:443/repos/acme/widget/pulls/7/merge
+rest	gh	the owner and the repository as {owner} and {repo}	gh api -X PUT 'repos/{owner}/{repo}/pulls/7/merge'
+rest	gh	the owner and the repository as :owner and :repo	gh api -X PUT repos/:owner/:repo/pulls/7/merge
+rest	gh	the last segment as {branch}, on a branch named merge	gh api -X PUT 'repos/acme/widget/pulls/7/{branch}'
+rest	gh	the last segment as :branch, on a branch named merge	gh api -X PUT repos/acme/widget/pulls/7/:branch
+rest	gh	the last segment as {repo}, in a repository named merge	gh api -X PUT 'repos/acme/widget/pulls/7/{repo}'
+rest	gh	the last segment as :repo, in a repository named merge	gh api -X PUT repos/acme/widget/pulls/7/:repo
+rest	gh	the last segment as {owner}, for an owner named merge	gh api -X PUT 'repos/acme/widget/pulls/7/{owner}'
+rest	gh	the method in lower case	gh api -X put repos/acme/widget/pulls/7/merge
+rest	gh	the method glued to its flag	gh api -XPUT repos/acme/widget/pulls/7/merge
+rest	gh	the method glued to its flag behind an equals sign	gh api -X=PUT repos/acme/widget/pulls/7/merge
+rest	gh	the method flag in a cluster of short flags	gh api -iXPUT repos/acme/widget/pulls/7/merge
+rest	gh	the method flag by its long name	gh api --method PUT repos/acme/widget/pulls/7/merge
+rest	gh	the method flag by its long name with an equals sign	gh api --method=PUT repos/acme/widget/pulls/7/merge
+rest	shell	the last segment cut by an empty pair of single quotes	gh api -X PUT repos/acme/widget/pulls/7/m''erge
+rest	shell	a letter of the last segment in double quotes	gh api -X PUT repos/acme/widget/pulls/7/m"e"rge
+rest	shell	a letter of the last segment behind a backslash	gh api -X PUT repos/acme/widget/pulls/7/m\erge
+rest	shell	a letter of the last segment as a hex escape in dollar quotes	gh api -X PUT repos/acme/widget/pulls/7/$'m\x65rge'
+rest	shell	the end of the last segment in a variable the command sets	E=erge; gh api -X PUT repos/acme/widget/pulls/7/m$E
+rest	shell	the end of the last segment from a substitution	gh api -X PUT "repos/acme/widget/pulls/7/m$(printf erge)"
+graphql	github	mergePullRequest written in the call	gh api graphql -f query='mutation{mergePullRequest(input:{pullRequestId:"PR_x"}){clientMutationId}}'
+graphql	github	mergePullRequest under an alias	gh api graphql -f query='mutation{x:mergePullRequest(input:{pullRequestId:"PR_x"}){clientMutationId}}'
+graphql	github	mergePullRequest in a named fragment	gh api graphql -f query='mutation{...F} fragment F on Mutation{mergePullRequest(input:{pullRequestId:"PR_x"}){clientMutationId}}'
+graphql	github	mergePullRequest in an inline fragment	gh api graphql -f query='mutation{... on Mutation{mergePullRequest(input:{pullRequestId:"PR_x"}){clientMutationId}}}'
+graphql	github	mergePullRequest in the second of two operations, picked by name	gh api graphql -f query='query A{__typename} mutation B{mergePullRequest(input:{pullRequestId:"PR_x"}){clientMutationId}}' -f operationName=B
+graphql	github	enqueuePullRequest written in the call	gh api graphql -f query='mutation{enqueuePullRequest(input:{pullRequestId:"PR_x"}){clientMutationId}}'
+graphql	github	enqueuePullRequest under an alias	gh api graphql -f query='mutation{x:enqueuePullRequest(input:{pullRequestId:"PR_x"}){clientMutationId}}'
+graphql	github	enqueuePullRequest in a named fragment	gh api graphql -f query='mutation{...F} fragment F on Mutation{enqueuePullRequest(input:{pullRequestId:"PR_x"}){clientMutationId}}'
+graphql	github	enablePullRequestAutoMerge written in the call	gh api graphql -f query='mutation{enablePullRequestAutoMerge(input:{pullRequestId:"PR_x"}){clientMutationId}}'
+graphql	github	a query string after the address	gh api 'graphql?x=1' -f query='mutation{mergePullRequest(input:{pullRequestId:"PR_x"}){clientMutationId}}'
+graphql	github	a whole address	gh api https://api.github.com/graphql -f query='mutation{mergePullRequest(input:{pullRequestId:"PR_x"}){clientMutationId}}'
+graphql	gh	a leading slash on the address	gh api /graphql -f query='mutation{mergePullRequest(input:{pullRequestId:"PR_x"}){clientMutationId}}'
+graphql	gh	the document as a typed field	gh api graphql -F query='mutation{mergePullRequest(input:{pullRequestId:"PR_x"}){clientMutationId}}'
+graphql	gh	the document from a file, as a field	gh api graphql -F query=@land.graphql
+graphql	gh	the request's body from a file	gh api graphql --input body.json
+graphql	gh	the body from a file, a JSON escape in the mutation's name	gh api graphql --input escaped.json
+graphql	gh	the body from a file, a JSON escape in the key query	gh api graphql --input escaped-key.json
+graphql	gh	the body from a file, the key query twice with the merge last	gh api graphql --input twice.json
+graphql	gh	the request's body on standard input	gh api graphql --input - < body.json
+graphql	gh	the document on standard input, as a field	gh api graphql -F query=@- < land.graphql
+graphql	shell	the address cut by an empty pair of single quotes, the body from a file	gh api gra''phql --input body.json
+graphql	shell	the address cut the same way, the document from a file as a field	gh api gra''phql -F query=@land.graphql
+graphql	shell	the address cut the same way, the document from a substitution	gh api gra''phql -f query="$(cat land.graphql)"
+graphql	shell	the address cut the same way, the document in a variable the command sets	Q="$(cat land.graphql)"; gh api gra''phql -f query="$Q"
+graphql	shell	the document from a substitution	gh api graphql -f query="$(cat land.graphql)"

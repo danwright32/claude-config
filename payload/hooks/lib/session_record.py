@@ -37,14 +37,32 @@ session's does.
 
 call_block() is for a hook that needs the call's own words as the record holds them: it answers
 with them, or with None while the record does not hold the call, and never waits.
+
+A RECORD CAN STOP. Claude Code can stop writing a session's calls to its record while the session
+goes on working (claude-config#4653), and from inside one hook that looks like a call not written
+yet. What tells them apart is the age of the newest line of the conversation the record holds: a
+record that is only behind is behind by minutes at most, its newest line the message or the result
+that came just before the call. stopped_since() answers for a hook whose call's line did not come, and
+newest_message() is the line it judges by. Lines that are no part of the conversation (titles,
+costs, attachments, requests) are left out, since a stopped record still gets those. The margin,
+STALLED_AFTER, and what it was measured from are in the README, "When a record has stopped".
 """
+import datetime
 import glob
 import json
+import math
 import os
 import time
 
 # How long a call's line is waited for, in seconds, a wait at a time.
 WAITS = (0.1, 0.2, 0.4, 0.8)
+# How old, in seconds, the newest line of the conversation may be in a record that does not hold
+# the call being judged before the record is taken as one Claude Code has stopped writing calls to.
+STALLED_AFTER = 1800
+# The types of the lines that are the conversation itself.
+MESSAGES = ("user", "assistant")
+# The kinds are fixed ASCII names, so refusing a byte they cannot hold is the decision.
+_QUOTED_MESSAGES = tuple(b'"' + kind.encode("ascii", "strict") + b'"' for kind in MESSAGES)
 
 
 class NotTied(Exception):
@@ -168,6 +186,67 @@ def read_to_call(record, feed=None, waits=WAITS, sleep=time.sleep):
     caught = waited(look, (0,) + (() if record.caught_up else tuple(waits)), sleep)
     record.must_be_tied()
     return caught
+
+
+def _message_time(raw):
+    """(timestamp as written, the same in seconds) of a line of the conversation, or None for any
+    other line, one that does not parse, and one whose timestamp does not read as a time."""
+    if b'"timestamp"' not in raw or not any(quoted in raw for quoted in _QUOTED_MESSAGES):
+        return None
+    try:
+        entry = json.loads(raw.decode("utf-8", "replace"))
+    except ValueError:
+        return None
+    if not isinstance(entry, dict) or entry.get("type") not in MESSAGES:
+        return None
+    stamp = entry.get("timestamp")
+    if not isinstance(stamp, str):
+        return None
+    try:
+        when = datetime.datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=datetime.timezone.utc)
+    return stamp, when.timestamp()
+
+
+def newest_message(path, block=1 << 20):
+    """(timestamp as written, the same in seconds) of the last line of the record that is a line
+    of the conversation, or None where it holds none. Read from the end, block bytes at first, so
+    a long record costs what its tail does. Raises OSError where the record cannot be opened."""
+    with open(path, "rb") as handle:
+        end = handle.seek(0, os.SEEK_END)
+        rest = b""   # the end of a line whose start has not been read yet
+        while end > 0:
+            start = max(0, end - block)
+            handle.seek(start)
+            lines = (handle.read(end - start) + rest).split(b"\n")
+            # Short of the start of the file, the first piece is only the end of a line.
+            for raw in reversed(lines if start == 0 else lines[1:]):
+                found = _message_time(raw)
+                if found is not None:
+                    return found
+            rest = b"" if start == 0 else lines[0]
+            end = start
+            # A line longer than the block is joined again on each pass, so the block doubles.
+            block *= 2
+    return None
+
+
+def stopped_since(path, now=None, after=STALLED_AFTER):
+    """For a record that does not hold the call being judged: (the timestamp, as written, of its
+    newest line of the conversation, that line's age in seconds) where the line is more than
+    after seconds older than now, which is a record Claude Code has stopped writing calls to.
+    None where the line is newer, which is a record that is only behind, and where the record
+    holds no such line, which says nothing. now is the moment of the call, the clock's where none
+    is given, and one that is not finite is no moment and says nothing either. Raises OSError
+    where the record cannot be opened."""
+    newest = newest_message(path)
+    if newest is None:
+        return None
+    age = (time.time() if now is None else now) - newest[1]
+    return (newest[0], age) if math.isfinite(age) and age > after else None
 
 
 def call_block(path, session, call):

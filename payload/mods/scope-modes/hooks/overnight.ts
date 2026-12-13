@@ -1,5 +1,6 @@
 import type { ModKitGh, ModKitWrites } from '../.claude-plugin/types/mod-kit/index.d.ts'
-import { DEPLOYERS, EDITORS, databaseRefusal, dbToolRefusal, flagOf, hasFlag, inScratch, operations, type Cmd } from './nobuild.ts'
+import { graphqlCall, graphqlWords, operations } from './mod-kit/apimerge.ts'
+import { DEPLOYERS, EDITORS, databaseRefusal, dbToolRefusal, flagOf, hasFlag, inScratch, type Cmd } from './nobuild.ts'
 import { browserRefusal, type Browser } from './browser.ts'
 import { gitEnvNamed, gitEnvSpelled, gitGlobals, gitPlace, type GitRead } from './gitplace.ts'
 import { awakeDirOf, sleepDir } from './sleep.ts'
@@ -826,16 +827,18 @@ const apiVerdict = (a: ModKitGh): GhVerdict => {
   if (!a.api) return { unread: 'call the GitHub API in a command whose request could not be read' }
   const { method, endpoint, fields, query } = a.api
   const ep = (endpoint ?? '').replace(/^https:\/\/api\.github\.com\//, '').replace(/^\/+/, '').replace(/[?#].*$/, '')
-  if (ep === 'graphql') {
+  const graphql = graphqlCall(a.api)
+  if (graphql) {
+    const said = graphqlWords(graphql, endpoint)
     // A GraphQL document is always a POST: read it, and refuse one that cannot be read.
-    if (query === null) return { refuse: 'call the GitHub API with a GraphQL document that could not be read' }
+    if (query === null) return { refuse: said('call the GitHub API with a GraphQL document that could not be read') }
     for (const op of operations(query)) {
       if (op.kind !== 'mutation') continue
-      if (op.spreads || !op.fields.length) return { refuse: 'call the GitHub API with a GraphQL document that could not be read' }
-      if (op.fields.includes('deleteRef')) return { refuse: 'delete a branch' }
-      return { refuse: `call the GitHub API to run ${op.fields.find(f => BANNED_MUTATIONS.has(f)) ?? op.fields[0]}` }
+      if (op.spreads || !op.fields.length) return { refuse: said('call the GitHub API with a GraphQL document that could not be read') }
+      if (op.fields.includes('deleteRef')) return { refuse: said('delete a branch') }
+      return { refuse: said(`call the GitHub API to run ${op.fields.find(f => BANNED_MUTATIONS.has(f)) ?? op.fields[0]}`) }
     }
-    return undefined
+    if (graphql === 'sure') return undefined
   }
   if (method === 'GET') return undefined
   // The one API write overnight work needs: a comment on an issue or a PR of this repository, which
@@ -864,8 +867,9 @@ const apiVerdict = (a: ModKitGh): GhVerdict => {
 // quoted message that spells an assignment is refused too, which fails closed. `hidden` says which
 // of them the line holds, for the refusal (#4382), or undefined for none.
 const hidden = (call: OvernightCall): string | undefined => {
-  // Anywhere in the line, quotes included, so `env -S 'GH_REPO=x gh ...'` is seen too.
-  const set = /\b(GH_\w+|GITHUB_TOKEN|GITHUB_ENTERPRISE_TOKEN)=/.exec(call.raw)
+  // Anywhere in the line, quotes included, so `env -S 'GH_REPO=x gh ...'` is seen too. One written
+  // NAME+=value reaches gh as well, the value added to what the name held.
+  const set = /\b(GH_\w+|GITHUB_TOKEN|GITHUB_ENTERPRISE_TOKEN)\+?=/.exec(call.raw)
   if (set) return `${set[1]} is set in the line`
   if (call.commands.some(c => name(c.words[0]) === 'gh' && c.xargs)) return 'xargs feeds gh its words'
   // A file sourced in the same line can set any of those without the line showing it, and so can

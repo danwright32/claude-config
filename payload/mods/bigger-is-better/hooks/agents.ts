@@ -1,17 +1,20 @@
 // The agents feature: how a job the main session hands to an agent is built under Dan's pick.
 //
 // The main session records a dispatch for the issue an agent will work on, under one route: the
-// offer Dan picked a version of, an offer this session released while he is away, an urgent patch
-// this session declared, a pairing the committed list exempts, or an exemption. The agent, whose
-// worktree is on a branch that names no issue, makes one call first, a claim naming that issue, and
-// the pass it gets is the one the route allows. An agent whose issue has no dispatch from its own
-// main session gets no pass, is told to hand back both versions, and is told which route fits which
-// job. Nothing else an agent can call makes a pass. DISPATCH_ROUTES lists the routes with the kind
-// of pass each writes, and unrouted() names a kind of pass with no route and no reason to need none.
+// offer Dan picked a version of, an offer this session released while nobody could answer it (the
+// Mac asleep, or a session with nobody at the prompt), an urgent patch this session declared, a
+// pairing the committed list exempts, or an exemption. The agent, whose worktree is on a branch
+// that names no issue, makes one call first, a claim naming that issue, and the pass it gets is the
+// one the route allows. An agent whose issue has no dispatch from its own main session gets no
+// pass, is told to hand back both versions, and is told which route fits which job. Nothing else an
+// agent can call makes a pass. DISPATCH_ROUTES lists the routes with the kind of pass each writes,
+// and unrouted() names a kind of pass with no route and no reason to need none.
 //
-// A reviewer's worktree is on a throwaway branch and is not judged. The shape of that branch's name
-// is REVIEWER_BRANCH_SHAPE, here and nowhere else in the mod: the orchestrate skill's brief spells
-// the same shape, and that skill's suite fails when the two differ.
+// A reviewer's worktree is on a throwaway branch and is not judged. The name the orchestrate
+// skill's brief gives that branch is REVIEWER_BRANCH_SHAPE, here and nowhere else in the mod, and
+// that skill's suite fails when the two differ. Any branch in the folder that shape opens with
+// counts as one, whatever follows the folder, and so does any branch that ends as the shape does,
+// whatever comes before the ending.
 //
 // It holds and refuses no edit. What it refuses is input to the mod's own tools.
 //
@@ -28,7 +31,7 @@ import { cutOwn } from './mod-kit/hold.ts'
 import { toolArgs } from './mod-kit/toolargs.ts'
 import { OFFER_ID, isFields, type Fields } from './offer-format-4.ts'
 import { KINDS_OF_WORK, OFFER_TOOL, WHAT_IT_IS_FOR, storedOffer, type Stored } from './offer.ts'
-import { QuestionUnread, QuestionUnwritable, RELEASE_TOOL, URGENT_TOOL, absence, questionAt, releasesOf, urgentTied, type Owed } from './owed.ts'
+import { QuestionUnread, QuestionUnwritable, RELEASE_TOOL, URGENT_TOOL, questionAt, releaseAbsence, releasesOf, urgentTied, type Owed } from './owed.ts'
 import { HANDED_FORMAT, HANDED_PREFIX, keepHanded, sweptHanded } from './handed.ts'
 import { exemptPairings } from './pairings-file.ts'
 import { PAIRINGS_FILE, pairingName, samePairing, type KindOfWork, type Pairing, type WhatItIsFor } from './pairings-format-1.ts'
@@ -47,6 +50,7 @@ import {
   bare,
   base,
   claimLine,
+  claimReplaced,
   claimedUnder,
   exemptLine,
   heldAt,
@@ -60,8 +64,10 @@ import {
   pathFault,
   pickedHere,
   placed,
+  placedThere,
   refusal,
   refused,
+  replacedBy,
   replacedSaid,
   sha256,
   strangers,
@@ -69,6 +75,7 @@ import {
   versionOf,
   whyFault,
   type Answer,
+  type Subject,
   type ExemptReason,
   type Pass,
   type PassKind,
@@ -81,16 +88,18 @@ import { TRIES, deleteAt, readAt, setAt } from './versions.ts'
 
 /** The branch an orchestrated reviewer's worktree is put on, as the orchestrate skill's brief spells it. */
 export const REVIEWER_BRANCH_SHAPE = 'review/<pull request or issue number>-<round>-throwaway'
-// What each named part of the shape may hold. A part with no entry here matches no branch.
-const SHAPE_PARTS: Record<string, string> = { 'pull request or issue number': '[0-9]+', round: '[A-Za-z0-9]+' }
-const literal = (s: string) => s.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')
-const REVIEWER_BRANCH = new RegExp(
-  `^${REVIEWER_BRANCH_SHAPE.split(/<([^>]+)>/)
-    .map((part, i) => (i % 2 === 1 ? (SHAPE_PARTS[part] ?? '(?!)') : literal(part)))
-    .join('')}$`,
-)
-/** Whether a branch is a reviewer's throwaway one, which the guard does not judge. */
-export const isReviewerBranch = (branch: string | null): boolean => branch !== null && REVIEWER_BRANCH.test(branch)
+/** The folder a reviewer's branch is in: what the shape holds ahead of its first named part. */
+export const REVIEW_FOLDER = REVIEWER_BRANCH_SHAPE.slice(0, REVIEWER_BRANCH_SHAPE.indexOf('<'))
+/** How the name of a throwaway branch ends: what the shape holds after its last named part. */
+export const THROWAWAY_ENDING = REVIEWER_BRANCH_SHAPE.slice(REVIEWER_BRANCH_SHAPE.lastIndexOf('>') + 1)
+const inReviewFolder = (branch: string) => REVIEW_FOLDER.length > 0 && branch.length > REVIEW_FOLDER.length && branch.startsWith(REVIEW_FOLDER)
+const endsThrowaway = (branch: string) => THROWAWAY_ENDING.length > 0 && branch.length > THROWAWAY_ENDING.length && branch.endsWith(THROWAWAY_ENDING)
+/**
+ * Whether a branch is a reviewer's, which the guard does not judge: any branch in the folder the
+ * shape opens with, with something after the folder, and any branch whose name ends as the shape
+ * does, with something ahead of the ending.
+ */
+export const isReviewerBranch = (branch: string | null): boolean => branch !== null && (inReviewFolder(branch) || endsThrowaway(branch))
 
 // What follows the guard's own failure line in a refusal of each tool. `unkept` leaves it off on a
 // Claude Code too old, which no second send can mend.
@@ -111,7 +120,7 @@ export const HAND_BACK =
  */
 export const DISPATCH_ROUTES = [
   { field: 'offer', kind: 'claimed', fits: 'once Dan has picked a version of the offer made for the job' },
-  { field: 'released', kind: 'released', fits: `while Dan is away, for an offer the main session released with ${RELEASE_TOOL}: the version he asked for and no more` },
+  { field: 'released', kind: 'released', fits: `while nobody can answer the offer (the Mac asleep, or a session with nobody at the prompt), for one the main session released with ${RELEASE_TOOL}: the version Dan asked for and no more` },
   { field: 'urgent', kind: 'exempt', fits: `for a patch to something broken in production that the main session declared with ${URGENT_TOOL}: the patch and no more` },
   { field: 'pairing', kind: 'pairing', fits: `for a job whose kind of work and what it is for are a pairing ${PAIRINGS_FILE} lists as exempt` },
   { field: 'exempt', kind: 'exempt', fits: 'for a small mechanical edit, or a job of notes or docs only' },
@@ -141,8 +150,9 @@ export const DISPATCH_FORMAT = 2
 
 /**
  * A dispatch as the store holds it: the issue an agent of `session` may build, and under what. It
- * holds exactly one route: an offer Dan picked a version of, an offer released while he was away,
- * an urgent patch's question, a pairing with the day and issue of Dan's decision, or an exemption.
+ * holds exactly one route: an offer Dan picked a version of, an offer released while nobody could
+ * answer it, an urgent patch's question, a pairing with the day and issue of Dan's decision, or an
+ * exemption.
  * Format 1 holds only an offer or an exemption. Only an urgent patch says no `whatItIsFor`, as the
  * urgent tool takes none.
  */
@@ -250,7 +260,7 @@ export const DISPATCH_SCHEMA = {
   properties: {
     issue: { type: 'integer', minimum: 1, description: 'The number of the issue the agent will work on.' },
     offer: text('The id of the offer Dan picked a version of, where the job is built under his pick.'),
-    released: text(`The id of an offer this session released with ${RELEASE_TOOL}, where Dan is still away: the job is built as he asked and no bigger. Once he is back, ask him instead.`),
+    released: text(`The id of an offer this session released with ${RELEASE_TOOL}, where still nobody can answer it (the Mac asleep, or a session with nobody at the prompt): the job is built as Dan asked and no bigger. Once he is at the prompt, ask him instead.`),
     urgent: text(`The id of the question ${URGENT_TOOL} kept for an urgent patch this session declared: the job is the patch and no more.`),
     pairing: {
       type: 'object',
@@ -278,12 +288,17 @@ export const DISPATCH_SCHEMA = {
 }
 export const DISPATCH_TOOL = `mcp__${MOD}__dispatch`
 export const DISPATCH_DESCRIPTION =
-  'Record what an agent you are about to send to build something builds under, before you send it, by exactly one route: the offer Dan picked a version of, an offer released while he is away, an urgent patch, an exempt pairing, or an exemption with its reason. ' +
-  `The agent makes ${CLAIM_TOOL} its first call, naming the issue, and is passed only where this record is there. ` +
+  'Record what an agent you are about to send to build something builds under, before you send it, by exactly one route: the offer Dan picked a version of, an offer released while nobody can answer it (the Mac asleep, or a session with nobody at the prompt), an urgent patch, an exempt pairing, or an exemption with its reason. ' +
+  `The agent calls ${CLAIM_TOOL} once its worktree is made and before its first change, naming the issue and the folder of its worktree, and is passed only where this record is there. ` +
   'The guard shows Dan a line for each dispatch. Only the main session dispatches, and the record is for agents this session sends. ' +
   'An offer he answered in another session is taken only for an issue the cover tool already put under it.'
 
 const issueFault = (v: unknown, whose: string): string[] => (isCount(v) && v >= 1 ? [] : [`"issue" must be the number of the issue ${whose}`])
+// A dispatch is kept under its issue, so an item with none has nowhere to be recorded.
+const dispatchIssueFault = (v: unknown): string[] =>
+  v === undefined || v === null
+    ? ['"issue" must be the number of the issue the agent will work on, and this dispatch names none: file an issue for the item first, then dispatch its builder under that number']
+    : issueFault(v, 'the agent will work on')
 const exemptFaults = (v: unknown): string[] => {
   if (!isFields(v)) return ['"exempt" must hold the reason, your words for it, the kind of work and what it is for']
   return [
@@ -316,7 +331,7 @@ export const dispatchProblem = (input: Record<string, unknown>): string | undefi
   const named = ROUTE_FIELDS.filter(f => input[f] !== undefined)
   const route = named[0]
   const under = named.length === 1 && route !== undefined ? ROUTE_FAULTS[route](input[route]) : [ONE_ROUTE]
-  const faults = [...strangers(input, DISPATCH_SCHEMA, 'dispatch'), ...issueFault(input.issue, 'the agent will work on'), ...under, ...pathFault(input.path)]
+  const faults = [...strangers(input, DISPATCH_SCHEMA, 'dispatch'), ...dispatchIssueFault(input.issue), ...under, ...pathFault(input.path)]
   return faults.length ? refusal('dispatch', faults) : undefined
 }
 /** Why an agent's input is no claim, or undefined when it is one. */
@@ -399,14 +414,31 @@ export async function sweptDispatches($: EngineInterface): Promise<void> {
  * is for saying what was found, never for passing a builder. Throws when the store fails.
  */
 export async function dispatchedUnder($: EngineInterface, offer: string): Promise<{ subject: string; issue: number }[]> {
-  const found: { subject: string; issue: number }[] = []
-  for (const key of (await $.store.keys()).filter(k => k.startsWith(DISPATCH_PREFIX))) {
+  return dispatchedFor(await dispatchesKept($, await $.store.keys()), offer)
+}
+
+/** A dispatch the store holds under Dan's pick of an offer: that offer, and its issue by its subject. */
+export type DispatchKept = { offer: string; subject: string; issue: number }
+
+/**
+ * Every dispatch the store holds under a pick among `keys`, each read once, read as
+ * `dispatchedUnder` reads one: a dispatch a later one replaced is no longer held, and one that
+ * does not read is passed over. Throws when the store fails.
+ */
+export async function dispatchesKept($: EngineInterface, keys: readonly string[]): Promise<DispatchKept[]> {
+  const found: DispatchKept[] = []
+  for (const key of keys) {
+    if (!key.startsWith(DISPATCH_PREFIX)) continue
     const v: unknown = (await readAt($, key)).value
     const read = isFields(v) && typeof v.subject === 'string' ? readDispatch(v.subject, v) : undefined
-    if (read !== undefined && 'dispatch' in read && read.dispatch.offer === offer) found.push({ subject: read.dispatch.subject, issue: read.dispatch.issue })
+    if (read !== undefined && 'dispatch' in read && read.dispatch.offer !== undefined) found.push({ offer: read.dispatch.offer, subject: read.dispatch.subject, issue: read.dispatch.issue })
   }
   return found
 }
+
+/** The dispatches among `kept` held under Dan's pick of `offer`, as `dispatchedUnder` answers them. */
+export const dispatchedFor = (kept: readonly DispatchKept[], offer: string): { subject: string; issue: number }[] =>
+  kept.filter(d => d.offer === offer).map(d => ({ subject: d.subject, issue: d.issue }))
 
 // ---- The tools ----
 
@@ -479,7 +511,7 @@ async function takeDispatch($: EngineInterface, input: Record<string, unknown>, 
     return refused($, 'dispatch', 'claimed', `${of} is already built under ${under}, and ${NOT_HIS[route]} never replaces his answer. Dispatch it under that offer.`, { subject: name })
   }
   const common = { v: DISPATCH_FORMAT, subject: name, issue, at: iso(now), session, headless: await headlessOf($) } as const
-  const first = `Tell the agent to make ${CLAIM_TOOL} its first call, with issue ${issue} and a path inside its worktree. The record is for agents this session sends.`
+  const first = `Tell the agent to call ${CLAIM_TOOL} once its worktree is made and before its first change, with issue ${issue} and the worktree's folder as the path. The record is for agents this session sends.`
   // What each route records, the line Dan is shown, the fields of its decisions line, and what the session is told.
   let to: { next: Dispatch; line: string; record: Record<string, unknown>; result: string }
   // The urgent question this dispatch ties to its issue once it is kept.
@@ -519,9 +551,10 @@ async function takeDispatch($: EngineInterface, input: Record<string, unknown>, 
     const questionStep = await step($, `read question ${id}`, 'nothing was dispatched', () => questionAt($, id))
     if ('said' in questionStep) {
       if (questionStep.err instanceof QuestionUnread)
-        return {
-          deny: `${questionStep.said} It will not read however often the dispatch is sent again. Declare the patch again with ${loadFirst(URGENT_TOOL)}, which keeps a new question beside it, dispatch under the question it names, and tell Dan question ${id} does not read.`,
-        }
+        return unkept(
+          questionStep,
+          `It will not read however often the dispatch is sent again. Declare the patch again with ${loadFirst(URGENT_TOOL)}, which keeps a new question beside it, dispatch under the question it names, and tell Dan question ${id} does not read.`,
+        )
       return unkept(questionStep, DISPATCH_AGAIN)
     }
     const o: Owed | undefined = questionStep.value
@@ -545,7 +578,7 @@ async function takeDispatch($: EngineInterface, input: Record<string, unknown>, 
   } else if (route === 'pairing') {
     const p = input.pairing as { kindOfWork: KindOfWork; whatItIsFor: WhatItIsFor }
     const listStep = await step($, LIST_UNREAD.what, LIST_UNREAD.then, () => exemptPairings($))
-    if ('said' in listStep) return { deny: `${listStep.said} Make the offer with ${OFFER_TOOL} for this job, and tell Dan.` }
+    if ('said' in listStep) return unkept(listStep, `Make the offer with ${OFFER_TOOL} for this job, and tell Dan.`)
     const list: Pairing[] = listStep.value
     const entry = list.find(e => samePairing(e, p))
     if (entry === undefined) return refused($, 'dispatch', 'not-exempt', notExemptSaid(p), { ...p })
@@ -600,7 +633,7 @@ async function takeDispatch($: EngineInterface, input: Record<string, unknown>, 
     if ('said' in tieStep) {
       if (!before(tieStep.err)) return unkept(tieStep, DISPATCH_AGAIN)
       const tell = tieStep.err instanceof QuestionUnread ? 'does not read' : 'cannot hold the issue its patch is dispatched for'
-      return { deny: `${tieStep.said} It will not change however often the dispatch is sent again. Declare the patch again with ${loadFirst(URGENT_TOOL)}, which keeps a new question beside it, dispatch under the question it names, and tell Dan question ${tieTo} ${tell}.` }
+      return unkept(tieStep, `It will not change however often the dispatch is sent again. Declare the patch again with ${loadFirst(URGENT_TOOL)}, which keeps a new question beside it, dispatch under the question it names, and tell Dan question ${tieTo} ${tell}.`)
     }
     const tie = tieStep.value
     if ('gone' in tie) {
@@ -612,7 +645,7 @@ async function takeDispatch($: EngineInterface, input: Record<string, unknown>, 
       return urgentOtherIssue($, tieTo, tie.other, main)
     }
   }
-  const replaced = kept.replaced !== undefined ? { replaced: routeOf(kept.replaced) } : {}
+  const replaced = replacedSaid(kept.replaced !== undefined ? [{ what: 'dispatch', route: routeOf(kept.replaced) }] : [])
   await $.ui.log(to.line)
   await logged($, DECISIONS, 'dispatched', { ...to.record, ...replaced }, `write the decisions line for the dispatch of issue #${issue}`, `the dispatch stands in the guard's store and is missing from ${DECISIONS}`)
   return { result: to.result }
@@ -648,14 +681,14 @@ async function releasedHere($: EngineInterface, id: string, tool: 'dispatch' | '
   const releases: Owed[] = releasesStep.value
   if (!releases.length)
     return tool === 'dispatch'
-      ? refused($, tool, 'not-released', `Offer ${id} was not released, so no question for Dan's return stands behind it. Release it with ${loadFirst(RELEASE_TOOL)} while he is away, or ask him.`, { offer: id })
+      ? refused($, tool, 'not-released', `Offer ${id} was not released, so no question for Dan's return stands behind it. Release it with ${loadFirst(RELEASE_TOOL)} while nobody can answer it (the Mac asleep, or a session with nobody at the prompt), or ask him.`, { offer: id })
       : refused($, tool, 'not-released', `The dispatch names the release of offer ${id}, and the guard keeps no question for Dan's return behind it. ${HAND_BACK} ${ROUTES_TOLD}`, { ...rest, offer: id })
   // Any answered release refuses: releasing again after Dan answered writes a new, unanswered question.
   if (releases.some(o => o.answer !== undefined))
     return tool === 'dispatch'
       ? refused($, tool, 'release-answered', `Dan has answered the question the release of offer ${id} kept, so nothing is dispatched under that release: make the offer for the job with ${OFFER_TOOL} and ask him.`, { offer: id })
       : refused($, tool, 'release-answered', `Dan has answered the question the release of offer ${id} kept, so nothing is built under that release. ${HAND_BACK}`, { ...rest, offer: id })
-  const who = await absence($)
+  const who = await releaseAbsence($)
   if (who.absent === null)
     return tool === 'dispatch'
       ? refused($, tool, 'at-the-prompt', `Dan is at the prompt, so nothing is dispatched under the release of offer ${id}: ask him with the call the offer tool handed over, and dispatch under his pick. What the guard read: ${who.read}.`, { offer: id, read: who.read })
@@ -663,16 +696,31 @@ async function releasedHere($: EngineInterface, id: string, tool: 'dispatch' | '
   return { stored: s, absent: who.absent, read: who.read }
 }
 
+/**
+ * What an agent's claim is kept for where its checkout is on no branch: the issue its dispatch
+ * names, in the repository's main working tree. Such a checkout has no pull request of its own, and
+ * an issue's pass is ended by the merge that closes the issue, held for at that merge, and placed
+ * by the result tool.
+ */
+export const onIssue = (checkout: Subject, issue: number): Subject => ({
+  ...checkout,
+  key: issueSubject(checkout.main, issue),
+  issues: [issue],
+  lasting: true,
+  shown: `issue #${issue} in ${base(checkout.main)}`,
+})
+
 // A claim by an agent the main session dispatched: the pass its issue's dispatch allows, on the
-// branch its worktree is on.
+// branch its worktree is on, or for its issue where the worktree is on no branch.
 async function agentClaim($: EngineInterface, input: Record<string, unknown>, agent: string): Promise<Answer> {
   const problem = agentClaimProblem(input)
   if (problem !== undefined) return refused($, 'claim', 'input', problem, { agent })
   const issue = input.issue as number
-  const at = await placed($, input.path as string, 'claim')
+  const at = await placedThere($, input.path as string, 'claim', 'claim', { builder: true, rest: { agent, issue } })
   if (!('subject' in at)) return at
-  const { subject } = at
-  if (isReviewerBranch(subject.branch)) return { result: `${subject.shown} is a reviewer's throwaway branch, which the guard does not judge, so there is nothing to claim. Carry on with the review.` }
+  const noBranch = at.subject.branch === null
+  const subject = noBranch ? onIssue(at.subject, issue) : at.subject
+  if (isReviewerBranch(subject.branch)) return { result: `${subject.shown} is a reviewer's branch, which the guard does not judge, so there is nothing to claim. Carry on with the review.` }
   const of = `issue #${issue} of ${base(subject.main)}`
   const session = await $.session.id()
   const dispatchStep = await step($, `read the dispatch for issue #${issue}`, 'nothing was claimed', async () => (await dispatchAt($, issueSubject(subject.main, issue))).dispatch)
@@ -684,8 +732,8 @@ async function agentClaim($: EngineInterface, input: Record<string, unknown>, ag
   const now = await $.clock.now()
   const headless = await headlessOf($)
   const key = await passKey(subject.key, subject.lasting, session)
-  const where = `${subject.shown}, issue #${issue}, by a dispatched agent`
-  const more = 'If the job turns out to need more than that, stop and hand back both versions to the main session in your report.'
+  const where = noBranch ? `${subject.shown}, by a dispatched agent on no branch` : `${subject.shown}, issue #${issue}, by a dispatched agent`
+  const more = `If the job turns out to need more than that, stop and hand back both versions to the main session in your report.${noBranch ? ` The claim is kept for the issue, since ${base(at.subject.root)} is on no branch.` : ''}`
   const start = { v: PASS_FORMAT, subject: subject.key, at: iso(now), session, headless, agent, lasting: subject.lasting, used: iso(now) } as const
   // What the branch is built under, kept before the pass and at the pass's own time, so its merge is
   // judged against it: a record whose pass was never kept, or was replaced, matches no pass.
@@ -714,15 +762,18 @@ async function agentClaim($: EngineInterface, input: Record<string, unknown>, ag
       $,
       DECISIONS,
       'claimed',
-      { offer: id, subject: subject.key, picked: pass.picked, kindOfWork: pass.kindOfWork, whatItIsFor: pass.whatItIsFor, lasting: subject.lasting, issue, agent, ...replacedSaid(kept.replaced) },
+      { offer: id, subject: subject.key, picked: pass.picked, kindOfWork: pass.kindOfWork, whatItIsFor: pass.whatItIsFor, lasting: subject.lasting, issue, agent, ...replacedSaid(replacedBy(kept)) },
       `write the decisions line for the claim of offer ${id}`,
       `the claim stands in the guard's store and is missing from ${DECISIONS}`,
     )
-    return { result: `Changes to ${subject.shown} are now built under offer ${id}, ${asked(stored)}: ${bare(versionOf(stored).what)}. Build that version and no other. ${more}` }
+    return { result: `Changes to ${subject.shown} are now built under offer ${id}, ${asked(stored)}: ${bare(versionOf(stored).what)}. Build that version and no other. ${more}${await claimReplaced($, kept, id, subject.shown)}` }
   }
   const underHis = (standing: Pass, whose: string) =>
     `${subject.shown} is already being built under ${standing.offer !== undefined ? `Dan's pick (offer ${standing.offer})` : "a pass from Dan's own answer"}, and ${whose} never replaces his answer. Carry on under that pass.`
-  const replacedOf = (k: { replaced?: Pass }) => (k.replaced !== undefined ? { replaced: k.replaced.kind } : {})
+  // What a tool's pass replaced is the live pass it was written over and nothing else: keepPass sets
+  // a pass that does not read aside only for a claim under Dan's pick, so the answers below say
+  // nothing of one.
+  const replacedOf = (k: Parameters<typeof replacedBy>[0]) => replacedSaid(replacedBy(k))
   const lasts = subject.lasting ? '' : ' This session only.'
 
   if (d.released !== undefined) {
@@ -828,7 +879,7 @@ async function agentClaim($: EngineInterface, input: Record<string, unknown>, ag
     $,
     DECISIONS,
     'exempt',
-    { reason, why, kindOfWork: d.kindOfWork, whatItIsFor: d.whatItIsFor, subject: subject.key, lasting: subject.lasting, issue, agent, ...(kept.replaced !== undefined ? { replaced: kept.replaced.kind } : {}) },
+    { reason, why, kindOfWork: d.kindOfWork, whatItIsFor: d.whatItIsFor, subject: subject.key, lasting: subject.lasting, issue, agent, ...replacedOf(kept) },
     'write the decisions line for this exemption',
     `the exemption stands in the guard's store and is missing from ${DECISIONS}`,
   )

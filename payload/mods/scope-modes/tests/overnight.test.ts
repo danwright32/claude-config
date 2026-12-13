@@ -9,6 +9,7 @@ import { readCommands } from './read.ts'
 import { GH_REPO_FIXTURES } from './mod-kit/tests/gh-fixtures.ts'
 import { REPO_FIXTURES } from './mod-kit/tests/repo-fixtures.ts'
 import { ASKED_WITHOUT_THE_FLAG, GATED_AND_ANNOUNCING } from './gate-label-fixtures.ts'
+import { MAYBE_ADDRESSES, MERGE_DOCUMENT, NEVER_ADDRESSES, READ_DOCUMENT, SURE_ADDRESSES } from './graphql-address-cases.ts'
 
 // mod-kit's reader of a remote, as $.modkit.repo answers it: its byte for byte copy (#951).
 const github = async (remote: string) => githubRepo(remote)
@@ -486,6 +487,14 @@ describe('gh overnight: a short list of reads anywhere, a short list of writes o
     expect(await bash('GH_CONFIG_DIR=/tmp/other gh pr merge 5 --squash')).toBe(hides('GH_CONFIG_DIR is set in the line'))
     expect(await bash('GH_PATH=/x gh issue comment 5 --body y')).toBe(hides('GH_PATH is set in the line'))
   })
+  // The shell runs gh with NAME+=value in front of it as it does with NAME=value, the value added to the name's.
+  test('a GH_ variable or a GitHub token added to with += before gh cannot be resolved either (#4873)', async () => {
+    expect(await bash('GH_TOKEN+=abc gh issue comment 5 --body y')).toBe(hides('GH_TOKEN is set in the line'))
+    expect(await bash('GH_HOST+=x gh pr comment 5 --body y')).toBe(hides('GH_HOST is set in the line'))
+    expect(await bash('GITHUB_TOKEN+=abc rtk gh issue comment 5 --body y')).toBe(hides('GITHUB_TOKEN is set in the line'))
+    // Still possible: the same write behind a setting of another name.
+    expect(await bash('NOTE+=x gh issue comment 5 --body y')).toBeUndefined()
+  })
   test('gh in command position after a shell keyword or an assignment is gh run directly (#834 review of 98a40f1)', async () => {
     expect(await bash('if gh pr view 5; then gh pr merge 5 --squash; fi')).toBeUndefined()
     expect(await bash('while ! gh pr checks 5; do sleep 30; done; gh pr merge 5 --squash')).toBeUndefined()
@@ -527,6 +536,27 @@ describe('gh overnight: a short list of reads anywhere, a short list of writes o
     expect(await bash(`gh api graphql -f query='mutation { refreshThing(input: {}) { ok } }'`)).toBe('call the GitHub API to run refreshThing')
     expect(await bash(`gh api graphql -f query='mutation { addComment(input: {}) { clientMutationId } }'`)).toBe('call the GitHub API to run addComment')
     expect(await bash(`gh api graphql -f query='mutation { addLabelsToLabelable(input: {}) { clientMutationId } }'`)).toBe('call the GitHub API to run addLabelsToLabelable')
+  })
+  // #4649: gh sends each of these spellings to GitHub's GraphQL address, or may, so the document a
+  // call sends there is read at every one, as it is at the bare word.
+  const sentTo = async (addresses: string[], document: string) => Promise.all(addresses.map(async a => ({ a, got: await bash(`gh api '${a}' -f query='${document}'`) })))
+  const maybe = (refusal: string, address: string) => `${refusal}, sent to ${address}, which may be GitHub's GraphQL address`
+  test('a merge sent to the GraphQL address in any spelling gh sends there is refused as the mutation it runs (#4649)', async () => {
+    const runs = 'call the GitHub API to run mergePullRequest'
+    expect((await sentTo(SURE_ADDRESSES, MERGE_DOCUMENT)).filter(r => r.got !== runs)).toEqual([])
+    expect((await sentTo(MAYBE_ADDRESSES, MERGE_DOCUMENT)).filter(r => r.got !== maybe(runs, r.a))).toEqual([])
+    // Sent by GET the document goes in the address, which is no write to any REST endpoint.
+    expect(await bash(`gh api -X GET '{branch}' -f query='${MERGE_DOCUMENT}'`)).toBe(maybe(runs, '{branch}'))
+    expect(await bash('gh api /graphql --input q.json')).toBe('call the GitHub API with a GraphQL document that could not be read')
+    expect(await bash(`gh api '{branch}' --input q.json`)).toBe(maybe('call the GitHub API with a GraphQL document that could not be read', '{branch}'))
+  })
+  test('control: a read sent there is a read, and a call that only may be GraphQL is still the REST call it is spelled as (#4649)', async () => {
+    expect((await sentTo(SURE_ADDRESSES, READ_DOCUMENT)).filter(r => r.got !== undefined)).toEqual([])
+    expect((await sentTo(MAYBE_ADDRESSES, READ_DOCUMENT)).filter(r => !/^call the GitHub API to POST /.test(r.got ?? ''))).toEqual([])
+    expect((await sentTo(NEVER_ADDRESSES.filter(a => !/comments$/.test(a)), MERGE_DOCUMENT)).filter(r => !/^call the GitHub API to POST /.test(r.got ?? ''))).toEqual([])
+    expect(await bash(`gh api -X GET '{branch}' -f query='${READ_DOCUMENT}'`)).toBeUndefined()
+    expect(await bash(`gh api 'repos/{owner}/{repo}/branches/{branch}'`)).toBeUndefined()
+    expect(await bash('gh api -X PUT repos/o/r/pulls/5/merge')).toBe('call the GitHub API to PUT repos/o/r/pulls/5/merge')
   })
   test('code naming gh is refused only where it would run gh, never for the word in prose (#1132)', async () => {
     const runs = 'run code that runs gh, git or a database client, which cannot be judged'

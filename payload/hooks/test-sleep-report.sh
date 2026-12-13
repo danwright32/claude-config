@@ -150,7 +150,7 @@ CUR="$SLEEPDIR/current.json"
 record g5 '["aaaa1111"]' "$CUR"
 NOW_ASLEEP=$((SINCE + 1000))
 note(){ HOME="$WORK/hm" SLEEP_REPORT_NOW_MS="${NOW:-$NOW_ASLEEP}" sleep_note "$1" "$CUR" "$NOW_ASLEEP" 1759800000; }
-out="$(note '{"kind":"question","by":"aaaa1111","repo":"o/r","issue":12,"text":"Should the cache be per account?","options":["Yes","No"]}' 2>&1)"; rc=$?
+out="$(note '{"kind":"question","by":"aaaa1111","repo":"o/r","issue":12,"text":"Should the cache be per account?","options":["Yes, one cache per account","No, one cache for all"],"recommended":"Yes, one cache per account","reason":"Accounts never share data."}' 2>&1)"; rc=$?
 check_eq "a note while asleep is written" 0 "$rc"
 has "the report is rendered after the note" "Should the cache be per account?" "$(report_of g5)"
 has "a question sits under its heading with its issue" "o/r#12" "$(report_of g5)"
@@ -213,7 +213,7 @@ has "#1279 a question left before bed says why" "o/r#14: Keep the old flag? (lef
 FYI3056='Build order for tonight: the schema change lands before the importer. This is not a question, nothing to answer.'
 note '{"kind":"question","by":"aaaa1111","repo":"o/r","text":"'"$FYI3056"'"}' >/dev/null 2>&1
 note '{"kind":"question","by":"aaaa1111","cwd":"/r/repo","questions":["'"$FYI3056"'"]}' >/dev/null 2>&1
-note '{"kind":"question","by":"aaaa1111","repo":"o/r","issue":41,"text":"Apply the migration in PR #52?","options":["Apply it","Leave it"]}' >/dev/null 2>&1
+note '{"kind":"question","by":"aaaa1111","repo":"o/r","issue":41,"text":"Apply the migration in PR #52?","options":["Apply it","Leave it"],"recommended":"Apply it","reason":"It is reviewed and green."}' >/dev/null 2>&1
 note '{"kind":"question","by":"aaaa1111","cwd":"/r/repo","questions":["Apply the  migration in PR #52?"]}' >/dev/null 2>&1
 note '{"kind":"question","by":"aaaa1111","cwd":"/r/repo","questions":["Merge #5 now? No decision needed on the rename."]}' >/dev/null 2>&1
 r5="$(report_of g5)"
@@ -232,6 +232,7 @@ has "#3056 review: a question with no words at all is still listed (L215)" "/r/o
 # #3056: the report and the morning pickers decide which notes are questions by one rule, held to one
 # set of cases both suites run (L83, L342). The mod's suite runs them against notAQuestion and
 # distinctQuestions; this runs the same cases against the report's own. Everything after each `=` is JSON.
+# #4734: the writer's check of a bedtime question is held to the before bed picker's the same way.
 QFIX="$DIR/../mods/scope-modes/tests/night-question-fixtures.ts"
 qfix_json(){ sed -n "/^export const $1 = /,/^]/p" "$QFIX" | sed "1s/^export const $1 = //"; }
 qfix_out="$(python3 -B -c '
@@ -239,8 +240,8 @@ import importlib.util, json, sys
 spec = importlib.util.spec_from_file_location("sleep_report", sys.argv[1])
 m = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(m)
-nq, dq = json.loads(sys.argv[2]), json.loads(sys.argv[3])
-print("cases %d" % (len(nq) + len(dq)))
+nq, dq, bq = json.loads(sys.argv[2]), json.loads(sys.argv[3]), json.loads(sys.argv[4])
+print("cases %d" % (len(nq) + len(dq) + len(bq)))
 for f in nq:
     got = m.not_a_question(f["text"], f.get("options"))
     if got != f["notAQuestion"]:
@@ -249,7 +250,11 @@ for f in dq:
     got = m.distinct_questions(f["questions"])
     if got != f["distinct"]:
         print("MISMATCH distinct_questions: %s (expected %s, got %s)" % (f["name"], json.dumps(f["distinct"]), json.dumps(got)))
-' "$PY" "$(qfix_json NOT_A_QUESTION_FIXTURES)" "$(qfix_json DISTINCT_FIXTURES)" 2>&1)"
+for f in bq:
+    got = m.bedtime_question_faults(f["note"])
+    if got != f["faults"]:
+        print("MISMATCH bedtime_question_faults: %s (expected %s, got %s)" % (f["name"], json.dumps(f["faults"]), json.dumps(got)))
+' "$PY" "$(qfix_json NOT_A_QUESTION_FIXTURES)" "$(qfix_json DISTINCT_FIXTURES)" "$(qfix_json BEDTIME_QUESTION_FIXTURES)" 2>&1)"
 check_eq "#3056 the shared question cases read as JSON, every one" "cases $(grep -c '"name": ' "$QFIX")" "$(printf '%s\n' "$qfix_out" | grep '^cases ')"
 check_eq "#3056 the report decides every shared question case as the pickers do" "" "$(printf '%s\n' "$qfix_out" | grep -v '^cases ')"
 
@@ -348,6 +353,28 @@ out="$(note '{"kind":"question","repo":"o/r","issue":12,"text":"Which copy?","op
 check_eq "#1771 one answer, a blank and the same answer again is refused" 1 "$rc"
 out="$(note '{"kind":"question","repo":"o/r","issue":12,"text":"Which copy?","options":"Short or Long"}' 2>&1)"; rc=$?
 check_eq "#1771 options that are not a list are refused" 1 "$rc"
+# #4734: a bedtime question is a question Dan can answer, with answers that each say what picking it
+# does, and the one the session thinks best marked with why. Each refusal names every field to fix,
+# so the session can write it again in one go.
+GOOD4734='"options":["Keep the short copy","Use the long copy"],"recommended":"Keep the short copy","reason":"It fits on one line."'
+out="$(note '{"kind":"question","repo":"o/r","issue":12,"text":"Which copy?","options":["Keep the short copy","Use the long copy"]}' 2>&1)"; rc=$?
+check_eq "#4734 a question with answers and no recommendation is refused" 1 "$rc"
+has "#4734 naming the recommended answer and its reason as what it needs" "recommended must name the answer you think best, with reason as one line of why" "$out"
+has "#4734 and the preference it may give in place of one" "preference as true" "$out"
+out="$(note '{"kind":"question","repo":"o/r","issue":12,"text":"The copy is ready for your sign off.",'"$GOOD4734"'}' 2>&1)"; rc=$?
+check_eq "#4734 a status line noted as a question is refused" 1 "$rc"
+has "#4734 saying a question mark must end it or one of its sentences" "with a question mark ending it or one of its sentences" "$out"
+has "#4734 and where information for Dan goes instead" "kind finding" "$out"
+out="$(note '{"kind":"question","repo":"o/r","issue":12,"text":"How many agents may run?","options":["5","4"],"recommended":"4","reason":"It is the rule."}' 2>&1)"; rc=$?
+check_eq "#4734 bare answers that say nothing of what happens are refused" 1 "$rc"
+has "#4734 naming the answers that say nothing" 'each answer must say what happens if Dan picks it, and "5", "4" do not' "$out"
+out="$(note '{"kind":"question","repo":"o/r","issue":12,"text":"Which copy?","options":["Keep the short copy","Use the long copy"],"recommended":"The medium copy"}' 2>&1)"; rc=$?
+check_eq "#4734 a recommended answer not among the answers, with no reason, is refused" 1 "$rc"
+has "#4734 naming the answer it named" 'recommended must be one of the options word for word, got "The medium copy"' "$out"
+has "#4734 and the missing reason in the same refusal" "reason must say in one line why the recommended answer is best" "$out"
+out="$(note '{"kind":"question","repo":"o/r","issue":12,"text":"Which copy?","options":["Keep the short copy","Use the long copy"],"recommended":"Keep the short copy","reason":"It fits.","preference":true}' 2>&1)"; rc=$?
+check_eq "#4734 a recommendation and a preference both are refused" 1 "$rc"
+has "#4734 saying to give one" "give one or the other" "$out"
 check_eq "no refused note was written" "$before" "$(notes_of g5 | wc -l | tr -d ' ')"
 # What may still go without: a question naming no issue (a refused question, #841, and a repository
 # closed for the night, #843), which no dialog asks; and one the before bed round left, which says
@@ -356,8 +383,14 @@ note '{"kind":"question","cwd":"/r","questions":["Merge PR #31?"]}' >/dev/null 2
 check_eq "#1771 a question naming no issue needs no options" 0 "$rc"
 note '{"kind":"question","repo":"o/r","issue":14,"text":"Which copy?","why":"you skipped it"}' >/dev/null 2>&1; rc=$?
 check_eq "#1771 a question the before bed round left, with why, needs no options" 0 "$rc"
-note '{"kind":"question","repo":"o/r","issue":12,"text":"Which copy?","options":["Short","Long"]}' >/dev/null 2>&1; rc=$?
-check_eq "#1771 a question with two answers is written" 0 "$rc"
+note '{"kind":"question","repo":"o/r","issue":12,"text":"Which copy?",'"$GOOD4734"'}' >/dev/null 2>&1; rc=$?
+check_eq "#4734 a question with two answers, the one recommended and why, is written" 0 "$rc"
+check_eq "#4734 the note keeps its recommended answer and reason for the picker" "Keep the short copy|It fits on one line." \
+  "$(notes_of g5 | tail -1 | python3 -c 'import json,sys; j=json.load(sys.stdin); print("%s|%s" % (j["recommended"], j["reason"]))')"
+note '{"kind":"question","repo":"o/r","issue":12,"text":"Which color should the band be?","options":["A deep blue band","A dark gray band"],"preference":true}' >/dev/null 2>&1; rc=$?
+check_eq "#4734 a choice that is only Dan's preference, saying so in place of a recommendation, is written" 0 "$rc"
+note '{"kind":"question","repo":"o/r","issue":12,"text":"Key by folder, by branch, or by both? A branch can move between folders.",'"$GOOD4734"'}' >/dev/null 2>&1; rc=$?
+check_eq "#4734 a question with its context after the question mark is written" 0 "$rc"
 before="$(notes_of g5 | wc -l | tr -d ' ')"
 out="$(HOME="$WORK/hm" sleep_note '{"kind":"finding","text":"late"}' "$CUR" "$((SINCE + 86400000))" 1759800000 2>&1)"; rc=$?
 check_eq "a note when the Mac is not asleep is refused" 1 "$rc"
@@ -971,8 +1004,8 @@ has "a refused commit never sent again, by a session that finished nothing after
   "Refused with no verdict at 11:52 PM ET and not sent again unchanged, and its session finished no work after it: Bash: git commit -F msg.txt" "$pf"
 has "and so is a refused file write (#3158, #3223)" \
   "Refused with no verdict at 11:55 PM ET and not sent again unchanged, and its session finished no work after it: Write: /r/repo/notes.txt" "$pf"
-check_eq "a real refusal by the check is listed on its own as before, however many share its reason (#3158)" 3 \
-  "$(printf '%s\n' "$pf" | grep -c -x -F 'Failed a repo not named: the auto mode classifier refused Bash: [Git Destructive]')"
+check_eq "a real refusal by the check is listed on its own, however many share its reason, naming the command (#3158, #3210)" 3 \
+  "$(printf '%s\n' "$pf" | grep -c -x -F "Refused by auto mode's safety check at 11:47 PM ET ([Git Destructive]), the issue it was for not recorded (its session held no claim then): Bash: git reset --hard")"
 check_eq "the section is the folded line, the two not done and the three real refusals, nothing else (#3158)" 6 "$(printf '%s\n' "$pf" | grep -c .)"
 lacks "a read is never listed on its own (#3158)" "git status" "$pf"
 lacks "a call sent again unchanged that ran is never listed on its own (#3158)" "git add a.txt" "$pf"
@@ -981,7 +1014,7 @@ check_eq "the morning picker gets the same rows, folded the same way (#3158)" "$
   "$(needs_rows "$SLEEPDIR/notes/g31.needs.json" | sed -n 's/^parked|[^|]*|[^|]*|//p')"
 has "the folded row carries the one session it came from (#3158)" "parked|aaaa1111||10 calls were refused" "$(needs_rows "$SLEEPDIR/notes/g31.needs.json")"
 
-# A night with one or two such refusals reads as it did before (#3158), each its own row.
+# A night with one or two such refusals folds nothing (#3158): each is its own row, naming its command (#3210).
 G=g32
 record g32 '["aaaa1111"]' "$SLEEPDIR/ended/g32.json"
 {
@@ -990,8 +1023,8 @@ record g32 '["aaaa1111"]' "$SLEEPDIR/ended/g32.json"
 } > "$SLEEPDIR/notes/g32.jsonl"
 NOW=$(fold_at 30) py render --record "$SLEEPDIR/ended/g32.json" >/dev/null 2>&1
 pf="$(section_rows "$(report_of g32)" 'Parked and failed')"
-check_eq "two refusals with no verdict are two rows, as before (#3158)" 2 \
-  "$(printf '%s\n' "$pf" | grep -c -x -F 'Failed a repo not named: the auto mode classifier refused Bash: Classifier unavailable')"
+check_eq "two refusals with no verdict are two rows, each listed on its own naming its command (#3158, #3210)" 2 \
+  "$(printf '%s\n' "$pf" | grep -c -E "^Refused by auto mode's safety check at 11:4[34] PM ET \(Classifier unavailable\), the issue it was for not recorded \(its session held no claim then\): Bash: git (status|commit -F msg.txt)$")"
 check_eq "and nothing else (#3158)" 2 "$(printf '%s\n' "$pf" | grep -c .)"
 
 # A note written before the mod recorded the reason (no noVerdict) is never folded, however many (#3158).
@@ -1001,8 +1034,8 @@ for m in 1 2 3 4; do
   printf '{"v":1,"kind":"failed","at":%s,"by":"aaaa1111","cwd":"/r/repo","tool":"Bash","text":"the auto mode classifier refused Bash: Classifier unavailable","generation":"g33"}\n' "$(fold_at "$m")"
 done > "$SLEEPDIR/notes/g33.jsonl"
 NOW=$(fold_at 30) py render --record "$SLEEPDIR/ended/g33.json" >/dev/null 2>&1
-check_eq "older refusal notes, with nothing to say whether each was done, are each still listed (#3158)" 4 \
-  "$(section_rows "$(report_of g33)" 'Parked and failed' | grep -c 'Failed a repo not named: the auto mode classifier refused Bash: Classifier unavailable')"
+check_eq "older refusal notes, with nothing to say whether each was done, are each still listed, the reason read from their text and the command said not recorded (#3158, #3210)" 4 \
+  "$(section_rows "$(report_of g33)" 'Parked and failed' | grep -c -E "^Refused by auto mode's safety check at 11:4[3-6] PM ET \(Classifier unavailable\), the issue it was for not recorded \(its session held no claim then\): Bash: what it was not recorded$")"
 
 # ---- an outage is one entry naming the work it fell on; a refusal is listed only when it stopped work (#3223) ----
 # On the night of 17 Nov 2026 one overnight session's report listed 157 "Classifier unavailable"
@@ -1053,8 +1086,8 @@ has "a refusal whose issue was parked after it stopped work, so it is listed on 
   "Refused with no verdict at 11:50 PM ET and not sent again unchanged, while o/r#12 was being worked and not finished after it: Bash: git push origin fix/12" "$pf"
 has "a refusal by a session holding two issues, one of them not finished after it, is listed on its own (#3223)" \
   "Refused with no verdict at 11:45 PM ET and not sent again unchanged, while o/r#13 and #14 were being worked, not all finished after it: Bash: git add b.txt" "$pf"
-check_eq "an ordinary single refusal that stopped work is still its own row (#3223)" 1 \
-  "$(printf '%s\n' "$pf" | grep -c -x -F 'Failed a repo not named: the auto mode classifier refused Bash: Auto mode classifier gave no verdict for this command')"
+check_eq "an ordinary single refusal that stopped work is still its own row, naming its command and the issue its session held (#3223, #3210)" 1 \
+  "$(printf '%s\n' "$pf" | grep -c -x -F "Refused by auto mode's safety check at 11:51 PM ET (Auto mode classifier gave no verdict for this command), while o/r#12 was being worked: Bash: gh pr create --fill")"
 check_eq "the section is the outage, the two that stopped work, the single refusal and the two parks, nothing else (#3223)" 6 "$(printf '%s\n' "$pf" | grep -c .)"
 check_eq "the morning picker gets the same rows (#3223)" "$pf" \
   "$(needs_rows "$SLEEPDIR/notes/g34.needs.json" | sed -n 's/^parked|[^|]*|[^|]*|//p')"
@@ -1077,8 +1110,63 @@ NOW=$(fold_at 30) py render --record "$SLEEPDIR/ended/g37.json" >/dev/null 2>&1
 pf="$(section_rows "$(report_of g37)" 'Parked and failed')"
 has "control: the refusal naming no session is in the report (#3280)" "git add e.txt" "$pf"
 lacks "a refusal naming no session is never said to have held another unnamed note's claim (#3280)" "o/r#41" "$pf"
-has "and is said to belong to work that did not carry on (#3280)" \
-  "and its session finished no work after it: Bash: git add e.txt" "$pf"
+has "and its session is said not recorded, never said to have finished no work, which nothing measured (#3280, #3210)" \
+  "and not sent again unchanged, by a session not recorded, so whether its work went on is not known: Bash: git add e.txt" "$pf"
+
+# ---- every listed refusal names its command and the work it fell on; nothing is dropped by the fold (#3210) ----
+# On 2026-11-18 a wake message listed 45 rows reading "Failed a repo not named: the auto mode
+# classifier refused Bash: Classifier unavailable": no command, no issue, and a repository the
+# refusal note never records (the scope modes mod's refusalNote writes tool, reason, what, by and
+# cwd, never repo or issue). A refusal listed on its own now names its time, its reason, the call
+# and the issues its session held, and says "not recorded" for each of those the record lacks.
+# dddd4444 holds o/r#51; eeee5555 claims nothing and notes progress; one refusal names no session.
+G=g38
+record g38 '["dddd4444","eeee5555"]' "$SLEEPDIR/ended/g38.json"
+NV='Auto mode classifier gave no verdict for this command'
+{
+  work claim dddd4444 0 51 ',"attempts":1'
+  printf '{"v":1,"kind":"failed","at":%s,"by":"dddd4444","cwd":"/r/repo","tool":"Bash","text":"the auto mode classifier refused Bash: [Git Destructive]","reason":"[Git Destructive]","toolUseId":"x1","what":"git reset --hard origin/main","generation":"g38"}\n' "$(fold_at 1)"
+  printf '{"v":1,"kind":"failed","at":%s,"by":"eeee5555","cwd":"/r/repo","tool":"Bash","text":"the auto mode classifier refused Bash: [Data Exfiltration]","reason":"[Data Exfiltration]","toolUseId":"x2","what":"","generation":"g38"}\n' "$(fold_at 2)"
+  nvs dddd4444 3 x3 Bash 'git push origin fix/51' "$NV" ''
+  nvs eeee5555 4 x4 Bash 'npm test' "$NV" ''
+  nvs dddd4444 5 x5 Bash 'git status' "$CU" ',"read":true'
+  nvs dddd4444 6 x6 Bash 'git diff' "$CU" ',"read":true'
+  nvs dddd4444 7 x7 Bash 'git add f.txt' "$CU" ''
+  printf '{"v":1,"kind":"redone","at":%s,"by":"dddd4444","tool":"Bash","redoes":["x7"],"text":"Bash ran after its refusal: git add f.txt","generation":"g38"}\n' "$(fold_at 8)"
+  nvs eeee5555 9 x9 Bash 'mkdir out' "$CU" ''
+  nvs dddd4444 10 x10 Bash 'git commit -F m.txt' "$CU" ''
+  printf '{"v":1,"kind":"failed","at":%s,"cwd":"/r/repo","tool":"Bash","text":"the auto mode classifier refused Bash: %s","reason":"%s","noVerdict":true,"toolUseId":"x11","what":"git add g.txt","generation":"g38"}\n' "$(fold_at 11)" "$CU" "$CU"
+  nvs dddd4444 12 x12 Write '' "$CU" ''
+  work parked dddd4444 15 51 ',"text":"two attempts"'
+  printf '{"v":1,"kind":"progress","at":%s,"by":"eeee5555","text":"the suite passes","generation":"g38"}\n' "$(fold_at 20)"
+} > "$SLEEPDIR/notes/g38.jsonl"
+NOW=$(fold_at 30) py render --record "$SLEEPDIR/ended/g38.json" >/dev/null 2>&1
+pf="$(section_rows "$(report_of g38)" 'Parked and failed')"
+has "a refusal with a verdict names its time, reason, command and the issue its session held (#3210)" \
+  "Refused by auto mode's safety check at 11:43 PM ET ([Git Destructive]), while o/r#51 was being worked: Bash: git reset --hard origin/main" "$pf"
+has "a refusal whose command and issue the record lacks says each is not recorded (#3210)" \
+  "Refused by auto mode's safety check at 11:44 PM ET ([Data Exfiltration]), the issue it was for not recorded (its session held no claim then): Bash: what it was not recorded" "$pf"
+has "a refusal with no verdict in a group too small to fold names its command and issue (#3210)" \
+  "Refused by auto mode's safety check at 11:45 PM ET ($NV), while o/r#51 was being worked: Bash: git push origin fix/51" "$pf"
+has "a refusal inside a fold whose call the record lacks says so (#3210)" \
+  "Refused with no verdict at 11:54 PM ET and not sent again unchanged, while o/r#51 was being worked and not finished after it: Write: what it was not recorded" "$pf"
+lacks "no refusal row says a repository is not named: a refusal note never records one (#3210)" "a repo not named" "$pf"
+lacks "no refusal row is the classifier's bare text (#3210)" "the auto mode classifier refused" "$pf"
+lacks "no line claims no work was dropped, which no note measures (#3210)" "no work was dropped" "$pf"
+# The sum: the folded line's count plus every refusal listed outside a fold is every refusal in the
+# record, and the folded line's parts plus the refusals listed under it are its count.
+total="$(grep -c '"kind":"failed"' "$SLEEPDIR/notes/g38.jsonl")"
+fline="$(printf '%s\n' "$pf" | grep -E '^[0-9]+ calls were refused because')"
+fn="$(printf '%s\n' "$fline" | sed -n -E 's/^([0-9]+) calls were refused.*/\1/p')"
+part(){ local v; v="$(printf '%s\n' "$fline" | sed -n -E "s/.*[^0-9]([0-9]+) $1.*/\\1/p")"; echo "${v:-0}"; }
+alone="$(printf '%s\n' "$pf" | grep -c "^Refused by auto mode's safety check at ")"
+under="$(printf '%s\n' "$pf" | grep -c '^Refused with no verdict at ')"
+check_eq "control: the record holds eleven refusals (#3210)" 11 "$total"
+check_eq "the folded line's count plus the refusals listed outside it is every refusal in the record (#3210)" "$total" "$(( ${fn:-0} + alone ))"
+check_eq "the folded line's parts plus the refusals listed under it are its count (#3210)" "${fn:-none}" \
+  "$(( $(part 'only read') + $(part '(was|were) sent again') + $(part '(was|were) followed by') + under ))"
+check_eq "the morning picker gets the same rows (#3210)" "$pf" \
+  "$(needs_rows "$SLEEPDIR/notes/g38.needs.json" | sed -n 's/^parked|[^|]*|[^|]*|//p')"
 
 # ---- a park on the clock does not outlast a done note (#3276) ----
 # On the night of 2026-11-18 one session held up to five claims at once and noted each finished
@@ -1306,13 +1394,13 @@ check_eq "a save refused overnight is put to Dan as a row of its own (#4613)" \
 # ---- where the writes landed ----
 # The stamp is proved present in what this suite wrote before its absence from the real Downloads is
 # read as evidence (L375): a stamp that had stopped reaching the report would pass the check below.
-check_eq "every report this suite wrote carries its stamp" 29 "$(grep -l -F -- "$STAMP" "$SLEEPDIR"/reports/*/'Sleep report '*.md 2>/dev/null | wc -l | tr -d ' ')"
+check_eq "every report this suite wrote carries its stamp" 30 "$(grep -l -F -- "$STAMP" "$SLEEPDIR"/reports/*/'Sleep report '*.md 2>/dev/null | wc -l | tr -d ' ')"
 leaked="$(find "$REAL_DOWNLOADS" -maxdepth 1 -type f -newer "$WORK/began" -size -1024k -exec grep -l -F -- "$STAMP" {} + 2>/dev/null)"
 check_eq "the real Downloads gained nothing this suite wrote" "" "$leaked"
 # Every record here names its report in the suite's own Downloads, as /sleep did before #4613.
 check_eq "a render writes nothing under the Downloads folder the suite gives it (#4613)" "" "$(find "$DL" "$DL2" -type f 2>/dev/null)"
 # Named "Sleep report <night>.md" (Dan, decision 4), a space in the name, so listed one a line.
-check_eq "every report landed in its night's reports folder (#4613)" "g1/Sleep report g1.md|g11/Sleep report g11.md|g12/Sleep report g12.md|g13/Sleep report g13.md|g14/Sleep report g14.md|g15/Sleep report g15.md|g2/Sleep report g2.md|g3/Sleep report g3.md|g31/Sleep report g31.md|g32/Sleep report g32.md|g33/Sleep report g33.md|g34/Sleep report g34.md|g35/Sleep report g35.md|g36/Sleep report g36.md|g37/Sleep report g37.md|g5/Sleep report g5.md|g50/Sleep report g50.md|g6/Sleep report g6.md|g60/Sleep report g60.md|g61/Sleep report g61.md|g62/Sleep report g62.md|g63/Sleep report g63.md|g64/Sleep report g64.md|g65/Sleep report g65.md|g66/Sleep report g66.md|g67/Sleep report g67.md|g7/Sleep report g7.md|g8/Sleep report g8.md|g9/Sleep report g9.md" \
+check_eq "every report landed in its night's reports folder (#4613)" "g1/Sleep report g1.md|g11/Sleep report g11.md|g12/Sleep report g12.md|g13/Sleep report g13.md|g14/Sleep report g14.md|g15/Sleep report g15.md|g2/Sleep report g2.md|g3/Sleep report g3.md|g31/Sleep report g31.md|g32/Sleep report g32.md|g33/Sleep report g33.md|g34/Sleep report g34.md|g35/Sleep report g35.md|g36/Sleep report g36.md|g37/Sleep report g37.md|g38/Sleep report g38.md|g5/Sleep report g5.md|g50/Sleep report g50.md|g6/Sleep report g6.md|g60/Sleep report g60.md|g61/Sleep report g61.md|g62/Sleep report g62.md|g63/Sleep report g63.md|g64/Sleep report g64.md|g65/Sleep report g65.md|g66/Sleep report g66.md|g67/Sleep report g67.md|g7/Sleep report g7.md|g8/Sleep report g8.md|g9/Sleep report g9.md" \
   "$(cd "$SLEEPDIR/reports" && ls -d */'Sleep report '*.md 2>/dev/null | LC_ALL=C sort | tr '\n' '|' | sed 's/|$//')"
 
 echo

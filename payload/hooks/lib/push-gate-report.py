@@ -27,6 +27,15 @@ import time
 OUTCOMES = ["override", "nosource", "empty", "docsonly", "untested", "pass", "block", "cantjudge", "failopen"]
 GATES = [("simplify", "simplify-before-push.sh"), ("tests", "require-tests-before-push.sh")]
 MIN_JUDGED = 5
+# A cantjudge line whose detail starts with one of these is a refusal for time: the gate's deadline
+# came before a verdict (lib/gate-deadline.sh, and the test gate's first_cut). It is neither a block
+# nor a pass, so it counts toward neither the block rate nor the false positive rate.
+TIME_CUTS = (
+    "ran out of time while",
+    "The gate ran out of time before its first reading",
+    "The first reading was cut short at the gate's deadline",
+    "The first reading ran to the gate's deadline",
+)
 COLUMNS = 15
 
 
@@ -63,6 +72,10 @@ def read(path, since):
     return rows, bad
 
 
+def out_of_time(r):
+    return r["outcome"] == "cantjudge" and r["detail"].startswith(TIME_CUTS)
+
+
 def pct(part, whole):
     if whole < MIN_JUDGED:
         return "UNMEASURED, under %d" % MIN_JUDGED
@@ -82,18 +95,23 @@ def gate_report(gate, script, rows):
     out.append("  reached %d pushes: judge called on %d, overridden %d, no source %d, nothing to judge %d%s" % (
         len(mine), len(judged), count["override"], count["nosource"], count["empty"],
         (", comments only %d, refused with no test at all %d" % (count["docsonly"], count["untested"])) if gate == "tests" else ""))
-    decided = count["pass"] + count["block"] + count["cantjudge"]
-    blocks = count["block"] + count["cantjudge"]
+    timed = [r for r in mine if out_of_time(r)]
+    cantjudge = count["cantjudge"] - len(timed)
+    decided = count["pass"] + count["block"] + cantjudge
+    blocks = count["block"] + cantjudge
     failed = [r for r in judged if r["outcome"] == "failopen"]
     out.append("  of the %d judged: passed %d, blocked %d (%s of those it decided), judge failed %d" % (
         len(judged), count["pass"], blocks, pct(blocks, decided), len(failed)))
+    if timed:
+        out.append("  ran out of time before a verdict %d times, %d of them with the judge already called: refused for time, neither a block nor a pass" % (
+            len(timed), sum(1 for r in timed if r["model"])))
     # An override of a commit this same gate blocked is a person saying the block was wrong (or not
     # worth fixing). It is evidence of a false positive, not proof, and is labelled as such. Matched
     # on the tree the push delivers, which is the same whether the commit was made in the push's own
     # command or before it; HEAD only where the tree could not be worked out.
     def key(r):
         return (r["repo"], r["tree"] or ("head:" + r["head"]))
-    blocked = {key(r) for r in mine if r["outcome"] in ("block", "cantjudge") and (r["tree"] or r["head"])}
+    blocked = {key(r) for r in mine if r["outcome"] in ("block", "cantjudge") and not out_of_time(r) and (r["tree"] or r["head"])}
     overridden = {key(r) for r in mine if r["outcome"] == "override" and (r["tree"] or r["head"])}
     both = blocked & overridden
     out.append("  overridden after a block of the same content: %d of %d blocked pushes (%s), the nearest this record comes to a false positive rate" % (

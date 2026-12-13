@@ -5926,12 +5926,18 @@ for (const [what, o, plugins] of noWork) {
 // #2897: a worker waiting on a Monitor it started (for CI, for a push) is waiting on its own work,
 // as one waiting on a subagent is. Claude Code lists a Monitor in the stop's background_tasks with the
 // type 'monitor' (the Stop hook's schema in 2.1.325 names 'shell', 'subagent', 'monitor' and
-// 'workflow'), and the job watcher keeps no record of one, so the stop's own list is the reading.
+// 'workflow'). That list also holds a subagent's Monitors, so a Monitor counts only when it is
+// running there and this session's own call recorded its task id.
 const monitorTask = (status: string, id = 'bm1') => ({ id, type: 'monitor', status, description: 'wait for CI on PR 12' })
 const shellTask = { id: 'b9', type: 'shell', status: 'running', description: 'sleep', command: 'sleep 900' }
+// #4580: a Monitor counts only once this session's own call started it, so each test starts its own.
+const startMonitor = ($: $T, id: string, agentId?: string) =>
+  $.tool.call({ tool: 'Monitor', description: 'wait for CI on PR 12', command: 'gh pr checks 12 --watch', timeout_ms: 1800000, tool_use_id: id, ...(agentId ? { agentId } : {}) } as never)
 test('a worker whose only live work is a running Monitor rests at each Stop, never failed by the breaker; a finished one is no work (#2897)', withJobs, async ($, on) => {
   const { w, clock } = world(on, { files: { [CURRENT]: asleepWorker() }, claims: CLAIM_7 })
   await start($ as never, clock)
+  await startMonitor($ as never, 'bm1')
+  await startMonitor($ as never, 'bm2')
   for (let n = 0; n < 5; n++) expect((await stopWith($ as never, [monitorTask('running')])).block).toBeUndefined()
   expect(w.released).toEqual([])
   expect(JSON.parse(w.files[DRIVER] as string)).toMatchObject({ stopped: null, idleBlocks: 0, waitingOn: '1 Monitor', resumeAt: T0 + 10 * MIN })
@@ -5946,10 +5952,98 @@ test('a worker whose only live work is a running Monitor rests at each Stop, nev
   expect(w.released).toEqual([['/repo', '7', 's1', 'failed', BREAKER]])
 })
 
-test('a running Monitor counts with no job watcher loaded, since it is read from the stop itself (#2897)', withDeps, async ($, on) => {
+test('a running Monitor this session started counts with no job watcher loaded (#2897)', withDeps, async ($, on) => {
   const { w, clock } = world(on, { files: { [CURRENT]: asleepWorker() }, claims: CLAIM_7 })
   await start($ as never, clock)
+  await startMonitor($ as never, 'bm1')
   expect((await stopWith($ as never, [monitorTask('running')])).block).toBeUndefined()
+  expect(JSON.parse(w.files[DRIVER] as string)).toMatchObject({ waitingOn: '1 Monitor' })
+})
+
+// #4580: the stop's background_tasks is the whole session's work in flight, its subagents' Monitors
+// included, so a Monitor counts only once this session's own call started it.
+const RESTED = /rested while its own background work ran/
+test("a Monitor this session started counts while Claude Code lists it as running, and wakes the session to check on it (#4580)", withJobs, async ($, on) => {
+  const { w, clock } = world(on, { files: { [CURRENT]: asleepWorker() }, claims: CLAIM_7 })
+  await start($ as never, clock)
+  await startMonitor($ as never, 'bm1')
+  expect((await stopWith($ as never, [monitorTask('running', 'bm1')])).block).toBeUndefined()
+  expect(JSON.parse(w.files[DRIVER] as string)).toMatchObject({ waitingOn: '1 Monitor', resumeAt: T0 + 10 * MIN })
+  await clock.advance(10 * MIN)
+  expect(w.prompts.filter(p => RESTED.test(p))).toEqual(['Sleep mode: this session rested while its own background work ran (1 Monitor), and nothing has reported back yet. Check on that work before redoing anything, then carry on with the overnight work.'])
+})
+
+test("a subagent's Monitor listed as running is not the session's own work, so the session neither rests on it nor is woken for it (#4580)", withJobs, async ($, on) => {
+  const { w, clock } = world(on, { files: { [CURRENT]: asleepWorker() }, claims: CLAIM_7 })
+  await start($ as never, clock)
+  await startMonitor($ as never, 'bm2', 'a1')
+  expect((await stopWith($ as never, [monitorTask('running', 'bm2')])).block).toBeDefined()
+  expect(JSON.parse(w.files[DRIVER] as string)).toMatchObject({ waitingOn: null, resumeAt: null })
+  await clock.advance(15 * MIN)
+  expect(w.prompts.filter(p => RESTED.test(p))).toEqual([])
+})
+
+test("a Monitor this session started that has finished wakes nothing, though a Monitor it never started is still listed as running (#4580)", withJobs, async ($, on) => {
+  const { w, clock } = world(on, { files: { [CURRENT]: asleepWorker() }, claims: CLAIM_7 })
+  await start($ as never, clock)
+  await startMonitor($ as never, 'bm1')
+  expect((await stopWith($ as never, [monitorTask('completed', 'bm1'), monitorTask('running', 'bx9')])).block).toBeDefined()
+  expect(JSON.parse(w.files[DRIVER] as string)).toMatchObject({ waitingOn: null, resumeAt: null })
+  await clock.advance(15 * MIN)
+  expect(w.prompts.filter(p => RESTED.test(p))).toEqual([])
+})
+
+// Recording a Monitor as the session's own can fail. The Monitor runs whatever happens, so the call's
+// result reaches the session as Claude Code gave it; the failure is logged, and a sleeping session then
+// does not rest on that Monitor, so the breaker judges it as it judges an idle one.
+const MONITOR_STARTED_TEXT = 'Monitor started (task bm1, expires in 30m unless the source ends first)'
+const NOT_RECORDED = /^scope-modes: Monitor bm1 could not be recorded as this session's own, so a sleeping session will not rest on it: /
+test("a record of the session's Monitors that cannot be read leaves the Monitor's result as it was, logs it, and counts that Monitor as no work (#4580)", withJobs, async ($, on) => {
+  const { w, clock } = world(on, { files: { [CURRENT]: asleepWorker() }, claims: CLAIM_7 })
+  on('state.get', async ($, e, next) => ((e as { key?: string }).key === 'ownMonitors' ? ({ deny: 'state store unavailable' } as never) : next(e)))
+  await start($ as never, clock)
+  expect(((await startMonitor($ as never, 'bm1')) as { text?: string }).text).toBe(MONITOR_STARTED_TEXT)
+  expect(w.logs.filter(l => NOT_RECORDED.test(l)).length).toBe(1)
+  expect((await stopWith($ as never, [monitorTask('running', 'bm1')])).block).toBeDefined()
+  expect(JSON.parse(w.files[DRIVER] as string)).toMatchObject({ waitingOn: null })
+})
+
+test("a Monitor result that names no task records nothing, logs it, and leaves the result as it was (#4580)", withJobs, async ($, on) => {
+  const s = stateWrites(on)
+  const { w, clock } = world(on, { files: { [CURRENT]: asleepWorker() }, claims: CLAIM_7, monitorNoTask: ['bm1'] })
+  await start($ as never, clock)
+  expect(((await startMonitor($ as never, 'bm1')) as { text?: string }).text).toBe('Monitor started')
+  expect(s.writes.filter(x => x.key === 'ownMonitors')).toEqual([])
+  expect(w.logs.filter(l => l === "scope-modes: a Monitor call's result named no task, so a sleeping session will not rest on it").length).toBe(1)
+})
+
+test("a record of the session's Monitors that cannot be written leaves the Monitor's result as it was, logs it, and counts that Monitor as no work (#4580)", withJobs, async ($, on) => {
+  const s = stateWrites(on)
+  s.refusing = ['ownMonitors']
+  const { w, clock } = world(on, { files: { [CURRENT]: asleepWorker() }, claims: CLAIM_7 })
+  await start($ as never, clock)
+  expect(((await startMonitor($ as never, 'bm1')) as { text?: string }).text).toBe(MONITOR_STARTED_TEXT)
+  expect(w.logs.filter(l => NOT_RECORDED.test(l)).length).toBe(1)
+  expect((await stopWith($ as never, [monitorTask('running', 'bm1')])).block).toBeDefined()
+  expect(JSON.parse(w.files[DRIVER] as string)).toMatchObject({ waitingOn: null })
+})
+
+test('two Monitors started at once are both recorded, the write that lost the race tried again (#4580)', withJobs, async ($, on) => {
+  const s = stateWrites(on)
+  const { w, clock } = world(on, { files: { [CURRENT]: asleepWorker() }, claims: CLAIM_7 })
+  await start($ as never, clock)
+  await Promise.all([startMonitor($ as never, 'bm1'), startMonitor($ as never, 'bm2')])
+  // Three writes reach the store: each start's, and the loser's again on the version it lost to.
+  expect(s.writes.filter(x => x.key === 'ownMonitors').length).toBe(3)
+  expect((await stopWith($ as never, [monitorTask('running', 'bm1'), monitorTask('running', 'bm2')])).block).toBeUndefined()
+  expect(JSON.parse(w.files[DRIVER] as string)).toMatchObject({ waitingOn: '2 Monitors' })
+})
+
+test("the session's own Monitors are read from $.state, so a reload of the mod still rests on one it started (#4580)", withJobs, async ($, on) => {
+  reloadedWith(on, { ownMonitors: ['bm1'] })
+  const { w, clock } = world(on, { files: { [CURRENT]: asleepWorker() }, claims: CLAIM_7 })
+  await start($ as never, clock)
+  expect((await stopWith($ as never, [monitorTask('running', 'bm1')])).block).toBeUndefined()
   expect(JSON.parse(w.files[DRIVER] as string)).toMatchObject({ waitingOn: '1 Monitor' })
 })
 
@@ -6707,7 +6801,13 @@ test('a question from each real source reaches the dialog with its answer choice
   const example = /sleep_note '(\{"kind":"question"[^']*\})'/.exec(overnightRules('s7', '/r', DEFAULT_GOAL))?.[1]
   expect(example).toBeDefined()
   const fromWorker = JSON.parse(
-    (example as string).replace('owner/name', 'o/r').replace('<its number>', '12').replace('<the question>', 'Which copy?').replace('<an answer>', 'Short').replace('<another answer>', 'Long'),
+    (example as string)
+      .replace('owner/name', 'o/r')
+      .replace('<its number>', '12')
+      .replace('<the question>', 'Which copy?')
+      .replaceAll('<the answer you recommend>', 'Keep the short copy')
+      .replace('<another answer>', 'Use the long copy')
+      .replace('<why, in one line>', 'It fits on one line.'),
   ) as Record<string, unknown>
   expect(fromWorker.issue).toBe(12)
   const body = [
@@ -6725,14 +6825,14 @@ test('a question from each real source reaches the dialog with its answer choice
     files: { [LISTS_PATH]: LISTED(), [NOTES_OLD]: noted(fromWorker) },
     githubRepos: { default: ['o/r'] },
     issueBodies: { 7: body },
-    issueAnswers: { 'o/r#12: Which copy?': 'Short', 'o/r#7: Which mechanism measures it?': SKIP_QUESTION, 'o/r#7: Keep the old flag?': 'Drop it', 'o/r#7: Is the cache safe to clear?': 'Yes' },
+    issueAnswers: { 'o/r#12: Which copy?': 'Keep the short copy (Recommended)', 'o/r#7: Which mechanism measures it?': SKIP_QUESTION, 'o/r#7: Keep the old flag?': 'Drop it', 'o/r#7: Is the cache safe to clear?': 'Yes' },
   })
   await start($ as never, clock)
   await command($ as never, 'sleep')
   expect(w.asked).toEqual(['o/r#12: Which copy?', 'o/r#7: Which mechanism measures it?', 'o/r#7: Keep the old flag?', 'o/r#7: Is the cache safe to clear?'])
   expect(w.askedOptions).toEqual([
-    // The worker's own choices.
-    ['Short', 'Long', SKIP_QUESTION, GO_TO_SLEEP],
+    // The worker's own choices, the one it recommends first (#4734).
+    ['Keep the short copy (Recommended)', 'Use the long copy', SKIP_QUESTION, GO_TO_SLEEP],
     // An item giving none that is not yes or no: only skip and go to sleep, which say what each does.
     [SKIP_QUESTION, GO_TO_SLEEP],
     // The choices the item names.

@@ -1,6 +1,6 @@
 import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { PAGE_WAITING, pageDay, pageOf, pageTitle } from '../hooks/page.ts'
+import { OFFER_MARK, PAGE_SEARCH, PAGE_WAITING, documentOf, markedFor, pageDay, pageOf, pageTitle } from '../hooks/page.ts'
 import { readOffer3, type TwoVersions } from '../hooks/offer-format-3.ts'
 import sample from './bigger-is-better-offer.fixture.ts'
 import { settledOffer } from './fixtures.ts'
@@ -24,7 +24,9 @@ const withFields = (change: (o: Loose) => void): TwoVersions => {
   change(copy)
   return two(copy)
 }
-const page = (offer: TwoVersions = two(SAMPLE)) => pageOf(offer, AT)
+const ID = 'o1'
+const page = (offer: TwoVersions = two(SAMPLE)) => pageOf(offer, AT, ID)
+const whole = (offer: TwoVersions = two(SAMPLE)) => documentOf(offer, AT, ID)
 /** The text of every element of a class, in the order the page holds them. */
 const texts = (html: string, cls: string): string[] => [...html.matchAll(new RegExp(`<(\\w+) class="${cls}"[^>]*>([^<]*)</\\1>`, 'g'))].map(m => m[2] as string)
 /** One part of the page: from its heading to the next part's, or to the recommendation. */
@@ -214,5 +216,67 @@ test('the day on the page is the day in Eastern time the offer was made, and the
   expect(pageDay('2026-12-05T05:00:00.000Z')).toBe('Saturday, December 5, 2026')
   expect(pageDay('2026-07-04T03:59:59.000Z')).toBe('Friday, July 3, 2026')
   expect(() => pageDay('yesterday')).toThrow('"yesterday" is no time an offer was stored at')
-  expect(pageOf(two(SAMPLE), AT)).toBe(pageOf(two(JSON.parse(JSON.stringify(SAMPLE))), AT))
+  expect(pageOf(two(SAMPLE), AT, ID)).toBe(pageOf(two(JSON.parse(JSON.stringify(SAMPLE))), AT, ID))
+  expect(documentOf(two(SAMPLE), AT, ID)).toBe(documentOf(two(JSON.parse(JSON.stringify(SAMPLE))), AT, ID))
+})
+
+// ---- The page as each way of publishing takes it (#4195) ----
+
+/** What a page shows: everything from its main part on, which both forms of it hold. */
+const shownPart = (html: string): string => html.slice(html.indexOf('<main class="p-page">'), html.indexOf('</main>') + '</main>'.length)
+
+test('the page as one whole document begins with the doctype a page published as text must begin with, holds its name where a document keeps it, and ends closed', () => {
+  const html = whole()
+  expect(html.startsWith('<!DOCTYPE html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n<title>Two versions of making the report page faster</title>\n')).toBe(true)
+  expect(html.endsWith('</main>\n</body>\n</html>\n')).toBe(true)
+  expect(html.indexOf('</head>\n<body>\n<main class="p-page">')).toBeGreaterThan(html.indexOf('</style>'))
+  for (const tag of ['<!DOCTYPE html>', '<html lang="en">', '<head>', '</head>', '<body>', '</body>', '</html>', '<title>']) expect(html.split(tag)).toHaveLength(2)
+  // What claude.ai asks of a page published as a document: a line for its search, straight after the name.
+  expect(html).toContain(`</title>\n<meta name="claude:search" content="${PAGE_SEARCH}">\n`)
+  expect(PAGE_SEARCH.length).toBeLessThan(600)
+  expect(PAGE_SEARCH).not.toMatch(/[<>&"]|[^\x20-\x7e]/)
+  expect(html).toContain('<meta name="viewport" content="width=device-width, initial-scale=1">')
+  expect(html).not.toMatch(/[^\x00-\x7f]/)
+})
+
+test('both forms of the page show the same thing to the character: the whole document adds only what stands around the page, and the same styles dress it', () => {
+  for (const offer of [two(SAMPLE), withFields(o => void (o.bigger.removesPaths = ['app/reports/live-query.ts', 'app/reports/live-query.test.ts'])), withFields(o => void (o.bigger.removes = ['the per user report cache']))]) {
+    expect(shownPart(whole(offer))).toBe(shownPart(page(offer)))
+    expect(shownPart(page(offer)).length).toBeGreaterThan(500)
+    expect(css(whole(offer))).toBe(css(page(offer)))
+    expect(css(page(offer)).length).toBeGreaterThan(1000)
+  }
+})
+
+test('each form of the page carries the offer it was drawn for, which is how a publish of it is told from any other page', () => {
+  expect(OFFER_MARK).toBe('bigger-is-better-offer')
+  expect(page()).toContain('<meta name="bigger-is-better-offer" content="o1">\n')
+  expect(whole()).toContain('<meta name="bigger-is-better-offer" content="o1">\n')
+  expect(markedFor(page())).toBe('o1')
+  expect(markedFor(whole())).toBe('o1')
+  expect(markedFor(pageOf(two(SAMPLE), AT, 'toolu_01AbC'))).toBe('toolu_01AbC')
+  // The mark shows nothing: it stands above the page, in neither form's shown part.
+  expect(shownPart(whole())).not.toContain(OFFER_MARK)
+  // The same offer under another id is another page.
+  expect(pageOf(two(SAMPLE), AT, 'o2')).not.toBe(page())
+})
+
+test('text that carries no mark is no page of an offer, and text that names the mark without an id it can be read by is marked for none', () => {
+  expect(markedFor('<!DOCTYPE html>\n<title>Notes</title>\n<p>Two versions of making the report page faster</p>')).toBeUndefined()
+  expect(markedFor('')).toBeUndefined()
+  expect(markedFor(page().replace('content="o1"', 'content=""'))).toBeNull()
+  // The mark's name in words a reader sees is no mark, and a mark written any other way than the guard's names no offer.
+  expect(markedFor('<p>the bigger-is-better-offer mark, talked about</p>')).toBeUndefined()
+  expect(markedFor('<meta name="bigger-is-better-offer">')).toBeNull()
+  expect(markedFor("<meta content='o1' name='bigger-is-better-offer'>")).toBeNull()
+  // A page changed in what it shows still carries its mark, so it is still held to its offer.
+  expect(markedFor(whole().replace('0.6 s', '0.1 s'))).toBe('o1')
+  // Two marks that differ name no one offer.
+  expect(markedFor(whole().replace('<body>', '<meta name="bigger-is-better-offer" content="o2">\n<body>'))).toBeNull()
+})
+
+test('an offer id is written into the mark as text, never as markup', () => {
+  const html = pageOf(two(SAMPLE), AT, 'o"><script>x')
+  expect(html).not.toContain('<script')
+  expect(html).toContain('content="o&quot;&gt;&lt;script&gt;x">')
 })

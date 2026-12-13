@@ -119,7 +119,7 @@ refused "#2050 a command hidden after a 0x1f, which the gate used to cut the com
 # The merge gate's own reading cut at the first 0x1f too, so a merge after one was no merge to it.
 # gh here is a stand in that fails, so the gate refuses for want of the pull request and never asks
 # GitHub (L2); before the fix it let the command through without asking at all.
-mkdir -p "$WORKDIR/bin"; printf '#!/bin/sh\nexit 1\n' > "$WORKDIR/bin/gh"; chmod +x "$WORKDIR/bin/gh"
+mkdir -p "$WORKDIR/bin"; printf '#!/bin/bash\nexit 1\n' > "$WORKDIR/bin/gh"; chmod +x "$WORKDIR/bin/gh"
 got="$(PATH="$WORKDIR/bin:$PATH" fire "true"$'\x1f'"; gh pr merge 7 --squash")"; rc="${got##*$'\n'}"
 [ "$rc" = 2 ] && [[ "$got" != *"$REFUSAL"* ]] && ok \
   || bad "#2050 a merge written after a 0x1f is still judged as a merge (exit $rc): ${got:0:600}"
@@ -136,7 +136,7 @@ fire_in(){ # fire_in <cwd> <command>: as fire, with the payload's cwd set
   printf '%s\n%s' "$out" "$rc"
 }
 US_DIR="$WORKDIR/work"$'\x1f'"tree"; mkdir -p "$US_DIR" "$WORKDIR/ghcwd"
-printf '#!/bin/sh\npwd -P > "%s/ghcwd/where"\nexit 1\n' "$WORKDIR" > "$WORKDIR/ghcwd/gh"; chmod +x "$WORKDIR/ghcwd/gh"
+printf '#!/bin/bash\npwd -P > "%s/ghcwd/where"\nexit 1\n' "$WORKDIR" > "$WORKDIR/ghcwd/gh"; chmod +x "$WORKDIR/ghcwd/gh"
 got="$(PATH="$WORKDIR/ghcwd:$PATH" fire_in "$US_DIR" "gh pr merge 7 --squash")"; rc="${got##*$'\n'}"
 where="$(cat "$WORKDIR/ghcwd/where" 2>/dev/null)"
 [ "$rc" = 2 ] && [ "$where" = "$(cd "$US_DIR" && pwd -P)" ] && ok \

@@ -3,7 +3,7 @@
 # (claude-config#4206), held to a REAL git on a throwaway checkout and to mod-kit's REAL write
 # reader, with every call imported from payload/mods/bigger-is-better/hooks/unseen.ts itself,
 # never a copy. The mod's own tests answer for git and for the reader with a stand in
-# (tests/world.ts); this suite holds what that stand in assumes.
+# (payload/mods/bigger-is-better/tests/world.ts); this suite holds what that stand in assumes.
 #   - The mod's own git status call lists a tracked file a script changed and a new file it made,
 #     the new one by its own name inside a new folder, each name as it is on disk, a rename by
 #     where it went, and nothing git ignores. It leaves the index byte for byte as it was.

@@ -4,6 +4,7 @@ import { actsOf, addAnswer, dirsOf, HOLD_MERGES, isListed, judgeNight, MAY_DEPLO
 import type { ModKitGh } from '../.claude-plugin/types/mod-kit/index.d.ts'
 import type { Cmd } from '../hooks/nobuild.ts'
 import { API_MERGE_CASES } from './api-merge-cases.ts'
+import { MAYBE_ADDRESSES, MERGE_DOCUMENT, NEVER_ADDRESSES, READ_DOCUMENT, SURE_ADDRESSES } from './graphql-address-cases.ts'
 import { mergeHelperArgs } from './mod-kit/hooks/gh.ts'
 import { GH_REPO_FIXTURES } from './mod-kit/tests/gh-fixtures.ts'
 import { readCommands } from './read.ts'
@@ -470,14 +471,184 @@ describe('what a command does, by effect', () => {
     expect(API_MERGE_CASES.filter(c => c.gates !== undefined && !c.why).map(c => c.command)).toEqual([])
   })
   // #1186: and the repository each merge is about, where the table names one: every merge act the
-  // mod reads from the row is about that repository, or about one that cannot be told (null).
+  // mod reads from the row is about that repository, about one that cannot be told (null), or
+  // about none of its own (the empty name), which the judge then reads as the folder's.
   test('every merge in the shared table that names a repository is about that repository (#1186)', () => {
-    const withRepo = API_MERGE_CASES.filter(c => c.repo !== undefined)
+    const withRepo = API_MERGE_CASES.filter(c => c.merge && c.repo !== undefined)
     expect(withRepo.length).toBeGreaterThan(10)
     const wrong = withRepo
-      .map(c => ({ command: c.command, repos: acts(c.command).filter(a => a.kind === 'merge').map(a => a.repo) }))
-      .filter((r, i) => r.repos.length === 0 || r.repos.some(x => x !== withRepo[i]?.repo))
+      .map(c => ({ command: c.command, want: c.repo === '' ? undefined : c.repo, repos: acts(c.command).filter(a => a.kind === 'merge').map(a => a.repo) }))
+      .filter(r => r.repos.length === 0 || r.repos.some(x => x !== r.want))
     expect(wrong).toEqual([])
+  })
+  // A merge row that names neither a repository nor a reason holds neither recogniser to where
+  // the merge lands, so every merge row names the one or gives the other.
+  test('every merge in the shared table names its repository or says why it can name none (#4873)', () => {
+    const silent = (rows: typeof API_MERGE_CASES) => rows.filter(c => (c.merge || c.gates) && c.repo === undefined && c.gatesRepo === undefined && !c.why).map(c => c.command)
+    expect(silent(API_MERGE_CASES)).toEqual([])
+    // The control: the check does fail on a merge row that says nothing.
+    expect(silent([{ command: 'gh pr merge 7', merge: true }])).toEqual(['gh pr merge 7'])
+    // Where the gates are held to another repository than the mod, the row says why.
+    expect(API_MERGE_CASES.filter(c => c.gatesRepo !== undefined && !c.why).map(c => c.command)).toEqual([])
+  })
+  // #4873: gh merges in the repository GH_REPO names when the command names none (measured on gh
+  // 2.88.1), so a merge with it written in front is judged by that repository's night, never by
+  // the folder's.
+  describe('GH_REPO written in front of a merge (#4873)', () => {
+    const night = { mayDeploy: ['o/open'], mergeOnly: [], closed: [] }
+    const judged = (command: string, own: string) => judgeNight(night, cmds(command), cmds(command).map(() => ({ ...ON_BRANCH, own })))
+    const UNTOLD = /which repository this reaches could not be told/
+    test('the merge is judged as the repository GH_REPO names, in a folder of another', () => {
+      expect(judged('gh pr merge 12', 'o/open')).toBeUndefined()
+      expect(judged('GH_REPO=o/shut gh pr merge 12', 'o/open')?.deny).toMatch(/o\/shut is on neither list/)
+      expect(judged("GH_REPO=o/shut gh api -X PUT 'repos/{owner}/{repo}/pulls/12/merge'", 'o/open')?.deny).toMatch(/o\/shut is on neither list/)
+      // Still possible: a merge GH_REPO sends to a repository open tonight, typed in a closed one's folder.
+      expect(judged('GH_REPO=o/open gh pr merge 12', 'o/shut')).toBeUndefined()
+      expect(judged('GH_REPO=github.com/O/Open rtk gh pr merge 12', 'o/shut')).toBeUndefined()
+    })
+    test('what the command names itself still wins over GH_REPO', () => {
+      expect(judged('GH_REPO=o/shut gh pr merge 12 -R o/open', 'o/shut')).toBeUndefined()
+      expect(judged('GH_REPO=o/shut gh pr merge https://github.com/o/open/pull/12', 'o/shut')).toBeUndefined()
+      expect(judged('GH_REPO=o/shut gh api -X PUT repos/o/open/pulls/12/merge', 'o/shut')).toBeUndefined()
+      expect(judged('GH_REPO=o/open gh pr merge 12 -R o/shut', 'o/open')?.deny).toMatch(/o\/shut is on neither list/)
+    })
+    test('a GH_REPO that cannot be read, or that may not reach gh, is a repository that cannot be told', () => {
+      for (const command of [
+        'GH_REPO="$R" gh pr merge 12',
+        'GH_REPO=$(cat repo) gh pr merge 12',
+        'GH_REPO= gh pr merge 12',
+        'GH_REPO=nonsense gh pr merge 12',
+        'GH_REPO=~/open gh pr merge 12',
+        'GH_REPO=o/open sudo gh pr merge 12',
+        'GH_REPO=o/open env -u GH_REPO gh pr merge 12',
+        'env GH_REPO=o/open gh pr merge 12',
+        "GH_REPO=o/open bash -c 'gh pr merge 12'",
+        "GH_REPO=nonsense gh api -X PUT 'repos/{owner}/{repo}/pulls/12/merge'",
+      ])
+        expect({ command, deny: judged(command, 'o/open')?.deny ?? 'allowed' }).toEqual({ command, deny: expect.stringMatching(UNTOLD) })
+    })
+    test('a GraphQL merge, which GH_REPO does not move, is judged as it was', () => {
+      const merge = `gh api graphql -f query='mutation { mergePullRequest(input: {pullRequestId: "PR_1"}) { clientMutationId } }'`
+      expect(judged(`GH_REPO=o/shut ${merge}`, 'o/open')).toBeUndefined()
+      expect(judged(`GH_REPO=o/open ${merge}`, 'o/shut')?.deny).toMatch(/o\/shut is on neither list/)
+    })
+    test('a workflow run with GH_REPO in front, whose reach was not measured, is one that cannot be told', () => {
+      expect(judged('gh workflow run deploy.yml', 'o/open')).toBeUndefined()
+      expect(judged('GH_REPO=o/open gh workflow run deploy.yml', 'o/open')?.deny).toMatch(UNTOLD)
+    })
+    // The shell runs a command with NAME+=value in front of it, the value added to the name's.
+    test('a merge behind a setting written NAME+=value is judged as a merge', () => {
+      expect(judged('NOTE+=x gh pr merge 12', 'o/shut')?.deny).toMatch(/o\/shut is on neither list/)
+      expect(judged('NOTE+=x rtk gh pr merge 12 -R o/shut', 'o/open')?.deny).toMatch(/o\/shut is on neither list/)
+      expect(judged('NOTE+=x env gh api -X PUT repos/o/shut/pulls/12/merge', 'o/open')?.deny).toMatch(/o\/shut is on neither list/)
+      // Still possible: the same merge in a repository open tonight.
+      expect(judged('NOTE+=x gh pr merge 12', 'o/open')).toBeUndefined()
+    })
+    test('a merge behind GH_REPO+=, which adds to a GH_REPO the command does not show, is one that cannot be told', () => {
+      for (const command of [
+        'GH_REPO+=o/open gh pr merge 12',
+        'GH_REPO=o/open GH_REPO+=x gh pr merge 12',
+        'GH_REPO+=o/open rtk gh pr merge 12',
+        "GH_REPO+=o/open gh api -X PUT 'repos/{owner}/{repo}/pulls/12/merge'",
+      ])
+        expect({ command, deny: judged(command, 'o/open')?.deny ?? 'allowed' }).toEqual({ command, deny: expect.stringMatching(UNTOLD) })
+      // Still possible: what the command names itself wins over it.
+      expect(judged('GH_REPO+=o/shut gh pr merge 12 -R o/open', 'o/shut')).toBeUndefined()
+    })
+    test('a merge behind GH_HOST+=, which adds to a GH_HOST the command does not show, is one that cannot be told, whatever repository it names', () => {
+      for (const command of [
+        'GH_HOST+=x gh pr merge 12',
+        'GH_HOST+=x gh pr merge 12 -R o/open',
+        'GH_HOST=github.com GH_HOST+=x gh pr merge 12',
+        'GH_HOST+=x rtk gh pr merge 12',
+        'GH_HOST+=x gh api -X PUT repos/o/open/pulls/12/merge',
+        `GH_HOST+=x gh api graphql -f query='mutation { mergePullRequest(input: {pullRequestId: "PR_1"}) { clientMutationId } }'`,
+      ])
+        expect({ command, deny: judged(command, 'o/open')?.deny ?? 'allowed' }).toEqual({ command, deny: expect.stringMatching(UNTOLD) })
+      // Still possible: GH_HOST written with = is a setting like any other, and so is a name that only starts the same.
+      expect(judged('GH_HOST=github.com gh pr merge 12', 'o/open')).toBeUndefined()
+      expect(judged('GH_HOSTS+=x gh pr merge 12', 'o/open')).toBeUndefined()
+    })
+    const HELPER = '~/.claude/hooks/lib/merge-when-ready.sh'
+    // The helper hands gh the host of the session with every call, as any gh command does, so with
+    // GH_HOST+= in front of it the repository it names is one on a host that cannot be told.
+    test('the merge helper behind GH_HOST+= is one that cannot be told, whatever repository it names', () => {
+      for (const command of [
+        `GH_HOST+=x bash ${HELPER} 12`,
+        `GH_HOST+=x bash ${HELPER} 12 --repo o/open`,
+        `GH_HOST=github.com GH_HOST+=x bash ${HELPER} 12`,
+        `GH_HOST+=x ${HELPER} 12 --squash`,
+        `NOTE=a GH_HOST+=x zsh ${HELPER} https://github.com/o/open/pull/12`,
+      ])
+        expect({ command, deny: judged(command, 'o/open')?.deny ?? 'allowed' }).toEqual({ command, deny: expect.stringMatching(UNTOLD) })
+      // Still possible: GH_HOST written with = is a setting like any other, and so is a name that only starts the same.
+      expect(judged(`GH_HOST=github.com bash ${HELPER} 12`, 'o/open')).toBeUndefined()
+      expect(judged(`GH_HOSTS+=x bash ${HELPER} 12`, 'o/open')).toBeUndefined()
+    })
+    // The helper names its repository to gh on every call it makes: the one its --repo gives, else
+    // the origin of the folder it runs in. A repository a gh command names wins over GH_REPO, so
+    // GH_REPO in front of the helper moves nothing, and judging the helper by it would pass a merge
+    // into a repository closed tonight.
+    test('GH_REPO in front of the merge helper moves nothing: it is judged by the repository it names, else by the folder', () => {
+      expect(judged(`GH_REPO=o/open bash ${HELPER} 12`, 'o/shut')?.deny).toMatch(/o\/shut is on neither list/)
+      expect(judged(`GH_REPO=o/open ${HELPER} 12`, 'o/shut')?.deny).toMatch(/o\/shut is on neither list/)
+      expect(judged(`GH_REPO=o/open bash ${HELPER} 12 --repo o/shut`, 'o/open')?.deny).toMatch(/o\/shut is on neither list/)
+      expect(judged(`GH_REPO+=o/open bash ${HELPER} 12`, 'o/shut')?.deny).toMatch(/o\/shut is on neither list/)
+      // Still possible: the helper's own repository open tonight, whatever GH_REPO says.
+      expect(judged(`GH_REPO=o/shut bash ${HELPER} 12`, 'o/open')).toBeUndefined()
+      expect(judged(`GH_REPO=o/shut bash ${HELPER} 12 --repo o/open`, 'o/shut')).toBeUndefined()
+    })
+  })
+  // #4788: the reading of a merge sent through the API is mod-kit's, which takes whatever stands
+  // where the pull request's number does. The row is the mod's own: what the daytime gates answer
+  // for this spelling is not measured, and the shared table holds both recognisers to its rows.
+  test('a merge sent to a pull request whose number the shell fills in is a merge (#4788)', () => {
+    expect(kinds('gh api -X PUT repos/acme/widget/pulls/$N/merge')).toContain('merge')
+    expect(kinds('gh api -X PUT "repos/acme/widget/pulls/$(cat n)/merge"')).toContain('merge')
+    // Asking whether one can be merged sends nothing.
+    expect(kinds('gh api repos/acme/widget/pulls/$N/merge')).not.toContain('merge')
+  })
+  // The mod's own rows for the same reason: the daytime gates' answer for them is not measured.
+  test('a merge address with a query string after it is a merge (#4788)', () => {
+    expect(kinds("gh api -X PUT 'repos/acme/widget/pulls/12/merge?merge_method=squash'")).toContain('merge')
+    expect(kinds('gh api -X POST repos/acme/widget/merges?x=1 -f base=main -f head=fix')).toContain('merge')
+  })
+  // Read only queries are sent with the document in a variable or a heredoc, so the night must not
+  // lose them: such a call is judged by the document as written, which names no mutation.
+  test('a GraphQL call whose whole document the shell fills in is no merge and no act at all (#4788)', () => {
+    expect(kinds('gh api graphql -f query="$Q"')).toEqual([])
+    expect(kinds('gh api graphql -f query="$(cat viewer.graphql)"')).toEqual([])
+    expect(kinds("gh api graphql -f query=\"$(cat <<'EOF'\nquery { viewer { login } }\nEOF\n)\"")).toEqual([])
+    expect(kinds('gh api graphql -F owner=acme -f query="$(cat <<\'EOF\'\nquery($owner: String!) { repositoryOwner(login: $owner) { id } }\nEOF\n)"')).toEqual([])
+    // A document that only names a GraphQL variable is read as written.
+    expect(kinds("gh api graphql -f query='query($n: Int!) { repository(owner: \"acme\", name: \"widget\") { pullRequest(number: $n) { mergeable } } }' -F n=12")).toEqual([])
+    expect(kinds("gh api graphql -f query='mutation($id: ID!) { mergePullRequest(input: {pullRequestId: $id}) { clientMutationId } }' -f id=PR_1")).toEqual(['merge'])
+  })
+  // #4649: gh sends each of these spellings to GitHub's GraphQL address, or may, so a merge sent by
+  // one is a merge. The rows are the mod's own until the gates read the same spellings, since the
+  // shared table holds both recognisers to every row it carries.
+  test('a merge sent to the GraphQL address in any spelling gh sends there is a merge (#4649)', () => {
+    const sent = (address: string, flags = '') => kinds(`gh api${flags} '${address}' -f query='${MERGE_DOCUMENT}'`)
+    expect(SURE_ADDRESSES.filter(a => !sent(a).includes('merge'))).toEqual([])
+    expect(MAYBE_ADDRESSES.filter(a => !sent(a).includes('merge'))).toEqual([])
+    // Another host's address is read no more loosely than GitHub's.
+    expect(['graphql', '/graphql', 'https://api.github.com/graphql'].filter(a => !sent(a, ' --hostname ghe.example.invalid').includes('merge'))).toEqual([])
+    expect(acts(`gh api /graphql -f query='${MERGE_DOCUMENT}'`).map(a => a.what)).toEqual(['merge a PR through the GitHub API'])
+    expect(acts(`gh api '{branch}' -f query='${MERGE_DOCUMENT}'`).map(a => a.what)).toEqual(["merge a PR through the GitHub API, sent to {branch}, which may be GitHub's GraphQL address"])
+    // A document that cannot be read is judged as the strictest thing it could be, at each.
+    expect(kinds('gh api /graphql -F query=@land.graphql')).toEqual(['merge'])
+    expect(kinds('gh api https://api.github.com/graphql --input body.json')).toEqual(['merge'])
+    expect(acts(`gh api '{branch}' --input body.json`).map(a => a.what)).toEqual(["call the GitHub API with a query that could not be read, sent to {branch}, which may be GitHub's GraphQL address"])
+    expect(kinds(`gh api '/graphql?x=1' -f query='mutation { updateRef(input: {}) { clientMutationId } }'`)).toEqual(['push-default'])
+  })
+  test('control: a read sent there is no merge, and an address that is not GraphQL is read as before (#4649)', () => {
+    const read = (address: string) => kinds(`gh api '${address}' -f query='${READ_DOCUMENT}'`)
+    expect([...SURE_ADDRESSES, ...MAYBE_ADDRESSES].filter(a => read(a).length > 0)).toEqual([])
+    expect(MAYBE_ADDRESSES.filter(a => kinds(`gh api '${a}'`).length > 0)).toEqual([])
+    expect(NEVER_ADDRESSES.filter(a => kinds(`gh api '${a}' -f query='${MERGE_DOCUMENT}'`).length > 0)).toEqual([])
+    expect(acts('gh api -X PUT repos/o/r/pulls/12/merge')).toEqual([{ kind: 'merge', what: 'merge through the GitHub API (repos/o/r/pulls/12/merge)', repo: 'o/r' }])
+    // An address that may be GraphQL is still the REST call it is spelled as.
+    expect(kinds(`gh api -X PATCH repos/o/r/git/refs/heads/graphql -f sha=a1b2c3d4 -f query='${READ_DOCUMENT}'`, { defaultBranch: 'graphql', currentBranch: 'fix-843', scripts: null })).toEqual(['push-default'])
   })
   test('reads are not merges: viewing a PR, reading its merge state, a GraphQL query', () => {
     expect(kinds('gh pr view 12 --json mergeable')).toEqual([])

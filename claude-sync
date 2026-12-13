@@ -27,6 +27,7 @@
 #   claude-sync check-lessons     # fail if anything would stop the lessons file publishing
 #   claude-sync lesson-faults     # the same faults, lock free and silent when there are none
 #   claude-sync lesson-index-faults # read-only: do the generated index files match LESSONS.md
+#   claude-sync top-files [DIR]   # read-only: the top level files a pull installs from DIR (the payload)
 #   claude-sync lesson-short-forms [FILE] # every short form beside the rule it stands for
 #   claude-sync lesson-checks     # read-only: how many lessons name the check that holds them (#3245)
 #   claude-sync lesson L174       # one lesson in full, with its provenance
@@ -41,6 +42,13 @@
 #   claude-sync count-processes   # the resident process counter, which its launch agent keeps running (#4036)
 #   claude-sync nightly-suite     # run every installed hook suite now; the launch agent runs this nightly (#4432)
 #   claude-sync lapsed-claims     # list the open issues held only by a lapsed claim; the launch agent runs this nightly (#4598)
+#   claude-sync old-prs           # count the open pull requests of Dan's older than 2 days in every repository on this Mac's project list; the launch agent runs this daily (#4691)
+#   claude-sync memory-backup-setup <url>  # back this Mac's memory notes up to that private repository
+#   claude-sync memory-backup     # one backup pass; the launch agent runs this every 5 minutes
+#   claude-sync memory-restore <url>       # bring the memory notes back on a new Mac
+#   claude-sync memory-drill      # check the private repository holds every note; a launch agent checks daily and drills once 6 days have passed since one passed
+#   claude-sync memory-secrets-sweep [--strip]  # list the keys in the memory notes by note and line; --strip replaces each and lists it for rotating
+#   claude-sync memory-backup-rebuild  # restart the backup repository's history from the notes on disk, once no note holds a key
 #   claude-sync help
 #
 # Env overrides (mainly for tests): CLAUDE_HOME, SYNC_REPO, SYNC_NO_GIT=1,
@@ -81,6 +89,12 @@ CLAUDE_HOME="${CLAUDE_HOME:-$HOME/.claude}"
 SYNC_REPO="${SYNC_REPO:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}"
 PAYLOAD="$SYNC_REPO/payload"
 
+# The run this process reads GitHub under, where a read keeps the allowance floor (hooks/lib/
+# gh-allowance.sh, claude-config#4841). Set once, so every such read of the process shares one stop,
+# and with a random part, since the system hands a process id out again and a later process must
+# not take up this one's stop. A run a caller named is kept.
+: "${GHA_RUN:=claude-sync.$$.$RANDOM$RANDOM}"
+
 # ---- the one over-cap rule, shared with the suite that enforces it (claude-config#370) ----
 # Resolved from THIS SCRIPT's OWN location, never from SYNC_REPO. The test suite points SYNC_REPO
 # at a throwaway directory holding no payload at all, so a lib looked for there is absent in every
@@ -118,6 +132,13 @@ if [ -f "$SUITE_PILE_LIB" ]; then
   # shellcheck source=payload/hooks/lib/suite-pile.sh
   . "$SUITE_PILE_LIB"
 fi
+# The full suite slot's queue reader, which the pile check asks so that a run waiting its turn
+# behind a live holder is not called stuck (#4676). Resolved the same way; read only by status's
+# pile report, in a subshell there. Missing, no run is spared and every run is judged as before.
+SUITE_TURN_LIB="$SYNC_SELF_PAYLOAD/hooks/lib/merge-turn.sh"
+[ -f "$SUITE_TURN_LIB" ] || SUITE_TURN_LIB="$CLAUDE_HOME/hooks/lib/merge-turn.sh"
+SUITE_SLOT_LIB="$SYNC_SELF_PAYLOAD/hooks/lib/full-run-slot.sh"
+[ -f "$SUITE_SLOT_LIB" ] || SUITE_SLOT_LIB="$CLAUDE_HOME/hooks/lib/full-run-slot.sh"
 # The ONE reading of the watcher hold record, shared with the hooks that refuse a payload write
 # without the writing session's own hold (claude-config#1886, L370). Resolved the same way as the
 # three above. It defines functions only and sets no variable, so it cannot move SYNC_HOLD_FILE,
@@ -248,6 +269,12 @@ SENT_OVER_UNTESTED_FILE="$SYNC_REPO/.sent-over-untested"
 # reconcile runs in a subshell, so nothing it sets survives it; this file is how its answer does.
 RECONCILE_OUTCOME_FILE="$SYNC_REPO/.reconcile-outcome"
 SEND_REFUSED_FILE="$SYNC_REPO/.send-refused"   # the secret scan's last refusal, until a scan passes (#947)
+# The sync pull request this clone's commits are waiting in, until it merges (#4675): one line, tab
+# separated, "<number> <sync branch> <head sent> <opened> <state> <state since> <asked> <told> <why>".
+SYNC_PR_FILE="$SYNC_REPO/.sync-pr"
+# Why the last push of this clone's commits was refused, until one gets through (#4675): one line,
+# tab separated, "<first refused> <last refused> <kind> <ref or -> <detail>".
+SEND_PUSH_REFUSED_FILE="$SYNC_REPO/.send-push-refused"
 CI_UNREADABLE_SINCE_FILE="$SYNC_REPO/.ci-unreadable-since"   # since when no CI verdict could be read (#327)
 CI_RED_SINCE_FILE="$SYNC_REPO/.ci-red-since"   # since when the shared repo's head has been red (#336)
 # A change watcher running an older claude-sync than the one on disk, which cannot restart onto it
@@ -498,6 +525,26 @@ unset _mv
 # sync. Excluded here, for every mirrored tree, so it holds on the receiving side too and --delete
 # never removes the receiving Mac's own copy. A mod's top level tsconfig.json is NOT excluded: the
 # engine only writes one where none exists and leaves an existing one alone, so it is source.
+#
+# A NAME HOLDING A CONTROL CHARACTER IS NOT CARRIED, AND IS NEVER TOUCHED (claude-config#3540). The
+# steps that decide what the apply may overwrite or delete pass their lists of files between them
+# one name to a line: rsync's itemized lines, git's name lists, here documents, awk and the applied
+# log. rsync, both the one Homebrew installs and the one macOS ships, prints every control character
+# but a tab as an escape (a line break as \#012), so the name it printed matched no file, and the
+# step that holds back this Mac's unsent edits never saw the file. The mirror's --delete then
+# removed it: measured on 2026-11-25, a plain pull deleted an unsent hooks file named with a line
+# break, with no refused send before it, and a held sync did the same after it set the staged copy
+# aside, printing "awk: newline in string". Reading every list NUL separated cannot be done, because
+# rsync has no way to itemize that way and a shell variable cannot hold a NUL. So such a name is
+# excluded from every mirror, both ways: the send never stages it, the apply's --delete never
+# removes this Mac's copy and never copies one over it, and a copy the shared repo holds is never
+# received. report_uncarried_names says so in every run that meets one, naming each with the
+# character written as an escape. A tab is left out of the set because both rsyncs print it as it
+# is and every list here reads it, and so is everything else: a backslash, a leading dash, a space,
+# a letter outside ASCII.
+UNCARRIED_NAME_CHARS="$(printf '\001\002\003\004\005\006\007\010\012\013\014\015\016\017\020\021\022\023\024\025\026\027\030\031\032\033\034\035\036\037\177')"
+UNCARRIED_NAME_GLOB="*[$UNCARRIED_NAME_CHARS]*"
+COMMON_EXCLUDES+=(--exclude="$UNCARRIED_NAME_GLOB")
 
 # A FILE EACH MAC WRITES FOR ITSELF INSIDE A MIRRORED TREE (claude-config#3389). "<tree>/<path>",
 # relative to ~/.claude. The builder and reader agent types are rendered on each Mac from that Mac's own
@@ -643,6 +690,7 @@ record_sent_if_shipped(){
   n="$(git -C "$SYNC_REPO" rev-list --count "$range" 2>/dev/null || echo unknown)"
   case "$n" in ''|*[!0-9]*) return 0 ;; esac      # unreadable is not evidence of a send (L50)
   [ "$n" -eq 0 ] || return 0
+  clear_push_refused
   # Sent on top of an untested head, the commit in the shared repo is the one built there, not this
   # clone's HEAD, and that is the commit whose verdict is this Mac's to hear (claude-config#1398).
   if mark="$(sent_over_untested)" && [ "${mark%% *}" = "$(git -C "$SYNC_REPO" rev-parse HEAD 2>/dev/null)" ]; then
@@ -701,6 +749,17 @@ report_send_stuck(){
   since="$(date_from_epoch "$oldest" '+%Y-%m-%d %H:%M')"
   [ -n "$since" ] || since="an unknown date"
 
+  # Commits waiting in a sync pull request did go up, to its branch (#4675): what holds them is the
+  # pull request, so that is what is said, in the words stuck uses for it.
+  # One opened less than SYNC_SEND_STUCK_AFTER ago is in flight, however old its commits are.
+  local pr_line
+  if [ -f "$SYNC_PR_FILE" ] && [ ! -f "$SEND_PUSH_REFUSED_FILE" ]; then
+    pr_line="$(sync_pr_stuck_record "$now" | awk -F '\t' 'NR == 1 { print $4 }')"
+    [ -n "$pr_line" ] || return 0
+    echo "claude-sync: $pr_line" >&2
+    notify "not sending: $n commit(s) wait in a sync pull request that has not merged"
+    return 0
+  fi
   # Claims only what it measured (L11). The count comes from @{upstream}, which is this clone's
   # own record of the remote and is as current as its last fetch, so this cannot assert what the
   # shared repo does or does not contain. It fires hardest when a send has just failed, which is
@@ -919,9 +978,9 @@ lock_unread_refusal(){   # $1 = the pid  $2 = the host the lock records  $3 = se
     "$SYNC_LOCK" "$p" "$(pid_unread_cause "$p")" "${cmd:-run}" "$waited" "$ending"
 }
 
-# The identity every git command that can WRITE a commit runs under, including the rebase inside
-# `pull --rebase`, which is not obvious: the tool already passed this to its own two commits so it
-# would not depend on whoever's machine it runs on, and then left the rebase to find one ambiently.
+# The identity every git command that can WRITE a commit runs under, including the rebase that
+# receives the shared head, which is not obvious: the tool already passed this to its own two commits
+# so it would not depend on whoever's machine it runs on, and then left the rebase to find one ambiently.
 # A Mac hides that, because git there quietly invents user@hostname when none is configured. A
 # machine where git refuses to guess instead fails the pull, and the failure arrives as "both Macs
 # changed the same config", which is not what happened and is not something the person can fix
@@ -1074,6 +1133,30 @@ lock_age_seconds(){
   printf '%s' "$((now - m))"
 }
 
+# A lock folder with no pid in it is a run between its mkdir and writing its pid, or one that died in
+# that gap. Only the second outlives SYNC_LOCK_ID_MAX_AGE: the gap is one write, so thirty seconds is
+# far past any run that is still going, and well inside the ninety a waiting run waits.
+# A value under five seconds is refused for the default: at zero a live run's folder would be broken
+# within a second of its mkdir, which is the very collision this age exists to stop.
+lock_id_max_age(){
+  local v="${SYNC_LOCK_ID_MAX_AGE:-30}"
+  case "$v" in ''|*[!0-9]*) printf '30'; return 0 ;; esac
+  if [ "$((10#$v))" -lt 5 ]; then printf '30'; else printf '%s' "$((10#$v))"; fi
+}
+# The lock folder's mtime, and success, when its age can be judged: readable, and not dated further
+# ahead of now than SYNC_LOCK_ID_MAX_AGE. A folder a live run has just made is dated now, so one
+# dated well ahead was made before the clock went back, and could only be waited on until the clock
+# caught up with it; one whose date cannot be read could never be judged. Both fail here, and the
+# caller treats them as before claude-config#4728, by the rules below for a lock with no live owner.
+lock_idless_mtime(){   # $1 = SYNC_LOCK_ID_MAX_AGE in seconds
+  local m now
+  m="$(file_mtime "$SYNC_LOCK")"
+  case "$m" in ''|*[!0-9]*) return 1 ;; esac
+  now="$(date +%s)"
+  [ "$(( m - now ))" -le "$1" ] || return 1
+  printf '%s' "$m"
+}
+
 acquire_lock(){
   # `max` is SECONDS, measured against the clock. It used to be counted in turns of this loop, one
   # `sleep 1` each, which is a timer built by adding up its own sleeps: it measured iterations, and
@@ -1089,7 +1172,8 @@ acquire_lock(){
   # refuses at that named deadline in its own words (L110). And it takes the place at the front
   # while it waits: a mkdir lock has no queue, so a run that only retried would lose the free lock to
   # every watcher tick that happened to start in between, for as long as edits kept coming (L1012).
-  local broke=0 max="${SYNC_LOCK_WAIT:-90}" pid lock_host="" lock_t0 ahead owner=0 unread_pid=""
+  local broke=0 max="${SYNC_LOCK_WAIT:-90}" pid lock_host="" lock_t0 ahead owner=0 unread_pid="" lock_idless_age lock_idless_m
+  local idless_max; idless_max="$(lock_id_max_age)"
   local patient="${LOCK_PATIENT:-0}" said_wait=0 last_report report_every="${SYNC_LOCK_WAIT_REPORT:-30}"
   LOCK_REFUSAL=""
   if [ "$patient" = 1 ]; then
@@ -1126,6 +1210,20 @@ acquire_lock(){
     # status inside the braces would end the whole script under set -e before with_lock could speak.
     return 0
   }
+  # A patient run waiting on a holder takes the place at the front and says whose lock it waits on,
+  # then that it still waits every report_every seconds. The same for a holder whose pid is not yet
+  # written, which lock_holder_words names as just starting.
+  lock_wait_in_turn(){   # $1 = the pid recorded in the lock, or nothing
+    [ "$(cat "$SYNC_LOCK.next" 2>/dev/null || true)" = "$$" ] || take_lock_place
+    if [ "$said_wait" = 0 ]; then
+      echo "claude-sync: waiting for $(lock_holder_words "$1") to finish before this ${cmd:-run} goes ahead. It holds the next turn and waits up to $(wait_in_words "$max") (SYNC_PULL_LOCK_WAIT)." >&2
+      said_wait=1; last_report="$(date +%s)"
+    elif [ "$(( $(date +%s) - last_report ))" -ge "$report_every" ]; then
+      echo "claude-sync: still waiting for $(lock_holder_words "$1"): $(wait_in_words "$(( $(date +%s) - lock_t0 ))") so far, of $(wait_in_words "$max")." >&2
+      last_report="$(date +%s)"
+    fi
+    return 0
+  }
   while :; do
     unread_pid=""
     # A place at the front held by ANOTHER live waiter is honoured even when the lock is free: the
@@ -1139,22 +1237,34 @@ acquire_lock(){
     LOCK_REFUSAL=""
     mkdir "$SYNC_LOCK" 2>/dev/null && break
     pid="$(cat "$SYNC_LOCK/pid" 2>/dev/null || true)"
-    if [ "$patient" = 1 ] && [ -n "$pid" ] && [ "$pid" != "$$" ]; then
-      [ "$(cat "$SYNC_LOCK.next" 2>/dev/null || true)" = "$$" ] || take_lock_place
-      if [ "$said_wait" = 0 ]; then
-        echo "claude-sync: waiting for $(lock_holder_words "$pid") to finish before this ${cmd:-run} goes ahead. It holds the next turn and waits up to $(wait_in_words "$max") (SYNC_PULL_LOCK_WAIT)." >&2
-        said_wait=1; last_report="$(date +%s)"
-      elif [ "$(( $(date +%s) - last_report ))" -ge "$report_every" ]; then
-        echo "claude-sync: still waiting for $(lock_holder_words "$pid"): $(wait_in_words "$(( $(date +%s) - lock_t0 ))") so far, of $(wait_in_words "$max")." >&2
-        last_report="$(date +%s)"
-      fi
-    fi
+    [ "$patient" = 1 ] && [ -n "$pid" ] && [ "$pid" != "$$" ] && lock_wait_in_turn "$pid"
     # Our OWN lock, met again. reexec_after_self_update runs the updated script with
     # `exec`, which replaces the process image and keeps the SAME pid, so the resumed run
     # arrives back here holding a lock it took before the update. Without this it waits
     # the full timeout for itself and then dies, which is how every self-update test in
     # the suite failed the first time this lock was added.
     [ -n "$pid" ] && [ "$pid" = "$$" ] && return 0
+    # No owner recorded: a run that has made the lock and not yet written its pid, the next step
+    # after its mkdir above. Read as a dead owner, it was removed under that run and two runs worked
+    # in one clone at once (claude-config#4728). So it is held until the folder itself is older than
+    # SYNC_LOCK_ID_MAX_AGE, which only a run that died in that gap leaves behind. A folder whose age
+    # cannot be judged goes on to the rules below, as every lock with no pid did before.
+    if [ -z "$pid" ] && lock_idless_m="$(lock_idless_mtime "$idless_max")"; then
+      lock_idless_age=$(( $(date +%s) - lock_idless_m ))
+      # The removal is the last part of the same list as the final check, with nothing run between
+      # them but starting rm: the folder still carries the date judged above, so it is not one another
+      # waiter has just broken and made afresh, and it still holds no pid. Said once it is done.
+      if [ "$lock_idless_age" -gt "$idless_max" ] && [ "$(file_mtime "$SYNC_LOCK")" = "$lock_idless_m" ] \
+        && [ ! -s "$SYNC_LOCK/pid" ] && rm -rf "$SYNC_LOCK" 2>/dev/null; then
+        echo "claude-sync: broke a lock in $SYNC_LOCK that recorded no process for $(wait_in_words "$lock_idless_age") (older than SYNC_LOCK_ID_MAX_AGE=${idless_max}s), so the run that took it ended before it could write its pid." >&2
+        broke=$((broke+1))
+        [ "$broke" -le 5 ] && continue
+      fi
+      [ "$patient" = 1 ] && lock_wait_in_turn ""
+      lock_wait_expired && { lock_give_up; return 1; }
+      sleep "$SYNC_POLL_INTERVAL"
+      continue
+    fi
     # A lock older than any plausible run is broken REGARDLESS of whether its recorded pid
     # looks alive. Liveness alone is not enough for a folder copied or restored from a
     # backup: the pid in it belongs to a process on a DIFFERENT machine, and if some
@@ -1446,6 +1556,18 @@ retired_since_words(){   # " on <date>" from the record, or nothing when it hold
 lock_busy_words(){
   printf "another claude-sync run is already running and still holds %s, so this one stopped instead of working on the same files at the same time. Nothing was changed. Run 'claude-sync status' to see where things stand." "$SYNC_LOCK"
 }
+# What a mutating run records about its own sending as it ends, once per run, while it still holds
+# the lock: the last step fetches, and a fetch after the release can land in the middle of the next
+# run's receive (claude-config#4986). The sent stamp and the stuck notice read the shared branch as
+# this run last fetched it, so they come before that fetch.
+END_OF_RUN_RECORDED=0
+end_of_run_records(){
+  [ "$END_OF_RUN_RECORDED" = 0 ] || return 0
+  END_OF_RUN_RECORDED=1
+  record_sent_if_shipped
+  report_send_stuck
+  clear_behind_skips_if_caught_up
+}
 with_lock(){   # $@ = the command to run while holding the lock
   local rc=0
   # Re-entrant within one run: do_send falls through to do_sync, and a second acquire
@@ -1478,14 +1600,20 @@ with_lock(){   # $@ = the command to run while holding the lock
   # own push and never calls do_send, so the commonest route of all, the watcher's tick, never
   # asked. A step that has to happen on every run belongs where every run already passes (L247).
   report_own_push_verdict
+  # The sync pull request this Mac's commits wait in is merged here once its tests pass, on the same
+  # path, so whatever run comes next lands it (#4675).
+  sync_pr_advance
   if have_git && unpushed_commits; then note_unsent_work; fi
   # In the trap, not on a line after the call: every failure in here leaves through die(), and a
   # run that pushed and then died on something later still sent what it sent.
   # The sweep rides HERE (claude-config#314), on the one trap every mutating command reaches and
   # no read-only one does, and last, so a run's own scratch is removed by the handlers before it
   # and cannot be counted as somebody else's leftover.
-  trap 'record_sent_if_shipped; report_send_stuck; clear_behind_skips_if_caught_up; release_lock; cleanup_applied_log; reap_scratch_if_due' EXIT
+  trap 'end_of_run_records; release_lock; cleanup_applied_log; reap_scratch_if_due' EXIT
   "$@" || rc=$?
+  # Before the release as well as in the trap, so its fetch is made under the lock; it runs once, so
+  # the trap's call does nothing after this one.
+  end_of_run_records
   release_lock
   # After release_lock, never before: this is where the minutes of hook suite behind the closing
   # line are paid, and #181 measured what paying them under the lock does to the watch daemon.
@@ -4621,24 +4749,44 @@ write_lesson_index(){   # $1 = tree holding LESSONS.md
 # $3 picks WHICH entry under the number, counting from 1, because a number two lessons share has two
 # rule sentences and two ids, and answering with the first for both is how a duplicate made the fan
 # out file the wrong rule (claude-config#1140).
-lesson_rule_text(){   # $1 = lessons file  $2 = number, e.g. L174  $3 = which entry (default 1) -> the rule sentence, one line
-  # The rule runs to the closing `**`, which is usually SEVERAL lines down: almost every entry in
-  # the real file wraps. Reading only the first line would give two entries whose openings happen
-  # to match the same id, and would move an id whenever a line was re-wrapped.
-  awk -v want="$2" -v nth="${3:-1}" '
-    $0 ~ ("^- \\*\\*" want "\\.") && ++seen == nth {
-      buf = $0
-      sub("^- \\*\\*" want "\\. *", "", buf)
-      while (buf !~ /\*\*/) {
-        if ((getline nxt) <= 0) break
+#
+# The rule runs to the closing `**`, which is usually SEVERAL lines down: almost every entry in the
+# real file wraps. Reading only the first line would give two entries whose openings happen to match
+# the same id, and would move an id whenever a line was re-wrapped. A rule whose `**` never closes
+# runs on into whatever follows, the next entry included, because that is how every id already
+# handed out was derived.
+#
+# One program for both readers, so the one entry form and the every entry form cannot come to
+# different rule sentences and so different ids. With want set it prints that entry's rule and a
+# newline; with want empty it prints every entry as "Lnnn k", a \002, the rule, then a \001, since
+# neither byte is whitespace and the rule is normalized by tr with the separators in place.
+LESSON_RULE_AWK='
+  { line[NR] = $0 }
+  END {
+    for (i = 1; i <= NR; i++) {
+      if (want != "") {
+        if (line[i] !~ ("^- \\*\\*" want "\\.") || ++seen != nth) continue
+        num = want
+      } else {
+        if (!match(line[i], /^- \*\*L[0-9]+\./)) continue
+        num = substr(line[i], 5, RLENGTH - 5)
+        k = ++count[num]
+      }
+      buf = line[i]
+      sub("^- \\*\\*" num "\\. *", "", buf)
+      for (j = i + 1; buf !~ /\*\*/ && j <= NR; j++) {
+        nxt = line[j]
         sub(/^[[:space:]]+/, " ", nxt)
         buf = buf nxt
       }
       sub(/\*\*.*$/, "", buf)
-      print buf
-      exit
+      if (want != "") { print buf; exit }
+      if (buf != "") printf "%s %d\002%s\001", num, k, buf
     }
-  ' "$1" 2>/dev/null
+  }'
+lesson_rule_text(){   # $1 = lessons file  $2 = number, e.g. L174  $3 = which entry (default 1) -> the rule sentence, one line
+  [ -n "${2:-}" ] || return 0
+  awk -v want="$2" -v nth="${3:-1}" "$LESSON_RULE_AWK" "$1" 2>/dev/null
 }
 
 # Whitespace is collapsed first, so a lesson re-wrapped to a different line width keeps its id: the
@@ -4681,21 +4829,47 @@ lesson_entry_text(){   # $1 = lessons file  $2 = number  $3 = which entry (defau
 # The number a given id currently sits at, and WHICH entry under it, as "Lnnn k". Every entry is
 # hashed rather than a registry consulted, because a registry is state two Macs can disagree about
 # and this is a pure function of the file. Every entry under a shared number is tried, so the id of
-# the second lesson under a duplicated number finds that lesson rather than nothing.
+# the second lesson under a duplicated number finds that lesson rather than nothing. Where two
+# entries hold the same words, the lowest number answers.
+# Returns 1 when no entry has the id, and 2 when the entries could not be hashed, which is not the
+# same answer.
 lesson_number_for_id(){   # $1 = lessons file  $2 = id -> "Lnnn k", or nothing
-  local n k total
-  local loop_input; loop_input="$(lesson_numbers_in "$1" | sort -un)" || true
-  while IFS= read -r n; do
-    [ -n "$n" ] || continue
-    total="$(lesson_entry_count "$1" "L$n")"; k=1
-    while [ "$k" -le "$total" ]; do
-      if [ "$(lesson_id "$1" "L$n" "$k")" = "$2" ]; then printf 'L%s %s' "$n" "$k"; return 0; fi
-      k=$((k + 1))
-    done
-  done <<LOOP_INPUT
-$loop_input
-LOOP_INPUT
-  return 1
+  local all
+  all="$(lesson_ids_in "$1")" || return 2
+  awk -v id="$2" '$3 == id { printf "%s %s", $1, $2; found = 1; exit } END { exit !found }' <<< "$all"
+}
+
+# Every entry's id, as "Lnnn k id", numbers ascending and entries under one number in file order.
+# The same bytes lesson_id hashes, but a fixed number of processes for the whole file: hashing one
+# entry at a time costs several processes an entry, and several lookups by id at once then take
+# minutes, long enough to read as a hang (claude-config#4612). Each rule is written to a file of its
+# own so one shasum hashes them all.
+lesson_ids_in(){   # $1 = lessons file
+  local d rc=0
+  [ -f "$1" ] || return 2
+  d="$(mktemp -d "$(scratch_home_ready)/claude-sync-work.XXXXXXXX")" || return 2
+  awk -v want="" -v nth=1 "$LESSON_RULE_AWK" "$1" | tr -s '[:space:]' ' ' | awk -v dir="$d" '
+    BEGIN { RS = "\001" }
+    {
+      cut = index($0, "\002")
+      if (cut == 0) next
+      t = substr($0, cut + 1)
+      sub(/^ /, "", t); sub(/ $/, "", t)
+      f = dir "/" NR
+      printf "%s", t > f
+      close(f)
+      print NR, substr($0, 1, cut - 1) > (dir "/.keys")
+    }' || rc=2
+  if [ "$rc" = 0 ] && [ -s "$d/.keys" ]; then
+    ( cd "$d" && { shasum -a 256 -- [0-9]* 2>/dev/null || sha256sum -- [0-9]*; } ) > "$d/.sums" || rc=2
+  fi
+  if [ "$rc" = 0 ] && [ -s "$d/.keys" ]; then
+    awk 'FILENAME == ARGV[1] { key[$1] = substr($2, 2) " " $3; next }
+         { name = $2; sub(/^\*/, "", name); if (name in key) print key[name], substr($1, 1, 10) }' \
+      "$d/.keys" "$d/.sums" | sort -n -k1,1 -k2,2 | awk '{ print "L" $1, $2, $3 }' || rc=2
+  fi
+  rm -rf "$d"
+  return "$rc"
 }
 
 # One entry, in full, with its provenance: what the index sends you to.
@@ -4708,7 +4882,8 @@ do_lesson(){   # $1 = a number (L174) or an id, which survives a renumber
     # An ID is what somebody quoting a lesson somewhere this tool cannot reach should write down,
     # because it is the one reference a renumber cannot invalidate (claude-config#199).
     [0-9a-f][0-9a-f][0-9a-f][0-9a-f]*)
-      local found; found="$(lesson_number_for_id "$src" "$num")"
+      local found found_rc=0; found="$(lesson_number_for_id "$src" "$num")" || found_rc=$?
+      [ "$found_rc" != 2 ] || die "the id '$num' could not be looked up: hashing the entries of $src failed, so whether any lesson has that id is unknown. Look the lesson up by its number meanwhile."
       [ -n "$found" ] || die "no lesson in $src has the id '$num'. Ids are printed beside the number by 'claude-sync lesson'."
       byid="$num"; num="${found%% *}"; nth="${found##* }" ;;
     *) die "lesson needs a number, e.g. lesson L174, or an id (got '${num:-<nothing>}')" ;;
@@ -5852,6 +6027,7 @@ note_held_back(){   # $1 = a newline separated list of paths relative to the pay
 stage_local_to_payload(){
   [ -d "$CLAUDE_HOME" ] || die "no config dir at $CLAUDE_HOME"
   mkdir -p "$PAYLOAD"
+  report_uncarried_names   # the mirror below never stages them; said so (claude-config#3540)
   # -c is load-bearing, not a nicety. Without it rsync quick-checks on size plus
   # mtime at ONE-SECOND granularity, so a same-size edit (a one character fix in
   # a hook, a swapped word in CLAUDE.md) whose timestamp lands in the same second
@@ -6523,9 +6699,10 @@ home_paths_at_push(){   # $1 = the commit the shared branch stands at  $2 = the 
 #
 # A LEASE IS A FORCE WHEN THE BRANCH IS WHERE IT NAMES. Measured on git 2.51.1, with no + and no
 # --force: a push naming the commit the branch stands at REPLACES the branch with a commit that
-# does not hold it, where the same push with no lease is refused. So the lease is only ever given
-# to a push that could not need it: the commit to send must descend from the commit the lease
-# names, checked here, on the two ids the push is then made with. A clone that is not on top of
+# does not hold it, where the same push with no lease is refused. So on the direct route the lease
+# is only ever given to a push that could not need it: the commit to send must descend from the
+# commit the lease names, checked here, on the two ids the push is then made with. On the sync pull
+# request route the lease names the sync branch's tip and is a force on purpose (sync_pr_prepare). A clone that is not on top of
 # the branch as it last saw it does not push at all (PUSH_REFUSED says not-on-top), and the
 # caller's way on is the one a refused push always had, a sync, which fetches first. The branch
 # not yet being there at all is a lease too: an empty one, which git reads as "must not exist".
@@ -6533,7 +6710,9 @@ home_paths_at_push(){   # $1 = the commit the shared branch stands at  $2 = the 
 # What the caller is told: 0 when the push landed, and otherwise PUSH_REFUSED says why
 # (not-on-top: not tried; held: the home path check refused what it would change there, in its
 # own words, handed back or ending the run as the caller arranged; git: git refused, and
-# PUSH_SAID holds what it said, which for a branch that moved is "stale info").
+# PUSH_SAID holds what it said, which for a branch that moved is "stale info"; ruleset: GitHub's
+# rules refused it; pr-open and pr-read: the sync pull request could not be opened, or which one is
+# open could not be read).
 # tests/test-claude-sync.sh fails on a push or a send-pack of the branch written anywhere else.
 PUSH_REFUSED=""; PUSH_SAID=""
 PUSH_NOT_TRIED_WORDS="this clone's commits do not sit on top of the shared repo as this clone last saw it, so a push could not simply add to it and was not tried"
@@ -6542,7 +6721,7 @@ shared_branch_seen(){   # $1 = the branch -> the commit this clone last saw it a
 }
 push_shared_branch(){   # $1 = the commit to put on the shared branch  $2 = the branch  $3 = the commit this clone last saw that branch at, or nothing when it has seen none  $4 = upstream, to leave the clone's branch tracking it as push -u does
   local new="" at="" branch="${2:-}" rc=0
-  PUSH_REFUSED=""; PUSH_SAID=""
+  PUSH_REFUSED=""; PUSH_SAID=""; SYNC_PR_UNCHANGED=0; PUSH_ROUTE=direct
   new="$(git -C "$SYNC_REPO" rev-parse --verify -q "${1:-HEAD}^{commit}" 2>/dev/null)" || new=""
   if [ -z "$new" ] || [ -z "$branch" ]; then
     PUSH_REFUSED=git; PUSH_SAID="there is no commit to push, or no branch to push it to"
@@ -6556,11 +6735,477 @@ push_shared_branch(){   # $1 = the commit to put on the shared branch  $2 = the 
     fi
     if ! home_paths_at_push "$at" "$new"; then PUSH_REFUSED=held; return 1; fi
   fi
-  PUSH_SAID="$(git -C "$SYNC_REPO" push -q --force-with-lease="refs/heads/$branch:$at" origin "$new:refs/heads/$branch" 2>&1)" || rc=$?
-  if [ "$rc" -ne 0 ]; then PUSH_REFUSED=git; return 1; fi
-  if [ "${4:-}" = upstream ]; then
+  # Through a pull request (#4675), the push lands on this Mac's own sync branch instead, with a lease
+  # naming where that branch stands, and is left out when the branch already carries this content.
+  local route dest="$branch" lease="$at" carry=1
+  route="$(send_route)"
+  PUSH_ROUTE="$route"
+  if [ "$route" = pr ]; then
+    [ "$new" != "$at" ] || return 0
+    sync_pr_prepare "$new" "$at" || return 1
+    dest="$SYNC_PR_DEST"; lease="$SYNC_PR_LEASE"; carry="$SYNC_PR_CARRY"
+  fi
+  if [ "$carry" = 1 ]; then
+    PUSH_SAID="$(git -C "$SYNC_REPO" push -q --force-with-lease="refs/heads/$dest:$lease" origin "$new:refs/heads/$dest" 2>&1)" || rc=$?
+  fi
+  if [ "$rc" -ne 0 ]; then
+    PUSH_REFUSED="$(push_refusal_kind "$PUSH_SAID")"
+    record_push_refused "$PUSH_REFUSED" "$dest" "$(push_refusal_detail "$PUSH_REFUSED" "$PUSH_SAID")"
+    return 1
+  fi
+  if [ "$route" = pr ]; then
+    sync_pr_open "$new" "$branch" "$carry" || return 1
+  fi
+  clear_push_refused
+  if [ "${4:-}" = upstream ] && git -C "$SYNC_REPO" rev-parse --verify -q "refs/remotes/origin/$branch" >/dev/null 2>&1; then
     git -C "$SYNC_REPO" branch -q --set-upstream-to="origin/$branch" "$branch" >/dev/null 2>&1 || true
   fi
+  return 0
+}
+
+# ---------- every send goes through a sync pull request (claude-config#4675) ----------
+#
+# main's ruleset requires the suite check, and only an administrator may push past it, so a direct
+# push of a sync commit is refused from any account that is not one (GH013). Both Macs therefore send
+# the same way, so the one path is the one exercised every day: push_shared_branch puts this Mac's
+# commits on its own branch, sync/<host>, and opens one pull request for it against main. The next
+# run that finds the pull request's tests passed merges it (sync_pr_advance), with a merge commit, so
+# every sync commit lands under its own id and message and this clone's commits are ancestors of main
+# afterwards, which a squash or a rebase would not leave them. Auto merge is off on the repository,
+# so nothing merges it but a run of this tool: the change watcher's timer runs one while a sync pull
+# request is open.
+#
+# A remote that is not GitHub has no pull requests, so it is pushed to as before. That covers every
+# fixture; SYNC_SEND_ROUTE (pr or direct) is the seam that sends a fixture through the pull request.
+# A SYNC_SEND_ROUTE naming no route is said once, as the tool loads, and then cleared: the route is
+# read many times a run, each in a subshell that could not remember having said it.
+case "${SYNC_SEND_ROUTE:-}" in
+  ''|pr|direct) ;;
+  *) echo "claude-sync: SYNC_SEND_ROUTE='$SYNC_SEND_ROUTE' is neither pr nor direct, so the route is read from where origin points instead." >&2
+     SYNC_SEND_ROUTE="" ;;
+esac
+# Every call to GitHub on the sync pull request route runs while the sync lock is held, so each is
+# bounded: a connection that stalls would otherwise hold off every other sync and every watcher tick.
+# Through run_bounded, which exits 124 when the limit ended the call; that is said in its own words
+# and recorded as an answer that could not be read, never as an answer.
+# Only a limit given explicitly needs reading: the default is a whole number by construction.
+_spt_got=60
+if [ -n "${SYNC_PR_TIMEOUT:-}" ] && ! _spt_got="$(whole_above_zero "$SYNC_PR_TIMEOUT")"; then
+  if [ -n "$WHOLE_NUMBER_MISSING" ]; then
+    echo "claude-sync: SYNC_PR_TIMEOUT is set to '$SYNC_PR_TIMEOUT' and could not be read: $WHOLE_NUMBER_MISSING. Each call to GitHub on the sync pull request route is stopped after 60 seconds instead." >&2
+  else
+    echo "claude-sync: SYNC_PR_TIMEOUT is set to '$SYNC_PR_TIMEOUT', which is not a whole number of seconds above zero, so each call to GitHub on the sync pull request route is stopped after 60 seconds instead." >&2
+  fi
+  _spt_got=60
+fi
+SYNC_PR_TIMEOUT="$_spt_got"
+pr_bounded(){ run_bounded "$SYNC_PR_TIMEOUT" "$@"; }
+pr_unanswered_words(){   # $1 = what was asked
+  printf 'GitHub did not answer within %ss (SYNC_PR_TIMEOUT) when asked %s, so the call was stopped' "$SYNC_PR_TIMEOUT" "$1"
+}
+send_route(){   # -> pr | direct
+  local url
+  case "${SYNC_SEND_ROUTE:-}" in
+    pr|direct) printf '%s' "$SYNC_SEND_ROUTE"; return 0 ;;
+  esac
+  url="$(git -C "$SYNC_REPO" remote get-url origin 2>/dev/null || true)"
+  case "$url" in
+    *github.com[:/]*) printf 'pr' ;;
+    *) printf 'direct' ;;
+  esac
+}
+# One branch per clone, named once and kept in the clone's own git config: two clones on one Mac
+# must never push over each other's pull request, and a clone keeps its branch if the Mac is renamed.
+sync_pr_branch(){   # -> this clone's sync branch
+  local b h id
+  b="$(git -C "$SYNC_REPO" config --get claude-sync.prBranch 2>/dev/null || true)"
+  case "$b" in sync/?*) printf '%s' "$b"; return 0 ;; esac
+  h="$(sync_hostname)"
+  h="${h//[^A-Za-z0-9._-]/-}"
+  id="$(od -An -N4 -tx1 /dev/urandom 2>/dev/null | tr -d ' \n')"
+  case "$id" in ''|*[!0-9a-f]*)
+    echo "claude-sync: a name for this clone's sync branch could not be made, because /dev/urandom could not be read." >&2
+    return 1 ;;
+  esac
+  b="sync/${h:-this-mac}-$id"
+  if ! git -C "$SYNC_REPO" config claude-sync.prBranch "$b" 2>/dev/null; then
+    echo "claude-sync: the name of this clone's sync branch could not be kept in its git config, at $SYNC_REPO." >&2
+    return 1
+  fi
+  printf '%s' "$b"
+}
+
+# Why a push was refused, from git's own words: GitHub's rules say GH013, and waiting never clears
+# them, where a branch that moved clears on the next sync.
+push_refusal_kind(){   # $1 = what git said -> ruleset | git
+  case "$1" in
+    *GH013*|*"Repository rule violations"*) printf 'ruleset' ;;
+    *) printf 'git' ;;
+  esac
+}
+push_refusal_detail(){   # $1 = kind  $2 = what git said -> the rule GitHub named, or git's first lines
+  local d
+  if [ "$1" = ruleset ]; then
+    d="$(awk '/^remote: - / { sub(/^remote: - /, ""); sub(/[[:space:].]+$/, ""); print; exit }' <<< "$2")"
+  else
+    d="$(printf '%s' "$2" | tr '\n\t' '  ' | sed 's/[[:space:]][[:space:]]*/ /g')"
+    d="${d:0:300}"
+  fi
+  printf '%s' "${d:--}"
+}
+# One rendering of a refusal, for the run that met it, a send counted as skipped, and stuck.
+push_refused_words(){   # $1 = kind  $2 = the ref refused  $3 = detail
+  local ref="${2:-}" detail="${3:-}"
+  [ "$ref" != - ] || ref=""
+  [ "$detail" != - ] || detail=""
+  case "$1" in
+    ruleset) printf "GitHub's rules for %s refused the push%s, and this Mac's GitHub account cannot bypass them, so waiting does not clear it" "${ref:-the shared branch}" "${detail:+ ($detail)}" ;;
+    pr-open) printf "the commits went up to %s, but the sync pull request for them could not be opened: %s" "${ref:-the sync branch}" "${detail:-gh said nothing}" ;;
+    pr-read) printf "where the sync pull request for %s stands could not be read: %s" "${ref:-the sync branch}" "${detail:-nothing was said}" ;;
+    *) printf "git refused the push to %s: %s" "${ref:-the shared repo}" "${detail:-git said nothing}" ;;
+  esac
+}
+record_push_refused(){   # $1 = kind  $2 = the ref refused  $3 = detail
+  local now first
+  now="$(date +%s)"
+  first="$(awk -F '\t' 'NR == 1 { print $1 }' "$SEND_PUSH_REFUSED_FILE" 2>/dev/null || true)"
+  case "$first" in ''|*[!0-9]*) first="$now" ;; esac
+  printf '%s\t%s\t%s\t%s\t%s\n' "$first" "$now" "$1" "${2:--}" "$(printf '%s' "${3:--}" | tr '\n\t' '  ')" \
+    > "$SEND_PUSH_REFUSED_FILE" 2>/dev/null || true
+}
+clear_push_refused(){ rm -f "$SEND_PUSH_REFUSED_FILE" 2>/dev/null || true; }
+# The refusal of the push just tried, in words, for the caller's sentence.
+push_refused_now_words(){   # $1 = the branch the caller meant to send to
+  local ref
+  ref="$(awk -F '\t' 'NR == 1 { print $4 }' "$SEND_PUSH_REFUSED_FILE" 2>/dev/null || true)"
+  push_refused_words "$PUSH_REFUSED" "${ref:-$1}" "$(awk -F '\t' 'NR == 1 { print $5 }' "$SEND_PUSH_REFUSED_FILE" 2>/dev/null || true)"
+}
+# A refusal whose cause push_shared_branch named, said in its own words, so the rules or a pull
+# request that could not be opened are never reported as a shared repo that moved. 1 for git's plain
+# refusal, which each caller explains from where the branch stands.
+say_known_push_refusal(){   # $1 = the shared branch  $2 = the opening words, or nothing
+  local remedy opening="this Mac's changes were not sent"
+  [ -z "${2:-}" ] || opening="$2"
+  case "$PUSH_REFUSED" in
+    ruleset)
+      if [ "$(send_route)" = direct ]; then
+        remedy=" This clone pushes straight to the shared branch because SYNC_SEND_ROUTE is set to direct; without it a clone whose origin is GitHub sends through a sync pull request, which the rules allow."
+      else
+        remedy=" The rules cover this Mac's sync branch too, so they have to let it through before anything is sent."
+      fi ;;
+    pr-open|pr-read) remedy=" The next sync tries again." ;;
+    *) return 1 ;;
+  esac
+  echo "claude-sync: $opening, because $(push_refused_now_words "$1"). They are committed in $SYNC_REPO and nothing was lost.$remedy" >&2
+  return 0
+}
+push_refusal_outcome(){   # -> the reconcile outcome for the refusal just said
+  case "$PUSH_REFUSED" in ruleset) printf 'push-ruleset' ;; pr-*) printf 'push-pr' ;; *) printf 'push-refused' ;; esac
+}
+
+# Decides where the push goes and whether it is needed. Sets SYNC_PR_DEST (the sync branch),
+# SYNC_PR_LEASE (where it stands, empty for "must not exist") and SYNC_PR_CARRY (1 to push). The
+# lease is a force here on purpose: the sync branch is this Mac's alone, and a pull that rebased its
+# commits onto a newer main replaces the copies it carried. It is not pushed when it already carries
+# this content, judged as the merge of the branch into main giving this commit's tree, so taking in
+# a newer main does not start the pull request's tests again.
+SYNC_PR_DEST=""; SYNC_PR_LEASE=""; SYNC_PR_CARRY=1
+sync_pr_prepare(){   # $1 = the commit to send  $2 = the shared branch's commit it was judged against, or nothing
+  local new="$1" at="${2:-}" out rc=0 tip mtree
+  SYNC_PR_LEASE=""; SYNC_PR_CARRY=1
+  if ! SYNC_PR_DEST="$(sync_pr_branch)"; then
+    PUSH_REFUSED=pr-open; PUSH_SAID="this clone's sync branch could not be named"
+    record_push_refused pr-open "" "$PUSH_SAID"
+    return 1
+  fi
+  out="$(pr_bounded git -C "$SYNC_REPO" ls-remote origin "refs/heads/$SYNC_PR_DEST" 2>&1)" || rc=$?
+  [ "$rc" -ne 124 ] || out="$(pr_unanswered_words "where branch $SYNC_PR_DEST stands")"
+  # Nothing was pushed: the route could not be read, which is how it is said, never as a push git
+  # refused.
+  if [ "$rc" -ne 0 ]; then
+    PUSH_REFUSED=pr-read; PUSH_SAID="$out"
+    record_push_refused pr-read "$SYNC_PR_DEST" "$(push_refusal_detail git "$out")"
+    return 1
+  fi
+  tip="${out%%[[:space:]]*}"
+  is_object_id "$tip" || return 0
+  SYNC_PR_LEASE="$tip"
+  if [ "$tip" = "$new" ]; then SYNC_PR_CARRY=0; return 0; fi
+  if ! git -C "$SYNC_REPO" cat-file -e "$tip^{commit}" 2>/dev/null; then
+    git -C "$SYNC_REPO" fetch -q origin "refs/heads/$SYNC_PR_DEST" 2>/dev/null || return 0
+  fi
+  git -C "$SYNC_REPO" merge-base --is-ancestor "$tip" "$new" 2>/dev/null && return 0
+  [ -n "$at" ] || return 0
+  # A merge that conflicts exits non zero, and is pushed: GitHub could not merge the branch either.
+  mtree="$(git -C "$SYNC_REPO" merge-tree --write-tree --no-messages "$at" "$tip" 2>/dev/null)" || return 0
+  mtree="$(awk 'NR == 1' <<< "$mtree")"
+  [ "$mtree" = "$(git -C "$SYNC_REPO" rev-parse -q --verify "$new^{tree}" 2>/dev/null || true)" ] || return 0
+  # Sent again when its tests failed or it conflicted: its run tested it merged with main as main was
+  # then, and only a new head is tested again on top of what this clone has since taken in.
+  if sync_pr_read && [ "$SPR_BRANCH" = "$SYNC_PR_DEST" ]; then
+    case "$SPR_STATE" in failed|conflict) return 0 ;; esac
+  fi
+  SYNC_PR_CARRY=0
+  return 0
+}
+
+# The record, read into SPR_* fields. 1 when there is none, 2 when it will not parse.
+SPR_N=""; SPR_BRANCH=""; SPR_HEAD=""; SPR_OPENED=""; SPR_STATE=""; SPR_SINCE=""; SPR_ASKED=""; SPR_TOLD=""; SPR_WHY=""
+sync_pr_read(){
+  [ -f "$SYNC_PR_FILE" ] || return 1
+  IFS=$'\t' read -r SPR_N SPR_BRANCH SPR_HEAD SPR_OPENED SPR_STATE SPR_SINCE SPR_ASKED SPR_TOLD SPR_WHY < "$SYNC_PR_FILE" 2>/dev/null || return 2
+  case "$SPR_N" in ''|*[!0-9]*) return 2 ;; esac
+  case "$SPR_OPENED" in ''|*[!0-9]*) return 2 ;; esac
+  case "$SPR_SINCE" in ''|*[!0-9]*) SPR_SINCE="$SPR_OPENED" ;; esac
+  case "$SPR_ASKED" in ''|*[!0-9]*) SPR_ASKED=0 ;; esac
+  case "$SPR_TOLD" in ''|*[!0-9]*) SPR_TOLD="" ;; esac
+  [ -n "$SPR_STATE" ] || SPR_STATE=open
+  [ "$SPR_WHY" != - ] || SPR_WHY=""
+  return 0
+}
+# Said when it fails: without the record no watcher tick comes for the pull request and stuck cannot
+# report it. 1 then, which every caller takes as said.
+sync_pr_write(){
+  local why
+  why="$(printf '%s' "${SPR_WHY:--}" | tr '\n\t' '  ')"
+  if ! ( printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$SPR_N" "$SPR_BRANCH" "${SPR_HEAD:--}" "$SPR_OPENED" \
+      "${SPR_STATE:-open}" "${SPR_SINCE:-$SPR_OPENED}" "${SPR_ASKED:-0}" "${SPR_TOLD:--}" "$why" > "$SYNC_PR_FILE" ) 2>/dev/null; then
+    echo "claude-sync: the record of sync pull request #$SPR_N could not be written to $SYNC_PR_FILE, so the change watcher does not wake to merge it and stuck cannot report it. 'gh pr list --head $SPR_BRANCH' from $SYNC_REPO shows it, and the next send writes the record again." >&2
+    return 1
+  fi
+}
+# Moves the record to a state, keeping when it entered it when it is the same one.
+sync_pr_set_state(){   # $1 = state  $2 = why, or nothing
+  local now
+  now="$(date +%s)"
+  if [ "$SPR_STATE" != "$1" ]; then SPR_SINCE="$now"; SPR_TOLD=""; fi
+  SPR_STATE="$1"; SPR_WHY="${2:-}"
+  sync_pr_write || true
+}
+
+# After the sync branch holds the commit: the open pull request for it, or a new one, recorded.
+# SYNC_PR_UNCHANGED is 1 when the pull request was already open and nothing was pushed to it.
+SYNC_PR_UNCHANGED=0
+sync_pr_open(){   # $1 = the commit sent  $2 = the shared branch  $3 = 0 when the branch already carried it
+  local new="$1" base="$2" sent="${3:-1}" sb slug gh out rc=0 n="" now
+  SYNC_PR_UNCHANGED=0
+  sb="$(sync_pr_branch)" || return 1
+  gh="$(sync_gh)"; now="$(date +%s)"
+  if ! slug="$(repo_slug)" || [ -z "$slug" ]; then
+    PUSH_REFUSED=pr-read; PUSH_SAID="the shared repo's owner and name could not be read from origin's address"
+    record_push_refused pr-read "$sb" "$PUSH_SAID"
+    return 1
+  fi
+  out="$(pr_bounded "$gh" pr list --repo "$slug" --head "$sb" --base "$base" --state open --json number --jq '.[].number' 2>&1)" || rc=$?
+  [ "$rc" -ne 124 ] || out="$(pr_unanswered_words "which pull request is open for $sb")"
+  if [ "$rc" -ne 0 ]; then
+    PUSH_REFUSED=pr-read; PUSH_SAID="$out"
+    record_push_refused pr-read "$sb" "$(push_refusal_detail git "$out")"
+    return 1
+  fi
+  n="$(awk 'NR == 1' <<< "$out")"
+  case "$n" in *[!0-9]*) n="" ;; esac
+  if [ -z "$n" ]; then
+    sync_pr_say_gone "$gh" "$slug" "$sb"
+    rc=0
+    out="$(pr_bounded "$gh" pr create --repo "$slug" --base "$base" --head "$sb" --title "sync from $(sync_hostname)" \
+      --body "Sent by claude-sync from $(sync_hostname). It merges itself with a merge commit, keeping each sync commit, once the suite check passes." 2>&1)" || rc=$?
+    # One that was opened all the same is found by the next run's list, never opened twice.
+    [ "$rc" -ne 124 ] || out="$(pr_unanswered_words "whether the pull request was opened")"
+    n="$(awk '/\/pull\/[0-9]+/ { sub(/.*\/pull\//, ""); sub(/[^0-9].*/, ""); print; exit }' <<< "$out")"
+    if [ "$rc" -ne 0 ] || [ -z "$n" ]; then
+      PUSH_REFUSED=pr-open; PUSH_SAID="$out"
+      record_push_refused pr-open "$sb" "$(push_refusal_detail git "$out")"
+      return 1
+    fi
+  fi
+  local had=0 head="$new"
+  [ "$sent" = 1 ] || head="${SYNC_PR_LEASE:-$new}"
+  if sync_pr_read && [ "$SPR_N" = "$n" ]; then had=1; fi
+  if [ "$had" = 0 ]; then
+    SPR_N="$n"; SPR_OPENED="$now"; SPR_STATE=open; SPR_SINCE="$now"; SPR_ASKED="$now"; SPR_TOLD=""; SPR_WHY=""
+    SPR_HEAD="$head"
+  elif [ "$sent" = 0 ]; then
+    # Nothing went up, so its tests and the record of them stand as they were.
+    SYNC_PR_UNCHANGED=1
+  elif [ "$SPR_HEAD" != "$new" ]; then
+    # New content restarts its tests, so a verdict on the old head no longer stands.
+    SPR_STATE=open; SPR_SINCE="$now"; SPR_ASKED="$now"; SPR_TOLD=""; SPR_WHY=""
+    SPR_HEAD="$new"
+  fi
+  SPR_BRANCH="$sb"
+  sync_pr_write || true
+  if [ "$SYNC_PR_UNCHANGED" = 1 ]; then
+    echo "This Mac's commits wait in sync pull request #$n (branch $sb), which merges into $base by itself once its tests pass."
+  else
+    echo "Sent through sync pull request #$n (branch $sb), which merges into $base by itself once its tests pass."
+  fi
+  return 0
+}
+
+# The pull request this clone last recorded is no longer open for its branch. One a person closed is
+# said, since the commits it carried go out again in the new one that follows.
+sync_pr_say_gone(){   # $1 = gh  $2 = owner/name  $3 = the branch
+  local out rc=0 st
+  sync_pr_read || return 0
+  [ "$SPR_BRANCH" = "$3" ] || return 0
+  out="$(pr_bounded "$1" pr view "$SPR_N" --repo "$2" --json state,headRefOid --jq '.state + " " + .headRefOid' 2>&1)" || rc=$?
+  [ "$rc" -ne 124 ] || out="$(pr_unanswered_words "what became of #$SPR_N")"
+  st="${out%% *}"
+  if [ "$rc" -ne 0 ]; then
+    echo "claude-sync: sync pull request #$SPR_N is no longer open for branch $3, and what became of it could not be read, so a new one is opened for the commits it carried. gh said: $(printf '%s' "$out" | tr '\n' ' ')" >&2
+  elif [ "$st" = CLOSED ]; then
+    echo "claude-sync: sync pull request #$SPR_N was closed without merging, so the commits it carried are not on main. They go out again in a new pull request." >&2
+    notify "sync pull request #$SPR_N was closed without merging; its commits go out in a new one"
+  fi
+  return 0
+}
+
+# What became of the sync pull request, on the path every mutating run takes, and the merge once its
+# tests passed. SYNC_PR_ASK_EVERY spaces out how often GitHub is asked.
+sync_pr_advance(){
+  have_git || return 0
+  local rc=0 now slug gh out st oid mg ci every="${SYNC_PR_ASK_EVERY:-60}"
+  sync_pr_read || rc=$?
+  [ "$rc" -ne 1 ] || return 0
+  if [ "$rc" -ne 0 ]; then
+    echo "claude-sync: the record of this Mac's sync pull request, at $SYNC_PR_FILE, could not be read, so whether this Mac's changes have reached main is not known from it. The next send rewrites it." >&2
+    return 0
+  fi
+  case "$every" in ''|*[!0-9]*) every=60 ;; esac
+  now="$(date +%s)"
+  [ "$(( now - SPR_ASKED ))" -ge "$every" ] || return 0
+  SPR_ASKED="$now"
+  gh="$(sync_gh)"
+  if ! slug="$(repo_slug)" || [ -z "$slug" ]; then
+    echo "claude-sync: whether sync pull request #$SPR_N has merged could not be read, because the shared repo's owner and name could not be read from origin's address." >&2
+    sync_pr_set_state unreadable "the shared repo's owner and name could not be read from origin's address"
+    return 0
+  fi
+  rc=0
+  out="$(pr_bounded "$gh" pr view "$SPR_N" --repo "$slug" --json state,headRefOid,mergeable --jq '.state + " " + .headRefOid + " " + .mergeable' 2>&1)" || rc=$?
+  if [ "$rc" -eq 124 ]; then
+    out="$(pr_unanswered_words "what became of #$SPR_N")"
+    echo "claude-sync: whether sync pull request #$SPR_N has merged could not be read, so it was neither merged nor checked on this run: $out." >&2
+    sync_pr_set_state unreadable "$out"
+    return 0
+  fi
+  st=""; oid=""; mg=""
+  [ "$rc" -ne 0 ] || read -r st oid mg _ <<< "$out" || true
+  if [ "$rc" -ne 0 ] || ! is_object_id "$oid"; then
+    out="$(printf '%s' "$out" | tr '\n' ' ')"
+    echo "claude-sync: whether sync pull request #$SPR_N has merged could not be read, so it was neither merged nor checked on this run. gh said: ${out:-<no output>}" >&2
+    sync_pr_set_state unreadable "gh said: ${out:0:300}"
+    return 0
+  fi
+  case "$st" in
+    MERGED) sync_pr_landed "$slug" "$oid"; return 0 ;;
+    CLOSED)
+      echo "claude-sync: sync pull request #$SPR_N was closed without merging, so the commits it carried are not on main. They are still in this clone, and the next send opens a new pull request for them." >&2
+      notify "sync pull request #$SPR_N was closed without merging"
+      rm -f "$SYNC_PR_FILE" 2>/dev/null || true
+      return 0 ;;
+    OPEN) ;;
+    *)
+      echo "claude-sync: sync pull request #$SPR_N is in a state this tool does not know ($st), so it was not merged." >&2
+      sync_pr_set_state unreadable "GitHub gave its state as $st"
+      return 0 ;;
+  esac
+  SPR_HEAD="$oid"
+  # GitHub runs no checks on a pull request it cannot merge, so this is said rather than waited on.
+  if [ "$mg" = CONFLICTING ]; then
+    sync_pr_set_state conflict "cannot be merged into main, because it conflicts with what main now holds"
+    sync_pr_tell
+    return 0
+  fi
+  # Only the check main's rules require is a verdict: another one passing first is not.
+  ci="$(remote_ci_state "$oid" "${SYNC_PR_REQUIRED_CHECK:-suite}")"
+  case "$ci" in
+    green)
+      # Inside a Claude session gh is the session's guard, whose merge gates may refuse a merge that
+      # is fine; the change watcher, which runs outside any session, merges it on its next tick.
+      if [ -n "${CLAUDECODE:-}" ]; then
+        sync_pr_set_state open ""
+        echo "Sync pull request #$SPR_N passed its tests. The change watcher merges it on its next tick, since a merge asked for from inside a Claude session goes through that session's merge gates."
+        return 0
+      fi
+      rc=0
+      out="$(pr_bounded "$gh" pr merge "$SPR_N" --repo "$slug" --merge --match-head-commit "$oid" 2>&1)" || rc=$?
+      if [ "$rc" -eq 124 ]; then
+        # It may have merged all the same: the next run reads which, and lands it if so.
+        out="$(pr_unanswered_words "the merge of #$SPR_N")"
+        echo "claude-sync: sync pull request #$SPR_N passed its tests, and whether it merged is not known: $out. The next run reads what became of it." >&2
+        sync_pr_set_state unreadable "$out"
+        return 0
+      fi
+      if [ "$rc" -ne 0 ]; then
+        out="$(printf '%s' "$out" | tr '\n' ' ')"
+        sync_pr_set_state merge-refused "passed its tests, but the merge was refused (gh said: ${out:0:300})"
+        sync_pr_tell
+        return 0
+      fi
+      sync_pr_landed "$slug" "$oid" ;;
+    red)
+      sync_pr_set_state failed "failed its tests"
+      sync_pr_tell ;;
+    cancelled)
+      sync_pr_set_state failed "had its tests canceled, so no verdict is coming for it"
+      sync_pr_tell ;;
+    pending|none) sync_pr_set_state open "" ;;
+    rate-limited|rate-limited-secondary)
+      sync_pr_set_state unreadable "$(ci_rate_limit_note "$ci")" ;;
+    timed-out)
+      echo "claude-sync: whether sync pull request #$SPR_N passed its tests could not be read: $(pr_unanswered_words "its checks")." >&2
+      sync_pr_set_state unreadable "$(pr_unanswered_words "its checks")" ;;
+    *) sync_pr_set_state unreadable "its test verdict could not be read" ;;
+  esac
+  return 0
+}
+# A failure is said on the run that found it, and notified once for each stretch of it.
+sync_pr_tell(){
+  echo "claude-sync: $(sync_pr_failed_words "")" >&2
+  [ -z "$SPR_TOLD" ] || return 0
+  if [ "$SPR_STATE" = merge-refused ]; then notify "sync pull request #$SPR_N passed its tests but was not merged"
+  else notify "sync pull request #$SPR_N $SPR_WHY"; fi
+  SPR_TOLD="$(date +%s)"
+  sync_pr_write || true
+}
+# One rendering of a sync pull request that failed or was refused, for the run and for stuck.
+sync_pr_failed_words(){   # $1 = when it was found, in words, or nothing
+  local slug remedy
+  slug="$(repo_slug 2>/dev/null || true)"
+  [ -n "$slug" ] || slug="<owner/name>"
+  if [ "$SPR_STATE" = merge-refused ]; then
+    remedy="The next sync tries the merge again; 'gh pr view $SPR_N --repo $slug' shows the pull request."
+  elif [ "$SPR_STATE" = conflict ]; then
+    remedy="Run 'claude-sync sync' from $SYNC_REPO: it takes main in here, says what clashes, and sends the result into the same pull request."
+  else
+    remedy="'gh pr checks $SPR_N --repo $slug' shows which check failed. A fix sent from this Mac goes into the same pull request, and a check that failed for a reason of its own can be run again from the pull request's page."
+  fi
+  printf 'sync pull request #%s, which carries this Mac%ss changes to main, %s, so they have not reached the other Mac.%s Nothing is lost: they are in this clone and on branch %s. %s' \
+    "$SPR_N" "'" "${SPR_WHY:-failed}" "${1:+ That was found $1.}" "$SPR_BRANCH" "$remedy"
+}
+# Merged: the branch goes, unless GitHub's own setting already took it or a later send added to it,
+# and the record with it.
+sync_pr_landed(){   # $1 = owner/name  $2 = the head that merged
+  local slug="$1" oid="$2" out rc=0 tip gh
+  gh="$(sync_gh)"
+  out="$(pr_bounded git -C "$SYNC_REPO" ls-remote origin "refs/heads/$SPR_BRANCH" 2>&1)" || rc=$?
+  [ "$rc" -ne 124 ] || out="$(pr_unanswered_words "where branch $SPR_BRANCH stands")"
+  tip="${out%%[[:space:]]*}"
+  if [ "$rc" -ne 0 ]; then
+    echo "claude-sync: whether branch $SPR_BRANCH is still in the shared repo could not be read, so it was not deleted. git said: $(printf '%s' "$out" | tr '\n' ' ')" >&2
+  elif [ "$tip" = "$oid" ]; then
+    rc=0
+    out="$(pr_bounded "$gh" api -X DELETE "repos/$slug/git/refs/heads/$SPR_BRANCH" 2>&1)" || rc=$?
+    [ "$rc" -ne 124 ] || out="$(pr_unanswered_words "the deletion of $SPR_BRANCH")"
+    if [ "$rc" -ne 0 ]; then
+      echo "claude-sync: branch $SPR_BRANCH could not be deleted after its pull request merged; the next send replaces it. gh said: $(printf '%s' "$out" | tr '\n' ' ')" >&2
+    fi
+  fi
+  rm -f "$SYNC_PR_FILE" 2>/dev/null || true
+  echo "Sync pull request #$SPR_N merged into main, each of its commits kept under its own message."
+  git -C "$SYNC_REPO" fetch -q origin 2>/dev/null || true
   return 0
 }
 scan_home_paths(){   # no argument = what a staging is about to commit; at-push $2 $3 = what a push of $3 onto $2 changes there
@@ -8172,6 +8817,7 @@ apply_payload_to_local(){
   [ -d "$PAYLOAD" ] || die "no payload in repo — run 'claude-sync push' on your other Mac first"
   mkdir -p "$CLAUDE_HOME"
   move_shared_files_to_local # before anything reads or mirrors them (claude-config#1526)
+  report_uncarried_names     # every mirror below leaves them alone; said so (claude-config#3540)
   # What the shared repo changed that this Mac has not applied, worked out ONCE for the steps below
   # (claude-config#2472). merge_rule_files, preserve_local_conflicts and locally_ahead_paths each
   # asked unapplied_paths, about nine programs every time, and nothing between them moves HEAD, the
@@ -9156,7 +9802,8 @@ publish_applied_marker(){
 }
 
 fetch_state_refs(){
-  git -C "$SYNC_REPO" fetch -q --force origin "$STATE_REF_PREFIX/*:$STATE_REF_PREFIX/*" 2>/dev/null || true
+  # verify reads these without the lock, so this writes no FETCH_HEAD (fetch_shared_branch says why).
+  git -C "$SYNC_REPO" fetch -q --force --no-write-fetch-head origin "$STATE_REF_PREFIX/*:$STATE_REF_PREFIX/*" 2>/dev/null || true
 }
 
 # The top-level rule files are append-only lists: a lesson, a rule, one entry per
@@ -9901,8 +10548,14 @@ local_only_entries(){   # $1 = ours  $2 = theirs
 #
 # One awk process reading both, rather than a shell loop spawning two per candidate line: the inputs
 # here are whole rule files, and this runs once per set-aside copy on every status and every pull.
+#
+# The second file's name reaches awk through its environment, never -v (claude-config#3540): -v reads
+# backslash escapes in the value and BSD awk refuses a value holding a line break outright ("newline
+# in string"), and the empty answer that left read as "nothing only in the first", so a held sync
+# took a staged copy for one this Mac's config already held. A failure is now a failure, which
+# only_in_first says as "could not be compared".
 unaccounted_line_count(){   # $1 = ours  $2 = theirs
-  comm -23 <(sort -u "$1") <(sort -u "$2") 2>/dev/null | awk -v theirs="$2" '
+  comm -23 <(sort -u "$1") <(sort -u "$2") 2>/dev/null | CS_UNACCOUNTED_THEIRS="$2" awk '
     function collapse(s) {
       sub(/^[[:space:]]*#+[[:space:]]*/, "", s)
       gsub(/[[:space:]]+/, " ", s)
@@ -9911,11 +10564,13 @@ unaccounted_line_count(){   # $1 = ours  $2 = theirs
     }
     BEGIN {
       body = ""
-      while ((getline l < theirs) > 0) body = body " " collapse(l)
+      theirs = ENVIRON["CS_UNACCOUNTED_THEIRS"]
+      while ((r = (getline l < theirs)) > 0) body = body " " collapse(l)
+      unread = (r < 0)
       gsub(/[[:space:]]+/, " ", body)
     }
     { c = collapse($0); if (c == "") next; if (index(body, c) == 0) n++ }
-    END { print n+0 }
+    END { if (unread) exit 2; print n+0 }
   '
 }
 
@@ -9925,8 +10580,12 @@ only_in_first(){   # $1 = ours  $2 = theirs
   if [ ! -f "$2" ]; then printf 'the live file is gone'; return 0; fi
   detail="$(local_only_entries "$1" "$2")"
   if is_blank "$detail"; then
-    n="$(unaccounted_line_count "$1" "$2")"
-    [ "${n:-0}" -gt 0 ] && detail="${n} lines"
+    # Empty means nothing is only in the first, so a comparison that did not finish is never empty.
+    n="$(unaccounted_line_count "$1" "$2")" || n=""
+    case "$n" in
+      ''|*[!0-9]*) detail="what it holds could not be compared with the other copy" ;;
+      *) [ "$n" -gt 0 ] && detail="${n} lines" ;;
+    esac
   fi
   printf '%s' "${detail% }"
   return 0
@@ -10714,7 +11373,8 @@ do_push(){
       fi
       _pseen="$(shared_branch_seen "$_pb")"
       if push_shared_branch HEAD "$_pb" "$_pseen"; then
-        echo "Pushed."
+        # The sync pull request route has already said where the commits went.
+        [ "${PUSH_ROUTE:-direct}" = pr ] || echo "Pushed."
         payload_fully_applied && repo_head > "$LAST_APPLIED_FILE" 2>/dev/null || true
       elif [ "$PUSH_REFUSED" = not-on-top ]; then
         echo "claude-sync: NOT published, because $PUSH_NOT_TRIED_WORDS. This Mac's changes are committed in $SYNC_REPO and nothing was lost. Run 'claude-sync sync', which takes the shared repo's commits in and sends this Mac's on top of them." >&2
@@ -10727,6 +11387,7 @@ do_push(){
         # Three causes, told apart by where the shared branch stands once it has been fetched
         # (L11): it holds commits this clone lacks, it was moved somewhere that holds none (back,
         # most often), or it is where this clone thought and git refused for a reason of its own.
+        if say_known_push_refusal "$_pb" "NOT published"; then return 1; fi
         [ -z "$PUSH_SAID" ] || printf '%s\n' "$PUSH_SAID" >&2
         git -C "$SYNC_REPO" fetch -q origin 2>/dev/null || true
         _pnow="$(shared_branch_seen "$_pb")"
@@ -11094,12 +11755,75 @@ names_in_both(){   # $1 $2 = files of NUL separated names
     prev="$n"; have=1
   done
 }
-# A file name as it is written into one line of a message or a record: a line break or a tab in it
-# is written as git writes them, so one name stays one line and one field.
+# A file name as it is written into one line of a message or a record: a line break, a tab or a
+# carriage return in it is written as git writes them, and any other control character as a
+# backslash and three octal digits (claude-config#3540), so one name stays one line and one field
+# and nothing in it can move a terminal's cursor.
 name_on_one_line(){   # $1 = a file name
-  local s="$1" nl=$'\n' tab=$'\t'
-  s="${s//$nl/\\n}"; s="${s//$tab/\\t}"
+  local s="$1" nl=$'\n' tab=$'\t' cr=$'\r' out="" ch k
+  s="${s//$nl/\\n}"; s="${s//$tab/\\t}"; s="${s//$cr/\\r}"
+  case "$s" in
+    *["$UNCARRIED_NAME_CHARS"]*)
+      for (( k = 0; k < ${#s}; k++ )); do
+        ch="${s:k:1}"
+        case "$ch" in
+          ["$UNCARRIED_NAME_CHARS"]) out+="$(printf '\\%03o' "'$ch")" ;;
+          *) out+="$ch" ;;
+        esac
+      done
+      s="$out" ;;
+  esac
   printf '%s' "$s"
+}
+
+# THE NAMES THE SYNC DOES NOT CARRY, and the sentence saying so (claude-config#3540, see
+# UNCARRIED_NAME_GLOB). Every mirror excludes them, so without this line a file would simply never
+# arrive and never leave, and nothing would say why (L98). Found by find, NUL ended and read from a
+# file, so the finding itself never splits a name. A folder so named is named once, not its contents;
+# conflict copies and what the mirrors never read (.git, .trash, bytecode) are left out.
+uncarried_names(){   # $1 = a root, the config or the payload -> each such path under its mirrored trees, relative to the root, NUL ended
+  local d
+  for d in "${MIRROR_DIRS[@]}" skills; do
+    [ -d "$1/$d" ] || continue
+    find "$1/$d" \( -name .git -o -name .trash -o -name __pycache__ \) -prune \
+      -o -name "$UNCARRIED_NAME_GLOB" ! -name '*.conflict-*' -print0 -prune 2>/dev/null || true
+  done
+}
+uncarried_names_shown(){   # $1 = a root -> each name on one line of text, space separated, or nothing; fails when it could not look
+  local list n shown=""
+  list="$(scratch_file)" || return 1
+  uncarried_names "$1" > "$list"
+  while IFS= read -r -d '' n; do shown+="$(name_on_one_line "${n#"$1"/}") "; done < "$list"
+  rm -f "$list"
+  printf '%s' "${shown% }"
+}
+# Said once a run, by whichever step meets them first: the send's staging or the apply. $1 = where:
+# "stderr" for a sync, a send or a receive, "status" for the status report.
+UNCARRIED_TOLD=0
+report_uncarried_names(){
+  [ "$UNCARRIED_TOLD" = 0 ] || return 0
+  local here there why unlooked=0
+  here="$(uncarried_names_shown "$CLAUDE_HOME")" || unlooked=1
+  there=""; if [ -d "$PAYLOAD" ]; then there="$(uncarried_names_shown "$PAYLOAD")" || unlooked=1; fi
+  # Could not look is its own sentence, never a finding and never silence (L11). Every mirror still
+  # leaves such names alone; only the naming of them is missing.
+  if [ "$unlooked" = 1 ]; then
+    UNCARRIED_TOLD=1
+    echo "claude-sync: could not make a scratch file to look for names the sync does not carry, so this run does not say whether any are here. Every mirror still leaves such a name alone." >&2
+  fi
+  [ -n "$here$there" ] || return 0
+  UNCARRIED_TOLD=1
+  why="each name holds a line break or another control character (written here as \\n, \\r or a backslash and three digits), and the sync passes its lists of files between its steps one name to a line, so it cannot carry such a file safely"
+  if [ "${1:-stderr}" = status ]; then
+    echo "--- files the sync does not carry ---"
+    [ -z "$here" ] || echo "  On this Mac, never sent and never removed or replaced by a receive: $here. Rename each so its name holds no such character, and the next send carries it."
+    [ -z "$there" ] || echo "  In this clone's payload, never received onto this Mac: $there. Each was put there by an older version of this tool, and a send that goes out commits and publishes it as it stands, though no Mac receives it. Rename each on the Mac whose config holds it, then remove the old name from the payload with git rm in this clone, commit, and send."
+    echo "  Why: $why."
+    return 0
+  fi
+  [ -z "$here" ] || echo "claude-sync: NOT carried, and left exactly where they are on this Mac: $here. Not one of them is sent, and no receive removes or replaces any of them, because $why. Rename each so its name holds no such character, and the next send carries it." >&2
+  [ -z "$there" ] || echo "claude-sync: NOT received onto this Mac, and left as they are in the payload in $SYNC_REPO, where an older version of this tool put them: $there. They are not carried for the same reason. Rename each on the Mac whose config holds it, then remove the old name from the payload with git rm in this clone, commit, and send." >&2
+  return 0
 }
 
 # Files a send rebuilds from this Mac's config every time, so a pending copy of one is never the only
@@ -11117,18 +11841,18 @@ payload_rebuilt_by_send(){   # $1 = path relative to the payload
 # live file and it holds them, REBUILT were not compared at all (a deletion has no content, and a
 # rebuilt file is written over by the next send), KEPT hold something the live file does not.
 #
-# AND A FOURTH, LEFT: a path whose name holds a line break is NOT set aside (claude-config#3499). It
-# is left in the clone exactly as it was found, which is what happened to it before this list was
-# read by name (git's quoted spelling of it named no file, so nothing was ever done to it), and it
-# stays that way on purpose. Setting a copy aside is safe only because the apply that follows keeps
-# this Mac's own unsent file, and the apply reads its lists a line at a time: measured in the suite
-# on 2026-11-23, with the staged copy of such a file set aside, the apply that followed removed the
-# file from this Mac's config. Left where it is, the apply finds it in the payload and the config
-# keeps it. It is named, with why, by report_set_aside. A name holding a double quote, a backslash or
-# a tab is one line and is set aside like any other.
+# AND A FOURTH, LEFT: a path whose name holds a line break, or any character the sync does not carry,
+# is NOT set aside (claude-config#3499, #3540). It is left in the clone exactly as it was found. Since
+# #3540 the send never stages such a name, so a copy of one in the clone was put there by an older
+# version of this tool, and the apply never removes or replaces this Mac's own copy whatever the
+# clone holds (UNCARRIED_NAME_GLOB). Setting it aside was measured on 2026-11-25 to keep this Mac's
+# file, but where the staged copy held lines this Mac's does not, it is kept as a conflict copy whose
+# name holds the same character, and the lists that report conflict copies are read one name to a
+# line. So it stays left, which loses nothing. It is named, with why, by report_set_aside. A name
+# holding a double quote, a backslash or a tab is one line and is set aside like any other.
 SET_ASIDE_HELD=""; SET_ASIDE_REBUILT=""; SET_ASIDE_KEPT=""; SET_ASIDE_LEFT=""
 set_aside_payload_edits(){   # $@ = paths under payload/, relative to the repo
-  local p rel shown wt live view copy sfx n nl=$'\n'
+  local p rel shown wt live view copy sfx n
   SET_ASIDE_HELD=""; SET_ASIDE_REBUILT=""; SET_ASIDE_KEPT=""; SET_ASIDE_LEFT=""
   sfx="$(conflict_suffix)"
   # First every copy that is needed, made and READ BACK, and only then is anything reverted. A copy
@@ -11136,7 +11860,7 @@ set_aside_payload_edits(){   # $@ = paths under payload/, relative to the repo
   for p in "$@"; do
     rel="${p#payload/}"; wt="$SYNC_REPO/$p"; live="$CLAUDE_HOME/$rel"
     shown="$(name_on_one_line "$rel")"   # the lists are sentences, so a name is one line in them
-    case "$p" in *"$nl"*) SET_ASIDE_LEFT+="$shown "; continue ;; esac
+    case "$p" in *["$UNCARRIED_NAME_CHARS"]*) SET_ASIDE_LEFT+="$shown "; continue ;; esac
     [ -f "$wt" ] || { SET_ASIDE_REBUILT+="$shown "; continue; }   # a deletion: no content of its own
     if payload_rebuilt_by_send "$rel"; then SET_ASIDE_REBUILT+="$shown "; continue; fi
     view="$(scratch_file)" || die "could not make a scratch file to compare $p with this Mac's own copy, so nothing was set aside, nothing was received, and nothing in $SYNC_REPO was changed."
@@ -11159,7 +11883,7 @@ set_aside_payload_edits(){   # $@ = paths under payload/, relative to the repo
 ${copy#"$CLAUDE_HOME"/}"
   done
   for p in "$@"; do
-    case "$p" in *"$nl"*) continue ;; esac   # left where it is, as said above
+    case "$p" in *["$UNCARRIED_NAME_CHARS"]*) continue ;; esac   # left where it is, as said above
     if git -C "$SYNC_REPO" cat-file -e "HEAD:$p" 2>/dev/null; then
       git -C "$SYNC_REPO" checkout -q HEAD -- "$p"
     else
@@ -11222,9 +11946,10 @@ report_set_aside(){   # $1 = why they were set aside, a clause
     echo "claude-sync: ${cause}. $1, so they were set aside rather than be stopped by them: $(printf '%s%s%s' "$SET_ASIDE_HELD" "$SET_ASIDE_REBUILT" "$SET_ASIDE_KEPT" | sed 's/ $//')." >&2
   fi
   if ! is_blank "$SET_ASIDE_LEFT"; then
-    # Said as what it is and with the way out (L11, L111): nothing was done to these, and renaming
-    # the file in the config is what lets a later send carry it and a later receive pass it.
-    echo "claude-sync: ${cause}. These were NOT set aside and are left in $SYNC_REPO as they were, because each name holds a line break (written here as \\n) and the apply that follows reads its lists a line at a time, so it could not keep this Mac's own copy safe once the staged one was gone: ${SET_ASIDE_LEFT% }. Nothing of them is lost. Where the shared repo changes the same file, git refuses to receive over it: rename the file in this Mac's config so its name holds no line break, and the next send stages it under the new name." >&2
+    # Said as what it is and with the way out (L11, L111): nothing was done to these. Moving the
+    # staged copy out of the clone is what lets a later receive pass it, and renaming the file in the
+    # config is what lets a later send carry it (claude-config#3540).
+    echo "claude-sync: ${cause}. These were NOT set aside and are left in $SYNC_REPO as they were, because each name holds a line break or another control character (written here as \\n, \\r or a backslash and three digits), which the sync does not carry, and a copy set aside under such a name could not be reported safely: ${SET_ASIDE_LEFT% }. Nothing of them is lost, and the apply leaves this Mac's own copy of each alone. Where the shared repo changes the same file, git refuses to receive over it, and no receive changes such a staged copy (a send that goes out commits it as it stands): move it out of $SYNC_REPO, keeping anything in it this Mac's own file lacks, and rename the file in this Mac's config so its name holds no line break or control character, and the next send carries it." >&2
   fi
   if ! is_blank "$SET_ASIDE_REBUILT"; then
     echo "claude-sync: these hold nothing of their own to lose, being deletions or files rebuilt from this Mac's own config by every send: ${SET_ASIDE_REBUILT% }" >&2
@@ -11245,21 +11970,25 @@ report_set_aside(){   # $1 = why they were set aside, a clause
   return 0
 }
 
-# The receiving half of a pull, with git's answer READ rather than discarded.
+# Fetches the shared branch into refs/remotes/origin/<branch> and writes no FETCH_HEAD. Every receive
+# rebases or fast forwards onto that ref by name and none runs git pull, which takes what to combine
+# from FETCH_HEAD and branch.<name>.merge: another fetch in the clone, or a second entry there, gives
+# it a second branch and git stops with "Cannot rebase onto multiple branches". Callers report a
+# failure as the shared repo not being reached; git's own words are on stderr.
+fetch_shared_branch(){   # $1 = the branch
+  git -C "$SYNC_REPO" fetch -q --no-write-fetch-head origin "+refs/heads/$1:refs/remotes/origin/$1"
+}
+
+# The receiving half of a pull: fetch_shared_branch, then `merge --ff-only` of
+# refs/remotes/origin/<branch>, with the exit status of each read. It never invents a merge. A
+# failure of either ends the run through die, so nothing after it (the apply, the closing "Pulled
+# shared config onto this Mac" line) can report a receive that did not happen as one with nothing to
+# receive (#78).
 #
-# `--ff-only` stays: refusing to invent a merge is the correct behaviour. What was wrong was that
-# its exit status was thrown away (#78), so a pull git ABORTED fell through to the reachability
-# stamp, the apply, and the closing "Pulled shared config onto this Mac" line. A Mac that received
-# nothing because the pull FAILED then said exactly what a Mac with nothing to receive says (L98),
-# which is judging a command by a line of its output instead of by its exit code (L184). Measured
-# on 2026-08-18: seven commits behind, "fatal: Not possible to fast-forward", exit 0, and the
-# session went on working against a LESSONS.md that was two lessons out of date.
-#
-# Three ways this can fail and three messages, because "the pull failed" names nothing anybody can
-# act on (L11, L151): the repo could not be REACHED, the two Macs have DIVERGED (which --ff-only
-# cannot resolve by design, so the message has to name what does, #80), or git refused for a reason
-# only git can describe. The last one quotes git rather than guessing, because a cause asserted
-# from a state is confidently wrong when it is wrong, and #52 was exactly that.
+# Each way it can fail has its own message, because "the pull failed" names nothing anybody can act
+# on: the repo could not be REACHED (either fetch), the two Macs have DIVERGED, which a fast forward
+# cannot resolve, so the message names what does (#80), or git refused the fast forward for a reason
+# only git can describe, which is quoted rather than guessed at from the state (#52).
 pull_from_repo_or_die(){
   local branch ahead behind err
   local pending="" incoming="" in_both="" clashing="" outside="" p set_aside=0
@@ -11352,16 +12081,22 @@ pull_from_repo_or_die(){
     [ -z "${in_both:-}" ] || rm -f "$in_both"
     if [ "${#clash_list[@]}" -gt 0 ] && [ -z "$outside" ]; then
       set_aside_payload_edits "${clash_list[@]}"
-      # Only when something was: a path whose name holds a line break is left where it is.
+      # Only when something was: a path whose name holds a line break or another character the sync
+      # does not carry is left where it is.
       is_blank "$SET_ASIDE_HELD$SET_ASIDE_REBUILT$SET_ASIDE_KEPT" || set_aside=1
       left_in_way="${SET_ASIDE_LEFT% }"
       report_set_aside "The shared repo has changed the same files, and this pull receives them"
     fi
   fi
-  if ! err="$(git -C "$SYNC_REPO" pull --ff-only -q 2>&1)"; then
+  local changed="nothing on this Mac was changed"
+  [ "$set_aside" -eq 0 ] || changed="the edits named above were set aside, and nothing else on this Mac was changed"
+  if ! err="$(fetch_shared_branch "$branch" 2>&1)"; then
+    die_transient "could not reach the shared repo to take in its head, so NOTHING was received and $changed. git said: ${err:-<no output>}"
+  fi
+  if ! err="$(git -C "$SYNC_REPO" "${SYNC_GIT_IDENTITY[@]}" merge --ff-only -q "refs/remotes/origin/$branch" 2>&1)"; then
     # What stands in the way, named from what was measured above, so the reader is not left to work
     # out from git's words alone whose edits these are and what clears them (claude-config#947).
-    local in_way="" changed="nothing on this Mac was changed"
+    local in_way=""
     if [ -n "$outside" ]; then
       in_way=" The files in the way include uncommitted edits in $SYNC_REPO OUTSIDE the payload, which nothing in claude-sync writes, so they are somebody's own work on the repository: $(printf '%s' "$outside" | tr '\n' ' ' | sed 's/ $//'). Commit or discard them there, then pull again."
       if [ -n "$clashing" ]; then
@@ -11369,9 +12104,8 @@ pull_from_repo_or_die(){
       fi
     fi
     if [ -n "${left_in_way:-}" ]; then
-      in_way="$in_way The files in the way include staged copies this pull left where they were, because each name holds a line break, as said above: $left_in_way. Rename each in this Mac's config so its name holds no line break, send, then pull again."
+      in_way="$in_way The files in the way include staged copies this pull left where they were, because each name holds a line break or another control character, which the sync does not carry, as said above: $left_in_way. Each is a copy an older version of this tool staged: no receive changes it, and a send that goes out commits it as it stands. Move each out of $SYNC_REPO, keeping anything in it this Mac's own file lacks, then pull again; rename this Mac's file so its name holds no such character, and the next send carries it."
     fi
-    [ "$set_aside" -eq 0 ] || changed="the edits named above were set aside, and nothing else on this Mac was changed"
     die "git refused to fast-forward this Mac onto the shared repo, so NOTHING was received and $changed. The two sides have not diverged ($(commits_in_words "$ahead") here the repo has not seen, $(commits_in_words "$behind") there), so this is git's own refusal: ${err:-<no output>}${in_way}"
   fi
   return 0
@@ -12699,6 +13433,32 @@ flush_pending_report(){
   # nothing.
   hook_rerun_release
   echo "${stem}${verdict}."
+  publish_shared_skill
+  return 0
+}
+
+# The team's copy of the bigger-is-better skill (claude-config#4692) follows main: after every
+# receive, tools/shared-skill/publish.py builds it from main's text and pushes it to the shared
+# plugin repository when it differs from what is published. Here, outside the lock, for the reason
+# the suite above runs here: it reaches the network and must not hold up the next receive. Only the
+# sync clone of the user's own config publishes, never a test's planted one, and never under a
+# suite run, so no test reaches the real shared repository. The publisher says its own one line and
+# keeps a record that payload/hooks/shared-skill-behind-notice.sh reads at session start; its
+# failure is not this sync's. SYNC_SHARED_SKILL_PUBLISHER names another publisher, for tests.
+publish_shared_skill(){
+  local publisher="${SYNC_SHARED_SKILL_PUBLISHER:-}"
+  if [ -z "$publisher" ]; then
+    [ -z "${CLAUDE_SUITE_RUN_ID:-}" ] || return 0
+    claude_home_is_users_own || return 0
+    [ "$SYNC_REPO" -ef "$HOME/claude-config-sync" ] || return 0
+    publisher="$SYNC_REPO/tools/shared-skill/publish.py"
+  fi
+  if [ ! -f "$publisher" ]; then
+    echo "claude-sync: the team's copy of the bigger-is-better skill was not checked, because $publisher is missing."
+    return 0
+  fi
+  SHARED_SKILL_CLAUDE="${SHARED_SKILL_CLAUDE:-$(sync_claude_bin)}" SHARED_SKILL_GH="${SHARED_SKILL_GH:-${SYNC_GH:-}}" \
+    python3 "$publisher" publish --repo "$SYNC_REPO" --state "$CLAUDE_HOME/state/shared-skill" || true
   return 0
 }
 
@@ -12800,18 +13560,50 @@ ci_run_hint(){   # -> a command that can only be about this clone's repository
 # One of: green red pending cancelled none unreadable. The distinctions matter because each needs a
 # different sentence and a different remedy (L11): pending resolves itself, cancelled never will,
 # and unreadable is about this Mac rather than about the commit.
-remote_ci_state(){   # $1 = commit sha
-  local gh slug out
+remote_ci_state(){   # $1 = commit sha  [$2 = the one check to read, by name]
+  local gh slug out jq='.check_runs[] | (.conclusion // .status)'
+  [ -z "${2:-}" ] || jq='.check_runs[] | [.name, (.conclusion // .status)] | @tsv'
+  # Asked by name only from the sync pull request, under the sync lock, so bounded there; timed-out
+  # is a state only that caller can get.
+  local bound=()
+  [ -z "${2:-}" ] || bound=(run_bounded "$SYNC_PR_TIMEOUT")
   gh="$(sync_gh)"
   command -v "$gh" >/dev/null 2>&1 || { printf 'unreadable'; return 0; }
   slug="$(repo_slug)" || { printf 'unreadable'; return 0; }
   [ -n "${1:-}" ] || { printf 'unreadable'; return 0; }
   # gh's complaint is kept, because ONE kind of unreadable has a cause and an end worth saying: the
   # account's REST limit used up, usually by another session on this Mac (claude-config#593).
+  # Asked unnamed, it can be asked once for each commit of a walk, up to SYNC_CI_TESTED_SEARCH a
+  # tick, so it goes through the allowance floor (claude-config#4841): once
+  # an answer leaves the account under the floor kept for merges, the rest of this run asks nothing
+  # more and reads as allowance-floor. The run is this claude-sync process's, GHA_RUN, set at the top.
+  # The named read is the sync pull request's merge, which the floor keeps room for, so it is plain.
+  # A clone without the helper reads as it did before it. Its retries and its wait for the reset are
+  # off for this read: made once per commit of a walk, a server error or a secondary rate limit
+  # retried with backoff would
+  # sleep inside the sync for every commit, and a later tick reads the commit again anyway.
+  local held=() lib="$SYNC_SELF_PAYLOAD/hooks/lib/gh-allowance.sh"
+  [ -n "${2:-}" ] || [ ! -f "$lib" ] \
+    || held=(env GH_ALLOWANCE_GH="$gh" GHA_RUN="$GHA_RUN" GH_ALLOWANCE_RETRIES=0 GH_ALLOWANCE_WAIT=0 bash "$lib")
   local err rc=0
   err="$(mktemp "${TMPDIR:-/tmp}/claude-sync-ci-err.XXXXXXXX" 2>/dev/null)" || err=""
-  out="$("$gh" api "repos/$slug/commits/$1/check-runs" \
-        --jq '.check_runs[] | (.conclusion // .status)' 2>"${err:-/dev/null}")" || rc=$?
+  if [ "${#held[@]}" -gt 0 ]; then
+    out="$("${held[@]}" call api "repos/$slug/commits/$1/check-runs" \
+          --jq "$jq" 2>"${err:-/dev/null}")" || rc=$?
+  else
+    out="$(${bound[@]+"${bound[@]}"} "$gh" api "repos/$slug/commits/$1/check-runs" \
+          --jq "$jq" 2>"${err:-/dev/null}")" || rc=$?
+  fi
+  if [ "$rc" -eq 75 ] && [ "${#held[@]}" -gt 0 ]; then
+    [ -n "$err" ] && rm -f "$err"
+    printf 'allowance-floor'
+    return 0
+  fi
+  if [ "$rc" -eq 124 ] && [ -n "${2:-}" ]; then
+    [ -n "$err" ] && rm -f "$err"
+    printf 'timed-out'
+    return 0
+  fi
   if [ "$rc" -ne 0 ]; then
     # The KIND comes from gh's own words, never inferred later: GitHub's secondary limit says so in
     # its body, and a 429 is that short lived kind too; only a primary limit has a reset to quote.
@@ -12826,6 +13618,7 @@ remote_ci_state(){   # $1 = commit sha
     return 0
   fi
   [ -n "$err" ] && rm -f "$err"
+  if [ -n "${2:-}" ]; then out="$(awk -F '\t' -v n="$2" '$1 == n { print $2 }' <<< "$out")"; fi
   # Read in order of what stops a pull. A failure anywhere is a red commit whatever else passed; a
   # run still going means the answer is coming; only then can success mean success.
   case "
@@ -12860,8 +13653,15 @@ neutral"*) printf 'cancelled'; return 0 ;; esac
 # time, said in Eastern time. A secondary limit, which remote_ci_state recognised from gh's own
 # error text, has no time to quote, so it is named as that rather than handed a time nobody should
 # wait for (L11).
-ci_rate_limit_note(){   # $1 = rate-limited | rate-limited-secondary -> one clause
-  local gh reading remaining reset now when
+ci_rate_limit_note(){   # $1 = rate-limited | rate-limited-secondary | allowance-floor -> one clause
+  local gh reading remaining reset now when said
+  # Held by this run's own floor, not refused by GitHub: the helper recorded why, and until when.
+  if [ "${1:-}" = "allowance-floor" ]; then
+    said="$(GHA_RUN="$GHA_RUN" bash "$SYNC_SELF_PAYLOAD/hooks/lib/gh-allowance.sh" said 2>/dev/null || true)"
+    [ -n "$said" ] || said="the allowance of this Mac's gh account fell under it"
+    printf "this run stopped reading GitHub at the allowance floor, because %s" "$said"
+    return 0
+  fi
   if [ "${1:-}" = "rate-limited-secondary" ]; then
     printf "GitHub refused the read under a secondary rate limit, which it lifts after a short wait"
     return 0
@@ -13098,7 +13898,7 @@ ci_gate_blocks_pull(){   # -> 0 when the automatic pull must be skipped
       # A rate limit is unreadable like the rest, on the same clock and under the same outcome, but
       # it is said as itself, with when it ends (claude-config#593). "Check that gh is logged in"
       # sends somebody to fix a login that is fine while another session holds the limit.
-      case "$state" in rate-limited*) ci_why="$(ci_rate_limit_note "$state")" ;; esac
+      case "$state" in rate-limited*|allowance-floor) ci_why="$(ci_rate_limit_note "$state")" ;; esac
       case "$ci_since" in
         ''|*[!0-9]*)
           # The transition into the condition. Told once, here: the watcher fires on every edit and
@@ -13120,7 +13920,9 @@ ci_gate_blocks_pull(){   # -> 0 when the automatic pull must be skipped
       # Written back on EVERY path out of this arm, because the read above cleared the file. Miss
       # one and the clock silently restarts on each run, so it can never reach its own window and
       # the escape this whole arm exists for never fires (L514).
-      printf '%s %s\n' "$ci_since" "$ci_told" > "$CI_UNREADABLE_SINCE_FILE" 2>/dev/null || true
+      # The second line is the cause as this run read it, for status, which runs later as another
+      # process and cannot read it again without spending a call on it.
+      printf '%s %s\n%s\n' "$ci_since" "$ci_told" "$ci_why" > "$CI_UNREADABLE_SINCE_FILE" 2>/dev/null || true
       if [ "$ci_expired" = 1 ]; then
         if [ -n "$ci_why" ]; then
           echo "claude-sync: whether the shared repo's newest commit (${sha:0:8}) passed its tests has been unreadable for $(duration_in_words "$(( ci_now - ci_since ))"), which is longer than the $(duration_in_words "$ci_window") this waits, so it was applied here WITHOUT a verdict. Nothing judged it but the hook suite this Mac runs after an apply. The cause right now: $ci_why. Until the gh account stops being drained, every commit arrives this way." >&2
@@ -13251,6 +14053,18 @@ send_over_untested_tip(){   # $1 = branch. Always 0: what happened is said, and 
   theirs="$(git -C "$SYNC_REPO" -c core.quotePath=false diff --name-only "$base" "$up" 2>/dev/null || true)"
   if [ -z "$ours" ]; then reconcile_outcome nothing; return 0; fi
   both="$(awk 'FILENAME == ARGV[1] { if ($0 != "") t[$0] = 1; next } ($0 in t)' <(printf '%s\n' "$theirs") <(printf '%s\n' "$ours"))"
+  # The shared head may already hold this Mac's own changes: a sync pull request that merged while
+  # this clone carried rebased copies of its commits (#4675). Then nothing is new, and there is no
+  # overlap to refuse.
+  if [ -n "$both" ]; then
+    local ours_paths=() op
+    while IFS= read -r op; do [ -z "$op" ] || ours_paths+=("$op"); done <<< "$ours"
+    if git -C "$SYNC_REPO" diff --quiet "$head" "$up" -- "${ours_paths[@]}" 2>/dev/null; then
+      printf '%s %s\n' "$head" "$up" > "$SENT_OVER_UNTESTED_FILE" 2>/dev/null || true
+      reconcile_outcome nothing
+      return 0
+    fi
+  fi
   if [ -n "$both" ]; then
     echo "claude-sync: this Mac's changes were not sent, because they touch $(semicolon_list "$both"), which the shared repo's newest commits also change, and those commits are still being tested. The two are merged here only once those tests pass, or now by '$(receive_command)'." >&2
     reconcile_outcome overlap "$(printf '%s\n' "$both" | tr '\n' ' ')"
@@ -13299,9 +14113,19 @@ send_over_untested_tip(){   # $1 = branch. Always 0: what happened is said, and 
     reconcile_outcome scan-refused
     return 0
   fi
+  if say_known_push_refusal "$branch"; then
+    reconcile_outcome "$(push_refusal_outcome)"
+    return 0
+  fi
   if [ -n "$PUSH_REFUSED" ]; then
     echo "claude-sync: this Mac's changes were not sent, because the shared repo moved while they were being sent and git refused the push. The next send tries again. git said: ${PUSH_SAID:-<no output>}" >&2
     reconcile_outcome push-refused
+    return 0
+  fi
+  # The sync pull request already held this content, so nothing went up, and the commit built here
+  # was never pushed: the pull request's own line said where the commits wait.
+  if [ "${SYNC_PR_UNCHANGED:-0}" = 1 ]; then
+    reconcile_outcome nothing
     return 0
   fi
   printf '%s %s\n' "$head" "$p" > "$SENT_OVER_UNTESTED_FILE" 2>/dev/null || true
@@ -13460,15 +14284,20 @@ do_sync(){
           keep_m="$(git -C "$SYNC_REPO" rev-list --count "$target..HEAD" 2>/dev/null || true)"
         fi
       fi
-      # Counted around the pull because git DROPS the autostash on a clean restore and
-      # KEEPS it on a conflicted one. See the check after the pull for why that matters.
+      # Counted around the rebase because git DROPS the autostash on a clean restore and
+      # KEEPS it on a conflicted one. See the check after the rebase for why that matters.
       stash_before="$(git -C "$SYNC_REPO" stash list 2>/dev/null | wc -l | tr -d ' ')"
-      # With a target, a rebase onto it rather than a pull, which would take in the shared head.
+      # With a target, a rebase onto it, which leaves the shared head out. Without one, a rebase onto
+      # the shared head, fetched and named (fetch_shared_branch says why). --fork-point picks the
+      # commits to replay from that ref's reflog, as git pull --rebase does.
       local pull_rc=0
       if [ -n "$target" ]; then
         pull_err="$(git -C "$SYNC_REPO" "${SYNC_GIT_IDENTITY[@]}" rebase --autostash -q "$target" 2>&1)" || pull_rc=$?
       else
-        pull_err="$(git -C "$SYNC_REPO" "${SYNC_GIT_IDENTITY[@]}" pull --rebase --autostash -q origin "$branch" 2>&1)" || pull_rc=$?
+        if ! pull_err="$(fetch_shared_branch "$branch" 2>&1)"; then
+          die_transient "could not reach the shared repo to take in its head, so nothing was received this time. git said: ${pull_err:-<no output>}"
+        fi
+        pull_err="$(git -C "$SYNC_REPO" "${SYNC_GIT_IDENTITY[@]}" rebase --autostash -q --fork-point "refs/remotes/origin/$branch" 2>&1)" || pull_rc=$?
       fi
       if [ "$pull_rc" -ne 0 ]; then
         # Which failure this is, decided from git's own STATE rather than from the words
@@ -13599,10 +14428,12 @@ do_sync(){
         elif [ "$PUSH_REFUSED" = not-on-top ]; then
           echo "claude-sync: this Mac's changes were not sent, because $PUSH_NOT_TRIED_WORDS. They are committed in $SYNC_REPO and the next sync tries again." >&2
           reconcile_outcome push-refused
+        elif say_known_push_refusal "$branch"; then
+          reconcile_outcome "$(push_refusal_outcome)"
         elif [ -n "$PUSH_REFUSED" ]; then
           echo "claude-sync: this Mac's changes were not sent, because git refused the push. It lands only while the shared repo's $branch still stands at the commit this run fetched and judged its files against (${push_at:0:8}), so a branch that moved since, forward or back, is not pushed onto. They are committed in $SYNC_REPO and nothing was lost: the next sync reads the branch where it stands then and sends them on top of it. git said: ${PUSH_SAID:-<no output>}" >&2
           reconcile_outcome push-refused
-        elif [ "$already_there" = 1 ]; then
+        elif [ "$already_there" = 1 ] || [ "$SYNC_PR_UNCHANGED" = 1 ]; then
           reconcile_outcome nothing
         else
           reconcile_outcome published "$(repo_head)"
@@ -14864,6 +15695,16 @@ behind_reason_words(){   # $1 = a reason kind from the reconcile, or nothing
     ci-cancelled) printf "the tests for the shared repo's newest commit were cancelled, so no verdict is coming for it and this Mac neither takes it in nor sends on top of it" ;;
     ci-unreadable) printf "whether the shared repo's newest commit passed its tests could not be read, so this Mac neither takes it in nor sends on top of it" ;;
     push-refused) printf "the shared repo moved while this Mac's changes were being sent, and the push was refused" ;;
+    push-ruleset|push-pr)
+      if [ -f "$SEND_PUSH_REFUSED_FILE" ]; then
+        push_refused_words "$(awk -F '\t' 'NR == 1 { print $3 }' "$SEND_PUSH_REFUSED_FILE" 2>/dev/null || true)" \
+          "$(awk -F '\t' 'NR == 1 { print $4 }' "$SEND_PUSH_REFUSED_FILE" 2>/dev/null || true)" \
+          "$(awk -F '\t' 'NR == 1 { print $5 }' "$SEND_PUSH_REFUSED_FILE" 2>/dev/null || true)"
+      elif [ "$1" = push-ruleset ]; then
+        printf "GitHub's rules for the shared branch refused the push, and this Mac's GitHub account cannot bypass them"
+      else
+        printf "this Mac's commits could not be put into a sync pull request"
+      fi ;;
     merge-refused) printf "git could not combine this Mac's changes with the shared repo's newest commits without checking those out" ;;
     scan-refused) printf "the secret scan refused this Mac's changes" ;;
     *) printf "the shared repo holds changes this Mac has not applied and the reconcile it tried did not clear them" ;;
@@ -15710,15 +16551,20 @@ report_blocked_clone(){
 }
 
 report_ci_unreadable(){
-  local since now elapsed window="${SYNC_CI_UNREADABLE_AFTER:-10800}"
+  local since now elapsed why advice window="${SYNC_CI_UNREADABLE_AFTER:-10800}"
   [ -f "$CI_UNREADABLE_SINCE_FILE" ] || return 0
   since="$(awk 'NR==1{print $1}' "$CI_UNREADABLE_SINCE_FILE" 2>/dev/null)"
   case "$since" in ''|*[!0-9]*) return 0 ;; esac
   now="$(date +%s)"; elapsed=$(( now - since ))
+  # A cause the last run read (a rate limit, the allowance floor) is said as itself: the login is
+  # fine then, and the advice to check it sends somebody to fix nothing.
+  why="$(awk 'NR==2' "$CI_UNREADABLE_SINCE_FILE" 2>/dev/null)"
+  if [ -n "$why" ]; then advice="The cause, as the last run to try read it: ${why/#this run/it}."
+  else advice="Check that gh is installed and logged in."; fi
   if [ "$elapsed" -ge "$window" ] 2>/dev/null; then
-    echo "config is arriving WITHOUT a verdict: whether the shared repo's head passed its tests could not be read for $(duration_in_words "$elapsed"), which is past the $(duration_in_words "$window") this waits, so it is being applied unjudged. Only the hook suite run after each apply is judging it. Check that gh is installed and logged in."
+    echo "config is arriving WITHOUT a verdict: whether the shared repo's head passed its tests could not be read for $(duration_in_words "$elapsed"), which is past the $(duration_in_words "$window") this waits, so it is being applied unjudged. Only the hook suite run after each apply is judging it. $advice"
   else
-    echo "the shared repo's test verdict could not be read for the last $(duration_in_words "$elapsed"), so config is being held back. After $(duration_in_words "$window") it is applied anyway rather than held for ever. Check that gh is installed and logged in."
+    echo "the shared repo's test verdict could not be read for the last $(duration_in_words "$elapsed"), so config is being held back. After $(duration_in_words "$window") it is applied anyway rather than held for ever. $advice"
   fi
 }
 
@@ -15817,11 +16663,15 @@ sync_stuck_records(){
     esac
   fi
   send_refused_record "$now"
+  sync_pr_stuck_record "$now"
+  send_unsent_record "$now"
   hook_suite_unverified_record "$now"
   leftovers_stuck_records "$now"
   processes_stuck_records "$now"
   nightly_suite_stuck_records "$now"
   lapsed_claims_stuck_records "$now"
+  old_prs_stuck_records "$now"
+  memory_backup_stuck_records "$now"
   return 0
 }
 
@@ -15931,6 +16781,76 @@ send_refused_record(){   # $1 = now
   return 0
 }
 
+# THE SYNC PULL REQUEST THIS MAC'S COMMITS WAIT IN (claude-config#4675), from the record the last run
+# that asked GitHub left, so this asks nothing of the network:
+#   sync-pr-failed       -  since it failed  its tests failed or were canceled, the merge was refused,
+#                                            or it conflicts with main
+#   sync-pr-waiting      -  opened           open past SYNC_SEND_STUCK_AFTER (two hours) without merging
+#   sync-pr-unreadable   -  -                the record is there and will not parse
+sync_pr_stuck_record(){   # $1 = now
+  local now="$1" rc=0 slug look why
+  sync_pr_read || rc=$?
+  [ "$rc" -ne 1 ] || return 0
+  if [ "$rc" -ne 0 ]; then
+    printf 'sync-pr-unreadable\t-\t-\t%s\n' "the record of this Mac's sync pull request, at $SYNC_PR_FILE, will not parse, so whether this Mac's changes have reached main cannot be told from it. The next send rewrites it; run 'claude-sync sync' from $SYNC_REPO and read what it says."
+    return 0
+  fi
+  slug="$(repo_slug 2>/dev/null || true)"
+  look="gh pr checks $SPR_N --repo ${slug:-<owner/name>}"
+  case "$SPR_STATE" in
+    failed|merge-refused|conflict)
+      printf 'sync-pr-failed\t-\t%s\t%s\n' "$SPR_SINCE" \
+        "sending is stuck: $(sync_pr_failed_words "$(age_in_words "$(( now - SPR_SINCE ))")")" ;;
+    *)
+      [ "$(( now - SPR_OPENED ))" -ge "$SEND_STUCK_AFTER" ] || return 0
+      if [ "$SPR_STATE" = unreadable ]; then why="whether it can merge could not be read on the last try (${SPR_WHY:-no reason was recorded})"
+      else why="its tests have not passed yet"; fi
+      printf 'sync-pr-waiting\t-\t%s\t%s\n' "$SPR_OPENED" \
+        "sending is slow: sync pull request #$SPR_N, which carries this Mac's changes to main, was opened $(age_in_words "$(( now - SPR_OPENED ))") and has not merged: $why. It merges on the first sync after its tests pass, and '$look' shows where they stand." ;;
+  esac
+  return 0
+}
+
+# COMMITS HERE THAT HAVE NOT REACHED THE SHARED REPO (claude-config#4675), read from the clone itself
+# and the record of the last refused push, so it keeps saying so while they wait, whatever the last
+# run printed. A refusal by GitHub's rules, and a pull request that could not be opened or read, are
+# said at once, as `send-blocked`, since waiting does not clear either; any other
+# refusal, or none at all, once the oldest commit has waited SYNC_SEND_STUCK_AFTER. Said by the
+# skipped sends record or the sync pull request's own record instead, when either has something to say.
+send_unsent_record(){   # $1 = now
+  local now="$1" range n oldest first kind ref detail kindword remedy since
+  have_git || return 0
+  [ "$(behind_skips_count)" = 0 ] || return 0
+  [ ! -f "$SYNC_PR_FILE" ] || [ -f "$SEND_PUSH_REFUSED_FILE" ] || return 0
+  range="$(unsent_commit_range)" || return 0
+  n="$(git -C "$SYNC_REPO" rev-list --count "$range" 2>/dev/null || true)"
+  case "$n" in ''|*[!0-9]*) return 0 ;; esac
+  [ "$n" -gt 0 ] || return 0
+  oldest="$(git -C "$SYNC_REPO" log --format=%ct "$range" 2>/dev/null | awk 'END { print }')"
+  case "$oldest" in ''|*[!0-9]*) oldest="$now" ;; esac
+  since="$(date_from_epoch "$oldest" '+%Y-%m-%d %H:%M')"
+  if [ -f "$SEND_PUSH_REFUSED_FILE" ]; then
+    IFS=$'\t' read -r first _ kind ref detail < "$SEND_PUSH_REFUSED_FILE" 2>/dev/null || true
+    case "$first" in ''|*[!0-9]*) first="$now" ;; esac
+    case "$kind" in
+      ruleset) kindword=send-blocked
+        remedy="Run 'claude-sync sync' from $SYNC_REPO: a clone whose origin is GitHub sends through a sync pull request, which the rules allow, unless SYNC_SEND_ROUTE is set to direct." ;;
+      pr-open|pr-read) kindword=send-blocked
+        remedy="The next sync tries again; 'claude-sync sync' from $SYNC_REPO tries now and says what it met." ;;
+      *) kindword=sending
+        [ "$(( now - first ))" -ge "$SEND_STUCK_AFTER" ] || return 0
+        remedy="Run 'claude-sync sync' from $SYNC_REPO and read what it says." ;;
+    esac
+    printf '%s\t%s\t%s\t%s\n' "$kindword" "$n" "$first" \
+      "sending is stuck: $(commits_in_words "$n") here $( [ "$n" = 1 ] && printf 'has' || printf 'have') not reached the shared repo, the oldest waiting since ${since:-a time git could not read}, because $(push_refused_words "$kind" "$ref" "$detail"). The first refusal was $(age_in_words "$(( now - first ))"). $remedy"
+    return 0
+  fi
+  [ "$(( now - oldest ))" -ge "$SEND_STUCK_AFTER" ] || return 0
+  printf 'sending\t%s\t%s\t%s\n' "$n" "$oldest" \
+    "sending is stuck: $(commits_in_words "$n") here $( [ "$n" = 1 ] && printf 'has' || printf 'have') not reached the shared repo, the oldest waiting since ${since:-a time git could not read}, and no refusal was recorded for them, so the send that should carry them has not run or did not say why. Run 'claude-sync sync' from $SYNC_REPO and read what it says."
+  return 0
+}
+
 report_sync_stuck(){
   local kind count first sentence
   while IFS=$'\t' read -r kind count first sentence; do
@@ -15973,6 +16893,12 @@ report_behind_tested(){
     # The gate takes nothing in below a head that failed or was cancelled, so no commit here is
     # one the watcher will take in, and the receiving stuck line says why.
     red|cancelled) return 0 ;;
+    # Held by this run's own allowance floor, with gh and its login fine: said as that, with the
+    # allowance left, so nobody is sent to fix a login.
+    allowance-floor)
+      n="$(git -C "$SYNC_REPO" rev-list --count "HEAD..$up" 2>/dev/null || true)"
+      echo "this clone is $(commits_in_words "${n:-?}") behind main, and whether any of them passed its tests was not read: $(ci_rate_limit_note "$state"). So whether it is behind main's newest tested commit is unknown until the allowance resets; nothing needs fixing on this Mac.$look"
+      return 0 ;;
     *)
       n="$(git -C "$SYNC_REPO" rev-list --count "HEAD..$up" 2>/dev/null || true)"
       echo "this clone is $(commits_in_words "${n:-?}") behind main, and whether any of them passed its tests could not be read ($state), so whether it is behind main's newest tested commit is unknown. Check that gh is installed and logged in.$look"
@@ -15998,6 +16924,74 @@ report_my_push(){
   told="$(awk 'NR==1{print $4}' "$MY_PUSH_FILE" 2>/dev/null)"
   [ -n "$told" ] || return 0
   echo "the commit this Mac sent (${sha:0:8}) failed its tests, so nothing here or on the other Mac receives config until a green commit lands. Look at the run: $(ci_run_hint)"
+  return 0
+}
+
+# ---------- the merge line's breakers on this Mac (claude-config#4839) ----------
+#
+# The merge helper keeps a breaker file for a repository whose merge line it has switched off for a
+# while, in the line's folder (hooks/lib/merge-ahead-call.sh), and says so only to whoever runs a
+# merge there. Status says each breaker that stands, and until when, so it can be seen without one.
+# It reads a breaker by the rule the helper acts on (mah_breaker_look), in a subshell so nothing
+# that library sets reaches the rest of this tool, and it writes nothing: a breaker past its end is
+# the helper's to remove, so it is not said, and one that cannot be read is the helper's to write
+# again, so it is said as a file that could not be read, with no end made up for it. Of why a
+# breaker stands it says the reason the file records and nothing the file does not hold. A
+# repository with no breaker file is not mentioned. The folders are listed with dotglob set, since
+# an owner or a repository may be named with a leading dot (.github). The clock is read through
+# SYNC_MERGE_LINE_NOW when a test sets it, and is the real clock otherwise.
+MERGE_LINE_CALL_LIB="$SYNC_SELF_PAYLOAD/hooks/lib/merge-ahead-call.sh"
+[ -f "$MERGE_LINE_CALL_LIB" ] || MERGE_LINE_CALL_LIB="$CLAUDE_HOME/hooks/lib/merge-ahead-call.sh"
+merge_line_now(){
+  case "${SYNC_MERGE_LINE_NOW:-}" in ''|*[!0-9]*) date +%s ;; *) printf '%s' "$SYNC_MERGE_LINE_NOW" ;; esac
+}
+report_merge_line_breakers(){
+  local root="${MWR_LINE_DIR:-$CLAUDE_HOME/state/merge-line}" found=""
+  found="$(
+    shopt -s dotglob
+    for f in "$root"/*/*/breaker; do
+      if [ -e "$f" ] || [ -L "$f" ]; then printf 1; break; fi
+    done
+  )" || true
+  [ -n "$found" ] || return 0
+  # A breaker file nothing here can read is said, never passed over as no breaker.
+  if [ ! -f "$MERGE_LINE_CALL_LIB" ]; then
+    echo "--- the merge line's breakers could not be read ---"
+    echo "  $root holds a breaker file, and lib/merge-ahead-call.sh, which reads one, is missing from both $SYNC_SELF_PAYLOAD/hooks and $CLAUDE_HOME/hooks, so which repositories the merge line is off for on this Mac is not known. Restore it with git checkout -- payload/hooks/lib/merge-ahead-call.sh"
+    return 0
+  fi
+  (
+    set +e
+    # shellcheck source=payload/hooks/lib/merge-ahead-call.sh
+    . "$MERGE_LINE_CALL_LIB"
+    if ! declare -F mah_breaker_look >/dev/null || ! declare -F mah_why_said >/dev/null; then
+      echo "--- the merge line's breakers could not be read ---"
+      echo "  $root holds a breaker file, and $MERGE_LINE_CALL_LIB did not load the functions that read one and say why it stands, so which repositories the merge line is off for on this Mac is not known. Reinstall the hooks with claude-sync pull."
+      exit 0
+    fi
+    now="$(merge_line_now)"; said=""; span="$(duration_in_words "$MAH_BREAKER_SECONDS" exact)"
+    shopt -s dotglob
+    for f in "$root"/*/*/breaker; do
+      { [ -e "$f" ] || [ -L "$f" ]; } || continue
+      slug="${f#"$root"/}"; slug="${slug%/breaker}"
+      # Only a folder the helper would keep a repository's state in is read as one.
+      MWR_LINE_DIR="$root" mah_init "$slug" "" "" || continue
+      mah_breaker_look "$f" "$now"
+      case "$MAH_BREAKER_LOOK" in
+        standing)
+          at="$(TZ=America/New_York date_from_epoch "$MAH_UNTIL" '+%Y-%m-%d %-I:%M %p ET')"
+          line="$slug: the merge line is off there until ${at:-epoch second $MAH_UNTIL}. $(mah_why_said) Until then pull requests there merge as they would without the line. To end that sooner, remove $f" ;;
+        unread)
+          if [ -f "$f" ] && [ -r "$f" ]; then why="it holds no end that is a whole number of seconds at most $span from now"
+          else why="it could not be opened as a file"; fi
+          line="$slug: a breaker file is there and could not be read ($f: $why), so until when the merge line is off there is not known. A merge run there takes such a file as a breaker: it keeps the line off for that run and tries to write the file again to end $span later. To have that repository's switch asked again, remove the file." ;;
+        *) continue ;;
+      esac
+      [ -n "$said" ] || echo "--- the merge line is off by its breaker ---"
+      said=1
+      echo "  $line"
+    done
+  ) || true
   return 0
 }
 
@@ -16649,6 +17643,9 @@ other_clone_branch_notice(){   # $1 dir  $2 branch  $3 head  $4 commits behind  
   if [ "$OC_MERGED_READ" -eq 0 ]; then
     OC_MERGED_READ=2
     if [ -f "$SYNC_SELF_PAYLOAD/hooks/lib/merged-prs.sh" ] && . "$SYNC_SELF_PAYLOAD/hooks/lib/merged-prs.sh"; then
+      # A notice, read on every run that finds such a checkout, so it keeps the allowance floor
+      # kept for merges, which the list keeps only for a caller that asks (claude-config#4841).
+      MERGED_PRS_FLOOR=1
       if slug="$(repo_slug)" && [ -n "$slug" ]; then
         OC_MERGED="$(merged_prs "$(sync_gh)" 400 --repo "$slug")" && OC_MERGED_READ=1
       else
@@ -16725,12 +17722,12 @@ report_automatic_jobs(){
   # so it is never offered. One left on disk is named with the remedy that does run here, retire
   # again, which removes whatever agents it finds and keeps the first record.
   if this_mac_is_retired; then
-    [ -f "$tp" ] && left="com.claudesync.timer"
-    [ -f "$wp" ] && left="${left:+$left, }com.claudesync.watch"
-    [ -f "$agentdir/$LEFTOVERS_LABEL.plist" ] && left="${left:+$left, }$LEFTOVERS_LABEL"
-    [ -f "$agentdir/$PROCESSES_LABEL.plist" ] && left="${left:+$left, }$PROCESSES_LABEL"
-    [ -f "$agentdir/$NIGHTLY_SUITE_LABEL.plist" ] && left="${left:+$left, }$NIGHTLY_SUITE_LABEL"
-    [ -f "$agentdir/$LAPSED_CLAIMS_LABEL.plist" ] && left="${left:+$left, }$LAPSED_CLAIMS_LABEL"
+    local label
+    while IFS= read -r label; do
+      [ -n "$label" ] && [ -f "$agentdir/$label.plist" ] && left="${left:+$left, }$label"
+    done <<AGENT_LABELS
+$(agent_labels)
+AGENT_LABELS
     if [ -z "$left" ]; then
       echo "automatic sync: off, because this Mac is retired (said at the top): no claude-sync launch agent is installed, which is how retire leaves it."
     else
@@ -16745,6 +17742,8 @@ report_automatic_jobs(){
     report_processes_job "$agentdir"
     report_nightly_suite_job "$agentdir"
     report_lapsed_claims_job "$agentdir"
+    report_old_prs_job "$agentdir"
+    report_memory_backup_job "$agentdir"
     return 0
   fi
 
@@ -16788,6 +17787,8 @@ report_automatic_jobs(){
   report_processes_job "$agentdir"
   report_nightly_suite_job "$agentdir"
   report_lapsed_claims_job "$agentdir"
+  report_old_prs_job "$agentdir"
+  report_memory_backup_job "$agentdir"
   local stale_agents
   stale_agents="$(agents_out_of_date | tr '\n' ' ' | sed 's/ $//')"
   if [ -n "$stale_agents" ]; then
@@ -17014,7 +18015,9 @@ do_status(){
   fi
   # Status compares skills/ too, and takes no lock, so it asks for the list itself (#415).
   require_unmanaged_skill_list
-  if have_git; then git -C "$SYNC_REPO" fetch -q 2>/dev/null || true; git -C "$SYNC_REPO" status -sb; fi
+  # Without the lock, so it writes no FETCH_HEAD, which a pull in this clone at the same moment would
+  # read as a second branch to take in (claude-config#4986).
+  if have_git; then git -C "$SYNC_REPO" fetch -q --no-write-fetch-head 2>/dev/null || true; git -C "$SYNC_REPO" status -sb; fi
   [ "$retired" = 1 ] || report_superseded_snapshot
   report_dropped_snapshots
   report_sync_times
@@ -17072,6 +18075,7 @@ payload/$rel
     fi
     echo "$text"
   done <<< "$RECORDS"
+  report_uncarried_names status
   report_user_scope_plugins
   report_plugin_mods
   report_deferred_plugin_servers
@@ -17097,6 +18101,8 @@ payload/$rel
   fi
   # Run on a retired Mac too: the app is built from a checkout on this Mac, not sent or received.
   report_account_limits_app
+  # And on a retired Mac: the merge line's breaker is about merges made here, not the sync.
+  report_merge_line_breakers
   report_automatic_jobs
   report_hook_suite_result
   report_mod_checks_unfinished
@@ -17991,6 +18997,240 @@ report_lapsed_claims_job(){   # $1 = the agents folder
   echo "nightly list of lapsed claims: installed, last ran $(age_in_words "$(( $(date +%s) - when ))") over ${repos:-0} repositories in $(duration_in_words "$seconds") and $( [ "$outcome" = passed ] && echo "read them all" || echo "could not read everything: ${reason:-no reason recorded}"). To run it now: claude-sync lapsed-claims"
 }
 
+# ---------- the daily count of old open pull requests (claude-config#4691) ----------
+# The launch agent com.claudesync.old-prs runs `old-prs` at 9:00 each day. It reads this Mac's own
+# project list (its block of the Projects section in ~/.claude/CLAUDE.md, through the one reader of
+# that list, hooks/lib/project-list.sh, and its projects.local.txt where the block keeps its
+# projects there), takes each project's GitHub repository from its origin, and asks
+# skills/next-issue/old-pull-requests.py to count the open pull requests of Dan's older than 2 days
+# in each. Each Mac counts only its own list, so nothing about one Mac's repositories is read or
+# kept on the other. The files, each written whole, in state/old-prs/:
+#   list.tsv   one row per repository read: <repo> TAB <old count> TAB <oldest age in days, or ->
+#   failed     present only when a project or repository could not be read, one line per reason;
+#              list.tsv then holds only the repositories that were read
+#   alert.txt  the alert, in the Slack alert standard, present only when there is something to look
+#              into: an old pull request, or a repository that could not be read
+#   notified   the first line of the alert last shown, so an unchanged alert is shown once
+#   last-run   <epoch> TAB passed|failed TAB <seconds> TAB <repositories> TAB <old count> TAB <reason>
+#   lists/     one file per repository, its old pull requests sorted into merge, ask and ask about
+#              closing. Sorting reads each one's issues, review state and checks from GitHub, so
+#              /next-issue says this list rather than sorting again on every run, and reads GitHub
+#              itself once a list is 36 hours old.
+# A clean day with none old says nothing anywhere. Anything old or unread is a desktop notification
+# when it changes, and a `stuck` record, said in every session on this Mac, while it lasts. A run
+# missed for two days is said by `stuck` too, so a count that stopped cannot read as a clean one.
+OLD_PRS_LABEL="com.claudesync.old-prs"
+OLD_PRS_OVERDUE=172800
+old_prs_dir(){ printf '%s' "$CLAUDE_HOME/state/old-prs"; }
+old_prs_helper(){ printf '%s' "$SYNC_SELF_PAYLOAD/skills/next-issue/old-pull-requests.py"; }
+
+# The project paths on this Mac's list, one per line, tilde expanded. A reason on stderr and a
+# failure when the list itself cannot be read, which is never a list of none.
+old_prs_paths(){
+  local file="$CLAUDE_HOME/CLAUDE.md" section block paths localf
+  if ! . "$SYNC_SELF_PAYLOAD/hooks/lib/project-list.sh" 2>/dev/null; then
+    echo "the reader of the project list, $SYNC_SELF_PAYLOAD/hooks/lib/project-list.sh, is missing" >&2; return 1
+  fi
+  [ -f "$file" ] || { echo "the project list, $file, is not on this Mac" >&2; return 1; }
+  section="$(pl_section < "$file")"
+  block="$(pl_block "$(sync_hostname)" <<< "$section")"
+  paths="$(pl_entry_paths <<< "$block")"
+  if pl_names_local_file <<< "$block"; then
+    localf="$CLAUDE_HOME/$PL_LOCAL_NAME"
+    [ -f "$localf" ] || { echo "the list says this Mac keeps its projects in $localf, and that file is not here" >&2; return 1; }
+    paths="$paths
+$(pl_entry_paths < "$localf")"
+  fi
+  paths="$(printf '%s\n' "$paths" | grep . | sed "s|^~/|$HOME/|; s|^~\$|$HOME|")"
+  [ -n "$paths" ] || { echo "the project list in $file names no project under $(sync_hostname)" >&2; return 1; }
+  printf '%s\n' "$paths"
+}
+
+do_old_prs(){
+  local dir helper started paths path url repo fails rows args=() n=0 old=0 outcome reason="-" rc out key
+  dir="$(old_prs_dir)"
+  mkdir -p "$dir" 2>/dev/null || true
+  helper="$(old_prs_helper)"
+  started="$(date +%s)"
+  rows="$dir/list.tsv.$$"; fails="$dir/failed.$$"
+  : > "$rows"; : > "$fails"
+  if [ ! -f "$helper" ]; then
+    printf 'the counting helper is not at %s\n' "$helper" >> "$fails"
+  elif ! paths="$(old_prs_paths 2>"$fails.why")"; then
+    cat "$fails.why" >> "$fails"
+  else
+    while IFS= read -r path; do
+      [ -n "$path" ] || continue
+      if [ ! -d "$path" ]; then printf '%s is on the project list and is not on this Mac\n' "$path" >> "$fails"; continue; fi
+      # An origin address can carry a credential (https://name:token@host/...), and every reason
+      # written here is said in each session's notice and shown on the desktop. So the name and
+      # token are dropped before the address is read, and the address itself is never written.
+      url="$(git -C "$path" remote get-url origin 2>/dev/null | sed -E 's#^([A-Za-z][A-Za-z0-9+.-]*://)[^/@]*@#\1#')" || url=""
+      repo="$(printf '%s' "$url" | sed -nE 's#^(https://|ssh://|git@)github\.com[:/]([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)$#\2#p' | sed 's/\.git$//')"
+      if [ -z "$repo" ]; then
+        if [ -n "$url" ]; then printf '%s has an origin that could not be read as a GitHub repository\n' "$path" >> "$fails"
+        else printf '%s has no origin, so there is no GitHub repository to count in\n' "$path" >> "$fails"; fi
+        continue
+      fi
+      case " ${args[*]-} " in *" $repo "*) continue ;; esac
+      args+=(--repo "$repo")
+    done <<EOF
+$paths
+EOF
+  fi
+  rm -f "$fails.why"
+  if [ "${#args[@]}" -gt 0 ]; then
+    rc=0
+    # The helper writes its alert only once it has counted. One that stopped before that leaves
+    # none, and the alert of the run before must not stand in for it: its first line is the one
+    # last shown, so this run's failure would be said to nobody. So the alert is written beside
+    # the kept one and takes its place only when this run made one; otherwise the kept one goes.
+    rm -f "$dir/alert.txt.$$"
+    out="$(OLD_PRS_GH="$(sync_gh)" python3 "$helper" count "${args[@]}" --alert-out "$dir/alert.txt.$$" --lists-out "$dir/lists" 2>&1)" || rc=$?
+    if [ -s "$dir/alert.txt.$$" ]; then mv -f "$dir/alert.txt.$$" "$dir/alert.txt"; else rm -f "$dir/alert.txt.$$" "$dir/alert.txt"; fi
+    rm -f "$dir/alert.txt.$$".[0-9]* 2>/dev/null || true
+    printf '%s\n' "$out" | awk -F'\t' '$1 == "REPO" && NF >= 4 { print $2 "\t" $3 "\t" $4 }' >> "$rows"
+    printf '%s\n' "$out" | awk -F'\t' '$1 == "FAILED" { print $2 ": " $3 }' >> "$fails"
+    if [ "$rc" -ne 0 ] && [ "$rc" -ne 2 ]; then printf 'the counting helper exited %s: %s\n' "$rc" "${out%%$'\n'*}" >> "$fails"; fi
+    if [ "$rc" -eq 2 ] && ! grep -q . "$fails"; then printf 'the counting helper could not count: %s\n' "${out%%$'\n'*}" >> "$fails"; fi
+    n="$(( ${#args[@]} / 2 ))"
+  else
+    # Nothing was counted, so an alert left by an earlier run no longer says anything true.
+    rm -f "$dir/alert.txt"
+    [ -s "$fails" ] || printf 'the project list names no project with a GitHub repository, so there was nothing to count\n' >> "$fails"
+  fi
+  old="$(awk -F'\t' '{ s += $2 } END { print s + 0 }' "$rows")"
+  if [ -s "$fails" ]; then
+    outcome=failed; reason="$(tr '\n' ';' < "$fails" | sed 's/;$//; s/;/; /g' | tr '\t' ' ')"
+    mv -f "$fails" "$dir/failed"
+  else
+    outcome=passed; rm -f "$fails" "$dir/failed"
+  fi
+  mv -f "$rows" "$dir/list.tsv"
+  # Shown once per change: an alert whose first line, which carries its counts, is what was last
+  # shown says nothing new.
+  if [ -s "$dir/alert.txt" ]; then key="$(head -1 "$dir/alert.txt" | tr -d '*')"
+  elif [ "$outcome" = failed ]; then key="The count of old pull requests could not read everything: $reason"
+  else key=""; fi
+  if [ -z "$key" ]; then
+    rm -f "$dir/notified"
+  elif [ "$key" != "$(cat "$dir/notified" 2>/dev/null)" ] && notify_posted "$key"; then
+    printf '%s\n' "$key" > "$dir/notified"
+  fi
+  echo "The count of old pull requests: $old older than 2 days in $n repositor$([ "$n" -eq 1 ] && echo y || echo ies), $outcome$([ "$outcome" = failed ] && echo ": $reason")."
+  if ! { printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$(date +%s)" "$outcome" "$(( $(date +%s) - started ))" "$n" "$old" "$reason" > "$dir/last-run.$$" && mv -f "$dir/last-run.$$" "$dir/last-run"; } 2>/dev/null; then
+    rm -f "$dir/last-run.$$" 2>/dev/null || true
+    echo "claude-sync: the count of old pull requests could not record its run in $dir" >&2
+    return 1
+  fi
+  [ "$outcome" = passed ]
+}
+
+# The records `stuck` prints about this job (see sync_stuck_records for the format). Nothing for a
+# fixture home or a retired Mac.
+old_prs_stuck_records(){   # $1 = now
+  local now="$1" agentdir plist rec when outcome seconds repos old reason installed each
+  agentdir="$(launchagents_for_this_home)"
+  [ -n "$agentdir" ] || return 0
+  this_mac_is_retired && return 0
+  plist="$agentdir/$OLD_PRS_LABEL.plist"
+  if [ ! -f "$plist" ]; then
+    if [ -f "$agentdir/com.claudesync.timer.plist" ] || [ -f "$agentdir/com.claudesync.watch.plist" ]; then
+      printf 'old-prs-not-installed\t-\t-\t%s\n' "the daily count of old open pull requests (#4691) is not installed on this Mac, so a pull request left open after its session ended is counted by nothing. Install it with: claude-sync install-autosync"
+    fi
+    return 0
+  fi
+  rec="$(old_prs_dir)/last-run"
+  if [ ! -f "$rec" ]; then
+    installed="$(file_mtime "$plist")"
+    case "$installed" in ''|*[!0-9]*) return 0 ;; esac
+    if [ $(( now - installed )) -ge "$OLD_PRS_OVERDUE" ]; then
+      printf 'old-prs-overdue\t-\t%s\t%s\n' "$installed" "the daily count of old open pull requests has never finished a run on this Mac, and its launch agent was installed $(age_in_words "$(( now - installed ))"). Its own output is in ~/.claude-sync.log. Run it now with: claude-sync old-prs"
+    fi
+    return 0
+  fi
+  IFS=$'\t' read -r when outcome seconds repos old reason < "$rec" 2>/dev/null || true
+  case "$when" in
+    ''|*[!0-9]*)
+      printf 'old-prs-unreadable\t-\t-\t%s\n' "the record of the daily count of old open pull requests, at $rec, could not be read, so whether it is running cannot be told from it. The next run rewrites it; to run it now: claude-sync old-prs"
+      return 0 ;;
+  esac
+  if [ "$outcome" = failed ]; then
+    printf 'old-prs-failed\t1\t%s\t%s\n' "$when" "the daily count of old open pull requests could not read everything on its last run, $(age_in_words "$(( now - when ))"): ${reason:-it gave no reason}. It runs again by itself tomorrow; to run it now: claude-sync old-prs"
+  elif [ $(( now - when )) -ge "$OLD_PRS_OVERDUE" ]; then
+    printf 'old-prs-overdue\t-\t%s\t%s\n' "$when" "the daily count of old open pull requests last finished a run $(age_in_words "$(( now - when ))"), and it runs once a day, so at least one run was missed. Its launch agent is $plist and its own output is in ~/.claude-sync.log. Run it now with: claude-sync old-prs"
+  fi
+  case "$old" in ''|*[!0-9]*) old=0 ;; esac
+  if [ "$old" -gt 0 ]; then
+    each="$(awk -F'\t' '$2 > 0 { printf "%s%s: %s, the oldest %s day%s", (n++ ? "; " : ""), $1, $2, $3, ($3 == 1 ? "" : "s") }' "$(old_prs_dir)/list.tsv" 2>/dev/null)"
+    printf 'old-prs-found\t%s\t%s\t%s\n' "$old" "$when" "$old of Dan's pull requests are open and older than 2 days, left by sessions that ended: ${each:-the list of them could not be read}. Settle them with /next-issue in each repository, which merges each one that has no conflict and every check green and asks Dan about the rest, one in each picker; this is said until none is left."
+  fi
+  return 0
+}
+
+# Status's one line about this job.
+report_old_prs_job(){   # $1 = the agents folder
+  local plist="$1/$OLD_PRS_LABEL.plist" rec when outcome seconds repos old reason
+  rec="$(old_prs_dir)/last-run"
+  if [ ! -f "$plist" ]; then
+    echo "daily count of old pull requests: not installed, so a pull request left open after its session ended is counted by nothing. Install it with: claude-sync install-autosync"
+    return 0
+  fi
+  if [ ! -f "$rec" ]; then
+    echo "daily count of old pull requests: installed (once a day), and has not finished a run yet. To run it now: claude-sync old-prs"
+    return 0
+  fi
+  IFS=$'\t' read -r when outcome seconds repos old reason < "$rec" 2>/dev/null || true
+  case "$when" in ''|*[!0-9]*) echo "daily count of old pull requests: installed, but its record at $rec cannot be read."; return 0 ;; esac
+  case "$seconds" in ''|*[!0-9]*) seconds=0 ;; esac
+  echo "daily count of old pull requests: installed, last ran $(age_in_words "$(( $(date +%s) - when ))") over ${repos:-0} repositories in $(duration_in_words "$seconds"), found ${old:-0} older than 2 days and $( [ "$outcome" = passed ] && echo "read them all" || echo "could not read everything: ${reason:-no reason recorded}"). To run it now: claude-sync old-prs"
+}
+
+# ---------- the backup of this Mac's memory notes ----------
+# The memory notes (~/.claude/projects/*/memory) are the one part of the setup the sync never
+# carries, so each Mac backs its own up to a private repository of its own. The work is in
+# tools/memory-backup.sh; these are the launch agents' entry points and what stuck and status say.
+MEMORY_BACKUP_LABEL="com.claudesync.memory-backup"
+MEMORY_DRILL_LABEL="com.claudesync.memory-drill"
+# The helper beside this script, like the leftovers job's, so a run of this copy uses its own.
+memory_backup_helper(){ printf '%s' "${SYNC_SELF_PAYLOAD%/payload}/tools/memory-backup.sh"; }
+memory_backup_tool(){ CLAUDE_HOME="$CLAUDE_HOME" bash "$(memory_backup_helper)" "$@"; }
+
+memory_backup_stuck_records(){   # $1 = now
+  local agentdir
+  agentdir="$(launchagents_for_this_home)"
+  [ -n "$agentdir" ] || return 0
+  this_mac_is_retired && return 0
+  local label missing=""
+  for label in "$MEMORY_BACKUP_LABEL" "$MEMORY_DRILL_LABEL"; do
+    [ -f "$agentdir/$label.plist" ] || missing="$missing $label"
+  done
+  if [ -n "$missing" ]; then
+    if [ -f "$agentdir/com.claudesync.timer.plist" ] || [ -f "$agentdir/com.claudesync.watch.plist" ]; then
+      printf 'memory-backup-not-installed\t-\t-\t%s\n' "the backup of this Mac's memory notes is not fully installed (missing:$missing), so its notes may be backed up nowhere or never checked. Install it with: claude-sync install-autosync"
+    fi
+    return 0
+  fi
+  # A broken or missing helper is one record of its own, never a failure of every other record.
+  if [ ! -f "$(memory_backup_helper)" ]; then
+    printf 'memory-backup-unreadable\t-\t-\t%s\n' "the memory backup's helper, $(memory_backup_helper), is missing, so whether this Mac's memory notes are backed up cannot be told. A pull brings it back: git -C ${SYNC_SELF_PAYLOAD%/payload} pull"
+    return 0
+  fi
+  MEMORY_BACKUP_NOW="$1" memory_backup_tool stuck-records || true
+}
+
+report_memory_backup_job(){   # $1 = the agents folder
+  if [ ! -f "$1/$MEMORY_BACKUP_LABEL.plist" ]; then
+    echo "memory backup: not installed, so this Mac's memory notes are backed up nowhere. Install it with: claude-sync install-autosync"
+    return 0
+  fi
+  if [ ! -f "$(memory_backup_helper)" ]; then
+    echo "memory backup: its helper, $(memory_backup_helper), is missing, so whether this Mac's memory notes are backed up cannot be told. A pull brings it back: git -C ${SYNC_SELF_PAYLOAD%/payload} pull"
+    return 0
+  fi
+  memory_backup_tool status || echo "memory backup: its status could not be read (the helper exited $?)"
+}
+
 # ---------- the daily removal of leftovers (claude-config#3235) ----------
 # Dan, 2026-11-18, each from a picker recorded on #3235: once a session has ended its bulky
 # leftovers go and its written notes stay; agent and test run transcripts are kept 14 days (7 until
@@ -18312,7 +19552,8 @@ report_suite_pile(){
     echo "  Could not be checked: hooks/lib/suite-pile.sh is in neither $SYNC_SELF_PAYLOAD/hooks/lib nor $CLAUDE_HOME/hooks/lib, so nothing here can say whether this repo's suites have piled up. Reinstall claude-sync from its repo."
     return 0
   fi
-  out="$(sync_process_list | suite_pile_scan "$SYNC_SUITE_MAX_AGE" "$SYNC_SUITE_MAX_ROOTS")"
+  out="$( { . "$SUITE_TURN_LIB" && . "$SUITE_SLOT_LIB"; } 2>/dev/null || true
+    sync_process_list | suite_pile_scan "$SYNC_SUITE_MAX_AGE" "$SYNC_SUITE_MAX_ROOTS")"
   [ -n "$out" ] || return 0
   echo "--- test suites left running ---"
   while IFS= read -r root; do
@@ -18941,6 +20182,13 @@ watch_idle_check(){
     return 1
   fi
   have_git || return 1
+  # Nothing but a run of this tool merges a sync pull request (#4675), so while one is open every
+  # wake ticks, and the tick asks whether its tests passed and merges it if they did.
+  if [ -f "$SYNC_PR_FILE" ]; then
+    watch_idle_record "$now" sync-pr - "$handed" "a sync pull request from this Mac is open, so the tick asks whether its tests passed and merges it if they did"
+    printf 'a sync pull request from this Mac is open, so the tick asks whether its tests passed and merges it if they did'
+    return 0
+  fi
   if ! branch="$(sync_branch)"; then
     watch_idle_record "$now" unreadable - "$handed" "this clone has no branch checked out, so there is no branch of main to ask about"
     return 1
@@ -19271,7 +20519,7 @@ watch_park(){
 # One definition, read by the installer that WRITES them and by the check that asks whether what is
 # installed still matches. Two copies would drift and the check would then be about a definition
 # nobody installs (L41, L70).
-agent_labels(){ printf '%s\n' com.claudesync.timer com.claudesync.watch com.claudesync.leftovers com.claudesync.processes com.claudesync.nightly-suite com.claudesync.lapsed-claims; }
+agent_labels(){ printf '%s\n' com.claudesync.timer com.claudesync.watch com.claudesync.leftovers com.claudesync.processes com.claudesync.nightly-suite com.claudesync.lapsed-claims com.claudesync.old-prs com.claudesync.memory-backup com.claudesync.memory-drill; }
 # The agents these two replaced: install-autosync removes them wherever it finds them, and so does
 # retire, so one list serves both.
 legacy_agent_labels(){ printf '%s\n' com.claudesync.pull com.claudesync.auto; }
@@ -19298,6 +20546,9 @@ agent_arg(){
     *.processes) printf 'count-processes' ;;
     *.nightly-suite) printf 'nightly-suite' ;;
     *.lapsed-claims) printf 'lapsed-claims' ;;
+    *.old-prs) printf 'old-prs' ;;
+    *.memory-backup) printf 'memory-backup' ;;
+    *.memory-drill) printf 'memory-drill-due' ;;
   esac
 }
 agent_extra(){
@@ -19315,6 +20566,14 @@ agent_extra(){
     *.nightly-suite) printf '  <key>StartCalendarInterval</key><dict><key>Hour</key><integer>3</integer><key>Minute</key><integer>30</integer></dict>' ;;
     # At 3:00, so the list is a few hours old when a morning report reads it.
     *.lapsed-claims) printf '  <key>StartCalendarInterval</key><dict><key>Hour</key><integer>3</integer><key>Minute</key><integer>0</integer></dict>' ;;
+    # At 9:00, when Dan is about to see the notification it may post.
+    *.old-prs) printf '  <key>StartCalendarInterval</key><dict><key>Hour</key><integer>9</integer><key>Minute</key><integer>0</integer></dict>' ;;
+    # Every 5 minutes: a pass with nothing changed costs a git status over the memory folders.
+    # At load too, so a Mac just started backs up before the overdue grace runs out.
+    *.memory-backup) printf '  <key>StartInterval</key><integer>300</integer>\n  <key>RunAtLoad</key><true/>' ;;
+    # Daily at 4:15, running the drill only once 6 days have passed since one last passed, so a
+    # drill that could not reach the repository is tried again the next day rather than next week.
+    *.memory-drill) printf '  <key>StartCalendarInterval</key><dict><key>Hour</key><integer>4</integer><key>Minute</key><integer>15</integer></dict>' ;;
   esac
 }
 
@@ -19498,6 +20757,13 @@ do_install_autosync(){
   # The nightly list of issues held only by a lapsed claim (claude-config#4598), on every Mac this installs on.
   writeplist "$LAPSED_CLAIMS_LABEL" "$(agent_arg "$LAPSED_CLAIMS_LABEL")" "$(agent_extra "$LAPSED_CLAIMS_LABEL")"
   echo "Installed the nightly list of lapsed claims: at 3:00 each morning it lists the open issues held only by another session's claim that lapsed in the last 7 days, for the morning report."
+  # The daily count of old open pull requests (claude-config#4691), on every Mac this installs on.
+  writeplist "$OLD_PRS_LABEL" "$(agent_arg "$OLD_PRS_LABEL")" "$(agent_extra "$OLD_PRS_LABEL")"
+  echo "Installed the daily count of old pull requests: at 9:00 each day it counts the open pull requests of yours older than 2 days in every repository on this Mac's project list, and tells you only when there are any or a repository could not be read."
+  # The backup of this Mac's memory notes and its restore drill, on every Mac this installs on.
+  writeplist "$MEMORY_BACKUP_LABEL" "$(agent_arg "$MEMORY_BACKUP_LABEL")" "$(agent_extra "$MEMORY_BACKUP_LABEL")"
+  writeplist "$MEMORY_DRILL_LABEL" "$(agent_arg "$MEMORY_DRILL_LABEL")" "$(agent_extra "$MEMORY_DRILL_LABEL")"
+  echo "Installed the memory backup: every 5 minutes it backs this Mac's memory notes up to its private repository once claude-sync memory-backup-setup <url> has named one, and once a week a drill clones that repository and checks every note came back."
   say_not_loaded
   ensure_zsh_alias
   echo "Log: $HOME/.claude-sync.log   (change interval: SYNC_INTERVAL=<seconds> claude-sync install-autosync)"
@@ -19656,6 +20922,14 @@ case "$cmd" in
   count-processes) do_count_processes ;;      # what com.claudesync.processes keeps running (#4036)
   nightly-suite) do_nightly_suite ;;          # what com.claudesync.nightly-suite runs once a night (#4432)
   lapsed-claims) do_lapsed_claims ;;          # what com.claudesync.lapsed-claims runs once a night (#4598)
+  old-prs) do_old_prs ;;                      # what com.claudesync.old-prs runs once a day (#4691)
+  memory-backup) memory_backup_tool backup ;;  # what com.claudesync.memory-backup runs every 5 minutes
+  memory-drill) memory_backup_tool drill ;;
+  memory-drill-due) memory_backup_tool drill-if-due ;;   # what com.claudesync.memory-drill runs daily
+  memory-backup-setup) memory_backup_tool setup "${2:-}" ;;
+  memory-restore) memory_backup_tool restore "${2:-}" ;;
+  memory-secrets-sweep) memory_backup_tool sweep "${2:-}" ;;
+  memory-backup-rebuild) memory_backup_tool rebuild ;;
   # Not locked: it removes copies beside the config that nothing else reads or writes, and the one
   # thing it must never do is queue behind a long send while somebody waits to reclaim disk.
   clean-backups) do_clean_backups ;;
@@ -19671,6 +20945,7 @@ case "$cmd" in
   # Reserves the number it prints (claude-config#1148), so two sessions asking at once get two.
   next-lesson) do_next_lesson ;;
   repo-slug) repo_slug || { echo "claude-sync: origin is not a GitHub remote, so there is no owner and name to derive." >&2; exit 1; } ;;
+  send-route) send_route; echo ;;
   cite-scan) do_cite_scan "${2:-}" ;;   # read-only: which synced files cite a lesson number
   cite-pin) do_cite_pin ;;              # record what each cited lesson number names now
   cite-check) do_cite_check ;;          # read-only: has any cited number come to mean something else
@@ -19720,6 +20995,9 @@ case "$cmd" in
   # it used to cost a git repository and a sync cycle, which claude-config#492 is about). Silent and
   # 0 when they agree, because a report printed on every run is one nobody reads (L36).
   lesson-index-faults) verify_lesson_index "$CLAUDE_HOME" ;;
+  # Read only and lock free: the top level files an apply installs, by the sync's own top_files_in,
+  # for a scan that must know what a Mac holds outside the mirrored trees (claude-config#4827).
+  top-files) top_files_in "${2:-$PAYLOAD}" ;;
   # Read only and lock free: the count of lessons naming the check that holds them, saying none can,
   # or carrying neither; with --warnings only what the write time hook says (claude-config#3245).
   lesson-checks) do_lesson_checks "${2:-}" ;;
@@ -19752,5 +21030,5 @@ case "$cmd" in
   help|-h|--help) awk 'NR > 1 { if ($0 ~ /^# *Env overrides/) exit; buf[n++] = $0 }
                         END { while (n > 0 && buf[n-1] == "#") n--; for (i = 0; i < n; i++) print buf[i] }' \
                     "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' ;;
-  *) die "unknown command '$cmd' (try: push, pull, sync, watch, hold, release, status, verify, recheck, reap-scratch, leftovers, remove-leftovers, nightly-suite, clean-backups, forget-mac, forget-clone, next-lesson, check-lessons, lesson-faults, lesson-index-faults, lesson-short-forms, lesson-checks, stuck, repo-slug, cite-scan, cite-pin, cite-check, check-skills, lesson, install-autosync, retire, help)" ;;
+  *) die "unknown command '$cmd' (try: push, pull, sync, watch, hold, release, status, verify, recheck, reap-scratch, leftovers, remove-leftovers, nightly-suite, clean-backups, forget-mac, forget-clone, next-lesson, check-lessons, lesson-faults, lesson-index-faults, top-files, lesson-short-forms, lesson-checks, stuck, repo-slug, send-route, cite-scan, cite-pin, cite-check, check-skills, lesson, install-autosync, retire, help)" ;;
 esac
