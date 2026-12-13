@@ -131,11 +131,18 @@ ahead_record_merge(){
 # (next behind one with no answer from the line yet), declined:<why>, attempted, canceled:<why>,
 # fault, or what after-update found.
 ahead_line=off; ahead_ticked=""; ahead_stop=""; ahead_tick_key=""; ahead_said=""
-ahead_at=""; ahead_at_tip=""; ahead_wait_bound=""; ahead_after_for=""; ahead_look=""
+ahead_at=""; ahead_at_tip=""; ahead_rec_from=""; ahead_after_for=""; ahead_look=""
 # A run of misses this long is said and noted. The wait on a test still running at the turn is
-# bounded by how long the repository's recent check runs took (turn_weigh), or by this when unmeasured.
+# bounded by how long the repository's recent ahead runs took (at-turn's took), or by its recent check
+# runs (turn_weigh) when those cannot be read, plus AHEAD_RECORD_WAIT for its tree's reuse record,
+# which a repository may store from a workflow of its own once the run has ended; by
+# AHEAD_WAIT_DEFAULT when neither is measured, and never past AHEAD_WAIT_CEILING. A passed test whose
+# record is not stored yet is waited on for AHEAD_RECORD_WAIT from the first look that found it so.
+# Settings, not measurements: the writer has been seen up to a minute behind its run (#5083).
 AHEAD_MISSED_K=3
 AHEAD_WAIT_DEFAULT=1800
+AHEAD_RECORD_WAIT=300
+AHEAD_WAIT_CEILING=3600
 # A branch under merge-line/ this Mac has no record of may still be used by a run of the other Mac's
 # for its time in line, its deadline and the longest a turn is held, so it is deleted only past all
 # three and an hour; a consumed tree whose push to main is never found is kept a day after its merge.
@@ -219,30 +226,75 @@ ahead_maybe_tick(){   # $1 = 1 at a look at GitHub
   esac
   return 0
 }
+# The bound on the wait for a test still running, from at-turn's took: sets ahead_bound, in seconds
+# from the run's start, and ahead_basis, what it rests on, as said.
+ahead_bound_of(){   # $1 = took
+  local ck; ck="$(num_or "${checks_took:-}" "")"
+  case "$1" in
+    ''|*[!0-9]*)
+      if [ "$1" = none ]; then ahead_basis="no ahead run has passed in $slug yet"; else ahead_basis="$slug's recent ahead runs could not be read"; fi
+      if [ -n "$ck" ]; then
+        ahead_bound=$(( ck + AHEAD_RECORD_WAIT ))
+        ahead_basis="$ahead_basis, so the longest of its recent check runs, $(dur "$ck"), and $(dur "$AHEAD_RECORD_WAIT") more for its reuse record"
+      else
+        ahead_bound="$AHEAD_WAIT_DEFAULT"
+        ahead_basis="$ahead_basis, and its check runs were not measured either, so $(dur "$AHEAD_WAIT_DEFAULT")"
+      fi ;;
+    *) ahead_bound=$(( $1 + AHEAD_RECORD_WAIT ))
+      ahead_basis="the longest of $slug's recent ahead runs took $(dur "$1"), and $(dur "$AHEAD_RECORD_WAIT") more for its reuse record" ;;
+  esac
+  [ "$ahead_bound" -le "$AHEAD_WAIT_CEILING" ] && return 0
+  ahead_bound="$AHEAD_WAIT_CEILING"; ahead_basis="$ahead_basis, held to the ceiling of $(dur "$AHEAD_WAIT_CEILING")"
+}
+# A passed test: updated once its tree's reuse record is stored, since an update before then has its
+# own run test every job again. 0 while it waits, so the caller looks again; 1 when the run goes on.
+ahead_record_wait(){   # $1 = run, $2 = url, $3 = record, $4 = tree
+  local name="green-tree-${4:0:7}" waited
+  case "$3" in
+    yes) ahead_at=passed
+      say "#$pr's ahead test passed for the tree its update will make, and that tree's reuse record is stored, so it is updated now and its own run can stand on that one."
+      return 1 ;;
+    no) ;;
+    *) ahead_at=passed
+      say "#$pr's ahead test passed for the tree its update will make, but whether that tree's reuse record is stored could not be read, so it is updated now without waiting for it."
+      return 1 ;;
+  esac
+  [ -n "$ahead_rec_from" ] || ahead_rec_from="$(now)"
+  waited=$(( $(now) - ahead_rec_from ))
+  if [ "$waited" -ge "$AHEAD_RECORD_WAIT" ]; then
+    ahead_at=passed
+    say "#$pr's ahead test passed, but the reuse record of the tree its update will make ($name) was still not stored after $(dur "$waited"), so it is updated now, and its own run may run every job again."
+    return 1
+  fi
+  ahead_at=record
+  out_of_time "is waiting for its ahead test's reuse record"
+  wait_a_look "record:$1" "Head ${head:0:7}: its ahead test passed ($2); waiting up to $(dur "$AHEAD_RECORD_WAIT") for the reuse record of the tree its update will make ($name), since its own run can stand on the test only once that record is stored." "" " $(dur $(( AHEAD_RECORD_WAIT - waited ))) of that is left."
+  return 0
+}
 # Once this run holds the turn, for a tree the line built for it: how its test stands. 0 when it
-# waited on a test still running, so the caller looks again; 1 when the run goes on.
+# waited on a test still running or on its reuse record, so the caller looks again; 1 when the run
+# goes on.
 ahead_at_turn(){
-  local ans verdict why url id el bound
+  local ans verdict why url id el
   [ -n "$ahead_on" ] && [ -n "$ahead_ticked" ] || return 1
-  [ -z "$ahead_at" ] || [ "$ahead_at" = running ] || return 1
+  case "$ahead_at" in ''|running|record) ;; *) return 1 ;; esac
   ahead_call at-turn --repo "$slug" --pr "$pr" --now "$(now)" || { ahead_at=fault; return 1; }
   ans="$MAH_ANS"; read -r verdict why _ <<<"$ans"
   url="$(ahead_word url "$ans")"; id="$(ahead_word run "$ans")"
   case "$verdict" in
-    passed) mah_ok at-turn; ahead_at=passed; ahead_at_tip="$(ahead_word sha "$ans")"
-      say "#$pr's ahead test passed for the tree its update will make, so it is updated now and its own run can stand on that one." ;;
+    passed) mah_ok at-turn; ahead_at_tip="$(ahead_word sha "$ans")"
+      ahead_record_wait "$id" "$url" "$(ahead_word record "$ans")" "$(ahead_word tree "$ans")" && return 0 ;;
     running) mah_ok at-turn
       el="$(num_or "$(ahead_word elapsed "$ans")" 0)"
-      bound="$(num_or "${checks_took:-}" "$AHEAD_WAIT_DEFAULT")"
-      if [ "$el" -ge "$bound" ]; then
+      ahead_bound_of "$(ahead_word took "$ans")"
+      if [ "$el" -ge "$ahead_bound" ]; then
         ahead_at=gave-up
-        say "#$pr's ahead test has run for $(dur "$el"), past the $(dur "$bound") it is waited on for, so it is updated without waiting on it."
+        say "#$pr's ahead test has run for $(dur "$el"), past the $(dur "$ahead_bound") it is waited on for ($ahead_basis), so it is updated without waiting on it."
         return 1
       fi
-      [ -n "$ahead_wait_bound" ] || ahead_wait_bound=$(( bound - el ))
       ahead_at=running
       out_of_time "is waiting for its ahead test to finish"
-      wait_a_look "ahead:$id" "Head ${head:0:7}: waiting up to $(dur "$ahead_wait_bound") for its ahead test ($url) to finish, since its own run after the update can then stand on it." grows
+      wait_a_look "ahead:$id" "Head ${head:0:7}: waiting up to $(dur "$ahead_bound") from its start for its ahead test ($url) to finish and its reuse record to be stored ($ahead_basis), since its own run after the update can then stand on it." grows " $(dur $(( ahead_bound - el ))) of that is left."
       return 0 ;;
     failed) mah_ok at-turn; ahead_at=failed
       say "#$pr's ahead test failed: ${ans#* job=} (the fault may be in either pull request). It is updated as usual, and its own checks decide." ;;

@@ -5254,8 +5254,12 @@ a new holder cancels the run by its recorded id and builds again from the new ma
 one wait, which is said. A red ahead run is said in the helper's status line with its failed job and
 that the fault may be in either pull request, and noted in the issue spool, never on a pull request;
 the waiting pull request keeps its place and its own run decides. Once it takes the turn, a passed
-test has it updated at once, a test still running is waited on for no longer than the repository's
-recent check runs took (30 minutes unmeasured), and anything else lets its own run decide. After the
+test has it updated as soon as the reuse record of the tree the update will make (an artifact named
+`green-tree-<tree>`) is stored, waited on for at most five minutes; a test still running is waited on
+for no longer than the repository's recent ahead runs took plus those five minutes (its recent check
+runs plus five minutes when the ahead runs cannot be read, 30 minutes when neither is measured, and
+never more than an hour, claude-config#5083); and anything else lets its own run decide. Each wait
+says what it waits for and how long is left, and one that runs out says so and updates. After the
 update, `after-update` says whether its own run stood on the ahead run, priced by `price-runs`; a
 predicted hit that ran in full writes the breaker at once. The merge itself is the usual squash of
 the updated head, so its closing keywords act as they always did.
