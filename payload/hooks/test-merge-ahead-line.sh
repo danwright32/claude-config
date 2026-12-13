@@ -81,6 +81,10 @@ sha(){ printf '%040d' "$1" | tr 0 "$2"; }
 T="$(sha 0 a)"; T2="$(sha 0 b)"; H1="$(sha 0 1)"; H2="$(sha 0 2)"; H2B="$(sha 0 3)"; M="$(sha 0 4)"; W="$(sha 0 5)"
 TREE_A="$(sha 0 6)"; TREE_B="$(sha 0 7)"; MSQ="$(sha 0 8)"
 NOW=2000000000
+# The queue clause's reads: runs queued since an hour before NOW (recent) and those queued before it (old).
+CUT="$(jq -rn --argjson n "$NOW" '$n - 3600 | strftime("%Y-%m-%dT%H:%M:%SZ")')"
+recentq(){ printf 'repos/%s/actions/runs?status=queued&created=%%3E%%3D%s%s&per_page=1' "$1" "$CUT" "${2:+&head_sha=$2}"; }
+oldq(){ printf 'repos/%s/actions/runs?status=queued&created=%%3C%s&per_page=1' "$1" "$CUT"; }
 SWITCH='{"enabled":true,"testAhead":true,"depth":2,"workflows":["tests.yml"],"accounts":["helper"],"reuse_inputs":[".github/workflows/*","tools/ci-reuse-green-tree.sh"]}'
 WF_YAML='name: tests
 on:
@@ -119,9 +123,11 @@ world(){ # main at T, PR1 (#1) at H1 holding T, PR2 (#2) at H2, both by helper, 
   put POST graphql_1 '{"data":{"repository":{"pullRequest":{"closingIssuesReferences":{"totalCount":0,"nodes":[]}}}}}'
   put POST graphql_2 '{"data":{"repository":{"pullRequest":{"closingIssuesReferences":{"totalCount":0,"nodes":[]}}}}}'
   put GET "orgs/acme/repos?sort=pushed&per_page=5" '[{"full_name":"acme/widget"},{"full_name":"acme/other"}]'
-  put GET "repos/acme/widget/actions/runs?status=queued&per_page=1" '{"total_count":0}'
-  put GET "repos/acme/widget/actions/runs?status=queued&head_sha=$H1&per_page=1" '{"total_count":0}'
-  put GET "repos/acme/other/actions/runs?status=queued&per_page=1" '{"total_count":0}'
+  put GET "$(recentq acme/widget)" '{"total_count":0}'
+  put GET "$(recentq acme/widget "$H1")" '{"total_count":0}'
+  put GET "$(recentq acme/other)" '{"total_count":0}'
+  put GET "$(oldq acme/widget)" '{"total_count":0}'
+  put GET "$(oldq acme/other)" '{"total_count":0}'
   workflows_at "$T"
   built "$T" "$H1" "$H2" "$M"
 }
@@ -279,15 +285,23 @@ world; out="$(bash "$MA" tick --repo "$R" --pr 2 --holder-pr 1 --ticket 5 --pid 
 check "#4772 a login gh will not give is unreadable, never a guess" "tick: unreadable api-error user" "$out"; nowrite "an unread login"
 world; put GET "repos/$R/pulls/2/files?per_page=100&page=1" '[{"filename":".github/workflows/tests.yml"}]'; out="$(tick)"
 check "#4772 a pull request touching a reuse input is ineligible, by the one predicate" "tick: off ineligible reuse-input:2" "$out"; nowrite "a reuse input"
-world; put GET "repos/acme/other/actions/runs?status=queued&per_page=1" '{"total_count":2}'; out="$(tick)"
+world; put GET "$(recentq acme/other)" '{"total_count":2}'; out="$(tick)"
 check "#4772 jobs queued in the owner's recently pushed repositories hold the ahead run back" "tick: off ineligible queue:both" "$out"; nowrite "jobs queued"
 # The holder's own run, queued at the head the line waits on, is not a reason to hold back.
-world; put GET "repos/$R/actions/runs?status=queued&per_page=1" '{"total_count":2}'
-put GET "repos/$R/actions/runs?status=queued&head_sha=$H1&per_page=1" '{"total_count":2}'
+world; put GET "$(recentq "$R")" '{"total_count":2}'
+put GET "$(recentq "$R" "$H1")" '{"total_count":2}'
 check "#4772 runs queued at the holder's head are left out of the queue" "tick: running run=501" "$(tick)"
-world; put GET "repos/$R/actions/runs?status=queued&per_page=1" '{"total_count":3}'
-put GET "repos/$R/actions/runs?status=queued&head_sha=$H1&per_page=1" '{"total_count":2}'
+world; put GET "$(recentq "$R")" '{"total_count":3}'
+put GET "$(recentq "$R" "$H1")" '{"total_count":2}'
 check "#4772 and any other queued run still holds it back" "tick: off ineligible queue:both" "$(tick)"
+# GitHub can leave a run queued for ever with no job in it, so a run queued over an hour ago is not load.
+world; put GET "$(oldq "$R")" '{"total_count":6}'; put GET "$(oldq acme/other)" '{"total_count":3}'; out="$(tick)"
+check "#5069 runs queued over an hour ago do not hold the ahead run back" "tick: running run=501" "$out"
+check "#5069 and how many were left out is said, so a stuck run stays visible" "9 runs queued before $CUT" "$(cat "$WORKDIR/stderr")"
+world; put GET "$(oldq acme/other)" '{"total_count":9}'; put GET "$(recentq acme/other)" '{"total_count":1}'; out="$(tick)"
+check "#5069 a recent queued run still holds it back, and the old ones are named beside it" "tick: off ineligible queue:both all=queue:both stale-queued=9" "$out"
+world; status GET "$(oldq acme/other)" 502; out="$(tick)"
+check "#5069 a count of old runs GitHub did not give is unreadable, never a zero" "tick: unreadable api-error queued runs of acme/other" "$out"
 world; put GET "repos/$R/pulls/1" "$(pull 1 "$H1" helper main Bot)"; out="$(tick)"
 check "#4772 a bot's pull request never enters a tree" "tick: off ineligible bot:1" "$out"; nowrite "a bot"
 world; put POST graphql_2 '{"data":{"repository":{"pullRequest":{"closingIssuesReferences":{"totalCount":1,"nodes":[{"title":"Match the settled design"}]}}}}}'; out="$(tick)"
