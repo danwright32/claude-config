@@ -310,9 +310,10 @@
 # each: the tree built, its run and link, a cancel (main moved by a merge outside the line, or a new
 # head), a decline with its reason, or a red run with its failed job, which is said here and noted in
 # the issue spool, never on either pull request, and changes nothing about its place in line. Once it
-# takes the turn it asks at-turn: a passed test has it updated at once (no wait for main to settle),
-# one still running is waited on for no longer than the repository's recent check runs took (or 30
-# minutes unmeasured), and anything else lets its own run decide. Once the updated head's runs have
+# takes the turn it asks at-turn: a passed test has it updated once its tree's reuse record is stored
+# (no wait for main to settle), one still running is waited on for no longer than the repository's
+# recent ahead runs took plus a margin for that record (see ahead_bound_of), and anything else lets
+# its own run decide. Once the updated head's runs have
 # finished it asks after-update whether they stood on the ahead test; a predicted hit that ran in
 # full writes the breaker at once and is noted. The merge itself is the same squash of the updated
 # head as any other, so a closing keyword acts as it always did.

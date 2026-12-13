@@ -237,8 +237,12 @@
 #
 # AT-TURN, run once PR2 takes the turn. Main is as predicted when its tip's tree is PR1's head's tree
 # (PR1's squash); anything else, or a new head on PR2, cancels the run and deletes the branch.
-#   Answer:  at-turn: passed run=<id> url=<url> sha=<main> calls=<n>   (update at once, for that main)
-#   or:      at-turn: running run=<id> elapsed=<s> url=<url> calls=<n>   (worth waiting on, bounded)
+#   Answer:  at-turn: passed run=<id> url=<url> sha=<main> record=<yes|no|unread> tree=<tree|none> calls=<n>
+#            (update for that main once the reuse record of the tree the update will make is stored)
+#   or:      at-turn: running run=<id> elapsed=<s> took=<s|none|unread> url=<url> calls=<n>   (worth waiting on, bounded)
+#   took is how long the repository's recent ahead runs took (see ahead_took), and record whether a
+#   live artifact named green-tree-<tree> is there for the tree of the merge commit the line made
+#   (see record_state).
 #   or:      at-turn: failed run=<id> url=<url> calls=<n> job=<name>      (PR2's own real run decides)
 #   or:      at-turn: canceled <outside-move sha=<tip>|new-head-2 sha=<head>|run-canceled|no-run> calls=<n>
 #   or:      at-turn: none calls=<n>   or   at-turn: unreadable <what> calls=<n>
@@ -1553,6 +1557,50 @@ advance(){   # advance <repo> <h>
   esac
 }
 
+# How long the repository's recent ahead runs took, each from created to last updated, so a wait for
+# a runner counts as it does in elapsed: the longest of the last 30 that passed on their first
+# attempt on a branch under merge-line/, over the workflows the entry names. A re-run is left out,
+# since it can finish hours after it was created. Read once a tree and kept in its entry, but never
+# kept while unread. Sets a_took to seconds, none when no such run is listed, or unread.
+ahead_took(){   # ahead_took <repo> <h>
+  local e wf t longest=""
+  e="$(entry_get "$2")"
+  a_took="$(printf '%s' "$e" | jq -r '.took // empty' 2>/dev/null)"
+  case "$a_took" in none|[0-9]*) return 0 ;; esac
+  for wf in $(printf '%s' "$e" | jq -r '.workflows[]?'); do
+    api "repos/$1/actions/workflows/$wf/runs?event=workflow_dispatch&status=success&per_page=30" || { a_took=unread; return 0; }
+    t="$(printf '%s' "$ans" | jq -r 'if (.workflow_runs | type) != "array" then error("no list of runs") else
+      [.workflow_runs[] | select(((.head_branch // "") | startswith("merge-line/")) and ((.run_attempt // 1) == 1)
+        and ((.created_at | type) == "string") and ((.updated_at | type) == "string"))
+        | (.updated_at | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601) - (.created_at | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601)]
+      | max // "none" end' 2>/dev/null)" || { a_took=unread; return 0; }
+    case "$t" in
+      none) ;;
+      ''|*[!0-9]*) a_took=unread; return 0 ;;
+      *) { [ -n "$longest" ] && [ "$longest" -ge "$t" ]; } || longest="$t" ;;
+    esac
+  done
+  a_took="${longest:-none}"
+  entry_set "$2" '.took = $t' --arg t "$a_took"
+}
+# Whether the tree the update will make has a reuse record: a live artifact named green-tree-<tree>,
+# the name tools/ci-reuse-green-tree.sh looks one up by, whichever run uploaded it (the ahead run
+# itself, or in some repositories a workflow of its own that runs once the ahead run has ended). That
+# tree is the merge commit the line made, as at-turn has found main to be as predicted. Sets a_rec to
+# yes, no or unread, and a_tree to the tree or none.
+record_state(){   # record_state <repo> <h>
+  local msha
+  a_rec=unread; a_tree=none
+  msha="$(entry_get "$2" | jq -r '.merge_sha // ""' 2>/dev/null)"
+  is_sha "$msha" || return 0
+  api "repos/$1/git/commits/$msha" || return 0
+  a_tree="$(printf '%s' "$ans" | jq -r '.tree.sha // empty' 2>/dev/null)"
+  is_sha "$a_tree" || { a_tree=none; return 0; }
+  api "repos/$1/actions/artifacts?name=green-tree-$a_tree&per_page=20" || return 0
+  a_rec="$(printf '%s' "$ans" | jq -r --arg n "green-tree-$a_tree" \
+    'if (.artifacts | type) != "array" then "unread" elif any(.artifacts[]; .name == $n and .expired == false) then "yes" else "no" end' 2>/dev/null)"
+  case "$a_rec" in yes|no) ;; *) a_rec=unread ;; esac
+}
 cmd_at_turn(){
   local repo="" pr="" h e t_tip t_h1 head
   now=""
@@ -1598,8 +1646,8 @@ cmd_at_turn(){
   entry_set "$h" '.squash = $t' --arg t "$tip"
   runs_state "$repo" "$h"
   case "$a_word" in
-    passed) say_as at-turn "passed run=$a_run url=$a_url sha=$tip" ;;
-    running) say_as at-turn "running run=$a_run elapsed=$(( now - ${a_since:-$now} )) url=$a_url" ;;
+    passed) record_state "$repo" "$h"; say_as at-turn "passed run=$a_run url=$a_url sha=$tip record=$a_rec tree=$a_tree" ;;
+    running) ahead_took "$repo" "$h"; say_as at-turn "running run=$a_run elapsed=$(( now - ${a_since:-$now} )) took=$a_took url=$a_url" ;;
     failed) printf 'at-turn: failed run=%s url=%s calls=%s job=%s\n' "$a_run" "$a_url" "$calls" "${a_job//$'\n'/ }"; exit 0 ;;
     canceled) say_as at-turn "canceled run-canceled" ;;
     *) cancel_entry "$repo" "$h" canceled "no-run" at-turn; say_as at-turn "canceled no-run" ;;
