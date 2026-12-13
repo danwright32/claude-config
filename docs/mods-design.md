@@ -10411,8 +10411,8 @@ What this part leaves open, each for the phase named:
 - A job of an exempt pairing handed to a builder had no dispatch of its own here; #4331 adds
   the `pairing` route ("Every route a builder starts under" above).
 - The two reviews, one month and three months after the guard refuses everywhere, are rows on
-  Dan's list made when #4185 ships, by the main session once it merges (`/check-later`). Each
-  Mac runs the command above with `--since` set to the day that shipped.
+  Dan's list for 2027-01-12 and 2027-03-12, made with `/check-later` once #4185 shipped on
+  2026-12-12. Each Mac runs the command above with `--since` set to 2026-12-12.
 
 ### What was measured of the reviews
 
@@ -12909,8 +12909,9 @@ in the issue.
   one `switched-off` line is written and one line said to Dan, once a session and before any
   call is let through by it, the watcher goes on writing what it would have held, and the weekly
   review counts the session starts it was set in. It names no session.
-- **The baseline.** `hooks/baseline.ts` `seeded` runs once on each Mac, at the first session
-  start after the mod arrives, ahead of the slower start work. It looks in every folder a
+- **The baseline.** `hooks/baseline.ts` `seeded` runs on each Mac at the first session
+  start after the mod arrives, ahead of the slower start work, and again at a later start only
+  where its record names an older rule or owes a place (below). It looks in every folder a
   `loaded` line names, every project of `~/.claude/projects.local.txt` and the folder the
   session started in, and gives a pass of kind `predates-guard` to every local branch with
   commits its default branch lacks whose tip was committed in the 14 days before the seeding,
@@ -13008,7 +13009,7 @@ in the issue.
   pass is a lasting one, which the clearing out of old passes leaves alone until it has ended.
   Dan chose on 2026-12-12 (issue #5051, his pick at 3:58 PM ET) to end those passes and to have
   any later change to the rule apply itself. The rule now has a number, `BASELINE_RULE` in
-  `hooks/baseline.ts` (2 today; the rule before the number counts as older than any number),
+  `hooks/baseline.ts` (the rule before the number counts as older than any number),
   and whoever changes which branches get a pass raises it. The record under `baseline:seeded`
   stays `v: 1` and gains `rule`, the number it was seeded under, `read`, the main working tree
   of each repository whose branches were read, `unread`, each repository or checkout that could
