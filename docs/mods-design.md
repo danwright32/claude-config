@@ -10410,8 +10410,8 @@ What this part leaves open, each for the phase named:
 
 - A job of an exempt pairing handed to a builder had no dispatch of its own here; #4331 adds
   the `pairing` route ("Every route a builder starts under" above).
-- The two reviews, one month and three months after the guard refuses everywhere, are rows on
-  Dan's list made when #4185 ships, by the main session once it merges (`/check-later`). Each
+- The two reviews come one month and three months after the guard refuses everywhere. #4185
+  shipped that on 2026-12-12, so they fall due on 2027-01-12 and 2027-03-12 (`/check-later`). Each
   Mac runs the command above with `--since` set to the day that shipped.
 
 ### What was measured of the reviews
