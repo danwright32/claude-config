@@ -1858,8 +1858,7 @@ if log:
                    # A control, which this suite holds to read PAST its ceiling. Read by
                    # tools/gate-cost-rows.py, which holds such a row past its limit over main's
                    # runs rather than within it (#4370). No bar, bracket or colon, as above.
-                   + ("; held past this ceiling, a control" if os.environ.get("SLACK_GATE_COST_HELD_PAST") == "1" else "")
-                   + ("; judged from the folder %s" % COST_CWD if COST_CWD != "/" else "")))
+                   + ("; held past this ceiling, a control" if os.environ.get("SLACK_GATE_COST_HELD_PAST") == "1" else "")))
 if unfit:
     print("%d of the %d samples of this measurement from %s, so the least of them (%s) is not the cost this limit is for: %s"
           % (len(unfit), len(ratios),
@@ -3174,9 +3173,9 @@ PY
   own_warm="$(mktemp -d "$T/warm.XXXXXX")"
   cost="$(SLACK_GATE_COST_LABEL=own-suite SLACK_GATE_COST_SAMPLES=3 SLACK_GATE_CACHE_DIR="$own_warm" env -u SLACK_GATE_TICK_BUDGET -u HOOK_TESTS_RUNNING python3 -B "$T/cost.py" "$HOOK" "$CS" "$own_ceiling" --line "bash $DIR/test-slack-drafts-only-gate.sh" 2>&1)"
   check "the command that starts this suite is judged within $own_ceiling units of the yardstick on $(uname -s) (#3255)" "$cost"
-  # These three are judged from /, where the gate does not follow the suite into what it names; a
-  # session in the checkout pays about six times as much (#4991). SLACK_GATE_COST_CWD moves a case's
-  # folder, and a stand in for the gate shows it arrives.
+  # The own suite cases are judged from /, where the gate does not follow the suite into what it
+  # names; a session in the checkout pays about six times as much (#4991). SLACK_GATE_COST_CWD
+  # moves a case's folder, and a stand in for the gate shows it arrives.
   printf '#!/bin/bash\ncat > "%s"\n' "$T/cwd-payload.json" > "$T/cwd-hook.sh"
   SLACK_GATE_COST_CWD="$(dirname "$CS")" SLACK_GATE_COST_ATTEMPTS=1 env -u SLACK_GATE_COST_LOG -u SLACK_GATE_CACHE_DIR \
     python3 -B "$T/cost.py" "$T/cwd-hook.sh" "$CS" 1000 --line "bash x.sh" > /dev/null 2>&1

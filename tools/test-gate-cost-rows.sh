@@ -262,13 +262,29 @@ check "#4991 the same judgement on a runner twice as slow has the same share, so
 printf '%s\n' "${YARD_NOTE/13.200 s/26.400 s}" > "$WORK/yard-dear.txt"
 out="$(python3 -B "$TOOL" shares "$WORK/yard-dear.txt" 2>&1)"
 check "#4991 a judgement twice as dear on the same runner has twice the share" "$([ "$out" = "$(printf 'budget-test-pr-review\t1.000\twithin')" ] && echo ok || echo "$out")"
-# A yardstick that cannot place a limit gives no share, never one of zero or of the raw seconds.
+# A yardstick that cannot place a limit gives no share, never one of zero or of the raw seconds, and
+# shares exits 4 naming it, so the walk over main's runs says the reader failed on that run rather
+# than reading it as a run with one row fewer. The two notes below are what the scripts suite
+# prints when its samples' median took no time and when it timed none.
 printf '%s\n' "${YARD_NOTE/yardstick 8 wall samples/yardstick 7 wall samples}" > "$WORK/yard-count.txt"
-out="$(python3 -B "$TOOL" shares "$WORK/yard-count.txt" 2>&1)"
-check "#4991 a note whose sample count is not the samples it lists gives no share, and says why" "$([[ "$out" != *"budget-test-pr-review"$'\t'* ]] && [[ "$out" == *"budget-test-pr-review"*"says 7 yardstick samples and lists 8"* ]] && echo ok || echo "$out")"
-printf '%s\n' "${YARD_NOTE/0.2300, 0.2400, 0.2500, 0.2400, 0.2600, 0.2400, 0.2300, 0.2500/0.0000, 0.0000, 0.0000, 0.0000, 0.0000, 0.0000, 0.0000, 0.0000}" > "$WORK/yard-zero.txt"
-out="$(python3 -B "$TOOL" shares "$WORK/yard-zero.txt" 2>&1)"
-check "#4991 a note whose median sample took no time gives no share, and says why" "$([[ "$out" != *"budget-test-pr-review"$'\t'* ]] && [[ "$out" == *"budget-test-pr-review"*"no time"* ]] && echo ok || echo "$out")"
+out="$(python3 -B "$TOOL" shares "$WORK/yard-count.txt" 2>&1)"; rc=$?
+check "#4991 a note whose sample count is not the samples it lists gives no share, says why and exits 4" "$([ "$rc" = 4 ] && [[ "$out" != *"budget-test-pr-review"$'\t'* ]] && [[ "$out" == *"budget-test-pr-review"*"says 7 yardstick samples and lists 8"* ]] && echo ok || echo "exit $rc: $out")"
+YARD_ZERO="${YARD_NOTE/0.2300, 0.2400, 0.2500, 0.2400, 0.2600, 0.2400, 0.2300, 0.2500/0.0000, 0.0000, 0.0000, 0.0000, 0.0000, 0.0000, 0.0000, 0.0000}"
+printf '%s\n' "${YARD_ZERO/so 50 percent/so no percent}" > "$WORK/yard-zero.txt"
+out="$(python3 -B "$TOOL" shares "$WORK/yard-zero.txt" 2>&1)"; rc=$?
+check "#4991 a note whose median sample took no time, as the suite prints it, gives no share, says why and exits 4" "$([ "$rc" = 4 ] && [[ "$out" != *"budget-test-pr-review"$'\t'* ]] && [[ "$out" == *"budget-test-pr-review"*"no time"* ]] && echo ok || echo "exit $rc: $out")"
+YARD_NONE="${YARD_NOTE/yardstick 8 wall samples 0.2300, 0.2400, 0.2500, 0.2400, 0.2600, 0.2400, 0.2300, 0.2500/yardstick 0 wall samples none}"
+printf '%s\n' "${YARD_NONE/so 50 percent/so no percent}" > "$WORK/yard-none.txt"
+out="$(python3 -B "$TOOL" shares "$WORK/yard-none.txt" 2>&1)"; rc=$?
+check "#4991 a note that timed no yardstick sample, as the suite prints it, gives no share, says why and exits 4" "$([ "$rc" = 4 ] && [[ "$out" != *"budget-test-pr-review"$'\t'* ]] && [[ "$out" == *"budget-test-pr-review"*"no time"* ]] && echo ok || echo "exit $rc: $out")"
+# A budget note the reader cannot read at all fails the same way and is still handed on whole, so
+# it never vanishes from a run.
+YARD_ODD="${YARD_NOTE/so 50 percent/so most of the budget}"
+printf '%s\n' "$YARD_ODD" > "$WORK/yard-odd.txt"
+out="$(python3 -B "$TOOL" shares "$WORK/yard-odd.txt" 2>&1)"; rc=$?
+check "#4991 a budget note the reader cannot read gives no share, names the note and exits 4" "$([ "$rc" = 4 ] && [[ "$out" == *"budget-test-pr-review"*"cannot be read"* ]] && [[ "$out" != *"holds no drafts gate cost line"* ]] && echo ok || echo "exit $rc: $out")"
+out="$(python3 -B "$TOOL" keep "$WORK/yard-odd.txt" 2>&1)"; rc=$?
+check "#4991 keep hands on a budget note it cannot read, whole, for the walk to fail on" "$([ "$rc" = 0 ] && [ "$out" = "$YARD_ODD" ] && echo ok || echo "exit $rc: $out")"
 out="$(python3 -B "$TOOL" keep "$WORK/yard-note.txt" 2>&1)"
 check "#4991 keep hands on the budget note with its yardstick whole" "$([ "$out" = "$YARD_NOTE" ] && echo ok || echo "printed: $out")"
 printf '%s\n' "$LONG_OLD" > "$WORK/long-old.txt"

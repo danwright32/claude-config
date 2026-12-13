@@ -79,7 +79,9 @@ holding none, a code of its own so that a crash, which Python exits 1 on, is nev
 prints, for one run, each row's first reading over the limit that run was held to, to three places,
 and which way it is held, one row a line ("case<TAB>share<TAB>within|past"); a row whose cache was
 never filled (its first reading is of another case) has "unfilled" for its share, and a row
-printed twice in the run or one with no limit has no line. The main suite's cost lines, where its
+printed twice in the run or one with no limit has no line. A budget note it cannot read, or whose
+yardstick cannot place a limit, has no line either, is named on stderr, and makes it exit 4 once
+the other rows are printed. The main suite's cost lines, where its
 log shows them, stand in for its two notes, never for another suite's note. judge holds every row
 to THE ONE RULE (#4370, #4619) over lines of "run<TAB>case<TAB>share<TAB>within|past", newest run
 first, a run with no row at all being its name alone on a line: the middle share of the newest
@@ -111,7 +113,10 @@ COSTS_NOTE = re.compile(r"drafts gate costs on \S+[^:]*: (.*) \(#3170\)$")
 ENTRY = re.compile(r"^([a-z][a-z-]*) (" + NUM + r") \((.*)\)$")
 MARK = "cost measured (#2918): "
 BUDGET_NOTE = re.compile(r"drafts gate budget on \S+, judging bash (\S+): (" + NUM + r") s of the ([0-9]+) second budget \([0-9]+ percent\), " + NUM + r" s of processor time"
-                         r"(?:; yardstick ([0-9]+) wall samples (" + LIST + r"|" + NUM + r"), at (" + NUM + r") s a sample on the personal MacBook, so [0-9]+ percent of the budget there)? \(#4328\)$")
+                         r"(?:; yardstick ([0-9]+) wall samples (" + LIST + r"|" + NUM + r"|none), at (" + NUM + r") s a sample on the personal MacBook, so (?:[0-9]+|no) percent of the budget there)? \(#4328\)$")
+# Any budget note at all, so one BUDGET_NOTE cannot read is a fault named on that run, never a row
+# that is silently missing from it.
+BUDGET_ANY = re.compile(r"drafts gate budget on \S+, judging bash (\S+):|drafts gate budget on ")
 LONG_NOTE = re.compile(r"long lines \(#4427\): sh_binds_outside (" + NUM + r") s against " + NUM + r" s cutting and asking(?:, limit (" + NUM + r") s)?; sh_binds (" + NUM + r") s against " + NUM + r" s searching(?:, limit (" + NUM + r") s)?(?:; .*)?$")
 
 # THE ONE RULE (#4370, #4619). Every row is read the way #3863 first read the cold one: each run's
@@ -251,17 +256,22 @@ def budget_yardstick(case, wall, budget, count, listed, mac):
     MacBook. A runner twice as slow doubles both, so the share is what the same work would take of
     the budget on that Mac. A yardstick that cannot place a limit gives the row no limit, so no
     share, and says why in "fault"."""
-    ys = [float(x) for x in nums(listed)]
+    ys = [] if listed == "none" else [float(x) for x in nums(listed)]
     fault = ""
     if int(count) != len(ys):
         fault = "says %s yardstick samples and lists %d" % (count, len(ys))
-    elif not (statistics.median(ys) > 0 and float(mac) > 0):
+    elif not (ys and statistics.median(ys) > 0 and float(mac) > 0):
         fault = "its median yardstick sample or the MacBook's took no time, so no limit can be placed"
     if fault:
-        rec = figure(case, wall, "-")
-        rec["fault"] = "%s: %s" % (case, fault)
-        return rec
+        return faulted(case, wall, fault)
     return figure(case, "%.3f" % (float(wall) / statistics.median(ys)), "%.3f" % (float(budget) / float(mac)))
+
+
+def faulted(case, reading, fault):
+    """A record with no limit, so no share, carrying why: shares exits 4 on a run holding one."""
+    rec = figure(case, reading, "-")
+    rec["fault"] = "%s: %s" % (case, fault)
+    return rec
 
 
 def other_suites(raw):
@@ -274,6 +284,11 @@ def other_suites(raw):
             # A note from before #4991: wall seconds of the budget, read as they always were.
             return [figure(case, m.group(2), m.group(3))]
         return [budget_yardstick(case, *m.group(2, 3, 4, 5, 6))]
+    m = BUDGET_ANY.search(raw)
+    if m:
+        name = os.path.basename(m.group(1) or "")
+        case = "budget-" + (name[:-3] if name.endswith(".sh") else name) if name else "budget"
+        return [faulted(case, "-", "this budget note cannot be read: ..." + raw.rstrip()[-160:])]
     m = LONG_NOTE.search(raw.rstrip())
     if m:
         return [figure("long-lines-outside", m.group(1), m.group(2)), figure("long-lines-binds", m.group(3), m.group(4))]
@@ -555,7 +570,9 @@ def shares(path):
         return 1
     for case in sorted(got):
         print("%s\t%s\t%s" % (case, got[case][0], got[case][1]))
-    return 0
+    # A record the reader could not place a limit for (#4991) fails the run's reading, so the walk
+    # over main's runs names it rather than reading the run as one with a row fewer.
+    return 4 if any(r.get("fault") for r in run_records(text)) else 0
 
 
 def line(case, held):

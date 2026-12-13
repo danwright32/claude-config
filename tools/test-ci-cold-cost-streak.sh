@@ -475,6 +475,13 @@ readings speeds 80.0 "${HEALTHY[@]}"
 for n in 1 3 5 7 9; do yard_row speeds "$n" 16.500 "0.3000, 0.3000, 0.3000, 0.3000, 0.3000, 0.3000, 0.3000, 0.3000"; done
 for n in 2 4 6 8; do yard_row speeds "$n" 5.500 "0.1000, 0.1000, 0.1000, 0.1000, 0.1000, 0.1000, 0.1000, 0.1000"; done
 drifted "#4991 nine runs of the same judgement, five on runners three times as slow, are green at 0.500 once each is read against its yardstick" green "every one of the drafts gate's 2 cost rows was within its line*budget-test-pr-review 0.500 (line $budget_line)*" speeds
+# A budget note whose yardstick timed nothing, as the scripts suite prints it, in the newest tree:
+# the reader fails on that tree and the walk says so, never green with one row fewer.
+make_case nothing-timed "$(rep M 9)"
+readings nothing-timed 80.0 "${HEALTHY[@]}"
+row nothing-timed 1 '2026-12-13T04:31:51.1413696Z           note: drafts gate budget on Linux, judging bash payload/hooks/test-pr-review.sh: 5.500 s of the 11 second budget (50 percent), 5.100 s of processor time; yardstick 0 wall samples none, at 0.0950 s a sample on the personal MacBook, so no percent of the budget there (#4328)'
+for n in 2 3 4 5 6 7 8 9; do yard_row nothing-timed "$n" 5.500 "0.1000, 0.1000, 0.1000, 0.1000, 0.1000, 0.1000, 0.1000, 0.1000"; done
+drifted "#4991 a tree whose budget note timed no yardstick is one the reader failed on, so the second check is not green" unmeasured "*the reader failed on its lines*budget-test-pr-review*" nothing-timed
 
 # SHORT OF ROOM (#4970): a row whose middle leaves under 5 percent of room against its line is
 # named in a warning of its own in the step's log, by tools/gate-cost-rows.py room. It is a report:

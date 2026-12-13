@@ -10220,7 +10220,10 @@ after, and prints them with the seconds a sample takes on the personal MacBook. 
 judgement's seconds over the median sample, held to the 11 seconds over the MacBook's sample, so
 a runner that is slower or busier moves both sides alike and the share is what the same work would
 take of the budget on that Mac. A note printed before the yardstick is read as raw seconds of the
-budget, as it always was, so a window of nine can hold both kinds of reading. The cold row's line is 0.958, refit on 2026-12-10 from the nine
+budget, as it always was, so a window of nine can hold both kinds of reading. A budget note whose
+yardstick cannot place a limit (no samples, a median of no time) or that the reader cannot read at
+all makes `gate-cost-rows.py shares` exit 4 naming it, so the walk names that run as one the
+reader failed on, never as a run with one row fewer. The cold row's line is 0.958, refit on 2026-12-10 from the nine
 main runs that turned main red (#4870). Since #4870 the cold row reads the reference commit's copy
 of `tests/test-claude-sync.sh` (the reference gate, below), so its share moves only when the gate's
 own code does, never with an edit to `claude-sync`, its libs, the suite or a program the suite

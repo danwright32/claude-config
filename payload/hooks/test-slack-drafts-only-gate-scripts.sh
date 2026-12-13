@@ -1151,11 +1151,10 @@ PR_REVIEW_STEPS=110000
 # MacBook, the machine the 11 second budget is set for (#4991). The note times 4 samples before
 # the judgement and 4 after, as the judgement is timed, and the walk over main's runs reads the
 # judgement's seconds over their median against the budget over this figure: the share of the
-# budget the same work would take on that Mac, whatever the runner's speed or load. Measured
-# 2026-12-13 at 12:27 AM ET at a load average of 13: 20 samples, median 0.0953 s, least 0.0945 s;
-# the same workload's processor seconds read 0.095 on 2026-11-15. Measure it again on that Mac if
-# the workload changes (L316).
-BUDGET_YARD_MAC=0.0950
+# budget the same work would take on that Mac, whatever the runner's speed or load. It is the
+# median of `python3 -B lib/gate-yardstick.py 20` on that Mac, the same median the note takes;
+# measure it again there whenever the workload changes (L316).
+BUDGET_YARD_MAC=0.0953
 budget_s="$(sed -n 's/^BUDGET_SECONDS = \([0-9][0-9]*\)$/\1/p' "$DIR/slack_drafts_only_gate.py")"
 case "$budget_s" in
   [1-9]*) budget_said=ok ;;
@@ -1231,17 +1230,20 @@ for sw_suite in hooks/test-context-size-notice.sh hooks/test-pr-review.sh hooks/
           "$sw_pre$sw_suite" "$budget_ticks" "$PR_REVIEW_STEPS" \
           "$(awk -v s="$budget_ticks" -v b="$PR_REVIEW_STEPS" 'BEGIN { printf "%.0f", 100 * s / b }')"
         budget_wall="$(awk -v a="$budget_began" -v b="$budget_ended" 'BEGIN { printf "%.3f", b - a }')"
+        # Only the samples go in the note, "none" where none was timed, and "no percent" where no
+        # share can be worked out: tools/gate-cost-rows.py reads both as a fault and fails that run.
         budget_samples="$(printf '%s\n' "$budget_yard" | grep -E '^[0-9]+\.[0-9]+$' | paste -s -d, - | sed 's/,/, /g')"
-        budget_mac_share="$(printf '%s\n' "$budget_yard" | python3 -c '
+        budget_mac_share="$(printf '%s\n' "$budget_yard" | grep -E '^[0-9]+\.[0-9]+$' | python3 -c '
 import statistics, sys
 ys = [float(x) for x in sys.stdin.read().split()]
 wall, budget, mac = (float(a) for a in sys.argv[1:])
 print("%.0f" % (100 * (wall / statistics.median(ys)) / (budget / mac)) if ys and statistics.median(ys) > 0 else "no")
-' "$budget_wall" "$budget_s" "$BUDGET_YARD_MAC" 2>&1)"
+' "$budget_wall" "$budget_s" "$BUDGET_YARD_MAC" 2> "$T/budget-share.err")"
+        case "$budget_mac_share" in [0-9]*) ;; *) budget_mac_share=no ;; esac
         budget_note="$(printf 'drafts gate budget on %s, judging bash %s: %s s of the %s second budget (%s percent), %s s of processor time; yardstick %s wall samples %s, at %s s a sample on the personal MacBook, so %s percent of the budget there (#4328)' \
           "$(uname -s)" "$sw_pre$sw_suite" "$budget_wall" "$budget_s" \
           "$(awk -v s="$budget_wall" -v b="$budget_s" 'BEGIN { printf "%.0f", 100 * s / b }')" "$budget_cpu" \
-          "$(printf '%s\n' "$budget_yard" | grep -c -E '^[0-9]+\.[0-9]+$')" "$budget_samples" "$BUDGET_YARD_MAC" "$budget_mac_share")"
+          "$(printf '%s\n' "$budget_yard" | grep -c -E '^[0-9]+\.[0-9]+$')" "${budget_samples:-none}" "$BUDGET_YARD_MAC" "$budget_mac_share")"
         printf 'SUITE-NOTE %s\n' "$budget_note"
         budget_said=ok
         # The walk over main's runs reads this note through tools/gate-cost-rows.py (#4370), so the
