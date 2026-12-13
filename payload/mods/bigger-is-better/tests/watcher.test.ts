@@ -2,9 +2,10 @@ import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
 import { SMALL_EDIT_TEST_BAR, tidy } from '../hooks/passes.ts'
 import { STORE_VERSIONS_SINCE } from '../hooks/versions.ts'
-import { MERGE_ASK_AGAIN_MS, behind, pathsOf } from '../hooks/watcher.ts'
+import { MERGE_ASK_AGAIN_MS, SESSION_END_HOLD_MS, SESSION_END_KEPT_MS, TURN_END_HOLD_MS, TURN_END_KEPT_MS, behind, pathsOf, sessionEndLimit, turnEndLimit } from '../hooks/watcher.ts'
 import { TWO } from './fixtures.ts'
-import { APP, KIT, OLD_RELEASE, T0, answered, onBranch, start, treeWorld, type R, type T$, type TW } from './world.ts'
+import { API_MERGE_FIXTURES } from './mod-kit/tests/api-merge-fixtures.ts'
+import { APP, KIT, OLD_RELEASE, REFUSAL_OFF, T0, answered, onBranch, start, treeWorld, type R, type T$, type TW } from './world.ts'
 
 const CLAIM = 'mcp__bigger-is-better__claim'
 const COVER = 'mcp__bigger-is-better__cover'
@@ -17,9 +18,11 @@ const SMALL = { reason: 'small mechanical edit', why: 'renaming one helper in tw
 const DOCS = { ...SMALL, reason: 'notes or docs only', why: 'two typos in the guide' }
 
 const app = async ($: T$, on: Parameters<typeof treeWorld>[1], branch = '12-faster-report', issues = [12]) => {
-  const w = treeWorld($, on)
+  const w = treeWorld($, on, REFUSAL_OFF)
   w.trees[APP] = onBranch(branch, issues)
   await start($, w)
+  // The start's line saying the refusal is off is first-change.test.ts's to read.
+  w.logs.length = 0
   return w
 }
 const own = async ($: T$, name: string, input: object) => (await $.tool.call({ tool: name, tool_use_id: 't1', ...input } as never)) as R
@@ -50,6 +53,31 @@ test('the line is written once the call has returned, never on its way', KIT, as
   expect(held(w)).toHaveLength(0)
   expect(w.counts.head).toBe(0)
   await w.clock.settle()
+  expect(held(w)).toHaveLength(1)
+})
+
+test('#4743 R1: a change made while a rebase is in progress is judged under the pass of the branch being rebased, as one on the branch is', KIT, async ($, on) => {
+  const w = await app($, on)
+  await claimed($, w)
+  await edit(w, $)
+  expect(held(w)).toEqual([])
+  // The rebase leaves HEAD holding a commit until it ends.
+  w.trees[APP] = onBranch('x', [], { head: '4f2a9c1d0e\n', rebasing: '12-faster-report', issues: [12] })
+  await edit(w, $, `${APP}/src/conflict.ts`)
+  expect(held(w)).toEqual([])
+  w.trees[APP] = onBranch('12-faster-report', [12])
+  await edit(w, $, `${APP}/src/after.ts`)
+  expect(held(w)).toEqual([])
+})
+
+test('#4743 R5: a change in a checkout on no branch is judged for that checkout, and under an exemption kept for it', KIT, async ($, on) => {
+  const w = await app($, on)
+  const SIDE = `${APP}/.claude/worktrees/side`
+  w.trees[SIDE] = onBranch('x', [], { head: '4f2a9c1d0e\n', gitdir: `${APP}/.git/worktrees/side` })
+  await edit(w, $, `${SIDE}/src/report.ts`)
+  expect(held(w).map(l => [l.subject, l.why])).toEqual([[`tree:${SIDE}`, 'no-pass']])
+  expect((await own($, EXEMPT, { ...SMALL, path: `${SIDE}/src/report.ts` })).deny).toBeUndefined()
+  await edit(w, $, `${SIDE}/src/other.ts`)
   expect(held(w)).toHaveLength(1)
 })
 
@@ -315,6 +343,27 @@ test('a merge ends the claim on the branch that merged, through the merge helper
   expect(held(w)[0]).toMatchObject({ why: 'pass-ended' })
 })
 
+test("#4788: a merge sent to a pull request through GitHub's API ends the claim on the branch that merged, and one sent as a GraphQL document, which names no pull request to ask about, ends none and is logged", KIT, async ($, on) => {
+  const w = await app($, on)
+  await claimed($, w)
+  const sent = (why: string): string => {
+    const words = API_MERGE_FIXTURES.find(f => f.why === why)?.words ?? []
+    w.tctl.pipeline[words.join(' ')] = [{ words: [...words] }]
+    return words.join(' ')
+  }
+  w.tctl.prs['34'] = { ...MERGED, closingIssuesReferences: [] }
+  await w.call($, 'Bash', { command: sent('a GraphQL document whose mutation merges a pull request') })
+  expect(lines(w, 'pass-ended')).toEqual([])
+  expect(lines(w, 'merge-unread').at(-1)).toMatchObject({ why: 'no-pull-named', by: 'graphql' })
+  // A call to the same address that sends nothing is no merge to follow.
+  const asked = views(w).length
+  await w.call($, 'Bash', { command: sent('the same address read, not written') })
+  expect(views(w)).toHaveLength(asked)
+  await w.call($, 'Bash', { command: sent('the REST merge of a pull request, its repository in the address') })
+  expect(views(w).at(-1)).toEqual(['gh', 'pr', 'view', '34', '--repo', 'sam/app', '--json', 'number,state,headRefName,closingIssuesReferences'])
+  expect(lines(w, 'pass-ended').map(l => l.subject)).toEqual([`${APP}@12-faster-report`])
+})
+
 test('a pull request still open after its merge command is asked about again at a later command, and ends its pass once merged', KIT, async ($, on) => {
   const w = await app($, on)
   await claimed($, w)
@@ -524,7 +573,7 @@ for (const [name, breakIt, words] of [
       expect(w.logs.filter(l => l.startsWith(`${FAILED}judge an Edit call it watched`))).toHaveLength(n)
     }
     expect(JSON.stringify(lines(w, 'unjudged')[0])).toContain(words)
-    expect(lines(w, 'unjudged')[0]).toMatchObject({ tool: 'Edit', agent: null })
+    expect(lines(w, 'unjudged')[0]).toMatchObject({ tool: 'Edit', call: 'c1', agent: null })
     expect(held(w)).toEqual([])
   })
 
@@ -693,7 +742,7 @@ test('a branch read while one of the guard\'s tools is reading another checkout 
   expect(lines(w, 'unjudged')).toEqual([])
 })
 
-test('a branch whose subject could not be kept at the first try, because a tool kept another checkout\'s meanwhile, is kept at the next, and the other checkout is not asked of git again', KIT, async ($, on) => {
+test('a branch whose subject could not be kept at the first try, because a tool kept another checkout\'s meanwhile, is kept at the next, and the other checkout is still kept', KIT, async ($, on) => {
   const w = await app($, on, 'main', [])
   await answered($, w, 'o1')
   expect((await own($, COVER, { offer: 'o1', issues: [12, 13], path: APP })).deny).toBeUndefined()
@@ -712,9 +761,12 @@ test('a branch whose subject could not be kept at the first try, because a tool 
   await quiet(w)
   expect(asked).toBe(true)
   expect(exempted.deny).toBeUndefined()
-  const branches = w.counts.branch
+  // The other checkout's subject is still kept, so its next change writes nothing: a write would take this.
+  const unwritten = { key: 'subjects', change: (value: unknown) => value }
+  w.ctl.stateWritten = unwritten
   await w.call($, 'Edit', { file_path: '/w/site/index.html', old_string: 'a', new_string: 'b' })
-  expect(w.counts.branch - branches).toBe(0)
+  expect(w.ctl.stateWritten).toBe(unwritten)
+  w.ctl.stateWritten = undefined
   w.tctl.prs['34'] = { ...MERGED, closingIssuesReferences: [{ number: 13 }] }
   await w.call($, 'Bash', { command: 'gh pr merge 34 --squash' })
   expect(lines(w, 'pass-ended').map(l => l.subject).sort()).toEqual([`issue:${APP}#12`, `issue:${APP}#13`])
@@ -734,11 +786,12 @@ test('a merge of a branch this session read no checkout on ends what the pull re
 })
 
 test("a merge run in another folder than the session's is read in that folder's checkout, and the passes of its pull request are ended", KIT, async ($, on) => {
-  const w = treeWorld($, on)
+  const w = treeWorld($, on, REFUSAL_OFF)
   const OTHER = '/w/billing'
   w.trees[APP] = onBranch('main')
   w.trees[OTHER] = onBranch('12-faster-report', [12], { main: OTHER, remote: 'git@github.com:sam/billing.git' })
   await start($, w)
+  w.logs.length = 0
   await answered($, w, 'o1')
   expect((await own($, CLAIM, { offer: 'o1', path: `${OTHER}/src/report.ts` })).deny).toBeUndefined()
   w.tctl.prs['34'] = { ...MERGED, closingIssuesReferences: [] }
@@ -767,11 +820,12 @@ for (const [form, merge, run] of [
   ['the merge helper', ['bash', HELPER, '34', '--repo', 'sam/billing', '--squash', '--delete-branch'], HELPER_RUN],
 ] as const)
   test(`a merge run in another checkout by ${form} is followed by a reading of git status there and in the session's checkout, each judged against its own checkout's pass, and only then is the merged pass ended`, KIT, async ($, on) => {
-    const w = treeWorld($, on)
+    const w = treeWorld($, on, REFUSAL_OFF)
     w.trees[APP] = onBranch('main', [], { status: ' M src/local.ts\n' })
     w.trees[BILLING] = onBranch('12-faster-report', [12], { main: BILLING, remote: 'git@github.com:sam/billing.git', status: OVER_THE_BAR })
     w.tctl.notKnown = ['(', 'gh', 'bash']
     await start($, w)
+    w.logs.length = 0
     expect((await own($, EXEMPT, { ...SMALL, path: `${BILLING}/src/report.ts` })).deny).toBeUndefined()
     w.tctl.prs['34'] = { ...MERGED, closingIssuesReferences: [] }
     const command = `( cd ${BILLING} && ${merge.join(' ')} )`
@@ -858,7 +912,10 @@ test('a new session on the same old Claude Code is told once again, and the firs
   expect(tooOld(w)).toHaveLength(2)
   expect(lines(w, 'too-old').map(l => l.session)).toEqual(['s1', 's2'])
   expect(w.errors()).toHaveLength(2)
-  expect(w.logs).toHaveLength(2)
+  // This world's sessions run with the refusal switched off, and the second one, which no start
+  // was heard for, is told so at its first change.
+  expect(w.logs.filter(l => !l.includes('is switched off for this session'))).toHaveLength(2)
+  expect(w.logs.filter(l => l.includes('is switched off for this session'))).toHaveLength(1)
 })
 
 for (const [release, isOld] of [
@@ -1041,7 +1098,7 @@ test('R28: a reading of one checkout that fails ends neither the reading of the 
   expect(lines(w, 'unseen-change').map(l => [l.subject, l.files])).toEqual([[`${BILLING}@7-other-job`, ['lib/x.ts']]])
   expect(lines(w, 'pass-ended').map(l => l.subject)).toEqual([`issue:${APP}#12`])
   expect(lines(w, 'unjudged')).toHaveLength(1)
-  expect(lines(w, 'unjudged')[0]).toMatchObject({ tool: 'Bash', root: APP })
+  expect(lines(w, 'unjudged')[0]).toMatchObject({ tool: 'Bash', call: 'c1', root: APP })
   const said = w.logs.filter(l => l.startsWith(FAILED))
   expect(said).toHaveLength(1)
   expect(said[0]).toContain(`${FAILED}judge a Bash call it watched in ${APP} (git could not read the status of ${APP}: fatal: index file corrupt)`)
@@ -1065,7 +1122,7 @@ test('R28: a checkout whose branch cannot be read ends neither the reading of th
   await w.call($, 'Bash', { command })
   expect(w.reads.status.map(a => a[3])).toEqual([APP])
   expect(lines(w, 'pass-ended').map(l => l.subject)).toEqual([`issue:${APP}#12`])
-  expect(lines(w, 'unjudged')).toMatchObject([{ tool: 'Bash', root: BILLING }])
+  expect(lines(w, 'unjudged')).toMatchObject([{ tool: 'Bash', call: 'c1', root: BILLING }])
   const said = w.logs.filter(l => l.startsWith(FAILED))
   expect(said).toHaveLength(1)
   expect(said[0]).toContain(`${FAILED}judge a Bash call it watched in ${BILLING} (git could not say which branch ${BILLING} is on`)
@@ -1131,7 +1188,7 @@ test("a command run in a folder mod-kit cannot follow is never read as run in th
   ]
   await w.call($, 'Bash', { command })
   expect(w.reads.status).toEqual([])
-  expect(lines(w, 'unjudged')).toMatchObject([{ tool: 'Bash', why: 'unfollowed-folder', commands: 1 }])
+  expect(lines(w, 'unjudged')).toMatchObject([{ tool: 'Bash', call: 'c1', why: 'unfollowed-folder', commands: 1 }])
   const said = w.logs.filter(l => l.startsWith(FAILED))
   expect(said).toHaveLength(1)
   expect(said[0]).toContain(`${FAILED}judge 1 command of a Bash call it watched (mod-kit could not follow the folder it ran in), so what it changed is not known, and nothing was held`)
@@ -1147,4 +1204,289 @@ test('a merge whose folder mod-kit cannot follow is logged as unread and never r
   expect(lines(w, 'pass-ended')).toEqual([])
   expect(lines(w, 'merge-unread')).toMatchObject([{ why: 'unfollowed-folder', pr: '34' }])
   expect(lines(w, 'unjudged')).toEqual([])
+})
+
+// ---- The end of a turn and of a session ----
+
+type Ends = { session: { end: (e: never) => Promise<unknown> }; turn: { complete: (e: never) => Promise<unknown> } }
+const sessionEnd = ($: T$, reason = 'other') => ($ as unknown as Ends).session.end({ reason, sessionId: 's1', resume: { id: 's1' } } as never)
+const turnEnd = ($: T$, extra: object = {}) => ($ as unknown as Ends).turn.complete({ reason: 'answer', answer: 'done', durationMs: 5, isAborted: false, turnId: 't1', ...extra } as never)
+// A session with nobody at the prompt, or with somebody there.
+const appAt = async ($: T$, on: Parameters<typeof treeWorld>[1], isInteractive: boolean) => {
+  const w = treeWorld($, on, REFUSAL_OFF)
+  w.trees[APP] = onBranch('12-faster-report', [12])
+  on('session.end', ($e, e) => ({ sessionId: (e as { sessionId: string }).sessionId }) as never)
+  on('turn.complete', () => ({ text: 'done' }) as never)
+  await start($, w, isInteractive)
+  w.logs.length = 0
+  return w
+}
+// A call that has returned and is not judged: the timer behind it has not fired.
+const unsettled = async ($: T$, id = 'c1', file = FILE) => (await $.tool.call({ tool: 'Edit', tool_use_id: id, file_path: file, old_string: 'a', new_string: 'b' } as never)) as R
+// The judgment of the next call stops at its first read of what the watcher keeps until `open` is called.
+const stuck = (w: TW) => {
+  let open = () => {}
+  w.ctl.stateLate = { key: 'watch', nth: 1, until: new Promise<void>(r => (open = r)) }
+  return () => open()
+}
+const settledFlag = (p: Promise<unknown>) => {
+  const flag = { done: false }
+  void p.then(() => (flag.done = true))
+  return flag
+}
+const END_FAILED = `${FAILED}judge an Edit call it watched before the `
+
+for (const [name, isInteractive, end] of [
+  ['the end of a session with nobody at the prompt', false, ($: T$) => sessionEnd($)],
+  ['the end of a session with somebody at the prompt', true, ($: T$) => sessionEnd($, 'prompt_input_exit')],
+  ['the end of a turn with nobody at the prompt', false, ($: T$) => turnEnd($)],
+] as const)
+  test(`R24: ${name} judges a call not yet judged itself, before the timer behind the call fires, and the timer then judges nothing more`, KIT, async ($, on) => {
+    const w = await appAt($, on, isInteractive)
+    expect(await unsettled($)).toEqual({ result: 'ran beneath' })
+    expect(held(w)).toHaveLength(0)
+    await end($)
+    expect(held(w)).toHaveLength(1)
+    expect(held(w)[0]).toMatchObject({ subject: `${APP}@12-faster-report`, tool: 'Edit', file: 'src/report.ts', why: 'no-pass' })
+    expect(w.counts.ignore).toBe(1)
+    await w.clock.settle()
+    expect(w.counts.ignore).toBe(1)
+    expect(held(w)).toHaveLength(1)
+    expect(lines(w, 'unjudged')).toEqual([])
+    expect(w.logs).toEqual([])
+  })
+
+test('R24: every call not yet judged is judged at the end, in the order the calls returned', KIT, async ($, on) => {
+  const w = await appAt($, on, false)
+  await unsettled($, 'c1', `${APP}/src/one.ts`)
+  await $.tool.call({ tool: 'Write', tool_use_id: 'c2', file_path: `${APP}/src/two.ts`, content: 'x' } as never)
+  await sessionEnd($)
+  expect(held(w).map(l => [l.tool, l.file])).toEqual([
+    ['Edit', 'src/one.ts'],
+    ['Write', 'src/two.ts'],
+  ])
+  await w.clock.settle()
+  expect(w.counts.ignore).toBe(2)
+})
+
+test('a call whose timer fired and whose judgment is under way when the session ends is judged once: the end waits for it and starts no second judgment', KIT, async ($, on) => {
+  const w = await appAt($, on, false)
+  const open = stuck(w)
+  await unsettled($)
+  const settled = w.clock.settle()
+  await quiet(w)
+  // The timer has fired and the judgment is waiting on its read.
+  expect(w.ctl.stateLate).toBeUndefined()
+  const ended = settledFlag(sessionEnd($))
+  await quiet(w)
+  expect(ended.done).toBe(false)
+  open()
+  await settled
+  await quiet(w)
+  await w.clock.settle()
+  expect(ended.done).toBe(true)
+  expect(w.counts.ignore).toBe(1)
+  expect(held(w)).toHaveLength(1)
+  expect(lines(w, 'unjudged')).toEqual([])
+})
+
+test('a timer that fires while the end is judging its call starts no second judgment', KIT, async ($, on) => {
+  const w = await appAt($, on, false)
+  const open = stuck(w)
+  await unsettled($)
+  const ended = settledFlag(sessionEnd($))
+  await quiet(w)
+  // The end has started the judgment, which is waiting on its read, and now the timer fires.
+  expect(w.ctl.stateLate).toBeUndefined()
+  expect(ended.done).toBe(false)
+  const settled = w.clock.settle()
+  await quiet(w)
+  open()
+  await settled
+  await quiet(w)
+  await w.clock.settle()
+  expect(ended.done).toBe(true)
+  expect(w.counts.ignore).toBe(1)
+  expect(held(w)).toHaveLength(1)
+})
+
+for (const [name, end, limit, where] of [
+  ['a session', ($: T$) => sessionEnd($), SESSION_END_HOLD_MS, 'session'],
+  ['a turn with nobody at the prompt', ($: T$) => turnEnd($), TURN_END_HOLD_MS, 'turn'],
+] as const)
+  test(`R13, R24: the end of ${name} waits no longer than its limit for a judgment, then writes one line naming the call left unjudged and tells Dan`, KIT, async ($, on) => {
+    const w = await appAt($, on, false)
+    const open = stuck(w)
+    await unsettled($, 'c7')
+    const ended = settledFlag(end($))
+    await quiet(w)
+    await w.clock.advance(limit - 1)
+    await quiet(w)
+    expect(ended.done).toBe(false)
+    expect(lines(w, 'unjudged')).toEqual([])
+    await w.clock.advance(1)
+    await quiet(w)
+    expect(ended.done).toBe(true)
+    expect(lines(w, 'unjudged')).toMatchObject([{ tool: 'Edit', call: 'c7', agent: null, why: 'end-wait-ran-out', end: where, waited: limit, files: [FILE] }])
+    expect(w.logs.filter(l => l.startsWith(`${END_FAILED}${where} ended`))).toHaveLength(1)
+    expect(held(w)).toEqual([])
+    // The same call is said once: a second end finds it still unjudged and writes no second line.
+    const again = settledFlag(sessionEnd($))
+    await quiet(w)
+    await w.clock.advance(SESSION_END_HOLD_MS)
+    await quiet(w)
+    expect(again.done).toBe(true)
+    expect(lines(w, 'unjudged')).toHaveLength(1)
+    // The one program this judgment needed was already running when the wait began, so it keeps
+    // its own limit (#5009), and once it answers the judgment finishes and writes its own line.
+    open()
+    await quiet(w)
+    await w.clock.settle()
+    expect(held(w)).toHaveLength(1)
+    expect(w.counts.ignore).toBe(1)
+  })
+
+// ---- A program an end waits on (#5005) ----
+
+const stoppedLine = (where: string, ms: number) => `git was stopped after ${ms} ms, when the wait at the end of the ${where} ran out`
+const unstartedLine = (where: string) => `git was not started, since the wait at the end of the ${where} had run out`
+
+for (const [name, end, limit, where] of [
+  ['a turn with nobody at the prompt', ($: T$) => turnEnd($), TURN_END_HOLD_MS, 'turn'],
+  ['a session', ($: T$) => sessionEnd($), SESSION_END_HOLD_MS, 'session'],
+] as const)
+  test(`R13, R24: a program the end of ${name} waits on that never returns is stopped when the wait runs out, logged as cut off with how long it ran, and the end settles with it`, KIT, async ($, on) => {
+    const w = await appAt($, on, false)
+    w.tctl.hangs = argv => argv.includes('check-ignore')
+    await unsettled($, 'c7')
+    const ended = settledFlag(end($))
+    await quiet(w)
+    expect(w.hung).toHaveLength(1)
+    await w.clock.advance(limit)
+    await quiet(w)
+    expect(ended.done).toBe(true)
+    // The program has ended with the wait, not at its own limit after it: nothing the end started is left running.
+    expect(w.hung[0]?.to).toBe((w.hung[0]?.from ?? 0) + limit)
+    expect(w.hung.every(h => h.to !== undefined && h.to <= T0 + limit)).toBe(true)
+    expect(lines(w, 'program-cut-off')).toMatchObject([{ program: 'git', ms: limit, waiting: `the wait at the end of the ${where}` }])
+    expect(lines(w, 'unjudged')).toMatchObject([
+      { call: 'c7', why: 'end-wait-ran-out', end: where, waited: limit },
+      { call: 'c7', error: expect.stringContaining(stoppedLine(where, limit)) },
+    ])
+    expect(w.logs.filter(l => l.startsWith(`${FAILED}judge an Edit call it watched (${stoppedLine(where, limit)})`))).toHaveLength(1)
+    // Never read as a pass, or as a change judged.
+    expect(held(w)).toEqual([])
+  })
+
+test('R13, R24: a call the end waited on whose turn came after the wait ran out starts no program, and says so', KIT, async ($, on) => {
+  const w = await appAt($, on, false)
+  w.tctl.hangs = argv => argv.includes('check-ignore')
+  await unsettled($, 'c1', `${APP}/src/one.ts`)
+  await unsettled($, 'c2', `${APP}/src/two.ts`)
+  const ended = settledFlag(turnEnd($))
+  await quiet(w)
+  await w.clock.advance(TURN_END_HOLD_MS)
+  await quiet(w)
+  await w.clock.settle()
+  expect(ended.done).toBe(true)
+  // c1's program was stopped; c2's was never started.
+  expect(w.hung.map(h => h.argv[h.argv.length - 1])).toEqual([`${APP}/src/one.ts`])
+  expect(lines(w, 'program-cut-off')).toMatchObject([
+    { program: 'git', ms: TURN_END_HOLD_MS, waiting: 'the wait at the end of the turn' },
+    { program: 'git', ms: null, waiting: 'the wait at the end of the turn' },
+  ])
+  expect(lines(w, 'unjudged').filter(l => l.why === undefined)).toMatchObject([
+    { call: 'c1', error: expect.stringContaining(stoppedLine('turn', TURN_END_HOLD_MS)) },
+    { call: 'c2', error: expect.stringContaining(unstartedLine('turn')) },
+  ])
+  expect(held(w)).toEqual([])
+})
+
+test('a program that ends inside the wait is untouched: its answer judges the call, and nothing is cut off', KIT, async ($, on) => {
+  const w = await appAt($, on, false)
+  await unsettled($, 'c1')
+  await turnEnd($)
+  expect(held(w)).toHaveLength(1)
+  expect(lines(w, 'program-cut-off')).toEqual([])
+  expect(lines(w, 'unjudged')).toEqual([])
+  expect(w.logs).toEqual([])
+  // Given no more than the wait leaves, and never more than its own limit.
+  const ignore = w.limits.filter(l => l.argv.includes('check-ignore'))
+  expect(ignore).toHaveLength(1)
+  expect(ignore[0]?.timeoutMs).toBeLessThanOrEqual(TURN_END_HOLD_MS)
+})
+
+test('a program no end waits on keeps its own limit, and one that never returns is stopped there and logged as any failed read is', KIT, async ($, on) => {
+  const w = await appAt($, on, true)
+  await unsettled($, 'c1')
+  await w.clock.settle()
+  expect(w.limits.filter(l => l.argv.includes('check-ignore')).map(l => l.timeoutMs)).toEqual([10_000])
+  expect(held(w)).toHaveLength(1)
+  w.tctl.hangs = argv => argv.includes('check-ignore')
+  await unsettled($, 'c2', `${APP}/src/two.ts`)
+  await w.clock.settle()
+  await quiet(w)
+  expect(w.hung.map(h => h.to)).toEqual([undefined])
+  await w.clock.advance(10_000)
+  await quiet(w)
+  await w.clock.settle()
+  expect(w.hung.map(h => [h.limit, (h.to ?? 0) - h.from])).toEqual([[10_000, 10_000]])
+  expect(lines(w, 'program-cut-off')).toEqual([])
+  expect(lines(w, 'unjudged')).toMatchObject([{ call: 'c2', error: expect.stringContaining('still running after 10000ms') }])
+})
+
+test('R24: an end with every call already judged, or with no call at all, waits on nothing and reads nothing', KIT, async ($, on) => {
+  const w = await appAt($, on, false)
+  const quietEnd = async () => {
+    const before = JSON.stringify([w.counts, w.events().length, w.storeAsks])
+    for (const end of [turnEnd, sessionEnd]) {
+      // Ended with the clock where it was: an end that waited on a timer would still be waiting.
+      const ended = settledFlag(end($))
+      await quiet(w)
+      expect(ended.done).toBe(true)
+    }
+    expect(JSON.stringify([w.counts, w.events().length, w.storeAsks])).toBe(before)
+  }
+  await quietEnd()
+  await edit(w, $)
+  await w.call($, 'Read', { file_path: FILE })
+  await quietEnd()
+  expect(lines(w, 'unjudged')).toEqual([])
+})
+
+for (const [name, isInteractive, extra] of [
+  ['where somebody is at the prompt', true, {}],
+  ["that is a subagent's", false, { agentId: 'a1' }],
+] as const)
+  test(`the end of a turn ${name} is not held: the timer judges the call as before`, KIT, async ($, on) => {
+    const w = await appAt($, on, isInteractive)
+    await unsettled($)
+    await turnEnd($, extra)
+    expect(held(w)).toHaveLength(0)
+    expect(w.counts.ignore).toBe(0)
+    await w.clock.settle()
+    expect(held(w)).toHaveLength(1)
+  })
+
+test('the time a session end may be held is what Claude Code has left for it less what writing the lines takes, never more than the limit and never less than nothing', () => {
+  expect(sessionEndLimit({ ms: 1500, remainingMs: 1500 })).toBe(SESSION_END_HOLD_MS)
+  expect(sessionEndLimit({ ms: 5000, remainingMs: 4990 })).toBe(SESSION_END_HOLD_MS)
+  expect(sessionEndLimit({ ms: 1500, remainingMs: SESSION_END_KEPT_MS + 300 })).toBe(300)
+  expect(sessionEndLimit({ ms: 1500, remainingMs: SESSION_END_KEPT_MS })).toBe(0)
+  expect(sessionEndLimit({ ms: 1500, remainingMs: 20 })).toBe(0)
+  // Nothing meters the hook: the limit alone bounds the wait.
+  expect(sessionEndLimit({ ms: 0, remainingMs: 0 })).toBe(SESSION_END_HOLD_MS)
+  expect(SESSION_END_HOLD_MS + SESSION_END_KEPT_MS).toBeLessThanOrEqual(1500)
+  expect(TURN_END_HOLD_MS).toBeLessThanOrEqual(10_000 / 2)
+})
+
+test('the time a turn end may be held fits what Claude Code gives a hook on either kind of build, and shrinks with what is left rather than being cut', () => {
+  // A build with a JIT gives a hook 10,000 ms of its own time and one without gives 40,000.
+  expect(turnEndLimit({ ms: 10_000, remainingMs: 10_000 })).toBe(TURN_END_HOLD_MS)
+  expect(turnEndLimit({ ms: 40_000, remainingMs: 39_990 })).toBe(TURN_END_HOLD_MS)
+  expect(turnEndLimit({ ms: 10_000, remainingMs: TURN_END_KEPT_MS + 300 })).toBe(300)
+  expect(turnEndLimit({ ms: 10_000, remainingMs: TURN_END_KEPT_MS })).toBe(0)
+  expect(turnEndLimit({ ms: 10_000, remainingMs: 20 })).toBe(0)
+  expect(turnEndLimit({ ms: 0, remainingMs: Infinity })).toBe(TURN_END_HOLD_MS)
+  expect(TURN_END_HOLD_MS + TURN_END_KEPT_MS).toBeLessThanOrEqual(10_000)
 })

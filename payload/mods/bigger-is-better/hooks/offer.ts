@@ -16,7 +16,7 @@
 //
 // A caller can rely on: offerProblem naming the faults of an input at once; readOffer giving the
 // offer with its texts trimmed, or throwing where offerProblem would speak; pickerOf wording the
-// picker from the offer alone, two versions as facts each said for both versions through mod-kit's
+// picker from the offer and, where a page Dan asked for was not shown, a last line saying why, two versions as facts each said for both versions through mod-kit's
 // shared layout and one version a fact to a line; samePicker being true only for that wording, to
 // the character; an answer being read by its label, never by where it stands; storedOffer
 // giving an offer as the store holds it, with Dan's pick once he chose; pickedAt writing a
@@ -27,12 +27,15 @@
 // and takeOffer storing an offer only over what it read under its id, so an answer of his that
 // landed there first is never written over and the offer is refused naming it, as is one whose
 // read back finds his answer on it, while a read back that finds no offer, or another offer
-// waiting under the id, is never an offer stored.
+// waiting under the id, is never an offer stored. The hook on the offer tool is again.ts's, which
+// reads what an offer says it replaces and hands takeOffer the rest; takeOffer keeps the record of
+// a pick an offer is made in place of only once that offer is stored, and lists the pick on the
+// offer's decisions line only once the record is kept.
 
 import type { EngineInterface, On, ToolCallResult } from 'claude-code'
 import { LEFT_OPEN, dialogClosed, dialogOpened, elsewhereSaid, type Dialog, type Process } from './asking.ts'
-import { ASKED_NAME, BIGGER_NAME, GUARD, GUARD_SAID, MOD, type OffersTool } from './feature.ts'
-import { cutCall, cutOwn, cutRefusal, cutWhy, type Caught } from './mod-kit/hold.ts'
+import { ASKED_NAME, BIGGER_NAME, GUARD, GUARD_SAID, MOD, loadFirst, type OffersTool } from './feature.ts'
+import { cutCall, cutRefusal, cutWhy, type Caught } from './mod-kit/hold.ts'
 import { answerLabels, comparedFact, joinedLines, questionText, recommendLine, shownLabel, type Value } from './mod-kit/questionlayout.ts'
 import { MAX_QUESTION_ROWS, askFault, rowsAt, shownFault } from './mod-kit/shown.ts'
 import { AT_CEILING_LINE, BIGGER_IS_BETTER_SOURCE, biggerOffer, biggerSpareRows } from './mod-kit/biggerisbetter.ts'
@@ -62,9 +65,12 @@ import {
   type StoredPick,
   type TwoVersions,
 } from './offer-format-4.ts'
-import { pageOf } from './page.ts'
-import { DECISIONS, TooOld, event, headlessOf, logged, readRecords, writePage } from './records.ts'
-import { fault, step } from './step.ts'
+import { documentOf, pageOf, pageTitle } from './page.ts'
+import { NOT_SHOWN_LINES, keepPageState, notShown, pageState, type NotShownWhy, type PageState } from './page-state.ts'
+import { ARTIFACT, PUBLISH_FILES, PUBLISH_VERSION, formFor, ofFamilies, routeOf, unlisted, type PageForm } from './publishing.ts'
+import { DECISIONS, TooOld, event, headlessOf, logged, readRecords, replacedSaid, writePage, type Replaced } from './records.ts'
+import { keepReplaced } from './replaced.ts'
+import { fault, step, unkept } from './step.ts'
 import { TRIES, readAt, setAt, versioned } from './versions.ts'
 
 // The lists of the format a new offer is taken under, for the tool's schema and for whoever reads
@@ -123,6 +129,9 @@ export const OFFER_SCHEMA = {
   properties: {
     kindOfWork: { type: 'string', enum: [...KINDS_OF_WORK], description: 'The kind of work this job is.' },
     whatItIsFor: { type: 'string', enum: [...WHAT_IT_IS_FOR], description: 'What the work is for.' },
+    replaces: words(
+      'Only where this is a job offered again: the id of the earlier offer of this session whose bigger version Dan picked and under which nothing was claimed or dispatched. It is kept beside the offer, never in it, and an id that names no such pick is refused.',
+    ),
     subject: words('With bigger only: what the job is, in words that complete "Two versions of", such as "making the report page faster".'),
     now: {
       type: 'object',
@@ -177,7 +186,8 @@ export const OFFER_DESCRIPTION =
   'Write the fields in the order given, the recommendation last. Where the version asked for is already at its ceiling, send noBigger with why, in place of bigger. ' +
   'An offer with a field missing, a label outside its list, a size that is not numbers, or a reason that says nothing is refused and nothing is stored. ' +
   'An accepted offer is stored, and the answer hands you the exact AskUserQuestion call to make: the guard words that picker itself and refuses any other text under its source. ' +
-  'Only Dan choosing a version in that dialog records a pick. Where he chooses Explain in a page, the guard writes the page and says what to do with it, and the same call is asked again.'
+  'Only Dan choosing a version in that dialog records a pick. Where he chooses Explain in a page, the guard writes the page and says what to do with it, and the same call is asked again. ' +
+  'Where the job was offered before in this session, Dan picked its bigger version and nothing was built under that pick, say so with replaces: once he answers this offer, that earlier pick no longer counts as one still to be built.'
 
 // ---- Why an offer is refused ----
 
@@ -352,7 +362,8 @@ const twoVersionsQuestion = (offer: Two): string =>
   questionText({ facts: versionFacts(offer).map(f => comparedFact(f.label, ...sidesOf(f))), recommend: { label: NAMES[offer.recommended], why: offer.reason }, fit: TWO_VERSION_ROWS })
 
 /**
- * The picker for an offer, worded from its fields and nothing else. Each fact of two versions is
+ * The picker for an offer, worded from its fields and, where a page Dan asked for was not shown,
+ * from why it was not (`unshown`, below). Each fact of two versions is
  * its label, then a line for each version that starts with the version's name, laid out by
  * mod-kit's hooks/questionlayout.ts so it reads the same in the terminal and on the phone, with
  * the recommendation under the facts, and the recommended answer stands first. Where the question
@@ -361,10 +372,21 @@ const twoVersionsQuestion = (offer: Two): string =>
  * offer of no bigger version has its facts one to a line. No answer carries a description: Claude Code's
  * dialog draws a line break inside a description as a replacement mark and runs the lines together
  * (seen drawn in 2.1.334), so a fact could not have a line of its own there.
+ *
+ * `unshown` is why the page Dan asked for was not shown, where it was not. The picker then holds
+ * every fact as before, ends on the line that says so and why, directly under the recommendation,
+ * and has no answer that asks for the page: that answer's row is the row the line takes, so the
+ * question's first line stays where it was in the window. An offer with no page to ask for is
+ * worded the same with or without it.
  */
-export const pickerOf = (offer: AnyOffer): Picker => {
+export const pickerOf = (offer: AnyOffer, unshown?: NotShownWhy): Picker => {
   if ('noBigger' in offer)
     return { question: oneVersionLines(offer).map(l => l.text).join('\n'), header: 'One version', options: ONE_VERSION_ANSWERS.map(a => ({ label: a.label, description: '' })), multiSelect: false }
+  if (unshown !== undefined && explainable(offer)) {
+    // The same picker, to the character, with the line under it and the page's answer taken out.
+    const plain = pickerOf(offer)
+    return { ...plain, question: `${plain.question}\n${NOT_SHOWN_LINES[unshown]}`, options: plain.options.filter(o => o.label !== EXPLAIN_NAME) }
+  }
   return { question: twoVersionsQuestion(offer), header: 'Two versions', options: answerLabels(twoAnswers(offer), offer.recommended).map(label => ({ label, description: '' })), multiSelect: false }
 }
 
@@ -526,7 +548,9 @@ const clipped = (text: string) => (text.length > CLIPPED_MAX ? `${text.slice(0, 
 export const STORED_FORMAT = 4
 /** An offer as the store holds it, under `offer:<id>`, written by any format this version reads. A new one is stored as a Stored4. */
 export type Stored = Stored1 | Stored2 | Stored3 | Stored4
-const keyOf = (id: string) => `offer:${id}`
+/** What the key of every stored offer begins with. */
+export const OFFER_PREFIX = 'offer:'
+const keyOf = (id: string) => `${OFFER_PREFIX}${id}`
 const recommendedOf = (offer: AnyOffer): Recommended => ('bigger' in offer ? offer.recommended : 'none-bigger')
 
 type StoredReader = (id: string, kept: unknown) => { stored: Stored } | { unread: string }
@@ -568,6 +592,33 @@ export class OfferUnread extends Error {
  */
 export async function storedOffer($: EngineInterface, id: string): Promise<Stored | undefined> {
   return readAs(id, await $.store.get(keyOf(id)))
+}
+
+/** One offer the store holds: read as `storedOffer` reads it, or why it does not read, with the value and the version it is held at. */
+export type KeptOffer = { id: string; key: string; version: number; value: unknown } & ({ stored: Stored } | { unread: string; newer: boolean })
+
+/**
+ * Every offer the store holds among `keys`, each read as `storedOffer` reads it. One that does not
+ * read is handed back with why, never passed over, and a key that holds nothing any more is left
+ * out. Throws when the store fails.
+ */
+export async function offersKept($: EngineInterface, keys: readonly string[]): Promise<KeptOffer[]> {
+  const kept: KeptOffer[] = []
+  for (const key of keys) {
+    if (!key.startsWith(OFFER_PREFIX)) continue
+    const id = key.slice(OFFER_PREFIX.length)
+    const held = await readAt($, key)
+    if (held.value === undefined || held.value === null) continue
+    const at = { id, key, version: held.version, value: held.value }
+    try {
+      const stored = readAs(id, held.value)
+      if (stored !== undefined) kept.push({ ...at, stored })
+    } catch (err) {
+      if (!(err instanceof OfferUnread)) throw err
+      kept.push({ ...at, unread: err.message, newer: err.newer })
+    }
+  }
+  return kept
 }
 
 // An offer as storedOffer reads it, with the version the store holds it at: the read a write of
@@ -634,13 +685,21 @@ export type AnsweredAt = { owed: string; label: string; question: string }
 
 // The decisions line for an answered offer, worded from what the store holds and nothing else, so
 // the line and the store cannot say two things. A pick he gave at another question of the guard's
-// holds that question's id, and the label and words he read there. Answers whether it was written;
-// never throws.
-async function decisionLine($: EngineInterface, s: Stored, at?: AnsweredAt): Promise<boolean> {
+// holds that question's id, and the label and words he read there. One he gave in the offer's own
+// picker says which of the two he was shown the offer in, the page or the picker alone, and where a
+// page he asked for was not shown, why, with the question as that picker worded it. Answers
+// whether it was written; never throws.
+async function decisionLine($: EngineInterface, s: Stored, at?: AnsweredAt, read?: { stood: PageState | undefined }): Promise<boolean> {
   const rest: Record<string, unknown> = { offer: s.id, kindOfWork: s.offer.kindOfWork, whatItIsFor: s.offer.whatItIsFor }
   const worded = await step($, `word the decisions line for Dan's choice on offer ${s.id}`, `his choice stands in the guard's store and is missing from ${DECISIONS}`, async () => {
     if (s.state === 'picked' && s.picked !== undefined) Object.assign(rest, { picked: s.picked.picked, recommended: s.picked.recommended })
-    Object.assign(rest, at !== undefined ? { label: at.label, question: at.question, owed: at.owed } : { label: chose(s), question: pickerOf(s.offer).question })
+    if (at !== undefined) {
+      Object.assign(rest, { label: at.label, question: at.question, owed: at.owed })
+      return
+    }
+    const page = read === undefined ? await pageStood($, s.id) : read.stood
+    const unshown = notShown(page)
+    Object.assign(rest, { label: chose(s), question: pickerOf(s.offer, unshown).question, shown: page?.state === 'shown' ? SHOWN_PAGE : SHOWN_PICKER, ...(unshown === undefined ? {} : { pageNotShown: unshown }) })
   })
   if ('said' in worded) return false
   return logged($, DECISIONS, s.state === 'declined' ? 'declined' : 'picked', rest, `write the decisions line for Dan's choice on offer ${s.id}`, `his choice stands in the guard's store and is missing from ${DECISIONS}`)
@@ -661,20 +720,58 @@ const builds = (s: Stored): string => {
 }
 
 /**
- * The page that explains a stored offer, drawn by pageOf and by nothing else, so the page written
- * and the page a publish is held to are one. Undefined for an offer with no plan to explain: one of
- * no bigger version, or one stored before offers carried a plan.
+ * The page that explains a stored offer, in the form a publishing tool takes it, drawn by page.ts
+ * and by nothing else, so the page written and the page a publish is held to are one. Undefined
+ * for an offer with no plan to explain: one of no bigger version, or one stored before offers
+ * carried a plan.
  */
-export const pageFor = (s: Stored): string | undefined => {
+export const pageFor = (s: Stored, form: PageForm = 'artifact'): string | undefined => {
   const offer: AnyOffer = s.offer
-  return 'noBigger' in offer || !explainable(offer) ? undefined : pageOf(offer, s.at)
+  if ('noBigger' in offer || !explainable(offer)) return undefined
+  return form === 'document' ? documentOf(offer, s.at, s.id) : pageOf(offer, s.at, s.id)
+}
+
+/** The name the page of a stored offer is published under, or undefined for an offer with no page. */
+export const pageNameFor = (s: Stored): string | undefined => {
+  const offer: AnyOffer = s.offer
+  return 'noBigger' in offer || !explainable(offer) ? undefined : pageTitle(offer)
 }
 
 const HANDED = 'exactly this input:'
-// What Dan was shown an offer in, on its decisions lines: `offered` says the picker, and
-// `explained`, written each time he asks for the page, says the page.
-const SHOWN_PICKER = 'picker'
-const SHOWN_PAGE = 'page'
+/** What Dan was shown an offer in, on its decisions lines: the picker alone, or the page too. */
+export const SHOWN_PICKER = 'picker'
+export const SHOWN_PAGE = 'page'
+
+// Where the page of an offer stands, for wording its picker. A record that cannot be read is said
+// as the guard's own failure and read as no page asked for, so he is still asked.
+const pageStood = async ($: EngineInterface, id: string): Promise<PageState | undefined> => {
+  const read = await step($, `read where the page that explains offer ${id} stands`, 'the picker he is asked in says nothing of the page', () => pageState($, id))
+  return 'said' in read ? undefined : read.value
+}
+
+/**
+ * The call that asks Dan about a stored offer as its page stands now: the offer's own picker, or
+ * where a page he asked for was not shown, the picker that says so and why.
+ */
+export async function askCallFor($: EngineInterface, s: Stored): Promise<string> {
+  return JSON.stringify(askInput(s.id, pickerOf(s.offer, notShown(await pageStood($, s.id)))))
+}
+
+/** The kind of the decisions line written each time a page Dan asked for was not shown to him. */
+export const PAGE_NOT_SHOWN = 'page-not-shown'
+
+/**
+ * A page Dan asked for and was not shown, kept and said: where it stands is written to the store,
+ * so the picker he is asked in next says so, and a decisions line says the picker is what he was
+ * shown, and why. Answers the call to ask him with, which is that picker's. Never throws: a record
+ * that could not be kept is said as the guard's own failure.
+ */
+export async function pageUnshown($: EngineInterface, s: Stored, why: NotShownWhy, tool?: string): Promise<string> {
+  const id = s.id
+  await step($, `record that the page that explains offer ${id} was not shown`, 'the picker he is asked in next may not say so', () => keepPageState($, id, { state: 'unshown', why }))
+  await logged($, DECISIONS, PAGE_NOT_SHOWN, { offer: id, shown: SHOWN_PICKER, why, ...(tool === undefined ? {} : { tool }) }, `write the decisions line for the page of offer ${id} that was not shown`, `that the page was not shown is missing from ${DECISIONS}`)
+  return askCallFor($, s)
+}
 
 // Throws where `shown`, the question the dialog says it drew, is not the one the guard sent: other
 // words there mean he read something the mod did not word, and that answer is not one of this offer.
@@ -775,38 +872,99 @@ export async function pickedAt($: EngineInterface, id: string, picked: StoredPic
   return held
 }
 
+// The tool that finds a tool a session has and has not loaded. A session with it may have a
+// publishing tool the list of its tools does not name.
+const TOOL_SEARCH = 'ToolSearch'
+
+// How a session publishes the page with the tool it has: `route` is that tool, or null where the
+// guard does not know which the session has and names each for the session that has it. `file` is
+// where the page was written and `whole` the page as one whole document, which a tool that takes
+// text is handed, since a session may not be let read the guard's folder.
+const publishSaid = (route: string | null, id: string, file: string, name: string, whole: string): string => {
+  const byArtifact = `with the Artifact tool (file_path "${file}") and no url of another artifact`
+  const asText = (tool: string) =>
+    `with ${tool}: title exactly "${name}", no slug and no base_version, and as content exactly the text between the two lines of dashes below, to the character, which is the page as one whole document.\n----------\n${whole}----------\n`
+  if (route === ARTIFACT) return `Publish that file as it is, as a new private artifact, ${byArtifact}.`
+  if (route === PUBLISH_VERSION) return `Publish that page as it is, as a new private artifact, ${asText(PUBLISH_VERSION)}`
+  if (route === PUBLISH_FILES)
+    return (
+      `Copy that file unchanged into a folder this session may attach files from, such as its scratchpad (cp "${file}" "<that folder>/offer-${id}.html"), ` +
+      `then publish the copy as it is, as a new private artifact, with ${PUBLISH_FILES}: files holding that one file as "index.html" and no other, title exactly "${name}", no slug and no base_version.`
+    )
+  return `Publish that page as it is, as a new private artifact: where this session has the Artifact tool, ${byArtifact}; where it has ${loadFirst(PUBLISH_VERSION)} in its place, ${asText(PUBLISH_VERSION)}`
+}
+
 /**
  * What the session is told when Dan chose the page: no pick is recorded and the offer still waits.
- * The page is written from the stored offer, by pageOf and nothing else, so what he reads there is
- * what is on record. A page that could not be written is never named as one that was, and an answer
- * that does not hold as stillAsked reads it gets no page and no line.
+ * The page is written from the stored offer, by page.ts and nothing else, in the form the tool the
+ * session publishes with takes, so what he reads there is what is on record. The session is told
+ * the tool it has, and to open nothing: a publish shows him the page or hands over its link. Where
+ * the session has no tool that publishes a page, or the page could not be written, no page is
+ * named as one that was: that is recorded, and the session is handed the picker that says the page
+ * was not shown and why. An answer that does not hold as stillAsked reads it gets no page and no
+ * line.
  */
 const explained = async ($: EngineInterface, ready: Ready, shown: unknown, gave: string): Promise<string> => {
   const { id, call } = ready
   const chose = `Dan chose ${EXPLAIN_NAME}, which is no pick`
-  const again = `ask him again with the same call: AskUserQuestion with ${call}`
   const doing = `write the page that explains offer ${id}`
   const asked = await step($, doing, 'no page was written', () => stillAsked($, ready, shown, gave))
-  if ('said' in asked) return `${asked.said} ${chose}, and nothing is recorded from it. Tell him so in one line; then, where the offer still waits, ${again}`
+  if ('said' in asked) return `${asked.said} ${chose}, and nothing is recorded from it. Tell him so in one line; then, where the offer still waits, ask him again with the same call: AskUserQuestion with ${call}`
   const stored: Stored = asked.value
   const noPick = `${chose}: nothing is recorded and offer ${id} is still waiting on his choice.`
+  const backup = async (why: NotShownWhy, tool?: string) => `ask him with the picker that says the page was not shown: AskUserQuestion with ${await pageUnshown($, stored, why, tool)}`
+
+  const listed = await step($, 'read which tools this session has', 'the session is told each way to publish the page, for the tool it has', async () => (await $.tool.list()).map(t => t.name))
+  const names: string[] | undefined = 'said' in listed ? undefined : listed.value
+  const unchecked = unlisted(names ?? [])
+  if (unchecked.length > 0)
+    await fault($, 'check every tool that can publish a page', `a publish or a change made with ${unchecked.join(', ')} is not held to the offer on record`, new Error(`this session has ${unchecked.join(', ')}, which the guard has on neither of its lists of artifact tools`))
+  // A session that can load tools it has not loaded may have a publishing tool its list leaves out,
+  // so only a list with no such tool and no way to load one says the session can publish no page.
+  const route: string | null | undefined = names === undefined ? null : (routeOf(names) ?? (names.includes(TOOL_SEARCH) ? null : undefined))
+  if (route === undefined)
+    return `${noPick} No page was written: this session has no tool that publishes a page. Tell him so in one line and open nothing, then ${await backup('no-tool')}`
+
+  const form: PageForm = route === null ? 'artifact' : formFor(route)
   const wrote = await step($, doing, 'no page was written', async () => {
-    const page = pageFor(stored)
-    if (page === undefined) throw new Error('the stored offer holds no plan to explain')
-    return writePage($, id, page)
+    const page = pageFor(stored, form)
+    const whole = pageFor(stored, 'document')
+    const name = pageNameFor(stored)
+    if (page === undefined || whole === undefined || name === undefined) throw new Error('the stored offer holds no plan to explain')
+    return { file: await writePage($, id, page), whole, name }
   })
-  if ('said' in wrote) return `${wrote.said} ${noPick} Tell him in one line that the page could not be made, explain the two versions to him in your own words, then ${again}`
-  const page: string = wrote.value
-  await logged($, DECISIONS, 'explained', { offer: id, shown: SHOWN_PAGE, page }, `write the decisions line for the page that explains offer ${id}`, `the page is written and its line is missing from ${DECISIONS}`)
+  if ('said' in wrote) return `${wrote.said} ${noPick} Tell him in one line that the page could not be made, then ${await backup('unwritten')}`
+  const { file, whole, name } = wrote.value
+  await step($, `record that the page that explains offer ${id} was asked for`, 'the picker he is asked in next may not say whether it was shown', () => keepPageState($, id, { state: 'asked' }))
+  await logged($, DECISIONS, 'explained', { offer: id, page: file, route, listed: names === undefined ? null : [...ofFamilies(names), ...names.filter(n => n === TOOL_SEARCH)] }, `write the decisions line for the page that explains offer ${id}`, `the page is written and its line is missing from ${DECISIONS}`)
   return (
-    `${noPick} The guard wrote the page that explains the two versions to ${page}. ` +
-    `Publish that file as it is, as a private artifact, with the Artifact tool, then open the published page for him with that tool's open action; with no Artifact tool, run: open -a "Google Chrome" "${page}". ` +
-    `Change nothing in the file and publish nothing else for this offer: the page is worded from the offer on record, and the guard refuses a publish of that file once it is changed. Then ${again}`
+    `${noPick} The guard wrote the page that explains the two versions to ${file}. ${publishSaid(route, id, file, name, whole)} ` +
+    `Change nothing in it and publish nothing else for this offer: the page is worded from the offer on record, and the guard refuses a publish of that file once it is changed, by whichever tool. ` +
+    `Open nothing and run no command on its link: where the publish does not show him the page by itself, its link in your reply is how he opens it. ` +
+    `Once the publish has come back, ask him again with the same call: AskUserQuestion with ${call} ` +
+    `Until a publish of the page has come back, and where none can be made, the only picker the guard takes for this offer is the one that says the page was not shown: AskUserQuestion with ${JSON.stringify(askInput(id, pickerOf(stored.offer, 'no-publish')))}`
   )
 }
 
-const takeOffer = async ($: EngineInterface, input: Record<string, unknown>, callId: unknown, agent: string | null): Promise<{ deny: string } | { result: string }> => {
-  const id = typeof callId === 'string' && ID.test(callId) ? callId : `o${(await $.clock.now()).toString(36)}`
+/** The id an offer made by the call `callId` is stored under: the call's own where it can be one, and one made from the clock where it cannot. */
+export async function offerId($: EngineInterface, callId: unknown): Promise<string> {
+  return typeof callId === 'string' && ID.test(callId) ? callId : `o${(await $.clock.now()).toString(36)}`
+}
+
+/**
+ * What taking an offer came to: its refusal, or the offer stored, said in two parts for a caller
+ * with more to say between them. `stored` says it waits on Dan and `ask` hands the call to ask him
+ * with, which ends the answer. `unkept` is the line said where the record of the pick this offer
+ * was made in place of could not be kept.
+ */
+export type Taken = { deny: string } | { stored: string; ask: string; unkept?: string }
+
+/**
+ * An offer checked and stored under `id`, with its decisions line. `replaces` is the offer whose
+ * pick this one is made in place of, already checked by the caller: its record is kept once the
+ * offer is stored, and the decisions line lists the pick only where that record was kept.
+ */
+export async function takeOffer($: EngineInterface, input: Record<string, unknown>, id: string, agent: string | null, replaces?: string): Promise<Taken> {
   // Refused at the first step that can answer, before anything is stored.
   const problem = offerProblem(input)
   const unreadable = problem === undefined ? pickerFault(readOffer(input)) : undefined
@@ -856,29 +1014,37 @@ const takeOffer = async ($: EngineInterface, input: Record<string, unknown>, cal
   if ('said' in storing) {
     // Sending it again mends nothing on a Claude Code too old to keep his answer to it: the one
     // line said for that stands alone, and he is never asked for a choice nothing could keep.
-    if (storing.err instanceof TooOld) {
-      await event($, 'refused', { offer: id, agent, problem: 'too-old' })
-      return { deny: storing.said }
-    }
-    return { deny: `${storing.said} Send the offer again, and if it fails again tell Dan.` }
+    if (storing.err instanceof TooOld) await event($, 'refused', { offer: id, agent, problem: 'too-old' })
+    return unkept(storing, 'Send the offer again, and if it fails again tell Dan.')
   }
   if (storing.value !== undefined) return storing.value
+  const replaced: Replaced[] = []
+  let notKept: string | undefined
+  if (replaces !== undefined) {
+    const kept = await step($, `record that offer ${id} takes the place of the pick under offer ${replaces}`, 'that pick still counts as one nothing was built under', async () =>
+      keepReplaced($, { offer: replaces, by: id, at: iso(await $.clock.now()), session: await $.session.id() }),
+    )
+    if ('said' in kept) notKept = kept.said
+    else replaced.push({ what: 'pick', offer: replaces })
+  }
   const picker = pickerOf(offer)
   await logged(
     $,
     DECISIONS,
     'offered',
-    { offer: id, agent, kindOfWork: offer.kindOfWork, whatItIsFor: offer.whatItIsFor, recommended: recommendedOf(offer), shown: SHOWN_PICKER, fields: offer, rows: pickerRows(picker) },
+    { offer: id, agent, kindOfWork: offer.kindOfWork, whatItIsFor: offer.whatItIsFor, recommended: recommendedOf(offer), shown: SHOWN_PICKER, fields: offer, rows: pickerRows(picker), ...replacedSaid(replaced) },
     `write the decisions line for offer ${id}`,
     `the offer stands in the guard's store and is missing from ${DECISIONS}`,
   )
   const call = JSON.stringify(askInput(id, picker))
   const worded = 'The guard worded this picker from the offer and refuses any other text under its source, so send it as it is, with nothing added, and choose nothing for him.'
   return {
-    result:
+    stored: `Offer ${id} is stored and waits on Dan's choice.`,
+    ask:
       agent === null
-        ? `Offer ${id} is stored and waits on Dan's choice. ${worded} Ask him now: call AskUserQuestion with ${HANDED} ${call}`
-        : `Offer ${id} is stored and waits on Dan's choice. Only the main session asks Dan: hand the id ${id} back in your report with both versions, and start no work on either. ${worded} The main session asks him by calling AskUserQuestion with ${HANDED} ${call}`,
+        ? `${worded} Ask him now: call AskUserQuestion with ${HANDED} ${call}`
+        : `Only the main session asks Dan: hand the id ${id} back in your report with both versions, and start no work on either. ${worded} The main session asks him by calling AskUserQuestion with ${HANDED} ${call}`,
+    ...(notKept !== undefined ? { unkept: notKept } : {}),
   }
 }
 
@@ -886,7 +1052,8 @@ const takeOffer = async ($: EngineInterface, input: Record<string, unknown>, cal
 
 type AskInput = { questions?: unknown; answers?: unknown; metadata?: { source?: unknown } }
 type AskResult = { answers?: Record<string, unknown>; questions?: { question?: unknown }[]; afkTimeoutMs?: unknown }
-type Ready = { id: string; stored: Stored; own: Picker; call: string }
+// `page` is where the page of the offer stood when its picker was worded, which is what `own` says of it.
+type Ready = { id: string; stored: Stored; own: Picker; call: string; page: PageState | undefined }
 type Unready = { deny: string; why: string }
 
 // What the mod must know before Dan is asked: the offer, still waiting, and that the call holds
@@ -899,7 +1066,8 @@ const readied = async ($: EngineInterface, e: Record<string, unknown>, id: strin
   if (stored === undefined) return { why: 'unknown-offer', deny: `No offer is stored under ${id}. Make the offer with ${OFFER_TOOL} first; its answer hands you the call to ask with.` }
   if (stored.state !== 'pending')
     return { why: 'already-answered', deny: `${answeredSaid(stored)} It is not asked again: ${stored.state === 'declined' ? declinedMeans(id) : 'build what he chose, and make a new offer for a new job.'}` }
-  const own = pickerOf(stored.offer)
+  const page = await pageStood($, id)
+  const own = pickerOf(stored.offer, notShown(page))
   const call = JSON.stringify(askInput(id, own))
   const args = toolArgs(e) as AskInput & Record<string, unknown>
   const again = `Nothing was asked and nothing is recorded. Call AskUserQuestion with ${HANDED} ${call}`
@@ -910,7 +1078,7 @@ const readied = async ($: EngineInterface, e: Record<string, unknown>, id: strin
       why: 'other-text',
       deny: `This is not the picker ${GUARD} worded for offer ${id}. Dan's choice is recorded against the words he reads, so under this source only the guard's own wording is asked, with nothing sent beside it. ${again}`,
     }
-  return { id, stored, own, call }
+  return { id, stored, own, call, page }
 }
 
 // ---- One dialog on an offer at a time ----
@@ -1002,7 +1170,7 @@ const recorded = async <R extends { readonly result?: unknown; readonly context?
   }
   const { kept, stood } = recorded.value
   if (!stood) {
-    await decisionLine($, kept)
+    await decisionLine($, kept, undefined, { stood: ready.page })
     return say(builds(kept))
   }
   // The write that stored this choice wrote its decisions line, so this dialog adds none.
@@ -1042,11 +1210,11 @@ const unfinished = async <E, R extends Answered>($: EngineInterface, e: E, next:
   if (s === undefined || s.state === 'pending') {
     await event($, 'unanswered', { offer: id, why: 'hook-cut' })
     const said = await fault($, `record Dan's answer on offer ${id}`, 'his answer is not recorded', cut)
-    const again = s === undefined ? `make the offer again with ${OFFER_TOOL}` : `ask him again with the same call: AskUserQuestion with ${JSON.stringify(askInput(id, pickerOf(s.offer)))}`
+    const again = s === undefined ? `make the offer again with ${OFFER_TOOL}` : `ask him again with the same call: AskUserQuestion with ${await askCallFor($, s)}`
     return say(`${said} So ${neither}, then ${again}`)
   }
   const out = (r.result ?? {}) as AskResult
-  const own = pickerOf(s.offer).question
+  const own = pickerOf(s.offer, notShown(await pageStood($, id))).question
   const shown = out.questions?.[0]?.question
   const gave = out.answers?.[typeof shown === 'string' ? shown : own] ?? out.answers?.[own]
   if (gave !== chose(s)) {
@@ -1079,17 +1247,10 @@ const unopened = async ($: EngineInterface, e: unknown, cut: Caught): Promise<To
 // The offer a picker asks about, by its source; undefined for a picker that is not the guard's.
 const offerOf = (e: unknown): string | undefined => biggerOffer((e as AskInput | undefined)?.metadata?.source)
 
-/** The offer feature: the offer tool, the hook that takes an offer, and the hook that asks Dan about one. */
+/** The offer feature: the offer tool, and the hook that asks Dan about an offer. The hook that takes one is again.ts's. */
 export const offer = (on: On, tool: OffersTool) => {
   // A headless session has it too: a subagent makes an offer with it.
   tool({ name: 'offer', description: OFFER_DESCRIPTION, inputSchema: OFFER_SCHEMA })
-
-  on('tool.call', { tool: OFFER_TOOL }, async ($, e) => {
-    const refused = await $.modkit.screen(e)
-    if (refused) return refused
-    const x = e as unknown as Record<string, unknown>
-    return takeOffer($, toolArgs(x), x.tool_use_id, typeof x.agentId === 'string' ? x.agentId : null)
-  }).catch(($, e, next) => cutOwn(GUARD, next))
 
   // Dan's choice between the versions, asked in Claude Code's own dialog. The hook sends the
   // picker it worded from the stored offer, and reads his choice from the dialog's own result.

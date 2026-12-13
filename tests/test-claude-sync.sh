@@ -1399,8 +1399,18 @@ fi
   printf 'SUITE-RESULT passed=0 failed=1\n'
   exit 1
 }
-if [ "$SUITE_TIMEOUT" -gt 0 ]; then
-  suite_deadline_arm "$(( SUITE_TIMEOUT + 60 ))" || exit $?
+# A run that multiplies every wall limit (SUITE_WALL_SCALE, the nightly run at a shifted clock)
+# multiplies this suite's two deadlines too, since they are its limits. Arming multiplies the number
+# it is given, so it is given the one before the factor, and it takes the factor out of the
+# environment; the shards read the deadlines already multiplied, exported here.
+_sw_given="$SUITE_TIMEOUT"
+_sw_scale="$(suite_deadline_scale)" || exit $?
+if [ "$_sw_scale" -gt 1 ]; then
+  SUITE_TIMEOUT=$(( SUITE_TIMEOUT * _sw_scale )); SUITE_STALL_TIMEOUT=$(( SUITE_STALL_TIMEOUT * _sw_scale ))
+  export SUITE_TIMEOUT SUITE_STALL_TIMEOUT
+fi
+if [ "$_sw_given" -gt 0 ]; then
+  suite_deadline_arm "$(( _sw_given + 60 ))" || exit $?
 else
   suite_deadline_arm 0 || exit $?
 fi
@@ -2228,7 +2238,7 @@ esac
 # The SOURCE is part of the answer: a number that surprises somebody is only actionable once it
 # says who chose it (L11).
 if [ -n "${SUITE_PLAN_ONLY:-}" ]; then
-  printf 'SUITE-PLAN jobs=%s source=%s\n' "$SUITE_JOBS" "$_sj_src"
+  printf 'SUITE-PLAN jobs=%s source=%s timeout=%s stall=%s\n' "$SUITE_JOBS" "$_sj_src" "$SUITE_TIMEOUT" "$SUITE_STALL_TIMEOUT"
   exit 0
 fi
 # ---- what this run COST, in a unit the rest of the machine cannot move (claude-config#149) ----
@@ -7155,9 +7165,12 @@ IGH="$WORK/idgap-home"; IGR="$WORK/idgap-repo"; IGLOCK="$WORK/idgap-lock"; IGBIN
 mkdir -p "$IGH/skills/g" "$IGR/payload" "$IGBIN"
 echo '{"hooks":{}}' > "$IGH/settings.json"; mkskill "$IGH/skills/g/SKILL.md" 'G'
 igenv(){ echo "CLAUDE_HOME=$IGH SYNC_REPO=$IGR SYNC_LOCK=$IGLOCK SYNC_NO_GIT=1 SYNC_NO_NOTIFY=1 SYNC_LOCK_WAIT=1"; }
+# The real mkdir is reached by name through the default path (command -p), never by a full path to a
+# system binary: the drafts gate's cost check judges this suite, and the gate reads every program a
+# line names by path, which on GitHub's Linux runners is a file of megabytes (#4870).
 cat > "$IGBIN/mkdir" <<MK
 #!/usr/bin/env bash
-/bin/mkdir "\$@" || exit \$?
+command -p mkdir "\$@" || exit \$?
 if [ "\${!#}" = "$IGLOCK" ]; then
   n=0
   while [ ! -f "$WORK/idgap-go" ] && [ "\$n" -lt $((HANG_S * 10)) ]; do sleep 0.1; n=\$((n + 1)); done
@@ -7179,7 +7192,7 @@ check "#4728 the run that took it finishes, and releases it" "[ $rc_ig1 -eq 0 ] 
 
 # A run that dies in that gap leaves a lock with no owner for good, so the folder's own age decides:
 # older than SYNC_LOCK_ID_MAX_AGE, it is broken as a dead owner's is.
-rm -rf "$IGLOCK" "$IGR/payload/skills"; /bin/mkdir -p "$IGLOCK"
+rm -rf "$IGLOCK" "$IGR/payload/skills"; mkdir -p "$IGLOCK"
 touch -t "$(date_minus_days_stamp 1)" "$IGLOCK"
 out_igd="$(env $(igenv) bash "$SCRIPT" push 2>&1)"; rc_igd=$?
 check "#4728 a lock that never got an owner and is older than SYNC_LOCK_ID_MAX_AGE is taken over" \
@@ -7189,7 +7202,7 @@ check "#4728 and the run says it broke it, and why" "line_has \"\$out_igd\" 'rec
 # over once the folder reaches that age, and not before. Whole seconds on both clocks, and the age
 # is set here, not measured: older than the floor of 5 is reached no sooner than 6 after the second
 # the folder is dated.
-rm -rf "$IGLOCK" "$IGR/payload/skills"; /bin/mkdir -p "$IGLOCK"
+rm -rf "$IGLOCK" "$IGR/payload/skills"; mkdir -p "$IGLOCK"
 ig_m0="$(stat -c %Y "$IGLOCK" 2>/dev/null || stat -f %m "$IGLOCK")"
 out_igy="$(env $(igenv) SYNC_LOCK_ID_MAX_AGE=5 SYNC_LOCK_WAIT=60 bash "$SCRIPT" push 2>&1)"; rc_igy=$?
 ig_took=$(( $(date +%s) - ig_m0 ))
@@ -7198,7 +7211,7 @@ check "#4728 a young lock with no owner is taken over once it is older than SYNC
 check "#4728 and the run waited for that age before taking it (${ig_took}s after the folder was made)" "[ $ig_took -ge 6 ]" "$out_igy"
 # Below that floor the setting is refused for the default, since at 0 a live run's folder would be
 # broken a second after its mkdir: a young ownerless lock is still held through a short wait.
-rm -rf "$IGLOCK" "$IGR/payload/skills"; /bin/mkdir -p "$IGLOCK"
+rm -rf "$IGLOCK" "$IGR/payload/skills"; mkdir -p "$IGLOCK"
 out_ig0="$(env $(igenv) SYNC_LOCK_ID_MAX_AGE=0 SYNC_LOCK_WAIT=3 bash "$SCRIPT" push 2>&1)"; rc_ig0=$?
 check "#4728 SYNC_LOCK_ID_MAX_AGE=0 does not let a young lock with no owner be broken" \
   "[ $rc_ig0 -ne 0 ] && [ -d '$IGLOCK' ] && [ ! -f '$IGR/payload/skills/g/SKILL.md' ]" "$out_ig0"
@@ -7206,7 +7219,7 @@ check "#4728 SYNC_LOCK_ID_MAX_AGE=0 does not let a young lock with no owner be b
 # A folder dated ahead of now was made before the clock went back, so its age cannot be judged and
 # it is treated as before: no live owner, broken at once rather than waited on until the clock
 # catches up.
-rm -rf "$IGLOCK" "$IGR/payload/skills"; /bin/mkdir -p "$IGLOCK"
+rm -rf "$IGLOCK" "$IGR/payload/skills"; mkdir -p "$IGLOCK"
 touch -t "$(date -v+1d '+%Y%m%d%H%M' 2>/dev/null || date -d '1 day' '+%Y%m%d%H%M')" "$IGLOCK"
 out_igf="$(env $(igenv) bash "$SCRIPT" push 2>&1)"; rc_igf=$?
 check "#4728 a lock with no owner dated a day ahead is taken over at once, not waited on" \
@@ -7214,7 +7227,7 @@ check "#4728 a lock with no owner dated a day ahead is taken over at once, not w
 
 # A typed pull meeting a lock whose owner is not yet written waits in turn as it does for a live
 # holder: it says so, naming the holder as just starting, and holds the place at the front.
-rm -rf "$IGLOCK" "$IGLOCK.next"; /bin/mkdir -p "$IGLOCK"
+rm -rf "$IGLOCK" "$IGLOCK.next"; mkdir -p "$IGLOCK"
 env $(igenv) SYNC_LOCK_ID_MAX_AGE=600 SYNC_PULL_LOCK_WAIT=600 bash "$SCRIPT" pull > "$WORK/idgap-pull.out" 2>&1 & IG_PULL=$!
 hang_wait '[ "$(cat "$IGLOCK.next" 2>/dev/null)" = "$IG_PULL" ] && grep -q "waiting for" "$WORK/idgap-pull.out"' || true
 check "#4728 a typed pull holds the place at the front behind a lock whose owner is not yet written" \
@@ -12631,6 +12644,23 @@ _pl_def="$(_pl -u HOOK_TESTS_SLOTS -u SUITE_JOBS)"
 check "#136 with no grant and nothing asked for, the suite picks its own default" \
   "line_has \"\$_pl_def\" 'SUITE-PLAN' 'jobs=4' 'source=default'"
 
+# The nightly run at a shifted clock multiplies every wall limit by SUITE_WALL_SCALE (#4987), and
+# this suite's own two deadlines are its limits, so they take the same factor; unset, they are as
+# given. A part hands the factor on to the suite it starts, since arming takes it out of the
+# environment.
+_pl_wall="$(_pl -u SUITE_WALL_SCALE SUITE_TIMEOUT=1800 SUITE_STALL_TIMEOUT=480)"
+check "#4987 with no factor, the suite's two deadlines are as given" \
+  "line_has \"\$_pl_wall\" 'SUITE-PLAN' 'timeout=1800' 'stall=480'"
+_pl_wall="$(_pl SUITE_WALL_SCALE=2 SUITE_TIMEOUT=1800 SUITE_STALL_TIMEOUT=480)"
+check "#4987 a factor of 2 doubles both of the suite's deadlines, exactly" \
+  "line_has \"\$_pl_wall\" 'SUITE-PLAN' 'timeout=3600' 'stall=960'"
+_pl_wall="$(SUITE_PLAN_ONLY=1 SUITE_NO_LOCK=1 SUITE_DEPTH="$SUITE_CHILD_DEPTH" SCRIPT_SELF="$SCRIPT_SELF" SUITE_WALL_SCALE=2 SUITE_TIMEOUT=1800 SUITE_STALL_TIMEOUT=480 bash "${SCRIPT%/*}/tests/test-claude-sync-part2.sh" 2>&1)"
+check "#4987 ... and so do they when a part starts the suite" \
+  "line_has \"\$_pl_wall\" 'SUITE-PLAN' 'timeout=3600' 'stall=960'"
+_pl_wall="$(_pl SUITE_WALL_SCALE=two)"
+check "#4987 a factor that is not a whole number above zero is refused" \
+  "line_has \"\$_pl_wall\" \"SUITE_WALL_SCALE='two'\" 'not a whole number above zero'"
+
 _pl_grant="$(_pl -u SUITE_JOBS HOOK_TESTS_SLOTS=2)"
 check "#136 a grant from the runner decides how many shards run" \
   "line_has \"\$_pl_grant\" 'jobs=2' 'source=HOOK_TESTS_SLOTS'"
@@ -16355,6 +16385,13 @@ if [ "\${CI_STATE:-}" = "ratelimited" ]; then
   esac
   exit 1
 fi
+# A 502, logged as gh 2.89 logs one under GH_DEBUG=api, so the allowance helper reads its status.
+if [ "\${CI_STATE:-}" = "server502" ]; then
+  . "${SCRIPT%/*}/payload/hooks/gh-allowance-fixtures/fake-log.sh"
+  GHA_FAKE_STATUS="502 Bad Gateway" gha_fake_log core 4000
+  echo "gh: Server Error (HTTP 502)" >&2
+  exit 1
+fi
 printf '%s\n' "\$CI_STATE"
 STUB
 chmod +x "$CIBIN/gh"
@@ -16388,6 +16425,9 @@ CI_REG="$WORK/ci-clone-registry"; : > "$CI_REG"
 # is lost, so each publish records whether it landed, and one check at the end of the section reads
 # the record.
 ci_publish_a(){   # ci_publish_a <text> -> a commit making from-A.sh hold that text lands on the shared main
+  # Each publish asked is recorded before it is tried, so the check counts what the cases asked for
+  # rather than a number written down, and a publish that ended before saying how it went is seen.
+  printf 'asked %s\n' "$1" >> "$WORK/ci-publish.log"
   printf '%s\n' "$1" > "$WORK/ci-from-A.sh"
   # To stderr, so a FAIL it prints is seen in the run's log rather than captured as B's output.
   if fixture_land "$CIA" hooks/from-A.sh "$WORK/ci-from-A.sh" >&2; then
@@ -16514,6 +16554,78 @@ check "#593 an HTTP 429 is read as a rate limit, and as the short secondary kind
 out_rl4="$(CI_RL_KIND=other403 CI_RESET="$_rl_reset" ci_case ratelimited4 ratelimited)"
 check "#593 a 403 that is not a rate limit is not called one" \
   "case \"\$out_rl4\" in *'rate limit'*) false ;; *'could not read whether'*) true ;; *) false ;; esac"
+
+# THE ALLOWANCE FLOOR (claude-config#4841). The watcher's verdict reads go through
+# lib/gh-allowance.sh, so a run that has already seen the account's allowance fall under the floor
+# kept for merges asks GitHub nothing more and says so, rather than spending the reserve one commit
+# at a time. The run is held here by a call made through the helper first, under the same GHA_RUN,
+# with a stand in gh that answers as gh does under GH_DEBUG=api with 100 of 5000 left.
+_gha_dir="$WORK/ci-gha-state"; mkdir -p "$_gha_dir"
+cat > "$WORK/ci-low-gh" <<STUB
+#!/usr/bin/env bash
+. "${SCRIPT%/*}/payload/hooks/gh-allowance-fixtures/fake-log.sh"
+gha_fake_log core 100
+printf '[]\n'
+STUB
+chmod +x "$WORK/ci-low-gh"
+GH_ALLOWANCE_GH="$WORK/ci-low-gh" GH_ALLOWANCE_STATE_DIR="$_gha_dir" GHA_RUN=ci-held \
+  bash "${SCRIPT%/*}/payload/hooks/lib/gh-allowance.sh" call api user >/dev/null 2>&1
+check "#4841 the fixture really holds the run (its stop is recorded)" \
+  "[ -f '$_gha_dir/gh-allowance-stop.ci-held' ]"
+: > "$CI_CALLS"
+out_floor="$(GH_ALLOWANCE_STATE_DIR="$_gha_dir" GHA_RUN=ci-held ci_case floor success)"
+dbg "#4841 allowance floor: $out_floor"
+check "#4841 a run held at the allowance floor does not ask GitHub for the verdict" \
+  "! grep -q 'check-runs' '$CI_CALLS'"
+check "#4841 so the head is not applied on a verdict nobody read" "! ci_applied floor"
+check "#4841 and it names the allowance floor as the cause, not gh's login" \
+  "case \"\$out_floor\" in *'allowance'*'floor'*) true ;; *) false ;; esac"
+check "#4841 and it is the unreadable outcome, on the same clock as a rate limit" \
+  "case \"\$out_floor\" in *'SEND-OUTCOME ci-unreadable'*) true ;; *) false ;; esac"
+# The control: the same tick in a run nobody held reads the verdict and applies a green head, so
+# the refusal above is the floor's and not the fixture's.
+: > "$CI_CALLS"
+out_floor_ok="$(GH_ALLOWANCE_STATE_DIR="$_gha_dir" GHA_RUN=ci-free ci_case floor-free success)"
+check "#4841 a run not held reads the verdict through the helper and applies a green head" \
+  "grep -q 'check-runs' '$CI_CALLS' && ci_applied floor-free"
+# status, in the held run, on the clone the floor left behind main: the line saying it is behind
+# names the floor and the allowance left, and sends nobody to check a login that is fine.
+out_floor_st="$(GH_ALLOWANCE_STATE_DIR="$_gha_dir" GHA_RUN=ci-held CI_STATE=success SYNC_GH="$CIBIN/gh" \
+  SYNC_REPO_SLUG="$CI_SLUG" SYNC_CLONE_REGISTRY="$CI_REG" CLAUDE_HOME="$(ci_home floor)" SYNC_REPO="$(ci_repo floor)" \
+  SYNC_NO_NOTIFY=1 bash "$SCRIPT" status 2>&1)"
+dbg "#4841 allowance floor, status: $out_floor_st"
+check "#4841 status says the allowance floor held the read of whether main's commits passed" \
+  "case \"\$out_floor_st\" in *'behind main'*'allowance floor'*'100 of 5000'*) true ;; *) false ;; esac"
+check "#4841 and sends nobody to check gh's login for it" \
+  "case \"\$out_floor_st\" in *'Check that gh is installed and logged in'*) false ;; *) true ;; esac"
+# The run is more than a process id, which the system hands out again: a stop an older process left
+# under the id alone does not hold the claude-sync that is given the same id. The driver files that
+# stop under its own process id and then becomes claude-sync, so the two ids are one.
+cat > "$WORK/ci-reuse.sh" <<DRV
+#!/usr/bin/env bash
+printf '9999999999\tan older process\n' > "$_gha_dir/gh-allowance-stop.claude-sync_\$\$"
+exec bash "$SCRIPT" "\$@"
+DRV
+: > "$CI_CALLS"
+out_reuse="$(unset GHA_RUN; GH_ALLOWANCE_STATE_DIR="$_gha_dir" SCRIPT="$WORK/ci-reuse.sh" ci_case reuse success)"
+dbg "#4841 a reused process id: $out_reuse"
+check "#4841 a stop filed under a process id alone does not hold the claude-sync given that id" \
+  "grep -q 'check-runs' '$CI_CALLS' && ci_applied reuse"
+# The verdict read is made once per commit of a walk, so a server error there is never tried again
+# after a sleep inside the sync, nor waited on for a reset (#4830): the helper's retries are off for
+# it. The sleep is a stand in that records what it was asked for, so nothing here waits.
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$1" >> "%s"\n' "$WORK/ci-5xx-sleeps" > "$WORK/ci-5xx-sleep"
+chmod +x "$WORK/ci-5xx-sleep"
+: > "$CI_CALLS"; : > "$WORK/ci-5xx-sleeps"
+out_5xx="$(GH_ALLOWANCE_SLEEP="$WORK/ci-5xx-sleep" GH_ALLOWANCE_WAIT=1 \
+  GH_ALLOWANCE_STATE_DIR="$_gha_dir" GHA_RUN=ci-5xx ci_case server5xx server502)"
+dbg "#4830 a 502 on the verdict read: $out_5xx"
+check "#4830 the fixture really answers the verdict read with a 502" "grep -q 'check-runs' '$CI_CALLS'"
+check "#4830 a 502 on the verdict read is never slept on and tried again inside the sync" \
+  "[ ! -s '$WORK/ci-5xx-sleeps' ]"
+check "#4830 so each commit's verdict is asked once" \
+  "[ \"\$(grep -c 'check-runs' '$CI_CALLS')\" = \"\$(sort -u '$CI_CALLS' | grep -c 'check-runs')\" ]"
+check "#4830 and the head is not applied on a verdict nobody read" "! ci_applied server5xx"
 
 # AN UNREADABLE VERDICT MUST NOT BLOCK FOR EVER (claude-config#327). Failing closed is right while
 # the answer might still arrive, and wrong once it is clear no answer is coming: gh not logged in,
@@ -16746,10 +16858,10 @@ rm -f "$(ci_repo red)/.ci-red-since"
 out_rdstk2="$(CLAUDE_HOME="$(ci_home red)" SYNC_REPO="$(ci_repo red)" SYNC_NO_NOTIFY=1 bash "$SCRIPT" stuck 2>&1 || true)"
 check "#391 and says nothing at all once there is no record" \
   "[ -z \"\$out_rdstk2\" ]"
-# The record ci_publish_a keeps: 15 cases and the two clock commits, every one on the shared main
-# when it was published, so no refusal above passed on a commit that was never there (#2460).
-check "#2460 every commit A published reached the shared main, all 17 of them" \
-  "[ \"\$(grep -c '^landed ' '$WORK/ci-publish.log')\" -eq 17 ] && ! grep -q '^MISSING ' '$WORK/ci-publish.log'"
+# The record ci_publish_a keeps: each case's commit and the two clock commits, every one on the
+# shared main when it was published, so no refusal above passed on a commit that was never there (#2460).
+check "#2460 every commit A published reached the shared main, as many as the cases asked for" \
+  "[ \"\$(grep -c '^asked ' '$WORK/ci-publish.log')\" -gt 0 ] && [ \"\$(grep -c '^landed ' '$WORK/ci-publish.log')\" -eq \"\$(grep -c '^asked ' '$WORK/ci-publish.log')\" ] && ! grep -q '^MISSING ' '$WORK/ci-publish.log'"
 
 section "== the Mac that SENT a commit learns when its tests failed (#340) =="
 # needs: only a commit CI has passed is applied automatically
@@ -20173,7 +20285,7 @@ echo '{"hooks":{}}' > "$RT20H/settings.json"; printf '# rules\n' > "$RT20H/CLAUD
 rt20_src="$(cd "$(dirname "$SCRIPT")" && pwd)/payload/hooks"
 cp "$rt20_src/test-run-all-tests-real-tree.sh" "$rt20_src/run-all-tests.sh" "$RT20H/hooks/"
 python3 "$rt20_src/lib/install-hook-libs.py" "$rt20_src/lib" "$RT20H/hooks/lib" suite-deadline.sh suite-isolation.sh \
-  recorded-pid.sh repo-files.sh whole-number.sh load-average.sh checkout-root.sh >/dev/null \
+  recorded-pid.sh repo-files.sh whole-number.sh load-average.sh checkout-root.sh run-clock.sh >/dev/null \
   || bad "#2204 the runner's helpers could not be installed into the #2020 home"
 mkskill "$RT20H/skills/milestone/SKILL.md" 'a skill holding a suite'
 printf '#!/usr/bin/env bash\necho "SUITE-RESULT passed=1 failed=0"\n' > "$RT20H/skills/milestone/test-ms.sh"

@@ -1346,7 +1346,9 @@ def scripted_queries(command, sw, cwd):
                 return False
             for w in words:
                 name, _, value = w.partition("=")
-                if not _script_name_ok(name):
+                # NAME+=value adds to what the name holds, which this reading does not follow: the
+                # value kept for the name would not be the one the shell puts in.
+                if name.endswith("+") or not _script_name_ok(name):
                     return False
                 env[name] = value
             return True

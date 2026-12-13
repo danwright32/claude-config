@@ -9,9 +9,14 @@
 // A subject is a branch of a repository (`<main working tree>@<branch>`), one issue of it
 // (`issue:<main working tree>#<number>`), or a checkout on no branch (`tree:<its root>`). A pass
 // on a branch that names an issue, and one on an issue, lasts past its session. Any other pass is
-// kept under its session as well as its subject, so another session never finds it.
+// kept under its session as well as its subject, so another session never finds it. A checkout on
+// no branch has no pull request a merge could end a pass at and no place a result could be
+// recorded for, so no claim is kept for one: the main session's is refused, and a dispatched
+// agent's is kept for its issue (agents.ts). An exemption may still be kept for one.
 //
-// A caller can rely on: subjectAt reading git once for a checkout and its HEAD; readPass giving a
+// A caller can rely on: subjectAt asking mod-kit which branch a checkout is on at every change,
+// giving a checkout mid rebase the branch being rebased, and giving a checkout on no branch
+// its repository's main working tree as `main`; readPass giving a
 // pass whole or the reason it is none, by the reader of the format that wrote it; passFor giving
 // the live pass a change is made under, or saying whether one ended; a pass written from Dan's
 // answer never being replaced by one a tool wrote; placedThere and notOnDisk refusing a path that
@@ -28,10 +33,12 @@ import { shownFault } from './mod-kit/shown.ts'
 import { errorText } from './mod-kit/skew.ts'
 import { toolArgs } from './mod-kit/toolargs.ts'
 import { OFFER_ID, isFields, type Fields, type StoredPick } from './offer-format-4.ts'
-import { KINDS_OF_WORK, OFFER_TOOL, WHAT_IT_IS_FOR, storedOffer, type Stored } from './offer.ts'
+import { KINDS_OF_WORK, OFFER_PREFIX, OFFER_TOOL, WHAT_IT_IS_FOR, offersKept, storedOffer, type Stored } from './offer.ts'
 import { pairingStands } from './pairings-file.ts'
-import { DECISIONS, TooOld, errorKept, errorsShown, event, headlessOf, logged } from './records.ts'
-import { ran, step } from './step.ts'
+import type { Until } from './programs.ts'
+import { DECISIONS, errorKept, errorsShown, event, headlessOf, logged, replacedSaid, type Replaced } from './records.ts'
+import { REPLACED_PREFIX } from './replaced.ts'
+import { ran, step, unkept } from './step.ts'
 import { TRIES, deleteAt, readAt, setAt } from './versions.ts'
 
 // ---- The bars ----
@@ -90,10 +97,21 @@ export const branchSubject = (root: string, main: string, branch: string, isDefa
   shown: `${branch} in ${base(main)}`,
   git,
 })
-/** The subject of a checkout on no branch: its own root, for its session only. */
-export const treeSubject = (root: string, git: string): Subject => ({ key: `tree:${root}`, root, main: root, branch: null, issues: [], lasting: false, shown: `the detached checkout ${base(root)}`, git })
+/** The subject of a checkout on no branch: its own root, for its session only, in the repository whose main working tree is `main`. */
+export const treeSubject = (root: string, main: string, git: string): Subject => ({ key: `tree:${root}`, root, main, branch: null, issues: [], lasting: false, shown: `the detached checkout ${base(root)}`, git })
 /** The subject one issue of a repository is. */
 export const issueSubject = (main: string, issue: number): string => `issue:${main}#${issue}`
+/** Where a pass's subject stands in the repository `main`: its branch, or its issue where it is an issue's, and how Dan reads it. Undefined for a subject of another repository. */
+export const placedIn = (subject: string, main: string): { branch: string | null; issue: number | null; shown: string } | undefined => {
+  if (subject.startsWith(`${main}@`)) {
+    const branch = subject.slice(main.length + 1)
+    return { branch, issue: null, shown: `${branch} in ${base(main)}` }
+  }
+  // An issue's subject is read back as issueSubject wrote it, so a number spelled any other way names none.
+  const lead = `issue:${main}#`
+  const issue = subject.startsWith(lead) ? Number(subject.slice(lead.length)) : 0
+  return Number.isSafeInteger(issue) && issue > 0 && subject === issueSubject(main, issue) ? { branch: null, issue, shown: `issue ${issue} in ${base(main)}` } : undefined
+}
 
 // ---- A pass ----
 
@@ -301,7 +319,8 @@ export const CLAIM_DESCRIPTION =
   'Bind an offer Dan answered in this session to the branch you are about to change, before the first change. ' +
   'The guard shows Dan a line naming the offer and the version he chose. The main session claims with "offer", and only an offer he picked a version on. ' +
   'An agent the main session dispatched calls this once its worktree is made and before its first change, with "issue" in place of "offer" and the folder of its worktree as the path: it is taken only where the main session recorded a dispatch for that issue, and it answers with the version to build. ' +
-  'On a branch that names an issue the claim lasts until its pull request merges; anywhere else it lasts for this session.'
+  'On a branch that names an issue the claim lasts until its pull request merges; on any other branch it lasts for this session. ' +
+  "A checkout on no branch takes no claim from the main session, and an agent's claim there is kept for its issue."
 
 export const COVER_SCHEMA = {
   type: 'object',
@@ -348,11 +367,11 @@ export const oneOf = (name: string, list: readonly string[], v: unknown): string
 export const refusal = (what: string, faults: readonly string[]): string =>
   `${GUARD_SAID} refused this ${what}: ${faults.slice(0, FAULTS_MAX).join('; ')}${faults.length > FAULTS_MAX ? `; and ${faults.length - FAULTS_MAX} more` : ''}. Nothing was recorded.`
 
-/** Why an input is no claim, or undefined when it is one. */
-export const claimProblem = (input: Record<string, unknown>): string | undefined => {
+/** Why an input is no claim, or undefined when it is one. `what` is the call the claim was made by, as its refusal names it. */
+export const claimProblem = (input: Record<string, unknown>, what = 'claim'): string | undefined => {
   const issueFault = input.issue === undefined ? [] : ['"issue" is for an agent the main session dispatched, and the main session claims with "offer"']
   const faults = [...strangers(input, CLAIM_SCHEMA, 'claim'), ...offerFault(input.offer), ...issueFault, ...pathFault(input.path)]
-  return faults.length ? refusal('claim', faults) : undefined
+  return faults.length ? refusal(what, faults) : undefined
 }
 /** Why an input covers nothing, or undefined when it names issues to cover. */
 export const coverProblem = (input: Record<string, unknown>): string | undefined => {
@@ -401,29 +420,32 @@ const cachedIn = (kept: unknown): Record<string, Cached> => {
   if (!isFields(kept)) return out
   for (const [root, v] of Object.entries(kept)) {
     const s = isFields(v) && isFields(v.subject) ? v.subject : undefined
-    if (!isFields(v) || s === undefined || typeof v.headAt !== 'string' || typeof v.head !== 'string') continue
+    if (!isFields(v) || s === undefined || typeof v.headAt !== 'string') continue
     if (typeof s.key !== 'string' || s.root !== root || typeof s.main !== 'string' || (s.branch !== null && typeof s.branch !== 'string') || typeof s.lasting !== 'boolean' || typeof s.shown !== 'string') continue
     if (!Array.isArray(s.issues) || !s.issues.every(isCount) || typeof s.git !== 'string') continue
-    out[root] = { headAt: v.headAt, head: v.head, subject: { key: s.key, root, main: s.main, branch: s.branch, issues: s.issues as number[], lasting: s.lasting, shown: s.shown, git: s.git } }
+    out[root] = { headAt: v.headAt, subject: { key: s.key, root, main: s.main, branch: s.branch, issues: s.issues as number[], lasting: s.lasting, shown: s.shown, git: s.git } }
   }
   return out
 }
 
-// Where a checkout's HEAD is and what it holds. A linked worktree keeps its HEAD outside its own
-// folder, so git is asked where, once, and the file is read where git said after.
-async function headOf($: EngineInterface, root: string, headAt: string | undefined): Promise<{ headAt: string; head: string }> {
-  if (headAt !== undefined) {
+// Where a checkout keeps its HEAD. A linked worktree keeps it outside its own folder, so git is
+// asked where, once, and the place is kept for as long as the file there can be read. What the
+// file holds decides nothing here: it does not name the branch for every way git keeps its refs.
+async function headPlace($: EngineInterface, root: string, kept: string | undefined, until: () => Until | undefined): Promise<string> {
+  if (kept !== undefined) {
     try {
-      return { headAt, head: await $.fs.read(headAt) }
+      await $.fs.read(kept)
+      return kept
     } catch {
       // Asked of git again below: the checkout may have been made anew.
     }
   }
-  const r = await ran($, ['git', '--no-optional-locks', '-C', root, 'rev-parse', '--git-path', 'HEAD'], { timeoutMs: GIT_MS })
+  const r = await ran($, ['git', '--no-optional-locks', '-C', root, 'rev-parse', '--git-path', 'HEAD'], { timeoutMs: GIT_MS, until: until() })
   const said = r.stdout.trim()
   if (r.exitCode !== 0 || !said) throw new Error(`git could not say where ${root} keeps its HEAD: ${(r.stderr || r.stdout).trim().slice(0, 200) || `it exited ${r.exitCode}`}`)
   const at = tidy(said.startsWith('/') ? said : `${root}/${said}`)
-  return { headAt: at, head: await $.fs.read(at) }
+  await $.fs.read(at)
+  return at
 }
 
 const folderOf = (file: string) => file.slice(0, Math.max(0, file.lastIndexOf('/')))
@@ -457,36 +479,51 @@ export async function subjectsRead($: EngineInterface): Promise<{ subjects: Subj
   }
 }
 
+// Whether two readings of a checkout's subject agree in every part.
+const sameSubject = (a: Subject, b: Subject): boolean =>
+  a.key === b.key &&
+  a.root === b.root &&
+  a.main === b.main &&
+  a.branch === b.branch &&
+  a.lasting === b.lasting &&
+  a.shown === b.shown &&
+  a.git === b.git &&
+  a.issues.length === b.issues.length &&
+  a.issues.every((n, i) => n === b.issues[i])
+
 /**
- * The subject of a change to `path`: null outside a git checkout. Git is asked which branch a
- * checkout is on once for the checkout and what its HEAD holds, and again only once HEAD moved. It
- * throws when the checkout cannot be read, which is the guard's own failure and never a verdict.
+ * The subject of a change to `path`: null outside a git checkout. The branch is mod-kit's reading,
+ * so a rebase in progress is the branch it is rebasing, and a checkout on no branch is placed in
+ * its repository's main working tree. mod-kit is asked at every change and is the one place that
+ * knows whether a branch it read still stands: a checkout's HEAD file does not say so for every
+ * way git keeps its refs. What the session keeps is where git keeps the checkout's HEAD, asked of
+ * git once, and the subject, written only when either differs. It throws when the checkout cannot
+ * be read, which is the guard's own failure and never a verdict. `until` is read as git is asked,
+ * for the end of whatever waits on that read by the clock (programs.ts `Until`).
  */
-export async function subjectAt($: EngineInterface, path: string): Promise<Subject | null> {
+export async function subjectAt($: EngineInterface, path: string, until: () => Until | undefined = () => undefined): Promise<Subject | null> {
   const root = await $.modkit.workingTree({ path: tidy(path) })
   if (!root) return null
   let kept: Record<string, Cached> = {}
   try {
     kept = cachedIn((await $.state.get(subjectsRef)).value)
   } catch {
-    // Read from git below.
+    // The place is asked of git below, and the subject kept again.
   }
   const was = kept[root]
-  const { headAt, head } = await headOf($, root, was?.headAt)
-  if (was !== undefined && was.headAt === headAt && was.head === head) return was.subject
+  // Asked at once: each is a wait of its own, and neither needs the other's answer.
+  const [headAt, b] = await Promise.all([headPlace($, root, was?.headAt, until), $.modkit.branch({ path: root })])
   const git = folderOf(headAt)
+  if (b === null) return null
   let subject: Subject
-  if (!head.startsWith('ref:')) subject = treeSubject(root, git)
-  else {
-    const b = await $.modkit.branch({ path: root })
-    if (b === null) return null
-    if ('unreadable' in b) throw new Error(`git could not say which branch ${root} is on: ${b.unreadable}`)
-    subject = branchSubject(b.root, b.main, b.branch, b.isDefault, b.issues, git)
-  }
+  if ('branch' in b) subject = branchSubject(b.root, b.main, b.branch, b.isDefault, b.issues, git)
+  else if (b.isDetached === true && b.main !== null) subject = treeSubject(root, b.main, git)
+  else throw new Error(`git could not say which branch ${root} is on: ${b.unreadable}`)
+  if (was !== undefined && was.headAt === headAt && sameSubject(was.subject, subject)) return subject
   try {
-    await keep($, root, { headAt, head, subject })
+    await keep($, root, { headAt, subject })
   } catch {
-    // A subject that could not be kept is read from git again at the next change.
+    // A subject that could not be kept is kept at the next change.
   }
   return subject
 }
@@ -499,10 +536,11 @@ export const sha256 = async (s: string): Promise<string> => {
   return Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('')
 }
 export const PASS_PREFIX = 'pass:'
-const OFFER_PREFIX = 'offer:'
 const SWEPT_KEY = 'sweep:last'
 /** The key a subject's pass is kept under: its subject, and its session too where it does not last past one. */
 export const passKey = async (subject: string, lasting: boolean, session: string): Promise<string> => `${PASS_PREFIX}${await sha256(lasting ? subject : `${subject}\n${session}`)}`
+/** The key the pass seeded for a branch under way before the guard refused is kept under: its branch's alone, whichever session works there and whether or not the branch names an issue. */
+export const seededKey = (subject: string): Promise<string> => passKey(subject, true, '')
 
 type Held = { key: string; version: number; pass?: Pass }
 
@@ -819,22 +857,42 @@ async function unkeep($: EngineInterface, w: Written, version: number, offer: st
 
 export type Found = { pass: Pass; key: string } | { none: 'no-pass' | 'pass-ended' }
 
+// The issues of the repository `main` that `agent` holds a pass for, written in `session`. A
+// checkout on no branch names no issue, and an agent's claim there is kept for the issue its
+// dispatch names, so its changes are placed by who makes them. A stored value that is no pass of
+// such an issue is another subject's and is passed over.
+async function claimedOnNoBranch($: EngineInterface, main: string, agent: string, session: string): Promise<string[]> {
+  const lead = `issue:${main}#`
+  const out: string[] = []
+  for (const key of (await $.store.keys()).filter(k => k.startsWith(PASS_PREFIX))) {
+    const v: unknown = await $.store.get(key)
+    if (isFields(v) && typeof v.subject === 'string' && v.subject.startsWith(lead) && v.agent === agent && v.session === session) out.push(v.subject)
+  }
+  return out
+}
+
 /**
  * The live pass a change to `subject` is made under: a claim before any other, the branch's own
- * before an issue's. With none, whether a pass was there and has ended. A pass written for an
+ * before an issue's. A change `agent` makes in a checkout on no branch is also under the pass that
+ * agent claimed for an issue of the repository. With none, whether a pass was there and has ended. A pass written for an
  * exempt pairing has ended once the pairing is out of the pairings file. It throws when a stored
  * pass, or the pairings file such a pass rests on, cannot be read, which is the guard's own failure
  * and never a verdict.
  */
-export async function passFor($: EngineInterface, subject: Subject): Promise<Found> {
+export async function passFor($: EngineInterface, subject: Subject, agent: string | null = null): Promise<Found> {
   const session = await $.session.id()
   const places: [string, string][] = [[subject.key, await passKey(subject.key, subject.lasting, session)]]
   for (const n of subject.issues) places.push([issueSubject(subject.main, n), await passKey(issueSubject(subject.main, n), true, session)])
+  if (subject.branch === null && agent !== null) for (const name of await claimedOnNoBranch($, subject.main, agent, session)) places.push([name, await passKey(name, true, session)])
+  // A branch that names no issue keeps its own pass for one session only, so the pass seeded for it
+  // before the guard refused is read from the key that pass alone is written under.
+  const seededAt = subject.branch !== null && !subject.lasting ? await seededKey(subject.key) : undefined
+  if (seededAt !== undefined) places.push([subject.key, seededAt])
   let found: { pass: Pass; key: string } | undefined
   let ended = false
   for (const [name, key] of places) {
     const held = await heldAt($, key, name)
-    if (held.pass === undefined) continue
+    if (held.pass === undefined || (key === seededAt && held.pass.kind !== 'predates-guard')) continue
     if (!live(held.pass) || !(await pairingStands($, held.pass))) ended = true
     else if (found === undefined || (held.pass.kind === 'claimed' && found.pass.kind !== 'claimed')) found = { pass: held.pass, key }
   }
@@ -945,19 +1003,19 @@ const lastTouched = (s: Stored): number => Math.max(Date.parse(s.at), Date.parse
  * The store's clearing out, at a session start where none has finished within SWEEP_EVERY_MS: an
  * ended pass and a pass its session left behind go once they are KEEP_DAYS old, and then an offer
  * that old which no remaining pass names and under which no subject that still has a pass was
- * claimed, and with an offer what is kept of the jobs claimed under it. The decisions file keeps
- * every offer whole, so nothing is lost with the stored copy. What cannot be read is left where it
- * is and counted. Never throws.
+ * claimed, and with an offer what is kept of the jobs claimed under it and of its pick being
+ * offered again. The decisions file keeps every offer whole, so nothing is lost with the stored
+ * copy. What cannot be read is left where it is and counted. Never throws.
  */
 export async function swept($: EngineInterface): Promise<void> {
   await step($, 'clear out its store', 'nothing more was removed, and the store grows until a later start clears it', async () => {
-    const keys = (await $.store.keys()).filter(k => k.startsWith(PASS_PREFIX) || k.startsWith(OFFER_PREFIX) || k.startsWith(CLAIMED_PREFIX))
+    const keys = (await $.store.keys()).filter(k => k.startsWith(PASS_PREFIX) || k.startsWith(OFFER_PREFIX) || k.startsWith(CLAIMED_PREFIX) || k.startsWith(REPLACED_PREFIX))
     if (!keys.length) return
     const now = await $.clock.now()
     const last: unknown = await $.store.get(SWEPT_KEY)
     if (typeof last === 'number' && now >= last && now - last < SWEEP_EVERY_MS) return
     const old = (at: number) => now - at > KEEP_DAYS * DAY_MS
-    const count = { offers: 0, passes: 0, jobs: 0, unread: 0, idle: 0, kept: 0, bytes: 0 }
+    const count = { offers: 0, passes: 0, jobs: 0, offeredAgain: 0, unread: 0, idle: 0, kept: 0, bytes: 0 }
     const named = new Set<string>()
     // The subjects whose pass stays, whichever offer it names.
     const passing = new Set<string>()
@@ -1002,35 +1060,32 @@ export async function swept($: EngineInterface): Promise<void> {
       records.push({ key, offer: id, version: r.version, bytes: bytesOf(r.value) })
     }
     const stays = new Set<string>()
-    for (const key of keys.filter(k => k.startsWith(OFFER_PREFIX))) {
-      const id = key.slice(OFFER_PREFIX.length)
-      const r = await readAt($, key)
-      let s: Stored | undefined
-      try {
-        s = await storedOffer($, id)
-      } catch {
-        s = undefined
-      }
-      if (s === undefined) {
-        if (r.value !== undefined && r.value !== null) {
-          count.unread++
-          count.bytes += bytesOf(r.value)
-          stays.add(id)
-        }
+    for (const o of await offersKept($, keys)) {
+      if ('unread' in o) {
+        count.unread++
+        count.bytes += bytesOf(o.value)
+        stays.add(o.id)
         continue
       }
-      if (old(lastTouched(s)) && !named.has(id) && (await deleteAt($, key, r.version))) {
+      if (old(lastTouched(o.stored)) && !named.has(o.id) && (await deleteAt($, o.key, o.version))) {
         count.offers++
         continue
       }
-      stays.add(id)
+      stays.add(o.id)
       count.kept++
-      count.bytes += bytesOf(r.value)
+      count.bytes += bytesOf(o.value)
     }
     // What is kept of an offer's jobs goes with the offer.
     for (const record of records) {
       if (!stays.has(record.offer) && (await deleteAt($, record.key, record.version))) count.jobs++
       else count.bytes += record.bytes
+    }
+    // So does the record of its pick being offered again, read or not: it says nothing once the pick is gone.
+    for (const key of keys.filter(k => k.startsWith(REPLACED_PREFIX))) {
+      const r = await readAt($, key)
+      if (r.value === undefined || r.value === null) continue
+      if (!stays.has(key.slice(REPLACED_PREFIX.length)) && (await deleteAt($, key, r.version))) count.offeredAgain++
+      else count.bytes += bytesOf(r.value)
     }
     // Written once the store has been gone through, so a sweep that failed runs again at the next start.
     await $.store.set(SWEPT_KEY, now)
@@ -1048,11 +1103,8 @@ export async function swept($: EngineInterface): Promise<void> {
 
 // ---- The tools ----
 
-// A tool's refusal where what it reads or keeps could not be: the line the step said for the
-// failure, then what to do about it. A Claude Code too old is not mended by sending the call again, so its line stands alone.
-export function unkept(s: { said: string; err: unknown }, then: string): { deny: string } {
-  return { deny: s.err instanceof TooOld ? s.said : `${s.said} ${then}` }
-}
+// `unkept` is step.ts's, handed on here for the tools that import their parts from this module.
+export { unkept }
 
 export type Answer = { deny: string } | { result: string }
 
@@ -1064,10 +1116,11 @@ export async function refused($: EngineInterface, tool: string, why: string, den
 // An offer a pass can be written from: one Dan picked a version on, in this session. A missing
 // answer is never read as his choice, so an offer still waiting, and one he closed, bind nothing.
 // `boundElsewhere` is for a caller that holds a live pass naming this offer, which binds his answer
-// whichever session he gave it in.
-export async function pickedHere($: EngineInterface, id: string, tool: string, boundElsewhere = false): Promise<{ stored: Stored; picked: StoredPick } | Answer> {
+// whichever session he gave it in. A refusal is logged under the tool's own name, and `called` is
+// the call to send again where the offer could not be read.
+export async function pickedHere($: EngineInterface, id: string, tool: string, boundElsewhere = false, called: string = tool): Promise<{ stored: Stored; picked: StoredPick } | Answer> {
   const read = await step($, `read offer ${id}`, 'nothing was recorded', () => storedOffer($, id))
-  if ('said' in read) return { deny: `${read.said} Send the ${tool} again, and if it fails again tell Dan.` }
+  if ('said' in read) return unkept(read, `Send the ${called} again, and if it fails again tell Dan.`)
   const s: Stored | undefined = read.value
   if (s === undefined) return refused($, tool, 'unknown-offer', `No offer is stored under ${id}. Make the offer with ${OFFER_TOOL} and ask Dan first.`, { offer: id })
   if (s.state === 'pending') return refused($, tool, 'unanswered', `Offer ${id} still waits on Dan's choice, so there is nothing to build under yet. Ask him with the call the offer tool handed over.`, { offer: id })
@@ -1082,7 +1135,7 @@ export async function pickedHere($: EngineInterface, id: string, tool: string, b
 // the tool's own name, and `called` is the word Dan reads for what the tool records.
 export async function placed($: EngineInterface, path: string, tool: string, called: string = tool): Promise<{ subject: Subject } | Answer> {
   const read = await step($, `read which branch this ${called} is for`, 'nothing was recorded', () => subjectAt($, path))
-  if ('said' in read) return { deny: `${read.said} Send it again, and if it fails again tell Dan.` }
+  if ('said' in read) return unkept(read, 'Send it again, and if it fails again tell Dan.')
   const subject: Subject | null = read.value
   if (subject === null) return refused($, tool, 'no-checkout', `${clip(path)} is in no git checkout. The guard judges only changes inside one, so there is nothing to record a pass for.`)
   return { subject }
@@ -1093,17 +1146,18 @@ export async function placed($: EngineInterface, path: string, tool: string, cal
  * path is not on disk: `placed` finds the checkout of a path by the nearest folder above it that
  * is one, so a worktree not made yet is placed in the main checkout, which is another job's
  * (#4722). Undefined where the path is there. A tool that reads only which repository a path is in
- * (dispatch, cover) does not ask. `called` is the word Dan reads for what the tool records, and
- * `builder` is for a dispatched agent, which is told to hand back at any other refusal.
+ * (dispatch, cover) does not ask. `called` is the word Dan reads for what the tool records,
+ * `builder` is for a dispatched agent, which is told to hand back at any other refusal, and `done`
+ * is what the call would have done, for a tool that neither claims nor records.
  */
 export async function notOnDisk(
   $: EngineInterface,
   path: string,
   tool: string,
   called: string = tool,
-  told: { builder?: boolean; rest?: Record<string, unknown> } = {},
+  told: { builder?: boolean; rest?: Record<string, unknown>; done?: string } = {},
 ): Promise<Answer | undefined> {
-  const done = tool === 'claim' ? 'claimed' : 'recorded'
+  const done = told.done ?? (tool === 'claim' ? 'claimed' : 'recorded')
   const look = await step($, `look whether the path of this ${called} is on disk`, `nothing was ${done}`, () => $.fs.exists(tidy(path)))
   if ('said' in look) return unkept(look, 'Send it again, and if it fails again tell Dan.')
   if (look.value) return undefined
@@ -1131,29 +1185,102 @@ export async function placedThere(
 
 export const SUBAGENT = 'Stop, and hand what you have back to the main session in your report.'
 
-/** What a claim's decisions line says of the live pass it was written over: its kind, and its offer where it was a claim. */
-export const replacedSaid = (replaced: Pass | undefined): { replaced?: PassKind; replacedOffer?: string } =>
-  replaced === undefined ? {} : { replaced: replaced.kind, ...(replaced.offer !== undefined ? { replacedOffer: replaced.offer } : {}) }
+// ---- What a write replaced, as its decisions line and its answer say it ----
+
+/** What keeping a pass took the place of: the live pass it was written over, and why each pass set aside for it did not read. */
+type Took = { replaced?: Pass; aside?: readonly string[] }
 
 /**
- * The sentence a claim's answer ends with where the live pass it was written over was a claim
- * under another offer, and nothing for any other pass: a claim sent again under its own offer, or
- * one over an exemption, is the ordinary case. `shown` is the subject as Dan reads it.
+ * What keeping a pass replaced, as a decisions line lists it: the live pass written over first,
+ * then each pass that did not read. `issue` is the issue of a cover's write.
  */
-export const replacedTold = (replaced: Pass | undefined, offer: string, shown: string): string =>
-  replaced !== undefined && replaced.kind === 'claimed' && replaced.offer !== undefined && replaced.offer !== offer ? ` It replaces the claim under offer ${replaced.offer} that ${shown} was built under.` : ''
+export const replacedBy = (took: Took, issue?: number): Replaced[] => {
+  const at = issue !== undefined ? { issue } : {}
+  const list: Replaced[] = []
+  if (took.replaced !== undefined) list.push({ what: 'pass', kind: took.replaced.kind, ...(took.replaced.offer !== undefined ? { offer: took.replaced.offer } : {}), ...at })
+  for (const why of took.aside ?? []) list.push({ what: 'unread', why, ...at })
+  return list
+}
+
+export { replacedSaid }
+
+/**
+ * The sentences an answer ends with for what its write replaced, one for each kind of thing a
+ * write of the guard's replaces. Each starts with a space, and is empty where it has nothing to
+ * say, so an answer joins them as they are.
+ */
+export const replacedTold = {
+  /**
+   * A live claim under another offer that a claim was written over, and nothing for any other
+   * pass: a claim sent again under its own offer, or one over an exemption, is the ordinary case.
+   * `shown` is the subject as Dan reads it.
+   */
+  claim: (replaced: Pass | undefined, offer: string, shown: string): string =>
+    replaced !== undefined && replaced.kind === 'claimed' && replaced.offer !== undefined && replaced.offer !== offer ? ` It replaces the claim under offer ${replaced.offer} that ${shown} was built under.` : '',
+  /**
+   * The passes the guard kept that did not read as one, which a claim under Dan's pick was written
+   * over or had removed. `whys` is why each did not read, `kept` where each is kept, `by` the write
+   * that replaced them and `of` what they were kept for. A caller with none to say leaves it out.
+   */
+  unread: (whys: readonly string[], kept: string, by = 'claim', of = 'it'): string =>
+    ` The guard kept ${passesSaid(whys.length)} for ${of} that did not read as one (${whys.join('; ')}), and this ${by} replaces ${whys.length === 1 ? 'it: it is' : 'them: each is'} kept in ${kept}.`,
+  /**
+   * A bigger pick of Dan's whose job an offer is offered in place of. `pick` is that pick as Dan
+   * reads it, with its offer and when he gave it.
+   */
+  pick: (pick: string): string =>
+    ` It is offered in place of ${pick}, which has no claim and no dispatch under it: once Dan answers this offer, that pick no longer counts as one nothing was built under, and he was shown a line saying so.`,
+}
+
+/** What a claim's answer ends with for what its pass replaced: the claim under another offer first, then the passes that did not read. */
+export async function claimReplaced($: EngineInterface, took: Took, offer: string, shown: string): Promise<string> {
+  const whys = took.aside ?? []
+  return `${replacedTold.claim(took.replaced, offer, shown)}${whys.length ? replacedTold.unread(whys, await errorsShown($)) : ''}`
+}
+
+/**
+ * The call a claim is made by, as each refusal of that call names it: the tool its refusals are
+ * logged under, the call to send again, and what the call would have done, which a refusal says
+ * was not. The claim tool's own, unless another tool of the guard makes the claim for the session.
+ */
+export type ClaimedBy = { tool: string; called: string; done: string }
+const BY_CLAIM: ClaimedBy = { tool: 'claim', called: 'claim', done: 'claimed' }
+
+/**
+ * What refuses the main session's claim for a checkout on no branch, with the way out. A pass ends
+ * at the merge of its branch's pull request and a result is recorded for a branch or an issue, and
+ * a checkout on no branch has neither.
+ */
+export const onNoBranch = (root: string, by: ClaimedBy = BY_CLAIM): string =>
+  `${clip(root)} is on no branch, so no pull request could end a pass kept for it and no result could be recorded for the job. Nothing was ${by.done}. Check out the job's branch there, or name a path in the worktree the job is built in, then send the ${by.called} again.`
+
+/**
+ * What refuses a cover named from a checkout on no branch, with the way out. The repository of such
+ * a checkout is read, so the refusal states the rule it applies and gives no cause it did not measure.
+ */
+export const coverOnNoBranch = (root: string): string =>
+  `${clip(root)} is on no branch, and a cover is taken only from a checkout that is on a branch. Nothing was covered. Name a path in a checkout of the repository that is on a branch, such as a worktree a phase is built in, then send the cover again.`
 
 async function takeClaim($: EngineInterface, input: Record<string, unknown>, agent: string | null): Promise<Answer> {
   if (agent !== null) return refused($, 'claim', 'subagent', `Only the main session claims an offer for a job. ${SUBAGENT}`, { agent })
-  const problem = claimProblem(input)
-  if (problem !== undefined) return refused($, 'claim', 'input', problem)
+  return claimUnder($, input, BY_CLAIM)
+}
+
+// The main session's claim, whichever call of the guard makes it. Every refusal here is that
+// call's own: it is logged under the tool `by` names, and where it says what was left undone or
+// which call to send again it names that call, so a session refused through another tool is never
+// told to send a claim.
+async function claimUnder($: EngineInterface, input: Record<string, unknown>, by: ClaimedBy): Promise<Answer> {
+  const problem = claimProblem(input, by.called)
+  if (problem !== undefined) return refused($, by.tool, 'input', problem)
   const id = input.offer as string
-  const offer = await pickedHere($, id, 'claim')
+  const offer = await pickedHere($, id, by.tool, false, by.called)
   if (!('stored' in offer)) return offer
-  const at = await placedThere($, input.path as string, 'claim')
+  const at = await placedThere($, input.path as string, by.tool, by.called, { done: by.done })
   if (!('subject' in at)) return at
   const { stored } = offer
   const { subject } = at
+  if (subject.branch === null) return refused($, by.tool, 'detached', onNoBranch(subject.root, by), { offer: id })
   const now = await $.clock.now()
   const session = await $.session.id()
   const pass: Pass = {
@@ -1173,26 +1300,23 @@ async function takeClaim($: EngineInterface, input: Record<string, unknown>, age
     picked: offer.picked,
   }
   const key = await passKey(subject.key, subject.lasting, session)
-  const keptStep = await step($, 'keep the pass for this claim', 'nothing was claimed', () => keepPass($, key, () => pass))
-  if ('said' in keptStep) return unkept(keptStep, 'Send the claim again, and if it fails again tell Dan.')
+  const keptStep = await step($, `keep the pass for this ${by.called}`, `nothing was ${by.done}`, () => keepPass($, key, () => pass))
+  if ('said' in keptStep) return unkept(keptStep, `Send the ${by.called} again, and if it fails again tell Dan.`)
   const kept = keptStep.value
-  if ('standing' in kept) return { deny: `${GUARD_SAID} could not replace the pass ${subject.shown} already has. Nothing was claimed.` }
+  if ('standing' in kept) return { deny: `${GUARD_SAID} could not replace the pass ${subject.shown} already has. Nothing was ${by.done}.` }
   await $.ui.log(claimLine(stored, subject.shown, subject.lasting, now))
   await logged(
     $,
     DECISIONS,
     'claimed',
-    { offer: id, subject: subject.key, picked: pass.picked, kindOfWork: pass.kindOfWork, whatItIsFor: pass.whatItIsFor, lasting: subject.lasting, ...replacedSaid(kept.replaced) },
+    { offer: id, subject: subject.key, picked: pass.picked, kindOfWork: pass.kindOfWork, whatItIsFor: pass.whatItIsFor, lasting: subject.lasting, ...replacedSaid(replacedBy(kept)) },
     `write the decisions line for the claim of offer ${id}`,
     `the claim stands in the guard's store and is missing from ${DECISIONS}`,
   )
-  const instead = replacedTold(kept.replaced, id, subject.shown)
-  const lasts = subject.lasting ? "It lasts until the guard sees this branch's pull request merge." : 'It lasts for this session only, since this checkout is on no branch that names an issue.'
-  const aside = kept.aside ?? []
-  const over = aside.length
-    ? ` The guard kept ${passesSaid(aside.length)} for it that did not read as one (${aside.join('; ')}), and this claim replaces ${aside.length === 1 ? 'it: it is' : 'them: each is'} kept in ${await errorsShown($)}.`
-    : ''
-  return { result: `Changes to ${subject.shown} are now built under offer ${id}, ${versionOf(stored).name.replace('you asked', 'Dan asked')}, and Dan was shown a line saying so. ${lasts}${instead}${over}` }
+  const lasts = subject.lasting ? "It lasts until the guard sees this branch's pull request merge." : 'It lasts for this session only, since this checkout is on its default branch or on a branch that names no issue.'
+  return {
+    result: `Changes to ${subject.shown} are now built under offer ${id}, ${versionOf(stored).name.replace('you asked', 'Dan asked')}, and Dan was shown a line saying so. ${lasts}${await claimReplaced($, kept, id, subject.shown)}`,
+  }
 }
 
 async function takeCover($: EngineInterface, input: Record<string, unknown>, agent: string | null): Promise<Answer> {
@@ -1207,14 +1331,14 @@ async function takeCover($: EngineInterface, input: Record<string, unknown>, age
   if (!('subject' in at)) return at
   const { stored } = offer
   const { subject } = at
-  if (subject.branch === null) return refused($, 'cover', 'detached', `${clip(subject.root)} is on no branch, so the guard cannot say which repository these issues belong to. Name a checkout that is on a branch.`)
+  if (subject.branch === null) return refused($, 'cover', 'detached', coverOnNoBranch(subject.root))
   const now = await $.clock.now()
   const session = await $.session.id()
   const headless = await headlessOf($)
   const written: Written[] = []
   const left: Required<Left> = { restored: [], unrestored: [], untaken: [], unread: [] }
-  // The live pass each issue had that this cover was written over, for the decisions line.
-  const replaced: { issue: number; kind: PassKind; offer?: string }[] = []
+  // What each issue's write replaced, for the decisions line and the answer.
+  const took: { issue: number; replaced?: Pass; aside?: readonly string[] }[] = []
   // A write that fails undoes the ones before it, and only then is the failure said, naming what was left.
   const s = await step($, 'keep the passes for this cover', () => uncovered(id, left), async () => {
     try {
@@ -1251,7 +1375,7 @@ async function takeCover($: EngineInterface, input: Record<string, unknown>, age
         if ('kept' in kept) {
           w.version = kept.version
           if (kept.job !== undefined) w.job = kept.job
-          if (kept.replaced !== undefined) replaced.push({ issue: n, kind: kept.replaced.kind, ...(kept.replaced.offer !== undefined ? { offer: kept.replaced.offer } : {}) })
+          took.push({ issue: n, ...(kept.replaced !== undefined ? { replaced: kept.replaced } : {}), ...(kept.aside !== undefined ? { aside: kept.aside } : {}) })
         }
       }
     } catch (err) {
@@ -1288,11 +1412,19 @@ async function takeCover($: EngineInterface, input: Record<string, unknown>, age
     $,
     DECISIONS,
     'covered',
-    { offer: id, issues, main: subject.main, picked: offer.picked, kindOfWork: stored.offer.kindOfWork, whatItIsFor: stored.offer.whatItIsFor, ...(replaced.length ? { replaced } : {}) },
+    { offer: id, issues, main: subject.main, picked: offer.picked, kindOfWork: stored.offer.kindOfWork, whatItIsFor: stored.offer.whatItIsFor, ...replacedSaid(took.flatMap(t => replacedBy(t, t.issue))) },
     `write the decisions line for the cover of offer ${id}`,
     `the cover stands in the guard's store and is missing from ${DECISIONS}`,
   )
-  return { result: `A branch of ${base(subject.main)} that names ${listed(issues)} is now built under offer ${id}, and Dan was shown a line saying so. Each issue's pass lasts until the guard sees its pull request merge.` }
+  const instead = took.map(t => replacedTold.claim(t.replaced, id, `issue #${t.issue}`)).join('')
+  const unread = took.flatMap(t => (t.aside ?? []).map(why => ({ issue: t.issue, why })))
+  const theirs = [...new Set(unread.map(u => u.issue))]
+  // Each is said with its issue only where more than one issue had such a pass.
+  const whys = unread.map(u => (theirs.length > 1 ? `issue #${u.issue}: ${u.why}` : u.why))
+  const over = unread.length ? replacedTold.unread(whys, await errorsShown($), 'cover', listed(theirs)) : ''
+  return {
+    result: `A branch of ${base(subject.main)} that names ${listed(issues)} is now built under offer ${id}, and Dan was shown a line saying so. Each issue's pass lasts until the guard sees its pull request merge.${instead}${over}`,
+  }
 }
 
 async function takeExempt($: EngineInterface, input: Record<string, unknown>, agent: string | null): Promise<Answer> {
@@ -1337,7 +1469,7 @@ async function takeExempt($: EngineInterface, input: Record<string, unknown>, ag
     $,
     DECISIONS,
     'exempt',
-    { reason, why, kindOfWork: input.kindOfWork, whatItIsFor: input.whatItIsFor, subject: subject.key, lasting: subject.lasting, ...(kept.replaced !== undefined ? { replaced: kept.replaced.kind } : {}) },
+    { reason, why, kindOfWork: input.kindOfWork, whatItIsFor: input.whatItIsFor, subject: subject.key, lasting: subject.lasting, ...replacedSaid(replacedBy(kept)) },
     'write the decisions line for this exemption',
     `the exemption stands in the guard's store and is missing from ${DECISIONS}`,
   )
@@ -1352,10 +1484,12 @@ const agentOf = (x: Record<string, unknown>): string | null => (typeof x.agentId
 
 /**
  * A claim of `offer` for the branch `path` stands in, made for the main session by another feature
- * of this mod: the claim tool's own code, so its pass, its line to Dan and its refusals are a claim's.
+ * of this mod: the claim tool's own code, so its pass and its line to Dan are a claim's, and it is
+ * refused wherever a claim would be. Each refusal is the call's that `by` names: logged under its
+ * tool, and naming that call wherever it says what was left undone or which call to send again.
  */
-export async function claimFor($: EngineInterface, offer: string, path: string): Promise<Answer> {
-  return takeClaim($, { offer, path }, null)
+export async function claimFor($: EngineInterface, offer: string, path: string, by: ClaimedBy): Promise<Answer> {
+  return claimUnder($, { offer, path }, by)
 }
 /** What every tool of this mod reads a call and words a refusal with, for a tool kept in another module. */
 export const toolParts = { agentOf, clip, refusal, strangers, SUBAGENT } as const

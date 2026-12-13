@@ -42,6 +42,23 @@ for reads_commands in merge-target.sh push-scope.sh; do
   else pass; fi
 done
 
+# The rule for a red the pull request did not cause lives in its own file so the helper stays
+# under SCRIPT_MAX_BYTES (#4777). The helper stops early without it, so it has to be installed
+# with the helper and define what the helper calls of it.
+if [ -f "$WORK/lib/merge-untouched-red.sh" ]; then pass
+else fail "lib/merge-untouched-red.sh is not installed with the merge helper, so every merge stops early saying it is missing"; fi
+if ( MWR_LIB="$HOOK_DIR/lib"; . "$HOOK_DIR/lib/merge-untouched-red.sh" >/dev/null 2>&1 \
+  && declare -F untouched_red >/dev/null && declare -F untouched_rerun >/dev/null \
+  && declare -F uc_claim >/dev/null && declare -F uc_count >/dev/null && declare -F uc_spent >/dev/null ); then pass
+else fail "lib/merge-untouched-red.sh did not load, or lacks one of untouched_red, untouched_rerun, uc_claim, uc_count and uc_spent, which the merge helper calls"; fi
+# The stop on an approval the helper's own update dropped lives in its own file for the same reason
+# (#4868), and the helper stops early without it too.
+if [ -f "$WORK/lib/merge-approval-dropped.sh" ]; then pass
+else fail "lib/merge-approval-dropped.sh is not installed with the merge helper, so every merge stops early saying it is missing"; fi
+if ( MWR_LIB="$HOOK_DIR/lib"; . "$HOOK_DIR/lib/merge-approval-dropped.sh" >/dev/null 2>&1 \
+  && declare -F approval_arm >/dev/null && declare -F approval_check >/dev/null ); then pass
+else fail "lib/merge-approval-dropped.sh did not load, or lacks one of approval_arm and approval_check, which the merge helper calls"; fi
+
 echo "merge-helper-sources: every reading the helper asks for is in what it sources (#3772)"
 
 # Each mt_ name on a line of code in the helper and the files it sources, but for the file that
@@ -85,6 +102,23 @@ else fail "control: lib/merge-read.sh did not load, or defines mt_runs_merge, th
 if ( . "$HOOK_DIR/lib/merge-target.sh" && declare -F mt_pr_view >/dev/null && declare -F mt_runs_merge >/dev/null \
      && declare -F mt_review_allowed >/dev/null && [ "$MT_SIGNIN_RC" = 6 ] && [ "$MT_CONNECT_RC" = 7 ] ); then pass
 else fail "lib/merge-target.sh no longer hands its callers the reading of GitHub (mt_pr_view, mt_review_allowed, MT_SIGNIN_RC, MT_CONNECT_RC) beside the reading of commands"; fi
+
+echo "merge-helper-sources: the helper stays within the size the merge guard reads a script to (#4772)"
+
+# The merge guard reads a script's text to find a merge in it, and a copy of the helper is refused
+# as a merge only because that text is read. Past shell-words.py's SCRIPT_MAX_BYTES the copy is not
+# read at all, so the helper's growth goes into the files it sources.
+limit="$(sed -n -E 's/^SCRIPT_MAX_BYTES = ([0-9]+) \* ([0-9]+).*/\1 \2/p' "$HOOK_DIR/lib/shell-words.py")"
+if [ -n "$limit" ]; then pass
+else fail "control: SCRIPT_MAX_BYTES was not found in lib/shell-words.py in the form N * M, so the size row below compares against nothing"; fi
+limit=$(( ${limit% *} * ${limit#* } ))
+size="$(wc -c < "$WORK/lib/merge-when-ready.sh" | tr -d ' ')"
+if [ "${size:-0}" -gt 0 ] && [ "$size" -le "$limit" ]; then pass
+else fail "lib/merge-when-ready.sh is $size bytes, past the $limit the merge guard reads a script to, so a copy of it is no longer read as a merge. Move a part of it into a file it sources, as lib/merge-when-ready-line.sh is."; fi
+for part in merge-when-ready-line.sh reuse-outcome.sh; do
+  if [ -f "$WORK/lib/$part" ]; then pass
+  else fail "the merge helper does not source lib/$part, which holds a part of it"; fi
+done
 
 echo "  $passed passed, $failed failed"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$passed" "$failed"

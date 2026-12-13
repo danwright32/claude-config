@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # Suite for lib/gate-budget.sh (claude-config#4715): a run that answers is passed on as it
 # answered, a run still going at the stop is ended with everything it started and refused in the
-# gate's words, and the stop comes at the moment counted from the shell's own start.
+# gate's words, and the stop comes at the moment counted from the shell's own start. And a gate
+# killed outright has its run ended by its timer (claude-config#4359).
 #
 # The library is driven by a stand in for a gate, written below, whose run holds a child process
 # open on a file. Two cases reach the stop by the clock the library itself reads: one sets the
 # shell's clock past the stop before the run starts, so the stop is due at once, and one lets two
 # real seconds pass, the only case here that waits on time and the only one that runs the timer's
-# own sleep. Every other stop is brought by a file or a signal.
+# own wait to its moment. Every other stop is brought by a file or a signal.
 set -uo pipefail
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$DIR/lib/suite-deadline.sh" || {
@@ -146,7 +147,7 @@ rm -f "$W/hold" "$W/keep"
 if [ -n "$kept" ]; then hang_wait 'gone "$kept"' || bad "the nohup stand in ended once its file was removed"; fi
 check_eq "and the folder its output went through is removed" "0" "$(left_behind)"
 
-# 3. The stop by the clock. First two real seconds in, which runs the timer's own sleep to the
+# 3. The stop by the clock. First two real seconds in, which runs the timer's own wait to the
 #    moment it was given. Then with the shell's clock already at the stop when the run starts:
 #    the stop is counted from the shell's start, so it is due at once, however long the gate took
 #    to reach its run. Neither case says what the run had reached, which is this Mac's speed.
@@ -222,6 +223,43 @@ check "the file included" "when=" "$out"
 check_not "the file included (its path)" "never" "$out"
 out="$(D_SECONDS=1000 D_MODE=numbers D_STOP=2000 D_LIMIT=3000 bash "$WORK/drive.sh" 2>&1)"
 check "a time for waits already gone leaves 0, never less" "left=0 " "$out"
+
+# 8. A gate killed outright cannot end its run, so its timer does. The timer looks for its gate as
+#    it waits, and once the gate has gone it ends the run as the stop would, and then itself. What
+#    the run started under nohup goes on, as at the stop. The stop is set 1000 seconds off
+#    (not measured), so nothing
+#    here ends by the clock, and the suite waits on each process going, never on a length of time.
+fresh 9
+D_MODE=held D_STOP=1000 D_LIMIT=1200 D_BUDGET=900 bash "$WORK/drive.sh" > "$W/out" 2>&1 &
+gate=$!
+hang_wait '[ -s "$W/child.pid" ] && [ -s "$W/kept.pid" ]' || bad "the stand in's run reached its held step"
+child="$(pid_of child)"; kept="$(pid_of kept)"
+# The run's shell leads the group its held step is in.
+run_shell="$(ps -o pgid= -p "${child:-0}" 2>/dev/null | tr -d ' ')"
+timer="$(pgrep -P "$gate" -f 'USR1' 2>/dev/null)"; timer="${timer%%$'\n'*}"
+kill -KILL "$gate" 2>/dev/null
+wait "$gate" 2>/dev/null
+left=""
+if [ -n "$child" ] && hang_wait 'gone "$child"'; then ok
+else bad "the step a killed gate's run was holding is ended by the gate's timer (pid '${child:-none}' is still running)"; left="$left $child"; fi
+if [ -e "$W/hold" ] && [ ! -e "$W/gave-up" ]; then ok
+else bad "and ended while it still held, not let go or given up at the hang ceiling"; fi
+if [ -n "$run_shell" ] && [ "$run_shell" != "$gate" ] && hang_wait 'gone "$run_shell"'; then ok
+else bad "and the run's own shell with it (pid '${run_shell:-none found}')"; left="$left $run_shell"; fi
+if [ -n "$timer" ] && hang_wait 'gone "$timer"'; then ok
+else bad "and the timer ends itself once it has done so (pid '${timer:-none found}')"; left="$left $timer"; fi
+if [ -n "$kept" ] && kill -0 "$kept" 2>/dev/null; then ok
+else bad "what the run started under nohup goes on past a killed gate (pid '${kept:-none}' is gone)"; fi
+rm -f "$W/hold" "$W/keep"
+if [ -n "$kept" ]; then hang_wait 'gone "$kept"' || bad "the nohup stand in ended once its file was removed"; fi
+# A failed check above leaves its process to be ended here, by the process id it was watched
+# under, so a red run leaves nothing going behind the suite.
+for p in $left; do
+  case "$p" in ''|*[!0-9]*|"$gate") continue ;; esac
+  kill -KILL "$p" 2>/dev/null
+done
+# A gate killed outright cannot remove the folder its run's output went through.
+rm -rf "$TMPDIR"/gate-budget.* 2>/dev/null
 
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"

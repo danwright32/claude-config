@@ -130,7 +130,7 @@ The spec names the round, the builder, the options, and the product's captured `
 (below, "No stand ins"), with the round's `fixture` when it has one. Run the script with no
 arguments for the exact shape, and see `example/` for a working one. A spec naming no
 captured chrome is refused, writing nothing, unless it asks for the shared terminal screen or
-names one of the three kinds of screen with no product page around it (below, "No stand ins").
+names a kind of screen with no product page around it, one `NO_PAGE_KINDS` lists (below, "No stand ins").
 Each option is then the captured page with the round drawn into its slot, in an iframe of
 its own at the width it was captured at, every option kept in the stage so switching never
 reloads one, and a key pressed inside an option still switches.
@@ -239,6 +239,72 @@ and `.line` cannot collide with it; a round whose variable IS part of the termin
 overrides a `term-` rule in its own stylesheet, which comes after. The tool refuses a
 screen it does not ship, a builder declaring `Terminal` itself, and a builder using
 `Terminal` from a spec that did not ask for it. `example-terminal/` is a working round.
+
+## Rounds about a Slack message: the shared drawing
+
+Dan, 2026-12-03, from a session rewording an alert: "in the future, you can just do a slack mock (and
+we just keep a standing one so you don't have to build it each time)". The round before it was drawn
+in a saved copy of the real channel: 85 MB, six hidden screenshots to find the message in it, and
+other people's names and a customer's details on the page. So the drawing of a Slack message ships
+with the tool, as the terminal does, and a message code posts to Slack is a kind of round of its own
+(claude-config#3971). The `slack-alerts` skill says when one is run: before a change that adds
+or rewords such a message merges.
+
+```json
+{ "builder": "builder.js", "screen": "slack", "width": 1000,
+  "project": "<the root of the project's checkout>",
+  "variants": [ { "key": "1", "name": "Names the step", "why": "...", "message": { "text": "..." } } ] }
+```
+
+```js
+function buildScreen(variant) {
+  return SlackMock.channel({ channel: "ops-alerts", messages: [variant.message] });
+}
+```
+
+**One tab per message, or per wording of one message.** Each variant carries the payload the code
+sends, taken from the code (run it, or its test, with the longest values it can produce) and never
+retyped. The builder states the channel and hands the payload over; how Slack looks is the drawing's,
+so two rounds cannot differ in it. The picker file is written as for any round.
+
+| The payload holds | The drawing shows |
+| --- | --- |
+| `text` | Slack's markup as Slack reads it: `*bold*`, `_italic_`, `~struck~`, `` `code` ``, a fenced code block, `<https://address\|label>`, a bare address, a line starting `>`, `<!here>`, `<@U123>`, `<#C123\|name>`, the three escapes `&amp;` `&lt;` `&gt;`, and list lines as the lines they were sent as. With `"mrkdwn": false`, the text as typed |
+| `blocks` | Not drawn yet (Dan, 2026-12-03: "Text first, blocks next"; claude-config#4343 adds them). Slack shows blocks in place of the text, so a message sent with them carries a dashed line in the drawing's own colors, counting the blocks and naming their types ("3 blocks are not drawn yet: header, section, actions."), under the message's text where it has one, and the strip says which of the two is on the page |
+| Anything else | Left out, and named in a strip under the message, once for the option: attachments, a message's own `username` or icon, a reply in a thread (drawn in the channel), an emoji code outside the short list the drawing holds (shown as typed), and a person or channel given only by id |
+
+`SlackMock.channel` takes `channel` (its name), `messages` (a list, each drawn whole, oldest first)
+and `time` (shown on each, "9:41 AM" when left out, so a round never depends on the clock). Every
+option is drawn on Slack's light theme and its dark theme, light above dark, with no control to
+switch them. A long message is drawn whole; the fold Slack puts on a very long one is not drawn. A
+modal or an app's home tab is not a message, and has no drawing here. A mistake in the payload (no
+text and no blocks, blocks that are no list, a block with no type) throws, and the switcher shows
+the builder's words on the page.
+
+**The sender is the app that really posts** (Dan, 2026-12-03: "The real app's"). The spec names the
+project's checkout in `"project"`, and the tool reads the app's name and picture from that project's
+own CLAUDE.md (its AGENTS.md where it has no CLAUDE.md), under a heading reading "Slack apps":
+
+```markdown
+## Slack apps
+
+- Harbor Alerts: `docs/slack/harbor-alerts.png`
+```
+
+One list line per app: its name as Slack shows it, then a colon and its picture's path from the
+project's root, in backticks (png, jpg, gif, webp or svg, at most 512 KB; the page carries it, so
+nothing is fetched). A line with a name alone records no picture. Where a project records more than
+one app, the spec names the one that posts in `"app"`. A project that records none gets a neutral
+stand in, and the switcher's line about the kind says so; record the app before the next round
+rather than drawing a name by hand. The tool refuses, writing nothing: a Slack round naming no
+project, a folder that is not there or holds neither file, several apps with none named, an app that
+is not recorded, and a picture that is missing, outside the project, not a picture or too large.
+
+The tool also refuses a builder declaring `SlackMock` itself, and one calling it from a spec that
+did not ask for `"screen": "slack"`. `example-slack/` is a working round, of three invented wordings of one alert.
+A Slack round ends like any other, with "Is this design settled?" (below). The design round guard
+does not yet hold an edit to a file that words a Slack message; that is the fourth part of
+claude-config#3971.
 
 ## When there is nothing to render
 
@@ -438,18 +504,19 @@ design's `"chromes"`, with the same refusals, and a round with one `"chrome"` wr
 it always did.
 
 **A screen with no product page around it names its kind instead** (Dan, 2026-10-20, on #1393:
-"allow named kinds"). Three kinds, and only these: an email, a document (a PDF, an invoice export),
-and a new product whose page does not exist yet. The round names the kind in `"screen"`, where the
+"allow named kinds"). The kinds are the ones `NO_PAGE_KINDS` in `design_file.py` lists, each with the line the
+switcher shows for it, and no others. A message code posts to Slack is the one that also ships its
+own drawing (above, "Rounds about a Slack message"). The round names the kind in `"screen"`, where the
 terminal is named, and the width it is drawn at:
 
 ```json
 { "builder": "builder.js", "screen": "email", "width": 600, "variants": [ ... ] }
 ```
 
-`"screen"` takes `"email"`, `"document"` or `"new-product"`. Each option is then the round's drawing
+`"screen"` takes `"email"`, `"document"`, `"new-product"` or `"slack"`. Each option is then the round's drawing
 alone, in a document of its own at that width with no margin, and the switcher says the kind in one
 plain line ("An email, with no product page around it."). Every other screen is drawn in the captured
-page. The tool refuses, writing nothing: any other kind, naming the three; a kind with no `"width"`;
+page. The tool refuses, writing nothing: any other kind, naming the allowed ones; a kind with no `"width"`;
 a `"width"` without a kind (a captured page's width is its own); and a kind beside a captured chrome,
 rather than letting either win, since each says the other is wrong. A screen that sits inside the
 product is never a kind: capture its page.
@@ -506,9 +573,10 @@ A third records the how far to go round (claude-config#4183): `"howFar": {"offer
 id>", "chose": "expected"}`, or `"ambitious"`, written from what Dan answered and never from which
 direction was recommended; or, for a design that had no such round, `"howFar": {"none": "<the
 reason>"}`. The page says it in one sentence above the decisions and carries it in a block of its
-own, which `design_file.py --how-far` prints. Left out, the design is still written, as one settled
-before the round existed is, and `make-settled.py` warns that it records neither a round nor a
-reason; a `"howFar"` that does not read is refused.
+own, which `design_file.py --how-far` prints. It is required: `make-settled.py` refuses a spec that
+leaves it out or gives one that does not read, and writes nothing, since the bigger is better guard
+refuses the first change of a job with no pass and a design with no record gives it no pick to bind
+(claude-config#4185). A design settled before the round existed still reads, as one with no record.
 The page follows the reader's light or dark scheme, and a decision's reason is its own sentence ahead
 of its owner (claude-config#1426), so a settled file written before then changes when regenerated,
 though nothing the score or `check-decision-map.py` reads does. The fixture
@@ -542,7 +610,7 @@ instead of his own (claude-config#2191), and `headless-dom.sh` refuses it outrig
 `design-frames` block carries `"kind": "terminal"`. The score scores its decisions like any others,
 and measures its pictures only from the terminal adapter's capture (below, claude-config#1414); from
 any other capture it says the picture half is unmeasured, so it is no score. It refuses, writing nothing, a chrome
-that was not captured, a kind that is not one of the three or the terminal, or one named beside a chrome, a frame with no width or variant, a terminal design with no Chrome to measure it in or whose measurement fails, a terminal frame whose window draws at another width, that draws no `Terminal.screen` window, or whose builder or its `screenShown` throws, a checked decision with no check sentence or no frame, a
+that was not captured, a kind that is not in `NO_PAGE_KINDS` or the terminal, or one named beside a chrome, a Slack design whose sender cannot be read, a frame with no width or variant, a terminal design with no Chrome to measure it in or whose measurement fails, a terminal frame whose window draws at another width, that draws no `Terminal.screen` window, or whose builder or its `screenShown` throws, a checked decision with no check sentence or no frame, a
 decision on a frame the design does not hold, a decision with no owner, an intro that is not text, a
 requirements list that is empty or out of shape, a decision naming a requirement the list does not
 hold, an exception without Dan's words, a date and where he said them, and, for a design frozen from a
@@ -688,7 +756,7 @@ on the local machine, never in a deployment), or for a mod, the mod's own band f
 
 - **Web**: `node ~/.claude/skills/design-rounds/score/capture-web.mjs --design <settled.html> --build
   <the page's local URL> --out <capture folder> [--fixture <fixture.json>] [--storage <signed in
-  state.json>]`, run from the app's checkout. It asks the settled file
+  state.json>] [--reads-from "<command>"]`, run from the app's checkout. It asks the settled file
   for each frame's whole document (`designFrameDocument(<id>)`, which the settled file gives) and
   draws it as a page of its own, and opens the app's page with `?frame=<id>`, each at the frame's
   width, screenshots both in one Chrome with deterministic rasterization, runs the
@@ -699,6 +767,23 @@ on the local machine, never in a deployment), or for a mod, the mod's own band f
   purpose, the negative control. `--ready '<selector>'` waits for the built page to show its content
   before the picture (at most 30 seconds, then the frame is no score): a streamed page can fire load
   while its loading placeholder is still on screen, which CI once pictured (slate#3947).
+  `--reads-from "<command>"` names the app's own command that prints a JSON list of every file the
+  page's preview pulls in, each written from the root of the repository: its components, styles and
+  tokens, and whatever else decides what it draws. The app's tooling lists them, since which files a
+  route imports differs with each bundler. Name an npm script as `npm run -s <script>`, never plain
+  `npm run`, whose banner on standard output breaks the JSON. The adapter runs the command itself, in the checkout it
+  draws, so the list is made for the commit captured and never read from a file written earlier: a
+  checkout with uncommitted changes is not listed, and one that changed while the capture ran has
+  its list left out, each said in the capture's notes. It refuses a path that is no file git
+  tracks, records a tracked link beside the file it leads to, and adds by itself the adapter's own
+  inputs and the tracked `package.json`, lockfiles and bundler and styling settings (`next.config`,
+  `vite.config`, `tailwind.config`, `postcss.config`, `tsconfig.json` and the like) in the app's
+  folder and above it, and the app folder's tracked `index.html`, which a Vite app serves as `/`. It also checks the list against what it saw: every file the built page asked
+  its own server for that is a tracked file (one under `public/`, a source file a dev server serves
+  by its path) must be on the list, or the capture stops, naming it. A bundle the server builds
+  maps to no file, so that check catches a short list and never proves a whole one. With the list
+  recorded, an update from main that touches none of those files does not need a new score (below);
+  without it the score counts only on the code it was measured on, and says so.
 - **SwiftUI**: `node capture-web.mjs --design <settled.html> --out <folder> --design-only` draws the
   design's side; then a snapshot test in the app's UI test target, using
   `score/swiftui/DesignScoreTests/DesignScoreCapture.swift` (copied into that target), renders the
@@ -802,6 +887,34 @@ the issue or the milestone, `gh pr merge` and `merge-when-ready.sh`; a GraphQL `
 refused, since `gh issue close` does the same readably. Anything it cannot read refuses, saying
 what. There is no override: a difference Dan means to keep is a new round or an exception in his
 words.
+
+**A branch update that leaves the design untouched keeps its score** (claude-config#4474).
+Bringing a branch up to date with main makes new code even when nothing the design is drawn from
+changed. Where no score was measured on that code, the gate carries the newest score posted to it
+when that score recorded what its preview reads (`--reads-from`, above) and every one of those files
+is the same, byte for byte, in the code it was measured on and the code being closed on. It then
+says the score was carried, and from which commit. It refuses as before, saying which, when the
+newest score recorded no list or no time it was measured, when a listed file differs or is gone
+(the first few are named), or when GitHub's listing of either commit's files was cut short; and an
+older score is never carried past a newer one. Newest is the score measured last, by the time the
+capture recorded, never the one posted last, since two runs can post out of order; the time posted
+and then the comment's id break a tie. A time measured more than two minutes after GitHub's time
+for posting it came from a Mac whose clock ran ahead, so that score is placed by when it was posted
+and never carried. A clock running behind cannot be seen that way, so the newest is not carried
+either where another score was posted after it: the two clocks then disagree on which was measured
+last. The cost is that a score posted late stops a newer one being carried; score the code being
+closed on instead. A carried score is still held to the design file as
+committed on the code being closed on. The list is the app's to get right: a file left off it can
+change the build with the old score still carried, so when in doubt leave `--reads-from` out and
+score again. The daily reopen check takes its own reading of every close that stood on a carried
+score: it names, in one comment on the Match issue and in what it tells Dan, each file that differs
+between the two commits, is not on the list, and sits in the very folder a listed file is in, never
+one above or below it, whatever its ending, since a file beside a listed one is the likeliest one the lister missed. It leaves the issue closed, since only a person can say whether the preview
+reads one; if it does, reopen the issue and score that code again. A score posted on a Match issue
+after it was closed changes nothing about that close, whatever code it was measured on and
+whichever way it reads: the check judges a close on the scores posted by then.
+It neither reopens a closed issue nor keeps one closed, and it is read when the issue is closed
+again.
 
 The Match issue is the one whose body carries the mark itself, outside code; an issue quoting the
 mark in backticks or a code block to document it is not one (claude-config#1394). A design Dan

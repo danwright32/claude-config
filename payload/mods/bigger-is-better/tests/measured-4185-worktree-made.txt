@@ -1,0 +1,51 @@
+When git writes the `commondir` file of a linked worktree's own folder (<repository>/.git/
+worktrees/<name>/commondir), which hooks/watcher.ts takes as when git made that worktree (#4185).
+The guard keeps that a change was let through in a worktree on no branch, and a record kept under
+the worktree's path alone was read as true of any worktree made at that path afterwards.
+
+Measured on the work MacBook on 2026-12-12 at 2:58 in the morning, US Eastern time, with git
+2.54.0 (Apple Git-157) on macOS 27.2, in a repository made for the run. <scratch> stands for that
+repository. Each line is `/usr/bin/stat -f '%m %Fm'` of the file, its modified time in seconds and
+then with its fraction.
+
+
+1. The file keeps one time for the worktree's whole life
+
+  git worktree add --detach <scratch>/.claude/worktrees/review-1
+    made:            1797062286 1797062286.493557897
+  a commit in the worktree
+    after commit:    1797062286 1797062286.493557897
+  git switch -c quick-fix
+    after switch -c: 1797062286 1797062286.493557897
+  git reset --hard HEAD~1
+    after reset:     1797062286 1797062286.493557897
+  git gc --prune=now, in the main working tree
+    after gc:        1797062286 1797062286.493557897
+  git worktree repair, from the main working tree and from the worktree
+    after repair:    1797062286 1797062286.493557897
+  git worktree lock, then unlock
+    after lock:      1797062286 1797062286.493557897
+  git status and git stash in the worktree
+    after status:    1797062286 1797062286.493557897
+
+
+2. A worktree made again at the same path has another time, under the same folder name
+
+  git worktree remove --force, two seconds, git worktree add --detach at the same path
+    its own folder:  <scratch>/.git/worktrees/review-1, as before
+    made again:      1797062290 1797062290.739375217
+  rm -rf of the worktree, two seconds, git worktree prune, git worktree add --detach
+    made a third:    1797062292 1797062292.803691469
+
+
+3. A worktree moved keeps its time, and has a new path
+
+  git worktree move <scratch>/.claude/worktrees/review-1 <scratch>/.claude/worktrees/review-2
+    after move:      1797062292 1797062292.803691469
+
+The record is kept under the worktree's path, so a moved worktree is read as one nothing was let
+through in, as it was before the time was kept.
+
+
+Not measured: a worktree whose folder was copied or restored from a backup with its times kept,
+and a file system that keeps times no finer than a second.

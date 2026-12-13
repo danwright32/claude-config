@@ -13,14 +13,22 @@
 //
 // A merge is held before it runs, by a hook on Bash: only a command mod-kit reads as merging a
 // pull request, and only where the guard's own store holds a live pass for a job under a bigger
-// pick in the repository the command runs in. Any other merge is passed on with no lookup ahead
-// of it. For a held job GitHub is asked once, with its own time limit: no result, a short or
+// pick in the repository the command runs in, or a bigger pick Dan gave in this session that no
+// claim, cover or dispatch names (unclaimed.ts). Any other merge is passed on with no lookup ahead
+// of it. For such a pick the merge of an open pull request is held where neither its branch nor an
+// issue it closes holds a live pass, since a result for the pick would be refused and nothing on
+// record says the pull request is another job. For a held job GitHub is asked once, with its own
+// time limit: no result, a short or
 // unjudged result Dan has not answered, his choice of Keep building until it meets it, and a file
 // the pull request deletes whose exact path the picked version did not list each hold the merge. A
 // result that waits on Dan holds it too where its question cannot be read or worded, and so does
-// such a deleted file where the question about it cannot be kept, read or worded. A lookup that
-// fails and a command that cannot be read pass the merge and say so to Dan, and so does a failure
-// of the guard's own anywhere else.
+// such a deleted file where the question about it cannot be kept, read or worded. A named pull
+// request that GitHub does not give holds the merge, unless GitHub says the repository has no such
+// pull request, which passes it with a line to Dan. A merge naming none holds where no pull request
+// is found for its branch and the branch may be a job's, and passes otherwise. A command that
+// cannot be read and names a merge is looked up another way and held where the guard cannot place
+// it; one that names no merge is not judged. A failure of the guard's own passes the merge and
+// says so to Dan.
 //
 // Once a merge has returned unrefused, the size of its pull request is written to the events file
 // beside the size the picked version stated, for every job with an offer on record, a released one
@@ -38,20 +46,20 @@
 
 import type { EngineInterface, On } from 'claude-code'
 import type { BiggerIsBetterResults } from '../types/index.d.ts'
-import { dispatchedUnder } from './agents.ts'
 import { READER_ROWS, asked, readAbout, readTyped, rowsFact, typedSaid, type About, type Answer as Choice, type Parts, type Step, type Typed } from './asked.ts'
 import type { Claimed, ClaimedJob } from './claimed.ts'
-import { GUARD, GUARD_SAID, MOD, type OffersTool } from './feature.ts'
-import { among, isCount, isTime, writtenLater } from './kept-values.ts'
+import { CARD_GUARD, GUARD, GUARD_SAID, MOD, type OffersTool } from './feature.ts'
+import { among, isCount, isTime, isWords as words, writtenLater } from './kept-values.ts'
 import { biggerOwed } from './mod-kit/biggerisbetter.ts'
 import { askAnyAccount, type GhRunner } from './mod-kit/ghaccounts.ts'
-import { cutCall, cutOwn } from './mod-kit/hold.ts'
+import { cutCall, cutOwn, watchesOnly } from './mod-kit/hold.ts'
 import { shownFault } from './mod-kit/shown.ts'
-import { errorText } from './mod-kit/skew.ts'
+import { apiMergeRepos, namesApiMerge } from './mod-kit/apimerge.ts'
 import { toolArgs } from './mod-kit/toolargs.ts'
 import { DIRECTIONS, OFFER_ID, isFields, type Fields, type Promises, type StoredPick } from './offer-format-4.ts'
-import { KINDS_OF_WORK, OFFER_TOOL, OfferUnread, WHAT_IT_IS_FOR, storedOffer, type Stored } from './offer.ts'
+import { KINDS_OF_WORK, OFFER_PREFIX, OFFER_TOOL, OfferUnread, WHAT_IT_IS_FOR, storedOffer, type Stored } from './offer.ts'
 import { handedOf } from './handed.ts'
+import { SEEK_AT_START, mergedLooked, mergedSaid, picksMerged } from './merged.ts'
 import { PARTS_SCHEMA, partsFaults, readParts, verdictFrom, type PromisePart } from './promise-parts.ts'
 import { OFFER_FIRST, QuestionUnread, QuestionUnworded, absence, askSaid, converted, dayOf, oweAsked, questionAt, releasedFrom, withdrawn, type Owed, type Waiting } from './owed.ts'
 import {
@@ -62,10 +70,10 @@ import {
   PASS_LATEST,
   PASS_PREFIX,
   SUBAGENT,
+  ago,
   bare,
   base,
   claimedKept,
-  claimedUnder,
   clip,
   iso,
   issueSubject,
@@ -73,6 +81,7 @@ import {
   offerFault,
   oneOf,
   passKey,
+  placedIn,
   readPass,
   refusal,
   refused,
@@ -88,10 +97,11 @@ import {
   type Pass,
 } from './passes.ts'
 import { FolderGone } from './programs.ts'
-import { DECISIONS, errorKept, event, headlessOf, logged } from './records.ts'
+import { DECISIONS, TooOld, errorKept, event, headlessOf, logged } from './records.ts'
 import { fault, ran, step } from './step.ts'
+import { namedBy, offeredAgain, pickListed, pickNamed, unclaimedPicks, type Unclaimed } from './unclaimed.ts'
 import { TRIES } from './versions.ts'
-import { behind, mergeOf, originOf, type MergeCommand } from './watcher.ts'
+import { behind, expands, mergeOf, originOf, readable, type MergeCommand } from './watcher.ts'
 
 // ---- The bars and the limits ----
 
@@ -106,9 +116,8 @@ const DAY_MS = 24 * 60 * 60 * 1000
 // All of one lookup ahead of a merge, every account gh is asked as included.
 const LOOKUP_MS = 7_000
 const LOOKUP_LEAST_MS = 500
-// A lookup off the call's path: after a merge returned, and at a session start.
+// A lookup off the call's path, after a merge returned.
 const AFTER_MS = 15_000
-const SEEK_AT_ONCE = 3
 const TEXT_MAX = 500
 const QUOTED_MAX = 300
 const QUOTED_TIGHT = 120
@@ -167,7 +176,6 @@ export type Result = {
   parts?: PromisePart[]
 }
 
-const words = (v: unknown): v is string => typeof v === 'string' && v.trim() !== ''
 const CHOSE = /^[a-z][a-z-]{0,30}$/
 
 // A day is Dan's own: the calendar day where this Mac is.
@@ -381,15 +389,6 @@ export const readResultAsked = (offer: string, kept: unknown): { asked: ResultAs
 
 // ---- The words ----
 
-const msg = (err: unknown) => errorText(err, MOD)
-// A failure's words for a line, where the failure itself may not read.
-const readable = (err: unknown): string => {
-  try {
-    return msg(err)
-  } catch {
-    return 'a failure that could not be read'
-  }
-}
 const firstLine = (s: string) => s.trim().split('\n')[0] ?? ''
 const many = (n: number, one: string, more = `${one}s`) => `${n} ${n === 1 ? one : more}`
 const quoted = (text: string, max = QUOTED_MAX) => clip(bare(text), max)
@@ -397,18 +396,6 @@ const some = (items: readonly string[]): string => `${items.slice(0, LISTED_MAX)
 // A file's name as a line said or asked can carry it: one the dialog could not show would make its question unaskable.
 const showable = (file: string) => (shownFault(file) === undefined ? clip(file, 200) : 'a file whose name cannot be shown here')
 const filesSaid = (files: readonly string[]) => `${files.slice(0, FILES_SAID).map(showable).join(', ')}${files.length > FILES_SAID ? ` and ${files.length - FILES_SAID} more` : ''}`
-
-/** Where a pass's subject stands in the repository `main`: its branch (null for an issue's) and how Dan reads it, or undefined for a subject of another repository. */
-const placedIn = (subject: string, main: string): { branch: string | null; shown: string } | undefined => {
-  if (subject.startsWith(`${main}@`)) {
-    const branch = subject.slice(main.length + 1)
-    return { branch, shown: `${branch} in ${base(main)}` }
-  }
-  const lead = `issue:${main}#`
-  const issue = subject.startsWith(lead) ? subject.slice(lead.length) : ''
-  const numbered = /^\d+$/.test(issue)
-  return numbered ? { branch: null, shown: `issue ${issue} in ${base(main)}` } : undefined
-}
 
 const promisedSaid = (p: Promises, max: number) => `${quoted(p.text, max)}${p.number !== undefined ? ` (target ${p.number} ${p.unit ?? ''}, ${p.direction ?? ''} is better)` : ''}`
 
@@ -1078,12 +1065,24 @@ async function jobFor($: EngineInterface, offer: string, main: string, placedKey
   return undefined
 }
 
+// A claim kept for a checkout on no branch, which the guard kept before it refused one. No result
+// is placed for it: it names no branch and no issue, and which repository its folder is of is not
+// in its subject.
+const TREE = 'tree:'
+
 // How Dan reads a subject of any repository, as placedIn words one of the repository it is asked about.
 const shownAnywhere = (subject: string): string => {
   const issue = /^issue:(.+)#(\d+)$/.exec(subject)
   if (issue !== null) return `issue ${issue[2] ?? ''} in ${base(issue[1] ?? '')}`
-  const cut = subject.startsWith('tree:') ? -1 : subject.lastIndexOf('@')
+  if (subject.startsWith(TREE)) return `the checkout ${clip(base(subject.slice(TREE.length)))}`
+  const cut = subject.lastIndexOf('@')
   return cut > 0 ? `${subject.slice(cut + 1)} in ${base(subject.slice(0, cut))}` : clip(subject)
+}
+
+// Why a claim found under an offer is no job of the repository `main` a result can be recorded for, in the words that follow its name, or nothing where it is one.
+const unplacedSaid = (subject: string, main: string, offer: string): string => {
+  if (subject.startsWith(TREE)) return `, which was on no branch when it was claimed, so no result can be recorded under that claim: claim offer ${offer} again from the job's branch, then send the result again`
+  return placedIn(subject, main) === undefined ? ', which is not in the repository of the path given' : ''
 }
 
 type Found = { said: string; facts: Record<string, unknown> }
@@ -1095,6 +1094,7 @@ type Found = { said: string; facts: Record<string, unknown> }
 async function foundFor($: EngineInterface, offer: string, main: string): Promise<Found> {
   const s = await storedOffer($, offer)
   const pick = s?.picked?.picked
+  const replacedBy = pick === 'bigger' ? await offeredAgain($, offer, await $.session.id()) : undefined
   const offerSaid =
     s === undefined
       ? `no offer is stored under ${offer}`
@@ -1103,28 +1103,29 @@ async function foundFor($: EngineInterface, offer: string, main: string): Promis
         : s.state === 'declined' || pick === undefined
           ? `offer ${offer} is stored and was closed with no pick`
           : pick === 'bigger'
-            ? `offer ${offer} is stored and Dan picked the bigger version`
+            ? `offer ${offer} is stored and Dan picked the bigger version${replacedBy !== undefined ? `, and offer ${replacedBy}, which was offered in place of that pick and which he has answered, replaced it` : ''}`
             : pick === 'asked'
               ? `offer ${offer} is stored and Dan picked the version he asked for, not the bigger one`
               : `offer ${offer} is stored and had no bigger version to pick`
-  const dispatches = await dispatchedUnder($, offer)
+  const named = await namedBy($, offer, await passesKept($, await $.store.keys()))
+  const dispatches = named.dispatches
   const dispatchSaid = dispatches.length ? `a dispatch names it for ${dispatches.map(d => shownAnywhere(d.subject).replace(/^issue /, 'issue #')).join(' and ')}` : 'no dispatch it keeps names that offer'
   const claims = new Map<string, ClaimedJob['over']>()
-  for (const j of (await claimedUnder($, offer)).jobs) claims.set(j.subject, j.over)
+  for (const j of named.jobs) claims.set(j.subject, j.over)
   // A pass that names the offer stands, whatever was once about to be written over it.
-  for (const p of (await passesKept($, await $.store.keys())).passes) if (p.kind === 'claimed' && p.offer === offer) claims.set(p.subject, undefined)
+  for (const p of named.passes) claims.set(p.subject, undefined)
   const here = [...claims.keys()].filter(subject => placedIn(subject, main) !== undefined).length
   const claimSaid = claims.size
     ? `a claim under it is recorded for ${[...claims]
         .map(([subject, over]) => {
           const by = over === undefined ? '' : `, written over by ${over.offer !== undefined ? `a claim under offer ${over.offer}` : `a pass of the kind ${over.kind}`}`
-          return `${shownAnywhere(subject)}${by}${placedIn(subject, main) === undefined ? ', which is not in the repository of the path given' : ''}`
+          return `${shownAnywhere(subject)}${by}${unplacedSaid(subject, main, offer)}`
         })
         .join(', and for ')}`
     : 'no claim under it is recorded'
   return {
     said: `${offerSaid}; ${dispatchSaid}; ${claimSaid}.`,
-    facts: { stored: s?.state ?? 'none', ...(pick !== undefined ? { picked: pick } : {}), dispatched: dispatches.length, claimed: claims.size, here },
+    facts: { stored: s?.state ?? 'none', ...(pick !== undefined ? { picked: pick } : {}), ...(replacedBy !== undefined ? { replacedBy } : {}), dispatched: dispatches.length, claimed: claims.size, here },
   }
 }
 
@@ -1303,7 +1304,7 @@ async function takeResult($: EngineInterface, input: Record<string, unknown>, ca
       ...(kept.measured !== undefined ? { measured: kept.measured } : {}),
       ...(kept.parts !== undefined ? { parts: kept.parts } : {}),
       ...(kept.date !== undefined ? { date: kept.date } : {}),
-      ...(old !== undefined ? { replaced: old.label } : {}),
+      ...(old !== undefined ? { replaced: [{ what: 'result', label: old.label }] } : {}),
     },
     'write the decisions line for this result',
     `the result stands in the guard's store and is missing from ${DECISIONS}`,
@@ -1400,8 +1401,8 @@ type Unread = { count: number; why: string }
 // counted in `handedUnread` with the first reason. A pass that does not read leaves out its job,
 // and a record of an offer's claimed jobs that does not read leaves out the picks it holds: each
 // is in `broken`, for the merge of a branch it is kept for to be held, and `passes` holds every
-// pass that reads.
-async function standing($: EngineInterface): Promise<{ jobs: Standing[]; passes: Pass[]; broken: Broken[]; handedUnread: Unread }> {
+// pass that reads. `keys` are the store's keys as all of it was read from.
+async function standing($: EngineInterface): Promise<{ jobs: Standing[]; passes: Pass[]; broken: Broken[]; handedUnread: Unread; keys: string[] }> {
   const keys = await $.store.keys()
   const kept = await passesKept($, keys)
   const claimed = await claimedKept($, keys)
@@ -1432,20 +1433,24 @@ async function standing($: EngineInterface): Promise<{ jobs: Standing[]; passes:
     const by = e.job.over?.offer
     jobs.push({ offer: e.offer, picked: 'bigger', subject: e.job.subject, lasting: e.job.lasting, earlier: true, ...(by !== undefined ? { by } : {}) })
   }
-  return { jobs, passes: kept.passes, broken: [...kept.broken, ...claimed.broken], handedUnread }
+  return { jobs, passes: kept.passes, broken: [...kept.broken, ...claimed.broken], handedUnread, keys }
 }
 
 type Pull = { number: number; state: string; head: string; closes: number[]; additions: number; deletions: number; changedFiles: number; files: { path: string; deleted: boolean }[] }
 const PULL_FIELDS = 'number,state,headRefName,closingIssuesReferences,additions,deletions,changedFiles,files'
 
+// The issues gh says a pull request closes.
+const closesIn = (listed: unknown): number[] => (Array.isArray(listed) ? listed : []).flatMap((i: unknown) => (isFields(i) && isCount(i.number) && i.number > 0 ? [i.number] : []))
+
 // What gh says of the pull request a merge command names, within `ms` for every account it is
 // asked as together, or why it could not be read. Throws when gh answers what does not read as one.
 // The pull request is named by the command's own word for it, or, where the command names none,
 // by the number `before` holds from the reading taken before the merge ran.
-// gh runs in the checkout the merge ran in. Once that folder is gone it runs in the main working
-// tree, which names the same repository, but only where the pull request is named: gh naming none
-// answers for the branch of the folder it runs in, and the main working tree is on another branch,
-// so that reading would be of another pull request and is not taken.
+// gh runs in `root`, the checkout the merge ran in (a caller reading a pull request of a repository
+// the command names may give any folder that is on disk). Once that folder is gone it runs in
+// `main`, the main working tree, which names the same repository, but only where the pull request
+// is named: gh naming none answers for the branch of the folder it runs in, and the main working
+// tree is on another branch, so that reading would be of another pull request and is not taken.
 async function pullRead($: EngineInterface, root: string, main: string, gh: MergeCommand, ms: number, before?: Pull): Promise<{ pull: Pull } | { unread: string }> {
   const names = gh.positionals[0] ?? (before === undefined ? undefined : String(before.number))
   const args = ['pr', 'view', ...(names !== undefined ? [names] : []), ...(typeof gh.named === 'string' ? ['--repo', gh.named] : []), '--json', PULL_FIELDS]
@@ -1466,9 +1471,46 @@ async function pullRead($: EngineInterface, root: string, main: string, gh: Merg
   const x: unknown = JSON.parse(r.stdout)
   if (!isFields(x) || !isCount(x.number) || typeof x.state !== 'string' || typeof x.headRefName !== 'string' || !isCount(x.additions) || !isCount(x.deletions) || !isCount(x.changedFiles) || !Array.isArray(x.files))
     throw new Error("gh's answer for the pull request does not read as one")
-  const closes = (Array.isArray(x.closingIssuesReferences) ? x.closingIssuesReferences : []).flatMap((i: unknown) => (isFields(i) && isCount(i.number) && i.number > 0 ? [i.number] : []))
+  const closes = closesIn(x.closingIssuesReferences)
   const files = x.files.flatMap((f: unknown) => (isFields(f) && typeof f.path === 'string' && f.path ? [{ path: f.path, deleted: f.changeType === 'DELETED' }] : []))
+  // Asked by a branch's name, gh may answer with a pull request of another branch (one whose
+  // number the name is). That one is not this merge's.
+  const branch = branchOf(gh)
+  if (branch !== undefined && x.headRefName !== branch) return { unread: `no pull requests found for branch "${clip(branch, 120)}"` }
   return { pull: { number: x.number, state: x.state, head: x.headRefName, closes, additions: x.additions, deletions: x.deletions, changedFiles: x.changedFiles, files } }
+}
+
+const LIST_UNREAD = "gh's list of pull requests does not read as one"
+
+// What gh lists of the pull requests of the repository `root` is a checkout of, within `ms` for
+// every account it is asked as together: its rows, or why they could not be read. Never throws.
+async function pullsListed($: EngineInterface, root: string, main: string, args: readonly string[], ms: number): Promise<{ rows: Fields[] } | { unread: string }> {
+  try {
+    const until = (await $.clock.now()) + ms
+    const run: GhRunner = async (argv, env) => {
+      const left = until - (await $.clock.now())
+      if (left < LOOKUP_LEAST_MS) return { exitCode: 1, stdout: '', stderr: 'the time the guard gives this lookup ran out' }
+      return ran($, argv, { cwd: root, instead: main, timeoutMs: left, ...(env ? { env } : {}) })
+    }
+    const r = await askAnyAccount(run, ['pr', 'list', ...args])
+    if ('failures' in r) return { unread: clip(firstLine(r.failures[0]?.stderr ?? '') || 'gh gave no reason') }
+    const x: unknown = JSON.parse(r.stdout)
+    return Array.isArray(x) && x.every(isFields) ? { rows: x } : { unread: LIST_UNREAD }
+  } catch (err) {
+    return { unread: err instanceof SyntaxError ? LIST_UNREAD : clip(readable(err)) }
+  }
+}
+
+// The one open pull request gh lists for a branch: the other way to the pull request of a merge
+// that names none, where gh's own reading of the folder's branch found none. A branch of the same
+// name in a fork is listed too, so more than one is no answer.
+async function branchPull($: EngineInterface, root: string, main: string, gh: MergeCommand, branch: string, ms: number): Promise<{ number: number } | { unread: string }> {
+  const listed = await pullsListed($, root, main, ['--head', branch, '--state', 'open', '--json', 'number,headRefName', '--limit', '5', ...(typeof gh.named === 'string' ? ['--repo', gh.named] : [])], ms)
+  if ('unread' in listed) return listed
+  const numbers = listed.rows.flatMap(r => (isCount(r.number) && r.headRefName === branch ? [r.number] : []))
+  const one = numbers[0]
+  if (one !== undefined && numbers.length === 1) return { number: one }
+  return { unread: numbers.length ? `gh lists ${numbers.length} open pull requests for the branch` : 'gh lists no open pull request for the branch' }
 }
 
 // The jobs a pull request is the work of: its branch's, and each issue's it closes or its branch
@@ -1477,7 +1519,7 @@ async function jobsOf($: EngineInterface, mine: readonly Standing[], main: strin
   return jobsAmong(mine, await subjectsOf($, main, pull))
 }
 // The subjects a pull request is the work of, its branch's first.
-async function subjectsOf($: EngineInterface, main: string, pull: Pull): Promise<Set<string>> {
+async function subjectsOf($: EngineInterface, main: string, pull: Pick<Pull, 'head' | 'closes'>): Promise<Set<string>> {
   const read = await subjectsRead($)
   const named = 'unread' in read ? [] : read.subjects.filter(s => s.main === main && s.branch === pull.head).flatMap(s => s.issues)
   return new Set([`${main}@${pull.head}`, ...[...pull.closes, ...named].map(n => issueSubject(main, n))])
@@ -1490,9 +1532,18 @@ const jobsAmong = (mine: readonly Standing[], subjects: ReadonlySet<string>): St
  * One reason a merge is held: what the session is told, and what Dan reads on the card. `earlier`
  * is there for a pick the branch was claimed under before the one it is built under now: the offer
  * that claimed it next, or null where the record does not say. `offer` is empty for a hold that is
- * for no job the guard could read: a pass or a record of claimed jobs that does not read.
+ * for no job the guard could read: a pass or a record of claimed jobs that does not read. `pr` is
+ * null for a merge whose pull request the guard could not tell or could not read: `said` and `card` are then whole
+ * sentences that name what could not be read and the step that gets it read. `note` is said once,
+ * after every hold. `unclaimed` is there for a hold of a pull request under no pass, which is for no
+ * job either: the offers of this session's bigger picks that nothing names, the newest first.
+ * `handedBack` marks one said to an agent, whose way out is the main session's: it ends by handing
+ * back, and is never told to send the merge again. `maybe` is there for a hold of a command that
+ * only may be a merge: what is said of that, once, after everything else. `unmended` marks one no
+ * second send can clear, a Claude Code too old for the guard: it is never told to send the merge
+ * again either, and its `safe` is empty, so its card shows no safe way.
  */
-export type Hold = { offer: string; pr: number; shown: string; why: string; said: string; card: string; safe: string; earlier?: string | null }
+export type Hold = { offer: string; pr: number | null; shown: string; why: string; said: string; card: string; safe: string; earlier?: string | null; note?: string; unclaimed?: readonly string[]; handedBack?: true; unmended?: true; maybe?: string }
 
 const SAFE_ASK ='The session asks you the question, then sends the same merge again.'
 const SAFE_TOLD = 'The session tells you what failed, then sends the same merge again.'
@@ -1631,7 +1682,9 @@ async function jobJudged($: EngineInterface, callId: unknown, job: Standing, mai
   const read = await resultForMerge($, job.offer)
   if ('err' in read) {
     const said = await fault($, `read the result of offer ${job.offer}, kept in its store as ${keyOf(job.offer)}`, 'its merge is held', read.err)
-    return [hold('result-unread', `${said} ${read.route}`, `the guard cannot read the result it keeps for ${at.shown}.`, read.safe)]
+    const { deny } = unkept({ said, err: read.err }, read.route)
+    const card = `the guard cannot read the result it keeps for ${at.shown}.`
+    return [read.err instanceof TooOld ? { ...hold('result-unread', deny, card, ''), unmended: true } : hold('result-unread', deny, card, read.safe)]
   }
   const held = read.held
   if (held.result === undefined || held.result.label === UNRECORDED) {
@@ -1758,11 +1811,6 @@ async function jobJudged($: EngineInterface, callId: unknown, job: Standing, mai
 /** A merge whose pull request is sized once it has returned: the jobs it may be the work of, and the pull request where it was already read. */
 type After = { root: string; main: string; gh: MergeCommand; pr: string; jobs: Standing[]; pull?: Pull }
 
-async function unreadMerge($: EngineInterface, why: string, code: string, pr: string): Promise<void> {
-  await event($, 'merge-hold-unread', { why: code, pr })
-  await fault($, 'read which pull request a merge command is for', 'the merge was not held', new Error(why))
-}
-
 /**
  * The offers a merge that was not held is recorded as passed for: each whose job was judged.
  * Undefined where no job was judged, since the merge then passed for none: the judging of every
@@ -1837,59 +1885,136 @@ async function unreadHold($: EngineInterface, record: Broken, subject: string, m
   }
 }
 
-/** What the store holds as a merge is judged: the jobs it reads, every pass that reads, and each pass or record of claimed jobs that does not. */
-type Kept = { jobs: readonly Standing[]; passes: readonly Pass[]; broken: readonly Broken[] }
+/**
+ * This session's bigger picks that nothing names, as a merge is judged (unclaimed.ts): the picks,
+ * the newest first, the session they are read for, the time they are aged from, and whether the
+ * held call is an agent's, which can claim none of them. An offer records no repository, so the
+ * picks are at stake in every repository a merge may be in.
+ */
+type Unnamed = { picks: readonly Unclaimed[]; session: string; now: number; agent: boolean }
 
-// One merge a command runs, in the folder it runs in: the reasons to hold it. The guard's own
-// records are read first, and GitHub is asked only where they hold a job under a bigger pick in
-// that folder's repository, or a pass or a record of claimed jobs that does not read and may be
-// kept for a branch of it. The key of each such record the merge is held for is added to `heldFor`.
-async function mergeHeld($: EngineInterface, callId: unknown, gh: MergeCommand, folder: string | null, kept: Kept, after: After[], heldFor: Set<string>): Promise<Hold[]> {
-  const { jobs, passes, broken } = kept
-  const pr = gh.positionals[0] ?? 'of this branch'
-  const bigger = (list: readonly Standing[]) => list.filter(j => j.picked === 'bigger')
-  if (folder === null) {
-    if (bigger(jobs).length) await unreadMerge($, 'the folder it runs in cannot be followed', 'unfollowed-folder', pr)
-    return []
-  }
-  const at = await subjectAt($, folder)
-  if (at === null) return []
-  const main = at.main
-  const mine = jobs.filter(j => placedIn(j.subject, main) !== undefined)
+/** What the store holds as a merge is judged: the jobs it reads, every pass that reads, each pass or record of claimed jobs that does not, and this session's bigger picks nothing names. */
+type Kept = { jobs: readonly Standing[]; passes: readonly Pass[]; broken: readonly Broken[]; unnamed: Unnamed }
+
+const bigger = (list: readonly Standing[]): Standing[] => list.filter(j => j.picked === 'bigger')
+const shownIn = (subject: string, main: string): string => placedIn(subject, main)?.shown ?? clip(subject)
+const once = <T>(items: readonly T[]): T[] => [...new Set(items)]
+
+/** A repository a merge is in, or may be in: a checkout of it, with the jobs and the records that do not read kept for it, and the picks nothing names. */
+type Repo = { root: string; main: string; mine: Standing[]; lost: Broken[]; unnamed: Unnamed }
+
+const repoOf = (root: string, main: string, kept: Kept): Repo => ({
+  root,
+  main,
+  mine: kept.jobs.filter(j => placedIn(j.subject, main) !== undefined),
   // A record whose value names no subject may be of any repository, so it is looked for in each.
-  const lost = broken.filter(b => !b.subjects.length || b.subjects.some(s => placedIn(s, main) !== undefined))
-  if (!mine.length && !lost.length) return []
-  if (gh.unreadable || gh.named === null) {
-    if (bigger(mine).length) await unreadMerge($, 'its words cannot be read', 'unreadable-command', pr)
-    return []
+  lost: kept.broken.filter(b => !b.subjects.length || b.subjects.some(s => placedIn(s, main) !== undefined)),
+  unnamed: kept.unnamed,
+})
+
+// ---- A bigger pick of this session that nothing names ----
+//
+// A pull request is held for such a pick only where it is under no pass: none of its subjects holds
+// a live pass that lasts or is this session's. An offer records no repository, so which pull
+// request a pick's job is cannot be read from it, and a pick whose job was offered again by an
+// offer that did not say so can never honestly be claimed. A pull request with a pass of its own
+// says what it is built under, and is left to that pass (tests/measured-4700.txt).
+
+// Whether none of `subjects` holds a live pass that lasts or is the session's own.
+const unpassed = (subjects: ReadonlySet<string>, passes: readonly Pass[], session: string): boolean => !passes.some(p => live(p) && subjects.has(p.subject) && (p.lasting || p.session === session))
+
+// The picks as a hold of a pull request under no pass names them: each by its job, its offer and how long ago Dan picked.
+const picksListed = (u: Unnamed): string => {
+  const said = u.picks.slice(0, LISTED_MAX).map(p => pickListed(p, u.now))
+  if (u.picks.length === 1) return `Dan's pick of ${said[0] ?? ''}`
+  const more = u.picks.length > LISTED_MAX ? [`${u.picks.length - LISTED_MAX} more`] : []
+  return `Dan's picks of ${[...said.map((s, i) => (i ? `of ${s}` : s)), ...more].join(', and ')},`
+}
+
+// The picks as what is at stake where the guard cannot place a merge: one named, or their count and the newest.
+const pickStaked = (u: Unnamed): string => {
+  const newest = u.picks[0]
+  if (newest === undefined) return ''
+  return u.picks.length === 1
+    ? `this session holds Dan's pick of ${pickNamed(newest)} (offer ${newest.offer}) with no claim and no dispatch under it`
+    : `this session holds ${u.picks.length} of Dan's picks of a bigger version with no claim and no dispatch under them, the newest ${newest.subject !== undefined ? `of ${bare(clip(newest.subject, QUOTED_TIGHT))} ` : ''}(offer ${newest.offer})`
+}
+
+// The same on the card Dan reads.
+const pickCard = (u: Unnamed): string => {
+  const newest = u.picks[0]
+  if (newest === undefined) return ''
+  return u.picks.length === 1
+    ? `your pick of ${pickNamed(newest)} (offer ${newest.offer}) has no job claimed under it`
+    : `${u.picks.length} of your picks of a bigger version have no job claimed under them, the newest ${newest.subject !== undefined ? `of ${bare(clip(newest.subject, QUOTED_TIGHT))} ` : ''}(offer ${newest.offer})`
+}
+
+/**
+ * This session's bigger picks that nothing names, the newest first, read from the store as a merge
+ * is judged against it, for the offer tool to name them. Throws when the store fails.
+ */
+export async function picksUnnamed($: EngineInterface): Promise<{ picks: Unclaimed[]; session: string }> {
+  const { passes, broken, keys } = await standing($)
+  const read = await unclaimedPicks($, keys, { passes, broken })
+  return { picks: read.picks, session: read.session }
+}
+
+const SAFE_CLAIMED = 'The session claims the job under your pick, or records what this pull request is built under, then sends the same merge again.'
+const SAFE_ELSEWHERE = 'The session claims the job your pick is for, from a checkout of the repository where this pull request is that job, then sends the same merge again.'
+
+// The hold of an open pull request under no pass while the session holds a bigger pick nothing
+// names. Its ways out are the guard's own records: a claim or a cover under the pick, after which
+// the merge waits for the pick's result, or a pass of the pull request's own. `elsewhere` is the
+// repository of a pull request read by the name the command gives it, which the guard keeps
+// nothing for: a claim and a cover each take a path in a checkout, so the ways out are a claim
+// from a checkout of that repository, or a claim under the pick wherever its job is built, after
+// which no pick is left that nothing names.
+const unclaimedHold = (u: Unnamed, shown: string, pull: Pull, elsewhere?: string): Hold => {
+  const one = u.picks.length === 1
+  const it = one ? 'it' : 'any of them'
+  const offer = one ? `offer ${u.picks[0]?.offer ?? ''}` : 'its offer'
+  const held = `no pass is on record for its branch or for an issue it closes, and this session holds ${picksListed(u)} with no claim and no dispatch under ${it}, so a result for ${it} would be refused.`
+  const way = u.agent
+    ? `Only the main session claims an offer for a job. ${SUBAGENT}`
+    : elsewhere !== undefined
+      ? `The guard keeps nothing for ${elsewhere}, so it knows no checkout of it to read this pull request's branch in. If this pull request is ${one ? 'that job' : 'one of those jobs'}, claim it from a checkout of ${elsewhere}, cloning it first where this Mac has none: ${CLAIM_TOOL} with ${offer} and the path of a file in that branch's checkout. The merge is then held for its result. If ${one ? 'that job is' : 'those jobs are'} other work, claim ${one ? 'it' : 'each'} where it is built, under ${offer}: this merge is not held once ${one ? 'the pick has' : 'each pick has'} a claim under it.`
+      : `If this pull request is ${one ? 'that job' : 'one of those jobs'}, claim it: ${CLAIM_TOOL} with ${offer} and the path of a file in that branch's checkout, or, where the checkout is gone, ${COVER_TOOL} with ${offer} and the issue it closes. The merge is then held for its result. If it is another job, put that job's own pass on record the same way, under the offer Dan picked for it or as an exemption.`
+  return {
+    offer: '',
+    pr: pull.number,
+    shown,
+    why: 'unclaimed-pick',
+    said: `${held} ${way}`,
+    card: `nothing on record says which version ${shown} builds, and ${pickCard(u)}.`,
+    safe: elsewhere !== undefined ? SAFE_ELSEWHERE : SAFE_CLAIMED,
+    unclaimed: u.picks.map(p => p.offer),
+    ...(u.agent ? { handedBack: true as const } : {}),
   }
-  if (gh.named !== undefined && gh.named.toLowerCase() !== (await originOf($, at.root))) return []
-  // A job with no bigger pick is sized once its merge has returned, whatever is read ahead of it.
-  const sizedAfter = () => {
-    if (mine.length && !bigger(mine).length) after.push({ root: at.root, main, gh, pr, jobs: mine })
-  }
-  if (!bigger(mine).length && !lost.length) {
-    sizedAfter()
-    return []
-  }
-  const read = await pullRead($, at.root, main, gh, LOOKUP_MS)
-  if ('unread' in read) {
-    await event($, 'merge-hold-unread', { why: 'gh-failed', pr, error: read.unread })
-    await fault($, `read pull request ${pr} before its merge`, 'the merge was not held for a result or a deleted file', new Error(read.unread))
-    sizedAfter()
-    return []
-  }
-  const pull = read.pull
+}
+
+/** What is left of the one limit every lookup ahead of a merge shares. */
+type Left = () => Promise<number>
+
+// A pull request a merge is of, judged in its repository: every reason to hold the merge. Each way
+// the guard finds a merge's pull request (the command's own word for it, its branch, a repository
+// its folder may be in) ends here, so one found another way is held for what a named one is, and a
+// reason to hold added here holds on every route. The key of each record that does not read and
+// the merge is held for is added to `heldFor`.
+async function pullJudged($: EngineInterface, callId: unknown, at: Repo, gh: MergeCommand, pull: Pull, passes: readonly Pass[], after: After[], heldFor: Set<string>): Promise<Hold[]> {
+  const { root, main, mine, lost, unnamed } = at
   if (pull.state !== 'OPEN' && pull.state !== 'MERGED') return []
   const subjects = await subjectsOf($, main, pull)
   const matched = jobsAmong(mine, subjects)
   const unread = pull.state === 'OPEN' ? await unreadFor($, lost, subjects, passes) : []
-  if (!matched.length && !unread.length) return []
+  // Where a pass kept for the pull request does not read, that record's hold stands alone: the
+  // claim that writes over it is also what names a pick.
+  const unclaimed = pull.state === 'OPEN' && unnamed.picks.length > 0 && !unread.some(u => u.record.offer === undefined) && unpassed(subjects, passes, unnamed.session)
+  if (!matched.length && !unread.length && !unclaimed) return []
   const built = matched.filter(j => !j.earlier)
-  if (built.length) after.push({ root: at.root, main, gh, pr, jobs: built, pull })
+  if (built.length) after.push({ root, main, gh, pr: gh.positionals[0] ?? 'of this branch', jobs: built, pull })
   // Each offer once, as the job a pass names it for where there is one.
   const judged = [...bigger(built), ...bigger(matched).filter(j => j.earlier)].filter((j, i, all) => all.findIndex(x => x.offer === j.offer) === i)
-  if (pull.state !== 'OPEN' || (!judged.length && !unread.length)) return []
+  if (pull.state !== 'OPEN' || (!judged.length && !unread.length && !unclaimed)) return []
   if (judged.length && pull.files.length < pull.changedFiles)
     await fault(
       $,
@@ -1931,22 +2056,711 @@ async function mergeHeld($: EngineInterface, callId: unknown, gh: MergeCommand, 
     holds.push(await unreadHold($, u.record, u.subject, main, pull))
     heldFor.add(u.record.key)
   }
+  // A pick nothing names is no job judged here, so it is in the held line and never in a passed one.
+  if (unclaimed) holds.push(unclaimedHold(unnamed, shownIn(`${main}@${pull.head}`, main), pull))
   // A job whose judging failed was not judged, so the merge is not recorded as passed for it: its
   // own `merge-hold-unread` line says what happened. Where no job was judged at all, nothing is
   // recorded as passed.
   const offers = passedFor([...judged, ...owing.keys()].map(j => j.offer), failed)
   if (holds.length)
-    await event($, 'merge-held', { pr: pull.number, offers: [...new Set(holds.map(h => h.offer).filter(o => o !== ''))], ...(records.length ? { records: records.map(u => u.record.key) } : {}), why: holds.map(h => h.why) })
+    await event($, 'merge-held', {
+      pr: pull.number,
+      offers: once(holds.flatMap(h => [h.offer, ...(h.unclaimed ?? [])]).filter(o => o !== '')),
+      ...(records.length ? { records: records.map(u => u.record.key) } : {}),
+      why: holds.map(h => h.why),
+    })
   else if (offers !== undefined) await event($, 'merge-passed', { pr: pull.number, offers })
   return holds
 }
 
-const CARD_GUARD = 'Bigger is better guard'
+// ---- A merge the guard cannot place ----
+//
+// Four things can keep the guard from reading which pull request a merge is of: the command
+// (what it runs, or the pull request it names, is filled in by the shell, or it merges through
+// GitHub's API with no pull request's number), the pull request (the command names none and gh
+// reads none from the folder's branch), the folder (a cd the reader cannot follow, or a folder in
+// no checkout) and the repository (the command names another than its folder's). Each is looked
+// for another way first. Where that finds the pull request it is
+// judged by `pullJudged`, as a named one is; where it shows no pull request the merge could be of
+// is a job's, the merge runs; and where it is still not known, the merge is held, the hold naming
+// what could not be read and the step that gets it read.
+
+/**
+ * Which of them kept the guard from placing a merge, as its events and holds name it. A
+ * `merge-placed` event ends as judged, cleared, unplaced or unnamed. Unplaced is a held merge, and
+ * is not written as the review's own word for a hold line, a kind of line the review reports as
+ * written by no module. Unnamed is a command that cannot be read and names no merge, which is
+ * not held.
+ */
+type Unplaced = 'unreadable-command' | 'pull-unfound' | 'unfollowed-folder' | 'no-checkout' | 'another-repository' | 'api-document'
+/** How a hold for a merge that may be of any pull request is worded: what could not be read, and the step that gets it read. */
+type UnreadWords = { lead: string; cardLead: string; what: string; way: string; safe: string }
+
+// gh's words for a pull request that is not in the repository it was asked of.
+const NOT_THERE = /could not resolve to a pullrequest|no pull requests found/i
+const OPEN_LISTED = 100
+const PULLS_SAID = 3
+const JUDGES_IT = 'the guard then judges that pull request'
+const MAY_MERGE = { lead: 'is holding this command. It may run a merge, and the guard cannot read which pull request it would merge', cardLead: 'This command is held: the guard cannot read which pull request it may merge' }
+const MERGES = { lead: 'is holding this merge. The guard cannot read which pull request it is of', cardLead: 'This merge is held: the guard cannot read which pull request it is of' }
+const NOT_IN_WORDS = 'what it runs is not in its words (a program or a script named by a variable or a substitution, a shell fed its script, xargs, eval, ssh or an alias)'
+const NOT_FOLLOWED = 'the folder it runs in cannot be followed (a cd to a place only the shell knows)'
+const PLAIN_WORDS = `with what it runs written out in plain words, and with the pull request's number where it merges one (gh pr merge <number>, or the merge helper with the number): ${JUDGES_IT}, and a command that merges nothing is not held.`
+const PLAIN_FOLDER = `Send it again from a folder written out in plain words, or naming the repository and the pull request (gh pr merge <number> --repo <owner>/<name>): ${JUDGES_IT}.`
+const SAFE_PLAIN = "The session sends it again with what it runs and the pull request's number written out."
+const SAFE_FOLDER = 'The session sends it again from a folder written out, or naming the repository and the pull request.'
+// The step where all that is at stake is a pick nothing names: a repository the command names gives
+// the guard no checkout to read the pull request's subjects in, so only a folder written out does.
+const FOLDER_ONLY = `Send it again from a folder written out in plain words, naming the pull request by its number: ${JUDGES_IT}.`
+const SAFE_FOLDER_ONLY = 'The session sends it again from a folder written out, naming the pull request.'
+const filledIn = (word: string): string => `the pull request it names, ${clip(word, 80)}, is filled in by the shell`
+const NAME_IT = `Send it again naming the pull request by its number: ${JUDGES_IT}.`
+const SAFE_NAMED = "The session sends it again naming the pull request by its number."
+const BY_BRANCHES = {
+  ...MERGES,
+  what: "it merges one branch into another through GitHub's API, and the branch it merges in is not in its words (its head field is filled in by the shell, or sent from a file or as a body)",
+  way: 'Send it again with that branch written out (-f head=<branch>): the guard then judges the pull request open from that branch, and a merge of a branch with no open pull request is not held.',
+  safe: 'The session sends it again with the branch it merges in written out.',
+}
+// A merge of one branch into another through GitHub's API merges no pull request, so it is the
+// guard's to hold only where the branch it merges in is the head of a pull request whose own merge
+// would be held. With that branch in its words it is judged as the merge of the pull request open
+// from it, which gh reads by the branch's name, and each of its holds says so.
+const branchOf = (gh: MergeCommand): string | undefined => (gh.api === 'branches' ? gh.head : undefined)
+const headUnread = (gh: MergeCommand): boolean => gh.api === 'branches' && gh.head === undefined
+const branchNote = (branch: string, pr: number | null): string =>
+  pr === null
+    ? `This command merges the branch ${clip(branch, 120)} into another through GitHub's API, so it is judged as the merge of the pull request open from that branch is.`
+    : `This command merges the branch ${clip(branch, 120)} into another through GitHub's API, and pull request #${pr} is open from that branch, so it is held as the merge of that pull request is. Merge the pull request itself (gh pr merge ${pr}): once it has merged, or nothing holds its merge, this command runs.`
+
+/**
+ * Why the repository a merge is in cannot be told from where it runs, in the words its holds use:
+ * `what` after "cannot read which pull request it is of:", `cannot` and `card` ahead of ", so it
+ * cannot tell which repository", `could` opening the note on a pull request read another way,
+ * with `again` closing it. `way` is the step for a merge held for a job or a record, `pickWay` the
+ * step for one held only for a pick nothing names, and `plainWay` the step where the command
+ * itself cannot be read. `document`, for a merge sent as a GraphQL document, is the whole of what
+ * such a merge's hold says in place of those.
+ */
+type Lost = {
+  why: Unplaced
+  what: string
+  cannot: string
+  card: string
+  could: string
+  again: string
+  way: string
+  safe: string
+  pickWay: string
+  pickSafe: string
+  plainWay: string
+  document?: UnreadWords
+}
+const UNFOLLOWED: Lost = {
+  why: 'unfollowed-folder',
+  what: NOT_FOLLOWED,
+  cannot: 'The guard cannot follow the folder it runs in (a cd to a place only the shell knows)',
+  card: 'the guard cannot follow the folder it runs in',
+  could: 'The guard could not follow the folder this merge runs in',
+  again: 'Where the merge is for another repository, send it again from a folder written out in plain words.',
+  way: PLAIN_FOLDER,
+  safe: SAFE_FOLDER,
+  pickWay: FOLDER_ONLY,
+  pickSafe: SAFE_FOLDER_ONLY,
+  plainWay: `Send it again from a folder written out in plain words, ${PLAIN_WORDS}`,
+}
+// A folder in no checkout gives gh no repository, so the merge is of one only the shell's own
+// settings name. Naming the repository is a step here: a merge that names one is judged there.
+const IN_CHECKOUT = `Send it again from a folder in its repository's checkout, or naming the repository and the pull request (gh pr merge <number> --repo <owner>/<name>): ${JUDGES_IT}.`
+const NO_CHECKOUT: Lost = {
+  why: 'no-checkout',
+  what: 'the folder it runs in is in no checkout, and the command names no repository the guard can read',
+  cannot: 'The guard finds no checkout around the folder it runs in, and the command names no repository the guard can read',
+  card: 'the guard finds no checkout around the folder it runs in',
+  could: 'The guard found no checkout around the folder this merge runs in, and the command names no repository the guard can read',
+  again: "Where the merge is for another repository, send it again from a folder in that repository's checkout, or naming the repository (--repo <owner>/<name>).",
+  way: IN_CHECKOUT,
+  safe: 'The session sends it again from a folder in the checkout, or naming the repository and the pull request.',
+  pickWay: IN_CHECKOUT,
+  pickSafe: 'The session sends it again from a folder in the checkout, or naming the repository and the pull request.',
+  plainWay: `Send it again from a folder in its repository's checkout, ${PLAIN_WORDS}`,
+}
+// A GraphQL document names a pull request by an id, which says neither its number nor its
+// repository, so the merge may be in any repository whatever folder it is sent from.
+const AS_PR_MERGE = `as gh pr merge <number>, from a folder in its repository's checkout or with --repo <owner>/<name>: ${JUDGES_IT}`
+const BY_DOCUMENT = (isRead: boolean): Lost => ({
+  ...NO_CHECKOUT,
+  why: 'api-document',
+  pickWay: isRead ? `Send it again ${AS_PR_MERGE}.` : `Send it again with the document written out (-f query='...'), or, where it merges a pull request, ${AS_PR_MERGE}, and a command that merges nothing is not held.`,
+  pickSafe: isRead ? "The session sends it again as gh pr merge with the pull request's number." : 'The session sends it again with the document written out, or as gh pr merge with the number.',
+  document: isRead
+    ? {
+        ...MERGES,
+        what: "it merges through GitHub's API with a GraphQL document, which names its pull request by an id that gives the guard no number and no repository",
+        way: `Send it again ${AS_PR_MERGE}.`,
+        safe: "The session sends it again as gh pr merge with the pull request's number.",
+      }
+    : {
+        ...MAY_MERGE,
+        what: "it calls GitHub's API with a GraphQL document the guard cannot read (one sent from a file or as a body, or filled in by the shell)",
+        way: `Send it again with the document written out (-f query='...'), or, where it merges a pull request, ${AS_PR_MERGE}, and a command that merges nothing is not held.`,
+        safe: 'The session sends it again with the document written out, or as gh pr merge with the number.',
+      },
+})
+// A gh command with a word the shell fills in where pr or merge would stand: what is said after
+// its holds, and on the card.
+const mayMerge = (word: string): string =>
+  `The guard cannot tell whether this command is a merge: ${clip(word, 80)}, a word that says what gh does, is filled in by the shell, so it is held as the merge it may be. If it merges nothing, send it again with that word written out, and it is not held.`
+const MAY_MERGE_CARD = 'The guard cannot tell whether this command is a merge: one of its words is filled in by the shell.'
+
+// mod-kit gives one reading to every command whose program or script the shell fills in, so a
+// command reaches the hook as one that may merge for the word merge anywhere in the line, a file's
+// name included. It could merge a pull request only where it names a merge: the merge helper's
+// file, or merge as a word of its own beside gh or pr as one. What names it is the command's own
+// words, the settings it is run with and the values the line itself sets, which are what the shell
+// may fill it in from, and never another command of the line. A word is what lies between spaces,
+// quotes, = and the shell's marks, without a flag's dashes or a backslash. It names a merge too
+// where its words could send one through GitHub's API, which is mod-kit's to say, and where gh has
+// a word the shell fills in where pr or merge would stand, as `mergeOf` reads gh written out.
+const wordsOf = (texts: readonly string[]): string[] =>
+  once(
+    texts
+      .join(' ')
+      .replace(/\\/g, '')
+      .toLowerCase()
+      .split(/[\s;|&()<>'"`=${},]+/)
+      .map(w => w.replace(/^-+/, ''))
+      .filter(w => w !== ''),
+  )
+// gh, past the repository it may name first, then pr and a word the shell fills in where merge
+// would stand, or such a word where pr would and then merge or another such word: the text of what
+// `mergeOf` reads as a command that may be a merge.
+const FILLED = '[^\\s;&|]*[$`][^\\s;&|]*'
+const REPO_FLAGS = '(?:(?:-R\\s*|--repo(?:=|\\s+))\\S+\\s+)*'
+const GH_FILLED = new RegExp(`(?:^|[\\s;&|(\`'"=/])gh\\s+${REPO_FLAGS}(?:pr\\s+${REPO_FLAGS}${FILLED}|${FILLED}\\s+(?:merge(?![\\w-])|${FILLED}))`)
+// gh takes its repository from GH_REPO ([HOST/]OWNER/REPO) where the command names none itself, so
+// a merge run with it set is that repository's, whatever folder it is sent from. The last setting
+// wins. Which repository a value spells is mod-kit's to say. Null for a value that spells none
+// the guard can read, undefined for none set.
+async function envRepo($: EngineInterface, settings: readonly string[]): Promise<string | null | undefined> {
+  const value = settings.flatMap(s => (s.startsWith('GH_REPO=') ? [s.slice('GH_REPO='.length)] : [])).pop()
+  if (value === undefined || value === '') return undefined
+  return expands(value) ? null : $.modkit.ghRepo({ spelling: value })
+}
+// Which file is the helper's is mod-kit's to say: a word it reads, alone, as a run of the helper.
+async function namesMerge($: EngineInterface, texts: readonly string[]): Promise<boolean> {
+  if (texts.some(namesApiMerge) || GH_FILLED.test(texts.join(' '))) return true
+  const words = wordsOf(texts)
+  if (words.includes('merge') && (words.includes('pr') || words.some(w => w === 'gh' || w.endsWith('/gh')))) return true
+  for (const word of words) if ((await $.modkit.mergeHelper({ words: [word] }))?.unreadable === false) return true
+  return false
+}
+// A command made only of settings, as mod-kit gives one that sets values and runs nothing, and the
+// commands that hand a value to a variable in their own words.
+const SETTING = /^[A-Za-z_][A-Za-z0-9_]*\+?=/
+const setsOnly = (c: { words: readonly string[] }): boolean => c.words.length > 0 && c.words.every(w => SETTING.test(w))
+const HANDS_VALUES = new Set(['export', 'declare', 'typeset', 'local', 'readonly', 'for'])
+const setsValues = (c: { words: readonly string[] }): boolean => setsOnly(c) || HANDS_VALUES.has(c.words[0] ?? '')
+// A copy of mod-kit loaded before a caller could ask for the commands that only set a value leaves
+// them out and says nothing, so the reader is asked about a line whose reading is known before its
+// silence is taken as nothing set.
+const KNOWN_SETS = 'A=1; B=2 env true'
+async function givesSets($: EngineInterface): Promise<boolean> {
+  const [alone, ran, ...more] = await $.modkit.pipeline({ command: KNOWN_SETS, assignments: true })
+  return more.length === 0 && alone?.words.join(' ') === 'A=1' && ran?.words.join(' ') === 'true'
+}
+
+/**
+ * An open pull request a merge the guard cannot place may be of: with the offer of the job it is
+ * the work of where it is a job's, with the keys of the records it is kept under where it is only
+ * a record's that does not read, and marked `unpassed` where it is neither and is under no pass
+ * while the session holds a bigger pick nothing names.
+ */
+type Could = { number: number; shown: string; offer?: string; records?: string[]; unpassed?: true }
+
+// The open pull requests of a repository that are the work of a job under a bigger pick, kept
+// under a record that does not read, or under no pass while the session holds a bigger pick
+// nothing names: every one a merge the guard cannot place there would be held for. A list gh may
+// have cut short is not read as all of them.
+async function couldBe($: EngineInterface, at: Repo, passes: readonly Pass[], ms: number): Promise<{ pulls: Could[] } | { unread: string }> {
+  const listed = await pullsListed($, at.root, at.main, ['--state', 'open', '--json', 'number,headRefName,closingIssuesReferences', '--limit', String(OPEN_LISTED)], ms)
+  if ('unread' in listed) return listed
+  if (listed.rows.length >= OPEN_LISTED) return { unread: `gh listed ${OPEN_LISTED} open pull requests, which may not be all of them` }
+  const jobs = bigger(at.mine)
+  const pulls: Could[] = []
+  for (const row of listed.rows) {
+    if (!isCount(row.number) || typeof row.headRefName !== 'string') return { unread: LIST_UNREAD }
+    const subjects = await subjectsOf($, at.main, { head: row.headRefName, closes: closesIn(row.closingIssuesReferences) })
+    const job = jobsAmong(jobs, subjects)[0]
+    const records = job !== undefined ? [] : (await unreadFor($, at.lost, subjects, passes)).map(u => u.record.key)
+    const noPass = job === undefined && !records.length && at.unnamed.picks.length > 0 && unpassed(subjects, passes, at.unnamed.session)
+    if (job === undefined && !records.length && !noPass) continue
+    pulls.push({
+      number: row.number,
+      shown: shownIn(job?.subject ?? `${at.main}@${row.headRefName}`, at.main),
+      ...(job !== undefined ? { offer: job.offer } : {}),
+      ...(records.length ? { records } : {}),
+      ...(noPass ? { unpassed: true as const } : {}),
+    })
+  }
+  return { pulls }
+}
+
+// A merge that may be of any pull request of a repository: held where an open one is the work of a
+// job under a bigger pick or of a record that does not read, where one is under no pass while the
+// session holds a bigger pick nothing names, and where the open ones cannot be listed. Where none
+// is, nothing it could merge is the guard's to hold, and it runs. The key of each record that does
+// not read and the merge is held for is added to `heldFor`.
+async function anyHeld($: EngineInterface, at: Repo, passes: readonly Pass[], why: Unplaced, words: UnreadWords, left: Left, heldFor: Set<string>): Promise<Hold[]> {
+  const jobs = bigger(at.mine)
+  const picks = at.unnamed.picks
+  if (!jobs.length && !at.lost.length && !picks.length) return []
+  const where = base(at.main)
+  const held = async (offers: string[], found: string, card: string, logged: Record<string, unknown>): Promise<Hold[]> => {
+    await event($, 'merge-placed', { why, outcome: 'unplaced', ...logged })
+    await event($, 'merge-held', { pr: null, offers, why: [why], ...logged })
+    return [{ offer: offers[0] ?? '', pr: null, shown: '', why, said: `${GUARD_SAID} ${words.lead}: ${words.what}. ${found} ${words.way}`, card: `${words.cardLead}, and ${card}.`, safe: words.safe }]
+  }
+  const could = await couldBe($, at, passes, await left())
+  if ('unread' in could) {
+    const job = jobs[0]
+    const staked =
+      job !== undefined ? `${shownIn(job.subject, at.main)} is a job built under Dan's pick of the bigger version there` : at.lost.length ? 'it keeps a record there that it cannot read' : pickStaked(at.unnamed)
+    // Which record an open pull request is kept under cannot be told, so the hold is for each kept for the repository.
+    for (const record of at.lost) heldFor.add(record.key)
+    return held(
+      jobs.length || at.lost.length ? once(jobs.map(j => j.offer)) : picks.map(p => p.offer),
+      `It could not list the open pull requests of ${where} to see whether one is a job's (${could.unread}), and ${staked}.`,
+      `it could not list the open pull requests of ${where}`,
+      { error: could.unread },
+    )
+  }
+  const first = could.pulls[0]
+  if (first === undefined) {
+    await event($, 'merge-placed', { why, outcome: 'cleared' })
+    return []
+  }
+  for (const p of could.pulls) for (const key of p.records ?? []) heldFor.add(key)
+  const one = could.pulls.length === 1
+  const noPass = could.pulls.some(p => p.unpassed)
+  const under = (p: Could, whose: string) => (p.offer !== undefined ? `built under ${whose} pick of the bigger version` : p.unpassed ? 'under no pass' : 'kept under a record the guard cannot read')
+  const listed = could.pulls.slice(0, PULLS_SAID).map(p => `#${p.number} (${p.shown}, ${under(p, "Dan's")})`)
+  const more = could.pulls.length > PULLS_SAID ? ` and ${could.pulls.length - PULLS_SAID} more` : ''
+  const offers = once(could.pulls.flatMap(p => (p.offer !== undefined ? [p.offer] : [])))
+  return held(
+    offers.length || !noPass ? offers : picks.map(p => p.offer),
+    `${one ? 'Pull request' : 'Pull requests'} ${listed.join(', ')}${more} ${one ? 'is' : 'are'} open, and ${one ? 'its merge is' : 'the merge of each is'} judged before it runs.${noPass ? ` A merge of one under no pass is held while ${pickStaked(at.unnamed)}.` : ''}`,
+    `pull request #${first.number} is open for ${first.shown}, ${under(first, 'your')}${first.unpassed ? `, while ${pickCard(at.unnamed)}` : ''}`,
+    { pulls: could.pulls.map(p => p.number) },
+  )
+}
+
+// A merge that names no pull request, where gh read none from the folder's branch (`first` is why).
+// The other way is the one open pull request gh lists for that branch, which is judged as a named
+// one is once it is read and proved to be the branch's. Where that finds none either, what the
+// merge would merge cannot be read, so it is held where the branch may be a job's: the branch's
+// own job, one kept for an issue (the issues a pull request closes are read from it, and there is
+// none to read) and, on no branch, any. `cleared` runs where it is not held.
+async function unnamedHeld(
+  $: EngineInterface,
+  callId: unknown,
+  at: Repo,
+  on: { branch: string | null; issues: readonly number[] },
+  gh: MergeCommand,
+  first: string,
+  passes: readonly Pass[],
+  after: After[],
+  heldFor: Set<string>,
+  left: Left,
+  cleared: () => void,
+): Promise<Hold[]> {
+  const { root, main, mine, lost } = at
+  const branch = on.branch
+  let why = first
+  if (branch !== null) {
+    const listed = await branchPull($, root, main, gh, branch, await left())
+    if ('number' in listed) {
+      const read = await pullRead($, root, main, { ...gh, positionals: [String(listed.number)] }, await left())
+      if ('pull' in read && read.pull.head === branch) {
+        await event($, 'merge-placed', { why: 'pull-unfound', outcome: 'judged', by: 'branch', pr: read.pull.number })
+        return pullJudged($, callId, at, gh, read.pull, passes, after, heldFor)
+      }
+      why = `${first}; reading pull request ${listed.number}, which gh lists for the branch: ${'unread' in read ? read.unread : `it is from the branch ${clip(read.pull.head, 80)}`}`
+    } else why = `${first}; listing the branch's open pull requests: ${listed.unread}`
+  }
+  const known = new Set([...(branch !== null ? [`${main}@${branch}`] : []), ...on.issues.map(n => issueSubject(main, n))])
+  const stakes = bigger(mine).filter(j => branch === null || known.has(j.subject) || j.subject.startsWith('issue:'))
+  const records = await unreadFor($, lost, known, passes)
+  const stake = stakes.find(j => known.has(j.subject)) ?? stakes[0]
+  const record = records[0]?.record
+  // With no job and no record at stake, what the branch and its issues hold says whether a pull
+  // request of theirs would be under no pass, which holds for a bigger pick nothing names.
+  const picked = stake === undefined && record === undefined && at.unnamed.picks.length > 0 && unpassed(known, passes, at.unnamed.session)
+  if (stake === undefined && record === undefined && !picked) {
+    await event($, 'merge-placed', { why: 'pull-unfound', outcome: 'cleared', error: why })
+    cleared()
+    return []
+  }
+  const where = branch === null ? 'the folder it runs in, which is on no branch' : `the branch ${clip(branch, 120)}`
+  const shown = stake !== undefined ? shownIn(stake.subject, main) : ''
+  const staked =
+    stake !== undefined
+      ? `${shown} is a job built under Dan's pick of the bigger version (offer ${stake.offer})${branch === null || known.has(stake.subject) ? '' : ', which its pull request may close'}`
+      : record !== undefined
+        ? `The guard keeps a record it cannot read that may be for it (in its store as ${record.key})`
+        : `No pass is on record for that ${branch === null ? 'folder' : 'branch'} while ${pickStaked(at.unnamed)}`
+  for (const r of records) heldFor.add(r.record.key)
+  await event($, 'merge-placed', { why: 'pull-unfound', outcome: 'unplaced', error: why })
+  await event($, 'merge-held', {
+    pr: null,
+    offers: picked ? at.unnamed.picks.map(p => p.offer) : once(stakes.map(j => j.offer)),
+    ...(records.length ? { records: records.map(r => r.record.key) } : {}),
+    why: ['pull-unfound'],
+  })
+  return [
+    {
+      offer: stake?.offer ?? '',
+      pr: null,
+      shown,
+      why: 'pull-unfound',
+      said: `${GUARD_SAID} is holding this merge. It names no pull request, and gh finds none for ${where} (${why}). ${staked}, and its merge is judged before it runs. Send the merge again naming the pull request by its number, once it is open: ${JUDGES_IT}.`,
+      card: `This merge is held: it names no pull request, and gh finds none for ${where}, while ${stake !== undefined ? `${shown} is built under your pick of the bigger version` : record !== undefined ? 'the guard keeps a record it cannot read that may be for it' : pickCard(at.unnamed)}.`,
+      safe: 'The session sends the merge again naming the pull request by its number.',
+    },
+  ]
+}
+
+// The main working tree each subject names, once each. A branch's subject is its main working
+// tree, an @ and the branch, and either may hold an @, so each place one stands is tried and the
+// first that git reads as a main working tree is taken.
+async function mainsOf($: EngineInterface, subjects: readonly string[]): Promise<string[]> {
+  const mains = new Set<string>()
+  for (const subject of subjects) {
+    const issue = /^issue:(.+)#\d+$/.exec(subject)?.[1]
+    for (const tried of issue !== undefined ? [issue] : [...subject.matchAll(/@/g)].map(m => subject.slice(0, m.index))) {
+      if (mains.has(tried)) break
+      if ((await subjectAt($, tried))?.main !== tried) continue
+      mains.add(tried)
+      break
+    }
+  }
+  return [...mains]
+}
+
+// A merge whose repository cannot be told from where it runs (`lost` says why: a folder the reader
+// could not follow, a folder in no checkout with no repository named, or a GraphQL document, which
+// names a pull request by an id) may be in any repository a job under a bigger
+// pick, or a record that does not read, is kept for. Each of those the command does not rule out
+// by the repository it names is looked in: for the pull request the command names, which is judged
+// there as a named one is, or, where it names none the guard can read, for any open one that is a
+// job's. A pull request gh says is not in a repository is not that repository's merge.
+//
+// A bigger pick nothing names is kept for no repository, so there is none to look in for it. Where
+// the session holds one and looking in those repositories did not hold the merge, it is held for
+// the pick, whether or not one of them has a pull request of the number named: that says nothing of
+// the repository the merge is in, whose pull request may be one under no pass. The one merge left
+// to run is of a pull request read in the repository the command names, which `pullJudged` judged
+// for the pick too. The hold's step is `lost`'s own: for a folder that could not be followed it is
+// a folder written out alone.
+async function unfollowedHeld($: EngineInterface, callId: unknown, gh: MergeCommand, kept: Kept, after: After[], heldFor: Set<string>, left: Left, lost: Lost): Promise<Hold[]> {
+  const named = gh.positionals[0]
+  const unnamed = kept.unnamed
+  const subjects = [...bigger(kept.jobs).map(j => j.subject), ...kept.broken.flatMap(b => b.subjects)]
+  if (!subjects.length && !unnamed.picks.length) return []
+  const forPick = async (said: string, card: string): Promise<Hold> => {
+    const offers = unnamed.picks.map(p => p.offer)
+    await event($, 'merge-held', { pr: null, offers, why: [lost.why] })
+    return { offer: '', pr: null, shown: '', why: lost.why, said: `${GUARD_SAID} ${said}, and ${pickStaked(unnamed)}. ${lost.pickWay}`, card: `${card}, while ${pickCard(unnamed)}.`, safe: lost.pickSafe, unclaimed: offers }
+  }
+  const places: Repo[] = []
+  for (const main of await mainsOf($, subjects)) {
+    if (typeof gh.named === 'string' && gh.named.toLowerCase() !== (await originOf($, main))) continue
+    const at = repoOf(main, main, kept)
+    if (bigger(at.mine).length || at.lost.length) places.push(at)
+  }
+  const holds: Hold[] = []
+  if (gh.unreadable || named === undefined || expands(named)) {
+    const words: UnreadWords =
+      lost.document ??
+      (gh.unreadable
+        ? { ...MAY_MERGE, what: `${NOT_IN_WORDS}, and ${lost.what}`, way: lost.plainWay, safe: SAFE_PLAIN }
+        : { ...MERGES, what: `${lost.what}, and ${named === undefined ? 'it names no pull request' : filledIn(named)}`, way: lost.way, safe: lost.safe })
+    for (const at of places) holds.push(...(await anyHeld($, at, kept.passes, lost.why, words, left, heldFor)))
+    if (!holds.length && unnamed.picks.length) {
+      await event($, 'merge-placed', { why: lost.why, outcome: 'unplaced' })
+      holds.push(await forPick(`${words.lead}: ${words.what}. It may be of a pull request under no pass in any repository`, words.cardLead))
+    }
+    return holds
+  }
+  let read: number | undefined
+  let unread = false
+  for (const at of places) {
+    const found = await pullRead($, at.root, at.main, gh, await left())
+    const where = base(at.main)
+    const job = bigger(at.mine)[0]
+    if ('pull' in found) {
+      read = found.pull.number
+      const note = `${lost.could}, so it read pull request ${clip(named, 80)} in ${where}, where it keeps ${job !== undefined ? "a job built under Dan's pick of the bigger version" : 'a record it cannot read'}. ${lost.again}`
+      holds.push(...(await pullJudged($, callId, at, gh, found.pull, kept.passes, after, heldFor)).map(h => ({ ...h, note })))
+      continue
+    }
+    if (NOT_THERE.test(found.unread)) continue
+    unread = true
+    const offers = once(bigger(at.mine).map(j => j.offer))
+    await event($, 'merge-held', { pr: null, offers, why: [lost.why], error: found.unread })
+    holds.push({
+      offer: offers[0] ?? '',
+      pr: null,
+      shown: '',
+      why: lost.why,
+      said: `${GUARD_SAID} is holding this merge. ${lost.cannot}, so it cannot tell which repository pull request ${clip(named, 80)} is in, and it could not read that pull request in ${where} (${found.unread}), where ${job !== undefined ? `${shownIn(job.subject, at.main)} is a job built under Dan's pick of the bigger version` : 'it keeps a record it cannot read'}. ${lost.way}`,
+      card: `This merge is held: ${lost.card}, and it could not read pull request ${clip(named, 80)} in ${where}.`,
+      safe: lost.safe,
+    })
+  }
+  // A pull request of this number read in one of them is the one this merge is of only where the
+  // command names that repository, and it was then judged there for the pick as well.
+  const placed = read !== undefined && typeof gh.named === 'string'
+  const forThePick = !holds.length && !placed && unnamed.picks.length > 0
+  if (forThePick)
+    holds.push(
+      await forPick(
+        `is holding this merge. ${lost.cannot}, so it cannot tell which repository pull request ${clip(named, 80)} is in or whether it is built under a pass`,
+        `This merge is held: ${lost.card}, so it cannot tell which repository pull request ${clip(named, 80)} is in`,
+      ),
+    )
+  await event($, 'merge-placed', { why: lost.why, outcome: unread || forThePick ? 'unplaced' : read !== undefined ? 'judged' : 'cleared', ...(read !== undefined ? { pr: read } : {}) })
+  return holds
+}
+
+// One merge a command runs, in the folder it runs in: the reasons to hold it. The guard's own
+// records are read first, and GitHub is asked only where they hold a job under a bigger pick in
+// that folder's repository, a pass or a record of claimed jobs that does not read and may be kept
+// for a branch of it, or a bigger pick of this session that nothing names. The key of each such
+// record the merge is held for is added to `heldFor`.
+//
+// `addressed` is the repositories a command that cannot be read names beside its folder's, by a
+// merge address of GitHub's API among its words or by GH_REPO: the merge it may run may be in any
+// of them, so it is judged in each as well as where its folder is. A folder that could not be
+// followed, or in no checkout, already has every repository the guard keeps anything for looked in.
+async function mergeHeld($: EngineInterface, callId: unknown, read: MergeCommand, folder: string | null, kept: Kept, after: After[], heldFor: Set<string>, addressed: readonly string[] = []): Promise<Hold[]> {
+  const until = (await $.clock.now()) + LOOKUP_MS
+  const left: Left = async () => Math.max(0, until - (await $.clock.now()))
+  const branch = branchOf(read)
+  const gh: MergeCommand = branch === undefined ? read : { ...read, positionals: [branch] }
+  const holds = await placedHeld($, callId, gh, folder, kept, after, heldFor, left)
+  const on = gh.unreadable && folder !== null && addressed.length ? await subjectAt($, folder) : null
+  if (on !== null && folder !== null) {
+    const own = await originOf($, on.root)
+    for (const repo of addressed) if (repo !== own) holds.push(...(await elsewhereHeld($, callId, gh, repo, folder, kept, after, heldFor, left)))
+  }
+  const noted = branch === undefined ? holds : holds.map(h => ({ ...h, note: [...(h.note === undefined ? [] : [h.note]), branchNote(branch, h.pr)].join(' ') }))
+  // A command that only may be a merge is held wherever the merge it may be is, and says so.
+  return gh.filled === undefined ? noted : noted.map(h => ({ ...h, maybe: mayMerge(gh.filled ?? '') }))
+}
+
+// The merge placed in the repository it is of, then judged there. Where it runs and what it names
+// each say which repository that is: a GraphQL document says neither, a repository the command
+// names (one the guard can read) is the merge's whatever folder it is sent from, and with none
+// named it is the one its folder is a checkout of.
+async function placedHeld($: EngineInterface, callId: unknown, gh: MergeCommand, folder: string | null, kept: Kept, after: After[], heldFor: Set<string>, left: Left): Promise<Hold[]> {
+  if (folder === null) return unfollowedHeld($, callId, gh, kept, after, heldFor, left, UNFOLLOWED)
+  if (gh.api === 'graphql' || gh.api === 'graphql-unread') return unfollowedHeld($, callId, gh, kept, after, heldFor, left, BY_DOCUMENT(gh.api === 'graphql'))
+  const on = await subjectAt($, folder)
+  // A repository it names that the guard cannot read (null) is taken as its folder's.
+  if (typeof gh.named === 'string') {
+    const repo = gh.named.toLowerCase()
+    if (on === null || repo !== (await originOf($, on.root))) return elsewhereHeld($, callId, gh, repo, folder, kept, after, heldFor, left)
+  }
+  if (on === null) return unfollowedHeld($, callId, gh, kept, after, heldFor, left, NO_CHECKOUT)
+  return judgedIn($, callId, repoOf(on.root, on.main, kept), on, gh, kept, after, heldFor, left)
+}
+
+// A merge of a repository the command names, which is not its folder's: judged in a checkout of
+// that repository the guard keeps a job, a pass or a record for, as the same merge sent from
+// there is. Where it keeps none, no job and no record that names a branch is of that repository,
+// so the merge runs, but for two things kept for no repository. One is a bigger pick nothing
+// names: the pull request is read by the name the command gives it, and an open one is under no
+// pass, since a pass would have named a checkout. The other is a record that does not read and
+// names no branch, which only a checkout of the repository can say is not for this merge.
+async function elsewhereHeld($: EngineInterface, callId: unknown, gh: MergeCommand, repo: string, folder: string, kept: Kept, after: After[], heldFor: Set<string>, left: Left): Promise<Hold[]> {
+  const why: Unplaced = 'another-repository'
+  const subjects = [...kept.jobs.map(j => j.subject), ...kept.passes.map(p => p.subject), ...kept.broken.flatMap(b => b.subjects)]
+  // Every checkout of the repository the guard keeps something for is judged in: a job is kept by
+  // its checkout's path, so a second clone's job is not among the first's.
+  const each: Hold[][] = []
+  for (const main of await mainsOf($, subjects)) {
+    if ((await originOf($, main)) !== repo) continue
+    await event($, 'merge-placed', { why, outcome: 'judged', named: repo })
+    each.push(await judgedIn($, callId, repoOf(main, main, kept), null, gh, kept, after, heldFor, left))
+  }
+  if (each.length) {
+    // A pull request under no pass in one checkout may be a job's in another, so a hold for a pick
+    // nothing names stands only where every checkout gave it, and then once.
+    const forPick = (h: Hold) => h.unclaimed !== undefined
+    const everywhere = each.every(holds => holds.some(forPick))
+    return each.flatMap((holds, i) => holds.filter(h => !forPick(h) || (everywhere && i === 0)))
+  }
+  const unnamed = kept.unnamed
+  const loose = kept.broken.filter(b => !b.subjects.length)
+  if (!unnamed.picks.length && !loose.length) {
+    await event($, 'merge-placed', { why, outcome: 'cleared', named: repo })
+    return []
+  }
+  const named = gh.positionals[0]
+  const offers = unnamed.picks.map(p => p.offer)
+  const forRecord = async (): Promise<Hold[]> => {
+    const record = loose[0]
+    if (record === undefined) return []
+    for (const b of loose) heldFor.add(b.key)
+    await event($, 'merge-held', { pr: null, offers: [], records: loose.map(b => b.key), why: [why] })
+    return [
+      {
+        offer: '',
+        pr: null,
+        shown: '',
+        why,
+        said: `${GUARD_SAID} is holding this merge. It names the repository ${clip(repo, 120)}, which the guard knows no checkout of, and the guard keeps a record it cannot read that names no branch (in its store as ${record.key}), which may be for a branch of that repository. Send the merge again from a folder in a checkout of ${clip(repo, 120)}: the guard then reads which branch its pull request is from and judges it.`,
+        card: `This merge is held: it names ${clip(repo, 120)}, which the guard knows no checkout of, while the guard keeps a record it cannot read that may be for it.`,
+        safe: "The session sends the merge again from a folder in that repository's checkout.",
+      },
+    ]
+  }
+  if (!unnamed.picks.length) {
+    await event($, 'merge-placed', { why, outcome: 'unplaced', named: repo })
+    return forRecord()
+  }
+  if (gh.unreadable || headUnread(gh) || named === undefined || expands(named)) {
+    const words: UnreadWords = gh.unreadable
+      ? { ...MAY_MERGE, what: NOT_IN_WORDS, way: `Send it again ${PLAIN_WORDS}`, safe: SAFE_PLAIN }
+      : headUnread(gh)
+        ? BY_BRANCHES
+        : { ...MERGES, what: named === undefined ? 'it names no pull request' : filledIn(named), way: NAME_IT, safe: SAFE_NAMED }
+    await event($, 'merge-placed', { why, outcome: 'unplaced', named: repo })
+    await event($, 'merge-held', { pr: null, offers, why: [why] })
+    return [
+      {
+        offer: '',
+        pr: null,
+        shown: '',
+        why,
+        said: `${GUARD_SAID} ${words.lead}: ${words.what}. It may be of a pull request under no pass in ${clip(repo, 120)}, and ${pickStaked(unnamed)}. ${words.way}`,
+        card: `${words.cardLead}, while ${pickCard(unnamed)}.`,
+        safe: words.safe,
+        unclaimed: offers,
+      },
+      ...(await forRecord()),
+    ]
+  }
+  // gh needs no checkout to read a pull request of a repository it is given by name, so it runs in
+  // the session's own folder, or the home folder once that is gone, and never in the folder the
+  // merge was sent from: that one may not be on disk, and the reading would then fail on every
+  // send, leaving a hold no step clears.
+  const read = await pullRead($, await $.session.cwd(), (await $.env.get('HOME')) ?? '', gh, await left())
+  if ('unread' in read) {
+    if (NOT_THERE.test(read.unread)) {
+      await event($, 'merge-placed', { why, outcome: 'cleared', named: repo })
+      // A branch with no pull request open from it is the common merge of one branch into another, and no fault.
+      if (branchOf(gh) !== undefined) return []
+      await event($, 'merge-hold-unread', { why: 'gh-failed', pr: named, error: read.unread })
+      await fault($, `read pull request ${named} before its merge`, 'the merge was not held for a result or a deleted file', new Error(read.unread))
+      return []
+    }
+    await event($, 'merge-placed', { why, outcome: 'unplaced', named: repo })
+    return namedUnread($, { root: folder, main: folder, mine: [], lost: [], unnamed }, named, read.unread, heldFor, branchOf(gh))
+  }
+  const pull = read.pull
+  if (pull.state !== 'OPEN') {
+    await event($, 'merge-placed', { why, outcome: 'cleared', named: repo, pr: pull.number })
+    return []
+  }
+  await event($, 'merge-placed', { why, outcome: 'unplaced', named: repo, pr: pull.number })
+  await event($, 'merge-held', { pr: pull.number, offers, why: ['unclaimed-pick'] })
+  return [unclaimedHold(unnamed, `${clip(pull.head, 120)} in ${clip(repo, 120)}`, pull, repo), ...(await forRecord())]
+}
+
+// A merge judged in one repository, `at`: a checkout of it, with what the guard keeps for it. `on`
+// is where the folder the merge runs in stands, and is null for a merge judged in a checkout it
+// was not sent from, whose branch says nothing of the pull request.
+async function judgedIn($: EngineInterface, callId: unknown, at: Repo, on: { branch: string | null; issues: readonly number[] } | null, gh: MergeCommand, kept: Kept, after: After[], heldFor: Set<string>, left: Left): Promise<Hold[]> {
+  const { root, main, mine, lost } = at
+  const picked = kept.unnamed.picks.length > 0
+  if (!mine.length && !lost.length && !picked) return []
+  const named = gh.positionals[0]
+  if (gh.unreadable) return anyHeld($, at, kept.passes, 'unreadable-command', { ...MAY_MERGE, what: NOT_IN_WORDS, way: `Send it again ${PLAIN_WORDS}`, safe: SAFE_PLAIN }, left, heldFor)
+  if (headUnread(gh)) return anyHeld($, at, kept.passes, 'unreadable-command', BY_BRANCHES, left, heldFor)
+  if (named !== undefined && expands(named))
+    return anyHeld($, at, kept.passes, 'unreadable-command', { ...MERGES, what: filledIn(named), way: `Send it again ${PLAIN_WORDS}`, safe: SAFE_PLAIN }, left, heldFor)
+  // Naming no pull request, it is gh that reads one from the branch of the folder it runs in.
+  const asked: { named: string } | { on: NonNullable<typeof on> } | null = named !== undefined ? { named } : on !== null ? { on } : null
+  if (asked === null) return anyHeld($, at, kept.passes, 'another-repository', { ...MERGES, what: 'it names no pull request', way: NAME_IT, safe: SAFE_NAMED }, left, heldFor)
+  const pr = named ?? 'of this branch'
+  const branch = branchOf(gh)
+  // A job with no bigger pick is sized once its merge has returned, whatever is read ahead of it.
+  // A merge of a branch most often has no pull request to size, so none is asked for after it.
+  const sizedAfter = () => {
+    if (branch === undefined && mine.length && !bigger(mine).length) after.push({ root, main, gh, pr, jobs: mine })
+  }
+  if (!bigger(mine).length && !lost.length && !picked) {
+    sizedAfter()
+    return []
+  }
+  const read = await pullRead($, root, main, gh, await left())
+  if ('pull' in read) return pullJudged($, callId, at, gh, read.pull, kept.passes, after, heldFor)
+  if ('on' in asked) return unnamedHeld($, callId, at, asked.on, gh, read.unread, kept.passes, after, heldFor, left, sizedAfter)
+  // gh saying the word it names is no pull request of this repository is an answer: the merge is of
+  // nothing here, so it runs, and the line says none was read.
+  if (NOT_THERE.test(read.unread)) {
+    // A branch with no pull request open from it is the common merge of one branch into another, and no fault.
+    if (branch !== undefined) return []
+    await event($, 'merge-hold-unread', { why: 'gh-failed', pr, error: read.unread })
+    await fault($, `read pull request ${pr} before its merge`, 'the merge was not held for a result or a deleted file', new Error(read.unread))
+    sizedAfter()
+    return []
+  }
+  return namedUnread($, at, asked.named, read.unread, heldFor, branch)
+}
+
+// A merge whose pull request the command names and gh did not read for any other reason (an HTTP
+// error, the lookup's time running out). Whether it is the work of a job under a bigger pick, or
+// under no pass while the session holds a bigger pick nothing names, is then not known, so it is
+// held, and the same merge sent again is read and judged.
+async function namedUnread($: EngineInterface, at: Repo, named: string, error: string, heldFor: Set<string>, branch?: string): Promise<Hold[]> {
+  const jobs = bigger(at.mine)
+  const job = jobs[0]
+  const kept = job !== undefined || at.lost.length > 0
+  const offers = kept ? once(jobs.map(j => j.offer)) : at.unnamed.picks.map(p => p.offer)
+  const shown = job !== undefined ? shownIn(job.subject, at.main) : ''
+  const pull = branch !== undefined ? `the pull request open from the branch ${clip(branch, 80)}` : `pull request ${clip(named, 80)}`
+  for (const record of at.lost) heldFor.add(record.key)
+  await event($, 'merge-held', { pr: null, named, offers, why: ['pull-unread'], error })
+  const staked =
+    job !== undefined
+      ? `${shown} is a job built under Dan's pick of the bigger version (offer ${job.offer}) in the same repository`
+      : kept
+        ? 'The guard keeps a record it cannot read in the same repository'
+        : `It may be built under no pass, and ${pickStaked(at.unnamed)}`
+  const card = job !== undefined ? `${shown} is built under your pick of the bigger version in the same repository` : kept ? 'the guard keeps a record it cannot read in the same repository' : pickCard(at.unnamed)
+  return [
+    {
+      offer: job?.offer ?? '',
+      pr: null,
+      shown,
+      why: 'pull-unread',
+      said: `${GUARD_SAID} is holding this merge. ${branch !== undefined ? 'It is judged as the merge of' : 'It names'} ${pull}, and GitHub did not give the guard that pull request (${error}), so the guard cannot judge the merge before it runs. ${staked}. Send the same merge again: the guard reads the pull request again and judges it. Where the same reason comes back, tell Dan what GitHub said.`,
+      card: `This merge is held: GitHub did not give the guard ${pull} (${error}), while ${card}.`,
+      safe: 'The session sends the same merge again.',
+    },
+  ]
+}
 
 // What the session is told for a held merge: each job once, with every reason it is held for.
 const heldSaid = (holds: readonly Hold[]): string => {
   const blocks: string[] = []
+  // A hold with no pull request read is not cleared by the step the others share, so it says its own.
+  const unplaced = holds.flatMap(h => (h.pr === null ? [h.said] : []))
   for (const h of holds) {
+    if (h.pr === null) continue
     if (holds.findIndex(x => x.offer === h.offer && x.pr === h.pr) !== holds.indexOf(h)) continue
     const reasons = holds.filter(x => x.offer === h.offer && x.pr === h.pr).map(x => x.said)
     const job =
@@ -1957,28 +2771,77 @@ const heldSaid = (holds: readonly Hold[]): string => {
           : `, a job claimed under Dan's pick of the bigger version (offer ${h.offer}) before its branch was claimed ${h.earlier === null ? 'again' : `under offer ${h.earlier}`}. A result is owed for every bigger pick a branch was claimed under.`
     blocks.push(`${GUARD_SAID} is holding this merge of pull request #${h.pr} (${h.shown})${job} ${reasons.join(' ')}`)
   }
-  return `${blocks.join(' ')} Then send the same merge again.`.replace(/\n /g, '\n')
+  const notes = once(holds.flatMap(h => (h.note !== undefined ? [h.note] : [])))
+  // Neither a caller told to hand back, which has no step of its own that ends the hold, nor a hold
+  // on a Claude Code too old for the guard, which a second send cannot clear, is told to send again.
+  const again = holds.some(h => h.pr !== null && !h.handedBack && !h.unmended)
+  const maybes = once(holds.flatMap(h => (h.maybe !== undefined ? [h.maybe] : [])))
+  return [...(blocks.length ? [`${blocks.join(' ')}${again ? ' Then send the same merge again.' : ''}`] : []), ...notes, ...unplaced, ...maybes].join(' ').replace(/\n /g, '\n')
 }
 
 /**
  * A command judged before it runs: the refusal that holds it, or the merges to size once it has
- * returned. Never throws: where the guard cannot judge, the merge is not held and Dan is told.
+ * returned. `agent` is whether the call is an agent's, which can claim no offer. Never throws:
+ * where the guard cannot judge, the merge is not held and Dan is told.
  */
-async function mergeJudged($: EngineInterface, callId: unknown, command: string): Promise<{ deny?: string; after: After[] }> {
+async function mergeJudged($: EngineInterface, callId: unknown, command: string, agent: boolean): Promise<{ deny?: string; after: After[] }> {
   const after: After[] = []
   const judged = await step($, 'judge a merge before it ran', 'the merge was not held', async (): Promise<{ deny?: string; after: After[] }> => {
-    const { jobs, passes, broken, handedUnread } = await standing($)
-    if (!jobs.length && !broken.length && !handedUnread.count) return { after }
+    const { jobs, passes, broken, handedUnread, keys } = await standing($)
+    if (!jobs.length && !broken.length && !handedUnread.count && !keys.some(k => k.startsWith(OFFER_PREFIX))) return { after }
     const cwd = await $.session.cwd()
     const home = (await $.env.get('HOME')) ?? ''
     const holds: Hold[] = []
     const heldFor = new Set<string>()
     let merges = 0
-    for (const c of await $.modkit.pipeline({ command, cwd, home })) {
-      const gh = await mergeOf($, c)
-      if (gh === undefined) continue
+    // The stored offers are read once, and only for a command that reads as a merge.
+    let unnamed: Unnamed | undefined
+    let offersUnread: Unread = { count: 0, why: '' }
+    const line = await $.modkit.pipeline({ command, cwd, home, assignments: true })
+    const set = line.filter(setsValues).flatMap(c => c.words)
+    // The shell hands a command only what was set before it, so the repository GH_REPO names is
+    // read from the settings before the command only, for one that cannot be read too. Only the
+    // scan of such a command for a merge's words, and for the merge addresses among them, reads
+    // every setting of the line, the stricter reading.
+    const setBefore: string[] = []
+    let sets: boolean | undefined
+    for (const c of line) {
+      if (setsValues(c)) setBefore.push(...c.words)
+      // It runs nothing, and mod-kit reads a value ending in the helper's file as a run of the helper.
+      if (setsOnly(c)) continue
+      const seen = await mergeOf($, c)
+      if (seen === undefined) continue
+      // The command's own setting comes after the line's, so it is the one that wins.
+      const stated = await envRepo($, [...setBefore, ...(c.env ?? [])])
+      // gh takes GH_REPO for a pull request named by number and for an address's placeholders. A
+      // GraphQL document names its pull request by an id, which GH_REPO does not move, so it stays
+      // a merge that may be in any repository.
+      const takesStated = seen.api === undefined || seen.api === 'branches'
+      const gh: MergeCommand = seen.named === undefined && !seen.unreadable && takesStated && stated !== undefined ? { ...seen, named: stated } : seen
+      let addressed: string[] = []
+      if (unnamed === undefined) {
+        // Timed at every merge, since a read past Claude Code's limit for a guard refuses every merge.
+        const from = await $.clock.now()
+        const read = await unclaimedPicks($, keys, { passes, broken })
+        const now = await $.clock.now()
+        unnamed = { picks: read.picks, session: read.session, now, agent }
+        offersUnread = read.unread
+        await event($, 'offers-read', { ms: now - from, offers: read.offers, looked: read.looked })
+      }
+      const staked = jobs.length > 0 || broken.length > 0 || unnamed.picks.length > 0
+      if (gh.unreadable) {
+        sets ??= await givesSets($)
+        // One that cannot be read and names no merge is no merge of this command: nothing is looked
+        // up or said for it. With a reader that gives no value the line sets, the whole line is read.
+        const texts = sets ? [...c.words, ...(c.env ?? []), ...set] : [command]
+        if (!(await namesMerge($, texts))) {
+          if (staked) await event($, 'merge-placed', { why: 'unreadable-command', outcome: 'unnamed' })
+          continue
+        }
+        addressed = once([...texts.flatMap(apiMergeRepos), ...(typeof stated === 'string' ? [stated] : [])])
+      }
       merges += 1
-      if (jobs.length || broken.length) holds.push(...(await mergeHeld($, callId, gh, c.folder === undefined ? cwd : c.folder, { jobs, passes, broken }, after, heldFor)))
+      if (staked) holds.push(...(await mergeHeld($, callId, gh, c.folder === undefined ? cwd : c.folder, { jobs, passes, broken, unnamed }, after, heldFor, addressed)))
     }
     // A record no merge of this command was held for is not known to be of any of them, and is said as the guard's own failure.
     const unheld = broken.filter(b => !heldFor.has(b.key))
@@ -1994,16 +2857,19 @@ async function mergeJudged($: EngineInterface, callId: unknown, command: string)
         `a released job built on ${handedUnread.count === 1 ? 'it' : 'one of them'} is not sized at its merge, and this is said at each merge command until ${handedUnread.count === 1 ? 'the record reads' : 'the records read'}`,
         new Error(handedUnread.why),
       )
+    if (merges && offersUnread.count)
+      await fault($, `read ${offersUnread.count} of the offers it keeps before a merge`, 'a merge was not held for a bigger pick one of them may hold with no claim under it', new Error(offersUnread.why))
     const first = holds[0]
     if (first === undefined) return { after }
     if (typeof callId === 'string') {
+      const notes = [...(first.maybe !== undefined ? [MAY_MERGE_CARD] : []), ...(holds.length > 1 ? [`${many(holds.length - 1, 'more reason')} in what the session was told.`] : [])]
       await step($, 'draw the card for a merge it held', 'the merge is held and shows as a plain refusal', () =>
         $.modkit.blocked({
           toolUseId: callId,
           guard: CARD_GUARD,
-          reason: `This merge of pull request #${first.pr} is held: ${first.card}`,
-          safeWay: first.safe,
-          ...(holds.length > 1 ? { note: `${many(holds.length - 1, 'more reason')} in what the session was told.` } : {}),
+          reason: first.pr === null ? first.card : `This merge of pull request #${first.pr} is held: ${first.card}`,
+          ...(first.safe ? { safeWay: first.safe } : {}),
+          ...(notes.length ? { note: notes.join(' ') } : {}),
         }),
       )
     }
@@ -2266,23 +3132,53 @@ async function unrecorded($: EngineInterface, p: Picked, main: string, pr: numbe
   return 'said' in s ? undefined : s.value
 }
 
-type Merged = { number: number; at: number }
+// Every bigger pick claimed: the one a pass names, and each its subject was claimed under before.
+const picksOf = (passes: readonly Pass[], earlier: readonly Earlier[]): Picked[] => [
+  ...passes.flatMap(p => (p.kind === 'claimed' && p.picked === 'bigger' && p.offer !== undefined ? [{ offer: p.offer, subject: p.subject, at: p.at, used: p.used, kindOfWork: p.kindOfWork, whatItIsFor: p.whatItIsFor, ...(p.ended !== undefined ? { ended: p.ended } : {}) }] : [])),
+  ...earlier.flatMap(e =>
+    e.ended !== undefined || e.live ? [{ offer: e.offer, subject: e.job.subject, at: e.job.at, used: e.used ?? e.job.at, kindOfWork: e.job.kindOfWork, whatItIsFor: e.job.whatItIsFor, ...(e.ended !== undefined ? { ended: e.ended } : {}) }] : [],
+  ),
+]
 
-// The pull requests of `branch` merged since `sinceMs`, earliest first, as GitHub lists them, or undefined where it could not be asked. Never throws.
-async function mergedSince($: EngineInterface, main: string, branch: string, sinceMs: number, shown: string): Promise<Merged[] | undefined> {
-  // The failure reaches the step as it was thrown, so a gone folder is still said as one.
-  const s = await step($, `ask GitHub whether the bigger pick for ${shown} merged with no result`, 'it is not listed at this start', () => mergedAsked($, main, branch, sinceMs))
-  return 'said' in s ? undefined : s.value
+const TELL = 'Tell the session to measure each and record it with the result tool.'
+// The line that says the bigger picks of one repository merged with no result, at a session start and after a look alike.
+const missingSaid = (missing: readonly Result[], repo: string): string =>
+  `${GUARD_SAID} found ${many(missing.length, 'bigger pick')} in ${repo} whose pull request merged with no result recorded: ${some(
+    missing.map(r => `${r.shown} (offer ${r.offer}, ${r.pr !== undefined ? `pull request #${r.pr}, ` : ''}promised ${quoted(r.promised.text, QUOTED_TIGHT)})`),
+  )}. ${TELL}`
+
+// What a look after a command is handed (merged.ts): every bigger pick with no result on record,
+// in whichever repository it was claimed, with the main working trees they are kept for. A result
+// or a record that cannot be read is said at a session start, and its pick is left out here.
+async function picksWaiting($: EngineInterface): Promise<{ picks: Picked[]; mains: string[] }> {
+  const keys = await $.store.keys()
+  const kept = await passesKept($, keys)
+  const claimed = await claimedKept($, keys)
+  const bigger = picksOf(kept.passes, earlierPicks(claimed.records, kept.passes))
+  if (!bigger.length) return { picks: [], mains: [] }
+  const all = await allResults($, keys)
+  const have = new Set([...all.results.map(r => r.offer), ...all.unread])
+  const picks = bigger.filter(p => !have.has(p.offer))
+  return { picks, mains: await mainsOf($, picks.map(p => p.subject)) }
 }
 
-async function mergedAsked($: EngineInterface, main: string, branch: string, sinceMs: number): Promise<Merged[]> {
-  const r = await askAnyAccount((argv, env) => ran($, argv, { cwd: main, timeoutMs: AFTER_MS, ...(env ? { env } : {}) }), ['pr', 'list', '--head', branch, '--state', 'merged', '--json', 'number,mergedAt', '--limit', '20'])
-  if ('failures' in r) throw new Error(clip(firstLine(r.failures[0]?.stderr ?? '') || 'gh gave no reason'))
-  const listed: unknown = JSON.parse(r.stdout)
-  if (!Array.isArray(listed)) throw new Error("gh's answer does not read as a list of pull requests")
-  return listed
-    .flatMap((p: unknown) => (isFields(p) && isCount(p.number) && isTime(p.mergedAt) && Date.parse(p.mergedAt) >= sinceMs ? [{ number: p.number, at: Date.parse(p.mergedAt) }] : []))
-    .sort((a, b) => a.at - b.at)
+// The lines for the picks of `offers` that still have no result recorded, one a repository.
+async function missingLines($: EngineInterface, offers: readonly string[]): Promise<string[]> {
+  const byMain = new Map<string, Result[]>()
+  for (const offer of offers) {
+    const held = await resultHeld($, offer)
+    if ('unread' in held || held.result === undefined || held.result.label !== UNRECORDED) continue
+    byMain.set(held.result.main, [...(byMain.get(held.result.main) ?? []), held.result])
+  }
+  return [...byMain].map(([main, missing]) => missingSaid(missing, base(main)))
+}
+
+// Looks are run one after another, so two commands returning together read and write what the looks keep in turn.
+let looking: Promise<void> = Promise.resolve()
+
+// A look for bigger picks merged with no result, once a command has returned. Never throws.
+async function mergedAfter($: EngineInterface): Promise<void> {
+  await mergedLooked($, { picks: () => picksWaiting($), write: (p, main, pr, by) => unrecorded($, p, main, pr, by), lines: offers => missingLines($, offers) })
 }
 
 /**
@@ -2291,9 +3187,10 @@ async function mergedAsked($: EngineInterface, main: string, branch: string, sin
  * old, no pass names its offer and no subject claimed under its offer still has a pass, and none
  * is removed while a pass or a record of an offer's claimed jobs does not read; a bigger pick whose
  * pull request merged with no result is written down, the one a pass names and each its subject was
- * claimed under before, from an ended pass or, for a branch still passing, from what GitHub lists; and the
- * results due after shipping and the picks merged with no result in this repository are handed
- * back as lines for Dan. Never throws.
+ * claimed under before, from an ended pass or, for a branch or an issue still passing, from what
+ * GitHub lists (merged.ts `picksMerged`, which a look after a command calls too); and the results
+ * due after shipping and the picks merged with no result in this repository are handed back as
+ * lines for Dan. Never throws.
  */
 export async function resultsWaiting($: EngineInterface, cwd: string): Promise<Waiting> {
   const none: Waiting = { lines: [], counts: {} }
@@ -2351,55 +3248,19 @@ export async function resultsWaiting($: EngineInterface, cwd: string): Promise<W
     }
     if (here === null) return none
     const have = new Set([...results.map(r => r.offer), ...all.unread])
-    // Every bigger pick claimed in this repository: the one a pass names, and each its subject was claimed under before.
-    const bigger: Picked[] = [
-      ...kept.passes.flatMap(p => (p.kind === 'claimed' && p.picked === 'bigger' && p.offer !== undefined ? [{ offer: p.offer, subject: p.subject, at: p.at, used: p.used, kindOfWork: p.kindOfWork, whatItIsFor: p.whatItIsFor, ...(p.ended !== undefined ? { ended: p.ended } : {}) }] : [])),
-      ...earlier.flatMap(e =>
-        e.ended !== undefined || e.live ? [{ offer: e.offer, subject: e.job.subject, at: e.job.at, used: e.used ?? e.job.at, kindOfWork: e.job.kindOfWork, whatItIsFor: e.job.whatItIsFor, ...(e.ended !== undefined ? { ended: e.ended } : {}) }] : [],
-      ),
-    ].filter(p => placedIn(p.subject, here) !== undefined)
-    for (const p of bigger) {
-      if (p.ended === undefined || have.has(p.offer)) continue
-      const r = await unrecorded($, p, here, p.ended.pr, 'pass-ended')
-      have.add(p.offer)
-      if (r !== undefined) results.push(r)
-    }
-    // The branches worked on last are asked about first: one long idle is the least likely to have merged since.
-    // SEEK_AT_ONCE counts branches, so a branch claimed under several picks is asked once, from its earliest claim.
-    const sought = new Map<string, { shown: string; picks: Picked[] }>()
-    for (const p of bigger.filter(p => p.ended === undefined && !have.has(p.offer)).sort((a, b) => Date.parse(b.used) - Date.parse(a.used))) {
-      const at = placedIn(p.subject, here)
-      if (at === undefined || at.branch === null) continue
-      const held = sought.get(at.branch)
-      if (held !== undefined) held.picks.push(p)
-      else sought.set(at.branch, { shown: at.shown, picks: [p] })
-    }
-    for (const [branch, { shown, picks }] of [...sought].slice(0, SEEK_AT_ONCE)) {
-      const merged = await mergedSince($, here, branch, Math.min(...picks.map(p => Date.parse(p.at))), shown)
-      if (merged === undefined) continue
-      for (const p of picks) {
-        // Each pick takes the first merge since its own claim, as it would asked alone.
-        const pr = merged.find(m => m.at >= Date.parse(p.at))?.number
-        if (pr === undefined || have.has(p.offer)) continue
-        const r = await unrecorded($, p, here, pr, 'github')
-        have.add(p.offer)
-        if (r !== undefined) results.push(r)
-      }
-    }
+    // Every bigger pick claimed in this repository with no result on record.
+    const open = picksOf(kept.passes, earlier).filter(p => !have.has(p.offer) && placedIn(p.subject, here) !== undefined)
+    const seek = await picksMerged($, open, [here], (p, main, pr, by) => unrecorded($, p, main, pr, by), { asks: SEEK_AT_START, mid: false })
+    results.push(...seek.written.map(w => w.result))
     const mine = results.filter(r => r.main === here)
     const due = mine.filter(r => r.label === 'after-ship' && r.date !== undefined && now >= dueFrom(r.date))
     const missing = mine.filter(r => r.label === UNRECORDED)
     const repo = base(here)
-    const tell = 'Tell the session to measure each and record it with the result tool.'
     const lines: string[] = []
-    if (due.length) lines.push(`${GUARD_SAID} has ${many(due.length, 'result')} due after shipping in ${repo}: ${some(due.map(r => `${r.shown} (offer ${r.offer}, due after ${r.date ?? ''}, promised ${quoted(r.promised.text, QUOTED_TIGHT)})`))}. ${tell}`)
-    if (missing.length)
-      lines.push(
-        `${GUARD_SAID} found ${many(missing.length, 'bigger pick')} in ${repo} whose pull request merged with no result recorded: ${some(
-          missing.map(r => `${r.shown} (offer ${r.offer}, ${r.pr !== undefined ? `pull request #${r.pr}, ` : ''}promised ${quoted(r.promised.text, QUOTED_TIGHT)})`),
-        )}. ${tell}`,
-      )
-    return { lines, counts: { resultsDue: due.length, resultsUnrecorded: missing.length } }
+    if (due.length) lines.push(`${GUARD_SAID} has ${many(due.length, 'result')} due after shipping in ${repo}: ${some(due.map(r => `${r.shown} (offer ${r.offer}, due after ${r.date ?? ''}, promised ${quoted(r.promised.text, QUOTED_TIGHT)})`))}. ${TELL}`)
+    if (missing.length) lines.push(missingSaid(missing, repo))
+    // Once the start's list has said them, a look after a command says none of them again.
+    return { lines, counts: { resultsDue: due.length, resultsUnrecorded: missing.length }, ...(missing.length ? { said: () => mergedSaid($, missing.map(r => r.offer), seek.outage) } : {}) }
   })
   return 'said' in s ? none : s.value
 }
@@ -2407,10 +3268,16 @@ export async function resultsWaiting($: EngineInterface, cwd: string): Promise<W
 // ---- The hooks ----
 
 const agentOf = (x: Record<string, unknown>): string | null => (typeof x.agentId === 'string' ? x.agentId : null)
-// The command of a call that may merge a pull request: one with the word in it. Any other is not this hook's to judge.
+// The command of a call that may merge a pull request: one with the word in it, one with gh and a
+// word the shell fills in where the word would stand, or one whose text names a merge through
+// GitHub's API, which a document that adds a pull request to the merge queue does without the
+// word. Any other is not this hook's to judge.
 const mergeIn = (e: unknown): string | undefined => {
   const command = toolArgs(e as Record<string, unknown>).command
-  return typeof command === 'string' && /merge/i.test(command) ? command : undefined
+  if (typeof command !== 'string') return undefined
+  // The shell joins a line continued with a backslash, so the words are looked for in the line joined.
+  const joined = command.replace(/\\\r?\n/g, '')
+  return /merge/i.test(joined) || GH_FILLED.test(joined) || namesApiMerge(joined) ? command : undefined
 }
 
 // The question a picker asks, by its source; undefined for a picker that is not one the guard owes.
@@ -2466,7 +3333,8 @@ export const results = (on: On, tool: OffersTool) => {
   on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
     const command = mergeIn(e)
     if (command === undefined) return next(e)
-    const judged = await mergeJudged($, (e as unknown as Record<string, unknown>).tool_use_id, command)
+    const call = e as unknown as Record<string, unknown>
+    const judged = await mergeJudged($, call.tool_use_id, command, agentOf(call) !== null)
     if (judged.deny !== undefined) return { deny: judged.deny }
     const r = await next(e)
     if (r.deny === undefined && judged.after.length)
@@ -2475,4 +3343,15 @@ export const results = (on: On, tool: OffersTool) => {
       })
     return r
   }).catch(($, e, next) => cutCall(GUARD, e, next, { mine: () => mergeIn(e) !== undefined }))
+
+  // Registered after the hold, so it hears only a command the hold let run, and it judges none: a
+  // merge the hold could not see is looked for once the command has returned, off its path.
+  on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
+    const r = await next(e)
+    if (r.deny === undefined)
+      $.clock.after(0, () => {
+        looking = behind(looking, () => mergedAfter($))
+      })
+    return r
+  }).catch(watchesOnly)
 }

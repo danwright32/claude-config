@@ -276,6 +276,23 @@ allowed "#3537 control: nor a search for prose that has the word before a bracke
 runbash "python3 -c \"import os; os.symlink('$FIX/elsewhere/a.txt', '$FIX/elsewhere/l11')\"" "$FIX/elsewhere"
 allowed "#3537 control: a link between two files outside any checkout is let through"
 
+echo "payload write gate: a work tree or git folder the command adds to with += (claude-config#4873)"
+# GIT_WORK_TREE+=<more> gives git what the name held with more after it, which this gate cannot
+# read, so the write is refused as one whose folder could not be read. Passed over as no setting, the
+# write was judged in the folder the command runs in.
+runbash "GIT_WORK_TREE=$FIX/dev git checkout -- payload/LESSONS.md" "$FIX/elsewhere"
+refused "#4873 the control: GIT_WORK_TREE=<dir> written before git names the checkout"
+runbash "GIT_WORK_TREE+=$FIX/dev git checkout -- payload/LESSONS.md" "$FIX/elsewhere"
+refused "#4873 a work tree added to with += before git is refused as unread"
+says "#4873 naming the setting" "GIT_WORK_TREE+=$FIX/dev"
+runbash "GIT_DIR+=$FIX/dev/.git git checkout -- payload/LESSONS.md" "$FIX/elsewhere"
+refused "#4873 and so is a git folder added to with +="
+says "#4873 naming that setting" "GIT_DIR+=$FIX/dev/.git"
+runbash "X4873+=1 GIT_WORK_TREE+=$FIX/dev git checkout -- payload/LESSONS.md" "$FIX/elsewhere"
+refused "#4873 and a work tree added to behind a word that adds to another name"
+runbash "X4873+=1 git checkout -- a.txt" "$FIX/elsewhere"
+allowed "#4873 control: a git write outside any checkout, behind a word that adds to another name, is let through"
+
 echo
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"

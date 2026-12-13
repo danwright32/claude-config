@@ -1222,6 +1222,11 @@ shell_list "a commit that could add a new list in a subfolder is asked about" as
 rm -rf "$TESTP/app"
 shell_list "a commit naming a checkout held in a variable is asked about" ask 'git -C "$REPO" commit -m x'
 shell_list "a commit outside any checkout passes" none 'git commit -m x' "$APPLY"
+# A git folder or work tree the command sets, or adds to with +=, points git at a checkout this hook
+# does not read, so the commit is asked about wherever it is typed (claude-config#4873).
+shell_list "a commit with GIT_DIR set before git is asked about" ask "GIT_DIR=$TESTP/.git git commit -m x" "$APPLY"
+shell_list "a commit with GIT_DIR added to with += before git is asked about" ask "GIT_DIR+=$TESTP/.git git commit -m x" "$APPLY"
+shell_list "a commit with GIT_WORK_TREE added to with += behind another setting is asked about" ask "X4873=1 GIT_WORK_TREE+=$TESTP git commit -m x" "$APPLY"
 FRESH="$APPLY/fresh"; mkdir -p "$FRESH/.claude"; git -C "$FRESH" init -q
 printf 'liveprojectref000009\n' > "$FRESH/.claude/supabase-test-projects"; git -C "$FRESH" add -f .claude/supabase-test-projects
 shell_list "a first commit of a list holding a ref is asked about" ask 'git commit -m first' "$FRESH"
@@ -1381,6 +1386,11 @@ both "a heredoc query piped into python that opens a file is asked about" none a
 both "a query of a file no heredoc in the command wrote is asked about" none ask "$(apply_payload "$(scripted $'cat > @NOTES@/eight.sql <<EOF\nselect 1;\nEOF\nsupabase db query --linked -f '"$APPLY"$'/readback.sql')" "$PROJ" s1 "$NONE_T")"
 both "a heredoc query sent to the background is asked about" none ask "$(apply_payload "$(scripted $'cat > @NOTES@/nine.sql <<EOF\nselect 1;\nEOF\nsupabase db query --linked -f @NOTES@/nine.sql &')" "$PROJ" s1 "$NONE_T")"
 both "a folder held in a substitution is asked about" none ask "$(apply_payload "$(scripted $'D=$(mktemp -d); cat > "$D/ten.sql" <<EOF\nselect 1;\nEOF\nsupabase db query --linked -f "$D/ten.sql"')" "$PROJ" s1 "$NONE_T")"
+# A name added to with += holds another value than the one this reading keeps for it, so the file
+# the run reads is not the one the heredoc wrote (claude-config#4873).
+printf 'delete from runs;\n' > "$NOTES/thirtyx.sql"
+both "control: a file named through a variable the command sets is approved" allow none "$(apply_payload "$(scripted $'d=@NOTES@/thirty; cat > "$d.sql" <<EOF\nselect 1;\nEOF\nsupabase db query --linked -f "$d.sql"')" "$PROJ" s1 "$NONE_T")"
+both "#4873 a file named through a variable added to with += is asked about" none ask "$(apply_payload "$(scripted $'d=@NOTES@/thirty; cat > "$d.sql" <<EOF\nselect 1;\nEOF\nd+=x\nsupabase db query --linked -f "$d.sql"')" "$PROJ" s1 "$NONE_T")"
 printf 'delete from runs;\n' > "$NOTES/eleven.sql"
 both "a file already holding a write, which a failed heredoc would leave, is asked about" none ask "$(apply_payload "$(scripted $'cat > @NOTES@/eleven.sql <<EOF\nselect 1;\nEOF\nsupabase db query --linked -f @NOTES@/eleven.sql')" "$PROJ" s1 "$NONE_T")"
 both "a heredoc write to a file no query reads is asked about" none ask "$(apply_payload "$(scripted $'cat > @NOTES@/never-read.sql <<EOF\nselect 2;\nEOF\ncat > @NOTES@/thirteen.sql <<EOF\nselect 1;\nEOF\nsupabase db query --linked -f @NOTES@/thirteen.sql')" "$PROJ" s1 "$NONE_T")"

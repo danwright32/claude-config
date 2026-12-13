@@ -8,7 +8,7 @@
 # guard reads only what a listing calls one. `claude plugin test` runs against a stand-in disk that
 # cannot reach the real file system, so the only proof was a one off headless probe on 2026-10-27.
 # tests/fs-kind-engine-check.sh makes that probe a standing one: a probe mod (tests/fs-kind-probe)
-# run headless against a real mkfifo in a mktemp folder, /dev/stdin, a link to it and an ordinary
+# run headless against a real fifo in a mktemp folder, /dev/stdin, a link to it and an ordinary
 # file as the control. The model is the scripted stand-in (tests/sleep-real-engine-model.py), so a
 # run costs no tokens; even so the probe runs once per Claude Code version (and again only when the
 # probe itself changes), and every other run reports the stored result for that version, saying
@@ -204,6 +204,25 @@ run_stub "$STORE" STUB_VERSION=2.1.902 STUB_MODE=silent
 run_stub "$STORE" STUB_VERSION=2.1.902 STUB_NO_DONE=1
 [ "$CODE" -eq 3 ] && says '^FS-KIND-VERDICT unmeasured .*cut short' && [ ! -e "$STORE/claude-2.1.902.txt" ] \
   && check "a record cut short is unmeasured, and nothing is stored" ok || check "a record cut short is unmeasured, and nothing is stored" "$(show)"
+
+# A fifo that cannot be made is unmeasured, and the line says why in the pipe helper's own words.
+# The stand in python3 puts a folder where the fifo is to go before it hands the pipe's keeper on
+# to the real python3, so the real keeper is what refuses.
+mkdir -p "$WORK/bin"
+REAL_PYTHON3="$(command -v python3)"
+cat > "$WORK/bin/python3" <<'SH'
+#!/usr/bin/env bash
+keeper=""; last=""
+for a in "$@"; do last="$a"; case "$a" in */fifo-gate-keeper.py) keeper=1 ;; esac; done
+[ -n "$keeper" ] && mkdir -p "$last"
+exec "$REAL_PYTHON3" "$@"
+SH
+chmod +x "$WORK/bin/python3"
+: > "$CALLS"
+run_stub "$STORE" STUB_VERSION=2.1.903 PATH="$WORK/bin:$PATH" REAL_PYTHON3="$REAL_PYTHON3"
+[ "$CODE" -eq 3 ] && says "^FS-KIND-VERDICT unmeasured .*no fifo could be made .*fifo gate: could not make the pipe '.*probe.fifo'" && [ "$(calls)" = 0 ] && [ ! -e "$STORE/claude-2.1.903.txt" ] \
+  && check "a fifo that cannot be made is unmeasured, says why in the pipe helper's words, and runs no engine" ok \
+  || check "a fifo that cannot be made is unmeasured, says why in the pipe helper's words, and runs no engine" "$(show) calls=$(calls)"
 
 # Each wrong kind fails, naming what was wrong; a measured wrong kind is stored, so the same
 # version keeps failing without probing again.

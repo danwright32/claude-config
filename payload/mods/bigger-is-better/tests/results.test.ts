@@ -9,9 +9,10 @@ import { ROWS_ABOVE_QUESTION, pickerRows } from '../hooks/offer.ts'
 import { GREW_TEST_BAR, RESULT_FORMAT, RESULT_SCHEMA, judgedApart, passedFor, readResult, resultParts, results as resultsFeature, type Hold, type Result } from '../hooks/results.ts'
 import { tally } from '../hooks/review.ts'
 import settledQuestions from './bigger-is-better-questions.fixture.ts'
-import { HUNDRED, TWO, WORDS_ONLY, withPath } from './fixtures.ts'
+import { HUNDRED, NONE, TWO, WORDS_ONLY, withPath } from './fixtures.ts'
+import { API_MERGE_FIXTURES } from './mod-kit/tests/api-merge-fixtures.ts'
 import { FORMAT_1_PICKED } from './stored-format-1.ts'
-import { APP, KIT, KIT_SCOPE_LIVE, OLD_RELEASE, T0, answered, answeredUnread, ask, atRest, daysMeasured, engine, offer, onBranch, said, start, treeWorld, type R, type T$, type TW } from './world.ts'
+import { APP, HOME, KIT, KIT_SCOPE_LIVE, OLD_RELEASE, T0, answered, answeredUnread, ask, atRest, daysMeasured, engine, handed, offer, onBranch, said, start, treeWorld, type R, type T$, type TW } from './world.ts'
 
 daysMeasured()
 
@@ -224,7 +225,7 @@ test('a result for a job an agent claimed under the bigger pick is recorded afte
   const r = await result($, ONE_TEN)
   expect(r.deny).toBeUndefined()
   expect(kept(w)).toMatchObject([{ offer: 'o1', subject: SUBJECT, shown: SHOWN, verdict: 'met' }])
-  expect(of(w.decisions(), 'claimed').at(-1)).toMatchObject({ offer: 'o2', agent: 'a2', replaced: 'claimed', replacedOffer: 'o1' })
+  expect(of(w.decisions(), 'claimed').at(-1)).toMatchObject({ offer: 'o2', agent: 'a2', replaced: [{ what: 'pass', kind: 'claimed', offer: 'o1' }] })
 })
 
 test('a result for a job an agent claimed under the bigger pick is recorded after the main session claimed the branch under another offer', KIT, async ($, on) => {
@@ -234,7 +235,7 @@ test('a result for a job an agent claimed under the bigger pick is recorded afte
   expect(w.kept('pass:').map(p => [p.subject, p.offer])).toEqual([[SUBJECT, 'o2']])
   expect((await result($, ONE_TEN)).deny).toBeUndefined()
   expect(kept(w)).toMatchObject([{ offer: 'o1', subject: SUBJECT, verdict: 'met' }])
-  expect(of(w.decisions(), 'claimed').at(-1)).toMatchObject({ offer: 'o2', replaced: 'claimed', replacedOffer: 'o1' })
+  expect(of(w.decisions(), 'claimed').at(-1)).toMatchObject({ offer: 'o2', replaced: [{ what: 'pass', kind: 'claimed', offer: 'o1' }] })
 })
 
 test('a second claim of a branch under the same offer keeps one job for the offer, and its result is recorded', KIT, async ($, on) => {
@@ -308,6 +309,68 @@ test('a refused result says what the guard found: the offer and its pick, a disp
   expect(kept(w)).toEqual([])
   expect(of(w.events(), 'result-refused').at(-1)).toMatchObject({ why: 'no-bigger-job', offer: 'o5', stored: 'picked', picked: 'bigger', dispatched: 0, claimed: 1, here: 0 })
   expect(of(w.events(), 'result-refused')[0]).toMatchObject({ why: 'no-bigger-job', offer: 'o9', stored: 'none', dispatched: 0, claimed: 0, here: 0 })
+})
+
+// A linked worktree of the app whose HEAD holds a commit: on no branch, or mid rebase of the branch `over` names.
+const PARKED = `${APP}/.claude/worktrees/parked`
+const parked = (w: TW, over: Parameters<typeof onBranch>[2] = {}) => {
+  w.trees[PARKED] = onBranch('x', [], { head: '4f2a9c1d0e\n', gitdir: `${APP}/.git/worktrees/parked`, ...over })
+}
+
+test('#4743 R4: a result refused for a claim kept for a checkout on no branch says that is why, with the way out, and never that the claim is in another repository', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1', HUNDRED)
+  // As the guard kept such a claim before it refused one: a pass for the checkout's own folder, and the job beside it.
+  const at = iso(T0)
+  w.store[await passKey(`tree:${APP}`, false, 's1')] = { v: 1, subject: `tree:${APP}`, kind: 'claimed', from: 'dan', at, session: 's1', headless: false, agent: null, lasting: false, used: at, kindOfWork: 'number goal', whatItIsFor: 'internal tool screen', offer: 'o1', picked: 'bigger' }
+  w.store['claimed:o1'] = { v: 1, offer: 'o1', jobs: [{ subject: `tree:${APP}`, picked: 'bigger', lasting: false, session: 's1', agent: null, at, kindOfWork: 'number goal', whatItIsFor: 'internal tool screen' }] }
+  const r = await result($, ONE_TEN)
+  expect(r.deny).toContain(
+    "What the guard found: offer o1 is stored and Dan picked the bigger version; no dispatch it keeps names that offer; a claim under it is recorded for the checkout app, which was on no branch when it was claimed, so no result can be recorded under that claim: claim offer o1 again from the job's branch, then send the result again.",
+  )
+  expect(r.deny).not.toContain('not in the repository of the path given')
+  expect(kept(w)).toEqual([])
+  expect(of(w.events(), 'result-refused').at(-1)).toMatchObject({ why: 'no-bigger-job', offer: 'o1', claimed: 1, here: 0 })
+  // The way out it names: the claim sent again from the branch, then the result.
+  expect((await tool($, CLAIM, { offer: 'o1', path: FILE })).deny).toBeUndefined()
+  expect((await result($, ONE_TEN, 't2')).deny).toBeUndefined()
+  expect(kept(w)).toMatchObject([{ offer: 'o1', subject: SUBJECT }])
+})
+
+test('#4743 R5: a result sent with a path in a linked worktree on no branch, or mid rebase, is recorded for the job of its repository', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  parked(w)
+  expect((await result($, { ...ONE_TEN, path: `${PARKED}/src/export.ts` })).deny).toBeUndefined()
+  expect(kept(w)).toMatchObject([{ offer: 'o1', subject: SUBJECT }])
+  delete w.store['result:o1']
+  parked(w, { rebasing: '15-other-work', issues: [15] })
+  expect((await result($, { ...ONE_TEN, path: `${PARKED}/src/export.ts` }, 't2')).deny).toBeUndefined()
+  expect(kept(w)).toMatchObject([{ offer: 'o1', subject: SUBJECT }])
+})
+
+test('#4743 R5: a merge run from a linked worktree on no branch is held for a job of its repository that has no result', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  parked(w)
+  w.tctl.prs['34'] = pr()
+  const there = `( cd ${PARKED} && exec gh pr merge 34 --squash )`
+  w.tctl.pipeline[there] = [{ words: ['gh', 'pr', 'merge', '34', '--squash'], folder: PARKED }]
+  expect((await merge($, w, there)).deny).toContain(`holding this merge of pull request #34 (${SHOWN}), a job built under Dan's pick of the bigger version (offer o1). No result is recorded for it.`)
+  expect(of(w.events(), 'merge-held').at(-1)).toMatchObject({ pr: 34, offers: ['o1'], why: ['no-result'] })
+  expect((await result($, ONE_TEN)).deny).toBeUndefined()
+  expect(await merge($, w, there)).toEqual(RAN)
+})
+
+test('#4743 R1: a merge naming no pull request, run from a worktree mid rebase, is judged as the merge of the branch being rebased', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  parked(w, { rebasing: BRANCH, issues: [12] })
+  w.tctl.prs['34'] = pr()
+  w.tctl.lists[BRANCH] = [{ number: 34, headRefName: BRANCH }]
+  const there = `( cd ${PARKED} && exec gh pr merge --squash )`
+  w.tctl.pipeline[there] = [{ words: ['gh', 'pr', 'merge', '--squash'], folder: PARKED }]
+  expect((await merge($, w, there)).deny).toContain(`holding this merge of pull request #34 (${SHOWN}), a job built under Dan's pick of the bigger version (offer o1). No result is recorded for it.`)
 })
 
 test('a store written before the jobs claimed under an offer were kept still reads: its claim is found for a result, and is kept once another offer claims the branch', KIT, async ($, on) => {
@@ -1476,7 +1539,7 @@ test('a result that is stored while the record beside the one it replaces cannot
   expect(w.logs).toContain(LEFT)
   expect(kept(w)).toMatchObject([{ verdict: 'met', measured: { number: 110 } }])
   expect(w.store['resultAsked:o1']).toEqual(beside)
-  expect(of(w.decisions(), 'result').map(l => [l.verdict, l.replaced])).toEqual([['met', 'measured']])
+  expect(of(w.decisions(), 'result').map(l => [l.verdict, l.replaced])).toEqual([['met', [{ what: 'result', label: 'measured' }]]])
   w.tctl.deleteFails = undefined
   expect((await result($, { ...ONE_TEN, measured: 'the export wrote 120 rows a second', number: 120 }, 't3')).result).not.toContain(FAILED)
   expect(w.kept('resultAsked:')).toEqual([])
@@ -1766,6 +1829,256 @@ test('a merge for a job under a bigger pick with no result is held before it run
   w.tctl.denied = undefined
   await result($, ONE_TEN)
   expect(await merge($, w)).toEqual(RAN)
+})
+
+// ---- A bigger pick of this session that no claim, cover or dispatch names (#4700) ----
+
+const PICK_O1 = "Dan's pick of the bigger version of making the report page faster (offer o1, picked just now)"
+const NO_PASS = 'no pass is on record for its branch or for an issue it closes'
+const CLAIM_IT = (offer: string) =>
+  `claim it: ${CLAIM} with ${offer} and the path of a file in that branch's checkout, or, where the checkout is gone, ${COVER} with ${offer} and the issue it closes. The merge is then held for its result. If it is another job, put that job's own pass on record the same way, under the offer Dan picked for it or as an exemption.`
+const HELD_UNCLAIMED = `The bigger is better guard is holding this merge of pull request #34 (${SHOWN}): ${NO_PASS}, and this session holds ${PICK_O1} with no claim and no dispatch under it, so a result for it would be refused. If this pull request is that job, ${CLAIM_IT('offer o1')} Then send the same merge again.`
+const UNCLAIMED_SAFE = 'The session claims the job under your pick, or records what this pull request is built under, then sends the same merge again.'
+
+test('#4700: a merge of a pull request under no pass is held while this session holds a bigger pick nothing names, names the offer, and runs once the offer is claimed on its branch and its result recorded', KIT, async ($, on) => {
+  const w = await app($, on)
+  // Dan picks Bigger, and nothing is claimed.
+  await answered($, w, 'o1', HUNDRED)
+  w.tctl.prs['34'] = pr()
+  const held = await merge($, w)
+  expect(held.deny).toBe(HELD_UNCLAIMED)
+  expect(w.drawn).toMatchObject([
+    {
+      toolUseId: 'c1',
+      guard: 'Bigger is better guard',
+      reason: `This merge of pull request #34 is held: nothing on record says which version ${SHOWN} builds, and your pick of the bigger version of making the report page faster (offer o1) has no job claimed under it.`,
+      safeWay: UNCLAIMED_SAFE,
+    },
+  ])
+  expect(of(w.events(), 'merge-held')).toMatchObject([{ pr: 34, offers: ['o1'], why: ['unclaimed-pick'] }])
+  expect(of(w.events(), 'merge-passed')).toEqual([])
+  // Held ahead of the call: the command reached nothing beneath the guard.
+  expect(w.reached.filter(t => t === 'Bash')).toEqual([])
+  // Sent again with nothing changed, it is held again in the same words.
+  expect((await merge($, w)).deny).toBe(HELD_UNCLAIMED)
+  expect((await tool($, CLAIM, { offer: 'o1', path: FILE })).deny).toBeUndefined()
+  expect((await merge($, w)).deny).toContain('No result is recorded for it.')
+  await result($, ONE_TEN)
+  expect(await merge($, w)).toEqual(RAN)
+})
+
+test('#4744: a merge is held for a pick whose job was offered again only until Dan answers the second offer, and a second offer still waiting, a record that does not read or one another session wrote retires nothing', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1', HUNDRED)
+  w.tctl.prs['34'] = pr()
+  const second = await offer($, { ...HUNDRED, replaces: 'o1' }, 'o2')
+  expect(second.deny).toBeUndefined()
+  // The second offer waits on Dan, so the first pick is still one nothing was built under.
+  expect((await merge($, w)).deny).toBe(HELD_UNCLAIMED)
+  w.ctl.answer = 'As asked'
+  expect((await ask($, handed(second))).deny).toBeUndefined()
+  const kept = w.store['replaced:o1']
+  const record = { v: 1, offer: 'o1', by: 'o2', at: '2026-12-02T15:00:00.000Z', session: 's1' }
+  expect(kept).toMatchObject({ v: 1, offer: 'o1', by: 'o2', session: 's1' })
+  // A record that does not read, and one written in another session, each retire nothing.
+  w.store['replaced:o1'] = { v: 1, offer: 'o1', by: 'o2' }
+  expect((await merge($, w)).deny).toBe(HELD_UNCLAIMED)
+  w.store['replaced:o1'] = { ...record, session: 's0' }
+  expect((await merge($, w)).deny).toBe(HELD_UNCLAIMED)
+  // One naming an offer the store no longer holds retires nothing either.
+  w.store['replaced:o1'] = { ...record, by: 'o9' }
+  expect((await merge($, w)).deny).toBe(HELD_UNCLAIMED)
+  w.store['replaced:o1'] = kept
+  // Dan picked the version he asked for under the second offer: nothing is owed under either.
+  expect(await merge($, w)).toEqual(RAN)
+  expect(of(w.events(), 'merge-held').map(l => l.offers)).toEqual([['o1'], ['o1'], ['o1'], ['o1']])
+})
+
+test('#4744: once Dan picks Bigger under the second offer, a merge is held for that pick alone, and a result for the first is refused saying which offer replaced it', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1', HUNDRED)
+  w.tctl.prs['34'] = pr()
+  const second = await offer($, { ...HUNDRED, replaces: 'o1' }, 'o2')
+  expect((await result($, FORTY)).deny).toContain('What the guard found: offer o1 is stored and Dan picked the bigger version; no dispatch it keeps names that offer; no claim under it is recorded.')
+  w.ctl.answer = 'Bigger (Recommended)'
+  expect((await ask($, handed(second))).deny).toBeUndefined()
+  const held = await merge($, w)
+  expect(held.deny).toContain('(offer o2, picked just now) with no claim and no dispatch under it')
+  expect(held.deny).not.toContain('offer o1')
+  expect(of(w.events(), 'merge-held').map(l => l.offers)).toEqual([['o2']])
+  expect((await result($, FORTY)).deny).toContain(
+    'What the guard found: offer o1 is stored and Dan picked the bigger version, and offer o2, which was offered in place of that pick and which he has answered, replaced it; no dispatch it keeps names that offer; no claim under it is recorded.',
+  )
+  expect(of(w.events(), 'result-refused').at(-1)).toMatchObject({ replacedBy: 'o2' })
+})
+
+test('#4700: no merge is held, and GitHub is not asked, for a pick of the version asked for, an offer still waiting, one closed with no pick, one with no bigger version, a bigger pick given in another session, or one a dispatch names; and a bigger pick an agent claimed on another branch holds nothing', KIT, async ($, on) => {
+  const w = await app($, on)
+  w.tctl.prs['34'] = pr()
+  await answered($, w, 'o2', HUNDRED, 'As asked')
+  expect(await merge($, w)).toEqual(RAN)
+  await answered($, w, 'o4', NONE, 'Look for a bigger version')
+  await answered($, w, 'o5', NONE, 'Go ahead as asked')
+  expect(await merge($, w)).toEqual(RAN)
+  await answered($, w, 'o6', HUNDRED)
+  await again($, w, 'a-later-session')
+  // Only the session Dan answered in can claim his pick, so no other is held for it.
+  expect(await merge($, w)).toEqual(RAN)
+  await offer($, HUNDRED, 'o3')
+  expect(await merge($, w)).toEqual(RAN)
+  await answered($, w, 'o7', HUNDRED)
+  expect((await tool($, DISPATCH, { issue: 13, offer: 'o7', path: APP })).deny).toBeUndefined()
+  expect(await merge($, w)).toEqual(RAN)
+  expect(lookups(w)).toEqual([])
+  expect(of(w.events(), 'merge-held')).toEqual([])
+  expect(w.drawn).toEqual([])
+  // An agent's claim names its offer from another branch: the pull request of a branch under no pass is then read, and not held.
+  await agentBuilt($, w, 'o8')
+  w.tctl.prs['35'] = pr({ number: 35, headRefName: '15-other-work' })
+  expect(await merge($, w, 'gh pr merge 35 --squash')).toEqual(RAN)
+  expect(of(w.events(), 'merge-held')).toEqual([])
+  // The same pull request is held once this session holds a bigger pick nothing names, and for that pick alone.
+  await answered($, w, 'o9', HUNDRED)
+  const held = await merge($, w, 'gh pr merge 35 --squash')
+  expect(held.deny).toContain('(offer o9, picked just now) with no claim and no dispatch under it')
+  for (const other of ['o2', 'o3', 'o4', 'o5', 'o6', 'o7', 'o8']) expect([other, held.deny?.includes(`offer ${other}`)]).toEqual([other, false])
+  expect(of(w.events(), 'merge-held')).toMatchObject([{ pr: 35, offers: ['o9'], why: ['unclaimed-pick'] }])
+})
+
+test("#4700: a pass that lasts for one session is a pass of that session's pull request alone: its merge runs there, and is held in a later session that holds a bigger pick nothing names", KIT, async ($, on) => {
+  const w = treeWorld($, on)
+  // A branch that names no issue: its pass lasts for the session that wrote it.
+  w.trees[APP] = onBranch('quick-fix')
+  await start($, w)
+  await answered($, w, 'o1', HUNDRED)
+  w.tctl.prs['34'] = pr({ headRefName: 'quick-fix' })
+  expect((await merge($, w)).deny).toContain('offer o1, picked just now')
+  expect((await tool($, EXEMPT, { reason: 'small mechanical edit', why: 'renaming one helper in two files', kindOfWork: 'upkeep', whatItIsFor: 'config and tooling', path: FILE })).deny).toBeUndefined()
+  expect(await merge($, w)).toEqual(RAN)
+  await again($, w, 'a-later-session')
+  expect(await merge($, w)).toEqual(RAN)
+  await answered($, w, 'o2', HUNDRED)
+  const held = await merge($, w)
+  expect(held.deny).toContain('(offer o2, picked just now) with no claim and no dispatch under it')
+  expect(held.deny).not.toContain('offer o1')
+})
+
+test('#4700: a pull request with a pass of its own is never held for a bigger pick nothing names: its branch exempted, claimed under another offer Dan picked as asked, or an issue it closes covered', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1', HUNDRED)
+  w.tctl.prs['34'] = pr()
+  expect((await merge($, w)).deny).toBe(HELD_UNCLAIMED)
+  // The other way out: what the pull request is built under is put on record, and offer o1 stays unclaimed.
+  expect((await tool($, EXEMPT, { reason: 'small mechanical edit', why: 'renaming one helper in two files', kindOfWork: 'upkeep', whatItIsFor: 'config and tooling', path: FILE })).deny).toBeUndefined()
+  expect(await merge($, w)).toEqual(RAN)
+  // The job was offered again and built under the second offer, as asked.
+  await built($, w, HUNDRED, 'o2', 'As asked')
+  expect(await merge($, w)).toEqual(RAN)
+  // A pull request of another branch that closes an issue an offer covers has that issue's pass.
+  w.tctl.prs['35'] = pr({ number: 35, headRefName: '15-other-work', closingIssuesReferences: [{ number: 13 }] })
+  expect((await merge($, w, 'gh pr merge 35 --squash')).deny).toContain('offer o1, picked just now')
+  expect((await tool($, COVER, { offer: 'o2', issues: [13], path: APP })).deny).toBeUndefined()
+  expect(await merge($, w, 'gh pr merge 35 --squash')).toEqual(RAN)
+  expect(of(w.events(), 'merge-held').map(l => [l.pr, l.why])).toEqual([
+    [34, ['unclaimed-pick']],
+    [35, ['unclaimed-pick']],
+  ])
+})
+
+test('#4700: two bigger picks nothing names are said in one block, the newest first with how long ago each was picked, and on one card that counts them', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1', HUNDRED)
+  await w.clock.advance(HOUR)
+  await answered($, w, 'o2', { ...HUNDRED, subject: 'keeping the export from timing out' })
+  w.tctl.prs['34'] = pr()
+  const held = await merge($, w)
+  expect(held.deny).toBe(
+    `The bigger is better guard is holding this merge of pull request #34 (${SHOWN}): ${NO_PASS}, and this session holds Dan's picks of the bigger version of keeping the export from timing out (offer o2, picked just now), and of the bigger version of making the report page faster (offer o1, picked 1 hour ago), with no claim and no dispatch under any of them, so a result for any of them would be refused. If this pull request is one of those jobs, ${CLAIM_IT('its offer')} Then send the same merge again.`,
+  )
+  expect(w.drawn).toMatchObject([
+    {
+      reason: `This merge of pull request #34 is held: nothing on record says which version ${SHOWN} builds, and 2 of your picks of a bigger version have no job claimed under them, the newest of keeping the export from timing out (offer o2).`,
+      safeWay: UNCLAIMED_SAFE,
+    },
+  ])
+  expect(w.drawn[0]?.note).toBeUndefined()
+  expect(of(w.events(), 'merge-held')).toMatchObject([{ pr: 34, offers: ['o2', 'o1'], why: ['unclaimed-pick'] }])
+  // Claiming one of them on the branch gives the pull request a pass: the other holds nothing by itself.
+  expect((await tool($, CLAIM, { offer: 'o2', path: FILE })).deny).toBeUndefined()
+  const forResult = await merge($, w)
+  expect(forResult.deny).toContain('(offer o2). No result is recorded for it.')
+  expect(forResult.deny).not.toContain('offer o1')
+})
+
+test("#4700: an agent's merge of a pull request under no pass is held for the session's bigger pick nothing names, and is told to hand back, never to claim", KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1', HUNDRED)
+  w.tctl.prs['34'] = pr()
+  const held = await w.call($, 'Bash', { command: MERGE }, { agentId: 'a1' })
+  expect(held.deny).toBe(
+    `The bigger is better guard is holding this merge of pull request #34 (${SHOWN}): ${NO_PASS}, and this session holds ${PICK_O1} with no claim and no dispatch under it, so a result for it would be refused. Only the main session claims an offer for a job. Stop, and hand what you have back to the main session in your report.`,
+  )
+  expect(of(w.events(), 'merge-held')).toMatchObject([{ pr: 34, offers: ['o1'], why: ['unclaimed-pick'] }])
+})
+
+test('#4700: a pull request already merged or closed is not held for a bigger pick nothing names', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1', HUNDRED)
+  w.tctl.prs['34'] = pr({ state: 'MERGED' })
+  expect(await merge($, w)).toEqual(RAN)
+  w.tctl.prs['34'] = pr({ state: 'CLOSED' })
+  expect(await merge($, w)).toEqual(RAN)
+  expect(of(w.events(), 'merge-held')).toEqual([])
+  w.tctl.prs['34'] = pr()
+  expect((await merge($, w)).deny).toBe(HELD_UNCLAIMED)
+})
+
+test('#4811: each merge judged logs how long its read of the stored offers took and how many it read', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1', HUNDRED)
+  // Another session's pick is read, and nothing more is looked up for it.
+  w.tctl.session = 's2'
+  await answered($, w, 'o2', HUNDRED)
+  w.tctl.session = undefined
+  w.tctl.prs['34'] = pr()
+  w.ctl.offerReadMs = 40
+  expect((await merge($, w)).deny).toBe(HELD_UNCLAIMED)
+  expect(of(w.events(), 'offers-read')).toMatchObject([{ ms: 80, offers: 2, looked: 1 }])
+  // A command that is no merge reads no offer and logs no read.
+  await w.call($, 'Bash', { command: 'ls' })
+  expect(of(w.events(), 'offers-read')).toHaveLength(1)
+})
+
+test("#4811: one merge judged on a store ten times today's size reads every offer and every dispatch once", KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1', HUNDRED)
+  const made = w.store['offer:o1'] as Record<string, unknown> & { picked: Record<string, unknown> }
+  // Ten times the live store on the work MacBook at 9:14 PM ET on 2026-12-10 (318 offers, 335
+  // dispatches), with this session holding 53 bigger picks nothing names, the most any session held there.
+  const OFFERS = 3180
+  const DISPATCHES = 3350
+  const MINE = 53
+  for (let k = 2; k <= OFFERS; k++) {
+    const session = k <= MINE ? 's1' : `s${k}`
+    w.store[`offer:o${k}`] = { ...made, id: `o${k}`, session, picked: { ...made.picked, session } }
+  }
+  for (let k = 1; k <= DISPATCHES; k++)
+    w.store[`dispatch:d${k}`] = { v: 2, subject: `issue:/w/other#${k}`, issue: k, at: iso(T0), session: 's9', headless: false, kindOfWork: 'number goal', whatItIsFor: 'internal tool screen', offer: `o${OFFERS + k}` }
+  w.tctl.prs['34'] = pr()
+  w.storeAsks.gets = {}
+  expect((await merge($, w)).deny).toContain('is holding this merge of pull request #34')
+  const reads = (prefix: string) => Object.entries(w.storeAsks.gets).filter(([k]) => k.startsWith(prefix))
+  const total = Object.values(w.storeAsks.gets).reduce((a, n) => a + n, 0)
+  // Counted, never timed, so a busy Mac cannot fail it: each offer once whichever session picked
+  // it, each dispatch once however many picks are looked up, and a few reads more for each pick.
+  expect({
+    offersRead: reads('offer:').length,
+    offersReadAgain: reads('offer:').filter(([, n]) => n !== 1).length,
+    dispatchesReadAgain: reads('dispatch:').filter(([, n]) => n !== 1).length,
+    readsOverBound: Math.max(0, total - (Object.keys(w.store).length + 4 * MINE)),
+  }).toEqual({ offersRead: OFFERS, offersReadAgain: 0, dispatchesReadAgain: 0, readsOverBound: 0 })
+  expect((of(w.events(), 'merge-held')[0]?.offers as string[]).length).toBe(MINE)
+  expect(of(w.events(), 'offers-read')).toMatchObject([{ offers: OFFERS, looked: MINE }])
 })
 
 test('Dan choosing Keep building until it meets it holds the merge until a new result is recorded, and Ship what I asked for instead lets it through', KIT, async ($, on) => {
@@ -2366,18 +2679,9 @@ test('a pull request of more files than gh lists is said to be read short, and i
   expect(w.logs.at(-1)).toBe(`${FAILED}read every file of pull request 34 before its merge (gh listed 1 of its 140 files), so a deletion among the rest was not checked against the files the picked version lists as deleted; the error is kept in ~/.claude-bigger-is-better/errors.jsonl.`)
 })
 
-test('R13: a lookup that fails, a merge command that cannot be read and a store that cannot be read each pass the merge with a visible line', KIT, async ($, on) => {
+test('R13: a store that cannot be read passes the merge with a visible line', KIT, async ($, on) => {
   const w = await app($, on)
   await built($, w)
-  w.tctl.prs['34'] = 'HTTP 502: bad gateway'
-  expect(await merge($, w)).toEqual(RAN)
-  expect(w.logs.some(l => l.startsWith(`${FAILED}read pull request 34 before its merge (HTTP 502: bad gateway), so the merge was not held for a result or a deleted file`))).toBe(true)
-  expect(of(w.events(), 'merge-hold-unread').at(-1)).toMatchObject({ why: 'gh-failed', pr: '34' })
-  const helped = 'bash merge-when-ready.sh "$PR"'
-  w.tctl.helper[helped] = { sub: 'pr', act: 'merge', flags: [], positionals: [], unreadable: true }
-  expect(await merge($, w, helped)).toEqual(RAN)
-  expect(w.logs.some(l => l.startsWith(`${FAILED}read which pull request a merge command is for (its words cannot be read), so the merge was not held`))).toBe(true)
-  expect(of(w.events(), 'merge-hold-unread').at(-1)).toMatchObject({ why: 'unreadable-command' })
   w.tctl.prs['34'] = pr()
   w.ctl.getFails = true
   expect(await merge($, w)).toEqual(RAN)
@@ -2385,6 +2689,600 @@ test('R13: a lookup that fails, a merge command that cannot be read and a store 
   expect(w.logs.some(l => l.startsWith(`${FAILED}judge a merge before it ran (the store could not be read), so the merge was not held`))).toBe(true)
   expect(w.drawn).toEqual([])
   expect((await merge($, w)).deny).toContain('No result is recorded for it.')
+})
+
+// ---- A merge the guard cannot place: its command, its pull request or its folder (#4638) ----
+
+/** What mod-kit reads a command as where it may run a merge and its words say nothing of which. */
+const UNSURE = { sub: 'pr', act: 'merge', flags: [], positionals: [], named: null, unreadable: true }
+const BY_VARIABLE = 'H=~/.claude/hooks/lib/merge-when-ready.sh; bash "$H" 34 --squash'
+const NAMING_NONE = 'gh pr merge --squash'
+const OPEN_34 = { number: 34, headRefName: BRANCH, closingIssuesReferences: [] }
+const OPEN_OTHER = { number: 35, headRefName: '15-other-work', closingIssuesReferences: [] }
+const GUARD_HOLDS = 'The bigger is better guard is holding this'
+const PLAIN_WORDS =
+  "Send it again with what it runs written out in plain words, and with the pull request's number where it merges one (gh pr merge <number>, or the merge helper with the number): the guard then judges that pull request, and a command that merges nothing is not held."
+const OPEN_FOR_JOB = `Pull request #34 (${SHOWN}, built under Dan's pick of the bigger version) is open, and its merge is judged before it runs.`
+/** Each time the guard looked for a merge's pull request another way, and how that ended. */
+const placed = (w: TW) => of(w.events(), 'merge-placed').map(e => Object.fromEntries(['why', 'outcome', 'by', 'pr'].flatMap(k => (e[k] === undefined ? [] : [[k, e[k]]]))))
+/** The lists of pull requests the hold asked gh for. The look after a command, which asks for the merged ones of a branch, is not the hold's. */
+const lists = (w: TW) => w.counts.gh.filter(a => a[1] === 'pr' && a[2] === 'list' && !a.includes('merged'))
+/** The lines that say a merge was let through because the guard could not read which pull request it is of. */
+const letThrough = (w: TW) => w.logs.filter(l => l.includes('which pull request a merge command is for') || l.includes('before its merge'))
+
+test('#4638: a merge naming no pull request, where gh reads none from the folder, is judged as the one open pull request gh lists for the branch, exactly as a merge naming it is', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  w.tctl.prs['34'] = pr()
+  w.tctl.lists[BRANCH] = [{ number: 34, headRefName: BRANCH }]
+  const named = await merge($, w)
+  expect(named.deny).toContain('No result is recorded for it.')
+  expect((await merge($, w, NAMING_NONE)).deny).toBe(named.deny)
+  expect(lists(w).at(-1)).toEqual(['gh', 'pr', 'list', '--head', BRANCH, '--state', 'open', '--json', 'number,headRefName', '--limit', '5'])
+  expect(placed(w)).toEqual([{ why: 'pull-unfound', outcome: 'judged', by: 'branch', pr: 34 }])
+  expect(of(w.events(), 'merge-hold-unread')).toEqual([])
+  await result($, ONE_TEN)
+  expect(await merge($, w, NAMING_NONE)).toEqual(RAN)
+  expect(of(w.events(), 'merge-passed').at(-1)).toMatchObject({ pr: 34, offers: ['o1'] })
+})
+
+test('#4638: a merge naming no pull request is held where gh finds none for the branch of a job under a bigger pick, the hold says what was not found and to name the pull request, and the merge naming it is judged', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  await result($, ONE_TEN)
+  w.tctl.prs['34'] = pr()
+  const held = await merge($, w, NAMING_NONE)
+  expect(held.deny).toBe(
+    `${GUARD_HOLDS} merge. It names no pull request, and gh finds none for the branch ${BRANCH} (no pull requests found; listing the branch's open pull requests: gh lists no open pull request for the branch). ${SHOWN} is a job built under Dan's pick of the bigger version (offer o1), and its merge is judged before it runs. Send the merge again naming the pull request by its number, once it is open: the guard then judges that pull request.`,
+  )
+  expect(w.drawn.at(-1)).toMatchObject({
+    reason: `This merge is held: it names no pull request, and gh finds none for the branch ${BRANCH}, while ${SHOWN} is built under your pick of the bigger version.`,
+    safeWay: 'The session sends the merge again naming the pull request by its number.',
+  })
+  expect(of(w.events(), 'merge-held').at(-1)).toMatchObject({ pr: null, offers: ['o1'], why: ['pull-unfound'] })
+  expect(placed(w)).toEqual([{ why: 'pull-unfound', outcome: 'unplaced' }])
+  expect(letThrough(w)).toEqual([])
+  // The step the hold names gets past it: the result is on record, so the merge naming it runs.
+  expect(await merge($, w)).toEqual(RAN)
+})
+
+test('#4638: the pull request gh lists for a branch is judged only once it is read as that branch\'s, and the merge is held where it is another branch\'s or more than one is listed', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  await result($, ONE_TEN)
+  w.tctl.lists[BRANCH] = [{ number: 34, headRefName: BRANCH }]
+  w.tctl.prs['34'] = pr({ headRefName: '15-other-work' })
+  expect((await merge($, w, NAMING_NONE)).deny).toContain(`gh finds none for the branch ${BRANCH} (no pull requests found; reading pull request 34, which gh lists for the branch: it is from the branch 15-other-work).`)
+  w.tctl.prs['34'] = pr()
+  w.tctl.lists[BRANCH] = [
+    { number: 34, headRefName: BRANCH },
+    { number: 36, headRefName: BRANCH },
+  ]
+  expect((await merge($, w, NAMING_NONE)).deny).toContain("(no pull requests found; listing the branch's open pull requests: gh lists 2 open pull requests for the branch).")
+  w.tctl.lists[BRANCH] = 'HTTP 502: bad gateway'
+  expect((await merge($, w, NAMING_NONE)).deny).toContain("(no pull requests found; listing the branch's open pull requests: HTTP 502: bad gateway).")
+  expect(placed(w)).toEqual(Array.from({ length: 3 }, () => ({ why: 'pull-unfound', outcome: 'unplaced' })))
+  w.tctl.lists[BRANCH] = [{ number: 34, headRefName: BRANCH }]
+  expect(await merge($, w, NAMING_NONE)).toEqual(RAN)
+})
+
+test('#4638: a merge naming no pull request, from a branch no job under a bigger pick is kept for, runs where gh finds no pull request for it, unless a job kept for an issue may be what it closes', KIT, async ($, on) => {
+  const w = await app($, on)
+  w.trees[WT] = onBranch('15-other-work', [15], { gitdir: `${APP}/.git/worktrees/app-wt` })
+  await built($, w)
+  const there = `( cd ${WT} && exec gh pr merge --squash )`
+  w.tctl.pipeline[there] = [{ words: ['gh', 'pr', 'merge', '--squash'], folder: WT }]
+  expect(await merge($, w, there)).toEqual(RAN)
+  expect(of(w.events(), 'merge-held')).toEqual([])
+  expect(placed(w)).toEqual([{ why: 'pull-unfound', outcome: 'cleared' }])
+  expect(letThrough(w)).toEqual([])
+  // With no pull request to read, the issues it closes are not known.
+  expect((await tool($, COVER, { offer: 'o1', issues: [13], path: APP })).deny).toBeUndefined()
+  expect((await merge($, w, there)).deny).toContain(
+    `gh finds none for the branch 15-other-work (no pull requests found; listing the branch's open pull requests: gh lists no open pull request for the branch). issue 13 in app is a job built under Dan's pick of the bigger version (offer o1), which its pull request may close, and its merge is judged before it runs.`,
+  )
+})
+
+test('#4638: a command that may run a merge and cannot be read is held where an open pull request is the work of a job under a bigger pick, the hold names it and the plain words that get it judged, and the merge written out is judged', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  await result($, ONE_TEN)
+  w.tctl.prs['34'] = pr()
+  w.tctl.helper[BY_VARIABLE] = UNSURE
+  w.tctl.lists['*'] = [OPEN_OTHER, OPEN_34]
+  const held = await merge($, w, BY_VARIABLE)
+  expect(held.deny).toBe(
+    `${GUARD_HOLDS} command. It may run a merge, and the guard cannot read which pull request it would merge: what it runs is not in its words (a program or a script named by a variable or a substitution, a shell fed its script, xargs, eval, ssh or an alias). ${OPEN_FOR_JOB} ${PLAIN_WORDS}`,
+  )
+  expect(w.drawn.at(-1)).toMatchObject({
+    reason: `This command is held: the guard cannot read which pull request it may merge, and pull request #34 is open for ${SHOWN}, built under your pick of the bigger version.`,
+    safeWay: "The session sends it again with what it runs and the pull request's number written out.",
+  })
+  expect(of(w.events(), 'merge-held').at(-1)).toMatchObject({ pr: null, offers: ['o1'], why: ['unreadable-command'], pulls: [34] })
+  expect(placed(w)).toEqual([{ why: 'unreadable-command', outcome: 'unplaced' }])
+  expect(lists(w).at(-1)).toEqual(['gh', 'pr', 'list', '--state', 'open', '--json', 'number,headRefName,closingIssuesReferences', '--limit', '100'])
+  expect(letThrough(w)).toEqual([])
+  // Written out, the same merge is read and judged: its result is on record, so it runs.
+  expect(await merge($, w)).toEqual(RAN)
+})
+
+test("#4638: a command that may run a merge and cannot be read runs where no open pull request is a job's, and is held where the open pull requests cannot be listed or one closes an issue a job is kept for", KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  w.tctl.helper[BY_VARIABLE] = UNSURE
+  w.tctl.lists['*'] = [OPEN_OTHER]
+  expect(await merge($, w, BY_VARIABLE)).toEqual(RAN)
+  expect(placed(w)).toEqual([{ why: 'unreadable-command', outcome: 'cleared' }])
+  expect(of(w.events(), 'merge-held')).toEqual([])
+  expect(letThrough(w)).toEqual([])
+  w.tctl.lists['*'] = 'HTTP 502: bad gateway'
+  const unlisted = await merge($, w, BY_VARIABLE)
+  expect(unlisted.deny).toContain(`It could not list the open pull requests of app to see whether one is a job's (HTTP 502: bad gateway), and ${SHOWN} is a job built under Dan's pick of the bigger version there. ${PLAIN_WORDS}`)
+  expect(w.drawn.at(-1)).toMatchObject({ reason: 'This command is held: the guard cannot read which pull request it may merge, and it could not list the open pull requests of app.' })
+  expect(of(w.events(), 'merge-held').at(-1)).toMatchObject({ pr: null, offers: ['o1'], why: ['unreadable-command'] })
+  // A pull request from another branch that closes an issue the offer covers is the job's too.
+  expect((await tool($, COVER, { offer: 'o1', issues: [13], path: APP })).deny).toBeUndefined()
+  w.tctl.lists['*'] = [{ ...OPEN_OTHER, closingIssuesReferences: [{ number: 13 }] }]
+  expect((await merge($, w, BY_VARIABLE)).deny).toContain("Pull request #35 (issue 13 in app, built under Dan's pick of the bigger version) is open, and its merge is judged before it runs.")
+})
+
+/** Commands mod-kit cannot read whose only word merge is inside a file's name, or is git's own merge: nothing in them names a merge of a pull request. */
+const NAMING_NO_MERGE = [
+  'for t in tests/test-merge-target.sh tests/test-merge-read.sh; do bash "$t"; done',
+  'for t in tests/test-merge-when-ready*.sh; do bash "$t"; done',
+  'bash "$S" docs/merge-notes.md',
+  'cat tests/merge/cases.txt | xargs $TOOL',
+  'git merge-base main HEAD; bash "$S"',
+  'git merge origin/main && bash "$S"',
+]
+/** Commands mod-kit cannot read whose words name a merge they could run: gh with pr merge, pr merge behind a program the shell fills in, or the merge helper's file. */
+const NAMING_A_MERGE = [
+  'G=gh; $G pr merge 34 --squash',
+  '$TOOL pr merge 34 --squash',
+  'ssh build "gh pr merge 34 --squash"',
+  'ACT=merge; gh pr $ACT 34',
+  'gh $SUB merge 34',
+  '/opt/homebrew/bin/gh pr $ACT 34 --merge',
+  'S=merge-when-ready.sh; bash ~/.claude/hooks/lib/$S 34',
+  BY_VARIABLE,
+]
+
+test("#4638: a command that cannot be read and names no merge it could run, the word being only in a file's name or git's own, is never held: not with a pull request of a job under a bigger pick open, not where the open ones cannot be listed, and not from a folder the guard cannot follow", KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  w.tctl.prs['34'] = pr()
+  w.tctl.lists['*'] = [OPEN_OTHER, OPEN_34]
+  for (const command of NAMING_NO_MERGE) {
+    w.tctl.helper[command] = UNSURE
+    expect([command, await merge($, w, command)]).toEqual([command, RAN])
+  }
+  w.tctl.lists['*'] = 'HTTP 502: bad gateway'
+  const loop = NAMING_NO_MERGE[0] ?? ''
+  expect(await merge($, w, loop)).toEqual(RAN)
+  const elsewhere = `cd "$SOMEWHERE" && ${loop}`
+  w.tctl.pipeline[elsewhere] = [{ words: loop.split(' '), folder: null }]
+  expect(await merge($, w, elsewhere)).toEqual(RAN)
+  // Nothing was held, drawn or looked up for any of them, and each is counted as a command naming no merge.
+  expect(of(w.events(), 'merge-held')).toEqual([])
+  expect(w.drawn).toEqual([])
+  expect(lists(w)).toEqual([])
+  expect(placed(w)).toEqual(Array.from({ length: NAMING_NO_MERGE.length + 2 }, () => ({ why: 'unreadable-command', outcome: 'unnamed' })))
+  expect(letThrough(w)).toEqual([])
+  // The job's own merge, written out, is still judged: no result is recorded for it.
+  expect((await merge($, w)).deny).toContain('No result is recorded for it.')
+})
+
+test('#4638: a command that cannot be read is still held where its words name a merge it could run: gh with pr or merge beside it, pr merge behind a program the shell fills in, or the merge helper by its file', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  w.tctl.prs['34'] = pr()
+  w.tctl.lists['*'] = [OPEN_OTHER, OPEN_34]
+  const said = `${GUARD_HOLDS} command. It may run a merge, and the guard cannot read which pull request it would merge: what it runs is not in its words (a program or a script named by a variable or a substitution, a shell fed its script, xargs, eval, ssh or an alias). ${OPEN_FOR_JOB} ${PLAIN_WORDS}`
+  for (const command of NAMING_A_MERGE) {
+    w.tctl.helper[command] = UNSURE
+    expect([command, (await merge($, w, command)).deny]).toEqual([command, said])
+  }
+  expect(placed(w)).toEqual(NAMING_A_MERGE.map(() => ({ why: 'unreadable-command', outcome: 'unplaced' })))
+  // From a folder the guard cannot follow, one that names a merge is held as before.
+  const named = NAMING_A_MERGE[0] ?? ''
+  const elsewhere = `cd "$SOMEWHERE" && ${named}`
+  w.tctl.pipeline[elsewhere] = [{ words: named.split(' '), folder: null }]
+  expect((await merge($, w, elsewhere)).deny).toContain('It may run a merge, and the guard cannot read which pull request it would merge')
+  expect(of(w.events(), 'merge-held').at(-1)).toMatchObject({ pr: null, why: ['unfollowed-folder'], pulls: [34] })
+})
+
+/**
+ * A line as mod-kit's pipeline gives it where the commands that only set a value are asked for: one
+ * command for each the line runs, each value it sets a command of its own. `unread` is the command
+ * of the line mod-kit cannot read.
+ */
+type Line = { command: string; reads: { words: string[]; env?: string[]; behind?: string[] }[]; unread: string }
+const SCRIPT = ['bash', '$S']
+/** Lines whose command that cannot be read names no merge itself: another command of the line names one, or the value the line sets names none. */
+const BESIDE_A_MERGE: Line[] = [
+  { command: 'gh pr merge 34 && bash "$S"', reads: [{ words: ['gh', 'pr', 'merge', '34'] }, { words: SCRIPT }], unread: 'bash $S' },
+  { command: 'cat ~/.claude/hooks/lib/merge-when-ready.sh; bash "$S"', reads: [{ words: ['cat', '~/.claude/hooks/lib/merge-when-ready.sh'] }, { words: SCRIPT }], unread: 'bash $S' },
+  { command: 'gh pr list; git merge origin/main && bash "$S"', reads: [{ words: ['gh', 'pr', 'list'] }, { words: ['git', 'merge', 'origin/main'] }, { words: SCRIPT }], unread: 'bash $S' },
+  { command: 'T=tests/test-merge-target.sh; bash "$T"', reads: [{ words: ['T=tests/test-merge-target.sh'] }, { words: ['bash', '$T'] }], unread: 'bash $T' },
+  {
+    command: 'for t in tests/test-merge-target.sh tests/test-merge-read.sh; do bash "$t"; done',
+    reads: [{ words: ['for', 't', 'in', 'tests/test-merge-target.sh', 'tests/test-merge-read.sh'] }, { words: ['bash', '$t'] }, { words: ['done'] }],
+    unread: 'bash $t',
+  },
+]
+/** Lines whose command that cannot be read is filled in from a value the line itself sets (by a setting, a declaration or a loop's list), or a setting it is run with, that names a merge it could run. */
+const SET_BY_THE_LINE: Line[] = [
+  { command: BY_VARIABLE, reads: [{ words: ['H=~/.claude/hooks/lib/merge-when-ready.sh'] }, { words: ['bash', '$H', '34', '--squash'] }], unread: 'bash $H 34 --squash' },
+  { command: 'S=merge-when-ready.sh; bash ~/.claude/hooks/lib/$S 34', reads: [{ words: ['S=merge-when-ready.sh'] }, { words: ['bash', '~/.claude/hooks/lib/$S', '34'] }], unread: 'bash ~/.claude/hooks/lib/$S 34' },
+  { command: 'G=gh; $G pr merge 34 --squash', reads: [{ words: ['G=gh'] }, { words: ['$G', 'pr', 'merge', '34', '--squash'] }], unread: '$G pr merge 34 --squash' },
+  { command: 'ACT=merge; $TOOL pr $ACT 34', reads: [{ words: ['ACT=merge'] }, { words: ['$TOOL', 'pr', '$ACT', '34'] }], unread: '$TOOL pr $ACT 34' },
+  {
+    command: `H=~/.claude/hooks/lib/merge-when-ready.sh bash -c 'bash "$H" 34'`,
+    reads: [{ words: ['bash', '$H', '34'], env: ['H=~/.claude/hooks/lib/merge-when-ready.sh'], behind: ['bash'] }],
+    unread: 'bash $H 34',
+  },
+  { command: 'export H=~/.claude/hooks/lib/merge-when-ready.sh; bash "$H" 34', reads: [{ words: ['export', 'H=~/.claude/hooks/lib/merge-when-ready.sh'] }, { words: ['bash', '$H', '34'] }], unread: 'bash $H 34' },
+  { command: 'for c in "gh pr merge 34" "gh pr merge 35"; do $c; done', reads: [{ words: ['for', 'c', 'in', 'gh pr merge 34', 'gh pr merge 35'] }, { words: ['$c'] }, { words: ['done'] }], unread: '$c' },
+]
+const lineRead = (w: TW, line: Line) => {
+  w.tctl.pipeline[line.command] = line.reads
+  w.tctl.helper[line.unread] = UNSURE
+}
+
+test('#4784: a command that cannot be read is judged by its own words, never by those of another command of the line: beside a merge the guard reads, a command reading the merge helper, or git\'s own merge, it is not held, and the merge beside it is judged', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  await result($, ONE_TEN)
+  w.tctl.prs['34'] = pr()
+  w.tctl.lists['*'] = [OPEN_OTHER, OPEN_34]
+  for (const line of BESIDE_A_MERGE) {
+    lineRead(w, line)
+    expect([line.command, await merge($, w, line.command)]).toEqual([line.command, RAN])
+  }
+  expect(of(w.events(), 'merge-held')).toEqual([])
+  expect(w.drawn).toEqual([])
+  expect(lists(w)).toEqual([])
+  expect(placed(w)).toEqual(BESIDE_A_MERGE.map(() => ({ why: 'unreadable-command', outcome: 'unnamed' })))
+  expect(letThrough(w)).toEqual([])
+})
+
+test('#4784: the merge beside a command that cannot be read is still judged: with no result on record it is held as the merge of its pull request, and nothing is said of the command beside it', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  w.tctl.prs['34'] = pr()
+  w.tctl.lists['*'] = [OPEN_OTHER, OPEN_34]
+  const [beside] = BESIDE_A_MERGE as [Line]
+  lineRead(w, beside)
+  const held = await merge($, w, beside.command)
+  expect(held.deny).toBe((await merge($, w)).deny)
+  expect(held.deny).toContain('No result is recorded for it.')
+  expect(placed(w)).toEqual([{ why: 'unreadable-command', outcome: 'unnamed' }])
+})
+
+test('#4784: a command that cannot be read is still held where a value the line itself sets, or a setting it is run with, names the merge it could run, and a command that only sets a value is read as no merge of its own', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  await result($, ONE_TEN)
+  w.tctl.prs['34'] = pr()
+  w.tctl.lists['*'] = [OPEN_OTHER, OPEN_34]
+  const said = `${GUARD_HOLDS} command. It may run a merge, and the guard cannot read which pull request it would merge: what it runs is not in its words (a program or a script named by a variable or a substitution, a shell fed its script, xargs, eval, ssh or an alias). ${OPEN_FOR_JOB} ${PLAIN_WORDS}`
+  for (const line of SET_BY_THE_LINE) {
+    lineRead(w, line)
+    expect([line.command, (await merge($, w, line.command)).deny]).toEqual([line.command, said])
+  }
+  expect(placed(w)).toEqual(SET_BY_THE_LINE.map(() => ({ why: 'unreadable-command', outcome: 'unplaced' })))
+})
+
+test('#4784: with a copy of mod-kit that leaves out the commands that only set a value and says nothing, a command that cannot be read is judged by the whole line as before, so it errs toward holding', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  await result($, ONE_TEN)
+  w.tctl.prs['34'] = pr()
+  w.tctl.lists['*'] = [OPEN_OTHER, OPEN_34]
+  w.tctl.setsLeftOut = true
+  const [byVariable] = SET_BY_THE_LINE as [Line]
+  const [beside] = BESIDE_A_MERGE as [Line]
+  for (const line of [byVariable, beside]) {
+    lineRead(w, line)
+    expect([line.command, (await merge($, w, line.command)).deny]).toEqual([line.command, expect.stringContaining('It may run a merge, and the guard cannot read which pull request it would merge')])
+  }
+  expect(placed(w)).toEqual([byVariable, beside].map(() => ({ why: 'unreadable-command', outcome: 'unplaced' })))
+})
+
+test('#4638: a merge whose pull request is a word the shell fills in is held as one the guard cannot read, and runs where no open pull request is a job\'s', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  w.tctl.prs['34'] = pr()
+  w.tctl.lists['*'] = [OPEN_34]
+  const filled = 'gh pr merge $PR --squash'
+  expect((await merge($, w, filled)).deny).toBe(`${GUARD_HOLDS} merge. The guard cannot read which pull request it is of: the pull request it names, $PR, is filled in by the shell. ${OPEN_FOR_JOB} ${PLAIN_WORDS}`)
+  expect(of(w.events(), 'merge-held').at(-1)).toMatchObject({ pr: null, why: ['unreadable-command'], pulls: [34] })
+  w.tctl.lists['*'] = []
+  expect(await merge($, w, filled)).toEqual(RAN)
+  expect(letThrough(w)).toEqual([])
+})
+
+test('#4638: a merge naming a repository the guard cannot read is judged as one of the repository it runs in, exactly as a merge naming none is', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  w.tctl.prs['34'] = pr()
+  const named = await merge($, w)
+  const elsewhere = 'gh pr merge 34 --squash --repo "$REPO"'
+  w.tctl.helper[elsewhere] = { sub: 'pr', act: 'merge', flags: [], positionals: ['34'], named: null, unreadable: false }
+  expect((await merge($, w, elsewhere)).deny).toBe(named.deny)
+  expect(of(w.events(), 'merge-hold-unread')).toEqual([])
+})
+
+test("#4638: a merge in a folder the guard cannot follow is held where it names no pull request and one is open for a job under a bigger pick, runs where the one it names is no job's, and is held where that one cannot be read", KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  await result($, ONE_TEN)
+  w.tctl.prs['34'] = pr()
+  const none = '( cd "$SOMEWHERE" && exec gh pr merge --squash )'
+  w.tctl.pipeline[none] = [{ words: ['gh', 'pr', 'merge', '--squash'], folder: null }]
+  w.tctl.lists['*'] = [OPEN_34]
+  const held = await merge($, w, none)
+  expect(held.deny).toBe(
+    `${GUARD_HOLDS} merge. The guard cannot read which pull request it is of: the folder it runs in cannot be followed (a cd to a place only the shell knows), and it names no pull request. ${OPEN_FOR_JOB} Send it again from a folder written out in plain words, or naming the repository and the pull request (gh pr merge <number> --repo <owner>/<name>): the guard then judges that pull request.`,
+  )
+  expect(of(w.events(), 'merge-held').at(-1)).toMatchObject({ pr: null, offers: ['o1'], why: ['unfollowed-folder'], pulls: [34] })
+  w.tctl.lists['*'] = []
+  expect(await merge($, w, none)).toEqual(RAN)
+  // A pull request it names that is in no repository a job is kept for is not the guard's to hold.
+  const other = '( cd "$SOMEWHERE" && exec gh pr merge 77 --squash )'
+  w.tctl.pipeline[other] = [{ words: ['gh', 'pr', 'merge', '77', '--squash'], folder: null }]
+  expect(await merge($, w, other)).toEqual(RAN)
+  expect(placed(w).at(-1)).toEqual({ why: 'unfollowed-folder', outcome: 'cleared' })
+  expect(letThrough(w)).toEqual([])
+  // One gh cannot read there is not known to be another repository's.
+  w.tctl.prs['77'] = 'HTTP 502: bad gateway'
+  expect((await merge($, w, other)).deny).toBe(
+    `${GUARD_HOLDS} merge. The guard cannot follow the folder it runs in (a cd to a place only the shell knows), so it cannot tell which repository pull request 77 is in, and it could not read that pull request in app (HTTP 502: bad gateway), where ${SHOWN} is a job built under Dan's pick of the bigger version. Send it again from a folder written out in plain words, or naming the repository and the pull request (gh pr merge <number> --repo <owner>/<name>): the guard then judges that pull request.`,
+  )
+  // From the session's own folder, written out, the job's merge is read and judged.
+  expect(await merge($, w)).toEqual(RAN)
+})
+
+test('#4638: a merge naming a pull request GitHub does not give the guard is held, never let through with a line, the hold says what gh said and to send the same merge again, and the same merge is judged once GitHub answers', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  w.tctl.prs['34'] = 'HTTP 502: bad gateway'
+  const held = await merge($, w)
+  expect(held.deny).toBe(
+    `${GUARD_HOLDS} merge. It names pull request 34, and GitHub did not give the guard that pull request (HTTP 502: bad gateway), so the guard cannot judge the merge before it runs. ${SHOWN} is a job built under Dan's pick of the bigger version (offer o1) in the same repository. Send the same merge again: the guard reads the pull request again and judges it. Where the same reason comes back, tell Dan what GitHub said.`,
+  )
+  expect(w.drawn.at(-1)).toMatchObject({
+    reason: `This merge is held: GitHub did not give the guard pull request 34 (HTTP 502: bad gateway), while ${SHOWN} is built under your pick of the bigger version in the same repository.`,
+    safeWay: 'The session sends the same merge again.',
+  })
+  expect(of(w.events(), 'merge-held').at(-1)).toMatchObject({ pr: null, named: '34', offers: ['o1'], why: ['pull-unread'], error: 'HTTP 502: bad gateway' })
+  expect(of(w.events(), 'merge-hold-unread')).toEqual([])
+  expect(letThrough(w)).toEqual([])
+  // The step the hold names gets past it: once GitHub answers, the same merge is judged as any named one.
+  w.tctl.prs['34'] = pr()
+  expect((await merge($, w)).deny).toContain('No result is recorded for it.')
+  await result($, ONE_TEN)
+  expect(await merge($, w)).toEqual(RAN)
+  expect(of(w.events(), 'merge-passed').at(-1)).toMatchObject({ pr: 34, offers: ['o1'] })
+  // A number GitHub says is no pull request of the repository is an answer, and merges nothing there.
+  w.tctl.prs['99'] = 'GraphQL: Could not resolve to a PullRequest with the number of 99. (repository.pullRequest)'
+  expect(await merge($, w, 'gh pr merge 99 --squash')).toEqual(RAN)
+  expect(of(w.events(), 'merge-hold-unread').at(-1)).toMatchObject({ why: 'gh-failed', pr: '99' })
+  // Where all the guard keeps for the repository is a record it cannot read, the hold says that, and no line says a merge was let through.
+  const key = passKeyOf(w, SUBJECT)
+  w.store[key] = { ...(w.store[key] as Record<string, unknown>), v: 9 }
+  w.tctl.prs['34'] = 'HTTP 502: bad gateway'
+  w.logs.length = 0
+  expect((await merge($, w)).deny).toBe(
+    `${GUARD_HOLDS} merge. It names pull request 34, and GitHub did not give the guard that pull request (HTTP 502: bad gateway), so the guard cannot judge the merge before it runs. The guard keeps a record it cannot read in the same repository. Send the same merge again: the guard reads the pull request again and judges it. Where the same reason comes back, tell Dan what GitHub said.`,
+  )
+  expect(of(w.events(), 'merge-held').at(-1)).toMatchObject({ pr: null, named: '34', offers: [], why: ['pull-unread'] })
+  expect(w.logs.filter(l => l.startsWith(FAILED))).toEqual([])
+})
+
+// ---- A merge the guard cannot place, with only a bigger pick nothing names at stake (#4700) ----
+
+const PICK_STAKED = "this session holds Dan's pick of the bigger version of making the report page faster (offer o1) with no claim and no dispatch under it"
+const PICK_CARD = 'your pick of the bigger version of making the report page faster (offer o1) has no job claimed under it'
+const NOT_IN_WORDS = 'what it runs is not in its words (a program or a script named by a variable or a substitution, a shell fed its script, xargs, eval, ssh or an alias)'
+const FOLDER_ONLY = 'Send it again from a folder written out in plain words, naming the pull request by its number: the guard then judges that pull request.'
+
+test('#4700: a merge naming a pull request GitHub does not give the guard is held where all that is at stake is a bigger pick nothing names, and one GitHub says is no pull request runs with a line', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1', HUNDRED)
+  w.tctl.prs['34'] = 'HTTP 502: bad gateway'
+  expect((await merge($, w)).deny).toBe(
+    `${GUARD_HOLDS} merge. It names pull request 34, and GitHub did not give the guard that pull request (HTTP 502: bad gateway), so the guard cannot judge the merge before it runs. It may be built under no pass, and ${PICK_STAKED}. Send the same merge again: the guard reads the pull request again and judges it. Where the same reason comes back, tell Dan what GitHub said.`,
+  )
+  expect(w.drawn.at(-1)).toMatchObject({ reason: `This merge is held: GitHub did not give the guard pull request 34 (HTTP 502: bad gateway), while ${PICK_CARD}.`, safeWay: 'The session sends the same merge again.' })
+  expect(of(w.events(), 'merge-held').at(-1)).toMatchObject({ pr: null, named: '34', offers: ['o1'], why: ['pull-unread'] })
+  w.tctl.prs['99'] = 'GraphQL: Could not resolve to a PullRequest with the number of 99. (repository.pullRequest)'
+  expect(await merge($, w, 'gh pr merge 99 --squash')).toEqual(RAN)
+  expect(of(w.events(), 'merge-hold-unread').at(-1)).toMatchObject({ why: 'gh-failed', pr: '99' })
+  // Once GitHub answers, the same merge is judged, and held for the pick.
+  w.tctl.prs['34'] = pr()
+  expect((await merge($, w)).deny).toBe(HELD_UNCLAIMED)
+})
+
+test('#4700: a merge naming no pull request, where gh finds none for a branch under no pass, is held while this session holds a bigger pick nothing names, and runs once the branch has a pass', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1', HUNDRED)
+  expect((await merge($, w, NAMING_NONE)).deny).toBe(
+    `${GUARD_HOLDS} merge. It names no pull request, and gh finds none for the branch ${BRANCH} (no pull requests found; listing the branch's open pull requests: gh lists no open pull request for the branch). No pass is on record for that branch while ${PICK_STAKED}, and its merge is judged before it runs. Send the merge again naming the pull request by its number, once it is open: the guard then judges that pull request.`,
+  )
+  expect(w.drawn.at(-1)).toMatchObject({ reason: `This merge is held: it names no pull request, and gh finds none for the branch ${BRANCH}, while ${PICK_CARD}.` })
+  expect(of(w.events(), 'merge-held').at(-1)).toMatchObject({ pr: null, offers: ['o1'], why: ['pull-unfound'] })
+  expect(placed(w)).toEqual([{ why: 'pull-unfound', outcome: 'unplaced' }])
+  // The one open pull request gh lists for the branch is judged as a named one is.
+  w.tctl.prs['34'] = pr()
+  w.tctl.lists[BRANCH] = [OPEN_34]
+  expect((await merge($, w, NAMING_NONE)).deny).toBe(HELD_UNCLAIMED)
+  w.tctl.lists[BRANCH] = []
+  expect((await tool($, EXEMPT, { reason: 'small mechanical edit', why: 'renaming one helper in two files', kindOfWork: 'upkeep', whatItIsFor: 'config and tooling', path: FILE })).deny).toBeUndefined()
+  expect(await merge($, w, NAMING_NONE)).toEqual(RAN)
+  expect(placed(w).at(-1)).toEqual({ why: 'pull-unfound', outcome: 'cleared' })
+})
+
+test('#4700: a command that may run a merge and cannot be read is held where an open pull request is under no pass while this session holds a bigger pick nothing names, and where the open ones cannot be listed, and runs where each open one has a pass', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1', HUNDRED)
+  w.tctl.helper[BY_VARIABLE] = UNSURE
+  w.tctl.lists['*'] = [OPEN_OTHER, OPEN_34]
+  expect((await merge($, w, BY_VARIABLE)).deny).toBe(
+    `${GUARD_HOLDS} command. It may run a merge, and the guard cannot read which pull request it would merge: ${NOT_IN_WORDS}. Pull requests #35 (15-other-work in app, under no pass), #34 (${SHOWN}, under no pass) are open, and the merge of each is judged before it runs. A merge of one under no pass is held while ${PICK_STAKED}. ${PLAIN_WORDS}`,
+  )
+  expect(w.drawn.at(-1)).toMatchObject({ reason: `This command is held: the guard cannot read which pull request it may merge, and pull request #35 is open for 15-other-work in app, under no pass, while ${PICK_CARD}.` })
+  expect(of(w.events(), 'merge-held').at(-1)).toMatchObject({ pr: null, offers: ['o1'], why: ['unreadable-command'], pulls: [35, 34] })
+  w.tctl.lists['*'] = 'HTTP 502: bad gateway'
+  expect((await merge($, w, BY_VARIABLE)).deny).toContain(`It could not list the open pull requests of app to see whether one is a job's (HTTP 502: bad gateway), and ${PICK_STAKED}. ${PLAIN_WORDS}`)
+  // One that names no merge it could run is still not held.
+  const loop = NAMING_NO_MERGE[0] ?? ''
+  w.tctl.helper[loop] = UNSURE
+  expect(await merge($, w, loop)).toEqual(RAN)
+  expect(placed(w).at(-1)).toEqual({ why: 'unreadable-command', outcome: 'unnamed' })
+  // Each open pull request has a pass: nothing the command could merge is held for the pick.
+  expect((await tool($, EXEMPT, { reason: 'small mechanical edit', why: 'renaming one helper in two files', kindOfWork: 'upkeep', whatItIsFor: 'config and tooling', path: FILE })).deny).toBeUndefined()
+  w.tctl.lists['*'] = [OPEN_34]
+  expect(await merge($, w, BY_VARIABLE)).toEqual(RAN)
+  expect(placed(w).at(-1)).toEqual({ why: 'unreadable-command', outcome: 'cleared' })
+})
+
+test('#4700: a merge in a folder the guard cannot follow is held while this session holds a bigger pick nothing names, since the pick names no repository to look in, and the hold names the one step that gets it judged', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1', HUNDRED)
+  w.tctl.prs['34'] = pr()
+  const none = '( cd "$SOMEWHERE" && exec gh pr merge --squash )'
+  w.tctl.pipeline[none] = [{ words: ['gh', 'pr', 'merge', '--squash'], folder: null }]
+  expect((await merge($, w, none)).deny).toBe(
+    `${GUARD_HOLDS} merge. The guard cannot read which pull request it is of: the folder it runs in cannot be followed (a cd to a place only the shell knows), and it names no pull request. It may be of a pull request under no pass in any repository, and ${PICK_STAKED}. ${FOLDER_ONLY}`,
+  )
+  expect(w.drawn.at(-1)).toMatchObject({ reason: `This merge is held: the guard cannot read which pull request it is of, while ${PICK_CARD}.`, safeWay: 'The session sends it again from a folder written out, naming the pull request.' })
+  const named = '( cd "$SOMEWHERE" && exec gh pr merge 34 --squash --repo acme/app )'
+  w.tctl.pipeline[named] = [{ words: ['gh', 'pr', 'merge', '34', '--squash', '--repo', 'acme/app'], folder: null }]
+  expect((await merge($, w, named)).deny).toBe(
+    `${GUARD_HOLDS} merge. The guard cannot follow the folder it runs in (a cd to a place only the shell knows), so it cannot tell which repository pull request 34 is in or whether it is built under a pass, and ${PICK_STAKED}. ${FOLDER_ONLY}`,
+  )
+  expect(of(w.events(), 'merge-held').map(l => [l.pr, l.offers, l.why])).toEqual([
+    [null, ['o1'], ['unfollowed-folder']],
+    [null, ['o1'], ['unfollowed-folder']],
+  ])
+  expect(placed(w)).toEqual([
+    { why: 'unfollowed-folder', outcome: 'unplaced' },
+    { why: 'unfollowed-folder', outcome: 'unplaced' },
+  ])
+  // From the session's own folder, written out, the merge is read and judged.
+  expect((await merge($, w)).deny).toBe(HELD_UNCLAIMED)
+})
+
+test('#4700: a merge in a folder the guard cannot follow is held for a bigger pick nothing names though a repository a job is kept for has a pull request of its number, merged or open under a pass, and a job that owes a result holds it alone, in its own words', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  await answered($, w, 'o2', { ...HUNDRED, subject: 'keeping the export from timing out' })
+  const other = '( cd "$SOMEWHERE" && exec gh pr merge 77 --squash )'
+  w.tctl.pipeline[other] = [{ words: ['gh', 'pr', 'merge', '77', '--squash'], folder: null }]
+  // Open in app on the branch of a job that owes its result: that job's hold stands, and the pick adds none.
+  w.tctl.prs['77'] = pr({ number: 77 })
+  const owed = await merge($, w, other)
+  expect(owed.deny).toContain('(offer o1). No result is recorded for it.')
+  expect(owed.deny).not.toContain('offer o2')
+  await result($, ONE_TEN)
+  const held = `${GUARD_HOLDS} merge. The guard cannot follow the folder it runs in (a cd to a place only the shell knows), so it cannot tell which repository pull request 77 is in or whether it is built under a pass, and this session holds Dan's pick of the bigger version of keeping the export from timing out (offer o2) with no claim and no dispatch under it. ${FOLDER_ONLY}`
+  // Open there under a pass, its result recorded: pull request 77 of another repository may be under none.
+  expect((await merge($, w, other)).deny).toBe(held)
+  // Merged there long ago.
+  w.tctl.prs['77'] = pr({ number: 77, state: 'MERGED', headRefName: 'old-work' })
+  expect((await merge($, w, other)).deny).toBe(held)
+  // No pull request 77 there.
+  delete w.tctl.prs['77']
+  expect((await merge($, w, other)).deny).toBe(held)
+  expect(
+    of(w.events(), 'merge-held')
+      .slice(1)
+      .map(l => [l.pr, l.offers, l.why]),
+  ).toEqual([
+    [null, ['o2'], ['unfollowed-folder']],
+    [null, ['o2'], ['unfollowed-folder']],
+    [null, ['o2'], ['unfollowed-folder']],
+  ])
+  expect(placed(w).slice(1)).toEqual([
+    { why: 'unfollowed-folder', outcome: 'unplaced', pr: 77 },
+    { why: 'unfollowed-folder', outcome: 'unplaced', pr: 77 },
+    { why: 'unfollowed-folder', outcome: 'unplaced' },
+  ])
+  // Naming the repository the job is kept for places the merge: pull request 77 is judged there, for the pick as well.
+  const inApp = '( cd "$SOMEWHERE" && exec gh pr merge 77 --squash --repo sam/app )'
+  w.tctl.pipeline[inApp] = [{ words: ['gh', 'pr', 'merge', '77', '--squash', '--repo', 'sam/app'], folder: null }]
+  w.tctl.prs['77'] = pr({ number: 77, headRefName: 'other-work' })
+  expect((await merge($, w, inApp)).deny).toContain(`${NO_PASS}, and this session holds Dan's pick of the bigger version of keeping the export from timing out (offer o2, picked just now) with no claim and no dispatch under it`)
+  w.tctl.prs['77'] = pr({ number: 77 })
+  expect(await merge($, w, inApp)).toEqual(RAN)
+  expect(placed(w).at(-1)).toEqual({ why: 'unfollowed-folder', outcome: 'judged', pr: 77 })
+  // From the session's own folder, written out, pull request 77 is judged in app, where it is under a pass.
+  expect(await merge($, w, 'gh pr merge 77 --squash')).toEqual(RAN)
+})
+
+test('#4700: six bigger picks nothing names are said as the newest five, each by its job, its offer and how long ago it was picked, then a count of the rest, and the event names all six', KIT, async ($, on) => {
+  const w = await app($, on)
+  for (const id of ['o1', 'o2', 'o3', 'o4', 'o5']) {
+    await answered($, w, id, HUNDRED)
+    await w.clock.advance(HOUR)
+  }
+  await answered($, w, 'o6', { ...HUNDRED, subject: 'keeping the export from timing out' })
+  w.tctl.prs['34'] = pr()
+  const faster = 'of the bigger version of making the report page faster'
+  expect((await merge($, w)).deny).toBe(
+    `The bigger is better guard is holding this merge of pull request #34 (${SHOWN}): ${NO_PASS}, and this session holds Dan's picks of the bigger version of keeping the export from timing out (offer o6, picked just now), and ${faster} (offer o5, picked 1 hour ago), and ${faster} (offer o4, picked 2 hours ago), and ${faster} (offer o3, picked 3 hours ago), and ${faster} (offer o2, picked 4 hours ago), and 1 more, with no claim and no dispatch under any of them, so a result for any of them would be refused. If this pull request is one of those jobs, ${CLAIM_IT('its offer')} Then send the same merge again.`,
+  )
+  expect(w.drawn.at(-1)).toMatchObject({
+    reason: `This merge of pull request #34 is held: nothing on record says which version ${SHOWN} builds, and 6 of your picks of a bigger version have no job claimed under them, the newest of keeping the export from timing out (offer o6).`,
+  })
+  expect(of(w.events(), 'merge-held')).toMatchObject([{ pr: 34, offers: ['o6', 'o5', 'o4', 'o3', 'o2', 'o1'], why: ['unclaimed-pick'] }])
+})
+
+test("#4700: a stored offer that does not read is said as the guard's own failure where it may be this session's, the merge is still held for the pick that reads, and a store that cannot be read passes the merge with a line", KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1', HUNDRED)
+  await answered($, w, 'o2', HUNDRED)
+  w.store['offer:o2'] = { ...(w.store['offer:o2'] as object), state: 'mislaid' }
+  w.tctl.prs['34'] = pr()
+  w.logs.length = 0
+  expect((await merge($, w)).deny).toBe(HELD_UNCLAIMED)
+  const unread = w.logs.filter(l => l.startsWith(`${FAILED}read 1 of the offers it keeps before a merge (`))
+  expect(unread.length).toBe(1)
+  expect(unread[0]).toContain('so a merge was not held for a bigger pick one of them may hold with no claim under it')
+  // One another session's answer is kept in is not this session's to be held for, and is not said here.
+  const o2 = w.store['offer:o2'] as { picked: object }
+  w.store['offer:o2'] = { ...o2, picked: { ...o2.picked, session: 'another-session' } }
+  w.logs.length = 0
+  expect((await merge($, w)).deny).toBe(HELD_UNCLAIMED)
+  expect(w.logs.filter(l => l.startsWith(FAILED))).toEqual([])
+  w.ctl.getFails = true
+  expect(await merge($, w)).toEqual(RAN)
+  w.ctl.getFails = false
+  expect(w.logs.some(l => l.startsWith(`${FAILED}judge a merge before it ran (the store could not be read), so the merge was not held`))).toBe(true)
+})
+
+// ---- A command held for a record that does not read (#4784) ----
+
+test('#4784: a command that cannot be read, held for a pass the guard cannot read, is not also said to have gone unheld for it', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  w.tctl.prs['34'] = pr()
+  const key = passKeyOf(w, SUBJECT)
+  w.store[key] = { ...(w.store[key] as Record<string, unknown>), v: 9 }
+  w.tctl.helper[BY_VARIABLE] = UNSURE
+  w.tctl.lists['*'] = [OPEN_34]
+  w.logs.length = 0
+  expect((await merge($, w, BY_VARIABLE)).deny).toContain(`Pull request #34 (${SHOWN}, kept under a record the guard cannot read) is open`)
+  expect(w.logs.filter(l => l.startsWith(FAILED))).toEqual([])
+  // Where the open pull requests cannot be listed, the hold is for every record kept for the repository.
+  w.tctl.lists['*'] = 'HTTP 502: bad gateway'
+  expect((await merge($, w, BY_VARIABLE)).deny).toContain('it keeps a record there that it cannot read')
+  expect(w.logs.filter(l => l.startsWith(FAILED))).toEqual([])
+  // A record no open pull request is kept for is still said: the command is held for none of it.
+  w.tctl.lists['*'] = [OPEN_OTHER]
+  expect(await merge($, w, BY_VARIABLE)).toEqual(RAN)
+  expect(w.logs.filter(l => l.startsWith(`${FAILED}read 1 of the passes it keeps before a merge`)).length).toBe(1)
 })
 
 // ---- A record of a job in the merge that cannot be read (#4600) ----
@@ -2891,8 +3789,14 @@ test("a merge run in another folder than the session's is judged in that folder'
   expect(await merge($, w)).toEqual(RAN)
   const lost = '( cd "$SOMEWHERE" && exec gh pr merge 34 --squash )'
   w.tctl.pipeline[lost] = [{ words: ['gh', 'pr', 'merge', '34', '--squash'], folder: null }]
-  expect(await merge($, w, lost)).toEqual(RAN)
-  expect(w.logs.at(-1)).toContain(`${FAILED}read which pull request a merge command is for (the folder it runs in cannot be followed), so the merge was not held`)
+  // #4638: a folder the guard cannot follow is looked for in each repository a job under a bigger
+  // pick is kept for, and the pull request found there is judged as the merge run there is.
+  const followed = (await merge($, w, there)).deny
+  expect((await merge($, w, lost)).deny).toBe(
+    `${followed} The guard could not follow the folder this merge runs in, so it read pull request 34 in billing, where it keeps a job built under Dan's pick of the bigger version. Where the merge is for another repository, send it again from a folder written out in plain words.`,
+  )
+  expect(of(w.events(), 'merge-placed').at(-1)).toMatchObject({ why: 'unfollowed-folder', outcome: 'judged', pr: 34 })
+  expect(w.logs.filter(l => l.includes('which pull request a merge command is for'))).toEqual([])
 })
 
 test('a command that only mentions a merge, and a pull request already merged or closed, are not held', KIT, async ($, on) => {
@@ -2924,6 +3828,493 @@ test('a pull request from another branch, or naming another repository, is not h
   expect((await tool($, COVER, { offer: 'o1', issues: [13], path: APP })).deny).toBeUndefined()
   w.tctl.prs['35'] = pr({ number: 35, headRefName: 'export-retry', closingIssuesReferences: [{ number: 13 }] })
   expect((await merge($, w, 'gh pr merge 35 --squash')).deny).toContain('holding this merge of pull request #35 (issue 13 in app)')
+})
+
+// ---- Merges the hold did not place: no checkout, another repository, GitHub's API, a word the shell fills in (#4788) ----
+
+const OUT = '/tmp/out'
+const IN_CHECKOUT = "Send it again from a folder in its repository's checkout, or naming the repository and the pull request (gh pr merge <number> --repo <owner>/<name>): the guard then judges that pull request."
+const AS_PR_MERGE = "as gh pr merge <number>, from a folder in its repository's checkout or with --repo <owner>/<name>: the guard then judges that pull request"
+const BY_DOCUMENT = "it merges through GitHub's API with a GraphQL document, which names its pull request by an id that gives the guard no number and no repository"
+const MAY_MERGE_NOTE = (word: string) =>
+  `The guard cannot tell whether this command is a merge: ${word}, a word that says what gh does, is filled in by the shell, so it is held as the merge it may be. If it merges nothing, send it again with that word written out, and it is not held.`
+/** A command run in another folder than the session's, as mod-kit reads it: its words, and the folder it runs in. */
+const from = (w: TW, folder: string, words: string[]): string => {
+  const command = `( cd ${folder} && exec ${words.join(' ')} )`
+  w.tctl.pipeline[command] = [{ words, folder }]
+  return command
+}
+/** The same from a folder that is on disk and in no checkout. */
+const fromOut = (w: TW, words: string[]): string => {
+  w.tctl.outside = [OUT]
+  return from(w, OUT, words)
+}
+/** A call to GitHub's API from the table mod-kit's reader is held to, as the command a session sends. */
+const apiRow = (why: string) => {
+  const row = API_MERGE_FIXTURES.find(f => f.why === why)
+  if (row === undefined) throw new Error(`mod-kit's api-merge-fixtures.ts has no row: ${why}`)
+  return row
+}
+const apiCall = (w: TW, why: string): string => {
+  const row = apiRow(why)
+  const command = row.words.join(' ')
+  w.tctl.pipeline[command] = [{ words: [...row.words] }]
+  return command
+}
+/** The same call with GH_REPO naming a repository, set on the command or exported earlier in the line. */
+const apiCallIn = (w: TW, why: string, repo: string, exported = false): string => {
+  const words = [...apiRow(why).words]
+  const command = exported ? `export GH_REPO=${repo}; ${words.join(' ')}` : `GH_REPO=${repo} ${words.join(' ')}`
+  w.tctl.pipeline[command] = exported ? [{ words: ['export', `GH_REPO=${repo}`] }, { words }] : [{ words, env: [`GH_REPO=${repo}`] }]
+  return command
+}
+const REST_34 = 'the REST merge of a pull request, its repository in the address'
+
+test('#4788: a merge sent from a folder in no checkout is judged where a job under a bigger pick is kept, as the same merge sent from that checkout is, and runs once the result is recorded', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  w.tctl.prs['34'] = pr()
+  const there = await merge($, w)
+  expect(there.deny).toContain('No result is recorded for it.')
+  const out = fromOut(w, ['gh', 'pr', 'merge', '34', '--squash'])
+  expect((await merge($, w, out)).deny).toBe(
+    `${there.deny} The guard found no checkout around the folder this merge runs in, and the command names no repository the guard can read, so it read pull request 34 in app, where it keeps a job built under Dan's pick of the bigger version. Where the merge is for another repository, send it again from a folder in that repository's checkout, or naming the repository (--repo <owner>/<name>).`,
+  )
+  expect(placed(w).at(-1)).toEqual({ why: 'no-checkout', outcome: 'judged', pr: 34 })
+  // Naming no pull request, it may be of any open one of a repository a job is kept for.
+  w.tctl.lists['*'] = [OPEN_34]
+  expect((await merge($, w, fromOut(w, ['gh', 'pr', 'merge', '--squash']))).deny).toBe(
+    `${GUARD_HOLDS} merge. The guard cannot read which pull request it is of: the folder it runs in is in no checkout, and the command names no repository the guard can read, and it names no pull request. ${OPEN_FOR_JOB} ${IN_CHECKOUT}`,
+  )
+  expect(of(w.events(), 'merge-held').at(-1)).toMatchObject({ pr: null, offers: ['o1'], why: ['no-checkout'], pulls: [34] })
+  // A pull request gh cannot read there is not known to be another repository's.
+  w.tctl.prs['34'] = 'HTTP 502: bad gateway'
+  expect((await merge($, w, out)).deny).toBe(
+    `${GUARD_HOLDS} merge. The guard finds no checkout around the folder it runs in, and the command names no repository the guard can read, so it cannot tell which repository pull request 34 is in, and it could not read that pull request in app (HTTP 502: bad gateway), where ${SHOWN} is a job built under Dan's pick of the bigger version. ${IN_CHECKOUT}`,
+  )
+  w.tctl.prs['34'] = pr()
+  await result($, ONE_TEN)
+  expect(await merge($, w, out)).toEqual(RAN)
+  expect(of(w.events(), 'merge-passed').at(-1)).toMatchObject({ pr: 34, offers: ['o1'] })
+  expect(letThrough(w)).toEqual([])
+})
+
+test('#4788: a merge sent from a folder in no checkout runs where the guard keeps nothing, and is held while this session holds a bigger pick nothing names, and each step the hold names gets it judged', KIT, async ($, on) => {
+  const w = await app($, on)
+  w.tctl.prs['34'] = pr()
+  const out = fromOut(w, ['gh', 'pr', 'merge', '34', '--squash'])
+  expect(await merge($, w, out)).toEqual(RAN)
+  expect(lookups(w)).toEqual([])
+  await answered($, w, 'o1', HUNDRED)
+  expect((await merge($, w, out)).deny).toBe(
+    `${GUARD_HOLDS} merge. The guard finds no checkout around the folder it runs in, and the command names no repository the guard can read, so it cannot tell which repository pull request 34 is in or whether it is built under a pass, and ${PICK_STAKED}. ${IN_CHECKOUT}`,
+  )
+  expect(w.drawn.at(-1)).toMatchObject({
+    reason: `This merge is held: the guard finds no checkout around the folder it runs in, so it cannot tell which repository pull request 34 is in, while ${PICK_CARD}.`,
+    safeWay: 'The session sends it again from a folder in the checkout, or naming the repository and the pull request.',
+  })
+  expect(of(w.events(), 'merge-held').at(-1)).toMatchObject({ pr: null, offers: ['o1'], why: ['no-checkout'] })
+  expect(placed(w).at(-1)).toEqual({ why: 'no-checkout', outcome: 'unplaced' })
+  // The first step it names: from a folder in the checkout, the pull request is read and judged.
+  expect((await merge($, w)).deny).toBe(HELD_UNCLAIMED)
+  // The second: naming the repository, it is read there and judged for the pick.
+  const named = fromOut(w, ['gh', 'pr', 'merge', '34', '--squash', '--repo', 'sam/app'])
+  expect((await merge($, w, named)).deny).toContain(`holding this merge of pull request #34 (${BRANCH} in sam/app): ${NO_PASS}`)
+  expect((await tool($, CLAIM, { offer: 'o1', path: FILE })).deny).toBeUndefined()
+  expect((await merge($, w, named)).deny).toContain('No result is recorded for it.')
+  await result($, ONE_TEN)
+  expect(await merge($, w, named)).toEqual(RAN)
+  expect(await merge($, w, out)).toEqual(RAN)
+})
+
+test("#4788: a merge naming its repository from a folder that is not on disk is read from the session's folder, and from the home folder once the session's folder is gone, and is judged in the repository it names", KIT, async ($, on) => {
+  const w = await app($, on)
+  w.tctl.prs['sam/app#34'] = pr()
+  await answered($, w, 'o1', HUNDRED)
+  const named = from(w, OUT, ['gh', 'pr', 'merge', '34', '--squash', '--repo', 'sam/app'])
+  const held = (await merge($, w, named)).deny
+  expect(held).toContain(`holding this merge of pull request #34 (${BRANCH} in sam/app): ${NO_PASS}`)
+  expect(placed(w).at(-1)).toEqual({ why: 'another-repository', outcome: 'unplaced', pr: 34 })
+  expect(of(w.events(), 'folder-gone')).toEqual([])
+  w.tctl.gone = [APP]
+  expect((await merge($, w, named)).deny).toBe(held)
+  expect(of(w.events(), 'folder-gone')).toMatchObject([{ folder: APP, program: 'gh', instead: HOME }])
+})
+
+test("#4788: a merge naming another repository than its folder's is judged in the repository it names, as the same merge sent from that repository's checkout is, from a checkout and from a folder in none", KIT, async ($, on) => {
+  const w = treeWorld($, on)
+  const OTHER = '/w/billing'
+  w.trees[APP] = onBranch('main')
+  w.trees[OTHER] = onBranch(BRANCH, [12], { main: OTHER, remote: 'git@github.com:sam/billing.git' })
+  await start($, w)
+  await built($, w, HUNDRED, 'o1', 'Bigger (Recommended)', `${OTHER}/src/export.ts`)
+  // Pull request 34 of billing is the job's, and the app has one of the same number that is no job's.
+  w.tctl.prs['sam/billing#34'] = pr()
+  w.tctl.prs['sam/app#34'] = pr({ headRefName: '9-app-work' })
+  const there = (await merge($, w, from(w, OTHER, ['gh', 'pr', 'merge', '34', '--squash']))).deny
+  expect(there).toContain(`holding this merge of pull request #34 (${BRANCH} in billing)`)
+  expect(there).toContain('No result is recorded for it.')
+  const named = 'gh pr merge 34 --squash --repo sam/billing'
+  expect((await merge($, w, named)).deny).toBe(there)
+  expect((await merge($, w, 'gh pr merge 34 --squash --repo Sam/Billing')).deny).toBe(there)
+  expect((await merge($, w, fromOut(w, ['gh', 'pr', 'merge', '34', '--squash', '--repo', 'sam/billing']))).deny).toBe(there)
+  expect(placed(w).slice(-3)).toEqual([1, 2, 3].map(() => ({ why: 'another-repository', outcome: 'judged' })))
+  // The app's own pull request 34 is no job's, named by its folder or by its repository from billing.
+  expect(await merge($, w)).toEqual(RAN)
+  expect(await merge($, w, from(w, OTHER, ['gh', 'pr', 'merge', '34', '--squash', '--repo', 'sam/app']))).toEqual(RAN)
+  // A repository the guard keeps nothing for, with no pick nothing names, is asked about by nobody.
+  const asked = lookups(w).length
+  expect(await merge($, w, 'gh pr merge 77 --squash --repo acme/tools')).toEqual(RAN)
+  expect(lookups(w)).toHaveLength(asked)
+  expect(placed(w).at(-1)).toEqual({ why: 'another-repository', outcome: 'cleared' })
+  expect((await tool($, RESULT, { offer: 'o1', path: `${OTHER}/src/export.ts`, ...ONE_TEN })).deny).toBeUndefined()
+  expect(await merge($, w, named)).toEqual(RAN)
+  expect(of(w.events(), 'merge-passed').at(-1)).toMatchObject({ pr: 34, offers: ['o1'] })
+  expect(letThrough(w)).toEqual([])
+})
+
+const ELSEWHERE_SAFE = 'The session claims the job your pick is for, from a checkout of the repository where this pull request is that job, then sends the same merge again.'
+
+test('#4788: a merge naming a repository the guard keeps nothing for is held for an open pull request there while this session holds a bigger pick nothing names, and each way out the hold names releases it', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1', HUNDRED)
+  w.tctl.prs['acme/tools#77'] = pr({ number: 77, headRefName: 'faster-sync' })
+  const tools = 'gh pr merge 77 --squash --repo acme/tools'
+  const held = await merge($, w, tools)
+  expect(held.deny).toBe(
+    `The bigger is better guard is holding this merge of pull request #77 (faster-sync in acme/tools): ${NO_PASS}, and this session holds ${PICK_O1} with no claim and no dispatch under it, so a result for it would be refused. The guard keeps nothing for acme/tools, so it knows no checkout of it to read this pull request's branch in. If this pull request is that job, claim it from a checkout of acme/tools, cloning it first where this Mac has none: ${CLAIM} with offer o1 and the path of a file in that branch's checkout. The merge is then held for its result. If that job is other work, claim it where it is built, under offer o1: this merge is not held once the pick has a claim under it. Then send the same merge again.`,
+  )
+  expect(w.drawn.at(-1)).toMatchObject({
+    reason: `This merge of pull request #77 is held: nothing on record says which version faster-sync in acme/tools builds, and ${PICK_CARD}.`,
+    safeWay: ELSEWHERE_SAFE,
+  })
+  expect(of(w.events(), 'merge-held').at(-1)).toMatchObject({ pr: 77, offers: ['o1'], why: ['unclaimed-pick'] })
+  expect(placed(w).at(-1)).toEqual({ why: 'another-repository', outcome: 'unplaced', pr: 77 })
+  // Already merged, or no pull request of that repository: nothing there is under no pass, so it runs.
+  w.tctl.prs['acme/tools#77'] = pr({ number: 77, state: 'MERGED', headRefName: 'faster-sync' })
+  expect(await merge($, w, tools)).toEqual(RAN)
+  w.tctl.prs['acme/tools#77'] = 'GraphQL: Could not resolve to a PullRequest with the number of 77. (repository.pullRequest)'
+  expect(await merge($, w, tools)).toEqual(RAN)
+  expect(of(w.events(), 'merge-hold-unread').at(-1)).toMatchObject({ why: 'gh-failed', pr: '77' })
+  // One GitHub does not give the guard is held, and the same merge is read again.
+  w.tctl.prs['acme/tools#77'] = 'HTTP 502: bad gateway'
+  expect((await merge($, w, tools)).deny).toBe(
+    `${GUARD_HOLDS} merge. It names pull request 77, and GitHub did not give the guard that pull request (HTTP 502: bad gateway), so the guard cannot judge the merge before it runs. It may be built under no pass, and ${PICK_STAKED}. Send the same merge again: the guard reads the pull request again and judges it. Where the same reason comes back, tell Dan what GitHub said.`,
+  )
+  // One whose number the shell fills in names none to read.
+  expect((await merge($, w, 'gh pr merge $PR --squash --repo acme/tools')).deny).toBe(
+    `${GUARD_HOLDS} merge. The guard cannot read which pull request it is of: the pull request it names, $PR, is filled in by the shell. It may be of a pull request under no pass in acme/tools, and ${PICK_STAKED}. Send it again naming the pull request by its number: the guard then judges that pull request.`,
+  )
+  w.tctl.prs['acme/tools#77'] = pr({ number: 77, headRefName: 'faster-sync' })
+  expect((await merge($, w, tools)).deny).toBe(held.deny)
+  // The first way out: the pick is claimed where its job is built, and the merge is held for it no longer.
+  expect((await tool($, CLAIM, { offer: 'o1', path: FILE })).deny).toBeUndefined()
+  expect(await merge($, w, tools)).toEqual(RAN)
+  // The second, under a new pick: the pull request is claimed from a checkout of its repository, and is then held for the result alone.
+  await answered($, w, 'o2', { ...HUNDRED, subject: 'keeping the sync from timing out' })
+  expect((await merge($, w, tools)).deny).toContain('(offer o2, picked just now) with no claim and no dispatch under it')
+  const TOOLS = '/w/tools'
+  w.trees[TOOLS] = onBranch('faster-sync', [], { main: TOOLS, remote: 'git@github.com:acme/tools.git' })
+  expect((await tool($, CLAIM, { offer: 'o2', path: `${TOOLS}/src/sync.ts` })).deny).toBeUndefined()
+  const owed = (await merge($, w, tools)).deny
+  expect(owed).toContain('holding this merge of pull request #77 (faster-sync in tools)')
+  expect(owed).toContain('(offer o2). No result is recorded for it.')
+  expect((await tool($, RESULT, { offer: 'o2', path: `${TOOLS}/src/sync.ts`, ...ONE_TEN })).deny).toBeUndefined()
+  expect(await merge($, w, tools)).toEqual(RAN)
+})
+
+test("#4788: a merge sent through GitHub's API is held exactly as the same merge sent with gh pr merge is, and a call that merges nothing runs", KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  w.tctl.prs['34'] = pr()
+  const named = await merge($, w)
+  expect(named.deny).toContain('No result is recorded for it.')
+  for (const why of [REST_34, "gh's placeholders for the checkout's repository"]) expect([why, (await merge($, w, apiCall(w, why))).deny]).toEqual([why, named.deny])
+  expect(of(w.events(), 'merge-held').at(-1)).toMatchObject({ pr: 34, offers: ['o1'] })
+  expect(w.reached.filter(t => t === 'Bash')).toEqual([])
+  // A call that sends no merge is asked about by nobody.
+  const asked = lookups(w).length
+  for (const why of ['the same address read, not written', 'a change to a pull request that is no merge', 'a GraphQL document that only reads', 'a GraphQL mutation that merges nothing'])
+    expect([why, await merge($, w, apiCall(w, why))]).toEqual([why, RAN])
+  // One whose address names a repository the guard keeps nothing for is judged there, and runs.
+  expect(await merge($, w, apiCall(w, 'the same in another repository, with a leading slash, the method spelled out and a field'))).toEqual(RAN)
+  expect(lookups(w)).toHaveLength(asked)
+  await result($, ONE_TEN)
+  expect(await merge($, w, apiCall(w, REST_34))).toEqual(RAN)
+  expect(of(w.events(), 'merge-passed').at(-1)).toMatchObject({ pr: 34, offers: ['o1'] })
+  expect(letThrough(w)).toEqual([])
+})
+
+test("#4788: a merge sent through GitHub's API that names no pull request by a number the guard can read is held where an open pull request is a job's, in words for what could not be read, and runs where none is", KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  w.tctl.prs['34'] = pr()
+  w.tctl.lists['*'] = [OPEN_34]
+  const behind = '$G api -X PUT repos/sam/app/pulls/34/merge'
+  w.tctl.helper[behind] = UNSURE
+  const each: [string, string, string][] = [
+    [apiCall(w, 'a pull request number the shell fills in'), `${GUARD_HOLDS} merge. The guard cannot read which pull request it is of: the pull request it names, $N, is filled in by the shell. ${OPEN_FOR_JOB} ${PLAIN_WORDS}`, 'unreadable-command'],
+    [apiCall(w, 'a GraphQL document whose mutation merges a pull request'), `${GUARD_HOLDS} merge. The guard cannot read which pull request it is of: ${BY_DOCUMENT}. ${OPEN_FOR_JOB} Send it again ${AS_PR_MERGE}.`, 'api-document'],
+    [
+      apiCall(w, 'a GraphQL document read from a file'),
+      `${GUARD_HOLDS} command. It may run a merge, and the guard cannot read which pull request it would merge: it calls GitHub's API with a GraphQL document the guard cannot read (one sent from a file or as a body, or filled in by the shell). ${OPEN_FOR_JOB} Send it again with the document written out (-f query='...'), or, where it merges a pull request, ${AS_PR_MERGE}, and a command that merges nothing is not held.`,
+      'api-document',
+    ],
+    [
+      apiCall(w, 'a merge of one branch into another whose head the shell fills in'),
+      `${GUARD_HOLDS} merge. The guard cannot read which pull request it is of: it merges one branch into another through GitHub's API, and the branch it merges in is not in its words (its head field is filled in by the shell, or sent from a file or as a body). ${OPEN_FOR_JOB} Send it again with that branch written out (-f head=<branch>): the guard then judges the pull request open from that branch, and a merge of a branch with no open pull request is not held.`,
+      'unreadable-command',
+    ],
+    [
+      apiCall(w, 'a GraphQL document the shell fills in'),
+      `${GUARD_HOLDS} command. It may run a merge, and the guard cannot read which pull request it would merge: it calls GitHub's API with a GraphQL document the guard cannot read (one sent from a file or as a body, or filled in by the shell). ${OPEN_FOR_JOB} Send it again with the document written out (-f query='...'), or, where it merges a pull request, ${AS_PR_MERGE}, and a command that merges nothing is not held.`,
+      'api-document',
+    ],
+    // gh itself filled in by the shell: the words still name a merge address.
+    [behind, `${GUARD_HOLDS} command. It may run a merge, and the guard cannot read which pull request it would merge: ${NOT_IN_WORDS}. ${OPEN_FOR_JOB} ${PLAIN_WORDS}`, 'unreadable-command'],
+  ]
+  for (const [command, said, why] of each) {
+    expect([command, (await merge($, w, command)).deny]).toEqual([command, said])
+    expect([command, of(w.events(), 'merge-held').at(-1)]).toMatchObject([command, { pr: null, offers: ['o1'], why: [why], pulls: [34] }])
+  }
+  expect(w.reached.filter(t => t === 'Bash')).toEqual([])
+  // With no open pull request a job's, nothing any of them could merge is the guard's to hold.
+  w.tctl.lists['*'] = []
+  for (const [command] of each) expect([command, await merge($, w, command)]).toEqual([command, RAN])
+  expect(letThrough(w)).toEqual([])
+})
+
+test('#4788: a merge sent as a GraphQL document is held while this session holds a bigger pick nothing names, and the same merge sent with gh pr merge is then judged', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1', HUNDRED)
+  w.tctl.prs['34'] = pr()
+  expect((await merge($, w, apiCall(w, 'a GraphQL document whose mutation merges a pull request'))).deny).toBe(
+    `${GUARD_HOLDS} merge. The guard cannot read which pull request it is of: ${BY_DOCUMENT}. It may be of a pull request under no pass in any repository, and ${PICK_STAKED}. Send it again ${AS_PR_MERGE}.`,
+  )
+  expect(w.drawn.at(-1)).toMatchObject({ reason: `This merge is held: the guard cannot read which pull request it is of, while ${PICK_CARD}.`, safeWay: "The session sends it again as gh pr merge with the pull request's number." })
+  expect(of(w.events(), 'merge-held').at(-1)).toMatchObject({ pr: null, offers: ['o1'], why: ['api-document'] })
+  expect((await merge($, w)).deny).toBe(HELD_UNCLAIMED)
+})
+
+test('#4788: a merge sent as a GraphQL document whose words never say merge, and hold no word the shell fills in, is held exactly as the document that names a merge is, and runs where no open pull request is a job\'s', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  w.tctl.prs['34'] = pr()
+  w.tctl.lists['*'] = [OPEN_34]
+  const queued = apiCall(w, 'a GraphQL document whose mutation adds a pull request to the merge queue, in words that never say merge')
+  expect([/merge/i.test(queued), /[$`]/.test(queued)]).toEqual([false, false])
+  const named = await merge($, w, apiCall(w, 'a GraphQL document whose mutation merges a pull request'))
+  expect(named.deny).toBe(`${GUARD_HOLDS} merge. The guard cannot read which pull request it is of: ${BY_DOCUMENT}. ${OPEN_FOR_JOB} Send it again ${AS_PR_MERGE}.`)
+  expect((await merge($, w, queued)).deny).toBe(named.deny)
+  expect(of(w.events(), 'merge-held').at(-1)).toMatchObject({ pr: null, offers: ['o1'], why: ['api-document'], pulls: [34] })
+  expect(w.reached.filter(t => t === 'Bash')).toEqual([])
+  w.tctl.lists['*'] = []
+  expect(await merge($, w, queued)).toEqual(RAN)
+  expect(letThrough(w)).toEqual([])
+})
+
+test('#4788: a gh command whose word for what it does is filled in by the shell is held wherever the merge of the pull request it names would be, in that merge\'s words and then saying the guard cannot tell, and runs where that merge would', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  w.tctl.prs['34'] = pr()
+  w.tctl.prs['35'] = pr({ number: 35, headRefName: '15-other-work' })
+  const named = await merge($, w, 'gh pr merge 34')
+  expect(named.deny).toContain('No result is recorded for it.')
+  const filled: [string, string][] = [
+    ['gh pr $ACT 34', '$ACT'],
+    ['gh $SUB merge 34', '$SUB'],
+    ['gh $SUB $ACT 34', '$ACT'],
+  ]
+  for (const [command, word] of filled) expect([command, (await merge($, w, command)).deny]).toEqual([command, `${named.deny} ${MAY_MERGE_NOTE(word)}`])
+  expect(w.drawn.at(-1)).toMatchObject({ reason: expect.stringContaining('This merge of pull request #34 is held'), note: 'The guard cannot tell whether this command is a merge: one of its words is filled in by the shell.' })
+  expect(w.reached.filter(t => t === 'Bash')).toEqual([])
+  // What could be no merge of a job's pull request runs, and nothing is looked up for a command that could be no merge at all.
+  const asked = lookups(w).length
+  for (const command of ['gh issue $ACT 34', 'gh $ARGS', 'gh pr view $PR']) expect([command, await merge($, w, command)]).toEqual([command, RAN])
+  expect(lookups(w)).toHaveLength(asked)
+  // A script or an alias that never says what it does is not read as a command that may merge.
+  const placedSoFar = placed(w).length
+  for (const command of ['./ship.sh 34', 'shipit 34', 'bash tools/land.sh $PR']) expect([command, await merge($, w, command)]).toEqual([command, RAN])
+  expect(lookups(w)).toHaveLength(asked)
+  expect(placed(w)).toHaveLength(placedSoFar)
+  expect(await merge($, w, 'gh pr $ACT 35')).toEqual(RAN)
+  // Behind a word that hides the command, it is held as any command that may merge is.
+  const hidden = 'eval "gh pr $ACT 34"'
+  w.tctl.helper[hidden] = UNSURE
+  w.tctl.lists['*'] = [OPEN_34]
+  expect((await merge($, w, hidden)).deny).toBe(`${GUARD_HOLDS} command. It may run a merge, and the guard cannot read which pull request it would merge: ${NOT_IN_WORDS}. ${OPEN_FOR_JOB} ${PLAIN_WORDS}`)
+  // The step every one of them shares gets it through: the result recorded.
+  await result($, ONE_TEN)
+  for (const [command] of filled) expect([command, await merge($, w, command)]).toEqual([command, RAN])
+  expect(letThrough(w)).toEqual([])
+})
+
+const BRANCH_NOTE = `This command merges the branch ${BRANCH} into another through GitHub's API, and pull request #34 is open from that branch, so it is held as the merge of that pull request is. Merge the pull request itself (gh pr merge 34): once it has merged, or nothing holds its merge, this command runs.`
+
+test("#4788: a merge of one branch into another through GitHub's API is held only where the branch it merges in is the head of a pull request whose merge would be held, as that merge is and naming that pull request, and a merge of any other branch runs", KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  w.tctl.prs['34'] = pr()
+  w.tctl.prs[BRANCH] = pr()
+  w.tctl.lists['*'] = [OPEN_34]
+  const named = await merge($, w)
+  expect(named.deny).toContain('No result is recorded for it.')
+  const job = apiCall(w, 'the REST merge of one branch into another, with no pull request')
+  expect((await merge($, w, job)).deny).toBe(`${named.deny} ${BRANCH_NOTE}`)
+  expect(of(w.events(), 'merge-held').at(-1)).toMatchObject({ pr: 34, offers: ['o1'] })
+  // Main into dev, as the sync job's fallback sends it, while the job's pull request is open: it merges no job's branch.
+  const sync = apiCall(w, "the merge of one long lived branch into another, as a sync job's fallback sends it")
+  expect(await merge($, w, sync)).toEqual(RAN)
+  // A pull request gh answers with that is from another branch is not this merge's.
+  w.tctl.prs['main'] = pr()
+  expect(await merge($, w, sync)).toEqual(RAN)
+  // The pull request of the branch not read is not known to be nobody's.
+  w.tctl.prs[BRANCH] = 'HTTP 502: bad gateway'
+  expect((await merge($, w, job)).deny).toContain(`It is judged as the merge of the pull request open from the branch ${BRANCH}, and GitHub did not give the guard that pull request (HTTP 502: bad gateway)`)
+  w.tctl.prs[BRANCH] = pr()
+  await result($, ONE_TEN)
+  expect(await merge($, w, job)).toEqual(RAN)
+  expect(letThrough(w)).toEqual([])
+})
+
+/** The app on its default branch, and billing checked out beside it with a job under the bigger pick. */
+const withBilling = async ($: T$, on: On) => {
+  const w = treeWorld($, on)
+  w.trees[APP] = onBranch('main')
+  w.trees['/w/billing'] = onBranch(BRANCH, [12], { main: '/w/billing', remote: 'git@github.com:sam/billing.git' })
+  await start($, w)
+  await built($, w, HUNDRED, 'o1', 'Bigger (Recommended)', '/w/billing/src/export.ts')
+  w.tctl.prs['sam/billing#34'] = pr()
+  w.tctl.prs['sam/app#34'] = pr({ headRefName: '9-app-work' })
+  return w
+}
+
+test("#4788: a command the shell fills the program of, whose words send a merge to another repository's address, is held where an open pull request of that repository is a job's, from a checkout the guard keeps nothing for", KIT, async ($, on) => {
+  const w = await withBilling($, on)
+  w.tctl.lists['*'] = [OPEN_34]
+  const behind = '$G api -X PUT repos/sam/billing/pulls/34/merge'
+  w.tctl.helper[behind] = UNSURE
+  const held = (await merge($, w, behind)).deny
+  expect(held).toContain(`${GUARD_HOLDS} command. It may run a merge, and the guard cannot read which pull request it would merge: ${NOT_IN_WORDS}. Pull request #34 (${BRANCH} in billing, built under Dan's pick of the bigger version) is open`)
+  expect(of(w.events(), 'merge-held').at(-1)).toMatchObject({ pr: null, offers: ['o1'], why: ['unreadable-command'], pulls: [34] })
+  expect(placed(w).at(-1)).toEqual({ why: 'unreadable-command', outcome: 'unplaced' })
+  // GH_REPO names the repository of such a command as an address does.
+  const env = 'GH_REPO=sam/billing $G pr merge 34'
+  w.tctl.pipeline[env] = [{ words: ['$G', 'pr', 'merge', '34'], env: ['GH_REPO=sam/billing'] }]
+  w.tctl.helper['$G pr merge 34'] = UNSURE
+  expect((await merge($, w, env)).deny).toBe(held)
+  // The address of a repository the guard keeps nothing for holds nothing.
+  const other = '$G api -X PUT repos/acme/tools/pulls/34/merge'
+  w.tctl.helper[other] = UNSURE
+  expect(await merge($, w, other)).toEqual(RAN)
+  w.tctl.lists['*'] = []
+  expect(await merge($, w, behind)).toEqual(RAN)
+})
+
+test("#4788: a merge run with GH_REPO naming another repository than its folder's is judged in the repository it names, set on the command or earlier in the line, and a repository the command names itself wins", KIT, async ($, on) => {
+  const w = await withBilling($, on)
+  const words = ['gh', 'pr', 'merge', '34', '--squash']
+  const there = (await merge($, w, from(w, '/w/billing', words))).deny
+  expect(there).toContain(`holding this merge of pull request #34 (${BRANCH} in billing)`)
+  expect(there).toContain('No result is recorded for it.')
+  const env = 'GH_REPO=sam/billing gh pr merge 34 --squash'
+  w.tctl.pipeline[env] = [{ words, env: ['GH_REPO=sam/billing'] }]
+  expect((await merge($, w, env)).deny).toBe(there)
+  expect(placed(w).at(-1)).toEqual({ why: 'another-repository', outcome: 'judged' })
+  const exported = 'export GH_REPO=github.com/Sam/Billing; gh pr merge 34 --squash'
+  w.tctl.pipeline[exported] = [{ words: ['export', 'GH_REPO=github.com/Sam/Billing'] }, { words }]
+  expect((await merge($, w, exported)).deny).toBe(there)
+  // gh takes the flag over the setting, so the app's own pull request 34, no job's, runs.
+  const flag = 'GH_REPO=sam/billing gh pr merge 34 --squash --repo sam/app'
+  w.tctl.pipeline[flag] = [{ words: [...words, '--repo', 'sam/app'], env: ['GH_REPO=sam/billing'] }]
+  expect(await merge($, w, flag)).toEqual(RAN)
+  // Sent from billing with the app named, it is the app's.
+  const back = '( cd /w/billing && GH_REPO=sam/app gh pr merge 34 --squash )'
+  w.tctl.pipeline[back] = [{ words, env: ['GH_REPO=sam/app'], folder: '/w/billing' }]
+  expect(await merge($, w, back)).toEqual(RAN)
+  expect((await tool($, RESULT, { offer: 'o1', path: '/w/billing/src/export.ts', ...ONE_TEN })).deny).toBeUndefined()
+  expect(await merge($, w, env)).toEqual(RAN)
+  expect(letThrough(w)).toEqual([])
+})
+
+test("#4788: GH_REPO set after a merge in the line is not read as that merge's repository, so the merge is judged in its folder's repository, and one set before it still is", KIT, async ($, on) => {
+  const w = await withBilling($, on)
+  const words = ['gh', 'pr', 'merge', '34', '--squash']
+  const there = (await merge($, w, from(w, '/w/billing', words))).deny
+  expect(there).toContain(`holding this merge of pull request #34 (${BRANCH} in billing)`)
+  // Sent from billing, the job's own merge is held, whatever the line sets once it has run.
+  const after = '( cd /w/billing && gh pr merge 34 --squash; GH_REPO=sam/app )'
+  w.tctl.pipeline[after] = [{ words, folder: '/w/billing' }, { words: ['GH_REPO=sam/app'], folder: '/w/billing' }]
+  expect((await merge($, w, after)).deny).toBe(there)
+  const exportedAfter = '( cd /w/billing && gh pr merge 34 --squash; export GH_REPO=sam/app )'
+  w.tctl.pipeline[exportedAfter] = [{ words, folder: '/w/billing' }, { words: ['export', 'GH_REPO=sam/app'], folder: '/w/billing' }]
+  expect((await merge($, w, exportedAfter)).deny).toBe(there)
+  // The setting before the merge is the one it runs with, and the one after it changes nothing.
+  const both = 'export GH_REPO=sam/billing; gh pr merge 34 --squash; export GH_REPO=sam/app'
+  w.tctl.pipeline[both] = [{ words: ['export', 'GH_REPO=sam/billing'] }, { words }, { words: ['export', 'GH_REPO=sam/app'] }]
+  expect((await merge($, w, both)).deny).toBe(there)
+  // Sent from the app, its own pull request 34 is no job's, and billing named afterwards does not make it billing's.
+  const appThenBilling = 'gh pr merge 34 --squash; GH_REPO=sam/billing'
+  w.tctl.pipeline[appThenBilling] = [{ words }, { words: ['GH_REPO=sam/billing'] }]
+  expect(await merge($, w, appThenBilling)).toEqual(RAN)
+  // Of two merges in one line, each is judged with the settings that stand before it.
+  const two = 'gh pr merge 34 --squash; export GH_REPO=sam/billing; gh pr merge 34 --squash'
+  w.tctl.pipeline[two] = [{ words }, { words: ['export', 'GH_REPO=sam/billing'] }, { words }]
+  expect((await merge($, w, two)).deny).toBe(there)
+  expect(letThrough(w)).toEqual([])
+})
+
+test("#4788: a merge sent as a GraphQL document is held where an open pull request is a job's whatever repository GH_REPO names, since gh sends a document to none, and GH_REPO still names the repository of a merge address written with gh's placeholders", KIT, async ($, on) => {
+  const w = await withBilling($, on)
+  w.tctl.lists['*'] = [OPEN_34]
+  for (const why of ['a GraphQL document whose mutation merges a pull request', 'a GraphQL document read from a file']) {
+    const plain = (await merge($, w, apiCall(w, why))).deny
+    expect([why, plain]).toEqual([why, expect.stringContaining(`Pull request #34 (${BRANCH} in billing, built under Dan's pick of the bigger version) is open`)])
+    expect([why, (await merge($, w, apiCallIn(w, why, 'acme/tools'))).deny]).toEqual([why, plain])
+    expect([why, (await merge($, w, apiCallIn(w, why, 'acme/tools', true))).deny]).toEqual([why, plain])
+  }
+  expect(w.reached.filter(t => t === 'Bash')).toEqual([])
+  // gh fills the placeholders of a merge address in from GH_REPO, so that merge is billing's, and an address that names its repository is that one's.
+  const there = (await merge($, w, from(w, '/w/billing', ['gh', 'pr', 'merge', '34', '--squash']))).deny
+  expect(there).toContain(`holding this merge of pull request #34 (${BRANCH} in billing)`)
+  expect((await merge($, w, apiCallIn(w, "gh's placeholders for the checkout's repository", 'sam/billing'))).deny).toBe(there)
+  expect(await merge($, w, apiCallIn(w, REST_34, 'sam/billing'))).toEqual(RAN)
+  expect(letThrough(w)).toEqual([])
+})
+
+test('#4788: a merge naming a repository the guard keeps two checkouts of is judged in each, and is held where either holds it', KIT, async ($, on) => {
+  const w = treeWorld($, on)
+  const SECOND = '/w/app2'
+  w.trees[APP] = onBranch('9-app-work', [9])
+  w.trees[SECOND] = onBranch(BRANCH, [12], { main: SECOND })
+  await start($, w)
+  await built($, w, HUNDRED, 'o1', 'As asked')
+  await built($, w, HUNDRED, 'o2', 'Bigger (Recommended)', `${SECOND}/src/export.ts`)
+  w.tctl.prs['34'] = pr()
+  const there = (await merge($, w, from(w, SECOND, ['gh', 'pr', 'merge', '34', '--squash']))).deny
+  expect(there).toContain('No result is recorded for it.')
+  const named = fromOut(w, ['gh', 'pr', 'merge', '34', '--squash', '--repo', 'sam/app'])
+  expect((await merge($, w, named)).deny).toBe(there)
+  expect(placed(w).slice(-2)).toEqual([1, 2].map(() => ({ why: 'another-repository', outcome: 'judged' })))
+  expect((await tool($, RESULT, { offer: 'o2', path: `${SECOND}/src/export.ts`, ...ONE_TEN })).deny).toBeUndefined()
+  expect(await merge($, w, named)).toEqual(RAN)
+})
+
+test('#4788: a gh command that may be a merge is read as one with the repository named between pr and the word the shell fills in, and across a line the shell continues', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  w.tctl.prs['34'] = pr()
+  const named = await merge($, w, 'gh pr merge 34')
+  expect(named.deny).toContain('No result is recorded for it.')
+  expect((await merge($, w, 'gh pr --repo sam/app merge 34')).deny).toBe(named.deny)
+  const continued = 'gh pr \\\n$ACT 34'
+  w.tctl.pipeline[continued] = [{ words: ['gh', 'pr', '$ACT', '34'] }]
+  for (const command of ['gh pr --repo sam/app $ACT 34', 'gh pr -R sam/app $ACT 34', 'gh pr --repo=sam/app $ACT 34', continued])
+    expect([command, (await merge($, w, command)).deny]).toEqual([command, `${named.deny} ${MAY_MERGE_NOTE('$ACT')}`])
+  expect(await merge($, w, 'gh pr --repo sam/app view $PR')).toEqual(RAN)
+  await result($, ONE_TEN)
+  expect(await merge($, w, continued)).toEqual(RAN)
+  expect(letThrough(w)).toEqual([])
 })
 
 // ---- A job that grew ----
@@ -3036,10 +4427,11 @@ test('Dan choosing Roll it back is kept on the result and starts a new job with 
     'Keep it as shipped: nothing more is built for it',
     'Roll it back, two versions first: a new job, nothing rolled back yet',
   ])
-  // The job's own pass ended at its merge, so a change made now has no pass unless his answer wrote one.
+  // The job's own pass ended at its merge, so a change made now has no pass unless his answer wrote one, and is refused.
+  expect(of(w.events(), 'held')).toEqual([])
+  expect((await w.call($, 'Edit', { file_path: FILE, old_string: 'a', new_string: 'b' })).deny).toContain('whose pass has ended')
+  expect(of(w.events(), 'held')).toMatchObject([{ subject: SUBJECT, tool: 'Edit', file: 'src/export.ts', why: 'pass-ended' }])
   expect(of(w.events(), 'would-have-held')).toEqual([])
-  await w.call($, 'Edit', { file_path: FILE, old_string: 'a', new_string: 'b' })
-  expect(of(w.events(), 'would-have-held')).toMatchObject([{ subject: SUBJECT, tool: 'Edit', file: 'src/export.ts' }])
   expect(w.kept('pass:')).toHaveLength(1)
   expect(JSON.stringify(w.kept('pass:'))).toBe(passes)
   await again($, w, 's3')
@@ -3379,8 +4771,9 @@ test('a question the results feature worded is never rewritten under the format 
 type Catch = ($: unknown, e: unknown, next: unknown) => unknown
 const mergeCatch = (): Catch => {
   let caught: Catch | undefined
+  // The hold is the first hook the feature registers on Bash; the one after it only looks once a command has returned.
   const record = (name: string, matcher: unknown) => ({
-    catch: (c: Catch) => void (name === 'tool.call' && (matcher as { tool?: string } | undefined)?.tool === 'Bash' && (caught = c)),
+    catch: (c: Catch) => void (name === 'tool.call' && (matcher as { tool?: string } | undefined)?.tool === 'Bash' && (caught ??= c)),
   })
   resultsFeature(record as never, () => {})
   if (caught === undefined) throw new Error('the results feature registered no catch on the hook that holds a merge')
@@ -3614,6 +5007,26 @@ test('R28: on a Claude Code too old for the guard, a first result is refused in 
   expect(w.errors()).toHaveLength(1)
   expect(of(w.events(), 'too-old')).toHaveLength(1)
   expect(kept(w)).toEqual([])
+})
+
+// A merge is read through the store's versioned read, which a release this old refuses, so its job
+// is reached only where the store keeps a live pass and neither its offer nor its record of claimed
+// jobs: the read of the job's result is then the first to meet the old release.
+test('R28: on a Claude Code too old for the guard, a merge held because its result cannot be read is never told to send the same merge again', KIT, async ($, on) => {
+  const w = await app($, on)
+  w.ctl.release = null
+  await built($, w)
+  w.tctl.prs['34'] = pr()
+  for (const k of Object.keys(w.store)) if (k.startsWith('claimed:') || k.startsWith('offer:')) delete w.store[k]
+  w.ctl.release = OLD_RELEASE
+  const first = await merge($, w)
+  expect(first.deny).toBe(`${HELD_JOB}${TOO_OLD}`)
+  expect(of(w.events(), 'merge-held').at(-1)).toMatchObject({ pr: 34, offers: ['o1'], why: ['result-unread'] })
+  expect(w.drawn.at(-1)).toMatchObject({ reason: `This merge of pull request #34 is held: the guard cannot read the result it keeps for ${SHOWN}.` })
+  expect(JSON.stringify(w.drawn.at(-1))).not.toContain('again')
+  const second = await merge($, w)
+  expect(second.deny).toBe(`${HELD_JOB}${TOLD_BEFORE}`)
+  expect(w.logs.filter(l => l === TOO_OLD)).toHaveLength(1)
 })
 
 test('on a Claude Code new enough, a result the store cannot be read for is still refused with the advice to send it again', KIT, async ($, on) => {

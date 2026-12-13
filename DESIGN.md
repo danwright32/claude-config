@@ -1099,7 +1099,7 @@ that is added both fail until this table is updated.
 | 2 seconds | `SUITE_POLL_INTERVAL=2` | How finely the suite's watchdog notices a run has stopped, and how long the SUITE_SLOW_IN seam pauses in a section | One number rather than two, because these only mean anything relative to each other: the pause exists to keep a run moving faster than the watchdog can call it stopped, and they were two constants three hundred lines apart. Neither deadline is affected, both being read off a clock, so what this sets is the smallest stall the suite can STAGE. Unchanged from the constants it replaces, so a production run polls exactly as it did. The three sections that prove the deadlines set it to a tenth and scale their bounds with it, which took #152 from 35 to 13 seconds of section time measured 2026-08-30, proved by #152 | 2026-08-30 |
 | 0.1 seconds | `SYNC_POLL_INTERVAL=0.1` | How finely claude-sync notices that the hook suite runner it started has ended, and that a held sync lock has been released | Beside a hook suite measured between 220 and 441 seconds, the difference between this and the two seconds it replaces is invisible, and the granularity was never load bearing. It is the whole cost in the test suite, where real pulls run against a stub runner that returns in milliseconds: measured 2026-08-30, a pull noticed such a runner 306ms after it finished against 4,203ms at a four second poll. No deadline moves with it, both being measured against the clock, which had to be made true of the lock's own ceiling in the same change because that one was counting turns of its loop, proved by #205 | 2026-08-30 |
 | 1 nested run | `SUITE_MAX_DEPTH=1` | The suite's own depth allowance | Every place the suite spawns itself is one level down and nothing in it legitimately needs a run nested two deep, proved by #34 | 2026-08-17 |
-| 20 minutes | `SUITE_WALL_DEFAULT=1200` in hooks/lib/suite-deadline.sh, the limit every suite arms with, overridden for one run by `SUITE_WALL_TIMEOUT` | Any suite, started directly or by the runner, is stopped as hung, and everything it started is killed | One number for all of them, derived from the slowest suite that takes it. Measured 2026-09-18 on this Mac: test-run-all-tests.sh, the slowest of those, took 89 seconds alone at load 6 and 70 to 76 seconds with three copies at once at load 25. Re-read 2026-09-19 from the runner's own timings store (~/.cache/claude-config/suite-timings), where the slowest suite armed with this default is test-run-all-tests.sh at 90 seconds and the next is test-subagent-issue-harvest.sh at 62, so every other suite has more headroom still. The worst slowdown on record is 5.6x, the sync suite's 348 seconds idle against 1943 at load 160 to 188 on 2026-08-22, which would put the slowest of these near 500 seconds, so the limit is 13x its idle time and 2.4x that worst case. Before this only one suite had a bound at all, and 152 copies of that one were found at zero CPU the day it was measured, the oldest seven hours old. tests/test-claude-sync.sh is the one suite that does NOT take this default: it legitimately runs for 1943 seconds under load, so it arms at its own `SUITE_TIMEOUT` plus 60 seconds, which is 30 of its watchdog's 2 second polls, so the watchdog that can name the section it stopped in is always the one that speaks at the ceiling, proved by #444 | 2026-09-19 |
+| 20 minutes | `SUITE_WALL_DEFAULT=1200` in hooks/lib/suite-deadline.sh, the limit every suite arms with, overridden for one run by `SUITE_WALL_TIMEOUT` and multiplied for one run by `SUITE_WALL_SCALE` (2 in the nightly run at a shifted clock) | Any suite, started directly or by the runner, is stopped as hung, and everything it started is killed | One number for all of them, derived from the slowest suite that takes it. Measured 2026-09-18 on this Mac: test-run-all-tests.sh, the slowest of those, took 89 seconds alone at load 6 and 70 to 76 seconds with three copies at once at load 25. Re-read 2026-09-19 from the runner's own timings store (~/.cache/claude-config/suite-timings), where the slowest suite armed with this default is test-run-all-tests.sh at 90 seconds and the next is test-subagent-issue-harvest.sh at 62, so every other suite has more headroom still. The worst slowdown on record is 5.6x, the sync suite's 348 seconds idle against 1943 at load 160 to 188 on 2026-08-22, which would put the slowest of these near 500 seconds, so the limit is 13x its idle time and 2.4x that worst case. Before this only one suite had a bound at all, and 152 copies of that one were found at zero CPU the day it was measured, the oldest seven hours old. tests/test-claude-sync.sh is the one suite that does NOT take this default: it legitimately runs for 1943 seconds under load, so it arms at its own `SUITE_TIMEOUT` plus 60 seconds, which is 30 of its watchdog's 2 second polls, so the watchdog that can name the section it stopped in is always the one that speaks at the ceiling, proved by #444 | 2026-09-19 |
 | 5 syncs | `SYNC_MOD_CHECK_TIMEOUTS_TO_NOTIFY=5` | A mod whose `claude plugin validate` was stopped at `SYNC_CLAUDE_CHECK_TIMEOUT` on this many syncs in a row notifies, once per run of them; fewer are said as could not check in the output and in status, and notify nobody | Read from this Mac's whole sync log on 2026-11-26 (2.7 MB, 2026-09-09 to 2026-11-26): 677 runs in which the mod check ran (an apply, or a logged time out), 41 of them with a time out, which formed 43 runs of time outs for one mod: 33 of one sync, 9 of two, and one of four (mod-kit, 6:40 PM to 8:14 PM ET on 2026-11-25, at a load average near 60). 5 is the smallest number none of them reached, so not one measured slow answer would have notified, while a check that never finishes is heard after five syncs that check: the run of four took an hour and a half on a busy evening, and the log averages about nine such syncs a day. The count only grows on syncs that check, so a quiet day stretches it, which is the price of not notifying on load, proved by #3759 | 2026-11-26 |
 | 30 seconds | `SYNC_CLAUDE_CHECK_TIMEOUT=30` | One `claude plugin list` or `claude plugin validate` asked about the mods is stopped, and the pull says the mods could not be checked | Measured 2026-10-03 on this Mac, three runs each: `plugin list --json` took 0.37 to 0.40 seconds and `plugin validate` 0.31 to 0.44, so this is about 70x the slowest. The check runs under the sync lock on the watcher's and the timer's path, so the cost of waiting too long is every sync behind a hung claude (a login prompt, a self update), while a slow first launch still fits inside it, proved by #606 | 2026-10-03 |
 | 30 seconds | `SYNC_SCRATCH_DU_TIMEOUT=30` | A `du` sizing abandoned scratch is stopped and the size is reported as not known | Measured 2026-09-18 on this Mac: one `du` over 792 flat scratch items holding 950 MB in 12,124 entries took 0.2 seconds, so this is 150x that, and the 1,139 items and 1.4 GB the pile left would be under a second at the same rate. A `du` still going at 30 seconds is reading a tree something is writing, and the four found that day had run 23 to 51 minutes, proved by #444 | 2026-09-18 |
@@ -1478,6 +1478,14 @@ never overwrites that copy, because every later copy would be one of ours; it si
 `~/.claude` on purpose, since a backup there is mirrored into the public repo. With rtk not
 installed the pull says so and changes nothing, and verify does not count it as a difference,
 because nothing on that Mac is rewritten at all.
+
+The file is not installed into `~/.claude`, by decision: a copy there would be the list's second home.
+So the hook suite reads it only in a checkout, and run installed it asks rtk for the list through
+`rtk config`, with the hook's own reading of that output, and says those checks were unmeasured when
+there is no rtk or no list (claude-config#4827). Until then the suite read
+`"$DIR/../rtk-exclude-commands.txt"`, which exists only in a checkout, and the hook check after
+every pull on the work MacBook failed 16 of 255. `tools/test-repo-only-reads.sh` now fails a hook,
+test or mod under `payload/` that reads a file only a checkout has.
 
 The lists are compared as sets, since rtk asks only whether a command is listed. `claude-sync status`
 names a Mac whose list differs with both lists and `claude-sync pull` as the remedy, and `verify`
@@ -2263,6 +2271,44 @@ prose. The domain rule tries every way of putting one or two hyphens back into t
 hashes, so the login is never written down. `tests/test-work-names-tree.sh` reads the real block,
 printing only its count, so an edit to CLAUDE.md that breaks it fails a suite before it is
 installed rather than refusing every public write on both Macs.
+
+Whose list a Mac's own file is (#4852). Since #4845 each Mac keeps a `projects.local.txt`, and the
+personal MacBook's lists that Mac's own projects, this repository among them. `work_mac_projects`
+read whichever file was beside the CLAUDE.md as the work MacBook's, so on the personal MacBook the
+gate took this repository's own name for a work name and refused every post to it, with the name
+only in `--repo`. The file now says which Mac it lists, on a line `Mac: <short hostname>`:
+`lib/write-project-list-local.sh` writes it, and adds it above everything an older file held, with
+nothing else changed. `check-project-list.sh` never writes it: a check that rewrote the file it
+inspects would be run by somebody only looking, so it reads a file with no line as this Mac's own,
+checks its entries and says the writer adds the line. The scanner reads a file's entries as
+work names only where that line names the work MacBook. A file naming another Mac, or whose lines
+do not name one Mac, is not read on any Mac, and the check gives it its own exit code. A file with
+no line was written before the line existed, on the Mac it is on, since the sync never carries it.
+So it is the one case judged by the Mac the scanner runs on, asked of `lib/this-mac.sh`: on the
+work MacBook it is read, and anywhere else, or where the name cannot be read, it is not. Without
+that, the work MacBook would pass the names only its file holds from the day this is installed
+until somebody ran the writer there. The two readers of the line, `pl_list_mac` for the check and
+the writer and `list_mac` for the scanner, are held to one answer by the case "both readers of the
+Mac line say" in `test-write-project-list-local.sh`, for the shapes it lists. The scanner says on
+stderr which of these it did. `WORK_NAMES_HOST` sets that Mac for a suite and is believed only under
+`HOOK_TESTS_RUNNING=1`, so no case depends on the Mac it runs on. Two names the
+work MacBook's file gives are still not work names: a project the public CLAUDE.md lists under
+another Mac, which is public already, and the repository a gh call posts to (`posting_to`), since
+that Mac's list holds a checkout of this repository. Only a name that list alone gave is left out,
+so neither lets through a name that the hashes, the work repository list, the registry or the work
+MacBook's block in the public file holds; the hashes and the work repository list each have a
+check of that in `test-work-names-publish.sh`. `lib/posted-text-scan.py` applies the same
+`posting_to` to the repository it scans, since text already posted there names it
+(`test-posted-text-scan.sh`). The message checks do too: `--work-repos` takes the repository the
+messages belong to as `--posted-to`, which `check-work-names-merge.sh` hands it from the pull
+request's own address and `lib/work-names-messages.sh` from the last part of the checkout's origin
+(the name alone, since the address can hold a credential). With none handed in nothing is left
+out (`test-work-names.sh`, `test-check-work-names-merge.sh`). So every reader of the work
+MacBook's own list asks one rule about the repository its text belongs to. The writer refuses on a
+Mac whose
+projects the public CLAUDE.md lists today, which keeps no file of its own. The guard on gh does not
+print the scanner's sentence: its error output belongs to the calling script, which may capture it
+with gh's answer.
 
 GitHub writes made inside a script (#2183). On 2026-11-03 a scrub made 239 GitHub edits as gh calls
 inside a Python script, and the gate judged none of them: a PreToolUse hook sees the Bash command,
@@ -3608,6 +3654,26 @@ own ledger to show it judged the push that delivered the base's head, with no ov
 base's commits. Every doubt falls to the default branch, the range both gates read before. Findings
 are not waived by where they point: matching a finding against the base's own review would be an
 exemption list keyed on a model's wording, and was left for a decision rather than built.
+
+Since claude-config#4555 the test gate also starts after the last commit of the range it passed on
+an earlier push of the same branch, from a record of its own (`pc__passed_start` and
+`pc_passed_record` in `lib/push-changes.sh`). Three choices in it were weighed. The record is for
+the commit a passed push ENDED at, not one entry for each commit: the gate judges a push's commits
+together, a source commit's test is often in a later commit, and a per commit record would let a
+branch rewritten to drop the test commit through on the source commit's old pass. The key is the
+commit's tree and parents and not its diff: a diff hash survives a rebase, and a rebased commit
+sits on other code than the gate read it beside. And the ledger was not reused, though it already
+holds HEAD and tree for every push: it has no branch and no start of the judged range, and it is
+kept for ever where this record must expire. Like the stacked start, the
+move is only forward and every doubt judges again.
+
+A review of the first build found two ways the record let through what the gate refused or would
+have judged before, and both were closed by not relying on the record rather than by a new check.
+A judge's pass over code larger than a reading holds covers only the part it was shown, so it is
+not recorded (`allow` in the gate). And a later commit that changes or removes test lines undoes
+the reliance on every pass before it (`pc__passed_tests_changed`): judging that commit alone was
+weighed and set aside, because the gate has no verdict for a push with no source and would need
+one that reads old source beside new tests, which is the whole range judged again by another name.
 
 Since claude-config#3901 the two judge gates print a note under the commit subjects saying how to
 read them, and still list every subject they listed before. The fault was a judge naming a change from the subject of
@@ -5246,9 +5312,11 @@ lists. How it works is in README, "Pull requests a session left open". The decis
   readings stay on the ask side because they are not plainly ready. No check reported at all is
   not every check green, since a repository whose checks stopped reads the same. A conflict GitHub
   has not worked out is read once more and, still unanswered, is not read as none. And a
-  description that says the pull request waits on Dan's sign off is taken at its word: that is
-  the author saying it is not ready, not the helper judging its changes, and 26 of the 51 real
-  ones say so. Measured on this repository on 2026-12-08 under this rule: 51 old, 7 merge, 44 ask
+  description that mentions Dan's sign off holds the pull request for him: that is the author
+  saying it is not ready, not the helper judging its changes, and 26 of the 51 real ones say so.
+  Prose cannot be read reliably as a sign off given rather than one still to come, so only a line
+  of its own that records it, `Dan's sign off: given on 2026-12-09`, clears a mention, and only
+  its own (#4718). Measured on this repository on 2026-12-08 under this rule: 51 old, 7 merge, 44 ask
   (26 sign off in the description, 9 a check that did not pass, 8 a conflict, 1 draft), 0 to ask
   about closing. The merge itself is `check <n> && merge-when-ready.sh <n>`, so a pull request
   that is no longer ready when it is read again is not merged, and the watcher hands the merge to
@@ -5326,6 +5394,62 @@ lists. How it works is in README, "Pull requests a session left open". The decis
   the address is read, which also lets such a GitHub origin be counted as its repository, and
   the reason says only that the origin could not be read as a GitHub repository.
 
+## A push waits for its own review and scanners, up to ten minutes (#4359)
+
+A push that arrived before the session's own lessons review or whole tree scanners had finished was
+refused with nothing found, and sent again through every gate: 95 of 405 refused foreground pushes
+in one Mac's session records for the 7 days to 2026-12-03 (39 for the review, 56 for the scanners),
+207 minutes inside them before the refusal came. Now the push waits and goes through once they
+finish clean. Anything found is refused as before.
+
+- **The ceiling is ten minutes, and one limit rule was lifted for it.** Both are Dan's answers of
+  2026-12-09 to the issue's open questions: 10 minutes over 5, and #3662's rule that no budget or
+  limit of the scanners gate is raised is lifted for this wait.
+- **Each gate's numbers, in seconds, with the margins it had before (settings, not measured).** `pr-review-push-gate.sh`:
+  the wait 600 (was 100), the time for waits 620, the stop 630, the registered limit 650 (was 150).
+  `scanners-before-push.sh`: the budget 600 (was 140), the hard stop 620, the registered limit 640
+  (was 180). The stop stays 20 seconds inside the limit in both, for the time before the gate's
+  own clock starts, and each gate's suite holds its numbers against `settings.hooks.json`.
+- **Out of time has words of its own.** Every refusal of these two gates for time opens by saying
+  it is out of time and not a finding, so nobody goes looking for something to fix where nothing
+  was read: the wait's ceiling, each gate's hard stop, and the scanners gate's wait for this Mac's
+  turn at the scan. A stop that came just as the run ended, with the run's answer lost, keeps its
+  own words, because that run may have refused for a reason of its own. The review before pull
+  request gate shares the library and keeps its words too: it is no push wait.
+- **Nothing is written while a gate waits (measured 2026-12-09).** The first build wrote a line to
+  the gate's standard error every 30 seconds with the time gone, and it was taken out. One headless
+  run of Claude Code 2.1.340, whose only hook was a throwaway PreToolUse hook that wrote a line,
+  waited 15 seconds, wrote a second and exited 2, called that hook twice. Both times Claude Code
+  read the first line as it was written and passed it to a client asking for hook events (0.97 and
+  0.98 seconds after it was written, 14 seconds before the hook ended), and both times the refusal
+  handed to the session was every line the hook had written, in order. So a ten minute wait would
+  have put about 20 lines about time in front of "Out of time, and not a finding", or in front of a
+  finding. What the terminal draws for a person while a hook runs was not measured: a headless run
+  has no screen. What a person sees while a gate waits is therefore the registration's status
+  message, which names the ten minutes. No count of the time gone is shown: the one route a hook
+  has for it, its standard error, is the route that ends up in front of the refusal.
+- **A gate killed outright does not leave its run going (the numbers are settings, not measured).** Each gate's stop timer slept to the stop
+  before it looked for its gate, so a gate killed with a signal it cannot act on left its run to
+  poll on to the end of its waits, in the scanners gate holding this Mac's turn at the scan for up
+  to 600 seconds. Now the timer looks for its gate four times a second, and once the gate has gone
+  it ends the run the way the stop does and ends itself. In the review gate that is the run's
+  shell killed and a hangup to its group, so a review started under nohup goes on; in the scanners
+  gate it is the run's group killed, and a scanner in a session of its own goes on. Scanners such
+  a gate had started without a key are not stopped by the timer. Since #4809 each one is recorded
+  in the gate's state folder under a run key naming the gate run (its pid and start time), and the
+  next push stops those whose gate run has gone before it starts its own.
+- **What the longer wait costs (the limits are settings, not measured).** A foreground push blocks for longer. A scanner that fails beside
+  one still running is said when the slow one finishes or the budget ends, which was 140 seconds at
+  most and is now ten minutes at most. Ending the wait early on a failure was left out: which exit
+  codes are failures is decided in the read back, after lock refusals are retried.
+- **Not verified by the builder.** `test-gate-budget.sh` was seen to fail before each change to
+  the library and pass after it, on 2026-12-09: 3 rows failed for the timer that looks for its gate
+  (48 passed), and all 51 pass now. The rows this change added to `test-pr-review-push.sh` and
+  `test-scanners-before-push.sh`, the scanners gate's own row for a gate killed outright included,
+  were not run by the builder: two hooks refused a builder subagent running either suite, one
+  reading the first suite's fixture Swift files as a screen change and one reading the second
+  suite's fixture pushes as pushes it could not place. CI runs both.
+
 ## The two review gates end their own run before Claude Code's limit does (#4715)
 
 On 2026-12-08 `review-before-pr-gate.sh` was ended twice at the 60 seconds its registration allows,
@@ -5336,9 +5460,10 @@ and its run time is the Mac's. `pr-review-push-gate.sh` waits by design (150 sec
 wait of 100 inside it), so the same load takes it past its limit the same way.
 
 - **Out of time is still a refusal, now with a reason.** Each gate keeps three numbers counted from
-  its own start, set in each gate as `GB_BUDGET=40` and `GB_BUDGET=120` for what its waits may use,
-  `GB_STOP=45` and `GB_STOP=130` for the stop, and `GB_LIMIT=60` and `GB_LIMIT=150` for the
-  registered limit, which a suite row reads out of `settings.hooks.json` and holds
+  its own start, set in each gate as `GB_BUDGET=40` and `GB_BUDGET=620` for what its waits may use,
+  `GB_STOP=45` and `GB_STOP=630` for the stop, and `GB_LIMIT=60` and `GB_LIMIT=650` for the
+  registered limit (the push gate's were 120, 130 and 150 until #4359, above), which a suite row
+  reads out of `settings.hooks.json` and holds
   the gate's number to. At the stop the gate refuses in its own words: the step it was in, how
   long it had run, and what to do next. Neither gate lets the call through. Whether a gate that
   ran out of time should pass with a note is the issue's first open question and Dan's decision,
@@ -5396,7 +5521,7 @@ wait of 100 inside it), so the same load takes it past its limit the same way.
   or never stopped, kept every gate row green. `test-gate-budget.sh` drives the library with a
   stand in for a gate: once with the shell's clock (`SECONDS`) set past the stop before the run
   starts, where the stop is due at once, and once across two real seconds, the only case that
-  waits on time and the only one that runs the timer's sleep. Both fail on a copy whose stop is
+  waits on time and the only one that runs the timer's wait to its moment. Both fail on a copy whose stop is
   far off, and the first on a copy that counts from the run's start (`GATE_BUDGET_UNDER_TEST`
   names the copy).
 
@@ -5411,3 +5536,373 @@ held step. Where the 100 seconds of 2026-12-08 went (the gate's own work or a lo
 session's hook held) is the issue's second open question and is still open; the step named in the
 next such refusal is the first reading of it. The scanner gate keeps its own copy of the stop, and
 no other blocking gate has one: moving them onto the library is a wider change that waits on Dan.
+
+## The merge line starts from a recorded baseline: what phase 0 measured (#4769)
+
+Phase 0 of the merge line (#4769, merged as #4799) built the measuring: the merge helper writes a
+timing record for each run, `tools/merge-gap-report.sh` splits each gap between merges into its
+parts, and `merge-ahead.sh price` prices billed CI minutes per merged pull request. This entry
+records what that measuring read when it was run, and what each reading decided, so phase 5
+(#4773) is judged against figures that are written down. The figures are in three places:
+this repository's own numbers (posted on #4769 on 2026-12-09), the work MacBook's merge gap
+baseline (posted on #4769 on 2026-12-10, the comment is the full record), and the work MacBook's
+settle wait count (recorded on #4834). The work repositories are named A to M as the comment
+names them, never by their real names, and a letter here is the same repository in every table
+below but is not matched to any letter in another record.
+
+- **This repository, 231 merges over the 10 days to 2026-12-09.** The median wait from a pull
+  request being ready to its merge was 43 and 55 minutes in the first two windows, and 28 and 26
+  minutes after CI was shortened (#4355). Of that, CI is about 9.5 minutes, the time after CI
+  about 7 minutes and the time before the merged head's run about 6 minutes; the runner queue is
+  2 to 3 seconds. A settle wait followed a turn taken back after losing it in 1 of 81 cases, and
+  followed a turn taken from the line in 26 of 81. The squash tree equalled the merged head's tree
+  in 229 of 231 merges. The estimated floor with a tree built ahead is about 10 minutes per merge
+  on its real head, plus what remains of the time before the run (an estimate, not a measurement).
+- **What it decided.** Dan decided the phase 0 gate on 2026-12-09: build phase 1 (#4770) only.
+  The depth 2 line (#4771 to #4774) waits for the work MacBook's numbers below and the spend limit
+  they set. The second figure above, a settle wait after a turn taken from the line, is where
+  phase 1's own merge settle skip acts.
+- **The work MacBook's baseline, read only, 2026-12-10.** The merged pull requests in the last 60
+  days came to about 4,600 across the repositories that Mac's helper merges in, over the report's
+  2,000 limit, so the fetch and the report used a window of 30 days in 4 windows of 7.5 days,
+  covering Nov 10 5:07 AM ET to Dec 10 5:07 AM ET. A "waiting" pull request counts from when it
+  was opened, so every busy gap (2 or more waiting) and its median is an upper bound. Price per
+  merged pull request is billed minutes over whole prices only, and is the R4 baseline.
+- **Pricing was not complete, and the record says where.** The fetch ran 9 times, once more after
+  each hourly GitHub rate limit reset, and the last 7 runs each left the same repositories with
+  something unpriced. At the end that was 3 pull requests whose run jobs GitHub answered with a
+  server error (HTTP 502), and 10 left out as priced while a run was still going. In the windows
+  that had any, jobs priced on a guess were 1,367 in repository F's third window, 2,719 in
+  repository M's third, 63 in repository H's third and 21 in repository L's third, so those
+  windows' price figures lean on the guess more than the rest.
+
+Median busy gap and median billed minutes per merged pull request, by window, for the
+repositories that had a busy gap. Both are the report's own spread lines, over the windows that
+had one. Repositories B, E, G, J and L had no busy gap in any window and are left out of the
+table; their merges and prices are in the comment.
+
+| Repository | Merges in each of the 4 windows | Median busy gap, range over windows | Billed minutes per merged pull request, median of each window, range | Read over |
+| --- | --- | --- | --- | --- |
+| A | 284, 180, 168, 199 | 15m 18s to 36m 48s | 97.5 to 303 | 2026-11-10 to 2026-12-10 |
+| C | 3, 6, 2, 1 | 19m 51s (1 window) | 0 to 5 | 2026-11-10 to 2026-12-10 |
+| D | 18, 13, 4, 10 | 11m 06s to 2281m 30s (3 windows) | 0 to 15 | 2026-11-10 to 2026-12-10 |
+| F | 143, 95, 63, 223 | 16m 38s to 46m 25s | 142 to 243 | 2026-11-10 to 2026-12-10 |
+| H | 5, 18, 21, 11 | 14m 15s to 130m 01s (3 windows) | 14 to 27 | 2026-11-10 to 2026-12-10 |
+| I | 1, 1, 3, 62 | 21m 43s (1 window) | 22 to 72 | 2026-11-10 to 2026-12-10 |
+| K | 104, 20, 3, 3 | 43m 49s to 3019m 54s | 59 to 97 | 2026-11-10 to 2026-12-10 |
+| M | 136, 81, 116, 126 | 14m 33s to 27m 03s | 95 to 150 | 2026-11-10 to 2026-12-10 |
+
+- **Where a busy gap goes, in the four repositories with the most merges, 2026-11-10 to 2026-12-10.** The median runner
+  queue is 2 to 3 seconds in every window except repository F's third (6m 24s) and repository M's
+  third (5m 04s). CI is the largest measured part of a busy gap: repository A 9m 42s to 22m 19s,
+  F 6m 31s to 15m 50s, M 9m 35s to 12m 21s, K 25m 46s to 41m 17s, by window. The time before the
+  merged head's run reaches 7m 22s in A's fourth window and 19m 20s in F's first. The squash tree
+  equalled the merged head's tree in 196 of 199 merges in A's fourth window, 205 of 223 in F's
+  fourth and 124 of 126 in M's fourth. Main went red after the merged head had passed in
+  29 of the 198 merges read in A's fourth window and 11 of 63 in F's third; in the others it was 0
+  to 4 in a window.
+- **What it decided: the spend limit.** For one of the two work repositories, Dan set the spending
+  brake level on 2026-12-09 at 353 billed CI minutes per merged pull request, the highest whole
+  UTC day before the line (recorded on #4772, where the brake is built). Its average over
+  2026-12-07 to 2026-12-09 is 315.43, with days from 286 to 353, priced with `merge-ahead.sh
+  price --source billing`. The brake level is the highest single day, so it sits above that
+  repository's average by design.
+- **The jobs price matched GitHub's bill where it was checked (on #4799, merged 2026-12-09).** On one day for two
+  private repositories the jobs source gave 37 of 37 minutes and 667 of 667 over 90 jobs.
+- **Settle waits: 37 in 247 helper runs, 165 minutes in all (recorded on #4834, filed 2026-12-10).** The work
+  MacBook's count of the merge helper's waits for the base to settle, which is the wait phase 1's
+  skip of its own merges would remove: 37 waits in 247 runs is about 15 percent, averaging under 5
+  minutes a wait. The note that relayed the count also said fewer than 1 in 10 runs waited, which
+  those two figures do not bear out, one more reason to measure again as below. It decided that
+  `settle-exempt` does not matter enough to build, so it was left out of phase 1 (#4829), as phase
+  1 had planned: "built only if Phase 0 shows it matters". The comment on #4769 also holds that
+  Mac's kept output counted per repository (runs, settle waits, and what followed them), with
+  repository letters ordered by runs and not matched to the report's. Its totals differ from the
+  37 waits and 247 runs, and the two counts were not reconciled before this record was written, so
+  re-measure before building `settle-exempt` on either.
+- **Not measured, so not claimed.** The time the timing record adds to the merge helper's suites
+  was not measured on a quiet machine, and phase 0's full `run-all-tests.sh` first ran in CI. How
+  far the jobs priced on a guess, and the 3 and 10 left out, move each window's price was not
+  measured.
+- **Phase 5 reads these figures.** After 50 merges per repository the gap report is run against
+  this baseline with its spread (#4773), so a change is judged against the range across windows,
+  not one window. A repository with merges in only one or two windows (B, E, G and J here) has
+  too few windows for a spread to compare with.
+
+## The merge helper updates or reruns past a red only when the pull request did not cause it (#4777)
+
+`merge-when-ready.sh` stops on a behind head whose run already has a failed job (#4604), because
+an update cancels that run and spends a new one before the same red shows. That stop also caught
+reds no commit on the branch could fix. Counted from this Mac's merge logs on 2026-12-10, 3 of the
+5 such stops between Dec 9 6:11 PM ET and Dec 10 2:55 PM ET were suites the pull request did not
+touch, with main green (#4792, #4797 and #4801, all the drafts gate's timing case), and #4303 on the
+work MacBook was a fourth; each needed `gh pr update-branch` by hand.
+
+- **The suite comes from a note, never the log.** The runner writes one annotation on a red CI job,
+  titled `Suites failed`, one entry a line: each failed suite, FLAKY where its recheck passed, and
+  anything else that made the run red under a name of its own. The fan in, red only because a part
+  failed, carries `Suites failed in another job`. Both titles and the line format have one home,
+  `lib/suites-failed-note.sh`, which the runner writes through and the helper reads through, and
+  `tests/test-ci-workflow.sh` holds the workflow's copy of the second title equal to it. A log's
+  wording changes with the runner; an annotation is read through the same call the helper already
+  makes for what the checks did not test.
+- **Every condition must hold, and anything unread is no.** Every failed job failed (not timed out,
+  not failed to start), has exactly one failed step, and carries a note; the run's latest attempt
+  has no job timed out, and no job canceled for any reason but the one below; every note names
+  only suites; main's latest finished run of the workflow passed (a canceled or skipped run is
+  passed over); the pull request touches none of the suites, by the same rule the untested step
+  uses (`lib/touched-suites.sh`) against the head's tree; and every file it changes or deletes is
+  one a suite could name. A file the rule gives no key, such as `DESIGN.md` beside
+  `payload/skills/production-ready/DESIGN.md`, leaves what the change touches unread, so it stops.
+  Main is judged by its run's conclusion rather than suite by suite, so a main red in some other
+  suite stops too: stricter than needed, and the reading is one call.
+- **A canceled job.** A job canceled because a newer run of its concurrency group superseded it is
+  not a stop. Dan chose this on 2026-12-10 at 9:43 PM ET, answering whether such a cancel should
+  count as not blocking: "Yes, concurrency cancels only". It is told apart by GitHub's own note on the job,
+  `Canceling since a higher priority waiting request for <group> exists`, as on #4797's run
+  48456930467, never by how long it ran. Any other cancel stops, and so does one whose notes also
+  say it exceeded its maximum execution time.
+- **A timed out job.** A reviewer noted that a job reaching its time limit may report CANCELLED
+  rather than TIMED_OUT. No job in the last 99 finished tests runs reached its limit (read on
+  2026-12-10), so this was not measured, and settling it needs a deliberately timed out probe
+  run, which was not started. The rule does not depend on the answer: TIMED_OUT stops, and so
+  does a canceled job without the superseded note or with a time limit note.
+- **One update and one rerun per pull request, at most.** A red misread as untouched costs a run
+  for each pass. So a pull request gets one update past such a red and one rerun of its failed
+  jobs (`gh run rerun --failed`), and then stops as before. Each pass is recorded before it is
+  sent, under `~/.claude/state/merge-untouched/<owner>/<repo>/<pr>`, where a restart or a later
+  run of the helper reads it, and a record that cannot be read or written is no pass. That record
+  is this Mac's own, never synced, so a helper on the other Mac has passes of its own. A rerun is
+  also refused unless GitHub, read just before it, shows the run finished on its first attempt,
+  which a helper on either Mac reads alike. A red that comes back is left to
+  `block-red-merge.sh`, which stops it as before. The rerun can turn an intermittent real failure
+  green; the FLAKY mark and the record below keep it visible.
+- **Its own file.** The rule and its passes live in `lib/merge-untouched-red.sh`, which the helper
+  sources. The command reader leaves a script over `SCRIPT_MAX_BYTES` (256 KiB,
+  `lib/shell-words.py`) unread, and a script that runs a helper it cannot read is not seen to
+  merge, so `test-merge-helper-sources.sh` holds the helper under that size.
+- **Counted.** Each update or rerun past such a red is a line in the run's merge timings record
+  (`untouched_red`: kind, time, head, runs and suites with their FLAKY marks).
+- **What it cannot see.** A suite that reaches changed code without naming it reads as untouched,
+  as it does for the untested step. The cost is bounded by the passes above: at most two extra
+  runs per pull request on each Mac whose helper takes it (the update's and the rerun's) before it
+  stops, and the merge still needs green.
+
+## The merge line tests one pull request ahead, and only the line's own runs are stood on (#4772)
+
+Phase 4 of the merge line builds the ahead test at depth 2: while one pull request holds the turn,
+the helper next behind it tests its own pull request on top of the holder's on top of main, so when
+the holder merges and the next one is updated, its real run finds its tree already passed. What was
+decided, and why:
+
+- **Only the run next behind the holder, only for the merging account's own pull request.** An
+  update dismisses a teammate's approval, so time saved on someone else's pull request could not
+  land, and two helpers both building ahead would spend twice for one saving.
+- **Built on GitHub, ledger first.** No checkout is made. A ledger entry is written before each
+  write it records (the branch, the merge, the dispatch), and the tree's hash covers main's tip, the
+  ordered pull requests and heads and the workflows, so any step can run again and arrive at the
+  same branch. The tested commit has exactly two parents, the holder's head then the waiting head,
+  no ref outside `merge-line/` is written, and no run is started on a pull request's head.
+- **It starts as soon as the holder's head holds main's tip, in parallel with the holder's own
+  run**, not once that run is green: the holder writes a hint beside its ticket when its head is
+  current, and the waiting helper ticks at once on it, besides its look at GitHub every ten minutes.
+  The plan's two minute look for the next in line was not built; the hint gives the same start
+  without the extra reads.
+- **A red ahead run is reported only in the helper's status line and the issue spool** (#4772):
+  never in a pull request comment, which teammates would read as their change failing
+  when the fault may be in either pull request. The waiting pull request keeps its place, and its
+  own run decides.
+- **A push to main may stand on the ahead run** (#4772): after a hit, the pull request's
+  own run stood on the ahead run and uploaded no record of its own, so without this every merged
+  hit would run in full on main and spend what the hit saved. One hop and never two (a run that
+  itself reused is never stood on), and only a run an account in main's switch started, and never
+  ran again, on a `merge-line/` branch.
+- **An ahead run is stood on only when it was built on the standing run's base** (#5018). A run by
+  hand has no pull request base, so the step that runs each changed suite section alone read its
+  change from its commit's first parent. The helper therefore asks for a merge of exactly two
+  parents whose first parent holds the tree of the base of the run that would stand on it, the
+  one that run's own such step would read (`REUSE_BASE`). Trees are compared, never commits: the
+  line builds on the head of the pull request holding the turn, and main after its squash holds
+  the same tree under another commit. The base is the event's, not the first parent of the merge
+  GitHub tested, so a pull request whose head is behind main is handed an older commit of main
+  and runs in full: the careful side, and never the line's own case, which follows an update.
+- **The brake is net, per merge, from this Mac's ledger.** It judges the line's own cost (its ahead
+  runs and any full push after a hit, less what real runs skipped) per merged pull request against
+  a tolerance, 0 unless the switch says, never total CI spend. **Open:** the level Dan set on
+  2026-12-09, 353 billed CI minutes per merged pull request (above), is a total spend level for
+  one work repository and is not yet restated as a net tolerance per runner type, as Dan's comment
+  on #4772 asks; until it is, the brake trips on any net spend. A ledger or merge record it cannot
+  read, or a run whose price could not be read, keeps the line off and is said and noted, never
+  counted as nothing spent; a price not taken yet is no fault.
+- **A repository's switch can turn the brake off, and only by saying so** (#5018, Dan on
+  2026-12-12: "Add an off setting in stage two"). In a public repository every run prices at
+  nothing, so the brake could never trip there and could only hold the line on a run it failed
+  to price. `"brake": "off"` skips the judgment and a brake already standing; any other value in
+  its place is a malformed switch that starts nothing, so a misspelling fails toward no ahead
+  test, and an installed script older than the setting reads `"off"` the same way. To honor the
+  setting over a brake already standing, a tick reads the switch before it answers for one, which
+  costs one read where a standing brake used to cost none.
+- **The sweep deletes only what nothing can read again**, and the other Mac's branches only by age
+  past a run's time in line, its deadline and the longest turn together, plus an hour.
+- **The missed run detector counts only this Mac's helper merges** (its merged ledger), so the other
+  Mac's merges never count as misses; outside moves and correct declines are tallied by name.
+- **The helper's part of the line is a file it sources**, `hooks/lib/merge-when-ready-line.sh`. The
+  merge guard tells a copy of the helper from the helper by reading the copy's text, and reads no
+  script past `SCRIPT_MAX_BYTES` (256 KiB, set by the code), which the helper passed with this
+  work. `hooks/test-merge-helper-sources.sh` holds the helper under that size.
+- **Every GitHub call the line makes keeps the allowance floor (#4841) but the two a merge needs
+  first**: the switch and the sweep's list of the line's branches, the two reads the bulk scan
+  (`tools/gh-bulk-scan.py`) exempts, since a merge makes them before anything else. The rest
+  (tick, at-turn, after-update, the sweep's reads, cancels and deletes) is held, since the merge
+  never waits on it: a held tick starts no run, a held at-turn updates the pull request without
+  the test, a held after-update is asked again at the next look and is no fault of the line, and a
+  held sweep leaves what it would clean up for a later sweep. Taking any of them off the floor
+  would be a direct read the scan refuses until it is entered in its exemptions.
+
+## An override word lifts one rule, held by one table and a scan (#4867)
+
+`ALLOW_RED_MERGE=1` is the word for the rules about a pull request's checks. Until #4867
+`block-red-merge.sh` ended under it once the branch had been read, so the word also let a merge
+through behind its base, unpinned, and around its repository's own merge tool: three rules with
+words of their own (`ALLOW_BEHIND_MERGE=1`, `ALLOW_UNPINNED_MERGE=1`, `SKIP_MERGE_TOOL=1`), in a
+gate whose header already said each word answers only its own rule. It was the second time. The
+merge tool's rule and the commit pin shared one word until #347 (L448). Both were found by
+reading, because each rule's rows tried the rule against its own word and nothing tried it against
+another's.
+
+- **Three ways to refuse, sorted by what the override does with each.** `refuse` is untouched by
+  it: a rule no word lifts, and a rule with a word of its own, which looks for that word itself.
+  `deny_unread` is a pull request the command names that could not be read, which the override
+  lets through with a notice. `check_deny` is a rule about the checks, which the override lifts.
+  Before, one function served all three, and under the override it let the merge through unread
+  wherever it was called. That is why the merge tool's rule was skipped under the override: asked
+  there, its refusal would have passed the merge before the branch was read. With the refusals
+  sorted, that rule is asked under the override like any other.
+- **The rules about the rollup are one function, and the first one lifted ends them.** Under the
+  override the gate then goes on to the up to date rule and the commit pin, as it does for a green
+  pull request. The workflow runs are not read under it: no answer about them could change what
+  the gate does, and the read would spend the 25 seconds the override's reads share (the budget as set on 2026-12-10), which the
+  comparison with the base needs.
+- **A repository with nothing that could have judged the pull request leaves as it does without
+  the override.** No checks and no workflow that runs on pull requests is no verdict, so there is
+  nothing to have been earned against a base and nothing to pin, and a word that made the gate
+  ask for more than it asks without the word would read as a fault. A rule lifted on the way
+  there (a conflict with no checks) goes on to the two rules instead: once anything was lifted,
+  the gate never leaves as having had nothing to judge.
+- **A pull request not read still passes under the override, and the notice names every rule
+  that went unchecked.** This was the issue's open question, and the pass was kept: the override
+  stays the one word for a GitHub that will not answer, where refusing unless the other words
+  were typed too would have made an outage need three. The notice names the rule about
+  `merge-line/`, the up to date rule and the commit pin, each of those two left out where its own
+  word is in the command, and the merge tool's rule where it could not be asked.
+- **The merge tool's rule is asked before any pass of a pull request not read.** The tools the
+  gate reads a pull request with (gh, jq, python3, `lib/bounded-run.sh`) are looked for before it
+  works out where the merge runs, so each such pass came before the rule and the override lifted
+  it there. In a checkout the rule reads only the folder and who is calling, so it is a function
+  asked from both places. GitHub is not asked on that path: a merge naming another repository is
+  left to the notice, and where nothing read whether it names one (python3 missing, or a pull
+  request named by a GraphQL node) the rule is asked of the folder the command runs in and its
+  refusal says so, since refusing a merge that turns out to be another repository's is the
+  harmless side and its own word clears it.
+- **Every pass under the override says what it left unchecked.** Where the gate cannot read the
+  command at all (a library that will not load, neither jq nor python3, a payload that is no
+  call) the override still lets it through, and the pass was a silent one, which read as a pass
+  that had checked the other rules. It now carries the same notice, naming all four rules, with
+  each rule's own word looked for in the payload as it came. A payload that is no call and names
+  no merge, push or script run still passes with nothing said, since no refusal was lifted.
+- **An answer that names no branch is judged by every rule it can be asked.** It was one more
+  pull request let through unread, though gh had answered with its head commit and its base. The
+  up to date rule and the commit pin are asked of that answer, and a merge they let by carries a
+  notice that the rule about `merge-line/` alone could not be checked. The other choice, keeping
+  the pass and correcting the notice's words, would have left two rules unasked that the gate
+  held everything it needed to ask.
+- **What the two rules say about the checks.** Their refusals said the pull request is green,
+  which was true because they were reached only on a green reading. Under the override they say
+  the override let the pull request past its checks and lifts no other rule.
+- **One table, and a scan by behavior.** `hooks/lib/merge-overrides.tsv` names, for each hook
+  that reads a merge, each word it takes and the one rule the word lifts.
+  `hooks/test-merge-override-scope.sh` holds each hook's file to its rows, the README's table to
+  the file, and, for a hook that takes a word and has a second rule, runs the real hook on a case
+  that trips one rule with no word, each word and each pair. A bash gate has no structure that
+  says which rule an exit belongs to, so scope is proven on cases and never read out of the code.
+- **A rule no word lifts has a row (#4878).** Its row names no word, and every word its
+  hook takes is tried against it, so a word that starts to lift it fails the scan. Left out of
+  the table, such a rule was held only by its own hook's suite, which tries the words that suite
+  thought of. Its row may not record it as a part of another rule, because a word lifts its own
+  rule's parts. Each case the scan holds is held to a row, since the scan walks the table and a
+  rule whose row was deleted would otherwise be tried against nothing with nothing said.
+- **A rule can be a part of another.** `ALLOW_UNVERIFIED_MERGE=1` leaves
+  `require-verification-run.sh` before the screenshots check, which has a word of its own. That
+  is recorded as the screenshots check being a part of the verification gate, since there is no
+  run to read pictures from, and a word lifts its own rule and that rule's parts.
+
+Counted on 2026-12-10: 11 hooks registered in the hooks block read a merge (8 of them are the
+gates the guard on gh asks), and between them they take 11 override words. Two take more than one,
+`block-red-merge.sh` (4) and `require-verification-run.sh` (2). The scan is 71 cases, 52 of them
+runs of a real hook. Run against the gate as it was, 9 of them failed: `ALLOW_RED_MERGE=1`, alone
+and beside each word that was not the rule's own, against each of the three rules it lifted. The
+scan took 47 seconds once, on a Mac at a load average between 25 and 45, which is one reading and
+no measure of its usual time.
+
+Counted on 2026-12-11, with a row for each rule no word lifts in `block-red-merge.sh` and in
+`require-changelog-tag.sh`, four in each: the scan is 143 cases, 106 of them runs of a real hook,
+88 of `block-red-merge.sh`, 8 of `require-verification-run.sh` and 10 of
+`require-changelog-tag.sh`, which takes one word and is tried because it has a second rule. With
+the up to date rule's word given the row of the rule about a folder holding several checkouts, 22
+of them failed. Against a gate changed so the word for the checks let by the three refusals that
+leave no one pull request to read, 12 did.
+
+Not done. The scan finds a word where a hook reads it as a glob or a grep,
+or by a name starting `ALLOW_` or `SKIP_`, so a word of another name read another way is not
+listed. Under the override, a pass of a pull request not read comes before the rules that leave
+no one pull request to read (two merges in one command, an API merge nothing can name, a folder
+holding several checkouts), so those are not asked there and the notice does not name them. And
+a gate that could not load `lib/merge-first-words.sh` goes on under the override with a filter of
+its own, saying nothing of the missing file.
+
+## Every receive names the branch it takes in, and none runs git pull (#4986)
+
+Two runs at once in `tests/test-sync-send-pr.sh` both stopped on CI with `fatal: Cannot rebase
+onto multiple branches`, on #4903 and #4974 (run 48858362506), and passed on the personal MacBook.
+git says that when a pull reads more than one line marked for merge. A pull reads them from
+FETCH_HEAD, which every fetch in the clone empties and then appends to, so a second fetch running at
+the same moment leaves two lines there; a bare `git pull` also reads them from
+`branch.<name>.merge`, where a second entry does the same. The sync ran two pulls: `pull --rebase
+--autostash origin <branch>` in `do_sync`, and a bare `pull --ff-only` in `pull_from_repo_or_die`.
+
+Both are now a fetch of `+refs/heads/<branch>:refs/remotes/origin/<branch>` with
+`--no-write-fetch-head`, then `rebase --autostash --fork-point refs/remotes/origin/<branch>` or
+`merge --ff-only refs/remotes/origin/<branch>`. `--fork-point` is how the pull chose which commits
+to replay. The rebase onto the tested commit when the head is still being tested, and the
+`--onto` rebase in `adopt_sent_over_untested`, already named their base. So every rebase and
+fast forward the sync runs names its base, and reads nothing else to choose it. `tests/test-sync-named-upstream.sh`
+plants a second `branch.main.merge` and a hook that adds a second line marked for merge to
+FETCH_HEAD whenever a ref transaction commits, checks a plain `git pull` in that clone is refused
+both ways, then walks a typed pull, a sync, a tick onto a tested commit and the tick that adopts.
+Against the two pulls, the checks for a typed pull, a sync and the tick that adopts failed with the
+CI's own words.
+
+What was and was not measured. The mechanism was reproduced on this Mac only; no Linux run was
+made. CI ran git 2.56.1 and this Mac 2.51.1, and the two versions' `builtin/fetch.c` and
+`builtin/pull.c` write and read FETCH_HEAD the same way. Which fetch overlapped on CI is not known.
+With every git call in that suite logged on this Mac, the runs at once were kept apart by the lock,
+and the one fetch made in a clone outside it was a run's own, after it let go of the lock and before
+it exited (`clear_behind_skips_if_caught_up`, from the exit trap), 1.1 seconds before the next run's
+first fetch. `status` fetches without the lock by design. Neither explains both runs failing in the
+same row, which both CI failures showed. `@{upstream}` is still read for counts, which takes the
+first `branch.<name>.merge` entry.
+
+Those fetches no longer leave anything for a pull. The end of run steps (the sent stamp, the stuck
+notice, then the fetch that asks whether the record of skipped sends can go) are one function,
+`end_of_run_records`, that runs once per run: `with_lock` calls it before it lets go of the lock,
+and the exit trap's call does nothing after that, so the trap runs it only for a run that leaves
+through `die`, which still holds the lock there. The stamp and the notice still come before that
+fetch, so they read the shared branch as the run last fetched it. `status` and `verify` keep taking
+no lock, since waiting on or being refused by a running sync would change what they are for, and
+their fetches now pass `--no-write-fetch-head`. What the status fetch still does is move
+`refs/remotes/origin/<branch>` to what the shared repo holds, the commit the receive's own fetch
+would take a moment later; git moves that ref only from the value the fetch read, so a slower fetch
+cannot put it back. The suite logs every fetch a sync, a status, a verify and a send held back while
+behind make in the clone, and checks each holds the lock or writes no FETCH_HEAD. A fetch of the
+shared branch that fails is said as the shared repo not being reached, never as git refusing to
+combine the two sides.

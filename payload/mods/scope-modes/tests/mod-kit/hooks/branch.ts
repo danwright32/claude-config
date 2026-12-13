@@ -79,9 +79,11 @@ type Standing = Extract<ModKitBranch, { branch: string }>
 
 /**
  * A checkout's answer as it is kept (#4469), with the files it stands on: each file's whole text
- * when the answer was read, or null for a file that was not there.
+ * when the answer was read, or null for a file that was not there. `unproven` is a reftable
+ * checkout's answer that nothing has borne out yet: it is never given, and is held so that the next
+ * ask knows which files to read before it asks git (#4831).
  */
-export type KeptBranch = { answer: Standing; files: { path: string; text: string | null }[] }
+export type KeptBranch = { answer: Standing; files: { path: string; text: string | null }[]; unproven?: true }
 
 /** The disk as the kept answers need it: a file's text, whether a path is there, and what it is. */
 export type BranchDisk = { read: (path: string) => Promise<string>; exists: (path: string) => Promise<boolean>; kind: (path: string) => Promise<string> }
@@ -97,25 +99,40 @@ export const branchCache = (): Map<string, KeptBranch> => new Map()
 
 const copyOf = (a: Standing): Standing => ({ ...a, issues: [...a.issues] })
 
-// Whether every file a kept answer stands on still reads as it did, all asked at once. A file that
-// cannot be read is not standing: the answer is then git's, never memory's.
-const stands = async (k: KeptBranch, disk: BranchDisk): Promise<boolean> => {
+/** What the HEAD file of a reftable checkout holds, whatever branch it is on: no branch can bear this name. */
+const STAND_IN = 'ref: refs/heads/.invalid'
+
+// What each file a kept answer stands on reads as now, all asked at once: its text, null for one
+// that is not there, and undefined for one that was not there when the answer was read and is now.
+// Null for the whole reading when a file cannot be read: the answer is then git's, never memory's.
+const readNow = async (files: KeptBranch['files'], disk: BranchDisk): Promise<(string | null | undefined)[] | null> => {
   try {
-    const same = await Promise.all(k.files.map(async f => (f.text === null ? !(await disk.exists(f.path)) : (await disk.read(f.path)) === f.text)))
-    return same.every(Boolean)
+    return await Promise.all(files.map(async f => (f.text === null ? ((await disk.exists(f.path)) ? undefined : null) : disk.read(f.path))))
   } catch {
-    return false
+    return null
   }
 }
 
 // The files git's answer stands on, read after it, or null where they do not bear the answer out,
-// which is then not kept. HEAD must name the branch git gave: after a rebase it holds a commit, and a
-// reftable checkout keeps a fixed stand-in there that never moves with the branch. origin/HEAD must
-// name the default branch git gave, or be absent where git gave none. A linked worktree's `.git` is a
-// file pointing at its git folder, kept too, so a folder pointed elsewhere since is read afresh; a
-// main checkout's is a folder, and its HEAD is inside it.
-const filesOf = async (a: Standing, named: { exitCode: number; stdout: string }, disk: BranchDisk): Promise<KeptBranch['files'] | null> => {
-  const [head, origin] = named.exitCode === 0 ? named.stdout.split('\n').map(l => l.trim()).filter(Boolean) : []
+// which is then not kept. origin/HEAD must name the default branch git gave, or be absent where git
+// gave none. A linked worktree's `.git` is a file pointing at its git folder, kept too, so a folder
+// pointed elsewhere since is read afresh; a main checkout's is a folder, and its HEAD is inside it.
+//
+// HEAD must name the branch git gave: after a rebase it holds a commit. A reftable checkout keeps a
+// fixed stand-in there that never moves with the branch, so nothing on disk names its branch or its
+// default branch. In their place it stands on git's lists of tables, and is marked `tables`: the
+// list of the checkout's own refs, which every write of its HEAD rewrites, and the list of the
+// repository's, which every branch and origin/HEAD written anywhere in it rewrites. A linked
+// worktree has both, and a switch there rewrites only its own. The stand-in alone bears nothing
+// out: a list git does not name, that cannot be read or that is empty keeps nothing, and neither
+// does a branch only a rebase's notes named, since a rebase given up need not write a ref.
+const filesOf = async (
+  a: Standing,
+  isNamedByGit: boolean,
+  named: { exitCode: number; stdout: string },
+  disk: BranchDisk,
+): Promise<{ files: KeptBranch['files']; tables: boolean } | null> => {
+  const [head, origin, list, common] = named.exitCode === 0 ? named.stdout.split('\n').map(l => l.trim()).filter(Boolean) : []
   if (!head?.startsWith('/') || !origin?.startsWith('/')) return null
   const entry = `${a.root.replace(/\/$/, '')}/.git`
   try {
@@ -123,16 +140,22 @@ const filesOf = async (a: Standing, named: { exitCode: number; stdout: string },
     // worktree costs no further wait; a folder's read fails and is not used.
     const [headText, originText, kind, pointer] = await Promise.all([
       disk.read(head),
-      a.defaultBranch === null ? disk.exists(origin).then(there => (there ? undefined : null)) : disk.read(origin),
+      a.defaultBranch === null ? disk.exists(origin).then(there => (there ? undefined : null)) : disk.read(origin).catch(() => undefined),
       disk.kind(entry),
       disk.read(entry).catch(() => null),
     ])
+    const pointed = kind === 'dir' ? [] : kind === 'file' && pointer !== null ? [{ path: entry, text: pointer }] : null
+    if (pointed === null) return null
+    if (headText.trim() === STAND_IN) {
+      if (!isNamedByGit || !list?.startsWith('/') || !common?.startsWith('/')) return null
+      const shared = `${common.replace(/\/$/, '')}/reftable/tables.list`
+      const lists = await Promise.all((list === shared ? [list] : [list, shared]).map(async at => ({ path: at, text: await disk.read(at) })))
+      if (lists.some(l => l.text.trim() === '')) return null
+      return { files: [{ path: head, text: headText }, ...lists, ...pointed], tables: true }
+    }
     if (headText.trim() !== `ref: refs/heads/${a.branch}`) return null
     if (originText === undefined || (originText !== null && originText.trim() !== `ref: refs/remotes/origin/${a.defaultBranch}`)) return null
-    const files = [{ path: head, text: headText }, { path: origin, text: originText }]
-    if (kind === 'dir') return files
-    if (kind !== 'file' || pointer === null) return null
-    return [...files, { path: entry, text: pointer }]
+    return { files: [{ path: head, text: headText }, { path: origin, text: originText }, ...pointed], tables: false }
   } catch {
     return null
   }
@@ -148,6 +171,12 @@ const filesOf = async (a: Standing, named: { exitCode: number; stdout: string },
  * Anything else is asked of git as before, with one more read beside the three that names those
  * files, and the answer is kept only where the files bear it out (filesOf). The walk is made every
  * time, since a checkout made inside another since is found only by looking.
+ *
+ * A reftable checkout's files name no branch, so they bear an answer out only by not having changed
+ * while git gave it (#4831): its answer is kept once the lists read the same before git was asked
+ * as after it answered. The first ask of such a checkout does not know the lists until git names
+ * them, so it keeps the answer unproven and the second ask proves it; after a ref is written one
+ * ask does, since the files are known.
  */
 export const branchAt = async (path: string, walk: (path: string) => Promise<string | null | undefined>, run: Run, kept?: BranchKept): Promise<ModKitBranch | null> => {
   const root = await walk(path)
@@ -155,19 +184,21 @@ export const branchAt = async (path: string, walk: (path: string) => Promise<str
   if (root == null) return null
   if (!kept) return readBranch(root, run)
   const had = kept.cache.get(root)
+  const before = had ? await readNow(had.files, kept.disk) : null
   if (had) {
-    if (await stands(had, kept.disk)) return copyOf(had.answer)
+    if (!had.unproven && before !== null && before.every((text, i) => text === had.files[i]?.text)) return copyOf(had.answer)
     kept.cache.delete(root)
   }
-  const [answer, named] = await Promise.all([
-    readBranch(root, run),
-    tryRun(run, ['git', '-C', root, 'rev-parse', '--path-format=absolute', '--git-path', 'HEAD', '--git-path', 'refs/remotes/origin/HEAD']),
+  const [{ answer, isNamedByGit }, named] = await Promise.all([
+    reading(root, run),
+    tryRun(run, ['git', '-C', root, 'rev-parse', '--path-format=absolute', '--git-path', 'HEAD', '--git-path', 'refs/remotes/origin/HEAD', '--git-path', 'reftable/tables.list', '--git-common-dir']),
   ])
   if (!('branch' in answer)) return answer
-  const files = await filesOf(answer, named, kept.disk)
-  if (files) {
-    kept.cache.delete(root)
-    kept.cache.set(root, { answer: copyOf(answer), files })
+  const stood = await filesOf(answer, isNamedByGit, named, kept.disk)
+  if (stood) {
+    const { files } = stood
+    const isUnchanged = had !== undefined && before !== null && files.length === had.files.length && files.every((f, i) => f.path === had.files[i]?.path && f.text === before[i])
+    kept.cache.set(root, { answer: copyOf(answer), files, ...(stood.tables && !isUnchanged ? { unproven: true as const } : {}) })
     for (const oldest of kept.cache.keys()) {
       if (kept.cache.size <= KEPT_MAX) break
       kept.cache.delete(oldest)
@@ -196,6 +227,24 @@ const rebasing = async (root: string, run: Run): Promise<string> => {
   return ''
 }
 
+// The reading behind readBranch, with whether git itself named the branch: false where a rebase's
+// notes did.
+const reading = async (root: string, run: Run): Promise<{ answer: ModKitBranch; isNamedByGit: boolean }> => {
+  const [b, w, h] = await Promise.all([
+    tryRun(run, ['git', '-C', root, 'branch', '--show-current']),
+    tryRun(run, ['git', '-C', root, 'worktree', 'list', '--porcelain']),
+    tryRun(run, ['git', '-C', root, 'symbolic-ref', '--short', 'refs/remotes/origin/HEAD']),
+  ])
+  const main = w.exitCode === 0 ? mainOf(w.stdout) : null
+  if (main === null) return { answer: { root, main: null, unreadable: w.exitCode === 0 ? 'git named no main working tree' : `git could not list its worktrees: ${said(w)}` }, isNamedByGit: false }
+  if (b.exitCode !== 0) return { answer: { root, main, unreadable: `git could not read the branch: ${said(b)}` }, isNamedByGit: false }
+  const current = b.stdout.trim()
+  const branch = current || (await rebasing(root, run))
+  if (!branch) return { answer: { root, main, unreadable: 'a detached head names no branch', isDetached: true }, isNamedByGit: false }
+  const defaultBranch = h.exitCode === 0 && h.stdout.trim() ? h.stdout.trim().replace(/^origin\//, '') : null
+  return { answer: { root, main, branch, defaultBranch, isDefault: isDefaultBranch(branch, defaultBranch), issues: issuesOfBranch(branch) }, isNamedByGit: current !== '' }
+}
+
 /**
  * Where the checkout at `root` stands, asked of git (three reads at once, so the whole answer is
  * bounded by the slowest one). A branch git cannot read, a detached head, or a main working tree
@@ -204,17 +253,4 @@ const rebasing = async (root: string, run: Run): Promise<string> => {
  * of the checkout and every other is a read that failed. A default branch that cannot be read is
  * none, and main or master is taken as it.
  */
-export const readBranch = async (root: string, run: Run): Promise<ModKitBranch> => {
-  const [b, w, h] = await Promise.all([
-    tryRun(run, ['git', '-C', root, 'branch', '--show-current']),
-    tryRun(run, ['git', '-C', root, 'worktree', 'list', '--porcelain']),
-    tryRun(run, ['git', '-C', root, 'symbolic-ref', '--short', 'refs/remotes/origin/HEAD']),
-  ])
-  const main = w.exitCode === 0 ? mainOf(w.stdout) : null
-  if (main === null) return { root, main: null, unreadable: w.exitCode === 0 ? 'git named no main working tree' : `git could not list its worktrees: ${said(w)}` }
-  if (b.exitCode !== 0) return { root, main, unreadable: `git could not read the branch: ${said(b)}` }
-  const branch = b.stdout.trim() || (await rebasing(root, run))
-  if (!branch) return { root, main, unreadable: 'a detached head names no branch', isDetached: true }
-  const defaultBranch = h.exitCode === 0 && h.stdout.trim() ? h.stdout.trim().replace(/^origin\//, '') : null
-  return { root, main, branch, defaultBranch, isDefault: isDefaultBranch(branch, defaultBranch), issues: issuesOfBranch(branch) }
-}
+export const readBranch = async (root: string, run: Run): Promise<ModKitBranch> => (await reading(root, run)).answer

@@ -80,11 +80,12 @@ Dan decided these three cases on 2026-12-02, and the guard carries each one out.
 - **Urgent** ("Patch first, deeper fix right after"): the patch ships under the guard's urgent
   pass. Once it is live the guard has you ask Dan about the deeper fix. "An urgent patch" below has
   the steps.
-- **Nobody at the prompt**, the session is in away or asleep mode or the run is headless ("Build as
+- **Nobody at the prompt**, the session is in asleep mode or the run is headless ("Build as
   asked, save the offer"): make the offer, so the bigger version is stored with its ceiling and
   every field from "Write the two versions", have the guard release the job, and build the version
   asked for. Say in the report Dan reads on his return that the bigger version waits as the
-  guard's question. "While Dan is away" below has the steps.
+  guard's question. "While Dan is away" below has the steps. A session at the prompt in away
+  mode gets no release until #5019 lands (Dan, 2026-12-11): ask him the picker there.
 - **Agents** ("Agents propose, you pick"): an agent makes an offer with the tool only when its
   brief asks for one. It then starts work on neither version, and hands the offer's id back in its
   report with both versions: the tool says the same, and only the main session asks Dan. "When an
@@ -250,6 +251,22 @@ count like any other's. Every picker is held to
 20 rows, and the guard's own may take at most 2 rows more (Dan's answer of 2026-12-02), of which
 that picker uses one, for a second row of `basis`. A picker past 1,500 characters is refused too.
 
+### A job offered again
+
+Where this session already offered the job, Dan picked its bigger version, and nothing was claimed
+or dispatched under that pick, make the new offer with `replaces`, the id of the earlier offer.
+The guard cannot tell that two offers are one job, so without it the first pick stays on record as
+one nothing was built under: it holds this session's merge of a pull request under no pass, and the
+weekly review counts the job twice. The guard keeps `replaces` beside the offer, never in it, and
+shows Dan a line. The earlier pick stops counting once Dan answers the new offer, whichever way he
+answers it, and a new offer he has not answered retires nothing. An offer whose `replaces` names
+anything but a bigger pick of this session that nothing was built under is refused with the reason,
+and nothing is stored.
+
+An offer made without `replaces` while this session holds such picks names them in its answer. If
+the offer is one of those jobs, do not ask Dan with the call that answer handed you: send the whole
+offer again with `replaces`, and ask him with the call the new answer hands you.
+
 ### What gets refused
 
 The guard refuses an offer and stores nothing when a field is missing, a label is outside its list,
@@ -272,13 +289,18 @@ What Dan does next decides what is recorded:
 
 - He chooses a version: that is the pick, written with which version you recommended.
 - He chooses "Explain in a page": nothing is picked and the offer still waits. The guard writes a
-  page explaining the two versions from the offer on record and tells you where it is. Publish
-  that file as it is, as a private artifact, with the Artifact tool, open the published page for
-  him with that tool's open action, and then make the same call again. With no Artifact tool, open
-  the file in Chrome with the command the guard gives. Change nothing in the file and write no page
-  of your own for the offer: the guard refuses a publish of that file once it is changed, and
-  writes it again. Where the guard says the page could not be made, tell him so in one line,
-  explain the two versions in your own words, and make the same call again.
+  page explaining the two versions from the offer on record, and tells you where it is and how to
+  publish it with the tool this session has: the Artifact tool, or a claude-artifacts tool where
+  the session has those in its place, with the title and the text it hands you. Publish the page
+  exactly as told, as a new private artifact, by itself. Open nothing and run no command on the
+  link: a publish shows him the page, and where it does not, the link in your reply does. Change
+  nothing in the page and write no page of your own for the offer: the guard refuses a publish
+  of it once it is changed, by whichever tool, and refuses any later edit, copy or republish of
+  the published page. Once the publish has come back, make the same call again. Where no publish
+  of the page came back (the session has no tool for it, the page could not be written, the
+  publish failed or was refused), the guard hands you another call: the same picker with a last
+  line saying the page was not shown and why, and no "Explain in a page" answer. Tell him in one
+  line and make that call, the only one the guard then takes for the offer.
 - He chooses "Look for a bigger version" on an offer with no bigger one: nothing is picked, the
   offer is closed and nothing is built on it. Look again and make a new offer.
 - He types an answer: nothing is recorded. Answer what he typed, then make the same call again.
@@ -356,8 +378,18 @@ and resuming this one in a new process (`claude --resume`), is what brings the g
 
 ## Before the first change
 
-The guard keeps a pass for each branch a job changes. Until its refusal is turned on (#4185) it
-only records: a change made with no pass is written to its log, and nothing is held. Put the pass
+The guard keeps a pass for each branch a job changes, and refuses a first change made with no
+pass (#4185): an Edit, Write, NotebookEdit, MultiEdit or Bash call that would change a file there
+does not run, and the refusal says which of the ways below to take before sending the call again.
+A job already under way when the guard arrived on a Mac (a branch with an open pull request, or
+with a commit in the 14 days before that came after any pull request of its that merged) has a
+pass of its own and is not held; an older branch, or one with no commit since its pull request
+merged, got none, and work picked up again on it needs a pass like any new job. A Mac the guard
+seeded before that rule keeps the passes it gave, one for every branch with commits of its own,
+so an old or merged branch there is not held. A
+reviewer's branch, a repository kept under a system temp folder (a session's scratchpad
+is one), and an agent's probe in a linked worktree on no branch are written down and never
+refused, though a push from that worktree with no pass is. Put the pass
 on record before the first change, from the main session. A dispatched agent makes one call of
 these, a claim with `issue` in place of `offer`, as "When an agent builds" says.
 
@@ -365,10 +397,18 @@ these, a claim with `issue` in place of `offer`, as "When an agent builds" says.
   he answered in this session, and `path`, the absolute path of a file or folder the job is about
   to change. The guard shows him a line naming the offer and the version he chose. On a branch
   that names an issue the claim lasts until the guard sees that branch's pull request merge. On any
-  other branch, and in a checkout on no branch, it lasts for this session. The path is one that
+  other branch it lasts for this session. A checkout in the middle of a rebase counts as on the
+  branch being rebased. A claim from a checkout on no branch is refused, since no merge could end
+  it and no result could be recorded for it: check out the job's branch there, or name a path in
+  the worktree the job is built in, and send it again. The path is one that
   is on disk already: for a job in a worktree, the worktree's folder once it is made. A claim
   written over a live claim under another offer says so in its answer, naming the offer it
-  replaced.
+  replaced. Where the guard kept passes for that subject that it could not read, the answer says
+  the claim replaced them and where each is kept, to a builder as to the main session, and a
+  cover's answer says the same for each issue. Put every bigger version he picks on record, by
+  this call, a cover or a dispatch: while this session holds a bigger pick that none of them names
+  and no later offer replaced ("A job offered again"), the guard holds its merge of any pull
+  request under no pass ("The result", step 4).
 - **One pick covers a milestone's phases.** Load `mcp__bigger-is-better__cover` with ToolSearch
   first, since it is not shown at the session start, then call it with `offer`,
   `issues` (the phase issues, by number) and `path`, the checkout of their repository. A branch
@@ -393,8 +433,10 @@ first. An exemption never replaces a claim, so under his pick carry on under the
 ## When an agent builds
 
 A dispatched agent cannot ask Dan anything, so the main session puts the agent's build under his
-pick before sending it, and the agent claims under that record. Until the guard's refusal is turned
-on (#4185) it only records here too: a change an agent makes with no pass is written to its log.
+pick before sending it, and the agent claims under that record. A change an agent makes with no
+pass is refused like any other (#4185), so every builder claims: one whose claim is refused, or
+whose brief names no picked version, builds nothing and hands both versions back. A build item
+gets a GitHub issue before its builder starts, since a dispatch that names no issue is refused.
 
 - **The main session records the dispatch.** Before sending a builder, load
   `mcp__bigger-is-better__dispatch` with ToolSearch, then call it with `issue`, the number of the
@@ -403,9 +445,10 @@ on (#4185) it only records here too: a change an agent makes with no pass is wri
     version the agent is sent to build. An offer he answered in another session is taken only
     where his pick already covers that issue, through `mcp__bigger-is-better__cover` (loaded
     with ToolSearch).
-  - `released`, the id of an offer this session released, only while Dan is away. The agent
-    builds the version he asked for and no more, and the bigger one waits as his picker. Once he
-    is back nothing is dispatched under it, even before he has answered it: ask him first.
+  - `released`, the id of an offer this session released, only while nobody can answer it: the
+    Mac asleep, or a session with nobody at the prompt. The agent builds the version Dan asked
+    for and no more, and the bigger one waits as his picker. Once he is at the prompt nothing is
+    dispatched under it, even before he has answered it: ask him first.
   - `urgent`, the id of the question kept for an urgent patch this session declared. The agent
     builds the patch and no more; the deeper fix waits for his pick. One patch is for one issue:
     the first dispatch under it names the issue, and another issue needs its own patch or an offer.
@@ -421,7 +464,8 @@ on (#4185) it only records here too: a change an agent makes with no pass is wri
   that names no issue. So once the worktree is made, and before its first change, it calls
   `mcp__bigger-is-better__claim` with `issue`, the number its brief names, and `path`, the
   worktree's folder, and leaves `offer` out. Under a dispatch the guard gives that branch the pass
-  the dispatch allows and shows Dan a line. The builder builds that version and no other.
+  the dispatch allows and shows Dan a line. The builder builds that version and no other. Where
+  the worktree is on no branch, the pass is kept for the issue instead, and the answer says so.
 - **A path that is not on disk claims nothing.** The guard keeps a pass for the checkout and
   branch its path is in, so the claim, the exemption, the pairing, the urgent patch and the
   release each refuse a path that is not there yet and keep nothing: a worktree's folder before
@@ -435,9 +479,14 @@ on (#4185) it only records here too: a change an agent makes with no pass is wri
   record no other way: claiming an offer, covering issues and declaring an exemption are the main
   session's.
 - **A reviewer is not judged.** A branch named as the orchestrate skill names a reviewer's,
-  `review/<pull request or issue number>-<round>-throwaway`, needs no dispatch and no claim. The
+  `review/<pull request or issue number>-<round>-throwaway`, any other branch whose name starts
+  with review and a slash, or any other branch whose name ends the same way, needs no dispatch
+  and no claim. The
   guard judges no change on it and writes one line to its log for each such branch in a session.
-- **Nobody at the prompt.** A session in away or asleep mode, or a headless run, makes the offer,
+  The same holds for a reviewer or probe agent in a linked worktree on no branch, but what it
+  changed there is not pushed with no pass: a push from that worktree is refused until the
+  job holds a pass, even once the worktree is put on a branch.
+- **Nobody at the prompt.** A session in asleep mode, or a headless run, makes the offer,
   releases it, and dispatches the builder under `released`. The builder claims as any builder
   does and builds the version asked for; the bigger version waits as a question for Dan's return.
   Once he is back, or once he has answered that question, nothing more is dispatched or claimed
@@ -464,6 +513,9 @@ one direction and the offer holds the other. The offer holds what he answered: c
 never the offer. A settled design that records a reason it had no such round binds nothing either,
 and that job gets its offer or its exemption as any other job does. Only the main session calls
 this tool.
+
+It binds nothing from a checkout on no branch either, and says to check out the job's branch, or
+name a path in the worktree the job is built in, and send the design call again.
 
 ## An urgent patch
 
@@ -495,15 +547,16 @@ it, and is asked with the input that call hands back; any other comes with the c
 
 ## While Dan is away
 
-The session is in away or asleep mode, or the run has nobody at the prompt. Nobody can answer a
-picker, and the job still goes ahead as it was asked for.
+The session is in asleep mode, or the run has nobody at the prompt. Nobody can answer a
+picker, and the job still goes ahead as it was asked for. Away mode with somebody at the prompt
+is not such a case until #5019 lands: the guard refuses a release there, so ask the picker.
 
 1. Make the offer first, with `mcp__bigger-is-better__offer`, as for any job. The guard stores it.
    Do not ask the picker.
 2. Load `mcp__bigger-is-better__release` with ToolSearch, then call it with `offer`, the id the offer tool gave, and `path`, the
    absolute path of a file or folder the job is about to change. The guard reads for itself whether
    anybody can answer: the session start's own word on whether somebody is at the prompt, then
-   scope modes for asleep and away. With Dan at the prompt it refuses, and you ask him.
+   scope modes for asleep. With Dan at the prompt it refuses, and you ask him.
 3. Build the version he asked for and nothing of the bigger one. A release is no pick of his: the
    offer still waits, and nothing built under a release counts as his choice of a version. Say in
    your report that the bigger version waits as the guard's question.
@@ -600,12 +653,49 @@ record beside that promise before it merges, and the guard holds the merge until
    where the pull request deletes a file, the pass of its branch, or the jobs claimed under an
    offer. The refusal names the record and what clears it: recording the result again, claiming
    the work again under an offer Dan picked, or pulling the config and starting a new session.
+   A merge the guard cannot place it looks for another way, and holds only where it still cannot
+   tell which pull request it is: a merge naming no pull request on a branch with no one open
+   pull request, a command it cannot read (its program or its pull request named by a variable,
+   a script fed to a shell), or a merge from a folder it could not follow. That refusal names
+   what it could not read and the one step past it: name the pull request by its number, write
+   out in plain words what the command runs, or run it from a folder written out. Take that
+   step. The same command sent again unchanged is held again. Where a merge is sent from makes
+   no difference to whether it is judged: one sent from a folder in no checkout, and one that
+   names another repository than its folder's, is judged in the repository it is of, as the
+   same merge sent from that repository's checkout is. Nor does the route: a merge sent through
+   GitHub's API (gh api, to a pull request's merge address) is judged as gh pr merge with that
+   pull request's number is, and one sent as a GraphQL document, which names no pull request by
+   number, is held where it may be a job's, with the step of sending it as gh pr merge with the
+   number. A merge of one branch into another through the API is held only where the branch it
+   merges in has an open pull request whose own merge would be held, and the refusal names
+   that pull request: merge it instead. Where the command does not write that branch out (its
+   head is filled in by the shell, or sent from a file or as a body), the guard cannot tell
+   which branch it is, so the merge is held wherever an open pull request could be a job's:
+   send it again with the branch written out (-f head=<branch>), and it is judged by that
+   branch. A gh command whose word for what it does is
+   filled in by the shell (a variable where pr or merge would stand) is held wherever the merge
+   of the pull request it names would be, and the refusal says the guard cannot tell whether it
+   is a merge: where it merges nothing, send it again with that word written out. A merge
+   naming a pull request
+   that GitHub did not give the guard (an error, a time out) is held too: send the same merge
+   again, and where the same reason comes back, tell Dan what GitHub said. The guard also holds
+   a merge of a pull request under no pass (none on its branch or an issue it closes) while this
+   session holds a bigger pick of Dan's that no claim, cover or dispatch names, since the result
+   tool would refuse a result for that pick. The refusal names each such offer. Where the pull
+   request is that job, claim it under the offer as "Before the first change" says (a claim
+   with a file in the branch's checkout, or, where the checkout is gone, a cover with the issue
+   it closes): the merge is then held for its result. Where it is another job, put that job's
+   own pass on record the same way, under the offer Dan picked for it or as an exemption. Never
+   claim a pick for a pull request that is not its job. A dispatched agent held this way hands
+   back.
 5. A result recorded as `after-ship` is listed to Dan at each session start in that repository once
    its day has passed, and so is a bigger pick whose pull request merged with no result. Measure it
    then and record it with the same tool. A shortfall found after shipping is his to answer too,
    asked the same way: close the gap, keep it as shipped, or roll it back. Closing the gap and
    rolling it back are then each a new job with an offer of its own. When he chooses to roll it back, change nothing yet: work out what
-   rolling it back takes, make its offer, ask him, and build the version he picks.
+   rolling it back takes, make its offer, ask him, and build the version he picks. The guard also
+   looks for a bigger pick merged with no result while the session runs, after a command, whichever way it merged (a
+   script, an alias, GitHub's API, the website), and says it in the session once it finds one.
 
 The guard also writes down the size of each merged pull request beside the size the version Dan
 picked stated, for a job picked as asked or built while he was away too. It holds nothing for size

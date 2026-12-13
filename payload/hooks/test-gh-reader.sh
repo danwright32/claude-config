@@ -54,6 +54,44 @@ check_eq "an assignment holding a substitution in front" "gh|pr|create|" "$(read
 check_eq "a reserved word in front" "gh|pr|create|" "$(reading 'then gh pr create')"
 check_eq "exec in front" "gh|issue|create|" "$(reading 'exec gh issue create')"
 
+# --- where the program stands among the command's words (#4873) -----------------------------------
+# A gate asking what stands in front of the program (a setting, a runner and its options) is told
+# the program's place by the reading. One that looked for the program's name among the words took
+# an option's value or a folder of that name for it, and is the hand written reading the scan at
+# the end of this suite refuses.
+place(){ # place <command>: for each record, the place of its own name among its words and the word there
+  printf '%s' "$1" | python3 -B "$SW" read | python3 -c '
+import sys
+out = []
+for r in sys.stdin.read().split("\x1e"):
+    if not r.strip("\n"):
+        continue
+    f = r.split("\x1c")
+    at = f[9].rstrip("\n") if len(f) > 9 else "absent"
+    words = f[2].split("\x1f")
+    out.append(at + ":" + (words[int(at)] if at.isdigit() and int(at) < len(words) else "-"))
+print(" ; ".join(out))'
+}
+check_eq "#4873 the program's place with nothing in front of it" "0:gh" "$(place 'gh pr merge 7')"
+check_eq "#4873 past the settings in front" "2:gh" "$(place 'A=1 GH_REPO=o/x gh pr merge 7')"
+check_eq "#4873 past a runner, its options and the settings it gives" "5:gh" "$(place 'GH_REPO=o/x env -u A B=1 gh pr merge 7')"
+check_eq "#4873 past two runners" "3:gh" "$(place 'sudo env GH_REPO=o/x gh pr merge 7')"
+check_eq "#4873 an option's value that spells the program is not its place" "3:gh" "$(place 'sudo -u gh gh pr merge 7')"
+check_eq "#4873 nor is a folder of that name" "4:gh" "$(place 'env -C /tmp/gh GH_REPO=o/x gh pr merge 7')"
+check_eq "#4873 nor a setting whose value ends in it" "1:gh" "$(place 'GIT_WORK_TREE=/srv/gh gh pr merge 7')"
+check_eq "#4873 a program named by its path" "1:/opt/homebrew/bin/gh" "$(place 'GH_REPO=o/x /opt/homebrew/bin/gh pr merge 7')"
+check_eq "#4873 a reserved word in front is no word of the command" "1:gh" "$(place 'then GH_REPO=o/x gh pr merge 7')"
+check_eq "#4873 a redirection in front is a word in front" "2:gh" "$(place 'GH_REPO=o/x 2>/dev/null gh pr merge 7')"
+check_eq "#4873 a word after the program that spells it moves nothing" "0:gh" "$(place 'gh pr merge 7 --body gh')"
+check_eq "#4873 each command of a line has its own place" "0:cd ; 1:gh" "$(place 'cd /tmp && GH_REPO=o/x gh pr merge 7')"
+check_eq "#4873 a command that is neither gh nor git has one too" "1:make" "$(place 'CC=clang make all')"
+check_eq "#4873 a command a wrapper runs has its own" "0:bash ; 1:gh" "$(place "bash -c 'GH_REPO=o/x gh pr merge 7'")"
+# THE FAILURE PATH: where the words from the command's name on are not the last of its words, no
+# place is given, so a caller refuses rather than reads a word that may not be the program.
+check_eq "#4873 no place for a command of settings alone" ":-" "$(place 'GH_REPO=o/x')"
+check_eq "#4873 no place for a name with a ( glued to it, which the reading takes off before it reads the name" ":-" "$(place 'A=1 (gh pr merge 7)')"
+check_eq "#4873 nor for one with a { glued to it" ":-" "$(place 'A=1 {gh pr merge 7')"
+
 # --- git: the subcommand past the options git takes itself ----------------------------------------
 G=git
 check_eq "git push, plain" "$G|push||origin,main" "$(reading "$G push origin main")"
