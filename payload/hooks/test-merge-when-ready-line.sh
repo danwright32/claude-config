@@ -1128,9 +1128,9 @@ check "#4772 a test that has run past the bound is not waited on, the default wh
 check_eq "#4772 and the run updates at once" "1|1|0" "$(args_of at-turn | grep -c .)|$(count gh-calls '^pr update-branch 7')|$rc"
 
 # THE WAIT IS BOUNDED BY HOW LONG AHEAD RUNS TAKE HERE, AND COVERS THE REUSE RECORD (claude-config#5083).
-# In a work repository the slowest recent check run took 8m 13s and the ahead run 10m 00s, so a bound
-# of the check runs updated the pull request before its test passed, and its own run tested every job
-# again. RECENT_493 is one recent check run of 8m 13s, so checks_took is that here.
+# An ahead run is a whole workflow run that also waits for a runner, so it can outlast every check run;
+# bounded by the check runs, the update would come before its test passes and its own run would test
+# every job again. RECENT_493 is a fixture of one check run, set shorter than the ahead run here.
 ATREE=6666666666666666666666666666666666666666
 RECENT_493='{"total_count":1,"workflow_runs":[{"head_sha":"r1","event":"pull_request","status":"completed","conclusion":"success","run_attempt":1,"created_at":"2025-10-23T06:13:20Z","updated_at":"2025-10-23T06:21:33Z"}]}'
 ahead_world; printf '%s' "$RECENT_493" > "$ST/recent-runs"

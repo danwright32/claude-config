@@ -5257,7 +5257,8 @@ the waiting pull request keeps its place and its own run decides. Once it takes 
 test has it updated as soon as the reuse record of the tree the update will make (an artifact named
 `green-tree-<tree>`) is stored, waited on for at most five minutes; a test still running is waited on
 for no longer than the repository's recent ahead runs took plus those five minutes (its recent check
-runs plus five minutes when the ahead runs cannot be read, 30 minutes when neither is measured, and
+runs plus five minutes when no ahead run has passed yet or the ahead runs cannot be read, 30 minutes
+when neither is measured, and
 never more than an hour, claude-config#5083); and anything else lets its own run decide. Each wait
 says what it waits for and how long is left, and one that runs out says so and updates. After the
 update, `after-update` says whether its own run stood on the ahead run, priced by `price-runs`; a
