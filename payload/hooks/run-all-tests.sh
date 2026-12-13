@@ -2032,7 +2032,7 @@ LIVECOPY
       # name, so a suite whose output merely quotes the wording is not named for it.
       _stopped="$(grep -E "^(FAIL|STOPPED, UNMEASURED): $(basename "$suite" | sed 's/[.[\*^$]/\\&/g') ran past its own wall clock of [0-9]+s and was stopped" "$WORK/$idx.out" 2>/dev/null | sed -n '1s/.*ran past its own wall clock of \([0-9][0-9]*\)s.*/\1/p')"
       if [ -n "$_stopped" ]; then
-        printf 'run-all-tests: STOPPED %s ran past its own wall clock of %ss and was stopped, %s. Named now, while other suites may still be running; its verdict is printed with the rest.\n' "$(basename "$suite")" "$_stopped" "${_elapsed:+${_elapsed}s after it started}${_elapsed:-at a time the run clock could not read}"
+        printf 'run-all-tests: STOPPED %s ran past its own wall clock of %ss and was stopped after it ran for %s. Named now, while other suites may still be running; its verdict is printed with the rest.\n' "$(basename "$suite")" "$_stopped" "$(run_clock_words "$_elapsed")"
       fi
       # The load the moment it finished, read for every suite because a failure is only known once
       # its output is judged below, by which time the moment has passed (claude-config#1083).
@@ -2556,7 +2556,7 @@ run-all-tests: this suite left no exit status, so it was killed or never started
           # Reaped here, before the line below, or its exit lands while that line is being written and
           # bash 3.2 cuts the write short (L1035, #1989). After a KILL the wait returns at once.
           wait "$_fl_pid" 2>/dev/null || true
-          run_clock_since "$_fl_began"; _fl_took="${_rc_since:+${_rc_since}s}${_rc_since:-a time the run clock could not read}"
+          run_clock_since "$_fl_began"; _fl_took="$(run_clock_words "$_rc_since")"
           run_clock_since "$RUN_CLOCK_BEGAN"
           progress_say "flake recheck $rechecks stopped" "$_rc_since" "$name still running after $_fl_took"
           if [ "$_fl_unread" -eq 1 ]; then
@@ -2568,7 +2568,7 @@ run-all-tests: this suite left no exit status, so it was killed or never started
           fi
         else
           wait "$_fl_pid"; _fl_rc=$?
-          run_clock_since "$_fl_began"; _fl_took="${_rc_since:+${_rc_since}s}${_rc_since:-a time the run clock could not read}"
+          run_clock_since "$_fl_began"; _fl_took="$(run_clock_words "$_rc_since")"
           run_clock_since "$RUN_CLOCK_BEGAN"
           progress_say "flake recheck $rechecks ended" "$_rc_since" "$name exited $_fl_rc after $_fl_took"
           _fl_out="$(cat "$WORK/$((idx - 1)).recheck" 2>/dev/null)"

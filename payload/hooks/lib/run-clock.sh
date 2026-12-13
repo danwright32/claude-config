@@ -43,6 +43,16 @@ run_clock_since(){
   _rc_since=$(( _rc_now - $1 ))
 }
 
+# run_clock_words <seconds, or empty> -> a duration read on the run clock, as a sentence says it:
+# `12s`, or, for no reading, words saying so, never a number nobody read. Every message that says
+# how long something took on the run clock takes its words from here.
+run_clock_words(){
+  case "${1:-}" in
+    ''|*[!0-9]*) printf '%s' "a time the run clock could not read" ;;
+    *) printf '%ss' "$1" ;;
+  esac
+}
+
 # run_clock_check: 0 when HOOK_TESTS_RUN_CLOCK is unset or names a file holding a reading; otherwise
 # says why on stderr and returns 1, so a seam nobody can read is refused rather than replaced by
 # another clock unseen (L50).

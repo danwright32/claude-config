@@ -38,22 +38,22 @@
 #   shifted-clock.sh judge            those lines on stdin, judged; exit 0 when every core clock moved
 #
 # Why the library is built, not installed: Ubuntu's package (0.9.10) shifts `date` but not the
-# file times python, find and perl read (measured in a Linux VM, 2026-12-11), so a file written a
-# moment ago reads as a year old and a suite fails on the harness, not on a date.
+# file times python, find and perl read, so a file written a moment ago reads as a year old and a
+# suite fails on the harness, not on a date.
 # 0.9.14 shifts every stat entry point glibc has, and with FAKE_UTIME=1 a time set with touch -d
 # reads back as set. node's file times (libuv calls statx through a raw system call) are reached
 # through the statx stand in build puts first, which makes node fall back to stat. What is still not
 # reached is a known gap the probe measures and names: bash's own EPOCHSECONDS and printf %(%s)T,
-# which read the real clock for about a bash process's first ten seconds and the shifted one after
-# (measured on Ubuntu 26.04, claude-config#4987; run-all-tests.sh times suites on /proc/uptime for
-# it), and a process's start time as ps prints it, which procps works out from /proc.
+# which read the real clock for a bash process's first seconds and the shifted one after, as the
+# probe reads on every run (run-all-tests.sh times suites on /proc/uptime for it), and a process's
+# start time as ps prints it, which procps works out from /proc.
 #
 # The monotonic clock is left real (FAKETIME_DONT_FAKE_MONOTONIC=1): timeouts, sleeps and the suites'
 # own deadlines measure durations, and a year added to them changes nothing a test means.
 #
-# Exit codes: 0 every suite passed at the shift; 1 a suite failed, the probe found a clock not
-# shifted, the build failed, or a deal put no suite in a part or more parts than it may start;
-# 2 bad arguments. deal exits with the runner's own status when the runner's deal fails.
+# Exit codes: 0 when every suite passed at the shift; 1 when any suite failed, the probe found a
+# clock not shifted, the build failed, or a deal put no suite in a part or more parts than it may
+# start; 2 for bad arguments. deal exits with the runner's own status when the runner's deal fails.
 # Seams, for tools/test-shifted-clock.sh: SHIFTED_CLOCK_ROOT (the repository), SHIFTED_CLOCK_RUNNER
 # (in place of run-all-tests.sh), SHIFTED_CLOCK_READER (a script printing the readings).
 set -uo pipefail

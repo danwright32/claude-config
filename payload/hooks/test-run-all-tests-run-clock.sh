@@ -30,6 +30,7 @@ check() { # check <description> <result>   ("ok" passes, anything else is the fa
 has() { case "$3" in *"$2"*) check "$1" ok ;; *) check "$1" "expected to contain [$2], got: ${3:0:3000}" ;; esac; }
 # line_is <regex> <text>: 0 when one line of <text> matches <regex> whole.
 line_is() { local l; while IFS= read -r l; do [[ "$l" =~ ^$1$ ]] && return 0; done <<< "$2"; return 1; }
+has_line() { if grep -qxF -- "$2" <<< "$3"; then check "$1" ok; else check "$1" "expected the whole line [$2], got: ${3:0:3000}"; fi; }
 lacks() { case "$3" in *"$2"*) check "$1" "expected NOT to contain [$2], got: ${3:0:3000}" ;; *) check "$1" ok ;; esac; }
 
 TMPROOT="$(mktemp -d "${TMPDIR:-/tmp}/claude-sync-work.run-clock.XXXXXXXX")" || TMPROOT=""
@@ -129,8 +130,43 @@ out="$(HOOK_TESTS_FLAKE_RECHECK=1 run_fixture "$R" "$C")"
 has "a recheck whose run clock fails while it runs is stopped for that" \
   "recheck stopped: the run clock could not be read while it ran, so how long it ran is not measured" "$out"
 lacks "... and is never said to have timed out" "timed out after" "$out"
-has "... and how long it ran is said to be unread, in words" "still running after a time the run clock could not read" "$out"
-lacks "... never as a number of seconds that was not read" "unread number" "$out"
+check "... and its progress line says how long it ran in words, once" \
+  "$(line_is 'run-all-tests progress: flake recheck 1 stopped, .* in, [^ ]*test-iota\.sh still running after a time the run clock could not read' "$out" && echo ok || echo "${out:0:3000}")"
+
+# ---- each line saying how long a recheck ran says it once, read or not ----
+# A recheck the fixture moves the clock on while it hangs runs past its allowance and is stopped
+# (the seconds here are the fixture's settings, not measured).
+R="$TMPROOT/recheck-long"; C="$R/clock"; mkdir -p "$R/suites"
+printf '10.50 5.00\n' > "$C"
+printf '#!/usr/bin/env bash\nif [ "${HOOK_TESTS_FLAKE_RECHECK:-}" = 0 ]; then printf "210.50 5.00\\n" > "%s"; exec sleep 300; fi\necho "FAIL: nu failed"\nprintf "SUITE-RESULT passed=0 failed=1\\n"\nexit 1\n' "$C" > "$R/suites/test-nu.sh"
+chmod +x "$R/suites/test-nu.sh"
+out="$(HOOK_TESTS_FLAKE_RECHECK=1 run_fixture "$R" "$C")"
+has "a recheck past its allowance is said to have timed out after the time it ran, once" \
+  "(recheck timed out after 200s, its allowance of 60s)" "$out"
+check "... and its progress line says the same time, once" \
+  "$(line_is 'run-all-tests progress: flake recheck 1 stopped, .* in, [^ ]*test-nu\.sh still running after 200s' "$out" && echo ok || echo "${out:0:3000}")"
+# The same recheck under a deadline that leaves it less than its allowance is stopped for that.
+printf '10.50 5.00\n' > "$C"
+out="$(FIX_DEADLINE=$(( $(date +%s) + 170 )) HOOK_TESTS_DEADLINE_RESERVE=120 HOOK_TESTS_FLAKE_RECHECK=1 run_fixture "$R" "$C")"
+has "a recheck stopped for the run's deadline is said to have run the time it ran, once" \
+  "(recheck stopped after 200s, so this report is printed before the deadline in HOOK_TESTS_DEADLINE)" "$out"
+# A recheck the fixture moves the clock on a few seconds while it runs, and then fails.
+R="$TMPROOT/recheck-ends"; C="$R/clock"; mkdir -p "$R/suites"
+printf '10.50 5.00\n' > "$C"
+printf '#!/usr/bin/env bash\nif [ "${HOOK_TESTS_FLAKE_RECHECK:-}" = 0 ]; then printf "13.50 5.00\\n" > "%s"; exit 1; fi\necho "FAIL: omicron failed"\nprintf "SUITE-RESULT passed=0 failed=1\\n"\nexit 1\n' "$C" > "$R/suites/test-omicron.sh"
+chmod +x "$R/suites/test-omicron.sh"
+out="$(HOOK_TESTS_FLAKE_RECHECK=1 run_fixture "$R" "$C")"
+check "a recheck that ends is said to have run the time it ran, once" \
+  "$(line_is 'run-all-tests progress: flake recheck 1 ended, .* in, [^ ]*test-omicron\.sh exited 1 after 3s' "$out" && echo ok || echo "${out:0:3000}")"
+# A recheck whose end the clock cannot read. Whether the runner sees it end or still running when
+# the reading fails is a race; either way the line says the time was not read.
+R="$TMPROOT/recheck-ends-unread"; C="$R/clock"; mkdir -p "$R/suites"
+printf '10.50 5.00\n' > "$C"
+printf '#!/usr/bin/env bash\nif [ "${HOOK_TESTS_FLAKE_RECHECK:-}" = 0 ]; then printf "gone 5.00\\n" > "%s"; exit 1; fi\necho "FAIL: pi failed"\nprintf "SUITE-RESULT passed=0 failed=1\\n"\nexit 1\n' "$C" > "$R/suites/test-pi.sh"
+chmod +x "$R/suites/test-pi.sh"
+out="$(HOOK_TESTS_FLAKE_RECHECK=1 run_fixture "$R" "$C")"
+check "a recheck whose end the clock cannot read is said to have run a time not read, once" \
+  "$(line_is 'run-all-tests progress: flake recheck 1 (ended|stopped), .* in, [^ ]*test-pi\.sh (exited 1|still running) after a time the run clock could not read' "$out" && echo ok || echo "${out:0:3000}")"
 
 # ---- a suite stopped at its own wall clock is named with how long it really ran ----
 # Its record has the lock wait taken off; the line naming it says how long after it started it was
@@ -140,16 +176,15 @@ printf '1000.50 5.00\n' > "$C"
 printf '#!/usr/bin/env bash\necho "SUITE-LOCK-WAITED 3"\nprintf "1010.50 5.00\\n" > "%s"\necho "FAIL: test-zeta.sh ran past its own wall clock of 1200s and was stopped (SUITE_WALL_TIMEOUT)."\nprintf "SUITE-RESULT passed=0 failed=1\\n"\nexit 1\n' "$C" > "$R/suites/test-zeta.sh"
 chmod +x "$R/suites/test-zeta.sh"
 out="$(HOOK_TESTS_FLAKE_RECHECK=0 run_fixture "$R" "$C")"
-has "a stopped suite is named with the whole time since it started, its lock wait included" \
-  "STOPPED test-zeta.sh ran past its own wall clock of 1200s and was stopped, 10s after it started" "$out"
+has_line "a stopped suite is named with the whole time since it started, its lock wait included, once" \
+  "run-all-tests: STOPPED test-zeta.sh ran past its own wall clock of 1200s and was stopped after it ran for 10s. Named now, while other suites may still be running; its verdict is printed with the rest." "$out"
 R="$TMPROOT/stopped-unread"; C="$R/clock"; mkdir -p "$R/suites"
 printf '1000.50 5.00\n' > "$C"
 printf '#!/usr/bin/env bash\nprintf "gone 5.00\\n" > "%s"\necho "FAIL: test-kappa.sh ran past its own wall clock of 1200s and was stopped (SUITE_WALL_TIMEOUT)."\nprintf "SUITE-RESULT passed=0 failed=1\\n"\nexit 1\n' "$C" > "$R/suites/test-kappa.sh"
 chmod +x "$R/suites/test-kappa.sh"
 out="$(HOOK_TESTS_FLAKE_RECHECK=0 run_fixture "$R" "$C")"
-has "a stopped suite whose end the run clock could not read is named, with its time said to be unread" \
-  "STOPPED test-kappa.sh ran past its own wall clock of 1200s and was stopped, at a time the run clock could not read" "$out"
-lacks "... never as a number of seconds that was not read" "unread number" "$out"
+has_line "a stopped suite whose end the run clock could not read is named, with its time said to be unread" \
+  "run-all-tests: STOPPED test-kappa.sh ran past its own wall clock of 1200s and was stopped after it ran for a time the run clock could not read. Named now, while other suites may still be running; its verdict is printed with the rest." "$out"
 
 # ---- a clock file that cannot be read, or holds no time, is refused before any suite runs ----
 R="$TMPROOT/missing"; mkdir -p "$R"
