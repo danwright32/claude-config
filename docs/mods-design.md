@@ -13131,7 +13131,7 @@ in the issue.
     GitHub at a host it does not know. Each remote's address is read (`git remote get-url`):
     one that names github.com is on GitHub, and so is one in an ssh form whose host ssh's own
     settings resolve to `github.com` or `ssh.github.com` (`ssh -G <host>`, its `hostname`
-    line, which is how a host alias in the ssh config reads; measured on OpenSSH 10.5 on
+    line, which is how a host alias in the ssh config reads; read from OpenSSH 10.5 on
     2026-12-12, which prints the host itself for one it has no setting for). Where a remote
     is on GitHub that way, gh's answer is GitHub saying nothing, and nothing is ended. Only
     where no remote is on GitHub is there no GitHub to ask, now or later: the pass of an
