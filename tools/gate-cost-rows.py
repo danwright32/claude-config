@@ -92,8 +92,8 @@ brief its middle share and line. It exits 0 only when every row is green, so an 
 exits 1 like an unmeasured one.
 room reads the same lines and names each row judge gave a middle whose room against its line is
 under ROOM_PERCENT of the line (#4970), a sentence a row: for a row held within its limit the room
-is how far its middle is under its line, for a control how far over. A row past its line is named
-as past it; a row judge could not give a middle is left to judge. It is a report, so it prints
+is how far its middle is under its line, for a control how far over, printed cut down to one
+decimal so it never reads as ROOM_PERCENT (#5075). A row past its line is named as past it; a row judge could not give a middle is left to judge. It is a report, so it prints
 nothing when every row has room and exits 0 either way, and 2 on lines it cannot read.
 margins is the same rule over saved logs, one per run, for a person reading CI's logs (#4619).
 runs prints RUNS, window WINDOW, and line a row's line.
@@ -672,7 +672,9 @@ def room(path):
             continue
         who = case if held == "within" else "%s, a control held to read past its limit," % case
         side = ("under" if left >= 0 else "past") if held == "within" else ("over" if left >= 0 else "under")
-        how = "has %.1f percent of room %s" % (100 * left / lim_k, side) if left >= 0 else "is %.1f percent %s" % (-100 * left / lim_k, side)
+        # The room is cut down to tenths of a percent in whole numbers, never rounded up, so a row
+        # named for having under ROOM_PERCENT of room never prints ROOM_PERCENT itself.
+        how = "has %.1f percent of room %s" % (1000 * left // lim_k / 10, side) if left >= 0 else "is %.1f percent %s" % (-100 * left / lim_k, side)
         print("%s %s its line of %.3f: the middle one of the last %d runs with a reading took %s of its limit" % (who, how, lim, RUNS, mid))
     return 0
 
