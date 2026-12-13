@@ -789,10 +789,10 @@ FILES
         (if ($p | length) == 2 then need($p[1]; "stacked"; "bool"), need($p[1]; "bypass_applies"; "bool") else empty end),
         (if ($f.queue | type) == "object" then
            (if ($f.queue | has("applied") | not) then "missing:queue.applied"
-            elif $f.queue.applied == true then need($f.queue; "queued"; "num"),
-              (if $f.queue | has("stale") then need($f.queue; "stale"; "num") else empty end)
+            elif $f.queue.applied == true then need($f.queue; "queued"; "num")
             elif $f.queue.applied == false then need($f.queue; "why"; "str")
-            else "invalid:queue.applied" end)
+            else "invalid:queue.applied" end),
+           (if $f.queue | has("stale") then need($f.queue; "stale"; "num") else empty end)
          else empty end)
       ] | unique as $missing
     | if ($missing | length) > 0 then "no \($missing[0]) all=\($missing | join(","))"
@@ -1151,8 +1151,9 @@ closes_design(){   # closes_design <repo> <number> <prefix>
       else any(.nodes[]; (.title // "") | startswith("Match the settled design")) | tostring end' 2>/dev/null)"
   case "$dz" in true|false) ;; *) say_as "$3" "unreadable api-error closing issues of $2" ;; esac
 }
-# The queue clause's facts as JSON in qf: whether any job is queued in the owner's most recently
-# pushed repositories. A personal account's full list is readable only by the owner itself, so for
+# The queue clause's facts as JSON in qf: how many runs were queued in the last hour in the owner's
+# most recently pushed repositories, and how many older ones were left out as stale. A personal
+# account's full list is readable only by the owner itself, so for
 # anyone else the clause is not applied, and the answer says so.
 QUEUE_REPOS=5
 # In the line's own repository the runs queued at the holder's head (<head>) are left out: they are

@@ -561,6 +561,7 @@ check_eq "#5069 old queued runs left out are named on a yes" "eligible: yes stal
 check_eq "#5069 and on a no" "eligible: no queue:both all=queue:both stale-queued=9" "$(elig '.queue.queued = 1 | .queue.stale = 9')"
 check_eq "#5069 none left out says nothing" "eligible: yes" "$(elig '.queue.stale = 0')"
 check_eq "#5069 a left out count that is not a number is a no" "eligible: no invalid:stale all=invalid:stale" "$(elig '.queue.stale = "9"')"
+check_eq "#5069 and so it is beside a queue not applied" "eligible: no invalid:stale all=invalid:stale" "$(elig '.queue = {"applied": false, "why": "x", "stale": "9"}')"
 check_eq "#4769 a null approval rule is a no" "eligible: no invalid:approval_required all=invalid:approval_required" "$(elig '.approval_required = null')"
 out="$(printf 'not json' | bash "$MA" eligible)"; rc=$?
 check_eq "#4769 input that is not JSON is a no, exit 0" "eligible: no missing:facts all=missing:facts|0" "$out|$rc"
