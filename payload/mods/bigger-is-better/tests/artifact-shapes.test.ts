@@ -273,6 +273,20 @@ test('the page check hooks the same tools as the shape log, each at the call: th
   expect(seen).toEqual(PUBLISHING_TOOLS.map(tool => ['tool.call', { tool }]))
 })
 
+test('a call of a claude-artifacts tool that carries a key named action is logged with no action, since the action words belong to the Artifact tool', KIT, async ($, on) => {
+  const w = world($, on, {}, { call: e => (e.tool.startsWith('mcp__claude-artifacts__') ? { result: 'ok', text: '{}' } : undefined) })
+  await start($, w)
+  const tool = 'mcp__claude-artifacts__declare_capabilities'
+  await $.tool.call({ tool, tool_use_id: 'a1', slug: SECRETS[5], action: 'publish' } as never)
+  await w.clock.settle()
+  const lines = shapes(w).filter(l => l.tool === tool)
+  expect(lines.map(l => [l.event, l.action])).toEqual([
+    ['tool.call', null],
+    ['tool.check', null],
+    ['result', null],
+  ])
+})
+
 test('a call of a publishing tool a session has in place of Artifact writes the same three shape lines under its own name, with no action and no value', KIT, async ($, on) => {
   const kept: Record<string, unknown>[] = []
   const answer = { result: 'published', text: JSON.stringify({ slug: SECRETS[5], version: 'ver_9', url: LINK }) }

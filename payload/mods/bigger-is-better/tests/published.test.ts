@@ -1,7 +1,7 @@
 import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
 import { readOffer } from '../hooks/offer.ts'
-import { documentOf, pageOf, pageTitle } from '../hooks/page.ts'
+import { documentOf, pageOf } from '../hooks/page.ts'
 import { NOT_SHOWN_LINES } from '../hooks/page-state.ts'
 import { mayJudge, published } from '../hooks/published.ts'
 import { ARTIFACT, COPY_FILE, EDIT_VERSION, PUBLISHING_TOOLS, PUBLISH_FILES, PUBLISH_VERSION, isPublishingTool } from '../hooks/publishing.ts'
@@ -12,8 +12,10 @@ import { settledOffer } from './fixtures.ts'
 import { FORMAT_1_PICKED } from './stored-format-1.ts'
 import { DIR, ENGINE_KEEPS, HOME, KIT, ask, handed, offer, said, start, world, type R, type T$, type W } from './world.ts'
 
-// The page check: a publish from the folder the guard keeps its pages in sends the page the guard
-// wrote from the offer on record, or nothing.
+// The page check, on every publishing tool: the page sent as text, as a file of the pages folder or
+// as a copy elsewhere is the page the guard wrote from the offer on record, sent by itself, or
+// nothing; a published page is changed by no call but a delete; and what a publish came to is
+// recorded as a page shown or not shown.
 
 const SAMPLE = settledOffer(offerSample)
 const PAGES = `${DIR}/pages`

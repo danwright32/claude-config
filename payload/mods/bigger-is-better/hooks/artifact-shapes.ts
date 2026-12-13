@@ -45,9 +45,9 @@ export const typeOf = (v: unknown): Shape =>
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 
-/** The action word of an input: one of ACTIONS, `other` for any other value, null where there is none. */
-export const actionOf = (input: Record<string, unknown>): string | null => {
-  if (!('action' in input) || input.action === undefined) return null
+/** The action word of a call: one of ACTIONS, `other` for any other value, null where there is none or the tool is not Artifact, whose words these are. */
+export const actionOf = (tool: string, input: Record<string, unknown>): string | null => {
+  if (tool !== ARTIFACT || !('action' in input) || input.action === undefined) return null
   const a = input.action
   return typeof a === 'string' && (ACTIONS as readonly string[]).includes(a) ? a : 'other'
 }
@@ -108,9 +108,9 @@ export const resultOf = (r: unknown): { result: Keys['keys']; resultCut: number 
 }
 
 /** An input line's shape: the action word and the input's keys with their types. */
-const inputOf = (input: Record<string, unknown>) => {
+const inputOf = (tool: string, input: Record<string, unknown>) => {
   const { keys, cut } = keysOf(input)
-  return { action: actionOf(input), input: keys, inputCut: cut }
+  return { action: actionOf(tool, input), input: keys, inputCut: cut }
 }
 
 // Written by the clock, off the call's path: the call never waits on a write of the events file.
@@ -154,7 +154,7 @@ export const artifactShapes = (on: On, _tool: OffersTool) => {
     on('tool.check', { tool: tool as Hooked }, async ($, e, next) => {
       const x = e as unknown as { input?: unknown }
       const input = isObject(x.input) ? x.input : {}
-      later($, { event: 'tool.check', tool, ...inputOf(input) })
+      later($, { event: 'tool.check', tool, ...inputOf(tool, input) })
       return next(e)
     }).catch(($, e, next) => cutCheck(GUARD, next, { mine: () => cutSaid($, tool, 'tool.check', next.error) }))
 
@@ -162,8 +162,8 @@ export const artifactShapes = (on: On, _tool: OffersTool) => {
     // answers what the call settled to.
     on('tool.call', { tool: tool as Hooked }, async ($, e, next) => {
       const input = toolArgs(e as unknown as Record<string, unknown>)
-      const action = actionOf(input)
-      later($, { event: 'tool.call', tool, ...inputOf(input) })
+      const action = actionOf(tool, input)
+      later($, { event: 'tool.call', tool, ...inputOf(tool, input) })
       const r = await next(e)
       later($, { event: 'result', tool, action, ...resultOf(r) })
       return r

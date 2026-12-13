@@ -16,7 +16,7 @@
 //
 // A caller can rely on: offerProblem naming the faults of an input at once; readOffer giving the
 // offer with its texts trimmed, or throwing where offerProblem would speak; pickerOf wording the
-// picker from the offer alone, two versions as facts each said for both versions through mod-kit's
+// picker from the offer and, where a page Dan asked for was not shown, a last line saying why, two versions as facts each said for both versions through mod-kit's
 // shared layout and one version a fact to a line; samePicker being true only for that wording, to
 // the character; an answer being read by its label, never by where it stands; storedOffer
 // giving an offer as the store holds it, with Dan's pick once he chose; pickedAt writing a
@@ -362,7 +362,8 @@ const twoVersionsQuestion = (offer: Two): string =>
   questionText({ facts: versionFacts(offer).map(f => comparedFact(f.label, ...sidesOf(f))), recommend: { label: NAMES[offer.recommended], why: offer.reason }, fit: TWO_VERSION_ROWS })
 
 /**
- * The picker for an offer, worded from its fields and nothing else. Each fact of two versions is
+ * The picker for an offer, worded from its fields and, where a page Dan asked for was not shown,
+ * from why it was not (`unshown`, below). Each fact of two versions is
  * its label, then a line for each version that starts with the version's name, laid out by
  * mod-kit's hooks/questionlayout.ts so it reads the same in the terminal and on the phone, with
  * the recommendation under the facts, and the recommended answer stands first. Where the question
