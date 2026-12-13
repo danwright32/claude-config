@@ -2492,7 +2492,7 @@ run-all-tests: this suite left no exit status, so it was killed or never started
         if [ "$_fl_left" -le 0 ]; then
           _fl_skip=" (not rechecked: $DEADLINE_WHAT leaves no time to run it again)"
         else
-          if run_clock; then _fl_stop_at=$(( _rc_now + _fl_left )); else _fl_skip=" (not rechecked: the run clock could not be read, so its deadline could not be kept)"; fi
+          if run_clock; then _fl_stop_at=$(( _rc_now + _fl_left )); else _fl_skip=" (not rechecked: the run clock could not be read, so the recheck's wait could not be timed, nor $DEADLINE_WHAT kept)"; fi
         fi
       fi
       # The recheck's own limit is on the run clock too, so with no reading it is not started: a

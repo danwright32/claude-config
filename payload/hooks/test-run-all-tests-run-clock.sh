@@ -44,8 +44,11 @@ mk_moving() {
   chmod +x "$1/test-$2.sh"
 }
 key() { printf '%s' "suites/test-$1.sh" | sed 's/%/%25/g; s#/#%2F#g'; }   # the runner's suite_key
+# A run under CI exports its deadline to every runner started inside it, so a fixture's run has none
+# unless FIX_DEADLINE gives it one.
 run_fixture() { # run_fixture <root> <clock file>
-  env -u HOOK_TESTS_BUDGET -u HOOK_TESTS_JOBS -u HOOK_TESTS_SUITE_SECONDS HOOK_TESTS_ROOT="$1" \
+  env -u HOOK_TESTS_BUDGET -u HOOK_TESTS_JOBS -u HOOK_TESTS_SUITE_SECONDS -u HOOK_TESTS_DEADLINE \
+    -u GITHUB_ACTIONS ${FIX_DEADLINE:+"HOOK_TESTS_DEADLINE=$FIX_DEADLINE"} HOOK_TESTS_ROOT="$1" \
     HOOK_TESTS_TIMINGS="$1/store" HOOK_TESTS_RUN_CLOCK="$2" \
     HOOK_TESTS_FLAKY_OUTPUT= HOOK_TESTS_SLOT=0 HOOK_TESTS_BUDGET=2 HOOK_TESTS_JOBS=1 \
     bash "$RUNNER" "$1/suites" 2>&1
@@ -112,6 +115,12 @@ out="$(HOOK_TESTS_FLAKE_RECHECK=1 run_fixture "$R" "$C")"
 has "a failed suite is not rechecked when the run clock cannot be read before the recheck" \
   "not rechecked: the run clock could not be read, so the recheck's wait could not be timed" "$out"
 lacks "... and is never said to have timed out" "timed out after" "$out"
+lacks "... nor said to have a deadline it could not keep, when the run has none" "deadline" "$out"
+printf '10.50 5.00\n' > "$C"
+out="$(FIX_DEADLINE=$(( $(date +%s) + 86400 )) HOOK_TESTS_FLAKE_RECHECK=1 run_fixture "$R" "$C")"
+has "under a deadline, a failed suite the run clock cannot time is not rechecked, for the same reason" \
+  "not rechecked: the run clock could not be read, so the recheck's wait could not be timed" "$out"
+has "... nor the deadline kept" ", nor the deadline in HOOK_TESTS_DEADLINE kept" "$out"
 R="$TMPROOT/recheck-lost"; C="$R/clock"; mkdir -p "$R/suites"
 printf '10.50 5.00\n' > "$C"
 printf '#!/usr/bin/env bash\nif [ "${HOOK_TESTS_FLAKE_RECHECK:-}" = 0 ]; then printf "gone 5.00\\n" > "%s"; exec sleep 300; fi\necho "FAIL: iota failed"\nprintf "SUITE-RESULT passed=0 failed=1\\n"\nexit 1\n' "$C" > "$R/suites/test-iota.sh"

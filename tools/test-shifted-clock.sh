@@ -482,10 +482,11 @@ if [ -z "${SHIFTED_CLOCK_SUITE_NESTED:-}" ]; then
   D="$WORK/decoy"; mkdir -p "$D"
   printf 'kept\n' > "$D/kept.txt"
   git -C "$D" init -q && git -C "$D" add kept.txt
-  before="$(git -C "$D" ls-files --stage)"
+  # The index's bytes, compared whole: any file staged there, or any rewrite of it, changes them.
+  before="$(cksum < "$D/.git/index" 2>&1)"
   nested="$(export GIT_DIR="$D/.git" GIT_INDEX_FILE="$D/.git/index"; SHIFTED_CLOCK_SUITE_NESTED=1 bash "$DIR/test-shifted-clock.sh" 2>&1)"
-  after="$(git -C "$D" ls-files --stage)"
-  [ -n "$before" ] && [ "$before" = "$after" ] && ok || bad "run under a GIT_DIR naming another repository, the suite left that repository's index as it was" "before: [$before] after: [$after]"
+  after="$(cksum < "$D/.git/index" 2>&1)"
+  [ -s "$D/.git/index" ] && [ "$before" = "$after" ] && ok || bad "run under a GIT_DIR naming another repository, the suite left that repository's index as it was" "index checksum before: [$before] after: [$after]; staged now: $(git -C "$D" diff --cached --name-only 2>&1 | tr '\n' ' ')"
   has "... and passed there" "SUITE-RESULT passed=" "$nested"
   lacks "... with nothing failed" "FAIL:" "$nested"
 fi
