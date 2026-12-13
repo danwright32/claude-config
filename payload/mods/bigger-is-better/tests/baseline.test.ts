@@ -1253,12 +1253,12 @@ test('#5052: each place the record owes is tried at BASELINE_ASKS later starts o
   expect(w.store[BASELINE_KEY]).toMatchObject({ unread: [APP], unasked: [] })
   for (let i = 1; i <= BASELINE_ASKS - 2; i += 1) await later($, w, `u${i}`)
   expect(w.store[BASELINE_KEY]).toMatchObject({ unread: [APP], unasked: [] })
-  expect(triedOf(w)).toEqual({ [APP]: BASELINE_ASKS - 2 })
+  expect(triedOf(w)).toEqual({ [APP]: { unread: BASELINE_ASKS - 2 } })
   // git lists its branches at last, and GitHub says nothing of them.
   w.tctl.aheadOf = branches
   await later($, w, 'read')
   expect(w.store[BASELINE_KEY]).toMatchObject({ read: [APP], unread: [], unasked: [APP] })
-  expect(triedOf(w)).toEqual({})
+  expect(triedOf(w)).toEqual({ [APP]: { unread: BASELINE_ASKS - 2, unasked: 0 } })
   expect(passes(w).map(p => p.subject)).toEqual([`${APP}@12-faster-report`])
   expect(saidAgain(w)).toHaveLength(1)
   for (let i = 1; i <= BASELINE_ASKS; i += 1) {
@@ -1282,7 +1282,7 @@ test('#5052: of two places the record owes, the one tried at BASELINE_ASKS later
   for (let i = 1; i <= 5; i += 1) await later($, w, `u${i}`)
   const kept = w.store[BASELINE_KEY] as Record<string, unknown>
   expect(kept).toMatchObject({ unread: [APP] })
-  expect(triedOf(w)).toEqual({ [APP]: 5 })
+  expect(triedOf(w)).toEqual({ [APP]: { unread: 5 } })
   w.tctl.aheadOf = { [APP]: 'fatal: bad object refs/remotes/origin/main', [SITE]: 'fatal: bad object refs/remotes/origin/main' }
   w.land(BASELINE_KEY, { ...kept, read: [], unread: [APP, SITE] })
   const stops = () => w.logs.filter(l => l.includes('and tries no more'))
@@ -1294,7 +1294,7 @@ test('#5052: of two places the record owes, the one tried at BASELINE_ASKS later
   expect(stops()[0]).toContain('to read the branches of app, and tries no more')
   expect(stops()[0]).not.toContain('site')
   expect(w.store[BASELINE_KEY]).toMatchObject({ unread: [SITE], stopped: [APP] })
-  expect(triedOf(w)).toEqual({ [SITE]: BASELINE_ASKS - 5 })
+  expect(triedOf(w)).toEqual({ [SITE]: { unread: BASELINE_ASKS - 5 } })
   const listed = listings(w).length
   for (let i = 1; i <= 5; i += 1) {
     expect(stops()).toHaveLength(1)
@@ -1307,32 +1307,84 @@ test('#5052: of two places the record owes, the one tried at BASELINE_ASKS later
   expect(triedOf(w)).toEqual({})
 })
 
+test('#5052: a repository GitHub says nothing of that git cannot read at the next later start, and so on in turn, is tried at every one of them, never dropped as one already read, and keeps a count each way: once GitHub has said nothing of it at BASELINE_ASKS later starts it is tried no more, which is said once, the record names it as stopped, and no start after that asks git or GitHub about it', KIT, async ($, on) => {
+  const w = firstSilentMac($, on)
+  const branches = w.tctl.aheadOf
+  await start($, w)
+  expect(w.store[BASELINE_KEY]).toMatchObject({ read: [APP], unread: [], unasked: [APP] })
+  const stopped = () => (w.store[BASELINE_KEY] as { stopped?: string[] }).stopped ?? []
+  const counts: unknown[] = []
+  let starts = 0
+  while (stopped().length === 0 && starts < 4 * BASELINE_ASKS) {
+    starts += 1
+    const isUnread = starts % 2 === 1
+    w.tctl.aheadOf = isUnread ? { [APP]: 'fatal: bad object refs/remotes/origin/main' } : branches
+    const listed = listings(w).length
+    await later($, w, `f${starts}`)
+    expect(listings(w)).toHaveLength(listed + 1)
+    counts.push(triedOf(w))
+    if (stopped().length === 0) expect(w.store[BASELINE_KEY]).toMatchObject(isUnread ? { read: [], unread: [APP], unasked: [] } : { read: [APP], unread: [], unasked: [APP] })
+  }
+  expect(starts).toBe(2 * BASELINE_ASKS)
+  expect(counts.slice(0, 4)).toEqual([{ [APP]: { unread: 0, unasked: 0 } }, { [APP]: { unread: 0, unasked: 1 } }, { [APP]: { unread: 1, unasked: 1 } }, { [APP]: { unread: 1, unasked: 2 } }])
+  expect(counts.slice(-2)).toEqual([{ [APP]: { unread: BASELINE_ASKS - 1, unasked: BASELINE_ASKS - 1 } }, {}])
+  expect(w.store[BASELINE_KEY]).toMatchObject({ read: [APP], unread: [], unasked: [], stopped: [APP] })
+  expect(w.logs.filter(l => l.includes('and tries no more'))).toEqual([])
+  expect(asksNoMore(w)).toHaveLength(1)
+  expect(asksNoMore(w)[0]).toContain(`GitHub has said nothing of the open pull requests of app at ${BASELINE_ASKS} session starts since, so it asks no more`)
+  expect(passes(w).map(p => p.subject)).toEqual([`${APP}@12-faster-report`])
+  const listed = listings(w).length
+  const asked = ghLists(w).length
+  await later($, w, 'after')
+  expect(listings(w)).toHaveLength(listed)
+  expect(ghLists(w)).toHaveLength(asked)
+  expect(asksNoMore(w)).toHaveLength(1)
+})
+
 // What a remote's address and ssh's settings say of whether the repository is on GitHub, where gh
-// says none of its remotes is on a GitHub it knows.
-const REMOTES: [string, string, Record<string, string | null>, boolean][] = [
-  ['is at an ssh host alias that ssh resolves to github.com', 'git@github-work:sam/app.git', { 'github-work': 'github.com' }, true],
-  ['is an ssh:// address whose host ssh resolves to ssh.github.com', 'ssh://git@gh-443:443/sam/app.git', { 'gh-443': 'ssh.github.com' }, true],
-  ['is on github.com itself', 'git@github.com:sam/app.git', {}, true],
-  ['is at an ssh host ssh resolves to no GitHub host', 'git@work:sam/app.git', { work: 'git.example.com' }, false],
-  ['is at an ssh host alias ssh cannot be asked about', 'git@github-work:sam/app.git', { 'github-work': null }, false],
-  ['is an https address on another host', 'https://git.example.com/sam/app.git', {}, false],
+// says none of its remotes is on a GitHub it knows. gh 2.88.1 asks ssh about a remote's ssh host
+// itself, so it says those words of a repository on GitHub only where ssh did not answer it for
+// the host, and ssh then answers the guard no better: the first rows are that state. Where git or
+// ssh does not say where a remote is, it cannot be told, which is GitHub saying nothing.
+type Remote = { name: string; remote: string; sshHosts?: Record<string, string | null>; set?: (w: TW) => void; ssh?: string[]; isSilent: boolean }
+const REMOTES: Remote[] = [
+  { name: 'is at an ssh host alias ssh does not answer for', remote: 'git@github-work:sam/app.git', sshHosts: { 'github-work': null }, isSilent: true },
+  { name: 'is an ssh:// address whose host ssh does not answer for', remote: 'ssh://git@gh-443:443/sam/app.git', sshHosts: { 'gh-443': null }, isSilent: true },
+  { name: 'is at an ssh host alias ssh is cut off answering for', remote: 'git@github-work:sam/app.git', set: w => (w.tctl.hangs = argv => argv[0] === 'ssh'), ssh: ['github-work'], isSilent: true },
+  { name: 'is at an ssh host alias ssh answers for with no host name', remote: 'git@github-work:sam/app.git', sshHosts: { 'github-work': '' }, isSilent: true },
+  { name: 'is at an ssh host that begins with a dash, which ssh is not asked about', remote: 'git@-oProxyCommand=x:sam/app.git', isSilent: true },
+  { name: 'has an address git does not give', remote: 'git@git.example.com:sam/app.git', set: w => (w.tctl.remoteUrlFails = true), isSilent: true },
+  { name: 'is one of a list of remotes git does not give', remote: 'git@git.example.com:sam/app.git', set: w => (w.tctl.remotesFail = true), isSilent: true },
+  // Not states gh 2.88.1 leaves: it would have listed these. Held so that a gh that says the
+  // words of one, or an ssh that answers the guard a moment after it failed gh, costs no pass.
+  { name: 'is at an ssh host alias that ssh resolves to github.com', remote: 'git@github-work:sam/app.git', sshHosts: { 'github-work': 'github.com' }, isSilent: true },
+  { name: 'is an ssh:// address whose host ssh resolves to ssh.github.com', remote: 'ssh://git@gh-443:443/sam/app.git', sshHosts: { 'gh-443': 'ssh.github.com' }, isSilent: true },
+  { name: 'is on github.com itself', remote: 'git@github.com:sam/app.git', isSilent: true },
+  { name: 'is an https address on github.com', remote: 'https://github.com/sam/app.git', isSilent: true },
+  { name: 'is at an ssh host ssh resolves to no GitHub host', remote: 'git@work:sam/app.git', sshHosts: { work: 'git.example.com' }, isSilent: false },
+  { name: 'is an https address on another host', remote: 'https://git.example.com/sam/app.git', isSilent: false },
 ]
-for (const [name, remote, sshHosts, isOnGitHub] of REMOTES)
-  test(`#5051: where gh says none of a repository's remotes is on a GitHub it knows and its remote ${name}, ${isOnGitHub ? 'GitHub is only silent: no pass the baseline gave is ended on that, and the repository is owed' : 'there is no GitHub to ask: an older branch\'s seeded pass is ended, and the repository is not owed'}`, KIT, async ($, on) => {
+for (const { name, remote, sshHosts = {}, set, ssh = Object.keys(sshHosts), isSilent } of REMOTES)
+  test(`#5051: where gh says none of a repository's remotes is on a GitHub it knows and its remote ${name}, ${isSilent ? 'GitHub is only silent: no pass the baseline gave is ended on that, and the repository is owed' : 'there is no GitHub to ask: an older branch\'s seeded pass is ended, and the repository is not owed'}`, KIT, async ($, on) => {
     const w = await silentMac($, on, NO_GITHUB_HOST)
     w.trees[APP] = onBranch('3-old-idea', [3], { remote })
     w.tctl.sshHosts = sshHosts
-    await start($, w)
-    expect(passes(w).map(p => p.subject).sort()).toEqual(isOnGitHub ? ALL_FOUR : [`${APP}@spike-layout`])
-    expect(againLines(w)[0]).toMatchObject(isOnGitHub ? { ended: 0, kept: 1, unasked: 3, unaskedIn: 1 } : { ended: 3, kept: 1, unasked: 0, unaskedIn: 0 })
-    expect(w.store[BASELINE_KEY]).toMatchObject({ rule: BASELINE_RULE, unasked: isOnGitHub ? [APP] : [] })
-    expect(w.limits.filter(l => l.argv[0] === 'ssh').map(l => l.argv)).toEqual(Object.keys(sshHosts).map(host => ['ssh', '-G', host]))
+    set?.(w)
+    await $.session.start({ cwd: APP, surface: 'cli', isInteractive: true } as never)
+    // Past the limit a program that does not answer is waited on to.
+    await w.clock.advance(11_000)
+    await w.clock.settle()
+    expect(passes(w).map(p => p.subject).sort()).toEqual(isSilent ? ALL_FOUR : [`${APP}@spike-layout`])
+    expect(endedLines(w)).toHaveLength(isSilent ? 0 : 3)
+    expect(againLines(w)[0]).toMatchObject(isSilent ? { ended: 0, kept: 1, unasked: 3, unaskedIn: 1 } : { ended: 3, kept: 1, unasked: 0, unaskedIn: 0 })
+    expect(w.store[BASELINE_KEY]).toMatchObject({ rule: BASELINE_RULE, unasked: isSilent ? [APP] : [] })
+    expect(w.limits.filter(l => l.argv[0] === 'ssh').map(l => l.argv)).toEqual(ssh.map(host => ['ssh', '-G', host]))
   })
 
-test('#5051: at a first seeding too, a repository at an ssh host alias of github.com that gh does not know is one GitHub said nothing of: it is owed in the record and said, never taken for a repository with no GitHub to ask', KIT, async ($, on) => {
+test('#5051: at a first seeding too, a repository at an ssh host alias that neither gh nor the guard gets an answer from ssh about is one GitHub said nothing of: it is owed in the record and said, never taken for a repository with no GitHub to ask', KIT, async ($, on) => {
   const w = firstSilentMac($, on)
   w.trees[APP] = onBranch('5-old-with-pr', [5], { remote: 'git@github-work:sam/app.git' })
-  w.tctl.sshHosts = { 'github-work': 'github.com' }
+  w.tctl.sshHosts = { 'github-work': null }
   w.tctl.lists['*'] = NO_GITHUB_HOST
   w.tctl.mergedHeads = NO_GITHUB_HOST
   await start($, w)

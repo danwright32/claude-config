@@ -741,6 +741,8 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
     mergedFailsAfter?: number
     // git failing to list a checkout's remotes.
     remotesFail?: boolean
+    // git listing a checkout's remotes and failing to give the address of one.
+    remoteUrlFails?: boolean
     // The programs mod-kit's write reader does not know: asked about a command of one, it answers a run.
     notKnown?: string[]
     // A write reader that marks no program at all, as a copy of mod-kit without that rule would.
@@ -798,7 +800,7 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
     // has a reflog that begins when its tip was committed.
     reflogFirst?: Record<string, number | null | string>
     // The host name ssh's settings give a host it is asked about, by that host, where it is not
-    // the host itself; null is ssh failing to answer.
+    // the host itself; null is ssh failing to answer, and '' ssh answering with no host name.
     sshHosts?: Record<string, string | null>
     // The text of the Mac's project list, where it has one.
     projects?: string
@@ -1073,6 +1075,7 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
         if ((tctl.statusFailsIn ?? []).includes(rootOf(dir) ?? '')) return answer({ exitCode: 128, stdout: '', stderr: 'fatal: index file corrupt' })
         return { value: { ...ok(asZ(t.status)), isStdoutTruncated: tctl.statusCut === true, isStderrTruncated: false } } as never
       }
+      if (argv.includes('get-url') && tctl.remoteUrlFails) return answer({ exitCode: 128, stdout: '', stderr: 'fatal: unable to read the config file' })
       if (argv.includes('get-url')) return t.remote === null ? answer({ exitCode: 2, stdout: '', stderr: "error: No such remote 'origin'" }) : answer(ok(`${t.remote}\n`))
       if (argv[argv.length - 1] === 'remote') return tctl.remotesFail ? answer({ exitCode: 128, stdout: '', stderr: 'fatal: unable to read the config file' }) : answer(ok(t.remote === null ? '' : 'origin\n'))
       // Every checkout of the repository, as `git worktree list --porcelain` prints them.
@@ -1129,7 +1132,7 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
       const host = argv[argv.length - 1] as string
       const told = tctl.sshHosts?.[host]
       if (told === null) return answer({ exitCode: 255, stdout: '', stderr: '/Users/sam/.ssh/config: terminating, 1 bad configuration options' })
-      return answer(ok(`host ${host}\nuser sam\nhostname ${told ?? host}\nport 22\n`))
+      return answer(ok(`host ${host}\nuser sam\n${told === '' ? '' : `hostname ${told ?? host}\n`}port 22\n`))
     }
     if (argv[0] === '__scope') {
       if (tctl.scopeFails) return answer({ exitCode: 1, stdout: '', stderr: 'scope modes could not answer' })

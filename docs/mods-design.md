@@ -13013,8 +13013,9 @@ in the issue.
   stays `v: 1` and gains `rule`, the number it was seeded under, `read`, the main working tree
   of each repository whose branches were read, `unread`, each repository or checkout that could
   not be read, `unasked`, each repository GitHub said nothing of, which a later start asks
-  about again, `tried`, for each place in those two lists how many later starts in a row have
-  tried it and left it owed, `stopped`, each place or repository no longer tried, `unsettled`,
+  about again, `tried`, for each place in those two lists how many later starts have tried it
+  and left it unread, and how many left it unasked (`{ unread, unasked }`, by the place),
+  `stopped`, each place or repository no longer tried, `unsettled`,
   the subject of each pass a last try could not keep or end, and `again`, the take and the
   result of the latest later run (`at`, `session`, `rule`, then `done`, `added`, `ended`, and
   `tries`, how many finished runs in a row under this rule left a pass they could not keep or
@@ -13127,20 +13128,30 @@ in the issue.
     before). The worry behind that decision, asking for ever where the remote is not GitHub,
     is met two ways. gh's own answer that none of the repository's remotes "point to a known
     GitHub host" (read from gh 2.88.1 on 2026-12-12, for `gh pr list` and for `gh api`) is
-    checked against the remotes themselves, since gh says the same of a repository that is on
-    GitHub at a host it does not know. Each remote's address is read (`git remote get-url`):
-    one that names github.com is on GitHub, and so is one in an ssh form whose host ssh's own
-    settings resolve to `github.com` or `ssh.github.com` (`ssh -G <host>`, its `hostname`
-    line, which is how a host alias in the ssh config reads; read from OpenSSH 10.5 on
-    2026-12-12, which prints the host itself for one it has no setting for). Where a remote
-    is on GitHub that way, gh's answer is GitHub saying nothing, and nothing is ended. Only
-    where no remote is on GitHub is there no GitHub to ask, now or later: the pass of an
-    older branch there is ended, as a first seeding would have given it none. As built
-    before the second review of 2026-12-12 gh's text alone decided, so a repository on
-    GitHub behind an ssh host alias gh did not know lost the seeded passes of its older
-    branches. What this gets wrong: a remote git gives no address for, and a host ssh does
-    not answer for, is not taken for GitHub, so such a pass is ended as before, and its
-    `pass-ended` line is how it is put back. Any other silence is asked about at no more
+    checked against the remotes themselves. gh asks ssh about a remote's ssh host itself
+    (`ssh -G <host>`), so it knows every host alias ssh resolves to GitHub, and says those
+    words of a repository that is on GitHub only where ssh did not answer it for the host
+    (read from gh 2.88.1 on 2026-12-12, with a stand in for ssh: one that resolved an alias
+    to `github.com` or `ssh.github.com` sent gh on to GitHub, and one that exited 255 got
+    the words). ssh then answers the guard no better, so the reading has three answers.
+    Each remote's address is read (`git remote get-url`). One that names github.com is on
+    GitHub, and so is one in an ssh form whose host ssh's own settings resolve to
+    `github.com` or `ssh.github.com` (the `hostname` line of `ssh -G <host>`; read from
+    OpenSSH 10.5 on 2026-12-12, which prints the host itself for one it has no setting
+    for). There is no GitHub to ask, now or later, only where git gave every remote's
+    address and each names another host, by itself or by what ssh resolves it to: the pass
+    of an older branch there is ended, as a first seeding would have given it none.
+    Anything less cannot be told (git does not list the remotes or does not give an
+    address, ssh exits with a failure, is cut off at 10 seconds or prints no `hostname`
+    line, or the host begins with a dash and ssh is not asked), and is GitHub saying
+    nothing: nothing is ended, no pass is given, and the repository is owed like any other
+    GitHub said nothing of. As built before the second review of 2026-12-12 gh's text alone
+    decided, and as built before the third a failed `git remote`, `git remote get-url` or
+    `ssh -G` counted as no GitHub, which is the one state gh says the words of a GitHub
+    repository in, so its older branches lost their seeded passes on no information. What
+    this gets wrong: a repository on another host whose ssh settings stay broken is asked
+    about at 12 later starts before its older branches' seeded passes are left standing,
+    where a working ssh would have ended them at once. Any other silence is asked about at no more
     than 12 later starts (`BASELINE_ASKS`): the last of them moves the repository to
     `stopped`, leaves its passes standing and says so once. What this gets wrong: an outage
     that outlasts those 12 starts, two hours at the least, leaves those passes standing until
@@ -13179,13 +13190,22 @@ in the issue.
     never reads made every session start 10 minutes after the last seed the whole Mac again,
     for ever. The count (`again.tries`) is of runs that finished, so a start killed at work
     uses none of them. A place that cannot be read and a repository GitHub says nothing of
-    each have a count of their own (`tried`, by the place): a later start that finishes and
-    leaves the place owed adds one to it, the start that first owes a place in a list counts
-    as none, and the place is moved to `stopped` when its own count reaches 12. So a
-    repository read at last where GitHub then says nothing is asked about at 12 starts more,
-    however many were spent failing to read it. As built before the second review of
+    each have counts of their own (`tried`, by the place, one for each way a start can leave
+    it): a later start that finishes and leaves the place unread adds one to the first, one
+    that leaves it unasked adds one to the second, the start that first leaves a place one
+    way counts as none that way, and the place is moved to `stopped` when either count
+    reaches 12. So a repository read at last where GitHub then says nothing is asked about
+    at 12 starts more, however many were spent failing to read it. Both counts stay with the
+    place while it is owed either way, so a repository git cannot read at one start and
+    GitHub says nothing of at the next, in turn, is tried at no more than 25 later starts
+    (a count stops at 12, the other is then under 12, and the first start to leave it each
+    way is not counted). A repository a later start cannot read is also taken out
+    of `read` until it is read again. As built before the second review of
     2026-12-12 one count stood for the whole record, and a place owed late was stopped with
-    the first. A later start that could not keep or end a pass counts against no place: such
+    the first. As built before the third review of that day a repository GitHub said nothing
+    of that git then could not read stayed in `read`, so the start after that took it for a
+    place in a repository already read and dropped it from the record: it was tried no
+    more, with nothing stopped and nothing said. A later start that could not keep or end a pass counts against no place: such
     starts are counted in a row on `again.tries`, and the twelfth stops every place owed and
     names each such pass. The `tries` of a `baseline-again` line is the count of the Mac
     seeded whole, or of such starts, or else the highest count any place reached at that

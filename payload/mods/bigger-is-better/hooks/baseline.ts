@@ -51,10 +51,11 @@
 // (`unasked`) and asked about again at a later start. A first seeding keeps such a repository there
 // too, since it gave no pass to an older branch there whose pull request is open: a later start
 // asks, and gives one to such a branch where GitHub dates the pull request to that seeding or
-// before. Where gh itself says none of the repository's remotes is on a GitHub it knows, and none
-// of them names github.com or a host ssh's own settings resolve to GitHub, there is no GitHub to
-// ask, and such a pass is ended, as a first seeding would have given it none. A remote that is on
-// GitHub at a host gh does not know is GitHub saying nothing. Each pass ended writes a
+// before. Where gh itself says none of the repository's remotes is on a GitHub it knows, and git
+// gives every remote's address and each names another host, by itself or by what ssh's own
+// settings resolve it to, there is no GitHub to ask, and such a pass is ended, as a first seeding
+// would have given it none. Where git or ssh does not say where a remote is, that cannot be told,
+// and gh's words are GitHub saying nothing. Each pass ended writes a
 // `pass-ended` events line (`why: baseline-rule`) holding the key and the whole of what was
 // removed, so it can be put back. The run writes one `baseline-again` events line, and Dan is told
 // how many were ended and how many given.
@@ -62,8 +63,10 @@
 // Nothing here is done over without end. A place that still cannot be read, or a repository GitHub
 // still says nothing of, is written to the events line and not said to Dan again until it is tried
 // no more: at the BASELINE_ASKS'th later start that leaves it so it is moved to `stopped`, which is
-// said once. The record counts those starts for each place by itself (`tried`), so a place owed
-// late is tried as often as one owed from the first. A Mac seeded again whole that could not keep
+// said once. The record counts those starts for each place by itself, and for each of the two
+// ways a start can leave it (`tried`), so a place owed late is tried as often as one owed from the
+// first, and one left unread and unasked in turn is still tried no more once either count is
+// full. A Mac seeded again whole that could not keep
 // or end a pass is seeded again at up to BASELINE_TRIES starts, and the last of them records the
 // rule all the same and names each such pass (`unsettled`). While a Mac is seeded again its record
 // stays done, so `seedingNow` lets nothing through.
@@ -340,28 +343,38 @@ const sshHostOf = (remote: string): string | undefined => {
   return /^(?:[^@/:]*@)?([^@/:]+):/.exec(remote)?.[1]
 }
 
-// Whether one of a repository's remotes is on GitHub, whatever gh knows of its host: its address
-// names github.com, or names a host that ssh's own settings resolve to GitHub, as a host alias in
-// the ssh config does. A remote git does not give an address for, and a host ssh does not answer
-// for, is not taken for one on GitHub. Never throws.
-async function isOnGitHub($: EngineInterface, main: string, remotes: readonly string[]): Promise<boolean> {
+// Whether a repository has a remote on GitHub, whatever gh knows of its host: `some` where an
+// address names github.com, or names a host that ssh's own settings resolve to GitHub, as a host
+// alias in the ssh config does; `none` only where every remote's address was read and each names
+// another host, by itself or by what ssh resolves it to. Anything less is `untold`: git not
+// listing the remotes (`remotes` null) or not giving an address, and ssh not answering for a
+// host, cut off, giving no host name, or not asked because the host begins with a dash. gh asks
+// ssh the same question before it says no remote is on a GitHub it knows, so where ssh fails it
+// is gh that could not tell. Never throws.
+async function gitHubAmong($: EngineInterface, main: string, remotes: readonly string[] | null): Promise<'some' | 'none' | 'untold'> {
+  if (remotes === null) return 'untold'
+  let isTold = true
   for (const name of remotes) {
     try {
       const url = await ran($, ['git', '--no-optional-locks', '-C', main, 'remote', 'get-url', name], { timeoutMs: GIT_MS })
-      if (url.exitCode !== 0) continue
+      if (url.exitCode !== 0) {
+        isTold = false
+        continue
+      }
       const remote = url.stdout.trim()
-      if (((await $.modkit.repo({ root: main, remote })).github ?? null) !== null) return true
+      if (((await $.modkit.repo({ root: main, remote })).github ?? null) !== null) return 'some'
       const host = sshHostOf(remote)
+      if (host === undefined) continue
       // A host that begins with a dash would be read by ssh as an option.
-      if (host === undefined || host.startsWith('-')) continue
-      const told = await ran($, ['ssh', '-G', host], { timeoutMs: GIT_MS })
-      const resolved = told.exitCode === 0 ? /^hostname (\S+)$/im.exec(told.stdout)?.[1] : undefined
-      if (resolved !== undefined && GITHUB_SSH.has(resolved.toLowerCase())) return true
+      const told = host.startsWith('-') ? undefined : await ran($, ['ssh', '-G', host], { timeoutMs: GIT_MS })
+      const resolved = told?.exitCode === 0 ? /^hostname (\S+)$/im.exec(told.stdout)?.[1] : undefined
+      if (resolved === undefined) isTold = false
+      else if (GITHUB_SSH.has(resolved.toLowerCase())) return 'some'
     } catch {
-      // Not known to be on GitHub.
+      isTold = false
     }
   }
-  return false
+  return isTold ? 'none' : 'untold'
 }
 
 // Whether `branch` was one of the repository's heads by `asOf`, by the oldest entry its reflog
@@ -477,8 +490,9 @@ async function jobsOf($: EngineInterface, r: Repository, asOf: number, again: Ag
   const listedFrom = await $.clock.now()
   try {
     const pulls = await askAnyAccount(run, ['pr', 'list', '--state', 'open', '--json', 'number,headRefName,createdAt', '--limit', String(PULLS_MAX)])
+    // Where it cannot be told whether a remote is on GitHub, gh's words are GitHub saying nothing.
     if ('failures' in pulls && pulls.failures.some(f => NO_GITHUB.test(f.stderr)))
-      hasGitHub = await isOnGitHub($, r.main, remotes.exitCode === 0 ? remotes.stdout.split('\n').map(name => name.trim()).filter(name => name !== '') : [])
+      hasGitHub = (await gitHubAmong($, r.main, remotes.exitCode === 0 ? remotes.stdout.split('\n').map(name => name.trim()).filter(name => name !== '') : null)) !== 'none'
     const rows: unknown = 'stdout' in pulls ? JSON.parse(pulls.stdout) : undefined
     if (Array.isArray(rows)) {
       isListed = rows.length < PULLS_MAX
@@ -758,11 +772,18 @@ const triesOf = (mark: Record<string, unknown>): number => {
   return again !== undefined && again.rule === BASELINE_RULE && isCount(again.tries) ? again.tries : 0
 }
 
-// How many later starts in a row have tried each place the record owes and left it owed, by the
-// place as the record names it. Each place has its own count, so one owed late is tried as often
-// as one owed from the first. What the record keeps as no such count is none.
-const triedOf = (mark: Record<string, unknown>): Map<string, number> =>
-  new Map(Object.entries(isFields(mark.tried) ? mark.tried : {}).filter((kept): kept is [string, number] => isCount(kept[1])))
+// How many later starts have tried each place the record owes and left it owed, by the place as
+// the record names it and by the way it was left: `unread`, or `unasked`. Each place has its own
+// counts, so one owed late is tried as often as one owed from the first, and it keeps both while
+// it is owed either way, so one that takes turns between the two is not tried without end. What
+// the record keeps as no such count is none.
+type Tried = { unread?: number; unasked?: number }
+const triedOf = (mark: Record<string, unknown>): Map<string, Tried> =>
+  new Map(
+    Object.entries(isFields(mark.tried) ? mark.tried : {}).flatMap(([place, kept]): [string, Tried][] =>
+      isFields(kept) ? [[place, { ...(isCount(kept.unread) ? { unread: kept.unread } : {}), ...(isCount(kept.unasked) ? { unasked: kept.unasked } : {}) }]] : [],
+    ),
+  )
 
 // The repositories the places a record could not read name now, and the ones it says GitHub said
 // nothing of, each to be read once. `known` counts the places that turned out to be in a
@@ -951,21 +972,35 @@ async function seededAgain($: EngineInterface, cwd: string, { mark, version, owe
       // A repository GitHub said nothing of is owed whether or not a pass stands on its silence:
       // an older branch there with an open pull request holds none until GitHub answers.
       const stillUnasked = owed.whole || isDone ? [...s.unasked.keys()] : owed.unasked
-      // A place is counted against only by a start that tried it: one this start is the first to
-      // owe, in the list it is now in, has been tried at no later start yet.
+      // A place is counted against only by a start that tried it, in the way that start left it:
+      // one this start is the first to leave so has been tried so at no later start yet. The count
+      // of the other way stays with the place, so one left unread and unasked in turn is counted
+      // each time it comes back to either.
       const triedBefore = triedOf(mark)
-      const triedNow = new Map<string, number>()
+      const triedNow = new Map<string, Tried>()
       if (!owed.whole && isDone) {
-        for (const place of stillUnread) triedNow.set(place, owed.unread.includes(place) ? (triedBefore.get(place) ?? 0) + 1 : 0)
-        for (const place of stillUnasked) triedNow.set(place, owed.unasked.includes(place) ? (triedBefore.get(place) ?? 0) + 1 : 0)
+        const counted = (place: string, way: 'unread' | 'unasked', isLeftSo: boolean): number | undefined => {
+          const n = triedBefore.get(place)?.[way]
+          const wasLeftSo = n !== undefined || owed[way].includes(place)
+          return isLeftSo ? (wasLeftSo ? (n ?? 0) + 1 : 0) : wasLeftSo ? (n ?? 0) : undefined
+        }
+        for (const place of new Set([...stillUnread, ...stillUnasked])) {
+          const unread = counted(place, 'unread', stillUnread.includes(place))
+          const unasked = counted(place, 'unasked', stillUnasked.includes(place))
+          triedNow.set(place, { ...(unread !== undefined ? { unread } : {}), ...(unasked !== undefined ? { unasked } : {}) })
+        }
       }
-      // A place tried at its last later start is tried no more, which is said once. A start that
-      // could not keep or end a pass counts against no place: the last of those stops them all.
-      const stopping = owed.whole ? [] : isDone ? [...triedNow].filter(([, n]) => n >= BASELINE_ASKS).map(([place]) => place) : isLast ? [...stillUnread, ...stillUnasked] : []
+      const most = (t: Tried) => Math.max(t.unread ?? 0, t.unasked ?? 0)
+      // A place tried at its last later start, in either way, is tried no more, which is said
+      // once. A start that could not keep or end a pass counts against no place: the last of
+      // those stops them all.
+      const stopping = owed.whole ? [] : isDone ? [...triedNow].filter(([, t]) => most(t) >= BASELINE_ASKS).map(([place]) => place) : isLast ? [...stillUnread, ...stillUnasked] : []
       const isStopping = stopping.length > 0
       const goesOn = (place: string) => !stopping.includes(place)
-      const tried = Object.fromEntries([...triedNow].filter(([place, n]) => n > 0 && goesOn(place)))
-      const read = owed.whole ? s.read : [...new Set([...owed.read, ...s.read])]
+      const tried = Object.fromEntries([...triedNow].filter(([place]) => goesOn(place)))
+      // A repository this start could not read is no longer one read, or the next start would
+      // take the place for one in a repository already read and try it no more.
+      const read = owed.whole ? s.read : [...new Set([...owed.read, ...s.read])].filter(place => !stillUnread.includes(place))
       const finished = await step($, 'record that its baseline was seeded again', () => `${stand()}, and a session start ten minutes on looks again`, async () => {
         const mine = await readAt($, BASELINE_KEY)
         const held = isFields(mine.value) && isFields(mine.value.again) ? mine.value.again : undefined
@@ -998,7 +1033,7 @@ async function seededAgain($: EngineInterface, cwd: string, { mark, version, owe
         was: typeof mark.rule === 'number' ? mark.rule : null,
         // The most starts in a row any one thing has now been left at: the Mac seeded whole, the
         // passes a start could not settle, or the place tried most often.
-        tries: owed.whole || !isDone ? tries : Math.max(0, ...triedNow.values()),
+        tries: owed.whole || !isDone ? tries : Math.max(0, ...[...triedNow.values()].map(most)),
         added: s.count.jobs,
         since: s.since,
         ended: e.ended,
