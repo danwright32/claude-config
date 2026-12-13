@@ -14526,7 +14526,27 @@ done`, which is read once for each word as if typed with it, and only where ever
 is plain characters as typed and nothing else in the line could have given the variable another
 value: a list from a variable, a substitution, a pattern, braces or a file, a quoted word, the name
 handed to a builtin or set in a sum, any other value the shell fills in, a pattern character or a
-brace the shell may act on, `eval`, `source`, a trap, an alias or a heredoc each leave it unread),
+brace the shell may act on, `eval`, `source`, a trap, an alias, zsh's `emulate` (any of them
+wherever its word stands in a command, since a shell lets a command begin after many of its own
+words, as in zsh's `if { true } . ./env.sh`; a `.` that ends its command names a folder, and a
+path ending in such a word, `/usr/local`, is no such word, while a variable the line sets plainly
+is still asked only by the word each command begins with), text of
+several words holding the variable's name, which a builtin may keep and run (zsh's `zstyle -e`),
+or a heredoc each leave it unread;
+since #4329 a shell in such a loop's body, typed or named by the loop, is read once for each word
+too, each word of its own that holds the variable filled in, so `for t in tests/a.sh tests/b.sh; do
+bash $t; done` is read as `bash tests/a.sh` and `bash tests/b.sh` and `sh -c "$c"` as what each
+word runs, while every other program keeps its words as written; for a shell's words a word of the
+list may be typed in one pair of quotes, holding plain text and spaces, and its variable is then
+read only inside double quotes, where bash and zsh both hand the value on whole, a use written bare
+leaving the line as written since bash cuts the value into words and zsh does not; a heredoc
+whose marker is quoted no longer leaves the loop unread, since the shell fills nothing in there;
+text a builtin may keep and run later (text of several words holding a word that runs text or
+works out a sum, or any text holding a `$` the shell fills in only when it is run, handed to
+anything but a shell or an interpreter the reader knows) leaves every word of a shell as written;
+and a loop whose variable is a name a shell may keep for itself (all capitals, or all small letters
+of two or more, as `PATH` and zsh's `path` are) leaves every word of a shell as written, since such
+a name may decide where each program is found),
 setting an alias,
 `ssh`, a trap whose text the shell expands, and a single word `rtk proxy` splits into a command, so
 every guard holds or refuses it rather than judging its words alone), and `env` (#3093), the
@@ -16690,7 +16710,17 @@ is the variable of a loop over words written out, `for sh in /bin/bash /bin/zsh;
 done`, is read as each of those programs running that string and judged as if typed so, after a
 loop of that shape that merged nothing was held on 2026-11-19 as one that may run the merge helper,
 and where a value still names the program the hold names the word, `$sh`, and says to write the
-command out where it stands and send it again), code the reader cannot read (inline code that uses
+command out where it stands and send it again; since #4329 a shell in such a loop's body is read
+once for each word as well, so a loop of test suites, `for t in tests/a.sh tests/b.sh; do bash $t;
+done`, or of commands handed to a shell, `for c in "make test" "npm test"; do sh -c "$c"; done`, is
+judged by what each word runs and no longer held as one that may run the merge helper, while a
+word that is the merge helper, a `gh pr merge`, a deploy or a push to the default branch is judged
+as that, and a list the line does not write out, a value holding a space written bare, a loop
+variable in all capitals or in all small letters of two or more (a name a shell may keep for
+itself, as `PATH`), text the shell of the line may run (`eval`, `source`, zsh's `emulate`, a `.`
+with a file after it anywhere in a command, or quoted text a builtin may keep and run later), the
+variable set again in the body or any other value the shell fills in on the line still holds it),
+code the reader cannot read (inline code that uses
 exec, eval or the like, or a program piped in), which since #3287 is refused saying what was seen
 ("inline python that uses exec") and the one way to write it so that it is read, the code in the
 command itself with nothing built or loaded as it runs, never a file run by name, which no reader
@@ -16825,9 +16855,12 @@ question more issues wait on first, then the issue with fewest questions left, t
 issue, each with its answers to pick (#1771: the `options` the worker noted, which the overnight
 rules show and `sleep_note` refuses fewer than two of, its recommended answer first and labeled
 "(Recommended)" with its reason, a noted question with no answers or no question left for the
-morning saying what it lacks rather than asked (#4734); the ones an Open questions item names at its
-end as `(choices: A / B)`, read by mod-kit's shared reader, which checks the item off by its words
-alone; or Yes and No for a yes or no question), then "Skip this one" and "Go to sleep, no more
+morning saying what it lacks rather than asked (#4734); the ones an Open questions item names as
+`(choices: A / B)`, with the one it recommends and why where `Recommended: A, since <why>` follows
+them (#4757), read by mod-kit's shared reader, which checks the item off by its words alone; or Yes
+and No for a yes or no question; an item with none of those is never refused: it is asked as a free
+answer whose text says no choices were given, and says plainly that it is not worded as a question
+when no sentence of it ends in a question mark), then "Skip this one" and "Go to sleep, no more
 questions", the last question leaving skip off when it has answers, and a question with three
 answers or more showing three and no skip, any past three named in its text to be typed, so no
 choice is hidden (#1792; anything typed is the answer). Each answer is posted on its issue as Dan's
@@ -19020,9 +19053,15 @@ with a question mark ending it or one of its sentences, and give at least two an
 what picking it does, one of them recommended with a one line reason, or say the choice is only
 your preference; `sleep_note` refuses one that does not (claude-config#4734). The recommended
 answer is listed first, labeled "(Recommended)", with its reason under the question; a question
-with none says why in a "No recommendation:" line. An Open questions item is asked as it is
-written, its "(Recommended)" choice first where it marks one, and with no choices you type the
-answer. A question noted on an earlier night with no answers or no question is not asked; it is
+with none says why in a "No recommendation:" line. An Open questions item, bulleted or numbered, is
+never refused (claude-config#4757). One written as
+`Keep the old flag? (choices: Keep it on / Turn it off) Recommended: Keep it on, since <why>.` is
+asked with those choices, the recommended one first and labeled, its reason under the question; a
+new issue's question must be written that way, or `require-issue-fields.sh` refuses the create and
+says how to write it. An older item is asked as it is written, its "(Recommended)" choice first
+where it marks one; with no choices the line under it says "No choices were given with this
+question, so type your answer.", and says the line is not worded as a question when it has no
+question mark. A question noted on an earlier night with no answers or no question is not asked; it is
 left for the morning saying what it lacks. Every question also has "Go to sleep, no more questions", which
 asks nothing more, and an issue's question has "Skip this one", which goes on to the next; the last
 question leaves skip off when it has answers, since nothing follows it. The questions share one 10

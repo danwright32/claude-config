@@ -1,6 +1,6 @@
 import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { GO_TO_SLEEP, OLD_SHAPE_LINE, SKIP_QUESTION } from '../hooks/bedtime.ts'
+import { GO_TO_SLEEP, NO_CHOICES_LINE, NOT_A_QUESTION_LINE, OLD_SHAPE_LINE, SKIP_QUESTION } from '../hooks/bedtime.ts'
 // The engine test harness (#3446). This file ends with closingChecks(), its last line.
 import { closingChecks, command, MIN, SLEEP, start, T0, withDeps, world } from './engine-harness.tsx'
 
@@ -74,7 +74,7 @@ test("a goal issue's Open questions lines are asked as they are, never refused: 
   await start($ as never, clock)
   await command($ as never, 'sleep')
   expect(w.askedFull).toEqual([
-    `o/r#7: Key by folder, by branch, or by both? A branch can move between folders.\n${OLD_SHAPE_LINE}`,
+    `o/r#7: Key by folder, by branch, or by both? A branch can move between folders.\n${NO_CHOICES_LINE}`,
     'o/r#7: Keep the old flag?\nRecommended: Keep it as it is. No reason was written with it.',
   ])
   expect(w.askedOptions).toEqual([
@@ -82,6 +82,40 @@ test("a goal issue's Open questions lines are asked as they are, never refused: 
     ['Keep it as it is (Recommended)', 'Drop it tonight', GO_TO_SLEEP],
   ])
   expect(w.comments.map(c => c.body.split('\n').pop())).toEqual(['Answer: By both', 'Answer: Keep it as it is'])
+  expect(w.files[UNANSWERED] ?? '').toBe('')
+})
+
+test("a goal issue's numbered Open questions line naming its choices and the recommended one is asked with them, and a line that is no question is asked plainly; each answer is posted and checked off (#4757)", withDeps, async ($, on) => {
+  const body = [
+    'The bug.',
+    '',
+    '## Open questions',
+    '',
+    '1. Rewrite the old lines in place? (choices: Rewrite them in place / Ask them as free answers) Recommended: Ask them as free answers, since a rewrite changes records other sessions read.',
+    '2. Whether to trim by age or by count.',
+    '',
+  ].join('\n')
+  const { w, clock } = world(on, {
+    files: { [LISTS_PATH]: LISTED },
+    githubRepos: { default: ['o/r'] },
+    issueBodies: { 7: body },
+    issueAnswers: { 'o/r#7: Rewrite the old lines in place?': 'Ask them as free answers (Recommended)', 'o/r#7: Whether to trim by age or by count.': 'Trim by age' },
+  })
+  await start($ as never, clock)
+  await command($ as never, 'sleep')
+  expect(w.askedFull).toEqual([
+    'o/r#7: Rewrite the old lines in place?\nRecommended: Ask them as free answers. Why: a rewrite changes records other sessions read.',
+    `o/r#7: Whether to trim by age or by count.\n${NOT_A_QUESTION_LINE}`,
+  ])
+  expect(w.askedOptions).toEqual([
+    ['Ask them as free answers (Recommended)', 'Rewrite them in place', SKIP_QUESTION, GO_TO_SLEEP],
+    [SKIP_QUESTION, GO_TO_SLEEP],
+  ])
+  expect(w.comments.map(c => c.body.split('\n').pop())).toEqual(['Answer: Ask them as free answers', 'Answer: Trim by age'])
+  expect(w.edits[w.edits.length - 1]?.body.split('\n').slice(4, 6)).toEqual([
+    '- [x] Rewrite the old lines in place? (answered 1969-12-31 ET: Ask them as free answers)',
+    '- [x] Whether to trim by age or by count. (answered 1969-12-31 ET: Trim by age)',
+  ])
   expect(w.files[UNANSWERED] ?? '').toBe('')
 })
 
