@@ -138,21 +138,24 @@
 #   design-issue         neither closes a "Match the settled design" issue
 #   approval             an update does not leave the second needing a fresh approval: the
 #                        repository requires none, or the helper's own pull request bypass applies
-#   queue                no jobs are queued in the owner's recently pushed repositories, unless the
-#                        caller says the clause could not be applied and why (a personal account
-#                        whose queue the token cannot read), which the answer then names
+#   queue                no runs were queued in the last hour in the owner's recently pushed
+#                        repositories, unless the caller says the clause could not be applied and
+#                        why (a personal account whose queue the token cannot read), which the
+#                        answer then names; older queued runs, counted as stale, are named and
+#                        never hold it back
 # A fact the input lacks is a "no", naming it (missing:<fact>), and so is one of the wrong type, a
 # null included (invalid:<fact>): never a pass. Flags are true or false, names are non empty
-# strings, file lists and patterns are lists of strings, and the queued count is a number.
+# strings, file lists and patterns are lists of strings, and the queued and stale counts are numbers.
 #   Input (stdin):  {"repo": "o/r", "default_branch": "main", "approval_required": false,
 #                    "reuse_inputs": [".github/workflows/*", ...],
-#                    "queue": {"applied": true, "queued": 0} or {"applied": false, "why": "<word>"},
+#                    "queue": {"applied": true, "queued": 0, "stale": 0} (stale optional)
+#                             or {"applied": false, "why": "<word>"},
 #                    "prs": [<first>, <second>]}, each pull request
 #                   {"number": 1, "head_repo": "o/r", "author_is_bot": false, "base": "main",
 #                    "draft": false, "stacked": false, "files": ["a.sh"], "closes_design_issue": false,
 #                    "bypass_applies": true}
-#   Answer:  eligible: yes [queue-not-applied=<why>]
-#   or:      eligible: no <first failing clause>:<1|2|both> all=<every failing clause, comma separated>
+#   Answer:  eligible: yes [queue-not-applied=<why>|stale-queued=<n>]
+#   or:      eligible: no <first failing clause>:<1|2|both> all=<every failing clause, comma separated> [stale-queued=<n>]
 #
 # ENABLED: whether the line is switched on for a repository (claude-config#4770). The switch is the
 # file .claude/merge-ahead.json on the repository's default branch, read raw through the contents API
@@ -788,7 +791,8 @@ FILES
            (if ($f.queue | has("applied") | not) then "missing:queue.applied"
             elif $f.queue.applied == true then need($f.queue; "queued"; "num")
             elif $f.queue.applied == false then need($f.queue; "why"; "str")
-            else "invalid:queue.applied" end)
+            else "invalid:queue.applied" end),
+           (if $f.queue | has("stale") then need($f.queue; "stale"; "num") else empty end)
          else empty end)
       ] | unique as $missing
     | if ($missing | length) > 0 then "no \($missing[0]) all=\($missing | join(","))"
@@ -803,9 +807,10 @@ FILES
           clause("approval"; [false, ($f.approval_required == true and $p[1].bypass_applies != true)]),
           clause("queue"; (($f.queue.applied == true and ($f.queue.queued // 0) > 0)) as $q | [$q, $q])
         ] as $fails
-        | if ($fails | length) > 0 then "no \($fails[0]) all=\($fails | join(","))"
+        | (if ($f.queue.stale // 0) > 0 then " stale-queued=\($f.queue.stale)" else "" end) as $stale
+        | if ($fails | length) > 0 then "no \($fails[0]) all=\($fails | join(","))\($stale)"
           elif $f.queue.applied == false then "yes queue-not-applied=\($f.queue.why | tostring | gsub("[^A-Za-z0-9_.-]"; "-"))"
-          else "yes" end
+          else "yes\($stale)" end
       end' 2>/dev/null)"
   [ -n "$verdict" ] || verdict="no missing:facts all=missing:facts"
   printf 'eligible: %s\n' "$verdict"
@@ -1146,14 +1151,27 @@ closes_design(){   # closes_design <repo> <number> <prefix>
       else any(.nodes[]; (.title // "") | startswith("Match the settled design")) | tostring end' 2>/dev/null)"
   case "$dz" in true|false) ;; *) say_as "$3" "unreadable api-error closing issues of $2" ;; esac
 }
-# The queue clause's facts as JSON in qf: whether any job is queued in the owner's most recently
-# pushed repositories. A personal account's full list is readable only by the owner itself, so for
+# The queue clause's facts as JSON in qf: how many runs were queued in the last hour in the owner's
+# most recently pushed repositories, and how many older ones were left out as stale. A personal
+# account's full list is readable only by the owner itself, so for
 # anyone else the clause is not applied, and the answer says so.
 QUEUE_REPOS=5
-# In the line's own repository the runs queued at the holder's head (<head>) are left out: they are
-# the run the line waits on, never a reason to hold back.
-queue_facts(){   # queue_facts <repo> <owner type> <account> <prefix> <head>
-  local owner="${1%%/*}" r total=0 n own
+# Only runs queued in the last QUEUE_RECENT_SECONDS count. GitHub can leave a run queued for ever
+# with no job in it, one that refuses both cancel and delete (#5069), and counted it would hold every
+# ahead run back for good. Those older runs are counted apart as stale, which the eligible answer
+# names, so a stuck run is still seen.
+QUEUE_RECENT_SECONDS=3600
+queued_count(){   # queued_count <prefix> <repo> <query>: sets qn, or exits unreadable
+  api "repos/$2/actions/runs?status=queued&$3&per_page=1" || say_as "$1" "unreadable api-error queued runs of $2"
+  qn="$(printf '%s' "$ans" | jq -r '.total_count // empty' 2>/dev/null)"
+  case "$qn" in ''|*[!0-9]*) say_as "$1" "unreadable api-error queued runs of $2" ;; esac
+}
+# In the line's own repository the recent runs queued at the holder's head (<head>) are left out:
+# they are the run the line waits on, never a reason to hold back.
+queue_facts(){   # queue_facts <repo> <owner type> <account> <prefix> <head> <now>
+  local owner="${1%%/*}" r total=0 stale=0 n own cut
+  cut="$(jq -rn --argjson n "$6" '$n - '"$QUEUE_RECENT_SECONDS"' | strftime("%Y-%m-%dT%H:%M:%SZ")' 2>/dev/null)"
+  iso_ok "$cut" || die "$4: could not compute the queue clause's cutoff from --now."
   if [ "$2" = User ]; then
     [ "$3" = "$owner" ] || { qf='{"applied":false,"why":"personal-account-not-owner"}'; return 0; }
     api "user/repos?sort=pushed&affiliation=owner&per_page=$QUEUE_REPOS" || say_as "$4" "unreadable api-error recently pushed repositories"
@@ -1164,18 +1182,16 @@ queue_facts(){   # queue_facts <repo> <owner type> <account> <prefix> <head>
     || say_as "$4" "unreadable api-error recently pushed repositories"
   while IFS= read -r r; do
     [ -n "$r" ] || continue
-    api "repos/$r/actions/runs?status=queued&per_page=1" || say_as "$4" "unreadable api-error queued runs of $r"
-    n="$(printf '%s' "$ans" | jq -r '.total_count // empty' 2>/dev/null)"
-    case "$n" in ''|*[!0-9]*) say_as "$4" "unreadable api-error queued runs of $r" ;; esac
+    queued_count "$4" "$r" "created=%3E%3D$cut"; n="$qn"
     if [ "$r" = "$1" ]; then
-      api "repos/$r/actions/runs?status=queued&head_sha=$5&per_page=1" || say_as "$4" "unreadable api-error queued runs of $r"
-      own="$(printf '%s' "$ans" | jq -r '.total_count // empty' 2>/dev/null)"
-      case "$own" in ''|*[!0-9]*) say_as "$4" "unreadable api-error queued runs of $r" ;; esac
+      queued_count "$4" "$r" "created=%3E%3D$cut&head_sha=$5"; own="$qn"
       n=$(( n > own ? n - own : 0 ))
     fi
-    total=$((total + n))
+    queued_count "$4" "$r" "created=%3C$cut"
+    total=$((total + n)); stale=$((stale + qn))
   done < "$tmp/pushed"
-  qf="{\"applied\":true,\"queued\":$total}"
+  [ "$stale" -eq 0 ] || printf '%s: %s runs queued before %s were left out of the queue clause, as runs GitHub may never start.\n' "$4" "$stale" "$cut" >&2
+  qf="{\"applied\":true,\"queued\":$total,\"stale\":$stale}"
 }
 # Whether a workflow file on main declares the ahead input of a run started by hand: a
 # workflow_dispatch block whose inputs name ahead. Read as text: the line under workflow_dispatch's
@@ -1388,7 +1404,7 @@ cmd_tick(){
   case "$approval" in true|false) ;; *) say_as tick "unreadable api-error rules of $def" ;; esac
   closes_design "$repo" "$hpr" tick; d1="$dz"
   closes_design "$repo" "$pr" tick; d2="$dz"
-  queue_facts "$repo" "$owner_type" "$account" tick "$h1"
+  queue_facts "$repo" "$owner_type" "$account" tick "$h1" "$now"
   facts="$(jq -nc --arg repo "$repo" --arg def "$def" --argjson appr "$approval" --argjson q "$qf" --argjson pats "$(printf '%s' "$sw" | jq -c .reuse_inputs)" \
     --arg p1 "$p1" --rawfile f1 "$tmp/files-$hpr" --rawfile f2 "$tmp/files-$pr" --argjson d1 "$d1" --argjson d2 "$d2" \
     --argjson n1 "$hpr" --argjson n2 "$pr" --arg r2 "$p_repo" --arg t2 "$p_type" --arg b2 "$p_base" --argjson dr2 "$p_draft" '

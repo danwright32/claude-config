@@ -423,12 +423,12 @@ budget_row(){ row "$1" "$2" "$(printf '2026-12-09T09:34:29.4688035Z           no
 # A planted slow rise in the budget row alone (not measured, the fixture plants every reading):
 # from 6.6 s to 8.4 s over nine runs, every one of
 # them well inside the 11 second budget (0.600 to 0.764), the middle at 7.5 s (0.682). Each later
-# push adds a run a little slower (9.1 s up to 9.9 s, 0.827 to 0.900), as a change that adds a
-# little each time does, and once five runs have passed the row's line of 0.813 the middle one has
+# push adds a run a little slower (10.0 s up to 10.8 s, 0.909 to 0.982), as a change that adds a
+# little each time does, and once five runs have passed the row's line of 0.900 the middle one has
 # too and main is red, while every run alone passes.
 make_case rise "$(rep M 18)"
 readings rise 80.0 "${HEALTHY[@]}" "${HEALTHY[@]}"
-RISE=(9.9 9.8 9.7 9.6 9.5 9.4 9.3 9.2 9.1 8.4 8.2 8.0 7.8 7.5 7.3 7.1 6.8 6.6)
+RISE=(10.8 10.7 10.6 10.5 10.4 10.3 10.2 10.1 10.0 8.4 8.2 8.0 7.8 7.5 7.3 7.1 6.8 6.6)
 for n in $(seq 1 18); do budget_row rise "$n" "${RISE[$((n - 1))]}"; done
 pushed=0; red_at=""; first=""
 for keep in 9 8 7 6 5 4 3 2 1 0; do
@@ -441,19 +441,19 @@ for keep in 9 8 7 6 5 4 3 2 1 0; do
   pushed=$((pushed + 1))
 done
 case "$first" in
-  *"cost-drift=green"$'\n'"cost-drift-why=every one of the drafts gate's 2 cost rows was within its line"*"budget-test-pr-review 0.682 (line 0.813), suite-cold $HMID_S (line $cold_line)"*) check "#4370 a planted rise in one row, nine runs each well inside its limit, is green while the middle is under its line" ok ;;
+  *"cost-drift=green"$'\n'"cost-drift-why=every one of the drafts gate's 2 cost rows was within its line"*"budget-test-pr-review 0.682 (line 0.900), suite-cold $HMID_S (line $cold_line)"*) check "#4370 a planted rise in one row, nine runs each well inside its limit, is green while the middle is under its line" ok ;;
   *) check "#4370 a planted rise in one row, nine runs each well inside its limit, is green while the middle is under its line" "answered: $(tr '\n' '|' <<< "$first" | cut -c1-600)" ;;
 esac
 [ "$red_at" = 5 ] \
-  && check "#4370 as the rise goes on, each run at most 0.900 of the 11 seconds, main is red within nine pushes: at the fifth, when the middle passes its line of 0.813" ok \
-  || check "#4370 as the rise goes on, each run at most 0.900 of the 11 seconds, main is red within nine pushes: at the fifth, when the middle passes its line of 0.813" "red at push '${red_at:-never}': $(tr '\n' '|' <<< "$got" | cut -c1-600)"
-drifted "#4370 and that red names the row and its runs, and only that row as past its line" red "1 of the drafts gate's cost rows ran close to their limit over main's last runs. budget-test-pr-review: the middle one of the last 9 runs with a reading took 0.864 of its limit, past its line of 0.813 (newest first: c000000001 (run 1001) 0.900*Within their line: suite-cold $HMID_S (line $cold_line)." rise
+  && check "#4370 as the rise goes on, each run at most 0.982 of the 11 seconds, main is red within nine pushes: at the fifth, when the middle passes its line of 0.900" ok \
+  || check "#4370 as the rise goes on, each run at most 0.982 of the 11 seconds, main is red within nine pushes: at the fifth, when the middle passes its line of 0.900" "red at push '${red_at:-never}': $(tr '\n' '|' <<< "$got" | cut -c1-600)"
+drifted "#4370 and that red names the row and its runs, and only that row as past its line" red "1 of the drafts gate's cost rows ran close to their limit over main's last runs. budget-test-pr-review: the middle one of the last 9 runs with a reading took 0.945 of its limit, past its line of 0.900 (newest first: c000000001 (run 1001) 0.982*Within their line: suite-cold $HMID_S (line $cold_line)." rise
 
 # A row in the middle of its limit stays green beside a cold row that is green too.
 make_case middle "$(rep M 9)"
 readings middle 80.0 "${HEALTHY[@]}"
 for n in 1 2 3 4 5 6 7 8 9; do budget_row middle "$n" 5.5; done
-drifted "#4370 a row in the middle of its limit is green" green "every one of the drafts gate's 2 cost rows was within its line*budget-test-pr-review 0.500 (line 0.813)*" middle
+drifted "#4370 a row in the middle of its limit is green" green "every one of the drafts gate's 2 cost rows was within its line*budget-test-pr-review 0.500 (line 0.900)*" middle
 
 # SHORT OF ROOM (#4970): a row whose middle leaves under 5 percent of room against its line is
 # named in a warning of its own in the step's log, by tools/gate-cost-rows.py room. It is a report:

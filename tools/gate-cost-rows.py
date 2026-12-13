@@ -154,7 +154,10 @@ ROW_LINES = {
     "three-lessons": 0.928,
     "one-lesson": 0.826,
     "short-budget": 0.841,
-    "budget-test-pr-review": 0.813,
+    # Not fitted like the others: this row is wall seconds with no yardstick, so its middle of
+    # nine moves with runner speed, and the fitted 0.813 turned main red on that alone. 0.900 holds
+    # until #4991 judges the row against a yardstick and fits its line.
+    "budget-test-pr-review": 0.900,
     "long-lines-binds": 0.944,
     "long-lines-outside": 0.826,
 }
