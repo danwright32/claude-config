@@ -342,8 +342,10 @@ local_tool_rule() {  # $1 = why nothing read whether the merge names another rep
 #
 # The helper's own call is told by the processes it came through (mc_helper_caller), never by a word
 # or a variable: the helper asks this gate itself, and its gh pr merge reaches it again through the
-# guard on gh. The line's folder and the helper's file are named from the environment only under
-# HOOK_TESTS_RUNNING=1, so neither can be pointed away for a real merge.
+# guard on gh. The line's folder and the helper's file are named by a variable only under
+# HOOK_TESTS_RUNNING=1, so neither can be pointed away by one. What they are read from is still this
+# user's own: a different HOME, or the line's OFF file, changes the answer, as either changes what
+# the line itself does.
 #
 # Refused through refuse(), which ALLOW_RED_MERGE=1 does nothing with: the line's own word lifts it
 # and no other word does (lib/merge-overrides.tsv).
@@ -366,12 +368,18 @@ brm_line_on() {  # $1 = owner/repo
     [ -f "$d/switch" ] || continue
     [ "$(printf '%s' "${d#"$root"/}" | tr '[:upper:]' '[:lower:]')" = "$want" ] || continue
     first="$(head -n 1 "$d/switch" 2>/dev/null)"
-    [ "$first" = "last-clean on" ] && return 0
+    [ "$first" = "last-clean on" ] || continue
+    # A read that found the settings file gone keeps the last clean reading, and the helper runs with
+    # the line off, so that is not on.
+    grep -q '^last-read absent ' "$d/switch" 2>/dev/null && continue
+    return 0
   done
   return 1
 }
 line_rule() {  # $1 = owner/repo, $2 = the pull request's number, $3 = the helper command to name
   local caller_rc why=""
+  # With no repository placed, nothing was asked, and a pass unread goes on naming the rule.
+  [ -n "$1" ] || return 0
   line_rule_asked=1
   case "$command" in *SKIP_MERGE_LINE=1*) return 0 ;; esac
   brm_line_on "$1" || return 0

@@ -2430,6 +2430,8 @@ line_at() {  # $1 = the line's folder, $2 = on | off | none, $3 = the repository
   case "$2" in
     on) printf 'last-clean on\nfailed 0\n' > "$1/$3/switch" ;;
     off) printf 'last-clean off\nfailed 0\n' > "$1/$3/switch" ;;
+    # The line keeps the last clean reading when the settings file is gone, and records that read.
+    absent) printf 'last-clean on\nfailed 0\nlast-read absent 1797189208\n' > "$1/$3/switch" ;;
     none) rm -f "$1/$3/switch" ;;
   esac
 }
@@ -2470,7 +2472,7 @@ if denied "$out" && says "$out" "merge line"; then pass; else
   fail "#5099 ALLOW_RED_MERGE=1 let a merge through unread past the merge line's rule: $out"; fi
 # Off, absent, and switched off on the whole Mac: the rule asks nothing.
 rm -rf "$dir"; dir=$(make_repo without-tool "$GREEN")
-for state in off none; do
+for state in off none absent; do
   line_at "$dir/line" "$state" acme/widget
   out="$(line_hook "$dir" "$LINE_MERGE" 2>&1)"; rc=$?
   if [ "$rc" -eq 0 ] && ! denied "$out"; then pass; else
