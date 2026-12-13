@@ -80,9 +80,11 @@ whether or not the writer has been run there to add its line. A file naming anot
 whose lines do not name one Mac, is not read on any Mac. Each of these is said on stderr and never
 passed over; the hashes cover the work MacBook's projects whatever the file says. Two names
 that file gives are still not work names: a project the public CLAUDE.md lists under another Mac,
-which is public already, and, for the publish gate, the repository the text is posted to
-(posting_to). Neither lets through a name the hashes, the work repository list, the registry or the
-work MacBook's block in the public file holds.
+which is public already, and the repository the text is posted to (posting_to): the one a gh call
+names for the publish gate, the one lib/posted-text-scan.py scans, and for --work-repos the one
+--posted-to names, which both of its callers pass, since a repository's own messages name it.
+Neither lets through a name the hashes, the work repository list, the registry or the work
+MacBook's block in the public file holds. With no --posted-to nothing is left out.
 
 THE TWO PUBLISHED DOCUMENTS (claude-config#2252). README.md and DESIGN.md at the root are the manual
 and the design record, read by strangers before anything else, and once named the work MacBook's
@@ -93,7 +95,8 @@ Mac's projects.local.txt, so CI judges them exactly as a Mac does. Every other f
 
 Usage:
   work-names.py [--root DIR] [--files0-from FILE|-] [PATH ...]
-  work-names.py --texts0-from FILE|- [--work-repos]   labelled text, as above, in place of files
+  work-names.py --texts0-from FILE|- [--work-repos [--posted-to OWNER/NAME]]
+                                       labelled text, as above, in place of files
   work-names.py --uncovered-owners     registry owners the built in hashes do not cover
 Exit: 0 clean; 1 at least one name found (each listed); 2 could not judge (a listed file could not
 be read, a text stream held a label with no text, the registry could not be read, or node is missing
@@ -654,6 +657,7 @@ def main(argv):
     i = 0
     uncovered = False
     repos = False
+    posted_to = None
     texts = None
     while i < len(argv):
         a = argv[i]
@@ -673,8 +677,16 @@ def main(argv):
             uncovered = True; i += 1; continue
         if a == "--work-repos":
             repos = True; i += 1; continue
+        if a == "--posted-to":
+            if i + 1 >= len(argv):
+                die("--posted-to needs the repository the messages belong to after it, as owner/name "
+                    "or its name alone.")
+            posted_to = argv[i + 1]; i += 2; continue
         files.append(a); i += 1
 
+    if posted_to is not None and not repos:
+        die("--posted-to is used only with --work-repos, the one mode that reads the work MacBook's "
+            "project list it bears on.")
     if repos:
         if texts is None or uncovered:
             die("--work-repos is for messages only, so it is used only with --texts0-from: the file scan "
@@ -685,6 +697,7 @@ def main(argv):
             matcher, owners, odd = work_repo_names(GitHub(repos_budget(), "the work name check"))
         except (CannotTell, ValueError) as e:
             die("%s. A message that cannot be checked is not a clean one." % e)
+        matcher, odd = posting_to(matcher, odd, posted_to)
         hits = []
         for label, text in texts:
             scan_text(text, label, matcher, hits, odd)

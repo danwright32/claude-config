@@ -2062,7 +2062,13 @@ so neither lets through a name that the hashes, the work repository list, the re
 MacBook's block in the public file holds; the hashes and the work repository list each have a
 check of that in `test-work-names-publish.sh`. `lib/posted-text-scan.py` applies the same
 `posting_to` to the repository it scans, since text already posted there names it
-(`test-posted-text-scan.sh`). The writer refuses on a Mac whose
+(`test-posted-text-scan.sh`). The message checks do too: `--work-repos` takes the repository the
+messages belong to as `--posted-to`, which `check-work-names-merge.sh` hands it from the pull
+request's own address and `lib/work-names-messages.sh` from the last part of the checkout's origin
+(the name alone, since the address can hold a credential). With none handed in nothing is left
+out (`test-work-names.sh`, `test-check-work-names-merge.sh`). So every reader of the work
+MacBook's own list asks one rule about the repository its text belongs to. The writer refuses on a
+Mac whose
 projects the public CLAUDE.md lists today, which keeps no file of its own. The guard on gh does not
 print the scanner's sentence: its error output belongs to the calling script, which may capture it
 with gh's answer.

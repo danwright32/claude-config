@@ -211,6 +211,32 @@ if grep -q 'contents/repos.json' "$WORK/gh.log"; then fail "the list was read wi
 run_hook "$MERGE 7 --squash"
 expect_allow "(control) clean text with the list read merges"
 
+# The repository the pull request belongs to is not a work name for being a checkout on the work
+# MacBook's own project list (claude-config#4852). Its messages name it, as "refs widget#3" does in
+# every pull request here, so the gate hands the scanner that repository (--posted-to) and its name
+# is left out where that list alone gave it. The same name on the work repository list or among the
+# project hashes is still refused, and so is another project only that list holds.
+mkdir -p "$WORK/ownlist"
+printf '%s\n' "## Projects" "" "On Dans-MacBook-Pro:" \
+  "- Its projects are work repositories, so they are listed in that Mac's own @projects.local.txt instead." "" \
+  "## Writing Style" > "$WORK/ownlist/CLAUDE.md"
+printf 'Mac: Dans-MacBook-Pro\n- `~/Apps/widget`: a checkout of the repository merged into\n- `~/Apps/Quillfeather`: a work app\n' > "$WORK/ownlist/projects.local.txt"
+OWN_LIST=(WORK_NAMES_PROJECT_LIST="$WORK/ownlist/CLAUDE.md" WORK_NAMES_PROJECT_HASHES="")
+pr_json "Add the reader" "Adds the reader." "clean" > "$WORK/pr.json"
+run_hook "$MERGE 7 --squash" "${OWN_LIST[@]}"
+expect_allow "#4852 a commit message naming only the repository merged into passes, with that repository on the work MacBook's own list"
+pr_json "Add the reader" "Adds the reader." "as the Quillfeather checkout has it" > "$WORK/pr.json"
+run_hook "$MERGE 7 --squash" "${OWN_LIST[@]}"
+expect_deny "#4852 another project only that list holds is still refused" "commit 5d6e7f8:3:"
+if says "commit 1a2b3c4:"; then fail "#4852 the commit naming only the repository merged into was named too: $hook_out"; else pass; fi
+pr_json "Add the reader" "Adds the reader." "clean" > "$WORK/pr.json"
+printf '{"repos":[{"owner":"Globex-Corp","name":"halcyon"},{"owner":"Globex-Corp","name":"widget"}]}\n' > "$WORK/list-widget.json"
+run_hook "$MERGE 7 --squash" "${OWN_LIST[@]}" FAKE_LIST="$WORK/list-widget.json"
+expect_deny "#4852 the repository merged into is still refused where the work repository list holds its name" "commit 1a2b3c4:3: a work repository or owner name"
+WIDGET_HASH="$(printf '%s' "widget" | shasum -a 256 | cut -d' ' -f1)"
+run_hook "$MERGE 7 --squash" WORK_NAMES_PROJECT_LIST="$WORK/ownlist/CLAUDE.md" WORK_NAMES_PROJECT_HASHES="$WIDGET_HASH"
+expect_deny "#4852 and where a project hash holds it" "commit 1a2b3c4:3:"
+
 # The test clock can only move the hook's clock FORWARD, so whoever can set WN_MERGE_CLOCK_FILE (any
 # process whose environment the hook inherits) can make the gate refuse sooner, never later: what the
 # list read is handed is never more than the real clock leaves (claude-config#2169). Each case reads

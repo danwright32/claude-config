@@ -11108,8 +11108,14 @@ line. Until then such a file is read as work names on the work MacBook and on no
 that names another Mac, or whose lines do not name one Mac, is exit 9 from the check and exit 6 from
 the writer, which leave it as it is: change the line where the entries are this Mac's projects, or
 move the file away and run the writer. The writer exits 5 and writes nothing on a Mac whose
-projects the public CLAUDE.md lists. Suites: `test-check-project-list.sh`,
-`test-write-project-list-local.sh`, `test-work-names.sh`, `test-work-names-publish.sh`.
+projects the public CLAUDE.md lists. A repository's own text names it, and the work MacBook's list
+can hold a checkout of that repository, so every reader of that list leaves out the name of the
+repository its text belongs to, where the list alone gave it: the publish gate (the repository a
+gh call posts to), the posted text scan (the repository scanned) and the message checks before a
+push and a merge
+(`lib/work-names.py --work-repos --posted-to`). Suites: `test-check-project-list.sh`,
+`test-write-project-list-local.sh`, `test-work-names.sh`, `test-work-names-publish.sh`,
+`test-posted-text-scan.sh`, `test-check-work-names-merge.sh`.
 
 ## Tests
 

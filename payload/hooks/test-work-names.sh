@@ -436,6 +436,85 @@ printf -- 'Mac: Dans-MacBook-Pro\n- `~/src/halcyon`: a checkout\n' > "$LOCALDIR/
 local_texts "$OTHER_HASH" 'commit 5d6e7f8\0Move it\n\nfrom the Halcyon checkout\n'
 check "#4852 a name on the work repository list stays refused though the public CLAUDE.md lists it (exit $text_rc): $text_out" [ "$text_rc" -eq 1 ]
 mv "$PROJECTS_LOCAL.kept" "$PROJECTS_LOCAL"
+# The repository the messages belong to (claude-config#4852). A repository's own messages name it,
+# and the work MacBook's own list holds a checkout of the repository this configuration lives in.
+# So --posted-to hands the scanner that repository, and its name is left out where that list alone
+# gave it, by the rule the publish gate applies to the repository a call posts to (posting_to).
+# With none handed in nothing changes, and a name anything else holds is found as before.
+posted_texts(){   # <repository> <hashes> <printf format and arguments> -> text_out, text_rc
+  local to="$1" h="$2"; shift 2
+  text_out="$( printf "$@" | PATH="$GHBIN:$PATH" FAKE_LIST="$LIST" HOME="$EMPTY_HOME" WORK_NAMES_EXTRA_HASHES="$FAKE_HASH" \
+    WORK_NAMES_PROJECT_LIST="$PROJECTS_LOCAL" HOOK_TESTS_RUNNING=1 WORK_NAMES_PROJECT_HASHES="$h" \
+    python3 "$SCAN" --texts0-from - --work-repos --posted-to "$to" 2>&1 )"; text_rc=$?
+}
+TD_TEXT='commit 5d6e7f8\0Move it\n\nfrom the Thistledown checkout\n'
+HALCYON_TEXT='commit 5d6e7f8\0Move it\n\nfrom the Halcyon checkout\n'
+printf -- 'Mac: Dans-MacBook-Pro\n- `~/Apps/Lanternwick`: a checkout\n- `~/Apps/Thistledown`: a work app\n- `~/Apps/InkwellCove`: a work app\n- `~/src/halcyon`: a checkout\n' > "$LOCALDIR/projects.local.txt"
+posted_texts acme/Lanternwick "$OTHER_HASH" "$LW_TEXT"
+check "#4852 a message naming only the repository it belongs to passes where the work MacBook's own list holds a checkout of it (exit $text_rc): $text_out" [ "$text_rc" -eq 0 ]
+posted_texts Lanternwick "$OTHER_HASH" "$LW_TEXT"
+check "#4852 and the repository can be handed in by its name alone (exit $text_rc): $text_out" [ "$text_rc" -eq 0 ]
+local_texts "$OTHER_HASH" "$LW_TEXT"
+check "#4852 with no repository handed in nothing changes, so the name is refused (exit $text_rc): $text_out" [ "$text_rc" -eq 1 ]
+posted_texts "" "$OTHER_HASH" "$LW_TEXT"
+check "#4852 and an empty one is none (exit $text_rc): $text_out" [ "$text_rc" -eq 1 ]
+posted_texts acme/Lanternwick "$OTHER_HASH" "$TD_TEXT"
+check "#4852 another project only that list holds is still refused in that repository's messages (exit $text_rc): $text_out" [ "$text_rc" -eq 1 ]
+posted_texts Globex-Corp/halcyon "$OTHER_HASH" "$HALCYON_TEXT"
+check "#4852 a repository whose name is on the work repository list is still refused in its own messages (exit $text_rc): $text_out" [ "$text_rc" -eq 1 ]
+posted_texts acme/InkwellCove "$INKWELL_HASH" "$INKWELL_TEXT"
+check "#4852 and so is one whose name is a hashed work project (exit $text_rc): $text_out" [ "$text_rc" -eq 1 ]
+text_out="$( printf 'commit 1a2b3c4\0clean\n' | HOME="$EMPTY_HOME" HOOK_TESTS_RUNNING=1 python3 "$SCAN" --texts0-from - --posted-to acme/Lanternwick 2>&1 )"; text_rc=$?
+check "#4852 --posted-to without --work-repos is refused, since only that mode reads the list it bears on (exit $text_rc): $text_out" [ "$text_rc" -eq 2 ]
+check "#4852 and says which mode it belongs to: $text_out" has "$text_out" "--work-repos"
+text_out="$( printf 'commit 1a2b3c4\0clean\n' | HOME="$EMPTY_HOME" HOOK_TESTS_RUNNING=1 python3 "$SCAN" --texts0-from - --work-repos --posted-to 2>&1 )"; text_rc=$?
+check "#4852 --posted-to with nothing after it is refused (exit $text_rc): $text_out" [ "$text_rc" -eq 2 ]
+# The push side reads that repository itself: lib/work-names-messages.sh takes its name from the
+# checkout's origin. Driven through wnm_push_messages in a checkout made here, with nothing pushed.
+# The command handed in matters only for a commit in its chain, which is not what is under test.
+PUSHED="$WORK/pushed"
+pushed_messages(){   # <origin address or ""> <hashes> <commit message> -> text_out, text_rc
+  rm -rf "$PUSHED"; mkdir -p "$PUSHED"
+  git -C "$PUSHED" init -q >/dev/null 2>&1
+  [ -z "$1" ] || git -C "$PUSHED" remote add origin "$1" >/dev/null 2>&1
+  git -C "$PUSHED" -c user.name=fixture -c user.email=fixture@example.invalid -c core.hooksPath=/dev/null \
+    -c commit.gpgsign=false commit -q --allow-empty -m "$3" >/dev/null 2>&1
+  text_out="$(
+    exec 2>&1
+    cd "$PUSHED" || exit 9
+    export PATH="$GHBIN:$PATH" FAKE_LIST="$LIST" HOME="$EMPTY_HOME" WORK_NAMES_EXTRA_HASHES="$FAKE_HASH"
+    export WORK_NAMES_PROJECT_LIST="$PROJECTS_LOCAL" HOOK_TESTS_RUNNING=1 WORK_NAMES_PROJECT_HASHES="$2"
+    set +u
+    . "$HERE/lib/push-scope.sh" || exit 9
+    . "$HERE/lib/work-names-messages.sh" || exit 9
+    wnm_push_messages "git status"; rc=$?
+    printf '%s\n' "$WNM_OUT"
+    exit "$rc"
+  )"; text_rc=$?
+}
+LW_MESSAGE='Move it
+
+from the Lanternwick checkout'
+pushed_messages "https://github.com/acme/Lanternwick.git" "$OTHER_HASH" "$LW_MESSAGE"
+check "#4852 a commit message naming only the repository pushed to passes the push side, with that repository on the work MacBook's own list (exit $text_rc): $text_out" [ "$text_rc" -eq 0 ]
+pushed_messages "git@github.com:acme/Lanternwick.git" "$OTHER_HASH" "$LW_MESSAGE"
+check "#4852 with the origin written the ssh way (exit $text_rc): $text_out" [ "$text_rc" -eq 0 ]
+pushed_messages "https://someone:made-up@github.com/acme/Lanternwick/" "$OTHER_HASH" "$LW_MESSAGE"
+check "#4852 and with no .git, a closing slash and a credential in it (exit $text_rc): $text_out" [ "$text_rc" -eq 0 ]
+pushed_messages "" "$OTHER_HASH" "$LW_MESSAGE"
+check "#4852 a checkout with no origin hands nothing over, so the name is refused (exit $text_rc): $text_out" [ "$text_rc" -eq 1 ]
+pushed_messages "https://github.com/acme/Lanternwick.git" "$OTHER_HASH" 'Move it
+
+from the Thistledown checkout'
+check "#4852 another project only that list holds is still refused on the push side (exit $text_rc): $text_out" [ "$text_rc" -eq 1 ]
+pushed_messages "https://github.com/Globex-Corp/halcyon.git" "$OTHER_HASH" 'Move it
+
+from the Halcyon checkout'
+check "#4852 a repository pushed to whose name is on the work repository list is still refused (exit $text_rc): $text_out" [ "$text_rc" -eq 1 ]
+pushed_messages "https://github.com/acme/InkwellCove.git" "$INKWELL_HASH" 'Move it
+
+from the InkwellCove checkout'
+check "#4852 and so is one whose name is a hashed work project (exit $text_rc): $text_out" [ "$text_rc" -eq 1 ]
 rm -f "$LOCALDIR/projects.local.txt"
 # Cannot tell is refused, never passed (L98, L345).
 rm -f "$LIST"
