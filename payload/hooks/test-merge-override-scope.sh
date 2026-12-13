@@ -267,11 +267,17 @@ brm_view() {  # $1 = the one check's conclusion, $2 = the head's branch
 }
 BRM_LEVEL='{"status":"ahead","ahead_by":1,"behind_by":0}'
 BRM_BEHIND='{"status":"diverged","ahead_by":1,"behind_by":3}'
+# The merge line's folder is the fixture's own: no line runs there, so the line's rule asks nothing,
+# except in the case that writes its switch on (BRM_LINE=on).
+mkdir -p "$WORK/brm/line/acme/widget"
 brm_run() {  # $1 = plain or tool, or above for the folder that holds both, $2 = the check's conclusion, $3 = the comparison, $4 = the command, $5 = the head's branch, where the case is about it ; sets OUT and RC
   local in="$WORK/brm/$1"
   [ "$1" != above ] || in="$WORK/brm"
+  if [ "${BRM_LINE:-}" = on ]; then printf 'last-clean on\n' > "$WORK/brm/line/acme/widget/switch"
+  else rm -f "$WORK/brm/line/acme/widget/switch"; fi
   OUT="$(printf '{"tool_input":{"command":%s},"cwd":%s}' "$(json "$4")" "$(json "$in")" \
     | (cd "$in" && PATH="$WORK/brm/bin:$PATH" SCOPE_VIEW="$(brm_view "$2" "${5:-feat/x}")" SCOPE_COMPARE="$3" \
+        HOOK_TESTS_RUNNING=1 MWR_LINE_DIR="$WORK/brm/line" \
         BRM_SLEEP=true BRM_READ_BUDGET_SECONDS=3600 BRM_OVERRIDE_READ_SECONDS=3600 bash "$HOOK_DIR/block-red-merge.sh" 2>&1))"; RC=$?
 }
 
@@ -367,6 +373,7 @@ drive() {  # $1 = a hook's file, $2 = a rule, $3 = the words in front, each with
     "block-red-merge.sh merge-tool")  brm_run tool SUCCESS "$BRM_LEVEL" "$3$MERGE 7 --squash --match-head-commit $BRM_SHA" ;;
     "block-red-merge.sh up-to-date")  brm_run plain SUCCESS "$BRM_BEHIND" "$3$MERGE 7 --squash --match-head-commit $BRM_SHA" ;;
     "block-red-merge.sh commit-pin")  brm_run plain SUCCESS "$BRM_LEVEL" "$3$MERGE 7 --squash" ;;
+    "block-red-merge.sh line-route")  BRM_LINE=on brm_run plain SUCCESS "$BRM_LEVEL" "$3$MERGE 7 --squash --match-head-commit $BRM_SHA" ;;
     "block-red-merge.sh merge-line")
       RULE_SAYS="is under merge-line/, where"
       brm_run plain SUCCESS "$BRM_LEVEL" "$3$MERGE 7 --squash --match-head-commit $BRM_SHA" merge-line/7-on-6 ;;
