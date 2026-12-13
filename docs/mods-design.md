@@ -13012,12 +13012,13 @@ in the issue.
   and whoever changes which branches get a pass raises it. The record under `baseline:seeded`
   stays `v: 1` and gains `rule`, the number it was seeded under, `read`, the main working tree
   of each repository whose branches were read, `unread`, each repository or checkout that could
-  not be read, `unasked`, each repository GitHub said nothing of whose seeded passes wait on
-  its answer, `stopped`, each place or repository no longer tried, `unsettled`, the subject of
-  each pass a last try could not keep or end, and `again`, the take and the result of the
-  latest later run (`at`, `session`, `rule`, then `done`, `added`, `ended`, and `tries`, how
-  many finished runs in a row under this rule left their work to do). A first seeding writes
-  `rule`, `read`, `unread` and `unasked` alone. A guard older than these fields reads only `done`, which
+  not be read, `unasked`, each repository GitHub said nothing of, which a later start asks
+  about again, `tried`, for each place in those two lists how many later starts in a row have
+  tried it and left it owed, `stopped`, each place or repository no longer tried, `unsettled`,
+  the subject of each pass a last try could not keep or end, and `again`, the take and the
+  result of the latest later run (`at`, `session`, `rule`, then `done`, `added`, `ended`, and
+  `tries`, how many finished runs in a row under this rule left a pass they could not keep or
+  end). A first seeding writes `rule`, `read`, `unread` and `unasked` alone. A guard older than these fields reads only `done`, which
   stays true throughout, so it is not affected and `seedingNow` lets nothing through while a
   Mac is seeded again. A session start whose record names a lower rule, no rule or a rule that
   is no whole number seeds the Mac again (`seededAgain`); one whose record names a HIGHER rule
@@ -13071,12 +13072,26 @@ in the issue.
     than that day, a commit made since included, so a rule change months later does not end
     every seeded pass for having sat idle since, or for having been worked on. GIVING: a
     branch with no pass from the baseline gets one only where it was under way on that day,
-    which is a newest commit from the 14 days up to that day, or an open pull request GitHub's
-    list dates (`createdAt`) to that day or before. A branch committed to since, one whose
-    open pull request was opened since, and one whose open pull request cannot be dated (the
-    question that asks about a branch by name does not ask when it was opened) get none, and
-    are counted under `since`: none can be told from a job begun after the guard began to
-    refuse, which needs a pick. As first built one predicate did both, so a seeding again, and
+    which is an open pull request GitHub's list dates (`createdAt`) to that day or before, or
+    a newest commit from the 14 days up to that day on a branch that was itself here by that
+    day. A commit's time says nothing of when its branch was made (a branch cut last week
+    from a commit of last month has that commit as its tip), and the one time git keeps for a
+    branch is its reflog, so the branch counts as here by that day only where the oldest
+    entry its reflog keeps (`git reflog show --date=unix --format=%gd refs/heads/<branch>`,
+    the last line) is from that day or before. The reflog is read only for a branch that
+    holds no pass and would get one for its tip alone. A branch committed to since, one whose
+    reflog begins after that day, holds nothing or cannot be read, one whose open pull
+    request was opened since, and one whose open pull request cannot be dated (the question
+    that asks about a branch by name does not ask when it was opened) get none, and are
+    counted under `since`: none can be told from a job begun after the guard began to
+    refuse, which needs a pick. As built before the second review of 2026-12-12 the tip's
+    time alone decided, so a branch made after the first seeding on an older commit (a
+    stacked branch, a worktree branch cut from a feature branch, a teammate's branch fetched
+    later) was given a pass. What the reflog gets wrong: git drops reflog entries older than
+    90 days, and a clone or a fetch starts a branch's reflog on the day it arrives, so a
+    branch that was under way on the day and has not moved for 90 days, or was fetched to
+    this Mac since, is given no pass by a later seeding and needs a claim or an exemption. A
+    pass the baseline already gave is never judged by the reflog. As first built one predicate did both, so a seeding again, and
     every later read of an unread repository, gave a lasting pass to any branch committed to
     since the first seeding that held none under its branch's own key: every branch naming no
     issue, a branch claimed under its issue, a teammate's branch checked out. What this gets
@@ -13111,13 +13126,29 @@ in the issue.
     carry over to removing (review of 2026-12-12, which reversed the decision recorded here
     before). The worry behind that decision, asking for ever where the remote is not GitHub,
     is met two ways. gh's own answer that none of the repository's remotes "point to a known
-    GitHub host" (read from gh 2.88.1 on 2026-12-12, for `gh pr list` and for `gh api`) means
-    there is no GitHub to ask, now or later: the pass of an older branch there is ended, as a
-    first seeding would have given it none. Any other silence is asked about at no more than
-    12 later starts (`BASELINE_ASKS`): the last of them moves the repository to `stopped`,
-    leaves its passes standing and says so once. What this gets wrong: an outage that outlasts
-    those 12 starts, two hours at the least, leaves those passes standing until the next rule,
-    so work picked up again on such a branch gets no offer first.
+    GitHub host" (read from gh 2.88.1 on 2026-12-12, for `gh pr list` and for `gh api`) is
+    checked against the remotes themselves, since gh says the same of a repository that is on
+    GitHub at a host it does not know. Each remote's address is read (`git remote get-url`):
+    one that names github.com is on GitHub, and so is one in an ssh form whose host ssh's own
+    settings resolve to `github.com` or `ssh.github.com` (`ssh -G <host>`, its `hostname`
+    line, which is how a host alias in the ssh config reads; measured on OpenSSH 10.5 on
+    2026-12-12, which prints the host itself for one it has no setting for). Where a remote
+    is on GitHub that way, gh's answer is GitHub saying nothing, and nothing is ended. Only
+    where no remote is on GitHub is there no GitHub to ask, now or later: the pass of an
+    older branch there is ended, as a first seeding would have given it none. As built
+    before the second review of 2026-12-12 gh's text alone decided, so a repository on
+    GitHub behind an ssh host alias gh did not know lost the seeded passes of its older
+    branches. What this gets wrong: a remote git gives no address for, and a host ssh does
+    not answer for, is not taken for GitHub, so such a pass is ended as before, and its
+    `pass-ended` line is how it is put back. Any other silence is asked about at no more
+    than 12 later starts (`BASELINE_ASKS`): the last of them moves the repository to
+    `stopped`, leaves its passes standing and says so once. What this gets wrong: an outage
+    that outlasts those 12 starts, two hours at the least, leaves those passes standing until
+    the next rule, so work picked up again on such a branch gets no offer first. A repository
+    GitHub said nothing of is owed whether or not a seeded pass stands on an older branch
+    there, since an older branch with an open pull request holds none until GitHub answers:
+    the line says of it that a branch there got no pass, and at the last start that a branch
+    there holds none.
   - **A first seeding with GitHub silent is owed too** (Dan's pick, 2026-12-12, "1.1 Fix it in
     this PR"). A first seeding ends nothing, but where GitHub neither lists a repository's open
     pull requests nor answers the question it gives no pass to an older branch whose pull
@@ -13130,7 +13161,13 @@ in the issue.
     only by the question, gets none. Being that read, it also ends a pass that seeding gave that
     GitHub's answer shows the rule does not give: the pass of a branch with a recent commit
     whose pull request had merged with nothing committed since, which the first seeding kept
-    only because GitHub did not answer. What this does not reach: a repository with no older
+    only because GitHub did not answer. The repository stays owed through each later start
+    GitHub is silent at, with nothing said, up to the cap, which says once that it asks no
+    more and that an older branch there holds no pass. As built before the second review of
+    2026-12-12 a repository was kept owed only where a seeded pass stood on GitHub's silence,
+    and a first seeding leaves no such pass, so one more silent start dropped the repository
+    from the record for good and told Dan that GitHub had been asked and the repository
+    seeded. What this does not reach: a repository with no older
     branch is not owed, so the branch of an open pull request this Mac does not hold gets no
     pass there unless GitHub listed it at the first seeding.
   - **Nothing is done over without end.** Where a pass cannot be kept or ended because the
@@ -13141,7 +13178,18 @@ in the issue.
     `baseline-again` line, and says once that it tries no more. As first built a value that
     never reads made every session start 10 minutes after the last seed the whole Mac again,
     for ever. The count (`again.tries`) is of runs that finished, so a start killed at work
-    uses none of them.
+    uses none of them. A place that cannot be read and a repository GitHub says nothing of
+    each have a count of their own (`tried`, by the place): a later start that finishes and
+    leaves the place owed adds one to it, the start that first owes a place in a list counts
+    as none, and the place is moved to `stopped` when its own count reaches 12. So a
+    repository read at last where GitHub then says nothing is asked about at 12 starts more,
+    however many were spent failing to read it. As built before the second review of
+    2026-12-12 one count stood for the whole record, and a place owed late was stopped with
+    the first. A later start that could not keep or end a pass counts against no place: such
+    starts are counted in a row on `again.tries`, and the twelfth stops every place owed and
+    names each such pass. The `tries` of a `baseline-again` line is the count of the Mac
+    seeded whole, or of such starts, or else the highest count any place reached at that
+    start.
   - **The off switch** (`CLAUDE_BIGGER_IS_BETTER_OFF`) still turns off only the refusal: a Mac
     is seeded again with it set.
   - **The work MacBook** was seeded on 2026-12-12 at 10:45 AM ET under the older rule. Read on
@@ -13162,7 +13210,7 @@ in the issue.
   checkout broken for good would say a failure every 10 minutes of session starts. A try that
   reads nothing asks the store for no pass: as first built it read every pass the store held,
   thousands on the work MacBook, at each such start. And a place is tried at no more than 12
-  later starts (`BASELINE_ASKS`): the last moves it to the record's `stopped` and says once
+  later starts of its own (`BASELINE_ASKS`): the last moves it to the record's `stopped` and says once
   that it is tried no more, so a job under way there stays held until it is claimed or
   declared exempt. A branch there gets a pass under the giving rule above, so one committed
   to since the baseline was first seeded gets none. No repository is ever passed without

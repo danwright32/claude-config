@@ -39,10 +39,11 @@
 // and giving one are judged apart. A pass the baseline gave is kept where its branch has an open
 // pull request, or a newest commit no more than BASELINE_RECENT_DAYS days older than that day, a
 // commit made since included. A branch with no pass from the baseline is given one only where it
-// was under way on that day: its newest commit is from the BASELINE_RECENT_DAYS days up to that
-// day, or its open pull request was opened by then. One committed to since, or whose open pull
-// request cannot be dated to that day, gets none: it cannot be told from a job begun after the
-// guard began to refuse.
+// was under way on that day: its open pull request was opened by then, or its newest commit is
+// from the BASELINE_RECENT_DAYS days up to that day and the oldest entry its reflog keeps says it
+// was a branch here by then. One committed to since, one whose reflog begins after that day, holds
+// nothing or cannot be read, and one whose open pull request cannot be dated to that day, gets
+// none: it cannot be told from a job begun after the guard began to refuse.
 //
 // A pass is ended only on what git and GitHub said. Where GitHub neither listed a repository's
 // open pull requests nor answered about its branches by name, no pass that only GitHub's word
@@ -50,20 +51,22 @@
 // (`unasked`) and asked about again at a later start. A first seeding keeps such a repository there
 // too, since it gave no pass to an older branch there whose pull request is open: a later start
 // asks, and gives one to such a branch where GitHub dates the pull request to that seeding or
-// before. Where gh itself says none of the
-// repository's remotes is on a GitHub it knows there is no GitHub to ask, and such a pass is ended,
-// as a first seeding would have given it none. Each pass ended writes a `pass-ended` events line
-// (`why: baseline-rule`) holding the key and the whole of what was removed, so it can be put back.
-// The run writes one `baseline-again` events line, and Dan is told how many were ended and how
-// many given.
+// before. Where gh itself says none of the repository's remotes is on a GitHub it knows, and none
+// of them names github.com or a host ssh's own settings resolve to GitHub, there is no GitHub to
+// ask, and such a pass is ended, as a first seeding would have given it none. A remote that is on
+// GitHub at a host gh does not know is GitHub saying nothing. Each pass ended writes a
+// `pass-ended` events line (`why: baseline-rule`) holding the key and the whole of what was
+// removed, so it can be put back. The run writes one `baseline-again` events line, and Dan is told
+// how many were ended and how many given.
 //
 // Nothing here is done over without end. A place that still cannot be read, or a repository GitHub
 // still says nothing of, is written to the events line and not said to Dan again until it is tried
 // no more: at the BASELINE_ASKS'th later start that leaves it so it is moved to `stopped`, which is
-// said once. A Mac seeded again whole that could not keep or end a pass is seeded again at up to
-// BASELINE_TRIES starts, and the last of them records the rule all the same and names each such
-// pass (`unsettled`). While a Mac is seeded again its record stays done, so `seedingNow` lets
-// nothing through.
+// said once. The record counts those starts for each place by itself (`tried`), so a place owed
+// late is tried as often as one owed from the first. A Mac seeded again whole that could not keep
+// or end a pass is seeded again at up to BASELINE_TRIES starts, and the last of them records the
+// rule all the same and names each such pass (`unsettled`). While a Mac is seeded again its record
+// stays done, so `seedingNow` lets nothing through.
 //
 // A caller can rely on: `seeded` never throwing; the baseline running once on a Mac for each rule,
 // however many sessions start together; a repository that could not be read being said, never
@@ -101,9 +104,11 @@ export const BASELINE_TRIES = 3
 /** At how many later session starts a place that cannot be read, or a repository GitHub says nothing of, is tried before it is tried no more. */
 export const BASELINE_ASKS = 12
 const RECENT_MS = BASELINE_RECENT_DAYS * 24 * 60 * 60 * 1000
-// What gh says of a checkout none of whose remotes is on a GitHub it knows: there is no GitHub to
-// ask about its pull requests, now or at a later start.
+// What gh says of a checkout none of whose remotes is on a GitHub it knows. Where none of them
+// is on GitHub at all there is no GitHub to ask about its pull requests, now or at a later start.
 const NO_GITHUB = /point to a known GitHub host/
+// The hosts GitHub takes ssh at: its own, and the one that answers on the https port.
+const GITHUB_SSH = new Set(['github.com', 'ssh.github.com'])
 /** The Mac's project list, under the home folder. */
 export const PROJECTS_FILE = '.claude/projects.local.txt'
 // The most open pull requests asked of one repository, and the longest gh is waited on for them.
@@ -174,12 +179,13 @@ const githubSaid = (b: { unlisted: readonly string[]; unchecked: readonly string
  * rule the guard has now, in `repositories` of them; otherwise `reread` names the repositories read
  * at last and `asked` the ones GitHub answered about at last. `ended` passes the baseline had given
  * are gone, `unended` more could not be ended (`isLast` where that is tried no more), `kept` of
- * them stand, `added` jobs got one, `since` branches that had none got none for a commit or an open
- * pull request it could not place by the day the baseline was first seeded, and `left` were given
- * in a repository this run did not read. `unasked` names the repositories GitHub said nothing of,
- * where `unaskedPasses` passes stand until it answers; `stoppedUnread` names the places tried, and
- * `stoppedUnasked` the repositories asked about, for the last time. `unread`, `unlisted` and
- * `unchecked` are as `baselineSaid` takes them.
+ * them stand, `added` jobs got one, `since` branches that had none got none for not being placed
+ * on or before the day the baseline was first seeded, and `left` were given in a repository this
+ * run did not read. `unasked` names the repositories GitHub said nothing of where `unaskedPasses`
+ * passes stand until it answers, and `unaskedBare` the ones where no pass does. `stoppedUnread`
+ * names the places tried for the last time, and `stoppedUnasked` and `stoppedBare` the
+ * repositories asked about for the last time, with `stoppedPasses` passes standing in the first
+ * and none in the second. `unread`, `unlisted` and `unchecked` are as `baselineSaid` takes them.
  */
 export const againSaid = (b: {
   whole: boolean
@@ -197,9 +203,12 @@ export const againSaid = (b: {
   unlisted: readonly string[]
   unchecked: readonly string[]
   unasked: readonly string[]
+  unaskedBare: readonly string[]
   unaskedPasses: number
   stoppedUnread: readonly string[]
   stoppedUnasked: readonly string[]
+  stoppedBare: readonly string[]
+  stoppedPasses: number
 }): string => {
   const rule = `a job already under way is a branch with an open pull request, or one whose newest commit is no more than ${BASELINE_RECENT_DAYS} days older than the day the baseline was first seeded here${b.unchecked.length === 0 ? ' and came after any pull request of its that merged' : ''}`
   const lastSeeded = "when it last seeded this Mac's baseline"
@@ -207,12 +216,17 @@ export const againSaid = (b: {
     b.reread.length ? `read the branches of ${listed(b.reread)}, which it could not read ${lastSeeded}` : '',
     b.asked.length ? `asked GitHub again about the open pull requests of ${listed(b.asked)}, which GitHub said nothing of ${lastSeeded}` : '',
   ].filter(part => part !== '')
-  const passesOn = `${many(b.unaskedPasses, 'pass', 'passes')} it had given there on ${b.unaskedPasses === 1 ? 'a branch' : 'branches'} with no commit that recent ${b.unaskedPasses === 1 ? 'stands' : 'stand'}`
+  const passesOn = (n: number) => `${many(n, 'pass', 'passes')} it had given there on ${n === 1 ? 'a branch' : 'branches'} with no commit that recent ${n === 1 ? 'stands' : 'stand'}`
+  const saidNothing = (names: readonly string[]) => ` GitHub has said nothing of the open pull requests of ${listed(names)} at ${BASELINE_ASKS} session starts since, so it asks no more: `
+  // The line that stops can stand alone, so its sentence about a branch with no pass names the days itself.
   const stopped =
     (b.stoppedUnread.length
       ? ` It has tried at ${BASELINE_ASKS} session starts since to read the branches of ${listed(b.stoppedUnread)}, and tries no more: a job already under way there has no pass from the baseline, and is held until it is claimed or declared exempt.`
       : '') +
-    (b.stoppedUnasked.length ? ` GitHub has said nothing of the open pull requests of ${listed(b.stoppedUnasked)} at ${BASELINE_ASKS} session starts since, so it asks no more: the ${passesOn} as they were.` : '')
+    (b.stoppedUnasked.length ? `${saidNothing(b.stoppedUnasked)}the ${passesOn(b.stoppedPasses)} as they were.` : '') +
+    (b.stoppedBare.length
+      ? `${saidNothing(b.stoppedBare)}a branch there with no commit in the ${BASELINE_RECENT_DAYS} days before the baseline was first seeded holds no pass from it, one with an open pull request included, and work on one needs a pass first, like a job that starts now.`
+      : '')
   // A start that read nothing and heard nothing from GitHub has only what it stops trying to say.
   if (!b.whole && read.length === 0) return `${GUARD_SAID} is leaving part of this Mac's baseline unfinished.${stopped}`
   const opened = b.whole
@@ -223,7 +237,7 @@ export const againSaid = (b: {
   const ended =
     b.ended > 0
       ? ` It ended the ${many(b.ended, 'pass', 'passes')} it had given there that this rule does not give: work picked up again on ${b.ended === 1 ? 'that branch' : 'one of those branches'} needs a pass first, like a job that starts now.`
-      : b.unended > 0 || b.unaskedPasses > 0
+      : b.unended > 0 || b.unaskedPasses + b.stoppedPasses > 0
         ? ''
         : b.kept > 0
           ? ' Every pass it had given there is one this rule gives, so it ended none.'
@@ -238,13 +252,17 @@ export const againSaid = (b: {
   const added = b.added > 0 ? ` It gave a pass to the ${many(b.added, 'job', 'jobs')} already under way there that had none.` : ' It found no job already under way there without a pass, so it gave none.'
   const since =
     b.since > 0
-      ? ` It gave no pass to the ${many(b.since, 'branch', 'branches')} there that had none and ${b.since === 1 ? 'has' : 'have'} a commit newer than that day, or an open pull request it could not date to that day or before: a job begun since the baseline was first seeded needs a pick, like a job that starts now.`
+      ? ` It gave no pass to the ${many(b.since, 'branch', 'branches')} there that had none and that it could not place on or before that day: ${b.since === 1 ? 'that branch' : 'each'} has a commit newer than that day, became a branch here after that day or at a time git does not tell, or has an open pull request it could not date to that day or before. A job begun since the baseline was first seeded needs a pick, like a job that starts now.`
       : ''
   const only = b.whole || b.ended > 0 ? ' Only a pass the baseline itself gave is ever ended this way: a claimed pass, an exemption and every other pass stand as they were.' : ''
   const unread = b.unread.length ? ` It could not read the branches of ${listed(b.unread)}, so the passes it had given there stand as they were and no job there got one: a later session start tries again.` : ''
   const left = b.left > 0 ? ` It left the ${many(b.left, 'pass', 'passes')} it had given in a repository it could not read or did not find here.` : ''
-  const unasked = b.unasked.length ? ` GitHub said nothing of the open pull requests of ${listed(b.unasked)}, so the ${passesOn} until GitHub answers: a session start ten minutes on asks again.` : ''
-  return `${opened}${ended}${unended}${stand}${added}${since}${only}${unread}${left}${unasked}${githubSaid(b, 'that recent', 'holds a pass', 'holds no pass', [...b.unasked, ...b.stoppedUnasked])}${stopped}`
+  const unasked =
+    (b.unasked.length ? ` GitHub said nothing of the open pull requests of ${listed(b.unasked)}, so the ${passesOn(b.unaskedPasses)} until GitHub answers: a session start ten minutes on asks again.` : '') +
+    (b.unaskedBare.length
+      ? ` GitHub said nothing of the open pull requests of ${listed(b.unaskedBare)}, so a branch there with no commit that recent got no pass, one with an open pull request included, until GitHub answers: a session start ten minutes on asks again.`
+      : '')
+  return `${opened}${ended}${unended}${stand}${added}${since}${only}${unread}${left}${unasked}${githubSaid(b, 'that recent', 'holds a pass', 'holds no pass', [...b.unasked, ...b.unaskedBare, ...b.stoppedUnasked, ...b.stoppedBare])}${stopped}`
 }
 
 const firstLine = (text: string) => text.trim().split('\n')[0] ?? ''
@@ -312,6 +330,56 @@ async function repositoriesOf($: EngineInterface, places: readonly string[]): Pr
 
 type Job = { branch: string; why: 'recent-commit' | 'open-pull-request'; pr?: number }
 
+// The host ssh is handed for a remote in one of git's ssh forms, `[user@]host:path` and
+// `ssh://[user@]host[:port]/path`, or undefined for an address of any other kind. mod-kit reads an
+// address for the repository it names, and says nothing of a host that is not github.com.
+const sshHostOf = (remote: string): string | undefined => {
+  const url = /^(?:ssh|git\+ssh|ssh\+git):\/\/(?:[^@/]*@)?([^:/]+)/i.exec(remote)
+  if (url !== null) return url[1]
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(remote)) return undefined
+  return /^(?:[^@/:]*@)?([^@/:]+):/.exec(remote)?.[1]
+}
+
+// Whether one of a repository's remotes is on GitHub, whatever gh knows of its host: its address
+// names github.com, or names a host that ssh's own settings resolve to GitHub, as a host alias in
+// the ssh config does. A remote git does not give an address for, and a host ssh does not answer
+// for, is not taken for one on GitHub. Never throws.
+async function isOnGitHub($: EngineInterface, main: string, remotes: readonly string[]): Promise<boolean> {
+  for (const name of remotes) {
+    try {
+      const url = await ran($, ['git', '--no-optional-locks', '-C', main, 'remote', 'get-url', name], { timeoutMs: GIT_MS })
+      if (url.exitCode !== 0) continue
+      const remote = url.stdout.trim()
+      if (((await $.modkit.repo({ root: main, remote })).github ?? null) !== null) return true
+      const host = sshHostOf(remote)
+      // A host that begins with a dash would be read by ssh as an option.
+      if (host === undefined || host.startsWith('-')) continue
+      const told = await ran($, ['ssh', '-G', host], { timeoutMs: GIT_MS })
+      const resolved = told.exitCode === 0 ? /^hostname (\S+)$/im.exec(told.stdout)?.[1] : undefined
+      if (resolved !== undefined && GITHUB_SSH.has(resolved.toLowerCase())) return true
+    } catch {
+      // Not known to be on GitHub.
+    }
+  }
+  return false
+}
+
+// Whether `branch` was one of the repository's heads by `asOf`, by the oldest entry its reflog
+// keeps: git records no other time for a branch. A reflog that holds nothing, was cut short, gives
+// no time to read, or that git does not give, says nothing of when the branch was made, which is no.
+async function wasHeadBy($: EngineInterface, main: string, branch: string, asOf: number): Promise<boolean> {
+  try {
+    const log = await ran($, ['git', '--no-optional-locks', '-C', main, 'reflog', 'show', '--date=unix', '--format=%gd', `refs/heads/${branch}`], { timeoutMs: GIT_MS })
+    if (log.exitCode !== 0 || log.isStdoutTruncated) return false
+    const entries = log.stdout.split('\n').filter(line => line.trim() !== '')
+    const oldest = /@\{(\d+)\}$/.exec((entries[entries.length - 1] ?? '').trim())
+    const at = oldest === null ? Number.NaN : Number(oldest[1]) * 1000
+    return Number.isSafeInteger(at) && at <= asOf
+  } catch {
+    return false
+  }
+}
+
 // One line of the branch listing: when the branch's tip was committed, in seconds, then its name.
 const LISTING = '%(committerdate:unix) %(refname:short)'
 
@@ -356,9 +424,11 @@ async function pullsAmong(run: GhRunner, branches: readonly string[]): Promise<M
 type Again = { held: () => Promise<readonly string[]> }
 
 // What one repository's branches come to under the rule. `since` names the jobs that keep a pass
-// the baseline gave and are given none, and `unasked` the branches GitHub said nothing of, whose
-// pass is neither kept on its word nor ended on its silence.
-type Listed = { jobs: Job[]; since: Set<string>; unasked: Set<string>; old: number; merged: number; isListed: boolean; isChecked: boolean }
+// the baseline gave and are given none, `byTip` the jobs a later seeding would give one for the
+// time of the tip's commit alone, which says nothing of when the branch itself was made, and
+// `unasked` the branches GitHub said nothing of, whose pass is neither kept on its word nor ended
+// on its silence.
+type Listed = { jobs: Job[]; since: Set<string>; byTip: Set<string>; unasked: Set<string>; old: number; merged: number; isListed: boolean; isChecked: boolean }
 
 // The jobs already under way in one repository as of `asOf`, the time the baseline was first
 // seeded, how many older branches and how many branches with no commit since their pull request
@@ -377,6 +447,7 @@ async function jobsOf($: EngineInterface, r: Repository, asOf: number, again: Ag
   if (ahead.exitCode !== 0) throw new Error(firstLine(ahead.stderr) || `git exited ${ahead.exitCode}`)
   const jobs = new Map<string, Job>()
   const since = new Set<string>()
+  const byTip = new Set<string>()
   const old = new Set<string>()
   const tips = new Map<string, number>()
   const isJob = (branch: string) => branch !== '' && branch !== defaultBranch && !isReviewerBranch(branch)
@@ -393,11 +464,11 @@ async function jobsOf($: EngineInterface, r: Repository, asOf: number, again: Ag
     // work done since where a Mac is seeded again, which keeps a pass and earns none.
     if (asOf - tip <= RECENT_MS) {
       jobs.set(branch, { branch, why: 'recent-commit' })
-      if (again !== null && tip > asOf) since.add(branch)
+      if (again !== null) (tip > asOf ? since : byTip).add(branch)
     } else old.add(branch)
   }
   const remotes = await git('remote')
-  if (remotes.exitCode === 0 && remotes.stdout.trim() === '') return { jobs: [...jobs.values()], since, unasked: new Set(), old: old.size, merged: 0, isListed: true, isChecked: true }
+  if (remotes.exitCode === 0 && remotes.stdout.trim() === '') return { jobs: [...jobs.values()], since, byTip, unasked: new Set(), old: old.size, merged: 0, isListed: true, isChecked: true }
   const run: GhRunner = (argv, env) => ran($, argv, { cwd: r.main, timeoutMs: GH_MS, ...(env ? { env } : {}) })
   const open = new Set<string>()
   let isListed = false
@@ -406,7 +477,8 @@ async function jobsOf($: EngineInterface, r: Repository, asOf: number, again: Ag
   const listedFrom = await $.clock.now()
   try {
     const pulls = await askAnyAccount(run, ['pr', 'list', '--state', 'open', '--json', 'number,headRefName,createdAt', '--limit', String(PULLS_MAX)])
-    if ('failures' in pulls && pulls.failures.some(f => NO_GITHUB.test(f.stderr))) hasGitHub = false
+    if ('failures' in pulls && pulls.failures.some(f => NO_GITHUB.test(f.stderr)))
+      hasGitHub = await isOnGitHub($, r.main, remotes.exitCode === 0 ? remotes.stdout.split('\n').map(name => name.trim()).filter(name => name !== '') : [])
     const rows: unknown = 'stdout' in pulls ? JSON.parse(pulls.stdout) : undefined
     if (Array.isArray(rows)) {
       isListed = rows.length < PULLS_MAX
@@ -416,7 +488,10 @@ async function jobsOf($: EngineInterface, r: Repository, asOf: number, again: Ag
         // A pull request opened by `asOf` was under way then, whatever was committed since.
         const isOpenedBy = isTime(row.createdAt) && Date.parse(row.createdAt) <= asOf
         if (jobs.has(row.headRefName)) {
-          if (isOpenedBy) since.delete(row.headRefName)
+          if (isOpenedBy) {
+            since.delete(row.headRefName)
+            byTip.delete(row.headRefName)
+          }
           continue
         }
         jobs.set(row.headRefName, { branch: row.headRefName, why: 'open-pull-request', ...(typeof row.number === 'number' ? { pr: row.number } : {}) })
@@ -467,15 +542,16 @@ async function jobsOf($: EngineInterface, r: Repository, asOf: number, again: Ag
   // Neither listed nor answered about, with a GitHub there to ask: nothing is known of whether
   // one of these has an open pull request.
   const unasked = new Set(hasGitHub && !isListed && !isChecked ? [...old, ...beyond] : [])
-  return { jobs: [...jobs.values()], since, unasked, old: old.size, merged, isListed, isChecked }
+  return { jobs: [...jobs.values()], since, byTip, unasked, old: old.size, merged, isListed, isChecked }
 }
 
 type Count = { jobs: number; standing: number; ended: number; old: number; merged: number }
 
 // One job's pass, kept unless its branch holds a pass already, and what came of it: `given`,
-// `stood` where the branch held one, or `withheld` where it held none and `mayGive` is false, the
-// job not being one a later seeding gives a pass. Throws where the store fails.
-async function seedOne($: EngineInterface, r: Repository, job: Job, fresh: Omit<Pass, 'subject'>, count: Count, mayGive: boolean): Promise<'given' | 'stood' | 'withheld'> {
+// `stood` where the branch held one, or `withheld` where it held none and `mayGive` says no, the
+// job not being one a later seeding gives a pass. `mayGive` is asked only of a branch that holds
+// none. Throws where the store fails.
+async function seedOne($: EngineInterface, r: Repository, job: Job, fresh: Omit<Pass, 'subject'>, count: Count, mayGive: () => Promise<boolean>): Promise<'given' | 'stood' | 'withheld'> {
   const subject = `${r.main}@${job.branch}`
   const key = await seededKey(subject)
   const had = (await heldAt($, key, subject)).pass
@@ -484,7 +560,7 @@ async function seedOne($: EngineInterface, r: Repository, job: Job, fresh: Omit<
     else count.ended += 1
     return 'stood'
   }
-  if (!mayGive) return 'withheld'
+  if (!(await mayGive())) return 'withheld'
   const kept = await keepPass($, key, () => ({ ...fresh, subject }))
   if ('standing' in kept) {
     count.standing += 1
@@ -619,12 +695,14 @@ async function passesGiven($: EngineInterface, found: Found, fresh: Omit<Pass, '
     if (!read.value.isChecked) s.unchecked.push(base(r.main))
     s.count.old += read.value.old
     s.count.merged += read.value.merged
+    const { since, byTip } = read.value
     s.given.set(r.main, new Set(read.value.jobs.map(job => job.branch)))
     if (read.value.unasked.size > 0) s.unasked.set(r.main, read.value.unasked)
     for (const job of read.value.jobs) {
       const subject = `${r.main}@${job.branch}`
       try {
-        const came = await seedOne($, r, job, fresh, s.count, !read.value.since.has(job.branch))
+        // A commit from before the day can be the tip of a branch made after it.
+        const came = await seedOne($, r, job, fresh, s.count, async () => !since.has(job.branch) && (!byTip.has(job.branch) || (await wasHeadBy($, r.main, job.branch, asOf))))
         if (came === 'given') s.added.add(subject)
         else if (came === 'withheld') s.since += 1
       } catch (err) {
@@ -673,12 +751,18 @@ const triedAt = (mark: Record<string, unknown>): number | undefined => {
   return isTime(again) ? Date.parse(again) : isTime(mark.at) ? Date.parse(mark.at) : undefined
 }
 
-// How many seedings again in a row, under the rule the guard has now, have finished and left what
-// they were for still to do. A start that was killed, or that lost the record, is none of them.
+// How many seedings again in a row, under the rule the guard has now, have finished and left a
+// pass they could not keep or end. A start that was killed, or that lost the record, is none of them.
 const triesOf = (mark: Record<string, unknown>): number => {
   const again = isFields(mark.again) ? mark.again : undefined
   return again !== undefined && again.rule === BASELINE_RULE && isCount(again.tries) ? again.tries : 0
 }
+
+// How many later starts in a row have tried each place the record owes and left it owed, by the
+// place as the record names it. Each place has its own count, so one owed late is tried as often
+// as one owed from the first. What the record keeps as no such count is none.
+const triedOf = (mark: Record<string, unknown>): Map<string, number> =>
+  new Map(Object.entries(isFields(mark.tried) ? mark.tried : {}).filter((kept): kept is [string, number] => isCount(kept[1])))
 
 // The repositories the places a record could not read name now, and the ones it says GitHub said
 // nothing of, each to be read once. `known` counts the places that turned out to be in a
@@ -773,7 +857,8 @@ async function standingIn($: EngineInterface, mains: readonly string[]): Promise
 }
 
 // What ending came to. `unasked` counts, by repository, the passes left standing because GitHub
-// said nothing of their branches, and `unendedAt` names the subject of each of `unended`.
+// said nothing of their branches: a repository `s.unasked` names where no such pass stands is not
+// in it. `unendedAt` names the subject of each of `unended`.
 type Ended = { ended: number; kept: number; left: number; changedSince: number; unasked: Map<string, number>; unended: unknown[]; unendedAt: string[] }
 const noneEnded = (): Ended => ({ ended: 0, kept: 0, left: 0, changedSince: 0, unasked: new Map(), unended: [], unendedAt: [] })
 
@@ -863,10 +948,23 @@ async function seededAgain($: EngineInterface, cwd: string, { mark, version, owe
       const isDone = s.unkept.length === 0 && e.unended.length === 0
       const unsettled = [...s.unkeptAt, ...e.unendedAt]
       const stillUnread = owed.whole || isDone ? s.unread : owed.unread
-      const stillUnasked = owed.whole || isDone ? [...e.unasked.keys()] : owed.unasked
-      // A place a later start has tried for the last time is tried no more, which is said once.
-      const isStopping = !owed.whole && isLast && stillUnread.length + stillUnasked.length > 0
-      const isLeft = owed.whole ? !isDone : stillUnread.length + stillUnasked.length > 0
+      // A repository GitHub said nothing of is owed whether or not a pass stands on its silence:
+      // an older branch there with an open pull request holds none until GitHub answers.
+      const stillUnasked = owed.whole || isDone ? [...s.unasked.keys()] : owed.unasked
+      // A place is counted against only by a start that tried it: one this start is the first to
+      // owe, in the list it is now in, has been tried at no later start yet.
+      const triedBefore = triedOf(mark)
+      const triedNow = new Map<string, number>()
+      if (!owed.whole && isDone) {
+        for (const place of stillUnread) triedNow.set(place, owed.unread.includes(place) ? (triedBefore.get(place) ?? 0) + 1 : 0)
+        for (const place of stillUnasked) triedNow.set(place, owed.unasked.includes(place) ? (triedBefore.get(place) ?? 0) + 1 : 0)
+      }
+      // A place tried at its last later start is tried no more, which is said once. A start that
+      // could not keep or end a pass counts against no place: the last of those stops them all.
+      const stopping = owed.whole ? [] : isDone ? [...triedNow].filter(([, n]) => n >= BASELINE_ASKS).map(([place]) => place) : isLast ? [...stillUnread, ...stillUnasked] : []
+      const isStopping = stopping.length > 0
+      const goesOn = (place: string) => !stopping.includes(place)
+      const tried = Object.fromEntries([...triedNow].filter(([place, n]) => n > 0 && goesOn(place)))
       const read = owed.whole ? s.read : [...new Set([...owed.read, ...s.read])]
       const finished = await step($, 'record that its baseline was seeded again', () => `${stand()}, and a session start ten minutes on looks again`, async () => {
         const mine = await readAt($, BASELINE_KEY)
@@ -874,16 +972,17 @@ async function seededAgain($: EngineInterface, cwd: string, { mark, version, owe
         if (!isFields(mine.value) || held === undefined || held.session !== session || held.at !== hold.at) return false
         const next = {
           ...mine.value,
-          again: { at: hold.at, session, done: true, added: s.count.jobs, ended: e.ended, rule: BASELINE_RULE, ...(isLeft && !isLast ? { tries } : {}) },
+          again: { at: hold.at, session, done: true, added: s.count.jobs, ended: e.ended, rule: BASELINE_RULE, ...(!isDone && !isLast ? { tries } : {}) },
           ...(owed.whole
             ? isDone || isLast
-              ? { rule: BASELINE_RULE, read, unread: stillUnread, unasked: stillUnasked, stopped: [], unsettled }
+              ? { rule: BASELINE_RULE, read, unread: stillUnread, unasked: stillUnasked, stopped: [], unsettled, tried: {} }
               : {}
             : {
                 ...(isDone ? { read } : {}),
-                unread: isStopping ? [] : stillUnread,
-                unasked: isStopping ? [] : stillUnasked,
-                ...(isStopping ? { stopped: [...new Set([...(placesKept(mine.value.stopped) ?? []), ...stillUnread, ...stillUnasked])] } : {}),
+                unread: stillUnread.filter(goesOn),
+                unasked: stillUnasked.filter(goesOn),
+                ...(isDone || isLast ? { tried } : {}),
+                ...(isStopping ? { stopped: [...new Set([...(placesKept(mine.value.stopped) ?? []), ...stopping])] } : {}),
                 ...(isLast && !isDone ? { unsettled: [...new Set([...(placesKept(mine.value.unsettled) ?? []), ...unsettled])] } : {}),
               }),
         }
@@ -897,7 +996,9 @@ async function seededAgain($: EngineInterface, cwd: string, { mark, version, owe
         whole: owed.whole,
         rule: BASELINE_RULE,
         was: typeof mark.rule === 'number' ? mark.rule : null,
-        tries,
+        // The most starts in a row any one thing has now been left at: the Mac seeded whole, the
+        // passes a start could not settle, or the place tried most often.
+        tries: owed.whole || !isDone ? tries : Math.max(0, ...triedNow.values()),
         added: s.count.jobs,
         since: s.since,
         ended: e.ended,
@@ -905,7 +1006,7 @@ async function seededAgain($: EngineInterface, cwd: string, { mark, version, owe
         left,
         changedSince: e.changedSince,
         unasked: unaskedPasses,
-        unaskedIn: e.unasked.size,
+        unaskedIn: s.unasked.size,
         unended: e.unended.length,
         unkept: s.unkept.length,
         standing: s.count.standing,
@@ -920,7 +1021,7 @@ async function seededAgain($: EngineInterface, cwd: string, { mark, version, owe
         gone: scope.gone,
         unlisted: s.unlisted.length,
         unchecked: s.unchecked.length,
-        stopped: isStopping ? stillUnread.length + stillUnasked.length : 0,
+        stopped: stopping.length,
         ...(isLast && !isDone ? { unsettled } : {}),
         ...(s.whys.length ? { why: s.whys } : {}),
       })
@@ -929,9 +1030,14 @@ async function seededAgain($: EngineInterface, cwd: string, { mark, version, owe
       // first was so: nothing more is said of it until it is tried no more.
       const wasUnasked = owed.whole ? [] : owed.unasked
       const reread = s.read.filter(main => !wasUnasked.includes(main))
-      const asked = s.read.filter(main => wasUnasked.includes(main) && !e.unasked.has(main))
+      const asked = s.read.filter(main => wasUnasked.includes(main) && !s.unasked.has(main))
       if (!owed.whole && reread.length + asked.length === 0 && !isStopping) return
       const names = (places: readonly string[]) => places.map(base)
+      // The repositories GitHub said nothing of at this start, apart by whether a pass stands on that.
+      const silent = [...s.unasked.keys()]
+      const withPasses = (main: string) => e.unasked.has(main)
+      const passesIn = (mains: readonly string[]) => mains.reduce((sum, main) => sum + (e.unasked.get(main) ?? 0), 0)
+      const stoppedUnasked = silent.filter(main => !goesOn(main) && withPasses(main))
       await $.ui.log(
         againSaid({
           whole: owed.whole,
@@ -945,13 +1051,16 @@ async function seededAgain($: EngineInterface, cwd: string, { mark, version, owe
           isLast: isLast && !isDone,
           kept: e.kept,
           left,
-          unread: isStopping ? [] : names(s.unread),
+          unread: names(s.unread.filter(goesOn)),
           unlisted: s.unlisted,
           unchecked: s.unchecked,
-          unasked: isStopping ? [] : names([...e.unasked.keys()]),
-          unaskedPasses,
-          stoppedUnread: isStopping ? names(stillUnread) : [],
-          stoppedUnasked: isStopping ? names(stillUnasked) : [],
+          unasked: names(silent.filter(main => goesOn(main) && withPasses(main))),
+          unaskedBare: names(silent.filter(main => goesOn(main) && !withPasses(main))),
+          unaskedPasses: unaskedPasses - passesIn(stoppedUnasked),
+          stoppedUnread: names(stillUnread.filter(place => !goesOn(place))),
+          stoppedUnasked: names(stoppedUnasked),
+          stoppedBare: names(silent.filter(main => !goesOn(main) && !withPasses(main))),
+          stoppedPasses: passesIn(stoppedUnasked),
         }),
       )
     },

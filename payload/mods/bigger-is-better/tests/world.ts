@@ -793,6 +793,13 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
     aheadOf?: Record<string, (string | { branch: string; tip: number | string })[] | string>
     // Every head of a repository, by its main working tree, where that is more than `aheadOf` lists for it.
     heads?: Record<string, string[]>
+    // When the oldest entry a branch's reflog keeps was written, by the branch, in milliseconds;
+    // null is a branch whose reflog holds nothing, and a string git's failure. A branch not listed
+    // has a reflog that begins when its tip was committed.
+    reflogFirst?: Record<string, number | null | string>
+    // The host name ssh's settings give a host it is asked about, by that host, where it is not
+    // the host itself; null is ssh failing to answer.
+    sshHosts?: Record<string, string | null>
     // The text of the Mac's project list, where it has one.
     projects?: string
   } = { kitFails: [], unreadable: [], writes: {}, pipeline: {}, helper: {}, prs: {}, headFails: [], notes: [], verdicts: {}, lists: {} }
@@ -960,7 +967,7 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
   const run = (named: string[], cwd?: string, timeoutMs?: number) => {
     // A hook that throws is skipped, so the run is refused here, which rejects it as a start that failed does.
     if (cwd !== undefined && isGone(cwd)) return { deny: `ENOENT: no such file or directory, posix_spawn '${named[0]}'` } as never
-    if (named[0] === 'git' || named[0] === 'gh') limits.push({ argv: named, timeoutMs })
+    if (named[0] === 'git' || named[0] === 'gh' || named[0] === 'ssh') limits.push({ argv: named, timeoutMs })
     if (tctl.hangs?.(named) === true) {
       // The engine's own limit when a run names none.
       const limit = timeoutMs ?? 30_000
@@ -1103,7 +1110,26 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
         const heads = tctl.heads?.[t.main] ?? (Array.isArray(ahead) ? ahead.map(b => (typeof b === 'string' ? b : b.branch)) : [])
         return answer({ exitCode: heads.includes((argv[argv.length - 1] as string).replace('refs/heads/', '')) ? 0 : 1, stdout: '', stderr: '' })
       }
+      // A branch's reflog, newest entry first, as `git reflog show --date=unix --format=%gd` prints it.
+      if (argv.includes('reflog')) {
+        const branch = (argv[argv.length - 1] as string).replace('refs/heads/', '')
+        const ahead = tctl.aheadOf?.[t.main]
+        const row = Array.isArray(ahead) ? ahead.find(b => (typeof b === 'string' ? b : b.branch) === branch) : undefined
+        const tip = row !== undefined && typeof row !== 'string' && typeof row.tip === 'number' ? row.tip : T0
+        const first = tctl.reflogFirst?.[branch]
+        if (typeof first === 'string') return answer({ exitCode: 128, stdout: '', stderr: first })
+        if (first === null) return answer(ok(''))
+        const entry = (at: number) => `${branch}@{${Math.floor(at / 1000)}}\n`
+        return answer(ok(first === undefined ? entry(tip) : first < tip ? `${entry(tip)}${entry(first)}` : entry(first)))
+      }
       throw new Error(`unexpected git: ${argv.join(' ')}`)
+    }
+    // The settings ssh would connect to a host with, as `ssh -G <host>` prints them.
+    if (argv[0] === 'ssh' && argv[1] === '-G') {
+      const host = argv[argv.length - 1] as string
+      const told = tctl.sshHosts?.[host]
+      if (told === null) return answer({ exitCode: 255, stdout: '', stderr: '/Users/sam/.ssh/config: terminating, 1 bad configuration options' })
+      return answer(ok(`host ${host}\nuser sam\nhostname ${told ?? host}\nport 22\n`))
     }
     if (argv[0] === '__scope') {
       if (tctl.scopeFails) return answer({ exitCode: 1, stdout: '', stderr: 'scope modes could not answer' })

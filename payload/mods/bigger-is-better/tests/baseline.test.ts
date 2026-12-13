@@ -671,7 +671,7 @@ const againLines = (w: TW) => w.events().filter(l => l.kind === 'baseline-again'
 const endedLines = (w: TW) => w.events().filter(l => l.kind === 'pass-ended')
 const saidAgain = (w: TW) => w.logs.filter(l => l.includes('under the rule it has now'))
 const listings = (w: TW, main = APP) => w.limits.filter(l => l.argv.includes('for-each-ref') && l.argv.includes(main))
-const NONE_LEFT = { unended: 0, left: 0, since: 0, asked: [], unread: [], unlisted: [], unchecked: [], unasked: [], unaskedPasses: 0, stoppedUnread: [], stoppedUnasked: [], isLast: false }
+const NONE_LEFT = { unended: 0, left: 0, since: 0, asked: [], unread: [], unlisted: [], unchecked: [], unasked: [], unaskedBare: [], unaskedPasses: 0, stoppedUnread: [], stoppedUnasked: [], stoppedBare: [], stoppedPasses: 0, isLast: false }
 // A job under way on the day the baseline was first seeded that the baseline gave no pass.
 const MISSED = { branch: '14-missed-job', tip: SEEDED_AT - DAY }
 const ghLists = (w: TW) => w.counts.gh.filter(a => a[1] === 'pr' && a[2] === 'list')
@@ -691,7 +691,7 @@ test('#5051: a Mac whose baseline record names no rule is seeded again under the
   expect(againLines(w)).toHaveLength(1)
   expect(againLines(w)[0]).toMatchObject({ whole: true, rule: BASELINE_RULE, was: null, added: 1, since: 1, ended: 3, kept: 1, left: 0, old: 1, merged: 1, days: 14, repositories: 1, read: 1, unread: 0 })
   expect(saidAgain(w)).toEqual([againSaid({ whole: true, reread: [], repositories: 1, added: 1, ended: 3, kept: 1, ...NONE_LEFT, since: 1 })])
-  expect(saidAgain(w)[0]).toContain('It gave no pass to the 1 branch there that had none and has a commit newer than that day, or an open pull request it could not date to that day or before: a job begun since the baseline was first seeded needs a pick, like a job that starts now.')
+  expect(saidAgain(w)[0]).toContain('It gave no pass to the 1 branch there that had none and that it could not place on or before that day: that branch has a commit newer than that day, became a branch here after that day or at a time git does not tell, or has an open pull request it could not date to that day or before. A job begun since the baseline was first seeded needs a pick, like a job that starts now.')
   expect(saidAgain(w)[0]).toContain("seeded this Mac's baseline again, in 1 repository, under the rule it has now")
   expect(saidAgain(w)[0]).toContain('It ended the 3 passes it had given there that this rule does not give: work picked up again on one of those branches needs a pass first, like a job that starts now.')
   expect(saidAgain(w)[0]).toContain('It gave a pass to the 1 job already under way there that had none.')
@@ -1113,6 +1113,7 @@ test('#5051: where GitHub does not list the open pull requests as a Mac is seede
 
 test('#5051: where gh says none of a repository\'s remotes is on a GitHub it knows, there is no GitHub to ask as a Mac is seeded again: an older branch\'s seeded pass is ended as a first seeding would have given it none, and the repository is not owed', KIT, async ($, on) => {
   const w = await silentMac($, on, NO_GITHUB_HOST)
+  w.trees[APP] = onBranch('3-old-idea', [3], { remote: 'git@git.example.com:sam/app.git' })
   await start($, w)
   expect(passes(w).map(p => p.subject)).toEqual([`${APP}@spike-layout`])
   expect(againLines(w)[0]).toMatchObject({ ended: 3, kept: 1, unasked: 0, unaskedIn: 0, unlisted: 1, unchecked: 1 })
@@ -1154,6 +1155,191 @@ test('#5051: a repository GitHub goes on saying nothing of is asked about at no 
   expect(stopLines()).toHaveLength(1)
 })
 
+// A Mac never seeded whose app holds a job under way and an older branch, with GitHub saying nothing.
+const firstSilentMac = ($: T$, on: On) => {
+  const w = mac($, on, '5-old-with-pr', [5])
+  w.tctl.aheadOf = { [APP]: ['12-faster-report', { branch: '5-old-with-pr', tip: T0 - 90 * DAY }] }
+  w.tctl.lists['*'] = NOT_SIGNED_IN
+  w.tctl.mergedHeads = NOT_SIGNED_IN
+  return w
+}
+const later = async ($: T$, w: TW, session: string) => {
+  await w.clock.advance(BASELINE_RETAKE_MS)
+  w.tctl.session = session
+  await start($, w)
+}
+const triedOf = (w: TW) => (w.store[BASELINE_KEY] as { tried?: unknown }).tried
+const askedAgain = (w: TW) => w.logs.filter(l => l.includes('asked GitHub again'))
+const asksNoMore = (w: TW) => w.logs.filter(l => l.includes('so it asks no more'))
+
+test('#5051: a repository owed from a first seeding stays owed through a second silence of GitHub and each later one: nothing is said to Dan of it, never that GitHub was asked and the repository seeded, and when GitHub answers at last the older branch whose pull request was opened by the first seeding gets its pass and Dan is told once', KIT, async ($, on) => {
+  const w = firstSilentMac($, on)
+  await start($, w)
+  expect(w.store[BASELINE_KEY]).toMatchObject({ unasked: [APP] })
+  const told = w.logs.length
+  for (const session of ['s2', 's3', 's4']) {
+    const asked = ghLists(w).length
+    await later($, w, session)
+    expect(ghLists(w).length).toBeGreaterThan(asked)
+    expect(w.store[BASELINE_KEY]).toMatchObject({ rule: BASELINE_RULE, read: [APP], unread: [], unasked: [APP] })
+    expect(w.logs).toHaveLength(told)
+    expect(passes(w).map(p => p.subject)).toEqual([`${APP}@12-faster-report`])
+  }
+  expect(againLines(w)).toHaveLength(3)
+  for (const line of againLines(w)) expect(line).toMatchObject({ whole: false, added: 0, ended: 0, unasked: 0, unaskedIn: 1, stopped: 0 })
+  expect(askedAgain(w)).toEqual([])
+  expect((await edit(w, $)).deny).toContain('5-old-with-pr in app, which has no pass')
+  w.tctl.lists['*'] = [{ number: 51, headRefName: '5-old-with-pr', createdAt: iso(T0 - 30 * DAY).replace('.000Z', 'Z') }]
+  w.tctl.mergedHeads = []
+  await later($, w, 's5')
+  expect(passes(w).map(p => p.subject).sort()).toEqual([`${APP}@12-faster-report`, `${APP}@5-old-with-pr`])
+  expect(w.store[BASELINE_KEY]).toMatchObject({ unread: [], unasked: [] })
+  expect(triedOf(w)).toEqual({})
+  expect(askedAgain(w)).toHaveLength(1)
+  expect(saidAgain(w)).toEqual([againSaid({ whole: false, reread: [], repositories: 1, added: 1, ended: 0, kept: 1, ...NONE_LEFT, asked: ['app'] })])
+  expect(await edit(w, $)).toEqual(RAN)
+  expect(failures(w)).toEqual([])
+})
+
+test('#5051: a repository owed from a first seeding that GitHub goes on saying nothing of is asked about at BASELINE_ASKS later starts and no more: the last of them says once that it asks no more and that an older branch there holds no pass, the record names it as stopped, and no start after that asks', KIT, async ($, on) => {
+  const w = firstSilentMac($, on)
+  await start($, w)
+  for (let i = 1; i <= BASELINE_ASKS; i += 1) {
+    expect(asksNoMore(w)).toEqual([])
+    expect(w.store[BASELINE_KEY]).toMatchObject({ unasked: [APP] })
+    await later($, w, `t${i}`)
+    expect(againLines(w)).toHaveLength(i)
+  }
+  expect(askedAgain(w)).toEqual([])
+  expect(saidAgain(w)).toEqual([])
+  expect(asksNoMore(w)).toEqual([againSaid({ whole: false, reread: [], repositories: 1, added: 0, ended: 0, kept: 1, ...NONE_LEFT, stoppedBare: ['app'] })])
+  expect(asksNoMore(w)[0]).toContain(`GitHub has said nothing of the open pull requests of app at ${BASELINE_ASKS} session starts since, so it asks no more: a branch there with no commit in the ${BASELINE_RECENT_DAYS} days before the baseline was first seeded holds no pass from it, one with an open pull request included, and work on one needs a pass first, like a job that starts now.`)
+  expect(againLines(w)[BASELINE_ASKS - 1]).toMatchObject({ whole: false, tries: BASELINE_ASKS, stopped: 1, unasked: 0, unaskedIn: 1, ended: 0 })
+  expect(w.store[BASELINE_KEY]).toMatchObject({ rule: BASELINE_RULE, unread: [], unasked: [], stopped: [APP] })
+  expect(passes(w).map(p => p.subject)).toEqual([`${APP}@12-faster-report`])
+  const asked = ghLists(w).length
+  await later($, w, 'after')
+  expect(ghLists(w)).toHaveLength(asked)
+  expect(againLines(w)).toHaveLength(BASELINE_ASKS)
+  expect((await edit(w, $)).deny).toContain('5-old-with-pr in app, which has no pass')
+})
+
+test('#5051: a Mac seeded again owes a repository GitHub says nothing of where the older branch there holds no pass, as a first seeding does: the record names it, the line says a branch there got none until GitHub answers, and a later start that hears from GitHub gives the pass', KIT, async ($, on) => {
+  const w = mac($, on, '5-old-with-pr', [5])
+  w.land(BASELINE_KEY, OLDER)
+  w.tctl.aheadOf = { [APP]: [{ branch: '5-old-with-pr', tip: OLD }] }
+  w.tctl.lists['*'] = NOT_SIGNED_IN
+  w.tctl.mergedHeads = NOT_SIGNED_IN
+  await start($, w)
+  expect(passes(w)).toEqual([])
+  expect(w.store[BASELINE_KEY]).toMatchObject({ rule: BASELINE_RULE, read: [APP], unread: [], unasked: [APP] })
+  expect(againLines(w)[0]).toMatchObject({ whole: true, unasked: 0, unaskedIn: 1 })
+  expect(saidAgain(w)).toEqual([againSaid({ whole: true, reread: [], repositories: 1, added: 0, ended: 0, kept: 0, ...NONE_LEFT, unlisted: ['app'], unchecked: ['app'], unaskedBare: ['app'] })])
+  expect(saidAgain(w)[0]).toContain('GitHub said nothing of the open pull requests of app, so a branch there with no commit that recent got no pass, one with an open pull request included, until GitHub answers: a session start ten minutes on asks again.')
+  expect(saidAgain(w)[0]).not.toContain('GitHub did not list every open pull request of app')
+  w.tctl.lists['*'] = [{ number: 51, headRefName: '5-old-with-pr', createdAt: iso(SEEDED_AT - 30 * DAY).replace('.000Z', 'Z') }]
+  w.tctl.mergedHeads = []
+  await later($, w, 's2')
+  expect(passes(w).map(p => p.subject)).toEqual([`${APP}@5-old-with-pr`])
+  expect(w.store[BASELINE_KEY]).toMatchObject({ unasked: [] })
+  expect(askedAgain(w)).toHaveLength(1)
+})
+
+test('#5052: each place the record owes is tried at BASELINE_ASKS later starts of its own: a repository read at last where GitHub then says nothing is asked about at that many starts more, however many starts were spent failing to read it', KIT, async ($, on) => {
+  const w = firstSilentMac($, on)
+  const branches = w.tctl.aheadOf
+  w.tctl.aheadOf = { [APP]: 'fatal: bad object refs/remotes/origin/main' }
+  await start($, w)
+  expect(w.store[BASELINE_KEY]).toMatchObject({ unread: [APP], unasked: [] })
+  for (let i = 1; i <= BASELINE_ASKS - 2; i += 1) await later($, w, `u${i}`)
+  expect(w.store[BASELINE_KEY]).toMatchObject({ unread: [APP], unasked: [] })
+  expect(triedOf(w)).toEqual({ [APP]: BASELINE_ASKS - 2 })
+  // git lists its branches at last, and GitHub says nothing of them.
+  w.tctl.aheadOf = branches
+  await later($, w, 'read')
+  expect(w.store[BASELINE_KEY]).toMatchObject({ read: [APP], unread: [], unasked: [APP] })
+  expect(triedOf(w)).toEqual({})
+  expect(passes(w).map(p => p.subject)).toEqual([`${APP}@12-faster-report`])
+  expect(saidAgain(w)).toHaveLength(1)
+  for (let i = 1; i <= BASELINE_ASKS; i += 1) {
+    expect(asksNoMore(w)).toEqual([])
+    expect(w.store[BASELINE_KEY]).toMatchObject({ unasked: [APP] })
+    await later($, w, `a${i}`)
+  }
+  expect(asksNoMore(w)).toHaveLength(1)
+  expect(w.store[BASELINE_KEY]).toMatchObject({ unread: [], unasked: [], stopped: [APP] })
+  expect(triedOf(w)).toEqual({})
+})
+
+test('#5052: of two places the record owes, the one tried at BASELINE_ASKS later starts is tried no more while the one owed later goes on being tried, and each is said once when it stops', KIT, async ($, on) => {
+  const w = mac($, on)
+  w.trees[SITE] = onBranch('7-nav', [7], { main: SITE })
+  w.tctl.aheadOf = { [APP]: 'fatal: bad object refs/remotes/origin/main', [SITE]: ['7-nav'] }
+  w.appended[`${w.dir}/events.jsonl`] = `${JSON.stringify({ v: 1, kind: 'loaded', cwd: SITE })}\n`
+  await start($, w)
+  expect(w.store[BASELINE_KEY]).toMatchObject({ read: [SITE], unread: [APP] })
+  // The site joins the places owed five starts in, as a record written by hand would hold it.
+  for (let i = 1; i <= 5; i += 1) await later($, w, `u${i}`)
+  const kept = w.store[BASELINE_KEY] as Record<string, unknown>
+  expect(kept).toMatchObject({ unread: [APP] })
+  expect(triedOf(w)).toEqual({ [APP]: 5 })
+  w.tctl.aheadOf = { [APP]: 'fatal: bad object refs/remotes/origin/main', [SITE]: 'fatal: bad object refs/remotes/origin/main' }
+  w.land(BASELINE_KEY, { ...kept, read: [], unread: [APP, SITE] })
+  const stops = () => w.logs.filter(l => l.includes('and tries no more'))
+  for (let i = 6; i <= BASELINE_ASKS; i += 1) {
+    expect(stops()).toEqual([])
+    await later($, w, `u${i}`)
+  }
+  expect(stops()).toHaveLength(1)
+  expect(stops()[0]).toContain('to read the branches of app, and tries no more')
+  expect(stops()[0]).not.toContain('site')
+  expect(w.store[BASELINE_KEY]).toMatchObject({ unread: [SITE], stopped: [APP] })
+  expect(triedOf(w)).toEqual({ [SITE]: BASELINE_ASKS - 5 })
+  const listed = listings(w).length
+  for (let i = 1; i <= 5; i += 1) {
+    expect(stops()).toHaveLength(1)
+    await later($, w, `v${i}`)
+  }
+  expect(listings(w)).toHaveLength(listed)
+  expect(stops()).toHaveLength(2)
+  expect(stops()[1]).toContain('to read the branches of site, and tries no more')
+  expect(w.store[BASELINE_KEY]).toMatchObject({ unread: [], stopped: [APP, SITE] })
+  expect(triedOf(w)).toEqual({})
+})
+
+// What a remote's address and ssh's settings say of whether the repository is on GitHub, where gh
+// says none of its remotes is on a GitHub it knows.
+const REMOTES: [string, string, Record<string, string | null>, boolean][] = [
+  ['is at an ssh host alias that ssh resolves to github.com', 'git@github-work:sam/app.git', { 'github-work': 'github.com' }, true],
+  ['is an ssh:// address whose host ssh resolves to ssh.github.com', 'ssh://git@gh-443:443/sam/app.git', { 'gh-443': 'ssh.github.com' }, true],
+  ['is on github.com itself', 'git@github.com:sam/app.git', {}, true],
+  ['is at an ssh host ssh resolves to no GitHub host', 'git@work:sam/app.git', { work: 'git.example.com' }, false],
+  ['is at an ssh host alias ssh cannot be asked about', 'git@github-work:sam/app.git', { 'github-work': null }, false],
+  ['is an https address on another host', 'https://git.example.com/sam/app.git', {}, false],
+]
+for (const [name, remote, sshHosts, isOnGitHub] of REMOTES)
+  test(`#5051: where gh says none of a repository's remotes is on a GitHub it knows and its remote ${name}, ${isOnGitHub ? 'GitHub is only silent: no pass the baseline gave is ended on that, and the repository is owed' : 'there is no GitHub to ask: an older branch\'s seeded pass is ended, and the repository is not owed'}`, KIT, async ($, on) => {
+    const w = await silentMac($, on, NO_GITHUB_HOST)
+    w.trees[APP] = onBranch('3-old-idea', [3], { remote })
+    w.tctl.sshHosts = sshHosts
+    await start($, w)
+    expect(passes(w).map(p => p.subject).sort()).toEqual(isOnGitHub ? ALL_FOUR : [`${APP}@spike-layout`])
+    expect(againLines(w)[0]).toMatchObject(isOnGitHub ? { ended: 0, kept: 1, unasked: 3, unaskedIn: 1 } : { ended: 3, kept: 1, unasked: 0, unaskedIn: 0 })
+    expect(w.store[BASELINE_KEY]).toMatchObject({ rule: BASELINE_RULE, unasked: isOnGitHub ? [APP] : [] })
+    expect(w.limits.filter(l => l.argv[0] === 'ssh').map(l => l.argv)).toEqual(Object.keys(sshHosts).map(host => ['ssh', '-G', host]))
+  })
+
+test('#5051: at a first seeding too, a repository at an ssh host alias of github.com that gh does not know is one GitHub said nothing of: it is owed in the record and said, never taken for a repository with no GitHub to ask', KIT, async ($, on) => {
+  const w = firstSilentMac($, on)
+  w.trees[APP] = onBranch('5-old-with-pr', [5], { remote: 'git@github-work:sam/app.git' })
+  w.tctl.sshHosts = { 'github-work': 'github.com' }
+  w.tctl.lists['*'] = NO_GITHUB_HOST
+  w.tctl.mergedHeads = NO_GITHUB_HOST
+  await start($, w)
+  expect(w.store[BASELINE_KEY]).toMatchObject({ done: true, unasked: [APP] })
+  expect(said(w)[0]).toContain('GitHub said nothing of the open pull requests of app')
+})
+
 test('#5051: a seeding again, and a later read of a repository, give no pass to a branch begun after the baseline was first seeded: a branch with no pass gets one only where its newest commit is from the 14 days up to that day, or its open pull request was opened by that day; one committed to since, or whose open pull request was opened since or cannot be dated, gets none, and a pass the baseline had given a branch committed to since stands', KIT, async ($, on) => {
   const w = mac($, on, 'b-begun-since', [])
   w.land(BASELINE_KEY, OLDER)
@@ -1182,9 +1368,47 @@ test('#5051: a seeding again, and a later read of a repository, give no pass to 
   expect(againLines(w)[0]).toMatchObject({ added: 4, since: 3, kept: 1, ended: 0 })
   expect(ghLists(w)[0]).toContain('number,headRefName,createdAt')
   expect(saidAgain(w)).toEqual([againSaid({ whole: true, reread: [], repositories: 1, added: 4, ended: 0, kept: 1, ...NONE_LEFT, since: 3 })])
-  expect(saidAgain(w)[0]).toContain('It gave no pass to the 3 branches there that had none and have a commit newer than that day, or an open pull request it could not date to that day or before: a job begun since the baseline was first seeded needs a pick, like a job that starts now.')
+  expect(saidAgain(w)[0]).toContain('It gave no pass to the 3 branches there that had none and that it could not place on or before that day: each has a commit newer than that day, became a branch here after that day or at a time git does not tell, or has an open pull request it could not date to that day or before. A job begun since the baseline was first seeded needs a pick, like a job that starts now.')
   expect((await edit(w, $)).deny).toContain('b-begun-since in app, which has no pass')
   expect(failures(w)).toEqual([])
+})
+
+const reflogsAsked = (w: TW) => w.limits.filter(l => l.argv.includes('reflog')).map(l => (l.argv[l.argv.length - 1] as string).replace('refs/heads/', '')).sort()
+
+test('#5051: a later seeding gives no pass to a branch made after the baseline was first seeded on a commit from before it: a branch with no pass whose newest commit is from the 14 days up to that day gets one only where its reflog says it was a branch here by that day, one whose oldest reflog entry is from after that day, whose reflog holds nothing or cannot be read gets none, one whose open pull request was opened by that day gets its pass whenever the branch was made, and a pass the baseline gave stands without the reflog being read', KIT, async ($, on) => {
+  const w = mac($, on, 'b-cut-since', [])
+  w.land(BASELINE_KEY, OLDER)
+  await landSeeded(w, `${APP}@g-kept`)
+  const tip = SEEDED_AT - DAY
+  w.tctl.aheadOf = { [APP]: ['a-here-then', 'b-cut-since', 'c-no-reflog', 'd-reflog-fails', 'e-cut-since-opened-before', 'f-made-at-that-moment', 'g-kept'].map(branch => ({ branch, tip })) }
+  w.tctl.reflogFirst = {
+    'a-here-then': SEEDED_AT - 3 * DAY,
+    'b-cut-since': SEEDED_AT + 60_000,
+    'c-no-reflog': null,
+    'd-reflog-fails': 'fatal: unable to read the reflog',
+    'e-cut-since-opened-before': SEEDED_AT + 60_000,
+    'f-made-at-that-moment': SEEDED_AT,
+    'g-kept': null,
+  }
+  w.tctl.lists['*'] = [{ number: 70, headRefName: 'e-cut-since-opened-before', createdAt: iso(SEEDED_AT - DAY).replace('.000Z', 'Z') }]
+  await start($, w)
+  expect(passes(w).map(p => p.subject).sort()).toEqual(['a-here-then', 'e-cut-since-opened-before', 'f-made-at-that-moment', 'g-kept'].map(branch => `${APP}@${branch}`))
+  expect(againLines(w)[0]).toMatchObject({ added: 3, since: 3, kept: 1, ended: 0 })
+  expect(reflogsAsked(w)).toEqual(['a-here-then', 'b-cut-since', 'c-no-reflog', 'd-reflog-fails', 'f-made-at-that-moment'])
+  expect(w.limits.find(l => l.argv.includes('reflog'))?.argv.slice(-5)).toEqual(['reflog', 'show', '--date=unix', '--format=%gd', 'refs/heads/a-here-then'])
+  expect(saidAgain(w)).toEqual([againSaid({ whole: true, reread: [], repositories: 1, added: 3, ended: 0, kept: 1, ...NONE_LEFT, since: 3 })])
+  expect((await edit(w, $)).deny).toContain('b-cut-since in app, which has no pass')
+  expect(failures(w)).toEqual([])
+})
+
+test('a first seeding gives every job under way its pass without asking when its branch was made: one made today on a commit from last week, whose reflog holds nothing, gets a pass, and git is not asked for a reflog', KIT, async ($, on) => {
+  const w = mac($, on, 'b-cut-today', [])
+  w.tctl.aheadOf = { [APP]: [{ branch: 'b-cut-today', tip: T0 - 7 * DAY }] }
+  w.tctl.reflogFirst = { 'b-cut-today': null }
+  await start($, w)
+  expect(passes(w).map(p => p.subject)).toEqual([`${APP}@b-cut-today`])
+  expect(reflogsAsked(w)).toEqual([])
+  expect(await edit(w, $)).toEqual(RAN)
 })
 
 test('#5051: a repository that cannot be read as a Mac is seeded again keeps the passes it was given, is said, and is tried again later under the rule the guard has now; a seeded pass in a repository not found is left and counted', KIT, async ($, on) => {
