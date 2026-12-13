@@ -21,14 +21,35 @@
 # One reader to a pipe: bash reads a pipe a byte at a time, so two processes reading one pipe split
 # its lines between them. A process that only speaks names the path.
 #
-# A pipe keeps a line only while some process has it open. Said by path, the line goes in through a
+# A pipe keeps a line only while some process has it open, which for a pipe made here is its keeper
+# (below) unless the pipe is unheld. Said by path, the line goes in through a
 # write open that does not wait (python3, since bash has no such open), which fails when nobody holds
 # the pipe to read, so the say fails naming its step rather than losing the line. Said on a held
 # descriptor, the line stays only while the descriptor is held: a shell that says on one and then
 # drops it before the reader has the pipe open has lost the line with nothing said, so it keeps the
 # descriptor until the reader has read or the exchange is over.
 #
-#   fifo_gate_make <path>...                makes each pipe (one already there is kept)
+# This file is also the one place a suite's pipe is made (claude-config#5036), because the rules
+# above reach only what a suite's own shell opens: a program handed the path, a script in another
+# file and text run by a child shell open it the plain way. So fifo_gate_make puts a keeper on every
+# pipe (lib/fifo-gate-keeper.py), a process that holds the pipe open for reading and writing from
+# before the make returns until the hang ceiling has passed since then, or the shell that made the
+# pipe has gone. While it holds, no open of the pipe waits, whoever opens it, and a line said into
+# it stays until it is read, a reader there yet or not. When it lets go it removes the pipe, so a
+# read nothing answered gets end of file and a later open finds no pipe to wait at. One thing
+# follows for a reader: a held pipe gives no end of file when a writer closes, only lines, so a
+# reader takes a line (read, fifo_gate_wait) and never reads to the end (cat).
+#
+# A test that needs a plain pipe's waits (an open that holds until the other side comes, an end of
+# file when the writer closes) makes it with --unheld. The keeper then leaves the pipe alone until
+# the same limit and ends every wait at it there: it opens the pipe itself, which lets each waiting
+# open return, and removes it. Until then an unheld pipe has both faults this file opens with, so
+# each one is named, with its reason, in lib/fifo-gate-exceptions.tsv, and lib/fifo-gate-scan.py
+# fails an unheld pipe that list does not name, and any pipe made outside this file that it does
+# not name.
+#
+#   fifo_gate_make [--unheld] <path>...     makes each pipe (one already there is kept) and puts
+#                                           a keeper on it, for HANG_S seconds from now
 #   fifo_gate_hold <fd> <path> <step>       opens the pipe on fd (3 to 9) in this shell
 #   fifo_gate_drop <fd>...                  closes them
 #   fifo_gate_wait <path|fd> <step>         reads one line into FIFO_GATE_LINE
@@ -78,12 +99,22 @@ _fifo_gate_pipe(){ # <path> <step>
   return 1
 }
 
+# The keeper's limit is the hang ceiling itself, never the second a wait gets once a gate has failed:
+# a pipe made then is still used by whatever the suite does next.
 fifo_gate_make(){
-  local p
-  for p in "$@"; do
-    [ -p "$p" ] && continue
-    mkfifo "$p" 2>/dev/null || { echo "fifo gate: could not make the pipe '$p'" >&2; return 1; }
-  done
+  local lim rc
+  [ "$#" -gt 0 ] || return 0
+  lim="$(whole_above_zero "${HANG_S:-}")" || lim=300
+  # The words are handed on as they came, --unheld among them where it was given: taking it off
+  # here would move this shell's numbered arguments, and a reader of the suites (the Slack drafts
+  # gate) is then sure of none of them in any script that sources this file.
+  python3 -I "$_FIFO_GATE_DIR/fifo-gate-keeper.py" make "$lim" "$$" "$@"; rc=$?
+  case "$rc" in
+    0) return 0 ;;
+    1) return 1 ;;
+  esac
+  echo "fifo gate: lib/fifo-gate-keeper.py could not be run (exit $rc), so no pipe was made" >&2
+  return 1
 }
 
 fifo_gate_hold(){
