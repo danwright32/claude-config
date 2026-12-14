@@ -291,6 +291,10 @@ WATCH_STARTS_FILE="$SYNC_REPO/.watch-starts"
 # "<when> <verdict> <main's head or -> <the head last handed to a tick or -> <why>", tab separated
 # (claude-config#3396). Rewritten whole on every timer wake.
 WATCH_IDLE_FILE="$SYNC_REPO/.watch-idle"
+# The commit HEAD was on when recover_unfinished_rebase last tried to conclude a rebase and could not,
+# so a timer wake does not try again at that commit on every wake (#5043). Removed when one concludes
+# or none is in progress.
+REBASE_UNCONCLUDED_FILE="$SYNC_REPO/.rebase-unconcluded"
 MY_PUSH_FILE="$SYNC_REPO/.my-push"   # the head this Mac last sent, and what became of it (#340)
 RESURRECTED_REPORTED_FILE="$SYNC_REPO/.resurrected-reported"   # leftovers already reported once (#331)
 UNLOADABLE_NOTIFIED_FILE="$SYNC_REPO/.unloadable-notified"   # skills entries the cannot load notice already named (#968)
@@ -11054,7 +11058,7 @@ recover_unfinished_rebase(){
   [ -e "$SYNC_REPO/.git" ] || return 0
   state="$(sync_rebase_state)"
   case "$state" in
-    none) return 0 ;;
+    none) rm -f "$REBASE_UNCONCLUDED_FILE" 2>/dev/null || true; return 0 ;;
     conflict)
       paths="$(sync_rebase_conflict_paths | tr '\n' ' ' | sed 's/ $//')"
       die "this clone was left mid rebase by an earlier run and is still waiting on a conflict in: ${paths:-a step of the rebase that has not been applied}. NOTHING was changed here. Settle it in $SYNC_REPO, then 'git -C $SYNC_REPO rebase --continue', or abandon that rebase with 'git -C $SYNC_REPO rebase --abort'. Until then this Mac cannot send or receive config." ;;
@@ -11071,8 +11075,10 @@ recover_unfinished_rebase(){
   if err="$(cd "$SYNC_REPO" && GIT_EDITOR=true git "${SYNC_GIT_IDENTITY[@]}" rebase --continue 2>&1)"; then
     echo "claude-sync: concluded an unfinished rebase an earlier run left in this clone. There was no conflict outstanding and nothing to merge, only a rebase nobody finished, and it was holding this Mac off the shared config. Now on $(git -C "$SYNC_REPO" symbolic-ref --short HEAD 2>/dev/null || echo 'no branch')." >&2
     notify "concluded an unfinished rebase in the sync clone"
+    rm -f "$REBASE_UNCONCLUDED_FILE" 2>/dev/null || true
     return 0
   fi
+  git -C "$SYNC_REPO" rev-parse -q --verify HEAD > "$REBASE_UNCONCLUDED_FILE" 2>/dev/null || true
   die "this clone was left mid rebase by an earlier run, and concluding that rebase failed, so NOTHING was changed here. git said: ${err:-<no output>}. Settle it in $SYNC_REPO by hand ('git -C $SYNC_REPO rebase --continue' or 'git -C $SYNC_REPO rebase --abort'). Until then this Mac cannot send or receive config."
 }
 
@@ -14149,6 +14155,16 @@ send_over_untested_tip(){   # $1 = branch. Always 0: what happened is said, and 
 # Given a target, only when what went up is inside it (claude-config#2230): taking in an older commit
 # whose tests passed must never move this clone onto the commit sent on top of the untested head,
 # which carries that head with it. The record is then kept for do_sync to re-point after the rebase.
+# What a receive that stops after setting edits aside says of them, since the apply that would have
+# taken them up does not run (#5043): each list as report_set_aside filled it, and where each now is.
+set_aside_said(){
+  local s=""
+  is_blank "$SET_ASIDE_HELD" || s="$s Set aside from $SYNC_REPO before it stopped, and still in this Mac's own config, so nothing of them is lost: ${SET_ASIDE_HELD% }."
+  is_blank "$SET_ASIDE_KEPT" || s="$s Set aside, each copy kept beside this Mac's live file in $CLAUDE_HOME, where status reports it: ${SET_ASIDE_KEPT% }."
+  is_blank "$SET_ASIDE_REBUILT" || s="$s Set aside, holding nothing to lose (deletions or files every send rebuilds): ${SET_ASIDE_REBUILT% }."
+  printf '%s' "$s"
+}
+
 # A RECEIVE ENDS ON THE BRANCH IT BEGAN ON, with no rebase in progress, or the run stops here (#5043).
 # A rebase that exits zero is taken as done everywhere after it, so a clone it left on no branch used
 # to go on to apply, report and close as a receive, and every later run then found no branch to
@@ -14160,12 +14176,12 @@ receive_left_on_branch(){   # $1 = the branch the receive began on  $2 = what mo
   said="this receive began on $1, and $2 exited as if it had worked but left the clone"
   case "$(sync_rebase_state)" in
     concludable)
-      die "$said on no branch, mid rebase with nothing conflicted and nothing left to apply. NOTHING was applied to this Mac and nothing was sent. The next sync, send, pull or watcher wake concludes it under the sync lock, or conclude it now with 'git -C $SYNC_REPO rebase --continue'." ;;
+      die "$said on no branch, mid rebase with nothing conflicted and nothing left to apply. NOTHING was applied to this Mac and nothing was sent.$(set_aside_said) The next sync, send, pull or watcher wake concludes it under the sync lock, or conclude it now with 'git -C $SYNC_REPO rebase --continue'." ;;
     conflict)
-      die "$said mid rebase with a step still waiting on a person. NOTHING was applied to this Mac and nothing was sent. Settle it in $SYNC_REPO, then 'git -C $SYNC_REPO rebase --continue', or abandon it with 'git -C $SYNC_REPO rebase --abort'." ;;
+      die "$said mid rebase with a step still waiting on a person. NOTHING was applied to this Mac and nothing was sent.$(set_aside_said) Settle it in $SYNC_REPO, then 'git -C $SYNC_REPO rebase --continue', or abandon it with 'git -C $SYNC_REPO rebase --abort'." ;;
   esac
   if [ -n "$now" ]; then where="on $now"; else where="on no branch (HEAD is detached at $(git -C "$SYNC_REPO" rev-parse --short HEAD 2>/dev/null || echo 'a commit git did not name'))"; fi
-  die "$said $where. NOTHING was applied to this Mac and nothing was sent. Put $SYNC_REPO back on $1 (git -C $SYNC_REPO status says where HEAD is), then run this again."
+  die "$said $where. NOTHING was applied to this Mac and nothing was sent.$(set_aside_said) Put $SYNC_REPO back on $1 (git -C $SYNC_REPO status says where HEAD is), then run this again."
 }
 
 adopt_sent_over_untested(){   # $1 = what is being taken in, when it is not the shared head
@@ -20276,36 +20292,78 @@ watch_idle_check(){
 # A TIMER WAKE ON A CLONE WITH NO BRANCH, and no run holding the lock or waiting for it (asked before
 # this). It used to record only that no branch could be read, so a clone a rebase left on no branch
 # took in nothing until somebody typed a sync or edited a file (#5043). Succeeds when the tick should
-# run, as watch_idle_check does:
-#   - a rebase in progress: the tick runs, and recover_unfinished_rebase, under the lock, concludes one
-#     with nothing outstanding or refuses, naming the paths, on one waiting on a person;
+# run, as watch_idle_check does. By what is found:
+#   - a rebase with nothing outstanding: the tick, whose recover_unfinished_rebase concludes it under
+#     the lock. On every wake, since a tick that met the lock held never tried; but not at a commit
+#     where a conclusion was tried and failed (REBASE_UNCONCLUDED_FILE), whose tick already said why;
+#   - the same, in a rebase that ran a step a plain rebase never writes (rebase_ran_person_step): a
+#     person's own rebase, paused at a stop with nothing left to apply. A timer never finishes that.
+#     Said in the log, and no tick;
+#   - a rebase waiting on a person: the tick, which refuses naming the paths;
 #   - no rebase: nothing a run can safely do, since a commit made on no branch is left behind when the
-#     clone is put back on one. Said in the log instead.
-# A rebase with nothing outstanding is ticked on every wake until it is concluded: a tick that could not
-# conclude it (another run held the lock past its wait) has to be tried again. The other two are said
-# once for each stretch, a stretch being the same commit on no branch in the same state, recorded
-# with HEAD's commit in the record's third field: a later wake that finds the same records it and says
-# nothing, so a clone only a person can mend does not log the same refusal every ten minutes.
+#     clone is put back on one. Said in the log, naming the branch to go back to.
+# Everything but the first is said once for each commit HEAD is on in that state, with the commit in
+# the record's third field: a later wake that finds the same records it and says nothing, so a clone
+# only a person can mend is not reported every ten minutes.
+#
+# Succeeds when the rebase folder $1 records a step a plain `git rebase` never writes: an edit, a
+# break, an exec, a reword, a squash, a fixup, a drop, a label. git marks every rebase it runs on its
+# merge backend as interactive (rebase-merge/interactive is there for a plain one, as is the backup
+# of its step list), so no file says a person started it; the steps it ran can. A person's rebase made only of
+# picks still reads as a plain one.
+rebase_ran_person_step(){   # $1 = the rebase folder
+  [ -f "$1/done" ] || return 1
+  awk '$1 ~ /^[a-z-]+$/ && $1 !~ /^(p|pick|u|update-ref|noop)$/ { found = 1 } END { exit found ? 0 : 1 }' "$1/done"
+}
 watch_off_branch(){   # $1 = now  $2 = the head handed to a tick or -
-  local prev state why head
+  local prev state why head dir mode back
   head="$(git -C "$SYNC_REPO" rev-parse -q --verify HEAD 2>/dev/null)" || head=-
   state="$(sync_rebase_state)"
   case "$state" in
-    concludable) why="this clone was left mid rebase with nothing conflicted and nothing left to apply, so the tick concludes it under the sync lock" ;;
-    conflict) why="this clone was left mid rebase with a step waiting on a person, so the tick says which" ;;
-    *) why="this clone has no branch checked out and no rebase in progress, so there is no branch of main to ask about and nothing is taken in until it is put back on its branch" ;;
-  esac
-  prev="$(awk -F '\t' 'NR == 1 { print $2 "\t" $3 "\t" $5 }' "$WATCH_IDLE_FILE" 2>/dev/null || true)"
-  case "$prev" in
-    "off-branch"$'\t'"$head"$'\t'"$why"*)
-      if [ "$state" != concludable ]; then
-        watch_idle_record "$1" off-branch "$head" "$2" "$why; a wake already said so in the log for this stretch"
-        return 1
+    concludable)
+      dir="$(sync_rebase_dir)" || dir=""
+      if [ -n "$dir" ] && rebase_ran_person_step "$dir"; then
+        mode=log
+        why="this clone is paused in an interactive rebase somebody started, at a step they chose (an edit, a break, an exec), with nothing left to apply, and a timer wake never finishes a person's rebase"
+      elif [ "$head" != - ] && [ "$(cat "$REBASE_UNCONCLUDED_FILE" 2>/dev/null || true)" = "$head" ]; then
+        mode=quiet
+        why="this clone was left mid rebase at a commit where concluding it was tried and failed, as the log says, so it waits for a person"
+      else
+        mode=tick-every
+        why="this clone was left mid rebase with nothing conflicted and nothing left to apply, so the tick concludes it under the sync lock"
+      fi ;;
+    conflict)
+      mode=tick
+      why="this clone was left mid rebase with a step waiting on a person, so the tick says which" ;;
+    *)
+      mode=log
+      back="$(git -C "$SYNC_REPO" symbolic-ref -q --short refs/remotes/origin/HEAD 2>/dev/null)" || back=""
+      back="${back#origin/}"
+      if [ -n "$back" ]; then
+        why="this clone has no branch checked out and no rebase in progress, so nothing is taken in until it is back on $back. Once nothing on HEAD needs keeping (git -C $SYNC_REPO status says where it is): git -C $SYNC_REPO switch $back"
+      else
+        why="this clone has no branch checked out and no rebase in progress, so nothing is taken in until it is back on its branch (git -C $SYNC_REPO status says where HEAD is)"
       fi ;;
   esac
+  prev="$(awk -F '\t' 'NR == 1 { print $2 "\t" $3 "\t" $5 }' "$WATCH_IDLE_FILE" 2>/dev/null || true)"
+  if [ "$mode" = quiet ]; then
+    watch_idle_record "$1" off-branch "$head" "$2" "$why"
+    return 1
+  fi
+  if [ "$mode" != tick-every ]; then
+    case "$prev" in
+      "off-branch"$'\t'"$head"$'\t'"$why"*)
+        watch_idle_record "$1" off-branch "$head" "$2" "$why; a wake already said so in the log for this commit"
+        return 1 ;;
+    esac
+  fi
   watch_idle_record "$1" off-branch "$head" "$2" "$why"
-  if [ "$state" = none ]; then
-    echo "$(date '+%Y-%m-%d %H:%M:%S') claude-sync watch: a timer wake found that $why. git -C $SYNC_REPO status says where HEAD is." >&2
+  if [ "$mode" = log ]; then
+    if [ "$state" = concludable ]; then
+      echo "$(date '+%Y-%m-%d %H:%M:%S') claude-sync watch: a timer wake found that $why. Finish it with 'git -C $SYNC_REPO rebase --continue', or abandon it with 'git -C $SYNC_REPO rebase --abort'." >&2
+    else
+      echo "$(date '+%Y-%m-%d %H:%M:%S') claude-sync watch: a timer wake found that $why." >&2
+    fi
     return 1
   fi
   printf '%s' "$why"

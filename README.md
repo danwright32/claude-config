@@ -1591,14 +1591,21 @@ connection cannot hold up the watcher's later sends. What it does with the answe
   merges it once its tests pass (#4675). The record says `sync-pr`;
 - the clone on no branch (#5043): left mid rebase, the tick, whose locked start concludes a rebase
   with nothing outstanding or refuses, naming the paths, one waiting on a person; with no rebase in
-  progress, a line in the log and no tick, since a commit made on no branch is left behind when the
-  clone is put back on one. A rebase with nothing outstanding is ticked on every wake until it is
-  concluded; a conflict, or no rebase, is said once for each commit the clone sits on in that state.
-  The record says `off-branch`, with that commit in place of main's head.
+  progress, a line in the log naming the branch to go back to and no tick, since a commit made on no
+  branch is left behind when the clone is put back on one. A rebase with nothing outstanding is
+  ticked on every wake until it is concluded, except that one whose conclusion was tried and failed
+  (`.rebase-unconcluded` holds the commit it failed on) is not tried again on that commit, so it
+  fails, and notifies, once. A rebase that ran a step a plain rebase never writes (an edit, a break,
+  an exec, a reword, a squash) is a person's own, and is never finished by a timer wake: the log says
+  how to finish or abandon it and the wake leaves it. (git marks a plain rebase as interactive too,
+  so that mark cannot tell them apart; a person's rebase of picks alone still reads as a plain one.)
+  A conflict, a person's rebase, a failed conclusion, or no rebase, is said once for each commit the
+  clone sits on in that state. The record says `off-branch`, with that commit in place of main's
+  head.
 
 A receive (the rebase of a sync, the fast forward of a pull) that exits as if it worked but leaves
-the clone on no branch, or mid rebase, stops before anything is applied and says which state it left
-and how to settle it (#5043).
+the clone on no branch, or mid rebase, stops before anything is applied and says which state it left,
+how to settle it, and which of this Mac's edits it had already set aside and where they are (#5043).
 
 Each wake rewrites one line in the clone's `.watch-idle` (when, what it found, main's head, the head
 last handed to a tick, and why). A wake that finds nothing logs nothing; one that ticks logs
