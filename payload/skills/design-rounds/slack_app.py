@@ -14,8 +14,10 @@ backticks, from the project's root. A line with no picture records the name alon
 names the project's checkout in "project" and, where the project records more than one app, the one
 that posts in "app".
 
-sender(spec, base) answers {"name", "picture", "line"}: the picture as a data URI, so the page needs
-nothing from the network, or None; and the sentence the page says about where the sender came from. A
+sender(spec, base) answers {"name", "picture", "line", "recorded", "project"}: the picture as a data
+URI, so the page needs nothing from the network, or None; the sentence the page says about where the
+sender came from; whether the name is one the project records, since only a recorded name is one a
+message can be checked against; and the project's folder. A
 project that records no app gets a stand in, said as one. Everything else that would draw the wrong
 sender raises Refused with what to change: no project named, a folder that is not there or holds
 neither file, several apps and none chosen, an app that is not recorded, and a picture that is
@@ -126,8 +128,8 @@ def sender(spec, base):
             raise Refused('the spec names the app "%s", and the project\'s %s records no Slack app. Record it there '
                           'under a "Slack apps" heading, as a list line: its name, then a colon and its picture\'s '
                           "path in backticks" % (asked.strip(), rules_name))
-        return {"name": STAND_IN_NAME, "picture": None,
-                "line": "The sender's name and picture are a stand in: this project's %s records no Slack app."
+        return {"name": STAND_IN_NAME, "picture": None, "recorded": False, "project": project,
+                "line":"The sender's name and picture are a stand in: this project's %s records no Slack app."
                         % rules_name}
     if asked:
         chosen = [a for a in apps if a[0] == asked.strip()]
@@ -141,8 +143,8 @@ def sender(spec, base):
         chosen = apps
     name, relative = chosen[0]
     if relative is None:
-        return {"name": name, "picture": None,
-                "line": "Sent as %s, the app this project's %s records, with a stand in for its picture, which is "
+        return {"name": name, "picture": None, "recorded": True, "project": project,
+                "line":"Sent as %s, the app this project's %s records, with a stand in for its picture, which is "
                         "not recorded there." % (name, rules_name)}
-    return {"name": name, "picture": _picture(project, rules_name, name, relative),
-            "line": "Sent as %s, the app this project's %s records." % (name, rules_name)}
+    return {"name": name, "picture": _picture(project, rules_name, name, relative), "recorded": True,
+            "project": project, "line": "Sent as %s, the app this project's %s records." % (name, rules_name)}

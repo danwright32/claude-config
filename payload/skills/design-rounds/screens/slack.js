@@ -22,6 +22,10 @@
    each drawn whole, oldest first) and time (the time shown on each, "9:41 AM" when left out, so a
    round never depends on the clock).
 
+   Only a text the slack-alerts checker judged is drawn (claude-config#5091). The tool sets
+   SlackMock.checked to the texts of the messages its tabs carry, once each has passed, and a
+   message whose text is not among them throws, as does a drawing handed no list.
+
    Everything lives under the one name SlackMock and classes prefixed slack-, so a builder's own
    names cannot collide with it. A mistake THROWS, naming what was wrong, and the switcher shows a
    throwing builder's words on the page, so a typo is a sentence on screen and never a blank pane. */
@@ -250,6 +254,10 @@ var SlackMock = (function () {
     var hasText = typeof message.text === "string" && !!message.text;
     var blocks = message.blocks === undefined ? [] : list(message.blocks, 'the "blocks" of ' + where);
     if (!hasText && !blocks.length) refuse(where + ' has neither "text" nor "blocks", so there is nothing to draw for it.');
+    if (hasText && api.checked.indexOf(message.text) < 0) {
+      refuse(where + " has a text the round tool was not handed, so the slack-alerts checker never judged it: " +
+        JSON.stringify(message.text) + '. A tab\'s builder draws the one message its tab carries in "message", as the spec holds it.');
+    }
     if (hasText) body.append(message.mrkdwn === false ? plainText(message.text, notes) : markup(message.text, notes));
     if (blocks.length) body.append(undrawnBlocks(blocks, where, hasText, notes));
     if (message.attachments !== undefined) notes.add("The message's attachments (the older layout with a colored bar) are not drawn.");
@@ -299,6 +307,11 @@ var SlackMock = (function () {
     if (!isObject(app) || typeof app.name !== "string" || !app.name) {
       refuse("SlackMock.app is { name, picture }, and was " + JSON.stringify(app) + ".");
     }
+    /* A list and nothing else: a text would answer indexOf for any part of itself. */
+    if (!Array.isArray(api.checked)) {
+      refuse("SlackMock.checked is the list of texts the slack-alerts checker judged, which the round tool sets, and was " +
+        JSON.stringify(api.checked) + ". No text is drawn that was not judged.");
+    }
     var options = { channel: name, messages: given.messages, time: given.time || "9:41 AM" };
     /* Both themes draw the same payload, so a thing left out is said once. */
     var said = [];
@@ -320,6 +333,6 @@ var SlackMock = (function () {
     return round;
   }
 
-  var api = { app: null, channel: channel };
+  var api = { app: null, checked: null, channel: channel };
   return api;
 })();

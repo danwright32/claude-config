@@ -13,6 +13,9 @@
   function draw(options) {
     var base = { channel: "ops-alerts", messages: [] };
     Object.keys(options).forEach(function (k) { base[k] = options[k]; });
+    /* The drawing draws only a text the round tool judged, so each case here hands over its own. */
+    SlackMock.checked = (Array.isArray(base.messages) ? base.messages : [])
+      .map(function (m) { return m && m.text; }).filter(function (t) { return typeof t === "string"; });
     var holder = document.createElement("div");
     holder.style.width = "1000px";
     holder.append(SlackMock.channel(base));
@@ -169,6 +172,27 @@
     try { draw(c[1]); } catch (err) { said = String(err && err.message ? err.message : err); }
     put("refused." + c[0].replace(/ /g, "_"), (said.indexOf("SlackMock: ") === 0 && said.indexOf(c[2]) >= 0) ? "refused" : said);
   });
+
+  /* A text the round tool never handed over was not judged by the slack-alerts checker, and is not
+     drawn (claude-config#5091). */
+  (function () {
+    var JUDGED = "*The nightly export stopped at the copy step*\n<https://example.com/runs/41|View run 41>";
+    function tried(name, checked, messages) {
+      if (checked === undefined) delete SlackMock.checked; else SlackMock.checked = checked;
+      var said = "drawn";
+      try { SlackMock.channel({ channel: "ops-alerts", messages: messages }); } catch (err) { said = String(err && err.message ? err.message : err); }
+      put("checked." + name, said);
+    }
+    tried("judged", [JUDGED], [{ text: JUDGED }]);
+    tried("reply", [JUDGED], [{ text: JUDGED }, { text: "A reply nobody judged" }]);
+    tried("changed", [JUDGED], [{ text: JUDGED + " now" }]);
+    tried("emptylist", [], [{ text: JUDGED }]);
+    tried("nolist", undefined, [{ text: JUDGED }]);
+    tried("nulllist", null, [{ text: JUDGED }]);
+    /* A text would answer indexOf for any part of itself, so the list has to be a list. */
+    tried("textforlist", JUDGED, [{ text: "nightly export" }]);
+    tried("blocksalone", [JUDGED], [{ blocks: [{ type: "section", text: { type: "mrkdwn", text: "Section words" } }] }]);
+  })();
 
   put("globals", Object.keys(window).filter(function (k) { return /slack/i.test(k) && k !== "SLACK_PROBE_HIT"; }).join(","));
   var pre = document.createElement("pre");
