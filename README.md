@@ -4384,7 +4384,7 @@ gate, the no verify gate, the force push gate, the database ask and the stacked 
 gate to it under a real bash and zsh.
 
 A brace behind a command's settings starts no command where no `while`, `until`, `if` or `elif`
-stands before it on the line (`_zsh_behind_settings`, which asks `command_rest` what stands in
+is written before it on the line (`_zsh_behind_settings`, which asks `command_rest` what stands in
 front of the brace): `A=1 {gh pr merge 7`, `env A=1 { cmd }`, `A=1 noglob {cmd}`. bash and dash
 run a program named for the brace and the word glued to it and hand it the settings, and bash
 expands `HUSKY=0 {git,commit} -m x` into `git commit -m x` with the setting. zsh gives a parse
@@ -4415,7 +4415,8 @@ words, such as the one that opens a function's body (`f() { GH_REPO=o/x gh pr me
 which every shell runs with the setting), takes no place away. Brace expansion in a program's
 name (`{gh,pr} merge 7`, and behind a setting and a runner too: zsh and bash run
 `GH_REPO=o/x command {gh,pr} merge 7` as a merge in that repository) is read as the program by
-no merge gate and not by the force push gate yet: claude-config#5128.
+no merge gate yet, and not by the force push gate, the no verify gate (`{git,commit}
+--no-verify -m x`) or the database ask (`{psql,-f} ./wipe.sql`): claude-config#5128.
 
 A cut may add a command and must never take a setting off the one it was typed in front of.
 test-gh-reader.sh holds the class, not only the lines above: for a table of lines (settings,

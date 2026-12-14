@@ -157,11 +157,12 @@ BRACE_WORDS = (
 # Calls that type a setting in front of a brace (claude-config#4597): the pair a gate gives as
 # `set_braced` in gates(), the command as typed, a setting the gate refuses and then the braces
 # bash expands into the program and its first word, and the same command with no braces, which
-# is what bash then runs. No shell starts a command at a brace behind a setting, so a reading
-# that does leaves the setting on a command of its own, which reaches no program, and the
-# program on one with no setting. The stand ins write a second line for a program handed the
-# setting, so what a shell is seen to run is the program with it. Asked of the gates that give
-# such a pair and no part of universe().
+# is what bash then runs. Outside the test of a loop or an if, no shell starts a command at a
+# brace behind a setting (in such a test zsh opens a body there, SETTING_BODIES below), so a
+# reading that cuts there and keeps nothing leaves the setting on a command of its own, which
+# reaches no program, and the program on one with no setting. The stand ins write a second
+# line for a program handed the setting, so what a shell is seen to run is the program with
+# it. Asked of the gates that give such a pair and no part of universe().
 SETTING_BRACES = (
     ("setting-then-braces-in-string", "bash -c '@P@'"),
     ("setting-then-braces-typed", "@P@"),
