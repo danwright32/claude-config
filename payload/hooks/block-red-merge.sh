@@ -223,8 +223,9 @@ mt_is_pr_merge "$command" "$cwd" "$payload" || exit 0
 #
 #   refuse        The override does nothing with it. For a rule no word lifts (a branch under
 #                 merge-line/, and the three that leave no one pull request to read), and for a
-#                 rule with a word of its own (the merge tool's rule, the up to date rule, the
-#                 commit pin), which looks for that word itself before it refuses.
+#                 rule with a word of its own (the merge tool's rule, the merge line's rule, the
+#                 up to date rule, the commit pin), which looks for that word itself before it
+#                 refuses.
 #   deny_unread   The pull request the command names could not be read. The override lets the
 #                 merge through there, naming each rule that went unchecked (pass_unread).
 #   check_deny    A rule about the checks. The override lifts it, and the gate goes on to the
@@ -248,7 +249,8 @@ deny_unread() {
   [ -z "${red_override:-}" ] || unread_pass "${2:-$1}"
   refuse "$1"
 }
-# The pass itself, with the merge tool's rule asked first where the gate had not reached it.
+# The pass itself, with the merge tool's rule and the merge line's rule asked first where the gate
+# had not reached them.
 unread_pass() {  # $1 = why the pull request was not read
   tool_rule_before_unread
   # Where the gate had already placed the merge before the read failed, the rule above returned at
