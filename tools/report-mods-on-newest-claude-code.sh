@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # report-mods-on-newest-claude-code.sh <logs folder>: tell Dan when the daily run of the mods' tests on
-# the newest Claude Code failed, and say nothing when it passed (claude-config#3297).
+# the newest Claude Code failed, and say nothing when it passed (claude-config#3297). It also tells
+# him when a guard proof failed on the pinned version, or that version's install did not finish
+# (#5079), since pull requests use it.
 #
 # Run by the report job of .github/workflows/mods-on-newest-claude-code.yml, after the job that
 # installs the newest release and runs tests/test-mods.sh, tests/test-mods-load-engine.sh and the
@@ -123,7 +125,7 @@ EOF
 nightly_issue_post "$MARKER" mods "$comment_file" "$title" "$body_file" \
   --label priority-p1 --label bug --label mods --milestone Ungrouped
 case $? in
-  0) say "the mods failed on Claude Code $version; said on $NIGHTLY_ISSUE_AT." ;;
+  0) say "$title; said on $NIGHTLY_ISSUE_AT." ;;
   75) gha_stop_exit "report-mods-on-newest-claude-code, posting nothing," ;;
   *) say "$NIGHTLY_ISSUE_SAID"; exit 1 ;;
 esac
