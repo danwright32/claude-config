@@ -1995,6 +1995,23 @@ keep_cost() {  # $1 = the text ; prints the processor milliseconds one keeping o
 }
 keep_few_lines=2000
 keep_many_lines=$((keep_few_lines * 2))
+# Prints the row's medians and their ratio as a SUITE-NOTE, which the runner shows on a pass as on
+# a fail, so the spread of the ratio on CI can be read from passing runs too (#5043). Returns 0
+# when the larger script cost no more than 2.4 times the smaller; the line only reports, rounded.
+keep_verdict() {  # $1 = the median of the larger script, $2 = of the smaller, in ms
+  local r=$((($1 * 200 / $2 + 1) / 2))
+  printf 'SUITE-NOTE cpu-ratio %s/%s: %s.%02d (limit 2.4, medians %s %s)\n' \
+    "$keep_many_lines" "$keep_few_lines" "$((r / 100))" "$((r % 100))" "$1" "$2"
+  [ "$(($1 * 10))" -le "$(($2 * 24))" ]
+}
+# The verdict's line, read on two forced pairs of medians, one each side of the limit: the line
+# says the ratio and both medians whichever way the row goes, and only the side decides.
+verdict_line="$(keep_verdict 2500 1000)"; verdict_rc=$?
+if [ "$verdict_rc" -ne 0 ] && [ "$verdict_line" = "SUITE-NOTE cpu-ratio $keep_many_lines/$keep_few_lines: 2.50 (limit 2.4, medians 2500 1000)" ]; then pass
+else fail "control: medians of 2500 and 1000 ms gave exit $verdict_rc and the line [$verdict_line], not a fail with the line naming 2.50 and both medians"; fi
+verdict_line="$(keep_verdict 2000 1000)"; verdict_rc=$?
+if [ "$verdict_rc" -eq 0 ] && [ "$verdict_line" = "SUITE-NOTE cpu-ratio $keep_many_lines/$keep_few_lines: 2.00 (limit 2.4, medians 2000 1000)" ]; then pass
+else fail "control: medians of 2000 and 1000 ms gave exit $verdict_rc and the line [$verdict_line], not a pass with the line naming 2.00 and both medians"; fi
 keep_few_text="$(keep_lines "$keep_few_lines")"
 keep_many_text="$(keep_lines "$keep_many_lines")"
 keep_few_all=(); keep_many_all=()
@@ -2009,7 +2026,7 @@ if [ "$keep_rc" = 0 ] && [ "$keep_records" -gt "$keep_many_lines" ]; then pass
 else fail "control: reading a script of $keep_many_lines lines gave exit $keep_rc and $keep_records records, so the times below are not of its keeping"; fi
 if [ "$keep_few" -gt 100 ]; then pass
 else fail "control: keeping a reading of $keep_few_lines lines measured $keep_few ms of processor time, too little to be the keeping, so the clock read nothing"; fi
-if [ "$((keep_many * 10))" -le "$((keep_few * 24))" ]; then pass
+if keep_verdict "$keep_many" "$keep_few"; then pass
 else fail "keeping one reading of a script of $keep_many_lines lines cost $keep_many ms of processor time where one of $keep_few_lines lines cost $keep_few (medians of ${keep_many_all[*]} and ${keep_few_all[*]}): more than 2.4 times the cost for twice the lines"; fi
 
 echo "merge-script-route: every merge gate with a library of the first filter missing (#3772)"
