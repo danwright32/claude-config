@@ -18,6 +18,7 @@
 // the record text holding no typed words, no reply, no reason for a recommendation and no blank
 // line.
 
+import { isCount, isTime, isWords as words } from './kept-values.ts'
 import { isFields } from './offer-format-4.ts'
 import { ROWS_ABOVE_QUESTION, WINDOW_ROWS, pickerRows, type Picker } from './offer.ts'
 import { MAX_QUESTION, QUESTION_COLUMNS, askFault, columnsIn, rowsAt, shownFault } from './mod-kit/shown.ts'
@@ -94,9 +95,6 @@ export type Asked = Omit<Parts, 'typed' | 'wording'> & { typed: Typed[]; wording
 const STEPS: readonly Step[] = ['judge', 'decide']
 const DAY = /^\d{4}-\d\d-\d\d$/
 const isDay = (v: unknown): v is string => typeof v === 'string' && DAY.test(v) && !Number.isNaN(Date.parse(`${v}T00:00:00Z`))
-const isTime = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d\d-\d\dT/.test(v) && !Number.isNaN(Date.parse(v))
-const isCount = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0
-const words = (v: unknown): v is string => typeof v === 'string' && v.trim() !== ''
 const quote = (s: string): string => {
   const c = Array.from(s)
   return JSON.stringify(c.length > QUOTE_MAX ? `${c.slice(0, QUOTE_MAX).join('')}...` : s)

@@ -14,7 +14,9 @@
 # A stand in gh on PATH answers from fixtures this suite writes, so no test reaches GitHub or posts a
 # comment on a real issue. The stand in returns what the real gh prints AFTER the script's --jq
 # filter, which is the boundary these tests hold; the filters themselves were checked against the
-# real repository (see the pull request).
+# real repository (see the pull request). The reads of a branch's last own work are the exception
+# (claude-config#5110): there the stand in holds GitHub's own JSON and runs the script's filter
+# over it with jq, so the filter that decides is under test.
 set -uo pipefail
 
 # Its own wall clock, and whatever it starts stopped with it however it ends (claude-config#465).
@@ -32,6 +34,9 @@ trap 'rm -rf "$TMP"' EXIT
 # A session registry nobody writes, for every run of the script that names none of its own, so no
 # run reads this Mac's real registry. run points each case at a folder of that case's own.
 export CLAUDE_SESSION_REGISTRY_DIR="$TMP/no-registry"
+export GHA_FAKE_LOG_LIB="$DIR/../../hooks/gh-allowance-fixtures/fake-log.sh"
+export GH_ALLOWANCE_STATE_DIR="$TMP/allowance"; mkdir -p "$GH_ALLOWANCE_STATE_DIR"
+unset GHA_RUN GHA_FAKE_ALLOWANCE GH_ALLOWANCE_FLOOR 2>/dev/null || true
 
 pass=0
 fail=0
@@ -53,6 +58,14 @@ cat >"$TMP/bin/gh" <<'STUB'
 #!/usr/bin/env bash
 # Answers from the fixture folder $FAKE, and records every call in $FAKE/calls.
 printf '%s\n' "$*" >>"$FAKE/calls"
+# Under GH_DEBUG=api it logs the allowance GHA_FAKE_ALLOWANCE names, as gh does (gh-allowance.sh),
+# or, on the call whose number $FAKE/floor_on_call holds, an allowance under the floor.
+# Counted with builtins alone: some cases put a broken tool first on PATH.
+. "$GHA_FAKE_LOG_LIB"
+floor_on=""; calls_made=0
+[ ! -e "$FAKE/floor_on_call" ] || IFS= read -r floor_on <"$FAKE/floor_on_call"
+while IFS= read -r _; do calls_made=$((calls_made + 1)); done <"$FAKE/calls"
+if [ -n "$floor_on" ] && [ "$floor_on" = "$calls_made" ]; then gha_fake_log core 100; else gha_fake_log; fi
 case "$1 $2" in
   "issue view")
     [ -e "$FAKE/fail_issue" ] && { echo "gh: HTTP 502 simulated" >&2; exit 1; }
@@ -125,24 +138,76 @@ if [ "$1" = api ]; then
     esac
     shift
   done
+  # For the reads of a branch's last own work the answer is GitHub's own JSON and the script's
+  # --jq filter is run over it, never stood in for, so a filter that reads the wrong field fails
+  # the case that needs the field (claude-config#5110).
+  filtered() { # filtered <json>: prints what gh prints for that answer, and ends the call
+    if [ -z "$jqf" ]; then printf '%s\n' "$1"; exit 0; fi
+    printf '%s\n' "$1" | jq -r "$jqf" 2>"$FAKE/filter.err" ||
+      { echo "gh: the filter failed on the answer: $(head -c 200 "$FAKE/filter.err" | tr '\n' ' ')" >&2; exit 1; }
+    exit 0
+  }
+  # A fixture's time is epoch seconds; anything else is passed on as the text GitHub would have sent.
+  ISO='def iso: if test("^[0-9]+$") then (tonumber | todate) else . end; '
+  # commit_json <sha> <epoch> <parents...>: a commit as GitHub's git commits API gives it. Its
+  # committer and signature are "<name>|<email>|<verified>" from committer.<sha> when a case wrote
+  # one; else GitHub's own for a sha listed in github_made, and an unsigned one made on a Mac.
+  commit_json() {
+    local c="$1" at="$2" who="A Builder|builder@example.com|false"
+    shift 2
+    grep -q -x -F -- "$c" "$FAKE/github_made" 2>/dev/null && who="GitHub|noreply@github.com|true"
+    [ -e "$FAKE/committer.$c" ] && who="$(cat "$FAKE/committer.$c")"
+    jq -n "$ISO"'($who | split("|")) as $w | {sha: $sha, committer: {name: $w[0], email: $w[1], date: ($at | iso)}, author: {name: "A Builder", email: "builder@example.com", date: ($at | iso)}, verification: {verified: ($w[2] == "true"), reason: (if $w[2] == "true" then "valid" else "unsigned" end)}, parents: ($ARGS.positional | map({sha: .})), message: "x"}' \
+      --arg sha "$c" --arg at "$at" --arg who "$who" --args "$@"
+  }
   case "$path" in
     repos/*/branches\?*)
       [ -e "$FAKE/fail_branches" ] && { echo "gh: HTTP 502 simulated" >&2; exit 1; }
       cat "$FAKE/branches" 2>/dev/null
       exit 0 ;;
     repos/*/activity\?*)
-      # A branch's pushes, newest first: the newest one's time, in epoch seconds, from "<branch>
-      # <epoch>" lines in pushes, or nothing when none is recorded for the branch.
+      # A branch's pushes as GitHub's API gives them: the recorded answer raw_activity.json when a
+      # case wrote one, else an entry for each "<branch> <epoch> [<kind> <before> <after>]" line
+      # in pushes. A line that names no kind is a plain push of commits no case names.
       [ -e "$FAKE/fail_activity" ] && { echo "gh: HTTP 502 simulated" >&2; exit 1; }
       b="${path#*ref=refs/heads/}"; b="${b%%&*}"
-      awk -v b="$b" '$1 == b && (!f || $2 > m) { m = $2; f = 1 } END { if (f) print m }' "$FAKE/pushes" 2>/dev/null
-      exit 0 ;;
+      [ -e "$FAKE/raw_activity.json" ] && filtered "$(cat "$FAKE/raw_activity.json")"
+      filtered "$(awk -v b="$b" '$1 == b { print $2, ($3 == "" ? "push" : $3), ($4 == "" ? "b0b0" : $4), ($5 == "" ? "a0a0" : $5) }' "$FAKE/pushes" 2>/dev/null |
+        jq -R -n "$ISO"'[inputs | select(length > 0) | split(" ") | {ref: "refs/heads/x", activity_type: .[1], timestamp: (.[0] | iso), before: .[2], after: .[3]}]')" ;;
     repos/*/branches/*)
-      # One branch: its last commit's time, in epoch seconds, from "<branch> <epoch>" lines.
+      # One branch as GitHub's API gives it: the recorded answer raw_branch.json when a case wrote
+      # one, else its newest commit from a "<branch> <epoch> [<sha> <parents...>]" line in
+      # commits. A line that names no sha is a commit with one parent.
+      [ -e "$FAKE/fail_branch" ] && { echo "gh: HTTP 502 simulated" >&2; exit 1; }
       b="${path#repos/*/*/branches/}"
-      awk -v b="$b" '$1 == b { print $2; f = 1 } END { exit !f }' "$FAKE/commits" 2>/dev/null ||
-        { echo "gh: Branch not found (HTTP 404)" >&2; exit 1; }
-      exit 0 ;;
+      [ -e "$FAKE/raw_branch.json" ] && filtered "$(cat "$FAKE/raw_branch.json")"
+      line="$(awk -v b="$b" '$1 == b { print; exit }' "$FAKE/commits" 2>/dev/null)"
+      [ -n "$line" ] || { echo "gh: Branch not found (HTTP 404)" >&2; exit 1; }
+      read -r _ at c parents <<<"$line"
+      [ -n "$c" ] || { c=c0c0; parents=d0d0; }
+      # shellcheck disable=SC2086
+      filtered "$(commit_json "$c" "$at" $parents | jq --arg b "$b" '{name: $b, commit: {sha, parents, commit: {committer, verification, message: "x"}, committer: {login: "someone"}}}')" ;;
+    repos/*/git/commits/*)
+      # One commit by its sha as GitHub's API gives it: the recorded answer raw_commit.<sha>.json
+      # when a case wrote one, else from the file commit.<sha>, which holds "<epoch> <parents...>".
+      [ -e "$FAKE/fail_commit" ] && { echo "gh: HTTP 502 simulated" >&2; exit 1; }
+      c="${path##*/}"
+      [ -e "$FAKE/raw_commit.$c.json" ] && filtered "$(cat "$FAKE/raw_commit.$c.json")"
+      [ -e "$FAKE/commit.$c" ] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
+      read -r at parents <"$FAKE/commit.$c"
+      # shellcheck disable=SC2086
+      filtered "$(commit_json "$c" "$at" $parents)" ;;
+    repos/*/compare/HEAD...*)
+      # A commit against the default branch as GitHub's API gives it: the recorded answer
+      # raw_compare.<sha>.json when a case wrote one, else ahead by none for a sha listed in
+      # in_base and ahead by 3 for any other.
+      [ -e "$FAKE/fail_compare" ] && { echo "gh: HTTP 502 simulated" >&2; exit 1; }
+      c="${path##*...}"
+      [ -e "$FAKE/raw_compare.$c.json" ] && filtered "$(cat "$FAKE/raw_compare.$c.json")"
+      if grep -q -x -F -- "$c" "$FAKE/in_base" 2>/dev/null; then
+        filtered '{"status": "behind", "ahead_by": 0, "behind_by": 7, "total_commits": 0}'
+      fi
+      filtered '{"status": "ahead", "ahead_by": 3, "behind_by": 0, "total_commits": 3}' ;;
     repos/*/issues/comments/*)
       # One comment, by id: the bodies are the posted.<n> files this stand in wrote and any
       # comment.<id> file a case wrote. A PATCH rewrites that file and passes the edited body's
@@ -453,6 +518,34 @@ for which in fail_issue fail_pr fail_branches empty_issue; do
   is "$which: nothing posted" 0 "$(posted_count)"
 done
 
+# Under the GitHub allowance floor (#4841) the reads stop at the next call: exit 75, which like 2
+# means do not start it, saying why, and nothing posted.
+new_case
+echo "fix/9999-other-thing" >"$FAKE/branches"
+GHA_FAKE_ALLOWANCE="graphql 200" run claim "$REPO" 3317 "$MINE"
+is "#4841 under the allowance floor: exit 75" 75 "$code"
+has "#4841 ... says it could not check" "COULD NOT CHECK" "$out"
+has "#4841 ... says it stopped for the allowance" "STOPPED FOR THE GITHUB ALLOWANCE" "$out"
+lacks "#4841 ... never says free" "CLAIMED" "$out"
+is "#4841 ... nothing posted" 0 "$(posted_count)"
+is "#4841 ... after the one call that read it" 1 "$(grep -c . "$FAKE/calls")"
+
+# The allowance going under the floor on the last read before the post: the claim is posted, and its
+# read back is this run's own write, not a bulk read, so it is made and the claim is seen.
+new_case
+echo "fix/9999-other-thing" >"$FAKE/branches"
+run claim "$REPO" 3317 "$MINE"
+last_read="$(( $(grep -n -m 1 '^issue comment ' "$FAKE/calls" | cut -d: -f1) - 1 ))"
+is "#4841 control: a claim reads GitHub before it posts" 1 "$([ "$last_read" -ge 1 ] && echo 1 || echo 0)"
+new_case
+echo "fix/9999-other-thing" >"$FAKE/branches"
+echo "$last_read" >"$FAKE/floor_on_call"
+run claim "$REPO" 3317 "$MINE"
+is "#4841 the floor reached on the last read before the post: the claim stands, exit 0" 0 "$code"
+has "#4841 ... and is seen on reading it back" "CLAIMED: $REPO#3317" "$out"
+is "#4841 ... posted once" 1 "$(posted_count)"
+has "#4841 ... the read back was made, after the post" "issue view" "$(sed -n "$((last_read + 2)),\$p" "$FAKE/calls")"
+
 # The shared branch reader failing (node missing or broken) is a read that failed too.
 new_case
 mkdir -p "$TMP/badnode"
@@ -758,12 +851,14 @@ is "#3804 another session, same Mac and same branch name, after it: exit 1" 1 "$
 has "#3804 another session, same Mac and same branch name, after it: says held" "HELD" "$out"
 is "#3804 another session, same Mac and same branch name, after it: still one comment posted" 1 "$(posted_count)"
 
-# This session's own claim under another branch name holds too, and is said to be its own.
+# This session's own claim under another branch name does not hold it: the claim call adds the
+# branch to that claim (section 19, claude-config#4754).
 new_case
 mine 600 claim fix/3317-first-name >"$FAKE/markers"
 run claim "$REPO" 3317 "$MINE"
-is "#3804 this session's claim under another branch name: exit 1" 1 "$code"
-has "#3804 this session's claim under another branch name: says it is its own" "this session's own claim, under another branch name" "$out"
+is "#4754 this session's claim under another branch name: exit 0" 0 "$code"
+has "#4754 this session's claim under another branch name: the branch is claimed" "CLAIMED: $REPO#3317 for branch $MINE" "$out"
+has "#4754 this session's claim under another branch name: says which claim it joined" "added to this session's claim on the issue, which now covers branches fix/3317-first-name and $MINE" "$out"
 
 # 11c. #3546: `claim` under a branch name that already existed on GitHub (another session's pushed,
 # unfinished build, with no pull request and no live claim) answered CLAIMED. A branch or a pull
@@ -1864,6 +1959,583 @@ new_case
 lapsed_run lapsed "not a repo"
 is "#4598 lapsed with a bad repository: exit 2" 2 "$code"
 is "#4598 lapsed with a bad repository: gh never called" "" "$(cat "$FAKE/calls")"
+
+# ---- 19. a second branch joins this session's claim by its own claim call (claude-config#4754) ----
+# A session can build one issue on several branches. A claim call for another branch adds it to the
+# session's claim, so the session is not held by its own claim, pull requests or branches. A branch
+# never joins from its name alone, and whatever another session holds still holds. Branch names and
+# pull request numbers are fixtures.
+BR_A=fix/4754-claim-every-branch
+BR_B=fix/4754-second-part
+BR_C=fix/4754-never-claimed
+own_pr="this session's own, by its claim on the issue: pull request"
+own_branch="this session's own, by its claim on the issue: remote branch"
+
+# 19a. Write then read: claim A, then B, with the pull request and branch of each up as its builder
+# pushes them. Every answer is exit 0, and each is told the other's pull request is its own.
+new_case
+run claim "$REPO" 4754 "$BR_A"
+has "#4754 the first branch: claimed" "CLAIMED: $REPO#4754 for branch $BR_A" "$out"
+pr_row 4801 "$BR_A" "Claim every branch, part one" "Part of #4754" >"$FAKE/prs"
+printf 'main\n%s\n' "$BR_A" >"$FAKE/branches"
+for mode in check claim; do
+  run "$mode" "$REPO" 4754 "$BR_B"
+  is "#4754 $mode of a second branch under this session's claim: exit 0" 0 "$code"
+  lacks "#4754 $mode of a second branch under this session's claim: not held" "HELD" "$out"
+  has "#4754 $mode of a second branch under this session's claim: the first branch's pull request is its own" "$own_pr #4801 ($BR_A)" "$out"
+  has "#4754 $mode of a second branch under this session's claim: the first branch is its own" "$own_branch $BR_A" "$out"
+  if [ "$mode" = check ]; then
+    has "#4754 check of a second branch: free" "FREE" "$out"
+    has "#4754 check of a second branch: names the branch already claimed" "this session's own claim on the issue also covers branch $BR_A" "$out"
+    has "#4754 check of a second branch: says only a claim call adds it" "branch $BR_B is not in that claim until a claim call adds it" "$out"
+    is "#4754 check of a second branch: nothing posted" 1 "$(posted_count)"
+  fi
+done
+has "#4754 the second branch: claimed" "CLAIMED: $REPO#4754 for branch $BR_B" "$out"
+has "#4754 the second branch: the answer lists every branch in the claim" "added to this session's claim on the issue, which now covers branches $BR_A and $BR_B" "$out"
+is "#4754 the second branch: its own comment is posted" 2 "$(posted_count)"
+body="$(cat "$FAKE/posted.2" 2>/dev/null)"
+has "#4754 the second branch's comment carries its own marker" "<!-- orchestrate-claim branch=$BR_B host=$THIS_MAC,session=$SID -->" "$body"
+lacks "#4754 the second branch's comment carries no marker for the first" "orchestrate-claim branch=$BR_A " "$body"
+has "#4754 the second branch's comment lists every branch in the claim" "which now covers branches \`$BR_A\` and \`$BR_B\`" "$body"
+has "#4754 the second branch's comment opens with the sentence the lapsed search finds" "Claimed for building by an orchestrating session" "$(sed -n 1p "$FAKE/posted.2" 2>/dev/null)"
+{ pr_row 4801 "$BR_A" "Claim every branch, part one" "Part of #4754"; pr_row 4802 "$BR_B" "Claim every branch, part two" "Closes #4754"; } >"$FAKE/prs"
+printf 'main\n%s\n%s\n' "$BR_A" "$BR_B" >"$FAKE/branches"
+run claim "$REPO" 4754 "$BR_A"
+is "#4754 the first branch again, both pull requests open: exit 0" 0 "$code"
+has "#4754 the first branch again, both pull requests open: renewed" "ALREADY CLAIMED: RENEWED" "$out"
+has "#4754 the first branch again: its own pull request is its own" "$own_pr #4801 ($BR_A)" "$out"
+has "#4754 the first branch again: the second branch's pull request is its own" "$own_pr #4802 ($BR_B)" "$out"
+has "#4754 the first branch again: the second branch is its own" "$own_branch $BR_B" "$out"
+has "#4754 the first branch again: names the other branch in the claim" "this session's own claim on the issue also covers branch $BR_B" "$out"
+has "#4754 the first branch again: the renewed comment lists every branch in the claim" "This session's claim on this issue covers branches \`$BR_A\` and \`$BR_B\`." "$(cat "$FAKE/edited.1" 2>/dev/null)"
+run claim "$REPO" 4754 "$BR_B"
+is "#4754 the second branch again, both pull requests open: exit 0" 0 "$code"
+has "#4754 the second branch again, both pull requests open: renewed" "ALREADY CLAIMED: RENEWED" "$out"
+has "#4754 the second branch again: the first branch's pull request is its own" "$own_pr #4801 ($BR_A)" "$out"
+is "#4754 two branches claimed: two comments posted in all" 2 "$(posted_count)"
+# Any other session is held by both claims and both pull requests, under any name it tries.
+for name in "$BR_A" "$BR_B" fix/4754-a-third-session; do
+  SESSION_OVERRIDE="$OTHER_SESSION" run claim "$REPO" 4754 "$name"
+  is "#4754 another session under $name: exit 1" 1 "$code"
+  has "#4754 another session under $name: held" "HELD" "$out"
+  has "#4754 another session under $name: held by the claim on the first branch" "claimed it at 11:25 AM ET on 2026-11-19, branch $BR_A" "$out"
+  has "#4754 another session under $name: held by the claim on the second branch" "claimed it at 11:25 AM ET on 2026-11-19, branch $BR_B" "$out"
+  has "#4754 another session under $name: held by the first pull request" "pull request: #4801 ($BR_A)" "$out"
+  has "#4754 another session under $name: held by the second pull request" "pull request: #4802 ($BR_B)" "$out"
+  lacks "#4754 another session under $name: nothing is called its own" "this session's own" "$out"
+done
+# The same session id on the other Mac is another claimant, as it always was.
+HOST_OVERRIDE=Dans-MacBook-Pro run claim "$REPO" 4754 "$BR_B"
+is "#4754 the same session id on the other Mac: exit 1" 1 "$code"
+has "#4754 the same session id on the other Mac: held" "HELD" "$out"
+is "#4754 no other session posted anything" 2 "$(posted_count)"
+# A third branch: its comment and the answer list all three.
+run claim "$REPO" 4754 fix/4754-third-part
+has "#4754 a third branch: the answer lists all three" "which now covers branches $BR_A, $BR_B and fix/4754-third-part" "$out"
+has "#4754 a third branch: its comment lists all three" "which now covers branches \`$BR_A\`, \`$BR_B\` and \`fix/4754-third-part\`." "$(cat "$FAKE/posted.3" 2>/dev/null)"
+
+# 19b. A branch never joins from its name alone: a pull request on a branch this session never
+# claimed holds the issue against every claim of its, the claim on that very name included.
+for name in "$BR_A" "$BR_B" "$BR_C"; do
+  new_case
+  mine 3600 claim "$BR_A" >"$FAKE/markers"
+  pr_row 4803 "$BR_C" "Never claimed" "Closes #4754" >"$FAKE/prs"
+  printf 'main\n%s\n' "$BR_C" >"$FAKE/branches"
+  run claim "$REPO" 4754 "$name"
+  is "#4754 a pull request on a branch never claimed, claiming $name: exit 1" 1 "$code"
+  has "#4754 a pull request on a branch never claimed, claiming $name: held" "HELD" "$out"
+  has "#4754 a pull request on a branch never claimed, claiming $name: the pull request holds" "pull request: #4803 ($BR_C)" "$out"
+  has "#4754 a pull request on a branch never claimed, claiming $name: the branch holds" "remote branch: $BR_C" "$out"
+  is "#4754 a pull request on a branch never claimed, claiming $name: nothing posted" 0 "$(posted_count)"
+done
+
+# 19c. Another session's live claim beside this session's own still holds a second branch.
+new_case
+{ mine 3600 claim "$BR_A"; theirs 1800 claim fix/4754-their-try; } >"$FAKE/markers"
+run claim "$REPO" 4754 "$BR_B"
+is "#4754 a second branch under another session's live claim: exit 1" 1 "$code"
+has "#4754 a second branch under another session's live claim: held by that claim" "claim: another session on the personal MacBook claimed it at 10:55 AM ET on 2026-11-19, branch fix/4754-their-try" "$out"
+is "#4754 a second branch under another session's live claim: nothing posted" 0 "$(posted_count)"
+
+# 19d. Racing another session while adding a branch. A claim of theirs that reached GitHub before
+# the added branch's wins, though this session's first claim is older than both: the added branch
+# is released and the first claim left standing. One that landed after it loses, as it always did.
+new_case
+mine 3600 claim "$BR_A" >"$FAKE/markers"
+theirs 1 claim fix/4754-their-try >"$FAKE/race"
+run claim "$REPO" 4754 "$BR_B"
+is "#4754 adding a branch, another session's claim landed first: exit 1" 1 "$code"
+has "#4754 adding a branch, another session's claim landed first: held" "HELD: another session claimed" "$out"
+is "#4754 adding a branch, another session's claim landed first: the claim and its release posted" 2 "$(posted_count)"
+has "#4754 adding a branch, another session's claim landed first: the release is the added branch's" "<!-- orchestrate-release branch=$BR_B host=$THIS_MAC,session=$SID -->" "$(cat "$FAKE/posted.2" 2>/dev/null)"
+lacks "#4754 adding a branch, another session's claim landed first: the first branch's claim is not released" "orchestrate-release branch=$BR_A " "$(cat "$FAKE/markers")"
+new_case
+mine 3600 claim "$BR_A" >"$FAKE/markers"
+theirs 0 claim fix/4754-their-try >"$FAKE/late"
+run claim "$REPO" 4754 "$BR_B"
+is "#4754 adding a branch, another session's claim landed after it: exit 0" 0 "$code"
+has "#4754 adding a branch, another session's claim landed after it: claimed" "CLAIMED: $REPO#4754 for branch $BR_B" "$out"
+SESSION_OVERRIDE="$OTHER_SESSION" run check "$REPO" 4754 fix/4754-their-try
+is "#4754 adding a branch, another session's claim landed after it: that session is held" 1 "$code"
+
+# 19e. A release ends the one branch it names, as it always did. The other branch's claim stands,
+# and the released branch's pull request holds the issue for as long as it is open.
+new_case
+{ mine 7200 claim "$BR_A"; mine 3600 claim "$BR_B"; } >"$FAKE/markers"
+{ pr_row 4801 "$BR_A" "Part one" "Part of #4754"; pr_row 4802 "$BR_B" "Part two" "Closes #4754"; } >"$FAKE/prs"
+run release "$REPO" 4754 "$BR_B" "handed back unfinished"
+is "#4754 release of one of two branches: exit 0" 0 "$code"
+has "#4754 release of one of two branches: released" "RELEASED: $REPO#4754, branch $BR_B." "$out"
+is "#4754 release of one of two branches: one comment posted" 1 "$(posted_count)"
+has "#4754 release of one of two branches: the release names that branch" "<!-- orchestrate-release branch=$BR_B host=$THIS_MAC,session=$SID -->" "$(cat "$FAKE/posted.1" 2>/dev/null)"
+lacks "#4754 release of one of two branches: the other branch is not released" "branch=$BR_A " "$(cat "$FAKE/posted.1" 2>/dev/null)"
+run check "$REPO" 4754 "$BR_A"
+is "#4754 after the release, the released branch's pull request still open: exit 1" 1 "$code"
+has "#4754 after the release, the released branch's pull request still open: it holds" "pull request: #4802 ($BR_B)" "$out"
+pr_row 4801 "$BR_A" "Part one" "Part of #4754" >"$FAKE/prs"
+run check "$REPO" 4754 "$BR_A"
+is "#4754 after the release, the released branch's pull request closed: exit 0" 0 "$code"
+has "#4754 after the release, the released branch's pull request closed: the other claim stands" "ALREADY CLAIMED" "$out"
+lacks "#4754 after the release, the released branch is no longer listed in the claim" "also covers branch $BR_B" "$out"
+SESSION_OVERRIDE="$OTHER_SESSION" run release "$REPO" 4754 "$BR_A" "not mine"
+has "#4754 another session cannot release either branch" "NOTHING TO RELEASE" "$out"
+is "#4754 another session cannot release either branch: nothing posted" 1 "$(posted_count)"
+
+# 19f. Both claims lapsed with both pull requests open. The session claims again and is not held by
+# its own pull requests, as one branch never was (section 11d); any other session still is.
+lapsed_pair() {
+  new_case
+  { mine $((26 * 3600)) claim "$BR_A"; mine $((25 * 3600)) claim "$BR_B"; } >"$FAKE/markers"
+  { pr_row 4801 "$BR_A" "Part one" "Part of #4754"; pr_row 4802 "$BR_B" "Part two" "Closes #4754"; } >"$FAKE/prs"
+  printf 'main\n%s\n%s\n' "$BR_A" "$BR_B" >"$FAKE/branches"
+}
+lapsed_pair
+run claim "$REPO" 4754 "$BR_A"
+is "#4754 both claims lapsed, the session claims the first again: exit 0" 0 "$code"
+has "#4754 both claims lapsed, the session claims the first again: claimed" "CLAIMED: $REPO#4754 for branch $BR_A" "$out"
+has "#4754 both claims lapsed: the other branch's pull request is its own" "$own_pr #4802 ($BR_B)" "$out"
+run claim "$REPO" 4754 "$BR_B"
+is "#4754 both claims lapsed, then the second again: exit 0" 0 "$code"
+has "#4754 both claims lapsed, then the second again: claimed" "CLAIMED: $REPO#4754 for branch $BR_B" "$out"
+lapsed_pair
+SESSION_OVERRIDE="$OTHER_SESSION" run claim "$REPO" 4754 "$BR_A"
+is "#4754 both claims lapsed, another session: exit 1" 1 "$code"
+has "#4754 both claims lapsed, another session: held by the first pull request" "pull request: #4801 ($BR_A)" "$out"
+has "#4754 both claims lapsed, another session: held by the second pull request" "pull request: #4802 ($BR_B)" "$out"
+is "#4754 both claims lapsed, another session: nothing posted" 0 "$(posted_count)"
+
+# 19g. What is up under another branch of the claim is this session's only when that branch's name
+# is its own. Its claim on the second branch was posted under another session's live claim and so
+# never held the issue: the pull request under that name is the other session's, and holds.
+new_case
+{ theirs 90000 claim "$BR_B"; mine 89999 claim "$BR_B"; mine 600 claim "$BR_A"; } >"$FAKE/markers"
+pr_row 4804 "$BR_B" "The other session's" "Closes #4754" >"$FAKE/prs"
+printf 'main\n%s\n' "$BR_B" >"$FAKE/branches"
+run claim "$REPO" 4754 "$BR_A"
+is "#4754 a second branch whose name is another session's: exit 1" 1 "$code"
+has "#4754 a second branch whose name is another session's: its pull request holds" "pull request: #4804 ($BR_B)" "$out"
+has "#4754 a second branch whose name is another session's: its branch holds" "remote branch: $BR_B" "$out"
+lacks "#4754 a second branch whose name is another session's: nothing under it is called its own" "this session's own, by its claim" "$out"
+# Taken over by another session, a branch leaves the claim: the name and what is up under it pass
+# to the session that took it over.
+new_case
+{
+  mine $((30 * 3600)) claim "$BR_A"
+  mine $((29 * 3600)) claim "$BR_B"
+  mine 3600 release "$BR_B"
+  echo "$((NOW - 3600)) <!-- orchestrate-takeover branch=$BR_B host=$THIS_MAC,session=$OSID from=$THIS_MAC,session=$SID -->"
+} >"$FAKE/markers"
+pr_row 4802 "$BR_B" "Part two" "Closes #4754" >"$FAKE/prs"
+run claim "$REPO" 4754 "$BR_A"
+is "#4754 a second branch another session took over: exit 1" 1 "$code"
+has "#4754 a second branch another session took over: its pull request holds" "pull request: #4802 ($BR_B)" "$out"
+
+# 19h. Two claims that record no session are never taken for one session's. The second was posted
+# under the first, live, so it never held the issue and has no branch name to pass on.
+new_case
+{ unnamed 7200 claim "$BR_A"; unnamed 3600 claim "$BR_B"; } >"$FAKE/markers"
+run takeover "$REPO" 4754 "$BR_B" "this session posted it before claims named their session"
+has "#4754 a claim with no session recorded, posted under another such claim: taken over" "TAKEN OVER" "$out"
+has "#4754 a claim with no session recorded, posted under another such claim: it had no name to pass on" "The branch name was not that claim's to pass on" "$out"
+
+# ---- 20. a claim says how a peer reaches its session (claude-config#4515) ----
+# The short name in the marker matches nothing ListAgents prints, so a session that needed the
+# claimant guessed a session and messaged the wrong one. A claim made with the ref ListAgents shows
+# for the claiming session (the "[aad18f]" of its "This session is" line) carries it; one made
+# without says its session cannot be messaged, so a peer comments on the issue instead.
+REF=aad18f
+reach() { echo "$((NOW - $1)) <!-- orchestrate-reach branch=${3:-$MINE} host=$2 ref=$4 -->"; }
+
+# 20a. With a ref: the comment says which ListAgents row to message, and a hidden line carries it.
+new_case
+run claim "$REPO" 4515 "$MINE" "$REF"
+is "#4515 a claim with a ref: exit 0" 0 "$code"
+body="$(cat "$FAKE/posted.1" 2>/dev/null)"
+has "#4515 a claim with a ref names the ListAgents row to message" "message the session ListAgents shows with the ref \`[$REF]\`" "$body"
+has "#4515 a claim with a ref says another Mac lists that row only under Remote Control" "elsewhere it is listed only while the session is on Remote Control" "$body"
+has "#4515 a claim with a ref says which Mac lists it to every session" "Sessions on the personal MacBook see it listed" "$body"
+has "#4515 a claim with a ref says what to do when no row carries it" "Where no row carries that ref, comment on this issue instead." "$body"
+has "#4515 a claim with a ref carries it in a hidden line beside the claim" "<!-- orchestrate-reach branch=$MINE host=$THIS_MAC,session=$SID ref=$REF -->" "$body"
+is "#4515 the claim marker is still the six words every earlier version reads" 1 \
+  "$(awk 'NF == 5 && $1 == "<!--" && $2 == "orchestrate-claim" && $3 ~ /^branch=/ && $4 ~ /^host=/ && $5 == "-->"' "$FAKE/posted.1" 2>/dev/null | wc -l | tr -d ' ')"
+# Every earlier version reads a seven word marker only when its second word is takeover or
+# renewed, so the reach line is passed over there and changes nothing an earlier version decides.
+is "#4515 the reach line is seven words, a shape no earlier version takes for a claim, release, renewal or take over" 1 \
+  "$(awk 'NF == 6 && $1 == "<!--" && $2 == "orchestrate-reach" && $6 == "-->"' "$FAKE/posted.1" 2>/dev/null | wc -l | tr -d ' ')"
+is "#4515 the first line a person reads is unchanged by the ref" \
+  "Claimed for building by an orchestrating session on the personal MacBook at 11:25 AM ET on 2026-11-19, on branch \`$MINE\`. Another session should not start on this issue while the claim stands. If the work is dropped or handed back unfinished, a release is posted here; a claim with no release stops counting after 24 hours." \
+  "$(sed -n 1p "$FAKE/posted.1" 2>/dev/null)"
+
+# 20b. Without a ref: the comment says plainly that its session cannot be messaged.
+new_case
+run claim "$REPO" 4515 "$MINE"
+is "#4515 a claim with no ref: exit 0" 0 "$code"
+body="$(cat "$FAKE/posted.1" 2>/dev/null)"
+has "#4515 a claim with no ref says its session cannot be messaged, and to comment instead" "This claim carries no ListAgents ref, so the session holding it cannot be found to message: to reach it, comment on this issue." "$body"
+lacks "#4515 a claim with no ref carries no reach line" "orchestrate-reach" "$body"
+
+# 20c. A ref that is not a ListAgents ref is refused before anything is read or posted: only hex
+# digits go into the public comment, never a session's title or name.
+for bad_ref in "Project notes/ops" "AAD18F" "aad18f extra" "[aad18f]" "abc" "aad18faad18faad18f"; do
+  new_case
+  run claim "$REPO" 4515 "$MINE" "$bad_ref"
+  is "#4515 a ref that is not one ('$bad_ref'): exit 2" 2 "$code"
+  is "#4515 a ref that is not one ('$bad_ref'): nothing posted" 0 "$(posted_count)"
+  has "#4515 a ref that is not one ('$bad_ref'): says what a ref is" "is not a ListAgents ref" "$out"
+done
+
+# 20d. A peer held by a claim that carries a ref is told which row to message.
+new_case
+{ theirs 3600 claim; reach 3600 "$THIS_MAC,session=$OSID" "$MINE" "$REF"; } >"$FAKE/markers"
+run claim "$REPO" 4515 "$MINE"
+is "#4515 held by a claim with a ref: exit 1" 1 "$code"
+has "#4515 held by a claim with a ref: names the row to message" "to reach its session, message the session ListAgents shows with the ref [$REF]" "$out"
+# The same from the other Mac's claim, read by check.
+new_case
+{ marker 3600 claim "$MINE" "Dans-MacBook-Pro,session=$OSID"; reach 3600 "Dans-MacBook-Pro,session=$OSID" "$MINE" "$REF"; } >"$FAKE/markers"
+run check "$REPO" 4515 "$MINE"
+is "#4515 the other Mac's claim with a ref: exit 1" 1 "$code"
+has "#4515 the other Mac's claim with a ref: names the row and Remote Control" "message the session ListAgents shows with the ref [$REF], listed on this Mac only while it is on Remote Control" "$out"
+
+# 20e. Claims made before refs, or without one, still hold and say to comment on the issue.
+for fixture in theirs unnamed other_mac; do
+  new_case
+  case "$fixture" in
+    theirs) theirs 3600 claim >"$FAKE/markers" ;;
+    unnamed) unnamed 3600 claim "$MINE" Dans-MacBook-Pro >"$FAKE/markers" ;;
+    other_mac) marker 3600 claim "$MINE" "Dans-MacBook-Pro,session=$OSID" >"$FAKE/markers" ;;
+  esac
+  run claim "$REPO" 4515 "$MINE"
+  is "#4515 held by a claim with no ref ($fixture): exit 1" 1 "$code"
+  has "#4515 held by a claim with no ref ($fixture): says to comment on the issue" "it carries no ListAgents ref, so its session cannot be messaged: comment on the issue to reach it" "$out"
+done
+
+# 20f. A ref belongs to the claim it was posted with: a claim the session released and posted again
+# without one carries none, and a reach line naming another session gives this claim nothing.
+new_case
+{
+  theirs 7200 claim; reach 7200 "$THIS_MAC,session=$OSID" "$MINE" "$REF"
+  theirs 5400 release
+  theirs 3600 claim
+} >"$FAKE/markers"
+run claim "$REPO" 4515 "$MINE"
+is "#4515 a claim posted again without its ref: exit 1" 1 "$code"
+lacks "#4515 a claim posted again without its ref: the released claim's ref is not shown" "[$REF]" "$out"
+has "#4515 a claim posted again without its ref: says to comment on the issue" "comment on the issue to reach it" "$out"
+new_case
+{ theirs 3600 claim; reach 3600 "$THIS_MAC,session=$SID" "$MINE" "$REF"; } >"$FAKE/markers"
+run claim "$REPO" 4515 "$MINE"
+lacks "#4515 a reach line naming another session gives the claim no ref" "[$REF]" "$out"
+
+# ---- 21. GitHub's update of a branch from the default branch is not the branch's own work (claude-config#5110) ----
+# The take over and the age on a hold line read one thing, the branch's last own work: its newest
+# commit that is not GitHub's merge of the default branch into it, and its latest push that added
+# more than such merges. Only a merge GitHub itself committed is passed over; one made on a Mac
+# counts as work, clean or not. A merge the merge helper has GitHub make to bring a pull request
+# up to date must not shut the take over out.
+OWN=c1c1; MERGE=e1e1; BASE=d1d1
+# updated_branch <branch> <merge age> <own commit age> [<what the push stood on>]: the branch's
+# newest commit is GitHub's merge of the default branch's commit BASE over its own commit OWN,
+# pushed when it was made on top of what was there (OWN unless named), which the branch was
+# created at.
+updated_branch() {
+  local before="${4:-$OWN}"
+  echo "$1 $((NOW - $2)) $MERGE $OWN $BASE" >"$FAKE/commits"
+  echo "$((NOW - $3)) c0c0" >"$FAKE/commit.$OWN"
+  echo "$MERGE" >"$FAKE/github_made"
+  echo "$BASE" >"$FAKE/in_base"
+  {
+    echo "$1 $((NOW - $2)) push $before $MERGE"
+    echo "$1 $((NOW - 6 * 86400)) branch_creation 0000 $before"
+  } >"$FAKE/pushes"
+}
+updated_4036() { # updated_4036 <merge age> <own commit age> [<what the push stood on>]
+  staged_4036 "$(theirs $((25 * 3600)) claim "$LAPSED")"
+  updated_branch "$LAPSED" "$@"
+}
+calls_to() { grep -c -- "$1" "$FAKE/calls" || true; } # calls_to <pattern>: how many gh calls match
+UPDATE_WORDS="GitHub's update of the branch from the default branch"
+
+# 21a. The newest commit and the newest push are GitHub's merge, made inside the window over an
+# own commit from before it. The claim is taken over, and every comment says what was left out.
+updated_4036 1800 $((5 * 86400))
+run takeover "$REPO" 4036 "$LAPSED" "$WHY"
+is "#5110 the newest commit and push are GitHub's merge of the default branch over an old own commit: exit 0" 0 "$code"
+has "#5110 the newest commit and push are GitHub's merge of the default branch over an old own commit: taken over" "TAKEN OVER:" "$out"
+has "#5110 the take over says which push and commit it left out" "no push or commit in that time, other than $UPDATE_WORDS" "$out"
+is "#5110 the take over of an updated branch: one comment on the issue" 1 "$(posted_count)"
+has "#5110 the take over's comment says which push it left out" "no push in that time, other than $UPDATE_WORDS" "$(cat "$FAKE/posted.1" 2>/dev/null)"
+has "#5110 the take over's note on the pull request says which push it left out" "no push in that time, other than $UPDATE_WORDS" "$(cat "$FAKE/pr_posted.1" 2>/dev/null)"
+# A branch with no such merge is described as it always was.
+staged_4036 "$(theirs $((25 * 3600)) claim "$LAPSED")"
+run takeover "$REPO" 4036 "$LAPSED" "$WHY"
+lacks "#5110 a take over that left nothing out never says it did" "other than" "$out$(cat "$FAKE/posted.1" "$FAKE/pr_posted.1" 2>/dev/null)"
+
+# The day's own case, from what GitHub's API answered about it (recorded 2026-12-13, cut down to the
+# fields read and a few beside them, the own commit's committer replaced): the branch of #4597,
+# whose newest commit 9b0ed1366 is GitHub's merge of main, pushed at 6:46 PM ET on Dec 13, over
+# the own commit 95a143316 of Dec 8.
+RECORDED="$DIR/fixtures/own-work"
+LIVE=fix/4597-wrapper-forms-every-gate
+LIVE_NOW=1797209174 # an hour after that merge
+live_4597() { # the claim on #4597 as it stood: posted on Dec 7, never renewed, its pull request open
+  new_case
+  echo "$((LIVE_NOW - 6 * 86400)) <!-- orchestrate-claim branch=$LIVE host=$THIS_MAC,session=$OSID -->" >"$FAKE/markers"
+  pr_row 4668 "$LIVE" "Read every wrapper form at every gate" "Closes #4597" >"$FAKE/prs"
+  printf 'main\n%s\n' "$LIVE" >"$FAKE/branches"
+  cp "$RECORDED/branch.json" "$FAKE/raw_branch.json"
+  cp "$RECORDED/commit-under-the-merge.json" "$FAKE/raw_commit.95a143316efd2e635752d3798cc76540d222e095.json"
+  cp "$RECORDED/compare-merged-commit.json" "$FAKE/raw_compare.86c9a1f607a229d40e0b4bdef11809a4b180c29d.json"
+  cp "$RECORDED/activity.json" "$FAKE/raw_activity.json"
+}
+live_4597
+NOW_OVERRIDE="$LIVE_NOW" run takeover "$REPO" 4597 "$LIVE" "$WHY"
+is "#5110 the branch of #4597 as GitHub recorded it, an hour after its merge of main: exit 0" 0 "$code"
+has "#5110 the branch of #4597 as GitHub recorded it, an hour after its merge of main: taken over" "TAKEN OVER:" "$out"
+has "#5110 the branch of #4597 as GitHub recorded it: says what it left out" "other than $UPDATE_WORDS" "$out"
+# The same answers with that merge committed on a Mac: it is work, an hour old.
+live_4597
+jq '.commit.commit.committer.name = "A Builder" | .commit.commit.committer.email = "builder@example.com" | .commit.commit.verification = {verified: false, reason: "unsigned"}' \
+  "$RECORDED/branch.json" >"$FAKE/raw_branch.json"
+NOW_OVERRIDE="$LIVE_NOW" run takeover "$REPO" 4597 "$LIVE" "$WHY"
+is "#5110 the branch of #4597 had its merge of main been made on a Mac: exit 1" 1 "$code"
+has "#5110 the branch of #4597 had its merge of main been made on a Mac: the merge is the last commit" "its last commit 60 minutes ago" "$out"
+has "#5110 the branch of #4597 had its merge of main been made on a Mac: its push counts" "its last push 60 minutes ago" "$out"
+# On a hold line the recorded branch gives the own commit's age.
+new_case
+echo "$LIVE" >"$FAKE/branches"
+cp "$RECORDED/branch.json" "$FAKE/raw_branch.json"
+cp "$RECORDED/commit-under-the-merge.json" "$FAKE/raw_commit.95a143316efd2e635752d3798cc76540d222e095.json"
+cp "$RECORDED/compare-merged-commit.json" "$FAKE/raw_compare.86c9a1f607a229d40e0b4bdef11809a4b180c29d.json"
+NOW_OVERRIDE="$LIVE_NOW" run check "$REPO" 4597 fix/4597-another-try
+has "#5110 the branch of #4597 as GitHub recorded it, on a hold line: the own commit's age and the merge's" \
+  "remote branch: $LIVE, last commit 5 days ago ($UPDATE_WORDS, 60 minutes ago, is not counted)" "$out"
+
+# Two such merges, one on the other, each pushed alone, and then both in one push.
+two_merges_4036() { # two_merges_4036 <what the newest push stood on>
+  updated_4036 $((3 * 3600)) $((5 * 86400))
+  echo "$LAPSED $((NOW - 600)) e2e2 $MERGE d2d2" >"$FAKE/commits"
+  echo "$((NOW - 3 * 3600)) $OWN $BASE" >"$FAKE/commit.$MERGE"
+  echo "e2e2" >>"$FAKE/github_made"
+  echo "d2d2" >>"$FAKE/in_base"
+  echo "$LAPSED $((NOW - 600)) push $1 e2e2" >>"$FAKE/pushes"
+}
+two_merges_4036 "$MERGE"
+run takeover "$REPO" 4036 "$LAPSED" "$WHY"
+is "#5110 two of GitHub's merges of the default branch, each pushed alone, over an old own commit: exit 0" 0 "$code"
+two_merges_4036 "$OWN"
+run takeover "$REPO" 4036 "$LAPSED" "$WHY"
+is "#5110 a push that added two of GitHub's merges of the default branch and nothing else: exit 0" 0 "$code"
+# The same two merges over an own commit made inside the window: the commit under both is read.
+two_merges_4036 "$MERGE"
+echo "$((NOW - 3 * 3600)) c0c0" >"$FAKE/commit.$OWN"
+run takeover "$REPO" 4036 "$LAPSED" "$WHY"
+is "#5110 two of GitHub's merges over an own commit 3 hours ago: exit 1" 1 "$code"
+has "#5110 two of GitHub's merges over an own commit 3 hours ago: names the own commit" "its last commit 3 hours ago" "$out"
+# GitHub's merge over a merge of the default branch made on a Mac inside the window: the walk
+# stops there.
+two_merges_4036 "$MERGE"
+echo "e2e2" >"$FAKE/github_made"
+run takeover "$REPO" 4036 "$LAPSED" "$WHY"
+is "#5110 GitHub's merge over a merge made on a Mac 3 hours ago: exit 1" 1 "$code"
+has "#5110 GitHub's merge over a merge made on a Mac 3 hours ago: the Mac's merge is the last commit" "its last commit 3 hours ago" "$out"
+
+# 21b. Own work inside the window still refuses, under a merge or not.
+updated_4036 1800 $((3 * 3600)) c0c0
+run takeover "$REPO" 4036 "$LAPSED" "$WHY"
+is "#5110 an own commit 3 hours ago under GitHub's merge: exit 1" 1 "$code"
+has "#5110 an own commit 3 hours ago under GitHub's merge: not taken over" "TAKE OVER REFUSED:" "$out"
+has "#5110 an own commit 3 hours ago under GitHub's merge: the commit it names is the own one" "its last commit 3 hours ago" "$out"
+has "#5110 an own commit 3 hours ago under GitHub's merge: the push that carried it counts" "its last push 30 minutes ago" "$out"
+is "#5110 an own commit 3 hours ago under GitHub's merge: nothing posted" 0 "$(posted_count)"
+# An own commit made days ago and first pushed with the merge: the push added more than the merge.
+updated_4036 1800 $((5 * 86400)) c0c0
+run takeover "$REPO" 4036 "$LAPSED" "$WHY"
+is "#5110 an old own commit first pushed with the merge 30 minutes ago: exit 1" 1 "$code"
+has "#5110 an old own commit first pushed with the merge 30 minutes ago: the push counts" "the branch had its last push 30 minutes ago, inside" "$out"
+is "#5110 an old own commit first pushed with the merge 30 minutes ago: nothing posted" 0 "$(posted_count)"
+# A forced push is never left out, whatever it left at the head.
+updated_4036 1800 $((5 * 86400))
+{
+  echo "$LAPSED $((NOW - 1800)) force_push $OWN $MERGE"
+  echo "$LAPSED $((NOW - 6 * 86400)) branch_creation 0000 $OWN"
+} >"$FAKE/pushes"
+run takeover "$REPO" 4036 "$LAPSED" "$WHY"
+is "#5110 a forced push that left the merge at the head: exit 1" 1 "$code"
+has "#5110 a forced push that left the merge at the head: the push counts" "its last push 30 minutes ago" "$out"
+# Nor is the push that created the branch at such a merge.
+updated_4036 1800 $((5 * 86400))
+echo "$LAPSED $((NOW - 1800)) branch_creation 0000 $MERGE" >"$FAKE/pushes"
+run takeover "$REPO" 4036 "$LAPSED" "$WHY"
+is "#5110 a branch created 30 minutes ago at the merge: exit 1" 1 "$code"
+# What GitHub records on a branch that is not a push (a pull request merged into it) is not one.
+updated_4036 1800 $((5 * 86400))
+echo "$LAPSED $((NOW - 900)) pr_merge $MERGE $MERGE" >>"$FAKE/pushes"
+run takeover "$REPO" 4036 "$LAPSED" "$WHY"
+is "#5110 an entry in the branch's record that is no push, 15 minutes ago: exit 0" 0 "$code"
+
+# 21c. Every other merge is the branch's work.
+# A merge of the default branch made on a Mac, clean or not, and it costs no read to say so.
+updated_4036 1800 $((5 * 86400))
+: >"$FAKE/github_made"
+run takeover "$REPO" 4036 "$LAPSED" "$WHY"
+is "#5110 a merge of the default branch made on a Mac: exit 1" 1 "$code"
+has "#5110 a merge of the default branch made on a Mac: not taken over" "TAKE OVER REFUSED:" "$out"
+has "#5110 a merge of the default branch made on a Mac: the merge is the last commit" "its last commit 30 minutes ago" "$out"
+has "#5110 a merge of the default branch made on a Mac: its push counts" "its last push 30 minutes ago" "$out"
+is "#5110 a merge of the default branch made on a Mac: nothing posted" 0 "$(posted_count)"
+is "#5110 a merge of the default branch made on a Mac: no read past the branch's newest commit" "0 0" "$(calls_to '/compare/') $(calls_to '/git/commits/')"
+# A committer that only says it is GitHub: each of the name, the address and the signature is needed.
+for who in "GitHub|noreply@github.com|false" "GitHub|builder@example.com|true" "A Builder|noreply@github.com|true" "A Builder|builder@example.com|true"; do
+  updated_4036 1800 $((5 * 86400))
+  echo "$who" >"$FAKE/committer.$MERGE"
+  run takeover "$REPO" 4036 "$LAPSED" "$WHY"
+  is "#5110 a merge whose committer, address and signature are $who: exit 1" 1 "$code"
+  has "#5110 a merge whose committer, address and signature are $who: the merge is the last commit" "its last commit 30 minutes ago" "$out"
+done
+# What GitHub merged in is not in the default branch: another branch's work, a pull request merged into this one.
+updated_4036 1800 $((5 * 86400))
+: >"$FAKE/in_base"
+run takeover "$REPO" 4036 "$LAPSED" "$WHY"
+is "#5110 GitHub's merge of a commit the default branch does not hold: exit 1" 1 "$code"
+has "#5110 GitHub's merge of a commit the default branch does not hold: the merge is the last commit" "its last commit 30 minutes ago" "$out"
+# It has three parents.
+updated_4036 1800 $((5 * 86400))
+echo "$LAPSED $((NOW - 1800)) $MERGE $OWN $BASE f1f1" >"$FAKE/commits"
+run takeover "$REPO" 4036 "$LAPSED" "$WHY"
+is "#5110 a merge with three parents: exit 1" 1 "$code"
+# No more than 10 merges are passed over: the eleventh from the head counts as the branch's work.
+stacked_4036() { # stacked_4036 <merges>: that many of GitHub's merges of the default branch, one on the other, 30 minutes old
+  local i below
+  staged_4036 "$(theirs $((25 * 3600)) claim "$LAPSED")"
+  : >"$FAKE/in_base"; : >"$FAKE/github_made"
+  below="$OWN"
+  for i in $(seq 1 "$1"); do
+    echo "$((NOW - 1800)) $below ba$i" >"$FAKE/commit.ee$i"
+    echo "ba$i" >>"$FAKE/in_base"
+    echo "ee$i" >>"$FAKE/github_made"
+    below="ee$i"
+  done
+  echo "$LAPSED $((NOW - 1800)) ee$1 $(cut -d ' ' -f 2- "$FAKE/commit.ee$1")" >"$FAKE/commits"
+  echo "$((NOW - 5 * 86400)) c0c0" >"$FAKE/commit.$OWN"
+  {
+    echo "$LAPSED $((NOW - 1800)) push $OWN ee$1"
+    echo "$LAPSED $((NOW - 6 * 86400)) branch_creation 0000 $OWN"
+  } >"$FAKE/pushes"
+}
+stacked_4036 10
+run takeover "$REPO" 4036 "$LAPSED" "$WHY"
+is "#5110 ten of GitHub's merges of the default branch over an old own commit: exit 0" 0 "$code"
+stacked_4036 11
+run takeover "$REPO" 4036 "$LAPSED" "$WHY"
+is "#5110 eleven of GitHub's merges of the default branch over an old own commit: exit 1" 1 "$code"
+has "#5110 eleven of GitHub's merges of the default branch over an old own commit: the eleventh is the last commit" "its last commit 30 minutes ago" "$out"
+
+# 21d. A read that fails is no answer: nothing is taken over.
+updated_4036 1800 $((5 * 86400))
+: >"$FAKE/fail_compare"
+run takeover "$REPO" 4036 "$LAPSED" "$WHY"
+is "#5110 whether the merged commit is in the default branch cannot be read: exit 2" 2 "$code"
+has "#5110 whether the merged commit is in the default branch cannot be read: says it could not take over" "COULD NOT TAKE OVER" "$out"
+is "#5110 whether the merged commit is in the default branch cannot be read: nothing posted" 0 "$(posted_count)"
+# The commit under the merge is not found, which is not the branch being gone.
+updated_4036 1800 $((5 * 86400))
+rm -f "$FAKE/commit.$OWN"
+run takeover "$REPO" 4036 "$LAPSED" "$WHY"
+is "#5110 the commit under the merge cannot be read: exit 2" 2 "$code"
+has "#5110 the commit under the merge cannot be read: says it could not take over" "COULD NOT TAKE OVER" "$out"
+is "#5110 the commit under the merge cannot be read: nothing posted" 0 "$(posted_count)"
+updated_4036 1800 $((5 * 86400))
+echo "soon c0c0" >"$FAKE/commit.$OWN"
+run takeover "$REPO" 4036 "$LAPSED" "$WHY"
+is "#5110 the commit under the merge has no time: exit 2" 2 "$code"
+is "#5110 the commit under the merge has no time: nothing posted" 0 "$(posted_count)"
+staged_4036 "$(theirs $((25 * 3600)) claim "$LAPSED")"
+: >"$FAKE/fail_branch"
+run takeover "$REPO" 4036 "$LAPSED" "$WHY"
+is "#5110 the branch's newest commit cannot be read: exit 2" 2 "$code"
+is "#5110 the branch's newest commit cannot be read: nothing posted" 0 "$(posted_count)"
+staged_4036 "$(theirs $((25 * 3600)) claim "$LAPSED")"
+echo "$LAPSED sometime push $OWN $MERGE" >"$FAKE/pushes"
+run takeover "$REPO" 4036 "$LAPSED" "$WHY"
+is "#5110 a push with no time: exit 2" 2 "$code"
+has "#5110 a push with no time: says it could not take over" "COULD NOT TAKE OVER" "$out"
+is "#5110 a push with no time: nothing posted" 0 "$(posted_count)"
+
+# 21e. The age on a hold line is the own commit's, and it says what it left out.
+new_case
+echo "fix/3317-left-behind" >"$FAKE/branches"
+updated_branch fix/3317-left-behind 1800 $((5 * 86400))
+run check "$REPO" 3317 "$MINE"
+is "#5110 a held branch whose newest commit is GitHub's merge of the default branch: exit 1" 1 "$code"
+has "#5110 a held branch whose newest commit is GitHub's merge of the default branch: the age is the own commit's" \
+  "remote branch: fix/3317-left-behind, last commit 5 days ago ($UPDATE_WORDS, 30 minutes ago, is not counted)" "$out"
+is "#5110 a held branch whose newest commit is such a merge: one more read for what it merged in" 1 "$(calls_to '/compare/')"
+is "#5110 a held branch whose newest commit is such a merge: one more read for the commit under it" 1 "$(calls_to '/git/commits/')"
+new_case
+printf '4100\tfix/steps-pane\tFix the pane\tCloses #3317\n' >"$FAKE/prs"
+updated_branch fix/steps-pane 1800 $((5 * 86400))
+run check "$REPO" 3317 "$MINE"
+has "#5110 a held pull request whose newest commit is GitHub's merge of the default branch: the age is the own commit's" \
+  "pull request: #4100 (fix/steps-pane) Fix the pane, last commit 5 days ago ($UPDATE_WORDS, 30 minutes ago, is not counted)" "$out"
+# A pull request and its own branch both hold, on two lines: the branch is read once for the two.
+new_case
+printf '4100\tfix/3317-left-behind\tFix the pane\tCloses #3317\n' >"$FAKE/prs"
+echo "fix/3317-left-behind" >"$FAKE/branches"
+updated_branch fix/3317-left-behind 1800 $((5 * 86400))
+run check "$REPO" 3317 "$MINE"
+has "#5110 a pull request and its branch both hold: the pull request's line gives the age" "pull request: #4100 (fix/3317-left-behind) Fix the pane, last commit 5 days ago ($UPDATE_WORDS" "$out"
+has "#5110 a pull request and its branch both hold: the branch's line gives the age" "remote branch: fix/3317-left-behind, last commit 5 days ago ($UPDATE_WORDS" "$out"
+is "#5110 a pull request and its branch both hold: the branch's newest commit is read once" 1 "$(calls_to '/branches/fix/3317-left-behind')"
+is "#5110 a pull request and its branch both hold: what it merged in and the commit under it are read once" "1 1" "$(calls_to '/compare/') $(calls_to '/git/commits/')"
+# A merge made on a Mac is the last commit, and nothing is said to be left out.
+new_case
+echo "fix/3317-left-behind" >"$FAKE/branches"
+updated_branch fix/3317-left-behind 1800 $((5 * 86400))
+: >"$FAKE/github_made"
+run check "$REPO" 3317 "$MINE"
+has "#5110 a held branch whose newest commit is a merge made on a Mac: the age is the merge's" "remote branch: fix/3317-left-behind, last commit 30 minutes ago" "$out"
+lacks "#5110 a held branch whose newest commit is a merge made on a Mac: nothing left out" "is not counted" "$out"
+# The merge cannot be judged: still held, and the time is unknown, never the merge's or the own commit's.
+new_case
+echo "fix/3317-left-behind" >"$FAKE/branches"
+updated_branch fix/3317-left-behind 1800 $((5 * 86400))
+: >"$FAKE/fail_compare"
+run check "$REPO" 3317 "$MINE"
+is "#5110 a held branch whose merge cannot be judged: still exit 1" 1 "$code"
+has "#5110 a held branch whose merge cannot be judged: says the time is unknown" "last commit time could not be read (gh: HTTP 502 simulated" "$out"
+lacks "#5110 a held branch whose merge cannot be judged: never the merge's age" "last commit 30 minutes ago" "$out"
+lacks "#5110 a held branch whose merge cannot be judged: never the own commit's age" "last commit 5 days ago" "$out"
+# A branch whose newest commit is its own costs the one read it always did.
+new_case
+echo "fix/3317-left-behind" >"$FAKE/branches"
+echo "fix/3317-left-behind $((NOW - 5 * 3600))" >"$FAKE/commits"
+run check "$REPO" 3317 "$MINE"
+has "#5110 a held branch whose newest commit is its own: the age as before" "remote branch: fix/3317-left-behind, last commit 5 hours ago" "$out"
+lacks "#5110 a held branch whose newest commit is its own: nothing left out" "is not counted" "$out"
+is "#5110 a held branch whose newest commit is its own: one read of the branch" 1 "$(calls_to '/branches/fix/3317-left-behind')"
+is "#5110 a held branch whose newest commit is its own: no read of a merge" "0 0" "$(calls_to '/compare/') $(calls_to '/git/commits/')"
 
 echo ""
 echo "passed: $pass, failed: $fail"

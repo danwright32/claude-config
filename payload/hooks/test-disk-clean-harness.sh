@@ -29,6 +29,13 @@ set -uo pipefail
 suite_deadline_arm || exit $?
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# The two pipes here (a process holding a file open is held at them) are made by lib/fifo-gate.sh,
+# which holds them open until the hang ceiling (lib/hang-wait.sh).
+. "$DIR/lib/hang-wait.sh" && . "$DIR/lib/fifo-gate.sh" || {
+  echo "FAIL: $(basename "$0"): lib/hang-wait.sh or lib/fifo-gate.sh could not be read, so this suite's pipes would have no keeper."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
 HARNESS="$DIR/lib/disk-clean-harness.sh"
 # The two files the harness runs, named so a check can say which one is missing.
 GUARD="$DIR/lib/disk-clean-guard.sh"
@@ -678,7 +685,7 @@ else
     "$([ "$nrc" = "$mrc" ] && [ "$mrc" = "$drc" ] && echo ok || echo "not open $nrc, missing $mrc, denied $drc")"
 
   # A real holder, waited for by the condition it signals rather than a fixed time (L290).
-  mkfifo "$L/ready" "$L/go"
+  fifo_gate_make "$L/ready" "$L/go"
   bash -c 'exec 3<"$1"; echo ready > "$2"; read -r _ < "$3"' _ "$L/file.txt" "$L/ready" "$L/go" &
   holder=$!
   exec 7<>"$L/ready" 8<>"$L/go"

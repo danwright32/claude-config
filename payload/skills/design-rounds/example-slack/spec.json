@@ -1,0 +1,35 @@
+{
+  "title": "Harbor, the nightly export alert",
+  "round": "Which wording says what to do",
+  "asks": "An invented alert, drawn as Slack shows it. Each tab is one wording of the message the code can post, built from the text it sends.",
+  "builder": "builder.js",
+  "screen": "slack",
+  "width": 1000,
+  "project": "project",
+  "variants": [
+    {
+      "key": "1",
+      "name": "Leads with what failed",
+      "why": "What failed first, then what was lost, the error as it came back, and the command to run.",
+      "message": {
+        "text": "*Nightly export failed* at the copy step of <https://example.com/runs/41|run 41>.\n• 3 files were not written\n• the queue is paused until the export is retried\n```\nexit 2: no space left on device\n  at step copy (orders.csv)\n```\nFree space on the volume, then run `retry.sh`. The steps are in <https://example.com/runbook|the runbook>."
+      }
+    },
+    {
+      "key": "2",
+      "name": "Leads with what to do",
+      "why": "The command first, for whoever is on call, then why it is needed and what it puts right.",
+      "message": {
+        "text": "*Free space on the export volume, then run* `retry.sh`.\nThe nightly export stopped at the copy step of <https://example.com/runs/41|run 41> with no space left on device.\n• 3 files were not written\n• the queue is paused until the export is retried"
+      }
+    },
+    {
+      "key": "3",
+      "name": "One line",
+      "why": "The shortest wording that still says what failed and where to look.",
+      "message": {
+        "text": "*Nightly export failed*: no space left on the export volume, 3 files not written. <https://example.com/runs/41|Open run 41>"
+      }
+    }
+  ]
+}

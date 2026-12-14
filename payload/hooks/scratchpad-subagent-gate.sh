@@ -42,12 +42,19 @@ payload="$(cat 2>/dev/null || true)"
 
 # It runs on every Bash call in every session, so the common case leaves before python starts: a
 # payload that names no agent id or no scratchpad cannot be a subagent writing into one. A payload
-# too broken to contain either is still one this gate cannot judge, and says so below.
-case "$payload" in
-  *'"agent_id"'*scratchpad*|*scratchpad*'"agent_id"'*) ;;
-  *'"agent_id"'*session-notes*|*session-notes*'"agent_id"'*) ;;
-  *'"tool_name"'*) exit 0 ;;
-esac
+# too broken to contain either is still one this gate cannot judge, and says so below. The agent id
+# and a folder, in either order, are asked as one regular expression anchored by ^.* and read byte
+# by byte, never a case pattern with a star before each: bash tries the second star again from
+# every scratchpad, so a payload naming scratchpad many times and no agent id takes time in the
+# square of its size (claude-config#4570).
+NAMES_AGENT_AND_FOLDER='^.*("agent_id".*(scratchpad|session-notes)|(scratchpad|session-notes).*"agent_id")'
+names_agent_and_folder() {   # $1 = the payload as it came
+  local LC_ALL=C
+  [[ "$1" =~ $NAMES_AGENT_AND_FOLDER ]]
+}
+if ! names_agent_and_folder "$payload"; then
+  case "$payload" in *'"tool_name"'*) exit 0 ;; esac
+fi
 
 # A call it lets through without judging says so in a systemMessage, since Claude Code discards a
 # PreToolUse hook's stderr on exit 0 (#1906). Sourced here, after the common case has left.

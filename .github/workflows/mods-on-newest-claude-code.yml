@@ -57,15 +57,23 @@ jobs:
         # test-mods-real-tree-2.sh and -3.sh, each a part of the mods (#3622), into the one
         # test-mods.log the report reads. The others, test-mods-fixtures.sh and
         # test-mods-shared-parts.sh, run on a stub, so this build changes nothing they say.
+        #
+        # The bigger is better guard's proofs run here too (#4185): real headless sessions that
+        # show its refusals reach a session. A pull request runs them only when it touches the
+        # guard, on the pinned version, so this is the one run that meets a release nobody pinned.
+        # They are asked for by name, since on main the suite would skip itself, and whatever they
+        # cannot measure fails here, since a run that proved nothing would otherwise pass. They
+        # start no model but a stand in on this runner, so they spend no tokens.
         run: |
           set +e
           bash tests/test-mods.sh > "$RUNNER_TEMP/mods-logs/test-mods.log" 2>&1; mods_rc=$?
           bash tests/test-mods-real-tree-2.sh >> "$RUNNER_TEMP/mods-logs/test-mods.log" 2>&1; part2_rc=$?
           bash tests/test-mods-real-tree-3.sh >> "$RUNNER_TEMP/mods-logs/test-mods.log" 2>&1; part3_rc=$?
           bash tests/test-mods-load-engine.sh > "$RUNNER_TEMP/mods-logs/load-engine.log" 2>&1; load_rc=$?
-          grep -E '^(FAIL: |SUITE-NOTE |SUITE-PART-UNMEASURED |SUITE-RESULT )' "$RUNNER_TEMP/mods-logs/test-mods.log" "$RUNNER_TEMP/mods-logs/load-engine.log"
-          echo "the real tree's parts exited $mods_rc, $part2_rc and $part3_rc, test-mods-load-engine.sh exited $load_rc"
-          [ "$mods_rc" -eq 0 ] && [ "$part2_rc" -eq 0 ] && [ "$part3_rc" -eq 0 ] && [ "$load_rc" -eq 0 ]
+          BIB_PROOFS_ALWAYS=1 BIB_PROOFS_MUST_MEASURE=1 bash tests/test-bigger-is-better-proofs.sh > "$RUNNER_TEMP/mods-logs/proofs.log" 2>&1; proofs_rc=$?
+          grep -E '^(FAIL: |SUITE-NOTE |SUITE-PART-UNMEASURED |SUITE-RESULT )' "$RUNNER_TEMP/mods-logs/test-mods.log" "$RUNNER_TEMP/mods-logs/load-engine.log" "$RUNNER_TEMP/mods-logs/proofs.log"
+          echo "the real tree's parts exited $mods_rc, $part2_rc and $part3_rc, test-mods-load-engine.sh exited $load_rc, test-bigger-is-better-proofs.sh exited $proofs_rc"
+          [ "$mods_rc" -eq 0 ] && [ "$part2_rc" -eq 0 ] && [ "$part3_rc" -eq 0 ] && [ "$load_rc" -eq 0 ] && [ "$proofs_rc" -eq 0 ]
 
       - name: Keep the logs for the report
         if: always()
@@ -84,9 +92,11 @@ jobs:
     # It ends in under a minute. The number is a backstop only, and sits above an hour for the same
     # check (#210) as the tests job's.
     timeout-minutes: 61
+    # actions: read for the last step alone, which lists another workflow's scheduled runs.
     permissions:
       contents: read
       issues: write
+      actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -108,3 +118,14 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/mods-logs"
           bash tools/report-mods-on-newest-claude-code.sh "$RUNNER_TEMP/mods-logs"
+
+      # The nightly run at a shifted clock cannot say it did not run, so this run, on a schedule of
+      # its own, says it for it: when the latest night shifted-clock.yml's schedule names, at least
+      # an hour before this step, did not run, it opens or comments on its one issue
+      # (tools/report-shifted-clock.sh), whatever the mods did here.
+      - name: Tell Dan when the nightly run at a shifted clock has stopped
+        if: always()
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: bash tools/report-shifted-clock.sh absent

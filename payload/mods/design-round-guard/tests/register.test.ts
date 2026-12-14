@@ -1624,6 +1624,17 @@ test('#3990: a setting that names a program for git to run is held before any wo
     ['git --config-env=core.fsmonitor=FSM status', `(--config-env core.fsmonitor) ${NAMES} from a variable (FSM) whose value the guard could not read`],
     ['git --config-env core.fsmonitor=FSM status', `(--config-env core.fsmonitor) ${NAMES} from a variable (FSM) whose value the guard could not read`],
     ['git --config-env=core.pager=PAGER lg', `(--config-env core.pager) ${NAMES} from a variable (PAGER) whose value the guard could not read`],
+    // git takes the value of --config-env or --attr-source as a word of its own, so a setting
+    // written after such a pair is still one of the command's (#4120).
+    ["FSM='git merge other-branch #' git --config-env core.fsmonitor=FSM status", `(--config-env core.fsmonitor) ${NAMES}`, GIT],
+    ["X=1 FSM='git merge other-branch #' git --config-env user.name=X --config-env core.fsmonitor=FSM status", `(--config-env core.fsmonitor) ${NAMES}`, GIT],
+    ["X=1 git --config-env user.name=X -c core.fsmonitor='git merge other-branch #' status", `(-c core.fsmonitor) ${NAMES}`, GIT],
+    ["FSM='git merge other-branch #' git --attr-source HEAD --config-env core.fsmonitor=FSM status", `(--config-env core.fsmonitor) ${NAMES}`, GIT],
+    ["FSM='git merge other-branch #' git --attr-source HEAD --config-env=core.fsmonitor=FSM status", `(--config-env core.fsmonitor) ${NAMES}`, GIT],
+    ["git --attr-source HEAD -c core.fsmonitor='git merge other-branch #' status", `(-c core.fsmonitor) ${NAMES}`, GIT],
+    // The same written in one word each, held as it was.
+    ["FSM='git merge other-branch #' git --attr-source=HEAD --config-env=core.fsmonitor=FSM status", `(--config-env core.fsmonitor) ${NAMES}`, GIT],
+    ["git --attr-source=HEAD -c core.fsmonitor='git merge other-branch #' status", `(-c core.fsmonitor) ${NAMES}`, GIT],
     ['git -c core.fsmonitor="$FSM" status', `(-c core.fsmonitor) ${NAMES}`, FILLED],
     ['git -c core.pager="$PAGER" log', `(-c core.pager) ${NAMES}`, FILLED],
     ['git -c core.editor="$(echo git merge other-branch)" commit --allow-empty', `(-c core.editor) ${NAMES}`, FILLED],
@@ -6556,6 +6567,85 @@ test('#3416: a function of the script that hands on what it was handed, or that 
   expect(w.files[KEYS]).toBe(KEYS_TEXT)
 })
 
+// #3461: the reading that says which helpers stand at the top of a script writes a probe into its
+// text at every place a definition, a read in command or an assignment is typed (rules.ts
+// withoutOwnCalls). Written where it changed how the rest was read, it made a helper typed inside a
+// function, which the shell defines only when that function is called, read as standing at the top,
+// and the call below it, a run of a program named run, ran unasked.
+test('#3461: a script whose text a probe would change is held where the helper it calls stands inside a function, and runs as before where it stands at the top', withKit, async ($, on) => {
+  const NESTED = 'wrap () {\n  true\n  run() { true; }\n}\nrun /w/slate/app/page.tsx\n'
+  const TOP = 'run() { true; }\nrun /w/slate/app/page.tsx\n'
+  const LOAD = `load () {\n  true\n  . ${NOTES}/lib.sh\n}\nlib_note /w/slate/app/page.tsx\n`
+  const held: Record<string, string> = {
+    // The brace written in ends the heredoc, and its body is read as commands.
+    'brace-heredoc.sh': `cat <<'}'\nb() { c; }; }\n}\n${NESTED}`,
+    // The newline written in starts the heredoc's body there, and the `if` after it is read as text.
+    'heredoc-line.sh': 'cat <<EOF; b() { :; }; if false; then\nbody\nEOF\n  run() { true; }\nfi\nrun /w/slate/app/page.tsx\n',
+    // The words after an escaped separator read as a command of their own, a read in at the top.
+    'escaped.sh': `echo \\; . ${NOTES}/lib.sh\n${LOAD}`,
+    // A closing word the reader takes for a group's end closes the group the reading wrote around the script.
+    'expansion.sh': `x=\${y%;}\n${NESTED}`,
+    'replacement.sh': `echo \${list//;/ . y; fi }\n${LOAD}`,
+    'brackets.sh': `[[ $a == x ||\n  fi == $a ]]\n${NESTED}`,
+    'array.sh': `arr=(\nfunction b {\n}\n}\n)\n${NESTED}`,
+    'arithmetic.sh': `((\nb() { c; }; }\n)) || true\n${NESTED}`,
+    // The controls, held before as now: nothing above the function, and a probe in a quote.
+    'nested.sh': NESTED,
+    'quoted.sh': `x="one\nb() { c; }; }\n"\n${NESTED}`,
+  }
+  const cleared: Record<string, string> = {
+    'top.sh': TOP,
+    'quoted-top.sh': `x="one\nb() { c; }; }\n"\n${TOP}`,
+    'fixture-top.sh': `cat > "$T/g.sh" <<'EOF'\nb() { c; }\n. lib.sh\nEOF\n${TOP}`,
+    'reads-top.sh': `. ${NOTES}/lib.sh\nlib_note /w/slate/app/page.tsx\n`,
+  }
+  const scripts = { ...held, ...cleared, 'lib.sh': 'lib_note() { echo "$1"; }\n' }
+  const w = world($, on, { files: { ...WITH_SCRATCH, ...Object.fromEntries(Object.entries(scripts).map(([name, text]) => [`${NOTES}/${name}`, text])) } })
+  const sh = (command: string) => call($, { tool: 'Bash', command })
+  const notHeld: string[] = []
+  for (const name of Object.keys(held)) if (!refusalOf(await sh(`bash ${NOTES}/${name}`)).includes(SKIP_QUESTION)) notHeld.push(name)
+  expect(notHeld).toEqual([])
+  expect(w.ran).toEqual([])
+  const notCleared: string[] = []
+  for (const name of Object.keys(cleared)) if (refusalOf(await sh(`bash ${NOTES}/${name}`)) !== '') notCleared.push(name)
+  expect(notCleared).toEqual([])
+  expect(w.ran.length).toBe(Object.keys(cleared).length)
+})
+
+// #3460: a trap whose text the shell fills in (`trap "$LATER" DEBUG`) runs text nobody can read
+// before then, and that text can define the helper's name again before the call. Measured in bash
+// and zsh on 2026-11-23: with LATER holding a second definition of run, the call below ran that
+// definition on DEBUG and on ERR, set before the helper's definition or after it. Until this, the
+// call was read as the helper's typed body and ran unasked. A trap whose text is typed is read as
+// the commands it runs, as it was: held where they define the name again, let be where they do not.
+test('#3460: a trap whose text the shell fills in holds a call of a helper the script defines, on any signal, set before the definition or after', withKit, async ($, on) => {
+  const RUN = 'run() { true; }\n'
+  const CALL = 'run /w/slate/app/page.tsx\n'
+  const SIGNALS = ['DEBUG', 'ERR', 'RETURN', 'EXIT']
+  const scripts: Record<string, string> = {
+    ...Object.fromEntries(SIGNALS.flatMap(sig => [[`before-${sig}.sh`, `trap "$LATER" ${sig}\n${RUN}${CALL}`], [`after-${sig}.sh`, `${RUN}trap "$LATER" ${sig}\n${CALL}`]])),
+    // Typed: its text is read. One that defines the name again was held already and still is.
+    'typed-defines.sh': `trap 'run() { mystery "$@"; }' DEBUG\n${RUN}${CALL}`,
+    // Typed, and harmless: runs as before.
+    'typed.sh': `T=$(mktemp -d)\ntrap 'rm -rf "$T"' EXIT\n${RUN}${CALL}`,
+    'reset.sh': `trap - DEBUG\ntrap '' INT\n${RUN}${CALL}`,
+  }
+  const w = world($, on, { files: { ...WITH_SCRATCH, ...Object.fromEntries(Object.entries(scripts).map(([name, text]) => [`${NOTES}/${name}`, text])) } })
+  const sh = (command: string) => call($, { tool: 'Bash', command })
+  const cleared = [`bash ${NOTES}/typed.sh`, `bash ${NOTES}/reset.sh`]
+  for (const command of cleared) expect({ command, why: refusalOf(await sh(command)) }).toEqual({ command, why: '' })
+  expect(w.ran.length).toBe(cleared.length)
+  // Every case is run, and each one that ran unasked is named, so one wrong case does not hide the rest.
+  const unasked: string[] = []
+  for (const name of [...SIGNALS.flatMap(sig => [`before-${sig}`, `after-${sig}`]), 'typed-defines']) {
+    if (!refusalOf(await sh(`bash ${NOTES}/${name}.sh`)).includes(SKIP_QUESTION)) unasked.push(name)
+  }
+  expect(unasked).toEqual([])
+  expect(w.ran.length).toBe(cleared.length)
+  // Said as any other call of a program the reader does not know is.
+  expect(refusalOf(await sh(`bash ${NOTES}/before-DEBUG.sh`))).toContain(`The design round guard judged app/page.tsx, which ${NOTES}/before-DEBUG.sh hands run, as a write of that file: run is a program the mods do not know`)
+})
+
 // #3602: on 2026-11-24 and 2026-11-25 the guard refused nine plain runs of four of this
 // repository's suites, each for a command the suite hands one of its own helpers as text, to be
 // judged by the gate under test and never run. Every one holds a `$(` the shell hands on as written
@@ -7519,7 +7609,7 @@ function buildScreen(variant) {
 JS
   printf '{"open": {"Tue": 42, "Wed": 17}}\n' > "$CH/fixture.json"
   cat > "$CH/settled.json" <<'JSON'
-{"title": "Chain", "builder": "builder.js", "fixture": "fixture.json",
+{"title": "Chain", "howFar": {"none": "A fixture design, with no further direction to take it in"}, "builder": "builder.js", "fixture": "fixture.json",
  "chrome": {"captured": "chrome.html", "from": "the fixture app, 2026-10-19", "slot": "#main", "width": 600},
  "frames": [{"id": "f1", "title": "Tuesday", "width": 600, "height": 200, "variant": {"day": "Tue"}},
             {"id": "f2", "title": "Wednesday", "width": 600, "height": 200, "variant": {"day": "Wed"}}],
@@ -7601,7 +7691,7 @@ function buildScreen(variant) {
 JS
   printf '{"open": {"Tue": 42, "Wed": 17}}\n' > "$MC/fixture.json"
   cat > "$MC/settled.json" <<'JSON'
-{"title": "Lead validation", "builder": "builder.js", "fixture": "fixture.json",
+{"title": "Lead validation", "howFar": {"none": "A fixture design, with no further direction to take it in"}, "builder": "builder.js", "fixture": "fixture.json",
  "chromes": [{"name": "edit", "captured": "edit.html", "from": "the fixture app, edit mode, 2026-10-22", "slot": "#main", "width": 600},
              {"name": "view", "captured": "view.html", "from": "the fixture app, view mode, 2026-10-22", "slot": "#card", "width": 600}],
  "frames": [{"id": "f1", "title": "The panel, editing", "chrome": "edit", "width": 600, "height": 200, "variant": {"day": "Tue"}},

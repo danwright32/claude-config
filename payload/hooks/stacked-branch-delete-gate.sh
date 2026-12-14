@@ -153,6 +153,10 @@ record_context() {   # $1 = record index
       # gh asks another host altogether; the pull requests on github.com say nothing about it.
       GH_HOST=*) [ "${line#GH_HOST=}" = github.com ] || rec_unread="$line" ;;
       GH_REPO=*) rec_repo_env="${line#GH_REPO=}" ;;
+      # Added to with +=, each holds the session's value with the addition after it, which is not
+      # read here: unread, and the repository as the value the shell would work out.
+      GH_TOKEN+=*|GITHUB_TOKEN+=*|GH_HOST+=*) rec_unread="$line" ;;
+      GH_REPO+=*) rec_repo_env="\${GH_REPO}${line#GH_REPO+=}" ;;
     esac
   done <<< "${PS__R_ASSIGNS[$i]}"
   # gh reads GH_TOKEN first, then GITHUB_TOKEN.

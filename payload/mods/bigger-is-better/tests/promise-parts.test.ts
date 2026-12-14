@@ -1,6 +1,6 @@
 import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { PARTS_MAX, PARTS_SCHEMA, PART_TEXT_MAX, partsFaults, readParts, uncovered, verdictFrom } from '../hooks/promise-parts.ts'
+import { PARTS_MAX, PARTS_SCHEMA, PART_TEXT_MAX, partsFaults, readParts, unquoted, verdictFrom } from '../hooks/promise-parts.ts'
 
 // How a result is judged against its promise with no question to Dan. Invented throughout: a
 // report page and a nightly check in a made up shop repository. The promises take the shapes
@@ -73,18 +73,18 @@ test('a quote that is not words of the promise in the order it wrote them is ref
 
 test('the words between two parts may be left out: a, an, the, and, or, but, and nothing else', () => {
   const three = { text: 'The check and the report agree on every field, queue filters included, and each alert names its rule' }
-  expect(uncovered(three.text, ['The check and the report agree on every field', 'queue filters included', 'each alert names its rule'])).toEqual([])
+  expect(unquoted(three.text, ['The check and the report agree on every field', 'queue filters included', 'each alert names its rule'])).toEqual([])
   expect(verdictFrom(three, undefined, [met('check and the report agree on every field'), met('queue filters included'), met('each alert names its rule')])).toMatchObject({ verdict: 'met' })
-  expect(uncovered(three.text, ['The check and the report agree on every field', 'each alert names its rule'])).toEqual(['queue', 'filters', 'included'])
-  expect(uncovered('the page loads fast, then it stays fast', ['the page loads fast', 'it stays fast'])).toEqual(['then'])
-  expect(uncovered('a or b but not c', ['b', 'c'])).toEqual(['not'])
+  expect(unquoted(three.text, ['The check and the report agree on every field', 'each alert names its rule'])).toEqual(['queue', 'filters', 'included'])
+  expect(unquoted('the page loads fast, then it stays fast', ['the page loads fast', 'it stays fast'])).toEqual(['then'])
+  expect(unquoted('a or b but not c', ['b', 'c'])).toEqual(['not'])
 })
 
 test('a word is covered where a quote stands in the promise, so a clause made of words quoted elsewhere is still its own', () => {
-  expect(uncovered('the page beats the report and the report beats the page', ['the page beats the report'])).toEqual(['report', 'beats', 'page'])
-  expect(uncovered('IMG_0042 covers the whole shelf; every joined label is named in its list.', ['IMG_0042 covers the whole shelf', 'every joined label is named in its list'])).toEqual([])
-  expect(uncovered('No failed check shows the bare "Try again later" line.', ['No failed check shows the bare', 'line'])).toEqual(['Try', 'again', 'later'])
-  expect(uncovered('No failed check shows the bare "Try again later" line.', ['no failed check shows the bare try again later line'])).toEqual([])
+  expect(unquoted('the page beats the report and the report beats the page', ['the page beats the report'])).toEqual(['report', 'beats', 'page'])
+  expect(unquoted('IMG_0042 covers the whole shelf; every joined label is named in its list.', ['IMG_0042 covers the whole shelf', 'every joined label is named in its list'])).toEqual([])
+  expect(unquoted('No failed check shows the bare "Try again later" line.', ['No failed check shows the bare', 'line'])).toEqual(['Try', 'again', 'later'])
+  expect(unquoted('No failed check shows the bare "Try again later" line.', ['no failed check shows the bare try again later line'])).toEqual([])
 })
 
 test('a promise in words that holds no word to quote cannot be split, so it is left to Dan: not judged, and parts sent for it are refused', () => {

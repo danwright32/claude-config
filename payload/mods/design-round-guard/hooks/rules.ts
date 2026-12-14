@@ -473,9 +473,10 @@ export const mentionedLookFiles = (text: string): string[] => {
 
 /**
  * How much of a text one reading takes before it pauses (#2948): 256 KB, about 5 ms of either name
- * reader. Measured 2026-11-15 on Claude Code 2.1.325, a hook reading for 7 s in stretches of 50 ms
- * with a `$.clock.now()` between them kept the hooks worker answering its heartbeat, where the same
- * 7 s in one stretch lost the worker (tests/test-large-git-apply-engine.sh holds both).
+ * reader. A hook reading past the heartbeat window (5 s on Claude Code 2.1.337, 20 s on 2.1.339) in
+ * stretches of 50 ms with a `$.clock.now()` between them kept the hooks worker answering its
+ * heartbeat, where one stretch past the window lost the worker (tests/test-large-git-apply-engine.sh
+ * holds both).
  */
 export const PIECE_CHARS = 256 * 1024
 
@@ -2394,7 +2395,11 @@ const OWN_MARK = 'zz3416'
 const OWN_OUTER = `${OWN_MARK}outer`
 const OWN_FEED = `${OWN_MARK}feed`
 const OWN_PROBE = `${OWN_MARK}probe`
-const OWN_PROBED = new RegExp(`^${OWN_PROBE}(\\d+)$`)
+// The command a probe writes just before its brace, which says what group that brace closes, and
+// one whole probe as it stands inside a word of a text that holds it as text (#3461).
+const OWN_BEFORE = `${OWN_MARK}before`
+const OWN_BEFORED = new RegExp(`^${OWN_BEFORE}(\\d+)$`)
+const OWN_WRITTEN = new RegExp(`\\n${OWN_BEFORE}\\d+\\n\\}\\n${OWN_PROBE}\\d+\\n${OWN_FEED}\\d+ \\| \\{\\n`, 'g')
 const OWN_NONE = `\${${OWN_MARK}none}`
 const OWN_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/
 const OWN_DEPTH = 3
@@ -2449,7 +2454,8 @@ const endsCommand = (text: string, at: number): boolean => {
   }
 }
 // The command a command's words run, past the shell's own words for running a builtin.
-const ranBy = (c: RunCommand): string => c.words.find(w => w !== 'builtin' && w !== 'command') ?? ''
+const ranAt = (c: RunCommand): number => c.words.findIndex(w => w !== 'builtin' && w !== 'command')
+const ranBy = (c: RunCommand): string => c.words[ranAt(c)] ?? ''
 // A command the shell itself runs: one behind `timeout`, `env`, `command`, a new shell, `xargs` or
 // `find` is a program of that name, which knows nothing of the script's functions.
 const plainCall = (c: RunCommand): boolean => !c.behind?.length && !c.xargs && !c.found?.length
@@ -2467,6 +2473,18 @@ const OWN_SETS = new Set(['export', 'declare', 'typeset', 'local', 'readonly', '
 const sameWords = (a: readonly string[] | undefined, b: readonly string[]): boolean => a !== undefined && a.length === b.length && a.every((w, i) => w === b[i])
 const liveWord = (c: RunCommand, i: number): boolean => /[$`]/.test(c.words[i] ?? '') && !c.unexpanded?.[i]
 const safeWord = (word: string): string => word.replace(/[^A-Za-z0-9_@%+=:,./-]/g, '_')
+// A trap whose text the shell fills in (#3460): `trap "$LATER" DEBUG`, a substitution, typed text
+// joined to a value, or every word from one value (`trap "$@"`, `trap $SPEC`). What it runs later
+// is text nobody can read before then, as an eval's is. So it is one with a value in the word
+// where its text would stand, the first after `trap` and a typed `--`, which takes in every trap
+// mod-kit's pipeline marks unread (unreadOf asks the same word, and only of a trap with a signal
+// after it). A trap whose word there is typed is not one: its text is read as the commands it
+// runs (mod-kit's trapText), and `-`, '' or a signal's name there runs no text, whatever value
+// names the signal after it.
+const trapUnseen = (c: RunCommand): boolean => {
+  const o = ranAt(c)
+  return c.words[o] === 'trap' && liveWord(c, o + (c.words[o + 1] === '--' ? 2 : 1))
+}
 
 /**
  * Where a shell text defines the function `name`, as mod-kit's pipeline gives its commands: `braces`,
@@ -2592,9 +2610,15 @@ const wholeGroup = async (io: OwnCallIo, inner: string): Promise<readonly RunCom
  *   subshell), before every call; one the script unsets, or a script holding an alias; a name the
  *   script and a file it reads in both define, or two such files, in a function's body as much as
  *   at the top (a function that would define the name again once it is called);
+ * - any name in a text whose reading for what stands at the top does not give back the commands
+ *   the text gives read plain (#3461, `probe`, where the places a probe is written are listed): a
+ *   probe written there changed how the text is read, so nothing in it is taken for the top;
  * - text that may run after the definition and that this reading cannot follow, wherever it is
  *   typed, since a function typed above the definition can be called below it: an eval anywhere in
- *   the script; a file the guard read, before the definition or after, that holds an eval, an
+ *   the script; a trap whose text the shell fills in (trapUnseen, #3460), anywhere in the script or
+ *   in a file the guard read, on any signal, since which signals fire and when is not followed (a
+ *   typed trap's text is read as the commands it runs, so it holds only where they do); a file the
+ *   guard read, before the definition or after, that holds an eval, an
  *   alias, an unset or a file it reads in itself; a file the guard did not read, unless it is read
  *   in above the definition at the top of the script as a command of its own, where it has ended
  *   before the definition. NOT told: a function such a file defined under another name, called
@@ -2602,8 +2626,8 @@ const wholeGroup = async (io: OwnCallIo, inner: string): Promise<readonly RunCom
  *   the definition", says what closing that was measured to cost);
  * - a helper from a file read in only sometimes (in a branch, a loop, a function, a subshell, after
  *   `&&`, in a pipe), read in twice, read in with words of its own, or from a file that may leave
- *   (`return`, `exit`) before the definition, or that holds an eval, an alias, an unset or a file
- *   it reads in itself;
+ *   (`return`, `exit`) before the definition, or that holds an eval, an alias, an unset, a file it
+ *   reads in itself or a trap whose text the shell fills in;
  * - a file read in by a path the guard cannot work out, from outside the script's folder, or one
  *   the command or a script it runs writes (readInFile);
  * - a call behind a program that runs its words (`timeout 5 run f`, `env`, `command`, `xargs`,
@@ -2699,25 +2723,74 @@ export const withoutOwnCalls = async (given: OwnCallIo, text: string, commands: 
   // an inner pipe; in a substitution it is fed by nothing; in a quote or a heredoc it is no command.
   // `probe` is that reading for any places in a text: for each place that stands in no group, where
   // among the commands it gives the first command typed there is, and the pipe that feeds it.
-  const probe = async (t: string, places: readonly number[], assignments = false): Promise<{ cmds: readonly RunCommand[]; starts: Map<number, number> }> => {
+  //
+  // Where a probe is written, and why it changes nothing else there (#3461). The patterns that find
+  // the places read the text alone, so a place is any of these, and the probe is inert in each:
+  // - the start of a command, in a group of any kind or in none (a branch, a loop, a function, a
+  //   case's clause, a subshell, a substitution): the brace written in closes the group the place
+  //   stands in, and the one opened after it is closed by that group's own end, so the text's
+  //   commands are the same and each later one stands as deep as it did;
+  // - inside a quote, a heredoc's body or a case's pattern: what is written in is text there, no
+  //   command, and the commands are the ones the text gives without it;
+  // - after a `#` that may start a comment: not probed at all (maybeComment).
+  // Anywhere else a probe is not inert, and no pattern tells those places from these: it ends a
+  // heredoc that ends on `}`, starts a heredoc's body early on the line that opens it, and makes a
+  // command of the words after a separator a backslash escapes or a line a backslash carries on.
+  // So the reading is checked rather than the place, and gives up, with no place at the top,
+  // unless both hold:
+  // - its commands are the ones `plain` holds, the same text read with nothing written in, with
+  //   each probe's own four commands whole between them and nothing else added, lost or changed
+  //   (a word holding a probe as text, in a quote, is compared without it);
+  // - a place is at the top only where the command written just before its brace is fed by the
+  //   pipe this reading opened after the last place at the top, so the group that brace closes is
+  //   that one. A closing word the reader takes for the end of a group the text never opened
+  //   (`x=${y%;}`, a `fi` or `}` among the words of an array or of `[[ ]]`, loose text after an
+  //   `exit`) closes this reading's own group instead, and below it a place inside a function
+  //   would stand exactly where the top did.
+  const probe = async (t: string, places: readonly number[], plain: readonly RunCommand[], assignments = false): Promise<{ cmds: readonly RunCommand[]; starts: Map<number, number> }> => {
     let probed = `${OWN_OUTER} | {\n${OWN_FEED}0 | {\n`
     let from = 0
     places.forEach((at, i) => {
-      probed += `${t.slice(from, at)}\n}\n${OWN_PROBE}${i}\n${OWN_FEED}${i + 1} | {\n`
+      probed += `${t.slice(from, at)}\n${OWN_BEFORE}${i}\n}\n${OWN_PROBE}${i}\n${OWN_FEED}${i + 1} | {\n`
       from = at
     })
     const cmds = await io.pipeline(probed + t.slice(from), assignments)
+    const gaveUp = { cmds, starts: new Map<number, number>() }
+    if (!sameWords(cmds[0]?.words, [OWN_OUTER]) || !sameWords(cmds[1]?.words, [`${OWN_FEED}0`]) || !sameWords(cmds[1]?.pipedFrom, [OWN_OUTER])) return gaveUp
     const seen = new Map<number, number>()
     const starts = new Map<number, number>()
-    cmds.forEach((c, k) => {
-      const m = c.words.length === 1 ? OWN_PROBED.exec(c.words[0] as string) : null
-      const i = m ? Number(m[1]) : -1
-      if (!m || i >= places.length) return
+    // The feed whose group stands open at the top, and how many of the text's own commands are passed.
+    let open = 0
+    let own = 0
+    for (let k = 2; k < cmds.length; ) {
+      const c = cmds[k] as RunCommand
+      const m = c.words.length === 1 ? OWN_BEFORED.exec(c.words[0] as string) : null
+      if (!m) {
+        // One of the text's own commands: the next one `plain` holds, word for word.
+        if (
+          !sameWords(
+            plain[own]?.words,
+            c.words.map(w => (w.includes(OWN_MARK) ? w.replace(OWN_WRITTEN, '') : w)),
+          )
+        )
+          return gaveUp
+        own++
+        k++
+        continue
+      }
+      // A probe: the command before the brace, the brace, the probe, then the pipe opened after it,
+      // and what is typed at the place as the first command that pipe feeds.
+      const i = Number(m[1])
+      const [brace, mark, feed] = [cmds[k + 1], cmds[k + 2], cmds[k + 3]]
+      if (i >= places.length || !sameWords(brace?.words, ['}']) || !sameWords(mark?.words, [`${OWN_PROBE}${i}`]) || !sameWords(feed?.words, [`${OWN_FEED}${i + 1}`])) return gaveUp
       seen.set(i, (seen.get(i) ?? 0) + 1)
-      // The probe, then the pipe opened after it, then what is typed at the place as the first command it feeds.
-      const feed = cmds[k + 1]
-      if (sameWords(c.pipedFrom, [OWN_OUTER]) && sameWords(feed?.words, [`${OWN_FEED}${i + 1}`]) && sameWords(feed?.pipedFrom, [OWN_OUTER])) starts.set(i, k + 2)
-    })
+      if (sameWords(c.pipedFrom, [`${OWN_FEED}${open}`]) && sameWords(mark?.pipedFrom, [OWN_OUTER]) && sameWords(feed?.pipedFrom, [OWN_OUTER])) {
+        starts.set(i, k + 4)
+        open = i + 1
+      }
+      k += 4
+    }
+    if (own !== plain.length) return gaveUp
     for (const [i, n] of seen) if (n !== 1) starts.delete(i)
     return { cmds, starts }
   }
@@ -2740,6 +2813,7 @@ export const withoutOwnCalls = async (given: OwnCallIo, text: string, commands: 
       const { cmds, starts } = await probe(
         u.text,
         all.map(p => p.at),
+        u.commands,
       )
       const defs: number[] = []
       const reads: { i: number; at: number }[] = []
@@ -2799,7 +2873,7 @@ export const withoutOwnCalls = async (given: OwnCallIo, text: string, commands: 
         if (!a || a.words.length !== 1 || a.env?.length || !liveWord(a, 0) || a.pipedFrom !== undefined || withoutOwnFolder(a.words[0] as string) !== `${v}=/own-folder`) return undefined
         const places = [...text.matchAll(new RegExp(`(?<![^\\n;&|(){}])[ \\t]*${v}=`, 'g'))].map(m => m.index as number).filter(at => !maybeComment(text, at))
         if (!places.length || places.length > OWN_TRIES) return undefined
-        const { cmds: read, starts } = await probe(text, places, true)
+        const { cmds: read, starts } = await probe(text, places, cmds, true)
         let tops = 0
         for (const [i, k] of starts) {
           // The commands of the idiom's own substitution come first, fed by no pipe, as the
@@ -2901,9 +2975,10 @@ export const withoutOwnCalls = async (given: OwnCallIo, text: string, commands: 
     const again = ownDefinitions(cmds, name)
     return again.braces.length > 0 || again.other > 0
   }
-  // What a file read in may not hold: text run as commands, a file it reads in itself (a file read
-  // in is followed one file deep, and no deeper), or a change to which function a name runs.
-  const rereads = (cmds: readonly RunCommand[]): boolean => cmds.some(r => ['eval', 'source', '.', 'alias', 'unset'].includes(ranBy(r)))
+  // What a file read in may not hold: text run as commands, now or later by a trap whose text the
+  // shell fills in (#3460), a file it reads in itself (a file read in is followed one file deep,
+  // and no deeper), or a change to which function a name runs.
+  const rereads = (cmds: readonly RunCommand[]): boolean => cmds.some(r => ['eval', 'source', '.', 'alias', 'unset'].includes(ranBy(r)) || trapUnseen(r))
   const found = new Map<string, Promise<Own | undefined>>()
   const find = async (name: string): Promise<Own | undefined> => {
     if (!OWN_NAME.test(name) || marked) return undefined
@@ -2911,6 +2986,9 @@ export const withoutOwnCalls = async (given: OwnCallIo, text: string, commands: 
       const first = ranBy(c)
       if (first === 'alias') return undefined
       if (first === 'unset' && c.words.slice(1).some(w => w === name || /[$`*?[\]{}]/.test(w))) return undefined
+      // A trap whose text the shell fills in holds every helper's calls, whatever its signal and
+      // wherever it is typed (#3460): which signals fire, and when, this reading does not follow.
+      if (trapUnseen(c)) return undefined
     }
     // Where the name is defined, and after which of the script's commands it is: by the script's
     // own text, or, where that defines it nowhere, by the one file read in that does (Dan,
@@ -3273,6 +3351,8 @@ type ModRead = {
   localsOf: (k: number, x: string) => readonly Local[]
   fnsNamed: (x: string) => readonly number[]
   topsNamed: (x: string) => readonly Statement[]
+  // The top level statement holding an offset, by a search.
+  statementAt: (i: number) => Statement | undefined
 }
 
 /**
@@ -4152,11 +4232,12 @@ const readWhole = (f: ModFile): ModRead | null => {
     notText.push([from, to])
     for (const k of stringsInside(from, to)) notHeard.add((strings[k] as Span)[0])
   }
+  const messageStarts = new Set(messages.map(([s]) => s))
   for (const m of blank.matchAll(NOT_TEXT_CALL)) {
     const paren = (m.index as number) + m[0].length - 1
     const end = close.get(paren)
     // A notifier run is a message: its words are heard.
-    if (end === undefined || messages.some(([s]) => s === m.index)) continue
+    if (end === undefined || messageStarts.has(m.index as number)) continue
     let to = end
     // What replace puts in is text; only what it looks for is not.
     if (/replace(?:All)?\s*\($/.test(m[0])) {
@@ -4311,7 +4392,7 @@ const readWhole = (f: ModFile): ModRead | null => {
   }
   const fnsNamed = (x: string): readonly number[] => fnsBy.get(x) ?? none
   const topsNamed = (x: string): readonly Statement[] => topsBy.get(x) ?? []
-  return { name: f.name, statements, imports, units, messages, stringsIn, code, refs, isTop: x => tops.has(x), refsAt, fns, locals, calls, args, ownParen, returns, cutCode, strings: spans.strings, text, around, localsOf, fnsNamed, topsNamed }
+  return { name: f.name, statements, imports, units, messages, stringsIn, code, refs, isTop: x => tops.has(x), refsAt, fns, locals, calls, args, ownParen, returns, cutCode, strings: spans.strings, text, around, localsOf, fnsNamed, topsNamed, statementAt }
 }
 
 /**
@@ -4609,19 +4690,18 @@ const messageReading = (others: readonly ModFile[], name: string, text: string):
   // Everything a call is handed of each top level function that sends a message, itself or through
   // another such function (the goal tracker's waitingOnYou, through notifySoon's promise, to
   // notify's terminal-notifier, which the values followed do not reach).
-  const fnsAt = r.statements.filter(s => s.name !== undefined && !s.isType)
+  // Found by walking once outward from the messages through each sender's call sites, so the cost
+  // grows with the file rather than with statements times senders (#4916).
   const sends = new Set<string>()
-  for (let grew = true; grew; ) {
-    grew = false
-    for (const s of fnsAt) {
-      if (sends.has(s.name as string)) continue
-      const inS = (p: number) => s.from <= p && p < s.to
-      if (r.messages.some(([a]) => inS(a)) || [...sends].some(x => (r.calls.get(x) ?? []).some(inS))) {
-        sends.add(s.name as string)
-        grew = true
-      }
-    }
+  const queue: string[] = []
+  const reach = (p: number) => {
+    const s = r.statementAt(p)
+    if (s?.name === undefined || s.isType || sends.has(s.name)) return
+    sends.add(s.name)
+    queue.push(s.name)
   }
+  for (const [a] of r.messages) reach(a)
+  for (let x = queue.pop(); x !== undefined; x = queue.pop()) for (const p of r.calls.get(x) ?? []) reach(p)
   const spans: Span[] = [...d.parts, ...d.followed]
   for (const x of sends) for (const p of r.calls.get(x) ?? []) spans.push(...(r.args(p) ?? []))
   // Each wording once: the same words moved into a helper, or said from one more place, say
@@ -5729,8 +5809,9 @@ export const givesGitSettings = (lead: readonly string[], env: readonly string[]
 
 /**
  * Why a git command is held for `--config-env` written with its setting as a word of its own
- * (#3990, #4120): git takes the next word for the setting, and mod-kit's git reader takes that
- * word for the git command, so the command the guard would judge is not the one git runs.
+ * (#3990): the guard holds that form whatever the command is and tells the session to write the
+ * setting in one word. mod-kit's git reader takes the setting as the option's value, so the hold
+ * rests on that decision and on no gap in the reading.
  * `lead` is how many of the command's words come before the word that reader took for the git
  * command, or all of them where it took none. Undefined where no such word stands among them;
  * the one word form (`--config-env=<name>=<variable>`) is read as written.

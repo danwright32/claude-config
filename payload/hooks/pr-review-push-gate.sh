@@ -23,10 +23,23 @@
 #
 # THE WAIT. A review usually starts at COMMIT time (ai-review-on-pr.sh), so it is often done by the
 # push. When it is still running, or this gate had to start it, the push waits for it, polling,
-# for at most PR_REVIEW_PUSH_WAIT_SECONDS (100 by default, inside the hook's 150 s timeout so the
-# hook is never killed into allowing; L110, L743). Past that the push is refused with how long it
+# for at most PR_REVIEW_PUSH_WAIT_SECONDS (600 by default, inside the hook's 650 s timeout so the
+# hook is never killed into allowing; L110, L743), and goes through once it finishes clean. Past
+# that the push is refused as out of time, in words apart from a finding's, with how long it
 # waited and how long the review has run against its own deadline, and the review goes on in the
 # background for the next attempt. Never an unbounded wait.
+#
+# WHY TEN MINUTES (claude-config#4359). A push refused only because its own review had not
+# finished is sent again through every gate, with nothing found either time, so the wait is as
+# long as a review is given to run, the review's own deadline (PR_REVIEW_DEADLINE_SECONDS). A
+# review is then nearly always finished or stopped by the time the wait ends.
+#
+# ITS OWN TIME (claude-config#4715). The wait above is counted from when it begins, and Claude
+# Code's limit from before this hook's shell exists, so what comes before the wait can carry the
+# gate past the limit, where Claude Code refuses the push with nothing of the gate's said. So the
+# gate ends its own run first (lib/gate-budget.sh; the numbers are where the run is split off,
+# below): the wait is cut to what is left of the time the gate gives its waits, and a step that
+# does not come back is stopped, each refusing in the gate's words with how long it had run.
 #
 # THE OUTCOMES, each in its own words (L11, L260), all from pr-review.sh check:
 #   0 findings, an empty diff, findings already read      allowed
@@ -35,9 +48,12 @@
 #   findings not yet read                                 refused with the findings and their read
 #                                                         key, until a push presents it as
 #                                                         PR_REVIEW_READ=<key> <the push command>
-#   still running when the wait ends                      refused, with the time waited
+#   still running when the wait ends                      refused as out of time and not a finding,
+#                                                         with the time waited
 #   could not run, failed, timed out, too large, ...      refused (L42), naming the restart command
 #                                                         and the one command override
+#   the gate's own time ran out                           refused, naming what it was doing, how
+#                                                         long it had run and the override
 # And three this gate decides itself:
 #   a push of the default branch, or one that only deletes   not gated: no branch to review
 #   a commit and a push in ONE command                       refused: the head it pushes does not
@@ -53,7 +69,9 @@
 #
 # Seams for the suite (L524): PR_REVIEW_PUSH_SLEEP (a command, default sleep),
 # PR_REVIEW_PUSH_CLOCK (a command printing epoch seconds, default date +%s),
-# PR_REVIEW_PUSH_POLL_SECONDS (3), PR_REVIEW_PUSH_WAIT_SECONDS (100).
+# PR_REVIEW_PUSH_POLL_SECONDS (3), PR_REVIEW_PUSH_WAIT_SECONDS (600). And two read only under the
+# hooks' test marker (lib/gate-budget.sh): PR_REVIEW_PUSH_BUDGET_SECONDS, a shorter time for
+# waits, and PR_REVIEW_PUSH_STOP_WHEN, a file whose presence brings the stop.
 
 set -uo pipefail
 # Its own folder cut from its path in bash, never by dirname (claude-config#2081, #2130).
@@ -70,7 +88,9 @@ case "$payload" in
   *) named_whole || exit 0 ;;
 esac
 
-refuse() { printf '%s\n' "$1" >&2; exit 2; }
+# A refusal made inside the run the gate times is marked as made (lib/gate-budget.sh), so a stop
+# that comes after it passes it on and adds no second one.
+refuse() { printf '%s\n' "$1" >&2; declare -F gb_refused >/dev/null && gb_refused; exit 2; }
 OVERRIDE_HOW="Override for one push, explained to Dan first: SKIP_PR_REVIEW=1 <the push command>."
 
 # The libraries it reads through (merge-target.sh sources merge-read.sh, push-scope.sh and
@@ -96,13 +116,73 @@ fi
 payload="$(ps_clean_payload "$payload")"
 # What the segmented form hides is judged in a run of its own, in what is left of this hook's
 # registered time limit, which is the number here (claude-config#3739).
-ps_both_readings "$payload" 150
+ps_both_readings "$payload" 650
 parsed="$(ps_parse_payload "$payload" segmented)" \
   || ps_unparsed_refuse "$payload" pr-review-push-gate.sh SKIP_PR_REVIEW "a push" '*push*'
 command="${parsed%%$'\x1f'*}"
 cwd="${parsed#*$'\x1f'}"
 ps_is_git_push "$command" || exit 0
 
+# THE GATE'S OWN TIME (claude-config#4715). Claude Code ends this hook at the limit its
+# registration gives it and then refuses the push with nothing of the gate's said, so the gate
+# ends its own run first and says what it was doing (lib/gate-budget.sh). Everything from here on
+# is the function review_push, run in a shell of its own against a stop this shell keeps. Time
+# that runs out is a refusal, never a pass.
+#
+# The numbers, in seconds from this shell's start. The limit is the registration's, and the suite
+# holds the two equal. The stop leaves 20 of it for what runs before this shell's clock (Claude
+# Code's starts first) and for the stop itself. The waits end 10 before the stop, so the wait for
+# a review, cut there, has time to refuse in its own words. The time for waits is the ten minutes
+# a push waits for its review and 20 more for what the gate does before that wait begins, so the
+# wait itself is what ends at ten minutes on a Mac that is not starved (claude-config#4359).
+GB_NAME=pr-review-push-gate.sh
+GB_LIMIT=650
+GB_STOP=630
+GB_BUDGET=620
+# The override, said to Dan as a systemMessage and to the session as context: a PreToolUse hook's
+# plain stdout on exit 0 goes to the debug log (hooks documentation), so the line printed plain
+# reached neither (#1906).
+said_skipped() {
+  # shellcheck source=lib/hook-notice.sh
+  . "$HOOK_DIR/lib/hook-notice.sh" 2>/dev/null || hook_allow_notice() {  # the library is missing
+    printf '%s\n' "$1" >&2
+    printf '{"systemMessage": "%s (lib/hook-notice.sh is missing beside this hook)"}\n' "${1//[^A-Za-z0-9 .,:;()\/_=+#-]/}"; exit 0; }
+  hook_allow_notice "pr-review-push-gate: SKIP_PR_REVIEW=1 was set, so this push was NOT held for the lessons review. Tell Dan why it was skipped; never skip it silently." PreToolUse
+}
+if ! . "$HOOK_DIR/lib/gate-budget.sh" 2>/dev/null \
+  || ! declare -F gb_supervise gb_test_settings gb_left gb_phase gb_run_printed gb_refused >/dev/null; then
+  # The command is read by here, so the override is taken as it is with the library there: an
+  # assignment in front of the push. Its words anywhere else in the command pass nothing.
+  raw="$(ps_parse_payload "$payload" raw)" || raw=""
+  mt_push_gate_scope "$command" "${raw%%$'\x1f'*}" "$cwd"
+  case $? in
+    3) said_skipped ;;
+    5) exit 2 ;;
+  esac
+  refuse "Refusing to push: lib/gate-budget.sh is missing beside pr-review-push-gate.sh, or is not the version this gate reads with, so the gate could not keep its own time inside the ${GB_LIMIT}s Claude Code gives it, and the lessons review of the branch was not asked. Reinstall the hooks with claude-sync pull. $OVERRIDE_HOW"
+fi
+gb_test_settings PR_REVIEW_PUSH
+out_of_time() {
+  local unread="So the lessons review of the branch was not read, and the push has not gone out."
+  local why="the step named did not finish in time, because this Mac is busy or because the step hung."
+  local next="A review already started goes on in the background, so push again in a while. $OVERRIDE_HOW"
+  # A run stopped for time opens in the words the wait's own ceiling uses (claude-config#4359). One
+  # that ended just as the stop came may have refused for a reason of its own, so it is not
+  # called time.
+  if [ -n "$GB_NO_CODE" ]; then
+    printf '%s\n' "Refusing to push: $GB_SAID $unread Nothing here is a finding about the branch: $why $next" >&2
+  else
+    printf '%s\n' "Out of time, and not a finding: $GB_SAID $unread Nothing was read, so nothing was found: $why $next" >&2
+  fi
+  # A run stopped while it was writing an answer of its own is not left unheard. It comes after
+  # the gate's words, so the refusal opens with them.
+  gb_run_printed
+  exit 2
+}
+
+# The rest of the gate, to the end of the file. Its lines stand at the margin, as a gate's do.
+review_push() {
+gb_phase "reading which branch this push sends, and whether this gate holds it"
 raw="$(ps_parse_payload "$payload" raw)" || raw=""
 raw="${raw%%$'\x1f'*}"
 
@@ -111,15 +191,7 @@ raw="${raw%%$'\x1f'*}"
 mt_push_gate_scope "$command" "$raw" "$cwd"
 case $? in
   0) ;;
-  3)
-    # To Dan as a systemMessage and to the session as context: a PreToolUse hook's plain stdout on
-    # exit 0 goes to the debug log (hooks documentation), so the line printed plain reached neither
-    # (#1906).
-    # shellcheck source=lib/hook-notice.sh
-    . "$HOOK_DIR/lib/hook-notice.sh" 2>/dev/null || hook_allow_notice() {  # the library is missing
-      printf '%s\n' "$1" >&2
-      printf '{"systemMessage": "%s (lib/hook-notice.sh is missing beside this hook)"}\n' "${1//[^A-Za-z0-9 .,:;()\/_=+#-]/}"; exit 0; }
-    hook_allow_notice "pr-review-push-gate: SKIP_PR_REVIEW=1 was set, so this push was NOT held for the lessons review. Tell Dan why it was skipped; never skip it silently." PreToolUse ;;
+  3) said_skipped ;;
   4)
     refuse "Refusing to push: this command commits and pushes in one go, so the head it would push does not exist yet and the lessons review cannot read it. Run the commit first, on its own, then the push." ;;
   5) exit 2 ;;
@@ -135,8 +207,8 @@ branch="$MT_PUSH_GATE_BRANCH"
 # The read key, only as an assignment in front of the PUSH itself (the merge gate's own reader).
 read_key="$(mt_presented_read_key "$raw" ps_is_git_push)"
 
-WAIT="${PR_REVIEW_PUSH_WAIT_SECONDS:-100}"
-case "$WAIT" in ''|*[!0-9]*) WAIT=100 ;; esac
+WAIT="${PR_REVIEW_PUSH_WAIT_SECONDS:-600}"
+case "$WAIT" in ''|*[!0-9]*) WAIT=600 ;; esac
 POLL="${PR_REVIEW_PUSH_POLL_SECONDS:-3}"
 # Zero however written is the default (lib/whole-number.sh, loaded by merge-target.sh, #1948).
 POLL="$(whole_above_zero "$POLL")" || POLL=3
@@ -156,6 +228,7 @@ now_s() { if [ -n "${PR_REVIEW_PUSH_CLOCK:-}" ]; then "$PR_REVIEW_PUSH_CLOCK"; e
 # read from a base which has since stopped being an open pull request is then read again from the
 # default branch, never reused for commits nobody read.
 STACK_NOTE=""; review_base=""
+gb_phase "finding whether ${branch:-this branch} is stacked on another open branch (lib/stacked-base.sh, which asks GitHub)"
 # shellcheck source=lib/stacked-base.sh
 if . "$HOOK_DIR/lib/stacked-base.sh" 2>/dev/null && declare -F sb_stacked_base >/dev/null; then
   stacked="$(sb_stacked_base "$top")"; stacked_rc=$?
@@ -172,6 +245,7 @@ fi
 args=(check --gate push --dir "$top" --sha "$head")
 [ -n "$branch" ] && args+=(--branch "$branch")
 [ -n "$review_base" ] && args+=(--base-ref "$review_base")
+gb_phase "waiting for the lessons review of ${branch:-this branch} at ${head:0:7} to finish (lib/pr-review.sh check)"
 t0="$(now_s)"
 while :; do
   out="$(PR_REVIEW_READ="$read_key" bash "$HOOK_DIR/lib/pr-review.sh" "${args[@]}" 2>&1)"; rc=$?
@@ -183,11 +257,21 @@ while :; do
     3)
       now="$(now_s)"
       waited=$((now - t0))
+      # Time that ran out is said first and apart from a finding (claude-config#4359): a reader
+      # who takes this for findings goes looking for something to fix where nothing was read.
       if [ $((waited + POLL)) -gt "$WAIT" ]; then
-        refuse "$out This push waited ${waited}s for it, the longest a push waits (PR_REVIEW_PUSH_WAIT_SECONDS=$WAIT); the review goes on in the background, so push again in a while."
+        refuse "Out of time, and not a finding: this push waited ${waited}s for the lessons review, the longest a push waits for one (PR_REVIEW_PUSH_WAIT_SECONDS=$WAIT), and the review has not answered yet, so nothing has been found and nothing has been read. What the review said when last asked: $out The review goes on in the background, so push again in a while."
+      fi
+      # The wait is spent out of the time this gate gives its waits, counted on the shell's own
+      # clock from its start: what came before the wait is part of what Claude Code's limit counts.
+      gb_left
+      if [ "$GB_LEFT" -lt "$POLL" ]; then
+        refuse "Out of time, and not a finding: this push waited ${waited}s for the lessons review and stopped there, because pr-review-push-gate.sh gives its waits ${GB_BUDGET}s from its own start, ${SECONDS}s of which have gone, and it answers inside the ${GB_LIMIT}s Claude Code gives it. The review has not answered yet, so nothing has been found and nothing has been read. What the review said when last asked: $out The review goes on in the background, so push again in a while."
       fi
       "$SLEEP" "$POLL"
       ;;
     *) refuse "$out$STACK_NOTE" ;;
   esac
 done
+}
+gb_supervise review_push out_of_time

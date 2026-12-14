@@ -3,6 +3,7 @@ import type { EngineInterface, Register } from 'claude-code'
 import { cutOwn } from './mod-kit/hold.ts'
 import { errorText } from './mod-kit/skew.ts'
 import { HOLD_MAX_MS, whileHeld, type Held } from './mod-kit/held.ts'
+import { allowanceLib, allowanceRun, allowanceStop, allowanceWarning, viaAllowance } from './mod-kit/ghallowance.ts'
 import type { HandoffOffered } from '../types/index.d.ts'
 import { ageOf, BAND_MAX, bandOf, changesOf, keyOf, MOD, namesIn, onBand, readingOf, slashOf } from './handoff.ts'
 import type { Name, Reading } from './handoff.ts'
@@ -191,20 +192,28 @@ const run = async ($: EngineInterface, argv: string[], cwd?: string) => $.proces
 // Each name as GitHub has it now in the repository given, all at once; a failure is a reading of its
 // own, never dropped. Asked of that repository by name: gh can fill {owner}/{repo} only from a
 // folder's git remote, and a handoff can be saved, or offered, from a folder with none (#4319).
-const readAll = async ($: EngineInterface, github: string | null, names: readonly Name[]): Promise<Reading[]> =>
-  Promise.all(
+// The names are read as one run of the GitHub allowance floor (mod-kit's ghallowance.ts): a read the
+// floor refuses is a reading of its own, in the floor's words. `unheld` is the floor's warning that
+// no allowance header was read, for the caller to show where Dan sees the readings.
+const readAll = async ($: EngineInterface, home: string, github: string | null, names: readonly Name[]): Promise<{ readings: Reading[]; unheld: string | null }> => {
+  const floor = allowanceRun(allowanceLib(home), 'handoff', await $.clock.now())
+  let warned: string | null = null
+  const readings = await Promise.all(
     names.map(async (n): Promise<Reading> => {
       if (!github) return { ...n, error: 'it was saved outside a GitHub repository, so there is none to ask' }
       const path = n.kind === 'milestone' ? `repos/${github}/milestones/${n.number}` : `repos/${github}/issues/${n.number}`
       try {
-        const r = await run($, ['gh', 'api', path])
-        if (r.exitCode !== 0) return { ...n, error: firstLine(r.stderr) || `gh exited ${r.exitCode}` }
+        const r = await run($, viaAllowance(floor, ['api', path]))
+        if (r.exitCode !== 0) return { ...n, error: allowanceStop(r) ?? (firstLine(r.stderr) || `gh exited ${r.exitCode}`) }
+        warned ??= allowanceWarning(r.stderr)
         return readingOf(n, JSON.parse(r.stdout))
       } catch (err) {
         return { ...n, error: firstLine(message(err)) || 'gh could not be run' }
       }
     }),
   )
+  return { readings, unheld: warned as string | null }
+}
 
 // The repository a saved handoff's names belong to: its own since #4330; for one saved before, the
 // repository of the folder it was saved in, which is this session's.
@@ -306,7 +315,8 @@ const fill = async ($: EngineInterface, w: Where, o: HandoffOffered) => {
   if ('absent' in held) return drop($, o.n)
   if ('unreadable' in held) return change($, list => list.map(x => (x.n === o.n && x.file === o.file ? unreadOf(x, held.unreadable) : x)))
   const rec = held.rec
-  const changes = changesOf(rec.baseline, await readAll($, githubOf(rec, w), namesIn(`${rec.title}\n${rec.prompt}`)))
+  const read = await readAll($, w.home, githubOf(rec, w), namesIn(`${rec.title}\n${rec.prompt}`))
+  const changes = [...changesOf(rec.baseline, read.readings), ...(read.unheld ? [`the allowance floor kept for merges was not checked on these reads (${read.unheld})`] : [])]
   await change($, list => list.map(x => (x.n === o.n && x.file === o.file ? { n: x.n, file: x.file, savedAt: rec.savedAt, title: rec.title, changes } : x)))
 }
 // An offered handoff as one whose file could not be read: what was known of it, and why.
@@ -573,7 +583,8 @@ export const register: Register = on => {
     }
     const session = await $.session.id()
     const slot = lineSlot(repoDir(w.home, github), session)
-    const record: Saved2 = { v: 2, repo: github, session, savedAt: await $.clock.now(), title, prompt, baseline: await readAll($, github, namesIn(`${title}\n${prompt}`)) }
+    const read = await readAll($, w.home, github, namesIn(`${title}\n${prompt}`))
+    const record: Saved2 = { v: 2, repo: github, session, savedAt: await $.clock.now(), title, prompt, baseline: read.readings }
     // Written whole beside it, then moved into place; this session's earlier one is archived first.
     // Another session's line is never touched.
     const tmp = `${slot.dir}/.line-${keyOf(session)}.json.tmp`
@@ -590,6 +601,7 @@ export const register: Register = on => {
       await change($, list => list.filter(o => o.file !== slot.file))
       await draw($)
     }
+    if (read.unheld) $.ui.toast(`The handoff was saved, but the allowance floor kept for merges was not checked on its reads (${read.unheld})`)
     return { result: `Saved. The next session started in ${github} offers it above the prompt.\n\n${prompt}` }
   }).catch(($, e, next) => cutOwn('the handoff mod', next))
 

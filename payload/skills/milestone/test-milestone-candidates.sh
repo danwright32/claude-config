@@ -57,6 +57,8 @@ mkdir -p "$TMP/bin" "$TMP/empty"
 cat >"$TMP/bin/gh" <<'STUB'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"$GH_CALLS"
+# Under GH_DEBUG=api it logs the allowance GHA_FAKE_ALLOWANCE names, as gh does (gh-allowance.sh).
+. "$GHA_FAKE_LOG_LIB" && gha_fake_log
 case "$*" in
   *milestones*)
     if [ -n "${GH_FAIL_MILESTONES:-}" ]; then
@@ -156,6 +158,9 @@ printf 'not json at all' >"$TMP/garbage.json"
 export GH_MILESTONES="$TMP/milestones.json"
 export GH_ISSUES="$TMP/issues.json"
 export GH_CALLS="$TMP/calls.log"
+export GHA_FAKE_LOG_LIB="$DIR/../../hooks/gh-allowance-fixtures/fake-log.sh"
+export GH_ALLOWANCE_STATE_DIR="$TMP/allowance"; mkdir -p "$GH_ALLOWANCE_STATE_DIR"
+unset GHA_RUN GHA_FAKE_ALLOWANCE GH_ALLOWANCE_FLOOR 2>/dev/null || true
 
 # run <args...> : runs the helper with the fake gh and leaves the result in OUT and
 # the exit code in RC. Deliberately NOT `out="$(run ...)"`: that puts the exit code
@@ -598,6 +603,14 @@ run acme/widgets --like "$IDEA_CLOSED" --closed-since "last week"
 check_eq "a date that is not YYYY-MM-DD is a usage error" 2 "$RC"
 run acme/widgets --like "$IDEA_CLOSED" --closed-since 2026-10-09 --snapshot "$TMP/issues.json"
 check_eq "--closed-since with --snapshot is a usage error, since a snapshot reads nothing" 2 "$RC"
+
+# --- the allowance floor kept for merges stops the reads, never an empty answer (#4841) ---
+GHA_FAKE_ALLOWANCE="core 100" run acme/widgets --like "$IDEA_CLOSED" --closed-since 2026-10-09
+check_eq "a read stopped at the allowance floor exits 75" 75 "$RC"
+check "and says it stopped for the allowance" "STOPPED FOR THE GITHUB ALLOWANCE" "$OUT"
+check_eq "the read that showed the floor is the last one made" 1 "$(grep -c . "$GH_CALLS")"
+check_not "it reports no candidates from what it did not read" "SIBLING-COUNT" "$OUT"
+check_not "nor that there are none" "NO-CANDIDATES" "$OUT"
 
 # --- an unparseable response is a read failure, not an empty one ----------
 GH_MILESTONES="$TMP/garbage.json" run acme/widgets --like "x"

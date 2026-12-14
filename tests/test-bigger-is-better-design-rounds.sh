@@ -7,9 +7,9 @@
 #   - A settled design written with each how far record (the ambitious direction, the expected one,
 #     a reason it had no such round) is read by the mod's own call as the line the mod's fixtures
 #     hold for that record, byte for byte, and the mod reads that line as the record that was given.
-#   - A path holding no file, a settled design edited after it was sealed, one written with no how
-#     far record and a reader that is not installed are each read as the mod's tests assume: no
-#     file, not sealed, no record, and a failure.
+#   - A path holding no file, a settled design edited after it was sealed, a page kept from before
+#     the how far round existed and a reader that is not installed are each read as the mod's tests
+#     assume: no file, not sealed, no record, and a failure.
 #   - An offer id means the same to the skill and to the mod: the two patterns are one.
 #   - The design rounds skill names the design tool as the mod registers it.
 set -u
@@ -38,7 +38,9 @@ SKILL="$ROOT/payload/skills/design-rounds"
 MOD="$ROOT/payload/mods/bigger-is-better"
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/test-bigger-is-better-design-rounds.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
-EXPECTED=11
+EXPECTED=14
+# Whether the skill's folder held a bytecode folder before this run, which it then must not leave behind.
+cached_before=no; [ -e "$SKILL/__pycache__" ] && cached_before=yes
 
 # An invented design: one page of late orders in a made up shop's admin.
 mkdir -p "$TMP/design" "$TMP/home/.claude/skills/design-rounds" "$TMP/bare/.claude/skills/design-rounds"
@@ -78,10 +80,24 @@ spec expected ', "howFar": {"offer": "o1", "chose": "expected"}'
 spec none ', "howFar": {"none": "One confirmation line, with no further direction to take it in"}'
 spec plain ''
 written=ok
-for name in ambitious expected none plain; do
-  out="$(python3 -I "$SKILL/make-settled.py" "$TMP/design/$name.json" "$TMP/design/$name.html" 2>&1)" || written="make-settled.py refused the $name spec: $out"
+for name in ambitious expected none; do
+  out="$(python3 -I -B "$SKILL/make-settled.py" "$TMP/design/$name.json" "$TMP/design/$name.html" 2>&1)" || written="make-settled.py refused the $name spec: $out"
 done
 check "make-settled.py writes a settled design for each how far record, and for none" "$written"
+# A spec that gives no how far record is refused, so the design the guard reads as holding none is
+# one settled before the round existed: the page the skill's own suite keeps from that time.
+refused=ok
+if out="$(python3 -I -B "$SKILL/make-settled.py" "$TMP/design/plain.json" "$TMP/design/plain.html" 2>&1)"; then
+  refused="make-settled.py wrote a design from a spec with no how far record: $out"
+elif [ -e "$TMP/design/plain.html" ]; then
+  refused="make-settled.py left a file behind for a spec it refused"
+else
+  case "$out" in *'"howFar"'*) ;; *) refused="its refusal does not name the field to give: $out" ;; esac
+fi
+check "make-settled.py refuses a spec with no how far record, writing nothing, and names the field to give" "$refused"
+before=ok
+cp "$SKILL/tests/settled-before-how-far.html" "$TMP/design/plain.html" 2>/dev/null || before="tests/settled-before-how-far.html of the design rounds skill could not be copied"
+check "the page settled before the how far round existed is there to read" "$before"
 # One settled design edited after it was sealed.
 sed 's/Late orders/Late parcels/' "$TMP/design/ambitious.html" >"$TMP/design/edited.html"
 
@@ -143,7 +159,7 @@ for (const [file, fixture, record] of [
 {
   n++
   const got = await read('plain.html')
-  say('a settled design written with no how far record is read as holding none, with the reader\'s reason', typeof got.noRecord === 'string' && got.noRecord.includes('no how far to go round'), JSON.stringify(got))
+  say('a design settled before the how far round existed is read as holding none, with the reader\'s reason', typeof got.noRecord === 'string' && got.noRecord.includes('no how far to go round'), JSON.stringify(got))
 }
 {
   n++
@@ -152,7 +168,7 @@ for (const [file, fixture, record] of [
 }
 {
   n++
-  const py = spawnSync('python3', ['-I', '-c', 'import sys; sys.path.insert(0, sys.argv[1]); import design_file; print(design_file.OFFER_ID.pattern)', skillPath], { encoding: 'utf8' })
+  const py = spawnSync('python3', ['-I', '-B', '-c', 'import sys; sys.path.insert(0, sys.argv[1]); import design_file; print(design_file.OFFER_ID.pattern)', skillPath], { encoding: 'utf8' })
   say('an offer id is one pattern in the skill and in the mod', py.status === 0 && py.stdout.trim() === O.OFFER_ID.source, `the skill holds ${JSON.stringify(py.stdout.trim() || py.stderr)}, the mod ${JSON.stringify(O.OFFER_ID.source)}`)
 }
 {
@@ -166,7 +182,9 @@ console.log(`DONE\t${n}`)
 JS
 
 out="$(node --experimental-strip-types --no-warnings "$TMP/run.mjs" "$MOD/hooks/design.ts" "$MOD/tests/fixtures.ts" "$MOD/hooks/offer-format-1.ts" "$SKILL" "$TMP" 2>&1)"; rc=$?
-RAN=$((EXPECTED - 2))
+# The checks node does not run are taken off: the designs written, the refused spec, the page
+# settled before the round, the count under node itself and the bytecode folder.
+RAN=$((EXPECTED - 5))
 if [ "$rc" -ne 0 ]; then
   check "the design tool's reading was run against the real skill under node" "exit=$rc out=$out"
 else
@@ -180,6 +198,16 @@ else
   done_line="$(printf '%s\n' "$out" | grep -c "^DONE	$RAN\$")"
   # Judged by the count run against the count expected, so a check that never ran is a failure.
   [ "$seen" -eq "$RAN" ] && [ "$done_line" -eq 1 ] && check "all $RAN checks under node ran" ok || check "all $RAN checks under node ran" "$seen ran: $out"
+fi
+
+# Importing design_file from the skill's own folder writes no bytecode beside it, which the sync
+# would carry to the other Mac. A folder that was there before the run cannot say who wrote it.
+if [ "$cached_before" = yes ]; then
+  echo "SUITE-PART-UNMEASURED the run leaves no bytecode folder in the design rounds skill: $SKILL/__pycache__ was there before this run, so whether the run writes one could not be seen"
+  # Not counted as a pass: a check that measured nothing must not read as green (L411).
+  EXPECTED=$((EXPECTED - 1))
+else
+  [ ! -e "$SKILL/__pycache__" ] && check "the run leaves no bytecode folder in the design rounds skill" ok || check "the run leaves no bytecode folder in the design rounds skill" "$SKILL/__pycache__ was written by this run: $(ls "$SKILL/__pycache__" | tr '\n' ' ')"
 fi
 
 echo "passed: $pass, failed: $fail"

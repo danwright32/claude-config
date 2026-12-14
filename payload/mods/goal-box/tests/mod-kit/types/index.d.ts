@@ -281,8 +281,11 @@ export type ModKit = {
    * or a version (#1475: `pr10` or `pr-10`, `guard-costs/2026-09-03`, `tsx-4.23.12`); an `i` glued
    * to three digits or more is one (`i2968-render`). Null when the
    * path is in no checkout. A branch git cannot read, a detached head, or no main working tree is
-   * `unreadable`, saying which, with `main` where git named it. Rejects as `workingTree` does. Asked
-   * of git with three reads at once, each bounded at 3 seconds. The one reading every mod uses (L613).
+   * `unreadable`, saying which, with `main` where git named it, and `isDetached` on a detached head
+   * alone, so a reader can tell that state of the checkout from a read git failed (#4469). Rejects as
+   * `workingTree` does. Asked of git with four reads at once, each bounded at 3 seconds, and answered
+   * again for the same checkout with no process started while its HEAD file, its origin/HEAD file and a
+   * linked worktree's `.git` file read as they did (#4469). The one reading every mod uses (L613).
    */
   branch: (input: { path: string }) => Promise<ModKitBranch | null>
   /**
@@ -374,7 +377,7 @@ export type ModKitRepo = { github: string | null; name: string | null }
 /** Where a checkout stands, as `$.modkit.branch` reads it, or why that could not be read. */
 export type ModKitBranch =
   | { root: string; main: string; branch: string; defaultBranch: string | null; isDefault: boolean; issues: number[] }
-  | { root: string; main: string | null; unreadable: string }
+  | { root: string; main: string | null; unreadable: string; isDetached?: true }
 /** The login file's account fields a /login is followed by, each present only where the file has it as a string. */
 export type ModKitAccount = { accountUuid?: string; organizationUuid?: string; displayName?: string; emailAddress?: string; organizationName?: string; organizationType?: string }
 /** A /login in this session: the account the login file names after it, or null when it could not be read. */
@@ -400,7 +403,8 @@ export type ModKitPane = { mod: string; id: string; lines: ModKitBandLine[]; fra
 export type ModKitCommand = {
   words: string[]
   /**
-   * The settings the command is run with (#3093), each `NAME=value` as written and in order: those
+   * The settings the command is run with (#3093), each `NAME=value` as written and in order, and
+   * `NAME+=value` as written where the value is added to what the name holds (#4873): those
    * written in front of it or given to a runner before it (`TMPDIR=x bash s.sh`, `env TMPDIR=x bash
    * s.sh`), after those of the shell running it, for a command in a shell's script or in a
    * substitution that shell runs; absent where there are none. env's own options (-i, -u) are not
@@ -544,9 +548,10 @@ export type ModKitGoalMet = { condition: string; reason: string; id: string }
 /**
  * A gh command as `gh` reads it: its subcommand (`pr`, `api`) and action (`merge`), each empty
  * when absent; each flag with its value, or true for one that takes none; the words that are
- * neither. `named` is the repository it names itself, as owner/name in lower case (-R or --repo,
- * else a github.com link among its positionals, else a `gh repo` owner/name): absent when it names
- * none, so gh takes GH_REPO or the checkout's, null when it names one that cannot be read.
+ * neither. `named` is the repository it names itself, as owner/name in lower case (for `gh pr` and
+ * `gh issue`, a github.com link standing where the pull request or issue is named; else -R or
+ * --repo, else a github.com link among its positionals, else a `gh repo` owner/name): absent when
+ * it names none, so gh takes GH_REPO or the checkout's, null when it names one that cannot be read.
  * `unreadable` marks a flag before the subcommand that is not one of gh's global flags, or one
  * between the subcommand and its action: what it does cannot be said, and `named` is null.
  */

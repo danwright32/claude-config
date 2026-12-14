@@ -361,10 +361,11 @@ his option's words and the date.
   is_record_path(path)                          whether a path is the record or under it.
   transcripts_dir()                             the folder a transcript must be under, or None.
 
-Command lines, each printing JSON and exiting 0 when it could answer. The first two only read, and
+Command lines, each printing JSON and exiting 0 when it could answer. The first three only read, and
 are a session's to run; the others write, and are the merge gate's and, the last, the hook's that
 notes his answer:
   announce-approval.py list                                          the record, as it reads
+  announce-approval.py list --repo <owner/name> --pr <number>       its lines naming that pull request
   announce-approval.py check --repo <owner/name> --hash <sha256> [--pr <number>]
                                                                      the record's answer; standard input is not read
   announce-approval.py check --repo <owner/name> --hash <sha256> --pr <number> --claim
@@ -647,6 +648,28 @@ def read_record():
         if isinstance(entry, dict):
             out.append(entry)
     return out, None
+
+
+def lines_of_pr(entries, repo, pr):
+    """The lines of entries that name repo (any case) and pull request pr, oldest first. A caller
+    asking about one pull request reads these, not the whole record, which grows with every picker
+    answered and has no bound."""
+    key = repo_key(repo)
+    return [e for e in entries if repo_key(e.get("repo")) == key and type(e.get("pr")) is int and e.get("pr") == pr]
+
+
+def _scope_of(args):
+    """(repo, pr) a listing is scoped to, (None, None) for no scope, or None for words that are no
+    scope: half of one, a value that is no owner/name or no number, or any other word. Those are
+    refused, since neither the whole record nor nothing is what the caller asked for."""
+    if not args:
+        return None, None
+    if len(args) != 4 or sorted(args[0::2]) != ["--pr", "--repo"]:
+        return None
+    repo, pr = repo_key(_flag(args, "--repo")), _flag(args, "--pr")
+    if repo is None or not ((pr or "").isascii() and (pr or "").isdigit()) or int(pr) <= 0:
+        return None
+    return repo, int(pr)
 
 
 def _text(value):
@@ -2794,10 +2817,18 @@ def main(argv):
                            _hook_payload(args), unmerged, spent), sys.stdout)
         return 0
     if command == "list":
-        entries, why = read_record()
-        json.dump({"record": record_path(), "entries": entries, "why": why or ""}, sys.stdout)
-        return 0
-    sys.stderr.write("Usage: announce-approval.py list | check --repo <owner/name> --hash <sha256> [--pr <number>], which reads "
+        scope = _scope_of(args)
+        if scope is not None:
+            repo, pr = scope
+            entries, why = read_record()
+            if repo is None:
+                json.dump({"record": record_path(), "entries": entries, "why": why or ""}, sys.stdout)
+            else:
+                json.dump({"record": record_path(), "repo": repo, "pr": pr,
+                           "entries": None if entries is None else lines_of_pr(entries, repo, pr), "why": why or ""},
+                          sys.stdout)
+            return 0
+    sys.stderr.write("Usage: announce-approval.py list [--repo <owner/name> --pr <number>] | check --repo <owner/name> --hash <sha256> [--pr <number>], which reads "
                      "the record only | check --repo <owner/name> --hash <sha256> --pr <number> --claim, with the hook payload "
                      "on standard input | used --repo <owner/name> --hash <sha256> --pr <number> [--closes <json>] "
                      "[--unread <why>] | answered, with the PostToolUse payload on standard input | decision --repo "

@@ -39,6 +39,9 @@ eq(){ if [ "$2" = "$3" ]; then ok; else bad "$1 (wanted '$2', got '$3')"; fi; }
 
 # A wait on a condition, with the one ceiling only a hang reaches (lib/hang-wait.sh, #1620).
 . "$DIR/../payload/hooks/lib/hang-wait.sh" || { echo "FAIL: lib/hang-wait.sh is missing"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
+# The gate the slowed copy of the tool waits at is a pipe made by lib/fifo-gate.sh, which holds it
+# open until the same ceiling.
+. "$DIR/../payload/hooks/lib/fifo-gate.sh" || { echo "FAIL: lib/fifo-gate.sh could not be read, so this suite's pipes would have no keeper"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 # Each wait is hang_wait on a condition written out at the call, 0 once true, 1 at the ceiling: one
 # handed through a function of this suite, or built from a value, is a condition the Slack drafts gate
 # cannot read, so it stops following this suite's variables there (#2538).
@@ -191,7 +194,7 @@ eq "#3333 the copy's workers wait at the gate, in one place" 1 "$(grep -c 'LW_SL
 # Control: the gate is never opened and the command counts the moment it starts, as it did until
 # #3333. It finds no worker, which is what the runner's count of 3 was.
 fresh slowatonce
-mkfifo "$case_dir/gate"; export LW_SLOW_GATE="$case_dir/gate"
+fifo_gate_make "$case_dir/gate"; export LW_SLOW_GATE="$case_dir/gate"
 OUT="$(LW_COUNT_AT_ONCE=1 bash "$SLOW/tools/load-window.sh" --seconds 30 --workers 2 --spawners 1 -- bash "$W/report.sh" "$case_dir/r" 0 3 2>&1)"; RC=$?
 eq "#3333 control: the command ran beside a workers' shell that had started none" 0 "$RC"
 eq "#3333 control: and a count taken at once finds no worker" 0 "$(cat "$case_dir/r.wcount" 2>/dev/null)"
@@ -201,7 +204,7 @@ if [ -n "$wg" ] && hang_wait 'group_empty "$wg"'; then ok; else bad "#3333 contr
 # the gate, and holds until the command has counted. It keeps the gate open until then, so the word
 # it wrote is still there whenever the shell comes to read it.
 fresh slowwaits
-mkfifo "$case_dir/gate"; export LW_SLOW_GATE="$case_dir/gate"
+fifo_gate_make "$case_dir/gate"; export LW_SLOW_GATE="$case_dir/gate"
 cat > "$case_dir/hook.1" <<SH
 . "$LW_HANG_LIB"
 hang_wait '[ -s "$case_dir/r.wgroup" ]'
