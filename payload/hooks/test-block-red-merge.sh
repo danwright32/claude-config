@@ -2424,7 +2424,8 @@ echo "block-red-merge: where the merge line is on, a merge goes through merge-wh
 # The line's switch is this Mac's own record of it, ~/.claude/state/merge-line/<owner>/<repo>/switch,
 # whose first line reads "last-clean on" while the line runs there. The folder is named from
 # MWR_LINE_DIR only under HOOK_TESTS_RUNNING=1, and the helper's file from BRM_HELPER_FILE the same
-# way, so a session cannot point either elsewhere for a real merge.
+# way, so a variable alone cannot point either elsewhere for a real merge (a program that also sets
+# the marker in its gh call's environment still can, until #5108).
 line_at() {  # $1 = the line's folder, $2 = on | off | none, $3 = the repository ; writes its switch
   mkdir -p "$1/$3"
   case "$2" in

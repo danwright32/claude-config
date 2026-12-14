@@ -47,10 +47,11 @@
 # merge-when-ready.sh (claude-config#5099), ALLOW_BEHIND_MERGE=1 skips the up to date rule, and ALLOW_UNPINNED_MERGE=1
 # skips the commit pin. Each answers only its own rule, because one token carrying
 # two rules silently widens every use of it (L448). That holds for ALLOW_RED_MERGE=1 as for the
-# others (claude-config#4867): under it the merge tool's rule, the up to date rule and the commit
-# pin are still asked, and each refuses unless its own word is in the command too. The up to date
-# rule and the pin read the pull request, so where that was not read they are named in the notice
-# and not asked; the merge tool's rule in a checkout reads only the folder, so it is asked before
+# others (claude-config#4867): under it the merge tool's rule, the merge line's rule, the up to date
+# rule and the commit pin are still asked, and each refuses unless its own word is in the command
+# too. The up to date rule and the pin read the pull request, so where that was not read they are
+# named in the notice and not asked; the merge line's rule reads only this Mac's record of the line,
+# and the merge tool's rule in a checkout reads only the folder, so each is asked before
 # any such pass. Which word
 # lifts which rule is written once, in lib/merge-overrides.tsv, and test-merge-override-scope.sh
 # tries every word against every rule, alone and in pairs.
