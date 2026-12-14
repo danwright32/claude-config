@@ -1,18 +1,18 @@
 {
-  "round": "Which wording says what to do",
-  "question": "Which wording says what to do?",
+  "round": "How much the alert says",
+  "question": "How much the alert says?",
   "options": [
     {
-      "label": "Leads with what failed",
-      "description": "What failed first, then what was lost, the error as it came back, and the command to run."
+      "label": "Lists what was lost",
+      "description": "What happened, then the 3 files, the error as it came back, and the link to the run."
     },
     {
-      "label": "Leads with what to do",
-      "description": "The command first, for whoever is on call, then why it is needed and what it puts right."
+      "label": "Says what to do next",
+      "description": "What happened, then one sentence with the cause and the next step, and the link."
     },
     {
-      "label": "One line",
-      "description": "The shortest wording that still says what failed and where to look."
+      "label": "First line and link",
+      "description": "The shortest wording the standard takes: what happened, with its numbers, and where to look."
     }
   ]
 }

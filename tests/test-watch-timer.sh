@@ -20,6 +20,10 @@
 #   7. status says when the clone is behind main's newest tested commit, by how many commits and
 #      since when; says nothing when it is level with it or behind only untested commits; and says
 #      when it could not read the verdicts.
+#   8. A wake on a clone an unfinished rebase left on no branch concludes it, tried again after a
+#      tick that met the lock; a rebase that cannot be concluded, a conflict and a person's
+#      interactive rebase are each reported once and left for a person (#5043).
+#   9. A receive that exits as if it worked but leaves the clone on no branch stops before applying.
 #
 # Everything is a fixture: CLAUDE_HOME and SYNC_REPO are throwaways, the shared repo is a bare repo
 # on disk, gh is a stand in answering per commit, and every seam that could reach the Mac's own
@@ -54,10 +58,21 @@ line_has(){   # $1 = output  $2.. = fixed strings
   [ -n "$cur" ]
 }
 
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/watch-timer.XXXXXX")"
-WORK="$(cd "$WORK" && pwd -P)"
+# A setup step that fails stops the suite before any fixture exists, and says so as a failure.
+w_setup_refused(){   # $1 = what could not be done
+  echo "FAIL: $(basename "$0"): $1, so the suite cannot stand inside a fixture of its own. Refusing to run."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/watch-timer.XXXXXX")" || w_setup_refused "no throwaway folder could be made under ${TMPDIR:-/tmp}"
+WORK="$(cd "$WORK" && pwd -P)" || w_setup_refused "the throwaway folder $WORK could not be entered"
 HOLDER_PID=""
 trap '[ -n "$HOLDER_PID" ] && kill "$HOLDER_PID" 2>/dev/null; rm -rf "$WORK"' EXIT
+# Every git command here names its fixture repository. One run in a folder under WORK that is no
+# repository stops at WORK rather than walking up into whatever checkout holds it. git walks up
+# past a ceiling started from the ceiling itself, so the suite stands in a folder below it.
+export GIT_CEILING_DIRECTORIES="$WORK"
+mkdir -p "$WORK/cwd" && cd "$WORK/cwd" || w_setup_refused "the folder $WORK/cwd it stands in could not be made or entered"
 
 export SYNC_SCRATCH_ROOT="$WORK/scratch-root"; mkdir -p "$SYNC_SCRATCH_ROOT"
 export SYNC_MANAGED_SETTINGS="$WORK/managed-settings.json"
@@ -118,10 +133,22 @@ w_publish(){   # $1 = skill  $2 = body
   printf -- '---\nname: %s\ndescription: %s\n---\n%s\n' "$1" "$1" "$2" > "$WA/payload/skills/$1/SKILL.md"
   git -C "$WA" add "payload/skills/$1/SKILL.md"
   git -C "$WA" -c user.name=fixture -c user.email=fixture@example.invalid commit -q -m "merge the $1 skill"
-  git -C "$WA" push -q origin HEAD:main 2>/dev/null
+  # The shared repo takes the merge by fetching it, not by a push from repoA: a push here stands
+  # behind a folder the merge gates cannot place before the suite runs, so they refuse the suite.
+  git -C "$WB" fetch -q "$WA" HEAD:main 2>/dev/null
   git -C "$WB" rev-parse main
 }
 w_has(){ grep -q "$2" "$WHB/skills/$1/SKILL.md" 2>/dev/null; }   # $1 = skill  $2 = text Mac B runs
+# Mac B's clone at rest: on main, no rebase in progress, no sync lock held. w_clone_state says which
+# of the three is not so, in git's own words, for the check that fails.
+w_settled(){
+  [ "$(git -C "$WR" symbolic-ref -q HEAD 2>/dev/null)" = refs/heads/main ] \
+    && [ ! -d "$WR/.git/rebase-merge" ] && [ ! -d "$WR/.git/rebase-apply" ] && [ ! -e "$WR/.sync-lock" ]
+}
+w_clone_state(){
+  git -C "$WR" status -sb 2>&1 | sed -n '1,8p'
+  ls -d "$WR/.git/rebase-merge" "$WR/.git/rebase-apply" "$WR/.sync-lock" 2>/dev/null
+}
 w_field(){ awk -F '\t' -v f="$1" 'NR == 1 { print $f }' "$WR/.watch-idle" 2>/dev/null; }   # 1 at 2 verdict 3 remote 4 handed
 
 # The watcher, with a stand in fswatch that reports no change at all and ends once the record the
@@ -238,6 +265,8 @@ check "two watchers waking together install the commit" "w_has sixth 'C6, waits 
 check "and neither fails" "! grep -q 'FAILED' '$WORK/w6a.out' '$WORK/w6b.out'" "$(cat "$WORK/w6a.out" "$WORK/w6b.out")"
 check "and the shared repo is untouched by either: main is still the merge" \
   "[ \"\$(git -C '$WB' rev-parse main)\" = '$c6' ]"
+check "and the clone ends on its branch, with no rebase and no lock left behind" "w_settled" \
+  "$(w_clone_state; echo '--- watcher a'; cat "$WORK/w6a.out"; echo '--- watcher b'; cat "$WORK/w6b.out")"
 
 # ---- 7. status: behind main's newest tested commit, by how many and since when ----
 w_status(){ env CLAUDE_HOME="$WHB" SYNC_REPO="$WR" SYNC_HOSTNAME=mac-wt-B "$@" bash "$SCRIPT" status 2>&1; }
@@ -266,6 +295,178 @@ c11="$(w_publish eleventh 'C11, failed')"; w_ci "$c11" failure
 s3="$(w_status)"
 check "status does not offer a passed commit under a failed head as one the watcher will take in" \
   "! printf '%s\n' \"\$s3\" | grep -q 'newest tested commit'" "$s3"
+
+# ---- 8. a clone left on no branch by an unfinished rebase: the timer wake concludes or reports it ----
+# A rebase a run never finished leaves the clone on no branch, where it takes nothing in (#5043).
+# A timer wake on it runs the locked tick, whose recover_unfinished_rebase concludes a rebase with
+# nothing outstanding, or refuses, naming the path, on a real conflict. A conclusion that failed,
+# and a person's own rebase, are said once and left; so is a conflict after its first report.
+# Mac B commits its own line to a file outside the payload, main changes the same line, and Mac B's
+# rebase onto main stops on it. Prints the new head of main.
+w_midrebase(){   # $1 = resolve|leave  $2 = a word for this round
+  local c
+  printf 'mine %s\n' "$2" > "$WR/notes-$2.txt"
+  git -C "$WR" add "notes-$2.txt"
+  git -C "$WR" -c user.name=fixture -c user.email=fixture@example.invalid commit -q -m "Mac B's own $2"
+  git -C "$WA" fetch -q origin 2>/dev/null
+  git -C "$WA" reset -q --hard origin/main
+  printf 'theirs %s\n' "$2" > "$WA/notes-$2.txt"
+  git -C "$WA" add "notes-$2.txt"
+  git -C "$WA" -c user.name=fixture -c user.email=fixture@example.invalid commit -q -m "main's $2"
+  git -C "$WB" fetch -q "$WA" HEAD:main 2>/dev/null
+  c="$(git -C "$WB" rev-parse main)"
+  w_ci "$c" success
+  git -C "$WR" fetch -q origin 2>/dev/null
+  git -C "$WR" -c user.name=fixture -c user.email=fixture@example.invalid rebase -q origin/main >/dev/null 2>&1
+  if [ "$1" = resolve ]; then
+    printf 'resolved %s\n' "$2" > "$WR/notes-$2.txt"; git -C "$WR" add "notes-$2.txt"
+  fi
+  printf '%s' "$c"
+}
+c12="$(w_midrebase resolve r8)"
+check "(fixture) Mac B's clone is on no branch, mid rebase, with nothing left to settle" \
+  "! git -C '$WR' symbolic-ref -q HEAD >/dev/null && [ -d '$WR/.git/rebase-merge' ] && [ -z \"\$(git -C '$WR' diff --name-only --diff-filter=U)\" ]" \
+  "$(w_clone_state)"
+# git marks a plain rebase as interactive too (rebase-merge/interactive), so the wake tells a
+# person's rebase by the steps it ran; a plain one runs only picks.
+check "(fixture) and the plain rebase's steps so far are picks alone, which the wake reads as no person's" \
+  "[ -s '$WR/.git/rebase-merge/done' ] && ! grep -v -E '^(pick|p) ' '$WR/.git/rebase-merge/done' | grep -q ." \
+  "$(ls "$WR/.git/rebase-merge"; echo '--- done'; cat "$WR/.git/rebase-merge/done" 2>&1)"
+w_watch level "$WORK/w8.out"
+w8="$(cat "$WORK/w8.out")"
+check "a timer wake on a clone left mid rebase runs the locked tick, which concludes it" "w_settled" \
+  "$(w_clone_state; echo '--- watcher'; printf '%s\n' "$w8"; echo '--- record'; cat "$WR/.watch-idle")"
+check "and says so in the log, rather than recording only that no branch could be read" \
+  "line_has \"\$w8\" 'concluded an unfinished rebase'" "$w8"
+check "and the tick then took in main's merge, onto main itself" "git -C '$WR' merge-base --is-ancestor '$c12' refs/heads/main" "$w8"
+# Each round below starts from main as the shared repo has it, whatever the one before it left.
+w_back_on_main(){
+  git -C "$WR" rebase --abort >/dev/null 2>&1
+  rm -rf "$WR/.git/rebase-merge"
+  git -C "$WR" checkout -q main 2>/dev/null
+  git -C "$WR" reset -q --hard origin/main
+}
+w_back_on_main
+# A tick that met the lock held never tried to conclude, so the next wake ticks again. The lock is a
+# folder with no pid yet, which a wake does not count as held and a tick waits on for as long as
+# SYNC_LOCK_WAIT, which this case sets.
+w_midrebase resolve r8l >/dev/null
+mkdir "$WR/.sync-lock"
+w_watch off-branch "$WORK/w8l.out" SYNC_LOCK_WAIT=1
+w8l="$(cat "$WORK/w8l.out")"
+check "(fixture) a wake handed the rebase to a tick that met the lock and failed on it" \
+  "[ \"\$(w_wakes '$WORK/w8l.out')\" = 1 ] && line_has \"\$w8l\" 'FAILED' && [ -d '$WR/.git/rebase-merge' ]" "$w8l"
+rmdir "$WR/.sync-lock"
+w_watch level "$WORK/w8l2.out"
+check "a concludable rebase whose tick met the lock is concluded by the next wake" "w_settled" \
+  "$(w_clone_state; echo '--- watcher'; cat "$WORK/w8l2.out")"
+w_back_on_main
+# A rebase folder git cannot continue from, as a git stopped while starting a rebase leaves it: it
+# reads as nothing outstanding, and concluding it fails. One tick tries and says so; later wakes at
+# the same commit leave it, so it is not a failure and a notification every ten minutes.
+git -C "$WR" checkout -q --detach
+mkdir "$WR/.git/rebase-merge"
+w_watch off-branch "$WORK/w8p.out"
+w_watch off-branch "$WORK/w8p2.out"
+w8p="$(cat "$WORK/w8p.out" "$WORK/w8p2.out")"
+check "a rebase that cannot be concluded is tried by one tick, which says why" \
+  "line_has \"\$w8p\" 'FAILED' 'concluding that rebase failed'" "$w8p"
+check "and is not tried again by the next wake at the same commit" \
+  "[ \"\$(cat '$WORK/w8p.out' '$WORK/w8p2.out' | grep -c 'FAILED')\" = 1 ] && [ \"\$(w_wakes '$WORK/w8p2.out')\" = 0 ]" \
+  "$(printf '%s\n' "$w8p"; cat "$WR/.watch-idle")"
+w_back_on_main
+# A person's own interactive rebase, paused at an edit with nothing left to apply, made by real git:
+# the step list is edited by sed, which runs no git and ends by itself. The timer never finishes it:
+# one line in the log, and it is left as it was.
+printf 'mine r8i\n' > "$WR/notes-r8i.txt"
+git -C "$WR" add notes-r8i.txt
+git -C "$WR" -c user.name=fixture -c user.email=fixture@example.invalid commit -q -m "Mac B's own r8i"
+GIT_SEQUENCE_EDITOR='sed -i.bak -e 1s/^pick/edit/' git -C "$WR" -c user.name=fixture -c user.email=fixture@example.invalid rebase -q -i HEAD~1 >/dev/null 2>&1
+check "(fixture) Mac B's clone is paused at a person's edit, on no branch, with nothing left to apply" \
+  "! git -C '$WR' symbolic-ref -q HEAD >/dev/null && grep -q '^edit ' '$WR/.git/rebase-merge/done' && ! grep -q '^[a-z]' '$WR/.git/rebase-merge/git-rebase-todo'" \
+  "$(w_clone_state; echo '--- done'; cat "$WR/.git/rebase-merge/done" 2>&1)"
+w_watch off-branch "$WORK/w8i.out"
+w_watch off-branch "$WORK/w8i2.out"
+w8i="$(cat "$WORK/w8i.out")"
+check "a timer wake leaves a person's interactive rebase alone, and says so once" \
+  "line_has \"\$w8i\" 'interactive rebase somebody started' 'rebase --continue' && [ \"\$(w_wakes '$WORK/w8i.out')\" = 0 ] && [ -d '$WR/.git/rebase-merge' ] && ! grep -q 'interactive rebase' '$WORK/w8i2.out'" \
+  "$(printf '%s\n' "$w8i"; echo '--- next wake'; cat "$WORK/w8i2.out"; w_clone_state)"
+w_back_on_main
+c13="$(w_midrebase leave r8b)"
+check "(fixture) Mac B's clone is mid rebase with a conflict waiting" \
+  "[ -n \"\$(git -C '$WR' diff --name-only --diff-filter=U)\" ]" "$(w_clone_state)"
+w_watch off-branch "$WORK/w8b.out"
+w8b="$(cat "$WORK/w8b.out")"
+check "a timer wake on a rebase with a real conflict reports it in the log, naming the path" \
+  "line_has \"\$w8b\" 'FAILED' 'still waiting on a conflict in: notes-r8b.txt'" "$w8b"
+w_watch off-branch "$WORK/w8c.out"
+check "and a later wake in the same stretch records it without ticking or logging it again" \
+  "[ \"\$(w_wakes '$WORK/w8c.out')\" = 0 ] && ! grep -q 'FAILED' '$WORK/w8c.out' && [ \"\$(w_field 2)\" = off-branch ]" \
+  "$(cat "$WORK/w8c.out" "$WR/.watch-idle")"
+check "and leaves the conflict where it was, for a person to settle" \
+  "[ -n \"\$(git -C '$WR' diff --name-only --diff-filter=U)\" ] && [ -d '$WR/.git/rebase-merge' ]" "$(w_clone_state)"
+# Back to main as the shared repo has it, Mac B's own conflicting commit dropped, for the cases below.
+w_back_on_main
+
+# ---- 9. a receive that exits as if it worked but leaves the clone on no branch stops, and says so ----
+# A git that runs the real one, then leaves the clone on no branch after the receive's rebase or fast
+# forward succeeds: the state case 6 is checked for, made on purpose. It calls the real git by its
+# path, so it never runs itself.
+REAL_GIT="$(command -v git)"
+mkdir -p "$WORK/detach-bin"
+cat > "$WORK/detach-bin/git" <<DETACH
+#!/usr/bin/env bash
+"$REAL_GIT" "\$@"; rc=\$?
+case " \$* " in
+  *" rebase "*"--autostash"*|*" merge --ff-only "*)
+    if [ "\$rc" -eq 0 ]; then
+      repo="."; prev=""
+      for a in "\$@"; do [ "\$prev" = -C ] && repo="\$a"; prev="\$a"; done
+      "$REAL_GIT" -C "\$repo" checkout -q --detach
+    fi ;;
+esac
+exit "\$rc"
+DETACH
+chmod +x "$WORK/detach-bin/git"
+w_detached(){   # $1 = sync|pull -> its output, then a line with its exit code
+  local rc=0 out
+  out="$(env PATH="$WORK/detach-bin:$PATH" CLAUDE_HOME="$WHB" SYNC_REPO="$WR" SYNC_HOSTNAME=mac-wt-B bash "$SCRIPT" "$1" 2>&1)" || rc=$?
+  printf '%s\nexit=%s\n' "$out" "$rc"
+}
+c14="$(w_publish fourteenth 'C14, arrives on no branch')"; w_ci "$c14" success
+o9="$(w_detached sync)"
+check "a sync whose rebase leaves the clone on no branch fails, rather than closing as a receive" \
+  "[ \"\$(printf '%s\\n' \"\$o9\" | tail -1)\" != exit=0 ] && line_has \"\$o9\" 'this receive began on main' 'left the clone on no branch'" "$o9"
+check "and applies nothing it took in" "[ ! -e '$WHB/skills/fourteenth/SKILL.md' ]" "$o9"
+# No rebase is in progress now, so no run can safely do anything: a timer wake says so and ticks not.
+w_watch off-branch "$WORK/w9.out"
+w9="$(cat "$WORK/w9.out")"
+check "a timer wake on a clone on no branch with no rebase says so in the log, and runs no tick" \
+  "line_has \"\$w9\" 'a timer wake found that this clone has no branch checked out and no rebase in progress' && [ \"\$(w_wakes '$WORK/w9.out')\" = 0 ]" "$w9"
+check "and names the branch to go back to, and how" "line_has \"\$w9\" 'until it is back on main' 'switch main'" "$w9"
+w_watch off-branch "$WORK/w9b.out"
+check "and a later wake on the same commit says nothing more" \
+  "! grep -q 'timer wake found' '$WORK/w9b.out' && [ \"\$(w_field 2)\" = off-branch ]" "$(cat "$WORK/w9b.out" "$WR/.watch-idle")"
+git -C "$WR" checkout -q main
+c15="$(w_publish fifteenth 'C15, fast forwarded onto no branch')"; w_ci "$c15" success
+o9b="$(w_detached pull)"
+check "a pull whose fast forward leaves the clone on no branch fails the same way" \
+  "[ \"\$(printf '%s\\n' \"\$o9b\" | tail -1)\" != exit=0 ] && line_has \"\$o9b\" 'the fast forward onto the shared repo' 'left the clone on no branch'" "$o9b"
+check "and applies nothing it took in" "[ ! -e '$WHB/skills/fifteenth/SKILL.md' ]" "$o9b"
+git -C "$WR" checkout -q main
+o9c="$(env CLAUDE_HOME="$WHB" SYNC_REPO="$WR" SYNC_HOSTNAME=mac-wt-B bash "$SCRIPT" pull 2>&1)"
+check "(control) the same pull with the real git applies it" "w_has fifteenth 'C15, fast forwarded'" "$o9c"
+# An uncommitted copy in the clone of a file the shared repo changes is set aside before the fast
+# forward. The refusal says so and where it is, since the apply that would have taken it up never runs.
+c16="$(w_publish sixteenth 'C16, main')"; w_ci "$c16" success
+mkdir -p "$WHB/skills/sixteenth" "$WR/payload/skills/sixteenth"
+printf -- '---\nname: sixteenth\ndescription: mine\n---\nmine 16\n' > "$WHB/skills/sixteenth/SKILL.md"
+cp "$WHB/skills/sixteenth/SKILL.md" "$WR/payload/skills/sixteenth/SKILL.md"
+o9d="$(w_detached pull)"
+check "a refused receive names the edits it set aside first, and where they are now" \
+  "line_has \"\$o9d\" 'left the clone on no branch' 'Set aside' 'still in this Mac' 'sixteenth'" "$o9d"
+check "and this Mac's own copy is still its own" "w_has sixteenth 'mine 16'" "$o9d"
+git -C "$WR" checkout -q main
 
 # ---- where the writes landed (L322): the fixture, and nothing of this Mac's ----
 check "the record the wakes write is inside the fixture clone, never this checkout" \
