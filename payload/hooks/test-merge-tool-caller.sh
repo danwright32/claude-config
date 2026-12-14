@@ -287,8 +287,8 @@ tool_rows() {  # $1 = a name for the folders, $2 = the tool's declared path
   case "$how" in
     npm\ *)
       if command -v npm >/dev/null 2>&1; then
-        route "run as the declaration says ($how)" sh -c "$how"
-        started "run by an npm script that starts it by its own first line" npm run --silent merge-direct -- 7
+        route "run as the declaration says ($how)" sh -c "$how"  # row-may-skip: a machine with no npm runs the else branch
+        started "run by an npm script that starts it by its own first line" npm run --silent merge-direct -- 7  # row-may-skip: a machine with no npm runs the else branch
       else
         echo "SUITE-PART-UNMEASURED the rows of $path run as $how: npm is not on PATH"
       fi ;;

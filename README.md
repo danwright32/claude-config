@@ -4125,7 +4125,11 @@ comment or a quoted string counts, which refuses more scripts than push.
 `-zsh-gates-push.sh` a row for every merge gate the hooks block registers. They were one suite until
 it took 752 s on GitHub's runners, past the suite cost guard's 600 s line, so its sections were
 dealt by measured cost into the six, which run in one world, `lib/merge-push-route-harness.sh`,
-with every check as it was (#3772).
+with every check as it was (#3772). Each suite sourcing that harness fails, naming the line, when a
+row line of its own file never ran: a row bash could not run (a row name glued to a path), a row
+in a loop over an empty list, a row after the suite ended early with success. A row that does not
+run on some machine is marked `# row-may-skip: <why>` at the end of its line (#5120,
+`test-merge-push-route-harness.sh`).
 
 GitHub closes every issue a pull request body puts a closing word in front of, whatever the sentence
 around it says (L1018): "This does not close #4358" closed Overture #4358. `check-closing-keyword.sh`
