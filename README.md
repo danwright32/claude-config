@@ -18677,7 +18677,15 @@ request). It runs the bigger is better guard's proofs there too
 their own: a pull request runs them only when it touches the guard, and on the pinned version, so
 this is the one run where they meet a new release. A proof that could not be measured fails that
 run (`BIB_PROOFS_MUST_MEASURE=1`), and a failing proof names bigger-is-better among the failing
-mods. A passing day posts
+mods. The proofs then run again, in the same job, on the pinned version, into `proofs-pinned.log`
+(#5079), and the issue names that version and shows those lines apart, so a night red on the
+newest and green on the pinned names the release. Under each FAIL line a proof prints the guard's
+own records (decisions, events, errors) and every lock left in its folders. On a failing night each
+failing proof's whole session folder (transcripts, debug logs, the guard's records and store) is
+uploaded as the `proof-sessions` artifact, kept 7 days, under `claude-code-<version>/<proof>`; any
+file holding a secret (a credentials file, a token of a known shape, or the value of a secret
+variable of the run) is left out and named in `LEFT-OUT.txt`, and `FILES.txt` lists everything the
+folder held. A passing day posts
 nothing. A failing day opens one issue (labels `priority-p1`, `bug`, `mods`, milestone Ungrouped)
 naming the version and the failing mods, or, while that issue is open, comments on it instead
 (`tools/report-mods-on-newest-claude-code.sh`, which finds the open issue through

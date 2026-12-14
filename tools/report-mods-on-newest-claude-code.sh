@@ -5,7 +5,9 @@
 # Run by the report job of .github/workflows/mods-on-newest-claude-code.yml, after the job that
 # installs the newest release and runs tests/test-mods.sh, tests/test-mods-load-engine.sh and the
 # bigger is better guard's proofs, tests/test-bigger-is-better-proofs.sh (#4185). That job leaves in
-# the logs folder: version (the release it installed), test-mods.log, load-engine.log and proofs.log.
+# the logs folder: version (the release it installed), test-mods.log, load-engine.log and proofs.log,
+# and, since the proofs also run on the version the pull request checks pin (#5079), pinned-version
+# and proofs-pinned.log, whose lines are shown apart so a reader sees which of the two failed.
 # Any of them can be missing, when the install itself failed, and that is reported too.
 #
 # A failure opens ONE issue, labelled priority-p1, bug and mods, in the Ungrouped milestone, naming the
@@ -56,13 +58,13 @@ today="$(date -u +%Y-%m-%d)"
 # mods never seen loading, and the guard whose proofs failed. Sorted and said once each.
 mods="$( { sed -nE 's/^(FAIL: .* out=)?check-mods: ([A-Za-z0-9._-]+) (refused by claude plugin validate|failed claude plugin test|draws side panes).*/\2/p' "$LOGS/test-mods.log" 2>/dev/null
   sed -nE 's/.*never seen loading:(.*)\).*/\1/p' "$LOGS/load-engine.log" 2>/dev/null | tr ' ' '\n'
-  if grep -q '^FAIL: ' "$LOGS/proofs.log" 2>/dev/null; then echo bigger-is-better; fi; } | grep . | LC_ALL=C sort -u | paste -sd, - | sed 's/,/, /g')"
+  if grep -qs '^FAIL: ' "$LOGS/proofs.log" "$LOGS/proofs-pinned.log"; then echo bigger-is-better; fi; } | grep . | LC_ALL=C sort -u | paste -sd, - | sed 's/,/, /g')"
 [ -n "$mods" ] || mods="none named by a check; the lines below say what failed"
 
 # What failed, in the suites' own words: each FAIL line's first line, each mod check-mods refused or
 # failed with its reason, and each UNMEASURED part, cut to a length a reader can scan. Capped, saying
 # so, because a flood would hide the first cause.
-lines="$( { for f in test-mods load-engine proofs; do
+lines="$( { for f in test-mods load-engine proofs proofs-pinned; do
     [ -f "$LOGS/$f.log" ] || { echo "$f.log: not written, so that suite did not run"; continue; }
     grep -E '^(FAIL: |SUITE-PART-UNMEASURED |SUITE-RESULT |check-mods: [^ ]+ (refused by|failed claude plugin test|draws side panes)|check-mods: FAILED)' "$LOGS/$f.log" | sed "s|^|$f: |"
   done; } | cut -c1-500)"
@@ -72,7 +74,9 @@ if [ "$n" -gt 40 ]; then
 ...and $((n - 40)) more lines, in the run's own log"
 fi
 
+pinned="$(tr -d '[:space:]' < "$LOGS/pinned-version" 2>/dev/null)"
 details="- Claude Code: $version
+- Claude Code pinned for pull requests, which the guard's proofs also ran on: ${pinned:-not recorded, so that install did not finish}
 - Mods failing: $mods
 - Run: ${RUN_URL:-not given}
 

@@ -196,6 +196,26 @@ case "$body" in *goal-box*) miss="$miss [names goal-box, which passed]" ;; esac
 [ -z "$miss" ] && check "#3297 its body names the version, each failing mod once, the run and what failed, and has its open questions" ok \
   || check "#3297 its body names the version, each failing mod once, the run and what failed, and has its open questions" "missing$miss in: $body"
 case "$body" in *$'\u2014'*|*$'\u2013'*) check "#3297 the issue body uses no dash as punctuation" "$body" ;; *) check "#3297 the issue body uses no dash as punctuation" ok ;; esac
+# The proofs on the pinned version beside the newest (#5079): the body names that version and shows
+# their lines apart from the newest's, so a reader sees which of the two failed.
+echo 2.1.335 > "$LOGS/pinned-version"
+printf 'Proving on Claude Code 2.1.335: one headless session a proof.\nok: explain falls back: answered in that picker\nSUITE-RESULT passed=62 failed=0\n' > "$LOGS/proofs-pinned.log"
+report RESULT=failure
+body="$(cat "$GH_LOG.body" 2>/dev/null)"
+miss=""
+for want in 'pinned for pull requests, which the guard'"'"'s proofs also ran on: 2.1.335' 'proofs-pinned: SUITE-RESULT passed=62 failed=0' 'proofs: SUITE-RESULT passed=48 failed=1'; do
+  case "$body" in *"$want"*) ;; *) miss="$miss [$want]" ;; esac
+done
+[ -z "$miss" ] && check "#5079 the body names the pinned version the proofs also ran on, with their lines apart from the newest's" ok \
+  || check "#5079 the body names the pinned version the proofs also ran on, with their lines apart from the newest's" "missing$miss in: $body"
+cp "$LOGS/proofs.log" "$TMPROOT/proofs.log.kept"
+printf 'SUITE-RESULT passed=62 failed=0\n' > "$LOGS/proofs.log"
+printf 'FAIL: explain falls back: answered in that picker\nSUITE-RESULT passed=61 failed=1\n' > "$LOGS/proofs-pinned.log"
+report RESULT=failure
+body="$(cat "$GH_LOG.body" 2>/dev/null)"
+case "$body" in *"Mods failing: bigger-is-better,"*"proofs-pinned: FAIL: explain falls back"*) check "#5079 a proof failing on the pinned version alone still names the guard" ok ;;
+  *) check "#5079 a proof failing on the pinned version alone still names the guard" "body: $body" ;; esac
+cp "$TMPROOT/proofs.log.kept" "$LOGS/proofs.log"; rm -f "$LOGS/pinned-version" "$LOGS/proofs-pinned.log"
 report RESULT=failure STUB_LIST_JSON='[{"number":9,"body":"x"},{"number":12,"body":"intro\n<!-- mods-on-newest-claude-code -->\nmore"}]'
 [ "$code" -eq 0 ] && grep -q '^issue comment 12 ' "$GH_LOG" && ! grep -q '^issue create' "$GH_LOG" \
   && grep -q 'Claude Code: 2.1.340' "$GH_LOG.comment" 2>/dev/null \
@@ -359,6 +379,45 @@ grep -qF 'BIB_PROOFS_ALWAYS=1 BIB_PROOFS_MUST_MEASURE=1 bash tests/test-bigger-i
 last_test="$(grep -E '^[[:space:]]*\[ "\$mods_rc" -eq 0 \]' <<< "$dtests" | tail -1)"
 case "$last_test" in *'[ "$proofs_rc" -eq 0 ]'*) check "#4185 and the step fails when the proofs did" ok ;;
   *) check "#4185 and the step fails when the proofs did" "the step's last line: $last_test" ;; esac
+# The proofs run on the pinned version too, in the same job (#5079), so a night red on the newest
+# beside green on the pinned names the release, with nothing else different between the two runs.
+grep -qE '^[[:space:]]*pinned_bin="\$\(bash tools/install-claude-code\.sh "\$RUNNER_TEMP/claude-code-pinned"\)"$' <<< "$dtests" \
+  && grep -qF 'echo "PINNED_CLAUDE=$pinned_bin" >> "$GITHUB_ENV"' <<< "$dtests" \
+  && grep -qF 'BIB_PROOFS_ALWAYS=1 BIB_PROOFS_MUST_MEASURE=1 BIB_PROOFS_CLAUDE="$PINNED_CLAUDE" bash tests/test-bigger-is-better-proofs.sh > "$RUNNER_TEMP/mods-logs/proofs-pinned.log" 2>&1; pinned_rc=$?' <<< "$dtests" \
+  && check "#5079 the daily run also runs the guard's proofs on the pinned version, installed from the file with no --newest, into proofs-pinned.log" ok \
+  || check "#5079 the daily run also runs the guard's proofs on the pinned version, installed from the file with no --newest, into proofs-pinned.log" "not found in its tests job"
+case "$last_test" in *'[ "$pinned_rc" -eq 0 ]'*) check "#5079 and the step fails when the proofs on the pinned version did" ok ;;
+  *) check "#5079 and the step fails when the proofs on the pinned version did" "the step's last line: $last_test" ;; esac
+# A failing proof's whole session folder is kept for a week, and only on a failing run: the proofs
+# write it where BIB_PROOFS_KEEP_FAILED says, less any file holding a secret. The guard's records sit
+# in hidden folders, which the upload leaves out unless told otherwise.
+keep_sessions_says(){   # keep_sessions_says <workflow> -> ok, or what its kept sessions lack
+  local job up days out=""
+  job="$(job_of "$1" tests)"
+  grep -qF 'BIB_PROOFS_KEEP_FAILED: ${{ runner.temp }}/proof-sessions' <<< "$job" || out="$out the proofs are not told where to keep a failing session;"
+  up="$(awk '/^      - / { if (s ~ /path: \$\{\{ runner\.temp \}\}\/proof-sessions/) printf "%s", s; s = "" } { s = s $0 "\n" } END { if (s ~ /path: \$\{\{ runner\.temp \}\}\/proof-sessions/) printf "%s", s }' <<< "$job")"
+  [ -n "$up" ] || { printf '%s' "$out no step uploads the kept sessions;"; return; }
+  grep -qE '^        uses:[[:space:]]*actions/upload-artifact@' <<< "$up" || out="$out the step does not upload an artifact;"
+  grep -qE '^        if:[[:space:]]*failure\(\)[[:space:]]*$' <<< "$up" || out="$out it does not run only on failure;"
+  grep -qE '^          include-hidden-files:[[:space:]]*true[[:space:]]*$' <<< "$up" || out="$out it leaves out the hidden folders the guard's records are in;"
+  days="$(sed -n 's/^[[:space:]]*retention-days:[[:space:]]*//p' <<< "$up" | sed 's/[[:space:]]*$//')"
+  case "$days" in [1-7]) ;; *) out="$out its retention-days is '$days', not 1 to 7;" ;; esac
+  printf '%s' "${out:-ok}"
+}
+r="$(keep_sessions_says "$DAILY_WF")"
+[ "$r" = ok ] && check "#5079 a failing night keeps each failing proof's sessions, on failure alone, hidden folders included, for at most 7 days" ok \
+  || check "#5079 a failing night keeps each failing proof's sessions, on failure alone, hidden folders included, for at most 7 days" "$r"
+# Seen to fail, one fault at a time, on copies of the workflow.
+for broken in 's/^        if: failure()$/        if: always()/|kept on a passing run too|not run only on failure' \
+  's/^          retention-days: 7$/          retention-days: 30/|kept 30 days|not 1 to 7' \
+  '/^          include-hidden-files: true$/d|kept without its hidden folders|hidden folders'; do
+  IFS='|' read -r edit what want <<< "$broken"
+  sed "$edit" "$DAILY_WF" > "$TMPROOT/daily-broken.yml"
+  case "$(keep_sessions_says "$TMPROOT/daily-broken.yml")" in
+    *"$want"*) check "#5079 refused: sessions $what" ok ;;
+    *) check "#5079 refused: sessions $what" "it said: $(keep_sessions_says "$TMPROOT/daily-broken.yml")" ;;
+  esac
+done
 top_perm="$(printf '%s\n' "$dw" | awk '/^permissions:/ { on = 1; next } on && /^[A-Za-z]/ { on = 0 } on')"
 ! grep -qE ':[[:space:]]*write' <<< "$top_perm
 $dtests" &&grep -qE '^      issues:[[:space:]]*write' <<< "$dreport" \

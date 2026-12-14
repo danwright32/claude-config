@@ -16,13 +16,18 @@ proof names: the stand in for Dan's click. The model's calls are the proof's own
 PROBE-STEPS, so a run asks the same calls every time.
 
 Prints `ok: NAME` or `FAIL: NAME (EVIDENCE)` for each check, and `UNMEASURED: NAME (WHY)` where a
-session did not finish inside the deadline. Exits 0 whatever the checks said: the caller counts.
+session did not finish inside the deadline. Under each FAIL line it prints the guard's own records
+in every home the proof made, and every lock left in its folders, so a failing run says why with
+nothing else kept. With BIB_PROOFS_KEEP_FAILED naming a folder, each proof that failed or could not
+be measured is also copied there whole, with FILES.txt listing all it held, less every file that
+holds a secret, which LEFT-OUT.txt names. Exits 0 whatever the checks said: the caller counts.
 Exits 2, with one FAIL line that names it, where a PROOF name is no proof's.
 """
 import glob
 import hashlib
 import json
 import os
+import re
 import selectors
 import shutil
 import signal
@@ -41,6 +46,20 @@ SEED_S = 60
 # Never handed to a session: this Mac's own session, its account, and the guard's own switches.
 DROPPED = ('CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CODE_SSE_PORT', 'CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_CODE_SESSION_ID',
            'CLAUDE_BIGGER_IS_BETTER_DIR', 'CLAUDE_BIGGER_IS_BETTER_OFF', 'CLAUDE_CODE_PLUGIN_DIRS')
+# Every Fixture the proof running now has made, which is what a failing check prints and keeps.
+MADE = []
+# The guard's own record files in a session's home, printed under a failing check.
+GUARD_RECORDS = ('decisions.jsonl', 'events.jsonl', 'errors.jsonl')
+# A failing check prints at most this many of each record file's last lines, each cut to RECORD_CHARS.
+RECORD_LINES, RECORD_CHARS = 40, 1500
+# Files kept from a failing proof are left out when they hold a secret: one of these by name, a
+# token of a known shape, or the value of any variable of this run whose name says it is secret.
+SECRET_FILES = ('.credentials.json', '.git-credentials', '.netrc')
+TOKEN_SHAPES = re.compile(rb'gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|sk-ant-[A-Za-z0-9_-]{20,}'
+                          rb'|xox[abeprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----')
+SECRET_NAME = re.compile(r'TOKEN|SECRET|PASSW|KEY|CREDENTIAL|AUTH', re.I)
+# A variable value shorter than this is too common a string to mark a file as holding it.
+SECRET_MIN = 8
 
 
 def say(line):
@@ -74,6 +93,7 @@ class Fixture:
         os.makedirs(self.home)
         os.makedirs(self.repo)
         self.mods = mods
+        MADE.append(self)
         self.git('init', '-q', '-b', 'main')
         self.write('app.txt', 'one\n')
         self.git('add', 'app.txt')
@@ -215,6 +235,120 @@ CHECKS = []
 def check(name, good, evidence=''):
     CHECKS.append(bool(good))
     say(f'ok: {name}' if good else f'FAIL: {name} ({str(evidence)[:600]})')
+    if not good:
+        show_guard_records()
+
+
+def stamp(path):
+    return time.strftime('%Y-%m-%dT%H:%M:%S', time.gmtime(os.lstat(path).st_mtime)) + 'Z'
+
+
+def locks_in(top):
+    """Every file or folder ending .lock under `top`, relative to it: one left behind after its
+    session ended keeps every later writer out."""
+    found = []
+    for here, dirs, files in os.walk(top):
+        for n in sorted(dirs + files):
+            if n.endswith('.lock'):
+                found.append(os.path.relpath(os.path.join(here, n), top) + ('/' if n in dirs else ''))
+        dirs[:] = [d for d in dirs if not d.endswith('.lock')]
+    return found
+
+
+def show_guard_records():
+    """Under a failing check, indented so the caller reads none of it as a result: each record file
+    the guard wrote in every home this proof made, the ones it never wrote, and every lock left in
+    the proof's folders."""
+    for f in MADE:
+        guard = os.path.join(f.home, '.claude-bigger-is-better')
+        say(f'  the guard\'s records in {f.name}, at {guard}:')
+        for name in GUARD_RECORDS:
+            path = os.path.join(guard, name)
+            if not os.path.exists(path):
+                say(f'    {name} was not written')
+                continue
+            with open(path, errors='replace') as fh:
+                rows = [r.rstrip('\n') for r in fh if r.strip()]
+            say(f'    {name}, {len(rows)} lines' + (f', the last {RECORD_LINES}:' if len(rows) > RECORD_LINES else ':'))
+            for r in rows[-RECORD_LINES:]:
+                say('      ' + r[:RECORD_CHARS])
+        if os.path.isdir(guard):
+            others = sorted(n for n in os.listdir(guard) if n not in GUARD_RECORDS)
+            if others:
+                say(f'    also in it: {", ".join(others)}')
+        locks = locks_in(f.dir)
+        say(f'    locks left in {f.name}: ' + ('; '.join(f'{lk} (changed {stamp(os.path.join(f.dir, lk))})' for lk in locks[:20]) if locks else 'none'))
+
+
+def secret_values():
+    return [v.encode() for k, v in os.environ.items() if SECRET_NAME.search(k) and len(v) >= SECRET_MIN]
+
+
+def holds_secret(path, values):
+    """Why the file at `path` must not be kept, or None. Only the kind of secret is said, never it."""
+    if os.path.basename(path) in SECRET_FILES:
+        return 'a credentials file by its name'
+    with open(path, 'rb') as fh:
+        body = fh.read()
+    if TOKEN_SHAPES.search(body):
+        return 'it holds a token of a known shape'
+    if any(v in body for v in values):
+        return 'it holds the value of a secret variable of this run'
+    return None
+
+
+def keep_failed(name):
+    """Copy every folder this proof made into BIB_PROOFS_KEEP_FAILED/<name>, with FILES.txt listing
+    all each held, folders included, since an empty one may not survive an upload, and LEFT-OUT.txt
+    naming each file not copied and why."""
+    keep = os.environ.get('BIB_PROOFS_KEEP_FAILED')
+    if not keep or not MADE:
+        return
+    dest, n = os.path.join(keep, name), 1
+    while os.path.exists(dest):
+        n += 1
+        dest = os.path.join(keep, f'{name}-{n}')
+    values, listed, left, copied = secret_values(), [], [], 0
+    for f in MADE:
+        for here, dirs, files in os.walk(f.dir):
+            rel_here = os.path.relpath(here, os.path.dirname(f.dir))
+            os.makedirs(os.path.join(dest, rel_here), exist_ok=True)
+            for d in sorted(dirs):
+                path, rel = os.path.join(here, d), os.path.join(rel_here, d)
+                listed.append(f'{rel}/ {stamp(path)}')
+                if os.path.islink(path):
+                    left.append(f'{rel}: a link to a folder, which is not followed')
+            for fn in sorted(files):
+                path, rel = os.path.join(here, fn), os.path.join(rel_here, fn)
+                listed.append(f'{rel} {os.lstat(path).st_size} {stamp(path)}')
+                why = 'not a regular file' if os.path.islink(path) or not os.path.isfile(path) else holds_secret(path, values)
+                if why:
+                    left.append(f'{rel}: {why}')
+                    continue
+                shutil.copy2(path, os.path.join(dest, rel))
+                copied += 1
+    with open(os.path.join(dest, 'FILES.txt'), 'w') as fh:
+        fh.write('Every file and folder the proof left, with its size in bytes and when it last changed (UTC).\n' + '\n'.join(listed) + '\n')
+    with open(os.path.join(dest, 'LEFT-OUT.txt'), 'w') as fh:
+        fh.write('Not kept, each for the reason given.\n' + ''.join(line + '\n' for line in left))
+    say(f'  kept for this failure: {dest}, {copied} files, {len(left)} left out (LEFT-OUT.txt says why)')
+
+
+def run_proof(proof, name):
+    """One proof, with the folders it makes kept when it failed a check or could not be measured."""
+    del MADE[:]
+    before = len(CHECKS) - sum(CHECKS)
+    unmeasured = False
+    try:
+        proof()
+    except TimeoutError as err:
+        unmeasured = True
+        say(f'UNMEASURED: {name} ({err})')
+        show_guard_records()
+    except Exception as err:  # a proof that could not run is a failure of the suite, said with its cause
+        check(f'{name}: the proof ran to its end', False, f'{type(err).__name__}: {err}')
+    if unmeasured or len(CHECKS) - sum(CHECKS) > before:
+        keep_failed(name)
 
 
 def write_step(path, body='two\n'):
@@ -732,12 +866,7 @@ def main():
     for proof, name in zip(PROOFS, names):
         if ONLY and name not in ONLY:
             continue
-        try:
-            proof()
-        except TimeoutError as err:
-            say(f'UNMEASURED: {name} ({err})')
-        except Exception as err:  # a proof that could not run is a failure of the suite, said with its cause
-            check(f'{name}: the proof ran to its end', False, f'{type(err).__name__}: {err}')
+        run_proof(proof, name)
     say(f'PROOFS passed={sum(CHECKS)} failed={len(CHECKS) - sum(CHECKS)}')
 
 
