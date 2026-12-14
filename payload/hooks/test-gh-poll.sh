@@ -229,6 +229,56 @@ check_eq "#1482 a command it does not know exits 64" "64" "$rc"
 check "#1482 and names what it knows" "take" "$out"
 
 # =================================================================================================
+# 5b. Python's way onto the command, lib/gh_poll.py (#5098), the counterpart of mod-kit's ghpoll.ts:
+#     it runs the real library and holds none of its rules, so each answer below is the library's.
+#     An answer it cannot read, or a library that cannot run, is an error, never a yes or a no.
+# =================================================================================================
+cat > "$WORKDIR/bridge.py" <<'PY'
+import os, sys
+sys.dont_write_bytecode = True
+sys.path.insert(0, sys.argv[1])
+import gh_poll
+op, rest = sys.argv[2], sys.argv[3:]
+kw = {"session": os.environ.get("BRIDGE_SESSION") or None}
+if os.environ.get("BRIDGE_LIB"):
+    kw["lib"] = os.environ["BRIDGE_LIB"]
+try:
+    if op == "take":
+        print(gh_poll.take(int(rest[0]), **kw))
+    elif op == "failed":
+        print(gh_poll.failed(int(rest[0]), rest[1], **kw))
+    elif op == "answered":
+        print(gh_poll.answered(**kw))
+    elif op == "next":
+        b = [int(x) for x in rest[2:]]
+        print(gh_poll.next_wait(int(rest[0]), rest[1] == "1", *b, **kw))
+except gh_poll.PollError as e:
+    print("PollError:", e)
+PY
+bridge(){ local s="$1"; shift; BRIDGE_SESSION="$s" python3 -I "$WORKDIR/bridge.py" "$DIR/lib" "$@" 2>&1; }
+rm -rf "$GH_POLL_STATE_DIR"; export GH_POLL_PER_MINUTE=2
+check_eq "#5098 bridge: take, a look is taken" "None" "$(bridge s7 take 1000)"
+check_eq "#5098 bridge: and another" "None" "$(bridge s7 take 1001)"
+check_eq "#5098 bridge: the minute full says wait, why and how long" "Wait(why='cap', seconds=58, said='')" "$(bridge s7 take 1002)"
+check_eq "#5098 bridge: the looks are counted in the session it names" "2" "$(wc -l < "$GH_POLL_STATE_DIR/s7/polls" | tr -d ' ')"
+check_eq "#5098 bridge: another session has its own minute" "None" "$(bridge s8 take 1002)"
+check_eq "#5098 bridge: next, unchanged doubles from the policy's own base and ceiling" "120" "$(bridge s7 next 60 0)"
+check_eq "#5098 bridge: next, within a caller's own base and ceiling" "8" "$(bridge s7 next 8 0 2 8)"
+check_eq "#5098 bridge: next, changed starts again at the caller's base" "2" "$(bridge s7 next 8 1 2 8)"
+export GH_POLL_PROBE="$WORKDIR/probe-cli.sh"
+check_eq "#5098 bridge: failed, a rate limit pauses the session" "Paused(seconds=75, said='GitHub said to wait 75s (Retry-After)')" "$(bridge s7 failed 1100 "$SECONDARY")"
+check_eq "#5098 bridge: take then waits out the pause" "Wait(why='pause', seconds=75, said='GitHub said to wait 75s (Retry-After)')" "$(bridge s7 take 1100)"
+check_eq "#5098 bridge: failed, any other failure is not a pause" "None" "$(bridge s7 failed 1100 'gh: Not Found (HTTP 404)')"
+check_eq "#5098 bridge: answered" "None" "$(bridge s7 answered)"
+unset GH_POLL_PROBE GH_POLL_PER_MINUTE
+check "#5098 bridge: a library that cannot run is an error" "PollError:" "$(BRIDGE_LIB="$WORKDIR/no-such-lib.sh" bridge s7 take 1000)"
+printf '#!/usr/bin/env bash\necho sideways\n' > "$WORKDIR/odd-lib.sh"
+check "#5098 bridge: an answer it cannot read is an error, never a look taken" "PollError: gh-poll.sh answered a look with \"sideways\"" "$(BRIDGE_LIB="$WORKDIR/odd-lib.sh" bridge s7 take 1000)"
+check "#5098 bridge: nor a next wait" "PollError:" "$(BRIDGE_LIB="$WORKDIR/odd-lib.sh" bridge s7 next 2 0)"
+# It holds no copy of the policy's rules (L370): no number of the policy's is written in it.
+check_eq "#5098 bridge: holds none of the library's numbers" "" "$(grep -n -E '\b(60|180|960)\b' "$DIR/lib/gh_poll.py")"
+
+# =================================================================================================
 # 6. No instruction tells a session to run gh's own checks watcher (`gh pr checks --watch`, `gh run
 #    watch`), whose loop is gh's and so can follow none of this policy: no growing wait, no pause on a
 #    rate limit, not counted in the session's looks. The skills, commands, agents and the global

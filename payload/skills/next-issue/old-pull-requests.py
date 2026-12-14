@@ -39,6 +39,15 @@ ITS OWN SESSION (--own, and `mine`). The session that opened a pull request hand
 watcher, which waits for its checks. So for that session checks still running, none reported yet
 and a conflict GitHub has not worked out are no refusal: only a draft, a conflict, a check that
 did not pass, a review that is asked for or missing, and a description that waits on Dan are.
+Its words still say when GitHub has not said whether it conflicts, never that it has no conflict.
+
+WHETHER IT CONFLICTS. GitHub works this out only after it is asked, and answers UNKNOWN until
+then. settle() is the one reader of it here: check and offer ask GitHub again, at most 4 more
+times inside about 25 seconds, each wait timed by the shared polling policy (hooks/lib/gh-poll.sh,
+through gh_poll.py), and only an answer still not given makes a pull request a question for Dan.
+A policy that cannot be read, or holds the next look past the wait, ends the asking toward a
+question, never toward a merge. A listing and `mine` read an unsaid one once more at once, with
+no wait, since nothing merges from a row and the end of turn check waits for nothing.
 
 THE KEPT LIST. Sorting reads each pull request's issues from GitHub, so a repository's sorted
 list is kept in state/old-prs/lists/ and said again, with its age,
@@ -75,7 +84,9 @@ Usage:
       `FOREIGN<TAB><pr><TAB><author>` or `FAILED<TAB><pr><TAB><why>`. Age is not asked of these:
       the session that opened them is the one asking. After S seconds nothing more is asked of
       GitHub: the one being read is FAILED, and each not reached is `LATER<TAB><pr><TAB><why>`.
-  OLD_PRS_NODE names the node that runs the reader of a branch.
+  OLD_PRS_NODE names the node that runs the reader of a branch. OLD_PRS_SLEEP names a command run
+  with the seconds in place of each wait settle() sleeps, and OLD_PRS_POLL_LIB the polling policy's
+  library in place of hooks/lib/gh-poll.sh (both for tests).
   OLD_PRS_GH names the gh to run, OLD_PRS_GH_TIMEOUT the seconds one call may take (60), and
   OLD_PRS_LISTS the folder the lists are kept in.
 
@@ -192,6 +203,7 @@ def parse_time(text):
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "hooks", "lib"))
 import gh_allowance  # noqa: E402
+import gh_poll  # noqa: E402
 
 # The helper's sentence once a call is held by the allowance floor, so the run ends with its exit.
 HELD = None
@@ -324,9 +336,9 @@ def state_words(pr):
     says = []
     if pr.get("isDraft"):
         says.append("draft")
-    if pr.get("mergeable") == "CONFLICTING":
+    if pr.get("conflict") == "conflicts":
         says.append("conflicting")
-    elif pr.get("mergeable") == "UNKNOWN":
+    elif pr.get("conflict") == "unsaid":
         says.append("not yet checked for conflicts")
     failed, pending, _ = checks(pr)
     if failed:
@@ -338,6 +350,108 @@ def state_words(pr):
     if pr.get("reviewDecision") == "APPROVED":
         says.append("approved")
     return ", ".join(says) or "waiting"
+
+
+# ---------- whether it conflicts: settle(), the one reader of mergeable ----------
+
+# GitHub works out whether a pull request conflicts with its base only after it is asked, and
+# answers UNKNOWN until then. check and offer ask again over a bounded wait before an unsaid answer
+# makes a pull request a question for Dan (#5098): at most SETTLE_READS more reads inside
+# SETTLE_SECONDS of waiting, each wait the shared polling policy's next one between SETTLE_BASE and
+# SETTLE_CEILING. Settings, not measurements: both measured cases had answered within 7 seconds.
+SETTLE_READS = 4
+SETTLE_SECONDS = 25
+SETTLE_BASE, SETTLE_CEILING = 2, 8
+# How hard settle() asks: NOW reads only what it was handed, ONCE reads an unsaid one once more at
+# once (a listing, and the end of turn check, which waits for nothing), WAIT asks over the wait.
+NOW, ONCE, WAIT = "now", "once", "wait"
+
+
+class Unsettled(Exception):
+    """A pull request reached the sorter without settle() having read whether it conflicts."""
+
+
+class Clock:
+    """The time settle() waits by and the sleep it waits through. OLD_PRS_SLEEP names a command run
+    with the seconds in place of sleeping, and the clock then moves on by what it stood in for, so
+    no test waits on a real clock."""
+
+    def __init__(self):
+        self.stand_in = os.environ.get("OLD_PRS_SLEEP") or None
+        self.ahead = 0
+
+    def now(self):
+        return time.time() + self.ahead
+
+    def sleep(self, seconds):
+        if self.stand_in is None:
+            time.sleep(seconds)
+            return
+        subprocess.run([self.stand_in, str(seconds)], stdin=subprocess.DEVNULL, check=False)
+        self.ahead += seconds
+
+
+def view(n, where, name=None):
+    """One pull request as gh answers it, with the fields sorted here and its state."""
+    return gh_json(["pr", "view", str(n)] + where.args() + ["--json", VIEW_FIELDS],
+                   f"pull request {name or '#' + str(n)}", where)
+
+
+def settle(pr, where, patience):
+    """pr with conflict set to none, conflicts or unsaid, and unsaid saying, when GitHub has not
+    said, how hard it was asked. The only reader of mergeable here, so nothing reads UNKNOWN as an
+    answer. A reading asked again that is no longer open is handed back as read, for the caller."""
+    clock = Clock() if patience == WAIT else None
+    lib = os.environ.get("OLD_PRS_POLL_LIB") or gh_poll.LIB
+    asked, wait, slept, stop = 0, SETTLE_BASE, 0, None
+    while True:
+        pr["conflict"] = {"MERGEABLE": "none", "CONFLICTING": "conflicts"}.get(pr.get("mergeable"), "unsaid")
+        pr["unsaid"] = NO_ANSWER if pr["conflict"] == "unsaid" else ""
+        if pr["conflict"] != "unsaid" or pr.get("state", "OPEN") != "OPEN":
+            return pr
+        if stop or patience == NOW or (patience == ONCE and asked) or asked >= SETTLE_READS:
+            break
+        try:
+            if patience == WAIT:
+                if slept + wait > SETTLE_SECONDS:
+                    break
+                clock.sleep(wait)
+                slept += wait
+                told = gh_poll.take(clock.now(), lib=lib)
+                while told is not None:
+                    if slept + told.seconds > SETTLE_SECONDS:
+                        why = told.said or ("the session's looks a minute are spent" if told.why == "cap"
+                                            else "a rate limit pause")
+                        stop = (f"the shared polling policy held the next look for {told.seconds} seconds ({why}), "
+                                f"longer than the {SETTLE_SECONDS} seconds this waits")
+                        break
+                    clock.sleep(told.seconds)
+                    slept += told.seconds
+                    told = gh_poll.take(clock.now(), lib=lib)
+                if stop:
+                    break
+            try:
+                again = read_pr(view(pr["number"], where))
+            except Unread as e:
+                if patience == WAIT:
+                    paused = gh_poll.failed(clock.now(), str(e), lib=lib)
+                    stop = (f"GitHub's rate limit paused the session's looks for {paused.seconds} seconds ({paused.said})"
+                            if paused else f"reading it again failed ({e})")
+                break
+            asked += 1
+            pr = again
+            if patience == WAIT:
+                gh_poll.answered(lib=lib)
+                wait = gh_poll.next_wait(wait, False, SETTLE_BASE, SETTLE_CEILING, lib=lib)
+        except gh_poll.PollError as e:
+            stop = f"the shared polling policy could not be read ({e}), so it was not asked again"
+    if patience == WAIT:
+        tried = f"though it was asked again {'once' if asked == 1 else f'{asked} times'} over {slept} seconds"
+        if asked and stop:
+            pr["unsaid"] = f"{NO_ANSWER}, {tried}, and then {stop}"
+        elif asked or stop:
+            pr["unsaid"] = f"{NO_ANSWER}, {tried if asked else 'and ' + stop}"
+    return pr
 
 
 # ---------- buckets ----------
@@ -447,9 +561,13 @@ def named(names, verb_one, verb_many):
 
 
 def bucket(pr, where=HERE, own=False):
-    """(bucket, why, sure) for one pull request of Dan's. What it changes is not read. sure is False
-    when it is put to Dan only for something a later reading may answer differently. own is for
-    the session that opened it, whose watcher waits for what has not finished."""
+    """(bucket, why, sure) for one pull request of Dan's, which settle() has read. What it changes
+    is not read. sure is False when it is put to Dan only for something a later reading may answer
+    differently. own is for the session that opened it, whose watcher waits for what has not
+    finished."""
+    conflict = pr.get("conflict")
+    if conflict not in ("none", "conflicts", "unsaid"):
+        raise Unsettled(f"pull request #{pr.get('number')} reached the sorter before settle() read whether it conflicts")
     closed, unread = closed_issues(pr, where)
     if closed:
         return CLOSING, closed, True
@@ -463,16 +581,19 @@ def bucket(pr, where=HERE, own=False):
         return ASK, "a reviewer asked for changes", True
     if pr.get("reviewDecision") == "REVIEW_REQUIRED":
         return ASK, "it waits on a required review", True
-    if pr.get("mergeable") == "CONFLICTING":
+    if conflict == "conflicts":
         return ASK, "it conflicts with its base", True
     failed, pending, green = checks(pr)
     if failed:
         return ASK, named(failed, "did not pass", "did not pass"), True
-    ready = pr.get("mergeable") == "MERGEABLE" and green and not pending
+    ready = conflict == "none" and green and not pending
     if own and not ready:
+        # The watcher waits on what has not finished, but the words claim nothing GitHub has not said.
+        if conflict == "unsaid":
+            return MERGE, f"{pr['unsaid']}, and none of its checks has failed", True
         return MERGE, "it has no conflict and none of its checks has failed", True
-    if pr.get("mergeable") != "MERGEABLE":
-        return ASK, NO_ANSWER, False
+    if conflict != "none":
+        return ASK, pr["unsaid"], False
     if pending:
         return ASK, named(pending, "has not finished", "have not finished"), True
     if not green:
@@ -547,20 +668,17 @@ def keep(repo, old, total, o, where, folder=None):
         head_issues([head_of(r) for r in old])
     except Unread:
         pass
-    sorted_ = [(r,) + bucket(r, where)[:2] for r in sorted(old, key=lambda r: (r["created"], r["number"]))]
+    sorted_ = [(r,) + bucket(settle(r, where, NOW), where)[:2]
+               for r in sorted(old, key=lambda r: (r["created"], r["number"]))]
     rows = []
     for r, b, why in sorted_:
-        if why == NO_ANSWER:
-            # GitHub works out whether one conflicts only after it is first asked, which the listing
-            # just did, so it is read once more now that the others have been sorted.
-            try:
-                r = read_pr(gh_json(["pr", "view", str(r["number"])] + where.args() + ["--json", VIEW_FIELDS],
-                                    f"pull request #{r['number']}", where))
-                if r.get("state") != "OPEN":
-                    continue
-                b, why = bucket(r, where)[:2]
-            except Unread:
-                pass
+        if r["conflict"] == "unsaid" and why == r["unsaid"]:
+            # The listing has just asked GitHub, so one only GitHub's answer holds back is read once
+            # more now that the others have been sorted, with no wait: nothing merges from a row.
+            r = settle(r, where, ONCE)
+            if r.get("state", "OPEN") != "OPEN":
+                continue
+            b, why = bucket(r, where)[:2]
         rows.append(row_of(r, b, why))
     before = kept(repo, folder) or {}
     still = {str(r["number"]) for r in rows}
@@ -720,25 +838,25 @@ def cmd_list(argv):
 def one(n, o, own=False, repo=None):
     """The named pull request, read from GitHub now, and why it is refused when it is not open,
     Dan's and old: (pr, refusal, where it was read). Age is not asked of a pull request the asking
-    session opened. With repo it is that repository's, never the folder's."""
+    session opened. With repo it is that repository's, never the folder's. One that is not refused
+    is settled first, so a merge or a question for Dan never rests on GitHub not having said."""
     mine = accounts()
     name = f"{repo or ''}#{n}"
-
-    def view(where):
-        return gh_json(["pr", "view", str(n)] + where.args() + ["--json", VIEW_FIELDS], f"pull request {name}", where)
-
     if repo:
-        got, where, why = read_as(repo, mine, view)
+        got, where, why = read_as(repo, mine, lambda w: view(n, w, name))
         if where is None:
             raise Unread(why)
     else:
-        got, where = view(HERE), HERE
+        got, where = view(n, HERE, name), HERE
     pr = read_pr(got)
+    old = pr["created"] < o["now"] - timedelta(days=o["days"])
+    if pr.get("state") == "OPEN" and pr["login"] in mine and (own or old):
+        pr = settle(pr, where, WAIT)
     if pr.get("state") != "OPEN":
         return pr, f"{name} is {str(pr.get('state') or 'not open').lower()}, not open", where
     if pr["login"] not in mine:
         return pr, f"{name} was opened by {pr['login'] or 'nobody this Mac knows'}, not by one of Dan's accounts", where
-    if not own and pr["created"] >= o["now"] - timedelta(days=o["days"]):
+    if not own and not old:
         return pr, (f"{name} is not older than {o['days']} days, so the session that opened it may still be "
                     "working on it"), where
     return pr, None, where
@@ -759,7 +877,9 @@ def cmd_offer(argv):
             # That many rows in a row no longer held, so the kept list is not worth reading on.
             data, from_kept = read_list(o, True)
             continue
-        if from_kept:
+        # A kept row can be out of date, and one GitHub had not said of is asked again over the wait
+        # before Dan is asked about it, however fresh.
+        if from_kept or (reads < OFFER_READS and pick["why"].startswith(NO_ANSWER)):
             reads += 1
             try:
                 pr, refusal, _ = one(pick["number"], o)
@@ -912,10 +1032,16 @@ def cmd_mine(argv):
             # Not a failed reading: nothing was asked about this one, and the next run asks.
             print(f"LATER\t{key}\tthe {ALLOWED:g} seconds allowed ran out before it was read")
             continue
-        got, where, why = read_as(repo, mine, lambda w: gh_json(
-            ["pr", "view", n] + w.args() + ["--json", VIEW_FIELDS], f"pull request {key}", w))
+        got, where, why = read_as(repo, mine, lambda w: view(n, w, key))
         line = None
         author = got.get("author") if isinstance(got, dict) and isinstance(got.get("author"), dict) else {}
+        if isinstance(got, dict) and got.get("state") == "OPEN" and author.get("login") in mine:
+            # Read once more at once when GitHub has not said whether it conflicts: the end of turn
+            # check waits for nothing, and the watcher waits on the rest.
+            try:
+                got = settle(read_pr(got), where, ONCE)
+            except Unread:
+                pass
         if not isinstance(got, dict):
             why = why or "it could not be read"
         elif got.get("state") != "OPEN":
