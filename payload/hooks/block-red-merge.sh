@@ -338,7 +338,8 @@ local_tool_rule() {  # $1 = why nothing read whether the merge names another rep
 # here.
 #
 # Whether the line is on is this Mac's own record of the switch it last read cleanly, the first line
-# "last-clean on" of <line folder>/<owner>/<repo>/switch, with no OFF file over every repository.
+# "last-clean on" of <line folder>/<owner>/<repo>/switch, with no OFF file over every repository and
+# no "last-read absent" line in it, since the helper runs with the line off after such a read.
 # The ahead test a stray merge would cancel is this Mac's helper's, so this Mac's record answers the
 # question, and asks GitHub nothing. A repository this Mac never merged in has no record and is not
 # held.

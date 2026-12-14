@@ -5345,7 +5345,9 @@ request's ahead test, which the line then cancels as an outside move. The helper
 told by the processes it came through, never by a word or a variable, since the helper asks the
 gate itself and its `gh pr merge` reaches the gate again through the guard on gh. The switch is
 read from this Mac's record of it (`last-clean on` in the repository's `switch` file under
-`~/.claude/state/merge-line`, with no `OFF` file there), so the rule asks GitHub nothing, and a
+`~/.claude/state/merge-line`, with no `OFF` file there and no `last-read absent` line, since a
+read that found the repository's `.claude/merge-ahead.json` gone runs the helper with the line
+off), so the rule asks GitHub nothing, and a
 repository this Mac never merged in is not held. `SKIP_MERGE_LINE=1` lifts it and nothing else
 does, `ALLOW_RED_MERGE=1` included. A merge made on GitHub's website, or from a Mac without these
 hooks, reaches no hook and still moves main.
@@ -5359,8 +5361,9 @@ request to read hold under it as well: two merges in one command, a merge throug
 that nothing can name, and a folder holding more than one checkout. The override lifts the rules
 about the checks and no other rule (claude-config#4867). It used to end the gate once the branch
 was read, so a merge let past a red check was also let through behind its base, unpinned, and
-around its repository's own merge tool. Those three rules have words of their own
-(`ALLOW_BEHIND_MERGE=1`, `ALLOW_UNPINNED_MERGE=1`, `SKIP_MERGE_TOOL=1`) and each holds under
+around its repository's own merge tool. Those three rules, and the merge line's rule above, have
+words of their own (`ALLOW_BEHIND_MERGE=1`, `ALLOW_UNPINNED_MERGE=1`, `SKIP_MERGE_TOOL=1`,
+`SKIP_MERGE_LINE=1`) and each holds under
 `ALLOW_RED_MERGE=1`, so a merge that needs more than one rule lifted carries each rule's word.
 Their refusals under the override say the checks were let past, never that the pull request is
 green. A repository with nothing that could have judged the pull request (no checks, and no
