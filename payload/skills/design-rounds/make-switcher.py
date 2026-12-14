@@ -38,11 +38,20 @@ The spec, with paths resolved against the spec file's own directory:
                                                   records the app that posts (slack_app.py)
       "app":         "Harbor Alerts",             with "slack" only, where that project records
                                                   more than one app: the one that posts
+      "record":      "slack-alerts-record.txt",   with "slack" only, where the project keeps a
+                                                  record of what its alerts may do beyond the
+                                                  standard: its path from the project's root
+      "alertKeys":   ["export-stopped"],          with "record": every alert the project posts
       "variants": [
         {"key": "1", "name": "Espresso",
          "why": "what this option is testing",
          "measured": "the number behind it",      optional
-         "chrome": "edit"}                        with "chromes" only: the page it is drawn in
+         "chrome": "edit",                        with "chromes" only: the page it is drawn in
+         "kind": "alert",                         with "slack" only: the kind of post, as the
+                                                  slack-alerts skill names them
+         "urgent": false,                         with "slack" only, on an alert and a reminder
+         "alert": "export-stopped",               with "record" only: which alert this message is
+         "message": {"text": "..."}}              with "slack" only: the payload the code sends
       ]
     }
 
@@ -67,7 +76,13 @@ A MESSAGE CODE POSTS TO SLACK is a named kind (claude-config#3971), "screen":
 option's document ahead of the round's builder, which hands SlackMock.channel the payload the code
 sends and states nothing about how Slack looks. One tab per message or per wording. The sender is the
 app that really posts, read from the CLAUDE.md of the checkout the spec names in "project"; a project
-that records none gets a stand in, and the page says so.
+that records none gets a stand in, and the page says so. Each tab says what its message is ("kind", and
+"urgent" on an alert and a reminder) and carries the payload in "message", one message to a tab, and
+each is handed to check_alert.py of the slack-alerts skill before anything is written: its text, and
+the words of its blocks and attachments (claude-config#5091, chrome_frame.slack_wording). A tab that
+fails a rule is named with each rule it breaks, and the round is refused, as it is where a tab does
+not say its kind, carries a second message, or the checker is not there. The drawing is handed the
+texts that were judged and draws no other.
 
 buildScreen(variant) receives the whole variant object and returns one element:
 the entire screen, chrome included (the slot's content, with a captured chrome). Every option goes through that one function
@@ -791,8 +806,13 @@ def main(argv):
         if kind == "slack":
             # The one kind that ships its own drawing (claude-config#3971): it goes ahead of the builder
             # in each option's document, told who the project's own CLAUDE.md says posts.
+            # And no wording is drawn for approval until it passes the checker of the Slack alert
+            # standard: the drawing is handed the texts that passed and draws no other
+            # (claude-config#5091).
             try:
                 screen_script += chrome_frame.slack_sender(chrome, spec, base)
+                screen_script += chrome_frame.slack_wording(
+                    spec, base, [("tab %s" % json.dumps(v["name"]), v) for v in variants], "round")
             except chrome_frame.ChromeError as err:
                 fail(str(err))
     elif screen_script:

@@ -48,7 +48,13 @@ The spec, with paths resolved against the spec's own folder:
                 | "slack",               for a message code posts to Slack: each frame carries the
                                          shared drawing of screens/, with "project", the checkout
                                          whose CLAUDE.md records the app that posts, and "app" where
-                                         it records more than one (claude-config#3971)
+                                         it records more than one (claude-config#3971). Each frame's
+                                         variant says what its message is and carries the payload,
+                                         as a round's tab does ("kind", "urgent", "alert" and
+                                         "message", with "record" and "alertKeys" in the spec where
+                                         the project keeps a record), and each is handed to the
+                                         checker of the slack-alerts skill (claude-config#5091,
+                                         chrome_frame.slack_wording)
                 | "terminal",            for a Claude Code mod's design: each frame is the shared
                                          terminal alone, drawn as the switcher draws it, at the size
                                          its builder gives the window (claude-config#1413), which is
@@ -99,7 +105,9 @@ The spec, with paths resolved against the spec's own folder:
 
 It writes NOTHING when it refuses, and refuses: a chrome that is not a captured one (no stand ins), a
 "screen" that is not in NO_PAGE_KINDS or the terminal, or one named beside a captured chrome, a
-Slack design naming no project or whose sender cannot be read (slack_app.py),
+Slack design naming no project or whose sender cannot be read (slack_app.py), a Slack design with a
+frame whose message fails the checker of the slack-alerts skill, that does not say its kind, that
+carries a second message, or that the checker cannot judge (chrome_frame.slack_wording),
 "chromes" beside "chrome" or a "screen", a "chromes" that is empty, a chrome in it with no name, two
 sharing a name, or one no frame is drawn in, a frame naming a chrome the design does not hold, naming
 none in a design of several, or naming one in a design of one, a builder calling the terminal in a design that does not ask for it or declaring its name, a frame with
@@ -248,6 +256,15 @@ def main(argv):
             fail("frame %s has no \"variant\", the object its builder is handed" % f["id"])
         if not str(f.get("title", "")).strip():
             fail("frame %s has no title, which is what a reader of the design sees it by" % f["id"])
+    if kind == "slack":
+        # A frame's message passes the checker of the Slack alert standard, as each tab of its rounds
+        # did, or the design is not written, and the drawing is handed the texts that passed
+        # (claude-config#5091).
+        try:
+            chrome["script"] += chrome_frame.slack_wording(
+                spec, base, [("frame %s" % f["id"], f["variant"]) for f in frames], "design")
+        except chrome_frame.ChromeError as err:
+            fail(str(err))
     # Each frame's captured page, refused as a round's options are (claude-config#1474, #1536).
     try:
         page_of = chrome_frame.chrome_names(
