@@ -27,7 +27,9 @@ An open waiting at an unheld pipe is reached even after the suite removes the pi
 (claude-config#5053). Once nothing has the pipe open, its path is the only way to it, so the keeper
 gives each unheld pipe a second name, a hard link in a folder of its own: FIFO_GATE_KEEPER_DIR, else
 fifo-gate-keeper in this user's own temp folder, whatever TMPDIR says, so a suite that removes the
-folder TMPDIR names does not remove the second name with it. The folder is the user's and mode 0700,
+folder TMPDIR names does not remove the second name with it. Only macOS names that folder; where the
+system names none, the folder is under the temp folder TMPDIR names, and a suite that removes that
+folder removes the second name too. The folder is the user's and mode 0700,
 or it is not used. When the pipe's path no longer names it and no name is left but keepers' second
 names (one pipe made twice has two), the suite has removed the pipe: the keeper opens it through
 its own second name at once, which lets every open waiting there return, removes the
@@ -324,7 +326,8 @@ def second_names(kept, limit, owner):
             fd = os.open(starting, os.O_RDWR | os.O_CREAT | os.O_EXCL | getattr(os, 'O_EXLOCK', 0), 0o600)
             fcntl.flock(fd, fcntl.LOCK_EX)
             write_all(fd, json.dumps({'owner': owner, 'limit': limit, 'began': time.time(),
-                                      'paths': [entry[0] for entry in kept],
+                                      # Whole paths: a sweep runs in another folder.
+                                      'paths': [os.path.abspath(entry[0]) for entry in kept],
                                       'log': os.environ.get('FIFO_GATE_LOG') or None}).encode('utf-8'))
             os.rename(starting, final)
             lock = (fd, final)
