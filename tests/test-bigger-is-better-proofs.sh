@@ -242,7 +242,7 @@ def made_to_fail():
     put(os.path.join(f.dir, 'two.jsonl'), '{"type":"result"}\n')
     put(os.path.join(f.dir, 'two.debug.log'), 'debug of the proof made to fail\n')
     put(os.path.join(f.home, 'leaky.txt'), 'held: ' + os.environ['PROOF_FAKE_TOKEN'] + '\n')
-    put(os.path.join(f.home, 'shaped.txt'), 'ghp_' + 'a1' * 18 + '\n')
+    put(os.path.join(f.home, 'shaped.txt'), 'gh' + 'p_' + 'a1' * 18 + '\n')
     put(os.path.join(f.home, '.claude', '.credentials.json'), '{}\n')
     proofs.check('a proof made to fail: its check fails', False, 'on purpose')
 
@@ -256,7 +256,9 @@ proofs.run_proof(made_to_fail, 'made-to-fail')
 proofs.run_proof(made_to_pass, 'made-to-pass')
 PY
 KEPT="$TEMP/kept-failing"
-fail_out="$(PROOF_FAKE_TOKEN=proof-fake-token-5079-never-kept BIB_PROOFS_KEEP_FAILED="$KEPT" \
+# Made at run time from parts, so no file holds a value the secret scan reads as a real one.
+planted="proof-fake-$(printf '%s' 5079)-never-kept-$$"
+fail_out="$(PROOF_FAKE_TOKEN="$planted" BIB_PROOFS_KEEP_FAILED="$KEPT" \
   python3 -c "$fail_prog" "$DIR/bigger-is-better-proofs.py" "$WORK/made-to-fail-run" "$TEMP/mods" "$TEMP/no-claude" 0 "$HANG_S" "$TEMP/offer.json" 2>&1 </dev/null)"
 under="$(awk '/^FAIL: a proof made to fail: its check fails/ { on = 1; next } on && /^(ok|FAIL): / { on = 0 } on' <<<"$fail_out")"
 shown_miss=""
@@ -284,8 +286,8 @@ for gone in home/leaky.txt home/shaped.txt home/.claude/.credentials.json; do
   [ -e "$K/$gone" ] && kept_miss="$kept_miss [kept $gone]"
   grep -qF "made-to-fail/$gone" "$KEPT/made-to-fail/LEFT-OUT.txt" 2>/dev/null || kept_miss="$kept_miss [$gone not named as left out]"
 done
-grep -rqF proof-fake-token-5079-never-kept "$KEPT" 2>/dev/null && kept_miss="$kept_miss [the secret's value is in what was kept]"
-grep -qF proof-fake-token-5079-never-kept <<<"$fail_out" && kept_miss="$kept_miss [the secret's value is in the log]"
+grep -rqF -- "$planted" "$KEPT" 2>/dev/null && kept_miss="$kept_miss [the secret's value is in what was kept]"
+grep -qF -- "$planted" <<<"$fail_out" && kept_miss="$kept_miss [the secret's value is in the log]"
 [ -e "$KEPT/made-to-pass" ] && kept_miss="$kept_miss [a proof that passed was kept]"
 grep -qF "kept for this failure: $KEPT/made-to-fail" <<<"$fail_out" || kept_miss="$kept_miss [the log does not say where it was kept]"
 if [ -z "$kept_miss" ]; then
