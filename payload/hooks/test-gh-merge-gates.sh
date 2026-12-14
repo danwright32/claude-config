@@ -993,10 +993,12 @@ for name in $words; do
 done
 if [ "$overrides" -ge 6 ]; then pass; else fail "control: only $overrides override words were found among the words the gates read, so the rows above held few of them: [$words]"; fi
 # The merge helper's words are left in a gate's environment, which is right only while none of
-# them is an override there. The one a gate's own file reads today adds a flag to a hint.
+# them is an override there. MWR_DELETE_BRANCH adds a flag to a hint. MWR_LINE_DIR says where the
+# merge line keeps its state, which block-red-merge.sh reads only under HOOK_TESTS_RUNNING=1, so a
+# suite can keep it out of the real folder; taking it away would send that suite's gate there.
 helper_words="$(printf '%s\n' "$listed" | sed "s#^#$HOOK_DIR/#" | while IFS= read -r f; do [ -f "$f" ] && grep -o -E '\$\{?MWR_[A-Z0-9_]+' "$f"; done | tr -d '${' | sort -u | tr '\n' ' ')"
-if [ "$helper_words" = "MWR_DELETE_BRANCH " ]; then pass
-else fail "the merge gates' own files read these words of the merge helper from the environment: [$helper_words]. Only MWR_DELETE_BRANCH is known here, so decide whether each new one is an override the guard must take out of a gate's environment (mg__override_name in lib/merge-gates.sh)"; fi
+if [ "$helper_words" = "MWR_DELETE_BRANCH MWR_LINE_DIR " ]; then pass
+else fail "the merge gates' own files read these words of the merge helper from the environment: [$helper_words]. Only MWR_DELETE_BRANCH and MWR_LINE_DIR are known here, so decide whether each new one is an override the guard must take out of a gate's environment (mg__override_name in lib/merge-gates.sh)"; fi
 
 echo "gh-merge-gates: the rule for which hooks are merge gates is written once (#4485)"
 

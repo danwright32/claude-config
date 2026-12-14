@@ -22,6 +22,10 @@
 #                             MC_WHY says why for 2 and 3, in words that follow "because".
 #                             Only 0 is the tool's own call, and a caller treats every other
 #                             answer as a call the tool did not make.
+#   mc_helper_caller FILE     FILE is the merge-when-ready.sh installed beside the asking gate
+#                             (claude-config#5099). The same answers, read the same way, except
+#                             that the file is compared with no commit: the installed hooks are
+#                             a copy, and a process running a copy elsewhere is not running FILE.
 #
 # This answers ONLY who is calling. A gate that asks it lifts the rule about the route for the
 # tool's own call and nothing else: whether the pull request is green, level with its base,
@@ -314,9 +318,11 @@ mc__find_git() {
   MC_GIT_BIN="$want"
 }
 
-mc_tool_caller() {  # $1 = DIR, $2 = PATH
-  local dir="$1" path="$2" tool="$1/$2" list pid cmd rc found="" named="" unread="" want have
-  MC_WHY=""
+# Which process this one descends from is running FILE, named PATH in what is said. Answers as
+# mc_tool_caller does before it compares the file with a commit, with MC_FOUND the process id on 0.
+mc__runner_of() {  # $1 = FILE, $2 = PATH
+  local tool="$1" path="$2" list pid cmd rc named="" unread=""
+  MC_WHY=""; MC_FOUND=""
   if [ -z "${MT_INTERPRETERS:-}" ]; then
     MC_WHY="lib/merge-target.sh, which names the interpreters a merge tool is run by, is not loaded"
     return 2
@@ -339,18 +345,30 @@ mc_tool_caller() {  # $1 = DIR, $2 = PATH
     [ -n "$pid" ] || continue
     mc__runs "$pid" "$cmd" "$tool" "$path"; rc=$?
     case "$rc" in
-      0) found="$pid"; break ;;
+      0) MC_FOUND="$pid"; return 0 ;;
       2) [ -n "$unread" ] || unread="$MC_RUNS_WHY" ;;
       3) [ -n "$named" ] || named="$MC_RUNS_WHY" ;;
     esac
   done <<MC_LIST
 $list
 MC_LIST
-  if [ -z "$found" ]; then
-    if [ -n "$named" ]; then MC_WHY="$named"; return 3; fi
-    if [ -n "$unread" ]; then MC_WHY="$unread"; return 2; fi
-    return 1
-  fi
+  if [ -n "$named" ]; then MC_WHY="$named"; return 3; fi
+  if [ -n "$unread" ]; then MC_WHY="$unread"; return 2; fi
+  return 1
+}
+
+# The helper's own call (claude-config#5099): 0 when a process this one descends from is running
+# FILE, the merge-when-ready.sh installed beside the gate that asks, and otherwise as mc_tool_caller.
+# The installed hooks are a copy and no commit, so there is nothing to compare the file with.
+mc_helper_caller() {  # $1 = FILE
+  mc__runner_of "$1" "${1##*/}"
+}
+
+mc_tool_caller() {  # $1 = DIR, $2 = PATH
+  local dir="$1" path="$2" rc found want have
+  mc__runner_of "$1/$2" "$2"; rc=$?
+  [ "$rc" -eq 0 ] || return "$rc"
+  found="$MC_FOUND"
   mc__find_git || {
     MC_WHY="process $found is running $path, and no git was found at $MC_GIT_DARWIN (macOS, the Command Line Tools) or $MC_GIT_OTHER (elsewhere) to compare the file with the commit, and a git from anywhere else is not used"
     return 2

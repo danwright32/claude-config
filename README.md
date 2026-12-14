@@ -5377,6 +5377,20 @@ than this setting reads the switch as malformed and tests nothing ahead until it
 brake being off and to the two accounts it lists, and the #5018 cases of
 `tools/test-ci-reuse-green-tree.sh` to the reuse step's reading of its accounts.
 
+Where this Mac's line last read a repository's switch as on, `block-red-merge.sh` refuses any merge
+of it that `merge-when-ready.sh` did not make (claude-config#5099), and names the helper command
+for that pull request. A merge made another way takes no turn and moves main under the next pull
+request's ahead test, which the line then cancels as an outside move. The helper's own call is
+told by the processes it came through, never by a word or a variable, since the helper asks the
+gate itself and its `gh pr merge` reaches the gate again through the guard on gh. The switch is
+read from this Mac's record of it (`last-clean on` in the repository's `switch` file under
+`~/.claude/state/merge-line`, with no `OFF` file there and no `last-read absent` line, since a
+read that found the repository's `.claude/merge-ahead.json` gone runs the helper with the line
+off), so the rule asks GitHub nothing, and a
+repository this Mac never merged in is not held. `SKIP_MERGE_LINE=1` lifts it and nothing else
+does, `ALLOW_RED_MERGE=1` included. A merge made on GitHub's website, or from a Mac without these
+hooks, reaches no hook and still moves main.
+
 A pull request whose branch is under `merge-line/`, where the line keeps the code it tests
 ahead of its turn, is never merged: the helper refuses it at its first look, in every repository,
 and `block-red-merge.sh` refuses the same for a merge made any other way, with no override. That
@@ -5386,8 +5400,9 @@ request to read hold under it as well: two merges in one command, a merge throug
 that nothing can name, and a folder holding more than one checkout. The override lifts the rules
 about the checks and no other rule (claude-config#4867). It used to end the gate once the branch
 was read, so a merge let past a red check was also let through behind its base, unpinned, and
-around its repository's own merge tool. Those three rules have words of their own
-(`ALLOW_BEHIND_MERGE=1`, `ALLOW_UNPINNED_MERGE=1`, `SKIP_MERGE_TOOL=1`) and each holds under
+around its repository's own merge tool. Those three rules, and the merge line's rule above, have
+words of their own (`ALLOW_BEHIND_MERGE=1`, `ALLOW_UNPINNED_MERGE=1`, `SKIP_MERGE_TOOL=1`,
+`SKIP_MERGE_LINE=1`) and each holds under
 `ALLOW_RED_MERGE=1`, so a merge that needs more than one rule lifted carries each rule's word.
 Their refusals under the override say the checks were let past, never that the pull request is
 green. A repository with nothing that could have judged the pull request (no checks, and no
@@ -5397,13 +5412,14 @@ python3 missing, GitHub not answering after the usual tries) passes, since
 the override is the stated remedy for a pull request GitHub will not answer about, and the gate
 says beside the merge each rule that could not be checked: the one about `merge-line/`, the up to
 date rule and the commit pin, each of those two left out where its own word is in the command,
-and the merge tool's rule where it could not be asked. In a checkout that rule reads only the
+the merge tool's rule where it could not be asked, and the merge line's rule where it could not be
+asked, left out where `SKIP_MERGE_LINE=1` is in the command. In a checkout the merge tool's rule reads only the
 folder and who is calling, so it is asked before any such pass and the override alone does not
 lift it there; it stays among the unknown for a repository named with `--repo`, whose tool is read
 from GitHub, and where python3 is missing and the folder carries no tool, since nothing then read
 whether the command names another repository. A command the gate could not read at all (a
 library that will not load, neither jq nor python3, a payload that is no call) passes under the
-override with the same notice, naming all four rules, each left out where its own word is in the
+override with the same notice, naming all five rules, the merge line's included, each left out where its own word is in the
 payload. And where gh answers and names no branch, the gate judges what it did answer: the up to
 date rule and the commit pin are asked, and a merge they let by carries a notice that the rule
 about `merge-line/` alone could not be checked. Under the override every call to gh is
@@ -5623,6 +5639,7 @@ for row:
 | `block-red-merge.sh` | `SKIP_MERGE_TOOL=1` | The rule that a repository carrying its own merge tool merges through it. |
 | `block-red-merge.sh` | `ALLOW_BEHIND_MERGE=1` | The rule that the head holds the current tip of its base branch. |
 | `block-red-merge.sh` | `ALLOW_UNPINNED_MERGE=1` | The rule that the merge pins the commit at the head. |
+| `block-red-merge.sh` | `SKIP_MERGE_LINE=1` | The rule that a repository whose merge line is on merges through merge-when-ready.sh. |
 | `block-red-merge.sh` | none | No word lifts the rule that a branch under merge-line/ is never merged. |
 | `block-red-merge.sh` | none | No word lifts the rule that one command merges one pull request. |
 | `block-red-merge.sh` | none | No word lifts the rule that a merge is written so its pull request can be told. |
@@ -9816,6 +9833,50 @@ such program), since the words of one command are read once however many program
 them. Until the lessons review of 2026-11-19 the second cap returned nothing, and a fourth such
 program's words were allowed unread. Suite: `test-slack-drafts-unknown-program.sh`.
 
+Since claude-config#4663 the command zsh runs behind one of its short forms is read as a command
+(`lib/zsh-short-forms.py`, `judge_behind_form`), one more reading after the ones there were, so it
+can refuse a command those let through and never the reverse. A session's commands run in zsh,
+which starts a command in the middle of what the shared reader, asked as this gate asks it, hands
+over as one command's text: behind the head of a short loop (`for x (1) CMD`, `for ((;;)) CMD`,
+`foreach x (1) CMD; end`, `select x (1) CMD`), behind a test that stands in front of the command it
+guards (`if [[ -n x ]] CMD`, `if (( 1 )) CMD`, and the same behind `while`, `until` and `elif`),
+behind the `}` of a group and the word that carries the list on (`{ A } always { CMD }`,
+`if [[ -n x ]] { A } else { CMD }`), behind the `}` of a group that is itself the test
+(`if { A } CMD`), and behind a pattern of the case zsh writes with braces
+(`case x { x) CMD ;; }`). A test in parentheses (`if (A) CMD`) needs no such reading: the reader
+ends a command at the `)` of a group, so the command behind it was cut apart and refused already.
+Before, the gate took the form's first word for the command's name and
+judged the command behind it by nothing, so a send behind any of them was allowed: a `curl` to
+the posting endpoint behind each, and `bash post.sh`, `python3 post.py` and the other commands
+the gate refuses behind a short loop's head and behind a bare test. Now each command found is
+judged where it is written, by the same `judge()` every command goes through: what feeds the text
+feeds it, a string a shell in it is handed is read as a command line, and a form behind
+`repeat N`, `coproc` or a function with no name is found the same way. So is the body of a
+function with several names (`function A B { CMD }`, `A B () CMD`), of whose header the reader
+passes over one name at most. A brace glued to the command, which zsh reads as the brace of a
+group (`for x (1) {CMD}`), is read apart from it. Any word behind a `}` that stands alone is read
+as starting a command, so the words handed to a function with no name (`() { A } WORD`) are read
+as a command too, which errs toward refusing. zsh ends a group's last command at the `}` itself,
+so a group behind a form is read with that command ended there, and the `}` is not taken for a
+word handed to it. A group behind a form that the reader does not cut apart, one in parentheses
+or one in braces whose last command ends at the `}` with no `;`, is read as a command line of
+its own, and is refused as unread where a pipe feeds it, since the line read alone has lost what
+the pipe carries (`cat post.sh | for x (1) { bash }`). A group in braces written with the `;`
+every shell asks for (`cat post.sh | for x (1) { bash; }`) the reader cuts at the `;`, and its
+command is judged with the pipe followed. Past eight commands behind forms in one command's
+text, a typed command is refused as unread and a script on disk is left alone. A refusal for a
+command found behind a form says that zsh runs the words behind the quoted head "as a command,
+so they are read as one", which is how the suite tells this rule's refusals from another rule's;
+the refusal past eight says instead that more commands stand behind forms than the gate reads.
+zsh 5.9 was asked to parse each form in the suite (`zsh -n`, which runs nothing) and takes them
+all where a line follows; `if TEST { CMD }` with nothing after it is a parse error, and a row
+that ends so is refused all the same. The forms the issue names were also run there with stand
+in programs to confirm that zsh runs the command behind each. The forms every shell shares
+(`for x in 1 2; do CMD; done`, `if CMD; then`, `case x in x) CMD ;; esac`) the reader already
+cuts into commands, and nothing changes for them. The gate does this reading itself until it moves onto the shared
+reader's own reading of zsh (claude-config#4049), which would replace it. Suite: the section for
+this rule in `test-slack-drafts-unknown-program.sh`.
+
 Code a command carries for python3 (`-c`, a heredoc, a here string, or written out and piped in)
 is also read for a file it names in its own text (`lib/py-file-runs.py`, `Judge.py_file_runs`,
 claude-config#3397). Before, it was read for the endpoint it names, the modules it imports and
@@ -11035,6 +11096,19 @@ line he approved passes, and says so when the record could not take one (below).
   Since #3472 the database call library loads for every commit again, because the command is read
   a second time whatever it holds (below): 60 runs a side taken turn about on 2026-11-26, at a load
   average of 35 to 36, gave a median of 127.5 ms before and 139.8 after, least 101.3 and 118.6.
+- What a call naming no database tool costs (#4362), measured on the personal MacBook on 2026-12-05,
+  40 runs each of the hook from main and from #4362 taken turn about at a load average of 138 to
+  143. A read only `gh api` call holding no screen word leaves at the screen: median 14.2 ms before
+  and 12.9 after, least 8.9 and 7.8. The same call with a screen word only in its description: 84.2
+  and 69.8. A `git log` with the word commits only in its description: 68.9 and 55.8. Cut: the
+  subshell that finds the hook's own folder runs below the screen, and `lib/push-scope.sh` loads
+  only for a payload holding a lone surrogate escape, the one thing its cleaning changes (7.4 ms a
+  load, at a load average of 33 to 37). Left alone, the largest: python3 still starts for every call
+  the screen sends on (22 ms with its imports, 34 with `lib/db-write-calls.py`), because a second
+  reading in bash that left before it would pass calls the hook asks about today wherever python3
+  fails or that library does not load. None of this accounts for a time out: the limit is 10 s, the
+  slowest of those 40 runs on the `gh api` call took 27.3 ms, and 14 of the 18 time outs of this
+  hook recorded on that Mac by 2026-12-05 were on calls that leave at the screen.
 
 What it refuses (`deny`), the one thing, since #3472: a Bash command holding a line the shared
 reader (`lib/shell-words.py`) names as one it cannot vouch for. The reader takes a `#` for a comment
@@ -11595,7 +11669,12 @@ was made or when the shell that made it is gone, the keeper removes the pipe and
 read still waiting there ends. A held pipe gives no end of file when a writer closes, so a reader
 takes a line and never reads to the end. `fifo_gate_make --unheld` leaves the pipe plain, for a test
 that needs an open to wait or a reader to see the end of file, and the keeper then only ends those
-waits at the pipe's end. Each unheld pipe is named, with its reason, in
+waits at the pipe's end, or within a tick of the suite removing the pipe (#5053): it keeps a second
+name for each unheld pipe in `fifo-gate-keeper` in the user's own temp folder (`FIFO_GATE_KEEPER_DIR`
+names another), opens the pipe through it once no name but keepers' is left, and removes it at every
+end it can see. A keeper killed outright leaves its names behind under a lock, and the next make on
+the Mac lets their waits go and removes them. A pipe that cannot be linked there (another device)
+keeps the old way and is logged as `unlinkable`. Each unheld pipe is named, with its reason, in
 `hooks/lib/fifo-gate-exceptions.tsv`, and the same suite fails on the word `mkfifo` in any shell or
 Python file outside the helper, on `--unheld` for a pipe the list does not name, and on a list entry
 that no longer matches a line. An entry answers only for the path its line hands the make, so its

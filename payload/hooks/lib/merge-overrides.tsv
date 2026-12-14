@@ -24,6 +24,7 @@ block-red-merge.sh	ALLOW_RED_MERGE	checks	-	The rules about the checks: one red 
 block-red-merge.sh	SKIP_MERGE_TOOL	merge-tool	-	The rule that a repository carrying its own merge tool merges through it.
 block-red-merge.sh	ALLOW_BEHIND_MERGE	up-to-date	-	The rule that the head holds the current tip of its base branch.
 block-red-merge.sh	ALLOW_UNPINNED_MERGE	commit-pin	-	The rule that the merge pins the commit at the head.
+block-red-merge.sh	SKIP_MERGE_LINE	line-route	-	The rule that a repository whose merge line is on merges through merge-when-ready.sh.
 block-red-merge.sh	-	merge-line	-	No word lifts the rule that a branch under merge-line/ is never merged.
 block-red-merge.sh	-	several-merges	-	No word lifts the rule that one command merges one pull request.
 block-red-merge.sh	-	untold-pull-request	-	No word lifts the rule that a merge is written so its pull request can be told.
