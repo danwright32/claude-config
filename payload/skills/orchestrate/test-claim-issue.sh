@@ -142,17 +142,44 @@ if [ "$1" = api ]; then
       cat "$FAKE/branches" 2>/dev/null
       exit 0 ;;
     repos/*/activity\?*)
-      # A branch's pushes, newest first: the newest one's time, in epoch seconds, from "<branch>
-      # <epoch>" lines in pushes, or nothing when none is recorded for the branch.
+      # A branch's pushes, one a line as "<epoch> <kind> <before> <after>", from "<branch> <epoch>
+      # [<kind> <before> <after>]" lines in pushes, or nothing when none is recorded for the
+      # branch. A line that names no kind is a plain push of commits no case names.
       [ -e "$FAKE/fail_activity" ] && { echo "gh: HTTP 502 simulated" >&2; exit 1; }
       b="${path#*ref=refs/heads/}"; b="${b%%&*}"
-      awk -v b="$b" '$1 == b && (!f || $2 > m) { m = $2; f = 1 } END { if (f) print m }' "$FAKE/pushes" 2>/dev/null
+      awk -v b="$b" '$1 == b { print $2, ($3 == "" ? "push" : $3), ($4 == "" ? "b0b0" : $4), ($5 == "" ? "a0a0" : $5) }' "$FAKE/pushes" 2>/dev/null
       exit 0 ;;
     repos/*/branches/*)
-      # One branch: its last commit's time, in epoch seconds, from "<branch> <epoch>" lines.
+      # One branch's newest commit as "<sha> <epoch> <parents>", from "<branch> <epoch> [<sha>
+      # <parents...>]" lines in commits. A line that names no sha is a commit with one parent.
+      [ -e "$FAKE/fail_branch" ] && { echo "gh: HTTP 502 simulated" >&2; exit 1; }
       b="${path#repos/*/*/branches/}"
-      awk -v b="$b" '$1 == b { print $2; f = 1 } END { exit !f }' "$FAKE/commits" 2>/dev/null ||
+      awk -v b="$b" '$1 == b { if ($3 == "") print "c0c0", $2, "d0d0"; else { out = $3 " " $2; for (i = 4; i <= NF; i++) out = out " " $i; print out }; f = 1 } END { exit !f }' "$FAKE/commits" 2>/dev/null ||
         { echo "gh: Branch not found (HTTP 404)" >&2; exit 1; }
+      exit 0 ;;
+    repos/*/git/commits/*)
+      # One commit by its sha as "<sha> <epoch> <parents>", from the file commit.<sha>, which holds
+      # "<epoch> <parents...>".
+      [ -e "$FAKE/fail_commit" ] && { echo "gh: HTTP 502 simulated" >&2; exit 1; }
+      c="${path##*/}"
+      [ -e "$FAKE/commit.$c" ] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
+      echo "$c $(cat "$FAKE/commit.$c")"
+      exit 0 ;;
+    repos/*/compare/HEAD...*)
+      # How many commits a commit has that the default branch lacks: 0 for a sha listed in
+      # in_base, 3 for any other.
+      [ -e "$FAKE/fail_compare" ] && { echo "gh: HTTP 502 simulated" >&2; exit 1; }
+      c="${path##*...}"
+      if grep -q -x -F -- "$c" "$FAKE/in_base" 2>/dev/null; then echo 0; else echo 3; fi
+      exit 0 ;;
+    repos/*/compare/*)
+      # What a commit changes against another, as the script's filter prints it: the file
+      # change.<head> when a case wrote one, and one same answer for every other head, so a merge
+      # no case wrote a change for left its branch's own change as it was.
+      [ -e "$FAKE/fail_compare" ] && { echo "gh: HTTP 502 simulated" >&2; exit 1; }
+      [ -e "$FAKE/fail_change" ] && { echo "gh: HTTP 502 simulated" >&2; exit 1; }
+      c="${path##*...}"
+      if [ -e "$FAKE/change.$c" ]; then cat "$FAKE/change.$c"; else echo '[{"f":"a.sh","s":"modified","pf":"","p":["+new","-old"]}]'; fi
       exit 0 ;;
     repos/*/issues/comments/*)
       # One comment, by id: the bodies are the posted.<n> files this stand in wrote and any
@@ -2193,6 +2220,230 @@ new_case
 { theirs 3600 claim; reach 3600 "$THIS_MAC,session=$SID" "$MINE" "$REF"; } >"$FAKE/markers"
 run claim "$REPO" 4515 "$MINE"
 lacks "#4515 a reach line naming another session gives the claim no ref" "[$REF]" "$out"
+
+# ---- 21. a merge that only brought the default branch in is not the branch's own work (claude-config#5110) ----
+# On 2026-12-13 the merge helper merged main into the branch of a claim that lapsed on Dec 7 and
+# pushed it, and the take over that branch's fix needed was refused for the next 24 hours: the push
+# and the merge commit were read as work on the branch. The take over and the age on a hold line
+# read one thing now, the branch's last own work: its newest commit that is not such a merge, and
+# its latest push that added more than such merges.
+OWN=c1c1; MERGE=e1e1; BASE=d1d1
+SAME_CHANGE='[{"f":"a.sh","s":"modified","pf":"","p":["+new","-old"]}]'
+RESOLVED_CHANGE='[{"f":"a.sh","s":"modified","pf":"","p":["+resolved by hand","-old"]}]'
+# updated_branch <branch> <merge age> <own commit age> [<what the push stood on>]: the branch's
+# newest commit is a merge of the default branch's commit BASE over its own commit OWN, pushed
+# when it was made on top of what was there (OWN unless named), which the branch was created at.
+updated_branch() {
+  local before="${4:-$OWN}"
+  echo "$1 $((NOW - $2)) $MERGE $OWN $BASE" >"$FAKE/commits"
+  echo "$((NOW - $3)) c0c0" >"$FAKE/commit.$OWN"
+  echo "$BASE" >"$FAKE/in_base"
+  {
+    echo "$1 $((NOW - $2)) push $before $MERGE"
+    echo "$1 $((NOW - 6 * 86400)) branch_creation 0000 $before"
+  } >"$FAKE/pushes"
+}
+updated_4036() { # updated_4036 <merge age> <own commit age> [<what the push stood on>]
+  staged_4036 "$(theirs $((25 * 3600)) claim "$LAPSED")"
+  updated_branch "$LAPSED" "$@"
+}
+calls_to() { grep -c -- "$1" "$FAKE/calls" || true; } # calls_to <pattern>: how many gh calls match
+
+# 21a. The case of the day: the newest commit and the newest push are the merge, made 30 minutes
+# ago over an own commit 5 days old. The claim is taken over, and every comment says what was left out.
+updated_4036 1800 $((5 * 86400))
+run takeover "$REPO" 4036 "$LAPSED" "$WHY"
+is "#5110 the newest commit and push are a merge of the default branch over an old own commit: exit 0" 0 "$code"
+has "#5110 the newest commit and push are a merge of the default branch over an old own commit: taken over" "TAKEN OVER:" "$out"
+has "#5110 the take over says which push and commit it left out" "no push or commit in that time, other than a merge that only brought the default branch in" "$out"
+is "#5110 the take over of an updated branch: one comment on the issue" 1 "$(posted_count)"
+has "#5110 the take over's comment says which push it left out" "no push in that time, other than a merge that only brought the default branch in" "$(cat "$FAKE/posted.1" 2>/dev/null)"
+has "#5110 the take over's note on the pull request says which push it left out" "no push in that time, other than a merge that only brought the default branch in" "$(cat "$FAKE/pr_posted.1" 2>/dev/null)"
+# A branch with no such merge is described as it always was.
+staged_4036 "$(theirs $((25 * 3600)) claim "$LAPSED")"
+run takeover "$REPO" 4036 "$LAPSED" "$WHY"
+lacks "#5110 a take over that left nothing out never says it did" "other than a merge" "$out$(cat "$FAKE/posted.1" "$FAKE/pr_posted.1" 2>/dev/null)"
+# Two such merges, one on the other, each pushed alone, and then both in one push.
+two_merges_4036() { # two_merges_4036 <what the newest push stood on>
+  updated_4036 $((3 * 3600)) $((5 * 86400))
+  echo "$LAPSED $((NOW - 600)) e2e2 $MERGE d2d2" >"$FAKE/commits"
+  echo "$((NOW - 3 * 3600)) $OWN $BASE" >"$FAKE/commit.$MERGE"
+  echo "d2d2" >>"$FAKE/in_base"
+  echo "$LAPSED $((NOW - 600)) push $1 e2e2" >>"$FAKE/pushes"
+}
+two_merges_4036 "$MERGE"
+run takeover "$REPO" 4036 "$LAPSED" "$WHY"
+is "#5110 two merges of the default branch, each pushed alone, over an old own commit: exit 0" 0 "$code"
+two_merges_4036 "$OWN"
+run takeover "$REPO" 4036 "$LAPSED" "$WHY"
+is "#5110 a push that added two merges of the default branch and nothing else: exit 0" 0 "$code"
+# The same two merges over an own commit made 3 hours ago: the commit under both is read.
+two_merges_4036 "$MERGE"
+echo "$((NOW - 3 * 3600)) c0c0" >"$FAKE/commit.$OWN"
+run takeover "$REPO" 4036 "$LAPSED" "$WHY"
+is "#5110 two merges of the default branch over an own commit 3 hours ago: exit 1" 1 "$code"
+has "#5110 two merges of the default branch over an own commit 3 hours ago: names the own commit" "its last commit 3 hours ago" "$out"
+
+# 21b. Own work inside the window still refuses, under a merge or not.
+updated_4036 1800 $((3 * 3600)) c0c0
+run takeover "$REPO" 4036 "$LAPSED" "$WHY"
+is "#5110 an own commit 3 hours ago under the merge: exit 1" 1 "$code"
+has "#5110 an own commit 3 hours ago under the merge: not taken over" "TAKE OVER REFUSED:" "$out"
+has "#5110 an own commit 3 hours ago under the merge: the commit it names is the own one" "its last commit 3 hours ago" "$out"
+has "#5110 an own commit 3 hours ago under the merge: the push that carried it counts" "its last push 30 minutes ago" "$out"
+is "#5110 an own commit 3 hours ago under the merge: nothing posted" 0 "$(posted_count)"
+# An own commit made days ago and first pushed with the merge: the push added more than the merge.
+updated_4036 1800 $((5 * 86400)) c0c0
+run takeover "$REPO" 4036 "$LAPSED" "$WHY"
+is "#5110 an old own commit first pushed with the merge 30 minutes ago: exit 1" 1 "$code"
+has "#5110 an old own commit first pushed with the merge 30 minutes ago: the push counts" "the branch had its last push 30 minutes ago, inside" "$out"
+is "#5110 an old own commit first pushed with the merge 30 minutes ago: nothing posted" 0 "$(posted_count)"
+# A forced push is never left out, whatever it left at the head.
+updated_4036 1800 $((5 * 86400))
+{
+  echo "$LAPSED $((NOW - 1800)) force_push $OWN $MERGE"
+  echo "$LAPSED $((NOW - 6 * 86400)) branch_creation 0000 $OWN"
+} >"$FAKE/pushes"
+run takeover "$REPO" 4036 "$LAPSED" "$WHY"
+is "#5110 a forced push that left the merge at the head: exit 1" 1 "$code"
+has "#5110 a forced push that left the merge at the head: the push counts" "its last push 30 minutes ago" "$out"
+# Nor is the push that created the branch at such a merge.
+updated_4036 1800 $((5 * 86400))
+echo "$LAPSED $((NOW - 1800)) branch_creation 0000 $MERGE" >"$FAKE/pushes"
+run takeover "$REPO" 4036 "$LAPSED" "$WHY"
+is "#5110 a branch created 30 minutes ago at the merge: exit 1" 1 "$code"
+
+# 21c. A merge that did more than bring the default branch in is work.
+# It carried a resolution: the branch's own change reads differently after it.
+updated_4036 1800 $((5 * 86400))
+echo "$RESOLVED_CHANGE" >"$FAKE/change.$MERGE"
+run takeover "$REPO" 4036 "$LAPSED" "$WHY"
+is "#5110 a merge of the default branch that carried a resolution: exit 1" 1 "$code"
+has "#5110 a merge of the default branch that carried a resolution: not taken over" "TAKE OVER REFUSED:" "$out"
+has "#5110 a merge of the default branch that carried a resolution: the merge is the last commit" "its last commit 30 minutes ago" "$out"
+has "#5110 a merge of the default branch that carried a resolution: its push counts" "its last push 30 minutes ago" "$out"
+is "#5110 a merge of the default branch that carried a resolution: nothing posted" 0 "$(posted_count)"
+# What it merged in is not in the default branch: another branch's work.
+updated_4036 1800 $((5 * 86400))
+: >"$FAKE/in_base"
+run takeover "$REPO" 4036 "$LAPSED" "$WHY"
+is "#5110 a merge of a commit the default branch does not hold: exit 1" 1 "$code"
+has "#5110 a merge of a commit the default branch does not hold: the merge is the last commit" "its last commit 30 minutes ago" "$out"
+# It has three parents.
+updated_4036 1800 $((5 * 86400))
+echo "$LAPSED $((NOW - 1800)) $MERGE $OWN $BASE f1f1" >"$FAKE/commits"
+run takeover "$REPO" 4036 "$LAPSED" "$WHY"
+is "#5110 a merge with three parents: exit 1" 1 "$code"
+# GitHub lists no more than 300 changed files, so past that the two readings cannot be compared.
+updated_4036 1800 $((5 * 86400))
+echo "TOO MANY FILES" >"$FAKE/change.$MERGE"
+echo "TOO MANY FILES" >"$FAKE/change.$OWN"
+run takeover "$REPO" 4036 "$LAPSED" "$WHY"
+is "#5110 a merge whose change lists as many files as GitHub returns: exit 1" 1 "$code"
+has "#5110 a merge whose change lists as many files as GitHub returns: the merge is the last commit" "its last commit 30 minutes ago" "$out"
+# No more than 10 merges are passed over: the eleventh from the head counts as the branch's work.
+stacked_4036() { # stacked_4036 <merges>: that many merges of the default branch, one on the other, 30 minutes old
+  local i below
+  staged_4036 "$(theirs $((25 * 3600)) claim "$LAPSED")"
+  : >"$FAKE/in_base"
+  below="$OWN"
+  for i in $(seq 1 "$1"); do
+    echo "$((NOW - 1800)) $below ba$i" >"$FAKE/commit.ee$i"
+    echo "ba$i" >>"$FAKE/in_base"
+    below="ee$i"
+  done
+  echo "$LAPSED $((NOW - 1800)) ee$1 $(cut -d ' ' -f 2- "$FAKE/commit.ee$1")" >"$FAKE/commits"
+  echo "$((NOW - 5 * 86400)) c0c0" >"$FAKE/commit.$OWN"
+  {
+    echo "$LAPSED $((NOW - 1800)) push $OWN ee$1"
+    echo "$LAPSED $((NOW - 6 * 86400)) branch_creation 0000 $OWN"
+  } >"$FAKE/pushes"
+}
+stacked_4036 10
+run takeover "$REPO" 4036 "$LAPSED" "$WHY"
+is "#5110 ten merges of the default branch over an old own commit: exit 0" 0 "$code"
+stacked_4036 11
+run takeover "$REPO" 4036 "$LAPSED" "$WHY"
+is "#5110 eleven merges of the default branch over an old own commit: exit 1" 1 "$code"
+has "#5110 eleven merges of the default branch over an old own commit: the eleventh is the last commit" "its last commit 30 minutes ago" "$out"
+
+# 21d. A read that fails is no answer: nothing is taken over.
+updated_4036 1800 $((5 * 86400))
+: >"$FAKE/fail_compare"
+run takeover "$REPO" 4036 "$LAPSED" "$WHY"
+is "#5110 whether the merged commit is in the default branch cannot be read: exit 2" 2 "$code"
+has "#5110 whether the merged commit is in the default branch cannot be read: says it could not take over" "COULD NOT TAKE OVER" "$out"
+is "#5110 whether the merged commit is in the default branch cannot be read: nothing posted" 0 "$(posted_count)"
+updated_4036 1800 $((5 * 86400))
+: >"$FAKE/fail_change"
+run takeover "$REPO" 4036 "$LAPSED" "$WHY"
+is "#5110 what the merge changed cannot be read: exit 2" 2 "$code"
+is "#5110 what the merge changed cannot be read: nothing posted" 0 "$(posted_count)"
+# The commit under the merge is not found, which is not the branch being gone.
+updated_4036 1800 $((5 * 86400))
+rm -f "$FAKE/commit.$OWN"
+run takeover "$REPO" 4036 "$LAPSED" "$WHY"
+is "#5110 the commit under the merge cannot be read: exit 2" 2 "$code"
+has "#5110 the commit under the merge cannot be read: says it could not take over" "COULD NOT TAKE OVER" "$out"
+is "#5110 the commit under the merge cannot be read: nothing posted" 0 "$(posted_count)"
+updated_4036 1800 $((5 * 86400))
+echo "soon c0c0" >"$FAKE/commit.$OWN"
+run takeover "$REPO" 4036 "$LAPSED" "$WHY"
+is "#5110 the commit under the merge has no time: exit 2" 2 "$code"
+staged_4036 "$(theirs $((25 * 3600)) claim "$LAPSED")"
+: >"$FAKE/fail_branch"
+run takeover "$REPO" 4036 "$LAPSED" "$WHY"
+is "#5110 the branch's newest commit cannot be read: exit 2" 2 "$code"
+is "#5110 the branch's newest commit cannot be read: nothing posted" 0 "$(posted_count)"
+staged_4036 "$(theirs $((25 * 3600)) claim "$LAPSED")"
+echo "$LAPSED sometime push $OWN $MERGE" >"$FAKE/pushes"
+run takeover "$REPO" 4036 "$LAPSED" "$WHY"
+is "#5110 a push with no time: exit 2" 2 "$code"
+has "#5110 a push with no time: says it could not take over" "COULD NOT TAKE OVER" "$out"
+
+# 21e. The age on a hold line is the own commit's, and it says what it left out.
+new_case
+echo "fix/3317-left-behind" >"$FAKE/branches"
+updated_branch fix/3317-left-behind 1800 $((5 * 86400))
+run check "$REPO" 3317 "$MINE"
+is "#5110 a held branch whose newest commit is a merge of the default branch: exit 1" 1 "$code"
+has "#5110 a held branch whose newest commit is a merge of the default branch: the age is the own commit's" \
+  "remote branch: fix/3317-left-behind, last commit 5 days ago (a merge that only brought the default branch in, 30 minutes ago, is not counted)" "$out"
+is "#5110 a held branch whose newest commit is such a merge: three more reads for the merge" 3 "$(calls_to '/compare/')"
+is "#5110 a held branch whose newest commit is such a merge: one more read for the commit under it" 1 "$(calls_to '/git/commits/')"
+new_case
+printf '4100\tfix/steps-pane\tFix the pane\tCloses #3317\n' >"$FAKE/prs"
+updated_branch fix/steps-pane 1800 $((5 * 86400))
+run check "$REPO" 3317 "$MINE"
+has "#5110 a held pull request whose newest commit is a merge of the default branch: the age is the own commit's" \
+  "pull request: #4100 (fix/steps-pane) Fix the pane, last commit 5 days ago (a merge that only brought the default branch in, 30 minutes ago, is not counted)" "$out"
+# A merge that carried a resolution is the last commit, and nothing is said to be left out.
+new_case
+echo "fix/3317-left-behind" >"$FAKE/branches"
+updated_branch fix/3317-left-behind 1800 $((5 * 86400))
+echo "$RESOLVED_CHANGE" >"$FAKE/change.$MERGE"
+run check "$REPO" 3317 "$MINE"
+has "#5110 a held branch whose newest commit is a merge that carried a resolution: the age is the merge's" "remote branch: fix/3317-left-behind, last commit 30 minutes ago" "$out"
+lacks "#5110 a held branch whose newest commit is a merge that carried a resolution: nothing left out" "is not counted" "$out"
+# The merge cannot be judged: still held, and the time is unknown, never the merge's or the own commit's.
+new_case
+echo "fix/3317-left-behind" >"$FAKE/branches"
+updated_branch fix/3317-left-behind 1800 $((5 * 86400))
+: >"$FAKE/fail_change"
+run check "$REPO" 3317 "$MINE"
+is "#5110 a held branch whose merge cannot be judged: still exit 1" 1 "$code"
+has "#5110 a held branch whose merge cannot be judged: says the time is unknown" "last commit time could not be read (gh: HTTP 502 simulated" "$out"
+lacks "#5110 a held branch whose merge cannot be judged: never the merge's age" "last commit 30 minutes ago" "$out"
+lacks "#5110 a held branch whose merge cannot be judged: never the own commit's age" "last commit 5 days ago" "$out"
+# A branch whose newest commit is its own costs the one read it always did.
+new_case
+echo "fix/3317-left-behind" >"$FAKE/branches"
+echo "fix/3317-left-behind $((NOW - 5 * 3600))" >"$FAKE/commits"
+run check "$REPO" 3317 "$MINE"
+has "#5110 a held branch whose newest commit is its own: the age as before" "remote branch: fix/3317-left-behind, last commit 5 hours ago" "$out"
+lacks "#5110 a held branch whose newest commit is its own: nothing left out" "is not counted" "$out"
+is "#5110 a held branch whose newest commit is its own: one read of the branch" 1 "$(calls_to '/branches/fix/3317-left-behind')"
+is "#5110 a held branch whose newest commit is its own: no read of a merge" "0 0" "$(calls_to '/compare/') $(calls_to '/git/commits/')"
 
 echo ""
 echo "passed: $pass, failed: $fail"
