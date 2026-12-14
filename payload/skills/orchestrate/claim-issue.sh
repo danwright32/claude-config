@@ -45,10 +45,11 @@
 #   <!-- orchestrate-release branch=<branch> host=<host>,session=<session> -->
 # A claim with no release goes stale after CLAIM_STALE_HOURS (default 24) and stops blocking; it is
 # still printed. The open pull request and remote branch reads block whatever a claim's age, and
-# each one held names how long ago its branch's last commit was, so an abandoned hold can be told
-# from a live one by whoever reads it. Nothing here takes a claim, a pull request or a branch over
-# by itself: one that looks abandoned may be waiting on Dan's sign off, so only takeover, run on his
-# decision, does.
+# each one held names how long ago its branch's last own commit was, and beside it any update of
+# the branch by GitHub that was passed over to reach that commit (see "A branch's last own work"
+# below), so an abandoned hold can be told from a live one by whoever reads it. Nothing here takes
+# a claim, a pull request or a branch over by itself: one that looks abandoned may be waiting on
+# Dan's sign off, so only takeover, run on his decision, does.
 #
 # Telling a live claim from one left behind (claude-config#4040):
 #   - Renewal. claim run again by the session holding a live claim on that branch edits that claim's
@@ -1110,7 +1111,9 @@ last_commit() { # last_commit <branch>: ", last commit <age>" for appending to a
   if own="$(own_work "$1")" && at="$(awk '$1 == "OWN" { print $3 }' <<<"$own" 2>"$tmp/commit.err")" &&
     [[ "$at" =~ ^[0-9]+$ ]]; then
     passed="$(awk '$1 == "SKIP" { print $3; exit }' <<<"$own")"
-    [[ "$passed" =~ ^[0-9]+$ ]] && note=" (GitHub's update of the branch from the default branch, $(how_long_ago "$passed"), is not counted)"
+    if [[ "$passed" =~ ^[0-9]+$ ]]; then
+      note=" (GitHub's update of the branch from the default branch, $(how_long_ago "$passed"), is not counted)"
+    fi
     echo ", last commit $(how_long_ago "$at")$note"
   else
     why="$(head -c 200 "$tmp/commit.err" | tr '\n' ' ')"

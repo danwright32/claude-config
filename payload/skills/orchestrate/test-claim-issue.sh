@@ -2249,12 +2249,11 @@ run claim "$REPO" 4515 "$MINE"
 lacks "#4515 a reach line naming another session gives the claim no ref" "[$REF]" "$out"
 
 # ---- 21. GitHub's update of a branch from the default branch is not the branch's own work (claude-config#5110) ----
-# On 2026-12-13 the merge helper had GitHub merge main into the branch of a claim that lapsed on
-# Dec 7, and the take over that branch's fix needed was refused for the next 24 hours: the merge
-# commit and its push were read as work on the branch. The take over and the age on a hold line
-# read one thing now, the branch's last own work: its newest commit that is not such a merge, and
-# its latest push that added more than such merges. Only a merge GitHub itself committed is passed
-# over (Dan, 2026-12-13, "Only GitHub's merges"): one made on a Mac counts as work, clean or not.
+# The take over and the age on a hold line read one thing, the branch's last own work: its newest
+# commit that is not GitHub's merge of the default branch into it, and its latest push that added
+# more than such merges. Only a merge GitHub itself committed is passed over; one made on a Mac
+# counts as work, clean or not. A merge the merge helper has GitHub make to bring a pull request
+# up to date must not shut the take over out.
 OWN=c1c1; MERGE=e1e1; BASE=d1d1
 # updated_branch <branch> <merge age> <own commit age> [<what the push stood on>]: the branch's
 # newest commit is GitHub's merge of the default branch's commit BASE over its own commit OWN,
@@ -2278,8 +2277,8 @@ updated_4036() { # updated_4036 <merge age> <own commit age> [<what the push sto
 calls_to() { grep -c -- "$1" "$FAKE/calls" || true; } # calls_to <pattern>: how many gh calls match
 UPDATE_WORDS="GitHub's update of the branch from the default branch"
 
-# 21a. The newest commit and the newest push are GitHub's merge, made 30 minutes ago over an own
-# commit 5 days old. The claim is taken over, and every comment says what was left out.
+# 21a. The newest commit and the newest push are GitHub's merge, made inside the window over an
+# own commit from before it. The claim is taken over, and every comment says what was left out.
 updated_4036 1800 $((5 * 86400))
 run takeover "$REPO" 4036 "$LAPSED" "$WHY"
 is "#5110 the newest commit and push are GitHub's merge of the default branch over an old own commit: exit 0" 0 "$code"
@@ -2348,13 +2347,14 @@ is "#5110 two of GitHub's merges of the default branch, each pushed alone, over 
 two_merges_4036 "$OWN"
 run takeover "$REPO" 4036 "$LAPSED" "$WHY"
 is "#5110 a push that added two of GitHub's merges of the default branch and nothing else: exit 0" 0 "$code"
-# The same two merges over an own commit made 3 hours ago: the commit under both is read.
+# The same two merges over an own commit made inside the window: the commit under both is read.
 two_merges_4036 "$MERGE"
 echo "$((NOW - 3 * 3600)) c0c0" >"$FAKE/commit.$OWN"
 run takeover "$REPO" 4036 "$LAPSED" "$WHY"
 is "#5110 two of GitHub's merges over an own commit 3 hours ago: exit 1" 1 "$code"
 has "#5110 two of GitHub's merges over an own commit 3 hours ago: names the own commit" "its last commit 3 hours ago" "$out"
-# GitHub's merge over a merge of the default branch made on a Mac 3 hours ago: the walk stops there.
+# GitHub's merge over a merge of the default branch made on a Mac inside the window: the walk
+# stops there.
 two_merges_4036 "$MERGE"
 echo "e2e2" >"$FAKE/github_made"
 run takeover "$REPO" 4036 "$LAPSED" "$WHY"
