@@ -1253,7 +1253,7 @@ print("%.0f" % (100 * (wall / statistics.median(ys)) / (budget / mac)) if ys and
           printf '          note: %s\n' "$budget_note" > "$T/budget-note.txt"
           budget_read="$(python3 -B "$MODS_REPO/tools/gate-cost-rows.py" shares "$T/budget-note.txt" 2>&1)"
           case "$budget_read" in
-            "budget-test-pr-review"$'\t'[0-9]*$'\t'within | "budget-test-pr-review"$'\t'[0-9]*$'\t'past) budget_read=ok ;;
+            "budget-test-pr-review"$'\t'[0-9]*$'\t'within$'\t'yardstick | "budget-test-pr-review"$'\t'[0-9]*$'\t'past$'\t'yardstick) budget_read=ok ;;
             *) budget_read="the reader gave '${budget_read:0:300}'" ;;
           esac
           check "tools/gate-cost-rows.py reads the budget note as a row held to the budget (#4370)" "$budget_read"
@@ -1272,7 +1272,9 @@ if int(m.group(3)) != 8 or len(ys) != 8:
     print("the note has %s samples listing %d, where 4 are timed before the judgement and 4 after" % (m.group(3), len(ys))); sys.exit()
 # The reader prints the reading and the limit to three places and divides those, so this does too.
 units, limit = "%.3f" % (float(m.group(1)) / statistics.median(ys)), "%.3f" % (float(m.group(2)) / float(m.group(5)))
-print("budget-test-pr-review\t%.3f\twithin" % (float(units) / float(limit)))
+# A share read against a yardstick is marked as such (#4991), which is what counts it toward the
+# nine runs that end the row's warn only.
+print("budget-test-pr-review\t%.3f\twithin\tyardstick" % (float(units) / float(limit)))
 ' "$budget_note" 2>&1)"
           case "$budget_want" in
             "budget-test-pr-review"$'\t'*) [ "$budget_read" = "$budget_want" ] && budget_read=ok || budget_read="the reader gave '${budget_read:0:200}' where the note's figures give '$budget_want'" ;;

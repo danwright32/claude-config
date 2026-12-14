@@ -197,7 +197,8 @@ jobs:
       # runs with a reading of it is past that row's line, unmeasured when a row had fewer than
       # nine. suite-live is held only so, with a line of its own, so a sustained rise in what
       # judging this tree's suite costs turns main red while no pull request fails on it (#4870).
-      # It reads nine trees where the streak often stopped at one, each three API calls and
+      # A row on warn only there (#4991) prints a warning past its line and turns nothing red,
+      # until nine runs carry what its line waits for. It reads nine trees where the streak often stopped at one, each three API calls and
       # one download, inside the same 150 seconds.
       #
       # AND WAITING FOR A RUNNER (claude-config#4523). Each full run's fan in keeps its slowest job's
