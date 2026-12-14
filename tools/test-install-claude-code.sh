@@ -209,7 +209,7 @@ done
 [ -z "$miss" ] && check "#5079 the body names the pinned version the proofs also ran on, with their lines apart from the newest's" ok \
   || check "#5079 the body names the pinned version the proofs also ran on, with their lines apart from the newest's" "missing$miss in: $body"
 # Worded from which logs failed (#5079). The newest alone: pull requests are not affected.
-create="$(grep '^issue create' "$GH_LOG")"
+create="$(grep '^issue create' "$GH_LOG")"; miss=""
 case "$create" in *"Mods fail their tests on the newest Claude Code, 2.1.340"*) ;; *) miss="$miss [title: $create]" ;; esac
 case "$body" in *"Pull requests are not affected"*) ;; *) miss="$miss [not affected]" ;; esac
 [ -z "$miss" ] && check "#5079 a night failing on the newest alone says pull requests are not affected" ok \
@@ -244,6 +244,8 @@ for want in 'did not finish installing, so the guard'"'"'s proofs did not run on
   case "$body" in *"$want"*) ;; *) miss="$miss [$want]" ;; esac
 done
 case "$body" in *"Pull requests are not affected"*|*"touch the guard are affected"*) miss="$miss [worded as a proof failure]" ;; esac
+# No proof ran on the pinned version and none failed on the newest, so the guard is not named failing.
+case "$body" in *"Mods failing: mod-kit, picker-manners, secret-guard"$'\n'*) ;; *) miss="$miss [the guard named failing though no proof of it ran]" ;; esac
 [ -z "$miss" ] && check "#5079 a pinned install that did not finish is named as the cause, in the title, body and lines" ok \
   || check "#5079 a pinned install that did not finish is named as the cause, in the title, body and lines" "missing$miss in: $body"
 cp "$TMPROOT/proofs.log.kept" "$LOGS/proofs.log"; rm -f "$LOGS/pinned-version" "$LOGS/proofs-pinned.log"

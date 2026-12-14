@@ -31,14 +31,12 @@ jobs:
   # Runs the newest release with no write access to anything: only the report job below may post.
   tests:
     runs-on: ubuntu-26.04
-    # Each suite bounds its own wall clock (payload/hooks/lib/suite-deadline.sh), 20 minutes each by
-    # default; this sits above all of them together, with both installs, so a suite is always the one
-    # to say where it hung. Six suite runs (the real tree's three parts, the load test, and the
-    # proofs on the newest and on the pinned version) make 120 minutes at most, and the two Claude
-    # Code installs and the compiler about two more. A night that hangs nowhere takes about 14
-    # minutes: 12 before the second proofs run (#5079), which takes about 97 seconds on the runner.
-    # Above an hour either way, as tests/test-claude-sync.sh (#210) holds each job of a workflow
-    # that sets no deadline for the suite runner.
+    # Each suite bounds its own wall clock at SUITE_WALL_DEFAULT (payload/hooks/lib/suite-deadline.sh);
+    # this sits above all of them together, with both installs, so a suite is always the one to say
+    # where it hung: six suite runs at that default (the real tree's three parts, the load test, and
+    # the proofs on the newest and on the pinned version), then a few minutes more for the two Claude
+    # Code installs and the compiler. It is also above an hour, as tests/test-claude-sync.sh (#210)
+    # holds each job of a workflow that sets no deadline for the suite runner.
     timeout-minutes: 125
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

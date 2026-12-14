@@ -55,10 +55,13 @@ version="$(tr -d '[:space:]' < "$LOGS/version" 2>/dev/null)"
 today="$(date -u +%Y-%m-%d)"
 
 # The mods named failing by check-mods, inside test-mods.sh's real tree case, the load test's
-# mods never seen loading, and the guard whose proofs failed. Sorted and said once each.
+# mods never seen loading, and the guard whose proofs failed. Sorted and said once each. The line
+# the tests job writes when the pinned install did not finish is no proof of the guard failing:
+# none ran, and the headline names the install instead.
+NOT_INSTALLED='its install did not finish, so they did not run on it'
 mods="$( { sed -nE 's/^(FAIL: .* out=)?check-mods: ([A-Za-z0-9._-]+) (refused by claude plugin validate|failed claude plugin test|draws side panes).*/\2/p' "$LOGS/test-mods.log" 2>/dev/null
   sed -nE 's/.*never seen loading:(.*)\).*/\1/p' "$LOGS/load-engine.log" 2>/dev/null | tr ' ' '\n'
-  if grep -qs '^FAIL: ' "$LOGS/proofs.log" "$LOGS/proofs-pinned.log"; then echo bigger-is-better; fi; } | grep . | LC_ALL=C sort -u | paste -sd, - | sed 's/,/, /g')"
+  if grep -qs '^FAIL: ' "$LOGS/proofs.log" || { grep -s '^FAIL: ' "$LOGS/proofs-pinned.log" | grep -qvF "$NOT_INSTALLED"; }; then echo bigger-is-better; fi; } | grep . | LC_ALL=C sort -u | paste -sd, - | sed 's/,/, /g')"
 [ -n "$mods" ] || mods="none named by a check; the lines below say what failed"
 
 # What failed, in the suites' own words: each FAIL line's first line, each mod check-mods refused or
@@ -91,7 +94,7 @@ trap 'rm -f "$body_file" "$comment_file"' EXIT
 # Worded from which logs failed (#5079). Pull requests use the pinned version, so a proof failing on
 # it, or its install not finishing, reaches them; a failure on the newest alone does not. The title
 # changes with it, and the one marker keeps a later night commenting on the same open issue.
-if grep -qsF 'its install did not finish, so they did not run on it' "$LOGS/proofs-pinned.log"; then
+if grep -qsF "$NOT_INSTALLED" "$LOGS/proofs-pinned.log"; then
   title="The daily mods run could not install the pinned Claude Code"
   headline="The daily run of the mods' own tests failed on $today: the pinned Claude Code, the version written in \`.github/claude-code-version\` that pull requests use, did not finish installing, so the guard's proofs did not run on it. Pull requests install that same version, so their checks may fail to install it too. The lines below say whether anything else failed."
 elif grep -qs '^FAIL: ' "$LOGS/proofs-pinned.log"; then
