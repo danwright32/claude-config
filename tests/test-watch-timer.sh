@@ -129,6 +129,16 @@ w_publish(){   # $1 = skill  $2 = body
   git -C "$WB" rev-parse main
 }
 w_has(){ grep -q "$2" "$WHB/skills/$1/SKILL.md" 2>/dev/null; }   # $1 = skill  $2 = text Mac B runs
+# Mac B's clone at rest: on main, no rebase in progress, no sync lock held. w_clone_state says which
+# of the three is not so, in git's own words, for the check that fails.
+w_settled(){
+  [ "$(git -C "$WR" symbolic-ref -q HEAD 2>/dev/null)" = refs/heads/main ] \
+    && [ ! -d "$WR/.git/rebase-merge" ] && [ ! -d "$WR/.git/rebase-apply" ] && [ ! -e "$WR/.sync-lock" ]
+}
+w_clone_state(){
+  git -C "$WR" status -sb 2>&1 | sed -n '1,8p'
+  ls -d "$WR/.git/rebase-merge" "$WR/.git/rebase-apply" "$WR/.sync-lock" 2>/dev/null
+}
 w_field(){ awk -F '\t' -v f="$1" 'NR == 1 { print $f }' "$WR/.watch-idle" 2>/dev/null; }   # 1 at 2 verdict 3 remote 4 handed
 
 # The watcher, with a stand in fswatch that reports no change at all and ends once the record the
@@ -245,6 +255,8 @@ check "two watchers waking together install the commit" "w_has sixth 'C6, waits 
 check "and neither fails" "! grep -q 'FAILED' '$WORK/w6a.out' '$WORK/w6b.out'" "$(cat "$WORK/w6a.out" "$WORK/w6b.out")"
 check "and the shared repo is untouched by either: main is still the merge" \
   "[ \"\$(git -C '$WB' rev-parse main)\" = '$c6' ]"
+check "and the clone ends on its branch, with no rebase and no lock left behind" "w_settled" \
+  "$(w_clone_state; echo '--- watcher a'; cat "$WORK/w6a.out"; echo '--- watcher b'; cat "$WORK/w6b.out")"
 
 # ---- 7. status: behind main's newest tested commit, by how many and since when ----
 w_status(){ env CLAUDE_HOME="$WHB" SYNC_REPO="$WR" SYNC_HOSTNAME=mac-wt-B "$@" bash "$SCRIPT" status 2>&1; }
