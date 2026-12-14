@@ -4466,6 +4466,26 @@ output. These choices were made by the session that built it, not by Dan, and ar
 - **Silence on a wake that finds nothing, and a record.** `.watch-idle` holds what the last wake
   found, which status reads; a line in the log every ten minutes saying nothing happened would bury
   the lines that matter. A wake that ticks logs why.
+- **A clone on no branch is ticked, not skipped (#5043).** A clone on no branch takes nothing in,
+  and recovery of an unfinished rebase runs only under the lock, so a wake that only recorded the
+  state would leave a Mac with nothing edited stuck there. Mid rebase, the wake runs the tick
+  and the lock's own recovery concludes or refuses it; with no rebase it only says so, because a run
+  that commits on no branch leaves that commit behind, and the line names the branch to go back to.
+  A conflict, or no rebase, is said once for each commit the clone sits on in that state, so a clone
+  only a person can mend is not reported every ten minutes; a rebase with nothing outstanding is
+  ticked on every wake, since a tick that met the lock held has to try again. Two exceptions make
+  that rule hold. A conclusion that was tried and failed (a rebase folder git cannot continue, such
+  as one a git killed mid start leaves) writes the commit it failed on to `.rebase-unconcluded`, and
+  a wake on that commit treats it as a conflict: failed once, notified once, then left for a person,
+  where retrying would notify every ten minutes. And a rebase that ran a step a plain rebase never
+  writes (an edit, a break, an exec, a reword, a squash) is never concluded by a wake, however little
+  is left in it, since a person paused at its last stop is mid work, and a timer finishing it takes
+  the decision from them. It is told by the steps in `rebase-merge/done`, not by
+  `rebase-merge/interactive`, which git writes for every rebase on its merge backend, a plain one
+  included (measured, git 2.51); a person's rebase of picks alone reads as a plain one. And a
+  receive that exits zero is checked for having ended on its branch, since that exit was the only
+  thing standing between a half finished rebase and an apply that called it a receive; one that did
+  not says which edits it had already set aside, and where.
 - **Status reads "tested" through the gate.** After its own fetch, status asks the verdict of main's
   head and, unless it passed, walks below it as the gate does, and says how far behind the newest
   tested commit the clone is and since the first of those commits landed on main. It says nothing
