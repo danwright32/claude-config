@@ -2420,6 +2420,94 @@ if [ "$rc" -eq 0 ] && [ -z "$out" ]; then pass; else
 rm -rf "$dir"
 unset BRM_OVERRIDE_READ_SECONDS
 
+echo "block-red-merge: where the merge line is on, a merge goes through merge-when-ready.sh (claude-config#5099)"
+# The line's switch is this Mac's own record of it, ~/.claude/state/merge-line/<owner>/<repo>/switch,
+# whose first line reads "last-clean on" while the line runs there. The folder is named from
+# MWR_LINE_DIR only under HOOK_TESTS_RUNNING=1, and the helper's file from BRM_HELPER_FILE the same
+# way, so a variable alone cannot point either elsewhere for a real merge (a program that also sets
+# the marker in its gh call's environment still can, until #5108).
+line_at() {  # $1 = the line's folder, $2 = on | off | none, $3 = the repository ; writes its switch
+  mkdir -p "$1/$3"
+  case "$2" in
+    on) printf 'last-clean on\nfailed 0\n' > "$1/$3/switch" ;;
+    off) printf 'last-clean off\nfailed 0\n' > "$1/$3/switch" ;;
+    # The line keeps the last clean reading when the settings file is gone, and records that read.
+    absent) printf 'last-clean on\nfailed 0\nlast-read absent 1797189208\n' > "$1/$3/switch" ;;
+    none) rm -f "$1/$3/switch" ;;
+  esac
+}
+LINE_MERGE="gh pr merge 7 --squash --match-head-commit $HEAD_SHA"
+line_hook() {  # $1 = repo dir, $2 = command ; the hook with the line's folder at $1/line, under the test marker
+  HOOK_TESTS_RUNNING=1 MWR_LINE_DIR="$1/line" HOME="$1/home" run_hook "$1" "$2"
+}
+dir=$(make_repo without-tool "$GREEN")
+line_at "$dir/line" on acme/widget
+out="$(line_hook "$dir" "$LINE_MERGE" 2>&1)"
+if denied "$out" && says "$out" "merge line" && holds "$out" "bash ~/.claude/hooks/lib/merge-when-ready.sh 7 --repo acme/widget --squash" \
+   && holds "$out" "SKIP_MERGE_LINE=1"; then pass; else
+  fail "#5099 a green, pinned merge typed in a repository whose merge line is on was not refused with the helper command and the override word: $out"; fi
+# The fake gh answers a contents read as a file found, so the API merge, which names its repository
+# and so is read from GitHub, is taken to carry a merge tool: SKIP_MERGE_TOOL=1 leaves the line's rule
+# alone to judge it, and shows that word does not lift it.
+out="$(line_hook "$dir" "SKIP_MERGE_TOOL=1 gh api -X PUT repos/acme/widget/pulls/7/merge -f merge_method=squash -f sha=$HEAD_SHA" 2>&1)"
+if denied "$out" && says "$out" "merge line"; then pass; else
+  fail "#5099 a merge through the GitHub API in a repository whose merge line is on was not refused by the line's rule: $out"; fi
+out="$(line_hook "$dir" "SKIP_MERGE_LINE=1 $LINE_MERGE" 2>&1)"; rc=$?
+if [ "$rc" -eq 0 ] && ! denied "$out"; then pass; else
+  fail "#5099 the line rule's own word did not let a green, pinned merge through (rc=$rc): $out"; fi
+out="$(line_hook "$dir" "SKIP_MERGE_LINE=1 gh pr merge 7 --squash" 2>&1)"
+if denied "$out" && holds "$out" "ALLOW_UNPINNED_MERGE=1"; then pass; else
+  fail "#5099 SKIP_MERGE_LINE=1 lifted the commit pin as well as its own rule: $out"; fi
+out="$(line_hook "$dir" "bash ~/.claude/hooks/lib/merge-when-ready.sh 7 --repo acme/widget --squash --delete-branch" 2>&1)"; rc=$?
+if [ "$rc" -eq 0 ] && ! denied "$out"; then pass; else
+  fail "#5099 typing the helper's own command in a repository whose merge line is on was refused (rc=$rc): $out"; fi
+# Under ALLOW_RED_MERGE=1 the rule still holds, whether the pull request was read or not.
+rm -rf "$dir"; dir=$(make_repo without-tool "$RED"); line_at "$dir/line" on acme/widget
+out="$(line_hook "$dir" "ALLOW_RED_MERGE=1 $LINE_MERGE" 2>&1)"
+if denied "$out" && says "$out" "merge line"; then pass; else
+  fail "#5099 ALLOW_RED_MERGE=1 lifted the merge line's rule on a pull request it read: $out"; fi
+rm -rf "$dir"; dir=$(make_repo without-tool ""); line_at "$dir/line" on acme/widget
+printf 'gh: Not Found (HTTP 404)\n%.0s' 1 2 3 4 5 6 > "$dir/view-fails"
+out="$(GH_VIEW_FAILS="$dir/view-fails" line_hook "$dir" "ALLOW_RED_MERGE=1 gh pr merge 7 --repo acme/widget --squash --match-head-commit $HEAD_SHA" 2>&1)"
+if denied "$out" && says "$out" "merge line"; then pass; else
+  fail "#5099 ALLOW_RED_MERGE=1 let a merge through unread past the merge line's rule: $out"; fi
+# Off, absent, and switched off on the whole Mac: the rule asks nothing.
+rm -rf "$dir"; dir=$(make_repo without-tool "$GREEN")
+for state in off none absent; do
+  line_at "$dir/line" "$state" acme/widget
+  out="$(line_hook "$dir" "$LINE_MERGE" 2>&1)"; rc=$?
+  if [ "$rc" -eq 0 ] && ! denied "$out"; then pass; else
+    fail "#5099 a merge was refused by the line's rule where its switch is $state (rc=$rc): $out"; fi
+done
+line_at "$dir/line" on acme/widget; : > "$dir/line/OFF"
+out="$(line_hook "$dir" "$LINE_MERGE" 2>&1)"; rc=$?
+if [ "$rc" -eq 0 ] && ! denied "$out"; then pass; else
+  fail "#5099 a merge was refused by the line's rule while the line's OFF file stands (rc=$rc): $out"; fi
+rm -f "$dir/line/OFF"
+# Matched without regard to case, as GitHub names a repository.
+rm -rf "$dir/line"; line_at "$dir/line" on Acme/Widget
+out="$(line_hook "$dir" "$LINE_MERGE" 2>&1)"
+if denied "$out" && says "$out" "merge line"; then pass; else
+  fail "#5099 a switch kept under Acme/Widget was not read for the pull request in acme/widget: $out"; fi
+rm -rf "$dir/line"; line_at "$dir/line" on acme/widget
+# The helper's own call, told by the process it came through and by nothing it says.
+printf '#!/usr/bin/env bash\ncd "$2/repo" && PATH="$2/bin:$PATH" bash "$3" < "$1"\n' > "$dir/fake-mwr.sh"
+cp "$dir/fake-mwr.sh" "$dir/other-name.sh"
+printf '{"tool_input":{"command":"%s"},"cwd":"%s"}' "$LINE_MERGE" "$dir/repo" > "$dir/payload.json"
+out="$(HOOK_TESTS_RUNNING=1 MWR_LINE_DIR="$dir/line" HOME="$dir/home" BRM_HELPER_FILE="$dir/fake-mwr.sh" bash "$dir/fake-mwr.sh" "$dir/payload.json" "$dir" "$HOOK" 2>&1)"; rc=$?
+if [ "$rc" -eq 0 ] && ! denied "$out"; then pass; else
+  fail "#5099 the merge made from under a run of the helper's file was refused by the line's rule (rc=$rc): $out"; fi
+out="$(HOOK_TESTS_RUNNING=1 MWR_LINE_DIR="$dir/line" HOME="$dir/home" BRM_HELPER_FILE="$dir/fake-mwr.sh" bash "$dir/other-name.sh" "$dir/payload.json" "$dir" "$HOOK" 2>&1)"
+if denied "$out" && says "$out" "merge line"; then pass; else
+  fail "#5099 a copy of the helper under another name was taken for the helper: $out"; fi
+# The seams are read only under the test marker: without it the line's folder is this HOME's own,
+# and the helper is the one beside this hook.
+line_at "$dir/home/.claude/state/merge-line" on acme/widget
+out="$(env -u HOOK_TESTS_RUNNING MWR_LINE_DIR="$dir/elsewhere" HOME="$dir/home" BRM_HELPER_FILE="$dir/fake-mwr.sh" bash "$dir/fake-mwr.sh" "$dir/payload.json" "$dir" "$HOOK" 2>&1)"
+if denied "$out" && says "$out" "merge line"; then pass; else
+  fail "#5099 without the test marker MWR_LINE_DIR or BRM_HELPER_FILE was read, so a session could point either away for a real merge: $out"; fi
+rm -rf "$dir"
+
 echo "  $passed passed, $failed failed"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$passed" "$failed"
 [ "$failed" -eq 0 ]

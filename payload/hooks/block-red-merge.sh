@@ -43,13 +43,15 @@
 # Deliberate overrides, one per rule and all visible in the command, so none can
 # happen by accident or go unnoticed in the transcript: ALLOW_RED_MERGE=1 skips
 # every rule about the checks and none of the four refusals above, SKIP_MERGE_TOOL=1 skips a repo's own merge script,
-# ALLOW_BEHIND_MERGE=1 skips the up to date rule, and ALLOW_UNPINNED_MERGE=1
+# SKIP_MERGE_LINE=1 skips the rule that a repository whose merge line is on merges through
+# merge-when-ready.sh (claude-config#5099), ALLOW_BEHIND_MERGE=1 skips the up to date rule, and ALLOW_UNPINNED_MERGE=1
 # skips the commit pin. Each answers only its own rule, because one token carrying
 # two rules silently widens every use of it (L448). That holds for ALLOW_RED_MERGE=1 as for the
-# others (claude-config#4867): under it the merge tool's rule, the up to date rule and the commit
-# pin are still asked, and each refuses unless its own word is in the command too. The up to date
-# rule and the pin read the pull request, so where that was not read they are named in the notice
-# and not asked; the merge tool's rule in a checkout reads only the folder, so it is asked before
+# others (claude-config#4867): under it the merge tool's rule, the merge line's rule, the up to date
+# rule and the commit pin are still asked, and each refuses unless its own word is in the command
+# too. The up to date rule and the pin read the pull request, so where that was not read they are
+# named in the notice and not asked; the merge line's rule reads only this Mac's record of the line,
+# and the merge tool's rule in a checkout reads only the folder, so each is asked before
 # any such pass. Which word
 # lifts which rule is written once, in lib/merge-overrides.tsv, and test-merge-override-scope.sh
 # tries every word against every rule, alone and in pairs.
@@ -98,13 +100,16 @@ mfw_may_merge "$payload" || exit 0
 # its pull request, and then no rule that reads the pull request was checked: the one about
 # merge-line/, which no word lifts, and the up to date rule and the commit pin, which the override
 # does not lift. A pass that said nothing would read as a pass that had checked them. A rule whose
-# own word is in the command was not due, so it is left out. The merge tool's rule is named only
-# where it had not been asked yet (tool_rule_asked says once it has).
+# own word is in the command was not due, so it is left out. The merge tool's rule and the merge
+# line's rule are each named only where it had not been asked yet (tool_rule_asked and
+# line_rule_asked say once it has), and the merge line's is left out where SKIP_MERGE_LINE=1 is in
+# the command.
 #
 # Defined before the first library that can fail to load, because the override lets a command
 # through there too, and no pass of a command that would have been refused is a silent one. Where
 # the command was never read, the words are looked for in the payload as it came.
 tool_rule_asked=""
+line_rule_asked=""
 pass_unread() {  # $1 = why it was not read, $2 = what was let through, where that is not known to be a merge
   local said="${command:-${payload:-}}" unknown="whether its branch is under merge-line/, where a branch is never merged"
   case "$said" in
@@ -119,6 +124,12 @@ pass_unread() {  # $1 = why it was not read, $2 = what was let through, where th
     case "$said" in
       *SKIP_MERGE_TOOL=1*) ;;
       *) unknown="$unknown; whether its repository merges through a tool of its own (the merge tool's rule, which SKIP_MERGE_TOOL=1 lifts)" ;;
+    esac
+  fi
+  if [ -z "$line_rule_asked" ]; then
+    case "$said" in
+      *SKIP_MERGE_LINE=1*) ;;
+      *) unknown="$unknown; whether its repository's merge line is on, where a merge goes through merge-when-ready.sh (the merge line's rule, which SKIP_MERGE_LINE=1 lifts)" ;;
     esac
   fi
   hook_allow_notice "ALLOW_RED_MERGE=1 let ${2:-this merge} through, and rules it does not lift could not be checked: nothing here read the pull request, so these are not known: $unknown. Why it was not read: $1" PreToolUse
@@ -212,8 +223,9 @@ mt_is_pr_merge "$command" "$cwd" "$payload" || exit 0
 #
 #   refuse        The override does nothing with it. For a rule no word lifts (a branch under
 #                 merge-line/, and the three that leave no one pull request to read), and for a
-#                 rule with a word of its own (the merge tool's rule, the up to date rule, the
-#                 commit pin), which looks for that word itself before it refuses.
+#                 rule with a word of its own (the merge tool's rule, the merge line's rule, the
+#                 up to date rule, the commit pin), which looks for that word itself before it
+#                 refuses.
 #   deny_unread   The pull request the command names could not be read. The override lets the
 #                 merge through there, naming each rule that went unchecked (pass_unread).
 #   check_deny    A rule about the checks. The override lifts it, and the gate goes on to the
@@ -237,9 +249,13 @@ deny_unread() {
   [ -z "${red_override:-}" ] || unread_pass "${2:-$1}"
   refuse "$1"
 }
-# The pass itself, with the merge tool's rule asked first where the gate had not reached it.
+# The pass itself, with the merge tool's rule and the merge line's rule asked first where the gate
+# had not reached them.
 unread_pass() {  # $1 = why the pull request was not read
   tool_rule_before_unread
+  # Where the gate had already placed the merge before the read failed, the rule above returned at
+  # once, so the merge line's rule is asked here of the repository it was placed in.
+  [ -n "$line_rule_asked" ] || [ -z "${remote_slug:-}" ] || line_rule_unread "$remote_slug"
   pass_unread "$1"
 }
 # Returns only under the override, having recorded that a rule about the checks was lifted. The
@@ -316,6 +332,86 @@ local_tool_rule() {  # $1 = why nothing read whether the merge names another rep
   esac
 }
 
+# WHERE THE MERGE LINE IS ON, A MERGE GOES THROUGH merge-when-ready.sh (claude-config#5099). The
+# helper takes the pull request's turn in the line, tests the next one ahead of its turn, and records
+# the merge. A merge made any other way moves main under the ahead test running for the next pull
+# request, which the line then cancels as an outside move, and that pull request loses the run it
+# would have reused. Nothing but prompt text steered a session to the helper, so the route is held
+# here.
+#
+# Whether the line is on is this Mac's own record of the switch it last read cleanly, the first line
+# "last-clean on" of <line folder>/<owner>/<repo>/switch, with no OFF file over every repository and
+# no "last-read absent" line in it, since the helper runs with the line off after such a read.
+# The ahead test a stray merge would cancel is this Mac's helper's, so this Mac's record answers the
+# question, and asks GitHub nothing. A repository this Mac never merged in has no record and is not
+# held.
+#
+# The helper's own call is told by the processes it came through (mc_helper_caller), never by a word
+# or a variable: the helper asks this gate itself, and its gh pr merge reaches it again through the
+# guard on gh. The line's folder and the helper's file are named by a variable only under
+# HOOK_TESTS_RUNNING=1, so a variable alone cannot point either away; a program that also sets the
+# marker in the environment of its gh call can, until the guard takes the marker out (#5108). What
+# they are read from is still this user's own: a different HOME, or the line's OFF file, changes the
+# answer, as either changes what the line itself does.
+#
+# Refused through refuse(), which ALLOW_RED_MERGE=1 does nothing with: the line's own word lifts it
+# and no other word does (lib/merge-overrides.tsv).
+brm_line_dir() {
+  if [ "${HOOK_TESTS_RUNNING:-}" = 1 ] && [ -n "${MWR_LINE_DIR:-}" ]; then printf '%s' "$MWR_LINE_DIR"
+  else printf '%s' "$HOME/.claude/state/merge-line"; fi
+}
+brm_helper_file() {
+  if [ "${HOOK_TESTS_RUNNING:-}" = 1 ] && [ -n "${BRM_HELPER_FILE:-}" ]; then printf '%s' "$BRM_HELPER_FILE"
+  else printf '%s' "$HOOK_DIR/lib/merge-when-ready.sh"; fi
+}
+# GitHub names a repository in any case, and the line keeps it as it was handed, so the match ignores
+# case.
+brm_line_on() {  # $1 = owner/repo
+  local root d want first
+  root="$(brm_line_dir)"
+  [ -n "$1" ] && [ -d "$root" ] && [ ! -e "$root/OFF" ] || return 1
+  want="$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')"
+  for d in "$root"/*/*; do
+    [ -f "$d/switch" ] || continue
+    [ "$(printf '%s' "${d#"$root"/}" | tr '[:upper:]' '[:lower:]')" = "$want" ] || continue
+    first="$(head -n 1 "$d/switch" 2>/dev/null)"
+    [ "$first" = "last-clean on" ] || continue
+    # A read that found the settings file gone keeps the last clean reading, and the helper runs with
+    # the line off, so that is not on.
+    grep -q '^last-read absent ' "$d/switch" 2>/dev/null && continue
+    return 0
+  done
+  return 1
+}
+line_rule() {  # $1 = owner/repo, $2 = the pull request's number, $3 = the helper command to name
+  local caller_rc why=""
+  # With no repository placed, nothing was asked, and a pass unread goes on naming the rule.
+  [ -n "$1" ] || return 0
+  line_rule_asked=1
+  case "$command" in *SKIP_MERGE_LINE=1*) return 0 ;; esac
+  brm_line_on "$1" || return 0
+  if declare -F mc_helper_caller >/dev/null; then
+    mc_helper_caller "$(brm_helper_file)"; caller_rc=$?
+  else
+    caller_rc=2; MC_WHY="block-red-merge.sh could not load $HOOK_DIR/lib/merge-caller.sh, which reads who made a merge call (reinstall the hooks with claude-sync pull)"
+  fi
+  [ "$caller_rc" -ne 0 ] || return 0
+  case "$caller_rc" in
+    2) why=" If this call is the helper's own, that could not be told, because $MC_WHY." ;;
+    3) why=" This call was not taken as the helper's own, because $MC_WHY." ;;
+  esac
+  refuse "Refusing to merge${2:+ PR #$2} in $1: the merge line is on for $1 on this Mac, so its pull requests merge through merge-when-ready.sh, which takes each one's turn in the line, tests the next one ahead of its turn and records the merge. A merge made any other way moves main under the ahead test of the next pull request in line, which is then canceled and loses the run it would have reused. Run it in the background, from a checkout of $1: $3 .$why Deliberate override: SKIP_MERGE_LINE=1 <the same command>, which skips this rule only."
+}
+# Before a pull request is let through unread, from what the command's own words say: the number it
+# merges, and its repository, named by the merge or by this folder. A merge nothing can name is
+# refused by its own rule, which no word lifts, and is not asked here.
+line_rule_unread() {  # $1 = owner/repo
+  local n
+  mt_api_merge_untold "$command" && return 0
+  n="$(mt_pr_number "$command")"
+  line_rule "$1" "$n" "bash ~/.claude/hooks/lib/merge-when-ready.sh${n:+ $n} --repo $1, adding the merge method its repository uses"
+}
+
 # UNDER ALLOW_RED_MERGE=1, BEFORE A PULL REQUEST IS LET THROUGH UNREAD (claude-config#4867). The
 # tools this gate reads a pull request with are looked for before it works out where the merge
 # runs, and a missing one lets the merge through under the override. The rule above reads only the
@@ -338,6 +434,7 @@ tool_rule_before_unread() {
     cannot="it names its pull request by a GraphQL node, which only GitHub can place in a repository"
   elif [ -n "$flag" ] && \
        [ "$(printf '%s' "$flag" | tr '[:upper:]' '[:lower:]')" != "$(mt_remote_slug | tr '[:upper:]' '[:lower:]')" ]; then
+    line_rule_unread "$flag"
     return 0
   else
     # The number the tool's command is written with. A merge nothing can name has none, and no
@@ -346,6 +443,7 @@ tool_rule_before_unread() {
       pr="$(mt_pr_number "$command")"
     fi
   fi
+  [ -n "$cannot" ] || line_rule_unread "$(mt_remote_slug)"
   local_tool_rule "$cannot"
   [ -n "$cannot" ] || tool_rule_asked=1
 }
@@ -664,6 +762,84 @@ let_by() {
   exit 0
 }
 
+# The repository the pull request is in, read from its own url, which is the one gh just answered
+# about, then from what the merge or the folder named. Never from gh's {owner}/{repo} placeholder,
+# which is filled in from whatever checkout the call happens to run in (#418). The merge line's rule
+# reads it here, and the rules after the checks ask GitHub about it, as the account that could see
+# the pull request.
+slug=$(printf '%s' "$rollup" | jq -r '.url // ""' 2>/dev/null \
+  | sed -nE 's#^https://github\.com/([^/]+/[^/]+)/pull/[0-9]+.*$#\1#p')
+[ -n "$slug" ] || slug="$remote_slug"
+# The one step remedy both rules hand over, carrying this merge's own method so it merges the same
+# way. Only the flags the helper carries are read; anything else is not its to pass on.
+#
+# Read from the gh pr merge's OWN words, as the shell reads them, in whichever spelling gh takes
+# (claude-config#1351): --squash or -s, --merge or -m, --rebase or -r, --delete-branch or -d, short
+# ones clustered (-sd), and --flag=true. Searching the whole command text for the long spellings
+# dropped every short one, and took a flag out of a --body or out of another command on the line.
+# The value after a flag that takes one is skipped, so a body reading "-m" asks for nothing.
+# The words are the merge's own as gh finds them (PS__R_TOOL, shell-words.py tool_field): pr's flags
+# written in front of merge (gh pr -R o/x merge 7 -s) and every word after merge. Without a reading
+# (python3 is refused above; this is a reader that crashed) no flag is read, so the hint names only
+# what the helper said, rather than guessing from text that may hold a --body or another command.
+want_squash=""; want_merge=""; want_rebase=""; want_delete=""
+brm_merge_words(){   # fills brm_words with the words of the gh pr merge this command runs
+  local i end w
+  brm_words=()
+  if ps__read "$command" || [ "$?" -eq 3 ]; then
+    i="${PS__M_FIRST[$PS__HIT]}"; end=$((i + PS__M_COUNT[PS__HIT]))
+    while [ "$i" -lt "$end" ]; do
+      if ps_runs_at gh "$i" pr merge; then
+        # tool 0x1d sub 0x1d action 0x1d the words, 0x1f between
+        w="${PS__R_TOOL[$i]#*$'\x1d'*$'\x1d'*$'\x1d'}"
+        while [ -n "$w" ]; do
+          brm_words+=("${w%%$'\x1f'*}")
+          case "$w" in *$'\x1f'*) w="${w#*$'\x1f'}" ;; *) w="" ;; esac
+        done
+        return 0
+      fi
+      i=$((i + 1))
+    done
+    return 0
+  fi
+}
+brm_merge_words
+brm_skip=""
+for w in ${brm_words[@]+"${brm_words[@]}"}; do
+  if [ -n "$brm_skip" ]; then brm_skip=""; continue; fi
+  case "$w" in
+    --) break ;;
+    --squash|--squash=true) want_squash=1 ;;
+    --merge|--merge=true) want_merge=1 ;;
+    --rebase|--rebase=true) want_rebase=1 ;;
+    --delete-branch|--delete-branch=true) want_delete=1 ;;
+    --body|--body-file|--subject|--repo|--author-email|--match-head-commit) brm_skip=1 ;;
+    --*) ;;
+    -?*)
+      c="${w#-}"
+      while [ -n "$c" ]; do
+        case "${c:0:1}" in
+          s) want_squash=1 ;;
+          m) want_merge=1 ;;
+          r) want_rebase=1 ;;
+          d) want_delete=1 ;;
+          # A flag taking a value takes the rest of the cluster, or the next word when it ends it.
+          b|F|t|R|A) [ "${#c}" -eq 1 ] && brm_skip=1; break ;;
+          *) break ;;
+        esac
+        c="${c:1}"
+      done ;;
+  esac
+done
+# The helper never hands gh --delete-branch (it deletes the branch itself, after moving the pull
+# requests stacked on it, claude-config#1337), so the merge it asks about here cannot show that it
+# was asked to delete. It says so in MWR_DELETE_BRANCH=1 when it runs this gate, and the hint carries
+# the flag, or following it exactly merges and leaves the branch on GitHub (claude-config#1351).
+[ "${MWR_DELETE_BRANCH:-}" = 1 ] && want_delete=1
+helper_flags="${want_squash:+ --squash}${want_merge:+ --merge}${want_rebase:+ --rebase}${want_delete:+ --delete-branch}"
+helper_cmd="bash ~/.claude/hooks/lib/merge-when-ready.sh $number${slug:+ --repo $slug}$helper_flags"
+line_rule "$slug" "$number" "$helper_cmd"
+
 # THE RULES ABOUT THE PULL REQUEST'S OWN CHECKS, which ALLOW_RED_MERGE=1 lifts and no other word
 # does. They are a function so that the first one the override lifts ends them all: each refusal
 # is check_deny and then a return, and the gate goes on to the rules after the checks, as it does
@@ -790,81 +966,6 @@ else
   see_head="Check which commit is at the head and that its checks are the green ones"
 fi
 
-# The repository the pull request is in, read from its own url, which is the one gh just answered
-# about, then from what the merge or the folder named. Never from gh's {owner}/{repo} placeholder,
-# which is filled in from whatever checkout the call happens to run in (#418). Both rules below ask
-# GitHub about it, as the account that could see the pull request.
-slug=$(printf '%s' "$rollup" | jq -r '.url // ""' 2>/dev/null \
-  | sed -nE 's#^https://github\.com/([^/]+/[^/]+)/pull/[0-9]+.*$#\1#p')
-[ -n "$slug" ] || slug="$remote_slug"
-# The one step remedy both rules hand over, carrying this merge's own method so it merges the same
-# way. Only the flags the helper carries are read; anything else is not its to pass on.
-#
-# Read from the gh pr merge's OWN words, as the shell reads them, in whichever spelling gh takes
-# (claude-config#1351): --squash or -s, --merge or -m, --rebase or -r, --delete-branch or -d, short
-# ones clustered (-sd), and --flag=true. Searching the whole command text for the long spellings
-# dropped every short one, and took a flag out of a --body or out of another command on the line.
-# The value after a flag that takes one is skipped, so a body reading "-m" asks for nothing.
-# The words are the merge's own as gh finds them (PS__R_TOOL, shell-words.py tool_field): pr's flags
-# written in front of merge (gh pr -R o/x merge 7 -s) and every word after merge. Without a reading
-# (python3 is refused above; this is a reader that crashed) no flag is read, so the hint names only
-# what the helper said, rather than guessing from text that may hold a --body or another command.
-want_squash=""; want_merge=""; want_rebase=""; want_delete=""
-brm_merge_words(){   # fills brm_words with the words of the gh pr merge this command runs
-  local i end w
-  brm_words=()
-  if ps__read "$command" || [ "$?" -eq 3 ]; then
-    i="${PS__M_FIRST[$PS__HIT]}"; end=$((i + PS__M_COUNT[PS__HIT]))
-    while [ "$i" -lt "$end" ]; do
-      if ps_runs_at gh "$i" pr merge; then
-        # tool 0x1d sub 0x1d action 0x1d the words, 0x1f between
-        w="${PS__R_TOOL[$i]#*$'\x1d'*$'\x1d'*$'\x1d'}"
-        while [ -n "$w" ]; do
-          brm_words+=("${w%%$'\x1f'*}")
-          case "$w" in *$'\x1f'*) w="${w#*$'\x1f'}" ;; *) w="" ;; esac
-        done
-        return 0
-      fi
-      i=$((i + 1))
-    done
-    return 0
-  fi
-}
-brm_merge_words
-brm_skip=""
-for w in ${brm_words[@]+"${brm_words[@]}"}; do
-  if [ -n "$brm_skip" ]; then brm_skip=""; continue; fi
-  case "$w" in
-    --) break ;;
-    --squash|--squash=true) want_squash=1 ;;
-    --merge|--merge=true) want_merge=1 ;;
-    --rebase|--rebase=true) want_rebase=1 ;;
-    --delete-branch|--delete-branch=true) want_delete=1 ;;
-    --body|--body-file|--subject|--repo|--author-email|--match-head-commit) brm_skip=1 ;;
-    --*) ;;
-    -?*)
-      c="${w#-}"
-      while [ -n "$c" ]; do
-        case "${c:0:1}" in
-          s) want_squash=1 ;;
-          m) want_merge=1 ;;
-          r) want_rebase=1 ;;
-          d) want_delete=1 ;;
-          # A flag taking a value takes the rest of the cluster, or the next word when it ends it.
-          b|F|t|R|A) [ "${#c}" -eq 1 ] && brm_skip=1; break ;;
-          *) break ;;
-        esac
-        c="${c:1}"
-      done ;;
-  esac
-done
-# The helper never hands gh --delete-branch (it deletes the branch itself, after moving the pull
-# requests stacked on it, claude-config#1337), so the merge it asks about here cannot show that it
-# was asked to delete. It says so in MWR_DELETE_BRANCH=1 when it runs this gate, and the hint carries
-# the flag, or following it exactly merges and leaves the branch on GitHub (claude-config#1351).
-[ "${MWR_DELETE_BRANCH:-}" = 1 ] && want_delete=1
-helper_flags="${want_squash:+ --squash}${want_merge:+ --merge}${want_rebase:+ --rebase}${want_delete:+ --delete-branch}"
-helper_cmd="bash ~/.claude/hooks/lib/merge-when-ready.sh $number${slug:+ --repo $slug}$helper_flags"
 gh_as_viewer(){   # gh, as the account that could see the pull request when that was not the active one
   local tok=""
   [ -n "$view_account" ] && tok=$(gh auth token -u "$view_account" 2>/dev/null)

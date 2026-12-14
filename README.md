@@ -5338,6 +5338,20 @@ than this setting reads the switch as malformed and tests nothing ahead until it
 brake being off and to the two accounts it lists, and the #5018 cases of
 `tools/test-ci-reuse-green-tree.sh` to the reuse step's reading of its accounts.
 
+Where this Mac's line last read a repository's switch as on, `block-red-merge.sh` refuses any merge
+of it that `merge-when-ready.sh` did not make (claude-config#5099), and names the helper command
+for that pull request. A merge made another way takes no turn and moves main under the next pull
+request's ahead test, which the line then cancels as an outside move. The helper's own call is
+told by the processes it came through, never by a word or a variable, since the helper asks the
+gate itself and its `gh pr merge` reaches the gate again through the guard on gh. The switch is
+read from this Mac's record of it (`last-clean on` in the repository's `switch` file under
+`~/.claude/state/merge-line`, with no `OFF` file there and no `last-read absent` line, since a
+read that found the repository's `.claude/merge-ahead.json` gone runs the helper with the line
+off), so the rule asks GitHub nothing, and a
+repository this Mac never merged in is not held. `SKIP_MERGE_LINE=1` lifts it and nothing else
+does, `ALLOW_RED_MERGE=1` included. A merge made on GitHub's website, or from a Mac without these
+hooks, reaches no hook and still moves main.
+
 A pull request whose branch is under `merge-line/`, where the line keeps the code it tests
 ahead of its turn, is never merged: the helper refuses it at its first look, in every repository,
 and `block-red-merge.sh` refuses the same for a merge made any other way, with no override. That
@@ -5347,8 +5361,9 @@ request to read hold under it as well: two merges in one command, a merge throug
 that nothing can name, and a folder holding more than one checkout. The override lifts the rules
 about the checks and no other rule (claude-config#4867). It used to end the gate once the branch
 was read, so a merge let past a red check was also let through behind its base, unpinned, and
-around its repository's own merge tool. Those three rules have words of their own
-(`ALLOW_BEHIND_MERGE=1`, `ALLOW_UNPINNED_MERGE=1`, `SKIP_MERGE_TOOL=1`) and each holds under
+around its repository's own merge tool. Those three rules, and the merge line's rule above, have
+words of their own (`ALLOW_BEHIND_MERGE=1`, `ALLOW_UNPINNED_MERGE=1`, `SKIP_MERGE_TOOL=1`,
+`SKIP_MERGE_LINE=1`) and each holds under
 `ALLOW_RED_MERGE=1`, so a merge that needs more than one rule lifted carries each rule's word.
 Their refusals under the override say the checks were let past, never that the pull request is
 green. A repository with nothing that could have judged the pull request (no checks, and no
@@ -5358,13 +5373,14 @@ python3 missing, GitHub not answering after the usual tries) passes, since
 the override is the stated remedy for a pull request GitHub will not answer about, and the gate
 says beside the merge each rule that could not be checked: the one about `merge-line/`, the up to
 date rule and the commit pin, each of those two left out where its own word is in the command,
-and the merge tool's rule where it could not be asked. In a checkout that rule reads only the
+the merge tool's rule where it could not be asked, and the merge line's rule where it could not be
+asked, left out where `SKIP_MERGE_LINE=1` is in the command. In a checkout the merge tool's rule reads only the
 folder and who is calling, so it is asked before any such pass and the override alone does not
 lift it there; it stays among the unknown for a repository named with `--repo`, whose tool is read
 from GitHub, and where python3 is missing and the folder carries no tool, since nothing then read
 whether the command names another repository. A command the gate could not read at all (a
 library that will not load, neither jq nor python3, a payload that is no call) passes under the
-override with the same notice, naming all four rules, each left out where its own word is in the
+override with the same notice, naming all five rules, the merge line's included, each left out where its own word is in the
 payload. And where gh answers and names no branch, the gate judges what it did answer: the up to
 date rule and the commit pin are asked, and a merge they let by carries a notice that the rule
 about `merge-line/` alone could not be checked. Under the override every call to gh is
@@ -5584,6 +5600,7 @@ for row:
 | `block-red-merge.sh` | `SKIP_MERGE_TOOL=1` | The rule that a repository carrying its own merge tool merges through it. |
 | `block-red-merge.sh` | `ALLOW_BEHIND_MERGE=1` | The rule that the head holds the current tip of its base branch. |
 | `block-red-merge.sh` | `ALLOW_UNPINNED_MERGE=1` | The rule that the merge pins the commit at the head. |
+| `block-red-merge.sh` | `SKIP_MERGE_LINE=1` | The rule that a repository whose merge line is on merges through merge-when-ready.sh. |
 | `block-red-merge.sh` | none | No word lifts the rule that a branch under merge-line/ is never merged. |
 | `block-red-merge.sh` | none | No word lifts the rule that one command merges one pull request. |
 | `block-red-merge.sh` | none | No word lifts the rule that a merge is written so its pull request can be told. |
