@@ -39,7 +39,9 @@ one of the kinds NO_PAGE_KINDS in design_file.py lists, each frame then the roun
 its own size, with no margin around it. Any other kind is refused. The Slack message
 (claude-config#3971) is the one kind that ships its own drawing: screens/slack.js and slack.css go
 ahead of the round's builder in each frame, as a shared screen's do, a round is refused when either
-is missing, and slack_sender tells the drawing who the project's own CLAUDE.md says posts.
+is missing, and slack_sender tells the drawing who the project's own CLAUDE.md says posts. Before
+either tool writes anything, slack_wording hands each message to the checker of the slack-alerts
+skill and refuses the round or design where one fails it or cannot be judged (claude-config#5091).
 
 A Claude Code mod's design is drawn in the shared terminal of screens/, which is itself the mod's chrome
 (claude-config#1413): shared_screen(<name>) gives it, and each frame is the terminal window alone, the
@@ -233,6 +235,169 @@ def slack_sender(chrome, spec, base):
         raise ChromeError(str(err))
     chrome["line"] += " " + app["line"]
     return "\nSlackMock.app = %s;\n" % script_text(json.dumps({"name": app["name"], "picture": app["picture"]}))
+
+
+# The checker of the Slack alert standard, in the slack-alerts skill beside this one, in the repository
+# and once installed alike. It is run as the program a project's own tests run, so one reading of the
+# rules judges a message in both places.
+SLACK_CHECKER = os.path.normpath(os.path.join(HERE, "..", "slack-alerts", "check_alert.py"))
+# The kinds of post the checker takes, so a refusal can list them. test-slack-round.sh holds this
+# against the checker's own list.
+SLACK_KINDS = ("alert", "recovery", "reminder", "digest", "request")
+# The kinds that open with a mention when the problem is urgent, so each such tab says which it is.
+SLACK_URGENT_KINDS = ("alert", "reminder")
+SLACK_CHECK_SECONDS = 30
+
+
+def _slack_record(spec, project):
+    """The project's record of what its alerts may do beyond the standard, as (its path, every alert
+    key the spec lists), or (None, []) for a spec that names none."""
+    named, keys = spec.get("record"), spec.get("alertKeys")
+    if named is None:
+        if keys is not None:
+            raise ChromeError('the spec lists "alertKeys" and names no "record". The keys are what the project\'s '
+                              "record of its alerts is read against, so name the record, as its path from the "
+                              'project\'s root, or take "alertKeys" out')
+        return None, []
+    if not isinstance(named, str) or not named.strip():
+        raise ChromeError('"record" names the project\'s record of what its alerts may do beyond the standard, as '
+                          "its path from the project's root, and this spec gives %s" % json.dumps(named))
+    if (not isinstance(keys, list) or not keys
+            or any(not isinstance(key, str) or not re.fullmatch(r"[^\s,]+", key) for key in keys)):
+        raise ChromeError('the spec names the record %s, which is read against every alert the project posts, so '
+                          'list their keys in "alertKeys", each as text with no space or comma in it'
+                          % named.strip())
+    root = os.path.realpath(project)
+    path = os.path.realpath(os.path.join(root, named.strip()))
+    if os.path.commonpath([root, path]) != root:
+        raise ChromeError("the spec names the record %s, which is outside the project %s. Name the record the "
+                          "project keeps, by its path from the project's root" % (named.strip(), root))
+    if not os.path.isfile(path):
+        raise ChromeError("the spec names the record %s, and the project holds no such file: %s"
+                          % (named.strip(), path))
+    return path, keys
+
+
+def _slack_said(variant, record, keys):
+    """What a tab leaves unsaid or says wrongly about its message, as sentences; none when the checker
+    can be handed it."""
+    wrong = []
+    kind = variant.get("kind")
+    if kind is None:
+        wrong.append('it names no "kind". Say which kind of post it is: %s' % ", ".join(SLACK_KINDS))
+    elif kind not in SLACK_KINDS:
+        wrong.append('its "kind" is %s, and the kinds of post are: %s' % (json.dumps(kind), ", ".join(SLACK_KINDS)))
+    if "urgent" in variant:
+        if not isinstance(variant["urgent"], bool):
+            wrong.append('its "urgent" is %s, and it is true or false' % json.dumps(variant["urgent"]))
+    elif kind in SLACK_URGENT_KINDS:
+        wrong.append('it names no "urgent". An alert and its reminder open with a mention when the problem is '
+                     "urgent, so say true where it is costing money or stopping customers now, and false "
+                     "where it is not")
+    if record is None:
+        if "alert" in variant:
+            wrong.append('it names the alert %s, and the spec names no "record". An alert\'s key is read against '
+                         "the project's record of what its alerts may do beyond the standard, so name that "
+                         'record in the spec, or take "alert" out' % json.dumps(variant["alert"]))
+    elif "alert" not in variant:
+        wrong.append('it names no "alert". The spec names the project\'s record, so say which of the project\'s '
+                     "alerts this message is: %s" % ", ".join(keys))
+    elif variant["alert"] not in keys:
+        wrong.append('its "alert" is %s, which is not among the spec\'s "alertKeys": %s'
+                     % (json.dumps(variant["alert"]), ", ".join(keys)))
+    message = variant.get("message")
+    if not isinstance(message, dict):
+        wrong.append('it carries no "message", the payload the code sends, so there is no text to check. A tab '
+                     'hands its builder one message, as "message": {"text": "..."}')
+    elif not isinstance(message.get("text"), str) or not message["text"].strip():
+        if message.get("blocks"):
+            wrong.append("its message is sent as blocks with no text, and the checker reads text only, so it "
+                         "cannot be judged. Blocks are not checked yet (claude-config#4343); a message sent with "
+                         "them is judged on the text Slack shows in a notification, once the code sends one")
+        else:
+            wrong.append('its message has no "text" to check')
+    return wrong
+
+
+def _slack_failures(label, variant, app, record, keys):
+    """The checker's verdict on one tab's text: each rule it breaks as "rule: what was measured", none
+    when it passes. A run that ends as neither a pass nor a fail raises, since no tab was judged by it."""
+    command = [sys.executable, SLACK_CHECKER, "--kind=" + variant["kind"]]
+    if variant.get("urgent") is True:
+        command.append("--urgent")
+    if app is not None:
+        command.append("--app=" + app)
+    if record is not None:
+        command += ["--record=" + record, "--alert=" + variant["alert"], "--alert-keys=" + ",".join(keys)]
+    try:
+        ran = subprocess.run(command, input=variant["message"]["text"].encode("utf-8", errors="replace"),
+                             capture_output=True, timeout=SLACK_CHECK_SECONDS)
+    except subprocess.TimeoutExpired:
+        raise ChromeError("the slack-alerts checker did not end within %d seconds on %s, so no message was judged "
+                          "and nothing was written: %s" % (SLACK_CHECK_SECONDS, label, SLACK_CHECKER))
+    except OSError as err:
+        raise ChromeError("the slack-alerts checker could not be started (%s), so no message was judged and "
+                          "nothing was written: %s" % (err.strerror or err, SLACK_CHECKER))
+    if ran.returncode == 0:
+        return []
+    said = ran.stdout.decode("utf-8", errors="replace")
+    failures = [line[len("FAIL "):].strip() for line in said.splitlines() if line.startswith("FAIL ")]
+    if ran.returncode == 1 and failures:
+        return failures
+    if ran.returncode == 1:
+        raise ChromeError("the slack-alerts checker failed %s and named no rule, so the message could not be "
+                          "judged and nothing was written: %s" % (label, SLACK_CHECKER))
+    words = (ran.stderr.decode("utf-8", errors="replace").strip() or said.strip()).splitlines()
+    raise ChromeError("the slack-alerts checker could not judge %s (exit %d), so nothing was written. It said: %s"
+                      % (label, ran.returncode, words[-1].strip() if words else "nothing"))
+
+
+def slack_wording(spec, base, tabs, what):
+    """Refuses a round or design of the slack kind unless each of its messages passes the checker of
+    the Slack alert standard, so a message that fails it is never drawn for approval (claude-config#5091).
+
+    tabs is [(label, variant)]: what a refusal calls each tab or frame, and the object its builder is
+    handed, which says what the message is and carries the payload the code sends:
+
+        "kind":    "alert" | "recovery" | "reminder" | "digest" | "request"
+        "urgent":  true | false          on an alert and on a reminder, whose mention depends on it
+        "alert":   "<the alert's key>"   where the spec names the project's record
+        "message": {"text": "..."}
+
+    The spec names the project's record of what its alerts may do beyond the standard, where the
+    project keeps one, in "record" (its path from the project's root), with every alert the project
+    posts in "alertKeys". The checker is run once for each tab, on the message's text, with the name of
+    the app the project records, which a message must not open with. A message sent with blocks is
+    judged on its text, the words Slack shows in a notification: blocks are not read
+    (claude-config#4343), so a message of blocks alone cannot be judged and is refused.
+
+    Raises ChromeError naming each tab that fails and every rule it breaks, and likewise where a tab
+    does not say what its message is, the checker is not there, or a run of it ends as neither a pass
+    nor a fail. what is "round" or "design", for the refusal's words."""
+    if not os.path.isfile(SLACK_CHECKER):
+        raise ChromeError("a Slack %s is drawn once each of its messages passes the checker of the slack-alerts "
+                          "skill, and the checker is not there: %s. Run claude-sync pull to put the skill back."
+                          % (what, SLACK_CHECKER))
+    try:
+        app = slack_app.sender(spec, base)
+    except slack_app.Refused as err:
+        raise ChromeError(str(err))
+    record, keys = _slack_record(spec, app["project"])
+    refused = []
+    for label, variant in tabs:
+        wrong = _slack_said(variant, record, keys)
+        if not wrong:
+            wrong = _slack_failures(label, variant, app["name"] if app["recorded"] else None, record, keys)
+        if wrong:
+            refused.append("  %s:\n%s" % (label, "\n".join("    " + line for line in wrong)))
+    if refused:
+        raise ChromeError("%d of the %s's %d Slack messages cannot be drawn, so nothing was written. A message is "
+                          "drawn once it passes the checker of the slack-alerts skill:\n%s\nA rule a message "
+                          "breaks is fixed where the code words the message, as "
+                          "~/.claude/skills/slack-alerts/SKILL.md says, and the payload the code then sends goes "
+                          "in the %s. What one leaves unsaid is added to the spec. One rule is lifted for one "
+                          "alert only by an entry Dan dated in the project's record: never add one to make a "
+                          "message pass." % (len(refused), what, len(tabs), "\n".join(refused), what))
 
 
 def shared_screen(name, builder, builder_name):

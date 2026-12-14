@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Tests for the Slack kind of design round (claude-config#3971): screens/slack.js and
 # slack.css, the one drawing of a Slack message every project's round uses, the "slack" kind
-# make-switcher.py and make-settled.py know, and the sender read from the project's own CLAUDE.md.
+# make-switcher.py and make-settled.py know, the sender read from the project's own CLAUDE.md, and
+# the tool's refusal to draw a message that fails the slack-alerts checker (claude-config#5091).
 #
 # Every message, app and project here is invented. Nothing reads Slack and nothing is posted.
 # The tool's refusals run against real files in a temp directory; what the drawing looks like is
@@ -24,6 +25,8 @@ suite_deadline_arm || exit $?
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SWITCHER="$DIR/make-switcher.py"
+# The slack-alerts skill sits beside this one, in the repository and once installed alike.
+CHECKER="$DIR/../slack-alerts/check_alert.py"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
@@ -86,12 +89,12 @@ s = {
   "width": 1000,
   "project": project,
   "variants": [
-    {"key": "1", "name": "Names the step", "why": "Leads with the step that failed.",
-     "message": {"text": "*Nightly export failed* at the copy step.\n• 3 files were not written"}},
-    {"key": "2", "name": "Names the fix", "why": "Leads with what to run.",
-     "message": {"text": "Run `retry.sh`: the nightly export stopped at the copy step."}},
-    {"key": "3", "name": "With a button", "why": "Offers the retry in the message.",
-     "message": {"text": "Nightly export failed", "blocks": [
+    {"key": "1", "name": "Names the step", "why": "Leads with the step that failed.", "kind": "alert", "urgent": False,
+     "message": {"text": "*The nightly export stopped at the copy step and 3 files were not written*\n• orders.csv\n• refunds.csv\n<https://example.com/runs/41|View run 41>"}},
+    {"key": "2", "name": "Names the fix", "why": "Adds what to do next.", "kind": "alert", "urgent": False,
+     "message": {"text": "*The nightly export stopped at the copy step and 3 files were not written*\nThe export volume is full, so free space on it and retry the run.\n<https://example.com/runs/41|View run 41>"}},
+    {"key": "3", "name": "With a button", "why": "Offers the retry in the message.", "kind": "alert", "urgent": False,
+     "message": {"text": "*The nightly export stopped at the copy step*\n<https://example.com/runs/41|View run 41>", "blocks": [
        {"type": "section", "text": {"type": "mrkdwn", "text": "*Nightly export failed* at the copy step."}},
        {"type": "actions", "elements": [{"type": "button", "text": {"type": "plain_text", "text": "Retry the export"}, "style": "primary"}]}]}},
   ],
@@ -168,7 +171,9 @@ refused() { # refused <label> <spec change> <needle> [second needle]
   [ -z "${4:-}" ] || check "$1: and names what to change" "$4" "$out"
   check_eq "$1: no page is written" "absent" "$(there "$R/refused.html")"
   check_eq "$1: and no picker file" "absent" "$(there "$R/refused.picker.json")"
+  REFUSED_OUT="$out"
 }
+REFUSED_OUT=""
 refused "a Slack round naming no project" "s.pop('project')" '"project"' "CLAUDE.md"
 refused "a project folder that is not there" "s['project'] = '$TMP/nowhere'" "$TMP/nowhere" "no such folder"
 mkdir -p "$TMP/empty"
@@ -219,10 +224,116 @@ out="$(python3 "$TMP/nodrawing/make-switcher.py" "$R/spec.json" "$TMP/nodrawing-
 check_eq "a Slack round whose drawing is missing is refused" "2" "$rc"
 check "and the refusal names the drawing's files" "screens/slack.css" "$out"
 
-# --- 4. the committed example is what the tool produces today ---
+# --- 3b. the wording: every tab says its kind and passes the slack-alerts checker (claude-config#5091) ---
+# The tool runs check_alert.py, from the slack-alerts skill beside this one, on the text of each tab's
+# message, and writes nothing when a tab fails a rule, does not say what it is, or cannot be judged.
+
+built() { # built <label> <spec change>
+  round "$R/built.json" "$2"
+  rm -f "$R/built.html" "$R/built.picker.json"
+  local out rc
+  out="$(run "$R/built.json" "$R/built.html")"; rc=$?
+  check_eq "$1 builds (exit 0)" "0" "$rc"
+  [ "$rc" = 0 ] || echo "  the tool said: ${out:0:500}"
+  check_eq "$1: the page is written" "there" "$(there "$R/built.html")"
+}
+
+FAILING="s['variants'][1]['message'] = {'text': 'Run the retry: the nightly export stopped at the copy step.'}"
+refused "a tab whose message fails the checker" "$FAILING" 'tab "Names the fix"' "first-line-bold"
+check "it names every rule that tab fails" "link-missing" "$REFUSED_OUT"
+check "and what the checker measured" "the first line is not one bold sentence" "$REFUSED_OUT"
+check_not "a tab that passes is not named" 'tab "Names the step"' "$REFUSED_OUT"
+check "it counts the tabs that were refused" "1 of the round's 3 Slack messages" "$REFUSED_OUT"
+check "and points at the standard" "slack-alerts" "$REFUSED_OUT"
+refused "two tabs that fail" "$FAILING; s['variants'][2]['message']['text'] = 'Nightly export failed'" \
+  'tab "Names the fix"' 'tab "With a button"'
+check "counted as two" "2 of the round's 3 Slack messages" "$REFUSED_OUT"
+
+refused "a tab that names no kind" "s['variants'][0].pop('kind')" 'tab "Names the step"' '"kind"'
+# The kinds as the checker's own file lists them, so the tool's list cannot drift from it unseen.
+KINDS="$(sed -n 's/^KINDS = (\(.*\))$/\1/p' "$CHECKER" | tr -d '"')"
+check_eq "the checker's own list of kinds was read from its file" "1" "$([ -n "$KINDS" ] && echo 1 || echo 0)"
+check "the refusal lists the kinds as the checker's own file does" "${KINDS:-the checker lists no kinds}" "$REFUSED_OUT"
+refused "a tab naming a kind the checker does not know" "s['variants'][0]['kind'] = 'warning'" 'tab "Names the step"' '"warning"'
+refused "an alert that does not say whether it is urgent" "s['variants'][0].pop('urgent')" 'tab "Names the step"' '"urgent"'
+refused "an urgent that is neither true nor false" "s['variants'][0]['urgent'] = 'yes'" '"urgent"' "true or false"
+refused "an urgent alert with no mention" "s['variants'][0]['urgent'] = True" 'tab "Names the step"' "mention"
+built "an urgent alert that opens with its mention" \
+  "s['variants'][0]['urgent'] = True; s['variants'][0]['message']['text'] = '<!here> ' + s['variants'][0]['message']['text']"
+RECOVERED="s['variants'][1]['message'] = {'text': '*Recovered: the nightly export wrote all 40 files*'}"
+built "a recovery, which says nothing of urgency and needs no link" \
+  "$RECOVERED; s['variants'][1]['kind'] = 'recovery'; s['variants'][1].pop('urgent')"
+refused "the same text named an alert" "$RECOVERED" 'tab "Names the fix"' "link-missing"
+refused "a message opening with the name of the app that posts it" \
+  "s['variants'][0]['message']['text'] = '*Harbor Alerts saw the nightly export stop at the copy step*\n<https://example.com/runs/41|View run 41>'" \
+  "app-name" "Harbor Alerts"
+built "a project recording no app is not held to the stand in's name" \
+  "s['project'] = '$TMP/bare'; s['variants'][0]['message']['text'] = '*Slack app tokens for 3 workspaces were not renewed*\n<https://example.com/runs/41|View run 41>'"
+refused "a tab carrying no message" "s['variants'][0].pop('message')" 'tab "Names the step"' '"message"'
+refused "a message sent as blocks alone" "s['variants'][2]['message'].pop('text')" 'tab "With a button"' "blocks"
+
+# The project's record of what one alert may do beyond the standard, each entry with Dan's date.
+printf '# date      alert key       what it allows\n2026-11-18  export-late  own-zone\n' > "$P/slack-alerts-record.txt"
+OWN="s['variants'][0]['message']['text'] = '*The nightly export has not run since 3:05 AM MT*\n<https://example.com/runs/41|View run 41>'"
+RECORD="s['record'] = 'slack-alerts-record.txt'; s['alertKeys'] = ['export-stopped', 'export-late']; [v.update(alert='export-stopped') for v in s['variants']]"
+refused "a time in a zone other than ET, with no record" "$OWN" 'tab "Names the step"' "time-format"
+built "the same message as the alert the project's record allows its own zone" "$OWN; $RECORD; s['variants'][0]['alert'] = 'export-late'"
+refused "the same message as an alert the record allows nothing" "$OWN; $RECORD" 'tab "Names the step"' "time-format"
+refused "a tab naming no alert where the spec names a record" "$RECORD; s['variants'][1].pop('alert')" 'tab "Names the fix"' '"alert"'
+refused "a tab naming an alert that is not among the spec's alert keys" "$RECORD; s['variants'][1]['alert'] = 'export-gone'" \
+  '"export-gone"' "export-stopped, export-late"
+refused "a record with no alert keys" "$RECORD; s.pop('alertKeys')" '"alertKeys"'
+refused "a tab naming an alert where the spec names no record" "s['variants'][0]['alert'] = 'export-stopped'" '"record"'
+refused "a record that is not there" "$RECORD; s['record'] = 'gone.txt'" "gone.txt"
+refused "a record outside the project" "$RECORD; s['record'] = '../round/builder.js'" "outside the project"
+printf '2026-11-18  export-late  own-zone\nexport-stopped  own-zone\n' > "$P/bad-record.txt"
+refused "a record the checker cannot read as written" "$RECORD; s['record'] = 'bad-record.txt'" "bad-record.txt" "line 2"
+
+# A copy of the tool with no slack-alerts skill beside it cannot judge a message, so it draws none.
+mkdir -p "$TMP/nochecker"
+cp -R "$DIR" "$TMP/nochecker/design-rounds"
+round "$R/failing.json" "$FAILING"
+lone() { python3 "$TMP/nochecker/design-rounds/make-switcher.py" "$1" "$TMP/nochecker/out.html" 2>&1; } # lone <spec>
+out="$(lone "$R/spec.json")"; rc=$?
+check_eq "a Slack round is refused where the checker is not there" "2" "$rc"
+check "naming the file it looked for" "slack-alerts/check_alert.py" "$out"
+check "and how to put it back" "claude-sync pull" "$out"
+check_eq "and no page is written" "absent" "$(there "$TMP/nochecker/out.html")"
+mkdir -p "$TMP/nochecker/slack-alerts"
+printf 'import sys\nsys.stderr.write("the stand in checker broke\\n")\nsys.exit(3)\n' > "$TMP/nochecker/slack-alerts/check_alert.py"
+out="$(lone "$R/spec.json")"; rc=$?
+check_eq "a checker that ends as neither a pass nor a fail refuses the round" "2" "$rc"
+check "saying how it ended" "exit 3" "$out"
+check "and what it said" "the stand in checker broke" "$out"
+check_eq "and no page is written" "absent" "$(there "$TMP/nochecker/out.html")"
+printf 'import sys\nsys.exit(1)\n' > "$TMP/nochecker/slack-alerts/check_alert.py"
+out="$(lone "$R/spec.json")"; rc=$?
+check_eq "a checker that fails a message and names no rule refuses the round" "2" "$rc"
+check "saying it named none" "named no rule" "$out"
+check_eq "and no page is written" "absent" "$(there "$TMP/nochecker/out.html")"
+printf 'import sys\nsys.exit(0)\n' > "$TMP/nochecker/slack-alerts/check_alert.py"
+out="$(lone "$R/failing.json")"; rc=$?
+check_eq "the checker that is run is the one beside the tool: a stand in passing everything lets a failing message through" "0" "$rc"
+
+# --- 4. the committed example is what the tool produces today, and each of its wordings passes ---
 
 EX="$DIR/example-slack"
-python3 "$SWITCHER" "$EX/spec.json" "$TMP/example-now.html" >/dev/null 2>&1
+out="$(run "$EX/spec.json" "$TMP/example-now.html")"; rc=$?
+check_eq "the Slack example builds" "0" "$rc"
+check "with its three wordings" "options=3 keys=1,2,3" "$out"
+# Each wording is also handed to the checker by itself, as the kind its tab names, so the example is
+# held by the checker's own verdict and not only by the tool's reading of it.
+python3 - "$EX/spec.json" "$TMP" <<'PY'
+import json, sys
+for n, v in enumerate(json.load(open(sys.argv[1], encoding="utf-8"))["variants"], 1):
+    open("%s/example-%d.txt" % (sys.argv[2], n), "w", encoding="utf-8").write(v["message"]["text"])
+    open("%s/example-%d.kind" % (sys.argv[2], n), "w", encoding="utf-8").write(str(v.get("kind", "")))
+PY
+for n in 1 2 3; do
+  out="$(python3 "$CHECKER" --kind "$(cat "$TMP/example-$n.kind" 2>/dev/null)" --app "Harbor Alerts" "$TMP/example-$n.txt" 2>&1)"; rc=$?
+  check_eq "wording $n of the Slack example passes the checker as the kind its tab names" "0" "$rc"
+  [ "$rc" = 0 ] || echo "  the checker said: ${out:0:400}"
+done
 check_eq "the Slack example ships a committed page" "1" "$([ -s "$EX/switcher.html" ] && echo 1 || echo 0)"
 check_eq "regenerating the Slack example produces a page" "1" "$([ -s "$TMP/example-now.html" ] && echo 1 || echo 0)"
 check_eq "the committed Slack example matches what the tool produces now" \

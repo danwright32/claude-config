@@ -1,7 +1,7 @@
 {
   "title": "Harbor, the nightly export alert",
-  "round": "Which wording says what to do",
-  "asks": "An invented alert, drawn as Slack shows it. Each tab is one wording of the message the code can post, built from the text it sends.",
+  "round": "How much the alert says",
+  "asks": "An invented alert, drawn as Slack shows it. Each tab is one wording of the message the code can post, built from the text it sends, and each passes the slack-alerts checker.",
   "builder": "builder.js",
   "screen": "slack",
   "width": 1000,
@@ -9,26 +9,32 @@
   "variants": [
     {
       "key": "1",
-      "name": "Leads with what failed",
-      "why": "What failed first, then what was lost, the error as it came back, and the command to run.",
+      "name": "Lists what was lost",
+      "why": "What happened, then the 3 files, the error as it came back, and the link to the run.",
+      "kind": "alert",
+      "urgent": false,
       "message": {
-        "text": "*Nightly export failed* at the copy step of <https://example.com/runs/41|run 41>.\n• 3 files were not written\n• the queue is paused until the export is retried\n```\nexit 2: no space left on device\n  at step copy (orders.csv)\n```\nFree space on the volume, then run `retry.sh`. The steps are in <https://example.com/runbook|the runbook>."
+        "text": "*The nightly export stopped at the copy step and 3 files were not written*\n• orders.csv\n• refunds.csv\n• stock.csv\n```exit 2: no space left on device\n  at step copy (orders.csv)```\n<https://example.com/runs/41|View run 41>"
       }
     },
     {
       "key": "2",
-      "name": "Leads with what to do",
-      "why": "The command first, for whoever is on call, then why it is needed and what it puts right.",
+      "name": "Says what to do next",
+      "why": "What happened, then one sentence with the cause and the next step, and the link.",
+      "kind": "alert",
+      "urgent": false,
       "message": {
-        "text": "*Free space on the export volume, then run* `retry.sh`.\nThe nightly export stopped at the copy step of <https://example.com/runs/41|run 41> with no space left on device.\n• 3 files were not written\n• the queue is paused until the export is retried"
+        "text": "*The nightly export stopped at the copy step and 3 files were not written*\nThe export volume is full, so free space on it and retry the run.\n<https://example.com/runs/41|View run 41>"
       }
     },
     {
       "key": "3",
-      "name": "One line",
-      "why": "The shortest wording that still says what failed and where to look.",
+      "name": "First line and link",
+      "why": "The shortest wording the standard takes: what happened, with its numbers, and where to look.",
+      "kind": "alert",
+      "urgent": false,
       "message": {
-        "text": "*Nightly export failed*: no space left on the export volume, 3 files not written. <https://example.com/runs/41|Open run 41>"
+        "text": "*The nightly export stopped with the export volume full, 3 files not written*\n<https://example.com/runs/41|View run 41>"
       }
     }
   ]

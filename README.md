@@ -13765,8 +13765,23 @@ neither file, several recorded apps with none chosen in `"app"`, an app that is 
 picture that is missing, outside the project, not a picture or over 512 KB. `make-settled.py` takes
 the kind the same way. `test-slack-round.sh` holds it, measuring the drawing in the hidden Chrome,
 and `example-slack/` is a working round. The global rules and the `slack-alerts` skill say when such
-a round is run: before a change that adds or rewords a message code posts to Slack merges. Nothing holds that rule
-yet beyond the sentence; the guard is the fourth part of #3971 and is not built.
+a round is run: before a change that adds or rewords a message code posts to Slack merges.
+
+**The round tool draws no message that fails the Slack alert standard** (#5091, phase 1). Each tab of
+a Slack round says what its message is (`"kind"`, `"urgent"` on an alert and on a reminder, and
+`"alert"` where the spec names the project's record in `"record"` with every alert the project posts
+in `"alertKeys"`) and carries the payload in `"message"`. Before either tool writes anything,
+`slack_wording` in `chrome_frame.py`, beside `slack_sender`, runs `check_alert.py` of the
+`slack-alerts` skill on each message's text, as the program a project's own tests run, with the app's
+name as the project records it. Where a message fails, the refusal names the tab (a frame, for
+`make-settled.py`) and each rule it breaks, nothing is written and the tool exits 2. It refuses the
+same way a tab with no kind, an alert or reminder with no `"urgent"`, a tab with no message or one
+sent as blocks with no text (the checker reads no blocks, #4343), an alert key the spec does not
+list, a record that is missing or outside the project, and a checker that is not there or that ends
+as neither a pass nor a fail. `test-slack-round.sh` and `tests/settled_tests.py` hold it, and the
+three wordings of `example-slack/` each pass. This is the drawing only: nothing yet holds an edit to a
+file that words a Slack message, a push or a merge, which are the later phases of #5091, and the tool
+reads the tab's copy of the message, so it cannot tell that the code posts the same text.
 
 **A mod's design is settled in the shared terminal** (#1413). A Claude Code mod's rounds are drawn in
 the shared terminal (`"screen": "terminal"`), which is itself a mod's chrome, and so is its settled

@@ -253,7 +253,8 @@ or rewords such a message merges.
 ```json
 { "builder": "builder.js", "screen": "slack", "width": 1000,
   "project": "<the root of the project's checkout>",
-  "variants": [ { "key": "1", "name": "Names the step", "why": "...", "message": { "text": "..." } } ] }
+  "variants": [ { "key": "1", "name": "Names the step", "why": "...",
+                  "kind": "alert", "urgent": false, "message": { "text": "..." } } ] }
 ```
 
 ```js
@@ -266,6 +267,30 @@ function buildScreen(variant) {
 sends, taken from the code (run it, or its test, with the longest values it can produce) and never
 retyped. The builder states the channel and hands the payload over; how Slack looks is the drawing's,
 so two rounds cannot differ in it. The picker file is written as for any round.
+
+**A message is drawn once it passes the checker** (claude-config#5091). Before it writes anything, the
+tool hands the text of each tab's `message` to `check_alert.py` of the `slack-alerts` skill, with the
+app's name as the project records it. So each tab says what its message is:
+
+| The tab holds | What it says |
+| --- | --- |
+| `kind` | Which kind of post it is: `alert`, `recovery`, `reminder`, `digest` or `request` |
+| `urgent` | `true` or `false`, on an alert and on a reminder, whose mention depends on it |
+| `alert` | Which of the project's alerts it is, where the spec names the project's record |
+| `message` | The payload the code sends, one message to a tab |
+
+A project that keeps a record of what its alerts may do beyond the standard (the `slack-alerts` skill,
+"A project's record") names it in the spec as `"record"`, by its path from the project's root, with
+every alert the project posts in `"alertKeys"`. The tool refuses, writing nothing and naming each tab
+with every rule its message breaks: a message that fails a rule, a tab with no `kind`, an alert or
+reminder with no `urgent`, a tab with no `message` or one sent as blocks with no text, an `alert`
+that the spec's `alertKeys` do not hold or that is named with no `record`, a record that is missing,
+outside the project or that the checker cannot read, and a checker that is not there or that ends as
+neither a pass nor a fail. A message sent with blocks is judged on its text, the words Slack shows in
+a notification, since the checker reads no blocks (claude-config#4343). Fix a failing message in the
+code that words it, then put the payload the code sends in the round: never reword the tab alone, and
+never add an entry to the project's record to make one pass. `make-settled.py` holds each frame's
+`variant` to the same, naming the frame.
 
 | The payload holds | The drawing shows |
 | --- | --- |
@@ -302,9 +327,9 @@ is not recorded, and a picture that is missing, outside the project, not a pictu
 
 The tool also refuses a builder declaring `SlackMock` itself, and one calling it from a spec that
 did not ask for `"screen": "slack"`. `example-slack/` is a working round, of three invented wordings of one alert.
-A Slack round ends like any other, with "Is this design settled?" (below). The design round guard
-does not yet hold an edit to a file that words a Slack message; that is the fourth part of
-claude-config#3971.
+A Slack round ends like any other, with "Is this design settled?" (below). Nothing yet holds an edit
+to a file that words a Slack message: the tool's refusal is met only when a round is built, and the
+rest is claude-config#5091.
 
 ## When there is nothing to render
 
@@ -610,7 +635,7 @@ instead of his own (claude-config#2191), and `headless-dom.sh` refuses it outrig
 `design-frames` block carries `"kind": "terminal"`. The score scores its decisions like any others,
 and measures its pictures only from the terminal adapter's capture (below, claude-config#1414); from
 any other capture it says the picture half is unmeasured, so it is no score. It refuses, writing nothing, a chrome
-that was not captured, a kind that is not in `NO_PAGE_KINDS` or the terminal, or one named beside a chrome, a Slack design whose sender cannot be read, a frame with no width or variant, a terminal design with no Chrome to measure it in or whose measurement fails, a terminal frame whose window draws at another width, that draws no `Terminal.screen` window, or whose builder or its `screenShown` throws, a checked decision with no check sentence or no frame, a
+that was not captured, a kind that is not in `NO_PAGE_KINDS` or the terminal, or one named beside a chrome, a Slack design whose sender cannot be read, or with a frame whose message fails the `slack-alerts` checker, does not say its kind or cannot be judged, a frame with no width or variant, a terminal design with no Chrome to measure it in or whose measurement fails, a terminal frame whose window draws at another width, that draws no `Terminal.screen` window, or whose builder or its `screenShown` throws, a checked decision with no check sentence or no frame, a
 decision on a frame the design does not hold, a decision with no owner, an intro that is not text, a
 requirements list that is empty or out of shape, a decision naming a requirement the list does not
 hold, an exception without Dan's words, a date and where he said them, and, for a design frozen from a
