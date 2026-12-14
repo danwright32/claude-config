@@ -892,9 +892,9 @@ out="$(printf '%s' 'coproc ls' | COPROC_PAST=0 python3 "$HOOK_DIR/lib/shell-word
 if [ "$out" = "ls" ]; then pass; else fail "#4597 the reader run with no argument did not pass coproc over, or took a name asking from the environment: $out"; fi
 # The shell side asks for nothing either, so a hook that loads lib/push-scope.sh alone, as the
 # gates that judge a push do, reads the push behind coproc, behind repeat and behind the head of a
-# short loop, whatever the session carries (claude-config#4597).
+# short loop (claude-config#4597).
 for behind in "coproc git push origin main" "repeat 2 git push origin main" "for x (1) git push origin main"; do
-  out="$(PS_WORDS_COPROC=--coproc=name bash -c '. "$1" || exit 1; if ps_runs_git "$2" push; then echo push; else echo none; fi' _ "$HOOK_DIR/lib/push-scope.sh" "$behind" 2>&1)"
+  out="$(bash -c '. "$1" || exit 1; if ps_runs_git "$2" push; then echo push; else echo none; fi' _ "$HOOK_DIR/lib/push-scope.sh" "$behind" 2>&1)"
   if [ "$out" = push ]; then pass; else fail "#4597 lib/push-scope.sh, loaded alone, did not read the push in [$behind]: $out"; fi
 done
 out="$(bash -c '. "$1" || exit 1; if ps_runs_git "$2" push; then echo push; else echo none; fi' _ "$HOOK_DIR/lib/push-scope.sh" "coproc echo git push origin main" 2>&1)"

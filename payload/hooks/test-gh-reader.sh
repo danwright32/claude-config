@@ -62,9 +62,10 @@ check_eq "exec in front" "gh|issue|create|" "$(reading 'exec gh issue create')"
 #
 # The place is asked for the way the merge gates ask (claude-config#4597): lib/merge-target.sh
 # loaded, the line read by ps__read, and each record's place and words taken from PS__R_AT and
-# ps__words_at, which is what the one consumer of the place reads (mt__env_repo_front). Asked by
-# a call of the reader written here, a row held one reading of a line while the gates were
-# answered with another. test-merge-target.sh asks that consumer about each line given no place.
+# ps__words_at, which is what the one consumer of the place reads (mt__env_repo_front). A call of
+# the reader written here can ask for a reading other than the one the gates are answered with,
+# and then holds nothing a gate uses. test-merge-target.sh asks that consumer about each line
+# given no place.
 place(){ # place <command>: for each record, the place of its own name among its words and the word there
   (
     # The library is written for a gate's shell, which does not refuse an unset name.
@@ -487,7 +488,7 @@ print("rows=%d asked=%d unasked=%d left=%d control=%s bodies=%d lost=%d named=%s
 PY
 stay="$(python3 -B "$WORK/settings-stay.py" "$SW" 2>&1)"
 # Each row that failed, by name: the first twenty, and how many more there are.
-printf '%s\n' "$stay" | grep -E '^(LEFT|UNASKED|RAISED|LOST): ' | head -20
+printf '%s\n' "$stay" | awk '/^(LEFT|UNASKED|RAISED|LOST): / && ++shown <= 20'
 stay_more="$(printf '%s\n' "$stay" | grep -cE '^(LEFT|UNASKED|RAISED|LOST): ')"
 [ "$stay_more" -le 20 ] || echo "... and $((stay_more - 20)) more"
 stay_count(){ printf '%s\n' "$stay" | tail -1 | tr ' ' '\n' | grep "^$1=" || echo "$1 was not counted: $(printf '%s\n' "$stay" | tail -1)"; }

@@ -4448,8 +4448,8 @@ one python, so the tables take seconds, and a line that asks about no setting fa
 
 The reader suite's rows on the program's place (claude-config#4873) ask for it the way the merge
 gates do: `lib/merge-target.sh` loaded, the line read by `ps__read`, the place taken from
-`PS__R_AT`. One of those rows called the reader itself, got the names reading while the gates
-were answered with the other, and so held a reading no gate used. test-merge-target.sh asks the
+`PS__R_AT`. A row that calls the reader itself can ask for a reading other than the one the
+gates are answered with, and then holds nothing a gate uses. test-merge-target.sh asks the
 consumer in turn: each line the reader gives no place for (settings alone, a `(` or a `{` glued
 to the name, a `{` alone behind a setting) goes through `mt_repo_flag` and `mt_api_merge_untold`.
 
