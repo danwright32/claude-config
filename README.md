@@ -11571,7 +11571,7 @@ takes a line and never reads to the end. `fifo_gate_make --unheld` leaves the pi
 that needs an open to wait or a reader to see the end of file, and the keeper then only ends those
 waits at the pipe's end, or within a tick of the suite removing the pipe (#5053): it keeps a second
 name for each unheld pipe in `fifo-gate-keeper` in the user's own temp folder (`FIFO_GATE_KEEPER_DIR`
-names another), opens the pipe through it once it is the last name left, and removes it at every
+names another), opens the pipe through it once no name but keepers' is left, and removes it at every
 end it can see. A keeper killed outright leaves its names behind under a lock, and the next make on
 the Mac lets their waits go and removes them. A pipe that cannot be linked there (another device)
 keeps the old way and is logged as `unlinkable`. Each unheld pipe is named, with its reason, in
