@@ -298,6 +298,93 @@ built "a message whose link is its attachment's title" \
   "s['variants'][0]['message'] = {'text': '*The nightly export stopped at the copy step and 3 files were not written*', 'attachments': [{'title': 'View run 41', 'title_link': 'https://example.com/runs/41'}]}"
 refused "an attachment the tool cannot read" "s['variants'][0]['message']['attachments'] = ['see the run']" \
   'tab "Names the step"' "attachment"
+# What the tool reads out of each type of block and of an attachment, held word for word: this is the
+# wording the checker is handed in place of what Slack draws.
+python3 - "$DIR" > "$TMP/shown.txt" 2>&1 <<'PY'
+import sys
+sys.dont_write_bytecode = True  # the module is carried by the sync: leave no cache beside it
+sys.path.insert(0, sys.argv[1])
+import chrome_frame
+
+def text(kind, words):
+    return {"type": kind, "text": words}
+
+def button(label, url=None):
+    made = {"type": "button", "text": text("plain_text", label)}
+    if url:
+        made["url"] = url
+    return made
+
+BLOCKS = [
+    {"type": "header", "text": text("plain_text", "The nightly export stopped at the copy step")},
+    {"type": "divider"},
+    {"type": "section", "text": text("mrkdwn", "The export volume is full."),
+     "fields": [text("mrkdwn", "*Run*"), text("plain_text", "41")],
+     "accessory": button("Open the volume", "https://example.com/volume")},
+    {"type": "context", "elements": [{"type": "image", "image_url": "https://example.com/i.png", "alt_text": "i"},
+                                     text("mrkdwn", "Checked at 3:05 AM ET"), text("plain_text", "by the nightly job")]},
+    {"type": "image", "image_url": "https://example.com/c.png", "alt_text": "c", "title": text("plain_text", "Free space, last 7 days")},
+    {"type": "image", "image_url": "https://example.com/c.png", "alt_text": "c"},
+    {"type": "rich_text", "elements": [
+        {"type": "rich_text_section", "elements": [
+            {"type": "text", "text": "Files not written: ", "style": {"bold": True}}, {"type": "emoji", "name": "warning"},
+            {"type": "user", "user_id": "U012AB3CD"}, {"type": "broadcast", "range": "here"}, {"type": "text", "text": "\n"}]},
+        {"type": "rich_text_list", "style": "bullet", "elements": [
+            {"type": "rich_text_section", "elements": [{"type": "text", "text": "orders.csv"}]},
+            {"type": "rich_text_section", "elements": [{"type": "text", "text": "refunds.csv", "style": {"code": True}}]}]},
+        {"type": "rich_text_preformatted", "elements": [{"type": "text", "text": "exit 2: no space left", "style": {"bold": True}}]},
+        {"type": "rich_text_quote", "elements": [{"type": "text", "text": "disk full\nretry later"}]}]},
+    {"type": "actions", "elements": [button("Retry the export"), button("View run 41", "https://example.com/runs/41")]},
+]
+SHOWN = "\n".join([
+    "*The nightly export stopped at the copy step*", "The export volume is full.", "*Run*", "41",
+    "<https://example.com/volume|Open the volume>", "Checked at 3:05 AM ET by the nightly job", "Free space, last 7 days",
+    "*Files not written:* :warning:<@U012AB3CD><!here>", "• orders.csv", "• `refunds.csv`",
+    "```exit 2: no space left```", "> disk full", "> retry later", "<https://example.com/runs/41|View run 41>"])
+ATTACHMENTS = [
+    {"color": "#36a64f", "fallback": "never shown", "pretext": "Before the bar", "title": "Run 41",
+     "title_link": "https://example.com/runs/41", "text": "The body",
+     "fields": [{"title": "Step", "value": "copy", "short": True}], "footer": "Harbor"},
+    {"title": "No link here"},
+    {"blocks": [{"type": "section", "text": text("mrkdwn", "Inside an attachment")}]},
+]
+UNDER = "\n".join(["Before the bar", "<https://example.com/runs/41|Run 41>", "The body", "*Step*", "copy", "Harbor",
+                   "*No link here*", "Inside an attachment"])
+
+def said(name, expected, read, *given):
+    try:
+        got = read(*given)
+    except chrome_frame._Unread as err:
+        got = "UNREAD %s" % err
+    print("%s=%s" % (name, "ok" if (got == expected if not expected.startswith("UNREAD ") else got.startswith("UNREAD ") and expected[7:] in got)
+                     else "got %r" % got))
+
+said("blocks", SHOWN, chrome_frame._slack_blocks_text, BLOCKS, "its message")
+said("attachments", UNDER, chrome_frame._slack_attachments_text, ATTACHMENTS)
+for name, blocks, needle in [
+        ("input", [{"type": "input"}], '"input"'),
+        ("emptysection", [{"type": "section"}], "neither"),
+        ("plainmarkup", [{"type": "section", "text": text("plain_text", "*bold* here")}], "plain_text holding markup"),
+        ("select", [{"type": "actions", "elements": [{"type": "static_select"}]}], '"static_select"'),
+        ("noelements", [{"type": "context", "elements": "x"}], '"elements"'),
+        ("richdate", [{"type": "rich_text", "elements": [{"type": "rich_text_section", "elements": [{"type": "date", "timestamp": 1}]}]}], "date"),
+        ("nolist", "none", "no list"),
+        ("barelabel", [{"type": "header", "text": "x"}], "no text object")]:
+    said("unread." + name, "UNREAD " + needle, chrome_frame._slack_blocks_text, blocks, "its message")
+for name, attachments, needle in [
+        ("oldbuttons", [{"actions": [{"type": "button", "text": "Go"}]}], '"actions"'),
+        ("numbertext", [{"text": 3}], '"text"'),
+        ("nolist", "none", "no list"),
+        ("fields", [{"fields": "x"}], '"fields"')]:
+    said("unread.attachment." + name, "UNREAD " + needle, chrome_frame._slack_attachments_text, attachments)
+PY
+shown() { sed -n "/^$1=/{s///p;q;}" "$TMP/shown.txt"; } # shown <name> -> what the reader said of that case
+check_eq "each type of block is read as Slack shows it: a header bold, fields and context as lines, a link button as its link, rich text with its marks" \
+  "ok" "$(shown blocks)"
+check_eq "an attachment's older fields and its blocks are read in the order Slack lays them out" "ok" "$(shown attachments)"
+for c in input emptysection plainmarkup select noelements richdate nolist barelabel attachment.oldbuttons attachment.numbertext attachment.nolist attachment.fields; do
+  check_eq "a part the tool cannot read is said, never skipped: $c" "ok" "$(shown "unread.$c")"
+done
 # Slack shows a text sent with its markup off as typed, asterisks and all, so its first line is never bold.
 refused "a message sent with its markup off" "s['variants'][0]['message']['mrkdwn'] = False" 'tab "Names the step"' '"mrkdwn"'
 
