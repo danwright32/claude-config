@@ -587,6 +587,12 @@ upd_world; put GET "repos/$R/actions/jobs/701/logs" "2033-05-18T03:01:01.0000000
 check "#5126 and so is one naming no run, which still says reuse is off" "after-update: full-despite-match run=501 net=10.00 reuse=off calls=" "$(after)"
 upd_world; put GET "repos/$R/actions/jobs/701/logs" "$(observe_log 501 $'\n2033-05-18T03:01:01.5000000Z ')"
 check "#5126 a run named on another line of the log than the sentence is not the run it would have stood on" "after-update: full-despite-match run=501 net=10.00 reuse=off calls=" "$(after)"
+# A decide job on a kind of runner with a switch of its own words the opening its own way: whatever
+# stands between "Reuse is switched off" and ", so every job runs." on that line is taken.
+upd_world; put GET "repos/$R/actions/jobs/701/logs" "2033-05-18T03:01:01.0000000Z Reuse is switched off for this kind of runner (REUSE_SKIPS_MAC in ci.yml), so every job runs. With it on, these jobs would not run: browser. Tree $TREE_A already passed in run https://github.com/$R/actions/runs/501 on commit $M."
+check "#5126 a line saying reuse is switched off for a kind of runner, naming the ahead run, is an observed match too" "after-update: observed-match run=501 net=10.00 reuse=off calls=" "$(after)"
+upd_world; put GET "repos/$R/actions/jobs/701/logs" "2033-05-18T03:01:01.0000000Z Reuse is switched off for this kind of runner (REUSE_SKIPS_MAC in ci.yml), so every job runs. With it on, every job would still run: the reuse proof decided run."
+check "#5126 and one naming no run still says reuse is off" "after-update: full-despite-match run=501 net=10.00 reuse=off calls=" "$(after)"
 upd_world
 check_not "#5126 a hit says nothing of reuse being off" "reuse=" "$(after)"
 upd_world; put GET "repos/$R/git/commits/$NH" "{\"tree\":{\"sha\":\"$TREE_B\"}}"
