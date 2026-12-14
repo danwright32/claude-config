@@ -332,9 +332,10 @@ def second_names(kept, limit, owner):
             # that took it first holds it only to find it is not stale.
             fd = os.open(starting, os.O_RDWR | os.O_CREAT | os.O_EXCL | getattr(os, 'O_EXLOCK', 0), 0o600)
             fcntl.flock(fd, fcntl.LOCK_EX)
-            # Whole paths: a sweep runs in another folder.
+            # Whole paths, the log's too: a sweep runs in another folder.
+            log = os.environ.get('FIFO_GATE_LOG')
             write_all(fd, record_bytes(owner, limit, [os.path.abspath(entry[0]) for entry in kept],
-                                       os.environ.get('FIFO_GATE_LOG') or None))
+                                       os.path.abspath(log) if log else None))
             os.rename(starting, final)
             lock = (fd, final)
         except OSError:

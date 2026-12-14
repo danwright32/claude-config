@@ -440,10 +440,11 @@ check_eq "#5053 until it is removed, when the make after that lets it go and not
 FIFO_GATE_FAILED=""
 # A killed keeper's pipe made by a path relative to its maker's folder is ended by its own name
 # when the sweep runs in another folder. Its owner is a shell that waits until it is stopped, so
-# the pipe's end can be brought on without waiting out its limit.
-export FIFO_GATE_LOG="$WORKDIR/relative.log"
+# the pipe's end can be brought on without waiting out its limit. Its log is named relative to
+# its folder too, and the swept line goes to that file, not to one of that name where the sweep runs.
+export FIFO_GATE_LOG="$WORKDIR/relative-sweeper.log"
 mkdir -p "$WORKDIR/rel" "$WORKDIR/elsewhere"
-bash -c 'cd "$3" && . "$1" && . "$2" && fifo_gate_make --unheld u.relative && exec sleep 600' _ \
+bash -c 'cd "$3" && . "$1" && . "$2" && FIFO_GATE_LOG=relative.log fifo_gate_make --unheld u.relative && exec sleep 600' _ \
   "$DIR/lib/hang-wait.sh" "$DIR/lib/fifo-gate.sh" "$WORKDIR/rel" 2>/dev/null &
 relowner=$!
 hang_wait '[ -p "$WORKDIR/rel/u.relative" ] && [ -n "$(keeper_of u.relative)" ]'
@@ -461,7 +462,9 @@ check_eq "#5053 a killed keeper's pipe made by a relative path is let go and rem
   "found|0|the reader ended 0|gone|0" \
   "$([ -n "$keeper" ] && echo found || echo "no keeper was found")|$rc|$(cat "$WORKDIR/u.relative.said" 2>/dev/null)|$([ -e "$WORKDIR/rel/u.relative" ] && echo there || echo gone)|$(in_kdir)"
 # The whole path is the one the maker's folder resolves to, links in it followed.
-check "#5053 and the swept line names it by its whole path" "$(printf '\tswept\t%s' "$(cd "$WORKDIR/rel" && pwd -P)/u.relative")" "$(cat "$WORKDIR/relative.log" 2>/dev/null)"
+check "#5053 and the swept line names it by its whole path" "$(printf '\tswept\t%s' "$(cd "$WORKDIR/rel" && pwd -P)/u.relative")" "$(cat "$WORKDIR/rel/relative.log" 2>/dev/null)"
+check_eq "#5053 and goes to the log its maker named by a relative path, not to that name where the sweep ran" "absent" \
+  "$([ -e "$WORKDIR/elsewhere/relative.log" ] && echo "written in the sweep's folder" || echo absent)"
 FIFO_GATE_FAILED=""
 # A pipe the keeper cannot link, here because every link is refused as across devices, is made
 # and kept the old way, and the log says why. The stand in python3 runs the real keeper with
@@ -493,7 +496,7 @@ unset FIFO_GATE_LOG
 # A path is bytes, and one that is not UTF-8 reaches the keeper as a string holding a lone
 # surrogate. The lock carries it as written and gives it back the same, so a sweep acts on the
 # pipe that was made.
-roundtrip="$(python3 -I -c 'import os, runpy, sys, tempfile
+roundtrip="$(python3 -I -B -c 'import os, runpy, sys, tempfile
 keeper = runpy.run_path(sys.argv[1])
 path = "/a/b\udcff/u.pipe"
 fd, name = tempfile.mkstemp(dir=sys.argv[2])
@@ -508,7 +511,7 @@ check_eq "#5053 a path holding a byte that is not UTF-8 comes back from the lock
 # Where the system names no such folder, the keeper's own lookup falls back to the temp folder
 # TMPDIR names, and the removal takes the second name with it.
 mkdir -p "$WORKDIR/own-tmp"
-own_folder="$(unset FIFO_GATE_KEEPER_DIR; TMPDIR="$WORKDIR/own-tmp" python3 -I -c 'import runpy, sys
+own_folder="$(unset FIFO_GATE_KEEPER_DIR; TMPDIR="$WORKDIR/own-tmp" python3 -I -B -c 'import runpy, sys
 print(runpy.run_path(sys.argv[1])["keeper_folder"]())' "$DIR/lib/fifo-gate-keeper.py" 2>/dev/null)"
 case "$own_folder" in
   "")
