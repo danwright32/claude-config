@@ -45,10 +45,11 @@
 #   <!-- orchestrate-release branch=<branch> host=<host>,session=<session> -->
 # A claim with no release goes stale after CLAIM_STALE_HOURS (default 24) and stops blocking; it is
 # still printed. The open pull request and remote branch reads block whatever a claim's age, and
-# each one held names how long ago its branch's last commit was, so an abandoned hold can be told
-# from a live one by whoever reads it. Nothing here takes a claim, a pull request or a branch over
-# by itself: one that looks abandoned may be waiting on Dan's sign off, so only takeover, run on his
-# decision, does.
+# each one held names how long ago its branch's last own commit was, and beside it any update of
+# the branch by GitHub that was passed over to reach that commit (see "A branch's last own work"
+# below), so an abandoned hold can be told from a live one by whoever reads it. Nothing here takes
+# a claim, a pull request or a branch over by itself: one that looks abandoned may be waiting on
+# Dan's sign off, so only takeover, run on his decision, does.
 #
 # Telling a live claim from one left behind (claude-config#4040):
 #   - Renewal. claim run again by the session holding a live claim on that branch edits that claim's
@@ -160,10 +161,11 @@
 #   - Lapsed is older than CLAIM_STALE_HOURS, counted from its renewal or else its post: the age
 #     claim and check judge it by. While any such claim on the branch counts the answer is TAKE OVER
 #     REFUSED, exit 1, and a session the registry says has closed does not change that.
-#   - Nor while the branch had a push, or its last commit was made, inside the same window: a session
-#     can work on under a claim it never renewed. The push is GitHub's record of the branch's pushes
-#     (repos/<repo>/activity, which records a branch's creation as one too, measured on sleep/4036),
-#     the commit the branch's own last one, and the later of the two is judged. Either read failing
+#   - Nor while the branch had work of its own inside the same window: a session can work on under
+#     a claim it never renewed. Its own work is its newest commit and its latest push, by GitHub's
+#     record of the branch's pushes (repos/<repo>/activity, which records a branch's creation as one
+#     too, measured on sleep/4036), leaving out GitHub's own merge of the default branch into it
+#     (see "A branch's last own work" below), and the later of the two is judged. Any read failing
 #     takes nothing over, exit 2. A branch that is gone has neither.
 #   - Its comment ends that claim with the release line that claim's own session would post, which
 #     every version of this script reads, and adds a line naming this session and whose claim it took:
@@ -193,11 +195,40 @@
 # only (not measured: no open claimed issue had that many), so an issue it carried 100 of is read
 # whole by itself. It needs no session, judging every claim by its age alone.
 #
+# A branch's last own work (claude-config#5110). The merge helper brings a pull request up to date
+# by having GitHub merge its base in, and a session settling an old pull request does that before
+# anything else. Read as work on the branch, that merge shuts the same session out of the take over
+# for the whole window. So own_work, the one reader behind the take over and behind the age on
+# every hold line, passes over such a merge and reads on down the first parents to the newest
+# commit that is not one:
+#   - Only a merge GitHub itself committed is passed over (Dan, 2026-12-13, "Only GitHub's
+#     merges"): its committer is GitHub <noreply@github.com> and GitHub says its signature is
+#     valid, and no commit made on a Mac carries both. GitHub refuses to update a branch that
+#     conflicts, so such a merge holds no resolution anybody wrote. A merge made on a Mac is the
+#     branch's work, clean or not, as every commit was before.
+#   - It must also have two parents, the second already in the default branch
+#     (compare/HEAD...<second> is ahead by none). So these stay the branch's work: a pull request
+#     GitHub merged into the branch, an update of a stacked branch from its own base, and the
+#     merge after OWN_MERGES passed over.
+#   - Two limits. A merge whose conflicts were resolved in GitHub's web editor is expected to be
+#     committed by GitHub too, and would then be passed over; that was not measured. And a branch
+#     with no commit of its own, in a repository whose default branch takes merge commits, has
+#     those merges passed over on its hold line. The take over is not loosened by the second: the
+#     push that created the branch counts.
+#   - A push is left out when it is a plain push and every commit it added is a merge passed over:
+#     its head is one, and what it stood on is the own commit or a passed over merge under that
+#     head. A forced push, the push that created the branch, and a push that carried an own commit
+#     under the merge all count.
+#   - A branch whose newest commit is not GitHub's merge costs one read. Each merge passed over
+#     costs two more. A branch is read once in a run, however many hold lines name it.
+#   - A read that fails gives no answer: the take over takes nothing over, exit 2, and a hold line
+#     says the time could not be read.
+#
 # Exit codes: 0 claimed by us (or free, for check, or released, or taken over, or nothing of this
 # session's to release, or read, for lapsed); 1 held by someone else or closed, do not start it, and
 # for release and takeover, nothing was ended: the claim there records no session (release), or
 # there is no claim from this Mac that records no session and no other session's that has lapsed,
-# or the claim there still counts, or its branch had a push inside the window (takeover); 2 could
+# or the claim there still counts, or its branch had work of its own inside the window (takeover); 2 could
 # not check, or bad arguments: do not start it. After exit 2 nothing was
 # claimed unless the message says a claim may have been posted (the post errored, or the claim could
 # not be read back); then it names the release command to run. 75 is a read stopped at the GitHub
@@ -682,6 +713,56 @@ pr_words() { # pr_words <numbers...>: "pull request #1" or "pull requests #1 and
   [ "$#" -eq 1 ] && echo "pull request $out" || echo "pull requests $out"
 }
 
+# ---- a branch's last own work ----
+# See "A branch's last own work" in the header.
+OWN_MERGES=10
+# One commit as "<sha> <epoch> <github, or other> <parents>". github is a commit GitHub itself
+# made: its committer and a signature GitHub calls valid, since the committer alone is a name
+# anybody can write.
+commit_jq='"\(.sha) \(.committer.date | fromdateiso8601) \(if .committer.name == "GitHub" and .committer.email == "noreply@github.com" and .verification.verified == true then "github" else "other" end) \([.parents[].sha] | join(" "))"'
+# A branch's newest commit holds the same facts one level down.
+tip_jq=".commit | {sha, parents, committer: .commit.committer, verification: .commit.verification} | $commit_jq"
+# own_work <branch>: prints a "SKIP <sha> <epoch>" line for each merge passed over, newest first,
+# then "OWN <sha> <epoch>" for the newest commit that is not one. Returns 3 when the branch is not
+# there and 1 when a read failed, with the reason in $tmp/commit.err both times. It runs inside a
+# command substitution, so it returns where another read would call fail_read, and what it found
+# is kept in a file, where the next call for the same branch finds it.
+own_work() {
+  local line sha at made p1 p2 more ahead passed=0 out=""
+  if out="$(awk -F '\t' -v b="$1" '$1 == b { print $2; f = 1 } END { exit !f }' "$tmp/own.found" 2>/dev/null)"; then
+    printf '%s\n' "$out"
+    return 0
+  fi
+  out=""
+  if ! line="$(gha_gh api "repos/$repo/branches/$1" --jq "$tip_jq" 2>"$tmp/commit.err" </dev/null)"; then
+    grep -q 'HTTP 404' "$tmp/commit.err" && return 3
+    return 1
+  fi
+  while :; do
+    read -r sha at made p1 p2 more <<<"$line"
+    if ! [[ "$sha" =~ ^[0-9a-f]+$ && "$at" =~ ^[0-9]+$ && "$made" =~ ^(github|other)$ && "$p1$p2" =~ ^[0-9a-f]*$ ]]; then
+      echo "gh answered with '$line', which is not a commit, its time, who made it and its parents" >"$tmp/commit.err"
+      return 1
+    fi
+    if [ "$made" != github ] || [ -z "$p2" ] || [ -n "$more" ] || [ "$passed" -ge "$OWN_MERGES" ]; then break; fi
+    ahead="$(gha_gh api "repos/$repo/compare/HEAD...$p2" --jq '.ahead_by' 2>"$tmp/commit.err" </dev/null)" || return 1
+    if ! [[ "$ahead" =~ ^[0-9]+$ ]]; then
+      echo "gh answered with '$ahead', which is not a count of commits" >"$tmp/commit.err"
+      return 1
+    fi
+    [ "$ahead" -eq 0 ] || break
+    out="${out}SKIP $sha $at"$'\n'
+    passed=$((passed + 1))
+    line="$(gha_gh api "repos/$repo/git/commits/$p1" --jq "$commit_jq" 2>"$tmp/commit.err" </dev/null)" || return 1
+  done
+  out="${out}OWN $sha $at"
+  while IFS= read -r line; do printf '%s\t%s\n' "$1" "$line"; done <<<"$out" >>"$tmp/own.found"
+  printf '%s\n' "$out"
+}
+how_long_ago() { # how_long_ago <epoch>
+  if [ "$now" -ge "$1" ]; then ago $((now - $1)); else echo "just now"; fi
+}
+
 # ---- lapsed ----
 # See "The issues held only by a lapsed claim" in the header.
 SEARCH_LIMIT=300
@@ -764,11 +845,11 @@ fi
 read_issue || fail_read "the issue's comments" "$tmp/issue.err"
 
 # take_over_lapsed: ends every claim in named_others, the claims on the branch that name another
-# session, once each has lapsed and the branch has had no push or commit inside the window, and
+# session, once each has lapsed and the branch has had no work of its own inside the window, and
 # exits (see "Taking over another session's lapsed claim" in the header).
 take_over_lapsed() {
   local rec t h s r since window=$((STALE_HOURS * 3600)) live=no who described="" sessions="" n
-  local push_at commit_at recent=""
+  local push_at commit_at recent="" own own_rc chain="" push_read left_at but=""
   local -a prs=()
   for rec in "${named_others[@]}"; do
     read -r t h s r <<<"$rec"
@@ -792,22 +873,43 @@ take_over_lapsed() {
     exit 1
   fi
 
-  # Whether the branch's work may still be under way: its last push, by GitHub's record of pushes,
-  # and its last commit. A branch that is gone has neither; a read that fails is no answer.
+  # Whether the branch's work may still be under way: its last own commit and its latest push that
+  # added more than a merge passed over (see "A branch's last own work" in the header). A branch
+  # that is gone has neither; a read that fails is no answer.
   read_prs
   prs_on "$branch" "$tmp/on"
   while read -r n; do prs+=("$n"); done <"$tmp/on"
-  push_at="$(gha_gh api "repos/$repo/activity?ref=refs/heads/$branch&per_page=100" \
-    --jq '[.[] | select(.activity_type == "push" or .activity_type == "force_push" or .activity_type == "branch_creation") | .timestamp | fromdateiso8601] | max // empty' \
-    2>"$tmp/push.err" </dev/null)" || fail_read "the pushes to branch $branch" "$tmp/push.err"
-  [ -z "$push_at" ] || [[ "$push_at" =~ ^[0-9]+$ ]] ||
-    { echo "gh answered with '$push_at', which is not a time" >"$tmp/push.err"; fail_read "the pushes to branch $branch" "$tmp/push.err"; }
-  if ! commit_at="$(gha_gh api "repos/$repo/branches/$branch" --jq '.commit.commit.committer.date | fromdateiso8601' 2>"$tmp/commit.err" </dev/null)"; then
-    grep -q 'HTTP 404' "$tmp/commit.err" || fail_read "the last commit on branch $branch" "$tmp/commit.err"
-    commit_at=""
+  own="$(own_work "$branch")"
+  own_rc=$?
+  commit_at=""
+  left_at=""
+  if [ "$own_rc" -eq 0 ]; then
+    commit_at="$(awk '$1 == "OWN" { print $3 }' <<<"$own" 2>"$tmp/commit.err")"
+    [[ "$commit_at" =~ ^[0-9]+$ ]] ||
+      { echo "the branch's last own commit came back as '$own', which holds no time" >>"$tmp/commit.err"; fail_read "the last commit on branch $branch" "$tmp/commit.err"; }
+    # The merges passed over, newest first, then the own commit under them.
+    chain="$(awk '{ printf "%s ", $2 }' <<<"$own")"
+    left_at="$(awk '$1 == "SKIP" { print $3; exit }' <<<"$own")"
+  elif [ "$own_rc" -ne 3 ]; then
+    fail_read "the last commit on branch $branch" "$tmp/commit.err"
   fi
-  [ -z "$commit_at" ] || [[ "$commit_at" =~ ^[0-9]+$ ]] ||
-    { echo "gh answered with '$commit_at', which is not a time" >"$tmp/commit.err"; fail_read "the last commit on branch $branch" "$tmp/commit.err"; }
+  gha_gh api "repos/$repo/activity?ref=refs/heads/$branch&per_page=100" \
+    --jq '.[] | select(.activity_type == "push" or .activity_type == "force_push" or .activity_type == "branch_creation") | "\(.timestamp | fromdateiso8601) \(.activity_type) \(.before) \(.after)"' \
+    >"$tmp/pushes" 2>"$tmp/push.err" </dev/null || fail_read "the pushes to branch $branch" "$tmp/push.err"
+  # "<newest push that counts, or -> <newest push left out, or ->". A push is left out when its head
+  # is a merge passed over and what it stood on is further down the chain.
+  push_read="$(awk -v chain="$chain" '
+    BEGIN { own = split(chain, c, " "); for (i = 1; i <= own; i++) pos[c[i]] = i }
+    NF != 4 || $1 !~ /^[0-9]+$/ { bad = 1; exit }
+    $2 == "push" && ($4 in pos) && pos[$4] < own && ($3 in pos) && pos[$3] > pos[$4] { if (!l || $1 > lm) { lm = $1; l = 1 }; next }
+    !f || $1 > m { m = $1; f = 1 }
+    END { if (bad) exit 1; print (f ? m : "-"), (l ? lm : "-") }' "$tmp/pushes" 2>"$tmp/push.err")" ||
+    { echo "gh answered with a push that is not a time, a kind and two commits: $(head -c 200 "$tmp/pushes" | tr '\n' ' ')" >>"$tmp/push.err"; fail_read "the pushes to branch $branch" "$tmp/push.err"; }
+  push_at="${push_read%% *}"
+  [ "$push_at" = "-" ] && push_at=""
+  [[ "${push_read##* }" =~ ^[0-9]+$ ]] && { [ -z "$left_at" ] || [ "${push_read##* }" -gt "$left_at" ]; } && left_at="${push_read##* }"
+  [ -z "$push_at" ] || [[ "$push_at" =~ ^[0-9]+$ ]] ||
+    { echo "the pushes came back as '$push_read', which holds no time" >"$tmp/push.err"; fail_read "the pushes to branch $branch" "$tmp/push.err"; }
   if [ -n "$push_at" ] && [ $((now - push_at)) -le "$window" ]; then
     recent="its last push $(ago $((now > push_at ? now - push_at : 0)))"
   fi
@@ -818,9 +920,13 @@ take_over_lapsed() {
     echo "TAKE OVER REFUSED: $repo#$issue, branch $branch. The claim there lapsed, but the branch had $recent, inside the last $STALE_HOURS hours, so its work may still be under way. Nothing posted."
     exit 1
   fi
+  # What was left out is said wherever "no push in that time" is, or the sentence is untrue.
+  if [ -n "$left_at" ] && [ $((now - left_at)) -le "$window" ]; then
+    but=", other than GitHub's update of the branch from the default branch"
+  fi
 
   {
-    echo "Released by a session on $(mac_name "$host") at $(et_time "$now"), taking over from another session ($reason). The claim on branch \`$branch\` by $described, had no release or renewal for more than $STALE_HOURS hours, and the branch had no push in that time. It is ended by session $session, which takes over the work on the branch$([ "${#prs[@]}" -gt 0 ] && echo " and its $(pr_words "${prs[@]}")") and claims this issue in its own name before it carries on."
+    echo "Released by a session on $(mac_name "$host") at $(et_time "$now"), taking over from another session ($reason). The claim on branch \`$branch\` by $described, had no release or renewal for more than $STALE_HOURS hours, and the branch had no push in that time$but. It is ended by session $session, which takes over the work on the branch$([ "${#prs[@]}" -gt 0 ] && echo " and its $(pr_words "${prs[@]}")") and claims this issue in its own name before it carries on."
     echo ""
     for rec in "${named_others[@]}"; do
       read -r t h s r <<<"$rec"
@@ -833,7 +939,7 @@ take_over_lapsed() {
     sed 's/^/  /' "$tmp/post.err"
     exit 2
   fi
-  echo "TAKEN OVER: $repo#$issue, branch $branch. The claim by $described, had no release or renewal for more than $STALE_HOURS hours and the branch no push or commit in that time. It is ended, and the comment names this session as the one that took it over."
+  echo "TAKEN OVER: $repo#$issue, branch $branch. The claim by $described, had no release or renewal for more than $STALE_HOURS hours and the branch no push or commit in that time$but. It is ended, and the comment names this session as the one that took it over."
   if [ "$name_holder" = "$host $session" ]; then
     echo "  The branch name was this session's already, by a claim of its own, and still is."
   elif printf '%s\n' "${named_others[@]}" | awk -v w="$name_holder" '$2 " " $3 == w { f = 1 } END { exit !f }'; then
@@ -842,7 +948,7 @@ take_over_lapsed() {
     echo "  The branch name was not that claim's to pass on (it was posted under another live claim, or a later claim took the name), so a pull request or a branch already up under that name still holds."
   fi
   {
-    echo "Taken over for #$issue ($reason). The claim on this branch by session $sessions had no release or renewal for more than $STALE_HOURS hours, and the branch had no push in that time. Session $session on $(mac_name "$host") took the claim over at $(et_time "$now") and carries on the work here."
+    echo "Taken over for #$issue ($reason). The claim on this branch by session $sessions had no release or renewal for more than $STALE_HOURS hours, and the branch had no push in that time$but. Session $session on $(mac_name "$host") took the claim over at $(et_time "$now") and carries on the work here."
   } >"$tmp/note"
   for n in "${prs[@]+"${prs[@]}"}"; do
     if gh pr comment "$n" --repo "$repo" --body-file "$tmp/note" >/dev/null 2>"$tmp/note.err" </dev/null; then
@@ -994,15 +1100,21 @@ built_for() { # built_for <body>: does the body say its pull request is built fo
   shopt -u nocasematch
   return "$found"
 }
-# How long ago a branch's last commit was, said beside each pull request or branch that holds the
-# issue, so a reader can tell a hold left behind from one in hand. The hold stands either way, so a
-# read that fails says the time is unknown and changes nothing else. The commit's own time is read,
-# which is when it was made: a commit pushed long after it was made reads older than its push.
+# How long ago a branch's last own commit was (own_work), said beside each pull request or branch
+# that holds the issue, so a reader can tell a hold left behind from one in hand. A merge passed
+# over on the way to it is named with its own age, so the line never reads as the branch's newest
+# commit when it is not. The hold stands either way, so a read that fails says the time is unknown
+# and changes nothing else. The commit's own time is read, which is when it was made: a commit
+# pushed long after it was made reads older than its push.
 last_commit() { # last_commit <branch>: ", last commit <age>" for appending to a hold
-  local at why
-  if at="$(gha_gh api "repos/$repo/branches/$1" --jq '.commit.commit.committer.date | fromdateiso8601' </dev/null 2>"$tmp/commit.err")" &&
+  local own at passed why note=""
+  if own="$(own_work "$1")" && at="$(awk '$1 == "OWN" { print $3 }' <<<"$own" 2>"$tmp/commit.err")" &&
     [[ "$at" =~ ^[0-9]+$ ]]; then
-    if [ "$now" -ge "$at" ]; then echo ", last commit $(ago $((now - at)))"; else echo ", last commit just now"; fi
+    passed="$(awk '$1 == "SKIP" { print $3; exit }' <<<"$own")"
+    if [[ "$passed" =~ ^[0-9]+$ ]]; then
+      note=" (GitHub's update of the branch from the default branch, $(how_long_ago "$passed"), is not counted)"
+    fi
+    echo ", last commit $(how_long_ago "$at")$note"
   else
     why="$(head -c 200 "$tmp/commit.err" | tr '\n' ' ')"
     echo ", last commit time could not be read (${why:-gh gave no time})"
