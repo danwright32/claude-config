@@ -408,6 +408,7 @@ check_eq "and no page is written" "absent" "$(there "$TMP/soon.html")"
 # A checker that cannot be started at all: the tool's own reader is handed a Python that is not there.
 python3 - "$DIR" "$R/spec.json" "$TMP/no-python-here" > "$TMP/unstarted.txt" 2>&1 <<'PY'
 import json, os, sys
+sys.dont_write_bytecode = True  # the module is carried by the sync: leave no cache beside it
 sys.path.insert(0, sys.argv[1])
 import chrome_frame
 spec = json.load(open(sys.argv[2], encoding="utf-8"))
