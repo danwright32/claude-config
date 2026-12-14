@@ -12,8 +12,8 @@
 # kept record holds about a path counts: a read, its first bytes, whether it is there or is a
 # file, folder or link, its real path, a folder's entries, and a pattern, taken as the folder
 # before its first wildcard, as cost.py's untouched() takes it. A path written from the
-# directory the judgement ran in is not counted: every judgement read here runs in /, never in the
-# checkout (own-suite-folder alone runs in the checkout, and its cache is read by none of these).
+# directory the judgement ran in is not counted, so this relies on every judgement in the caches it
+# is handed having been made from /, never from the checkout.
 # reads_under <cache folder> <folder> list: those paths themselves, for a failure to name.
 # reads_under <cache folder> <folder> count|list <control cache folder>: leaving out every path the
 # judgements kept in the control cache asked about. The gate asks whether files beside itself are

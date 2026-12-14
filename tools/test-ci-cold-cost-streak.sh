@@ -589,7 +589,16 @@ for n in 1 2 3 4 5 6 7 8; do pr_yard_row warn-eight "$n" 5.500; done
 pr_row warn-eight 9 5.500
 drifted "#4991 under its line with eight of nine runs carrying the yardstick it is watched, and the second check is green" green "every one of the drafts gate's 1 cost rows was within its line*On warn only, turning nothing red until their line is fitted (#4991): budget-test-pr-review 0.500 (line *), warn only." warn-eight
 check "#4991 and a watched row under its line raises no warning" "$(! grep -q "^${WARN_MARK}" "$TMPROOT/warn-eight.err" && echo ok || echo "stderr: $(grep "warn only" "$TMPROOT/warn-eight.err" | cut -c1-400)")"
-drifted "#4991 once nine runs of main carry the yardstick and the row is still on warn only, the second check is red, saying its line is to be fitted" red "1 of the drafts gate's cost rows ran close to their limit over main's last runs. budget-test-pr-review: its warn only has ended*fit its line*WARN_ONLY*Within their line: suite-cold $HMID_S (line $cold_line)." warn-under
+drifted "#4991 once nine runs of main carry the yardstick and the row is still on warn only, the second check is red, saying apart from any row run close to its limit that its line is to be fitted" red "1 of the drafts gate's cost rows has ended its warn only, so its line is to be fitted before main is green again. budget-test-pr-review: its warn only has ended*fit its line*WARN_ONLY*Within their line: suite-cold $HMID_S (line $cold_line)." warn-under
+case "$(run_case warn-under)" in
+  *"ran close to their limit"*) check "#4991 and never counts that row among rows that ran close to their limit" "answered: $(run_case warn-under | tr '\n' '|' | cut -c1-600)" ;;
+  *) check "#4991 and never counts that row among rows that ran close to their limit" ok ;;
+esac
+# A row run close to its limit beside a row whose warn only ended: each is counted and worded apart.
+make_case warn-and-rise "$(rep M 9)"
+readings warn-and-rise 80.0 "${HEALTHY[@]}"
+for n in 1 2 3 4 5 6 7 8 9; do pr_yard_row warn-and-rise "$n" 5.500; budget_row warn-and-rise "$n" "$(over_line 50)"; done
+drifted "#4991 a row past its line beside a row whose warn only ended is red, each counted in its own sentence" red "1 of the drafts gate's cost rows ran close to their limit over main's last runs. budget-test-stand-in: *1 of the drafts gate's cost rows has ended its warn only, so its line is to be fitted before main is green again. budget-test-pr-review: its warn only has ended*" warn-and-rise
 case "$(run_case warn-under)" in
   *"fails a pull request"*|*"One run passes alone"*) check "#4991 that red gives the row's own instruction, not the advice for a row that ran close to its limit" "answered: $(run_case warn-under | tr '\n' '|' | cut -c1-600)" ;;
   *) check "#4991 that red gives the row's own instruction, not the advice for a row that ran close to its limit" ok ;;

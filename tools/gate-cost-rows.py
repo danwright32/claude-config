@@ -91,8 +91,8 @@ RUNS runs with a reading of that row among the newest WINDOW runs, against its l
 row, "verdict<TAB>case<TAB>words<TAB>brief", the verdict red, green, unmeasured, or unfilled where
 the row was printed in enough runs but its cache was never filled in too many of them, and the
 brief its middle share and line. A row on WARN_ONLY is warn where the rule says red and watched
-where it says anything else, until RUNS of its runs carry what its line waits for, and then red
-(#4991). It exits 0 only when every row is green, warn or watched, so an unfilled row exits 1 like
+where it says anything else, until RUNS of its runs carry what its line waits for, and then
+ended, which fails like red (#4991). It exits 0 only when every row is green, warn or watched, so an unfilled row exits 1 like
 an unmeasured one.
 room reads the same lines and names each row judge gave a middle whose room against its line is
 under ROOM_PERCENT of the line (#4970), a sentence a row: for a row held within its limit the room
@@ -215,8 +215,8 @@ ROW_LINES = {
 # nothing red: past its line it is "warn", which the walk over main's runs prints as a warning, and
 # otherwise "watched". Each waits for RUNS runs carrying what its line is to be fitted from, given
 # beside it with the mark a share must carry to count, None where every reading counts. Once RUNS of
-# the runs read carry it the row is red until its line is fitted and it is taken out of here, so no
-# row stays warn only for good. The red names the fit those RUNS runs can give, the cold row's:
+# the runs read carry it the row is "ended", which turns main red like a red row, until its line is fitted and it is taken out of here, so no
+# row stays warn only for good. That verdict names the fit those RUNS runs can give, the cold row's:
 # their middle plus 3.29 times 1.25 of one run's standard deviation over 3 (the scatter of a middle
 # of nine). The mean of several windows' middles, as the older rows were fitted, needs runs that
 # make more than one window, which RUNS runs do not. The budget row waits for the yardstick its line was never fitted
@@ -558,7 +558,8 @@ def keep(path):
 
 
 def run_shares(text, name):
-    """{case: (share, held)} for one run: its first reading over the limit that run was held to."""
+    """{case: (share, held, mark)} for one run: its first reading over the limit that run was held
+    to, and the mark of a budget row read against a yardstick (YARDSTICK), "" for any other row."""
     found = run_records(text)
     if not found:
         print("%s holds no drafts gate cost line" % name, file=sys.stderr)
@@ -611,7 +612,8 @@ def judge_runs(runs, middles=None):
     """One (verdict, case, words, one figure) for each row of the runs, judged by THE ONE RULE above,
     and a row on WARN_ONLY then by what that says, so it never has a middle given to middles.
 
-    runs: [(run name, {case: (share, held)})], newest first, a run with no row an empty dict. Only
+    runs: [(run name, {case: (share, held[, mark])})], newest first, the mark YARDSTICK where the
+    share was read against one, a run with no row an empty dict. Only
     the newest WINDOW of them are read. middles, a list, is given (case, which way it is held, its
     middle share as printed, its line) for each row judged red or green."""
     runs = runs[:WINDOW]
@@ -660,13 +662,14 @@ def judge_runs(runs, middles=None):
 
 
 def warned(verdict, carried):
-    """A WARN_ONLY row's verdict: red once RUNS of the runs read carry what its line waits for, and
-    otherwise warn where the rule says red and watched where it says anything else."""
+    """A WARN_ONLY row's verdict: ended once RUNS of the runs read carry what its line waits for, a
+    verdict judge fails on as it does on red, and otherwise warn where the rule says red and watched
+    where it says anything else."""
     kind, case, words, brief = verdict
     have, read, listed, over = carried
     what = WARN_ONLY[case][1]
     if have >= RUNS:
-        return ("red", case, "%s: its warn only has ended, since %d of the last %d runs with a reading of it carry %s, so its line can now be fitted from them: fit its line from those %d runs: the middle one of them plus 3.29 times 1.25 of one run's standard deviation over 3, the cold row's form, since %d runs make one window of %d and no spread between windows, put it in ROW_LINES and take the row out of WARN_ONLY in tools/gate-cost-rows.py, the line being Dan's to set (#4991). Newest first: %s%s"
+        return ("ended", case, "%s: its warn only has ended, since %d of the last %d runs with a reading of it carry %s, so its line can now be fitted from them: fit its line from those %d runs: the middle one of them plus 3.29 times 1.25 of one run's standard deviation over 3, the cold row's form, since %d runs make one window of %d and no spread between windows, put it in ROW_LINES and take the row out of WARN_ONLY in tools/gate-cost-rows.py, the line being Dan's to set (#4991). Newest first: %s%s"
                 % (case, have, read, what, RUNS, RUNS, RUNS, listed, over), "%s warn only ended, %d runs carry %s" % (case, have, what))
     return ("warn" if kind == "red" else "watched", case, "%s is on warn only until %d runs of main carry %s, and %d of the last %d with a reading do, so it turns nothing red (#4991). %s"
             % (case, RUNS, what, have, read, words), "%s, warn only" % brief)

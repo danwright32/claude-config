@@ -502,13 +502,13 @@ out="$(python3 -B "$TOOL" judge "$WORK/warn-eight.tsv" 2>&1)"; rc=$?
 check "#4991 with eight of the nine runs carrying the yardstick it is still warn only" "$([ "$rc" = 0 ] && [[ "$out" == "warn"$'\t'"budget-test-pr-review"$'\t'*"8 of the last 9"* ]] && echo ok || echo "exit $rc: $out")"
 warn_tsv warn-ended budget-test-pr-review yardstick 0.500 0.500 0.500 0.500 0.500 0.500 0.500 0.500 0.500
 out="$(python3 -B "$TOOL" judge "$WORK/warn-ended.tsv" 2>&1)"; rc=$?
-check "#4991 once nine runs carry the yardstick and it is still warn only, it is red, however far under its line, and names a fit that nine runs can give" "$([ "$rc" = 1 ] && [[ "$out" == "red"$'\t'"budget-test-pr-review"$'\t'*"warn only has ended"*"fit its line from those 9 runs: the middle one of them plus 3.29 times 1.25 of one run's standard deviation over 3"*"WARN_ONLY"*"Dan"* ]] && [[ "$out" != *"windows of nine that share no run"* ]] && echo ok || echo "exit $rc: $out")"
+check "#4991 once nine runs carry the yardstick and it is still warn only, it is ended, a verdict of its own that fails like red, however far under its line, and names a fit that nine runs can give" "$([ "$rc" = 1 ] && [[ "$out" == "ended"$'\t'"budget-test-pr-review"$'\t'*"warn only has ended"*"fit its line from those 9 runs: the middle one of them plus 3.29 times 1.25 of one run's standard deviation over 3"*"WARN_ONLY"*"Dan"* ]] && [[ "$out" != *"windows of nine that share no run"* ]] && echo ok || echo "exit $rc: $out")"
 warn_tsv folder-eight own-suite-folder - 0.700 0.700 0.700 0.700 0.700 0.700 0.700 0.700
 out="$(python3 -B "$TOOL" judge "$WORK/folder-eight.tsv" 2>&1)"; rc=$?
 check "#4991 the own suite judged from the repository folder, with eight readings, is watched" "$([ "$rc" = 0 ] && [[ "$out" == "watched"$'\t'"own-suite-folder"$'\t'*"warn only until 9 runs of main carry a reading of it"*"8 of the last 8"* ]] && echo ok || echo "exit $rc: $out")"
 warn_tsv folder-nine own-suite-folder - 0.700 0.700 0.700 0.700 0.700 0.700 0.700 0.700 0.700
 out="$(python3 -B "$TOOL" judge "$WORK/folder-nine.tsv" 2>&1)"; rc=$?
-check "#4991 and with nine it is red: its warn only has ended" "$([ "$rc" = 1 ] && [[ "$out" == "red"$'\t'"own-suite-folder"$'\t'*"warn only has ended"* ]] && echo ok || echo "exit $rc: $out")"
+check "#4991 and with nine it is ended: its warn only has ended, and judge fails" "$([ "$rc" = 1 ] && [[ "$out" == "ended"$'\t'"own-suite-folder"$'\t'*"warn only has ended"* ]] && echo ok || echo "exit $rc: $out")"
 printf 'r1\tone-lesson\t0.500\twithin\tsomething\n' > "$WORK/warn-odd-mark.tsv"
 out="$(python3 -B "$TOOL" judge "$WORK/warn-odd-mark.tsv" 2>&1)"; rc=$?
 check "#4991 a share marked with anything but the yardstick is a line judge cannot read" "$([ "$rc" = 2 ] && [[ "$out" == *"not run, case, share"* ]] && echo ok || echo "exit $rc: $out")"

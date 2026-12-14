@@ -300,13 +300,14 @@ pairs="$(jq -r '.[] | "\(.sha) \(.commit.tree.sha)"' <<< "$commits" 2> /dev/null
 
 dl_root="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/cold-streak.XXXXXXXX")" || neither "could not make a folder to download records into."
 trap 'rm -rf "$dl_root"' EXIT
-# Every row of every tree read, newest tree first: "<tree> (run <id>)", case, share, which way held;
-# a tree read with no row is its name alone, one of the window's trees all the same.
+# Every row of every tree read, newest tree first: "<tree> (run <id>)", case, share, which way held,
+# and the mark "yardstick" on a budget row read against one (#4991); a tree read with no row is its name alone, one of the window's trees all the same.
 SHARES="$dl_root/shares.tsv"
 : > "$SHARES"
 
 # tree_rows <a run's downloaded records>: each row's share of its limit, as the reader gives it
-# ("case<TAB>share<TAB>within|past"); nothing where the run handed back no row with a reading and a
+# ("case<TAB>share<TAB>within|past", with a fourth field "yardstick" on a budget row read against
+# one, #4991); nothing where the run handed back no row with a reading and a
 # limit; or a line starting "reader failed" where the reader could not do its work, which is its
 # own cause and never a tree without a reading. A run from before #4370 handed back its cold line
 # alone, and a later one hands it back twice, once in each record, so the same line is read once.
@@ -530,25 +531,34 @@ elif [ "$judged" -gt 1 ] || [ -z "$verdicts" ]; then
   drift=unmeasured
   drift_why="the rule could not be applied to the rows read: tools/gate-cost-rows.py judge exited $judged, saying: $(tr '\n' ' ' < "$dl_root/judge.err" | cut -c1-300). $READ_LOG"
 else
-  n_red="$(rows_of red)"; n_few="$(rows_of unmeasured)"; n_green="$(rows_of green)"; others=""
+  n_red="$(rows_of red)"; n_ended="$(rows_of ended)"; n_few="$(rows_of unmeasured)"; n_green="$(rows_of green)"; others=""
   n_unfilled="$(rows_of unfilled)"; unfilled=""
   # Rows on warn only (#4991) are named in every answer and decide none of them.
   n_warned=$(( $(rows_of warn) + $(rows_of watched) )); warned=""
   [ "$n_warned" -eq 0 ] || warned=" On warn only, turning nothing red until their line is fitted (#4991): $(awk -F'\t' '$1 == "warn" || $1 == "watched" { printf "%s%s", (n++ ? ", " : ""), $4 }' <<< "$verdicts")."
   [ "$n_unfilled" -eq 0 ] || unfilled=" Not judged, its cache never filled in too many of those runs: $(brief unfilled)."
-  if [ "$n_red" -gt 0 ]; then
+  if [ "$n_red" -gt 0 ] || [ "$n_ended" -gt 0 ]; then
     drift=red
     [ "$n_few" -eq 0 ] || others=" Too few runs to judge: $(brief unmeasured)."
     others="$others$unfilled"
     [ "$n_green" -eq 0 ] || others="$others Within their line: $(brief green)."
     # suite-live fails no run alone (#4870), so of it the red says only where to cut, and the
     # sentence about a pull request failing is said of the other rows red beside it.
-    held_red="$(awk -F'\t' '$1 == "red" && $2 != "suite-live" && index($3, "its warn only has ended") == 0 { n++ } END { print n + 0 }' <<< "$verdicts")"
+    held_red="$(awk -F'\t' '$1 == "red" && $2 != "suite-live" { n++ } END { print n + 0 }' <<< "$verdicts")"
     advice=""
     [ "$held_red" -eq 0 ] || advice=" One run passes alone up to its limit, so every one of these runs can be green; together they say the row has grown dearer and stayed so, and the next change to add to it fails a pull request that did little to cause it (#3863, #4370)."
     live_red="$(awk -F'\t' '$1 == "red" && $2 == "suite-live" { n++ } END { print n + 0 }' <<< "$verdicts")"
     [ "$live_red" -eq 0 ] || advice="$advice suite-live judges this tree's own copy of the claude-sync suite, and no single run fails on it, so this is where its cost growing is seen: cut what judging the suite costs, in the suite or in the gate (#4870)."
-    drift_why="$n_red of the drafts gate's cost rows ran close to their limit over main's last runs. $(words red).$passed_over$advice$others$warned"
+    # A row on warn only whose warn only ended (#4991) is red for its unfitted line, never for running
+    # close to its limit, so it is counted and worded apart.
+    ended=""
+    [ "$n_ended" -eq 0 ] || ended="$n_ended of the drafts gate's cost rows has ended its warn only, so its line is to be fitted before main is green again. $(words ended)."
+    if [ "$n_red" -gt 0 ]; then
+      drift_why="$n_red of the drafts gate's cost rows ran close to their limit over main's last runs. $(words red).$passed_over$advice${ended:+ $ended}"
+    else
+      drift_why="$ended$passed_over"
+    fi
+    drift_why="$drift_why$others$warned"
   elif [ "$n_few" -gt 0 ]; then
     drift=unmeasured
     [ "$n_green" -eq 0 ] || others=" Within their line: $(brief green)."
