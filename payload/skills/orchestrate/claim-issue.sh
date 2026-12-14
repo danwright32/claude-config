@@ -163,7 +163,7 @@
 #   - Nor while the branch had work of its own inside the same window: a session can work on under
 #     a claim it never renewed. Its own work is its newest commit and its latest push, by GitHub's
 #     record of the branch's pushes (repos/<repo>/activity, which records a branch's creation as one
-#     too, measured on sleep/4036), leaving out a merge that only brought the default branch in
+#     too, measured on sleep/4036), leaving out GitHub's own merge of the default branch into it
 #     (see "A branch's last own work" below), and the later of the two is judged. Any read failing
 #     takes nothing over, exit 2. A branch that is gone has neither.
 #   - Its comment ends that claim with the release line that claim's own session would post, which
@@ -194,28 +194,32 @@
 # only (not measured: no open claimed issue had that many), so an issue it carried 100 of is read
 # whole by itself. It needs no session, judging every claim by its age alone.
 #
-# A branch's last own work (claude-config#5110). Bringing a branch up to date with the default
-# branch is not work on the branch's change, whoever does it. A session settling an old pull request
-# does it before anything else, and read as work it shuts that session out of the take over for the
-# whole window. So own_work, the one reader behind the take over and behind the age on every hold
-# line, passes over such a merge and reads on down the first parents to the newest commit that is
-# not one:
-#   - A merge is passed over when it has two parents, the second is already in the default branch
-#     (compare/HEAD...<second> is ahead by none), and the branch's own change reads the same after
-#     the merge as before it: compare/<second>...<merge> against compare/<second>...<first>, file by
-#     file, each file's status, its names and the lines its patch adds and removes. A merge that
-#     carried a resolution changes those lines, so it is the branch's work.
-#   - GitHub's API cannot say what a clean merge of two commits would have given, so that is the
-#     nearest reading it offers, and its limits are these. A resolution that left every line of the
-#     branch's own change as it was (both sides added lines at one place and both were kept) reads
-#     as no work. Read as work, the side that refuses: a comparison GitHub cuts short (it lists no
-#     more than 300 files), a merge of any branch but the default one (the base of a stacked branch
-#     included), a merge with more than two parents, and the merge after OWN_MERGES passed over.
+# A branch's last own work (claude-config#5110). The merge helper brings a pull request up to date
+# by having GitHub merge its base in, and a session settling an old pull request does that before
+# anything else. Read as work on the branch, that merge shuts the same session out of the take over
+# for the whole window. So own_work, the one reader behind the take over and behind the age on
+# every hold line, passes over such a merge and reads on down the first parents to the newest
+# commit that is not one:
+#   - Only a merge GitHub itself committed is passed over (Dan, 2026-12-13, "Only GitHub's
+#     merges"): its committer is GitHub <noreply@github.com> and GitHub says its signature is
+#     valid, and no commit made on a Mac carries both. GitHub refuses to update a branch that
+#     conflicts, so such a merge holds no resolution anybody wrote. A merge made on a Mac is the
+#     branch's work, clean or not, as every commit was before.
+#   - It must also have two parents, the second already in the default branch
+#     (compare/HEAD...<second> is ahead by none). So these stay the branch's work: a pull request
+#     GitHub merged into the branch, an update of a stacked branch from its own base, and the
+#     merge after OWN_MERGES passed over.
+#   - Two limits. A merge whose conflicts were resolved in GitHub's web editor is expected to be
+#     committed by GitHub too, and would then be passed over; that was not measured. And a branch
+#     with no commit of its own, in a repository whose default branch takes merge commits, has
+#     those merges passed over on its hold line. The take over is not loosened by the second: the
+#     push that created the branch counts.
 #   - A push is left out when it is a plain push and every commit it added is a merge passed over:
 #     its head is one, and what it stood on is the own commit or a passed over merge under that
 #     head. A forced push, the push that created the branch, and a push that carried an own commit
 #     under the merge all count.
-#   - A branch whose newest commit is its own costs one read. Each merge passed over costs four more.
+#   - A branch whose newest commit is not GitHub's merge costs one read. Each merge passed over
+#     costs two more. A branch is read once in a run, however many hold lines name it.
 #   - A read that fails gives no answer: the take over takes nothing over, exit 2, and a hold line
 #     says the time could not be read.
 #
@@ -711,48 +715,48 @@ pr_words() { # pr_words <numbers...>: "pull request #1" or "pull requests #1 and
 # ---- a branch's last own work ----
 # See "A branch's last own work" in the header.
 OWN_MERGES=10
-tip_jq='.commit | "\(.sha) \(.commit.committer.date | fromdateiso8601) \([.parents[].sha] | join(" "))"'
-commit_jq='"\(.sha) \(.committer.date | fromdateiso8601) \([.parents[].sha] | join(" "))"'
-# What one commit changes against another, file by file. The lines a patch adds and removes are
-# sorted, so one change reads the same wherever a diff places a line that repeats. A file GitHub
-# gives no patch for (binary, or too large) is told by the sha of its content.
-change_jq='if (.files | length) >= 300 then "TOO MANY FILES" else [.files[] | {f: .filename, s: .status, pf: (.previous_filename // ""), p: (if .patch then (.patch | split("\n") | map(select(test("^[+-]"))) | sort) else "sha:" + .sha end)}] | sort_by(.f) | tojson end'
+# One commit as "<sha> <epoch> <github, or other> <parents>". github is a commit GitHub itself
+# made: its committer and a signature GitHub calls valid, since the committer alone is a name
+# anybody can write.
+commit_jq='"\(.sha) \(.committer.date | fromdateiso8601) \(if .committer.name == "GitHub" and .committer.email == "noreply@github.com" and .verification.verified == true then "github" else "other" end) \([.parents[].sha] | join(" "))"'
+# A branch's newest commit holds the same facts one level down.
+tip_jq=".commit | {sha, parents, committer: .commit.committer, verification: .commit.verification} | $commit_jq"
 # own_work <branch>: prints a "SKIP <sha> <epoch>" line for each merge passed over, newest first,
 # then "OWN <sha> <epoch>" for the newest commit that is not one. Returns 3 when the branch is not
 # there and 1 when a read failed, with the reason in $tmp/commit.err both times. It runs inside a
-# command substitution, so it returns where another read would call fail_read.
+# command substitution, so it returns where another read would call fail_read, and what it found
+# is kept in a file, where the next call for the same branch finds it.
 own_work() {
-  local line sha at p1 p2 more ahead passed=0
+  local line sha at made p1 p2 more ahead passed=0 out=""
+  if out="$(awk -F '\t' -v b="$1" '$1 == b { print $2; f = 1 } END { exit !f }' "$tmp/own.found" 2>/dev/null)"; then
+    printf '%s\n' "$out"
+    return 0
+  fi
+  out=""
   if ! line="$(gha_gh api "repos/$repo/branches/$1" --jq "$tip_jq" 2>"$tmp/commit.err" </dev/null)"; then
     grep -q 'HTTP 404' "$tmp/commit.err" && return 3
     return 1
   fi
   while :; do
-    read -r sha at p1 p2 more <<<"$line"
-    if ! [[ "$sha" =~ ^[0-9a-f]+$ && "$at" =~ ^[0-9]+$ && "$p1$p2" =~ ^[0-9a-f]*$ ]]; then
-      echo "gh answered with '$line', which is not a commit, its time and its parents" >"$tmp/commit.err"
+    read -r sha at made p1 p2 more <<<"$line"
+    if ! [[ "$sha" =~ ^[0-9a-f]+$ && "$at" =~ ^[0-9]+$ && "$made" =~ ^(github|other)$ && "$p1$p2" =~ ^[0-9a-f]*$ ]]; then
+      echo "gh answered with '$line', which is not a commit, its time, who made it and its parents" >"$tmp/commit.err"
       return 1
     fi
-    if [ -z "$p2" ] || [ -n "$more" ] || [ "$passed" -ge "$OWN_MERGES" ]; then break; fi
+    if [ "$made" != github ] || [ -z "$p2" ] || [ -n "$more" ] || [ "$passed" -ge "$OWN_MERGES" ]; then break; fi
     ahead="$(gha_gh api "repos/$repo/compare/HEAD...$p2" --jq '.ahead_by' 2>"$tmp/commit.err" </dev/null)" || return 1
     if ! [[ "$ahead" =~ ^[0-9]+$ ]]; then
       echo "gh answered with '$ahead', which is not a count of commits" >"$tmp/commit.err"
       return 1
     fi
     [ "$ahead" -eq 0 ] || break
-    gha_gh api "repos/$repo/compare/$p2...$sha" --jq "$change_jq" >"$tmp/change.after" 2>"$tmp/commit.err" </dev/null || return 1
-    gha_gh api "repos/$repo/compare/$p2...$p1" --jq "$change_jq" >"$tmp/change.before" 2>"$tmp/commit.err" </dev/null || return 1
-    if ! [ -s "$tmp/change.after" ] || ! [ -s "$tmp/change.before" ]; then
-      echo "gh gave no answer about what merge $sha changed" >"$tmp/commit.err"
-      return 1
-    fi
-    grep -q -x -F "TOO MANY FILES" "$tmp/change.after" "$tmp/change.before" && break
-    cmp -s "$tmp/change.after" "$tmp/change.before" || break
-    echo "SKIP $sha $at"
+    out="${out}SKIP $sha $at"$'\n'
     passed=$((passed + 1))
     line="$(gha_gh api "repos/$repo/git/commits/$p1" --jq "$commit_jq" 2>"$tmp/commit.err" </dev/null)" || return 1
   done
-  echo "OWN $sha $at"
+  out="${out}OWN $sha $at"
+  while IFS= read -r line; do printf '%s\t%s\n' "$1" "$line"; done <<<"$out" >>"$tmp/own.found"
+  printf '%s\n' "$out"
 }
 how_long_ago() { # how_long_ago <epoch>
   if [ "$now" -ge "$1" ]; then ago $((now - $1)); else echo "just now"; fi
@@ -917,7 +921,7 @@ take_over_lapsed() {
   fi
   # What was left out is said wherever "no push in that time" is, or the sentence is untrue.
   if [ -n "$left_at" ] && [ $((now - left_at)) -le "$window" ]; then
-    but=", other than a merge that only brought the default branch in"
+    but=", other than GitHub's update of the branch from the default branch"
   fi
 
   {
@@ -1106,7 +1110,7 @@ last_commit() { # last_commit <branch>: ", last commit <age>" for appending to a
   if own="$(own_work "$1")" && at="$(awk '$1 == "OWN" { print $3 }' <<<"$own" 2>"$tmp/commit.err")" &&
     [[ "$at" =~ ^[0-9]+$ ]]; then
     passed="$(awk '$1 == "SKIP" { print $3; exit }' <<<"$own")"
-    [[ "$passed" =~ ^[0-9]+$ ]] && note=" (a merge that only brought the default branch in, $(how_long_ago "$passed"), is not counted)"
+    [[ "$passed" =~ ^[0-9]+$ ]] && note=" (GitHub's update of the branch from the default branch, $(how_long_ago "$passed"), is not counted)"
     echo ", last commit $(how_long_ago "$at")$note"
   else
     why="$(head -c 200 "$tmp/commit.err" | tr '\n' ' ')"

@@ -14,7 +14,9 @@
 # A stand in gh on PATH answers from fixtures this suite writes, so no test reaches GitHub or posts a
 # comment on a real issue. The stand in returns what the real gh prints AFTER the script's --jq
 # filter, which is the boundary these tests hold; the filters themselves were checked against the
-# real repository (see the pull request).
+# real repository (see the pull request). The reads of a branch's last own work are the exception
+# (claude-config#5110): there the stand in holds GitHub's own JSON and runs the script's filter
+# over it with jq, so the filter that decides is under test.
 set -uo pipefail
 
 # Its own wall clock, and whatever it starts stopped with it however it ends (claude-config#465).
@@ -136,51 +138,76 @@ if [ "$1" = api ]; then
     esac
     shift
   done
+  # For the reads of a branch's last own work the answer is GitHub's own JSON and the script's
+  # --jq filter is run over it, never stood in for, so a filter that reads the wrong field fails
+  # the case that needs the field (claude-config#5110).
+  filtered() { # filtered <json>: prints what gh prints for that answer, and ends the call
+    if [ -z "$jqf" ]; then printf '%s\n' "$1"; exit 0; fi
+    printf '%s\n' "$1" | jq -r "$jqf" 2>"$FAKE/filter.err" ||
+      { echo "gh: the filter failed on the answer: $(head -c 200 "$FAKE/filter.err" | tr '\n' ' ')" >&2; exit 1; }
+    exit 0
+  }
+  # A fixture's time is epoch seconds; anything else is passed on as the text GitHub would have sent.
+  ISO='def iso: if test("^[0-9]+$") then (tonumber | todate) else . end; '
+  # commit_json <sha> <epoch> <parents...>: a commit as GitHub's git commits API gives it. Its
+  # committer and signature are "<name>|<email>|<verified>" from committer.<sha> when a case wrote
+  # one; else GitHub's own for a sha listed in github_made, and an unsigned one made on a Mac.
+  commit_json() {
+    local c="$1" at="$2" who="A Builder|builder@example.com|false"
+    shift 2
+    grep -q -x -F -- "$c" "$FAKE/github_made" 2>/dev/null && who="GitHub|noreply@github.com|true"
+    [ -e "$FAKE/committer.$c" ] && who="$(cat "$FAKE/committer.$c")"
+    jq -n "$ISO"'($who | split("|")) as $w | {sha: $sha, committer: {name: $w[0], email: $w[1], date: ($at | iso)}, author: {name: "A Builder", email: "builder@example.com", date: ($at | iso)}, verification: {verified: ($w[2] == "true"), reason: (if $w[2] == "true" then "valid" else "unsigned" end)}, parents: ($ARGS.positional | map({sha: .})), message: "x"}' \
+      --arg sha "$c" --arg at "$at" --arg who "$who" --args "$@"
+  }
   case "$path" in
     repos/*/branches\?*)
       [ -e "$FAKE/fail_branches" ] && { echo "gh: HTTP 502 simulated" >&2; exit 1; }
       cat "$FAKE/branches" 2>/dev/null
       exit 0 ;;
     repos/*/activity\?*)
-      # A branch's pushes, one a line as "<epoch> <kind> <before> <after>", from "<branch> <epoch>
-      # [<kind> <before> <after>]" lines in pushes, or nothing when none is recorded for the
-      # branch. A line that names no kind is a plain push of commits no case names.
+      # A branch's pushes as GitHub's API gives them: the recorded answer raw_activity.json when a
+      # case wrote one, else an entry for each "<branch> <epoch> [<kind> <before> <after>]" line
+      # in pushes. A line that names no kind is a plain push of commits no case names.
       [ -e "$FAKE/fail_activity" ] && { echo "gh: HTTP 502 simulated" >&2; exit 1; }
       b="${path#*ref=refs/heads/}"; b="${b%%&*}"
-      awk -v b="$b" '$1 == b { print $2, ($3 == "" ? "push" : $3), ($4 == "" ? "b0b0" : $4), ($5 == "" ? "a0a0" : $5) }' "$FAKE/pushes" 2>/dev/null
-      exit 0 ;;
+      [ -e "$FAKE/raw_activity.json" ] && filtered "$(cat "$FAKE/raw_activity.json")"
+      filtered "$(awk -v b="$b" '$1 == b { print $2, ($3 == "" ? "push" : $3), ($4 == "" ? "b0b0" : $4), ($5 == "" ? "a0a0" : $5) }' "$FAKE/pushes" 2>/dev/null |
+        jq -R -n "$ISO"'[inputs | select(length > 0) | split(" ") | {ref: "refs/heads/x", activity_type: .[1], timestamp: (.[0] | iso), before: .[2], after: .[3]}]')" ;;
     repos/*/branches/*)
-      # One branch's newest commit as "<sha> <epoch> <parents>", from "<branch> <epoch> [<sha>
-      # <parents...>]" lines in commits. A line that names no sha is a commit with one parent.
+      # One branch as GitHub's API gives it: the recorded answer raw_branch.json when a case wrote
+      # one, else its newest commit from a "<branch> <epoch> [<sha> <parents...>]" line in
+      # commits. A line that names no sha is a commit with one parent.
       [ -e "$FAKE/fail_branch" ] && { echo "gh: HTTP 502 simulated" >&2; exit 1; }
       b="${path#repos/*/*/branches/}"
-      awk -v b="$b" '$1 == b { if ($3 == "") print "c0c0", $2, "d0d0"; else { out = $3 " " $2; for (i = 4; i <= NF; i++) out = out " " $i; print out }; f = 1 } END { exit !f }' "$FAKE/commits" 2>/dev/null ||
-        { echo "gh: Branch not found (HTTP 404)" >&2; exit 1; }
-      exit 0 ;;
+      [ -e "$FAKE/raw_branch.json" ] && filtered "$(cat "$FAKE/raw_branch.json")"
+      line="$(awk -v b="$b" '$1 == b { print; exit }' "$FAKE/commits" 2>/dev/null)"
+      [ -n "$line" ] || { echo "gh: Branch not found (HTTP 404)" >&2; exit 1; }
+      read -r _ at c parents <<<"$line"
+      [ -n "$c" ] || { c=c0c0; parents=d0d0; }
+      # shellcheck disable=SC2086
+      filtered "$(commit_json "$c" "$at" $parents | jq --arg b "$b" '{name: $b, commit: {sha, parents, commit: {committer, verification, message: "x"}, committer: {login: "someone"}}}')" ;;
     repos/*/git/commits/*)
-      # One commit by its sha as "<sha> <epoch> <parents>", from the file commit.<sha>, which holds
-      # "<epoch> <parents...>".
+      # One commit by its sha as GitHub's API gives it: the recorded answer raw_commit.<sha>.json
+      # when a case wrote one, else from the file commit.<sha>, which holds "<epoch> <parents...>".
       [ -e "$FAKE/fail_commit" ] && { echo "gh: HTTP 502 simulated" >&2; exit 1; }
       c="${path##*/}"
+      [ -e "$FAKE/raw_commit.$c.json" ] && filtered "$(cat "$FAKE/raw_commit.$c.json")"
       [ -e "$FAKE/commit.$c" ] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
-      echo "$c $(cat "$FAKE/commit.$c")"
-      exit 0 ;;
+      read -r at parents <"$FAKE/commit.$c"
+      # shellcheck disable=SC2086
+      filtered "$(commit_json "$c" "$at" $parents)" ;;
     repos/*/compare/HEAD...*)
-      # How many commits a commit has that the default branch lacks: 0 for a sha listed in
-      # in_base, 3 for any other.
+      # A commit against the default branch as GitHub's API gives it: the recorded answer
+      # raw_compare.<sha>.json when a case wrote one, else ahead by none for a sha listed in
+      # in_base and ahead by 3 for any other.
       [ -e "$FAKE/fail_compare" ] && { echo "gh: HTTP 502 simulated" >&2; exit 1; }
       c="${path##*...}"
-      if grep -q -x -F -- "$c" "$FAKE/in_base" 2>/dev/null; then echo 0; else echo 3; fi
-      exit 0 ;;
-    repos/*/compare/*)
-      # What a commit changes against another, as the script's filter prints it: the file
-      # change.<head> when a case wrote one, and one same answer for every other head, so a merge
-      # no case wrote a change for left its branch's own change as it was.
-      [ -e "$FAKE/fail_compare" ] && { echo "gh: HTTP 502 simulated" >&2; exit 1; }
-      [ -e "$FAKE/fail_change" ] && { echo "gh: HTTP 502 simulated" >&2; exit 1; }
-      c="${path##*...}"
-      if [ -e "$FAKE/change.$c" ]; then cat "$FAKE/change.$c"; else echo '[{"f":"a.sh","s":"modified","pf":"","p":["+new","-old"]}]'; fi
-      exit 0 ;;
+      [ -e "$FAKE/raw_compare.$c.json" ] && filtered "$(cat "$FAKE/raw_compare.$c.json")"
+      if grep -q -x -F -- "$c" "$FAKE/in_base" 2>/dev/null; then
+        filtered '{"status": "behind", "ahead_by": 0, "behind_by": 7, "total_commits": 0}'
+      fi
+      filtered '{"status": "ahead", "ahead_by": 3, "behind_by": 0, "total_commits": 3}' ;;
     repos/*/issues/comments/*)
       # One comment, by id: the bodies are the posted.<n> files this stand in wrote and any
       # comment.<id> file a case wrote. A PATCH rewrites that file and passes the edited body's
@@ -2221,22 +2248,23 @@ new_case
 run claim "$REPO" 4515 "$MINE"
 lacks "#4515 a reach line naming another session gives the claim no ref" "[$REF]" "$out"
 
-# ---- 21. a merge that only brought the default branch in is not the branch's own work (claude-config#5110) ----
-# On 2026-12-13 the merge helper merged main into the branch of a claim that lapsed on Dec 7 and
-# pushed it, and the take over that branch's fix needed was refused for the next 24 hours: the push
-# and the merge commit were read as work on the branch. The take over and the age on a hold line
+# ---- 21. GitHub's update of a branch from the default branch is not the branch's own work (claude-config#5110) ----
+# On 2026-12-13 the merge helper had GitHub merge main into the branch of a claim that lapsed on
+# Dec 7, and the take over that branch's fix needed was refused for the next 24 hours: the merge
+# commit and its push were read as work on the branch. The take over and the age on a hold line
 # read one thing now, the branch's last own work: its newest commit that is not such a merge, and
-# its latest push that added more than such merges.
+# its latest push that added more than such merges. Only a merge GitHub itself committed is passed
+# over (Dan, 2026-12-13, "Only GitHub's merges"): one made on a Mac counts as work, clean or not.
 OWN=c1c1; MERGE=e1e1; BASE=d1d1
-SAME_CHANGE='[{"f":"a.sh","s":"modified","pf":"","p":["+new","-old"]}]'
-RESOLVED_CHANGE='[{"f":"a.sh","s":"modified","pf":"","p":["+resolved by hand","-old"]}]'
 # updated_branch <branch> <merge age> <own commit age> [<what the push stood on>]: the branch's
-# newest commit is a merge of the default branch's commit BASE over its own commit OWN, pushed
-# when it was made on top of what was there (OWN unless named), which the branch was created at.
+# newest commit is GitHub's merge of the default branch's commit BASE over its own commit OWN,
+# pushed when it was made on top of what was there (OWN unless named), which the branch was
+# created at.
 updated_branch() {
   local before="${4:-$OWN}"
   echo "$1 $((NOW - $2)) $MERGE $OWN $BASE" >"$FAKE/commits"
   echo "$((NOW - $3)) c0c0" >"$FAKE/commit.$OWN"
+  echo "$MERGE" >"$FAKE/github_made"
   echo "$BASE" >"$FAKE/in_base"
   {
     echo "$1 $((NOW - $2)) push $before $MERGE"
@@ -2248,50 +2276,99 @@ updated_4036() { # updated_4036 <merge age> <own commit age> [<what the push sto
   updated_branch "$LAPSED" "$@"
 }
 calls_to() { grep -c -- "$1" "$FAKE/calls" || true; } # calls_to <pattern>: how many gh calls match
+UPDATE_WORDS="GitHub's update of the branch from the default branch"
 
-# 21a. The case of the day: the newest commit and the newest push are the merge, made 30 minutes
-# ago over an own commit 5 days old. The claim is taken over, and every comment says what was left out.
+# 21a. The newest commit and the newest push are GitHub's merge, made 30 minutes ago over an own
+# commit 5 days old. The claim is taken over, and every comment says what was left out.
 updated_4036 1800 $((5 * 86400))
 run takeover "$REPO" 4036 "$LAPSED" "$WHY"
-is "#5110 the newest commit and push are a merge of the default branch over an old own commit: exit 0" 0 "$code"
-has "#5110 the newest commit and push are a merge of the default branch over an old own commit: taken over" "TAKEN OVER:" "$out"
-has "#5110 the take over says which push and commit it left out" "no push or commit in that time, other than a merge that only brought the default branch in" "$out"
+is "#5110 the newest commit and push are GitHub's merge of the default branch over an old own commit: exit 0" 0 "$code"
+has "#5110 the newest commit and push are GitHub's merge of the default branch over an old own commit: taken over" "TAKEN OVER:" "$out"
+has "#5110 the take over says which push and commit it left out" "no push or commit in that time, other than $UPDATE_WORDS" "$out"
 is "#5110 the take over of an updated branch: one comment on the issue" 1 "$(posted_count)"
-has "#5110 the take over's comment says which push it left out" "no push in that time, other than a merge that only brought the default branch in" "$(cat "$FAKE/posted.1" 2>/dev/null)"
-has "#5110 the take over's note on the pull request says which push it left out" "no push in that time, other than a merge that only brought the default branch in" "$(cat "$FAKE/pr_posted.1" 2>/dev/null)"
+has "#5110 the take over's comment says which push it left out" "no push in that time, other than $UPDATE_WORDS" "$(cat "$FAKE/posted.1" 2>/dev/null)"
+has "#5110 the take over's note on the pull request says which push it left out" "no push in that time, other than $UPDATE_WORDS" "$(cat "$FAKE/pr_posted.1" 2>/dev/null)"
 # A branch with no such merge is described as it always was.
 staged_4036 "$(theirs $((25 * 3600)) claim "$LAPSED")"
 run takeover "$REPO" 4036 "$LAPSED" "$WHY"
-lacks "#5110 a take over that left nothing out never says it did" "other than a merge" "$out$(cat "$FAKE/posted.1" "$FAKE/pr_posted.1" 2>/dev/null)"
+lacks "#5110 a take over that left nothing out never says it did" "other than" "$out$(cat "$FAKE/posted.1" "$FAKE/pr_posted.1" 2>/dev/null)"
+
+# The day's own case, from what GitHub's API answered about it (recorded 2026-12-13, cut down to the
+# fields read and a few beside them, the own commit's committer replaced): the branch of #4597,
+# whose newest commit 9b0ed1366 is GitHub's merge of main, pushed at 6:46 PM ET on Dec 13, over
+# the own commit 95a143316 of Dec 8.
+RECORDED="$DIR/fixtures/own-work"
+LIVE=fix/4597-wrapper-forms-every-gate
+LIVE_NOW=1797209174 # an hour after that merge
+live_4597() { # the claim on #4597 as it stood: posted on Dec 7, never renewed, its pull request open
+  new_case
+  echo "$((LIVE_NOW - 6 * 86400)) <!-- orchestrate-claim branch=$LIVE host=$THIS_MAC,session=$OSID -->" >"$FAKE/markers"
+  pr_row 4668 "$LIVE" "Read every wrapper form at every gate" "Closes #4597" >"$FAKE/prs"
+  printf 'main\n%s\n' "$LIVE" >"$FAKE/branches"
+  cp "$RECORDED/branch.json" "$FAKE/raw_branch.json"
+  cp "$RECORDED/commit-under-the-merge.json" "$FAKE/raw_commit.95a143316efd2e635752d3798cc76540d222e095.json"
+  cp "$RECORDED/compare-merged-commit.json" "$FAKE/raw_compare.86c9a1f607a229d40e0b4bdef11809a4b180c29d.json"
+  cp "$RECORDED/activity.json" "$FAKE/raw_activity.json"
+}
+live_4597
+NOW_OVERRIDE="$LIVE_NOW" run takeover "$REPO" 4597 "$LIVE" "$WHY"
+is "#5110 the branch of #4597 as GitHub recorded it, an hour after its merge of main: exit 0" 0 "$code"
+has "#5110 the branch of #4597 as GitHub recorded it, an hour after its merge of main: taken over" "TAKEN OVER:" "$out"
+has "#5110 the branch of #4597 as GitHub recorded it: says what it left out" "other than $UPDATE_WORDS" "$out"
+# The same answers with that merge committed on a Mac: it is work, an hour old.
+live_4597
+jq '.commit.commit.committer.name = "A Builder" | .commit.commit.committer.email = "builder@example.com" | .commit.commit.verification = {verified: false, reason: "unsigned"}' \
+  "$RECORDED/branch.json" >"$FAKE/raw_branch.json"
+NOW_OVERRIDE="$LIVE_NOW" run takeover "$REPO" 4597 "$LIVE" "$WHY"
+is "#5110 the branch of #4597 had its merge of main been made on a Mac: exit 1" 1 "$code"
+has "#5110 the branch of #4597 had its merge of main been made on a Mac: the merge is the last commit" "its last commit 60 minutes ago" "$out"
+has "#5110 the branch of #4597 had its merge of main been made on a Mac: its push counts" "its last push 60 minutes ago" "$out"
+# On a hold line the recorded branch gives the own commit's age.
+new_case
+echo "$LIVE" >"$FAKE/branches"
+cp "$RECORDED/branch.json" "$FAKE/raw_branch.json"
+cp "$RECORDED/commit-under-the-merge.json" "$FAKE/raw_commit.95a143316efd2e635752d3798cc76540d222e095.json"
+cp "$RECORDED/compare-merged-commit.json" "$FAKE/raw_compare.86c9a1f607a229d40e0b4bdef11809a4b180c29d.json"
+NOW_OVERRIDE="$LIVE_NOW" run check "$REPO" 4597 fix/4597-another-try
+has "#5110 the branch of #4597 as GitHub recorded it, on a hold line: the own commit's age and the merge's" \
+  "remote branch: $LIVE, last commit 5 days ago ($UPDATE_WORDS, 60 minutes ago, is not counted)" "$out"
+
 # Two such merges, one on the other, each pushed alone, and then both in one push.
 two_merges_4036() { # two_merges_4036 <what the newest push stood on>
   updated_4036 $((3 * 3600)) $((5 * 86400))
   echo "$LAPSED $((NOW - 600)) e2e2 $MERGE d2d2" >"$FAKE/commits"
   echo "$((NOW - 3 * 3600)) $OWN $BASE" >"$FAKE/commit.$MERGE"
+  echo "e2e2" >>"$FAKE/github_made"
   echo "d2d2" >>"$FAKE/in_base"
   echo "$LAPSED $((NOW - 600)) push $1 e2e2" >>"$FAKE/pushes"
 }
 two_merges_4036 "$MERGE"
 run takeover "$REPO" 4036 "$LAPSED" "$WHY"
-is "#5110 two merges of the default branch, each pushed alone, over an old own commit: exit 0" 0 "$code"
+is "#5110 two of GitHub's merges of the default branch, each pushed alone, over an old own commit: exit 0" 0 "$code"
 two_merges_4036 "$OWN"
 run takeover "$REPO" 4036 "$LAPSED" "$WHY"
-is "#5110 a push that added two merges of the default branch and nothing else: exit 0" 0 "$code"
+is "#5110 a push that added two of GitHub's merges of the default branch and nothing else: exit 0" 0 "$code"
 # The same two merges over an own commit made 3 hours ago: the commit under both is read.
 two_merges_4036 "$MERGE"
 echo "$((NOW - 3 * 3600)) c0c0" >"$FAKE/commit.$OWN"
 run takeover "$REPO" 4036 "$LAPSED" "$WHY"
-is "#5110 two merges of the default branch over an own commit 3 hours ago: exit 1" 1 "$code"
-has "#5110 two merges of the default branch over an own commit 3 hours ago: names the own commit" "its last commit 3 hours ago" "$out"
+is "#5110 two of GitHub's merges over an own commit 3 hours ago: exit 1" 1 "$code"
+has "#5110 two of GitHub's merges over an own commit 3 hours ago: names the own commit" "its last commit 3 hours ago" "$out"
+# GitHub's merge over a merge of the default branch made on a Mac 3 hours ago: the walk stops there.
+two_merges_4036 "$MERGE"
+echo "e2e2" >"$FAKE/github_made"
+run takeover "$REPO" 4036 "$LAPSED" "$WHY"
+is "#5110 GitHub's merge over a merge made on a Mac 3 hours ago: exit 1" 1 "$code"
+has "#5110 GitHub's merge over a merge made on a Mac 3 hours ago: the Mac's merge is the last commit" "its last commit 3 hours ago" "$out"
 
 # 21b. Own work inside the window still refuses, under a merge or not.
 updated_4036 1800 $((3 * 3600)) c0c0
 run takeover "$REPO" 4036 "$LAPSED" "$WHY"
-is "#5110 an own commit 3 hours ago under the merge: exit 1" 1 "$code"
-has "#5110 an own commit 3 hours ago under the merge: not taken over" "TAKE OVER REFUSED:" "$out"
-has "#5110 an own commit 3 hours ago under the merge: the commit it names is the own one" "its last commit 3 hours ago" "$out"
-has "#5110 an own commit 3 hours ago under the merge: the push that carried it counts" "its last push 30 minutes ago" "$out"
-is "#5110 an own commit 3 hours ago under the merge: nothing posted" 0 "$(posted_count)"
+is "#5110 an own commit 3 hours ago under GitHub's merge: exit 1" 1 "$code"
+has "#5110 an own commit 3 hours ago under GitHub's merge: not taken over" "TAKE OVER REFUSED:" "$out"
+has "#5110 an own commit 3 hours ago under GitHub's merge: the commit it names is the own one" "its last commit 3 hours ago" "$out"
+has "#5110 an own commit 3 hours ago under GitHub's merge: the push that carried it counts" "its last push 30 minutes ago" "$out"
+is "#5110 an own commit 3 hours ago under GitHub's merge: nothing posted" 0 "$(posted_count)"
 # An own commit made days ago and first pushed with the merge: the push added more than the merge.
 updated_4036 1800 $((5 * 86400)) c0c0
 run takeover "$REPO" 4036 "$LAPSED" "$WHY"
@@ -2312,44 +2389,52 @@ updated_4036 1800 $((5 * 86400))
 echo "$LAPSED $((NOW - 1800)) branch_creation 0000 $MERGE" >"$FAKE/pushes"
 run takeover "$REPO" 4036 "$LAPSED" "$WHY"
 is "#5110 a branch created 30 minutes ago at the merge: exit 1" 1 "$code"
-
-# 21c. A merge that did more than bring the default branch in is work.
-# It carried a resolution: the branch's own change reads differently after it.
+# What GitHub records on a branch that is not a push (a pull request merged into it) is not one.
 updated_4036 1800 $((5 * 86400))
-echo "$RESOLVED_CHANGE" >"$FAKE/change.$MERGE"
+echo "$LAPSED $((NOW - 900)) pr_merge $MERGE $MERGE" >>"$FAKE/pushes"
 run takeover "$REPO" 4036 "$LAPSED" "$WHY"
-is "#5110 a merge of the default branch that carried a resolution: exit 1" 1 "$code"
-has "#5110 a merge of the default branch that carried a resolution: not taken over" "TAKE OVER REFUSED:" "$out"
-has "#5110 a merge of the default branch that carried a resolution: the merge is the last commit" "its last commit 30 minutes ago" "$out"
-has "#5110 a merge of the default branch that carried a resolution: its push counts" "its last push 30 minutes ago" "$out"
-is "#5110 a merge of the default branch that carried a resolution: nothing posted" 0 "$(posted_count)"
-# What it merged in is not in the default branch: another branch's work.
+is "#5110 an entry in the branch's record that is no push, 15 minutes ago: exit 0" 0 "$code"
+
+# 21c. Every other merge is the branch's work.
+# A merge of the default branch made on a Mac, clean or not, and it costs no read to say so.
+updated_4036 1800 $((5 * 86400))
+: >"$FAKE/github_made"
+run takeover "$REPO" 4036 "$LAPSED" "$WHY"
+is "#5110 a merge of the default branch made on a Mac: exit 1" 1 "$code"
+has "#5110 a merge of the default branch made on a Mac: not taken over" "TAKE OVER REFUSED:" "$out"
+has "#5110 a merge of the default branch made on a Mac: the merge is the last commit" "its last commit 30 minutes ago" "$out"
+has "#5110 a merge of the default branch made on a Mac: its push counts" "its last push 30 minutes ago" "$out"
+is "#5110 a merge of the default branch made on a Mac: nothing posted" 0 "$(posted_count)"
+is "#5110 a merge of the default branch made on a Mac: no read past the branch's newest commit" "0 0" "$(calls_to '/compare/') $(calls_to '/git/commits/')"
+# A committer that only says it is GitHub: each of the name, the address and the signature is needed.
+for who in "GitHub|noreply@github.com|false" "GitHub|builder@example.com|true" "A Builder|noreply@github.com|true" "A Builder|builder@example.com|true"; do
+  updated_4036 1800 $((5 * 86400))
+  echo "$who" >"$FAKE/committer.$MERGE"
+  run takeover "$REPO" 4036 "$LAPSED" "$WHY"
+  is "#5110 a merge whose committer, address and signature are $who: exit 1" 1 "$code"
+  has "#5110 a merge whose committer, address and signature are $who: the merge is the last commit" "its last commit 30 minutes ago" "$out"
+done
+# What GitHub merged in is not in the default branch: another branch's work, a pull request merged into this one.
 updated_4036 1800 $((5 * 86400))
 : >"$FAKE/in_base"
 run takeover "$REPO" 4036 "$LAPSED" "$WHY"
-is "#5110 a merge of a commit the default branch does not hold: exit 1" 1 "$code"
-has "#5110 a merge of a commit the default branch does not hold: the merge is the last commit" "its last commit 30 minutes ago" "$out"
+is "#5110 GitHub's merge of a commit the default branch does not hold: exit 1" 1 "$code"
+has "#5110 GitHub's merge of a commit the default branch does not hold: the merge is the last commit" "its last commit 30 minutes ago" "$out"
 # It has three parents.
 updated_4036 1800 $((5 * 86400))
 echo "$LAPSED $((NOW - 1800)) $MERGE $OWN $BASE f1f1" >"$FAKE/commits"
 run takeover "$REPO" 4036 "$LAPSED" "$WHY"
 is "#5110 a merge with three parents: exit 1" 1 "$code"
-# GitHub lists no more than 300 changed files, so past that the two readings cannot be compared.
-updated_4036 1800 $((5 * 86400))
-echo "TOO MANY FILES" >"$FAKE/change.$MERGE"
-echo "TOO MANY FILES" >"$FAKE/change.$OWN"
-run takeover "$REPO" 4036 "$LAPSED" "$WHY"
-is "#5110 a merge whose change lists as many files as GitHub returns: exit 1" 1 "$code"
-has "#5110 a merge whose change lists as many files as GitHub returns: the merge is the last commit" "its last commit 30 minutes ago" "$out"
 # No more than 10 merges are passed over: the eleventh from the head counts as the branch's work.
-stacked_4036() { # stacked_4036 <merges>: that many merges of the default branch, one on the other, 30 minutes old
+stacked_4036() { # stacked_4036 <merges>: that many of GitHub's merges of the default branch, one on the other, 30 minutes old
   local i below
   staged_4036 "$(theirs $((25 * 3600)) claim "$LAPSED")"
-  : >"$FAKE/in_base"
+  : >"$FAKE/in_base"; : >"$FAKE/github_made"
   below="$OWN"
   for i in $(seq 1 "$1"); do
     echo "$((NOW - 1800)) $below ba$i" >"$FAKE/commit.ee$i"
     echo "ba$i" >>"$FAKE/in_base"
+    echo "ee$i" >>"$FAKE/github_made"
     below="ee$i"
   done
   echo "$LAPSED $((NOW - 1800)) ee$1 $(cut -d ' ' -f 2- "$FAKE/commit.ee$1")" >"$FAKE/commits"
@@ -2361,11 +2446,11 @@ stacked_4036() { # stacked_4036 <merges>: that many merges of the default branch
 }
 stacked_4036 10
 run takeover "$REPO" 4036 "$LAPSED" "$WHY"
-is "#5110 ten merges of the default branch over an old own commit: exit 0" 0 "$code"
+is "#5110 ten of GitHub's merges of the default branch over an old own commit: exit 0" 0 "$code"
 stacked_4036 11
 run takeover "$REPO" 4036 "$LAPSED" "$WHY"
-is "#5110 eleven merges of the default branch over an old own commit: exit 1" 1 "$code"
-has "#5110 eleven merges of the default branch over an old own commit: the eleventh is the last commit" "its last commit 30 minutes ago" "$out"
+is "#5110 eleven of GitHub's merges of the default branch over an old own commit: exit 1" 1 "$code"
+has "#5110 eleven of GitHub's merges of the default branch over an old own commit: the eleventh is the last commit" "its last commit 30 minutes ago" "$out"
 
 # 21d. A read that fails is no answer: nothing is taken over.
 updated_4036 1800 $((5 * 86400))
@@ -2374,11 +2459,6 @@ run takeover "$REPO" 4036 "$LAPSED" "$WHY"
 is "#5110 whether the merged commit is in the default branch cannot be read: exit 2" 2 "$code"
 has "#5110 whether the merged commit is in the default branch cannot be read: says it could not take over" "COULD NOT TAKE OVER" "$out"
 is "#5110 whether the merged commit is in the default branch cannot be read: nothing posted" 0 "$(posted_count)"
-updated_4036 1800 $((5 * 86400))
-: >"$FAKE/fail_change"
-run takeover "$REPO" 4036 "$LAPSED" "$WHY"
-is "#5110 what the merge changed cannot be read: exit 2" 2 "$code"
-is "#5110 what the merge changed cannot be read: nothing posted" 0 "$(posted_count)"
 # The commit under the merge is not found, which is not the branch being gone.
 updated_4036 1800 $((5 * 86400))
 rm -f "$FAKE/commit.$OWN"
@@ -2390,6 +2470,7 @@ updated_4036 1800 $((5 * 86400))
 echo "soon c0c0" >"$FAKE/commit.$OWN"
 run takeover "$REPO" 4036 "$LAPSED" "$WHY"
 is "#5110 the commit under the merge has no time: exit 2" 2 "$code"
+is "#5110 the commit under the merge has no time: nothing posted" 0 "$(posted_count)"
 staged_4036 "$(theirs $((25 * 3600)) claim "$LAPSED")"
 : >"$FAKE/fail_branch"
 run takeover "$REPO" 4036 "$LAPSED" "$WHY"
@@ -2400,36 +2481,47 @@ echo "$LAPSED sometime push $OWN $MERGE" >"$FAKE/pushes"
 run takeover "$REPO" 4036 "$LAPSED" "$WHY"
 is "#5110 a push with no time: exit 2" 2 "$code"
 has "#5110 a push with no time: says it could not take over" "COULD NOT TAKE OVER" "$out"
+is "#5110 a push with no time: nothing posted" 0 "$(posted_count)"
 
 # 21e. The age on a hold line is the own commit's, and it says what it left out.
 new_case
 echo "fix/3317-left-behind" >"$FAKE/branches"
 updated_branch fix/3317-left-behind 1800 $((5 * 86400))
 run check "$REPO" 3317 "$MINE"
-is "#5110 a held branch whose newest commit is a merge of the default branch: exit 1" 1 "$code"
-has "#5110 a held branch whose newest commit is a merge of the default branch: the age is the own commit's" \
-  "remote branch: fix/3317-left-behind, last commit 5 days ago (a merge that only brought the default branch in, 30 minutes ago, is not counted)" "$out"
-is "#5110 a held branch whose newest commit is such a merge: three more reads for the merge" 3 "$(calls_to '/compare/')"
+is "#5110 a held branch whose newest commit is GitHub's merge of the default branch: exit 1" 1 "$code"
+has "#5110 a held branch whose newest commit is GitHub's merge of the default branch: the age is the own commit's" \
+  "remote branch: fix/3317-left-behind, last commit 5 days ago ($UPDATE_WORDS, 30 minutes ago, is not counted)" "$out"
+is "#5110 a held branch whose newest commit is such a merge: one more read for what it merged in" 1 "$(calls_to '/compare/')"
 is "#5110 a held branch whose newest commit is such a merge: one more read for the commit under it" 1 "$(calls_to '/git/commits/')"
 new_case
 printf '4100\tfix/steps-pane\tFix the pane\tCloses #3317\n' >"$FAKE/prs"
 updated_branch fix/steps-pane 1800 $((5 * 86400))
 run check "$REPO" 3317 "$MINE"
-has "#5110 a held pull request whose newest commit is a merge of the default branch: the age is the own commit's" \
-  "pull request: #4100 (fix/steps-pane) Fix the pane, last commit 5 days ago (a merge that only brought the default branch in, 30 minutes ago, is not counted)" "$out"
-# A merge that carried a resolution is the last commit, and nothing is said to be left out.
+has "#5110 a held pull request whose newest commit is GitHub's merge of the default branch: the age is the own commit's" \
+  "pull request: #4100 (fix/steps-pane) Fix the pane, last commit 5 days ago ($UPDATE_WORDS, 30 minutes ago, is not counted)" "$out"
+# A pull request and its own branch both hold, on two lines: the branch is read once for the two.
+new_case
+printf '4100\tfix/3317-left-behind\tFix the pane\tCloses #3317\n' >"$FAKE/prs"
+echo "fix/3317-left-behind" >"$FAKE/branches"
+updated_branch fix/3317-left-behind 1800 $((5 * 86400))
+run check "$REPO" 3317 "$MINE"
+has "#5110 a pull request and its branch both hold: the pull request's line gives the age" "pull request: #4100 (fix/3317-left-behind) Fix the pane, last commit 5 days ago ($UPDATE_WORDS" "$out"
+has "#5110 a pull request and its branch both hold: the branch's line gives the age" "remote branch: fix/3317-left-behind, last commit 5 days ago ($UPDATE_WORDS" "$out"
+is "#5110 a pull request and its branch both hold: the branch's newest commit is read once" 1 "$(calls_to '/branches/fix/3317-left-behind')"
+is "#5110 a pull request and its branch both hold: what it merged in and the commit under it are read once" "1 1" "$(calls_to '/compare/') $(calls_to '/git/commits/')"
+# A merge made on a Mac is the last commit, and nothing is said to be left out.
 new_case
 echo "fix/3317-left-behind" >"$FAKE/branches"
 updated_branch fix/3317-left-behind 1800 $((5 * 86400))
-echo "$RESOLVED_CHANGE" >"$FAKE/change.$MERGE"
+: >"$FAKE/github_made"
 run check "$REPO" 3317 "$MINE"
-has "#5110 a held branch whose newest commit is a merge that carried a resolution: the age is the merge's" "remote branch: fix/3317-left-behind, last commit 30 minutes ago" "$out"
-lacks "#5110 a held branch whose newest commit is a merge that carried a resolution: nothing left out" "is not counted" "$out"
+has "#5110 a held branch whose newest commit is a merge made on a Mac: the age is the merge's" "remote branch: fix/3317-left-behind, last commit 30 minutes ago" "$out"
+lacks "#5110 a held branch whose newest commit is a merge made on a Mac: nothing left out" "is not counted" "$out"
 # The merge cannot be judged: still held, and the time is unknown, never the merge's or the own commit's.
 new_case
 echo "fix/3317-left-behind" >"$FAKE/branches"
 updated_branch fix/3317-left-behind 1800 $((5 * 86400))
-: >"$FAKE/fail_change"
+: >"$FAKE/fail_compare"
 run check "$REPO" 3317 "$MINE"
 is "#5110 a held branch whose merge cannot be judged: still exit 1" 1 "$code"
 has "#5110 a held branch whose merge cannot be judged: says the time is unknown" "last commit time could not be read (gh: HTTP 502 simulated" "$out"
