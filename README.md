@@ -6094,7 +6094,8 @@ in, which come from the base moving. Such a merge is known by its headline: git'
 branch 'main' into`, `Merge remote-tracking branch 'origin/main'`), one naming a remote's copy
 (`Merge origin/main into`) and, since #5136, the two a session writes by hand (`Merge main into`
 and `Merge main, with`), which had counted #4912's plain base merge as a push of its own. A commit
-made before the opening and pushed after it is not seen. The issue's own baseline (26%, 41 minutes, measured over 2026-11-26 to 2026-12-03) came from a count over session records whose
+made before the opening and pushed after it is not seen. The issue's own baseline (26%,
+41 minutes, measured over 2026-11-26 to 2026-12-03) came from a count over session records whose
 script was not kept, so the figures are compared against the same tool run over the week before
 the change, not against those numbers.
 
@@ -6157,9 +6158,10 @@ beginning with how long the run has gone. The deadline, the beat and the poll ar
 (`PR_OPENING_CHECK_DEADLINE_SECONDS`, `PR_OPENING_CHECK_BEAT_SECONDS`,
 `PR_OPENING_CHECK_POLL_SECONDS`), chosen and not measured. At the deadline it stops everything it
 started and records no pass, and a run ended by a signal does the same and says `STOPPED` as its
-last line. The still running count is read from the runner's own progress lines. An empty listing, a runner that does not say every suite passed, and
-a suite that could not run or be measured are each a failure, never a pass. A second run of a head
-already going starts nothing, and a head already passed is not run again.
+last line. The still running count is read from the runner's own progress lines. An empty
+listing, a runner that does not say every suite passed, and a suite that could not run or be
+measured are each a failure, never a pass. A second run of a head already going starts nothing,
+and a head already passed is not run again.
 
 `review-before-pr-gate.sh` asks that record first (`verdict`), before either review, and only in a
 repository that has whole repository checks: one whose checkout holds
