@@ -13778,7 +13778,8 @@ shows them, so a passing text beside failing blocks is refused. Where a message 
 names the tab (a frame, for `make-settled.py`) and each rule it breaks, nothing is written and the
 tool exits 2. It refuses the same way a tab with no kind, an alert or reminder with no `"urgent"`, a
 tab with no message or one sent as blocks with no text (no word of blocks is drawn yet, #4343), a
-block the tool cannot read, a text sent with `"mrkdwn": false`, an alert key the spec does not list,
+block or a part of an attachment the tool cannot read, labels of buttons that act that take the
+wording past the checker's limit, a text sent with `"mrkdwn": false`, an alert key the spec does not list,
 a record that is missing or outside the project, and a checker that is not there or that ends as
 neither a pass nor a fail (a pass is exit 0 with the checker's own `OK:` line, never exit 0 alone). A
 tab carries one message: a second payload elsewhere in it (a reply, a list) is refused, and the tool

@@ -254,6 +254,12 @@ SLACK_WAIT_SETTING = "DESIGN_ROUNDS_SLACK_CHECK_SECONDS"
 # The fields of a payload that hold what Slack shows. A tab holding any of them outside its one
 # "message" carries a second message, which no run of the checker would read.
 SLACK_MESSAGE_FIELDS = ("text", "blocks", "attachments")
+# The parts of an attachment: the ones read as text Slack shows, the ones read by their own shape,
+# and the ones known to carry no words. A part outside all three is refused, never passed over.
+SLACK_ATTACHMENT_TEXTS = ("pretext", "author_name", "title", "text", "footer")
+SLACK_ATTACHMENT_OTHERS = ("fields", "blocks")
+SLACK_ATTACHMENT_WORDLESS = ("title_link", "color", "fallback", "image_url", "thumb_url", "author_link",
+                             "author_icon", "footer_icon", "ts", "mrkdwn_in")
 # Markup Slack reads in mrkdwn and shows as typed in a plain_text object.
 _PLAIN_MARKUP = re.compile(r"\*\S|<(?:https?:|mailto:|[@#!])|```")
 
@@ -293,9 +299,10 @@ def _slack_text_object(given, where):
     return given["text"]
 
 
-def _slack_element(given, where):
+def _slack_element(given, where, labels):
     """The words of a button or picture inside a block: the link a button opens, written as mrkdwn
-    writes one, and nothing for a button that acts or for a picture."""
+    writes one, and nothing for a picture. The label of a button that acts is no line of the
+    message, so it goes in labels, to be counted toward the wording."""
     kind = given.get("type") if isinstance(given, dict) else None
     if kind == "image":
         return ""
@@ -304,6 +311,7 @@ def _slack_element(given, where):
                       % (where, json.dumps(kind)))
     label = _slack_text_object(given.get("text"), "the label of " + where)
     if given.get("url") is None:
+        labels.append(label)
         return ""
     if not isinstance(given["url"], str) or not given["url"].strip():
         raise _Unread("%s opens the link %s, which is no address" % (where, json.dumps(given["url"])))
@@ -369,12 +377,13 @@ def _slack_rich_text(block, where):
     return "\n".join(line.strip("\n") for line in lines)
 
 
-def _slack_blocks_text(blocks, of):
+def _slack_blocks_text(blocks, of, labels=None):
     """The words of a list of blocks as Slack shows them, written as the mrkdwn the checker reads: a
-    header as a bold line, a button that opens a link as that link. A button that acts, a picture
-    and a divider hold no words of the message."""
+    header as a bold line, a button that opens a link as that link. A picture and a divider hold no
+    words. The label of each button that acts is added to labels, where a list is handed in."""
     if not isinstance(blocks, list):
         raise _Unread('the "blocks" of %s are no list' % of)
+    labels = [] if labels is None else labels
     lines = []
     for at, block in enumerate(blocks, 1):
         here = "block %d of %s" % (at, of)
@@ -389,13 +398,13 @@ def _slack_blocks_text(blocks, of):
                 lines.append(_slack_text_object(block["text"], "the text of " + here))
             lines += [_slack_text_object(field, "a field of " + here) for field in fields]
             if block.get("accessory") is not None:
-                lines.append(_slack_element(block["accessory"], "the accessory of " + here))
+                lines.append(_slack_element(block["accessory"], "the accessory of " + here, labels))
         elif kind in ("context", "actions"):
             elements = block.get("elements")
             if not isinstance(elements, list):
                 raise _Unread('%s has no list of "elements"' % here)
             if kind == "actions":
-                lines += [_slack_element(element, "an element of " + here) for element in elements]
+                lines += [_slack_element(element, "an element of " + here, labels) for element in elements]
             else:
                 lines.append(" ".join(_slack_text_object(element, "an element of " + here) for element in elements
                                       if not (isinstance(element, dict) and element.get("type") == "image")))
@@ -410,55 +419,74 @@ def _slack_blocks_text(blocks, of):
     return "\n".join(line for line in lines if line.strip())
 
 
-def _slack_attachments_text(attachments):
+def _slack_attachments_text(attachments, labels=None):
     """The words of a message's attachments as Slack shows them under it, as mrkdwn: each one's
-    blocks, or its older fields in the order Slack lays them out."""
+    older parts in the order Slack lays them out, then its blocks. Every part is either read, known
+    to carry no words, or refused: a part passed over would be drawn unjudged."""
     if not isinstance(attachments, list):
         raise _Unread('its "attachments" are no list')
+    labels = [] if labels is None else labels
     lines = []
     for at, given in enumerate(attachments, 1):
         here = "attachment %d of its message" % at
         if not isinstance(given, dict):
             raise _Unread("%s is %s, and an attachment is an object" % (here, json.dumps(given)))
-        for key in ("pretext", "title", "title_link", "text", "footer"):
-            if given.get(key) is not None and not isinstance(given[key], str):
-                raise _Unread('the "%s" of %s is %s, and it is text' % (key, here, json.dumps(given[key])))
         if given.get("actions") is not None:
             raise _Unread('%s carries "actions", the older buttons, which the tool does not read. Send its '
                           "buttons as blocks" % here)
-        fields = given.get("fields", [])
+        for key in given:
+            if key not in SLACK_ATTACHMENT_TEXTS + SLACK_ATTACHMENT_OTHERS + SLACK_ATTACHMENT_WORDLESS:
+                raise _Unread("%s carries %s, a part the tool does not read, so any words Slack shows from it "
+                              "would go unjudged. The parts it reads are %s"
+                              % (here, json.dumps(key), ", ".join(SLACK_ATTACHMENT_TEXTS + SLACK_ATTACHMENT_OTHERS)))
+        for key in SLACK_ATTACHMENT_TEXTS + ("title_link",):
+            if given.get(key) is not None and not isinstance(given[key], str):
+                raise _Unread('the "%s" of %s is %s, and it is text' % (key, here, json.dumps(given[key])))
+        fields = given.get("fields")
+        fields = [] if fields is None else fields
         if not isinstance(fields, list) or any(not isinstance(field, dict) for field in fields):
             raise _Unread('the "fields" of %s are no list of objects' % here)
-        lines.append(given.get("pretext") or "")
+        for field in fields:
+            for key, value in field.items():
+                if key not in ("title", "value", "short"):
+                    raise _Unread('a field of %s carries %s, a part the tool does not read. A field holds "title", '
+                                  '"value" and "short"' % (here, json.dumps(key)))
+                if key != "short" and value is not None and not isinstance(value, str):
+                    raise _Unread('the "%s" of a field of %s is %s, and it is text' % (key, here, json.dumps(value)))
+        lines += [given.get("pretext") or "", given.get("author_name") or ""]
         if given.get("title"):
             lines.append("<%s|%s>" % (given["title_link"].strip(), given["title"]) if given.get("title_link")
                          else "*%s*" % given["title"])
         lines.append(given.get("text") or "")
         for field in fields:
-            lines += ["*%s*" % field["title"] if isinstance(field.get("title"), str) and field["title"] else "",
-                      field["value"] if isinstance(field.get("value"), str) else ""]
+            lines += ["*%s*" % field["title"] if field.get("title") else "", field.get("value") or ""]
         if given.get("blocks") is not None:
-            lines.append(_slack_blocks_text(given["blocks"], here))
+            lines.append(_slack_blocks_text(given["blocks"], here, labels))
         lines.append(given.get("footer") or "")
     return "\n".join(line for line in lines if line.strip())
 
 
 def _slack_wordings(message):
-    """What Slack shows of one message, as [(where a rule is broken, the wording the checker reads)].
-    The text alone is the message where nothing else is sent. Blocks are shown in the channel in
-    place of the text, which Slack then shows in a notification, so both are judged; attachments are
-    shown under whichever the channel shows, and are judged with it."""
-    under = _slack_attachments_text(message["attachments"]) if message.get("attachments") is not None else ""
+    """What Slack shows of one message, as [(where a rule is broken, the wording the checker reads,
+    the labels of the buttons that act in it)]. The text alone is the message where nothing else is
+    sent. Blocks are shown in the channel in place of the text, which Slack then shows in a
+    notification, so both are judged; attachments are shown under whichever the channel shows, and
+    are judged with it."""
+    labels = []
+    under = (_slack_attachments_text(message["attachments"], labels)
+             if message.get("attachments") is not None else "")
     if message.get("blocks") is not None and message["blocks"] != []:
-        shown = _slack_blocks_text(message["blocks"], "its message")
+        inside = []
+        shown = _slack_blocks_text(message["blocks"], "its message", inside)
         if not shown.strip():
             raise _Unread("its blocks hold no words, so the channel would show none of the message")
-        return [("in its text, which Slack shows in a notification", message["text"]),
+        return [("in its text, which Slack shows in a notification", message["text"], []),
                 ("in its blocks%s, which Slack shows in the channel" % (" with its attachments" if under else ""),
-                 "\n".join(part for part in (shown, under) if part))]
-    if under:
-        return [("with its attachments, which Slack shows under it", message["text"] + "\n" + under)]
-    return [("", message["text"])]
+                 "\n".join(part for part in (shown, under) if part), inside + labels)]
+    if under or labels:
+        return [("with its attachments, which Slack shows under it",
+                 "\n".join(part for part in (message["text"], under) if part), labels)]
+    return [("", message["text"], [])]
 
 
 def _slack_second_message(given, at=None):
@@ -559,11 +587,33 @@ def _slack_said(variant, record, keys):
     return wrong
 
 
-def _slack_verdict(label, wording, variant, app, record, keys):
+def _slack_labels_over(label, passed, labels):
+    """The rule a passing wording still breaks once the labels of its buttons that act are counted
+    toward it, as a list of one or none. Slack shows each label, and the checker reads text that
+    holds no button, so the labels are added to the count its OK line gives and held to the limit
+    that line gives: the count and the limit stay the checker's own."""
+    if not labels:
+        return []
+    counted = re.fullmatch(r"OK: wording (\d+) of (\d+) characters", passed)
+    if not counted:
+        raise ChromeError("the slack-alerts checker passed %s in a line the tool cannot read a count from (%s), "
+                          "so the labels of its buttons could not be counted toward the wording, and nothing "
+                          "was written: %s" % (label, passed[:120], SLACK_CHECKER))
+    letters = sum(len(one) for one in labels)
+    total, limit = int(counted.group(1)) + letters + len(labels), int(counted.group(2))
+    if total <= limit:
+        return []
+    return ["wording-length: the wording is %d characters with the labels of its buttons that act (%d of them, %d "
+            "characters); the limit is %d (list, code block and link not counted)"
+            % (total, len(labels), letters, limit)]
+
+
+def _slack_verdict(label, wording, labels, variant, app, record, keys):
     """The checker's verdict on one wording of a tab's message: each rule it breaks as "rule: what was
     measured", none when it passes. A pass is exit 0 with the checker's own "OK:" line and no failure
     named; a fail is exit 1 with each rule named. A run that ends any other way raises, since no
-    message was judged by it."""
+    message was judged by it. labels are those of the wording's buttons that act, counted toward a
+    wording that passes."""
     command = [sys.executable, SLACK_CHECKER, "--kind=" + variant["kind"]]
     if variant.get("urgent") is True:
         command.append("--urgent")
@@ -583,8 +633,9 @@ def _slack_verdict(label, wording, variant, app, record, keys):
                           "nothing was written: %s" % (err.strerror or err, SLACK_CHECKER))
     printed = [line.strip() for line in ran.stdout.decode("utf-8", errors="replace").splitlines() if line.strip()]
     failures = [line[len("FAIL "):].strip() for line in printed if line.startswith("FAIL ")]
-    if ran.returncode == 0 and not failures and any(line.startswith("OK:") for line in printed):
-        return []
+    passed = [line for line in printed if line.startswith("OK:")]
+    if ran.returncode == 0 and not failures and passed:
+        return _slack_labels_over(label, passed[0], labels)
     if ran.returncode == 1 and failures:
         return failures
     errors = [line.strip() for line in ran.stderr.decode("utf-8", errors="replace").splitlines() if line.strip()]
@@ -609,8 +660,8 @@ def _slack_failures(label, variant, app, record, keys):
     except _Unread as err:
         return [str(err)]
     return [("%s: %s" % (where, failure)) if where else failure
-            for where, wording in wordings
-            for failure in _slack_verdict(label, wording, variant, app, record, keys)]
+            for where, wording, labels in wordings
+            for failure in _slack_verdict(label, wording, labels, variant, app, record, keys)]
 
 
 def slack_wording(spec, base, tabs, what):
@@ -631,8 +682,9 @@ def slack_wording(spec, base, tabs, what):
     project keeps one, in "record" (its path from the project's root), with every alert the project
     posts in "alertKeys". The checker is run on each wording of a tab's message Slack shows, with the
     name of the app the project records, which a message must not open with: the text, and the words
-    of its blocks and attachments where it has them (_slack_wordings). A tab carries one message: a
-    second payload anywhere else in it is refused, since nothing would judge it.
+    of its blocks and attachments where it has them (_slack_wordings), with the labels of its buttons
+    that act counted toward the wording (_slack_labels_over). A tab carries one message: a second
+    payload anywhere else in it is refused, since nothing would judge it.
 
     Raises ChromeError naming each tab that fails and every rule it breaks, and likewise where a tab
     does not say what its message is, a part of its message cannot be read, the checker is not

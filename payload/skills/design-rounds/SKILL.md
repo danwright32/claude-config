@@ -297,11 +297,16 @@ sent with blocks is judged twice, once on each, and the refusal says which one b
 blocks", "in its text"). Attachments are shown under the message and are judged with it. The tool
 reads the words of blocks as Slack shows them: a header as a bold line, a section's text and fields,
 a context's text, rich text with its bold, lists and links, a picture's title, and a button that opens
-a link as that link (a button that acts, a picture and a divider hold no words of the message). A
-block or element of any other type, a `plain_text` object holding markup, and an attachment's older
-`actions` are refused as unread, since their words would go unjudged. A message of blocks alone is
-still refused: its blocks could now be judged, but none of their words are drawn (claude-config#4343),
-and Slack would have no text for the notification.
+a link as that link. The label of a button that acts (Approve, Retry) is shown too. It is no line of
+the message, so it is counted toward the wording: the tool adds the labels to the count the checker
+gives in its `OK:` line and holds the sum to the limit that line gives, and a round over it is refused
+under `wording-length`. Of an attachment the tool reads `pretext`, `author_name`, `title`, `text`,
+each field's `title` and `value`, `footer` and its blocks, in the order Slack lays them out. A block
+or element of any other type, a `plain_text` object holding markup, an attachment's older `actions`,
+a part of an attachment that is neither read nor known to carry no words (its color, its pictures,
+its links), and a field part that is not text are refused as unread, since their words would go
+unjudged. A message of blocks alone is still refused: its blocks could now be judged, but none of
+their words are drawn (claude-config#4343), and Slack would have no text for the notification.
 
 **A tab carries one message, and the drawing draws no other text.** A second payload anywhere else
 in the tab (a `reply`, a list of `messages`, a `text` beside the `message`) is refused, whether or
@@ -309,6 +314,13 @@ not it would pass: give a reply, a recovery or the next message of a list a tab 
 own `kind`. The tool hands the drawing the texts it judged, as `SlackMock.checked`, frozen, and
 `SlackMock.channel` throws on a message whose text is not among them, so a builder that draws
 anything but its tab's `message` shows its refusal on the page in place of the message.
+
+**What this does not do.** It stops a builder's honest mistake, and it does not stop a builder
+written to get round it. A builder that replaces `Array.prototype.indexOf`, that puts words where the
+drawing shows them unjudged (a block's `type`, which the dashed line names, or the channel's name),
+that adds `"mrkdwn": false` to a judged text, or that adds elements of its own beside the drawing
+still draws them. The tool judges the tab's copy of the message, and reads the builder only for the
+drawing's name. So keep a Slack round's builder to the three lines above.
 
 Fix a failing message in the code that words it, then put the payload the code sends in the round:
 never reword the tab alone, and never add an entry to the project's record to make one pass.
