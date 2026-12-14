@@ -342,7 +342,8 @@ w_back_on_main(){
 }
 w_back_on_main
 # A tick that met the lock held never tried to conclude, so the next wake ticks again. The lock is a
-# folder with no pid yet, which a wake does not count as held and a tick waits on, here for 1 second.
+# folder with no pid yet, which a wake does not count as held and a tick waits on for as long as
+# SYNC_LOCK_WAIT, which this case sets.
 w_midrebase resolve r8l >/dev/null
 mkdir "$WR/.sync-lock"
 w_watch off-branch "$WORK/w8l.out" SYNC_LOCK_WAIT=1
