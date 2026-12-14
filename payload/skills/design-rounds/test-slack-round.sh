@@ -95,8 +95,10 @@ s = {
      "message": {"text": "*The nightly export stopped at the copy step and 3 files were not written*\nThe export volume is full, so free space on it and retry the run.\n<https://example.com/runs/41|View run 41>"}},
     {"key": "3", "name": "With a button", "why": "Offers the retry in the message.", "kind": "alert", "urgent": False,
      "message": {"text": "*The nightly export stopped at the copy step*\n<https://example.com/runs/41|View run 41>", "blocks": [
-       {"type": "section", "text": {"type": "mrkdwn", "text": "*Nightly export failed* at the copy step."}},
-       {"type": "actions", "elements": [{"type": "button", "text": {"type": "plain_text", "text": "Retry the export"}, "style": "primary"}]}]}},
+       {"type": "section", "text": {"type": "mrkdwn", "text": "*The nightly export stopped at the copy step*"}},
+       {"type": "actions", "elements": [
+         {"type": "button", "text": {"type": "plain_text", "text": "View run 41"}, "url": "https://example.com/runs/41"},
+         {"type": "button", "text": {"type": "plain_text", "text": "Retry the export"}, "style": "primary"}]}]}},
   ],
 }
 exec(change)
@@ -272,6 +274,60 @@ built "a project recording no app is not held to the stand in's name" \
 refused "a tab carrying no message" "s['variants'][0].pop('message')" 'tab "Names the step"' '"message"'
 refused "a message sent as blocks alone" "s['variants'][2]['message'].pop('text')" 'tab "With a button"' "blocks"
 
+# The words Slack shows in the channel are judged as well as the text: blocks, which Slack shows in
+# place of the text, and attachments, which it shows under the message.
+refused "a passing text beside blocks that fail" \
+  "s['variants'][2]['message']['blocks'][0]['text']['text'] = '*Nightly export failed* at the copy step.'" \
+  'tab "With a button"' "first-line-bold"
+check "it says the rule is broken in the blocks" "in its blocks" "$REFUSED_OUT"
+check_not "the text, which passes, is not named as failing" "in its text" "$REFUSED_OUT"
+refused "blocks that carry no link" "s['variants'][2]['message']['blocks'][1]['elements'].pop(0)" 'tab "With a button"' "link-missing"
+refused "passing blocks beside a text that fails" "s['variants'][2]['message']['text'] = 'Nightly export failed'" \
+  'tab "With a button"' "in its text"
+refused "a block of a type the tool does not read" \
+  "s['variants'][2]['message']['blocks'].append({'type': 'video', 'title': {'type': 'plain_text', 'text': 'The run'}})" \
+  'tab "With a button"' '"video"'
+RICH="{'type': 'rich_text', 'elements': [{'type': 'rich_text_section', 'elements': [{'type': 'text', 'text': 'The nightly export stopped at the copy step', 'style': {'bold': BOLD}}, {'type': 'text', 'text': '\n'}, {'type': 'link', 'url': 'https://example.com/runs/41', 'text': 'View run 41'}]}]}"
+built "a message sent as a rich text block that passes" "BOLD = True; s['variants'][2]['message']['blocks'] = [$RICH]"
+refused "the same rich text block with its first line not bold" "BOLD = False; s['variants'][2]['message']['blocks'] = [$RICH]" \
+  'tab "With a button"' "first-line-bold"
+refused "a passing text beside an attachment that fails" \
+  "s['variants'][0]['message']['attachments'] = [{'text': 'Ask <https://example.com/help|the team> about it.'}]" \
+  'tab "Names the step"' "with its attachments"
+built "a message whose link is its attachment's title" \
+  "s['variants'][0]['message'] = {'text': '*The nightly export stopped at the copy step and 3 files were not written*', 'attachments': [{'title': 'View run 41', 'title_link': 'https://example.com/runs/41'}]}"
+refused "an attachment the tool cannot read" "s['variants'][0]['message']['attachments'] = ['see the run']" \
+  'tab "Names the step"' "attachment"
+# Slack shows a text sent with its markup off as typed, asterisks and all, so its first line is never bold.
+refused "a message sent with its markup off" "s['variants'][0]['message']['mrkdwn'] = False" 'tab "Names the step"' '"mrkdwn"'
+
+# A tab carries one message, the one the tool judges. Another beside it (a reply, a recovery, a list)
+# would be drawn unjudged, so the tab is refused whether or not that one would pass.
+refused "a tab carrying a reply that fails beside a message that passes" \
+  "s['variants'][0]['reply'] = {'text': 'Run the retry: the nightly export stopped at the copy step.'}" \
+  'tab "Names the step"' '"reply"'
+check "it says where the second message goes" "a tab of its own" "$REFUSED_OUT"
+refused "a tab carrying a list of messages" "s['variants'][0]['messages'] = [dict(s['variants'][1]['message'])]" \
+  'tab "Names the step"' '"messages"'
+refused "a second message deeper in the tab" "s['variants'][1]['thread'] = {'replies': [{'blocks': []}]}" \
+  'tab "Names the fix"' '"thread"'
+refused "a tab carrying text beside its message" "s['variants'][1]['text'] = 'Nightly export failed'" 'tab "Names the fix"' '"text"'
+# The page hands the drawing the texts that were judged, and no other.
+built "a round of three messages that pass" ""
+python3 - "$R/built.html" "$R/built.json" > "$TMP/handed.txt" 2>&1 <<'PY'
+import json, re, sys
+page = open(sys.argv[1], encoding="utf-8").read()
+texts = [v["message"]["text"] for v in json.load(open(sys.argv[2], encoding="utf-8"))["variants"]]
+# Each option's document is carried in the page as a JSON string, so the line is read through one.
+found = re.search(r'SlackMock\.checked = (\[.*?\]);\\n', page)
+if not found:
+    print("no SlackMock.checked line on the page")
+else:
+    handed = json.loads(json.loads('"%s"' % found.group(1)))
+    print("handed" if handed == texts else "handed %r" % handed)
+PY
+check_eq "the page hands the drawing each judged text, and only those" "handed" "$(cat "$TMP/handed.txt")"
+
 # The project's record of what one alert may do beyond the standard, each entry with Dan's date.
 printf '# date      alert key       what it allows\n2026-11-18  export-late  own-zone\n' > "$P/slack-alerts-record.txt"
 OWN="s['variants'][0]['message']['text'] = '*The nightly export has not run since 3:05 AM MT*\n<https://example.com/runs/41|View run 41>'"
@@ -311,9 +367,60 @@ out="$(lone "$R/spec.json")"; rc=$?
 check_eq "a checker that fails a message and names no rule refuses the round" "2" "$rc"
 check "saying it named none" "named no rule" "$out"
 check_eq "and no page is written" "absent" "$(there "$TMP/nochecker/out.html")"
-printf 'import sys\nsys.exit(0)\n' > "$TMP/nochecker/slack-alerts/check_alert.py"
+printf 'raise ValueError("the stand in checker crashed")\n' > "$TMP/nochecker/slack-alerts/check_alert.py"
+out="$(lone "$R/spec.json")"; rc=$?
+check_eq "a checker that crashes refuses the round" "2" "$rc"
+check "and the refusal keeps what it said" "the stand in checker crashed" "$out"
+check_eq "and no page is written" "absent" "$(there "$TMP/nochecker/out.html")"
+# A pass is the checker's own OK line with exit 0, never exit 0 alone: an emptied checker file exits 0
+# having read nothing.
+: > "$TMP/nochecker/slack-alerts/check_alert.py"
 out="$(lone "$R/failing.json")"; rc=$?
-check_eq "the checker that is run is the one beside the tool: a stand in passing everything lets a failing message through" "0" "$rc"
+check_eq "an empty checker file, which exits 0 and says nothing, refuses the round" "2" "$rc"
+check "saying the checker gave no OK line" 'no "OK:" line' "$out"
+check "and that it said nothing" "It said: nothing" "$out"
+check_eq "and no page is written" "absent" "$(there "$TMP/nochecker/out.html")"
+out="$(lone "$R/spec.json")"; rc=$?
+check_eq "and it refuses a round whose messages would pass, since none was judged" "2" "$rc"
+printf 'print("FAIL first-line-bold: said by a checker that exits 0")\n' > "$TMP/nochecker/slack-alerts/check_alert.py"
+out="$(lone "$R/failing.json")"; rc=$?
+check_eq "a checker that exits 0 and prints a failure refuses the round" "2" "$rc"
+check "naming what the checker said" "said by a checker that exits 0" "$out"
+check_eq "and no page is written" "absent" "$(there "$TMP/nochecker/out.html")"
+printf 'print("FAIL first-line-bold: a failure before the pass")\nprint("OK: wording 1 of 200 characters")\n' > "$TMP/nochecker/slack-alerts/check_alert.py"
+out="$(lone "$R/failing.json")"; rc=$?
+check_eq "a checker that prints a failure and then its OK line refuses the round" "2" "$rc"
+check_eq "and no page is written" "absent" "$(there "$TMP/nochecker/out.html")"
+printf 'print("OK: wording 1 of 200 characters")\n' > "$TMP/nochecker/slack-alerts/check_alert.py"
+out="$(lone "$R/failing.json")"; rc=$?
+check_eq "the checker that is run is the one beside the tool: a stand in passing everything, in the checker's own words, lets a failing message through" "0" "$rc"
+rm -f "$TMP/nochecker/out.html" "$TMP/nochecker/out.picker.json"
+# A checker that never ends is stopped, and the round is refused. The wait is set short here.
+printf 'import time\ntime.sleep(30)\n' > "$TMP/nochecker/slack-alerts/check_alert.py"
+out="$(DESIGN_ROUNDS_SLACK_CHECK_SECONDS=1 python3 "$TMP/nochecker/design-rounds/make-switcher.py" "$R/spec.json" "$TMP/nochecker/out.html" 2>&1)"; rc=$?
+check_eq "a checker that does not end refuses the round" "2" "$rc"
+check "saying how long it was given" "did not end within 1 second" "$out"
+check_eq "and no page is written" "absent" "$(there "$TMP/nochecker/out.html")"
+out="$(DESIGN_ROUNDS_SLACK_CHECK_SECONDS=soon python3 "$SWITCHER" "$R/spec.json" "$TMP/soon.html" 2>&1)"; rc=$?
+check_eq "a wait that is not a number of seconds refuses the round" "2" "$rc"
+check "naming the setting" "DESIGN_ROUNDS_SLACK_CHECK_SECONDS" "$out"
+check_eq "and no page is written" "absent" "$(there "$TMP/soon.html")"
+# A checker that cannot be started at all: the tool's own reader is handed a Python that is not there.
+python3 - "$DIR" "$R/spec.json" "$TMP/no-python-here" > "$TMP/unstarted.txt" 2>&1 <<'PY'
+import json, os, sys
+sys.path.insert(0, sys.argv[1])
+import chrome_frame
+spec = json.load(open(sys.argv[2], encoding="utf-8"))
+sys.executable = sys.argv[3]
+try:
+    chrome_frame.slack_wording(spec, os.path.dirname(sys.argv[2]), [("tab %s" % v["name"], v) for v in spec["variants"]], "round")
+    print("DREW")
+except chrome_frame.ChromeError as err:
+    print("REFUSED: %s" % err)
+PY
+out="$(cat "$TMP/unstarted.txt")"
+check "a checker that cannot be started refuses the round" "REFUSED: the slack-alerts checker could not be started" "$out"
+check "naming the checker's file" "slack-alerts/check_alert.py" "$out"
 
 # --- 4. the committed example is what the tool produces today, and each of its wordings passes ---
 
@@ -458,6 +565,62 @@ else
       is "the drawing refuses ${c//_/ }, naming it" "refused.$c" "refused"
     done
     is "the drawing puts one name on the page" globals "SlackMock"
+
+    # Only a text the round tool judged is drawn (claude-config#5091).
+    is "a text the tool handed over is drawn" checked.judged "drawn"
+    check "a second message whose text was not handed over is refused, by its place" "SlackMock: message 2" "$(val checked.reply)"
+    check "saying the checker never judged it" "never judged" "$(val checked.reply)"
+    check "and quoting the text" "A reply nobody judged" "$(val checked.reply)"
+    check "a judged text with words added is refused" "never judged" "$(val checked.changed)"
+    check "an empty list draws no text" "never judged" "$(val checked.emptylist)"
+    check "a drawing handed no list draws no text" "SlackMock.checked" "$(val checked.nolist)"
+    check "nor one handed null for it" "SlackMock.checked" "$(val checked.nulllist)"
+    check "a text is not taken for the list, where a part of it would be found" "SlackMock.checked" "$(val checked.textforlist)"
+    is "a message of blocks alone, none of whose words are drawn, is still counted" checked.blocksalone "drawn"
+  fi
+
+  # A builder that draws a text its tab does not carry: the tool judged the tabs' messages, hands the
+  # drawing those texts and no way to add one, and the frame draws nothing.
+  cat > "$R/stray.js" <<'JS'
+function buildScreen(variant) {
+  var messages = [variant.message];
+  if (variant.key === "2") messages.push({ text: "A reply the tool was never handed" });
+  if (variant.key === "3") { SlackMock.checked = ["Words the builder judged for itself"]; messages = [{ text: "Words the builder judged for itself" }]; }
+  return SlackMock.channel({ channel: "ops-alerts", messages: messages });
+}
+JS
+  round "$R/stray.json" "s['builder'] = 'stray.js'"
+  out="$(run "$R/stray.json" "$R/stray.html")"; rc=$?
+  if [[ "$rc" = 0 && -s "$R/stray.html" ]]; then
+    python3 - "$R/stray.html" <<'PROBEPY'
+import sys
+page = open(sys.argv[1], encoding="utf-8").read()
+harness = """
+<script>
+setTimeout(function () {
+  var frames = document.querySelectorAll("#dr-stage iframe");
+  var drawn = Array.prototype.map.call(frames, function (f) {
+    var d = f.contentDocument, w = f.contentWindow, said = w && w.DR_FRAME;
+    return (said && said.built ? "built" : "threw") + ":" + (d ? d.querySelectorAll(".slack-pane").length : -1) +
+      ":" + (w && w.SlackMock && Array.isArray(w.SlackMock.checked) ? w.SlackMock.checked.length : "none") +
+      ":" + (said && !said.built ? said.why : "");
+  });
+  var out = document.createElement("pre"); out.id = "PROBE";
+  out.textContent = drawn.join("|");
+  document.body.append(out);
+}, 800);
+</script>
+"""
+open(sys.argv[1] + ".probe.html", "w", encoding="utf-8").write(page.replace("</body>", harness + "</body>"))
+PROBEPY
+    got="$(dump "$R/stray.html.probe.html" | python3 -c 'import sys,re,html; m=re.search(r"<pre id=\"PROBE\">(.*?)</pre>", sys.stdin.read(), re.S); print(html.unescape(m.group(1)) if m else "NO-PROBE")')"
+    IFS='|' read -r one two three <<< "$got"
+    check_eq "in a built round, a tab drawing only its own message is drawn, from the three texts the tool handed over" "built:2:3:" "$one"
+    check "a tab whose builder adds a reply the tool was not handed draws nothing" "threw:0:3:SlackMock: message 2" "$two"
+    check "and its frame says the reply was never judged" "A reply the tool was never handed" "$two"
+    check "a builder cannot hand the drawing a text of its own" "threw:0:3:" "$three"
+  else
+    fail=$((fail + 1)); echo "FAIL: the round whose builder draws an unjudged text was not built, so it could not be measured: ${out:0:300}"
   fi
 
   # The round itself: each wording in a frame of its own, sent as the recorded app.

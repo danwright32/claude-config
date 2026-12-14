@@ -148,11 +148,15 @@ hands the drawing the payload the code sends.
 - **Run the checker first.** A message that fails `check_alert.py` is fixed before it is drawn, and
   the round tool refuses to draw one that does (claude-config#5091). Each tab says its `kind`, its
   `urgent` on an alert and on a reminder, and its `alert` key where the spec names the project's
-  record; the tool runs the checker on the text of each tab's `message` and, where one fails, writes
-  nothing and names the tab and each rule it breaks. Fix the message in the code and build the round
-  from what the code then sends. A failing message is never offered to Dan to be drawn as it is. The
-  checker reads no blocks, so a message sent as blocks with no text cannot be judged and is refused
-  too.
+  record; the tool runs the checker on each tab's `message` and, where one fails, writes nothing and
+  names the tab and each rule it breaks. Fix the message in the code and build the round from what
+  the code then sends. A failing message is never offered to Dan to be drawn as it is. The tool
+  judges the text and, where the message has them, the words of its blocks and attachments as Slack
+  shows them, so a passing text beside failing blocks is refused; a message sent as blocks with no
+  text is refused too, since none of its words would be drawn.
+- **One message to a tab.** A tab's builder draws the `message` its tab carries and nothing else:
+  the drawing throws on a text the tool did not judge, and the tool refuses a tab carrying a second
+  payload (a reply, a list). A thread is a tab for the alert and a tab for each reply.
 - **Never a saved copy of the real channel.** It carries other people's names and whatever customers
   were being discussed, and it was 85 MB the one time it was tried. The drawing shows the channel's
   name, the app and the message, and nothing else.

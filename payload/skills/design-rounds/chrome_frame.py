@@ -41,7 +41,8 @@ its own size, with no margin around it. Any other kind is refused. The Slack mes
 ahead of the round's builder in each frame, as a shared screen's do, a round is refused when either
 is missing, and slack_sender tells the drawing who the project's own CLAUDE.md says posts. Before
 either tool writes anything, slack_wording hands each message to the checker of the slack-alerts
-skill and refuses the round or design where one fails it or cannot be judged (claude-config#5091).
+skill and refuses the round or design where one fails it or cannot be judged, and its answer hands
+the drawing the texts that passed, the only ones it draws (claude-config#5091).
 
 A Claude Code mod's design is drawn in the shared terminal of screens/, which is itself the mod's chrome
 (claude-config#1413): shared_screen(<name>) gives it, and each frame is the terminal window alone, the
@@ -247,6 +248,237 @@ SLACK_KINDS = ("alert", "recovery", "reminder", "digest", "request")
 # The kinds that open with a mention when the problem is urgent, so each such tab says which it is.
 SLACK_URGENT_KINDS = ("alert", "reminder")
 SLACK_CHECK_SECONDS = 30
+# Shortens the wait for one run of the checker, so a test of a checker that never ends need not sit
+# through the whole of it.
+SLACK_WAIT_SETTING = "DESIGN_ROUNDS_SLACK_CHECK_SECONDS"
+# The fields of a payload that hold what Slack shows. A tab holding any of them outside its one
+# "message" carries a second message, which no run of the checker would read.
+SLACK_MESSAGE_FIELDS = ("text", "blocks", "attachments")
+# Markup Slack reads in mrkdwn and shows as typed in a plain_text object.
+_PLAIN_MARKUP = re.compile(r"\*\S|<(?:https?:|mailto:|[@#!])|```")
+
+
+class _Unread(Exception):
+    """A part of a message whose words cannot be read as Slack shows them, said as a sentence."""
+
+
+def _slack_wait():
+    """How many seconds one run of the checker is given."""
+    asked = os.environ.get(SLACK_WAIT_SETTING)
+    if asked is None:
+        return SLACK_CHECK_SECONDS
+    try:
+        seconds = float(asked)
+    except ValueError:
+        seconds = 0
+    if not 0 < seconds <= 600:
+        raise ChromeError("%s is how many seconds one run of the slack-alerts checker is given, a number above 0 "
+                          "and at most 600, and it is set to %s. Unset it for the usual %d"
+                          % (SLACK_WAIT_SETTING, json.dumps(asked), SLACK_CHECK_SECONDS))
+    return seconds
+
+
+def _slack_text_object(given, where):
+    """The words of one text object of a block, as the mrkdwn the checker reads."""
+    if not isinstance(given, dict) or not isinstance(given.get("text"), str):
+        raise _Unread('%s is no text object, which is {"type", "text"}, and was %s' % (where, json.dumps(given)))
+    if given.get("type") == "mrkdwn":
+        return given["text"]
+    if given.get("type") != "plain_text":
+        raise _Unread("%s is a text object of the type %s, and the types are mrkdwn and plain_text"
+                      % (where, json.dumps(given.get("type"))))
+    if _PLAIN_MARKUP.search(given["text"]):
+        raise _Unread("%s is plain_text holding markup, which Slack shows as typed, asterisks and all, so the "
+                      "checker would read bold or a link where Slack shows none. Send it as mrkdwn" % where)
+    return given["text"]
+
+
+def _slack_element(given, where):
+    """The words of a button or picture inside a block: the link a button opens, written as mrkdwn
+    writes one, and nothing for a button that acts or for a picture."""
+    kind = given.get("type") if isinstance(given, dict) else None
+    if kind == "image":
+        return ""
+    if kind != "button":
+        raise _Unread("%s is of the type %s, which the tool does not read, so its words cannot be judged"
+                      % (where, json.dumps(kind)))
+    label = _slack_text_object(given.get("text"), "the label of " + where)
+    if given.get("url") is None:
+        return ""
+    if not isinstance(given["url"], str) or not given["url"].strip():
+        raise _Unread("%s opens the link %s, which is no address" % (where, json.dumps(given["url"])))
+    return "<%s|%s>" % (given["url"].strip(), label)
+
+
+def _slack_rich_inline(given, where, styled=True):
+    """The words of one run of rich text, as mrkdwn."""
+    if not isinstance(given, list):
+        raise _Unread('%s has no list of "elements"' % where)
+    said = []
+    for element in given:
+        kind = element.get("type") if isinstance(element, dict) else None
+        if kind == "text" and isinstance(element.get("text"), str):
+            piece = element["text"]
+            style = element.get("style") if isinstance(element.get("style"), dict) else {}
+            for flag, mark in (("code", "`"), ("bold", "*"), ("italic", "_"), ("strike", "~")):
+                core = piece.strip()
+                if styled and style.get(flag) and core:
+                    lead = piece[:len(piece) - len(piece.lstrip())]
+                    piece = lead + mark + core + mark + piece[len(lead) + len(core):]
+            said.append(piece)
+        elif kind == "link" and isinstance(element.get("url"), str):
+            shown = element.get("text")
+            said.append("<%s|%s>" % (element["url"], shown) if isinstance(shown, str) and shown.strip()
+                        else "<%s>" % element["url"])
+        elif kind == "emoji" and isinstance(element.get("name"), str):
+            said.append(":%s:" % element["name"])
+        elif kind == "user" and isinstance(element.get("user_id"), str):
+            said.append("<@%s>" % element["user_id"])
+        elif kind == "usergroup" and isinstance(element.get("usergroup_id"), str):
+            said.append("<!subteam^%s>" % element["usergroup_id"])
+        elif kind == "channel" and isinstance(element.get("channel_id"), str):
+            said.append("<#%s>" % element["channel_id"])
+        elif kind == "broadcast" and isinstance(element.get("range"), str):
+            said.append("<!%s>" % element["range"])
+        else:
+            raise _Unread("%s holds %s, which the tool does not read, so its words cannot be judged"
+                          % (where, json.dumps(element)[:120]))
+    return "".join(said)
+
+
+def _slack_rich_text(block, where):
+    """The words of a rich_text block, one line for each of its parts and each item of a list."""
+    parts = block.get("elements")
+    if not isinstance(parts, list):
+        raise _Unread('%s has no list of "elements"' % where)
+    lines = []
+    for part in parts:
+        kind = part.get("type") if isinstance(part, dict) else None
+        if kind == "rich_text_section":
+            lines.append(_slack_rich_inline(part.get("elements"), where))
+        elif kind == "rich_text_list" and isinstance(part.get("elements"), list):
+            for item in part["elements"]:
+                lines.append("• " + _slack_rich_inline(item.get("elements") if isinstance(item, dict) else None, where))
+        elif kind == "rich_text_preformatted":
+            lines.append("```%s```" % _slack_rich_inline(part.get("elements"), where, styled=False))
+        elif kind == "rich_text_quote":
+            lines.append("\n".join("> " + line for line in _slack_rich_inline(part.get("elements"), where).split("\n")))
+        else:
+            raise _Unread("%s holds a part of the type %s, which the tool does not read, so its words cannot be "
+                          "judged" % (where, json.dumps(kind)))
+    return "\n".join(line.strip("\n") for line in lines)
+
+
+def _slack_blocks_text(blocks, of):
+    """The words of a list of blocks as Slack shows them, written as the mrkdwn the checker reads: a
+    header as a bold line, a button that opens a link as that link. A button that acts, a picture
+    and a divider hold no words of the message."""
+    if not isinstance(blocks, list):
+        raise _Unread('the "blocks" of %s are no list' % of)
+    lines = []
+    for at, block in enumerate(blocks, 1):
+        here = "block %d of %s" % (at, of)
+        kind = block.get("type") if isinstance(block, dict) else None
+        if kind == "header":
+            lines.append("*%s*" % _slack_text_object(block.get("text"), "the text of " + here))
+        elif kind == "section":
+            fields = block.get("fields", [])
+            if not isinstance(fields, list) or (block.get("text") is None and not fields):
+                raise _Unread('%s is a section with neither "text" nor a list of "fields"' % here)
+            if block.get("text") is not None:
+                lines.append(_slack_text_object(block["text"], "the text of " + here))
+            lines += [_slack_text_object(field, "a field of " + here) for field in fields]
+            if block.get("accessory") is not None:
+                lines.append(_slack_element(block["accessory"], "the accessory of " + here))
+        elif kind in ("context", "actions"):
+            elements = block.get("elements")
+            if not isinstance(elements, list):
+                raise _Unread('%s has no list of "elements"' % here)
+            if kind == "actions":
+                lines += [_slack_element(element, "an element of " + here) for element in elements]
+            else:
+                lines.append(" ".join(_slack_text_object(element, "an element of " + here) for element in elements
+                                      if not (isinstance(element, dict) and element.get("type") == "image")))
+        elif kind == "rich_text":
+            lines.append(_slack_rich_text(block, here))
+        elif kind == "image":
+            if block.get("title") is not None:
+                lines.append(_slack_text_object(block["title"], "the title of " + here))
+        elif kind != "divider":
+            raise _Unread("%s is of the type %s, which the tool does not read, so its words cannot be judged"
+                          % (here, json.dumps(kind)))
+    return "\n".join(line for line in lines if line.strip())
+
+
+def _slack_attachments_text(attachments):
+    """The words of a message's attachments as Slack shows them under it, as mrkdwn: each one's
+    blocks, or its older fields in the order Slack lays them out."""
+    if not isinstance(attachments, list):
+        raise _Unread('its "attachments" are no list')
+    lines = []
+    for at, given in enumerate(attachments, 1):
+        here = "attachment %d of its message" % at
+        if not isinstance(given, dict):
+            raise _Unread("%s is %s, and an attachment is an object" % (here, json.dumps(given)))
+        for key in ("pretext", "title", "title_link", "text", "footer"):
+            if given.get(key) is not None and not isinstance(given[key], str):
+                raise _Unread('the "%s" of %s is %s, and it is text' % (key, here, json.dumps(given[key])))
+        if given.get("actions") is not None:
+            raise _Unread('%s carries "actions", the older buttons, which the tool does not read. Send its '
+                          "buttons as blocks" % here)
+        fields = given.get("fields", [])
+        if not isinstance(fields, list) or any(not isinstance(field, dict) for field in fields):
+            raise _Unread('the "fields" of %s are no list of objects' % here)
+        lines.append(given.get("pretext") or "")
+        if given.get("title"):
+            lines.append("<%s|%s>" % (given["title_link"].strip(), given["title"]) if given.get("title_link")
+                         else "*%s*" % given["title"])
+        lines.append(given.get("text") or "")
+        for field in fields:
+            lines += ["*%s*" % field["title"] if isinstance(field.get("title"), str) and field["title"] else "",
+                      field["value"] if isinstance(field.get("value"), str) else ""]
+        if given.get("blocks") is not None:
+            lines.append(_slack_blocks_text(given["blocks"], here))
+        lines.append(given.get("footer") or "")
+    return "\n".join(line for line in lines if line.strip())
+
+
+def _slack_wordings(message):
+    """What Slack shows of one message, as [(where a rule is broken, the wording the checker reads)].
+    The text alone is the message where nothing else is sent. Blocks are shown in the channel in
+    place of the text, which Slack then shows in a notification, so both are judged; attachments are
+    shown under whichever the channel shows, and are judged with it."""
+    under = _slack_attachments_text(message["attachments"]) if message.get("attachments") is not None else ""
+    if message.get("blocks") is not None and message["blocks"] != []:
+        shown = _slack_blocks_text(message["blocks"], "its message")
+        if not shown.strip():
+            raise _Unread("its blocks hold no words, so the channel would show none of the message")
+        return [("in its text, which Slack shows in a notification", message["text"]),
+                ("in its blocks%s, which Slack shows in the channel" % (" with its attachments" if under else ""),
+                 "\n".join(part for part in (shown, under) if part))]
+    if under:
+        return [("with its attachments, which Slack shows under it", message["text"] + "\n" + under)]
+    return [("", message["text"])]
+
+
+def _slack_second_message(given, at=None):
+    """The first field of a tab, outside its "message", that holds a payload or a part of one."""
+    if isinstance(given, dict):
+        for key, value in given.items():
+            if at is None and key == "message":
+                continue
+            top = key if at is None else at
+            if key in SLACK_MESSAGE_FIELDS or key == "messages":
+                return top
+            found = _slack_second_message(value, top)
+            if found is not None:
+                return found
+    elif isinstance(given, list):
+        for value in given:
+            found = _slack_second_message(value, at)
+            if found is not None:
+                return found
+    return None
 
 
 def _slack_record(spec, project):
@@ -305,23 +537,33 @@ def _slack_said(variant, record, keys):
     elif variant["alert"] not in keys:
         wrong.append('its "alert" is %s, which is not among the spec\'s "alertKeys": %s'
                      % (json.dumps(variant["alert"]), ", ".join(keys)))
+    second = _slack_second_message(variant)
+    if second is not None:
+        wrong.append('it carries %s beside its "message", a second message or a part of one, which the checker '
+                     "would never read. A tab carries one message, the one that is judged and drawn, so give "
+                     "any other (a reply, a recovery, the next of a list) a tab of its own" % json.dumps(second))
     message = variant.get("message")
     if not isinstance(message, dict):
         wrong.append('it carries no "message", the payload the code sends, so there is no text to check. A tab '
                      'hands its builder one message, as "message": {"text": "..."}')
     elif not isinstance(message.get("text"), str) or not message["text"].strip():
         if message.get("blocks"):
-            wrong.append("its message is sent as blocks with no text, and the checker reads text only, so it "
-                         "cannot be judged. Blocks are not checked yet (claude-config#4343); a message sent with "
-                         "them is judged on the text Slack shows in a notification, once the code sends one")
+            wrong.append("its message is sent as blocks with no text. The text is what Slack shows in a "
+                         "notification, and it is the only part of a message sent with blocks that is drawn yet "
+                         "(claude-config#4343), so a message with none is not drawn. Send a text with the blocks")
         else:
             wrong.append('its message has no "text" to check')
+    elif message.get("mrkdwn") is False:
+        wrong.append('its message sets "mrkdwn" to false, so Slack shows the text as typed, asterisks and all, '
+                     'and no first line of it is bold. Take "mrkdwn" out where the code sends the message')
     return wrong
 
 
-def _slack_failures(label, variant, app, record, keys):
-    """The checker's verdict on one tab's text: each rule it breaks as "rule: what was measured", none
-    when it passes. A run that ends as neither a pass nor a fail raises, since no tab was judged by it."""
+def _slack_verdict(label, wording, variant, app, record, keys):
+    """The checker's verdict on one wording of a tab's message: each rule it breaks as "rule: what was
+    measured", none when it passes. A pass is exit 0 with the checker's own "OK:" line and no failure
+    named; a fail is exit 1 with each rule named. A run that ends any other way raises, since no
+    message was judged by it."""
     command = [sys.executable, SLACK_CHECKER, "--kind=" + variant["kind"]]
     if variant.get("urgent") is True:
         command.append("--urgent")
@@ -329,32 +571,53 @@ def _slack_failures(label, variant, app, record, keys):
         command.append("--app=" + app)
     if record is not None:
         command += ["--record=" + record, "--alert=" + variant["alert"], "--alert-keys=" + ",".join(keys)]
+    wait = _slack_wait()
     try:
-        ran = subprocess.run(command, input=variant["message"]["text"].encode("utf-8", errors="replace"),
-                             capture_output=True, timeout=SLACK_CHECK_SECONDS)
+        ran = subprocess.run(command, input=wording.encode("utf-8", errors="replace"),
+                             capture_output=True, timeout=wait)
     except subprocess.TimeoutExpired:
-        raise ChromeError("the slack-alerts checker did not end within %d seconds on %s, so no message was judged "
-                          "and nothing was written: %s" % (SLACK_CHECK_SECONDS, label, SLACK_CHECKER))
+        raise ChromeError("the slack-alerts checker did not end within %g second%s on %s, so no message was "
+                          "judged and nothing was written: %s" % (wait, "" if wait == 1 else "s", label, SLACK_CHECKER))
     except OSError as err:
         raise ChromeError("the slack-alerts checker could not be started (%s), so no message was judged and "
                           "nothing was written: %s" % (err.strerror or err, SLACK_CHECKER))
-    if ran.returncode == 0:
+    printed = [line.strip() for line in ran.stdout.decode("utf-8", errors="replace").splitlines() if line.strip()]
+    failures = [line[len("FAIL "):].strip() for line in printed if line.startswith("FAIL ")]
+    if ran.returncode == 0 and not failures and any(line.startswith("OK:") for line in printed):
         return []
-    said = ran.stdout.decode("utf-8", errors="replace")
-    failures = [line[len("FAIL "):].strip() for line in said.splitlines() if line.startswith("FAIL ")]
     if ran.returncode == 1 and failures:
         return failures
-    if ran.returncode == 1:
-        raise ChromeError("the slack-alerts checker failed %s and named no rule, so the message could not be "
-                          "judged and nothing was written: %s" % (label, SLACK_CHECKER))
-    words = (ran.stderr.decode("utf-8", errors="replace").strip() or said.strip()).splitlines()
-    raise ChromeError("the slack-alerts checker could not judge %s (exit %d), so nothing was written. It said: %s"
-                      % (label, ran.returncode, words[-1].strip() if words else "nothing"))
+    errors = [line.strip() for line in ran.stderr.decode("utf-8", errors="replace").splitlines() if line.strip()]
+    said = errors[-1] if errors else "; ".join(printed)[:300] if printed else "nothing"
+    if ran.returncode == 0:
+        how = ("ended with exit 0 and named a rule broken on %s, so its verdict cannot be read" if failures
+               else 'ended with exit 0 and no "OK:" line on %s, which is how it says a message passes, so the '
+                    "message was not judged")
+    elif ran.returncode == 1:
+        how = "failed %s and named no rule, so the message could not be judged"
+    else:
+        how = "could not judge %%s (exit %d)" % ran.returncode
+    raise ChromeError("the slack-alerts checker %s, and nothing was written: %s. It said: %s"
+                      % (how % label, SLACK_CHECKER, said))
+
+
+def _slack_failures(label, variant, app, record, keys):
+    """Every rule one tab's message breaks, in each wording of it Slack shows, with where; a sentence
+    in their place where a part of the message cannot be read. None when the whole of it passes."""
+    try:
+        wordings = _slack_wordings(variant["message"])
+    except _Unread as err:
+        return [str(err)]
+    return [("%s: %s" % (where, failure)) if where else failure
+            for where, wording in wordings
+            for failure in _slack_verdict(label, wording, variant, app, record, keys)]
 
 
 def slack_wording(spec, base, tabs, what):
     """Refuses a round or design of the slack kind unless each of its messages passes the checker of
-    the Slack alert standard, so a message that fails it is never drawn for approval (claude-config#5091).
+    the Slack alert standard, so a message that fails it is never drawn for approval
+    (claude-config#5091). Returns the line of script that hands the shared drawing the texts that
+    were judged, to go after the drawing's own script: the drawing draws no other text.
 
     tabs is [(label, variant)]: what a refusal calls each tab or frame, and the object its builder is
     handed, which says what the message is and carries the payload the code sends:
@@ -362,18 +625,19 @@ def slack_wording(spec, base, tabs, what):
         "kind":    "alert" | "recovery" | "reminder" | "digest" | "request"
         "urgent":  true | false          on an alert and on a reminder, whose mention depends on it
         "alert":   "<the alert's key>"   where the spec names the project's record
-        "message": {"text": "..."}
+        "message": {"text": "...", "blocks": [...], "attachments": [...]}
 
     The spec names the project's record of what its alerts may do beyond the standard, where the
     project keeps one, in "record" (its path from the project's root), with every alert the project
-    posts in "alertKeys". The checker is run once for each tab, on the message's text, with the name of
-    the app the project records, which a message must not open with. A message sent with blocks is
-    judged on its text, the words Slack shows in a notification: blocks are not read
-    (claude-config#4343), so a message of blocks alone cannot be judged and is refused.
+    posts in "alertKeys". The checker is run on each wording of a tab's message Slack shows, with the
+    name of the app the project records, which a message must not open with: the text, and the words
+    of its blocks and attachments where it has them (_slack_wordings). A tab carries one message: a
+    second payload anywhere else in it is refused, since nothing would judge it.
 
     Raises ChromeError naming each tab that fails and every rule it breaks, and likewise where a tab
-    does not say what its message is, the checker is not there, or a run of it ends as neither a pass
-    nor a fail. what is "round" or "design", for the refusal's words."""
+    does not say what its message is, a part of its message cannot be read, the checker is not
+    there, or a run of it ends as neither a pass nor a fail. what is "round" or "design", for the
+    refusal's words."""
     if not os.path.isfile(SLACK_CHECKER):
         raise ChromeError("a Slack %s is drawn once each of its messages passes the checker of the slack-alerts "
                           "skill, and the checker is not there: %s. Run claude-sync pull to put the skill back."
@@ -398,6 +662,9 @@ def slack_wording(spec, base, tabs, what):
                           "in the %s. What one leaves unsaid is added to the spec. One rule is lifted for one "
                           "alert only by an entry Dan dated in the project's record: never add one to make a "
                           "message pass." % (len(refused), what, len(tabs), "\n".join(refused), what))
+    # Frozen, so a builder can neither add a text of its own to the list nor put another in its place.
+    return ("SlackMock.checked = %s;\nObject.freeze(SlackMock.checked);\nObject.freeze(SlackMock);\n"
+            % script_text(json.dumps([variant["message"]["text"] for _, variant in tabs])))
 
 
 def shared_screen(name, builder, builder_name):

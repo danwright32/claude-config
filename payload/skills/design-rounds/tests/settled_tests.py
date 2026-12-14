@@ -617,6 +617,17 @@ check("its frames carry the shared drawing and the app, ahead of the builder",
       and ssrc.find("var SlackMock = ") < ssrc.find("SlackMock.app = ") < ssrc.rfind("function buildScreen"),
       "the drawing at %d, the app at %d, the builder at %d" % (
           ssrc.find("var SlackMock = "), ssrc.find("SlackMock.app = "), ssrc.rfind("function buildScreen")))
+# The drawing draws only a text it was handed, so each frame carries the texts that were judged.
+# The page carries each frame's document as a JSON string, so the line is read through one.
+handed = re.search(r'SlackMock\.checked = (\[.*?\]);\\nObject\.freeze\(SlackMock\.checked\);\\nObject\.freeze\(SlackMock\);', ssrc)
+check("its frames hand the drawing each frame's judged text, ahead of the builder, and no other",
+      handed is not None
+      and json.loads(json.loads('"%s"' % handed.group(1))) == [f["variant"]["message"]["text"] for f in slack_spec(None)["frames"]]
+      and ssrc.find("SlackMock.app = ") < ssrc.find("SlackMock.checked = ") < ssrc.rfind("function buildScreen"),
+      handed.group(0) if handed else "no SlackMock.checked line: the app at %d" % ssrc.find("SlackMock.app = "))
+rc, out, path = make("slack-reply", slack_spec("f1", reply={"text": "The nightly export is back."}))
+check("a Slack design with a frame carrying a second message beside its own is refused, naming the frame and the field",
+      rc == 2 and "frame f1" in out and '"reply"' in out and not os.path.exists(path), out)
 rc, out, path = make("slack-no-project", spec(chrome=None, screen="slack"))
 check("a Slack design naming no project is refused, writing nothing",
       rc == 2 and '"project"' in out and not os.path.exists(path), out)
