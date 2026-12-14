@@ -483,12 +483,22 @@ done
 # =================================================================================================
 # 5. at-turn: when the holder has merged and this run takes the turn.
 # =================================================================================================
-turn_world(){ world; tick >/dev/null; main_at "$MSQ"; put GET "repos/$R/git/commits/$MSQ" "{\"tree\":{\"sha\":\"$TREE_A\"}}"; put GET "repos/$R/git/commits/$H1" "{\"tree\":{\"sha\":\"$TREE_A\"}}"; }
+# The tree's merge commit holds TREE_A, whose reuse record is stored, and one earlier ahead run passed
+# in 10m 00s.
+AHEAD_RUNS_EP="repos/$R/actions/workflows/tests.yml/runs?event=workflow_dispatch&status=success&per_page=30"
+ART_EP="repos/$R/actions/artifacts?name=green-tree-$TREE_A&per_page=20"
+ahead_runs(){ put GET "$AHEAD_RUNS_EP" "$1"; }
+turn_world(){
+  world; tick >/dev/null; main_at "$MSQ"; put GET "repos/$R/git/commits/$MSQ" "{\"tree\":{\"sha\":\"$TREE_A\"}}"; put GET "repos/$R/git/commits/$H1" "{\"tree\":{\"sha\":\"$TREE_A\"}}"
+  put GET "repos/$R/git/commits/$M" "{\"tree\":{\"sha\":\"$TREE_A\"}}"
+  put GET "$ART_EP" "{\"total_count\":1,\"artifacts\":[{\"name\":\"green-tree-$TREE_A\",\"expired\":false}]}"
+  ahead_runs '{"workflow_runs":[{"head_branch":"merge-line/aaaa","run_attempt":1,"created_at":"2033-05-17T03:00:00Z","updated_at":"2033-05-17T03:10:00Z"}]}'
+}
 at_turn(){ bash "$MA" at-turn --repo "$R" --pr 2 --now "$NOW" 2>"$WORKDIR/stderr"; }
 turn_world; run_is 501 completed success "$M"
 out="$(at_turn)"
 check "#4772 main as predicted and the ahead run green: update at once" "at-turn: passed run=501" "$out"
-check "#4772 naming the main it was measured on" "sha=$MSQ calls=" "$out"
+check "#4772 naming the main it was measured on" "sha=$MSQ record=" "$out"
 turn_world; run_is 501 completed success "$M"
 f="$LD/ahead/$H.json"; jq -c '.workflows += ["lint.yml"]' "$f" > "$f.t" && mv "$f.t" "$f"
 check_not "#4772 fewer runs than workflows is never a pass" "at-turn: passed" "$(at_turn)"
@@ -504,6 +514,36 @@ turn_world; run_is 501 completed failure "$M"; put GET "repos/$R/actions/runs/50
 check "#4772 a red ahead run at the turn is said, and the real run decides" "at-turn: failed run=501" "$(at_turn)"
 world
 check "#4772 no entry: nothing to wait on" "at-turn: none" "$(at_turn)"
+# How long ahead runs take here (claude-config#5083): the longest that passed on its first attempt on
+# a branch under merge-line/, queued to done, read once a tree. A run on any other branch, and a run
+# again, are left out.
+turn_world
+ahead_runs '{"workflow_runs":[{"head_branch":"merge-line/aaaa","run_attempt":1,"created_at":"2033-05-17T03:00:00Z","updated_at":"2033-05-17T03:10:00Z"},{"head_branch":"merge-line/bbbb","run_attempt":1,"created_at":"2033-05-17T04:00:00Z","updated_at":"2033-05-17T04:06:40Z"},{"head_branch":"main","run_attempt":1,"created_at":"2033-05-17T05:00:00Z","updated_at":"2033-05-17T07:00:00Z"},{"head_branch":"merge-line/cccc","run_attempt":2,"created_at":"2033-05-17T06:00:00Z","updated_at":"2033-05-17T09:00:00Z"}]}'
+out="$(at_turn)"
+check "#5083 a test still running says how long ahead runs here took, the longest on merge-line/ on a first attempt" "at-turn: running run=501 elapsed=" "$out"
+check "#5083 that is 10m 00s here" " took=600 url=" "$out"
+check_eq "#5083 and it is kept in the tree's entry" "600" "$(entry "$H" | jq -r .took)"
+out="$(at_turn)"
+check "#5083 asked again, it answers the same" " took=600 url=" "$out"
+check_eq "#5083 reading the runs once a tree" "1" "$(callsof "$AHEAD_RUNS_EP")"
+turn_world; ahead_runs '{"workflow_runs":[{"head_branch":"main","run_attempt":1,"created_at":"2033-05-17T05:00:00Z","updated_at":"2033-05-17T07:00:00Z"}]}'
+check "#5083 no ahead run passed yet is none" " took=none url=" "$(at_turn)"
+turn_world; status GET "$AHEAD_RUNS_EP" 502
+check "#5083 runs it could not read are unread" " took=unread url=" "$(at_turn)"
+unstatus GET "$AHEAD_RUNS_EP"
+check "#5083 and are read again at the next look" " took=600 url=" "$(at_turn)"
+# The reuse record of the tree the update will make: a live artifact named green-tree-<tree>, the
+# tree of the merge commit the line made.
+turn_world; run_is 501 completed success "$M"
+check "#5083 a passed test names whether its tree's reuse record is stored, and the tree" "at-turn: passed run=501 url=https://github.com/$R/actions/runs/501 sha=$MSQ record=yes tree=$TREE_A calls=" "$(at_turn)"
+turn_world; run_is 501 completed success "$M"; put GET "$ART_EP" '{"total_count":0,"artifacts":[]}'
+check "#5083 no record yet is no" " record=no tree=$TREE_A " "$(at_turn)"
+turn_world; run_is 501 completed success "$M"; put GET "$ART_EP" "{\"total_count\":1,\"artifacts\":[{\"name\":\"green-tree-$TREE_A\",\"expired\":true}]}"
+check "#5083 an expired record is no record" " record=no tree=$TREE_A " "$(at_turn)"
+turn_world; run_is 501 completed success "$M"; status GET "$ART_EP" 502
+check "#5083 a list of artifacts it could not read is unread, never no" " record=unread tree=$TREE_A " "$(at_turn)"
+turn_world; run_is 501 completed success "$M"; status GET "repos/$R/git/commits/$M" 502
+check "#5083 a tree it could not read is unread" " record=unread tree=none " "$(at_turn)"
 
 # =================================================================================================
 # 6. after-update: the real head's run, and whether it stood on the ahead run.
@@ -622,6 +662,28 @@ put GET "repos/$R/actions/runs/801/jobs?per_page=100" '{"jobs":[{"id":901}]}'
 put GET "repos/$R/actions/jobs/901/logs" "NOT RUN AGAIN. Tree $TREE_A already passed in run https://github.com/$R/actions/runs/501 on commit $M"
 check "#4772 once that push has finished, standing on it, the branch goes" "deleted=1" "$(sweep)"
 check_eq "#4772 and a push that stood on it costs the line nothing" "0" "$(entry "$H" | jq -r .cost.main_push)"
+# GitHub keeps no log for a job it skipped or canceled before it started, and answers 404 for one.
+consumed; put GET "repos/$R/actions/runs?head_sha=$MSQ&event=push&per_page=10" '{"workflow_runs":[{"id":801,"status":"completed"}]}'
+put GET "repos/$R/actions/runs/801/jobs?per_page=100" '{"jobs":[{"id":900,"conclusion":"skipped"},{"id":902,"conclusion":"cancelled","steps":[]},{"id":901,"conclusion":"success"}]}'
+status GET "repos/$R/actions/jobs/900/logs" 404; status GET "repos/$R/actions/jobs/902/logs" 404
+put GET "repos/$R/actions/jobs/901/logs" "NOT RUN AGAIN. Tree $TREE_A already passed in run https://github.com/$R/actions/runs/501 on commit $M"
+sweep >/dev/null
+check_eq "#5092 a push holding jobs that never ran reads its reuse from the jobs that did" "0" "$(entry "$H" | jq -r .cost.main_push)"
+consumed; put GET "repos/$R/actions/runs?head_sha=$MSQ&event=push&per_page=10" '{"workflow_runs":[{"id":801,"status":"completed"}]}'
+put GET "repos/$R/actions/runs/801/jobs?per_page=100" '{"jobs":[{"id":900,"conclusion":"skipped"},{"id":901,"conclusion":"success"}]}'
+status GET "repos/$R/actions/jobs/900/logs" 404
+put GET "repos/$R/actions/jobs/901/logs" "ran every suite"
+put GET "repos/$R/actions/runs/801/jobs?filter=all&per_page=100&page=1" "$(job_json 2033-05-18T03:07:00Z)"
+sweep >/dev/null
+check_eq "#5092 and a push that ran in full beside a skipped job is priced as the line's cost" "7" "$(entry "$H" | jq -r .cost.main_push)"
+consumed; put GET "repos/$R/actions/runs?head_sha=$MSQ&event=push&per_page=10" '{"workflow_runs":[{"id":801,"status":"completed"}]}'
+put GET "repos/$R/actions/runs/801/jobs?per_page=100" '{"jobs":[{"id":902,"conclusion":"cancelled","steps":[{"name":"Set up job"}]},{"id":901,"conclusion":"success"}]}'
+status GET "repos/$R/actions/jobs/902/logs" 404
+put GET "repos/$R/actions/jobs/901/logs" "ran every suite"
+put GET "repos/$R/actions/runs/801/jobs?filter=all&per_page=100&page=1" "$(job_json 2033-05-18T03:07:00Z)"
+sweep >/dev/null
+check_eq "#5092 a job that started and holds no log is still a fault, never read past" "null" "$(entry "$H" | jq -r .cost.main_push)"
+unstatus GET "repos/$R/actions/jobs/900/logs"; unstatus GET "repos/$R/actions/jobs/902/logs"
 consumed; put GET "repos/$R/actions/runs?head_sha=$MSQ&event=push&per_page=10" '{"workflow_runs":[{"id":801,"status":"completed"}]}'
 put GET "repos/$R/actions/runs/801/jobs?per_page=100" '{"jobs":[{"id":901}]}'
 put GET "repos/$R/actions/jobs/901/logs" "ran every suite"

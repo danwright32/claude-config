@@ -194,6 +194,11 @@ any other way. The tracker's `--scan` keeps its ignore list in `scan-state.local
 `config.local.json` and kept local the same way, and the copy of the sheet it saves before writing
 in `~/.claude-tracker-snapshots`, outside `~/.claude`, so no copy of the sheet ever travels (#1032).
 
+A file whose name holds a line break or another control character stays on the Mac that holds it
+in the same way: the send never carries it and a pull never deletes or replaces it. Unlike a
+`*.local.json` it is not meant to stay, so every run that meets one names it, and renaming it lets
+the next send carry it (#3540).
+
 The /pennie-dev-update registry is one of these: `skills/pennie-dev-update/repos.local.json`,
 which names the work repositories the manager update covers and the account that reads each one,
 so it stays out of this public repository (#1526). The skill's scripts and the changelog merge gate
@@ -292,14 +297,27 @@ and `claude-sync sync` is the way on. A clone that is not on top of that commit 
 all and says the push was not tried.
 The work names scan, the secret scan's list of files outside the payload and the list of staged
 copies a sync or a pull sets aside read file names NUL separated too (#3499), so a name git would
-quote is scanned and set aside like any other. One kind is left in the clone and said: a staged
-copy whose name holds a line break, because the apply reads its lists a line at a time and, with
-that copy set aside, removed the file from the config (measured 2026-11-23). Where the shared repo
-changes the same file the receive refuses and says to rename it. Measured on 2026-11-22 against a clone of main with
+quote is scanned and set aside like any other. Measured on 2026-11-22 against a clone of main with
 1,446 payload files, at a load average between 104 and 178 on 12 cores, 10 samples a case: the
 check adds 53 to 72 ms to a send with nothing in the payload to read, 85 to 149 ms to a send of one
 edited hook and one new file, and 4.1 to 4.3 seconds to a replay of the 2026-11-22 send, nearly all
 of it the check's own handling of lines a megabyte long (#3479).
+
+A file whose name holds a line break or another control character (a carriage return, a bell; a
+tab is not one) is not carried by the sync at all (#3540). The steps that decide what an apply may
+overwrite or delete pass their lists of files one name to a line, and rsync prints such a name with
+the character escaped, so before this a plain pull deleted this Mac's unsent file of that name
+(measured 2026-11-25, with no refused send before it). Now every mirror leaves such a name alone
+both ways: a send never stages or sends it, a receive never removes or replaces this Mac's copy,
+and a copy the shared repo already holds under such a name is never received. Everything else in
+the run goes on as usual. Each run that meets one says so on its own line ("NOT carried, and left
+exactly where they are on this Mac", or "NOT received onto this Mac"), naming each file with the
+character written as `\n`, `\r` or a backslash and three digits, and `claude-sync status` lists
+them under "files the sync does not carry". Rename the file so its name holds no such character
+and the next send carries it. A staged copy of one that an older version of the tool left in the
+clone is left there and said: no receive changes it, and a send that goes out commits it as it
+stands. Where the shared repo changes the same file the receive refuses and says to move that copy
+out of the clone, which lets the next pull receive.
 
 Text that is never a file is held to the same rule (#1995), because this repository squash merges
 with the commit messages as the body: a name in a message lands in main. The scanner reads labelled
@@ -5254,8 +5272,13 @@ a new holder cancels the run by its recorded id and builds again from the new ma
 one wait, which is said. A red ahead run is said in the helper's status line with its failed job and
 that the fault may be in either pull request, and noted in the issue spool, never on a pull request;
 the waiting pull request keeps its place and its own run decides. Once it takes the turn, a passed
-test has it updated at once, a test still running is waited on for no longer than the repository's
-recent check runs took (30 minutes unmeasured), and anything else lets its own run decide. After the
+test has it updated as soon as the reuse record of the tree the update will make (an artifact named
+`green-tree-<tree>`) is stored, waited on for at most five minutes; a test still running is waited on
+for no longer than the repository's recent ahead runs took plus those five minutes (its recent check
+runs plus five minutes when no ahead run has passed yet or the ahead runs cannot be read, 30 minutes
+when neither is measured, and
+never more than an hour, claude-config#5083); and anything else lets its own run decide. Each wait
+says what it waits for and how long is left, and one that runs out says so and updates. After the
 update, `after-update` says whether its own run stood on the ahead run, priced by `price-runs`; a
 predicted hit that ran in full writes the breaker at once. The merge itself is the usual squash of
 the updated head, so its closing keywords act as they always did.
@@ -13763,14 +13786,66 @@ Every "Yes, don't ask again" saves that exact command as an allow rule in the pr
 `.claude/settings.local.json`, which is out of git and never syncs. `hooks/local-allow-sweep.sh`, a
 SessionStart hook, reads that one file and, when any rule is one off (a `*` inside the command, a path
 into `dist/` or a temp folder, or an exact command with literal arguments) or holds a key or token,
-tells you once and offers a picker to remove them (#1582). It removes nothing on its own.
+tells you once and offers a picker to remove them (#1582). It removes nothing on its own. A
+repository's own `.claude/worktrees` is not a temp folder; `/tmp` and `/var/tmp` are (#4608).
 
-- **What is said.** Each flagged rule by position, tool, the first word of its command and why, such as
-  `rule 6 (Bash curl): holds a key or token`. No rule's text is ever printed, secret or not. A key is
-  whatever `lib/review-redact.sed` would redact, the same rules the lessons review uses.
-- **Once.** The flagged set it said is kept as hashes in `~/.claude/state/local-allow-sweep/`. It says
-  it again only when a rule is flagged that it has not said before; keeping them, or removing some, is
-  not repeated. Delete that folder to hear everything again.
+- **What is said.** Each offered rule by position, name and why, such as
+  `rule 4 (Bash cat ~/Apps/repo/notes.txt): one off: literal arguments`, and each option that removes
+  one rule carries the same name (#4608). The name is the tool, the program and where the rule's first
+  path starts, to 64 characters, written from `~` under the home folder. Nothing is in a name but
+  one of Claude Code's own tool names, a program name or a path already on this Mac:
+  - every part of a shown path exists on disk; the first part that does not, and all after it, is
+    `...`, so `gh api repos/<org>/<repo>` in a project with a `repos` folder reads `Bash gh repos/...`;
+  - a part that exists is `[hidden]` when it holds an `@`, a long run of hex, a long run of mixed
+    letters and digits, or more than 32 characters, as in `~/Library/CloudStorage/[hidden]/...`;
+  - a first word with a slash is named as the program only where that path exists, so a rule that
+    starts with a URL, or runs a script since deleted, reads `Bash`;
+  - a bare first word is named as the program only where a folder on the PATH holds a file of that
+    name, so a token run as a command is not printed. A shell builtin, an alias or a function reads
+    `Bash` for the same reason, and so does a program the hook's PATH lacks;
+  - the command is read with quotes honored, and no program is named after a quoted or escaped
+    value, after an assignment with nothing behind its `=`, or for a first word starting with a
+    dash: a word inside `NAME="several words"` is never taken for the program. Neither is a word
+    after a value holding `$`, a backtick, an opening bracket, or one of `| & ; < >`, so one
+    inside `NAME=$( ... )`, backticks, `${NAME:- ... }` or an array is not named;
+  - a program's name passes the same tests as a path part (plain characters, 32 at most, no long
+    run of hex or of mixed letters and digits); one that fails reads `Bash`;
+  - for a rule that is not a Bash rule, the name before the bracket is never shown as typed
+    (Dan, 2026-12-09). One of Claude Code's own tools shows as that tool (`Read`, `Edit`, `Write`,
+    `WebFetch` and the rest, from the one list `CLAUDE_CODE_TOOLS` in `lib/local-allow-rules.py`),
+    a name starting `mcp__` shows as `an MCP tool`, and anything else shows as `rule`. So a rule
+    for a connected server's tool is not told apart by its server, and a tool Claude Code adds
+    later reads `rule` until it is added to that list. The suite fails in a checkout when the
+    list lacks a tool that `tools/typescript/claude-code-types/claude-code-tools/` declares;
+  - a rule holding a key or token is named by its program alone, such as
+    `rule 6 (Bash curl): holds a key or token`.
+
+  No rule's text is ever printed, secret or not. A key is whatever `lib/review-redact.sed` would
+  redact, the same rules the lessons review uses. Paths and programs are looked up only for an
+  offer, inside a limit of 2 seconds for the whole sweep (a setting, not a measurement); past it the offer says some rules are
+  named by their tool alone or without their path.
+- **Only a new session offers, and only a rule an earlier one saw** (#4608). A rule you just saved is
+  never in the next picker: a new session records each flagged rule it has not met as seen, and a
+  rule is offered from the new session after that. A resume, a `/clear` and a compaction neither
+  offer nor record. An offer leaves out the rules first seen at that start and says how many; with
+  more than three to offer, the grouped option reads
+  `Remove all N seen at an earlier start (M newer left out)` and removes those N alone. The counts
+  are of entries in the file, so a rule saved three times counts three times in each, and in the
+  lines said when nothing is offered. If the hook's input does not say how the start began, nothing
+  is offered. It says so only at such a start where a flagged rule is not in the record or is seen
+  and not yet offered, and at each one while that holds; with every flagged rule already offered,
+  such a start says nothing.
+- **Once, from a record of hashes.** What was seen and what was offered is kept per settings file in
+  `~/.claude/state/local-allow-sweep/`, as hashes of the rules and never their text, on this Mac only
+  (the sync does not carry `~/.claude/state`). It speaks again only when a rule seen at an earlier
+  start has not been offered; keeping the rules, or removing some, is not repeated. A rule taken out
+  of the file leaves the record, so the same rule saved again counts as new. When the record is
+  missing or cannot be read, nothing is offered at that start, one line says so, and a new record is
+  written; expect that line the first time a project has a flagged rule. A record that could not be
+  read was the only copy of which rules you had already been offered and kept, so the next offer
+  holds those once more, and that line says so ("including any Dan was already offered and kept").
+  Delete the folder to start over: every flagged rule is then seen at the next new session and
+  offered at the one after.
 - **Removing.** The picker's options carry the command, which you can also run by hand:
   `python3 ~/.claude/hooks/lib/local-allow-rules.py remove --project <dir> --rules <pos:fingerprint,...>`.
   It takes a backup first, to `~/.claude-allow-rule-backups/` (never inside `~/.claude`, which syncs to
@@ -13780,8 +13855,9 @@ tells you once and offers a picker to remove them (#1582). It removes nothing on
 - **A file it cannot judge** (unreadable, not JSON, an allow that is not a list) is said once in those
   words and left alone. A detached headless run says nothing.
 - **Cost.** No process at all for a project without the file; otherwise one read of it and three
-  processes whatever the rule count, about 80 ms when measured on 2026-10-23 (DESIGN.md has the
-  measurements).
+  processes whatever the rule count, about 80 ms when measured on 2026-10-23, and 86 ms (nothing to
+  offer) to 106 ms (offering every flagged rule) for a file of 731 rules on 2026-12-09 (DESIGN.md
+  has the measurements).
 - Tests: `hooks/test-local-allow-sweep.sh`, and the process counts in `hooks/test-per-prompt-hook-cost.sh`.
 
 ## The running agent cap is announced at session start
@@ -14463,7 +14539,27 @@ done`, which is read once for each word as if typed with it, and only where ever
 is plain characters as typed and nothing else in the line could have given the variable another
 value: a list from a variable, a substitution, a pattern, braces or a file, a quoted word, the name
 handed to a builtin or set in a sum, any other value the shell fills in, a pattern character or a
-brace the shell may act on, `eval`, `source`, a trap, an alias or a heredoc each leave it unread),
+brace the shell may act on, `eval`, `source`, a trap, an alias, zsh's `emulate` (any of them
+wherever its word stands in a command, since a shell lets a command begin after many of its own
+words, as in zsh's `if { true } . ./env.sh`; a `.` that ends its command names a folder, and a
+path ending in such a word, `/usr/local`, is no such word, while a variable the line sets plainly
+is still asked only by the word each command begins with), text of
+several words holding the variable's name, which a builtin may keep and run (zsh's `zstyle -e`),
+or a heredoc each leave it unread;
+since #4329 a shell in such a loop's body, typed or named by the loop, is read once for each word
+too, each word of its own that holds the variable filled in, so `for t in tests/a.sh tests/b.sh; do
+bash $t; done` is read as `bash tests/a.sh` and `bash tests/b.sh` and `sh -c "$c"` as what each
+word runs, while every other program keeps its words as written; for a shell's words a word of the
+list may be typed in one pair of quotes, holding plain text and spaces, and its variable is then
+read only inside double quotes, where bash and zsh both hand the value on whole, a use written bare
+leaving the line as written since bash cuts the value into words and zsh does not; a heredoc
+whose marker is quoted no longer leaves the loop unread, since the shell fills nothing in there;
+text a builtin may keep and run later (text of several words holding a word that runs text or
+works out a sum, or any text holding a `$` the shell fills in only when it is run, handed to
+anything but a shell or an interpreter the reader knows) leaves every word of a shell as written;
+and a loop whose variable is a name a shell may keep for itself (all capitals, or all small letters
+of two or more, as `PATH` and zsh's `path` are) leaves every word of a shell as written, since such
+a name may decide where each program is found),
 setting an alias,
 `ssh`, a trap whose text the shell expands, and a single word `rtk proxy` splits into a command, so
 every guard holds or refuses it rather than judging its words alone), and `env` (#3093), the
@@ -15859,7 +15955,9 @@ the same way where the reader can say which file it is, a file in the script's o
 read in by name or under the folder the script sets as its own, one file deep (a function from a
 file outside that folder, from a path held in any other variable, from a file read in only inside
 an `if`, or one that keeps what it was handed in a variable, stays judged, as does a helper of a
-script that holds an eval anywhere, or that reads in a file the reader could not read anywhere but
+script that holds an eval anywhere, since #3460 a trap whose text the shell fills in
+(`trap "$LATER" DEBUG`) anywhere and on any signal, or that reads in a file the reader could not
+read anywhere but
 at its own top above the helper; of the 51 past calls in 45 days the rule newly judges, this
 reading clears 27),
 and since #3602 a word such a script hands a program, where mod-kit marks it `unexpanded`, read as
@@ -16625,7 +16723,17 @@ is the variable of a loop over words written out, `for sh in /bin/bash /bin/zsh;
 done`, is read as each of those programs running that string and judged as if typed so, after a
 loop of that shape that merged nothing was held on 2026-11-19 as one that may run the merge helper,
 and where a value still names the program the hold names the word, `$sh`, and says to write the
-command out where it stands and send it again), code the reader cannot read (inline code that uses
+command out where it stands and send it again; since #4329 a shell in such a loop's body is read
+once for each word as well, so a loop of test suites, `for t in tests/a.sh tests/b.sh; do bash $t;
+done`, or of commands handed to a shell, `for c in "make test" "npm test"; do sh -c "$c"; done`, is
+judged by what each word runs and no longer held as one that may run the merge helper, while a
+word that is the merge helper, a `gh pr merge`, a deploy or a push to the default branch is judged
+as that, and a list the line does not write out, a value holding a space written bare, a loop
+variable in all capitals or in all small letters of two or more (a name a shell may keep for
+itself, as `PATH`), text the shell of the line may run (`eval`, `source`, zsh's `emulate`, a `.`
+with a file after it anywhere in a command, or quoted text a builtin may keep and run later), the
+variable set again in the body or any other value the shell fills in on the line still holds it),
+code the reader cannot read (inline code that uses
 exec, eval or the like, or a program piped in), which since #3287 is refused saying what was seen
 ("inline python that uses exec") and the one way to write it so that it is read, the code in the
 command itself with nothing built or loaded as it runs, never a file run by name, which no reader
@@ -16760,9 +16868,12 @@ question more issues wait on first, then the issue with fewest questions left, t
 issue, each with its answers to pick (#1771: the `options` the worker noted, which the overnight
 rules show and `sleep_note` refuses fewer than two of, its recommended answer first and labeled
 "(Recommended)" with its reason, a noted question with no answers or no question left for the
-morning saying what it lacks rather than asked (#4734); the ones an Open questions item names at its
-end as `(choices: A / B)`, read by mod-kit's shared reader, which checks the item off by its words
-alone; or Yes and No for a yes or no question), then "Skip this one" and "Go to sleep, no more
+morning saying what it lacks rather than asked (#4734); the ones an Open questions item names as
+`(choices: A / B)`, with the one it recommends and why where `Recommended: A, since <why>` follows
+them (#4757), read by mod-kit's shared reader, which checks the item off by its words alone; or Yes
+and No for a yes or no question; an item with none of those is never refused: it is asked as a free
+answer whose text says no choices were given, and says plainly that it is not worded as a question
+when no sentence of it ends in a question mark), then "Skip this one" and "Go to sleep, no more
 questions", the last question leaving skip off when it has answers, and a question with three
 answers or more showing three and no skip, any past three named in its text to be typed, so no
 choice is hidden (#1792; anything typed is the answer). Each answer is posted on its issue as Dan's
@@ -18437,11 +18548,13 @@ spec that records neither a round nor a reason it had none, and writes nothing (
 </tbody>
 </table>
 
-Two things are deliberately not carried:
+Three things are deliberately not carried:
 
 - `.claude-plugin/types/`, which Claude Code writes into every plugin folder on every load,
   describing that Mac's build and MCP tools. It is excluded on both sides of the mirror.
 - A `*.local.json`, which every synced folder keeps to its own Mac (see "What NEVER syncs").
+- A file whose name holds a line break or another control character (#3540), which the sync's
+  lists cannot hold. It is excluded on both sides and named in every run that meets it.
 - Nothing else. A mod's own `tsconfig.json` IS carried: the engine writes one only where none
   exists and leaves an existing one alone (measured on 2.1.288). So every mod ships its own:
   `tools/check-mods.sh` fails a mod without one, because the copy the engine would generate is
@@ -18953,9 +19066,15 @@ with a question mark ending it or one of its sentences, and give at least two an
 what picking it does, one of them recommended with a one line reason, or say the choice is only
 your preference; `sleep_note` refuses one that does not (claude-config#4734). The recommended
 answer is listed first, labeled "(Recommended)", with its reason under the question; a question
-with none says why in a "No recommendation:" line. An Open questions item is asked as it is
-written, its "(Recommended)" choice first where it marks one, and with no choices you type the
-answer. A question noted on an earlier night with no answers or no question is not asked; it is
+with none says why in a "No recommendation:" line. An Open questions item, bulleted or numbered, is
+never refused (claude-config#4757). One written as
+`Keep the old flag? (choices: Keep it on / Turn it off) Recommended: Keep it on, since <why>.` is
+asked with those choices, the recommended one first and labeled, its reason under the question; a
+new issue's question must be written that way, or `require-issue-fields.sh` refuses the create and
+says how to write it. An older item is asked as it is written, its "(Recommended)" choice first
+where it marks one; with no choices the line under it says "No choices were given with this
+question, so type your answer.", and says the line is not worded as a question when it has no
+question mark. A question noted on an earlier night with no answers or no question is not asked; it is
 left for the morning saying what it lacks. Every question also has "Go to sleep, no more questions", which
 asks nothing more, and an issue's question has "Skip this one", which goes on to the next; the last
 question leaves skip off when it has answers, since nothing follows it. The questions share one 10

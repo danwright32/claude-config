@@ -371,6 +371,96 @@ describe('what a command does, by effect', () => {
       /^Blocked overnight: this would run a command that may run merge-when-ready\.sh, which cannot be read, and which repository this reaches could not be told, so tonight it neither merges nor deploys\. Leave the green PR open/,
     )
   })
+  // A shell in a loop over words written out is read once for each word (#4329), so the loop is
+  // judged by what each word runs and is held only where one of them merges, deploys, pushes or
+  // cannot be read.
+  const unreadMerge = (command: string) => acts(command).some(a => a.kind === 'merge' && a.repo === null && /cannot (?:be read|follow)/.test(a.what))
+  const PROBE = "cat > /s/probe.sh <<'EOF'\nprintf '%s\\n' \"${LC_ALL:-unset}\"\nlocale\nEOF\n"
+  test('a loop over suites or commands written out, each run by a shell the line names, is no merge', () => {
+    const run = [
+      // Test suites run by `bash $t` behind a cd into a worktree.
+      'cd /w/tree && for t in tests/test-alpha.sh tests/test-beta.sh; do bash $t; done',
+      'cd /w/tree && for t in tests/test-alpha.sh tests/test-beta.sh tests/test-gamma.sh; do bash $t 2>&1 | tail -3; done',
+      'cd /w/tree && for t in payload/hooks/test-alpha.sh payload/hooks/test-beta.sh; do echo "== $t"; bash $t 2>&1 | tail -2; done',
+      'cd /w/tree && for t in tests/test-alpha.sh tests/test-beta.sh; do bash "$t" > /dev/null 2>&1 || echo "FAIL $t"; done',
+      // Three suites by name under one folder.
+      'for s in test-alpha.sh test-beta.sh test-gamma.sh; do bash payload/hooks/$s; done',
+      // A fixed list of make, python and npm targets in a scratch project, under a PATH of stubs.
+      'cd /s/project && for c in "make test" "python3 -m pytest -q" "npm test"; do PATH=/s/stubs:/usr/bin:/bin sh -c "$c"; done',
+      // A heredoc writing a probe script, then two bash paths running it.
+      `${PROBE}for b in /bin/bash /opt/homebrew/bin/bash; do $b /s/probe.sh; done`,
+    ]
+    for (const command of run) expect({ command, acts: acts(command) }).toEqual({ command, acts: [] })
+  })
+  test('a command the reader cannot read for anything but a loop over words written out is still held', () => {
+    const held = [
+      // A program named by a variable the line sets, which is no loop.
+      'cd /w/tree && C=./claude-sync; $C lesson L1',
+      // A shell handed text that sources a library a value names: no loop, and it cannot be read.
+      `PATH=/s/links:/usr/bin:/bin bash -c '. "$LIB"; lib_one; lib_two'`,
+      // A loop over fixed strings piped to a reader, then a descriptor a value names.
+      `for s in "one" "two words"; do printf '%s\\n' "$s"; done | python3 /s/reader.py; cat <&\${COPROC[0]}`,
+    ]
+    for (const command of held) expect({ command, held: unreadMerge(command) }).toEqual({ command, held: true })
+  })
+  test('what such a loop really merges, deploys or pushes is judged as the merge, deploy or push it is', () => {
+    const helper = { kind: 'merge', what: 'merge a PR with merge-when-ready.sh', repo: 'o/r' }
+    // A value that is the merge helper, or a path to it, beside one that is a suite.
+    expect(acts('for t in tests/test-alpha.sh /opt/hooks/lib/merge-when-ready.sh; do bash $t 12 --repo o/r; done')).toEqual([helper])
+    expect(acts('for t in test-alpha.sh merge-when-ready.sh; do bash payload/hooks/lib/$t 12 --repo o/r; done')).toEqual([helper])
+    expect(acts('for t in merge-when-ready.sh; do bash "$t" 12 --repo o/r; done')).toEqual([helper])
+    expect(acts('for c in "make test" "bash /opt/hooks/lib/merge-when-ready.sh 12 --repo o/r"; do sh -c "$c"; done')).toEqual([helper])
+    expect(acts('for c in "make test" "gh pr merge 12 --squash -R o/x"; do sh -c "$c"; done')).toEqual([{ kind: 'merge', what: 'merge a PR', repo: 'o/x' }])
+    expect(kinds('for c in "make test" "npx wrangler deploy"; do sh -c "$c"; done')).toEqual(['deploy'])
+    expect(kinds('for c in "make test" "git push origin main"; do sh -c "$c"; done')).toEqual(['push-default'])
+    // A path to it the shell fills in is no word written out, so it cannot be read.
+    expect(unreadMerge('for t in tests/test-alpha.sh ~/.claude/hooks/lib/merge-when-ready.sh; do bash $t 12 --repo o/r; done')).toBe(true)
+  })
+  test('a loop whose values the line does not write out, or whose variable anything else may set, is still held', () => {
+    const held = [
+      // A substitution, a pattern, the arguments, a file's lines.
+      'for t in $(ls tests); do bash $t; done',
+      'for t in tests/test-*.sh; do bash $t; done',
+      'for t in "$@"; do bash "$t"; done',
+      'for t in $(cat list.txt); do bash $t; done',
+      'for c in "make test" "$(cat cmd.txt)"; do sh -c "$c"; done',
+      // A variable set anywhere but by such a loop.
+      'bash $t',
+      't=tests/test-alpha.sh; bash $t',
+      'while read t; do bash $t; done < list.txt',
+      'for t in tests/test-alpha.sh; do :; done; bash $t',
+      // The loop's variable set again in its body.
+      'for t in tests/test-alpha.sh tests/test-beta.sh; do read t < list.txt; bash $t; done',
+      // A value holding a space written bare: bash cuts it into words and zsh does not.
+      'for c in "make test" "npm test"; do sh -c $c; done',
+      // Any other value the shell fills in on the line, which may name the variable to a builtin.
+      'for t in tests/test-alpha.sh tests/test-beta.sh; do bash $t; echo "rc=$?"; done',
+      'cd "$W" && for t in tests/test-alpha.sh tests/test-beta.sh; do bash $t; done',
+      // Text the shell of the line runs, behind a word that only runs the builtin after it.
+      `for t in tests/test-alpha.sh; do noglob eval 'eval "$Y"'; bash $t; done`,
+      `for t in tests/test-alpha.sh; do nocorrect eval 'eval "$Y"'; bash $t; done`,
+      `for t in tests/test-alpha.sh; do - eval 'eval "$Y"'; bash $t; done`,
+      `for t in tests/test-alpha.sh; do emulate -L sh -c 'eval "$Y"'; bash $t; done`,
+      `for b in /bin/bash; do noglob eval 'eval "$Y"'; $b tests/test-alpha.sh; done`,
+      `for b in /bin/bash; do emulate sh -c 'eval "$Y"'; $b tests/test-alpha.sh; done`,
+      // A name the shell keeps for itself, which decides where it finds the program.
+      'for PATH in /s/dir; do bash $PATH; done',
+      'for path in tests/test-alpha.sh tests/test-beta.sh; do bash $path; done',
+      // A file run as commands of this shell, after a word zsh lets a command follow.
+      'for t in tests/test-alpha.sh; do if { true } . ./env.sh; bash $t; done',
+      'for t in tests/test-alpha.sh; do while { false } . ./env.sh; bash $t; done',
+      'for t in tests/test-alpha.sh; do if { true } builtin . ./env.sh; bash $t; done',
+      'for t in tests/test-alpha.sh; do if { true } typeset -i n=u; bash $t; done',
+      'for b in /bin/bash; do if { true } . ./env.sh; $b tests/test-alpha.sh; done',
+      // Text a builtin keeps and runs, which names the variable or runs a file.
+      `for t in tests/test-alpha.sh; do zstyle -e :x y 'read t < list.txt'; zstyle -s :x y out; bash $t; done`,
+      `zstyle -e :x y 'read t < list.txt'; for t in tests/test-alpha.sh; do zstyle -t :x y; bash $t; done`,
+      `for t in tests/test-alpha.sh; do mapfile -c 1 -C 'printf -v t %.0s%s' arr < list.txt; bash $t; done`,
+      `for t in tests/test-alpha.sh; do zstyle -e :x y '. ./env.sh'; zstyle -s :x y out; bash $t; done`,
+      `for t in tests/test-alpha.sh; do zstyle -e :x y 's\${u}ource ./env.sh'; zstyle -s :x y out; bash $t; done`,
+    ]
+    for (const command of held) expect({ command, held: unreadMerge(command) }).toEqual({ command, held: true })
+  })
   // #1181: the daytime merge gates read this same table (payload/hooks/test-merge-target.sh), so a
   // route one recogniser judges a merge and the other does not fails a suite (L450).
   test('every route in the table the merge gates share is judged as the table says (#1181)', () => {

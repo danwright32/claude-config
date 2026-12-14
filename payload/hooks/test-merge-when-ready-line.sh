@@ -998,7 +998,7 @@ ahead_run(){ out="$(MWR_LINE_SCRIPT="$AL" run 7 --squash)"; rc=$?; }
 ahead_world
 printf '%s\n' "started branch=merge-line/0123456789abcdef run=pending prev=none calls=7" \
   "running run=501 since=1000000 url=$AURL prev=none calls=6" > "$ST/ls-tick"
-printf '%s\n' "passed run=501 url=$AURL calls=3" > "$ST/ls-at-turn"
+printf '%s\n' "passed run=501 url=$AURL record=yes tree=6666666666666666666666666666666666666666 calls=3" > "$ST/ls-at-turn"
 printf '%s\n' "hit run=601 net=0 calls=4" > "$ST/ls-after-update"
 ahead_run
 check_eq "#4772 a run tested ahead of its turn merges" "0" "$rc"
@@ -1009,7 +1009,7 @@ check_eq "#4772 the tick names this run's pull request, the holder's, this run's
 check_not "#4772 merging as gh's active account it names no account, so the script reads which that is" "--account" "$(args_of tick | sed -n 1p)"
 check "#4772 the running test is said with its link" "#7's ahead test on top of #9 is running: $AURL." "$out"
 check_eq "#4772 at-turn is asked once the turn is taken, and before the update" "at-turn --repo acme/widget --pr 7 --now" "$(args_of at-turn | sed -n -E '1{s/ [0-9]+$//;p;}')"
-check "#4772 a passed test is said, and the run is updated at once" "#7's ahead test passed for the tree its update will make, so it is updated now and its own run can stand on that one." "$out"
+check "#4772 a passed test is said, and the run is updated at once" "#7's ahead test passed for the tree its update will make, and that tree's reuse record is stored, so it is updated now and its own run can stand on that one." "$out"
 check_eq "#4772 after-update is asked for the head the update made" "after-update --repo acme/widget --pr 7 --head $NEW --now" "$(args_of after-update | sed -n -E '1{s/ [0-9]+$//;p;}')"
 check "#4772 a hit is said" "#7's own run stood on its ahead test (run 601)" "$out"
 check_eq "#4772 the timing record names what the line did, at version 2" "2|hit" "$(jq -r '.v' "$TIMINGS" 2>/dev/null | tail -n 1)|$(line_of)"
@@ -1041,7 +1041,7 @@ check_eq "#4772 the timing record says what the line spent for nothing" "wasted-
 # once and asked again at the next look, and the run merges.
 ahead_world
 printf '%s\n' "passed run=501 url=$AURL calls=3" > "$ST/ls-tick"
-printf '%s\n' "passed run=501 url=$AURL calls=3" > "$ST/ls-at-turn"
+printf '%s\n' "passed run=501 url=$AURL record=yes tree=6666666666666666666666666666666666666666 calls=3" > "$ST/ls-at-turn"
 printf '%s\n' "unreadable allowance-floor calls=0" > "$ST/ls-after-update"
 ahead_run
 check "#4841 an after-update held by the allowance floor is said as that" "The merge line did not read whether #7's own run stood on its ahead test: the GitHub allowance is under the floor kept for merges." "$out"
@@ -1051,7 +1051,7 @@ check_eq "#4841 and the run merges" "0|1" "$rc|$(count gh-calls "^pr merge 7 --r
 # Any read the after-update could not make is in its contract, never a fault: said once, asked again.
 ahead_world
 printf '%s\n' "passed run=501 url=$AURL calls=3" > "$ST/ls-tick"
-printf '%s\n' "passed run=501 url=$AURL calls=3" > "$ST/ls-at-turn"
+printf '%s\n' "passed run=501 url=$AURL record=yes tree=6666666666666666666666666666666666666666 calls=3" > "$ST/ls-at-turn"
 printf '%s\n' "unreadable api-error runs of the head calls=1" > "$ST/ls-after-update"
 ahead_run
 check "#4772 an after-update GitHub would not answer is said as unreadable" "The merge line could not read whether #7's own run stood on its ahead test (unreadable api-error runs of the head), so it asks again at the next look." "$out"
@@ -1077,7 +1077,7 @@ step="[ -e \"\$ST/s-hint\" ] || { $(hint 9 3333333333333333333333333333333333333
 : > "$ST/on-sleep"; for _ in $(seq 1 60); do printf '%s\n' "$step" >> "$ST/on-sleep"; done
 printf '%s\n' "started branch=merge-line/0123456789abcdef run=pending prev=none calls=7" \
   "running run=501 since=1000000 url=$AURL prev=none calls=6" > "$ST/ls-tick"
-printf '%s\n' "passed run=501 url=$AURL sha=m1 calls=3" > "$ST/ls-at-turn"
+printf '%s\n' "passed run=501 url=$AURL sha=m1 record=yes tree=6666666666666666666666666666666666666666 calls=3" > "$ST/ls-at-turn"
 printf '%s\n' "hit run=601 net=0 calls=4" > "$ST/ls-after-update"
 out="$(MWR_LINE_SCRIPT="$AL" MWR_SETTLE_SECONDS=90 run 7 --squash)"; rc=$?
 check "#4772 the passed test lets the first update go at once" "#7's ahead test passed for the tree its update will make" "$out"
@@ -1114,22 +1114,85 @@ check_eq "#4772 once" "1" "$(spool | grep -c 'spending brake could not count')"
 # WAITING ON A TEST STILL RUNNING when the turn comes, for no longer than a run here takes.
 ahead_world
 printf '%s\n' "running run=501 since=1000000 url=$AURL prev=none calls=6" > "$ST/ls-tick"
-printf '%s\n' "running run=501 elapsed=100 url=$AURL calls=3" "passed run=501 url=$AURL calls=3" > "$ST/ls-at-turn"
+printf '%s\n' "running run=501 elapsed=100 url=$AURL calls=3" "passed run=501 url=$AURL record=yes tree=6666666666666666666666666666666666666666 calls=3" > "$ST/ls-at-turn"
 ahead_run
 check "#4772 a test still running at the turn is waited on, bounded" "Head ${OLD:0:7}: waiting up to " "$out"
-check "#4772 saying why" "for its ahead test ($AURL) to finish, since its own run after the update can then stand on it." "$out"
+check "#4772 saying why" "for its ahead test ($AURL) to finish and its reuse record to be stored (" "$out"
+check "#4772 saying why" "), since its own run after the update can then stand on it." "$out"
 check_eq "#4772 at-turn is asked again after the wait, and the run then updates and merges" "2|1|0" "$(args_of at-turn | grep -c .)|$(count gh-calls '^pr update-branch 7')|$rc"
 ahead_world
 printf '%s\n' "running run=501 since=1000000 url=$AURL prev=none calls=6" > "$ST/ls-tick"
-printf '%s\n' "running run=501 elapsed=99999 url=$AURL calls=3" > "$ST/ls-at-turn"
+printf '%s\n' "running run=501 elapsed=99999 took=none url=$AURL calls=3" > "$ST/ls-at-turn"
 ahead_run
-check "#4772 a test that has run past the bound is not waited on" "#7's ahead test has run for 1666m 39s, past the 30m 00s it is waited on for, so it is updated without waiting on it." "$out"
+check "#4772 a test that has run past the bound is not waited on, the default when nothing is measured (#5083)" "#7's ahead test has run for 1666m 39s, past the 30m 00s it is waited on for (no ahead run has passed in acme/widget yet, and its check runs were not measured either, so 30m 00s), so it is updated without waiting on it." "$out"
 check_eq "#4772 and the run updates at once" "1|1|0" "$(args_of at-turn | grep -c .)|$(count gh-calls '^pr update-branch 7')|$rc"
+
+# THE WAIT IS BOUNDED BY HOW LONG AHEAD RUNS TAKE HERE, AND COVERS THE REUSE RECORD (claude-config#5083).
+# An ahead run is a whole workflow run that also waits for a runner, so it can outlast every check run;
+# bounded by the check runs, the update would come before its test passes and its own run would test
+# every job again. RECENT_493 is a fixture of one check run, set shorter than the ahead run here.
+ATREE=6666666666666666666666666666666666666666
+RECENT_493='{"total_count":1,"workflow_runs":[{"head_sha":"r1","event":"pull_request","status":"completed","conclusion":"success","run_attempt":1,"created_at":"2025-10-23T06:13:20Z","updated_at":"2025-10-23T06:21:33Z"}]}'
+ahead_world; printf '%s' "$RECENT_493" > "$ST/recent-runs"
+printf '%s\n' "running run=501 since=1000000 url=$AURL prev=none calls=6" > "$ST/ls-tick"
+printf '%s\n' "running run=501 elapsed=600 took=600 url=$AURL calls=3" "passed run=501 url=$AURL sha=m1 record=yes tree=$ATREE calls=3" > "$ST/ls-at-turn"
+ahead_run
+check "#5083 the check runs here took 8m 13s, the bound the wait used to have" "took 8m 13s" "$out"
+check_not "#5083 a test running past the slowest check run is not given up on while within how long ahead runs take" "past the" "$out"
+check "#5083 the wait says what it waits for and what its bound rests on" "for its ahead test ($AURL) to finish and its reuse record to be stored (the longest of acme/widget's recent ahead runs took 10m 00s, and 5m 00s more for its reuse record)" "$out"
+check "#5083 and how much of it is left" "5m 00s of that is left." "$out"
+check_eq "#5083 at-turn is asked again, and the run then updates once and merges" "2|1|0" "$(args_of at-turn | grep -c .)|$(count gh-calls '^pr update-branch 7')|$rc"
+# Past that bound it gives up, saying the bound and what it rests on.
+ahead_world
+printf '%s\n' "running run=501 since=1000000 url=$AURL prev=none calls=6" > "$ST/ls-tick"
+printf '%s\n' "running run=501 elapsed=1000 took=600 url=$AURL calls=3" > "$ST/ls-at-turn"
+ahead_run
+check "#5083 a test past how long ahead runs take here and the record's margin is given up on" "#7's ahead test has run for 16m 40s, past the 15m 00s it is waited on for (the longest of acme/widget's recent ahead runs took 10m 00s, and 5m 00s more for its reuse record), so it is updated without waiting on it." "$out"
+check_eq "#5083 and the run updates at once" "1|1|0" "$(args_of at-turn | grep -c .)|$(count gh-calls '^pr update-branch 7')|$rc"
+# The bound never passes its ceiling, however long ahead runs have taken.
+ahead_world
+printf '%s\n' "running run=501 since=1000000 url=$AURL prev=none calls=6" > "$ST/ls-tick"
+printf '%s\n' "running run=501 elapsed=3700 took=5000 url=$AURL calls=3" > "$ST/ls-at-turn"
+ahead_run
+check "#5083 the bound is held to its ceiling" "past the 60m 00s it is waited on for (the longest of acme/widget's recent ahead runs took 83m 20s, and 5m 00s more for its reuse record, held to the ceiling of 60m 00s), so it is updated without waiting on it." "$out"
+# Ahead runs it could not read, or none passed yet, fall back to the check runs and the margin.
+ahead_world; printf '%s' "$RECENT_493" > "$ST/recent-runs"
+printf '%s\n' "running run=501 since=1000000 url=$AURL prev=none calls=6" > "$ST/ls-tick"
+printf '%s\n' "running run=501 elapsed=600 took=unread url=$AURL calls=3" "passed run=501 url=$AURL sha=m1 record=yes tree=$ATREE calls=3" > "$ST/ls-at-turn"
+ahead_run
+check "#5083 ahead runs it could not read fall back to the check runs and the record's margin" "(acme/widget's recent ahead runs could not be read, so the longest of its recent check runs, 8m 13s, and 5m 00s more for its reuse record)" "$out"
+check_eq "#5083 and that bound is waited on" "2|1|0" "$(args_of at-turn | grep -c .)|$(count gh-calls '^pr update-branch 7')|$rc"
+# A PASSED TEST WHOSE TREE HAS NO REUSE RECORD YET is waited on until the record is stored, here
+# after a test still running passes: each wait in turn.
+ahead_world
+printf '%s\n' "running run=501 since=1000000 url=$AURL prev=none calls=6" > "$ST/ls-tick"
+printf '%s\n' "running run=501 elapsed=100 took=600 url=$AURL calls=3" "passed run=501 url=$AURL sha=m1 record=no tree=$ATREE calls=3" "passed run=501 url=$AURL sha=m1 record=yes tree=$ATREE calls=3" > "$ST/ls-at-turn"
+ahead_run
+check "#5083 a passed test with no record yet is waited on, saying for what and how long is left" "Head ${OLD:0:7}: its ahead test passed ($AURL); waiting up to 5m 00s for the reuse record of the tree its update will make (green-tree-6666666), since its own run can stand on the test only once that record is stored. 5m 00s of that is left." "$out"
+check "#5083 then the record is said stored and the run updated" "#7's ahead test passed for the tree its update will make, and that tree's reuse record is stored, so it is updated now and its own run can stand on that one." "$out"
+check_eq "#5083 at-turn is asked at each wait, and the run then updates once and merges" "3|1|0" "$(args_of at-turn | grep -c .)|$(count gh-calls '^pr update-branch 7')|$rc"
+# A record that never comes: given up on after the margin, said, and updated as before. Looks two
+# minutes apart keep the run short.
+ahead_world
+printf '%s\n' "running run=501 since=1000000 url=$AURL prev=none calls=6" > "$ST/ls-tick"
+printf '%s\n' "passed run=501 url=$AURL sha=m1 record=no tree=$ATREE calls=3" > "$ST/ls-at-turn"
+out="$(MWR_POLL_SECONDS=120 MWR_LINE_SCRIPT="$AL" run 7 --squash)"; rc=$?
+check "#5083 a record never stored is given up on after the margin" "#7's ahead test passed, but the reuse record of the tree its update will make (green-tree-6666666) was still not stored after " "$out"
+check "#5083 saying what that costs" ", so it is updated now, and its own run may run every job again." "$out"
+check_eq "#5083 and the run updates once and merges" "1|0" "$(count gh-calls '^pr update-branch 7')|$rc"
+check_eq "#5083 having asked at each look in the margin" "1" "$([ "$(args_of at-turn | grep -c .)" -ge 3 ] && echo 1)"
+# A record it could not read is no reason to wait: said, and updated as before.
+ahead_world
+printf '%s\n' "running run=501 since=1000000 url=$AURL prev=none calls=6" > "$ST/ls-tick"
+printf '%s\n' "passed run=501 url=$AURL sha=m1 record=unread tree=$ATREE calls=3" > "$ST/ls-at-turn"
+ahead_run
+check "#5083 a record it could not read is said, and the run updated without waiting" "#7's ahead test passed for the tree its update will make, but whether that tree's reuse record is stored could not be read, so it is updated now without waiting for it." "$out"
+check_eq "#5083 asking once" "1|1|0" "$(args_of at-turn | grep -c .)|$(count gh-calls '^pr update-branch 7')|$rc"
 
 # A PREDICTED HIT THAT RAN IN FULL turns the line off here, at once, with the breaker, and is noted.
 ahead_world
 printf '%s\n' "passed run=501 url=$AURL calls=4" > "$ST/ls-tick"
-printf '%s\n' "passed run=501 url=$AURL calls=3" > "$ST/ls-at-turn"
+printf '%s\n' "passed run=501 url=$AURL record=yes tree=6666666666666666666666666666666666666666 calls=3" > "$ST/ls-at-turn"
 printf '%s\n' "full-despite-match run=601 net=24 calls=4" > "$ST/ls-after-update"
 ahead_run
 check "#4772 a predicted hit that ran in full is said, with the breaker" "#7's own run ran in full though its ahead test had passed the same tree, so the merge line is off for acme/widget on this Mac until 1970-01-13 " "$out"
@@ -1140,7 +1203,7 @@ check_eq "#4772 and is still recorded in the line's ledger, though no new ahead 
 # A fault later in the run stops new ahead work, never the record of the merge it makes.
 ahead_world
 printf '%s\n' "passed run=501 url=$AURL calls=4" > "$ST/ls-tick"
-printf '%s\n' "passed run=501 url=$AURL calls=3" > "$ST/ls-at-turn"
+printf '%s\n' "passed run=501 url=$AURL record=yes tree=6666666666666666666666666666666666666666 calls=3" > "$ST/ls-at-turn"
 printf '%s\n' "no-such-answer calls=1" > "$ST/ls-after-update"
 ahead_run
 check "#4772 an after-update outside the contract is a fault" "The merge line's script faulted (after-update answered 'no-such-answer calls=1'" "$out"

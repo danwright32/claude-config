@@ -7,6 +7,7 @@ import {
   issueRefsIn,
   itemChoices,
   leavesUnanswered,
+  NO_CHOICES_LEAD,
   NO_RECOMMENDATION_LEAD,
   openQuestionsIn,
   questionWords,
@@ -15,6 +16,7 @@ import {
   withQuestion,
 } from '../hooks/openquestions.ts'
 import { FENCE_FIXTURES } from './openquestions-fixtures.ts'
+import { ITEM_FIXTURES } from './openquestions-item-fixtures.ts'
 
 // #1279, Dan 2026-10-17: every issue's body holds an "Open questions" section (the filing gate
 // refuses one without it), listing what only Dan can decide, or None. /sleep asks every open item in
@@ -170,6 +172,30 @@ test("a question's words, without the line /sleep puts under them saying what it
   expect(questionWords(`Keep the old flag?\n${RECOMMENDED_LEAD}Keep it.`)).toBe(`Keep the old flag?\n${RECOMMENDED_LEAD}Keep it.`)
   expect(RECOMMENDED_LEAD).toBe('Recommended: ')
   expect(NO_RECOMMENDATION_LEAD).toBe('No recommendation: ')
+})
+
+// #4757: an Open questions item may name the answer it recommends and why after its choices, and a
+// numbered item is an item. The cases are the one set the filing gate's reader is held to as well.
+test("an item's choices, recommended answer and reason, on the cases the filing gate is held to too (#4757)", () => {
+  expect(ITEM_FIXTURES.length).toBeGreaterThan(0)
+  for (const f of ITEM_FIXTURES) expect({ name: f.name, items: openQuestionsIn(f.body).open.map(itemChoices) }).toEqual({ name: f.name, items: f.items })
+})
+
+test('a numbered item is checked off by its words, never added twice, and a new one goes after it (#4757)', () => {
+  const body = 'B\n\n## Open questions\n\n1. Keep the old flag? (choices: Keep it on / Turn it off) Recommended: Keep it on, since nothing reads the new one.\n2. Other?'
+  expect(withQuestion(body, 'Keep the old flag?')).toBe(body)
+  expect(withQuestion(body, 'Keep the old flag?', { answer: 'Keep it on', date: '2026-12-11' })).toBe('B\n\n## Open questions\n\n- [x] Keep the old flag? (answered 2026-12-11 ET: Keep it on)\n2. Other?')
+  expect(withQuestion(body, 'New one?')).toBe(`${body}\n- [ ] New one?`)
+})
+
+// #4757: a question with no answers to pick says so on the line under it, which is not the
+// question either.
+test("a question's words, without the line /sleep puts under them saying no choices were given (#4757)", () => {
+  expect(NO_CHOICES_LEAD).toBe('No choices were given')
+  expect(questionWords(`o/r#7: Which ceiling should the guard use?\n${NO_CHOICES_LEAD} with this question, so type your answer.`)).toBe('Which ceiling should the guard use?')
+  expect(questionWords(`o/r#7: Whether to trim by age or by count.\n${NO_CHOICES_LEAD}, and this line is not worded as a question, so type what should be done about it.`)).toBe('Whether to trim by age or by count.')
+  // Only a question /sleep asks, which names its issues first, carries the line.
+  expect(questionWords(`Which ceiling?\n${NO_CHOICES_LEAD} with this question.`)).toBe(`Which ceiling?\n${NO_CHOICES_LEAD} with this question.`)
 })
 
 test('the date an answer is given, in ET', () => {

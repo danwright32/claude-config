@@ -1612,9 +1612,13 @@ def program_is_value(text):
 # counted is still counted. And a word that is a value the script fills in: it is read as one only
 # the shell knows (HOLE), as a value in a command string is. Only a list that writes is handed on
 # and counted toward STRINGS_MAX, so a script full of calls that take quoted words costs nothing.
+#
+# A quote mark may stand behind a backslash, and the word then closes at the same two characters:
+# in a script typed as a body in double quotes that is the only way to write a double quote, and
+# the shell hands the script the mark alone (claude-config#3923).
 import shlex
-LIST_OPEN = re.compile(r"[\[(]\s*(?=[rbuRBUfF]{0,2}[\"\x27])")
-LIST_STRING = re.compile(r"([rbuRBUfF]{0,2})([\"\x27])((?:\\.|(?!\2)[^\\\n]){0,400}?)\2")
+LIST_OPEN = re.compile(r"[\[(]\s*(?=[rbuRBUfF]{0,2}\\?[\"\x27])")
+LIST_STRING = re.compile(r"([rbuRBUfF]{0,2})(\\?[\"\x27])((?:\\.|(?!\2)[^\\\n]){0,400}?)\2")
 LIST_VALUE = re.compile(r"[^,\"\x27\[\](){}\s]+")
 LIST_GAP = re.compile(r"\s*")
 LIST_WORDS_MAX = 64

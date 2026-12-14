@@ -5889,6 +5889,10 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: Judge whether another writer moved a field by that field's own prior value, never the record's last modified time, which any write to any field moves.
 
 ## Security and privacy
+- **L923. A test only switch enabled by a marker in the environment is only as safe as that marker, so take the marker from somewhere the guarded caller cannot set, or any program reaching the guard can turn every test seam behind it on.**
+  (claude-config#5108, 2026-12-13)
+  NO CHECK: whether a caller can set the marker depends on how the guard is reached, which no static check can see.
+  SHORT: Read a test switch's marker from somewhere the guarded caller cannot set, or any program reaching the guard turns on every test seam behind it.
 - **L912. A CI job that runs a pull request's own code must hold no write permission, because anything that code runs acts with the token; put writes in a separate job that runs none of it and takes the first job's output as an artifact.**
   (new-agent-onboarding#1159, 2026-12-10)
   NO CHECK: no shared check yet; each repository needs its own workflow test, the first filed as new-agent-onboarding#1159
