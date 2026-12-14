@@ -580,7 +580,31 @@ except chrome_frame.ChromeError as err:
 # settled design does too, and every frame carries the one drawing the rounds were drawn with.
 os.makedirs(os.path.join(T, "harbor"))
 write(os.path.join("harbor", "CLAUDE.md"), "# Harbor\n\n## Slack apps\n\n- Harbor Alerts\n")
-rc, out, slack_path = make("slack-design", spec(chrome=None, screen="slack", project=os.path.join(T, "harbor")))
+
+
+def slack_spec(name, **variant_changes):
+    """A Slack design of two frames, an alert and its recovery, each frame's variant saying what its
+    message is and carrying the payload, as a round's tab does (claude-config#5091). variant_changes
+    are laid over the named frame's variant, None taking a field out."""
+    frames = [
+        {"id": "f1", "title": "The alert", "width": 1000,
+         "variant": {"kind": "alert", "urgent": False, "message": {"text": (
+             "*The nightly export stopped at the copy step and 3 files were not written*\n"
+             "<https://example.com/runs/41|View run 41>")}}},
+        {"id": "f2", "title": "Its recovery", "width": 1000,
+         "variant": {"kind": "recovery", "message": {"text": "*Recovered: the nightly export wrote all 40 files*"}}},
+    ]
+    for frame in frames:
+        if frame["id"] == name:
+            for k, v in variant_changes.items():
+                if v is None:
+                    frame["variant"].pop(k, None)
+                else:
+                    frame["variant"][k] = v
+    return spec(chrome=None, screen="slack", project=os.path.join(T, "harbor"), frames=frames)
+
+
+rc, out, slack_path = make("slack-design", slack_spec(None))
 ssrc = open(slack_path, encoding="utf-8").read() if os.path.exists(slack_path) else ""
 check("a design declaring itself a Slack message is written", rc == 0, out)
 check("and says the kind and who it is sent as",
@@ -593,9 +617,29 @@ check("its frames carry the shared drawing and the app, ahead of the builder",
       and ssrc.find("var SlackMock = ") < ssrc.find("SlackMock.app = ") < ssrc.rfind("function buildScreen"),
       "the drawing at %d, the app at %d, the builder at %d" % (
           ssrc.find("var SlackMock = "), ssrc.find("SlackMock.app = "), ssrc.rfind("function buildScreen")))
+# The drawing draws only a text it was handed, so each frame carries the texts that were judged.
+# The page carries each frame's document as a JSON string, so the line is read through one.
+handed = re.search(r'SlackMock\.checked = (\[.*?\]);\\nObject\.freeze\(SlackMock\.checked\);\\nObject\.freeze\(SlackMock\);', ssrc)
+check("its frames hand the drawing each frame's judged text, ahead of the builder, and no other",
+      handed is not None
+      and json.loads(json.loads('"%s"' % handed.group(1))) == [f["variant"]["message"]["text"] for f in slack_spec(None)["frames"]]
+      and ssrc.find("SlackMock.app = ") < ssrc.find("SlackMock.checked = ") < ssrc.rfind("function buildScreen"),
+      handed.group(0) if handed else "no SlackMock.checked line: the app at %d" % ssrc.find("SlackMock.app = "))
+rc, out, path = make("slack-reply", slack_spec("f1", reply={"text": "The nightly export is back."}))
+check("a Slack design with a frame carrying a second message beside its own is refused, naming the frame and the field",
+      rc == 2 and "frame f1" in out and '"reply"' in out and not os.path.exists(path), out)
 rc, out, path = make("slack-no-project", spec(chrome=None, screen="slack"))
 check("a Slack design naming no project is refused, writing nothing",
       rc == 2 and '"project"' in out and not os.path.exists(path), out)
+# Each frame's message passes the slack-alerts checker or nothing is written (claude-config#5091), by
+# the one reading a round's tabs get (chrome_frame.slack_wording, held in full by test-slack-round.sh).
+rc, out, path = make("slack-failing", slack_spec("f2", message={"text": "The nightly export is back."}))
+check("a Slack design with a frame whose message fails the checker is refused, naming the frame and the rule",
+      rc == 2 and "frame f2" in out and "recovery-opening" in out and "frame f1" not in out, out)
+check("and nothing is written", not os.path.exists(path), path)
+rc, out, path = make("slack-no-kind", slack_spec("f1", kind=None))
+check("a Slack design with a frame that does not say what kind of post it is is refused, writing nothing",
+      rc == 2 and "frame f1" in out and '"kind"' in out and not os.path.exists(path), out)
 sdoc = chrome_frame.frame_document(chrome_frame.no_page("email"), BUILDER, "", {"day": "Tue"}, {"open": {"Tue": 42}})
 check("a design of another kind carries no Slack drawing", "SlackMock" not in sdoc, sdoc[:400])
 

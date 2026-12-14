@@ -9257,6 +9257,10 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: A plan shipped with its own audit unresolved is read as THE plan, so file the correction as a gating issue alongside the phase issues.
 
 ## Cross-system reliability
+- **L924. A handler whose action is only right before a moment (a call, a deadline) must check that moment when its event arrives late, because a replayed backlog acts after it.**
+  (bidspoke#5320, 2026-12-14)
+  NO CHECK: whether an action is time bound is a domain fact no static check can read
+  SHORT: An event handler whose action only makes sense before a moment must check that moment on a late event; a replayed backlog acts after it.
 - **L916. When a job moves to a different login or service account, every trigger, flow or webhook
   its writes set off in the other system runs with that account's permissions, so list those
   automations and what each needs before the switch, because their failures land in the other system

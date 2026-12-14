@@ -61,6 +61,11 @@
 # BIB_PROOFS_MUST_MEASURE=1 makes whatever could not be measured a failure, the whole run or one
 # proof. The daily run on the newest Claude Code sets it: that run is the one place the proofs
 # meet a release nobody pinned, and a run there that measured nothing would otherwise pass.
+#
+# A failing check prints the guard's own records under its line, always. BIB_PROOFS_KEEP_FAILED
+# names a folder where each proof that failed or could not be measured is also kept whole, under
+# claude-code-<version>/<proof>, less every file holding a secret (#5079). The daily run sets it and
+# uploads that folder when it fails.
 set -uo pipefail
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -206,6 +211,127 @@ else
   fail=$((fail + 1))
   echo "FAIL: a session is handed none of the caller's git variables, and keeps its own home and the proof's own PATH ($(tr '\n' ' ' <<<"$env_out" | tail -c 400))"
 fi
+
+# A proof made to fail, with no session, through the script's own runner (#5079): under its FAIL
+# line it prints the guard's records and every lock left in the session's folder, and with
+# BIB_PROOFS_KEEP_FAILED it keeps that whole folder there, with a list of everything it held, less
+# every file holding a secret, which is named as left out and never shown. A proof that passes is
+# kept nowhere.
+IFS= read -r -d '' fail_prog <<'PY' || true
+import importlib.util
+import os
+import sys
+sys.argv = sys.argv[1:]
+spec = importlib.util.spec_from_file_location('proofs', sys.argv[0])
+proofs = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(proofs)
+
+
+def put(path, body):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, 'w') as f:
+        f.write(body)
+
+
+def made_to_fail():
+    f = proofs.Fixture('made-to-fail')
+    guard = os.path.join(f.home, '.claude-bigger-is-better')
+    put(os.path.join(guard, 'decisions.jsonl'), '{"kind":"offered","offer":"o-5079"}\n')
+    put(os.path.join(guard, 'errors.jsonl'), '{"kind":"error","doing":"record the choice on o-5079","error":"lock held in the proof made to fail"}\n')
+    os.makedirs(os.path.join(guard, 'held-5079.json.lock'))
+    put(os.path.join(f.dir, 'two.jsonl'), '{"type":"result"}\n')
+    put(os.path.join(f.dir, 'two.debug.log'), 'debug of the proof made to fail\n')
+    put(os.path.join(f.home, 'leaky.txt'), 'held: ' + os.environ['PROOF_FAKE_TOKEN'] + '\n')
+    put(os.path.join(f.home, 'shaped.txt'), 'gh' + 'p_' + 'a1' * 18 + '\n')
+    put(os.path.join(f.home, '.claude', '.credentials.json'), '{}\n')
+    proofs.check('a proof made to fail: its check fails', False, 'on purpose')
+
+
+def made_to_pass():
+    proofs.Fixture('made-to-pass')
+    proofs.check('a proof made to pass: its check passes', True)
+
+
+def made_unreadable():
+    f = proofs.Fixture('made-unreadable')
+    guard = os.path.join(f.home, '.claude-bigger-is-better')
+    sealed = [os.path.join(guard, 'decisions.jsonl'), os.path.join(f.home, 'sealed.txt')]
+    for path in sealed:
+        put(path, '{"kind":"offered"}\n')
+        os.chmod(path, 0)
+    if any(os.access(path, os.R_OK) for path in sealed):
+        print('UNREADABLE-NOT-MADE', flush=True)
+    proofs.check('a proof made unreadable: its check fails', False, 'on purpose')
+
+
+proofs.run_proof(made_to_fail, 'made-to-fail')
+proofs.run_proof(made_unreadable, 'made-unreadable')
+proofs.run_proof(made_to_pass, 'made-to-pass')
+PY
+KEPT="$TEMP/kept-failing"
+# Made at run time from parts, so no file holds a value the secret scan reads as a real one.
+planted="proof-fake-$(printf '%s' 5079)-never-kept-$$"
+fail_out="$(PROOF_FAKE_TOKEN="$planted" BIB_PROOFS_KEEP_FAILED="$KEPT" \
+  python3 -c "$fail_prog" "$DIR/bigger-is-better-proofs.py" "$WORK/made-to-fail-run" "$TEMP/mods" "$TEMP/no-claude" 0 "$HANG_S" "$TEMP/offer.json" 2>&1 </dev/null)"
+under="$(awk '/^FAIL: a proof made to fail: its check fails/ { on = 1; next } on && /^(ok|FAIL): / { on = 0 } on' <<<"$fail_out")"
+shown_miss=""
+for want in 'decisions.jsonl' '"offer":"o-5079"' 'errors.jsonl' 'lock held in the proof made to fail' 'events.jsonl was not written' \
+  'held-5079.json.lock'; do
+  grep -qF -- "$want" <<<"$under" || shown_miss="$shown_miss [$want]"
+done
+if [ -z "$shown_miss" ] && ! grep -qE '^(ok|FAIL|UNMEASURED|PROOFS)' <<<"$under"; then
+  pass=$((pass + 1))
+  echo "ok: a proof made to fail prints, under its FAIL line, the guard's records, the one it never wrote, and every lock left in its folder"
+else
+  fail=$((fail + 1))
+  echo "FAIL: a proof made to fail prints, under its FAIL line, the guard's records, the one it never wrote, and every lock left in its folder (missing$shown_miss in: $(tr '\n' ' ' <<<"$fail_out" | cut -c1-600))"
+fi
+K="$KEPT/made-to-fail/made-to-fail"
+kept_miss=""
+for want in two.jsonl two.debug.log home/.claude-bigger-is-better/decisions.jsonl home/.claude-bigger-is-better/errors.jsonl \
+  repo/app.txt; do
+  [ -f "$K/$want" ] || kept_miss="$kept_miss [$want]"
+done
+# An empty folder, such as a lock left behind, may not survive the upload, so the list names it.
+grep -qF 'made-to-fail/home/.claude-bigger-is-better/held-5079.json.lock/' "$KEPT/made-to-fail/FILES.txt" 2>/dev/null \
+  || kept_miss="$kept_miss [FILES.txt does not list the lock folder]"
+for gone in home/leaky.txt home/shaped.txt home/.claude/.credentials.json; do
+  [ -e "$K/$gone" ] && kept_miss="$kept_miss [kept $gone]"
+  grep -qF "made-to-fail/$gone" "$KEPT/made-to-fail/LEFT-OUT.txt" 2>/dev/null || kept_miss="$kept_miss [$gone not named as left out]"
+done
+grep -rqF -- "$planted" "$KEPT" 2>/dev/null && kept_miss="$kept_miss [the secret's value is in what was kept]"
+grep -qF -- "$planted" <<<"$fail_out" && kept_miss="$kept_miss [the secret's value is in the log]"
+[ -e "$KEPT/made-to-pass" ] && kept_miss="$kept_miss [a proof that passed was kept]"
+grep -qF "kept for this failure: $KEPT/made-to-fail" <<<"$fail_out" || kept_miss="$kept_miss [the log does not say where it was kept]"
+if [ -z "$kept_miss" ]; then
+  pass=$((pass + 1))
+  echo "ok: a proof made to fail is kept whole in BIB_PROOFS_KEEP_FAILED, less each file holding a secret, which is named as left out; a passing one is not kept"
+else
+  fail=$((fail + 1))
+  echo "FAIL: a proof made to fail is kept whole in BIB_PROOFS_KEEP_FAILED, less each file holding a secret, which is named as left out; a passing one is not kept (${kept_miss# })"
+fi
+# A file that cannot be read stops nothing: its record is said to be unreadable, it is never kept,
+# since it could not be checked for a secret, and the proofs after it still run.
+if grep -qx UNREADABLE-NOT-MADE <<<"$fail_out"; then
+  echo "SUITE-PART-UNMEASURED a file that cannot be read stops no proof: this user reads a file with no permissions (running as root?)"
+else
+  unread_miss=""
+  under="$(awk '/^FAIL: a proof made unreadable: its check fails/ { on = 1; next } on && /^(ok|FAIL): / { on = 0 } on' <<<"$fail_out")"
+  grep -qF 'decisions.jsonl could not be read' <<<"$under" || unread_miss="$unread_miss [the record is not said to be unreadable]"
+  for gone in home/.claude-bigger-is-better/decisions.jsonl home/sealed.txt; do
+    [ -e "$KEPT/made-unreadable/made-unreadable/$gone" ] && unread_miss="$unread_miss [kept $gone]"
+    grep -qF "made-unreadable/$gone: could not be read" "$KEPT/made-unreadable/LEFT-OUT.txt" 2>/dev/null || unread_miss="$unread_miss [$gone not named as unreadable]"
+  done
+  grep -q '^ok: a proof made to pass: its check passes' <<<"$fail_out" || unread_miss="$unread_miss [the proof after it did not run]"
+  grep -q 'Traceback' <<<"$fail_out" && unread_miss="$unread_miss [the script crashed]"
+  if [ -z "$unread_miss" ]; then
+    pass=$((pass + 1))
+    echo "ok: a file that cannot be read is said to be unreadable, never kept, and the proofs after it still run"
+  else
+    fail=$((fail + 1))
+    echo "FAIL: a file that cannot be read is said to be unreadable, never kept, and the proofs after it still run (${unread_miss# } in: $(tr '\n' ' ' <<<"$fail_out" | tail -c 500))"
+  fi
+fi
 named_pass=$pass
 named_fail=$fail
 
@@ -218,6 +344,7 @@ echo "Proving on Claude Code $VERSION: one headless session a proof, a stand in 
 unmeasured_fail=0
 # Read whole before the loop, so the script is a child this shell waits for (#2040).
 proofs_out="$(GIT_DIR="$TEMP/decoy/.git" GIT_INDEX_FILE="$TEMP/decoy/.git/index" GIT_WORK_TREE="$TEMP/decoy" BIB_PROOFS_TEMP="$TEMP/repositories" \
+  BIB_PROOFS_KEEP_FAILED="${BIB_PROOFS_KEEP_FAILED:+$BIB_PROOFS_KEEP_FAILED/claude-code-$VERSION}" \
   python3 "$DIR/bigger-is-better-proofs.py" "$WORK" "$TEMP/mods" "$CLAUDE_BIN" "$(cat "$TEMP/model.port")" "$HANG_S" "$TEMP/offer.json" "$@" 2>&1)"
 while IFS= read -r line; do
   case "$line" in

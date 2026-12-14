@@ -128,6 +128,41 @@ GOOD = {
         DOT + "<https://example.com/people/31|Sam Whitfield>",
         "<https://example.com/rota|Open rota>",
     ])),
+    # A link per listed request or booking, each on a closing line and labeled with who and when
+    # (Dan, 18 Nov 2026, #5124). The label shapes are the ones a project's builders write, with
+    # invented names: a window on one day, across days, whole days, and nobody's name on record.
+    "an alert whose closing links each name whose request and its window": ("alert", False, "\n".join([
+        "*4 time off requests were approved but their bookings were not moved*",
+        DOT + "Maya Ortiz, 9:00 AM to 5:00 PM ET, Nov 7",
+        DOT + "Sam Whitfield, 9:00 AM ET, Aug 21 to 5:00 PM ET, Aug 22",
+        DOT + "Priya Nolan, Oct 7 (all day, ET)",
+        DOT + "An advisor, Oct 26 to Oct 29 (all day, ET)",
+        "<https://example.com/time-off?request=501|Open Maya Ortiz's request for 9:00 AM to 5:00 PM ET, Nov 7>",
+        "<https://example.com/time-off?request=502|Open Sam Whitfield's request for 9:00 AM ET, Aug 21 to 5:00 PM ET, Aug 22>",
+        "<https://example.com/time-off?request=503|Open Priya Nolan's request for Oct 7 (all day, ET)>",
+        "<https://example.com/time-off?request=504|Open the request for Oct 26 to Oct 29 (all day, ET)>",
+    ])),
+    # The fullest shape a builder writes: a link for each of the five listed, then one general link
+    # for the ones behind "and 2 more".
+    "an alert with five per booking links and a general one for the rest": ("alert", False, "\n".join([
+        "*7 upcoming calls had their invites changed in the calendar*",
+        DOT + "Maya Ortiz, 4:05 PM ET, Oct 19: moved to 5:05 PM ET, Oct 19",
+        DOT + "Sam Whitfield, 9:30 AM ET, Oct 20: the invite was deleted",
+        DOT + "Priya Nolan, 10:00 AM ET, Oct 20: the invite was declined",
+        DOT + "An advisor, 11:15 AM ET, Oct 20: the invite was deleted",
+        DOT + "Maya Ortiz, 1:45 PM ET, Oct 21: now ends 2:30 PM ET, Oct 21",
+        "and 2 more",
+        "<https://example.com/bookings/1041|Open Maya Ortiz's booking at 4:05 PM ET, Oct 19>",
+        "<https://example.com/bookings/1042|Open Sam Whitfield's booking at 9:30 AM ET, Oct 20>",
+        "<https://example.com/bookings/1047|Open Priya Nolan's booking at 10:00 AM ET, Oct 20>",
+        "<https://example.com/bookings/1050|Open the booking at 11:15 AM ET, Oct 20>",
+        "<https://example.com/bookings/1052|Open Maya Ortiz's booking at 1:45 PM ET, Oct 21>",
+        "<https://example.com/bookings|Look up bookings>",
+    ])),
+    "an alert about one request, its one link labeled with who and when": ("alert", False, "\n".join([
+        "*1 time off request was approved but its bookings were not moved*",
+        "<https://example.com/time-off?request=501|Open Maya Ortiz's request for 9:00 AM to 5:00 PM ET, Nov 7>",
+    ])),
 }
 
 
@@ -165,6 +200,32 @@ BAD = [
     ("a link inside a sentence", "alert", False, (), alert(LEAD, "Start with the <https://example.com/a|runbook section>."), "link-count"),
     ("an arrow in the link label", "alert", False, (), alert(LEAD, link=f"<https://example.com/x|View execution {ARROW}>"), "link-label"),
     ("a one word link label", "alert", False, (), alert(LEAD, link="<https://example.com/x|open>"), "link-label"),
+    ("a link label that only points", "alert", False, (), alert(LEAD, link="<https://example.com/x|Click here>"), "link-label"),
+    ("a link labeled with a bare number", "alert", False, (), alert(LEAD, link="<https://example.com/requests/4817|4817>"), "link-label"),
+    ("a link labeled with its own address", "alert", False, (), alert(LEAD, link="<https://example.com/requests/4817|https://example.com/requests/4817>"), "link-label"),
+    ("a per request link that says who and not when", "alert", False, (), alert(LEAD, link="<https://example.com/requests/4817|Open Maya Ortiz's request>"), "link-label"),
+    ("one vague label among per request links", "alert", False, (), "\n".join([
+        "*2 time off requests were approved but their bookings were not moved*",
+        "<https://example.com/time-off?request=501|Open Maya Ortiz's request for 9:00 AM to 5:00 PM ET, Nov 7>",
+        "<https://example.com/time-off?request=502|Open the other request for more details>",
+    ]), "link-label"),
+    # Dan, 14 Dec 2026: at most five per item links, and one general link for the listed things
+    # that have none of their own.
+    ("six per booking links", "alert", False, (), "\n".join(
+        ["*6 upcoming calls had their invites changed in the calendar*"]
+        + [DOT + f"Maya Ortiz, {n}:05 PM ET, Oct 19: the invite was deleted" for n in range(1, 6)]
+        + ["and 1 more"]
+        + [f"<https://example.com/bookings/10{n}|Open Maya Ortiz's booking at {n}:05 PM ET, Oct 19>" for n in range(1, 7)]
+        + ["<https://example.com/bookings|Look up bookings>"]
+    ), "link-items"),
+    ("per booking links for some of the list and none for the rest", "alert", False, (), "\n".join([
+        "*3 upcoming calls had their invites changed in the calendar*",
+        DOT + "Maya Ortiz, 4:05 PM ET, Oct 19: the invite was deleted",
+        DOT + "Sam Whitfield, 9:30 AM ET, Oct 20: the invite was deleted",
+        DOT + "Priya Nolan, 10:00 AM ET, Oct 20: the invite was declined",
+        "<https://example.com/bookings/1041|Open Maya Ortiz's booking at 4:05 PM ET, Oct 19>",
+        "<https://example.com/bookings/1042|Open Sam Whitfield's booking at 9:30 AM ET, Oct 20>",
+    ]), "link-items"),
     ("a bare address", "alert", False, (), alert(LEAD, "https://example.com/actions/runs/19234567890"), "bare-url"),
     ("a month written as digits", "alert", False, (), alert("*The sales report was not updated for 2026-10 and 2026-11*"), "time-format"),
     ("a UTC timestamp", "alert", False, (), alert(LEAD, "The last run recorded was 2026-11-12T12:04:00Z."), "time-format"),
@@ -600,6 +661,204 @@ class SeveralLinks(unittest.TestCase):
         self.assertIn("only that their targets differ", " ".join(check_alert.__doc__.split()))
 
 
+OWNER_ON_PER_ITEM_LINKS = "keep a link per booking and update the standard"
+E_ACUTE = chr(0xE9)
+CURLY_APOSTROPHE = chr(0x2019)
+
+# Labels a per item link may carry. The first seven are the shapes a project's builders write
+# (a request and its window, a booking and its time, each with and without a name on record); the
+# rest are names and times those builders can be handed.
+PER_ITEM_LABELS = (
+    "Open Maya Ortiz's request for 9:00 AM to 5:00 PM ET, Nov 7",
+    "Open Maya Ortiz's request for 9:00 AM ET, Aug 21 to 5:00 PM ET, Aug 22",
+    "Open Maya Ortiz's request for Oct 7 (all day, ET)",
+    "Open Maya Ortiz's request for Oct 26 to Oct 29 (all day, ET)",
+    "Open the request for 9:00 AM to 5:00 PM ET, Nov 7",
+    "Open Maya Ortiz's booking at 4:05 PM ET, Oct 19",
+    "Open the booking at 4:05 PM ET, Oct 19",
+    "Open Maya Ortiz's request for Nov 7 to Nov 9",
+    "Open Mary-Jane O'Neil's request for Nov 7",
+    "Open J. P. de la Cruz's booking at 4:05 PM ET, Oct 19",
+    f"Open Ren{E_ACUTE}e Dubois's booking at 4:05 PM ET",
+    "Open James's time off request for Nov 7",
+    f"Open Maya Ortiz{CURLY_APOSTROPHE}s booking at 4:05 PM ET, Oct 19",
+    "View Sam Whitfield's shift on Sat, Nov 14 at 3:05 PM ET",
+    "Retry Priya Nolan's sync from 3:05 PM ET, Nov 14",
+)
+SHORT_LABELS = ("View run", "Open sync page", "Look up bookings", "Open Team Time Off", "View this run", "Open booking 1041")
+# (what is wrong with it, the label)
+VAGUE_LABELS = (
+    ("only points", "Click here"),
+    ("only points", "Read more"),
+    ("only points", "View this"),
+    ("only points", "Open it"),
+    ("only points", "Open link"),
+    ("only points", "Go there"),
+    ("a bare number", "4817"),
+    ("a bare id", "8d41c7e2-5b9a-4f03-b6de-2c7a91e4f5b3"),
+    ("its own address", "https://example.com/requests/501"),
+    ("an address with no scheme", "example.com/requests/501"),
+    ("who and no when", "Open Maya Ortiz's request"),
+    ("words where the when goes", "Open Maya Ortiz's request for an unreadable window"),
+    ("a when in words", "Open Maya Ortiz's request for later today"),
+    ("a when and nothing named", "Open 9:00 AM to 5:00 PM ET, Nov 7"),
+    ("no verb in front", "open Maya Ortiz's request for Nov 7"),
+    ("an arrow after the when", "Open Maya Ortiz's request for Nov 7 " + ARROW),
+    ("an id in place of who", "Open request 8d41c7e2-5b9a-4f03-b6de-2c7a91e4f5b3 for Nov 7"),
+    ("a sentence", "Open the page where the request can be approved or declined"),
+    ("words after the when", "Open Maya Ortiz's request for Nov 7 and tell her manager"),
+    ("a date in digits", "Open Maya Ortiz's request for 2026-11-07"),
+    ("a 24 hour clock", "Open Maya Ortiz's request for 16:10"),
+    ("a sentence where the name goes", "Open the first of the three late advisor's request for Nov 7"),
+)
+
+
+def closing(label):
+    return alert(LEAD, link=f"<https://example.com/requests/501|{label}>")
+
+
+class PerItemLinks(unittest.TestCase):
+    """An alert that links several bookings or requests keeps one link each, labeled with who and
+    when (Dan, 18 Nov 2026, #5124). A label that names nothing still fails."""
+
+    def test_a_label_naming_who_and_when_passes(self):
+        for label in PER_ITEM_LABELS:
+            with self.subTest(label=label):
+                self.assertEqual(check_alert.check(closing(label), "alert"), [])
+
+    def test_the_short_label_still_passes(self):
+        for label in SHORT_LABELS:
+            with self.subTest(label=label):
+                self.assertEqual(check_alert.check(closing(label), "alert"), [])
+
+    def test_a_vague_label_fails(self):
+        for what, label in VAGUE_LABELS:
+            with self.subTest(what=what, label=label):
+                self.assertIn("link-label", rules_failed(closing(label), "alert"))
+
+    def test_the_zone_in_a_label_is_judged_by_the_time_rule_and_the_record(self):
+        # The label rule reads only that a when is there. Which zones an alert may write stays with
+        # time-format and the project's record, so the two never disagree about a zone.
+        for zone in check_alert.OWN_ZONES:
+            with self.subTest(zone=zone):
+                text = closing(f"Open Maya Ortiz's request for 9:00 AM to 5:00 PM {zone}, Nov 7")
+                self.assertEqual(rules_failed(text, "alert"), ["time-format"])
+                self.assertEqual(judged(text, "time-off-note"), [])
+        other = closing("Open Maya Ortiz's request for 9:00 AM to 5:00 PM CET, Nov 7")
+        self.assertIn("link-label", judged(other, "time-off-note"))
+
+    def test_the_failure_names_both_forms_a_label_may_take(self):
+        said = dict(check_alert.check(closing("Open Maya Ortiz's request"), "alert")).get("link-label", "")
+        for words in ('"View run"', "who", "when", "4:05 PM ET, Oct 19"):
+            self.assertTrue(words in said, f'the failure does not say {words}: {said}')
+
+    def test_the_failure_on_a_pointing_label_says_it_names_nothing(self):
+        said = dict(check_alert.check(closing("Click here"), "alert")).get("link-label", "")
+        self.assertTrue('"Click here"' in said and "names nothing" in said, said)
+        # A label that fails for its shape is not told it only points.
+        shape = dict(check_alert.check(closing("open"), "alert")).get("link-label", "")
+        self.assertFalse("names nothing" in shape, shape)
+
+    def test_the_example_the_failure_shows_is_a_label_the_checker_passes(self):
+        # A rule is copied through its worked example (L562).
+        said = dict(check_alert.check(closing("open"), "alert")).get("link-label", "")
+        shown = re.findall(r'such as "([^"]+)"', said)
+        self.assertEqual(len(shown), 2, said)
+        for label in shown:
+            with self.subTest(label=label):
+                self.assertEqual(check_alert.check(closing(label), "alert"), [])
+
+    def test_a_label_on_a_list_line_is_still_the_name_of_the_thing(self):
+        # A link on a list line is labeled with the thing itself, so the closing rule is not put to it.
+        text = GOOD["an alert naming three people each linked to their own page"][2]
+        self.assertEqual(check_alert.check(text, "alert"), [])
+
+    def test_the_owners_words_sit_beside_the_rule_in_the_checker(self):
+        with open(os.path.join(SKILL_DIR, "check_alert.py"), encoding="utf-8", errors="strict") as handle:
+            source = " ".join(line.strip().lstrip("#").strip() for line in handle)
+        self.assertTrue(OWNER_ON_PER_ITEM_LINKS in source, "the checker does not quote the owner's words")
+
+    def test_the_checker_says_what_it_cannot_tell_about_a_label(self):
+        said = " ".join(check_alert.__doc__.split())
+        self.assertIn("who and when", said)
+        self.assertIn("whether the first word is a verb", said)
+
+
+FULLEST = GOOD["an alert with five per booking links and a general one for the rest"][2].split("\n")
+GENERAL_LINK = FULLEST[-1]
+SIXTH_ITEM_LINK = "<https://example.com/bookings/1055|Open Sam Whitfield's booking at 3:00 PM ET, Oct 22>"
+
+
+def items_failed(lines):
+    return dict(check_alert.check("\n".join(lines), "alert")).get("link-items")
+
+
+class PerItemLinkBound(unittest.TestCase):
+    """Dan, 14 Dec 2026: an alert carries at most five per item links, and one general link closes
+    it whenever some listed thing has no link of its own (the list ran past five, or a thing had no
+    page). The label tells them apart: a per item link says who and when, a general one is the
+    short form."""
+
+    def test_five_per_item_links_and_one_general_link_for_the_rest_pass(self):
+        self.assertEqual(check_alert.check("\n".join(FULLEST), "alert"), [])
+
+    def test_a_sixth_per_item_link_fails_and_says_the_count_and_the_limit(self):
+        said = items_failed(FULLEST[:-1] + [SIXTH_ITEM_LINK, GENERAL_LINK])
+        self.assertIsNotNone(said)
+        self.assertTrue("6 per item links" in said and f"at most {check_alert.LIST_LIMIT}" in said, said)
+
+    def test_a_list_past_five_with_no_general_link_fails_and_says_how_many_have_none(self):
+        said = items_failed(FULLEST[:-1])
+        self.assertIsNotNone(said)
+        self.assertTrue("2 listed things" in said, said)
+
+    def test_a_general_link_before_the_per_item_links_does_not_count(self):
+        self.assertIsNotNone(items_failed(FULLEST[:7] + [GENERAL_LINK] + FULLEST[7:-1]))
+
+    def test_a_listed_thing_with_no_page_of_its_own_needs_the_general_link(self):
+        # Three listed, two linked: the third is covered only by a general link after them.
+        some = FULLEST[:4] + FULLEST[7:9]
+        self.assertIsNotNone(items_failed(some))
+        self.assertIsNone(items_failed(some + [GENERAL_LINK]))
+
+    def test_and_n_more_inside_a_line_counts_as_the_list_running_past(self):
+        lines = [
+            "*7 upcoming calls had their invites changed in the calendar*",
+            "Maya Ortiz, Sam Whitfield and 5 more.",
+            FULLEST[7], FULLEST[8],
+        ]
+        said = items_failed(lines)
+        self.assertIsNotNone(said)
+        self.assertTrue("5 listed things" in said, said)
+        self.assertIsNone(items_failed(lines + [GENERAL_LINK]))
+
+    def test_a_per_item_link_for_every_listed_thing_needs_no_general_link(self):
+        text = GOOD["an alert whose closing links each name whose request and its window"][2]
+        self.assertEqual(check_alert.check(text, "alert"), [])
+
+    def test_a_list_past_five_with_only_a_general_link_is_not_judged_by_this_rule(self):
+        self.assertIsNone(items_failed(FULLEST[:7] + [GENERAL_LINK]))
+
+    def test_the_example_the_failure_shows_is_a_label_the_checker_passes(self):
+        # A rule is copied through its worked example (L562).
+        for lines in (FULLEST[:-1], FULLEST[:-1] + [SIXTH_ITEM_LINK, GENERAL_LINK]):
+            said = items_failed(lines) or ""
+            shown = re.findall(r'such as "([^"]+)"', said)
+            self.assertEqual(len(shown), 1, said)
+            self.assertEqual(check_alert.check(closing(shown[0]), "alert"), [])
+
+    def test_a_when_that_could_not_be_read_still_fails_the_label(self):
+        # Dan, 14 Dec 2026: a builder's fallback words say who and not when, so they keep failing.
+        for label in (
+            "Open Maya Ortiz's request for an unreadable window",
+            "Open the request for an unreadable window",
+            "Open Maya Ortiz's booking at an unreadable time",
+            "Open the booking at an unreadable time",
+        ):
+            with self.subTest(label=label):
+                self.assertIn("link-label", rules_failed(closing(label), "alert"))
+
+
 def skill_text():
     path = os.path.join(SKILL_DIR, "SKILL.md")
     with open(path, encoding="utf-8") as handle:
@@ -676,6 +935,32 @@ class TheSkill(unittest.TestCase):
         for words in (OWNER_ON_LINKS, "18 Nov 2026", "only that their targets differ"):
             self.assertTrue(words in flat, f'the skill does not say "{words}"')
         self.assertFalse("one link straight to" in flat, "the skill still says one link")
+
+    def test_it_states_the_per_item_label_and_quotes_the_owner_on_it(self):
+        flat = " ".join(self.skill.split())
+        for words in (OWNER_ON_PER_ITEM_LINKS, "who and when", "names nothing"):
+            self.assertTrue(words in flat, f'the skill does not say "{words}"')
+
+    def test_it_shows_an_example_whose_closing_links_each_say_who_and_when(self):
+        # The example teaches the label (L562), and the test below runs it through the checker.
+        per_item = re.compile(r"^<https://[^|>]+\|[A-Z][a-z]+ [^>]*'s [^>]*\d{1,2}:\d{2} (?:AM|PM) ET[^>]*>$", re.M)
+        shown = [heading for heading, text in skill_examples(self.skill) if len(per_item.findall(text)) >= 2]
+        self.assertEqual(len(shown), 1, shown)
+
+    def test_it_states_the_bound_on_per_item_links(self):
+        flat = " ".join(self.skill.split())
+        for words in (f"at most {check_alert.LIST_LIMIT} of these links", "one general link", "14 Dec 2026"):
+            self.assertTrue(words in flat, f'the skill does not say "{words}"')
+
+    def test_every_label_it_names_as_vague_fails_the_checker(self):
+        flat = " ".join(self.skill.split())
+        named = re.search(r"names nothing \(([^)]+)\)", flat)
+        self.assertIsNotNone(named, "the skill gives no example of a label that names nothing")
+        labels = re.findall(r"`([^`]+)`", named.group(1))
+        self.assertGreaterEqual(len(labels), 2)
+        for label in labels:
+            with self.subTest(label=label):
+                self.assertIn("link-label", rules_failed(closing(label), "alert"))
 
     def test_it_says_how_a_project_records_each_allowance(self):
         # The record is the one place a project names them, so the skill must teach its form.

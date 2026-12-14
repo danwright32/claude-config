@@ -56,6 +56,7 @@ state/
 .watch-restarted
 .watch-starts
 .watch-idle
+.rebase-unconcluded
 .my-push
 .mods-seen
 .trees-seen
