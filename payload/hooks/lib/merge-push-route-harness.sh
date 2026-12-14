@@ -93,6 +93,8 @@ failed=0
 # (claude-config#5120). A check in a subshell is lost with its count, so its line reads as unrun.
 MPR_RAN=" "
 MPR_ROW_FUNCS=" "
+# The row helpers below, by name, kept here so no command line of this file names them as words.
+MPR_ROW_HELPERS="pass lands nomerge front rtk_unread in_script"
 mpr__note_row() {
   local j=1 n=${#BASH_SOURCE[@]} l
   while [ "$j" -lt "$n" ]; do
@@ -593,76 +595,52 @@ echo nothing lands
 EOF
 }
 
-# The row lines of the suite's own file, one to a line as "first last text": a line outside a
-# comment or a heredoc body where pass, a row helper of this file, or a function of the suite's
-# own that a check ran inside stands as a command, with the lines a trailing backslash joins to it.
-# A line holding only fail is no row: it is the branch a check takes when it fails. A line marked
-# "# row-may-skip: <why>" is left out, for a row that does not run on some machine. A heredoc that
-# never closes prints "ERROR", since the lines after it cannot be read.
+# The row lines of the suite's own file, one to a line as "first last text": a code line where pass,
+# a row helper of this file, or a function of the suite's own that a check ran inside stands as a
+# command, read on its code alone (no quoted text, comment or heredoc body), with the lines a
+# trailing backslash or an open quote joins to it. Which lines are code is lib/shell_code_lines.py's
+# answer, the one reader of shell quoting and heredocs (claude-config#2080). A line holding only
+# fail is no row: it is the branch a check takes when it fails. A line marked
+# "# row-may-skip: <why>" is left out, for a row that does not run on some machine. "ERROR" first
+# says the file cannot be read that way: the reader did not load, or a heredoc it cannot vouch for.
 mpr__row_lines() {  # $1 = the suite's file, $2 = the row helpers' names, space separated
-awk -v names="$2" -v Q="'" '
-# Whether the end of s stands inside a quoted string, single or double, reading a backslash outside
-# single quotes as taking the next character.
-function inquote(s,   i, c, st) {
-  st = ""
-  for (i = 1; i <= length(s); i++) {
-    c = substr(s, i, 1)
-    if (st == Q) { if (c == Q) st = ""; continue }
-    if (c == "\\") { i++; continue }
-    if (st == "\"") { if (c == "\"") st = ""; continue }
-    if (c == Q || c == "\"") st = c
-  }
-  return st != ""
-}
-function finish() {
-  if (text != "" && (text ~ re1 || text ~ re2) && text !~ marker) {
-    shown = first; sub(/^[ \t]+/, "", shown)
-    print start, NR, substr(shown, 1, 120)
-  }
-  text = ""; first = ""
-  for (k = 1; k <= npend; k++) { hdq[++nhd] = pend[k]; hdtab[nhd] = pendtab[k] }
-  npend = 0
-}
-BEGIN {
-  n = split(names, nm, " "); w = ""
-  for (i = 1; i <= n; i++) w = w (w == "" ? "" : "|") nm[i]
-  post = "([^A-Za-z0-9_(=:./-]|$)"
-  re1 = "(^|[;&|({!)])[ \t]*(" w ")" post
-  re2 = "(^|[;&|({!) \t])(then|do|else|elif|if|while|until|time)[ \t]+(" w ")" post
-  marker = "#[ \t]*row-may-skip:[ \t]*[^ \t]"
-  # A heredoc operator, its quote or backslash, and its end word.
-  hdhead = "^<<-?[ \t]*[" Q "\"\\\\]?"
-  hdre = "<<-?[ \t]*[" Q "\"\\\\]?[A-Za-z_][A-Za-z0-9_]*"
-  nhd = 0; hdi = 1; npend = 0; text = ""
-}
-{
-  line = $0
-  if (hdi <= nhd) {
-    t = line
-    if (hdtab[hdi]) sub(/^\t+/, "", t)
-    if (t == hdq[hdi]) hdi++
-    next
-  }
-  if (text == "" && line ~ /^[ \t]*#/) next
-  rest = line; off = 0
-  while (match(rest, hdre)) {
-    at = off + RSTART; op = substr(rest, RSTART, RLENGTH)
-    if (substr(line, at - 1, 1) != "<" && !inquote(substr(line, 1, at - 1))) {
-      tab = (substr(op, 3, 1) == "-")
-      name = op; sub(hdhead, "", name)
-      pend[++npend] = name; pendtab[npend] = tab
-    }
-    off += RSTART + RLENGTH - 1; rest = substr(rest, RSTART + RLENGTH)
-  }
-  if (text == "") { start = NR; first = line }
-  if (line ~ /\\$/) { text = text substr(line, 1, length(line) - 1) " "; next }
-  text = text line
-  finish()
-}
-END {
-  if (text != "") finish()
-  if (hdi <= nhd) print "ERROR a heredoc ending at a line reading " hdq[hdi] " never closes"
-}' "$1"
+python3 -B -c '
+import re
+import sys
+sys.dont_write_bytecode = True
+sys.path.insert(0, sys.argv[1])
+import shell_code_lines as scl
+if scl.READER_ERROR is not None:
+    print("ERROR lib/shell_code_lines.py could not load lib/shell-words.py (%s)" % scl.READER_ERROR)
+    sys.exit(0)
+with open(sys.argv[2], encoding="utf-8", errors="replace") as f:
+    text = f.read()
+for opened, why in scl.unsure_heredocs(text):
+    print("ERROR the heredoc opened at line %d cannot be read: %s" % (opened, why))
+names = "|".join(re.escape(n) for n in sys.argv[3].split())
+post = r"(?=[^A-Za-z0-9_(=:./-]|$)"
+row = re.compile(r"(?:^|[;&|({!)])\s*(?:" + names + ")" + post
+                 + r"|(?:^|[;&|({!)\s])(?:then|do|else|elif|if|while|until|time)\s+(?:" + names + ")" + post)
+marker = re.compile(r"#\s*row-may-skip:\s*\S")
+group = None
+def finish():
+    if group and row.search(group["bare"]) and not group["marked"]:
+        print(group["first"], group["last"], group["shown"][:120])
+joins = False
+for n, line, kind, bare, _ in scl.read_lines(text):
+    if group and (kind == "quoted" or joins):
+        group["last"] = n
+        group["bare"] += " " + bare
+        group["marked"] = group["marked"] or bool(marker.search(line))
+    else:
+        finish()
+        group = None
+        if kind == "code":
+            group = {"first": n, "last": n, "bare": bare, "shown": line.strip(), "marked": bool(marker.search(line))}
+    tail = len(line) - len(line.rstrip("\\"))
+    joins = kind in ("code", "quoted") and tail % 2 == 1 and not line.lstrip().startswith("#")
+finish()
+' "$MPR_LIB" "$1" "$2"
 }
 # Each row line of the suite's own file that no check ran from, as a failure naming it.
 mpr__unrun_rows() {
@@ -672,8 +650,8 @@ mpr__unrun_rows() {
     echo "  FAIL: the suite's own file [$MPR_SUITE_SRC] cannot be read, so no row line of it can be shown to have run"
     failed=$((failed + 1)); return
   fi
-  if ! rows="$(mpr__row_lines "$MPR_SUITE_FILE" "pass lands nomerge front rtk_unread in_script $MPR_ROW_FUNCS")"; then
-    echo "  FAIL: $me: its row lines could not be listed, so none of them can be shown to have run"
+  if ! rows="$(mpr__row_lines "$MPR_SUITE_FILE" "$MPR_ROW_HELPERS $MPR_ROW_FUNCS")"; then
+    echo "  FAIL: $me: its row lines could not be listed (python3 and lib/shell_code_lines.py read them), so none of them can be shown to have run"
     failed=$((failed + 1)); return
   fi
   while IFS=' ' read -r first last text; do
