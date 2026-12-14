@@ -1292,6 +1292,14 @@ shell_list "a commit outside any checkout passes" none 'git commit -m x' "$APPLY
 shell_list "a commit with GIT_DIR set before git is asked about" ask "GIT_DIR=$TESTP/.git git commit -m x" "$APPLY"
 shell_list "a commit with GIT_DIR added to with += before git is asked about" ask "GIT_DIR+=$TESTP/.git git commit -m x" "$APPLY"
 shell_list "a commit with GIT_WORK_TREE added to with += behind another setting is asked about" ask "X4873=1 GIT_WORK_TREE+=$TESTP git commit -m x" "$APPLY"
+# A brace behind the setting starts no command in any shell, so the setting is still read on the
+# commit it was typed in front of (claude-config#4597).
+shell_list "a commit with GIT_DIR set before a { glued to git is asked about (#4597)" ask "GIT_DIR=$TESTP/.git {git commit -m x}" "$APPLY"
+shell_list "and one whose { is never closed (#4597)" ask "GIT_DIR=$TESTP/.git {git commit -m x" "$APPLY"
+shell_list "and one in a string bash runs (#4597)" ask "bash -c 'GIT_DIR=$TESTP/.git {git commit -m x}'" "$APPLY"
+shell_list "and one whose { stands alone (#4597)" ask "GIT_DIR=$TESTP/.git { git commit -m x }" "$APPLY"
+shell_list "and one whose { stands alone with a ; before the } (#4597)" ask "GIT_DIR=$TESTP/.git { git commit -m x; }" "$APPLY"
+shell_list "control: a commit behind a { with no setting, outside any checkout, passes (#4597)" none "{git commit -m x}" "$APPLY"
 FRESH="$APPLY/fresh"; mkdir -p "$FRESH/.claude"; git -C "$FRESH" init -q
 printf 'liveprojectref000009\n' > "$FRESH/.claude/supabase-test-projects"; git -C "$FRESH" add -f .claude/supabase-test-projects
 shell_list "a first commit of a list holding a ref is asked about" ask 'git commit -m first' "$FRESH"

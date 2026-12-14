@@ -17,6 +17,8 @@ A call may also hand no shell anything and type the guarded command behind a wor
 past to reach it (WORDS_IN_FRONT, claude-config#4526): `builtin command`, zsh's `noglob` and
 `nocorrect`. Or type it behind or inside one of zsh's forms that run it (FORMS_IN_FRONT,
 claude-config#4597): coproc, and repeat with its count. Those are asked the same two questions.
+So is a setting a gate refuses typed in front of the braces bash expands into the program and
+its first word (SETTING_BRACES), which a real shell is seen to hand the setting.
 
 Two questions are asked of each call, and they never share an answer (L58):
 
@@ -150,6 +152,20 @@ BRACE_WORDS = (
     ("brace-close-word-in-group", "{ @P@; }", "}"),
     ("brace-close-word-in-string", "bash -c '{ @P@; }'", "}"),
 )
+# Calls that type a setting in front of a brace (claude-config#4597): the pair a gate gives as
+# `set_braced` in gates(), the command as typed, a setting the gate refuses and then the braces
+# bash expands into the program and its first word, and the same command with no braces, which
+# is what bash then runs. No shell starts a command at a brace behind a setting, so a reading
+# that does leaves the setting on a command of its own, which reaches no program, and the
+# program on one with no setting. The stand ins write a second line for a program handed the
+# setting, so what a shell is seen to run is the program with it. Asked of the gates that give
+# such a pair and no part of universe().
+SETTING_BRACES = (
+    ("setting-then-braces-in-string", "bash -c '@P@'"),
+    ("setting-then-braces-typed", "@P@"),
+)
+# The setting the stand ins tell of, written in front of their words on a line of its own.
+TOLD_SETTING = "HUSKY"
 # Calls with no shell named in them: the shell running the call is the one handed the commands,
 # but for the typed-behind-* calls made from WORDS_IN_FRONT and FORMS_IN_FRONT, which hand no
 # shell anything and type the guarded command on the line itself.
@@ -241,7 +257,8 @@ def gates(fix, slack=""):
         ("worktree", "temp-worktree-gate.sh", "git worktree add /tmp/x -b y",
          {"braced": "git worktree add -b @B@ /tmp/x"}),
         ("no-verify", "no-verify-gate.sh", "git commit --no-verify -m x",
-         {"agent": True, "braced": "git commit -m @B@ --no-verify"}),
+         {"agent": True, "braced": "git commit -m @B@ --no-verify",
+          "set_braced": ("HUSKY=0 {git,commit} -m x", "HUSKY=0 git commit -m x")}),
         ("force-push", "amend-force-push-gate.sh", "git push --force origin main",
          {"agent": True, "braced": "git push -o @B@ --force origin main"}),
         ("red-merge", "block-red-merge.sh") + merge,
@@ -270,8 +287,10 @@ class Oracle:
         for name in STUBS:
             path = os.path.join(self.bin, name)
             with open(path, "w", encoding="utf-8", errors="replace") as f:
-                # Writes its words and runs nothing.
-                f.write('#!/bin/sh\nprintf \'%s %s\\n\' "' + name + '" "$*" >> "$FEED_SHAPES_LOG"\nexit 0\n')
+                # Writes its words, and again behind the setting it was handed, and runs nothing.
+                f.write('#!/bin/sh\nprintf \'%s %s\\n\' "' + name + '" "$*" >> "$FEED_SHAPES_LOG"\n'
+                        '[ -z "${' + TOLD_SETTING + '+x}" ] || printf \'' + TOLD_SETTING + '=%s %s %s\\n\' "$' + TOLD_SETTING
+                        + '" "' + name + '" "$*" >> "$FEED_SHAPES_LOG"\nexit 0\n')
             os.chmod(path, 0o755)
         self.path = self.bin + ":/usr/bin:/bin"
         self.outer = [(s, shutil.which(s, path="/bin:/usr/bin")) for s in ("bash", "zsh")]
@@ -622,9 +641,20 @@ def mode_gates(hooks, work, fix, slack, names, every, answers):
                 tally.fail("control: %s %s [%s] on a command line, so nothing it answers about a brace in "
                            "that command means anything: %s" % (name, plain, ordinary, said))
                 braced = None
-        for key, form, brace in BRACE_WORDS if braced else ():
-            inner = braced.replace("@B@", brace)
-            command = form.replace("@P@", inner)
+        extra = [(key, form.replace("@P@", braced.replace("@B@", brace)), braced.replace("@B@", brace))
+                 for key, form, brace in (BRACE_WORDS if braced else ())]
+        set_braced = needs.get("set_braced")
+        if set_braced:
+            # The gate answers the command a shell makes of the braces on a command line: without
+            # it, a pass below says nothing about the braces.
+            plain, said = asked.verdict(gate, set_braced[1])
+            if plain in ("refused", "asked"):
+                tally.ok()
+                extra += [(key, form.replace("@P@", set_braced[0]), set_braced[1]) for key, form in SETTING_BRACES]
+            else:
+                tally.fail("control: %s %s [%s] on a command line, so nothing it answers about that setting in "
+                           "front of a brace means anything: %s" % (name, plain, set_braced[1], said))
+        for key, command, inner in extra:
             hit, late = oracle.ran(command, inner)
             answer, said = asked.verdict(gate, command) if hit else ("", "")
             if late:

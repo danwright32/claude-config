@@ -301,6 +301,34 @@ run_hook "$NV_GATE" "$(bash_payload 'repeat -1+2 git commit --no-verify -m wip' 
 refused "#4597 an agent's commit --no-verify behind repeat and a count that starts with a minus is refused"
 run_hook "$NV_GATE" "$(bash_payload '{ git commit -m { -q; }' a1b2c3d4)"
 allowed "#4597 control: an agent's plain commit whose message is a { goes through"
+# A brace behind a setting starts no command in any shell: bash and dash run a program named for
+# the brace and its word with the setting, and bash expands {git,commit} into git and commit. So
+# the setting is judged on the command it was typed in front of, never as a command of its own
+# that reaches no program.
+while IFS= read -r line; do
+  run_hook "$NV_GATE" "$(bash_payload "$line" a1b2c3d4)"
+  refused "#4597 an agent's setting that skips hooks in front of a brace is refused: $line"
+done <<'BRACED'
+bash -c 'HUSKY=0 {git,commit} -m x'
+bash -c 'GIT_DIR=/tmp/elsewhere/.git {git,commit} -m x'
+HUSKY=0 {git,commit} -m x
+HUSKY=0 {git commit -m x}
+HUSKY=0 {git commit -m x
+GIT_DIR=/tmp/elsewhere/.git {git commit -m x}
+GIT_DIR=/tmp/elsewhere/.git {git commit -m x
+bash -c 'GIT_DIR=/tmp/elsewhere/.git {git commit -m x}'
+GIT_DIR=/tmp/elsewhere/.git { git commit -m x }
+GIT_DIR=/tmp/elsewhere/.git { git commit -m x; }
+GIT_COMMON_DIR=/tmp/elsewhere/.git {git push origin feature}
+GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null {git commit -m x}
+GIT_DIR=/tmp/elsewhere/.git {git push --force origin main}
+env HUSKY=0 {git commit -m x}
+GIT_DIR=/tmp/elsewhere/.git time {git commit -m x}
+GIT_DIR="/tmp/else where/.git" {git commit -m x}
+{ GIT_DIR=/tmp/elsewhere/.git {git commit -m x} }
+BRACED
+run_hook "$NV_GATE" "$(bash_payload 'NOTE=0 {git commit -m x}' a1b2c3d4)"
+allowed "#4597 control: an agent's setting that skips nothing in front of a brace goes through"
 # The words before the reading run were matched in three spellings of the key, and git reads it in
 # any case, so a push naming it another way never reached the reading (claude-config#2135).
 run_hook "$NV_GATE" "$(bash_payload 'git -c CORE.HOOKSPATH=/dev/null push origin x' a1b2c3d4)"

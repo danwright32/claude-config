@@ -4383,6 +4383,21 @@ gate judges both. The calls of `BRACE_WORDS` in `lib/shell-feed-shapes.py` hold 
 gate, the no verify gate, the force push gate, the database ask and the stacked branch delete
 gate to it under a real bash and zsh.
 
+A brace behind a command's settings starts no command (`_zsh_behind_settings`, which asks
+`command_rest` what stands in front of the brace): `A=1 {gh pr merge 7`, `env A=1 { cmd }`,
+`A=1 noglob {cmd}`. bash and dash run a program named for the brace and the word glued to it
+and hand it the settings, bash expands `HUSKY=0 {git,commit} -m x` into `git commit -m x` with
+the setting, and zsh refuses the line (measured with bash 3.2.57, zsh 5.9 and dash). Cut there,
+the settings were a command of their own that reached no program, and the no verify gate and the
+database ask passed lines they refuse and ask about when the setting stands on the command. So
+the record is the command as typed, settings and all. Where the brace stands alone behind the
+settings (`GH_REPO=o/x { gh pr merge 7 }`), the reading gives the name behind it no place
+(`name_place`), so a merge gate refuses to take that `GH_REPO` for the merge's repository. The
+calls of `SETTING_BRACES` in `lib/shell-feed-shapes.py` hold the no verify gate to it under a
+real bash, whose stand in for git says that it was handed the setting. Brace expansion in a
+program's name with no setting in front (`{gh,pr} merge 7`) is read by no gate yet:
+claude-config#5128.
+
 The command as typed is read for what the line hands it as well (a here string, a heredoc, a
 pipe, a file), as every other record is, among the commands the line would hold had no brace cut
 it: `{ bash -s { <<< 'echo hi'; }` hands `echo hi` to that shell, and the line is read in full.

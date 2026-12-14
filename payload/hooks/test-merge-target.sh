@@ -833,6 +833,26 @@ for c in "GH_REPO=acme/widget gh pr merge 7 --body gh" "X=gh GH_REPO=acme/widget
          "GH_REPO=acme/widget rtk gh pr merge 7" "GH_REPO=acme/widget timeout 30 gh pr merge 7"; do
   eq "$(mt_repo_flag "$c")" "acme/widget" "#4873 GH_REPO is read where no word in front of gh spells it [$c]"
 done
+# A BRACE BEHIND GH_REPO (#4597). No shell starts a command at a brace behind a setting: bash and
+# dash run a program named for the brace, and zsh refuses the line. So the setting stays among
+# the settings of the merge it was typed in front of, where the reader gives the program no
+# place, and the merge is refused as one whose GH_REPO could not be read. THE FAILURE PATH: read
+# with a place, the merge would be judged as GH_REPO's pull request on a line no shell merges from.
+for c in "GH_REPO=acme/widget {$MERGE 7" "GH_REPO=acme/widget {$MERGE 7}" "GH_REPO=acme/widget { $MERGE 7 }" \
+         "GH_REPO=acme/widget { $MERGE 7; }" "env GH_REPO=acme/widget {$MERGE 7}" "GH_REPO=acme/widget noglob {$MERGE 7}" \
+         "GH_REPO=acme/widget repeat 2 { $MERGE 7 }" "GH_REPO=acme/widget time { $MERGE 7 }" \
+         "GH_REPO=acme/widget env { $MERGE 7 }" "{ GH_REPO=acme/widget { $MERGE 7 } ; }"; do
+  if mt_api_merge_untold "$c"; then
+    case "$MT_API_WHY" in *"where that setting stands among the command's words could not be read"*"--repo"*) pass ;; *) fail "#4597 the refusal of a merge behind a brace behind GH_REPO does not say the setting's place could not be read and how to name the repository [$c]: $MT_API_WHY" ;; esac
+  else fail "#4597 a merge behind a brace behind GH_REPO was judged [$c]"; fi
+  eq "$(mt_repo_flag "$c")" "" "#4597 and names no repository a gate could ask about [$c]"
+  if mt_runs_merge "$c" </dev/null; then pass; else fail "#4597 a merge behind a brace behind GH_REPO was read as no merge [$c]"; fi
+done
+# Still judged: a group opened in front of the setting is no word of the command, and a brace
+# behind a setting that is not GH_REPO leaves the merge the folder's.
+eq "$(mt_repo_flag "{ GH_REPO=acme/widget $MERGE 7; }")" "acme/widget" "#4597 control: GH_REPO inside a group opened in front of it is still read"
+if mt_api_merge_untold "NOTE=1 { $MERGE 7 }"; then fail "#4597 control: a merge behind a brace behind a setting that is not GH_REPO was refused: $MT_API_WHY"; else pass; fi
+eq "$(mt_pr_number "NOTE=1 { $MERGE 7 }")" "7" "#4597 control: and it still names its pull request"
 # The place is kept with each record of a reading, for a command read within its line and for the
 # same command read on its own, which is answered from the reading already held.
 ps__read "cd /tmp && GH_REPO=acme/widget env -u A gh pr merge 7"

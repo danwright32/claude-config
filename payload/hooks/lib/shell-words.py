@@ -1570,12 +1570,17 @@ def commands(s, cwd="", heredocs=None, parts=None, spans=None, comments=None, un
             # every brace standing as a word starts a command, since a } glued to the word before
             # it ends a group in zsh and is not seen here. A { with its command glued to it
             # (`{ true } always {gh pr merge 7 }`) opens a group where zsh starts a command.
+            # A { behind a command's settings (`A=1 {gh pr merge 7`, `env A=1 { cmd }`) opens no
+            # group and starts no command, in a group or out of one (_zsh_behind_settings), so
+            # a } later on the line closes only a group opened before it.
             before = s[f["start"]:i]
             alone = i + 1 == n or s[i + 1] in " \t\n;&|)"
             if c == "{":
                 if FUNC_BODY_OPENS.fullmatch(before) or all(
                         w in RESERVED for w in past_coproc_name(before.split(), True)):
                     f["groups"] = f.get("groups", 0) + 1
+                elif _zsh_behind_settings(before):
+                    pass
                 elif (not _zsh_argument(before, f.get("groups", 0)) if alone
                       else _zsh_starts_command(before)):
                     f["groups"] = f.get("groups", 0) + 1
@@ -1811,10 +1816,13 @@ def name_place(words, rest):
     No place is given for a command that holds no name (settings alone), for one whose words from
     its name on are not the last of its words, and for a name with a ( or a { glued to it, which
     tool_read takes off before it reads the name: in each the word at the place would not be the
-    program as written, so a caller refuses rather than reads it."""
+    program as written, so a caller refuses rather than reads it. Nor for a name behind a {
+    standing as a word in front of it (`A=1 { gh pr merge 7 }`): a group's own { is no word of
+    the command, so one among them stands behind a setting or a runner, where bash and dash
+    read it as the program and zsh refuses the line."""
     own = _cut_words(rest)
     at = len(words) - len(own)
-    if not own or at < 0 or words[at:] != own or own[0][:1] in "({":
+    if not own or at < 0 or words[at:] != own or own[0][:1] in "({" or "{" in words[:at]:
         return ""
     return str(at)
 
@@ -2163,6 +2171,23 @@ def _zsh_name_before(before):
     if not name:
         return None
     return "" if name[0] == ZSH_BRACE_STANDS else name[0]
+
+
+def _zsh_behind_settings(before):
+    """True when a brace written after `before`, a command's text so far, stands where
+    command_rest reads the command's own name with settings read in front of it: typed there
+    (`A=1 {`), given by a runner (`env A=1 {`) or in front of a runner or a modifier (`A=1
+    noglob {`). No shell starts a command at such a brace. bash and dash run a program named
+    for the brace and the word glued to it and hand it the settings, bash expands `{a,b}`
+    there into the program and its first word, and zsh refuses the line (measured with bash
+    3.2.57, zsh 5.9 and dash). Cut there, the settings are a command of their own that reaches
+    no program, and the command behind the brace is judged without them. False where the text
+    cannot be read."""
+    try:
+        rest, settings = _command_rest(before + ZSH_BRACE_STANDS, None, True, False)
+    except (Unreadable, ValueError):
+        return False
+    return bool(settings) and rest.split(None, 1)[:1] == [ZSH_BRACE_STANDS]
 
 
 def _zsh_argument(before, groups):

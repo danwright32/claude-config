@@ -91,6 +91,13 @@ check_eq "#4873 a command a wrapper runs has its own" "0:bash ; 1:gh" "$(place "
 check_eq "#4873 no place for a command of settings alone" ":-" "$(place 'GH_REPO=o/x')"
 check_eq "#4873 no place for a name with a ( glued to it, which the reading takes off before it reads the name" ":-" "$(place 'A=1 (gh pr merge 7)')"
 check_eq "#4873 nor for one with a { glued to it" ":-" "$(place 'A=1 {gh pr merge 7')"
+# A { standing alone behind a setting or a runner is the program to bash and dash, and zsh refuses
+# the line, so the word the reading takes for the name behind it is no program a shell runs
+# (claude-config#4597).
+check_eq "#4597 nor for a name behind a { that stands alone behind a setting" ":-" "$(place 'GH_REPO=o/x { gh pr merge 7 }')"
+check_eq "#4597 nor behind one that stands behind a setting and a runner" ":-" "$(place 'GH_REPO=o/x env { gh pr merge 7 }')"
+check_eq "#4597 control: a { that opens a group in front of the setting is no word of the command" "1:gh ; 0:}" "$(place '{ GH_REPO=o/x gh pr merge 7; }')"
+check_eq "#4597 control: a { among the program's own words moves nothing" "1:gh" "$(place 'GH_REPO=o/x gh pr merge 7 --body {')"
 
 # --- git: the subcommand past the options git takes itself ----------------------------------------
 G=git
@@ -225,6 +232,37 @@ check_eq "#4597 asked for as names, a short for's head is the command's name" ""
 check_eq "#4597 asked for as names, the braces of a group open no command" "|repeat 2 { $G push --force };" "$(printf '%s' "repeat 2 { $G push --force }" | python3 -B "$SW" --modifiers=name commands | tr '\037\036' '|;')"
 check_eq "#4597 coproc alone asked for as a name leaves the modifiers passed over" "$G|push||--force" "$(printf '%s' "noglob $G push --force" | python3 -B "$SW" --coproc=name tool | tr '\035\037' '|,')"
 check_eq "#4597 and reads coproc as the name" "" "$(printf '%s' "coproc $G push --force" | python3 -B "$SW" --coproc=name tool | tr '\035\037' '|,')"
+# A brace behind a setting starts no command. bash and dash read a program named `{gh` there and
+# hand it the setting, and zsh refuses the line (measured with bash 3.2.57, zsh 5.9 and dash), so
+# the setting stays on the record of the command it was typed in front of. Cut at the brace, the
+# setting was a command of its own that reached no program, and a gate that judges a command by
+# its settings passed the line.
+kept(){ # kept <command>: each record as <its settings>><its text>
+  printf '%s' "$1" | python3 -B "$SW" read | python3 -c '
+import sys
+recs = [r.split("\x1c") for r in sys.stdin.read().split("\x1e") if r.strip("\n")]
+print(" ; ".join(",".join(f[6].split("\n")) + ">" + f[1].strip() for f in recs), end="")'
+}
+check_eq "#4597 a setting in front of a { glued to its command stays on that command" "A=1>A=1 {gh pr merge 7" "$(kept 'A=1 {gh pr merge 7')"
+check_eq "#4597 so it does where the brace is closed" "A=1>A=1 {gh pr merge 7}" "$(kept 'A=1 {gh pr merge 7}')"
+check_eq "#4597 and where the brace stands alone, whose } later on the line closes nothing" "A=1>A=1 { gh pr merge 7 } ; >$G push" "$(kept "A=1 { gh pr merge 7 } && $G push")"
+check_eq "#4597 and where a ; ends the command inside the braces" "A=1>A=1 { gh pr merge 7 ; >}" "$(kept 'A=1 { gh pr merge 7; }')"
+check_eq "#4597 two settings, one with a blank in its value, both stay" "A=x y,B=2>A=\"x y\" B=2 {gh pr merge 7}" "$(kept 'A="x y" B=2 {gh pr merge 7}')"
+check_eq "#4597 a setting a runner gives stays" "A=1>env A=1 {gh pr merge 7}" "$(kept 'env A=1 {gh pr merge 7}')"
+check_eq "#4597 a setting in front of a runner stays" "A=1>A=1 env {gh pr merge 7}" "$(kept 'A=1 env {gh pr merge 7}')"
+check_eq "#4597 a setting in front of a modifier stays" "A=1>A=1 noglob {gh pr merge 7}" "$(kept 'A=1 noglob {gh pr merge 7}')"
+check_eq "#4597 a setting in front of repeat and its count stays" "A=1>A=1 repeat 2 {gh pr merge 7}" "$(kept 'A=1 repeat 2 {gh pr merge 7}')"
+check_eq "#4597 a setting behind a reserved word stays" "A=1>then A=1 {gh pr merge 7}" "$(kept 'then A=1 {gh pr merge 7}')"
+check_eq "#4597 a setting in a group stays, and the group still ends at its own }" "A=1>{ A=1 {gh pr merge 7} ; >}" "$(kept '{ A=1 {gh pr merge 7}; }')"
+check_eq "#4597 a setting in front of the braces bash expands into a program and its word stays, in a string bash runs" "HUSKY=0>HUSKY=0 {$G,commit} -m x" "$(kept "bash -c 'HUSKY=0 {$G,commit} -m x'" | sed 's/^.* ; //')"
+check_eq "#4597 control: a brace behind repeat and its count still starts a command" ">repeat 2 ; >{gh pr merge 7}" "$(kept 'repeat 2 {gh pr merge 7}')"
+check_eq "#4597 control: so does one behind a short test" ">if [[ -n x ]] ; >{gh pr merge 7}" "$(kept 'if [[ -n x ]] {gh pr merge 7}')"
+check_eq "#4597 control: and one behind a runner that gives no setting" ">env ; >{gh pr merge 7}" "$(kept 'env {gh pr merge 7}')"
+check_eq "#4597 control: a setting that ends at a ; is a command of its own, as it was" "A=1>A=1 ; >{gh pr merge 7}" "$(kept 'A=1; {gh pr merge 7}')"
+check_eq "#4597 control: asked for as names, the setting was always on that record" "A=1>A=1 {gh pr merge 7}" "$(printf '%s' 'A=1 {gh pr merge 7}' | python3 -B "$SW" --modifiers=name read | python3 -c '
+import sys
+f = sys.stdin.read().split("\x1e")[0].split("\x1c")
+print(f[6] + ">" + f[1].strip(), end="")')"
 # --- rtk's own subcommand, where rtk runs no other program (claude-config#1468) -------------------
 # rtk is read as a runner in front of gh and git (`rtk git push` is git push), so a command whose
 # rtk runs a subcommand of its own, `rtk init`, used to read as a command named init. The reading
