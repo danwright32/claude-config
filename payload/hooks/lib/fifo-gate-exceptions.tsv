@@ -7,7 +7,7 @@
 # kind	file	pipe	reason	(a tab between each)
 #   raw     made without the helper. Nothing but what the reason names ends a wait at it.
 #   unheld  made by the helper with --unheld: an open waits for the other side, as at a plain pipe,
-#           until the keeper ends the wait at the hang ceiling.
+#           until the keeper ends the wait at the hang ceiling, or once the suite removes the pipe.
 # file is the path from the top of the repository. pipe is what the line hands the make: the last
 # part of the path, or the whole argument as it is written. An entry answers for that path alone,
 # so its name in a comment or beside another pipe on the line excuses nothing, and it is never the
@@ -20,6 +20,15 @@ unheld	payload/hooks/test-fifo-gate.sh	late	Tests that a line said by path into 
 unheld	payload/hooks/test-fifo-gate.sh	u.fd	Tests that a keeper keeps no descriptor of its maker, read from nobody being at this pipe.
 unheld	payload/hooks/test-fifo-gate.sh	u.read	Tests the unheld kind itself: a reader's open waits, and is let go at the limit.
 unheld	payload/hooks/test-fifo-gate.sh	u.write	Tests the unheld kind itself: a writer's open waits, and is let go at the limit.
+unheld	payload/hooks/test-fifo-gate.sh	u.gone.read	Tests that a reader waiting at an unheld pipe is let go once the suite removes it, which only an unheld pipe's wait shows.
+unheld	payload/hooks/test-fifo-gate.sh	u.gone.write	Tests that a writer waiting at an unheld pipe is let go once the suite removes it, which only an unheld pipe's wait shows.
+unheld	payload/hooks/test-fifo-gate.sh	u.renamed	Tests that a renamed unheld pipe's wait stands until the limit, which only an unheld pipe's wait shows.
+unheld	payload/hooks/test-fifo-gate.sh	u.term	Tests that a keeper stopped with TERM lets a wait at its unheld pipe go first.
+unheld	payload/hooks/test-fifo-gate.sh	u.killed	Tests that a killed keeper's wait at a removed unheld pipe is let go at the next make.
+unheld	payload/hooks/test-fifo-gate.sh	u.killed.named	Tests that a killed keeper's wait at an unheld pipe that still stands is left until it is removed.
+unheld	payload/hooks/test-fifo-gate.sh	u.nolink	Tests that an unheld pipe the keeper cannot link keeps its wait to the limit and is logged.
+unheld	payload/hooks/test-fifo-gate.sh	u.nofolder	Tests that an unheld pipe is still made where the keeper's folder cannot be used; only an unheld pipe gets a second name.
+unheld	payload/hooks/test-fifo-gate.sh	u.tmpdir	Tests that an unheld pipe's wait is let go when the folder TMPDIR names is removed with it.
 unheld	payload/hooks/test-draft-edit-review-notice.sh	draft-saved	The writer's open has to wait for the hook's: that wait is how the writer knows the hook has reached the mark before it writes a later second.
 unheld	payload/hooks/test-slack-drafts-only-gate-scripts.sh	budget-time-pipe	The gate's write has to find no reader, so the reader opens and goes before it; a held pipe would take the line.
 unheld	tests/test-design-round-merge-routes.sh	go	The line under test reads it with cat, which ends on the end of file its writer's close gives; a held pipe gives none.

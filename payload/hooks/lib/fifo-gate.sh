@@ -43,7 +43,10 @@
 # A test that needs a plain pipe's waits (an open that holds until the other side comes, an end of
 # file when the writer closes) makes it with --unheld. The keeper then leaves the pipe alone until
 # the same limit and ends every wait at it there: it opens the pipe itself, which lets each waiting
-# open return, and removes it. Until then an unheld pipe has both faults this file opens with, so
+# open return, and removes it. It keeps a second name for the pipe in a folder of its own
+# (claude-config#5053), so a suite that removes an unheld pipe, by hand or with its folder, needs to
+# let go of nothing first: the keeper lets every wait there go within a tick of the removal, through
+# that name. Until then an unheld pipe has both faults this file opens with, so
 # each one is named, with its reason, in lib/fifo-gate-exceptions.tsv, and lib/fifo-gate-scan.py
 # fails an unheld pipe that list does not name, and any pipe made outside this file that it does
 # not name.
