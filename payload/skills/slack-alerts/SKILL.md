@@ -25,7 +25,7 @@ webhook and an HTTP 503 are, and they have never seen your code.
 | 2. One sentence | The one fact that neither the first line nor the error block carries: a cause, or a next step that is specific. Empty on most alerts. Slots 1 and 2 together come to 200 characters at most. |
 | 3. List | The affected things, one per line, up to 5 lines, then `and N more`. |
 | 4. Error block | What the other system answered, as it sent it, in one code block of up to 500 characters cut on a word boundary. |
-| 5. Link | The last line: a link straight to the failed thing, labeled with a verb and the thing it opens (`View run`, `Open sync page`). When the reader opens each listed thing's own page to fix it, each listed thing that has one links it on its list line instead (one link or several), or more closing lines do. |
+| 5. Link | The last line: a link straight to the failed thing, labeled with a verb and the thing it opens (`View run`, `Open sync page`). When the reader opens each listed thing's own page to fix it, each listed thing that has one links it on its list line instead (one link or several), or more closing lines do, each labeled with who and when (`Open Maya Ortiz's booking at 4:05 PM ET, Oct 19`). |
 
 A brief usually holds more facts than the message has slots. Fill the slots, and the message is
 finished: every other fact (what it means for customers, how the check decides, when it posts
@@ -49,6 +49,21 @@ again, the retry schedule, the runbook) already has a home in the code and the r
   list line of the thing it opens, or on a closing line of its own. The checker checks only that
   their targets differ; whether each is a page to act on, and not a runbook or other reference,
   is yours to judge before it posts.
+- A closing link's label takes one of two forms. The short one is a verb and the thing it opens in
+  two to four plain words. An alert that lists several bookings or requests and keeps a closing
+  link for each labels every one with who and when: the verb, whose it is (the name of up to five
+  words with `'s`, or `the` where no name is on record), the thing, then `for`, `at`, `on` or
+  `from` and its time as the standard writes one, such as
+  `Open Maya Ortiz's request for 9:00 AM to 5:00 PM ET, Nov 7`. Dan, 18 Nov 2026: "keep a link per
+  booking and update the standard". A label that names nothing (`Click here`, `Read more`, a bare
+  id, an address) fails in either form. The checker reads the form only: that the first word is a
+  verb, and that the name and the time are the listed thing's own, are yours to judge.
+- An alert carries at most 5 of these links, one for each of the first 5 listed things. When any
+  listed thing has no link of its own (the list ends `and N more`, or a thing has no page), one
+  general link in the short form closes the message after them, such as `Look up bookings`, so
+  none is dropped silently. Dan decided this on 14 Dec 2026. The checker tells the two apart by
+  the label's form, and fails a sixth link that says who and when, or such links with a listed
+  thing left over and no general link after them.
 - A request carries buttons when pressing one does the thing (Approve, Decline).
 - A thread reply exists to add a diagnosis the message lacks, in projects that opted in.
 
@@ -84,6 +99,16 @@ Internal `alert` where each listed thing has its own page to fix:
     • <https://shop.example.com/admin/bookings/1041|Booking 1041>, Ridgeway Dental
     • <https://shop.example.com/admin/bookings/1042|Booking 1042>, Corner Bakery
     • <https://shop.example.com/admin/bookings/1047|Booking 1047>, Elm Street Books
+
+Internal `alert` that keeps a closing link for each listed request, labeled with who and when:
+
+    *3 time off requests were approved but their bookings were not moved*
+    • Maya Ortiz, 9:00 AM to 5:00 PM ET, Nov 7
+    • Sam Whitfield, 1:00 PM to 3:00 PM ET, Nov 12
+    • Priya Nolan, Nov 13 to Nov 14
+    <https://shop.example.com/admin/time-off/501|Open Maya Ortiz's request for 9:00 AM to 5:00 PM ET, Nov 7>
+    <https://shop.example.com/admin/time-off/502|Open Sam Whitfield's request for 1:00 PM to 3:00 PM ET, Nov 12>
+    <https://shop.example.com/admin/time-off/503|Open Priya Nolan's request for Nov 13 to Nov 14>
 
 `reminder`:
 
