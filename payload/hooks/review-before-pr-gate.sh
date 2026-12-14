@@ -10,6 +10,13 @@
 # for every change, with no size below which it does not apply. review-after-pr-nudge.sh meets the
 # same rule from the other side: a review agent started after the pull request opened.
 #
+# THE OPENING CHECK IS READ FIRST (claude-config#5136), from a record this hook does not write.
+# lib/pr-opening-check.sh is the command a session runs before opening: it brings the branch up to
+# date with its base and runs the whole repository checks CI runs on that head, which take minutes
+# where this hook has one. Its `verdict` verb answers for the pull request's exact head, and a head
+# with no pass is refused before either review below is asked, since that head is about to change.
+# A repository with no whole repository checks is asked for nothing (that command's NEEDED).
+#
 # TWO REVIEWS ARE READ, each from a record this hook does not write.
 #   The lessons review of the head (lib/pr-review.sh). `check --gate push` is the push gate's
 #     question, asked of the pull request's branch and head: exit 0 passes, exit 3 is a review not
@@ -37,21 +44,24 @@
 # lookup), and with no --head the folder's branch is the one.
 #
 # THE ANSWERS, each in its own words:
-#   STILL RUNNING      refused: a review has not finished
+#   STILL RUNNING      refused: a review, or the opening check, has not finished
 #   FINDINGS UNREAD    refused: a review finished and what it found has not been read
+#   CHECK NOT PASSED   refused: the opening check of the head failed, naming each check that did,
+#                      or never ran, or stopped without finishing, each in its own words
 #   RECORD NOT READ    refused: this hook could not read what it judges by (the transcript, which
 #                      must be the session's own, by its name and the id its lines carry, and
 #                      need not hold the call being judged yet; a brief with a line that BEGINS with the
 #                      label and names no one branch, while that agent has not reported (the
 #                      words anywhere else in a line are prose and are not read); the
 #                      folder the call runs in, where the payload names none; the
-#                      lessons review's files; which branch or repository the command names; a
-#                      command opening more than one pull request). It is never called one of the
-#                      two cases.
-#   passed             everything else, in silence, unless a review ended without reporting. A
-#                      gh pr create that only prints (--help, -h, --dry-run) opens nothing and
-#                      passes before any review is asked.
-# The two cases say what to do next. RECORD NOT READ says what could not be read, and the next
+#                      lessons review's files; the opening check's record; which branch or
+#                      repository the command names; a command opening more than one pull
+#                      request). It is never called one of the three cases.
+#   passed             everything else, in silence, unless a review ended without reporting or
+#                      the opening check set a failure aside as the base's own (MAIN IS RED, said
+#                      as the pull request opens). A gh pr create that only prints (--help, -h,
+#                      --dry-run) opens nothing and passes before anything is asked.
+# The three cases say what to do next. RECORD NOT READ says what could not be read, and the next
 # step where there is one.
 #
 # ITS OWN TIME (claude-config#4715). The gate ends its own run before the limit Claude Code gives
@@ -410,6 +420,62 @@ WORKTREES
     printf 'from a folder standing on it (no folder on this Mac stands on %s now, and the push gate reads findings only for a push made from one, so check the branch out in a worktree first)' "$branch"
   fi
 }
+
+# --- the opening check of the head (claude-config#5136) ---
+# Asked before any review. A head the check has not passed is about to change, by the base merged
+# in or by the commit that fixes what failed, so a review started on it here would read a commit
+# the pull request never opens on.
+[ -f "$HOOK_DIR/lib/pr-opening-check.sh" ] \
+  || not_read "$HOOK_DIR/lib/pr-opening-check.sh is missing, so whether $branch at $short passed its opening check could not be read. Reinstall the hooks with claude-sync pull."
+# The check reads the branch its folder stands on, so the command said is one to run as it is
+# only where a folder on this Mac stands on the branch.
+oc_folder() {
+  local line dir="" found=""
+  while IFS= read -r line; do
+    case "$line" in
+      "worktree "*) dir="${line#worktree }" ;;
+      "branch refs/heads/$branch") found="$dir" ;;
+    esac
+  done <<WORKTREES
+$(git -C "$top" worktree list --porcelain 2>/dev/null)
+WORKTREES
+  printf '%s' "$found"
+}
+oc_dir="$(oc_folder)"
+oc_none=""
+[ -n "$oc_dir" ] || oc_none=" (no folder on this Mac stands on $branch now, so check the branch out in a worktree first and name that folder)"
+oc_how="bash ~/.claude/hooks/lib/pr-opening-check.sh --dir ${oc_dir:-<a folder standing on $branch>}$oc_none"
+oc_args=(verdict --dir "$top" --sha "$head")
+[ -z "$oc_dir" ] || oc_args+=(--from "$oc_dir")
+OC_WHY="CI and the merge read the branch brought up to date with its base, and CI runs every whole repository check on it, so the same is run before the pull request opens and what it finds is fixed before the opening, not by a push after it (claude-config#5136)."
+gb_phase "reading the opening check's record of $branch at $short (lib/pr-opening-check.sh verdict)"
+oc_said="$(bash "$HOOK_DIR/lib/pr-opening-check.sh" "${oc_args[@]}" 2>&1 </dev/null)"; oc_rc=$?
+case "$oc_rc" in
+  0)
+    # A pass that set a failure aside because the base fails the same way is said as it opens.
+    oc_red="$(awk '/^MAIN IS RED: / { printf "%s%s", sep, $0; sep = " " }' <<< "$oc_said")"
+    [ -z "$oc_red" ] || said+="${said:+ }$oc_red" ;;
+  10) ;;
+  3)
+    led_cases="STILL RUNNING"
+    refuse "Refusing to open the pull request for $branch: its opening check is not done.
+STILL RUNNING: $oc_said
+What to do next: Wait for the opening check to print PASSED or FAILED, then run this gh pr create again.
+$OC_WHY" ;;
+  1)
+    led_cases="CHECK NOT PASSED"
+    refuse "Refusing to open the pull request for $branch: its opening check did not pass.
+CHECK NOT PASSED: $oc_said
+What to do next: Fix each check named above with a new commit, then run the opening check again, in the background: $oc_how. Run this gh pr create again once it prints PASSED.
+$OC_WHY" ;;
+  4|5)
+    led_cases="CHECK NOT PASSED"
+    refuse "Refusing to open the pull request for $branch: its opening check has not passed.
+CHECK NOT PASSED: $oc_said
+What to do next: Run the command named above, in the background${oc_dir:+, as it is}${oc_none}. It brings the branch up to date with its base, so the head it passes may be a new one. Run this gh pr create again once it prints PASSED.
+$OC_WHY" ;;
+  *) not_read "the opening check's record of $label $branch at $short could not be read (lib/pr-opening-check.sh verdict exited $oc_rc): ${oc_said:0:600}" ;;
+esac
 
 # --- the lessons review of the head ---
 [ -f "$HOOK_DIR/lib/pr-review.sh" ] \

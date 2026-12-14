@@ -2535,5 +2535,92 @@ po_rc="$( { . "$DIR/lib/merge-target.sh" && . "$DIR/lib/pr-opening.sh"; } 2>/dev
   unset -f mt_command_segments; po_opening_words "gh pr create --fill" 2>/dev/null; printf '%s %s' "$?" "${PO_CREATES:-}")"
 check_eq "po_opening_words answers 2 and no opening while mt_command_segments is missing" "2 0" "$po_rc"
 
+# ===========================================================================================
+# The opening check of the head (claude-config#5136). In a repository that has whole repository
+# checks, a head with no pass recorded by lib/pr-opening-check.sh is refused, before any review is
+# asked. The records are written here by hand, in the shape that command writes; its own suite,
+# test-pr-opening-check.sh, holds what it writes and when. Every case above runs in a repository
+# with no such checks, and none of them is asked for a record.
+# ===========================================================================================
+echo "the opening check's record is read first where the repository has whole repository checks"
+OCR="$WORKDIR/ocrepo"; mkdir -p "$OCR/payload/hooks" "$OCR/engine"
+git init -q "$OCR"
+O(){ git -C "$OCR" -c user.name=t -c user.email=t@t -c commit.gpgsign=false "$@"; }
+O symbolic-ref HEAD refs/heads/main
+: > "$OCR/payload/hooks/run-all-tests.sh"; : > "$OCR/payload/hooks/scanners-before-push.sh"
+printf 'def create_event():\n    pass\n' > "$OCR/engine/sync.py"
+O add -A; O commit -q -m seed
+O remote add origin https://github.com/acme/gadget.git
+O update-ref refs/remotes/origin/main "$(O rev-parse HEAD)"
+O symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
+O checkout -q -b feat/gadget
+printf 'def create_event():\n    raise OSError\n' > "$OCR/engine/sync.py"; O commit -q -am one
+OC_SHA="$(O rev-parse HEAD)"; OC_SHORT="${OC_SHA:0:7}"
+OC_KEY="$(bash -c ". '$DIR/lib/ai-review-common.sh'; ar_repo_key '$OCR'")"
+oc_record(){ local f="$AI_REVIEW_STATE_DIR/pr-opening-checks/$OC_KEY/$OC_SHA"; mkdir -p "${f%/*}"; printf '%b' "$1" > "$f"; }
+OC_CREATE='gh pr create --title "Gadget fix" --body-file body.md'
+
+reset_state; new_tx
+fire "$OCR" "$OC_CREATE"
+check_eq "a head no opening check has run on is refused" "2" "$rc"
+check "as a check not passed, in the check's own words" "CHECK NOT PASSED: No opening check has run on $OC_SHORT" "$err"
+check "naming the command that runs it" "lib/pr-opening-check.sh --dir " "$err"
+check "with the folder standing on the branch" "/ocrepo" "$err"
+check "and why a check comes before the opening" "(claude-config#5136)" "$err"
+check_eq "no lessons review was started for a head the check may still change" "0" "$(calls)"
+check "the ledger files the refusal under its own case" "CHECK NOT PASSED" "$(cat "$LEDGER" 2>/dev/null)"
+
+reset_state; new_tx
+oc_record "state\trunning\nstarted\t$(( $(date +%s) - 75 ))\npid\t$$\t$(ps -o lstart= -p $$ | tr -s ' ' | sed 's/^ //')\n"
+fire "$OCR" "$OC_CREATE"
+check_eq "a head whose opening check is still running is refused" "2" "$rc"
+check "as still running, with how long so far" "STILL RUNNING: The opening check of $OC_SHORT is still running, 1m" "$err"
+check_not "and never as a check that failed" "CHECK NOT PASSED" "$err"
+check_eq "and no lessons review was started" "0" "$(calls)"
+check "the ledger files it as still running" "STILL RUNNING" "$(cat "$LEDGER" 2>/dev/null)"
+
+reset_state; new_tx
+oc_record "state\trunning\nstarted\t1000\npid\t99999999\tMon Jan  1 00:00:00 2001\n"
+fire "$OCR" "$OC_CREATE"
+check_eq "a record left running by a process that is gone is refused" "2" "$rc"
+check "as stopped without finishing, never as still running" "CHECK NOT PASSED: The opening check of $OC_SHORT stopped without finishing" "$err"
+check_not "it is not called still running" "STILL RUNNING:" "$err"
+
+reset_state; new_tx
+oc_record "state\tfailed\nstarted\t1000\nfailed\ttest-readme-line-length.sh\tFAIL test-readme-line-length.sh 2 passed, 1 failed\nfailed\ttools/ci-commit-credit.sh\texit 1: a commit credits an author\n"
+fire "$OCR" "$OC_CREATE"
+check_eq "a head whose opening check failed is refused" "2" "$rc"
+check "as a check not passed" "CHECK NOT PASSED: The opening check failed on $OC_SHORT" "$err"
+check "naming each check that failed: the suite" "test-readme-line-length.sh: FAIL test-readme-line-length.sh 2 passed, 1 failed" "$err"
+check "and the workflow's script" "tools/ci-commit-credit.sh: exit 1" "$err"
+check "and what to do: fix, then run the check again" "Fix each check named above with a new commit" "$err"
+check_eq "and no lessons review was started" "0" "$(calls)"
+
+reset_state; new_tx
+oc_record "state\tmuddled\nstarted\t1000\n"
+fire "$OCR" "$OC_CREATE"
+check_eq "a record in a state the check does not write is refused" "2" "$rc"
+check "as a record not read, never as a pass" "RECORD NOT READ" "$err"
+
+reset_state; new_tx
+oc_record "state\tpassed\nstarted\t1000\nmain-red\ttest-alpha.sh\torigin/main\tabc1234\n"
+KEY_WAS="$KEY"; KEY="$OC_KEY"
+FAKE_CLAUDE_OUT='No issues found.' bash "$LIB" start --gate push --dir "$OCR" --sha "$OC_SHA" --branch feat/gadget >/dev/null 2>&1
+wait_final "$OC_SHA" || bad "the fixture's clean review of the checked head never finished"
+KEY="$KEY_WAS"
+fire "$OCR" "$OC_CREATE"
+check_eq "a head that passed its opening check, its lessons review clean, opens" "0" "$rc"
+check "and main being red is said as it opens, by name" "MAIN IS RED: test-alpha.sh fails on origin/main itself too" "$out"
+
+NOCHECK="$WORKDIR/hooks-nocheck"; mkdir -p "$NOCHECK"
+cp "$GATE" "$NOCHECK/"; cp -R "$DIR/lib" "$NOCHECK/lib"; rm -f "$NOCHECK/lib/pr-opening-check.sh"
+reset_state; new_tx
+GATE_WHOLE="$GATE"; GATE="$NOCHECK/review-before-pr-gate.sh"
+fire "$OCR" "$OC_CREATE"
+GATE="$GATE_WHOLE"
+check_eq "with lib/pr-opening-check.sh missing an opening is refused, not passed unread" "2" "$rc"
+check "naming the file" "lib/pr-opening-check.sh is missing" "$err"
+check_eq "and no lessons review was started" "0" "$(calls)"
+
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

@@ -5928,3 +5928,60 @@ cannot put it back. The suite logs every fetch a sync, a status, a verify and a 
 behind make in the clone, and checks each holds the lock or writes no FETCH_HEAD. A fetch of the
 shared branch that fails is said as the shared repo not being reached, never as git refusing to
 combine the two sides.
+
+## What CI and the merge would find is checked before a pull request opens (#5136)
+
+After #4358 put every review before the opening, 41 of 126 merged pull requests (2026-12-07 to
+2026-12-14) still had a push after they opened that the count did not read as a base merge. Read
+one by one, the first such push was caused by a red check in CI for most, by the base having moved
+for some, and by the lessons review the merge helper asks after it brings the base in for a few.
+All three are knowable when the pull request opens. Two changes follow.
+
+**The push gate runs three more suites, each given the listing, and the gate has no new rule.**
+The gate picks a suite by what its code does: a line that lists the repository's files. The bad
+bytes suite and the two README suites never did, so CI alone ran them. A rule that read their
+shapes was measured first. Twelve suites walk a tree in their own code, most of them a scratch
+folder they made, so a rule for "walks from its own folder" takes in suites that read nothing of
+the repository, one at 83 recorded seconds. Fifty eight suites name `README.md` in code, 5,532
+recorded seconds together against a budget of 150. Neither rule separates a suite that reads the
+repository from one that mentions it, so each of the three was changed to ask
+`hooks/lib/repo-files.sh` for what it reads, with a check that can fail, which is what #3859 did
+for the settings suite. The cost of that choice is that the next such suite is missed until
+somebody gives it the listing; the opening check below is what catches it meanwhile, since CI's
+other whole repository guards (the hook coverage suite and the sleep silence suite among them)
+are still outside the gate and were left there.
+
+**A command does the work and the gate reads its record.** This PreToolUse hook is given a minute, and
+bringing the base in, running the whole repository suites and waiting for a lessons review take
+minutes. So `lib/pr-opening-check.sh` is run by the session, in the background, and
+`review-before-pr-gate.sh` refuses a `gh pr create` whose exact head has no pass recorded. The
+choices inside it, and why:
+
+- **A clone of the head, never the folder.** CI reads a commit. The merge helper already builds a
+  throwaway clone that borrows the checkout's objects and is told what is published, and the same
+  shape is used here, so a file beside the commit cannot pass or fail a check.
+- **The list comes from the head itself.** The suites are the ones the head's own push gate lists,
+  run by the head's own runner, and the workflow scripts are read from the head's own
+  `.github/workflows`. A hand list in the command would be a second copy that drifts (L96).
+- **The lessons review keeps one home.** The command asks and waits for it, so a session learns of
+  findings before opening, and the gate goes on asking the review itself. The record holds the
+  checks only, so no second place can say a review passed.
+- **The record is asked before any review is started.** A head that fails is about to change, and
+  a review of it would be of a commit the pull request never opens on.
+- **A pass is for one commit.** No age limit is read by the gate: a commit is the same commit
+  tomorrow, and what moves is the base, which the merge still answers for.
+- **Where main is red, the pull request opens with that said.** Holding every opening until main
+  is green makes one broken suite stop all work, the fix for that suite included. The failed suite
+  is run on the base's tip, and only a failure the base shares, with no more failed checks on the
+  head, is set aside, by name, in the record and in what the gate says at the opening.
+- **Only where the checks exist.** A repository without the runner and the push gate in its
+  checkout is asked for nothing, so no other project's opening changed.
+
+Left as they are, on purpose. The push after a pass runs the gate's scanners a second time; sharing
+a pass between the two was not built, because the gate reads the folder and the check a clone, and
+a shared pass would need both to key on the same tree. The command takes no hold on the Mac. A
+suite that answers UNMEASURED on a busy Mac fails the check, so on a Mac under heavy load the
+check can fail for the load alone, and says to run it again. The promise this was built to is 15%
+of merged pull requests with a push after opening that is not a base merge; that is measured with
+`tools/review-before-pr-count.py --pr-figures` over a week after it ships, and was not measured
+here.

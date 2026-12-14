@@ -144,6 +144,21 @@ as the load rose from 43 to 58. Inside the gate, on the push that added it (2026
 average of 10 as the push began), the gate recorded it at 4 seconds, with its slowest scanner at
 115 seconds. The gate as a whole was not timed with and without it.
 
+Three more are among them since #5136: `hooks/test-python-bad-bytes.sh`,
+`tests/test-readme-line-length.sh` and `tests/test-readme-mods-table.sh`. None listed the
+repository, so the gate ran none: the first walks its own folder from a program it writes, and the
+other two read one named file. Of the 41 pull requests merged from 2026-12-07 to 2026-12-14 with a
+push after they opened, the first such push followed a red on the bad bytes suite in 7 and on one of
+the two README suites in 3, each found by CI alone. A rule in the gate that read either shape was
+measured and not built: 12 suites walk a tree in their own code and most walk a scratch folder they
+made, one of them at 83 recorded seconds, and 58 suites name `README.md` in code, at 5,532 recorded
+seconds together against the gate's 150 (the suite timing store, read on 2026-12-14). So each of the
+three was given the listing as #3859 gave it, with a check of its own. The bad bytes suite asks
+`hooks/lib/repo-files.sh` for the programs under `payload/hooks` and fails naming any its scan did
+not read. Each README suite asks it whether the repository lists `README.md`. Measured alone on
+2026-12-14, 3 runs each at load averages of 70 to 74 on 12 cores: 3.8 to 6.4 seconds for the bad
+bytes suite, 0.6 to 1.2 for the mods table and 0.2 to 0.3 for the line length.
+
 A push that adds or changes a test suite also runs the suites that walk the checkout without
 listing it through git (#3183). A suite is one of those when its own code runs
 `hooks/lib/checkout-root.sh` to find the checkout and walks a tree (`os.walk`, `rglob`, or a `find`
@@ -6058,8 +6073,11 @@ the pull requests `gh pr create` opened in this Mac's records whose opening fall
 opened, with its n, and the median minutes from opened to merged, with its n. Each pull request's
 state, times and commit dates come from `gh pr view`, read only. A push after opening is a commit
 whose commit date is after the opening; a second share leaves out merges that bring the base branch
-in, which come from the base moving. A commit made before the opening and pushed after it is not
-seen. The issue's own baseline (26%, 41 minutes, measured over 2026-11-26 to 2026-12-03) came from a count over session records whose
+in, which come from the base moving. Such a merge is known by its headline: git's own (`Merge
+branch 'main' into`, `Merge remote-tracking branch 'origin/main'`), one naming a remote's copy
+(`Merge origin/main into`) and, since #5136, the two a session writes by hand (`Merge main into`
+and `Merge main, with`), which had counted #4912's plain base merge as a push of its own. A commit
+made before the opening and pushed after it is not seen. The issue's own baseline (26%, 41 minutes, measured over 2026-11-26 to 2026-12-03) came from a count over session records whose
 script was not kept, so the figures are compared against the same tool run over the week before
 the change, not against those numbers.
 
@@ -6084,6 +6102,78 @@ The lessons review's state at a
 past opening is recorded nowhere and is not counted from records. What the guard itself refused
 once installed is counted from its ledger, by case and for both halves, and a Mac with no ledger
 is said to have none (`--ledger` names another file). Tests: `tools/test-review-before-pr-count.sh`.
+
+#### A pull request opens only on a head its opening check passed (#5136)
+
+With reviews finished before the opening, 41 of the 126 pull requests merged from 2026-12-07 to
+2026-12-14 were still pushed to after they opened, for a cause other than a base merge the count
+recognized. Read one by one, most of those pushes answered something knowable at the opening: a
+whole repository check CI runs and the gate before a push did not, a base that had moved, or the
+lessons review of the head the merge helper makes when it brings the base in. So that work is done
+before the opening, by a command the session runs, and the gate reads its record.
+
+`bash ~/.claude/hooks/lib/pr-opening-check.sh --dir <the folder standing on the branch>`, run in
+the background, does this, in order:
+
+1. Refuses a folder with uncommitted changes to tracked files, since the pull request opens on
+   commits. Fetches the base (`--base`, else origin's default branch, else `main`) and, where the
+   branch does not hold its tip, merges it in. A merge that conflicts is undone, the files both
+   sides changed are named, and the branch is left as it was.
+2. Makes a throwaway clone of that head, borrowing the checkout's objects and told what is
+   published as the merge helper tells its own clone, so each check reads the commit and nothing a
+   folder holds beside it.
+3. Runs there every suite the head's own `scanners-before-push.sh` lists, the ones it keeps for a
+   push that changes a suite included, through the head's own `run-all-tests.sh`, which judges each
+   as CI does. Beside them it runs each script a pull request workflow step runs on the pull
+   request's base, or its base and head: `lib/ci-direct-checks.py` reads `.github/workflows` for
+   them, so a step added there is run here with no list to keep.
+4. Asks the lessons review of the head, the push gate's question, and waits for it.
+5. Records the result of step 3 for that exact head, under the state folder's
+   `pr-opening-checks/<repository>/<commit>`, and says each check that failed by name.
+
+It says `STARTED` once, `STILL RUNNING` every 30 seconds with how many suites have finished,
+then `PASSED`, or `FAILED` once a check, or `STOPPED` at its own deadline of 30 minutes, each line
+beginning with how long the run has gone. The deadline, the beat and the poll are settings
+(`PR_OPENING_CHECK_DEADLINE_SECONDS`, `PR_OPENING_CHECK_BEAT_SECONDS`,
+`PR_OPENING_CHECK_POLL_SECONDS`), chosen and not measured. At the deadline it stops everything it
+started and records no pass. An empty listing, a runner that does not say every suite passed, and
+a suite that could not run or be measured are each a failure, never a pass. A second run of a head
+already going starts nothing, and a head already passed is not run again.
+
+`review-before-pr-gate.sh` asks that record first (`verdict`), before either review, and only in a
+repository that has whole repository checks: one whose checkout holds
+`payload/hooks/run-all-tests.sh` beside `payload/hooks/scanners-before-push.sh`. Anywhere else
+it asks for nothing and the gate is as it was. A head with no pass is refused as CHECK NOT PASSED,
+in the words of what happened: no check has run on it, the check failed (each failed check named),
+or the check stopped without finishing (its record says running and its process is gone). A check
+going now is STILL RUNNING with how long so far. No lessons review is started for a refused head:
+it is about to change, by the base merged in or by the fix. A record in a state the command does
+not write, or the command missing, is RECORD NOT READ. The pass is for the exact head, so a commit
+after it needs the check again, and the refusal names the command with the folder standing on the
+branch.
+
+**When main itself is red.** A suite that fails on the head is run again on a clone of the base's
+tip. Where it fails there too, and the head fails no more of its checks than the base where both
+say how many, the failure is not the branch's: the pass is recorded with the suite's name, and the
+gate says `MAIN IS RED: <suite> fails on origin/main itself too` as the pull request opens. A suite
+failing more on the head than on the base is held. This is the answer the issue recommended to its
+open question, built as the brief for the work said to; the other was to hold every pull request
+until main is green.
+
+What it does not do. It does not make the push gate lighter: the push that follows runs the gate's
+own scanners again, which is the same suites twice, and nothing here shares a pass between the two
+(the lever not pulled; the opening check reads a clone of the commit, the gate the folder). It
+does not run the whole suite, which CI does in parts over many minutes: it runs the suites that
+read the whole repository, the kind a change breaks without touching. It takes no hold on the Mac
+and does not wait for one. A suite that reports UNMEASURED on a busy Mac fails the check, with a
+line saying to run it again. A workflow step that runs something other than `bash <script>` with
+the pull request's base, or base and head, as its arguments is not read. A team repository is
+asked for nothing until it has the two marker files; whether to ask every repository is Dan's
+call and was not made here.
+
+Tests: `payload/hooks/test-pr-opening-check.sh` (the command, against fixture repositories whose
+origin is a bare clone on disk), and the last section of `payload/hooks/test-review-before-pr-gate.sh`
+(the gate's reading of each record).
 
 #### When Claude Code writes a call to the transcript (#4585)
 
