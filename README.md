@@ -1588,7 +1588,24 @@ connection cannot hold up the watcher's later sends. What it does with the answe
 - a claude-sync on disk that is not the copy the watcher runs: the tick, which restarts onto it as
   it does on a change (#1569);
 - a sync pull request from this Mac open (`.sync-pr`): the tick, on every wake, since nothing else
-  merges it once its tests pass (#4675). The record says `sync-pr`.
+  merges it once its tests pass (#4675). The record says `sync-pr`;
+- the clone on no branch (#5043): left mid rebase, the tick, whose locked start concludes a rebase
+  with nothing outstanding or refuses, naming the paths, one waiting on a person; with no rebase in
+  progress, a line in the log naming the branch to go back to and no tick, since a commit made on no
+  branch is left behind when the clone is put back on one. A rebase with nothing outstanding is
+  ticked on every wake until it is concluded, except that one whose conclusion was tried and failed
+  (`.rebase-unconcluded` holds the commit it failed on) is not tried again on that commit, so it
+  fails, and notifies, once. A rebase that ran a step a plain rebase never writes (an edit, a break,
+  an exec, a reword, a squash) is a person's own, and is never finished by a timer wake: the log says
+  how to finish or abandon it and the wake leaves it. (git marks a plain rebase as interactive too,
+  so that mark cannot tell them apart; a person's rebase of picks alone still reads as a plain one.)
+  A conflict, a person's rebase, a failed conclusion, or no rebase, is said once for each commit the
+  clone sits on in that state. The record says `off-branch`, with that commit in place of main's
+  head.
+
+A receive (the rebase of a sync, the fast forward of a pull) that exits as if it worked but leaves
+the clone on no branch, or mid rebase, stops before anything is applied and says which state it left,
+how to settle it, and which of this Mac's edits it had already set aside and where they are (#5043).
 
 Each wake rewrites one line in the clone's `.watch-idle` (when, what it found, main's head, the head
 last handed to a tick, and why). A wake that finds nothing logs nothing; one that ticks logs
@@ -13827,8 +13844,29 @@ neither file, several recorded apps with none chosen in `"app"`, an app that is 
 picture that is missing, outside the project, not a picture or over 512 KB. `make-settled.py` takes
 the kind the same way. `test-slack-round.sh` holds it, measuring the drawing in the hidden Chrome,
 and `example-slack/` is a working round. The global rules and the `slack-alerts` skill say when such
-a round is run: before a change that adds or rewords a message code posts to Slack merges. Nothing holds that rule
-yet beyond the sentence; the guard is the fourth part of #3971 and is not built.
+a round is run: before a change that adds or rewords a message code posts to Slack merges.
+
+**The round tool draws no message that fails the Slack alert standard** (#5091, phase 1). Each tab of
+a Slack round says what its message is (`"kind"`, `"urgent"` on an alert and on a reminder, and
+`"alert"` where the spec names the project's record in `"record"` with every alert the project posts
+in `"alertKeys"`) and carries the payload in `"message"`. Before either tool writes anything,
+`slack_wording` in `chrome_frame.py`, beside `slack_sender`, runs `check_alert.py` of the
+`slack-alerts` skill on each message, as the program a project's own tests run, with the app's
+name as the project records it: on its text, and on the words of its blocks and attachments as Slack
+shows them, so a passing text beside failing blocks is refused. Where a message fails, the refusal
+names the tab (a frame, for `make-settled.py`) and each rule it breaks, nothing is written and the
+tool exits 2. It refuses the same way a tab with no kind, an alert or reminder with no `"urgent"`, a
+tab with no message or one sent as blocks with no text (no word of blocks is drawn yet, #4343), a
+block or a part of an attachment the tool cannot read, labels of buttons that act that take the
+wording past the checker's limit, a text sent with `"mrkdwn": false`, an alert key the spec does not list,
+a record that is missing or outside the project, and a checker that is not there or that ends as
+neither a pass nor a fail (a pass is exit 0 with the checker's own `OK:` line, never exit 0 alone). A
+tab carries one message: a second payload elsewhere in it (a reply, a list) is refused, and the tool
+hands the drawing the texts it judged as `SlackMock.checked`, frozen, so `screens/slack.js` throws on
+any text a builder draws that was not judged. `test-slack-round.sh` and `tests/settled_tests.py` hold
+it, and the three wordings of `example-slack/` each pass. This is the drawing only: nothing yet holds an edit to a
+file that words a Slack message, a push or a merge, which are the later phases of #5091, and the tool
+reads the tab's copy of the message, so it cannot tell that the code posts the same text.
 
 **A mod's design is settled in the shared terminal** (#1413). A Claude Code mod's rounds are drawn in
 the shared terminal (`"screen": "terminal"`), which is itself a mod's chrome, and so is its settled
@@ -18689,7 +18727,18 @@ request). It runs the bigger is better guard's proofs there too
 their own: a pull request runs them only when it touches the guard, and on the pinned version, so
 this is the one run where they meet a new release. A proof that could not be measured fails that
 run (`BIB_PROOFS_MUST_MEASURE=1`), and a failing proof names bigger-is-better among the failing
-mods. A passing day posts
+mods. The proofs then run again, in the same job, on the pinned version, into `proofs-pinned.log`
+(#5079), and the issue names that version and shows those lines apart, so a night red on the
+newest and green on the pinned names the release. Pull requests use the pinned version, so when a
+proof fails on it the issue's title and first paragraph say pull requests that touch the guard are
+affected, and when its install does not finish they name that as the cause; that install failing
+stops no other suite. Under each FAIL line a proof prints the guard's
+own records (decisions, events, errors) and every lock left in its folders. On a failing night each
+failing proof's whole session folder (transcripts, debug logs, the guard's records and store) is
+uploaded as the `proof-sessions` artifact, kept 7 days, under `claude-code-<version>/<proof>`; any
+file holding a secret (a credentials file, a token of a known shape, or the value of a secret
+variable of the run) is left out and named in `LEFT-OUT.txt`, and `FILES.txt` lists everything the
+folder held. A passing day posts
 nothing. A failing day opens one issue (labels `priority-p1`, `bug`, `mods`, milestone Ungrouped)
 naming the version and the failing mods, or, while that issue is open, comments on it instead
 (`tools/report-mods-on-newest-claude-code.sh`, which finds the open issue through
