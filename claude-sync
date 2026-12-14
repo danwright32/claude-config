@@ -14154,21 +14154,18 @@ send_over_untested_tip(){   # $1 = branch. Always 0: what happened is said, and 
 # to go on to apply, report and close as a receive, and every later run then found no branch to
 # work on. Said in the state it found, and how to settle that state, before anything is applied.
 receive_left_on_branch(){   # $1 = the branch the receive began on  $2 = what moved HEAD, in words
-  local now="" where how
+  local now="" said where
   now="$(sync_branch)" || now=""
   if [ "$now" = "$1" ] && ! sync_rebase_dir >/dev/null; then return 0; fi
+  said="this receive began on $1, and $2 exited as if it had worked but left the clone"
   case "$(sync_rebase_state)" in
     concludable)
-      where="on no branch, mid rebase with nothing conflicted and nothing left to apply"
-      how="The next sync, send, pull or watcher wake concludes it under the sync lock, or conclude it now: git -C $SYNC_REPO rebase --continue" ;;
+      die "$said on no branch, mid rebase with nothing conflicted and nothing left to apply. NOTHING was applied to this Mac and nothing was sent. The next sync, send, pull or watcher wake concludes it under the sync lock, or conclude it now with 'git -C $SYNC_REPO rebase --continue'." ;;
     conflict)
-      where="mid rebase with a step still waiting on a person"
-      how="Settle it in $SYNC_REPO, then 'git -C $SYNC_REPO rebase --continue', or abandon it with 'git -C $SYNC_REPO rebase --abort'" ;;
-    *)
-      if [ -n "$now" ]; then where="on $now"; else where="on no branch (HEAD is detached at $(git -C "$SYNC_REPO" rev-parse --short HEAD 2>/dev/null || echo 'a commit git did not name'))"; fi
-      how="Put $SYNC_REPO back on $1 (git -C $SYNC_REPO status says where HEAD is), then run this again" ;;
+      die "$said mid rebase with a step still waiting on a person. NOTHING was applied to this Mac and nothing was sent. Settle it in $SYNC_REPO, then 'git -C $SYNC_REPO rebase --continue', or abandon it with 'git -C $SYNC_REPO rebase --abort'." ;;
   esac
-  die "this receive began on $1, and $2 exited as if it had worked but left the clone $where. NOTHING was applied to this Mac and nothing was sent. $how."
+  if [ -n "$now" ]; then where="on $now"; else where="on no branch (HEAD is detached at $(git -C "$SYNC_REPO" rev-parse --short HEAD 2>/dev/null || echo 'a commit git did not name'))"; fi
+  die "$said $where. NOTHING was applied to this Mac and nothing was sent. Put $SYNC_REPO back on $1 (git -C $SYNC_REPO status says where HEAD is), then run this again."
 }
 
 adopt_sent_over_untested(){   # $1 = what is being taken in, when it is not the shared head
