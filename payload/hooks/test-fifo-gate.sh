@@ -311,7 +311,9 @@ reader_at "$WORKDIR/u.gone.read" "$WORKDIR/u.gone.read.said" 2>/dev/null &
 greader=$!
 at_open "$WORKDIR/u.gone.read.said"
 rm -f "$WORKDIR/u.gone.write.said" "$WORKDIR/u.gone.write.at"
-bash -c 'trap "" PIPE; : > "$3"; echo x > "$1"; echo "the writer ended" > "$2"' _ "$WORKDIR/u.gone.write" "$WORKDIR/u.gone.write.said" "$WORKDIR/u.gone.write.at" 2>/dev/null &
+# The write is in a subshell of its own: once the keeper has closed, it fails, and bash 3.2 keeps a
+# failed echo's text and writes it with the next echo, into the line that says the writer ended.
+bash -c 'trap "" PIPE; : > "$3"; (echo x > "$1"); echo "the writer ended" > "$2"' _ "$WORKDIR/u.gone.write" "$WORKDIR/u.gone.write.said" "$WORKDIR/u.gone.write.at" 2>/dev/null &
 gwriter=$!
 hang_wait '[ -e "$WORKDIR/u.gone.write.at" ]'
 window_wait 1 '[ -e "$WORKDIR/u.gone.read.said" ] || [ -e "$WORKDIR/u.gone.write.said" ]'; early=$?
