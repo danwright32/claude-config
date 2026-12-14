@@ -66,8 +66,9 @@
 # finishing, 10 not needed here, 2 the record could not be read.
 #
 # The deadline, the beat and the poll are settings, not measurements. A record is kept
-# RECORD_KEEP_DAYS and removed by a later run: the base moves many times a day, so a pass that old
-# says nothing about the head against today's base.
+# RECORD_KEEP_DAYS and removed by a later run. That is the age lib/ai-review-common.sh removes the
+# lessons review's own files at: the gate reads the two together for one head, so a pass that left
+# first would send a head back for a check while its review still stood.
 
 set -uo pipefail
 case "${BASH_SOURCE[0]}" in */*) LIB_DIR="${BASH_SOURCE[0]%/*}" ;; *) LIB_DIR=. ;; esac
@@ -78,7 +79,7 @@ num_or(){ case "$1" in ''|*[!0-9]*) printf '%s' "$2" ;; *) printf '%s' "$1" ;; e
 DEADLINE="$(num_or "${PR_OPENING_CHECK_DEADLINE_SECONDS:-}" 1800)"
 BEAT="$(num_or "${PR_OPENING_CHECK_BEAT_SECONDS:-}" 30)"
 POLL="$(num_or "${PR_OPENING_CHECK_POLL_SECONDS:-}" 2)"
-RECORD_KEEP_DAYS=7
+RECORD_KEEP_DAYS=14
 # For a suite only, under the hooks' test marker: a sleep that returns at once, and the lessons
 # review asked of a stand in.
 SLEEP=sleep

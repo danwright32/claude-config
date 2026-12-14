@@ -6,9 +6,9 @@
 # a base brought in by a merge, a merge that conflicts and is undone, a suite failing on the branch
 # alone, one failing on the base too, one failing more on the branch than on the base, a workflow
 # script failing, a listing that lists nothing, a run still going, a run stopped at its deadline, a
-# run killed from outside, and the lessons review with findings. The repository's push gate, its
-# runner and the lessons review are stand ins this suite writes, so nothing here runs a real suite,
-# reaches the network or reads a real review.
+# run killed from outside, a record past its keep time, and the lessons review with findings. The
+# repository's push gate, its runner and the lessons review are stand ins this suite writes, so
+# nothing here runs a real suite, reaches the network or reads a real review.
 set -uo pipefail
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/suite-deadline.sh" || {
@@ -190,6 +190,31 @@ check_not "a suite the gate does not list, which would fail, was not run" "test-
 run
 check "a second run of the same head runs no suite again" "already passed on" "$OUT"
 check_eq "and still exits 0" "0" "$RC"
+
+# ---------------------------------------------------------------------------
+echo "a record is kept as long as the lessons review of its head is, and removed by a later run after that"
+# The gate reads the two together for one head, so one must not leave before the other.
+theirs="$(sed -n 's/.*-type f -mtime +\([0-9][0-9]*\) -delete.*/\1/p' "$DIR/lib/ai-review-common.sh")"; theirs="${theirs%%$'\n'*}"
+mine="$(sed -n 's/^RECORD_KEEP_DAYS=\([0-9][0-9]*\).*/\1/p' "$CHECK")"; mine="${mine%%$'\n'*}"
+if [ -n "$theirs" ]; then ok; else bad "lib/ai-review-common.sh no longer removes the review's files with a find by age in days, so the days this suite compares could not be read"; fi
+check_eq "a record is kept the days the lessons review's own files are" "$theirs" "$mine"
+# A file's age, set in days: the two below stand either side of that number.
+aged(){ python3 -c 'import os, sys, time; t = time.time() - float(sys.argv[2]) * 86400; os.utime(sys.argv[1], (t, t))' "$1" "$2"; }
+rec_dir="$(find "$W/state/pr-opening-checks" -type f -name "$passed_head" 2>/dev/null)"; rec_dir="${rec_dir%%$'\n'*}"; rec_dir="${rec_dir%/*}"
+if [ -n "$rec_dir" ] && [ -n "$theirs" ]; then
+  young="$rec_dir/1111111111111111111111111111111111111111"; old="$rec_dir/2222222222222222222222222222222222222222"
+  printf 'state\tpassed\n' > "$young"; aged "$young" "$(( theirs - 2 ))"
+  printf 'state\tpassed\n' > "$old"; : > "$old.out"; aged "$old" "$(( theirs + 2 ))"; aged "$old.out" "$(( theirs + 2 ))"
+  printf 'more\n' >> "$REPO/notes.txt"; G commit -q -am "more work"
+  run
+  check_eq "a later run of another head exits 0" "0" "$RC"
+  if [ -f "$young" ]; then ok; else bad "a record $(( theirs - 2 )) days old was removed while the lessons review of its head is kept $theirs days"; fi
+  if [ ! -e "$old" ]; then ok; else bad "a record $(( theirs + 2 )) days old was not removed by a later run"; fi
+  if [ ! -e "$old.out" ]; then ok; else bad "the kept output of a record $(( theirs + 2 )) days old was not removed by a later run"; fi
+  if [ -f "$rec_dir/$passed_head" ]; then ok; else bad "the record of the head that passed a moment ago was removed"; fi
+else
+  bad "the folder the passed head's record is kept in was not found under the state folder, so the keep time was not measured"
+fi
 
 # ---------------------------------------------------------------------------
 echo "the clone the checks run in is spelled as a checkout is, whatever the temp folder is called"

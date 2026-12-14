@@ -6161,7 +6161,9 @@ started and records no pass, and a run ended by a signal does the same and says 
 last line. The still running count is read from the runner's own progress lines. An empty
 listing, a runner that does not say every suite passed, and a suite that could not run or be
 measured are each a failure, never a pass. A second run of a head already going starts nothing,
-and a head already passed is not run again.
+and a head already passed is not run again. A record two weeks old is removed by a later run,
+with the runner output kept beside it, which is the age the lessons review's own files are
+removed at; its head then reads as never checked.
 
 `review-before-pr-gate.sh` asks that record first (`verdict`), before either review, and only in a
 repository that has whole repository checks: one whose checkout holds

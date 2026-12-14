@@ -5994,9 +5994,12 @@ choices inside it, and why:
 - **The record is asked before any review is started.** A head that fails is about to change, and
   a review of it would be of a commit the pull request never opens on.
 - **A pass is for one commit.** No age limit is read by the gate: a commit is the same commit
-  tomorrow, and what moves is the base, which the merge still answers for. A record a week old is
-  removed by a later run, so the folder does not grow for ever, and its head then reads as never
-  checked.
+  tomorrow, and what moves is the base, which the merge still answers for. A record two weeks old
+  is removed by a later run, so the folder does not grow for ever, and its head then reads as
+  never checked. Two weeks is the age the lessons review's own files are removed at: the gate
+  reads the two together for one head, so a pass that left first would send a head back for a
+  check while its review still stood. The command's suite reads both numbers and holds them
+  equal.
 - **Where main is red, the pull request opens with that said.** Holding every opening until main
   is green makes one broken suite stop all work, the fix for that suite included. The failed suite
   is run on the base's tip, and only a failure the base shares, with no more failed checks on the
