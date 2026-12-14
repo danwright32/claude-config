@@ -22,6 +22,7 @@ unheld	payload/hooks/test-fifo-gate.sh	u.read	Tests the unheld kind itself: a re
 unheld	payload/hooks/test-fifo-gate.sh	u.write	Tests the unheld kind itself: a writer's open waits, and is let go at the limit.
 unheld	payload/hooks/test-fifo-gate.sh	u.gone.read	Tests that a reader waiting at an unheld pipe is let go once the suite removes it, which only an unheld pipe's wait shows.
 unheld	payload/hooks/test-fifo-gate.sh	u.gone.write	Tests that a writer waiting at an unheld pipe is let go once the suite removes it, which only an unheld pipe's wait shows.
+unheld	payload/hooks/test-fifo-gate.sh	u.twice	Tests that an unheld pipe made twice, so with two keepers, is let go at its removal and ends both.
 unheld	payload/hooks/test-fifo-gate.sh	u.renamed	Tests that a renamed unheld pipe's wait stands until the limit, which only an unheld pipe's wait shows.
 unheld	payload/hooks/test-fifo-gate.sh	u.term	Tests that a keeper stopped with TERM lets a wait at its unheld pipe go first.
 unheld	payload/hooks/test-fifo-gate.sh	u.killed	Tests that a killed keeper's wait at a removed unheld pipe is let go at the next make.

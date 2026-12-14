@@ -28,8 +28,9 @@ An open waiting at an unheld pipe is reached even after the suite removes the pi
 gives each unheld pipe a second name, a hard link in a folder of its own: FIFO_GATE_KEEPER_DIR, else
 fifo-gate-keeper in this user's own temp folder, whatever TMPDIR says, so a suite that removes the
 folder TMPDIR names does not remove the second name with it. The folder is the user's and mode 0700,
-or it is not used. When the second name is the last one left, the suite has removed the pipe: the
-keeper opens it through that name at once, which lets every open waiting there return, removes the
+or it is not used. When the pipe's path no longer names it and no name is left but keepers' second
+names (one pipe made twice has two), the suite has removed the pipe: the keeper opens it through
+its own second name at once, which lets every open waiting there return, removes the
 name and closes, so the pipe leaves its care within a tick, as a removed pipe always has. A pipe
 renamed meanwhile still has a name, so it stays in care until its end and is let go through the
 second name then. A pipe that cannot be linked (on another device than the folder, or a folder that
@@ -37,13 +38,17 @@ cannot be used) keeps the old way, where a wait at it once it is removed has not
 the keeper writes "unlinkable" for it to FIFO_GATE_LOG.
 
 The keeper removes its second names at every end it can see: the limit, the owner gone, every pipe
-gone, and TERM, INT or HUP. A kill it cannot see leaves them, so each keeper holds an exclusive lock
-on a file of its own in that folder, which lists its pipes, and every make first sweeps the folder:
+gone, and TERM, INT or HUP, which end a keeper's pipes, held or unheld, as its limit would. A kill
+it cannot see leaves them, so each keeper of unheld pipes holds an exclusive lock on a file of its
+own in that folder, which lists its pipes, and every make, held or unheld, first sweeps the folder:
 a lock it can take belongs to a keeper that is gone, and for each pipe of that keeper the sweep does
-what the keeper would have done by now (lets it go through its second name once that is its last
-name, its limit has passed or its owner is gone, and writes "swept" to FIFO_GATE_LOG), then removes
-the lock once no name of it is left. A keeper takes its lock before the file has the name a sweep
-looks for, so no sweep takes a live keeper's lock.
+what the keeper would have done by now (lets it go through its second name once no name but
+keepers' is left, its limit has passed or its owner is gone, and writes "swept" to the
+FIFO_GATE_LOG that keeper was given), then removes the lock once no name of it is left. A lock
+whose list cannot be read lets go only pipes with no name left. A keeper takes its lock before the
+file has the name a sweep looks for, so no sweep takes a live keeper's lock, and a sweep touches
+only the names a keeper writes (k<pid>-<8 hex>.lock, the same under a starting name, and
+k<pid>-<8 hex>.<n>), so whatever else is in the folder is left alone.
 
 The keeper is no child of the shell that asked for it, so its end is no signal to that shell, and
 it keeps none of the caller's descriptors or output open, so no capture or pipe of the caller waits
@@ -59,6 +64,7 @@ made removed again.
 import fcntl
 import json
 import os
+import re
 import signal
 import stat
 import sys
@@ -68,6 +74,12 @@ import time
 TICK = 0.05
 LOCK = '.lock'
 STARTING = '.lock.tmp'
+# The only names the keeper writes in its folder, and so the only ones a sweep touches: a keeper's
+# lock (k<pid>-<8 hex>.lock), that lock under its starting name, and its second names
+# (k<pid>-<8 hex>.<n>). Whatever else is in the folder is somebody else's.
+LOCK_NAME = re.compile(r'k[0-9]+-[0-9a-f]{8}\.lock')
+STARTING_NAME = re.compile(r'\.k[0-9]+-[0-9a-f]{8}\.lock\.tmp')
+LINK_NAME = re.compile(r'k[0-9]+-[0-9a-f]{8}\.[0-9]+')
 # A lock file still under its starting name belongs to a keeper killed inside its own make, which
 # takes far less than this.
 STARTING_STALE_S = 60
@@ -119,12 +131,25 @@ def identity(path):
     return (st.st_dev, st.st_ino) if stat.S_ISFIFO(st.st_mode) else None
 
 
-def names_left(path):
-    """How many names the file at PATH has, or 0 when there is none."""
+def other_names(link, ident):
+    """How many names the pipe has besides the second names in the keeper's folder, LINK among
+    them, which are every keeper's that holds it: 0 once the suite has removed every name of its
+    own. None where LINK no longer names that pipe."""
     try:
-        return os.stat(path).st_nlink
+        st = os.stat(link)
     except OSError:
+        return None
+    if (st.st_dev, st.st_ino) != ident:
+        return None
+    if st.st_nlink == 1:
         return 0
+    folder = os.path.dirname(link)
+    try:
+        ours = sum(1 for name in os.listdir(folder)
+                   if LINK_NAME.fullmatch(name) and identity(os.path.join(folder, name)) == ident)
+    except OSError:
+        ours = 1
+    return max(st.st_nlink - max(ours, 1), 0)
 
 
 def owner_gone(pid):
@@ -137,8 +162,9 @@ def owner_gone(pid):
     return False
 
 
-def note(mode, lived, limit, ended, path):
-    target = os.environ.get('FIFO_GATE_LOG')
+def note(mode, lived, limit, ended, path, target=None):
+    """Appends one line to TARGET, else to FIFO_GATE_LOG."""
+    target = target or os.environ.get('FIFO_GATE_LOG')
     if not target:
         return
     try:
@@ -205,20 +231,38 @@ def let_go(path, ident, fd, link):
         os.close(fd)
 
 
+def read_record(fd):
+    """The list a keeper wrote into its lock, or None where it cannot be read as one."""
+    try:
+        record = json.loads(os.read(fd, 1 << 20).decode('utf-8'))
+        if (isinstance(record['owner'], int) and record['owner'] > 1
+                and isinstance(record['limit'], int) and record['limit'] > 0
+                and isinstance(record['began'], (int, float))
+                and isinstance(record['paths'], list) and all(isinstance(p, str) for p in record['paths'])
+                and isinstance(record.get('log') or '', str)):
+            return record
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return None
+
+
 def sweep(folder):
-    """Ends what keepers killed outright left in FOLDER, as each would have ended it by now. A lock
-    whose keeper lives cannot be taken, so it is passed over."""
+    """Ends what keepers killed outright left in FOLDER, as each would have ended it by now: a pipe
+    whose every name but the keepers' is gone, and, once its limit has passed or its owner is gone,
+    every other. A lock whose keeper lives cannot be taken, so it is passed over, and nothing but
+    the keeper's own names is touched. A lock whose list cannot be read lets go only the pipes
+    with no name left, so nothing is ended early, and stays until none of its names is left."""
     try:
         names = os.listdir(folder)
     except OSError:
         return
     for name in names:
-        starting = name.startswith('.') and name.endswith(STARTING)
-        if not starting and (name.startswith('.') or not name.endswith(LOCK)):
+        starting = bool(STARTING_NAME.fullmatch(name))
+        if not starting and not LOCK_NAME.fullmatch(name):
             continue
         lock = os.path.join(folder, name)
         try:
-            fd = os.open(lock, os.O_RDWR)
+            fd = os.open(lock, os.O_RDWR | os.O_NOFOLLOW)
         except OSError:
             continue
         try:
@@ -231,30 +275,35 @@ def sweep(folder):
                     unlink_quietly(lock)
                 continue
             stem = name[:-len(LOCK)]
-            try:
-                record = json.loads(os.read(fd, 1 << 20).decode('utf-8'))
-                owner, limit, began, paths = record['owner'], record['limit'], record['began'], record['paths']
-            except (OSError, ValueError, KeyError, TypeError):
-                # Unread, so each name of it is let go now rather than kept for ever.
-                owner, limit, began = 0, 0, time.time()
-                paths = [None] * (1 + max([int(n[len(stem) + 1:]) for n in names
-                                           if n.startswith(stem + '.') and n[len(stem) + 1:].isdigit()] or [-1]))
-            done = owner == 0 or time.time() - began >= limit or owner_gone(owner)
+            record = read_record(fd)
+            paths = record['paths'] if record else []
+            ended = bool(record) and (time.time() - record['began'] >= record['limit'] or owner_gone(record['owner']))
             left = 0
-            for index, path in enumerate(paths):
-                link = os.path.join(folder, '%s.%d' % (stem, index))
+            for link_name in names:
+                if not (LINK_NAME.fullmatch(link_name) and link_name.startswith(stem + '.')):
+                    continue
+                index = int(link_name[len(stem) + 1:])
+                path = paths[index] if index < len(paths) else None
+                link = os.path.join(folder, link_name)
                 ident = identity(link)
                 if ident is None:
                     continue
-                if not done and names_left(link) > 1:
+                if other_names(link, ident) and not ended:
                     left += 1
                     continue
                 let_go(path or link, ident, None, link)
-                note('unheld', time.time() - began, limit, 'swept', path or link)
+                if record:
+                    note('unheld', time.time() - record['began'], record['limit'], 'swept', path or link,
+                         record.get('log'))
             if not left:
                 unlink_quietly(lock)
         finally:
             os.close(fd)
+
+
+def write_all(fd, data):
+    while data:
+        data = data[os.write(fd, data):]
 
 
 def second_names(kept, limit, owner):
@@ -270,10 +319,13 @@ def second_names(kept, limit, owner):
         final = os.path.join(folder, stem + LOCK)
         fd = None
         try:
-            fd = os.open(starting, os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o600)
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            os.write(fd, json.dumps({'owner': owner, 'limit': limit, 'began': time.time(),
-                                     'paths': [entry[0] for entry in kept]}).encode('utf-8'))
+            # Locked as it is made where the system can, and the lock waited for otherwise: a sweep
+            # that took it first holds it only to find it is not stale.
+            fd = os.open(starting, os.O_RDWR | os.O_CREAT | os.O_EXCL | getattr(os, 'O_EXLOCK', 0), 0o600)
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            write_all(fd, json.dumps({'owner': owner, 'limit': limit, 'began': time.time(),
+                                      'paths': [entry[0] for entry in kept],
+                                      'log': os.environ.get('FIFO_GATE_LOG') or None}).encode('utf-8'))
             os.rename(starting, final)
             lock = (fd, final)
         except OSError:
@@ -318,14 +370,16 @@ def stop(signum, frame):
 
 def gone(entry):
     """Whether a pipe has left the keeper's care before its end: its path no longer names it and,
-    where it has a second name, that is the last name it has."""
+    where it has a second name, no name but the keepers' is left."""
     path, ident, fd, link = entry
+    if identity(path) == ident:
+        return False
     if link:
-        left = names_left(link)
-        if left:
-            return left == 1
+        left = other_names(link, ident)
+        if left is not None:
+            return left == 0
         entry[3] = None
-    return identity(path) != ident
+    return True
 
 
 def keep(kept, mode, limit, owner, lock):
