@@ -24,6 +24,13 @@ skill and with whoever reviews the wording.
 A message may carry one link or several, each on a closing line of its own or on the list line of
 the thing it opens; a listed thing with no page of its own stays unlinked. Of several links the checker checks only that their targets differ: whether each
 is a page the reader must visit to act, and not a reference, is the writer's to judge.
+
+A closing link's label is a verb and the thing it opens in two to four plain words, or, on a link
+to one of several listed things, the verb, whose it is, the thing and its time, so each says who
+and when (claude-config#5124). The checker reads the label's form only: whether the first word is a
+verb, and whether the name and the time are that thing's own, are the writer's to judge. A message
+carries at most five such links, and while any listed thing has no link of its own, one general
+link in the short form follows them (Dan, 14 Dec 2026).
 """
 import argparse
 import datetime
@@ -41,7 +48,7 @@ LINK_REQUIRED = ("alert", "reminder", "digest", "request")
 RULES = (
     "empty", "first-line-bold", "first-line-title", "recovery-opening", "reminder-opening",
     "app-name", "mention", "wording-length", "sentences", "labelled-lines", "list-length",
-    "error-block", "link-missing", "link-count", "link-last", "link-label", "link-repeat", "bare-url",
+    "error-block", "link-missing", "link-count", "link-last", "link-label", "link-items", "link-repeat", "bare-url",
     "time-format", "emoji", "dash", "capitals", "machine-plural", "issue-ref", "raw-id", "filler",
 )
 
@@ -61,7 +68,13 @@ LINK_LINE = re.compile(r"^<(https?://[^|>\s]+)\|([^>]+)>$")
 ANY_LINK = re.compile(r"<https?://[^>]*>")
 LABELLED_LINK = re.compile(r"<https?://[^|>\s]+\|([^>]+)>")
 LINK_LABEL = re.compile(r"^[A-Z][a-z]+(?: [A-Za-z0-9]+){1,3}$")
+# Words that point at a thing without naming it. A label of a verb and only these ("Click here",
+# "Read more") has the short label's form and tells the reader nothing about what the link opens.
+POINTING_WORDS = frozenset(("here", "there", "this", "that", "these", "those", "it", "them", "link", "more"))
 MORE_LINE = re.compile(r"^and \d[\d,]* more$")
+# The listed things a message names only as a count: "and 2 more" on its own line, or at the end
+# of a list written on one line ("Maya Ortiz, Sam Whitfield and 5 more").
+HIDDEN = re.compile(r"\band (\d[\d,]*) more\b")
 LABELLED_LINE = re.compile(r"^\*[^*\n]{1,40}:\*")
 SENTENCE_END = re.compile(r"(?<=[.!?])[\"')]*\s+(?=[\"'(]*[A-Z0-9])")
 GENERIC_TITLE = re.compile(r"\b(?:alert|alerts|notification|notice|warning)$", re.I)
@@ -77,16 +90,35 @@ ZONE_OR_RANGE = re.compile(r"(?: ET\b| (?:to|and) \d{1,2}:\d{2} (?:AM|PM)\b)")
 # (Dan, 18 Nov 2026, #3226: CT, MT, PT, AKT and HST, and AZ for Arizona, which never changes its
 # clocks, so MT there reads an hour off for most of the year).
 OWN_ZONES = ("CT", "MT", "PT", "AZ", "AKT", "HST")
-OWN_ZONE_OR_RANGE = re.compile(
-    r"(?: (?:ET|" + "|".join(OWN_ZONES) + r")\b| (?:to|and) \d{1,2}:\d{2} (?:AM|PM)\b)"
-)
+ZONES = "ET|" + "|".join(OWN_ZONES)
+OWN_ZONE_OR_RANGE = re.compile(r"(?: (?:" + ZONES + r")\b| (?:to|and) \d{1,2}:\d{2} (?:AM|PM)\b)")
 # A bare id (one RAW_ID matches) an alert recorded as labelled-id may show: alone on a list line,
 # after a label of one to four plain words saying what it is, such as "Queue row: " and the id
 # (#3226). A short number like "Queue row: 4817" is no RAW_ID, so it passes with no record.
 LABELLED_ID_LINE = re.compile(r"^(?:" + BULLET + r"|-) [A-Z][A-Za-z]*(?: [A-Za-z]+){0,3}: (\S+)$")
 RECORD_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 ALLOWANCES = ("own-zone", "labelled-id", "exempt")
-YEAR = re.compile(r"\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\.?,? (?:\d{1,2},? )?20\d{2}\b")
+MONTHS = "Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec"
+YEAR = re.compile(r"\b(?:" + MONTHS + r")[a-z]*\.?,? (?:\d{1,2},? )?20\d{2}\b")
+# The label of a link to one of several listed things. Dan, 18 Nov 2026 (#5124): "keep a link per
+# booking and update the standard". Each says who and when: the verb, whose it is (a name of up to
+# five words and 's, or "the" where no name is on record), the thing, a joining word and its time
+# as the standard writes one. Only that a time is there is read here; which zone an alert may
+# write stays with time-format and the project's record, so the two cannot disagree about a zone.
+ITEM_LABEL_EXAMPLE = "Open Maya Ortiz's booking at 4:05 PM ET, Oct 19"
+# The general link that closes a message after its per item links, for the listed things that
+# have none of their own (Dan, 14 Dec 2026: at most five per item links, then one general link).
+GENERAL_LABEL_EXAMPLE = "Look up bookings"
+APOSTROPHE = "['" + chr(0x2019) + "]"
+NAME_WORD = r"[^\W\d_]+(?:(?:[.-]|" + APOSTROPHE + r")[^\W\d_]+)*\.?"
+LABEL_CLOCK = r"\d{1,2}:\d{2} (?:AM|PM)(?: (?:" + ZONES + r"))?"
+LABEL_DAY = r"(?:(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun),? )?(?:" + MONTHS + r") \d{1,2}"
+LABEL_MOMENT = "(?:" + LABEL_CLOCK + "(?:, " + LABEL_DAY + ")?|" + LABEL_DAY + "(?: at " + LABEL_CLOCK + ")?)"
+LABEL_WHEN = LABEL_MOMENT + "(?: (?:to|and) " + LABEL_MOMENT + r")?(?: \(all day(?:, (?:" + ZONES + r"))?\))?"
+ITEM_LINK_LABEL = re.compile(
+    "^[A-Z][a-z]+ (?:" + NAME_WORD + "(?: " + NAME_WORD + "){0,4}" + APOSTROPHE + "s|the)"
+    " [a-z]+(?: [a-z]+){0,2} (?:for|at|on|from) " + LABEL_WHEN + "$"
+)
 SHOUTED = re.compile(
     r"\b(?:NOT|NEVER|WRONG|FAILED|WARNING|DOWN|UNKNOWN|SKIPPED|MUST|ONLY|PRODUCTION|ERROR|"
     r"CRITICAL|URGENT|IMPORTANT|NOTE|LIVE|DEAD|LOST)\b"
@@ -285,16 +317,34 @@ def check(text, kind, urgent=False, apps=(), *, record=None, alert=None):
     listed = [line for line in items if ANY_LINK.search(line)]
 
     def closing_links(closing, not_last):
-        """The links on lines of their own end the message, and each is labelled with a verb and the
-        thing it opens. Written once for one link and for several, since a project keeps a copy of
-        this file whose duplication check refuses a line repeated word for word (#3222)."""
+        """The links on lines of their own end the message, and each is labeled with a verb and the
+        thing it opens, or with who and when where it opens one of several listed things. Written
+        once for one link and for several, since a project keeps a copy of this file whose
+        duplication check refuses a line repeated word for word (#3222)."""
         if closing and every_line[-len(closing):] != closing:
             fail("link-last", not_last)
         for line in closing:
             label = LINK_LINE.match(line).group(2)
-            if not LINK_LABEL.match(label):
-                fail("link-label", f'"{label}" is not a verb and the thing it opens in two to four plain words, such as "View run"')
-                return
+            short = LINK_LABEL.match(label)
+            if short and all(word.lower() in POINTING_WORDS for word in label.split()[1:]):
+                fail("link-label", f'"{label}" names nothing; after the verb, say the thing the link opens, such as "View run"')
+            elif not short and not ITEM_LINK_LABEL.match(label):
+                fail("link-label", f'"{label}" is neither a verb and the thing it opens in two to four plain words, such as "View run", '
+                                   f'nor the verb, who, the thing and when of one listed thing, such as "{ITEM_LABEL_EXAMPLE}"')
+        # A per item link is told from a general one by its label's form alone. The listed things
+        # are the list lines and the count in an "and N more"; one whose list line carries its own
+        # link needs no closing link.
+        labels = [LINK_LINE.match(line).group(2) for line in closing]
+        per_item = [at for at, label in enumerate(labels) if ITEM_LINK_LABEL.match(label)]
+        if len(per_item) > LIST_LIMIT:
+            fail("link-items", f"{len(per_item)} per item links; link at most {LIST_LIMIT} listed things, then close with one "
+                               f'link to the page that holds the rest, such as "{GENERAL_LABEL_EXAMPLE}"')
+        hidden = sum(int(count.replace(",", "")) for line in body if line not in links for count in HIDDEN.findall(plain(line)))
+        unlinked = max(0, len(items) - len(per_item) - len(listed)) + hidden
+        if per_item and unlinked and not any(LINK_LABEL.match(label) for label in labels[per_item[-1] + 1:]):
+            things = "1 listed thing has no link of its own" if unlinked == 1 else f"{unlinked} listed things have no link of their own"
+            fail("link-items", f"{things}, and no general link follows the per item links; close with "
+                               f'one link to the page that holds them, such as "{GENERAL_LABEL_EXAMPLE}"')
 
     if len(every_link) <= 1:
         # One link stands alone on the last line, or on the list line of the thing it opens, as

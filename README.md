@@ -9811,6 +9811,50 @@ such program), since the words of one command are read once however many program
 them. Until the lessons review of 2026-11-19 the second cap returned nothing, and a fourth such
 program's words were allowed unread. Suite: `test-slack-drafts-unknown-program.sh`.
 
+Since claude-config#4663 the command zsh runs behind one of its short forms is read as a command
+(`lib/zsh-short-forms.py`, `judge_behind_form`), one more reading after the ones there were, so it
+can refuse a command those let through and never the reverse. A session's commands run in zsh,
+which starts a command in the middle of what the shared reader, asked as this gate asks it, hands
+over as one command's text: behind the head of a short loop (`for x (1) CMD`, `for ((;;)) CMD`,
+`foreach x (1) CMD; end`, `select x (1) CMD`), behind a test that stands in front of the command it
+guards (`if [[ -n x ]] CMD`, `if (( 1 )) CMD`, and the same behind `while`, `until` and `elif`),
+behind the `}` of a group and the word that carries the list on (`{ A } always { CMD }`,
+`if [[ -n x ]] { A } else { CMD }`), behind the `}` of a group that is itself the test
+(`if { A } CMD`), and behind a pattern of the case zsh writes with braces
+(`case x { x) CMD ;; }`). A test in parentheses (`if (A) CMD`) needs no such reading: the reader
+ends a command at the `)` of a group, so the command behind it was cut apart and refused already.
+Before, the gate took the form's first word for the command's name and
+judged the command behind it by nothing, so a send behind any of them was allowed: a `curl` to
+the posting endpoint behind each, and `bash post.sh`, `python3 post.py` and the other commands
+the gate refuses behind a short loop's head and behind a bare test. Now each command found is
+judged where it is written, by the same `judge()` every command goes through: what feeds the text
+feeds it, a string a shell in it is handed is read as a command line, and a form behind
+`repeat N`, `coproc` or a function with no name is found the same way. So is the body of a
+function with several names (`function A B { CMD }`, `A B () CMD`), of whose header the reader
+passes over one name at most. A brace glued to the command, which zsh reads as the brace of a
+group (`for x (1) {CMD}`), is read apart from it. Any word behind a `}` that stands alone is read
+as starting a command, so the words handed to a function with no name (`() { A } WORD`) are read
+as a command too, which errs toward refusing. zsh ends a group's last command at the `}` itself,
+so a group behind a form is read with that command ended there, and the `}` is not taken for a
+word handed to it. A group behind a form that the reader does not cut apart, one in parentheses
+or one in braces whose last command ends at the `}` with no `;`, is read as a command line of
+its own, and is refused as unread where a pipe feeds it, since the line read alone has lost what
+the pipe carries (`cat post.sh | for x (1) { bash }`). A group in braces written with the `;`
+every shell asks for (`cat post.sh | for x (1) { bash; }`) the reader cuts at the `;`, and its
+command is judged with the pipe followed. Past eight commands behind forms in one command's
+text, a typed command is refused as unread and a script on disk is left alone. A refusal for a
+command found behind a form says that zsh runs the words behind the quoted head "as a command,
+so they are read as one", which is how the suite tells this rule's refusals from another rule's;
+the refusal past eight says instead that more commands stand behind forms than the gate reads.
+zsh 5.9 was asked to parse each form in the suite (`zsh -n`, which runs nothing) and takes them
+all where a line follows; `if TEST { CMD }` with nothing after it is a parse error, and a row
+that ends so is refused all the same. The forms the issue names were also run there with stand
+in programs to confirm that zsh runs the command behind each. The forms every shell shares
+(`for x in 1 2; do CMD; done`, `if CMD; then`, `case x in x) CMD ;; esac`) the reader already
+cuts into commands, and nothing changes for them. The gate does this reading itself until it moves onto the shared
+reader's own reading of zsh (claude-config#4049), which would replace it. Suite: the section for
+this rule in `test-slack-drafts-unknown-program.sh`.
+
 Code a command carries for python3 (`-c`, a heredoc, a here string, or written out and piped in)
 is also read for a file it names in its own text (`lib/py-file-runs.py`, `Judge.py_file_runs`,
 claude-config#3397). Before, it was read for the endpoint it names, the modules it imports and
@@ -10293,12 +10337,13 @@ take of the budget on that Mac. A note printed before the yardstick is read as r
 budget, as it always was, so a window of nine can hold both kinds of reading. A budget note whose
 yardstick cannot place a limit (no samples, a median of no time) or that the reader cannot read at
 all makes `gate-cost-rows.py shares` exit 4 naming it, so the walk names that run as one the
-reader failed on, never as a run with one row fewer. The cold row's line is 0.958, refit on 2026-12-10 from the nine
-main runs that turned main red (#4870). Since #4870 the cold row reads the reference commit's copy
+reader failed on, never as a run with one row fewer. Since #4870 the cold row reads the reference commit's copy
 of `tests/test-claude-sync.sh` (the reference gate, below), so its share moves only when the gate's
 own code does, never with an edit to `claude-sync`, its libs, the suite or a program the suite
-names. On that input the share sits near 0.82 on the Mac, so 0.958 is loose until it is refit from
-the first nine main runs on the frozen input, which #4870 holds. Since #4932 every other row
+names. Its line, 0.872, was fitted on that input on 2026-12-14 from the 53 trees main proved from
+#4939 on (median 0.795, middles of nine 0.752 to 0.861), so a cold row 10 percent over the median
+turns main red. The fit is written below `ROW_LINES` in `tools/gate-cost-rows.py`, and is redone
+after the next change to the gate's code. Since #4932 every other row
 that judges `claude-sync` does the same: one-lesson, three-lessons, short-budget and their controls
 (slow-reader, short-budget-over) judge the reference commit's `claude-sync`, and suite-slowed and
 suite-warm the cold row's frozen copy of the suite, so a merge that only grows `claude-sync` or its
@@ -10475,8 +10520,8 @@ rise of 10 to 15 percent passes on most runs at every speed (139 of the 173 stay
 percent), each run judged alone. The streak reads only whether the case was unmeasured, so what
 notices such a rise is the check over main's last nine runs, above.
 
-That check's first limit, 0.930 (#3863), refit to 0.958 on 2026-12-10 (#4870) once the row's cost
-had risen past it, was measured on 2026-11-28 from the same 173 run attempts (2026-11-25 to
+That check's first limit, 0.930 (#3863), refit to 0.958 on 2026-12-10 once the row's cost had
+risen past it and to 0.872 on 2026-12-14 once the row read a frozen input (#4870), was measured on 2026-11-28 from the same 173 run attempts (2026-11-25 to
 2026-11-27), in the order they ran. One run's first reading took 0.606 to 1.124 of its limit, and
 the middle one of nine runs in a row 0.762 to 0.903. 0.930 is the mean of the middles of the 19
 windows of nine that share no run (0.838) plus 3.29 of their standard deviations (0.028), the point
@@ -13787,8 +13832,29 @@ neither file, several recorded apps with none chosen in `"app"`, an app that is 
 picture that is missing, outside the project, not a picture or over 512 KB. `make-settled.py` takes
 the kind the same way. `test-slack-round.sh` holds it, measuring the drawing in the hidden Chrome,
 and `example-slack/` is a working round. The global rules and the `slack-alerts` skill say when such
-a round is run: before a change that adds or rewords a message code posts to Slack merges. Nothing holds that rule
-yet beyond the sentence; the guard is the fourth part of #3971 and is not built.
+a round is run: before a change that adds or rewords a message code posts to Slack merges.
+
+**The round tool draws no message that fails the Slack alert standard** (#5091, phase 1). Each tab of
+a Slack round says what its message is (`"kind"`, `"urgent"` on an alert and on a reminder, and
+`"alert"` where the spec names the project's record in `"record"` with every alert the project posts
+in `"alertKeys"`) and carries the payload in `"message"`. Before either tool writes anything,
+`slack_wording` in `chrome_frame.py`, beside `slack_sender`, runs `check_alert.py` of the
+`slack-alerts` skill on each message, as the program a project's own tests run, with the app's
+name as the project records it: on its text, and on the words of its blocks and attachments as Slack
+shows them, so a passing text beside failing blocks is refused. Where a message fails, the refusal
+names the tab (a frame, for `make-settled.py`) and each rule it breaks, nothing is written and the
+tool exits 2. It refuses the same way a tab with no kind, an alert or reminder with no `"urgent"`, a
+tab with no message or one sent as blocks with no text (no word of blocks is drawn yet, #4343), a
+block or a part of an attachment the tool cannot read, labels of buttons that act that take the
+wording past the checker's limit, a text sent with `"mrkdwn": false`, an alert key the spec does not list,
+a record that is missing or outside the project, and a checker that is not there or that ends as
+neither a pass nor a fail (a pass is exit 0 with the checker's own `OK:` line, never exit 0 alone). A
+tab carries one message: a second payload elsewhere in it (a reply, a list) is refused, and the tool
+hands the drawing the texts it judged as `SlackMock.checked`, frozen, so `screens/slack.js` throws on
+any text a builder draws that was not judged. `test-slack-round.sh` and `tests/settled_tests.py` hold
+it, and the three wordings of `example-slack/` each pass. This is the drawing only: nothing yet holds an edit to a
+file that words a Slack message, a push or a merge, which are the later phases of #5091, and the tool
+reads the tab's copy of the message, so it cannot tell that the code posts the same text.
 
 **A mod's design is settled in the shared terminal** (#1413). A Claude Code mod's rounds are drawn in
 the shared terminal (`"screen": "terminal"`), which is itself a mod's chrome, and so is its settled
