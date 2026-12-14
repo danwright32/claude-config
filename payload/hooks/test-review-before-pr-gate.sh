@@ -2144,8 +2144,6 @@ hungpid=$!
 hang_wait '! kill -0 "$hungpid" 2>/dev/null'; hung_ended=$?
 [ "$hung_ended" -eq 0 ] || kill -9 "$hungpid" 2>/dev/null
 wait "$hungpid" 2>/dev/null; rc=$?
-# Whatever is still held at the pipe is let go, so nothing of this case outlives it.
-python3 -c 'import os, sys; os.close(os.open(sys.argv[1], os.O_RDONLY | os.O_NONBLOCK))' "$LEDGER"
 rm -f "$LEDGER"
 check_eq "N5 with a ledger write that never returns the gate still ends" "0" "$hung_ended"
 check_eq "N5 as the refusal it was" "2" "$rc"

@@ -9794,6 +9794,50 @@ such program), since the words of one command are read once however many program
 them. Until the lessons review of 2026-11-19 the second cap returned nothing, and a fourth such
 program's words were allowed unread. Suite: `test-slack-drafts-unknown-program.sh`.
 
+Since claude-config#4663 the command zsh runs behind one of its short forms is read as a command
+(`lib/zsh-short-forms.py`, `judge_behind_form`), one more reading after the ones there were, so it
+can refuse a command those let through and never the reverse. A session's commands run in zsh,
+which starts a command in the middle of what the shared reader, asked as this gate asks it, hands
+over as one command's text: behind the head of a short loop (`for x (1) CMD`, `for ((;;)) CMD`,
+`foreach x (1) CMD; end`, `select x (1) CMD`), behind a test that stands in front of the command it
+guards (`if [[ -n x ]] CMD`, `if (( 1 )) CMD`, and the same behind `while`, `until` and `elif`),
+behind the `}` of a group and the word that carries the list on (`{ A } always { CMD }`,
+`if [[ -n x ]] { A } else { CMD }`), behind the `}` of a group that is itself the test
+(`if { A } CMD`), and behind a pattern of the case zsh writes with braces
+(`case x { x) CMD ;; }`). A test in parentheses (`if (A) CMD`) needs no such reading: the reader
+ends a command at the `)` of a group, so the command behind it was cut apart and refused already.
+Before, the gate took the form's first word for the command's name and
+judged the command behind it by nothing, so a send behind any of them was allowed: a `curl` to
+the posting endpoint behind each, and `bash post.sh`, `python3 post.py` and the other commands
+the gate refuses behind a short loop's head and behind a bare test. Now each command found is
+judged where it is written, by the same `judge()` every command goes through: what feeds the text
+feeds it, a string a shell in it is handed is read as a command line, and a form behind
+`repeat N`, `coproc` or a function with no name is found the same way. So is the body of a
+function with several names (`function A B { CMD }`, `A B () CMD`), of whose header the reader
+passes over one name at most. A brace glued to the command, which zsh reads as the brace of a
+group (`for x (1) {CMD}`), is read apart from it. Any word behind a `}` that stands alone is read
+as starting a command, so the words handed to a function with no name (`() { A } WORD`) are read
+as a command too, which errs toward refusing. zsh ends a group's last command at the `}` itself,
+so a group behind a form is read with that command ended there, and the `}` is not taken for a
+word handed to it. A group behind a form that the reader does not cut apart, one in parentheses
+or one in braces whose last command ends at the `}` with no `;`, is read as a command line of
+its own, and is refused as unread where a pipe feeds it, since the line read alone has lost what
+the pipe carries (`cat post.sh | for x (1) { bash }`). A group in braces written with the `;`
+every shell asks for (`cat post.sh | for x (1) { bash; }`) the reader cuts at the `;`, and its
+command is judged with the pipe followed. Past eight commands behind forms in one command's
+text, a typed command is refused as unread and a script on disk is left alone. A refusal for a
+command found behind a form says that zsh runs the words behind the quoted head "as a command,
+so they are read as one", which is how the suite tells this rule's refusals from another rule's;
+the refusal past eight says instead that more commands stand behind forms than the gate reads.
+zsh 5.9 was asked to parse each form in the suite (`zsh -n`, which runs nothing) and takes them
+all where a line follows; `if TEST { CMD }` with nothing after it is a parse error, and a row
+that ends so is refused all the same. The forms the issue names were also run there with stand
+in programs to confirm that zsh runs the command behind each. The forms every shell shares
+(`for x in 1 2; do CMD; done`, `if CMD; then`, `case x in x) CMD ;; esac`) the reader already
+cuts into commands, and nothing changes for them. The gate does this reading itself until it moves onto the shared
+reader's own reading of zsh (claude-config#4049), which would replace it. Suite: the section for
+this rule in `test-slack-drafts-unknown-program.sh`.
+
 Code a command carries for python3 (`-c`, a heredoc, a here string, or written out and piped in)
 is also read for a file it names in its own text (`lib/py-file-runs.py`, `Judge.py_file_runs`,
 claude-config#3397). Before, it was read for the endpoint it names, the modules it imports and
@@ -10276,12 +10320,13 @@ take of the budget on that Mac. A note printed before the yardstick is read as r
 budget, as it always was, so a window of nine can hold both kinds of reading. A budget note whose
 yardstick cannot place a limit (no samples, a median of no time) or that the reader cannot read at
 all makes `gate-cost-rows.py shares` exit 4 naming it, so the walk names that run as one the
-reader failed on, never as a run with one row fewer. The cold row's line is 0.958, refit on 2026-12-10 from the nine
-main runs that turned main red (#4870). Since #4870 the cold row reads the reference commit's copy
+reader failed on, never as a run with one row fewer. Since #4870 the cold row reads the reference commit's copy
 of `tests/test-claude-sync.sh` (the reference gate, below), so its share moves only when the gate's
 own code does, never with an edit to `claude-sync`, its libs, the suite or a program the suite
-names. On that input the share sits near 0.82 on the Mac, so 0.958 is loose until it is refit from
-the first nine main runs on the frozen input, which #4870 holds. Since #4932 every other row
+names. Its line, 0.872, was fitted on that input on 2026-12-14 from the 53 trees main proved from
+#4939 on (median 0.795, middles of nine 0.752 to 0.861), so a cold row 10 percent over the median
+turns main red. The fit is written below `ROW_LINES` in `tools/gate-cost-rows.py`, and is redone
+after the next change to the gate's code. Since #4932 every other row
 that judges `claude-sync` does the same: one-lesson, three-lessons, short-budget and their controls
 (slow-reader, short-budget-over) judge the reference commit's `claude-sync`, and suite-slowed and
 suite-warm the cold row's frozen copy of the suite, so a merge that only grows `claude-sync` or its
@@ -10458,8 +10503,8 @@ rise of 10 to 15 percent passes on most runs at every speed (139 of the 173 stay
 percent), each run judged alone. The streak reads only whether the case was unmeasured, so what
 notices such a rise is the check over main's last nine runs, above.
 
-That check's first limit, 0.930 (#3863), refit to 0.958 on 2026-12-10 (#4870) once the row's cost
-had risen past it, was measured on 2026-11-28 from the same 173 run attempts (2026-11-25 to
+That check's first limit, 0.930 (#3863), refit to 0.958 on 2026-12-10 once the row's cost had
+risen past it and to 0.872 on 2026-12-14 once the row read a frozen input (#4870), was measured on 2026-11-28 from the same 173 run attempts (2026-11-25 to
 2026-11-27), in the order they ran. One run's first reading took 0.606 to 1.124 of its limit, and
 the middle one of nine runs in a row 0.762 to 0.903. 0.930 is the mean of the middles of the 19
 windows of nine that share no run (0.838) plus 3.29 of their standard deviations (0.028), the point
@@ -11586,7 +11631,12 @@ was made or when the shell that made it is gone, the keeper removes the pipe and
 read still waiting there ends. A held pipe gives no end of file when a writer closes, so a reader
 takes a line and never reads to the end. `fifo_gate_make --unheld` leaves the pipe plain, for a test
 that needs an open to wait or a reader to see the end of file, and the keeper then only ends those
-waits at the pipe's end. Each unheld pipe is named, with its reason, in
+waits at the pipe's end, or within a tick of the suite removing the pipe (#5053): it keeps a second
+name for each unheld pipe in `fifo-gate-keeper` in the user's own temp folder (`FIFO_GATE_KEEPER_DIR`
+names another), opens the pipe through it once no name but keepers' is left, and removes it at every
+end it can see. A keeper killed outright leaves its names behind under a lock, and the next make on
+the Mac lets their waits go and removes them. A pipe that cannot be linked there (another device)
+keeps the old way and is logged as `unlinkable`. Each unheld pipe is named, with its reason, in
 `hooks/lib/fifo-gate-exceptions.tsv`, and the same suite fails on the word `mkfifo` in any shell or
 Python file outside the helper, on `--unheld` for a pipe the list does not name, and on a list entry
 that no longer matches a line. An entry answers only for the path its line hands the make, so its
