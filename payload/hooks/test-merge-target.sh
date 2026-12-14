@@ -833,8 +833,9 @@ for c in "GH_REPO=acme/widget gh pr merge 7 --body gh" "X=gh GH_REPO=acme/widget
          "GH_REPO=acme/widget rtk gh pr merge 7" "GH_REPO=acme/widget timeout 30 gh pr merge 7"; do
   eq "$(mt_repo_flag "$c")" "acme/widget" "#4873 GH_REPO is read where no word in front of gh spells it [$c]"
 done
-# A BRACE BEHIND GH_REPO (#4597). No shell starts a command at a brace behind a setting: bash and
-# dash run a program named for the brace, and zsh refuses the line. So the setting stays among
+# A BRACE BEHIND GH_REPO (#4597). Outside the test of a loop or an if, no shell starts a command
+# at a brace behind a setting: bash and dash run a program named for the brace, and zsh gives a
+# parse error right behind typed settings. So the setting stays among
 # the settings of the merge it was typed in front of, where the reader gives the program no
 # place, and the merge is refused as one whose GH_REPO could not be read. THE FAILURE PATH: read
 # with a place, the merge would be judged as GH_REPO's pull request on a line no shell merges from.
@@ -853,6 +854,48 @@ done
 eq "$(mt_repo_flag "{ GH_REPO=acme/widget $MERGE 7; }")" "acme/widget" "#4597 control: GH_REPO inside a group opened in front of it is still read"
 if mt_api_merge_untold "NOTE=1 { $MERGE 7 }"; then fail "#4597 control: a merge behind a brace behind a setting that is not GH_REPO was refused: $MT_API_WHY"; else pass; fi
 eq "$(mt_pr_number "NOTE=1 { $MERGE 7 }")" "7" "#4597 control: and it still names its pull request"
+# WHERE ZSH OPENS A BODY AT THE BRACE (#4597). Behind a setting that is, or ends, the test of a
+# while, an until or an if, zsh opens the body at the brace and runs what is in it (measured with
+# zsh 5.9: each line below ran its merge). So the merge is a command of its own and is seen. THE
+# FAILURE PATH: read as one command named for the brace, the merge is on no record and a merge
+# gate passes a line that merges.
+for c in "while A=1 { { true } always { $MERGE 7 } ; break }" \
+         "while A=1 { if [[ -n \"\" ]] { true } else { $MERGE 7 } ; break }" \
+         "if A=1 { { true } always { $MERGE 7 } } else { true }" \
+         "if A=\$(false) { true } else { $MERGE 7 }" \
+         "until A=\$(false) { { true } always { $MERGE 7 } ; break }" \
+         "while true; A=1 { { true } always { $MERGE 7 } ; break }" \
+         "while true && A=1 { { true } always { $MERGE 7 } ; break }" \
+         "if true; A=\$(false) { true } else { $MERGE 7 }"; do
+  if mt_runs_merge "$c" </dev/null; then pass; else fail "#4597 a merge in a body zsh opens behind a setting was read as no merge [$c]"; fi
+  eq "$(mt_pr_number "$c")" "7" "#4597 and it names its pull request [$c]"
+done
+# A GH_REPO that is such a test is set in the shell, never handed to the merge, so it is not
+# taken for the merge's repository.
+c="while GH_REPO=acme/widget { { true } always { $MERGE 7 } ; break }"
+if mt_runs_merge "$c" </dev/null; then pass; else fail "#4597 a merge in a body behind GH_REPO as a loop's test was read as no merge"; fi
+if mt_api_merge_untold "$c"; then pass; else fail "#4597 a merge in a body behind GH_REPO as a loop's test was judged"; fi
+eq "$(mt_repo_flag "$c")" "" "#4597 and that GH_REPO names no repository a gate could ask about"
+# Behind a brace that stands behind a setting, a later brace starts a command. No shell runs these
+# lines, and the merge in them goes on being seen. THE FAILURE PATH: the merge is a word handed to
+# a command named for the first brace, and no gate sees it.
+for c in "GH_REPO=acme/widget { true } always { $MERGE 7 }" "A=1 { true } always { $MERGE 7 }" "A=1 { true } { $MERGE 7 }" \
+         "GH_REPO=acme/widget {} { $MERGE 7 }" "GH_REPO=acme/widget { } {$MERGE 7}" \
+         "GH_REPO=acme/widget { ( $MERGE 7 ) }" "GH_REPO=acme/widget noglob {($MERGE 7)}"; do
+  if mt_runs_merge "$c" </dev/null; then pass; else fail "#4597 a merge behind a later brace of a command with a brace behind its setting was read as no merge [$c]"; fi
+  case "$c" in GH_REPO=*)
+    if mt_api_merge_untold "$c"; then pass; else fail "#4597 and with GH_REPO in front of the first brace it was judged [$c]"; fi
+    eq "$(mt_repo_flag "$c")" "" "#4597 and names no repository a gate could ask about [$c]" ;;
+  esac
+done
+# A FUNCTION'S BODY (#4597). The { that opens it stands in front of the setting, as a group's
+# does, so GH_REPO typed in front of a merge inside the body is that merge's, as every shell runs
+# it. THE FAILURE PATH: taken for a brace behind a setting, an ordinary merge is refused.
+for c in "f() { GH_REPO=acme/widget $MERGE 7; }; f" "function f { GH_REPO=acme/widget $MERGE 7 --squash; }; f" \
+         "f () { GH_REPO=acme/widget $MERGE 7; }"; do
+  if mt_api_merge_untold "$c"; then fail "#4597 a merge with GH_REPO in front of it inside a function's body was refused [$c]: $MT_API_WHY"; else pass; fi
+  eq "$(mt_repo_flag "$c")" "acme/widget" "#4597 and its GH_REPO is the repository asked about [$c]"
+done
 # THE LINES THE READER GIVES NO PLACE FOR, ASKED OF THE GATES (#4873, #4597). test-gh-reader.sh
 # holds the reader to giving no place for a command of settings alone and for a name with a ( or
 # a { glued to it, and asks as the gates do. Here each of those lines is asked of the reading the

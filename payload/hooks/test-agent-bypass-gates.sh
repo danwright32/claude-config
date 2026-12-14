@@ -329,6 +329,25 @@ GIT_DIR="/tmp/else where/.git" {git commit -m x}
 BRACED
 run_hook "$NV_GATE" "$(bash_payload 'NOTE=0 {git commit -m x}' a1b2c3d4)"
 allowed "#4597 control: an agent's setting that skips nothing in front of a brace goes through"
+# Behind a setting that is, or ends, the test of a while, an until or an if, zsh opens the body at
+# the brace and runs what is in it (measured with zsh 5.9), so a command in that body is judged
+# as a command of its own. A setting in the test of a loop bash reads is still judged on the
+# command bash names for the braces.
+while IFS= read -r line; do
+  run_hook "$NV_GATE" "$(bash_payload "$line" a1b2c3d4)"
+  refused "#4597 an agent's command that skips hooks in a body zsh opens behind a setting is refused: $line"
+done <<'BODIES'
+while A=1 { { true } always { git commit --no-verify -m x } ; break }
+until A=$(false) { { true } always { git commit --no-verify -m x } ; break }
+if A=1 { { true } always { git commit --no-verify -m x } } else { true }
+while true; A=1 { { true } always { git commit --no-verify -m x } ; break }
+while true && A=1 { { true } always { git commit --no-verify -m x } ; break }
+A=1 { true } always { git commit --no-verify -m x }
+while HUSKY=0 {git,commit} -m x; do break; done
+if true; then HUSKY=0 {git,commit} -m x; fi
+BODIES
+run_hook "$NV_GATE" "$(bash_payload 'while A=1 { { true } always { git commit -m x } ; break }' a1b2c3d4)"
+allowed "#4597 control: an agent's plain commit in such a body goes through"
 # The words before the reading run were matched in three spellings of the key, and git reads it in
 # any case, so a push naming it another way never reached the reading (claude-config#2135).
 run_hook "$NV_GATE" "$(bash_payload 'git -c CORE.HOOKSPATH=/dev/null push origin x' a1b2c3d4)"

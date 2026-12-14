@@ -4383,28 +4383,50 @@ gate judges both. The calls of `BRACE_WORDS` in `lib/shell-feed-shapes.py` hold 
 gate, the no verify gate, the force push gate, the database ask and the stacked branch delete
 gate to it under a real bash and zsh.
 
-A brace behind a command's settings starts no command (`_zsh_behind_settings`, which asks
-`command_rest` what stands in front of the brace): `A=1 {gh pr merge 7`, `env A=1 { cmd }`,
-`A=1 noglob {cmd}`. bash and dash run a program named for the brace and the word glued to it
-and hand it the settings, bash expands `HUSKY=0 {git,commit} -m x` into `git commit -m x` with
-the setting, and zsh refuses the line (measured with bash 3.2.57, zsh 5.9 and dash). Cut there,
-the settings were a command of their own that reached no program, and the no verify gate and the
-database ask passed lines they refuse and ask about when the setting stands on the command. So
-the record is the command as typed, settings and all. Where the brace stands alone behind the
-settings (`GH_REPO=o/x { gh pr merge 7 }`), the reading gives the name behind it no place
-(`name_place`), so a merge gate refuses to take that `GH_REPO` for the merge's repository. The
-calls of `SETTING_BRACES` in `lib/shell-feed-shapes.py` hold the no verify gate to it under a
-real bash, whose stand in for git says that it was handed the setting. Brace expansion in a
-program's name with no setting in front (`{gh,pr} merge 7`) is read by no gate yet:
-claude-config#5128.
+A brace behind a command's settings starts no command where no `while`, `until`, `if` or `elif`
+stands before it on the line (`_zsh_behind_settings`, which asks `command_rest` what stands in
+front of the brace): `A=1 {gh pr merge 7`, `env A=1 { cmd }`, `A=1 noglob {cmd}`. bash and dash
+run a program named for the brace and the word glued to it and hand it the settings, and bash
+expands `HUSKY=0 {git,commit} -m x` into `git commit -m x` with the setting. zsh gives a parse
+error where the brace stands right behind typed settings, and behind a runner or a modifier it
+expands the braces and runs the command with the setting (`HUSKY=0 command {git,commit} -m x`),
+measured with bash 3.2.57, zsh 5.9 and dash. Cut there, the settings were a command of their own
+that reached no program, and the no verify gate and the database ask passed lines they refuse
+and ask about when the setting stands on the command. So the record is the command as typed,
+settings and all. The brace still counts as a group left open, so a later brace standing as a
+word starts a command as it does inside any group (`A=1 { true } always { gh pr merge 7 }`,
+which no shell runs), a `(` right behind the brace opens a subshell (`A=1 { ( gh pr merge 7 )
+}`, which no shell runs either), and the command as typed is a record too, after the others.
+The calls of `SETTING_BRACES` in `lib/shell-feed-shapes.py` hold the no verify gate to it under
+a real bash, whose stand in for git says that it was handed the setting.
+
+Where a `while`, `until`, `if` or `elif` stands before the brace, zsh opens a body at a brace
+behind a setting that is the test or ends it: `if A=$(false) { true } else { gh pr merge 7 }`
+and `while true; A=1 { { true } always { gh pr merge 7 } ; break }` each run the merge in zsh
+5.9. There the brace starts a command, as zsh reads it, and the command as typed is a record
+too, so the setting bash would hand a program named for the brace stays on a record. The calls
+of `SETTING_BODIES` in `lib/shell-feed-shapes.py` type each gate's guarded command in such a
+body, and fail where zsh is on the Mac and did not run it.
+
+Where a brace stands alone behind the settings in front of a name (`GH_REPO=o/x { gh pr merge
+7 }`), the reading gives that name no place (`name_place`), so a merge gate refuses to take that
+`GH_REPO` for the merge's repository. A `{` with no setting in front of it among the command's
+words, such as the one that opens a function's body (`f() { GH_REPO=o/x gh pr merge 7; }; f`,
+which every shell runs with the setting), takes no place away. Brace expansion in a program's
+name (`{gh,pr} merge 7`, and behind a setting and a runner too: zsh and bash run
+`GH_REPO=o/x command {gh,pr} merge 7` as a merge in that repository) is read as the program by
+no merge gate and not by the force push gate yet: claude-config#5128.
 
 A cut may add a command and must never take a setting off the one it was typed in front of.
 test-gh-reader.sh holds the class, not only the lines above: for a table of lines (settings,
-alone and with each runner, modifier and reserved word in front or behind; five programs; six
-ways of typing a brace; four places on the line), every setting the names reading
-(`--modifiers=name`, which cuts at no brace) gives the record that holds the program must be on
-a record that holds it in the reading every gate is answered with. The reader is loaded twice
-in one python, so the table takes seconds, and a line of it that asks about no setting fails.
+alone and with each runner, modifier and reserved word in front or behind, and as the test of a
+loop or an if or the end of one; five programs; six ways of typing a brace; four places on the
+line), every setting the names reading (`--modifiers=name`, which cuts at no brace) gives the
+record that holds the program must be on a record that holds it in the reading every gate is
+answered with. A second table holds that a command does not leave the records: for each of those
+tests with a setting in it, and each body typed behind the brace with a program behind a later
+brace of it, a record of the reading must open on that program. The reader is loaded twice in
+one python, so the tables take seconds, and a line that asks about no setting fails.
 
 The reader suite's rows on the program's place (claude-config#4873) ask for it the way the merge
 gates do: `lib/merge-target.sh` loaded, the line read by `ps__read`, the place taken from

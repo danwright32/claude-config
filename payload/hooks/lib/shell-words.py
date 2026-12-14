@@ -1294,16 +1294,17 @@ def commands(s, cwd="", heredocs=None, parts=None, spans=None, comments=None, un
         f["cases"][-1] = "body"
         f["start"] = at + 1
 
-    def keep_whole(f, before, opening):
+    def keep_whole(f, before, opening, settings=False):
         """A brace is about to start a command inside the one f holds: where it stands behind
-        that command's name, or where that cannot be read, the command as typed is kept for
-        wholes from here to the separator that ends it, with whether the brace is a { every
-        shell hands that command."""
-        if "whole" not in f and _zsh_name_before(before) != "":
+        that command's name, behind its settings alone (`settings`), or where that cannot be
+        read, the command as typed is kept for wholes from here to the separator that ends it,
+        with whether the brace is a { every shell hands that command."""
+        if "whole" not in f and (settings or _zsh_name_before(before) != ""):
             # A loop's or a test's own commands end at the { that opens its body in zsh (`while
             # a; b { cmd }`), and which command of the text is one of those is not followed
             # here, so a text that names such a head anywhere before the brace is not known.
-            sure = opening and not ZSH_LIST_HEADS.search(s, 0, f["start"] + len(before))
+            # Nor is a brace behind settings, which bash reads as the program's name.
+            sure = opening and not settings and not ZSH_LIST_HEADS.search(s, 0, f["start"] + len(before))
             f["whole"] = (f["start"], f["cwd"], sure and _word_in_every_shell(before))
 
     def cut(f, end, how, at_brace=False):
@@ -1570,27 +1571,38 @@ def commands(s, cwd="", heredocs=None, parts=None, spans=None, comments=None, un
             # every brace standing as a word starts a command, since a } glued to the word before
             # it ends a group in zsh and is not seen here. A { with its command glued to it
             # (`{ true } always {gh pr merge 7 }`) opens a group where zsh starts a command.
-            # A { behind a command's settings (`A=1 {gh pr merge 7`, `env A=1 { cmd }`) opens no
-            # group and starts no command, in a group or out of one (_zsh_behind_settings), so
-            # a } later on the line closes only a group opened before it.
+            # A { behind a command's settings (`A=1 {gh pr merge 7`, `env A=1 { cmd }`) starts no
+            # command, in a group or out of one (_zsh_behind_settings): bash names the program
+            # for it, and the settings stay on that record. It is counted as a group all the
+            # same, so a later brace of the line standing as a word starts a command as inside
+            # any group (`A=1 { true } always { gh pr merge 7 }`), with the command as typed kept
+            # (f["behind"] is where the command that holds such a brace starts).
+            # Where a while, an until, an if or an elif stands anywhere before it, the settings
+            # may be, or may end, that word's test, behind which zsh opens the body at the brace
+            # and runs it (`while A=1 { cmd }`, `while true; A=1 { cmd }`, measured with zsh
+            # 5.9). Which command of a text is such a test is not followed here, so there the
+            # brace starts a command as zsh has it and the command as typed is kept too, which
+            # holds the settings on the program bash names for the brace.
             before = s[f["start"]:i]
             alone = i + 1 == n or s[i + 1] in " \t\n;&|)"
             if c == "{":
+                behind = _zsh_behind_settings(before)
                 if FUNC_BODY_OPENS.fullmatch(before) or all(
                         w in RESERVED for w in past_coproc_name(before.split(), True)):
                     f["groups"] = f.get("groups", 0) + 1
-                elif _zsh_behind_settings(before):
-                    pass
-                elif (not _zsh_argument(before, f.get("groups", 0)) if alone
-                      else _zsh_starts_command(before)):
+                elif behind and not ZSH_LIST_HEADS.search(s, 0, i):
                     f["groups"] = f.get("groups", 0) + 1
-                    keep_whole(f, before, alone)
+                    f["behind"], f["inside"] = f["start"], i + 1
+                elif behind or (not _zsh_argument(before, f.get("groups", 0)) if alone
+                                else _zsh_starts_command(before)):
+                    f["groups"] = f.get("groups", 0) + 1
+                    keep_whole(f, before, alone, behind or f.get("behind") == f["start"])
                     cut(f, i, ";", True)
                     f["start"] = i
             elif alone and f.get("groups", 0):
                 f["groups"] -= 1
                 if before.strip():
-                    keep_whole(f, before, False)
+                    keep_whole(f, before, False, f.get("behind") == f["start"])
                     cut(f, i, ";", True)
                     f["start"] = i
         if s.startswith("<<<", i):
@@ -1721,9 +1733,19 @@ def commands(s, cwd="", heredocs=None, parts=None, spans=None, comments=None, un
             # `function f ()` is the header's own.
             body = (not header and FUNC_BODY_OPENS.fullmatch(before)
                     and not (before.rstrip()[-1:] != ")" and EMPTY_PARENS.match(s, i)))
-            if body or (all(w in RESERVED for w in past_coproc_name(before.split(), True))
-                        and (not header or before.split())) or (
-                            ZSH_PAST and not header and nx != "(" and _zsh_opens_subshell(before)):
+            # Right behind a brace that stands behind settings (f["inside"] is where its group
+            # begins), a ( opens a subshell as at the start of any group: no shell runs such a
+            # line, and the commands in it go on being read. The command as typed is kept, so
+            # the settings stay on a record.
+            grouped = (not header and f.get("behind") == f["start"]
+                       and all(w in RESERVED for w in past_coproc_name(s[f["inside"]:i].split(), True)))
+            if grouped:
+                keep_whole(f, before, False, True)
+                cut(f, i, ";", True)
+                f["start"] = i
+            if body or grouped or (all(w in RESERVED for w in past_coproc_name(before.split(), True))
+                                   and (not header or before.split())) or (
+                                       ZSH_PAST and not header and nx != "(" and _zsh_opens_subshell(before)):
                 if nx == "(":
                     frames.append({"k": "arith", "depth": 0, "command": True})
                     i += 2
@@ -1817,13 +1839,18 @@ def name_place(words, rest):
     its name on are not the last of its words, and for a name with a ( or a { glued to it, which
     tool_read takes off before it reads the name: in each the word at the place would not be the
     program as written, so a caller refuses rather than reads it. Nor for a name behind a {
-    standing as a word in front of it (`A=1 { gh pr merge 7 }`): a group's own { is no word of
-    the command, so one among them stands behind a setting or a runner, where bash and dash
-    read it as the program and zsh refuses the line."""
+    that stands as a word behind a setting (`A=1 { gh pr merge 7 }`, `A=1 env { gh pr merge 7
+    }`): bash and dash read that { as the program. A { with no setting before it is the one
+    that opens a function's body (`f() { A=1 gh pr merge 7; }`), and takes no place away."""
     own = _cut_words(rest)
     at = len(words) - len(own)
-    if not own or at < 0 or words[at:] != own or own[0][:1] in "({" or "{" in words[:at]:
+    if not own or at < 0 or words[at:] != own or own[0][:1] in "({":
         return ""
+    set_before = False
+    for word in words[:at]:
+        if word == "{" and set_before:
+            return ""
+        set_before = set_before or bool(ASSIGNMENT.match(word))
     return str(at)
 
 
@@ -2177,12 +2204,14 @@ def _zsh_behind_settings(before):
     """True when a brace written after `before`, a command's text so far, stands where
     command_rest reads the command's own name with settings read in front of it: typed there
     (`A=1 {`), given by a runner (`env A=1 {`) or in front of a runner or a modifier (`A=1
-    noglob {`). No shell starts a command at such a brace. bash and dash run a program named
-    for the brace and the word glued to it and hand it the settings, bash expands `{a,b}`
-    there into the program and its first word, and zsh refuses the line (measured with bash
-    3.2.57, zsh 5.9 and dash). Cut there, the settings are a command of their own that reaches
-    no program, and the command behind the brace is judged without them. False where the text
-    cannot be read."""
+    noglob {`). bash and dash run a program named for the brace and the word glued to it and
+    hand it the settings, and bash expands `{a,b}` there into the program and its first word.
+    zsh expands `{a,b}` the same way behind a runner or a modifier (`A=1 command {git,commit}`),
+    gives a parse error where the brace stands right behind typed settings, and opens a body at
+    the brace where the settings are, or end, the test of a while, an until or an if (measured
+    with bash 3.2.57, zsh 5.9 and dash). Cut there with nothing kept, the settings are a
+    command of their own that reaches no program, and the command behind the brace is judged
+    without them. False where the text cannot be read."""
     try:
         rest, settings = _command_rest(before + ZSH_BRACE_STANDS, None, True, False)
     except (Unreadable, ValueError):

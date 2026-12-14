@@ -1300,6 +1300,12 @@ shell_list "and one in a string bash runs (#4597)" ask "bash -c 'GIT_DIR=$TESTP/
 shell_list "and one whose { stands alone (#4597)" ask "GIT_DIR=$TESTP/.git { git commit -m x }" "$APPLY"
 shell_list "and one whose { stands alone with a ; before the } (#4597)" ask "GIT_DIR=$TESTP/.git { git commit -m x; }" "$APPLY"
 shell_list "control: a commit behind a { with no setting, outside any checkout, passes (#4597)" none "{git commit -m x}" "$APPLY"
+# Behind a setting that is the test of a loop, zsh opens the body at the brace and runs what is in
+# it, so a command in that body is asked about as a command of its own.
+expect_bash "#4597 a psql -c update in a body zsh opens behind a setting is asked about" ask "while A=1 { { true } always { $PSQL_UPDATE } ; break }"
+expect_bash "#4597 and one behind a setting that ends the loop's test" ask "while true; A=1 { { true } always { $PSQL_UPDATE } ; break }"
+expect_bash "#4597 and one behind a later brace of a command with a brace behind its setting" ask "A=1 { true } always { $PSQL_UPDATE }"
+shell_list "control: a commit with GIT_DIR set in the test of a loop is still asked about (#4597)" ask "while GIT_DIR=$TESTP/.git {git commit -m x}; do break; done" "$APPLY"
 FRESH="$APPLY/fresh"; mkdir -p "$FRESH/.claude"; git -C "$FRESH" init -q
 printf 'liveprojectref000009\n' > "$FRESH/.claude/supabase-test-projects"; git -C "$FRESH" add -f .claude/supabase-test-projects
 shell_list "a first commit of a list holding a ref is asked about" ask 'git commit -m first' "$FRESH"

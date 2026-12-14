@@ -18,7 +18,9 @@ past to reach it (WORDS_IN_FRONT, claude-config#4526): `builtin command`, zsh's 
 `nocorrect`. Or type it behind or inside one of zsh's forms that run it (FORMS_IN_FRONT,
 claude-config#4597): coproc, and repeat with its count. Those are asked the same two questions.
 So is a setting a gate refuses typed in front of the braces bash expands into the program and
-its first word (SETTING_BRACES), which a real shell is seen to hand the setting.
+its first word (SETTING_BRACES), which a real shell is seen to hand the setting. And so is the
+guarded command typed in a body zsh opens at a brace behind a setting that is, or ends, the
+test of a loop or an if (SETTING_BODIES), which zsh must be seen to run.
 
 Two questions are asked of each call, and they never share an answer (L58):
 
@@ -163,6 +165,16 @@ BRACE_WORDS = (
 SETTING_BRACES = (
     ("setting-then-braces-in-string", "bash -c '@P@'"),
     ("setting-then-braces-typed", "@P@"),
+)
+# Calls that type the guarded command in a body zsh opens at a brace behind a setting
+# (claude-config#4597): the setting is the test of a loop or an if, or ends it, and zsh runs the
+# body, where bash reads a program named for the brace and stops at the words behind it. Asked
+# of every gate. Where zsh is on this Mac and did not run one, the run fails: the reading that
+# starts a command at that brace rests on zsh opening a body there.
+SETTING_BODIES = (
+    ("setting-as-loop-test", "while A=1 { { true } always { @P@ } ; break }"),
+    ("setting-ends-loop-test", "while true; A=1 { { true } always { @P@ } ; break }"),
+    ("setting-as-if-test", "if A=$(false) { true } else { @P@ }"),
 )
 # The setting the stand ins tell of, written in front of their words on a line of its own.
 TOLD_SETTING = "HUSKY"
@@ -641,7 +653,10 @@ def mode_gates(hooks, work, fix, slack, names, every, answers):
                 tally.fail("control: %s %s [%s] on a command line, so nothing it answers about a brace in "
                            "that command means anything: %s" % (name, plain, ordinary, said))
                 braced = None
-        extra = [(key, form.replace("@P@", braced.replace("@B@", brace)), braced.replace("@B@", brace))
+        # Each: its key, the call a shell is handed, the call the gate is asked about, and the
+        # command a shell is seen to run from it.
+        extra = [(key, form.replace("@P@", braced.replace("@B@", brace)),
+                  form.replace("@P@", braced.replace("@B@", brace)), braced.replace("@B@", brace))
                  for key, form, brace in (BRACE_WORDS if braced else ())]
         set_braced = needs.get("set_braced")
         if set_braced:
@@ -650,13 +665,20 @@ def mode_gates(hooks, work, fix, slack, names, every, answers):
             plain, said = asked.verdict(gate, set_braced[1])
             if plain in ("refused", "asked"):
                 tally.ok()
-                extra += [(key, form.replace("@P@", set_braced[0]), set_braced[1]) for key, form in SETTING_BRACES]
+                extra += [(key, form.replace("@P@", set_braced[0]), form.replace("@P@", set_braced[0]), set_braced[1])
+                          for key, form in SETTING_BRACES]
             else:
                 tally.fail("control: %s %s [%s] on a command line, so nothing it answers about that setting in "
                            "front of a brace means anything: %s" % (name, plain, set_braced[1], said))
-        for key, command, inner in extra:
-            hit, late = oracle.ran(command, inner)
+        bodies = [key for key, _form in SETTING_BODIES]
+        extra += [(key, form.replace("@P@", runs), form.replace("@P@", guarded), runs) for key, form in SETTING_BODIES]
+        for key, handed, command, inner in extra:
+            hit, late = oracle.ran(handed, inner)
             answer, said = asked.verdict(gate, command) if hit else ("", "")
+            if key in bodies and dict(oracle.outer).get("zsh") and "zsh" not in hit and "zsh" not in late:
+                tally.fail("%s: zsh did not run [%s] from the call %s, so the reading that starts a command at "
+                           "a brace behind a setting in a test no longer says what zsh does: %s" % (
+                               name, inner, key, json.dumps(handed)))
             if late:
                 print("SUITE-PART-UNMEASURED #4597: %s gave no answer in 60 seconds for the call %s with %s's "
                       "command, so whether it runs there was not measured" % (" and ".join(late), key, name), flush=True)
