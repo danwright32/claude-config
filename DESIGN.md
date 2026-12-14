@@ -5959,7 +5959,10 @@ choices inside it, and why:
 
 - **A clone of the head, never the folder.** CI reads a commit. The merge helper already builds a
   throwaway clone that borrows the checkout's objects and is told what is published, and the same
-  shape is used here, so a file beside the commit cannot pass or fail a check.
+  shape is used here, so a file beside the commit cannot pass or fail a check. The clone's folder
+  is spelled by its real path: whatever is wrong with the clone is wrong with the base's clone
+  too, so a fault of the clone reads as main being red, which the first real run showed for two
+  suites that compare paths (2026-12-14).
 - **The list comes from the head itself.** The suites are the ones the head's own push gate lists,
   run by the head's own runner, and the workflow scripts are read from the head's own
   `.github/workflows`. A hand list in the command would be a second copy that drifts (L96).

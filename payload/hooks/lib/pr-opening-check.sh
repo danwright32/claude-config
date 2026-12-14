@@ -150,6 +150,12 @@ if [ "$verb" = verdict ]; then
     printf 'This repository has no whole repository checks (no payload/hooks/run-all-tests.sh beside payload/hooks/scanners-before-push.sh), so no opening check is asked for.\n'
     exit 10
   fi
+  # A record is filed under the whole id, so a shortened one is resolved first, and an id that
+  # names no commit here is said as that: answered as never run, it would send a check to a commit
+  # that may already hold a pass, or to none at all.
+  named="$sha"
+  sha="$(git -C "$top" rev-parse --verify -q "$named^{commit}" 2>/dev/null)" \
+    || { printf '%s names no commit of the repository at %s, so no opening check record could be read for it.\n' "$named" "$top"; exit 2; }
   record_of "$top" "$sha" || { printf 'the repository at %s could not be keyed, so its opening check record could not be read.\n' "$top"; exit 2; }
   short="${sha:0:7}"
   # The run reads the branch its folder stands on, so the caller that knows that folder names it
@@ -332,7 +338,15 @@ runner_start(){   # $1 = a clone, $2 = the deal, $3 = where its output goes -> s
     HOOK_TESTS_UNMEASURED_FILE="$2.still" bash "$runner") > "$3" 2>&1 </dev/null &
   runner_pid=$!
 }
-finished_in(){ local n; n="$(grep -c -E '^  (ok|FAIL|NOT RUN|UNMEASURED) ' "$1" 2>/dev/null || true)"; printf '%s' "${n:-0}"; }
+# How many suites have ended. The runner says so in a progress line as each ends and prints its
+# result lines only once all have, so the newest progress line is read, and the result lines only
+# where a runner prints no progress.
+finished_in(){
+  local n
+  n="$(sed -n 's/^run-all-tests progress: \([0-9][0-9]*\) of [0-9][0-9]* suite(s) finished.*/\1/p' "$1" 2>/dev/null | tail -n 1)"
+  [ -n "$n" ] || n="$(grep -c -E '^  (ok|FAIL|NOT RUN|UNMEASURED) ' "$1" 2>/dev/null || true)"
+  printf '%s' "${n:-0}"
+}
 # Waits for the runner, saying it is alive every BEAT. Returns 1 when the deadline came first.
 runner_wait(){   # $1 = its output, $2 = how many suites, $3 = what is running, for the line
   local said now
@@ -359,6 +373,12 @@ elif [ -n "$has_checks" ]; then
   rec_mine=1
   : | write_record running || cannot "the record at $rec could not be written, so a pass could not be recorded."
   work="$(mktemp -d "${TMPDIR:-/tmp}/pr-opening-check.XXXXXXXX" 2>/dev/null)" || { work=""; cannot "no folder could be made to run the checks in."; }
+  # Spelled as a checkout is, with every link resolved and no doubled slash. A suite that compares
+  # paths fails in a folder spelled any other way, and fails the same way in the clone of the base,
+  # which would be read below as main being red.
+  work_real="$(cd "$work" 2>/dev/null && pwd -P)" || work_real=""
+  [ -n "$work_real" ] || cannot "the folder made to run the checks in, $work, could not be entered."
+  work="$work_real"
   kept="$rec.out"; : > "$kept" 2>/dev/null || kept="$work/kept.out"
   wt="$work/head"
   if ! clone_at "$wt" "$head"; then

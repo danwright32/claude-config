@@ -6121,7 +6121,10 @@ the background, does this, in order:
    sides changed are named, and the branch is left as it was.
 2. Makes a throwaway clone of that head, borrowing the checkout's objects and told what is
    published as the merge helper tells its own clone, so each check reads the commit and nothing a
-   folder holds beside it.
+   folder holds beside it. The clone's folder is spelled by its real path. On 2026-12-14 the first
+   run on this change's own branch made its clone under a temp folder reached through a link, 2
+   suites that compare paths failed there and on the base's clone alike, and both were reported as
+   main being red when main was green.
 3. Runs there every suite the head's own `scanners-before-push.sh` lists, the ones it keeps for a
    push that changes a suite included, through the head's own `run-all-tests.sh`, which judges each
    as CI does. Beside them it runs each script a pull request workflow step runs on the pull

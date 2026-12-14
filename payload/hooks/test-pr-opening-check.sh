@@ -55,8 +55,8 @@ EOS
 export REVIEW_DIR="$W" PR_OPENING_CHECK_REVIEW="$W/review.sh"
 
 # The repository's own runner and push gate, as stand ins it tracks. The runner deals every
-# test-*.sh under the tree it is told, and on a part run runs each suite of part 1, waiting first
-# while the file RUNNER_HOLD names is there. A suite fails as many checks as the number in the
+# test-*.sh under the tree it is told, and on a part run runs each suite of part 1, waiting after
+# the first while the file RUNNER_HOLD names is there. What it prints has the runner's own shape. A suite fails as many checks as the number in the
 # file beside it named <suite>.fails.
 runner_text(){ cat <<'EOS'
 #!/usr/bin/env bash
@@ -66,16 +66,24 @@ if [ -n "${HOOK_TESTS_DEAL:-}" ]; then
   exit 0
 fi
 t0=$SECONDS
-while [ -n "${RUNNER_HOLD:-}" ] && [ -e "$RUNNER_HOLD" ] && [ $((SECONDS - t0)) -lt "${FAKE_HANG_S:-300}" ]; do /bin/sleep 0.1; done
-ran=0; failed=0
+[ -z "${RUNNER_ROOT_LOG:-}" ] || printf '%s\n' "$root" >> "$RUNNER_ROOT_LOG"
+total="$(awk -F'\t' -v p="$HOOK_TESTS_PART" '$1 == p' "$HOOK_TESTS_DEALT" | grep -c . || true)"
+echo "run-all-tests: part $HOOK_TESTS_PART of ${HOOK_TESTS_PARTS:-1}: $total suite(s), as dealt in $HOOK_TESTS_DEALT"
+ran=0; failed=0; table=""
 while IFS=$'\t' read -r part s; do
   [ "$part" = "$HOOK_TESTS_PART" ] || continue
   ran=$((ran + 1))
   out="$(bash "$root/$s" 2>&1)"; rc=$?
   sum="$(printf '%s\n' "$out" | sed -n 's/^SUITE-RESULT passed=\([0-9]*\) failed=\([0-9]*\)$/\1 passed, \2 failed/p')"
-  if [ "$rc" -eq 0 ]; then printf '  ok    %-38s %-26s 1s\n' "$(basename "$s")" "$sum"
-  else failed=$((failed + 1)); printf '%s\n' "$out"; printf '  FAIL  %-38s %-26s 1s\n' "$(basename "$s")" "$sum"; fi
+  # As the runner it stands in for does: one progress line as each suite ends, and every result
+  # line together once all have.
+  echo "run-all-tests progress: $ran of $total suite(s) finished, 0m 1s in, $(basename "$s") exited $rc"
+  if [ "$rc" -eq 0 ]; then table+="$(printf '  ok    %-38s %-26s 1s' "$(basename "$s")" "$sum")"$'\n'
+  else failed=$((failed + 1)); table+="$out"$'\n'"$(printf '  FAIL  %-38s %-26s 1s' "$(basename "$s")" "$sum")"$'\n'; fi
+  # Held after its first suite, so a run can be met with one suite finished and one to go.
+  while [ "$ran" -eq 1 ] && [ -n "${RUNNER_HOLD:-}" ] && [ -e "$RUNNER_HOLD" ] && [ $((SECONDS - t0)) -lt "${FAKE_HANG_S:-300}" ]; do /bin/sleep 0.1; done
 done < "$HOOK_TESTS_DEALT"
+printf '%s' "$table"
 [ "$failed" -eq 0 ] || { echo "$failed OF $ran SUITES FAILED"; exit 1; }
 echo "ALL $ran SUITES PASSED"
 EOS
@@ -169,12 +177,34 @@ check "it says the pass and what it is for" "PASSED: feat/x at" "$OUT"
 check "and that origin does not have the head yet" "push it first" "$OUT"
 verdict
 check_eq "the verdict is a pass" "0" "$VRC"
+passed_head="$(G rev-parse HEAD)"
+VOUT="$(bash "$CHECK" verdict --dir "$REPO" --sha "${passed_head:0:10}" 2>&1)"; VRC=$?
+check_eq "a shortened id of that head is read as the same commit, never as one no check ran on" "0" "$VRC"
+VOUT="$(bash "$CHECK" verdict --dir "$REPO" --sha "0123456789abcdef0123456789abcdef01234567" 2>&1)"; VRC=$?
+check_eq "an id that names no commit of the repository is a record not read" "2" "$VRC"
+check "said as that, never as a commit no check has run on" "names no commit" "$VOUT"
+check_not "and it is not told to run a check" "No opening check has run" "$VOUT"
 check_eq "the workflow's script was run once, on the base and then the head" "$(G rev-parse origin/main) $(G rev-parse HEAD)" "$(cat "$DIRECT_LOG")"
 check "the lessons review was asked the push gate's question of the head" "check --gate push --dir $REPO --sha $(G rev-parse HEAD) --branch feat/x" "$(cat "$W/calls")"
 check_not "a suite the gate does not list, which would fail, was not run" "test-unlisted.sh" "$OUT"
 run
 check "a second run of the same head runs no suite again" "already passed on" "$OUT"
 check_eq "and still exits 0" "0" "$RC"
+
+# ---------------------------------------------------------------------------
+echo "the clone the checks run in is spelled as a checkout is, whatever the temp folder is called"
+# A suite that compares paths fails in a folder reached through a link or spelled with a doubled
+# slash, and it fails the same way in the clone of the base, which would read as main being red.
+mk spelled
+mkdir -p "$W/tmp-real"; ln -s "$W/tmp-real" "$W/tmp-link"
+export RUNNER_ROOT_LOG="$W/roots.log"; : > "$RUNNER_ROOT_LOG"
+OUT="$(TMPDIR="$W/tmp-link/" bash "$CHECK" --dir "$REPO" 2>&1)"; RC=$?
+unset RUNNER_ROOT_LOG
+check_eq "the check exits 0" "0" "$RC"
+told="$(sed -n '$p' "$W/roots.log")"
+check "the runner was told a folder under the temp folder's real path" "$W/tmp-real/pr-opening-check." "$told"
+check_not "never one spelled through the link" "tmp-link" "$told"
+check_not "and never one with a doubled slash" "//" "$told"
 
 # ---------------------------------------------------------------------------
 echo "a branch behind its base has the base merged in, and the pass is for the new head"
@@ -278,9 +308,10 @@ mk slow
 export RUNNER_HOLD="$W/hold"; : > "$RUNNER_HOLD"
 bash "$CHECK" --dir "$REPO" > "$W/slow.out" 2>&1 &
 slow_pid=$!
-hang_wait 'grep -q "STILL RUNNING: the whole repository suites" "$W/slow.out" 2>/dev/null' || bad "the run never said it was still running: $(cat "$W/slow.out")"
+hang_wait 'grep -q "STILL RUNNING: the whole repository suites.* 1 of 2 finished" "$W/slow.out" 2>/dev/null' || bad "the run never said it was still running with one suite finished: $(tail -n 3 "$W/slow.out" | sed '2,$s/^/  /')"
 check "it said it started before it said it was still running" "STARTED: checking feat/x" "$(cat "$W/slow.out")"
-check "the still running line carries how long and how many have finished" "0 of 2 finished" "$(cat "$W/slow.out")"
+check "the still running line carries how many have finished, read from the runner's progress lines" "1 of 2 finished" "$(cat "$W/slow.out")"
+check_not "a suite that has finished is never counted as none" "0 of 2 finished" "$(grep 'STILL RUNNING' "$W/slow.out" | tail -n 1)"
 verdict
 check_eq "the verdict is that it is still running" "3" "$VRC"
 check "with how long so far" "is still running," "$VOUT"
@@ -402,7 +433,8 @@ if [ -n "$ROOT" ] && [ -d "$ROOT/.github/workflows" ]; then
   done <<REAL
 $real
 REAL
-  bash "$CHECK" verdict --dir "$ROOT" --sha 0000000000000000000000000000000000000000 >/dev/null 2>&1; vrc=$?
+  # Its own head, which the state folder this suite reads holds no record of.
+  bash "$CHECK" verdict --dir "$ROOT" --sha "$(git -C "$ROOT" rev-parse HEAD)" >/dev/null 2>&1; vrc=$?
   check_eq "this repository is one that has whole repository checks: a head never checked is not passed" "4" "$vrc"
 fi
 
