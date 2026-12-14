@@ -4398,6 +4398,14 @@ real bash, whose stand in for git says that it was handed the setting. Brace exp
 program's name with no setting in front (`{gh,pr} merge 7`) is read by no gate yet:
 claude-config#5128.
 
+A cut may add a command and must never take a setting off the one it was typed in front of.
+test-gh-reader.sh holds the class, not only the lines above: for a table of lines (settings,
+alone and with each runner, modifier and reserved word in front or behind; five programs; six
+ways of typing a brace; four places on the line), every setting the names reading
+(`--modifiers=name`, which cuts at no brace) gives the record that holds the program must be on
+a record that holds it in the reading every gate is answered with. The reader is loaded twice
+in one python, so the table takes seconds, and a line of it that asks about no setting fails.
+
 The command as typed is read for what the line hands it as well (a here string, a heredoc, a
 pipe, a file), as every other record is, among the commands the line would hold had no brace cut
 it: `{ bash -s { <<< 'echo hi'; }` hands `echo hi` to that shell, and the line is read in full.

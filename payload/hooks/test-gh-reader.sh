@@ -263,6 +263,123 @@ check_eq "#4597 control: asked for as names, the setting was always on that reco
 import sys
 f = sys.stdin.read().split("\x1e")[0].split("\x1c")
 print(f[6] + ">" + f[1].strip(), end="")')"
+
+# --- no setting leaves its command, over a table of lines (claude-config#4597) --------------------
+# The reading every gate is answered with cuts a line in more places than the reading that takes
+# coproc, repeat, the modifiers and the short forms as names, which cuts at no brace. A cut may
+# add a command, and must never take a setting off the command it was typed in front of: a gate
+# that judges a command by its settings (HUSKY=0, GIT_DIR, GH_REPO) then judges it without them.
+# So for every line the parts below make, each setting the names reading gives a record that
+# holds the program as typed must be on a record that holds it in the default reading too. Both
+# readings are made in one python, the reader loaded twice, so the whole table takes seconds.
+# The rows above hold single lines by their exact records; this holds the class.
+cat > "$WORK/settings-stay.py" <<'PY'
+import importlib.util
+import sys
+
+SW = sys.argv[1]
+
+
+def load(name, **marks):
+    spec = importlib.util.spec_from_file_location(name, SW)
+    mod = importlib.util.module_from_spec(spec)
+    for k, v in marks.items():
+        setattr(mod, k, v)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+NAMES = load("shell_words_as_names", MODIFIERS_NAME=True)
+DEFAULT = load("shell_words_default")
+
+SETTINGS = ("HUSKY=0", "GIT_DIR=/tmp/elsewhere/.git", 'GH_REPO=acme/widget NOTE="a b"')
+# What stands in front of the command: the settings, alone and with each word a shell or the
+# reader passes over to reach the command's name. @S@ is the settings, @C@ the command.
+FRONTS = (
+    "@S@ @C@", "env @S@ @C@", "@S@ env @C@", "@S@ env -u X @C@", "env -u X @S@ @C@", "sudo -u dan @S@ @C@",
+    "@S@ sudo @C@", "@S@ nice @C@", "@S@ nohup @C@", "@S@ rtk @C@", "@S@ timeout 30 @C@", "@S@ xargs @C@",
+    "@S@ exec @C@", "@S@ command @C@", "@S@ builtin @C@", "@S@ noglob @C@", "@S@ nocorrect @C@", "@S@ time @C@",
+    "time @S@ @C@", "then @S@ @C@", "! @S@ @C@", "@S@ 2>/dev/null @C@", "@S@ repeat 2 @C@", "@S@ coproc @C@",
+)
+PROGRAMS = ("gh pr merge 7", "git commit -m x", "git push --force origin main", "psql -f ./wipe.sql",
+            "./scripts/release.sh --now")
+# How the command is typed: the form, and the word of it that is the program as typed there.
+# @P@ is the whole command, @N@ its program, @W@ its first word and @R@ the words after that.
+FORMS = (
+    ("@P@", "@N@"), ("{@P@}", "{@N@"), ("{@P@", "{@N@"), ("{ @P@ }", "@N@"), ("{ @P@; }", "@N@"),
+    ("{@N@,@W@} @R@", "{@N@,@W@}"),
+)
+# Where the line stands: alone, behind another command, in a string a shell runs, in a group.
+PLACES = ("@L@", "true && @L@", "bash -c '@L@'", "{ @L@; }")
+
+
+def records(mod, line):
+    """(text, settings) for each record of the read mode's answer."""
+    out = []
+    for rec in mod.read(line)[0].split("\x1e"):
+        f = rec.split("\x1c")
+        if len(f) > 6:
+            out.append((f[1], f[6].split("\n") if f[6] else []))
+    return out
+
+
+def left(as_names, as_default, key):
+    """(asked, left): each setting the names reading gives a record that holds the word `key`,
+    and those of them that no record of the default reading that holds `key` carries."""
+    asked, gone = [], []
+    for text, settings in as_names:
+        if key not in text.split():
+            continue
+        for s in settings:
+            asked.append(s)
+            if not any(key in t.split() and s in ss for t, ss in as_default):
+                gone.append(s)
+    return asked, gone
+
+
+rows = asked_all = left_all = unasked = 0
+for settings in SETTINGS:
+    for front in FRONTS:
+        for program in PROGRAMS:
+            name, word, rest = (program.split(None, 2) + [""])[:3]
+            for form, key in FORMS:
+                for was, now in (("@P@", program), ("@N@", name), ("@W@", word), ("@R@", rest)):
+                    form, key = form.replace(was, now), key.replace(was, now)
+                for place in PLACES:
+                    line = place.replace("@L@", front.replace("@S@", settings).replace("@C@", form))
+                    rows += 1
+                    try:
+                        asked, gone = left(records(NAMES, line), records(DEFAULT, line), key)
+                    except Exception as e:
+                        left_all += 1
+                        print("RAISED: %s: %r" % (line, e))
+                        continue
+                    asked_all += len(asked)
+                    if not asked:
+                        # A row that asks nothing holds nothing, and reads as a row that passed.
+                        unasked += 1
+                        print("UNASKED: %s: read with these words as names, no record that holds %s has a "
+                              "setting" % (line, key))
+                    for s in gone:
+                        left_all += 1
+                        print("LEFT: %s: read with these words as names, %s is on the command that holds %s; "
+                              "read as every gate is answered, no record that holds %s carries it" % (line, s, key, key))
+# The check is seen to tell: a setting that ends at a ; is on no record of the command behind it,
+# so that line's default reading, held against the names reading of the line with no ;, is told.
+control = left(records(NAMES, "HUSKY=0 {git commit -m x}"), records(DEFAULT, "HUSKY=0; {git commit -m x}"), "{git")
+print("rows=%d asked=%d unasked=%d left=%d control=%s" % (
+    rows, asked_all, unasked, left_all, "told" if control == (["HUSKY=0"], ["HUSKY=0"]) else "silent"))
+PY
+stay="$(python3 -B "$WORK/settings-stay.py" "$SW" 2>&1)"
+# Each row that failed, by name: the first twenty, and how many more there are.
+printf '%s\n' "$stay" | grep -E '^(LEFT|UNASKED|RAISED): ' | head -20
+stay_more="$(printf '%s\n' "$stay" | grep -cE '^(LEFT|UNASKED|RAISED): ')"
+[ "$stay_more" -le 20 ] || echo "... and $((stay_more - 20)) more"
+stay_count(){ printf '%s\n' "$stay" | tail -1 | tr ' ' '\n' | grep "^$1=" || echo "$1 was not counted: $(printf '%s\n' "$stay" | tail -1)"; }
+check_eq "#4597 over the table, every setting in front of a command read as names is on a record that holds that command" "left=0" "$(stay_count left)"
+check_eq "#4597 and every line of the table asked about a setting" "unasked=0" "$(stay_count unasked)"
+check_eq "#4597 and the table is the lines its parts make" "rows=8640" "$(stay_count rows)"
+check_eq "#4597 control: the check tells of a setting that left its command" "control=told" "$(stay_count control)"
 # --- rtk's own subcommand, where rtk runs no other program (claude-config#1468) -------------------
 # rtk is read as a runner in front of gh and git (`rtk git push` is git push), so a command whose
 # rtk runs a subcommand of its own, `rtk init`, used to read as a command named init. The reading
