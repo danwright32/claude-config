@@ -327,26 +327,44 @@ check_eq "and the verdict is a pass" "0" "$VRC"
 echo "a run that reaches its deadline stops what it started and records no pass"
 mk late
 : > "$RUNNER_HOLD"
-OUT="$(PR_OPENING_CHECK_DEADLINE_SECONDS=1 bash "$CHECK" --dir "$REPO" 2>&1)"; RC=$?
+# Each of these runs makes its clone under a temp folder of its own, so the runner it started is
+# found by that folder's name: the runner is the clone's, and no other process names the folder.
+mkdir -p "$W/t-late" "$W/t-killed" "$W/t-signaled"
+OUT="$(TMPDIR="$W/t-late" PR_OPENING_CHECK_DEADLINE_SECONDS=1 bash "$CHECK" --dir "$REPO" 2>&1)"; RC=$?
 check_eq "the check exits 1" "1" "$RC"
 check "it says it stopped at its bound, and what it was waiting on" "STOPPED after 1s, the bound PR_OPENING_CHECK_DEADLINE_SECONDS sets, while waiting on the whole repository suites" "$OUT"
 check "and that nothing counts as passed" "not one check is counted as passed" "$OUT"
 verdict
 check_eq "the verdict is a failure" "1" "$VRC"
-hang_wait '! pgrep -f "$REPO/payload/hooks/run-all-tests.sh" >/dev/null 2>&1' || bad "the runner the stopped check started was still running ${HANG_S}s later"
-ok
+# Read the moment the check returns: the runner is held and would outlive it by the whole hang
+# bound if the check had not stopped it.
+if pgrep -f "$W/t-late/" >/dev/null 2>&1; then bad "the runner the stopped check started was still running when the check returned"; else ok; fi
 
 echo "a run killed from outside reads as stopped without finishing, never as running"
 mk killed
-bash "$CHECK" --dir "$REPO" > "$W/killed.out" 2>&1 &
+TMPDIR="$W/t-killed" bash "$CHECK" --dir "$REPO" > "$W/killed.out" 2>&1 &
 killed_pid=$!
-hang_wait 'grep -q "Running 2 whole repository suites" "$W/killed.out" 2>/dev/null' || bad "the run never started its suites: $(cat "$W/killed.out")"
+hang_wait 'grep -q "Running 2 whole repository suites" "$W/killed.out" 2>/dev/null' || bad "the run never started its suites: $(tail -n 3 "$W/killed.out" | sed '2,$s/^/  /')"
 kill -KILL "$killed_pid" 2>/dev/null; wait "$killed_pid" 2>/dev/null
 verdict
 check_eq "the verdict is stopped without finishing" "5" "$VRC"
 check "and says to run it again" "stopped without finishing" "$VOUT"
+rm -f "$RUNNER_HOLD"
+hang_wait '! pgrep -f "$W/t-killed/" >/dev/null 2>&1' || bad "the killed run's runner was still running ${HANG_S}s later"
+
+echo "a run ended by a signal says so as its last line, stops what it started and records no pass"
+mk signaled
+: > "$RUNNER_HOLD"
+TMPDIR="$W/t-signaled" bash "$CHECK" --dir "$REPO" > "$W/signaled.out" 2>&1 &
+signaled_pid=$!
+hang_wait 'pgrep -f "$W/t-signaled/" >/dev/null 2>&1' || bad "the run never started its runner: $(tail -n 3 "$W/signaled.out" | sed '2,$s/^/  /')"
+kill -TERM "$signaled_pid" 2>/dev/null; wait "$signaled_pid" 2>/dev/null; signaled_rc=$?
+check_eq "it exits as a run ended by that signal" "143" "$signaled_rc"
+if pgrep -f "$W/t-signaled/" >/dev/null 2>&1; then bad "the runner the signaled check started was still running when the check ended"; else ok; fi
+check "its last line says it was ended before it finished, and that nothing is recorded as passed" "STOPPED: this run was ended before it finished" "$(tail -n 1 "$W/signaled.out")"
+verdict
+check_eq "the verdict is a failure, never a pass and never still running" "1" "$VRC"
 rm -f "$RUNNER_HOLD"; unset RUNNER_HOLD
-hang_wait '! pgrep -f "$REPO/payload/hooks/run-all-tests.sh" >/dev/null 2>&1' || bad "the killed run's runner was still running ${HANG_S}s later"
 
 # ---------------------------------------------------------------------------
 echo "the lessons review's answer is the check's exit, and is kept out of the record"

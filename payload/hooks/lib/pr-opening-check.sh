@@ -56,7 +56,8 @@
 #   FAILED          one line a check that failed, then one saying nothing was recorded as passed
 #   STOPPED         it ended its own run at PR_OPENING_CHECK_DEADLINE_SECONDS, naming what it was
 #                   waiting on; everything it started is stopped, and nothing counts as passed
-# A run killed from outside leaves a record that says running under a process that is gone, and
+#                   or it was ended by a signal it could answer: the same, as its last line
+# A run killed outright leaves a record that says running under a process that is gone, and
 # `verdict` reads that as stopped without finishing, never as running.
 #
 # EXIT: 0 passed, the lessons review included. 1 a check failed or the review has findings.
@@ -226,6 +227,8 @@ cleanup(){
   # A run that ends any other way than by writing its result says so in the record it began.
   if [ -n "$rec_mine" ] && [ "$(field "$rec" state)" = running ]; then
     printf 'failed\t%s\t%s\n' "the opening check" "it ended before it had finished" | write_record failed || true
+    # Its last line, so a reader of the output is not left on a line saying it is still running.
+    say "STOPPED: this run was ended before it finished (a signal, or a fault of its own). Everything it started was stopped, and nothing is recorded as passed. Run it again."
   fi
   [ -z "$work" ] || rm -rf "$work"
   work=""
