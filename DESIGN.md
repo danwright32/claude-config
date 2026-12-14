@@ -5967,9 +5967,11 @@ recorded seconds together against a budget of 150. Neither rule separates a suit
 repository from one that mentions it, so each of the three was changed to ask
 `hooks/lib/repo-files.sh` for what it reads, with a check that can fail, which is what #3859 did
 for the settings suite. The cost of that choice is that the next such suite is missed until
-somebody gives it the listing; the opening check below is what catches it meanwhile, since CI's
-other whole repository guards (the hook coverage suite and the sleep silence suite among them)
-are still outside the gate and were left there.
+somebody gives it the listing, by the gate and by the opening check below alike, since the check
+runs what the gate lists. CI's other whole repository guards that sent a pull request back (the
+hook coverage suite and the sleep silence suite among them) are still outside both and were left
+there: each reads a folder by a glob or compares two named files, and whether to give each the
+listing is a choice about the gate's time.
 
 **A command does the work and the gate reads its record.** This PreToolUse hook is given a minute, and
 bringing the base in, running the whole repository suites and waiting for a lessons review take
@@ -5992,7 +5994,9 @@ choices inside it, and why:
 - **The record is asked before any review is started.** A head that fails is about to change, and
   a review of it would be of a commit the pull request never opens on.
 - **A pass is for one commit.** No age limit is read by the gate: a commit is the same commit
-  tomorrow, and what moves is the base, which the merge still answers for.
+  tomorrow, and what moves is the base, which the merge still answers for. A record a week old is
+  removed by a later run, so the folder does not grow for ever, and its head then reads as never
+  checked.
 - **Where main is red, the pull request opens with that said.** Holding every opening until main
   is green makes one broken suite stop all work, the fix for that suite included. The failed suite
   is run on the base's tip, and only a failure the base shares, with no more failed checks on the

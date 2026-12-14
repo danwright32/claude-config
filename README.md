@@ -6156,7 +6156,8 @@ then `PASSED`, or `FAILED` once a check, or `STOPPED` at its own deadline of 30 
 beginning with how long the run has gone. The deadline, the beat and the poll are settings
 (`PR_OPENING_CHECK_DEADLINE_SECONDS`, `PR_OPENING_CHECK_BEAT_SECONDS`,
 `PR_OPENING_CHECK_POLL_SECONDS`), chosen and not measured. At the deadline it stops everything it
-started and records no pass. An empty listing, a runner that does not say every suite passed, and
+started and records no pass, and a run ended by a signal does the same and says `STOPPED` as its
+last line. The still running count is read from the runner's own progress lines. An empty listing, a runner that does not say every suite passed, and
 a suite that could not run or be measured are each a failure, never a pass. A second run of a head
 already going starts nothing, and a head already passed is not run again.
 
