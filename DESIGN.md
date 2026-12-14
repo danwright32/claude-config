@@ -4466,6 +4466,16 @@ output. These choices were made by the session that built it, not by Dan, and ar
 - **Silence on a wake that finds nothing, and a record.** `.watch-idle` holds what the last wake
   found, which status reads; a line in the log every ten minutes saying nothing happened would bury
   the lines that matter. A wake that ticks logs why.
+- **A clone on no branch is ticked, not skipped (#5043).** The wake used to record that it could
+  not read a branch and stop, and recovery of an unfinished rebase runs only under the lock, so a
+  Mac with nothing edited sat on no branch and took nothing in. Mid rebase, the wake runs the tick
+  and the lock's own recovery concludes or refuses it; with no rebase it only says so, because a run
+  that commits on no branch leaves that commit behind. A conflict, or no rebase, is said once for
+  each commit the clone sits on in that state, so a clone only a person can mend is not reported
+  every ten minutes; a rebase with nothing outstanding is ticked on every wake, since a tick that
+  met the lock held has to try again. And a receive that exits zero is checked for having
+  ended on its branch, since that exit was the only thing standing between a half finished rebase
+  and an apply that called it a receive.
 - **Status reads "tested" through the gate.** After its own fetch, status asks the verdict of main's
   head and, unless it passed, walks below it as the gate does, and says how far behind the newest
   tested commit the clone is and since the first of those commits landed on main. It says nothing

@@ -1588,7 +1588,17 @@ connection cannot hold up the watcher's later sends. What it does with the answe
 - a claude-sync on disk that is not the copy the watcher runs: the tick, which restarts onto it as
   it does on a change (#1569);
 - a sync pull request from this Mac open (`.sync-pr`): the tick, on every wake, since nothing else
-  merges it once its tests pass (#4675). The record says `sync-pr`.
+  merges it once its tests pass (#4675). The record says `sync-pr`;
+- the clone on no branch (#5043): left mid rebase, the tick, whose locked start concludes a rebase
+  with nothing outstanding or refuses, naming the paths, one waiting on a person; with no rebase in
+  progress, a line in the log and no tick, since a commit made on no branch is left behind when the
+  clone is put back on one. A rebase with nothing outstanding is ticked on every wake until it is
+  concluded; a conflict, or no rebase, is said once for each commit the clone sits on in that state.
+  The record says `off-branch`, with that commit in place of main's head.
+
+A receive (the rebase of a sync, the fast forward of a pull) that exits as if it worked but leaves
+the clone on no branch, or mid rebase, stops before anything is applied and says which state it left
+and how to settle it (#5043).
 
 Each wake rewrites one line in the clone's `.watch-idle` (when, what it found, main's head, the head
 last handed to a tick, and why). A wake that finds nothing logs nothing; one that ticks logs
