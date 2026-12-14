@@ -10320,12 +10320,13 @@ take of the budget on that Mac. A note printed before the yardstick is read as r
 budget, as it always was, so a window of nine can hold both kinds of reading. A budget note whose
 yardstick cannot place a limit (no samples, a median of no time) or that the reader cannot read at
 all makes `gate-cost-rows.py shares` exit 4 naming it, so the walk names that run as one the
-reader failed on, never as a run with one row fewer. The cold row's line is 0.958, refit on 2026-12-10 from the nine
-main runs that turned main red (#4870). Since #4870 the cold row reads the reference commit's copy
+reader failed on, never as a run with one row fewer. Since #4870 the cold row reads the reference commit's copy
 of `tests/test-claude-sync.sh` (the reference gate, below), so its share moves only when the gate's
 own code does, never with an edit to `claude-sync`, its libs, the suite or a program the suite
-names. On that input the share sits near 0.82 on the Mac, so 0.958 is loose until it is refit from
-the first nine main runs on the frozen input, which #4870 holds. Since #4932 every other row
+names. Its line, 0.872, was fitted on that input on 2026-12-14 from the 53 trees main proved since
+the gate's code last changed for it (median 0.795, middles of nine 0.752 to 0.861), so a cold row
+10 percent over the median turns main red; the fit is written above `ROW_LINES` in
+`tools/gate-cost-rows.py`, and is redone after the next change to the gate's code. Since #4932 every other row
 that judges `claude-sync` does the same: one-lesson, three-lessons, short-budget and their controls
 (slow-reader, short-budget-over) judge the reference commit's `claude-sync`, and suite-slowed and
 suite-warm the cold row's frozen copy of the suite, so a merge that only grows `claude-sync` or its
@@ -10502,8 +10503,8 @@ rise of 10 to 15 percent passes on most runs at every speed (139 of the 173 stay
 percent), each run judged alone. The streak reads only whether the case was unmeasured, so what
 notices such a rise is the check over main's last nine runs, above.
 
-That check's first limit, 0.930 (#3863), refit to 0.958 on 2026-12-10 (#4870) once the row's cost
-had risen past it, was measured on 2026-11-28 from the same 173 run attempts (2026-11-25 to
+That check's first limit, 0.930 (#3863), refit to 0.958 on 2026-12-10 once the row's cost had
+risen past it and to 0.872 on 2026-12-14 once the row read a frozen input (#4870), was measured on 2026-11-28 from the same 173 run attempts (2026-11-25 to
 2026-11-27), in the order they ran. One run's first reading took 0.606 to 1.124 of its limit, and
 the middle one of nine runs in a row 0.762 to 0.903. 0.930 is the mean of the middles of the 19
 windows of nine that share no run (0.838) plus 3.29 of their standard deviations (0.028), the point

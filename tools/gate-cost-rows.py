@@ -163,7 +163,7 @@ ROOM_PERCENT = 5
 # nine runs of main under the new one can fit its own: until then a rise trips it later, never
 # sooner, and a window of nine holding both old and new shares is not turned red by the new limit.
 ROW_LINES = {
-    "suite-cold": 0.958,
+    "suite-cold": 0.872,
     "suite-live": 0.896,
     "three-lessons": 0.928,
     "one-lesson": 0.826,
@@ -186,15 +186,17 @@ ROW_LINES = {
 # is (1 + f) / 1.11, f being what the case's first reading sits over the reference gate's least. The
 # 11 was chosen for f = 0.7 percent, the middle of the hosted attempts' first reading over the least
 # of two beside it, which puts the share at 0.907, so 2.5 percent of rise over the reference commit
-# turned 0.930 red, and 5.6 percent turns 0.958 red. Over the 93 runs above the cold row's middles of
-# nine read 0.874 to 0.934, past 0.930 early on 2026-12-07, and in the rise 0.915 to 0.948.
-# The line is 0.958, refit from the nine main runs that 0.930 turned red on 2026-12-10: their middle
-# 0.931 plus 3.29 times the scatter a middle of nine has (1.25 of one run's sd, 0.020, over three).
+# turned 0.930 red. Over the 93 runs above the cold row's middles of nine read 0.874 to 0.934.
 # THE COLD ROW READS A FROZEN INPUT (#4870): both gates judge the reference commit's copy of the
 # claude-sync suite, so its share moves only when the gate's code does, never with an edit to
-# claude-sync, its libs, the suite or a program the suite names. On that input the gate the line was
-# fitted against reads about 8.6 percent under the reference gate on the Mac, a share near 0.82, so
-# 0.958 is loose for this row until it is refit from nine main runs on the frozen input.
+# claude-sync, its libs, the suite or a program the suite names. Its line is fitted on that input,
+# from the 53 trees main proved from #4939, the last change to code this row reads but one, to
+# 2026-12-14: one run 0.733 to 0.939, median 0.795, one run's sd 0.047, middles of nine 0.752 to
+# 0.861. The 20 from #4970, the last such change, read a median of 0.760. The line is the newest
+# nine's middle, 0.808, plus 3.29 times 1.25 of that sd over three. The sd is the 53's, not the 20's,
+# because their busiest night, 0.861 with no gate change, was runner load alone, and runs close
+# together share it. At this line a cold row 10 percent over the median, 0.875, is red. Refit it
+# from main's runs after the next change to the gate's code.
 # SUITE-LIVE, THIS TREE'S OWN COPY OF THE SUITE (#4870), judged with no limit a run fails on, so a
 # sustained rise is seen here alone. Measured on 2026-12-10 over main's 20 tests runs from 48465213790
 # to 48681895601, whose cold row then read this same judgement: its reading over the line of 2.25 s

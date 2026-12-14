@@ -5,7 +5,9 @@
 #   STREAK_REPO=<owner/name> bash tools/ci-cold-cost-streak.sh
 #
 # The case is `bash tests/test-claude-sync.sh is judged within <its limit, in words>` in
-# payload/hooks/test-slack-drafts-only-gate.sh. It reports unmeasured rather than failing in two
+# payload/hooks/test-slack-drafts-only-gate.sh, and so is suite-live's, which judges the tree's own
+# copy of that suite and starts the same way (#4870): a tree where either went unmeasured counts as
+# the case unmeasured. The case reports unmeasured rather than failing in two
 # cases: where every sample of it ran out of the gate's 11 seconds on the runner (Dan's decision of
 # 2026-11-26, "3.60.1 Read it as unmeasured"), and where its reading was past its limit on a change
 # that touched nothing the judgement read (#4054). An unmeasured part passes, so a real slowdown that

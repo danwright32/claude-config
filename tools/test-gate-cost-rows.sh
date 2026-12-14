@@ -379,6 +379,15 @@ check "#4870 a cold row whose middle is at its line of $cold_line is green" "$([
 judge_tsv cold-past suite-cold within "$cold_past" "$cold_past" "$cold_past" "$cold_past" "$cold_past" "$cold_past" "$cold_past" "$cold_past" "$cold_past"
 out="$(python3 -B "$TOOL" judge "$WORK/cold-past.tsv" 2>&1)"; rc=$?
 check "#4870 and at $cold_past, one thousandth past it, red" "$([ "$rc" = 1 ] && [[ "$out" == "red"$'\t'"suite-cold"$'\t'*"took $cold_past of its limit, past its line of $cold_line"* ]] && echo ok || echo "exit $rc: $out")"
+# The line against main's own readings on the frozen input (#4870): the nine trees from 513f2824b to
+# 598e2fe6f, newest first, are the highest middle of nine seen there with no change to the gate,
+# runner load alone; and nine runs 10 percent over the frozen input's median of 0.795.
+judge_tsv cold-busy-night suite-cold within 0.861 0.916 0.927 0.939 0.875 0.831 0.857 0.806 0.804
+out="$(python3 -B "$TOOL" judge "$WORK/cold-busy-night.tsv" 2>&1)"; rc=$?
+check "#4870 the cold row's busiest real window on the frozen input, a middle of 0.861, is green" "$([ "$rc" = 0 ] && [[ "$out" == "green"$'\t'"suite-cold"$'\t'* ]] && echo ok || echo "exit $rc: $out")"
+judge_tsv cold-rise suite-cold within 0.875 0.875 0.875 0.875 0.875 0.875 0.875 0.875 0.875
+out="$(python3 -B "$TOOL" judge "$WORK/cold-rise.tsv" 2>&1)"; rc=$?
+check "#4870 a cold row 10 percent over the frozen input's median, 0.875, is red" "$([ "$rc" = 1 ] && [[ "$out" == "red"$'\t'"suite-cold"$'\t'* ]] && echo ok || echo "exit $rc: $out")"
 # suite-live's line is its own, read here as the cold row's is (#4870): at it green, one thousandth
 # past it red.
 live_line="$(line_of suite-live within)"
