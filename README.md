@@ -10323,10 +10323,10 @@ all makes `gate-cost-rows.py shares` exit 4 naming it, so the walk names that ru
 reader failed on, never as a run with one row fewer. Since #4870 the cold row reads the reference commit's copy
 of `tests/test-claude-sync.sh` (the reference gate, below), so its share moves only when the gate's
 own code does, never with an edit to `claude-sync`, its libs, the suite or a program the suite
-names. Its line, 0.872, was fitted on that input on 2026-12-14 from the 53 trees main proved since
-the gate's code last changed for it (median 0.795, middles of nine 0.752 to 0.861), so a cold row
-10 percent over the median turns main red; the fit is written above `ROW_LINES` in
-`tools/gate-cost-rows.py`, and is redone after the next change to the gate's code. Since #4932 every other row
+names. Its line, 0.872, was fitted on that input on 2026-12-14 from the 53 trees main proved from
+#4939 on (median 0.795, middles of nine 0.752 to 0.861), so a cold row 10 percent over the median
+turns main red. The fit is written below `ROW_LINES` in `tools/gate-cost-rows.py`, and is redone
+after the next change to the gate's code. Since #4932 every other row
 that judges `claude-sync` does the same: one-lesson, three-lessons, short-budget and their controls
 (slow-reader, short-budget-over) judge the reference commit's `claude-sync`, and suite-slowed and
 suite-warm the cold row's frozen copy of the suite, so a merge that only grows `claude-sync` or its
