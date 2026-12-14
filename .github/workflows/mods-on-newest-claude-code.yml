@@ -33,9 +33,8 @@ jobs:
     runs-on: ubuntu-26.04
     # Each suite bounds its own wall clock at SUITE_WALL_DEFAULT (payload/hooks/lib/suite-deadline.sh);
     # this sits above all of them together, with both installs, so a suite is always the one to say
-    # where it hung: six suite runs at that default (the real tree's three parts, the load test, and
-    # the proofs on the newest and on the pinned version), then a few minutes more for the two Claude
-    # Code installs and the compiler. It is also above an hour, as tests/test-claude-sync.sh (#210)
+    # where it hung: it covers each suite run the tests step makes, at that default, then a few
+    # minutes more for the two Claude Code installs and the compiler. It is also above an hour, as tests/test-claude-sync.sh (#210)
     # holds each job of a workflow that sets no deadline for the suite runner.
     timeout-minutes: 125
     steps:

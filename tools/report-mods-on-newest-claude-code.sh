@@ -59,9 +59,10 @@ today="$(date -u +%Y-%m-%d)"
 # the tests job writes when the pinned install did not finish is no proof of the guard failing:
 # none ran, and the headline names the install instead.
 NOT_INSTALLED='its install did not finish, so they did not run on it'
+pinned_proof_fails="$(grep -s '^FAIL: ' "$LOGS/proofs-pinned.log" | grep -vF "$NOT_INSTALLED")"
 mods="$( { sed -nE 's/^(FAIL: .* out=)?check-mods: ([A-Za-z0-9._-]+) (refused by claude plugin validate|failed claude plugin test|draws side panes).*/\2/p' "$LOGS/test-mods.log" 2>/dev/null
   sed -nE 's/.*never seen loading:(.*)\).*/\1/p' "$LOGS/load-engine.log" 2>/dev/null | tr ' ' '\n'
-  if grep -qs '^FAIL: ' "$LOGS/proofs.log" || { grep -s '^FAIL: ' "$LOGS/proofs-pinned.log" | grep -qvF "$NOT_INSTALLED"; }; then echo bigger-is-better; fi; } | grep . | LC_ALL=C sort -u | paste -sd, - | sed 's/,/, /g')"
+  if grep -qs '^FAIL: ' "$LOGS/proofs.log" || [ -n "$pinned_proof_fails" ]; then echo bigger-is-better; fi; } | grep . | LC_ALL=C sort -u | paste -sd, - | sed 's/,/, /g')"
 [ -n "$mods" ] || mods="none named by a check; the lines below say what failed"
 
 # What failed, in the suites' own words: each FAIL line's first line, each mod check-mods refused or
