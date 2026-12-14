@@ -369,7 +369,7 @@ line_of(){ python3 -B "$TOOL" line "$1" "$2" 2>&1; }
 check "#4370 #4619 a row held within its limit has a line of 0.800 unless its own was measured: a margin of 20 percent" "$([ "$(line_of own-suite within)" = 0.800 ] && echo ok || echo "it said $(line_of own-suite within)")"
 check "#4370 a control's line is 1.200, the same margin past its limit" "$([ "$(line_of slow-reader past)" = 1.200 ] && echo ok || echo "it said $(line_of slow-reader past)")"
 # The cold row's line is read here, never written, so a refit edits it in tools/gate-cost-rows.py
-# alone (#4870); at it the middle is within, and one thousandth past it, red.
+# and the fit's own readings below (#4870); at it the middle is within, and one thousandth past it, red.
 cold_line="$(line_of suite-cold within)"
 check "#4370 #4870 the cold row has a line of its own, a share of its limit under one" "$([[ "$cold_line" =~ ^0\.[0-9]{3}$ ]] && [ "$cold_line" != 0.000 ] && echo ok || echo "it said $cold_line")"
 cold_past="$(python3 -c 'import sys; print("%.3f" % (float(sys.argv[1]) + 0.001))' "$cold_line" 2>&1)"
@@ -379,6 +379,18 @@ check "#4870 a cold row whose middle is at its line of $cold_line is green" "$([
 judge_tsv cold-past suite-cold within "$cold_past" "$cold_past" "$cold_past" "$cold_past" "$cold_past" "$cold_past" "$cold_past" "$cold_past" "$cold_past"
 out="$(python3 -B "$TOOL" judge "$WORK/cold-past.tsv" 2>&1)"; rc=$?
 check "#4870 and at $cold_past, one thousandth past it, red" "$([ "$rc" = 1 ] && [[ "$out" == "red"$'\t'"suite-cold"$'\t'*"took $cold_past of its limit, past its line of $cold_line"* ]] && echo ok || echo "exit $rc: $out")"
+# The line against the readings it was fitted from (#4870), so a refit replaces these two with its
+# own: the busiest window of nine main saw on the frozen input with no change to the gate, runner
+# load alone (trees 513f2824b to 598e2fe6f, newest first), and the median of all of them. The busy
+# window stays green, and nine runs 10 percent over the median are red.
+cold_fit_median=0.795
+judge_tsv cold-busy-night suite-cold within 0.861 0.916 0.927 0.939 0.875 0.831 0.857 0.806 0.804
+out="$(python3 -B "$TOOL" judge "$WORK/cold-busy-night.tsv" 2>&1)"; rc=$?
+check "#4870 the cold line of $cold_line keeps the busiest window it was fitted from, a middle of 0.861, green (after a refit, put the new fit's busiest window here)" "$([ "$rc" = 0 ] && [[ "$out" == "green"$'\t'"suite-cold"$'\t'* ]] && echo ok || echo "exit $rc: $out")"
+cold_rise="$(python3 -c 'import sys; print("%.3f" % (float(sys.argv[1]) * 1.10))' "$cold_fit_median" 2>&1)"
+judge_tsv cold-rise suite-cold within "$cold_rise" "$cold_rise" "$cold_rise" "$cold_rise" "$cold_rise" "$cold_rise" "$cold_rise" "$cold_rise" "$cold_rise"
+out="$(python3 -B "$TOOL" judge "$WORK/cold-rise.tsv" 2>&1)"; rc=$?
+check "#4870 the cold line of $cold_line turns a row 10 percent over its fit's median of $cold_fit_median, $cold_rise, red (after a refit, set cold_fit_median to the new fit's)" "$([ "$rc" = 1 ] && [[ "$out" == "red"$'\t'"suite-cold"$'\t'* ]] && echo ok || echo "exit $rc: $out")"
 # suite-live's line is its own, read here as the cold row's is (#4870): at it green, one thousandth
 # past it red.
 live_line="$(line_of suite-live within)"
