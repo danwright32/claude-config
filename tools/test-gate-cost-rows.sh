@@ -252,17 +252,17 @@ printf '%s\n' "$YARD_NOTE" > "$WORK/yard-note.txt"
 out="$(python3 -B "$TOOL" rows "$WORK/yard-note.txt" 2>&1)"; rc=$?
 has "#4991 a budget note with a yardstick is a row of units of the median sample, held to the budget in the MacBook's samples" "$(printf 'yard-note.txt\tbudget-test-pr-review\t110.000\t55.000\t55.000\t')" "$out"
 out="$(python3 -B "$TOOL" shares "$WORK/yard-note.txt" 2>&1)"; rc=$?
-check "#4991 its share is the judgement's units over the budget's, 55.0 of 110.0" "$([ "$rc" = 0 ] && [ "$out" = "$(printf 'budget-test-pr-review\t0.500\twithin')" ] && echo ok || echo "exit $rc: $out")"
+check "#4991 its share is the judgement's units over the budget's, 55.0 of 110.0, marked as read against a yardstick" "$([ "$rc" = 0 ] && [ "$out" = "$(printf 'budget-test-pr-review\t0.500\twithin\tyardstick')" ] && echo ok || echo "exit $rc: $out")"
 # The same work on a runner twice as slow: twice the seconds and every sample twice as long.
 YARD_SLOW="${YARD_NOTE/13.200 s/26.400 s}"
 YARD_SLOW="${YARD_SLOW/0.2300, 0.2400, 0.2500, 0.2400, 0.2600, 0.2400, 0.2300, 0.2500/0.4600, 0.4800, 0.5000, 0.4800, 0.5200, 0.4800, 0.4600, 0.5000}"
 printf '%s\n' "$YARD_SLOW" > "$WORK/yard-slow.txt"
 out="$(python3 -B "$TOOL" shares "$WORK/yard-slow.txt" 2>&1)"; rc=$?
-check "#4991 the same judgement on a runner twice as slow has the same share, so runner speed alone moves no verdict" "$([ "$rc" = 0 ] && [ "$out" = "$(printf 'budget-test-pr-review\t0.500\twithin')" ] && echo ok || echo "exit $rc: $out")"
+check "#4991 the same judgement on a runner twice as slow has the same share, so runner speed alone moves no verdict" "$([ "$rc" = 0 ] && [ "$out" = "$(printf 'budget-test-pr-review\t0.500\twithin\tyardstick')" ] && echo ok || echo "exit $rc: $out")"
 # Twice the seconds on the same runner is twice the share: the yardstick cancels speed, not cost.
 printf '%s\n' "${YARD_NOTE/13.200 s/26.400 s}" > "$WORK/yard-dear.txt"
 out="$(python3 -B "$TOOL" shares "$WORK/yard-dear.txt" 2>&1)"
-check "#4991 a judgement twice as dear on the same runner has twice the share" "$([ "$out" = "$(printf 'budget-test-pr-review\t1.000\twithin')" ] && echo ok || echo "$out")"
+check "#4991 a judgement twice as dear on the same runner has twice the share" "$([ "$out" = "$(printf 'budget-test-pr-review\t1.000\twithin\tyardstick')" ] && echo ok || echo "$out")"
 # A yardstick that cannot place a limit gives no share, never one of zero or of the raw seconds, and
 # shares exits 4 naming it, so the walk over main's runs says the reader failed on that run rather
 # than reading it as a run with one row fewer. The two notes below are what the scripts suite
@@ -335,6 +335,7 @@ check "#4370 shares exits 0 on a run holding cost rows" "$([ "$rc" = 0 ] && echo
 has "#4370 a row's share is its FIRST reading over its limit: 31.4 of 36.0" "$(printf 'one-lesson\t0.872\twithin')" "$out"
 has "#4370 the cold row's share is its reading over its limit: 60.4 of 77.0" "$(printf 'suite-cold\t0.784\twithin')" "$out"
 has "#4370 the budget row's share is its seconds over the budget: 6.710 of 11" "$(printf 'budget-test-pr-review\t0.610\twithin')" "$out"
+check "#4991 a budget note from before the yardstick carries no mark, so it is never counted as read against one" "$(grep -q "$(printf '^budget-test-pr-review\t0.610\twithin$')" <<< "$out" && echo ok || echo "$out")"
 has "#4370 a control's share is read too, held past its limit" "$(printf 'slow-reader\t1.974\tpast')" "$out"
 has "#4370 a row whose cache was never filled has no share, its reading being of another case, and says so rather than being left out" "$(printf 'suite-warm\tunfilled\twithin')" "$out"
 check "#4370 a row that prints no limit has no share" "$([[ "$out" != *long-lines* ]] && echo ok || echo "$out")"
@@ -469,6 +470,58 @@ out="$(python3 -B "$TOOL" judge "$WORK/warm.tsv" 2>&1)"; rc=$?
 check "#4370 a row printed in every run but unfilled in a third of them is not judged, and says its cache was never filled" "$([[ "$out" == *"unfilled"$'\t'"suite-warm"$'\t'*"never filled"*"r3"* ]] && echo ok || echo "exit $rc: $out")"
 check "#4370 and it leaves the answer short of all green, while the other row is still judged green" "$([ "$rc" = 1 ] && [[ "$out" == *"green"$'\t'"one-lesson"$'\t'* ]] && echo ok || echo "exit $rc: $out")"
 
+# WARN ONLY UNTIL ITS LINE IS FITTED (#4991, Dan's decisions of 2026-12-14). Two rows turn nothing
+# red while no line can be fitted for them: the budget row, until nine runs of main carry the
+# yardstick, and own-suite-folder, the own suite judged from the repository folder, until nine runs
+# carry a reading of it. Past its line such a row is "warn", otherwise "watched", and judge exits 0
+# on either. Once nine runs carry what its line needs it is red, saying its line is to be fitted,
+# so neither can stay warn only for good. Every other row is judged exactly as before. The shares
+# below are made up around each row's line, read from the rule.
+# warn_tsv <name> <case> <mark> <share>...: as judge_tsv, each line ending in <mark> when it is not "-".
+warn_tsv(){ local f="$WORK/$1.tsv" c="$2" m="$3" n=0 s; shift 3; : > "$f"; for s in "$@"; do n=$((n + 1)); if [ "$m" = - ]; then printf 'r%s\t%s\t%s\twithin\n' "$n" "$c" "$s"; else printf 'r%s\t%s\t%s\twithin\t%s\n' "$n" "$c" "$s" "$m"; fi >> "$f"; done; }
+budget_line="$(line_of budget-test-pr-review within)"
+budget_past="$(python3 -c 'import sys; print("%.3f" % (float(sys.argv[1]) + 0.300))' "$budget_line" 2>&1)"
+warn_tsv warn-old budget-test-pr-review - "$budget_past" "$budget_past" "$budget_past" "$budget_past" "$budget_past" "$budget_past" "$budget_past" "$budget_past" "$budget_past"
+out="$(python3 -B "$TOOL" judge "$WORK/warn-old.tsv" 2>&1)"; rc=$?
+check "#4991 the budget row with nine readings from before the yardstick, its middle past its line of $budget_line, is warn and turns nothing red" "$([ "$rc" = 0 ] && [[ "$out" == "warn"$'\t'"budget-test-pr-review"$'\t'*"warn only until 9 runs of main carry a yardstick"*"0 of the last 9"*"took $budget_past of its limit, past its line of $budget_line"* ]] && echo ok || echo "exit $rc: $out")"
+warn_tsv warn-under budget-test-pr-review - 0.500 0.500 0.500 0.500 0.500 0.500 0.500 0.500 0.500
+out="$(python3 -B "$TOOL" judge "$WORK/warn-under.tsv" 2>&1)"; rc=$?
+check "#4991 under its line it is watched, its reading still printed, and turns nothing red" "$([ "$rc" = 0 ] && [[ "$out" == "watched"$'\t'"budget-test-pr-review"$'\t'*"took 0.500 of its limit"* ]] && echo ok || echo "exit $rc: $out")"
+warn_tsv warn-few budget-test-pr-review yardstick 0.500 0.500 0.500
+out="$(python3 -B "$TOOL" judge "$WORK/warn-few.tsv" 2>&1)"; rc=$?
+check "#4991 with too few readings to judge it is watched too, never unmeasured, so it holds no answer back" "$([ "$rc" = 0 ] && [[ "$out" == "watched"$'\t'"budget-test-pr-review"$'\t'*"only 3 runs had a reading"* ]] && echo ok || echo "exit $rc: $out")"
+{ cat "$WORK/warn-old.tsv"; for n in 1 2 3 4 5 6 7 8 9; do printf 'r%s\town-suite\t0.850\twithin\n' "$n"; done; } > "$WORK/warn-beside.tsv"
+out="$(python3 -B "$TOOL" judge "$WORK/warn-beside.tsv" 2>&1)"; rc=$?
+check "#4991 another row past its line beside it is red as before" "$([ "$rc" = 1 ] && [[ "$out" == *"red"$'\t'"own-suite"$'\t'*"past its line of 0.800"* ]] && [[ "$out" == *"warn"$'\t'"budget-test-pr-review"$'\t'* ]] && echo ok || echo "exit $rc: $out")"
+out="$(python3 -B "$TOOL" room "$WORK/warn-old.tsv" 2>&1)"; rc=$?
+check "#4991 room names no row on warn only: its warning is the walk's" "$([ "$rc" = 0 ] && [ -z "$out" ] && echo ok || echo "exit $rc: $out")"
+# Eight of the nine carry the yardstick: still warn only. Nine of nine: its warn only has ended.
+warn_tsv warn-eight budget-test-pr-review yardstick "$budget_past" "$budget_past" "$budget_past" "$budget_past" "$budget_past" "$budget_past" "$budget_past" "$budget_past"
+printf 'r9\tbudget-test-pr-review\t%s\twithin\n' "$budget_past" >> "$WORK/warn-eight.tsv"
+out="$(python3 -B "$TOOL" judge "$WORK/warn-eight.tsv" 2>&1)"; rc=$?
+check "#4991 with eight of the nine runs carrying the yardstick it is still warn only" "$([ "$rc" = 0 ] && [[ "$out" == "warn"$'\t'"budget-test-pr-review"$'\t'*"8 of the last 9"* ]] && echo ok || echo "exit $rc: $out")"
+warn_tsv warn-ended budget-test-pr-review yardstick 0.500 0.500 0.500 0.500 0.500 0.500 0.500 0.500 0.500
+out="$(python3 -B "$TOOL" judge "$WORK/warn-ended.tsv" 2>&1)"; rc=$?
+check "#4991 once nine runs carry the yardstick and it is still warn only, it is red, however far under its line, and says its line is to be fitted" "$([ "$rc" = 1 ] && [[ "$out" == "red"$'\t'"budget-test-pr-review"$'\t'*"warn only has ended"*"fit its line"*"3.29"*"WARN_ONLY"*"Dan"* ]] && echo ok || echo "exit $rc: $out")"
+warn_tsv folder-eight own-suite-folder - 0.700 0.700 0.700 0.700 0.700 0.700 0.700 0.700
+out="$(python3 -B "$TOOL" judge "$WORK/folder-eight.tsv" 2>&1)"; rc=$?
+check "#4991 the own suite judged from the repository folder, with eight readings, is watched" "$([ "$rc" = 0 ] && [[ "$out" == "watched"$'\t'"own-suite-folder"$'\t'*"warn only until 9 runs of main carry a reading of it"*"8 of the last 8"* ]] && echo ok || echo "exit $rc: $out")"
+warn_tsv folder-nine own-suite-folder - 0.700 0.700 0.700 0.700 0.700 0.700 0.700 0.700 0.700
+out="$(python3 -B "$TOOL" judge "$WORK/folder-nine.tsv" 2>&1)"; rc=$?
+check "#4991 and with nine it is red: its warn only has ended" "$([ "$rc" = 1 ] && [[ "$out" == "red"$'\t'"own-suite-folder"$'\t'*"warn only has ended"* ]] && echo ok || echo "exit $rc: $out")"
+printf 'r1\tone-lesson\t0.500\twithin\tsomething\n' > "$WORK/warn-odd-mark.tsv"
+out="$(python3 -B "$TOOL" judge "$WORK/warn-odd-mark.tsv" 2>&1)"; rc=$?
+check "#4991 a share marked with anything but the yardstick is a line judge cannot read" "$([ "$rc" = 2 ] && [[ "$out" == *"not run, case, share"* ]] && echo ok || echo "exit $rc: $out")"
+out="$(python3 -B - "$TOOL" <<'PY' 2>&1
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("gate_cost_rows", sys.argv[1])
+rows = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(rows)
+print("ok" if set(getattr(rows, "WARN_ONLY", {})) == {"budget-test-pr-review", "own-suite-folder"} else "warn only holds %s" % sorted(getattr(rows, "WARN_ONLY", {})))
+PY
+)"
+check "#4991 the two rows Dan named are the only ones on warn only, so the other rows are judged as before" "$out"
+
 # SHORT OF ROOM (#4970): room names each judged row whose middle leaves under 5 percent of room
 # against its line, one line each, by the same middle and the same line as judge. It is a report:
 # it exits 0 with rows named and with none, and says nothing when every row has room. The shares
@@ -586,7 +639,8 @@ check "#4970 and so is a line that is no share" "$([ "$rc" = 2 ] && [[ "$out" ==
 for n in 1 2 3 4 5 6 7 8 9; do cp "$WORK/run.txt" "$WORK/m$n.txt"; done
 out="$(python3 -B "$TOOL" margins "$WORK"/m1.txt "$WORK"/m2.txt "$WORK"/m3.txt "$WORK"/m4.txt "$WORK"/m5.txt "$WORK"/m6.txt "$WORK"/m7.txt "$WORK"/m8.txt "$WORK"/m9.txt 2>&1)"; rc=$?
 check "#4619 margins exits 1 when a row's middle passes its line: one-lesson at 0.872 of its limit, a margin under 20 percent" "$([ "$rc" = 1 ] && [[ "$out" == *"red"$'\t'"one-lesson"$'\t'*"0.872"* ]] && echo ok || echo "exit $rc: $out")"
-has "#4619 and judges every other row of the same runs by the same rule" "$(printf 'green\tbudget-test-pr-review\t')" "$out"
+has "#4619 and judges every other row of the same runs by the same rule" "$(printf 'green\tsuite-cold\t')" "$out"
+has "#4991 the budget row among them is watched, on warn only" "$(printf 'watched\tbudget-test-pr-review\t')" "$out"
 has "#4619 a control among them is judged past its limit" "$(printf 'green\tslow-reader\t')" "$out"
 out="$(python3 -B "$TOOL" margins "$WORK/m1.txt" "$WORK/bare.log" 2>&1)"; rc=$?
 check "#4619 margins names a log holding no cost line, and is not green" "$([ "$rc" = 1 ] && [[ "$out" == *"bare.log holds no drafts gate cost line"* ]] && echo ok || echo "exit $rc: $out")"

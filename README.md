@@ -10342,6 +10342,17 @@ from main's 20 runs that read this same judgement as the cold row, so their midd
 of it, and the line is fitted from those runs the way the cold row's was. A suite-live red says to
 cut what judging the suite costs, in the suite or in the gate, and never that a pull request will
 fail on it.
+Two rows are on warn only until a line can be fitted for them (`WARN_ONLY` in
+`tools/gate-cost-rows.py`, #4991, Dan's decisions of 2026-12-14). The budget row waits for nine runs
+of main carrying the yardstick: until then its drift turns nothing red, and while its middle is past
+its line of 0.900 the walk prints a warning naming it. own-suite-folder, the main suite's own
+command judged from the repository folder (where the gate follows the suite into what it names, and
+on the personal MacBook on 2026-12-13 read 62.8 to 66.2 units, about six times its 10.4 to 10.9 from `/`), is judged in no run alone and waits for nine runs of
+main with a reading of it. Each is named in every answer of the second check, its reading printed,
+and once nine runs carry what it waits for it is red until its line is fitted by the mean of the
+middles of the windows of nine that share no run plus 3.29 of their standard deviations, set in
+`ROW_LINES` and the row taken out of `WARN_ONLY`, so neither stays warn only for good. A walk whose
+only rows are on warn only is unmeasured, never green.
 The four controls, which the
 main suite holds to read past their limit, say so in their record, and are red when their middle
 falls under 1.200 of it. The limit a run printed is the suite's own figure for that runner, so no

@@ -43,6 +43,11 @@
 #               whose lines the reader failed on is
 #               named apart, with what the reader said
 #
+# A row on warn only in tools/gate-cost-rows.py (#4991) decides none of these: it is named in the
+# answer, a warning is printed in the step's log while its middle is past its line, and only a row
+# whose warn only has ended (RUNS trees carrying what its line waits for) is red. Rows on warn only
+# alone are unmeasured, never green.
+#
 # A THIRD QUESTION, of the same trees (claude-config#4523): have the runs waited too long for a
 # runner. Each full run's fan in keeps its slowest job's wait, the job's started_at less its
 # created_at in GitHub's jobs API (the runner-wait artifact, written by tools/ci-queue-wait.sh). This
@@ -508,6 +513,8 @@ if [ -z "$reader_missing" ] && [ "$with_rows" -gt 0 ]; then
       echo "::warning title=Drafts gate cost rows short of room::Over main's last runs: $(awk '{ printf "%s%s", (n++ ? "; " : ""), $0 }' <<< "$tight"). Move what the row costs away from its line (a control's up, any other row's down) before its middle crosses it and main turns red; its line, in tools/gate-cost-rows.py, is one only Dan moves." >&2
     fi
   fi
+  # A row on warn only past its line (#4991) is said here, a warning a line, and turns nothing red.
+  awk -F'\t' '$1 == "warn" { print "::warning title=Drafts gate cost row on warn only past its line::" $3 }' <<< "$verdicts" >&2
 fi
 # words <verdict>: what the reader said of each row given that verdict; brief <verdict>: one figure each.
 words(){ awk -F'\t' -v v="$1" '$1 == v { printf "%s%s", (n++ ? "; " : ""), $3 }' <<< "$verdicts"; }
@@ -525,6 +532,9 @@ elif [ "$judged" -gt 1 ] || [ -z "$verdicts" ]; then
 else
   n_red="$(rows_of red)"; n_few="$(rows_of unmeasured)"; n_green="$(rows_of green)"; others=""
   n_unfilled="$(rows_of unfilled)"; unfilled=""
+  # Rows on warn only (#4991) are named in every answer and decide none of them.
+  n_warned=$(( $(rows_of warn) + $(rows_of watched) )); warned=""
+  [ "$n_warned" -eq 0 ] || warned=" On warn only, turning nothing red until their line is fitted (#4991): $(awk -F'\t' '$1 == "warn" || $1 == "watched" { printf "%s%s", (n++ ? ", " : ""), $4 }' <<< "$verdicts")."
   [ "$n_unfilled" -eq 0 ] || unfilled=" Not judged, its cache never filled in too many of those runs: $(brief unfilled)."
   if [ "$n_red" -gt 0 ]; then
     drift=red
@@ -533,24 +543,29 @@ else
     [ "$n_green" -eq 0 ] || others="$others Within their line: $(brief green)."
     # suite-live fails no run alone (#4870), so of it the red says only where to cut, and the
     # sentence about a pull request failing is said of the other rows red beside it.
-    held_red="$(awk -F'\t' '$1 == "red" && $2 != "suite-live" { n++ } END { print n + 0 }' <<< "$verdicts")"
+    held_red="$(awk -F'\t' '$1 == "red" && $2 != "suite-live" && index($3, "its warn only has ended") == 0 { n++ } END { print n + 0 }' <<< "$verdicts")"
     advice=""
     [ "$held_red" -eq 0 ] || advice=" One run passes alone up to its limit, so every one of these runs can be green; together they say the row has grown dearer and stayed so, and the next change to add to it fails a pull request that did little to cause it (#3863, #4370)."
-    [ "$held_red" -eq "$n_red" ] || advice="$advice suite-live judges this tree's own copy of the claude-sync suite, and no single run fails on it, so this is where its cost growing is seen: cut what judging the suite costs, in the suite or in the gate (#4870)."
-    drift_why="$n_red of the drafts gate's cost rows ran close to their limit over main's last runs. $(words red).$passed_over$advice$others"
+    live_red="$(awk -F'\t' '$1 == "red" && $2 == "suite-live" { n++ } END { print n + 0 }' <<< "$verdicts")"
+    [ "$live_red" -eq 0 ] || advice="$advice suite-live judges this tree's own copy of the claude-sync suite, and no single run fails on it, so this is where its cost growing is seen: cut what judging the suite costs, in the suite or in the gate (#4870)."
+    drift_why="$n_red of the drafts gate's cost rows ran close to their limit over main's last runs. $(words red).$passed_over$advice$others$warned"
   elif [ "$n_few" -gt 0 ]; then
     drift=unmeasured
     [ "$n_green" -eq 0 ] || others=" Within their line: $(brief green)."
-    drift_why="$n_few of the drafts gate's cost rows had fewer than the $DRIFT_RUNS runs with a reading it needs in main's newest $DRIFT_WINDOW trees it could read$broken_few$stopped, so whether they have run close to their limit is not known. $(words unmeasured).$passed_over$others$unfilled$drift_read"
+    drift_why="$n_few of the drafts gate's cost rows had fewer than the $DRIFT_RUNS runs with a reading it needs in main's newest $DRIFT_WINDOW trees it could read$broken_few$stopped, so whether they have run close to their limit is not known. $(words unmeasured).$passed_over$others$unfilled$warned$drift_read"
   elif [ "$n_unfilled" -gt 0 ]; then
     # Unmeasured, never green: settle counts the push, and nothing else watches a cache that stays
     # unfilled (the streak reads the cold row, which was measured on those runs).
     drift=unmeasured
     [ "$n_green" -eq 0 ] || others=" Within their line: $(brief green)."
-    drift_why="$n_unfilled of the drafts gate's cost rows had its cache go unfilled in too many of main's newest $DRIFT_WINDOW trees it could read, so what it printed there was a reading of another case and whether it has run close to its limit is not known. $(words unfilled).$passed_over$others$drift_read"
+    drift_why="$n_unfilled of the drafts gate's cost rows had its cache go unfilled in too many of main's newest $DRIFT_WINDOW trees it could read, so what it printed there was a reading of another case and whether it has run close to its limit is not known. $(words unfilled).$passed_over$others$warned$drift_read"
+  elif [ "$n_green" -eq 0 ]; then
+    # Rows on warn only alone answer nothing: a green here would be a green from no row judged.
+    drift=unmeasured
+    drift_why="no row but those on warn only had a reading in main's newest $DRIFT_WINDOW trees it could read, so whether any row has run close to its limit is not known.$warned$passed_over$drift_read"
   else
     drift=green
-    drift_why="every one of the drafts gate's $n_green cost rows was within its line over main's last $DRIFT_RUNS runs with a reading of it: $(brief green).$passed_over"
+    drift_why="every one of the drafts gate's $n_green cost rows was within its line over main's last $DRIFT_RUNS runs with a reading of it: $(brief green).$warned$passed_over"
   fi
 fi
 # The third answer. Each phrase naming passed over trees is built on a line of its own, for the
