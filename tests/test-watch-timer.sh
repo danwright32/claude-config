@@ -54,10 +54,15 @@ line_has(){   # $1 = output  $2.. = fixed strings
   [ -n "$cur" ]
 }
 
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/watch-timer.XXXXXX")"
-WORK="$(cd "$WORK" && pwd -P)"
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/watch-timer.XXXXXX")" || exit 1
+WORK="$(cd "$WORK" && pwd -P)" || exit 1
 HOLDER_PID=""
 trap '[ -n "$HOLDER_PID" ] && kill "$HOLDER_PID" 2>/dev/null; rm -rf "$WORK"' EXIT
+# Every git command here names its fixture repository. One run in a folder under WORK that is no
+# repository stops at WORK rather than walking up into whatever checkout holds it. git walks up
+# past a ceiling started from the ceiling itself, so the suite stands in a folder below it.
+export GIT_CEILING_DIRECTORIES="$WORK"
+mkdir -p "$WORK/cwd" && cd "$WORK/cwd" || exit 1
 
 export SYNC_SCRATCH_ROOT="$WORK/scratch-root"; mkdir -p "$SYNC_SCRATCH_ROOT"
 export SYNC_MANAGED_SETTINGS="$WORK/managed-settings.json"
@@ -118,7 +123,9 @@ w_publish(){   # $1 = skill  $2 = body
   printf -- '---\nname: %s\ndescription: %s\n---\n%s\n' "$1" "$1" "$2" > "$WA/payload/skills/$1/SKILL.md"
   git -C "$WA" add "payload/skills/$1/SKILL.md"
   git -C "$WA" -c user.name=fixture -c user.email=fixture@example.invalid commit -q -m "merge the $1 skill"
-  git -C "$WA" push -q origin HEAD:main 2>/dev/null
+  # The shared repo takes the merge by fetching it, not by a push from repoA: a push here stands
+  # behind a folder the merge gates cannot place before the suite runs, so they refuse the suite.
+  git -C "$WB" fetch -q "$WA" HEAD:main 2>/dev/null
   git -C "$WB" rev-parse main
 }
 w_has(){ grep -q "$2" "$WHB/skills/$1/SKILL.md" 2>/dev/null; }   # $1 = skill  $2 = text Mac B runs
