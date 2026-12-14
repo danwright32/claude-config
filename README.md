@@ -10349,8 +10349,9 @@ its line of 0.900 the walk prints a warning naming it. own-suite-folder, the mai
 command judged from the repository folder (where the gate follows the suite into what it names, and
 on the personal MacBook on 2026-12-13 read 62.8 to 66.2 units, about six times its 10.4 to 10.9 from `/`), is judged in no run alone and waits for nine runs of
 main with a reading of it. Each is named in every answer of the second check, its reading printed,
-and once nine runs carry what it waits for it is red until its line is fitted by the mean of the
-middles of the windows of nine that share no run plus 3.29 of their standard deviations, set in
+and once nine runs carry what it waits for it is red until its line is fitted from those nine as the
+cold row's was (their middle plus 3.29 times 1.25 of one run's standard deviation over three, since
+nine runs make a single window), set in
 `ROW_LINES` and the row taken out of `WARN_ONLY`, so neither stays warn only for good. A walk whose
 only rows are on warn only is unmeasured, never green.
 The four controls, which the

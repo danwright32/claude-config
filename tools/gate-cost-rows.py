@@ -216,7 +216,10 @@ ROW_LINES = {
 # otherwise "watched". Each waits for RUNS runs carrying what its line is to be fitted from, given
 # beside it with the mark a share must carry to count, None where every reading counts. Once RUNS of
 # the runs read carry it the row is red until its line is fitted and it is taken out of here, so no
-# row stays warn only for good. The budget row waits for the yardstick its line was never fitted
+# row stays warn only for good. The red names the fit those RUNS runs can give, the cold row's:
+# their middle plus 3.29 times 1.25 of one run's standard deviation over 3 (the scatter of a middle
+# of nine). The mean of several windows' middles, as the older rows were fitted, needs runs that
+# make more than one window, which RUNS runs do not. The budget row waits for the yardstick its line was never fitted
 # against (THE BUDGET ROW'S LINE above). own-suite-folder is the drafts gate's own suite judged from
 # the repository folder, where the gate follows the suite into what it names, judged in no run
 # alone: it had no reading on main to fit a line from, so it waits for nine of its own.
@@ -663,8 +666,8 @@ def warned(verdict, carried):
     have, read, listed, over = carried
     what = WARN_ONLY[case][1]
     if have >= RUNS:
-        return ("red", case, "%s: its warn only has ended, since %d of the last %d runs with a reading of it carry %s, so its line can now be fitted from them: fit its line by the mean of the middles of the windows of nine that share no run plus 3.29 of their standard deviations, put it in ROW_LINES and take the row out of WARN_ONLY in tools/gate-cost-rows.py, the line being Dan's to set (#4991). Newest first: %s%s"
-                % (case, have, read, what, listed, over), "%s warn only ended, %d runs carry %s" % (case, have, what))
+        return ("red", case, "%s: its warn only has ended, since %d of the last %d runs with a reading of it carry %s, so its line can now be fitted from them: fit its line from those %d runs: the middle one of them plus 3.29 times 1.25 of one run's standard deviation over 3, the cold row's form, since %d runs make one window of %d and no spread between windows, put it in ROW_LINES and take the row out of WARN_ONLY in tools/gate-cost-rows.py, the line being Dan's to set (#4991). Newest first: %s%s"
+                % (case, have, read, what, RUNS, RUNS, RUNS, listed, over), "%s warn only ended, %d runs carry %s" % (case, have, what))
     return ("warn" if kind == "red" else "watched", case, "%s is on warn only until %d runs of main carry %s, and %d of the last %d with a reading do, so it turns nothing red (#4991). %s"
             % (case, RUNS, what, have, read, words), "%s, warn only" % brief)
 

@@ -502,7 +502,7 @@ out="$(python3 -B "$TOOL" judge "$WORK/warn-eight.tsv" 2>&1)"; rc=$?
 check "#4991 with eight of the nine runs carrying the yardstick it is still warn only" "$([ "$rc" = 0 ] && [[ "$out" == "warn"$'\t'"budget-test-pr-review"$'\t'*"8 of the last 9"* ]] && echo ok || echo "exit $rc: $out")"
 warn_tsv warn-ended budget-test-pr-review yardstick 0.500 0.500 0.500 0.500 0.500 0.500 0.500 0.500 0.500
 out="$(python3 -B "$TOOL" judge "$WORK/warn-ended.tsv" 2>&1)"; rc=$?
-check "#4991 once nine runs carry the yardstick and it is still warn only, it is red, however far under its line, and says its line is to be fitted" "$([ "$rc" = 1 ] && [[ "$out" == "red"$'\t'"budget-test-pr-review"$'\t'*"warn only has ended"*"fit its line"*"3.29"*"WARN_ONLY"*"Dan"* ]] && echo ok || echo "exit $rc: $out")"
+check "#4991 once nine runs carry the yardstick and it is still warn only, it is red, however far under its line, and names a fit that nine runs can give" "$([ "$rc" = 1 ] && [[ "$out" == "red"$'\t'"budget-test-pr-review"$'\t'*"warn only has ended"*"fit its line from those 9 runs: the middle one of them plus 3.29 times 1.25 of one run's standard deviation over 3"*"WARN_ONLY"*"Dan"* ]] && [[ "$out" != *"windows of nine that share no run"* ]] && echo ok || echo "exit $rc: $out")"
 warn_tsv folder-eight own-suite-folder - 0.700 0.700 0.700 0.700 0.700 0.700 0.700 0.700
 out="$(python3 -B "$TOOL" judge "$WORK/folder-eight.tsv" 2>&1)"; rc=$?
 check "#4991 the own suite judged from the repository folder, with eight readings, is watched" "$([ "$rc" = 0 ] && [[ "$out" == "watched"$'\t'"own-suite-folder"$'\t'*"warn only until 9 runs of main carry a reading of it"*"8 of the last 8"* ]] && echo ok || echo "exit $rc: $out")"
