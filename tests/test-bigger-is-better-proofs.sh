@@ -252,7 +252,20 @@ def made_to_pass():
     proofs.check('a proof made to pass: its check passes', True)
 
 
+def made_unreadable():
+    f = proofs.Fixture('made-unreadable')
+    guard = os.path.join(f.home, '.claude-bigger-is-better')
+    sealed = [os.path.join(guard, 'decisions.jsonl'), os.path.join(f.home, 'sealed.txt')]
+    for path in sealed:
+        put(path, '{"kind":"offered"}\n')
+        os.chmod(path, 0)
+    if any(os.access(path, os.R_OK) for path in sealed):
+        print('UNREADABLE-NOT-MADE', flush=True)
+    proofs.check('a proof made unreadable: its check fails', False, 'on purpose')
+
+
 proofs.run_proof(made_to_fail, 'made-to-fail')
+proofs.run_proof(made_unreadable, 'made-unreadable')
 proofs.run_proof(made_to_pass, 'made-to-pass')
 PY
 KEPT="$TEMP/kept-failing"
@@ -296,6 +309,28 @@ if [ -z "$kept_miss" ]; then
 else
   fail=$((fail + 1))
   echo "FAIL: a proof made to fail is kept whole in BIB_PROOFS_KEEP_FAILED, less each file holding a secret, which is named as left out; a passing one is not kept (${kept_miss# })"
+fi
+# A file that cannot be read stops nothing: its record is said to be unreadable, it is never kept,
+# since it could not be checked for a secret, and the proofs after it still run.
+if grep -qx UNREADABLE-NOT-MADE <<<"$fail_out"; then
+  echo "SUITE-PART-UNMEASURED a file that cannot be read stops no proof: this user reads a file with no permissions (running as root?)"
+else
+  unread_miss=""
+  under="$(awk '/^FAIL: a proof made unreadable: its check fails/ { on = 1; next } on && /^(ok|FAIL): / { on = 0 } on' <<<"$fail_out")"
+  grep -qF 'decisions.jsonl could not be read' <<<"$under" || unread_miss="$unread_miss [the record is not said to be unreadable]"
+  for gone in home/.claude-bigger-is-better/decisions.jsonl home/sealed.txt; do
+    [ -e "$KEPT/made-unreadable/made-unreadable/$gone" ] && unread_miss="$unread_miss [kept $gone]"
+    grep -qF "made-unreadable/$gone: could not be read" "$KEPT/made-unreadable/LEFT-OUT.txt" 2>/dev/null || unread_miss="$unread_miss [$gone not named as unreadable]"
+  done
+  grep -q '^ok: a proof made to pass: its check passes' <<<"$fail_out" || unread_miss="$unread_miss [the proof after it did not run]"
+  grep -q 'Traceback' <<<"$fail_out" && unread_miss="$unread_miss [the script crashed]"
+  if [ -z "$unread_miss" ]; then
+    pass=$((pass + 1))
+    echo "ok: a file that cannot be read is said to be unreadable, never kept, and the proofs after it still run"
+  else
+    fail=$((fail + 1))
+    echo "FAIL: a file that cannot be read is said to be unreadable, never kept, and the proofs after it still run (${unread_miss# } in: $(tr '\n' ' ' <<<"$fail_out" | tail -c 500))"
+  fi
 fi
 named_pass=$pass
 named_fail=$fail

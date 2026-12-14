@@ -18679,7 +18679,10 @@ this is the one run where they meet a new release. A proof that could not be mea
 run (`BIB_PROOFS_MUST_MEASURE=1`), and a failing proof names bigger-is-better among the failing
 mods. The proofs then run again, in the same job, on the pinned version, into `proofs-pinned.log`
 (#5079), and the issue names that version and shows those lines apart, so a night red on the
-newest and green on the pinned names the release. Under each FAIL line a proof prints the guard's
+newest and green on the pinned names the release. Pull requests use the pinned version, so when a
+proof fails on it the issue's title and first paragraph say pull requests that touch the guard are
+affected, and when its install does not finish they name that as the cause; that install failing
+stops no other suite. Under each FAIL line a proof prints the guard's
 own records (decisions, events, errors) and every lock left in its folders. On a failing night each
 failing proof's whole session folder (transcripts, debug logs, the guard's records and store) is
 uploaded as the `proof-sessions` artifact, kept 7 days, under `claude-code-<version>/<proof>`; any

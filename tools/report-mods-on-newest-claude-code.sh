@@ -88,10 +88,24 @@ body_file="$(mktemp "${TMPDIR:-/tmp}/mods-newest-report.XXXXXX")" || { say "coul
 comment_file="$(mktemp "${TMPDIR:-/tmp}/mods-newest-comment.XXXXXX")" || { rm -f "$body_file"; say "could not make a scratch file."; exit 1; }
 trap 'rm -f "$body_file" "$comment_file"' EXIT
 
-printf 'Still failing on %s.\n\n%s\n' "$today" "$details" > "$comment_file"
+# Worded from which logs failed (#5079). Pull requests use the pinned version, so a proof failing on
+# it, or its install not finishing, reaches them; a failure on the newest alone does not. The title
+# changes with it, and the one marker keeps a later night commenting on the same open issue.
+if grep -qsF 'its install did not finish, so they did not run on it' "$LOGS/proofs-pinned.log"; then
+  title="The daily mods run could not install the pinned Claude Code"
+  headline="The daily run of the mods' own tests failed on $today: the pinned Claude Code, the version written in \`.github/claude-code-version\` that pull requests use, did not finish installing, so the guard's proofs did not run on it. Pull requests install that same version, so their checks may fail to install it too. The lines below say whether anything else failed."
+elif grep -qs '^FAIL: ' "$LOGS/proofs-pinned.log"; then
+  title="The guard's proofs fail on the pinned Claude Code, ${pinned:-not recorded}, which pull requests use"
+  headline="The daily run of the mods' own tests failed on $today, and the bigger is better guard's proofs failed on the pinned version, ${pinned:-not recorded}, as well. That is the version written in \`.github/claude-code-version\`, which pull requests use, so pull requests that touch the guard are affected. The lines below say which of the two runs failed."
+else
+  title="Mods fail their tests on the newest Claude Code, $version"
+  headline="The daily run of the mods' own tests on the newest Claude Code failed on $today. Pull requests are not affected: their checks test the mods on the version written in \`.github/claude-code-version\`, and raising that file to this version is the pull request that would turn red the same way."
+fi
+
+printf 'Still failing on %s.\n\n%s\n\n%s\n' "$today" "$headline" "$details" > "$comment_file"
 cat > "$body_file" <<EOF
 $MARKER
-The daily run of the mods' own tests on the newest Claude Code failed on $today. Pull requests are not affected: their checks test the mods on the version written in \`.github/claude-code-version\`, and raising that file to this version is the pull request that would turn red the same way.
+$headline
 
 $details
 
@@ -102,7 +116,7 @@ While this issue is open, each later failing day adds a comment here instead of 
 - Is this a change in Claude Code that the mods must follow, or a fault in Claude Code to report?
 - Which mod changes make the tests pass on this version without breaking them on the one in \`.github/claude-code-version\`?
 EOF
-nightly_issue_post "$MARKER" mods "$comment_file" "Mods fail their tests on the newest Claude Code, $version" "$body_file" \
+nightly_issue_post "$MARKER" mods "$comment_file" "$title" "$body_file" \
   --label priority-p1 --label bug --label mods --milestone Ungrouped
 case $? in
   0) say "the mods failed on Claude Code $version; said on $NIGHTLY_ISSUE_AT." ;;

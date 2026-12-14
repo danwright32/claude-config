@@ -240,7 +240,10 @@ def check(name, good, evidence=''):
 
 
 def stamp(path):
-    return time.strftime('%Y-%m-%dT%H:%M:%S', time.gmtime(os.lstat(path).st_mtime)) + 'Z'
+    try:
+        return time.strftime('%Y-%m-%dT%H:%M:%S', time.gmtime(os.lstat(path).st_mtime)) + 'Z'
+    except OSError:
+        return 'time unread'
 
 
 def locks_in(top):
@@ -267,14 +270,20 @@ def show_guard_records():
             if not os.path.exists(path):
                 say(f'    {name} was not written')
                 continue
-            with open(path, errors='replace') as fh:
-                rows = [r.rstrip('\n') for r in fh if r.strip()]
+            try:
+                with open(path, errors='replace') as fh:
+                    rows = [r.rstrip('\n') for r in fh if r.strip()]
+            except OSError as err:
+                say(f'    {name} could not be read ({err.strerror})')
+                continue
             say(f'    {name}, {len(rows)} lines' + (f', the last {RECORD_LINES}:' if len(rows) > RECORD_LINES else ':'))
             for r in rows[-RECORD_LINES:]:
                 say('      ' + r[:RECORD_CHARS])
-        if os.path.isdir(guard):
-            others = sorted(n for n in os.listdir(guard) if n not in GUARD_RECORDS)
-            if others:
+        try:
+            others = sorted(n for n in os.listdir(guard) if n not in GUARD_RECORDS) if os.path.isdir(guard) else []
+        except OSError as err:
+            others = [f'(its folder could not be listed: {err.strerror})']
+        if others:
                 say(f'    also in it: {", ".join(others)}')
         locks = locks_in(f.dir)
         say(f'    locks left in {f.name}: ' + ('; '.join(f'{lk} (changed {stamp(os.path.join(f.dir, lk))})' for lk in locks[:20]) if locks else 'none'))
@@ -320,13 +329,17 @@ def keep_failed(name):
                     left.append(f'{rel}: a link to a folder, which is not followed')
             for fn in sorted(files):
                 path, rel = os.path.join(here, fn), os.path.join(rel_here, fn)
-                listed.append(f'{rel} {os.lstat(path).st_size} {stamp(path)}')
-                why = 'not a regular file' if os.path.islink(path) or not os.path.isfile(path) else holds_secret(path, values)
-                if why:
-                    left.append(f'{rel}: {why}')
-                    continue
-                shutil.copy2(path, os.path.join(dest, rel))
-                copied += 1
+                # A file gone or unreadable is never copied: it could not be checked for a secret.
+                try:
+                    listed.append(f'{rel} {os.lstat(path).st_size} {stamp(path)}')
+                    why = 'not a regular file' if os.path.islink(path) or not os.path.isfile(path) else holds_secret(path, values)
+                    if not why:
+                        shutil.copy2(path, os.path.join(dest, rel))
+                        copied += 1
+                        continue
+                except OSError as err:
+                    why = f'could not be read ({err.strerror})'
+                left.append(f'{rel}: {why}')
     with open(os.path.join(dest, 'FILES.txt'), 'w') as fh:
         fh.write('Every file and folder the proof left, with its size in bytes and when it last changed (UTC).\n' + '\n'.join(listed) + '\n')
     with open(os.path.join(dest, 'LEFT-OUT.txt'), 'w') as fh:
@@ -348,7 +361,10 @@ def run_proof(proof, name):
     except Exception as err:  # a proof that could not run is a failure of the suite, said with its cause
         check(f'{name}: the proof ran to its end', False, f'{type(err).__name__}: {err}')
     if unmeasured or len(CHECKS) - sum(CHECKS) > before:
-        keep_failed(name)
+        try:
+            keep_failed(name)
+        except Exception as err:  # the failure is already said above; keeping it must not end the run
+            say(f'  this failure could not be kept: {type(err).__name__}: {err}')
 
 
 def write_step(path, body='two\n'):

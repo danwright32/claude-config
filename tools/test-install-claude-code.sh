@@ -208,6 +208,14 @@ for want in 'pinned for pull requests, which the guard'"'"'s proofs also ran on:
 done
 [ -z "$miss" ] && check "#5079 the body names the pinned version the proofs also ran on, with their lines apart from the newest's" ok \
   || check "#5079 the body names the pinned version the proofs also ran on, with their lines apart from the newest's" "missing$miss in: $body"
+# Worded from which logs failed (#5079). The newest alone: pull requests are not affected.
+create="$(grep '^issue create' "$GH_LOG")"
+case "$create" in *"Mods fail their tests on the newest Claude Code, 2.1.340"*) ;; *) miss="$miss [title: $create]" ;; esac
+case "$body" in *"Pull requests are not affected"*) ;; *) miss="$miss [not affected]" ;; esac
+[ -z "$miss" ] && check "#5079 a night failing on the newest alone says pull requests are not affected" ok \
+  || check "#5079 a night failing on the newest alone says pull requests are not affected" "missing$miss in: $body"
+# A proof failing on the pinned version: pull requests that touch the guard are affected, said in the
+# title, the body and a later night's comment alike.
 cp "$LOGS/proofs.log" "$TMPROOT/proofs.log.kept"
 printf 'SUITE-RESULT passed=62 failed=0\n' > "$LOGS/proofs.log"
 printf 'FAIL: explain falls back: answered in that picker\nSUITE-RESULT passed=61 failed=1\n' > "$LOGS/proofs-pinned.log"
@@ -215,6 +223,29 @@ report RESULT=failure
 body="$(cat "$GH_LOG.body" 2>/dev/null)"
 case "$body" in *"Mods failing: bigger-is-better,"*"proofs-pinned: FAIL: explain falls back"*) check "#5079 a proof failing on the pinned version alone still names the guard" ok ;;
   *) check "#5079 a proof failing on the pinned version alone still names the guard" "body: $body" ;; esac
+create="$(grep '^issue create' "$GH_LOG")"; miss=""
+case "$create" in *"The guard's proofs fail on the pinned Claude Code, 2.1.335, which pull requests use"*) ;; *) miss="$miss [title: $create]" ;; esac
+case "$body" in *"so pull requests that touch the guard are affected"*) ;; *) miss="$miss [affected]" ;; esac
+case "$body" in *"Pull requests are not affected"*) miss="$miss [still says not affected]" ;; esac
+report RESULT=failure STUB_LIST_JSON='[{"number":12,"body":"<!-- mods-on-newest-claude-code -->"}]'
+grep -q '^issue comment 12 ' "$GH_LOG" || miss="$miss [no comment on the open issue: $(cat "$GH_LOG")]"
+case "$(cat "$GH_LOG.comment" 2>/dev/null)" in *"so pull requests that touch the guard are affected"*) ;; *) miss="$miss [comment: $(cat "$GH_LOG.comment" 2>/dev/null)]" ;; esac
+[ -z "$miss" ] && check "#5079 a proof failing on the pinned version says pull requests that touch the guard are affected, in the title, body and comment" ok \
+  || check "#5079 a proof failing on the pinned version says pull requests that touch the guard are affected, in the title, body and comment" "missing$miss in: $body"
+# The pinned install did not finish: the tests job writes the line the workflow check below holds it
+# to, and the report says the install is the cause, never that the proofs failed on it.
+rm -f "$LOGS/pinned-version"
+printf '%s\n' "FAIL: the guard's proofs ran on the pinned Claude Code (its install did not finish, so they did not run on it)" > "$LOGS/proofs-pinned.log"
+report RESULT=failure
+body="$(cat "$GH_LOG.body" 2>/dev/null)"; create="$(grep '^issue create' "$GH_LOG")"; miss=""
+case "$create" in *"The daily mods run could not install the pinned Claude Code"*) ;; *) miss="$miss [title: $create]" ;; esac
+for want in 'did not finish installing, so the guard'"'"'s proofs did not run on it' 'not recorded, so that install did not finish' \
+  'proofs-pinned: FAIL: the guard'"'"'s proofs ran on the pinned Claude Code (its install did not finish'; do
+  case "$body" in *"$want"*) ;; *) miss="$miss [$want]" ;; esac
+done
+case "$body" in *"Pull requests are not affected"*|*"touch the guard are affected"*) miss="$miss [worded as a proof failure]" ;; esac
+[ -z "$miss" ] && check "#5079 a pinned install that did not finish is named as the cause, in the title, body and lines" ok \
+  || check "#5079 a pinned install that did not finish is named as the cause, in the title, body and lines" "missing$miss in: $body"
 cp "$TMPROOT/proofs.log.kept" "$LOGS/proofs.log"; rm -f "$LOGS/pinned-version" "$LOGS/proofs-pinned.log"
 report RESULT=failure STUB_LIST_JSON='[{"number":9,"body":"x"},{"number":12,"body":"intro\n<!-- mods-on-newest-claude-code -->\nmore"}]'
 [ "$code" -eq 0 ] && grep -q '^issue comment 12 ' "$GH_LOG" && ! grep -q '^issue create' "$GH_LOG" \
@@ -388,6 +419,16 @@ grep -qE '^[[:space:]]*pinned_bin="\$\(bash tools/install-claude-code\.sh "\$RUN
   || check "#5079 the daily run also runs the guard's proofs on the pinned version, installed from the file with no --newest, into proofs-pinned.log" "not found in its tests job"
 case "$last_test" in *'[ "$pinned_rc" -eq 0 ]'*) check "#5079 and the step fails when the proofs on the pinned version did" ok ;;
   *) check "#5079 and the step fails when the proofs on the pinned version did" "the step's last line: $last_test" ;; esac
+# A pinned install that fails stops nothing else, and is never run as some other claude: with no
+# PINNED_CLAUDE the step writes the one line the report reads as that cause, and fails.
+pinned_step="$(awk '/^      - / { if (s ~ /claude-code-pinned/) printf "%s", s; s = "" } { s = s $0 "\n" } END { if (s ~ /claude-code-pinned/) printf "%s", s }' <<< "$dtests")"
+miss=""
+grep -qE '^        continue-on-error:[[:space:]]*true[[:space:]]*$' <<< "$pinned_step" || miss="$miss [the pinned install is not continue-on-error]"
+grep -qF 'if [ -n "${PINNED_CLAUDE:-}" ]; then' <<< "$dtests" || miss="$miss [the pinned proofs are not run only when PINNED_CLAUDE is set]"
+grep -qF "echo \"FAIL: the guard's proofs ran on the pinned Claude Code (its install did not finish, so they did not run on it)\" > \"\$RUNNER_TEMP/mods-logs/proofs-pinned.log\"; pinned_rc=1" <<< "$dtests" \
+  || miss="$miss [no line the report reads when the pinned install did not finish]"
+[ -z "$miss" ] && check "#5079 a pinned install that fails stops no other suite, and its proofs then fail saying the install did not finish" ok \
+  || check "#5079 a pinned install that fails stops no other suite, and its proofs then fail saying the install did not finish" "${miss# }"
 # A failing proof's whole session folder is kept for a week, and only on a failing run: the proofs
 # write it where BIB_PROOFS_KEEP_FAILED says, less any file holding a secret. The guard's records sit
 # in hidden folders, which the upload leaves out unless told otherwise.

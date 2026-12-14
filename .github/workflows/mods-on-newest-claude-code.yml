@@ -31,11 +31,15 @@ jobs:
   # Runs the newest release with no write access to anything: only the report job below may post.
   tests:
     runs-on: ubuntu-26.04
-    # Each suite bounds its own wall clock (payload/hooks/lib/suite-deadline.sh); this sits above
-    # all of them together, with the install, so a suite is always the one to say where it hung.
-    # Sixty five, not fifty: this workflow sets no deadline for the suite runner, so
-    # tests/test-claude-sync.sh (#210) holds each of its jobs above the runner's default of an hour.
-    timeout-minutes: 65
+    # Each suite bounds its own wall clock (payload/hooks/lib/suite-deadline.sh), 20 minutes each by
+    # default; this sits above all of them together, with both installs, so a suite is always the one
+    # to say where it hung. Six suite runs (the real tree's three parts, the load test, and the
+    # proofs on the newest and on the pinned version) make 120 minutes at most, and the two Claude
+    # Code installs and the compiler about two more. A night that hangs nowhere takes about 14
+    # minutes: 12 before the second proofs run (#5079), which takes about 97 seconds on the runner.
+    # Above an hour either way, as tests/test-claude-sync.sh (#210) holds each job of a workflow
+    # that sets no deadline for the suite runner.
+    timeout-minutes: 125
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -53,7 +57,10 @@ jobs:
       - name: Install the pinned Claude Code, for the guard's proofs beside the newest
         # The version the pull request checks pin (#5079). The proofs run on both in this one job, so a
         # night red on the newest and green on the pinned names the release, with the runner, the tree
-        # and the way they are run the same for both.
+        # and the way they are run the same for both. A failed install here stops no other suite: the
+        # step below then runs no proofs on the pinned version and fails them, saying the install did
+        # not finish, so the night is red and the report names that as the cause.
+        continue-on-error: true
         run: |
           pinned_bin="$(bash tools/install-claude-code.sh "$RUNNER_TEMP/claude-code-pinned")"
           "$pinned_bin" --version | awk '{ print $1 }' > "$RUNNER_TEMP/mods-logs/pinned-version"
@@ -87,7 +94,11 @@ jobs:
           bash tests/test-mods-real-tree-3.sh >> "$RUNNER_TEMP/mods-logs/test-mods.log" 2>&1; part3_rc=$?
           bash tests/test-mods-load-engine.sh > "$RUNNER_TEMP/mods-logs/load-engine.log" 2>&1; load_rc=$?
           BIB_PROOFS_ALWAYS=1 BIB_PROOFS_MUST_MEASURE=1 bash tests/test-bigger-is-better-proofs.sh > "$RUNNER_TEMP/mods-logs/proofs.log" 2>&1; proofs_rc=$?
-          BIB_PROOFS_ALWAYS=1 BIB_PROOFS_MUST_MEASURE=1 BIB_PROOFS_CLAUDE="$PINNED_CLAUDE" bash tests/test-bigger-is-better-proofs.sh > "$RUNNER_TEMP/mods-logs/proofs-pinned.log" 2>&1; pinned_rc=$?
+          if [ -n "${PINNED_CLAUDE:-}" ]; then
+            BIB_PROOFS_ALWAYS=1 BIB_PROOFS_MUST_MEASURE=1 BIB_PROOFS_CLAUDE="$PINNED_CLAUDE" bash tests/test-bigger-is-better-proofs.sh > "$RUNNER_TEMP/mods-logs/proofs-pinned.log" 2>&1; pinned_rc=$?
+          else
+            echo "FAIL: the guard's proofs ran on the pinned Claude Code (its install did not finish, so they did not run on it)" > "$RUNNER_TEMP/mods-logs/proofs-pinned.log"; pinned_rc=1
+          fi
           grep -E '^(FAIL: |SUITE-NOTE |SUITE-PART-UNMEASURED |SUITE-RESULT )' "$RUNNER_TEMP/mods-logs/test-mods.log" "$RUNNER_TEMP/mods-logs/load-engine.log" "$RUNNER_TEMP/mods-logs/proofs.log" "$RUNNER_TEMP/mods-logs/proofs-pinned.log"
           echo "the real tree's parts exited $mods_rc, $part2_rc and $part3_rc, test-mods-load-engine.sh exited $load_rc, test-bigger-is-better-proofs.sh exited $proofs_rc on the newest Claude Code ($(cat "$RUNNER_TEMP/mods-logs/version")) and $pinned_rc on the pinned one ($(cat "$RUNNER_TEMP/mods-logs/pinned-version"))"
           [ "$mods_rc" -eq 0 ] && [ "$part2_rc" -eq 0 ] && [ "$part3_rc" -eq 0 ] && [ "$load_rc" -eq 0 ] && [ "$proofs_rc" -eq 0 ] && [ "$pinned_rc" -eq 0 ]
