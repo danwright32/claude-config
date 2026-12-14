@@ -209,6 +209,23 @@ BAD = [
         "<https://example.com/time-off?request=501|Open Maya Ortiz's request for 9:00 AM to 5:00 PM ET, Nov 7>",
         "<https://example.com/time-off?request=502|Open the other request for more details>",
     ]), "link-label"),
+    # Dan, 14 Dec 2026: at most five per item links, and one general link for the listed things
+    # that have none of their own.
+    ("six per booking links", "alert", False, (), "\n".join(
+        ["*6 upcoming calls had their invites changed in the calendar*"]
+        + [DOT + f"Maya Ortiz, {n}:05 PM ET, Oct 19: the invite was deleted" for n in range(1, 6)]
+        + ["and 1 more"]
+        + [f"<https://example.com/bookings/10{n}|Open Maya Ortiz's booking at {n}:05 PM ET, Oct 19>" for n in range(1, 7)]
+        + ["<https://example.com/bookings|Look up bookings>"]
+    ), "link-items"),
+    ("per booking links for some of the list and none for the rest", "alert", False, (), "\n".join([
+        "*3 upcoming calls had their invites changed in the calendar*",
+        DOT + "Maya Ortiz, 4:05 PM ET, Oct 19: the invite was deleted",
+        DOT + "Sam Whitfield, 9:30 AM ET, Oct 20: the invite was deleted",
+        DOT + "Priya Nolan, 10:00 AM ET, Oct 20: the invite was declined",
+        "<https://example.com/bookings/1041|Open Maya Ortiz's booking at 4:05 PM ET, Oct 19>",
+        "<https://example.com/bookings/1042|Open Sam Whitfield's booking at 9:30 AM ET, Oct 20>",
+    ]), "link-items"),
     ("a bare address", "alert", False, (), alert(LEAD, "https://example.com/actions/runs/19234567890"), "bare-url"),
     ("a month written as digits", "alert", False, (), alert("*The sales report was not updated for 2026-10 and 2026-11*"), "time-format"),
     ("a UTC timestamp", "alert", False, (), alert(LEAD, "The last run recorded was 2026-11-12T12:04:00Z."), "time-format"),
@@ -767,6 +784,81 @@ class PerItemLinks(unittest.TestCase):
         self.assertIn("whether the first word is a verb", said)
 
 
+FULLEST = GOOD["an alert with five per booking links and a general one for the rest"][2].split("\n")
+GENERAL_LINK = FULLEST[-1]
+SIXTH_ITEM_LINK = "<https://example.com/bookings/1055|Open Sam Whitfield's booking at 3:00 PM ET, Oct 22>"
+
+
+def items_failed(lines):
+    return dict(check_alert.check("\n".join(lines), "alert")).get("link-items")
+
+
+class PerItemLinkBound(unittest.TestCase):
+    """Dan, 14 Dec 2026: an alert carries at most five per item links, and one general link closes
+    it whenever some listed thing has no link of its own (the list ran past five, or a thing had no
+    page). The label tells them apart: a per item link says who and when, a general one is the
+    short form."""
+
+    def test_five_per_item_links_and_one_general_link_for_the_rest_pass(self):
+        self.assertEqual(check_alert.check("\n".join(FULLEST), "alert"), [])
+
+    def test_a_sixth_per_item_link_fails_and_says_the_count_and_the_limit(self):
+        said = items_failed(FULLEST[:-1] + [SIXTH_ITEM_LINK, GENERAL_LINK])
+        self.assertIsNotNone(said)
+        self.assertTrue("6 per item links" in said and f"at most {check_alert.LIST_LIMIT}" in said, said)
+
+    def test_a_list_past_five_with_no_general_link_fails_and_says_how_many_have_none(self):
+        said = items_failed(FULLEST[:-1])
+        self.assertIsNotNone(said)
+        self.assertTrue("2 listed things" in said, said)
+
+    def test_a_general_link_before_the_per_item_links_does_not_count(self):
+        self.assertIsNotNone(items_failed(FULLEST[:7] + [GENERAL_LINK] + FULLEST[7:-1]))
+
+    def test_a_listed_thing_with_no_page_of_its_own_needs_the_general_link(self):
+        # Three listed, two linked: the third is covered only by a general link after them.
+        some = FULLEST[:4] + FULLEST[7:9]
+        self.assertIsNotNone(items_failed(some))
+        self.assertIsNone(items_failed(some + [GENERAL_LINK]))
+
+    def test_and_n_more_inside_a_line_counts_as_the_list_running_past(self):
+        lines = [
+            "*7 upcoming calls had their invites changed in the calendar*",
+            "Maya Ortiz, Sam Whitfield and 5 more.",
+            FULLEST[7], FULLEST[8],
+        ]
+        said = items_failed(lines)
+        self.assertIsNotNone(said)
+        self.assertTrue("5 listed things" in said, said)
+        self.assertIsNone(items_failed(lines + [GENERAL_LINK]))
+
+    def test_a_per_item_link_for_every_listed_thing_needs_no_general_link(self):
+        text = GOOD["an alert whose closing links each name whose request and its window"][2]
+        self.assertEqual(check_alert.check(text, "alert"), [])
+
+    def test_a_list_past_five_with_only_a_general_link_is_not_judged_by_this_rule(self):
+        self.assertIsNone(items_failed(FULLEST[:7] + [GENERAL_LINK]))
+
+    def test_the_example_the_failure_shows_is_a_label_the_checker_passes(self):
+        # A rule is copied through its worked example (L562).
+        for lines in (FULLEST[:-1], FULLEST[:-1] + [SIXTH_ITEM_LINK, GENERAL_LINK]):
+            said = items_failed(lines) or ""
+            shown = re.findall(r'such as "([^"]+)"', said)
+            self.assertEqual(len(shown), 1, said)
+            self.assertEqual(check_alert.check(closing(shown[0]), "alert"), [])
+
+    def test_a_when_that_could_not_be_read_still_fails_the_label(self):
+        # Dan, 14 Dec 2026: a builder's fallback words say who and not when, so they keep failing.
+        for label in (
+            "Open Maya Ortiz's request for an unreadable window",
+            "Open the request for an unreadable window",
+            "Open Maya Ortiz's booking at an unreadable time",
+            "Open the booking at an unreadable time",
+        ):
+            with self.subTest(label=label):
+                self.assertIn("link-label", rules_failed(closing(label), "alert"))
+
+
 def skill_text():
     path = os.path.join(SKILL_DIR, "SKILL.md")
     with open(path, encoding="utf-8") as handle:
@@ -854,6 +946,11 @@ class TheSkill(unittest.TestCase):
         per_item = re.compile(r"^<https://[^|>]+\|[A-Z][a-z]+ [^>]*'s [^>]*\d{1,2}:\d{2} (?:AM|PM) ET[^>]*>$", re.M)
         shown = [heading for heading, text in skill_examples(self.skill) if len(per_item.findall(text)) >= 2]
         self.assertEqual(len(shown), 1, shown)
+
+    def test_it_states_the_bound_on_per_item_links(self):
+        flat = " ".join(self.skill.split())
+        for words in (f"at most {check_alert.LIST_LIMIT} of these links", "one general link", "14 Dec 2026"):
+            self.assertTrue(words in flat, f'the skill does not say "{words}"')
 
     def test_every_label_it_names_as_vague_fails_the_checker(self):
         flat = " ".join(self.skill.split())

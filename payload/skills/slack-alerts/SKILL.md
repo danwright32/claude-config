@@ -58,6 +58,12 @@ again, the retry schedule, the runbook) already has a home in the code and the r
   booking and update the standard". A label that names nothing (`Click here`, `Read more`, a bare
   id, an address) fails in either form. The checker reads the form only: that the first word is a
   verb, and that the name and the time are the listed thing's own, are yours to judge.
+- An alert carries at most 5 of these links, one for each of the first 5 listed things. When any
+  listed thing has no link of its own (the list ends `and N more`, or a thing has no page), one
+  general link in the short form closes the message after them, such as `Look up bookings`, so
+  none is dropped silently. Dan decided this on 14 Dec 2026. The checker tells the two apart by
+  the label's form, and fails a sixth link that says who and when, or such links with a listed
+  thing left over and no general link after them.
 - A request carries buttons when pressing one does the thing (Approve, Decline).
 - A thread reply exists to add a diagnosis the message lacks, in projects that opted in.
 
