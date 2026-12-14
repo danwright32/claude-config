@@ -233,10 +233,17 @@ def let_go(path, ident, fd, link):
         os.close(fd)
 
 
+def record_bytes(owner, limit, paths, log):
+    """The list a keeper writes into its lock. A path that is not UTF-8 reaches Python holding a lone
+    surrogate, and has to come back as the same path for the sweep to act on the pipe made."""
+    return json.dumps({'owner': owner, 'limit': limit, 'began': time.time(), 'paths': paths,
+                       'log': log}).encode('utf-8', 'surrogatepass')
+
+
 def read_record(fd):
     """The list a keeper wrote into its lock, or None where it cannot be read as one."""
     try:
-        record = json.loads(os.read(fd, 1 << 20).decode('utf-8'))
+        record = json.loads(os.read(fd, 1 << 20).decode('utf-8', 'surrogatepass'))
         if (isinstance(record['owner'], int) and record['owner'] > 1
                 and isinstance(record['limit'], int) and record['limit'] > 0
                 and isinstance(record['began'], (int, float))
@@ -325,10 +332,9 @@ def second_names(kept, limit, owner):
             # that took it first holds it only to find it is not stale.
             fd = os.open(starting, os.O_RDWR | os.O_CREAT | os.O_EXCL | getattr(os, 'O_EXLOCK', 0), 0o600)
             fcntl.flock(fd, fcntl.LOCK_EX)
-            write_all(fd, json.dumps({'owner': owner, 'limit': limit, 'began': time.time(),
-                                      # Whole paths: a sweep runs in another folder.
-                                      'paths': [os.path.abspath(entry[0]) for entry in kept],
-                                      'log': os.environ.get('FIFO_GATE_LOG') or None}).encode('utf-8'))
+            # Whole paths: a sweep runs in another folder.
+            write_all(fd, record_bytes(owner, limit, [os.path.abspath(entry[0]) for entry in kept],
+                                       os.environ.get('FIFO_GATE_LOG') or None))
             os.rename(starting, final)
             lock = (fd, final)
         except OSError:

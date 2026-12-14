@@ -490,16 +490,40 @@ FIFO_GATE_KEEPER_DIR="$WORKDIR/plain-file" HANG_S=1 fifo_gate_make --unheld "$WO
 check_eq "#5053 a keeper folder that cannot be used makes no pipe fail, and is logged as unlinkable" "0|yes" \
   "$rc|$(grep -q "$(printf '\tunlinkable\t%s' "$WORKDIR/u.nofolder")" "$WORKDIR/unlinkable.log" 2>/dev/null && echo yes || echo no)"
 unset FIFO_GATE_LOG
+# A path is bytes, and one that is not UTF-8 reaches the keeper as a string holding a lone
+# surrogate. The lock carries it as written and gives it back the same, so a sweep acts on the
+# pipe that was made.
+roundtrip="$(python3 -I -c 'import os, runpy, sys, tempfile
+keeper = runpy.run_path(sys.argv[1])
+path = "/a/b\udcff/u.pipe"
+fd, name = tempfile.mkstemp(dir=sys.argv[2])
+keeper["write_all"](fd, keeper["record_bytes"](4242, 5, [path], "/a/log\udcfe"))
+os.lseek(fd, 0, 0)
+record = keeper["read_record"](fd)
+print("same" if record and record["paths"] == [path] and record["log"] == "/a/log\udcfe" else "changed: %r" % (record,))' \
+  "$DIR/lib/fifo-gate-keeper.py" "$WORKDIR" 2>&1)"
+check_eq "#5053 a path holding a byte that is not UTF-8 comes back from the lock as it went in" "same" "$roundtrip"
 # With no folder named, the second name is kept in this user's own temp folder, whatever TMPDIR
 # says, so a suite that points TMPDIR into a folder it removes does not remove that name with it.
+# Where the system names no such folder, the keeper's own lookup falls back to the temp folder
+# TMPDIR names, and the removal takes the second name with it.
 mkdir -p "$WORKDIR/own-tmp"
-( unset FIFO_GATE_KEEPER_DIR; TMPDIR="$WORKDIR/own-tmp" HANG_S=60 fifo_gate_make --unheld "$WORKDIR/own-tmp/u.tmpdir" )
-waiter r "$WORKDIR/own-tmp/u.tmpdir" "$WORKDIR/u.tmpdir.said" 2>/dev/null &
-oreader=$!
-in_open "$oreader" "$WORKDIR/u.tmpdir.said"
-rm -rf "$WORKDIR/own-tmp"
-HANG_S=20 fifo_gate_reap "$oreader" "a reader at an unheld pipe in a removed TMPDIR" 2>/dev/null; rc=$?
-check_eq "#5053 a wait at a pipe removed with the folder TMPDIR named is let go" "0|the reader ended 0" "$rc|$(cat "$WORKDIR/u.tmpdir.said" 2>/dev/null)"
+own_folder="$(unset FIFO_GATE_KEEPER_DIR; TMPDIR="$WORKDIR/own-tmp" python3 -I -c 'import runpy, sys
+print(runpy.run_path(sys.argv[1])["keeper_folder"]())' "$DIR/lib/fifo-gate-keeper.py" 2>/dev/null)"
+case "$own_folder" in
+  "")
+    check_eq "#5053 the keeper names the folder it keeps second names in" "a folder" "nothing" ;;
+  "$WORKDIR/own-tmp"/*)
+    echo "SUITE-PART-UNMEASURED a wait at a pipe removed with the folder TMPDIR named, because this system names no user temp folder (os.confstr 65537 gives none), so the keeper's folder follows TMPDIR: $own_folder" ;;
+  *)
+    ( unset FIFO_GATE_KEEPER_DIR; TMPDIR="$WORKDIR/own-tmp" HANG_S=60 fifo_gate_make --unheld "$WORKDIR/own-tmp/u.tmpdir" )
+    waiter r "$WORKDIR/own-tmp/u.tmpdir" "$WORKDIR/u.tmpdir.said" 2>/dev/null &
+    oreader=$!
+    in_open "$oreader" "$WORKDIR/u.tmpdir.said"
+    rm -rf "$WORKDIR/own-tmp"
+    HANG_S=20 fifo_gate_reap "$oreader" "a reader at an unheld pipe in a removed TMPDIR" 2>/dev/null; rc=$?
+    check_eq "#5053 a wait at a pipe removed with the folder TMPDIR named is let go" "0|the reader ended 0" "$rc|$(cat "$WORKDIR/u.tmpdir.said" 2>/dev/null)" ;;
+esac
 # The pipes made only to sweep were made with a log in WORKDIR, and a keeper writes its last line
 # when its pipe goes: ended now, none can write one into WORKDIR while the exit trap removes it.
 rm -f "$WORKDIR/after.kill" "$WORKDIR/after.kill.2" "$WORKDIR/after.relative"
