@@ -568,7 +568,27 @@ check "#4772 a real head that stood on the ahead run is a hit, its net the real 
 check_eq "#4772 the calls an answer counts include the ones pricing its runs made" "calls=$(wc -l < "$FX/gh-calls" | tr -d ' ')" "${out##* }"
 check_eq "#4772 the outcome and both prices are in the ledger" "hit 10 2" "$(entry "$H" | jq -r '"\(.consumer.outcome) \(.cost.ahead) \(.cost.consumer)"')"
 upd_world; put GET "repos/$R/actions/jobs/701/logs" "ran every suite"
-check "#4772 a matching tree that ran in full is said as such" "after-update: full-despite-match run=501 net=10.00" "$(after)"
+check "#4772 a matching tree that ran in full is said as such" "after-update: full-despite-match run=501 net=10.00 calls=" "$(after)"
+# OBSERVE MODE (#5126): a repository whose reuse switch is off runs every job, and its decide job
+# says which run its jobs would have stood on. The sentence is the one a work repository's decide
+# job printed, a line of its log with GitHub's time before it, the tree, repository, run and
+# commit put in. observe_log <the run it names> [what stands between its two halves]
+observe_log(){
+  printf '2033-05-18T03:01:00.0000000Z Checking\n2033-05-18T03:01:01.0000000Z Reuse is switched off (REUSE_SKIPS in ci.yml), so every job runs. With it on, these jobs would not run: static-checks, node-tests, vitest, build.%sTree %s already passed in run https://github.com/%s/actions/runs/%s on commit %s.\n2033-05-18T03:01:02.0000000Z Done\n' "${2:- }" "$TREE_A" "$R" "$1" "$M"
+}
+upd_world; put GET "repos/$R/actions/jobs/701/logs" "$(observe_log 501)"
+out="$(after)"
+check "#5126 a matching tree that ran in full with reuse off, naming the ahead run as the one it would have stood on, is an observed match, priced as a run in full" "after-update: observed-match run=501 net=10.00 reuse=off calls=" "$out"
+check_eq "#5126 the outcome, that reuse is off and both prices are in the ledger" "observed-match off 10 2" "$(entry "$H" | jq -r '"\(.consumer.outcome) \(.consumer.reuse) \(.cost.ahead) \(.cost.consumer)"')"
+check "#5126 asked again for that head, it answers the same from the ledger" "after-update: observed-match run=501 net=10.00 reuse=off calls=" "$(after)"
+upd_world; put GET "repos/$R/actions/jobs/701/logs" "$(observe_log 999)"
+check "#5126 an observe mode log naming another run than the ahead run is still a run in full despite the match" "after-update: full-despite-match run=501 net=10.00 reuse=off calls=" "$(after)"
+upd_world; put GET "repos/$R/actions/jobs/701/logs" "2033-05-18T03:01:01.0000000Z Reuse is switched off (REUSE_SKIPS in ci.yml), so every job runs. With it on, every job would still run: the reuse proof decided run."
+check "#5126 and so is one naming no run, which still says reuse is off" "after-update: full-despite-match run=501 net=10.00 reuse=off calls=" "$(after)"
+upd_world; put GET "repos/$R/actions/jobs/701/logs" "$(observe_log 501 $'\n2033-05-18T03:01:01.5000000Z ')"
+check "#5126 a run named on another line of the log than the sentence is not the run it would have stood on" "after-update: full-despite-match run=501 net=10.00 reuse=off calls=" "$(after)"
+upd_world
+check_not "#5126 a hit says nothing of reuse being off" "reuse=" "$(after)"
 upd_world; put GET "repos/$R/git/commits/$NH" "{\"tree\":{\"sha\":\"$TREE_B\"}}"
 check "#4772 a real tree unlike the ahead tree is a miss" "after-update: miss-tree run=501" "$(after)"
 upd_world; run_is 501 completed failure "$M"; put GET "repos/$R/actions/runs/501/jobs?per_page=100" '{"jobs":[]}'
