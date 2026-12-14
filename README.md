@@ -5370,7 +5370,8 @@ python3 missing, GitHub not answering after the usual tries) passes, since
 the override is the stated remedy for a pull request GitHub will not answer about, and the gate
 says beside the merge each rule that could not be checked: the one about `merge-line/`, the up to
 date rule and the commit pin, each of those two left out where its own word is in the command,
-and the merge tool's rule where it could not be asked. In a checkout that rule reads only the
+the merge tool's rule where it could not be asked, and the merge line's rule where it could not be
+asked, left out where `SKIP_MERGE_LINE=1` is in the command. In a checkout the merge tool's rule reads only the
 folder and who is calling, so it is asked before any such pass and the override alone does not
 lift it there; it stays among the unknown for a repository named with `--repo`, whose tool is read
 from GitHub, and where python3 is missing and the folder carries no tool, since nothing then read

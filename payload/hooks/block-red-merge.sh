@@ -99,8 +99,10 @@ mfw_may_merge "$payload" || exit 0
 # its pull request, and then no rule that reads the pull request was checked: the one about
 # merge-line/, which no word lifts, and the up to date rule and the commit pin, which the override
 # does not lift. A pass that said nothing would read as a pass that had checked them. A rule whose
-# own word is in the command was not due, so it is left out. The merge tool's rule is named only
-# where it had not been asked yet (tool_rule_asked says once it has).
+# own word is in the command was not due, so it is left out. The merge tool's rule and the merge
+# line's rule are each named only where it had not been asked yet (tool_rule_asked and
+# line_rule_asked say once it has), and the merge line's is left out where SKIP_MERGE_LINE=1 is in
+# the command.
 #
 # Defined before the first library that can fail to load, because the override lets a command
 # through there too, and no pass of a command that would have been refused is a silent one. Where
@@ -343,9 +345,10 @@ local_tool_rule() {  # $1 = why nothing read whether the merge names another rep
 # The helper's own call is told by the processes it came through (mc_helper_caller), never by a word
 # or a variable: the helper asks this gate itself, and its gh pr merge reaches it again through the
 # guard on gh. The line's folder and the helper's file are named by a variable only under
-# HOOK_TESTS_RUNNING=1, so neither can be pointed away by one. What they are read from is still this
-# user's own: a different HOME, or the line's OFF file, changes the answer, as either changes what
-# the line itself does.
+# HOOK_TESTS_RUNNING=1, so a variable alone cannot point either away; a program that also sets the
+# marker in the environment of its gh call can, until the guard takes the marker out (#5108). What
+# they are read from is still this user's own: a different HOME, or the line's OFF file, changes the
+# answer, as either changes what the line itself does.
 #
 # Refused through refuse(), which ALLOW_RED_MERGE=1 does nothing with: the line's own word lifts it
 # and no other word does (lib/merge-overrides.tsv).
