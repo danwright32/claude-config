@@ -58,15 +58,21 @@ line_has(){   # $1 = output  $2.. = fixed strings
   [ -n "$cur" ]
 }
 
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/watch-timer.XXXXXX")" || exit 1
-WORK="$(cd "$WORK" && pwd -P)" || exit 1
+# A setup step that fails stops the suite before any fixture exists, and says so as a failure.
+w_setup_refused(){   # $1 = what could not be done
+  echo "FAIL: $(basename "$0"): $1, so the suite cannot stand inside a fixture of its own. Refusing to run."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/watch-timer.XXXXXX")" || w_setup_refused "no throwaway folder could be made under ${TMPDIR:-/tmp}"
+WORK="$(cd "$WORK" && pwd -P)" || w_setup_refused "the throwaway folder $WORK could not be entered"
 HOLDER_PID=""
 trap '[ -n "$HOLDER_PID" ] && kill "$HOLDER_PID" 2>/dev/null; rm -rf "$WORK"' EXIT
 # Every git command here names its fixture repository. One run in a folder under WORK that is no
 # repository stops at WORK rather than walking up into whatever checkout holds it. git walks up
 # past a ceiling started from the ceiling itself, so the suite stands in a folder below it.
 export GIT_CEILING_DIRECTORIES="$WORK"
-mkdir -p "$WORK/cwd" && cd "$WORK/cwd" || exit 1
+mkdir -p "$WORK/cwd" && cd "$WORK/cwd" || w_setup_refused "the folder $WORK/cwd it stands in could not be made or entered"
 
 export SYNC_SCRATCH_ROOT="$WORK/scratch-root"; mkdir -p "$SYNC_SCRATCH_ROOT"
 export SYNC_MANAGED_SETTINGS="$WORK/managed-settings.json"
@@ -291,10 +297,10 @@ check "status does not offer a passed commit under a failed head as one the watc
   "! printf '%s\n' \"\$s3\" | grep -q 'newest tested commit'" "$s3"
 
 # ---- 8. a clone left on no branch by an unfinished rebase: the timer wake concludes or reports it ----
-# A rebase a run never finished leaves the clone on no branch. A timer wake used to record that it
-# could not read a branch and stop there, so with nothing edited on this Mac the clone sat on no
-# branch and took in nothing (#5043). The wake now runs the locked tick, and recover_unfinished_rebase
-# concludes a rebase with nothing outstanding, or refuses, naming the path, on a real conflict.
+# A rebase a run never finished leaves the clone on no branch, where it takes nothing in (#5043).
+# A timer wake on it runs the locked tick, whose recover_unfinished_rebase concludes a rebase with
+# nothing outstanding, or refuses, naming the path, on a real conflict. A conclusion that failed,
+# and a person's own rebase, are said once and left; so is a conflict after its first report.
 # Mac B commits its own line to a file outside the payload, main changes the same line, and Mac B's
 # rebase onto main stops on it. Prints the new head of main.
 w_midrebase(){   # $1 = resolve|leave  $2 = a word for this round

@@ -4466,9 +4466,9 @@ output. These choices were made by the session that built it, not by Dan, and ar
 - **Silence on a wake that finds nothing, and a record.** `.watch-idle` holds what the last wake
   found, which status reads; a line in the log every ten minutes saying nothing happened would bury
   the lines that matter. A wake that ticks logs why.
-- **A clone on no branch is ticked, not skipped (#5043).** The wake used to record that it could
-  not read a branch and stop, and recovery of an unfinished rebase runs only under the lock, so a
-  Mac with nothing edited sat on no branch and took nothing in. Mid rebase, the wake runs the tick
+- **A clone on no branch is ticked, not skipped (#5043).** A clone on no branch takes nothing in,
+  and recovery of an unfinished rebase runs only under the lock, so a wake that only recorded the
+  state would leave a Mac with nothing edited stuck there. Mid rebase, the wake runs the tick
   and the lock's own recovery concludes or refuses it; with no rebase it only says so, because a run
   that commits on no branch leaves that commit behind, and the line names the branch to go back to.
   A conflict, or no rebase, is said once for each commit the clone sits on in that state, so a clone
