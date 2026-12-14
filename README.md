@@ -4406,6 +4406,13 @@ ways of typing a brace; four places on the line), every setting the names readin
 a record that holds it in the reading every gate is answered with. The reader is loaded twice
 in one python, so the table takes seconds, and a line of it that asks about no setting fails.
 
+The reader suite's rows on the program's place (claude-config#4873) ask for it the way the merge
+gates do: `lib/merge-target.sh` loaded, the line read by `ps__read`, the place taken from
+`PS__R_AT`. One of those rows called the reader itself, got the names reading while the gates
+were answered with the other, and so held a reading no gate used. test-merge-target.sh asks the
+consumer in turn: each line the reader gives no place for (settings alone, a `(` or a `{` glued
+to the name, a `{` alone behind a setting) goes through `mt_repo_flag` and `mt_api_merge_untold`.
+
 The command as typed is read for what the line hands it as well (a here string, a heredoc, a
 pipe, a file), as every other record is, among the commands the line would hold had no brace cut
 it: `{ bash -s { <<< 'echo hi'; }` hands `echo hi` to that shell, and the line is read in full.

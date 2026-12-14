@@ -59,18 +59,29 @@ check_eq "exec in front" "gh|issue|create|" "$(reading 'exec gh issue create')"
 # the program's place by the reading. One that looked for the program's name among the words took
 # an option's value or a folder of that name for it, and is the hand written reading the scan at
 # the end of this suite refuses.
+#
+# The place is asked for the way the merge gates ask (claude-config#4597): lib/merge-target.sh
+# loaded, the line read by ps__read, and each record's place and words taken from PS__R_AT and
+# ps__words_at, which is what the one consumer of the place reads (mt__env_repo_front). Asked by
+# a call of the reader written here, a row held one reading of a line while the gates were
+# answered with another. test-merge-target.sh asks that consumer about each line given no place.
 place(){ # place <command>: for each record, the place of its own name among its words and the word there
-  printf '%s' "$1" | python3 -B "$SW" read | python3 -c '
-import sys
-out = []
-for r in sys.stdin.read().split("\x1e"):
-    if not r.strip("\n"):
-        continue
-    f = r.split("\x1c")
-    at = f[9].rstrip("\n") if len(f) > 9 else "absent"
-    words = f[2].split("\x1f")
-    out.append(at + ":" + (words[int(at)] if at.isdigit() and int(at) < len(words) else "-"))
-print(" ; ".join(out))'
+  (
+    # The library is written for a gate's shell, which does not refuse an unset name.
+    set +u
+    . "$DIR/lib/merge-target.sh" || { printf 'merge-target.sh did not load'; exit 0; }
+    ps__read "$1"; rc=$?
+    if [ "$rc" -ne 0 ] && [ "$rc" -ne 3 ]; then printf 'not read: %s' "$rc"; exit 0; fi
+    i="${PS__M_FIRST[$PS__HIT]}"; end=$((i + PS__M_COUNT[PS__HIT])); out=""
+    while [ "$i" -lt "$end" ]; do
+      at="${PS__R_AT[$i]-absent}"; word="-"
+      ps__words_at "$i"
+      case "$at" in ""|*[!0-9]*) ;; *) [ "$at" -ge "${#PS__W[@]}" ] || word="${PS__W[$at]}" ;; esac
+      out="$out${out:+ ; }$at:$word"
+      i=$((i + 1))
+    done
+    printf '%s' "$out"
+  ) </dev/null
 }
 check_eq "#4873 the program's place with nothing in front of it" "0:gh" "$(place 'gh pr merge 7')"
 check_eq "#4873 past the settings in front" "2:gh" "$(place 'A=1 GH_REPO=o/x gh pr merge 7')"

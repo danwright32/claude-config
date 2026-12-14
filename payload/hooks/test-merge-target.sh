@@ -853,6 +853,51 @@ done
 eq "$(mt_repo_flag "{ GH_REPO=acme/widget $MERGE 7; }")" "acme/widget" "#4597 control: GH_REPO inside a group opened in front of it is still read"
 if mt_api_merge_untold "NOTE=1 { $MERGE 7 }"; then fail "#4597 control: a merge behind a brace behind a setting that is not GH_REPO was refused: $MT_API_WHY"; else pass; fi
 eq "$(mt_pr_number "NOTE=1 { $MERGE 7 }")" "7" "#4597 control: and it still names its pull request"
+# THE LINES THE READER GIVES NO PLACE FOR, ASKED OF THE GATES (#4873, #4597). test-gh-reader.sh
+# holds the reader to giving no place for a command of settings alone and for a name with a ( or
+# a { glued to it, and asks as the gates do. Here each of those lines is asked of the reading the
+# gates hold and of the two functions a merge gate calls, so a row there and the consumer of the
+# place here cannot come to read one line in two ways. merge_record gives, for the record that
+# runs the merge, its place and its settings as that reading holds them.
+merge_record() {  # $1 = command ; prints <place>|<settings>, or "no merge"
+  local i end rc=0
+  ps__read "$1" || rc=$?
+  if [ "$rc" -ne 0 ] && [ "$rc" -ne 3 ]; then printf 'not read: %s' "$rc"; return 0; fi
+  i="${PS__M_FIRST[$PS__HIT]}"; end=$((i + PS__M_COUNT[PS__HIT]))
+  while [ "$i" -lt "$end" ]; do
+    if ps_runs_at gh "$i" pr merge; then printf '%s|%s' "${PS__R_AT[$i]-absent}" "${PS__R_ASSIGNS[$i]-}"; return 0; fi
+    i=$((i + 1))
+  done
+  printf 'no merge'
+}
+# Settings alone: no merge, so nothing to judge and nothing to refuse.
+eq "$(merge_record "GH_REPO=acme/widget")" "no merge" "#4873 a command of settings alone holds no merge in the reading the gates hold"
+if mt_runs_merge "GH_REPO=acme/widget" </dev/null; then fail "#4873 a command of settings alone was read as a merge"; else pass; fi
+eq "$(mt_repo_flag "GH_REPO=acme/widget")" "" "#4873 a command of settings alone names no repository"
+if mt_api_merge_untold "GH_REPO=acme/widget"; then fail "#4873 a command of settings alone was refused as a merge: $MT_API_WHY"; else pass; fi
+# A { glued to the name: one record, the setting on it and no place, so its GH_REPO is refused as
+# one that could not be read. With a setting that is not GH_REPO the merge is the folder's.
+eq "$(merge_record "GH_REPO=acme/widget {$MERGE 7")" "|GH_REPO=acme/widget" "#4597 a merge with a { glued to it keeps the setting in front of it and has no place"
+if mt_api_merge_untold "GH_REPO=acme/widget {$MERGE 7"; then
+  case "$MT_API_WHY" in *"could not be read"*"--repo"*) pass ;; *) fail "#4597 the refusal of GH_REPO in front of a { glued to the merge does not say it could not be read: $MT_API_WHY" ;; esac
+else fail "#4597 a merge with GH_REPO in front of a { glued to it was judged"; fi
+eq "$(mt_repo_flag "GH_REPO=acme/widget {$MERGE 7")" "" "#4597 and names no repository a gate could ask about"
+eq "$(merge_record "A=1 {$MERGE 7")" "|A=1" "#4873 the reader suite's own line: one record, its setting on it, no place"
+if mt_runs_merge "A=1 {$MERGE 7" </dev/null; then pass; else fail "#4873 a merge with a { glued to it behind a setting was read as no merge"; fi
+if mt_api_merge_untold "A=1 {$MERGE 7"; then fail "#4873 a merge with a { glued to it behind a setting that is not GH_REPO was refused: $MT_API_WHY"; else pass; fi
+eq "$(mt_repo_flag "A=1 {$MERGE 7")" "" "#4873 and it names no repository, so it is judged as the folder's"
+eq "$(mt_pr_number "A=1 {$MERGE 7")" "7" "#4873 and names its pull request"
+# A ( glued to the name: one record, the setting on it and no place. bash, zsh and dash each
+# refuse such a line as a syntax error, so no merge runs from it. The gates read the merge inside
+# the parentheses and judge it as the folder's, and never take GH_REPO for its repository.
+eq "$(merge_record "A=1 ($MERGE 7)")" "|A=1" "#4873 the reader suite's own line with a ( glued to the name: one record, its setting on it, no place"
+eq "$(merge_record "GH_REPO=acme/widget ($MERGE 7)")" "|GH_REPO=acme/widget" "#4873 and the same with GH_REPO as the setting"
+for c in "A=1 ($MERGE 7)" "GH_REPO=acme/widget ($MERGE 7)"; do
+  if mt_runs_merge "$c" </dev/null; then pass; else fail "#4873 a merge with a ( glued to it behind a setting was read as no merge [$c]"; fi
+  eq "$(mt_repo_flag "$c")" "" "#4873 a setting in front of a ( glued to the merge is never taken for its repository [$c]"
+  eq "$(mt_pr_number "$c")" "7" "#4873 and the merge names its pull request [$c]"
+done
+if mt_api_merge_untold "A=1 ($MERGE 7)"; then fail "#4873 a merge with a ( glued to it behind a setting that is not GH_REPO was refused: $MT_API_WHY"; else pass; fi
 # The place is kept with each record of a reading, for a command read within its line and for the
 # same command read on its own, which is answered from the reading already held.
 ps__read "cd /tmp && GH_REPO=acme/widget env -u A gh pr merge 7"
