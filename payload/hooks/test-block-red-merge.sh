@@ -254,7 +254,9 @@ dir=$(make_repo without-tool "$RED")
 for named in "bash -c '{gh,pr} merge 7 --squash'" "command {gh,pr} merge 7 --squash" "noglob {gh,pr,merge} 7 --squash" \
              "{gh,pr} merge 7 --squash" "env GH_TOKEN=x {gh,pr} merge 7 --squash" "if true; then command {gh,pr} merge 7; fi" \
              "{command,-p} {gh,pr} merge 7 --squash" "command {-p,gh} pr merge 7 --squash" "env {-i,gh} pr merge 7 --squash" \
-             "find . -maxdepth 0 -exec {gh,pr} merge 7 --squash \\;" "script -q /dev/null {gh,pr} merge 7 --squash"; do
+             "find . -maxdepth 0 -exec {gh,pr} merge 7 --squash \\;" "script -q /dev/null {gh,pr} merge 7 --squash" \
+             "find . -maxdepth 0 -exec {command,-p} {gh,pr} merge 7 --squash \\;" "find . -maxdepth 0 -exec {nohup,nice} {gh,pr} merge 7 --squash \\;" \
+             "script -q /dev/null {command,-p} {gh,pr} merge 7 --squash"; do
   out=$(run_hook "$dir" "$named")
   if denied "$out" && says "$out" "not green"; then pass; else
     fail "#5128 a red pull request was allowed to merge behind a name in braces: $named: $out"

@@ -178,6 +178,10 @@ agent_refused "#5128 push --force where the braces make a runner's options and t
 agent_refused "#5128 push --force where the braces make an option of command and the program" 'command {-p,git} push --force origin main'
 agent_refused "#5128 push --force behind a name in braces that find -exec runs" 'find . -maxdepth 0 -exec {git,push} --force origin main \;'
 agent_refused "#5128 push --force behind a name in braces that script runs" 'script -q /dev/null {git,push} --force origin main'
+agent_refused "#5128 push --force behind two words in braces that find -exec runs" 'find . -maxdepth 0 -exec {env,-i} {git,push} --force origin main \;'
+agent_refused "#5128 push --force typed plain behind two runners in braces that find -exec runs" 'find . -maxdepth 0 -exec {nohup,nice} {nohup,nice} git push --force origin main \;'
+agent_refused "#5128 push --force behind a runner with its options in braces that find -exec runs" 'find . -maxdepth 0 -exec {nice,-n,5} {git,push} --force origin main \;'
+agent_refused "#5128 push --force behind two words in braces that script runs" 'script -q /dev/null {nice,-n,5} {git,push} --force origin main'
 
 # ---------------------------------------------------------------------------------------------
 echo "a subagent's plain commit and push go through, and so does a mention of the flags"
@@ -190,6 +194,7 @@ agent_allowed "#5128 control: quoted braces name no git" "bash -c \"'{git,push}'
 agent_allowed "#5128 control: a plain push behind a runner the braces make" '{command,-p} {git,push} origin feature'
 agent_allowed "#5128 control: a plain push where the braces make a runner's options and the program" 'nice {-n,5,git} push origin feature'
 agent_allowed "#5128 control: a plain push behind a name in braces that find -exec runs" 'find . -maxdepth 0 -exec {git,push} origin feature \;'
+agent_allowed "#5128 control: a plain push behind two words in braces that find -exec runs" 'find . -maxdepth 0 -exec {env,-i} {git,push} origin feature \;'
 agent_allowed "push -u" 'git push -u origin feature'
 agent_allowed "push of a branch whose name holds f" 'git push origin fix-force-flag'
 agent_allowed "a message naming --amend is not an amend" 'git commit -m "refuse --amend from agents"'

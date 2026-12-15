@@ -3040,11 +3040,11 @@ def rejoin(words):
     """One command's words as a caller split them, written back as the shell would read the same
     words, or "" for none. A subshell or group opener glued to the first is the crude cut's and is
     dropped, but for the brace of a first word that is a brace expansion. The word read as the
-    command's name is written with its braces bare where a shell may expand them, so the reading
-    sees them (claude-config#5128). An assignment keeps its name outside the quotes, `NAME='a b'`,
-    so command_rest still reads it as one: quoted whole, as shlex.join quotes it,
-    `env GH_TOKEN="a b" gh issue create` read as a command named GH_TOKEN=a b (the lessons review
-    of #1188)."""
+    command's name is written with its braces bare where a shell may expand them, and then so is
+    each word behind it that holds such braces, so the reading sees them (claude-config#5128). An
+    assignment keeps its name outside the quotes, `NAME='a b'`, so command_rest still reads it as
+    one: quoted whole, as shlex.join quotes it, `env GH_TOKEN="a b" gh issue create` read as a
+    command named GH_TOKEN=a b (the lessons review of #1188)."""
     if not words:
         return ""
     first = words[0].lstrip("({")
@@ -3086,6 +3086,14 @@ def rejoin(words):
             # {gh,pr} that no gate asked about (claude-config#5128). Whether the braces were
             # quoted as written is not in the words, so they are read as the shell may.
             bare = _brace_bare(words[k])
+            if bare == pieces[k]:
+                # What the braces of the name make can be a runner, and the program is then a
+                # later word, which the shell expands the same (`{env,-i} {gh,pr} merge 7`).
+                # Which word that is cannot be told here, so each later word in braces is
+                # written bare for the reading to expand or mark.
+                pieces[k + 1:] = [_brace_bare(w) if not isinstance(w, Redirection) and _may_expand(w) else p
+                                  for w, p in zip(words[k + 1:], pieces[k + 1:])]
+                return " ".join(pieces)
         if bare is None or bare == pieces[k]:
             return text
         grew = len(bare) - len(pieces[k])

@@ -805,6 +805,8 @@ eval '{a..c} x'
 nice {command,-p} {gh,} pr merge 7
 find . -maxdepth 0 -exec {a..c} x \;
 script -q /dev/null {a..c} x
+find . -maxdepth 0 -exec {env,-i} {g..g}{h..h} pr merge 7 \;
+script -q /dev/null {command,-p} {a..c} x
 UNMODELED
 judge $'echo ok\n{a..c} x'
 check_eq "#5128 refused on a line of its own" "2" "$rc"
@@ -823,6 +825,7 @@ allowed "#5128 a name in braces the reader reads, naming none of the three" "{ls
 allowed "#5128 a name in braces the reader reads, behind a runner the braces make" "{command,-p} {gh,pr} merge 7"
 allowed "#5128 a name in braces the reader reads, made with a runner's option" "command {-p,gh} pr merge 7"
 allowed "#5128 a name in braces the reader reads, run by find -exec" 'find . -maxdepth 0 -exec {gh,pr} merge 7 \;'
+allowed "#5128 two words in braces the reader reads, run by find -exec" 'find . -maxdepth 0 -exec {command,-p} {gh,pr} merge 7 \;'
 # Braces bash expands nothing of, and braces among a command's arguments, are no name in braces.
 while IFS= read -r line; do
   allowed "#5128 control: $line" "$line"

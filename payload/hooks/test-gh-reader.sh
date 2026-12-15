@@ -885,6 +885,30 @@ c="find . -maxdepth 0 -exec {$G,push} --force origin main \\;"
 check_eq "#5128 ps_is_git_push sees the push find -exec runs behind a name in braces" "yes" "$(asks ps_is_git_push -- "$c")"
 c="cd /tmp/a && command {-p,$G} push --force"
 check_eq "#5128 the command made behind a runner runs where the one typed does" "- ; -@/tmp/a ; -@/tmp/a ; $G|push|@/tmp/a" "$(records "$c")"
+# Behind find -exec and script the words reach the reader already split. Once the name among
+# them is in braces, what it makes can be a runner, so the program is a later word in braces.
+while IFS= read -r row; do
+  line="${row%% => *}"; want="${row##* => }"
+  check_eq "#5128 a second word in braces among the words find -exec or script runs is read: $line" "$want" "$(last_text "$line")"
+  check_eq "#5128 and the command is read as the merge: $line" "gh|pr|merge" "$(last_field "$line")"
+done <<'LATER'
+find . -maxdepth 0 -exec {command,-p} {gh,pr} merge 7 \; => command -p gh pr merge 7
+find . -maxdepth 0 -exec {env,-i} {gh,pr} merge 7 \; => env -i gh pr merge 7
+find . -maxdepth 0 -exec {nohup,nice} {nohup,nice} gh pr merge 7 \; => nohup nice nohup nice gh pr merge 7
+find . -maxdepth 0 -exec {env,nice} {-n,5,gh} pr merge 7 \; => env nice -n 5 gh pr merge 7
+find . -maxdepth 0 -exec {command,-p} command {-p,gh} pr merge 7 \; => command -p command -p gh pr merge 7
+find . -maxdepth 0 -exec {command,-p} command {-p,gh} pr merge 7 \; -print => command -p command -p gh pr merge 7
+find . -maxdepth 0 \( -exec {command,-p} {gh,pr} merge 7 ';' \) => command -p gh pr merge 7
+script -q /dev/null {command,-p} {gh,pr} merge 7 => command -p gh pr merge 7
+script -q /dev/null {env,nice} {-n,5,gh} pr merge 7 => env nice -n 5 gh pr merge 7
+LATER
+c="find . -maxdepth 0 -exec {env,-i} {$G,push} --force origin main \\;"
+check_eq "#5128 ps_is_git_push sees the push behind two words in braces that find -exec runs" "yes" "$(asks ps_is_git_push -- "$c")"
+c="find . -maxdepth 0 -exec {nohup,nice} {nohup,nice} $G push --force origin main \\;"
+check_eq "#5128 ps_is_git_push sees the push typed plain behind two runners in braces that find -exec runs" "yes" "$(asks ps_is_git_push -- "$c")"
+c="script -q /dev/null {nice,-n,5} {$G,push} --force origin main"
+check_eq "#5128 ps_is_git_push sees the push behind two words in braces that script runs" "yes" "$(asks ps_is_git_push -- "$c")"
+check_eq "#5128 control: the braces find fills in stay a word behind a name in braces" "find . -maxdepth 0 -exec {ls,-la} {} \\;|{ls,-la} '{}'|ls -la '{}'" "$(texts 'find . -maxdepth 0 -exec {ls,-la} {} \;')"
 # A name in braces the reading does not model is marked wherever it stands behind such a runner.
 while IFS= read -r line; do
   u="$(marks "$line")"
@@ -896,6 +920,8 @@ nice {command,-p} {gh,} pr merge 7
 find . -maxdepth 0 -exec {a..c} x \;
 find . -maxdepth 0 -exec env {-i,g{h,x}} pr merge 7 \;
 script -q /dev/null {a..c} x
+find . -maxdepth 0 -exec {env,-i} {g..g}{h..h} pr merge 7 \;
+script -q /dev/null {command,-p} {a..c} x
 UNMODELED
 # The braces find hands a program, and braces among a command's arguments, are no name in braces.
 while IFS= read -r row; do
@@ -909,6 +935,7 @@ find . -name '*.{js,ts}' -exec ls {} + => find . -name '*.{js,ts}' -exec ls {} +
 find . -type f -exec sh -c 'echo {a,b}' \; => find . -type f -exec sh -c 'echo {a,b}' \;|sh -c 'echo {a,b}'|echo {a,b}
 ls | xargs -I{} echo {} => ls|xargs -I{} echo {}
 command -p ls {a,b} => command -p ls {a,b}
+find . -name x -exec echo {a,b} {} + => find . -name x -exec echo {a,b} {} +|echo '{a,b}' '{}'
 PLAIN
 # A name in braces at every level of strings handed to bash inside substitutions is expanded
 # once at each level. Read again inside the command the braces of each level above make, the

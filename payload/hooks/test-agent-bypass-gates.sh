@@ -349,6 +349,8 @@ if true; then {git,commit} --no-verify -m x; fi
 {command,-p} {git,commit} --no-verify -m x
 command {-p,git} commit --no-verify -m x
 find . -maxdepth 0 -exec {git,commit} --no-verify -m x \;
+find . -maxdepth 0 -exec {env,-i} {git,commit} --no-verify -m x \;
+script -q /dev/null {command,-p} {git,commit} --no-verify -m x
 NAMED
 line="bash -c '{git,commit} -m x'"
 run_hook "$NV_GATE" "$(bash_payload "$line" a1b2c3d4)"
