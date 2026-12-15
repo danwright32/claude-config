@@ -1616,7 +1616,8 @@ class Tally(unittest.TestCase):
         return path
 
     def test_an_unchanged_pass_rate_asks_nothing_however_many_pull_requests_merge(self):
-        # R2: Dan was asked at 50 pull requests, at 30%. The old rule asked again every five more.
+        # Dan was asked at 50 pull requests, at 30%: at a rate that does not move his answer cannot
+        # change, so however many more merge, nothing is asked.
         self.judged(50, 0.3)
         self.asked_file("50", self.t)
         self.judged(200, 0.3)
@@ -2401,6 +2402,15 @@ class Need(unittest.TestCase):
     check reads and asks the merge check's own judgment, with nothing tallied, so `merge` means the
     gate would accept the run records; a run is needed for each area the judgment faults that a run
     can mend."""
+
+    def test_need_asks_for_as_many_rounds_of_reads_as_the_hook_allows(self):
+        # need() stands in for the hook's gathering, so a judgment that needs one round more than
+        # need() allows would read as unanswered here and as answered at the merge.
+        hook = os.path.join(HERE, "..", "..", "..", "hooks", "require-verification-run.sh")
+        with open(hook, encoding="utf-8") as f:
+            lines = [l for l in f if l.startswith("NEED_ROUNDS=")]
+        self.assertEqual(len(lines), 1, lines)
+        self.assertEqual(mc.NEED_ROUNDS, int(lines[0].split("=", 1)[1]))
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

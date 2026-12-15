@@ -389,8 +389,8 @@ notice() {  # $1 = extra payload JSON or empty
   # its job, so the writer's broken pipe is not reported.
   payload "ls" "$REPO" "${1:-}" 2>/dev/null | VERIFICATION_HOME="$HOME_V" bash "$NOTICE"
 }
-# Five pull requests judged is a count, and a count alone never asks (claude-config#5226): the rule
-# before it asked every five.
+# Five pull requests judged is fewer than the window, so there is no pass rate yet, and a count alone
+# never asks (claude-config#5226).
 out="$(notice)"
 expect_allow "five pull requests judged, with no pass rate yet, ask nothing" "$out"
 # Grown to the window, every one refused for unmeasured egress, after Dan was last asked at 50%: the

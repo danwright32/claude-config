@@ -6170,7 +6170,7 @@ question came about 77 times with nothing able to change its answer.
   record counts at the head it ran at, or an earlier one whose area the pull request's own patch has
   not changed since, and review fixes go on moving the head until the merge, so a run started at
   opening is often run twice. A run takes a median of 161 seconds and 425 at the 90th percentile
-  (78 receipts on this Mac), which the merge waits for.
+  (78 receipts on the work MacBook, read on 2026-12-15), which the merge waits for.
 - **The question is asked when the pass rate moves.** Over the last 50 pull requests judged (fewer
   gives no rate, so a new repository is not asked on a handful of merges), Dan is asked when the
   rate has moved 10 points or more since he was last asked, or has held at 90% or more at every

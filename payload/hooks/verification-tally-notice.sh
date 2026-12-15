@@ -10,9 +10,9 @@
 # require-verification-run.sh allows every merge in a repository whose areas.json says `mode: warn`,
 # and appends its verdict to that repository's tally, keyed by pull request. Warn mode exists to
 # watch real merges before anything blocks (L56), and a tally nobody reads is the counter that is not
-# a detector (L357), so this is what reads it. Keyed on the STATE reached (the tally's count against
-# the count last asked at), never on a merge having just happened, so a count reached in a subagent
-# or through merge-when-ready.sh is still asked about here (L247).
+# a detector (L357), so this is what reads it. Keyed on the STATE reached (the tally's pass rate
+# against the rate last asked at), never on a merge having just happened, so a rate reached through
+# a subagent's merge or through merge-when-ready.sh is still asked about here (L247).
 #
 # Guards:
 #   agent_id in the payload     a subagent has nobody to ask; the main session's payload carries none
