@@ -10710,16 +10710,16 @@ cut what judging the suite costs, in the suite or in the gate, and never that a 
 fail on it.
 The budget row is judged by the same rule as the others, red past its fitted line of 0.540 of its
 yardstick (`ROW_LINES` in `tools/gate-cost-rows.py`), fitted from the nine runs of main that first
-carried the yardstick (#4991, Dan's choice of 2026-12-14). One row is on warn only until a line can
-be fitted for it (`WARN_ONLY` there, #4991, Dan's decisions of 2026-12-14). own-suite-folder, the main suite's own
+carried the yardstick (#4991, Dan's choice of 2026-12-14). own-suite-folder, the main suite's own
 command judged from the repository folder (where the gate follows the suite into what it names, and
-on the personal MacBook on 2026-12-13 read 62.8 to 66.2 units, about six times its 10.4 to 10.9 from `/`), is judged in no run alone and waits for nine runs of
-main with a reading of it. It is named in every answer of the second check, its reading printed,
-and once nine runs carry what it waits for it is red until its line is fitted from those nine as the
-cold row's was (their middle plus 3.29 times 1.25 of one run's standard deviation over three, since
-nine runs make a single window), set in
-`ROW_LINES` and the row taken out of `WARN_ONLY`, so it does not stay warn only for good. A walk whose
-only rows are on warn only is unmeasured, never green.
+on the personal MacBook on 2026-12-13 read 62.8 to 66.2 units, about six times its 10.4 to 10.9 from
+`/`), is judged in no run alone, and red past its line of 1.328, fitted from the nine runs of main
+that ended its warn only as the cold row's was (their middle plus 3.29 times 1.25 of one run's
+standard deviation over three, since nine runs make a single window). A row with no line yet can be
+put on warn only (`WARN_ONLY` there, empty now): it is named in every answer of the second check, its
+reading printed, and once nine runs carry what it waits for it is red until its line is fitted and
+set in `ROW_LINES`, so it does not stay warn only for good. A walk whose only rows are on warn only
+is unmeasured, never green.
 The four controls, which the
 main suite holds to read past their limit, say so in their record, and are red when their middle
 falls under 1.200 of it. The limit a run printed is the suite's own figure for that runner, so no
