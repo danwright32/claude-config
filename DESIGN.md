@@ -5993,17 +5993,59 @@ choices inside it, and why:
   checks only, so no second place can say a review passed.
 - **The record is asked before any review is started.** A head that fails is about to change, and
   a review of it would be of a commit the pull request never opens on.
-- **A pass is for one commit.** No age limit is read by the gate: a commit is the same commit
-  tomorrow, and what moves is the base, which the merge still answers for. A record two weeks old
-  is removed by a later run, so the folder does not grow for ever, and its head then reads as
-  never checked. Two weeks is the age the lessons review's own files are removed at: the gate
-  reads the two together for one head, so a pass that left first would send a head back for a
-  check while its review still stood. The command's suite reads both numbers and holds them
-  equal.
+- **A pass is for one commit, and stands while the base has not moved against it.** A commit is
+  the same commit tomorrow; what moves is the base. The first build read no age and no base, and a
+  review of it showed a pass standing after main had moved to a commit the head conflicts with.
+  Asking that the head hold the base's newest commit would end a pass each time main moved, and
+  main moved under this change's own branch three times in one afternoon (2026-12-14). So the
+  gate asks what the merge will ask: does the head still merge cleanly with origin's base as last
+  fetched (`git merge-tree`, which fits the hook's minute and is told to write its trees to a
+  folder removed afterwards), and is the pass under 24 hours old (a setting, not measured), which
+  bounds how far a base that merges cleanly can drift under checks that ran against an older one.
+  A record two weeks old is removed by a later run, so the folder does not grow for ever, and its
+  head then reads as never checked. Two weeks is the age the lessons review's own files are
+  removed at: the gate reads the two together for one head, so a pass that left first would send a
+  head back for a check while its review still stood. The command's suite reads both numbers and
+  holds them equal.
+- **The pass is for the commit origin holds.** The gate read the local branch alone, so a head
+  that passed and was never pushed, or was pushed and then added to, opened a pull request on a
+  commit no check had passed. It now compares origin's copy of the branch, as last fetched, with
+  the commit that passed, and makes no network call to do it: a hook that fetched would spend its
+  minute on the network, and the push the refusal asks for updates that copy itself.
+- **A pass is signed, because the gate trusts it.** The record was a plain file a session could
+  write by hand. It is signed with an HMAC under the secret the lessons review already keeps for
+  its read records (#1700), over the repository's key, the head and the record's lines, so a
+  record cannot be moved to another head or repository, and `pr-review-gate.sh` refuses the Bash
+  commands that could write one, by the rules it already has. One secret and one guard were
+  chosen over a second of each: a second secret would be a second file to protect with the same
+  limit, that a session hiding the name from the gate can still reach it. The signed text starts
+  with a word no typed helper key can hold, so neither record can be made from the other's HMAC.
+  The functions live in `lib/ai-review-common.sh` beside the ones they call, where the suite that
+  reads every function reaching the secret finds them.
 - **Where main is red, the pull request opens with that said.** Holding every opening until main
   is green makes one broken suite stop all work, the fix for that suite included. The failed suite
-  is run on the base's tip, and only a failure the base shares, with no more failed checks on the
-  head, is set aside, by name, in the record and in what the gate says at the opening.
+  is run on the base's tip, and its failure is set aside, by path, in the record and in what the
+  gate says at the opening. The first build set a failure aside when the base's line said FAIL
+  too and the head counted no more failures, and a review showed two ways that passed a broken
+  branch: a head whose suite crashed while the base failed one check, and a head failing one new
+  check while the base failed three. A count cannot say the failures are the same ones. So the
+  two runs are compared by the checks each names as failed, every one on the head having to fail
+  on the base, and only where both printed a result line and the runner named every failed check;
+  a head run that crashed, was stopped or could not be measured is always the branch's. The
+  runner prints a result under the suite's file name, so a failure is matched to a suite only
+  where one listed suite has that name. No two of the 526 suites under `payload/hooks`, `tests`
+  and `tools` shared a name on 2026-12-14, and where two come to, the failure is held and says
+  why.
+- **Two runs of one head cannot both start.** The first build read that no run was going, asked
+  the lessons review, and only then wrote that it was running, so two runs started together both
+  ran and shared one output file. The read and the write are now one step under a lock (a folder
+  only one run can make), and each run writes its output to a file of its own.
+- **A killed run is cleaned up by whoever reads its record next.** A run killed outright cannot
+  stop what it started, and its runner and clones were left. The record now names the clones'
+  folder and each process group, and the verdict and the next run stop those groups and remove
+  the folder. A group is stopped only by its recorded id while its first process still began when
+  the record says, or is gone with others of the group left, never by matching command text
+  (L1011): a process id is handed out again only once its group is empty.
 - **Only where the checks exist.** A repository without the runner and the push gate in its
   checkout is asked for nothing, so no other project's opening changed.
 

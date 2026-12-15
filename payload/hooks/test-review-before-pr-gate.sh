@@ -2366,6 +2366,13 @@ if [ -f "$SKILL" ] && [ -f "$RULES" ] && [ -f "$GLOBAL" ]; then
     || bad "R7 the orchestrate skill reviews before it pushes"
   [ -n "$push_at" ] && [ -n "$open_at" ] && [ "$push_at" -lt "$open_at" ] && ok \
     || bad "R7 the orchestrate skill pushes before it opens the pull request"
+  # The opening check passes one commit, and the gate opens only on the commit origin holds, so
+  # the check runs on the reviewed branch and its pass is what gets pushed.
+  check_at="$(line_of "$SKILL" 'Run the opening check of the branch')"
+  [ -n "$check_at" ] && [ -n "$review_at" ] && [ -n "$push_at" ] && [ "$review_at" -lt "$check_at" ] && [ "$check_at" -lt "$push_at" ] && ok \
+    || bad "R7 the orchestrate skill runs the opening check after its review and before its push (review '$review_at', check '$check_at', push '$push_at')"
+  grep -qF -- 'bash ~/.claude/hooks/lib/pr-opening-check.sh --dir <worktree path>' "$SKILL" && ok \
+    || bad "R7 the orchestrate skill names the command that runs the opening check"
   # Asked of the file, never by comparing its whole text: a failure then says one line, not the file.
   grep -qF -- 'REVIEWS BRANCH: <branch>' "$SKILL" && ok || bad "R7 a reviewer's brief carries the line the gate reads"
   grep -qF -- 'Push your branch.' "$RULES" && bad "R7 the agent rules no longer tell a builder to push its branch" || ok
@@ -2538,9 +2545,10 @@ check_eq "po_opening_words answers 2 and no opening while mt_command_segments is
 # ===========================================================================================
 # The opening check of the head (claude-config#5136). In a repository that has whole repository
 # checks, a head with no pass recorded by lib/pr-opening-check.sh is refused, before any review is
-# asked. The records are written here by hand, in the shape that command writes; its own suite,
-# test-pr-opening-check.sh, holds what it writes and when. Every case above runs in a repository
-# with no such checks, and none of them is asked for a record.
+# asked. The records are written here through the library's own recorder, signed as that command
+# signs them, in the shape it writes; its own suite, test-pr-opening-check.sh, holds what it writes
+# and when. Every case above runs in a repository with no such checks, and none of them is asked
+# for a record.
 # ===========================================================================================
 echo "the opening check's record is read first where the repository has whole repository checks"
 OCR="$WORKDIR/ocrepo"; mkdir -p "$OCR/payload/hooks" "$OCR/engine"
@@ -2557,7 +2565,11 @@ O checkout -q -b feat/gadget
 printf 'def create_event():\n    raise OSError\n' > "$OCR/engine/sync.py"; O commit -q -am one
 OC_SHA="$(O rev-parse HEAD)"; OC_SHORT="${OC_SHA:0:7}"
 OC_KEY="$(bash -c ". '$DIR/lib/ai-review-common.sh'; ar_repo_key '$OCR'")"
-oc_record(){ local f="$AI_REVIEW_STATE_DIR/pr-opening-checks/$OC_KEY/$OC_SHA"; mkdir -p "${f%/*}"; printf '%b' "$1" > "$f"; }
+OC_BASE="$(O rev-parse refs/remotes/origin/main)"
+oc_record(){ printf '%b' "$1" | bash -c '. "$1"; ar_opening_pass_record "$2" "$3"' _ "$DIR/lib/ai-review-common.sh" "$OC_KEY" "$OC_SHA" || bad "the fixture's record could not be written through the library's recorder"; }
+# The same lines put where the recorder would put them, by hand.
+oc_by_hand(){ local f; f="$(bash -c '. "$1"; ar__opening_pass_file "$2" "$3"' _ "$DIR/lib/ai-review-common.sh" "$OC_KEY" "$OC_SHA")"; mkdir -p "${f%/*}"; printf '%b' "$1" > "$f"; }
+oc_pass(){ printf 'state\\tpassed\\nbranch\\tfeat/gadget\\nbase\\tmain\\t%s\\nstarted\\t%s\\nended\\t%s\\nmain-red\\ttests/test-alpha.sh\\torigin/main\\tabc1234\\n' "$OC_BASE" "$(date +%s)" "$(date +%s)"; }
 OC_CREATE='gh pr create --title "Gadget fix" --body-file body.md'
 
 reset_state; new_tx
@@ -2603,14 +2615,62 @@ check_eq "a record in a state the check does not write is refused" "2" "$rc"
 check "as a record not read, never as a pass" "RECORD NOT READ" "$err"
 
 reset_state; new_tx
-oc_record "state\tpassed\nstarted\t1000\nmain-red\ttest-alpha.sh\torigin/main\tabc1234\n"
-KEY_WAS="$KEY"; KEY="$OC_KEY"
-FAKE_CLAUDE_OUT='No issues found.' bash "$LIB" start --gate push --dir "$OCR" --sha "$OC_SHA" --branch feat/gadget >/dev/null 2>&1
-wait_final "$OC_SHA" || bad "the fixture's clean review of the checked head never finished"
-KEY="$KEY_WAS"
+oc_record "state\tpassed\nstarted\t1000\n"
+oc_by_hand "$(oc_pass)"
 fire "$OCR" "$OC_CREATE"
-check_eq "a head that passed its opening check, its lessons review clean, opens" "0" "$rc"
-check "and main being red is said as it opens, by name" "MAIN IS RED: test-alpha.sh fails on origin/main itself too" "$out"
+check_eq "a pass written by hand where the check keeps its record is refused" "2" "$rc"
+check "as a check not passed, saying the check did not write it" "CHECK NOT PASSED: The record there for $OC_SHORT was not written by the opening check" "$err"
+check "naming the command that runs the check" "lib/pr-opening-check.sh --dir " "$err"
+check_eq "and no lessons review was started" "0" "$(calls)"
+
+# The base moved, as this checkout last fetched it, to a commit that changes what the branch changes.
+reset_state; new_tx
+oc_record "$(oc_pass)"
+O update-ref refs/remotes/origin/feat/gadget "$OC_SHA"
+O checkout -q main
+printf 'def create_event():\n    return None\n' > "$OCR/engine/sync.py"; O commit -q -am "main changes the same lines"
+O update-ref refs/remotes/origin/main "$(O rev-parse HEAD)"
+O checkout -q feat/gadget
+fire "$OCR" "$OC_CREATE"
+check_eq "a pass whose head no longer merges cleanly with the base is refused" "2" "$rc"
+check "as a check not passed, saying the base moved" "CHECK NOT PASSED: The opening check passed on $OC_SHORT, and origin/main has moved since" "$err"
+check "and that it no longer merges cleanly" "no longer merges cleanly with origin/main" "$err"
+check_eq "and no lessons review was started" "0" "$(calls)"
+O update-ref refs/remotes/origin/main "$OC_BASE"
+O update-ref -d refs/remotes/origin/feat/gadget
+
+# The clean review of the checked head, for the three openings below.
+oc_review(){
+  KEY_WAS="$KEY"; KEY="$OC_KEY"
+  FAKE_CLAUDE_OUT='No issues found.' bash "$LIB" start --gate push --dir "$OCR" --sha "$OC_SHA" --branch feat/gadget >/dev/null 2>&1
+  wait_final "$OC_SHA" || bad "the fixture's clean review of the checked head never finished"
+  KEY="$KEY_WAS"
+}
+reset_state; new_tx
+oc_record "$(oc_pass)"
+oc_review
+fire "$OCR" "$OC_CREATE"
+check_eq "a head that passed, on a branch origin does not have, is refused" "2" "$rc"
+check "as a check not passed on what origin holds" "CHECK NOT PASSED: the opening check passed on $OC_SHORT, and origin has no branch feat/gadget" "$err"
+check "saying to push the commit that passed" "push origin HEAD:feat/gadget" "$err"
+check "the ledger files the refusal under the check's case" "CHECK NOT PASSED" "$(cat "$LEDGER" 2>/dev/null)"
+
+reset_state; new_tx
+oc_record "$(oc_pass)"
+oc_review
+O update-ref refs/remotes/origin/feat/gadget "$OC_BASE"
+fire "$OCR" "$OC_CREATE"
+check_eq "a head that passed, while origin's branch is at another commit, is refused" "2" "$rc"
+check "naming the commit that passed and the one origin holds" "CHECK NOT PASSED: the opening check passed on $OC_SHORT, and origin's feat/gadget is at ${OC_BASE:0:7}" "$err"
+check "saying to push the commit that passed" "push origin HEAD:feat/gadget" "$err"
+
+reset_state; new_tx
+oc_record "$(oc_pass)"
+oc_review
+O update-ref refs/remotes/origin/feat/gadget "$OC_SHA"
+fire "$OCR" "$OC_CREATE"
+check_eq "a head that passed its opening check, origin holding it and its lessons review clean, opens" "0" "$rc"
+check "and main being red is said as it opens, by name" "MAIN IS RED: tests/test-alpha.sh fails on origin/main itself too" "$out"
 
 NOCHECK="$WORKDIR/hooks-nocheck"; mkdir -p "$NOCHECK"
 cp "$GATE" "$NOCHECK/"; cp -R "$DIR/lib" "$NOCHECK/lib"; rm -f "$NOCHECK/lib/pr-opening-check.sh"

@@ -308,16 +308,24 @@ def judge(tree):
     return finds
 
 
+# What the walk leaves out on purpose, said once: tests and fixtures make bad text on purpose.
+LEFT_OUT_FOLDERS = ("fixtures", "tests", "__pycache__", "node_modules")
+
+
+def left_out(name):
+    """A file's name the walk leaves out: a test (test-*, test_*, *_tests.py)."""
+    return name.startswith(("test-", "test_")) or name.endswith("_tests.py")
+
+
 def walk(args):
-    """Each argument a file, or a tree walked for its .py and .sh files. Tests are left out (test-*,
-    test_*, *_tests.py, and tests/ and fixtures/ folders): they make bad text on purpose."""
+    """Each argument a file, or a tree walked for its .py and .sh files, less what is left out."""
     for a in args:
         if not os.path.isdir(a):
             yield a; continue
         for d, subs, names in os.walk(a):
-            subs[:] = sorted(s for s in subs if s not in ("fixtures", "tests", "__pycache__", "node_modules"))
+            subs[:] = sorted(s for s in subs if s not in LEFT_OUT_FOLDERS)
             for n in sorted(names):
-                if n.endswith((".py", ".sh")) and not n.startswith(("test-", "test_")) and not n.endswith("_tests.py"):
+                if n.endswith((".py", ".sh")) and not left_out(n):
                     yield os.path.join(d, n)
 
 
@@ -329,6 +337,14 @@ def main(argv):
     if argv and argv[0] == "--list":
         for path in walk(argv[1:]):
             print(path)
+        return
+    if argv and argv[0] == "--kept":
+        # Of the paths on stdin, each relative to a tree, the ones the walk would not leave out.
+        for line in sys.stdin:
+            rel = line.rstrip("\n")
+            parts = rel.split("/")
+            if rel and not any(p in LEFT_OUT_FOLDERS for p in parts[:-1]) and not left_out(parts[-1]):
+                print(rel)
         return
     rules = None
     if argv and argv[0].startswith("--rules="):
@@ -398,14 +414,12 @@ else
   rel="${dir_real#"$root_real"/}"
   if repo_list="$(bash "$DIR/lib/repo-files.sh" "$ROOT" "$rel/*.py" "$rel/*.sh" 2>&1)"; then
     python3 "$WORK/scan.py" --list "$DIR" > "$WORK/scanned.list" 2>&1
-    unread="$(printf '%s\n' "$repo_list" | awk -v pre="$rel/" -v dir="$DIR/" '
+    # What the walk leaves out is asked of the scan itself (--kept), so this comparison and the
+    # walk cannot come to leave out different things.
+    unread="$(printf '%s\n' "$repo_list" | awk -v pre="$rel/" '$0 != "" { print substr($0, length(pre) + 1) }' \
+      | python3 "$WORK/scan.py" --kept | awk -v dir="$DIR/" '
       FILENAME == ARGV[1] { seen[$0] = 1; next }
-      $0 == "" { next }
-      { f = substr($0, length(pre) + 1); n = split(f, part, "/"); b = part[n]
-        for (i = 1; i < n; i++) if (part[i] == "fixtures" || part[i] == "tests" || part[i] == "__pycache__" || part[i] == "node_modules") next
-        if (b ~ /^test[-_]/ || b ~ /_tests[.]py$/) next
-        listed++
-        if (!((dir f) in seen)) print f }
+      { listed++; if (!((dir $0) in seen)) print }
       END { print "LISTED " listed + 0 }' "$WORK/scanned.list" -)"
     n_listed="$(sed -n 's/^LISTED //p' <<< "$unread")"
     unread="$(grep -v '^LISTED ' <<< "$unread" || true)"

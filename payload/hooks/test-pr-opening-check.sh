@@ -4,11 +4,15 @@
 #
 # Every answer the check has is PRODUCED here, on a throwaway repository with a bare origin: a pass,
 # a base brought in by a merge, a merge that conflicts and is undone, a suite failing on the branch
-# alone, one failing on the base too, one failing more on the branch than on the base, a workflow
-# script failing, a listing that lists nothing, a run still going, a run stopped at its deadline, a
-# run killed from outside, a record past its keep time, and the lessons review with findings. The
-# repository's push gate, its runner and the lessons review are stand ins this suite writes, so
-# nothing here runs a real suite, reaches the network or reads a real review.
+# alone, one failing on the base too, one failing a check the base does not, one that crashed,
+# was stopped, could not be measured or had its failures cut short while the base failed, two
+# suites sharing a file name, a workflow script failing, a listing that lists nothing, a run still
+# going, two runs started together, a run stopped at its deadline, a run killed outright with its
+# runner left behind, a record written by hand or copied from another head, a pass after the base
+# moved and after a day, a record past its keep time, and the lessons review with findings. The
+# repository's push gate, its runner and the lessons review are stand ins this suite writes, in
+# the shape the real runner prints, so nothing here runs a real suite, reaches the network or
+# reads a real review.
 set -uo pipefail
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/suite-deadline.sh" || {
@@ -43,11 +47,18 @@ export PR_OPENING_CHECK_SLEEP="$W/bin/nap" PR_OPENING_CHECK_BEAT_SECONDS=0 PR_OP
 
 # The lessons review's stand in: `check` exits what review-rc holds (0 with no file) and prints
 # review-said; `outcome` prints the record line the gate reads, its status from review-status.
+# While the file REVIEW_HOLD names is there, the first `check` to arrive waits on it and every
+# later one answers at once, so one run can be held between starting and running its suites.
 cat > "$W/review.sh" <<'EOS'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$REVIEW_DIR/calls"
 case "$1" in
-  check) cat "$REVIEW_DIR/review-said" 2>/dev/null; exit "$(cat "$REVIEW_DIR/review-rc" 2>/dev/null || echo 0)" ;;
+  check)
+    if [ -n "${REVIEW_HOLD:-}" ] && [ -e "$REVIEW_HOLD" ] && mkdir "$REVIEW_HOLD.taken" 2>/dev/null; then
+      t0=$SECONDS
+      while [ -e "$REVIEW_HOLD" ] && [ $((SECONDS - t0)) -lt "${FAKE_HANG_S:-300}" ]; do /bin/sleep 0.1; done
+    fi
+    cat "$REVIEW_DIR/review-said" 2>/dev/null; exit "$(cat "$REVIEW_DIR/review-rc" 2>/dev/null || echo 0)" ;;
   outcome) printf 'finished\t%s\t-\t-\n' "$(cat "$REVIEW_DIR/review-status" 2>/dev/null || echo ok)"; exit 0 ;;
 esac
 exit 9
@@ -56,8 +67,11 @@ export REVIEW_DIR="$W" PR_OPENING_CHECK_REVIEW="$W/review.sh"
 
 # The repository's own runner and push gate, as stand ins it tracks. The runner deals every
 # test-*.sh under the tree it is told, and on a part run runs each suite of part 1, waiting after
-# the first while the file RUNNER_HOLD names is there. What it prints has the runner's own shape. A suite fails as many checks as the number in the
-# file beside it named <suite>.fails.
+# the first while the file RUNNER_HOLD names is there. What it prints has the runner's own shape:
+# a progress line as each suite ends, then every result line together, a failed suite's FAIL lines
+# set under its own (at most FAKE_DETAIL_MAX of them, saying how many were left out), a suite that
+# said it was stopped on a busy machine as UNMEASURED, and the suites that printed no result line
+# named at the end.
 runner_text(){ cat <<'EOS'
 #!/usr/bin/env bash
 root="${HOOK_TESTS_ROOT:-.}"
@@ -69,22 +83,35 @@ t0=$SECONDS
 [ -z "${RUNNER_ROOT_LOG:-}" ] || printf '%s\n' "$root" >> "$RUNNER_ROOT_LOG"
 total="$(awk -F'\t' -v p="$HOOK_TESTS_PART" '$1 == p' "$HOOK_TESTS_DEALT" | grep -c . || true)"
 echo "run-all-tests: part $HOOK_TESTS_PART of ${HOOK_TESTS_PARTS:-1}: $total suite(s), as dealt in $HOOK_TESTS_DEALT"
-ran=0; failed=0; table=""
+ran=0; failed=0; unmeasured=0; table=""; guessed=""
 while IFS=$'\t' read -r part s; do
   [ "$part" = "$HOOK_TESTS_PART" ] || continue
-  ran=$((ran + 1))
+  ran=$((ran + 1)); name="$(basename "$s")"
   out="$(bash "$root/$s" 2>&1)"; rc=$?
   sum="$(printf '%s\n' "$out" | sed -n 's/^SUITE-RESULT passed=\([0-9]*\) failed=\([0-9]*\)$/\1 passed, \2 failed/p')"
-  # As the runner it stands in for does: one progress line as each suite ends, and every result
-  # line together once all have.
-  echo "run-all-tests progress: $ran of $total suite(s) finished, 0m 1s in, $(basename "$s") exited $rc"
-  if [ "$rc" -eq 0 ]; then table+="$(printf '  ok    %-38s %-26s 1s' "$(basename "$s")" "$sum")"$'\n'
-  else failed=$((failed + 1)); table+="$out"$'\n'"$(printf '  FAIL  %-38s %-26s 1s' "$(basename "$s")" "$sum")"$'\n'; fi
+  stop="$(printf '%s\n' "$out" | sed -n 's/^SUITE-DEADLINE-UNMEASURED //p')"
+  echo "run-all-tests progress: $ran of $total suite(s) finished, 0m 1s in, $name exited $rc"
+  if [ -n "$stop" ]; then
+    unmeasured=$((unmeasured + 1)); table+="$(printf '  UNMEASURED %-34s %s (1s)' "$name" "$stop")"$'\n'
+  elif [ "$rc" -eq 0 ]; then
+    table+="$(printf '  ok    %-38s %-26s (1s)' "$name" "$sum")"$'\n'
+  else
+    failed=$((failed + 1))
+    [ -n "$sum" ] || { sum="(no result line, and no tally could be read)"; guessed="$guessed $name"; }
+    table+="$(printf '  FAIL  %-38s %-26s (1s)' "$name" "$sum")"$'\n'
+    table+="          load average 1.00 on 12 cores"$'\n'
+    detail="$(printf '%s\n' "$out" | awk -v max="${FAKE_DETAIL_MAX:-40}" '
+      /^ *(FAIL|not ok)/ { n++; if (n <= max) print "          " $0 }
+      END { if (n > max) printf "          ...and %d more failure(s), %d line(s) in all, not shown\n", n - max, n - max }')"
+    [ -z "$detail" ] || table+="$detail"$'\n'
+  fi
   # Held after its first suite, so a run can be met with one suite finished and one to go.
   while [ "$ran" -eq 1 ] && [ -n "${RUNNER_HOLD:-}" ] && [ -e "$RUNNER_HOLD" ] && [ $((SECONDS - t0)) -lt "${FAKE_HANG_S:-300}" ]; do /bin/sleep 0.1; done
 done < "$HOOK_TESTS_DEALT"
 printf '%s' "$table"
+[ -z "$guessed" ] || { echo "NO RESULT LINE from:$guessed"; echo "  Their scores were guessed from their prose."; }
 [ "$failed" -eq 0 ] || { echo "$failed OF $ran SUITES FAILED"; exit 1; }
+[ "$unmeasured" -eq 0 ] || { echo "$unmeasured of $ran suite(s) UNMEASURED, so this run did not measure everything it judges"; exit 1; }
 echo "ALL $ran SUITES PASSED"
 EOS
 }
@@ -99,9 +126,26 @@ here="$(printf '%s' "$payload" | sed -n 's/.*"cwd": *"\([^"]*\)".*/\1/p')"
 cat "$here/scanner-list.txt"
 EOS
 }
+# A fixture suite. It fails as many checks as the number in the file beside it named
+# <suite>.fails, each named "check <n> of <suite>", or the checks <suite>.names lists one a line
+# (@ROOT@ there is the folder the suite is run from). With <suite>.says beside it, it prints that
+# file and exits what <suite>.exit holds (1 with none): a suite that crashed, was stopped, or said
+# it could not be measured.
 suite_text(){ cat <<'EOS'
 #!/usr/bin/env bash
-n="$(cat "${BASH_SOURCE[0]}.fails" 2>/dev/null || echo 0)"
+me="${BASH_SOURCE[0]}"
+if [ -f "$me.says" ]; then cat "$me.says"; exit "$(cat "$me.exit" 2>/dev/null || echo 1)"; fi
+n=0
+if [ -f "$me.names" ]; then
+  here="$(cd "$(dirname "$me")" && pwd -P)"
+  while IFS= read -r nm; do
+    [ -n "$nm" ] || continue
+    n=$((n + 1)); echo "FAIL: ${nm//@ROOT@/$here}"
+  done < "$me.names"
+else
+  want="$(cat "$me.fails" 2>/dev/null || echo 0)"
+  while [ "$n" -lt "$want" ]; do n=$((n + 1)); echo "FAIL: check $n of $(basename "$me")"; done
+fi
 printf 'SUITE-RESULT passed=1 failed=%s\n' "$n"
 [ "$n" -eq 0 ]
 EOS
@@ -200,21 +244,91 @@ if [ -n "$theirs" ]; then ok; else bad "lib/ai-review-common.sh no longer remove
 check_eq "a record is kept the days the lessons review's own files are" "$theirs" "$mine"
 # A file's age, set in days: the two below stand either side of that number.
 aged(){ python3 -c 'import os, sys, time; t = time.time() - float(sys.argv[2]) * 86400; os.utime(sys.argv[1], (t, t))' "$1" "$2"; }
-rec_dir="$(find "$W/state/pr-opening-checks" -type f -name "$passed_head" 2>/dev/null)"; rec_dir="${rec_dir%%$'\n'*}"; rec_dir="${rec_dir%/*}"
-if [ -n "$rec_dir" ] && [ -n "$theirs" ]; then
+rec_dir="$(find "$W/state" -type f -name "$passed_head" 2>/dev/null)"; rec_dir="${rec_dir%%$'\n'*}"; rec_dir="${rec_dir%/*}"
+out_dir="$(find "$W/state" -type f -name "$passed_head*.out" 2>/dev/null)"; out_dir="${out_dir%%$'\n'*}"; out_dir="${out_dir%/*}"
+if [ -n "$rec_dir" ] && [ -n "$out_dir" ] && [ -n "$theirs" ]; then
   young="$rec_dir/1111111111111111111111111111111111111111"; old="$rec_dir/2222222222222222222222222222222222222222"
+  old_out="$out_dir/2222222222222222222222222222222222222222.1.1.out"
   printf 'state\tpassed\n' > "$young"; aged "$young" "$(( theirs - 2 ))"
-  printf 'state\tpassed\n' > "$old"; : > "$old.out"; aged "$old" "$(( theirs + 2 ))"; aged "$old.out" "$(( theirs + 2 ))"
+  printf 'state\tpassed\n' > "$old"; : > "$old_out"; aged "$old" "$(( theirs + 2 ))"; aged "$old_out" "$(( theirs + 2 ))"
   printf 'more\n' >> "$REPO/notes.txt"; G commit -q -am "more work"
   run
   check_eq "a later run of another head exits 0" "0" "$RC"
   if [ -f "$young" ]; then ok; else bad "a record $(( theirs - 2 )) days old was removed while the lessons review of its head is kept $theirs days"; fi
   if [ ! -e "$old" ]; then ok; else bad "a record $(( theirs + 2 )) days old was not removed by a later run"; fi
-  if [ ! -e "$old.out" ]; then ok; else bad "the kept output of a record $(( theirs + 2 )) days old was not removed by a later run"; fi
+  if [ ! -e "$old_out" ]; then ok; else bad "the kept output of a record $(( theirs + 2 )) days old was not removed by a later run"; fi
   if [ -f "$rec_dir/$passed_head" ]; then ok; else bad "the record of the head that passed a moment ago was removed"; fi
 else
-  bad "the folder the passed head's record is kept in was not found under the state folder, so the keep time was not measured"
+  bad "the folder the passed head's record is kept in, or the one its output is, was not found under the state folder, so the keep time was not measured"
 fi
+
+# ---------------------------------------------------------------------------
+echo "a pass is read only from a record the command wrote and signed"
+mk signed
+run
+verdict
+check_eq "a record the command made is read as a pass" "0" "$VRC"
+signed_head="$(G rev-parse HEAD)"
+rec_file="$(find "$W/state" -type f -name "$signed_head" 2>/dev/null)"; rec_file="${rec_file%%$'\n'*}"
+if [ -n "$rec_file" ]; then ok; else bad "the record of the head that passed was not found under the state folder"; fi
+printf 'again\n' >> "$REPO/notes.txt"; G commit -q -am "another head"
+other_head="$(G rev-parse HEAD)"
+# Written by hand, in the shape the command writes and where it would write it.
+printf 'state\tpassed\nbranch\tfeat/x\nbase\tmain\t%s\nstarted\t%s\nended\t%s\n' "$(G rev-parse origin/main)" "$(date +%s)" "$(date +%s)" > "${rec_file%/*}/$other_head"
+verdict
+check_eq "a record written by hand, in the command's own shape, is not a pass" "7" "$VRC"
+check "said as a record the command did not write" "was not written by the opening check" "$VOUT"
+check "naming the command to run" "lib/pr-opening-check.sh --dir" "$VOUT"
+cp "$rec_file" "${rec_file%/*}/$other_head"
+verdict
+check_eq "the signed record of another head, copied under this one's name, is not a pass" "7" "$VRC"
+run
+check_eq "the command runs on a head whose record it did not write" "0" "$RC"
+check_not "never taking the copy for a pass of its own" "already passed" "$OUT"
+check "it runs the checks" "All 2 whole repository suites passed" "$OUT"
+verdict
+check_eq "and its own record is then a pass" "0" "$VRC"
+# The secret the lessons review keeps, which the record is signed under.
+secret="$W/state/helper-keys.secret"
+if [ -f "$secret" ]; then ok; else bad "the command left no secret to sign under at $secret"; fi
+mv "$secret" "$secret.away" 2>/dev/null
+verdict
+check_eq "with no secret to check a record against, there is no pass" "7" "$VRC"
+check "said as that" "no secret" "$VOUT"
+mv "$secret.away" "$secret" 2>/dev/null
+verdict
+check_eq "with the secret back, the pass is read again" "0" "$VRC"
+
+# ---------------------------------------------------------------------------
+echo "a pass stands while its head still merges cleanly with the base, and for a day"
+mk moved
+run
+verdict
+check_eq "the verdict is a pass" "0" "$VRC"
+main_moves other.txt "moved"
+G fetch -q origin 2>/dev/null
+verdict
+check_eq "a base that moved without touching what the branch changed leaves the pass standing" "0" "$VRC"
+main_moves notes.txt "main's line"
+G fetch -q origin 2>/dev/null
+verdict
+check_eq "a base that moved so the head no longer merges cleanly ends it" "6" "$VRC"
+check "said as that, naming the base" "no longer merges cleanly with origin/main" "$VOUT"
+check "and the command to run again" "lib/pr-opening-check.sh --dir" "$VOUT"
+mk aged
+run
+t_pass="$(date +%s)"
+VOUT="$(PR_OPENING_CHECK_NOW=$(( t_pass + 23 * 3600 )) bash "$CHECK" verdict --dir "$REPO" --sha "$(G rev-parse HEAD)" 2>&1)"; VRC=$?
+check_eq "23 hours on, the pass still stands" "0" "$VRC"
+VOUT="$(PR_OPENING_CHECK_NOW=$(( t_pass + 25 * 3600 )) bash "$CHECK" verdict --dir "$REPO" --sha "$(G rev-parse HEAD)" 2>&1)"; VRC=$?
+check_eq "25 hours on, it does not" "6" "$VRC"
+check "said as that" "more than 24 hours ago" "$VOUT"
+check "naming the command to run again" "lib/pr-opening-check.sh --dir" "$VOUT"
+OUT="$(PR_OPENING_CHECK_NOW=$(( t_pass + 25 * 3600 )) bash "$CHECK" --dir "$REPO" 2>&1)"; RC=$?
+check_eq "a run then, on a head that still holds its base, exits 0" "0" "$RC"
+check "running no suite again" "already passed on" "$OUT"
+VOUT="$(PR_OPENING_CHECK_NOW=$(( t_pass + 26 * 3600 )) bash "$CHECK" verdict --dir "$REPO" --sha "$(G rev-parse HEAD)" 2>&1)"; VRC=$?
+check_eq "and the pass stands for a day from that run" "0" "$VRC"
 
 # ---------------------------------------------------------------------------
 echo "the clone the checks run in is spelled as a checkout is, whatever the temp folder is called"
@@ -266,13 +380,13 @@ mk red
 printf '2\n' > "$REPO/tests/test-beta.sh.fails"; G add -A; G commit -q -m "break beta"
 run
 check_eq "the check exits 1" "1" "$RC"
-check "it names the suite that failed" "FAILED: test-beta.sh:" "$OUT"
+check "it names the suite that failed, by its path" "FAILED: tests/test-beta.sh:" "$OUT"
 check "it ran the suite on the base itself to tell the two apart" "again on origin/main itself" "$OUT"
-check "and says the branch is not ready, naming it once more" "is not ready to open. 1 failed: test-beta.sh" "$OUT"
+check "and says the branch is not ready, naming it once more" "is not ready to open. 1 failed: tests/test-beta.sh" "$OUT"
 check_not "main is not called red" "MAIN IS RED" "$OUT"
 verdict
 check_eq "the verdict is a failure" "1" "$VRC"
-check "naming the suite" "test-beta.sh" "$VOUT"
+check "naming the suite" "tests/test-beta.sh" "$VOUT"
 
 # ---------------------------------------------------------------------------
 echo "a suite failing on the base too is main being red: said, and not held against the branch"
@@ -280,19 +394,100 @@ mk mainred
 main_moves tests/test-alpha.sh.fails "1"
 run
 check_eq "the check exits 0" "0" "$RC"
-check "it says main is red, naming the suite" "MAIN IS RED: test-alpha.sh fails on origin/main itself too" "$OUT"
+check "it says main is red, naming the suite by its path" "MAIN IS RED: tests/test-alpha.sh fails on origin/main itself too" "$OUT"
 check "and the pass says so" "(with main red, named above)" "$OUT"
 verdict
 check_eq "the verdict is a pass" "0" "$VRC"
-check "that carries main's red for the gate to say" "MAIN IS RED: test-alpha.sh fails on origin/main itself too" "$VOUT"
+check "that carries main's red for the gate to say" "MAIN IS RED: tests/test-alpha.sh fails on origin/main itself too" "$VOUT"
 
-echo "but a suite failing more on the branch than on the base is the branch's as well"
+echo "but a suite failing more checks on the branch than on the base is the branch's as well"
 printf '3\n' > "$REPO/tests/test-alpha.sh.fails"; G add -A; G commit -q -m "break alpha more"
 run
 check_eq "the check exits 1" "1" "$RC"
-check "it says the branch adds to it, with both counts" "with 1 failed there and 3 here, so the branch adds to it" "$OUT"
+check "it says how many checks fail on the branch alone" "2 of the checks failing here do not fail there" "$OUT"
+check "and names the first" "FAIL: check 2 of test-alpha.sh" "$OUT"
 verdict
 check_eq "and the verdict is a failure" "1" "$VRC"
+
+echo "a suite failing fewer checks on the branch, each of them failing on the base too, is still main's"
+mk fewer
+printf 'check 1 of test-alpha.sh\n' > "$REPO/tests/test-alpha.sh.names"; G add -A; G commit -q -m "alpha fails one check"
+main_moves tests/test-alpha.sh.fails "3"
+run
+check_eq "the check exits 0" "0" "$RC"
+check "main is red" "MAIN IS RED: tests/test-alpha.sh fails on origin/main itself too" "$OUT"
+
+echo "a suite failing a check on the branch that does not fail on the base is the branch's, however many fail there"
+mk newcheck
+printf 'a check only the branch fails\n' > "$REPO/tests/test-alpha.sh.names"; G add -A; G commit -q -m "alpha fails a new check"
+main_moves tests/test-alpha.sh.fails "3"
+run
+check_eq "the check exits 1" "1" "$RC"
+check "it names the suite as failed" "FAILED: tests/test-alpha.sh:" "$OUT"
+check "and the check that fails on the branch alone" "a check only the branch fails" "$OUT"
+check_not "main is not called red for it" "MAIN IS RED" "$OUT"
+verdict
+check_eq "and the verdict is a failure" "1" "$VRC"
+
+echo "a suite that crashed on the branch is never set aside, though it fails on the base"
+mk crashed
+printf 'boom\n' > "$REPO/tests/test-alpha.sh.says"; G add -A; G commit -q -m "alpha crashes"
+main_moves tests/test-alpha.sh.fails "1"
+run
+check_eq "the check exits 1" "1" "$RC"
+check "it names the suite as failed" "FAILED: tests/test-alpha.sh:" "$OUT"
+check "saying its run printed no result line" "printed no result line" "$OUT"
+check_not "main is not called red for it" "MAIN IS RED" "$OUT"
+verdict
+check_eq "and the verdict is a failure" "1" "$VRC"
+
+echo "nor one stopped at its wall clock, though the base's is stopped the same way and both print a result"
+mk stoppedboth
+main_moves tests/test-alpha.sh.says "FAIL: test-alpha.sh ran past its own wall clock of 5s and was stopped (SUITE_WALL_TIMEOUT).
+SUITE-RESULT passed=3 failed=1"
+run
+check_eq "the check exits 1" "1" "$RC"
+check "it names the suite as failed" "FAILED: tests/test-alpha.sh:" "$OUT"
+check "saying it was stopped before it finished" "stopped at its wall clock" "$OUT"
+check_not "main is not called red for it" "MAIN IS RED" "$OUT"
+
+echo "nor one that said it could not be measured on a busy machine"
+mk overloaded
+printf 'SUITE-DEADLINE-UNMEASURED stopped at its 5s wall clock at a load average of 40 on 12 cores\n' > "$REPO/tests/test-alpha.sh.says"; G add -A; G commit -q -m "alpha unmeasured"
+main_moves tests/test-alpha.sh.fails "1"
+run
+check_eq "the check exits 1" "1" "$RC"
+check "it says the suite could not be measured, by its path" "FAILED: tests/test-alpha.sh: it could not be run or measured here" "$OUT"
+check_not "main is not called red for it" "MAIN IS RED" "$OUT"
+
+echo "nor one whose failing checks the runner did not all name"
+mk capped
+main_moves tests/test-alpha.sh.fails "3"
+OUT="$(FAKE_DETAIL_MAX=2 bash "$CHECK" --dir "$REPO" 2>&1)"; RC=$?
+check_eq "the check exits 1" "1" "$RC"
+check "it says not every failing check was named" "not every check that failed" "$OUT"
+check_not "main is not called red for it" "MAIN IS RED" "$OUT"
+
+echo "a failing check that names the clone it ran in is the same check in the base's clone"
+mk clonepath
+main_moves tests/test-alpha.sh.names "a file under @ROOT@ is wrong"
+run
+check_eq "the check exits 0" "0" "$RC"
+check "main is red" "MAIN IS RED: tests/test-alpha.sh fails on origin/main itself too" "$OUT"
+
+echo "two suites with one file name are told apart by their paths, never matched by the name"
+mk samename
+main_moves tests/test-alpha.sh.fails "1"
+G fetch -q origin 2>/dev/null; G merge -q --no-edit origin/main 2>/dev/null
+suite_text > "$REPO/tools/test-alpha.sh"; printf '1\n' > "$REPO/tools/test-alpha.sh.fails"; printf '0\n' > "$REPO/tests/test-alpha.sh.fails"
+printf 'SUITE tests/test-alpha.sh\nSUITE tools/test-alpha.sh\nWHEN-A-SUITE-CHANGES tests/test-beta.sh\n' > "$REPO/scanner-list.txt"
+G add -A; G commit -q -m "a second test-alpha.sh, failing, and the first one fixed"
+run
+check_eq "the check exits 1: the suite failing on the branch is not the one failing on the base" "1" "$RC"
+check "it says the result could not be matched to one suite by its name" "share the file name test-alpha.sh" "$OUT"
+check "naming one path" "tests/test-alpha.sh" "$OUT"
+check "and the other" "tools/test-alpha.sh" "$OUT"
+check_not "main is not called red for it" "MAIN IS RED" "$OUT"
 
 # ---------------------------------------------------------------------------
 echo "a script a pull request workflow runs fails the check by name"
@@ -349,12 +544,57 @@ check_eq "released, the first run passes" "0" "$slow_rc"
 verdict
 check_eq "and the verdict is a pass" "0" "$VRC"
 
+echo "two runs of one head started together: one runs, and the other starts nothing"
+mk twice
+export REVIEW_HOLD="$W/review-hold"; : > "$REVIEW_HOLD"
+bash "$CHECK" --dir "$REPO" > "$W/twice.out" 2>&1 &
+twice_pid=$!
+hang_wait '[ -d "$REVIEW_HOLD.taken" ]' || bad "the first run never asked the lessons review: $(tail -n 3 "$W/twice.out" | sed '2,$s/^/  /')"
+run
+check_eq "a second run, started before the first had begun its suites, exits 3" "3" "$RC"
+check "and starts nothing" "is already running" "$OUT"
+check_not "it runs no suite" "whole repository suites passed" "$OUT"
+rm -f "$REVIEW_HOLD"
+wait "$twice_pid"; twice_rc=$?
+unset REVIEW_HOLD
+check_eq "the first run passes" "0" "$twice_rc"
+
+echo "a run waits for the lock another run holds on the head's record, and takes one a dead run left"
+lock_dir="$(find "$W/state" -type f -name "$(G rev-parse HEAD)" 2>/dev/null)"; lock_dir="${lock_dir%%$'\n'*}"; lock_dir="${lock_dir%/*}"
+printf 'next\n' >> "$REPO/notes.txt"; G commit -q -am "next"
+if [ -n "$lock_dir" ]; then
+  lock="$lock_dir/$(G rev-parse HEAD).lock"
+  mkdir "$lock"
+  OUT="$(PR_OPENING_CHECK_LOCK_TRIES=3 bash "$CHECK" --dir "$REPO" 2>&1)"; RC=$?
+  check_eq "with the lock held, the run exits 2" "2" "$RC"
+  check "saying another run holds it" "holds the lock on its record" "$OUT"
+  check_not "and it ran nothing" "STARTED" "$OUT"
+  # Ten minutes old, in days: only a run that died between reading the record and writing it leaves one.
+  aged "$lock" "0.007"
+  run
+  check_eq "a lock left ten minutes ago is taken, and the run passes" "0" "$RC"
+  if [ ! -d "$lock" ]; then ok; else bad "the lock was still held after the run ended"; fi
+else
+  bad "the folder the head's record is kept in was not found under the state folder, so the lock was not tested"
+fi
+
+echo "each run of a head keeps its own output"
+mk outputs
+printf '2\n' > "$REPO/tests/test-beta.sh.fails"; G add -A; G commit -q -m "break beta"
+run
+out_1="$(printf '%s\n' "$OUT" | sed -n 's/.*What each said is in \(.*\)\. Fix each with.*/\1/p')"
+run
+out_2="$(printf '%s\n' "$OUT" | sed -n 's/.*What each said is in \(.*\)\. Fix each with.*/\1/p')"
+if [ -n "$out_1" ] && [ -n "$out_2" ] && [ "$out_1" != "$out_2" ]; then ok; else bad "two runs of one head wrote their output to one file ('$out_1' and '$out_2')"; fi
+check "the second run's output holds what the suite said" "FAIL: check 1 of test-beta.sh" "$(cat "$out_2" 2>/dev/null)"
+check "and the first run's is still there" "FAIL: check 1 of test-beta.sh" "$(cat "$out_1" 2>/dev/null)"
+
 echo "a run that reaches its deadline stops what it started and records no pass"
 mk late
 : > "$RUNNER_HOLD"
 # Each of these runs makes its clone under a temp folder of its own, so the runner it started is
 # found by that folder's name: the runner is the clone's, and no other process names the folder.
-mkdir -p "$W/t-late" "$W/t-killed" "$W/t-signaled"
+mkdir -p "$W/t-late" "$W/t-killed" "$W/t-killed2" "$W/t-next" "$W/t-signaled"
 OUT="$(TMPDIR="$W/t-late" PR_OPENING_CHECK_DEADLINE_SECONDS=1 bash "$CHECK" --dir "$REPO" 2>&1)"; RC=$?
 check_eq "the check exits 1" "1" "$RC"
 check "it says it stopped at its bound, and what it was waiting on" "STOPPED after 1s, the bound PR_OPENING_CHECK_DEADLINE_SECONDS sets, while waiting on the whole repository suites" "$OUT"
@@ -365,17 +605,36 @@ check_eq "the verdict is a failure" "1" "$VRC"
 # bound if the check had not stopped it.
 if pgrep -f "$W/t-late/" >/dev/null 2>&1; then bad "the runner the stopped check started was still running when the check returned"; else ok; fi
 
-echo "a run killed from outside reads as stopped without finishing, never as running"
+echo "a run killed outright reads as stopped without finishing, and the verdict stops what it left running"
 mk killed
+# The runner is held throughout, so it ends only if something stops it.
 TMPDIR="$W/t-killed" bash "$CHECK" --dir "$REPO" > "$W/killed.out" 2>&1 &
 killed_pid=$!
-hang_wait 'grep -q "Running 2 whole repository suites" "$W/killed.out" 2>/dev/null' || bad "the run never started its suites: $(tail -n 3 "$W/killed.out" | sed '2,$s/^/  /')"
+hang_wait 'grep -q "STILL RUNNING: the whole repository suites.* 1 of 2 finished" "$W/killed.out" 2>/dev/null' || bad "the run never said it was still running with one suite finished: $(tail -n 3 "$W/killed.out" | sed '2,$s/^/  /')"
 kill -KILL "$killed_pid" 2>/dev/null; wait "$killed_pid" 2>/dev/null
+if pgrep -f "$W/t-killed/" >/dev/null 2>&1; then ok; else bad "the killed run left no runner going, so nothing was there for the verdict to stop"; fi
 verdict
 check_eq "the verdict is stopped without finishing" "5" "$VRC"
 check "and says to run it again" "stopped without finishing" "$VOUT"
+if pgrep -f "$W/t-killed/" >/dev/null 2>&1; then bad "the runner the killed run left was still running after the verdict read its record"; else ok; fi
+check_eq "and the clone it ran in is removed" "" "$(find "$W/t-killed" -mindepth 1 -maxdepth 1 2>/dev/null)"
+
+echo "and the next run of the branch stops what a killed run left, on whatever head that was"
+mk killed2
+: > "$W/hold2"
+RUNNER_HOLD="$W/hold2" TMPDIR="$W/t-killed2" bash "$CHECK" --dir "$REPO" > "$W/killed2.out" 2>&1 &
+killed_pid=$!
+hang_wait 'grep -q "STILL RUNNING: the whole repository suites.* 1 of 2 finished" "$W/killed2.out" 2>/dev/null' || bad "the run never said it was still running with one suite finished: $(tail -n 3 "$W/killed2.out" | sed '2,$s/^/  /')"
+kill -KILL "$killed_pid" 2>/dev/null; wait "$killed_pid" 2>/dev/null
+if pgrep -f "$W/t-killed2/" >/dev/null 2>&1; then ok; else bad "the killed run left no runner going, so nothing was there for the next run to stop"; fi
+printf 'a fix\n' >> "$REPO/notes.txt"; G commit -q -am "a fix"
 rm -f "$RUNNER_HOLD"
-hang_wait '! pgrep -f "$W/t-killed/" >/dev/null 2>&1' || bad "the killed run's runner was still running ${HANG_S}s later"
+OUT="$(TMPDIR="$W/t-next" bash "$CHECK" --dir "$REPO" 2>&1)"; RC=$?
+check_eq "the next run, of a new head, passes" "0" "$RC"
+if pgrep -f "$W/t-killed2/" >/dev/null 2>&1; then bad "the runner the killed run left was still running after the next run of the branch"; else ok; fi
+check_eq "and the clone the killed run left is removed" "" "$(find "$W/t-killed2" -mindepth 1 -maxdepth 1 2>/dev/null)"
+check "it says what it stopped" "stopped what an earlier run of this repository left running" "$OUT"
+rm -f "$W/hold2"
 
 echo "a run ended by a signal says so as its last line, stops what it started and records no pass"
 mk signaled

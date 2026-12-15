@@ -6149,8 +6149,10 @@ the background, does this, in order:
    request's base, or its base and head: `lib/ci-direct-checks.py` reads `.github/workflows` for
    them, so a step added there is run here with no list to keep.
 4. Asks the lessons review of the head, the push gate's question, and waits for it.
-5. Records the result of step 3 for that exact head, under the state folder's
-   `pr-opening-checks/<repository>/<commit>`, and says each check that failed by name.
+5. Records the result of step 3 for that exact head, signed as described below, and says each
+   check that failed by name. What the runner printed is kept in a file of that run's own, which
+   the `FAILED` line names, so a second run of a head never writes into what a session is reading
+   of the first.
 
 It says `STARTED` once, `STILL RUNNING` every 30 seconds with how many suites have finished,
 then `PASSED`, or `FAILED` once a check, or `STOPPED` at its own deadline of 30 minutes, each line
@@ -6160,30 +6162,68 @@ beginning with how long the run has gone. The deadline, the beat and the poll ar
 started and records no pass, and a run ended by a signal does the same and says `STOPPED` as its
 last line. The still running count is read from the runner's own progress lines. An empty
 listing, a runner that does not say every suite passed, and a suite that could not run or be
-measured are each a failure, never a pass. A second run of a head already going starts nothing,
-and a head already passed is not run again. A record two weeks old is removed by a later run,
-with the runner output kept beside it, which is the age the lessons review's own files are
-removed at; its head then reads as never checked.
+measured are each a failure, never a pass. A head already passed is not run again: a run on it
+renews its pass. A record two weeks old is removed by a later run, with the runner output kept
+for it, which is the age the lessons review's own files are removed at; its head then reads as
+never checked.
+
+**Two runs of one head, and a run that is killed.** A run takes a lock on its head's record (a
+folder only one run can make) from reading the record to writing that it is running, so two runs
+started together cannot both read that none is going: the second starts nothing. A lock two
+minutes old was left by a run that died holding it and is taken over (a setting, not measured). A
+run killed outright can stop nothing it started. While it runs, its record names the folder its
+clones are in and the process group of everything it started, and the gate's reading of that
+record, and the next run in the repository on whatever head, stop those groups and remove the
+clones. A group is stopped only while its first process is the one recorded, by when it began, or
+is gone with others of the group still there. A run killed in the moment between starting a group
+and recording it leaves that one group running.
 
 `review-before-pr-gate.sh` asks that record first (`verdict`), before either review, and only in a
 repository that has whole repository checks: one whose checkout holds
 `payload/hooks/run-all-tests.sh` beside `payload/hooks/scanners-before-push.sh`. Anywhere else
 it asks for nothing and the gate is as it was. A head with no pass is refused as CHECK NOT PASSED,
 in the words of what happened: no check has run on it, the check failed (each failed check named),
-or the check stopped without finishing (its record says running and its process is gone). A check
-going now is STILL RUNNING with how long so far. No lessons review is started for a refused head:
-it is about to change, by the base merged in or by the fix. A record in a state the command does
-not write, or the command missing, is RECORD NOT READ. The pass is for the exact head, so a commit
-after it needs the check again, and the refusal names the command with the folder standing on the
-branch.
+the check stopped without finishing (its record says running and its process is gone), the pass
+no longer stands, the record there is not one the check wrote, or origin does not hold the commit
+that passed. A check going now is STILL RUNNING with how long so far. No lessons review is started
+for a refused head: it is about to change, by the base merged in or by the fix. A record in a
+state the command does not write, or the command missing, is RECORD NOT READ. The pass is for the
+exact head, so a commit after it needs the check again, and the refusal names the command with the
+folder standing on the branch.
 
-**When main itself is red.** A suite that fails on the head is run again on a clone of the base's
-tip. Where it fails there too, and the head fails no more of its checks than the base where both
-say how many, the failure is not the branch's: the pass is recorded with the suite's name, and the
-gate says `MAIN IS RED: <suite> fails on origin/main itself too` as the pull request opens. A suite
-failing more on the head than on the base is held. This is the answer the issue recommended to its
-open question, built as the brief for the work said to; the other was to hold every pull request
-until main is green.
+**How long a pass stands, and for which commit.** A pass stands for 24 hours (a setting, not
+measured), and only while its head still merges cleanly with origin's base as this Mac last
+fetched it, which `git merge-tree` answers inside the hook's time and without writing into the
+repository. The head is not asked to hold the base's newest commit: the base moves too often for a
+pass to outlive that. A run on a head that already holds a pass and the base just fetched renews
+it for another 24 hours. The pull request opens on what origin holds, so the gate also compares
+origin's copy of the branch, as last fetched and with no network call of its own, with the commit
+that passed: where origin has no such branch or holds another commit, it refuses, names both
+commits and says which push to make.
+
+**A pass a session cannot write.** A plain file would be a pass anybody could write. So each
+record ends with an HMAC of the repository's key, the head and the record's own lines, made under
+the secret the lessons review keeps for its read records (#1700), which the check makes on a Mac
+that has none yet. A file without that line, a signed record copied from another head, and any
+record on a Mac whose secret is gone are each read as a record the check did not write. And
+`pr-review-gate.sh` refuses a Bash command that could write the folder the records are kept in or
+call the functions that write, sign and read them, by the rules it holds the read records to
+(`lib/review-record-writes.py`). The limit is the one stated there: both are one user's files, so
+a session that hides the name from that gate can still reach them.
+
+**When main itself is red.** A suite that fails on the head for a reason the base's own tip fails
+for is not the branch's to fix. Such a suite is run again on a clone of the base's tip, and its
+failure is set aside only when all of this holds: both runs printed a result line with a count of
+what failed, the runner named every check that failed in each, and every check failing on the head
+fails on the base too. The checks are compared by their own `FAIL` lines, with the clone each ran
+in read as one folder, never by how many failed: a head failing one new check while the base fails
+three is held. The pass is then recorded with the suite's path, and the gate says
+`MAIN IS RED: <suite> fails on origin/main itself too` as the pull request opens. A head run that
+crashed, printed no result line, was stopped at its wall clock or could not be measured is held
+against the branch whatever the base does. The runner names a result by the suite's file name, so
+a failure is matched to a suite only where one suite the push gate lists has that name; where two
+share it, the failure is held. This is the answer the issue recommended to its open question; the
+other was to hold every pull request until main is green.
 
 What it does not do. It does not make the push gate lighter: the push that follows runs the gate's
 own scanners again, which is the same suites twice, and nothing here shares a pass between the two
@@ -6192,13 +6232,14 @@ does not run the whole suite, which CI does in parts over many minutes: it runs 
 read the whole repository, the kind a change breaks without touching. It takes no hold on the Mac
 and does not wait for one. A suite that reports UNMEASURED on a busy Mac fails the check, with a
 line saying to run it again. A workflow step that runs something other than `bash <script>` with
-the pull request's base, or base and head, as its arguments is not read. A team repository is
-asked for nothing until it has the two marker files; whether to ask every repository is Dan's
-call and was not made here.
+the pull request's base, or base and head, as its arguments is not read. A repository without
+the two marker files is asked for nothing. Six guards run by CI alone are not among the suites
+the push gate lists, so they are not run here; #5161 holds that work.
 
 Tests: `payload/hooks/test-pr-opening-check.sh` (the command, against fixture repositories whose
-origin is a bare clone on disk), and the last section of `payload/hooks/test-review-before-pr-gate.sh`
-(the gate's reading of each record).
+origin is a bare clone on disk), the last section of `payload/hooks/test-review-before-pr-gate.sh`
+(the gate's reading of each record, and of what origin holds), and the last section of
+`payload/hooks/test-pr-review-gate-records.sh` (the commands that could write a pass by hand).
 
 #### When Claude Code writes a call to the transcript (#4585)
 

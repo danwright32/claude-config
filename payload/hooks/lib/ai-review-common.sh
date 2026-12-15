@@ -339,6 +339,61 @@ ar_helper_key_typed() {   # $1 = the key the helper was given -> 0 when a typed 
   [ "${#m}" -eq 64 ] && [ -f "$(ar__helper_keys_dir)/$m" ]
 }
 
+# THE OPENING CHECK'S RECORD, WHICH A SESSION CANNOT MINT EITHER (claude-config#5136).
+# lib/pr-opening-check.sh records what its checks came to for one head of one repository, and
+# review-before-pr-gate.sh opens a pull request only on a head whose record says passed. A plain
+# file would be a pass anybody could write, so every record ends with one line, `mac`, holding the
+# HMAC-SHA256 of the repository's key, the head and the record's own lines under the secret above.
+# A record without that line, with another head's or repository's, or made under another secret is
+# read as one the check did not write. The signed text begins with a word no typed helper key can
+# hold (a key is hex), so neither kind of record can be made from the other's HMAC.
+# pr-review-gate.sh refuses a Bash command that could write these the way it refuses one for the
+# read keys: every name here is spelled opening-pass or opening_pass, which is what it matches.
+# The same limit holds as above: a session that hides the name from that gate can still call these.
+ar__opening_pass_dir() { printf '%s/opening-passes' "$AR_STATE_DIR"; }
+ar__opening_pass_file() {   # $1 = a repository's key, $2 = a head -> where its record is kept
+  printf '%s/%s/%s' "$(ar__opening_pass_dir)" "$1" "$2"
+}
+ar__opening_pass_mac() {   # $1 = a repository's key, $2 = a head, $3 = the record's lines
+  ar__helper_key_mac "$(printf 'opening-pass\n%s\n%s\n%s' "$1" "$2" "$3")"
+}
+# The lines come on stdin. The secret is made here when this Mac has none yet, as the gate makes it
+# when it first records a typed key: the first check on a Mac would otherwise have nothing to sign
+# under, and no head there could ever pass.
+ar_opening_pass_record() {   # $1 = a repository's key, $2 = a head, whole -> 0 once written
+  local f t body m
+  case "$1" in ''|*[!A-Za-z0-9_-]*) return 1 ;; esac
+  case "$2" in ''|*[!0-9a-f]*) return 1 ;; esac
+  body="$(cat)"
+  f="$(ar__opening_pass_file "$1" "$2")"
+  { mkdir -p "${f%/*}"; } 2>/dev/null || return 1
+  ar__helper_secret_make || return 1
+  m="$(ar__opening_pass_mac "$1" "$2" "$body")"
+  [ "${#m}" -eq 64 ] || return 1
+  t="$f.$$.tmp"
+  if { printf '%s\nmac\t%s\n' "$body" "$m" > "$t"; } 2>/dev/null && mv -f "$t" "$f" 2>/dev/null; then return 0; fi
+  rm -f "$t" 2>/dev/null
+  return 1
+}
+# Prints the record's lines, without its mac, and returns 0 only for a record signed as above.
+# 1 = no record is there. 2 = a file is there that the recorder did not write for this head.
+# 3 = this Mac has no secret, so nothing there can be checked. It reads the secret and never makes it.
+ar_opening_pass_read() {   # $1 = a repository's key, $2 = a head, whole
+  local f all m body want
+  case "$1" in ''|*[!A-Za-z0-9_-]*) return 1 ;; esac
+  case "$2" in ''|*[!0-9a-f]*) return 1 ;; esac
+  f="$(ar__opening_pass_file "$1" "$2")"
+  [ -f "$f" ] || return 1
+  ar__helper_secret_ok "$(ar__helper_secret_file)" || return 3
+  all="$(cat "$f" 2>/dev/null)" || return 2
+  m="${all##*$'\n'}"
+  case "$m" in mac$'\t'*) m="${m#mac$'\t'}" ;; *) return 2 ;; esac
+  body="${all%$'\n'*}"
+  want="$(ar__opening_pass_mac "$1" "$2" "$body")" || return 2
+  [ "${#want}" -eq 64 ] && [ "$m" = "$want" ] || return 2
+  printf '%s\n' "$body"
+}
+
 # Text from the reviewer, made safe to print (claude-config#581): stdin to stdout through the one
 # rule file, lib/review-redact.sed, which says what it drops and what it redacts. The runner
 # (lib/ai-review-run.py) sends the reviewer's stderr and any unparsed answer through this BEFORE

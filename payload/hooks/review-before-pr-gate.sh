@@ -15,6 +15,8 @@
 # date with its base and runs the whole repository checks CI runs on that head, which take minutes
 # where this hook has one. Its `verdict` verb answers for the pull request's exact head, and a head
 # with no pass is refused before either review below is asked, since that head is about to change.
+# A pass is for one commit, and the pull request opens on origin's copy of the branch, so the pass
+# counts only while origin's copy, as last fetched, is that commit.
 # A repository with no whole repository checks is asked for nothing (that command's NEEDED).
 #
 # TWO REVIEWS ARE READ, each from a record this hook does not write.
@@ -47,7 +49,10 @@
 #   STILL RUNNING      refused: a review, or the opening check, has not finished
 #   FINDINGS UNREAD    refused: a review finished and what it found has not been read
 #   CHECK NOT PASSED   refused: the opening check of the head failed, naming each check that did,
-#                      or never ran, or stopped without finishing, each in its own words
+#                      or never ran, or stopped without finishing, or passed and the pass no
+#                      longer stands, or left a record the check did not write, or passed on a
+#                      commit that is not the one origin holds for the branch, each in its own
+#                      words
 #   RECORD NOT READ    refused: this hook could not read what it judges by (the transcript, which
 #                      must be the session's own, by its name and the id its lines carry, and
 #                      need not hold the call being judged yet; a brief with a line that BEGINS with the
@@ -452,6 +457,22 @@ gb_phase "reading the opening check's record of $branch at $short (lib/pr-openin
 oc_said="$(bash "$HOOK_DIR/lib/pr-opening-check.sh" "${oc_args[@]}" 2>&1 </dev/null)"; oc_rc=$?
 case "$oc_rc" in
   0)
+    # The pull request opens on the commit origin holds for the branch, never on this Mac's copy,
+    # so a pass counts only when the two are one commit. The remote tracking ref is read as last
+    # fetched: a push moves it, and this hook makes no network call.
+    oc_pushed="$(git -C "$top" rev-parse --verify --quiet "refs/remotes/origin/$branch^{commit}" 2>/dev/null)"
+    if [ "$oc_pushed" != "$head" ]; then
+      if [ -z "$oc_pushed" ]; then
+        oc_origin="origin has no branch $branch as this Mac last fetched it"
+      else
+        oc_origin="origin's $branch is at ${oc_pushed:0:7} as this Mac last fetched it"
+      fi
+      led_cases="CHECK NOT PASSED"
+      refuse "Refusing to open the pull request for $branch: the commit that passed its opening check is not the one origin holds.
+CHECK NOT PASSED: the opening check passed on $short, and $oc_origin. The pull request would open on origin's copy of the branch, which has no pass.
+What to do next: Push $short, the commit that passed, $(push_from). Run this gh pr create again once that push has gone through.
+$OC_WHY"
+    fi
     # A pass that set a failure aside because the base fails the same way is said as it opens.
     oc_red="$(awk '/^MAIN IS RED: / { printf "%s%s", sep, $0; sep = " " }' <<< "$oc_said")"
     [ -z "$oc_red" ] || said+="${said:+ }$oc_red" ;;
@@ -468,7 +489,7 @@ $OC_WHY" ;;
 CHECK NOT PASSED: $oc_said
 What to do next: Fix each check named above with a new commit, then run the opening check again, in the background: $oc_how. Run this gh pr create again once it prints PASSED.
 $OC_WHY" ;;
-  4|5)
+  4|5|6|7)
     led_cases="CHECK NOT PASSED"
     refuse "Refusing to open the pull request for $branch: its opening check has not passed.
 CHECK NOT PASSED: $oc_said
