@@ -89,7 +89,9 @@ def next_wait(wait, changed, base=None, ceiling=None, lib=LIB, session=None) -> 
     """The next wait in seconds: grown from `wait` when the look saw no change, the base when it did,
     between the caller's own base and ceiling when it names them, else the policy's."""
     args = ["next", int(wait), "1" if changed else "0"]
-    if base is not None and ceiling is not None:
+    if (base is None) != (ceiling is None):
+        raise PollError("next_wait takes a base and a ceiling together, or neither")
+    if base is not None:
         args += [int(base), int(ceiling)]
     out = _ask(args, lib, session)
     if not _whole(out):

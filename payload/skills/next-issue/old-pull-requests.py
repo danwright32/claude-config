@@ -42,11 +42,11 @@ did not pass, a review that is asked for or missing, and a description that wait
 Its words still say when GitHub has not said whether it conflicts, never that it has no conflict.
 
 WHETHER IT CONFLICTS. GitHub works this out only after it is asked, and answers UNKNOWN until
-then. settle() is the one reader of it here: check and offer ask GitHub again, at most 4 more
-times inside about 25 seconds, each wait timed by the shared polling policy (hooks/lib/gh-poll.sh,
-through gh_poll.py), and only an answer still not given makes a pull request a question for Dan.
-A policy that cannot be read, or holds the next look past the wait, ends the asking toward a
-question, never toward a merge. A listing and `mine` read an unsaid one once more at once, with
+then. settle() is the one reader of it here: check and offer ask GitHub again, at most
+SETTLE_READS more times inside SETTLE_SECONDS of waiting, each wait timed by the shared polling
+policy (hooks/lib/gh-poll.sh, through gh_poll.py), and only an answer still not given makes a pull
+request a question for Dan. A policy that cannot be read, a wait that cannot be made, or a policy
+holding the next look past the wait ends the asking toward a question, never toward a merge. A listing and `mine` read an unsaid one once more at once, with
 no wait, since nothing merges from a row and the end of turn check waits for nothing.
 
 THE KEPT LIST. Sorting reads each pull request's issues from GitHub, so a repository's sorted
@@ -358,7 +358,8 @@ def state_words(pr):
 # answers UNKNOWN until then. check and offer ask again over a bounded wait before an unsaid answer
 # makes a pull request a question for Dan (#5098): at most SETTLE_READS more reads inside
 # SETTLE_SECONDS of waiting, each wait the shared polling policy's next one between SETTLE_BASE and
-# SETTLE_CEILING. Settings, not measurements: both measured cases had answered within 7 seconds.
+# SETTLE_CEILING. Settings, not measurements, sized to outlast GitHub's usual working out while
+# keeping a merge's start inside half a minute.
 SETTLE_READS = 4
 SETTLE_SECONDS = 25
 SETTLE_BASE, SETTLE_CEILING = 2, 8
@@ -369,6 +370,10 @@ NOW, ONCE, WAIT = "now", "once", "wait"
 
 class Unsettled(Exception):
     """A pull request reached the sorter without settle() having read whether it conflicts."""
+
+
+class Unwaited(Exception):
+    """A wait between reads could not be made, so GitHub is not asked again."""
 
 
 class Clock:
@@ -387,7 +392,10 @@ class Clock:
         if self.stand_in is None:
             time.sleep(seconds)
             return
-        subprocess.run([self.stand_in, str(seconds)], stdin=subprocess.DEVNULL, check=False)
+        try:
+            subprocess.run([self.stand_in, str(seconds)], stdin=subprocess.DEVNULL, check=True)
+        except (OSError, subprocess.CalledProcessError) as e:
+            raise Unwaited(f"the wait of {seconds} seconds could not be made ({e})")
         self.ahead += seconds
 
 
@@ -445,6 +453,8 @@ def settle(pr, where, patience):
                 wait = gh_poll.next_wait(wait, False, SETTLE_BASE, SETTLE_CEILING, lib=lib)
         except gh_poll.PollError as e:
             stop = f"the shared polling policy could not be read ({e}), so it was not asked again"
+        except Unwaited as e:
+            stop = f"{e}, so it was not asked again"
     if patience == WAIT:
         tried = f"though it was asked again {'once' if asked == 1 else f'{asked} times'} over {slept} seconds"
         if asked and stop:

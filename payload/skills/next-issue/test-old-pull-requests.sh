@@ -412,6 +412,14 @@ same "settle: a polling policy that cannot be run fails toward asking, never mer
 has "settle: saying why" "the shared polling policy could not be read" "$out"
 same "settle: and GitHub is not asked again without it" 1 "$(views 66)"
 
+# A wait that cannot be made is an error, never a wait made: the asking stops toward Dan.
+printf '[{"mergeable":"UNKNOWN"},{"mergeable":"MERGEABLE"}]\n' > "$G/replies-69.json"
+prs prs.json '{"number":61}' '{"number":63}' '{"number":64}' '{"number":65}' '{"number":66}' '{"number":67}' '{"number":69}'
+OLD_PRS_SLEEP=false run check 69 --now "$NOW"
+same "settle: a sleep stand in that fails asks Dan, never merges" 4 "$code"
+has "settle: saying the wait could not be made" "the wait of 2 seconds could not be made" "$out"
+same "settle: and GitHub is not asked again" 1 "$(views 69)"
+
 printf '[{"mergeable":"UNKNOWN"},{"__fail":"GraphQL: API rate limit exceeded for user ID 1."},{"mergeable":"MERGEABLE"}]\n' > "$G/replies-67.json"
 run check 67 --now "$NOW"
 same "settle: a rate limit answer stops asking, and asks Dan" 4 "$code"

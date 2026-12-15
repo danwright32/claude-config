@@ -265,6 +265,7 @@ check_eq "#5098 bridge: another session has its own minute" "None" "$(bridge s8 
 check_eq "#5098 bridge: next, unchanged doubles from the policy's own base and ceiling" "120" "$(bridge s7 next 60 0)"
 check_eq "#5098 bridge: next, within a caller's own base and ceiling" "8" "$(bridge s7 next 8 0 2 8)"
 check_eq "#5098 bridge: next, changed starts again at the caller's base" "2" "$(bridge s7 next 8 1 2 8)"
+check_eq "#5098 bridge: next, a base without a ceiling is an error, never dropped" "PollError: next_wait takes a base and a ceiling together, or neither" "$(bridge s7 next 8 0 2)"
 export GH_POLL_PROBE="$WORKDIR/probe-cli.sh"
 check_eq "#5098 bridge: failed, a rate limit pauses the session" "Paused(seconds=75, said='GitHub said to wait 75s (Retry-After)')" "$(bridge s7 failed 1100 "$SECONDARY")"
 check_eq "#5098 bridge: take then waits out the pause" "Wait(why='pause', seconds=75, said='GitHub said to wait 75s (Retry-After)')" "$(bridge s7 take 1100)"
