@@ -10,6 +10,12 @@
 #   FREE
 # and any line after it is information that does not change the answer.
 #
+# THE EXIT CODE says the same, so `mac-hold.sh && <long run>` starts only on FREE:
+#   0  FREE
+#   3  HOLD: something named on the first line holds this Mac
+#   2  HOLD: something it needs could not be read, so the Mac is taken as held (below)
+# Any other code is the reader itself failing. Every code but 0 means do not start.
+#
 # WHAT HOLDS. Two things, each read from the record its own writer keeps on this Mac:
 #   - merge-when-ready.sh running suites here: a "suites" record in lib/merge-phase.sh's folder,
 #     written for the runner's own process and removed when the suites end. It counts while that
@@ -27,8 +33,8 @@
 #
 # WHEN IT CANNOT READ. A record or folder that exists but cannot be read, a library it needs that
 # will not load, or a clock that is not a number: the first line is HOLD, saying what could not be
-# read, and it exits 2, so nobody starts a long run on a reading that never happened. Otherwise it
-# exits 0, for HOLD and FREE alike. A folder that does not exist is nothing recorded.
+# read, and it exits 2, so nobody starts a long run on a reading that never happened. A folder that
+# does not exist is nothing recorded.
 #
 # Read only: it writes nothing and removes nothing. Settings, the same each writer reads:
 # MWR_PHASE_DIR, LOAD_WINDOW_DIR, HOOK_TESTS_SLOT_DIR, CLAUDE_HOME. MAC_HOLD_NOW is the time in
@@ -124,7 +130,9 @@ if [ -n "$unread" ]; then
   printf '%s' "$notes"
   exit 2
 fi
-if [ -n "$holds" ]; then printf 'HOLD %s\n' "$holds"
-else printf 'FREE\n'; fi
-printf '%s' "$notes"
+if [ -n "$holds" ]; then
+  printf 'HOLD %s\n%s' "$holds" "$notes"
+  exit 3
+fi
+printf 'FREE\n%s' "$notes"
 exit 0

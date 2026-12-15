@@ -2989,6 +2989,88 @@ HOOK_TESTS_FLAKY_OUTPUT="$FLR_KEPT" HOOK_TESTS_TIMINGS= HOOK_TESTS_FLAKE_RECHECK
   && check "#2895 and a busy suite's oldest copies go, its newest and this run's stay" ok \
   || check "#2895 and a busy suite's oldest copies go, its newest and this run's stay" "$(ls "$FLR_KEPT" 2>&1)"
 
+# A suite's flake recheck starts it exactly as its first run did (claude-config#5102). The recheck
+# was started by code of its own and had drifted twice: it ran without the gh call recording the
+# first run had, so a failure the recording caused read FLAKY, and without HOOK_TESTS_SLOTS, so the
+# suite read a share of 1. Here a suite that names gh, so it is recorded, writes everything the
+# runner hands it on each run and fails the first time; any difference between the two runs that is
+# not one of the recheck's named overrides fails. The root carries a stand-in for the gh call check,
+# so the recording is armed wherever this file runs from, and the stand-in names the records it read.
+RSS="$TMPROOT/recheck-same-start"
+mkdir -p "$RSS/suites" "$RSS/root/tools" "$RSS/seen"
+printf 'import sys\nprint("gh call check stand-in read: " + " ".join(sys.argv[2:]))\n' > "$RSS/root/tools/gh-call-check.py"
+sed "s#@SEEN@#$RSS/seen#g" > "$RSS/suites/test-env-both-runs.sh" <<'SH'
+#!/usr/bin/env bash
+# Its text names gh, so the runner records it.
+n=1; [ -e "@SEEN@/env.1" ] && n=2
+{
+  declare -px
+  printf 'cwd %s\n' "$(pwd -P)"
+  printf 'umask %s\n' "$(umask)"
+  printf 'ulimit-n %s\n' "$(ulimit -n)"
+  printf 'fds %s\n' "$(echo /dev/fd/*)"
+  printf 'traps %s\n' "$(trap -p | tr '\n' ' ')"
+  if IFS= read -r -t 1 _line; then echo 'stdin gave a line'; else echo "stdin read exited $?"; fi
+} > "@SEEN@/env.$n"
+if [ "$n" = 1 ]; then echo "FAIL: it fails on its first run only"; echo "SUITE-RESULT passed=0 failed=1"; exit 1; fi
+echo "SUITE-RESULT passed=1 failed=0"
+SH
+# And one that fails only while its gh calls are recorded, as #5095's did: a recheck run unrecorded
+# passed it and called it FLAKY, which sent #4499 back to be run again twice.
+cat > "$RSS/suites/test-fails-recorded.sh" <<'SH'
+#!/usr/bin/env bash
+# Its text names gh, so the runner records it.
+case "${BASH_ENV:-}" in
+  */gh-call-record.sh) echo "FAIL: it fails while its gh calls are recorded"; echo "SUITE-RESULT passed=0 failed=1"; exit 1 ;;
+esac
+echo "SUITE-RESULT passed=1 failed=0"
+SH
+out_rss="$(env -u BASH_ENV -u GH_CALL_RECORD -u GH_CALL_RECORD_ROOT HOOK_TESTS_ROOT="$RSS/root" HOOK_TESTS_TIMINGS= \
+  HOOK_TESTS_FLAKE_RECHECK=1 bash "$RUNNER" "$RSS/suites" 2>&1)"
+# What each run saw, by name: a variable by its name, any other line by its first word. A value
+# running over several lines adds lines with no name of their own, which fail as unnamed.
+rss_names(){ sed -E 's/^declare -x ([A-Za-z_][A-Za-z0-9_]*).*/\1/; s/^([^ ]*).*/\1/' | sort -u; }
+rss_var(){ sed -n -E "s/^declare -x $1=\"(.*)\"\$/\\1/p" "$2"; }
+if [ -f "$RSS/seen/env.1" ] && [ -f "$RSS/seen/env.2" ]; then
+  # The recheck's named overrides (run-all-tests.sh, suite_start), and nothing else, may differ.
+  rss_unnamed="$(diff "$RSS/seen/env.1" "$RSS/seen/env.2" | sed -n 's/^[<>] //p' | rss_names \
+    | grep -v -x -E 'HOOK_TESTS_FLAKE_RECHECK|SUITE_LOCK_WAIT|GH_CALL_RECORD')"
+  [ -z "$rss_unnamed" ] \
+    && check "#5102 a suite's recheck sees what its first run saw, but for the recheck's named overrides" ok \
+    || check "#5102 a suite's recheck sees what its first run saw, but for the recheck's named overrides" \
+      "differs in: $(printf '%s ' $rss_unnamed); first run and recheck: $(diff "$RSS/seen/env.1" "$RSS/seen/env.2")"
+  { [ "$(rss_var HOOK_TESTS_FLAKE_RECHECK "$RSS/seen/env.2")" = 0 ] && [ "$(rss_var SUITE_LOCK_WAIT "$RSS/seen/env.2")" = 0 ]; } \
+    && check "#5102 and the recheck runs with no recheck of its own and no wait for a lock" ok \
+    || check "#5102 and the recheck runs with no recheck of its own and no wait for a lock" "recheck saw: $(cat "$RSS/seen/env.2")"
+  rss_rec1="$(rss_var GH_CALL_RECORD "$RSS/seen/env.1")"; rss_rec2="$(rss_var GH_CALL_RECORD "$RSS/seen/env.2")"
+  { [ -n "$rss_rec1" ] && [ -n "$rss_rec2" ] && [ "$rss_rec1" != "$rss_rec2" ]; } \
+    && check "#5102 and both runs are recorded, the recheck to a record of its own" ok \
+    || check "#5102 and both runs are recorded, the recheck to a record of its own" "first '$rss_rec1', recheck '$rss_rec2'"
+  rss_read="$(printf '%s\n' "$out_rss" | sed -n 's/^gh call check stand-in read: //p')"
+  if [ -z "$rss_rec1" ] || [ -z "$rss_rec2" ]; then
+    check "#5102 and the gh call check counts a rechecked suite's calls once, from its first run" "a run was not recorded, so what the check read says nothing"
+  else
+    case "$rss_read" in
+      *"$rss_rec2"*) check "#5102 and the gh call check counts a rechecked suite's calls once, from its first run" "it read the recheck's record too: $rss_read" ;;
+      *"$rss_rec1"*) check "#5102 and the gh call check counts a rechecked suite's calls once, from its first run" ok ;;
+      *) check "#5102 and the gh call check counts a rechecked suite's calls once, from its first run" "it read: '$rss_read'; out=$out_rss" ;;
+    esac
+  fi
+else
+  check "#5102 a suite's recheck sees what its first run saw, but for the recheck's named overrides" \
+    "the suite did not write both runs: $(ls "$RSS/seen" 2>&1); out=$out_rss"
+fi
+rss_fail="$(printf '%s\n' "$out_rss" | grep -E '^  FAIL  test-fails-recorded\.sh ')"
+case "$rss_fail" in
+  '') check "#5102 a suite that fails only while recorded reads FAIL, not FLAKY" "no FAIL line; out=$out_rss" ;;
+  *FLAKY*) check "#5102 a suite that fails only while recorded reads FAIL, not FLAKY" "$rss_fail" ;;
+  *) check "#5102 a suite that fails only while recorded reads FAIL, not FLAKY" ok ;;
+esac
+case "$rss_fail" in
+  *"gh calls recorded"*) check "#5102 and its FAIL line says its runs were recorded" ok ;;
+  *) check "#5102 and its FAIL line says its runs were recorded" "line: '$rss_fail'" ;;
+esac
+
 # A recheck that HANGS is a third outcome, and it has its own words (L11). A suite that fails and
 # then hangs on the second run is not a flake and is not a clean failure, and without a deadline it
 # would hold the whole run open on a suite that had already misbehaved once (L110).

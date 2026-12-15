@@ -17,6 +17,9 @@ $FAKE_GH_DIR/calls. The files it reads, all optional:
   closed-<n>              a pull request that reads CLOSED whatever its listing says
   seen-<n>.json           fields `gh pr view <n>` answers in place of the listing's, as GitHub does
                           for mergeable once a listing has asked it
+  replies-<n>.json        a list of such fields, one taken by each `gh pr view <n>` in turn and the
+                          last kept once the list runs out, as GitHub answers while it works out
+                          mergeable; a reply {"__fail": "<text>"} makes that view fail with the text
   slow                    seconds every call but `gh auth` waits before it answers
 """
 import json
@@ -100,6 +103,17 @@ def pr_row(n):
     row.setdefault("state", "OPEN")
     if os.path.exists(path(f"seen-{n}.json")):
         row.update(load(f"seen-{n}.json"))
+    if os.path.exists(path(f"replies-{n}.json")):
+        replies, taken = load(f"replies-{n}.json"), 0
+        if os.path.exists(path(f"replies-{n}.taken")):
+            with open(path(f"replies-{n}.taken")) as f:
+                taken = int(f.read().strip() or 0)
+        with open(path(f"replies-{n}.taken"), "w") as f:
+            f.write(str(taken + 1))
+        reply = replies[min(taken, len(replies) - 1)]
+        if "__fail" in reply:
+            die(reply["__fail"])
+        row.update(reply)
     if os.path.exists(path(f"closed-{n}")):
         row["state"] = "CLOSED"
     return row

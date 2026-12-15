@@ -559,9 +559,10 @@ const resolves = async ($: EngineInterface, repo: string): Promise<string | null
 
 // A marker file (the preparing marker, the answers lock), placed whole: written beside itself
 // with its owner, time and nonce, then linked into place, so of two at once exactly one is placed
-// and a reader never sees half of one. A marker whose owner is no open session, or older than
-// `staleMs`, is taken over by moving it aside in one rename (only one mover wins) and linking ours,
-// never removed and made again. Each outcome is its own answer, so each is said as itself (L11).
+// and a reader never sees half of one. A marker still inside its own `until` time, or one this
+// session still holds (its nonce in `live`), is held whatever the registry reads. Past that, one
+// whose owner is no open session, or older than `staleMs`, is taken over by moving it aside in one
+// rename (only one mover wins) and linking ours, never removed and made again. Each outcome is its own answer, so each is said as itself (L11).
 // `here` says the holder is this session itself (#2582): a second /sleep typed while this session's
 // own still asked its questions was told another session held it, and offered /wake, which would
 // have cleared the night being prepared. Every message built from a held marker reads it from here.
@@ -577,6 +578,9 @@ const readMarkerAt = async ($: EngineInterface, path: string): Promise<Marker | 
   return readMarker(t)
 }
 const ownerGone = async ($: EngineInterface, m: Marker, now: number, staleMs: number): Promise<boolean> => {
+  // Within its own time a marker is held whatever the registry reads, since a registry that reads a
+  // session still at work as closed would otherwise hand its marker to a second holder (#5176).
+  if (m.until !== undefined && now < m.until) return false
   if (now - m.at > staleMs) return true
   try {
     const list = await $.sessions.list()
@@ -589,20 +593,23 @@ const ownerGone = async ($: EngineInterface, m: Marker, now: number, staleMs: nu
 }
 // `abandoned` names a held marker its owner is known to have left (#1677), taken over as one gone is.
 // `live` is given this claim's nonce before its marker can be seen, and keeps it only once it is
-// placed (#2582), so another call in this session never finds the marker without it there.
-const claimMarker = async ($: EngineInterface, path: string, staleMs: number, abandoned?: (m: Marker) => boolean, live?: Set<string>): Promise<Claim> => {
-  const mine: Marker = { owner: await $.session.id(), at: await $.clock.now(), nonce: Math.random().toString(36).slice(2, 10) }
+// placed (#2582), so another call in this session never finds the marker without it there. A marker
+// whose nonce is in it is still held here, so it is never taken over (#5176). `liveMs` sets the
+// marker's own time (`until`), from its placing.
+const claimMarker = async ($: EngineInterface, path: string, staleMs: number, abandoned?: (m: Marker) => boolean, live?: Set<string>, liveMs?: number): Promise<Claim> => {
+  const at = await $.clock.now()
+  const mine: Marker = { owner: await $.session.id(), at, nonce: Math.random().toString(36).slice(2, 10), ...(liveMs !== undefined ? { until: at + liveMs } : {}) }
   const tmp = `${path}.${mine.nonce}.tmp`
   live?.add(mine.nonce)
   let claim: Claim | undefined
   try {
-    claim = await placeMarker($, path, staleMs, mine, tmp, abandoned)
+    claim = await placeMarker($, path, staleMs, mine, tmp, abandoned, live)
     return claim
   } finally {
     if (!claim || !('claimed' in claim)) live?.delete(mine.nonce)
   }
 }
-const placeMarker = async ($: EngineInterface, path: string, staleMs: number, mine: Marker, tmp: string, abandoned?: (m: Marker) => boolean): Promise<Claim> => {
+const placeMarker = async ($: EngineInterface, path: string, staleMs: number, mine: Marker, tmp: string, abandoned?: (m: Marker) => boolean, live?: Set<string>): Promise<Claim> => {
   try {
     await $.fs.write(tmp, markerText(mine))
   } catch (err) {
@@ -617,7 +624,7 @@ const placeMarker = async ($: EngineInterface, path: string, staleMs: number, mi
       const held = await readMarkerAt($, path)
       if (held === null) continue
       if ('unreadable' in held) return held
-      if (!abandoned?.(held) && !(await ownerGone($, held, mine.at, staleMs))) return { held, here: held.owner === mine.owner }
+      if (live?.has(held.nonce) || (!abandoned?.(held) && !(await ownerGone($, held, mine.at, staleMs)))) return { held, here: held.owner === mine.owner }
       const aside = `${path}.taken-${mine.nonce}`
       const mv = await run($, ['mv', path, aside])
       if (mv.exitCode !== 0) {
@@ -1182,6 +1189,16 @@ const openQuestions = async ($: EngineInterface, dir: string, repos: string[], g
   return { questions, rank, problems }
 }
 
+// A question's issues with no answer on record. A record that cannot be checked counts as no answer,
+// so the question is asked rather than dropped.
+const unansweredIssues = async ($: EngineInterface, dir: string, q: OpenQuestion): Promise<number[]> => {
+  const out: number[] = []
+  for (const issue of q.issues) {
+    const answered = await $.fs.exists(answeredPath(dir, q.repo, issue, q.text)).catch(() => false)
+    if (!answered) out.push(issue)
+  }
+  return out
+}
 // The before bed questions about the queue's issues, after the repositories' (decided in #836: a
 // repository's answer is kept for every night and covers all its issues, while an issue's covers
 // one), sharing their round. Every issue a question was left on goes into the night's unanswered
@@ -1207,8 +1224,8 @@ const askIssues = async ($: EngineInterface, dir: string, repos: string[], round
   // One with no answers, no question or a broken recommendation is never put to Dan (#4734); it is
   // left for the morning saying what it lacks, its issues out of tonight like any unanswered.
   const refused = new Map(ordered.map(q => [q, refusedWhy(q)]))
-  const lastAsked = ordered.filter(q => !refused.get(q)).pop()
-  for (const q of ordered) {
+  for (const [at, listed] of ordered.entries()) {
+    let q = listed
     const why = refused.get(q)
     if (why) {
       leave(q, why)
@@ -1219,10 +1236,23 @@ const askIssues = async ($: EngineInterface, dir: string, repos: string[], round
       leave(q, !interactive ? 'not asked: nobody was at this session to ask' : round.slept ? 'not asked: you chose to go to sleep first' : 'not asked: the 10 minutes for bedtime questions ran out')
       continue
     }
+    // The answered records read again just before asking (#5176): another round or a morning picker
+    // may have answered it since the list was read, and an answer on record is never asked again.
+    // Only its issues still unanswered are asked about; with none left it is not asked at all.
+    const still = await unansweredIssues($, dir, q)
+    if (!still.length) continue
+    if (still.length < q.issues.length) q = { ...q, issues: still, ...(q.inSection ? { inSection: q.inSection.filter(n => still.includes(n)) } : {}) }
     // The last question offers no skip when it has answers (#1771): nothing follows it. Nor does
-    // one with three answers or more, so none is hidden (#1792).
+    // one with three answers or more, so none is hidden (#1792). Last is judged by the answered
+    // records as read now, since a later question answered meanwhile is not asked (#5176).
     // An answer picked under its (Recommended) label is posted as the answer itself (#4734).
-    const asked = await askOne($, 'bedtime issue question', askText(q), askOptions(q, q === lastAsked), BEDTIME_HEADER, waitMs, async picked => {
+    let last = true
+    for (const later of ordered.slice(at + 1)) {
+      if (refused.get(later) || !(await unansweredIssues($, dir, later)).length) continue
+      last = false
+      break
+    }
+    const asked = await askOne($, 'bedtime issue question', askText(q), askOptions(q, last), BEDTIME_HEADER, waitMs, async picked => {
       // Answered after the wait: posted for the nights after; tonight its issues stay out.
       if (picked === SKIP_QUESTION) return
       const a = answerPicked(q, picked)
@@ -1825,6 +1855,10 @@ let announced = false
 // How old a preparing marker may be before it is taken as left by a session that died: a chosen
 // limit, well past the before bed questions' ten minutes each.
 const PREPARING_STALE_MS = 2 * 60 * MIN
+// How long a preparing marker is held whatever the session registry reads of its owner (#5176):
+// the questions' ten minutes, and five more for the reads before and after them. A session that
+// crashed while asking holds /sleep off that long at most, unless /wake clears its marker sooner.
+const PREPARING_LIVE_MS = QUESTION_MS + 5 * MIN
 
 const startedWhere = async ($: EngineInterface, r: SleepRecord) => `it started at ${etWhen(r.since)} in ${r.startedBy?.cwd ?? 'a session that left no folder'}, and ends at ${endSaid(r.until, await $.clock.now())}`
 
@@ -1896,11 +1930,11 @@ const prepareSleep = async ($: EngineInterface, began: { is: boolean; unstarted?
   const self = await $.session.id()
   const night = nightOf(now)
   // The before bed questions hold a preparing marker while they ask, so a second /sleep waits on
-  // them: placed whole with its owner and time, and a marker left by a session that died (its owner
-  // gone from the registry, or older than PREPARING_STALE_MS, L523) is taken over in one rename.
-  // /wake clears any.
+  // them: placed whole with its owner and time, and held for PREPARING_LIVE_MS whatever the registry
+  // reads. Past that, a marker left by a session that died (its owner gone from the registry, or
+  // older than PREPARING_STALE_MS, L523) is taken over in one rename. /wake clears any.
   await run($, ['mkdir', '-p', p.dir])
-  const claim = await claimMarker($, p.preparing, PREPARING_STALE_MS, m => abandonedClaims.has(m.nonce), preparingHere)
+  const claim = await claimMarker($, p.preparing, PREPARING_STALE_MS, m => abandonedClaims.has(m.nonce), preparingHere, PREPARING_LIVE_MS)
   if ('held' in claim) {
     // This session's own: /wake would clear the night its /sleep is still preparing, so it is not offered.
     if (claim.here && preparingHere.has(claim.held.nonce)) return `This session's own /sleep is still asking its before bed questions, begun at ${etWhen(claim.held.at)}. Nothing changed.`

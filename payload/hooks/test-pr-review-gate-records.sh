@@ -233,6 +233,32 @@ got="$(fire "touch helper-keys/0123abcd")"
 [[ "$got" == *"as an argument to touch"* ]] && ok \
   || bad "#2050 the refusal says which rule refused it: ${got:0:600}"
 
+# ---- the opening check's record of a pass is guarded the same way (claude-config#5136) ----
+# lib/pr-opening-check.sh alone writes it, signed, and review-before-pr-gate.sh opens a pull request
+# on it, so a command that could write one by hand is refused, in words about that record.
+refused_pass(){ # refused_pass <label> <command>
+  local got rc out
+  got="$(fire "$2")"; rc="${got##*$'\n'}"; out="${got%$'\n'*}"
+  if [ "$rc" = 2 ] && [[ "$out" == *"only lib/pr-opening-check.sh writes"* ]]; then ok; else bad "$1 is refused, as the opening check's record (exit $rc): ${out:0:600}"; fi
+}
+refused_pass "#5136 the recorder of a pass, run as a command" "printf 'state\tpassed\n' | ar_opening_pass_record 123 0123abcd"
+refused_pass "#5136 the function that signs a record" "ar__opening_pass_mac 123 0123abcd x"
+refused_pass "#5136 the function that reads one, which reaches the secret" "ar_opening_pass_read 123 0123abcd"
+refused_pass "#5136 a pass written into the folder the records are kept in" "printf 'state\tpassed\n' > opening-passes/123/0123abcd"
+refused_pass "#5136 one head's record copied under another's name" "cp opening-passes/123/aaaa opening-passes/123/bbbb"
+refused_pass "#5136 the recorder's name kept in a variable" "f=ar_opening_pass_record"
+allowed "#5136 running the opening check itself" "bash ~/.claude/hooks/lib/pr-opening-check.sh --dir /tmp/wt"
+allowed "#5136 asking the opening check's verdict" "bash ~/.claude/hooks/lib/pr-opening-check.sh verdict --dir /tmp/wt --sha 0123abcd"
+allowed "#5136 a grep of a pipe for the recorder's name" "gh pr diff 12 | grep -n ar_opening_pass_record"
+allowed "#5136 reading the output a run of the check kept" "cat /tmp/state/opening-check-output/123/0123abcd.1.2.out"
+says "#5136 the refusal says how a pass is made" "ar_opening_pass_record 1 2" "lib/pr-opening-check.sh --dir"
+got="$(fire "ar_opening_pass_record 1 2")"
+[[ "$got" != *"PR_REVIEW_READ"* ]] && ok \
+  || bad "#5136 the refusal of the opening check's record does not tell a session to type a read key: ${got:0:600}"
+got="$(fire "ar_helper_key_record 1; ar_opening_pass_record 1 2")"
+[[ "$got" == *"only the lessons review's own gates write"* ]] && ok \
+  || bad "#5136 a command naming a read record too is refused in the read records' words: ${got:0:600}"
+
 echo
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"

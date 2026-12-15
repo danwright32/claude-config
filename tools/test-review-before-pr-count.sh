@@ -203,10 +203,13 @@ printf '%s\tSTILL RUNNING\tacme/widget\tfeat/QUAGGABRANCH\t0123abc\n' "$((now - 
 printf '%s\tFINDINGS UNREAD,STILL RUNNING\tacme/widget\tfeat/QUAGGABRANCH\t0123abc\n' "$((now - 1800))" >> "$LED"
 printf '%s\tRECORD NOT READ\t-\t-\t-\n' "$((now - 100 * 86400))" >> "$LED"
 printf '%s\tRECORD NOT READ\t-\t-\t-\n' "$((now - 7200))" > "$LED.1"
+printf '%s\tCHECK NOT PASSED\tacme/widget\tfeat/QUAGGABRANCH\t0123abc\n' "$((now - 900))" >> "$LED"
 led_before="$(shasum "$LED" "$LED.1")"
 out="$(python3 -I "$TOOL" --records "$REC" --days 30 --ledger "$LED" 2>&1)"; rc=$?
 check_eq "a count with a ledger exits 0" "0" "$rc"
-check_eq "it counts the refusals in the window, the older file's among them" "3" "$(count_of "$out" "RECORDED: refusals the guard wrote to its ledger in those days")"
+check_eq "it counts the refusals in the window, the older file's among them" "4" "$(count_of "$out" "RECORDED: refusals the guard wrote to its ledger in those days")"
+check_eq "by case: a head that had not passed its opening check" "1" "$(count_of "$out" "RECORDED:   as CHECK NOT PASSED")"
+check_eq "and that case is not a line the count could not read" "0" "$(count_of "$out" "RECORDED: ledger lines that could not be read")"
 check_eq "by case: still running, where one refusal named two" "2" "$(count_of "$out" "RECORDED:   as STILL RUNNING")"
 check_eq "by case: findings unread" "1" "$(count_of "$out" "RECORDED:   as FINDINGS UNREAD")"
 check_eq "by case: record not read, and not the one before the window" "1" "$(count_of "$out" "RECORDED:   as RECORD NOT READ")"
@@ -215,7 +218,7 @@ check_not "and it does not say there is no ledger" "no ledger of refusals" "$out
 check_eq "every line printed is still a count under a fixed label" "" "$(grep -v -E "$fixed" <<< "$out")"
 check_eq "and the ledger was not changed" "$led_before" "$(shasum "$LED" "$LED.1")"
 out="$(AI_REVIEW_STATE_DIR="$WORK/state" python3 -I "$TOOL" --records "$REC" --days 30 2>&1)"
-check_eq "with no --ledger it reads the one in the lessons review's state folder" "3" "$(count_of "$out" "RECORDED: refusals the guard wrote to its ledger in those days")"
+check_eq "with no --ledger it reads the one in the lessons review's state folder" "4" "$(count_of "$out" "RECORDED: refusals the guard wrote to its ledger in those days")"
 
 echo "the success figures: pushes after opening, and opened to merged (claude-config#4358)"
 # Openings in a main session's record and in a subagent's, each with the answer gh pr create
@@ -283,6 +286,35 @@ check_not "no title is printed" "OKAPITITLE" "$out"
 check_not "no pull request address is printed" "acme/widget" "$out"
 check_eq "GitHub was asked once a pull request, the failed opening never" "6" "$(grep -c '^pr view' "$PR_GH_LOG")"
 check_eq "nothing it read was changed" "$prbefore" "$(find "$PRREC" -type f -exec shasum {} + | sort -k2)"
+# Which headlines are a merge of the base, asked of the tool's own test: the ones git and GitHub
+# write, and the two a session writes by hand (claude-config#5136).
+cat > "$WORK/merges.py" <<'PY'
+import importlib.util, sys
+sys.dont_write_bytecode = True
+spec = importlib.util.spec_from_file_location("count", sys.argv[1])
+count = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(count)
+rows = [
+    ("Merge remote-tracking branch 'origin/main' into fix/x", "main", True),
+    ("Merge branch 'main' into fix/x", "main", True),
+    ("Merge main into the #4370 branch", "main", True),
+    ("Merge main into fix/4691-orphaned-prs", "main", True),
+    ("Merge main, with delete this draft kept", "main", True),
+    ("Merge develop into fix/x", "develop", True),
+    ("Merge mainline into fix/x", "main", False),
+    ("Merge main", "main", False),
+    ("Merge main,with no space", "main", False),
+    ("Merge maintenance into fix/x", "main", False),
+    ("Merge the review fixes into main", "main", False),
+    ("Fix the merge of main into the branch", "main", False),
+    ("Merge develop into fix/x", "main", False),
+]
+for headline, base, want in rows:
+    print("%s\t%s\t%s" % ("ok" if count.base_merge(headline, base) is want else "WRONG", want, headline))
+PY
+merges="$(python3 -I "$WORK/merges.py" "$TOOL" 2>&1)"
+check_eq "each headline is read as a merge of the base, or not, as it should be" "" "$(grep -v '^ok	' <<< "$merges")"
+check_eq "and every row was asked" "13" "$(grep -c '^ok	' <<< "$merges")"
 out="$(PATH="$PRBIN:$PATH" python3 -I "$TOOL" --pr-figures --from 2026-12-13 --to 2026-12-06 --records "$PRREC" 2>&1)"; rc=$?
 check_eq "a window that ends before it starts is refused" "2" "$rc"
 out="$(PATH="$PRBIN:$PATH" python3 -I "$TOOL" --pr-figures --records "$PRREC" 2>&1)"; rc=$?
