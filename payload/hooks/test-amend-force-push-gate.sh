@@ -173,6 +173,11 @@ agent_refused "#5128 push --force behind a name in braces and a setting" 'GIT_DI
 agent_refused "#5128 push --force behind a name in braces after a cd" "cd /tmp/repo && bash -c '{git,push} -f origin main'"
 agent_refused "#5128 commit --amend behind a name in braces" "bash -c '{git,commit} --amend --no-edit'"
 agent_refused "#5128 a forced refspec behind a name in braces" "bash -c '{git,push} origin +main'"
+agent_refused "#5128 push --force behind a runner the braces make and a name in braces" '{command,-p} {git,push} --force origin main'
+agent_refused "#5128 push --force where the braces make a runner's options and the program" 'nice {-n,5,git} push --force origin main'
+agent_refused "#5128 push --force where the braces make an option of command and the program" 'command {-p,git} push --force origin main'
+agent_refused "#5128 push --force behind a name in braces that find -exec runs" 'find . -maxdepth 0 -exec {git,push} --force origin main \;'
+agent_refused "#5128 push --force behind a name in braces that script runs" 'script -q /dev/null {git,push} --force origin main'
 
 # ---------------------------------------------------------------------------------------------
 echo "a subagent's plain commit and push go through, and so does a mention of the flags"
@@ -182,6 +187,9 @@ agent_allowed "plain push" 'git push origin feature'
 agent_allowed "#5128 control: a plain push behind a name in braces" "bash -c '{git,push} origin feature'"
 agent_allowed "#5128 control: a plain commit behind a name in braces" 'command {git,commit} -F /tmp/msg.txt'
 agent_allowed "#5128 control: quoted braces name no git" "bash -c \"'{git,push}' --force origin main\""
+agent_allowed "#5128 control: a plain push behind a runner the braces make" '{command,-p} {git,push} origin feature'
+agent_allowed "#5128 control: a plain push where the braces make a runner's options and the program" 'nice {-n,5,git} push origin feature'
+agent_allowed "#5128 control: a plain push behind a name in braces that find -exec runs" 'find . -maxdepth 0 -exec {git,push} origin feature \;'
 agent_allowed "push -u" 'git push -u origin feature'
 agent_allowed "push of a branch whose name holds f" 'git push origin fix-force-flag'
 agent_allowed "a message naming --amend is not an amend" 'git commit -m "refuse --amend from agents"'

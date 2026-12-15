@@ -800,6 +800,11 @@ X=1 env Y=2 {a..c} x
 echo "$(date)" && {a..c} x
 repeat 2 {a..c} x
 eval '{a..c} x'
+{command,-p} {g..g}{h..h} pr merge 7
+{command,-p} {a..c} x
+nice {command,-p} {gh,} pr merge 7
+find . -maxdepth 0 -exec {a..c} x \;
+script -q /dev/null {a..c} x
 UNMODELED
 judge $'echo ok\n{a..c} x'
 check_eq "#5128 refused on a line of its own" "2" "$rc"
@@ -815,6 +820,9 @@ allowed "#5128 a name in braces the reader reads, in a string" "bash -c '{gh,pr}
 allowed "#5128 a name in braces the reader reads, behind a runner" "command {git,push} --force origin main"
 allowed "#5128 a name in braces the reader reads, with a setting" "GH_REPO=acme/widget command {gh,pr} merge 7"
 allowed "#5128 a name in braces the reader reads, naming none of the three" "{ls,-la} /tmp"
+allowed "#5128 a name in braces the reader reads, behind a runner the braces make" "{command,-p} {gh,pr} merge 7"
+allowed "#5128 a name in braces the reader reads, made with a runner's option" "command {-p,gh} pr merge 7"
+allowed "#5128 a name in braces the reader reads, run by find -exec" 'find . -maxdepth 0 -exec {gh,pr} merge 7 \;'
 # Braces bash expands nothing of, and braces among a command's arguments, are no name in braces.
 while IFS= read -r line; do
   allowed "#5128 control: $line" "$line"
@@ -830,6 +838,8 @@ git diff HEAD~{1,2}
 git stash show stash@{0}
 gh pr view 7 --json title --jq '{a,b}'
 find . -name '*.orig' -exec rm {} \;
+find . -name '*.{js,ts}' -exec git add {} +
+find . -type f -exec sh -c 'echo {a,b}' \;
 xargs -I{} git add {}
 for i in {1..3}; do git status; done
 awk '{print $1,$2}' notes.txt

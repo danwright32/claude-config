@@ -311,7 +311,7 @@ BODIES
 check_eq "#4597 so is a force push in such a body" "$G|push||--force,origin,main" "$(tools "while A=1 { { true } always { $G push --force origin main } ; break }")"
 check_eq "#4597 the command as typed is a record there too, the setting on it" "A=1>while A=1 ; >{ gh pr merge 7 ; >break ; >} ; A=1>while A=1 { gh pr merge 7 ; >break }" "$(kept 'while A=1 { gh pr merge 7; break }')"
 line="while HUSKY=0 {$G,commit} -m x; do break; done"
-check_eq "#4597 so a setting in front of the braces bash expands in a loop's test stays on the command as typed, and on the one the braces make (#5128)" "HUSKY=0>while HUSKY=0 ; >{$G,commit} -m x ; >$G commit -m x ; >do break ; >done ; HUSKY=0>while HUSKY=0 {$G,commit} -m x ; HUSKY=0>while HUSKY=0 $G commit -m x" "$(kept "$line")"
+check_eq "#4597 so a setting in front of the braces bash expands in a loop's test stays on the command as typed, and on the one the braces make (#5128)" "HUSKY=0>while HUSKY=0 ; >{$G,commit} -m x ; HUSKY=0>while HUSKY=0 $G commit -m x ; >do break ; >done ; HUSKY=0>while HUSKY=0 {$G,commit} -m x" "$(kept "$line")"
 # Behind a brace that stands behind a setting, a later brace standing as a word starts a command,
 # as inside any group: no shell runs such a line, and the gates go on seeing every command of it.
 while IFS= read -r line; do
@@ -835,9 +835,10 @@ ${HOME}/bin/tool --flag
 PLAIN
 check_eq "#5128 control: a group's braces are no expansion" "{ gh pr merge 7|}" "$(texts '{ gh pr merge 7; }')"
 check_eq "#5128 control: braces among the arguments add no record" "- ; - ; gh|pr|merge" "$(records 'command {gh,pr} merge 7 --body {a,b}')"
-# The command the braces make is read with no name in braces inside it expanded again, so names in
-# braces standing N deep inside one another read in at most N squared records, never doubling
-# with each level: twelve deep, a doubling gives thousands.
+# The command the braces make is read again for a name in braces of its own, never for the
+# commands of a substitution in it, which the line's own reading expands, so names in braces
+# standing N deep inside one another read in at most N squared records, never doubling with each
+# level: twelve deep, a doubling gives thousands.
 deep='{echo,a}'
 for _ in 1 2 3 4 5 6 7 8 9 10 11; do deep="{echo,a} \$($deep)"; done
 n="$(printf '%s' "$deep" | python3 -B "$SW" read | tr -cd '\036' | wc -c | tr -d ' ')"
@@ -848,6 +849,78 @@ check_eq "#5128 every_command gives the command made of the braces, and the mark
 import importlib.util, sys
 spec = importlib.util.spec_from_file_location("sw", sys.argv[1]); sw = importlib.util.module_from_spec(spec); spec.loader.exec_module(sw)
 print(sw.every_command(sys.argv[2]), [(t, w, y == sw.WHY_BRACE) for _d, t, w, y, _n in sw.every_command(sys.argv[3])])' "$SW" "$c" "$d")"
+# A runner between the line and the name. The braces can make the runner (`{command,-p}`) with a
+# second name in braces behind it; they can stand behind a runner and make its options and the
+# program together (`command {-p,gh}`), where the cut splits the runner off as a command of its
+# own; and they can be the program find -exec, script or watch runs. Each is read as the command
+# bash runs, with the runner in front of it, or marked.
+last_text(){ t="$(texts "$1")"; printf '%s' "${t##*|}"; }
+last_field(){ r="$(records "$1")"; printf '%s' "${r##* ; }"; }
+while IFS= read -r row; do
+  line="${row%% => *}"; want="${row##* => }"
+  check_eq "#5128 the command bash runs is the last record, its runner in front: $line" "$want" "$(last_text "$line")"
+  check_eq "#5128 and it is read as the merge: $line" "gh|pr|merge" "$(last_field "$line")"
+done <<'RUNNERS'
+{command,-p} {gh,pr} merge 7 => command -p gh pr merge 7
+GH_REPO=o/x {command,-p} {gh,pr} merge 7 => GH_REPO=o/x command -p gh pr merge 7
+nice {command,-p} {gh,pr} merge 7 => nice command -p gh pr merge 7
+{sudo,-n} {command,-p} {gh,pr} merge 7 => sudo -n command -p gh pr merge 7
+command {-p,gh} pr merge 7 => command -p gh pr merge 7
+env {-i,gh} pr merge 7 => env -i gh pr merge 7
+sudo {-n,gh} pr merge 7 => sudo -n gh pr merge 7
+time command {-p,gh} pr merge 7 => time command -p gh pr merge 7
+echo 7 | xargs {-n,1,gh} pr merge => xargs -n 1 gh pr merge
+bash -c 'command {-p,gh} pr merge 7' => command -p gh pr merge 7
+find . -maxdepth 0 -exec {gh,pr} merge 7 \; => gh pr merge 7
+find . -maxdepth 0 -exec env {-i,gh} pr merge 7 \; => env -i gh pr merge 7
+script -q /dev/null {gh,pr} merge 7 => gh pr merge 7
+RUNNERS
+check_eq "#5128 a runner in front stays on the command made of the braces" "command gh pr merge 7" "$(last_text 'command {gh,pr} merge 7')"
+check_eq "#5128 a setting in front of a runner the braces make stays on the command they make" "GH_REPO=o/x>GH_REPO=o/x command -p gh pr merge 7" "$(k="$(kept 'GH_REPO=o/x {command,-p} {gh,pr} merge 7')"; printf '%s' "${k##* ; }")"
+c="{command,-p} {$G,push} --force origin main"
+check_eq "#5128 ps_is_git_push sees the push behind a runner the braces make" "yes" "$(asks ps_is_git_push -- "$c")"
+c="nice {-n,5,$G} push --force origin main"
+check_eq "#5128 ps_is_git_push sees the push where the braces make a runner's options and the program" "yes" "$(asks ps_is_git_push -- "$c")"
+c="find . -maxdepth 0 -exec {$G,push} --force origin main \\;"
+check_eq "#5128 ps_is_git_push sees the push find -exec runs behind a name in braces" "yes" "$(asks ps_is_git_push -- "$c")"
+c="cd /tmp/a && command {-p,$G} push --force"
+check_eq "#5128 the command made behind a runner runs where the one typed does" "- ; -@/tmp/a ; -@/tmp/a ; $G|push|@/tmp/a" "$(records "$c")"
+# A name in braces the reading does not model is marked wherever it stands behind such a runner.
+while IFS= read -r line; do
+  u="$(marks "$line")"
+  check_eq "#5128 braces the reading does not model behind a runner are marked: $line" "brace" "${u%%|*}"
+done <<'UNMODELED'
+{command,-p} {g..g}{h..h} pr merge 7
+{exec,-c} {a..c} x
+nice {command,-p} {gh,} pr merge 7
+find . -maxdepth 0 -exec {a..c} x \;
+find . -maxdepth 0 -exec env {-i,g{h,x}} pr merge 7 \;
+script -q /dev/null {a..c} x
+UNMODELED
+# The braces find hands a program, and braces among a command's arguments, are no name in braces.
+while IFS= read -r row; do
+  line="${row%% => *}"; want="${row##* => }"
+  check_eq "#5128 control: no record is added behind a runner or find -exec: $line" "$want" "$(texts "$line")"
+  check_eq "#5128 control: and nothing is marked: $line" "none" "$(marks "$line")"
+done <<'PLAIN'
+find . -maxdepth 0 -exec gh pr merge 7 \; => find . -maxdepth 0 -exec gh pr merge 7 \;|gh pr merge 7
+find . -name x -exec echo {} + => find . -name x -exec echo {} +|echo '{}'
+find . -name '*.{js,ts}' -exec ls {} + => find . -name '*.{js,ts}' -exec ls {} +|ls '{}'
+find . -type f -exec sh -c 'echo {a,b}' \; => find . -type f -exec sh -c 'echo {a,b}' \;|sh -c 'echo {a,b}'|echo {a,b}
+ls | xargs -I{} echo {} => ls|xargs -I{} echo {}
+command -p ls {a,b} => command -p ls {a,b}
+PLAIN
+# A name in braces at every level of strings handed to bash inside substitutions is expanded
+# once at each level. Read again inside the command the braces of each level above make, the
+# records doubled with every level: five deep, 188.
+nested="$(python3 -c '
+q = chr(39)
+s = "{a,b} x"
+for _ in range(5):
+    s = "{a,b} $(bash -c %s)" % (q + s.replace(q, q + chr(92) + q + q) + q)
+print(s, end="")')"
+n="$(printf '%s' "$nested" | python3 -B "$SW" read | tr -cd '\036' | wc -c | tr -d ' ')"
+if [ "${n:-0}" -ge 20 ] && [ "$n" -le 80 ]; then ok; else bad "#5128 names in braces in five strings handed to bash inside one another read in $n records, outside 20 to 80"; fi
 
 # --- a redirection written in front of the command word (claude-config#2235) ----------------------
 # The shell takes every redirection out of a command before it finds the command's name, so

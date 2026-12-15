@@ -3039,12 +3039,18 @@ def command_settings(words):
 def rejoin(words):
     """One command's words as a caller split them, written back as the shell would read the same
     words, or "" for none. A subshell or group opener glued to the first is the crude cut's and is
-    dropped. An assignment keeps its name outside the quotes, `NAME='a b'`, so command_rest still
-    reads it as one: quoted whole, as shlex.join quotes it, `env GH_TOKEN="a b" gh issue create` read
-    as a command named GH_TOKEN=a b (the lessons review of #1188)."""
+    dropped, but for the brace of a first word that is a brace expansion. The word read as the
+    command's name is written with its braces bare where a shell may expand them, so the reading
+    sees them (claude-config#5128). An assignment keeps its name outside the quotes, `NAME='a b'`,
+    so command_rest still reads it as one: quoted whole, as shlex.join quotes it,
+    `env GH_TOKEN="a b" gh issue create` read as a command named GH_TOKEN=a b (the lessons review
+    of #1188)."""
     if not words:
         return ""
     first = words[0].lstrip("({")
+    if not isinstance(words[0], Redirection) and _may_expand(words[0].lstrip("(")):
+        # A brace expansion, never the crude cut's opener, so its brace stays on it.
+        first = words[0].lstrip("(")
     words = ([first] if first else []) + list(words[1:])
     # A redirection's operator shell_tokens read outside quotes (Redirection) is written bare
     # wherever it stands, so the reading takes it out with its target (claude-config#3322). Any
@@ -3074,6 +3080,12 @@ def rejoin(words):
             name, glued = glued_cut(words[k])
             if name and glued:
                 bare = shlex.quote(name) + " " + _redirect_bare(glued)
+        if bare is None and k is not None and not isinstance(words[k], Redirection) and _may_expand(words[k]):
+            # The shell expands braces in the name before the program holding these words runs
+            # (`find . -exec {gh,pr} merge 7 \;`), and quoted whole the name was a program called
+            # {gh,pr} that no gate asked about (claude-config#5128). Whether the braces were
+            # quoted as written is not in the words, so they are read as the shell may.
+            bare = _brace_bare(words[k])
         if bare is None or bare == pieces[k]:
             return text
         grew = len(bare) - len(pieces[k])
@@ -4129,7 +4141,10 @@ def headed_string(text):
 # The expansion only rewrites the text, so the command bash runs is the command as typed with
 # the braces of its name written out, and that text is read as a command line of its own
 # (_brace_records): its commands are records right after the one typed, which stays as it was,
-# settings, runners and reserved words in front included.
+# settings, runners and reserved words in front included. A runner the cut split off in front of
+# the brace is put back in front of the command made (`command {-p,gh} pr merge 7`), and the
+# command made is read for a name in braces of its own, which a runner the braces made leaves
+# behind it (`{command,-p} {gh,pr} merge 7`).
 #
 # Only a form every shell that expands it expands alike is written out: one pair of braces
 # holding two or more words of BRACE_PLAIN characters, with such characters in front and behind.
@@ -4148,6 +4163,28 @@ BRACE_NAME = re.compile(r"(%s*)\{(%s+(?:,%s+)+)\}(%s*)\Z" % ((BRACE_PLAIN,) * 4)
 # out. Wider than what bash expands (`{a}b,c{d}` is no expansion to it), so a name bash leaves as
 # typed can be marked, and none it expands goes unmarked.
 BRACE_SHAPE = re.compile(r"\{.*?(?:,|\.\.).*?\}", re.S)
+
+
+def _may_expand(word):
+    """Whether a word, its quotes already off, holds braces a shell may expand."""
+    return "{" in word and BRACE_SHAPE.search(word) is not None
+
+
+def _brace_bare(word):
+    """A word that holds braces a shell may expand, written so a reading of it sees them: its
+    braces, its commas and its BRACE_PLAIN characters bare, and every other run quoted."""
+    out, run = [], []
+    for c in word:
+        if c in "{}," or re.match(BRACE_PLAIN, c):
+            if run:
+                out.append(shlex.quote("".join(run)))
+                run = []
+            out.append(c)
+        else:
+            run.append(c)
+    if run:
+        out.append(shlex.quote("".join(run)))
+    return "".join(out)
 
 
 def _bare_word(word):
@@ -4189,12 +4226,16 @@ def braced_name(rest):
     return " ".join(m.group(1) + w + m.group(3) for w in m.group(2).split(",")) + after, ""
 
 
-def _brace_records(record, scripts, fields, unheld, feed):
+def _brace_records(record, scripts, fields, unheld, feed, ahead=None, seen=None):
     """(records, crude) to add right after a record (dir, text, wrap, rest, assigns, field, depth)
     whose command's own name holds braces a shell may expand: the commands of the command bash
     makes of them, read in the directory and at the depth of the one typed, then, where that
     cannot be told or it is a cd, the command as typed once more with the wrapper BRACE and the
-    reason. ([], False) for every other record. crude is what _records says of the text read."""
+    reason. ([], False) for every other record. crude is what _records says of the text read.
+    ahead() gives what the cut split off in front of the record's text, a runner standing before
+    a brace (`command {-p,gh} pr merge 7`), which the command made is read behind, and whether
+    that could not be told, which marks the command. seen, a set, holds each command made that
+    has been read, so one the cut and the command as typed both make is read once."""
     d, t, _, rest, assigns, field, depth = record
     found = braced_name(rest)
     if found is None:
@@ -4208,11 +4249,17 @@ def _brace_records(record, scripts, fields, unheld, feed):
         if front is None:
             why = WHY_BRACE
         else:
-            string = front + made
-            # No name in the text read is expanded again: the name made has no braces left, and
-            # every other command in it is a record of the line's own reading, expanded there.
-            more, crude = _records(string, d, depth, scripts, fields, unheld, feed, braces=False)
-            if crude:
+            lead, unsure = ahead() if ahead else ("", False)
+            string = lead + front + made
+            # Where the braces made a runner, the name behind it may be in braces too
+            # (`{command,-p} {gh,pr} merge 7`), so the command made is read for one again. The
+            # commands of a substitution in it are records of the line's own reading, expanded
+            # there, and are not expanded again ("top").
+            if seen is None or (d, string) not in seen:
+                if seen is not None:
+                    seen.add((d, string))
+                more, crude = _records(string, d, depth, scripts, fields, unheld, feed, braces="top")
+            if crude or unsure:
                 why = WHY_BRACE
             elif cd_target(string) is not None:
                 why = WHY_EVAL_CD
@@ -4296,8 +4343,10 @@ def _records(s, cwd, depth, scripts=None, fields=True, unheld=None, feed=True, b
     for a caller whose own reading does not look behind that word.
     A command whose own name is a brace expansion is followed by the commands of the command
     bash makes of it, at its own depth, and by itself marked with the wrapper BRACE where that
-    cannot be told (_brace_records, claude-config#5128); braces=False leaves those out, for the
-    reading of the text such a command makes."""
+    cannot be told (_brace_records, claude-config#5128). braces="top" does that only for the
+    commands of s itself, never for those of a substitution in it, and braces=False for none:
+    the reading of the text such a command makes, whose substitutions the line's own reading
+    has expanded already."""
     try:
         cut, crude = commands(s, cwd), False
         wholes = _wholes_of(s, cwd)
@@ -4311,6 +4360,38 @@ def _records(s, cwd, depth, scripts=None, fields=True, unheld=None, feed=True, b
     # afresh (claude-config#4497).
     fed, cut_whole = None, not crude
     out, held_back = [], {}
+    if braces == "top" and "{" not in s:
+        braces = False
+    # Where each command of s is, read only once a name in braces asks: which commands are s's
+    # own, and what the cut split off in front of a brace. None for a crude cut.
+    placed, made_seen = [], set()
+
+    def place():
+        if not placed:
+            found = []
+            if cut_whole:
+                try:
+                    commands(s, cwd, parts=found)
+                except Unreadable:
+                    found = []
+            placed.append(found if cut_whole and len(found) == len(cut) else None)
+        return placed[0]
+
+    def ahead(nth):
+        """(what stands in front of command nth of the cut with no separator between, whether
+        that cannot be told). A brace where a command starts behind a runner is cut from it
+        (`command ` and `{-p,gh} pr merge 7`), and bash reads the runner and the words the
+        braces make as one command. The crude cut makes no cut there."""
+        if nth <= 0:
+            return "", False
+        spots = place()
+        if spots is None:
+            return "", cut_whole
+        k = nth
+        while k and spots[k - 1]["end"] == spots[k]["start"] and spots[k - 1]["scope"] == spots[k]["scope"]:
+            k -= 1
+        return s[spots[k]["start"]:spots[nth]["start"]], False
+
     # A command the reading cut at a brace standing behind its name is a record as typed too,
     # after the others (commands()'s wholes), so the words behind the brace are judged as that
     # command's as well as the start of one of their own. nth is below zero for it: -1 for the
@@ -4320,9 +4401,20 @@ def _records(s, cwd, depth, scripts=None, fields=True, unheld=None, feed=True, b
             rest, assigns, field = program_field(t)
         else:
             (rest, assigns), field = command_rest(t), ""
+        own = braces is True
+        if braces == "top":
+            spots = place()
+            if spots is None:
+                own = True
+            elif nth >= 0:
+                own = len(spots[nth]["scope"]) == 1
+            else:
+                at = wholes[-1 - nth][2]
+                own = not any(len(p["scope"]) > 1 and p["start"] <= at < p["end"] for p in spots)
         braced = []
-        if braces and "{" in rest:
-            braced, left_out = _brace_records((d, t, "", rest, assigns, field, depth), scripts, fields, unheld, feed)
+        if own and "{" in rest:
+            braced, left_out = _brace_records((d, t, "", rest, assigns, field, depth), scripts, fields, unheld,
+                                              feed, lambda: ahead(nth), made_seen)
             crude = crude or left_out
         found = wrapped(rest)
         if found is None or (found[1] is not None and not found[2]):
@@ -4332,7 +4424,7 @@ def _records(s, cwd, depth, scripts=None, fields=True, unheld=None, feed=True, b
                 # (glued_script), with the commands of a string it hands a shell read after it.
                 inner = []
                 if found is not None and depth < MAX_DEPTH:
-                    inner = _records(found[1], d, depth + 1, scripts, fields, feed=feed)[0]
+                    inner = _records(found[1], d, depth + 1, scripts, fields, feed=feed, braces=own)[0]
                 out.append((d, t, "direct\x1d" + kept, rest, assigns, field, depth))
                 out.extend(inner)
                 out.extend(braced)
@@ -4352,7 +4444,7 @@ def _records(s, cwd, depth, scripts=None, fields=True, unheld=None, feed=True, b
             # wrapped() gives its other callers is not the record's.
             why = "" if depth < MAX_DEPTH else WHY_DEEP
             for start in () if why else starts:
-                inner.extend(_records(start, d, depth + 1, scripts, fields, feed=feed)[0])
+                inner.extend(_records(start, d, depth + 1, scripts, fields, feed=feed, braces=own)[0])
             for _, _, _, rest2, _, _, _ in inner:
                 head, _ = first_word(rest2)
                 if head and head[0] in "$`":
@@ -4366,7 +4458,7 @@ def _records(s, cwd, depth, scripts=None, fields=True, unheld=None, feed=True, b
                 scripts.append(found_script)
                 at = len(scripts) - 1
                 # Its commands, never its reason: the script's record keeps WHY_FILE below.
-                inner, _ = _records(found_script[1], d, depth + 1, scripts, fields, feed=feed)
+                inner, _ = _records(found_script[1], d, depth + 1, scripts, fields, feed=feed, braces=own)
                 if not inner:
                     del scripts[at]
         if string is None and cut_whole and (wrapper in SHELLS or wrapper in ("source", "direct")) \
@@ -4395,7 +4487,7 @@ def _records(s, cwd, depth, scripts=None, fields=True, unheld=None, feed=True, b
                         left_out = True
                         break
                     handed, handed_crude = _records(script, d, depth + 1, scripts, fields,
-                                                    None if no_shell else unheld, feed)
+                                                    None if no_shell else unheld, feed, own)
                     inner.extend(handed)
                     left_out = left_out or handed_crude
                 left_out = left_out or reader.doubt
@@ -4412,7 +4504,7 @@ def _records(s, cwd, depth, scripts=None, fields=True, unheld=None, feed=True, b
             if depth >= MAX_DEPTH:
                 why = why or WHY_DEEP
             else:
-                inner, inner_crude = _records(string, d, depth + 1, scripts, fields, unheld, feed)
+                inner, inner_crude = _records(string, d, depth + 1, scripts, fields, unheld, feed, own)
                 # The string's commands are the line's, so a reading of it that may leave one out
                 # is one of the line that may.
                 crude = crude or inner_crude

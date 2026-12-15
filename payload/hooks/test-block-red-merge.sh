@@ -252,7 +252,9 @@ rm -rf "$dir"
 # named {gh,pr} it was no merge to this gate, and a red pull request merged.
 dir=$(make_repo without-tool "$RED")
 for named in "bash -c '{gh,pr} merge 7 --squash'" "command {gh,pr} merge 7 --squash" "noglob {gh,pr,merge} 7 --squash" \
-             "{gh,pr} merge 7 --squash" "env GH_TOKEN=x {gh,pr} merge 7 --squash" "if true; then command {gh,pr} merge 7; fi"; do
+             "{gh,pr} merge 7 --squash" "env GH_TOKEN=x {gh,pr} merge 7 --squash" "if true; then command {gh,pr} merge 7; fi" \
+             "{command,-p} {gh,pr} merge 7 --squash" "command {-p,gh} pr merge 7 --squash" "env {-i,gh} pr merge 7 --squash" \
+             "find . -maxdepth 0 -exec {gh,pr} merge 7 --squash \\;" "script -q /dev/null {gh,pr} merge 7 --squash"; do
   out=$(run_hook "$dir" "$named")
   if denied "$out" && says "$out" "not green"; then pass; else
     fail "#5128 a red pull request was allowed to merge behind a name in braces: $named: $out"
@@ -1085,6 +1087,21 @@ rm -rf "$dir"
 two_repos SUCCESS
 out=$(run_hook "$dir" "$named")
 if denied "$out"; then fail "#5128 control: a green pull request named by GH_REPO in front of a gh in braces was refused: $out"; else pass; fi
+rm -rf "$dir"
+# The same behind a runner the braces themselves make.
+named="GH_REPO=other/repo {command,-p} {gh,pr} merge 7 $PIN"
+two_repos FAILURE
+out=$(run_hook "$dir" "$named")
+if denied "$out" && holds "$out" "is not green: tests=FAILURE"; then pass; else
+  fail "#5128 a red pull request named by GH_REPO in front of a runner and a gh in braces was not refused as red: $out"
+fi
+if asked_about "other/repo"; then pass; else
+  fail "#5128 GH_REPO in front of a runner and a gh in braces did not make the gate ask gh about other/repo: $(cat "$GH_CALL_LOG")"
+fi
+rm -rf "$dir"
+two_repos SUCCESS
+out=$(run_hook "$dir" "$named")
+if denied "$out"; then fail "#5128 control: a green pull request named by GH_REPO in front of a runner and a gh in braces was refused: $out"; else pass; fi
 rm -rf "$dir"
 
 # A cd that does not lead the command: after an assignment, and a relative one.

@@ -4435,20 +4435,29 @@ Brace expansion in a program's name (`{gh,pr} merge 7`, and behind a setting and
 zsh and bash run `GH_REPO=o/x command {gh,pr} merge 7` as a merge in that repository) is read as
 the command bash makes of it (claude-config#5128). The command as typed stays a record, and right
 after it come the records of the same text with the braces of its name written out, the
-settings, runners and reserved words in front of it included. So every gate that walks the
-shared records judges `gh pr merge 7`: the merge gates, the force push and amend gate, the no
-verify gate (`{git,commit} --no-verify -m x`) and the database ask (`{psql,-q} "$DATABASE_URL"
--c "update ..."`). Only one pair of braces holding two or more plain words is written out
+settings, runners and reserved words in front of it included. That covers braces that make the
+runner, with a second name in braces behind it (`{command,-p} {gh,pr} merge 7`: the command made
+is read again for a name of its own), braces behind a runner that make its options and the
+program together (`command {-p,gh} pr merge 7`, `nice {-n,5,git} push --force`), and a name in
+braces that find -exec, script or watch runs (`find . -exec {gh,pr} merge 7 \;`, where the
+words no longer say whether the braces were quoted, so they are read as bare). So every gate
+that walks the shared records judges `gh pr merge 7`: the merge gates, the force push and amend
+gate, the no verify gate (`{git,commit} --no-verify -m x`) and the database ask
+(`{psql,-q} "$DATABASE_URL" -c "update ..."`). Only one pair of braces holding two or more plain words is written out
 (`BRACE_NAME` in `lib/shell-words.py`), and test-gh-reader.sh holds the words it makes to the
-ones a real bash and zsh make. Every other form a shell may expand in a name (a sequence such
+ones a real bash and zsh make. Every other form a shell may expand in the word the reader
+takes for a command's name, in each of those places (a sequence such
 as `{a..c}`, braces inside braces, a second pair, an empty word, a quote, a backslash, a
 variable or an `=` among them, and braces that make a `cd`) is a record marked with the wrapper
 `brace`, and `check-wrapped-commands.sh` refuses such a command whatever else it names, since
 `{g..g}{h..h} pr merge 7` runs gh in a command that holds none of git, gh or rtk. That refusal
 takes the gate's own one command override, `SKIP_WRAPPED_CHECK=1`. A command holding a brace a
 shell may expand starts the shared reader in that gate, where one naming no wrapper left before
-anything loaded. Not read: braces among a command's arguments (`gh {pr,merge} 7`), and the
-gates that walk a command's words themselves in place of the shared records.
+anything loaded. Not read, and not marked: braces among a command's arguments
+(`gh {pr,merge} 7`); braces standing where a runner takes an option's value or an operand of its
+own, which bash can still turn into the program (`nice -n {5,gh} pr merge 7`,
+`env -u {X,gh} pr merge 7`, `timeout {5,gh} pr merge 7`; claude-config#5178); and the gates
+that walk a command's words themselves in place of the shared records.
 
 A cut may add a command and must never take a setting off the one it was typed in front of.
 test-gh-reader.sh holds the class, not only the lines above: for a table of lines (settings,
