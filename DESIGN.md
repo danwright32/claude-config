@@ -5601,11 +5601,16 @@ transcript on the personal MacBook holds the refused call.
   be read, and it still does. A run that did not finish is different: nothing says the comparison
   could not be made, only that it was not, and the same push sent again is judged. The refusal
   says so and leaves out `SKIP_DUPLICATION_CHECK=1`, which is for a copy that cannot share code.
+  The library calls the same function when the stop came just as the run ended and bash lost
+  the run's exit code. The comparison may have been made then, so the refusal says the answer
+  was lost and that it cannot tell whether a copy was found, never that nothing was compared.
 - **The stopped run's folder is removed by the shell that stopped it.** A killed run fires no
   exit trap, and it had been unpacking two source trees. The run writes the folder's path where
   the first shell reads it, and the removal is started after the refusal is said and never
   waited for: waited for on a Mac that busy, it could outlast what is left of the limit and lose
-  the refusal.
+  the refusal. It is started by a subshell that ends at once, so it is never the hook's own
+  child: bash 3.2 can drop what a shell prints after a child it never waited for exits, which
+  `test-unwaited-children.sh` refuses.
 - **A check ended by a signal removes the folder too.** The helper that judges two readings
   (#3739) ends the second run with a TERM and a kill one second later, and the library's trap
   for that ends the run without calling the gate's stop function, so the two unpacked trees

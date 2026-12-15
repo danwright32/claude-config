@@ -793,8 +793,9 @@ case "$D_LIMIT:$D_STOP:$D_BUDGET" in
        || bad "#5147 the time for waits ($D_BUDGET) ends before the stop ($D_STOP), and the stop before the registered limit ($D_LIMIT)"
      [ "$((D_LIMIT - D_STOP))" -ge 10 ] && ok \
        || bad "#5147 the stop ($D_STOP) leaves at least 10 seconds of the limit ($D_LIMIT) to end the run and say the refusal in"
-     # 60 seconds is the limit the check had when a push was refused as timed out on a busy Mac.
-     # That it was this check's limit that ran out is read from the hook's number, not reproduced.
+     # 60 seconds, a setting and not a measurement, is the limit the check had on 2026-12-14, when
+     # a push was refused as timed out on a busy Mac. That it was this check's limit that ran out
+     # is read from the hook's number, not reproduced.
      [ "$D_LIMIT" -gt 60 ] && ok \
        || bad "#5147 the limit ($D_LIMIT) is more than the 60 seconds the check had before" ;;
 esac
@@ -833,6 +834,33 @@ run_hook "$W" "git push"
 HOOK="$HOOK_WHOLE"
 want_eq "#5147 the check with an older lib/gate-budget.sh refuses a push" 2 "$HOOK_RC"
 want_has "#5147 saying it is not the version the check reads with" "not the version this check reads with" "$HOOK_ERR"
+
+# The stop coming just as the run ends, with the run's exit code lost to bash: the library calls
+# the same function and says so in GB_NO_CODE. The comparison may have been made by then, so the
+# refusal must not say it was not. Bash loses the code only in a race, so the library's copy here
+# takes that branch at every stop.
+LOST_CODE="$WORKDIR/hooks-lost-code"; mkdir -p "$LOST_CODE"
+cp "$HOOK" "$LOST_CODE/"; cp -R "$DIR/lib" "$LOST_CODE/lib"
+sed 's/if \[ "\$rc" -eq 137 \]; then/if false; then/' "$DIR/lib/gate-budget.sh" > "$LOST_CODE/lib/gate-budget.sh"
+if cmp -s "$DIR/lib/gate-budget.sh" "$LOST_CODE/lib/gate-budget.sh"; then
+  bad "#5147 the library tells a run it killed from one whose exit code it lost, on a line this suite can find"
+else
+  ok
+fi
+W="$(mk_repo lostcode src/clean.ts 'export const clean = 1;' src/a.ts 'export const a = 2;')"
+: > "$WORKDIR/slow-hold"; rm -f "$WORKDIR/slow-holding" "$WORKDIR/slow-gave-up"
+HOOK="$LOST_CODE/check-duplication.sh"
+TMPDIR="$SLOW_TMP" PATH="$SLOW_BIN:$PATH" HOOK_TESTS_RUNNING=1 DUPLICATION_STOP_WHEN="$WORKDIR/slow-holding" run_hook "$W" "git push"
+HOOK="$HOOK_WHOLE"
+rm -f "$WORKDIR/slow-hold"
+want_eq "#5147 a check whose exit code was lost at its stop refuses" 2 "$HOOK_RC"
+want_has "#5147 in the library's words for that" "the run's exit code did not reach it" "$HOOK_ERR"
+want_lacks "#5147 without saying the push was not compared, which it cannot know" "was not compared with its base" "$HOOK_ERR"
+want_has "#5147 saying the comparison may have finished" "The comparison may have finished" "$HOOK_ERR"
+want_has "#5147 and that it is no finding about the push" "nothing here is a finding about the push" "$HOOK_ERR"
+want_has "#5147 with the same next step" "send the same push again as it is" "$HOOK_ERR"
+if hang_wait '[ -z "$(ls -A "$SLOW_TMP" 2>/dev/null)" ]'; then ok
+else bad "#5147 and leaves nothing in the temporary folder (still there: $(ls -A "$SLOW_TMP" 2>/dev/null | tr '\n' ' '))"; fi
 
 echo
 echo "passed: $pass, failed: $fail"

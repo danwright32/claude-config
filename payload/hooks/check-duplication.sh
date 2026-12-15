@@ -184,16 +184,18 @@ work_known() {
   [ -n "$GB_DIR" ] && printf '%s\n' "$WORK" > "$GB_DIR/work" 2>/dev/null
   return 0
 }
-# Removes that folder once the run is ended. Started and never waited for: on a Mac this busy
-# the removal can outlast what is left of the limit, or the second that whoever sent a signal
-# allows before a kill, and a hook ended there loses the refusal it has just made. It is tried
-# twice because a step sent a hangup can still be writing into the folder as it ends.
+# Removes that folder once the run is ended, and does not wait for the removal: on a Mac this
+# busy it can outlast what is left of the limit, or the second that whoever sent a signal allows
+# before a kill, and a hook ended there loses the refusal it has just made. The removal is
+# started by a subshell that ends at once, so it is never this shell's child: bash 3.2 can drop
+# what a shell prints after a child it never waited for exits. It is tried twice because a step
+# sent a hangup can still be writing into the folder as it ends.
 drop_work() {
   local work=""
   [ -n "$GB_DIR" ] && [ -f "$GB_DIR/work" ] && read -r work < "$GB_DIR/work"
   case "$work" in
     */claude-sync-work.dupcheck.????????)
-      ( rm -rf "$work"; [ ! -e "$work" ] || { sleep 1; rm -rf "$work"; } ) </dev/null >/dev/null 2>&1 & ;;
+      ( ( rm -rf "$work"; [ ! -e "$work" ] || { sleep 1; rm -rf "$work"; } ) </dev/null >/dev/null 2>&1 & ) ;;
   esac
   return 0
 }
@@ -203,7 +205,12 @@ GB_ON_SIGNAL=drop_work
 out_of_time() {
   # A run stopped while it was writing an answer of its own is not left unheard.
   gb_run_printed
-  printf '%s\n' "PUSH BLOCKED: the duplication check did not finish, so this push was not compared with its base and nothing here is a finding about the push. $GB_SAID This Mac was too busy for the check to finish in that time, or the step named hung. What to do next: send the same push again as it is. If this refusal comes back while the Mac is quiet, report it to Dan with the step named above." >&2
+  if [ -n "$GB_NO_CODE" ]; then
+    # The run ended as the stop came and only its exit code was lost, so it may have compared.
+    printf '%s\n' "PUSH BLOCKED: the duplication check's answer was lost, so nothing here is a finding about the push. $GB_SAID The comparison may have finished: anything the check had printed is shown above, and without its exit code this refusal cannot say whether it found a copy. What to do next: send the same push again as it is. If this refusal comes back while the Mac is quiet, report it to Dan." >&2
+  else
+    printf '%s\n' "PUSH BLOCKED: the duplication check did not finish, so this push was not compared with its base and nothing here is a finding about the push. $GB_SAID This Mac was too busy for the check to finish in that time, or the step named hung. What to do next: send the same push again as it is. If this refusal comes back while the Mac is quiet, report it to Dan with the step named above." >&2
+  fi
   # After the words, so nothing stands between the stop and the refusal.
   drop_work
   return 0

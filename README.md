@@ -2545,13 +2545,16 @@ was not reproduced.
 
 So the check is registered with 180 seconds, and once a command is known to push, the rest of it
 runs in a shell of its own against a stop the first shell keeps (`lib/gate-budget.sh`, described
-under the review before pull request gate below), 170 seconds from the hook's start. At the stop
+under the review before pull request gate below), 170 seconds from the hook's start. The seconds
+in this paragraph are settings and what follows from them, not measured. At the stop
 the run and everything it started are ended, the folder it was unpacking into is removed, and the
 push is refused in the check's words: `PUSH BLOCKED: the duplication check did not finish`, the
 step it was in, how long it had run, that nothing was compared and nothing is a finding about the
 push, that the Mac was too busy for it to finish or the step hung, and to send the same push
 again. It offers no override there, since `SKIP_DUPLICATION_CHECK=1` is for a copy that cannot
-share code. Time that runs out is a refusal, never a pass. What the stop does not cover: reading
+share code. Time that runs out is a refusal, never a pass. Where the stop came just as the run
+ended and only its exit code was lost, the refusal says the answer was lost and the comparison
+may have finished, never that nothing was compared. What the stop does not cover: reading
 the command before it is known to push, which every Bash call pays and only Claude Code's limit
 bounds; and, in a command with two readings (#3739), the time the helper takes to start the first
 run, which counts its 170 seconds from its own start. The second run is given what the first left
