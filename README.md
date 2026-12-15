@@ -4237,7 +4237,11 @@ comment or a quoted string counts, which refuses more scripts than push.
 `-zsh-gates-push.sh` a row for every merge gate the hooks block registers. They were one suite until
 it took 752 s on GitHub's runners, past the suite cost guard's 600 s line, so its sections were
 dealt by measured cost into the six, which run in one world, `lib/merge-push-route-harness.sh`,
-with every check as it was (#3772).
+with every check as it was (#3772). Each suite sourcing that harness fails, naming the line, when a
+row line of its own file never ran: a row bash could not run (a row name glued to a path), a row
+in a loop over an empty list, a row after the suite ended early with success. A row that does not
+run on some machine is marked `# row-may-skip: <why>` at the end of its line (#5120,
+`test-merge-push-route-harness.sh`).
 
 GitHub closes every issue a pull request body puts a closing word in front of, whatever the sentence
 around it says (L1018): "This does not close #4358" closed Overture #4358. `check-closing-keyword.sh`
@@ -5378,10 +5382,13 @@ claude-config#3572 the helper's checks are several suites, not one: on 2026-11-2
 `hooks/test-merge-when-ready.sh` ran past the runner's 1,200 second wall limit on GitHub's runners,
 so its sections were cut into `test-merge-when-ready.sh` (the documentation checks and sections 1
 to 9b), `-ci` (9c to 10), `-heads` (11 to 21), `-turn` (22 to 26b), `-line` (27 to 30),
-`-untested` (31 to 33) and `-bypass`, each dealt to a part by its own measured cost. Sections 9c to
-10 left the first suite for `-ci` on 2026-12-06 (claude-config#4519), when it was still the longest
-a receive could pick. All seven run the helper in one shared world, `hooks/lib/merge-when-ready-harness.sh`,
-as does the timing record's suite, `-timings`.
+`-untested` (31 to 33), `-bypass` and `-switch` (34 to 37), each dealt to a part by its own measured
+cost. Sections 9c to 10 left the first suite for `-ci` on 2026-12-06, and sections 34 to 37 left
+`-line` for `-switch` (claude-config#4519), each when its suite was the longest a receive could pick.
+They all run the helper in one shared world, `hooks/lib/merge-when-ready-harness.sh`, as do the
+timing record's suite, `-timings`, and `-starts`, which counts the processes four of the helper's
+paths start and holds each under a ceiling, so a change that makes a merge start many more fails
+there (claude-config#4519).
 
 Where the time between merges goes (claude-config#4769, the first phase of the merge line). At its
 end, however it ends, the helper appends one JSON line to
@@ -5471,7 +5478,7 @@ beside the ledger; the next record removes those whose process has gone
 (`hooks/test-merge-ahead.sh`). With the line off the helper asks GitHub exactly what it asked before the
 line existed, apart from the one read of the switch and the read back after the merge, which now
 names `mergeCommit` and `mergedAt` in every repository: section 34 of
-`hooks/test-merge-when-ready-line.sh` holds one whole merge against a recorded call log,
+`hooks/test-merge-when-ready-switch.sh` holds one whole merge against a recorded call log,
 `hooks/merge-when-ready-fixtures/line-off-gh-calls.txt`, for a repository with no switch, one
 switched off, the `OFF` file, the breaker, and the script missing, crashing, answering what cannot
 be read or never answering, and fails the same comparison with the switch on. Ten ways the switch
@@ -5499,7 +5506,7 @@ said, and a breaker file that cannot be read is said as that, with no end made u
 (`tests/test-status-merge-line-breaker.sh`). Each read of the switch is recorded too, and three
 failed reads running (neither a clean answer nor a 404) of a switch that was on when last read
 cleanly are noted in the issue spool, once (`hooks/test-merge-ahead-call.sh`, and section 35 of
-`hooks/test-merge-when-ready-line.sh` for what the helper says and notes). Several runs at once in
+`hooks/test-merge-when-ready-switch.sh` for what the helper says and notes). Several runs at once in
 one repository share none of this unprotected: each run's script speaks to a file of its own, and
 the switch's record is updated under a lock (`hooks/lib/pid-lock.sh`).
 
@@ -5569,7 +5576,7 @@ Mac's own merges in the repository (its merged ledger) by what the line did for 
 `line` field of each run's timing record (version 2): three running that the line should have tested
 ahead and did not, or that left no record, are said and noted in the issue spool once, beside the
 tally of every outcome, outside moves and correct declines by their own names. Suites:
-`hooks/test-merge-ahead-line.sh` for the script, section 37 of `hooks/test-merge-when-ready-line.sh`
+`hooks/test-merge-ahead-line.sh` for the script, section 37 of `hooks/test-merge-when-ready-switch.sh`
 for the helper.
 
 This repository's own switch is `.claude/merge-ahead.json` (claude-config#5018), and it is in the
@@ -11774,8 +11781,15 @@ lines: their prefix is shared with no line claude-sync, CI, the gates or the sui
 `test-runner-progress.sh` holds each of those readers to that.
 
 Four other outcomes are told apart rather than folded into pass or fail. A suite whose output says
-`command not found` fails, naming the line, whatever its own score says: a case calling a helper
-that does not exist adds no pass and no fail, so it otherwise reads as one that passed (#1044). A
+`command not found`, or carries bash's own line for a line it could not run
+(`<file>: line N: <word>: No such file or directory`, or `Permission denied`, `is a directory`,
+`cannot execute`, a bad interpreter), fails, naming the line, whatever its own score says: a case
+calling a helper that does not exist, or a command word glued to a path, adds no pass and no fail,
+so it otherwise reads as one that passed (#1044, #5120). Bash's line counts only where the file it
+names is a suite (`test-*.sh`, which is why the sync suite runs its copy under that name): the same
+shape from a program under test, a library a suite sources or a `bash -c` child is what the suite
+ran saying something, not a line of the suite. A redirect bash cannot open prints the same shape
+and stops its command too, so in a suite's own lines it counts. A
 suite refused its lock because another run of it holds it prints `SUITE-LOCK-REFUSED <holder>` and
 is reported as NOT RUN with that holder, not as FAIL; under CI, where nothing else should hold it,
 it fails (#1083). A local run first asks each suite to wait for that lock, up to

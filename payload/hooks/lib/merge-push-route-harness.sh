@@ -36,15 +36,47 @@
 #   mpr_world; mpr_gates
 #   out="$(gate "$h" "$FEAT" 'git push origin HEAD:main')"
 #   mpr_harness_result   # last: the totals and the SUITE-RESULT line, returning 1 on a failure
+#
+# A row line, a line of the suite's own file that calls pass, a row helper of this file or a
+# function of the suite's own that a check ran inside, must run at least once: mpr_harness_result
+# fails naming each that no check came from, and a suite that ends with success before it fails
+# the same way (claude-config#5120). A row bash could not run counts nothing, so without this the
+# suite read green. A row that legitimately does not run on some machine carries
+# "# row-may-skip: <why>" at the end of its line.
 
 # The files this one sources are named from its own folder, set plainly here, because a reader
 # that follows this file on its own (the Slack drafts gate does, before a suite is run) can name
 # them only from a value set in it. HOOK_DIR stays the suite's, so the suite's own sources keep a
 # value that reader can work out.
 MPR_LIB="${BASH_SOURCE[0]%/*}"; [ "$MPR_LIB" != "${BASH_SOURCE[0]}" ] || MPR_LIB=.; MPR_LIB="$(cd "${MPR_LIB:-/}" && pwd)"
+# The suite's own file, as bash names it in BASH_SOURCE, and where to read it from once the suite
+# may have moved to another folder.
+MPR_SUITE_SRC="${BASH_SOURCE[${#BASH_SOURCE[@]}-1]}"
+case "$MPR_SUITE_SRC" in
+  /*) MPR_SUITE_FILE="$MPR_SUITE_SRC" ;;
+  "") MPR_SUITE_FILE="" ;;
+  *) MPR_SUITE_FILE="$PWD/$MPR_SUITE_SRC" ;;
+esac
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/mt-push.XXXXXX")"
 WORK="$(cd "$WORK" && pwd -P)"
-trap 'rm -rf "$WORK"' EXIT
+MPR_RESULT_DONE=0
+# A suite that ends with success before mpr_harness_result has rows that never ran, and says
+# nothing of them, so it ends failing and naming them. One that ends failing keeps its own code.
+mpr__exit() {
+  local rc=$?
+  if [ "$rc" -eq 0 ] && [ "$MPR_RESULT_DONE" != 1 ]; then
+    local before="$failed"
+    echo "  FAIL: $(basename "$MPR_SUITE_SRC") ended with success before mpr_harness_result, so the row lines it had not reached never ran"
+    mpr__unrun_rows
+    [ "$failed" -ne "$before" ] || failed=$((failed + 1))
+    echo "  $passed passed, $failed failed"
+    printf 'SUITE-RESULT passed=%s failed=%s\n' "$passed" "$failed"
+    rc=1
+  fi
+  rm -rf "$WORK"
+  exit "$rc"
+}
+trap mpr__exit EXIT
 # The refused sign ins a gate could record are this suite's own, never this Mac's (claude-config#1626).
 export MT_SIGNIN_LEDGER_DIR="$WORK/ledger"
 # This Mac's git settings and hooks are not the suite's.
@@ -55,8 +87,29 @@ export GIT_AUTHOR_NAME=suite GIT_AUTHOR_EMAIL=suite@example.invalid GIT_COMMITTE
 
 passed=0
 failed=0
-fail() { echo "  FAIL: $1"; failed=$((failed + 1)); }
-pass() { passed=$((passed + 1)); }
+# Every line of the suite's own file on the call stack of a check, and every function of the
+# suite's own a check ran inside, each once between spaces. A row line is one of the suite's lines
+# that calls pass or a row helper; mpr_harness_result fails on each that is not here
+# (claude-config#5120). A check in a subshell is lost with its count, so its line reads as unrun.
+MPR_RAN=" "
+MPR_ROW_FUNCS=" "
+# The row helpers below, by name, kept here so no command line of this file names them as words.
+MPR_ROW_HELPERS="pass lands nomerge front rtk_unread in_script"
+mpr__note_row() {
+  local j=1 n=${#BASH_SOURCE[@]} l
+  while [ "$j" -lt "$n" ]; do
+    if [ "${BASH_SOURCE[$j]}" = "$MPR_SUITE_SRC" ]; then
+      l="${BASH_LINENO[$((j - 1))]}"
+      case "$MPR_RAN" in *" $l "*) ;; *) MPR_RAN="$MPR_RAN$l " ;; esac
+      if [ "${FUNCNAME[$j]}" != main ]; then
+        case "$MPR_ROW_FUNCS" in *" ${FUNCNAME[$j]} "*) ;; *) MPR_ROW_FUNCS="$MPR_ROW_FUNCS${FUNCNAME[$j]} " ;; esac
+      fi
+    fi
+    j=$((j + 1))
+  done
+}
+fail() { mpr__note_row; echo "  FAIL: $1"; failed=$((failed + 1)); }
+pass() { mpr__note_row; passed=$((passed + 1)); }
 holds() { case "$1" in *"$2"*) return 0 ;; *) return 1 ;; esac; }
 
 # A repository whose remote holds main at one commit, with origin/HEAD naming it.
@@ -542,9 +595,87 @@ echo nothing lands
 EOF
 }
 
+# The row lines of the suite's own file, one to a line as "first last text": a code line where pass,
+# a row helper of this file, or a function of the suite's own that a check ran inside stands as a
+# command, read on its code alone (no quoted text, comment or heredoc body), with the lines a
+# trailing backslash or an open quote joins to it. Which lines are code is lib/shell_code_lines.py's
+# answer, the one reader of shell quoting and heredocs (claude-config#2080). A line holding only
+# fail is no row: it is the branch a check takes when it fails. A line marked
+# "# row-may-skip: <why>" is left out, for a row that does not run on some machine. "ERROR" first
+# says the file cannot be read that way: the reader did not load, or a heredoc it cannot vouch for.
+mpr__row_lines() {  # $1 = the suite's file, $2 = the row helpers' names, space separated
+python3 -B -c '
+import re
+import sys
+sys.dont_write_bytecode = True
+sys.path.insert(0, sys.argv[1])
+import shell_code_lines as scl
+if scl.READER_ERROR is not None:
+    print("ERROR lib/shell_code_lines.py could not load lib/shell-words.py (%s)" % scl.READER_ERROR)
+    sys.exit(0)
+with open(sys.argv[2], encoding="utf-8", errors="replace") as f:
+    text = f.read()
+for opened, why in scl.unsure_heredocs(text):
+    print("ERROR the heredoc opened at line %d cannot be read: %s" % (opened, why))
+names = "|".join(re.escape(n) for n in sys.argv[3].split())
+post = r"(?=[^A-Za-z0-9_(=:./-]|$)"
+# Names set in front of the command, as in X=1 pass: their quoted values are already left out.
+sets = r"(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*"
+row = re.compile(r"(?:^|[;&|({!)])\s*" + sets + "(?:" + names + ")" + post
+                 + r"|(?:^|[;&|({!)\s])(?:then|do|else|elif|if|while|until|time)\s+" + sets + "(?:" + names + ")" + post)
+marker = re.compile(r"#\s*row-may-skip:\s*\S")
+group = None
+def finish():
+    if group and row.search(group["bare"]) and not group["marked"]:
+        print(group["first"], group["last"], group["shown"][:120])
+joins = False
+for n, line, kind, bare, _ in scl.read_lines(text):
+    if group and (kind == "quoted" or joins):
+        group["last"] = n
+        group["bare"] += " " + bare
+        group["marked"] = group["marked"] or bool(marker.search(line))
+    else:
+        finish()
+        group = None
+        if kind == "code":
+            group = {"first": n, "last": n, "bare": bare, "shown": line.strip(), "marked": bool(marker.search(line))}
+    tail = len(line) - len(line.rstrip("\\"))
+    joins = kind in ("code", "quoted") and tail % 2 == 1 and not line.lstrip().startswith("#")
+finish()
+' "$MPR_LIB" "$1" "$2"
+}
+# Each row line of the suite's own file that no check ran from, as a failure naming it.
+mpr__unrun_rows() {
+  local rows first last text l ran me
+  me="$(basename "$MPR_SUITE_SRC")"
+  if [ -z "$MPR_SUITE_FILE" ] || [ ! -r "$MPR_SUITE_FILE" ]; then
+    echo "  FAIL: the suite's own file [$MPR_SUITE_SRC] cannot be read, so no row line of it can be shown to have run"
+    failed=$((failed + 1)); return
+  fi
+  if ! rows="$(mpr__row_lines "$MPR_SUITE_FILE" "$MPR_ROW_HELPERS $MPR_ROW_FUNCS")"; then
+    echo "  FAIL: $me: its row lines could not be listed (python3 and lib/shell_code_lines.py read them), so none of them can be shown to have run"
+    failed=$((failed + 1)); return
+  fi
+  while IFS=' ' read -r first last text; do
+    [ -n "$first" ] || continue
+    if [ "$first" = ERROR ]; then
+      echo "  FAIL: $me: $last $text, so its row lines cannot be listed"; failed=$((failed + 1)); continue
+    fi
+    ran=no; l="$first"
+    while [ "$l" -le "$last" ]; do
+      case "$MPR_RAN" in *" $l "*) ran=yes; break ;; esac
+      l=$((l + 1))
+    done
+    [ "$ran" = yes ] || { echo "  FAIL: $me: row line $first never ran: $text"; failed=$((failed + 1)); }
+  done <<< "$rows"
+}
+
 # The totals and the agreed result line run-all-tests.sh reads, returning 1 when anything failed,
-# so a suite whose last command this is exits as it should.
+# so a suite whose last command this is exits as it should. A row line of the suite's own file
+# that never ran is a failure, named.
 mpr_harness_result() {
+MPR_RESULT_DONE=1
+mpr__unrun_rows
 echo "  $passed passed, $failed failed"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$passed" "$failed"
 [ "$failed" -eq 0 ]

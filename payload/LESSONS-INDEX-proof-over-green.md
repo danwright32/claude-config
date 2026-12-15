@@ -206,6 +206,7 @@ which is NOT loaded into the session.
 - L479. A line reference in an issue that has DRIFTED is the signal to re-derive the claim around it, never to confirm it.
 - L712. Measure a new derived figure's FILL RATE over the live population; null on every record is a derivation defect a sample check cannot see.
 - L714. A throwaway local database must reproduce the hosted platform's DEFAULT GRANTS, or a permission check passes on the mistake it exists to catch.
+- L930. A throwaway database must run app queries through the hosted API's own login role, whose preloads and timeouts the owner login never sees.
 - L811. An insert only role cannot name an ON CONFLICT target (that needs SELECT): use a bare DO NOTHING, and run new SQL once as the real role.
 - L487. Comparing two implementations against a live store measures the population change too, so snapshot the data once and run both halves against that.
 - L491. A short pattern occurs by chance in binary content, so a scanner reading build output refuses healthy runs at random as that output is regenerated.
@@ -217,3 +218,4 @@ which is NOT loaded into the session.
 - L790. A maintenance command lacking privilege (ANALYZE) warns and carries on, so prove its effect by reading it back under the role that runs it.
 - L797. A test runner reusing a server on a fixed port tests whatever build it serves; with parallel checkouts give each its own port.
 - L888. A lookback must get data loaded for its whole span: a loader shared with forward-only callers drops the past, so a missing exception reads as normal.
+- L927. A SQL guard IF NOT (cond) passes on NULL, so write IS NOT TRUE and prove it raises with the nullable field empty.

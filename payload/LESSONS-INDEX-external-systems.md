@@ -5,6 +5,8 @@ clause saying what the failure looks like. Read the whole entry before a rule de
 anything: `~/claude-config-sync/claude-sync lesson L174`, or the entry in ~/.claude/LESSONS.md,
 which is NOT loaded into the session.
 
+- L1044. An inline program or payload passed as ONE argument must stay under 128 KiB: Linux refuses longer, macOS does not, so only CI on Linux fails.
+- L925. A key recreated in another account gets that account's plan: check its free limit against real volume, and whether it fails open, before swapping.
 - L921. A CI check reading a pull request's title or body must read it live from the API; a re-run replays the old event and misses a fix.
 - L913. Send Supabase API keys on the apikey header; Bearer only for a legacy JWT key, since new sb_ keys are refused there as Invalid JWT.
 - L906. Before capping replies to a caller's timeout, check whether it still used late replies; hang-up times alone hide what a cap throws away.
