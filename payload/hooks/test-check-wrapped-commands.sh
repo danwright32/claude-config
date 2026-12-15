@@ -850,7 +850,7 @@ ${HOME}/bin/tool --flag
 echo "${X:-{a,b}}"
 f() { git status; }; f
 PLAIN
-allowed "#5128 control: a heredoc body holding braces at the start of a line" $'cat > /tmp/x.json <<\'EOF\'\n{a..c} x\n{"a":1,"b":2}\nEOF'
+allowed "#5128 control: a heredoc body holding braces at the start of a line" $'cat > x.json <<\'EOF\'\n{a..c} x\n{"a":1,"b":2}\nEOF'
 allowed "#5128 the override, for one command" "SKIP_WRAPPED_CHECK=1 {a..c} x"
 recorded "a name in braces" "{a..c} x" "brace" brace
 recorded "braces that make a cd" "{cd,/tmp/other} && gh pr merge 7" "brace" eval-cd
