@@ -276,8 +276,16 @@ check "#5098 bridge: a library that cannot run is an error" "PollError:" "$(BRID
 printf '#!/usr/bin/env bash\necho sideways\n' > "$WORKDIR/odd-lib.sh"
 check "#5098 bridge: an answer it cannot read is an error, never a look taken" "PollError: gh-poll.sh answered a look with \"sideways\"" "$(BRIDGE_LIB="$WORKDIR/odd-lib.sh" bridge s7 take 1000)"
 check "#5098 bridge: nor a next wait" "PollError:" "$(BRIDGE_LIB="$WORKDIR/odd-lib.sh" bridge s7 next 2 0)"
-# It holds no copy of the policy's rules (L370): no number of the policy's is written in it.
-check_eq "#5098 bridge: holds none of the library's numbers" "" "$(grep -n -E '\b(60|180|960)\b' "$DIR/lib/gh_poll.py")"
+# It holds no copy of the policy's rules (L370): no number of the policy's is written in it. The
+# lines of a file holding one, as a whole number or with a decimal point (60, 60.0), read with no
+# word boundary escape, which greps read differently.
+policy_numbers_in(){ grep -n -E '(^|[^0-9.])(60|180|960)(\.0*)?([^0-9.]|$)' "$1"; }
+check_eq "#5098 bridge: holds none of the library's numbers" "" "$(policy_numbers_in "$DIR/lib/gh_poll.py")"
+# Control (L1): the same reading finds a number of the policy's planted in a copy, in either spelling.
+{ cat "$DIR/lib/gh_poll.py"; printf 'CAP = 60\n'; } > "$WORKDIR/gh_poll_60.py"
+{ cat "$DIR/lib/gh_poll.py"; printf 'wait(timeout=960.0)\n'; } > "$WORKDIR/gh_poll_960.py"
+check "#5098 bridge: control, a whole number of the policy's is found" "CAP = 60" "$(policy_numbers_in "$WORKDIR/gh_poll_60.py")"
+check "#5098 bridge: control, and one written with a decimal point" "timeout=960.0" "$(policy_numbers_in "$WORKDIR/gh_poll_960.py")"
 
 # =================================================================================================
 # 6. No instruction tells a session to run gh's own checks watcher (`gh pr checks --watch`, `gh run
