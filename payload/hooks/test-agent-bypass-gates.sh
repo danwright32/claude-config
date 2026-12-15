@@ -375,6 +375,12 @@ for line in "git commit {-m,x}" "git commit -m '{--no-verify,x}'" "nice -n {5,gi
   run_hook "$NV_GATE" "$(bash_payload "$line" a1b2c3d4)"
   allowed "#5178 control: an agent's commit that skips nothing with braces among its words goes through: $line"
 done
+line=$'git commit -m "$(cat <<\'EOF\'\nfix: it\'s done\nEOF\n)" {--no-verify,-q}'
+run_hook "$NV_GATE" "$(bash_payload "$line" a1b2c3d4)"
+refused "#5178 an agent's --no-verify made by braces behind a heredoc message holding an apostrophe is refused"
+line=$'git commit -m "$(cat <<\'EOF\'\nfix: it\'s {--no-verify,-q} (so far\nEOF\n)"'
+run_hook "$NV_GATE" "$(bash_payload "$line" a1b2c3d4)"
+allowed "#5178 control: an agent's commit with such a message and braces in it goes through"
 line="git commit {--no-verify,-m} x"
 run_hook "$NV_GATE" "$(bash_payload "$line")"
 allowed "#5178 control: the main session's --no-verify in braces goes through"

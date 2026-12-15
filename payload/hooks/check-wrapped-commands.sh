@@ -44,9 +44,10 @@
 # gate judges. Where it cannot (`git push --forc{e..e} origin main`), the reader marks the command
 # with the same wrapper and a reason of its own, and it is refused here: the word can be an
 # option or a subcommand no gate saw. The reader marks such a word only where that can change
-# what a gate judges: gh, git or rtk is among the command's words, the braces stand in front of
-# the program's name, where they can become the program (`nice -n {1..5} ls`), or the command is
-# a cd. Behind any other program the word is that program's argument and nothing else, so
+# what a gate judges: gh, git or rtk is among the command's words or the words of a string it
+# holds, the braces stand in front of the program's name, where they can become the program
+# (`nice -n {1..5} ls`), a word's end cannot be told, or the command is a cd. Behind any other
+# program the word is that program's argument and nothing else, so
 # `echo {1..3}`, `mkdir -p src/{a,b}/{1..3}` and `ls "$dir"/{a,b}` are left alone, and this
 # guard holds no list of programs of its own. Braces the shells expand nothing of are no such
 # word: in quotes, in a setting typed in front of the command, in a test, in the head of a loop
@@ -424,7 +425,7 @@ if [ "$BRACED" = 1 ] && braced_name; then
   fi
   record_refusal brace "$REASON" refused
   if [ "$REASON" = brace-word ]; then
-    echo "BLOCKED: this command was not run, because $BRACE_WHY. Braces can spell an option, a subcommand or a program that a gate would refuse without the command holding it (--forc{e..e} is --force once the shell has read it), so no gate can judge what this command would run (claude-config#5178). That holds where gh, git or rtk is among the command's words, where the braces stand in front of the program's name, and for a cd; braces among the words of any other program are left alone. Write each word out in full, with no braces in it, so every gate can read it; one pair of plain words such as {a,b} is read and may stay. If this refusal is wrong, say so and add $OVERRIDE=1 to that one command.${RECORD_NOTE:+ $RECORD_NOTE}" >&2
+    echo "BLOCKED: this command was not run, because $BRACE_WHY. Braces can spell an option, a subcommand or a program that a gate would refuse without the command holding it (--forc{e..e} is --force once the shell has read it), so no gate can judge what this command would run (claude-config#5178). That holds where gh, git or rtk is among the command's words, a quoted string's included, where the braces stand in front of the program's name, and for a cd; braces among the words of any other program are left alone. Write each word out in full, with no braces in it, so every gate can read it; one pair of plain words such as {a,b} is read and may stay. If this refusal is wrong, say so and add $OVERRIDE=1 to that one command.${RECORD_NOTE:+ $RECORD_NOTE}" >&2
     exit 2
   fi
   echo "BLOCKED: this command names the program it runs with braces: $BRACE_WHY. Braces can spell git, gh, rtk or any other program without the command holding its name, so no gate can judge what would run, and it is refused whatever else it names (claude-config#5128). Write the program's name out in full, with no braces in it, so every gate can read it. If this refusal is wrong, say so and add $OVERRIDE=1 to that one command.${RECORD_NOTE:+ $RECORD_NOTE}" >&2

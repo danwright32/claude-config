@@ -4507,11 +4507,24 @@ cannot be written out, and it is marked only where what it makes can change what
 - where a program the reader reads for the gates (gh, git or rtk's own, by `program_field`, the
   one reading of which program a command runs) is among the command's words, as the command
   itself or as one it is handed to run (`git push --forc{e..e} origin main`, `find . -exec git
-  add {1..3} \;`, `xargs git push --forc{e..e}`);
+  add {1..3} \;`, `xargs git push --forc{e..e}`), or among the words of a string the command
+  holds, which it may run (`env -S 'git push' --forc{e..e} origin main`, `find . -exe{c..c} sh
+  -c 'git push --force origin main' \;`), so a mention of one of them in a string counts too
+  (`rg 'git push' src/{a,b}/*.{ts,tsx}` is refused);
 - where the braces stand in front of the program's name, among a runner's own words, and can
   become the program (`nice -n {1..5} ls` runs a program named 2);
-- where the end of a word cannot be told;
+- where the end of a word cannot be told (`$[$(echo 1)]`) and braces stand anywhere from that
+  word on, since the words behind it cannot be told apart either. A heredoc inside a
+  substitution is read past first, so a commit message handed as `"$(cat <<'EOF' ... EOF)"`
+  with an apostrophe and braces in it is one quoted word, and a pair typed behind it is
+  written out like any other;
 - on a typed `cd`, which moves the commands after it.
+
+A comma or two dots between two pairs make no expansion in either shell (bash ends a pair at
+the first `}` behind a comma at the pair's own depth), so `git diff HEAD@{1}..HEAD@{0}`, `git
+log @{u}..@{push}` and `gh api repos/{owner}/{repo}/compare/main...{branch}` hold no such form
+(`_pair_may_expand`; test-gh-reader.sh runs every word of up to six characters over `{`, `}`,
+`,`, `.` and a letter that it lets through under both shells).
 
 Such a command is a record marked `brace` with a reason of its own (`WHY_BRACE_WORD`, the
 ledger's `brace-word`), and `check-wrapped-commands.sh` refuses it, since `git push --forc{e..e}
@@ -4532,8 +4545,9 @@ alias, which no gate reads typed plain either (`$X push --force origin main`); a
 that cannot be written out behind a program other than gh, git and rtk, which a gate reading
 that program's words gets as typed; and a gate that leaves on its own text screen before the
 reader starts, where a pair splits the word the screen looks for (`git commit
--{-amend,-no-edit}` passes `amend-force-push-gate.sh`, whose screen looks for `--am` or `push`;
-claude-config#5179).
+-{-amend,-no-edit}` passes `amend-force-push-gate.sh`, whose screen looks for `--am` or `push`,
+and `git push --no-verif{y,y} origin main` passes `no-verify-gate.sh`, whose screen finds none
+of its words in that text; claude-config#5179).
 The program behind more than eight runners is not read, with braces or without.
 
 A cut may add a command and must never take a setting off the one it was typed in front of.

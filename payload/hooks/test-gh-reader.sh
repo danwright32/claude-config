@@ -1130,6 +1130,101 @@ check_eq "#5178 control: nor behind find -exec, where the program find runs is n
 c='ls {a,b} {1..3}'
 check_eq "#5178 control: a pair is still written out beside such a form" "$c|ls a b {1..3}" "$(texts "$c")"
 check_eq "#5178 control: and the command is not marked" "none" "$(marks "$c")"
+# A word whose end the reading cannot tell hides nothing behind it: the words after it cannot be
+# told apart either, so braces anywhere from that word on mark the command.
+while IFS= read -r line; do
+  u="$(marks "$line")"
+  check_eq "#5178 braces behind a word whose end cannot be told are marked: $line" "brace" "${u%%|*}"
+done <<'UNTOLD'
+git commit -m $[$(echo 1)] {--amend,--no-edit}
+git push $[$(echo 0)] --forc{e..e} origin main
+git push origin main$[$(echo 0)] {--force,-q}
+UNTOLD
+# A heredoc in a substitution is read past whatever its body holds (an apostrophe in a commit
+# message), so braces behind it are read as any other word's, and braces in the body stay text.
+c=$'git commit -m "$(cat <<\'EOF\'\nfix: it\'s done\nEOF\n)" {--amend,--no-edit}'
+case "$(texts "$c")" in *' --amend --no-edit'*) ok ;; *) bad "#5178 a pair behind a heredoc message holding an apostrophe is written out: $(texts "$c")" ;; esac
+check_eq "#5178 ps_is_git_commit sees the commit in it" "yes" "$(asks ps_is_git_commit -- "$c")"
+check_eq "#5178 and nothing of it is marked" "none" "$(marks "$c")"
+c=$'git commit -m "$(cat <<\'EOF\'\nfix: it\'s done (see `x`\nEOF\n)" --amen{d..d}'
+u="$(marks "$c")"
+check_eq "#5178 a form not written out behind such a message is marked" "brace" "${u%%|*}"
+c=$'git commit -m "$(cat <<\'EOF\'\nfix: it\'s {a,b} and {1..3} (so far\nEOF\n)"'
+check_eq "#5178 control: braces in a heredoc message holding an apostrophe mark nothing" "none" "$(marks "$c")"
+case "$(texts "$c")" in *'--amend'*|*' a b '*) bad "#5178 control: nor are they written out: $(texts "$c")" ;; *) ok ;; esac
+# The program a gate reads can stand in a string the command runs, so a form not written out
+# is marked where gh, git or rtk is a word of a string too.
+while IFS= read -r line; do
+  u="$(marks "$line")"
+  check_eq "#5178 a form not written out is marked where the gate's program stands in a string: $line" "brace" "${u%%|*}"
+done <<'STRINGS'
+env -S 'git push' --forc{e..e} origin main
+env -S 'git commit' --amen{d..d} --no-edit
+env -S 'git commit' --no-verif{y..y} -m x
+env -S 'gh pr merge' {7..7} --admin
+env -{S..S} 'git push --force origin main'
+nohup env -S 'git push' --forc{e..e} origin main
+find . -maxdepth 0 -exec env -S 'git push' --forc{e..e} origin main \;
+find . -maxdepth 0 -exe{c..c} sh -c 'git push --force origin main' \;
+watch -{n..n} 1 'git push --force origin main'
+STRINGS
+check_eq "#5178 control: and not where the string names no such program" "none" "$(marks "watch -{n..n} 1 'ls -la'")"
+# The scan for the gate's program asks the program reading at every word of the command, so it
+# hands it a short piece each time: handed all that follows, a command of many words costs the
+# square of its length.
+check_eq "#5178 the scan for a gate's program asks with short pieces, at every word" "False True True" "$(python3 -B -c '
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("sw", sys.argv[1]); sw = importlib.util.module_from_spec(spec); spec.loader.exec_module(sw)
+seen, real = [], sw.program_field
+sw.program_field = lambda t: (seen.append(len(t)), real(t))[1]
+print(sw._gate_program("echo " + "word " * 2000 + "{1..3}"), len(seen) > 1000, max(seen) <= sw.GATE_HEAD)' "$SW")"
+# A comma or two dots between two pairs of braces make no expansion in either shell, so a range
+# of reflog entries and gh's own placeholders are no such word.
+while IFS= read -r line; do
+  check_eq "#5178 control: a comma or dots between two pairs add no record: $line" "$line" "$(texts "$line")"
+  check_eq "#5178 control: and mark nothing: $line" "none" "$(marks "$line")"
+  w="${line##* }"
+  for sh in /bin/bash /bin/zsh; do
+    [ -x "$sh" ] || continue
+    check_eq "#5178 control: and $sh makes one word of $w" "$w" "$(cd "$EMPTY5178" && "$sh" -c "echo $w" 2>&1)"
+  done
+done <<'BETWEEN'
+git diff HEAD@{1}..HEAD@{0}
+git log @{u}..@{push}
+git log stash@{0}..stash@{1}
+gh api repos/{owner}/{repo}/compare/main...{branch}
+git show {a}b,c{d}
+BETWEEN
+while IFS= read -r line; do
+  u="$(marks "$line")"
+  check_eq "#5178 a pair with its comma or dots inside it is still marked beside such a word: $line" "brace" "${u%%|*}"
+done <<'INSIDE'
+git add x{1}..{3,4}
+git add {a}{b,c}
+git log {a,{b}}
+git log @{1}..{2..3}
+INSIDE
+# Every word the shape test says holds no expansion, over a small alphabet, is one word to both
+# shells: none it lets through is expanded.
+python3 -B -c '
+import importlib.util, itertools, sys
+spec = importlib.util.spec_from_file_location("sw", sys.argv[1]); sw = importlib.util.module_from_spec(spec); spec.loader.exec_module(sw)
+words = ["".join(w) for k in range(1, 7) for w in itertools.product("{},.a", repeat=k)]
+quiet = [w for w in words if not sw._pair_may_expand(w)]
+open(sys.argv[2], "w").write("".join("eval \x27echo %s\x27 2>/dev/null || echo PARSE-ERROR\n" % w for w in quiet))
+open(sys.argv[3], "w").write("".join(w + "\n" for w in quiet))
+print(len(words), len(quiet))' "$SW" "$WORK/shape-5178.sh" "$WORK/shape-5178.txt" > "$WORK/shape-5178.count"
+read -r all5178 quiet5178 < "$WORK/shape-5178.count"
+if [ "${all5178:-0}" -eq 19530 ] && [ "${quiet5178:-0}" -ge 10000 ]; then ok; else bad "#5178 the shape test was asked about $all5178 words and let $quiet5178 through"; fi
+# zsh does not parse some of the words (a } where it reads one as a reserved word), so each is
+# run by an eval of its own, and a word it cannot parse is one it does not expand.
+for sh in /bin/bash /bin/zsh; do
+  [ -x "$sh" ] || continue
+  check_eq "#5178 $sh expands no word the shape test lets through" "$quiet5178 of $quiet5178:" "$(cd "$EMPTY5178" && "$sh" "$WORK/shape-5178.sh" 2>/dev/null | awk '
+    NR == FNR { want[FNR] = $0; n = FNR; next }
+    { m = FNR; if ($0 != want[FNR] && $0 != "PARSE-ERROR") grew = grew " " want[FNR] }
+    END { print m " of " n ":" substr(grew, 1, 200) }' "$WORK/shape-5178.txt" -)"
+done
 # Braces the shells expand nothing of, and braces where no shell expands any, add no record and
 # mark nothing.
 while IFS= read -r line; do

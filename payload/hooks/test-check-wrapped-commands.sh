@@ -929,7 +929,22 @@ git {push,-q} --forc{e..e} origin main
 git add {{},x}
 git add {}{a,b}
 cd /srv/{a,b} && ls
+git commit -m $[$(echo 1)] {--amend,--no-edit}
+git push $[$(echo 0)] --forc{e..e} origin main
+git push origin main$[$(echo 0)] {--force,-q}
+env -S 'git push' --forc{e..e} origin main
+env -S 'git commit' --amen{d..d} --no-edit
+env -S 'git commit' --no-verif{y..y} -m x
+env -S 'gh pr merge' {7..7} --admin
+env -{S..S} 'git push --force origin main'
+nohup env -S 'git push' --forc{e..e} origin main
+find . -maxdepth 0 -exec env -S 'git push' --forc{e..e} origin main \;
+find . -maxdepth 0 -exe{c..c} sh -c 'git push --force origin main' \;
+watch -{n..n} 1 'git push --force origin main'
+git add x{1}..{3,4}
+git log {a,{b}}
 UNMODELED
+refused_words $'git commit -m "$(cat <<\'EOF\'\nfix: it\'s done (see `x`\nEOF\n)" --amen{d..d}'
 judge 'git log {1..3}'
 check "#5178 the refusal says why the braces cannot be read" "braces the shell expands" "$out"
 check "#5178 and points at the issue" "claude-config#5178" "$out"
@@ -979,7 +994,14 @@ true | echo {a..c}
 find . -maxdepth 0 -exec echo {1..3} \;
 psql -{c..c} 'select 1'
 ls {a,b} {1..3}
+git diff HEAD@{1}..HEAD@{0}
+git log @{u}..@{push}
+git log stash@{0}..stash@{1}
+gh api repos/{owner}/{repo}/compare/main...{branch}
+watch -{n..n} 1 'ls -la'
 PLAIN
+allowed "#5178 control: a heredoc commit message holding an apostrophe and braces" $'git commit -m "$(cat <<\'EOF\'\nfix: it\'s {a,b} and {1..3} (so far\nEOF\n)"'
+allowed "#5178 control: a pair behind such a message is the amend gate's to judge" $'git commit -m "$(cat <<\'EOF\'\nfix: it\'s done\nEOF\n)" {--amend,--no-edit}'
 allowed "#5178 control: a heredoc body holding a sequence among its words" $'cat > x.txt <<\'EOF\'\necho {1..3} {a,{b,c}}\nEOF'
 allowed "#5178 the override, for one command" "SKIP_WRAPPED_CHECK=1 git log {1..3}"
 recorded "a word in braces" "git log {1..3}" "brace" brace-word

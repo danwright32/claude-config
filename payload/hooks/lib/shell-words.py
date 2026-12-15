@@ -4187,9 +4187,12 @@ def headed_string(text):
 # so it is always marked. Behind a name typed plain it is that program's argument and nothing
 # else, so it is marked where a program the reader reads for the gates (gh, git, rtk's own:
 # program_field) is among the command's words (`git push --forc{e..e} origin main`, and `find .
-# -exec git add {1..3} \;`, where the program is one find is handed), and left as typed behind
-# any other program (`echo {1..3}`, `mkdir -p src/{a,b}/{1..3}`, `ls "$dir"/{a,b}`): no gate
-# reads those words, and a mark there refuses ordinary commands for nothing. What can be
+# -exec git add {1..3} \;`, where the program is one find is handed) or among the words of a
+# string it holds, which the command may run (`env -S 'git push' --forc{e..e} origin main`),
+# and left as typed behind any other program (`echo {1..3}`, `mkdir -p src/{a,b}/{1..3}`, `ls
+# "$dir"/{a,b}`): no gate reads those words, and a mark there refuses ordinary commands for
+# nothing. A word whose end cannot be told, once any heredoc body in it is read past, ends the
+# reading of the words, so braces anywhere from it on mark the command. What can be
 # written out still is, beside the mark, for a gate that judges the command itself. A command
 # the braces make a cd of is marked with WHY_EVAL_CD, and a cd whose own words hold braces with
 # WHY_BRACE_WORD, since each moves the commands after it and the directories read for them were
@@ -4217,6 +4220,56 @@ BRACE_SHAPE = re.compile(r"\{.*?(?:,|\.\.).*?\}", re.S)
 def _may_expand(word):
     """Whether a word, its quotes already off, holds braces a shell may expand."""
     return "{" in word and BRACE_SHAPE.search(word) is not None
+
+
+def _pair_may_expand(word):
+    """Whether a word, its quoted pieces already taken out, holds braces a shell may expand: a {
+    with a comma or two dots behind it at its own depth and a } behind those, at that depth too.
+    That is how bash looks for the end of a pair, so a } with no comma yet in front of it closes
+    nothing (`{a},}` is `a}` and an empty word to it). The comma of `{owner},{repo}` and the dots
+    of `HEAD@{1}..HEAD@{0}` stand between two pairs with no } behind them at that depth, and
+    neither shell expands those. Wider than the shells where it says yes (`{%h..%s}` is no
+    sequence to them); test-gh-reader.sh holds what it says no to against both shells."""
+    n = len(word)
+    for a in range(n):
+        if word[a] != "{":
+            continue
+        depth = commas = 0
+        for b in range(a + 1, n):
+            c = word[b]
+            if c == "{":
+                depth += 1
+            elif c == "}":
+                if depth:
+                    depth -= 1
+                elif commas:
+                    return True
+            elif not depth and (c == "," or word.startswith("..", b)):
+                commas += 1
+    return False
+
+
+BODY_BLANKED = frozenset("'\"`()$\\{}")
+
+
+def _bodies_blanked(text):
+    """text with every quote, backquote, parenthesis, $, backslash and brace in the body of each
+    heredoc the commands cut finds written as an x, so its length and every index stay. A body is
+    text to the shell, and _past follows no heredoc, so an apostrophe in a commit message handed
+    as `"$(cat <<'EOF' ... EOF)"` reads to it as a quote that never closes."""
+    spans = []
+    try:
+        commands(text, spans=spans)
+    except Unreadable:
+        return text
+    if not spans:
+        return text
+    out = list(text)
+    for _at, start, end in spans:
+        for k in range(start, min(end, len(out))):
+            if out[k] in BODY_BLANKED:
+                out[k] = "x"
+    return "".join(out)
 
 
 def _brace_bare(word):
@@ -4291,22 +4344,29 @@ def braced_command(front, rest):
     if "{" not in text:
         return None
     name_at = len(text) - len(name)
-    probe, n = text + "\n", len(text)
+    scan, n = text, len(text)
+    probe = scan + "\n"
     out, kept, i = [], 0, 0
-    armed = target = found = behind = False
+    armed = target = found = behind = blanked = False
     why = ""
     while True:
         while i < n and text[i].isspace():
             i += 1
         if i >= n:
             break
-        at, end = i, _word_end(text, i, probe)
+        at, end = i, _word_end(scan, i, probe)
+        if end is None and not blanked and "<<" in text:
+            # The word may hold a heredoc, whose body is read past as the text it is.
+            blanked, scan = True, _bodies_blanked(text)
+            probe = scan + "\n"
+            end = _word_end(scan, i, probe)
         if end is None:
-            # Where the word ends cannot be told, so neither can what its braces make.
-            if (armed or at > name_at) and BRACE_SHAPE.search(text[at:].split(None, 1)[0]):
+            # Where the word ends cannot be told, so neither can where the words behind it
+            # start, nor what any braces from here on make.
+            if (armed or at > name_at) and BRACE_SHAPE.search(scan[at:].replace("{}", "")):
                 found, why, behind = True, why or WHY_BRACE_WORD, False
             break
-        word, i = text[at:end], end
+        word, i = scan[at:end], end
         if at < name_at and not armed:
             plain = first_word(word)[0]
             armed = word not in RESERVED and plain is not None and plain.split("/")[-1] in RUNNERS
@@ -4323,9 +4383,10 @@ def braced_command(front, rest):
             # Its target is the rest of the word, or the next word where it stands alone.
             target = m.end() == len(word)
             continue
-        # A {} is two characters neither shell expands, which find and xargs fill in, so a
-        # comma beside one makes no expansion of it (`sh -c 'echo {},{}'`).
-        if "{" not in word or not BRACE_SHAPE.search(_bare_word(word).replace("{}", "")):
+        # A comma or two dots between two pairs make no expansion, so the {} that find and
+        # xargs fill in is none with a comma beside it (`sh -c 'echo {},{}'`), nor is a range
+        # of two reflog entries (`HEAD@{1}..HEAD@{0}`).
+        if "{" not in word or not _pair_may_expand(_bare_word(word)):
             continue
         found = True
         m = BRACE_WORD.match(word)
@@ -4343,24 +4404,42 @@ def braced_command(front, rest):
     return ("".join(out) + text[kept:] if out else None), why, False, behind
 
 
+GATE_QUOTES = re.compile(r"['\"\\]")
+GATE_WORD_START = re.compile(r"(?:^|(?<=[\s;|&(){}`$=]))[^\s;|&(){}`$=]")
+GATE_HEAD = 256
+
+
 def _gate_program(text):
     """Whether some word of one command's text starts a command the reader reads as gh, git or
     rtk's own (program_field, the one reading of which program a command runs), or a word's end
     cannot be told. The first word is the command itself, behind its runners; a later one is a
     program the command is handed to run (`find . -exec git add {1..3} \\;`, `script -q
-    /dev/null git push`), whose words the shell expands in the command as typed."""
+    /dev/null git push`), whose words the shell expands in the command as typed. A word inside
+    a string counts as well, since the command may run the string (`env -S 'git push'
+    --forc{e..e} origin main`, `find . -exe{c..c} sh -c 'git push --force origin main' \\;`),
+    which makes a mention of one of those programs a yes too."""
     text = spaced(join_continuations(text))
-    probe, n, i = text + "\n", len(text), 0
+    scan = text
+    probe, n, i, blanked = scan + "\n", len(text), 0, False
     while True:
         while i < n and text[i].isspace():
             i += 1
         if i >= n:
-            return False
-        if program_field(text[i:])[2]:
+            break
+        end = _word_end(scan, i, probe)
+        if end is None and not blanked and "<<" in text:
+            blanked, scan = True, _bodies_blanked(text)
+            probe = scan + "\n"
+            end = _word_end(scan, i, probe)
+        if end is None:
             return True
-        i = _word_end(text, i, probe)
-        if i is None:
-            return True
+        i = end
+    # Every start of a word with the quotes off, a word typed bare or one inside a string. The
+    # reading needs only the head of a command to name its program, so each start is asked
+    # with a short piece of what follows it: asked with all that follows, a command of many
+    # words costs the square of its length.
+    bare = GATE_QUOTES.sub("", scan)
+    return any(program_field(bare[m.start():m.start() + GATE_HEAD])[2] for m in GATE_WORD_START.finditer(bare))
 
 
 def _brace_records(record, scripts, fields, unheld, feed, ahead=None, seen=None):

@@ -202,6 +202,8 @@ agent_refused "#5178 push --force where braces make the runner and a second pair
 agent_refused "#5178 push --force where braces make the name env unsets and the program" 'env -u {X,git} push --force origin main'
 agent_refused "#5178 push --force where braces make find's own -exec" 'find . -maxdepth 0 {-exec,git} push --force origin main \;'
 agent_refused "#5178 push --force with braces in two of its words" 'git {push,-q} {--force,origin} main'
+agent_refused "#5178 commit with --amend made by braces behind a heredoc message holding an apostrophe" $'git commit -m "$(cat <<\'EOF\'\nfix: it\'s done\nEOF\n)" {--amend,--no-edit}'
+agent_allowed "#5178 control: a commit with such a message and braces in it" $'git commit -m "$(cat <<\'EOF\'\nfix: it\'s {--amend,--no-edit} (so far\nEOF\n)"'
 
 # ---------------------------------------------------------------------------------------------
 echo "a subagent's plain commit and push go through, and so does a mention of the flags"
