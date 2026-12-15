@@ -220,6 +220,18 @@ listed="$(GATE_TIMING_HOME="$HOME_DIR" bash "$T" --list 2>&1)"; rc=$?
 # being believed while hooks were added beside it (L244), so the next hook added fails this suite
 # until the sentence says how many there are now.
 REPO_ROOT="$(cd "$DIR/.." && pwd)"
+# Both files read below are the repository's own, as it lists them: one it does not carry would be
+# read here and ship nowhere.
+# Asking through lib/repo-files.sh is also what makes scanners-before-push.sh run this suite before
+# a push: that gate picks a suite by a line of its code listing the repository's files, so taking
+# this check out takes the suite out of the gate, and a README count gone stale is found by CI alone
+# (claude-config#5161, timed then at 2.5 to 2.7 seconds alone, 7 runs at load 10 to 16).
+if own_files="$(bash "$REPO_ROOT/payload/hooks/lib/repo-files.sh" "$REPO_ROOT" '*.md' 'payload/*.json' 2>&1)" \
+   && grep -q -x -F 'README.md' <<< "$own_files" && grep -q -x -F 'payload/settings.hooks.json' <<< "$own_files"; then
+  check "the repository lists README.md and payload/settings.hooks.json as its own files" ok
+else
+  check "the repository lists README.md and payload/settings.hooks.json as its own files" "lib/repo-files.sh said: $(sed -n '1,3p' <<< "${own_files:-nothing}")"
+fi
 REAL_HOME="$TMPROOT/real-home"; mkdir -p "$REAL_HOME"
 cp "$REPO_ROOT/payload/settings.hooks.json" "$REAL_HOME/settings.json"
 real="$(GATE_TIMING_HOME="$REAL_HOME" bash "$T" --list --command "git push" 2>&1)"; rc=$?

@@ -140,7 +140,18 @@ checkout_parts(){
   # is as silent as a scanner that does. The bare paths are compared with what every push runs, read
   # the way every gate before #3183 reads them, so a walker written there bare, which an older
   # installed gate takes for a scanner it does not select and blocks every push on, fails here.
-  _real_sel="$(awk '/^(SUITE|SECTION) / { print $2 } /^WHEN-A-SUITE-CHANGES / { print }' <<< "$_sel" | sort -u)"
+  # The suites marked to run at the opening check only (claude-config#5161) are named the same way,
+  # `AT-OPENING <path>`.
+  _real_sel="$(awk '/^(SUITE|SECTION) / { print $2 } /^(WHEN-A-SUITE-CHANGES|AT-OPENING) / { print }' <<< "$_sel" | sort -u)"
+  # The guards CI alone ran until claude-config#5161, each placed by its time alone: under 10
+  # seconds at the median runs at every push, slower at the opening check.
+  for _want in "SUITE payload/hooks/test-hook-coverage.sh" "SUITE tools/test-time-push-gates.sh" \
+      "SUITE payload/skills/orchestrate/test-builder-type.sh" "SUITE payload/hooks/test-rule-file-budget.sh" \
+      "SUITE payload/hooks/test-word-position-scan.sh" "AT-OPENING tests/test-sleep-silence.sh"; do
+    grep -q -x -F "$_want" <<< "$_sel" \
+      && check "#5161 the gate lists $_want" ok \
+      || check "#5161 the gate lists $_want" "got=$_sel"
+  done
   # The suite whose miss raised #3183 is a walker the gate adds when a push changes a suite, read
   # from the real tree, so a change that moves it off what the gate recognises fails here by name.
   grep -q -x 'WHEN-A-SUITE-CHANGES payload/hooks/test-scan-absence-needles.sh' <<< "$_sel" \
@@ -153,7 +164,7 @@ checkout_parts(){
   grep -q 'test-slack-drafts-only-gate-runners[.]sh' <<< "$_sel" \
     && check "#3662 the real repo's Slack gate runners suite, which walks nothing of the checkout, is not selected" "got=$_sel" \
     || check "#3662 the real repo's Slack gate runners suite, which walks nothing of the checkout, is not selected" ok
-  _real_floor="$(awk '/^[[:space:]]*#/ { next } $1 ~ /[.]sh$/ { print $1 } $1 == "WHEN-A-SUITE-CHANGES" { print $1 " " $2 }' "$REAL/.claude/scanners-floor.txt" 2>/dev/null | sort -u)"
+  _real_floor="$(awk '/^[[:space:]]*#/ { next } $1 ~ /[.]sh$/ { print $1 } $1 == "WHEN-A-SUITE-CHANGES" || $1 == "AT-OPENING" { print $1 " " $2 }' "$REAL/.claude/scanners-floor.txt" 2>/dev/null | sort -u)"
   _real_n="$(grep -c . <<< "$_real_sel")"
   [ "$_real_n" -ge 21 ] && [ "$_real_sel" = "$_real_floor" ] \
     && check "#1744 the repository's floor names exactly the $_real_n suites the gate selects" ok \
@@ -170,6 +181,8 @@ checkout_parts(){
   # hit and under pipefail reports the match as a failure (L183).
   _lockers=""
   while IFS= read -r _ln; do
+    # A suite run at the opening check only is never run by a push, so it waits on no push.
+    case "$_ln" in AT-OPENING\ *) continue ;; esac
     _sf="$(awk '{ print $2 }' <<< "$_ln")"
     [ -n "$_sf" ] || continue
     _code="$(grep -v '^[[:space:]]*#' "$REAL/$_sf" 2>/dev/null)"

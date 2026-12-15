@@ -27,7 +27,8 @@
 #   3. Runs the repository's whole repository checks there, all DERIVED, none listed here:
 #        every suite the head's own push gate selects (payload/hooks/scanners-before-push.sh asked
 #          for its listing), the ones it runs only when a push changes a suite included, since
-#          nothing here has that gate's minute to fit in. The head's own runner
+#          nothing here has that gate's minute to fit in, and the ones it lists AT-OPENING, too
+#          slow for every push and run here alone (claude-config#5161). The head's own runner
 #          (payload/hooks/run-all-tests.sh) is dealt those suites and judges each as CI does;
 #        every script a pull request workflow step runs on the pull request's base, or its base
 #          and head (lib/ci-direct-checks.py reads .github/workflows for them).
@@ -800,7 +801,9 @@ elif [ -n "$has_checks" ]; then
     # handed is joined from its words, so nothing reading this file takes the line for one that sends.
     python3 -c 'import json, sys; print(json.dumps({"tool_name": "Bash", "tool_input": {"command": " ".join(("git", "push", "origin", "HEAD"))}, "cwd": sys.argv[1]}))' "$wt" > "$work/push.json" 2>/dev/null
     listing="$(cd "$wt" && SCANNERS_LIST=1 bash "$wt/payload/hooks/scanners-before-push.sh" < "$work/push.json" 2> "$work/list.err")"; list_rc=$?
-    printf '%s\n' "$listing" | awk '$1 == "SUITE" || $1 == "SECTION" || $1 == "WHEN-A-SUITE-CHANGES" { print $2 }' | LC_ALL=C sort -u > "$work/chosen"
+    # AT-OPENING names a suite too slow for every push, which the gate never runs and this check
+    # does (claude-config#5161).
+    printf '%s\n' "$listing" | awk '$1 == "SUITE" || $1 == "SECTION" || $1 == "WHEN-A-SUITE-CHANGES" || $1 == "AT-OPENING" { print $2 }' | LC_ALL=C sort -u > "$work/chosen"
     k="$(grep -c . "$work/chosen" || true)"; k="${k:-0}"
     # The scripts a pull request workflow runs on the base, or the base and the head.
     direct=""

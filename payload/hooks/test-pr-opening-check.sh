@@ -454,6 +454,17 @@ check_eq "the verdict is a failure" "1" "$VRC"
 check "naming the suite" "tests/test-beta.sh" "$VOUT"
 
 # ---------------------------------------------------------------------------
+echo "a suite the push gate lists to run at the opening check only is run here (claude-config#5161)"
+mk atopening
+suite_text > "$REPO/tests/test-gamma.sh"; printf '1\n' > "$REPO/tests/test-gamma.sh.fails"
+printf 'SUITE tests/test-alpha.sh\nWHEN-A-SUITE-CHANGES tests/test-beta.sh\nAT-OPENING tests/test-gamma.sh\n' > "$REPO/scanner-list.txt"
+G add -A; G commit -q -m "a suite too slow for every push"
+run
+check_eq "the check exits 1" "1" "$RC"
+check "it ran the three suites the gate lists, the one for the opening check among them" "Running 3 whole repository suites" "$OUT"
+check "and names that suite as failed, by its path" "FAILED: tests/test-gamma.sh:" "$OUT"
+
+# ---------------------------------------------------------------------------
 echo "a suite failing on the base too is main being red: said, and not held against the branch"
 mk mainred
 main_moves tests/test-alpha.sh.fails "1"

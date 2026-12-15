@@ -983,15 +983,30 @@ PROGS
   return 1
 }
 
+# A SUITE TOO SLOW FOR EVERY PUSH runs at the opening check only (claude-config#5161). It says so on
+# a code line of its own, `OPENING_CHECK_ONLY="<its reason>"`, and is then never run here, whatever
+# else it reads: it is listed as `AT-OPENING <path>`, which lib/pr-opening-check.sh runs before a pull
+# request opens. A guard that adds under 10 seconds at the median, timed alone, runs at every push;
+# a slower one carries the mark (decided 2026-12-15, the issue's recommended choices). The mark is
+# found by its own line, never a list kept by hand (L96). A line that starts with it cannot be a
+# comment, so one grep over every suite finds them, and a mark with no reason is no mark.
+_SC_OPENING_MARK='^[[:space:]]*OPENING_CHECK_ONLY=["'\'']?[^"'\''[:space:]]'
+_sc_opening_marked="$(printf '%s\n' "$suites" | tr '\n' '\0' | LC_ALL=C xargs -0 grep -a -l -E "$_SC_OPENING_MARK" 2>/dev/null)" || true
+
 scanners=""
 walkers=""
+openers=""
 while IFS= read -r s; do
   [ -n "$s" ] || continue
   [ -f "$s" ] || continue
-  if _sc_lists_repo "$s"; then _sc_kind=scan
-  elif _sc_walks_checkout "$s"; then _sc_kind=walk
-  else continue
-  fi
+  case $'\n'"$_sc_opening_marked"$'\n' in
+    *$'\n'"$s"$'\n'*) _sc_kind=opening ;;
+    *)
+      if _sc_lists_repo "$s"; then _sc_kind=scan
+      elif _sc_walks_checkout "$s"; then _sc_kind=walk
+      else continue
+      fi ;;
+  esac
   # A suite that DRIVES this gate is not a subject of it. It matches the marker because its
   # fixtures have to contain one, and running it re-enters this gate once per fixture. Recognised
   # by the fact that it names this file, so a second suite written to test this gate later is
@@ -1003,13 +1018,18 @@ while IFS= read -r s; do
   # the day a comment about this file was added there (claude-config#522).
   _code="$(_sc_code_lines "$s")"
   case "$_code" in *"$(basename "${BASH_SOURCE[0]}")"*) continue ;; esac
-  if [ "$_sc_kind" = scan ]; then scanners="$scanners$s"$'\n'; else walkers="$walkers$s"$'\n'; fi
+  case "$_sc_kind" in
+    scan) scanners="$scanners$s"$'\n' ;;
+    walk) walkers="$walkers$s"$'\n' ;;
+    *) openers="$openers$s"$'\n' ;;
+  esac
 done <<EOF
 $suites
 EOF
 
 scanners="${scanners%$'\n'}"
 walkers="${walkers%$'\n'}"
+openers="${openers%$'\n'}"
 if [ -z "$scanners" ]; then
   hook_allow_notice "scanners-before-push: found no scanner in this repository, which has the marker, so nothing was scanned before this push. That is not a clean run, it is an unmeasured one."
 fi
@@ -1051,6 +1071,8 @@ LIST
   # The walkers, whether or not this push changes a suite, so the listing shows the whole of what
   # the gate can run; on a line of their own, since only a push changing a suite runs them.
   [ -n "$walkers" ] && printf '%s\n' "$walkers" | sed 's|^|WHEN-A-SUITE-CHANGES |'
+  # The suites a push never runs and the opening check does (claude-config#5161).
+  [ -n "$openers" ] && printf '%s\n' "$openers" | sed 's|^|AT-OPENING |'
   exit 0
 fi
 
@@ -1061,7 +1083,9 @@ fi
 # smaller number reads exactly like a healthy one (L98, L182), so the number is compared with one
 # the repository RECORDS, in .claude/scanners-floor.txt.
 #
-# It is a floor, not an equality: adding a scanner must never fail a push. Removing one deliberately
+# A count is a floor, not an equality: adding a scanner never fails a push on a count. (A floor that
+# names its suites is held equal where this gate is the checkout's own, claude-config#5161, below,
+# since there CI would fail the same push for the same line.) Removing one deliberately
 # means lowering the recorded number in the same change, which is what keeps it a measurement rather
 # than a formality. A repository that records nothing is told what to record and not blocked, since
 # refusing a repo for lacking a file it never had stops work for no reason (L42).
@@ -1070,9 +1094,9 @@ fi
 # and it drifted: on 2026-10-25 it recorded 6 while 21 were selected, so 15 could leave unseen. The file may
 # list the suites themselves, one path per line as the selection prints them (a line ending in .sh),
 # and then every one listed must be selected, and one that is not is named. A suite selected and not
-# listed never blocks (adding a scanner never fails a push); the repository's own suite holds the
-# list equal to the selection, so it cannot drift low again. A file holding only a number is read as
-# the count it always was.
+# listed blocks only where this gate is the checkout's own copy (claude-config#5161, below); with any
+# other the repository's own suite, in CI, holds the list equal to the selection, so it cannot drift
+# low again. A file holding only a number is read as the count it always was.
 #
 # The walkers are held to it too (claude-config#3183): one that stops being recognised drops out of
 # what a push changing a suite runs as silently as a scanner drops out of every push. Each is named
@@ -1089,7 +1113,10 @@ _sc_named=""
 _sc_named_walkers=""
 [ -f "$_sc_floor_file" ] && _sc_named="$(awk '/^[[:space:]]*#/ { next } $1 ~ /[.]sh$/ { print $1 }' "$_sc_floor_file" 2>/dev/null)"
 [ -f "$_sc_floor_file" ] && _sc_named_walkers="$(awk '/^[[:space:]]*#/ { next } $1 == "WHEN-A-SUITE-CHANGES" && $2 ~ /[.]sh$/ { print $2 }' "$_sc_floor_file" 2>/dev/null)"
-if [ -n "$_sc_named" ] || [ -n "$_sc_named_walkers" ]; then
+# The suites run at the opening check only (claude-config#5161), named in the listing's form too.
+_sc_named_openers=""
+[ -f "$_sc_floor_file" ] && _sc_named_openers="$(awk '/^[[:space:]]*#/ { next } $1 == "AT-OPENING" && $2 ~ /[.]sh$/ { print $2 }' "$_sc_floor_file" 2>/dev/null)"
+if [ -n "$_sc_named" ] || [ -n "$_sc_named_walkers" ] || [ -n "$_sc_named_openers" ]; then
   _sc_dropped=""
   while IFS= read -r _n; do
     [ -n "$_n" ] || continue
@@ -1103,6 +1130,12 @@ NAMED
     case $'\n'"$walkers"$'\n' in *$'\n'"$_n"$'\n'*) ;; *) _sc_dropped="$_sc_dropped$_n (run when a push changes a suite)"$'\n' ;; esac
   done <<NAMED
 $_sc_named_walkers
+NAMED
+  while IFS= read -r _n; do
+    [ -n "$_n" ] || continue
+    case $'\n'"$openers"$'\n' in *$'\n'"$_n"$'\n'*) ;; *) _sc_dropped="$_sc_dropped$_n (run at the opening check)"$'\n' ;; esac
+  done <<NAMED
+$_sc_named_openers
 NAMED
   if [ -n "$_sc_dropped" ]; then
     {
@@ -1118,6 +1151,8 @@ NAMED
       echo "its own code runs lib/checkout-root.sh to find its checkout and walks it (os.walk, rglob, or"
       echo "a find that prunes .git), itself or through a program beside it that its code names. The"
       echo "helper's name inside text the suite hands to something else is not a run (#3662)."
+      echo "One run at the opening check sets OPENING_CHECK_ONLY= to its reason on a line of its own"
+      echo "code, and loses that place without it (#5161)."
       echo ""
       echo "If one was removed on purpose, take its line out of $_sc_floor_file in the same change."
       echo "If main has stopped selecting it since this branch was cut, bring main into this branch,"
@@ -1127,7 +1162,51 @@ NAMED
     } >&2
     exit 2
   fi
-  _sc_floor_note=", meeting the floor of $(printf '%s\n' "$_sc_named" "$_sc_named_walkers" | grep -c .) named suites this repository records"
+  # THE FLOOR HELD EQUAL where this gate is the checkout's own (claude-config#5161). A suite selected
+  # and not named was found only by test-scanners-before-push.sh over the real repository, which CI
+  # alone runs, and it sent pull requests back. Here it is refused before the push, but only where
+  # this file and lib/repo-files.sh are byte for byte the checkout's copies, so the selection is the
+  # one the checkout's own suite makes. A gate of another version selects by another rule: a branch
+  # cut before a change to it would be refused for suites its own floor rightly leaves out, so there
+  # an unnamed suite still passes and CI still judges it.
+  if cmp -s "$HOOK_DIR/${BASH_SOURCE[0]##*/}" "$repo_dir/payload/hooks/scanners-before-push.sh" \
+     && cmp -s "$HOOK_DIR/lib/repo-files.sh" "$repo_dir/payload/hooks/lib/repo-files.sh"; then
+    _sc_unnamed=""
+    while IFS= read -r _n; do
+      [ -n "$_n" ] || continue
+      case $'\n'"$_sc_named"$'\n' in *$'\n'"$_n"$'\n'*) ;; *) _sc_unnamed="$_sc_unnamed$_n"$'\n' ;; esac
+    done <<SELECTED
+$scanners
+SELECTED
+    while IFS= read -r _n; do
+      [ -n "$_n" ] || continue
+      case $'\n'"$_sc_named_walkers"$'\n' in *$'\n'"$_n"$'\n'*) ;; *) _sc_unnamed="${_sc_unnamed}WHEN-A-SUITE-CHANGES $_n"$'\n' ;; esac
+    done <<SELECTED
+$walkers
+SELECTED
+    while IFS= read -r _n; do
+      [ -n "$_n" ] || continue
+      case $'\n'"$_sc_named_openers"$'\n' in *$'\n'"$_n"$'\n'*) ;; *) _sc_unnamed="${_sc_unnamed}AT-OPENING $_n"$'\n' ;; esac
+    done <<SELECTED
+$openers
+SELECTED
+    if [ -n "$_sc_unnamed" ]; then
+      {
+        echo "PUSH BLOCKED: this gate selects suites $_sc_floor_file does not name."
+        echo ""
+        echo "Add each of these lines to it, as written:"
+        printf '%s' "$_sc_unnamed" | sed 's/^/    /'
+        echo ""
+        echo "The floor names every suite the gate selects, so one that stops being selected is"
+        echo "named rather than lost in silence. CI's run of test-scanners-before-push.sh fails on a"
+        echo "line missing here; this gate, the same file as the checkout's own, says so first."
+        echo ""
+        echo "OVERRIDE, this one push: SKIP_SCANNERS_CHECK=1 <your original git push command>"
+      } >&2
+      exit 2
+    fi
+  fi
+  _sc_floor_note=", meeting the floor of $(printf '%s\n' "$_sc_named" "$_sc_named_walkers" "$_sc_named_openers" | grep -c .) named suites this repository records"
 elif [ -f "$_sc_floor_file" ]; then
   # The first line that is neither blank nor a comment, so the file can say what the number is for.
   _sc_floor="$(awk '/^[[:space:]]*#/ { next } NF { print $1; exit }' "$_sc_floor_file" 2>/dev/null)"

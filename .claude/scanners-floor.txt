@@ -1,16 +1,22 @@
 # The whole tree scanner suites scanners-before-push.sh is expected to select in this repository,
 # one path per line as `SCANNERS_LIST=1` prints them. It is a FLOOR: a suite listed here that the
 # gate no longer selects blocks the push and is named, while a scanner added and not yet listed
-# never does. Removing one deliberately means taking its line out in the same change. It exists
-# because on 2026-09-21 a conversion moved the scanners off the text the installed gate recognised
-# them by, two of them stopped being selected in silence, and two defects that both of them catch
-# reached main (claude-config#530). It held a count until claude-config#1744, which said only that
-# fewer were selected, never which, and had drifted to 6 while 21 were selected (measured 2026-10-25).
-# test-scanners-before-push.sh holds this list equal to what the gate selects.
+# blocks it only where the installed gate is the checkout's own (below). Removing one deliberately
+# means taking its line out in the same change. It exists because on 2026-09-21 a conversion moved
+# the scanners off the text the installed gate recognised them by, two of them stopped being
+# selected in silence, and two defects that both of them catch reached main (claude-config#530). It
+# held a count until claude-config#1744, which said only that fewer were selected, never which, and
+# had drifted to 6 while 21 were selected (measured 2026-10-25). test-scanners-before-push.sh holds
+# this list equal to what the gate selects.
 # Since claude-config#3183 it also names the suites that walk the checkout, which the gate runs only
 # when a push adds or changes a test suite, one per line as the listing prints them:
 # `WHEN-A-SUITE-CHANGES <path>`. One that stops being recognised is as silent as a scanner that does.
 # Never as a bare path: a gate installed before #3183 would take it for a scanner and block every push.
+# Since claude-config#5161 it also names the suites too slow for every push, which carry
+# `OPENING_CHECK_ONLY="<reason>"` on a code line; the gate never runs them before a push and
+# lists them for the opening check, one per line as `AT-OPENING <path>`. Where the gate installed
+# on the Mac is the checkout's own copy, it also refuses a push whose selection this file does not
+# name in full, naming each line to add.
 payload/hooks/test-blank-check-cost.sh
 payload/hooks/test-branch-issue-reader.sh
 payload/hooks/test-check-duplication.sh
@@ -25,6 +31,7 @@ payload/hooks/test-hand-rolled-heredoc-marker.sh
 payload/hooks/test-hand-rolled-wait.sh
 payload/hooks/test-hand-written-lib-list.sh
 payload/hooks/test-heredoc-in-substitution.sh
+payload/hooks/test-hook-coverage.sh
 payload/hooks/test-lib-bytecode-importers.sh
 payload/hooks/test-lib-self-locate.sh
 payload/hooks/test-payload-filter-shape.sh
@@ -34,6 +41,7 @@ payload/hooks/test-python-bad-bytes.sh
 payload/hooks/test-python-c-ascii.sh
 payload/hooks/test-repo-files.sh
 payload/hooks/test-repo-slug.sh
+payload/hooks/test-rule-file-budget.sh
 payload/hooks/test-run-all-tests-real-tree.sh
 payload/hooks/test-settings-file.sh
 payload/hooks/test-shell-code-lines.sh
@@ -44,6 +52,8 @@ payload/hooks/test-this-mac.sh
 payload/hooks/test-two-file-awk.sh
 payload/hooks/test-unwaited-children.sh
 payload/hooks/test-whole-number.sh
+payload/hooks/test-word-position-scan.sh
+payload/skills/orchestrate/test-builder-type.sh
 tests/test-account-limits-app-scan.sh
 tests/test-area-check-check-mods-read-only.sh
 tests/test-area-check-shared-parts-read-only.sh
@@ -63,6 +73,7 @@ tests/test-undated-measurements.sh
 tests/test-work-names-tree.sh
 tools/test-clock-mix.sh
 tools/test-repo-only-reads.sh
+tools/test-time-push-gates.sh
 WHEN-A-SUITE-CHANGES payload/hooks/test-bad-byte-locale.sh
 WHEN-A-SUITE-CHANGES payload/hooks/test-headless-claude-config.sh
 WHEN-A-SUITE-CHANGES payload/hooks/test-ratchet.sh
@@ -72,3 +83,4 @@ WHEN-A-SUITE-CHANGES payload/hooks/test-skill-helper-exits.sh
 WHEN-A-SUITE-CHANGES payload/hooks/test-skill-integrity.sh
 WHEN-A-SUITE-CHANGES payload/hooks/test-skill-python-tests.sh
 WHEN-A-SUITE-CHANGES payload/skills/design-rounds/test-headless-chrome.sh
+AT-OPENING tests/test-sleep-silence.sh

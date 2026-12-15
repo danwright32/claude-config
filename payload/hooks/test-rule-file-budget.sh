@@ -270,6 +270,30 @@ if [ "$count" -ge 3 ]; then ok; else
   bad "the import walk found only $count file(s); it should find CLAUDE.md and what it imports, so the checks above measured almost nothing"
 fi
 
+# Every file that loads into every session is one the repository carries, as it lists them, so the
+# sizes above are of what the sync ships: an import of a file it does not carry loads on this Mac
+# alone. Asking through lib/repo-files.sh is also what makes scanners-before-push.sh run this suite
+# before a push: that gate picks a suite by a line of its code listing the repository's files, so
+# taking this check out takes the suite out of the gate, and a rule file over its budget is found by
+# CI alone (claude-config#5161, timed then at 2.9 to 3.7 seconds alone, 7 runs at load 10 to 18).
+_rf_root="$(bash "$DIR/lib/checkout-root.sh" "$PAYLOAD" 2>/dev/null || true)"
+if [ -z "$_rf_root" ]; then
+  echo "rule file budget: not in a checkout, so the files that load were not compared with a repository's list"
+elif _rf_own="$(bash "$DIR/lib/repo-files.sh" "$_rf_root" 'payload/*.md' 2>&1)"; then
+  _rf_missing=""
+  while IFS= read -r rel; do
+    [ -n "$rel" ] || continue
+    grep -q -x -F "payload/$rel" <<< "$_rf_own" || _rf_missing="$_rf_missing payload/$rel"
+  done <<LOADED_SET
+$loaded_set
+LOADED_SET
+  if [ -z "$_rf_missing" ]; then ok; else
+    bad "these load into every session and the repository does not list them as its own, so they ship nowhere:$_rf_missing"
+  fi
+else
+  bad "lib/repo-files.sh could not list $_rf_root, so whether every file that loads is the repository's own is not known: $(sed -n '1,3p' <<< "$_rf_own")"
+fi
+
 printf '  %-42s %8s bytes read at the start of every session, in every project\n' "TOTAL" "$total"
 
 echo "rule file budget: the lessons core"

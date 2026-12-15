@@ -368,6 +368,24 @@ if [ -z "$PAYLOAD" ] || [ ! -f "$PAYLOAD/CLAUDE.md" ]; then
   echo "test-builder-type: not in a checkout of the config, so the payload's own rules were not rendered here."
   printf 'SUITE-UNMEASURED %s\n' "the payload checks need a checkout holding payload/CLAUDE.md"
 else
+  # What the real render reads by default is the repository's own, as it lists them: a head or table
+  # it does not carry would be rendered here and ship nowhere.
+  # Asking through lib/repo-files.sh is also what makes scanners-before-push.sh run this suite before
+  # a push: that gate picks a suite by a line of its code listing the repository's files, so taking
+  # this check out takes the suite out of the gate, and a prompt over its budget is found by CI alone
+  # (claude-config#5161, timed then at 1.5 to 2.1 seconds alone, 7 runs at load 10 to 15).
+  missing=""
+  if own="$(bash "$REPO/payload/hooks/lib/repo-files.sh" "$REPO" 'payload/*.md' 'payload/skills/orchestrate/*' 2>&1)"; then
+    for f in payload/CLAUDE.md payload/skills/orchestrate/agent-rules.md payload/skills/orchestrate/render-builder-type.py \
+        payload/skills/orchestrate/builder-type-head.md payload/skills/orchestrate/builder-type-rules.tsv \
+        payload/skills/orchestrate/reader-type-head.md payload/skills/orchestrate/reader-type-rules.tsv; do
+      grep -q -x -F "$f" <<< "$own" || missing="$missing $f"
+    done
+  else
+    missing=" (lib/repo-files.sh said: $(sed -n '1,3p' <<< "$own"))"
+  fi
+  check "the repository lists every file the real render reads by default as its own" \
+    "$([ -z "$missing" ] && echo ok || echo "not listed:$missing")"
   REAL="$WORK/real.md"
   render --strict --out "$REAL" 2> "$WORK/real-err.txt"
   rc=$?

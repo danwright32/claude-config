@@ -159,6 +159,29 @@ not read. Each README suite asks it whether the repository lists `README.md`. Me
 2026-12-14, 3 runs each at load averages of 70 to 74 on 12 cores: 3.8 to 6.4 seconds for the bad
 bytes suite, 0.6 to 1.2 for the mods table and 0.2 to 0.3 for the line length.
 
+Six more guards had sent pull requests back from CI alone in the same count, 6 of the 41 (#5161).
+Each was timed alone, 7 runs on 12 cores at load averages of 10 to 18 on 2026-12-15, and read
+from the durations CI records for four runs of main. A guard that adds under 10 seconds at the
+median runs at every push; a slower one runs at the opening check only (both decided 2026-12-15 by
+the session building #5161, the issue's recommended choices). Five run at every push, each with a
+listing check of its own: `hooks/test-hook-coverage.sh` (5.5 to 7.1 seconds alone, 4 to 6 on CI),
+`tools/test-time-push-gates.sh` (2.5 to 2.7, CI 2), the builder and reader prompt budgets in
+`skills/orchestrate/test-builder-type.sh` (1.5 to 2.1, CI 1) and `hooks/test-rule-file-budget.sh`
+(2.9 to 3.7, CI 1), and the word position scan, moved into `hooks/test-word-position-scan.sh` (0.3
+for the scan; its old home, `hooks/test-gh-reader.sh`, takes 24 to 36 on CI). The floor's equality
+with the selection, which only `test-scanners-before-push.sh` held, in CI, is now held by the gate
+itself, at no added time, wherever the gate installed on the Mac is byte for byte the checkout's
+own (with `hooks/lib/repo-files.sh`): a suite selected and not named in
+`.claude/scanners-floor.txt` blocks the push, naming the line to add. With any other copy of the
+gate the push is not judged that way, since that gate selects by another rule. The sixth,
+`tests/test-sleep-silence.sh`, took 9.3 to 11.1 seconds alone (median 9.9) and 8 to 10 on CI
+(median 10), so it runs at the opening check.
+
+A suite runs at the opening check only when a line of its own code sets `OPENING_CHECK_ONLY=` to
+its reason. The gate finds that line in every suite, never runs such a suite before a push, and
+lists it as `AT-OPENING <path>`, which `hooks/lib/pr-opening-check.sh` runs with the rest. The
+floor names it in that form, and one that loses its mark blocks the push by name.
+
 A push that adds or changes a test suite also runs the suites that walk the checkout without
 listing it through git (#3183). A suite is one of those when its own code runs
 `hooks/lib/checkout-root.sh` to find the checkout and walks a tree (`os.walk`, `rglob`, or a `find`
@@ -6281,7 +6304,8 @@ the background, does this, in order:
    suites that compare paths failed there and on the base's clone alike, and both were reported as
    main being red when main was green.
 3. Runs there every suite the head's own `scanners-before-push.sh` lists, the ones it keeps for a
-   push that changes a suite included, through the head's own `run-all-tests.sh`, which judges each
+   push that changes a suite included, and those it lists `AT-OPENING`, too slow for every push
+   (#5161), through the head's own `run-all-tests.sh`, which judges each
    as CI does. Beside them it runs each script a pull request workflow step runs on the pull
    request's base, or its base and head: `lib/ci-direct-checks.py` reads `.github/workflows` for
    them, so a step added there is run here with no list to keep.
