@@ -162,12 +162,26 @@ agent_refused "#4597 push --force behind a } that is an option's value, in a gro
 agent_refused "#4597 push --force behind a } that is an option's value, in a string bash runs" "bash -c '{ git push -o } --force origin main; }'"
 agent_refused "#4597 commit --amend behind a { that is the message, in a group" '{ git commit -m { --amend; }'
 agent_refused "#4597 push --force in the part of a group zsh always runs" '{ true } always { git push --force origin main }'
+# bash expands braces in a command's own name before it runs anything, and zsh does behind a runner
+# or a modifier, so {git,push} --force is the force push (claude-config#5128).
+agent_refused "#5128 push --force behind a name in braces, in a string bash runs" "bash -c '{git,push} --force origin main'"
+agent_refused "#5128 push --force behind a name in braces, behind a runner" 'command {git,push} --force origin main'
+agent_refused "#5128 push --force behind a name in braces, behind a modifier zsh reads past" 'noglob {git,push} --force origin main'
+agent_refused "#5128 push --force behind a name in braces, typed on the line" '{git,push} --force origin main'
+agent_refused "#5128 push --force with the flag in the braces too" "bash -c '{git,push,--force} origin main'"
+agent_refused "#5128 push --force behind a name in braces and a setting" 'GIT_DIR=/tmp/elsewhere/.git command {git,push} --force origin main'
+agent_refused "#5128 push --force behind a name in braces after a cd" "cd /tmp/repo && bash -c '{git,push} -f origin main'"
+agent_refused "#5128 commit --amend behind a name in braces" "bash -c '{git,commit} --amend --no-edit'"
+agent_refused "#5128 a forced refspec behind a name in braces" "bash -c '{git,push} origin +main'"
 
 # ---------------------------------------------------------------------------------------------
 echo "a subagent's plain commit and push go through, and so does a mention of the flags"
 agent_allowed "plain commit with a message file" 'git commit -F /tmp/msg.txt'
 agent_allowed "plain commit -am" 'git commit -am "x"'
 agent_allowed "plain push" 'git push origin feature'
+agent_allowed "#5128 control: a plain push behind a name in braces" "bash -c '{git,push} origin feature'"
+agent_allowed "#5128 control: a plain commit behind a name in braces" 'command {git,commit} -F /tmp/msg.txt'
+agent_allowed "#5128 control: quoted braces name no git" "bash -c \"'{git,push}' --force origin main\""
 agent_allowed "push -u" 'git push -u origin feature'
 agent_allowed "push of a branch whose name holds f" 'git push origin fix-force-flag'
 agent_allowed "a message naming --amend is not an amend" 'git commit -m "refuse --amend from agents"'

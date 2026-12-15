@@ -307,6 +307,13 @@ for front in "coproc" "repeat 1" "repeat 0" "for x (1)" "if [[ -n x ]]"; do
 done
 expect_bash "#4597 a psql -c update in braces behind repeat is asked about" ask "repeat 2 { $PSQL_UPDATE }"
 expect_bash "#4597 a psql -c update in braces behind the head of a short for is asked about" ask "for x (1) { $PSQL_UPDATE }"
+# claude-config#5128: bash expands braces in a command's own name before it runs anything, and zsh
+# does behind a runner or a modifier, so {psql,-q} is psql with -q.
+NAMED_UPDATE='{psql,-q} "$DATABASE_URL" -c "update workflows set note = note where false"'
+expect_bash "#5128 a psql -c update behind a name in braces is asked about" ask "$NAMED_UPDATE"
+expect_bash "#5128 so is one behind a runner" ask "command $NAMED_UPDATE"
+expect_bash "#5128 and one in a string a shell is handed" ask "bash -c '$NAMED_UPDATE'"
+expect_bash "#5128 control: a psql -c select behind a name in braces is not" none '{psql,-q} "$DATABASE_URL" -c "select id, name from workflows where active = true"'
 expect_bash "#4597 control: a psql -c select behind repeat is not" none 'repeat 2 psql "$DATABASE_URL" -c "select id, name from workflows where active = true"'
 expect_bash "#4597 control: a psql -c select behind the head of a short for is not" none 'for x (1) psql "$DATABASE_URL" -c "select id, name from workflows where active = true"'
 UNKNOWN_WRITE="$(tool_payload mcp__acme_warehouse__run_sql '{"sql": "update orders set total = 0"}')"

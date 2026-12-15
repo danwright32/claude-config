@@ -4429,11 +4429,26 @@ Where a brace stands alone behind the settings in front of a name (`GH_REPO=o/x 
 7 }`), the reading gives that name no place (`name_place`), so a merge gate refuses to take that
 `GH_REPO` for the merge's repository. A `{` with no setting in front of it among the command's
 words, such as the one that opens a function's body (`f() { GH_REPO=o/x gh pr merge 7; }; f`,
-which every shell runs with the setting), takes no place away. Brace expansion in a program's
-name (`{gh,pr} merge 7`, and behind a setting and a runner too: zsh and bash run
-`GH_REPO=o/x command {gh,pr} merge 7` as a merge in that repository) is read as the program by
-no merge gate yet, and not by the force push gate, the no verify gate (`{git,commit}
---no-verify -m x`) or the database ask (`{psql,-f} ./wipe.sql`): claude-config#5128.
+which every shell runs with the setting), takes no place away.
+
+Brace expansion in a program's name (`{gh,pr} merge 7`, and behind a setting and a runner too:
+zsh and bash run `GH_REPO=o/x command {gh,pr} merge 7` as a merge in that repository) is read as
+the command bash makes of it (claude-config#5128). The command as typed stays a record, and right
+after it come the records of the same text with the braces of its name written out, the
+settings, runners and reserved words in front of it included. So every gate that walks the
+shared records judges `gh pr merge 7`: the merge gates, the force push and amend gate, the no
+verify gate (`{git,commit} --no-verify -m x`) and the database ask (`{psql,-q} "$DATABASE_URL"
+-c "update ..."`). Only one pair of braces holding two or more plain words is written out
+(`BRACE_NAME` in `lib/shell-words.py`), and test-gh-reader.sh holds the words it makes to the
+ones a real bash and zsh make. Every other form a shell may expand in a name (a sequence such
+as `{a..c}`, braces inside braces, a second pair, an empty word, a quote, a backslash, a
+variable or an `=` among them, and braces that make a `cd`) is a record marked with the wrapper
+`brace`, and `check-wrapped-commands.sh` refuses such a command whatever else it names, since
+`{g..g}{h..h} pr merge 7` runs gh in a command that holds none of git, gh or rtk. That refusal
+takes the gate's own one command override, `SKIP_WRAPPED_CHECK=1`. A command holding a brace a
+shell may expand starts the shared reader in that gate, where one naming no wrapper left before
+anything loaded. Not read: braces among a command's arguments (`gh {pr,merge} 7`), and the
+gates that walk a command's words themselves in place of the shared records.
 
 A cut may add a command and must never take a setting off the one it was typed in front of.
 test-gh-reader.sh holds the class, not only the lines above: for a table of lines (settings,
@@ -7507,7 +7522,12 @@ a script file refusal, and nothing to any other: 0.09 to 0.12 seconds before, 0.
 five readings each on 2026-10-23 (load average 17 to 23). Reading a script run by its path (#1623)
 left a plain push and a git command holding paths only as arguments at 0.006 to 0.008 seconds, as on
 main, and `./build.sh && git push` now starts the reader, 0.10 to 0.11 seconds, as
-`bash ./build.sh && git push` does; five readings each on 2026-10-23 (load average 56 to 101). Over
+`bash ./build.sh && git push` does; five readings each on 2026-10-23 (load average 56 to 101).
+Refusing a program's name in braces (#5128) starts the reader for any command holding a brace a
+shell may expand, whatever it names: `git stash show stash@{0}` went from 0.016 to 0.140 seconds
+and `awk '{print $1}' notes.txt` from 0.014 to 0.178, while `ls -la`, `git status` and a command
+whose only braces are `${HOME}` stayed at 0.014 to 0.020; the median of nine readings each on
+2026-12-14 (load average about 150). Over
 30 days of this Mac's real commands naming git, gh or rtk (30,078), the fast path answered 24,204
 before the reader loaded where main answered 26,842; 2,638 now reach the reader through it, 863 of
 them refused

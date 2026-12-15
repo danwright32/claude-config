@@ -329,6 +329,30 @@ GIT_DIR="/tmp/else where/.git" {git commit -m x}
 BRACED
 run_hook "$NV_GATE" "$(bash_payload 'NOTE=0 {git commit -m x}' a1b2c3d4)"
 allowed "#4597 control: an agent's setting that skips nothing in front of a brace goes through"
+# bash expands braces in a command's own name before it runs anything, and zsh does behind a runner
+# or a modifier, so {git,commit} --no-verify is the commit that skips the hooks (claude-config#5128).
+while IFS= read -r line; do
+  run_hook "$NV_GATE" "$(bash_payload "$line" a1b2c3d4)"
+  refused "#5128 an agent's command that skips hooks behind a name in braces is refused: $line"
+done <<'NAMED'
+bash -c '{git,commit} --no-verify -m x'
+command {git,commit} --no-verify -m x
+noglob {git,commit} --no-verify -m x
+{git,commit} --no-verify -m x
+bash -c '{git,commit,--no-verify} -m x'
+bash -c '{git,commit} -n -m x'
+bash -c '{git,push} --no-verify origin feature'
+command {git,-c} core.hooksPath=/dev/null commit -m x
+env HUSKY=0 {git,commit} -m x
+HUSKY=0 command {git,push} origin feature
+if true; then {git,commit} --no-verify -m x; fi
+NAMED
+line="bash -c '{git,commit} -m x'"
+run_hook "$NV_GATE" "$(bash_payload "$line" a1b2c3d4)"
+allowed "#5128 control: an agent's plain commit behind a name in braces goes through"
+line="bash -c '{git,commit} --no-verify -m x'"
+run_hook "$NV_GATE" "$(bash_payload "$line")"
+allowed "#5128 control: the main session's --no-verify behind a name in braces goes through"
 # Behind a setting that is, or ends, the test of a while, an until or an if, zsh opens the body at
 # the brace and runs what is in it (measured with zsh 5.9), so a command in that body is judged
 # as a command of its own. A setting in the test of a loop bash reads is still judged on the
