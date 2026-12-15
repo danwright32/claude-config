@@ -151,5 +151,16 @@ if [ "$pass" -lt 11 ]; then
   echo "FAIL: only $pass checks passed of the 11 this suite runs, so some never ran"
   fail=$((fail + 1))
 fi
+# README.md is one of the repository's own files, as the repository lists them.
+# Asking through lib/repo-files.sh is also what makes scanners-before-push.sh run this suite before
+# a push: that gate picks a suite by a line of its code listing the repository's files, so taking
+# this check out takes the suite out of the gate, and a row that breaks the table is found by CI
+# alone (claude-config#5136).
+if listed="$(bash "$ROOT/payload/hooks/lib/repo-files.sh" "$ROOT" '*.md' 2>&1)" && grep -q -x -F 'README.md' <<< "$listed"; then
+  pass=$((pass + 1))
+else
+  echo "FAIL: the repository does not list README.md as one of its own files (lib/repo-files.sh said: $(sed -n '1,3p' <<< "${listed:-nothing}"))"
+  fail=$((fail + 1))
+fi
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

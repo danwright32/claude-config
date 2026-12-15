@@ -30,6 +30,7 @@ payload/hooks/test-lib-self-locate.sh
 payload/hooks/test-payload-filter-shape.sh
 payload/hooks/test-pipefail-shortcircuit.sh
 payload/hooks/test-push-changes.sh
+payload/hooks/test-python-bad-bytes.sh
 payload/hooks/test-python-c-ascii.sh
 payload/hooks/test-repo-files.sh
 payload/hooks/test-repo-slug.sh
@@ -54,6 +55,8 @@ tests/test-dev-update-registry.sh
 tests/test-hang-wait-suites-gate.sh
 tests/test-moved-to-local.sh
 tests/test-payload-secret-scan.sh
+tests/test-readme-line-length.sh
+tests/test-readme-mods-table.sh
 tests/test-stat-order.sh
 tests/test-suite-runs-pass-write-gate.sh
 tests/test-undated-measurements.sh

@@ -1,0 +1,1043 @@
+#!/usr/bin/env bash
+#
+# pr-opening-check.sh: before a pull request opens, bring its branch up to date with its base and
+# run on that head what would otherwise be found after it opened (claude-config#5136).
+#
+#   bash ~/.claude/hooks/lib/pr-opening-check.sh [--dir <folder standing on the branch>] [--base <branch>]
+#   bash ~/.claude/hooks/lib/pr-opening-check.sh verdict --dir <checkout> --sha <commit> [--from <folder>] [--base <branch>] [--branch <branch>]
+#
+# Run it from the folder standing on the branch, or name that folder with --dir, in the background:
+# a round takes minutes, longer than one Bash call may run. review-before-pr-gate.sh refuses a
+# gh pr create whose head has no pass recorded here, in a repository that has whole repository
+# checks (see NEEDED).
+#
+# WHY. A fix pushed after a pull request opened starts every check again. What sent a branch back
+# after opening was mostly known the moment it opened: a whole repository check that CI runs and the
+# push gate did not, a base that had moved, and the lessons review of the head the merge helper
+# makes when it brings the base in. A PreToolUse hook has a minute, and these take several, so the
+# work is this command's and the gate reads only its record.
+#
+# WHAT IT DOES, in order:
+#   1. Fetches the base (--base, else the branch's gh-merge-base setting, else origin's default
+#      branch, else main) and, where the branch does not hold its tip, merges it in. A merge that
+#      conflicts is undone and named: the branch is left as it was.
+#   2. Makes a throwaway clone of that head, borrowing this checkout's objects, told what is
+#      published the way the merge helper tells its own, so every check reads the commit and
+#      nothing a folder happens to hold beside it.
+#   3. Runs the repository's whole repository checks there, all DERIVED, none listed here:
+#        every suite the head's own push gate selects (payload/hooks/scanners-before-push.sh asked
+#          for its listing), the ones it runs only when a push changes a suite included, since
+#          nothing here has that gate's minute to fit in. The head's own runner
+#          (payload/hooks/run-all-tests.sh) is dealt those suites and judges each as CI does;
+#        every script a pull request workflow step runs on the pull request's base, or its base
+#          and head (lib/ci-direct-checks.py reads .github/workflows for them).
+#   4. Asks the lessons review of the head, the question the push gate asks, and waits for it.
+#   5. Records the result of step 3 for the exact head, and says what failed, each by name.
+#
+# The lessons review is asked and waited for here, and its answer is this command's exit, but it is
+# not in the record: the gate asks the review itself, in the one place that rule lives.
+#
+# MAIN ITSELF RED. A suite that fails on the head for a reason the base's own tip fails for is not
+# this branch's to fix, and holding the branch for it would hold every branch until main is
+# mended. So such a suite is run again on the base's tip, and its failure is set aside, named as
+# main being red in the record and by the gate as the pull request opens, only when all of this
+# holds: both runs printed a result line with a count of what failed; the runner named every check
+# that failed in each; and every check failing on the head fails on the base too, compared by the
+# checks' own FAIL lines (the clone each ran in read as one folder), never by how many failed. A
+# head run that crashed, printed no result line, was stopped at its wall clock, or could not be
+# measured is held against the branch whatever the base does: nothing says what it would have
+# found. The runner names a result by the suite's file name, so a failure is matched to a suite
+# only where one suite the push gate lists has that name; where two share it, it is held.
+# A failure set aside leaves the pass resting on the suites the report does not name as failed,
+# so every suite listed must have a result line of its own in the report (one left out is held),
+# and with nothing else held the runner must have exited as a run with failed suites does and
+# given a total of those failures out of every suite listed.
+#
+# NEEDED. A repository has whole repository checks when its checkout holds the push gate's own
+# marker, payload/hooks/run-all-tests.sh, beside payload/hooks/scanners-before-push.sh. Anywhere
+# else `verdict` answers that none is needed and the gate asks for nothing; the command still
+# brings the base in and waits for the lessons review when it is run there.
+#
+# THE RECORD is written and read through lib/ai-review-common.sh, signed under the secret the
+# lessons review keeps, so a file written by hand is never read as a pass; `verdict` says so when
+# it finds one. A run takes a lock on its head's record from reading it to writing that it is
+# running, so two runs started together cannot both find nothing running. The lock is
+# lib/pid-lock.sh's, a file naming its holder: it is taken over only once that holder has gone,
+# whatever its age, and by one waiter at a time. While a run goes, the record names the folder its
+# clones are in and the process group of everything it started.
+#
+# HOW LONG A PASS STANDS. `verdict` answers passed while the pass is under 24 hours old and the
+# head still merges cleanly with origin's base as this Mac last fetched it (git merge-tree, which
+# writes nothing into the repository here). It does not ask that the head hold the base's newest
+# commit: the base moves too often for a pass to outlive that. A run on a head that already holds
+# a pass, and still holds the base it has just fetched, runs no suite again and renews the pass.
+# A pass is for the base it was made against: `verdict --base <branch>` is asked for the base the
+# pull request names, so a pass made against another base is not one, and a run against another
+# base runs the checks again. With no base named, the run and `verdict` take the one gh opens a
+# pull request on (default_base): the gh-merge-base setting of the branch it opens from, which
+# `verdict --branch` names and which is otherwise the branch the run recorded, else origin's
+# default branch, else main. A pass stamped later than the clock reads now has no age to go by
+# and is not one.
+#
+# WHAT IT SAYS WHILE IT RUNS, each line beginning with how long it has run:
+#   STARTED         once, naming the branch, the head and what will run
+#   STILL RUNNING   every PR_OPENING_CHECK_BEAT_SECONDS, with how many suites have finished
+#   PASSED          the record holds a pass for the head
+#   FAILED          one line a check that failed, then one saying nothing was recorded as passed
+#   STOPPED         it ended its own run at PR_OPENING_CHECK_DEADLINE_SECONDS, naming what it was
+#                   waiting on; everything it started is stopped, and nothing counts as passed
+#                   or it was ended by a signal it could answer: the same, as its last line
+# A run killed outright can stop nothing. Its record still says running, under a process that is
+# gone: `verdict` reads that as stopped without finishing, never as running, and it and the next
+# run in the repository stop the process groups that record names, remove its clones, and write
+# the record again as stopped with no process or group in it, under the head's lock, so nobody
+# tests those numbers again after the system has handed them to something else. A group is stopped
+# only while its first process is the one recorded, by when it began. One whose first process is
+# gone with others left is known by its number alone, so it is stopped only while the run that
+# named it began no longer ago than a run's own deadline and ten minutes; past that it is left.
+# Group 0, group 1 and the group the reader itself is in are never signaled. A first process the
+# reader could not look at (another account's) is there, so its group is left. Each group is
+# judged again, the same way, just before it is killed: a number can come to name another group
+# after the first look. A run killed in the moment between starting a group and recording it
+# leaves that one group.
+#
+# A run signals a job of its own only while the shell's table of jobs says it is running. The
+# shell collects a job the moment it ends, before the wait on it here, and from then its number
+# is free for any process. A job that ended when asked may leave a member of its group that did
+# not: the group alone is then killed, while the number names no process. A job that had ended
+# before the run stopped is signaled by nothing, so a member it left is left.
+#
+# EXIT: 0 passed, the lessons review included. 1 a check failed or the review has findings.
+# 2 it could not run (no branch, uncommitted changes, no fetch, a conflict, the lock held).
+# 3 another run of the same head is going. `verdict` exits 0 passed, 1 failed, 3 running, 4 never
+# run, 5 stopped without finishing, 6 passed but the pass no longer stands or is for another base,
+# 7 a record is there that this command did not write, 10 not needed here, 2 the record could not
+# be read.
+#
+# The deadline, the beat, the poll, the 24 hours, the wait for a lock and the ten minutes are
+# settings, not measurements. A record is kept RECORD_KEEP_DAYS and removed by a later run. That is the age
+# lib/ai-review-common.sh removes the lessons review's own files at: the gate reads the two
+# together for one head, so a pass that left first would send a head back for a check while its
+# review still stood.
+
+set -uo pipefail
+case "${BASH_SOURCE[0]}" in */*) LIB_DIR="${BASH_SOURCE[0]%/*}" ;; *) LIB_DIR=. ;; esac
+LIB_DIR="$(cd "${LIB_DIR:-/}" && pwd)"
+SELF="pr-opening-check.sh"
+
+num_or(){ case "$1" in ''|*[!0-9]*) printf '%s' "$2" ;; *) printf '%s' "$1" ;; esac; }
+DEADLINE="$(num_or "${PR_OPENING_CHECK_DEADLINE_SECONDS:-}" 1800)"
+BEAT="$(num_or "${PR_OPENING_CHECK_BEAT_SECONDS:-}" 30)"
+POLL="$(num_or "${PR_OPENING_CHECK_POLL_SECONDS:-}" 2)"
+RECORD_KEEP_DAYS=14
+PASS_STANDS_SECONDS=86400
+# How long a run waits for a held lock. A lock is held for one read and one write of the record,
+# and for stopping what a killed run left.
+LOCK_SECONDS=150
+# A process group with no first process left is known only by its number, which the system hands
+# out again. So one is stopped only while the run that named it began no longer ago than a run
+# lasts, and ten minutes.
+LEADERLESS_SECONDS=$(( DEADLINE + 600 ))
+# For a suite only, under the hooks' test marker: a sleep that returns at once, the lessons review
+# asked of a stand in, fewer looks at a held lock, the time a record is stamped and aged by, and
+# a stand in every signal and every look at a process goes to, the shared lock's looks included,
+# so a suite can read what would be signaled without it being sent.
+SLEEP=sleep
+REVIEW="$LIB_DIR/pr-review.sh"
+now(){ date +%s; }
+if [ "${HOOK_TESTS_RUNNING:-}" = 1 ]; then
+  SLEEP="${PR_OPENING_CHECK_SLEEP:-sleep}"
+  [ -z "${PR_OPENING_CHECK_KILL:-}" ] || kill(){ "$PR_OPENING_CHECK_KILL" "$@"; }
+  REVIEW="${PR_OPENING_CHECK_REVIEW:-$REVIEW}"
+  LOCK_SECONDS="$(num_or "${PR_OPENING_CHECK_LOCK_SECONDS:-}" "$LOCK_SECONDS")"
+  case "${PR_OPENING_CHECK_NOW:-}" in ''|*[!0-9]*) ;; *) now(){ printf '%s' "$PR_OPENING_CHECK_NOW"; } ;; esac
+fi
+
+verb=run; dir=""; base=""; sha=""; from=""; opens_from=""
+case "${1:-}" in verdict|run) verb="$1"; shift ;; esac
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --dir) dir="${2:-}"; shift 2 || shift ;;
+    --dir=*) dir="${1#--dir=}"; shift ;;
+    --base) base="${2:-}"; shift 2 || shift ;;
+    --base=*) base="${1#--base=}"; shift ;;
+    --sha) sha="${2:-}"; shift 2 || shift ;;
+    --sha=*) sha="${1#--sha=}"; shift ;;
+    --from) from="${2:-}"; shift 2 || shift ;;
+    --from=*) from="${1#--from=}"; shift ;;
+    --branch) opens_from="${2:-}"; shift 2 || shift ;;
+    --branch=*) opens_from="${1#--branch=}"; shift ;;
+    -h|--help) sed -n '3,8p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) printf '%s: unknown argument %s\n' "$SELF" "$1" >&2; exit 2 ;;
+  esac
+done
+[ -n "$dir" ] || dir="$(pwd -P)"
+# The lessons review is told a base only when the caller named one, as the gate at gh pr create
+# tells it, so both ask one question of one record.
+base_named="$base"
+
+# The state folder's one home, the key the lessons review files a repository under, and the
+# signed record.
+# shellcheck source=ai-review-common.sh
+. "$LIB_DIR/ai-review-common.sh" 2>/dev/null || true
+if [ -z "${AR_STATE_DIR:-}" ] || ! declare -F ar_repo_key ar_opening_pass_record ar_opening_pass_read ar__opening_pass_file >/dev/null; then
+  printf '%s: lib/ai-review-common.sh is missing beside it, or is not the version it reads with, so where its record is kept is not known. Reinstall the hooks with claude-sync pull.\n' "$SELF" >&2
+  exit 2
+fi
+# shellcheck source=whole-number.sh
+. "$LIB_DIR/whole-number.sh" 2>/dev/null || true
+if ! declare -F whole_above_zero >/dev/null; then
+  printf '%s: lib/whole-number.sh is missing beside it, so a process group a record names could not be read as a number. Reinstall the hooks with claude-sync pull.\n' "$SELF" >&2
+  exit 2
+fi
+# shellcheck source=pid-lock.sh
+. "$LIB_DIR/pid-lock.sh" 2>/dev/null || true
+if ! declare -F take_pid_lock pid_lock_unread_sentence pid_lock_remove_words >/dev/null; then
+  printf '%s: lib/pid-lock.sh is missing beside it, so the lock on a record could not be taken. Reinstall the hooks with claude-sync pull.\n' "$SELF" >&2
+  exit 2
+fi
+# The process group this reader is in, which it never signals.
+own_group="$(ps -o pgid= -p "$$" 2>/dev/null | tr -d ' ')"
+
+needed(){   # $1 = a checkout -> 0 when it has whole repository checks
+  [ -f "$1/payload/hooks/run-all-tests.sh" ] && [ -f "$1/payload/hooks/scanners-before-push.sh" ]
+}
+dur(){ if [ "$1" -ge 60 ]; then printf '%dm %02ds' "$(($1 / 60))" "$(($1 % 60))"; else printf '%ds' "$1"; fi; }
+# The record of one head, as read: rbody holds its lines and rhow is the reader's exit, zero for
+# a record this command wrote (ar_opening_pass_read in lib/ai-review-common.sh has the others).
+key=""; rbody=""; rhow=1
+load(){   # $1 = a head, whole
+  rbody="$(ar_opening_pass_read "$key" "$1")"; rhow=$?
+  [ "$rhow" -eq 0 ] || rbody=""
+}
+field(){   # $1 = a label -> the rest of the loaded record's first line under that label
+  awk -F'\t' -v want="$1" '$1 == want && !seen { seen = 1; sub(/^[^\t]*\t/, ""); print }' <<< "$rbody"
+}
+# A run is alive when the process it recorded is running and began when the record says: a process
+# id alone is handed to another process once its own has gone.
+alive(){   # of the loaded record
+  local pid began now_began
+  pid="$(field pid | cut -f1)"; began="$(field pid | cut -f2)"
+  case "$pid" in ''|*[!0-9]*) return 1 ;; esac
+  kill -0 "$pid" 2>/dev/null || return 1
+  now_began="$(ps -o lstart= -p "$pid" 2>/dev/null | tr -s ' ')"
+  [ -n "$began" ] && [ "${now_began# }" = "$began" ]
+}
+group_ours(){   # $1 = a process group, $2 = when its first process began, as recorded, $3 = seconds since its run started
+  local began g there
+  # Signaling group 1 reaches every process this user may signal, and no run records it. A group
+  # written any way but as the number itself is not one this command recorded.
+  g="$(whole_above_zero "$1")" || return 1
+  [ "$g" = "$1" ] && [ "$g" -gt 1 ] || return 1
+  # Never the group this reader is in, and no group at all where that could not be read.
+  [ -n "$own_group" ] && [ "$g" != "$own_group" ] || return 1
+  # Whether the group's first process is there, in the three answers lib/pid-lock.sh gives: a
+  # process this user may not signal is there, and is not this run's.
+  there=0; pid_running "$1" || there=$?
+  if [ "$there" -eq 0 ]; then
+    began="$(ps -o lstart= -p "$1" 2>/dev/null | tr -s ' ')"
+    [ -n "$2" ] && [ "${began# }" = "$2" ]
+    return
+  fi
+  [ "$there" -eq 1 ] || return 1
+  # No first process to check the start of. A start later than now gives no age to go by.
+  case "$3" in ''|*[!0-9]*) return 1 ;; esac
+  [ "$3" -le "$LEADERLESS_SECONDS" ] || return 1
+  kill -0 -- "-$1" 2>/dev/null
+}
+# What the loaded record's run left when it was killed: every group it names is stopped and the
+# folder its clones were in is removed. Only for a record whose owner is gone. Returns 0 when
+# something was there.
+reap_left(){
+  local label a b g i round groups="" folders="" still did=1
+  # Whether a group the record names is still this run's to signal, asked afresh before each
+  # signal: a number that named this run's group at one look can name another's at the next.
+  left_ours(){   # $1 = a group the loaded record names
+    local began age
+    began="$(awk -F'\t' -v g="$1" '$1 == "group" && $2 == g { print $3; exit }' <<< "$rbody")"
+    age=$(( $(now) - $(num_or "$(field started)" 0) ))
+    group_ours "$1" "$began" "$age"
+  }
+  while IFS=$'\t' read -r label a b; do
+    case "$label" in
+      # Digits alone go on, each once; group_ours judges the number.
+      group) case "$a" in ''|*[!0-9]*) continue ;; esac
+             case " $groups " in *" $a "*) ;; *) groups="$groups $a" ;; esac ;;
+      work) folders+="$a"$'\n' ;;
+    esac
+  done <<< "$rbody"
+  still=""
+  for g in $groups; do
+    if left_ours "$g"; then kill -TERM -- "-$g" 2>/dev/null; still="$still $g"; did=0; fi
+  done
+  groups="$still"
+  # Each group is given five looks to end when asked, then killed and given five more to be gone.
+  for round in asked killed; do
+    i=0
+    while [ "$i" -lt 5 ]; do
+      still=""
+      for g in $groups; do kill -0 -- "-$g" 2>/dev/null && still="$still $g"; done
+      groups="$still"
+      [ -n "$groups" ] || break
+      "$SLEEP" 1; i=$((i + 1))
+    done
+    [ "$round" = killed ] || for g in $groups; do left_ours "$g" && kill -KILL -- "-$g" 2>/dev/null; done
+  done
+  while IFS= read -r a; do
+    # Only a folder this command names its own way, never a link to one.
+    case "$a" in
+      */pr-opening-check.????????) if [ -d "$a" ] && [ ! -L "$a" ]; then rm -rf "$a"; did=0; fi ;;
+    esac
+  done <<< "$folders"
+  return "$did"
+}
+# The loaded record of a run that is gone, written again as stopped with no process, group or
+# folder in it, so no later reader tests those numbers again once the system has reused them.
+settle_stopped(){   # $1 = the head it is the record of
+  {
+    printf 'state\tstopped\n'
+    awk -F'\t' '$1 == "branch" || $1 == "base" || $1 == "started"' <<< "$rbody"
+    printf 'ended\t%s\n' "$(now)"
+  } | ar_opening_pass_record "$key" "$1"
+}
+# A lock of lib/pid-lock.sh's is let go by removing it, and only by the process it names.
+unlock(){   # $1 = a lock file this process took
+  [ "$(cat "$1" 2>/dev/null)" = "$$" ] && rm -f "$1"
+  return 0
+}
+# The base a pull request opens on when its command names none, read as gh reads it: the
+# gh-merge-base setting of the branch it opens from, else origin's default branch, else main.
+default_base(){   # $1 = a checkout, $2 = the branch the pull request opens from
+  local b=""
+  [ -z "${2:-}" ] || b="$(git -C "$1" config --get "branch.$2.gh-merge-base" 2>/dev/null)" || b=""
+  if [ -z "$b" ]; then
+    b="$(git -C "$1" symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null)" || b=""
+    b="${b#origin/}"
+  fi
+  printf '%s' "${b:-main}"
+}
+# Whether two commits merge without a conflict. The trees a merge writes go to a folder of their
+# own, removed here, so asking leaves nothing in the repository.
+merges_cleanly(){   # $1 = a checkout, $2 and $3 = the commits -> 0 cleanly, 1 not, 2 not told
+  local common objs rc
+  common="$(git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || return 2
+  [ -n "$common" ] && [ -d "$common/objects" ] || return 2
+  objs="$(mktemp -d "${TMPDIR:-/tmp}/pr-opening-merge.XXXXXXXX" 2>/dev/null)" || return 2
+  GIT_OBJECT_DIRECTORY="$objs" GIT_ALTERNATE_OBJECT_DIRECTORIES="$common/objects" \
+    git -C "$1" merge-tree --write-tree "$2" "$3" >/dev/null 2>&1; rc=$?
+  rm -rf "$objs"
+  case "$rc" in 0) return 0 ;; 1) return 1 ;; *) return 2 ;; esac
+}
+
+# ---------------------------------------------------------------------------------------------
+# verdict: what the record holds for a head, in a sentence the gate can say as it is.
+# ---------------------------------------------------------------------------------------------
+if [ "$verb" = verdict ]; then
+  top="$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null)" || { printf 'the folder %s is not inside a git repository, so its opening check could not be read.\n' "$dir"; exit 2; }
+  case "$sha" in ''|*[!0-9a-f]*) printf 'no commit was named with --sha, so no record could be read.\n'; exit 2 ;; esac
+  if ! needed "$top"; then
+    printf 'This repository has no whole repository checks (no payload/hooks/run-all-tests.sh beside payload/hooks/scanners-before-push.sh), so no opening check is asked for.\n'
+    exit 10
+  fi
+  # A record is filed under the whole id, so a shortened one is resolved first, and an id that
+  # names no commit here is said as that: answered as never run, it would send a check to a commit
+  # that may already hold a pass, or to none at all.
+  named="$sha"
+  sha="$(git -C "$top" rev-parse --verify -q "$named^{commit}" 2>/dev/null)" \
+    || { printf '%s names no commit of the repository at %s, so no opening check record could be read for it.\n' "$named" "$top"; exit 2; }
+  key="$(ar_repo_key "$top")" || key=""
+  [ -n "$key" ] || { printf 'the repository at %s could not be keyed, so its opening check record could not be read.\n' "$top"; exit 2; }
+  load "$sha"
+  short="${sha:0:7}"
+  # The run reads the branch its folder stands on, so the caller that knows that folder names it
+  # with --from, and the command said here is then one to run as it is.
+  how="bash ~/.claude/hooks/lib/$SELF --dir ${from:-<the folder standing on the branch>}${base:+ --base $base}"
+  case "$rhow" in
+    0) ;;
+    1) printf 'No opening check has run on %s. Run it, in the background: %s\n' "$short" "$how"
+       exit 4 ;;
+    3) printf 'A record of an opening check is there for %s, and this Mac has no secret to check it against (the one the lessons review signs its own records under), so it is not read as a pass. Run the check, which makes one, in the background: %s\n' "$short" "$how"
+       exit 7 ;;
+    *) printf 'The record there for %s was not written by the opening check: it does not carry the signature the check gives each record it writes, for this head, under this Mac'"'"'s secret. It is not read. Run the check, in the background: %s\n' "$short" "$how"
+       exit 7 ;;
+  esac
+  state="$(field state)"
+  started="$(num_or "$(field started)" 0)"
+  case "$state" in
+    passed)
+      base_name="$(field base | cut -f1)"; base_then="$(field base | cut -f2)"
+      stamp="$(num_or "$(field confirmed)" "$(num_or "$(field ended)" 0)")"
+      if [ -z "$base_name" ] || [ -z "$base_then" ] || [ "$stamp" -le 0 ]; then
+        printf 'The opening check record of %s says passed and holds no base or no time, so how long the pass stands could not be read. Run it again: %s\n' "$short" "$how"
+        exit 2
+      fi
+      # A pass is for the base it was made against: the one the caller names for the pull request,
+      # or with none named the one gh opens on for the branch the caller says it opens from. With
+      # no branch said, that is the branch the run recorded.
+      want_base="${base:-$(default_base "$top" "${opens_from:-$(field branch)}")}"
+      if [ "$base_name" != "$want_base" ]; then
+        printf 'The opening check passed on %s against origin/%s, and the pull request opens on %s: a pass made against one base is not a pass for another. Run the check against %s, in the background: %s\n' "$short" "$base_name" "$want_base" "$want_base" "$how"
+        exit 6
+      fi
+      age=$(( $(now) - stamp ))
+      if [ "$age" -lt 0 ]; then
+        printf 'The opening check record of %s is stamped later than this Mac'"'"'s clock reads now (by %s), so how long ago it passed is not known, and it is not read as a pass. Run it again, in the background: %s\n' "$short" "$(dur $(( -age )))" "$how"
+        exit 6
+      fi
+      if [ "$age" -ge "$PASS_STANDS_SECONDS" ]; then
+        printf 'The opening check passed on %s more than 24 hours ago (%s hours), and a pass stands for 24: origin/%s has had that long to move under it. Run it again, in the background: %s\n' "$short" "$(( age / 3600 ))" "$base_name" "$how"
+        exit 6
+      fi
+      base_now="$(git -C "$top" rev-parse --verify -q "refs/remotes/origin/$base_name^{commit}" 2>/dev/null)" \
+        || { printf 'origin/%s is not in the checkout at %s as this Mac last fetched it, so whether %s still merges cleanly with it could not be told. Run the check again, which fetches it: %s\n' "$base_name" "$top" "$short" "$how"; exit 2; }
+      if [ "$base_now" != "$base_then" ] && ! git -C "$top" merge-base --is-ancestor "$base_now" "$sha" 2>/dev/null; then
+        merges_cleanly "$top" "$sha" "$base_now"
+        case "$?" in
+          0) ;;
+          1) printf 'The opening check passed on %s, and origin/%s has moved since (to %s, as this Mac last fetched it) so that %s no longer merges cleanly with origin/%s. The pass does not stand. Run the check again, in the background, which brings origin/%s in: %s\n' "$short" "$base_name" "${base_now:0:7}" "$short" "$base_name" "$base_name" "$how"
+             exit 6 ;;
+          *) printf 'The opening check passed on %s, and origin/%s has moved since (to %s). Whether %s still merges cleanly with it could not be told (git merge-tree gave no answer here). Run the check again: %s\n' "$short" "$base_name" "${base_now:0:7}" "$short" "$how"
+             exit 2 ;;
+        esac
+      fi
+      printf 'The opening check passed on %s.\n' "$short"
+      awk -F'\t' '$1 == "main-red" { printf "MAIN IS RED: %s fails on %s itself too (%s), so it was not held against this branch.\n", $2, $3, $4 }' <<< "$rbody"
+      exit 0 ;;
+    failed)
+      printf 'The opening check failed on %s:\n' "$short"
+      awk -F'\t' '$1 == "failed" { printf "  %s: %s\n", $2, $3 }' <<< "$rbody"
+      out="$(field output)"
+      [ -z "$out" ] || printf 'What each said is in %s.\n' "$out"
+      exit 1 ;;
+    running)
+      if alive; then
+        printf 'The opening check of %s is still running, %s so far.\n' "$short" "$(dur $(( $(now) - started )))"
+        exit 3
+      fi
+      # The run is gone. What it left is stopped and its record written again as stopped, under
+      # the head's lock, so a run of the head starting now and this reader never both act on it.
+      # A lock that cannot be had in the hook's time is left to whoever holds it.
+      vlock="$(ar__opening_pass_file "$key" "$sha").lock"
+      if take_pid_lock "$vlock" 3; then
+        load "$sha"
+        if [ "$rhow" -eq 0 ] && [ "$(field state)" = running ]; then
+          if alive; then
+            unlock "$vlock"
+            printf 'The opening check of %s is still running, %s so far.\n' "$short" "$(dur $(( $(now) - $(num_or "$(field started)" 0) )))"
+            exit 3
+          fi
+          reap_left || true
+          settle_stopped "$sha" || true
+          unlock "$vlock"
+        else
+          unlock "$vlock"
+          printf 'The opening check record of %s was written again while it was being read, so it was not judged. Ask again.\n' "$short"
+          exit 2
+        fi
+      fi
+      printf 'The opening check of %s stopped without finishing: its record says running and the process that wrote it is gone. Run it again: %s\n' "$short" "$how"
+      exit 5 ;;
+    stopped)
+      printf 'The opening check of %s stopped without finishing: the process that ran it was killed, and what it left running has been stopped. Run it again: %s\n' "$short" "$how"
+      exit 5 ;;
+    *)
+      printf 'The opening check record of %s holds the state "%s", which is none of its states, so it could not be read. Run it again: %s\n' "$short" "$state" "$how"
+      exit 2 ;;
+  esac
+fi
+
+# ---------------------------------------------------------------------------------------------
+# run
+# ---------------------------------------------------------------------------------------------
+t0="$(date +%s)"
+started="$(now)"
+elapsed(){ dur $(( $(date +%s) - t0 )); }
+say(){ printf 'pr-opening-check: [%s] %s\n' "$(elapsed)" "$*"; }
+work=""; runner_pid=""; direct_pids=""; rec_mine=""; lock=""; lock_held=""
+live=""         # the record's lines for what is running now: the clones' folder, each group started
+# Whether a job this shell started is still running, by the shell's own table of its jobs. The
+# shell collects a job the moment it ends, before any wait here, and from then the job's number
+# is free for another process: so a signal or a look by that number is asked of the table first.
+job_running(){   # $1 = the pid of a job this shell started
+  local p
+  [ -n "$1" ] || return 1
+  for p in $(jobs -pr; jobs -ps); do [ "$p" = "$1" ] && return 0; done
+  return 1
+}
+# A workflow script's job is forgotten once it has been waited on or stopped.
+direct_drop(){   # $1 = its pid
+  local p kept=""
+  for p in $direct_pids; do [ "$p" = "$1" ] || kept="$kept $p"; done
+  direct_pids="$kept"
+}
+stop_group(){   # $1 = a job this shell started in a process group of its own
+  local i=0 there
+  [ -n "$1" ] || return 0
+  # A job that has already ended is signaled by nothing: its number may be any process's by now.
+  if job_running "$1"; then
+    # The group exists only once perl has run setpgrp, so the job's own pid is signalled too.
+    kill -TERM -- "-$1" 2>/dev/null; kill -TERM "$1" 2>/dev/null
+    while job_running "$1" && [ "$i" -lt 5 ]; do "$SLEEP" 1; i=$((i + 1)); done
+    if job_running "$1"; then
+      kill -KILL -- "-$1" 2>/dev/null; kill -KILL "$1" 2>/dev/null
+    else
+      # It ended when asked. A member of its group that did not is killed by the group alone,
+      # and only while the number names no process: one there now is not this job.
+      there=0; pid_running "$1" || there=$?
+      [ "$there" -ne 1 ] || kill -KILL -- "-$1" 2>/dev/null
+    fi
+  fi
+  wait "$1" 2>/dev/null
+  return 0
+}
+stop_started(){   # everything this run started and has not waited on
+  local p
+  stop_group "$runner_pid"; runner_pid=""
+  for p in $direct_pids; do stop_group "$p"; direct_drop "$p"; done
+}
+write_record(){   # $1 = the state; the lines after it come on stdin
+  {
+    printf 'state\t%s\n' "$1"
+    printf 'branch\t%s\nbase\t%s\t%s\nstarted\t%s\nended\t%s\n' "$branch" "$base" "$base_sha" "$started" "$(now)"
+    printf 'pid\t%s\t%s\n' "$$" "$my_began"
+    cat
+  } | ar_opening_pass_record "$key" "$head"
+}
+# A group this run started, kept in the record while it runs so that a later run can stop it if
+# this one is killed where it can stop nothing itself.
+note_group(){   # $1 = the job's pid, which is its group's id
+  local began
+  began="$(ps -o lstart= -p "$1" 2>/dev/null | tr -s ' ')"; began="${began# }"
+  live+="group"$'\t'"$1"$'\t'"$began"$'\n'
+}
+cleanup(){
+  stop_started
+  # A run that ends any other way than by writing its result says so in the record it began.
+  if [ -n "$rec_mine" ]; then
+    rec_mine=""
+    printf 'failed\t%s\t%s\n' "the opening check" "it ended before it had finished" | write_record failed || true
+    # Its last line, so a reader of the output is not left on a line saying it is still running.
+    say "STOPPED: this run was ended before it finished (a signal, or a fault of its own). Everything it started was stopped, and nothing is recorded as passed. Run it again."
+  fi
+  [ -z "$work" ] || rm -rf "$work"
+  work=""
+  [ -z "$lock_held" ] || unlock "$lock"
+  lock_held=""
+}
+trap cleanup EXIT
+trap 'exit 143' TERM
+trap 'exit 130' INT
+cannot(){ say "FAILED: $1 Nothing was checked, and nothing is recorded as passed."; exit 2; }
+
+command -v git >/dev/null 2>&1 || cannot "git is not on PATH."
+top="$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null)" || cannot "the folder $dir is not inside a git repository."
+branch="$(git -C "$top" symbolic-ref --quiet --short HEAD 2>/dev/null)" \
+  || cannot "the folder $top stands on no branch. Run this from the folder standing on the branch the pull request opens on, or name it with --dir."
+[ -n "$base" ] || base="$(default_base "$top" "$branch")"
+[ "$branch" != "$base" ] || cannot "the folder $top stands on $base, the base itself, and a pull request opens on a branch of its own."
+# The checks read a commit, so what the folder holds beside its commit would be judged by nothing.
+dirty="$(git -C "$top" status --porcelain --untracked-files=no 2>/dev/null)" || cannot "git could not say whether $top has changes not committed."
+if [ -n "$dirty" ]; then
+  cannot "the folder $top has changes that are not committed ($(printf '%s\n' "$dirty" | awk 'NR <= 3 { sub(/^.. /, ""); printf "%s%s", (NR > 1 ? ", " : ""), $0 }')), and the pull request opens on commits. Commit them, then run this again."
+fi
+my_began="$(ps -o lstart= -p "$$" 2>/dev/null | tr -s ' ')"; my_began="${my_began# }"
+
+# --- 1. the base, brought in ---
+if ! fetched="$(git -C "$top" fetch --quiet --no-tags origin "+refs/heads/$base:refs/remotes/origin/$base" 2>&1)"; then
+  cannot "origin's $base could not be fetched ($(printf '%s' "$fetched" | tr '\n' ' ' | cut -c1-300)), so the branch could not be brought up to date with it."
+fi
+base_sha="$(git -C "$top" rev-parse --verify -q "refs/remotes/origin/$base^{commit}" 2>/dev/null)" || cannot "origin's $base could not be read after fetching it."
+before="$(git -C "$top" rev-parse --verify -q HEAD 2>/dev/null)" || cannot "the folder $top has no commit."
+merged=""
+if ! git -C "$top" merge-base --is-ancestor "$base_sha" "$before" 2>/dev/null; then
+  if ! mergesaid="$(GIT_MERGE_AUTOEDIT=no git -C "$top" merge --quiet --no-edit "origin/$base" 2>&1)"; then
+    clash="$(git -C "$top" diff --name-only --diff-filter=U 2>/dev/null | tr '\n' ' ')"
+    git -C "$top" merge --abort >/dev/null 2>&1 || true
+    if [ -n "$clash" ]; then
+      cannot "origin's $base (${base_sha:0:7}) does not merge into $branch cleanly: both changed ${clash% }. The merge was undone and the branch is as it was. Merge origin/$base by hand, settle each file, commit, then run this again."
+    fi
+    cannot "origin's $base (${base_sha:0:7}) could not be merged into $branch ($(printf '%s' "$mergesaid" | tr '\n' ' ' | cut -c1-300)). The branch is as it was."
+  fi
+  merged=1
+fi
+head="$(git -C "$top" rev-parse --verify -q HEAD 2>/dev/null)" || cannot "the folder $top has no commit."
+short="${head:0:7}"
+key="$(ar_repo_key "$top")" || key=""
+[ -n "$key" ] || cannot "the repository at $top could not be keyed, so nowhere to record the result is known."
+rec="$(ar__opening_pass_file "$key" "$head")"
+out_dir="$AR_STATE_DIR/opening-check-output/$key"
+has_checks=""; needed "$top" && has_checks=1
+
+# --- the head's record, read and written under a lock ---
+# Two runs started together would each read that nothing is running before either wrote that it
+# is, so the read and the write are one step: only one run can make the lock's folder.
+# The lock is lib/pid-lock.sh's: a file naming its holder, taken over only once that holder has
+# gone, and then by one waiter at a time, so a lock another run has just taken is never removed.
+lock="$rec.lock"
+mkdir -p "${lock%/*}" 2>/dev/null || cannot "the folder the record of $branch at $short is kept in, ${lock%/*}, could not be made."
+take_pid_lock "$lock" "$LOCK_SECONDS"
+case "$?" in
+  0) lock_held=1 ;;
+  1) unread="$(pid_lock_unread_sentence)"
+     cannot "another opening check of $branch at $short holds the lock on its record, and still held it after $(dur "$LOCK_SECONDS"). A lock is held only while a run reads the record and writes that it is running, and one whose holder has gone is taken over.${unread:+ $unread} If no opening check of $short is running, $(pid_lock_remove_words "$lock"), then run this again." ;;
+  *) cannot "the lock on the record of $branch at $short could not be written beside it ($lock), so the record could not be read and written as one step." ;;
+esac
+load "$head"
+if [ "$(field state)" = running ] && alive; then
+  say "Another opening check of $branch at $short is already running (process $(field pid | cut -f1)), so this one starts nothing. Wait for that one."
+  exit 3
+fi
+# What runs killed outright left in this repository, on this head or an earlier one.
+reaped=""
+mine_body="$rbody"; mine_how="$rhow"
+for f in "${rec%/*}"/*; do
+  [ -f "$f" ] || continue
+  name="${f##*/}"
+  case "$name" in *[!0-9a-f]*) continue ;; esac
+  case "${#name}" in 40|64) ;; *) continue ;; esac
+  IFS= read -r first < "$f" 2>/dev/null || continue
+  [ "$first" = "state"$'\t'"running" ] || continue
+  load "$name"
+  [ "$rhow" -eq 0 ] || continue
+  alive && continue
+  if [ "$name" = "$head" ]; then
+    reap_left && reaped=1
+    settle_stopped "$name" || true
+    continue
+  fi
+  # Another head's record, under that head's own lock, asked for once: a holder is a run or a
+  # verdict of that head, which settles it itself.
+  take_pid_lock "$f.lock" 0 || continue
+  load "$name"
+  if [ "$rhow" -eq 0 ] && [ "$(field state)" = running ] && ! alive; then
+    reap_left && reaped=1
+    settle_stopped "$name" || true
+  fi
+  unlock "$f.lock"
+done
+rbody="$mine_body"; rhow="$mine_how"
+# A pass made against another base is not renewed: the checks run again, against this one.
+already=""
+[ "$rhow" -eq 0 ] && [ "$(field state)" = passed ] && [ "$(field base | cut -f1)" = "$base" ] && already=1
+if [ -n "$has_checks" ] && [ -n "$already" ]; then
+  # The head holds the base just fetched, so the pass is as good as when it was made: renewed.
+  { awk -F'\t' '$1 != "confirmed"' <<< "$rbody"; printf 'confirmed\t%s\n' "$(now)"; } | ar_opening_pass_record "$key" "$head" \
+    || say "The pass recorded for $short could not be renewed in its record, so it stands only for 24 hours from when it was made."
+elif [ -n "$has_checks" ]; then
+  : | write_record running || cannot "the record of $branch at $short could not be written under the lessons review's state folder, or no secret could be made to sign it under, so a pass could not be recorded."
+  rec_mine=1
+fi
+unlock "$lock"; lock_held=""
+# Records, kept output and locks nobody has written for RECORD_KEEP_DAYS, removed here so the
+# folders do not grow for ever. A takeover killed midway leaves an empty folder beside its lock.
+find "${rec%/*}" -type f -mtime "+$RECORD_KEEP_DAYS" -delete 2>/dev/null || true
+find "$out_dir" -type f -mtime "+$RECORD_KEEP_DAYS" -delete 2>/dev/null || true
+find "${rec%/*}" -mindepth 1 -maxdepth 1 -type d -name '*.lock.break' -mtime "+$RECORD_KEEP_DAYS" -exec rmdir {} + 2>/dev/null || true
+
+what="the lessons review"
+[ -n "$has_checks" ] && [ -z "$already" ] && what="the whole repository checks and the lessons review"
+say "STARTED: checking $branch at $short against origin/$base (${base_sha:0:7}): $what. It ends its own run after $(dur "$DEADLINE")."
+[ -z "$merged" ] || say "origin/$base was brought into $branch with a merge commit, so the head is now $short (it was ${before:0:7}). Push it before the pull request opens."
+[ -z "$reaped" ] || say "It stopped what an earlier run of this repository left running when it was killed, and removed the clones that run made."
+
+out_of_time(){ [ $(( $(date +%s) - t0 )) -ge "$DEADLINE" ]; }
+failures=""     # one line a failed check: <name><TAB><why>
+main_red=""     # one line a suite failing on the base too: <path><TAB><base><TAB><its commit>
+notes=""
+fail_add(){ failures+="$1"$'\t'"$2"$'\n'; say "FAILED: $1: $2"; }
+stopped=""
+
+# --- the lessons review, asked now so it runs beside the suites ---
+review_rc=""; review_said=""
+review_args=(check --gate push --dir "$top" --sha "$head" --branch "$branch")
+[ -z "$base_named" ] || review_args+=(--base-ref "origin/$base")
+review_ask(){
+  if [ ! -f "$REVIEW" ]; then review_rc=127; review_said="$REVIEW is missing"; return 0; fi
+  review_said="$(PR_REVIEW_READ="" bash "$REVIEW" "${review_args[@]}" 2>&1 </dev/null)"; review_rc=$?
+}
+review_ask
+
+# --- 2 and 3. the whole repository checks, on a clone of the head ---
+clone_at(){   # $1 = a new folder, $2 = the commit to stand on -> 0 once it is a checkout of it
+  local common url
+  git init -q "$1" >/dev/null 2>&1 || return 1
+  common="$(git -C "$top" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)"
+  [ -n "$common" ] && [ -d "$common/objects" ] || return 1
+  printf '%s\n' "$common/objects" > "$1/.git/objects/info/alternates" || return 1
+  # Told what is published, as the checkouts suites are written for are: where origin is, the base
+  # as origin's branch, and that branch as origin's default. A repository that knows no remote
+  # reads the whole history as new work.
+  url="$(git -C "$top" config --get remote.origin.url 2>/dev/null)"
+  [ -z "$url" ] || git -C "$1" remote add origin "$url" >/dev/null 2>&1 || return 1
+  git -C "$1" update-ref "refs/remotes/origin/$base" "$base_sha" >/dev/null 2>&1 || return 1
+  git -C "$1" symbolic-ref refs/remotes/origin/HEAD "refs/remotes/origin/$base" >/dev/null 2>&1 || return 1
+  git -C "$1" checkout -q --detach "$2" >/dev/null 2>&1
+}
+# The head's own runner, dealt the chosen suites as part 1 of 2 and run on that part, so each is
+# judged exactly as a run of the checks judges it. Started in a process group of its own, so a
+# stop takes every suite it started with it.
+runner_deal(){   # $1 = a clone, $2 = a file of suite paths, $3 = where the deal goes -> 0 once dealt
+  local runner="$1/payload/hooks/run-all-tests.sh"
+  (cd "$1" && HOOK_TESTS_ROOT="$1" HOOK_TESTS_DEAL=1 HOOK_TESTS_SLOT=0 bash "$runner") > "$3.all" 2> "$3.err" </dev/null || return 1
+  awk -F'\t' 'FILENAME == ARGV[1] { if ($0 != "") { mine[$0] = 1; want++ } ; next }
+    NF >= 2 && $1 ~ /^[0-9]+$/ { print (($2 in mine) ? 1 : 2) "\t" $2; if ($2 in mine) got++ }
+    END { if (got != want) exit 3 }' "$2" "$3.all" > "$3"
+}
+runner_start(){   # $1 = a clone, $2 = the deal, $3 = where its output goes -> sets runner_pid
+  local runner="$1/payload/hooks/run-all-tests.sh"
+  (cd "$1" && exec perl -e 'setpgrp(0, 0); exec @ARGV or exit 127' env -u HOOK_TESTS_DEAL \
+    HOOK_TESTS_ROOT="$1" HOOK_TESTS_DEALT="$2" HOOK_TESTS_PART=1 HOOK_TESTS_PARTS=2 HOOK_TESTS_SLOT=0 \
+    HOOK_TESTS_UNMEASURED_FILE="$2.still" bash "$runner") > "$3" 2>&1 </dev/null &
+  runner_pid=$!
+}
+# How many suites have ended. The runner says so in a progress line as each ends and prints its
+# result lines only once all have, so the newest progress line is read, and the result lines only
+# where a runner prints no progress.
+finished_in(){
+  local n
+  n="$(sed -n 's/^run-all-tests progress: \([0-9][0-9]*\) of [0-9][0-9]* suite(s) finished.*/\1/p' "$1" 2>/dev/null | tail -n 1)"
+  [ -n "$n" ] || n="$(grep -c -E '^  (ok|FAIL|NOT RUN|UNMEASURED) ' "$1" 2>/dev/null || true)"
+  printf '%s' "${n:-0}"
+}
+# Waits for the runner, saying it is alive every BEAT. Returns 1 when the deadline came first.
+runner_wait(){   # $1 = its output, $2 = how many suites, $3 = what is running, for the line
+  local said now
+  said="$(date +%s)"
+  while job_running "$runner_pid"; do
+    if out_of_time; then return 1; fi
+    now="$(date +%s)"
+    if [ $(( now - said )) -ge "$BEAT" ]; then
+      say "STILL RUNNING: $3, $(finished_in "$1") of $2 finished."
+      said="$now"
+    fi
+    "$SLEEP" "$POLL"
+  done
+  return 0
+}
+
+# What the runner's report says of one suite. It names a suite by its file name, on a result line
+# two spaces in; what a failed suite said of its failures follows, ten spaces in, up to the next
+# result line: each FAIL line the suite printed, then a line saying how many it left out, if any.
+failed_names(){   # $1 = the runner's output -> <status><TAB><suite's file name><TAB><its line>
+  awk '/^  (FAIL|UNMEASURED) / { print $1 "\t" $2 "\t" $0 } /^  NOT RUN / { print "NOT RUN\t" $3 "\t" $0 }' "$1" 2>/dev/null
+}
+status_in(){   # $1 = the runner's output, $2 = a suite's file name -> ok, FAIL, UNMEASURED, NOT RUN, or nothing
+  awk -v nm="$2" '/^  (ok|FAIL|UNMEASURED) / && $2 == nm { print $1; exit } /^  NOT RUN / && $3 == nm { print "NOT RUN"; exit }' "$1" 2>/dev/null
+}
+lines_in(){   # -> how many result lines the report holds for a suite of that file name
+  awk -v nm="$2" '(/^  (ok|FAIL|UNMEASURED) / && $2 == nm) || (/^  NOT RUN / && $3 == nm) { c++ } END { print c + 0 }' "$1" 2>/dev/null
+}
+tally_in(){   # -> how many checks its FAIL line counts as failed, where it carries a count
+  awk -v nm="$2" '/^  FAIL / && $2 == nm { if ($3 ~ /^[0-9]+$/ && $4 == "passed," && $5 ~ /^[0-9]+$/ && $6 ~ /^failed,?$/) print $5; exit }' "$1" 2>/dev/null
+}
+no_result_in(){   # -> 0 when the runner names it among the suites that printed no result line
+  awk -v nm="$2" '/^NO RESULT LINE from:/ { sub(/^NO RESULT LINE from:/, ""); n = split($0, a, " "); for (i = 1; i <= n; i++) if (a[i] == nm) found = 1 }
+    END { exit found ? 0 : 1 }' "$1" 2>/dev/null
+}
+checks_in(){   # $3 = the clone it ran in -> each check that failed, one a line, the clone read as <clone>
+  awk -v nm="$2" -v root="$3" '
+    /^  (ok|FAIL|UNMEASURED|NOT RUN) / { on = ($1 == "FAIL" && $2 == nm); next }
+    on && !/^          / { on = 0 }
+    on && /^ +(FAIL|not ok)/ {
+      sub(/^ +/, "")
+      while (root != "" && (i = index($0, root)) > 0) $0 = substr($0, 1, i - 1) "<clone>" substr($0, i + length(root))
+      print
+    }' "$1" 2>/dev/null
+}
+checks_cut_in(){   # -> 0 when the runner said it left some of the suite's failed checks out
+  awk -v nm="$2" '
+    /^  (ok|FAIL|UNMEASURED|NOT RUN) / { on = ($1 == "FAIL" && $2 == nm); next }
+    on && !/^          / { on = 0 }
+    on && /^ +\.\.\.and [0-9]+ more failure\(s\)/ { found = 1 }
+    END { exit found ? 0 : 1 }' "$1" 2>/dev/null
+}
+# Whether a failed suite's run can be compared with another run of it. Returns 0 when it cannot,
+# with not_read saying why; otherwise 1, with checks holding the checks that failed in it. Called
+# as it is, never in a substitution, which would keep both to itself.
+checks=""; not_read=""
+unreadable(){   # $1 = the runner's output, $2 = the suite's file name, $3 = the clone, $4 = where it ran, in words
+  local tally n
+  checks=""; not_read=""
+  tally="$(tally_in "$1" "$2")"
+  if [ -z "$tally" ] || no_result_in "$1" "$2"; then
+    not_read="its run $4 printed no result line, so what failed in it is not known"; return 0
+  fi
+  checks="$(checks_in "$1" "$2" "$3")"
+  if checks_cut_in "$1" "$2"; then
+    not_read="the runner named not every check that failed in its run $4"; return 0
+  fi
+  n="$(printf '%s' "$checks" | grep -c . || true)"
+  if [ "${n:-0}" -lt "$tally" ] || [ "${n:-0}" -eq 0 ]; then
+    not_read="its run $4 counts $tally failed and names ${n:-0} of them, so not every failure in it can be compared"; return 0
+  fi
+  case "$checks" in
+    *SUITE_WALL_TIMEOUT*) not_read="it was stopped at its wall clock $4, before it had finished, so what it would have found is not known"; return 0 ;;
+  esac
+  return 1
+}
+
+kept=""
+if [ -n "$has_checks" ] && [ -n "$already" ]; then
+  say "The whole repository checks already passed on $short, so they are not run again."
+elif [ -n "$has_checks" ]; then
+  work="$(mktemp -d "${TMPDIR:-/tmp}/pr-opening-check.XXXXXXXX" 2>/dev/null)" || { work=""; cannot "no folder could be made to run the checks in."; }
+  # Spelled as a checkout is, with every link resolved and no doubled slash. A suite that compares
+  # paths fails in a folder spelled any other way, and fails the same way in the clone of the base,
+  # which would be read below as main being red.
+  work_real="$(cd "$work" 2>/dev/null && pwd -P)" || work_real=""
+  [ -n "$work_real" ] || cannot "the folder made to run the checks in, $work, could not be entered."
+  work="$work_real"
+  live="work"$'\t'"$work"$'\n'
+  # A file of this run's own, so a second run of the head never writes into what a session is
+  # reading of the first.
+  mkdir -p "$out_dir" 2>/dev/null
+  kept="$out_dir/$head.$t0.$$.out"; : > "$kept" 2>/dev/null || kept="$work/kept.out"
+  wt="$work/head"
+  if ! clone_at "$wt" "$head"; then
+    fail_add "the clone" "no clone of $short could be made to run the checks in"
+  else
+    # Which suites: the head's own push gate, asked for its listing of this clone. The command it is
+    # handed is joined from its words, so nothing reading this file takes the line for one that sends.
+    python3 -c 'import json, sys; print(json.dumps({"tool_name": "Bash", "tool_input": {"command": " ".join(("git", "push", "origin", "HEAD"))}, "cwd": sys.argv[1]}))' "$wt" > "$work/push.json" 2>/dev/null
+    listing="$(cd "$wt" && SCANNERS_LIST=1 bash "$wt/payload/hooks/scanners-before-push.sh" < "$work/push.json" 2> "$work/list.err")"; list_rc=$?
+    printf '%s\n' "$listing" | awk '$1 == "SUITE" || $1 == "SECTION" || $1 == "WHEN-A-SUITE-CHANGES" { print $2 }' | LC_ALL=C sort -u > "$work/chosen"
+    k="$(grep -c . "$work/chosen" || true)"; k="${k:-0}"
+    # The scripts a pull request workflow runs on the base, or the base and the head.
+    direct=""
+    if [ -d "$wt/.github/workflows" ]; then
+      if ! direct="$(python3 "$LIB_DIR/ci-direct-checks.py" "$wt" 2> "$work/direct.err")"; then
+        fail_add "the pull request workflows" "lib/ci-direct-checks.py could not read .github/workflows ($(tr '\n' ' ' < "$work/direct.err" | cut -c1-300)), so the scripts they run on a pull request were not run"
+        direct=""
+      fi
+    fi
+    if [ "$list_rc" -ne 0 ] || [ "$k" -eq 0 ]; then
+      # Reading nothing and reading everything green look alike, so no listing is a failure.
+      fail_add "the push gate's listing" "payload/hooks/scanners-before-push.sh at $short did not list its whole repository suites (exit $list_rc: $(tr '\n' ' ' < "$work/list.err" | cut -c1-400)), so none was run"
+    elif ! runner_deal "$wt" "$work/chosen" "$work/deal"; then
+      fail_add "the suite runner" "payload/hooks/run-all-tests.sh at $short could not deal the $k suites the push gate lists ($(tail -n 3 "$work/deal.err" 2>/dev/null | tr '\n' ' ' | cut -c1-300)), so none was run"
+    else
+      n_direct="$(printf '%s' "$direct" | grep -c . || true)"
+      say "Running $k whole repository suites the push gate lists${n_direct:+ and $n_direct script(s) the pull request workflows run} on a clone of $short."
+      i=0
+      while IFS=$'\t' read -r d_path d_args; do
+        [ -n "$d_path" ] || continue
+        i=$((i + 1))
+        printf '%s\n' "$d_path" > "$work/direct.$i.name"
+        if [ "$d_args" = 2 ]; then set -- "$base_sha" "$head"; else set -- "$base_sha"; fi
+        # Nothing is printed between this start and the wait below that reaps it by the same name:
+        # the script writes to a file of its own.
+        (cd "$wt" && exec perl -e 'setpgrp(0, 0); exec @ARGV or exit 127' bash "$wt/$d_path" "$@") > "$work/direct.$i.out" 2>&1 </dev/null &
+        d_pid=$!
+        printf '%s\n' "$d_pid" > "$work/direct.$i.pid"
+        direct_pids="$direct_pids $d_pid"
+        note_group "$d_pid"
+      done <<DIRECT
+$direct
+DIRECT
+      runner_start "$wt" "$work/deal" "$kept"
+      note_group "$runner_pid"
+      printf '%s' "$live" | write_record running || say "The record could not be told what this run started, so a later run could not stop it if this one were killed."
+      if ! runner_wait "$kept" "$k" "the whole repository suites on $short"; then
+        stopped="the whole repository suites ($(finished_in "$kept") of $k had finished)"
+      else
+        wait "$runner_pid"; run_rc=$?; runner_pid=""
+        bad_lines="$(failed_names "$kept")"
+        # Every suite listed has a result line of its own in the report, or it is not shown to
+        # have run: a report that names one suite as failed says nothing of one it leaves out.
+        missing=""
+        while IFS= read -r p; do
+          [ -n "$p" ] || continue
+          nm="${p##*/}"
+          same="$(awk -v nm="$nm" '{ n = split($0, q, "/"); if (q[n] == nm) c++ } END { print c + 0 }' "$work/chosen")"
+          [ "$(lines_in "$kept" "$nm")" -ge "$same" ] || missing+="$p"$'\n'
+        done < "$work/chosen"
+        if [ "$run_rc" -eq 0 ] && [ -z "$bad_lines" ] && [ -z "$missing" ] && grep -qxF "ALL $k SUITES PASSED" "$kept"; then
+          say "All $k whole repository suites passed on $short."
+        elif [ -z "$bad_lines" ] && [ -z "$missing" ]; then
+          fail_add "the suite runner" "it did not report all $k suites passed (exit $run_rc; its last line: $(tail -n 1 "$kept" | cut -c1-200)), and a suite that could not run is not a pass"
+        else
+          # Each failure is held against the branch here unless its run can be compared with a run
+          # on the base's own tip; those are listed, <path><TAB><file name><TAB><its line>, and run there.
+          : > "$work/compare"
+          while IFS=$'\t' read -r st nm line; do
+            [ -n "$nm" ] || continue
+            why="$(printf '%s' "$line" | tr -s ' ' | cut -c1-200)"; why="${why# }"
+            paths="$(awk -v nm="$nm" '{ n = split($0, p, "/"); if (p[n] == nm) print }' "$work/chosen")"
+            n_paths="$(printf '%s' "$paths" | grep -c . || true)"
+            if [ "${n_paths:-0}" -gt 1 ]; then
+              fail_add "$nm" "$why ($n_paths suites the push gate lists share the file name $nm: $(printf '%s' "$paths" | tr '\n' ',' | sed 's/,$//; s/,/, /g'). The runner names a result by the file name alone, so this one could not be matched to one of them, nor compared with a run on origin/$base)"
+              continue
+            fi
+            p="${paths:-$nm}"
+            if [ "$st" != FAIL ]; then
+              fail_add "$p" "it could not be run or measured here ($why), which is not a pass. If this Mac is busy, run the check again"
+              continue
+            fi
+            if unreadable "$kept" "$nm" "$wt" "on the branch"; then
+              fail_add "$p" "$why ($not_read, and it is held against the branch whatever origin/$base does)"
+              continue
+            fi
+            if [ -z "$paths" ]; then fail_add "$p" "$why"; continue; fi
+            printf '%s\t%s\t%s\n' "$p" "$nm" "$why" >> "$work/compare"
+          done <<BAD
+$bad_lines
+BAD
+          base_out="$work/base.out"; : > "$base_out"
+          bt="$work/base"; base_ran=""
+          if [ -s "$work/compare" ] && ! out_of_time; then
+            if clone_at "$bt" "$base_sha"; then
+              # Only the suites the base's tree holds: one the branch adds cannot be red on main.
+              : > "$work/base.have"
+              while IFS=$'\t' read -r p nm why; do [ -f "$bt/$p" ] && printf '%s\n' "$p" >> "$work/base.have"; done < "$work/compare"
+              kb="$(grep -c . "$work/base.have" || true)"; kb="${kb:-0}"
+              if [ "$kb" -gt 0 ] && runner_deal "$bt" "$work/base.have" "$work/base.deal"; then
+                say "Running the $kb suite(s) that failed again on origin/$base itself (${base_sha:0:7}), to tell a red main from a red branch."
+                runner_start "$bt" "$work/base.deal" "$base_out"
+                note_group "$runner_pid"
+                printf '%s' "$live" | write_record running || true
+                if runner_wait "$base_out" "$kb" "the failed suites on origin/$base itself"; then
+                  wait "$runner_pid" 2>/dev/null; runner_pid=""; base_ran=1
+                else
+                  stopped="the failed suites run again on origin/$base itself"
+                fi
+              fi
+            fi
+          fi
+          while IFS=$'\t' read -r p nm why; do
+            [ -n "$p" ] || continue
+            base_st=""
+            [ -n "$base_ran" ] && grep -qxF "$p" "$work/base.have" 2>/dev/null && base_st="$(status_in "$base_out" "$nm")"
+            case "$base_st" in
+              FAIL) ;;
+              ''|ok) fail_add "$p" "$why"; continue ;;
+              *) fail_add "$p" "$why (its run on origin/$base itself could not be run or measured, so it could not be shown to fail there too)"; continue ;;
+            esac
+            if unreadable "$base_out" "$nm" "$bt" "on origin/$base itself"; then
+              fail_add "$p" "$why (it fails on origin/$base too, but $not_read, so the two could not be compared)"
+              continue
+            fi
+            printf '%s\n' "$checks" > "$work/base.checks"
+            # Read once already, above, and found readable: read again here for its checks.
+            if unreadable "$kept" "$nm" "$wt" "on the branch"; then fail_add "$p" "$why ($not_read)"; continue; fi
+            printf '%s\n' "$checks" > "$work/head.checks"
+            # Each check failing here must fail there, as many times as it fails here.
+            only_here="$(awk 'FILENAME == ARGV[1] { there[$0]++; next } $0 != "" { if (there[$0] > 0) there[$0]--; else print }' "$work/base.checks" "$work/head.checks")"
+            if [ -z "$only_here" ]; then
+              main_red+="$p"$'\t'"origin/$base"$'\t'"${base_sha:0:7}"$'\n'
+              say "MAIN IS RED: $p fails on origin/$base itself too (${base_sha:0:7}), every check failing here failing there, so it is not held against $branch."
+            else
+              fail_add "$p" "$why (it fails on origin/$base too, but $(printf '%s\n' "$only_here" | grep -c . || true) of the checks failing here do not fail there, so the branch adds to it. The first: $(printf '%s' "${only_here%%$'\n'*}" | cut -c1-300))"
+            fi
+          done < "$work/compare"
+          while IFS= read -r p; do
+            [ -n "$p" ] || continue
+            fail_add "$p" "the runner's report holds no result line for it, so nothing shows that it ran, and a suite not shown to pass is held against the branch"
+          done <<MISSING
+$missing
+MISSING
+          # With every failure set aside, the pass rests on the suites the report does not name
+          # as failed, so the report has to add up: the runner's exit that of a run with failed
+          # suites, and its total those failures out of every suite listed.
+          if [ -z "$failures" ]; then
+            n_fail="$(grep -c -E '^  FAIL ' "$kept" || true)"
+            total_line="$(grep -E '^[0-9]+ of [0-9]+ SUITES FAILED' "$kept" | tail -n 1)"
+            if [ "$run_rc" -ne 1 ] || [[ "$total_line" != "$n_fail of $k SUITES FAILED"* ]]; then
+              fail_add "the suite runner" "its report does not add up, so the suites it does not name as failed are not shown to have passed (exit $run_rc, and its total reads \"${total_line:-no total at all}\"; a run in which $n_fail of the $k suites listed failed exits 1 and says \"$n_fail of $k SUITES FAILED\")"
+            fi
+          fi
+        fi
+        still="$(cat "$work/deal.still" 2>/dev/null || true)"
+        while IFS=$'\t' read -r s why; do
+          [ -n "$s" ] && notes+="not tested on this Mac: $s: $why"$'\n' && say "Not tested on this Mac: $s: $why"
+        done <<STILL
+$still
+STILL
+      fi
+      # The scripts the workflows run, each by its own exit.
+      j=0
+      while [ "$j" -lt "$i" ]; do
+        j=$((j + 1))
+        d_name="$(cat "$work/direct.$j.name")"; d_pid="$(cat "$work/direct.$j.pid")"
+        while job_running "$d_pid"; do
+          if out_of_time; then stopped="${stopped:+$stopped, and }$d_name"; break; fi
+          "$SLEEP" "$POLL"
+        done
+        job_running "$d_pid" && continue
+        wait "$d_pid"; d_rc=$?; direct_drop "$d_pid"
+        if [ "$d_rc" -ne 0 ]; then
+          { printf '\n==== %s (exit %s) ====\n' "$d_name" "$d_rc"; cat "$work/direct.$j.out"; } >> "$kept" 2>/dev/null
+          fail_add "$d_name" "exit $d_rc: $(tail -n 3 "$work/direct.$j.out" | tr '\n' ' ' | cut -c1-300)"
+        fi
+      done
+    fi
+  fi
+  if [ -n "$stopped" ]; then
+    stop_started
+    fail_add "the opening check" "STOPPED after $(dur "$DEADLINE"), the bound PR_OPENING_CHECK_DEADLINE_SECONDS sets, while waiting on $stopped. Everything it started was stopped, and not one check is counted as passed. If this Mac is busy, run it again"
+  fi
+  if [ -n "$failures" ]; then
+    { printf '%s' "$failures" | sed 's/^/failed	/'; printf 'output\t%s\n' "$kept"; } | write_record failed \
+      || say "The result could not be recorded."
+  else
+    { printf '%s' "$main_red" | sed 's/^/main-red	/'; printf '%s' "$notes" | sed 's/^/note	/'; } | write_record passed \
+      || { fail_add "the record" "the pass could not be written, so the gate cannot read it"; }
+  fi
+  rec_mine=""
+fi
+
+# --- 4. the lessons review of the head ---
+review_state="passed"
+while [ "$review_rc" = 3 ]; do
+  if out_of_time; then review_state="running"; break; fi
+  now_s="$(date +%s)"
+  if [ $(( now_s - ${review_beat:-$t0} )) -ge "$BEAT" ]; then
+    say "STILL RUNNING: the lessons review of $branch at $short."
+    review_beat="$now_s"
+  fi
+  "$SLEEP" "$POLL"
+  review_ask
+done
+review_outcome=""
+case "$review_rc" in
+  0) ;;
+  3) ;;
+  1)
+    review_outcome="$(bash "$REVIEW" outcome --dir "$top" --sha "$head" 2>/dev/null </dev/null | cut -f2)"
+    if [ "$review_outcome" = ok ]; then review_state="findings"
+    elif [ -n "$review_outcome" ] && [ "$review_outcome" != - ]; then review_state="no review"
+    else review_state="unread"; fi ;;
+  *) review_state="unread" ;;
+esac
+
+# --- 5. what it came to ---
+rc=0
+if [ -n "$failures" ]; then
+  rc=1
+  say "FAILED: $branch at $short is not ready to open. $(printf '%s' "$failures" | grep -c . || true) failed: $(printf '%s' "$failures" | cut -f1 | tr '\n' ',' | sed 's/,$//; s/,/, /g'). What each said is in ${kept:-the lines above}. Fix each with a new commit, then run this again: the record is for the exact head."
+fi
+case "$review_state" in
+  passed) ;;
+  findings)
+    rc=1
+    say "FAILED: the lessons review of $branch at $short has findings nobody has read. What the push gate says of this head, the findings and their read key included:"
+    printf '%s\n' "$review_said" ;;
+  running)
+    rc=1
+    say "STOPPED: the lessons review of $branch at $short was still running after $(dur "$DEADLINE"), the bound PR_OPENING_CHECK_DEADLINE_SECONDS sets. It goes on running; the gate at gh pr create asks for it again." ;;
+  "no review")
+    say "The lessons review of $branch at $short did not finish as a review (it is recorded as $review_outcome), which is neither a pass nor findings, so it is not held against the branch here. The merge gate asks for it again." ;;
+  *)
+    rc=1
+    say "FAILED: the lessons review of $branch at $short could not be asked (lib/pr-review.sh exit $review_rc: $(printf '%s' "$review_said" | tr '\n' ' ' | cut -c1-300))." ;;
+esac
+if [ "$rc" -eq 0 ]; then
+  ahead=""
+  pushed="$(git -C "$top" rev-parse --verify -q "refs/remotes/origin/$branch^{commit}" 2>/dev/null)" || pushed=""
+  [ "$pushed" = "$head" ] || ahead=" origin does not have $short as $branch yet, so push it first: the gate opens a pull request only on the commit origin holds."
+  if [ -n "$has_checks" ]; then
+    say "PASSED: $branch at $short holds origin/$base (${base_sha:0:7}), its whole repository checks passed${main_red:+ (with main red, named above)} and its lessons review is done. The pass is recorded for $short alone, and stands for 24 hours while $short still merges cleanly with origin/$base.$ahead"
+  else
+    say "PASSED: $branch at $short holds origin/$base (${base_sha:0:7}) and its lessons review is done. This repository has no whole repository checks, so none was run.$ahead"
+  fi
+fi
+exit "$rc"
