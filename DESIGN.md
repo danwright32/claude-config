@@ -5404,7 +5404,8 @@ lists. How it works is in README, "Pull requests a session left open". The decis
   open pull request of this repository from that branch, never a fork's. A base branch no open
   pull request merges is a question, since the watcher stops on it. Dan's decision on 2026-12-15:
   a base another account opened, a teammate's, is a question however green, and the watcher stops
-  on it rather than wait hours on someone else's merge. A base GitHub has not said conflicts or
+  on it rather than wait hours on someone else's merge. Another account means another login, his
+  own other account included (his decision the same day). A base GitHub has not said conflicts or
   not is asked again with the same patience as the row itself before the stack is called not
   ready. The listing already holds every open pull request, so a list asks GitHub only for the
   default branch; `check`, `offer` and `mine` ask for the base branch's pull requests too, and
