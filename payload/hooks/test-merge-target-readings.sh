@@ -4,10 +4,9 @@
 # and final answers, every page of the workflow runs, what gh said, the pin a merge names), then
 # the push library's reading of a command, in every position the shell has (#1040, #3252).
 #
-# test-merge-target.sh held every check of lib/merge-target.sh until it took 607 s and 606 s in two
-# merge runs on 2026-12-14, over the 600 s cost ceiling run-all-tests.sh holds every suite to
-# (#3575). Its checks are now five suites, each a share dealt by measured cost (claude-config#5172):
-# test-merge-target.sh, -commands, -address, -readings and -documents. Every check is as it was, and
+# One of five suites of lib/merge-target.sh's checks, dealt by measured cost so that each stays well
+# under the 600 s cost ceiling run-all-tests.sh holds every suite to (#3575, claude-config#5172):
+# test-merge-target.sh, -commands, -address, -readings and -documents.
 # lib/merge-target-harness.sh, which every one of them sources, says which holds what.
 
 set -uo pipefail

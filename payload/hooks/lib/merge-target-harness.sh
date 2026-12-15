@@ -3,10 +3,8 @@
 # merge-target-harness.sh: the one world the suites of lib/merge-target.sh run the library in
 # (claude-config#5172).
 #
-# test-merge-target.sh held every check of the library, 5,505 of them, until it took 607 s and then
-# 606 s in two merge runs on 2026-12-14 (a load near 100), over the 600 s cost ceiling
-# run-all-tests.sh holds every suite to (#3575). Its checks are in five suites now, each a share of
-# them dealt by measured cost, the largest about a quarter of the whole on 2026-12-15:
+# The library's checks are dealt across five suites by measured cost, so that each stays well under
+# the 600 s cost ceiling run-all-tests.sh holds every suite to (#3575), with room for a loaded Mac:
 #   test-merge-target.sh           the shared table of API merge routes, where gh stands among a
 #                                  command's words (#4873), and the retried reads and the refused
 #                                  sign in record (#1615, #1626, #1670)
@@ -22,11 +20,11 @@
 # copy of it.
 #
 # Sourced, never run, after the suite has armed its own deadline (lib/suite-deadline.sh) and set
-# HOOK_DIR to the hooks folder, which the suite's own text reads. Sourcing it loads lib/hang-wait.sh and lib/fifo-gate.sh, gives the
-# record of refused sign ins (claude-config#1626) a folder of the suite's own, so the refusals a
-# suite fakes are never counted as this Mac's, and loads lib/merge-target.sh. It then sets MERGE,
-# the pass and fail counters with pass, fail and eq, mt_harness_no_gh and mt_harness_result. What it
-# sets was the opening of test-merge-target.sh, moved here unchanged.
+# HOOK_DIR to the hooks folder, which the suite's own text reads. Sourcing it loads
+# lib/hang-wait.sh and lib/fifo-gate.sh, gives the record of refused sign ins (claude-config#1626) a
+# folder of the suite's own, so the refusals a suite fakes are never counted as this Mac's, and
+# loads lib/merge-target.sh. It then sets MERGE, the pass and fail counters with pass, fail and eq,
+# mt_harness_no_gh and mt_harness_result.
 #
 # USE, in a suite:
 #
