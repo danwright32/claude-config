@@ -6035,17 +6035,32 @@ choices inside it, and why:
   runner prints a result under the suite's file name, so a failure is matched to a suite only
   where one listed suite has that name. No two of the 526 suites under `payload/hooks`, `tests`
   and `tools` shared a name on 2026-12-14, and where two come to, the failure is held and says
-  why.
+  why. A second review showed the last gap: with one failure set aside, nothing asked what the
+  report said of the other suites, so a suite the runner left out of its report passed with it.
+  A pass now needs a result line for every suite listed, and with a failure set aside the
+  runner's exit and its total have to match its own lines.
+- **A pass is for one base.** The verdict judged the base the run recorded, so a pass made against
+  main stood for a pull request opened on another branch. The gate now hands the verdict the base
+  `gh pr create --base` names, with none named the verdict takes origin's default branch, and a
+  run against another base runs the checks again in place of renewing the pass.
 - **Two runs of one head cannot both start.** The first build read that no run was going, asked
   the lessons review, and only then wrote that it was running, so two runs started together both
-  ran and shared one output file. The read and the write are now one step under a lock (a folder
-  only one run can make), and each run writes its output to a file of its own.
-- **A killed run is cleaned up by whoever reads its record next.** A run killed outright cannot
-  stop what it started, and its runner and clones were left. The record now names the clones'
+  ran and shared one output file. The read and the write are now one step under a lock, and each
+  run writes its output to a file of its own. The lock was first a folder taken over at two
+  minutes old, where two waiters could each remove it and the second remove the lock the first had
+  just made. It is now `lib/pid-lock.sh`'s, the one the push gate and claude-sync use: a file
+  naming its holder, taken over only once that holder has gone and by one waiter at a time.
+- **A killed run is cleaned up by whoever reads its record next, once.** A run killed outright
+  cannot stop what it started, and its runner and clones were left. The record names the clones'
   folder and each process group, and the verdict and the next run stop those groups and remove
-  the folder. A group is stopped only by its recorded id while its first process still began when
-  the record says, or is gone with others of the group left, never by matching command text
-  (L1011): a process id is handed out again only once its group is empty.
+  the folder, never by matching command text (L1011). The record is then written again as stopped
+  with no group in it. Left saying running, it had every later reader test the same numbers for
+  two weeks, long after the system could have handed them to something else. For the same
+  reason a group with no first process left, which only its number names, is stopped only while
+  the run that named it began no longer ago than a run's deadline and ten minutes (a setting, not
+  measured), and group 0, group 1 and the reader's own group are never signaled. The suite reads
+  which groups would be signaled through a stand in that sends nothing, so the row for group 1
+  can fail without signaling every process of the user.
 - **Only where the checks exist.** A repository without the runner and the push gate in its
   checkout is asked for nothing, so no other project's opening changed.
 

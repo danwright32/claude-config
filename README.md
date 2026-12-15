@@ -6179,16 +6179,21 @@ renews its pass. A record two weeks old is removed by a later run, with the runn
 for it, which is the age the lessons review's own files are removed at; its head then reads as
 never checked.
 
-**Two runs of one head, and a run that is killed.** A run takes a lock on its head's record (a
-folder only one run can make) from reading the record to writing that it is running, so two runs
-started together cannot both read that none is going: the second starts nothing. A lock two
-minutes old was left by a run that died holding it and is taken over (a setting, not measured). A
-run killed outright can stop nothing it started. While it runs, its record names the folder its
-clones are in and the process group of everything it started, and the gate's reading of that
-record, and the next run in the repository on whatever head, stop those groups and remove the
-clones. A group is stopped only while its first process is the one recorded, by when it began, or
-is gone with others of the group still there. A run killed in the moment between starting a group
-and recording it leaves that one group running.
+**Two runs of one head, and a run that is killed.** A run takes a lock on its head's record from
+reading the record to writing that it is running, so two runs started together cannot both read
+that none is going: the second starts nothing. The lock is `lib/pid-lock.sh`'s, a file naming its
+holder. It is taken over only once that holder has gone, whatever its age, and by one waiter at a
+time, so a lock another run has just taken is never removed. A run killed outright can stop
+nothing it started. While it runs, its record names the folder its clones are in and the process
+group of everything it started. The gate's reading of that record, and the next run in the
+repository on whatever head, stop those groups, remove the clones, and write the record again as
+stopped with no process or group in it, so no later reader tests numbers the system has since
+handed to something else. A group is stopped only while its first process is the one recorded, by
+when it began. A group whose first process is gone is known by its number alone, so it is stopped
+only while the run that named it began no longer ago than a run's deadline and ten minutes (a
+setting, not measured). Group 0, group 1 and the group the reader itself is in are never signaled.
+A run killed in the moment between starting a group and recording it leaves that one group
+running.
 
 `review-before-pr-gate.sh` asks that record first (`verdict`), before either review, and only in a
 repository that has whole repository checks: one whose checkout holds
@@ -6208,7 +6213,11 @@ measured), and only while its head still merges cleanly with origin's base as th
 fetched it, which `git merge-tree` answers inside the hook's time and without writing into the
 repository. The head is not asked to hold the base's newest commit: the base moves too often for a
 pass to outlive that. A run on a head that already holds a pass and the base just fetched renews
-it for another 24 hours. The pull request opens on what origin holds, so the gate also compares
+it for another 24 hours. A pass stamped later than the clock reads now has no age to go by and is
+not one. A pass is for the base it was made against: the gate asks the verdict for the base
+`gh pr create --base` names, and with none named the verdict judges against origin's default
+branch, so a pass made against another base is refused, and the refusal names the command with
+that base. The pull request opens on what origin holds, so the gate also compares
 origin's copy of the branch, as last fetched and with no network call of its own, with the commit
 that passed: where origin has no such branch or holds another commit, it refuses, names both
 commits and says which push to make.
@@ -6234,8 +6243,12 @@ three is held. The pass is then recorded with the suite's path, and the gate say
 crashed, printed no result line, was stopped at its wall clock or could not be measured is held
 against the branch whatever the base does. The runner names a result by the suite's file name, so
 a failure is matched to a suite only where one suite the push gate lists has that name; where two
-share it, the failure is held. This is the answer the issue recommended to its open question; the
-other was to hold every pull request until main is green.
+share it, the failure is held. A failure set aside leaves the pass resting on the suites the
+report does not name as failed. So every suite listed must have a result line of its own in the
+runner's report, and one left out is held. With nothing else held, the runner must also have
+exited as a run with failed suites does and given a total of those failures out of every suite
+listed. This is the answer the issue recommended to its open question; the other was to hold every
+pull request until main is green.
 
 What it does not do. It does not make the push gate lighter: the push that follows runs the gate's
 own scanners again, which is the same suites twice, and nothing here shares a pass between the two

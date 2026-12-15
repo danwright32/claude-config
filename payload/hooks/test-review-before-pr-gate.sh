@@ -2672,6 +2672,15 @@ fire "$OCR" "$OC_CREATE"
 check_eq "a head that passed its opening check, origin holding it and its lessons review clean, opens" "0" "$rc"
 check "and main being red is said as it opens, by name" "MAIN IS RED: tests/test-alpha.sh fails on origin/main itself too" "$out"
 
+# The same pass, origin holding the head, for a pull request that names another base.
+reset_state; new_tx
+oc_record "$(oc_pass)"
+fire "$OCR" 'gh pr create --base release --title "Gadget fix" --body-file body.md'
+check_eq "a pass made against main, for a pull request that names another base, is refused" "2" "$rc"
+check "as a check not passed, naming the base the pass was made against" "CHECK NOT PASSED: The opening check passed on $OC_SHORT against origin/main" "$err"
+check "and the command that runs the check against the base named" "--base release" "$err"
+check_eq "and no lessons review was started for it" "0" "$(calls)"
+
 NOCHECK="$WORKDIR/hooks-nocheck"; mkdir -p "$NOCHECK"
 cp "$GATE" "$NOCHECK/"; cp -R "$DIR/lib" "$NOCHECK/lib"; rm -f "$NOCHECK/lib/pr-opening-check.sh"
 reset_state; new_tx

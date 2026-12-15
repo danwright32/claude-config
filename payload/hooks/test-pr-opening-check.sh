@@ -83,14 +83,17 @@ t0=$SECONDS
 [ -z "${RUNNER_ROOT_LOG:-}" ] || printf '%s\n' "$root" >> "$RUNNER_ROOT_LOG"
 total="$(awk -F'\t' -v p="$HOOK_TESTS_PART" '$1 == p' "$HOOK_TESTS_DEALT" | grep -c . || true)"
 echo "run-all-tests: part $HOOK_TESTS_PART of ${HOOK_TESTS_PARTS:-1}: $total suite(s), as dealt in $HOOK_TESTS_DEALT"
-ran=0; failed=0; unmeasured=0; table=""; guessed=""
+ran=0; failed=0; unmeasured=0; table=""; guessed=""; failed_names=""
 # The runner's word for a suite it could not measure, kept out of the print below: a suite's source
 # is read for a print that begins with it, which is how a suite says a part of itself was not
 # measured, and this is the runner's table, which says it of a whole suite.
 not_measured="UNMEASURED"
 while IFS=$'\t' read -r part s; do
   [ "$part" = "$HOOK_TESTS_PART" ] || continue
-  ran=$((ran + 1)); name="$(basename "$s")"
+  name="$(basename "$s")"
+  # A runner whose report is short: a suite runner-leaves-out names is neither run nor counted.
+  if [ -f "$root/runner-leaves-out" ] && grep -qxF "$name" "$root/runner-leaves-out"; then continue; fi
+  ran=$((ran + 1))
   out="$(bash "$root/$s" 2>&1)"; rc=$?
   sum="$(printf '%s\n' "$out" | sed -n 's/^SUITE-RESULT passed=\([0-9]*\) failed=\([0-9]*\)$/\1 passed, \2 failed/p')"
   stop="$(printf '%s\n' "$out" | sed -n 's/^SUITE-DEADLINE-UNMEASURED //p')"
@@ -100,7 +103,7 @@ while IFS=$'\t' read -r part s; do
   elif [ "$rc" -eq 0 ]; then
     table+="$(printf '  ok    %-38s %-26s (1s)' "$name" "$sum")"$'\n'
   else
-    failed=$((failed + 1))
+    failed=$((failed + 1)); failed_names="$failed_names $name"
     [ -n "$sum" ] || { sum="(no result line, and no tally could be read)"; guessed="$guessed $name"; }
     table+="$(printf '  FAIL  %-38s %-26s (1s)' "$name" "$sum")"$'\n'
     table+="          load average 1.00 on 12 cores"$'\n'
@@ -114,7 +117,10 @@ while IFS=$'\t' read -r part s; do
 done < "$HOOK_TESTS_DEALT"
 printf '%s' "$table"
 [ -z "$guessed" ] || { echo "NO RESULT LINE from:$guessed"; echo "  Their scores were guessed from their prose."; }
-[ "$failed" -eq 0 ] || { echo "$failed OF $ran SUITES FAILED"; exit 1; }
+# Its total and its exit, as the runner gives them, or as runner-says-ran and runner-exits say for
+# a runner whose total or exit disagrees with its report.
+said_ran="$(cat "$root/runner-says-ran" 2>/dev/null || echo "$ran")"
+[ "$failed" -eq 0 ] || { echo "$failed of $said_ran SUITES FAILED:$failed_names"; exit "$(cat "$root/runner-exits" 2>/dev/null || echo 1)"; }
 [ "$unmeasured" -eq 0 ] || { echo "$unmeasured of $ran suite(s) UNMEASURED, so this run did not measure everything it judges"; exit 1; }
 echo "ALL $ran SUITES PASSED"
 EOS
@@ -333,6 +339,36 @@ check_eq "a run then, on a head that still holds its base, exits 0" "0" "$RC"
 check "running no suite again" "already passed on" "$OUT"
 VOUT="$(PR_OPENING_CHECK_NOW=$(( t_pass + 26 * 3600 )) bash "$CHECK" verdict --dir "$REPO" --sha "$(G rev-parse HEAD)" 2>&1)"; VRC=$?
 check_eq "and the pass stands for a day from that run" "0" "$VRC"
+mk future
+OUT="$(PR_OPENING_CHECK_NOW=4102444800 bash "$CHECK" --dir "$REPO" 2>&1)"; RC=$?
+check_eq "a run whose clock reads a time yet to come exits 0" "0" "$RC"
+verdict
+check_eq "and a pass stamped later than now is not one" "6" "$VRC"
+check "said as that" "later than this Mac's clock reads now" "$VOUT"
+check "naming the command to run again" "lib/pr-opening-check.sh --dir" "$VOUT"
+
+# ---------------------------------------------------------------------------
+echo "a pass is for the base it was made against, and the verdict is asked for the pull request's"
+mk based
+git -C "$ORIGIN" branch release main 2>/dev/null; G fetch -q origin 2>/dev/null
+run
+b_head="$(G rev-parse HEAD)"
+vb(){ VOUT="$(bash "$CHECK" verdict --dir "$REPO" --sha "$b_head" "$@" 2>&1)"; VRC=$?; }
+vb --base main
+check_eq "asked for the base the run was made against, the verdict is a pass" "0" "$VRC"
+vb
+check_eq "asked for no base, it is judged against origin's default, which is that base" "0" "$VRC"
+vb --base release
+check_eq "asked for another base, it is not a pass" "6" "$VRC"
+check "naming the base the pass was made against" "against origin/main" "$VOUT"
+check "and the command that runs the check against the one asked for" "--base release" "$VOUT"
+run --base release
+check_eq "a run against the other base exits 0" "0" "$RC"
+check "and runs the checks again, never renewing a pass made against another base" "All 2 whole repository suites passed" "$OUT"
+vb --base release
+check_eq "the verdict for that base is then a pass" "0" "$VRC"
+vb
+check_eq "and for origin's default it no longer is" "6" "$VRC"
 
 # ---------------------------------------------------------------------------
 echo "the clone the checks run in is spelled as a checkout is, whatever the temp folder is called"
@@ -492,6 +528,40 @@ check "naming one path" "tests/test-alpha.sh" "$OUT"
 check "and the other" "tools/test-alpha.sh" "$OUT"
 check_not "main is not called red for it" "MAIN IS RED" "$OUT"
 
+echo "a failure set aside as main being red leaves every other suite listed to have reported"
+mk dropped
+main_moves tests/test-alpha.sh.fails "1"
+printf '2\n' > "$REPO/tests/test-beta.sh.fails"; printf 'test-beta.sh\n' > "$REPO/runner-leaves-out"
+G add -A; G commit -q -m "beta fails, and the runner leaves it out of its report"
+run
+check_eq "the check exits 1" "1" "$RC"
+check "the suite the report leaves out is held, by its path" "FAILED: tests/test-beta.sh:" "$OUT"
+check "saying the runner's report holds no result line for it" "holds no result line for it" "$OUT"
+check_not "and nothing is said as passed" "PASSED:" "$OUT"
+verdict
+check_eq "the verdict is a failure" "1" "$VRC"
+
+echo "nor does a pass stand where the runner's total is not the count of the suites listed"
+mk total
+main_moves tests/test-alpha.sh.fails "1"
+printf '1\n' > "$REPO/runner-says-ran"; G add -A; G commit -q -m "the runner totals one suite of two"
+run
+check_eq "the check exits 1" "1" "$RC"
+check "it names the runner" "FAILED: the suite runner: its report does not add up" "$OUT"
+check "quoting the total it gave" "1 of 1 SUITES FAILED" "$OUT"
+check_not "and nothing is said as passed" "PASSED:" "$OUT"
+
+echo "nor where the runner's exit is not that of a run with failed suites"
+mk exits
+main_moves tests/test-alpha.sh.fails "1"
+printf '137\n' > "$REPO/runner-exits"; G add -A; G commit -q -m "the runner exits as one killed"
+run
+check_eq "the check exits 1" "1" "$RC"
+check "it names the runner" "FAILED: the suite runner: its report does not add up" "$OUT"
+check "and its exit" "exit 137" "$OUT"
+verdict
+check_eq "the verdict is a failure" "1" "$VRC"
+
 # ---------------------------------------------------------------------------
 echo "a script a pull request workflow runs fails the check by name"
 mk direct
@@ -562,21 +632,24 @@ wait "$twice_pid"; twice_rc=$?
 unset REVIEW_HOLD
 check_eq "the first run passes" "0" "$twice_rc"
 
-echo "a run waits for the lock another run holds on the head's record, and takes one a dead run left"
+echo "a run waits for the lock another run holds on the head's record, and takes over only one whose holder has gone"
 lock_dir="$(find "$W/state" -type f -name "$(G rev-parse HEAD)" 2>/dev/null)"; lock_dir="${lock_dir%%$'\n'*}"; lock_dir="${lock_dir%/*}"
 printf 'next\n' >> "$REPO/notes.txt"; G commit -q -am "next"
 if [ -n "$lock_dir" ]; then
   lock="$lock_dir/$(G rev-parse HEAD).lock"
-  mkdir "$lock"
-  OUT="$(PR_OPENING_CHECK_LOCK_TRIES=3 bash "$CHECK" --dir "$REPO" 2>&1)"; RC=$?
-  check_eq "with the lock held, the run exits 2" "2" "$RC"
+  # Held by a process that is running, this suite, and ten minutes old (in days): its age is no
+  # reason to take it from a holder that is still there.
+  printf '%s\n' "$$" > "$lock"; aged "$lock" "0.007"
+  OUT="$(PR_OPENING_CHECK_LOCK_SECONDS=2 bash "$CHECK" --dir "$REPO" 2>&1)"; RC=$?
+  check_eq "with the lock held by a process still running, however long ago it took it, the run exits 2" "2" "$RC"
   check "saying another run holds it" "holds the lock on its record" "$OUT"
   check_not "and it ran nothing" "STARTED" "$OUT"
-  # Ten minutes old, in days: only a run that died between reading the record and writing it leaves one.
-  aged "$lock" "0.007"
-  run
-  check_eq "a lock left ten minutes ago is taken, and the run passes" "0" "$RC"
-  if [ ! -d "$lock" ]; then ok; else bad "the lock was still held after the run ended"; fi
+  check_eq "the lock is left as its holder made it" "$$" "$(cat "$lock" 2>/dev/null)"
+  # Left by a process that has gone: only a run that died between reading the record and writing it leaves one.
+  printf '99999999\n' > "$lock"
+  OUT="$(PR_OPENING_CHECK_LOCK_SECONDS=5 bash "$CHECK" --dir "$REPO" 2>&1)"; RC=$?
+  check_eq "a lock whose holder has gone is taken over, and the run passes" "0" "$RC"
+  if [ ! -e "$lock" ]; then ok; else bad "the lock was still there after the run ended"; fi
 else
   bad "the folder the head's record is kept in was not found under the state folder, so the lock was not tested"
 fi
@@ -621,6 +694,12 @@ check_eq "the verdict is stopped without finishing" "5" "$VRC"
 check "and says to run it again" "stopped without finishing" "$VOUT"
 if pgrep -f "$W/t-killed/" >/dev/null 2>&1; then bad "the runner the killed run left was still running after the verdict read its record"; else ok; fi
 check_eq "and the clone it ran in is removed" "" "$(find "$W/t-killed" -mindepth 1 -maxdepth 1 2>/dev/null)"
+killed_rec="$(find "$W/state" -type f -name "$(G rev-parse HEAD)" 2>/dev/null)"; killed_rec="${killed_rec%%$'\n'*}"
+check_eq "the record no longer says the run is going" $'state\tstopped' "$(sed -n 1p "$killed_rec" 2>/dev/null)"
+check_eq "nor names a process group for a later reader to look for again" "0" "$(grep -c $'^group\t' "$killed_rec" 2>/dev/null || true)"
+verdict
+check_eq "a later verdict still says it stopped without finishing" "5" "$VRC"
+check "in the same words" "stopped without finishing" "$VOUT"
 
 echo "and the next run of the branch stops what a killed run left, on whatever head that was"
 mk killed2
@@ -630,6 +709,7 @@ killed_pid=$!
 hang_wait 'grep -q "STILL RUNNING: the whole repository suites.* 1 of 2 finished" "$W/killed2.out" 2>/dev/null' || bad "the run never said it was still running with one suite finished: $(tail -n 3 "$W/killed2.out" | sed '2,$s/^/  /')"
 kill -KILL "$killed_pid" 2>/dev/null; wait "$killed_pid" 2>/dev/null
 if pgrep -f "$W/t-killed2/" >/dev/null 2>&1; then ok; else bad "the killed run left no runner going, so nothing was there for the next run to stop"; fi
+killed2_head="$(G rev-parse HEAD)"
 printf 'a fix\n' >> "$REPO/notes.txt"; G commit -q -am "a fix"
 rm -f "$RUNNER_HOLD"
 OUT="$(TMPDIR="$W/t-next" bash "$CHECK" --dir "$REPO" 2>&1)"; RC=$?
@@ -638,6 +718,62 @@ if pgrep -f "$W/t-killed2/" >/dev/null 2>&1; then bad "the runner the killed run
 check_eq "and the clone the killed run left is removed" "" "$(find "$W/t-killed2" -mindepth 1 -maxdepth 1 2>/dev/null)"
 check "it says what it stopped" "stopped what an earlier run of this repository left running" "$OUT"
 rm -f "$W/hold2"
+killed2_rec="$(find "$W/state" -type f -name "$killed2_head" 2>/dev/null)"; killed2_rec="${killed2_rec%%$'\n'*}"
+check_eq "and the killed run's record no longer says it is going, so no later run looks for its groups" $'state\tstopped' "$(sed -n 1p "$killed2_rec" 2>/dev/null)"
+
+echo "what a killed run left is stopped by the group its record names, and never group 0, group 1 or the reader's own"
+# Every signal here goes to a stand in that writes it down and sends nothing, so a version that
+# would signal the wrong group fails these rows without doing it. Its looks (kill -0) are real.
+mk groups
+g_head="$(G rev-parse HEAD)"
+g_key="$(bash -c '. "$1"; ar_repo_key "$2"' _ "$DIR/lib/ai-review-common.sh" "$REPO")"
+printf '#!/usr/bin/env bash\nif [ "$1" = "-0" ]; then kill "$@" 2>/dev/null; exit $?; fi\nprintf "%%s\\n" "$*" >> "$KILL_LOG"\n' > "$W/bin/kill-log"; chmod +x "$W/bin/kill-log"
+export KILL_LOG="$W/kill.log"
+began(){ local b; b="$(ps -o lstart= -p "$1" 2>/dev/null | tr -s ' ')"; printf '%s' "${b# }"; }
+# A record of a run that has gone, signed as the command signs one. $1 = when that run started;
+# the group lines come on stdin.
+left(){
+  { printf 'state\trunning\nbranch\tfeat/x\nbase\tmain\t%s\nstarted\t%s\nended\t%s\npid\t99999999\tMon Jan  1 00:00:00 2001\n' "$(G rev-parse origin/main)" "$1" "$1"; cat; } \
+    | bash -c '. "$1"; ar_opening_pass_record "$2" "$3"' _ "$DIR/lib/ai-review-common.sh" "$g_key" "$g_head" \
+    || bad "the fixture's record could not be written through the library's recorder"
+}
+g_verdict(){ : > "$KILL_LOG"; VOUT="$(PR_OPENING_CHECK_KILL="$W/bin/kill-log" PR_OPENING_CHECK_SLEEP=true bash "$CHECK" verdict --dir "$REPO" --sha "$g_head" 2>&1)"; VRC=$?; }
+signaled(){ grep -c -x -E -- "-(TERM|KILL) -- -$1" "$KILL_LOG" 2>/dev/null || true; }
+own_group="$(ps -o pgid= -p "$$" 2>/dev/null | tr -d ' ')"
+if [ -n "$own_group" ]; then ok; else bad "ps did not say which process group this suite is in, so the row on the reader's own group was not measured"; fi
+# A group of this suite's own making whose first process is alive: one a record may name.
+perl -e 'setpgrp(0, 0); exec @ARGV or exit 127' /bin/sleep 300 &
+ctl=$!
+hang_wait '[ "$(ps -o pgid= -p "$ctl" 2>/dev/null | tr -d " ")" = "$ctl" ]' || bad "the fixture's process never became the first of a group of its own"
+# And one whose first process has gone, leaving a member behind.
+perl -e 'setpgrp(0, 0); if (fork()) { exit 0 } exec @ARGV or exit 127' /bin/sleep 300 &
+orphan=$!
+wait "$orphan" 2>/dev/null
+hang_wait '! kill -0 "$orphan" 2>/dev/null && kill -0 -- "-$orphan" 2>/dev/null' || bad "the fixture's group never lost its first process while keeping a member"
+printf 'group\t0\t%s\ngroup\t1\t%s\ngroup\t01\t%s\ngroup\t%s\t%s\ngroup\t%s\t%s\n' "$(began 0)" "$(began 1)" "$(began 1)" "$own_group" "$(began "$own_group")" "$ctl" "$(began "$ctl")" | left "$(date +%s)"
+g_verdict
+check_eq "the verdict is stopped without finishing" "5" "$VRC"
+if [ "$(signaled "$ctl")" -ge 1 ]; then ok; else bad "the group the record named, its first process alive and begun when the record says, was not signaled: $(tr '\n' ';' < "$KILL_LOG")"; fi
+check_eq "group 0 is never signaled" "0" "$(signaled 0)"
+check_eq "nor group 1, which is every process the user may signal" "0" "$(signaled 1)"
+check_eq "nor a group written any way but as its number" "0" "$(signaled 01)"
+check_eq "nor the group the reader itself is in" "0" "$(signaled "$own_group")"
+printf 'group\t%s\tMon Jan  1 00:00:00 2001\n' "$orphan" | left "$(date +%s)"
+g_verdict
+if [ "$(signaled "$orphan")" -ge 1 ]; then ok; else bad "a group whose first process has gone was not signaled though the run that named it began a moment ago: $(tr '\n' ';' < "$KILL_LOG")"; fi
+# Older than a run's own deadline and ten minutes more, read from the command.
+g_deadline="$(sed -n 's/^DEADLINE="\$(num_or "\${PR_OPENING_CHECK_DEADLINE_SECONDS:-}" \([0-9][0-9]*\))"$/\1/p' "$CHECK")"
+if [ -n "$g_deadline" ]; then ok; else bad "the command's deadline could not be read from it, so the age below is a guess"; fi
+printf 'group\t%s\tMon Jan  1 00:00:00 2001\n' "$orphan" | left "$(( $(date +%s) - ${g_deadline:-1800} - 660 ))"
+g_verdict
+check_eq "a group with no first process is left alone once the run that named it is older than any run lasts" "0" "$(signaled "$orphan")"
+check_eq "and the verdict is still stopped without finishing" "5" "$VRC"
+printf 'group\t%s\tMon Jan  1 00:00:00 2001\n' "$orphan" | left "$(( $(date +%s) + 86400 ))"
+g_verdict
+check_eq "nor is one signaled for a record stamped later than now" "0" "$(signaled "$orphan")"
+kill -KILL -- "-$ctl" "-$orphan" 2>/dev/null
+wait "$ctl" 2>/dev/null
+unset KILL_LOG
 
 echo "a run ended by a signal says so as its last line, stops what it started and records no pass"
 mk signaled

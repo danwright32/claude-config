@@ -4,7 +4,7 @@
 # run on that head what would otherwise be found after it opened (claude-config#5136).
 #
 #   bash ~/.claude/hooks/lib/pr-opening-check.sh [--dir <folder standing on the branch>] [--base <branch>]
-#   bash ~/.claude/hooks/lib/pr-opening-check.sh verdict --dir <checkout> --sha <commit> [--from <folder>]
+#   bash ~/.claude/hooks/lib/pr-opening-check.sh verdict --dir <checkout> --sha <commit> [--from <folder>] [--base <branch>]
 #
 # Run it from the folder standing on the branch, or name that folder with --dir, in the background:
 # a round takes minutes, longer than one Bash call may run. review-before-pr-gate.sh refuses a
@@ -48,6 +48,10 @@
 # measured is held against the branch whatever the base does: nothing says what it would have
 # found. The runner names a result by the suite's file name, so a failure is matched to a suite
 # only where one suite the push gate lists has that name; where two share it, it is held.
+# A failure set aside leaves the pass resting on the suites the report does not name as failed,
+# so every suite listed must have a result line of its own in the report (one left out is held),
+# and with nothing else held the runner must have exited as a run with failed suites does and
+# given a total of those failures out of every suite listed.
 #
 # NEEDED. A repository has whole repository checks when its checkout holds the push gate's own
 # marker, payload/hooks/run-all-tests.sh, beside payload/hooks/scanners-before-push.sh. Anywhere
@@ -57,14 +61,20 @@
 # THE RECORD is written and read through lib/ai-review-common.sh, signed under the secret the
 # lessons review keeps, so a file written by hand is never read as a pass; `verdict` says so when
 # it finds one. A run takes a lock on its head's record from reading it to writing that it is
-# running, so two runs started together cannot both find nothing running. While it runs, the record
-# names the folder its clones are in and the process group of everything it started.
+# running, so two runs started together cannot both find nothing running. The lock is
+# lib/pid-lock.sh's, a file naming its holder: it is taken over only once that holder has gone,
+# whatever its age, and by one waiter at a time. While a run goes, the record names the folder its
+# clones are in and the process group of everything it started.
 #
 # HOW LONG A PASS STANDS. `verdict` answers passed while the pass is under 24 hours old and the
 # head still merges cleanly with origin's base as this Mac last fetched it (git merge-tree, which
 # writes nothing into the repository here). It does not ask that the head hold the base's newest
 # commit: the base moves too often for a pass to outlive that. A run on a head that already holds
 # a pass, and still holds the base it has just fetched, runs no suite again and renews the pass.
+# A pass is for the base it was made against: `verdict --base <branch>` is asked for the base the
+# pull request names, and with none named judges against origin's default branch, so a pass made
+# against another base is not one, and a run against another base runs the checks again. A pass
+# stamped later than the clock reads now has no age to go by and is not one.
 #
 # WHAT IT SAYS WHILE IT RUNS, each line beginning with how long it has run:
 #   STARTED         once, naming the branch, the head and what will run
@@ -76,19 +86,24 @@
 #                   or it was ended by a signal it could answer: the same, as its last line
 # A run killed outright can stop nothing. Its record still says running, under a process that is
 # gone: `verdict` reads that as stopped without finishing, never as running, and it and the next
-# run in the repository stop the process groups that record names and remove its clones. A group
-# is stopped only while its first process is the one recorded, by when it began, or is gone with
-# others of the group left, since a process id is handed out again only once its group is empty.
-# A run killed in the moment between starting a group and recording it leaves that one group.
+# run in the repository stop the process groups that record names, remove its clones, and write
+# the record again as stopped with no process or group in it, under the head's lock, so nobody
+# tests those numbers again after the system has handed them to something else. A group is stopped
+# only while its first process is the one recorded, by when it began. One whose first process is
+# gone with others left is known by its number alone, so it is stopped only while the run that
+# named it began no longer ago than a run's own deadline and ten minutes; past that it is left.
+# Group 0, group 1 and the group the reader itself is in are never signaled. A run killed in the
+# moment between starting a group and recording it leaves that one group.
 #
 # EXIT: 0 passed, the lessons review included. 1 a check failed or the review has findings.
 # 2 it could not run (no branch, uncommitted changes, no fetch, a conflict, the lock held).
 # 3 another run of the same head is going. `verdict` exits 0 passed, 1 failed, 3 running, 4 never
-# run, 5 stopped without finishing, 6 passed but the pass no longer stands, 7 a record is there
-# that this command did not write, 10 not needed here, 2 the record could not be read.
+# run, 5 stopped without finishing, 6 passed but the pass no longer stands or is for another base,
+# 7 a record is there that this command did not write, 10 not needed here, 2 the record could not
+# be read.
 #
-# The deadline, the beat, the poll, the 24 hours and the lock's two minutes are settings, not
-# measurements. A record is kept RECORD_KEEP_DAYS and removed by a later run. That is the age
+# The deadline, the beat, the poll, the 24 hours, the wait for a lock and the ten minutes are
+# settings, not measurements. A record is kept RECORD_KEEP_DAYS and removed by a later run. That is the age
 # lib/ai-review-common.sh removes the lessons review's own files at: the gate reads the two
 # together for one head, so a pass that left first would send a head back for a check while its
 # review still stood.
@@ -104,17 +119,26 @@ BEAT="$(num_or "${PR_OPENING_CHECK_BEAT_SECONDS:-}" 30)"
 POLL="$(num_or "${PR_OPENING_CHECK_POLL_SECONDS:-}" 2)"
 RECORD_KEEP_DAYS=14
 PASS_STANDS_SECONDS=86400
-# Looks at a held lock, a second apart. A lock is held for one read and one write of the record.
-LOCK_TRIES=150
+# How long a run waits for a held lock. A lock is held for one read and one write of the record,
+# and for stopping what a killed run left.
+LOCK_SECONDS=150
+# A process group with no first process left is known only by its number, which the system hands
+# out again. So one is stopped only while the run that named it began no longer ago than a run
+# lasts, and ten minutes.
+LEADERLESS_SECONDS=$(( DEADLINE + 600 ))
 # For a suite only, under the hooks' test marker: a sleep that returns at once, the lessons review
-# asked of a stand in, fewer looks at a held lock, and the time a record is stamped and aged by.
+# asked of a stand in, fewer looks at a held lock, the time a record is stamped and aged by, and
+# a stand in for the signals sent to what a killed run left, so a suite can read which groups
+# would be signaled without one being sent.
 SLEEP=sleep
+KILL=kill
 REVIEW="$LIB_DIR/pr-review.sh"
 now(){ date +%s; }
 if [ "${HOOK_TESTS_RUNNING:-}" = 1 ]; then
   SLEEP="${PR_OPENING_CHECK_SLEEP:-sleep}"
+  KILL="${PR_OPENING_CHECK_KILL:-kill}"
   REVIEW="${PR_OPENING_CHECK_REVIEW:-$REVIEW}"
-  LOCK_TRIES="$(num_or "${PR_OPENING_CHECK_LOCK_TRIES:-}" "$LOCK_TRIES")"
+  LOCK_SECONDS="$(num_or "${PR_OPENING_CHECK_LOCK_SECONDS:-}" "$LOCK_SECONDS")"
   case "${PR_OPENING_CHECK_NOW:-}" in ''|*[!0-9]*) ;; *) now(){ printf '%s' "$PR_OPENING_CHECK_NOW"; } ;; esac
 fi
 
@@ -153,6 +177,14 @@ if ! declare -F whole_above_zero >/dev/null; then
   printf '%s: lib/whole-number.sh is missing beside it, so a process group a record names could not be read as a number. Reinstall the hooks with claude-sync pull.\n' "$SELF" >&2
   exit 2
 fi
+# shellcheck source=pid-lock.sh
+. "$LIB_DIR/pid-lock.sh" 2>/dev/null || true
+if ! declare -F take_pid_lock pid_lock_unread_sentence pid_lock_remove_words >/dev/null; then
+  printf '%s: lib/pid-lock.sh is missing beside it, so the lock on a record could not be taken. Reinstall the hooks with claude-sync pull.\n' "$SELF" >&2
+  exit 2
+fi
+# The process group this reader is in, which it never signals.
+own_group="$(ps -o pgid= -p "$$" 2>/dev/null | tr -d ' ')"
 
 needed(){   # $1 = a checkout -> 0 when it has whole repository checks
   [ -f "$1/payload/hooks/run-all-tests.sh" ] && [ -f "$1/payload/hooks/scanners-before-push.sh" ]
@@ -178,42 +210,48 @@ alive(){   # of the loaded record
   now_began="$(ps -o lstart= -p "$pid" 2>/dev/null | tr -s ' ')"
   [ -n "$began" ] && [ "${now_began# }" = "$began" ]
 }
-group_ours(){   # $1 = a process group, $2 = when its first process began, as recorded
+group_ours(){   # $1 = a process group, $2 = when its first process began, as recorded, $3 = seconds since its run started
   local began g
   # Signaling group 1 reaches every process this user may signal, and no run records it. A group
   # written any way but as the number itself is not one this command recorded.
   g="$(whole_above_zero "$1")" || return 1
   [ "$g" = "$1" ] && [ "$g" -gt 1 ] || return 1
-  if kill -0 "$1" 2>/dev/null; then
+  # Never the group this reader is in, and no group at all where that could not be read.
+  [ -n "$own_group" ] && [ "$g" != "$own_group" ] || return 1
+  if "$KILL" -0 "$1" 2>/dev/null; then
     began="$(ps -o lstart= -p "$1" 2>/dev/null | tr -s ' ')"
     [ -n "$2" ] && [ "${began# }" = "$2" ]
     return
   fi
-  kill -0 -- "-$1" 2>/dev/null
+  # No first process to check the start of. A start later than now gives no age to go by.
+  case "$3" in ''|*[!0-9]*) return 1 ;; esac
+  [ "$3" -le "$LEADERLESS_SECONDS" ] || return 1
+  "$KILL" -0 -- "-$1" 2>/dev/null
 }
 # What the loaded record's run left when it was killed: every group it names is stopped and the
 # folder its clones were in is removed. Only for a record whose owner is gone. Returns 0 when
 # something was there.
 reap_left(){
-  local label a b g i round groups="" folders="" still did=1
+  local label a b g i round groups="" folders="" still did=1 age
+  age=$(( $(now) - $(num_or "$(field started)" 0) ))
   while IFS=$'\t' read -r label a b; do
     case "$label" in
-      group) group_ours "$a" "$b" && groups="$groups $a" ;;
+      group) group_ours "$a" "$b" "$age" && groups="$groups $a" ;;
       work) folders+="$a"$'\n' ;;
     esac
   done <<< "$rbody"
-  for g in $groups; do kill -TERM -- "-$g" 2>/dev/null; did=0; done
+  for g in $groups; do "$KILL" -TERM -- "-$g" 2>/dev/null; did=0; done
   # Each group is given five looks to end when asked, then killed and given five more to be gone.
   for round in asked killed; do
     i=0
     while [ "$i" -lt 5 ]; do
       still=""
-      for g in $groups; do kill -0 -- "-$g" 2>/dev/null && still="$still $g"; done
+      for g in $groups; do "$KILL" -0 -- "-$g" 2>/dev/null && still="$still $g"; done
       groups="$still"
       [ -n "$groups" ] || break
       "$SLEEP" 1; i=$((i + 1))
     done
-    [ "$round" = killed ] || for g in $groups; do kill -KILL -- "-$g" 2>/dev/null; done
+    [ "$round" = killed ] || for g in $groups; do "$KILL" -KILL -- "-$g" 2>/dev/null; done
   done
   while IFS= read -r a; do
     # Only a folder this command names its own way, never a link to one.
@@ -222,6 +260,27 @@ reap_left(){
     esac
   done <<< "$folders"
   return "$did"
+}
+# The loaded record of a run that is gone, written again as stopped with no process, group or
+# folder in it, so no later reader tests those numbers again once the system has reused them.
+settle_stopped(){   # $1 = the head it is the record of
+  {
+    printf 'state\tstopped\n'
+    awk -F'\t' '$1 == "branch" || $1 == "base" || $1 == "started"' <<< "$rbody"
+    printf 'ended\t%s\n' "$(now)"
+  } | ar_opening_pass_record "$key" "$1"
+}
+# A lock of lib/pid-lock.sh's is let go by removing it, and only by the process it names.
+unlock(){   # $1 = a lock file this process took
+  [ "$(cat "$1" 2>/dev/null)" = "$$" ] && rm -f "$1"
+  return 0
+}
+# The base a pull request opens on when none is named: origin's default branch, else main.
+default_base(){   # $1 = a checkout
+  local b
+  b="$(git -C "$1" symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null)" || b=""
+  b="${b#origin/}"
+  printf '%s' "${b:-main}"
 }
 # Whether two commits merge without a conflict. The trees a merge writes go to a folder of their
 # own, removed here, so asking leaves nothing in the repository.
@@ -258,7 +317,7 @@ if [ "$verb" = verdict ]; then
   short="${sha:0:7}"
   # The run reads the branch its folder stands on, so the caller that knows that folder names it
   # with --from, and the command said here is then one to run as it is.
-  how="bash ~/.claude/hooks/lib/$SELF --dir ${from:-<the folder standing on the branch>}"
+  how="bash ~/.claude/hooks/lib/$SELF --dir ${from:-<the folder standing on the branch>}${base:+ --base $base}"
   case "$rhow" in
     0) ;;
     1) printf 'No opening check has run on %s. Run it, in the background: %s\n' "$short" "$how"
@@ -278,7 +337,18 @@ if [ "$verb" = verdict ]; then
         printf 'The opening check record of %s says passed and holds no base or no time, so how long the pass stands could not be read. Run it again: %s\n' "$short" "$how"
         exit 2
       fi
+      # A pass is for the base it was made against: the one the caller names for the pull request,
+      # or with none named the one a pull request opens on by default.
+      want_base="${base:-$(default_base "$top")}"
+      if [ "$base_name" != "$want_base" ]; then
+        printf 'The opening check passed on %s against origin/%s, and the pull request opens on %s: a pass made against one base is not a pass for another. Run the check against %s, in the background: %s\n' "$short" "$base_name" "$want_base" "$want_base" "$how"
+        exit 6
+      fi
       age=$(( $(now) - stamp ))
+      if [ "$age" -lt 0 ]; then
+        printf 'The opening check record of %s is stamped later than this Mac'"'"'s clock reads now (by %s), so how long ago it passed is not known, and it is not read as a pass. Run it again, in the background: %s\n' "$short" "$(dur $(( -age )))" "$how"
+        exit 6
+      fi
       if [ "$age" -ge "$PASS_STANDS_SECONDS" ]; then
         printf 'The opening check passed on %s more than 24 hours ago (%s hours), and a pass stands for 24: origin/%s has had that long to move under it. Run it again, in the background: %s\n' "$short" "$(( age / 3600 ))" "$base_name" "$how"
         exit 6
@@ -309,8 +379,31 @@ if [ "$verb" = verdict ]; then
         printf 'The opening check of %s is still running, %s so far.\n' "$short" "$(dur $(( $(now) - started )))"
         exit 3
       fi
-      reap_left || true
+      # The run is gone. What it left is stopped and its record written again as stopped, under
+      # the head's lock, so a run of the head starting now and this reader never both act on it.
+      # A lock that cannot be had in the hook's time is left to whoever holds it.
+      vlock="$(ar__opening_pass_file "$key" "$sha").lock"
+      if take_pid_lock "$vlock" 3; then
+        load "$sha"
+        if [ "$rhow" -eq 0 ] && [ "$(field state)" = running ]; then
+          if alive; then
+            unlock "$vlock"
+            printf 'The opening check of %s is still running, %s so far.\n' "$short" "$(dur $(( $(now) - $(num_or "$(field started)" 0) )))"
+            exit 3
+          fi
+          reap_left || true
+          settle_stopped "$sha" || true
+          unlock "$vlock"
+        else
+          unlock "$vlock"
+          printf 'The opening check record of %s was written again while it was being read, so it was not judged. Ask again.\n' "$short"
+          exit 2
+        fi
+      fi
       printf 'The opening check of %s stopped without finishing: its record says running and the process that wrote it is gone. Run it again: %s\n' "$short" "$how"
+      exit 5 ;;
+    stopped)
+      printf 'The opening check of %s stopped without finishing: the process that ran it was killed, and what it left running has been stopped. Run it again: %s\n' "$short" "$how"
       exit 5 ;;
     *)
       printf 'The opening check record of %s holds the state "%s", which is none of its states, so it could not be read. Run it again: %s\n' "$short" "$state" "$how"
@@ -366,7 +459,7 @@ cleanup(){
   fi
   [ -z "$work" ] || rm -rf "$work"
   work=""
-  [ -z "$lock_held" ] || rmdir "$lock" 2>/dev/null
+  [ -z "$lock_held" ] || unlock "$lock"
   lock_held=""
 }
 trap cleanup EXIT
@@ -378,11 +471,7 @@ command -v git >/dev/null 2>&1 || cannot "git is not on PATH."
 top="$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null)" || cannot "the folder $dir is not inside a git repository."
 branch="$(git -C "$top" symbolic-ref --quiet --short HEAD 2>/dev/null)" \
   || cannot "the folder $top stands on no branch. Run this from the folder standing on the branch the pull request opens on, or name it with --dir."
-if [ -z "$base" ]; then
-  base="$(git -C "$top" symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null)" || base=""
-  base="${base#origin/}"
-  [ -n "$base" ] || base=main
-fi
+[ -n "$base" ] || base="$(default_base "$top")"
 [ "$branch" != "$base" ] || cannot "the folder $top stands on $base, the base itself, and a pull request opens on a branch of its own."
 # The checks read a commit, so what the folder holds beside its commit would be judged by nothing.
 dirty="$(git -C "$top" status --porcelain --untracked-files=no 2>/dev/null)" || cannot "git could not say whether $top has changes not committed."
@@ -420,20 +509,17 @@ has_checks=""; needed "$top" && has_checks=1
 # --- the head's record, read and written under a lock ---
 # Two runs started together would each read that nothing is running before either wrote that it
 # is, so the read and the write are one step: only one run can make the lock's folder.
+# The lock is lib/pid-lock.sh's: a file naming its holder, taken over only once that holder has
+# gone, and then by one waiter at a time, so a lock another run has just taken is never removed.
 lock="$rec.lock"
-take_lock(){
-  local tries=0
-  mkdir -p "${lock%/*}" 2>/dev/null || return 1
-  until mkdir "$lock" 2>/dev/null; do
-    tries=$((tries + 1))
-    [ "$tries" -le "$LOCK_TRIES" ] || return 1
-    # One two minutes old was left by a run that died holding it.
-    if [ -n "$(find "$lock" -maxdepth 0 -type d -mmin +2 2>/dev/null)" ]; then rmdir "$lock" 2>/dev/null && continue; fi
-    "$SLEEP" 1
-  done
-  lock_held=1
-}
-take_lock || cannot "another opening check of $branch at $short holds the lock on its record, and still held it after $LOCK_TRIES looks a second apart. A lock is held only while a run reads the record and writes that it is running, and one left by a run that died is taken over once it is two minutes old, so run this again then."
+mkdir -p "${lock%/*}" 2>/dev/null || cannot "the folder the record of $branch at $short is kept in, ${lock%/*}, could not be made."
+take_pid_lock "$lock" "$LOCK_SECONDS"
+case "$?" in
+  0) lock_held=1 ;;
+  1) unread="$(pid_lock_unread_sentence)"
+     cannot "another opening check of $branch at $short holds the lock on its record, and still held it after $(dur "$LOCK_SECONDS"). A lock is held only while a run reads the record and writes that it is running, and one whose holder has gone is taken over.${unread:+ $unread} If no opening check of $short is running, $(pid_lock_remove_words "$lock"), then run this again." ;;
+  *) cannot "the lock on the record of $branch at $short could not be written beside it ($lock), so the record could not be read and written as one step." ;;
+esac
 load "$head"
 if [ "$(field state)" = running ] && alive; then
   say "Another opening check of $branch at $short is already running (process $(field pid | cut -f1)), so this one starts nothing. Wait for that one."
@@ -451,11 +537,26 @@ for f in "${rec%/*}"/*; do
   [ "$first" = "state"$'\t'"running" ] || continue
   load "$name"
   [ "$rhow" -eq 0 ] || continue
-  alive || { reap_left && reaped=1; }
+  alive && continue
+  if [ "$name" = "$head" ]; then
+    reap_left && reaped=1
+    settle_stopped "$name" || true
+    continue
+  fi
+  # Another head's record, under that head's own lock, asked for once: a holder is a run or a
+  # verdict of that head, which settles it itself.
+  take_pid_lock "$f.lock" 0 || continue
+  load "$name"
+  if [ "$rhow" -eq 0 ] && [ "$(field state)" = running ] && ! alive; then
+    reap_left && reaped=1
+    settle_stopped "$name" || true
+  fi
+  unlock "$f.lock"
 done
 rbody="$mine_body"; rhow="$mine_how"
+# A pass made against another base is not renewed: the checks run again, against this one.
 already=""
-[ "$rhow" -eq 0 ] && [ "$(field state)" = passed ] && already=1
+[ "$rhow" -eq 0 ] && [ "$(field state)" = passed ] && [ "$(field base | cut -f1)" = "$base" ] && already=1
 if [ -n "$has_checks" ] && [ -n "$already" ]; then
   # The head holds the base just fetched, so the pass is as good as when it was made: renewed.
   { awk -F'\t' '$1 != "confirmed"' <<< "$rbody"; printf 'confirmed\t%s\n' "$(now)"; } | ar_opening_pass_record "$key" "$head" \
@@ -464,12 +565,12 @@ elif [ -n "$has_checks" ]; then
   : | write_record running || cannot "the record of $branch at $short could not be written under the lessons review's state folder, or no secret could be made to sign it under, so a pass could not be recorded."
   rec_mine=1
 fi
-rmdir "$lock" 2>/dev/null; lock_held=""
+unlock "$lock"; lock_held=""
 # Records, kept output and locks nobody has written for RECORD_KEEP_DAYS, removed here so the
-# folders do not grow for ever.
+# folders do not grow for ever. A takeover killed midway leaves an empty folder beside its lock.
 find "${rec%/*}" -type f -mtime "+$RECORD_KEEP_DAYS" -delete 2>/dev/null || true
 find "$out_dir" -type f -mtime "+$RECORD_KEEP_DAYS" -delete 2>/dev/null || true
-find "${rec%/*}" -mindepth 1 -maxdepth 1 -type d -name '*.lock' -mtime "+$RECORD_KEEP_DAYS" -exec rmdir {} + 2>/dev/null || true
+find "${rec%/*}" -mindepth 1 -maxdepth 1 -type d -name '*.lock.break' -mtime "+$RECORD_KEEP_DAYS" -exec rmdir {} + 2>/dev/null || true
 
 what="the lessons review"
 [ -n "$has_checks" ] && [ -z "$already" ] && what="the whole repository checks and the lessons review"
@@ -560,6 +661,9 @@ failed_names(){   # $1 = the runner's output -> <status><TAB><suite's file name>
 }
 status_in(){   # $1 = the runner's output, $2 = a suite's file name -> ok, FAIL, UNMEASURED, NOT RUN, or nothing
   awk -v nm="$2" '/^  (ok|FAIL|UNMEASURED) / && $2 == nm { print $1; exit } /^  NOT RUN / && $3 == nm { print "NOT RUN"; exit }' "$1" 2>/dev/null
+}
+lines_in(){   # -> how many result lines the report holds for a suite of that file name
+  awk -v nm="$2" '(/^  (ok|FAIL|UNMEASURED) / && $2 == nm) || (/^  NOT RUN / && $3 == nm) { c++ } END { print c + 0 }' "$1" 2>/dev/null
 }
 tally_in(){   # -> how many checks its FAIL line counts as failed, where it carries a count
   awk -v nm="$2" '/^  FAIL / && $2 == nm { if ($3 ~ /^[0-9]+$/ && $4 == "passed," && $5 ~ /^[0-9]+$/ && $6 ~ /^failed,?$/) print $5; exit }' "$1" 2>/dev/null
@@ -676,9 +780,18 @@ DIRECT
       else
         wait "$runner_pid"; run_rc=$?; runner_pid=""
         bad_lines="$(failed_names "$kept")"
-        if [ "$run_rc" -eq 0 ] && [ -z "$bad_lines" ] && grep -qxF "ALL $k SUITES PASSED" "$kept"; then
+        # Every suite listed has a result line of its own in the report, or it is not shown to
+        # have run: a report that names one suite as failed says nothing of one it leaves out.
+        missing=""
+        while IFS= read -r p; do
+          [ -n "$p" ] || continue
+          nm="${p##*/}"
+          same="$(awk -v nm="$nm" '{ n = split($0, q, "/"); if (q[n] == nm) c++ } END { print c + 0 }' "$work/chosen")"
+          [ "$(lines_in "$kept" "$nm")" -ge "$same" ] || missing+="$p"$'\n'
+        done < "$work/chosen"
+        if [ "$run_rc" -eq 0 ] && [ -z "$bad_lines" ] && [ -z "$missing" ] && grep -qxF "ALL $k SUITES PASSED" "$kept"; then
           say "All $k whole repository suites passed on $short."
-        elif [ -z "$bad_lines" ]; then
+        elif [ -z "$bad_lines" ] && [ -z "$missing" ]; then
           fail_add "the suite runner" "it did not report all $k suites passed (exit $run_rc; its last line: $(tail -n 1 "$kept" | cut -c1-200)), and a suite that could not run is not a pass"
         else
           # Each failure is held against the branch here unless its run can be compared with a run
@@ -754,6 +867,22 @@ BAD
               fail_add "$p" "$why (it fails on origin/$base too, but $(printf '%s\n' "$only_here" | grep -c . || true) of the checks failing here do not fail there, so the branch adds to it. The first: $(printf '%s' "${only_here%%$'\n'*}" | cut -c1-300))"
             fi
           done < "$work/compare"
+          while IFS= read -r p; do
+            [ -n "$p" ] || continue
+            fail_add "$p" "the runner's report holds no result line for it, so nothing shows that it ran, and a suite not shown to pass is held against the branch"
+          done <<MISSING
+$missing
+MISSING
+          # With every failure set aside, the pass rests on the suites the report does not name
+          # as failed, so the report has to add up: the runner's exit that of a run with failed
+          # suites, and its total those failures out of every suite listed.
+          if [ -z "$failures" ]; then
+            n_fail="$(grep -c -E '^  FAIL ' "$kept" || true)"
+            total_line="$(grep -E '^[0-9]+ of [0-9]+ SUITES FAILED' "$kept" | tail -n 1)"
+            if [ "$run_rc" -ne 1 ] || [[ "$total_line" != "$n_fail of $k SUITES FAILED"* ]]; then
+              fail_add "the suite runner" "its report does not add up, so the suites it does not name as failed are not shown to have passed (exit $run_rc, and its total reads \"${total_line:-no total at all}\"; a run in which $n_fail of the $k suites listed failed exits 1 and says \"$n_fail of $k SUITES FAILED\")"
+            fi
+          fi
         fi
         still="$(cat "$work/deal.still" 2>/dev/null || true)"
         while IFS=$'\t' read -r s why; do
