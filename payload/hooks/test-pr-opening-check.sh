@@ -754,9 +754,10 @@ g_head="$(G rev-parse HEAD)"
 g_key="$(bash -c '. "$1"; ar_repo_key "$2"' _ "$DIR/lib/ai-review-common.sh" "$REPO")"
 # The stand in. A look is real and says what the shell says, but for a number the file KILL_DENY
 # names, which it answers as a process this user may not signal. Anything else is written to
-# KILL_LOG and not sent, with two things a row may ask for: the command in the file KILL_ON_TERM
-# names is run, once, when something is first asked to end, and a signal to a number the file
-# KILL_SEND_ONLY names is sent as well, so a job a row left running for the check to stop is stopped.
+# KILL_LOG and not sent, with two things a row may ask for: the process the file KILL_FIRST_GOES
+# names, one of this suite's own, is killed and waited out, once, when something is first asked to
+# end, and a signal to a number the file KILL_SEND_ONLY names is sent as well, so a job a row left
+# running for the check to stop is stopped.
 cat > "$W/bin/kill-log" <<'EOS'
 #!/usr/bin/env bash
 if [ "$1" = "-0" ]; then
@@ -766,9 +767,11 @@ if [ "$1" = "-0" ]; then
   LC_ALL=C kill "$@"; exit $?
 fi
 printf '%s\n' "$*" >> "$KILL_LOG"
-if [ "$1" = "-TERM" ] && [ -n "${KILL_ON_TERM:-}" ] && [ -f "$KILL_ON_TERM" ]; then
-  then_run="$(cat "$KILL_ON_TERM")"; rm -f "$KILL_ON_TERM"
-  bash -c "$then_run"
+if [ "$1" = "-TERM" ] && [ -n "${KILL_FIRST_GOES:-}" ] && [ -f "$KILL_FIRST_GOES" ]; then
+  first="$(cat "$KILL_FIRST_GOES")"; rm -f "$KILL_FIRST_GOES"
+  kill -KILL "$first" 2>/dev/null
+  t0=$SECONDS
+  while kill -0 "$first" 2>/dev/null && [ $((SECONDS - t0)) -lt "${FAKE_HANG_S:-300}" ]; do /bin/sleep 0.1; done
 fi
 for to in "$@"; do :; done
 to="${to#-}"
@@ -833,26 +836,25 @@ echo "each group is looked at again just before it is killed, and one that chang
 # A group with its first process and a member. The first process is started by a shell that ends
 # at once, so when it is killed nothing holds its number as a process waiting to be collected.
 led_group(){   # $1 = the file its first process's number is written to
-  (perl -e 'setpgrp(0, 0); my $c = fork(); if (defined $c && $c == 0) { exec @ARGV or exit 127 } sleep 300' /bin/sleep 300 > /dev/null 2>&1 &
-   printf '%s\n' "$!" > "$1")
+  ( perl -e 'setpgrp(0, 0); my $c = fork(); if (defined $c && $c == 0) { exec @ARGV or exit 127 } sleep 300' /bin/sleep 300 </dev/null >/dev/null 2>&1 & printf '%s\n' "$!" > "$1" ) </dev/null >/dev/null 2>&1
 }
 killed_count(){ grep -c -x -- "-KILL -- -$1" "$KILL_LOG" 2>/dev/null || true; }
 asked_count(){ grep -c -x -- "-TERM -- -$1" "$KILL_LOG" 2>/dev/null || true; }
 # What the stand in does as the group is asked to end: its first process goes, the member stays.
-first_goes(){ printf 'kill -KILL %s 2>/dev/null; i=0; while kill -0 %s 2>/dev/null && [ "$i" -lt 100 ]; do /bin/sleep 0.05; i=$((i + 1)); done\n' "$1" "$1" > "$W/on-term"; }
+first_goes(){ printf '%s\n' "$1" > "$W/first-goes"; }
 led_group "$W/led-old.pid"; led_old="$(cat "$W/led-old.pid")"
 led_group "$W/led-new.pid"; led_new="$(cat "$W/led-new.pid")"
 hang_wait '[ "$(pgrep -g "$led_old" 2>/dev/null | grep -c .)" -ge 2 ] && [ "$(pgrep -g "$led_new" 2>/dev/null | grep -c .)" -ge 2 ]' || bad "the fixture's groups never held a first process and a member each"
 printf 'group\t%s\t%s\n' "$led_old" "$(began "$led_old")" | left "$(( $(date +%s) - ${g_deadline:-1800} - 660 ))"
 first_goes "$led_old"
-KILL_ON_TERM="$W/on-term" g_verdict
+KILL_FIRST_GOES="$W/first-goes" g_verdict
 if [ "$(asked_count "$led_old")" -ge 1 ]; then ok; else bad "the group the record named, its first process alive and begun when the record says, was not asked to end: $(tr '\n' ';' < "$KILL_LOG")"; fi
 if kill -0 "$led_old" 2>/dev/null; then bad "the fixture's first process was still there after the group was asked to end, so the row below measured nothing"; else ok; fi
 if kill -0 -- "-$led_old" 2>/dev/null; then ok; else bad "the fixture's group kept no member once its first process went, so the row below measured nothing"; fi
 check_eq "a group that lost its first process since it was asked to end, named by a run older than any run lasts, is not killed by its number" "0" "$(killed_count "$led_old")"
 printf 'group\t%s\t%s\n' "$led_new" "$(began "$led_new")" | left "$(date +%s)"
 first_goes "$led_new"
-KILL_ON_TERM="$W/on-term" g_verdict
+KILL_FIRST_GOES="$W/first-goes" g_verdict
 if [ "$(killed_count "$led_new")" -ge 1 ]; then ok; else bad "a group that lost its first process when asked to end, named by a run begun a moment ago, was not killed, so a member that does not end when asked lives on: $(tr '\n' ';' < "$KILL_LOG")"; fi
 kill -KILL -- "-$ctl" "-$orphan" "-$led_old" "-$led_new" 2>/dev/null
 wait "$ctl" 2>/dev/null
