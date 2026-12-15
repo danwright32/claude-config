@@ -360,8 +360,12 @@ export const REPO_ANSWERS = [MERGE_NO_DEPLOY, HOLD_MERGES, MAY_DEPLOY] as const
 export const repoQuestion = (repo: string) =>
   `Choose "${MERGE_NO_DEPLOY}" only if a merge there does not itself deploy. Overnight in ${repo}, what may Claude do?`
 
-/** A marker file's text (the preparing marker, the answers lock): who holds it, since when, and its own nonce. */
-export type Marker = { owner: string; at: number; nonce: string }
+/**
+ * A marker file's text (the preparing marker, the answers lock): who holds it, since when, and its
+ * own nonce. `until`, where set, is the latest its holder can still be at work under it: before
+ * then it is held whatever the session registry reads of its owner.
+ */
+export type Marker = { owner: string; at: number; nonce: string; until?: number }
 export const markerText = (m: Marker) => JSON.stringify(m)
 export const readMarker = (text: string): Marker | { unreadable: string } => {
   let j: unknown
@@ -372,7 +376,7 @@ export const readMarker = (text: string): Marker | { unreadable: string } => {
   }
   const m = j as Partial<Marker> | null
   if (!m || typeof m.owner !== 'string' || typeof m.at !== 'number' || !Number.isFinite(m.at) || typeof m.nonce !== 'string') return { unreadable: 'it names no owner, time and nonce' }
-  return { owner: m.owner, at: m.at, nonce: m.nonce }
+  return { owner: m.owner, at: m.at, nonce: m.nonce, ...(typeof m.until === 'number' && Number.isFinite(m.until) ? { until: m.until } : {}) }
 }
 
 /** This Mac's own file (claude-config#1568), never sent between Macs. */

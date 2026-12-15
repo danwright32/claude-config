@@ -46,29 +46,62 @@ describe('workOf', () => {
   // check as it was counts on the reply it is worst on, while what the check holds since #3865 adds
   // only a part to any reply.
   const MORE_THAN_BEFORE = 4
-  test('counting changes no answer: every reply of the three reviews gets the same answers counted as not, from the check as it is and as it was, and counts under four times on the check as it is what it counts on the check as it was', () => {
-    const texts = [...REPLIES.map(r => r[4]), ...REPLIES_2.map(r => r[3]), ...REPLIES_3.map(r => r[3])]
-    const answers = (check: Check, text: string) => {
-      const commands = check.typedCommands(text)
-      const left = check.apartFromTyped(text, commands)
-      return [commands, left, waitingPhrase(text), waitingPhrase(left)]
-    }
-    let differ = 0
-    const over: number[] = []
+  const answers = (check: Check, text: string) => {
+    const commands = check.typedCommands(text)
+    const left = check.apartFromTyped(text, commands)
+    return [commands, left, waitingPhrase(text), waitingPhrase(left)]
+  }
+  // The replies are counted a slice at a time, one test per slice, so no one test carries the cost of
+  // all of them: together they ran past the mod kit's hang ceiling under load (#5157). The cost
+  // follows a reply's length, and the third review's long replies carry nearly all of it, so a slice
+  // holds replies up to SLICE_CHARS and so at most one of those.
+  const SLICE_CHARS = 45_000
+  const reviews: [string, readonly string[]][] = [
+    ['the first review', REPLIES.map(r => r[4])],
+    ['the second review', REPLIES_2.map(r => r[3])],
+    ['the third review', REPLIES_3.map(r => r[3])],
+  ]
+  const slices = (texts: readonly string[]): [number, number][] => {
+    const out: [number, number][] = []
+    let start = 0
+    let size = 0
     texts.forEach((text, at) => {
-      const counts: number[] = []
-      for (const check of [{ typedCommands, apartFromTyped }, before]) {
-        const plain = answers(check, text)
-        let got: unknown = null
-        const work = workOf(() => {
-          got = answers(check, text)
-        })
-        if (work <= 0 || JSON.stringify(got) !== JSON.stringify(plain)) differ++
-        counts.push(work)
+      if (at > start && size + text.length > SLICE_CHARS) {
+        out.push([start, at])
+        start = at
+        size = 0
       }
-      const [now = 0, was = 0] = counts
-      if (!(now / was < MORE_THAN_BEFORE)) over.push(at)
+      size += text.length
     })
-    expect([texts.length, differ, over]).toEqual([796, 0, []])
+    out.push([start, texts.length])
+    return out
+  }
+  test('counting changes no answer: the slices hold every reply of the three reviews once, 796 in all', () => {
+    const covered = reviews.map(([, texts]) => slices(texts).flatMap(([from, to]) => Array.from({ length: to - from }, (_, i) => from + i)))
+    expect(covered.map(c => c.length)).toEqual([238, 374, 184])
+    expect(covered.every(c => c.every((at, i) => at === i))).toBe(true)
   })
+  for (const [review, all] of reviews) for (const [from, to] of slices(all)) {
+    test(`counting changes no answer: replies ${from + 1} to ${to} of ${review} get the same answers counted as not, from the check as it is and as it was, and count under four times on the check as it is what they count on the check as it was`, () => {
+      const texts = all.slice(from, to)
+      let differ = 0
+      const over: number[] = []
+      texts.forEach((text, i) => {
+        const at = from + i
+        const counts: number[] = []
+        for (const check of [{ typedCommands, apartFromTyped }, before]) {
+          const plain = answers(check, text)
+          let got: unknown = null
+          const work = workOf(() => {
+            got = answers(check, text)
+          })
+          if (work <= 0 || JSON.stringify(got) !== JSON.stringify(plain)) differ++
+          counts.push(work)
+        }
+        const [now = 0, was = 0] = counts
+        if (!(now / was < MORE_THAN_BEFORE)) over.push(at)
+      })
+      expect([texts.length, differ, over]).toEqual([to - from, 0, []])
+    })
+  }
 })

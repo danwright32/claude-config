@@ -212,6 +212,48 @@ else
   echo "FAIL: a session is handed none of the caller's git variables, and keeps its own home and the proof's own PATH ($(tr '\n' ' ' <<<"$env_out" | tail -c 400))"
 fi
 
+# A fixture's commits are dated by the runner's clock, the one its sessions inherit, never by the
+# clock its git reads: the fixture's git runs with a bare environment, so under a shifted clock
+# (FAKETIME, #5183) git alone reads the real date and a branch committed to today reads as a year
+# old to the guard. The runner's clock is moved here both ways, the shifted night's two moves.
+IFS= read -r -d '' clock_prog <<'PY' || true
+import importlib.util
+import sys
+import time as real
+sys.argv = sys.argv[1:]
+spec = importlib.util.spec_from_file_location('proofs', sys.argv[0])
+proofs = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(proofs)
+
+
+class Moved:
+    def __init__(self, by):
+        self.by = by
+
+    def __getattr__(self, name):
+        return getattr(real, name)
+
+    def time(self):
+        return real.time() + self.by
+
+
+for name, by in (('ahead', 365 * 86400), ('behind', -86400)):
+    proofs.time = Moved(by)
+    f = proofs.Fixture('clock-' + name, mods=())
+    want = int(real.time() + by)
+    got = [int(v) for v in f.git('log', '-1', '--format=%at %ct').split()]
+    print(name + ' ' + ('dated by the runner' if all(abs(v - want) <= 60 for v in got) else f'off by {got[0] - want}s, {got[1] - want}s'))
+PY
+clock_out="$(python3 -c "$clock_prog" "$DIR/bigger-is-better-proofs.py" "$WORK/clock" "$TEMP/mods" "$TEMP/no-claude" 0 "$HANG_S" "$TEMP/offer.json" 2>&1 </dev/null)"
+if [ "$clock_out" = "ahead dated by the runner
+behind dated by the runner" ]; then
+  pass=$((pass + 1))
+  echo "ok: a fixture's commits are dated by the runner's clock, a year ahead and a day behind, whatever clock its git reads"
+else
+  fail=$((fail + 1))
+  echo "FAIL: a fixture's commits are dated by the runner's clock, a year ahead and a day behind, whatever clock its git reads ($(tr '\n' ' ' <<<"$clock_out" | tail -c 400))"
+fi
+
 # A proof made to fail, with no session, through the script's own runner (#5079): under its FAIL
 # line it prints the guard's records and every lock left in the session's folder, and with
 # BIB_PROOFS_KEEP_FAILED it keeps that whole folder there, with a list of everything it held, less

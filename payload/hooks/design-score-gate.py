@@ -100,17 +100,14 @@ import design_score  # noqa: E402
 import score_github as sg  # noqa: E402
 
 
-def _load_lib(name, filename, **asked):
+def _load_lib(name, filename):
     spec = importlib.util.spec_from_file_location(name, os.path.join(HOOKS, "lib", filename))
     mod = importlib.util.module_from_spec(spec)
-    for key, value in asked.items():
-        setattr(mod, key, value)
     spec.loader.exec_module(mod)
     return mod
 
 
-# This is a merge gate, and the merge gates read through coproc to the command behind it.
-sw = _load_lib("shell_words", "shell-words.py", COPROC_PAST=True)
+sw = _load_lib("shell_words", "shell-words.py")
 repo_slug = _load_lib("repo_slug", "repo_slug.py")
 
 ISSUE_URL = re.compile(r"^https?://github\.com/([^/\s]+/[^/\s]+)/issues/(\d+)")

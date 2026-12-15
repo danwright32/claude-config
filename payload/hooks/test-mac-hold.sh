@@ -45,6 +45,7 @@ reset(){ chmod -R u+rwx "$WORKDIR" 2>/dev/null; rm -rf "$MWR_PHASE_DIR" "$LOAD_W
 # The reader at a time: its whole output, then its exit on the last line.
 hold(){ local out rc; out="$(MAC_HOLD_NOW="$1" bash "$READER" 2>&1)"; rc=$?; printf '%s\nexit %s' "$out" "$rc"; }
 first(){ printf '%s' "${1%%$'\n'*}"; }
+code(){ printf '%s' "${1##*$'\n'exit }"; }
 # A suites record as merge-when-ready.sh writes it: through mp_set, as the runner's own process.
 suites(){   # $1 = pid, $2 = start it claims, $3 = now, $4 = until
   ( TURN_PID="$1"; TURN_PID_START="$2"; mp_set suites "the suites the checks left untested at 1111111 of acme/widget#7" "$3" "$4" )
@@ -68,9 +69,11 @@ out="$(hold 1000)"
 check "#3927 a live merge suites record holds the Mac" "HOLD merge-when-ready.sh is running suites on this Mac" "$(first "$out")"
 check "#3927 naming what runs" "the suites the checks left untested at 1111111 of acme/widget#7" "$(first "$out")"
 check "#3927 and until when, in ET" "until $(. "$DIR/lib/load-window.sh"; load_window_et 3800) at the latest" "$(first "$out")"
-check "#3927 exiting 0 on HOLD as on FREE" "exit 0" "$out"
+check_eq "#5168 a hold exits 3, its own code, so mac-hold.sh && <suite> waits" "3" "$(code "$out")"
 check_eq "#3927 held up to the time it names" "HOLD" "$(first "$(hold 3800)" | cut -d' ' -f1)"
+check_eq "#5168 exiting 3 up to that time" "3" "$(code "$(hold 3800)")"
 check_eq "#3927 and free after it, however the runner fares" "FREE" "$(first "$(hold 3801)")"
+check_eq "#5168 exiting 0 once free" "0" "$(code "$(hold 3801)")"
 reset
 suites "$DEAD" "Thu Jan  1 00:00:00 1970" 1000 3800
 check_eq "#3927 a suites record whose runner has gone frees the Mac" "FREE" "$(first "$(hold 1000)")"
@@ -117,7 +120,9 @@ printf 'start\tw1\t1000\t1180\t4242\t24\t12\t#1620 repro\n' > "$LOAD_WINDOW_DIR/
 out="$(hold 1100)"
 check "#3927 a running load window holds the Mac" "HOLD a deliberate load window is running on this Mac" "$(first "$out")"
 check "#3927 naming it and its deadline" "#1620 repro\") until $(. "$DIR/lib/load-window.sh"; load_window_et 1180)" "$(first "$out")"
+check_eq "#5168 a load window's hold exits 3 too" "3" "$(code "$out")"
 check_eq "#3927 free once past its deadline" "FREE" "$(first "$(hold 1180)")"
+check_eq "#5168 exiting 0 once past it" "0" "$(code "$(hold 1180)")"
 printf 'end\tw1\t1120\tthe command finished\n' >> "$LOAD_WINDOW_DIR/windows.tsv"
 check_eq "#3927 and once it ended" "FREE" "$(first "$(hold 1130)")"
 
@@ -129,6 +134,7 @@ printf 'start\tw1\t1000\t1180\t4242\t24\t12\t#1620 repro\n' > "$LOAD_WINDOW_DIR/
 out="$(first "$(hold 1100)")"
 check "#3927 with both, the one line names the merge suites" "running suites on this Mac" "$out"
 check "#3927 and the load window" "a deliberate load window is running" "$out"
+check_eq "#5168 exiting 3 for both" "3" "$(code "$(hold 1100)")"
 
 # =================================================================================================
 # 4. A full suite slot holder is said on a line of its own and never holds the Mac: whole runs take
@@ -159,6 +165,7 @@ else
   check "#3927 a load window record that cannot be read holds the Mac" "HOLD could not read" "$(first "$out")"
   check "#3927 naming it" "$LOAD_WINDOW_DIR/windows.tsv" "$(first "$out")"
   check "#3927 and exits 2" "exit 2" "$out"
+  check_eq "#5168 2, never the hold's 3, so a failed reading stays told apart from a hold" "2" "$(code "$out")"
 fi
 reset
 mkdir -p "$MWR_PHASE_DIR"; chmod 000 "$MWR_PHASE_DIR"

@@ -22,6 +22,10 @@
 # by scope modes refusing AskUserQuestion while asleep, which the mod's own suite proves.
 set -uo pipefail
 
+# Run before a pull request opens, never before every push: scanners-before-push.sh reads this line
+# and lists the suite AT-OPENING, which lib/pr-opening-check.sh runs (claude-config#5161).
+OPENING_CHECK_ONLY="9.3 to 11.1 seconds alone, median 9.9 (7 runs at load 10 to 17, 2026-12-15) and 10 on CI, not under the 10 a guard may add to every push"
+
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$DIR/.." && pwd)"
 . "$ROOT/payload/hooks/lib/suite-deadline.sh" || {

@@ -9,6 +9,10 @@ that wrote the name into a test, and a read only `gh pr diff | grep`, were refus
 (claude-config#2050). This is the judgement between the two, asked only once the gate has seen a
 name in the command.
 
+The record lib/pr-opening-check.sh keeps of a head having passed its opening check is judged here
+too, by the same rules (claude-config#5136): its folder and the functions that write, sign and
+read it are all spelled opening-pass or opening_pass.
+
   stdin: the command, as typed (newlines kept)
   exit 0: it cannot write those records, as far as this reading can tell
   exit 2: it can, or this reading cannot tell; stdout holds a clause saying which, to follow
@@ -61,7 +65,7 @@ sw = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(sw)
 
 # The names, as the gate's own fast match spells them, in any case.
-RECORD = re.compile(r"helper[-_]key|helper[-_]secret|readkeys", re.I)
+RECORD = re.compile(r"helper[-_]key|helper[-_]secret|readkeys|opening[-_]pass", re.I)
 # A function or variable of the library: an identifier starting ar_ (ar_readkeys_issue,
 # ar__helper_secret_file, AR_HELPER_SECRET_PAUSE). A name inside one is a function's name.
 IDENT = re.compile(r"(?<![A-Za-z0-9_])ar_[A-Za-z0-9_]*", re.I)

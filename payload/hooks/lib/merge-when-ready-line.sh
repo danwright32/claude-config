@@ -315,8 +315,21 @@ ahead_at_turn(){
 # Whether the update may skip waiting for main to be still: only for the main tip the passed test
 # was measured on, never for a later move in the same run.
 ahead_skips_settle(){ [ "$ahead_at" = passed ] && [ -n "$ahead_at_tip" ] && [ "$ahead_at_tip" = "$base_tip" ]; }
+# What a head's checks showed of the repository's reuse switch ($1 = off or on). That it is off is
+# said by the first run to read it there, which makes the mark, and a run that stood on an earlier
+# one removes the mark (lib/merge-ahead-call.sh's mah_reuse).
+ahead_reuse_seen(){
+  local once=" This is said once for $slug on this Mac."
+  MAH_REUSE_FIRST=""
+  if declare -F mah_reuse >/dev/null; then mah_reuse "$(now)" "$1"
+  elif [ "$1" = off ]; then MAH_REUSE_FIRST=1; once=""; fi
+  [ -n "$MAH_REUSE_FIRST" ] || return 0
+  say "Reuse is switched off in $slug's CI, so the merge line's ahead tests cannot save CI time there until reuse is switched on.$once"
+}
 # Once every run of the head after the update has finished: whether they stood on the ahead test, and
-# what the line spent. A predicted hit that ran in full writes the breaker at once.
+# what the line spent. A predicted hit that ran in full writes the breaker at once, unless the
+# repository's reuse is switched off and the run named the ahead test as the one it would have stood
+# on (observed-match, claude-config#5126), which is said and recorded and writes nothing.
 ahead_after_update(){
   local ans verdict id net
   [ -n "$ahead_on" ] && [ -n "$ahead_ticked" ] && [ "$ahead_after_for" != "$head" ] || return 0
@@ -336,11 +349,12 @@ ahead_after_update(){
       fi
       return 0 ;;
     none) mah_ok after-update; ahead_after_for="$head"; return 0 ;;
-    hit|miss-tree|reused-other|full-despite-match|wasted-*) mah_ok after-update; ahead_after_for="$head"; ahead_line="$verdict" ;;
+    hit|observed-match|miss-tree|reused-other|full-despite-match|wasted-*) mah_ok after-update; ahead_after_for="$head"; ahead_line="$verdict" ;;
     *) ahead_unread after-update; return 0 ;;
   esac
   case "$verdict" in
     hit) say "#$pr's own run stood on its ahead test (run $id); the line's net spend on it: $net." ;;
+    observed-match) say "#$pr's ahead test passed the same tree, and its own run would have stood on it with reuse on; reuse is off in $slug, so every check ran." ;;
     miss-tree) say "#$pr's own run tested another tree than its ahead test did (run $id), so the ahead test saved nothing; its net spend: $net." ;;
     reused-other) say "#$pr's own run stood on a run other than its ahead test (run $id); the ahead test's net spend: $net." ;;
     wasted-*) say "#$pr's ahead test (run $id) saved nothing (${verdict#wasted-}); its net spend: $net." ;;
@@ -354,6 +368,8 @@ ahead_after_update(){
         say "#$pr's own run ran in full though its ahead test had passed the same tree; the merge line's breaker for $slug already stands."
       fi ;;
   esac
+  case "$verdict" in hit|reused-other) ahead_reuse_seen on ;; esac
+  if [ "$verdict" = observed-match ] || [ "$(ahead_word reuse "$ans")" = off ]; then ahead_reuse_seen off; fi
 }
 # What the sweep at the start of the run did, said only when it deleted, canceled or could not read.
 ahead_swept(){   # $1 = its answer

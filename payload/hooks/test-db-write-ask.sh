@@ -300,6 +300,22 @@ expect_bash "a psql -c update is asked about" ask "$PSQL_UPDATE"
 reason="$(reason_of "$(bash_payload "$PSQL_UPDATE")")"
 case "$reason" in *"update workflows set note = note where false"*) check "the question about a psql update names the statement" ok ;; *) check "the question about a psql update names the statement" "reason: ${reason:0:300}" ;; esac
 expect_bash "a psql -c select is not" none 'psql "$DATABASE_URL" -c "select id, name from workflows where active = true"'
+# zsh runs the command behind coproc, behind repeat and its count, and behind the head of a short
+# loop or test, so none of those is the command's name (claude-config#4597). The count is not read.
+for front in "coproc" "repeat 1" "repeat 0" "for x (1)" "if [[ -n x ]]"; do
+  expect_bash "#4597 a psql -c update behind $front is asked about" ask "$front $PSQL_UPDATE"
+done
+expect_bash "#4597 a psql -c update in braces behind repeat is asked about" ask "repeat 2 { $PSQL_UPDATE }"
+expect_bash "#4597 a psql -c update in braces behind the head of a short for is asked about" ask "for x (1) { $PSQL_UPDATE }"
+# claude-config#5128: bash expands braces in a command's own name before it runs anything, and zsh
+# does behind a runner or a modifier, so {psql,-q} is psql with -q.
+NAMED_UPDATE='{psql,-q} "$DATABASE_URL" -c "update workflows set note = note where false"'
+expect_bash "#5128 a psql -c update behind a name in braces is asked about" ask "$NAMED_UPDATE"
+expect_bash "#5128 so is one behind a runner" ask "command $NAMED_UPDATE"
+expect_bash "#5128 and one in a string a shell is handed" ask "bash -c '$NAMED_UPDATE'"
+expect_bash "#5128 control: a psql -c select behind a name in braces is not" none '{psql,-q} "$DATABASE_URL" -c "select id, name from workflows where active = true"'
+expect_bash "#4597 control: a psql -c select behind repeat is not" none 'repeat 2 psql "$DATABASE_URL" -c "select id, name from workflows where active = true"'
+expect_bash "#4597 control: a psql -c select behind the head of a short for is not" none 'for x (1) psql "$DATABASE_URL" -c "select id, name from workflows where active = true"'
 UNKNOWN_WRITE="$(tool_payload mcp__acme_warehouse__run_sql '{"sql": "update orders set total = 0"}')"
 expect "an unknown database tool's write is asked about" ask "$UNKNOWN_WRITE"
 expect "an unknown database tool's read is not" none "$(tool_payload mcp__acme_warehouse__run_sql '{"sql": "select id from orders"}')"
@@ -1283,6 +1299,20 @@ shell_list "a commit outside any checkout passes" none 'git commit -m x' "$APPLY
 shell_list "a commit with GIT_DIR set before git is asked about" ask "GIT_DIR=$TESTP/.git git commit -m x" "$APPLY"
 shell_list "a commit with GIT_DIR added to with += before git is asked about" ask "GIT_DIR+=$TESTP/.git git commit -m x" "$APPLY"
 shell_list "a commit with GIT_WORK_TREE added to with += behind another setting is asked about" ask "X4873=1 GIT_WORK_TREE+=$TESTP git commit -m x" "$APPLY"
+# A brace behind the setting starts no command in any shell, so the setting is still read on the
+# commit it was typed in front of (claude-config#4597).
+shell_list "a commit with GIT_DIR set before a { glued to git is asked about (#4597)" ask "GIT_DIR=$TESTP/.git {git commit -m x}" "$APPLY"
+shell_list "and one whose { is never closed (#4597)" ask "GIT_DIR=$TESTP/.git {git commit -m x" "$APPLY"
+shell_list "and one in a string bash runs (#4597)" ask "bash -c 'GIT_DIR=$TESTP/.git {git commit -m x}'" "$APPLY"
+shell_list "and one whose { stands alone (#4597)" ask "GIT_DIR=$TESTP/.git { git commit -m x }" "$APPLY"
+shell_list "and one whose { stands alone with a ; before the } (#4597)" ask "GIT_DIR=$TESTP/.git { git commit -m x; }" "$APPLY"
+shell_list "control: a commit behind a { with no setting, outside any checkout, passes (#4597)" none "{git commit -m x}" "$APPLY"
+# Behind a setting that is the test of a loop, zsh opens the body at the brace and runs what is in
+# it, so a command in that body is asked about as a command of its own.
+expect_bash "#4597 a psql -c update in a body zsh opens behind a setting is asked about" ask "while A=1 { { true } always { $PSQL_UPDATE } ; break }"
+expect_bash "#4597 and one behind a setting that ends the loop's test" ask "while true; A=1 { { true } always { $PSQL_UPDATE } ; break }"
+expect_bash "#4597 and one behind a later brace of a command with a brace behind its setting" ask "A=1 { true } always { $PSQL_UPDATE }"
+shell_list "control: a commit with GIT_DIR set in the test of a loop is still asked about (#4597)" ask "while GIT_DIR=$TESTP/.git {git commit -m x}; do break; done" "$APPLY"
 FRESH="$APPLY/fresh"; mkdir -p "$FRESH/.claude"; git -C "$FRESH" init -q
 printf 'liveprojectref000009\n' > "$FRESH/.claude/supabase-test-projects"; git -C "$FRESH" add -f .claude/supabase-test-projects
 shell_list "a first commit of a list holding a ref is asked about" ask 'git commit -m first' "$FRESH"

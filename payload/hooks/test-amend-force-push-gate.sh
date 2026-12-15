@@ -137,12 +137,64 @@ agent_refused "#4526 push --force behind a modifier and a runner" 'noglob env GI
 agent_refused "#4526 commit --amend behind noglob after a cd" 'cd /tmp/repo && noglob git commit --amend --no-edit'
 agent_refused "#4526 commit --amend in a string a shell behind nocorrect runs" "nocorrect bash -c 'git commit --amend --no-edit'"
 agent_refused "#4526 commit --amend in a string eval behind noglob runs" "noglob eval 'git commit --amend --no-edit'"
+# zsh runs the push behind coproc, behind repeat and its count, and behind the head of a short
+# loop or test, so none of those is the command's name (claude-config#4597). The count is not
+# read: a push behind `repeat 0` is judged as one that runs.
+agent_refused "#4597 push --force behind coproc" 'coproc git push --force origin main'
+agent_refused "#4597 push --force in a group behind coproc" 'coproc { git push --force origin main }'
+agent_refused "#4597 push --force in a named coprocess" 'coproc P { git push --force origin main; }'
+agent_refused "#4597 push --force behind repeat and its count" 'repeat 1 git push --force origin main'
+agent_refused "#4597 push --force behind repeat 0, whose count is not read" 'repeat 0 git push --force origin main'
+agent_refused "#4597 push --force behind a count the shell works out" 'repeat $n git push --force origin main'
+agent_refused "#4597 push --force in braces behind repeat" 'repeat 2 { git push --force origin main }'
+agent_refused "#4597 push --force behind repeat and a modifier" 'repeat 1 noglob git push --force origin main'
+agent_refused "#4597 push --force behind the head of a short for" 'for x (1) git push --force origin main'
+agent_refused "#4597 push --force in braces behind the head of a short for" 'for x (1) { git push --force origin main }'
+agent_refused "#4597 push --force behind a short test" 'if [[ -n x ]] git push --force origin main'
+agent_refused "#4597 commit --amend behind repeat after a cd" 'cd /tmp/repo && repeat 1 git commit --amend --no-edit'
+agent_refused "#4597 commit --amend in a string a shell behind coproc runs" "coproc bash -c 'git commit --amend --no-edit'"
+agent_refused "#4597 commit --amend in a string eval behind repeat runs" "repeat 1 eval 'git commit --amend --no-edit'"
+agent_refused "#4597 push --force behind repeat and a count that starts with a minus" 'repeat -1+2 git push --force origin main'
+# A brace standing as a word behind a command's name opens and closes no group: bash and zsh hand
+# a { there to the command, and bash hands it a } too, so the flag after it is that command's.
+agent_refused "#4597 push --force behind a { that is an option's value, in a group" '{ git push -o { --force origin main; }'
+agent_refused "#4597 push --force behind a } that is an option's value, in a group" '{ git push -o } --force origin main; }'
+agent_refused "#4597 push --force behind a } that is an option's value, in a string bash runs" "bash -c '{ git push -o } --force origin main; }'"
+agent_refused "#4597 commit --amend behind a { that is the message, in a group" '{ git commit -m { --amend; }'
+agent_refused "#4597 push --force in the part of a group zsh always runs" '{ true } always { git push --force origin main }'
+# bash expands braces in a command's own name before it runs anything, and zsh does behind a runner
+# or a modifier, so {git,push} --force is the force push (claude-config#5128).
+agent_refused "#5128 push --force behind a name in braces, in a string bash runs" "bash -c '{git,push} --force origin main'"
+agent_refused "#5128 push --force behind a name in braces, behind a runner" 'command {git,push} --force origin main'
+agent_refused "#5128 push --force behind a name in braces, behind a modifier zsh reads past" 'noglob {git,push} --force origin main'
+agent_refused "#5128 push --force behind a name in braces, typed on the line" '{git,push} --force origin main'
+agent_refused "#5128 push --force with the flag in the braces too" "bash -c '{git,push,--force} origin main'"
+agent_refused "#5128 push --force behind a name in braces and a setting" 'GIT_DIR=/tmp/elsewhere/.git command {git,push} --force origin main'
+agent_refused "#5128 push --force behind a name in braces after a cd" "cd /tmp/repo && bash -c '{git,push} -f origin main'"
+agent_refused "#5128 commit --amend behind a name in braces" "bash -c '{git,commit} --amend --no-edit'"
+agent_refused "#5128 a forced refspec behind a name in braces" "bash -c '{git,push} origin +main'"
+agent_refused "#5128 push --force behind a runner the braces make and a name in braces" '{command,-p} {git,push} --force origin main'
+agent_refused "#5128 push --force where the braces make a runner's options and the program" 'nice {-n,5,git} push --force origin main'
+agent_refused "#5128 push --force where the braces make an option of command and the program" 'command {-p,git} push --force origin main'
+agent_refused "#5128 push --force behind a name in braces that find -exec runs" 'find . -maxdepth 0 -exec {git,push} --force origin main \;'
+agent_refused "#5128 push --force behind a name in braces that script runs" 'script -q /dev/null {git,push} --force origin main'
+agent_refused "#5128 push --force behind two words in braces that find -exec runs" 'find . -maxdepth 0 -exec {env,-i} {git,push} --force origin main \;'
+agent_refused "#5128 push --force typed plain behind two runners in braces that find -exec runs" 'find . -maxdepth 0 -exec {nohup,nice} {nohup,nice} git push --force origin main \;'
+agent_refused "#5128 push --force behind a runner with its options in braces that find -exec runs" 'find . -maxdepth 0 -exec {nice,-n,5} {git,push} --force origin main \;'
+agent_refused "#5128 push --force behind two words in braces that script runs" 'script -q /dev/null {nice,-n,5} {git,push} --force origin main'
 
 # ---------------------------------------------------------------------------------------------
 echo "a subagent's plain commit and push go through, and so does a mention of the flags"
 agent_allowed "plain commit with a message file" 'git commit -F /tmp/msg.txt'
 agent_allowed "plain commit -am" 'git commit -am "x"'
 agent_allowed "plain push" 'git push origin feature'
+agent_allowed "#5128 control: a plain push behind a name in braces" "bash -c '{git,push} origin feature'"
+agent_allowed "#5128 control: a plain commit behind a name in braces" 'command {git,commit} -F /tmp/msg.txt'
+agent_allowed "#5128 control: quoted braces name no git" "bash -c \"'{git,push}' --force origin main\""
+agent_allowed "#5128 control: a plain push behind a runner the braces make" '{command,-p} {git,push} origin feature'
+agent_allowed "#5128 control: a plain push where the braces make a runner's options and the program" 'nice {-n,5,git} push origin feature'
+agent_allowed "#5128 control: a plain push behind a name in braces that find -exec runs" 'find . -maxdepth 0 -exec {git,push} origin feature \;'
+agent_allowed "#5128 control: a plain push behind two words in braces that find -exec runs" 'find . -maxdepth 0 -exec {env,-i} {git,push} origin feature \;'
 agent_allowed "push -u" 'git push -u origin feature'
 agent_allowed "push of a branch whose name holds f" 'git push origin fix-force-flag'
 agent_allowed "a message naming --amend is not an amend" 'git commit -m "refuse --amend from agents"'
@@ -161,6 +213,12 @@ agent_allowed "#4526 a plain push behind builtin command" 'builtin command git p
 agent_allowed "#4526 a plain push behind noglob" 'noglob git push origin feature'
 agent_allowed "#4526 an echo of a force push behind noglob" 'noglob echo "never git push --force"'
 agent_allowed "#4526 a lookup of git behind builtin command" 'builtin command -v git'
+agent_allowed "#4597 a plain push behind coproc" 'coproc git push origin feature'
+agent_allowed "#4597 a plain push behind repeat" 'repeat 2 git push origin feature'
+agent_allowed "#4597 a plain push behind the head of a short for" 'for x (1) git push origin feature'
+agent_allowed "#4597 an echo of a force push behind repeat" 'repeat 3 echo "never git push --force"'
+agent_allowed "#4597 an echo of a force push behind coproc" 'coproc echo "never git push --force"'
+agent_allowed "#4597 a plain push whose option's value is a {, in a group" '{ git push -o { origin feature; }'
 
 # ---------------------------------------------------------------------------------------------
 echo "the main session is not judged"

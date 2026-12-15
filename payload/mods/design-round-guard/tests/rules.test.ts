@@ -2908,7 +2908,9 @@ test('#2948: each name reader reads four times as many distinct names in under s
 // however large the text. Every name is found exactly as one reading finds it, in the same order.
 test('#2948: namesInPieces finds what one reading finds, and pauses between pieces', async () => {
   const font = `url("data:font/woff2;base64,${base64Run(PIECE_CHARS)}")`
-  const rows = Array.from({ length: 4000 }, (_, i) => `+<link href="app/p${i % 700}.css"> open('mods/m/hooks/h${i % 300}.ts') ${i % 9 === 0 ? font : ''}`).join('\n')
+  // A font on every 400th row keeps the text near 4 MB, past eight pieces; one on every ninth made
+  // 156 MB, whose reading under load ran past the mod kit's hang ceiling (#5157).
+  const rows = Array.from({ length: 4000 }, (_, i) => `+<link href="app/p${i % 700}.css"> open('mods/m/hooks/h${i % 300}.ts') ${i % 400 === 0 ? font : ''}`).join('\n')
   const text = `${rows}\napp/page.tsx\n${font}`
   expect(text.length).toBeGreaterThan(PIECE_CHARS * 8)
   for (const read of [mentionedLookFiles, mentionedModHookFiles]) {
