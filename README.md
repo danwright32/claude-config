@@ -1322,6 +1322,63 @@ one string, 512 files of a pattern, 8 script files, 256 quoted paths of one scri
 a link).
 `hooks/test-payload-write-gate-script-string.sh` holds the cases, on stand in files.
 
+What is only text is decided in one table (#5081). A command holds text it only writes, words the
+shell runs nothing from and no program is handed as a command, and several of the gate's readings
+(`READINGS`) take such text for a write when it looks like one: the reading of every line as shell
+(a line that starts with `mkdir`, or holds a redirect), the reading of a quoted payload path in a
+script that writes, and the reading of a command string a script hands to a shell. A kind of text
+narrowed for one reading alone is still refused by the others, so the same harmless string is
+refused by each reading in turn. So the gate holds one table, `TEXT_KINDS`,
+and every reading takes its text from it (`as_read`): a kind of text is one row, blanked for the
+readings the row names, and nothing else narrows what a reading sees. Each row loosens the gate,
+so each is a decision of Dan made on its own terms, and where a row's terms do not hold or cannot
+be read the command is read as it always was. Its rows:
+
+- The single quoted arguments of a plain `printf` or `echo` (#3152, #3184), unchanged.
+- A heredoc body only `cat` or `tee` copies into a named file (#2722, #2789), unchanged.
+- The inside of a longer string of an inline Python script (#5081). Only when all of this holds.
+  The call is that script and nothing else: any number of `cd` commands, then `python3`,
+  `python` or `python3.N` by that bare name as the last command, not piped, not in the background,
+  not in brackets or a substitution, and not run inside a payload folder. Nothing may follow the
+  script, a command that only reads the edited file included: whether such a follow on counts as
+  running nothing is still open. The shell expands nothing in the script: it is a heredoc body
+  whose end marker is quoted, or the one
+  word after `-c` in single quotes from end to end, with no other word, option, setting or
+  redirection. Python's own `tokenize` says where the strings are, the script parses, and it
+  names no character coding of its own. The script's code, its strings set aside, holds none of
+  the names by which a script ordinarily runs a command, runs code from a string, makes a shell
+  value real or reaches a name made as it runs (a bare `compile`, `run`, `call`, `expandvars`,
+  `getattr`, `globals`, `get_type_hints`, any name written with two underscores each side and
+  the rest of `SCRIPT_RUNS`; `system`, `popen`, `subprocess`, `exec`, `eval`, `spawn`, `fork`,
+  `breakpoint`, `frame`, `builtin`, `globals` or `locals` anywhere in a name), and no name with a
+  letter outside ASCII, which Python may fold into one of them. It imports only modules of a short list (`SCRIPT_MODULES`: `re`, `os`,
+  `sys`, `json`, `pathlib` and the like), each under its own name and before its first other
+  line, so it imports no module it wrote itself. A string the script fills in as it runs (an f
+  string) is code. Where the script writes is written out: each place handed to `open(`, to a
+  path object or to a function of `os`, `shutil`, `io` or `tempfile` is a whole word in quotes, a
+  name set only to such words, or made from those by a path object or a function of those
+  modules, and a path object that writes, moves, links or removes is one made that way
+  (`script_places_known`). Each of those modules is reached by its own name, never through
+  another (`glob.os`). A place cut out of a string, read from JSON or the environment, or taken
+  from a loop or a search of the folders keeps the old reading, and so does a script run inside
+  a payload folder. And the string is a longer string: with the space
+  and one pair of quotes around it set aside it still holds a space, a line break or a quote.
+
+So a string that is, whole, one word is never text: `p = "$RA/payload/x"` and
+`open('payload/LESSONS.md', 'w')` are refused as before, and so is the first word of `open(`,
+either word of a link, the command that follows a shell and its `-c` in a list, and a longer
+string that itself holds such a call to `open(`. A script that cuts its place out of a string,
+reads it from JSON, takes it from a loop or builds it from the environment keeps the old reading,
+so a path that sits in a longer string cannot become a file the script opens without being read.
+Whether a script writes at all is still asked of its whole text, strings included. The names are
+lists, and no proof: a script written to get round them can run a command, as one written to get
+round the reading of paths always could (`"pay" + "load/x"`). A node, perl, ruby or php script,
+a script the shell expands (an unquoted end marker, `-c` in double quotes), a Python file written
+and then run, and a heredoc a shell runs are all read as before.
+`hooks/test-payload-write-gate-text-table.sh` holds each case let through beside a twin that
+stays refused, on stand in files, and asks the table of the gate as it runs: with a row taken
+out, that row's text is read again by every reading.
+
 A command is judged whole when a quoted word of it holds a separator (#4417). The gate cuts a
 command into segments at every `&&`, `||`, `;`, `|` and line break, quoted or not, and judges each
 segment by its first word and the words after it. So `sed -i 's|a|b|g' payload/x` was a `sed` with
@@ -2564,6 +2621,49 @@ characters (the booking app's day header cell is 131), because the setting that 
 real push in four, which is the setting nobody reads by the second week (L36). The deferral list
 lost "later", "not yet" and "eventually" to measurement: 419 hits across the booking app and not one a
 deferral.
+
+**The duplication check's own time (#5147).** On 2026-12-14 a push on the work MacBook was refused
+twice, two minutes apart, with only Claude Code's `[command hook 7]: timed out; blocking because
+onFailure is "block"`, while other sessions ran suites on that Mac. Claude Code numbers a command
+hook as the Nth distinct command line of its event across every matcher (fitted to labels kept in
+transcripts on the personal MacBook, as under `tools/transcript-shares.py` below), and the seventh
+for a Bash call is `check-duplication.sh`. That it was this hook on the work MacBook is inferred:
+the refused call is in no transcript on the personal MacBook, where the reading was made. What
+the check costs grows with the repository's source roots, never with the push: both sides are
+unpacked whole and `python3` is started for each reading, which is process starts and disk, the
+work that queues longest on a busy Mac. Measured on the personal MacBook on 2026-12-15, a push in
+a clone of 95 to 114 source files took 0.70 to 0.77 seconds at a load average of 15 to 25, and
+with 44 copies started at once the slowest took 11.5 seconds. A run past the old 60 second limit
+was not reproduced.
+
+So the check is registered with 180 seconds, and once a command is known to push, the rest of it
+runs in a shell of its own against a stop the first shell keeps (`lib/gate-budget.sh`, described
+under the review before pull request gate below), 170 seconds from the hook's start. The seconds
+in this paragraph are settings and what follows from them, not measured. At the stop
+the run and everything it started are ended, the folder it was unpacking into is removed, and the
+push is refused in the check's words: `PUSH BLOCKED: the duplication check did not finish`, the
+step it was in, how long it had run, that nothing was compared and nothing is a finding about the
+push, that the Mac was too busy for it to finish or the step hung, and to send the same push
+again. It offers no override there, since `SKIP_DUPLICATION_CHECK=1` is for a copy that cannot
+share code. Time that runs out is a refusal, never a pass. Where the stop came just as the run
+ended and only its exit code was lost, the refusal says the answer was lost and the comparison
+may have finished, never that nothing was compared. What the stop does not cover: reading
+the command before it is known to push, which every Bash call pays and only Claude Code's limit
+bounds; and, in a command with two readings (#3739), the time the helper takes to start the first
+run, which counts its 170 seconds from its own start. The second run is given what the first left
+less 3 seconds, and the helper ends it there with a signal. Whenever the first run took more
+than 7 seconds, that comes before the check's own stop, so the refusal is the helper's: it
+names the check and says to write the hidden command on a line of its own and send the whole
+command again, where the check's own says to send the push again as it is. A check ended by a
+signal never reaches its stop, so it names a function for
+that case (`GB_ON_SIGNAL`, which the library empties on loading and calls once the run is
+ended) that removes the folder too. Section 12 of `test-check-duplication.sh` brings the
+stop on with a `git archive` held open and a file whose presence is the stop, so no row waits on
+the clock; it also holds the numbers against the registration, the folder's removal at the stop
+and after a signal, the same push passing once the step comes back, and a missing or older
+library refusing a push by name. The stop
+by the clock itself is held by `test-gate-budget.sh`. The limit is part of `settings.json`, so it
+reaches each Mac on its next pull.
 
 The AI review runs on the developer's own Claude subscription, so it costs usage allowance rather
 than money. Its cap on what it sends (300 KB) skipped none of the booking app's last 200 pushes; its
@@ -5325,10 +5425,13 @@ claude-config#3572 the helper's checks are several suites, not one: on 2026-11-2
 `hooks/test-merge-when-ready.sh` ran past the runner's 1,200 second wall limit on GitHub's runners,
 so its sections were cut into `test-merge-when-ready.sh` (the documentation checks and sections 1
 to 9b), `-ci` (9c to 10), `-heads` (11 to 21), `-turn` (22 to 26b), `-line` (27 to 30),
-`-untested` (31 to 33) and `-bypass`, each dealt to a part by its own measured cost. Sections 9c to
-10 left the first suite for `-ci` on 2026-12-06 (claude-config#4519), when it was still the longest
-a receive could pick. All seven run the helper in one shared world, `hooks/lib/merge-when-ready-harness.sh`,
-as does the timing record's suite, `-timings`.
+`-untested` (31 to 33), `-bypass` and `-switch` (34 to 37), each dealt to a part by its own measured
+cost. Sections 9c to 10 left the first suite for `-ci` on 2026-12-06, and sections 34 to 37 left
+`-line` for `-switch` (claude-config#4519), each when its suite was the longest a receive could pick.
+They all run the helper in one shared world, `hooks/lib/merge-when-ready-harness.sh`, as do the
+timing record's suite, `-timings`, and `-starts`, which counts the processes four of the helper's
+paths start and holds each under a ceiling, so a change that makes a merge start many more fails
+there (claude-config#4519).
 
 Where the time between merges goes (claude-config#4769, the first phase of the merge line). At its
 end, however it ends, the helper appends one JSON line to
@@ -5418,7 +5521,7 @@ beside the ledger; the next record removes those whose process has gone
 (`hooks/test-merge-ahead.sh`). With the line off the helper asks GitHub exactly what it asked before the
 line existed, apart from the one read of the switch and the read back after the merge, which now
 names `mergeCommit` and `mergedAt` in every repository: section 34 of
-`hooks/test-merge-when-ready-line.sh` holds one whole merge against a recorded call log,
+`hooks/test-merge-when-ready-switch.sh` holds one whole merge against a recorded call log,
 `hooks/merge-when-ready-fixtures/line-off-gh-calls.txt`, for a repository with no switch, one
 switched off, the `OFF` file, the breaker, and the script missing, crashing, answering what cannot
 be read or never answering, and fails the same comparison with the switch on. Ten ways the switch
@@ -5446,7 +5549,7 @@ said, and a breaker file that cannot be read is said as that, with no end made u
 (`tests/test-status-merge-line-breaker.sh`). Each read of the switch is recorded too, and three
 failed reads running (neither a clean answer nor a 404) of a switch that was on when last read
 cleanly are noted in the issue spool, once (`hooks/test-merge-ahead-call.sh`, and section 35 of
-`hooks/test-merge-when-ready-line.sh` for what the helper says and notes). Several runs at once in
+`hooks/test-merge-when-ready-switch.sh` for what the helper says and notes). Several runs at once in
 one repository share none of this unprotected: each run's script speaks to a file of its own, and
 the switch's record is updated under a lock (`hooks/lib/pid-lock.sh`).
 
@@ -5516,7 +5619,7 @@ Mac's own merges in the repository (its merged ledger) by what the line did for 
 `line` field of each run's timing record (version 2): three running that the line should have tested
 ahead and did not, or that left no record, are said and noted in the issue spool once, beside the
 tally of every outcome, outside moves and correct declines by their own names. Suites:
-`hooks/test-merge-ahead-line.sh` for the script, section 37 of `hooks/test-merge-when-ready-line.sh`
+`hooks/test-merge-ahead-line.sh` for the script, section 37 of `hooks/test-merge-when-ready-switch.sh`
 for the helper.
 
 This repository's own switch is `.claude/merge-ahead.json` (claude-config#5018), and it is in the
@@ -11721,8 +11824,15 @@ lines: their prefix is shared with no line claude-sync, CI, the gates or the sui
 `test-runner-progress.sh` holds each of those readers to that.
 
 Four other outcomes are told apart rather than folded into pass or fail. A suite whose output says
-`command not found` fails, naming the line, whatever its own score says: a case calling a helper
-that does not exist adds no pass and no fail, so it otherwise reads as one that passed (#1044). A
+`command not found`, or carries bash's own line for a line it could not run
+(`<file>: line N: <word>: No such file or directory`, or `Permission denied`, `is a directory`,
+`cannot execute`, a bad interpreter), fails, naming the line, whatever its own score says: a case
+calling a helper that does not exist, or a command word glued to a path, adds no pass and no fail,
+so it otherwise reads as one that passed (#1044, #5120). Bash's line counts only where the file it
+names is a suite (`test-*.sh`, which is why the sync suite runs its copy under that name): the same
+shape from a program under test, a library a suite sources or a `bash -c` child is what the suite
+ran saying something, not a line of the suite. A redirect bash cannot open prints the same shape
+and stops its command too, so in a suite's own lines it counts. A
 suite refused its lock because another run of it holds it prints `SUITE-LOCK-REFUSED <holder>` and
 is reported as NOT RUN with that holder, not as FAIL; under CI, where nothing else should hold it,
 it fails (#1083). A local run first asks each suite to wait for that lock, up to

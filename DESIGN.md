@@ -5577,7 +5577,66 @@ Not done, and not measured. No stop was reproduced under real load: the rows bri
 held step. Where the 100 seconds of 2026-12-08 went (the gate's own work or a lock another
 session's hook held) is the issue's second open question and is still open; the step named in the
 next such refusal is the first reading of it. The scanner gate keeps its own copy of the stop, and
-no other blocking gate has one: moving them onto the library is a wider change that waits on Dan.
+of the other blocking gates only the duplication check has one (#5147, below): moving the rest
+onto the library is a wider change that waits on Dan.
+
+## The duplication check ends its own run before Claude Code's limit does (#5147)
+
+On 2026-12-14 a push on the work MacBook was refused twice with `[command hook 7]: timed out;
+blocking because onFailure is "block"` while other sessions ran suites there. Read on the personal
+MacBook the next day, hook 7 is `check-duplication.sh`: Claude Code numbers the Nth distinct
+command line of the event across every matcher, a rule fitted to labels kept in transcripts beside
+output that names its hook. That it was this hook on the work MacBook is inferred, because no
+transcript on the personal MacBook holds the refused call.
+
+- **The limit is 180 seconds, and the check stops itself at 170.** The 60 it had came from one
+  reading of 1.45 s on a quiet Mac. Its work is two whole source trees unpacked and `python3`
+  started for each reading, so its time is the Mac's: 0.70 to 0.77 s for a clone of 95 to 114
+  source files at a load average of 15 to 25, and 11.5 s for the slowest of 44 copies started at
+  once. No run past 60 seconds was reproduced, so 180 is a setting, not a measured edge.
+- **It reads the library the review gates read.** Once the command is known to push, the rest of
+  the check is the function `compare_push`, run by `gb_supervise` as the entry above describes.
+  The check has no wait of its own, so `GB_BUDGET` is set and never cut to.
+- **Out of time refuses, and offers no override.** The check passes with a notice when git cannot
+  be read, and it still does. A run that did not finish is different: nothing says the comparison
+  could not be made, only that it was not, and the same push sent again is judged. The refusal
+  says so and leaves out `SKIP_DUPLICATION_CHECK=1`, which is for a copy that cannot share code.
+  The library calls the same function when the stop came just as the run ended and bash lost
+  the run's exit code. The comparison may have been made then, so the refusal says the answer
+  was lost and that it cannot tell whether a copy was found, never that nothing was compared.
+- **The stopped run's folder is removed by the shell that stopped it.** A killed run fires no
+  exit trap, and it had been unpacking two source trees. The run writes the folder's path where
+  the first shell reads it, and the removal is started after the refusal is said and never
+  waited for: waited for on a Mac that busy, it could outlast what is left of the limit and lose
+  the refusal. It is started by a subshell that ends at once, so it is never the hook's own
+  child: bash 3.2 can drop what a shell prints after a child it never waited for exits, which
+  `test-unwaited-children.sh` refuses.
+- **A check ended by a signal removes the folder too.** The helper that judges two readings
+  (#3739) ends the second run with a TERM and a kill one second later, and the library's trap
+  for that ends the run without calling the gate's stop function, so the two unpacked trees
+  stayed in the temporary folder. The library now calls a function the gate names in
+  `GB_ON_SIGNAL` once the run is ended. It empties the name on loading, so it is the gate's to
+  set and never the environment's, and a gate that names none behaves as before. The check
+  names the same removal its stop uses, not waited for, since a kill can follow within the
+  second. It makes no refusal of its own there: whoever ended it answers. (Bash may
+  still write its line about the run it saw killed, which the library closes standard error for
+  at the stop and not on this path.)
+- **A missing or older library refuses a push by name**, as for the review gates, and a command
+  that pushes nothing passes as before. Older is a copy that does not empty `GB_ON_SIGNAL`,
+  under which a run ended by a signal would leave its folder with nothing said.
+
+Not done, and not measured. The stop was not reproduced under real load: section 12 of
+`test-check-duplication.sh` brings it on with a `git archive` held open. The 10 seconds between
+the stop and the limit are a setting. A command with two readings (#3739) runs the check once for
+each. The first run counts its 170 seconds from its own start, which is later than the hook's by
+however long the helper took to start it; the second is given what the first left less 3
+seconds and is ended there by the helper. Whenever the first run took more than 7 seconds, that
+comes before the check's own stop (180 less 3 less 170), and the refusal is in the helper's
+words, which name the check and say to write the hidden command on a line of its own and send
+the whole command again. So on a two reading push on a busy Mac the check's own refusal, with
+its advice to send the same push again as it is, is not the one seen. A check killed outright
+(the helper's kill landing before the removal starts, or Claude Code's limit) still leaves its
+folder.
 
 ## The merge line starts from a recorded baseline: what phase 0 measured (#4769)
 

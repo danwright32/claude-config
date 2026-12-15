@@ -262,7 +262,9 @@ merged fix/511-unwritable "$WT/agent-unwritable" HEAD 511; age agent-unwritable
 chmod 555 "$WT/agent-unwritable/z"
 trap 'chmod -R u+w "$TMP" 2>/dev/null; kill "$BUSY" 2>/dev/null; rm -rf "$TMP"' EXIT
 CAN_DENY=1
-: >"$WT/agent-unwritable/z/probe" 2>/dev/null && { CAN_DENY=0; rm -f "$WT/agent-unwritable/z/probe"; }
+# Braced, so the redirect's own refusal is silenced too: bash opens redirects left to right, and a
+# trailing 2>/dev/null comes too late for the one before it.
+{ : >"$WT/agent-unwritable/z/probe"; } 2>/dev/null && { CAN_DENY=0; rm -f "$WT/agent-unwritable/z/probe"; }
 run --remove "$REPO"
 check "a worktree locked with no reason is kept before any removal is tried" "keeping agent-locked [fix/510-locked]: git has it locked, and not by a Claude agent (no reason given), so the lock is left alone" "$OUT"
 check_eq "and leaves no marker" no "$([ -e "$MARKS/agent-locked" ] && echo yes || echo no)"

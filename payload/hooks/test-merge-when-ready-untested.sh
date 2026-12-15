@@ -405,7 +405,7 @@ ut_fixture(){
   ut_state
 }
 UT_ROLLUP='[{"__typename":"CheckRun","name":"suite","workflowName":"tests","status":"COMPLETED","conclusion":"SUCCESS","startedAt":"2026-11-20T10:00:00Z","detailsUrl":"https://github.com/acme/widget/actions/runs/900/job/501"}]'
-ut_run(){ (cd "$US" && TMPDIR="$UT_TMP" GIT_CONFIG_GLOBAL="$UT_CONF" MWR_UNTESTED_RUNNER="${UT_RUNNER-$STUBS/untested-runner.sh}" MWR_UNTESTED_DIR="$UT/records" bash "$HELPER" "$@" 2>&1); }
+ut_run(){ (cd "$US" && TMPDIR="$UT_TMP" GIT_CONFIG_GLOBAL="$UT_CONF" MWR_UNTESTED_RUNNER="${UT_RUNNER-$STUBS/untested-runner.sh}" MWR_UNTESTED_DIR="$UT/records" mwr_helper "$@" 2>&1); }
 ut_left(){ find "$UT_TMP" -mindepth 1 -maxdepth 1 -name 'mwr-untested*' | wc -l | tr -d ' '; }
 ut_before(){ # ut_before <text> <later text> <output>: ok when the first is said before the second
   local a b
@@ -1161,7 +1161,7 @@ check "#4777 saying its failed jobs have had their rerun" "its failed jobs have 
 
 # An exit before the passes are defined (no GitHub origin) runs the exit's cleanup without error.
 mkdir -p "$UT/uc-no-origin" && git init -q "$UT/uc-no-origin"
-out="$(cd "$UT/uc-no-origin" && bash "$HELPER" 7 --squash 2>&1)"; rc=$?
+out="$(cd "$UT/uc-no-origin" && mwr_helper 7 --squash 2>&1)"; rc=$?
 check_eq "#4777 a checkout with no GitHub origin is a usage stop" "64" "$rc"
 check_not "#4777 and its exit cleanup finds every command it calls" "command not found" "$out"
 unset MWR_UNTESTED_SKIP

@@ -2657,6 +2657,14 @@ for reference; L6 was reviewed and deliberately not adopted.
   mutation failed with "anon on reps_leave_remove(text,text): expected false, got true".
   Related to L124 and L541 on platform grants, and to L472 on a rig that measures itself.)
 
+- **L930. A disposable database standing in for a hosted one must run app queries through the
+  same login role the platform's API uses, because the platform attaches settings to that role
+  (preloaded extensions such as safeupdate, statement and lock timeouts) that the owner login
+  never sees, so a write production refuses passes locally.**
+  (slate#6223, 2026-12-15)
+  NO CHECK: the one guard that holds part of it is in a private work repository this public file cannot name
+  SHORT: A throwaway database must run app queries through the hosted API's own login role, whose preloads and timeouts the owner login never sees.
+
 - **L811. A database role meant only to insert cannot name an ON CONFLICT target, because naming
   the conflict columns needs read access to them, so write ON CONFLICT DO NOTHING with no target
   where the primary key is the only unique constraint, and run every new statement once as the
@@ -3340,10 +3348,10 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: Judge a stored artifact by the rules it was written under: a new requirement fails every older one, and a restore gated on it refuses good data.
 
 ## Honest failure
-- **L928. A monitor that judges a lookback window against what the running code expects must not hold records made before that code went live to the new expectation; bound the judging at the deploy time, or a deploy that adds work pages as a failure for the whole window.**
+- **L928. A monitor that judges a lookback window against what the running code expects must not hold records made before that code went live to the new expectation; judge each subject from the first record that shows the new expectation met, never from the upload time, which a gradual deploy leaves the old code running past, or a deploy that adds work pages as a failure for the whole window.**
   (slate#6222, 2026-12-15)
   NO CHECK: each monitor derives its own expectations, so no shared scanner can see which windows span a deploy
-  SHORT: A window monitor judging past records against the RUNNING code's expectations must bound them at its deploy time, or new work pages as missed.
+  SHORT: A window monitor holding past records to the RUNNING code's expectations must judge each subject from its first record under them, not upload time.
 - **L908. A failure rate meant to detect a vendor outage counts each subject once, and counts the vendor's answer about a subject as an answer, never a failure.**
   (bidspoke#4874, 2026-12-09)
   NO CHECK: the unit an outage rate counts and which vendor replies are answers are design choices no scan can recognize

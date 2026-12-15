@@ -6,11 +6,8 @@
 # test-merge-when-ready.sh held every check of the helper, 1,600 of them, until it ran past
 # run-all-tests.sh's 1,200 second wall limit on GitHub's runners on 2026-11-24 (exit 124), which
 # stopped the config sync between the two Macs: one piece held against a fixed deadline had grown to
-# most of it (L315). Its checks are in eight suites, each dealt to a part by its own measured cost
-# (claude-config#3572, #4519): test-merge-when-ready.sh (the documentation checks and sections 1 to
-# 9b), -ci (9c to 10), -heads (11 to 21), -turn (22 to 26b), -line (27 to 30), -untested (31 to 33),
-# -bypass (the bypass merge and sleep mode, once section 34) and -timings (the timing record each run
-# appends, claude-config#4769). Every suite runs the helper in the same world, so that world is here, once,
+# most of it (L315). Its checks are in the suites that source this file, each dealt to a part by its
+# own measured cost (claude-config#3572, #4519). Every suite runs the helper in the same world, so that world is here, once,
 # and no suite holds a copy of it (L613): a second copy of the fake gh would let them drift apart
 # until a check in one passed against a GitHub the others no longer described.
 #
@@ -666,7 +663,65 @@ fresh(){ # fresh <head> <behind> <rollup>
   : > "$ST/next-heads"; : > "$ST/on-sleep"; : > "$ST/stacked"
   printf '1000000' > "$ST/clock"; printf 'm0' > "$ST/main-tip"
 }
-run(){ (cd "$REPO" && bash "$HELPER" "$@" 2>&1); }
+run(){ (cd "$REPO" && mwr_helper "$@" 2>&1); }
+# mwr_helper <arguments>: bash "$HELPER" <arguments>, as every run of the helper a suite makes is
+# started, so each is in the record below; a suite's own way of running it (another checkout, other
+# settings) calls this in place of bash "$HELPER".
+mwr_helper(){ (
+  bash "$HELPER" "$@"; mwr_rc=$?
+  [ -z "${MWR_RUN_COSTS:-}" ] || mwr_run_cost
+  exit "$mwr_rc"
+) }
+# What each helper run costs, by section (claude-config#4519). With MWR_RUN_COSTS naming a file,
+# mwr_helper appends one line a run: the suite, the line of it the run was asked from (the outermost call, so a
+# run made inside a suite's own function is placed where that function was called), the section
+# that line is in ("head" before the first), and the CPU milliseconds the helper and everything it
+# started took, user then system. Read through the shell's own times, taken before anything else
+# is started, so nothing but the helper run is in them.
+mwr_run_cost(){
+  local tf="$WORKDIR/times.$RANDOM$RANDOM" n=${#FUNCNAME[@]} u s um us file line sec
+  times > "$tf"
+  { read -r _; read -r u s; } < "$tf"; rm -f "$tf"
+  ms_of(){ local m="${1%%m*}" x="${1#*m}"; x="${x%s}"; printf '%s' $(( m * 60000 + 10#${x/./} )); }
+  um="$(ms_of "$u")"; us="$(ms_of "$s")"
+  file="${BASH_SOURCE[$((n - 1))]}"; line="${BASH_LINENO[$((n - 2))]}"
+  sec="$(awk -v n="$line" 'NR > n { exit } /^# [0-9]+[a-z]*\. / { s = $2 } END { sub(/\.$/, "", s); print (s == "" ? "head" : s) }' "$file")"
+  printf '%s %s %s %s %s\n' "${file##*/}" "$line" "$sec" "$um" "$us" >> "$MWR_RUN_COSTS"
+}
+# How many shells and programs one helper run starts (claude-config#4519): process starts are most
+# of what a run costs, and unlike seconds they are the same on a busy Mac as on a quiet one.
+# mwr_starts <helper arguments> runs the helper once from the checkout, as run does, and prints
+# "<shells> <programs>": the shells it forked, counted by merge-when-ready-fixtures/count-starts.sh
+# (read through BASH_ENV), and the programs it started, counted by a shim for every program on the
+# PATH, put first on it. A program a shim starts runs with the count off, so what the fake gh or a
+# stub gate starts is theirs, not the helper's. The run's output is left in $ST/starts-out, its
+# exit in $ST/starts-rc and every counted line in $WORKDIR/starts.log. MWR_STARTS_PROFILE=1 adds a
+# line for every command, with its file and line, to lay each start against the code that made it.
+# mwr_starts_of <script> <arguments> counts another script the same way, for the counter's control.
+mwr_starts(){ mwr_starts_of "$HELPER" "$@"; }
+mwr_starts_of(){
+  local script="$1" shims="$WORKDIR/starts-shims" log="$WORKDIR/starts.log" sh; shift
+  [ -d "$shims" ] || mwr_starts_shims "$shims" || return 1
+  # The helper's own shell is started by its path: through the shim, the shim's shell would read
+  # BASH_ENV in its place.
+  sh="$(command -v bash)" || return 1
+  : > "$log"
+  ( cd "$REPO" && PATH="$shims:$PATH" MWR_STARTS_LOG="$log" BASH_ENV="$DIR/merge-when-ready-fixtures/count-starts.sh" \
+      "$sh" "$script" "$@" > "$ST/starts-out" 2>&1; printf '%s' "$?" > "$ST/starts-rc" )
+  printf '%s %s\n' "$(grep -c '^S' "$log")" "$(grep -c '^P' "$log")"
+}
+mwr_starts_shims(){ # mwr_starts_shims <folder>: a counting shim for each program the PATH finds first
+  local d f n IFS=:
+  mkdir -p "$1" || return 1
+  for d in $PATH; do
+    for f in "$d"/*; do
+      n="${f##*/}"
+      { [ -f "$f" ] && [ -x "$f" ] && [ ! -e "$1/$n" ]; } || continue
+      printf '#!/bin/bash\n[ -n "${MWR_STARTS_OFF:-}" ] || printf '\''P %%s\\n'\'' %q >> "$MWR_STARTS_LOG"\nexport MWR_STARTS_OFF=1\nexec %q "$@"\n' "$n" "$f" > "$1/$n" || return 1
+    done
+  done
+  chmod +x "$1"/* || return 1
+}
 # What Claude Code does before a Bash call runs: the REAL lessons review gate reads the command as
 # typed (claude-config#1673). Prints what it said; exits as it did. The gate reads the script file a
 # command runs, and a session names the helper as ~/.claude/hooks/lib, so the gate is given a home

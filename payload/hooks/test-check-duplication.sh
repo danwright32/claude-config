@@ -342,10 +342,13 @@ mk_repo(){
   ) >/dev/null 2>&1
   printf '%s' "$root/work"
 }
+hook_payload(){  # $1 cwd, $2 command -> the payload Claude Code hands the hook
+  HK_CMD="$2" HK_CWD="$1" python3 -c 'import json,os,sys
+sys.stdout.write(json.dumps({"tool_input":{"command":os.environ["HK_CMD"]},"cwd":os.environ["HK_CWD"]}))'
+}
 run_hook(){  # $1 cwd, $2 command -> HOOK_RC, HOOK_ERR (stderr), HOOK_OUT (stdout)
   local p
-  p="$(HK_CMD="$2" HK_CWD="$1" python3 -c 'import json,os,sys
-sys.stdout.write(json.dumps({"tool_input":{"command":os.environ["HK_CMD"]},"cwd":os.environ["HK_CWD"]}))')"
+  p="$(hook_payload "$1" "$2")"
   HOOK_ERR="$(printf '%s' "$p" | bash "$HOOK" 2>&1 >"$WORKDIR/hook-out")"; HOOK_RC=$?
   HOOK_OUT="$(cat "$WORKDIR/hook-out")"
 }
@@ -668,6 +671,196 @@ want_notice "#3187 and says it skipped and why" "duplication check: skipped, the
 
 # 11. The header carries the registration line the settings check compares against.
 grep -q 'Claude Code PreToolUse(Bash) hook' "$HOOK" && ok || bad "the hook header must declare Claude Code PreToolUse(Bash) hook"
+
+# ---------------------------------------------------------------------------------------------
+# 12. The check's own time (claude-config#5147). Claude Code ends a hook at its registered limit
+#     and refuses the push with "timed out" and a number, none of the check's words. So the check
+#     stops its own run first and says which check it was, the step it was in and what to do next.
+#     The step that does not come back is stood in for by a git on the PATH that holds its archive
+#     call until this suite lets it go, and the stop is asked for the moment that call is holding
+#     (DUPLICATION_STOP_WHEN), so no row here waits on a clock or on how fast this Mac is.
+# ---------------------------------------------------------------------------------------------
+. "$DIR/lib/hang-wait.sh"
+SLOW_BIN="$WORKDIR/slow-git"; SLOW_TMP="$WORKDIR/slow-tmp"; mkdir -p "$SLOW_BIN" "$SLOW_TMP"
+cat > "$SLOW_BIN/git" <<SHIM
+#!/usr/bin/env bash
+# Every call but an archive goes straight to the real git. An archive holds first, while the
+# suite's file is there, up to twice the hang ceiling, so one that outlived the check's stop is
+# still there when the suite stops looking; it says so if it gave up. Its process id is in the
+# file that says it is holding, whole from the moment the file is there.
+if [ "\$1" = archive ] && [ -e "$WORKDIR/slow-hold" ]; then
+  echo \$\$ > "$WORKDIR/slow-holding.new"; mv "$WORKDIR/slow-holding.new" "$WORKDIR/slow-holding"
+  t0=\$SECONDS
+  while [ -e "$WORKDIR/slow-hold" ] && [ \$((SECONDS - t0)) -lt "$((HANG_S * 2))" ]; do /bin/sleep 0.1; done
+  [ -e "$WORKDIR/slow-hold" ] && : > "$WORKDIR/slow-gave-up"
+fi
+exec "$REAL_GIT" "\$@"
+SHIM
+chmod +x "$SLOW_BIN/git"
+# A push with nothing copied in it, so the only thing that can refuse it is the stop.
+W="$(mk_repo slow src/clean.ts 'export const clean = 1;' src/a.ts 'export const a = 2;')"
+: > "$WORKDIR/slow-hold"; rm -f "$WORKDIR/slow-holding" "$WORKDIR/slow-gave-up"
+TMPDIR="$SLOW_TMP" PATH="$SLOW_BIN:$PATH" HOOK_TESTS_RUNNING=1 DUPLICATION_STOP_WHEN="$WORKDIR/slow-holding" run_hook "$W" "git push"
+gave_up=no; [ -e "$WORKDIR/slow-gave-up" ] && gave_up=yes
+# Looked for while its file still holds it: the step the stopped run was waiting on is ended with
+# the run, never left behind, one more for each push sent again.
+held_step="$(cat "$WORKDIR/slow-holding" 2>/dev/null)"
+if [ -n "$held_step" ] && hang_wait '! kill -0 "$held_step" 2>/dev/null'; then ok
+else bad "#5147 the step the stopped run was waiting on is ended with it (pid '${held_step:-none}' is still running)"; fi
+want_eq "#5147 a check whose step does not come back answers by itself, and refuses" 2 "$HOOK_RC"
+want_eq "#5147 while the step was still held, not once it had given up at the hang ceiling" no "$gave_up"
+want_has "#5147 naming the duplication check" "PUSH BLOCKED: the duplication check did not finish" "$HOOK_ERR"
+want_has "#5147 in its own words, with its file" "check-duplication.sh stopped itself" "$HOOK_ERR"
+want_has "#5147 naming the step it was in" "while it was unpacking the source roots at the top of the repository as the base has them" "$HOOK_ERR"
+[[ "$HOOK_ERR" =~ stopped\ itself\ [0-9]+s\ after\ it\ started ]] && ok || bad "#5147 and how long it had run: ${HOOK_ERR:0:600}"
+want_has "#5147 and the limit it stays inside" "the 180s Claude Code gives it" "$HOOK_ERR"
+want_has "#5147 saying the Mac was too busy for it to finish" "This Mac was too busy for the check to finish" "$HOOK_ERR"
+want_has "#5147 and that it judged nothing" "nothing here is a finding about the push" "$HOOK_ERR"
+want_has "#5147 with the next step" "send the same push again as it is" "$HOOK_ERR"
+want_lacks "#5147 never as a copy found" "adds duplicated code" "$HOOK_ERR"
+want_lacks "#5147 and without offering the override, which is for a copy that cannot share code" "SKIP_DUPLICATION_CHECK" "$HOOK_ERR"
+want_eq "#5147 with nothing on standard output" "" "$HOOK_OUT"
+# The two source trees a stopped run had begun to unpack are not left on disk, one pair for each
+# push sent again, and neither is the folder the stop itself is kept in.
+if hang_wait '[ -z "$(ls -A "$SLOW_TMP" 2>/dev/null)" ]'; then ok
+else bad "#5147 a stopped run leaves nothing in the temporary folder (still there: $(ls -A "$SLOW_TMP" 2>/dev/null | tr '\n' ' '))"; fi
+# The hook's shell told to end while its run is unpacking, which is how the helper that judges a
+# command's two readings cuts the second one short (#3739): no stop comes, so the stop's own
+# removal never runs, and the folder is removed all the same.
+rm -f "$WORKDIR/slow-holding" "$WORKDIR/slow-gave-up"
+hook_payload "$W" "git push" > "$WORKDIR/term.json"
+# Its pid is kept and waited for below, and nothing is printed between its start and that wait.
+TMPDIR="$SLOW_TMP" PATH="$SLOW_BIN:$PATH" HOOK_TESTS_RUNNING=1 DUPLICATION_STOP_WHEN="$WORKDIR/slow-never" bash "$HOOK" < "$WORKDIR/term.json" > "$WORKDIR/term-out" 2> "$WORKDIR/term-err" &
+term_pid=$!
+hang_wait '[ -s "$WORKDIR/slow-holding" ]'; term_held=$?
+kill -TERM "$term_pid" 2>/dev/null
+hang_wait '! kill -0 "$term_pid" 2>/dev/null'; term_ended=$?
+[ "$term_ended" -eq 0 ] || kill -9 "$term_pid" 2>/dev/null
+wait "$term_pid" 2>/dev/null; term_rc=$?
+term_step="$(cat "$WORKDIR/slow-holding" 2>/dev/null)"
+want_eq "#5147 the run was unpacking when its hook was told to end" 0 "$term_held"
+want_eq "#5147 a hook told to end while its run unpacks ends there" 0 "$term_ended"
+want_eq "#5147 as a refusal" 2 "$term_rc"
+if [ -n "$term_step" ] && hang_wait '! kill -0 "$term_step" 2>/dev/null'; then ok
+else bad "#5147 the step that run was waiting on is ended with it (pid '${term_step:-none}' is still running)"; fi
+[ ! -e "$WORKDIR/slow-gave-up" ] && ok || bad "#5147 while the step was still held, not once it had given up at the hang ceiling (told to end)"
+want_eq "#5147 with nothing on standard output" "" "$(cat "$WORKDIR/term-out")"
+# Only the refusal is looked for: bash may add its own line about the run it saw killed.
+want_lacks "#5147 and makes no refusal of its own: whoever ended it answers" "BLOCKED" "$(cat "$WORKDIR/term-err")"
+if hang_wait '[ -z "$(ls -A "$SLOW_TMP" 2>/dev/null)" ]'; then ok
+else bad "#5147 a run ended by a signal to its hook leaves nothing in the temporary folder (still there: $(ls -A "$SLOW_TMP" 2>/dev/null | tr '\n' ' '))"; fi
+# The next step it names changes the outcome: the same push, sent again once the step comes back,
+# is judged as it always was.
+rm -f "$WORKDIR/slow-hold"
+TMPDIR="$SLOW_TMP" PATH="$SLOW_BIN:$PATH" HOOK_TESTS_RUNNING=1 DUPLICATION_STOP_WHEN="$WORKDIR/slow-never" run_hook "$W" "git push"
+want_eq "#5147 the same push sent again, once the step comes back, is let through" 0 "$HOOK_RC"
+want_notice "#5147 and says what it compared" "duplication check: no new duplicate groups" "$HOOK_OUT"
+want_lacks "#5147 and says nothing of a stop on a push it lets through" "stopped itself" "$HOOK_ERR"
+# A push that is refused for a copy is refused in the same words under the stop as without it:
+# the run's answer is passed on whole, never reworded.
+W="$(mk_repo slowcopy src/clean.ts 'export const clean = 1;' src/a.tsx "$BOOKER_A" src/b.tsx "$BOOKER_B")"
+HOOK_TESTS_RUNNING=1 DUPLICATION_STOP_WHEN="$WORKDIR/slow-never" run_hook "$W" "git push"
+want_eq "#5147 a copy is still refused when the stop never comes" 2 "$HOOK_RC"
+want_has "#5147 as the copy it is" "this push adds duplicated code" "$HOOK_ERR"
+want_lacks "#5147 with no word of a stop" "stopped itself" "$HOOK_ERR"
+# Outside the hooks' tests the setting is not read, so nothing in a session's environment can end
+# the check early. The file named here is there from the start: read, it would stop the run at once.
+: > "$WORKDIR/slow-always"
+HOOK_TESTS_RUNNING="" DUPLICATION_STOP_WHEN="$WORKDIR/slow-always" run_hook "$W" "git push"
+want_eq "#5147 without the test marker the stop setting is not read, and the push is judged" 2 "$HOOK_RC"
+want_has "#5147 as the copy it is, by a run that finished" "this push adds duplicated code" "$HOOK_ERR"
+HOOK_TESTS_RUNNING=1 DUPLICATION_STOP_WHEN="$WORKDIR/slow-always" run_hook "$W" "git push"
+want_has "#5147 control: with the marker the same setting does stop the run" "check-duplication.sh stopped itself" "$HOOK_ERR"
+
+# The numbers: the limit the check says, its stop and the limit it hands the second reading, held
+# against the limit its registration gives it, so none can drift past the one Claude Code enforces.
+gate_number(){ sed -n "s/^$1=\([0-9][0-9]*\)\$/\1/p" "$HOOK"; }
+D_LIMIT="$(gate_number GB_LIMIT)"; D_STOP="$(gate_number GB_STOP)"; D_BUDGET="$(gate_number GB_BUDGET)"
+D_READING="$(sed -n 's/^ps_both_readings "\$payload" \([0-9][0-9]*\)[[:space:]]*$/\1/p' "$HOOK")"
+D_REG=""
+# shellcheck source=/dev/null
+. "$DIR/lib/settings-file.sh" 2>/dev/null && D_REG="$(hook_settings_file "$DIR/..")"
+if command -v jq >/dev/null 2>&1 && [ -n "$D_REG" ]; then
+  d_declared="$(jq -r '[.hooks[][].hooks[]? | select((.command // "") | endswith("/check-duplication.sh")) | (.timeout // "none") | tostring] | unique | join(" ")' "$D_REG" 2>/dev/null)"
+  want_eq "#5147 the limit the check says is the one its registration gives it" "$d_declared" "$D_LIMIT"
+else
+  echo "SUITE-PART-UNMEASURED the check's limit against its registration: jq is not on PATH, or no settings.hooks.json or settings.json is in $DIR/.. to read"
+fi
+want_eq "#5147 the second reading is handed the same limit" "$D_LIMIT" "$D_READING"
+case "$D_LIMIT:$D_STOP:$D_BUDGET" in
+  *[!0-9:]*|:*|*::*|*:) bad "#5147 the check states its limit, its stop and the time it gives its waits as whole seconds (got '$D_LIMIT', '$D_STOP', '$D_BUDGET')" ;;
+  *) [ "$D_BUDGET" -lt "$D_STOP" ] && [ "$D_STOP" -lt "$D_LIMIT" ] && ok \
+       || bad "#5147 the time for waits ($D_BUDGET) ends before the stop ($D_STOP), and the stop before the registered limit ($D_LIMIT)"
+     [ "$((D_LIMIT - D_STOP))" -ge 10 ] && ok \
+       || bad "#5147 the stop ($D_STOP) leaves at least 10 seconds of the limit ($D_LIMIT) to end the run and say the refusal in"
+     # 60 seconds, a setting and not a measurement, is the limit the check had on 2026-12-14, when
+     # a push was refused as timed out on a busy Mac. That it was this check's limit that ran out
+     # is read from the hook's number, not reproduced.
+     [ "$D_LIMIT" -gt 60 ] && ok \
+       || bad "#5147 the limit ($D_LIMIT) is more than the 60 seconds the check had before" ;;
+esac
+
+# The library that keeps the time, gone: a push is refused naming it, never run with no stop of its
+# own, and a command that pushes nothing passes as it always did.
+NO_BUDGET="$WORKDIR/hooks-no-budget"; mkdir -p "$NO_BUDGET"
+cp "$HOOK" "$NO_BUDGET/"; cp -R "$DIR/lib" "$NO_BUDGET/lib"; rm -f "$NO_BUDGET/lib/gate-budget.sh"
+W="$(mk_repo nobudget src/clean.ts 'export const clean = 1;' src/a.ts 'export const a = 2;')"
+HOOK_WHOLE="$HOOK"; HOOK="$NO_BUDGET/check-duplication.sh"
+run_hook "$W" "git push"
+NB_RC="$HOOK_RC"; NB_ERR="$HOOK_ERR"; NB_OUT="$HOOK_OUT"
+run_hook "$W" "git status"
+HOOK="$HOOK_WHOLE"
+want_eq "#5147 the check with lib/gate-budget.sh gone refuses a push" 2 "$NB_RC"
+want_has "#5147 naming the library" "check-duplication.sh could not load" "$NB_ERR"
+want_has "#5147 by its file" "lib/gate-budget.sh" "$NB_ERR"
+want_has "#5147 and how to put it back" "claude-sync pull" "$NB_ERR"
+want_eq "#5147 with nothing on standard output" "" "$NB_OUT"
+want_eq "#5147 and lets a command that pushes nothing through" 0 "$HOOK_RC"
+want_eq "#5147 in silence" "" "$HOOK_OUT$HOOK_ERR"
+
+# A copy of the library from before it called a function for a hook told to end: under it a run
+# ended by a signal would leave its folder behind with nothing said, so the push is refused.
+OLD_BUDGET="$WORKDIR/hooks-old-budget"; mkdir -p "$OLD_BUDGET"
+cp "$HOOK" "$OLD_BUDGET/"; cp -R "$DIR/lib" "$OLD_BUDGET/lib"
+grep -v '^GB_ON_SIGNAL=""$' "$DIR/lib/gate-budget.sh" > "$OLD_BUDGET/lib/gate-budget.sh"
+if cmp -s "$DIR/lib/gate-budget.sh" "$OLD_BUDGET/lib/gate-budget.sh"; then
+  bad "#5147 the library empties the name of the function for a hook told to end, on a line of its own"
+else
+  ok
+fi
+W="$(mk_repo oldbudget src/clean.ts 'export const clean = 1;' src/a.ts 'export const a = 2;')"
+HOOK="$OLD_BUDGET/check-duplication.sh"
+run_hook "$W" "git push"
+HOOK="$HOOK_WHOLE"
+want_eq "#5147 the check with an older lib/gate-budget.sh refuses a push" 2 "$HOOK_RC"
+want_has "#5147 saying it is not the version the check reads with" "not the version this check reads with" "$HOOK_ERR"
+
+# The stop coming just as the run ends, with the run's exit code lost to bash: the library calls
+# the same function and says so in GB_NO_CODE. The comparison may have been made by then, so the
+# refusal must not say it was not. Bash loses the code only in a race, so the library's copy here
+# takes that branch at every stop.
+LOST_CODE="$WORKDIR/hooks-lost-code"; mkdir -p "$LOST_CODE"
+cp "$HOOK" "$LOST_CODE/"; cp -R "$DIR/lib" "$LOST_CODE/lib"
+sed 's/if \[ "\$rc" -eq 137 \]; then/if false; then/' "$DIR/lib/gate-budget.sh" > "$LOST_CODE/lib/gate-budget.sh"
+if cmp -s "$DIR/lib/gate-budget.sh" "$LOST_CODE/lib/gate-budget.sh"; then
+  bad "#5147 the library tells a run it killed from one whose exit code it lost, on a line this suite can find"
+else
+  ok
+fi
+W="$(mk_repo lostcode src/clean.ts 'export const clean = 1;' src/a.ts 'export const a = 2;')"
+: > "$WORKDIR/slow-hold"; rm -f "$WORKDIR/slow-holding" "$WORKDIR/slow-gave-up"
+HOOK="$LOST_CODE/check-duplication.sh"
+TMPDIR="$SLOW_TMP" PATH="$SLOW_BIN:$PATH" HOOK_TESTS_RUNNING=1 DUPLICATION_STOP_WHEN="$WORKDIR/slow-holding" run_hook "$W" "git push"
+HOOK="$HOOK_WHOLE"
+rm -f "$WORKDIR/slow-hold"
+want_eq "#5147 a check whose exit code was lost at its stop refuses" 2 "$HOOK_RC"
+want_has "#5147 in the library's words for that" "the run's exit code did not reach it" "$HOOK_ERR"
+want_lacks "#5147 without saying the push was not compared, which it cannot know" "was not compared with its base" "$HOOK_ERR"
+want_has "#5147 saying the comparison may have finished" "The comparison may have finished" "$HOOK_ERR"
+want_has "#5147 and that it is no finding about the push" "nothing here is a finding about the push" "$HOOK_ERR"
+want_has "#5147 with the same next step" "send the same push again as it is" "$HOOK_ERR"
+if hang_wait '[ -z "$(ls -A "$SLOW_TMP" 2>/dev/null)" ]'; then ok
+else bad "#5147 and leaves nothing in the temporary folder (still there: $(ls -A "$SLOW_TMP" 2>/dev/null | tr '\n' ' '))"; fi
 
 echo
 echo "passed: $pass, failed: $fail"
