@@ -4180,7 +4180,11 @@ comment or a quoted string counts, which refuses more scripts than push.
 `-zsh-gates-push.sh` a row for every merge gate the hooks block registers. They were one suite until
 it took 752 s on GitHub's runners, past the suite cost guard's 600 s line, so its sections were
 dealt by measured cost into the six, which run in one world, `lib/merge-push-route-harness.sh`,
-with every check as it was (#3772).
+with every check as it was (#3772). Each suite sourcing that harness fails, naming the line, when a
+row line of its own file never ran: a row bash could not run (a row name glued to a path), a row
+in a loop over an empty list, a row after the suite ended early with success. A row that does not
+run on some machine is marked `# row-may-skip: <why>` at the end of its line (#5120,
+`test-merge-push-route-harness.sh`).
 
 GitHub closes every issue a pull request body puts a closing word in front of, whatever the sentence
 around it says (L1018): "This does not close #4358" closed Overture #4358. `check-closing-keyword.sh`
@@ -11720,8 +11724,15 @@ lines: their prefix is shared with no line claude-sync, CI, the gates or the sui
 `test-runner-progress.sh` holds each of those readers to that.
 
 Four other outcomes are told apart rather than folded into pass or fail. A suite whose output says
-`command not found` fails, naming the line, whatever its own score says: a case calling a helper
-that does not exist adds no pass and no fail, so it otherwise reads as one that passed (#1044). A
+`command not found`, or carries bash's own line for a line it could not run
+(`<file>: line N: <word>: No such file or directory`, or `Permission denied`, `is a directory`,
+`cannot execute`, a bad interpreter), fails, naming the line, whatever its own score says: a case
+calling a helper that does not exist, or a command word glued to a path, adds no pass and no fail,
+so it otherwise reads as one that passed (#1044, #5120). Bash's line counts only where the file it
+names is a suite (`test-*.sh`, which is why the sync suite runs its copy under that name): the same
+shape from a program under test, a library a suite sources or a `bash -c` child is what the suite
+ran saying something, not a line of the suite. A redirect bash cannot open prints the same shape
+and stops its command too, so in a suite's own lines it counts. A
 suite refused its lock because another run of it holds it prints `SUITE-LOCK-REFUSED <holder>` and
 is reported as NOT RUN with that holder, not as FAIL; under CI, where nothing else should hold it,
 it fails (#1083). A local run first asks each suite to wait for that lock, up to

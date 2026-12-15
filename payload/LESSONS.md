@@ -2768,6 +2768,9 @@ for reference; L6 was reviewed and deliberately not adopted.
 - **L888. A function that looks back over past days must be handed data loaded for that whole span, because a loader shared with callers that only look forward drops the past, and a missing past exception then reads as an ordinary day.** (slate#5691, 2026-12-05)
   NO CHECK: whether data covers the span a caller reads is a property of each call, so no general scan can see it; Slate#5691 adds its own test
   SHORT: A lookback must get data loaded for its whole span: a loader shared with forward-only callers drops the past, so a missing exception reads as normal.
+- **L927. A SQL guard written as IF NOT (condition) passes when the condition is NULL, so write IS NOT TRUE and prove it raises on a row with the nullable field empty.** (bidspoke#5407, 2026-12-15)
+  NO CHECK: a scan cannot tell which SQL conditions can be NULL
+  SHORT: A SQL guard IF NOT (cond) passes on NULL, so write IS NOT TRUE and prove it raises with the nullable field empty.
 
 ## Data safety
 
@@ -3337,6 +3340,10 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: Judge a stored artifact by the rules it was written under: a new requirement fails every older one, and a restore gated on it refuses good data.
 
 ## Honest failure
+- **L928. A monitor that judges a lookback window against what the running code expects must not hold records made before that code went live to the new expectation; bound the judging at the deploy time, or a deploy that adds work pages as a failure for the whole window.**
+  (slate#6222, 2026-12-15)
+  NO CHECK: each monitor derives its own expectations, so no shared scanner can see which windows span a deploy
+  SHORT: A window monitor judging past records against the RUNNING code's expectations must bound them at its deploy time, or new work pages as missed.
 - **L908. A failure rate meant to detect a vendor outage counts each subject once, and counts the vendor's answer about a subject as an answer, never a failure.**
   (bidspoke#4874, 2026-12-09)
   NO CHECK: the unit an outage rate counts and which vendor replies are answers are design choices no scan can recognize
@@ -7774,6 +7781,10 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: Join a time to its AM or PM, and a figure to its unit, with a non-breaking space, or a narrow column wraps the suffix alone.
 
 ## External systems
+- **L1044. A program or data handed to another process as one command line argument must stay well under 128 KiB, because Linux refuses any single argument of 131072 bytes or more while macOS has no such limit, so the fault passes every run on a Mac and fails only on Linux.**
+  (claude-config#5221, 2026-12-15)
+  NO CHECK: the scan that would hold it is filed as danwright32/claude-config#5221 and is not built yet
+  SHORT: An inline program or payload passed as ONE argument must stay under 128 KiB: Linux refuses longer, macOS does not, so only CI on Linux fails.
 - **L925. A service key recreated under a different account inherits that account's plan, not the old key's, so before swapping compare the old key's daily volume with the new account's free limit, and read what the service does past it, since some fail open with no error.**
   (trypennie#787, 2026-12-15)
   NO CHECK: a key swap is done by hand in each vendor's console, so only reading the next day's usage can show it
