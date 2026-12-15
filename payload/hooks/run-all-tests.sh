@@ -1030,20 +1030,25 @@ suite_fail_detail(){   # suite_fail_detail <a suite's output> <max lines> -> the
 # `<suite>: line 3: lands/var/feat: No such file or directory`, exit 127, beside a clean result
 # line. So bash's own shape is read too, `<file>: line N: <one word>: <reason>` at the margin, for
 # each reason it gives when it cannot run a line: no such file (127), permission denied and is a
-# directory (126), and cannot execute (126, the 5.2 wording for a missing interpreter). Also the
-# bad interpreter line, which has no line number, and the line bash 3.2 prints for a `bash -c`
-# string or a script it cannot open, which names the shell in place of a file and has no number.
-# A redirect bash cannot open says the same words in the same shape, and its command does not run
-# either, so it counts as well. A suite's own message is not this: a program naming a missing file
-# (`cat: <path>: ...`), a builtin that ran and refused its argument (`line N: cd: <path>: ...`, two
-# words), or the shape quoted on an indented line. A suite that means to provoke one of these keeps
-# the shell's line out of its output and asserts on it instead.
+# directory (126), and cannot execute (126, the 5.2 wording for a missing interpreter), and the bad
+# interpreter line, which has no line number. A redirect bash cannot open says the same words in
+# the same shape, and its command does not run either, so it counts as well.
+#
+# Only where `<file>` is a suite, a file named test-*.sh: the suite itself, the one a part runs, or
+# a copy a suite runs under its own name. Bash names the file the line is in, and a suite's output
+# also carries the stderr of everything it runs, so the same shape comes from a program under test
+# failing on purpose (claude-sync's own redirects) and from a library a suite sources, where bash
+# names the library even for a condition string the suite handed it to evaluate. A sourced file
+# cannot be told from a sourced program under test, so neither is read; nor is `bash: ...`, which
+# is a child shell speaking. A suite's own message is not this either: a program naming a missing
+# file (`cat: <path>: ...`), a builtin that ran and refused its argument (`line N: cd: <path>: ...`,
+# two words), or the shape quoted on an indented line. A suite that means to provoke one of these
+# in its own lines keeps the shell's line out of its output and asserts on it instead.
 suite_lines_not_run(){   # suite_lines_not_run <a suite's output> -> those lines, or nothing
   printf '%s\n' "$1" | grep -E \
     -e 'command not found' \
-    -e '^[^[:space:]:][^:]*: line [0-9]+: [^:]+: (No such file or directory|Permission denied|[Ii]s a directory|cannot execute.*)$' \
-    -e '^([^[:space:]:]*/)?(ba)?sh: [^:]+: (No such file or directory|Permission denied|[Ii]s a directory|cannot execute.*)$' \
-    -e '^[^[:space:]:][^:]*: [^:]+: [^:]+: bad interpreter: ' || true
+    -e '^([^[:space:]:][^:]*/)?test-[^/:]*\.sh: line [0-9]+: [^:]+: (No such file or directory|Permission denied|[Ii]s a directory|cannot execute.*)$' \
+    -e '^([^[:space:]:][^:]*/)?test-[^/:]*\.sh: [^:]+: [^:]+: bad interpreter: ' || true
 }
 
 # The parts a suite said it could not measure here, one per SUITE-PART-UNMEASURED line, without the

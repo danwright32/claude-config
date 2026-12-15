@@ -364,7 +364,9 @@ mk_lane_suite(){ # mk_lane_suite <name>
     printf 'if mkdir %q 2>/dev/null; then\n' "$LR/first"
     printf '  echo "$PPID" > %q\n' "$LR/refused.pid"
     printf '  . %q\n' "$LR_LIB"
-    printf '  hang_wait %q 0.05\n' "[ \"\$(wc -l < '$LR/looks' 2>/dev/null || echo 0)\" -ge 2 ] || [ -e '$LR/second.started' ]"
+    # Braced, because bash opens `< looks` before the 2>/dev/null after it, so a look before the
+    # file exists said so on stderr in the shape of a line that did not run.
+    printf '  hang_wait %q 0.05\n' "[ \"\$({ wc -l < '$LR/looks'; } 2>/dev/null || echo 0)\" -ge 2 ] || [ -e '$LR/second.started' ]"
     printf '  if [ -e %q ]; then echo overlapped > %q; else echo apart > %q; fi\n' "$LR/second.started" "$LR/verdict" "$LR/verdict"
     printf 'else\n'
     printf '  touch %q\n' "$LR/second.started"
@@ -3759,6 +3761,23 @@ out_ur_own="$(bash "$RUNNER" "$UR_OWN" 2>&1)"; code_ur_own=$?
 [ "$code_ur_own" -eq 0 ] \
   && check "#5120 a suite's own message about a missing file is not read as a line bash could not run" ok \
   || check "#5120 a suite's own message about a missing file is not read as a line bash could not run" "exit=$code_ur_own out=$out_ur_own"
+
+# Nor is what the things a suite runs say. Bash names the file the line is in, so a program under
+# test whose redirect fails on purpose (claude-sync's own lines on CI), a library the suite sources
+# (lib/hang-wait.sh evaluating a condition the suite handed it), and a `bash -c` child all print the
+# shape under their own names, and the suite's own lines all ran.
+UR_PROG="$TMPROOT/dir-unran-programs"
+mk_unran_suite "$UR_PROG" programs-speak 'printf "%s\n" "echo row > \"\$1/no-such-folder/out\"" > "$F/prog"; bash "$F/prog" "$F"; printf "%s\n" "echo row > \"\$1/no-such-folder/lib-out\"" > "$F/helper.sh"; . "$F/helper.sh" "$F"; bash -c "lands$F/feat x"; true'
+out_ur_prog="$(bash "$RUNNER" "$UR_PROG" 2>&1)"; code_ur_prog=$?
+[ "$code_ur_prog" -eq 0 ] \
+  && check "#5120 a line bash names in a program, a sourced library or a child shell is not read as a line of the suite" ok \
+  || check "#5120 a line bash names in a program, a sourced library or a child shell is not read as a line of the suite" "exit=$code_ur_prog out=$out_ur_prog"
+# The control for it: the fixture really made bash print the shape three times, or the pass above
+# is about a fixture that printed nothing (L1).
+ur_prog_said="$(bash "$UR_PROG/test-programs-speak.sh" 2>&1 | grep -cE ': (line [0-9]+: )?[^:]+: No such file or directory$')"
+[ "$ur_prog_said" -eq 3 ] \
+  && check "#5120 control: that fixture prints bash's line three times" ok \
+  || check "#5120 control: that fixture prints bash's line three times" "printed $ur_prog_said"
 
 # ---------------------------------------------------------------------------
 # A SUITE REFUSED ITS LOCK DID NOT RUN, AND DID NOT FAIL (claude-config#1083).
