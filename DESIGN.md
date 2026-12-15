@@ -5948,3 +5948,138 @@ cannot put it back. The suite logs every fetch a sync, a status, a verify and a 
 behind make in the clone, and checks each holds the lock or writes no FETCH_HEAD. A fetch of the
 shared branch that fails is said as the shared repo not being reached, never as git refusing to
 combine the two sides.
+
+## What CI and the merge would find is checked before a pull request opens (#5136)
+
+After #4358 put every review before the opening, 41 of 126 merged pull requests (2026-12-07 to
+2026-12-14) still had a push after they opened that the count did not read as a base merge. Read
+one by one, the first such push was caused by a red check in CI for most, by the base having moved
+for some, and by the lessons review the merge helper asks after it brings the base in for a few.
+All three are knowable when the pull request opens. Two changes follow.
+
+**The push gate runs three more suites, each given the listing, and the gate has no new rule.**
+The gate picks a suite by what its code does: a line that lists the repository's files. The bad
+bytes suite and the two README suites never did, so CI alone ran them. A rule that read their
+shapes was measured first. Twelve suites walk a tree in their own code, most of them a scratch
+folder they made, so a rule for "walks from its own folder" takes in suites that read nothing of
+the repository, one at 83 recorded seconds. Fifty eight suites name `README.md` in code, 5,532
+recorded seconds together against a budget of 150. Neither rule separates a suite that reads the
+repository from one that mentions it, so each of the three was changed to ask
+`hooks/lib/repo-files.sh` for what it reads, with a check that can fail, which is what #3859 did
+for the settings suite. The cost of that choice is that the next such suite is missed until
+somebody gives it the listing, by the gate and by the opening check below alike, since the check
+runs what the gate lists. CI's other whole repository guards that sent a pull request back (the
+hook coverage suite and the sleep silence suite among them) are still outside both and were left
+there: each reads a folder by a glob or compares two named files, and whether to give each the
+listing is a choice about the gate's time.
+
+**A command does the work and the gate reads its record.** This PreToolUse hook is given a minute, and
+bringing the base in, running the whole repository suites and waiting for a lessons review take
+minutes. So `lib/pr-opening-check.sh` is run by the session, in the background, and
+`review-before-pr-gate.sh` refuses a `gh pr create` whose exact head has no pass recorded. The
+choices inside it, and why:
+
+- **A clone of the head, never the folder.** CI reads a commit. The merge helper already builds a
+  throwaway clone that borrows the checkout's objects and is told what is published, and the same
+  shape is used here, so a file beside the commit cannot pass or fail a check. The clone's folder
+  is spelled by its real path: whatever is wrong with the clone is wrong with the base's clone
+  too, so a fault of the clone reads as main being red, which the first real run showed for two
+  suites that compare paths (2026-12-14).
+- **The list comes from the head itself.** The suites are the ones the head's own push gate lists,
+  run by the head's own runner, and the workflow scripts are read from the head's own
+  `.github/workflows`. A hand list in the command would be a second copy that drifts (L96).
+- **The lessons review keeps one home.** The command asks and waits for it, so a session learns of
+  findings before opening, and the gate goes on asking the review itself. The record holds the
+  checks only, so no second place can say a review passed.
+- **The record is asked before any review is started.** A head that fails is about to change, and
+  a review of it would be of a commit the pull request never opens on.
+- **A pass is for one commit, and stands while the base has not moved against it.** A commit is
+  the same commit tomorrow; what moves is the base. The first build read no age and no base, and a
+  review of it showed a pass standing after main had moved to a commit the head conflicts with.
+  Asking that the head hold the base's newest commit would end a pass each time main moved, and
+  main moved under this change's own branch three times in one afternoon (2026-12-14). So the
+  gate asks what the merge will ask: does the head still merge cleanly with origin's base as last
+  fetched (`git merge-tree`, which fits the hook's minute and is told to write its trees to a
+  folder removed afterwards), and is the pass under 24 hours old (a setting, not measured), which
+  bounds how far a base that merges cleanly can drift under checks that ran against an older one.
+  A record two weeks old is removed by a later run, so the folder does not grow for ever, and its
+  head then reads as never checked. Two weeks is the age the lessons review's own files are
+  removed at: the gate reads the two together for one head, so a pass that left first would send a
+  head back for a check while its review still stood. The command's suite reads both numbers and
+  holds them equal.
+- **The pass is for the commit origin holds.** The gate read the local branch alone, so a head
+  that passed and was never pushed, or was pushed and then added to, opened a pull request on a
+  commit no check had passed. It now compares origin's copy of the branch, as last fetched, with
+  the commit that passed, and makes no network call to do it: a hook that fetched would spend its
+  minute on the network, and the push the refusal asks for updates that copy itself.
+- **A pass is signed, because the gate trusts it.** The record was a plain file a session could
+  write by hand. It is signed with an HMAC under the secret the lessons review already keeps for
+  its read records (#1700), over the repository's key, the head and the record's lines, so a
+  record cannot be moved to another head or repository, and `pr-review-gate.sh` refuses the Bash
+  commands that could write one, by the rules it already has. One secret and one guard were
+  chosen over a second of each: a second secret would be a second file to protect with the same
+  limit, that a session hiding the name from the gate can still reach it. The signed text starts
+  with a word no typed helper key can hold, so neither record can be made from the other's HMAC.
+  The functions live in `lib/ai-review-common.sh` beside the ones they call, where the suite that
+  reads every function reaching the secret finds them.
+- **Where main is red, the pull request opens with that said.** Holding every opening until main
+  is green makes one broken suite stop all work, the fix for that suite included. The failed suite
+  is run on the base's tip, and its failure is set aside, by path, in the record and in what the
+  gate says at the opening. The first build set a failure aside when the base's line said FAIL
+  too and the head counted no more failures, and a review showed two ways that passed a broken
+  branch: a head whose suite crashed while the base failed one check, and a head failing one new
+  check while the base failed three. A count cannot say the failures are the same ones. So the
+  two runs are compared by the checks each names as failed, every one on the head having to fail
+  on the base, and only where both printed a result line and the runner named every failed check;
+  a head run that crashed, was stopped or could not be measured is always the branch's. The
+  runner prints a result under the suite's file name, so a failure is matched to a suite only
+  where one listed suite has that name. No two of the 526 suites under `payload/hooks`, `tests`
+  and `tools` shared a name on 2026-12-14, and where two come to, the failure is held and says
+  why. A second review showed the last gap: with one failure set aside, nothing asked what the
+  report said of the other suites, so a suite the runner left out of its report passed with it.
+  A pass now needs a result line for every suite listed, and with a failure set aside the
+  runner's exit and its total have to match its own lines.
+- **A pass is for one base.** The verdict judged the base the run recorded, so a pass made against
+  main stood for a pull request opened on another branch. The gate now hands the verdict the base
+  `gh pr create --base` names, and a run against another base runs the checks again in place of
+  renewing the pass. With none named, the base is the one gh opens on: the branch's
+  `gh-merge-base` setting first, then origin's default branch. The first cut read only the
+  default, so on a stacked branch a pass against main stood for a pull request gh would open on
+  the branch below it. The run and the verdict read the base through one function, and the gate
+  tells the verdict which branch the pull request opens from.
+- **Two runs of one head cannot both start.** The first build read that no run was going, asked
+  the lessons review, and only then wrote that it was running, so two runs started together both
+  ran and shared one output file. The read and the write are now one step under a lock, and each
+  run writes its output to a file of its own. The lock was first a folder taken over at two
+  minutes old, where two waiters could each remove it and the second remove the lock the first had
+  just made. It is now `lib/pid-lock.sh`'s, the one the push gate and claude-sync use: a file
+  naming its holder, taken over only once that holder has gone and by one waiter at a time.
+- **A killed run is cleaned up by whoever reads its record next, once.** A run killed outright
+  cannot stop what it started, and its runner and clones were left. The record names the clones'
+  folder and each process group, and the verdict and the next run stop those groups and remove
+  the folder, never by matching command text (L1011). The record is then written again as stopped
+  with no group in it. Left saying running, it had every later reader test the same numbers for
+  two weeks, long after the system could have handed them to something else. For the same
+  reason a group with no first process left, which only its number names, is stopped only while
+  the run that named it began no longer ago than a run's deadline and ten minutes (a setting, not
+  measured), and group 0, group 1 and the reader's own group are never signaled. The suite reads
+  which groups would be signaled through a stand in that sends nothing, so the row for group 1
+  can fail without signaling every process of the user. Each group is judged again just before
+  it is killed, and a first process the reader may not signal counts as there, not as gone.
+- **A run signals a job only while the shell says it is running.** bash collects a child the
+  moment it ends, not when the script waits on it, so a job's number is free for any process from
+  then on. The first cut kept every workflow script's number until the run ended and signaled
+  each one as it left, minutes after the scripts had ended, when the number could be another
+  session's shell. The run now asks the shell's own table of jobs before each signal and each
+  look, and drops a number once it has waited on it.
+- **Only where the checks exist.** A repository without the runner and the push gate in its
+  checkout is asked for nothing, so no other project's opening changed.
+
+Left as they are, on purpose. The push after a pass runs the gate's scanners a second time; sharing
+a pass between the two was not built, because the gate reads the folder and the check a clone, and
+a shared pass would need both to key on the same tree. The command takes no hold on the Mac. A
+suite that answers UNMEASURED on a busy Mac fails the check, so on a Mac under heavy load the
+check can fail for the load alone, and says to run it again. The promise this was built to is 15%
+of merged pull requests with a push after opening that is not a base merge; that is measured with
+`tools/review-before-pr-count.py --pr-figures` over a week after it ships, and was not measured
+here.

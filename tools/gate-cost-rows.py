@@ -177,7 +177,13 @@ ROW_LINES = {
     "budget-test-pr-review": 0.540,
     "long-lines-binds": 0.944,
     "long-lines-outside": 0.826,
+    "own-suite-folder": 1.328,
 }
+# OWN-SUITE-FOLDER (#4991), the drafts gate's own suite judged from the repository folder. Its line
+# is fitted from the nine runs of main that ended its warn only, c9c5cc83f back to 0e9ea6835: one
+# run 0.709 to 1.327, median 1.080, one run's sd 0.181. The line is that median plus 3.29 times 1.25
+# of the sd over three, the cold row's fit, and sits 0.001 over the highest of the nine. It is over
+# 1 because the folder reading follows the suite into what it names, which the limit was not set on.
 # suite-cold's first line, 0.930 (#3863), set before every row was watched; refit below. Measured
 # over the 173 pull request run attempts recorded from 2026-11-25 to 2026-11-27, in the order they ran: one run's
 # first reading took 0.606 to 1.124 of its limit, and the middle one of nine in a row 0.762 to
@@ -219,13 +225,9 @@ ROW_LINES = {
 # row stays warn only for good. That verdict names the fit those RUNS runs can give, the cold row's:
 # their middle plus 3.29 times 1.25 of one run's standard deviation over 3 (the scatter of a middle
 # of nine). The mean of several windows' middles, as the older rows were fitted, needs runs that
-# make more than one window, which RUNS runs do not. own-suite-folder is the drafts gate's own suite
-# judged from the repository folder, where the gate follows the suite into what it names, judged in
-# no run alone: it had no reading on main to fit a line from, so it waits for nine of its own.
+# make more than one window, which RUNS runs do not. No row is on it now.
 YARDSTICK = "yardstick"
-WARN_ONLY = {
-    "own-suite-folder": (None, "a reading of it"),
-}
+WARN_ONLY = {}
 COLUMNS = ("run", "case", "limit", "least", "readings in units", "readings in seconds", "yardstick used",
            "yardstick per reading", "yardstick samples", "yardstick least", "yardstick median",
            "yardstick greatest", "step clock", "cache never filled")

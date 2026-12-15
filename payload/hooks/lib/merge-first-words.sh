@@ -49,7 +49,7 @@ _MFW_LIB="${BASH_SOURCE[0]%/*}"; [ "$_MFW_LIB" != "${BASH_SOURCE[0]}" ] || _MFW_
 # either word, so the two questions share the part that is not the word itself (mfw__respelled):
 # an escape, or a placeholder that may be the last segment. These are the one definition of each:
 # the reader's own tests in lib/merge-target.sh and the guard on gh ask them, and
-# test-merge-target.sh holds them to the reader's own placing of each address (api_address in
+# test-merge-target-documents.sh holds them to the reader's own placing of each address (api_address in
 # lib/merge-selector.py).
 #
 # A placeholder may be the word only in the last segment of the address, which is the one the

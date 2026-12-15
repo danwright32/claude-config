@@ -217,3 +217,4 @@ which is NOT loaded into the session.
 - L790. A maintenance command lacking privilege (ANALYZE) warns and carries on, so prove its effect by reading it back under the role that runs it.
 - L797. A test runner reusing a server on a fixed port tests whatever build it serves; with parallel checkouts give each its own port.
 - L888. A lookback must get data loaded for its whole span: a loader shared with forward-only callers drops the past, so a missing exception reads as normal.
+- L927. A SQL guard IF NOT (cond) passes on NULL, so write IS NOT TRUE and prove it raises with the nullable field empty.

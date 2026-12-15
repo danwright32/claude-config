@@ -185,7 +185,9 @@ listing o/v \
   "$(pr 42 OPEN dan-a ',"mergeable":"MERGEABLE","statusCheckRollup":[{"__typename":"CheckRun","name":"tests","status":"COMPLETED","conclusion":"FAILURE"}]')" \
   "$(pr 43 OPEN dan-a ',"isDraft":true')"
 fire
-has "own: checks still running are the watcher's to wait on" "o/v#41 (Change 41) may merge: it has no conflict and none of its checks has failed" "$out"
+has "own: checks still running are the watcher's to wait on" "o/v#41 (Change 41) may merge: " "$out"
+# GitHub had not said whether #41 conflicts, so its words say so and never claim no conflict (#5098).
+has "own: a conflict state GitHub has not said is told as that" "o/v#41 (Change 41) may merge: GitHub has not said whether it conflicts with its base, and none of its checks has failed" "$out"
 has "own: a failed check is said, by name" "o/v#42 (Change 42) is not ready to merge: 1 check did not pass (tests)" "$out"
 has "own: a draft is said" "o/v#43 (Change 43) is not ready to merge: it is a draft" "$out"
 lacks "own: what a pull request changes is never read" "pr diff" "$(cat "$G/calls")"

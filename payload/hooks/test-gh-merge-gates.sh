@@ -117,7 +117,7 @@ red_row() {  # $1 = what runs the merge, the rest = the command
 red_row "make" make -s land
 red_row "a python subprocess" python3 land.py
 if command -v npm >/dev/null 2>&1; then
-  red_row "an npm script" npm run --silent land
+  red_row "an npm script" npm run --silent land  # row-may-skip: a machine with no npm runs the else branch
 else
   echo "SUITE-PART-UNMEASURED the row of a merge run by an npm script, because npm is not on PATH"
 fi
@@ -153,7 +153,7 @@ api_row "the REST merge endpoint" "pulls/7/merge" sh -c 'gh api -X PUT repos/acm
 api_row "a GraphQL merge" "mergePullRequest" sh -c 'gh api graphql -f query="mutation { mergePullRequest(input: {pullRequestId: \"PR_x\"}) { clientMutationId } }"'
 # gh sends the call wherever its address leads, so every other spelling of GitHub's GraphQL
 # address, and every address nothing here can place, is a merge to the guard as the bare word is
-# (#4599). test-merge-target.sh holds each spelling to where the real gh sends it.
+# (#4599). test-merge-target-address.sh holds each spelling to where the real gh sends it.
 GQL_DOC='-f query="mutation { mergePullRequest(input: {pullRequestId: \"PR_x\"}) { clientMutationId } }"'
 for addr in /graphql https://api.github.com/graphql "'graphql?x=1'" "--hostname github.com /graphql" \
   graphql/ GRAPHQL /GRAPHQL Graphql https://api.github.com/GRAPHQL //graphql ./graphql %67raphql \
@@ -816,7 +816,7 @@ for form in "${WRITE_FORMS[@]}"; do
   if mfw_api_may_write "gh api $form"; then pass; else fail "#4650 control: mfw_api_may_write does not say [gh api $form] can write, so the guard's last resort is held to a form the filter itself drops"; fi
 done
 writes_refused "with lib/merge-gates.sh gone"
-# The shared table of spellings (lib/merge-spellings.tsv), which test-merge-target.sh holds the
+# The shared table of spellings (lib/merge-spellings.tsv), which test-merge-target-documents.sh holds the
 # gates' first filter and the reader's own to as well. Each row is run as a session types it, by
 # a shell in a folder holding the files the table names, through the copy of the guard.
 SPELLED="$WORK/spelled"; mkdir -p "$SPELLED"

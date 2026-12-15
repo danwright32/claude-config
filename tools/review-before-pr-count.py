@@ -171,10 +171,12 @@ LABELS = (
     ("ledger_running", "RECORDED:   as STILL RUNNING"),
     ("ledger_unread", "RECORDED:   as FINDINGS UNREAD"),
     ("ledger_not_read", "RECORDED:   as RECORD NOT READ"),
+    ("ledger_check", "RECORDED:   as CHECK NOT PASSED"),
     ("ledger_unreadable", "RECORDED: ledger lines that could not be read"),
 )
 # The ledger's cases as the guard writes them, each to its count. One refusal can name two.
-LEDGER_CASES = {"STILL RUNNING": "ledger_running", "FINDINGS UNREAD": "ledger_unread", "RECORD NOT READ": "ledger_not_read"}
+LEDGER_CASES = {"STILL RUNNING": "ledger_running", "FINDINGS UNREAD": "ledger_unread", "RECORD NOT READ": "ledger_not_read",
+                "CHECK NOT PASSED": "ledger_check"}
 
 
 def fail(code, why):
@@ -614,6 +616,7 @@ PLANTED_LEDGER = [
     "2000\tSTILL RUNNING\tacme/widget\tfeat/a\t0123abc",
     "2001\tFINDINGS UNREAD,STILL RUNNING\tacme/widget\tfeat/a\t0123abc",
     "2002\tRECORD NOT READ\t-\t-\t-",
+    "2004\tCHECK NOT PASSED\tacme/widget\tfeat/a\t0123abc",
     "999\tSTILL RUNNING\tacme/widget\tfeat/a\t0123abc",
     "2003\tSOMETHING ELSE\tacme/widget\tfeat/a\t0123abc",
     "not a line of the ledger",
@@ -631,7 +634,7 @@ PLANTED_COUNTS = {
     "described_running": 3, "described_running_reported": 1, "described_running_stopped": 0, "described_running_lost": 2,
     "described_running_resumed": 2, "described_again": 1,
     "described_unread": 0,
-    "ledger_refusals": 3, "ledger_running": 2, "ledger_unread": 1, "ledger_not_read": 1, "ledger_unreadable": 2,
+    "ledger_refusals": 4, "ledger_running": 2, "ledger_unread": 1, "ledger_not_read": 1, "ledger_check": 1, "ledger_unreadable": 2,
 }
 
 
@@ -764,12 +767,18 @@ def base_merge(headline, base):
     """Is this the headline git or GitHub writes on a merge that brings the base branch into the
     pull request's branch? Such a commit comes from the base moving, which no order of review
     changes, so the second share leaves it out. A rebase onto the base leaves no such mark and is
-    in both."""
+    in both.
+
+    A session that merges the base by hand words it "Merge <base> into ..." or, where it settled a
+    conflict, "Merge <base>, with ...", and those are read the same way (claude-config#5136). The
+    base's name must be the whole word after Merge, and one of those two continuations must
+    follow it: "Merge main" alone, or a branch whose name begins with the base's, is not one."""
     if not isinstance(headline, str) or not isinstance(base, str) or not base:
         return False
     name = re.escape(base)
     return re.match(r"Merge (?:branch '%s'|remote-tracking branch '(?:origin|upstream)/%s'|"
-                    r"branch '%s' of \S+|\S+/%s)(?: into |$)" % (name, name, name, name), headline) is not None
+                    r"branch '%s' of \S+|\S+/%s)(?: into |$)|Merge %s(?: into |, with )"
+                    % (name, name, name, name, name), headline) is not None
 
 
 def print_pr_figures(counts, first, last):

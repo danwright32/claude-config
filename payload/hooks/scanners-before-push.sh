@@ -983,15 +983,34 @@ PROGS
   return 1
 }
 
+# A SUITE TOO SLOW FOR EVERY PUSH runs at the opening check only (claude-config#5161). It says so on
+# a line that begins with the mark, `OPENING_CHECK_ONLY="<its reason>"`, and is then never run here,
+# whatever else it reads: it is listed as `AT-OPENING <path>`, which lib/pr-opening-check.sh runs
+# before a pull request opens. A guard that adds under 10 seconds at the median, timed alone, runs
+# at every push; a slower one carries the mark (the 10 is a setting, not a measurement).
+# The mark is found by its own line, never a list kept by hand (L96), and a mark with no
+# reason is no mark. It is read from each suite's WHOLE TEXT, by one grep over every suite: a line
+# that begins with it cannot be a comment, and a line of a heredoc that begins with it counts like
+# any other, since this gate reads lines and not shell. That leans toward the opening check, which
+# costs nothing unseen: a suite so marked is still run before the pull request opens, and the floor
+# has to name it `AT-OPENING`, so where it runs is written in the change that put it there.
+_SC_OPENING_MARK='^[[:space:]]*OPENING_CHECK_ONLY=["'\'']?[^"'\''[:space:]]'
+_sc_opening_marked="$(printf '%s\n' "$suites" | tr '\n' '\0' | LC_ALL=C xargs -0 grep -a -l -E "$_SC_OPENING_MARK" 2>/dev/null)" || true
+
 scanners=""
 walkers=""
+openers=""
 while IFS= read -r s; do
   [ -n "$s" ] || continue
   [ -f "$s" ] || continue
-  if _sc_lists_repo "$s"; then _sc_kind=scan
-  elif _sc_walks_checkout "$s"; then _sc_kind=walk
-  else continue
-  fi
+  case $'\n'"$_sc_opening_marked"$'\n' in
+    *$'\n'"$s"$'\n'*) _sc_kind=opening ;;
+    *)
+      if _sc_lists_repo "$s"; then _sc_kind=scan
+      elif _sc_walks_checkout "$s"; then _sc_kind=walk
+      else continue
+      fi ;;
+  esac
   # A suite that DRIVES this gate is not a subject of it. It matches the marker because its
   # fixtures have to contain one, and running it re-enters this gate once per fixture. Recognised
   # by the fact that it names this file, so a second suite written to test this gate later is
@@ -1003,13 +1022,18 @@ while IFS= read -r s; do
   # the day a comment about this file was added there (claude-config#522).
   _code="$(_sc_code_lines "$s")"
   case "$_code" in *"$(basename "${BASH_SOURCE[0]}")"*) continue ;; esac
-  if [ "$_sc_kind" = scan ]; then scanners="$scanners$s"$'\n'; else walkers="$walkers$s"$'\n'; fi
+  case "$_sc_kind" in
+    scan) scanners="$scanners$s"$'\n' ;;
+    walk) walkers="$walkers$s"$'\n' ;;
+    *) openers="$openers$s"$'\n' ;;
+  esac
 done <<EOF
 $suites
 EOF
 
 scanners="${scanners%$'\n'}"
 walkers="${walkers%$'\n'}"
+openers="${openers%$'\n'}"
 if [ -z "$scanners" ]; then
   hook_allow_notice "scanners-before-push: found no scanner in this repository, which has the marker, so nothing was scanned before this push. That is not a clean run, it is an unmeasured one."
 fi
@@ -1037,20 +1061,60 @@ _sc_by_section(){   # $1 = a suite -> 0 when its code reads SECTION_ONLY
 
 # What it WOULD run, without running any of it. This used to be answered after every scanner had
 # already run, so asking what the gate covers cost what the gate costs (L102).
+_sc_floor_file="$repo_dir/.claude/scanners-floor.txt"
+# WHAT THE FLOOR COMES TO AGAINST THE LISTING (claude-config#5161), said and never enforced here.
+# The floor names a suite as the listing prints it: a bare path for one every push runs, whole or
+# by section, and the listing's own line for a walker or a suite run at the opening check. So the
+# two are compared as the listing's lines, never as the suites chosen: a scanner run by section
+# with no scanning section is chosen, has no line and runs nothing, and the floor leaves it out.
+# This is the one comparison of the two there is. lib/pr-opening-check.sh asks for it on a clone of
+# the head before a pull request opens, and test-scanners-before-push.sh asks for it over the real
+# repository in CI, each with its listing in one call, so both read the same lines. What each does
+# with them is its own: both fail on a difference and on FLOOR-NOT-JUDGED, the row also holds the
+# count to a minimum it sets itself, and only the row judges a head whose opening check never
+# asked. A walker or an opening check suite the floor names bare comes out on both sides, which is
+# how the form is held (#3183).
+_sc_floor_against(){   # $1 = the listing, $2 = the floor file -> one FLOOR-EQUAL or FLOOR-NOT-JUDGED line, or a line for each difference
+  local listed named l
+  [ -f "$2" ] || { printf 'FLOOR-NOT-JUDGED this repository has no .claude/scanners-floor.txt\n'; return 0; }
+  named="$(awk '/^[[:space:]]*#/ { next } $1 ~ /[.]sh$/ { print $1 } $1 == "WHEN-A-SUITE-CHANGES" || $1 == "AT-OPENING" { print $1 " " $2 }' "$2" 2>/dev/null | LC_ALL=C sort -u)"
+  [ -n "$named" ] || { printf 'FLOOR-NOT-JUDGED .claude/scanners-floor.txt names no suite\n'; return 0; }
+  listed="$(awk '$1 == "SUITE" || $1 == "SECTION" { print $2 } $1 == "WHEN-A-SUITE-CHANGES" || $1 == "AT-OPENING" { print $1 " " $2 }' <<< "$1" | LC_ALL=C sort -u)"
+  if [ "$listed" = "$named" ]; then
+    printf 'FLOOR-EQUAL %s\n' "$(grep -c . <<< "$listed")"
+    return 0
+  fi
+  while IFS= read -r l; do
+    [ -n "$l" ] || continue
+    case $'\n'"$named"$'\n' in *$'\n'"$l"$'\n'*) ;; *) printf 'FLOOR-UNNAMED %s\n' "$l" ;; esac
+  done <<< "$listed"
+  while IFS= read -r l; do
+    [ -n "$l" ] || continue
+    case $'\n'"$listed"$'\n' in *$'\n'"$l"$'\n'*) ;; *) printf 'FLOOR-UNSELECTED %s\n' "$l" ;; esac
+  done <<< "$named"
+}
 if [ "${SCANNERS_LIST:-}" = "1" ]; then
-  while IFS= read -r s; do
-    [ -n "$s" ] || continue
-    if _sc_by_section "$s"; then
-      scanning_sections "$s" | sed "s|^|SECTION $s |"
-    else
-      printf 'SUITE %s\n' "$s"
-    fi
-  done <<LIST
+  _sc_listing="$(
+    while IFS= read -r s; do
+      [ -n "$s" ] || continue
+      if _sc_by_section "$s"; then
+        scanning_sections "$s" | sed "s|^|SECTION $s |"
+      else
+        printf 'SUITE %s\n' "$s"
+      fi
+    done <<LIST
 $scanners
 LIST
-  # The walkers, whether or not this push changes a suite, so the listing shows the whole of what
-  # the gate can run; on a line of their own, since only a push changing a suite runs them.
-  [ -n "$walkers" ] && printf '%s\n' "$walkers" | sed 's|^|WHEN-A-SUITE-CHANGES |'
+    # The walkers, whether or not this push changes a suite, so the listing shows the whole of what
+    # the gate can run; on a line of their own, since only a push changing a suite runs them.
+    [ -n "$walkers" ] && printf '%s\n' "$walkers" | sed 's|^|WHEN-A-SUITE-CHANGES |'
+    # The suites a push never runs and the opening check does (claude-config#5161).
+    [ -n "$openers" ] && printf '%s\n' "$openers" | sed 's|^|AT-OPENING |'
+  )"
+  [ -z "$_sc_listing" ] || printf '%s\n' "$_sc_listing"
+  # Only when asked, after the listing: a gate older than this answers the same call with its
+  # listing alone, and a reader that finds no FLOOR- line knows the floor was not judged.
+  [ "${SCANNERS_FLOOR:-}" != "1" ] || _sc_floor_against "$_sc_listing" "$_sc_floor_file"
   exit 0
 fi
 
@@ -1071,8 +1135,9 @@ fi
 # list the suites themselves, one path per line as the selection prints them (a line ending in .sh),
 # and then every one listed must be selected, and one that is not is named. A suite selected and not
 # listed never blocks (adding a scanner never fails a push); the repository's own suite holds the
-# list equal to the selection, so it cannot drift low again. A file holding only a number is read as
-# the count it always was.
+# list equal to the selection, so it cannot drift low again, and since claude-config#5161 the
+# opening check holds it equal before a pull request opens, both by _sc_floor_against above. A file
+# holding only a number is read as the count it always was.
 #
 # The walkers are held to it too (claude-config#3183): one that stops being recognised drops out of
 # what a push changing a suite runs as silently as a scanner drops out of every push. Each is named
@@ -1082,14 +1147,16 @@ fi
 # not select and blocks every push until the sync installs this one (seen 2026-11-18 on the push of
 # this change), while its awk reads `WHEN-A-SUITE-CHANGES` as the first field and passes the line by.
 _sc_selected="$(printf '%s\n' "$scanners" | grep -c . || true)"
-_sc_floor_file="$repo_dir/.claude/scanners-floor.txt"
 _sc_floor=""
 _sc_floor_note=""
 _sc_named=""
 _sc_named_walkers=""
 [ -f "$_sc_floor_file" ] && _sc_named="$(awk '/^[[:space:]]*#/ { next } $1 ~ /[.]sh$/ { print $1 }' "$_sc_floor_file" 2>/dev/null)"
 [ -f "$_sc_floor_file" ] && _sc_named_walkers="$(awk '/^[[:space:]]*#/ { next } $1 == "WHEN-A-SUITE-CHANGES" && $2 ~ /[.]sh$/ { print $2 }' "$_sc_floor_file" 2>/dev/null)"
-if [ -n "$_sc_named" ] || [ -n "$_sc_named_walkers" ]; then
+# The suites run at the opening check only (claude-config#5161), named in the listing's form too.
+_sc_named_openers=""
+[ -f "$_sc_floor_file" ] && _sc_named_openers="$(awk '/^[[:space:]]*#/ { next } $1 == "AT-OPENING" && $2 ~ /[.]sh$/ { print $2 }' "$_sc_floor_file" 2>/dev/null)"
+if [ -n "$_sc_named" ] || [ -n "$_sc_named_walkers" ] || [ -n "$_sc_named_openers" ]; then
   _sc_dropped=""
   while IFS= read -r _n; do
     [ -n "$_n" ] || continue
@@ -1103,6 +1170,12 @@ NAMED
     case $'\n'"$walkers"$'\n' in *$'\n'"$_n"$'\n'*) ;; *) _sc_dropped="$_sc_dropped$_n (run when a push changes a suite)"$'\n' ;; esac
   done <<NAMED
 $_sc_named_walkers
+NAMED
+  while IFS= read -r _n; do
+    [ -n "$_n" ] || continue
+    case $'\n'"$openers"$'\n' in *$'\n'"$_n"$'\n'*) ;; *) _sc_dropped="$_sc_dropped$_n (run at the opening check)"$'\n' ;; esac
+  done <<NAMED
+$_sc_named_openers
 NAMED
   if [ -n "$_sc_dropped" ]; then
     {
@@ -1118,6 +1191,8 @@ NAMED
       echo "its own code runs lib/checkout-root.sh to find its checkout and walks it (os.walk, rglob, or"
       echo "a find that prunes .git), itself or through a program beside it that its code names. The"
       echo "helper's name inside text the suite hands to something else is not a run (#3662)."
+      echo "One run at the opening check has a line that begins with OPENING_CHECK_ONLY= and its"
+      echo "reason, and loses that place without it (#5161)."
       echo ""
       echo "If one was removed on purpose, take its line out of $_sc_floor_file in the same change."
       echo "If main has stopped selecting it since this branch was cut, bring main into this branch,"
@@ -1127,7 +1202,7 @@ NAMED
     } >&2
     exit 2
   fi
-  _sc_floor_note=", meeting the floor of $(printf '%s\n' "$_sc_named" "$_sc_named_walkers" | grep -c .) named suites this repository records"
+  _sc_floor_note=", meeting the floor of $(printf '%s\n' "$_sc_named" "$_sc_named_walkers" "$_sc_named_openers" | grep -c .) named suites this repository records"
 elif [ -f "$_sc_floor_file" ]; then
   # The first line that is neither blank nor a comment, so the file can say what the number is for.
   _sc_floor="$(awk '/^[[:space:]]*#/ { next } NF { print $1; exit }' "$_sc_floor_file" 2>/dev/null)"
