@@ -639,7 +639,7 @@ def named_document(flags, fields, has_input):
 # ---- where gh sends a gh api call ----------------------------------------------------------------
 # gh sends a call wherever its address leads, so what a call does is read from the address gh
 # requests, never from one spelling of it (claude-config#4599). Measured on gh 2.89.0, and held to
-# the real gh by test-merge-target.sh, which asks it for each spelling against a closed port:
+# the real gh by test-merge-target-address.sh, which asks it for each spelling against a closed port:
 # The bare word graphql is the host's GraphQL address, and the one spelling gh sends as GraphQL
 # itself, with every field but the query a variable. An address holding :// is requested as
 # written, whatever --hostname says, its scheme in lower case. Anything else is put after the

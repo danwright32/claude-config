@@ -4313,7 +4313,7 @@ mt__node_target() {  # $1 = node id
 # otherwise be judged as the current branch's pull request, which is not the one it merges, and a
 # gate that reads the wrong pull request is worse than one that reads none (L75). It refuses rather
 # than letting the merge through, because letting through what cannot be judged is the gap #1181
-# closes (L42). test-merge-target.sh fails when a merge gate stops asking it.
+# closes (L42). test-merge-target-address.sh fails when a merge gate stops asking it.
 #
 # Despite its name it answers for gh pr merge too where the repository flag cannot be read (an -R
 # value gh refuses, or one with no value, claude-config#1186): read as naming no repository, that

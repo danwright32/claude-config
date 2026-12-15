@@ -3572,7 +3572,7 @@ in `lib/merge-target.sh` ask it of a call that names a file, and the guard asks 
 keeps standard input and before it refuses an alias that reads standard input. Where
 `lib/merge-first-words.sh` does not load, `mt__gh_may_send_document` reads on every call that
 names a file, and the guard's fallback in `bin/gh`, which asks that file first, falls to a
-pattern written by hand that holds every placeholder wherever it stands. `test-merge-target.sh`
+pattern written by hand that holds every placeholder wherever it stands. `test-merge-target-documents.sh`
 builds addresses from each placeholder in the reader's own pattern (`FILLED`), has the reader
 place each one (`api_address`), and fails when the filter does not send on an address the reader
 may place at a GraphQL or a merge endpoint, when it sends on an ordinary path, or when the
@@ -3590,7 +3590,7 @@ a merge (`mt__gh_read_on` in `lib/merge-target.sh`), and the fallback in `bin/gh
 the same pattern by hand where the file does not load. A text that does not name `api` is not
 asked, so an escape in `printf '%02d'` or `git log --format=%ad` loads no reader. A `gh api`
 read whose address holds an escape or ends in a placeholder is sent on, and the reader answers
-that a GET merges nothing. `test-merge-target.sh` holds this filter to the reader's placing of
+that a GET merges nothing. `test-merge-target-documents.sh` holds this filter to the reader's placing of
 each address as well. With python3 or jq missing the first filter sends on only a payload that
 holds a merge's words, as before. Two readings stay as they were and do not see an address in
 another spelling: one held in a variable (`E=.../%6Derge; gh api -X PUT "$E"`) and one inside a
@@ -3599,7 +3599,7 @@ script file the command runs, each of which starts from a merge's words.
 `mfw_names_graphql` or `mfw_names_merge_endpoint` (an install caught half way), so the guard
 refuses a merge, a `gh api` call whose address may be a merge endpoint in another spelling, and
 a document sent to GraphQL from a file or standard input, as it does when the library is gone.
-`test-merge-target.sh` holds one list of spellings to the reader and to the real gh, which it asks
+`test-merge-target-address.sh` holds one list of spellings to the reader and to the real gh, which it asks
 with every connection handed to a proxy on a closed local port, so nothing is sent, and prints
 `SUITE-PART-UNMEASURED` where no real gh is on the path or gh does not stop at that port.
 
@@ -3633,7 +3633,7 @@ key `query`) and every way gh sends a document (`-f`, `-F`, `-F query=@file`, `-
 standard input) are taken. `lib/merge-spellings.tsv` holds each spelling served, by GitHub, by gh
 (a leading slash, a fragment, placeholders, each form of the method flag) and by the shell
 (quotes, a backslash, `$'...'`, a variable, a substitution), and a filter in front of a merge
-reader passes every row of it. `test-merge-target.sh` asks the gates' first filter and the
+reader passes every row of it. `test-merge-target-documents.sh` asks the gates' first filter and the
 reader's own filter about each row, then runs each with a reader that stops, where a command
 read on is refused as stopped and a dropped one passes. `test-gh-merge-gates.sh` runs each row
 through the guard, which must refuse it in each broken install and put it to the gates in a whole
