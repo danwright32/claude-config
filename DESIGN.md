@@ -5606,15 +5606,27 @@ transcript on the personal MacBook holds the refused call.
   the first shell reads it, and the removal is started after the refusal is said and never
   waited for: waited for on a Mac that busy, it could outlast what is left of the limit and lose
   the refusal.
-- **A missing library refuses a push by name**, as for the review gates, and a command that
-  pushes nothing passes as before.
+- **A check ended by a signal removes the folder too.** The helper that judges two readings
+  (#3739) ends the second run with a TERM and a kill one second later, and the library's trap
+  for that ends the run without calling the gate's stop function, so the two unpacked trees
+  stayed in the temporary folder. The library now calls a function the gate names in
+  `GB_ON_SIGNAL` once the run is ended. It empties the name on loading, so it is the gate's to
+  set and never the environment's, and a gate that names none behaves as before. The check
+  names the same removal its stop uses, not waited for, since a kill can follow within the
+  second. It says nothing there: whoever ended it answers.
+- **A missing or older library refuses a push by name**, as for the review gates, and a command
+  that pushes nothing passes as before. Older is a copy that does not empty `GB_ON_SIGNAL`,
+  under which a run ended by a signal would leave its folder with nothing said.
 
 Not done, and not measured. The stop was not reproduced under real load: section 12 of
 `test-check-duplication.sh` brings it on with a `git archive` held open. The 10 seconds between
 the stop and the limit are a setting. A command with two readings (#3739) runs the check once for
 each. The first run counts its 170 seconds from its own start, which is later than the hook's by
-however long the helper took to start it; the second is given what the first left and is stopped
-there by the helper, in the helper's words.
+however long the helper took to start it; the second is given what the first left and is ended
+there by the helper, in the helper's words, which name the check and say to rewrite the command
+so it reads one way. So on a two reading push the check's own refusal, with its advice to send
+the same push again, is usually not the one seen. A check killed outright (the helper's kill
+landing before the removal starts, or Claude Code's limit) still leaves its folder.
 
 ## The merge line starts from a recorded baseline: what phase 0 measured (#4769)
 

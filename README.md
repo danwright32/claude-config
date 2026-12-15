@@ -2554,11 +2554,16 @@ again. It offers no override there, since `SKIP_DUPLICATION_CHECK=1` is for a co
 share code. Time that runs out is a refusal, never a pass. What the stop does not cover: reading
 the command before it is known to push, which every Bash call pays and only Claude Code's limit
 bounds; and, in a command with two readings (#3739), the time the helper takes to start the first
-run, which counts its 170 seconds from its own start (the second is given what the first left and
-is stopped there by the helper). Section 12 of `test-check-duplication.sh` brings the
+run, which counts its 170 seconds from its own start. The second run is given what the first left
+and is ended there by the helper with a signal, so its refusal is the helper's: it names the
+check and says to rewrite the command so it reads one way, where the check's own says to send
+the push again. A check ended by a signal never reaches its stop, so it names a function for
+that case (`GB_ON_SIGNAL`, which the library empties on loading and calls once the run is
+ended) that removes the folder too. Section 12 of `test-check-duplication.sh` brings the
 stop on with a `git archive` held open and a file whose presence is the stop, so no row waits on
-the clock; it also holds the numbers against the registration, the folder's removal, the same
-push passing once the step comes back, and a missing library refusing a push by name. The stop
+the clock; it also holds the numbers against the registration, the folder's removal at the stop
+and after a signal, the same push passing once the step comes back, and a missing or older
+library refusing a push by name. The stop
 by the clock itself is held by `test-gate-budget.sh`. The limit is part of `settings.json`, so it
 reaches each Mac on its next pull.
 

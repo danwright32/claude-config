@@ -70,8 +70,10 @@
 # started are ended, the folder it unpacked into is removed, and the push is refused by name:
 # which check it was, the step it was in, that nothing was compared, and to send the same push
 # again. Time that runs out is a refusal, never a pass, and it offers no override, which is for a
-# copy that cannot share code. Not under the stop: reading the command before it is known to
-# push, which every Bash call pays and only Claude Code's limit bounds.
+# copy that cannot share code. A hook told to end by a signal ends its run and removes the folder
+# the same way, and says nothing: whoever ended it answers. Not under the stop: reading the
+# command before it is known to push, which every Bash call pays and only Claude Code's limit
+# bounds.
 #
 # What is read on the pushed side: the COMMITS (HEAD) for a plain push. When the same command
 # commits before it pushes, nothing is in history yet, so what that commit will carry is read
@@ -165,31 +167,45 @@ GB_NAME=check-duplication.sh
 GB_LIMIT=180
 GB_STOP=170
 GB_BUDGET=165
+# The library empties GB_ON_SIGNAL when it loads, so one still unset afterwards is a copy of the
+# library from before it called such a function, under which a run ended by a signal would leave
+# its folder behind with nothing said.
+unset GB_ON_SIGNAL
 if ! . "$HOOK_DIR/lib/gate-budget.sh" 2>/dev/null \
-  || ! declare -F gb_supervise gb_test_settings gb_phase gb_run_printed >/dev/null; then
-  echo "BLOCKED: check-duplication.sh could not load $HOOK_DIR/lib/gate-budget.sh, which keeps the duplication check inside the ${GB_LIMIT}s Claude Code gives it, so this push was not compared with its base. A check with no stop of its own is ended by Claude Code with nothing said of why, so it does not run that way. Reinstall the hooks with claude-sync pull, then send the same push again." >&2
+  || ! declare -F gb_supervise gb_test_settings gb_phase gb_run_printed >/dev/null \
+  || [ "${GB_ON_SIGNAL+set}" != set ]; then
+  echo "BLOCKED: check-duplication.sh could not load $HOOK_DIR/lib/gate-budget.sh, or it is not the version this check reads with. It keeps the duplication check inside the ${GB_LIMIT}s Claude Code gives it, so this push was not compared with its base. A check with no stop of its own is ended by Claude Code with nothing said of why, so it does not run that way. Reinstall the hooks with claude-sync pull, then send the same push again." >&2
   exit 2
 fi
 gb_test_settings DUPLICATION
-# The folder the run unpacks into, kept where the shell that stops it can read it: the run's own
+# The folder the run unpacks into, kept where the shell that ends it can read it: the run's own
 # variables end with its shell, and a run that is killed removes nothing.
 work_known() {
   [ -n "$GB_DIR" ] && printf '%s\n' "$WORK" > "$GB_DIR/work" 2>/dev/null
   return 0
 }
-out_of_time() {
+# Removes that folder once the run is ended. Started and never waited for: on a Mac this busy
+# the removal can outlast what is left of the limit, or the second that whoever sent a signal
+# allows before a kill, and a hook ended there loses the refusal it has just made. It is tried
+# twice because a step sent a hangup can still be writing into the folder as it ends.
+drop_work() {
   local work=""
-  # A run stopped while it was writing an answer of its own is not left unheard.
-  gb_run_printed
-  printf '%s\n' "PUSH BLOCKED: the duplication check did not finish, so this push was not compared with its base and nothing here is a finding about the push. $GB_SAID This Mac was too busy for the check to finish in that time, or the step named hung. What to do next: send the same push again as it is. If this refusal comes back while the Mac is quiet, report it to Dan with the step named above." >&2
-  # After the words, and never waited for: on a Mac this busy the removal can outlast what is
-  # left of the limit, and a hook ended there loses the refusal it has just made. It is tried
-  # twice because a step sent a hangup can still be writing into the folder as it ends.
   [ -n "$GB_DIR" ] && [ -f "$GB_DIR/work" ] && read -r work < "$GB_DIR/work"
   case "$work" in
     */claude-sync-work.dupcheck.????????)
       ( rm -rf "$work"; [ ! -e "$work" ] || { sleep 1; rm -rf "$work"; } ) </dev/null >/dev/null 2>&1 & ;;
   esac
+  return 0
+}
+# The shell told to end (the helper that judges two readings cuts the second run that way) never
+# reaches out_of_time, so the folder is removed from there too.
+GB_ON_SIGNAL=drop_work
+out_of_time() {
+  # A run stopped while it was writing an answer of its own is not left unheard.
+  gb_run_printed
+  printf '%s\n' "PUSH BLOCKED: the duplication check did not finish, so this push was not compared with its base and nothing here is a finding about the push. $GB_SAID This Mac was too busy for the check to finish in that time, or the step named hung. What to do next: send the same push again as it is. If this refusal comes back while the Mac is quiet, report it to Dan with the step named above." >&2
+  # After the words, so nothing stands between the stop and the refusal.
+  drop_work
   return 0
 }
 

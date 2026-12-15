@@ -342,10 +342,13 @@ mk_repo(){
   ) >/dev/null 2>&1
   printf '%s' "$root/work"
 }
+hook_payload(){  # $1 cwd, $2 command -> the payload Claude Code hands the hook
+  HK_CMD="$2" HK_CWD="$1" python3 -c 'import json,os,sys
+sys.stdout.write(json.dumps({"tool_input":{"command":os.environ["HK_CMD"]},"cwd":os.environ["HK_CWD"]}))'
+}
 run_hook(){  # $1 cwd, $2 command -> HOOK_RC, HOOK_ERR (stderr), HOOK_OUT (stdout)
   local p
-  p="$(HK_CMD="$2" HK_CWD="$1" python3 -c 'import json,os,sys
-sys.stdout.write(json.dumps({"tool_input":{"command":os.environ["HK_CMD"]},"cwd":os.environ["HK_CWD"]}))')"
+  p="$(hook_payload "$1" "$2")"
   HOOK_ERR="$(printf '%s' "$p" | bash "$HOOK" 2>&1 >"$WORKDIR/hook-out")"; HOOK_RC=$?
   HOOK_OUT="$(cat "$WORKDIR/hook-out")"
 }
@@ -721,6 +724,29 @@ want_eq "#5147 with nothing on standard output" "" "$HOOK_OUT"
 # push sent again, and neither is the folder the stop itself is kept in.
 if hang_wait '[ -z "$(ls -A "$SLOW_TMP" 2>/dev/null)" ]'; then ok
 else bad "#5147 a stopped run leaves nothing in the temporary folder (still there: $(ls -A "$SLOW_TMP" 2>/dev/null | tr '\n' ' '))"; fi
+# The hook's shell told to end while its run is unpacking, which is how the helper that judges a
+# command's two readings cuts the second one short (#3739): no stop comes, so the stop's own
+# removal never runs, and the folder is removed all the same.
+rm -f "$WORKDIR/slow-holding" "$WORKDIR/slow-gave-up"
+hook_payload "$W" "git push" > "$WORKDIR/term.json"
+# Its pid is kept and waited for below, and nothing is printed between its start and that wait.
+TMPDIR="$SLOW_TMP" PATH="$SLOW_BIN:$PATH" HOOK_TESTS_RUNNING=1 DUPLICATION_STOP_WHEN="$WORKDIR/slow-never" bash "$HOOK" < "$WORKDIR/term.json" > "$WORKDIR/term-out" 2> "$WORKDIR/term-err" &
+term_pid=$!
+hang_wait '[ -s "$WORKDIR/slow-holding" ]'; term_held=$?
+kill -TERM "$term_pid" 2>/dev/null
+hang_wait '! kill -0 "$term_pid" 2>/dev/null'; term_ended=$?
+[ "$term_ended" -eq 0 ] || kill -9 "$term_pid" 2>/dev/null
+wait "$term_pid" 2>/dev/null; term_rc=$?
+term_step="$(cat "$WORKDIR/slow-holding" 2>/dev/null)"
+want_eq "#5147 the run was unpacking when its hook was told to end" 0 "$term_held"
+want_eq "#5147 a hook told to end while its run unpacks ends there" 0 "$term_ended"
+want_eq "#5147 as a refusal" 2 "$term_rc"
+if [ -n "$term_step" ] && hang_wait '! kill -0 "$term_step" 2>/dev/null'; then ok
+else bad "#5147 the step that run was waiting on is ended with it (pid '${term_step:-none}' is still running)"; fi
+[ ! -e "$WORKDIR/slow-gave-up" ] && ok || bad "#5147 while the step was still held, not once it had given up at the hang ceiling (told to end)"
+want_eq "#5147 with nothing on standard output" "" "$(cat "$WORKDIR/term-out")"
+if hang_wait '[ -z "$(ls -A "$SLOW_TMP" 2>/dev/null)" ]'; then ok
+else bad "#5147 a run ended by a signal to its hook leaves nothing in the temporary folder (still there: $(ls -A "$SLOW_TMP" 2>/dev/null | tr '\n' ' '))"; fi
 # The next step it names changes the outcome: the same push, sent again once the step comes back,
 # is judged as it always was.
 rm -f "$WORKDIR/slow-hold"
@@ -765,9 +791,10 @@ case "$D_LIMIT:$D_STOP:$D_BUDGET" in
        || bad "#5147 the time for waits ($D_BUDGET) ends before the stop ($D_STOP), and the stop before the registered limit ($D_LIMIT)"
      [ "$((D_LIMIT - D_STOP))" -ge 10 ] && ok \
        || bad "#5147 the stop ($D_STOP) leaves at least 10 seconds of the limit ($D_LIMIT) to end the run and say the refusal in"
-     # 60 seconds is the limit the check ran past on a Mac busy with other suites.
+     # 60 seconds is the limit the check had when a push was refused as timed out on a busy Mac.
+     # That it was this check's limit that ran out is read from the hook's number, not reproduced.
      [ "$D_LIMIT" -gt 60 ] && ok \
-       || bad "#5147 the limit ($D_LIMIT) is more than the 60 seconds the check ran past on a busy Mac" ;;
+       || bad "#5147 the limit ($D_LIMIT) is more than the 60 seconds the check had before" ;;
 esac
 
 # The library that keeps the time, gone: a push is refused naming it, never run with no stop of its
@@ -787,6 +814,23 @@ want_has "#5147 and how to put it back" "claude-sync pull" "$NB_ERR"
 want_eq "#5147 with nothing on standard output" "" "$NB_OUT"
 want_eq "#5147 and lets a command that pushes nothing through" 0 "$HOOK_RC"
 want_eq "#5147 in silence" "" "$HOOK_OUT$HOOK_ERR"
+
+# A copy of the library from before it called a function for a hook told to end: under it a run
+# ended by a signal would leave its folder behind with nothing said, so the push is refused.
+OLD_BUDGET="$WORKDIR/hooks-old-budget"; mkdir -p "$OLD_BUDGET"
+cp "$HOOK" "$OLD_BUDGET/"; cp -R "$DIR/lib" "$OLD_BUDGET/lib"
+grep -v '^GB_ON_SIGNAL=""$' "$DIR/lib/gate-budget.sh" > "$OLD_BUDGET/lib/gate-budget.sh"
+if cmp -s "$DIR/lib/gate-budget.sh" "$OLD_BUDGET/lib/gate-budget.sh"; then
+  bad "#5147 the library empties the name of the function for a hook told to end, on a line of its own"
+else
+  ok
+fi
+W="$(mk_repo oldbudget src/clean.ts 'export const clean = 1;' src/a.ts 'export const a = 2;')"
+HOOK="$OLD_BUDGET/check-duplication.sh"
+run_hook "$W" "git push"
+HOOK="$HOOK_WHOLE"
+want_eq "#5147 the check with an older lib/gate-budget.sh refuses a push" 2 "$HOOK_RC"
+want_has "#5147 saying it is not the version the check reads with" "not the version this check reads with" "$HOOK_ERR"
 
 echo
 echo "passed: $pass, failed: $fail"

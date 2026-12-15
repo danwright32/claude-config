@@ -47,6 +47,13 @@
 # gb_supervise sets traps on EXIT, USR1, TERM, HUP and INT in the shell that calls it, and never
 # returns. A gate with a trap of its own on one of those sets it inside the function it hands over.
 #
+# A GATE TOLD TO END (a TERM, HUP or INT to the shell that called gb_supervise) ends its run as
+# the stop does and exits 2, and its stop function is not called: there is nobody left to hear a
+# refusal. A gate whose stop function also clears something away names a function for this case
+# in GB_ON_SIGNAL, set after this file is loaded, which empties it, so the name is never the
+# environment's. It is called once the run is ended and before this shell exits, and it must not
+# wait on anything: whoever sent the signal may send a kill a second later.
+#
 # FOR A SUITE (L524), read only under the hooks' test marker, HOOK_TESTS_RUNNING=1, which no
 # session's call carries. Each can only end the gate's time sooner, which can only refuse:
 #   <PREFIX>_BUDGET_SECONDS   a shorter GB_BUDGET, 0 included, so a case about a wait cut short
@@ -67,6 +74,7 @@
 
 GB_DIR=""; GB_STOP_WHEN=""; GB_LEFT=0
 GB_SAID=""; GB_PHASE=""; GB_WAITED=""; GB_NO_CODE=""
+GB_ON_SIGNAL=""
 
 gb_test_settings() {   # $1 = the gate's prefix for its settings
   local name value
@@ -137,7 +145,7 @@ gb_supervise() {   # $1 = the function that is the rest of the gate  $2 = the fu
   set +m
   # A polite stop of this shell ends the run and the timer with it: a timer left going would
   # later signal a process id that may by then be another process's.
-  trap 'gb__end_run "$body"; kill -KILL "$timer" 2>/dev/null; exit 2' TERM HUP INT
+  trap 'gb__end_run "$body"; kill -KILL "$timer" 2>/dev/null; [ -z "$GB_ON_SIGNAL" ] || "$GB_ON_SIGNAL"; exit 2' TERM HUP INT
   # The timer is given the moment to stop at, never a length, so started late on a busy Mac it
   # does not stop late. It goes on signalling once a second for as long as this shell is its
   # parent, and ends only when it is killed: a signal bash handles before the wait below has
