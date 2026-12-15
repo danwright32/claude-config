@@ -553,7 +553,22 @@ class Refusals(unittest.TestCase):
             '(deny network-outbound (require-all (process-path-regex "/chrome-headless-shell$")'
             ' (remote udp "*:443")) (with message "T-refused"))',
             '(allow network-outbound (require-all (process-path-regex "/chrome-headless-shell$")'
-            ' (remote udp "localhost:443")))'])
+            ' (remote udp "localhost:443")))',
+            '(allow network-outbound (remote ip "localhost:*"))'])
+
+    def test_the_profile_of_drive_calls_ends_with_the_line_that_leaves_this_machine_alone(self):
+        # A later rule wins, and with the refusal's two lines last macOS 27.2 reported a drive
+        # call's every connection to this machine (claude-config#3700). So serve's own line for
+        # this machine is said again, LAST, in the profile of drive calls and nowhere else: serve's
+        # profile and the refusal canary's are as they were.
+        local = '(allow network-outbound (remote ip "localhost:*"))'
+        self.assertEqual(egress.drive_profile_text("T").splitlines()[-1], local)
+        self.assertEqual(egress.drive_profile_text("T").count(local), 2)
+        self.assertEqual(egress.profile_text("T").count(local), 1)
+        self.assertEqual(egress.canary_profile_text("T"), egress.profile_text("T") + egress.refusal_rule("^/", "T"))
+        # The canary that proves the profile of drive calls on every run runs under this exact text.
+        drive_part = [part for part in egress.CANARY_PARTS if part[0] == "drive"]
+        self.assertEqual([part[1] for part in drive_part], [egress.drive_profile_text])
 
     def test_the_monitor_writes_both_profiles_or_does_not_start(self):
         real_open = open

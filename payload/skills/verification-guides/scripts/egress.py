@@ -40,11 +40,11 @@ How, and why this way (measured on macOS 26 without a password, 2026-10-23; see 
     closed).
   * A report whose process held, on that port, ONLY a connection to this machine is unnamed too,
     and never clean, and the record keeps it apart (`this_machine`) from one that had closed. It
-    arises two ways, and nothing a report carries tells them apart. Where this Mac reports a
-    connection to this machine after all (macOS 27.2, under the profile of drive calls, for TCP:
-    measured on 2026-11-25, with the line of profile_text that should keep it unreported in
-    place), it may be that very connection. Everywhere, it may be a connection off this machine
-    that had already closed while the process held another, to this machine, on the same port,
+    arises two ways, and nothing a report carries tells them apart. Where a Mac reports a
+    connection to this machine after all (macOS 27.2 does under a profile whose last rules are
+    the refusal's two lines, for TCP and UDP, with the line of profile_text that should keep it
+    unreported in place before them), it may be that very connection. Everywhere, it may be a
+    connection off this machine that had already closed while the process held another, to this machine, on the same port,
     and on macOS 26.6.2, which reports no connection to this machine under either profile, that
     is the only thing it can be. The kernel writes a connection to this machine as
     `remote:*:<port>` like any other (measured on macOS 26.6.2 under a profile that reports
@@ -54,7 +54,9 @@ How, and why this way (measured on macOS 26 without a password, 2026-10-23; see 
     folds repeats by process and port whatever their message: 12 connections to this machine and
     then one off it, on one port, arrived as one line and "12 duplicate reports" all under the
     local message. The sound fix is a profile under which that Mac reports no connection to this
-    machine again, as serve's does; which text does that is a fact only that Mac has.
+    machine again, as serve's does: the profile of drive calls says the line for this machine
+    again as its last rule (drive_profile_text, claude-config#3700). The monitor still excuses no
+    such report, should a Mac write one under that text.
   * The stream is proved live by a CANARY, a process under a profile of its own (tagged apart, so a
     reused pid can never pass a real connection off as the canary's) that connects a UDP
     socket to 198.51.100.1 (TEST-NET-2: reserved, and a UDP connect sends no packet at all). The
@@ -219,12 +221,17 @@ class Unavailable(Exception):
     """The monitor cannot measure this run; the message is the receipt's reason."""
 
 
+# A connection to this machine is let through with no report. A later rule wins in a profile, so
+# this goes after the rule that reports.
+THIS_MACHINE = '(allow network-outbound (remote ip "localhost:*"))\n'
+
+
 def profile_text(tag):
     """Serve's profile: every connection allowed, each one off this machine reported."""
     return ("(version 1)\n"
             "(allow default)\n"
-            "(allow network-outbound (remote ip \"*:*\") (with report) (with message \"%s\"))\n"
-            "(allow network-outbound (remote ip \"localhost:*\"))\n" % tag)
+            "(allow network-outbound (remote ip \"*:*\") (with report) (with message \"%s\"))\n" % tag
+            + THIS_MACHINE)
 
 
 def refusal_rule(path_regex, tag):
@@ -246,8 +253,17 @@ def refusal_rule(path_regex, tag):
 
 
 def drive_profile_text(tag):
-    """The profile of drive calls: serve's, and the one refusal, for the helper browser alone."""
-    return profile_text(tag) + refusal_rule(HELPER_BROWSER_PATH, tag)
+    """The profile of drive calls: serve's, the one refusal, for the helper browser alone, and then
+    serve's own line for this machine said again as the LAST rule.
+
+    A later rule wins, and the last line is there for what the kernel does without it. With the
+    refusal's two lines last, macOS 27.2 reports every connection a drive call makes to this
+    machine, TCP and UDP, by the helper browser and by any other program, so a helper that opens a
+    page served here never reads clean (claude-config#3700); macOS 26.6.2 reports none of them.
+    With the line last this machine is left alone as under serve's profile, the refusal still
+    refuses, and every other route off this machine is still reported. EgressTests in
+    test_run_session.py pins both halves against a real sandbox."""
+    return profile_text(tag) + refusal_rule(HELPER_BROWSER_PATH, tag) + THIS_MACHINE
 
 
 def canary_profile_text(tag):

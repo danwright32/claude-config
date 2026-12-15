@@ -761,8 +761,9 @@ BROWSER = "chrome-headless-shell"
 # One connect per "<address>,<port>" argument (UDP) or "<address>,<port>,tcp", saying whether the
 # kernel let it happen. A UDP connect sends no packet, so it reaches no host whatever address it
 # names. A TCP one is started without waiting and closed at once, and is only ever aimed at 192.0.2.1,
-# the reserved address the serve fixture above already connects to. A drive call appends its own
-# arguments (open /invoices), which hold no comma and are passed over.
+# the reserved address the serve fixture above already connects to, or at this machine on a port
+# nothing listens on. A drive call appends its own arguments (open /invoices), which hold no comma
+# and are passed over.
 CONNECT_PL = r'''
 use Socket qw(:all);
 use Fcntl;
@@ -832,9 +833,19 @@ def stand_in_unavailable():
 NO_STAND_IN = stand_in_unavailable()
 STAND_IN = unittest.skipIf(NO_STAND_IN, "UNMEASURED, not passed: %s" % NO_STAND_IN)
 
-BROWSER_FLAGS = ["--headless", "--no-sandbox", "--disable-gpu", "--no-first-run", "--disable-background-networking",
-                 "--disable-component-update", "--disable-sync", "--proxy-server=http://127.0.0.1:9"]
+# Every headless browser this suite starts goes through headless-dom.sh, in the mode that becomes the
+# browser by exec: the same process under the same executable file, which is what the refusal rule
+# knows the helper browser by, started and stopped here. HEADLESS_DOM_CHROME names the browser.
+HEADLESS_DOM = os.path.normpath(os.path.join(HERE, "..", "..", "design-rounds", "headless-dom.sh"))
+BROWSER_COMMAND = ["/bin/bash", HEADLESS_DOM, "--headless", "--no-sandbox", "--disable-gpu", "--no-first-run",
+                   "--disable-background-networking", "--disable-component-update", "--disable-sync",
+                   "--proxy-server=http://127.0.0.1:9"]
 _REAL_BROWSER = []
+
+
+def browser_env(path, env=None):
+    """The environment headless-dom.sh starts the browser at `path` from, in the browser's place."""
+    return dict(os.environ if env is None else env, HEADLESS_DOM_CHROME=path, HEADLESS_DOM_EXEC="1")
 
 
 def real_browser():
@@ -849,11 +860,13 @@ def real_browser():
         answer = (None, NO_SANDBOX)
     elif not found:
         answer = (None, "no %s under %s, so there is no real helper browser to start" % (BROWSER, cache))
+    elif not os.path.isfile(HEADLESS_DOM):
+        answer = (None, "%s, which starts every headless browser, is not there" % HEADLESS_DOM)
     else:
         profile = tempfile.mkdtemp(prefix="vg-browser-check-")
-        p = subprocess.Popen([found[-1]] + BROWSER_FLAGS + ["--user-data-dir=" + profile, "--dump-dom", "about:blank"],
+        p = subprocess.Popen(BROWSER_COMMAND + ["--user-data-dir=" + profile, "--dump-dom", "about:blank"],
                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                             start_new_session=True)
+                             start_new_session=True, env=browser_env(found[-1]))
         try:
             out, err = p.communicate(timeout=60)
             ok = p.returncode == 0 and "<html" in out
@@ -874,15 +887,16 @@ def real_browser():
 
 
 # The drive helper of the real browser cases. It serves one page on 127.0.0.1 and opens it in the
-# browser named by FAKE_BROWSER, or, when FAKE_BROWSER_GOES is "outside", sends the browser to
+# browser named by HEADLESS_DOM_CHROME, or, when FAKE_BROWSER_GOES is "outside", sends the browser to
 # 192.0.2.1 (TEST-NET-1, reserved for documentation, the same stand in for an outside host the serve
 # fixture above uses) and waits for the monitor to name it. The browser sends every other address
-# to a dead proxy on this machine, has a time limit, and is stopped by its process group.
+# to a dead proxy on this machine, has a time limit, and is stopped by its process group. It is
+# started by FAKE_BROWSER_COMMAND, which is BROWSER_COMMAND: headless-dom.sh, become the browser.
 DRIVE_BROWSER = r'''
 import http.server, json, os, shutil, signal, subprocess, sys, tempfile, threading, time
 
 d = os.environ["FAKE_DIR"]
-flags = json.loads(os.environ["FAKE_BROWSER_FLAGS"])
+command = json.loads(os.environ["FAKE_BROWSER_COMMAND"])
 
 
 class Page(http.server.BaseHTTPRequestHandler):
@@ -904,7 +918,7 @@ outside = os.environ.get("FAKE_BROWSER_GOES") == "outside"
 url = "http://192.0.2.1:8080/" if outside else "http://127.0.0.1:%d/" % srv.server_address[1]
 profile = tempfile.mkdtemp(dir=d)
 out_path = os.path.join(profile, "dom")
-cmd = [os.environ["FAKE_BROWSER"]] + flags + ["--user-data-dir=" + profile]
+cmd = command + ["--user-data-dir=" + profile]
 if outside:
     cmd.append("--proxy-bypass-list=192.0.2.1")
 said = "the browser was still running after 60s"
@@ -1303,15 +1317,88 @@ class EgressTests(RunFixture):
             return self.assert_unmeasured_because_reports_were_withheld(rid, sha, egress)
         self.assertEqual(egress["verdict"], "clean", egress)
 
+    # Connections to this machine by a drive call, on ports nothing listens on and no connection off
+    # this machine in these cases uses: TCP and UDP, IPv4 and IPv6.
+    TO_THIS_MACHINE = ("127.0.0.1,7,tcp", "::1,7,tcp", "127.0.0.1,11", "::1,11")
+    THIS_MACHINE_PORTS = (7, 11)
+
+    def assert_let_through_to_this_machine(self, said):
+        """Every connect to this machine in `said` was let through: the kernel answers a TCP connect
+        to a port nothing listens on with a refusal of the connection or lets it start, and
+        refuses none of them for the sandbox."""
+        local = [line for line in said if line.startswith(("127.0.0.1,", "::1,"))]
+        self.assertEqual([line.split(" ", 1)[0] for line in local], list(self.TO_THIS_MACHINE), said)
+        self.assertEqual([line for line in local if "Operation not permitted" in line], [], said)
+
+    @STAND_IN
+    def test_a_drive_call_that_reaches_only_this_machine_by_tcp_and_udp_is_clean(self):
+        # A drive helper that opens a page served on this machine connects to it by TCP. With the
+        # refusal's two lines as the last of its profile, macOS 27.2 reported every such connection,
+        # by the helper browser's name and by any other, and the run was never clean
+        # (claude-config#3700). Seen to fail there with the profile's last line taken out.
+        self.stand_in(BROWSER)
+        self.stand_in("other-program")
+        rid, sha, rec = self.run_to_receipt("local", commands={"drive": "%s; %s" % (
+            self.udp(BROWSER, *self.TO_THIS_MACHINE),
+            self.udp("other-program", *self.TO_THIS_MACHINE, out="drive-out-other"))})
+        self.assert_let_through_to_this_machine(self.said())
+        self.assert_let_through_to_this_machine(self.said("drive-out-other"))
+        egress = rec["egress"]
+        self.assertEqual(self.events(rid, "report", "refused"), [], egress)
+        self.assertEqual((egress["refused"], egress["destinations"], egress["unnamed"]), ([], [], []), egress)
+        if self.withheld(egress):
+            return self.assert_unmeasured_because_reports_were_withheld(rid, sha, egress)
+        self.assertEqual(egress["verdict"], "clean", egress)
+        out = self.merge_verdict(rid, sha)
+        self.assertEqual((out["problems"], out["decision"]), ([], "allow"))
+
+    @STAND_IN
+    def test_a_drive_call_is_left_alone_on_this_machine_and_still_reported_and_refused_off_it(self):
+        # Both halves of the last line of the profile of drive calls, in one drive call, by the
+        # helper browser's name and by another program. To this machine: let through, with no
+        # report and no refusal written. Off this machine, on ports of their own: each still
+        # reported, the helper browser's UDP connect to port 443 still refused and recorded, and
+        # the run not clean. So the line that leaves this machine alone hides nothing that leaves.
+        self.stand_in(BROWSER)
+        self.stand_in("other-program")
+        rid, sha, rec = self.run_to_receipt("local", commands={"drive": "%s; %s" % (
+            self.udp(BROWSER, *(self.TO_THIS_MACHINE + ("198.51.100.1,443", "198.51.100.1,9", "192.0.2.1,8443,tcp"))),
+            self.udp("other-program", *(self.TO_THIS_MACHINE + ("198.51.100.1,443", "198.51.100.1,8443")),
+                     out="drive-out-other"))})
+        said, other = self.said(), self.said("drive-out-other")
+        self.assert_let_through_to_this_machine(said)
+        self.assert_let_through_to_this_machine(other)
+        self.assertEqual(said[len(self.TO_THIS_MACHINE):], ["198.51.100.1,443 failed: Operation not permitted",
+                                                           "198.51.100.1,9 connected", "192.0.2.1,8443,tcp started"])
+        self.assertEqual(other[len(self.TO_THIS_MACHINE):], ["198.51.100.1,443 connected", "198.51.100.1,8443 connected"])
+        egress = rec["egress"]
+        # Nothing was written for a connection to this machine, as a report or as a refusal.
+        written = self.events(rid, "report", "refused")
+        self.assertEqual([e for e in written if e["port"] in self.THIS_MACHINE_PORTS], [], written)
+        self.assertEqual([u for u in egress["unnamed"] if u["port"] in self.THIS_MACHINE_PORTS], [], egress)
+        self.assertNotEqual(egress["verdict"], "clean", egress)
+        everything = [(BROWSER, 9), (BROWSER, 8443), ("other-program", 443), ("other-program", 8443)]
+        if self.withheld(egress):
+            return self.assert_only_what_was_seen_on_a_mac_that_withheld(rid, sha, egress, everything,
+                                                                         [(BROWSER, 443, True)])
+        self.assertEqual(egress["verdict"], "not-clean", egress)
+        self.assertEqual(sorted(set(self.left(egress))), everything)
+        self.assertEqual(self.reported(rid), everything)
+        self.assertEqual(self.refused(egress), [(BROWSER, 443, True)])
+        self.assertEqual([(e["process"], e["port"]) for e in self.events(rid, "refused")], [(BROWSER, 443)])
+        out = self.merge_verdict(rid, sha)
+        self.assertEqual(out["decision"], "refuse")
+        self.assertEqual(sorted({p["kind"] for p in out["problems"]}), ["egress-not-clean"])
+
     @STAND_IN
     def test_a_connection_that_closed_is_not_excused_by_one_to_this_machine_on_the_same_port(self):
         # Why a report is never read as local from what lsof shows (pull request 3570). One program
         # holds a TCP connection to this machine on a port and, on the same port, makes a UDP connect
         # off this machine that has closed before lsof runs. The report names the process and the
-        # port, and all lsof can show for them is the connection to this machine. On a Mac that
-        # reports no connection to this machine (macOS 26.6.2) the report is the one that left; on
-        # one that reports them too (macOS 27.2, in a drive call) there are two reports and nothing
-        # says which is which. Either way the run is not clean, and the record says what was seen.
+        # port, and all lsof can show for them is the connection to this machine. No connection to
+        # this machine is reported (the last line of the profile of drive calls sees to that where
+        # macOS 27.2 would report one), so the report is the one that left. The run is not clean,
+        # and the record says what was seen.
         self.stand_in("other-program")
         with open(os.path.join(self.fake, "same-port.pl"), "w") as f:
             f.write(SAME_PORT_PL)
@@ -1348,7 +1435,7 @@ class EgressTests(RunFixture):
         path, why = real_browser()
         if not path:
             self.skipTest("UNMEASURED, not passed: %s" % why)
-        self.extra_env = dict(self.extra_env, FAKE_BROWSER=path, FAKE_BROWSER_FLAGS=json.dumps(BROWSER_FLAGS),
+        self.extra_env = dict(browser_env(path, self.extra_env), FAKE_BROWSER_COMMAND=json.dumps(BROWSER_COMMAND),
                               **({"FAKE_BROWSER_GOES": goes} if goes else {}))
 
     def test_a_real_helper_browser_launch_ends_clean_with_its_probe_refused_and_recorded(self):

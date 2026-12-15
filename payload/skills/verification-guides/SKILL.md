@@ -192,6 +192,14 @@ means nothing left this machine for a host outside the allowed ones. What follow
   anything serve starts, an executable of the same name included.
 - A page or app that would use HTTP/3, which is UDP on port 443, falls back in that browser to
   HTTP over TCP, which is reported. UDP to port 443 on loopback is not refused.
+- The profile of drive calls is serve's profile, then the refusal's two lines, then serve's own
+  line for loopback said again as the last rule, `(allow network-outbound (remote ip
+  "localhost:*"))` (#3700, Dan's decision of 2026-12-15). A later rule wins, and with the
+  refusal's lines last macOS 27.2 reported every connection a drive call made to this machine, by
+  the browser and by any other program, so a helper that opened a page served here never read
+  `clean`; macOS 26.6.2 reported none of them. With that line last, a drive call's connections
+  to this machine are let through and not reported, as under serve's profile, and everything off
+  this machine is reported or refused exactly as the bullets above say.
 - The rule knows the browser only by the file name of its executable. Any program a drive helper
   starts from a file with that name gets the same refusal, and a helper browser under another name
   (a full Chrome, WebKit) gets none, so its probe is still reported.
