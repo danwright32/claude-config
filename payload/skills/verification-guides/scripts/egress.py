@@ -60,8 +60,9 @@ How, and why this way (measured on macOS 26 without a password, 2026-10-23; see 
   * The stream is proved live by a CANARY, a process under a profile of its own (tagged apart, so a
     reused pid can never pass a real connection off as the canary's) that connects a UDP
     socket to 198.51.100.1 (TEST-NET-2: reserved, and a UDP connect sends no packet at all). The
-    monitor counts as started only once the start canary's report arrives, and the run's verdict
-    counts only once an end canary, fired after serve's whole process group is gone, has arrived.
+    monitor counts as started only once every report of the start round arrives, and the run's
+    verdict counts only once every report of an end round, fired after serve's whole process group
+    is gone, has arrived.
     Anything less is `unmeasured` with the reason, never `clean` (L1, L98, L557).
   * Each canary is a round of three processes (CANARY_PARTS), because what a compiled profile
     reports cannot be read off its text (see refusal_rule). One runs under serve's profile, as the
@@ -87,9 +88,8 @@ How, and why this way (measured on macOS 26 without a password, 2026-10-23; see 
         Every one is recorded when made and marked when its report arrives.
       b. every canary connection fired counts too, all three of every round (its report under
         serve's profile, its report under the profile of drive calls and the record of the one the
-        sandbox refused), where the monitor used to wait for one round to be seen and forget the
-        rest. They are counted by connection and never by round: a round whose first report came
-        says nothing of its other two.
+        sandbox refused). They are counted by connection and never by round: a round whose first
+        report came says nothing of its other two.
     Any test connection or canary connection never seen makes the run `unmeasured`, never `clean`:
     this Mac did not report every connection it was asked to, so finding nothing proves nothing. A
     connection that WAS seen outside the allowed hosts still reads `not-clean`. A beat program

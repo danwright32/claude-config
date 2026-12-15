@@ -154,9 +154,10 @@ was one to this machine itself. It is not counted as local and the run is `not-c
 names a process and a port and never an address, so it cannot be told from a report for a
 connection to another host that had already closed while the process held one to this machine on
 the same port. macOS 26.6.2 reports no connection to this machine, so there it is always that.
-macOS 27.2 does report one, for TCP in a drive call (measured 2026-11-25), so there a drive helper
-that opens a page served on this machine reads `not-clean` this way until the profile of drive
-calls is changed for it, which is not done yet.
+macOS 27.2 reports one, TCP and UDP, under a profile whose last rules are the refusal's two lines,
+which is why the profile of drive calls ends with the line for this machine (claude-config#3700).
+Under that text a drive helper that opens a page served on this machine reads clean; should a Mac
+still report such a connection, the monitor excuses none of it.
 
 `clean` means the monitor was proved live for the whole run,
 every report it asked for itself arrived, and every destination was allowed; `not-clean` names what

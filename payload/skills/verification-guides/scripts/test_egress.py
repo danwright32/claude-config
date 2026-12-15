@@ -380,7 +380,7 @@ class Refusals(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.m = reporting_mac(egress.Monitor(self.tmp.name, RID, list(v.EGRESS_LOCAL_HOSTS), 30))
         # A case here that fails after a monitor really started must not leave its report stream
-        # running: the red run of these cases left one behind for 23 minutes.
+        # running, since nothing else ends it.
         self.addCleanup(self.m.stop_stream)
         self.refused_tag = self.m.tag + "-refused"
 
@@ -458,11 +458,11 @@ class Refusals(unittest.TestCase):
         out = self.m.judge()
         self.assertEqual((out["verdict"], out["refused"]), ("clean", []))
 
-    # The kernel's own word (allow or deny) decides what a line is, never the message it carries (the
-    # review of #3570). What a compiled profile does cannot be read off its text, so a line whose
-    # word and message disagree is the sandbox doing something nobody wrote. It is recorded by the
-    # kernel's word, marked `mismatch`, and the run is never clean. Until that review one case here
-    # asserted that both such lines were dropped, which let a connection that left read as clean.
+    # The kernel's own word (allow or deny) decides what a line is, never the message it carries.
+    # What a compiled profile does cannot be read off its text, so a line whose word and message
+    # disagree is the sandbox doing something nobody wrote. It is recorded by the kernel's word,
+    # marked `mismatch`, and the run is never clean: dropping such a line would let a connection
+    # that left read as clean.
 
     def test_a_connection_let_through_under_the_refusal_message_left_and_is_never_clean(self):
         # `allow` under the refused tag: the kernel says this connection LEFT this machine, whatever
