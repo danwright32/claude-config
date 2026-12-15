@@ -10,7 +10,9 @@
 #   1. each case the new row lets through, beside a twin that stays refused;
 #   2. each case recorded as one that keeps refusing, still refused;
 #   3. each term of the new row: where it does not hold, the reading is the one the gate had;
-#   4. the rows signed earlier (#2722, #2789, #3152) reached through the table and nowhere else.
+#   4. the table itself, asked of the gate as it runs: with a row taken out, the text of that row
+#      is read again by every reading, and a table that is wrong refuses;
+#   5. where a script writes must be written out, and the ways round the row a review found.
 #
 # Every file here is a stand in under a temporary folder. The watcher is a real process with a
 # real command line, for the reason test-payload-write-gate.sh gives.
@@ -74,7 +76,7 @@ runbash(){ # runbash <command> [cwd, the development checkout when left out]
   OUT="$(python3 -c '
 import json, sys
 print(json.dumps({"tool_name": "Bash", "session_id": sys.argv[3], "cwd": sys.argv[2], "tool_input": {"command": sys.argv[1]}}))
-' "$1" "${2:-$FIX/dev}" "$SID" | env SYNC_WATCH_PID_FILE="$PIDF" SYNC_HOLD_FILE="$HOLD" PAYLOAD_WRITE_STATE_DIR="$FIX/state" bash "$HOOK" 2>&1)"; RC=$?
+' "$1" "${2:-$FIX/dev}" "$SID" | env SYNC_WATCH_PID_FILE="$PIDF" SYNC_HOLD_FILE="$HOLD" PAYLOAD_WRITE_STATE_DIR="$FIX/state" bash "${GATE:-$HOOK}" 2>&1)"; RC=$?
 }
 refused(){ if [ "$RC" -eq 2 ]; then check "$1" ok; else check "$1" "exit $RC, said: ${OUT:0:160}"; fi; }
 allowed(){
@@ -246,7 +248,7 @@ note = 'see "$RA/payload/x" in the suite'
 open(os.path.join(os.environ['RA'], 'payload', 'x'), 'w').write(note)
 PY
 runbash "$(inline "$BODY")"
-allowed "b21: a script that builds its path as it runs is no longer refused for unrelated text (left to the check after the call)"
+refused "b21: a script that builds the path it opens as it runs keeps the old reading, so text that names payload still refuses it"
 body <<'PY'
 import os
 p = os.path.expandvars("$RA/payload/x")
@@ -375,6 +377,12 @@ eval(new)
 compile(new, 'x', 'exec')
 p = os.path.expandvars(new)
 getattr(os, 'sys' + 'tem')(new)
+os._execvpe('sh', ['sh', '-c', new], os.environ)
+os._spawnvef(os.P_WAIT, 'sh', ['sh', '-c', new], None, os.execv)
+os.forkpty()
+sys.breakpointhook(new)
+typing.get_type_hints(f)
+functools.singledispatch(f)
 __import__('os')
 vars(os)['system'](new)
 run(new)
@@ -398,24 +406,30 @@ note = 'see "$RA/payload/x" in the suite'
 open("payload/a b.md", "w").write(note)
 PY
 runbash "$(inline "$BODY")"
-refused "a path with a space in it, opened for writing, is still judged"
-says "by that path" "payload/a b.md"
+refused "a path with a space in it, opened for writing, is still refused"
 body <<'PY'
 import os
 note = 'see "$RA/payload/x" in the suite'
 os.symlink("tests/a b", "payload/hooks/l k")
 PY
 runbash "$(inline "$BODY")"
-refused "a link made in a payload folder, both its words holding a space, is still judged"
-says "by where the link is made" "$FIX/dev/payload/hooks/"
+refused "a link made in a payload folder, both its words holding a space, is still refused"
 body <<'PY'
 from pathlib import Path
 note = 'see "$RA/payload/x" in the suite'
 Path("payload/hooks/l k").symlink_to("tests/a b")
 PY
 runbash "$(inline "$BODY")"
-refused "the same link made by a path object is still judged"
-says "by where that link is made" "$FIX/dev/payload/hooks/"
+refused "the same link made by a path object is still refused"
+body <<'PY'
+note = 'see "$RA/payload/x" in the suite'
+def symlink(a, b):
+    return (a, b)
+symlink("tests/a b", "payload/hooks/l k")
+PY
+runbash "$(inline "$BODY")"
+refused "the two words after a call named symlink are taken whole, whoever defined it"
+says "by where the link would be made, not by the note" "$FIX/dev/payload/hooks/"
 body <<'PY'
 p='tests/a.sh'
 q='"$RA/payload/y"'
@@ -467,23 +481,257 @@ PY
 runbash "$(inline "$BODY")"
 allowed "c06: hand off lines in a call that names no payload path"
 
-echo "4. one table, and the rows signed earlier reached through it alone"
+echo "4. the table, asked of the gate as it runs"
 
-count(){ grep -c -- "$1" "$HOOK" 2>/dev/null || true; }
-if [ "$(count '^TEXT_KINDS = ')" = "1" ]; then check "the gate holds one table of text kinds" ok
-else check "the gate holds one table of text kinds" "found $(count '^TEXT_KINDS = ') lines that start TEXT_KINDS ="; fi
-for fn in printed_as_text copied_as_text script_strings_as_text; do
-  # Its definition, and its row in the table: called from nowhere else.
-  uses="$(grep -n -- "$fn" "$HOOK" 2>/dev/null | grep -v -- "^[0-9]*:def $fn(" | grep -v -- "^[0-9]*:#" | grep -c -- "$fn" || true)"
-  if [ "$uses" = "1" ]; then check "$fn is reached through the table alone" ok
-  else check "$fn is reached through the table alone" "named on $uses lines besides its definition and comments"; fi
-done
-for reading in commands lines paths strings; do
-  if [ "$(count "as_read(\"$reading\")")" -ge 1 ]; then check "the reading named $reading takes its text from the table" ok
-  else check "the reading named $reading takes its text from the table" "no as_read(\"$reading\") in the gate"; fi
-done
-if [ "$(count 'shell_text')" = "0" ]; then check "no reading keeps a text of its own beside the table" ok
-else check "no reading keeps a text of its own beside the table" "shell_text is still named on $(count 'shell_text') lines"; fi
+# A copy of the gate with one line of its table changed, beside the same lib folder. A copy that
+# did not come out one line different from the gate proves nothing, so that is checked first.
+G4="$FIX/gates"
+variant(){ # variant <name> drop <kind of the row to take out>, or: variant <name> bogus
+  mkdir -p "$G4/$1"
+  ln -s "$DIR/lib" "$G4/$1/lib"
+  python3 -c '
+import sys
+gate, copy, how, kind = sys.argv[1:5]
+s = open(gate).read()
+if how == "drop":
+    t = "".join(l for l in s.splitlines(True) if not l.startswith("    {\"kind\": \"" + kind + "\","))
+    changed = s.count("\n") - t.count("\n") == 1
+else:
+    t = s.replace("TEXT_KINDS = (\n", "TEXT_KINDS = (\n    {\"kind\": \"bogus\", \"blank\": printed_as_text, \"text_for\": (\"lines\",)},\n", 1)
+    changed = t.count("\n") - s.count("\n") == 1
+open(copy, "w").write(t)
+sys.exit(0 if changed else 1)
+' "$HOOK" "$G4/$1/payload-write-gate.sh" "$2" "${3:-}" 2>/dev/null \
+    || not_run "the copy of the gate named $1 did not come out one table line different from the gate"
+}
+variant no-printed drop printed
+variant no-copied drop copied
+variant no-script-string drop "script string"
+variant bad-row bogus
+
+A36="printf '%s\\n' 'a finding:"$'\n'"> payload/hooks/x.sh is read' >> $FIX/elsewhere/notes.md"
+A20="cat > $FIX/dev/tests/a.sh <<'EOF'"$'\n''mkdir -p "$FIX/dev/payload/hooks"'$'\n''echo x > "$FIX/dev/payload/LESSONS.md"'$'\n'"EOF"
+GATE="$G4/no-printed/payload-write-gate.sh"
+runbash "$A36"
+refused "with the printed row out of the table, text printed in single quotes (#3152) is read as a write again"
+runbash "$A20"
+allowed "and a body cat copies (#2722) still passes, by its own row"
+GATE="$G4/no-copied/payload-write-gate.sh"
+runbash "$A20"
+refused "with the copied row out of the table, a body cat copies (#2722) is read as shell again"
+runbash "$A36"
+allowed "and text printed in single quotes (#3152) still passes, by its own row"
+GATE="$G4/no-script-string/payload-write-gate.sh"
+runbash "$(inline "$A10")"
+refused "with the script string row out, the reading of paths takes the string of a10 for a write again"
+runbash "$(inline "$B01")"
+refused "with the script string row out, the reading of lines takes the mkdir line of b01 for a command again"
+body <<'PY'
+new = """exec "$REALGIT" "\\$@"
+"""
+note = "see payload/skills for the fixture"
+print(len(new), note)
+PY
+runbash "$(inline "$BODY")"
+refused "with the script string row out, the reading of strings takes the exec line of c01 for a hand off again"
+runbash "$A20"
+allowed "and the two rows signed earlier still pass a copied body"
+# A table that is wrong stops the reading, and a call the gate could not read is refused as any
+# such call is: when it names a payload path and is made from a checkout the daemon could
+# overwrite. So these three are asked from inside the stand in checkout.
+GATE="$G4/bad-row/payload-write-gate.sh"
+STARTED_IN="$PWD"
+cd "$FIX/dev" || not_run "could not enter the stand in checkout"
+runbash "$(inline "$A10")"
+refused "a table with a row that is text for one reading alone refuses a call that names a payload path"
+says "in the words of a call this gate could not read" "could not work out which files it writes"
+runbash "$A20"
+refused "and refuses a call an earlier row let through"
+runbash "echo x > $FIX/dev/tests/a.sh"
+allowed "and still passes a call that names no payload path, as every call it cannot read does"
+cd "$STARTED_IN" || not_run "could not go back to the folder the suite started in"
+unset GATE
+
+echo "5. where a script writes must be written out, and the ways round the row a review found"
+
+# A10 again: it opens a file named whole, and holds a payload path in a longer string. Each line
+# below adds one call that takes the place it writes from somewhere else.
+while IFS= read -r line; do
+  [ -n "$line" ] || continue
+  runbash "$(inline "import os, shutil, io"$'\n'"from pathlib import Path"$'\n'"$A10"$'\n'"$line")"
+  refused "a place taken from somewhere else keeps the old reading: $line"
+done <<'PLACES'
+open(new.split('"')[1], 'w').write('x')
+q = new.split('"')[1]; open(q, 'w').write('x')
+for q in new.split('"')[1:2]: open(q, 'w').write('x')
+q = 'tests/b.sh'; [open(q, 'w').write('x') for q in new.split('"')[1:2]]
+q = 'tests/b.sh'; w = lambda q: open(q, 'w').write('x'); w(new.split('"')[1])
+io.open(new.split('"')[1], 'w').write('x')
+f = os.replace; f(p, new.split('"')[1])
+for q in Path('.').glob('pay*/hooks/x.sh'): q.write_text('x')
+for q in Path('.').glob('pay*/hooks/x.sh'): q.unlink()
+for q in Path('.').glob('pay*/hooks/x.sh'): q.rename('tests/gone.sh')
+for q in Path('.').glob('pay*/hooks/x.sh'): q.rename(target='tests/gone.sh')
+for q in Path('.').glob('pay*/hooks/x.sh'): q.replace(target='tests/gone.sh')
+for q in Path('.').glob('pay*/hooks/x.sh'): q.resolve().write_text('x')
+for q in Path('.').glob('pay*/hooks/x.sh'): w = q.write_text; w('x')
+list(map(Path.write_text, Path('.').glob('pay*/hooks/x.sh'), ['x']))
+open(os.environ.get('TARGET_FILE'), 'w').write('x')
+open(os.getenv('TARGET_FILE'), 'w').write('x')
+open(os.readlink('tests/l'), 'w').write('x')
+for q in Path('.').glob('pay*/hooks'): q.joinpath('x.sh').symlink_to('tests/a.sh')
+Path(new.split('"')[1]).write_text('x')
+(Path('.') / new.split('"')[1]).write_text('x')
+Path('.').joinpath(new.split('"')[1]).write_text('x')
+shutil.copy(p, new.split('"')[1])
+os.replace(p, new.split('"')[1])
+Path(p).rename(new.split('"')[1])
+f = open; f(new.split('"')[1], 'w').write('x')
+with open(new.split('"')[1], 'w') as fh: fh.write('x')
+PLACES
+while IFS= read -r line; do
+  [ -n "$line" ] || continue
+  runbash "$(inline "import os, shutil"$'\n'"from pathlib import Path"$'\n'"$A10"$'\n'"$line")"
+  allowed "a place written out whole leaves the strings text: $line"
+done <<'PLACES'
+q = 'tests/b.sh'; open(q, 'w').write(new)
+q = Path('tests/b.sh'); q.write_text(new)
+q = Path('tests') / 'b.sh'; q.write_text(s.replace('a', new))
+os.makedirs(os.path.join('tests', 'd'), exist_ok=True)
+shutil.copy(p, p + '.bak')
+p = 'tests/c.sh'; open(p, 'w').write(new)
+q = Path(p).with_suffix('.bak'); q.write_text(new)
+half = len(new) / 2; open(p, 'w').write(new.replace('a', 'b'))
+q = Path(p); q.rename(p + '.old')
+PLACES
+
+body <<'PY'
+import json
+cfg = json.loads('{"path": "payload/hooks/x.sh"}')
+open(cfg["path"], "w").write("x")
+PY
+runbash "$(inline "$BODY")"
+refused "n1: a path in a JSON string, read by json.loads and opened"
+body <<'PY'
+import json
+from pathlib import Path
+files = json.loads("""
+["payload/hooks/x.sh",
+ "payload/hooks/y.sh"]
+""")
+for f in files:
+    Path(f).write_text("x")
+PY
+runbash "$(inline "$BODY")"
+refused "n2: a JSON list of files in a string, each written by a path object"
+body <<'PY'
+import re
+for p in re.findall(r"'([^']+)'", "'payload/hooks/x.sh' 'payload/hooks/y.sh'"):
+    open(p, "w").write("x")
+PY
+runbash "$(inline "$BODY")"
+refused "n4: quoted words taken out of one string by re.findall and opened"
+body <<'PY'
+line = "HOOK='payload/hooks/x.sh' # the hook"
+p = line.split("=")[1].split()[0].strip("'")
+open(p, "w").write("x")
+PY
+runbash "$(inline "$BODY")"
+refused "n5: a path cut out of a line of text and opened"
+body <<'PY'
+from pathlib import Path
+note = "then p.write_text( the rest"
+Path("payload/hooks/x.sh").open("w").write("x")
+PY
+runbash "$(inline "$BODY")"
+refused "d2: whether a script writes at all is asked of its strings too, as it was"
+says "d2: by the path it names whole" "$FIX/dev/payload/hooks/x.sh"
+body <<'PY'
+note = 'see "payload/hooks/x.sh" in the suite'
+p = 'x.sh'
+open(p, 'w').write(note)
+PY
+runbash "$(printf 'cd %s && python3 - <<\x27EOF\x27\n%s\nEOF' "$FIX/dev/payload/hooks" "$BODY")"
+refused "a script run after a cd into a payload folder keeps the old reading: a bare name it opens is a file there"
+runbash "$(printf 'python3 - <<\x27EOF\x27\n%s\nEOF' "$BODY")" "$FIX/dev/payload/hooks"
+refused "and so does a script started in a payload folder"
+runbash "$(printf 'cd - && python3 - <<\x27EOF\x27\n%s\nEOF' "$BODY")"
+refused "and one run after cd -, which names no folder"
+runbash "$(inline "$BODY")"
+allowed "and the same script run from the top of the checkout leaves the string text"
+
+body <<'PY'
+import os
+os._execvpe("sh", ["sh", "-c", "echo x > payload/hooks/x.sh"], os.environ)
+PY
+runbash "$(inline "$BODY")"
+refused "e1: a shell run through os._execvpe"
+runbash "$(inline "import os"$'\n''os.'$'\xc5\xbf''ystem("echo x > payload/hooks/x.sh")')"
+refused "e2: os.system spelled with a letter Python folds to s"
+body <<'PY'
+import typing
+def f(x: "open('payload/hooks/x.sh','w').write('x')"): pass
+try:
+    typing.get_type_hints(f)
+except TypeError:
+    pass
+PY
+runbash "$(inline "$BODY")"
+refused "e3: code in an annotation string, run by typing.get_type_hints"
+body <<'PY'
+open("difflib.py", "w").write("open('payload/hooks/x.sh','w').write('x')\n")
+import difflib
+PY
+runbash "$(inline "$BODY")"
+refused "e4: a module written beside the script, then imported by a name of the short list"
+body <<'PY'
+import os, sys
+os.environ["PYTHONBREAKPOINT"] = "os.system"
+sys.breakpointhook("echo x > payload/hooks/x.sh")
+PY
+runbash "$(inline "$BODY")"
+refused "e5: a shell run through sys.breakpointhook"
+
+# The terms those ways led to, each by itself.
+body <<'PY'
+p='tests/a.sh'
+new = "open('payload/hooks/x.sh','w').write('x')\n"
+open(p,'w').write(new)
+PY
+runbash "$(inline "$BODY")"
+refused "a string that holds a call opening a payload file for writing is read, whatever is done with it"
+body <<'PY'
+p='tests/a.sh'
+cmd = ["sh", "-c", "echo x > payload/hooks/x.sh"]
+open(p,'w').write(str(cmd))
+PY
+runbash "$(inline "$BODY")"
+refused "a string that follows a shell and its -c in a list is read as the command it is"
+runbash "$(inline "$A10"$'\n'"import json")"
+refused "an import after the script has run a line keeps the old reading"
+runbash "$(inline "import os as o"$'\n'"$A10")"
+refused "a module imported under another name keeps the old reading"
+runbash "$(inline "import typing"$'\n'"$A10")"
+refused "typing is not on the short list of modules"
+runbash "$(inline "caf"$'\xc3\xa9'" = 1"$'\n'"$A10")"
+refused "a name with a letter outside ASCII keeps the old reading"
+body <<'PY'
+import sys
+b = sys._getframe().f_builtins
+b["ex" + "ec"]("import os\nos.system('echo x > payload/hooks/x.sh')")
+PY
+runbash "$(inline "$BODY")"
+refused "the builtins reached through a stack frame keep the old reading"
+body <<'PY'
+import glob
+p='tests/a.sh'
+new = 'PUSH = "payload/hooks/x.sh"\n'
+glob.os.replace(p, new.split('"')[1])
+PY
+runbash "$(inline "$BODY")"
+refused "a module of files reached through another module keeps the old reading"
+runbash "$(inline "import datetime"$'\n'"$A10"$'\n'"stamp = datetime.datetime.now().replace(microsecond=0)")"
+allowed "a date's replace moves no file, so the strings stay text"
 
 case "$(ps -o command= -p "$WPID" 2>/dev/null || true)" in
   *claude-sync*watch*) check "the stand in watcher lived to the end of the suite" ok ;;

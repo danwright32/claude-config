@@ -1378,7 +1378,8 @@ OPENED_PATH = r"open\(\s*([\"\x27][^\"\x27]+[\"\x27])\s*,\s*[\"\x27][wa]"
 #
 #  1. The call is that script and nothing else: any number of cd commands, each to one folder
 #     written out, then python3 (or python, or python3.N, by that bare name) as the last command,
-#     at the top of the command, its output piped nowhere, not sent to the background. Nothing
+#     at the top of the command, its output piped nowhere, not sent to the background. The
+#     folder it runs in is no payload folder, where any bare name it opens would be a file. Nothing
 #     runs after the script, so nothing in the call can run what it wrote. Whether a command that
 #     only reads the file may follow is a question still open (claude-config#5081), so until it
 #     is answered nothing may.
@@ -1388,35 +1389,173 @@ OPENED_PATH = r"open\(\s*([\"\x27][^\"\x27]+[\"\x27])\s*,\s*[\"\x27][wa]"
 #  3. Python itself says where the strings are. The script is split by the tokenize module, it
 #     parses (ast), and each string blanked lies inside a string the parser found as well. A
 #     script that names a character coding of its own is not read here.
-#  4. The code of the script, its strings set aside, holds no name that runs a command, runs code
-#     from a string, makes a shell value real or reaches a name made as the script runs
-#     (SCRIPT_RUNS), and imports nothing outside SCRIPT_MODULES. A string the script fills in as
-#     it runs (an f string) is code, never text.
-#  5. The string is a longer string: with the space around it and one pair of quotes around it
+#  4. The code of the script, its strings set aside, holds none of the names by which a script
+#     ordinarily runs a command, runs code from a string, makes a shell value real or reaches a
+#     name made as it runs (SCRIPT_RUNS, and SCRIPT_RUNS_PART anywhere in a name), and no name
+#     with a letter outside ASCII, which Python may fold into one of them. It imports only
+#     modules of SCRIPT_MODULES, each under its own name, and only before its first other line,
+#     so no module it wrote itself is imported. A string the script fills in as it runs (an f
+#     string) is code, never text. These are lists of names. They are no proof that a script
+#     cannot run a command: one written to get round them can, as one written to get round the
+#     reading of paths always could ("pay" + "load/x").
+#  5. Where the script writes is written out (script_places_known). Each place handed to open(,
+#     to a path object or to a function of os, shutil, io or tempfile is a whole word in quotes,
+#     a name set only to such words, or made from those by a path object or by a function of
+#     those modules (which can also give the current folder or a new temporary one). A path
+#     object that writes, moves, links or removes is one made that way, its method called on
+#     the spot or handed on under another name. A place cut out of a
+#     string, read from JSON or from the environment, or taken from a loop or a search of the
+#     folders keeps the old reading, so a path that sits in a longer string cannot become a file
+#     the script opens without being read. Each of those modules is reached by its own name,
+#     never through another module (glob.os). A place put together from separate words is
+#     still not judged, here as before.
+#  6. The string is a longer string: with the space around it and one pair of quotes around it
 #     set aside, it still holds a space, a line break or a quote. A string that is, whole, one
 #     word is never blanked, so a path the script names is judged exactly as before, with or
 #     without a shell value in it. Nor is a string a reading takes whole whatever it holds: the
-#     first word of open( and the two words of a link (OPENED_PATH, LINK_PAIR, LINK_TO).
+#     first word of open( and the two words of a link (OPENED_PATH, LINK_PAIR, LINK_TO), the
+#     command that follows a shell and its -c in a list (SHELL_LIST), and a longer string that
+#     itself holds such a call to open( or such a link.
 #
-# What this gives up: a script that works out a path as it runs and writes there was refused only
-# when some unrelated string in it named payload/. It is now left to the check after the call,
-# as one with no such string always was.
+# Whether the script writes at all is still asked of its whole text, strings included (the
+# reading named writes, below): a word such as .write_text( inside a string makes it a script
+# that writes, as it always did.
 import ast, io, tokenize
 PYTHON_NAME = re.compile(r"python(?:3(?:\.[0-9]+)?)?\Z")
 INLINE_PYTHON = re.compile(r"python[0-9.]*[\"\x27]?\s+(?:-c\s+\x27|(?:[\"\x27]?-[\"\x27]?\s*)?<<)")
 # A name anywhere in the code, called or not, a name taken from a module and an attribute
 # included. compile is one too, unless it is an attribute (re.compile).
 SCRIPT_RUNS = re.compile(
-    r"(?:system|[pP]open[0-9]*|subprocess|exec[a-z]*|eval|spawn[a-z_]*|posix_spawnp?|startfile"
-    r"|run|runpy|run_path|run_module|runsource|runcode|call|check_call|check_output|getoutput|getstatusoutput"
+    r"(?:run|runpy|run_path|run_module|runsource|runcode|call|check_call|check_output|getoutput|getstatusoutput"
     r"|create_subprocess_[a-z]+|expandvars|import_module|importlib|getattr|globals|locals|vars|builtins"
-    r"|modules|timeit|attrgetter|methodcaller|breakpoint|__[A-Za-z0-9_]+__)\Z")
-# Standard modules that hold no way to run a command but under a name SCRIPT_RUNS refuses. A
-# script that imports any other module is read as it always was: what that module runs cannot
+    r"|modules|timeit|attrgetter|methodcaller|startfile|get_type_hints|ForwardRef|singledispatch"
+    r"|singledispatchmethod|excepthook|displayhook|unraisablehook|addaudithook|settrace|setprofile"
+    r"|meta_path|path_hooks|__[A-Za-z0-9_]+__)\Z")
+# These letters anywhere in a name, whatever stands before or after them (os._execvpe,
+# os.posix_spawnp, sys.breakpointhook, os.forkpty, sys._getframe, f_builtins).
+SCRIPT_RUNS_PART = re.compile(r"(?i)system|popen|subprocess|exec|eval|spawn|fork|breakpoint|frame|builtin|globals|locals")
+# Standard modules that hold no way to run a command but under a name the two lists above refuse.
+# A script that imports any other module is read as it always was: what that module runs cannot
 # be told from the script.
 SCRIPT_MODULES = ("re", "os", "sys", "json", "pathlib", "io", "textwrap", "difflib", "glob", "shutil", "tempfile",
-                  "collections", "itertools", "functools", "datetime", "time", "hashlib", "math", "fnmatch", "stat",
-                  "typing")
+                  "collections", "itertools", "functools", "datetime", "time", "hashlib", "math", "fnmatch", "stat")
+# The modules whose functions take the place of a file, and the path objects of pathlib.
+SCRIPT_FILE_MODULES = ("os", "shutil", "pathlib", "io", "tempfile")
+SCRIPT_PATH_TYPES = ("Path", "PurePath", "PosixPath", "PurePosixPath")
+# What a path object makes another place from, or moves a file to. Two names of the second list
+# are also methods of a string, a list or a dictionary (path_method tells them apart).
+SCRIPT_PATH_MAKERS = ("joinpath", "with_name", "with_suffix", "with_stem", "with_segments", "symlink_to",
+                      "hardlink_to", "link_to", "copy_into", "move_into")
+SCRIPT_PATH_MOVERS = ("rename", "replace", "copy", "move")
+SCRIPT_PATH_STEPS = ("resolve", "absolute", "expanduser")
+# What a path object writes, makes or removes by itself, with no place handed to it.
+SCRIPT_PATH_WRITERS = ("write_text", "write_bytes", "touch", "unlink", "rmdir", "mkdir", "chmod", "lchmod")
+# What hands a script a place written nowhere in it: the environment, and where a link points.
+SCRIPT_OUTSIDE = ("environ", "environb", "getenv", "getenvb", "readlink")
+# What a module of files holds that is no function: read without being called.
+SCRIPT_FILE_VALUES = ("environ", "sep", "linesep", "curdir", "pardir", "devnull", "name", "altsep", "extsep", "pathsep")
+# A shell named as the first word of a list, with its -c: the word after is its command string.
+SHELL_LIST = r"[\"\x27](?:[^\"\x27\s]*/)?(?:ba|z|da|k)?sh[\"\x27]\s*,\s*\[?\s*[\"\x27]-[a-z]*c[\"\x27]\s*,\s*"
+
+def script_name_runs(word):
+    """Whether one name of a script is among those by which a script runs a command or code."""
+    return (SCRIPT_RUNS.match(word) is not None or SCRIPT_RUNS_PART.search(word) is not None
+            or not word.isascii())
+
+def script_places_known(tree, from_names):
+    """Whether every place the script hands to a call that takes a file is written out in it: a
+    whole word in quotes, a name set only to such words, or made from those alone. from_names
+    are the names the script took out of a module of files."""
+    roots = SCRIPT_FILE_MODULES + SCRIPT_PATH_TYPES + tuple(from_names)
+    def root_of(n):
+        while isinstance(n, ast.Attribute):
+            n = n.value
+        return n.id if isinstance(n, ast.Name) else None
+    def file_call(c):
+        return isinstance(c.func, (ast.Name, ast.Attribute)) and root_of(c.func) in roots \
+            and not (isinstance(c.func, ast.Name) and c.func.id in SCRIPT_FILE_MODULES)
+    def outside(n):
+        while isinstance(n, ast.Attribute):
+            if n.attr in SCRIPT_OUTSIDE:
+                return True
+            n = n.value
+        return False
+    stores, assigns, bad, good = {}, {}, set(), set()
+    def known(n):
+        if isinstance(n, ast.Constant):
+            if isinstance(n.value, str):
+                return n.lineno == n.end_lineno and re.search(r"[\s\"\x27]", n.value) is None
+            return not isinstance(n.value, bytes)
+        if isinstance(n, ast.Name):
+            return n.id in good
+        if isinstance(n, ast.BinOp):
+            return isinstance(n.op, (ast.Div, ast.Add)) and known(n.left) and known(n.right)
+        if isinstance(n, ast.Attribute):
+            return (known(n.value) or root_of(n) in roots) and not outside(n)
+        if isinstance(n, ast.Call):
+            made = isinstance(n.func, ast.Attribute) and n.func.attr in SCRIPT_PATH_MAKERS + SCRIPT_PATH_STEPS and known(n.func.value)
+            return (file_call(n) or made) and not outside(n.func) \
+                and all(known(a) for a in n.args) and all(known(k.value) for k in n.keywords)
+        return False
+    nodes = list(ast.walk(tree))
+    called = dict((id(c.func), c) for c in nodes if isinstance(c, ast.Call))
+    def path_method(a):
+        if a.attr == "open" or a.attr in SCRIPT_PATH_MAKERS + SCRIPT_PATH_WRITERS:
+            return True
+        # replace with two words, or with none and no target named, and copy with none are what
+        # a string, a date, a list or a dictionary calls by the same name.
+        c = called.get(id(a))
+        aimed = c is not None and any(k.arg in ("target", None) for k in c.keywords)
+        return a.attr in SCRIPT_PATH_MOVERS and not (c is not None and not aimed and (
+            (a.attr == "replace" and len(c.args) != 1) or (a.attr == "copy" and not c.args and not c.keywords)))
+    for n in nodes:
+        if isinstance(n, ast.Name) and not isinstance(n.ctx, ast.Load):
+            stores[n.id] = stores.get(n.id, 0) + 1
+        if isinstance(n, ast.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name):
+            assigns.setdefault(n.targets[0].id, []).append(n.value)
+        # Every other way a name comes to stand for something: a function, a class, an
+        # argument, an import, what an except or a match clause catches, a global.
+        for field in ("name", "rest", "arg", "asname"):
+            if isinstance(getattr(n, field, None), str):
+                bad.add(getattr(n, field).split(".")[0])
+        if isinstance(n, (ast.Global, ast.Nonlocal)):
+            bad.update(n.names)
+    for _ in range(8):
+        good = set(k for k, values in assigns.items()
+                   if k not in bad and len(values) == stores.get(k, 0) and all(known(v) for v in values))
+    for n in nodes:
+        for child in ast.iter_child_nodes(n):
+            # open, a path type or a module of files stands only where it is called or read
+            # from, never as a value handed on under another name.
+            used = (isinstance(n, ast.Call) and n.func is child) or (isinstance(n, ast.Attribute) and n.value is child)
+            if isinstance(child, ast.Name) and isinstance(child.ctx, ast.Load) \
+                    and (child.id == "open" or child.id in roots) and not used:
+                return False
+            if isinstance(child, ast.Attribute) and root_of(child) in roots and not used \
+                    and child.attr not in SCRIPT_FILE_VALUES and not child.attr.isupper():
+                return False
+        # A module of files is reached by its own name, never through another module (glob.os),
+        # where what its functions are handed would go unasked.
+        if isinstance(n, ast.Attribute) and n.attr.lstrip("_") in SCRIPT_FILE_MODULES:
+            return False
+        # A method by which a path object opens, makes, moves, writes or removes belongs to a
+        # path the script made from words written out, never to one a search of the folders
+        # handed it, whether it is called on the spot or handed on under another name.
+        if isinstance(n, ast.Attribute) and path_method(n) and not (known(n.value) or root_of(n.value) in roots):
+            return False
+        if not isinstance(n, ast.Call):
+            continue
+        f = n.func
+        if isinstance(f, ast.Name) and f.id == "open":
+            if not n.args or not known(n.args[0]) or any(k.arg in ("file", None) for k in n.keywords):
+                return False
+        elif isinstance(f, ast.Attribute) and f.attr == "open":
+            if not all(known(a) for a in n.args):
+                return False
+        elif file_call(n) or (isinstance(f, ast.Attribute) and f.attr in SCRIPT_PATH_MAKERS + SCRIPT_PATH_MOVERS and path_method(f)):
+            if not (all(known(a) for a in n.args) and all(known(k.value) for k in n.keywords)):
+                return False
+    return True
 
 def longer_string(inside):
     """Whether the inside of a string is more than one word: with the space around it and one
@@ -1440,32 +1579,47 @@ def script_text(script):
         if in_bytes:
             column = len(lines[row - 1].encode("utf-8")[:column].decode("utf-8", "replace"))
         return line_at[row - 1] + column
-    parsed = []
-    for node in ast.walk(ast.parse(script)):
+    parsed, from_names = [], []
+    tree = ast.parse(script)
+    # Imports come first: one after any other line could bring in a file that line wrote.
+    lead = 0
+    while lead < len(tree.body) and isinstance(tree.body[lead], (ast.Import, ast.ImportFrom)):
+        lead += 1
+    leading = tree.body[:lead]
+    for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             modules = [a.name for a in node.names]
         elif isinstance(node, ast.ImportFrom):
             modules = [node.module if node.module and not node.level else ""]
+            if modules[0].split(".")[0] in SCRIPT_FILE_MODULES:
+                from_names += [a.name for a in node.names]
         else:
             if isinstance(node, ast.Constant) and isinstance(node.value, (str, bytes)):
                 parsed.append((at(node.lineno, node.col_offset, True), at(node.end_lineno, node.end_col_offset, True)))
             continue
-        if any(m.split(".")[0] not in SCRIPT_MODULES for m in modules):
+        if any(m.split(".")[0] not in SCRIPT_MODULES for m in modules) or any(a.asname or a.name == "*" for a in node.names) \
+                or not any(node is first for first in leading):
             return []
-    # A string one of the readings below takes whole, whatever it holds.
-    whole = set()
+    if not script_places_known(tree, from_names):
+        return []
+    # A string one of the readings below takes whole, whatever it holds: by where it stands
+    # (whole, listed), or because a longer string itself holds such a call (inner).
+    whole, inner = set(), []
     for m in re.finditer(OPENED_PATH, script):
         whole.add((m.start(1) + 1, m.end(1) - 1))
+        inner.append(m.span())
     for pattern in (LINK_PAIR, LINK_TO):
         for m in pattern.finditer(script):
             whole.update((m.span(1), m.span(2)))
+            inner.append(m.span())
+    listed = set(m.end() for m in re.finditer(SHELL_LIST, script))
     # A string the script fills in is one token before Python 3.12, the code it holds included,
     # and several from 3.12 on. Either way every word of it is searched for the names above, its
     # own text too, so that one script is read the same by every Python this gate may run under.
     opens = [getattr(tokenize, n) for n in ("FSTRING_START", "TSTRING_START") if hasattr(tokenize, n)]
     closes = [getattr(tokenize, n) for n in ("FSTRING_END", "TSTRING_END") if hasattr(tokenize, n)]
     def names_one(text):
-        return any(SCRIPT_RUNS.match(w) or w == "compile" for w in re.findall(r"[A-Za-z_][A-Za-z0-9_]*", text))
+        return not text.isascii() or any(script_name_runs(w) or w == "compile" for w in re.findall(r"[A-Za-z_][A-Za-z0-9_]*", text))
     spans, filled, before = [], 0, ""
     for t in tokenize.generate_tokens(io.StringIO(script).readline):
         if t.type == tokenize.ERRORTOKEN:
@@ -1478,7 +1632,7 @@ def script_text(script):
             if names_one(t.string):
                 return []
         elif t.type == tokenize.NAME:
-            if SCRIPT_RUNS.match(t.string) or (t.string == "compile" and before != "."):
+            if script_name_runs(t.string) or (t.string == "compile" and before != "."):
                 return []
         elif t.type == tokenize.STRING:
             m = re.match(r"([A-Za-z]*)(\"\"\"|\x27\x27\x27|\"|\x27)", t.string)
@@ -1491,7 +1645,8 @@ def script_text(script):
             else:
                 a = at(*t.start) + len(m.group(0))
                 b = at(*t.end) - len(m.group(2))
-                if a < b and longer_string(script[a:b]) and (a, b) not in whole and any(s <= a and b <= e for s, e in parsed):
+                if a < b and longer_string(script[a:b]) and (a, b) not in whole and at(*t.start) not in listed \
+                        and not any(a <= s and e <= b for s, e in inner) and any(s <= a and b <= e for s, e in parsed):
                     spans.append((a, b))
         if t.type not in (tokenize.NL, tokenize.NEWLINE, tokenize.COMMENT, tokenize.INDENT, tokenize.DEDENT):
             before = t.string
@@ -1514,11 +1669,18 @@ def script_strings_as_text(cmd):
             return cmd
         parts.sort(key=lambda p: p["start"])
         last = parts[-1]
+        folder = cwd
         for p in parts[:-1]:
             words = _sw.shell_tokens(cmd[p["start"]:p["end"]])
             if len(words) != 2 or words[0] != "cd" or p["how"] not in ("&&", ";", "\n") or p["openers"] \
                     or re.search(r"[<>&|;()`$]", words[1]):
                 return cmd
+            if words[-1] == "-":
+                return cmd
+            folder = os.path.join(folder, os.path.expanduser(words[-1]))
+        # Run inside a payload folder, a script writes there under any bare name it opens.
+        if "payload" in os.path.realpath(folder).split(os.sep):
+            return cmd
         text = cmd[last["start"]:last["end"]]
         words = _sw.shell_tokens(text)
         if not words or not PYTHON_NAME.match(words[0]) or last["how"] not in ("\n", "end"):
@@ -1570,11 +1732,16 @@ def script_strings_as_text(cmd):
 #
 # "lines", "paths" and "strings" are read from the same segments in the loop below, so a row is
 # text for all three or for none of them. A table that says otherwise, or names a reading there
-# is none of, stops this reading before it judges anything, and a reading that stops refuses.
-READINGS = ("commands", "lines", "paths", "strings")
+# is none of, stops this reading before it judges anything, and a call this gate could not read
+# is refused as any such call is (refuse_unread).
+#
+# One more reading asks only whether a script writes at all ("writes"). The two rows signed
+# earlier are text for it, as they were. The script string row is not: a writing call named
+# inside a string still makes the script one that writes, so a path it names whole is judged.
+READINGS = ("commands", "lines", "paths", "strings", "writes")
 TEXT_KINDS = (
-    {"kind": "printed", "blank": printed_as_text, "text_for": ("commands", "lines", "paths", "strings")},
-    {"kind": "copied", "blank": copied_as_text, "text_for": ("lines", "paths", "strings")},
+    {"kind": "printed", "blank": printed_as_text, "text_for": ("commands", "lines", "paths", "strings", "writes")},
+    {"kind": "copied", "blank": copied_as_text, "text_for": ("lines", "paths", "strings", "writes")},
     {"kind": "script string", "blank": script_strings_as_text, "text_for": ("commands", "lines", "paths", "strings")},
 )
 for _row in TEXT_KINDS:
@@ -1671,7 +1838,7 @@ WRITE_CALLS += LINK_CALLS
 # destination below, as the arguments of ln itself are. Only after a call that runs a command,
 # never any quoted text starting with ln: a search of a payload file for those letters reads.
 LN_STRING = r"(?:system|popen|Popen|exec[a-z]*|spawn[A-Za-z]*|run|call|check_call|check_output|getoutput)\s*\(?\s*[\"\x27](ln\s[^\"\x27]*)[\"\x27]"
-WRITE_SCRIPT = any(re.search(p, as_read("paths")) for p in WRITE_CALLS)
+WRITE_SCRIPT = any(re.search(p, as_read("writes")) for p in WRITE_CALLS)
 # payload in any letter case: a volume that does not tell case apart opens the same folder.
 SCRIPT_PATH = r"[\"\x27]([^\"\x27\s]*(?i:payload)/[^\"\x27\s]*)[\"\x27]"
 # Any other quoted word holding a slash, or starting at the home folder: it may be a path.
@@ -1712,8 +1879,6 @@ IN_PAYLOAD = r"(?i)(?:^|/)payload(?:/|$)"
 QUOTE = r"(\\?(?:\"\"\"|\x27\x27\x27|[\"\x27]))"
 RUN_NAME = (r"(?<![A-Za-z0-9_])(?:system|popen|Popen|exec[A-Za-z]*|spawn[A-Za-z]*|run|call|check_call"
             r"|check_output|getoutput|getstatusoutput|shell_exec|passthru|proc_open|do\s+shell\s+script)")
-# A shell named as the first word of a list, with its -c: the word after is its command string.
-SHELL_LIST = r"[\"\x27](?:[^\"\x27\s]*/)?(?:ba|z|da|k)?sh[\"\x27]\s*,\s*\[?\s*[\"\x27]-[a-z]*c[\"\x27]\s*,\s*"
 # A string of up to STRING_CHARS characters, so that a quote that never closes costs each call that
 # opens one a bounded search, never the rest of a long command. In the string, a backslash is only
 # ever read together with the character after it, and anything else alone: were a backslash also
