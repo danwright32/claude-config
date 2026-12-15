@@ -327,6 +327,8 @@ export type Opts = {
   session?: string | null
   /** A move or link of the sleep record that fails for a reason other than the file being gone. */
   mvFails?: string
+  /** A move into a path holding `path` fails with `error`, every other move going through. */
+  mvFailsTo?: { path: string; error: string }
   lnFails?: string
   notifyFails?: boolean
   /** The night's notes file cannot be appended to (#841): the shell's own words. */
@@ -757,6 +759,7 @@ export const world = (on: On, o: Opts = {}) => {
       const [from, to] = ops as [string, string]
       if (!(from in w.files)) return fail(1, `mv: rename ${from} to ${to}: No such file or directory`)
       if (o.mvFails) return fail(1, `mv: rename ${from} to ${to}: ${o.mvFails}`)
+      if (o.mvFailsTo && to.includes(o.mvFailsTo.path)) return fail(1, `mv: rename ${from} to ${to}: ${o.mvFailsTo.error}`)
       if (o.replacedBeforeMove && from.endsWith('/current.json')) {
         w.files[from] = o.replacedBeforeMove
         o.replacedBeforeMove = undefined

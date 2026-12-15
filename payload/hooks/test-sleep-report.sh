@@ -258,12 +258,16 @@ for f in bq:
     if got != f["faults"]:
         print("MISMATCH bedtime_question_faults: %s (expected %s, got %s)" % (f["name"], json.dumps(f["faults"]), json.dumps(got)))
 for f in ol:
-    got = m.open_line_kind(f["words"])
+    got = m.open_line_kind(f["words"], f.get("item"))
     if got != f["kind"]:
         print("MISMATCH open_line_kind: %s (expected %s, got %s)" % (f["name"], f["kind"], got))
 ' "$PY" "$(qfix_json NOT_A_QUESTION_FIXTURES)" "$(qfix_json DISTINCT_FIXTURES)" "$(qfix_json BEDTIME_QUESTION_FIXTURES)" "$(qfix_json OPEN_LINE_FIXTURES)" 2>&1)"
 check_eq "#3056 the shared question cases read as JSON, every one" "cases $(grep -c '"name": ' "$QFIX")" "$(printf '%s\n' "$qfix_out" | grep '^cases ')"
-check_eq "#5177 the shared Open questions line cases are among them, and not an empty set" "line cases $(sed -n '/^export const OPEN_LINE_FIXTURES = /,/^]/p' "$QFIX" | grep -c '"name": ')" "$(printf '%s\n' "$qfix_out" | grep '^line cases ')"
+check_eq "#5177 the shared Open questions line cases are among them, every one" "line cases $(sed -n '/^export const OPEN_LINE_FIXTURES = /,/^]/p' "$QFIX" | grep -c '"name": ')" "$(printf '%s\n' "$qfix_out" | grep '^line cases ')"
+# Counted on its own: a set read as empty gives 0 on both sides of the row above, which then passes.
+line_cases="$(printf '%s\n' "$qfix_out" | sed -n 's/^line cases //p')"
+if [[ "$line_cases" =~ ^[0-9]+$ && "$line_cases" -gt 0 ]]; then pass=$((pass + 1)); else
+  fail=$((fail + 1)); echo "FAIL: #5177 the shared Open questions line cases are not an empty set (read ${line_cases:-none})"; fi
 check_eq "#3056 the report decides every shared question case as the pickers do" "" "$(printf '%s\n' "$qfix_out" | grep -v -E '^(line )?cases ')"
 
 # Two renders out of order, made to happen every time (#909): the first note's render reads the

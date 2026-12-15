@@ -138,14 +138,18 @@ export const BEDTIME_QUESTION_FIXTURES = [
 ]
 
 // What an open item of an issue's Open questions section is (#5177): a line that records a decision
-// already made (it opens "Decided by" or "Decided:", any bold mark first), None written as an item,
-// a question (a question mark ends one of its sentences), or else a statement, which asks nothing.
-// /sleep checks a decision off and asks only a question (lineKind in hooks/bedtime.ts), and the
-// filing gate refuses a new issue's statement or decision (open_line_kind in
-// payload/hooks/lib/sleep-report.py, which payload/hooks/issue_field_gate.py asks). The first two
-// lines are the ones asked before bed on 2026-12-14, in the words claude-config#5177 quotes them
-// by, its elisions kept; the next two are the open questions of claude-config#5177 and
-// claude-config#4757 as filed; the rest are invented to mark the rule's edges.
+// already made (a sentence of it opens "Decided by" or "Decided:", any bold mark or bracket first),
+// a line saying there are no open questions (it opens None, N/A or No open questions and asks
+// nothing), a question (a question mark ends one of its sentences), or else a statement, which asks
+// nothing. /sleep checks a decision off and asks only a question (lineKind in hooks/bedtime.ts),
+// and the filing gate refuses a new issue's statement or decision (open_line_kind in
+// payload/hooks/lib/sleep-report.py, which payload/hooks/issue_field_gate.py asks). `words` is the
+// item without the choices and the recommendation it names; `item`, where a case gives it, is the
+// whole line, which a decision is looked for in. The first two lines are the ones asked before bed
+// on 2026-12-14, in the words claude-config#5177 quotes them by, its elisions kept; the next two
+// are the open questions of claude-config#5177 and claude-config#4757 as filed; the three named
+// "as a session wrote it" are lines read from sessions' transcripts under an Open questions
+// heading, shortened; the rest are invented to mark the rule's edges.
 export const OPEN_LINE_FIXTURES = [
   { "name": "the incident: a line recording a decision Dan had made, asked as if open", "words": "Decided by Dan on 2026-12-14 (offer ..., the bigger version): yes, a weekly check is built in this issue", "kind": "decision" },
   { "name": "the incident: a line stating that a cause is not known, asked as a question", "words": "Where X comes from ... is not established.", "kind": "statement" },
@@ -166,5 +170,27 @@ export const OPEN_LINE_FIXTURES = [
   { "name": "None written as an item means none", "words": "None", "kind": "none" },
   { "name": "None with a period, in any case", "words": "none.", "kind": "none" },
   { "name": "the word none opening a sentence is a statement", "words": "None of the three caps is measured.", "kind": "statement" },
-  { "name": "no words at all ask nothing", "words": "", "kind": "statement" }
+  { "name": "no words at all ask nothing", "words": "", "kind": "statement" },
+  { "name": "a decision written after its question on the same line is a decision", "words": "Keep the old flag? Decided by Dan on 2026-12-14: yes", "kind": "decision" },
+  { "name": "a decision with the bold marks around the one word", "words": "**Decided**: yes, a weekly check is built.", "kind": "decision" },
+  { "name": "a decision in parentheses before the question it settled", "words": "(Decided by Dan 2026-12-14) Keep the old flag?", "kind": "decision" },
+  { "name": "a decision written after a whole question's recommendation is found in the whole line", "words": "Keep the old flag?", "item": "Keep the old flag? (choices: Keep it on / Turn it off) Recommended: Keep it on, since nothing reads the new one. Decided by Dan 2026-12-14: Keep it on.", "kind": "decision" },
+  { "name": "decided by inside a later sentence opens no decision", "words": "Which cap should the guard use? The old one was decided by the review.", "kind": "question" },
+  { "name": "a choice and a recommendation that open Decided by are no decision", "words": "Who picks the flag's default?", "item": "Who picks the flag's default? (choices: Decided by Dan each time / Decided by the team once) Recommended: Decided by Dan each time, since it changes weekly.", "kind": "question" },
+  { "name": "as a session wrote it: None with the phase it is none for", "words": "None for this phase.", "kind": "none" },
+  { "name": "None yet", "words": "None yet.", "kind": "none" },
+  { "name": "None for now, with no period", "words": "None for now", "kind": "none" },
+  { "name": "None in bold", "words": "**None**", "kind": "none" },
+  { "name": "None as code", "words": "`None`", "kind": "none" },
+  { "name": "None with its reason after a colon", "words": "None: the fix has one way to go.", "kind": "none" },
+  { "name": "N/A", "words": "N/A", "kind": "none" },
+  { "name": "No open questions, as a sentence", "words": "No open questions.", "kind": "none" },
+  { "name": "a line opening None that goes on to ask is a question", "words": "None yet. Should one be added before the merge?", "kind": "question" },
+  { "name": "as a session wrote it: a line opening No that states something is a statement", "words": "No batch holding a close has ever run on this Mac, so what its result carries is not measured.", "kind": "statement" },
+  { "name": "as a session wrote it: a line opening Nothing that states something is a statement", "words": "Nothing visible changes: this only runs the test suite.", "kind": "statement" },
+  { "name": "a question in italics ends in its question mark", "words": "_Keep the old flag?_", "kind": "question" },
+  { "name": "a question whose mark is followed by a colon and its context", "words": "Keep the old flag?: two reports read it", "kind": "question" },
+  { "name": "a question whose mark is followed by a comma", "words": "Keep the old flag?, or drop it", "kind": "question" },
+  { "name": "a quoted question closed by a period", "words": "Should the label read \"Hold the merge?\".", "kind": "question" },
+  { "name": "a question mark before a query's first name, an underscore, ends no sentence", "words": "The run is at https://example.test/runs?_page=2 and it is green.", "kind": "statement" }
 ]

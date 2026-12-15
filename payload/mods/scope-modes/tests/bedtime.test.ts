@@ -168,12 +168,10 @@ describe('the dialog', () => {
     expect(GO_TO_SLEEP).toBe('Go to sleep, no more questions')
   })
 
-  test('the last question drops skip, which there does what going to sleep does, and has room for a third choice (#1771)', () => {
-    const one: OpenQuestion = { repo: 'o/r', text: 'Which?', issues: [3], options: ['A', 'B', 'C', 'D'], at: 1 }
+  test('the last question drops skip, which there does what going to sleep does (#1771)', () => {
+    const one: OpenQuestion = { repo: 'o/r', text: 'Which?', issues: [3], options: ['A', 'B', 'C'], at: 1 }
     expect(askOptions(one, true)).toEqual(['A', 'B', 'C', GO_TO_SLEEP])
     expect(askOptions({ ...one, options: ['Yes', 'No'] }, true)).toEqual(['Yes', 'No', GO_TO_SLEEP])
-    // One with no choices keeps skip: the dialog shows two at least, and pads fewer with Yes and No.
-    expect(askOptions({ ...one, options: [] }, true)).toEqual([SKIP_QUESTION, GO_TO_SLEEP])
   })
 
   // #1792: until then a question asked before the last kept two answers beside skip, so a third
@@ -189,21 +187,34 @@ describe('the dialog', () => {
     const one: OpenQuestion = { repo: 'o/r', text: 'Which?', issues: [3], options: ['A', 'B'], at: 1 }
     expect(askOptions(one)).toEqual(['A', 'B', SKIP_QUESTION, GO_TO_SLEEP])
     expect(askOptions(one, true)).toEqual(['A', 'B', GO_TO_SLEEP])
-    expect(askOptions({ ...one, options: ['A'] })).toEqual(['A', SKIP_QUESTION, GO_TO_SLEEP])
     expect(askText(one)).toBe(`o/r#3: Which?\n${OLD_SHAPE_LINE}`)
   })
 
   test('a question whose only choices are skip and go to sleep has no answer of its own, so it is never asked (#5177)', () => {
     const one: OpenQuestion = { repo: 'o/r', text: 'Keep the old flag?', issues: [3], options: [SKIP_QUESTION, GO_TO_SLEEP], at: 1 }
-    expect(askOptions(one)).toEqual([SKIP_QUESTION, GO_TO_SLEEP])
-    expect(askOptions(one, true)).toEqual([SKIP_QUESTION, GO_TO_SLEEP])
     expect(refusedWhy(one)).toBe('not asked before bed, since it has fewer than two answers to pick from')
+    expect(refusedWhy({ ...one, options: ['Keep it on', SKIP_QUESTION] })).toBe('not asked before bed, since it has fewer than two answers to pick from')
   })
 
-  test('a question with more choices than fit names the rest in its text, to be typed (#1792)', () => {
+  // #1792 named the answers past the third in the question's text, to be typed. No answer is typed
+  // (#5177), and the dialog has no fourth place for one, so such a question waits for the morning.
+  test('a question with more answers than the dialog can offer to pick is never asked with some to type: it is left for the morning saying so (#5177)', () => {
     const one: OpenQuestion = { repo: 'o/r', text: 'Which?', issues: [3], options: ['A', 'B', 'C', 'D', 'E'], at: 1 }
-    expect(askOptions(one)).toEqual(['A', 'B', 'C', GO_TO_SLEEP])
-    expect(askText(one)).toBe(`o/r#3: Which? (Or type one of: D / E)\n${OLD_SHAPE_LINE}`)
+    expect(refusedWhy(one)).toBe('not asked before bed, since it has 5 answers to pick from and the dialog can offer 3')
+    expect(refusedWhy({ ...one, options: ['A', 'B', 'C', 'D'] })).toBe('not asked before bed, since it has 4 answers to pick from and the dialog can offer 3')
+    // Skip and go to sleep are not answers of its own, so three beside them is three.
+    expect(refusedWhy({ ...one, options: ['A', 'B', 'C', SKIP_QUESTION, GO_TO_SLEEP] })).toBeNull()
+    expect(refusedWhy({ ...one, text: 'Which.', inSection: [3] })).toBe('not asked before bed, since no sentence of it ends in a question mark and it has 5 answers to pick from and the dialog can offer 3')
+    expect(askText(one)).toBe(`o/r#3: Which?\n${OLD_SHAPE_LINE}`)
+  })
+
+  test('every answer of a question that is asked is offered to pick, and its text names none to type (#5177)', () => {
+    for (const options of [['A', 'B'], ['A', 'B', 'C']]) {
+      const one: OpenQuestion = { repo: 'o/r', text: 'Which?', issues: [3], options, at: 1 }
+      expect(refusedWhy(one)).toBeNull()
+      for (const last of [false, true]) expect(askOptions(one, last).filter(o => o !== SKIP_QUESTION && o !== GO_TO_SLEEP)).toEqual(options)
+      expect(askText(one)).not.toContain('type')
+    }
   })
 })
 
@@ -224,10 +235,10 @@ describe('a bedtime question carries its recommended answer, and one that is no 
   test('the recommended answer is listed first, labeled (Recommended), with its reason under the question', () => {
     expect(askOptions(advised)).toEqual(['Keep it, so old reports still open (Recommended)', 'Drop it and convert old reports', SKIP_QUESTION, GO_TO_SLEEP])
     expect(askText(advised)).toBe('o/r#12: Keep the old export flag?\nRecommended: Keep it, so old reports still open. Why: Nothing reads the new format yet.')
-    // Past the three answers the dialog shows, the rest are named to be typed, the recommended one still first.
-    const many = { ...advised, options: ['Answer number one', 'Answer number two', 'Answer number three', 'Keep it, so old reports still open'] }
-    expect(askOptions(many)).toEqual(['Keep it, so old reports still open (Recommended)', 'Answer number one', 'Answer number two', GO_TO_SLEEP])
-    expect(askText(many)).toBe('o/r#12: Keep the old export flag? (Or type one of: Answer number three)\nRecommended: Keep it, so old reports still open. Why: Nothing reads the new format yet.')
+    // Among three it is first as well, and a fourth answer leaves the question for the morning (#5177).
+    const three = { ...advised, options: ['Answer number one', 'Answer number two', 'Keep it, so old reports still open'] }
+    expect(askOptions(three)).toEqual(['Keep it, so old reports still open (Recommended)', 'Answer number one', 'Answer number two', GO_TO_SLEEP])
+    expect(refusedWhy({ ...three, options: [...three.options, 'Answer number three'] })).toBe('not asked before bed, since it has 4 answers to pick from and the dialog can offer 3')
   })
 
   test('the answer picked under its label is the answer itself, as posted on the issue', () => {
@@ -393,7 +404,7 @@ describe('a bedtime question carries its recommended answer, and one that is no 
 describe('what an Open questions line is, before any of it is asked (#5177)', () => {
   test('every shared case is the kind the filing gate reads it as: a decision, a statement, a question or None', () => {
     expect(OPEN_LINE_FIXTURES.length).toBeGreaterThan(0)
-    for (const f of OPEN_LINE_FIXTURES) expect({ name: f.name, kind: lineKind(f.words) }).toEqual({ name: f.name, kind: f.kind })
+    for (const f of OPEN_LINE_FIXTURES) expect({ name: f.name, kind: lineKind(f.words, f.item ?? f.words) }).toEqual({ name: f.name, kind: f.kind })
   })
 
   test('the night summary names each line checked off without asking, and why', () => {
@@ -450,7 +461,6 @@ describe('the decision posted on the issue (L249)', () => {
     expect(decisionsIn('comments')).toEqual([])
     expect(decisionsIn([null, 'text', { body: 7, authorAssociation: 'OWNER' }])).toEqual([])
   })
-
 
   test('dated in ET, the question quoted, and the answer as Dan gave it', () => {
     expect(decisionComment('Keep the old flag?\nOr drop it?', 'Drop it', '2026-10-07')).toBe(

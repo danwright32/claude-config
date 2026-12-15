@@ -321,9 +321,10 @@ def read_notes(path):
 # cases, BEDTIME_QUESTION_FIXTURES in mods/scope-modes/tests/night-question-fixtures.ts, run by
 # test-sleep-report.sh and the mod's own suite, so change both or neither.
 
-# A question mark ending a sentence: past any quote, bracket, bold or code mark closing around it,
-# then a space or the end. One inside a web address ends nothing.
-QUESTION_END = re.compile("\\?[\"'\u201d\u2019)\\]*`]*(?:\\s|$)")
+# A question mark ending a sentence: past any quote, bracket, bold, italic or code mark closing
+# around it and one mark of punctuation after those ("Keep it?: two reports read it"), then a space
+# or the end. One inside a web address ends nothing.
+QUESTION_END = re.compile("\\?[\"'\u201d\u2019)\\]*_~`]*[:,.;!]?(?:\\s|$)")
 
 
 def plain_answer(o):
@@ -394,24 +395,32 @@ def fault_said(fault, note):
 
 # ---- what an Open questions line is (#5177) ----
 # An open item of an issue's Open questions section is read for what it is before /sleep asks any:
-# a decision already made, None written as an item, a question, or else a statement. /sleep checks
-# a decision off and asks only a question (lineKind in mods/scope-modes/hooks/bedtime.ts), and the
-# filing gate refuses a new issue's decision or statement (issue_field_gate.py, which asks here).
-# The two are held to one set of cases, OPEN_LINE_FIXTURES in
-# mods/scope-modes/tests/night-question-fixtures.ts, run by test-sleep-report.sh and the mod's own
-# suite, so change both or neither.
+# a line saying there are none, a decision already made, a question, or else a statement. /sleep
+# passes over the first, checks a decision off and asks only a question (lineKind in
+# mods/scope-modes/hooks/bedtime.ts), and the filing gate refuses a new issue's decision or
+# statement (issue_field_gate.py, which asks here). The two are held to one set of cases,
+# OPEN_LINE_FIXTURES in mods/scope-modes/tests/night-question-fixtures.ts, run by
+# test-sleep-report.sh and the mod's own suite, so change both or neither.
 
-# A decision opens "Decided by" or "Decided:", past any bold or code mark, whatever follows.
-DECIDED_LINE = re.compile(r"^[*_~`]*decided(?:\s+by\b|\s*:)", re.I)
-NONE_ITEM = re.compile(r"^none\.?$", re.I)
+# A decision has a sentence that opens "Decided by" or "Decided:", past any bold or code mark or
+# opening bracket: the line's first, or one after the question it settled. The words inside a
+# sentence ("It was decided by the review") open none.
+DECIDED_LINE = re.compile("(?:^|[?.!][\"'\u201d\u2019)\\]*_~`]*\\s)[*_~`(\\[]*decided[*_~`]*(?:\\s+by\\b|\\s*:)", re.I | re.A)
+# A line saying there are no open questions opens None, N/A or No open questions, past the same
+# marks, and asks nothing. "None of the three caps is measured." states something, and so does any
+# other line that only opens No or Nothing.
+NONE_OPENS = re.compile(r"^[*_~`(\[]*(?:none(?!\s+of\b)|n/a|no\s+(?:open\s+)?questions)(?![\w-])", re.I | re.A)
 
 
-def open_line_kind(words):
-    """What an open item's words are: "decision", "none", "question" or "statement"."""
+def open_line_kind(words, item=None):
+    """What an open item is: "none", "decision", "question" or "statement". `words` is the item
+    without the choices and the recommendation it names; `item` is the whole line, which a decision
+    is looked for in, since one may be written after the recommendation."""
     w = " ".join(words.split()) if isinstance(words, str) else ""
-    if NONE_ITEM.match(w):
+    whole = " ".join(item.split()) if isinstance(item, str) else w
+    if NONE_OPENS.match(w) and not QUESTION_END.search(w):
         return "none"
-    if DECIDED_LINE.match(w):
+    if DECIDED_LINE.search(whole):
         return "decision"
     return "question" if QUESTION_END.search(w) else "statement"
 

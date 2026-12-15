@@ -96,6 +96,113 @@ test("a goal issue's line with no answers to pick, or not worded as a question, 
   expect(w.comments.map(c => c.body.split('\n').pop())).toEqual(['Answer: Keep it as it is', 'Answer: Yes'])
 })
 
+test('a line saying there are no open questions, however it is worded, asks nothing and leaves nothing, and its issue stays in tonight (#5177)', withDeps, async ($, on) => {
+  const { w, clock } = world(on, {
+    files: { [LISTS_PATH]: LISTED },
+    githubRepos: { default: ['o/r'] },
+    // "None for this phase." is how sessions have written it; the other three mark the rule's reach.
+    issueBodies: { 7: sectionBody('- [ ] None for this phase.'), 8: sectionBody('- None yet.'), 9: sectionBody('- **None**'), 10: sectionBody('- N/A') },
+    goals: { s1: 'Close #7, #8, #9 and #10' },
+  })
+  await start($ as never, clock)
+  const r = await command($ as never, 'sleep')
+  expect(w.askedFull).toEqual([])
+  expect(morningQuestions(w)).toEqual([])
+  expect(w.edits).toEqual([])
+  expect(w.files[UNANSWERED] ?? '').toBe('')
+  expect((r as { text: string }).text).not.toContain('Left for the morning')
+})
+
+test('a question in italics, or with its context after a colon, is a question still: it is asked with its answers, not left as a statement (#5177)', withDeps, async ($, on) => {
+  const { w, clock } = world(on, {
+    files: { [LISTS_PATH]: LISTED },
+    githubRepos: { default: ['o/r'] },
+    issueBodies: { 7: sectionBody('- [ ] _Keep the cache warm?_ (choices: Keep it warm / Let it go cold)', '- [ ] Trim the log?: it is 2 GB now (choices: Trim it by age / Leave it whole)') },
+    issueAnswers: { 'o/r#7: _Keep the cache warm?_': 'Keep it warm', 'o/r#7: Trim the log?: it is 2 GB now': 'Leave it whole' },
+  })
+  await start($ as never, clock)
+  await command($ as never, 'sleep')
+  expect(w.asked).toEqual(['o/r#7: _Keep the cache warm?_', 'o/r#7: Trim the log?: it is 2 GB now'])
+  expect(morningQuestions(w)).toEqual([])
+  expect(w.comments.map(c => c.body.split('\n').pop())).toEqual(['Answer: Keep it warm', 'Answer: Leave it whole'])
+  expect(w.files[UNANSWERED] ?? '').toBe('')
+})
+
+test('a question naming more answers than the dialog can offer to pick is not asked with some to type: it is left for the morning saying so, its issue out of tonight (#5177)', withDeps, async ($, on) => {
+  const { w, clock } = world(on, {
+    files: { [LISTS_PATH]: LISTED },
+    githubRepos: { default: ['o/r'] },
+    issueBodies: {
+      7: sectionBody('- [ ] Which cap should the guard use? (choices: The cap of 5 / The cap of 10 / The cap of 20 / No cap at all) Recommended: The cap of 10, since it fits the weekly job.'),
+      8: sectionBody('- [ ] Which band color? (choices: A deep blue band / A dark gray band / A plain white band)'),
+    },
+    goals: { s1: 'Close #7 and #8' },
+    issueAnswers: { 'o/r#8: Which band color?': 'A dark gray band' },
+  })
+  await start($ as never, clock)
+  const r = await command($ as never, 'sleep')
+  // Three answers are all offered to pick; the question with four is not shown at all.
+  expect(w.askedFull).toEqual([`o/r#8: Which band color?\n${OLD_SHAPE_LINE}`])
+  expect(w.askedOptions).toEqual([['A deep blue band', 'A dark gray band', 'A plain white band', GO_TO_SLEEP]])
+  const why = 'not asked before bed, since it has 4 answers to pick from and the dialog can offer 3'
+  expect(morningQuestions(w).map(n => [n.issue, n.text, (n.options as string[]).length, n.why])).toEqual([[7, 'Which cap should the guard use?', 4, why]])
+  expect(w.files[UNANSWERED]).toBe('o/r#7\n')
+  expect((r as { text: string }).text).toContain(`o/r#7, "Which cap should the guard use?" (${why})`)
+  expect(w.comments.map(c => [c.issue, c.body.split('\n').pop()])).toEqual([['8', 'Answer: A dark gray band']])
+})
+
+test('a line whose decision is written after its question is not asked again: it is checked off as it is written, and so is a whole question with the decision after its recommendation (#5177)', withDeps, async ($, on) => {
+  const AFTER = 'Keep the old flag? Decided by Dan on 2026-12-14: yes'
+  const WHOLE = 'Rewrite the old lines in place? (choices: Rewrite them in place / Leave them as they are) Recommended: Leave them as they are, since a rewrite changes records. Decided by Dan 2026-12-14: Leave them as they are.'
+  const { w, clock } = world(on, {
+    files: { [LISTS_PATH]: LISTED },
+    githubRepos: { default: ['o/r'] },
+    issueBodies: { 7: sectionBody(`- [ ] ${AFTER}`, `- [ ] ${WHOLE}`) },
+  })
+  await start($ as never, clock)
+  const r = await command($ as never, 'sleep')
+  expect(w.askedFull).toEqual([])
+  expect(w.edits[w.edits.length - 1]?.body.split('\n').slice(4, 6)).toEqual([`- [x] ${AFTER}`, `- [x] ${WHOLE}`])
+  // Each is named by its whole line, so the summary shows the decision it was checked off for.
+  expect((r as { text: string }).text).toContain(`Checked off without asking, since each records a decision already made: o/r#7, "${AFTER}"; o/r#7, "${WHOLE}".`)
+  expect(w.comments).toEqual([])
+  expect(morningQuestions(w)).toEqual([])
+  expect(w.files[UNANSWERED] ?? '').toBe('')
+})
+
+test("a settled line's answered record already on disk is the round's own of the answer it posted, and is left as it is (#5177)", withDeps, async ($, on) => {
+  // An earlier round here posted the answer and kept its record, and could not check the line off.
+  const kept = `${SLEEP}/answered/${answerKey('o/r', 7, 'Which copy goes on the card?')}.json`
+  const OWN = `${JSON.stringify({ repo: 'o/r', issue: 7, text: 'Which copy goes on the card?', answer: 'Keep the short copy', at: T0 - 24 * 60 * MIN })}\n`
+  const { w, clock } = world(on, {
+    files: { [LISTS_PATH]: LISTED, [kept]: OWN },
+    githubRepos: { default: ['o/r'] },
+    issueBodies: { 7: sectionBody('- [ ] Which copy goes on the card? (choices: Use the long copy / Keep the short copy)') },
+    issueComments: { 7: [{ body: decisionComment('Which copy goes on the card?', 'Keep the short copy', '2026-12-14'), authorAssociation: 'OWNER' }] },
+  })
+  await start($ as never, clock)
+  await command($ as never, 'sleep')
+  expect(w.askedFull).toEqual([])
+  expect(w.edits[0]?.body.split('\n')[4]).toBe('- [x] Which copy goes on the card? (answered 2026-12-14 ET: Keep the short copy)')
+  expect(w.files[kept]).toBe(OWN)
+})
+
+test('a settled line whose answered record cannot be kept is still not asked and still checked off, and the summary says an earlier note of it may still be left for the morning (#5177)', withDeps, async ($, on) => {
+  const { w, clock } = world(on, {
+    files: { [LISTS_PATH]: LISTED },
+    githubRepos: { default: ['o/r'] },
+    issueBodies: { 7: sectionBody(`- [ ] ${DECIDED}`) },
+    mvFailsTo: { path: '/answered/', error: 'Read-only file system' },
+  })
+  await start($ as never, clock)
+  const r = await command($ as never, 'sleep')
+  expect(w.askedFull).toEqual([])
+  expect(w.edits[0]?.body.split('\n')[4]).toBe(`- [x] ${DECIDED}`)
+  expect(`${SLEEP}/answered/${answerKey('o/r', 7, DECIDED)}.json` in w.files).toBe(false)
+  expect((r as { text: string }).text).toMatch(/o\/r#7's Open questions line "Decided by Dan on 2026-12-14 [^"]*" is settled, but the record that it is could not be kept \(mv: rename \S+ to \S+: Read-only file system\), so a note of it from an earlier night may still be left for the morning\./)
+  expect(w.files[UNANSWERED] ?? '').toBe('')
+})
+
 test("a goal issue's line that records a decision is not asked: it is checked off as it is written, the night summary and the morning report say so, and its issue stays in tonight (#5177)", withDeps, async ($, on) => {
   const { w, clock } = world(on, {
     files: {

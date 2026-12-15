@@ -73,6 +73,7 @@ import {
   groupQuestions,
   heldGuardsSaid,
   type HeldIssueState,
+  lineBeyond,
   lineKind,
   orderQuestions,
   priorityRank,
@@ -1128,8 +1129,8 @@ const openQuestions = async ($: EngineInterface, dir: string, repos: string[], g
     // checked off by.
     for (const item of section.open) {
       const q = sectionQuestion(g.repo, g.issue, item)
-      const kind = lineKind(q.text)
-      // None written as an item asks nothing and records nothing.
+      const kind = lineKind(q.text, item)
+      // A line saying there are no open questions asks nothing and records nothing.
       if (kind === 'none') continue
       // An item that records a decision already made, or whose answer a decision comment on the
       // issue already holds (another Mac's round posts one, and keeps its record there), is never
@@ -1141,7 +1142,8 @@ const openQuestions = async ($: EngineInterface, dir: string, repos: string[], g
         continue
       }
       const off = await checkOff($, g.repo, g.issue, q.text, decision ? decision.answer : null, decision?.date)
-      settled.push({ repo: g.repo, issue: g.issue, text: q.text, how: decision ? 'answered' : 'decided', ...(decision ? { answer: decision.answer, date: decision.date } : {}), ...(off ? { failed: off } : {}) })
+      const line = decision ? undefined : lineBeyond(q.text, item)
+      settled.push({ repo: g.repo, issue: g.issue, text: q.text, ...(line ? { line } : {}), how: decision ? 'answered' : 'decided', ...(decision ? { answer: decision.answer, date: decision.date } : {}), ...(off ? { failed: off } : {}) })
       // Kept as answered, so the same words an earlier night left and noted are passed over below
       // and by the morning's pickers, checked off or not: the line is settled either way. A record
       // already there is the round's own of the answer it posted, and is left as it is.
@@ -1258,8 +1260,9 @@ const askIssues = async ($: EngineInterface, dir: string, repos: string[], round
     leftSaid.push(`${issues.map(issue => `${q.repo}#${issue}`).join(' and ')}, "${q.text}" (${why})`)
   }
   // One with no answers, no question or a broken recommendation is never put to Dan (#4734), an
-  // issue's Open questions line with fewer than two answers or no question included (#5177); it is
-  // left for the morning saying what it lacks, its issues out of tonight like any unanswered.
+  // issue's Open questions line with fewer than two answers or no question included, and so is one
+  // with more answers than the dialog can offer to pick (#5177); it is left for the morning saying
+  // why, its issues out of tonight like any unanswered.
   const refused = new Map(ordered.map(q => [q, refusedWhy(q)]))
   for (const [at, listed] of ordered.entries()) {
     let q = listed
@@ -1279,8 +1282,8 @@ const askIssues = async ($: EngineInterface, dir: string, repos: string[], round
     const still = await unansweredIssues($, dir, q)
     if (!still.length) continue
     if (still.length < q.issues.length) q = { ...q, issues: still, ...(q.inSection ? { inSection: q.inSection.filter(n => still.includes(n)) } : {}) }
-    // The last question offers no skip when it has answers (#1771): nothing follows it. Nor does
-    // one with three answers or more, so none is hidden (#1792). Last is judged by the answered
+    // The last question offers no skip (#1771): nothing follows it. Nor does one with three
+    // answers, so none is hidden (#1792). Last is judged by the answered
     // records as read now, since a later question answered meanwhile is not asked (#5176).
     // An answer picked under its (Recommended) label is posted as the answer itself (#4734).
     let last = true

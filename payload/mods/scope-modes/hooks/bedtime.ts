@@ -15,8 +15,9 @@
 // off there when answered (`inSection`). Not every open item is asked (#5177): one that records a
 // decision already made is checked off as it is written, one whose answer a decision comment on the
 // issue already holds is checked off with that answer (decisionsIn reads the comment this mod
-// posts, the one marker a comment carries), and one that asks nothing or names fewer than two
-// answers is left for the morning, never asked as a free answer (lineKind, refusedWhy). A
+// posts, the one marker a comment carries), one that says there are none is passed over, and one
+// that asks nothing, or names fewer than two answers or more than the dialog can offer to pick, is
+// left for the morning, never asked with an answer to type (lineKind, refusedWhy). A
 // question stays open until an answer to it has been posted on its issue, which is recorded beside
 // the notes (answerKey), so it is asked again each night until then.
 //
@@ -74,7 +75,8 @@ export const answerChoices = (text: string, given: readonly string[]): string[] 
 // the choices and the recommended answer it names (sectionQuestion), or with Yes and No, whatever
 // it lacks of a recommendation, since the filing gate holds only a new issue's question to the
 // writer's rule (hooks/issue_field_gate.py) and an older or edited line may not meet it. What it
-// must have, as every question shown must (#5177): a question, and two answers to pick at least.
+// must have, as every question shown must (#5177): a question, and answers to pick, two at least
+// and no more than the dialog has places for.
 
 /** The label the dialog gives the recommended answer. */
 export const RECOMMENDED = ' (Recommended)'
@@ -107,9 +109,10 @@ export type QuestionFault =
   | 'no-reason'
   | 'reason-not-one-line'
 
-// A question mark ending a sentence: past any quote, bracket, bold or code mark closing around it,
-// then a space or the end. One inside a web address ends nothing.
-const QUESTION_END = /\?["'”’)\]*`]*(?:\s|$)/
+// A question mark ending a sentence: past any quote, bracket, bold, italic or code mark closing
+// around it and one mark of punctuation after those ("Keep it?: two reports read it"), then a space
+// or the end. One inside a web address ends nothing.
+const QUESTION_END = /\?["'”’)\]*_~`]*[:,.;!]?(?:\s|$)/
 
 /** Every fault a question has, by the fields a note writes, in the order the shared cases list them. */
 export const questionFaults = (n: { text?: unknown; options?: unknown; recommended?: unknown; reason?: unknown; preference?: unknown }): QuestionFault[] => {
@@ -167,6 +170,10 @@ const faultsOf = (q: OpenQuestion): QuestionFault[] => {
  */
 export const refusedWhy = (q: OpenQuestion): string | null => {
   const faults = faultsOf(q).map(f => FAULT_SAID[f])
+  // The dialog has a place for three answers beside going to sleep. A question with more would
+  // need the rest typed, and no answer is typed (#5177), so it waits for the morning too.
+  const own = answersOf(q).length
+  if (own > ANSWERS_SHOWN) faults.push(`it has ${own} answers to pick from and the dialog can offer ${ANSWERS_SHOWN}`)
   if (!faults.length) return null
   return `not asked before bed, since ${faults.length === 1 ? faults[0] : `${faults.slice(0, -1).join(', ')} and ${faults[faults.length - 1]}`}`
 }
@@ -326,7 +333,7 @@ export const orderQuestions = (qs: OpenQuestion[], rank: (repo: string, issue: n
 }
 
 // The question's own answers, each once, leaving out skip and go to sleep, the recommended one first
-// (#4734), and how many of them the dialog shows: every place but going to sleep's (#1792).
+// (#4734), and how many of them the dialog has a place for: every place but going to sleep's (#1792).
 const answersOf = (q: OpenQuestion) => {
   const answers = [...new Set(q.options.map(plainAnswer))].filter(o => o && !leavesUnanswered(o))
   const recommended = recommendedOf(q)
@@ -352,14 +359,11 @@ const recommendationLine = (q: OpenQuestion) => {
 }
 
 /**
- * The question as the dialog shows it: its issues first, so Dan knows what it is about; any answers
- * past the ones the dialog shows named after it, to be typed (#1792), so none is hidden; and under
- * it, the line saying what it recommends and why (#4734).
+ * The question as the dialog shows it: its issues first, so Dan knows what it is about, and under
+ * it the line saying what it recommends and why (#4734). It names no answer to type (#5177): every
+ * answer of a question that is asked is one of the dialog's choices (refusedWhy, askOptions).
  */
-export const askText = (q: OpenQuestion) => {
-  const more = answersOf(q).slice(ANSWERS_SHOWN)
-  return `${q.repo}#${q.issues.join(' and #')}: ${q.text}${more.length ? ` (Or type one of: ${more.join(' / ')})` : ''}\n${recommendationLine(q)}`
-}
+export const askText = (q: OpenQuestion) => `${q.repo}#${q.issues.join(' and #')}: ${q.text}\n${recommendationLine(q)}`
 
 /** The answer Dan picked as the question's own words: the recommended one without its label. */
 export const answerPicked = (q: OpenQuestion, picked: string) => {
@@ -368,18 +372,16 @@ export const answerPicked = (q: OpenQuestion, picked: string) => {
 }
 
 /**
- * The question's answers first, then skip and go to sleep; anything else Dan types. A question with
- * three answers or more shows three and no skip (#1792): until then it kept skip and showed two, so
- * a third choice was hidden on every question but the last, and nothing said so; a question's
- * choices are what it asks, while skip only puts it off, which going to sleep also does. On the
- * `last` question skip is left off too (#1771), since there nothing follows and it does what going
- * to sleep does; unless the question has no answers, as the dialog shows two choices at least and
- * pads fewer with Yes and No, which would post as his decision.
+ * The dialog's choices for a question refusedWhy passes, which has two answers or three: every one
+ * of them, then skip and go to sleep. A question with three shows them and no skip (#1792): until
+ * then it kept skip and showed two, so a third choice was hidden on every question but the last,
+ * and nothing said so; a question's choices are what it asks, while skip only puts it off, which
+ * going to sleep also does. On the `last` question skip is left off too (#1771), since there
+ * nothing follows and it does what going to sleep does.
  */
 export const askOptions = (q: OpenQuestion, last = false) => {
   const answers = labelsOf(q)
-  if (answers.length >= ANSWERS_SHOWN) return [...answers.slice(0, ANSWERS_SHOWN), GO_TO_SLEEP]
-  return [...answers, ...(last && answers.length ? [] : [SKIP_QUESTION]), GO_TO_SLEEP]
+  return [...answers, ...(last || answers.length >= ANSWERS_SHOWN ? [] : [SKIP_QUESTION]), GO_TO_SLEEP]
 }
 
 /**
@@ -442,44 +444,60 @@ export const decisionsIn = (comments: unknown): Decision[] => {
 
 // ---- What an Open questions line is (#5177) ----
 // A section holds lines that are no questions: one recording a decision already made, one stating
-// something. Asked as written, either invites an answer to nothing, which is then posted as Dan's
-// decision. So each open item is read for what it is before any is asked. The filing gate reads a
-// new issue's items by the same rule (open_line_kind in hooks/lib/sleep-report.py) and refuses a
-// decision or a statement; the two are held to one set of cases, OPEN_LINE_FIXTURES in
-// tests/night-question-fixtures.ts, so change both or neither.
+// something, one saying there are none. Asked as written, each invites an answer to nothing, which
+// is then posted as Dan's decision. So each open item is read for what it is before any is asked.
+// The filing gate reads a new issue's items by the same rule (open_line_kind in
+// hooks/lib/sleep-report.py) and refuses a decision or a statement; the two are held to one set of
+// cases, OPEN_LINE_FIXTURES in tests/night-question-fixtures.ts, so change both or neither.
 
 /**
- * What an open item is: `decision`, a line recording one already made, which is checked off and
- * never asked; `none`, None written as an item; `question`, a line one of whose sentences ends in a
- * question mark; else `statement`, which asks nothing.
+ * What an open item is: `none`, a line saying there are no open questions; `decision`, a line
+ * recording one already made, which is checked off and never asked; `question`, a line one of whose
+ * sentences ends in a question mark; else `statement`, which asks nothing.
  */
 export type LineKind = 'decision' | 'none' | 'question' | 'statement'
 
-// A decision opens "Decided by" or "Decided:", past any bold or code mark. It is one whatever
-// follows, a quoted question included: asking it again invites a second answer to a settled thing.
-const DECIDED = /^[*_~`]*decided(?:\s+by\b|\s*:)/i
-const NONE_ITEM = /^none\.?$/i
+// A decision has a sentence that opens "Decided by" or "Decided:", past any bold or code mark or
+// opening bracket: the line's first, or one after the question it settled ("Keep the old flag?
+// Decided by Dan on 2026-12-14: yes"). It is a decision whatever else the line holds, a question
+// included: asking it again invites a second answer to a settled thing. The words inside a
+// sentence ("It was decided by the review") open none.
+const DECIDED = /(?:^|[?.!]["'”’)\]*_~`]*\s)[*_~`([]*decided[*_~`]*(?:\s+by\b|\s*:)/i
+// A line saying there are no open questions opens None, N/A or No open questions, past the same
+// marks, and asks nothing: "None.", "None yet.", "None for this phase.", "None: the fix has one
+// way to go.". "None of the three caps is measured." states something about the caps, and so does
+// any other line that only opens No or Nothing.
+const NONE_OPENS = /^[*_~`([]*(?:none(?!\s+of\b)|n\/a|no\s+(?:open\s+)?questions)(?![\w-])/i
 
-export const lineKind = (words: string): LineKind => {
+/**
+ * What an open item is, from its `words` (the item without the choices and the recommendation it
+ * names) and the whole `item`, which a decision is looked for in, since one may be written after
+ * the recommendation.
+ */
+export const lineKind = (words: string, item: string = words): LineKind => {
   const w = sameText(words)
-  if (NONE_ITEM.test(w)) return 'none'
-  if (DECIDED.test(w)) return 'decision'
+  if (NONE_OPENS.test(w) && !QUESTION_END.test(w)) return 'none'
+  if (DECIDED.test(sameText(item))) return 'decision'
   return QUESTION_END.test(w) ? 'question' : 'statement'
 }
 
 /**
  * An open item settled without asking: one recording a decision (`decided`), or one whose answer a
  * decision comment on its issue holds (`answered`, with that answer and the comment's date). `failed`
- * is why it could not be checked off in its issue's section, when it could not.
+ * is why it could not be checked off in its issue's section, when it could not. `text` is the
+ * item's words, which it is checked off and recorded by; `line` is the whole item where that says
+ * more, so a decision written after the choices is shown with the line it was checked off for.
  */
-export type Settled = { repo: string; issue: number; text: string; how: 'decided' | 'answered'; answer?: string; date?: string; failed?: string }
+export type Settled = { repo: string; issue: number; text: string; line?: string; how: 'decided' | 'answered'; answer?: string; date?: string; failed?: string }
+/** A settled item's `line`: the whole item, spacing collapsed, where it says more than its words. */
+export const lineBeyond = (words: string, item: string): string | undefined => (sameText(item) === sameText(words) ? undefined : sameText(item))
 
 /**
  * The night summary's sentences about the lines settled without asking: which were checked off and
  * why, the decided ones first, and each that could not be, which is still not asked.
  */
 export const settledSaid = (settled: readonly Settled[]): string[] => {
-  const named = (s: Settled) => `${s.repo}#${s.issue}, "${s.text}"${s.how === 'answered' ? ` (answered ${s.date}: ${s.answer})` : ''}`
+  const named = (s: Settled) => `${s.repo}#${s.issue}, "${s.line ?? s.text}"${s.how === 'answered' ? ` (answered ${s.date}: ${s.answer})` : ''}`
   const why = (how: Settled['how'], many: boolean) =>
     how === 'decided' ? `${many ? 'each records' : 'it records'} a decision already made` : `your answer${many ? ' to each' : ''} is already on its issue`
   const out: string[] = []

@@ -585,6 +585,48 @@ omits "#5177 and the whole question beside it is not named" "Rename the parser?"
 - [ ] $STATED")"
 allows "#5177 None written as an item is none, not a statement" "$(qcreate '- None')"
 allows "#5177 with a box and a period too" "$(qcreate '- [ ] None.')"
+# A line saying there are no open questions is none however it is worded. "None for this phase." is
+# how sessions have written it; a statement that only opens None of, or No, is a statement still.
+allows "#5177 None with what it is none for is none" "$(qcreate '- [ ] None for this phase.')"
+allows "#5177 None yet" "$(qcreate '- None yet.')"
+allows "#5177 None in bold" "$(qcreate '- **None**')"
+allows "#5177 N/A" "$(qcreate '- N/A')"
+allows "#5177 None with its reason after a colon" "$(qcreate '- None: the fix has one way to go.')"
+allows "#5177 No open questions, as a sentence" "$(qcreate '- No open questions.')"
+denies "#5177 a statement that opens None of is a statement still" "$(qcreate '- [ ] None of the three caps is measured.')"
+denies "#5177 and so is one that opens No" "$(qcreate '- [ ] No batch holding a close has ever run on this Mac, so what its result carries is not measured.')"
+# A decision is one wherever its sentence stands on the line: after the question it settled, or
+# after a whole question's recommendation.
+QW='(choices: Keep it on / Turn it off) Recommended: Keep it on, since nothing reads the new one.'
+denies "#5177 a decision written after its question is a decision" "$(qcreate '- [ ] Keep the old flag? Decided by Dan on 2026-12-14: yes')"
+says "#5177 and is told so" "it records a decision already made, which is no open question" "$(qcreate '- [ ] Keep the old flag? Decided by Dan on 2026-12-14: yes')"
+omits "#5177 not asked for the choices of a question" "(choices: <an answer> / <another answer>)" "$(qcreate '- [ ] Keep the old flag? Decided by Dan on 2026-12-14: yes')"
+denies "#5177 a whole question with the decision after its recommendation is a decision" "$(qcreate "- [ ] Keep the old flag? $QW Decided by Dan 2026-12-14: Keep it on.")"
+says "#5177 and is told so too" "it records a decision already made, which is no open question" "$(qcreate "- [ ] Keep the old flag? $QW Decided by Dan 2026-12-14: Keep it on.")"
+allows "#5177 a question whose choices open Decided by is a question" "$(qcreate '- [ ] Who picks the default? (choices: Decided by Dan each time / Decided by the team once) Recommended: Decided by Dan each time, since it changes weekly.')"
+# A question mark closed by an italic mark, or followed by a colon and the question's context,
+# still ends its sentence.
+allows "#5177 a question in italics is a question" "$(qcreate "- [ ] _Keep the old flag?_ $QW")"
+allows "#5177 and so is one whose context follows a colon" "$(qcreate "- [ ] Keep the old flag?: two reports read it $QW")"
+denies "#5177 an italic question still needs its choices" "$(qcreate '- [ ] _Keep the old flag?_')"
+says "#5177 and is asked for them, as a question" "(choices: <an answer> / <another answer>)" "$(qcreate '- [ ] _Keep the old flag?_')"
+omits "#5177 never told it asks nothing" "it states something and asks nothing" "$(qcreate '- [ ] _Keep the old flag?_')"
+# /sleep reads every bullet as an item of its own, whatever its indent, and only an item's own
+# line. A refusal that comes of either says so, or it reads as a rule against a sub bullet of context.
+denies "#5177 a bullet indented under a question is an item of its own, and a statement" "$(qcreate "- [ ] $WHOLE
+  - Context: two branches still import it.")"
+says "#5177 and the refusal says it is read as an item of its own" "it is indented under another item, and /sleep reads every bullet as an item of its own" "$(qcreate "- [ ] $WHOLE
+  - Context: two branches still import it.")"
+says "#5177 and where its words can go" "put its words on the line of the item above it" "$(qcreate "- [ ] $WHOLE
+  - Context: two branches still import it.")"
+omits "#5177 a statement at the section's own indent is not called indented" "indented under another item" "$(qcreate "- [ ] $STATED")"
+allows "#5177 a whole question indented under another is asked as its own, so it passes" "$(qcreate "- [ ] $WHOLE
+  - [ ] Keep the old flag? $QW")"
+denies "#5177 a question on the line under its item's own line is not read" "$(qcreate "- [ ] The export flag is read by two reports.
+  Keep the old flag? $QW")"
+says "#5177 and the refusal says only the item's own line is read" "/sleep reads only an item's own line, and this one goes on under it" "$(qcreate "- [ ] The export flag is read by two reports.
+  Keep the old flag? $QW")"
+omits "#5177 a statement of one line is not told so" "goes on under it" "$(qcreate "- [ ] $STATED")"
 allows "#5177 a decision already checked off is no open item" "$(qcreate "- [x] $DECIDED")"
 allows "#5177 the refusal has the section's own visible override" "SKIP_OPEN_QUESTIONS_CHECK=1 $(qcreate "- [ ] $STATED")"
 allows "#5177 a statement in an edit of an issue's body is never judged" "gh issue edit 5 --body \"b
