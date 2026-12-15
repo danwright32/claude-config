@@ -61,7 +61,7 @@ approve	<the action, as written in step 2>
 
 Write each line with a fixed format and the values as arguments, so a `%` in a label is kept as
 written (`printf 'item\t%s\t%s\t%s\n' owner/repo 12 'edge error retry'`), and pipe them into
-`bash ~/.claude/skills/goal-draft/goal-draft.sh`. An item given twice is written once. The script reads each item live from GitHub,
+`bash ~/.claude/skills/goal-draft/goal-draft.sh`. An item given twice the same way is written once; given twice with different words, it is refused. The script reads each item live from GitHub,
 leaves out a closed issue, a closed or merged pull request and a closed milestone (naming each on
 stderr), writes the line, refuses one past the 4,000 characters a `/goal` condition may hold, and
 copies it to the clipboard.

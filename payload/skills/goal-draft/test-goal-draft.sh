@@ -103,8 +103,9 @@ check "gh's own stderr on a good read is not read as the state" \
   "$([[ "$out" == *"#12 (kept)"*$'\nexit=0' ]] && echo ok || echo "got: $out / $(cat "$T/err")")"
 
 # An item given twice is written once.
-out="$(run $'item\to/app\t12\tkept\nitem\to/app\t12\tkept again\n')"
-check "an item given twice is written once" "$([[ "$out" == *"#12 (kept)."* && "$out" != *"kept again"* ]] && echo ok || echo "got: $out")"
+out="$(run $'item\to/app\t12\tkept\nitem\to/app\t12\tkept\n')"
+check "an item given twice the same way is written once" \
+  "$([[ "$out" == "/goal Finish o/app #12 (kept). Each is merged"*$'\nexit=0' ]] && echo ok || echo "got: $out")"
 
 # Failures are loud and copy nothing.
 out="$(run $'item\to/app\t99\tunknown\n')"
@@ -116,6 +117,15 @@ check "a board where every item is finished copies nothing and says so" \
 out="$(run $'item\to/app\t16\tlocked one\n')"
 check "a state that is neither open nor closed stops the draft" \
   "$([[ "$out" == "exit=4" && ! -f "$T/clip" ]] && grep -q 'o/app#16' "$T/err" && echo ok || echo "got: $out / $(cat "$T/err")")"
+
+# Two copies of one item that disagree are refused, so a finish line on either is never lost.
+out="$(run $'item\to/app\t12\tkept\nitem\to/app\t12\tkept\tPR left open for me\n')"
+check "an item given twice with different words is refused, naming it" \
+  "$([[ "$out" == "exit=64" && ! -f "$T/clip" ]] && grep -q 'o/app#12' "$T/err" && echo ok || echo "got: $out / $(cat "$T/err")")"
+
+# A carriage return at a line's end never reaches the goal.
+out="$(run $'item\to/app\t12\tkept\r\n')"
+check "a carriage return at a line's end is dropped" "$([[ "$out" == *"#12 (kept)."*$'\nexit=0' && "$out" != *$'\r'* ]] && echo ok || echo "got: $out")"
 
 # The cap is the 4,000 characters a /goal condition may hold: exactly 4000 goes, 4001 does not.
 base="$(run $'item\to/app\t12\tx\n')"
