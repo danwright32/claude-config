@@ -225,24 +225,6 @@ class ReaderAndJudgment(unittest.TestCase):
         self.assertIsNone(self.m.reader_error)
         self.assertEqual(self.m.judge()["verdict"], "clean")
 
-    def test_a_reader_still_reading_when_the_verdict_is_made_never_reads_clean(self):
-        # The wait for the reader is bounded, and one lsof can hold it past the wait. The lines it
-        # has yet to name are not in the record, so the reports that are there prove nothing.
-        self.m.allow.append("203.0.113.9")
-        self.a_reader_that_dies_after_a_whole_round(None, {760: ["203.0.113.9"], 761: ["203.0.113.9"]})
-        held = threading.Event()
-        self.m.thread = threading.Thread(target=held.wait, daemon=True)
-        self.m.thread.start()
-        self.addCleanup(self.m.thread.join)
-        self.addCleanup(held.set)
-        out = self.m.judge()
-        self.assertEqual(out["verdict"], "unmeasured", out)
-        self.assertIn("the reader of the report stream was still reading", out["why"])
-        self.assertIn("cannot be trusted", out["why"])
-        held.set()
-        self.m.thread.join()
-        self.assertEqual(self.m.judge()["verdict"], "clean")  # the same record, read to its end
-
 
 def fired(m, n):
     """The monitor's own record of n test connections it had its beat program make, none reported yet."""

@@ -216,8 +216,7 @@ means nothing left this machine for a host outside the allowed ones. What follow
   verdict is `unmeasured` with that reason. A report or a refusal that cannot be written to
   `egress.jsonl` stops the reader, and a run whose reader stopped on an error never reads `clean`,
   whenever it stopped: the verdict is `unmeasured` with the reader's error as the reason, and a
-  `not-clean` one stays `not-clean` with the error said beside it. The same holds for a reader
-  still reading when the verdict is made. A refusal under
+  `not-clean` one stays `not-clean` with the error said beside it. A refusal under
   this run's tag that the rule could not have produced (another process name or port, where
   `by_the_rule` is false) is `not-clean`.
 

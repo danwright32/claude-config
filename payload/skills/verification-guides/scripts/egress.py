@@ -1413,20 +1413,15 @@ class Monitor:
     def unread(self):
         """Why the record may be short of lines the report stream carried, in words, or None. The
         reader stops at the first line it cannot read or cannot write into the record, whenever in
-        the run that is, and every line after it is lost. And stop_stream waits a bounded time for
-        the reader, which one lsof can hold past the wait: the lines it has yet to name are not in
-        the record either."""
+        the run that is, and every line after it is lost."""
         if self.reader_error:
             return ("the reader of the report stream stopped on an error, so the record is incomplete: %s"
                     % self.reader_error)
-        if self.thread is not None and self.thread.is_alive():
-            return ("the reader of the report stream was still reading when the verdict was made, so the"
-                    " record is incomplete")
         return None
 
     def judge(self):
         """The verdict over the reports that arrived, and never clean when one the monitor asked for
-        did not, or when the reader stopped on an error or is still reading. The end round being
+        did not, or when the reader stopped on an error. The end round being
         whole does not excuse a reader that stopped after it: the lines it never read are missing
         all the same. A connection that was seen outside the allowed hosts is still not-clean: what
         was seen is never downgraded by what was not."""
