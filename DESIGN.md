@@ -5398,18 +5398,27 @@ lists. How it works is in README, "Pull requests a session left open". The decis
   after the others, and none can hold the slot.
 - **A stacked pull request merges only when the one under it would (#5106, #5207).** One based on
   another open pull request's branch is judged by the same rules applied to that pull request,
-  whoever opened it and however old it is, since the watcher waits for it to merge first. Stacked
-  means its base is the branch of an open pull request from this repository, never a fork's: a
-  fork's `main` would otherwise make every pull request on `main` stacked. The listing already
-  holds every open pull request, so a list asks GitHub nothing more; `check` and `offer` ask for
-  the base branch's pull requests, and one that cannot be read is a question for Dan, never a
-  merge. The question names the pull request it is stacked on and quotes the first sentence of a
-  held section of its description, a heading that starts with words such as `Held`, `Why this is
-  a draft` or `Before merging`, because Dan's pick is informed only when it says what a merge
-  waits on. Matching the heading's start keeps out headings like `What stays held`, which in this
-  repository describe a guard. Naming a second pull request means the close answer names the one
-  asked about, `Close pull request <n> unmerged`, since the scope modes mod records a close as his
-  only when the words he picked name exactly one.
+  however old it is, since the watcher waits for it to merge first. The sorter and the watcher
+  agree on what a stack is: a base that is not the repository's default branch, as GitHub names
+  it (so a release pull request from `main` stacks nothing on `main`), and the lowest numbered
+  open pull request of this repository from that branch, never a fork's. A base branch no open
+  pull request merges is a question, since the watcher stops on it. Dan's decision on 2026-12-15:
+  a base another account opened, a teammate's, is a question however green, and the watcher stops
+  on it rather than wait hours on someone else's merge. A base GitHub has not said conflicts or
+  not is asked again with the same patience as the row itself before the stack is called not
+  ready. The listing already holds every open pull request, so a list asks GitHub only for the
+  default branch; `check`, `offer` and `mine` ask for the base branch's pull requests too, and
+  anything about the base that cannot be read is a question for Dan, never a merge.
+- **The question says what a merge waits on (#5207).** It names what a pull request is stacked on
+  when its why does not already, and quotes the first sentence of a held section of its
+  description, a heading that starts with words such as `Held`, `Why this is a draft` or `Before
+  merging`; list items are sentences of their own. Matching the heading's start keeps out headings
+  like `What stays held`, which in this repository describe a guard. Dan's decision on 2026-12-15:
+  a held section makes no ready pull request a question; the quote shows only when it is asked
+  about for another reason. Those sentences can name other pull requests, so `offer` prints the
+  close answer, `Close pull request <n> unmerged`, for every row: the scope modes mod records a
+  close as his only when the words he picked name exactly one pull request, and it reads the
+  answer before the question. Its own suite holds that those words are recorded.
 - **The list is kept, and nothing acts on a kept row.** Measured on 2026-12-08, sorting cost 42 to 91 seconds for 52 pull
   requests, on every `/next-issue` run, while it read each one's changes; reading only issues and
   a second reading of the unanswered conflicts it was 59 seconds for 51. The daily count now keeps each repository's sorted list,

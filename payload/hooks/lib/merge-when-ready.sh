@@ -159,8 +159,9 @@
 #      confirmed (claude-config#2629, see resolve_merger), or a pull request based on a branch other
 #      than the default one that nothing will move onto it: no pull request for that branch, one
 #      closed without merging, or one merged while this stayed on its branch (claude-config#3118,
-#      see wait_for_base) or one open but a draft, conflicting with its base or with a check that did
-#      not pass (claude-config#5106), or a default branch GitHub did not name, or an approving review the base
+#      see wait_for_base) or one open but a draft, conflicting with its base, with a check that did
+#      not pass, opened by another account or by one GitHub did not name (claude-config#5106), or a
+#      default branch GitHub did not name, or an approving review the base
 #      branch's rules require that the account merging may not bypass, or whose bypass could not be
 #      read, or that is not all a bypass would skip (claude-config#3534, see bypass_judge), or that
 #      sleep mode does not allow a merge past in this repository tonight (see bypass_sleep), or that
@@ -2388,32 +2389,36 @@ move_stacked(){   # $1 = pull request number; 0 moved here, 2 already moved, 1 r
 # it, exit 1, naming the base pull request: no pull request for the base branch, one closed without
 # merging, or one merged while this pull request stayed on its branch for longer than GitHub's lag
 # (MWR_HEAD_LAG_SECONDS, the same allowance a head lagging its branch gets).
-# An open base pull request that cannot merge as it stands, a draft, one that conflicts with its
-# base or one with a check that did not pass, stops it at once, naming that pull request and what
-# holds it: waiting on it would only run out the time in line with nobody told why (claude-config#5106,
-# where a run waited 93 minutes on a base that conflicted). Checks still running and a conflict GitHub
-# has not worked out are waited for.
-base_pr=""; base_pr_state=""; base_pr_held=""; base_pr_title=""; stacked_since=""; stacked_merged_at=""; stacked_on=""
-# The pull request whose head is $base: an open one first, else a merged one, else a closed one,
-# wherever GitHub lists them. Sets base_pr and base_pr_state, both empty when there is none, and for
-# an open one base_pr_held (what keeps it from merging as it stands, empty when nothing does) and
-# base_pr_title. A check fails on the same endings the checks of this pull request do.
-BASE_PR_JQ='if type == "array" then
-  ((map(select(.state == "OPEN")) + map(select(.state == "MERGED")) + map(select(.state == "CLOSED")))[0] // {})
-  | ([(.statusCheckRollup // [])[] | select(((.conclusion // .state // "") | ascii_upcase) | IN("FAILURE", "ERROR", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE")) | (.name // .context // "?")] | unique) as $failed
+# An open base pull request that will not merge while this waits stops it at once, naming that pull
+# request and what holds it, since the wait would only run out the time in line (claude-config#5106):
+# a draft, one that conflicts with its base, one with a check that did not pass, or one another
+# account opened, which nothing here merges (Dan, 2026-12-15). Checks still running and a conflict
+# GitHub has not worked out are waited for. old-pull-requests.py sorts a stacked pull request by the
+# same rules, so the one it puts in the merge bucket is one this waits on.
+base_pr=""; base_pr_state=""; base_pr_held=""; base_pr_title=""; base_pr_author=""; stacked_since=""; stacked_merged_at=""; stacked_on=""
+# The one list of the endings a check fails on, for a check of this pull request and of its base.
+FAILED_ENDING_JQ='def failed_ending: ((.conclusion // .state // "") | ascii_upcase) | IN("FAILURE", "ERROR", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE");'
+# The pull request whose head is $base, never a fork's: the lowest numbered open one first, else a
+# merged one, else a closed one, wherever GitHub lists them. Sets base_pr and base_pr_state, both
+# empty when there is none, and for an open one base_pr_held (what keeps it from merging as it
+# stands, empty when nothing does), base_pr_title and base_pr_author (empty when GitHub did not name it).
+BASE_PR_JQ="$FAILED_ENDING_JQ"'if type == "array" then
+  map(select(.isCrossRepository != true)) as $own
+  | ((($own | map(select(.state == "OPEN")) | sort_by(.number)) + ($own | map(select(.state == "MERGED"))) + ($own | map(select(.state == "CLOSED"))))[0] // {})
+  | ([(.statusCheckRollup // [])[] | select(failed_ending) | (.name // .context // "?")] | unique) as $failed
   | (if .state != "OPEN" then ""
      elif .isDraft == true then "is a draft"
      elif .mergeable == "CONFLICTING" then "conflicts with its base"
      elif ($failed | length) == 1 then "has a check that did not pass (\($failed[0]))"
      elif ($failed | length) > 1 then "has checks that did not pass (\($failed | join(", ")))"
      else "" end) as $held
-  | "\(.number // "") \(.state // "")\n\($held)\n\((.title // "") | gsub("[\\n\\r\\t]"; " "))" else error("not a list") end'
+  | "\(.number // "") \(.state // "")\n\($held)\n\((.title // "") | gsub("[\\n\\r\\t]"; " "))\n\(.author.login // "")" else error("not a list") end'
 read_base_pr(){
   local out rc pick
-  base_pr=""; base_pr_state=""; base_pr_held=""; base_pr_title=""
-  out="$(gh_as pr list --repo "$slug" --head "$base" --state all --limit 20 --json number,state,title,isDraft,mergeable,statusCheckRollup 2>&1)"; rc=$?
+  base_pr=""; base_pr_state=""; base_pr_held=""; base_pr_title=""; base_pr_author=""
+  out="$(gh_as pr list --repo "$slug" --head "$base" --state all --limit 20 --json number,state,title,isDraft,mergeable,statusCheckRollup,author,isCrossRepository 2>&1)"; rc=$?
   if [ "$rc" -eq 0 ] && pick="$(printf '%s' "$out" | jq -r "$BASE_PR_JQ" 2>/dev/null)"; then
-    { IFS= read -r base_pr; IFS= read -r base_pr_held; IFS= read -r base_pr_title; } <<< "$pick"
+    { IFS= read -r base_pr; IFS= read -r base_pr_held; IFS= read -r base_pr_title; IFS= read -r base_pr_author; } <<< "$pick"
     base_pr_state="${base_pr#* }"; base_pr="${base_pr%% *}"
     return 0
   fi
@@ -2433,7 +2438,7 @@ leave_line_for_base(){
 }
 # Waits one look for the base, or stops. Always returns, for the caller to look again.
 wait_for_base(){
-  local t how rrc fix
+  local t how rrc fix opener
   now_get; t="$now_r"
   leave_line_for_base
   with_retries "the pull request for #$pr's base branch $base" read_base_pr; rrc=$?
@@ -2445,6 +2450,13 @@ wait_for_base(){
   case "$base_pr_state" in
     OPEN)
       stacked_merged_at=""
+      opener="$(printf '%s' "$view" | jq -r '.author.login // ""' 2>/dev/null)" || opener=""
+      if [ -z "$base_pr_author" ]; then
+        stop 1 "Stopped: #$pr is based on $base, not $repo_default, and who opened #$base_pr, the pull request for $base, could not be read, so whether anything here will merge it is not known. Nothing was merged; run the same command again, or $how"
+      fi
+      if [ "$base_pr_author" != "$opener" ]; then
+        stop 1 "Stopped: #$pr is based on $base, not $repo_default, and #$base_pr, the pull request for $base (\"$base_pr_title\"), was opened by $base_pr_author, not by ${opener:-the account that opened #$pr}, so nothing here merges it and this would wait on them. Nothing was merged; once #$base_pr has merged, run the same command again, or $how"
+      fi
       if [ -n "$base_pr_held" ]; then
         fix="mark #$base_pr ready for review once it is ready and run the same command again"
         case "$base_pr_held" in
@@ -2964,7 +2976,7 @@ first_judge(){
   [ -n "$want_first" ] && [ -z "$first_asked" ] || return 0
   first_asked=1
   if [ "$(printf '%s' "$view" | jq -r '.statusCheckRollup | type' 2>/dev/null)" != array ] \
-    || ! failing="$(printf '%s' "$view" | jq -r '[.statusCheckRollup[] | select(((.conclusion // .state // "") | ascii_upcase) | IN("FAILURE", "ERROR", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE")) | (.name // .context // "?")] | unique | join(", ")' 2>/dev/null)"; then
+    || ! failing="$(printf '%s' "$view" | jq -r "$FAILED_ENDING_JQ"' [.statusCheckRollup[] | select(failed_ending) | (.name // .context // "?")] | unique | join(", ")' 2>/dev/null)"; then
     say "--first was not honoured for #$pr: GitHub's answer did not list its checks, so whether they are failing cannot be read. It joins the line to merge in $slug at the back, like any other."
     return 0
   fi

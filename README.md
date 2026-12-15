@@ -742,9 +742,11 @@ of them: `skills/next-issue/old-pull-requests.py`.
   until it can.
 - **Picked up later.** `/next-issue` runs `old-pull-requests.py list` before it ranks issues. Each
   pull request of Dan's older than 2 days is sorted into **merge** (it is not a draft, has no
-  conflict with its base, every check on it is green, and when its base is another open pull
-  request's branch, that one would be in this bucket too), **ask** (anything short of that: a
-  draft, a conflict, a base pull request not ready to merge, named in the why (claude-config#5106), a check that did not pass or has not finished, no check reported at all, a
+  conflict with its base, every check on it is green, and when its base is not the default branch,
+  it is the branch of an open pull request the same account opened that would be in this bucket
+  too), **ask** (anything short of that: a draft, a conflict, a base pull request not ready to
+  merge, opened by another account (Dan, 2026-12-15) or missing, named in the why
+  (claude-config#5106), a check that did not pass or has not finished, no check reported at all, a
   review asked for or missing, a description that mentions Dan's sign off anywhere but on a line
   of its own recording it, `Dan's sign off: given on 2026-12-09`, or something that could not be
   read) or **ask about closing** (every issue it closes is closed). What a pull
@@ -757,12 +759,13 @@ of them: `skills/next-issue/old-pull-requests.py`.
   `--repo` rather than answer for the folder under another name. Every other row is a question to
   Dan, one pull request in each picker after the issue question, chosen by `old-pull-requests.py
   offer` as the one offered longest ago, so the issues always have their question and no pull
-  request holds the slot. The question also names the pull request one is stacked on, by number and
-  title, and quotes the first sentence of a section of its description saying why it is held, such
-  as `Held as a draft` (claude-config#5207): on 2026-12-15 Dan picked a merge for the third draft
-  of a stack held for a migration and two sign offs, which the question had not said. A pull
-  request is closed only on his pick of `Close it unmerged`, or `Close pull request <n> unmerged`
-  where the question names the one it is stacked on.
+  request holds the slot. The question also says what one is stacked on, by number and title, and
+  quotes the first sentence of a section of its description saying why it is held, such as `Held
+  as a draft` (claude-config#5207): on 2026-12-15 Dan picked a merge for the third draft of a stack
+  held for a migration and two sign offs, which the question had not said. A held section makes no
+  ready pull request a question (Dan, 2026-12-15). A pull request is closed only on his pick of
+  the close answer `offer` prints, `Close pull request <n> unmerged`, which names the one asked
+  about whatever other pull request the question names.
   Measured on this repository on 2026-12-08: 51 old, 7 in merge, 44 in ask (26 for a description
   that waits on his sign off, 9 for a check that did not pass, 8 for a conflict, 1 draft), 0 to
   ask about closing.
@@ -5264,8 +5267,10 @@ grows to three minutes between looks, as the wait on checks does, and is bounded
 the base pull request and saying to set the base by hand (`gh pr edit <pr> --base main`): a base
 branch with no pull request, one closed without merging, or one that merged while this pull request
 stayed on its branch past `MWR_HEAD_LAG_SECONDS`. So does an open base pull request that cannot merge
-as it stands, a draft, one that conflicts with its base or one with a check that did not pass, naming
-it by number and title and what holds it (claude-config#5106): on 2026-12-15 a run waited 93 minutes
+as it stands, a draft, one that conflicts with its base or one with a check that did not pass, and
+one another account opened, which nothing here merges (Dan, 2026-12-15), naming it by number and
+title and what holds it (claude-config#5106). A fork's pull request is never the base, and of two
+open ones from the branch the lowest numbered is, as `old-pull-requests.py` judges: on 2026-12-15 a run waited 93 minutes
 on a base that conflicted with main, saying only that it waited. Checks still running and a conflict
 GitHub has not worked out are still waited for.
 A pull request the others in line need merged first goes to the front with `--first`

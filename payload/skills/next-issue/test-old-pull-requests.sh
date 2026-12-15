@@ -476,7 +476,7 @@ print(" ".join(out))
 PY
 }
 same "settle: every read of mergeable in the helper goes through settle()" "" "$(mergeable_readers "$HELPER")"
-python3 -I -c 'import sys; s = open(sys.argv[1]).read(); d = "def bucket(pr, where=HERE, own=False, under=()):\n"; assert d in s; open(sys.argv[2], "w").write(s.replace(d, d + "    pr.get(\"mergeable\")\n"))' "$HELPER" "$SCRATCH/helper-copy.py"
+python3 -I -c 'import sys; s = open(sys.argv[1]).read(); d = "def bucket(pr, where=HERE, own=False, under=(), patience=NOW):\n"; assert d in s; open(sys.argv[2], "w").write(s.replace(d, d + "    pr.get(\"mergeable\")\n"))' "$HELPER" "$SCRATCH/helper-copy.py"
 has "settle: control, a second reader of mergeable is found" "bucket:" "$(mergeable_readers "$SCRATCH/helper-copy.py")"
 # And a pull request settle() never read is refused by the sorter, not sorted.
 unsettled="$(python3 -I -B - "$HELPER" <<'PY' 2>&1
@@ -898,13 +898,106 @@ run list --now "$NOW"
 has "stacked: an older kept list is still said" "OLD PR #21 [7 days, waiting] merge: " "$out"
 same "stacked: without reading GitHub for it" "repo view --json nameWithOwner" "$(calls)"
 
+# ==== 13b. what is and is not a stack, and what the question then says (#5106 review) ====
+# The default branch is never a stack, though an open pull request has it as its branch (a release
+# from main to production): merge-when-ready.sh waits only on a base that is not the default branch.
+reset
+prs prs.json \
+  '{"number":90,"title":"Release to production","headRefName":"main","baseRefName":"production","isDraft":true}' \
+  '{"number":91}' \
+  '{"number":92,"baseRefName":"fix/gone"}' \
+  '{"number":93,"baseRefName":null}'
+run list --now "$NOW"
+has "not stacked: a pull request on the default branch merges though another pull request is from it" "OLD PR #91 [7 days, waiting] merge: " "$out"
+has "not stacked: a base branch no open pull request merges is asked about, as the watcher stops on it" \
+  "OLD PR #92 [7 days, waiting] ask: it is based on the branch fix/gone, not on main, and no open pull request merges that branch" "$out"
+has "not stacked: a base GitHub did not name is never read as no stack" "OLD PR #93 [7 days, waiting] ask: whether it is stacked on another pull request could not be read" "$out"
+same "not stacked: the default branch is read once a listing" 1 "$(grep -c 'repo view --json defaultBranchRef' "$G/calls")"
+run check 91 --now "$NOW"
+same "not stacked: check passes one on the default branch" 0 "$code"
+lacks "not stacked: and asks nothing about the pull requests from the default branch" "--head main" "$(calls)"
+touch "$G/default.fail"
+run check 91 --now "$NOW"
+same "not stacked: a default branch that cannot be read is never a merge" 4 "$code"
+has "not stacked: saying so" "whether it is stacked on another pull request could not be read" "$out"
+printf 'trunk' > "$G/default.txt"; rm -f "$G/default.fail"
+run check 91 --now "$NOW"
+same "not stacked: the default branch is GitHub's, never assumed to be main" 4 "$code"
+has "not stacked: so main is then the branch of the pull request from it" 'it is stacked on pull request 90, "Release to production"' "$out"
+
+# A base whose conflict GitHub had not said on the first reading is read again as the row itself is,
+# before the stack is called not ready.
+reset
+prs prs.json '{"number":50,"title":"Base","headRefName":"fix/50-base","mergeable":"UNKNOWN"}' '{"number":51,"baseRefName":"fix/50-base"}'
+printf '[{"mergeable":"UNKNOWN"},{"mergeable":"MERGEABLE"}]\n' > "$G/replies-50.json"
+run check 51 --now "$NOW"
+same "base unsaid: check waits for GitHub to say, then merges" 0 "$code"
+has "base unsaid: having asked again" "pr view 50" "$(calls)"
+reset
+prs prs.json '{"number":50,"title":"Base","headRefName":"fix/50-base","mergeable":"UNKNOWN"}' '{"number":51,"baseRefName":"fix/50-base"}'
+printf '[{"mergeable":"MERGEABLE"}]\n' > "$G/replies-50.json"
+run list --now "$NOW"
+has "base unsaid: a list asks once more and sorts the stack on that" "OLD PR #51 [7 days, waiting] merge: " "$out"
+
+# Stacked on a pull request another account opened, however green: nothing here merges that one, so
+# it is a question for Dan, and the watcher stops rather than wait on someone else's merge (Dan, 2026-12-15).
+reset
+prs prs.json '{"number":60,"title":"Teammate base","headRefName":"fix/60-base","author":{"login":"teammate"}}' '{"number":61,"baseRefName":"fix/60-base"}'
+run list --now "$NOW"
+has "teammate base: a green stack on a teammate's pull request is asked about, naming it and who opened it" \
+  'OLD PR #61 [7 days, waiting] ask: it is stacked on pull request 60, "Teammate base", which teammate opened, not dan-a, so it merges only when they merge it' "$out"
+run check 61 --now "$NOW"
+same "teammate base: check refuses it" 4 "$code"
+
+# A base whose issues are all closed: its why speaks of that pull request by number, never as this one.
+reset
+prs prs.json '{"number":62,"title":"Done base","headRefName":"fix/2902-base"}' '{"number":63,"baseRefName":"fix/2902-base"}'
+issue 2902 CLOSED COMPLETED
+run list --now "$NOW"
+has "closing base: named by number in the stacked one's why" "without pull request 62" "$(row 63)"
+lacks "closing base: never as this pull request" "without this pull request" "$(row 63)"
+
+# Three deep with the bottom not ready: the why names each step down.
+reset
+prs prs.json '{"number":64,"title":"Bottom","headRefName":"fix/64","isDraft":true}' \
+  '{"number":65,"title":"Middle","headRefName":"fix/65","baseRefName":"fix/64"}' '{"number":66,"baseRefName":"fix/65"}'
+run list --now "$NOW"
+has "deep stack: the top is asked about through the middle to the bottom" \
+  'ask: it is stacked on pull request 65, "Middle", which is not ready to merge: it is stacked on pull request 64, "Bottom", which is not ready to merge: it is a draft' "$(row 66)"
+cp "$G/prs.json" "$G/prs-o_r.json"
+run mine --pr o/r#66
+has "deep stack: the end of turn check sorts it the same way" 'OPEN	o/r#66	ask	it is stacked on pull request 65' "$out"
+
+# The question says each fact once: with the stack as the why, no ASK STACKED line repeats it, and
+# every offer gives the close answer's words, naming the one asked about, as the scope modes mod reads them.
+reset
+prs prs.json '{"number":71,"title":"Trap","headRefName":"fix/71-base","mergeable":"CONFLICTING","createdAt":"2026-12-02T12:00:00Z"}' \
+  '{"number":72,"baseRefName":"fix/71-base","createdAt":"2026-11-30T12:00:00Z"}'
+run offer --now "$NOW"
+has "once: the stack is the why" 'ASK PR #72 [8 days, waiting] ask: it is stacked on pull request 71, "Trap"' "$out"
+lacks "once: and no ASK STACKED line repeats it" "ASK STACKED" "$out"
+has "close words: the offer gives the close answer, naming the pull request asked about" "ASK CLOSE Close pull request 72 unmerged" "$out"
+# The scope modes mod's own tests hold these words as recorded under a question naming other pull
+# requests (mods/scope-modes/tests/closedecision.test.ts), so the two cannot drift apart unseen.
+has "close words: the mod's tests record the same words" "answered(question, 'Close pull request 81 unmerged')" "$(cat "$DIR/../../mods/scope-modes/tests/closedecision.test.ts")"
+
+# A held section is quoted, and makes no ready pull request a question (Dan, 2026-12-15).
+reset
+prs prs.json "$(python3 -c 'import json,sys; print(json.dumps({"number":83,"body":sys.argv[1]}))' $'## Held as a draft\nWaits for the migration.')"
+run list --now "$NOW"
+has "held: a ready pull request with a held section still merges" "OLD PR #83 [7 days, waiting] merge: " "$out"
+same "held: bullets are sentences of their own" 'ASK HELD Its description says why it is held: "Apply migration 0042."' \
+  "$(heldtry $'## Held as a draft\n- Apply migration 0042\n- Two guard sign offs')"
+
 # ==== 8. the skill runs it, and merges only what check passes ====
 skill="$(cat "$SKILL")"
 has "skill: runs the helper before ranking" "python3 ~/.claude/skills/next-issue/old-pull-requests.py list" "$skill"
 has "skill: merges only through check, in the same command as the watcher" "old-pull-requests.py check <n> && bash ~/.claude/hooks/lib/merge-when-ready.sh <n>" "$skill"
 lacks "skill: no row is closed by a command" "old-pull-requests.py close" "$skill"
 has "skill: a pull request is closed only on Dan's pick" "Never close a pull request without his pick" "$skill"
-has "skill: the answer that closes is the one the scope modes mod records as his" "Close it unmerged" "$skill"
+has "skill: the answer that closes is the helper's ASK CLOSE words, which the scope modes mod records as his" "The \`ASK CLOSE\` line's words, \`Close pull request <n> unmerged\`, exactly" "$skill"
+lacks "skill: never the unnumbered close answer, which a question naming a second pull request leaves unrecorded" "\`Close it unmerged\`" "$skill"
+has "skill: a held section makes no ready pull request a question" "does not make a ready pull request an ask row" "$skill"
 has "skill: the question names the pull request as one" "pull request <n>" "$skill"
 has "skill: an ask row is a question to Dan, never merged without his answer" "Never merge an ask row without his answer" "$skill"
 has "skill: the merge rule is in Dan's words" "if it's ready to merge and all checks are green, it can merge" "$skill"
