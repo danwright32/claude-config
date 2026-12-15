@@ -3340,6 +3340,10 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: Judge a stored artifact by the rules it was written under: a new requirement fails every older one, and a restore gated on it refuses good data.
 
 ## Honest failure
+- **L928. A monitor that judges a lookback window against what the running code expects must not hold records made before that code went live to the new expectation; bound the judging at the deploy time, or a deploy that adds work pages as a failure for the whole window.**
+  (slate#6222, 2026-12-15)
+  NO CHECK: each monitor derives its own expectations, so no shared scanner can see which windows span a deploy
+  SHORT: A window monitor judging past records against the RUNNING code's expectations must bound them at its deploy time, or new work pages as missed.
 - **L908. A failure rate meant to detect a vendor outage counts each subject once, and counts the vendor's answer about a subject as an answer, never a failure.**
   (bidspoke#4874, 2026-12-09)
   NO CHECK: the unit an outage rate counts and which vendor replies are answers are design choices no scan can recognize
