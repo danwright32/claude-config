@@ -2272,7 +2272,7 @@ esac
 
 # The library that keeps the time, gone: an opening is refused naming it, never run unbounded.
 NO_BUDGET="$WORKDIR/hooks-no-budget"; mkdir -p "$NO_BUDGET"
-cp "$GATE" "$NO_BUDGET/"; cp -R "$DIR/lib" "$NO_BUDGET/lib"; rm -f "$NO_BUDGET/lib/gate-budget.sh"
+cp "$GATE" "$NO_BUDGET/"; cp -RL "$DIR/lib" "$NO_BUDGET/lib"; rm -f "$NO_BUDGET/lib/gate-budget.sh"
 reset_state; new_tx
 GATE_WHOLE="$GATE"; GATE="$NO_BUDGET/review-before-pr-gate.sh"
 fire "$REPO" "$CREATE"
@@ -2514,7 +2514,7 @@ check_eq "the scan names a call that nothing checks" "hook_context_json" "$(lib_
 # The nudge with lib/hook-notice.sh gone: the fallback says only the notice, so the nudge says it
 # did not run, and never drops its advice in silence.
 NOTICELESS="$WORKDIR/hooks-noticeless"; mkdir -p "$NOTICELESS"
-cp "$NUDGE" "$NOTICELESS/"; cp -R "$DIR/lib" "$NOTICELESS/lib"; rm -f "$NOTICELESS/lib/hook-notice.sh"
+cp "$NUDGE" "$NOTICELESS/"; cp -RL "$DIR/lib" "$NOTICELESS/lib"; rm -f "$NOTICELESS/lib/hook-notice.sh"
 NUDGE_WHOLE="$NUDGE"; NUDGE="$NOTICELESS/review-after-pr-nudge.sh"
 FAKE_GH_LIST="$OPEN_PR" nudge "$REPO" "$BRIEF"
 NUDGE="$NUDGE_WHOLE"
@@ -2526,7 +2526,7 @@ check_not "and no unknown command is run past" "command not found" "$err"
 # The gate with a push-scope.sh of another version, one without ps_runs_gh: the shared reading of
 # an opening runs through it, and without it every command reads as no opening.
 SHORT_LIB="$WORKDIR/hooks-short"; mkdir -p "$SHORT_LIB"
-cp "$GATE" "$SHORT_LIB/"; cp -R "$DIR/lib" "$SHORT_LIB/lib"
+cp "$GATE" "$SHORT_LIB/"; cp -RL "$DIR/lib" "$SHORT_LIB/lib"
 printf '\nunset -f ps_runs_gh\n' >> "$SHORT_LIB/lib/pr-opening.sh"
 reset_state; new_tx
 GATE_WHOLE="$GATE"; GATE="$SHORT_LIB/review-before-pr-gate.sh"
@@ -2694,7 +2694,7 @@ check_eq "and no lessons review was started for it" "0" "$(calls)"
 O config --unset "branch.feat/gadget.gh-merge-base"
 
 NOCHECK="$WORKDIR/hooks-nocheck"; mkdir -p "$NOCHECK"
-cp "$GATE" "$NOCHECK/"; cp -R "$DIR/lib" "$NOCHECK/lib"; rm -f "$NOCHECK/lib/pr-opening-check.sh"
+cp "$GATE" "$NOCHECK/"; cp -RL "$DIR/lib" "$NOCHECK/lib"; rm -f "$NOCHECK/lib/pr-opening-check.sh"
 reset_state; new_tx
 GATE_WHOLE="$GATE"; GATE="$NOCHECK/review-before-pr-gate.sh"
 fire "$OCR" "$OC_CREATE"

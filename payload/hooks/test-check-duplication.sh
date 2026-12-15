@@ -803,7 +803,7 @@ esac
 # The library that keeps the time, gone: a push is refused naming it, never run with no stop of its
 # own, and a command that pushes nothing passes as it always did.
 NO_BUDGET="$WORKDIR/hooks-no-budget"; mkdir -p "$NO_BUDGET"
-cp "$HOOK" "$NO_BUDGET/"; cp -R "$DIR/lib" "$NO_BUDGET/lib"; rm -f "$NO_BUDGET/lib/gate-budget.sh"
+cp "$HOOK" "$NO_BUDGET/"; cp -RL "$DIR/lib" "$NO_BUDGET/lib"; rm -f "$NO_BUDGET/lib/gate-budget.sh"
 W="$(mk_repo nobudget src/clean.ts 'export const clean = 1;' src/a.ts 'export const a = 2;')"
 HOOK_WHOLE="$HOOK"; HOOK="$NO_BUDGET/check-duplication.sh"
 run_hook "$W" "git push"
@@ -821,7 +821,7 @@ want_eq "#5147 in silence" "" "$HOOK_OUT$HOOK_ERR"
 # A copy of the library from before it called a function for a hook told to end: under it a run
 # ended by a signal would leave its folder behind with nothing said, so the push is refused.
 OLD_BUDGET="$WORKDIR/hooks-old-budget"; mkdir -p "$OLD_BUDGET"
-cp "$HOOK" "$OLD_BUDGET/"; cp -R "$DIR/lib" "$OLD_BUDGET/lib"
+cp "$HOOK" "$OLD_BUDGET/"; cp -RL "$DIR/lib" "$OLD_BUDGET/lib"
 grep -v '^GB_ON_SIGNAL=""$' "$DIR/lib/gate-budget.sh" > "$OLD_BUDGET/lib/gate-budget.sh"
 if cmp -s "$DIR/lib/gate-budget.sh" "$OLD_BUDGET/lib/gate-budget.sh"; then
   bad "#5147 the library empties the name of the function for a hook told to end, on a line of its own"
@@ -840,7 +840,7 @@ want_has "#5147 saying it is not the version the check reads with" "not the vers
 # refusal must not say it was not. Bash loses the code only in a race, so the library's copy here
 # takes that branch at every stop.
 LOST_CODE="$WORKDIR/hooks-lost-code"; mkdir -p "$LOST_CODE"
-cp "$HOOK" "$LOST_CODE/"; cp -R "$DIR/lib" "$LOST_CODE/lib"
+cp "$HOOK" "$LOST_CODE/"; cp -RL "$DIR/lib" "$LOST_CODE/lib"
 sed 's/if \[ "\$rc" -eq 137 \]; then/if false; then/' "$DIR/lib/gate-budget.sh" > "$LOST_CODE/lib/gate-budget.sh"
 if cmp -s "$DIR/lib/gate-budget.sh" "$LOST_CODE/lib/gate-budget.sh"; then
   bad "#5147 the library tells a run it killed from one whose exit code it lost, on a line this suite can find"

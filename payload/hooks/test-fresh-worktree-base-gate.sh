@@ -220,7 +220,7 @@ case "$OUT" in *"could not"*) check "hang says it could not check" ok ;; *) chec
 gate_without() { # gate_without <library> [folder]: a copy of the gate and its libraries, with that one gone
   local to="${2:-$WORK/without-$1}"
   mkdir -p "$to"
-  cp "$GATE" "$to/" && cp -R "$DIR/lib" "$to/lib" && rm -f "$to/lib/$1"
+  cp "$GATE" "$to/" && cp -RL "$DIR/lib" "$to/lib" && rm -f "$to/lib/$1"
 }
 gate_without bounded-run.sh
 gate_without whole-number.sh
