@@ -11796,7 +11796,8 @@ trap; a helper killed outright leaves a record that holds only while its orphane
 or until that time. A helper waiting on GitHub, or running its gates or lessons review, does not
 hold. A run holding the full suite slot is named on a line of its own and does not hold either,
 since whole runs already take turns in that slot. A record that cannot be read gives `HOLD`, saying
-what, with exit 2; otherwise the exit is 0. Nothing waits on it by itself: `run-all-tests.sh` and the
+what, with exit 2; any other `HOLD` exits 3, and `FREE` exits 0, so `mac-hold.sh && <run>` starts the
+run only on `FREE` (claude-config#5168). Nothing waits on it by itself: `run-all-tests.sh` and the
 push scanners do not read it.
 
 ### Measuring the section time budget's margin
