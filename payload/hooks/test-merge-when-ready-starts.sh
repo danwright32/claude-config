@@ -11,8 +11,9 @@
 # The counter is lib/merge-when-ready-harness.sh's mwr_starts (shells through
 # merge-when-ready-fixtures/count-starts.sh, programs through a shim for each program on the PATH).
 # Section 1 checks it against a script whose starts are known, so a ceiling below is never met by a
-# counter that has stopped counting. A ceiling is the count measured on 2026-12-14 with room for a
-# few more reads; a change that needs more raises it here, in the open, with the count it measured.
+# counter that has stopped counting. A ceiling is the count measured on 2026-12-15 and about a tenth
+# more, so a change that adds a few dozen starts to a path fails here; one that needs them raises the
+# ceiling here, in the open, with the count it measured.
 set -uo pipefail
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/suite-deadline.sh" || {
@@ -76,7 +77,7 @@ check_eq "and merges, once" "1" "$(count gh-calls '^pr merge 7 --repo acme/widge
 # Each path's count on main before #4519, then after it, as measured on 2026-12-14:
 #   a plain merge 594, 239; after an update 777, 351; one read asked again 633, 279; refused 421, 197.
 # Up to date, green and reviewed: merged at once (section 2 of test-merge-when-ready.sh).
-under "a plain merge" 290 "$got"
+under "a plain merge" 263 "$got"
 
 # Behind: updated, then the new head waited for and merged (section 3 of test-merge-when-ready.sh).
 fresh "$OLD" 4 "$GREEN"
@@ -86,7 +87,7 @@ printf '3\n0\n' > "$ST/review-answers"
 got="$(mwr_starts 7 --squash)"
 check_eq "the merge after an update merges" "0" "$(cat "$ST/starts-rc")"
 check "pinned to the updated head" "--match-head-commit $NEW" "$(grep 'pr merge' "$ST/gh-calls")"
-under "a merge after an update" 420 "$got"
+under "a merge after an update" 386 "$got"
 
 # A read GitHub fails to answer once, asked again, then merged (section 8 of
 # test-merge-when-ready.sh).
@@ -95,7 +96,7 @@ printf '%s\n' 'HTTP 502: Bad Gateway (https://api.github.com/graphql)' > "$ST/vi
 got="$(mwr_starts 7 --squash)"
 check_eq "a read asked again merges" "0" "$(cat "$ST/starts-rc")"
 check_eq "after one retry wait" "1" "$(count sleeps '^7$')"
-under "a merge with one read asked again" 330 "$got"
+under "a merge with one read asked again" 307 "$got"
 
 # A gate that refuses: stopped, nothing merged (section 5 of test-merge-when-ready.sh).
 fresh "$OLD" 0 "$GREEN"
@@ -104,7 +105,7 @@ got="$(mwr_starts 7 --squash)"
 check_eq "a refused merge stops" "1" "$(cat "$ST/starts-rc")"
 check "in the gate's words" "the checks are red" "$(cat "$ST/starts-out")"
 check_eq "with nothing merged" "0" "$(count gh-calls 'pr merge')"
-under "a merge a gate refuses" 240 "$got"
+under "a merge a gate refuses" 217 "$got"
 
 echo
 mwr_harness_result

@@ -13,8 +13,8 @@
 # is set with it, and a fault clears it only before this run built a tree, so a merge that may consume
 # one is still recorded after a fault or the breaker stops new ahead work. The script
 # and its bound are named from the environment only under the test marker (see mwr_script).
-mwr_script_to AHEAD_SCRIPT "${MWR_LINE_SCRIPT:-}" "$MWR_LIB/merge-ahead.sh"
-num_or_to AHEAD_BOUND "${MWR_LINE_TIMEOUT_SECONDS:-}" 60; [ "$AHEAD_BOUND" -ge 1 ] || AHEAD_BOUND=1
+mwr_script_get "${MWR_LINE_SCRIPT:-}" "$MWR_LIB/merge-ahead.sh"; AHEAD_SCRIPT="$script_r"
+num_or_get "${MWR_LINE_TIMEOUT_SECONDS:-}" 60; AHEAD_BOUND="$num_r"; [ "$AHEAD_BOUND" -ge 1 ] || AHEAD_BOUND=1
 ahead_on=""; ahead_record=""; ahead_asked=""; ahead_breaker=""
 ahead_et(){ TZ=America/New_York date -r "$1" '+%Y-%m-%d %-I:%M %p ET' 2>/dev/null || TZ=America/New_York date -d "@$1" '+%Y-%m-%d %-I:%M %p ET' 2>/dev/null || printf 'epoch second %s' "$1"; }
 ahead_spool(){
@@ -35,7 +35,7 @@ ahead_start(){
     say "The merge line (lib/merge-ahead.sh) keeps what it knows by owner and name, and $slug is not one, so this run merges as it would without the line."
     return 0
   fi
-  now_to now_v; if mah_breaker "$now_v"; then ahead_breaker=1; fi
+  now_get; now_v="$now_r"; if mah_breaker "$now_v"; then ahead_breaker=1; fi
   case "$MAH_BREAKER" in
     standing) ahead_breaker_said ;;
     rewritten) say "The merge line's breaker for $slug ($MAH_DIR/breaker) could not be read as a breaker ending within $(( MAH_BREAKER_SECONDS / 3600 )) hours, so it was written again and ends at $(ahead_et "$MAH_UNTIL"). $(ahead_off_until)" ;;
@@ -57,7 +57,7 @@ ahead_faulted(){
 ahead_call(){   # ahead_call <subcommand> [arguments]: 0 with its answer in MAH_ANS; 1 on a fault, said
   local tok=""
   [ -z "$account" ] || tok="$(gh auth token -u "$account" 2>/dev/null)" || tok=""
-  now_to now_v; mah_run "$now_v" "$tok" "$@" && return 0
+  now_get; now_v="$now_r"; mah_run "$now_v" "$tok" "$@" && return 0
   ahead_faulted
   return 1
 }
@@ -76,7 +76,7 @@ ahead_switch(){
   # Each subcommand's run of faults ends at its own answer and no other's (see merge-ahead-call.sh):
   # this one is asked first in every run, so its answer must not end the count of what follows it.
   mah_ok enabled
-  now_to now_v; mah_switch_read "$now_v" "$verdict" "${how#read=}"
+  now_get; now_v="$now_r"; mah_switch_read "$now_v" "$verdict" "${how#read=}"
   [ -z "$MAH_SWITCH_UNKEPT" ] || say "The read of the merge line's switch in $slug could not be recorded in $MAH_DIR/switch, so a switch that stops being readable there will not be noticed."
   if [ "$how" = "read=failed" ] && [ "$MAH_LAST_CLEAN" = on ]; then
     say "The merge line's switch in $slug (.claude/merge-ahead.json) could not be read ($reason), and it was on when last read, so the line is off for this run."
@@ -229,7 +229,7 @@ ahead_maybe_tick(){   # $1 = 1 at a look at GitHub
 # The bound on the wait for a test still running, from at-turn's took: sets ahead_bound, in seconds
 # from the run's start, and ahead_basis, what it rests on, as said.
 ahead_bound_of(){   # $1 = took
-  local ck; num_or_to ck "${checks_took:-}" ""
+  local ck; num_or_get "${checks_took:-}" ""; ck="$num_r"
   case "$1" in
     ''|*[!0-9]*)
       if [ "$1" = none ]; then ahead_basis="no ahead run has passed in $slug yet"; else ahead_basis="$slug's recent ahead runs could not be read"; fi
@@ -259,8 +259,8 @@ ahead_record_wait(){   # $1 = run, $2 = url, $3 = record, $4 = tree
       say "#$pr's ahead test passed for the tree its update will make, but whether that tree's reuse record is stored could not be read, so it is updated now without waiting for it."
       return 1 ;;
   esac
-  [ -n "$ahead_rec_from" ] || now_to ahead_rec_from
-  now_to now_v; waited=$(( now_v - ahead_rec_from ))
+  [ -n "$ahead_rec_from" ] || { now_get; ahead_rec_from="$now_r"; }
+  now_get; now_v="$now_r"; waited=$(( now_v - ahead_rec_from ))
   if [ "$waited" -ge "$AHEAD_RECORD_WAIT" ]; then
     ahead_at=passed
     say "#$pr's ahead test passed, but the reuse record of the tree its update will make ($name) was still not stored after $(dur "$waited"), so it is updated now, and its own run may run every job again."
