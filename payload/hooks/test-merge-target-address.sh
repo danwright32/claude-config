@@ -4,11 +4,8 @@
 # through GraphQL whose pull request is a node GitHub resolves, and the address a gh api call is
 # sent to (#4599), held to where the real gh sends each spelling.
 #
-# One of five suites of lib/merge-target.sh's checks, dealt by measured cost so that each stays well
-# under the 600 s cost ceiling run-all-tests.sh sets for every suite (a limit, not measured; #3575,
-# claude-config#5172):
-# test-merge-target.sh, -commands, -address, -readings and -documents.
-# lib/merge-target-harness.sh, which every one of them sources, says which holds what.
+# Part of lib/merge-target.sh's checks; lib/merge-target-harness.sh says how they are split into
+# suites and how to find the rest (claude-config#5172).
 
 set -uo pipefail
 
@@ -29,7 +26,7 @@ HOOK_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
   exit 1
 }
 
-echo "merge-target: the reader those two answers need (#475)"
+echo "merge-target: the reader a pull request's number and repository need (#475)"
 
 # mt__merge_selector reads the merge's own arguments with python3, where mt_pr_number used to fall
 # back to grep. On a machine with no python3 the number and the repository BOTH come back empty,

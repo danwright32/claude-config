@@ -3642,18 +3642,9 @@ row a merge. Both suites also run commands that are no `gh api` call and hold `a
 a word (`rm -f src/api/tmp.log`, `tail -f logs/api.log`) through the reader, and
 `test-merge-routes.sh` runs them through every merge gate: each is sent on and none is refused.
 
-The checks of `lib/merge-target.sh` are five suites, dealt by measured cost so that none comes
-near the 600 s cost ceiling `run-all-tests.sh` holds every suite to (claude-config#5172; the one
-suite they were took 607 s on 2026-12-14 at a load near 100): `test-merge-target.sh` (the shared
-table of merges through the GitHub API, where gh stands among a command's words, and the retried
-reads with the refused sign in record), `-commands` (whether a command merges, and which pull
-request, repository and directory), `-address` (the address a `gh api` call is sent to, held to
-the real gh), `-readings` (the reads of GitHub, and the push library's reading of a command in
-every position the shell has) and `-documents` (a GraphQL document read from a file, other
-spellings of the GraphQL address, and the table of spellings). All five run the library in one
-shared world, `hooks/lib/merge-target-harness.sh` (the library, the counters, `MERGE` and the
-result line). It finds its libraries from its own folder, never from the suite's `HOOK_DIR`, so
-the Slack drafts gate can follow a plain run of any of the five.
+The checks of `lib/merge-target.sh` are split across suites that share one harness,
+`hooks/lib/merge-target-harness.sh`, which says how they are split and how to find them
+(claude-config#5172).
 
 Measured on 2026-12-08, nine samples an arm with the arms turn about and a load average of 12 to
 20: the rule adds nothing to an ordinary command or to a `gh api` read, about 1.0 s across the

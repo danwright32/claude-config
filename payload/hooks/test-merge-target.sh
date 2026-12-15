@@ -1,25 +1,17 @@
 #!/usr/bin/env bash
 #
-# test-merge-target.sh: lib/merge-target.sh, the four things a merge gate has to
-# work out before it can say anything about a pull request.
+# test-merge-target.sh: lib/merge-target.sh's shared table of merges through the GitHub API,
+# which the scope-modes mod is held to as well, where gh stands among a command's words (#4873),
+# and the retried reads of GitHub with the record of refused sign ins, whose lines name this suite
+# as what ran them.
 #
-# These used to live inside block-red-merge.sh and were covered only through it.
-# They moved out when require-changelog-tag.sh needed the same answers, and
-# shared code reached only through its callers is code whose contract nobody
-# states: each caller's suite proves the parts that caller happens to use, and
-# the parts neither uses are exercised by nothing while both suites read green.
+# The library is tested directly, not only through the gates that call it: shared code reached only
+# through its callers is code whose contract nobody states, since each caller's suite proves the
+# parts that caller happens to use and the rest is exercised by nothing while every suite reads
+# green. The gates' own suites still cover the integration.
 #
-# So these are direct. The two gates' own suites still cover the integration.
-#
-# This suite holds the shared table of merges through the GitHub API, which the scope-modes mod
-# is held to as well, where gh stands among a command's words (#4873), and the retried reads of
-# GitHub with the record of refused sign ins, whose lines name this suite as what ran them.
-#
-# One of five suites of lib/merge-target.sh's checks, dealt by measured cost so that each stays well
-# under the 600 s cost ceiling run-all-tests.sh sets for every suite (a limit, not measured; #3575,
-# claude-config#5172):
-# test-merge-target.sh, -commands, -address, -readings and -documents.
-# lib/merge-target-harness.sh, which every one of them sources, says which holds what.
+# Part of lib/merge-target.sh's checks; lib/merge-target-harness.sh says how they are split into
+# suites and how to find the rest (claude-config#5172).
 
 set -uo pipefail
 

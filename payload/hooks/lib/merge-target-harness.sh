@@ -3,20 +3,10 @@
 # merge-target-harness.sh: the one world the suites of lib/merge-target.sh run the library in
 # (claude-config#5172).
 #
-# The library's checks are dealt across five suites by measured cost, so that each stays well under
-# the 600 s cost ceiling run-all-tests.sh sets for every suite (a limit, not measured; #3575), with
-# room for a loaded Mac:
-#   test-merge-target.sh           the shared table of API merge routes, where gh stands among a
-#                                  command's words (#4873), and the retried reads and the refused
-#                                  sign in record (#1615, #1626, #1670)
-#   test-merge-target-commands.sh  is this a merge, which pull request, repository and directory,
-#                                  the rest of the API merge routes, and where a gate looked
-#   test-merge-target-address.sh   the reader those answers need, the GraphQL node lookup, and the
-#                                  address a gh api call is sent to (#4599)
-#   test-merge-target-readings.sh  mt_pr_view and the reads of GitHub, then the push library's
-#                                  reading of a command in every position the shell has (#1040)
-#   test-merge-target-documents.sh a GraphQL document read from a file or sent to another spelling
-#                                  of the address, and every spelling of a merge GitHub serves
+# The library's checks are dealt across several suites by measured cost, so that each stays well
+# under the 600 s cost ceiling run-all-tests.sh sets for every suite (a limit, not measured; #3575),
+# with room for a loaded Mac. The suites are the ones that source this file:
+#   grep -l merge-target-harness.sh payload/hooks/test-*.sh
 # Every suite runs the library in the same world, so that world is here, once, and no suite holds a
 # copy of it.
 #

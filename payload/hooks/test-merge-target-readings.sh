@@ -4,11 +4,8 @@
 # and final answers, every page of the workflow runs, what gh said, the pin a merge names), then
 # the push library's reading of a command, in every position the shell has (#1040, #3252).
 #
-# One of five suites of lib/merge-target.sh's checks, dealt by measured cost so that each stays well
-# under the 600 s cost ceiling run-all-tests.sh sets for every suite (a limit, not measured; #3575,
-# claude-config#5172):
-# test-merge-target.sh, -commands, -address, -readings and -documents.
-# lib/merge-target-harness.sh, which every one of them sources, says which holds what.
+# Part of lib/merge-target.sh's checks; lib/merge-target-harness.sh says how they are split into
+# suites and how to find the rest (claude-config#5172).
 
 set -uo pipefail
 

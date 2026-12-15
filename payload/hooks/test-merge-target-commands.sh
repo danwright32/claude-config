@@ -5,11 +5,8 @@
 # (rtk, gh's own flags, GH_REPO, a setting written name+=value, the REST endpoint's pull request),
 # and where a gate looked for the pull request.
 #
-# One of five suites of lib/merge-target.sh's checks, dealt by measured cost so that each stays well
-# under the 600 s cost ceiling run-all-tests.sh sets for every suite (a limit, not measured; #3575,
-# claude-config#5172):
-# test-merge-target.sh, -commands, -address, -readings and -documents.
-# lib/merge-target-harness.sh, which every one of them sources, says which holds what.
+# Part of lib/merge-target.sh's checks; lib/merge-target-harness.sh says how they are split into
+# suites and how to find the rest (claude-config#5172).
 
 set -uo pipefail
 

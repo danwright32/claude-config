@@ -4,11 +4,8 @@
 # (#4360), a document sent to another spelling of the GraphQL address (#4599), and every spelling
 # of a merge GitHub serves reaching the reader (#4650).
 #
-# One of five suites of lib/merge-target.sh's checks, dealt by measured cost so that each stays well
-# under the 600 s cost ceiling run-all-tests.sh sets for every suite (a limit, not measured; #3575,
-# claude-config#5172):
-# test-merge-target.sh, -commands, -address, -readings and -documents.
-# lib/merge-target-harness.sh, which every one of them sources, says which holds what.
+# Part of lib/merge-target.sh's checks; lib/merge-target-harness.sh says how they are split into
+# suites and how to find the rest (claude-config#5172).
 
 set -uo pipefail
 
