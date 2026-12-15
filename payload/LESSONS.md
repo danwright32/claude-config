@@ -2657,6 +2657,14 @@ for reference; L6 was reviewed and deliberately not adopted.
   mutation failed with "anon on reps_leave_remove(text,text): expected false, got true".
   Related to L124 and L541 on platform grants, and to L472 on a rig that measures itself.)
 
+- **L930. A disposable database standing in for a hosted one must run app queries through the
+  same login role the platform's API uses, because the platform attaches settings to that role
+  (preloaded extensions such as safeupdate, statement and lock timeouts) that the owner login
+  never sees, so a write production refuses passes locally.**
+  (slate#6223, 2026-12-15)
+  NO CHECK: the one guard that holds part of it is in a private work repository this public file cannot name
+  SHORT: A throwaway database must run app queries through the hosted API's own login role, whose preloads and timeouts the owner login never sees.
+
 - **L811. A database role meant only to insert cannot name an ON CONFLICT target, because naming
   the conflict columns needs read access to them, so write ON CONFLICT DO NOTHING with no target
   where the primary key is the only unique constraint, and run every new statement once as the
