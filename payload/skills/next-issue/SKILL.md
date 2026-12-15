@@ -9,6 +9,11 @@ Dan does not write code and should never have to pump the loop by typing "what's
 
 ## 1. Settle the current work
 
+Before any merge this skill makes, here and in sections 3 and 5, follow
+"When a session merges a pull request" in the verification-guides skill (`merge_check.py need`):
+where a pull request touches a checked area with no passing verification run at its head, the main
+session runs one and merges after its record is posted (claude-config#5226).
+
 If there is an open PR for the work just finished:
 1. Wait for CI and merge in one step, through the shared watcher, run from a checkout of the
    repository: `bash ~/.claude/hooks/lib/merge-when-ready.sh <pr> --squash --delete-branch` (match

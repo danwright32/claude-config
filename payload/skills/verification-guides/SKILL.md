@@ -345,6 +345,38 @@ If the runner ends without stopping, `run_session.py stop <receipt id>` from the
 stops serve, runs the project's stop command and removes the worktree; the run's deadline does the
 same unattended.
 
+### When a session merges a pull request
+
+This is the one home of the step the merge steps of `/next-issue` and `/orchestrate` point at
+(claude-config#5226). The merge check only judges a run that exists, so without this step a merge in
+warn mode goes through with none: 233 of the 265 merges one work repository's tally would have
+refused had no run at all. Before the main session merges a pull request, ask:
+
+    python3 ~/.claude/skills/verification-guides/scripts/merge_check.py need --repo <owner/repo> --pr <n>
+
+It reads GitHub itself, at the pull request's BASE commit as steps 1 and 2 do, and prints its
+`decision` and a `say` sentence:
+
+- `merge`: the base holds no areas.json, the pull request touches no checked area, or every by hand
+  area it touches has a passing record at its head. Merge as usual.
+- `run`: an area in `run_areas` has no passing record at the head. Run the steps above for those
+  areas, from the main session, and merge only once the runner's record is posted and its failing
+  checks have been acted on as step 4 says. A record at an older commit is not counted here, though
+  the merge check may accept one, so an unchanged area can cost a run it did not strictly need.
+- `fix-ownership`: a changed file has no single owning area, which stops a run (step 2). In
+  `mode: warn` merge as usual, and the merge check names the file in its tally; in `mode: block`
+  fix the ownership rules first, as MAINTAIN says.
+
+A model check area (`model_check_areas`) is never run: follow the Model check guides steps. A read
+GitHub does not answer exits 4 as `github-unreadable`, never as no run needed: ask again before
+merging. One run at a time per project, so pull requests waiting on runs merge one after another.
+A run that refuses to start, or ends at its deadline (`timeouts.max_run_s`), says so word for word:
+tell Dan, and in `mode: warn` merge anyway, since the merge check records the missing run; in
+`mode: block` the merge waits for a passing run. The run starts here, at the merge, rather than when
+the pull request opens, because its record counts only at the head it ran at (or at an earlier one
+whose area the pull request's own patch has not changed since), and review fixes go on moving the
+head until the merge.
+
 ## Model check guides
 
 A by hand guide checks what a person sees. Some rules are about the order things happen in: a
@@ -459,9 +491,16 @@ exactly as `record render` wrote it from that receipt (its fingerprint in `rende
 merge must pin that head with `--match-head-commit`.
 
 In `mode: warn` every merge is allowed, the full verdict reaches the session, and it is added to a
-tally per pull request under `~/.claude-verification/merge-tally/`. Each time the tally has grown by
-`TALLY_ASK_EVERY` pull requests (set in `verification.py`), `hooks/verification-tally-notice.sh` asks Dan in the main session whether to switch
-the repository to `block`. The override is `ALLOW_UNVERIFIED_MERGE=1 <the same command>`.
+tally per pull request under `~/.claude-verification/merge-tally/`. `hooks/verification-tally-notice.sh`
+asks Dan in the main session whether to switch the repository to `block` only when the pass rate
+over the last 50 pull requests judged has moved 10 points or more since he was last asked (or since
+the rate was first measured), or has held at 90% or more across the last 7 days, which recommends
+Switch to block; never on a count of merges alone (claude-config#5226). The numbers and the rule
+are `tally_due` in `verification.py`; the question names the refusals by reason, and the mark of
+the last ask, beside the tally, holds the rate and time it was asked at. Before the rule changed,
+one work repository was asked about 77 times in 385 merges while its weekly pass rate stayed
+between 23% and 43%. The merge steps run the verification first, as "When a session merges a pull
+request" says. The override is `ALLOW_UNVERIFIED_MERGE=1 <the same command>`.
 
 The same check judges the pictures (claude-config#2516), under `screenshots.mode` rather than
 `mode`. For a UI pull request it names, by area, screen, side, width and theme, every picture the

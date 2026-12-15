@@ -2396,14 +2396,14 @@ class Need(unittest.TestCase):
         self.files = [{"filename": "src/invoices/list.ts", "status": "modified"}]
         self.comments = []
         self.guides = {"invoices": GUIDE, "clients": GUIDE.replace("Invoices", "Clients")}
-        self.fail = {}
+        self.unanswered = {}
         self.calls = []
 
     def gh(self, args):
         self.calls.append(list(args))
-        key = next((k for k in self.fail if any(k in a for a in args)), None)
+        key = next((k for k in self.unanswered if any(k in a for a in args)), None)
         if key:
-            return 1, "", self.fail[key]
+            return 1, "", self.unanswered[key]
         if args[:2] == ["pr", "view"]:
             return 0, json.dumps({"baseRefOid": BASE, "headRefOid": HEAD, "number": 7}), ""
         url = next((a for a in args if a.startswith("repos/")), "")
@@ -2484,7 +2484,7 @@ class Need(unittest.TestCase):
 
     def test_github_unreadable_is_refused_never_read_as_no_run(self):
         for what in ("pulls/7/files", "issues/7/comments", "areas.json", "guides/invoices.md"):
-            self.fail = {what: "gh: Server Error (HTTP 502)"}
+            self.unanswered = {what: "gh: Server Error (HTTP 502)"}
             with self.assertRaises(v.VerificationError) as e:
                 self.need()
             self.assertEqual(e.exception.problems[0][0], "github-unreadable", what)
@@ -2502,6 +2502,18 @@ class Need(unittest.TestCase):
         with self.assertRaises(v.VerificationError) as e:
             self.need()
         self.assertEqual(e.exception.problems[0][0], "base-areas-invalid")
+
+    def test_the_merge_steps_of_next_issue_and_orchestrate_ask_before_they_merge(self):
+        skills = os.path.dirname(os.path.dirname(HERE))
+        home = "When a session merges a pull request"
+        with open(os.path.join(skills, "verification-guides", "SKILL.md")) as f:
+            self.assertIn("### " + home, f.read())
+        for skill in ("next-issue", "orchestrate"):
+            with open(os.path.join(skills, skill, "SKILL.md")) as f:
+                text = f.read()
+            # assertTrue, so a failure names the skill rather than printing its whole text.
+            self.assertTrue(home in text, "%s does not point at %r" % (skill, home))
+            self.assertTrue("merge_check.py need" in text, "%s does not name merge_check.py need" % skill)
 
     def test_cli_prints_the_answer_through_gh(self):
         with tempfile.TemporaryDirectory() as tmp:
