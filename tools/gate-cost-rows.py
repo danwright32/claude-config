@@ -77,19 +77,23 @@ a control writes ("held past this ceiling, a control") is held to read past its 
 keep prints the lines of a part's log that hold cost records, as they stand, and exits 3 on a log
 holding none, a code of its own so that a crash, which Python exits 1 on, is never read as that; CI hands them on so the walk over main's runs reads back what this reads. shares
 prints, for one run, each row's first reading over the limit that run was held to, to three places,
-and which way it is held, one row a line ("case<TAB>share<TAB>within|past"); a row whose cache was
+and which way it is held, one row a line ("case<TAB>share<TAB>within|past"), with a fourth field,
+"yardstick", on a budget row read against the yardstick timed beside it (#4991); a row whose cache was
 never filled (its first reading is of another case) has "unfilled" for its share, and a row
 printed twice in the run or one with no limit has no line. A budget note it cannot read, or whose
 yardstick cannot place a limit, has no line either, is named on stderr, and makes it exit 4 once
 the other rows are printed. The main suite's cost lines, where its
 log shows them, stand in for its two notes, never for another suite's note. judge holds every row
-to THE ONE RULE (#4370, #4619) over lines of "run<TAB>case<TAB>share<TAB>within|past", newest run
+to THE ONE RULE (#4370, #4619) over lines of "run<TAB>case<TAB>share<TAB>within|past", each with the
+fourth field shares gives where it gives one, newest run
 first, a run with no row at all being its name alone on a line: the middle share of the newest
 RUNS runs with a reading of that row among the newest WINDOW runs, against its line. One line a
 row, "verdict<TAB>case<TAB>words<TAB>brief", the verdict red, green, unmeasured, or unfilled where
 the row was printed in enough runs but its cache was never filled in too many of them, and the
-brief its middle share and line. It exits 0 only when every row is green, so an unfilled row
-exits 1 like an unmeasured one.
+brief its middle share and line. A row on WARN_ONLY is warn where the rule says red and watched
+where it says anything else, until RUNS of its runs carry what its line waits for, and then
+ended, which fails like red (#4991). It exits 0 only when every row is green, warn or watched, so an unfilled row exits 1 like
+an unmeasured one.
 room reads the same lines and names each row judge gave a middle whose room against its line is
 under ROOM_PERCENT of the line (#4970), a sentence a row: for a row held within its limit the room
 is how far its middle is under its line, for a control how far over, printed cut down to one
@@ -149,11 +153,13 @@ ROOM_PERCENT = 5
 # main's cold row was red over a rise in every reference row that was then cut. On those 93 the
 # middles of nine reached three-lessons 0.906, one-lesson 0.808 and short-budget 0.806; in the
 # rise, 0.940, 0.857 and 0.838. suite-cold's and suite-live's lines are explained below.
-# THE BUDGET ROW'S LINE IS NOT FITTED. The row was wall seconds of the budget, with nothing to
-# divide them by, and its readings ran from 0.488 to 1.769 of the budget over main's nine runs to
-# 2026-12-13 on runner speed and load alone. Since #4991 a run's note carries a yardstick timed
-# beside the judgement, and the row is read against it, so its line can be fitted once nine runs
-# of main carry one; until then the line is Dan's choice, and a window holds both kinds of reading.
+# THE BUDGET ROW'S LINE (#4991) is fitted from the nine runs of main whose notes carried a yardstick
+# timed beside the judgement, 49374032100 to 49455094805, the row's share being the judgement's
+# time in yardstick samples over the budget's. Their shares, newest first: 0.448, 0.484, 0.556, 0.474, 0.506, 0.497,
+# 0.523, 0.475, 0.502; their middle 0.497 and one run's sd 0.0313. The line is that middle plus 3.29
+# times 1.25 of that sd over three, 0.540, the cold row's form, since nine runs make one window and
+# no spread between windows. Dan chose it on 2026-12-14. Refit it from main's runs when the budget,
+# the case it judges or the yardstick changes (L316).
 # The two long lines rows printed a limit from #4370 on, so theirs rest on 18 runs (from the limit
 # the runners suite holds them to) and the scatter a middle of nine has under a normal curve,
 # 1.25 of one run's standard deviation over three: binds middles 0.906 to 0.923 (one run's sd 0.021),
@@ -168,8 +174,7 @@ ROW_LINES = {
     "three-lessons": 0.928,
     "one-lesson": 0.826,
     "short-budget": 0.841,
-    # Not fitted: see THE BUDGET ROW'S LINE above.
-    "budget-test-pr-review": 0.900,
+    "budget-test-pr-review": 0.540,
     "long-lines-binds": 0.944,
     "long-lines-outside": 0.826,
 }
@@ -204,6 +209,23 @@ ROW_LINES = {
 # The limit's headroom of 1.293 in the drafts suite puts that median at 0.850 of the limit, one
 # run's sd 0.034, and the line is 0.850 plus 3.29 times 1.25 of that sd over three. The twelve
 # windows of nine in those runs had middles from 0.829 to 0.861.
+# WARN ONLY UNTIL A LINE CAN BE FITTED (#4991, Dan's decision of 2026-12-14: "Keep it judged from /
+# and watch the folder reading as a row no single run fails on"). A row here is judged by the rule
+# as every row is, and its words printed, but it turns nothing red: past its line it is "warn",
+# which the walk over main's runs prints as a warning, and otherwise "watched". Each waits for RUNS
+# runs carrying what its line is to be fitted from, given beside it with the mark a share must carry
+# to count, None where every reading counts. Once RUNS of the runs read carry it the row is "ended",
+# which turns main red like a red row, until its line is fitted and it is taken out of here, so no
+# row stays warn only for good. That verdict names the fit those RUNS runs can give, the cold row's:
+# their middle plus 3.29 times 1.25 of one run's standard deviation over 3 (the scatter of a middle
+# of nine). The mean of several windows' middles, as the older rows were fitted, needs runs that
+# make more than one window, which RUNS runs do not. own-suite-folder is the drafts gate's own suite
+# judged from the repository folder, where the gate follows the suite into what it names, judged in
+# no run alone: it had no reading on main to fit a line from, so it waits for nine of its own.
+YARDSTICK = "yardstick"
+WARN_ONLY = {
+    "own-suite-folder": (None, "a reading of it"),
+}
 COLUMNS = ("run", "case", "limit", "least", "readings in units", "readings in seconds", "yardstick used",
            "yardstick per reading", "yardstick samples", "yardstick least", "yardstick median",
            "yardstick greatest", "step clock", "cache never filled")
@@ -266,7 +288,9 @@ def budget_yardstick(case, wall, budget, count, listed, mac):
         fault = "its median yardstick sample or the MacBook's took no time, so no limit can be placed"
     if fault:
         return faulted(case, wall, fault)
-    return figure(case, "%.3f" % (float(wall) / statistics.median(ys)), "%.3f" % (float(budget) / float(mac)))
+    rec = figure(case, "%.3f" % (float(wall) / statistics.median(ys)), "%.3f" % (float(budget) / float(mac)))
+    rec["mark"] = YARDSTICK
+    return rec
 
 
 def faulted(case, reading, fault):
@@ -532,7 +556,8 @@ def keep(path):
 
 
 def run_shares(text, name):
-    """{case: (share, held)} for one run: its first reading over the limit that run was held to."""
+    """{case: (share, held, mark)} for one run: its first reading over the limit that run was held
+    to, and the mark of a budget row read against a yardstick (YARDSTICK), "" for any other row."""
     found = run_records(text)
     if not found:
         print("%s holds no drafts gate cost line" % name, file=sys.stderr)
@@ -557,7 +582,7 @@ def run_shares(text, name):
             continue
         if limit <= 0:
             continue
-        out[case] = ("%.3f" % (first / limit), r["held"])
+        out[case] = ("%.3f" % (first / limit), r["held"], r.get("mark", ""))
     for case in sorted(c for c in count if count[c] > 1):
         print("%s: %s: %d readings of it in one run where one is expected, so none was read" % (name, case, count[case]), file=sys.stderr)
     return out
@@ -571,7 +596,7 @@ def shares(path):
     if got is None:
         return 1
     for case in sorted(got):
-        print("%s\t%s\t%s" % (case, got[case][0], got[case][1]))
+        print("\t".join([case] + [f for f in got[case] if f]))
     # A record the reader could not place a limit for (#4991) fails the run's reading, so the walk
     # over main's runs names it rather than reading the run as one with a row fewer.
     return 4 if any(r.get("fault") for r in run_records(text)) else 0
@@ -582,15 +607,17 @@ def line(case, held):
 
 
 def judge_runs(runs, middles=None):
-    """One (verdict, case, words, one figure) for each row of the runs, judged by THE ONE RULE above.
+    """One (verdict, case, words, one figure) for each row of the runs, judged by THE ONE RULE above,
+    and a row on WARN_ONLY then by what that says, so it never has a middle given to middles.
 
-    runs: [(run name, {case: (share, held)})], newest first, a run with no row an empty dict. Only
+    runs: [(run name, {case: (share, held[, mark])})], newest first, the mark YARDSTICK where the
+    share was read against one, a run with no row an empty dict. Only
     the newest WINDOW of them are read. middles, a list, is given (case, which way it is held, its
     middle share as printed, its line) for each row judged red or green."""
     runs = runs[:WINDOW]
-    out = []
+    out, carried = [], {}
     for case in sorted({c for _, got in runs for c in got}):
-        read, unfilled, passed, helds = [], [], [], set()
+        read, unfilled, passed, helds, marked = [], [], [], set(), 0
         for name, got in runs:
             if len(read) == RUNS:
                 break
@@ -604,9 +631,11 @@ def judge_runs(runs, middles=None):
                 unfilled.append(name)
             else:
                 read.append((name, got[case][0]))
+                marked += len(got[case]) > 2 and got[case][2] == YARDSTICK
         over = "; passed over, having no reading of it: %s" % ", ".join(passed) if passed else ""
         over += "; its cache never filled, so what it printed was a reading of another case: %s" % ", ".join(unfilled) if unfilled else ""
         listed = ", ".join("%s %s" % r for r in read)
+        carried[case] = (len(read) if case in WARN_ONLY and WARN_ONLY[case][0] is None else marked, len(read), listed, over)
         if len(helds) > 1:
             out.append(("unmeasured", case, "%s is held within its limit in some runs and past it in others, so it is not judged either way (%s)" % (case, listed), "%s held both ways" % case))
             continue
@@ -620,14 +649,28 @@ def judge_runs(runs, middles=None):
         # The middle one, as printed: the verdict reads the figure the words give.
         mid = sorted(read, key=lambda r: float(r[1]))[(RUNS + 1) // 2 - 1][1]
         lim = line(case, held)
-        if middles is not None:
+        if middles is not None and case not in WARN_ONLY:
             middles.append((case, held, mid, lim))
         if held == "within":
             bad, side = float(mid) > lim, "past its line of %.3f" % lim if float(mid) > lim else "at or under its line of %.3f" % lim
         else:
             bad, side = float(mid) < lim, "under its line of %.3f, a control held to read past its limit" % lim if float(mid) < lim else "at or over its line of %.3f, a control held to read past its limit" % lim
         out.append(("red" if bad else "green", case, "%s: the middle one of the last %d runs with a reading took %s of its limit, %s (newest first: %s%s)" % (case, RUNS, mid, side, listed, over), "%s %s (line %.3f)" % (case, mid, lim)))
-    return out
+    return [warned(v, carried[v[1]]) if v[1] in WARN_ONLY else v for v in out]
+
+
+def warned(verdict, carried):
+    """A WARN_ONLY row's verdict: ended once RUNS of the runs read carry what its line waits for, a
+    verdict judge fails on as it does on red, and otherwise warn where the rule says red and watched
+    where it says anything else."""
+    kind, case, words, brief = verdict
+    have, read, listed, over = carried
+    what = WARN_ONLY[case][1]
+    if have >= RUNS:
+        return ("ended", case, "%s: its warn only has ended, since %d of the last %d runs with a reading of it carry %s, so its line can now be fitted from them: fit its line from those %d runs: the middle one of them plus 3.29 times 1.25 of one run's standard deviation over 3, the cold row's form, since %d runs make one window of %d and no spread between windows, put it in ROW_LINES and take the row out of WARN_ONLY in tools/gate-cost-rows.py, the line being Dan's to set (#4991). Newest first: %s%s"
+                % (case, have, read, what, RUNS, RUNS, RUNS, listed, over), "%s warn only ended, %d runs carry %s" % (case, have, what))
+    return ("warn" if kind == "red" else "watched", case, "%s is on warn only until %d runs of main carry %s, and %d of the last %d with a reading do, so it turns nothing red (#4991). %s"
+            % (case, RUNS, what, have, read, words), "%s, warn only" % brief)
 
 
 def shares_runs(path):
@@ -644,7 +687,8 @@ def shares_runs(path):
                 index[raw] = len(runs)
                 runs.append((raw, {}))
             continue
-        if len(f) != 4 or f[3] not in LINE or not (re.fullmatch(NUM, f[2]) or f[2] == "unfilled"):
+        if (len(f) not in (4, 5) or f[3] not in LINE or not (re.fullmatch(NUM, f[2]) or f[2] == "unfilled")
+                or (len(f) == 5 and f[4] != YARDSTICK)):
             if raw.strip():
                 print("%s: a line that is not run, case, share and which way it is held: %s" % (path, raw[:200]), file=sys.stderr)
                 return None
@@ -652,7 +696,7 @@ def shares_runs(path):
         if f[0] not in index:
             index[f[0]] = len(runs)
             runs.append((f[0], {}))
-        runs[index[f[0]]][1][f[1]] = (f[2], f[3])
+        runs[index[f[0]]][1][f[1]] = (f[2], f[3], f[4] if len(f) == 5 else "")
     return runs
 
 
@@ -685,7 +729,7 @@ def say(verdicts):
     for v in verdicts:
         print("\t".join(v))
     kinds = {v[0] for v in verdicts}
-    return 0 if kinds == {"green"} else 1
+    return 0 if kinds and kinds <= {"green", "warn", "watched"} else 1
 
 
 def margins(paths):

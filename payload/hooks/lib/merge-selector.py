@@ -85,8 +85,6 @@ sys.dont_write_bytecode = True
 _spec = importlib.util.spec_from_file_location(
     "shell_words", os.path.join(os.path.dirname(os.path.abspath(__file__)), "shell-words.py"))
 SW = importlib.util.module_from_spec(_spec)
-# The merge gates read through coproc to the command behind it; the reader is asked before it loads.
-SW.COPROC_PAST = True
 _spec.loader.exec_module(SW)
 
 

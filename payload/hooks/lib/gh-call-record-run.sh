@@ -12,7 +12,9 @@
 #                            the recording to it, when the suite is named.
 #   ghr_check WORK           runs the check over every WORK/*.ghrec and prints what it found, and
 #                            nothing when no suite was armed; returns 1 on a miss, or when the check
-#                            could not run, else 0.
+#                            could not run, else 0. A flake recheck records to a file named outside
+#                            that pattern (run-all-tests.sh, suite_start), so its calls, made by the
+#                            same suite as its first run's, are not counted a second time.
 
 ghr_setup(){
   GHR_CHECK=""

@@ -413,16 +413,18 @@ drifted "#3863 main's commits that cannot be listed leave the second check unmea
 # and each row is judged by the one rule. row <case> <commit number> <line> [<part>]: a line of that
 # run's record. budget_row <case> <commit number> <seconds>: the scripts suite's budget note, the
 # seconds of the 11 second budget; so 6.6 s is 0.600 of it and 8.8 s is 0.800. These are not
-# measured: the budget is the gate's setting and the seconds are the fixture's.
+# measured: the budget is the gate's setting and the seconds are the fixture's. The note judges a
+# stand-in command, so its row is held by the rule as every row is, and these cases are about the
+# rule.
 row(){
   local d="$TMPROOT/$1/dl-$((1000 + $2))/part-cost-rows-${4:-2}"
   mkdir -p "$d"
   printf '%s\n' "$3" >> "$d/cost-rows.txt"
 }
-budget_row(){ row "$1" "$2" "$(printf '2026-12-09T09:34:29.4688035Z           note: drafts gate budget on Linux, judging bash payload/hooks/test-pr-review.sh: %s s of the 11 second budget (60 percent), 6.100 s of processor time (#4328)' "$3")"; }
+budget_row(){ row "$1" "$2" "$(printf '2026-12-09T09:34:29.4688035Z           note: drafts gate budget on Linux, judging bash payload/hooks/test-stand-in.sh: %s s of the 11 second budget (60 percent), 6.100 s of processor time (#4328)' "$3")"; }
 # The budget row's line is read from the rule, as every other row's is, and the readings near it
 # are made from it, so a line Dan moves in tools/gate-cost-rows.py moves these with it.
-budget_line="$(python3 -B "$DIR/gate-cost-rows.py" line budget-test-pr-review within 2>&1)"
+budget_line="$(python3 -B "$DIR/gate-cost-rows.py" line budget-test-stand-in within 2>&1)"
 # over_line <thousandths>: the seconds of the 11 second budget that sit that far past the line
 # (the budget is the gate's setting and the seconds are the fixture's, not measured).
 over_line(){ python3 -c 'import sys; print("%.3f" % (11 * (float(sys.argv[1]) + float(sys.argv[2]) / 1000)))' "$budget_line" "$1"; }
@@ -451,38 +453,38 @@ for keep in 9 8 7 6 5 4 3 2 1 0; do
   pushed=$((pushed + 1))
 done
 case "$first" in
-  *"cost-drift=green"$'\n'"cost-drift-why=every one of the drafts gate's 2 cost rows was within its line"*"budget-test-pr-review 0.682 (line $budget_line), suite-cold $HMID_S (line $cold_line)"*) check "#4370 a planted rise in one row, nine runs each well inside its limit, is green while the middle is under its line" ok ;;
+  *"cost-drift=green"$'\n'"cost-drift-why=every one of the drafts gate's 2 cost rows was within its line"*"budget-test-stand-in 0.682 (line $budget_line), suite-cold $HMID_S (line $cold_line)"*) check "#4370 a planted rise in one row, nine runs each well inside its limit, is green while the middle is under its line" ok ;;
   *) check "#4370 a planted rise in one row, nine runs each well inside its limit, is green while the middle is under its line" "answered: $(tr '\n' '|' <<< "$first" | cut -c1-600)" ;;
 esac
 [ "$red_at" = 5 ] \
   && check "#4370 as the rise goes on, each run at most $RISE_TOP of the 11 seconds, main is red within nine pushes: at the fifth, when the middle passes its line of $budget_line" ok \
   || check "#4370 as the rise goes on, each run at most $RISE_TOP of the 11 seconds, main is red within nine pushes: at the fifth, when the middle passes its line of $budget_line" "red at push '${red_at:-never}': $(tr '\n' '|' <<< "$got" | cut -c1-600)"
-drifted "#4370 and that red names the row and its runs, and only that row as past its line" red "1 of the drafts gate's cost rows ran close to their limit over main's last runs. budget-test-pr-review: the middle one of the last 9 runs with a reading took $RISE_MID of its limit, past its line of $budget_line (newest first: c000000001 (run 1001) $RISE_TOP*Within their line: suite-cold $HMID_S (line $cold_line)." rise
+drifted "#4370 and that red names the row and its runs, and only that row as past its line" red "1 of the drafts gate's cost rows ran close to their limit over main's last runs. budget-test-stand-in: the middle one of the last 9 runs with a reading took $RISE_MID of its limit, past its line of $budget_line (newest first: c000000001 (run 1001) $RISE_TOP*Within their line: suite-cold $HMID_S (line $cold_line)." rise
 
 # A row in the middle of its limit stays green beside a cold row that is green too.
 make_case middle "$(rep M 9)"
 readings middle 80.0 "${HEALTHY[@]}"
 for n in 1 2 3 4 5 6 7 8 9; do budget_row middle "$n" 5.5; done
-drifted "#4370 a row in the middle of its limit is green" green "every one of the drafts gate's 2 cost rows was within its line*budget-test-pr-review 0.500 (line $budget_line)*" middle
+drifted "#4370 a row in the middle of its limit is green" green "every one of the drafts gate's 2 cost rows was within its line*budget-test-stand-in 0.500 (line $budget_line)*" middle
 
 # A YARDSTICK CANCELS RUNNER SPEED (#4991). Nine runs of the same work, five on runners three times
 # as slow as the other four: 5.5 s against 16.5 s, each with its yardstick slowed alike, so every
 # run is 0.500 of the budget at the MacBook's speed. Read as raw seconds the five slow ones are 1.500
 # of the budget and the middle of nine is past any line under 1.5; read with the yardstick it is
 # 0.500. The figures are the fixture's, not measured.
-yard_row(){ row "$1" "$2" "$(printf '2026-12-13T04:31:51.1413696Z           note: drafts gate budget on Linux, judging bash payload/hooks/test-pr-review.sh: %s s of the 11 second budget (50 percent), 5.100 s of processor time; yardstick 8 wall samples %s, at 0.1000 s a sample on the personal MacBook, so 50 percent of the budget there (#4328)' "$3" "$4")"; }
+yard_row(){ row "$1" "$2" "$(printf '2026-12-13T04:31:51.1413696Z           note: drafts gate budget on Linux, judging bash payload/hooks/test-stand-in.sh: %s s of the 11 second budget (50 percent), 5.100 s of processor time; yardstick 8 wall samples %s, at 0.1000 s a sample on the personal MacBook, so 50 percent of the budget there (#4328)' "$3" "$4")"; }
 make_case speeds "$(rep M 9)"
 readings speeds 80.0 "${HEALTHY[@]}"
 for n in 1 3 5 7 9; do yard_row speeds "$n" 16.500 "0.3000, 0.3000, 0.3000, 0.3000, 0.3000, 0.3000, 0.3000, 0.3000"; done
 for n in 2 4 6 8; do yard_row speeds "$n" 5.500 "0.1000, 0.1000, 0.1000, 0.1000, 0.1000, 0.1000, 0.1000, 0.1000"; done
-drifted "#4991 nine runs of the same judgement, five on runners three times as slow, are green at 0.500 once each is read against its yardstick" green "every one of the drafts gate's 2 cost rows was within its line*budget-test-pr-review 0.500 (line $budget_line)*" speeds
+drifted "#4991 nine runs of the same judgement, five on runners three times as slow, are green at 0.500 once each is read against its yardstick" green "every one of the drafts gate's 2 cost rows was within its line*budget-test-stand-in 0.500 (line $budget_line)*" speeds
 # A budget note whose yardstick timed nothing, as the scripts suite prints it, in the newest tree:
 # the reader fails on that tree and the walk says so, never green with one row fewer.
 make_case nothing-timed "$(rep M 9)"
 readings nothing-timed 80.0 "${HEALTHY[@]}"
-row nothing-timed 1 '2026-12-13T04:31:51.1413696Z           note: drafts gate budget on Linux, judging bash payload/hooks/test-pr-review.sh: 5.500 s of the 11 second budget (50 percent), 5.100 s of processor time; yardstick 0 wall samples none, at 0.0950 s a sample on the personal MacBook, so no percent of the budget there (#4328)'
+row nothing-timed 1 '2026-12-13T04:31:51.1413696Z           note: drafts gate budget on Linux, judging bash payload/hooks/test-stand-in.sh: 5.500 s of the 11 second budget (50 percent), 5.100 s of processor time; yardstick 0 wall samples none, at 0.0950 s a sample on the personal MacBook, so no percent of the budget there (#4328)'
 for n in 2 3 4 5 6 7 8 9; do yard_row nothing-timed "$n" 5.500 "0.1000, 0.1000, 0.1000, 0.1000, 0.1000, 0.1000, 0.1000, 0.1000"; done
-drifted "#4991 a tree whose budget note timed no yardstick is one the reader failed on, so the second check is not green" unmeasured "*the reader failed on its lines*budget-test-pr-review*" nothing-timed
+drifted "#4991 a tree whose budget note timed no yardstick is one the reader failed on, so the second check is not green" unmeasured "*the reader failed on its lines*budget-test-stand-in*" nothing-timed
 
 # SHORT OF ROOM (#4970): a row whose middle leaves under 5 percent of room against its line is
 # named in a warning of its own in the step's log, by tools/gate-cost-rows.py room. It is a report:
@@ -497,17 +499,17 @@ check "#4970 the walk's steps log said nothing of room where the budget row sat 
 make_case tight "$(rep M 9)"
 readings tight 80.0 "${HEALTHY[@]}"
 for n in 1 2 3 4 5 6 7 8 9; do budget_row tight "$n" "$TIGHT"; done
-drifted "#4970 a row short of room is still within its line, so the second check is green as before" green "every one of the drafts gate's 2 cost rows was within its line*budget-test-pr-review $TIGHT_S (line $budget_line)*" tight
+drifted "#4970 a row short of room is still within its line, so the second check is green as before" green "every one of the drafts gate's 2 cost rows was within its line*budget-test-stand-in $TIGHT_S (line $budget_line)*" tight
 tight_said="$(grep "^$ROOM_MARK" "$TMPROOT/tight.err")"
 # shellcheck disable=SC2254
 case "$tight_said" in
-  "$ROOM_MARK"*"budget-test-pr-review has "*" percent of room under its line of $budget_line: the middle one of the last 9 runs with a reading took $TIGHT_S of its limit"*) check "#4970 and the step's log names it in one warning: its room, its line and its middle" "$([ "$(room_lines tight)" = 1 ] && echo ok || echo "it printed $(room_lines tight) such lines")" ;;
+  "$ROOM_MARK"*"budget-test-stand-in has "*" percent of room under its line of $budget_line: the middle one of the last 9 runs with a reading took $TIGHT_S of its limit"*) check "#4970 and the step's log names it in one warning: its room, its line and its middle" "$([ "$(room_lines tight)" = 1 ] && echo ok || echo "it printed $(room_lines tight) such lines")" ;;
   *) check "#4970 and the step's log names it in one warning: its room, its line and its middle" "it said: '${tight_said:0:500}' stderr: $(tr '\n' '|' < "$TMPROOT/tight.err" | cut -c1-500)" ;;
 esac
 check "#4970 that warning names no row that has room" "$([[ "$tight_said" != *suite-cold* ]] && echo ok || echo "it said: ${tight_said:0:500}")"
 check "#4970 and says what to do about it, for a control as for any other row, and that a line is not moved to make room" "$([[ "$tight_said" == *"away from its line"*"a control's up"*"only Dan"* && "$tight_said" != *"Cut what the row costs"* ]] && echo ok || echo "it said: ${tight_said:0:700}")"
 got="$(run_case rise)"
-check "#4970 a row past its line is named there as past it, beside the red that already names it" "$([[ "$got" == *"cost-drift=red"*"exit 0" ]] && grep -q "^${ROOM_MARK}.*budget-test-pr-review is .* percent past its line of $budget_line" "$TMPROOT/rise.err" && echo ok || echo "answered: $(tr '\n' '|' <<< "$got" | cut -c1-300) stderr: $(grep "short of room" "$TMPROOT/rise.err" | cut -c1-400)")"
+check "#4970 a row past its line is named there as past it, beside the red that already names it" "$([[ "$got" == *"cost-drift=red"*"exit 0" ]] && grep -q "^${ROOM_MARK}.*budget-test-stand-in is .* percent past its line of $budget_line" "$TMPROOT/rise.err" && echo ok || echo "answered: $(tr '\n' '|' <<< "$got" | cut -c1-300) stderr: $(grep "short of room" "$TMPROOT/rise.err" | cut -c1-400)")"
 # A room reader that fails is said as that, in a warning of its own, never left as a silence that
 # reads as every row having room; the answers still stand. The tool is run from a folder where the
 # reader beside it is the real one for every mode but room, which is made to fail.
@@ -551,18 +553,69 @@ drifted "#4870 and nine under it are green beside the cold row" green "every one
 make_case one-row-short "$(rep M 9)"
 readings one-row-short 80.0 "${HEALTHY[@]}"
 for n in 1 2 3 4 5; do budget_row one-row-short "$n" 5.5; done
-drifted "#4370 a row with readings in only five trees is unmeasured beside a green row, naming the trees without it" unmeasured "1 of the drafts gate's cost rows had fewer than the 9 runs with a reading it needs*budget-test-pr-review: only 5 runs had a reading*passed over, having no reading of it: c000000006 (run 1006), c000000007 (run 1007), c000000008 (run 1008), c000000009 (run 1009)*Within their line: suite-cold $HMID_S (line $cold_line).*" one-row-short
+drifted "#4370 a row with readings in only five trees is unmeasured beside a green row, naming the trees without it" unmeasured "1 of the drafts gate's cost rows had fewer than the 9 runs with a reading it needs*budget-test-stand-in: only 5 runs had a reading*passed over, having no reading of it: c000000006 (run 1006), c000000007 (run 1007), c000000008 (run 1008), c000000009 (run 1009)*Within their line: suite-cold $HMID_S (line $cold_line).*" one-row-short
 
 # Trees from before #4370 handed back the cold line alone. The cold row is read from them, and a
 # newer row is passed over in them, never counted, as far as the window and no further.
 make_case transition "$(rep M 18)"
 readings transition 80.0 "${HEALTHY[@]}" "${HEALTHY[@]}"
 for n in 1 2 3; do budget_row transition "$n" 5.5; done
-drifted "#4370 the trees from before every row was handed on judge the cold row and leave a newer row unmeasured" unmeasured "*budget-test-pr-review: only 3 runs had a reading*Within their line: suite-cold $HMID_S (line $cold_line).*" transition
+drifted "#4370 the trees from before every row was handed on judge the cold row and leave a newer row unmeasured" unmeasured "*budget-test-stand-in: only 3 runs had a reading*Within their line: suite-cold $HMID_S (line $cold_line).*" transition
 rm -f "$TMPROOT/transition/calls"; run_case transition > /dev/null
 n="$(grep -c '^run download' "$TMPROOT/transition/calls" || true)"
 [ "$n" = "$DRIFT_WINDOW" ] && check "#4370 and it reads no further than the window's $DRIFT_WINDOW trees, looking for the newer row's readings" ok \
   || check "#4370 and it reads no further than the window's $DRIFT_WINDOW trees, looking for the newer row's readings" "it downloaded the records of $n runs"
+
+# WARN ONLY (#4991, Dan's decisions of 2026-12-14). The rows above use a budget note for a stand-in
+# command, a row the rule judges as every row is judged, so they show the other rows fail main
+# exactly as before. own-suite-folder, the drafts gate's own suite judged from the repository folder,
+# is on warn only until nine runs of main carry a reading of it: with fewer it is watched and the
+# second check stays green on the other rows; with nine it is red, so it cannot stay warn only for
+# good. The real budget row, bash payload/hooks/test-pr-review.sh, has its line fitted and is judged
+# as every row is. The figures are the fixture's, not measured.
+pr_row(){ row "$1" "$2" "$(printf '2026-12-09T09:34:29.4688035Z           note: drafts gate budget on Linux, judging bash payload/hooks/test-pr-review.sh: %s s of the 11 second budget (60 percent), 6.100 s of processor time (#4328)' "$3")"; }
+pr_yard_row(){ row "$1" "$2" "$(printf '2026-12-13T04:31:51.1413696Z           note: drafts gate budget on Linux, judging bash payload/hooks/test-pr-review.sh: %s s of the 11 second budget (50 percent), 5.100 s of processor time; yardstick 8 wall samples 0.1000, 0.1000, 0.1000, 0.1000, 0.1000, 0.1000, 0.1000, 0.1000, at 0.1000 s a sample on the personal MacBook, so 50 percent of the budget there (#4328)' "$3")"; }
+# folder_row <case> <commit number> <reading>: own-suite-folder's reading of a limit of 36.0, so 25.2
+# is 0.700 of it and 39.6 is 1.100.
+folder_row(){ row "$1" "$2" "$(printf '2026-12-14T09:34:29.4688035Z           note: drafts gate costs on Linux, every case but suite-cold: own-suite-folder %s (2.10 s of processor time, unit 0.083 s, ceiling 36.0, samples %s; seconds per reading 2.100; yardstick per reading 0.0832 from 7; yardstick 7 samples 0.0832, 0.0840, 0.0851, 0.0839, 0.0845, 0.0836, 0.0848; yardstick least 0.0832, median 0.0840, greatest 0.0851) (#3170)' "$3" "$3")"; }
+WARN_MARK="::warning title=Drafts gate cost row on warn only past its line::"
+make_case warn-eight "$(rep M 9)"
+readings warn-eight 80.0 "${HEALTHY[@]}"
+for n in 1 2 3 4 5 6 7 8; do folder_row warn-eight "$n" 39.6; done
+drifted "#4991 the folder row past its line in eight of nine runs is watched, and the second check is green, saying it is on warn only" green "every one of the drafts gate's 1 cost rows was within its line*: suite-cold $HMID_S (line $cold_line). On warn only, turning nothing red until their line is fitted (#4991): own-suite-folder 8 of 9 runs, warn only." warn-eight
+check "#4991 and a watched row raises no warning" "$(! grep -q "^${WARN_MARK}" "$TMPROOT/warn-eight.err" && echo ok || echo "stderr: $(grep "warn only" "$TMPROOT/warn-eight.err" | cut -c1-400)")"
+make_case warn-ended "$(rep M 9)"
+readings warn-ended 80.0 "${HEALTHY[@]}"
+for n in 1 2 3 4 5 6 7 8 9; do folder_row warn-ended "$n" 25.2; done
+drifted "#4991 once nine runs of main carry a reading of the folder row and it is still on warn only, the second check is red, saying apart from any row run close to its limit that its line is to be fitted" red "1 of the drafts gate's cost rows has ended its warn only, so its line is to be fitted before main is green again. own-suite-folder: its warn only has ended*fit its line*WARN_ONLY*Within their line: suite-cold $HMID_S (line $cold_line)." warn-ended
+case "$(run_case warn-ended)" in
+  *"ran close to their limit"*) check "#4991 and never counts that row among rows that ran close to their limit" "answered: $(run_case warn-ended | tr '\n' '|' | cut -c1-600)" ;;
+  *) check "#4991 and never counts that row among rows that ran close to their limit" ok ;;
+esac
+# A row run close to its limit beside a row whose warn only ended: each is counted and worded apart.
+make_case warn-and-rise "$(rep M 9)"
+readings warn-and-rise 80.0 "${HEALTHY[@]}"
+for n in 1 2 3 4 5 6 7 8 9; do folder_row warn-and-rise "$n" 25.2; budget_row warn-and-rise "$n" "$(over_line 50)"; done
+drifted "#4991 a row past its line beside a row whose warn only ended is red, each counted in its own sentence" red "1 of the drafts gate's cost rows ran close to their limit over main's last runs. budget-test-stand-in: *1 of the drafts gate's cost rows has ended its warn only, so its line is to be fitted before main is green again. own-suite-folder: its warn only has ended*" warn-and-rise
+case "$(run_case warn-ended)" in
+  *"fails a pull request"*|*"One run passes alone"*) check "#4991 that red gives the row's own instruction, not the advice for a row that ran close to its limit" "answered: $(run_case warn-ended | tr '\n' '|' | cut -c1-600)" ;;
+  *) check "#4991 that red gives the row's own instruction, not the advice for a row that ran close to its limit" ok ;;
+esac
+make_case warn-only-rows "$(rep M 9)"
+for n in 1 2 3 4 5 6 7 8; do folder_row warn-only-rows "$n" 25.2; done
+drifted "#4991 a walk whose only row is on warn only is not green, since no row was judged" unmeasured "*no row but those on warn only*" warn-only-rows
+# The real budget row's line is fitted: judged as every row is, red past it and green under it,
+# whether or not its notes carry the yardstick.
+pr_line="$(python3 -B "$DIR/gate-cost-rows.py" line budget-test-pr-review within 2>&1)"
+make_case pr-under "$(rep M 9)"
+readings pr-under 80.0 "${HEALTHY[@]}"
+for n in 1 2 3 4 5 6 7 8 9; do pr_yard_row pr-under "$n" 5.500; done
+drifted "#4991 the real budget row under its fitted line of $pr_line on nine runs is green, judged beside the other rows and not on warn only" green "every one of the drafts gate's 2 cost rows was within its line*: budget-test-pr-review 0.500 (line $pr_line), suite-cold $HMID_S (line $cold_line)." pr-under
+make_case pr-past "$(rep M 9)"
+readings pr-past 80.0 "${HEALTHY[@]}"
+for n in 1 2 3 4 5 6 7 8 9; do pr_row pr-past "$n" 13.200; done
+drifted "#4991 the real budget row past its line on nine runs read without a yardstick is red, as any row past its line" red "1 of the drafts gate's cost rows ran close to their limit over main's last runs. budget-test-pr-review: the middle one of the last 9 runs with a reading took 1.200 of its limit, past its line of $pr_line*" pr-past
+check "#4991 and the step's log raises no warn only warning for it" "$(! grep -q "^${WARN_MARK}" "$TMPROOT/pr-past.err" && echo ok || echo "stderr: $(grep "warn only" "$TMPROOT/pr-past.err" | cut -c1-400)")"
 
 # A newer run hands the cold line on in both records: it is one reading, not two.
 make_case both-records "$(rep M 9)"
@@ -838,26 +891,26 @@ esac
 WBOTH="$TMPROOT/walk-both.out"; WBOTH_RC="$(walk_kept middle "$WBOTH")"
 rec="$TMPROOT/kept-vanished.txt"; rm -f "$rec"
 both="$(settled "$WBOTH" "$WBOTH_RC" "$rec" | drift_of)"
-[[ "$both" == "cost-drift=green"* ]] && grep -q '^rows-seen=.*budget-test-pr-review' "$rec" && grep -q '^rows-seen=.*suite-cold' "$rec" \
+[[ "$both" == "cost-drift=green"* ]] && grep -q '^rows-seen=.*budget-test-stand-in' "$rec" && grep -q '^rows-seen=.*suite-cold' "$rec" \
   && check "#4370 the rows a push read are kept beside the count" ok \
   || check "#4370 the rows a push read are kept beside the count" "answered: $(tr '\n' '|' <<< "$both" | cut -c1-200) record: $(tr '\n' '|' < "$rec" 2> /dev/null)"
 gone1="$(settled "$WGREEN" "$WGREEN_RC" "$rec" | drift_of)"
 # shellcheck disable=SC2254
 case "$gone1" in
-  "cost-drift=unmeasured"$'\n'"cost-drift-why=1 of the drafts gate's cost rows was read on an earlier push to main and is in none of main's newest trees now: budget-test-pr-review."*"claude-config-cold-drift-main-"*"every one of the drafts gate's 1 cost rows was within its line"*" That is 1 push(es) to main in a row"*$'\n'"exit 0")
+  "cost-drift=unmeasured"$'\n'"cost-drift-why=1 of the drafts gate's cost rows was read on an earlier push to main and is in none of main's newest trees now: budget-test-stand-in."*"claude-config-cold-drift-main-"*"every one of the drafts gate's 1 cost rows was within its line"*" That is 1 push(es) to main in a row"*$'\n'"exit 0")
     check "#4370 a row read on an earlier push and in none of main's trees now holds a green walk unmeasured, naming it and how to let it go" ok ;;
   *) check "#4370 a row read on an earlier push and in none of main's trees now holds a green walk unmeasured, naming it and how to let it go" "answered: $(tr '\n' '|' <<< "$gone1" | cut -c1-700)" ;;
 esac
 gone_at="$(in_a_row "$WGREEN" "$WGREEN_RC" "$rec" $((UNANSWERED - 1)) | drift_of)"
 # shellcheck disable=SC2254
 case "$gone_at" in
-  "cost-drift=red"$'\n'"cost-drift-why=this check has given no green or red answer on $UNANSWERED pushes to main in a row"*"budget-test-pr-review"*$'\n'"exit 0")
+  "cost-drift=red"$'\n'"cost-drift-why=this check has given no green or red answer on $UNANSWERED pushes to main in a row"*"budget-test-stand-in"*$'\n'"exit 0")
     check "#4370 and it is still held on every push after, so main turns red at the setting" ok ;;
   *) check "#4370 and it is still held on every push after, so main turns red at the setting" "answered: $(tr '\n' '|' <<< "$gone_at" | cut -c1-500)" ;;
 esac
 printf 'garbage\n' > "$TMPROOT/walk-garbage.out"
 settled "$TMPROOT/walk-garbage.out" 124 "$rec" > /dev/null
-grep -q '^rows-seen=.*budget-test-pr-review' "$rec" \
+grep -q '^rows-seen=.*budget-test-stand-in' "$rec" \
   && check "#4370 a walk that read no rows (stopped by its clock) keeps the rows kept before" ok \
   || check "#4370 a walk that read no rows (stopped by its clock) keeps the rows kept before" "record: $(tr '\n' '|' < "$rec" 2> /dev/null)"
 back="$(settled "$WBOTH" "$WBOTH_RC" "$rec" | drift_of)"
