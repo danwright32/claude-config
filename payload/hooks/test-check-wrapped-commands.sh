@@ -662,9 +662,10 @@ done
 # lib/shell-words.py with no category here fails this, rather than being counted as "other" for ever
 # (L96). The first eight cases above are one per reason; the last two, a script run by its path and
 # one sourced (claude-config#1623), share the script-file reason under wrappers of their own. The
-# ninth reason, a name in braces (claude-config#5128), is recorded in section 6 below.
+# ninth reason, a name in braces (claude-config#5128), is recorded in section 6 below, and the
+# tenth, a word in braces (claude-config#5178), in section 7.
 whys="$(python3 -c 'import re, sys; print(len(re.findall(r"^WHY_[A-Z_]+ = ", open(sys.argv[1]).read(), re.M)))' "$DIR/lib/shell-words.py")"
-check_eq "#1492 every reason the reader gives is one of the nine categories recorded in this suite" "9" "$whys"
+check_eq "#1492 every reason the reader gives is one of the ten categories recorded in this suite" "10" "$whys"
 
 # An override is recorded as one, with what it overrode, and the command still runs in silence.
 recorded "the override" "SKIP_WRAPPED_CHECK=1 bash -c \"\$CMD\" # git" "bash -c" variable overridden
@@ -834,8 +835,6 @@ done <<'PLAIN'
 \{a..c} x
 {a..c\} x
 { gh pr view 7; }
-echo {1..3}
-mkdir -p src/{a,b}/{1..3}
 cp notes.{txt,bak}
 git diff HEAD~{1,2}
 git stash show stash@{0}
@@ -874,6 +873,101 @@ check_eq "#5128 with no python3 a name in braces is refused as not judged" "2" "
 check "#5128 and the refusal does not say it stands beside git, gh or rtk" "holds braces a shell may expand into a program's name" "$out"
 nopy 'ls -la'
 check_eq "#5128 control: with no python3 a plain command passes in silence" "0|" "$rc|$out"
+
+# 7. Braces among a command's words (claude-config#5178). The shells expand braces in every word
+# of a command, so `git push --forc{e..e} origin main` is a force push in a line that holds no
+# --force. Where the reader can write the braces out (one pair of plain words, as in
+# {--force,origin}), the command the shell runs is a record every gate judges, and this guard
+# stays out of it. Where it cannot (a sequence, braces inside braces, a second pair, a quote or a
+# variable among them), no gate can say what the word is when the program runs, so the command is
+# refused here whatever it names. Braces in quotes, behind a $, in a test, in the list of a loop
+# or in the target of a redirection are no such word. Two commands the #5128 controls passed,
+# `echo {1..3}` and `mkdir -p src/{a,b}/{1..3}`, are refused now: the issue asks for a sequence
+# among the words to be refused, and no reading here tells an echo's from a push's.
+refused_words(){ # refused_words <command>
+  judge "$1"
+  check_eq "#5178 refused: $1" "2" "$rc"
+  check "#5178 and the refusal says a word is in braces: $1" "was not run, because one of its words is written with braces" "$out"
+  check "#5178 and says what to do instead: $1" "Write each word out in full" "$out"
+  check "#5178 and offers the one command override: $1" "SKIP_WRAPPED_CHECK=1" "$out"
+  out="$(payload "$1" | bash "$LONE1623/check-wrapped-commands.sh" 2>&1)"; rc=$?
+  check_eq "#5178 and the text filter does not pass it over: $1" "2" "$rc"
+  out="$(raw_payload "$(printf '%s' "$1" | python3 -c 'import json, sys; sys.stdout.write(json.dumps(sys.stdin.read())[1:-1])')" | bash "$LONE1623/check-wrapped-commands.sh" 2>&1)"; rc=$?
+  check_eq "#5178 nor in a payload written with no blanks: $1" "2" "$rc"
+}
+while IFS= read -r line; do
+  refused_words "$line"
+done <<'UNMODELED'
+git push --forc{e..e} origin main
+git push -{f..f} origin main
+gh pr merge {7..7}
+gh pr merge {{7,8},9}
+gh pr merge {7,8}{a,b}
+gh pr merge {$x,7}
+gh pr merge $x{a,b}
+gh pr merge {"7",8}
+gh pr merge {7,'8 9'}
+gh pr merge 7 --body {a,}
+psql -{c..c} 'select 1'
+nice -n {1..5} ls
+env -u {X,g{h,x}} pr merge 7
+bash -c 'echo {1..3}'
+if true; then echo {a..c}; fi
+true | echo {a..c}
+echo {1..3}
+echo {"a":1,"b":2}
+mkdir -p src/{a,b}/{1..3}
+ls {a,b},c
+find . -maxdepth 0 -exec echo {1..3} \;
+git {push,-q} --forc{e..e} origin main
+echo {{},x}
+ls {}{a,b}
+cd /srv/{a,b} && ls
+UNMODELED
+judge 'echo {1..3}'
+check "#5178 the refusal says why the braces cannot be read" "braces the shell expands" "$out"
+check "#5178 and points at the issue" "claude-config#5178" "$out"
+# What the reader can write out is judged by the gates themselves, and passes here, and so does
+# every brace the shells expand nothing of.
+while IFS= read -r line; do
+  allowed "#5178 control: $line" "$line"
+done <<'PLAIN'
+git push origin feature/{a,b}
+git push {--force,origin} main
+gh {pr,view} 7
+gh pr view {7,--json,state}
+mkdir -p src/{a,b}
+cp notes.txt{,.bak}
+grep -r needle --include=*.{ts,tsx} .
+ls ~/{a,b}
+nice -n {5,ls} -la
+git diff HEAD~{1,2} -- src/{a,b}.ts
+curl -s -d '{"a":1,"b":2}' https://example.invalid/x
+gh api repos/o/x/issues -f body='{"a":1,"b":[2,3]}'
+git commit -m "fix {a,b} and {1..3}"
+jq '{a: .a, b: .b}' x.json
+[[ abb =~ ^ab{1,3}$ ]] && git status
+for i in {1..3}; do git status; done
+for f in src/{a,b}/{1..3}; do git add "$f"; done
+case {a,b} in *) git status ;; esac
+X={1..3} git status
+git status > out{1..3}.txt
+git log --format='%h {%an,%ae}'
+git status # see {1..3}
+echo \{1..3\}
+echo ${X}{.txt} $((1 + 2))
+git stash show stash@{0}
+find . -name '*.{js,ts}' -exec git add {} +
+echo {},{} a{},{}b
+xargs -I{} sh -c 'echo {},{}'
+find . -type f -exec sh -c 'echo {},{}' \;
+PLAIN
+allowed "#5178 control: a heredoc body holding a sequence among its words" $'cat > x.txt <<\'EOF\'\necho {1..3} {a,{b,c}}\nEOF'
+allowed "#5178 the override, for one command" "SKIP_WRAPPED_CHECK=1 echo {1..3}"
+recorded "a word in braces" "echo {1..3}" "brace" brace-word
+recorded "the override of a word in braces" "SKIP_WRAPPED_CHECK=1 echo {1..3}" "brace" brace-word overridden
+nopy 'echo {1..3}'
+check_eq "#5178 with no python3 a word in braces is refused as not judged" "2" "$rc"
 
 echo
 echo "passed: $pass, failed: $fail"

@@ -4459,7 +4459,8 @@ The reader gets those words with their quotes already off, so there the word rea
 command's name is read as bare braces whether or not it was quoted. Once that
 word is in braces, every word in braces behind it is read as bare too, since what the name
 makes can be a runner (`find . -exec {env,-i} {git,push} --force origin main \;`). Behind a
-name typed plain, a word in braces stays the argument it is. So every gate that walks the
+name typed plain, a word in braces stays the argument it is in those words, and is read from
+the line itself where it was typed bare (below). So every gate that walks the
 shared records judges `gh pr merge 7`: the merge gates, the force push and amend gate, the no
 verify gate (`{git,commit} --no-verify -m x`) and the database ask
 (`{psql,-q} "$DATABASE_URL" -c "update ..."`). Only one pair of braces holding two or more
@@ -4473,14 +4474,44 @@ variable or an `=` among them, and braces that make a `cd`) is a record marked w
 `{g..g}{h..h} pr merge 7` runs gh in a command that holds none of git, gh or rtk. That refusal
 takes the gate's own one command override, `SKIP_WRAPPED_CHECK=1`. A command holding a brace a
 shell may expand starts the shared reader in that gate, where one naming no wrapper left before
-anything loaded. Not read, and not marked: braces among a command's arguments
-(`gh {pr,merge} 7`); braces standing where a runner takes an option's value or an operand of its
-own, which bash can still turn into the program (`nice -n {5,gh} pr merge 7`,
-`env -u {X,gh} pr merge 7`, `timeout {5,gh} pr merge 7`, `{nice,-n} {5,gh} pr merge 7`, and
-braces that make find's own `-exec`, `find . {-exec,gh} pr merge 7 \;`; claude-config#5178);
-what a pipe feeds a shell whose own name the braces make (`echo ... | {command,bash}`, read
-without the pipe); and the gates that walk a command's words themselves in place of the shared
-records. The program behind more than eight runners is not read, with braces or without.
+anything loaded.
+
+Brace expansion in every other word of a command is read the same way (claude-config#5178),
+since bash and zsh expand each word of a command and not only its name: `git push
+{--force,origin} main` is a force push, `gh {pr,merge} 7` a merge, and `nice -n {5,gh} pr merge
+7` runs gh, whose name stands where the reading takes a runner's option value (so do `env -u
+{X,gh} pr merge 7`, `{nice,-n} {5,gh} pr merge 7` and `find . {-exec,gh} pr merge 7 \;`). Behind
+a name typed plain, every pair among the command's words, and among the words behind the first
+runner in front of it, is written out in one text (`braced_command` in `lib/shell-words.py`),
+and that text is read as a command line of its own right after the command as typed, so a
+command holding many pairs adds one command. A name in braces is still written out first and
+alone, and the command it makes is read again. In these words a pair may also stand beside, or
+hold, an `=`, a `~`, a `*` or a `?` (`BRACE_WORD`), which each shell reads only once the braces
+are written out, and one of its words may be empty where the word holds more than the braces
+(`notes.txt{,.bak}`). test-gh-reader.sh holds the words made of each form to the ones a real
+bash 3.2 and zsh 5.9 make. Left as typed, with nothing marked, are the places where no shell
+turns braces into words of the command: a quoted word, a setting typed in front of the command
+and whatever else stands in front of its first runner, the target of a redirection (bash
+refuses the command and zsh writes each file), a `[[ ]]` test, the word of a `case`, the list
+in the head of a `for` or `select` loop, and the `{}` that find and xargs fill in, with a comma
+beside it or without (`sh -c 'echo {},{}'`). Every other form in a word (a sequence, braces
+inside braces, a second pair in the one word, an empty word alone, and a quote, a backslash, a
+variable or a substitution anywhere in the word) is a record marked `brace` with a reason of
+its own (`WHY_BRACE_WORD`, the ledger's `brace-word`), and `check-wrapped-commands.sh` refuses
+it whatever the command names, since `git push --forc{e..e} origin main` holds no `--force` and
+that guard keeps no list of the programs other gates watch. A typed `cd` with braces among its
+words is marked the same. So `echo {1..3}`, `mkdir -p src/{a,b}/{1..3}` and `ls "$dir"/{a,b}`
+are refused too, with `SKIP_WRAPPED_CHECK=1` as the way through. Over seven days of this Mac's
+Bash commands (62,867 calls, 53,991 distinct, 4,361 of them holding a `{`) the change newly
+refuses 6, of which 5 were tests of brace forms and 1 was a real listing behind a quoted
+variable; measured on 2026-12-15.
+
+Not read: what a pipe feeds a shell whose own name the braces make (`echo ... |
+{command,bash}`, read without the pipe); the gates that walk a command's words themselves in
+place of the shared records; and a gate that leaves on its own text screen before the reader
+starts, where a pair splits the word the screen looks for (`git commit -{-amend,-no-edit}`
+passes `amend-force-push-gate.sh`, whose screen looks for `--am` or `push`; claude-config#5179).
+The program behind more than eight runners is not read, with braces or without.
 
 A cut may add a command and must never take a setting off the one it was typed in front of.
 test-gh-reader.sh holds the class, not only the lines above: for a table of lines (settings,
@@ -4595,7 +4626,8 @@ batch briefs do.
 Every refusal it makes is recorded, overrides included (#1492), one line each in
 `~/.claude/state/wrapped-commands/refusals.tsv`: the time, the Mac, the wrapper (`direct` for a
 script run by its path, `source` for one sourced), a reason category
-(`variable`, `quote`, `input`, `depth`, `eval-cd`, `script-file`, `execdir`, `unended`, or why it
+(`variable`, `quote`, `input`, `depth`, `eval-cd`, `script-file`, `execdir`, `unended`, `brace`,
+`brace-word`, or why it
 could not judge at all) and whether it was refused or overridden. Never the command and never a path.
 Per Mac and never synced, and capped, keeping the newest (5,000 by default, set by `WRAPPED_REFUSAL_LEDGER_MAX`). A record it cannot
 write never changes the decision; the gate says so once in what it prints. Read it on each Mac with:
@@ -7709,7 +7741,10 @@ Refusing a program's name in braces (#5128) starts the reader for any command ho
 shell may expand, whatever it names: `git stash show stash@{0}` went from 0.016 to 0.140 seconds
 and `awk '{print $1}' notes.txt` from 0.014 to 0.178, while `ls -la`, `git status` and a command
 whose only braces are `${HOME}` stayed at 0.014 to 0.020; the median of nine readings each on
-2026-12-14 (load average about 150). Over
+2026-12-14 (load average about 150). Reading the other words in braces (#5178) moved none of
+those past the noise: `ls src/{a,b}` took 0.087 seconds before and 0.086 after, `git push
+{--force,origin} main` 0.081 and 0.086, and `git stash show stash@{0}` 0.083 and 0.087, the
+median of nine interleaved readings each on 2026-12-15 (load average about 17). Over
 30 days of this Mac's real commands naming git, gh or rtk (30,078), the fast path answered 24,204
 before the reader loaded where main answered 26,842; 2,638 now reach the reader through it, 863 of
 them refused

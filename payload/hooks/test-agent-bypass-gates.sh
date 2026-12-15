@@ -355,6 +355,29 @@ NAMED
 line="bash -c '{git,commit} -m x'"
 run_hook "$NV_GATE" "$(bash_payload "$line" a1b2c3d4)"
 allowed "#5128 control: an agent's plain commit behind a name in braces goes through"
+# The shells expand braces in every word of a command, so --no-verify written in braces among
+# git's own words is the flag when git runs (claude-config#5178).
+while IFS= read -r line; do
+  run_hook "$NV_GATE" "$(bash_payload "$line" a1b2c3d4)"
+  refused "#5178 an agent's command that skips hooks with braces among its words is refused: $line"
+done <<'WORDS'
+git commit {--no-verify,-m} x
+git commit --no-ver{ify,ify} -m x
+git commit -{n,m} x
+git {commit,--no-verify} -m x
+git push {--no-verify,origin} feature
+git {-c,core.hooksPath=/dev/null} commit -m x
+bash -c 'git commit {--no-verify,-m} x'
+nice -n {5,git} commit --no-verify -m x
+find . -maxdepth 0 -exec git commit {--no-verify,-m} x \;
+WORDS
+for line in "git commit {-m,x}" "git commit -m '{--no-verify,x}'" "nice -n {5,git} commit -m x"; do
+  run_hook "$NV_GATE" "$(bash_payload "$line" a1b2c3d4)"
+  allowed "#5178 control: an agent's commit that skips nothing with braces among its words goes through: $line"
+done
+line="git commit {--no-verify,-m} x"
+run_hook "$NV_GATE" "$(bash_payload "$line")"
+allowed "#5178 control: the main session's --no-verify in braces goes through"
 line="bash -c '{git,commit} --no-verify -m x'"
 run_hook "$NV_GATE" "$(bash_payload "$line")"
 allowed "#5128 control: the main session's --no-verify behind a name in braces goes through"
