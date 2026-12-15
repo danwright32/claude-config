@@ -19464,15 +19464,19 @@ with a question mark ending it or one of its sentences, and give at least two an
 what picking it does, one of them recommended with a one line reason, or say the choice is only
 your preference; `sleep_note` refuses one that does not (claude-config#4734). The recommended
 answer is listed first, labeled "(Recommended)", with its reason under the question; a question
-with none says why in a "No recommendation:" line. An Open questions item, bulleted or numbered, is
-never refused (claude-config#4757). One written as
+with none says why in a "No recommendation:" line. An Open questions item, bulleted or numbered,
+written as
 `Keep the old flag? (choices: Keep it on / Turn it off) Recommended: Keep it on, since <why>.` is
 asked with those choices, the recommended one first and labeled, its reason under the question; a
 new issue's question must be written that way, or `require-issue-fields.sh` refuses the create and
-says how to write it. An older item is asked as it is written, its "(Recommended)" choice first
-where it marks one; with no choices the line under it says "No choices were given with this
-question, so type your answer.", and says the line is not worded as a question when it has no
-question mark. A question noted on an earlier night with no answers or no question is not asked; it is
+says how to write it. Every question asked has at least two answers to pick, and none is asked as
+a typed answer (claude-config#5177). An older item naming two answers is asked as it is written,
+its "(Recommended)" choice first where it marks one. An item with fewer than two answers, or one
+not worded as a question, is not asked: it is left for the morning saying why, and its issue is
+not worked that night. An item that records a decision ("Decided by ...", "Decided: ...") is not
+asked either: it is checked off as it is written and the night summary says so, and so is an
+item your dated decision comment on the issue already answers. `require-issue-fields.sh` refuses
+a new issue whose open item is a statement or a decision, and says what to write instead. A question noted on an earlier night with no answers or no question is not asked; it is
 left for the morning saying what it lacks. Every question also has "Go to sleep, no more questions", which
 asks nothing more, and an issue's question has "Skip this one", which goes on to the next; the last
 question leaves skip off when it has answers, since nothing follows it. The questions share one 10
