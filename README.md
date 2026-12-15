@@ -7765,9 +7765,10 @@ shell may expand, whatever it names: `git stash show stash@{0}` went from 0.016 
 and `awk '{print $1}' notes.txt` from 0.014 to 0.178, while `ls -la`, `git status` and a command
 whose only braces are `${HOME}` stayed at 0.014 to 0.020; the median of nine readings each on
 2026-12-14 (load average about 150). Reading the other words in braces (#5178) moved none of
-those past the noise: `ls src/{a,b}` took 0.087 seconds before and 0.086 after, `git push
-{--force,origin} main` 0.081 and 0.086, and `git stash show stash@{0}` 0.083 and 0.087, the
-median of nine interleaved readings each on 2026-12-15 (load average about 17). Over
+those past the noise: `ls src/{a,b}` took 0.076 seconds before and 0.079 after, `git push
+{--force,origin} main` 0.076 and 0.078, `git stash show stash@{0}` 0.080 and 0.081, and `echo
+{1..3}` 0.078 and 0.080, the median of nine interleaved readings each on 2026-12-15 (load
+average about 80). Over
 30 days of this Mac's real commands naming git, gh or rtk (30,078), the fast path answered 24,204
 before the reader loaded where main answered 26,842; 2,638 now reach the reader through it, 863 of
 them refused
