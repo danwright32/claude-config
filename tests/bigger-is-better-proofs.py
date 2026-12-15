@@ -107,8 +107,13 @@ class Fixture:
         return {'HOME': self.home, 'PATH': os.environ['PATH'], 'GIT_CONFIG_NOSYSTEM': '1'}
 
     def git(self, *words, at=None, env=None):
+        # Commits are dated by this runner's clock, which the sessions inherit, since git_env leaves
+        # out the variables a shifted clock rides on (FAKETIME, LD_PRELOAD) and git alone would read
+        # the real date (#5183). A date the proof sets itself wins.
+        stamp = f'{int(time.time())} +0000'
+        dated = {'GIT_AUTHOR_DATE': stamp, 'GIT_COMMITTER_DATE': stamp}
         done = subprocess.run([GIT, '-C', at or self.repo, '-c', 'user.name=proof', '-c', 'user.email=proof@example.com', *words],
-                              capture_output=True, text=True, env={**self.git_env(), **(env or {})})
+                              capture_output=True, text=True, env={**self.git_env(), **dated, **(env or {})})
         if done.returncode != 0:
             raise RuntimeError(f'git {" ".join(words)} failed in {at or self.repo}: {done.stderr.strip()}')
         return done.stdout

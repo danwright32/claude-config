@@ -71,9 +71,20 @@ PY
 files(){ local out="" p; for p in "$@"; do out="$out${out:+,}{\"path\":\"$p\",\"additions\":1,\"deletions\":0}"; done; printf '[%s]' "$out"; }
 issue(){ printf '{"number":%s,"state":"%s","stateReason":"%s","closedByPullRequestsReferences":%s}\n' "$1" "$2" "$3" "${4:-[]}" > "$G/issue-$1.json"; }
 
+# No run waits on a real clock: each wait the helper would sleep is written to $G/slept instead,
+# and the helper's clock moves on by it. The polling policy's state is the suite's own, cleared
+# for each run so one run's looks never hold back the next, and its rate limit probe never reaches
+# GitHub.
+printf '#!/bin/bash\nprintf "%%s\\n" "$1" >> "$FAKE_GH_DIR/slept"\n' > "$SCRATCH/sleep-rec"
+printf '#!/bin/bash\nprintf "HTTP/2.0 403 Forbidden\\r\\nRetry-After: 90\\r\\n\\r\\n{}\\n"\n' > "$SCRATCH/probe"
+chmod +x "$SCRATCH/sleep-rec" "$SCRATCH/probe"
+export OLD_PRS_SLEEP="$SCRATCH/sleep-rec" GH_POLL_STATE_DIR="$SCRATCH/poll" GH_POLL_PROBE="$SCRATCH/probe" GH_POLL_LOCK_SLEEP=true
+export CLAUDE_CODE_SESSION_ID=old-prs-suite
+unset GH_POLL_PER_MINUTE OLD_PRS_POLL_LIB 2>/dev/null || true
+
 # run [helper args...]: sets out, err, code.
 run(){
-  : > "$G/calls"
+  : > "$G/calls"; : > "$G/slept"; rm -rf "$GH_POLL_STATE_DIR"
   OLD_PRS_GH="$SCRATCH/gh-run" FAKE_GH_DIR="$G" OLD_PRS_LISTS="$LISTS" python3 "$HELPER" "$@" > "$SCRATCH/out" 2> "$SCRATCH/err"
   code=$?
   out="$(cat "$SCRATCH/out")"; err="$(cat "$SCRATCH/err")"
@@ -353,6 +364,132 @@ has "unknown: a conflict found on the second reading is said" "OLD PR #45 [7 day
 has "unknown: one still unanswered waits on Dan, never read as no conflict" "] ask: GitHub has not said whether it conflicts with its base" "$(row 46)"
 same "unknown: each is read once more, not again and again" 1 "$(grep -c '^pr view 46 ' "$G/calls")"
 lacks "unknown: one GitHub answered for in the listing is not read again" "pr view 47" "$(calls)"
+same "unknown: and the listing waits for none of them" "" "$(cat "$G/slept")"
+
+# ==== 3b. settle: one reader of whether a pull request conflicts (#5098) ====
+# GitHub works out mergeable only after it is asked, so check and offer ask again over a bounded
+# wait, timed by the shared polling policy (hooks/lib/gh-poll.sh, through gh_poll.py), before an
+# unsaid answer makes a pull request a question for Dan. Never a merge on an answer not given.
+views(){ grep -c "^pr view $1 " "$G/calls"; }
+slept(){ tr '\n' ' ' < "$G/slept" | sed 's/ $//'; }
+reset
+prs prs.json '{"number":61}' '{"number":63}' '{"number":64}' '{"number":65}' '{"number":66}' '{"number":67}'
+printf '[{"mergeable":"UNKNOWN"},{"mergeable":"MERGEABLE"}]\n' > "$G/replies-61.json"
+SECONDS=0
+run check 61 --now "$NOW"
+took=$SECONDS
+same "settle: UNKNOWN then MERGEABLE merges" 0 "$code"
+has "settle: saying so" "MERGE #61 it has no conflict and every check on it is green" "$out"
+same "settle: asked once more" 2 "$(views 61)"
+same "settle: after the policy's first wait" "2" "$(slept)"
+
+printf '[{"mergeable":"UNKNOWN"}]\n' > "$G/replies-63.json"
+run check 63 --now "$NOW"
+same "settle: UNKNOWN every time is a question for Dan" 4 "$code"
+has "settle: saying GitHub has not said" "NOT MERGED #63 is in the ask bucket: GitHub has not said whether it conflicts with its base" "$out"
+has "settle: and how hard it was asked" "though it was asked again 4 times over 22 seconds" "$out"
+same "settle: asked at most 4 more times" 5 "$(views 63)"
+same "settle: each wait twice the last, up to the ceiling, inside the budget" "2 4 8 8" "$(slept)"
+if [ "$took" -le 5 ]; then check "settle: no test waits on a real clock (took ${took}s)" ok; else check "settle: no test waits on a real clock" "took ${took}s"; fi
+
+printf '[{"mergeable":"UNKNOWN"},{"mergeable":"UNKNOWN"},{"mergeable":"CONFLICTING"}]\n' > "$G/replies-64.json"
+run check 64 --now "$NOW"
+same "settle: UNKNOWN then CONFLICTING is refused" 4 "$code"
+has "settle: as a conflict" "it conflicts with its base" "$out"
+same "settle: stopping once GitHub has said" 3 "$(views 64)"
+
+# One look a minute: the first look is taken, and the next would be a minute away.
+printf '[{"mergeable":"UNKNOWN"},{"mergeable":"UNKNOWN"},{"mergeable":"MERGEABLE"}]\n' > "$G/replies-65.json"
+GH_POLL_PER_MINUTE=1 run check 65 --now "$NOW"
+same "settle: a policy wait longer than the budget stops asking, and asks Dan" 4 "$code"
+has "settle: saying the polling policy held it" "the shared polling policy held the next look for" "$out"
+same "settle: never waits out the policy past the budget" "2 4" "$(slept)"
+same "settle: and never asks GitHub past it" 2 "$(views 65)"
+
+printf '[{"mergeable":"UNKNOWN"},{"mergeable":"MERGEABLE"}]\n' > "$G/replies-66.json"
+OLD_PRS_POLL_LIB="$SCRATCH/no-such-gh-poll.sh" run check 66 --now "$NOW"
+same "settle: a polling policy that cannot be run fails toward asking, never merging" 4 "$code"
+has "settle: saying why" "the shared polling policy could not be read" "$out"
+same "settle: and GitHub is not asked again without it" 1 "$(views 66)"
+
+# A wait that cannot be made is an error, never a wait made: the asking stops toward Dan.
+printf '[{"mergeable":"UNKNOWN"},{"mergeable":"MERGEABLE"}]\n' > "$G/replies-69.json"
+prs prs.json '{"number":61}' '{"number":63}' '{"number":64}' '{"number":65}' '{"number":66}' '{"number":67}' '{"number":69}'
+OLD_PRS_SLEEP=false run check 69 --now "$NOW"
+same "settle: a sleep stand in that fails asks Dan, never merges" 4 "$code"
+has "settle: saying the wait could not be made" "the wait of 2 seconds could not be made" "$out"
+same "settle: and GitHub is not asked again" 1 "$(views 69)"
+
+printf '[{"mergeable":"UNKNOWN"},{"__fail":"GraphQL: API rate limit exceeded for user ID 1."},{"mergeable":"MERGEABLE"}]\n' > "$G/replies-67.json"
+run check 67 --now "$NOW"
+same "settle: a rate limit answer stops asking, and asks Dan" 4 "$code"
+has "settle: saying GitHub paused it" "GitHub's rate limit paused" "$out"
+same "settle: never asks through the pause" 2 "$(views 67)"
+
+# offer: an unsaid row is asked about only once GitHub still has not said after the wait.
+reset
+prs prs.json '{"number":62,"mergeable":"UNKNOWN"}'
+printf '[{"mergeable":"UNKNOWN"},{"mergeable":"UNKNOWN"},{"mergeable":"MERGEABLE"}]\n' > "$G/replies-62.json"
+run list --now "$NOW"
+has "settle: the listing reads it once more without waiting" "OLD PR #62 [7 days, not yet checked for conflicts] ask: GitHub has not said" "$(row 62)"
+run offer --now "$NOW"
+same "settle: offer exits 0" 0 "$code"
+same "settle: offer never asks Dan about one GitHub then says merges" "" "$out"
+has "settle: offer asked GitHub again over the wait" "2" "$(slept)"
+reset
+prs prs.json '{"number":62,"mergeable":"UNKNOWN"}'
+printf '[{"mergeable":"UNKNOWN"},{"mergeable":"MERGEABLE"}]\n' > "$G/replies-62.json"
+run offer --now "$NOW"
+same "settle: an offer that reads the list itself reads an unsaid row again too" "" "$out"
+reset
+prs prs.json '{"number":62,"mergeable":"UNKNOWN"}'
+printf '[{"mergeable":"UNKNOWN"}]\n' > "$G/replies-62.json"
+run offer --now "$NOW"
+has "settle: one GitHub never says is still offered to Dan" "ASK PR #62 " "$out"
+has "settle: saying it was asked again" "though it was asked again 4 times" "$out"
+
+# mine, the end of turn check: one more read without waiting, and the words never claim no conflict.
+reset
+prs prs-o_r.json '{"number":68,"mergeable":"UNKNOWN"}'
+run mine --pr o/r#68
+has "settle: mine keeps its own pull request mergeable by the watcher" "OPEN	o/r#68	merge	GitHub has not said whether it conflicts with its base" "$out"
+lacks "settle: mine never says no conflict when GitHub has not said" "has no conflict" "$out"
+same "settle: mine reads it once more" 2 "$(views 68)"
+same "settle: mine waits for nothing at the end of a turn" "" "$(slept)"
+
+# Every reading of mergeable is settle's: no other function reads the field. Read from the code
+# itself, with a control that a second reader is found.
+mergeable_readers(){
+  python3 -I - "$1" <<'PY'
+import ast, sys
+tree = ast.parse(open(sys.argv[1]).read())
+out = []
+def walk(node, fn):
+    for child in ast.iter_child_nodes(node):
+        name = child.name if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)) else fn
+        if isinstance(child, ast.Constant) and child.value == "mergeable" and name != "settle":
+            out.append(f"{name or 'module'}:{child.lineno}")
+        walk(child, name)
+walk(tree, None)
+print(" ".join(out))
+PY
+}
+same "settle: every read of mergeable in the helper goes through settle()" "" "$(mergeable_readers "$HELPER")"
+python3 -I -c 'import sys; s = open(sys.argv[1]).read(); d = "def bucket(pr, where=HERE, own=False):\n"; assert d in s; open(sys.argv[2], "w").write(s.replace(d, d + "    pr.get(\"mergeable\")\n"))' "$HELPER" "$SCRATCH/helper-copy.py"
+has "settle: control, a second reader of mergeable is found" "bucket:" "$(mergeable_readers "$SCRATCH/helper-copy.py")"
+# And a pull request settle() never read is refused by the sorter, not sorted.
+unsettled="$(python3 -I -B - "$HELPER" <<'PY' 2>&1
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("opr", sys.argv[1])
+m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+try:
+    m.bucket({"number": 1, "mergeable": "MERGEABLE", "statusCheckRollup": [], "body": ""}, own=True)
+    print("SORTED")
+except m.Unsettled as e:
+    print("REFUSED", e)
+PY
+)"
+has "settle: the sorter refuses a pull request settle() never read" "REFUSED" "$unsettled"
 
 # ==== 4. a read that fails is never read as none ====
 reset; touch "$G/prs.json.fail"
@@ -570,7 +707,9 @@ prs prs.json \
   '{"number":24,"statusCheckRollup":[{"__typename":"CheckRun","name":"tests","status":"QUEUED","conclusion":""}]}'
 run check 18 --own --now "$NOW"
 same "own: checks still running are the watcher's to wait on" 0 "$code"
-has "own: saying what was read" "MERGE #18 it has no conflict and none of its checks has failed" "$out"
+has "own: saying what was read" "MERGE #18 GitHub has not said whether it conflicts with its base" "$out"
+has "own: and that no check failed" "and none of its checks has failed" "$out"
+lacks "own: a conflict state GitHub has not said is never told as no conflict (#5098)" "has no conflict" "$out"
 run check 19 --own --now "$NOW"
 same "own: so are checks that have not reported yet" 0 "$code"
 run check 20 --own --now "$NOW"

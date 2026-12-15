@@ -18,13 +18,12 @@ import { ghRepo, githubRepo, linkRepo, repoName } from './mod-kit/hooks/repo.ts'
 import { branchAt } from './mod-kit/hooks/branch.ts'
 import { isDans } from './mod-kit/hooks/origin.ts'
 import { isOwnDialog } from '../hooks/mod-kit/asked.ts'
-import { NO_CHOICES_LEAD, NO_RECOMMENDATION_LEAD, RECOMMENDED_LEAD } from '../hooks/mod-kit/openquestions.ts'
+import { NO_RECOMMENDATION_LEAD, RECOMMENDED_LEAD } from '../hooks/mod-kit/openquestions.ts'
 import { allowanceCall } from '../hooks/mod-kit/ghallowance.ts'
 
 // The line a before bed question carries under it, saying what it recommends or that it has none
-// (#4734), or that no choices were given with it (#4757). A test names a question by its words;
-// askedFull holds it as Dan saw it.
-const RECOMMENDATION_LINE = new RegExp(`\\n(?:${RECOMMENDED_LEAD}|${NO_RECOMMENDATION_LEAD}|${NO_CHOICES_LEAD})[^\\n]*$`)
+// (#4734). A test names a question by its words; askedFull holds it as Dan saw it.
+const RECOMMENDATION_LINE = new RegExp(`\\n(?:${RECOMMENDED_LEAD}|${NO_RECOMMENDATION_LEAD})[^\\n]*$`)
 
 // The three mods this one depends on, standing in (a mod cannot import another mod's files):
 // mod-kit's band, card and send retry, the status bar's setModes, and the session registry's list.
@@ -328,6 +327,8 @@ export type Opts = {
   session?: string | null
   /** A move or link of the sleep record that fails for a reason other than the file being gone. */
   mvFails?: string
+  /** A move into a path holding `path` fails with `error`, every other move going through. */
+  mvFailsTo?: { path: string; error: string }
   lnFails?: string
   notifyFails?: boolean
   /** The night's notes file cannot be appended to (#841): the shell's own words. */
@@ -477,7 +478,7 @@ export type Opts = {
   /** gh issue view failing for one issue, with its stderr, by number (#2585). */
   issueViewFailsOn?: Record<number, string>
   /** Each issue's comments as gh issue view gives them, oldest first, by number (#1812). */
-  issueComments?: Record<number, string[]>
+  issueComments?: Record<number, (string | { body: string; authorAssociation?: string })[]>
   /** gh issue comment failing on an issue, with its stderr (#836). */
   commentFails?: Record<number, string>
   /** ls of a folder failing for a reason other than the folder being absent (#836). */
@@ -758,6 +759,7 @@ export const world = (on: On, o: Opts = {}) => {
       const [from, to] = ops as [string, string]
       if (!(from in w.files)) return fail(1, `mv: rename ${from} to ${to}: No such file or directory`)
       if (o.mvFails) return fail(1, `mv: rename ${from} to ${to}: ${o.mvFails}`)
+      if (o.mvFailsTo && to.includes(o.mvFailsTo.path)) return fail(1, `mv: rename ${from} to ${to}: ${o.mvFailsTo.error}`)
       if (o.replacedBeforeMove && from.endsWith('/current.json')) {
         w.files[from] = o.replacedBeforeMove
         o.replacedBeforeMove = undefined
@@ -1083,7 +1085,7 @@ export const world = (on: On, o: Opts = {}) => {
       if (a[0] === 'issue' && a[1] === 'view' && a.includes('state,labels')) w.issueViewTimeouts.push(e.init?.timeoutMs)
       if (a[0] === 'issue' && a[1] === 'view' && o.issueViewFails) return fail(1, o.issueViewFails)
       if (a[0] === 'issue' && a[1] === 'view' && o.issueViewFailsOn?.[Number(a[2])]) return fail(1, o.issueViewFailsOn[Number(a[2])] as string)
-      if (a[0] === 'issue' && a[1] === 'view') return ok(JSON.stringify({ state: gh.issues[Number(a[2])] ?? 'OPEN', labels: (o.issueLabels?.[Number(a[2])] ?? []).map(name => ({ name })), body: o.issueBodies?.[Number(a[2])] ?? 'The issue.\n\n## Open questions\n\nNone', comments: (o.issueComments?.[Number(a[2])] ?? []).map(body => ({ body })), url: `https://github.com/o/r/${o.pullNumbers?.includes(Number(a[2])) ? 'pull' : 'issues'}/${a[2]}` }))
+      if (a[0] === 'issue' && a[1] === 'view') return ok(JSON.stringify({ state: gh.issues[Number(a[2])] ?? 'OPEN', labels: (o.issueLabels?.[Number(a[2])] ?? []).map(name => ({ name })), body: o.issueBodies?.[Number(a[2])] ?? 'The issue.\n\n## Open questions\n\nNone', comments: (o.issueComments?.[Number(a[2])] ?? []).map(c => (typeof c === 'string' ? { body: c } : c)), url: `https://github.com/o/r/${o.pullNumbers?.includes(Number(a[2])) ? 'pull' : 'issues'}/${a[2]}` }))
       // An issue's body written whole (#1279), from standard input.
       if (a[0] === 'issue' && a[1] === 'edit') {
         if (o.editFails) return fail(1, o.editFails)

@@ -82,6 +82,10 @@ describe('a marker, read', () => {
     expect(readMarker('g7')).toEqual({ unreadable: 'it is not JSON' })
     expect(readMarker('{"owner":"s1"}')).toEqual({ unreadable: 'it names no owner, time and nonce' })
   })
+  test("a marker's own time comes back when it is a number, and is left out otherwise, so an older marker is judged as before (#5176)", () => {
+    expect(readMarker('{"owner":"s1","at":5,"nonce":"n","until":9}')).toEqual({ owner: 's1', at: 5, nonce: 'n', until: 9 })
+    expect(readMarker('{"owner":"s1","at":5,"nonce":"n","until":"soon"}')).toEqual({ owner: 's1', at: 5, nonce: 'n' })
+  })
 })
 
 describe('what each repository may do tonight', () => {

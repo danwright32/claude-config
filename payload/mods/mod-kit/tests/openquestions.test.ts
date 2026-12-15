@@ -7,12 +7,12 @@ import {
   issueRefsIn,
   itemChoices,
   leavesUnanswered,
-  NO_CHOICES_LEAD,
   NO_RECOMMENDATION_LEAD,
   openQuestionsIn,
   questionWords,
   RECOMMENDED_LEAD,
   SKIP_QUESTION,
+  withItemChecked,
   withQuestion,
 } from '../hooks/openquestions.ts'
 import { FENCE_FIXTURES } from './openquestions-fixtures.ts'
@@ -188,14 +188,35 @@ test('a numbered item is checked off by its words, never added twice, and a new 
   expect(withQuestion(body, 'New one?')).toBe(`${body}\n- [ ] New one?`)
 })
 
-// #4757: a question with no answers to pick says so on the line under it, which is not the
-// question either.
-test("a question's words, without the line /sleep puts under them saying no choices were given (#4757)", () => {
-  expect(NO_CHOICES_LEAD).toBe('No choices were given')
-  expect(questionWords(`o/r#7: Which ceiling should the guard use?\n${NO_CHOICES_LEAD} with this question, so type your answer.`)).toBe('Which ceiling should the guard use?')
-  expect(questionWords(`o/r#7: Whether to trim by age or by count.\n${NO_CHOICES_LEAD}, and this line is not worded as a question, so type what should be done about it.`)).toBe('Whether to trim by age or by count.')
-  // Only a question /sleep asks, which names its issues first, carries the line.
-  expect(questionWords(`Which ceiling?\n${NO_CHOICES_LEAD} with this question.`)).toBe(`Which ceiling?\n${NO_CHOICES_LEAD} with this question.`)
+// #5177: /sleep never asks a question with no answers to pick, so no line under a question says
+// none were given, and words that say so under a question are read as the question's own.
+test("a line under a question saying no choices were given is no line of /sleep's, so it stays the question's own words (#5177)", () => {
+  const asked = 'o/r#7: Which ceiling should the guard use?\nNo choices were given with this question, so type your answer.'
+  expect(questionWords(asked)).toBe('Which ceiling should the guard use?\nNo choices were given with this question, so type your answer.')
+})
+
+// #5177: a line that records a decision already says the answer and when it was given, so it is
+// checked off as it is written. The first line is the one asked before bed on 2026-12-14, as the
+// issue quotes it.
+const DECIDED = 'Decided by Dan on 2026-12-14 (offer ..., the bigger version): yes, a weekly check is built in this issue'
+test('an open item is checked off as it is written, its words kept and nothing added (#5177)', () => {
+  const body = ['B', '', '## Open questions', '', `- [ ] ${DECIDED}`, '- [ ] Other?', '', SESSION].join('\n')
+  const checked = withItemChecked(body, DECIDED)
+  expect(checked).toBe(['B', '', '## Open questions', '', `- [x] ${DECIDED}`, '- [ ] Other?', '', SESSION].join('\n'))
+  expect(openQuestionsIn(checked).open).toEqual(['Other?'])
+  // Run twice, it changes nothing more (assume it runs twice).
+  expect(withItemChecked(checked, DECIDED)).toBe(checked)
+  // A numbered item or a plain bullet, and other spacing, are the same item.
+  expect(withItemChecked(`## Open questions\n1.  ${DECIDED.replace('Decided by', 'Decided  by')}`, DECIDED)).toBe(`## Open questions\n- [x] ${DECIDED.replace('Decided by', 'Decided  by')}`)
+  expect(withItemChecked(`## Open questions\r\n* ${DECIDED}\r\n- [ ] Other?`, DECIDED)).toBe(`## Open questions\r\n- [x] ${DECIDED}\r\n- [ ] Other?`)
+})
+
+test('checking an item off as written changes nothing when no open item has those words: no section, another item, or a fenced one (#5177)', () => {
+  expect(withItemChecked('B\n\n- [ ] Decided: keep it.', 'Decided: keep it.')).toBe('B\n\n- [ ] Decided: keep it.')
+  expect(withItemChecked('## Open questions\n\n- [ ] Other?', 'Decided: keep it.')).toBe('## Open questions\n\n- [ ] Other?')
+  expect(withItemChecked('## Open questions\n\nNone', 'Decided: keep it.')).toBe('## Open questions\n\nNone')
+  const fenced = '## Open questions\n\n```\n- [ ] Decided: keep it.\n```\n- [ ] Other?'
+  expect(withItemChecked(fenced, 'Decided: keep it.')).toBe(fenced)
 })
 
 test('the date an answer is given, in ET', () => {

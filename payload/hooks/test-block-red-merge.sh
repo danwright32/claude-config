@@ -247,6 +247,32 @@ if denied "$(run_hook "$dir" "gh pr merge 7 --squash")"; then pass; else
 fi
 rm -rf "$dir"
 
+# claude-config#5128: bash expands braces in a command's own name before it runs anything, and
+# zsh does behind a runner or a modifier, so `{gh,pr} merge 7` is the merge. Read as a program
+# named {gh,pr} it was no merge to this gate, and a red pull request merged.
+dir=$(make_repo without-tool "$RED")
+for named in "bash -c '{gh,pr} merge 7 --squash'" "command {gh,pr} merge 7 --squash" "noglob {gh,pr,merge} 7 --squash" \
+             "{gh,pr} merge 7 --squash" "env GH_TOKEN=x {gh,pr} merge 7 --squash" "if true; then command {gh,pr} merge 7; fi" \
+             "{command,-p} {gh,pr} merge 7 --squash" "command {-p,gh} pr merge 7 --squash" "env {-i,gh} pr merge 7 --squash" \
+             "find . -maxdepth 0 -exec {gh,pr} merge 7 --squash \\;" "script -q /dev/null {gh,pr} merge 7 --squash" \
+             "find . -maxdepth 0 -exec {command,-p} {gh,pr} merge 7 --squash \\;" "find . -maxdepth 0 -exec {nohup,nice} {gh,pr} merge 7 --squash \\;" \
+             "script -q /dev/null {command,-p} {gh,pr} merge 7 --squash"; do
+  out=$(run_hook "$dir" "$named")
+  if denied "$out" && says "$out" "not green"; then pass; else
+    fail "#5128 a red pull request was allowed to merge behind a name in braces: $named: $out"
+  fi
+done
+named="bash -c '{gh,pr} view 7'"
+if denied "$(run_hook "$dir" "$named")"; then
+  fail "#5128 control: a view behind a name in braces was refused as a merge"; else pass; fi
+rm -rf "$dir"
+dir=$(make_repo with-tool "$GREEN")
+named="bash -c '{gh,pr} merge 7 --squash'"
+if denied "$(run_hook "$dir" "$named")"; then pass; else
+  fail "#5128 a plain merge behind a name in braces was allowed in a repo that carries the pinned merge tool"
+fi
+rm -rf "$dir"
+
 # 6. Anything that is not a merge is none of this hook's business.
 dir=$(make_repo with-tool "$GREEN")
 if denied "$(run_hook "$dir" "gh pr view 7")"; then
@@ -1046,6 +1072,38 @@ out=$(run_hook "$dir" "gh pr merge 7 --repo other/repo $PIN")
 if denied "$out" && holds "$out" "is not green: tests=FAILURE"; then pass; else
   fail "a red pull request named by --repo was not refused as red: $out"
 fi
+rm -rf "$dir"
+
+# claude-config#5128: GH_REPO in front of a runner and a gh named in braces is the repository the
+# merge runs in, so the gate asks about that repository's pull request, never the folder's.
+named="GH_REPO=other/repo command {gh,pr} merge 7 $PIN"
+two_repos FAILURE
+out=$(run_hook "$dir" "$named")
+if denied "$out" && holds "$out" "is not green: tests=FAILURE"; then pass; else
+  fail "#5128 a red pull request named by GH_REPO in front of a gh in braces was not refused as red: $out"
+fi
+if asked_about "other/repo"; then pass; else
+  fail "#5128 GH_REPO in front of a gh in braces did not make the gate ask gh about other/repo: $(cat "$GH_CALL_LOG")"
+fi
+rm -rf "$dir"
+two_repos SUCCESS
+out=$(run_hook "$dir" "$named")
+if denied "$out"; then fail "#5128 control: a green pull request named by GH_REPO in front of a gh in braces was refused: $out"; else pass; fi
+rm -rf "$dir"
+# The same behind a runner the braces themselves make.
+named="GH_REPO=other/repo {command,-p} {gh,pr} merge 7 $PIN"
+two_repos FAILURE
+out=$(run_hook "$dir" "$named")
+if denied "$out" && holds "$out" "is not green: tests=FAILURE"; then pass; else
+  fail "#5128 a red pull request named by GH_REPO in front of a runner and a gh in braces was not refused as red: $out"
+fi
+if asked_about "other/repo"; then pass; else
+  fail "#5128 GH_REPO in front of a runner and a gh in braces did not make the gate ask gh about other/repo: $(cat "$GH_CALL_LOG")"
+fi
+rm -rf "$dir"
+two_repos SUCCESS
+out=$(run_hook "$dir" "$named")
+if denied "$out"; then fail "#5128 control: a green pull request named by GH_REPO in front of a runner and a gh in braces was refused: $out"; else pass; fi
 rm -rf "$dir"
 
 # A cd that does not lead the command: after an assignment, and a relative one.
