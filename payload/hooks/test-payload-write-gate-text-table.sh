@@ -538,7 +538,7 @@ PY
 runbash "$(inline "$BODY")"
 refused "with the script string row out, the reading of strings takes the exec line of c01 for a hand off again"
 runbash "$A20"
-allowed "and the two rows signed earlier still pass a copied body"
+allowed "and the printed and copied rows still pass a copied body"
 # A table that is wrong stops the reading, and a call the gate could not read is refused as any
 # such call is: when it names a payload path and is made from a checkout the daemon could
 # overwrite. So these three are asked from inside the stand in checkout.

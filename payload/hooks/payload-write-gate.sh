@@ -1735,8 +1735,8 @@ def script_strings_as_text(cmd):
 # is none of, stops this reading before it judges anything, and a call this gate could not read
 # is refused as any such call is (refuse_unread).
 #
-# One more reading asks only whether a script writes at all ("writes"). The two rows signed
-# earlier are text for it, as they were. The script string row is not: a writing call named
+# One more reading asks only whether a script writes at all ("writes"). The printed and copied
+# rows are text for it, as they were. The script string row is not: a writing call named
 # inside a string still makes the script one that writes, so a path it names whole is judged.
 READINGS = ("commands", "lines", "paths", "strings", "writes")
 TEXT_KINDS = (
