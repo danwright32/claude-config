@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 #
 # verification-tally-notice.sh
-# Claude Code PostToolUse(Bash) hook (claude-config#1529): once a repository's warn tally has grown by
-# verification.py's TALLY_ASK_EVERY pull requests since Dan was last asked, ask the MAIN session to
-# put the switch to block question to him as a picker, with what the tally saw.
+# Claude Code PostToolUse(Bash) hook (claude-config#1529): once a repository's pass rate in its warn
+# tally has moved, or held high, since Dan was last asked (verification.py tally_due, the rule's one
+# home, claude-config#5226), ask the MAIN session to put the switch to block question to him as a
+# picker, with what the tally saw. Never on a count of merges alone: at a rate that does not move
+# the answer cannot change.
 #
 # require-verification-run.sh allows every merge in a repository whose areas.json says `mode: warn`,
 # and appends its verdict to that repository's tally, keyed by pull request. Warn mode exists to
@@ -17,8 +19,9 @@
 #   CLAUDE_DETACHED_RUN set     a headless run has nobody to ask
 #   asleep (sleep mode)         nobody is there; it is asked after wake, with nothing marked
 #   no tally folder             no repository has been judged in warn mode: leaves before python
-# Each question is marked asked by verification.py at the count it was asked at, so it comes again
-# only after that many more pull requests, never on every tool call.
+# Each question is marked asked by verification.py at the rate and time it was asked at, so it comes
+# again only when the rate moves from there, or holds high for a whole week after, never on every
+# tool call.
 #
 # Fails QUIET: anything it cannot read exits 0 with no output, since a notice that cannot be read
 # costs one late question, and this hook runs after every Bash call in every session.
@@ -56,7 +59,7 @@ SCRIPTS="${VR_SCRIPTS:-$HOOK_DIR/../skills/verification-guides/scripts}"
 due="$(python3 "$SCRIPTS/verification.py" tally due 2>/dev/null)" || exit 0
 [ -n "$due" ] || exit 0
 
-# The folder the code below imports verification from, only for its TALLY_ASK_EVERY, is spelt from
+# The folder the code below imports verification from, only for the rule's numbers, is spelt from
 # HOOK_DIR, this hook's own folder, never taken from $SCRIPTS: that one starts from VR_SCRIPTS,
 # which the environment may set, so the Slack drafts gate cannot tell which verification.py would be
 # imported and refuses this hook, and since claude-config#2678 the suite that runs it, as an import
@@ -71,27 +74,34 @@ sys.stdout.reconfigure(errors="replace")
 due = json.loads(sys.stdin.buffer.read().decode("utf-8", "replace"))
 if not due:
     sys.exit(0)
+pct = lambda r: "%d%%" % v._points(r)
 parts = []
 for d in due:
     kinds = ", ".join("%s %d" % (k, n) for k, n in sorted(d["kinds"].items(), key=lambda kv: -kv[1])) or "none"
-    if d["refused"] == 0:
-        rec = "Recommended: Switch to block, since every one of them would have passed."
+    if d["why"] == "held":
+        seen = ("the pass rate over the last %d pull requests judged in warn mode has held at %d%% or more for %d"
+                " days, and is %s now" % (d["prs"], v.TALLY_HOLD_POINTS, v.TALLY_HOLD_DAYS, pct(d["rate"])))
+    else:
+        seen = ("the pass rate over the last %d pull requests judged in warn mode has moved from %s (when Dan was"
+                " last asked, or when it was first measured) to %s" % (d["prs"], pct(d["last_rate"]), pct(d["rate"])))
+    if d["why"] == "held" or d["refused"] == 0:
+        rec = "Recommended: Switch to block, since %d of the last %d would have passed." % (d["passed"], d["prs"])
     elif d["kinds"].get("egress-unmeasured"):
         rec = ("Recommended: Keep warn, since %d of them carried egress-unmeasured: the egress monitor could not"
                " see those runs (egress.why in each receipt says why), and block mode would refuse every merge like"
                " them until it can." % d["kinds"]["egress-unmeasured"])
     else:
-        rec = "Recommended: Keep warn, since %d of them would have been refused." % d["refused"]
-    parts.append(
-        "%s: %d pull requests judged in warn mode, %d would have passed and %d would have been refused (by reason: %s). %s"
-        % (d["repo"], d["prs"], d["passed"], d["refused"], kinds, rec))
-print("The verification merge check has watched enough merges to ask about block mode. " + " ".join(parts) +
+        rec = "Recommended: Keep warn, since %d of the last %d would have been refused." % (d["refused"], d["prs"])
+    parts.append("%s: %s. %d would have passed and %d would have been refused (by reason: %s). %s"
+                 % (d["repo"], seen, d["passed"], d["refused"], kinds, rec))
+print("The verification merge check pass rate has changed, so it asks about block mode. " + " ".join(parts) +
       " Ask Dan now with one AskUserQuestion picker per repository, before anything else, with the recommended option"
       " first and marked: \"Switch to block\" (merges in that repository are then refused until every area they"
       " touch has a passing verification run at the merge head; the switch is setting \"mode\" to \"block\" in"
       " .claude/verification/areas.json through a pull request in that repository) and \"Keep warn\" (asked again"
-      " after %d more pull requests). Put the numbers above in the question. Make no change for Keep warn."
-      % v.TALLY_ASK_EVERY)
+      " only when that pass rate moves %d points from where it is now, or holds at %d%% or more for %d days)."
+      " Put the numbers above in the question. Make no change for Keep warn."
+      % (v.TALLY_MOVE_POINTS, v.TALLY_HOLD_POINTS, v.TALLY_HOLD_DAYS))
 ' "$HOOK_DIR/../skills/verification-guides/scripts" 2>/dev/null)" || exit 0
 [ -n "$reason" ] || exit 0
 

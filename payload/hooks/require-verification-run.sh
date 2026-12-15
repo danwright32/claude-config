@@ -34,7 +34,7 @@
 # MODE. areas.json's `mode` decides. `block` refuses with every problem named. `warn` allows every
 # merge, hands the full verdict to the session through additionalContext, and appends it to a tally
 # keyed by pull request (verification.py, outside ~/.claude); verification-tally-notice.sh asks Dan
-# whether to switch to block once that tally reaches its count. Where the mode cannot be read (the
+# whether to switch to block once the pass rate in that tally moves (claude-config#5226). Where the mode cannot be read (the
 # pull request or areas.json unreadable, areas.json malformed), the gate refuses: cannot tell is
 # never "not gated" (L490).
 #
