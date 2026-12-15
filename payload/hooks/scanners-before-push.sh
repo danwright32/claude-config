@@ -1069,9 +1069,11 @@ _sc_floor_file="$repo_dir/.claude/scanners-floor.txt"
 # with no scanning section is chosen, has no line and runs nothing, and the floor leaves it out.
 # This is the one comparison of the two there is. lib/pr-opening-check.sh asks for it on a clone of
 # the head before a pull request opens, and test-scanners-before-push.sh asks for it over the real
-# repository in CI, each with its listing in one call, so the two cannot judge the floor by
-# different rules. A walker or an opening check suite the floor names bare comes out on both sides,
-# which is how the form is held (#3183).
+# repository in CI, each with its listing in one call, so both read the same lines. What each does
+# with them is its own: both fail on a difference and on FLOOR-NOT-JUDGED, the row also holds the
+# count to a minimum it sets itself, and only the row judges a head whose opening check never
+# asked. A walker or an opening check suite the floor names bare comes out on both sides, which is
+# how the form is held (#3183).
 _sc_floor_against(){   # $1 = the listing, $2 = the floor file -> one FLOOR-EQUAL or FLOOR-NOT-JUDGED line, or a line for each difference
   local listed named l
   [ -f "$2" ] || { printf 'FLOOR-NOT-JUDGED this repository has no .claude/scanners-floor.txt\n'; return 0; }

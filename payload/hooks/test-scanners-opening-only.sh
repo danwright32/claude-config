@@ -151,6 +151,10 @@ push "$R"
 [ "$RC" -eq 0 ] && grep -q 'floor of 6' <<< "$OUT" \
   && check "a floor naming the suites marked for the opening check lets the push through" ok \
   || check "a floor naming the suites marked for the opening check lets the push through" "exit=$RC out=$OUT"
+floor_listing "$R"
+[ "$FLOOR" = "FLOOR-EQUAL 6" ] \
+  && check "and the gate reads the floor's AT-OPENING lines when it compares the floor with its listing: the 6 are equal" ok \
+  || check "and the gate reads the floor's AT-OPENING lines when it compares the floor with its listing: the 6 are equal" "got=$LIST"
 suite "$R" slowglob "exit 0"; commit_all "$R"
 push "$R"
 [ "$RC" -eq 2 ] && grep -q -F 'payload/hooks/test-slowglob.sh (run at the opening check)' <<< "$OUT" \

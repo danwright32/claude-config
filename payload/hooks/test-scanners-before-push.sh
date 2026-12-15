@@ -170,7 +170,8 @@ checkout_parts(){
     || check "#3662 the real repo's Slack gate runners suite, which walks nothing of the checkout, is not selected" ok
   # The comparison is the gate's own (SCANNERS_FLOOR=1, asked with the listing above), the one
   # lib/pr-opening-check.sh reads before a pull request opens (claude-config#5161), so this row and
-  # that check cannot come to judge the floor by two rules.
+  # that check read the same lines. Both fail on a difference and on a floor the gate could not
+  # judge; the 21 is this row's alone.
   _real_n="$(sed -n 's/^FLOOR-EQUAL \([0-9][0-9]*\)$/\1/p' <<< "$_real_floor")"
   [ "$_real_floor" = "FLOOR-EQUAL $_real_n" ] && [ "${_real_n:-0}" -ge 21 ] \
     && check "#1744 the repository's floor names exactly the $_real_n suites the gate selects" ok \
