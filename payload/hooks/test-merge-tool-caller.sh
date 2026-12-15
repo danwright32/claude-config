@@ -477,7 +477,7 @@ tool_rows() {  # $1 = a name for the folders, $2 = the tool's declared path
   if [ -r "$REPO/$path" ]; then
     echo "SUITE-PART-UNMEASURED the row of $path as a file git cannot read: this user reads a file of mode 000"
   else
-    table_row "$path" "a file git cannot read" 2 "$runner $REPO/$path $words" "could not read that file"
+    table_row "$path" "a file git cannot read" 2 "$runner $REPO/$path $words" "could not read that file"  # row-may-skip: root reads a file of mode 000, so there the branch above runs instead
   fi
   chmod 644 "$REPO/$path"
   REPO="$keep_repo"

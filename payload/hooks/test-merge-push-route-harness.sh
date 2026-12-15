@@ -5,7 +5,8 @@
 # Run: bash ~/.claude/hooks/test-merge-push-route-harness.sh
 #
 # A row whose line bash cannot run (a row name glued to a path prints "No such file or directory"
-# and exits 127) moves neither counter, so before this the suite read green with the row unrun.
+# and exits 127) moves neither counter, so the counts alone cannot show it; the harness checks
+# that every row line of the suite's file ran a check.
 # Each case below is a small suite file written here, sourcing the real harness and run as its own
 # process with this shell, so the line numbers it names are the fixture's own.
 
@@ -71,12 +72,14 @@ done
 check() { pass; }
 check
 for c in $EMPTY; do check; done
+for c in $EMPTY; do X="a b" check; done
 mpr_harness_result
 EOF
 run emptyloop.sh
 if [ "$RC" -ne 0 ]; then pass; else fail "a row in a loop over an empty list left its suite green (exit $RC)"; shown; fi
 if holds "$OUT" "row line 5 never ran"; then pass; else fail "pass inside the empty loop, line 5, was not named as never run"; shown; fi
 if holds "$OUT" "row line 9 never ran"; then pass; else fail "the suite's own row helper called in the empty loop, line 9, was not named as never run"; shown; fi
+if holds "$OUT" "row line 10 never ran"; then pass; else fail "the row helper with a name set in front of it, line 10, was not named as never run"; shown; fi
 if holds "$OUT" "row line 8 never ran" || holds "$OUT" "row line 7 never ran" || holds "$OUT" "row line 2 never ran"; then
   fail "a row line that ran was named as never run"; shown
 else pass; fi
@@ -118,6 +121,20 @@ mpr_harness_result
 EOF
 run nomark.sh
 if [ "$RC" -ne 0 ] && holds "$OUT" "row line 3 never ran"; then pass; else fail "a marker with no reason excused a row line that never ran (exit $RC)"; shown; fi
+# A row in the branch a machine does not take, as test-merge-tool-caller.sh's row of a file git
+# cannot read is under root: unmarked it fails; the clean file below carries it marked.
+fixture unmarked.sh <<'EOF'
+check_row() { pass; }
+check_row "a file this user can read"
+if [ -r /dev/null ]; then
+  echo "SUITE-PART-UNMEASURED the row below, as a machine that reads the file does"
+else
+  check_row "a file this user cannot read"
+fi
+mpr_harness_result
+EOF
+run unmarked.sh
+if [ "$RC" -ne 0 ] && holds "$OUT" "row line 7 never ran"; then pass; else fail "an unmarked row in the branch not taken did not fail its suite (exit $RC)"; shown; fi
 
 # A clean file passes: every row line ran, and the lines that are no rows are not asked about.
 fixture clean.sh <<'EOF'
@@ -138,6 +155,13 @@ cat > /dev/null <<-BODY
 	pass
 	BODY
 [ -n "${MPR_NOT_SET:-}" ] && pass  # row-may-skip: runs only where MPR_NOT_SET is set, which this suite never sets
+check_row() { pass; }
+check_row "a file this user can read"
+if [ -r /dev/null ]; then
+  echo "SUITE-PART-UNMEASURED the row below, as a machine that reads the file does"
+else
+  check_row "a file this user cannot read"  # row-may-skip: a user who reads the file runs the branch above
+fi
 pass \
   && true
 x="$(echo a <<< b)"; [ -n "$x" ] && pass
@@ -146,7 +170,7 @@ mpr_harness_result
 EOF
 run clean.sh
 if [ "$RC" -eq 0 ]; then pass; else fail "a suite whose every row line ran did not pass (exit $RC)"; shown; fi
-if holds "$OUT" "SUITE-RESULT passed=6 failed=0"; then pass; else fail "the clean suite's count is not its six checks"; shown; fi
+if holds "$OUT" "SUITE-RESULT passed=7 failed=0"; then pass; else fail "the clean suite's count is not its seven checks"; shown; fi
 
 echo "  $passed passed, $failed failed"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$passed" "$failed"

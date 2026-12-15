@@ -619,8 +619,10 @@ for opened, why in scl.unsure_heredocs(text):
     print("ERROR the heredoc opened at line %d cannot be read: %s" % (opened, why))
 names = "|".join(re.escape(n) for n in sys.argv[3].split())
 post = r"(?=[^A-Za-z0-9_(=:./-]|$)"
-row = re.compile(r"(?:^|[;&|({!)])\s*(?:" + names + ")" + post
-                 + r"|(?:^|[;&|({!)\s])(?:then|do|else|elif|if|while|until|time)\s+(?:" + names + ")" + post)
+# Names set in front of the command, as in X=1 pass: their quoted values are already left out.
+sets = r"(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*"
+row = re.compile(r"(?:^|[;&|({!)])\s*" + sets + "(?:" + names + ")" + post
+                 + r"|(?:^|[;&|({!)\s])(?:then|do|else|elif|if|while|until|time)\s+" + sets + "(?:" + names + ")" + post)
 marker = re.compile(r"#\s*row-may-skip:\s*\S")
 group = None
 def finish():
