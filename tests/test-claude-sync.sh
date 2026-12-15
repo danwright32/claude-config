@@ -41,6 +41,15 @@ export SYNC_WATCH_LOOP_MAX=1000000
 # location, which is still swept: what that loses is the saving, not the scratch.
 SUITE_SCRATCH_HOME="${SUITE_SCRATCH_HOME:-${TMPDIR:-/tmp}/claude-sync}"
 mkdir -p "$SUITE_SCRATCH_HOME" 2>/dev/null || SUITE_SCRATCH_HOME="${TMPDIR:-/tmp}"
+# Where a run's copy of this file goes: a folder of its own, under a name the scratch sweep owns,
+# holding the copy under a suite's name. Bash names that file on a line it could not run, and the
+# runner reads such a line only from a file named test-*.sh (#5120), so a copy under any other name
+# would put every row of this suite outside that rule.
+suite_self_copy(){   # suite_self_copy -> the path to write the copy to, or nothing
+  local d
+  d="$(mktemp -d "$SUITE_SCRATCH_HOME/claude-sync-suite-work.XXXXXXXX")" || return 1
+  printf '%s/test-claude-sync.sh\n' "$d"
+}
 
 # ---- the one process-tree kill (claude-config#169) ----
 # There were three: one here for #163, one in run-all-tests.sh for #165, and the watchdog's own
@@ -741,7 +750,7 @@ if [ -n "${SECTION_UNTIL:-}" ] && [ -z "${SUITE_FILTERED:-}" ]; then
 
   # Named for the same reason as everything else this suite creates: a run killed between writing
   # this copy and removing it leaves a file nothing can attribute afterwards (#36).
-  _filtered="$(mktemp "$SUITE_SCRATCH_HOME/claude-sync-suite-work.XXXXXXXX")"
+  _filtered="$(suite_self_copy)" || { echo "test suite: no scratch folder could be made for the copy this run executes from. Nothing was run." >&2; exit 3; }
   if [ "$_so_idx" -lt "$_so_i" ]; then
     _su_end=$(( ${_so_starts[$((_so_idx + 1))]} - 1 ))
   else
@@ -760,7 +769,7 @@ if [ -n "${SECTION_UNTIL:-}" ] && [ -z "${SUITE_FILTERED:-}" ]; then
   # rather than assumed.
   [ -n "${SUITE_EXTRACT_BREAK:-}" ] && printf '\nif then fi\n' >> "$_filtered"
   if ! bash -n "$_filtered" 2>/dev/null; then
-    rm -f "$_filtered"
+    rm -rf "${_filtered%/*}"
     echo "test suite: stopping after '$SECTION_UNTIL' produced a script that does not parse, so it was NOT run. This is a bug in the section extractor, not in the code under test. Run the full suite." >&2
     exit 3
   fi
@@ -769,7 +778,7 @@ if [ -n "${SECTION_UNTIL:-}" ] && [ -z "${SUITE_FILTERED:-}" ]; then
   # ordinary `SECTION_UNTIL=... bash tests/...` at depth 1, whose own #27 subruns would then be
   # refused at depth 2 for no reason. Depth counts suites started BY a suite.
   SUITE_FILTERED=1 SUITE_TARGET_SECTION="$_su_name" SUITE_DEPTH="$SUITE_DEPTH" SCRIPT_SELF="$SCRIPT_SELF" bash "$_filtered"; _rc=$?
-  rm -f "$_filtered"
+  rm -rf "${_filtered%/*}"
   exit "$_rc"
 fi
 
@@ -1155,7 +1164,7 @@ if { [ -n "${SECTION_ONLY:-}" ] || [ -n "${_so_shard_mode:-}" ]; } && [ -z "${SU
   # actually copies in can never be two different answers (L107).
   _needs_closure "$_sh_targets"
 
-  _filtered="$(mktemp "$SUITE_SCRATCH_HOME/claude-sync-suite-work.XXXXXXXX")"
+  _filtered="$(suite_self_copy)" || { echo "test suite: no scratch folder could be made for the copy this run executes from. Nothing was run." >&2; exit 3; }
   sed -n "1,$(( ${_so_starts[1]} - 1 ))p" "$0" > "$_filtered"
   _so_k=1
   while [ "$_so_k" -le "$_so_i" ]; do
@@ -1201,7 +1210,7 @@ if { [ -n "${SECTION_ONLY:-}" ] || [ -n "${_so_shard_mode:-}" ]; } && [ -z "${SU
     mv "$_so_mid" "$_filtered"
   fi
   if ! bash -n "$_filtered" 2>/dev/null; then
-    rm -f "$_filtered"
+    rm -rf "${_filtered%/*}"
     echo "test suite: running only '$SECTION_ONLY' produced a script that does not parse, so it was NOT run. This is a bug in the section extractor, not in the code under test. Run the full suite." >&2
     exit 3
   fi
@@ -1217,7 +1226,7 @@ if { [ -n "${SECTION_ONLY:-}" ] || [ -n "${_so_shard_mode:-}" ]; } && [ -z "${SU
   # status here is still the run's own.
   _so_log="$(mktemp "$SUITE_SCRATCH_HOME/claude-sync-suite-work.XXXXXXXX")"
   SUITE_FILTERED=1 SECTION_ONLY= SUITE_TARGET_SECTION="$_so_name" SUITE_TARGET_TITLES="$_so_titles_list" SUITE_DEPTH="$SUITE_DEPTH" SCRIPT_SELF="$SCRIPT_SELF" bash "$_filtered" 2>&1 | tee "$_so_log"; _so_rc=$?
-  rm -f "$_filtered"
+  rm -rf "${_filtered%/*}"
   if grep -qE 'line [0-9]+: [A-Za-z_][A-Za-z0-9_]*: unbound variable' "$_so_log" 2>/dev/null; then
     rm -f "$_so_log"
     echo "" >&2
@@ -1249,20 +1258,20 @@ fi
 # depth is passed through UNCHANGED for the same reason the SECTION_UNTIL path passes it through:
 # this is the same logical run re-executed, not a run nested inside another (#34).
 if [ -z "${SUITE_FROM_COPY:-}" ]; then
-  _full_copy="$(mktemp "$SUITE_SCRATCH_HOME/claude-sync-suite-work.XXXXXXXX")"
+  _full_copy="$(suite_self_copy)" || { echo "test suite: no scratch folder could be made for the copy this run executes from. Nothing was run." >&2; exit 3; }
   cat "$0" > "$_full_copy"
   # It has to PARSE, for the same reason the extracted copies do: a copy that does not run at all
   # would report as the code under test failing. This one is a byte for byte copy so it can only
   # fail if the ORIGINAL is mid-edit right now, which is precisely the case being defended against,
   # and saying so is far more use than a screenful of syntax errors.
   if ! bash -n "$_full_copy" 2>/dev/null; then
-    rm -f "$_full_copy"
+    rm -rf "${_full_copy%/*}"
     echo "test suite: the copy taken of this file does not parse, which means the file was being written while it was read. Nothing was run. Save your edits and start again." >&2
     exit 3
   fi
   SUITE_FROM_COPY=1 SUITE_DEPTH="$SUITE_DEPTH" SCRIPT_SELF="$SCRIPT_SELF" bash "$_full_copy"
   _fc_rc=$?
-  rm -f "$_full_copy"
+  rm -rf "${_full_copy%/*}"
   exit "$_fc_rc"
 fi
 
@@ -6911,7 +6920,8 @@ section "== #16: a commit that does not touch payload must still be sent =="
 UPB="$WORK/upbare.git"; git init -q --bare -b main "$UPB"
 UPR="$WORK/uprepo"; git clone -q "$UPB" "$UPR" 2>/dev/null
 cp "$SCRIPT" "$UPR/claude-sync"
-echo '{"hooks":{}}' > "$UPR/payload/settings.hooks.json" 2>/dev/null || { mkdir -p "$UPR/payload"; echo '{"hooks":{}}' > "$UPR/payload/settings.hooks.json"; }
+mkdir -p "$UPR/payload"
+echo '{"hooks":{}}' > "$UPR/payload/settings.hooks.json"
 echo '# rules' > "$UPR/payload/CLAUDE.md"
 git -C "$UPR" checkout -q -b main 2>/dev/null || true
 git -C "$UPR" add -A && git -C "$UPR" -c user.name=t -c user.email=t@e commit -q -m seed && git -C "$UPR" push -q -u origin main
