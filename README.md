@@ -5142,9 +5142,10 @@ claude-config#3572 the helper's checks are several suites, not one: on 2026-11-2
 `hooks/test-merge-when-ready.sh` ran past the runner's 1,200 second wall limit on GitHub's runners,
 so its sections were cut into `test-merge-when-ready.sh` (the documentation checks and sections 1
 to 9b), `-ci` (9c to 10), `-heads` (11 to 21), `-turn` (22 to 26b), `-line` (27 to 30),
-`-untested` (31 to 33) and `-bypass`, each dealt to a part by its own measured cost. Sections 9c to
-10 left the first suite for `-ci` on 2026-12-06 (claude-config#4519), when it was still the longest
-a receive could pick. All seven run the helper in one shared world, `hooks/lib/merge-when-ready-harness.sh`,
+`-untested` (31 to 33), `-bypass` and `-switch` (34 to 37), each dealt to a part by its own measured
+cost. Sections 9c to 10 left the first suite for `-ci` on 2026-12-06, and sections 34 to 37 left
+`-line` for `-switch` (claude-config#4519), each when its suite was the longest a receive could pick.
+All eight run the helper in one shared world, `hooks/lib/merge-when-ready-harness.sh`,
 as does the timing record's suite, `-timings`.
 
 Where the time between merges goes (claude-config#4769, the first phase of the merge line). At its
@@ -5235,7 +5236,7 @@ beside the ledger; the next record removes those whose process has gone
 (`hooks/test-merge-ahead.sh`). With the line off the helper asks GitHub exactly what it asked before the
 line existed, apart from the one read of the switch and the read back after the merge, which now
 names `mergeCommit` and `mergedAt` in every repository: section 34 of
-`hooks/test-merge-when-ready-line.sh` holds one whole merge against a recorded call log,
+`hooks/test-merge-when-ready-switch.sh` holds one whole merge against a recorded call log,
 `hooks/merge-when-ready-fixtures/line-off-gh-calls.txt`, for a repository with no switch, one
 switched off, the `OFF` file, the breaker, and the script missing, crashing, answering what cannot
 be read or never answering, and fails the same comparison with the switch on. Ten ways the switch
@@ -5263,7 +5264,7 @@ said, and a breaker file that cannot be read is said as that, with no end made u
 (`tests/test-status-merge-line-breaker.sh`). Each read of the switch is recorded too, and three
 failed reads running (neither a clean answer nor a 404) of a switch that was on when last read
 cleanly are noted in the issue spool, once (`hooks/test-merge-ahead-call.sh`, and section 35 of
-`hooks/test-merge-when-ready-line.sh` for what the helper says and notes). Several runs at once in
+`hooks/test-merge-when-ready-switch.sh` for what the helper says and notes). Several runs at once in
 one repository share none of this unprotected: each run's script speaks to a file of its own, and
 the switch's record is updated under a lock (`hooks/lib/pid-lock.sh`).
 
@@ -5333,7 +5334,7 @@ Mac's own merges in the repository (its merged ledger) by what the line did for 
 `line` field of each run's timing record (version 2): three running that the line should have tested
 ahead and did not, or that left no record, are said and noted in the issue spool once, beside the
 tally of every outcome, outside moves and correct declines by their own names. Suites:
-`hooks/test-merge-ahead-line.sh` for the script, section 37 of `hooks/test-merge-when-ready-line.sh`
+`hooks/test-merge-ahead-line.sh` for the script, section 37 of `hooks/test-merge-when-ready-switch.sh`
 for the helper.
 
 This repository's own switch is `.claude/merge-ahead.json` (claude-config#5018), and it is in the

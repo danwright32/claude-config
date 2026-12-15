@@ -73,6 +73,10 @@ MP_SLACK_SECONDS="${MP_SLACK_SECONDS:-60}"
 mp_swept=""
 
 mp_dir(){ printf '%s' "${MWR_PHASE_DIR:-$HOME/.claude/state/merge-phases}"; }
+# The same folder, set in MP_DIR rather than printed: mp_set runs before every wait and every gate a
+# merge asks, so it reads everything in the shell's own builtins, never a subshell or a program but
+# the one mv that replaces the record whole (claude-config#4519, as #2694 did for merge-turn.sh).
+mp__dir_set(){ MP_DIR="${MWR_PHASE_DIR:-$HOME/.claude/state/merge-phases}"; }
 
 # Records whose run has gone, swept once a run on its first write, never the writer's own. Dead only
 # on positive evidence (merge-turn.sh's turn_alive), so a run that cannot be read keeps its record.
@@ -80,7 +84,7 @@ mp_sweep(){
   local dir f b
   [ -z "$mp_swept" ] || return 0
   mp_swept=1
-  dir="$(mp_dir)"
+  mp__dir_set; dir="$MP_DIR"
   for f in "$dir"/*; do
     b="${f##*/}"
     case "$b" in ''|*[!0-9]*) continue ;; esac
@@ -96,19 +100,30 @@ mp_sweep(){
 # either is worked out afresh.
 mp__start_pid=""; mp__start=""; mp__what_in=""; mp__what=""; mp__what_set=""
 mp_set(){   # $1 = phase (local, waiting, review or suites), $2 = what, $3 = now, $4 = until (all but local) or empty
-  local dir pid="${TURN_PID:-$$}" start="${TURN_PID_START:-}" f tmp="" what since="$3"
-  dir="$(mp_dir)"; f="$dir/$pid"
+  local dir pid="${TURN_PID:-$$}" start="${TURN_PID_START:-}" f tmp="" what since="$3" l was_phase="" was_pid="" was_since=""
+  local seen=" "
+  mp__dir_set; dir="$MP_DIR"; f="$dir/$pid"
   if [ -z "$start" ]; then
     if [ "$mp__start_pid" = "$pid" ] && [ -n "$mp__start" ]; then start="$mp__start"
     else start="$(turn_proc_start "$pid")"; mp__start_pid="$pid"; mp__start="$start"; fi
   fi
   if [ -n "$mp__what_set" ] && [ "$mp__what_in" = "$2" ]; then what="$mp__what"
   else
-    what="$(printf '%s' "$2" | tr '\n\t' '  ' | cut -c1-300)"
+    # On one line and at most 300 characters, as tr '\n\t' '  ' | cut -c1-300 made it, which counted
+    # characters in this locale as ${what:0:300} does.
+    what="${2//$'\n'/ }"; what="${what//$'\t'/ }"; what="${what:0:300}"
     mp__what_in="$2"; mp__what="$what"; mp__what_set=1
   fi
-  # A phase that goes on keeps the moment it began.
-  [ "$(turn_field "$f" phase)" = "$1" ] && [ "$(turn_field "$f" pid)" = "$pid" ] && since="$(turn_field "$f" since)"
+  # A phase that goes on keeps the moment it began. Each field is the first line that starts with its
+  # name, as turn_field reads it.
+  while IFS= read -r l || [ -n "$l" ]; do
+    case "$l" in
+      "phase "*) case "$seen" in *" phase "*) ;; *) was_phase="${l#phase }"; seen="$seen phase " ;; esac ;;
+      "pid "*) case "$seen" in *" pid "*) ;; *) was_pid="${l#pid }"; seen="$seen pid " ;; esac ;;
+      "since "*) case "$seen" in *" since "*) ;; *) was_since="${l#since }"; seen="$seen since " ;; esac ;;
+    esac
+  done 2>/dev/null < "$f" || true
+  [ "$was_phase" = "$1" ] && [ "$was_pid" = "$pid" ] && since="$was_since"
   case "$since" in ''|*[!0-9]*) since="$3" ;; esac
   if { [ -d "$dir" ] || mkdir -p "$dir" 2>/dev/null; } && [ -d "$dir" ]; then
     mp_sweep
@@ -123,7 +138,7 @@ mp_set(){   # $1 = phase (local, waiting, review or suites), $2 = what, $3 = now
   return 1
 }
 
-mp_clear(){ rm -f "$(mp_dir)/${TURN_PID:-$$}" 2>/dev/null; return 0; }
+mp_clear(){ mp__dir_set; rm -f "$MP_DIR/${TURN_PID:-$$}" 2>/dev/null; return 0; }
 
 mp_waiting(){   # $1 = pid, $2 = now
   local f st cur until

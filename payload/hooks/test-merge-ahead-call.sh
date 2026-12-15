@@ -3,7 +3,7 @@
 # line's script under a bound, what counts as a fault, the breaker three faults running write and how
 # it ends, and the record of each read of a repository's switch. Every function is handed its time,
 # so no case reads a clock, and the script it runs is a stand in written by each case. The helper's
-# own use of these is tested in test-merge-when-ready-line.sh, sections 34 and 35.
+# own use of these is tested in test-merge-when-ready-switch.sh, sections 34 and 35.
 set -uo pipefail
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/suite-deadline.sh" || {

@@ -18,9 +18,10 @@
 # by its own measured cost, with every check as it was and every section keeping its number:
 # test-merge-when-ready-ci.sh (9c to 10, cut from here by claude-config#4519 so a receive that picks
 # this suite is not held by one long pole), -heads (11 to 21), -turn (22 to 26b), -line (27 to 30),
-# -untested (31 to 33) and -bypass (the bypass merge and sleep mode, once section 34). "Section N" in
-# a comment names the section of that number in whichever of them holds it. The world all seven run
-# the helper in, the counters and the result line are lib/merge-when-ready-harness.sh.
+# -untested (31 to 33), -bypass (the bypass merge and sleep mode, once section 34) and -switch (34 to
+# 37, cut from -line by #4519). "Section N" in a comment names the section of that number in whichever
+# of them holds it. The world they all run the helper in, the counters and the result line are
+# lib/merge-when-ready-harness.sh.
 set -uo pipefail
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/suite-deadline.sh" || {
@@ -104,7 +105,7 @@ for bad_args in "7 --admin" "7 --auto --squash" "7 --squash --match-head-commit 
 done
 out="$(run --squash)"; rc=$?
 check_eq "#851 refuses with no pull request number" "64" "$rc"
-out="$(cd "$WORKDIR" && bash "$HELPER" 7 --squash 2>&1)"; rc=$?
+out="$(cd "$WORKDIR" && mwr_helper 7 --squash 2>&1)"; rc=$?
 check_eq "#851 refuses outside a checkout, where no review can be run" "64" "$rc"
 
 # =================================================================================================
@@ -893,7 +894,7 @@ check_eq "#2304 and GitHub was never asked" "0" "$(count gh-calls 'pr view')"
 # folder inside the checkout, every line, the exit line included, lands in the one file named.
 mkdir -p "$REPO/sub"; rm -f "$REPO/sub/rel.log" "$REPO/rel.log"
 fresh "$OLD" 0 "$GREEN"
-out="$( (cd "$REPO/sub" && bash "$HELPER" 7 --squash --log=rel.log 2>&1) )"; rc=$?
+out="$( (cd "$REPO/sub" && mwr_helper 7 --squash --log=rel.log 2>&1) )"; rc=$?
 check_eq "#2304 a relative --log run still merges" "0" "$rc"
 check "#2304 a relative --log keeps the start line where the caller named it" "merge-when-ready: started for #7" "$(cat "$REPO/sub/rel.log" 2>/dev/null)"
 check "#2304 a relative --log keeps the merge line there too, after the helper moves" "Merged #7 in acme/widget at ${OLD:0:7}" "$(cat "$REPO/sub/rel.log" 2>/dev/null)"
@@ -903,7 +904,7 @@ rm -f "$REPO/sub/rel.log" "$REPO/rel.log"
 
 # A relative --log whose folder does not exist is refused, naming that folder, before anything runs.
 fresh "$OLD" 0 "$GREEN"
-out="$( (cd "$REPO/sub" && bash "$HELPER" 7 --squash --log=missing/d.log 2>&1) )"; rc=$?
+out="$( (cd "$REPO/sub" && mwr_helper 7 --squash --log=missing/d.log 2>&1) )"; rc=$?
 check_eq "#2304 a relative --log into a missing folder is refused" "64" "$rc"
 check "#2304 naming the folder that does not exist" "does not exist" "$out"
 check_eq "#2304 and GitHub was never asked for it" "0" "$(count gh-calls 'pr view')"
