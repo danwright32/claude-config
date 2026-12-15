@@ -74,8 +74,7 @@ check_eq "and merges, once" "1" "$(count gh-calls '^pr merge 7 --repo acme/widge
 # =================================================================================================
 # 3. The ceilings. Each path is one every merge suite takes many times over.
 # =================================================================================================
-# Each path's count on main before #4519, then after it, as measured on 2026-12-14:
-#   a plain merge 594, 239; after an update 777, 351; one read asked again 633, 279; refused 421, 197.
+# Each ceiling is about a tenth over the count measured for its path when the ceiling was set.
 # Up to date, green and reviewed: merged at once (section 2 of test-merge-when-ready.sh).
 under "a plain merge" 263 "$got"
 

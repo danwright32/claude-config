@@ -5145,8 +5145,10 @@ to 9b), `-ci` (9c to 10), `-heads` (11 to 21), `-turn` (22 to 26b), `-line` (27 
 `-untested` (31 to 33), `-bypass` and `-switch` (34 to 37), each dealt to a part by its own measured
 cost. Sections 9c to 10 left the first suite for `-ci` on 2026-12-06, and sections 34 to 37 left
 `-line` for `-switch` (claude-config#4519), each when its suite was the longest a receive could pick.
-All eight run the helper in one shared world, `hooks/lib/merge-when-ready-harness.sh`,
-as does the timing record's suite, `-timings`.
+They all run the helper in one shared world, `hooks/lib/merge-when-ready-harness.sh`, as do the
+timing record's suite, `-timings`, and `-starts`, which counts the processes four of the helper's
+paths start and holds each under a ceiling, so a change that makes a merge start many more fails
+there (claude-config#4519).
 
 Where the time between merges goes (claude-config#4769, the first phase of the merge line). At its
 end, however it ends, the helper appends one JSON line to

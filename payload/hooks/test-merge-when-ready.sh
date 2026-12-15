@@ -14,14 +14,11 @@
 # This suite once held every check of the helper, 1,600 of them, and on 2026-11-24 it ran past
 # run-all-tests.sh's 1,200 second wall limit on GitHub's runners (exit 124), which stopped the config
 # sync between the two Macs (claude-config#3572, L315). It now holds the documentation and placement
-# checks, which run once, and sections 1 to 9b. The rest are suites of their own, each dealt to a part
-# by its own measured cost, with every check as it was and every section keeping its number:
-# test-merge-when-ready-ci.sh (9c to 10, cut from here by claude-config#4519 so a receive that picks
-# this suite is not held by one long pole), -heads (11 to 21), -turn (22 to 26b), -line (27 to 30),
-# -untested (31 to 33), -bypass (the bypass merge and sleep mode, once section 34) and -switch (34 to
-# 37, cut from -line by #4519). "Section N" in a comment names the section of that number in whichever
-# of them holds it. The world they all run the helper in, the counters and the result line are
-# lib/merge-when-ready-harness.sh.
+# checks, which run once, and sections 1 to 9b. The rest are in the other suites that source
+# lib/merge-when-ready-harness.sh, each dealt to a part by its own measured cost, so a receive that
+# picks this suite is not held by one long pole, and every section keeps its number. "Section N" in a
+# comment names the section of that number in whichever of them holds it. The world they all run the
+# helper in, the counters and the result line are lib/merge-when-ready-harness.sh.
 set -uo pipefail
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/suite-deadline.sh" || {

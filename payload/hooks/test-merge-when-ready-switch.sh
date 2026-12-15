@@ -5,10 +5,10 @@
 #
 # test-merge-when-ready.sh ran past run-all-tests.sh's 1,200 second wall limit on GitHub's runners
 # on 2026-11-24 (exit 124), which stopped the config sync between the two Macs: one piece held
-# against a fixed deadline had grown to most of it (L315). Its sections are now nine suites, each
-# dealt to a part by its own measured cost (claude-config#3572, #4519). These four sections were the
-# second half of -line until #4519, when -line was the longest suite a receive of the helper waited
-# on. Every check is as it was, and each section keeps its number.
+# against a fixed deadline had grown to most of it (L315). Its sections are in the suites that source
+# lib/merge-when-ready-harness.sh, each dealt to a part by its own measured cost (claude-config#3572,
+# #4519). These four are a suite apart from -line so that neither is a long pole a receive of the
+# helper waits on. Each section keeps its number.
 #
 # A receive runs a suite when it names a file the receive changed. This suite and -line each name
 # every file -line named before the split, so no change runs fewer of their checks than it did:

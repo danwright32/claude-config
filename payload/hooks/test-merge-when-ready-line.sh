@@ -2,17 +2,13 @@
 # Tests for lib/merge-when-ready.sh, sections 27 to 30 of what was one suite, test-merge-when-ready.sh:
 # a conflict confined to README.md's mods table rows, merging as an account that can merge, what
 # one look costs while it waits in line, and a waiting run leaving GitHub to the run holding it.
-# Sections 34 to 37, the merge line's switch, were here too until #4519 moved them to -switch.
 #
 # test-merge-when-ready.sh ran past run-all-tests.sh's 1,200 second wall limit on GitHub's runners
 # on 2026-11-24 (exit 124), which stopped the config sync between the two Macs: one piece held
-# against a fixed deadline had grown to most of it (L315). Its sections are now nine suites, each
-# dealt to a part by its own measured cost (claude-config#3572, #4519): test-merge-when-ready.sh (its
-# documentation checks and sections 1 to 9b), -ci (9c to 10), -heads (11 to 21), -turn (22 to 26b),
-# -line (27 to 30), -untested (31 to 33), -bypass (the bypass merge and sleep mode), -switch (34 to
-# 37) and -timings (the timing record each run appends). Every check is as it was, and each section
-# keeps its number, so "section N" in a comment names the section of that number in whichever suite
-# holds it.
+# against a fixed deadline had grown to most of it (L315). Its sections are in the suites that source
+# lib/merge-when-ready-harness.sh, each dealt to a part by its own measured cost (claude-config#3572,
+# #4519). Each section keeps its number, so "section N" in a comment names the section of that number
+# in whichever suite holds it.
 #
 # A receive runs a suite when it names a file the receive changed. This suite and -switch each name
 # every file this one named before the split, so no change runs fewer of their checks than it did:
@@ -39,8 +35,15 @@ DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
   exit 1
 }
 mwr_harness_build
-# Section 30 waits on its simulated runs with hang_wait (lib/hang-wait.sh), as section 20 does.
+# Section 30 waits on its simulated runs with hang_wait (lib/hang-wait.sh), as section 20 does, and
+# makes the pipe each run waits at with lib/fifo-gate.sh, whose keeper holds it open until the same
+# ceiling.
 . "$DIR/lib/hang-wait.sh"
+. "$DIR/lib/fifo-gate.sh" || {
+  echo "FAIL: $(basename "$0"): lib/fifo-gate.sh could not be read, so this suite's pipes would have no keeper."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
 
 # =================================================================================================
 # 27. A conflict confined to README.md's mods table rows is merged here (claude-config#1867). On
@@ -499,8 +502,8 @@ chmod +x "$SIMBIN/gh"
 # here, a run in line then found the holder's place gone and took the turn.
 #   A run waits for its wake blocked in a read of its own pipe, made by sim_start, never by polling
 # for its mark to go: nine runs polling every 10 ms were most of this section's CPU (claude-config#4519).
-# The pipe is held open before the mark is written, so the line sim_wake writes after taking the mark
-# away waits in the pipe until this read takes it.
+# The pipe's keeper holds it open from its making, so the line sim_wake writes after taking the mark
+# away waits in the pipe until this read takes it, and no open of it waits.
 sim_sleep(){ (
   set +e +u
   { [ -e "$SIM_DIR/stop" ] || [ -e "$SIM_DIR/$SIM_ME.quit" ]; } && { kill -TERM "$$"; exit 0; }
@@ -521,11 +524,13 @@ export SIM_DIR HANG_S
 # sim_run's wait once it has stopped them; nothing is printed between their start and that wait, so
 # whatever a run says goes to its own file, and what the simulation itself says to SIM_DIR/said.
 SIM_PIDS=""
-# sim_wake <pr>: takes its mark away, then wakes it. A run not waiting holds its pipe open nowhere,
-# so the line is dropped.
+# sim_wake <pr>: takes its mark away, then wakes it. Only a run asleep at its mark or ended is woken,
+# so the line is read by its next sleep or by nobody, never by a sleep it was not meant for.
 sim_wake(){ rm -f "$SIM_DIR/$1.wake"; [ ! -p "$SIM_DIR/$1.pipe" ] || printf 'w\n' 1<> "$SIM_DIR/$1.pipe"; }
 sim_start(){ # sim_start <pr>: starts a run, then waits until it first sleeps
-  mkfifo "$SIM_DIR/$1.pipe" || echo "run $1 has no pipe: mkfifo failed" >> "$SIM_DIR/said"
+  if ! fifo_gate_make "$SIM_DIR/$1.pipe"; then
+    echo "run $1 has no pipe" >> "$SIM_DIR/said"
+  fi
   ( export MWR_POLL_SECONDS=60 MWR_POLL_MAX_SECONDS=180 GH_POLL_PER_MINUTE=4 MWR_LINE_SECONDS=100000
     cd "$REPO" && SIM_ME="$1" MWR_SLEEP=sim_sleep PATH="$SIMBIN:$PATH" mwr_helper "$1" --squash > "$SIM_DIR/$1.out" 2>&1
     echo "$?" > "$SIM_DIR/$1.rc" ) &
