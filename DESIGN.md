@@ -5622,11 +5622,14 @@ Not done, and not measured. The stop was not reproduced under real load: section
 `test-check-duplication.sh` brings it on with a `git archive` held open. The 10 seconds between
 the stop and the limit are a setting. A command with two readings (#3739) runs the check once for
 each. The first run counts its 170 seconds from its own start, which is later than the hook's by
-however long the helper took to start it; the second is given what the first left and is ended
-there by the helper, in the helper's words, which name the check and say to rewrite the command
-so it reads one way. So on a two reading push the check's own refusal, with its advice to send
-the same push again, is usually not the one seen. A check killed outright (the helper's kill
-landing before the removal starts, or Claude Code's limit) still leaves its folder.
+however long the helper took to start it; the second is given what the first left less 3
+seconds and is ended there by the helper. Whenever the first run took more than 7 seconds, that
+comes before the check's own stop (180 less 3 less 170), and the refusal is in the helper's
+words, which name the check and say to write the hidden command on a line of its own and send
+the whole command again. So on a two reading push on a busy Mac the check's own refusal, with
+its advice to send the same push again as it is, is not the one seen. A check killed outright
+(the helper's kill landing before the removal starts, or Claude Code's limit) still leaves its
+folder.
 
 ## The merge line starts from a recorded baseline: what phase 0 measured (#4769)
 
