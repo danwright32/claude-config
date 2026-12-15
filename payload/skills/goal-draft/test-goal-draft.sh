@@ -28,11 +28,13 @@ mkdir -p "$T/bin" "$T/gh"
 
 # The stand in gh answers `gh api <path> --jq <filter>` by running the script's own filter through jq
 # over the JSON in $T/gh/<path with / as _>, writes GH_NOISE to stderr first when it is set (as gh
-# does with GH_DEBUG), and fails like gh does (exit 1, a message on stderr) for a path with no fixture.
+# does with GH_DEBUG), logs the allowance ALLOWANCE names under GH_DEBUG=api as gh does (the helper
+# reads it from there), and fails like gh does (exit 1, a message on stderr) for a path with no fixture.
 cat > "$T/bin/gh" <<'EOF'
 #!/usr/bin/env bash
 [[ "$1" == "api" && "$3" == "--jq" ]] || { echo "stand in gh: only api <path> --jq <filter> is answered" >&2; exit 2; }
 [[ -n "${GH_NOISE:-}" ]] && printf '%s\n' "$GH_NOISE" >&2
+. "$GHA_FAKE_LOG_LIB" && gha_fake_log
 f="$GH_FIXTURES/$(printf '%s' "$2" | tr '/' '_')"
 [[ -f "$f" ]] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
 jq -r "$4" "$f"
@@ -43,6 +45,9 @@ cat > "$T/bin/pbcopy" <<'EOF'
 cat > "$CLIP_FILE"
 EOF
 chmod +x "$T/bin/gh" "$T/bin/pbcopy"
+export GHA_FAKE_LOG_LIB="$DIR/../../hooks/gh-allowance-fixtures/fake-log.sh"
+export GH_ALLOWANCE_STATE_DIR="$T/allowance"; mkdir -p "$GH_ALLOWANCE_STATE_DIR"
+unset GHA_RUN GHA_FAKE_ALLOWANCE GH_ALLOWANCE_FLOOR GH_ALLOWANCE_WAIT 2>/dev/null || true
 
 # fixture <owner/repo> issues|milestones <number> <json>   what GitHub's API answers for it
 fixture() { local f="$T/gh/repos_$(printf '%s' "$1" | tr '/' '_')_$2_$3"; printf '%s\n' "$4" > "$f"; }
@@ -58,7 +63,7 @@ fixture o/app milestones 5 '{"state":"closed","title":"Old work"}'
 
 run() { # run <stdin text>   prints the script's stdout, then its exit code on the last line
   rm -f "$T/clip"
-  printf '%s' "$1" | PATH="$T/bin:$PATH" GH_FIXTURES="$T/gh" CLIP_FILE="$T/clip" GH_NOISE="${NOISE:-}" CLIP_FAILS="${CLIP_FAILS:-}" bash "$SCRIPT" 2>"$T/err"
+  printf '%s' "$1" | PATH="$T/bin:$PATH" GH_FIXTURES="$T/gh" CLIP_FILE="$T/clip" GH_NOISE="${NOISE:-}" CLIP_FAILS="${CLIP_FAILS:-}" GHA_FAKE_ALLOWANCE="${ALLOWANCE:-}" bash "$SCRIPT" 2>"$T/err"
   echo "exit=$?"
 }
 
@@ -154,6 +159,14 @@ out="$(run $'approve\tmerging it\n')"
 check "approvals with no item are refused as no items" "$([[ "$out" == "exit=64" && ! -f "$T/clip" ]] && echo ok || echo "got: $out")"
 out="$(run '')"
 check "no items at all is refused" "$([[ "$out" == "exit=64" && ! -f "$T/clip" ]] && echo ok || echo "got: $out")"
+
+# GitHub's allowance under the floor kept for merges stops the reads, and no goal is drafted from a
+# part of the items.
+out="$(ALLOWANCE="core 100" run $'item\to/app\t12\tkept\nitem\to/web\t7\tother\n')"
+check "a read under the allowance floor stops it with 75 and copies nothing" \
+  "$([[ "$out" == "exit=75" && ! -f "$T/clip" ]] && grep -q 'STOPPED FOR THE GITHUB ALLOWANCE' "$T/err" && echo ok || echo "got: $out / $(cat "$T/err")")"
+out="$(ALLOWANCE="core 4000" run $'item\to/app\t12\tkept\n')"
+check "a read with allowance to spare goes on as before" "$([[ "$out" == "/goal Finish o/app #12 (kept)."*$'\nexit=0' ]] && echo ok || echo "got: $out")"
 
 printf 'SUITE-RESULT passed=%d failed=%d\n' "$pass" "$fail"
 [[ "$fail" -eq 0 ]]

@@ -77,6 +77,8 @@ Its exit code says what happened, and only 0 means a line was copied:
   closed. Say which and why, and fix the ref or retry. An item is
   never dropped because its read failed.
 - **64**: a line was malformed. Fix it and run again.
+- **75**: GitHub's hourly allowance fell under the share kept for merges, so it stopped reading and
+  copied nothing. Tell Dan, with the reset time it names, and run it again after that time.
 
 ### 4. Pin it and say it
 

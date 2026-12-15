@@ -14,8 +14,17 @@
 # Exit codes: 0 the line is printed and copied; 1 the line is printed but copying it failed; 2 every item is
 # finished, nothing copied; 3 the line is past MAX, the length Claude Code's /goal documentation
 # gives for a condition (not measured here), nothing copied; 4 an item's state could not be read, or is neither open nor closed, nothing
-# copied (an unread item is never dropped, since it may be the open one); 64 the input is wrong.
+# copied (an unread item is never dropped, since it may be the open one); 64 the input is wrong;
+# 75 GitHub's allowance fell under the floor kept for merges (hooks/lib/gh-allowance.sh), nothing
+# copied, run it again after the reset it names.
 set -uo pipefail
+
+# Each item is a read, so the reads go through the allowance helper every bulk reader uses.
+# shellcheck source=../../hooks/lib/gh-allowance.sh
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../hooks/lib/gh-allowance.sh" || {
+  echo "goal-draft: hooks/lib/gh-allowance.sh could not be loaded, so the allowance kept for merges could not be kept. Nothing was read or copied." >&2
+  exit 4
+}
 
 MAX=4000
 FINISH='Each is merged and confirmed live unless it says otherwise, or stops with one line in handoff.md saying what it waits on.'
@@ -79,7 +88,12 @@ while IFS="$SEP" read -r kind a b c d rest || [[ -n "${kind:-}" ]]; do
       seen_keys+=("$key")
       seen_lines+=("$given")
       # gh's stderr (an error, or GH_DEBUG lines on a good read) is kept apart from the state it prints.
-      if ! got="$(gh api "repos/$a/$path/$b" --jq "$filter" 2>"$errf")"; then
+      got="$(gha_gh api "repos/$a/$path/$b" --jq "$filter" 2>"$errf")"; rc=$?
+      if [[ $rc -eq $GHA_STOP_EXIT ]] && gha_stopped; then
+        cat "$errf" >&2
+        gha_stop_exit "goal-draft, copying nothing,"
+      fi
+      if [[ $rc -ne 0 ]]; then
         say "goal-draft: the state of $name could not be read ($(tr '\n' ' ' < "$errf")), so nothing was copied. Check it and run again."
         exit 4
       fi
