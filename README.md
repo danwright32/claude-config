@@ -161,15 +161,15 @@ bytes suite, 0.6 to 1.2 for the mods table and 0.2 to 0.3 for the line length.
 
 Six more guards had sent pull requests back from CI alone in the same count, 6 of the 41 (#5161).
 Each was timed alone, 7 runs on 12 cores at load averages of 10 to 18 on 2026-12-15, and read
-from the durations CI records for four runs of main. A guard that adds under 10 seconds at the
-median runs at every push; a slower one runs at the opening check only (both decided 2026-12-15 by
-the session building #5161, the issue's recommended choices). Four run at every push, in five
-suites, each with a listing check of its own:
+from the durations CI records for four runs of main. The rule: a guard that adds under 10 seconds
+at the median, timed alone, runs at every push, and a slower one runs at the opening check only.
+Four run at every push, in five suites, each with a listing check of its own:
 `hooks/test-hook-coverage.sh` (5.5 to 7.1 seconds alone, 4 to 6 on CI),
 `tools/test-time-push-gates.sh` (2.5 to 2.7, CI 2), the builder and reader prompt budgets in
 `skills/orchestrate/test-builder-type.sh` (1.5 to 2.1, CI 1) and `hooks/test-rule-file-budget.sh`
-(2.9 to 3.7, CI 1), and the word position scan, moved into `hooks/test-word-position-scan.sh` (0.3
-for the scan; its old home, `hooks/test-gh-reader.sh`, takes 24 to 36 on CI). Two run at the
+(2.9 to 3.7, CI 1), and the word position scan over the real hooks, in a suite of its own,
+`hooks/test-word-position-scan.sh` (0.3 for the scan). `hooks/test-gh-reader.sh` still holds the
+same run beside the fixtures that watch the scan fail, and takes 24 to 36 on CI. Two run at the
 opening check. `tests/test-sleep-silence.sh` took 9.3 to 11.1 seconds alone (median 9.9) and 8 to
 10 on CI (median 10). The other is the floor's equality with the listing, which only
 `test-scanners-before-push.sh` held, in CI. The gate makes that comparison itself: asked for its

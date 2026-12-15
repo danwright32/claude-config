@@ -146,9 +146,9 @@ checkout_parts(){
   # installed gate takes for a scanner it does not select and blocks every push on, fails here.
   # The suites marked to run at the opening check only (claude-config#5161) are named the same way,
   # `AT-OPENING <path>`.
-  # The guards CI alone ran until claude-config#5161, each placed by its time alone: under 10
-  # seconds at the median runs at every push, slower at the opening check (a setting, decided on
-  # 2026-12-15, not a measurement).
+  # Each of these six lines must stay in the listing: a guard that loses its line is left to CI
+  # alone (claude-config#5161). Each is placed by its time alone: under 10 seconds at the median
+  # runs at every push, slower at the opening check (the 10 is a setting, not a measurement).
   for _want in "SUITE payload/hooks/test-hook-coverage.sh" "SUITE tools/test-time-push-gates.sh" \
       "SUITE payload/skills/orchestrate/test-builder-type.sh" "SUITE payload/hooks/test-rule-file-budget.sh" \
       "SUITE payload/hooks/test-word-position-scan.sh" "AT-OPENING tests/test-sleep-silence.sh"; do

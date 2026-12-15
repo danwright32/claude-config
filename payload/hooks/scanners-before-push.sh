@@ -987,8 +987,8 @@ PROGS
 # a line that begins with the mark, `OPENING_CHECK_ONLY="<its reason>"`, and is then never run here,
 # whatever else it reads: it is listed as `AT-OPENING <path>`, which lib/pr-opening-check.sh runs
 # before a pull request opens. A guard that adds under 10 seconds at the median, timed alone, runs
-# at every push; a slower one carries the mark (decided 2026-12-15, the issue's recommended
-# choices). The mark is found by its own line, never a list kept by hand (L96), and a mark with no
+# at every push; a slower one carries the mark (the 10 is a setting, not a measurement).
+# The mark is found by its own line, never a list kept by hand (L96), and a mark with no
 # reason is no mark. It is read from each suite's WHOLE TEXT, by one grep over every suite: a line
 # that begins with it cannot be a comment, and a line of a heredoc that begins with it counts like
 # any other, since this gate reads lines and not shell. That leans toward the opening check, which
