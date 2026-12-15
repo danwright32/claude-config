@@ -439,6 +439,36 @@ world; breaks "$(pulls_ep 1)"
 out="$(bash "$TOOL" --repo "$R" --window "$S..$U" --windows 1 2>&1)"
 check "#4833 with no list of merges the count is unmeasured" "tree: window $S..$U UNMEASURED: GitHub did not answer for the closed pull requests" "$out"
 
+# =================================================================================================
+# The ahead line (#5126): of the window's merges whose timing record holds how its ahead test ended,
+# how many CI accepted: a hit, and an observed match, where the repository's reuse is switched off.
+# It reads the records and asks GitHub nothing.
+# =================================================================================================
+# line_rec <pr> <head> <joined offset> <merge sent offset> <what the line did>: a merged run's record.
+line_rec(){
+  jq -nc --argjson n "$1" --arg h "$2" --argjson j "$(ep "$3")" --argjson m "$(ep "$4")" --arg l "$5" \
+    '{v: 2, repo: "acme/widget", pr: $n, outcome: "merged", exit: 0, head: $h, started: $j, ended: ($m + 5), turn_joined: [$j], turn_taken: [$j],
+      updates: [], settle_waits: [], checks_green: [], review_done: [], merge_sent: [$m], line: $l}' >> "$MWR_TIMINGS_DIR/acme/widget.jsonl"
+}
+# #1 stood on its ahead test, #3 would have with reuse on, #4's own run tested another tree, #2's
+# record is from before the line kept its outcome, and #0 merged before the window.
+world; line_rec 1 h1 -100 -10 hit; line_rec 3 h3 1600 4990 observed-match; line_rec 4 h4 5100 5590 miss-tree; line_rec 0 h0 -900100 -800010 hit
+out="$(bash "$TOOL" --repo "$R" --window "$S..$U" --windows 1 2>&1)"; rc=$?
+check "#5126 an observed match is counted beside a hit as an ahead test CI accepted, over the merges whose ahead test ended" \
+  "ahead: window $S..$U accepted=2/3 ahead tests whose tree CI accepted, of the merges whose record holds how its ahead test ended: hit=1 (its own run stood on it), observed-match=1 (it would have with reuse on, which is switched off there); the rest: miss-tree=1, calls=0" "$out"
+check_eq "#5126 and the report still exits 0" "0" "$rc"
+check "#5126 the summary file holds the line" "ahead: window $S..$U accepted=2/3 " "$(cat "$MERGE_GAP_DIR"/acme/widget/*-summary.txt 2>/dev/null)"
+world; line_rec 1 h1 -100 -10 hit; line_rec 3 h3 1600 4990 hit
+out="$(bash "$TOOL" --repo "$R" --window "$S..$U" --windows 1 2>&1)"
+check "#5126 with every ahead test accepted the rest is none" "ahead: window $S..$U accepted=2/2 ahead tests whose tree CI accepted, of the merges whose record holds how its ahead test ended: hit=2 (its own run stood on it), observed-match=0 (it would have with reuse on, which is switched off there); the rest: none, calls=0" "$out"
+# A run the line declined to test, and a record with no line value, hold no outcome of an ahead test.
+world; line_rec 4 h4 5100 5590 declined:conflict
+out="$(bash "$TOOL" --repo "$R" --window "$S..$U" --windows 1 2>&1)"
+check "#5126 with no ahead test ended in the window the count is unmeasured, never 0" "ahead: window $S..$U unmeasured: no merge in the window has a record holding how its ahead test ended, calls=0" "$out"
+world; breaks "$(pulls_ep 1)"
+out="$(bash "$TOOL" --repo "$R" --window "$S..$U" --windows 1 2>&1)"
+check "#5126 with no list of merges the ahead count is unmeasured" "ahead: window $S..$U UNMEASURED: GitHub did not answer for the closed pull requests" "$out"
+
 echo
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
