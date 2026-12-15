@@ -1,6 +1,6 @@
 import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { GO_TO_SLEEP, NO_CHOICES_LINE, NOT_A_QUESTION_LINE, OLD_SHAPE_LINE, SKIP_QUESTION } from '../hooks/bedtime.ts'
+import { answerKey, GO_TO_SLEEP, NO_CHOICES_LINE, NOT_A_QUESTION_LINE, OLD_SHAPE_LINE, SKIP_QUESTION } from '../hooks/bedtime.ts'
 // The engine test harness (#3446). This file ends with closingChecks(), its last line.
 import { closingChecks, command, MIN, SLEEP, start, T0, withDeps, world } from './engine-harness.tsx'
 
@@ -144,6 +144,103 @@ test('a question left before bed is noted with its recommendation, so the next n
     [12, ['Use the long copy', 'Keep the short copy'], 'Keep the short copy', 'It fits on one line.', false],
     [13, ['A deep blue band', 'A dark gray band'], null, null, true],
   ])
+})
+
+// #5176: one /sleep showed the same before bed questions twice, a second round asking them while
+// the first still waited on Dan. The round's only guard is the preparing marker, and a marker whose
+// owner the session registry does not read as open was taken over while its round still asked.
+const SECOND_Q = { kind: 'question', repo: 'o/r', issue: 13, text: 'Which band color?', options: ['A deep blue band', 'A dark gray band'], recommended: 'A deep blue band', reason: 'It matches the header.' }
+const PREPARING = `${SLEEP}/preparing`
+// The registry reading this session as not open (its record closed, or its beat late), so every
+// owner check on a marker it holds says the owner has gone.
+const SELF_NOT_OPEN = JSON.stringify({ open: [], closed: [{ sessionId: 's1', closedAt: T0 }], unreadable: [], selfId: 's1' })
+
+test('two /sleep started at once in one session ask each before bed question once, even when the session registry reads the session as not open (#5176)', withDeps, async ($, on) => {
+  let answerFirst: (a: string) => void = () => undefined
+  const first = new Promise<string>(resolve => (answerFirst = resolve))
+  const { w, clock } = world(on, {
+    files: { [LISTS_PATH]: LISTED, [NOTES_OLD]: noted(ADVISED, SECOND_Q) },
+    githubRepos: { default: ['o/r'] },
+    registryAnswer: SELF_NOT_OPEN,
+    issueAnswers: { 'o/r#12: Which copy goes on the card?': first, 'o/r#13: Which band color?': 'A deep blue band (Recommended)' },
+  })
+  await start($ as never, clock)
+  const a = command($ as never, 'sleep')
+  await clock.advance(MIN)
+  const b = command($ as never, 'sleep')
+  await clock.advance(MIN)
+  answerFirst('Keep the short copy (Recommended)')
+  const [ra, rb] = await Promise.all([a, b])
+  // This session's goal is read from the registry's record of it, which is not there, so it is asked too: once.
+  expect(w.asked.filter(q => q.startsWith('The /goal of this session could not be read')).length).toBe(1)
+  expect(w.asked.filter(q => q.startsWith('o/r#'))).toEqual(['o/r#12: Which copy goes on the card?', 'o/r#13: Which band color?'])
+  expect(w.comments.length).toBe(2)
+  expect([ra.text, rb.text].filter(t => /^Sleep mode is on until/.test(t ?? '')).length).toBe(1)
+  expect(rb.text).toBe("This session's own /sleep is still asking its before bed questions, begun at 7:16 PM ET on Wed Dec 31. Nothing changed.")
+})
+
+test("a round still asking in this session keeps its marker past the marker's own time: a second /sleep here never takes it over (#5176)", withDeps, async ($, on) => {
+  let answerFirst: (a: string) => void = () => undefined
+  const first = new Promise<string>(resolve => (answerFirst = resolve))
+  // The first /sleep is held at its marker's link for 16 minutes, so its round asks past the marker's 15.
+  let linkDone: () => void = () => undefined
+  const linked = new Promise<void>(resolve => (linkDone = resolve))
+  const { w, clock } = world(on, {
+    files: { [LISTS_PATH]: LISTED, [NOTES_OLD]: noted(ADVISED) },
+    githubRepos: { default: ['o/r'] },
+    registryAnswer: SELF_NOT_OPEN,
+    onPreparingLinked: () => linked,
+    issueAnswers: { 'o/r#12: Which copy goes on the card?': first },
+  })
+  await start($ as never, clock)
+  const a = command($ as never, 'sleep')
+  await clock.advance(16 * MIN)
+  linkDone()
+  await clock.advance(MIN)
+  expect(w.asked.filter(q => q.startsWith('o/r#'))).toEqual(['o/r#12: Which copy goes on the card?'])
+  const second = command($ as never, 'sleep')
+  await clock.advance(MIN)
+  answerFirst('Keep the short copy (Recommended)')
+  const [ra, rb] = await Promise.all([a, second])
+  expect(w.asked.filter(q => q.startsWith('o/r#'))).toEqual(['o/r#12: Which copy goes on the card?'])
+  expect(ra.text).toMatch(/^Sleep mode is on until/)
+  expect(rb.text).toBe("This session's own /sleep is still asking its before bed questions, begun at 7:16 PM ET on Wed Dec 31. Nothing changed.")
+})
+
+test("another session's preparing marker is held until its round's time is up, whatever the registry reads; after that a gone owner's marker is taken over, so a crash costs at most that long (#5176)", withDeps, async ($, on) => {
+  const placedAt = T0 - MIN
+  const { w, clock } = world(on, {
+    files: { [LISTS_PATH]: LISTED, [PREPARING]: JSON.stringify({ owner: 's9', at: placedAt, nonce: 'n9', until: placedAt + 15 * MIN }) },
+    githubRepos: { default: ['o/r'] },
+  })
+  await start($ as never, clock)
+  expect((await command($ as never, 'sleep')).text).toBe('Sleep mode is already being prepared in session s9 since 7:15 PM ET on Wed Dec 31. Nothing changed; if that session has gone, /wake clears it.')
+  expect(w.asked).toEqual([])
+  await clock.advance(15 * MIN)
+  const r = await command($ as never, 'sleep')
+  expect(r.text).toMatch(/^Sleep mode is on until/)
+  expect(r.text).toMatch(/A sleep left half prepared by session s9 since 7:15 PM ET on Wed Dec 31 was taken over\./)
+})
+
+test('a question answered while the round waits on an earlier one is not asked: the answered records are read again before each question (#5176)', withDeps, async ($, on) => {
+  let answerFirst: (a: string) => void = () => undefined
+  const first = new Promise<string>(resolve => (answerFirst = resolve))
+  const { w, clock } = world(on, {
+    files: { [LISTS_PATH]: LISTED, [NOTES_OLD]: noted(ADVISED, SECOND_Q) },
+    githubRepos: { default: ['o/r'] },
+    issueAnswers: { 'o/r#12: Which copy goes on the card?': first, 'o/r#13: Which band color?': 'A dark gray band' },
+  })
+  await start($ as never, clock)
+  const a = command($ as never, 'sleep')
+  await clock.advance(MIN)
+  // Answered meanwhile by another route (a morning picker, another round), recorded where every route records it.
+  w.files[`${SLEEP}/answered/${answerKey('o/r', 13, 'Which band color?')}.json`] = `${JSON.stringify({ repo: 'o/r', issue: 13, text: 'Which band color?', answer: 'A deep blue band', at: T0 })}\n`
+  answerFirst('Keep the short copy (Recommended)')
+  const r = await a
+  expect(w.asked).toEqual(['o/r#12: Which copy goes on the card?'])
+  expect(w.comments.map(c => c.body.split('\n').pop())).toEqual(['Answer: Keep the short copy'])
+  expect(r.text).toMatch(/^Sleep mode is on until/)
+  expect(w.files[UNANSWERED] ?? '').toBe('')
 })
 
 // The last line of the file (#2132, #3321, #3446): its two closing checks read every world above.
