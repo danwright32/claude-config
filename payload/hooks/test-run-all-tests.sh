@@ -3702,11 +3702,11 @@ esac
 # A SUITE WITH A LINE THE SHELL COULD NOT RUN (claude-config#5120).
 #
 # `command not found` is only one of the ways bash says a line did not run. A command word holding a
-# slash is run as a path and never says it: on 2026-12-13 a row name glued to a path, `lands"$F" x`,
-# printed `<suite>: line 3: lands/var/feat: No such file or directory`, exit 127, and the suite still
-# printed a clean result line. Bash's own `<file>: line N: <word>: <reason>` shape fails the suite as
-# the words do, and a suite's own message (a program saying a file is missing, a builtin's error, a
-# quoted line) is never read as one.
+# slash is run as a path and never says it: a row name glued to a path, `lands"$F" x`, prints
+# `<suite>: line 3: lands/var/feat: No such file or directory`, exit 127, while the suite still
+# prints a clean result line. Bash's own `<file>: line N: <word>: <reason>` shape, where the file is
+# a suite, fails the suite as the words do, and a suite's own message (a program saying a file is
+# missing, a builtin's error, a quoted line) is never read as one.
 # ---------------------------------------------------------------------------
 mk_unran_suite() { # mk_unran_suite <dir> <name> <a line of bash the suite runs>
   mkdir -p "$1"
