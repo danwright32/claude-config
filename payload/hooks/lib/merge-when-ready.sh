@@ -257,7 +257,7 @@
 # see untested_step), MWR_UNTESTED_DIR (~/.claude/state/merge-untested: where their passes are kept by
 # repository and head), MWR_UNTESTED_SKIP (<why>: skip running them for this one run, which says so
 # and why), and the commands and scripts it runs, each honoured only with
-# HOOK_TESTS_RUNNING=1 (claude-config#2231, #2317, #2399, see mwr_script): MWR_SLEEP (sleep), MWR_RED_GATE, MWR_REVIEW_GATE,
+# HOOK_TESTS_RUNNING=1 (claude-config#2231, #2317, #2399, see mwr_script_get): MWR_SLEEP (sleep), MWR_RED_GATE, MWR_REVIEW_GATE,
 # MWR_CHANGELOG_GATE, MWR_DESIGN_GATE, MWR_VERIFY_GATE, MWR_CLOSING_GATE, MWR_WORK_NAMES_GATE,
 # MWR_LESSONS_GATE, MWR_REVIEW_LIB, MWR_WORKTREE_CHECK (the check that judges the merged branch's agent worktree),
 # MWR_UNTESTED_RUNNER (the runner the untested suites are run by, the head's own run-all-tests.sh),
@@ -350,9 +350,8 @@ MWR_HOOKS="$(cd "$MWR_LIB/.." && pwd)"
 # default otherwise. Each sets its one result rather than printing it, so a read costs no subshell, and
 # the caller copies it at once (claude-config#4519). No function here sets a variable its caller names:
 # the Slack drafts gate stops following this script's variables at a call to one that does, and then
-# cannot tell where the helper's files are. mwr_script and num_or print the same answers.
+# cannot tell where the helper's files are. num_or prints the same answer as num_or_get sets.
 mwr_script_get(){ if [ "${HOOK_TESTS_RUNNING:-}" = 1 ] && [ -n "$1" ]; then script_r="$1"; else script_r="$2"; fi; }
-mwr_script(){ mwr_script_get "$@"; printf '%s' "$script_r"; }
 num_or_get(){ case "$1" in ''|*[!0-9]*) num_r="$2" ;; *) num_r="$1" ;; esac; }
 num_or(){ num_or_get "$@"; printf '%s' "$num_r"; }
 mwr_script_get "${MWR_RED_GATE:-}" "$MWR_HOOKS/block-red-merge.sh"; RED_GATE="$script_r"
@@ -2461,7 +2460,7 @@ wait_for_base(){
 # because removing it would take the floor from under the session still standing in it; the sweep
 # takes it later. Nothing here can change the exit: the merge has landed, and a worktree that could
 # not be judged or removed is said and left for the sweep.
-# Named from the environment only under the test marker, as every script this runs is (see mwr_script).
+# Named from the environment only under the test marker, as every script this runs is (see mwr_script_get).
 mwr_script_get "${MWR_WORKTREE_CHECK:-}" "$MWR_HOOKS/check-stale-worktrees.sh"; WT_CHECK="$script_r"
 tidy_worktree(){
   local all line cur="" main="" wt="" real out rc tok="" said_any=""

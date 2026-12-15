@@ -12,7 +12,7 @@
 # line below is one test of it and a run with it empty asks GitHub what it always asked. ahead_record
 # is set with it, and a fault clears it only before this run built a tree, so a merge that may consume
 # one is still recorded after a fault or the breaker stops new ahead work. The script
-# and its bound are named from the environment only under the test marker (see mwr_script).
+# and its bound are named from the environment only under the test marker (see mwr_script_get).
 mwr_script_get "${MWR_LINE_SCRIPT:-}" "$MWR_LIB/merge-ahead.sh"; AHEAD_SCRIPT="$script_r"
 num_or_get "${MWR_LINE_TIMEOUT_SECONDS:-}" 60; AHEAD_BOUND="$num_r"; [ "$AHEAD_BOUND" -ge 1 ] || AHEAD_BOUND=1
 ahead_on=""; ahead_record=""; ahead_asked=""; ahead_breaker=""

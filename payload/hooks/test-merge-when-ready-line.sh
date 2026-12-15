@@ -11,7 +11,7 @@
 # A receive runs a suite when it names a file the receive changed. This suite also names the merge
 # line's files, ./.claude/merge-ahead.json, hooks/lib/fifo-gate.sh, hooks/lib/merge-ahead.sh and
 # merge-when-ready-fixtures/line-off-gh-calls.txt, so a change to the merge line runs these checks of
-# a run waiting in it.
+# a run waiting in it. These names are what the suite picker reads, so they stay here as written.
 #
 # The world they run in (the fake gh, the injected clock and sleep, the stub gates and review
 # checker, the checkout, the counters and the result line) is lib/merge-when-ready-harness.sh, the
