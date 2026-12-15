@@ -71,7 +71,7 @@
           {
             "type": "command",
             "command": "__CLAUDE_HOME__/hooks/check-duplication.sh",
-            "timeout": 60,
+            "timeout": 180,
             "onFailure": "block",
             "statusMessage": "Checking pushed changes for new duplicated code"
           },

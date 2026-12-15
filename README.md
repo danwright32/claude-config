@@ -2529,6 +2529,39 @@ real push in four, which is the setting nobody reads by the second week (L36). T
 lost "later", "not yet" and "eventually" to measurement: 419 hits across the booking app and not one a
 deferral.
 
+**The duplication check's own time (#5147).** On 2026-12-14 a push on the work MacBook was refused
+twice, two minutes apart, with only Claude Code's `[command hook 7]: timed out; blocking because
+onFailure is "block"`, while other sessions ran suites on that Mac. Claude Code numbers a command
+hook as the Nth distinct command line of its event across every matcher (fitted to labels kept in
+transcripts on the personal MacBook, as under `tools/transcript-shares.py` below), and the seventh
+for a Bash call is `check-duplication.sh`. That it was this hook on the work MacBook is inferred:
+the refused call is in no transcript on the personal MacBook, where the reading was made. What
+the check costs grows with the repository's source roots, never with the push: both sides are
+unpacked whole and `python3` is started for each reading, which is process starts and disk, the
+work that queues longest on a busy Mac. Measured on the personal MacBook on 2026-12-15, a push in
+a clone of 95 to 114 source files took 0.70 to 0.77 seconds at a load average of 15 to 25, and
+with 44 copies started at once the slowest took 11.5 seconds. A run past the old 60 second limit
+was not reproduced.
+
+So the check is registered with 180 seconds, and once a command is known to push, the rest of it
+runs in a shell of its own against a stop the first shell keeps (`lib/gate-budget.sh`, described
+under the review before pull request gate below), 170 seconds from the hook's start. At the stop
+the run and everything it started are ended, the folder it was unpacking into is removed, and the
+push is refused in the check's words: `PUSH BLOCKED: the duplication check did not finish`, the
+step it was in, how long it had run, that nothing was compared and nothing is a finding about the
+push, that the Mac was too busy for it to finish or the step hung, and to send the same push
+again. It offers no override there, since `SKIP_DUPLICATION_CHECK=1` is for a copy that cannot
+share code. Time that runs out is a refusal, never a pass. What the stop does not cover: reading
+the command before it is known to push, which every Bash call pays and only Claude Code's limit
+bounds; and, in a command with two readings (#3739), the time the helper takes to start the first
+run, which counts its 170 seconds from its own start (the second is given what the first left and
+is stopped there by the helper). Section 12 of `test-check-duplication.sh` brings the
+stop on with a `git archive` held open and a file whose presence is the stop, so no row waits on
+the clock; it also holds the numbers against the registration, the folder's removal, the same
+push passing once the step comes back, and a missing library refusing a push by name. The stop
+by the clock itself is held by `test-gate-budget.sh`. The limit is part of `settings.json`, so it
+reaches each Mac on its next pull.
+
 The AI review runs on the developer's own Claude subscription, so it costs usage allowance rather
 than money. Its cap on what it sends (300 KB) skipped none of the booking app's last 200 pushes; its
 deadline is 240 seconds and a real review measured 130 to 193 seconds with `sonnet` on

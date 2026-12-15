@@ -58,7 +58,20 @@
 #   had 2").
 #
 # Runtime on the Slate tree: 1.45s end to end (payload in, both archives, both scans, verdict out),
-# three runs on 2026-09-18, all within 0.01s of each other. Suggested hook timeout: 60s.
+# three runs on 2026-09-18, all within 0.01s of each other, on a quiet Mac.
+#
+# ITS OWN TIME (claude-config#5147). What a push costs here grows with the repository's source
+# roots, never with the push: both sides are unpacked whole and python3 is started for each
+# reading. That is process starts and disk, the work that queues longest on a busy Mac. Claude
+# Code ends the hook at its registered limit, 180 seconds, and then refuses the push with "timed
+# out" and a hook number, none of this check's words. So once a command is known to push, the
+# rest of the check runs in a shell of its own against a stop this shell keeps
+# (lib/gate-budget.sh), 170 seconds from the hook's start. At the stop the run and what it
+# started are ended, the folder it unpacked into is removed, and the push is refused by name:
+# which check it was, the step it was in, that nothing was compared, and to send the same push
+# again. Time that runs out is a refusal, never a pass, and it offers no override, which is for a
+# copy that cannot share code. Not under the stop: reading the command before it is known to
+# push, which every Bash call pays and only Claude Code's limit bounds.
 #
 # What is read on the pushed side: the COMMITS (HEAD) for a plain push. When the same command
 # commits before it pushes, nothing is in history yet, so what that commit will carry is read
@@ -89,7 +102,8 @@
 # language, same as the test gate. Never skip silently. The skip prints one line either way.
 #
 # Fails OPEN on a git error: it prints one line saying what could not be measured and allows the
-# push. A hook payload it cannot parse is refused when its raw text names a push (claude-config#1922).
+# push. A hook payload it cannot parse is refused when its raw text names a push (claude-config#1922),
+# and so is a push whose comparison did not finish in the check's own time (above).
 
 # Its own folder cut from its path in bash, never by dirname (claude-config#2081, #2130).
 case "${BASH_SOURCE[0]}" in */*) HOOK_DIR="${BASH_SOURCE[0]%/*}" ;; *) HOOK_DIR=. ;; esac
@@ -110,7 +124,7 @@ DETECTOR="$HOOK_DIR/lib/duplication.py"
 payload="$(ps_read_payload)"
 # What the segmented form hides is judged in a run of its own, in what is left of this hook's
 # registered time limit, which is the number here (claude-config#3739).
-ps_both_readings "$payload" 60
+ps_both_readings "$payload" 180
 
 parsed="$(ps_parse_payload "$payload" segmented)" \
   || ps_unparsed_refuse "$payload" check-duplication.sh SKIP_DUPLICATION_CHECK "a push" '*push*'
@@ -138,6 +152,50 @@ skip() { hook_allow_notice "duplication check: skipped, $1${typed_note:-}"; }
 [ -f "$DETECTOR" ] || skip "the detector $DETECTOR is not installed, so nothing was compared."
 command -v python3 >/dev/null 2>&1 || skip "python3 is not on the PATH, so nothing was compared."
 
+# THE CHECK'S OWN TIME (claude-config#5147), as the header says. Everything from here on, which is
+# every step that reads the repository, is the function compare_push, run in a shell of its own
+# against a stop this shell keeps.
+#
+# The numbers, in seconds from this shell's start. The limit is the registration's, and the suite
+# holds the two equal, with the limit handed to ps_both_readings above. The stop leaves 10 of it
+# for what runs before this shell's clock (Claude Code's starts first), for ending the run and for
+# saying the refusal. This check has no wait of its own to cut short, so GB_BUDGET is read by the
+# library alone.
+GB_NAME=check-duplication.sh
+GB_LIMIT=180
+GB_STOP=170
+GB_BUDGET=165
+if ! . "$HOOK_DIR/lib/gate-budget.sh" 2>/dev/null \
+  || ! declare -F gb_supervise gb_test_settings gb_phase gb_run_printed >/dev/null; then
+  echo "BLOCKED: check-duplication.sh could not load $HOOK_DIR/lib/gate-budget.sh, which keeps the duplication check inside the ${GB_LIMIT}s Claude Code gives it, so this push was not compared with its base. A check with no stop of its own is ended by Claude Code with nothing said of why, so it does not run that way. Reinstall the hooks with claude-sync pull, then send the same push again." >&2
+  exit 2
+fi
+gb_test_settings DUPLICATION
+# The folder the run unpacks into, kept where the shell that stops it can read it: the run's own
+# variables end with its shell, and a run that is killed removes nothing.
+work_known() {
+  [ -n "$GB_DIR" ] && printf '%s\n' "$WORK" > "$GB_DIR/work" 2>/dev/null
+  return 0
+}
+out_of_time() {
+  local work=""
+  # A run stopped while it was writing an answer of its own is not left unheard.
+  gb_run_printed
+  printf '%s\n' "PUSH BLOCKED: the duplication check did not finish, so this push was not compared with its base and nothing here is a finding about the push. $GB_SAID This Mac was too busy for the check to finish in that time, or the step named hung. What to do next: send the same push again as it is. If this refusal comes back while the Mac is quiet, report it to Dan with the step named above." >&2
+  # After the words, and never waited for: on a Mac this busy the removal can outlast what is
+  # left of the limit, and a hook ended there loses the refusal it has just made. It is tried
+  # twice because a step sent a hangup can still be writing into the folder as it ends.
+  [ -n "$GB_DIR" ] && [ -f "$GB_DIR/work" ] && read -r work < "$GB_DIR/work"
+  case "$work" in
+    */claude-sync-work.dupcheck.????????)
+      ( rm -rf "$work"; [ ! -e "$work" ] || { sleep 1; rm -rf "$work"; } ) </dev/null >/dev/null 2>&1 & ;;
+  esac
+  return 0
+}
+
+# The rest of the check, to the end of the file. Its lines stand at the margin, as a gate's do.
+compare_push() {
+gb_phase "finding the repository this push is for"
 repo_dir="$(ps_repo_dir "$cmd" "$cwd")" || skip "no git work tree could be found for this command, so nothing was compared."
 [ -n "$repo_dir" ] || skip "no git work tree could be found for this command, so nothing was compared."
 cd "$repo_dir" 2>/dev/null || skip "could not enter $repo_dir, so nothing was compared."
@@ -170,6 +228,7 @@ sub="$(ps_folder_from_top "$run_dir")" || {
 
 # Which source roots the pushed side holds in one folder of the repository. Asked of the detector,
 # so the list exists once.
+gb_phase "listing the source roots the pushed side holds"
 root_names="$(python3 "$DETECTOR" root-names 2>/dev/null)"
 roots_in() {  # $1 = the folder, as sub above names one; nothing for the top
   local held added
@@ -194,6 +253,7 @@ fi
 # is not this push's to answer for. This hook kept a private version of that rule, which also took
 # HEAD as the base when the base was only the local branch itself, so an unpushed last commit was
 # never compared.
+gb_phase "working out the commit this push is measured against"
 base="$(ps_base_ref || true)"
 if [ "$from_worktree" -eq 1 ]; then
   mb="$(ps_pending_base "$base")"
@@ -221,7 +281,9 @@ case "${WORK%/}" in
   ''|/|"${HOME%/}") skip "a throwaway directory could not be made, so nothing was compared." ;;
 esac
 trap 'rm -rf "$WORK"' EXIT
+work_known
 
+gb_phase "listing the files each side holds"
 # What the commit this command is about to make will take beyond the index, from the shared reader
 # (claude-config#457), read once for both comparisons. The pushed side used to be the whole working
 # tree of the source roots, so a copy in a file the add never named, another session's untracked
@@ -263,8 +325,11 @@ fi
 # compared, with cmp_unread saying what could not be read), cmp_summary, cmp_marks and cmp_body.
 compare_in() {  # $1 = the folder, as sub names one; $2 = its source roots on the pushed side; $3 = a name for its trees
   local pre="$1" roots="$2" w="$WORK/$3" base_roots r f rel head_tree report
+  local where="at the top of the repository"
   local -a paths=()
+  [ -z "$pre" ] || where="in $pre"
   cmp_rc=3; cmp_unread=""; cmp_summary=""; cmp_marks=""; cmp_body=""
+  gb_phase "unpacking the source roots $where as the base has them"
   mkdir -p "$w/base" "$w/head"
   # The base tree: only the roots that exist at the merge base (or the tree with main merged in,
   # above). A first push that creates src/ has an empty base, and everything duplicated in it is
@@ -277,6 +342,7 @@ compare_in() {  # $1 = the folder, as sub names one; $2 = its source roots on th
     fi
   fi
   # The pushed tree.
+  gb_phase "unpacking the source roots $where as this push has them"
   head_tree="$w/head"
   if [ "$from_worktree" -eq 1 ]; then
     # What the commit will carry: the index, then each file it takes beyond it. The index is
@@ -307,6 +373,7 @@ LOOP_INPUT
       cmp_unread="the tree at HEAD could not be read"; return 0
     fi
   fi
+  gb_phase "comparing the two copies of the source roots $where for new duplicates"
   report="$(python3 "$DETECTOR" compare "$w/base" "$head_tree" \
     --base-files "$WORK/base-files" --pushed-files "$WORK/head-files" 2>"$w/err")"
   cmp_rc=$?
@@ -431,3 +498,5 @@ roots_said() {  # $1 = a list of roots, one a line; $2 = the folder they are in 
   echo "makes sense. Never override silently."
 } >&2
 exit 2
+}
+gb_supervise compare_push out_of_time
