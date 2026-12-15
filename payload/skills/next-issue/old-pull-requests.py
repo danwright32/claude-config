@@ -600,15 +600,19 @@ DEFAULTS = {}
 
 
 def default_branch(where):
-    """The repository's default branch, as GitHub names it, read once a run."""
+    """The repository's default branch, as GitHub names it, read once a run: a reading that failed
+    is kept as its Unread, so every row after it says the same without asking GitHub again."""
     if where.repo not in DEFAULTS:
-        got = gh_json(["repo", "view"] + ([where.repo] if where.repo else []) + ["--json", "defaultBranchRef"],
-                      "which branch is this repository's default", where)
-        ref = got.get("defaultBranchRef") if isinstance(got, dict) else None
-        name = str(ref.get("name") or "").strip() if isinstance(ref, dict) else ""
-        if not name:
-            raise Unread("GitHub did not name this repository's default branch")
-        DEFAULTS[where.repo] = name
+        try:
+            got = gh_json(["repo", "view"] + ([where.repo] if where.repo else []) + ["--json", "defaultBranchRef"],
+                          "which branch is this repository's default", where)
+            ref = got.get("defaultBranchRef") if isinstance(got, dict) else None
+            name = str(ref.get("name") or "").strip() if isinstance(ref, dict) else ""
+            DEFAULTS[where.repo] = name or Unread("GitHub did not name this repository's default branch")
+        except Unread as e:
+            DEFAULTS[where.repo] = e
+    if isinstance(DEFAULTS[where.repo], Unread):
+        raise DEFAULTS[where.repo]
     return DEFAULTS[where.repo]
 
 

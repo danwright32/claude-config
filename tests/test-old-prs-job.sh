@@ -97,7 +97,7 @@ run(){   # $1 = command, then its arguments
 ago(){ python3 -c 'import datetime,sys; print((datetime.datetime.now(datetime.timezone.utc)-datetime.timedelta(days=float(sys.argv[1]))).strftime("%Y-%m-%dT%H:%M:%SZ"))' "$1"; }
 listing(){ local f="$G/prs-$(printf '%s' "$1" | tr / _).json"; shift; local IFS=,; printf '[%s]\n' "$*" > "$f"; }
 # pr <n> <days old> [login] [more fields, each written ,"key":value]
-pr(){ printf '{"number":%s,"createdAt":"%s","author":{"login":"%s"}%s}' "$1" "$(ago "$2")" "${3:-dan-a}" "${4:-}"; }
+pr(){ printf '{"number":%s,"createdAt":"%s","author":{"login":"%s"},"baseRefName":"main","isCrossRepository":false%s}' "$1" "$(ago "$2")" "${3:-dan-a}" "${4:-}"; }
 DIR="$OWN/state/old-prs"
 REC="$DIR/last-run"; LIST="$DIR/list.tsv"; MARK="$DIR/failed"; ALERT="$DIR/alert.txt"
 rec(){ mkdir -p "$DIR"; printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" "$5" "$6" > "$REC"; }

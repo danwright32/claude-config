@@ -5269,10 +5269,10 @@ branch with no pull request, one closed without merging, or one that merged whil
 stayed on its branch past `MWR_HEAD_LAG_SECONDS`. So does an open base pull request that cannot merge
 as it stands, a draft, one that conflicts with its base or one with a check that did not pass, and
 one another account opened, which nothing here merges (Dan, 2026-12-15), naming it by number and
-title and what holds it (claude-config#5106). A fork's pull request is never the base, and of two
-open ones from the branch the lowest numbered is, as `old-pull-requests.py` judges: on 2026-12-15 a run waited 93 minutes
-on a base that conflicted with main, saying only that it waited. Checks still running and a conflict
-GitHub has not worked out are still waited for.
+title and what holds it (claude-config#5106): on 2026-12-15 a run waited 93 minutes on a base that
+conflicted with main, saying only that it waited. Checks still running and a conflict GitHub has
+not worked out are still waited for. A fork's pull request is never the base, and of two open ones
+from the branch the lowest numbered is, as `old-pull-requests.py` judges.
 A pull request the others in line need merged first goes to the front with `--first`
 (claude-config#2474). On 2026-11-08 #2471 made the sync suite cheaper, which the five pull requests
 ahead of it needed to pass CI, and each of them would have held the line for about 50 minutes of mostly
