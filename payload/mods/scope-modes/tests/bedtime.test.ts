@@ -426,6 +426,12 @@ describe('the goal a session has set (#1242)', () => {
     expect(q).toMatch(/does no work tonight unless you give it one here/)
     expect(q).not.toMatch(/has no \/goal set/)
   })
+  // #5191: Dan will not remember a command at bedtime, so the question names the one that drafts it.
+  test('both questions about a session with no goal name /goal-draft, run in that session', () => {
+    for (const q of [goalQuestion('the session in o/r'), goalUnreadQuestion('the session in o/r', 'its transcript was not found')]) {
+      expect(q).toMatch(/run \/goal-draft in that session/)
+    }
+  })
   test('an answer typed is the goal; no work, an empty answer and going to sleep are none', () => {
     expect(goalAnswer('  Close #12 and #14 ')).toEqual({ goal: 'Close #12 and #14' })
     expect(goalAnswer(NO_GOAL)).toEqual({ goal: null })
