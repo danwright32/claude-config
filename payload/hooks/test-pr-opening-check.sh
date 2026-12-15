@@ -84,6 +84,10 @@ t0=$SECONDS
 total="$(awk -F'\t' -v p="$HOOK_TESTS_PART" '$1 == p' "$HOOK_TESTS_DEALT" | grep -c . || true)"
 echo "run-all-tests: part $HOOK_TESTS_PART of ${HOOK_TESTS_PARTS:-1}: $total suite(s), as dealt in $HOOK_TESTS_DEALT"
 ran=0; failed=0; unmeasured=0; table=""; guessed=""
+# The runner's word for a suite it could not measure, kept out of the print below: a suite's source
+# is read for a print that begins with it, which is how a suite says a part of itself was not
+# measured, and this is the runner's table, which says it of a whole suite.
+not_measured="UNMEASURED"
 while IFS=$'\t' read -r part s; do
   [ "$part" = "$HOOK_TESTS_PART" ] || continue
   ran=$((ran + 1)); name="$(basename "$s")"
@@ -92,7 +96,7 @@ while IFS=$'\t' read -r part s; do
   stop="$(printf '%s\n' "$out" | sed -n 's/^SUITE-DEADLINE-UNMEASURED //p')"
   echo "run-all-tests progress: $ran of $total suite(s) finished, 0m 1s in, $name exited $rc"
   if [ -n "$stop" ]; then
-    unmeasured=$((unmeasured + 1)); table+="$(printf '  UNMEASURED %-34s %s (1s)' "$name" "$stop")"$'\n'
+    unmeasured=$((unmeasured + 1)); table+="$(printf '  %s %-34s %s (1s)' "$not_measured" "$name" "$stop")"$'\n'
   elif [ "$rc" -eq 0 ]; then
     table+="$(printf '  ok    %-38s %-26s (1s)' "$name" "$sum")"$'\n'
   else
@@ -443,8 +447,7 @@ check_eq "and the verdict is a failure" "1" "$VRC"
 
 echo "nor one stopped at its wall clock, though the base's is stopped the same way and both print a result"
 mk stoppedboth
-main_moves tests/test-alpha.sh.says "FAIL: test-alpha.sh ran past its own wall clock of 5s and was stopped (SUITE_WALL_TIMEOUT).
-SUITE-RESULT passed=3 failed=1"
+main_moves tests/test-alpha.sh.says $'FAIL: test-alpha.sh ran past its own wall clock of 5s and was stopped (SUITE_WALL_TIMEOUT).\nSUITE-RESULT passed=3 failed=1'
 run
 check_eq "the check exits 1" "1" "$RC"
 check "it names the suite as failed" "FAILED: tests/test-alpha.sh:" "$OUT"

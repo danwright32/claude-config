@@ -147,6 +147,12 @@ if [ -z "${AR_STATE_DIR:-}" ] || ! declare -F ar_repo_key ar_opening_pass_record
   printf '%s: lib/ai-review-common.sh is missing beside it, or is not the version it reads with, so where its record is kept is not known. Reinstall the hooks with claude-sync pull.\n' "$SELF" >&2
   exit 2
 fi
+# shellcheck source=whole-number.sh
+. "$LIB_DIR/whole-number.sh" 2>/dev/null || true
+if ! declare -F whole_above_zero >/dev/null; then
+  printf '%s: lib/whole-number.sh is missing beside it, so a process group a record names could not be read as a number. Reinstall the hooks with claude-sync pull.\n' "$SELF" >&2
+  exit 2
+fi
 
 needed(){   # $1 = a checkout -> 0 when it has whole repository checks
   [ -f "$1/payload/hooks/run-all-tests.sh" ] && [ -f "$1/payload/hooks/scanners-before-push.sh" ]
@@ -173,8 +179,11 @@ alive(){   # of the loaded record
   [ -n "$began" ] && [ "${now_began# }" = "$began" ]
 }
 group_ours(){   # $1 = a process group, $2 = when its first process began, as recorded
-  local began
-  case "$1" in ''|*[!0-9]*|0|1) return 1 ;; esac
+  local began g
+  # Signaling group 1 reaches every process this user may signal, and no run records it. A group
+  # written any way but as the number itself is not one this command recorded.
+  g="$(whole_above_zero "$1")" || return 1
+  [ "$g" = "$1" ] && [ "$g" -gt 1 ] || return 1
   if kill -0 "$1" 2>/dev/null; then
     began="$(ps -o lstart= -p "$1" 2>/dev/null | tr -s ' ')"
     [ -n "$2" ] && [ "${began# }" = "$2" ]
