@@ -12,7 +12,11 @@
 // overnight rules tell it to), and the morning report lists it. Every issue's body also carries an Open
 // questions section (the filing gate refuses one without it, and picker manners adds a question
 // Dan is asked about an issue), whose open items are asked beside the notes, each once, and checked
-// off there when answered (`inSection`). GitHub comments carry no marker a reader could rely on. A
+// off there when answered (`inSection`). Not every open item is asked (#5177): one that records a
+// decision already made is checked off as it is written, one whose answer a decision comment on the
+// issue already holds is checked off with that answer (decisionsIn reads the comment this mod
+// posts, the one marker a comment carries), and one that asks nothing or names fewer than two
+// answers is left for the morning, never asked as a free answer (lineKind, refusedWhy). A
 // question stays open until an answer to it has been posted on its issue, which is recorded beside
 // the notes (answerKey), so it is asked again each night until then.
 //
@@ -20,7 +24,7 @@
 // posts each answer and writes ~/.claude/state/sleep/unanswered/<generation>, which
 // sleep-queue.sh reads to leave every issue whose question went unanswered out of the night's queue.
 
-import { GO_TO_SLEEP, itemChoices, leavesUnanswered, NO_CHOICES_LEAD, NO_RECOMMENDATION_LEAD, RECOMMENDED_LEAD, SKIP_QUESTION } from './mod-kit/openquestions.ts'
+import { GO_TO_SLEEP, itemChoices, leavesUnanswered, NO_RECOMMENDATION_LEAD, RECOMMENDED_LEAD, SKIP_QUESTION } from './mod-kit/openquestions.ts'
 
 // The two ways of leaving a question unanswered, each saying what it does (#1771): skip leaves this
 // one and goes on to the next; going to sleep asks nothing more. Named in mod-kit's Open questions
@@ -51,7 +55,8 @@ export const isYesNo = (text: string): boolean => {
 
 /**
  * The answers a question is offered with (#1771): the ones its asker gave, each once, when there are
- * at least two; else Yes and No for a yes or no question; else none, and Dan types his answer.
+ * at least two; else Yes and No for a yes or no question; else none, and it is not asked before bed
+ * (#5177).
  */
 export const answerChoices = (text: string, given: readonly string[]): string[] => {
   const own = [...new Set(given.map(plainAnswer).filter(o => o && !leavesUnanswered(o)))]
@@ -65,10 +70,11 @@ export const answerChoices = (text: string, given: readonly string[]): string[] 
 // answer it without working it out. sleep_note's writer refuses a note without these
 // (bedtime_question_faults in sleep-report.py), and this picker refuses to ask a noted one: the two
 // are held to one set of cases, BEDTIME_QUESTION_FIXTURES in tests/night-question-fixtures.ts, so
-// change both or neither. An issue's Open questions line is never refused (#4757): it is asked with
-// the choices and the recommended answer it names (sectionQuestion), and with none as a free answer
-// saying no choices were given. The filing gate holds a new issue's question to the writer's rule
-// (hooks/issue_field_gate.py), which an older line, an edited one or one that asks nothing may not meet.
+// change both or neither. An issue's Open questions line is held to less (#4757): it is asked with
+// the choices and the recommended answer it names (sectionQuestion), or with Yes and No, whatever
+// it lacks of a recommendation, since the filing gate holds only a new issue's question to the
+// writer's rule (hooks/issue_field_gate.py) and an older or edited line may not meet it. What it
+// must have, as every question shown must (#5177): a question, and two answers to pick at least.
 
 /** The label the dialog gives the recommended answer. */
 export const RECOMMENDED = ' (Recommended)'
@@ -138,19 +144,26 @@ const FAULT_SAID: Record<QuestionFault, string> = {
   'reason-not-one-line': 'it gives its reason on more than one line',
 }
 
+// The two faults no question is shown with, whatever wrote it (#5177): it asks nothing, or it has
+// fewer than two answers to pick, which would leave Dan to type one.
+const NEVER_SHOWN: readonly QuestionFault[] = ['not-a-question', 'too-few-answers']
+
 const faultsOf = (q: OpenQuestion): QuestionFault[] => {
-  // An issue's Open questions line is asked as it is: refusing it would keep its issue out of the
-  // night until somebody rewrote the line.
-  if (q.inSection?.length) return []
   const all = questionFaults({ text: q.text, options: q.options, ...(q.advice ?? {}) })
+  // An issue's Open questions line is held to those two alone: a line left for the morning keeps
+  // its issue out of the night, and no rule asked an older line for a recommendation.
   // A note written before questions carried a recommendation is asked as it is, saying it has none
   // (OLD_SHAPE_LINE): nothing asked its writer for one, nor for answers saying what each does.
-  return q.advice ? all : all.filter(f => f !== 'no-recommendation' && f !== 'answer-says-nothing')
+  const faults = q.inSection?.length ? all.filter(f => NEVER_SHOWN.includes(f)) : q.advice ? all : all.filter(f => f !== 'no-recommendation' && f !== 'answer-says-nothing')
+  // Judged again by the answers the dialog itself would show, which leave out skip and go to sleep.
+  if (answersOf(q).length < 2 && !faults.includes('too-few-answers')) faults.splice(faults.includes('not-a-question') ? 1 : 0, 0, 'too-few-answers')
+  return faults
 }
 
 /**
- * Why a noted question is not asked before bed, naming every fault, or null when it may be asked.
- * One not asked is left for the morning with this as its reason, like any question left.
+ * Why a question is not asked before bed, naming every fault, or null when it may be asked. One not
+ * asked is left for the morning with this as its reason, like any question left, and the morning
+ * asks it in a picker of its own.
  */
 export const refusedWhy = (q: OpenQuestion): string | null => {
   const faults = faultsOf(q).map(f => FAULT_SAID[f])
@@ -162,10 +175,6 @@ export const refusedWhy = (q: OpenQuestion): string | null => {
 export const PREFERENCE_LINE = `${NO_RECOMMENDATION_LEAD}the choice is your preference.`
 /** The line under a question written before questions carried a recommendation. */
 export const OLD_SHAPE_LINE = `${NO_RECOMMENDATION_LEAD}it was written before bedtime questions carried one.`
-/** The line under a question with no answers to pick (#4757): Dan types his own. */
-export const NO_CHOICES_LINE = `${NO_CHOICES_LEAD} with this question, so type your answer.`
-/** The same under a line no sentence of which ends in a question mark, asked as it is written. */
-export const NOT_A_QUESTION_LINE = `${NO_CHOICES_LEAD}, and this line is not worded as a question, so type what should be done about it.`
 
 // The recommended answer as one of the question's own: the one its note or its Open questions line
 // names, else the one an older note or line labeled itself; null when it names none.
@@ -331,18 +340,14 @@ const labelsOf = (q: OpenQuestion) => {
 const ANSWERS_SHOWN = DIALOG_MAX - 1
 
 // The line under the question: the recommended answer and why, that the choice is Dan's preference,
-// or that it was written before questions carried a recommendation. A question with no answers to
-// pick, which only an Open questions line can be, says no choices were given (#4757), and plainly
-// that it is not worded as a question when no sentence of it ends in a question mark.
+// or that it was written before questions carried a recommendation. Every question shown has answers
+// to pick (refusedWhy), so no line says to type one.
 const recommendationLine = (q: OpenQuestion) => {
   const recommended = recommendedOf(q)
-  const free = !answersOf(q).length
   if (recommended) {
     const reason = (q.advice?.reason ?? '').trim()
-    const said = `${RECOMMENDED_LEAD}${recommended.replace(/[.!]+$/, '')}. ${reason ? `Why: ${reason}` : 'No reason was written with it.'}`
-    return free ? `${said.replace(/[.!?]*$/, '.')} ${NO_CHOICES_LEAD} with it, so type your answer.` : said
+    return `${RECOMMENDED_LEAD}${recommended.replace(/[.!]+$/, '')}. ${reason ? `Why: ${reason}` : 'No reason was written with it.'}`
   }
-  if (free) return QUESTION_END.test(q.text) ? NO_CHOICES_LINE : NOT_A_QUESTION_LINE
   return q.advice?.preference ? PREFERENCE_LINE : OLD_SHAPE_LINE
 }
 
@@ -379,7 +384,8 @@ export const askOptions = (q: OpenQuestion, last = false) => {
 
 /**
  * The decision as posted on the issue: dated in ET, the question quoted, the answer as given (L249),
- * and where he gave it: before bed, or in a morning picker after sleep ended (#4377).
+ * and where he gave it: before bed, or in a morning picker after sleep ended (#4377). decisionIn
+ * reads this shape back, so change both or neither.
  */
 export const decisionComment = (question: string, answer: string, date: string, when: 'bedtime' | 'morning' = 'bedtime') =>
   [
@@ -389,6 +395,102 @@ export const decisionComment = (question: string, answer: string, date: string, 
     '',
     `Answer: ${answer}`,
   ].join('\n')
+
+/** A decision read back from an issue's comment: the question it quotes, the answer, and the comment's own date (ET). */
+export type Decision = { question: string; answer: string; date: string }
+
+const DECISION_HEAD = /^\*\*Decision from Dan, (\d{4}-\d{2}-\d{2}) \(ET\)\*\*, answered /
+
+/**
+ * The decision a comment posts (#5177), as decisionComment writes one, or null: the comment opens
+ * with the dated heading, quotes a question and gives an answer. A comment that only mentions a
+ * decision, or holds a posted one after other words, is none, so nothing is read as his answer that
+ * was not posted as one.
+ */
+export const decisionIn = (comment: string): Decision | null => {
+  const lines = comment.split(/\r?\n/)
+  const head = DECISION_HEAD.exec(lines[0] ?? '')
+  if (!head) return null
+  const at = lines.findIndex(l => l.startsWith('Answer: '))
+  // The quoted lines above the answer are the question; a quote inside a typed answer is the answer's.
+  const question = sameText(lines.slice(1, at < 0 ? lines.length : at).filter(l => l.startsWith('> ')).map(l => l.slice(2)).join(' '))
+  const answer = at < 0 ? '' : sameText([(lines[at] as string).slice('Answer: '.length), ...lines.slice(at + 1)].join(' '))
+  return question && answer ? { question, answer, date: head[1] as string } : null
+}
+
+// Who may post a decision of Dan's on an issue: the repository's owner, a member of its organization
+// or a collaborator, as GitHub names a comment's author. Anybody may comment on a public repository
+// in the same words, so any other author, and one GitHub does not name, settles nothing.
+const MAY_DECIDE: readonly string[] = ['OWNER', 'MEMBER', 'COLLABORATOR']
+
+/**
+ * The decisions an issue's comments hold (#5177), as gh issue view gives the comments: one for each
+ * question, the latest posted, in the order each question was first answered. This is how a line
+ * answered in another Mac's round is known here, where no record of the answer was kept.
+ */
+export const decisionsIn = (comments: unknown): Decision[] => {
+  const out = new Map<string, Decision>()
+  for (const c of Array.isArray(comments) ? comments : []) {
+    if (!c || typeof c !== 'object') continue
+    const { body, authorAssociation } = c as { body?: unknown; authorAssociation?: unknown }
+    if (typeof body !== 'string' || typeof authorAssociation !== 'string' || !MAY_DECIDE.includes(authorAssociation)) continue
+    const d = decisionIn(body)
+    if (d) out.set(d.question, d)
+  }
+  return [...out.values()]
+}
+
+// ---- What an Open questions line is (#5177) ----
+// A section holds lines that are no questions: one recording a decision already made, one stating
+// something. Asked as written, either invites an answer to nothing, which is then posted as Dan's
+// decision. So each open item is read for what it is before any is asked. The filing gate reads a
+// new issue's items by the same rule (open_line_kind in hooks/lib/sleep-report.py) and refuses a
+// decision or a statement; the two are held to one set of cases, OPEN_LINE_FIXTURES in
+// tests/night-question-fixtures.ts, so change both or neither.
+
+/**
+ * What an open item is: `decision`, a line recording one already made, which is checked off and
+ * never asked; `none`, None written as an item; `question`, a line one of whose sentences ends in a
+ * question mark; else `statement`, which asks nothing.
+ */
+export type LineKind = 'decision' | 'none' | 'question' | 'statement'
+
+// A decision opens "Decided by" or "Decided:", past any bold or code mark. It is one whatever
+// follows, a quoted question included: asking it again invites a second answer to a settled thing.
+const DECIDED = /^[*_~`]*decided(?:\s+by\b|\s*:)/i
+const NONE_ITEM = /^none\.?$/i
+
+export const lineKind = (words: string): LineKind => {
+  const w = sameText(words)
+  if (NONE_ITEM.test(w)) return 'none'
+  if (DECIDED.test(w)) return 'decision'
+  return QUESTION_END.test(w) ? 'question' : 'statement'
+}
+
+/**
+ * An open item settled without asking: one recording a decision (`decided`), or one whose answer a
+ * decision comment on its issue holds (`answered`, with that answer and the comment's date). `failed`
+ * is why it could not be checked off in its issue's section, when it could not.
+ */
+export type Settled = { repo: string; issue: number; text: string; how: 'decided' | 'answered'; answer?: string; date?: string; failed?: string }
+
+/**
+ * The night summary's sentences about the lines settled without asking: which were checked off and
+ * why, the decided ones first, and each that could not be, which is still not asked.
+ */
+export const settledSaid = (settled: readonly Settled[]): string[] => {
+  const named = (s: Settled) => `${s.repo}#${s.issue}, "${s.text}"${s.how === 'answered' ? ` (answered ${s.date}: ${s.answer})` : ''}`
+  const why = (how: Settled['how'], many: boolean) =>
+    how === 'decided' ? `${many ? 'each records' : 'it records'} a decision already made` : `your answer${many ? ' to each' : ''} is already on its issue`
+  const out: string[] = []
+  for (const how of ['decided', 'answered'] as const) {
+    const done = settled.filter(s => s.how === how && !s.failed)
+    if (done.length) out.push(`Checked off without asking, since ${why(how, done.length > 1)}: ${done.map(named).join('; ')}.`)
+  }
+  for (const s of settled.filter(x => x.failed))
+    out.push(`Not asked, since ${why(s.how, false)}, but it could not be checked off in its Open questions (${s.failed}), so the issue still shows it open: ${named(s)}. /sleep tries again when it next reads that issue.`)
+  return out
+}
 
 // FNV-1a over the text, twice with different offsets: a file name that stands for the key.
 const fnv = (s: string, seed: number) => {

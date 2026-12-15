@@ -7,6 +7,8 @@ import {
   askOptions,
   askText,
   decisionComment,
+  decisionIn,
+  decisionsIn,
   GO_TO_SLEEP,
   goalAnswer,
   goalOptions,
@@ -15,9 +17,8 @@ import {
   NO_GOAL,
   groupQuestions,
   heldGuardsSaid,
+  lineKind,
   markedOf,
-  NO_CHOICES_LINE,
-  NOT_A_QUESTION_LINE,
   OLD_SHAPE_LINE,
   orderQuestions,
   answerPicked,
@@ -27,13 +28,14 @@ import {
   questionsIn,
   refusedWhy,
   sectionQuestion,
+  settledSaid,
   SKIP_QUESTION,
   unansweredText,
   type OpenQuestion,
 } from '../hooks/bedtime.ts'
 import { questionWords } from '../hooks/mod-kit/openquestions.ts'
 import { etDate } from '../hooks/sleep.ts'
-import { BEDTIME_QUESTION_FIXTURES } from './night-question-fixtures.ts'
+import { BEDTIME_QUESTION_FIXTURES, OPEN_LINE_FIXTURES } from './night-question-fixtures.ts'
 
 // Sleep mode phase 6 (#836): the before bed questions about the queue's issues.
 
@@ -155,10 +157,10 @@ describe('answerChoices: the choices a question is offered with (#1771)', () => 
 })
 
 describe('the dialog', () => {
-  test('the question names its issues, and one with no choices offers to skip it and to go to sleep', () => {
-    const one: OpenQuestion = { repo: 'o/r', text: 'Keep the old flag?', issues: [12, 14], options: [], at: 1 }
-    expect(askText(one)).toBe(`o/r#12 and #14: Keep the old flag?\n${NO_CHOICES_LINE}`)
-    expect(askOptions(one)).toEqual([SKIP_QUESTION, GO_TO_SLEEP])
+  test('the question names its issues before its words, then its answers, skip and go to sleep', () => {
+    const one: OpenQuestion = { repo: 'o/r', text: 'Keep the old flag?', issues: [12, 14], options: ['Yes', 'No'], at: 1 }
+    expect(askText(one)).toBe(`o/r#12 and #14: Keep the old flag?\n${OLD_SHAPE_LINE}`)
+    expect(askOptions(one)).toEqual(['Yes', 'No', SKIP_QUESTION, GO_TO_SLEEP])
   })
 
   test('skip and go to sleep say what each does: this one question, or every question left (#1771)', () => {
@@ -191,11 +193,11 @@ describe('the dialog', () => {
     expect(askText(one)).toBe(`o/r#3: Which?\n${OLD_SHAPE_LINE}`)
   })
 
-  test('a question with no choices is unchanged: skip and go to sleep, first or last (#1792)', () => {
+  test('a question whose only choices are skip and go to sleep has no answer of its own, so it is never asked (#5177)', () => {
     const one: OpenQuestion = { repo: 'o/r', text: 'Keep the old flag?', issues: [3], options: [SKIP_QUESTION, GO_TO_SLEEP], at: 1 }
     expect(askOptions(one)).toEqual([SKIP_QUESTION, GO_TO_SLEEP])
     expect(askOptions(one, true)).toEqual([SKIP_QUESTION, GO_TO_SLEEP])
-    expect(askText(one)).toBe(`o/r#3: Keep the old flag?\n${NO_CHOICES_LINE}`)
+    expect(refusedWhy(one)).toBe('not asked before bed, since it has fewer than two answers to pick from')
   })
 
   test('a question with more choices than fit names the rest in its text, to be typed (#1792)', () => {
@@ -266,25 +268,39 @@ describe('a bedtime question carries its recommended answer, and one that is no 
     expect(refusedWhy(none)).toBe('not asked before bed, since it has fewer than two answers to pick from')
   })
 
-  test("an issue's Open questions line is never refused, so its issue is never kept out of the night for it; with no choices it is asked as a free answer, saying none were given (#4757)", () => {
+  test("an issue's Open questions line with fewer than two answers to pick is never asked as a free answer: it is left for the morning saying so (#5177)", () => {
     const line: OpenQuestion = { repo: 'o/r', text: 'Should the proof be the path, or the record? The record is stronger.', issues: [7], options: [], at: 0, inSection: [7] }
-    expect(refusedWhy(line)).toBeNull()
-    expect(refusedWhy({ ...line, text: 'The proof is the record.' })).toBeNull()
-    expect(askOptions(line)).toEqual([SKIP_QUESTION, GO_TO_SLEEP])
-    expect(NO_CHOICES_LINE).toBe('No choices were given with this question, so type your answer.')
-    expect(askText(line)).toBe(`o/r#7: Should the proof be the path, or the record? The record is stronger.\n${NO_CHOICES_LINE}`)
+    expect(refusedWhy(line)).toBe('not asked before bed, since it has fewer than two answers to pick from')
+    // One answer is no choice.
+    expect(refusedWhy({ ...line, options: ['The record'] })).toBe('not asked before bed, since it has fewer than two answers to pick from')
+    // With two it is asked whatever else it lacks (#4757): its issue is not kept out of the night
+    // for want of a recommendation, and the line under it says it carries none.
+    const chosen = { ...line, options: ['The path', 'The record'] }
+    expect(refusedWhy(chosen)).toBeNull()
+    expect(askText(chosen)).toBe(`o/r#7: Should the proof be the path, or the record? The record is stronger.\n${OLD_SHAPE_LINE}`)
+    expect(askOptions(chosen)).toEqual(['The path', 'The record', SKIP_QUESTION, GO_TO_SLEEP])
   })
 
-  test('a line with no question mark is still asked, saying plainly that it is not worded as a question (#4757)', () => {
+  test('a line not worded as a question is never asked as one, with choices or without (#5177)', () => {
     const line: OpenQuestion = { repo: 'o/r', text: 'Whether to trim by age or by count.', issues: [7], options: [], at: 0, inSection: [7] }
-    expect(refusedWhy(line)).toBeNull()
-    expect(NOT_A_QUESTION_LINE).toBe('No choices were given, and this line is not worded as a question, so type what should be done about it.')
-    expect(askText(line)).toBe(`o/r#7: Whether to trim by age or by count.\n${NOT_A_QUESTION_LINE}`)
-    expect(askOptions(line)).toEqual([SKIP_QUESTION, GO_TO_SLEEP])
-    // With choices it is asked with them, and nothing says it is no question.
-    const chosen = { ...line, options: ['Trim by age', 'Trim by count'] }
-    expect(askText(chosen)).toBe(`o/r#7: Whether to trim by age or by count.\n${OLD_SHAPE_LINE}`)
-    expect(askOptions(chosen)).toEqual(['Trim by age', 'Trim by count', SKIP_QUESTION, GO_TO_SLEEP])
+    expect(refusedWhy(line)).toBe('not asked before bed, since no sentence of it ends in a question mark and it has fewer than two answers to pick from')
+    expect(refusedWhy({ ...line, options: ['Trim by age', 'Trim by count'] })).toBe('not asked before bed, since no sentence of it ends in a question mark')
+    // The line asked on 2026-12-14, in the words claude-config#5177 quotes it by.
+    expect(refusedWhy({ ...line, text: 'Where X comes from ... is not established.' })).toBe('not asked before bed, since no sentence of it ends in a question mark and it has fewer than two answers to pick from')
+  })
+
+  test('a yes or no line that names no answers gets Yes and No before the round, so it is asked with two to pick (#5177)', () => {
+    const [q] = groupQuestions([sectionQuestion('o/r', 7, 'Keep the old flag?')])
+    expect(refusedWhy(q as OpenQuestion)).toBeNull()
+    expect(askOptions(q as OpenQuestion)).toEqual(['Yes', 'No', SKIP_QUESTION, GO_TO_SLEEP])
+    // The open question of claude-config#5177 as filed asks what, so no Yes or No fits it: it is
+    // asked with the two answers its line names.
+    const [own] = groupQuestions([sectionQuestion('o/r', 5177, 'What happens to an open question whose line names no answers? (choices: Leave it for the morning with that reason / Have Claude write answers for it before the round) Recommended: Have Claude write answers for it before the round, since leaving it means it is never answered before the night that needs it.')])
+    expect(refusedWhy(own as OpenQuestion)).toBeNull()
+    expect(askOptions(own as OpenQuestion)).toEqual(['Have Claude write answers for it before the round (Recommended)', 'Leave it for the morning with that reason', SKIP_QUESTION, GO_TO_SLEEP])
+    // The same words with no answers named are left for the morning.
+    const [bare] = groupQuestions([sectionQuestion('o/r', 5177, 'What happens to an open question whose line names no answers?')])
+    expect(refusedWhy(bare as OpenQuestion)).toBe('not asked before bed, since it has fewer than two answers to pick from')
   })
 
   test("an Open questions item naming its choices and the recommended one is asked with them, the recommended first, labeled, its reason under the question (#4757)", () => {
@@ -311,14 +327,12 @@ describe('a bedtime question carries its recommended answer, and one that is no 
     expect(sectionQuestion('o/r', 7, 'Which  ceiling  should the guard use?')).toEqual({ repo: 'o/r', issue: 7, text: 'Which ceiling should the guard use?', options: [], at: 0, inSection: [7] })
   })
 
-  test('an item recommending an answer with no reason, or with no choices to pick it from, says so and is still asked (#4757)', () => {
+  test('an item recommending an answer with no reason says so and is still asked (#4757); one with no choices to pick it from is left for the morning (#5177)', () => {
     const [bare] = groupQuestions([sectionQuestion('o/r', 7, 'Which copy? (choices: The short copy / The long copy) Recommended: The short copy.')])
     expect(askText(bare as OpenQuestion)).toBe('o/r#7: Which copy?\nRecommended: The short copy. No reason was written with it.')
     expect(askOptions(bare as OpenQuestion)).toEqual(['The short copy (Recommended)', 'The long copy', SKIP_QUESTION, GO_TO_SLEEP])
     const [free] = groupQuestions([sectionQuestion('o/r', 7, 'Should this land before the move, or as part of it? Recommended: before, since the hole is live.')])
-    expect(askText(free as OpenQuestion)).toBe('o/r#7: Should this land before the move, or as part of it?\nRecommended: before. Why: the hole is live. No choices were given with it, so type your answer.')
-    expect(askOptions(free as OpenQuestion)).toEqual([SKIP_QUESTION, GO_TO_SLEEP])
-    expect(refusedWhy(free as OpenQuestion)).toBeNull()
+    expect(refusedWhy(free as OpenQuestion)).toBe('not asked before bed, since it has fewer than two answers to pick from')
     // A recommended answer that is none of the choices is said, and no choice is labeled.
     const [other] = groupQuestions([sectionQuestion('o/r', 7, 'Which copy? (choices: The short copy / The long copy) Recommended: The medium copy, since it reads best.')])
     expect(askText(other as OpenQuestion)).toBe('o/r#7: Which copy?\nRecommended: The medium copy. Why: it reads best.')
@@ -373,13 +387,71 @@ describe('a bedtime question carries its recommended answer, and one that is no 
   test("picker manners reads the question's own words, without the line saying what is recommended", () => {
     expect(questionWords(askText(advised))).toBe('Keep the old export flag?')
     expect(questionWords(askText({ ...advised, advice: undefined }))).toBe('Keep the old export flag?')
-    // Nor the line saying no choices were given (#4757).
-    expect(questionWords(askText({ repo: 'o/r', text: 'Which ceiling should the guard use?', issues: [7], options: [], at: 0, inSection: [7] }))).toBe('Which ceiling should the guard use?')
-    expect(questionWords(askText({ repo: 'o/r', text: 'Whether to trim by age or by count.', issues: [7], options: [], at: 0, inSection: [7] }))).toBe('Whether to trim by age or by count.')
+  })
+})
+
+describe('what an Open questions line is, before any of it is asked (#5177)', () => {
+  test('every shared case is the kind the filing gate reads it as: a decision, a statement, a question or None', () => {
+    expect(OPEN_LINE_FIXTURES.length).toBeGreaterThan(0)
+    for (const f of OPEN_LINE_FIXTURES) expect({ name: f.name, kind: lineKind(f.words) }).toEqual({ name: f.name, kind: f.kind })
+  })
+
+  test('the night summary names each line checked off without asking, and why', () => {
+    const decided = { repo: 'o/r', issue: 7, text: 'Decided by Dan on 2026-12-14 (offer ..., the bigger version): yes, a weekly check is built in this issue', how: 'decided' as const }
+    expect(settledSaid([])).toEqual([])
+    expect(settledSaid([decided])).toEqual([`Checked off without asking, since it records a decision already made: o/r#7, "${decided.text}".`])
+    expect(settledSaid([decided, { ...decided, issue: 9, text: 'Decided: keep it.' }])).toEqual([`Checked off without asking, since each records a decision already made: o/r#7, "${decided.text}"; o/r#9, "Decided: keep it.".`])
+    const answered = { repo: 'o/r', issue: 8, text: 'Which copy goes on the card?', how: 'answered' as const, answer: 'Keep the short copy', date: '2026-12-14' }
+    expect(settledSaid([answered, decided])).toEqual([
+      `Checked off without asking, since it records a decision already made: o/r#7, "${decided.text}".`,
+      'Checked off without asking, since your answer is already on its issue: o/r#8, "Which copy goes on the card?" (answered 2026-12-14: Keep the short copy).',
+    ])
+  })
+
+  test('a line that could not be checked off is still not asked, and the summary says the issue shows it open and when it is tried again', () => {
+    expect(settledSaid([{ repo: 'o/r', issue: 7, text: 'Decided: keep it.', how: 'decided', failed: 'HTTP 502' }])).toEqual([
+      'Not asked, since it records a decision already made, but it could not be checked off in its Open questions (HTTP 502), so the issue still shows it open: o/r#7, "Decided: keep it.". /sleep tries again when it next reads that issue.',
+    ])
+    expect(settledSaid([{ repo: 'o/r', issue: 8, text: 'Which copy?', how: 'answered', answer: 'The short copy', date: '2026-12-14', failed: 'HTTP 502' }])).toEqual([
+      'Not asked, since your answer is already on its issue, but it could not be checked off in its Open questions (HTTP 502), so the issue still shows it open: o/r#8, "Which copy?" (answered 2026-12-14: The short copy). /sleep tries again when it next reads that issue.',
+    ])
   })
 })
 
 describe('the decision posted on the issue (L249)', () => {
+  test("a decision is read back from the comment that posted it, before bed or in the morning: the question, the answer and the comment's own date (#5177)", () => {
+    expect(decisionIn(decisionComment('Which copy goes on the card?', 'Keep the short copy', '2026-12-14'))).toEqual({ question: 'Which copy goes on the card?', answer: 'Keep the short copy', date: '2026-12-14' })
+    expect(decisionIn(decisionComment('Which copy goes on the card?', 'Use the long copy', '2026-12-15', 'morning'))).toEqual({ question: 'Which copy goes on the card?', answer: 'Use the long copy', date: '2026-12-15' })
+    // A comment saved on GitHub's web page comes back with CRLF endings.
+    expect(decisionIn(decisionComment('Which copy?', 'The short copy', '2026-12-14').replace(/\n/g, '\r\n'))).toEqual({ question: 'Which copy?', answer: 'The short copy', date: '2026-12-14' })
+  })
+
+  test('a comment that only mentions a decision, quotes no question, gives no answer or opens with other words is no decision (#5177)', () => {
+    const posted = decisionComment('Which copy?', 'The short copy', '2026-12-14')
+    expect(decisionIn('I think the decision from Dan was to keep the short copy.')).toBeNull()
+    expect(decisionIn('**Decision from Dan, 2026-12-14 (ET)**, answered before bed as sleep mode started.\n\nAnswer: The short copy')).toBeNull()
+    expect(decisionIn('**Decision from Dan, 2026-12-14 (ET)**, answered before bed as sleep mode started.\n\n> Which copy?\n')).toBeNull()
+    expect(decisionIn(posted.replace('Answer: The short copy', 'Answer: '))).toBeNull()
+    expect(decisionIn(`As posted earlier:\n\n${posted}`)).toBeNull()
+  })
+
+  test("only a decision comment by the repository's owner, a member or a collaborator counts, the latest for each question; anything else is passed over (#5177)", () => {
+    const first = decisionComment('Which copy?', 'The short copy', '2026-12-13')
+    const later = decisionComment('Which copy?', 'The long copy', '2026-12-14')
+    const other = decisionComment('Keep the old flag?', 'Keep it on', '2026-12-14')
+    expect(decisionsIn([{ body: first, authorAssociation: 'OWNER' }, { body: other, authorAssociation: 'MEMBER' }, { body: later, authorAssociation: 'COLLABORATOR' }, { body: 'A note.', authorAssociation: 'OWNER' }])).toEqual([
+      { question: 'Which copy?', answer: 'The long copy', date: '2026-12-14' },
+      { question: 'Keep the old flag?', answer: 'Keep it on', date: '2026-12-14' },
+    ])
+    // Anybody can comment on a public repository in these words: a stranger's is no decision of
+    // Dan's, nor is one whose author GitHub does not say.
+    expect(decisionsIn([{ body: first, authorAssociation: 'NONE' }, { body: first, authorAssociation: 'CONTRIBUTOR' }, { body: first }])).toEqual([])
+    expect(decisionsIn(undefined)).toEqual([])
+    expect(decisionsIn('comments')).toEqual([])
+    expect(decisionsIn([null, 'text', { body: 7, authorAssociation: 'OWNER' }])).toEqual([])
+  })
+
+
   test('dated in ET, the question quoted, and the answer as Dan gave it', () => {
     expect(decisionComment('Keep the old flag?\nOr drop it?', 'Drop it', '2026-10-07')).toBe(
       ['**Decision from Dan, 2026-10-07 (ET)**, answered before bed as sleep mode started.', '', '> Keep the old flag?', '> Or drop it?', '', 'Answer: Drop it'].join('\n'),

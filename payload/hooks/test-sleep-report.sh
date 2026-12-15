@@ -233,6 +233,8 @@ has "#3056 review: a question with no words at all is still listed (L215)" "/r/o
 # set of cases both suites run (L83, L342). The mod's suite runs them against notAQuestion and
 # distinctQuestions; this runs the same cases against the report's own. Everything after each `=` is JSON.
 # #4734: the writer's check of a bedtime question is held to the before bed picker's the same way.
+# #5177: and so is what an Open questions line is (a decision, a statement, a question or None),
+# which the picker reads before it asks and the filing gate before it files.
 QFIX="$DIR/../mods/scope-modes/tests/night-question-fixtures.ts"
 qfix_json(){ sed -n "/^export const $1 = /,/^]/p" "$QFIX" | sed "1s/^export const $1 = //"; }
 qfix_out="$(python3 -B -c '
@@ -240,8 +242,9 @@ import importlib.util, json, sys
 spec = importlib.util.spec_from_file_location("sleep_report", sys.argv[1])
 m = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(m)
-nq, dq, bq = json.loads(sys.argv[2]), json.loads(sys.argv[3]), json.loads(sys.argv[4])
-print("cases %d" % (len(nq) + len(dq) + len(bq)))
+nq, dq, bq, ol = json.loads(sys.argv[2]), json.loads(sys.argv[3]), json.loads(sys.argv[4]), json.loads(sys.argv[5])
+print("cases %d" % (len(nq) + len(dq) + len(bq) + len(ol)))
+print("line cases %d" % len(ol))
 for f in nq:
     got = m.not_a_question(f["text"], f.get("options"))
     if got != f["notAQuestion"]:
@@ -254,9 +257,14 @@ for f in bq:
     got = m.bedtime_question_faults(f["note"])
     if got != f["faults"]:
         print("MISMATCH bedtime_question_faults: %s (expected %s, got %s)" % (f["name"], json.dumps(f["faults"]), json.dumps(got)))
-' "$PY" "$(qfix_json NOT_A_QUESTION_FIXTURES)" "$(qfix_json DISTINCT_FIXTURES)" "$(qfix_json BEDTIME_QUESTION_FIXTURES)" 2>&1)"
+for f in ol:
+    got = m.open_line_kind(f["words"])
+    if got != f["kind"]:
+        print("MISMATCH open_line_kind: %s (expected %s, got %s)" % (f["name"], f["kind"], got))
+' "$PY" "$(qfix_json NOT_A_QUESTION_FIXTURES)" "$(qfix_json DISTINCT_FIXTURES)" "$(qfix_json BEDTIME_QUESTION_FIXTURES)" "$(qfix_json OPEN_LINE_FIXTURES)" 2>&1)"
 check_eq "#3056 the shared question cases read as JSON, every one" "cases $(grep -c '"name": ' "$QFIX")" "$(printf '%s\n' "$qfix_out" | grep '^cases ')"
-check_eq "#3056 the report decides every shared question case as the pickers do" "" "$(printf '%s\n' "$qfix_out" | grep -v '^cases ')"
+check_eq "#5177 the shared Open questions line cases are among them, and not an empty set" "line cases $(sed -n '/^export const OPEN_LINE_FIXTURES = /,/^]/p' "$QFIX" | grep -c '"name": ')" "$(printf '%s\n' "$qfix_out" | grep '^line cases ')"
+check_eq "#3056 the report decides every shared question case as the pickers do" "" "$(printf '%s\n' "$qfix_out" | grep -v -E '^(line )?cases ')"
 
 # Two renders out of order, made to happen every time (#909): the first note's render reads the
 # notes and is then held before it replaces the report; a second note lands and renders. The held

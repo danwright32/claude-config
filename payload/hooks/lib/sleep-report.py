@@ -392,6 +392,30 @@ def fault_said(fault, note):
     return "reason must be one line"
 
 
+# ---- what an Open questions line is (#5177) ----
+# An open item of an issue's Open questions section is read for what it is before /sleep asks any:
+# a decision already made, None written as an item, a question, or else a statement. /sleep checks
+# a decision off and asks only a question (lineKind in mods/scope-modes/hooks/bedtime.ts), and the
+# filing gate refuses a new issue's decision or statement (issue_field_gate.py, which asks here).
+# The two are held to one set of cases, OPEN_LINE_FIXTURES in
+# mods/scope-modes/tests/night-question-fixtures.ts, run by test-sleep-report.sh and the mod's own
+# suite, so change both or neither.
+
+# A decision opens "Decided by" or "Decided:", past any bold or code mark, whatever follows.
+DECIDED_LINE = re.compile(r"^[*_~`]*decided(?:\s+by\b|\s*:)", re.I)
+NONE_ITEM = re.compile(r"^none\.?$", re.I)
+
+
+def open_line_kind(words):
+    """What an open item's words are: "decision", "none", "question" or "statement"."""
+    w = " ".join(words.split()) if isinstance(words, str) else ""
+    if NONE_ITEM.match(w):
+        return "none"
+    if DECIDED_LINE.match(w):
+        return "decision"
+    return "question" if QUESTION_END.search(w) else "statement"
+
+
 def append_note(record_path, record, line):
     try:
         note = json.loads(line)

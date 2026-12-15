@@ -198,7 +198,7 @@ def has_open_questions(args, command, place=None):
                         place=place)
 
 
-# What each open question of the section carries (claude-config#4757). /sleep asks every open item
+# What each open question of the section carries (claude-config#4757). /sleep asks the open items
 # in a dialog before the night, so a new issue's item that asks a question names the answers Dan can
 # pick, the one recommended and one line of why:
 #   - [ ] Keep the old flag? (choices: Keep it on / Turn it off) Recommended: Keep it on, since <why>.
@@ -207,6 +207,11 @@ def has_open_questions(args, command, place=None):
 # (mods/mod-kit/tests/openquestions-item-fixtures.ts), and a question is judged by the check
 # sleep_note's writer holds a noted one to (bedtime_question_faults in lib/sleep-report.py), so the
 # two sources of a bedtime question are held to one rule.
+#
+# An open item is a question (claude-config#5177). /sleep never asks one that states something or
+# records a decision already made, so a new issue's item that is either is refused, saying what to
+# write instead. What an item is comes from the rule /sleep reads it by (open_line_kind in
+# lib/sleep-report.py, held with the mod's lineKind to one set of cases).
 WHOLE_HEADING = re.compile(r"(?i)^[ \t]*#{1,6}[ \t]*Open questions[ \t]*\r?$")
 ANY_HEADING = re.compile(r"^#{1,6}[ \t]")
 # An item's line: a bullet or a number of up to three digits, then an optional box.
@@ -354,7 +359,16 @@ QUESTION_NEEDS = {
     "no-reason": "it needs the reason after the recommended answer, as , since <one line of why>",
 }
 NOT_A_QUESTION = "not-a-question"
-UNREAD_SECTION = ("the Open questions heading: the gate found it in this command but could not read the lines "
+# What an open item that is no question needs, by what it is (claude-config#5177).
+ITEM_NEEDS = {
+    "statement": ("it states something and asks nothing, so /sleep has nothing to ask Dan and the line would "
+                  "sit open. Write it as the question Dan must answer, ending in a question mark, with its "
+                  "choices and the recommended one, or move it into the issue's own text above the section"),
+    "decision": ("it records a decision already made, which is no open question, and asking it again "
+                 "invites a second answer. Write the decision in the issue's own text above the section, "
+                 "and keep the section for what Dan has still to decide"),
+}
+UNREAD_SECTION =("the Open questions heading: the gate found it in this command but could not read the lines "
                   "under it as the command spells the body, so it cannot tell whether a question there names "
                   "its choices. Write the body as a heredoc or in a file passed with --body-file, the heading "
                   "and each item on a line of its own")
@@ -371,7 +385,9 @@ def question_line_faults(args, command, place=None):
     Read from the create's own --body and any --body-file the gate can read, where a question
     written as a paragraph is named too, since /sleep reads only items. A body neither shows (a
     variable, a file this command writes) is read from the command's text, items only, since what
-    follows a body there is the rest of the command. A line that asks nothing is never judged.
+    follows a body there is the rest of the command. An open item that asks nothing is named too
+    (claude-config#5177), as a statement or as a decision already made, unless it is None written
+    as an item; a paragraph that asks nothing is the section's prose, and is never judged.
 
     A section whose heading is found and whose lines cannot be read is said (UNREAD_SECTION), never
     passed as holding no question. Two bodies are left to the rules that own them: a body file the
@@ -404,11 +420,17 @@ def question_line_faults(args, command, place=None):
                 needs = [] if NOT_A_QUESTION in faults else ["it asks a question but is not an item, so /sleep would never ask it"]
                 words = entry
             else:
-                note = {"text": entry["words"], "options": entry["choices"],
-                        "recommended": entry.get("recommended"), "reason": entry.get("reason")}
-                faults = rules.bedtime_question_faults(note)
-                needs = [] if NOT_A_QUESTION in faults else [QUESTION_NEEDS.get(f) or rules.fault_said(f, note) for f in faults]
                 words = entry["words"]
+                kind = rules.open_line_kind(words)
+                if kind == "none":
+                    continue
+                if kind in ITEM_NEEDS:
+                    needs = [ITEM_NEEDS[kind]]
+                else:
+                    note = {"text": words, "options": entry["choices"],
+                            "recommended": entry.get("recommended"), "reason": entry.get("reason")}
+                    faults = rules.bedtime_question_faults(note)
+                    needs = [QUESTION_NEEDS.get(f) or rules.fault_said(f, note) for f in faults]
             line = "%s: %s" % (_quoted(words), "; ".join(needs))
             if needs and line not in out:
                 out.append(line)
@@ -648,7 +670,9 @@ QUESTION_CHOICES_RULE = {
             "   - [ ] Keep the old export flag? (choices: Keep it for old reports / Drop it and convert "
             "them) Recommended: Keep it for old reports, since nothing reads the new format yet.\n"
             "   A question already settled, or one that is not Dan's to decide, is no open question: "
-            "leave it out, and write None under the heading when none is left."),
+            "leave it out, and write None under the heading when none is left. An open item that states "
+            "something or records a decision already made is refused for the same reason "
+            "(claude-config#5177): /sleep asks only questions, so it would sit in the section unasked."),
     "override": "SKIP_OPEN_QUESTIONS_CHECK=1",
 }
 

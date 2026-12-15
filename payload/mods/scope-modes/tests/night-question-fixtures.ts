@@ -136,3 +136,35 @@ export const BEDTIME_QUESTION_FIXTURES = [
   { "name": "a recommended answer that is not text is none", "note": { "text": "Which color should the night band be?", "options": ["A deep blue band", "A dark gray band"], "recommended": 1, "reason": "The first is best." }, "faults": ["no-recommendation"] },
   { "name": "every fault at once", "note": { "text": "", "options": ["Fine"], "recommended": "Other", "reason": "a\nb", "preference": false }, "faults": ["not-a-question", "too-few-answers", "answer-says-nothing", "recommended-not-an-answer", "reason-not-one-line"] }
 ]
+
+// What an open item of an issue's Open questions section is (#5177): a line that records a decision
+// already made (it opens "Decided by" or "Decided:", any bold mark first), None written as an item,
+// a question (a question mark ends one of its sentences), or else a statement, which asks nothing.
+// /sleep checks a decision off and asks only a question (lineKind in hooks/bedtime.ts), and the
+// filing gate refuses a new issue's statement or decision (open_line_kind in
+// payload/hooks/lib/sleep-report.py, which payload/hooks/issue_field_gate.py asks). The first two
+// lines are the ones asked before bed on 2026-12-14, in the words claude-config#5177 quotes them
+// by, its elisions kept; the next two are the open questions of claude-config#5177 and
+// claude-config#4757 as filed; the rest are invented to mark the rule's edges.
+export const OPEN_LINE_FIXTURES = [
+  { "name": "the incident: a line recording a decision Dan had made, asked as if open", "words": "Decided by Dan on 2026-12-14 (offer ..., the bigger version): yes, a weekly check is built in this issue", "kind": "decision" },
+  { "name": "the incident: a line stating that a cause is not known, asked as a question", "words": "Where X comes from ... is not established.", "kind": "statement" },
+  { "name": "a filed question: the open question of claude-config#5177", "words": "What happens to an open question whose line names no answers?", "kind": "question" },
+  { "name": "a filed question: the open question of claude-config#4757", "words": "Should old Open questions lines be rewritten in place on each issue, or should bedtime ask a line with no choices as a free answer question that says no choices were given?", "kind": "question" },
+  { "name": "a decision opening with Decided and a colon", "words": "Decided: keep the old flag on for old reports.", "kind": "decision" },
+  { "name": "a decision whose opening is in bold", "words": "**Decided by Dan, 2026-12-14:** the gate refuses it.", "kind": "decision" },
+  { "name": "a decision that quotes the question it settled is still a decision", "words": "Decided by Dan on 2026-12-10: Rewrite the old lines in place? No, ask them as they are.", "kind": "decision" },
+  { "name": "decided in any case, spacing aside", "words": "decided  by the review on 2026-12-01: the cap stays.", "kind": "decision" },
+  { "name": "the word decided inside a sentence opens no decision", "words": "It was decided by the review that the cap stays.", "kind": "statement" },
+  { "name": "undecided is not decided", "words": "Undecided: which cap should the guard use?", "kind": "question" },
+  { "name": "decidedly is not decided", "words": "Decidedly slow: is the cache cold?", "kind": "question" },
+  { "name": "an indirect question ends no sentence in a question mark", "words": "Whether to trim by age or by count.", "kind": "statement" },
+  { "name": "a status line", "words": "This waits for pull request 12.", "kind": "statement" },
+  { "name": "a question mark inside a web address ends no sentence", "words": "The run is at https://example.test/runs?page=2 and it is green.", "kind": "statement" },
+  { "name": "the question first and its context after the question mark is a question", "words": "Should the proof be the path, or the record? The record is stronger.", "kind": "question" },
+  { "name": "a question closed by a quote still ends in its question mark", "words": "Should the label read \"Hold the merge?\"", "kind": "question" },
+  { "name": "None written as an item means none", "words": "None", "kind": "none" },
+  { "name": "None with a period, in any case", "words": "none.", "kind": "none" },
+  { "name": "the word none opening a sentence is a statement", "words": "None of the three caps is measured.", "kind": "statement" },
+  { "name": "no words at all ask nothing", "words": "", "kind": "statement" }
+]

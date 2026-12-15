@@ -526,10 +526,12 @@ allows "#1320 a section in a later argument, after a body ending in a fence, is 
 None\" $M $P $C"
 
 # ---------------------------------------------------------------------------
-# What each open question carries (#4757). /sleep asks every open item of the section in a dialog
+# What each open question carries (#4757). /sleep asks the open items of the section in a dialog
 # before the night, so a new issue's item that asks a question names the answers Dan can pick, the
 # one recommended and one line of why: the shape sleep_note's writer holds a noted question to
-# (#4734), judged by that writer's own check. Only a question is judged, and only on a create.
+# (#4734), judged by that writer's own check. An open item that states something or records a
+# decision already made is refused too (#5177): /sleep asks only questions, so such a line would
+# sit in the section unasked. Only a create is judged.
 # ---------------------------------------------------------------------------
 WHOLE='Rename the parser? (choices: Rename it tonight / Leave it as it is) Recommended: Leave it as it is, since two branches still import it.'
 # qcreate <the section's lines>: a create complete but for what its section holds.
@@ -559,7 +561,41 @@ says "#4757 naming the one that lacks" "Which copy?" "$(qcreate "- [ ] $WHOLE
 - [ ] Which copy?")"
 omits "#4757 and never the whole one" "Rename the parser?" "$(qcreate "- [ ] $WHOLE
 - [ ] Which copy?")"
-allows "#4757 an item that asks no question is not judged" "$(qcreate '- [ ] This waits for pull request 12.')"
+# #5177. The first two lines are the ones /sleep asked on 2026-12-14 with nothing to pick, in the
+# words claude-config#5177 quotes them by: a line stating a cause is not known, and a line recording
+# a decision Dan had already made.
+STATED='Where X comes from ... is not established.'
+DECIDED='Decided by Dan on 2026-12-14 (offer ..., the bigger version): yes, a weekly check is built in this issue'
+denies "#5177 a new open item that states something and asks nothing is refused" "$(qcreate "- [ ] $STATED")"
+says "#5177 quoting the line" "$STATED" "$(qcreate "- [ ] $STATED")"
+says "#5177 saying it asks nothing" "it states something and asks nothing" "$(qcreate "- [ ] $STATED")"
+says "#5177 and what to write instead: the question, or the line out of the section" "Write it as the question Dan must answer, ending in a question mark, with its choices and the recommended one, or move it into the issue's own text above the section" "$(qcreate "- [ ] $STATED")"
+denies "#5177 a numbered one too" "$(qcreate '1. This waits for pull request 12.')"
+denies "#5177 and one given choices, which still asks nothing" "$(qcreate '- [ ] Whether to trim by age or by count. (choices: Trim it by age / Trim it by count) Recommended: Trim it by age, since old rows matter least.')"
+denies "#5177 a new open item that records a decision already made is refused" "$(qcreate "- [ ] $DECIDED")"
+says "#5177 quoting the line" "Decided by Dan on 2026-12-14" "$(qcreate "- [ ] $DECIDED")"
+says "#5177 saying it is a decision, not an open question" "it records a decision already made, which is no open question" "$(qcreate "- [ ] $DECIDED")"
+says "#5177 and what to write instead" "Write the decision in the issue's own text above the section, and keep the section for what Dan has still to decide" "$(qcreate "- [ ] $DECIDED")"
+omits "#5177 a decision is never told to become a question" "it states something and asks nothing" "$(qcreate "- [ ] $DECIDED")"
+denies "#5177 a decision that quotes the question it settled is a decision still" "$(qcreate '- [ ] Decided: Rename the parser? No, it stays.')"
+omits "#5177 and is not asked for choices" "(choices: <an answer> / <another answer>)" "$(qcreate '- [ ] Decided: Rename the parser? No, it stays.')"
+denies "#5177 a statement among whole questions is refused" "$(qcreate "- [ ] $WHOLE
+- [ ] $STATED")"
+omits "#5177 and the whole question beside it is not named" "Rename the parser?" "$(qcreate "- [ ] $WHOLE
+- [ ] $STATED")"
+allows "#5177 None written as an item is none, not a statement" "$(qcreate '- None')"
+allows "#5177 with a box and a period too" "$(qcreate '- [ ] None.')"
+allows "#5177 a decision already checked off is no open item" "$(qcreate "- [x] $DECIDED")"
+allows "#5177 the refusal has the section's own visible override" "SKIP_OPEN_QUESTIONS_CHECK=1 $(qcreate "- [ ] $STATED")"
+allows "#5177 a statement in an edit of an issue's body is never judged" "gh issue edit 5 --body \"b
+
+## Open questions
+
+- [ ] $STATED\""
+STF="$TMP_DIR/q-stated.md"
+printf 'b\n\n## Open questions\n\n- [ ] %s\n' "$STATED" > "$STF"
+denies "#5177 a statement in a body file is refused" "gh issue create --title t --body-file $STF $M $P $C"
+says "#5177 quoting the file's line" "$STATED" "gh issue create --title t --body-file $STF $M $P $C"
 allows "#4757 an item already answered is not judged" "$(qcreate '- [x] Keep the old flag? (answered 2026-12-01 ET: Yes)')"
 denies "#4757 a question written as a paragraph, which /sleep never asks, is refused" "$(qcreate 'Should the guard refuse it?')"
 says "#4757 saying it is no item" "is not an item" "$(qcreate 'Should the guard refuse it?')"
