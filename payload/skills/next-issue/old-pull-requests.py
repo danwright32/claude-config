@@ -67,7 +67,10 @@ Usage:
       old the reading is. Nothing when none is old. --fresh reads GitHub whatever is kept.
   old-pull-requests.py offer [--now T] [--days 2] [--limit 200]
       The one old pull request to put to Dan in this picker, as `ASK PR #<n> [<age>, <state>]
-      <bucket>: <why> | <title>`, then `ASK MORE` saying how many others wait. It is the one
+      <bucket>: <why> | <title>`, then `ASK STACKED <sentence>` naming the pull request whose
+      branch it is based on, when it is, and `ASK HELD <sentence>` quoting the first sentence of a
+      section of its description saying why it is held, when it has one, then `ASK MORE` saying
+      how many others wait. It is the one
       offered longest ago, never offered first, so each comes round whatever he answers, and it is
       read from GitHub again before it is printed. Nothing when none waits on him.
   old-pull-requests.py check <n> [--own] [--repo <owner/name>] [--now T] [--days 2]
@@ -114,7 +117,7 @@ DEFAULT_LIMIT = 200
 KEEP_HOURS = 36
 OFFER_READS = 3
 LIST_FIELDS = ("number,title,url,createdAt,isDraft,mergeable,reviewDecision,statusCheckRollup,author,"
-               "headRefName,body,closingIssuesReferences")
+               "headRefName,baseRefName,isCrossRepository,body,closingIssuesReferences")
 VIEW_FIELDS = LIST_FIELDS + ",state"
 COUNT_FIELDS = "number,createdAt,author"
 GREEN_CONCLUSIONS = {"SUCCESS", "NEUTRAL", "SKIPPED"}
@@ -571,18 +574,115 @@ def closed_issues(pr, where):
     return ("; ".join(said), None) if said else (None, None)
 
 
+# ---------- stacked on another pull request's branch (#5106), and held by its description (#5207) ----------
+
+# The open pull requests here by their branch, as (repository, branch), and the repositories whose
+# whole open listing filled it, so a branch missing from one is known to have no open pull request.
+OPEN_HEADS = {}
+LISTED = set()
+
+
+def know_open(rows, where):
+    """Takes a repository's whole open listing as the answer to which pull request each branch is.
+    A fork's branch is left out: its name can be the base branch's (a fork's main) by chance."""
+    LISTED.add(where.repo)
+    for r in rows:
+        if not r.get("isCrossRepository"):
+            OPEN_HEADS.setdefault((where.repo, head_of(r)), []).append(r)
+
+
+def stacked_on(pr, where):
+    """The open pull request whose branch pr is based on, or None when its base is no open pull
+    request's branch. Raises Unread when that could not be read: a stack is never guessed absent."""
+    base = str(pr.get("baseRefName") or "").strip()
+    if not base:
+        return None
+    key = (where.repo, base)
+    if key not in OPEN_HEADS and where.repo not in LISTED:
+        got = gh_json(["pr", "list"] + where.args() + ["--head", base, "--state", "open", "--limit", "20",
+                                                       "--json", LIST_FIELDS],
+                      f"the open pull requests whose branch is {base}", where)
+        if not isinstance(got, list):
+            raise Unread(f"gh's answer for the open pull requests whose branch is {base} is not a list")
+        OPEN_HEADS[key] = [read_pr(r) for r in got if isinstance(r, dict) and not r.get("isCrossRepository")
+                           and str(r.get("headRefName") or "").strip() == base]
+    found = sorted((r for r in OPEN_HEADS.get(key, []) if r["number"] != pr.get("number")), key=lambda r: r["number"])
+    return found[0] if found else None
+
+
+def pr_named(pr):
+    # By number with no hash: a picker naming a second pull request must name the one to close in
+    # its close answer, and a bare #N is read as maybe a pull request (scope modes' closedecision.ts).
+    return f'pull request {pr["number"]}, "{str(pr.get("title") or "").strip()}"'
+
+
+# A heading of a description that says why the pull request is held: matched from the heading's
+# start, so "What stays held" (a guard's behavior) is no held section.
+HELD_TOPIC = re.compile(r"(?:held|on hold)\b|why (?:this|it) is (?:held|(?:still )?a draft)|"
+                        r"(?:what to know )?before (?:merging|this merges|it merges)|do not merge|"
+                        r"not (?:yet )?ready to merge|draft until", re.I)
+HELD_CHARS = 200
+
+
+def heading_text(line):
+    s = line.strip()
+    m = re.fullmatch(r"#{1,6}\s+(.*?)[\s#]*", s)
+    if m:
+        return m.group(1)
+    m = re.fullmatch(r"(\*\*|__)(.+?)\1:?", s)
+    return m.group(2) if m else None
+
+
+def held_sentence(body):
+    """The first sentence of the description's held section, as written, wrapped lines joined and
+    cut to HELD_CHARS; empty when it has none, or nothing under its heading."""
+    lines = str(body or "").splitlines()
+    for i, line in enumerate(lines):
+        topic = heading_text(line)
+        if topic is None or not HELD_TOPIC.match(topic.strip()):
+            continue
+        words = []
+        for nxt in lines[i + 1:]:
+            if heading_text(nxt) is not None:
+                break
+            text = re.sub(r"^\s*(?:>\s*)*(?:[-*+]\s+|\d+[.)]\s+)?", "", nxt).strip()
+            if not text:
+                if words:
+                    break
+                continue
+            words.append(text)
+        para = " ".join(" ".join(words).split())
+        if not para:
+            return ""
+        m = re.match(r"(.+?[.!?])(?=\s|$)", para)
+        sentence = m.group(1) if m else para
+        if len(sentence) > HELD_CHARS:
+            sentence = sentence[:HELD_CHARS].rsplit(" ", 1)[0].rstrip(" ,;:") + "..."
+        return sentence
+    return ""
+
+
 def named(names, verb_one, verb_many):
     return f"{plural(len(names), 'check')} {verb_one if len(names) == 1 else verb_many} ({', '.join(names[:5])})"
 
 
-def bucket(pr, where=HERE, own=False):
+def bucket(pr, where=HERE, own=False, under=()):
     """(bucket, why, sure) for one pull request of Dan's, which settle() has read. What it changes
     is not read. sure is False when it is put to Dan only for something a later reading may answer
     differently. own is for the session that opened it, whose watcher waits for what has not
-    finished."""
+    finished. One based on another open pull request's branch merges only when that one would,
+    judged by these same rules; under holds the pull requests stacked above it. Sets pr["stack"],
+    the sentence naming the pull request it is stacked on, for the question whatever its bucket."""
     conflict = pr.get("conflict")
     if conflict not in ("none", "conflicts", "unsaid"):
         raise Unsettled(f"pull request #{pr.get('number')} reached the sorter before settle() read whether it conflicts")
+    base, base_unread = None, None
+    try:
+        base = stacked_on(pr, where)
+    except Unread as e:
+        base_unread = f"whether it is stacked on another pull request could not be read ({e})"
+    pr["stack"] = (f"{base_unread[0].upper()}{base_unread[1:]}." if base_unread else
+                   f"It is stacked on {pr_named(base)}, which has to merge first." if base else "")
     closed, unread = closed_issues(pr, where)
     if closed:
         return CLOSING, closed, True
@@ -601,6 +701,16 @@ def bucket(pr, where=HERE, own=False):
     failed, pending, green = checks(pr)
     if failed:
         return ASK, named(failed, "did not pass", "did not pass"), True
+    if base_unread:
+        return ASK, base_unread, False
+    if base is not None:
+        if base["number"] in under or base["number"] == pr.get("number"):
+            return ASK, f"its stack of pull requests comes back round to {pr_named(base)}", True
+        if base.get("conflict") not in ("none", "conflicts", "unsaid"):
+            settle(base, where, NOW)
+        below, why, sure = bucket(base, where, own, under + (pr.get("number"),))
+        if below != MERGE:
+            return ASK, f"it is stacked on {pr_named(base)}, which is not ready to merge: {why}", sure
     ready = conflict == "none" and green and not pending
     if own and not ready:
         # The watcher waits on what has not finished, but the words claim nothing GitHub has not said.
@@ -633,14 +743,18 @@ def stamp(when):
 
 
 def row_of(pr, b, why):
+    """A row of the list, from a pull request bucket() has sorted, which set its stack."""
     return {"number": pr["number"], "created": stamp(pr["created"]), "state": state_words(pr), "bucket": b,
-            "why": why, "title": str(pr.get("title") or "")}
+            "why": why, "title": str(pr.get("title") or ""), "stack": str(pr.get("stack") or ""),
+            "held": held_sentence(pr.get("body"))}
 
 
 def sound_row(r):
+    # stack and held are absent from a list kept before they were (#5106, #5207).
     return (isinstance(r, dict) and isinstance(r.get("number"), int) and parse_time(r.get("created")) is not None
             and r.get("bucket") in (MERGE, ASK, CLOSING)
-            and all(isinstance(r.get(k), str) for k in ("state", "why", "title")))
+            and all(isinstance(r.get(k), str) for k in ("state", "why", "title"))
+            and all(isinstance(r.get(k, ""), str) for k in ("stack", "held")))
 
 
 def kept(repo, folder=None):
@@ -813,6 +927,7 @@ def the_list(o, fresh):
         raise Unread(f"could not list this repository's open pull requests: {e}")
     cutoff = o["now"] - timedelta(days=o["days"])
     old = [r for r in rows if r["login"] in mine and r["created"] < cutoff]
+    know_open(rows, HERE)
     return keep(repo, old, len(rows), o, HERE), False
 
 
@@ -911,6 +1026,10 @@ def cmd_offer(argv):
         more = len(waiting) - 1
         sys.stdout.reconfigure(errors="replace")
         print("ASK PR " + row_words(pick, o["now"]))
+        if pick.get("stack"):
+            print("ASK STACKED " + pick["stack"])
+        if pick.get("held"):
+            print(f'ASK HELD Its description says why it is held: "{pick["held"]}"')
         if more:
             print(f"ASK MORE {more} more of Dan's old pull requests here {'waits' if more == 1 else 'wait'} on his answer")
         return 0
@@ -1004,6 +1123,7 @@ def cmd_count(argv):
         found.append((repo, len(old), oldest))
         print(f"REPO\t{repo}\t{len(old)}\t{'-' if oldest is None else oldest}")
         if o["lists"]:
+            know_open(rows, where)
             keep(repo, old, len(rows), o, where, o["lists"])
     if o["alert"]:
         text = alert_text(found, failed, o["days"], cutoff)

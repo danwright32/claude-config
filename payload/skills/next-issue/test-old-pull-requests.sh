@@ -59,7 +59,8 @@ for s in specs:
     r = {"number": n, "title": f"Change {n}", "url": f"https://github.com/o/r/pull/{n}",
          "createdAt": "2026-12-01T12:00:00Z", "isDraft": False, "mergeable": "MERGEABLE",
          "reviewDecision": "", "statusCheckRollup": [{"__typename": "CheckRun", "name": "tests", "status": "COMPLETED", "conclusion": "SUCCESS"}], "author": {"login": "dan-a"},
-         "headRefName": f"fix/{n}0-change", "body": "", "changedFiles": 1,
+         "headRefName": f"fix/{n}0-change", "baseRefName": "main", "isCrossRepository": False,
+         "body": "", "changedFiles": 1,
          "files": [{"path": "README.md", "additions": 1, "deletions": 0}], "closingIssuesReferences": []}
     r.update(o)
     if "files" in o and "changedFiles" not in o:
@@ -475,7 +476,7 @@ print(" ".join(out))
 PY
 }
 same "settle: every read of mergeable in the helper goes through settle()" "" "$(mergeable_readers "$HELPER")"
-python3 -I -c 'import sys; s = open(sys.argv[1]).read(); d = "def bucket(pr, where=HERE, own=False):\n"; assert d in s; open(sys.argv[2], "w").write(s.replace(d, d + "    pr.get(\"mergeable\")\n"))' "$HELPER" "$SCRATCH/helper-copy.py"
+python3 -I -c 'import sys; s = open(sys.argv[1]).read(); d = "def bucket(pr, where=HERE, own=False, under=()):\n"; assert d in s; open(sys.argv[2], "w").write(s.replace(d, d + "    pr.get(\"mergeable\")\n"))' "$HELPER" "$SCRATCH/helper-copy.py"
 has "settle: control, a second reader of mergeable is found" "bucket:" "$(mergeable_readers "$SCRATCH/helper-copy.py")"
 # And a pull request settle() never read is refused by the sorter, not sorted.
 unsettled="$(python3 -I -B - "$HELPER" <<'PY' 2>&1
@@ -800,6 +801,103 @@ has "lists: a new count keeps which was offered, so the same one is not offered 
 run count --repo o/one --now "$NOW"
 lacks "lists: a count asked for no lists sorts nothing" "issues/" "$(calls)"
 
+# ==== 13. a pull request stacked on another's branch (#5106, #5207) ====
+# On 2026-12-15 #3490, based on the branch of #3489, was put in the merge bucket while #3489
+# conflicted with main, and the watcher then waited 93 minutes on #3489. A pull request whose base is
+# another open pull request's branch merges only once that one would.
+reset
+prs prs.json \
+  '{"number":71,"title":"Trap runs variable text","headRefName":"fix/3460-trap-runs-variable-text","mergeable":"CONFLICTING"}' \
+  '{"number":72,"title":"Stacked on a conflict","baseRefName":"fix/3460-trap-runs-variable-text"}' \
+  '{"number":73,"headRefName":"fix/73-ready"}' \
+  '{"number":74,"baseRefName":"fix/73-ready"}' \
+  '{"number":75,"baseRefName":"fix/76-young"}' \
+  '{"number":76,"title":"Young draft","headRefName":"fix/76-young","isDraft":true,"createdAt":"2026-12-07T12:00:00Z"}' \
+  '{"number":77}' \
+  '{"number":78,"headRefName":"main","isCrossRepository":true,"mergeable":"CONFLICTING","author":{"login":"stranger"}}' \
+  '{"number":79,"baseRefName":"fix/72-on-top","headRefName":"fix/79-top"}' \
+  '{"number":80,"title":"Middle","headRefName":"fix/72-on-top","baseRefName":"fix/73-ready"}'
+run list --now "$NOW"
+same "stacked: exits 0" 0 "$code"
+has "stacked: one based on a conflicting pull request's branch is asked about, naming it by number and title" \
+  'OLD PR #72 [7 days, waiting] ask: it is stacked on pull request 71, "Trap runs variable text", which is not ready to merge: it conflicts with its base' "$out"
+has "stacked: one based on a branch whose pull request merges, merges" "OLD PR #74 [7 days, waiting] merge: " "$out"
+has "stacked: the base need not be old or in the list to hold it back" \
+  'OLD PR #75 [7 days, waiting] ask: it is stacked on pull request 76, "Young draft", which is not ready to merge: it is a draft' "$out"
+has "stacked: a fork's branch named like the base is no pull request it is stacked on" "OLD PR #77 [7 days, waiting] merge: " "$out"
+has "stacked: a stack two deep merges when every pull request under it would" "OLD PR #79 [7 days, waiting] merge: " "$out"
+lacks "stacked: the base is named without a hash, so a question quoting the row names one pull request with one" "#71" "$(row 72)"
+lacks "stacked: the listing is read once, never once a branch" "--head" "$(calls)"
+
+# check reads the base branch's pull request from GitHub, since it reads no listing.
+run check 72 --now "$NOW"
+same "stacked: check refuses one based on a conflicting pull request" 4 "$code"
+has "stacked: saying which and why" 'NOT MERGED #72 is in the ask bucket: it is stacked on pull request 71, "Trap runs variable text", which is not ready to merge: it conflicts with its base' "$out"
+has "stacked: having read the pull requests for its base branch" "pr list --head fix/3460-trap-runs-variable-text --state open" "$(calls)"
+run check 74 --now "$NOW"
+same "stacked: check passes one whose base pull request is ready" 0 "$code"
+touch "$G/heads.fail"
+run check 74 --now "$NOW"
+same "stacked: whether it is stacked unread is never a merge" 4 "$code"
+has "stacked: saying what could not be read" "whether it is stacked on another pull request could not be read" "$out"
+rm -f "$G/heads.fail"
+run check 77 --now "$NOW"
+same "stacked: the fork's branch named main holds nothing back at check either" 0 "$code"
+
+# The question names the pull request a row is stacked on, whatever puts the row in front of Dan,
+# and quotes the first sentence of a section of its description that holds it.
+reset
+held_body=$'Moves the cover drill.\n\n## Held as a draft\n\nThis waits for the migration\nDan applies by hand. Then two guard sign offs.\n\n## Tests\n\nAll green.'
+prs prs.json \
+  '{"number":71,"title":"Trap runs variable text","headRefName":"fix/71-base","mergeable":"CONFLICTING","createdAt":"2026-12-02T12:00:00Z"}' \
+  "$(python3 -c 'import json,sys; print(json.dumps({"number":81,"title":"Third in the stack","baseRefName":"fix/71-base","isDraft":True,"createdAt":"2026-11-30T12:00:00Z","body":sys.argv[1]}))' "$held_body")"
+run offer --now "$NOW"
+same "stacked offer: exits 0" 0 "$code"
+has "stacked offer: the row is the draft's own" "ASK PR #81 [8 days, draft] ask: it is a draft | Third in the stack" "$out"
+has "stacked offer: and names the pull request it is stacked on, by number and title" \
+  'ASK STACKED It is stacked on pull request 71, "Trap runs variable text", which has to merge first.' "$out"
+has "stacked offer: and quotes the first sentence of its held section, wrapped lines joined" \
+  'ASK HELD Its description says why it is held: "This waits for the migration Dan applies by hand."' "$out"
+run offer --now 2026-12-08T13:00:00Z
+has "stacked offer: the next one is offered" "ASK PR #71 " "$out"
+lacks "stacked offer: one on the default branch names no stack" "ASK STACKED" "$out"
+lacks "stacked offer: one with no held section quotes nothing" "ASK HELD" "$out"
+# From a kept list the row is read from GitHub again, and still names both.
+run list --now 2026-12-08T14:00:00Z
+run offer --now 2026-12-08T15:00:00Z
+has "stacked offer: from a kept list it still names the stack" 'ASK STACKED It is stacked on pull request 71, ' "$out"
+has "stacked offer: and still quotes the held section" 'ASK HELD Its description says why it is held: "This waits' "$out"
+
+# Which headings are a held section: one saying the pull request is held or what it waits on before
+# it merges, never one that only uses the word.
+heldtry(){ # heldtry <body> -> the ASK HELD line, or nothing
+  reset
+  prs prs.json "$(python3 -c 'import json,sys; print(json.dumps({"number":82,"isDraft":True,"body":sys.argv[1]}))' "$1")"
+  run offer --now "$NOW"
+  printf '%s\n' "$out" | grep '^ASK HELD' || true
+}
+same "held: a bold line heading" 'ASK HELD Its description says why it is held: "Needs the migration first."' \
+  "$(heldtry $'**Held for Dan**\nNeeds the migration first. And more.')"
+same "held: why this is a draft" 'ASK HELD Its description says why it is held: "It waits on #12."' \
+  "$(heldtry $'### Why this is a draft\n\n- It waits on #12.\n- More.')"
+same "held: before merging" 'ASK HELD Its description says why it is held: "Apply 0042_cover.sql to production."' \
+  "$(heldtry $'## Before merging\nApply 0042_cover.sql to production.')"
+same "held: a heading that only uses the word is not one" "" "$(heldtry $'## What stays held\nThe guard still holds pushes.')"
+same "held: a section with no words under it quotes nothing" "" "$(heldtry $'## Held as a draft\n\n## Tests\nGreen.')"
+long="$(python3 -c 'print("word " * 120)')"
+heldline="$(heldtry "## Held as a draft"$'\n'"$long")"
+same "held: a long first sentence is cut, so the question stays readable" 1 "$( [ "${#heldline}" -lt 400 ] && printf 1 || printf 0)"
+has "held: and says it was cut" '..."' "$heldline"
+
+# A list kept before rows carried these is still read whole.
+reset
+mkdir -p "$LISTS"
+printf '{"repo":"o/r","read":"2026-12-08T11:00:00Z","days":2,"open":1,"rows":[{"number":21,"created":"2026-12-01T12:00:00+00:00","state":"waiting","bucket":"merge","why":"it has no conflict and every check on it is green","title":"Change 21"}],"offered":{}}\n' > "$LISTS/o__r.json"
+prs prs.json '{"number":21}'
+run list --now "$NOW"
+has "stacked: an older kept list is still said" "OLD PR #21 [7 days, waiting] merge: " "$out"
+same "stacked: without reading GitHub for it" "repo view --json nameWithOwner" "$(calls)"
+
 # ==== 8. the skill runs it, and merges only what check passes ====
 skill="$(cat "$SKILL")"
 has "skill: runs the helper before ranking" "python3 ~/.claude/skills/next-issue/old-pull-requests.py list" "$skill"
@@ -814,6 +912,9 @@ lacks "skill: what a pull request changes is no longer judged" "safety control" 
 has "skill: the one old pull request to ask about is the helper's choice" "python3 ~/.claude/skills/next-issue/old-pull-requests.py offer" "$skill"
 has "skill: old pull requests take one question of a picker, so the issues always have theirs" "At most one old pull request is put to Dan in a picker" "$skill"
 lacks "skill: the ask rows no longer go ahead of the issues" "The ask rows of section 3 come first" "$skill"
+has "skill: the question says the pull request it is stacked on, as the helper words it" "ASK STACKED" "$skill"
+has "skill: and quotes its held section, as the helper words it" "ASK HELD" "$skill"
+has "skill: a question naming a second pull request names the one to close in the close answer" 'Close pull request <n> unmerged' "$skill"
 
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

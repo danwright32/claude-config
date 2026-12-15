@@ -5396,6 +5396,20 @@ lists. How it works is in README, "Pull requests a session left open". The decis
   answer and nothing else, and the backlog is the triage's job, not the loop's. Which one is
   `offer`'s choice: the one offered longest ago, so a pull request he leaves open comes round only
   after the others, and none can hold the slot.
+- **A stacked pull request merges only when the one under it would (#5106, #5207).** One based on
+  another open pull request's branch is judged by the same rules applied to that pull request,
+  whoever opened it and however old it is, since the watcher waits for it to merge first. Stacked
+  means its base is the branch of an open pull request from this repository, never a fork's: a
+  fork's `main` would otherwise make every pull request on `main` stacked. The listing already
+  holds every open pull request, so a list asks GitHub nothing more; `check` and `offer` ask for
+  the base branch's pull requests, and one that cannot be read is a question for Dan, never a
+  merge. The question names the pull request it is stacked on and quotes the first sentence of a
+  held section of its description, a heading that starts with words such as `Held`, `Why this is
+  a draft` or `Before merging`, because Dan's pick is informed only when it says what a merge
+  waits on. Matching the heading's start keeps out headings like `What stays held`, which in this
+  repository describe a guard. Naming a second pull request means the close answer names the one
+  asked about, `Close pull request <n> unmerged`, since the scope modes mod records a close as his
+  only when the words he picked name exactly one.
 - **The list is kept, and nothing acts on a kept row.** Measured on 2026-12-08, sorting cost 42 to 91 seconds for 52 pull
   requests, on every `/next-issue` run, while it read each one's changes; reading only issues and
   a second reading of the unanswered conflicts it was 59 seconds for 51. The daily count now keeps each repository's sorted list,

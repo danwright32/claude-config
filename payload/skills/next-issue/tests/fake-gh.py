@@ -5,7 +5,8 @@ It answers from files in $FAKE_GH_DIR and logs every call, with the GH_TOKEN it 
 $FAKE_GH_DIR/calls. The files it reads, all optional:
   accounts.json           the logins `gh auth status --json hosts` names; accounts.fail makes it fail
   repo.txt                the repository `gh repo view` names, o/r without it; repo.fail fails it
-  prs.json                `gh pr list` with no --repo, and `gh pr view <n>` picks its row
+  prs.json                `gh pr list` with no --repo, and `gh pr view <n>` picks its row; with
+                          --head, only the rows whose headRefName it names, and heads.fail fails it
   prs-<owner>_<name>.json the same for --repo <owner>/<name>
   <list name>.fail        that listing fails; <list name>.token holds the only GH_TOKEN it answers
   others.json             {"<n>": {...}} rows for `gh pr view <n>` of a pull request not in prs.json
@@ -140,6 +141,10 @@ elif args[:2] == ["repo", "view"]:
     print(json.dumps({"nameWithOwner": name}))
 elif args[:2] == ["pr", "list"]:
     rows = load(listing(opt("--repo")))
+    if opt("--head") is not None:
+        if os.path.exists(path("heads.fail")):
+            die("HTTP 502: Bad Gateway")
+        rows = [r for r in rows if r.get("headRefName") == opt("--head")]
     print(json.dumps([pick(r, opt("--json")) for r in rows]))
 elif args[:2] == ["pr", "view"]:
     print(json.dumps(pick(pr_row(int(args[2])), opt("--json"))))

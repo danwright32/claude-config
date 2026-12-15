@@ -159,7 +159,8 @@
 #      confirmed (claude-config#2629, see resolve_merger), or a pull request based on a branch other
 #      than the default one that nothing will move onto it: no pull request for that branch, one
 #      closed without merging, or one merged while this stayed on its branch (claude-config#3118,
-#      see wait_for_base), or a default branch GitHub did not name, or an approving review the base
+#      see wait_for_base) or one open but a draft, conflicting with its base or with a check that did
+#      not pass (claude-config#5106), or a default branch GitHub did not name, or an approving review the base
 #      branch's rules require that the account merging may not bypass, or whose bypass could not be
 #      read, or that is not all a bypass would skip (claude-config#3534, see bypass_judge), or that
 #      sleep mode does not allow a merge past in this repository tonight (see bypass_sleep), or that
@@ -2387,18 +2388,33 @@ move_stacked(){   # $1 = pull request number; 0 moved here, 2 already moved, 1 r
 # it, exit 1, naming the base pull request: no pull request for the base branch, one closed without
 # merging, or one merged while this pull request stayed on its branch for longer than GitHub's lag
 # (MWR_HEAD_LAG_SECONDS, the same allowance a head lagging its branch gets).
-base_pr=""; base_pr_state=""; stacked_since=""; stacked_merged_at=""; stacked_on=""
+# An open base pull request that cannot merge as it stands, a draft, one that conflicts with its
+# base or one with a check that did not pass, stops it at once, naming that pull request and what
+# holds it: waiting on it would only run out the time in line with nobody told why (claude-config#5106,
+# where a run waited 93 minutes on a base that conflicted). Checks still running and a conflict GitHub
+# has not worked out are waited for.
+base_pr=""; base_pr_state=""; base_pr_held=""; base_pr_title=""; stacked_since=""; stacked_merged_at=""; stacked_on=""
 # The pull request whose head is $base: an open one first, else a merged one, else a closed one,
-# wherever GitHub lists them. Sets base_pr and base_pr_state, both empty when there is none.
+# wherever GitHub lists them. Sets base_pr and base_pr_state, both empty when there is none, and for
+# an open one base_pr_held (what keeps it from merging as it stands, empty when nothing does) and
+# base_pr_title. A check fails on the same endings the checks of this pull request do.
 BASE_PR_JQ='if type == "array" then
   ((map(select(.state == "OPEN")) + map(select(.state == "MERGED")) + map(select(.state == "CLOSED")))[0] // {})
-  | "\(.number // "") \(.state // "")" else error("not a list") end'
+  | ([(.statusCheckRollup // [])[] | select(((.conclusion // .state // "") | ascii_upcase) | IN("FAILURE", "ERROR", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE")) | (.name // .context // "?")] | unique) as $failed
+  | (if .state != "OPEN" then ""
+     elif .isDraft == true then "is a draft"
+     elif .mergeable == "CONFLICTING" then "conflicts with its base"
+     elif ($failed | length) == 1 then "has a check that did not pass (\($failed[0]))"
+     elif ($failed | length) > 1 then "has checks that did not pass (\($failed | join(", ")))"
+     else "" end) as $held
+  | "\(.number // "") \(.state // "")\n\($held)\n\((.title // "") | gsub("[\\n\\r\\t]"; " "))" else error("not a list") end'
 read_base_pr(){
   local out rc pick
-  base_pr=""; base_pr_state=""
-  out="$(gh_as pr list --repo "$slug" --head "$base" --state all --limit 20 --json number,state 2>&1)"; rc=$?
+  base_pr=""; base_pr_state=""; base_pr_held=""; base_pr_title=""
+  out="$(gh_as pr list --repo "$slug" --head "$base" --state all --limit 20 --json number,state,title,isDraft,mergeable,statusCheckRollup 2>&1)"; rc=$?
   if [ "$rc" -eq 0 ] && pick="$(printf '%s' "$out" | jq -r "$BASE_PR_JQ" 2>/dev/null)"; then
-    base_pr="${pick%% *}"; base_pr_state="${pick#* }"
+    { IFS= read -r base_pr; IFS= read -r base_pr_held; IFS= read -r base_pr_title; } <<< "$pick"
+    base_pr_state="${base_pr#* }"; base_pr="${base_pr%% *}"
     return 0
   fi
   read_err="${out:0:300}, exit $rc"
@@ -2417,7 +2433,7 @@ leave_line_for_base(){
 }
 # Waits one look for the base, or stops. Always returns, for the caller to look again.
 wait_for_base(){
-  local t how rrc
+  local t how rrc fix
   now_get; t="$now_r"
   leave_line_for_base
   with_retries "the pull request for #$pr's base branch $base" read_base_pr; rrc=$?
@@ -2429,6 +2445,14 @@ wait_for_base(){
   case "$base_pr_state" in
     OPEN)
       stacked_merged_at=""
+      if [ -n "$base_pr_held" ]; then
+        fix="mark #$base_pr ready for review once it is ready and run the same command again"
+        case "$base_pr_held" in
+          conflicts*) fix="resolve #$base_pr's conflict and run the same command again" ;;
+          has*) fix="make #$base_pr's checks pass and run the same command again" ;;
+        esac
+        stop 1 "Stopped: #$pr is based on $base, not $repo_default, and #$base_pr, the pull request for $base (\"$base_pr_title\"), $base_pr_held, so it will not merge while this waits. Nothing was merged; $fix, or $how"
+      fi
       out_of_time "is based on $base, waiting for #$base_pr to merge into $repo_default"
       wait_a_look "stacked:$base:$base_pr" "Head ${head:0:7}: based on $base, not $repo_default, so merging it now would merge it into $base. Waiting for #$base_pr ($base) to merge, after which #$pr is moved onto $repo_default and goes on; it takes no place in line to merge in $slug meanwhile." grows ;;
     MERGED)

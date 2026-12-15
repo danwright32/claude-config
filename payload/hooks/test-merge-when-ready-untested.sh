@@ -209,6 +209,33 @@ printf '%s\n' "printf main > \"\$ST/base-ref\"" > "$ST/on-sleep"
 out="$(run 7 --squash)"; rc=$?
 check "#3118 an open base pull request is named over a closed one" "Waiting for #6 (feat/base) to merge" "$out"
 
+# A base pull request that cannot merge as it stands stops it at once, naming that pull request and
+# what holds it, rather than waiting on it (claude-config#5106: on 2026-12-15 #3490 waited 93 minutes
+# on #3489, which conflicted with main, saying only that it waited).
+stacked_fresh 0 '[{"number":6,"state":"OPEN","title":"Base change","isDraft":false,"mergeable":"CONFLICTING","statusCheckRollup":[]}]'
+out="$(run 7 --squash)"; rc=$?
+check_eq "#5106 a base that conflicts stops it for a person" "1" "$rc"
+check "#5106 naming the base pull request by number and title, and that it conflicts" '#6, the pull request for feat/base ("Base change"), conflicts with its base' "$out"
+check "#5106 and what to do" "resolve #6's conflict and run the same command again" "$out"
+check_eq "#5106 with no wait first" "0" "$(count sleeps .)"
+check_eq "#5106 nothing merged" "0" "$(count gh-calls 'pr merge')"
+stacked_fresh 0 '[{"number":6,"state":"OPEN","title":"Base change","isDraft":true,"mergeable":"MERGEABLE","statusCheckRollup":[]}]'
+out="$(run 7 --squash)"; rc=$?
+check_eq "#5106 a base that is a draft stops it" "1" "$rc"
+check "#5106 saying so" '#6, the pull request for feat/base ("Base change"), is a draft' "$out"
+check_eq "#5106 with no wait first" "0" "$(count sleeps .)"
+stacked_fresh 0 '[{"number":6,"state":"OPEN","title":"Base change","isDraft":false,"mergeable":"MERGEABLE","statusCheckRollup":[{"__typename":"CheckRun","name":"tests","status":"COMPLETED","conclusion":"SUCCESS"},{"__typename":"CheckRun","name":"lint","status":"COMPLETED","conclusion":"FAILURE"},{"__typename":"StatusContext","context":"ci/deploy","state":"ERROR"}]}]'
+out="$(run 7 --squash)"; rc=$?
+check_eq "#5106 a base with a check that did not pass stops it" "1" "$rc"
+check "#5106 naming the checks" '#6, the pull request for feat/base ("Base change"), has checks that did not pass (ci/deploy, lint)' "$out"
+check_eq "#5106 nothing merged" "0" "$(count gh-calls 'pr merge')"
+# Checks still running, or a conflict GitHub has not worked out, are waited for as before.
+stacked_fresh 0 '[{"number":6,"state":"OPEN","title":"Base change","isDraft":false,"mergeable":"UNKNOWN","statusCheckRollup":[{"__typename":"CheckRun","name":"tests","status":"IN_PROGRESS","conclusion":""}]}]'
+printf '%s\n' "printf main > \"\$ST/base-ref\"" > "$ST/on-sleep"
+out="$(run 7 --squash)"; rc=$?
+check_eq "#5106 a base still being checked is waited for, and it merges once moved" "0" "$rc"
+check "#5106 having said what it waits for" "Waiting for #6 (feat/base) to merge" "$out"
+
 # The base pull request cannot be read: a stop that says so, never a merge.
 stacked_fresh 0 "$OPEN6"
 printf '%s\n' 'gh: Server Error (HTTP 502)' > "$ST/base-prs-down"
