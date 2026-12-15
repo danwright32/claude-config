@@ -373,7 +373,7 @@ else
   # Asking through lib/repo-files.sh is also what makes scanners-before-push.sh run this suite before
   # a push: that gate picks a suite by a line of its code listing the repository's files, so taking
   # this check out takes the suite out of the gate, and a prompt over its budget is found by CI alone
-  # (claude-config#5161, timed then at 1.5 to 2.1 seconds alone, 7 runs at load 10 to 15).
+  # (claude-config#5161, timed then at 1.5 to 2.1 seconds alone, 7 runs at load 10 to 15 on 2026-12-15).
   missing=""
   if own="$(bash "$REPO/payload/hooks/lib/repo-files.sh" "$REPO" 'payload/*.md' 'payload/skills/orchestrate/*' 2>&1)"; then
     for f in payload/CLAUDE.md payload/skills/orchestrate/agent-rules.md payload/skills/orchestrate/render-builder-type.py \

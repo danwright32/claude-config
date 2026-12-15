@@ -275,7 +275,7 @@ fi
 # alone. Asking through lib/repo-files.sh is also what makes scanners-before-push.sh run this suite
 # before a push: that gate picks a suite by a line of its code listing the repository's files, so
 # taking this check out takes the suite out of the gate, and a rule file over its budget is found by
-# CI alone (claude-config#5161, timed then at 2.9 to 3.7 seconds alone, 7 runs at load 10 to 18).
+# CI alone (claude-config#5161, timed then at 2.9 to 3.7 seconds alone, 7 runs at load 10 to 18 on 2026-12-15).
 _rf_root="$(bash "$DIR/lib/checkout-root.sh" "$PAYLOAD" 2>/dev/null || true)"
 if [ -z "$_rf_root" ]; then
   echo "rule file budget: not in a checkout, so the files that load were not compared with a repository's list"

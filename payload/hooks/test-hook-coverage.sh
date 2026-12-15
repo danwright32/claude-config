@@ -299,7 +299,7 @@ esac
 # Asking through lib/repo-files.sh is also what makes scanners-before-push.sh run this suite before
 # a push: that gate picks a suite by a line of its code listing the repository's files, so taking
 # this section out takes the suite out of the gate, and a hook with no suite is found by CI alone
-# (claude-config#5161, timed then at 5.5 to 7.1 seconds alone, 7 runs at load 10 to 18).
+# (claude-config#5161, timed then at 5.5 to 7.1 seconds alone, 7 runs at load 10 to 18 on 2026-12-15).
 ROOT="$(bash "$DIR/lib/checkout-root.sh" "$DIR/.." 2>/dev/null || true)"
 if [ -z "$ROOT" ]; then
   echo "test-hook-coverage: not in a checkout, so the hooks read were not compared with a repository's list"

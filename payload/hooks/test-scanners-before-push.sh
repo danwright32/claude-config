@@ -144,7 +144,8 @@ checkout_parts(){
   # `AT-OPENING <path>`.
   _real_sel="$(awk '/^(SUITE|SECTION) / { print $2 } /^(WHEN-A-SUITE-CHANGES|AT-OPENING) / { print }' <<< "$_sel" | sort -u)"
   # The guards CI alone ran until claude-config#5161, each placed by its time alone: under 10
-  # seconds at the median runs at every push, slower at the opening check.
+  # seconds at the median runs at every push, slower at the opening check (a setting, decided on
+  # 2026-12-15, not a measurement).
   for _want in "SUITE payload/hooks/test-hook-coverage.sh" "SUITE tools/test-time-push-gates.sh" \
       "SUITE payload/skills/orchestrate/test-builder-type.sh" "SUITE payload/hooks/test-rule-file-budget.sh" \
       "SUITE payload/hooks/test-word-position-scan.sh" "AT-OPENING tests/test-sleep-silence.sh"; do

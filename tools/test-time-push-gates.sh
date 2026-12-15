@@ -225,7 +225,7 @@ REPO_ROOT="$(cd "$DIR/.." && pwd)"
 # Asking through lib/repo-files.sh is also what makes scanners-before-push.sh run this suite before
 # a push: that gate picks a suite by a line of its code listing the repository's files, so taking
 # this check out takes the suite out of the gate, and a README count gone stale is found by CI alone
-# (claude-config#5161, timed then at 2.5 to 2.7 seconds alone, 7 runs at load 10 to 16).
+# (claude-config#5161, timed then at 2.5 to 2.7 seconds alone, 7 runs at load 10 to 16 on 2026-12-15).
 if own_files="$(bash "$REPO_ROOT/payload/hooks/lib/repo-files.sh" "$REPO_ROOT" '*.md' 'payload/*.json' 2>&1)" \
    && grep -q -x -F 'README.md' <<< "$own_files" && grep -q -x -F 'payload/settings.hooks.json' <<< "$own_files"; then
   check "the repository lists README.md and payload/settings.hooks.json as its own files" ok
