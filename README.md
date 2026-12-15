@@ -4498,23 +4498,42 @@ turns braces into words of the command: a quoted word, a setting typed in front 
 and whatever else stands in front of its first runner, the target of a redirection (bash
 refuses the command and zsh writes each file), a `[[ ]]` test, the word of a `case`, the list
 in the head of a `for` or `select` loop, and the `{}` that find and xargs fill in, with a comma
-beside it or without (`sh -c 'echo {},{}'`). Every other form in a word (a sequence, braces
-inside braces, a second pair in the one word, an empty word alone, and a quote, a backslash, a
-variable or a substitution anywhere in the word) is a record marked `brace` with a reason of
-its own (`WHY_BRACE_WORD`, the ledger's `brace-word`), and `check-wrapped-commands.sh` refuses
-it whatever the command names, since `git push --forc{e..e} origin main` holds no `--force` and
-that guard keeps no list of the programs other gates watch. A typed `cd` with braces among its
-words is marked the same. So `echo {1..3}`, `mkdir -p src/{a,b}/{1..3}` and `ls "$dir"/{a,b}`
-are refused too, with `SKIP_WRAPPED_CHECK=1` as the way through. Over seven days of this Mac's
-Bash commands (62,867 calls, 53,991 distinct, 4,361 of them holding a `{`) the change newly
-refuses 6, of which 5 were tests of brace forms and 1 was a real listing behind a quoted
-variable; measured on 2026-12-15.
+beside it or without (`sh -c 'echo {},{}'`).
+
+Every other form in a word (a sequence, braces inside braces, a second pair in the one word, an
+empty word alone, and a quote, a backslash, a variable or a substitution anywhere in the word)
+cannot be written out, and it is marked only where what it makes can change what a gate judges:
+
+- where a program the reader reads for the gates (gh, git or rtk's own, by `program_field`, the
+  one reading of which program a command runs) is among the command's words, as the command
+  itself or as one it is handed to run (`git push --forc{e..e} origin main`, `find . -exec git
+  add {1..3} \;`, `xargs git push --forc{e..e}`);
+- where the braces stand in front of the program's name, among a runner's own words, and can
+  become the program (`nice -n {1..5} ls` runs a program named 2);
+- where the end of a word cannot be told;
+- on a typed `cd`, which moves the commands after it.
+
+Such a command is a record marked `brace` with a reason of its own (`WHY_BRACE_WORD`, the
+ledger's `brace-word`), and `check-wrapped-commands.sh` refuses it, since `git push --forc{e..e}
+origin main` holds no `--force`; `SKIP_WRAPPED_CHECK=1` is the way through. Behind any other
+program the word is that program's argument and nothing else, so `echo {1..3}`, `mkdir -p
+src/{a,b}/{1..3}` and `ls "$dir"/{a,b}` are left as typed and allowed, as #5128 left them, and a
+simple pair beside such a word is still written out. The mark keeps no list of programs of its
+own. The database gate reads psql's words itself and asks for `psql -{c..c} "update ..."` with
+no mark from the reader. Over seven days of this Mac's Bash commands (62,867 calls, 53,991
+distinct, 4,361 of them holding a `{`) the change newly refuses none; marking such a word behind
+every program, as a first cut did, refused 6, one of them a real listing behind a quoted
+variable. Measured on 2026-12-15.
 
 Not read: what a pipe feeds a shell whose own name the braces make (`echo ... |
 {command,bash}`, read without the pipe); the gates that walk a command's words themselves in
-place of the shared records; and a gate that leaves on its own text screen before the reader
-starts, where a pair splits the word the screen looks for (`git commit -{-amend,-no-edit}`
-passes `amend-force-push-gate.sh`, whose screen looks for `--am` or `push`; claude-config#5179).
+place of the shared records; braces among the words of a program whose name is a variable or an
+alias, which no gate reads typed plain either (`$X push --force origin main`); a word in braces
+that cannot be written out behind a program other than gh, git and rtk, which a gate reading
+that program's words gets as typed; and a gate that leaves on its own text screen before the
+reader starts, where a pair splits the word the screen looks for (`git commit
+-{-amend,-no-edit}` passes `amend-force-push-gate.sh`, whose screen looks for `--am` or `push`;
+claude-config#5179).
 The program behind more than eight runners is not read, with braces or without.
 
 A cut may add a command and must never take a setting off the one it was typed in front of.

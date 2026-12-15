@@ -1090,13 +1090,16 @@ done <<'PLACES'
 nice -n {1..5} gh pr merge 7
 env -u {X,g{h,x}} pr merge 7
 bash -c 'gh pr merge {7..7}'
-if true; then p {a..c}; fi
+if true; then gh pr view {a..c}; fi
 find . -maxdepth 0 -exec gh pr merge {7..7} \;
+script -q /dev/null git push --forc{e..e} origin main
+flock x.lock git push --forc{e..e} origin main
+nice -n {1..5} ls
 PLACES
-u="$(marks "$(printf 'p one \\\n{1..3}')")"
+u="$(marks "$(printf 'git log \\\n{1..3}')")"
 check_eq "#5178 and on a line a backslash joins to the command" "brace" "${u%%|*}"
 check_eq "#5178 a pair a backslash and a line break stand inside is written out as the shell joins it" "p a b" "$(last_text "$(printf 'p {a,\\\nb}')")"
-check_eq "#5178 the marked record is the command as typed, after the one that was always there" "p {1..3}|p {1..3}" "$(texts 'p {1..3}')"
+check_eq "#5178 the marked record is the command as typed, after the one that was always there" "git log {1..3}|git log {1..3}" "$(texts 'git log {1..3}')"
 # A command holding both a pair the reading writes out and a form it does not is given both: the
 # record with the pair written out, which a gate with no override judges, and the mark.
 c="$G push {--force,origin} x{1..2}"
@@ -1108,6 +1111,25 @@ check_eq "#5178 ps_is_git_push sees the push in it" "yes" "$(asks ps_is_git_push
 # them did not have: bash goes to the first word the braces make and zsh to neither.
 u="$(marks 'cd /srv/{a,b} && p')"
 check_eq "#5178 a cd whose directory is written with braces is marked" "brace" "${u%%|*}"
+# A form the reading cannot write out is marked only where it can change what a gate judges: among
+# the words of a command that holds a program the reader reads (gh, git, rtk's own), or in front
+# of the name, where it can make the program. Behind any other program it is that program's
+# argument and nothing more, so the command reads as it did before: no record added, no mark.
+while IFS= read -r line; do
+  check_eq "#5178 control: a form not written out behind a program no gate reads adds no record: $line" "$line" "$(texts "$line")"
+  check_eq "#5178 control: and is not marked: $line" "none" "$(marks "$line")"
+done <<'UNGUARDED'
+echo {1..3}
+mkdir -p src/{a,b}/{1..3}
+ls "$B"/{a,b}
+p {a,} {7,8}{a,b} {{7,8},9} $x{a,b}
+printf '%s\n' {a..c}
+psql -{c..c} 'select 1'
+UNGUARDED
+check_eq "#5178 control: nor behind find -exec, where the program find runs is no gate's" "none" "$(marks 'find . -maxdepth 0 -exec echo {1..3} \;')"
+c='ls {a,b} {1..3}'
+check_eq "#5178 control: a pair is still written out beside such a form" "$c|ls a b {1..3}" "$(texts "$c")"
+check_eq "#5178 control: and the command is not marked" "none" "$(marks "$c")"
 # Braces the shells expand nothing of, and braces where no shell expands any, add no record and
 # mark nothing.
 while IFS= read -r line; do
@@ -1155,8 +1177,8 @@ c="$(printf "cat <<'EOF'\np {a,b} {1..3}\nEOF")"
 check_eq "#5178 control: braces in a heredoc body nothing runs mark nothing" "none" "$(marks "$c")"
 check_eq "#5178 control: nor add a record" "cat <<'EOF'" "$(texts "$c")"
 # every_command, the reading the gates written in python take, gives the same records.
-c='gh {pr,merge} 7'; d='p {1..3}'
-check_eq "#5178 every_command gives the command made of the braces, and the mark" "[('', 'gh {pr,merge} 7', '', '', 0), ('', 'gh pr merge 7', '', '', 0)] [('p {1..3}', '', False), ('p {1..3}', 'brace', True)]" "$(python3 -B -c '
+c='gh {pr,merge} 7'; d='git log {1..3}'
+check_eq "#5178 every_command gives the command made of the braces, and the mark" "[('', 'gh {pr,merge} 7', '', '', 0), ('', 'gh pr merge 7', '', '', 0)] [('git log {1..3}', '', False), ('git log {1..3}', 'brace', True)]" "$(python3 -B -c '
 import importlib.util, sys
 spec = importlib.util.spec_from_file_location("sw", sys.argv[1]); sw = importlib.util.module_from_spec(spec); spec.loader.exec_module(sw)
 print(sw.every_command(sys.argv[2]), [(t, w, y == sw.WHY_BRACE_WORD) for _d, t, w, y, _n in sw.every_command(sys.argv[3])])' "$SW" "$c" "$d")"

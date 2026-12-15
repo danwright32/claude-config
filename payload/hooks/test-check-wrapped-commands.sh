@@ -835,6 +835,8 @@ done <<'PLAIN'
 \{a..c} x
 {a..c\} x
 { gh pr view 7; }
+echo {1..3}
+mkdir -p src/{a,b}/{1..3}
 cp notes.{txt,bak}
 git diff HEAD~{1,2}
 git stash show stash@{0}
@@ -880,10 +882,11 @@ check_eq "#5128 control: with no python3 a plain command passes in silence" "0|"
 # {--force,origin}), the command the shell runs is a record every gate judges, and this guard
 # stays out of it. Where it cannot (a sequence, braces inside braces, a second pair, a quote or a
 # variable among them), no gate can say what the word is when the program runs, so the command is
-# refused here whatever it names. Braces in quotes, behind a $, in a test, in the list of a loop
-# or in the target of a redirection are no such word. Two commands the #5128 controls passed,
-# `echo {1..3}` and `mkdir -p src/{a,b}/{1..3}`, are refused now: the issue asks for a sequence
-# among the words to be refused, and no reading here tells an echo's from a push's.
+# refused here, but only where that can change what a gate judges: among the words of a command
+# that holds gh, git or rtk, or in front of the name, where the braces can make the program.
+# Behind any other program the word is that program's argument and nothing more, so `echo
+# {1..3}`, `mkdir -p src/{a,b}/{1..3}` and `ls "$B"/{a,b}` pass as they did. Braces in quotes,
+# behind a $, in a test, in the list of a loop or in the target of a redirection are no such word.
 refused_words(){ # refused_words <command>
   judge "$1"
   check_eq "#5178 refused: $1" "2" "$rc"
@@ -908,23 +911,26 @@ gh pr merge $x{a,b}
 gh pr merge {"7",8}
 gh pr merge {7,'8 9'}
 gh pr merge 7 --body {a,}
-psql -{c..c} 'select 1'
 nice -n {1..5} ls
 env -u {X,g{h,x}} pr merge 7
-bash -c 'echo {1..3}'
-if true; then echo {a..c}; fi
-true | echo {a..c}
-echo {1..3}
-echo {"a":1,"b":2}
-mkdir -p src/{a,b}/{1..3}
-ls {a,b},c
-find . -maxdepth 0 -exec echo {1..3} \;
+bash -c 'git log {1..3}'
+if true; then gh pr view {a..c}; fi
+true | git log {a..c}
+git log {1..3}
+gh api repos/o/x/issues -f body={"a":1,"b":2}
+git add src/{a,b}/{1..3}
+git add {a,b},c
+git add "$B"/{a,b}
+find . -maxdepth 0 -exec git add {1..3} \;
+script -q /dev/null git push --forc{e..e} origin main
+flock x.lock git push --forc{e..e} origin main
+rtk init --forc{e..e}
 git {push,-q} --forc{e..e} origin main
-echo {{},x}
-ls {}{a,b}
+git add {{},x}
+git add {}{a,b}
 cd /srv/{a,b} && ls
 UNMODELED
-judge 'echo {1..3}'
+judge 'git log {1..3}'
 check "#5178 the refusal says why the braces cannot be read" "braces the shell expands" "$out"
 check "#5178 and points at the issue" "claude-config#5178" "$out"
 # What the reader can write out is judged by the gates themselves, and passes here, and so does
@@ -961,12 +967,24 @@ find . -name '*.{js,ts}' -exec git add {} +
 echo {},{} a{},{}b
 xargs -I{} sh -c 'echo {},{}'
 find . -type f -exec sh -c 'echo {},{}' \;
+echo {1..3}
+mkdir -p src/{a,b}/{1..3}
+ls "$B"/{a,b}
+ls {a,b},c
+echo {"a":1,"b":2}
+printf '%s\n' {a..c} {{a,b},c}
+bash -c 'echo {1..3}'
+if true; then echo {a..c}; fi
+true | echo {a..c}
+find . -maxdepth 0 -exec echo {1..3} \;
+psql -{c..c} 'select 1'
+ls {a,b} {1..3}
 PLAIN
 allowed "#5178 control: a heredoc body holding a sequence among its words" $'cat > x.txt <<\'EOF\'\necho {1..3} {a,{b,c}}\nEOF'
-allowed "#5178 the override, for one command" "SKIP_WRAPPED_CHECK=1 echo {1..3}"
-recorded "a word in braces" "echo {1..3}" "brace" brace-word
-recorded "the override of a word in braces" "SKIP_WRAPPED_CHECK=1 echo {1..3}" "brace" brace-word overridden
-nopy 'echo {1..3}'
+allowed "#5178 the override, for one command" "SKIP_WRAPPED_CHECK=1 git log {1..3}"
+recorded "a word in braces" "git log {1..3}" "brace" brace-word
+recorded "the override of a word in braces" "SKIP_WRAPPED_CHECK=1 git log {1..3}" "brace" brace-word overridden
+nopy 'git log {1..3}'
 check_eq "#5178 with no python3 a word in braces is refused as not judged" "2" "$rc"
 
 echo

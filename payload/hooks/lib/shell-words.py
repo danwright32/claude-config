@@ -4177,16 +4177,23 @@ def headed_string(text):
 # it than the braces (`notes.txt{,.bak}`; alone, bash drops the empty word and zsh keeps it).
 # A sequence ({1..3}), braces inside braces, a second pair, and a quote, a backslash, a
 # variable or a substitution anywhere in the word are not worked out, nor are an empty word, a
-# pattern or an = in the name. For those the command as typed is a record once more, with the
-# wrapper BRACE and WHY_BRACE for the name or WHY_BRACE_WORD for another word, so a caller that
-# refuses what cannot be read refuses it: such braces can spell a program's name, a subcommand
-# or an option without the line holding it (`{g..g}{h..h}`, `--forc{e..e}`), which is why
-# check-wrapped-commands.sh refuses that record whatever else the command names. What can be
+# pattern or an = in the name. For a name in such braces the command as typed is a record once
+# more, with the wrapper BRACE and WHY_BRACE, so a caller that refuses what cannot be read
+# refuses it: the braces can spell any program without the line holding its name
+# (`{g..g}{h..h}`), which is why check-wrapped-commands.sh refuses that record whatever else
+# the command names. Another word in such braces is marked the same with WHY_BRACE_WORD, but
+# only where what it makes can change what a gate judges. In front of the name, among a
+# runner's own words, it can become the program (`nice -n {1..5} ls` runs a program named 2),
+# so it is always marked. Behind a name typed plain it is that program's argument and nothing
+# else, so it is marked where a program the reader reads for the gates (gh, git, rtk's own:
+# program_field) is among the command's words (`git push --forc{e..e} origin main`, and `find .
+# -exec git add {1..3} \;`, where the program is one find is handed), and left as typed behind
+# any other program (`echo {1..3}`, `mkdir -p src/{a,b}/{1..3}`, `ls "$dir"/{a,b}`): no gate
+# reads those words, and a mark there refuses ordinary commands for nothing. What can be
 # written out still is, beside the mark, for a gate that judges the command itself. A command
-# the braces make a cd of is marked the same with WHY_EVAL_CD, and a cd whose own words hold
-# braces with WHY_BRACE_WORD, since each moves the commands after it and the directories read
-# for them were read without it (handed two directories, bash goes to the first and zsh to
-# neither).
+# the braces make a cd of is marked with WHY_EVAL_CD, and a cd whose own words hold braces with
+# WHY_BRACE_WORD, since each moves the commands after it and the directories read for them were
+# read without it (handed two directories, bash goes to the first and zsh to neither).
 #
 # Not every word of a command's text is one the shells expand. A setting typed in front of the
 # command keeps its braces in both shells, and so does everything in front of the first runner.
@@ -4250,11 +4257,13 @@ def _bare_word(word):
 
 def braced_command(front, rest):
     """For a command as (what stands in front of its own name, the command from that name on,
-    as command_rest gives it): (made, why, named), or None where no word of it holds braces a
-    shell may expand. made is the command with the braces the reading models written out, or
-    None where it models none of them. why is "" or the reason the braces of a word are not
-    written out: WHY_BRACE for the word read as the name, which BRACE_NAME reads, and
+    as command_rest gives it): (made, why, named, behind), or None where no word of it holds
+    braces a shell may expand. made is the command with the braces the reading models written
+    out, or None where it models none of them. why is "" or the reason the braces of a word are
+    not written out: WHY_BRACE for the word read as the name, which BRACE_NAME reads, and
     WHY_BRACE_WORD for any other, which BRACE_WORD reads. named says the name holds braces.
+    behind says every word that gave the reason stands behind a name typed plain, where it can
+    be that program's argument and nothing else.
 
     A name in braces is written out alone, with everything else as typed: what it makes decides
     which word is the name, so the other words are read once the command made is read again.
@@ -4269,22 +4278,22 @@ def braced_command(front, rest):
         if after is None:
             # Where the word ends cannot be told, so neither can what its braces make.
             if BRACE_SHAPE.search(name.split(None, 1)[0]):
-                return None, WHY_BRACE, True
+                return None, WHY_BRACE, True, False
         else:
             word = name[:len(name) - len(after)]
             if BRACE_SHAPE.search(_bare_word(word)):
                 m = BRACE_NAME.match(word)
                 if not m:
-                    return None, WHY_BRACE, True
+                    return None, WHY_BRACE, True, False
                 made = " ".join(m.group(1) + w + m.group(3) for w in m.group(2).split(","))
-                return front + made + after, "", True
+                return front + made + after, "", True, False
     text = spaced(join_continuations(front)) + body
     if "{" not in text:
         return None
     name_at = len(text) - len(name)
     probe, n = text + "\n", len(text)
     out, kept, i = [], 0, 0
-    armed = target = found = False
+    armed = target = found = behind = False
     why = ""
     while True:
         while i < n and text[i].isspace():
@@ -4295,7 +4304,7 @@ def braced_command(front, rest):
         if end is None:
             # Where the word ends cannot be told, so neither can what its braces make.
             if (armed or at > name_at) and BRACE_SHAPE.search(text[at:].split(None, 1)[0]):
-                found, why = True, why or WHY_BRACE_WORD
+                found, why, behind = True, why or WHY_BRACE_WORD, False
             break
         word, i = text[at:end], end
         if at < name_at and not armed:
@@ -4326,18 +4335,41 @@ def braced_command(front, rest):
             out.append(" ".join(m.group(1) + w + m.group(3) for w in words))
             kept = end
         else:
+            # In front of the name the word can become the program; behind it, an argument.
+            behind = at > name_at and (behind or not why)
             why = why or WHY_BRACE_WORD
     if not found:
         return None
-    return ("".join(out) + text[kept:] if out else None), why, False
+    return ("".join(out) + text[kept:] if out else None), why, False, behind
+
+
+def _gate_program(text):
+    """Whether some word of one command's text starts a command the reader reads as gh, git or
+    rtk's own (program_field, the one reading of which program a command runs), or a word's end
+    cannot be told. The first word is the command itself, behind its runners; a later one is a
+    program the command is handed to run (`find . -exec git add {1..3} \\;`, `script -q
+    /dev/null git push`), whose words the shell expands in the command as typed."""
+    text = spaced(join_continuations(text))
+    probe, n, i = text + "\n", len(text), 0
+    while True:
+        while i < n and text[i].isspace():
+            i += 1
+        if i >= n:
+            return False
+        if program_field(text[i:])[2]:
+            return True
+        i = _word_end(text, i, probe)
+        if i is None:
+            return True
 
 
 def _brace_records(record, scripts, fields, unheld, feed, ahead=None, seen=None):
     """(records, crude) to add right after a record (dir, text, wrap, rest, assigns, field, depth)
     whose command holds a word with braces a shell may expand (braced_command): the commands of
     the command the shell makes of them, read in the directory and at the depth of the one
-    typed, then, where a word's braces cannot be written out, what they make cannot be read or
-    it is a cd, the command as typed once more with the wrapper BRACE and the reason.
+    typed, then, where a word's braces cannot be written out and can change what a gate judges
+    (the comment above braced_command says where), what they make cannot be read or it is a cd,
+    the command as typed once more with the wrapper BRACE and the reason.
     ([], False) for every other record. crude is what _records says of the text read.
     ahead() gives what the cut split off in front of the record's text, a runner standing before
     a brace (`command {-p,gh} pr merge 7`), which the command made is read behind, and whether
@@ -4353,15 +4385,23 @@ def _brace_records(record, scripts, fields, unheld, feed, ahead=None, seen=None)
         found = braced_command("", rest)
         if found is None:
             return [], False
-        made, why, named = None, found[1] or (WHY_BRACE if found[2] else WHY_BRACE_WORD), found[2]
+        made, why, named, behind = None, found[1] or (WHY_BRACE if found[2] else WHY_BRACE_WORD), found[2], False
     else:
         found = braced_command(front, rest)
         if found is None:
             return [], False
-        made, why, named = found
+        made, why, named, behind = found
+    lead, unsure = ahead() if ahead else ("", False)
+    # A word behind a name typed plain is that program's argument, whatever its braces make, so
+    # it changes what a gate judges only where a gate's program is among the command's words,
+    # and what a later command is read against only where the command is a cd. Behind any other
+    # program it is left as typed, as it was before any word but the name was read.
+    if why and behind and not (unsure or _gate_program(lead + t) or cd_target(t) is not None):
+        why = ""
+        if made is None:
+            return [], False
     more, crude = [], False
     if made is not None:
-        lead, unsure = ahead() if ahead else ("", False)
         string = lead + made
         # The command made is read again for braces of its own: what the cut split off in front
         # can hold some among a runner's options (`nice -n {5,x} {gh,pr} merge 7`). The commands
