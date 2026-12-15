@@ -17338,12 +17338,17 @@ rules show and `sleep_note` refuses fewer than two of, its recommended answer fi
 morning saying what it lacks rather than asked (#4734); the ones an Open questions item names as
 `(choices: A / B)`, with the one it recommends and why where `Recommended: A, since <why>` follows
 them (#4757), read by mod-kit's shared reader, which checks the item off by its words alone; or Yes
-and No for a yes or no question; an item with none of those is never refused: it is asked as a free
-answer whose text says no choices were given, and says plainly that it is not worded as a question
-when no sentence of it ends in a question mark), then "Skip this one" and "Go to sleep, no more
-questions", the last question leaving skip off when it has answers, and a question with three
-answers or more showing three and no skip, any past three named in its text to be typed, so no
-choice is hidden (#1792; anything typed is the answer). Each answer is posted on its issue as Dan's
+and No for a yes or no question; no question is asked as a typed answer (#5177): an item with fewer
+than two answers to pick, one not worded as a question, and any question with more than the three
+answers the dialog can offer are left for the morning saying why, their issues not worked that
+night; an item that records a decision, "Decided by ..." or "Decided: ..." opening the line or a
+sentence after its question, is checked off as it is written, and so is one a dated decision comment
+on the issue already answers, the night summary naming each; an item saying there are no open
+questions, "None" however it goes on, "N/A" or "No open questions", asks nothing), then "Skip this
+one" and "Go to sleep, no more questions", the last question leaving skip off, and a question with
+three answers showing all three and no skip, so no choice is hidden (#1792; the dialog names no
+answer to type, and anything typed into its own free text field is still the answer). Each answer
+is posted on its issue as Dan's
 decision, dated in ET with the question quoted, and recorded so it is not asked again; every issue a
 question was left on is written to `state/sleep/unanswered/<generation>` before the record, so the
 night's queue leaves it out (a list that cannot be written stops sleep starting), and the question
@@ -19544,18 +19549,27 @@ with a question mark ending it or one of its sentences, and give at least two an
 what picking it does, one of them recommended with a one line reason, or say the choice is only
 your preference; `sleep_note` refuses one that does not (claude-config#4734). The recommended
 answer is listed first, labeled "(Recommended)", with its reason under the question; a question
-with none says why in a "No recommendation:" line. An Open questions item, bulleted or numbered, is
-never refused (claude-config#4757). One written as
+with none says why in a "No recommendation:" line. An Open questions item, bulleted or numbered,
+written as
 `Keep the old flag? (choices: Keep it on / Turn it off) Recommended: Keep it on, since <why>.` is
 asked with those choices, the recommended one first and labeled, its reason under the question; a
 new issue's question must be written that way, or `require-issue-fields.sh` refuses the create and
-says how to write it. An older item is asked as it is written, its "(Recommended)" choice first
-where it marks one; with no choices the line under it says "No choices were given with this
-question, so type your answer.", and says the line is not worded as a question when it has no
-question mark. A question noted on an earlier night with no answers or no question is not asked; it is
-left for the morning saying what it lacks. Every question also has "Go to sleep, no more questions", which
-asks nothing more, and an issue's question has "Skip this one", which goes on to the next; the last
-question leaves skip off when it has answers, since nothing follows it. The questions share one 10
+says how to write it. Every question asked has two answers to pick or three, all of them offered,
+and none is asked as a typed answer (claude-config#5177). An older item naming two answers is
+asked as it is written, its "(Recommended)" choice first where it marks one. An item with fewer
+than two answers, one not worded as a question, or a question with more than three answers, which
+is as many as the dialog can offer beside going to sleep, is not asked: it is left for the morning
+saying why, and its issue is not worked that night. An item that records a decision ("Decided by
+..." or "Decided: ...", opening the line or a sentence after its question) is not asked either: it
+is checked off as it is written and the night summary says so, and so is an item your dated
+decision comment on the issue already answers. An item that says there are no open questions
+("None", "None yet.", "N/A", "No open questions") asks nothing and holds nothing back.
+`require-issue-fields.sh` refuses a new issue whose open item is a statement or a decision, and
+says what to write instead. A question noted on an earlier night with no answers or no question is
+not asked; it is left for the morning saying what it lacks. Every question also has "Go to sleep,
+no more questions", which asks nothing more, and an issue's question has "Skip this one", which
+goes on to the next; the last question leaves skip off, since nothing follows it, and so does a
+question with three answers, which needs the place. The questions share one 10
 minute wait (a chosen
 limit, not a measurement); anything you leave unanswered gets the strictest choice for the night (no
 goal and so no work, no merge, no deploy, and an issue whose question is unanswered is not worked)
