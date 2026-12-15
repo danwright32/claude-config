@@ -175,14 +175,14 @@ opening check. `tests/test-sleep-silence.sh` took 9.3 to 11.1 seconds alone (med
 `test-scanners-before-push.sh` held, in CI. The gate makes that comparison itself: asked for its
 listing with `SCANNERS_FLOOR=1` as well, it adds what `.claude/scanners-floor.txt` comes to
 against the lines it lists, `FLOOR-EQUAL <n>`, or `FLOOR-UNNAMED <line>` and
-`FLOOR-UNSELECTED <line>` for each difference, or `FLOOR-NOT-JUDGED <why>` where the file names
-no suite. `hooks/lib/pr-opening-check.sh` asks the head's own gate that in the listing call it
-already makes on its clone of the head, so it adds no run, and fails naming each line to add or
-take out, or the gate's reason where the gate could not judge the file. CI's row reads the same
-lines and fails on the same two answers; the row also wants 21 suites or more, which the check
-does not ask. A difference is first asked of the base's own gate on a clone of the base: what
-origin's base holds too is said as `MAIN IS RED` and not held against the branch, and where the
-base holds part of it, or could not be asked, the failure says so. A head whose gate answers no
+`FLOOR-UNSELECTED <line>` for each difference, or `FLOOR-NOT-JUDGED <why>` where the file is gone
+or names no suite. `hooks/lib/pr-opening-check.sh` asks the head's own gate that in the listing
+call it already makes on its clone of the head, so it adds no run, and fails naming each line to
+add or take out, or the gate's reason where the gate could not judge the file. CI's row reads the
+same lines and fails on the same two answers; the row also wants 21 suites or more, which the
+check does not ask. A difference is first asked of the base's own gate on a clone of the base: one
+the base holds in every line is said as `MAIN IS RED` and not held against the branch, and where
+the base holds part of it, or could not be asked, the failure says so. A head whose gate answers no
 such question, or answers in a `FLOOR-` word the installed check does not know, is told the floor
 was not judged, and passes; CI's row is then the first to judge it. No push is
 refused for a suite the floor does not name: a push reads the checkout, drafts nobody committed
