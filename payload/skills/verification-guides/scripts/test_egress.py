@@ -160,6 +160,89 @@ class ReaderAndJudgment(unittest.TestCase):
         self.assertEqual(out["verdict"], "unmeasured")
         self.assertIn("before the egress monitor had proved", out["why"])
 
+    def a_reader_that_dies_after_a_whole_round(self, dies_on, names):
+        """Read a stream that holds every line of a round of canaries and then this run's reports for
+        pids 760 and 761, with the record refusing to take the report for pid `dies_on`: the reader
+        stops there, and every line after it is never read. Returns that round's messages."""
+        want = fire_rounds(self.m, 1)[0]
+        real_event = self.m._event
+
+        def full_disk(obj):
+            if dies_on is not None and obj.get("pid") == dies_on:
+                raise OSError(28, "No space left on device")
+            return real_event(obj)
+
+        self.m.proc = FakeStream([report(750, 9, want[0], process="Python"),
+                                  report(751, 443, want[1], process="Python"),
+                                  refusal(752, want[2], process="Python"),
+                                  report(760, 5432, self.m.tag), report(761, 443, self.m.tag)])
+        with mock.patch.object(self.m, "_event", side_effect=full_disk), \
+                mock.patch.object(self.m, "_name", side_effect=lambda pid, port: (names[pid], None, [])):
+            self.m._read()
+        self.assertEqual(self.m.canaries_seen, set(want))  # the round was whole before the reader died
+        return want
+
+    def test_a_reader_that_dies_after_the_end_round_is_whole_never_reads_clean(self):
+        # The reader stops on a line it cannot write into the record once every line of the round has
+        # arrived. The line it stopped on was a connection to an allowed host; the one after it, off
+        # this machine, is never read. So the reports that are in the record prove nothing.
+        self.m.allow.append("203.0.113.9")
+        self.a_reader_that_dies_after_a_whole_round(760, {760: ["203.0.113.9"], 761: ["203.0.113.7"]})
+        out = self.m.judge()
+        self.assertEqual(out["verdict"], "unmeasured", out)
+        self.assertIn("the reader of the report stream stopped on an error", out["why"])
+        self.assertIn("No space left on device", out["why"])
+        self.assertIn("cannot be trusted", out["why"])
+        self.assertIsNone(out["measured_to"])
+        self.assertNotIn("203.0.113.7", json.dumps(out))  # the line the reader never reached
+
+    def test_finish_reads_unmeasured_when_the_reader_died_after_the_end_round(self):
+        # The same through finish, as a supervisor asks: the end round is whole, so only the
+        # reader's own error can say the record is short.
+        self.m.allow.append("203.0.113.9")
+        self.a_reader_that_dies_after_a_whole_round(760, {760: ["203.0.113.9"], 761: ["203.0.113.7"]})
+        self.m.started_at = v.utc_now()
+        with mock.patch.object(self.m, "_last_beat"), mock.patch.object(self.m, "_canary_seen", return_value=True):
+            out = self.m.finish()
+        self.assertEqual(out["verdict"], "unmeasured", out)
+        self.assertIn("No space left on device", out["why"])
+
+    def test_a_connection_seen_before_the_reader_died_is_still_not_clean_and_the_error_is_said(self):
+        # What was seen is never downgraded by what was not: the report the reader stopped on is a
+        # connection off this machine, and it is in the verdict with the reader's error beside it.
+        self.a_reader_that_dies_after_a_whole_round(761, {760: ["203.0.113.7"], 761: ["203.0.113.8"]})
+        out = self.m.judge()
+        self.assertEqual(out["verdict"], "not-clean", out)
+        self.assertIn("203.0.113.7 port 5432", out["why"])
+        self.assertIn("there may have been more", out["why"])
+        self.assertIn("the reader of the report stream stopped on an error", out["why"])
+        self.assertIn("No space left on device", out["why"])
+
+    def test_a_reader_that_ended_without_an_error_changes_no_verdict(self):
+        # The control: the same stream read to its end, with every line written into the record.
+        self.m.allow.append("203.0.113.9")
+        self.a_reader_that_dies_after_a_whole_round(None, {760: ["203.0.113.9"], 761: ["203.0.113.9"]})
+        self.assertIsNone(self.m.reader_error)
+        self.assertEqual(self.m.judge()["verdict"], "clean")
+
+    def test_a_reader_still_reading_when_the_verdict_is_made_never_reads_clean(self):
+        # The wait for the reader is bounded, and one lsof can hold it past the wait. The lines it
+        # has yet to name are not in the record, so the reports that are there prove nothing.
+        self.m.allow.append("203.0.113.9")
+        self.a_reader_that_dies_after_a_whole_round(None, {760: ["203.0.113.9"], 761: ["203.0.113.9"]})
+        held = threading.Event()
+        self.m.thread = threading.Thread(target=held.wait, daemon=True)
+        self.m.thread.start()
+        self.addCleanup(self.m.thread.join)
+        self.addCleanup(held.set)
+        out = self.m.judge()
+        self.assertEqual(out["verdict"], "unmeasured", out)
+        self.assertIn("the reader of the report stream was still reading", out["why"])
+        self.assertIn("cannot be trusted", out["why"])
+        held.set()
+        self.m.thread.join()
+        self.assertEqual(self.m.judge()["verdict"], "clean")  # the same record, read to its end
+
 
 def fired(m, n):
     """The monitor's own record of n test connections it had its beat program make, none reported yet."""
@@ -210,16 +293,17 @@ def lsof_answers(by_pid):
 
 
 class ConnectionsToThisMachine(unittest.TestCase):
-    """A report for which lsof showed only a connection to this machine itself (pull request 3570).
+    """A report for which lsof showed only a connection to this machine itself (#3700).
 
-    macOS 27.2 reports a TCP connection to 127.0.0.1 or ::1 under the profile of drive calls, where
-    macOS 26.6.2 writes nothing (measured on each, 2026-11-25). The report names a process and a
-    port and never an address, for a connection to this machine too, so the monitor cannot tell it
-    from a report for a connection off this machine that had already closed while the process
-    held another one, to this machine, on the same port. So it is never excused: it stays unnamed
-    and not clean. What changes is that the record says what lsof saw, apart from a connection
-    that had closed before it could be read, which reads exactly as it did. The same rule against
-    a real sandbox is EgressTests in test_run_session.py."""
+    A profile whose last rules are the refusal's two lines makes macOS 27.2 report a TCP connection
+    to 127.0.0.1 or ::1, where macOS 26.6.2 writes nothing. The last line of the profile of drive
+    calls prevents that report, and a Mac that writes one all the same is never excused. The report
+    names a process and a port and never an address, for a connection to this machine too, so the
+    monitor cannot tell it from a report for a connection off this machine that had already closed
+    while the process held another one, to this machine, on the same port. So it stays unnamed and
+    not clean, and the record says what lsof saw. A connection that had closed before lsof could
+    read it keeps its own words. The same rule against a real sandbox is EgressTests in
+    test_run_session.py."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -319,7 +403,7 @@ class ConnectionsToThisMachine(unittest.TestCase):
 
     def test_an_address_that_only_looks_local_is_an_address_off_this_machine(self):
         # A LAN address, a link local one, the unspecified address and a name: none is this machine,
-        # each is named as a destination and judged against the allowed hosts as before.
+        # each is named as a destination and judged against the allowed hosts.
         for n, (remote, named) in enumerate([
                 ("192.168.1.20:8080", "192.168.1.20"), ("10.0.0.5:8080", "10.0.0.5"),
                 ("169.254.10.1:8080", "169.254.10.1"), ("0.0.0.0:8080", "0.0.0.0"),
@@ -557,18 +641,32 @@ class Refusals(unittest.TestCase):
             '(allow network-outbound (remote ip "localhost:*"))'])
 
     def test_the_profile_of_drive_calls_ends_with_the_line_that_leaves_this_machine_alone(self):
-        # A later rule wins, and with the refusal's two lines last macOS 27.2 reported a drive
-        # call's every connection to this machine (claude-config#3700). So serve's own line for
-        # this machine is said again, LAST, in the profile of drive calls and nowhere else: serve's
-        # profile and the refusal canary's are as they were.
+        # A later rule wins, and a profile whose last rules are the refusal's two lines makes macOS
+        # 27.2 report a drive call's every connection to this machine (claude-config#3700). So
+        # serve's own line for this machine is said again, LAST, in the profile of drive calls.
+        # Serve's profile says it once.
         local = '(allow network-outbound (remote ip "localhost:*"))'
         self.assertEqual(egress.drive_profile_text("T").splitlines()[-1], local)
         self.assertEqual(egress.drive_profile_text("T").count(local), 2)
         self.assertEqual(egress.profile_text("T").count(local), 1)
-        self.assertEqual(egress.canary_profile_text("T"), egress.profile_text("T") + egress.refusal_rule("^/", "T"))
         # The canary that proves the profile of drive calls on every run runs under this exact text.
         drive_part = [part for part in egress.CANARY_PARTS if part[0] == "drive"]
         self.assertEqual([part[1] for part in drive_part], [egress.drive_profile_text])
+
+    def test_the_refusal_canary_runs_under_the_rules_of_the_profile_of_drive_calls(self):
+        # The canary that proves a refusal reaches the record must be refused under the rules a
+        # drive call is refused under, or it proves another profile. Its text is the profile of
+        # drive calls line for line, the last line included, but for whom the refusal names: the
+        # canary itself, whatever program it runs as, where a drive call's names the helper browser.
+        local = '(allow network-outbound (remote ip "localhost:*"))'
+        canary, drive = egress.canary_profile_text("T"), egress.drive_profile_text("T")
+        self.assertEqual(canary.splitlines()[-1], local)
+        self.assertEqual(canary.count(local), 2)
+        self.assertEqual(canary, drive.replace('(process-path-regex "/chrome-headless-shell$")',
+                                               '(process-path-regex "^/")'))
+        self.assertEqual(canary, egress.profile_text("T") + egress.refusal_rule("^/", "T") + local + "\n")
+        refusal_part = [part for part in egress.CANARY_PARTS if part[0] == "refusal"]
+        self.assertEqual([part[1] for part in refusal_part], [egress.canary_profile_text])
 
     def test_the_monitor_writes_both_profiles_or_does_not_start(self):
         real_open = open

@@ -1332,10 +1332,10 @@ class EgressTests(RunFixture):
 
     @STAND_IN
     def test_a_drive_call_that_reaches_only_this_machine_by_tcp_and_udp_is_clean(self):
-        # A drive helper that opens a page served on this machine connects to it by TCP. With the
-        # refusal's two lines as the last of its profile, macOS 27.2 reported every such connection,
-        # by the helper browser's name and by any other, and the run was never clean
-        # (claude-config#3700). Seen to fail there with the profile's last line taken out.
+        # A drive helper that opens a page served on this machine connects to it by TCP. A profile
+        # whose last rules are the refusal's two lines makes macOS 27.2 report every such
+        # connection, by the helper browser's name and by any other, so the run is never clean
+        # (claude-config#3700). The last line of the profile of drive calls is what this holds.
         self.named_program(BROWSER)
         self.named_program("other-program")
         rid, sha, rec = self.run_to_receipt("local", commands={"drive": "%s; %s" % (

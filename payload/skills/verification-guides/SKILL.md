@@ -163,7 +163,8 @@ still report such a connection, the monitor excuses none of it.
 every report it asked for itself arrived, and every destination was allowed; `not-clean` names what
 was reached, and an unnamed connection is never clean; `unmeasured` gives the reason the monitor
 could not see (not a Mac, `sandbox-exec` missing or refused, the canary never reported, a report
-the monitor asked for never arrived, the supervisor killed). A request body or header is never
+the monitor asked for never arrived, the reader of the report stream stopped on an error, the
+supervisor killed). A request body or header is never
 recorded: the monitor never sees one. Two limits, stated: a serve or drive helper that applies its
 own macOS sandbox fails under this one, which shows as serve stopping, and the kernel collapses
 repeated reports, so `reports` is a lower bound. `egress.jsonl` beside the receipt is the monitor's
@@ -189,8 +190,8 @@ means nothing left this machine for a host outside the allowed ones. What follow
   reached, and `deny` under the reporting message is a `refused` event whose entry has
   `by_the_rule` false. `why` names each.
 - Nothing else newly passes. The same browser over TCP, or over UDP to any other port, is reported
-  and judged as before, and so is the same connection by any other program in a drive call and by
-  anything serve starts, an executable of the same name included.
+  and judged like any other connection, and so is the same connection by any other program in a
+  drive call and by anything serve starts, an executable of the same name included.
 - A page or app that would use HTTP/3, which is UDP on port 443, falls back in that browser to
   HTTP over TCP, which is reported. UDP to port 443 on loopback is not refused.
 - The profile of drive calls is serve's profile, then the refusal's two lines, then serve's own
@@ -206,12 +207,17 @@ means nothing left this machine for a host outside the allowed ones. What follow
   (a full Chrome, WebKit) gets none, so its probe is still reported.
 - It fails closed. What a compiled profile reports cannot be read off its text (measured: with one
   line fewer, another program's UDP connect to port 443 was let through with no report), so each
-  canary is three processes. One runs under serve's profile, as before. One runs under the exact
+  canary is three processes. One runs under serve's profile. One runs under the exact
   profile of drive calls as a program that is not the browser and tries the refused kind of
-  connection: it must be let through and reported. One runs under the rule aimed at itself: it must
-  be refused, and the refusal must reach the report stream. If any of the three is missing, or
-  either profile cannot be written, the verdict is `unmeasured` with that reason. A refusal that
-  cannot be written to `egress.jsonl` stops the reader, which is `unmeasured` too. A refusal under
+  connection: it must be let through and reported. One runs under the profile of drive calls with
+  the refusal aimed at itself, every other rule and the order of the rules the same, the last line
+  for loopback included (Dan's decision of 2026-12-15): it must be refused, and the refusal must
+  reach the report stream. If any of the three is missing, or either profile cannot be written, the
+  verdict is `unmeasured` with that reason. A report or a refusal that cannot be written to
+  `egress.jsonl` stops the reader, and a run whose reader stopped on an error never reads `clean`,
+  whenever it stopped: the verdict is `unmeasured` with the reader's error as the reason, and a
+  `not-clean` one stays `not-clean` with the error said beside it. The same holds for a reader
+  still reading when the verdict is made. A refusal under
   this run's tag that the rule could not have produced (another process name or port, where
   `by_the_rule` is false) is `not-clean`.
 

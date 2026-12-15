@@ -25,8 +25,8 @@ How, and why this way (measured on macOS 26 without a password, 2026-10-23; see 
     reported by the kernel with a message of its own, written into the record as an event of its
     own (`refused`, never `report`) and counted in the receipt's `refused`, apart from every
     connection that left. Nothing else is refused: the same browser on TCP, or on UDP to any other
-    port, is reported as before, and so is every other program and all of serve, an executable of
-    the same name included. A page that would use HTTP/3 (which is UDP on port 443) falls back to
+    port, is reported like any other connection, and so is every other program and all of serve,
+    an executable of the same name included. A page that would use HTTP/3 (which is UDP on port 443) falls back to
     HTTP over TCP, which is reported. A refusal carrying this run's tag that the rule could not
     have produced (another process name, another port) makes the run not clean. The kernel's own
     word decides what a line is, never its message: `allow` under the refusal's message is a
@@ -263,23 +263,32 @@ def drive_profile_text(tag):
     With the line last this machine is left alone as under serve's profile, the refusal still
     refuses, and every other route off this machine is still reported. EgressTests in
     test_run_session.py pins both halves against a real sandbox."""
-    return profile_text(tag) + refusal_rule(HELPER_BROWSER_PATH, tag) + THIS_MACHINE
+    return refusing_profile_text(HELPER_BROWSER_PATH, tag)
 
 
 def canary_profile_text(tag):
-    """The refusal canary's profile: the same two halves, with the refusal aimed at the canary itself."""
-    return profile_text(tag) + refusal_rule(ANY_PATH, tag)
+    """The refusal canary's profile: the profile of drive calls rule for rule, its last line included,
+    with the refusal aimed at the canary itself. What a compiled profile does cannot be read off its
+    text, so the canary that proves a refusal reaches the record is refused under the same rules in
+    the same order as a drive call."""
+    return refusing_profile_text(ANY_PATH, tag)
+
+
+def refusing_profile_text(path_regex, tag):
+    """Serve's profile, the refusal for the processes `path_regex` names, then this machine again."""
+    return profile_text(tag) + refusal_rule(path_regex, tag) + THIS_MACHINE
 
 
 # One round of canaries is three processes, each under a profile of its own shape and tag:
 # (name, the profile, what its tag adds to the round's, the port, what the kernel must do, what the
 # report stream must then show, in the words of a reason).
-#   serve    serve's profile reports a connection off this machine, as it always has.
+#   serve    serve's profile reports a connection off this machine.
 #   drive    the profile of drive calls, the exact text a drive call runs under but for the tag,
 #            neither refuses nor hides a UDP connect to the refused port by a program that is not
 #            the helper browser (the canary is Python): it is let through AND reported.
-#   refusal  the refusal rule, aimed at the canary itself, refuses, and the refusal reaches the
-#            report stream, so what a drive call's profile refuses can reach the record.
+#   refusal  the profile of drive calls with its refusal aimed at the canary itself, every other
+#            rule and the order of the rules the same, refuses, and the refusal reaches the report
+#            stream, so what a drive call's profile refuses can reach the record.
 CANARY_PARTS = (
     ("serve", profile_text, "", 9, "passed", "its report under serve's profile"),
     ("drive", drive_profile_text, "-drive", REFUSED_PORT, "passed", "its report under the profile of drive calls"),
@@ -674,7 +683,8 @@ class Monitor:
                 self._event(rec)
         except Exception as e:
             # A line that could not be written into the record (a full disk) or read at all. The
-            # reader stops, so the end canary is never seen and the run is unmeasured, saying this.
+            # reader stops, and a run whose reader stopped on an error never reads clean: before the
+            # end round is whole that round is never seen, and after it judge() reads this.
             self.reader_error = "%s: %s" % (type(e).__name__, e)
         finally:
             with self.cond:
@@ -784,8 +794,7 @@ class Monitor:
     def _stream_state(self):
         said = ""
         if self.reader_error:
-            said = " (the reader of the report stream stopped on an error, so the record is incomplete: %s)" \
-                % self.reader_error
+            said = " (%s)" % self.unread()
         if self.proc is not None and self.proc.poll() is not None:
             said += " (the stream exited with %s and said: %s)" % (self.proc.returncode,
                                                                     "; ".join(self.chatter) or "nothing")
@@ -1399,20 +1408,45 @@ class Monitor:
                         " connection")
         return "; and ".join(said) or None
 
+    def unread(self):
+        """Why the record may be short of lines the report stream carried, in words, or None. The
+        reader stops at the first line it cannot read or cannot write into the record, whenever in
+        the run that is, and every line after it is lost. And stop_stream waits a bounded time for
+        the reader, which one lsof can hold past the wait: the lines it has yet to name are not in
+        the record either."""
+        if self.reader_error:
+            return ("the reader of the report stream stopped on an error, so the record is incomplete: %s"
+                    % self.reader_error)
+        if self.thread is not None and self.thread.is_alive():
+            return ("the reader of the report stream was still reading when the verdict was made, so the"
+                    " record is incomplete")
+        return None
+
     def judge(self):
         """The verdict over the reports that arrived, and never clean when one the monitor asked for
-        did not. A connection that was seen outside the allowed hosts is still not-clean: what was
-        seen is never downgraded by what was not."""
+        did not, or when the reader stopped on an error or is still reading. The end round being
+        whole does not excuse a reader that stopped after it: the lines it never read are missing
+        all the same. A connection that was seen outside the allowed hosts is still not-clean: what
+        was seen is never downgraded by what was not."""
+        # Asked before the reports are read: a reader that ends between the two has written all of
+        # its lines by the time they are read, and one asked about afterwards may not have.
+        lost = self.unread()
         out = self._judge_reports()
         gap = self.withheld()
-        if gap is None:
+        if lost is None and gap is None:
             return out
+        said = "; and ".join(why for why in (lost, gap) if why)
         if out["verdict"] == "not-clean":
-            out["why"] += ". And there may have been more: " + gap
+            out["why"] += ". And there may have been more: " + said
             return out
-        return self.field("unmeasured", gap + ". So a reading that found nothing outside the allowed hosts cannot be"
-                          " trusted: a connection by serve or the drive helper could have gone unreported the"
-                          " same way", out["destinations"], out["unnamed"], out["refused"])
+        could = []
+        if lost:
+            could.append("could be among the lines the reader never read")
+        if gap:
+            could.append("could have gone unreported the same way")
+        return self.field("unmeasured", said + ". So a reading that found nothing outside the allowed hosts cannot be"
+                          " trusted: a connection by serve or the drive helper " + ", or ".join(could),
+                          out["destinations"], out["unnamed"], out["refused"])
 
     def _judge_reports(self):
         more, unresolved = resolve(self.allow)
