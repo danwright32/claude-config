@@ -128,6 +128,30 @@ echo '[{"number":2760,"baseRefName":"main"}]' > "$ST/merged"
 judge $'cat <<\'EOF\'\n$(gh api -X DELETE repos/acme/widget/git/refs/heads/2337-http-service)\nEOF'
 check_eq "#2053 control: the same in a quoted heredoc body is text, and passes" "0" "$rc"
 
+# 1b. The same delete behind coproc, behind repeat and its count, and behind the head of a short
+#     loop or test, each of which zsh runs the command behind (claude-config#4597). The count is
+#     not read.
+for front in "coproc" "repeat 1" "repeat 0" "for x (1)" "if [[ -n x ]]"; do
+  fresh
+  echo '[{"number":2763}]' > "$ST/stacked"
+  echo '[{"number":2760,"baseRefName":"main"}]' > "$ST/merged"
+  judge "$front gh api -X DELETE repos/acme/widget/git/refs/heads/2337-http-service"
+  check_eq "#4597 the delete behind $front is refused" "2" "$rc"
+  check "#4597 and its refusal behind $front names the stacked pull request" "#2763" "$out"
+done
+for braces in "repeat 2" "for x (1)"; do
+  fresh
+  echo '[{"number":2763}]' > "$ST/stacked"
+  echo '[{"number":2760,"baseRefName":"main"}]' > "$ST/merged"
+  judge "$braces { gh api -X DELETE repos/acme/widget/git/refs/heads/2337-http-service }"
+  check_eq "#4597 the delete in braces behind $braces is refused" "2" "$rc"
+done
+fresh
+echo '[{"number":2763}]' > "$ST/stacked"
+echo '[{"number":2760,"baseRefName":"main"}]' > "$ST/merged"
+judge "repeat 2 echo gh api -X DELETE repos/acme/widget/git/refs/heads/2337-http-service"
+check_eq "#4597 control: the words echoed behind repeat delete nothing, and pass" "0" "$rc"
+
 # 2. Nothing stacked: the delete runs, and nothing is said.
 fresh
 echo '[]' > "$ST/stacked"

@@ -316,15 +316,6 @@ MTRTK
 # A caller asking several questions of one command calls ps__read on it in its own shell first, so
 # this, which runs in a subshell wherever it is read from, finds the reading already made.
 MT_SHELL_WORDS="$_MT_LIB/shell-words.py"
-# Every reading a shell that loads this file asks of lib/shell-words.py passes over coproc to
-# reach the command behind it: `coproc gh pr merge 7` and `coproc git push origin HEAD:main` run
-# the merge and the push beside the shell. Asked in each call, by the argument lib/push-scope.sh
-# hands the reader, never by an exported variable: that would reach every program a gate starts,
-# and could be set from outside this file. The line below reaches only a shell that loads this
-# file. A Python program that loads the reader as a module to judge a merge has to ask for itself
-# before the reader's code runs (lib/shell-words.py says how, beside its reserved words), or it
-# reads coproc as the command's name and the merge behind it as no merge.
-PS_WORDS_COPROC=--coproc=past
 mt_raw_segments() {  # $1 = command
   local rc i end text
   ps__read "$1"; rc=$?
@@ -357,7 +348,7 @@ mt_split_assignments() {  # $1 = one segment
   # The sentinel is printed only when the reader SUCCEEDED, so a crash falls through to the plain
   # reading below rather than answering with an empty command (L42, L490).
   out=""
-  command -v python3 >/dev/null 2>&1 && out="$(printf '%s' "$s" | python3 "$MT_SHELL_WORDS" "$PS_WORDS_COPROC" split 2>/dev/null && printf x)"
+  command -v python3 >/dev/null 2>&1 && out="$(printf '%s' "$s" | python3 "$MT_SHELL_WORDS" split 2>/dev/null && printf x)"
   if [ "${out%x}" != "$out" ]; then
     out="${out%x}"
     MT_ASSIGNS="${out%%$'\x1f'*}"
@@ -1784,7 +1775,6 @@ tools = set(os.environ.get("MT_SCRIPT_TOOLS", "").split())
 clients = set(os.environ.get("MT_SCRIPT_CLIENTS", "").split())
 spec = importlib.util.spec_from_file_location("shell_words", os.environ["MT_SCRIPT_READER"])
 sw = importlib.util.module_from_spec(spec)
-sw.COPROC_PAST = True
 spec.loader.exec_module(sw)
 WORDS = ("merge", "Merge", "enqueuePullRequest")
 SETTERS = ("export", "declare", "local", "readonly", "typeset")

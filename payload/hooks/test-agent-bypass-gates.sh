@@ -275,6 +275,79 @@ run_hook "$NV_GATE" "$(bash_payload 'HUSKY=0 git push origin x' a1b2c3d4)"
 refused "an agent's HUSKY=0 push is refused"
 run_hook "$NV_GATE" "$(bash_payload 'git -c core.hooksPath=/dev/null commit -m x' a1b2c3d4)"
 refused "an agent's core.hooksPath commit is refused"
+# zsh runs the command behind coproc, behind repeat and its count, and behind the head of a short
+# loop or test, so none of those is the command's name (claude-config#4597). The count is not read.
+for front in "coproc" "repeat 1" "repeat 0" "for x (1)" "if [[ -n x ]]"; do
+  run_hook "$NV_GATE" "$(bash_payload "$front git commit --no-verify -m wip" a1b2c3d4)"
+  refused "#4597 an agent's commit --no-verify behind $front is refused"
+done
+run_hook "$NV_GATE" "$(bash_payload 'repeat 2 { git commit --no-verify -m wip }' a1b2c3d4)"
+refused "#4597 an agent's commit --no-verify in braces behind repeat is refused"
+run_hook "$NV_GATE" "$(bash_payload 'for x (1) { git commit --no-verify -m wip }' a1b2c3d4)"
+refused "#4597 an agent's commit --no-verify in braces behind the head of a short for is refused"
+run_hook "$NV_GATE" "$(bash_payload 'repeat 2 git commit -m wip' a1b2c3d4)"
+allowed "#4597 control: an agent's plain commit behind repeat goes through"
+run_hook "$NV_GATE" "$(bash_payload 'for x (1) echo "git commit --no-verify"' a1b2c3d4)"
+allowed "#4597 control: an agent's echo of the words behind the head of a short for goes through"
+# A brace standing as a word behind a command's name opens and closes no group: bash and zsh hand
+# a { there to the command, and bash hands it a } too, so the flag after it is that command's.
+run_hook "$NV_GATE" "$(bash_payload '{ git commit -m { --no-verify; }' a1b2c3d4)"
+refused "#4597 an agent's commit --no-verify behind a { that is the message, in a group, is refused"
+run_hook "$NV_GATE" "$(bash_payload '{ git commit -m } --no-verify; }' a1b2c3d4)"
+refused "#4597 an agent's commit --no-verify behind a } that is the message, in a group, is refused"
+run_hook "$NV_GATE" "$(bash_payload "bash -c '{ git commit -m } --no-verify; }'" a1b2c3d4)"
+refused "#4597 an agent's commit --no-verify behind a } that is the message, in a string bash runs, is refused"
+run_hook "$NV_GATE" "$(bash_payload 'repeat -1+2 git commit --no-verify -m wip' a1b2c3d4)"
+refused "#4597 an agent's commit --no-verify behind repeat and a count that starts with a minus is refused"
+run_hook "$NV_GATE" "$(bash_payload '{ git commit -m { -q; }' a1b2c3d4)"
+allowed "#4597 control: an agent's plain commit whose message is a { goes through"
+# A brace behind a setting starts no command in any shell: bash and dash run a program named for
+# the brace and its word with the setting, and bash expands {git,commit} into git and commit. So
+# the setting is judged on the command it was typed in front of, never as a command of its own
+# that reaches no program.
+while IFS= read -r line; do
+  run_hook "$NV_GATE" "$(bash_payload "$line" a1b2c3d4)"
+  refused "#4597 an agent's setting that skips hooks in front of a brace is refused: $line"
+done <<'BRACED'
+bash -c 'HUSKY=0 {git,commit} -m x'
+bash -c 'GIT_DIR=/tmp/elsewhere/.git {git,commit} -m x'
+HUSKY=0 {git,commit} -m x
+HUSKY=0 {git commit -m x}
+HUSKY=0 {git commit -m x
+GIT_DIR=/tmp/elsewhere/.git {git commit -m x}
+GIT_DIR=/tmp/elsewhere/.git {git commit -m x
+bash -c 'GIT_DIR=/tmp/elsewhere/.git {git commit -m x}'
+GIT_DIR=/tmp/elsewhere/.git { git commit -m x }
+GIT_DIR=/tmp/elsewhere/.git { git commit -m x; }
+GIT_COMMON_DIR=/tmp/elsewhere/.git {git push origin feature}
+GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null {git commit -m x}
+GIT_DIR=/tmp/elsewhere/.git {git push --force origin main}
+env HUSKY=0 {git commit -m x}
+GIT_DIR=/tmp/elsewhere/.git time {git commit -m x}
+GIT_DIR="/tmp/else where/.git" {git commit -m x}
+{ GIT_DIR=/tmp/elsewhere/.git {git commit -m x} }
+BRACED
+run_hook "$NV_GATE" "$(bash_payload 'NOTE=0 {git commit -m x}' a1b2c3d4)"
+allowed "#4597 control: an agent's setting that skips nothing in front of a brace goes through"
+# Behind a setting that is, or ends, the test of a while, an until or an if, zsh opens the body at
+# the brace and runs what is in it (measured with zsh 5.9), so a command in that body is judged
+# as a command of its own. A setting in the test of a loop bash reads is still judged on the
+# command bash names for the braces.
+while IFS= read -r line; do
+  run_hook "$NV_GATE" "$(bash_payload "$line" a1b2c3d4)"
+  refused "#4597 an agent's command that skips hooks in a body zsh opens behind a setting is refused: $line"
+done <<'BODIES'
+while A=1 { { true } always { git commit --no-verify -m x } ; break }
+until A=$(false) { { true } always { git commit --no-verify -m x } ; break }
+if A=1 { { true } always { git commit --no-verify -m x } } else { true }
+while true; A=1 { { true } always { git commit --no-verify -m x } ; break }
+while true && A=1 { { true } always { git commit --no-verify -m x } ; break }
+A=1 { true } always { git commit --no-verify -m x }
+while HUSKY=0 {git,commit} -m x; do break; done
+if true; then HUSKY=0 {git,commit} -m x; fi
+BODIES
+run_hook "$NV_GATE" "$(bash_payload 'while A=1 { { true } always { git commit -m x } ; break }' a1b2c3d4)"
+allowed "#4597 control: an agent's plain commit in such a body goes through"
 # The words before the reading run were matched in three spellings of the key, and git reads it in
 # any case, so a push naming it another way never reached the reading (claude-config#2135).
 run_hook "$NV_GATE" "$(bash_payload 'git -c CORE.HOOKSPATH=/dev/null push origin x' a1b2c3d4)"
