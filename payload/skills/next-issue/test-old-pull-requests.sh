@@ -813,8 +813,11 @@ prs prs.json \
   '{"number":74,"baseRefName":"fix/73-ready"}' \
   '{"number":75,"baseRefName":"fix/76-young"}' \
   '{"number":76,"title":"Young draft","headRefName":"fix/76-young","isDraft":true,"createdAt":"2026-12-07T12:00:00Z"}' \
-  '{"number":77}' \
-  '{"number":78,"headRefName":"main","isCrossRepository":true,"mergeable":"CONFLICTING","author":{"login":"stranger"}}' \
+  '{"number":77,"baseRefName":"feat/shared-a"}' \
+  '{"number":78,"headRefName":"feat/shared-a","isCrossRepository":true,"mergeable":"CONFLICTING","author":{"login":"stranger"}}' \
+  '{"number":67,"title":"Fork draft","headRefName":"feat/shared-b","isCrossRepository":true,"isDraft":true,"author":{"login":"stranger"}}' \
+  '{"number":68,"title":"Own base","headRefName":"feat/shared-b"}' \
+  '{"number":69,"baseRefName":"feat/shared-b"}' \
   '{"number":79,"baseRefName":"fix/72-on-top","headRefName":"fix/79-top"}' \
   '{"number":80,"title":"Middle","headRefName":"fix/72-on-top","baseRefName":"fix/73-ready"}'
 run list --now "$NOW"
@@ -824,7 +827,11 @@ has "stacked: one based on a conflicting pull request's branch is asked about, n
 has "stacked: one based on a branch whose pull request merges, merges" "OLD PR #74 [7 days, waiting] merge: " "$out"
 has "stacked: the base need not be old or in the list to hold it back" \
   'OLD PR #75 [7 days, waiting] ask: it is stacked on pull request 76, "Young draft", which is not ready to merge: it is a draft' "$out"
-has "stacked: a fork's branch named like the base is no pull request it is stacked on" "OLD PR #77 [7 days, waiting] merge: " "$out"
+# A fork's pull request is never the one a row is stacked on: alone on the branch, the branch is one
+# no open pull request of this repository merges; beside one of this repository's, that one is it.
+has "stacked: a fork's pull request alone on the base branch is no pull request it is stacked on" \
+  "OLD PR #77 [7 days, waiting] ask: it is based on the branch feat/shared-a, not on main, and no open pull request merges that branch" "$out"
+has "stacked: beside a lower numbered fork's on the same branch, this repository's pull request is the base" "OLD PR #69 [7 days, waiting] merge: " "$out"
 has "stacked: a stack two deep merges when every pull request under it would" "OLD PR #79 [7 days, waiting] merge: " "$out"
 lacks "stacked: the base is named without a hash, so a question quoting the row names one pull request with one" "#71" "$(row 72)"
 lacks "stacked: the listing is read once, never once a branch" "--head" "$(calls)"
@@ -842,7 +849,9 @@ same "stacked: whether it is stacked unread is never a merge" 4 "$code"
 has "stacked: saying what could not be read" "whether it is stacked on another pull request could not be read" "$out"
 rm -f "$G/heads.fail"
 run check 77 --now "$NOW"
-same "stacked: the fork's branch named main holds nothing back at check either" 0 "$code"
+has "stacked: at check too, a fork's pull request alone on the branch is none" "it is based on the branch feat/shared-a, not on main, and no open pull request merges that branch" "$out"
+run check 69 --now "$NOW"
+same "stacked: at check too, this repository's pull request is the base, never the fork's beside it" 0 "$code"
 
 # The question names the pull request a row is stacked on, whatever puts the row in front of Dan,
 # and quotes the first sentence of a section of its description that holds it.

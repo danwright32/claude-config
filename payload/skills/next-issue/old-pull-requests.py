@@ -72,10 +72,12 @@ Usage:
       old the reading is. Nothing when none is old. --fresh reads GitHub whatever is kept.
   old-pull-requests.py offer [--now T] [--days 2] [--limit 200]
       The one old pull request to put to Dan in this picker, as `ASK PR #<n> [<age>, <state>]
-      <bucket>: <why> | <title>`, then `ASK STACKED <sentence>` naming the pull request whose
-      branch it is based on, when it is, and `ASK HELD <sentence>` quoting the first sentence of a
-      section of its description saying why it is held, when it has one, then `ASK MORE` saying
-      how many others wait. It is the one
+      <bucket>: <why> | <title>`, then `ASK STACKED <sentence>` saying what it is stacked on (a
+      pull request by number and title, a branch no open pull request merges, or that this could
+      not be read) when its why does not already say so, `ASK HELD <sentence>` quoting the first
+      sentence of a section of its description saying why it is held, when it has one, `ASK CLOSE
+      Close pull request <n> unmerged`, the close answer's words, always, then `ASK MORE` saying
+      how many others wait, when any do. It is the one
       offered longest ago, never offered first, so each comes round whatever he answers, and it is
       read from GitHub again before it is printed. Nothing when none waits on him.
   old-pull-requests.py check <n> [--own] [--repo <owner/name>] [--now T] [--days 2]
