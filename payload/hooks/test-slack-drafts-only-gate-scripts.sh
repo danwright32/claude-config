@@ -1272,8 +1272,7 @@ if int(m.group(3)) != 8 or len(ys) != 8:
     print("the note has %s samples listing %d, where 4 are timed before the judgement and 4 after" % (m.group(3), len(ys))); sys.exit()
 # The reader prints the reading and the limit to three places and divides those, so this does too.
 units, limit = "%.3f" % (float(m.group(1)) / statistics.median(ys)), "%.3f" % (float(m.group(2)) / float(m.group(5)))
-# A share read against a yardstick is marked as such (#4991), which is what counts it toward the
-# nine runs that end the warn only of the row.
+# A share read against a yardstick is marked as such (#4991), as the reader marks it.
 print("budget-test-pr-review\t%.3f\twithin\tyardstick" % (float(units) / float(limit)))
 ' "$budget_note" 2>&1)"
           case "$budget_want" in
