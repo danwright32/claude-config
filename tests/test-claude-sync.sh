@@ -6911,7 +6911,8 @@ section "== #16: a commit that does not touch payload must still be sent =="
 UPB="$WORK/upbare.git"; git init -q --bare -b main "$UPB"
 UPR="$WORK/uprepo"; git clone -q "$UPB" "$UPR" 2>/dev/null
 cp "$SCRIPT" "$UPR/claude-sync"
-echo '{"hooks":{}}' > "$UPR/payload/settings.hooks.json" 2>/dev/null || { mkdir -p "$UPR/payload"; echo '{"hooks":{}}' > "$UPR/payload/settings.hooks.json"; }
+mkdir -p "$UPR/payload"
+echo '{"hooks":{}}' > "$UPR/payload/settings.hooks.json"
 echo '# rules' > "$UPR/payload/CLAUDE.md"
 git -C "$UPR" checkout -q -b main 2>/dev/null || true
 git -C "$UPR" add -A && git -C "$UPR" -c user.name=t -c user.email=t@e commit -q -m seed && git -C "$UPR" push -q -u origin main

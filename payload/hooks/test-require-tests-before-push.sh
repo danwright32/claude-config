@@ -188,7 +188,15 @@ want_pydocs "$PYCOMMENT"
 # A scratch file is made but the diff cannot be written to it: nothing goes on, which is never
 # documentation, so even a comment change is refused rather than judged on part of its diff.
 MKTEMP_STANDIN="$PYFAKE/mktemp-unwritable"
-want_notpydocs "$PYCOMMENT"
+# Bash says the write it could not open on stderr, in the shape the runner reads as a line of this
+# suite that did not run (#5120), so that line is kept out of the output and asserted on instead:
+# it is also what shows the write really failed.
+want_notpydocs "$PYCOMMENT" 2> "$PYFAKE/unwritable.err"
+if grep -q 'no-such-dir/x: No such file or directory' "$PYFAKE/unwritable.err"; then
+  pass=$((pass+1))
+else
+  fail=$((fail+1)); echo "FAIL: #2247 the stand in mktemp's scratch file was not refused, so the case above did not test a write that fails: [$(cat "$PYFAKE/unwritable.err")]"
+fi
 MKTEMP_STANDIN=""
 rm -rf "$PYFAKE"
 

@@ -3697,6 +3697,70 @@ case "$out_flk" in
 esac
 
 # ---------------------------------------------------------------------------
+# A SUITE WITH A LINE THE SHELL COULD NOT RUN (claude-config#5120).
+#
+# `command not found` is only one of the ways bash says a line did not run. A command word holding a
+# slash is run as a path and never says it: on 2026-12-13 a row name glued to a path, `lands"$F" x`,
+# printed `<suite>: line 3: lands/var/feat: No such file or directory`, exit 127, and the suite still
+# printed a clean result line. Bash's own `<file>: line N: <word>: <reason>` shape fails the suite as
+# the words do, and a suite's own message (a program saying a file is missing, a builtin's error, a
+# quoted line) is never read as one.
+# ---------------------------------------------------------------------------
+mk_unran_suite() { # mk_unran_suite <dir> <name> <a line of bash the suite runs>
+  mkdir -p "$1"
+  {
+    printf '#!/usr/bin/env bash\n'
+    printf 'F="$(cd "$(dirname "$0")" && pwd)"\n'
+    printf '%s\n' "$3"
+    printf 'printf %s\\\\n "%s passed=1 failed=0"\n' "'%s'" "$MARK"
+    printf 'exit 0\n'
+  } > "$1/test-$2.sh"
+  chmod +x "$1/test-$2.sh"
+}
+# The control: the same row with its name kept apart from the path passes, so each red below is
+# about the line that did not run and nothing else in the fixture (L1).
+UR_OK="$TMPROOT/dir-unran-control"
+mk_unran_suite "$UR_OK" row-apart 'true lands "$F"/feat x'
+out_ur_ok="$(bash "$RUNNER" "$UR_OK" 2>&1)"; code_ur_ok=$?
+[ "$code_ur_ok" -eq 0 ] \
+  && check "#5120 the control: the row with its name kept apart from the path passes" ok \
+  || check "#5120 the control: the row with its name kept apart from the path passes" "exit=$code_ur_ok out=$out_ur_ok"
+
+# Each way bash says a line of the suite did not run, measured on bash 3.2: a command word that is
+# a path to nothing (exit 127), a file that is not executable (exit 126), and a redirect into a
+# folder that is not there, which stops its command from running (exit 1).
+for ur in 'glued|lands"$F"/feat x|lands/.*/feat: No such file or directory' \
+          'not-executable|printf "echo hi\\n" > "$F/plain"; chmod 644 "$F/plain"; "$F/plain"|/plain: Permission denied' \
+          'redirect|echo row > "$F/no-such-folder/out"|/no-such-folder/out: No such file or directory'; do
+  ur_name="${ur%%|*}"; ur_rest="${ur#*|}"; ur_line="${ur_rest%%|*}"; ur_said="${ur_rest#*|}"
+  UR="$TMPROOT/dir-unran-$ur_name"
+  mk_unran_suite "$UR" "unran-$ur_name" "$ur_line"
+  out_ur="$(HOOK_TESTS_FLAKE_RECHECK=1 bash "$RUNNER" "$UR" 2>&1)"; code_ur=$?
+  [ "$code_ur" -ne 0 ] \
+    && check "#5120 a suite with a line bash could not run ($ur_name) fails the run, though it exited 0 with no failures" ok \
+    || check "#5120 a suite with a line bash could not run ($ur_name) fails the run, though it exited 0 with no failures" "exit=$code_ur out=$out_ur"
+  printf '%s\n' "$out_ur" | grep -E "^ +FAIL +test-unran-$ur_name\\.sh" > /dev/null \
+    && check "#5120 and the FAIL line names the suite ($ur_name)" ok \
+    || check "#5120 and the FAIL line names the suite ($ur_name)" "out=$out_ur"
+  printf '%s\n' "$out_ur" | grep -E "test-unran-$ur_name\\.sh: line [0-9]+: .*$ur_said" > /dev/null \
+    && check "#5120 and the line bash printed is shown ($ur_name)" ok \
+    || check "#5120 and the line bash printed is shown ($ur_name)" "out=$out_ur"
+  case "$out_ur" in
+    *FLAKY*) check "#5120 and a recheck that says it again is not called FLAKY ($ur_name)" "out=$out_ur" ;;
+    *) check "#5120 and a recheck that says it again is not called FLAKY ($ur_name)" ok ;;
+  esac
+done
+
+# A suite's own message is never read as one: a program saying a file is missing, a builtin that
+# ran and refused its argument, and bash's shape quoted on an indented line all pass.
+UR_OWN="$TMPROOT/dir-unran-own"
+mk_unran_suite "$UR_OWN" own-messages 'cat "$F/no-such-file" 2>&1; ( cd "$F/no-such-folder" ) 2>&1; printf "  expected: %s\n" "x.sh: line 3: lands/feat: No such file or directory"; true'
+out_ur_own="$(bash "$RUNNER" "$UR_OWN" 2>&1)"; code_ur_own=$?
+[ "$code_ur_own" -eq 0 ] \
+  && check "#5120 a suite's own message about a missing file is not read as a line bash could not run" ok \
+  || check "#5120 a suite's own message about a missing file is not read as a line bash could not run" "exit=$code_ur_own out=$out_ur_own"
+
+# ---------------------------------------------------------------------------
 # A SUITE REFUSED ITS LOCK DID NOT RUN, AND DID NOT FAIL (claude-config#1083).
 #
 # The sync suite takes a lock so two runs cannot share the machine, and refuses when another run

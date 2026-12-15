@@ -103,7 +103,9 @@
 # lib/suite-deadline.sh prints when it stops a suite on a machine busier than its cores (#1330):
 # reported as UNMEASURED and counted on its own, never a pass, and the run then exits 1; under
 # CI=true it fails the suite. Any
-# line saying `command not found` fails the suite whatever else it printed (#1044).
+# line where the shell said a line of the suite could not run (`command not found`, or bash's own
+# `<file>: line N: <word>: No such file or directory` and its kin) fails the suite whatever else it
+# printed (#1044, #5120).
 # `SUITE-PART-UNMEASURED <what was not measured, and why>`, one line per part, is how a suite that
 # ran says some of it could not be driven here (no Chrome, no zsh, running as root): counted on the
 # suite's own line, printed under it, and named in the summary, never a failure of the run (#1444).
@@ -917,7 +919,7 @@ rank_key(){   # rank_key <whole seconds> -> sets _rank_key
 # from a hung one (#1583's class).
 #
 # It says the exit status, never ok or FAIL: the verdict is decided below, from the result line, a
-# missing command or a flake recheck, and a line claiming it here would claim what it did not
+# line the shell could not run or a flake recheck, and a line claiming it here would claim what it did not
 # measure (L11). Its prefix, "run-all-tests progress:", is shared with no line any reader matches:
 # not "run-all-tests: ", which this repository's suites and CI anchor on, not the report's indented
 # verdict lines, and not its summary lines. test-runner-progress.sh holds every reader to that.
@@ -1017,13 +1019,31 @@ suite_fail_detail(){   # suite_fail_detail <a suite's output> <max lines> -> the
   ' || true
 }
 
-# Every line where the shell said a command did not exist (claude-config#1044). A case that calls a
-# helper before it is defined prints this on stderr and carries on, adding no pass and no fail, so
-# the suite's own result line is clean and a check that never ran reads as one that passed (L98).
-# Matched as the plain words, because that is what bash, sh and zsh all have in common; a suite
-# that genuinely needs to print them can say what it means another way.
-suite_missing_commands(){   # suite_missing_commands <a suite's output> -> those lines, or nothing
-  printf '%s\n' "$1" | grep -F 'command not found' || true
+# Every line where the shell said a line of a suite could not run (claude-config#1044, #5120). A
+# case that calls a helper before it is defined prints `command not found` on stderr and carries
+# on, adding no pass and no fail, so the suite's own result line is clean and a check that never
+# ran reads as one that passed (L98). The words are matched plainly, because bash, sh and zsh all
+# say them.
+#
+# They are not the only way. Bash runs a command word holding a slash as a path and never says
+# `command not found`: a row name glued to a path, `lands"$F" x`, prints
+# `<suite>: line 3: lands/var/feat: No such file or directory`, exit 127, beside a clean result
+# line. So bash's own shape is read too, `<file>: line N: <one word>: <reason>` at the margin, for
+# each reason it gives when it cannot run a line: no such file (127), permission denied and is a
+# directory (126), and cannot execute (126, the 5.2 wording for a missing interpreter). Also the
+# bad interpreter line, which has no line number, and the line bash 3.2 prints for a `bash -c`
+# string or a script it cannot open, which names the shell in place of a file and has no number.
+# A redirect bash cannot open says the same words in the same shape, and its command does not run
+# either, so it counts as well. A suite's own message is not this: a program naming a missing file
+# (`cat: <path>: ...`), a builtin that ran and refused its argument (`line N: cd: <path>: ...`, two
+# words), or the shape quoted on an indented line. A suite that means to provoke one of these keeps
+# the shell's line out of its output and asserts on it instead.
+suite_lines_not_run(){   # suite_lines_not_run <a suite's output> -> those lines, or nothing
+  printf '%s\n' "$1" | grep -E \
+    -e 'command not found' \
+    -e '^[^[:space:]:][^:]*: line [0-9]+: [^:]+: (No such file or directory|Permission denied|[Ii]s a directory|cannot execute.*)$' \
+    -e '^([^[:space:]:]*/)?(ba)?sh: [^:]+: (No such file or directory|Permission denied|[Ii]s a directory|cannot execute.*)$' \
+    -e '^[^[:space:]:][^:]*: [^:]+: [^:]+: bad interpreter: ' || true
 }
 
 # The parts a suite said it could not measure here, one per SUITE-PART-UNMEASURED line, without the
@@ -1045,13 +1065,13 @@ suite_unread_unmeasured(){   # suite_unread_unmeasured <a suite's output> -> tho
 }
 
 # Whether a run's output counts as clean by the same rules the verdict below applies to the first
-# run: no missing command, and no failures on its result line where it printed one. The flake
-# recheck judged by exit status alone, so a second run that exited 0 while still counting failures
-# or still calling a missing helper was called FLAKY, which sends a reader looking for randomness
-# that is not there (L11, L30).
+# run: no line the shell could not run, and no failures on its result line where it printed one.
+# The flake recheck judged by exit status alone, so a second run that exited 0 while still counting
+# failures or still saying a line could not run was called FLAKY, which sends a reader looking for
+# randomness that is not there (L11, L30).
 suite_output_clean(){   # suite_output_clean <a suite's output> -> 0 when clean
   local r f
-  [ -z "$(suite_missing_commands "$1")" ] || return 1
+  [ -z "$(suite_lines_not_run "$1")" ] || return 1
   [ -z "$(suite_unread_unmeasured "$1")" ] || return 1
   r="$(suite_result_line "$1")"
   [ -n "$r" ] || return 0
@@ -1060,13 +1080,14 @@ suite_output_clean(){   # suite_output_clean <a suite's output> -> 0 when clean
 }
 
 # Who holds the lock a run was refused, or nothing when it was not refused (claude-config#1083,
-# #1312). Refused is the `SUITE-LOCK-REFUSED <who holds it>` line with no missing command, which
+# #1312). Refused is the `SUITE-LOCK-REFUSED <who holds it>` line with no line the shell could not
+# run, which
 # outranks it, and no result line, since a run that printed a score ran and is judged by the score
 # (L70). One reading for the first run and the flake recheck, which ask the same question (L342).
 suite_lock_holder(){   # suite_lock_holder <a suite's output> -> who holds the lock, or nothing
   local l
   l="$(printf '%s\n' "$1" | grep -E '^SUITE-LOCK-REFUSED ' | tail -1)"
-  [ -n "$l" ] && [ -z "$(suite_missing_commands "$1")" ] && [ -z "$(suite_result_line "$1")" ] || return 0
+  [ -n "$l" ] && [ -z "$(suite_lines_not_run "$1")" ] && [ -z "$(suite_result_line "$1")" ] || return 0
   printf '%s\n' "${l#SUITE-LOCK-REFUSED }"
 }
 
@@ -2289,9 +2310,9 @@ run-all-tests: this suite left no exit status, so it was killed or never started
     # The load when it finished, kept for the failure line below (claude-config#1083).
     load_now="$(cat "$WORK/$idx.load" 2>/dev/null)"
     idx=$((idx + 1))
-    # Read before every other outcome, because it outranks them: a suite that called something that
-    # does not exist is failed whatever else it said, including that it could not run (#1044).
-    cnf_lines="$(suite_missing_commands "$out")"
+    # Read before every other outcome, because it outranks them: a suite with a line the shell could
+    # not run is failed whatever else it said, including that it could not run (#1044, #5120).
+    unran_lines="$(suite_lines_not_run "$out")"
     # A suite REFUSED ITS LOCK because another run of it holds it (claude-config#1083). It did not
     # run, so it is not a pass (L98), and nothing about its code was judged, so it is not a FAIL
     # either (L11): counting it as one made a Mac busy with several agents read as broken code. Said
@@ -2328,11 +2349,11 @@ run-all-tests: this suite left no exit status, so it was killed or never started
     # for the RUN: the verdict below keeps it red, since a hang the change introduced looks exactly
     # like this on a busy Mac and must not go green there (L288). Under CI it fails outright.
     #
-    # Not a way out of being judged: a command not found, or any FAIL the suite printed before it
-    # was stopped, outranks the line, and the suite is then judged a FAIL as before.
+    # Not a way out of being judged: a line the shell could not run, or any FAIL the suite printed
+    # before it was stopped, outranks the line, and the suite is then judged a FAIL as before.
     stop_line="$(printf '%s\n' "$out" | grep -E '^SUITE-DEADLINE-UNMEASURED ' | sed -n 1p)"
     stop_fail="$(printf '%s\n' "$out" | grep -E '^ *(FAIL|not ok)' | sed -n 1p)"
-    if [ -n "$stop_line" ] && [ -z "$cnf_lines" ] && [ -z "$stop_fail" ]; then
+    if [ -n "$stop_line" ] && [ -z "$unran_lines" ] && [ -z "$stop_fail" ]; then
       stop_why="${stop_line#SUITE-DEADLINE-UNMEASURED }"
       if [ "${CI:-}" = "true" ]; then
         failed=$((failed + 1))
@@ -2355,7 +2376,7 @@ run-all-tests: this suite left no exit status, so it was killed or never started
     # A score with failures in it outranks the line: a suite that found something is judged by it.
     blind_line="$(printf '%s\n' "$out" | grep -E '^SUITE-UNMEASURED ' | sed -n 1p)"
     blind_score="$(suite_result_line "$out")"
-    if [ -n "$blind_line" ] && [ -z "$cnf_lines" ] && { [ -z "$blind_score" ] || [ "${blind_score#*failed=}" = "0" ]; }; then
+    if [ -n "$blind_line" ] && [ -z "$unran_lines" ] && { [ -z "$blind_score" ] || [ "${blind_score#*failed=}" = "0" ]; }; then
       blind_why="${blind_line#SUITE-UNMEASURED }"
       blind_more="$(printf '%s\n' "$out" | grep -cE '^SUITE-UNMEASURED ' || true)"
       [ "${blind_more:-1}" -gt 1 ] && blind_why="$blind_why (and $(( blind_more - 1 )) more)"
@@ -2378,7 +2399,7 @@ run-all-tests: this suite left no exit status, so it was killed or never started
     # did not run must not read as one that passed (L98), and it must not read as broken code
     # either, or the reader is sent looking for a fault that is not there (L11).
     nr_line="$(printf '%s\n' "$out" | grep -E '^SUITE-NOT-RUN ' | tail -1)"
-    if [ -n "$nr_line" ] && [ -z "$cnf_lines" ]; then
+    if [ -n "$nr_line" ] && [ -z "$unran_lines" ]; then
       nr_reason="${nr_line#SUITE-NOT-RUN }"
       if [ "$repo_present" -eq 1 ]; then
         # It says it cannot run, and the runner found a repository, so the two disagree. That is a
@@ -2481,7 +2502,7 @@ run-all-tests: this suite left no exit status, so it was killed or never started
     # And any line saying so in a shape this runner does not read, which fails the suite: read past,
     # it is the silence this exists to end (#1444, L613).
     stray_lines="$(suite_unread_unmeasured "$out")"
-    if [ "$code" -ne 0 ] || { [ -n "$tally" ] && [ "$tally" -gt 0 ]; } || [ -n "$cnf_lines" ] || [ -n "$stray_lines" ]; then
+    if [ "$code" -ne 0 ] || { [ -n "$tally" ] && [ "$tally" -gt 0 ]; } || [ -n "$unran_lines" ] || [ -n "$stray_lines" ]; then
       failed=$((failed + 1))
       failed_names="$failed_names $name"
       # Was it a FLAKE? Run it once more and say so (claude-config#245).
@@ -2630,10 +2651,11 @@ run-all-tests: this suite left no exit status, so it was killed or never started
       # reads with it, so a failure caused by load reads as one (claude-config#1083, L356).
       printf '          %s\n' "$(load_average_note "$load_now")"
       [ -z "$_fl_kept" ] || printf '          %s\n' "$_fl_kept"
-      # The missing command, named first because it is why a suite with a clean score is red.
-      if [ -n "$cnf_lines" ]; then
-        printf '          It said command not found, so something it called does not exist and whatever called it never ran:\n'
-        printf '%s\n' "$cnf_lines" | awk -v n="$FAIL_DETAIL_MAX" 'NR <= n' | sed 's/^/            /'
+      # The line the shell could not run, named first because it is why a suite with a clean score
+      # is red.
+      if [ -n "$unran_lines" ]; then
+        printf '          The shell said a line of it could not run, so whatever that line was to do never happened:\n'
+        printf '%s\n' "$unran_lines" | awk -v n="$FAIL_DETAIL_MAX" 'NR <= n' | sed 's/^/            /'
       fi
       if [ -n "$stray_lines" ]; then
         printf '          It said part of it was not measured in a shape this runner does not read, so that part would have vanished from this report:\n'
@@ -2657,9 +2679,9 @@ run-all-tests: this suite left no exit status, so it was killed or never started
       # A message runs from its FAIL line to the next result line, and its lines that came at the
       # margin are set under it (claude-config#2928); suite_fail_detail says why and how it is capped.
       detail="$(suite_fail_detail "$out" "$FAIL_DETAIL_MAX")"
-      # Where the missing command is the only reason, its lines above are the detail, and the tail
+      # Where a line the shell could not run is the only reason, its lines above are the detail, and the tail
       # of the output would only print them a second time.
-      [ -n "$detail" ] || [ -n "$cnf_lines" ] || [ -n "$stray_lines" ] || detail="$(printf '%s\n' "$out" | tail -n "$FAIL_DETAIL_MAX")"
+      [ -n "$detail" ] || [ -n "$unran_lines" ] || [ -n "$stray_lines" ] || detail="$(printf '%s\n' "$out" | tail -n "$FAIL_DETAIL_MAX")"
       [ -z "$detail" ] || printf '%s\n' "$detail" | sed 's/^/          /'
     else
       printf '  ok    %-38s %-26s %s\n' "$name" "$summary" "$dur"

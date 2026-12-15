@@ -11472,8 +11472,13 @@ lines: their prefix is shared with no line claude-sync, CI, the gates or the sui
 `test-runner-progress.sh` holds each of those readers to that.
 
 Four other outcomes are told apart rather than folded into pass or fail. A suite whose output says
-`command not found` fails, naming the line, whatever its own score says: a case calling a helper
-that does not exist adds no pass and no fail, so it otherwise reads as one that passed (#1044). A
+`command not found`, or carries bash's own line for a line it could not run
+(`<file>: line N: <word>: No such file or directory`, or `Permission denied`, `is a directory`,
+`cannot execute`, a bad interpreter), fails, naming the line, whatever its own score says: a case
+calling a helper that does not exist, or a command word glued to a path, adds no pass and no fail,
+so it otherwise reads as one that passed (#1044, #5120). A redirect bash cannot open prints the
+same shape and stops its command too, so it counts; a suite that provokes one on purpose keeps the
+line out of its output and asserts on it. A
 suite refused its lock because another run of it holds it prints `SUITE-LOCK-REFUSED <holder>` and
 is reported as NOT RUN with that holder, not as FAIL; under CI, where nothing else should hold it,
 it fails (#1083). A local run first asks each suite to wait for that lock, up to
