@@ -1,20 +1,17 @@
 #!/usr/bin/env bash
-# Tests for lib/merge-when-ready.sh, sections 27 to 30 of what was one suite, test-merge-when-ready.sh:
-# a conflict confined to README.md's mods table rows, merging as an account that can merge, what
-# one look costs while it waits in line, and a waiting run leaving GitHub to the run holding it.
+# Tests for lib/merge-when-ready.sh, sections 27 to 30: a conflict confined to README.md's mods table
+# rows, merging as an account that can merge, what one look costs while it waits in line, and a
+# waiting run leaving GitHub to the run holding it.
 #
-# test-merge-when-ready.sh ran past run-all-tests.sh's 1,200 second wall limit on GitHub's runners
-# on 2026-11-24 (exit 124), which stopped the config sync between the two Macs: one piece held
-# against a fixed deadline had grown to most of it (L315). Its sections are in the suites that source
-# lib/merge-when-ready-harness.sh, each dealt to a part by its own measured cost (claude-config#3572,
-# #4519). Each section keeps its number, so "section N" in a comment names the section of that number
-# in whichever suite holds it.
+# The helper's checks are spread over the suites that source lib/merge-when-ready-harness.sh, each
+# dealt to a part by its own measured cost, so that none is a long pole held against
+# run-all-tests.sh's fixed wall limit (L315, claude-config#3572). Each section keeps its number, so
+# "section N" in a comment names the section of that number in whichever suite holds it.
 #
-# A receive runs a suite when it names a file the receive changed. This suite and -switch each name
-# every file this one named before the split, so no change runs fewer of their checks than it did:
-# sections 34 to 37, in -switch, also name ./.claude/merge-ahead.json, hooks/lib/fifo-gate.sh,
-# hooks/lib/merge-ahead.sh and merge-when-ready-fixtures/line-off-gh-calls.txt, so a change to one of
-# those runs this suite too.
+# A receive runs a suite when it names a file the receive changed. This suite also names the merge
+# line's files, ./.claude/merge-ahead.json, hooks/lib/fifo-gate.sh, hooks/lib/merge-ahead.sh and
+# merge-when-ready-fixtures/line-off-gh-calls.txt, so a change to the merge line runs these checks of
+# a run waiting in it.
 #
 # The world they run in (the fake gh, the injected clock and sleep, the stub gates and review
 # checker, the checkout, the counters and the result line) is lib/merge-when-ready-harness.sh, the

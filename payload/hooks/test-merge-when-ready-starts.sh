@@ -11,9 +11,16 @@
 # The counter is lib/merge-when-ready-harness.sh's mwr_starts (shells through
 # merge-when-ready-fixtures/count-starts.sh, programs through a shim for each program on the PATH).
 # Section 1 checks it against a script whose starts are known, so a ceiling below is never met by a
-# counter that has stopped counting. A ceiling is the count measured on 2026-12-15 and about a tenth
-# more, so a change that adds a few dozen starts to a path fails here; one that needs them raises the
-# ceiling here, in the open, with the count it measured.
+# counter that has stopped counting. A ceiling is the count measured on bash 3.2, the bash the Macs
+# run the helper with, and about a tenth more, so a change that adds a few dozen starts to a path
+# fails here; one that needs them raises the ceiling here, in the open, with the count it measured.
+#
+# The count depends on the bash that runs the helper: 3.2 gives a pipeline's elements no subshell
+# level, so count-starts.sh does not count them, and later bashes are read to give them one. No ceiling has been
+# measured on any bash but 3.2, so on another the counts are printed and each ceiling reported as
+# unmeasured, never judged against a 3.2 number. The control's exact count of shells is held on 3.2,
+# and elsewhere held to at least what every bash forks for it. STARTS_BASH_MAJOR, which defaults to
+# the major version of the bash on the PATH, runs the other branch on purpose.
 set -uo pipefail
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/suite-deadline.sh" || {
@@ -31,18 +38,25 @@ DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 }
 mwr_harness_build
 
-# under <what it proves> <ceiling> <"shells programs">: the two summed, at most the ceiling.
+# The major version of the bash mwr_starts runs the helper with: the first bash on the PATH.
+STARTS_BASH_MAJOR="${STARTS_BASH_MAJOR:-$(bash -c 'printf %s "${BASH_VERSINFO[0]}"')}"
+STARTS_BASH="$(bash -c 'printf %s "$BASH_VERSION"')"
+
+# under <what it proves> <ceiling> <"shells programs">: the two summed, at most the ceiling, on the
+# bash the ceilings were measured on.
 under(){
   local n=$(( ${3% *} + ${3#* } ))
-  if [ "$n" -le "$2" ]; then ok; echo "  $1: $n starts ($3), ceiling $2"
+  if [ "$STARTS_BASH_MAJOR" != 3 ]; then
+    echo "SUITE-PART-UNMEASURED the ceiling for $1 on bash $STARTS_BASH (major $STARTS_BASH_MAJOR): the ceilings are bash 3.2 counts, and this bash was never measured; it counted $n starts ($3 shells and programs)"
+  elif [ "$n" -le "$2" ]; then ok; echo "  $1: $n starts ($3), ceiling $2"
   else bad "$1: $n starts ($3 shells and programs), past the ceiling of $2"; fi
 }
 
 # =================================================================================================
 # 1. The counter counts what it says. The script forks five shells it runs a command in (four
-#    command substitutions and a subshell) and runs three programs (cat, tr, date); the first
-#    element of a pipeline gets no subshell level of its own in bash 3.2, so its fork is not counted,
-#    which count-starts.sh says.
+#    command substitutions and a subshell) and runs three programs (cat, tr, date). It holds no
+#    pipeline, whose elements are counted on some bashes and not on 3.2, so five is the count on
+#    3.2 and the least any bash forks for it.
 # =================================================================================================
 fresh "$OLD" 0 "$GREEN"
 CTL="$WORKDIR/control.sh"
@@ -51,13 +65,20 @@ x=$(printf a)
 y=$(cat /dev/null)
 f(){ printf '%s' "$1"; }
 z=$(f q)
-w=$(printf b | tr b c)
+w=$(tr b c <<< b)
 date > /dev/null
 ( : )
 printf '%s %s %s\n' "$x" "$z" "$w"
 EOF
 got="$(mwr_starts_of "$CTL")"
-check_eq "the counter finds the five shells and three programs a known script starts" "5 3" "$got"
+if [ "$STARTS_BASH_MAJOR" = 3 ]; then
+  check_eq "the counter finds the five shells and three programs a known script starts" "5 3" "$got"
+else
+  check_eq "the counter finds the three programs a known script starts" "3" "${got#* }"
+  if [ "${got% *}" -ge 5 ] 2>/dev/null; then ok
+  else bad "the counter finds at least the five shells a known script forks, on bash $STARTS_BASH (it found '${got% *}')"; fi
+  echo "SUITE-PART-UNMEASURED the exact count of shells for the known script on bash $STARTS_BASH (major $STARTS_BASH_MAJOR), measured only on bash 3.2: this bash counted ${got% *}"
+fi
 check_eq "and the script ran as it does uncounted" "a q c" "$(cat "$ST/starts-out")"
 check_eq "and every program it counted is one the script ran" "cat date tr" "$(sed -n 's/^P //p' "$WORKDIR/starts.log" | sort | tr '\n' ' ' | sed 's/ $//')"
 

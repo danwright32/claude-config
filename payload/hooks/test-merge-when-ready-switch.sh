@@ -1,19 +1,17 @@
 #!/usr/bin/env bash
-# Tests for lib/merge-when-ready.sh, sections 34 to 37 of what was one suite, test-merge-when-ready.sh:
-# a repository the merge line is not switched on for merging exactly as it did, the switch on with its
-# breaker and what it records, a branch under merge-line/ never merged, and the ahead test at depth 2.
+# Tests for lib/merge-when-ready.sh, sections 34 to 37: a repository the merge line is not switched
+# on for merging exactly as it did, the switch on with its breaker and what it records, a branch
+# under merge-line/ never merged, and the ahead test at depth 2.
 #
-# test-merge-when-ready.sh ran past run-all-tests.sh's 1,200 second wall limit on GitHub's runners
-# on 2026-11-24 (exit 124), which stopped the config sync between the two Macs: one piece held
-# against a fixed deadline had grown to most of it (L315). Its sections are in the suites that source
-# lib/merge-when-ready-harness.sh, each dealt to a part by its own measured cost (claude-config#3572,
-# #4519). These four are a suite apart from -line so that neither is a long pole a receive of the
-# helper waits on. Each section keeps its number.
+# The helper's checks are spread over the suites that source lib/merge-when-ready-harness.sh, each
+# dealt to a part by its own measured cost, so that none is a long pole held against
+# run-all-tests.sh's fixed wall limit or a receive of the helper waits on (L315, claude-config#3572,
+# #4519). Each section keeps its number.
 #
-# A receive runs a suite when it names a file the receive changed. This suite and -line each name
-# every file -line named before the split, so no change runs fewer of their checks than it did:
-# sections 27 to 30, in -line, also name ./README.md, hooks/bin/gh, hooks/lib/gh-poll.sh and
-# hooks/lib/readme-rows-merge.py, so a change to one of those runs this suite too.
+# A receive runs a suite when it names a file the receive changed. This suite also names
+# ./README.md, hooks/bin/gh, hooks/lib/gh-poll.sh and hooks/lib/readme-rows-merge.py, which a run
+# waiting in the merge line reads GitHub and merges README rows through, so a change to one of them
+# runs the merge line's switch checks too.
 #
 # The world they run in (the fake gh, the injected clock and sleep, the stub gates and review
 # checker, the checkout, the counters and the result line) is lib/merge-when-ready-harness.sh, the

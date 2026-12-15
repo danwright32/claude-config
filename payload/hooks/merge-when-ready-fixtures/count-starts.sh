@@ -7,7 +7,9 @@
 # helper starts are counted by the shims mwr_starts puts first on the PATH, one P line each. What
 # this cannot see is written down rather than guessed: bash 3.2 gives a pipeline's elements and a
 # background job no subshell level of their own, and a $(<file) runs no command, so the forks of
-# those are not counted (a program a pipeline element runs still is, as a P line).
+# those are not counted (a program a pipeline element runs still is, as a P line). Later bashes are
+# read to give a pipeline's elements a level, which would count them, so a count is only comparable
+# with one taken on the same major version of bash.
 #
 # With MWR_STARTS_PROFILE set it also writes a C line for every simple command, with its file and
 # line, so each S and P line can be laid against the line of the helper that caused it.
