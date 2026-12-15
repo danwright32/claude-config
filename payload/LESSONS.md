@@ -2768,6 +2768,9 @@ for reference; L6 was reviewed and deliberately not adopted.
 - **L888. A function that looks back over past days must be handed data loaded for that whole span, because a loader shared with callers that only look forward drops the past, and a missing past exception then reads as an ordinary day.** (slate#5691, 2026-12-05)
   NO CHECK: whether data covers the span a caller reads is a property of each call, so no general scan can see it; Slate#5691 adds its own test
   SHORT: A lookback must get data loaded for its whole span: a loader shared with forward-only callers drops the past, so a missing exception reads as normal.
+- **L927. A SQL guard written as IF NOT (condition) passes when the condition is NULL, so write IS NOT TRUE and prove it raises on a row with the nullable field empty.** (bidspoke#5407, 2026-12-15)
+  NO CHECK: a scan cannot tell which SQL conditions can be NULL
+  SHORT: A SQL guard IF NOT (cond) passes on NULL, so write IS NOT TRUE and prove it raises with the nullable field empty.
 
 ## Data safety
 
