@@ -12,7 +12,8 @@
 #   3. each term of the new row: where it does not hold, the reading is the one the gate had;
 #   4. the table itself, asked of the gate as it runs: with a row taken out, the text of that row
 #      is read again by every reading, and a table that is wrong refuses;
-#   5. where a script writes must be written out, and the ways round the row a review found.
+#   5. where a script writes must be written out, and the ways round the row a review found;
+#   6. the reading still starts where one argument of a program is held to the length Linux gives it.
 #
 # Every file here is a stand in under a temporary folder. The watcher is a real process with a
 # real command line, for the reason test-payload-write-gate.sh gives.
@@ -737,6 +738,55 @@ runbash "$(inline "$BODY")"
 refused "a module of files reached through another module keeps the old reading"
 runbash "$(inline "import datetime"$'\n'"$A10"$'\n'"stamp = datetime.datetime.now().replace(microsecond=0)")"
 allowed "a date's replace moves no file, so the strings stay text"
+
+echo "6. the reading starts where one argument of a program may hold at most 131071 bytes"
+
+# Linux starts no program handed an argument of 131072 bytes or more (32 pages of 4096 bytes, the
+# byte that ends the argument counted), whatever room is left for all of them together, and holds
+# each setting of the environment to the same length. macOS has no limit for one argument. So a
+# reading handed to python3 as one longer word starts on a Mac and never on a runner, and every
+# call that reaches it is then refused unread, or let through where its words do not say payload/.
+# This python3 stands in for that limit on any machine: it starts the real one unless an argument
+# or a setting is that long.
+REAL_PY="$(command -v python3)"
+mkdir -p "$FIX/linux-bin"
+cat > "$FIX/linux-bin/python3" <<EOF
+#!/bin/bash
+had="\${LC_ALL+set}"; was="\${LC_ALL-}"
+LC_ALL=C
+for a in "\$@"; do
+  [ "\${#a}" -lt 131072 ] || { echo "python3: Argument list too long" >&2; exit 126; }
+done
+if [ -n "\$had" ]; then LC_ALL="\$was"; else unset LC_ALL; fi
+"$REAL_PY" -I -S -c "import os, sys
+sys.exit(any(len(os.fsencode(k)) + len(os.fsencode(v)) + 2 > 131072 for k, v in os.environ.items()))" \\
+  || { echo "python3: Argument list too long" >&2; exit 126; }
+exec "$REAL_PY" "\$@"
+EOF
+chmod +x "$FIX/linux-bin/python3"
+under_limit(){ local keep="$PATH"; PATH="$FIX/linux-bin:$PATH"; runbash "$@"; PATH="$keep"; }
+
+# The stand in is only one if it starts python3 at the longest argument Linux takes and not past it.
+LONGEST="$(head -c 131071 /dev/zero | tr '\0' '#')"
+"$FIX/linux-bin/python3" -c "$LONGEST" >/dev/null 2>&1; LIMIT_RC=$?
+[ "$LIMIT_RC" -eq 0 ] && check "control: the stand in starts python3 on an argument of 131071 bytes" ok \
+  || check "control: the stand in starts python3 on an argument of 131071 bytes" "exit $LIMIT_RC"
+"$FIX/linux-bin/python3" -c "#$LONGEST" >/dev/null 2>&1; LIMIT_RC=$?
+[ "$LIMIT_RC" -eq 126 ] && check "control: and starts none on an argument of 131072 bytes" ok \
+  || check "control: and starts none on an argument of 131072 bytes" "exit $LIMIT_RC"
+LONG_SETTING="#$LONGEST" "$FIX/linux-bin/python3" -c "pass" >/dev/null 2>&1; LIMIT_RC=$?
+[ "$LIMIT_RC" -eq 126 ] && check "control: nor with a setting of the environment that long" ok \
+  || check "control: nor with a setting of the environment that long" "exit $LIMIT_RC"
+
+under_limit "cat $FIX/dev/payload/LESSONS.md"
+allowed "under that limit, a read of a payload file is let through: the reading started"
+under_limit "echo x > $FIX/dev/payload/LESSONS.md"
+refused "under that limit, a redirect to the checkout's payload is refused"
+says "by the file it writes, so the reading was made and not given up" "REFUSED a write to $FIX/dev/payload/LESSONS.md"
+under_limit "echo x > LESSONS.md" "$FIX/dev/payload"
+refused "under that limit, a redirect made from inside the payload folder, its words naming no payload path, is refused"
+under_limit "$(inline "$A10")"
+allowed "under that limit, a10 is let through"
 
 case "$(ps -o command= -p "$WPID" 2>/dev/null || true)" in
   *claude-sync*watch*) check "the stand in watcher lived to the end of the suite" ok ;;

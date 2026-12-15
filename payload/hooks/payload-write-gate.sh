@@ -521,7 +521,14 @@ for v in seen:
     # Judged by the DESTINATION (claude-config#647): a relative path is resolved against where the
     # command actually runs, the session's directory or a cd earlier in the same command, so a
     # write made from inside payload/ counts whether or not its words say payload.
-    targets="$(printf '%s' "$cmd" | GATE_CWD="$cwd" PS_SHELL_WORDS="$PS_SHELL_WORDS" python3 -B -c '
+    #
+    # The reading is held in a variable and handed to python3 on descriptor 3, never as the word
+    # after -c. Linux starts no program given one argument of 131072 bytes or more, and the reading
+    # is longer than that: as one word it never started there, and every call that reached it was
+    # refused unread, or let through where its words did not say payload/. The variable is never
+    # exported, since a setting of the environment is held to the same length. Its name ends in _PY
+    # so that the scans of inline programs still read it as one.
+    WRITE_READING_PY='
 import importlib.util, os, re, sys
 
 sys.stdout.reconfigure(errors="replace")
@@ -2892,7 +2899,8 @@ for t in targets:
     if t not in seen:
         seen.append(t)
 print("\n".join(seen))
-' 2>/dev/null)" || refuse_unread "payload-write-gate.sh read this command and then could not work out which files it writes: the reading of where a shell command writes failed partway, and @WATCHER@. A reading that failed is not one that found nothing, so the call is refused rather than allowed (claude-config#1900)."
+'
+    targets="$(printf '%s' "$cmd" | GATE_CWD="$cwd" PS_SHELL_WORDS="$PS_SHELL_WORDS" python3 -B -c 'exec(compile(open(3, "rb").read(), "the reading of where a shell command writes", "exec"))' 3<<<"$WRITE_READING_PY" 2>/dev/null)" || refuse_unread "payload-write-gate.sh read this command and then could not work out which files it writes: the reading of where a shell command writes failed partway, and @WATCHER@. A reading that failed is not one that found nothing, so the call is refused rather than allowed (claude-config#1900)."
     ;;
   *) exit 0 ;;
 esac
