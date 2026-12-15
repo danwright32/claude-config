@@ -40,7 +40,10 @@ not_run(){ # not_run <why>
 }
 [ -f "$HOOK" ] || not_run "needs payload-write-gate.sh beside it"
 
-FIX="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/payload-write-gate-text.XXXXXXXX")" && pwd -P)"
+# A failed mktemp must stop the suite: an empty FIX would make the EXIT trap remove the folder it ran in.
+FIX_MADE="$(mktemp -d "${TMPDIR:-/tmp}/payload-write-gate-text.XXXXXXXX")" || not_run "mktemp -d made no folder to work in"
+FIX="$(cd "$FIX_MADE" && pwd -P)" || not_run "cannot enter $FIX_MADE"
+[ -n "$FIX" ] && [ -d "$FIX" ] || not_run "the work folder $FIX_MADE resolved to nothing"
 trap 'rm -rf "$FIX"; [ -n "${WPID:-}" ] && kill "$WPID" 2>/dev/null; true' EXIT
 
 # Two clones, as in the sibling suites: the development checkout and the one the daemon runs from.
