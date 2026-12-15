@@ -104,8 +104,8 @@
 # reported as UNMEASURED and counted on its own, never a pass, and the run then exits 1; under
 # CI=true it fails the suite. Any
 # line where the shell said a line of the suite could not run (`command not found`, or bash's own
-# `<file>: line N: <word>: No such file or directory` and its kin) fails the suite whatever else it
-# printed (#1044, #5120).
+# `<file>: line N: <word>: No such file or directory` and its kin where `<file>` is a test-*.sh
+# suite) fails the suite whatever else it printed (#1044, #5120).
 # `SUITE-PART-UNMEASURED <what was not measured, and why>`, one line per part, is how a suite that
 # ran says some of it could not be driven here (no Chrome, no zsh, running as root): counted on the
 # suite's own line, printed under it, and named in the summary, never a failure of the run (#1444).
