@@ -4,7 +4,8 @@
 # (claude-config#5172).
 #
 # The library's checks are dealt across five suites by measured cost, so that each stays well under
-# the 600 s cost ceiling run-all-tests.sh holds every suite to (#3575), with room for a loaded Mac:
+# the 600 s cost ceiling run-all-tests.sh sets for every suite (a limit, not measured; #3575), with
+# room for a loaded Mac:
 #   test-merge-target.sh           the shared table of API merge routes, where gh stands among a
 #                                  command's words (#4873), and the retried reads and the refused
 #                                  sign in record (#1615, #1626, #1670)

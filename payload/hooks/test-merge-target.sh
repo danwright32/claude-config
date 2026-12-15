@@ -16,7 +16,8 @@
 # GitHub with the record of refused sign ins, whose lines name this suite as what ran them.
 #
 # One of five suites of lib/merge-target.sh's checks, dealt by measured cost so that each stays well
-# under the 600 s cost ceiling run-all-tests.sh holds every suite to (#3575, claude-config#5172):
+# under the 600 s cost ceiling run-all-tests.sh sets for every suite (a limit, not measured; #3575,
+# claude-config#5172):
 # test-merge-target.sh, -commands, -address, -readings and -documents.
 # lib/merge-target-harness.sh, which every one of them sources, says which holds what.
 
