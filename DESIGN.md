@@ -5613,7 +5613,9 @@ transcript on the personal MacBook holds the refused call.
   `GB_ON_SIGNAL` once the run is ended. It empties the name on loading, so it is the gate's to
   set and never the environment's, and a gate that names none behaves as before. The check
   names the same removal its stop uses, not waited for, since a kill can follow within the
-  second. It says nothing there: whoever ended it answers.
+  second. It makes no refusal of its own there: whoever ended it answers. (Bash may
+  still write its line about the run it saw killed, which the library closes standard error for
+  at the stop and not on this path.)
 - **A missing or older library refuses a push by name**, as for the review gates, and a command
   that pushes nothing passes as before. Older is a copy that does not empty `GB_ON_SIGNAL`,
   under which a run ended by a signal would leave its folder with nothing said.

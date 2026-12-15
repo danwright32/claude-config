@@ -745,7 +745,8 @@ if [ -n "$term_step" ] && hang_wait '! kill -0 "$term_step" 2>/dev/null'; then o
 else bad "#5147 the step that run was waiting on is ended with it (pid '${term_step:-none}' is still running)"; fi
 [ ! -e "$WORKDIR/slow-gave-up" ] && ok || bad "#5147 while the step was still held, not once it had given up at the hang ceiling (told to end)"
 want_eq "#5147 with nothing on standard output" "" "$(cat "$WORKDIR/term-out")"
-want_eq "#5147 and no words of its own: whoever ended it answers" "" "$(cat "$WORKDIR/term-err")"
+# Only the refusal is looked for: bash may add its own line about the run it saw killed.
+want_lacks "#5147 and makes no refusal of its own: whoever ended it answers" "BLOCKED" "$(cat "$WORKDIR/term-err")"
 if hang_wait '[ -z "$(ls -A "$SLOW_TMP" 2>/dev/null)" ]'; then ok
 else bad "#5147 a run ended by a signal to its hook leaves nothing in the temporary folder (still there: $(ls -A "$SLOW_TMP" 2>/dev/null | tr '\n' ' '))"; fi
 # The next step it names changes the outcome: the same push, sent again once the step comes back,

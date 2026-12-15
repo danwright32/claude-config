@@ -71,9 +71,9 @@
 # which check it was, the step it was in, that nothing was compared, and to send the same push
 # again. Time that runs out is a refusal, never a pass, and it offers no override, which is for a
 # copy that cannot share code. A hook told to end by a signal ends its run and removes the folder
-# the same way, and says nothing: whoever ended it answers. Not under the stop: reading the
-# command before it is known to push, which every Bash call pays and only Claude Code's limit
-# bounds.
+# the same way, and makes no refusal of its own: whoever ended it answers. Not under the stop:
+# reading the command before it is known to push, which every Bash call pays and only Claude
+# Code's limit bounds.
 #
 # What is read on the pushed side: the COMMITS (HEAD) for a plain push. When the same command
 # commits before it pushes, nothing is in history yet, so what that commit will carry is read
