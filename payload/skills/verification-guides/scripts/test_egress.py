@@ -225,6 +225,18 @@ class ReaderAndJudgment(unittest.TestCase):
         self.assertIsNone(self.m.reader_error)
         self.assertEqual(self.m.judge()["verdict"], "clean")
 
+    def test_a_reader_still_running_with_no_error_changes_no_verdict(self):
+        # Only a reader that stopped on an error makes the record short; one still running when the
+        # verdict is made, with every report of the end round arrived, is judged on what arrived.
+        self.m.allow.append("203.0.113.9")
+        self.a_reader_that_dies_after_a_whole_round(None, {760: ["203.0.113.9"], 761: ["203.0.113.9"]})
+        held = threading.Event()
+        self.m.thread = threading.Thread(target=held.wait, daemon=True)
+        self.m.thread.start()
+        self.addCleanup(self.m.thread.join)
+        self.addCleanup(held.set)
+        self.assertEqual(self.m.judge()["verdict"], "clean")
+
 
 def fired(m, n):
     """The monitor's own record of n test connections it had its beat program make, none reported yet."""
