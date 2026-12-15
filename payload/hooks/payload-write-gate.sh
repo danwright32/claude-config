@@ -665,7 +665,10 @@ def add_maybe(tok, base, written=True):
 # after it, as the pattern this gate kept did with <<E"OF", <<END-OF and a << inside a quoted string.
 # Where a body really ends is read by lib/shell-words.py, below, for the commands the shell runs.
 #
-# Two narrowings. The single quoted arguments of a plain printf or echo (claude-config#3152,
+# Three kinds of text are not read so, each a row of the one table every reading takes its text
+# from (TEXT_KINDS, below). The inside of a longer string of an inline Python script, whose code
+# is still read as before (claude-config#5081, script_strings_as_text, below). The single quoted
+# arguments of a plain printf or echo (claude-config#3152,
 # printed_as_text, below). And (Dan, 2026-11-11, the middle path, claude-config#2722): a body only cat or tee copies
 # into files named on the command line is text, so the paths it names are not write targets. Where
 # that command writes is still judged, from its own words, and the substitutions the shell runs in
@@ -859,16 +862,6 @@ def printed_as_text(cmd):
     if NOT_A_PLAIN_COPY.search(narrowed) or RUNS_TEXT.search(narrowed):
         return cmd
     return narrowed
-
-try:
-    cmd = printed_as_text(cmd)
-except Exception:
-    pass
-
-try:
-    shell_text = copied_as_text(cmd)
-except Exception:
-    shell_text = cmd
 
 # Commands whose arguments ARE what they write. Scanned per segment, in order, so a read in one
 # segment is not blamed on a write in the next, and a cd moves where the rest resolve.
@@ -1371,9 +1364,247 @@ def shell_runs(text, start, shown=None, depth=0):
     return out
 
 base = cwd
+# A literal opened for writing in place, the original single line form: read from every segment
+# and from the whole command below, and a string it takes is never text (script_text).
+OPENED_PATH = r"open\(\s*([\"\x27][^\"\x27]+[\"\x27])\s*,\s*[\"\x27][wa]"
+
+# THE INSIDE OF A LONGER STRING OF AN INLINE PYTHON SCRIPT (claude-config#5081).
+#
+# An inline script that edits a file by string replacement holds the lines it writes in its
+# strings: a helper of a test suite that makes a fixture under "$RA/payload/...", a redirect, an
+# exec. Python runs none of it, and three readings below each refused it. The inside of such a
+# string is blanked on every one of these terms, and the command is read as it always was
+# wherever one of them does not hold or cannot be read:
+#
+#  1. The call is that script and nothing else: any number of cd commands, each to one folder
+#     written out, then python3 (or python, or python3.N, by that bare name) as the last command,
+#     at the top of the command, its output piped nowhere, not sent to the background. Nothing
+#     runs after the script, so nothing in the call can run what it wrote. Whether a command that
+#     only reads the file may follow is a question still open (claude-config#5081), so until it
+#     is answered nothing may.
+#  2. The shell expands nothing in the script: it is the body of a heredoc whose end marker is
+#     quoted, given to python3 or to python3 -, or the one word after -c, in single quotes from
+#     end to end. No other word, option, setting or redirection.
+#  3. Python itself says where the strings are. The script is split by the tokenize module, it
+#     parses (ast), and each string blanked lies inside a string the parser found as well. A
+#     script that names a character coding of its own is not read here.
+#  4. The code of the script, its strings set aside, holds no name that runs a command, runs code
+#     from a string, makes a shell value real or reaches a name made as the script runs
+#     (SCRIPT_RUNS), and imports nothing outside SCRIPT_MODULES. A string the script fills in as
+#     it runs (an f string) is code, never text.
+#  5. The string is a longer string: with the space around it and one pair of quotes around it
+#     set aside, it still holds a space, a line break or a quote. A string that is, whole, one
+#     word is never blanked, so a path the script names is judged exactly as before, with or
+#     without a shell value in it. Nor is a string a reading takes whole whatever it holds: the
+#     first word of open( and the two words of a link (OPENED_PATH, LINK_PAIR, LINK_TO).
+#
+# What this gives up: a script that works out a path as it runs and writes there was refused only
+# when some unrelated string in it named payload/. It is now left to the check after the call,
+# as one with no such string always was.
+import ast, io, tokenize
+PYTHON_NAME = re.compile(r"python(?:3(?:\.[0-9]+)?)?\Z")
+INLINE_PYTHON = re.compile(r"python[0-9.]*[\"\x27]?\s+(?:-c\s+\x27|(?:[\"\x27]?-[\"\x27]?\s*)?<<)")
+# A name anywhere in the code, called or not, a name taken from a module and an attribute
+# included. compile is one too, unless it is an attribute (re.compile).
+SCRIPT_RUNS = re.compile(
+    r"(?:system|[pP]open[0-9]*|subprocess|exec[a-z]*|eval|spawn[a-z_]*|posix_spawnp?|startfile"
+    r"|run|runpy|run_path|run_module|runsource|runcode|call|check_call|check_output|getoutput|getstatusoutput"
+    r"|create_subprocess_[a-z]+|expandvars|import_module|importlib|getattr|globals|locals|vars|builtins"
+    r"|modules|timeit|attrgetter|methodcaller|breakpoint|__[A-Za-z0-9_]+__)\Z")
+# Standard modules that hold no way to run a command but under a name SCRIPT_RUNS refuses. A
+# script that imports any other module is read as it always was: what that module runs cannot
+# be told from the script.
+SCRIPT_MODULES = ("re", "os", "sys", "json", "pathlib", "io", "textwrap", "difflib", "glob", "shutil", "tempfile",
+                  "collections", "itertools", "functools", "datetime", "time", "hashlib", "math", "fnmatch", "stat",
+                  "typing")
+
+def longer_string(inside):
+    """Whether the inside of a string is more than one word: with the space around it and one
+    pair of quotes around it set aside, it still holds a space, a line break or a quote."""
+    c = inside.strip()
+    m = re.fullmatch(r"(\\?[\"\x27])(.*)\1", c, re.S)
+    if m:
+        c = m.group(2).strip()
+    return re.search(r"[\s\"\x27]", c) is not None
+
+def script_text(script):
+    """(start, end) in script of the inside of each longer string of a Python script, or [] where
+    a term of the row does not hold. A script Python cannot split or parse raises."""
+    if re.search(r"[\r\f\x00]", script) or re.search(r"(?m)^[ \t]*#.*coding[:=]", script):
+        return []
+    lines = script.split("\n")
+    line_at = [0]
+    for line in lines:
+        line_at.append(line_at[-1] + len(line) + 1)
+    def at(row, column, in_bytes=False):
+        if in_bytes:
+            column = len(lines[row - 1].encode("utf-8")[:column].decode("utf-8", "replace"))
+        return line_at[row - 1] + column
+    parsed = []
+    for node in ast.walk(ast.parse(script)):
+        if isinstance(node, ast.Import):
+            modules = [a.name for a in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            modules = [node.module if node.module and not node.level else ""]
+        else:
+            if isinstance(node, ast.Constant) and isinstance(node.value, (str, bytes)):
+                parsed.append((at(node.lineno, node.col_offset, True), at(node.end_lineno, node.end_col_offset, True)))
+            continue
+        if any(m.split(".")[0] not in SCRIPT_MODULES for m in modules):
+            return []
+    # A string one of the readings below takes whole, whatever it holds.
+    whole = set()
+    for m in re.finditer(OPENED_PATH, script):
+        whole.add((m.start(1) + 1, m.end(1) - 1))
+    for pattern in (LINK_PAIR, LINK_TO):
+        for m in pattern.finditer(script):
+            whole.update((m.span(1), m.span(2)))
+    # A string the script fills in is one token before Python 3.12, the code it holds included,
+    # and several from 3.12 on. Either way every word of it is searched for the names above, its
+    # own text too, so that one script is read the same by every Python this gate may run under.
+    opens = [getattr(tokenize, n) for n in ("FSTRING_START", "TSTRING_START") if hasattr(tokenize, n)]
+    closes = [getattr(tokenize, n) for n in ("FSTRING_END", "TSTRING_END") if hasattr(tokenize, n)]
+    def names_one(text):
+        return any(SCRIPT_RUNS.match(w) or w == "compile" for w in re.findall(r"[A-Za-z_][A-Za-z0-9_]*", text))
+    spans, filled, before = [], 0, ""
+    for t in tokenize.generate_tokens(io.StringIO(script).readline):
+        if t.type == tokenize.ERRORTOKEN:
+            return []
+        if t.type in opens:
+            filled += 1
+        elif t.type in closes:
+            filled -= 1
+        elif filled:
+            if names_one(t.string):
+                return []
+        elif t.type == tokenize.NAME:
+            if SCRIPT_RUNS.match(t.string) or (t.string == "compile" and before != "."):
+                return []
+        elif t.type == tokenize.STRING:
+            m = re.match(r"([A-Za-z]*)(\"\"\"|\x27\x27\x27|\"|\x27)", t.string)
+            # Where the tokenizer says the string is must be where its text is in the script.
+            if m is None or script[at(*t.start):at(*t.end)] != t.string:
+                return []
+            if re.search(r"[fFtT]", m.group(1)):
+                if names_one(t.string):
+                    return []
+            else:
+                a = at(*t.start) + len(m.group(0))
+                b = at(*t.end) - len(m.group(2))
+                if a < b and longer_string(script[a:b]) and (a, b) not in whole and any(s <= a and b <= e for s, e in parsed):
+                    spans.append((a, b))
+        if t.type not in (tokenize.NL, tokenize.NEWLINE, tokenize.COMMENT, tokenize.INDENT, tokenize.DEDENT):
+            before = t.string
+    return spans
+
+def script_strings_as_text(cmd):
+    """cmd with the inside of each longer string of an inline Python script blanked, its line
+    breaks kept, or cmd unchanged wherever a term of the row does not hold or cannot be read
+    (claude-config#5081)."""
+    # Asked first, so a command that could not be such a call costs no reading of it.
+    if not INLINE_PYTHON.search(cmd):
+        return cmd
+    try:
+        parts, spans, heredocs, unsure = [], [], [], []
+        _sw.commands(cmd, heredocs=heredocs, parts=parts, spans=spans, unsure=unsure)
+        if unsure or not parts or len(heredocs) != len(spans) or _sw.read_crudely(cmd):
+            return cmd
+        # Nothing in brackets, in a substitution or in a compound command, and no substitution in any word.
+        if any(p["scope"] != (0,) or p["inner"] for p in parts):
+            return cmd
+        parts.sort(key=lambda p: p["start"])
+        last = parts[-1]
+        for p in parts[:-1]:
+            words = _sw.shell_tokens(cmd[p["start"]:p["end"]])
+            if len(words) != 2 or words[0] != "cd" or p["how"] not in ("&&", ";", "\n") or p["openers"] \
+                    or re.search(r"[<>&|;()`$]", words[1]):
+                return cmd
+        text = cmd[last["start"]:last["end"]]
+        words = _sw.shell_tokens(text)
+        if not words or not PYTHON_NAME.match(words[0]) or last["how"] not in ("\n", "end"):
+            return cmd
+        if last["openers"]:
+            if len(last["openers"]) != 1 or len(spans) != 1 or spans[0][0] != last["openers"][0][0] \
+                    or words[1:] not in (["<<", words[-1]], ["-", "<<", words[-1]]):
+                return cmd
+            # Its end marker quoted, and no leading tabs taken off the lines Python is given.
+            if not heredocs[0][0] or cmd.startswith("<<-", spans[0][0]):
+                return cmd
+            start, end = spans[0][1], spans[0][2]
+        else:
+            m = re.match(r"\s*\S+\s+-c\s+\x27([^\x27]*)\x27\s*\Z", text)
+            if m is None or spans or words != [words[0], "-c", m.group(1)]:
+                return cmd
+            start, end = last["start"] + m.start(1), last["start"] + m.end(1)
+        out = list(cmd)
+        for a, b in script_text(cmd[start:end]):
+            for k in range(start + a, start + b):
+                if out[k] != "\n":
+                    out[k] = " "
+        return "".join(out)
+    except Exception:
+        return cmd
+
+# THE TEXT A COMMAND ONLY WRITES, DECIDED IN ONE TABLE (claude-config#5081).
+#
+# A command holds text it only writes: words the shell runs nothing from, handed to no program as
+# a command. Three readings below take such text for a write when it looks like one: the reading
+# of every line as shell ("lines": a line that starts with mkdir, or holds a redirect), the
+# reading of a quoted payload path in a script that writes ("paths"), and the reading of a
+# command string a script hands to a shell ("strings"). The commands the shell itself runs are
+# read by lib/shell-words.py ("commands"). Each kind of text was narrowed by itself, for one
+# consumer at a time (#2722, #2789, #3152), and on 2026-12-13 a builder was refused by all three
+# readings in turn for the strings of one inline Python script.
+#
+# So what is text is decided once, here. Each row is one kind of text: the function that blanks
+# it, line breaks kept, and hands the command back unchanged wherever its terms do not hold or
+# cannot be read, and the readings it is text for. Every reading takes its text from as_read(),
+# and nothing else narrows what a reading sees. A new kind is a new row, and each row loosens
+# this gate, so each is a decision of Dan made on its own terms:
+#
+#   printed        the single quoted arguments of a plain printf or echo (#3152, #3184).
+#   copied         a heredoc body only cat or tee copies into a named file (#2722, #2789). Not
+#                  text for "commands": the shared reader takes a body for no command already,
+#                  and whether cat or tee is still itself is asked of the words of the body.
+#   script string  the inside of a longer string of an inline Python script (#5081).
+#
+# "lines", "paths" and "strings" are read from the same segments in the loop below, so a row is
+# text for all three or for none of them. A table that says otherwise, or names a reading there
+# is none of, stops this reading before it judges anything, and a reading that stops refuses.
+READINGS = ("commands", "lines", "paths", "strings")
+TEXT_KINDS = (
+    {"kind": "printed", "blank": printed_as_text, "text_for": ("commands", "lines", "paths", "strings")},
+    {"kind": "copied", "blank": copied_as_text, "text_for": ("lines", "paths", "strings")},
+    {"kind": "script string", "blank": script_strings_as_text, "text_for": ("commands", "lines", "paths", "strings")},
+)
+for _row in TEXT_KINDS:
+    if any(r not in READINGS for r in _row["text_for"]) \
+            or len([r for r in ("lines", "paths", "strings") if r in _row["text_for"]]) not in (0, 3):
+        raise SystemExit("payload-write-gate.sh: the row " + _row["kind"] + " of TEXT_KINDS names readings this gate cannot give it")
+AS_TYPED = cmd
+_blanked = {}
+
+def as_read(reading):
+    """The command as one reading sees it: each kind of text that is text for that reading
+    blanked, in the order of the table. A row that fails blanks nothing."""
+    if reading not in READINGS:
+        raise KeyError(reading)
+    text = AS_TYPED
+    for row in TEXT_KINDS:
+        if reading in row["text_for"]:
+            if (row["kind"], text) not in _blanked:
+                try:
+                    _blanked[(row["kind"], text)] = row["blank"](text)
+                except Exception:
+                    _blanked[(row["kind"], text)] = text
+            text = _blanked[(row["kind"], text)]
+    return text
+
+cmd = as_read("commands")
+
 CD_TO = object()  # marks a segment that is a directory the commands after it run in
 AGAIN = object()  # marks segments added by claude-config#3855, read after every segment read before it
-crude = segments_of(shell_text)
+crude = segments_of(as_read("lines"))
 segments = list(crude)
 # The commands a shell runs from its -c string, eval from its words and env -S from its string
 # (claude-config#1478), read by lib/shell-words.py as commands of their own, each after a cd to the
@@ -1440,13 +1671,11 @@ WRITE_CALLS += LINK_CALLS
 # destination below, as the arguments of ln itself are. Only after a call that runs a command,
 # never any quoted text starting with ln: a search of a payload file for those letters reads.
 LN_STRING = r"(?:system|popen|Popen|exec[a-z]*|spawn[A-Za-z]*|run|call|check_call|check_output|getoutput)\s*\(?\s*[\"\x27](ln\s[^\"\x27]*)[\"\x27]"
-WRITE_SCRIPT = any(re.search(p, shell_text) for p in WRITE_CALLS)
+WRITE_SCRIPT = any(re.search(p, as_read("paths")) for p in WRITE_CALLS)
 # payload in any letter case: a volume that does not tell case apart opens the same folder.
 SCRIPT_PATH = r"[\"\x27]([^\"\x27\s]*(?i:payload)/[^\"\x27\s]*)[\"\x27]"
 # Any other quoted word holding a slash, or starting at the home folder: it may be a path.
 MAYBE_PATH = r"[\"\x27]((?:~|[^\"\x27\s]*/)[^\"\x27\s]*)[\"\x27]"
-# The original single line form, kept: a literal opened for writing in place.
-OPENED_PATH = r"open\(\s*([\"\x27][^\"\x27]+[\"\x27])\s*,\s*[\"\x27][wa]"
 
 # A COMMAND STRING AN INLINE SCRIPT HANDS TO A SHELL IS A COMMAND (claude-config#3689).
 #
@@ -1673,7 +1902,7 @@ def list_writes(command):
 # a script holding any other writing call is. A reading of the lists that fails is taken for one
 # that found a write, the reading that sees more writes, never fewer (L42).
 try:
-    WRITE_SCRIPT = WRITE_SCRIPT or any(list_writes(c) for _, c in word_lists(shell_text))
+    WRITE_SCRIPT = WRITE_SCRIPT or any(list_writes(c) for _, c in word_lists(as_read("strings")))
 except Exception:
     WRITE_SCRIPT = True
 
@@ -1731,7 +1960,7 @@ def read_strings(text, bases, cut):
 # or a list of words, here or as the loop below reads on.
 OWN_SEGMENTS = len(segments)
 try:
-    for extra in read_strings(shell_text, ALL_BASES, True):
+    for extra in read_strings(as_read("strings"), ALL_BASES, True):
         segments.append(extra)
 except Exception:
     untold("a command string an inline script hands to a shell", UNTOLD_STRING, cwd)
@@ -1757,7 +1986,7 @@ except Exception:
 SINGLE_AMP = r"(?<![&>|<])&(?![&>])"
 again = []
 try:
-    for dirs, text in shell_runs(cmd, cwd, shell_text):
+    for dirs, text in shell_runs(cmd, cwd, as_read("lines")):
         for d in dirs:
             again += [(CD_TO, d)] + segments_of(text)
 except Exception:
@@ -1909,10 +2138,10 @@ for at, seg in in_turn():
 # holding a ; or |): one no segment of the command itself placed is judged where the session is,
 # as it always was, rather than not at all (L42). Asked of placed_own, never placed: a path a
 # command string placed is still judged here.
-for m in (re.finditer(SCRIPT_PATH, shell_text) if WRITE_SCRIPT else ()):
+for m in (re.finditer(SCRIPT_PATH, as_read("paths")) if WRITE_SCRIPT else ()):
     if m.group(1) not in placed_own:
         add(m.group(1), cwd)
-for m in re.finditer(OPENED_PATH, shell_text):
+for m in re.finditer(OPENED_PATH, as_read("paths")):
     if m.group(1) not in placed_own:
         add(m.group(1), cwd)
 

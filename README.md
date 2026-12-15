@@ -1271,6 +1271,47 @@ one string, 512 files of a pattern, 8 script files, 256 quoted paths of one scri
 a link).
 `hooks/test-payload-write-gate-script-string.sh` holds the cases, on stand in files.
 
+What is only text is decided in one table (#5081). A command holds text it only writes, words the
+shell runs nothing from and no program is handed as a command, and three readings take such text
+for a write when it looks like one: the reading of every line as shell (a line that starts with
+`mkdir`, or holds a redirect), the reading of a quoted payload path in a script that writes, and
+the reading of a command string a script hands to a shell. Each kind of text used to be narrowed
+by itself, and on 2026-12-13 a builder was refused by all three readings in turn for the strings
+of one inline Python script that edited a test suite. Now the gate holds one table, `TEXT_KINDS`,
+and every reading takes its text from it (`as_read`): a kind of text is one row, blanked for the
+readings the row names, and nothing else narrows what a reading sees. Each row loosens the gate,
+so each is a decision of Dan made on its own terms, and where a row's terms do not hold or cannot
+be read the command is read as it always was. Three rows:
+
+- The single quoted arguments of a plain `printf` or `echo` (#3152, #3184), unchanged.
+- A heredoc body only `cat` or `tee` copies into a named file (#2722, #2789), unchanged.
+- The inside of a longer string of an inline Python script (#5081). Only when all of this holds.
+  The call is that script and nothing else: any number of `cd` commands, then `python3`,
+  `python` or `python3.N` by that bare name as the last command, not piped, not in the background,
+  not in brackets or a substitution. Nothing may follow the script, a command that only reads the
+  edited file included: whether such a follow on counts as running nothing is still open. The
+  shell expands nothing in the script: it is a heredoc body whose end marker is quoted, or the one
+  word after `-c` in single quotes from end to end, with no other word, option, setting or
+  redirection. Python's own `tokenize` says where the strings are, the script parses, and it
+  names no character coding of its own. The script's code, its strings set aside, holds no name
+  that runs a command, runs code from a string, makes a shell value real or reaches a name made as
+  the script runs (`system`, `popen`, `subprocess`, `exec`, `eval`, a bare `compile`, `spawn`,
+  `run`, `call`, `expandvars`, `getattr`, `globals`, any name written with two underscores each
+  side, and the rest of `SCRIPT_RUNS`), and imports only modules of a short list (`SCRIPT_MODULES`:
+  `re`, `os`, `sys`, `json`, `pathlib` and the like). A string the script fills in as it runs (an
+  f string) is code. And the string is a longer string: with the space and one pair of quotes
+  around it set aside it still holds a space, a line break or a quote.
+
+So a string that is, whole, one word is never text: `p = "$RA/payload/x"` and
+`open('payload/LESSONS.md', 'w')` are refused as before, and so is the first word of `open(` or
+either word of a link whatever it holds. What the row gives up: a script that works out a path as
+it runs and writes there was refused only when some unrelated string in it named `payload/`, and
+is now left to the check after the call, as one with no such string always was. A node, perl,
+ruby or php script, a script the shell expands (an unquoted end marker, `-c` in double quotes), a
+Python file written and then run, and a heredoc a shell runs are all read as before.
+`hooks/test-payload-write-gate-text-table.sh` holds each case let through beside a twin that
+stays refused, on stand in files.
+
 A command is judged whole when a quoted word of it holds a separator (#4417). The gate cuts a
 command into segments at every `&&`, `||`, `;`, `|` and line break, quoted or not, and judges each
 segment by its first word and the words after it. So `sed -i 's|a|b|g' payload/x` was a `sed` with
