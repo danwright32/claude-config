@@ -8,7 +8,9 @@ description: Use when Dan types /goal-draft, or asks for this session's /goal be
 Sleep mode works overnight only toward a session's own `/goal`, and only Dan can type `/goal`. This
 skill writes the line for him, so a session's goal is never composed by hand at bedtime. It runs in
 the session whose goal it is, because that session knows its own work best. When `/sleep` finds a
-session with no goal, its question tells Dan to run this skill there.
+session with no goal, its question tells Dan to run this skill there before the next `/sleep`
+(sleep mode reads each goal once, before it asks, so a goal set while its question is open does
+no work that night).
 
 Dan's decisions (claude-config#5191, 2026-12-15): every unfinished item goes in, with no picker to
 confirm; each item is named, never pointed at through a file, since `/goal` is judged against the
@@ -48,7 +50,7 @@ class of actions ("any migration", "deploys"). A step the plan does not call for
 
 ### 3. Run the script
 
-Feed the items to `goal-draft.sh` beside this file, one line each, fields separated by tabs:
+Feed the items to `goal-draft.sh` beside this file, one line each, fields separated by single tabs, no field empty:
 
 ```
 item	<owner/repo>	<number>	<label>	[<finish line for this item>]
@@ -57,8 +59,9 @@ task	<words>
 approve	<the action, as written in step 2>
 ```
 
-Write the lines with `printf` and real tab characters, piped into
-`bash ~/.claude/skills/goal-draft/goal-draft.sh`. The script reads each item live from GitHub,
+Write each line with a fixed format and the values as arguments, so a `%` in a label is kept as
+written (`printf 'item\t%s\t%s\t%s\n' owner/repo 12 'edge error retry'`), and pipe them into
+`bash ~/.claude/skills/goal-draft/goal-draft.sh`. An item given twice is written once. The script reads each item live from GitHub,
 leaves out a closed issue, a closed or merged pull request and a closed milestone (naming each on
 stderr), writes the line, refuses one past the 4,000 characters a `/goal` condition may hold, and
 copies it to the clipboard.
@@ -66,10 +69,12 @@ copies it to the clipboard.
 Its exit code says what happened, and only 0 means a line was copied:
 
 - **0**: the `/goal` line is on stdout and on the clipboard.
+- **1**: copying to the clipboard failed. Give Dan the line in a code block and on the steps card.
 - **2**: every item is finished. Tell Dan there is nothing for this session tonight.
 - **3**: the line is too long. Shorten the labels and run it again; if it still does not fit, tell
   Dan which items to leave for the morning.
-- **4**: an item's state could not be read. Say which and why, and fix the ref or retry. An item is
+- **4**: an item's state could not be read, or GitHub gave a state that is neither open nor
+  closed. Say which and why, and fix the ref or retry. An item is
   never dropped because its read failed.
 - **64**: a line was malformed. Fix it and run again.
 

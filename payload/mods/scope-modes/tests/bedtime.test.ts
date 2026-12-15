@@ -427,9 +427,12 @@ describe('the goal a session has set (#1242)', () => {
     expect(q).not.toMatch(/has no \/goal set/)
   })
   // #5191: Dan will not remember a command at bedtime, so the question names the one that drafts it.
-  test('both questions about a session with no goal name /goal-draft, run in that session', () => {
+  // A goal is read once, before this question, so one set while it is open does nothing tonight:
+  // the question points at the next /sleep, never at tonight.
+  test('both questions about a session with no goal name /goal-draft, for the next /sleep', () => {
     for (const q of [goalQuestion('the session in o/r'), goalUnreadQuestion('the session in o/r', 'its transcript was not found')]) {
-      expect(q).toMatch(/run \/goal-draft in that session/)
+      expect(q).toMatch(/Next time, run \/goal-draft in that session before \/sleep/)
+      expect(q).not.toMatch(/to have it drafted/)
     }
   })
   test('an answer typed is the goal; no work, an empty answer and going to sleep are none', () => {
