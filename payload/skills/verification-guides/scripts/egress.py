@@ -65,14 +65,16 @@ How, and why this way (measured on macOS 26 without a password, 2026-10-23; see 
     is gone, has arrived.
     Anything less is `unmeasured` with the reason, never `clean` (L1, L98, L557).
   * Each canary is a round of three processes (CANARY_PARTS), because what a compiled profile
-    reports cannot be read off its text (see refusal_rule). One runs under serve's profile, as the
-    canary always did. One runs under the exact profile of drive calls and tries the refused kind
-    of connection as a program that is not the helper browser: it must be let through AND
-    reported, or that profile hides or refuses more than the one connection chosen. One runs
-    under the refusal rule aimed at itself: it must be refused, and the refusal must reach the
-    report stream. A round counts only when all three arrived. Anything less is `unmeasured` and
-    says which part was missing. A refusal that cannot be written into the record stops the
-    reader, and the run is `unmeasured` with that error.
+    reports cannot be read off its text (see refusal_rule). One runs under serve's profile. One
+    runs under the exact profile of drive calls and tries the refused kind of connection as a
+    program that is not the helper browser: it must be let through AND reported, or that profile
+    hides or refuses more than the one connection chosen. One runs under the profile of drive
+    calls with the refusal aimed at itself, every other rule the same and in the same order: it
+    must be refused, and the refusal must reach the report stream. A round counts only when all
+    three arrived. Anything less is `unmeasured` and says which part was missing. A report or a
+    refusal that cannot be written into the record stops the reader, and a run whose reader
+    stopped on an error, whenever it stopped, never reads `clean`: it is `unmeasured` with that
+    error, or stays `not-clean` with the error said beside it (see judge).
   * A Mac may not WRITE every report it is asked for (claude-config#3576, measured on macOS 26.6.2
     on 2026-11-24: in each window of about 60 seconds the kernel did not write 8 of the reports for
     programs not signed by Apple, counted across every profile and process. In 17 windows before
