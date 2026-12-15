@@ -321,7 +321,7 @@ echo "merge-routes: both routes with nothing able to read the command (#3772)"
 # cut at every separator, which may see more merges than are there. What it refuses is what the
 # rows below measure, no more: README names the forms it reads less of than the full reading (a
 # shell fed a script down a pipe or from a substitution).
-# The tools the library needs are linked into a bare directory, as test-merge-target.sh does, so
+# The tools the library needs are linked into a bare directory, as test-merge-target-address.sh does, so
 # nothing else on this machine's PATH can answer for python3.
 NOPY="$WORK/nopy"; mkdir -p "$NOPY"
 for t in bash sh git grep sed awk tr cat cut head dirname basename env uname mkdir mv rm; do

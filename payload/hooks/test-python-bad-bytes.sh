@@ -308,16 +308,24 @@ def judge(tree):
     return finds
 
 
+# What the walk leaves out on purpose, said once: tests and fixtures make bad text on purpose.
+LEFT_OUT_FOLDERS = ("fixtures", "tests", "__pycache__", "node_modules")
+
+
+def left_out(name):
+    """A file's name the walk leaves out: a test (test-*, test_*, *_tests.py)."""
+    return name.startswith(("test-", "test_")) or name.endswith("_tests.py")
+
+
 def walk(args):
-    """Each argument a file, or a tree walked for its .py and .sh files. Tests are left out (test-*,
-    test_*, *_tests.py, and tests/ and fixtures/ folders): they make bad text on purpose."""
+    """Each argument a file, or a tree walked for its .py and .sh files, less what is left out."""
     for a in args:
         if not os.path.isdir(a):
             yield a; continue
         for d, subs, names in os.walk(a):
-            subs[:] = sorted(s for s in subs if s not in ("fixtures", "tests", "__pycache__", "node_modules"))
+            subs[:] = sorted(s for s in subs if s not in LEFT_OUT_FOLDERS)
             for n in sorted(names):
-                if n.endswith((".py", ".sh")) and not n.startswith(("test-", "test_")) and not n.endswith("_tests.py"):
+                if n.endswith((".py", ".sh")) and not left_out(n):
                     yield os.path.join(d, n)
 
 
@@ -329,6 +337,14 @@ def main(argv):
     if argv and argv[0] == "--list":
         for path in walk(argv[1:]):
             print(path)
+        return
+    if argv and argv[0] == "--kept":
+        # Of the paths on stdin, each relative to a tree, the ones the walk would not leave out.
+        for line in sys.stdin:
+            rel = line.rstrip("\n")
+            parts = rel.split("/")
+            if rel and not any(p in LEFT_OUT_FOLDERS for p in parts[:-1]) and not left_out(parts[-1]):
+                print(rel)
         return
     rules = None
     if argv and argv[0].startswith("--rules="):
@@ -377,6 +393,43 @@ $unparsed"; fi
 hits="$(grep -v -E '^(UNITS|UNPARSED) ' "$WORK/hooks.scan" | sed "s#^$DIR/##")"
 if [ -z "$hits" ]; then ok; else bad "Python in the hooks raises on a byte that is not UTF-8 or a lone surrogate here. Give each open, subprocess, decode and (in a program that decodes JSON) encode an errors= (\"replace\", \"strict\" where refusing is the decision, or \"surrogatepass\" for a hash key), and a program that decodes JSON and prints sys.stdout.reconfigure(errors=\"replace\") first:
 $hits"; fi
+
+# ---- the scan read every program the repository holds in the hooks ------------------------------
+# The scan walks the folder this suite sits in, and the count above cannot tell one program missing
+# among hundreds. In a checkout the repository is asked for its own list, uncommitted files
+# included, and each program on it that the walk does not leave out on purpose (a test, a fixture)
+# must be one the scan read.
+# Asking through lib/repo-files.sh is also what makes scanners-before-push.sh run this suite before
+# a push: that gate picks a suite by a line of its code listing the repository's files, so taking
+# this section out takes the suite out of the gate, and a program with no errors= is found by CI
+# alone (claude-config#5136).
+ROOT="$(bash "$DIR/lib/checkout-root.sh" "$DIR/.." 2>/dev/null || true)"
+if [ -z "$ROOT" ]; then
+  echo "not in a checkout, so what the scan read was not compared with a repository's list"
+else
+  # Where this folder sits in the repository, cut from the two paths with their links resolved: a
+  # folder reached through a link is spelled another way than the root, and cutting one spelling
+  # from the other leaves nothing.
+  dir_real="$(cd "$DIR" && pwd -P)"; root_real="$(cd "$ROOT" && pwd -P)"
+  rel="${dir_real#"$root_real"/}"
+  if repo_list="$(bash "$DIR/lib/repo-files.sh" "$ROOT" "$rel/*.py" "$rel/*.sh" 2>&1)"; then
+    python3 "$WORK/scan.py" --list "$DIR" > "$WORK/scanned.list" 2>&1
+    # What the walk leaves out is asked of the scan itself (--kept), so this comparison and the
+    # walk cannot come to leave out different things.
+    unread="$(printf '%s\n' "$repo_list" | awk -v pre="$rel/" '$0 != "" { print substr($0, length(pre) + 1) }' \
+      | python3 "$WORK/scan.py" --kept | awk -v dir="$DIR/" '
+      FILENAME == ARGV[1] { seen[$0] = 1; next }
+      { listed++; if (!((dir $0) in seen)) print }
+      END { print "LISTED " listed + 0 }' "$WORK/scanned.list" -)"
+    n_listed="$(sed -n 's/^LISTED //p' <<< "$unread")"
+    unread="$(grep -v '^LISTED ' <<< "$unread" || true)"
+    if [ "${n_listed:-0}" -ge 100 ]; then ok; else bad "the repository lists only ${n_listed:-no} programs under $rel, so the comparison with what the scan read would mean nothing"; fi
+    if [ -z "$unread" ]; then ok; else bad "the scan did not read these programs the repository lists under $rel, so it cannot vouch for them:
+$unread"; fi
+  else
+    bad "lib/repo-files.sh could not list $ROOT, so whether the scan read every program is not known: $repo_list"
+  fi
+fi
 
 # The skills, held to the same rules: they read gh's answers, transcripts and files the same way.
 # Only what the sync carries: lib/unmanaged-skills.sh is the one list of what it leaves alone (#2001).

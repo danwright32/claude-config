@@ -39,8 +39,10 @@
 #                             naming who (#1312), not rechecked because the run's deadline leaves
 #                             no time, recheck stopped after Ns to report before it (#1901), not
 #                             rechecked because the run clock could not be read, or recheck
-#                             stopped because the run clock could not be read while it ran (#4987)
-#   HOOK_TESTS_FLAKE_RECHECK_MAX   seconds on the clock a recheck may take before it is called hung
+#                             stopped because the run clock could not be read while it ran (#4987).
+#                             The recheck starts the suite as its first run did (suite_start), and
+#                             a FAIL line ends "run with its gh calls recorded" where its runs were (#5102)
+#   HOOK_TESTS_FLAKE_RECHECK_MAX  seconds on the clock a recheck may take before it is called hung
 #                             (default 60, raised to three times the suite's first run)
 #   HOOK_TESTS_FLAKE_RECHECK_POLL  how often the recheck is looked at, in seconds (default 1)
 #   HOOK_TESTS_DEADLINE       the epoch second by which this run must have printed its report, which
@@ -403,6 +405,29 @@ root="${HOOK_TESTS_ROOT:-}"
 # The gh calls the suites make, held against the bulk read scan (lib/gh-call-record-run.sh, #4946).
 GHR_CHECK=""
 if [ -f "$SELF_DIR/lib/gh-call-record-run.sh" ]; then . "$SELF_DIR/lib/gh-call-record-run.sh"; ghr_setup "$root" "$SELF_DIR"; fi
+
+# suite_start SUITE SHARE OUTPUT RECORD [recheck]: the one way a suite is started, its first run and
+# its flake recheck alike, so a recheck sees what its first run saw (claude-config#5102): its share of
+# the run's budget as HOOK_TESTS_SLOTS, and the gh call recording to RECORD when the suite names gh.
+# Called inside the suite's own subshell, because the recording is exported there. A recheck differs
+# from its first run only by what is named here, each held by test-run-all-tests.sh:
+#   HOOK_TESTS_FLAKE_RECHECK=0  a suite that runs this runner rechecks nothing inside a recheck, so a
+#                               suite that fails every time cannot recurse.
+#   SUITE_LOCK_WAIT=0           a recheck waits for no lock: its allowance is set by what the suite
+#                               measured, so one queued behind another run would read as hung (#1297).
+#   GH_CALL_RECORD              the recheck records to a file of its own, named by the caller apart
+#                               from the first run's, so the first run's record is kept whole. Only
+#                               first runs' records are held against the scan (ghr_check), so a
+#                               rechecked suite's calls are counted once.
+# It also runs alone, after every first run has ended, which is what a flake recheck measures.
+suite_start(){
+  [ -z "$GHR_CHECK" ] || ghr_arm "$1" "$4"
+  if [ "${5:-}" = recheck ]; then
+    HOOK_TESTS_FLAKE_RECHECK=0 SUITE_LOCK_WAIT=0 HOOK_TESTS_SLOTS="$2" bash "$1" > "$3" 2>&1
+  else
+    HOOK_TESTS_SLOTS="$2" bash "$1" > "$3" 2>&1
+  fi
+}
 
 # Did a store only GAIN lines while the run went on? (claude-config#277)
 #
@@ -2001,8 +2026,7 @@ LIVECOPY
     # _run_at is the run clock's reading when the suite launched; its progress line says how long
     # the whole run has been going from RUN_CLOCK_BEGAN, on the same clock.
     ( run_clock; _run_at="$_rc_now"
-      [ -z "$GHR_CHECK" ] || ghr_arm "$suite" "$WORK/$idx.ghrec"
-      HOOK_TESTS_SLOTS="${LANES[$lane]}" bash "$suite" > "$WORK/$idx.out" 2>&1; _src=$?
+      suite_start "$suite" "${LANES[$lane]}" "$WORK/$idx.out" "$WORK/$idx.ghrec"; _src=$?
       # Less any time it said it spent waiting for a lock another run held (#1297): that is the
       # other run's cost, and recorded as this suite's it would set launch order and the slowest
       # list by how busy the machine was rather than by the suite (L323). Never below zero.
@@ -2528,7 +2552,10 @@ run-all-tests: this suite left no exit status, so it was killed or never started
         progress_say "flake recheck $rechecks started" "$_rc_since" "$name allowed up to ${_fl_max}s"
         # Nothing is written while it runs (the loop below only looks and sleeps), and it is reaped on
         # both paths before the next line is, so its exit cannot interrupt a write (L1035, #1989).
-        ( HOOK_TESTS_FLAKE_RECHECK=0 SUITE_LOCK_WAIT=0 bash "$suite" > "$WORK/$((idx - 1)).recheck" 2>&1; _fl_rc=$?; exit "$_fl_rc" ) < /dev/null &
+        # Started the way its first run was, with the share it ran in, and recorded to a record of
+        # its own that the gh call check does not read (suite_start, #5102).
+        ( suite_start "$suite" "${share_of[$((idx - 1))]:-}" "$WORK/$((idx - 1)).recheck" "$WORK/$((idx - 1)).recheck-ghrec" recheck
+          _fl_rc=$?; exit "$_fl_rc" ) < /dev/null &
         _fl_pid=$!
         # Both limits on one clock, run_clock, in seconds: whichever comes first ends the wait, and
         # the poll only decides how often that is looked at (#1901).
@@ -2594,7 +2621,11 @@ run-all-tests: this suite left no exit status, so it was killed or never started
           fi
         fi
       fi
-      printf '  FAIL  %-38s %-26s %s%s\n' "$name" "$summary" "$dur" "$_flake"
+      # A suite whose runs were recorded says so, read from the record its first run left, so a
+      # failure the recording itself causes is read with that in view (#5102).
+      _rec=""
+      [ ! -e "$WORK/$((idx - 1)).ghrec" ] || _rec=" (run with its gh calls recorded)"
+      printf '  FAIL  %-38s %-26s %s%s%s\n' "$name" "$summary" "$dur" "$_flake" "$_rec"
       # How busy the machine was when it finished, beside the failure rather than in a log nobody
       # reads with it, so a failure caused by load reads as one (claude-config#1083, L356).
       printf '          %s\n' "$(load_average_note "$load_now")"
