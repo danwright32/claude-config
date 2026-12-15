@@ -3139,5 +3139,23 @@ class SuiteStoppedAsAGroupTests(unittest.TestCase):
         self.assertEqual(live_members(rec["serve_pgid"]), [], "serve's group outlived the suite's stop")
 
 
+class DeadlineValueTests(unittest.TestCase):
+    """A run ends at its deadline, timeouts.max_run_s (claude-config#5226 R4). The deadline test above
+    proves a deadline stops the run and says so; these hold how long it is."""
+
+    def test_the_default_deadline_is_one_hour(self):
+        self.assertEqual(v.TIMEOUT_DEFAULTS["max_run_s"], 3600)
+
+    def test_the_deadline_is_the_areas_max_run_s_unscaled(self):
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("VERIFICATION_DEADLINE_SCALE", None)
+            self.assertEqual(run_session.deadline_s({"timeouts": {"max_run_s": 1234}}), 1234)
+            self.assertEqual(run_session.deadline_s({"timeouts": {"max_run_s": 3600}}), 3600)
+
+    def test_the_deadline_scales_only_by_its_own_setting(self):
+        with mock.patch.dict(os.environ, {"VERIFICATION_DEADLINE_SCALE": "0.5", "VERIFICATION_TIME_SCALE": "0"}):
+            self.assertEqual(run_session.deadline_s({"timeouts": {"max_run_s": 1234}}), 617)
+
+
 if __name__ == "__main__":
     unittest.main()

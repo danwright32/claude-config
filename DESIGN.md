@@ -6155,13 +6155,17 @@ question came about 77 times with nothing able to change its answer.
 
 - **The merge steps ask first.** `/next-issue` and `/orchestrate` point at one step in the
   verification-guides skill, "When a session merges a pull request", which runs
-  `merge_check.py need`. It reads areas.json and each touched area's guide at the base commit,
-  buckets the changed files as the RUN steps do, chooses each area's record with the merge check's
-  own `_choose`, and answers run, merge or fix-ownership. It is narrower than the merge check on
-  purpose: only a passing record at the head counts, and no receipt is read, so the cost of being
-  wrong is one run more than needed, never a merge without one. A read GitHub does not answer is
-  an error, never no run needed. The merge check itself, and what it refuses or allows, did not
-  change.
+  `merge_check.py need`. It makes the reads the merge check's hook makes, in the same rounds, and
+  asks the merge check's own verdict with nothing tallied, so `merge` means the merge check would
+  accept every touched area's run record, receipt included, and `run` names each area whose
+  faults a run can mend. A first cut judged records by itself and read no receipt, and the review
+  found it answered merge for a record whose receipt was on another Mac: a second copy of the
+  judgment drifts from the first (L370). A file no area owns does not stop the owned areas' run;
+  it is named as owed beside it, since the run itself never buckets, and a stop there left a pull
+  request touching an owned area merging in warn mode with no run. A read GitHub does not answer,
+  a 404 anywhere but the base areas.json or a guide, and a list of files GitHub cut short are
+  errors, never no run needed. What the merge check refuses or allows did not change; the verdict
+  only gained a switch that leaves the tally alone.
 - **The run starts at the merge, not when the pull request opens** (the issue's open question). A
   record counts at the head it ran at, or an earlier one whose area the pull request's own patch has
   not changed since, and review fixes go on moving the head until the merge, so a run started at
@@ -6171,7 +6175,9 @@ question came about 77 times with nothing able to change its answer.
   gives no rate, so a new repository is not asked on a handful of merges), Dan is asked when the
   rate has moved 10 points or more since he was last asked, or has held at 90% or more at every
   judgment across the last 7 days; that one recommends Switch to block, and comes at most once a
-  week while it holds. 50, 10 and 90% over 7 days were chosen, not measured. Never asked, the rate
+  week while it holds, and only when a pull request has been judged since the last ask: a
+  repository switched to block adds nothing to its warn tally, and without that it was asked to
+  switch again every week for ever. 50, 10 and 90% over 7 days were chosen, not measured. Never asked, the rate
   is compared with the rate when the window first filled. The mark of the last ask holds the rate
   and time; the older mark, a count alone, is read as the rate the tally showed at the mark's own
   modification time. On a copy of the real tally on 2026-12-15 the rate was 32% and the last ask

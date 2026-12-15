@@ -58,9 +58,11 @@ CLI: merge_check.py verdict <bundle> [--final]
 
 CLI: merge_check.py need --repo <owner/name> --pr <n>   (claude-config#5226)
   Asked by a session's merge step before it merges, never by the hook: whether the pull request
-  needs a verification run first. Reads GitHub itself through gh and prints {"decision": run, merge
-  or fix-ownership, "run_areas", "say", ...} (see need() for every key). Exit 0 whenever it printed
-  an answer; a read GitHub did not answer exits 4 as github-unreadable, never as no run needed.
+  needs a verification run first. Reads GitHub itself through gh, the reads the hook makes, asks
+  the verdict above with nothing tallied, and prints {"decision": merge, run or unverified,
+  "run_areas", "say", ...} (see need() for every key). Exit 0 whenever it printed an answer, 2 on
+  usage, and any other code when it could not answer (4 for a read GitHub did not answer, a list of
+  files cut short or an areas.json that does not read), never as no run needed.
 
 Every problem has its own kind, so distinct causes never share a message (L11): github-unreadable,
 base-areas-invalid, base-guide-missing, base-guide-invalid, model-check-area (a model check guide
@@ -82,6 +84,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import urllib.parse
 
 sys.dont_write_bytecode = True  # a module beside this one is carried by the sync: leave no cache (#2919)
@@ -439,8 +442,9 @@ def _choose(entries, area, head):
 
 
 class _Verdict:
-    def __init__(self, bundle, home):
-        self.bundle, self.home = bundle, home
+    def __init__(self, bundle, home, record=True):
+        # `record` False is need() asking before a merge: the same judgment, with nothing tallied.
+        self.bundle, self.home, self.record = bundle, home, record
         self.problems = []
         self.need = {"guides": [], "compares": [], "diffs": [], "modes": None, "listings": [], "repo": False}
         # Every (commit, path) whose mode some area asked about in this pass, and whether one of them
@@ -1048,7 +1052,7 @@ class _Verdict:
             body = "%s would pass: %s has a passing verification run at its head." % (pr, scope)
         else:
             body = "%s would be refused in block mode:\n%s" % (pr, "\n".join(lines))
-        tally = self.tally(passed)
+        tally = self.tally(passed) if self.record else "Not tallied: asked before the merge, not by it."
         text = "Verification merge check, warn mode (%s on %s says mode warn), so this merge is allowed. %s\n%s" % (
             v.AREAS_PATH, self.where, body, tally)
         return self.answer(mode, passed, "allow", text, touched)
@@ -1209,8 +1213,8 @@ class _Verdict:
         return [p for p, _, _ in told[0] + told[1]]
 
 
-def verdict(bundle, home=None, final=False):
-    return _Verdict(bundle, home).run(final)
+def verdict(bundle, home=None, final=False, record=True):
+    return _Verdict(bundle, home, record).run(final)
 
 
 def _gh(args):
@@ -1221,107 +1225,178 @@ def _gh(args):
     return r.returncode, r.stdout.decode("utf-8", "strict"), r.stderr.decode("utf-8", "replace")
 
 
-def need(slug, number, gh=_gh):
+# The rounds of reads the merge check may ask for, as require-verification-run.sh allows them.
+NEED_ROUNDS = 4
+# Problems that stop need() answering at all: what it cannot read is never "no run needed".
+NEED_STOPS = ("github-unreadable", "files-incomplete", "base-areas-invalid")
+# Area problems a run cannot mend: the guide on the base branch decides them.
+NOT_BY_A_RUN = ("model-check-area", "base-guide-missing", "base-guide-invalid", "base-guide-kind-unknown")
+SHA_PAIR = re.compile(r"^[0-9a-f]{40}\Z")
+SHOTS_FOLDER = re.compile(r"^pr-[1-9][0-9]*/[0-9a-f]{40}\Z")
+
+
+def need(slug, number, gh=_gh, home=None):
     """Whether a pull request needs a verification run before it merges (claude-config#5226).
 
-    Asked by the merge steps of /next-issue and /orchestrate, before the merge, so the run happens
-    rather than the merge check only noting its absence. It answers the RUN steps' own question from
-    the same sources the merge check reads: areas.json and each touched area's guide at the BASE
-    commit, the changed files (a rename's old path included), and the newest record per area across
-    the comments, chosen as the merge check chooses it. A by hand area needs a run unless that record
-    is at the head and passes. Narrower than the merge check, on purpose: a record at an older commit
-    is never counted here, so an unchanged area costs a run the check might not have needed, and
-    nothing here reads a receipt. A read GitHub does not answer is refused, never read as no run.
+    Asked by the merge steps of /next-issue and /orchestrate before the merge, so the run happens
+    rather than the merge check only noting its absence. It gathers from GitHub what
+    require-verification-run.sh gathers, in the same rounds, and asks the merge check's own judgment
+    (verdict, with nothing tallied), so `merge` means the merge check would accept the run records
+    as block mode judges them, and `run` names each area whose faults a run can mend. A read GitHub
+    does not answer, a list of files cut short and an areas.json that does not read are refused,
+    never answered as no run needed. The pictures are judged by the merge check under their own
+    mode and are only reported here.
 
-    Returns {repo, pr, opted_in, mode, base, head, touched_areas, passing_at_head, run_areas,
-    model_check_areas, unowned, ambiguous, decision, say}, where decision is run, merge or
-    fix-ownership.
+    Returns {repo, pr, opted_in, mode, base, head, touched_areas, passing_at_head, run_areas, faults
+    (area: [kinds]), model_check_areas, unowned, ambiguous, unverified (problems no run mends),
+    screenshots (kinds), decision, say}, where decision is merge, run or unverified.
     """
     v.tally_file(slug)  # refuses anything that is not owner/name
     pr = str(int(number))
-
-    def read(what, args):
-        rc, out, err = gh(args)
-        if rc != 0:
-            if "HTTP 404" in err:
-                return None
-            v.fail("github-unreadable", "GitHub could not be read for %s: %s" % (what, v.first_line(err) or "gh exited %d" % rc))
-        return out
-
     raw = ["api", "-H", "Accept: application/vnd.github.raw"]
-    view = read("pull request %s" % pr, ["pr", "view", pr, "--repo", slug, "--json", "baseRefOid,headRefOid"])
+
+    def read(what, args, absent_ok=False):
+        rc, out, err = gh(args)
+        if rc == 0:
+            return out
+        if absent_ok and "HTTP 404" in err:
+            return None
+        v.fail("github-unreadable", "GitHub could not be read for %s: %s" % (what, v.first_line(err) or "gh exited %d" % rc))
+
+    view_text = read("pull request %s" % pr, ["pr", "view", pr, "--repo", slug, "--json",
+                                              "number,url,headRefOid,baseRefOid,baseRefName,body,changedFiles"])
     try:
-        view = json.loads(view or "")
+        view = json.loads(view_text)
         base, head = view["baseRefOid"], view["headRefOid"]
     except (ValueError, KeyError, TypeError):
-        base = head = None
+        view, base, head = {}, None, None
     if not (isinstance(base, str) and v.SHA_RE.match(base) and isinstance(head, str) and v.SHA_RE.match(head)):
         v.fail("github-unreadable", "GitHub did not report the base and head commits of pull request %s" % pr)
     out = {"repo": slug, "pr": int(pr), "opted_in": False, "mode": None, "base": base, "head": head,
-           "touched_areas": [], "passing_at_head": [], "run_areas": [], "model_check_areas": [], "unowned": [],
-           "ambiguous": [], "decision": "merge"}
-    text = read("%s at the base commit %s" % (v.AREAS_PATH, base), raw + ["repos/%s/contents/%s?ref=%s" % (slug, v.AREAS_PATH, base)])
-    if text is None:
+           "touched_areas": [], "passing_at_head": [], "run_areas": [], "faults": {}, "model_check_areas": [],
+           "unowned": [], "ambiguous": [], "unverified": [], "screenshots": [], "decision": "merge"}
+    areas_text = read("%s at the base commit %s" % (v.AREAS_PATH, base),
+                      raw + ["repos/%s/contents/%s?ref=%s" % (slug, v.AREAS_PATH, base)], absent_ok=True)
+    if areas_text is None:
         out["say"] = "%s's base commit holds no %s, so no verification run is needed: merge as usual." % (pr, v.AREAS_PATH)
         return out
-    try:
-        areas = v.parse_areas(text)
-    except v.VerificationError as e:
-        v.fail("base-areas-invalid", "%s at the base commit %s does not read: %s" % (v.AREAS_PATH, base, e))
-    out.update(opted_in=True, mode=areas["mode"])
     files = read("pull request %s's changed files" % pr, ["api", "--paginate", "repos/%s/pulls/%s/files?per_page=100" % (slug, pr)])
     comments = read("pull request %s's comments" % pr, ["api", "--paginate", "repos/%s/issues/%s/comments?per_page=100" % (slug, pr)])
-    try:
-        paths = _paths(_pages(files or ""))
-        bodies = [c.get("body") or "" for c in _pages(comments or "") if isinstance(c, dict)]
-    except ValueError as e:
-        v.fail("github-unreadable", "GitHub's answer for pull request %s's files or comments is not JSON: %s" % (pr, e))
-    b = v.bucket(areas, paths)
-    out.update(touched_areas=b["touched_areas"], unowned=b["unowned"],
-               ambiguous=[a["path"] for a in b["ambiguous"]])
-    if b["unowned"] or b["ambiguous"]:
-        out["decision"] = "fix-ownership"
-        out["say"] = ("%s changes %s, which no single area owns, so a run cannot cover it (the RUN steps stop on it)."
-                      " Fix the ownership rules first, as MAINTAIN says, in a pull request of their own."
-                      % (pr, _named(b["unowned"] + out["ambiguous"])))
-        return out
-    entries = v.comment_records(bodies)
-    for name in b["touched_areas"]:
-        gpath = next(a["guide"] for a in areas["areas"] if a["name"] == name)
-        enc = "/".join(urllib.parse.quote(p, safe="") for p in gpath.split("/"))
-        guide = read("the guide %s at the base commit %s" % (gpath, base), raw + ["repos/%s/contents/%s?ref=%s" % (slug, enc, base)])
-        try:
-            kind = v.parse_guide_of_either_kind(guide)["kind"] if guide is not None else "by-hand"
-        except v.VerificationError:
-            kind = "by-hand"  # a guide that does not read is the merge check's to name; a run is still owed
-        if kind == "model-check":
-            out["model_check_areas"].append(name)
+
+    with tempfile.TemporaryDirectory(prefix="verify-need.") as work:
+        def put(name, text):
+            path = os.path.join(work, name)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w", encoding="utf-8", errors="strict") as f:
+                f.write(text)
+
+        def fetch(name, what, args, absent=None):
+            """One read for the judge, kept as the hook keeps it: the answer, `absent` on a 404 where
+            the judge reads one as absent, or a .err saying why there is none."""
+            rc, text, err = gh(args)
+            stem = name.rsplit(".", 1)[0]
+            if rc == 0:
+                put(name, text)
+            elif "HTTP 404" in err and absent:
+                put(stem + absent, "")
+            elif "HTTP 404" in err:
+                put(stem + ".err", "%s: GitHub answered that it does not exist (HTTP 404)" % what)
+            else:
+                put(stem + ".err", "%s: %s" % (what, v.first_line(err) or "gh exited %d" % rc))
+
+        put("view.json", view_text)
+        put("slug", slug)
+        put("pin", "not-required")  # the merge itself pins its head, and the gate judges that then
+        put("areas.json", areas_text)
+        put("files.json", files)
+        put("comments.json", comments)
+        answer = verdict(work, home=home, record=False)
+        rounds = 0
+        while "need" in answer:
+            rounds += 1
+            ask = answer["need"]
+            for g in ask.get("guides") or []:
+                enc = "/".join(urllib.parse.quote(p, safe="") for p in g["path"].split("/"))
+                fetch(os.path.join("guides", g["area"] + ".md"), "the guide %s at the base commit %s" % (g["path"], base),
+                      raw + ["repos/%s/contents/%s?ref=%s" % (slug, enc, base)], absent=".absent")
+            for sha in ask.get("compares") or []:
+                if SHA_PAIR.match(sha):
+                    fetch(os.path.join("compare", sha + ".json"), "the changes from %s to the head %s" % (sha, head),
+                          ["api", "repos/%s/compare/%s...%s" % (slug, sha, head)])
+            for d in ask.get("diffs") or []:
+                if SHA_PAIR.match(d.get("from") or "") and SHA_PAIR.match(d.get("to") or ""):
+                    fetch(os.path.join("compare", "%s...%s.json" % (d["from"], d["to"])),
+                          "the changes from %s to %s" % (d["from"], d["to"]),
+                          ["api", "repos/%s/compare/%s...%s" % (slug, d["from"], d["to"])])
+            if ask.get("modes"):
+                put("modes.ask", json.dumps(ask["modes"]))
+                fetch("modes.json", "the file modes", ["api", "graphql", "--input", os.path.join(work, "modes.ask")])
+            if ask.get("repo"):
+                fetch("repo.json", "whether %s is public" % slug, ["api", "repos/%s" % slug])
+            for lst in ask.get("listings") or []:
+                if SHA_PAIR.match(lst.get("commit") or "") and SHOTS_FOLDER.match(lst.get("folder") or ""):
+                    fetch(os.path.join("shots", lst["commit"] + ".json"), "the pictures in %s at %s" % (lst["folder"], lst["commit"]),
+                          ["api", "repos/%s/contents/%s?ref=%s" % (slug, lst["folder"], lst["commit"])])
+            answer = verdict(work, home=home, final=rounds >= NEED_ROUNDS, record=False)
+
+    problems = answer["problems"]
+    stops = [(p["kind"], p["message"]) for p in problems if p["kind"] in NEED_STOPS]
+    if stops:
+        raise v.VerificationError(stops)
+    paths = _paths(_pages(files))  # the judge read the same answer, so it is JSON here
+    out.update(opted_in=True, mode=answer["mode"], touched_areas=answer["touched_areas"],
+               screenshots=sorted({p["kind"] for p in answer["screenshots"]["problems"]}))
+    b = v.bucket(v.parse_areas(areas_text), paths)
+    out.update(unowned=b["unowned"], ambiguous=[a["path"] for a in b["ambiguous"]])
+    for p in problems:
+        if p["area"] is None:
+            if p["kind"] not in ("unowned-file", "ambiguous-file"):
+                out["unverified"].append(p["message"])
             continue
-        chosen, how = _choose(entries, name, head)
-        if how == "head" and chosen["record"]["passed"]:
+        out["faults"].setdefault(p["area"], [])
+        if p["kind"] not in out["faults"][p["area"]]:
+            out["faults"][p["area"]].append(p["kind"])
+    for name in answer["touched_areas"]:
+        kinds = out["faults"].get(name, [])
+        if not kinds:
             out["passing_at_head"].append(name)
+        elif "model-check-area" in kinds:
+            out["model_check_areas"].append(name)
+        elif any(k in NOT_BY_A_RUN for k in kinds):
+            out["unverified"].append("%s: %s, which a run cannot mend" % (name, ", ".join(kinds)))
         else:
             out["run_areas"].append(name)
+    owed = []
+    if out["unowned"] or out["ambiguous"]:
+        owed.append("an owner for %s (MAINTAIN, in a pull request of its own)" % _named(out["unowned"] + out["ambiguous"]))
+    if out["model_check_areas"]:
+        owed.append("the Model check guides steps for %s" % _named(out["model_check_areas"]))
+    owed += out["unverified"]
+    then = ""
+    if owed:
+        then = (" Still owed, which no run mends: %s. %s" % (
+            "; ".join(owed),
+            "In mode block the merge check refuses this merge until they are." if out["mode"] == "block" else
+            "In mode warn the merge goes ahead without them, unverified there, and the merge check records it."))
     if out["run_areas"]:
         out["decision"] = "run"
-        out["say"] = ("%s touches %s with no passing record at its head %s: run the verification-guides RUN step for"
-                      " %s, and merge once its record is posted." % (
-                          pr, _named(out["run_areas"]), head[:7], ",".join(out["run_areas"])))
-    elif not b["touched_areas"]:
-        out["say"] = "%s touches no checked area, so no verification run is needed: merge as usual." % pr
+        out["say"] = ("%s touches %s with no run record the merge check would accept at its head %s: run the"
+                      " verification-guides RUN step for %s, and merge once its record is posted.%s" % (
+                          pr, _named(out["run_areas"]), head[:7], ",".join(out["run_areas"]), then))
+    elif owed:
+        out["decision"] = "unverified"
+        out["say"] = "%s needs no run, but is not verified.%s" % (pr, then)
+    elif answer["touched_areas"]:
+        out["say"] = "%s has a run record the merge check accepts for %s: merge." % (pr, _named(out["passing_at_head"]))
     else:
-        said = []
-        if out["passing_at_head"]:
-            said.append("has a passing record at its head for %s" % _named(out["passing_at_head"]))
-        if out["model_check_areas"]:
-            said.append("touches %s, whose guide is a model check that no run verifies (follow the skill's Model"
-                        " check guides steps for it)" % _named(out["model_check_areas"]))
-        out["say"] = "%s %s, so no run is needed: merge." % (pr, " and ".join(said))
+        out["say"] = "%s touches no checked area, so no verification run is needed: merge as usual." % pr
     return out
 
 
 def main(argv):
-    if len(argv) == 5 and argv[0] == "need" and argv[1] == "--repo" and argv[3] == "--pr" and argv[4].isdigit():
+    # The number by an ASCII pattern: str.isdigit also passes digits int() cannot read.
+    if len(argv) == 5 and argv[0] == "need" and argv[1] == "--repo" and argv[3] == "--pr" \
+            and re.match(r"^[0-9]{1,9}\Z", argv[4]):
         try:
             print(json.dumps(need(argv[2], argv[4]), indent=2))
         except v.VerificationError as e:
@@ -1335,13 +1410,14 @@ def main(argv):
         return 0
     if len(argv) in (2, 3) and argv[0] == "verdict" and argv[2:] in ([], ["--final"]):
         try:
-            v = verdict(argv[1], final=argv[2:] == ["--final"])
+            # Named apart from the module `v`, which a local of that name hides for the whole function.
+            said = verdict(argv[1], final=argv[2:] == ["--final"])
         except UnicodeDecodeError as e:
             # Read strictly and refused by name (claude-config#1923): the bundle decides a merge.
             print("merge_check: a file in the bundle holds a byte that is not UTF-8 (0x%02x at offset %d)"
                   % (e.object[e.start], e.start), file=sys.stderr)
             return 4
-        print(json.dumps(v, indent=2))
+        print(json.dumps(said, indent=2))
         return 0
     print("merge_check: usage: merge_check.py verdict <bundle> [--final] | merge_check.py need --repo <owner/name> --pr <n>",
           file=sys.stderr)

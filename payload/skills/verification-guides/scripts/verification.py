@@ -1283,7 +1283,8 @@ def _last_ask(slug, events, home=None):
 def _held_since(events, since):
     """Whether the rate stood at TALLY_HOLD_POINTS or more from `since` to now, at every judgment.
 
-    One pass over the tally, since the notice reads it after every Bash call in the main session.
+    The notice reads it after every Bash call in the main session, so the tally is walked once and
+    the window is rebuilt only for the judgments inside the week.
     """
     latest, checked = {}, False
     for t, e in events:
@@ -1314,7 +1315,10 @@ def _judge(slug, home, now):
     if rate is not None and last["rate"] is not None:
         if abs(_points(rate) - _points(last["rate"])) >= TALLY_MOVE_POINTS:
             why = "moved"
-        elif (last["at"] is None or last["at"] <= now - TALLY_HOLD_DAYS * 86400) \
+        # A held rate asks again only once something has been judged since the last ask: a
+        # repository switched to block adds nothing to its warn tally, and nor does a quiet one.
+        elif (last["at"] is None or (last["at"] <= now - TALLY_HOLD_DAYS * 86400
+                                     and any(t > last["at"] for t, _e in events))) \
                 and _held_since(events, now - TALLY_HOLD_DAYS * 86400):
             why = "held"
     return s, window, rate, last, why

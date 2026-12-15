@@ -1717,6 +1717,16 @@ class Tally(unittest.TestCase):
         self.judged(30, 0.9, every=DAY // 6)
         self.assertEqual([d["why"] for d in v.tally_due(home=self.home, now=self.t)], ["held"])
 
+    def test_held_high_with_no_merge_judged_since_is_asked_once_however_long_it_stands(self):
+        # A repository switched to block stops adding to its warn tally, and a quiet one adds
+        # nothing: a held rate that nothing new has been judged against is not asked again.
+        self.judged(50, 0.9)
+        self.judged(60, 0.9, every=DAY // 6)
+        asked = self.t
+        self.assertEqual(len(v.tally_due(home=self.home, now=asked, mark=True)), 1)
+        for week in (1, 2, 3):
+            self.assertEqual(v.tally_due(home=self.home, now=asked + week * 7 * DAY + 60), [], "week %d" % week)
+
     def test_a_repeated_pull_request_counts_once_with_its_latest_verdict(self):
         for _ in range(7):
             self.add(5)
@@ -2387,17 +2397,31 @@ class Cli(unittest.TestCase):
 
 class Need(unittest.TestCase):
     """merge_check.py need (claude-config#5226): the merge steps of /next-issue and /orchestrate ask
-    it whether a pull request needs a verification run before it merges. It reads areas.json and
-    the guides at the BASE commit and buckets the changed files as the RUN steps do, and a run is
-    needed for each by hand area touched with no passing record at the head."""
+    it whether a pull request needs a verification run before it merges. It gathers what the merge
+    check reads and asks the merge check's own judgment, with nothing tallied, so `merge` means the
+    gate would accept the run records; a run is needed for each area the judgment faults that a run
+    can mend."""
 
     def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.f = Fixture(self.tmp.name)  # its receipt home holds this Mac's receipt RID at HEAD
         self.areas = areas_doc(mode="warn")
         self.files = [{"filename": "src/invoices/list.ts", "status": "modified"}]
+        self.changed = None  # changedFiles as GitHub reports it; None for len(files)
         self.comments = []
         self.guides = {"invoices": GUIDE, "clients": GUIDE.replace("Invoices", "Clients")}
         self.unanswered = {}
+        self.compares = {}  # GitHub's compare of a commit with the head, by that commit
         self.calls = []
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def post(self, *records, rendered=True):
+        """A comment holding these records, each recorded as record render wrote it unless not."""
+        if rendered:
+            self.f.rendered(*records)
+        self.comments.append(comment(*records))
 
     def gh(self, args):
         self.calls.append(list(args))
@@ -2405,7 +2429,9 @@ class Need(unittest.TestCase):
         if key:
             return 1, "", self.unanswered[key]
         if args[:2] == ["pr", "view"]:
-            return 0, json.dumps({"baseRefOid": BASE, "headRefOid": HEAD, "number": 7}), ""
+            return 0, json.dumps({"baseRefOid": BASE, "headRefOid": HEAD, "number": 7, "baseRefName": "main",
+                                  "url": "https://github.com/acme/widget/pull/7", "body": BODY,
+                                  "changedFiles": len(self.files) if self.changed is None else self.changed}), ""
         url = next((a for a in args if a.startswith("repos/")), "")
         if url == "repos/%s/contents/%s?ref=%s" % (SLUG, v.AREAS_PATH, BASE):
             if self.areas is None:
@@ -2415,13 +2441,16 @@ class Need(unittest.TestCase):
             return 0, json.dumps(self.files[:1]) + json.dumps(self.files[1:]), ""
         if url == "repos/%s/issues/7/comments?per_page=100" % SLUG:
             return 0, json.dumps([{"body": b} for b in self.comments]), ""
+        for sha, answer in self.compares.items():
+            if url == "repos/%s/compare/%s...%s" % (SLUG, sha, HEAD):
+                return 0, json.dumps(answer), ""
         for a in self.areas["areas"] if self.areas else []:
             if url == "repos/%s/contents/%s?ref=%s" % (SLUG, a["guide"], BASE):
                 return 0, self.guides[a["name"]], ""
         return 1, "", "gh: unexpected call %r" % (args,)
 
     def need(self):
-        return mc.need(SLUG, 7, gh=self.gh)
+        return mc.need(SLUG, 7, gh=self.gh, home=self.f.home)
 
     def test_an_area_touched_with_no_record_at_the_head_needs_a_run(self):
         out = self.need()
@@ -2429,25 +2458,53 @@ class Need(unittest.TestCase):
         self.assertIn("invoices", out["say"])
 
     def test_a_passing_record_at_the_head_needs_no_run(self):
-        self.comments = [comment(record())]
+        self.post(record())
         out = self.need()
         self.assertEqual((out["decision"], out["run_areas"], out["passing_at_head"]), ("merge", [], ["invoices"]))
 
+    def test_nothing_is_tallied(self):
+        self.need()
+        self.assertEqual(v.tally_read(SLUG, home=self.f.home), {})
+
     def test_a_record_at_an_older_commit_needs_a_run(self):
-        self.comments = [comment(record(sha=OLD))]
-        self.assertEqual(self.need()["run_areas"], ["invoices"])
+        self.f.receipt(RID_OLD, OLD)
+        self.post(record(sha=OLD, rid=RID_OLD))
+        self.compares[OLD] = {"status": "ahead", "total_commits": 1, "files": [{"filename": "src/invoices/list.ts"}],
+                              "commits": [{"sha": HEAD, "parents": [{"sha": OLD}]}]}
+        out = self.need()
+        self.assertEqual(out["run_areas"], ["invoices"])
+        self.assertIn("stale-record", out["faults"]["invoices"])
 
     def test_a_failing_record_at_the_head_needs_a_run(self):
-        self.comments = [comment(record(fail=("C1",)))]
+        self.post(record(fail=("C1",)))
+        self.assertEqual(self.need()["run_areas"], ["invoices"])
+
+    def test_a_passing_record_whose_receipt_is_not_on_this_mac_needs_a_run(self):
+        # The merge check judges a record by its receipt, so need does: merge means the gate accepts.
+        self.post(record(rid="20261023T230000Z-3333333-abcdef"), rendered=False)
+        out = self.need()
+        self.assertEqual((out["decision"], out["run_areas"]), ("run", ["invoices"]))
+        self.assertIn("receipt-missing", out["faults"]["invoices"])
+
+    def test_a_passing_record_edited_after_render_needs_a_run(self):
+        self.post(record(), rendered=False)
+        out = self.need()
+        self.assertEqual((out["decision"], out["run_areas"]), ("run", ["invoices"]))
+        self.assertIn("record-not-rendered", out["faults"]["invoices"])
+
+    def test_a_passing_record_whose_receipt_saw_unclean_egress_needs_a_run(self):
+        self.f.receipt(RID, HEAD, egress={"verdict": "not-clean", "why": "reached example.com"})
+        self.post(record())
         self.assertEqual(self.need()["run_areas"], ["invoices"])
 
     def test_a_broken_record_newer_than_a_passing_one_needs_a_run(self):
-        self.comments = [comment(record()), comment(raw="{not json")]
+        self.post(record())
+        self.comments.append(comment(raw="{not json"))
         self.assertEqual(self.need()["run_areas"], ["invoices"])
 
     def test_only_the_areas_without_a_passing_record_are_run(self):
         self.files.append({"filename": "src/clients/page.ts", "status": "modified"})
-        self.comments = [comment(record())]
+        self.post(record())
         out = self.need()
         self.assertEqual((out["decision"], out["touched_areas"], out["run_areas"]),
                          ("run", ["invoices", "clients"], ["clients"]))
@@ -2471,16 +2528,43 @@ class Need(unittest.TestCase):
         self.files = [{"filename": "docs/list.md", "previous_filename": "src/invoices/list.ts", "status": "renamed"}]
         self.assertEqual(self.need()["run_areas"], ["invoices"])
 
-    def test_an_unowned_file_stops_the_run(self):
+    def test_an_unowned_file_beside_a_touched_area_still_runs_that_area_and_names_the_file(self):
+        # run_session.py runs the areas it is given and never buckets, so a file no area owns stops
+        # nothing but its own coverage: the owned areas are run, and the ownership fix is owed.
         self.files.append({"filename": "src/other/thing.ts", "status": "added"})
         out = self.need()
-        self.assertEqual((out["decision"], out["unowned"], out["run_areas"]),
-                         ("fix-ownership", ["src/other/thing.ts"], []))
+        self.assertEqual((out["decision"], out["unowned"], out["run_areas"]), ("run", ["src/other/thing.ts"], ["invoices"]))
+        self.assertIn("an owner for src/other/thing.ts", out["say"])
+
+    def test_an_unowned_file_alone_says_the_merge_goes_ahead_unverified(self):
+        self.files = [{"filename": "src/other/thing.ts", "status": "added"}]
+        out = self.need()
+        self.assertEqual((out["decision"], out["run_areas"]), ("unverified", []))
+        self.assertIn("unverified", out["say"])
+        self.assertIn("src/other/thing.ts", out["say"])
+
+    def test_in_block_mode_an_unowned_file_says_the_merge_is_refused_until_it_has_an_owner(self):
+        self.areas = areas_doc(mode="block")
+        self.files.append({"filename": "src/other/thing.ts", "status": "added"})
+        out = self.need()
+        self.assertEqual((out["decision"], out["run_areas"]), ("run", ["invoices"]))
+        self.assertIn("refuses", out["say"])
 
     def test_a_model_check_area_is_named_and_never_run(self):
         self.guides["invoices"] = MODEL_GUIDE
         out = self.need()
-        self.assertEqual((out["decision"], out["model_check_areas"], out["run_areas"]), ("merge", ["invoices"], []))
+        self.assertEqual((out["decision"], out["model_check_areas"], out["run_areas"]), ("unverified", ["invoices"], []))
+        self.assertIn("Model check guides", out["say"])
+
+    def test_an_older_record_whose_area_this_pull_request_left_alone_since_merges(self):
+        # As the merge check judges it: what GitHub's compare shows changed since is not the area's.
+        self.f.receipt(RID_OLD, OLD)
+        self.post(record(sha=OLD, rid=RID_OLD))
+        self.compares[OLD] = {"status": "ahead", "total_commits": 1, "files": [{"filename": "docs/notes.md"}],
+                              "commits": [{"sha": HEAD, "parents": [{"sha": OLD}]}]}
+        self.files.append({"filename": "docs/notes.md", "status": "modified"})
+        out = self.need()
+        self.assertEqual((out["decision"], out["passing_at_head"]), ("merge", ["invoices"]), out["say"])
 
     def test_github_unreadable_is_refused_never_read_as_no_run(self):
         for what in ("pulls/7/files", "issues/7/comments", "areas.json", "guides/invoices.md"):
@@ -2489,6 +2573,19 @@ class Need(unittest.TestCase):
                 self.need()
             self.assertEqual(e.exception.problems[0][0], "github-unreadable", what)
             self.assertIn("HTTP 502", e.exception.problems[0][1])
+
+    def test_a_404_on_the_files_or_comments_is_unreadable_never_no_files(self):
+        for what in ("pulls/7/files", "issues/7/comments"):
+            self.unanswered = {what: "gh: Not Found (HTTP 404)"}
+            with self.assertRaises(v.VerificationError) as e:
+                self.need()
+            self.assertEqual(e.exception.problems[0][0], "github-unreadable", what)
+
+    def test_a_list_of_files_cut_short_is_refused(self):
+        self.changed = len(self.files) + 1
+        with self.assertRaises(v.VerificationError) as e:
+            self.need()
+        self.assertEqual(e.exception.problems[0][0], "files-incomplete")
 
     def test_a_pull_request_whose_head_is_unreported_is_refused(self):
         real = self.gh
@@ -2514,15 +2611,19 @@ class Need(unittest.TestCase):
             # assertTrue, so a failure names the skill rather than printing its whole text.
             self.assertTrue(home in text, "%s does not point at %r" % (skill, home))
             self.assertTrue("merge_check.py need" in text, "%s does not name merge_check.py need" % skill)
+        with open(os.path.join(skills, "next-issue", "SKILL.md")) as f:
+            merge_row = next(l for l in f if l.startswith("1. **merge**"))
+        self.assertTrue("merge_check.py need" in merge_row, "section 3's merge command does not ask need first")
 
     def test_cli_prints_the_answer_through_gh(self):
+        self.post(record())
         with tempfile.TemporaryDirectory() as tmp:
             answers = os.path.join(tmp, "answers.json")
             with open(answers, "w") as f:
-                json.dump({"pr view": json.dumps({"baseRefOid": BASE, "headRefOid": HEAD}),
+                json.dump({"pr view": self.gh(["pr", "view"])[1],
                            "areas.json?ref=": json.dumps(areas_doc(mode="warn")),
                            "pulls/7/files": json.dumps(self.files),
-                           "issues/7/comments": json.dumps([{"body": comment(record())}]),
+                           "issues/7/comments": json.dumps([{"body": b} for b in self.comments]),
                            "invoices.md?ref=": GUIDE}, f)
             fake = os.path.join(tmp, "bin", "gh")
             write(fake, "#!%s\nimport json, sys\nargs = ' '.join(sys.argv[1:])\n"
@@ -2530,14 +2631,16 @@ class Need(unittest.TestCase):
                         "    if k in args:\n        sys.stdout.write(out)\n        sys.exit(0)\n"
                         "sys.stderr.write('gh: Not Found (HTTP 404)')\nsys.exit(1)\n" % (sys.executable, answers))
             os.chmod(fake, 0o755)
-            env = dict(os.environ, PATH=os.path.dirname(fake) + os.pathsep + os.environ.get("PATH", ""))
-            r = subprocess.run([sys.executable, os.path.join(HERE, "merge_check.py"), "need", "--repo", SLUG, "--pr", "7"],
-                               capture_output=True, text=True, env=env)
+            env = dict(os.environ, PATH=os.path.dirname(fake) + os.pathsep + os.environ.get("PATH", ""),
+                       VERIFICATION_HOME=self.f.home)
+            cli = [sys.executable, os.path.join(HERE, "merge_check.py"), "need", "--repo"]
+            r = subprocess.run(cli + [SLUG, "--pr", "7"], capture_output=True, text=True, env=env)
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertEqual(json.loads(r.stdout)["decision"], "merge")
-            self.fail_cli = subprocess.run([sys.executable, os.path.join(HERE, "merge_check.py"), "need", "--repo", "../x", "--pr", "7"],
-                                           capture_output=True, text=True, env=env)
-            self.assertNotEqual(self.fail_cli.returncode, 0)
+            r = subprocess.run(cli + ["../x", "--pr", "7"], capture_output=True, text=True, env=env)
+            self.assertEqual(r.returncode, 4, r.stderr)
+            r = subprocess.run(cli + [SLUG, "--pr", "²"], capture_output=True, text=True, env=env)
+            self.assertEqual(r.returncode, 2, r.stderr)
 
 
 if __name__ == "__main__":
