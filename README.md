@@ -159,6 +159,42 @@ not read. Each README suite asks it whether the repository lists `README.md`. Me
 2026-12-14, 3 runs each at load averages of 70 to 74 on 12 cores: 3.8 to 6.4 seconds for the bad
 bytes suite, 0.6 to 1.2 for the mods table and 0.2 to 0.3 for the line length.
 
+Six more guards had sent pull requests back from CI alone in the same count, 6 of the 41 (#5161).
+Each was timed alone, 7 runs on 12 cores at load averages of 10 to 18 on 2026-12-15, and read
+from the durations CI records for four runs of main. The rule: a guard that adds under 10 seconds
+at the median, timed alone, runs at every push, and a slower one runs at the opening check only.
+Four run at every push, in five suites, each with a listing check of its own:
+`hooks/test-hook-coverage.sh` (5.5 to 7.1 seconds alone, 4 to 6 on CI),
+`tools/test-time-push-gates.sh` (2.5 to 2.7, CI 2), the builder and reader prompt budgets in
+`skills/orchestrate/test-builder-type.sh` (1.5 to 2.1, CI 1) and `hooks/test-rule-file-budget.sh`
+(2.9 to 3.7, CI 1), and the word position scan over the real hooks, in a suite of its own,
+`hooks/test-word-position-scan.sh` (0.3 for the scan). `hooks/test-gh-reader.sh` still holds the
+same run beside the fixtures that watch the scan fail, and takes 24 to 36 on CI. Two run at the
+opening check. `tests/test-sleep-silence.sh` took 9.3 to 11.1 seconds alone (median 9.9) and 8 to
+10 on CI (median 10). The other is the floor's equality with the listing, which only
+`test-scanners-before-push.sh` held, in CI. The gate makes that comparison itself: asked for its
+listing with `SCANNERS_FLOOR=1` as well, it adds what `.claude/scanners-floor.txt` comes to
+against the lines it lists, `FLOOR-EQUAL <n>`, or `FLOOR-UNNAMED <line>` and
+`FLOOR-UNSELECTED <line>` for each difference, or `FLOOR-NOT-JUDGED <why>` where the file is gone
+or names no suite. `hooks/lib/pr-opening-check.sh` asks the head's own gate that in the listing
+call it already makes on its clone of the head, so it adds no run, and fails naming each line to
+add or take out, or the gate's reason where the gate could not judge the file. CI's row reads the
+same lines and fails on the same two answers; the row also wants 21 suites or more, which the
+check does not ask. A difference is first asked of the base's own gate on a clone of the base: one
+the base holds in every line is said as `MAIN IS RED` and not held against the branch, and where
+the base holds part of it, or could not be asked, the failure says so. A head whose gate answers no
+such question, or answers in a `FLOOR-` word the installed check does not know, is told the floor
+was not judged, and passes; CI's row is then the first to judge it. No push is
+refused for a suite the floor does not name: a push reads the checkout, drafts nobody committed
+among them, while the floor is a fact about the commit, which is what the opening check and CI
+read.
+
+A suite runs at the opening check only when a line of it begins with `OPENING_CHECK_ONLY=` and
+its reason. The gate finds that line in every suite's whole text (it cannot be a comment, and a
+line of a heredoc counts like any other), never runs such a suite before a push, and lists it as
+`AT-OPENING <path>`, which `hooks/lib/pr-opening-check.sh` runs with the rest. The floor names it
+in that form, and one that loses its mark blocks the push by name.
+
 A push that adds or changes a test suite also runs the suites that walk the checkout without
 listing it through git (#3183). A suite is one of those when its own code runs
 `hooks/lib/checkout-root.sh` to find the checkout and walks a tree (`os.walk`, `rglob`, or a `find`
@@ -6285,8 +6321,12 @@ the background, does this, in order:
    suites that compare paths failed there and on the base's clone alike, and both were reported as
    main being red when main was green.
 3. Runs there every suite the head's own `scanners-before-push.sh` lists, the ones it keeps for a
-   push that changes a suite included, through the head's own `run-all-tests.sh`, which judges each
-   as CI does. Beside them it runs each script a pull request workflow step runs on the pull
+   push that changes a suite included, and those it lists `AT-OPENING`, too slow for every push
+   (#5161), through the head's own `run-all-tests.sh`, which judges each
+   as CI does. The check runs from the copy a Mac has installed, so the head's gate can list a
+   line under a word that copy does not know: it says each such line, and runs the suite it names
+   with the rest. It also fails a head whose `.claude/scanners-floor.txt` does not name exactly
+   the suites listed, by the gate's own comparison (above, "Six more guards"). Beside them it runs each script a pull request workflow step runs on the pull
    request's base, or its base and head: `lib/ci-direct-checks.py` reads `.github/workflows` for
    them, so a step added there is run here with no list to keep.
 4. Asks the lessons review of the head, the push gate's question, and waits for it.
@@ -6399,8 +6439,7 @@ read the whole repository, the kind a change breaks without touching. It takes n
 and does not wait for one. A suite that reports UNMEASURED on a busy Mac fails the check, with a
 line saying to run it again. A workflow step that runs something other than `bash <script>` with
 the pull request's base, or base and head, as its arguments is not read. A repository without
-the two marker files is asked for nothing. Six guards run by CI alone are not among the suites
-the push gate lists, so they are not run here; #5161 holds that work.
+the two marker files is asked for nothing.
 
 Tests: `payload/hooks/test-pr-opening-check.sh` (the command, against fixture repositories whose
 origin is a bare clone on disk), the last section of `payload/hooks/test-review-before-pr-gate.sh`

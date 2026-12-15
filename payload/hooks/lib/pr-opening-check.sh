@@ -27,8 +27,13 @@
 #   3. Runs the repository's whole repository checks there, all DERIVED, none listed here:
 #        every suite the head's own push gate selects (payload/hooks/scanners-before-push.sh asked
 #          for its listing), the ones it runs only when a push changes a suite included, since
-#          nothing here has that gate's minute to fit in. The head's own runner
+#          nothing here has that gate's minute to fit in, and the ones it lists AT-OPENING, too
+#          slow for every push and run here alone (claude-config#5161). The head's own runner
 #          (payload/hooks/run-all-tests.sh) is dealt those suites and judges each as CI does;
+#        the floor (.claude/scanners-floor.txt) against that listing, by the head's gate's own
+#          comparison, asked for in the same call: a floor that differs, or that the gate could
+#          not judge, fails with each line named, unless the base's own gate says the same of
+#          the base, which is main being red;
 #        every script a pull request workflow step runs on the pull request's base, or its base
 #          and head (lib/ci-direct-checks.py reads .github/workflows for them).
 #   4. Asks the lessons review of the head, the question the push gate asks, and waits for it.
@@ -673,6 +678,18 @@ clone_at(){   # $1 = a new folder, $2 = the commit to stand on -> 0 once it is a
   git -C "$1" symbolic-ref refs/remotes/origin/HEAD "refs/remotes/origin/$base" >/dev/null 2>&1 || return 1
   git -C "$1" checkout -q --detach "$2" >/dev/null 2>&1
 }
+# A clone's own push gate, asked for its listing of that clone and, in the same call, for what its
+# floor comes to against that listing (SCANNERS_FLOOR=1, claude-config#5161): a gate that knows the
+# question adds FLOOR- lines, an older one lists alone. The command it is handed is joined from its
+# words, so nothing reading this file takes the line for one that sends.
+gate_listing(){   # $1 = a clone, $2 = a name for its files in $work -> the listing; exits as the gate did
+  python3 -c 'import json, sys; print(json.dumps({"tool_name": "Bash", "tool_input": {"command": " ".join(("git", "push", "origin", "HEAD"))}, "cwd": sys.argv[1]}))' "$1" > "$work/push.$2.json" 2>/dev/null
+  (cd "$1" && SCANNERS_LIST=1 SCANNERS_FLOOR=1 bash "$1/payload/hooks/scanners-before-push.sh" < "$work/push.$2.json" 2> "$work/list.$2.err")
+}
+# What a gate said is wrong with its floor, as a person reads it, from its FLOOR- lines on stdin.
+floor_words(){
+  sed -e 's/^FLOOR-UNNAMED /add /' -e 's/^FLOOR-UNSELECTED /take out /' -e 's/^FLOOR-NOT-JUDGED /not judged: /' | tr '\n' ',' | sed 's/,$//; s/,/, /g'
+}
 # The head's own runner, dealt the chosen suites as part 1 of 2 and run on that part, so each is
 # judged exactly as a run of the checks judges it. Started in a process group of its own, so a
 # stop takes every suite it started with it.
@@ -796,12 +813,103 @@ elif [ -n "$has_checks" ]; then
   if ! clone_at "$wt" "$head"; then
     fail_add "the clone" "no clone of $short could be made to run the checks in"
   else
-    # Which suites: the head's own push gate, asked for its listing of this clone. The command it is
-    # handed is joined from its words, so nothing reading this file takes the line for one that sends.
-    python3 -c 'import json, sys; print(json.dumps({"tool_name": "Bash", "tool_input": {"command": " ".join(("git", "push", "origin", "HEAD"))}, "cwd": sys.argv[1]}))' "$wt" > "$work/push.json" 2>/dev/null
-    listing="$(cd "$wt" && SCANNERS_LIST=1 bash "$wt/payload/hooks/scanners-before-push.sh" < "$work/push.json" 2> "$work/list.err")"; list_rc=$?
-    printf '%s\n' "$listing" | awk '$1 == "SUITE" || $1 == "SECTION" || $1 == "WHEN-A-SUITE-CHANGES" { print $2 }' | LC_ALL=C sort -u > "$work/chosen"
+    # Which suites: the head's own push gate, asked for its listing of this clone, and for its floor.
+    listing="$(gate_listing "$wt" head)"; list_rc=$?
+    # AT-OPENING names a suite too slow for every push, which the gate never runs and this check
+    # does (claude-config#5161). This check runs from the copy a Mac has installed and the listing
+    # is the head's own gate's, so the listing can hold a word this copy was written before. Such
+    # a line is never passed by in silence: where it names a suite of the head, that suite is run
+    # with the rest, since running one more leans the safe way, and every such line is said.
+    : > "$work/chosen.all"
+    floor_equal=""; floor_add=""; floor_out=""; floor_why=""; floor_bad=""; floor_unread=""; list_said=""
+    while IFS= read -r l_line; do
+      [ -n "$l_line" ] || continue
+      l_word="${l_line%% *}"; l_rest=""
+      [ "$l_word" = "$l_line" ] || l_rest="${l_line#* }"
+      l_path="${l_rest%% *}"
+      case "$l_word" in
+        SUITE|SECTION|WHEN-A-SUITE-CHANGES|AT-OPENING) printf '%s\n' "$l_path" >> "$work/chosen.all" ;;
+        FLOOR-EQUAL) floor_equal="$l_rest" ;;
+        FLOOR-UNNAMED) floor_add+="${floor_add:+, }$l_rest"; floor_bad+="$l_line"$'\n' ;;
+        FLOOR-UNSELECTED) floor_out+="${floor_out:+, }$l_rest"; floor_bad+="$l_line"$'\n' ;;
+        FLOOR-NOT-JUDGED) floor_why="$l_rest"; floor_bad+="$l_line"$'\n' ;;
+        # A word about the floor from a gate newer than this copy. It names no suite to run, and
+        # what it says of the floor is not known here, so the floor is not called equal beside it.
+        FLOOR-*) floor_unread+="${floor_unread:+; }$(printf '%s' "$l_line" | cut -c1-200)" ;;
+        *)
+          if [[ "$l_path" == *.sh ]] && [ -f "$wt/$l_path" ]; then
+            printf '%s\n' "$l_path" >> "$work/chosen.all"
+            list_said+="The push gate at $short lists $l_path under $l_word, a word this check does not know. It is a suite of the head, so it is run with the rest."$'\n'
+          else
+            list_said+="The push gate at $short lists a line this check cannot read ($(printf '%s' "$l_line" | cut -c1-200)), so nothing was run for it."$'\n'
+          fi ;;
+      esac
+    done <<LISTING
+$listing
+LISTING
+    LC_ALL=C sort -u "$work/chosen.all" > "$work/chosen"
     k="$(grep -c . "$work/chosen" || true)"; k="${k:-0}"
+    if [ "$list_rc" -eq 0 ] && [ "$k" -gt 0 ]; then
+      while IFS= read -r l_line; do
+        [ -n "$l_line" ] && notes+="$l_line"$'\n' && say "$l_line"
+      done <<SAID
+$list_said
+SAID
+      # THE FLOOR, as the head's own gate judges it against its own listing: the comparison CI's row
+      # in test-scanners-before-push.sh reads, on the commit CI reads. Until claude-config#5161 only
+      # CI ran it, and a floor a line short sent the pull request back after it had opened. A floor
+      # the gate could not judge (no file, or one that names no suite) fails here as it fails that
+      # row. Only a gate that answers nothing about its floor, or in a word this copy does not
+      # know, is passed with a line saying the floor was not judged: this copy cannot judge it.
+      if [ -n "$floor_bad" ]; then
+        if [ -n "$floor_add" ] || [ -n "$floor_out" ]; then
+          floor_said="it does not name exactly the suites the push gate at $short lists, by that gate's own comparison (SCANNERS_FLOOR=1).${floor_add:+ To add $floor_add.}${floor_out:+ To take out $floor_out.}${floor_why:+ The gate also said it could not judge it: $floor_why.} Each line is written as the file takes it. test-scanners-before-push.sh reads the same comparison in CI"
+        else
+          floor_said="the push gate at $short could not judge it against the suites it lists ($floor_why), by that gate's own answer (SCANNERS_FLOOR=1). test-scanners-before-push.sh reads the same answer in CI and fails on it"
+        fi
+        # The same question asked of the base's own gate, on a clone of the base. What the base
+        # holds too is main being red, and a branch is not sent after a fault that is not its own.
+        base_bad=""; base_unread=""; bf="$work/base-floor"
+        if out_of_time; then base_unread="this check was out of time"
+        elif ! clone_at "$bf" "$base_sha"; then base_unread="no clone of ${base_sha:0:7} could be made"
+        elif [ ! -f "$bf/payload/hooks/scanners-before-push.sh" ]; then base_unread="it has no push gate"
+        else
+          base_listing="$(gate_listing "$bf" base)"; base_rc=$?
+          if [ "$base_rc" -ne 0 ]; then base_unread="its push gate did not list its suites (exit $base_rc)"
+          elif ! grep -q '^FLOOR-' <<< "$base_listing"; then base_unread="its push gate answers no question about its floor"
+          else base_bad="$(grep -E '^FLOOR-(UNNAMED|UNSELECTED|NOT-JUDGED) ' <<< "$base_listing" || true)"
+          fi
+        fi
+        floor_shared=""; floor_own=""
+        while IFS= read -r l_line; do
+          [ -n "$l_line" ] || continue
+          case $'\n'"$base_bad"$'\n' in
+            *$'\n'"$l_line"$'\n'*) floor_shared+="$l_line"$'\n' ;;
+            *) floor_own+="$l_line"$'\n' ;;
+          esac
+        done <<BAD
+$floor_bad
+BAD
+        if [ -n "$base_unread" ]; then
+          fail_add ".claude/scanners-floor.txt" "$floor_said. Whether origin/$base holds the same could not be read ($base_unread), so it is held against the branch"
+        elif [ -z "$floor_own" ]; then
+          main_red+=".claude/scanners-floor.txt"$'\t'"origin/$base"$'\t'"${base_sha:0:7}"$'\n'
+          say "MAIN IS RED: .claude/scanners-floor.txt differs from the push gate's listing on origin/$base itself too (${base_sha:0:7}), in every line it differs by here ($(printf '%s' "$floor_shared" | floor_words)), so it is not held against $branch."
+        elif [ -n "$floor_shared" ]; then
+          fail_add ".claude/scanners-floor.txt" "$floor_said. origin/$base itself (${base_sha:0:7}) holds part of it too ($(printf '%s' "$floor_shared" | floor_words)); the rest is this branch's"
+        else
+          fail_add ".claude/scanners-floor.txt" "$floor_said. origin/$base itself (${base_sha:0:7}) holds none of this, so it is this branch's"
+        fi
+      elif [ -n "$floor_unread" ]; then
+        floor_note="The push gate at $short says of its floor a line this check cannot read ($floor_unread), so the floor (.claude/scanners-floor.txt) was not judged against the listing here, and test-scanners-before-push.sh in CI is the first to judge it."
+        notes+="$floor_note"$'\n'; say "$floor_note"
+      elif [ -n "$floor_equal" ]; then
+        say "The floor names exactly the $floor_equal suites the push gate lists."
+      else
+        floor_note="The floor (.claude/scanners-floor.txt) was not judged against the listing: the push gate at $short answers no question about its floor, as one from before claude-config#5161 does not, so test-scanners-before-push.sh in CI is the first to judge it."
+        notes+="$floor_note"$'\n'; say "$floor_note"
+      fi
+    fi
     # The scripts a pull request workflow runs on the base, or the base and the head.
     direct=""
     if [ -d "$wt/.github/workflows" ]; then
@@ -812,7 +920,7 @@ elif [ -n "$has_checks" ]; then
     fi
     if [ "$list_rc" -ne 0 ] || [ "$k" -eq 0 ]; then
       # Reading nothing and reading everything green look alike, so no listing is a failure.
-      fail_add "the push gate's listing" "payload/hooks/scanners-before-push.sh at $short did not list its whole repository suites (exit $list_rc: $(tr '\n' ' ' < "$work/list.err" | cut -c1-400)), so none was run"
+      fail_add "the push gate's listing" "payload/hooks/scanners-before-push.sh at $short did not list its whole repository suites (exit $list_rc: $(tr '\n' ' ' < "$work/list.head.err" | cut -c1-400)), so none was run"
     elif ! runner_deal "$wt" "$work/chosen" "$work/deal"; then
       fail_add "the suite runner" "payload/hooks/run-all-tests.sh at $short could not deal the $k suites the push gate lists ($(tail -n 3 "$work/deal.err" 2>/dev/null | tr '\n' ' ' | cut -c1-300)), so none was run"
     else
