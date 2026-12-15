@@ -62,6 +62,8 @@ GB_STOP="${D_STOP:-45}"
 GB_BUDGET="${D_BUDGET:-40}"
 . "${BASH_SOURCE[0]%/*}/gate-budget.sh" || exit 9
 gb_test_settings STAND_IN
+told_to_end() { : > "$W/told-to-end"; }
+[ -z "${D_ON_SIGNAL:-}" ] || GB_ON_SIGNAL=told_to_end
 hold() {
   # The file is whole from the moment it is there, since a stop is asked for on its presence.
   /bin/bash -c 'echo $$ > "$1/child.new"; mv "$1/child.new" "$1/child.pid"
@@ -199,6 +201,32 @@ child="$(pid_of child)"
 if [ -n "$child" ] && hang_wait 'gone "$child"'; then ok; else bad "and the step its run held is ended (pid '${child:-none}')"; fi
 rm -f "$W/hold" "$W/keep"
 check_eq "and the folder its output went through is removed" "0" "$(left_behind)"
+[ ! -e "$W/told-to-end" ] && ok || bad "a gate that names no function for a signal has none called"
+
+# 5a. A gate may name a function of its own for that case (claude-config#5147): its stop function
+#     is never called there, so what only that function cleared would stay. The name is the
+#     gate's to set after it has loaded the library, never the environment's.
+fresh 6a
+D_ON_SIGNAL=1 D_MODE=held D_STOP=1000 D_LIMIT=1200 D_BUDGET=900 bash "$WORK/drive.sh" > "$W/out" 2>&1 &
+gate=$!
+hang_wait '[ -s "$W/child.pid" ]' || bad "the stand in's run reached its held step (5a)"
+kill -TERM "$gate" 2>/dev/null
+wait "$gate" 2>/dev/null; rc=$?
+check_eq "a gate told to end, with a function named for that, is still a refusal" "2" "$rc"
+[ -e "$W/told-to-end" ] && ok || bad "the function a gate names for a signal is called when its shell is told to end"
+[ ! -e "$W/at-stop-called" ] && ok || bad "and its stop function is not: no stop came"
+child="$(pid_of child)"
+if [ -n "$child" ] && hang_wait 'gone "$child"'; then ok; else bad "and the step its run held is ended first (pid '${child:-none}')"; fi
+rm -f "$W/hold" "$W/keep"
+fresh 6b
+GB_ON_SIGNAL=told_to_end D_MODE=held D_STOP=1000 D_LIMIT=1200 D_BUDGET=900 bash "$WORK/drive.sh" > "$W/out" 2>&1 &
+gate=$!
+hang_wait '[ -s "$W/child.pid" ]' || bad "the stand in's run reached its held step (5a, from the environment)"
+kill -TERM "$gate" 2>/dev/null
+wait "$gate" 2>/dev/null; rc=$?
+check_eq "a gate told to end with that name set only in its environment is a refusal" "2" "$rc"
+[ ! -e "$W/told-to-end" ] && ok || bad "a function named only in the environment is not called"
+rm -f "$W/hold" "$W/keep"
 
 # 6. No stop can be set up (no temporary folder): the run goes on in the gate's own shell, as it
 #    did before the library, and the gate says what bounds it.
