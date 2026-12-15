@@ -175,7 +175,7 @@ nothing else (#3319, Dan's decision of 2026-11-24): a UDP connect to port 443 on
 loopback, by a process whose executable file is named `chrome-headless-shell`, the helper browser a
 drive helper starts. That browser asks, before its first address lookup, whether a fixed public
 IPv6 address could be reached. The attempt sends nothing and closes before `lsof` can read it, so
-it used to make every run with a browser `not-clean`. Refused, it never leaves, so `clean` still
+let through it would make every run with a browser `not-clean`. Refused, it never leaves, so `clean` still
 means nothing left this machine for a host outside the allowed ones. What follows from the rule:
 
 - Each refused attempt is recorded: a `refused` event in `egress.jsonl` (a connection that left is

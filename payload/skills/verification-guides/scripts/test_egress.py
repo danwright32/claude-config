@@ -634,8 +634,8 @@ class Refusals(unittest.TestCase):
         self.assertIn("its report under the profile of drive calls", why)
 
     def test_a_round_whose_lines_arrive_after_the_next_was_fired_still_counts(self):
-        # A round needs three lines where the canary used to need one, and a loaded Mac delivers them
-        # late. A round fired by this wait is proof whenever it becomes whole, never thrown away for
+        # A round is whole only once all three of its lines have arrived, and a loaded Mac delivers
+        # them late. A round fired by this wait is proof whenever it becomes whole, never thrown away for
         # the retry that followed it. (A round from an earlier wait never counts: CanaryIdentity.)
         m = egress.Monitor(self.tmp.name, RID, list(v.EGRESS_LOCAL_HOSTS), 2)
         fire, fired = m._fire_canary, []
@@ -732,9 +732,8 @@ class WithheldReports(unittest.TestCase):
 
     # A canary is a round of three connections (CANARY_PARTS, claude-config#3319), each under a profile
     # and a message of its own, and every one of them is a report the monitor asked this Mac for. So
-    # the count of canaries never seen is a count over all three of every round fired. Counted by
-    # round, as it was before the two changes met, a round whose first connection was reported
-    # read as seen whatever became of the other two.
+    # the count of canaries never seen is a count over all three of every round fired, never a
+    # count of rounds: a round whose first connection was reported says nothing of the other two.
 
     def test_a_canary_never_seen_is_unmeasured_and_counted(self):
         # What main hid: nine canaries fired, only the ninth reported, and the run read clean.
@@ -1257,8 +1256,8 @@ class StopBudget(unittest.TestCase):
         self.assertGreaterEqual(egress.finish_budget_s(30), 30 + egress.CANARY_RUN_MAX_S + 2 * egress.STREAM_STOP_S + beats)
 
     def test_the_budget_covers_a_whole_round_of_canaries_and_the_test_connections_together(self):
-        # Two changes each lengthened the budget, one for the three processes of a round (#3319) and
-        # one for the test connections (#3576). A finish can need both, so neither replaces the other.
+        # A finish can need both the three processes of a round and the test connections, so the
+        # budget covers the two together.
         beats = 2 * egress.BEAT_RUN_MAX_S + egress.SETTLE_S + egress.BEAT_STOP_S
         self.assertEqual(len(egress.CANARY_PARTS), 3)
         self.assertGreaterEqual(egress.finish_budget_s(30),

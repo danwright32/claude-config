@@ -1185,7 +1185,7 @@ class EgressTests(RunFixture):
     # asserted in full where every report the monitor asked for arrived, and on a Mac whose receipt
     # shows one withheld it is unmeasured, or not-clean for whatever was seen, and never clean.
 
-    def stand_in(self, name):
+    def named_program(self, name):
         """A real executable whose file is called `name` (a copy of perl), and the script it runs."""
         bindir = os.path.join(self.fake, "bin")
         os.makedirs(bindir, exist_ok=True)
@@ -1220,7 +1220,7 @@ class EgressTests(RunFixture):
 
     @STAND_IN
     def test_the_helper_browsers_udp_443_is_refused_and_recorded_and_the_run_is_clean(self):
-        self.stand_in(BROWSER)
+        self.named_program(BROWSER)
         rid, sha, rec = self.run_to_receipt("local", commands={"drive": self.udp(BROWSER, "198.51.100.1,443")})
         self.assertEqual(self.said(), ["198.51.100.1,443 failed: Operation not permitted"])
         egress = rec["egress"]
@@ -1248,7 +1248,7 @@ class EgressTests(RunFixture):
         # UDP one port over, UDP on another port, and TCP to port 443 itself, which is where a page
         # lands when HTTP/3 is refused. Each is let through and reported, the run is not clean, and
         # the refusal beside them is counted apart.
-        self.stand_in(BROWSER)
+        self.named_program(BROWSER)
         rid, sha, rec = self.run_to_receipt("local", commands={"drive": self.udp(
             BROWSER, "198.51.100.1,443", "198.51.100.1,9", "198.51.100.1,8443", "192.0.2.1,443,tcp")})
         self.assertEqual(self.said(), ["198.51.100.1,443 failed: Operation not permitted", "198.51.100.1,9 connected",
@@ -1272,8 +1272,8 @@ class EgressTests(RunFixture):
         # not the helper browser is refused nothing, and nothing it does goes unreported. With one
         # line fewer in that profile its UDP connect to port 443 passed in silence (macOS 26.6.2).
         # Two programs, so the two connections to port 443 are two lines no count could merge.
-        self.stand_in("other-program")
-        self.stand_in("other-by-tcp")
+        self.named_program("other-program")
+        self.named_program("other-by-tcp")
         rid, sha, rec = self.run_to_receipt("local", commands={"drive": "%s; %s" % (
             self.udp("other-program", "198.51.100.1,443", "198.51.100.1,9"),
             self.udp("other-by-tcp", "192.0.2.1,443,tcp", out="drive-out-tcp"))})
@@ -1294,7 +1294,7 @@ class EgressTests(RunFixture):
     def test_the_served_app_running_the_same_executable_is_not_refused(self):
         # The rule is in the drive profile only. Serve's tree runs an executable with the browser's
         # name, makes the same connection, and it is allowed and reported as it always was.
-        self.stand_in(BROWSER)
+        self.named_program(BROWSER)
         serve = self.udp(BROWSER, "198.51.100.1,443", out="serve-out") + "; exec python3 scripts/fake_serve.py"
         rid, sha, rec = self.run_to_receipt("local", commands={"serve": serve})
         self.assertEqual(self.said("serve-out"), ["198.51.100.1,443 connected"])
@@ -1307,7 +1307,7 @@ class EgressTests(RunFixture):
 
     @STAND_IN
     def test_udp_to_port_443_on_this_machine_is_not_refused(self):
-        self.stand_in(BROWSER)
+        self.named_program(BROWSER)
         rid, sha, rec = self.run_to_receipt(
             "local", commands={"drive": self.udp(BROWSER, "127.0.0.1,443", "::1,443")})
         self.assertEqual(self.said(), ["127.0.0.1,443 connected", "::1,443 connected"])
@@ -1336,8 +1336,8 @@ class EgressTests(RunFixture):
         # refusal's two lines as the last of its profile, macOS 27.2 reported every such connection,
         # by the helper browser's name and by any other, and the run was never clean
         # (claude-config#3700). Seen to fail there with the profile's last line taken out.
-        self.stand_in(BROWSER)
-        self.stand_in("other-program")
+        self.named_program(BROWSER)
+        self.named_program("other-program")
         rid, sha, rec = self.run_to_receipt("local", commands={"drive": "%s; %s" % (
             self.udp(BROWSER, *self.TO_THIS_MACHINE),
             self.udp("other-program", *self.TO_THIS_MACHINE, out="drive-out-other"))})
@@ -1359,8 +1359,8 @@ class EgressTests(RunFixture):
         # report and no refusal written. Off this machine, on ports of their own: each still
         # reported, the helper browser's UDP connect to port 443 still refused and recorded, and
         # the run not clean. So the line that leaves this machine alone hides nothing that leaves.
-        self.stand_in(BROWSER)
-        self.stand_in("other-program")
+        self.named_program(BROWSER)
+        self.named_program("other-program")
         rid, sha, rec = self.run_to_receipt("local", commands={"drive": "%s; %s" % (
             self.udp(BROWSER, *(self.TO_THIS_MACHINE + ("198.51.100.1,443", "198.51.100.1,9", "192.0.2.1,8443,tcp"))),
             self.udp("other-program", *(self.TO_THIS_MACHINE + ("198.51.100.1,443", "198.51.100.1,8443")),
@@ -1399,7 +1399,7 @@ class EgressTests(RunFixture):
         # this machine is reported (the last line of the profile of drive calls sees to that where
         # macOS 27.2 would report one), so the report is the one that left. The run is not clean,
         # and the record says what was seen.
-        self.stand_in("other-program")
+        self.named_program("other-program")
         with open(os.path.join(self.fake, "same-port.pl"), "w") as f:
             f.write(SAME_PORT_PL)
         rid, sha, rec = self.run_to_receipt("local", commands={
