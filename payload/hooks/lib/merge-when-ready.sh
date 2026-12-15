@@ -756,12 +756,11 @@ for f in ${flags[@]+"${flags[@]}"}; do
 done
 # The flag is --admin for the one bypass merge this sends itself (claude-config#3534, see
 # bypass_judge), and nothing for every other merge.
-merge_text_get(){ # merge_text_get <head> [<flag>]: merge_text's words, set in merge_text_r
+merge_text_get(){ # merge_text_get <head> [<flag>]: the merge command's words, set in merge_text_r
   local mx_a
   merge_text_r=gh
   for mx_a in "${merge_argv[@]}" ${2:+"$2"} --match-head-commit "$1"; do merge_text_r="$merge_text_r $mx_a"; done
 }
-merge_text(){ merge_text_get "$@"; printf '%s' "$merge_text_r"; }
 
 # Hand one gate a PreToolUse payload for the merge command; prints its reason when it refuses.
 # MWR_DELETE_BRANCH tells block-red-merge.sh this run was asked for --delete-branch, which the merge
