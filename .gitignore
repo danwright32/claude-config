@@ -37,6 +37,7 @@ state/
 .last-received
 .hook-tests
 .hook-tests-rerun*
+.hook-tests-suites/
 .resolved/
 .send-suite-verdicts
 .send-suite-output/
@@ -45,6 +46,8 @@ state/
 .sent-over-untested
 .reconcile-outcome
 .send-refused
+.sync-pr
+.send-push-refused
 .ci-unreadable-since
 .resurrected-reported
 .unloadable-notified*
@@ -53,10 +56,14 @@ state/
 .watch-restarted
 .watch-starts
 .watch-idle
+.rebase-unconcluded
 .my-push
 .mods-seen
 .trees-seen
 .hooks-refused
+.hooks-file-keys-told
+.mod-check-timeouts
+.mod-check-timeouts.*
 
 # The TypeScript compiler pinned for the mods type check (#803), installed per checkout with
 # npm ci --prefix tools/typescript

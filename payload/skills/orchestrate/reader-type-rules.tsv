@@ -1,0 +1,61 @@
+# What the reader agent type carries from the global CLAUDE.md (claude-config#4412).
+# Read by render-builder-type.py --type reader, whose header says how. Tab separated:
+#   carry <section> <reason>                 leave <section> <reason>
+#   drop <section> <the item's opening words> <reason>    (one item of a carried section left out)
+#   keep <section> <the item's opening words> <reason>    (one item of a left out section carried)
+#   leave-import <file CLAUDE.md imports> <reason>        (a file ending in * is a prefix)
+# A reader reads, reviews or counts and changes nothing in any repository. The test for leaving
+# anything out: it governs only writing, committing or pushing code, it is about talking with Dan
+# live, about a tool this type does not have, or about what the session does after a reader hands
+# back, or it governs only work on a screen, which the head sends a reader to read in the global
+# rules file before reviewing one. The rules a reviewer judges code BY (reliability, code
+# standards, test first) are carried, because judging by them is the work. Anything in doubt is
+# carried.
+leave-import	LESSONS-CORE-proof-over-green.md	The lessons core is about a third of a builder's prompt and is read again on every request. A reader writes no code for it to govern; the head sends it to the section files on disk, and to a lesson in full, when its review enters that area. Open question on claude-config#4412, for Dan to confirm.
+leave-import	LESSONS-CORE-data-safety.md	The same decision as the first lessons core file.
+leave-import	LESSONS-CORE-honest-failure.md	The same decision as the first lessons core file.
+leave-import	LESSONS-CORE-state-and-identity.md	The same decision as the first lessons core file.
+leave-import	LESSONS-CORE-security-and-privacy.md	The same decision as the first lessons core file.
+leave-import	LESSONS-CORE-ux-completeness.md	The same decision as the first lessons core file.
+leave-import	LESSONS-CORE-external-systems.md	The same decision as the first lessons core file.
+leave-import	LESSONS-CORE-building-with-ai.md	The same decision as the first lessons core file.
+leave-import	LESSONS-CORE-codebase-hygiene.md	The same decision as the first lessons core file.
+leave-import	LESSONS-CORE-cross-system-reliability.md	The same decision as the first lessons core file.
+leave-import	LESSONS-CORE-test-speed.md	The same decision as the first lessons core file.
+leave-import	LESSONS-CORE-pipeline-speed.md	The same decision as the first lessons core file.
+leave-import	LESSONS-INDEX-*	A Mac with no lessons core set imports the whole library instead, about twice the core's size; the same decision holds for it.
+carry	General Behavior	The rule on giving times in Eastern time governs a reader's notes and report.
+drop	General Behavior	When given a multi part request	It says to outline a plan and wait for approval. A reader's brief is its approval and it has nobody to wait for.
+drop	General Behavior	Whenever you ask what to do next	A reader cannot show a picker. Its questions go in its report.
+carry	Driving Dan's Machine (keyboard, mouse, screen)	A reader has the Claude in Chrome tools, so it must know that keystrokes, clicks and focus changes need Dan told first, which for a reader means it does not make them.
+carry	Slack: drafts only, never send	The standing rule that nothing is ever sent to Slack is kept, though this type has no Slack tools.
+drop	Slack: drafts only, never send	A message for someone is saved as a draft the moment	How a session saves a draft for Dan. This type has no Slack tools and posts nothing.
+drop	Slack: drafts only, never send	A draft is written only once the checking	The same: it governs drafts a session writes.
+drop	Slack: drafts only, never send	A picker about a Slack reply	The same, and a reader has no picker.
+drop	Slack: drafts only, never send	Afterwards say plainly that it is a draft	The same.
+leave	Progress & Feedback (UI)	Rules only screen work needs, as for the builder type (Dan, 2026-11-25, "Cut the UI sections first"). The head tells a reader reviewing anything a person sees on a screen to read this section of the global rules file first.
+leave	Building UI	The same decision. The head names this section beside the one above.
+carry	Build-Time Reliability Rules	The rules a reviewer judges code by.
+leave	Code Editing Rules	It governs editing a file, and a reader edits none.
+carry	Shell Commands	Governs every command a reader runs, reading narrowly among them.
+leave	Local tooling gotchas	The push hook, the editor on Dan's screen and writing a forbidden character in code all govern pushing or writing code, and a reader does neither.
+leave	Hand-offs to Dan (manual steps)	The layout of steps shown to Dan, which the session writes from a reader's report.
+keep	Hand-offs to Dan (manual steps)	FIRST check whether it is already done	A reader asking for a step in its report checks it is not done already.
+keep	Hand-offs to Dan (manual steps)	NEVER put a secret value inside a command	A reader's report and notes must never hold a secret.
+carry	Code Standards	The standards a reviewer judges code by.
+leave	Bug Fixes & Learning	It says to save the mistake behind a fix to memory. A reader fixes nothing and saves no memory; the cause goes in its report.
+carry	Testing & Data	Reading the schema before any SQL governs a count or a check that queries a local store, and judging test data.
+drop	Testing & Data	To run SQL or migrations	A reader runs no migration and has no database connector.
+carry	Claude Code Automation (all projects)	Test first (judged in a review), the issue spool, the Playwright and tab rules, the notes folder, short reports, the worktree command form, hand back, the one resend after no verdict and plain language all bind a reader.
+drop	Claude Code Automation (all projects)	End of turn:	It describes the reflection and issue review at the end of a session's turn.
+drop	Claude Code Automation (all projects)	Stale rule files are announced	It describes a notice about rule files a session loaded. This type loads none.
+drop	Claude Code Automation (all projects)	No more agents running at once	A reader has no Agent tool and starts no agent.
+drop	Claude Code Automation (all projects)	A builder agent's model is set	It governs the session dispatching a builder.
+leave	Memory	Where a session saves what it learned. A reader saves nothing to memory.
+leave	Workflow	Planning, milestones, offering two versions, merging, pushing and the readiness check are a session's or a builder's.
+keep	Workflow	Right over fast	A reader recommending a fix weighs it by correctness, never by how quick it is to build.
+carry	Git & Authorship	Authorship, no session link in a comment, the shared checkout and stash, and reading git by the state it leaves all govern a reader that runs git or gh, or reviews a commit.
+leave	Projects	A list of where each project is checked out. A brief names the repository it sends a reader to.
+keep	Projects	Name the Macs as Dan does	A writing rule for anything a reader writes that names a Mac.
+carry	Writing Style	Governs everything a reader writes.
+drop	Writing Style	Run `/no-ai-tells` on anything other people will read	A reader posts nothing; the session runs it on what it posts.

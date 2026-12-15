@@ -1,0 +1,7 @@
+# The Apple team id lives only here (see Config/Local.xcconfig.example).
+/Config/Local.xcconfig
+# One Mac user's Xcode state, which names that user, wherever Xcode writes it.
+xcuserdata/
+# Build output, only at the top, so a source folder of the same name is never hidden from the scan.
+/build/
+/DerivedData/

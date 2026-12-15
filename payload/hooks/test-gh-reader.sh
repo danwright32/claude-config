@@ -54,6 +54,70 @@ check_eq "an assignment holding a substitution in front" "gh|pr|create|" "$(read
 check_eq "a reserved word in front" "gh|pr|create|" "$(reading 'then gh pr create')"
 check_eq "exec in front" "gh|issue|create|" "$(reading 'exec gh issue create')"
 
+# --- where the program stands among the command's words (#4873) -----------------------------------
+# A gate asking what stands in front of the program (a setting, a runner and its options) is told
+# the program's place by the reading. One that looked for the program's name among the words took
+# an option's value or a folder of that name for it, and is the hand written reading the scan at
+# the end of this suite refuses.
+#
+# The place is asked for the way the merge gates ask (claude-config#4597): lib/merge-target.sh
+# loaded, the line read by ps__read, and each record's place and words taken from PS__R_AT and
+# ps__words_at, which is what the one consumer of the place reads (mt__env_repo_front). A call of
+# the reader written here can ask for a reading other than the one the gates are answered with,
+# and then holds nothing a gate uses. test-merge-target.sh asks that consumer about each line
+# given no place.
+place(){ # place <command>: for each record, the place of its own name among its words and the word there
+  (
+    # The library is written for a gate's shell, which does not refuse an unset name.
+    set +u
+    . "$DIR/lib/merge-target.sh" || { printf 'merge-target.sh did not load'; exit 0; }
+    ps__read "$1"; rc=$?
+    if [ "$rc" -ne 0 ] && [ "$rc" -ne 3 ]; then printf 'not read: %s' "$rc"; exit 0; fi
+    i="${PS__M_FIRST[$PS__HIT]}"; end=$((i + PS__M_COUNT[PS__HIT])); out=""
+    while [ "$i" -lt "$end" ]; do
+      at="${PS__R_AT[$i]-absent}"; word="-"
+      ps__words_at "$i"
+      case "$at" in ""|*[!0-9]*) ;; *) [ "$at" -ge "${#PS__W[@]}" ] || word="${PS__W[$at]}" ;; esac
+      out="$out${out:+ ; }$at:$word"
+      i=$((i + 1))
+    done
+    printf '%s' "$out"
+  ) </dev/null
+}
+check_eq "#4873 the program's place with nothing in front of it" "0:gh" "$(place 'gh pr merge 7')"
+check_eq "#4873 past the settings in front" "2:gh" "$(place 'A=1 GH_REPO=o/x gh pr merge 7')"
+check_eq "#4873 past a runner, its options and the settings it gives" "5:gh" "$(place 'GH_REPO=o/x env -u A B=1 gh pr merge 7')"
+check_eq "#4873 past two runners" "3:gh" "$(place 'sudo env GH_REPO=o/x gh pr merge 7')"
+check_eq "#4873 an option's value that spells the program is not its place" "3:gh" "$(place 'sudo -u gh gh pr merge 7')"
+check_eq "#4873 nor is a folder of that name" "4:gh" "$(place 'env -C /tmp/gh GH_REPO=o/x gh pr merge 7')"
+check_eq "#4873 nor a setting whose value ends in it" "1:gh" "$(place 'GIT_WORK_TREE=/srv/gh gh pr merge 7')"
+check_eq "#4873 a program named by its path" "1:/opt/homebrew/bin/gh" "$(place 'GH_REPO=o/x /opt/homebrew/bin/gh pr merge 7')"
+check_eq "#4873 a reserved word in front is no word of the command" "1:gh" "$(place 'then GH_REPO=o/x gh pr merge 7')"
+check_eq "#4873 a redirection in front is a word in front" "2:gh" "$(place 'GH_REPO=o/x 2>/dev/null gh pr merge 7')"
+check_eq "#4873 a word after the program that spells it moves nothing" "0:gh" "$(place 'gh pr merge 7 --body gh')"
+check_eq "#4873 each command of a line has its own place" "0:cd ; 1:gh" "$(place 'cd /tmp && GH_REPO=o/x gh pr merge 7')"
+check_eq "#4873 a command that is neither gh nor git has one too" "1:make" "$(place 'CC=clang make all')"
+check_eq "#4873 a command a wrapper runs has its own" "0:bash ; 1:gh" "$(place "bash -c 'GH_REPO=o/x gh pr merge 7'")"
+# THE FAILURE PATH: where the words from the command's name on are not the last of its words, no
+# place is given, so a caller refuses rather than reads a word that may not be the program.
+check_eq "#4873 no place for a command of settings alone" ":-" "$(place 'GH_REPO=o/x')"
+check_eq "#4873 no place for a name with a ( glued to it, which the reading takes off before it reads the name" ":-" "$(place 'A=1 (gh pr merge 7)')"
+check_eq "#4873 nor for one with a { glued to it" ":-" "$(place 'A=1 {gh pr merge 7')"
+# A { standing alone behind a setting or a runner is the program to bash and dash, and zsh refuses
+# the line, so the word the reading takes for the name behind it is no program a shell runs
+# (claude-config#4597).
+# The } that closes it starts a command, as in any group, and the command as typed is a record too.
+check_eq "#4597 nor for a name behind a { that stands alone behind a setting" ":- ; 0:} ; :-" "$(place 'GH_REPO=o/x { gh pr merge 7 }')"
+check_eq "#4597 nor behind one that stands behind a setting and a runner" ":- ; 0:} ; :-" "$(place 'GH_REPO=o/x env { gh pr merge 7 }')"
+check_eq "#4597 control: a { that opens a group in front of the setting is no word of the command" "1:gh ; 0:}" "$(place '{ GH_REPO=o/x gh pr merge 7; }')"
+check_eq "#4597 control: a { among the program's own words moves nothing" "1:gh" "$(place 'GH_REPO=o/x gh pr merge 7 --body {')"
+# The { that opens a function's body stands in front of the settings, as a group's does, so a
+# setting typed inside the body is in front of the program there and the place is given.
+check_eq "#4597 a setting inside a function's body has its program's place" "3:gh ; 0:} ; 0:f" "$(place 'f() { GH_REPO=o/x gh pr merge 7; }; f')"
+check_eq "#4597 so has one in a body written with the word function" "4:gh ; 0:} ; 0:f" "$(place 'function f { GH_REPO=o/x gh pr merge 7 --squash; }; f')"
+check_eq "#4597 and one whose header has its parentheses apart" "4:gh ; 0:}" "$(place 'f () { GH_REPO=o/x gh pr merge 7; }')"
+check_eq "#4597 control: a { behind a setting inside such a body starts a command, and the command as typed has no place" ":- ; 0:gh ; 0:} ; 0:} ; :-" "$(place 'f() { GH_REPO=o/x { gh pr merge 7 }; }')"
+
 # --- git: the subcommand past the options git takes itself ----------------------------------------
 G=git
 check_eq "git push, plain" "$G|push||origin,main" "$(reading "$G push origin main")"
@@ -68,6 +132,373 @@ check_eq "an opener glued to git, as the crude cut leaves it" "$G|push||" "$(rea
 check_eq "a mention inside echo is no command of gh" "" "$(reading 'echo gh pr create')"
 check_eq "command -v names gh without running a subcommand" "gh|||" "$(reading 'command -v gh')"
 check_eq "another program" "" "$(reading 'ls -la')"
+
+# --- the words a shell reads past to reach the command (claude-config#4526) ----------------------
+# bash runs the command behind `builtin command`, and zsh behind each of its precommand modifiers
+# (builtin, noglob, nocorrect, -), alone or stacked, with their quotes off. Read as the command's
+# name, each hid the command behind it from every gate that asks for a command by its name.
+check_eq "#4526 builtin command in front of git" "$G|push||--force,origin,main" "$(reading "builtin command $G push --force origin main")"
+check_eq "#4526 noglob in front of git" "$G|push||--force,origin,main" "$(reading "noglob $G push --force origin main")"
+check_eq "#4526 nocorrect in front of git" "$G|push||--force" "$(reading "nocorrect $G push --force")"
+check_eq "#4526 zsh's - in front of git" "$G|push||--force" "$(reading "- $G push --force")"
+check_eq "#4526 command -p in front of git" "$G|push||origin" "$(reading "command -p $G push origin")"
+check_eq "#4526 every modifier stacked in front of gh" "gh|pr|merge|7" "$(reading 'nocorrect noglob builtin command gh pr merge 7')"
+check_eq "#4526 a quoted modifier, read with its quotes off" "gh|pr|merge|7" "$(reading '"noglob" gh pr merge 7')"
+check_eq "#4526 an escaped modifier" "gh|pr|merge|7" "$(reading '\noglob gh pr merge 7')"
+check_eq "#4526 a modifier, then a runner with a setting" "$G|commit||-m,x" "$(reading "noglob env A=1 $G commit -m x")"
+check_eq "#4526 a setting, then a modifier" "$G|commit||-m,x" "$(reading "A=1 noglob $G commit -m x")"
+check_eq "#4526 a reserved word, then a modifier" "gh|pr|create|" "$(reading 'then noglob gh pr create')"
+check_eq "#4526 a modifier in front of rtk's own subcommand" "rtk|init||-g" "$(reading 'noglob rtk init -g')"
+check_eq "#4526 a redirection between the modifier and the command" "gh|pr|merge|7" "$(reading 'noglob >/dev/null gh pr merge 7')"
+check_eq "#4526 a lookup behind builtin names gh without running a subcommand, as command -v does alone" "gh|||" "$(reading 'builtin command -v gh')"
+check_eq "#4526 control: a modifier in front of another program runs no gh" "" "$(reading 'noglob ls gh pr create')"
+check_eq "#4526 control: a modifier that is an argument is passed over by nothing" "" "$(reading 'echo noglob gh pr create')"
+check_eq "#4526 control: a modifier with nothing behind it runs neither" "" "$(reading 'noglob')"
+# A cd behind a modifier that leaves it running in the shell itself moves the commands after it;
+# zsh runs a cd behind `command` as a program, which moves nothing.
+where(){ printf '%s' "$1" | python3 -B "$SW" commands | tr '\037\036' '|;'; }
+check_eq "#4526 a cd behind builtin moves the commands after it" "|builtin cd /x ;/x| $G push;" "$(where "builtin cd /x && $G push")"
+check_eq "#4526 a cd behind noglob moves the commands after it" "|noglob cd /x ;/x| $G push;" "$(where "noglob cd /x && $G push")"
+check_eq "#4526 a cd behind an assignment and a modifier moves them too, as zsh runs it" "|A=1 noglob cd /x ;/x| $G push;" "$(where "A=1 noglob cd /x && $G push")"
+check_eq "#4526 and does for a caller that has coproc passed over" "|A=1 noglob cd /x ;/x| $G push;" "$(printf '%s' "A=1 noglob cd /x && $G push" | python3 -B "$SW" --coproc=past commands | tr '\037\036' '|;')"
+check_eq "#4526 control: a cd behind command moves none, as before" "|command cd /x ;| $G push;" "$(where "command cd /x && $G push")"
+check_eq "#4526 control: a modifier in front of another program moves none" "|noglob ls /x ;| $G push;" "$(where "noglob ls /x && $G push")"
+# A caller that judges these words itself asks for them as the command's name, in its own call.
+named(){ printf '%s' "$1" | python3 -B "$SW" --modifiers=name tool | tr '\035\037' '|,'; }
+check_eq "#4526 asked for as names, noglob is the command's name" "" "$(named "noglob $G push --force")"
+check_eq "#4526 asked for as names, builtin is the command's name" "" "$(named 'builtin gh pr merge 7')"
+check_eq "#4526 asked for as names, command is still passed over, as it always was" "$G|push||" "$(named "command $G push")"
+check_eq "#4526 asked for as names, a cd behind builtin moves none" "|builtin cd /x ;| $G push;" "$(printf '%s' "builtin cd /x && $G push" | python3 -B "$SW" --modifiers=name commands | tr '\037\036' '|;')"
+printf 'ls' | python3 -B "$SW" --modifiers=name tool >/dev/null; check_eq "#4526 the asking is taken off the arguments, so the mode still answers with exit 0" "0" "$?"
+# A caller that says coproc is passed over has the modifiers passed over whatever else it asks.
+check_eq "#4526 coproc said to be passed over still passes a modifier over" "gh|pr|merge|7" "$(printf 'coproc noglob gh pr merge 7' | python3 -B "$SW" --coproc=past tool | tr '\035\037' '|,')"
+check_eq "#4526 and does with both askings given" "gh|pr|merge|7" "$(printf 'coproc noglob gh pr merge 7' | python3 -B "$SW" --coproc=past --modifiers=name tool | tr '\035\037' '|,')"
+
+# --- zsh's forms that run the command behind them (claude-config#4597) ----------------------------
+# zsh starts the command behind coproc beside the shell, runs the one behind `repeat` and its
+# count, and runs the one behind the head of a short loop or a short test. Read as the command's
+# name, coproc, repeat, for and if each hid the command behind it from every gate but the merge
+# gates. The count is not read, so a command behind `repeat 0` is judged as one that runs.
+check_eq "#4597 coproc in front of git" "$G|push||--force,origin,main" "$(reading "coproc $G push --force origin main")"
+check_eq "#4597 a group behind coproc" "$G|push||--force,}" "$(reading "coproc { $G push --force }")"
+check_eq "#4597 a named coprocess, whose name is no word of the command" "$G|push||--force;,}" "$(reading "coproc P { $G push --force; }")"
+check_eq "#4597 repeat and its count in front of git" "$G|push||--force,origin,main" "$(reading "repeat 1 $G push --force origin main")"
+check_eq "#4597 repeat 0 in front of git, whose count is not read" "$G|push||--force" "$(reading "repeat 0 $G push --force")"
+check_eq "#4597 a count the shell works out" "$G|push||--force" "$(reading "repeat \$n $G push --force")"
+check_eq "#4597 a count written as an arithmetic, blanks and all" "$G|push||--force" "$(reading "repeat \$(( 1 + 1 )) $G push --force")"
+check_eq "#4597 repeat stacked on repeat" "gh|pr|merge|7" "$(reading 'repeat 1 repeat 2 gh pr merge 7')"
+check_eq "#4597 repeat, then a modifier" "$G|push||--force" "$(reading "repeat 1 noglob $G push --force")"
+check_eq "#4597 a quoted repeat, read with its quotes off" "gh|pr|merge|7" "$(reading '"repeat" 1 gh pr merge 7')"
+check_eq "#4597 the head of a short for" "$G|push||--force" "$(reading "for x (1) $G push --force")"
+check_eq "#4597 the head of a short for written with arithmetic" "gh|pr|merge|7" "$(reading 'for ((i=0;i<1;i++)) gh pr merge 7')"
+check_eq "#4597 a short test in front of the command it guards" "gh|pr|merge|7" "$(reading 'if [[ -n x ]] gh pr merge 7')"
+check_eq "#4597 an arithmetic test in front of the command it guards" "gh|pr|merge|7" "$(reading 'if (( 1 )) gh pr merge 7')"
+check_eq "#4597 coproc, then a runner with a setting" "$G|commit||-m,x" "$(reading "coproc env A=1 $G commit -m x")"
+check_eq "#4597 a setting, then repeat" "$G|commit||-m,x" "$(reading "A=1 repeat 1 $G commit -m x")"
+check_eq "#4597 a reserved word, then repeat" "gh|pr|create|" "$(reading 'then repeat 1 gh pr create')"
+check_eq "#4597 coproc in front of rtk's own subcommand" "rtk|init||-g" "$(reading 'coproc rtk init -g')"
+check_eq "#4597 control: coproc in front of another program runs no gh" "" "$(reading 'coproc ls gh pr create')"
+check_eq "#4597 control: repeat in front of another program runs no gh" "" "$(reading 'repeat 3 echo gh pr create')"
+check_eq "#4597 control: a short for in front of another program runs no gh" "" "$(reading 'for x (1) echo gh pr create')"
+check_eq "#4597 control: repeat as an argument is passed over by nothing" "" "$(reading 'echo repeat 3 gh pr create')"
+check_eq "#4597 control: coproc as an argument is passed over by nothing" "" "$(reading 'echo coproc gh pr create')"
+check_eq "#4597 control: repeat and its count with nothing behind them run neither" "" "$(reading 'repeat 3')"
+check_eq "#4597 control: coproc with nothing behind it runs neither" "" "$(reading 'coproc')"
+# The braces of a group are read as zsh reads them, so the command inside is one of its own.
+check_eq "#4597 a group in braces behind repeat is a command of its own" "|repeat 2 ;|{ $G push --force ;|};" "$(where "repeat 2 { $G push --force }")"
+check_eq "#4597 a group in braces behind a short for is a command of its own" "|for x (1 2) ;|{ $G push --force ;|};" "$(where "for x (1 2) { $G push --force }")"
+# A cd behind repeat or a short loop's head runs in the shell itself and moves the commands after
+# it; a cd behind coproc runs in a shell of its own and moves none.
+check_eq "#4597 a cd behind repeat moves the commands after it" "|repeat 1 cd /x ;/x| $G push;" "$(where "repeat 1 cd /x && $G push")"
+check_eq "#4597 a cd behind coproc moves none" "|coproc cd /x ;| $G push;" "$(where "coproc cd /x && $G push")"
+# zsh reads no option of repeat's, so a count that starts with a minus is the count.
+check_eq "#4597 a count that starts with a minus is the count" "$G|push||--force,origin,main" "$(reading "repeat -1+2 $G push --force origin main")"
+check_eq "#4597 a count that starts with two minuses is the count" "gh|pr|merge|7" "$(reading 'repeat --n gh pr merge 7')"
+check_eq "#4597 a cd behind repeat and such a count moves the commands after it" "|repeat -1+2 cd /x ;/x| $G push;" "$(where "repeat -1+2 cd /x && $G push")"
+# A brace standing as a word behind a command's name is that command's word to bash, and a { there
+# is to zsh as well, so where the reading starts a command at such a brace the command as it was
+# typed is a record too, after the others.
+texts(){ printf '%s' "$1" | python3 -B "$SW" "${2:-read}" ${2:+read} | python3 -c '
+import sys
+print("|".join(rec.split("\x1c")[1].strip() for rec in sys.stdin.read().split("\x1e") if rec), end="")'; }
+check_eq "#4597 a { behind a command's name in a group: the command as typed is a record too" "{ $G commit -m|{ -x|}|{ $G commit -m { -x" "$(texts "{ $G commit -m { -x; }")"
+check_eq "#4597 a } behind a command's name in a group: the command as typed is a record too" "{ $G commit -m|} -x|}|{ $G commit -m } -x" "$(texts "{ $G commit -m } -x; }")"
+check_eq "#4597 and so it is in a string a shell is handed" "bash -c '{ $G commit -m } -x; }'|{ $G commit -m|} -x|}|{ $G commit -m } -x" "$(texts "bash -c '{ $G commit -m } -x; }'")"
+check_eq "#4597 a group zsh ends in the middle of a line is still cut there" "{ true|} always|{ gh pr merge 7|}|{ true } always { gh pr merge 7 }" "$(texts '{ true } always { gh pr merge 7 }')"
+check_eq "#4597 control: a group whose braces stand where a command starts adds no record" "{ echo a|}" "$(texts '{ echo a; }')"
+check_eq "#4597 control: a group behind a short test adds no record" "if [[ -n x ]]|{ echo a|}" "$(texts 'if [[ -n x ]] { echo a; }')"
+# The command as typed is read for what the line hands it, as the commands it was cut into are.
+# A { behind a command's own name is that command's word in bash and in zsh, so a here string or
+# heredoc behind it is the shell's own input and the line is read in full. Behind a }, zsh ends
+# the group, so what the shell in it is handed is not told by its own words.
+read_exit(){ printf '%s' "$1" | python3 -B "$SW" read >/dev/null 2>&1; echo $?; }
+check_eq "#4597 a shell with a { among its words is read for the here string behind it" "{ bash -s|{ <<< 'echo hi'|}|{ bash -s { <<< 'echo hi'|echo hi" "$(texts "{ bash -s { <<< 'echo hi'; }")"
+check_eq "#4597 and that line is read in full" "0" "$(read_exit "{ bash -s { <<< 'echo hi'; }")"
+check_eq "#4597 so is one with a heredoc behind the {" "0" "$(read_exit "$(printf '{ bash -s { <<EOF\necho hi\nEOF\n}')")"
+check_eq "#4597 a shell with a } among its words is read for the here string behind it too" "{ bash -s|} <<< 'echo hi'|}|{ bash -s } <<< 'echo hi'|echo hi" "$(texts "{ bash -s } <<< 'echo hi'; }")"
+check_eq "#4597 control: behind a }, where zsh ends the group, the line is not read in full" "3" "$(read_exit "{ bash -s } <<< 'echo hi'; }")"
+check_eq "#4597 control: a shell in a group with no input of its own is still not read in full" "3" "$(read_exit '{ bash -s { x; }')"
+check_eq "#4597 control: nor is a shell in a group zsh opens behind a test" "3" "$(read_exit "if [[ -n x ]] { bash -s <<< 'echo a' } else { bash -s }")"
+check_eq "#4597 control: nor one in a group zsh opens behind a loop's own command" "3" "$(read_exit '{ while true { bash -s; break } }')"
+check_eq "#4597 a file named behind the { is that shell's input, so a pipe into it is not all it is handed" "3" "$(read_exit "echo 'echo ok' | { bash -s { < /nonexistent/x; }")"
+check_eq "#4597 control: a second shell of the group with no input is still not read in full" "3" "$(read_exit "{ bash -s { <<< 'echo a'; bash -s; }")"
+check_eq "#4597 control: asked for as names, a brace cuts nothing and adds no record" "{ $G commit -m { -x|}" "$(texts "{ $G commit -m { -x; }" --modifiers=name)"
+# A caller that judges these words itself is answered with them as the command's name, by the
+# asking it already makes for the modifiers.
+check_eq "#4597 asked for as names, coproc is the command's name" "" "$(named "coproc $G push --force")"
+check_eq "#4597 asked for as names, repeat is the command's name" "" "$(named "repeat 1 $G push --force")"
+check_eq "#4597 asked for as names, a short for's head is the command's name" "" "$(named "for x (1) $G push --force")"
+check_eq "#4597 asked for as names, the braces of a group open no command" "|repeat 2 { $G push --force };" "$(printf '%s' "repeat 2 { $G push --force }" | python3 -B "$SW" --modifiers=name commands | tr '\037\036' '|;')"
+check_eq "#4597 coproc alone asked for as a name leaves the modifiers passed over" "$G|push||--force" "$(printf '%s' "noglob $G push --force" | python3 -B "$SW" --coproc=name tool | tr '\035\037' '|,')"
+check_eq "#4597 and reads coproc as the name" "" "$(printf '%s' "coproc $G push --force" | python3 -B "$SW" --coproc=name tool | tr '\035\037' '|,')"
+# A brace behind a setting, outside the test of a loop or an if, starts no command. bash and dash
+# read a program named `{gh` there and hand it the setting, and zsh gives a parse error right
+# behind typed settings (measured with bash 3.2.57, zsh 5.9 and dash), so
+# the setting stays on the record of the command it was typed in front of. Cut at the brace, the
+# setting was a command of its own that reached no program, and a gate that judges a command by
+# its settings passed the line.
+kept(){ # kept <command>: each record as <its settings>><its text>
+  printf '%s' "$1" | python3 -B "$SW" read | python3 -c '
+import sys
+recs = [r.split("\x1c") for r in sys.stdin.read().split("\x1e") if r.strip("\n")]
+print(" ; ".join(",".join(f[6].split("\n")) + ">" + f[1].strip() for f in recs), end="")'
+}
+check_eq "#4597 a setting in front of a { glued to its command stays on that command" "A=1>A=1 {gh pr merge 7" "$(kept 'A=1 {gh pr merge 7')"
+check_eq "#4597 so it does where the brace is closed" "A=1>A=1 {gh pr merge 7}" "$(kept 'A=1 {gh pr merge 7}')"
+check_eq "#4597 and where the brace stands alone: the } behind it starts a command, and the command as typed is a record too" "A=1>A=1 { gh pr merge 7 ; >} ; >$G push ; A=1>A=1 { gh pr merge 7 }" "$(kept "A=1 { gh pr merge 7 } && $G push")"
+check_eq "#4597 and where a ; ends the command inside the braces" "A=1>A=1 { gh pr merge 7 ; >}" "$(kept 'A=1 { gh pr merge 7; }')"
+check_eq "#4597 two settings, one with a blank in its value, both stay" "A=x y,B=2>A=\"x y\" B=2 {gh pr merge 7}" "$(kept 'A="x y" B=2 {gh pr merge 7}')"
+check_eq "#4597 a setting a runner gives stays" "A=1>env A=1 {gh pr merge 7}" "$(kept 'env A=1 {gh pr merge 7}')"
+check_eq "#4597 a setting in front of a runner stays" "A=1>A=1 env {gh pr merge 7}" "$(kept 'A=1 env {gh pr merge 7}')"
+check_eq "#4597 a setting in front of a modifier stays" "A=1>A=1 noglob {gh pr merge 7}" "$(kept 'A=1 noglob {gh pr merge 7}')"
+check_eq "#4597 a setting in front of repeat and its count stays" "A=1>A=1 repeat 2 {gh pr merge 7}" "$(kept 'A=1 repeat 2 {gh pr merge 7}')"
+check_eq "#4597 a setting behind a reserved word stays" "A=1>then A=1 {gh pr merge 7}" "$(kept 'then A=1 {gh pr merge 7}')"
+check_eq "#4597 a setting in a group stays, and the group still ends at its own }" "A=1>{ A=1 {gh pr merge 7} ; >}" "$(kept '{ A=1 {gh pr merge 7}; }')"
+check_eq "#4597 a setting in front of the braces bash expands into a program and its word stays, in a string bash runs, on the command as typed and on the one the braces make (#5128)" "HUSKY=0>HUSKY=0 {$G,commit} -m x ; HUSKY=0>HUSKY=0 $G commit -m x" "$(kept "bash -c 'HUSKY=0 {$G,commit} -m x'" | sed 's/^[^;]* ; //')"
+check_eq "#4597 control: a brace behind repeat and its count still starts a command" ">repeat 2 ; >{gh pr merge 7}" "$(kept 'repeat 2 {gh pr merge 7}')"
+check_eq "#4597 control: so does one behind a short test" ">if [[ -n x ]] ; >{gh pr merge 7}" "$(kept 'if [[ -n x ]] {gh pr merge 7}')"
+check_eq "#4597 control: and one behind a runner that gives no setting" ">env ; >{gh pr merge 7}" "$(kept 'env {gh pr merge 7}')"
+check_eq "#4597 control: a setting that ends at a ; is a command of its own, as it was" "A=1>A=1 ; >{gh pr merge 7}" "$(kept 'A=1; {gh pr merge 7}')"
+check_eq "#4597 control: asked for as names, the setting was always on that record" "A=1>A=1 {gh pr merge 7}" "$(printf '%s' 'A=1 {gh pr merge 7}' | python3 -B "$SW" --modifiers=name read | python3 -c '
+import sys
+f = sys.stdin.read().split("\x1e")[0].split("\x1c")
+print(f[6] + ">" + f[1].strip(), end="")')"
+
+# --- a brace behind a setting where zsh opens a body, and the braces after one (claude-config#4597)
+# Behind a setting that is, or ends, the test of a while, an until or an if, zsh opens the body at
+# the brace and runs the commands in it (measured with zsh 5.9: each of these lines ran its
+# merge). Which command of a line is such a test is not followed, so wherever one of those words
+# stands before the brace it starts a command as zsh has it, and the command as typed is a record
+# too, which keeps the setting on the program bash names for the brace.
+tools(){ # tools <command>: what each record that runs gh or git runs, as the tool mode writes it
+  printf '%s' "$1" | python3 -B "$SW" read | python3 -c '
+import sys
+recs = [r.split("\x1c") for r in sys.stdin.read().split("\x1e") if r.strip("\n")]
+print(" ; ".join(f[7].replace("\x1d", "|").replace("\x1f", ",") for f in recs if len(f) > 7 and f[7]), end="")'
+}
+while IFS= read -r line; do
+  check_eq "#4597 the merge in a body zsh opens behind a setting is a command of its own: $line" "gh|pr|merge|7" "$(tools "$line")"
+done <<'BODIES'
+while A=1 { { true } always { gh pr merge 7 } ; break }
+while A=1 { if [[ -n "" ]] { true } else { gh pr merge 7 } ; break }
+if A=1 { { true } always { gh pr merge 7 } } else { true }
+if A=$(false) { true } else { gh pr merge 7 }
+until A=$(false) { { true } always { gh pr merge 7 } ; break }
+while true; A=1 { { true } always { gh pr merge 7 } ; break }
+while true && A=1 { { true } always { gh pr merge 7 } ; break }
+if true; A=$(false) { true } else { gh pr merge 7 }
+BODIES
+check_eq "#4597 so is a force push in such a body" "$G|push||--force,origin,main" "$(tools "while A=1 { { true } always { $G push --force origin main } ; break }")"
+check_eq "#4597 the command as typed is a record there too, the setting on it" "A=1>while A=1 ; >{ gh pr merge 7 ; >break ; >} ; A=1>while A=1 { gh pr merge 7 ; >break }" "$(kept 'while A=1 { gh pr merge 7; break }')"
+line="while HUSKY=0 {$G,commit} -m x; do break; done"
+check_eq "#4597 so a setting in front of the braces bash expands in a loop's test stays on the command as typed, and on the one the braces make (#5128)" "HUSKY=0>while HUSKY=0 ; >{$G,commit} -m x ; HUSKY=0>while HUSKY=0 $G commit -m x ; >do break ; >done ; HUSKY=0>while HUSKY=0 {$G,commit} -m x" "$(kept "$line")"
+# Behind a brace that stands behind a setting, a later brace standing as a word starts a command,
+# as inside any group: no shell runs such a line, and the gates go on seeing every command of it.
+while IFS= read -r line; do
+  check_eq "#4597 a merge behind a later brace of a command with a brace behind its setting is a command of its own: $line" "gh|pr|merge|7" "$(tools "$line")"
+done <<'LATER'
+GH_REPO=acme/widget { true } always { gh pr merge 7 }
+A=1 { true } always { gh pr merge 7 }
+A=1 { true } { gh pr merge 7 }
+GH_REPO=acme/widget {} { gh pr merge 7 }
+LATER
+# So does a ( right behind such a brace, which opens a subshell as it does at the start of any
+# group.
+while IFS= read -r line; do
+  check_eq "#4597 a merge in a ( right behind a brace that stands behind a setting is a command of its own: $line" "gh|pr|merge|7" "$(tools "$line")"
+done <<'PARENS'
+GH_REPO=acme/widget { ( gh pr merge 7 ) }
+A=1 noglob { ( gh pr merge 7 ) }
+{ GH_REPO=acme/widget { ! ( gh pr merge 7 ) }; }
+PARENS
+check_eq "#4597 so is one glued to the brace, where the command as typed names the merge too" "gh|pr|merge|7 ; gh|pr|merge|7)}" "$(tools 'env A=1 {(gh pr merge 7)}')"
+check_eq "#4597 and the settings stay on the command as typed" "GH_REPO=acme/widget>GH_REPO=acme/widget { ; >gh pr merge 7 ; >} ; GH_REPO=acme/widget>GH_REPO=acme/widget { ( gh pr merge 7 ) }" "$(kept 'GH_REPO=acme/widget { ( gh pr merge 7 ) }')"
+check_eq "#4597 control: a ( behind a word of such a group opens no subshell" "" "$(tools 'A=1 { echo ( gh pr merge 7 ) }')"
+check_eq "#4597 so is one glued inside the later braces, whose closing brace stays on its last word" "gh|pr|merge|7}" "$(tools 'GH_REPO=acme/widget { } {gh pr merge 7}')"
+# --- no setting leaves its command, over a table of lines (claude-config#4597) --------------------
+# The reading every gate is answered with cuts a line in more places than the reading that takes
+# coproc, repeat, the modifiers and the short forms as names, which cuts at no brace. A cut may
+# add a command, and must never take a setting off the command it was typed in front of: a gate
+# that judges a command by its settings (HUSKY=0, GIT_DIR, GH_REPO) then judges it without them.
+# So for every line the parts below make, each setting the names reading gives a record that
+# holds the program as typed must be on a record that holds it in the default reading too. Both
+# readings are made in one python, the reader loaded twice, so the whole table takes seconds.
+# The rows above hold single lines by their exact records; this holds the class.
+cat > "$WORK/settings-stay.py" <<'PY'
+import importlib.util
+import sys
+
+SW = sys.argv[1]
+
+
+def load(name, **marks):
+    spec = importlib.util.spec_from_file_location(name, SW)
+    mod = importlib.util.module_from_spec(spec)
+    for k, v in marks.items():
+        setattr(mod, k, v)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+NAMES = load("shell_words_as_names", MODIFIERS_NAME=True)
+DEFAULT = load("shell_words_default")
+
+SETTINGS = ("HUSKY=0", "GIT_DIR=/tmp/elsewhere/.git", 'GH_REPO=acme/widget NOTE="a b"')
+# What stands in front of the command: the settings, alone and with each word a shell or the
+# reader passes over to reach the command's name. @S@ is the settings, @C@ the command.
+FRONTS = (
+    "@S@ @C@", "env @S@ @C@", "@S@ env @C@", "@S@ env -u X @C@", "env -u X @S@ @C@", "sudo -u dan @S@ @C@",
+    "@S@ sudo @C@", "@S@ nice @C@", "@S@ nohup @C@", "@S@ rtk @C@", "@S@ timeout 30 @C@", "@S@ xargs @C@",
+    "@S@ exec @C@", "@S@ command @C@", "@S@ builtin @C@", "@S@ noglob @C@", "@S@ nocorrect @C@", "@S@ time @C@",
+    "time @S@ @C@", "then @S@ @C@", "! @S@ @C@", "@S@ 2>/dev/null @C@", "@S@ repeat 2 @C@", "@S@ coproc @C@",
+    # The settings as the test of a loop or an if, or as the last command of one, where zsh
+    # opens a body at a brace behind them.
+    "while @S@ @C@", "until @S@ @C@", "if @S@ @C@", "while true; @S@ @C@", "while true && @S@ @C@",
+    "if true; @S@ @C@",
+)
+PROGRAMS = ("gh pr merge 7", "git commit -m x", "git push --force origin main", "psql -f ./wipe.sql",
+            "./scripts/release.sh --now")
+# How the command is typed: the form, and the word of it that is the program as typed there.
+# @P@ is the whole command, @N@ its program, @W@ its first word and @R@ the words after that.
+FORMS = (
+    ("@P@", "@N@"), ("{@P@}", "{@N@"), ("{@P@", "{@N@"), ("{ @P@ }", "@N@"), ("{ @P@; }", "@N@"),
+    ("{@N@,@W@} @R@", "{@N@,@W@}"),
+)
+# Where the line stands: alone, behind another command, in a string a shell runs, in a group.
+PLACES = ("@L@", "true && @L@", "bash -c '@L@'", "{ @L@; }")
+
+
+def records(mod, line):
+    """(text, settings) for each record of the read mode's answer."""
+    out = []
+    for rec in mod.read(line)[0].split("\x1e"):
+        f = rec.split("\x1c")
+        if len(f) > 6:
+            out.append((f[1], f[6].split("\n") if f[6] else []))
+    return out
+
+
+def left(as_names, as_default, key):
+    """(asked, left): each setting the names reading gives a record that holds the word `key`,
+    and those of them that no record of the default reading that holds `key` carries."""
+    asked, gone = [], []
+    for text, settings in as_names:
+        if key not in text.split():
+            continue
+        for s in settings:
+            asked.append(s)
+            if not any(key in t.split() and s in ss for t, ss in as_default):
+                gone.append(s)
+    return asked, gone
+
+
+rows = asked_all = left_all = unasked = 0
+for settings in SETTINGS:
+    for front in FRONTS:
+        for program in PROGRAMS:
+            name, word, rest = (program.split(None, 2) + [""])[:3]
+            for form, key in FORMS:
+                for was, now in (("@P@", program), ("@N@", name), ("@W@", word), ("@R@", rest)):
+                    form, key = form.replace(was, now), key.replace(was, now)
+                for place in PLACES:
+                    line = place.replace("@L@", front.replace("@S@", settings).replace("@C@", form))
+                    rows += 1
+                    try:
+                        asked, gone = left(records(NAMES, line), records(DEFAULT, line), key)
+                    except Exception as e:
+                        left_all += 1
+                        print("RAISED: %s: %r" % (line, e))
+                        continue
+                    asked_all += len(asked)
+                    if not asked:
+                        # A row that asks nothing holds nothing, and reads as a row that passed.
+                        unasked += 1
+                        print("UNASKED: %s: read with these words as names, no record that holds %s has a "
+                              "setting" % (line, key))
+                    for s in gone:
+                        left_all += 1
+                        print("LEFT: %s: read with these words as names, %s is on the command that holds %s; "
+                              "read as every gate is answered, no record that holds %s carries it" % (line, s, key, key))
+# No command leaves the records either. Behind the settings stands a body zsh opens there, or
+# braces no shell reads as groups, and the program is typed behind a later brace of it. Every
+# gate asks for a command by its name, so the program must be the name of a record of its own:
+# read as one command named for the first brace, it is on none.
+TESTS = ("while @S@", "until @S@", "if @S@", "while true; @S@", "while true && @S@", "if true; @S@", "@S@")
+BODIES = ("{ { true } always { @P@ } ; break }", '{ if [[ -n "" ]] { true } else { @P@ } ; break }',
+          "{ true } else { @P@ }", "{ true } always { @P@ }", "{ true } { @P@ }", "{} { @P@ }", "{ } {@P@}",
+          "{ @P@; break }")
+
+
+def named(mod, line, program):
+    """True when a record of the line is the program's own: from its name on (field 5), a {
+    glued to the name and a } glued to a word taken off, it opens on the program's first two
+    words."""
+    want = program.split()[:2]
+    for rec in mod.read(line)[0].split("\x1e"):
+        f = rec.split("\x1c")
+        if len(f) > 5 and [w.rstrip("}") for w in f[5].lstrip("{").split()[:2]] == want:
+            return True
+    return False
+
+
+body_rows = lost = 0
+for settings in SETTINGS:
+    for test in TESTS:
+        for body in BODIES:
+            for program in PROGRAMS:
+                for place in PLACES:
+                    line = place.replace("@L@", test.replace("@S@", settings) + " " + body.replace("@P@", program))
+                    body_rows += 1
+                    try:
+                        found = named(DEFAULT, line, program)
+                    except Exception as e:
+                        found = False
+                        print("RAISED: %s: %r" % (line, e))
+                    if not found:
+                        lost += 1
+                        print("LOST: %s: no record is named for %s" % (line, " ".join(program.split()[:2])))
+# Seen to tell: a brace handed to a command as a word opens nothing, so the words behind it name no record.
+body_control = "silent" if named(DEFAULT, "echo { gh pr merge 7 }", "gh pr merge 7") else "told"
+# The check is seen to tell: a setting that ends at a ; is on no record of the command behind it,
+# so that line's default reading, held against the names reading of the line with no ;, is told.
+control = left(records(NAMES, "HUSKY=0 {git commit -m x}"), records(DEFAULT, "HUSKY=0; {git commit -m x}"), "{git")
+print("rows=%d asked=%d unasked=%d left=%d control=%s bodies=%d lost=%d named=%s" % (
+    rows, asked_all, unasked, left_all, "told" if control == (["HUSKY=0"], ["HUSKY=0"]) else "silent",
+    body_rows, lost, body_control))
+PY
+stay="$(python3 -B "$WORK/settings-stay.py" "$SW" 2>&1)"
+# Each row that failed, by name: the first twenty, and how many more there are.
+printf '%s\n' "$stay" | awk '/^(LEFT|UNASKED|RAISED|LOST): / && ++shown <= 20'
+stay_more="$(printf '%s\n' "$stay" | grep -cE '^(LEFT|UNASKED|RAISED|LOST): ')"
+[ "$stay_more" -le 20 ] || echo "... and $((stay_more - 20)) more"
+stay_count(){ printf '%s\n' "$stay" | tail -1 | tr ' ' '\n' | grep "^$1=" || echo "$1 was not counted: $(printf '%s\n' "$stay" | tail -1)"; }
+check_eq "#4597 over the table, every setting in front of a command read as names is on a record that holds that command" "left=0" "$(stay_count left)"
+check_eq "#4597 and every line of the table asked about a setting" "unasked=0" "$(stay_count unasked)"
+check_eq "#4597 and the table is the lines its parts make" "rows=10800" "$(stay_count rows)"
+check_eq "#4597 control: the check tells of a setting that left its command" "control=told" "$(stay_count control)"
+check_eq "#4597 over the bodies, every program typed behind a later brace is the name of a record of its own" "lost=0" "$(stay_count lost)"
+check_eq "#4597 and the bodies are the lines their parts make" "bodies=3360" "$(stay_count bodies)"
+check_eq "#4597 control: the check tells of a program that is no record's name" "named=told" "$(stay_count named)"
 # --- rtk's own subcommand, where rtk runs no other program (claude-config#1468) -------------------
 # rtk is read as a runner in front of gh and git (`rtk git push` is git push), so a command whose
 # rtk runs a subcommand of its own, `rtk init`, used to read as a command named init. The reading
@@ -94,6 +525,33 @@ check_eq "git -C names its directory" "/tmp/x" "$(gitdir "$G -C /tmp/x push")"
 check_eq "and does behind env and sudo" "/tmp/x" "$(gitdir "env A=1 sudo $G -C /tmp/x push")"
 check_eq "two -C compose as git composes them" "/tmp/x/y" "$(gitdir "$G -C /tmp/x -C y push")"
 check_eq "a -c value is not a directory" "" "$(gitdir "$G -c core.x=y push")"
+
+# --- the settings a command gives its program come from the same reading (claude-config#3947) ----
+# The payload write gate reads GIT_DIR and GIT_WORK_TREE from the settings written before git.
+# Which words those are is asked of command_settings, the reading that finds the program for every
+# gate: found in the gate by looking for a word named git, a setting whose folder is itself called
+# git was taken for the program.
+settings(){ # settings <command>: the settings of the command's words, as a caller's own split gives them
+  python3 -B -c '
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("sw", sys.argv[1])
+sw = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(sw)
+print(",".join(sw.command_settings(sys.argv[2].split())))' "$SW" "$1" 2>&1 | tail -1
+}
+check_eq "#3947 a setting written before the program is the command's" "GIT_DIR=/a/.git" "$(settings "GIT_DIR=/a/.git $G checkout -- payload")"
+check_eq "#3947 a setting whose folder is called git is a setting, never the program" "GIT_WORK_TREE=/srv/repo/git" "$(settings "GIT_WORK_TREE=/srv/repo/git $G checkout -- payload")"
+check_eq "#3947 and so it is before a program named by its path" "GIT_WORK_TREE=/srv/repo/git" "$(settings "GIT_WORK_TREE=/srv/repo/git /usr/bin/$G checkout -- payload")"
+check_eq "#3947 the settings env gives are the command's, after its own options" "GIT_DIR=/a/git,GIT_WORK_TREE=/b" "$(settings "env -u X GIT_DIR=/a/git GIT_WORK_TREE=/b $G checkout -- payload")"
+check_eq "#3947 one written first and one sudo gives, in the order written" "A=1,GIT_WORK_TREE=/b/git" "$(settings "A=1 sudo -u dan GIT_WORK_TREE=/b/git $G restore payload")"
+check_eq "#3947 past a reserved word and a redirection" "GIT_DIR=/a" "$(settings "then GIT_DIR=/a 2>/dev/null rtk $G checkout -- p")"
+check_eq "#3947 an opener glued to the first setting is the crude cut's" "GIT_DIR=/a" "$(settings "(GIT_DIR=/a $G checkout -- p")"
+check_eq "#3947 a value only the shell knows is kept as it was written" 'GIT_WORK_TREE=$D/git' "$(settings "GIT_WORK_TREE=\$D/git $G checkout -- p")"
+check_eq "#3947 a value a caller's split left in its quotes keeps them" 'GIT_WORK_TREE="$D"' "$(settings "GIT_WORK_TREE=\"\$D\" $G checkout -- p")"
+check_eq "#3947 control: a runner's option value that looks like a setting is none" "" "$(settings "sudo -p GIT_DIR=/x $G checkout -- p")"
+check_eq "#3947 control: a word after the program that looks like a setting is none" "" "$(settings "$G checkout -- GIT_DIR=/x")"
+check_eq "#3947 control: a command with no setting has none" "" "$(settings "$G -C /tmp/x checkout -- p")"
+check_eq "#3947 control: no words, no settings" "" "$(settings "")"
 
 # --- ps_runs_gh and ps_runs_git, the bash entry -------------------------------------------------
 asks(){ # asks <predicate words...> -- <command> : prints yes or no
@@ -228,9 +686,11 @@ check_eq "#1478 eval of a variable" "-!eval ; -" "$(records 'eval "$CMD"')"
 check_eq "#1478 eval of a substitution" "- ; -!eval ; - ; -" "$(records 'eval "$(ssh-agent -s)"')"
 check_eq "#1478 eval that changes directory for the commands after it" "-!eval ; - ; $G|push|" "$(records "eval 'cd /tmp' && $G push")"
 check_eq "#1478 a string holding a quote that never closes" "-!bash -c ; $G|push|" "$(records "bash -c \"$G push 'x\"")"
-check_eq "#1478 a shell fed a here string" "-!bash" "$(records "bash <<< '$G push'")"
-check_eq "#1478 a shell fed by a pipe" "- ; -!sh" "$(records "echo '$G push' | sh")"
-check_eq "#1478 a shell fed a heredoc" "-!bash" "$(records "$(printf 'bash <<EOF\n%s push\nEOF' "$G")")"
+# A shell fed its commands runs them, so they are read as its commands, the shell keeping the reason
+# it is not read by its own words (claude-config#4507).
+check_eq "#1478 a shell fed a here string" "-!bash ; $G|push|" "$(records "bash <<< '$G push'")"
+check_eq "#1478 a shell fed by a pipe" "- ; -!sh ; $G|push|" "$(records "echo '$G push' | sh")"
+check_eq "#1478 a shell fed a heredoc" "-!bash ; $G|push|" "$(records "$(printf 'bash <<EOF\n%s push\nEOF' "$G")")"
 check_eq "#1478 wrapped more than five deep" "- ; - ; - ; - ; - ; -!eval" "$(records "eval eval eval eval eval eval $G push")"
 check_eq "#1478 five deep is still read" "- ; - ; - ; - ; - ; $G|push|" "$(records "eval eval eval eval eval $G push")"
 
@@ -254,6 +714,240 @@ u="$(unread 'X=1; bash -c "$CMD"')"
 check_eq "#1478 ps_unreadable names the wrapper" "bash -c" "${u%%|*}"
 case "$u" in *"variable"*) ok ;; *) bad "#1478 and says why it cannot be read: $u" ;; esac
 check_eq "#1478 ps_unreadable: nothing unreadable in a plain wrapper" "none" "$(unread "bash -c '$G push'")"
+
+# --- a brace expansion in a program's name (claude-config#5128) -----------------------------------
+# bash expands the braces in a command's own name before it runs anything, so `{gh,pr} merge 7`
+# runs gh with pr, merge and 7, and zsh does the same behind a runner or a modifier (measured with
+# bash 3.2.57 and zsh 5.9). The command as typed stays a record, and the command bash makes of it
+# is a record right after it, settings and runners and all. Where the braces are in a form the
+# reading does not model (a sequence, braces inside braces, a quote, a variable, an empty
+# alternative, a second pair), the command as typed is a record once more, marked as one that
+# cannot be read, and so is one whose expansion changes directory.
+check_eq "#5128 the command bash makes of the braces is a record after the one typed" "{gh,pr} merge 7 --squash|gh pr merge 7 --squash" "$(texts '{gh,pr} merge 7 --squash')"
+check_eq "#5128 and it is read as that program" "- ; gh|pr|merge" "$(records '{gh,pr} merge 7 --squash')"
+c="bash -c '{gh,pr} merge 7 --squash'"
+check_eq "#5128 in a string a shell is handed" "- ; - ; gh|pr|merge" "$(records "$c")"
+check_eq "#5128 three words in the braces" "- ; gh|pr|merge" "$(records '{gh,pr,merge} 7')"
+check_eq "#5128 words in front of and behind the braces are on each word they make" "/opt/x/{gh,pr}.sh 7|/opt/x/gh.sh /opt/x/pr.sh 7" "$(texts '/opt/x/{gh,pr}.sh 7')"
+# The words the reader makes of the braces are the ones a real shell makes. Each name is handed
+# to bash, and to zsh where the Mac has it, as an argument of echo, where both expand braces as
+# they do in a name.
+while IFS= read -r w; do
+  made="$(texts "$w 7")"; made="${made#*|}"
+  for sh in bash zsh; do
+    command -v "$sh" >/dev/null 2>&1 || continue
+    check_eq "#5128 $sh makes the words of $w that the reader does" "$("$sh" -c "echo $w 7")" "$made"
+  done
+done <<'NAMES'
+{gh,pr}
+{gh,pr,merge}
+g{h,x}
+{g,x}h
+a{b,c}d
+/opt/x/{gh,pr}.sh
+{a-b,c.d}
+{a:b,c@d}
+{a%b,c+d}
+{a_b,/c}
+{a..b,c}
+NAMES
+check_eq "#5128 behind a runner" "- ; - ; gh|pr|merge" "$(records 'command {gh,pr} merge 7')"
+c="if true; then {$G,push} --force; fi"
+check_eq "#5128 behind a reserved word" "- ; - ; $G|push| ; -" "$(records "$c")"
+c="repeat 1 noglob {$G,push} --force"
+check_eq "#5128 behind the words zsh reads past" "- ; - ; $G|push|" "$(records "$c")"
+check_eq "#5128 a setting in front stays on the command made of the braces" "GH_REPO=o/x>GH_REPO=o/x command {gh,pr} merge 7 ; GH_REPO=o/x>GH_REPO=o/x command gh pr merge 7" "$(kept 'GH_REPO=o/x command {gh,pr} merge 7')"
+c="env HUSKY=0 {$G,commit} -m x"
+check_eq "#5128 so does one a runner gives" "HUSKY=0>env HUSKY=0 {$G,commit} -m x ; HUSKY=0>env HUSKY=0 $G commit -m x" "$(kept "$c")"
+c="HUSKY=0 {$G,commit} -m x"
+check_eq "#5128 and one typed right in front of the braces" "HUSKY=0>HUSKY=0 {$G,commit} -m x ; HUSKY=0>HUSKY=0 $G commit -m x" "$(kept "$c")"
+c="cd /tmp/a && {$G,push} --force"
+check_eq "#5128 the command made of the braces runs where the one typed does" "- ; -@/tmp/a ; $G|push|@/tmp/a" "$(records "$c")"
+c="{bash,-c} 'gh pr merge 7'"
+check_eq "#5128 a wrapper made of the braces hands its string over" "- ; - ; gh|pr|merge" "$(records "$c")"
+c="{bash,-c} '{gh,pr} merge 7'"
+check_eq "#5128 and a name in braces inside that string is read too" "- ; - ; - ; gh|pr|merge" "$(records "$c")"
+check_eq "#5128 ps_runs_gh sees the merge in the record the braces make" "yes:7 --squash" "$(runs 'gh pr merge 7 --squash' pr merge)"
+c="bash -c '{$G,push} --force origin main'"
+check_eq "#5128 ps_is_git_push sees the push" "yes" "$(asks ps_is_git_push -- "$c")"
+c="command {$G,commit} --no-verify -m x"
+check_eq "#5128 ps_is_git_commit sees the commit" "yes" "$(asks ps_is_git_commit -- "$c")"
+check_eq "#5128 nothing unreadable in braces that are read" "none" "$(unread '{gh,pr} merge 7')"
+# What the reading does not model is a record marked as unreadable, the command as typed.
+while IFS= read -r line; do
+  u="$(unread "$line")"
+  check_eq "#5128 braces the reading does not model are marked: $line" "brace" "${u%%|*}"
+  case "$u" in *"braces the shell expands"*) ok ;; *) bad "#5128 and the mark says why: $line: $u" ;; esac
+done <<'UNMODELED'
+{1..3} pr merge 7
+{g..g}{h..h} pr merge 7
+{{gh,pr},merge} 7
+{$x,pr} merge 7
+$x{,} pr merge 7
+{"gh",pr} merge 7
+{g\h,pr} merge 7
+{gh,'pr merge'} 7
+{gh,} pr merge 7
+{,gh} pr merge 7
+{g,g}{h,h} 7
+{gi,--work-tree=/tmp/roo}t push --force origin main
+{gh,$(echo pr)} merge 7
+{gh,`echo pr`} merge 7
+{gh,pr}$y merge 7
+{gh,~} merge 7
+{gh,*} merge 7
+/usr/bin/{e..e}nv gh pr merge 7
+command {1..3} pr merge 7
+GH_REPO=o/x env {gh,pr}{,} merge 7
+bash -c '{g..g}{h..h} pr merge 7'
+if true; then {a..c} x; fi
+{1,2}{ 7
+x}{a,b} 7
+UNMODELED
+check_eq "#5128 the marked record is the command as typed, after the one that was always there" "{1..3} pr merge 7|{1..3} pr merge 7" "$(texts '{1..3} pr merge 7')"
+check_eq "#5128 a script run by a path holding such braces keeps its own reason on its own record" "-!direct ; -!brace" "$(records './{a..c}.sh x')"
+marks(){ # marks <command>: the wrapper and reason of each record marked as a name in braces, or none
+  printf '%s' "$1" | python3 -B "$SW" read | python3 -c '
+import sys
+m = [f[8].replace("\x1d", "|") for f in (r.split("\x1c") for r in sys.stdin.read().split("\x1e") if r.strip("\n")) if len(f) > 8 and f[8].startswith("brace\x1d")]
+print(" ; ".join(m) or "none", end="")'
+}
+c="{cd,/tmp/a} && $G push"
+u="$(marks "$c")"
+check_eq "#5128 braces that make a cd are marked, since the commands after it run elsewhere" "brace" "${u%%|*}"
+case "$u" in *"changes directory"*) ok ;; *) bad "#5128 and the mark says the directory changes: $u" ;; esac
+# Braces bash expands nothing of add no record and mark nothing.
+while IFS= read -r line; do
+  check_eq "#5128 control: no braces bash expands, so no record is added: $line" "$line" "$(texts "$line")"
+  check_eq "#5128 control: and nothing is marked: $line" "none" "$(marks "$line")"
+done <<'PLAIN'
+'{gh,pr}' merge 7
+"{gh,pr}" merge 7
+\{gh,pr} merge 7
+{gh,pr\} merge 7
+{gh\,pr} merge 7
+{gh} pr merge 7
+{gh,pr merge 7
+{gh..pr merge 7
+gh pr merge 7 --body {a,b}
+echo {1..3}
+${HOME}/bin/tool --flag
+PLAIN
+check_eq "#5128 control: a group's braces are no expansion" "{ gh pr merge 7|}" "$(texts '{ gh pr merge 7; }')"
+check_eq "#5128 control: braces among the arguments add no record" "- ; - ; gh|pr|merge" "$(records 'command {gh,pr} merge 7 --body {a,b}')"
+# The command the braces make is read again for a name in braces of its own, never for the
+# commands of a substitution in it, which the line's own reading expands, so names in braces
+# standing N deep inside one another read in at most N squared records, never doubling with each
+# level: twelve deep, a doubling gives thousands.
+deep='{echo,a}'
+for _ in 1 2 3 4 5 6 7 8 9 10 11; do deep="{echo,a} \$($deep)"; done
+n="$(printf '%s' "$deep" | python3 -B "$SW" read | tr -cd '\036' | wc -c | tr -d ' ')"
+if [ "${n:-0}" -ge 24 ] && [ "$n" -le 144 ]; then ok; else bad "#5128 names in braces twelve deep read in $n records, outside 24 to 144"; fi
+# every_command, the reading the gates written in python take, gives the same records.
+c='{gh,pr} merge 7'; d='{1..3} x'
+check_eq "#5128 every_command gives the command made of the braces, and the mark" "[('', '{gh,pr} merge 7', '', '', 0), ('', 'gh pr merge 7', '', '', 0)] [('{1..3} x', '', False), ('{1..3} x', 'brace', True)]" "$(python3 -B -c '
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("sw", sys.argv[1]); sw = importlib.util.module_from_spec(spec); spec.loader.exec_module(sw)
+print(sw.every_command(sys.argv[2]), [(t, w, y == sw.WHY_BRACE) for _d, t, w, y, _n in sw.every_command(sys.argv[3])])' "$SW" "$c" "$d")"
+# A runner between the line and the name. The braces can make the runner (`{command,-p}`) with a
+# second name in braces behind it; they can stand behind a runner and make its options and the
+# program together (`command {-p,gh}`), where the cut splits the runner off as a command of its
+# own; and they can be the program find -exec, script or watch runs. Each is read as the command
+# bash runs, with the runner in front of it, or marked.
+last_text(){ local t; t="$(texts "$1")"; printf '%s' "${t##*|}"; }
+last_field(){ local r; r="$(records "$1")"; printf '%s' "${r##* ; }"; }
+while IFS= read -r row; do
+  line="${row%% => *}"; want="${row##* => }"
+  check_eq "#5128 the command bash runs is the last record, its runner in front: $line" "$want" "$(last_text "$line")"
+  check_eq "#5128 and it is read as the merge: $line" "gh|pr|merge" "$(last_field "$line")"
+done <<'RUNNERS'
+{command,-p} {gh,pr} merge 7 => command -p gh pr merge 7
+GH_REPO=o/x {command,-p} {gh,pr} merge 7 => GH_REPO=o/x command -p gh pr merge 7
+nice {command,-p} {gh,pr} merge 7 => nice command -p gh pr merge 7
+{sudo,-n} {command,-p} {gh,pr} merge 7 => sudo -n command -p gh pr merge 7
+command {-p,gh} pr merge 7 => command -p gh pr merge 7
+env {-i,gh} pr merge 7 => env -i gh pr merge 7
+sudo {-n,gh} pr merge 7 => sudo -n gh pr merge 7
+time command {-p,gh} pr merge 7 => time command -p gh pr merge 7
+echo 7 | xargs {-n,1,gh} pr merge => xargs -n 1 gh pr merge
+bash -c 'command {-p,gh} pr merge 7' => command -p gh pr merge 7
+find . -maxdepth 0 -exec {gh,pr} merge 7 \; => gh pr merge 7
+find . -maxdepth 0 -exec env {-i,gh} pr merge 7 \; => env -i gh pr merge 7
+script -q /dev/null {gh,pr} merge 7 => gh pr merge 7
+RUNNERS
+check_eq "#5128 a runner in front stays on the command made of the braces" "command gh pr merge 7" "$(last_text 'command {gh,pr} merge 7')"
+check_eq "#5128 a setting in front of a runner the braces make stays on the command they make" "GH_REPO=o/x>GH_REPO=o/x command -p gh pr merge 7" "$(k="$(kept 'GH_REPO=o/x {command,-p} {gh,pr} merge 7')"; printf '%s' "${k##* ; }")"
+c="{command,-p} {$G,push} --force origin main"
+check_eq "#5128 ps_is_git_push sees the push behind a runner the braces make" "yes" "$(asks ps_is_git_push -- "$c")"
+c="nice {-n,5,$G} push --force origin main"
+check_eq "#5128 ps_is_git_push sees the push where the braces make a runner's options and the program" "yes" "$(asks ps_is_git_push -- "$c")"
+c="find . -maxdepth 0 -exec {$G,push} --force origin main \\;"
+check_eq "#5128 ps_is_git_push sees the push find -exec runs behind a name in braces" "yes" "$(asks ps_is_git_push -- "$c")"
+c="cd /tmp/a && command {-p,$G} push --force"
+check_eq "#5128 the command made behind a runner runs where the one typed does" "- ; -@/tmp/a ; -@/tmp/a ; $G|push|@/tmp/a" "$(records "$c")"
+# Behind find -exec and script the words reach the reader already split. Once the name among
+# them is in braces, what it makes can be a runner, so the program is a later word in braces.
+while IFS= read -r row; do
+  line="${row%% => *}"; want="${row##* => }"
+  check_eq "#5128 a second word in braces among the words find -exec or script runs is read: $line" "$want" "$(last_text "$line")"
+  check_eq "#5128 and the command is read as the merge: $line" "gh|pr|merge" "$(last_field "$line")"
+done <<'LATER'
+find . -maxdepth 0 -exec {command,-p} {gh,pr} merge 7 \; => command -p gh pr merge 7
+find . -maxdepth 0 -exec {env,-i} {gh,pr} merge 7 \; => env -i gh pr merge 7
+find . -maxdepth 0 -exec {nohup,nice} {nohup,nice} gh pr merge 7 \; => nohup nice nohup nice gh pr merge 7
+find . -maxdepth 0 -exec {env,nice} {-n,5,gh} pr merge 7 \; => env nice -n 5 gh pr merge 7
+find . -maxdepth 0 -exec {command,-p} command {-p,gh} pr merge 7 \; => command -p command -p gh pr merge 7
+find . -maxdepth 0 -exec {command,-p} command {-p,gh} pr merge 7 \; -print => command -p command -p gh pr merge 7
+find . -maxdepth 0 \( -exec {command,-p} {gh,pr} merge 7 ';' \) => command -p gh pr merge 7
+script -q /dev/null {command,-p} {gh,pr} merge 7 => command -p gh pr merge 7
+script -q /dev/null {env,nice} {-n,5,gh} pr merge 7 => env nice -n 5 gh pr merge 7
+LATER
+c="find . -maxdepth 0 -exec {env,-i} {$G,push} --force origin main \\;"
+check_eq "#5128 ps_is_git_push sees the push behind two words in braces that find -exec runs" "yes" "$(asks ps_is_git_push -- "$c")"
+c="find . -maxdepth 0 -exec {nohup,nice} {nohup,nice} $G push --force origin main \\;"
+check_eq "#5128 ps_is_git_push sees the push typed plain behind two runners in braces that find -exec runs" "yes" "$(asks ps_is_git_push -- "$c")"
+c="script -q /dev/null {nice,-n,5} {$G,push} --force origin main"
+check_eq "#5128 ps_is_git_push sees the push behind two words in braces that script runs" "yes" "$(asks ps_is_git_push -- "$c")"
+check_eq "#5128 control: the braces find fills in stay a word behind a name in braces" "find . -maxdepth 0 -exec {ls,-la} {} \\;|{ls,-la} '{}'|ls -la '{}'" "$(texts 'find . -maxdepth 0 -exec {ls,-la} {} \;')"
+# A name in braces the reading does not model is marked wherever it stands behind such a runner.
+while IFS= read -r line; do
+  u="$(marks "$line")"
+  check_eq "#5128 braces the reading does not model behind a runner are marked: $line" "brace" "${u%%|*}"
+done <<'UNMODELED'
+{command,-p} {g..g}{h..h} pr merge 7
+{exec,-c} {a..c} x
+nice {command,-p} {gh,} pr merge 7
+find . -maxdepth 0 -exec {a..c} x \;
+find . -maxdepth 0 -exec env {-i,g{h,x}} pr merge 7 \;
+script -q /dev/null {a..c} x
+find . -maxdepth 0 -exec {env,-i} {g..g}{h..h} pr merge 7 \;
+script -q /dev/null {command,-p} {a..c} x
+UNMODELED
+# The braces find hands a program, and braces among a command's arguments, are no name in braces.
+while IFS= read -r row; do
+  line="${row%% => *}"; want="${row##* => }"
+  check_eq "#5128 control: no record is added behind a runner or find -exec: $line" "$want" "$(texts "$line")"
+  check_eq "#5128 control: and nothing is marked: $line" "none" "$(marks "$line")"
+done <<'PLAIN'
+find . -maxdepth 0 -exec gh pr merge 7 \; => find . -maxdepth 0 -exec gh pr merge 7 \;|gh pr merge 7
+find . -name x -exec echo {} + => find . -name x -exec echo {} +|echo '{}'
+find . -name '*.{js,ts}' -exec ls {} + => find . -name '*.{js,ts}' -exec ls {} +|ls '{}'
+find . -type f -exec sh -c 'echo {a,b}' \; => find . -type f -exec sh -c 'echo {a,b}' \;|sh -c 'echo {a,b}'|echo {a,b}
+ls | xargs -I{} echo {} => ls|xargs -I{} echo {}
+command -p ls {a,b} => command -p ls {a,b}
+find . -name x -exec echo {a,b} {} + => find . -name x -exec echo {a,b} {} +|echo '{a,b}' '{}'
+PLAIN
+# A name in braces at every level of strings handed to bash inside substitutions is expanded
+# once at each level. Read again inside the command the braces of each level above make, the
+# records doubled with every level: five deep, 188.
+nested="$(python3 -c '
+q = chr(39)
+s = "{a,b} x"
+for _ in range(5):
+    s = "{a,b} $(bash -c %s)" % (q + s.replace(q, q + chr(92) + q + q) + q)
+print(s, end="")')"
+n="$(printf '%s' "$nested" | python3 -B "$SW" read | tr -cd '\036' | wc -c | tr -d ' ')"
+if [ "${n:-0}" -ge 20 ] && [ "$n" -le 80 ]; then ok; else bad "#5128 names in braces in five strings handed to bash inside one another read in $n records, outside 20 to 80"; fi
 
 # --- a redirection written in front of the command word (claude-config#2235) ----------------------
 # The shell takes every redirection out of a command before it finds the command's name, so

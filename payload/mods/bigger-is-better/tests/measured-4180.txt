@@ -1,0 +1,28 @@
+Whose session id a subagent's lines carry, read from the real session that tests/live-run-4180.txt
+records. That record leaves the ids out of its lines; this one says what they were, without
+giving them.
+
+The same session as that record: Claude Code 2.1.335, interactive, on 2026-12-03 between 12:58 and
+1:03 in the morning, US Eastern time, with only mod-kit and this mod loaded and each agent a real
+subagent the session started with the Agent tool. The mod's hooks were a copy of this branch's
+taken before its first commit. The commit they match is not recorded here.
+
+What was read: the session field of every line the session wrote to events.jsonl and
+decisions.jsonl, in the files as the session left them. A line whose agent field names an agent
+was written in that subagent's hooks; a line with no agent field, or with agent null, was written
+in the main session's.
+
+   file              lines   by a subagent   by the main session   session ids among them
+   events.jsonl        11          8                 3                       1
+   decisions.jsonl      6          2                 4                       1
+   both                17         10                 7                       1
+
+The ten lines by a subagent came from seven subagents, each with an agent id of its own. All 17
+lines carry the same session id, the main session's.
+
+What this settles: on 2.1.335 a subagent's hooks are given its parent's session id, so a record
+the main session keeps under its session (a dispatch) is found by a claim a subagent makes. The
+session shows it at work: the claimed line of step 5, written by a subagent, names the offer
+the main session's dispatch of step 4 recorded.
+
+Not measured: any other release, and a subagent started by a subagent.

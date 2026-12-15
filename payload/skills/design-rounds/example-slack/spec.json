@@ -1,0 +1,41 @@
+{
+  "title": "Harbor, the nightly export alert",
+  "round": "How much the alert says",
+  "asks": "An invented alert, drawn as Slack shows it. Each tab is one wording of the message the code can post, built from the text it sends, and each passes the slack-alerts checker.",
+  "builder": "builder.js",
+  "screen": "slack",
+  "width": 1000,
+  "project": "project",
+  "variants": [
+    {
+      "key": "1",
+      "name": "Lists what was lost",
+      "why": "What happened, then the 3 files, the error as it came back, and the link to the run.",
+      "kind": "alert",
+      "urgent": false,
+      "message": {
+        "text": "*The nightly export stopped at the copy step and 3 files were not written*\n• orders.csv\n• refunds.csv\n• stock.csv\n```exit 2: no space left on device\n  at step copy (orders.csv)```\n<https://example.com/runs/41|View run 41>"
+      }
+    },
+    {
+      "key": "2",
+      "name": "Says what to do next",
+      "why": "What happened, then one sentence with the cause and the next step, and the link.",
+      "kind": "alert",
+      "urgent": false,
+      "message": {
+        "text": "*The nightly export stopped at the copy step and 3 files were not written*\nThe export volume is full, so free space on it and retry the run.\n<https://example.com/runs/41|View run 41>"
+      }
+    },
+    {
+      "key": "3",
+      "name": "First line and link",
+      "why": "The shortest wording the standard takes: what happened, with its numbers, and where to look.",
+      "kind": "alert",
+      "urgent": false,
+      "message": {
+        "text": "*The nightly export stopped with the export volume full, 3 files not written*\n<https://example.com/runs/41|View run 41>"
+      }
+    }
+  ]
+}

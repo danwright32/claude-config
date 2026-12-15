@@ -530,26 +530,43 @@ section_title(){   # $1 = a `section "..."` line -> the heading text
 
 SUITE_PRELUDE_END="sync (two-way) over a local fake remote"
 
-# ---- two halves (claude-config#3594) ----
-# The sections after the prelude are two suites to the runner: the first half is this file, and the
-# second, from the heading named here to the end, is tests/test-claude-sync-part2.sh, which runs
-# this file with SUITE_PART=2. One file, so the harness, the prelude and every helper stay in one
-# place; two suites, so each is budgeted, timed and dealt by its own cost. The section time budget
-# further down holds the work of ONE run, and on 2026-11-25 the whole suite sat at it on CI (1447s
-# to 1506s of work against 1440s on four runs, every check passing) with no section to blame
-# but its total, so the total is what was divided. The cut was put where the CI section times
-# of five runs that day put about half the section time on each side.
+# ---- parts (claude-config#3594, #3680) ----
+# The sections after the prelude are several suites to the runner: part 1 is this file, and part
+# k, from the heading SUITE_PARTS_FROM names for it up to the next one named, is
+# tests/test-claude-sync-part<k>.sh, which runs this file with SUITE_PART=<k>. One file, so the
+# harness, the prelude and every helper stay in one place; several suites, so each is budgeted,
+# timed and dealt by its own cost. The section time budget further down holds the work of ONE run.
 #
-# Named by heading TEXT, like the prelude's boundary, so inserting a section cannot move it, and
-# asserted to match exactly one heading wherever it is used. A section added before it lands in
-# the first half and one added after it in the second. Only a run that deals shards reads it, and
-# every top level run does (the fan out below), so neither half's sections run in the other.
-SUITE_PART2_FROM="assertions that could pass on output the command prints anyway (#55)"
+# #3594 made it two halves, when the whole suite sat at that budget on CI. #3680 made it five,
+# when on 2026-11-25 the first half read 453s on a runner against the 600s line run-all-tests.sh
+# holds every suite to on CI (#3575), and the same half had read 240s that day. The cuts were put by
+# measured seconds, never by count: the median of each section's CI readings (the timing records
+# of run 45730080306, up to ten readings a section), dealt so the parts carry as near equal
+# section time as contiguous runs of sections allow, about 265s each of 1320s. That run read its
+# first half at 1.34 times those medians, and a part runs as two shards there, so a part of 270s
+# reads about 190s of wall clock on a run that slow. A section that declares it needs another stays
+# in that one's part.
+#
+# Named by heading TEXT, like the prelude's boundary, so inserting a section cannot move a cut,
+# and each is asserted to match exactly one heading, in this order, wherever it is used. A section
+# added anywhere lands in the part whose range it falls in, so none is ever left out of every part.
+# Only a run that deals shards reads these, and every top level run does (the fan out below), so
+# no part's sections run in another.
+SUITE_PARTS_FROM=(
+  "a brief outage is logged, a sustained one alerts (#22)"
+  "a set-aside copy is judged by its words, not its line breaks (#212)"
+  "status sees a verdict the other clone on this Mac recorded (#187)"
+  "a fixed failure can be cleared, by the command the message names (claude-config#305)"
+)
+SUITE_PART_COUNT=$(( ${#SUITE_PARTS_FROM[@]} + 1 ))
 SUITE_PART="${SUITE_PART:-1}"
 case "$SUITE_PART" in
-  1|2) ;;
-  *) echo "test suite: SUITE_PART='$SUITE_PART' names no half of this suite. It is 1 (the default, this file) or 2 (tests/test-claude-sync-part2.sh). Refusing rather than running a set nobody chose." >&2; exit 2 ;;
-esac
+  [1-9]|[1-9][0-9]) [ "$SUITE_PART" -le "$SUITE_PART_COUNT" ] ;;
+  *) false ;;
+esac || {
+  echo "test suite: SUITE_PART='$SUITE_PART' names no part of this suite. It is a whole number from 1 (the default, this file) to $SUITE_PART_COUNT (tests/test-claude-sync-part<n>.sh). Refusing rather than running a set nobody chose." >&2
+  exit 2
+}
 
 # Both at once is a refusal, never a precedence rule: whichever won, the run would be doing
 # something other than what the other knob asked for and nothing would say so.
@@ -784,27 +801,45 @@ if [ -n "${SUITE_SHARD:-}" ] && [ -z "${SUITE_FILTERED:-}" ]; then
     exit 2
   fi
   _so_pend="$_so_idx"
-  # The half this run deals (claude-config#3594): sections _sh_first to _sh_last, and every loop
-  # below runs over those alone, so the other half is neither dealt nor reported as missing.
-  # A copy of this file holding other sections (the probe shards below build them) has no cut,
-  # and all of it is the first half; the second half of such a copy is refused as empty, so a
-  # heading renamed in the real file fails the second suite rather than leaving it nothing to run.
-  _sec_match "$SUITE_PART2_FROM"
-  if [ "$_so_hits" -eq 0 ]; then
-    _so_idx=$(( _so_i + 1 ))
-    if [ "$SUITE_PART" = 2 ]; then
-      echo "test suite: SUITE_PART=2 asks for the second half, but its first heading '$SUITE_PART2_FROM' is not in this file, so it holds no sections. Refusing rather than reporting a pass over nothing." >&2
-      exit 2
+  # The part this run deals (claude-config#3594, #3680): sections _sh_first to _sh_last, and every
+  # loop below runs over those alone, so the other parts are neither dealt nor reported as missing.
+  # Part k starts at the heading SUITE_PARTS_FROM names for it and ends before the next part's
+  # heading that is in this file, or at the last section. A copy of this file holding other
+  # sections (the probe shards below build them) has no cuts, and all of it is part 1; a later part
+  # whose heading is not in the file is refused as empty, so a heading renamed in the real file
+  # fails that part's suite, while the part before it takes its sections and none goes unrun.
+  _sh_start=(); _sh_start[1]=$(( _so_pend + 1 ))
+  _sh_k=2
+  while [ "$_sh_k" -le "$SUITE_PART_COUNT" ]; do
+    _sh_from="${SUITE_PARTS_FROM[$(( _sh_k - 2 ))]}"
+    _sec_match "$_sh_from"
+    if [ "$_so_hits" -eq 0 ]; then
+      _sh_start[$_sh_k]=""
+      if [ "$SUITE_PART" = "$_sh_k" ]; then
+        echo "test suite: SUITE_PART=$_sh_k asks for part $_sh_k, but its first heading '$_sh_from' is not in this file, so it holds no sections. Refusing rather than reporting a pass over nothing." >&2
+        exit 2
+      fi
+    else
+      # Each present cut after the one before it, so no part is empty and none runs backwards.
+      _sh_before=1; _sh_j=$(( _sh_k - 1 ))
+      while [ "$_sh_j" -ge 1 ]; do
+        if [ -n "${_sh_start[$_sh_j]}" ]; then _sh_before="${_sh_start[$_sh_j]}"; break; fi
+        _sh_j=$(( _sh_j - 1 ))
+      done
+      if [ "$_so_hits" -ne 1 ] || [ "$_so_idx" -le "$_sh_before" ]; then
+        echo "test suite: part $_sh_k's first heading '$_sh_from' matches $_so_hits headings, or is not after the first section of the part before it, so where the parts divide is not decided." >&2
+        exit 2
+      fi
+      _sh_start[$_sh_k]="$_so_idx"
     fi
-  elif [ "$_so_hits" -ne 1 ] || [ "$_so_idx" -le $(( _so_pend + 1 )) ]; then
-    echo "test suite: the second half's first heading '$SUITE_PART2_FROM' matches $_so_hits headings, or is not after the first section past the prelude, so where the halves divide is not decided." >&2
-    exit 2
-  fi
-  if [ "$SUITE_PART" = 2 ]; then
-    _sh_first="$_so_idx"; _sh_last="$_so_i"
-  else
-    _sh_first=$(( _so_pend + 1 )); _sh_last=$(( _so_idx - 1 ))
-  fi
+    _sh_k=$(( _sh_k + 1 ))
+  done
+  _sh_first="${_sh_start[$SUITE_PART]}"; _sh_last="$_so_i"
+  _sh_k=$(( SUITE_PART + 1 ))
+  while [ "$_sh_k" -le "$SUITE_PART_COUNT" ]; do
+    if [ -n "${_sh_start[$_sh_k]}" ]; then _sh_last=$(( ${_sh_start[$_sh_k]} - 1 )); break; fi
+    _sh_k=$(( _sh_k + 1 ))
+  done
 
   # Every section after the prelude that falls in this shard.
   #
@@ -864,10 +899,10 @@ if [ -n "${SUITE_SHARD:-}" ] && [ -z "${SUITE_FILTERED:-}" ]; then
       # nothing is ever borrowed to satisfy it.
       [ "$_so_idx" -gt "$_so_pend" ] || continue
       [ "$_so_idx" -lt "$_sh_k" ] || continue
-      # A prerequisite in the OTHER half would run in both suites, once as its own and once
+      # A prerequisite in ANOTHER part would run in two suites, once as its own and once
       # borrowed, so the cut has to move or the declaration go (claude-config#3594).
       if [ "$_so_idx" -lt "$_sh_first" ]; then
-        echo "test suite: ${_so_titles[$_sh_k]} declares '# needs: $_sh_nd', a section in the other half of this suite, which would then run in both. Move SUITE_PART2_FROM so the two sections share a half." >&2
+        echo "test suite: ${_so_titles[$_sh_k]} declares '# needs: $_sh_nd', a section in another part of this suite, which would then run in both. Move SUITE_PARTS_FROM so the two sections share a part." >&2
         exit 2
       fi
       _sh_root "$_sh_k"; _sh_a="$_sh_root_out"; _sh_root "$_so_idx"; _sh_b="$_sh_root_out"
@@ -1022,7 +1057,7 @@ SHORDER
   # nothing and exits 0 is indistinguishable from one where everything passed (L98).
   case "$_sh_targets" in
     *[![:space:]]*) ;;
-    *) echo "test suite: shard $_sh_i of $_sh_n holds no sections at all, so nothing would be run. Use fewer shards than the $(( _sh_last - _sh_first + 1 )) sections this half has." >&2; exit 2 ;;
+    *) echo "test suite: shard $_sh_i of $_sh_n holds no sections at all, so nothing would be run. Use fewer shards than the $(( _sh_last - _sh_first + 1 )) sections this part has." >&2; exit 2 ;;
   esac
   # What this shard SELECTED, in the selector's own terms, so the parent can put the shards back
   # together and ask whether every section was somebody's target (#137). Without it each shard
@@ -1364,8 +1399,18 @@ fi
   printf 'SUITE-RESULT passed=0 failed=1\n'
   exit 1
 }
-if [ "$SUITE_TIMEOUT" -gt 0 ]; then
-  suite_deadline_arm "$(( SUITE_TIMEOUT + 60 ))" || exit $?
+# A run that multiplies every wall limit (SUITE_WALL_SCALE, the nightly run at a shifted clock)
+# multiplies this suite's two deadlines too, since they are its limits. Arming multiplies the number
+# it is given, so it is given the one before the factor, and it takes the factor out of the
+# environment; the shards read the deadlines already multiplied, exported here.
+_sw_given="$SUITE_TIMEOUT"
+_sw_scale="$(suite_deadline_scale)" || exit $?
+if [ "$_sw_scale" -gt 1 ]; then
+  SUITE_TIMEOUT=$(( SUITE_TIMEOUT * _sw_scale )); SUITE_STALL_TIMEOUT=$(( SUITE_STALL_TIMEOUT * _sw_scale ))
+  export SUITE_TIMEOUT SUITE_STALL_TIMEOUT
+fi
+if [ "$_sw_given" -gt 0 ]; then
+  suite_deadline_arm "$(( _sw_given + 60 ))" || exit $?
 else
   suite_deadline_arm 0 || exit $?
 fi
@@ -1543,8 +1588,8 @@ fi
 # Only a top-level run locks. #27 runs the suite as a subprocess, and a nested run meeting its own
 # parent's lock would refuse, so every one of those checks would fail. Depth is what tells a
 # nested run from a competing one, which is why #34 had to land first.
-# Each half has a lock of its own (claude-config#3594): the runner starts the two halves as two
-# suites, side by side like any other two, and one copy of either is still all this keeps out.
+# Each part has a lock of its own (claude-config#3594, #3680): the runner starts the parts as
+# separate suites, side by side like any others, and one copy of each is still all this keeps out.
 _lk_half=""; [ "$SUITE_PART" = 1 ] || _lk_half="-part$SUITE_PART"
 SUITE_LOCK="${SUITE_LOCK:-${TMPDIR:-/tmp}/claude-sync-suite$_lk_half.lock}"
 SUITE_LOCK_HELD=""
@@ -2193,7 +2238,7 @@ esac
 # The SOURCE is part of the answer: a number that surprises somebody is only actionable once it
 # says who chose it (L11).
 if [ -n "${SUITE_PLAN_ONLY:-}" ]; then
-  printf 'SUITE-PLAN jobs=%s source=%s\n' "$SUITE_JOBS" "$_sj_src"
+  printf 'SUITE-PLAN jobs=%s source=%s timeout=%s stall=%s\n' "$SUITE_JOBS" "$_sj_src" "$SUITE_TIMEOUT" "$SUITE_STALL_TIMEOUT"
   exit 0
 fi
 # ---- what this run COST, in a unit the rest of the machine cannot move (claude-config#149) ----
@@ -2750,9 +2795,9 @@ suite_cpu_read(){   # sets SUITE_CPU_SECONDS to whole seconds, or to nothing
 }
 
 # A top level run fans out even to ONE shard (claude-config#3594): the shard selector is the only
-# thing that knows which half a section is in, so a run reading the file top to bottom would run
-# both halves, and each of them is also its own suite. A fixture run replaces the sections and has
-# no halves, so it still runs in one process unless it asks for shards.
+# thing that knows which part a section is in, so a run reading the file top to bottom would run
+# every part, and each of them is also its own suite. A fixture run replaces the sections and has
+# no parts, so it still runs in one process unless it asks for shards.
 if [ "$SUITE_DEPTH" -eq 0 ] && [ -z "${SUITE_FILTERED:-}" ] && [ -z "${SUITE_SHARD:-}" ] && { [ "$SUITE_JOBS" -gt 1 ] || [ -z "${SUITE_FIXTURE_SECTIONS:-}" ]; }; then
   _fan_dir="$(mktemp -d "$SUITE_SCRATCH_HOME/claude-sync-suite-work.XXXXXXXX")"
   _fan_pids=""
@@ -2820,12 +2865,12 @@ if [ "$SUITE_DEPTH" -eq 0 ] && [ -z "${SUITE_FILTERED:-}" ] && [ -z "${SUITE_SHA
     echo "test suite: $_fan_cov_say" >&2
     _fan_rc=1
   }
-  # And whether they covered THIS run's half (claude-config#3594). Shards that all dealt the other
-  # half agree with each other perfectly, so the check above cannot see it, and the second suite
-  # would pass while running the first suite's sections a second time.
+  # And whether they covered THIS run's part (claude-config#3594). Shards that all dealt another
+  # part agree with each other perfectly, so the check above cannot see it, and one part's suite
+  # would pass while running another part's sections a second time.
   _fan_other="$(cat "$_fan_dir"/*.out 2>/dev/null | grep '^SUITE-SHARD-COVERAGE ' | grep -v -c " part=$SUITE_PART\$")"
   if [ "${_fan_other:-0}" -ne 0 ]; then
-    echo "FAIL: test suite: $_fan_other shard(s) dealt a half other than SUITE_PART=$SUITE_PART, so this run did not run the sections it reports on (claude-config#3594)." >&2
+    echo "FAIL: test suite: $_fan_other shard(s) dealt a part other than SUITE_PART=$SUITE_PART, so this run did not run the sections it reports on (claude-config#3594)." >&2
     _fan_rc=1
   fi
   # And how their checks divide up, so every section is counted once (#146). Read here, from the
@@ -3186,6 +3231,16 @@ WORK="$(mktemp -d "$SUITE_SCRATCH_HOME/claude-sync-suite-work.XXXXXXXX")"
 # before any clone has registered. The two sections that assert about clone discovery point it at a
 # real file of their own.
 export SYNC_CLONE_REGISTRY="$WORK/no-such-directory/clone-registry"
+# The account limits app status reads, and the Application Support folder holding its install record
+# (claude-config#3981), for the whole suite. Paths that do not exist, so status reads no app here,
+# which is what a Mac with none installed says: nothing. tests/test-status-account-limits-app.sh is
+# the suite about that check.
+export SYNC_ACCOUNT_LIMITS_APP="$WORK/no-such-directory/AccountLimits.app"
+export SYNC_APP_SUPPORT="$WORK/no-such-directory/Application Support"
+# The user scope MCP servers status reads for plugins this Mac defers (claude-config#4410). A path
+# that does not exist, so no run reads the operator's own ~/.claude.json;
+# tests/test-status-deferred-plugin-servers.sh is the suite about that check.
+export SYNC_CLAUDE_JSON="$WORK/no-such-directory/claude.json"
 # No trap here any more. It used to remove WORK and would now REPLACE suite_cleanup, silently
 # leaving the deadline watchdog running after every run, which is the precise defect #21 shipped
 # once already. suite_cleanup removes WORK as well, so this is one handler doing all of it.
@@ -7101,6 +7156,87 @@ git -C "$LKGR" remote set-url origin "$LKB"
 out_lka="$(CLAUDE_HOME="$LKGH" SYNC_REPO="$LKGR" SYNC_LOCK="$LOCK" SYNC_NO_NOTIFY=1 SYNC_LOCK_WAIT=1 bash "$SCRIPT" sync 2>&1)"; rc_lka=$?
 check "#21 the next run after a failure is not blocked" "[ $rc_lka -eq 0 ]"
 
+section "== a lock taken a moment before its owner is written in is held, not broken (#4728) =="
+# A run takes the lock with mkdir and writes its pid into it just after, so a run meeting the lock in
+# between finds no owner. Read as a dead owner, the lock was removed and two runs worked in one clone
+# at once. A stand in mkdir holds that gap open here until the test lets it go, so the second run
+# meets it every time rather than on a busy runner now and then.
+IGH="$WORK/idgap-home"; IGR="$WORK/idgap-repo"; IGLOCK="$WORK/idgap-lock"; IGBIN="$WORK/idgap-bin"
+mkdir -p "$IGH/skills/g" "$IGR/payload" "$IGBIN"
+echo '{"hooks":{}}' > "$IGH/settings.json"; mkskill "$IGH/skills/g/SKILL.md" 'G'
+igenv(){ echo "CLAUDE_HOME=$IGH SYNC_REPO=$IGR SYNC_LOCK=$IGLOCK SYNC_NO_GIT=1 SYNC_NO_NOTIFY=1 SYNC_LOCK_WAIT=1"; }
+# The real mkdir is reached by name through the default path (command -p), never by a full path to a
+# system binary: the drafts gate's cost check judges this suite, and the gate reads every program a
+# line names by path, which on GitHub's Linux runners is a file of megabytes (#4870).
+cat > "$IGBIN/mkdir" <<MK
+#!/usr/bin/env bash
+command -p mkdir "\$@" || exit \$?
+if [ "\${!#}" = "$IGLOCK" ]; then
+  n=0
+  while [ ! -f "$WORK/idgap-go" ] && [ "\$n" -lt $((HANG_S * 10)) ]; do sleep 0.1; n=\$((n + 1)); done
+fi
+exit 0
+MK
+chmod +x "$IGBIN/mkdir"
+rm -rf "$IGLOCK" "$WORK/idgap-go"
+env $(igenv) PATH="$IGBIN:$PATH" bash "$SCRIPT" push > "$WORK/idgap-first.out" 2>&1 & IG_FIRST=$!
+hang_wait '[ -d "$IGLOCK" ]' || true
+check "(fixture) the first run has made the lock and not yet written its pid" "[ -d '$IGLOCK' ] && [ ! -s '$IGLOCK/pid' ]"
+out_ig="$(env $(igenv) bash "$SCRIPT" push 2>&1)"; rc_ig=$?
+check "#4728 a run meeting a lock whose owner is not yet written declines" \
+  "[ $rc_ig -ne 0 ] && grep -q 'already running' <<< \"\$out_ig\"" "$out_ig"
+check "#4728 and leaves that lock where it is, for the run that took it" "[ -d '$IGLOCK' ]"
+touch "$WORK/idgap-go"
+wait "$IG_FIRST"; rc_ig1=$?
+check "#4728 the run that took it finishes, and releases it" "[ $rc_ig1 -eq 0 ] && [ ! -d '$IGLOCK' ]" "$(cat "$WORK/idgap-first.out")"
+
+# A run that dies in that gap leaves a lock with no owner for good, so the folder's own age decides:
+# older than SYNC_LOCK_ID_MAX_AGE, it is broken as a dead owner's is.
+rm -rf "$IGLOCK" "$IGR/payload/skills"; mkdir -p "$IGLOCK"
+touch -t "$(date_minus_days_stamp 1)" "$IGLOCK"
+out_igd="$(env $(igenv) bash "$SCRIPT" push 2>&1)"; rc_igd=$?
+check "#4728 a lock that never got an owner and is older than SYNC_LOCK_ID_MAX_AGE is taken over" \
+  "[ $rc_igd -eq 0 ] && [ -f '$IGR/payload/skills/g/SKILL.md' ]" "$out_igd"
+check "#4728 and the run says it broke it, and why" "line_has \"\$out_igd\" 'recorded no process' 'SYNC_LOCK_ID_MAX_AGE'" "$out_igd"
+# A young one is waited out rather than refused: a run patient enough to outlast the setting takes it
+# over once the folder reaches that age, and not before. Whole seconds on both clocks, and the age
+# is set here, not measured: older than the floor of 5 is reached no sooner than 6 after the second
+# the folder is dated.
+rm -rf "$IGLOCK" "$IGR/payload/skills"; mkdir -p "$IGLOCK"
+ig_m0="$(stat -c %Y "$IGLOCK" 2>/dev/null || stat -f %m "$IGLOCK")"
+out_igy="$(env $(igenv) SYNC_LOCK_ID_MAX_AGE=5 SYNC_LOCK_WAIT=60 bash "$SCRIPT" push 2>&1)"; rc_igy=$?
+ig_took=$(( $(date +%s) - ig_m0 ))
+check "#4728 a young lock with no owner is taken over once it is older than SYNC_LOCK_ID_MAX_AGE" \
+  "[ $rc_igy -eq 0 ] && [ -f '$IGR/payload/skills/g/SKILL.md' ] && line_has \"\$out_igy\" 'recorded no process' 'SYNC_LOCK_ID_MAX_AGE=5s'" "$out_igy"
+check "#4728 and the run waited for that age before taking it (${ig_took}s after the folder was made)" "[ $ig_took -ge 6 ]" "$out_igy"
+# Below that floor the setting is refused for the default, since at 0 a live run's folder would be
+# broken a second after its mkdir: a young ownerless lock is still held through a short wait.
+rm -rf "$IGLOCK" "$IGR/payload/skills"; mkdir -p "$IGLOCK"
+out_ig0="$(env $(igenv) SYNC_LOCK_ID_MAX_AGE=0 SYNC_LOCK_WAIT=3 bash "$SCRIPT" push 2>&1)"; rc_ig0=$?
+check "#4728 SYNC_LOCK_ID_MAX_AGE=0 does not let a young lock with no owner be broken" \
+  "[ $rc_ig0 -ne 0 ] && [ -d '$IGLOCK' ] && [ ! -f '$IGR/payload/skills/g/SKILL.md' ]" "$out_ig0"
+
+# A folder dated ahead of now was made before the clock went back, so its age cannot be judged and
+# it is treated as before: no live owner, broken at once rather than waited on until the clock
+# catches up.
+rm -rf "$IGLOCK" "$IGR/payload/skills"; mkdir -p "$IGLOCK"
+touch -t "$(date -v+1d '+%Y%m%d%H%M' 2>/dev/null || date -d '1 day' '+%Y%m%d%H%M')" "$IGLOCK"
+out_igf="$(env $(igenv) bash "$SCRIPT" push 2>&1)"; rc_igf=$?
+check "#4728 a lock with no owner dated a day ahead is taken over at once, not waited on" \
+  "[ $rc_igf -eq 0 ] && [ -f '$IGR/payload/skills/g/SKILL.md' ]" "$out_igf"
+
+# A typed pull meeting a lock whose owner is not yet written waits in turn as it does for a live
+# holder: it says so, naming the holder as just starting, and holds the place at the front.
+rm -rf "$IGLOCK" "$IGLOCK.next"; mkdir -p "$IGLOCK"
+env $(igenv) SYNC_LOCK_ID_MAX_AGE=600 SYNC_PULL_LOCK_WAIT=600 bash "$SCRIPT" pull > "$WORK/idgap-pull.out" 2>&1 & IG_PULL=$!
+hang_wait '[ "$(cat "$IGLOCK.next" 2>/dev/null)" = "$IG_PULL" ] && grep -q "waiting for" "$WORK/idgap-pull.out"' || true
+check "#4728 a typed pull holds the place at the front behind a lock whose owner is not yet written" \
+  "[ \"\$(cat '$IGLOCK.next' 2>/dev/null)\" = '$IG_PULL' ]" "$(cat "$WORK/idgap-pull.out")"
+check "#4728 and says it waits, naming the holder as just starting" \
+  "line_has \"\$(cat '$WORK/idgap-pull.out')\" 'waiting for' 'just starting' 'holds the next turn'" "$(cat "$WORK/idgap-pull.out")"
+kill "$IG_PULL" 2>/dev/null; wait "$IG_PULL" 2>/dev/null
+rm -rf "$IGLOCK" "$IGLOCK.next"
+
 section "== a brief outage is logged, a sustained one alerts (#22) =="
 # An unreachable remote is now correctly told apart from a two-Mac conflict (#22's parent),
 # but it still raised a desktop alert on the FIRST occurrence. A laptop changing networks
@@ -7564,7 +7700,7 @@ ut_send(){   # $1 = the CI state of every commit -> the watcher send's output on
   UT_CI="$1" SYNC_GH="$UTBIN/gh" SYNC_REPO_SLUG="acme/widgets" SYNC_IN_WATCH=1 \
     CLAUDE_HOME="$UTHA" SYNC_REPO="$UTA" SYNC_HOSTNAME=mac-ut-A SYNC_CLONE_REGISTRY="$UTREG" \
     SYNC_NOTIFIER="$UTNOTIFIER" SYNC_NO_NOTIFY=0 SYNC_NO_HOOK_TESTS=1 SYNC_NO_SEND_TESTS=1 \
-    SYNC_RECONCILE_RETRY=0 bash "$SCRIPT" send 2>&1 || true
+    SYNC_RECONCILE_RETRY="${UT_RETRY:-0}" bash "$SCRIPT" send 2>&1 || true
 }
 ut_shared(){ git -C "$UTB" show "main:payload/skills/$1/SKILL.md" 2>/dev/null || true; }
 # Read into a variable and matched with case, never piped into grep -q, which can stop reading
@@ -7627,7 +7763,7 @@ check "#1398 the clone is not reported as holding unsent work it has sent" \
 # rather than reconciled, since a reconcile would write the record straight back.
 mv "$UTA/.sent-over-untested" "$UTA/.sent-over-untested.aside"
 printf '1 %s %s %s unknown\n' "$(date +%s)" "$(date +%s)" "$(date +%s)" > "$UTA/.behind-skips"
-out_ut_ctl="$(SYNC_SEND_STUCK_AFTER=0 SYNC_RECONCILE_RETRY=3600 ut_send in_progress)"
+out_ut_ctl="$(SYNC_SEND_STUCK_AFTER=0 UT_RETRY=3600 ut_send in_progress)"
 mv "$UTA/.sent-over-untested.aside" "$UTA/.sent-over-untested"; rm -f "$UTA/.behind-skips"
 check "#1398 without that record the same clone does report this clone has not sent" \
   "grep -q 'this clone has not sent' <<< \"\$out_ut_ctl\""
@@ -12238,8 +12374,19 @@ check "#203 the fixture store was written for every section in the file ($(ls "$
 # At several shard counts, not one. The balance depends on how the biggest sections happen to fall
 # against the number of shards, so a count that happens to divide them evenly proves nothing about
 # the ones that do not (L147). These are the counts #151 already exercises.
+#
+# Dealt over EVERY section, from a copy of this file with no parts (claude-config#3680). What is
+# under test is the deal's arithmetic, and the real file deals one part, which since #3680 is a
+# fifth of the sections: at eight shards that is seven sections a shard, with two or three of the
+# fixture's 40 second ones among them, and no deal can balance that to a quarter of the mean (the
+# first run after the split, on 2026-11-25, read a spread of 20s against 7s allowed). The bound
+# was calibrated on the whole suite, so the whole suite is what it is held to (L220).
+ST_WHOLE="$WORK/claude-sync-one-part.sh"
+awk '/^SUITE_PARTS_FROM=\(/ { print "SUITE_PARTS_FROM=("; skip = 1; next } skip && /^\)/ { skip = 0 } !skip' "$SCRIPT_SELF" > "$ST_WHOLE"
+check "#3680 the copy the balance is dealt over has every section past the prelude in its one part" \
+  "SUITE_SHARD=1/1 SUITE_SHARD_COVERAGE_ONLY=1 SUITE_NO_LOCK=1 SUITE_SECTION_TIMINGS= SUITE_DEPTH=\"\$SUITE_CHILD_DEPTH\" SCRIPT_SELF=\"\$ST_WHOLE\" bash \"\$ST_WHOLE\" 2>&1 | grep -q \"^SUITE-SHARD-COVERAGE .* last=\$(grep -c '^section \"' \"\$SCRIPT_SELF\") \""
 for st_n in 2 4 8; do
-  st_out="$(SUITE_SHARD="1/$st_n" SUITE_SHARD_COVERAGE_ALL=1 SUITE_NO_LOCK=1 SUITE_SECTION_TIMINGS="$ST_FIX" SUITE_DEPTH="$SUITE_CHILD_DEPTH" SCRIPT_SELF="$SCRIPT_SELF" bash "$SCRIPT_SELF" 2>&1)"
+  st_out="$(SUITE_SHARD="1/$st_n" SUITE_SHARD_COVERAGE_ALL=1 SUITE_NO_LOCK=1 SUITE_SECTION_TIMINGS="$ST_FIX" SUITE_DEPTH="$SUITE_CHILD_DEPTH" SCRIPT_SELF="$ST_WHOLE" bash "$ST_WHOLE" 2>&1)"
   st_s="$(st_seconds "$st_out")"
   st_total=0
   for st_x in $st_s; do st_total=$(( st_total + st_x )); done
@@ -12288,12 +12435,12 @@ check "#203 an empty SUITE_SECTION_TIMINGS turns the record off and says so" \
 st_off_n="$(ls "$ST_OFF" 2>/dev/null | grep -c . | tr -d ' ')"
 check "#203 and with it off nothing is written anywhere" "[ \"\${st_off_n:-0}\" -eq 0 ]"
 
-section "== the suite is two halves, and between them they run every section once (claude-config#3594) =="
-# The halves are two suites to the runner, this file and tests/test-claude-sync-part2.sh, which
-# runs this file with SUITE_PART=2. Each is budgeted, timed and dealt by its own cost, and the
-# harness, the prelude and every helper stay here, in one place. These checks read the real
+section "== the suite is several parts, and between them they run every section once (claude-config#3594, #3680) =="
+# The parts are separate suites to the runner, this file and tests/test-claude-sync-part<k>.sh, each
+# of which runs this file with SUITE_PART=<k>. Each is budgeted, timed and dealt by its own cost, and
+# the harness, the prelude and every helper stay here, in one place. These checks read the real
 # selector through the coverage seam, which decides and runs nothing.
-_pt_cov(){   # _pt_cov <part> [suite file] -> the coverage line of one shard holding that whole half
+_pt_cov(){   # _pt_cov <part> [suite file] -> the coverage line of one shard holding that whole part
   SUITE_PART="$1" SUITE_SHARD=1/1 SUITE_SHARD_COVERAGE_ONLY=1 SUITE_NO_LOCK=1 SUITE_SECTION_TIMINGS= \
     SUITE_DEPTH="$SUITE_CHILD_DEPTH" SCRIPT_SELF="${2:-$SCRIPT_SELF}" bash "${2:-$SCRIPT_SELF}" 2>&1
 }
@@ -12304,52 +12451,173 @@ _pt_range(){ seq "$1" "$2" | tr '\n' ',' | sed 's/,$//'; }   # first last -> "fi
 _pt_list="$(SECTION_LIST=1 SUITE_NO_LOCK=1 SUITE_DEPTH="$SUITE_CHILD_DEPTH" bash "$SCRIPT_SELF" 2>/dev/null | grep -E '^[0-9]+[[:space:]]')"
 _pt_total="$(printf '%s\n' "$_pt_list" | grep -c .)"
 _pt_pend="$(printf '%s\n' "$_pt_list" | grep -n -F -- "$SUITE_PRELUDE_END" | cut -d: -f1)"
-_pt_one="$(_pt_cov 1)"; _pt_two="$(_pt_cov 2)"
-_pt_f1="$(_pt_field "$_pt_one" first)"; _pt_l1="$(_pt_field "$_pt_one" last)"
-_pt_f2="$(_pt_field "$_pt_two" first)"; _pt_l2="$(_pt_field "$_pt_two" last)"
-check "#3594 the first half starts after the prelude" "[ -n \"\$_pt_pend\" ] && [ \"\$_pt_f1\" = \"\$(( _pt_pend + 1 ))\" ]"
-check "#3594 the second half starts where the first ends" "[ -n \"\$_pt_l1\" ] && [ \"\$_pt_f2\" = \"\$(( _pt_l1 + 1 ))\" ]"
-check "#3594 and the first half is not empty" "[ \"\$_pt_l1\" -ge \"\$_pt_f1\" ]"
-check "#3594 the second half ends at the last section" "[ \"\$_pt_l2\" = \"\$_pt_total\" ] && [ \"\$_pt_l2\" -gt \"\$_pt_f2\" ]"
-check "#3594 the first half's one shard runs every section of it" \
-  "[ \"\$(_pt_field \"\$_pt_one\" sections)\" = \"\$(_pt_range \"\$_pt_f1\" \"\$_pt_l1\")\" ]"
-check "#3594 the second half's one shard runs every section of it" \
-  "[ \"\$(_pt_field \"\$_pt_two\" sections)\" = \"\$(_pt_range \"\$_pt_f2\" \"\$_pt_l2\")\" ]"
-check "#3594 each half's coverage line names its half" \
-  "[ \"\$(_pt_field \"\$_pt_one\" part)\" = 1 ] && [ \"\$(_pt_field \"\$_pt_two\" part)\" = 2 ]"
-_pt_head2="$(awk -v n="${_pt_f2:-0}" 'NR == n' <<< "$_pt_list")"
-check "#3594 the second half starts at the heading SUITE_PART2_FROM names" \
-  "[ -n \"\$SUITE_PART2_FROM\" ] && case \"\$_pt_head2\" in *\"\$SUITE_PART2_FROM\"*) true ;; *) false ;; esac"
+_pt_dir="$(dirname "$SCRIPT_SELF")"
+# Every part's coverage, from the real file and from the runner's own copy of each part, which is
+# the one CI and every pull run.
+_pt_n="${SUITE_PART_COUNT:-0}"
+# The cut headings, read so that a file without them yields none rather than stopping the run.
+_pt_froms=(); [ -z "${SUITE_PARTS_FROM+x}" ] || _pt_froms=("${SUITE_PARTS_FROM[@]}")
+_pt_from(){   # _pt_from <part> -> the heading SUITE_PARTS_FROM names for that later part, or nothing
+  local _pf_i=$(( $1 - 2 ))
+  if [ "$_pf_i" -ge 0 ] && [ "$_pf_i" -lt "${#_pt_froms[@]}" ]; then printf '%s' "${_pt_froms[$_pf_i]}"; fi
+}
+_pt_first=(); _pt_last=(); _pt_secs=(); _pt_named=(); _pt_wfirst=(); _pt_wlast=(); _pt_wnamed=()
+_pt_k=1
+while [ "$_pt_k" -le "$_pt_n" ]; do
+  _pt_c="$(_pt_cov "$_pt_k")"
+  _pt_first[$_pt_k]="$(_pt_field "$_pt_c" first)"; _pt_last[$_pt_k]="$(_pt_field "$_pt_c" last)"
+  _pt_secs[$_pt_k]="$(_pt_field "$_pt_c" sections)"; _pt_named[$_pt_k]="$(_pt_field "$_pt_c" part)"
+  if [ "$_pt_k" -eq 1 ]; then _pt_wf="$SCRIPT_SELF"; else _pt_wf="$_pt_dir/test-claude-sync-part$_pt_k.sh"; fi
+  _pt_c="$(_pt_cov '' "$_pt_wf")"
+  _pt_wfirst[$_pt_k]="$(_pt_field "$_pt_c" first)"; _pt_wlast[$_pt_k]="$(_pt_field "$_pt_c" last)"
+  _pt_wnamed[$_pt_k]="$(_pt_field "$_pt_c" part)"
+  _pt_k=$(( _pt_k + 1 ))
+done
+check "#3680 the suite is more than two parts" "[ \"\$_pt_n\" -gt 2 ]"
+check "#3594 the first part starts after the prelude" "[ -n \"\$_pt_pend\" ] && [ \"\${_pt_first[1]:-}\" = \"\$(( _pt_pend + 1 ))\" ]"
+# Each verdict below is gathered over every part into one variable, so one check covers every
+# part whatever the count, and the parts that broke it are printed on the line above it. Each also
+# asks for more than one part, so a file with no parts cannot pass them over nothing.
+_pt_bad_start=""; _pt_bad_empty=""; _pt_bad_all=""; _pt_bad_name=""; _pt_bad_head=""; _pt_bad_wrap=""
+_pt_union=""
+_pt_k=1
+while [ "$_pt_k" -le "$_pt_n" ]; do
+  _pt_f="${_pt_first[$_pt_k]:-}"; _pt_l="${_pt_last[$_pt_k]:-}"
+  if [ "$_pt_k" -gt 1 ] && [ "$_pt_f" != "$(( ${_pt_last[$(( _pt_k - 1 ))]:-0} + 1 ))" ]; then _pt_bad_start="$_pt_bad_start $_pt_k"; fi
+  if [ -z "$_pt_f" ] || [ -z "$_pt_l" ] || [ "$_pt_l" -lt "$_pt_f" ]; then
+    _pt_bad_empty="$_pt_bad_empty $_pt_k"
+  elif [ "${_pt_secs[$_pt_k]:-}" != "$(_pt_range "$_pt_f" "$_pt_l")" ]; then
+    _pt_bad_all="$_pt_bad_all $_pt_k"
+  fi
+  [ "${_pt_named[$_pt_k]:-}" = "$_pt_k" ] || _pt_bad_name="$_pt_bad_name $_pt_k"
+  if [ "$_pt_k" -gt 1 ]; then
+    _pt_h="$(awk -v n="${_pt_f:-0}" 'NR == n' <<< "$_pt_list")"
+    _pt_want="$(_pt_from "$_pt_k")"
+    case "$_pt_h" in *"$_pt_want"*) [ -n "$_pt_want" ] || _pt_bad_head="$_pt_bad_head $_pt_k" ;; *) _pt_bad_head="$_pt_bad_head $_pt_k" ;; esac
+  fi
+  if [ "${_pt_wfirst[$_pt_k]:-}" != "$_pt_f" ] || [ "${_pt_wlast[$_pt_k]:-}" != "$_pt_l" ] || [ "${_pt_wnamed[$_pt_k]:-}" != "$_pt_k" ]; then
+    _pt_bad_wrap="$_pt_bad_wrap $_pt_k"
+  fi
+  _pt_union="$_pt_union,${_pt_secs[$_pt_k]:-}"
+  _pt_k=$(( _pt_k + 1 ))
+done
+[ -z "$_pt_bad_start" ] || echo "  parts or files that broke the next check:$_pt_bad_start"
+check "#3594 each part starts where the one before it ends" "[ \"\$_pt_n\" -gt 1 ] && [ -z \"\$_pt_bad_start\" ]"
+[ -z "$_pt_bad_empty" ] || echo "  parts or files that broke the next check:$_pt_bad_empty"
+check "#3594 and no part is empty" "[ \"\$_pt_n\" -gt 1 ] && [ -z \"\$_pt_bad_empty\" ]"
+check "#3594 the last part ends at the last section" "[ \"\${_pt_last[\$_pt_n]:-}\" = \"\$_pt_total\" ]"
+[ -z "$_pt_bad_all" ] || echo "  parts or files that broke the next check:$_pt_bad_all"
+check "#3594 each part's one shard runs every section of it" "[ \"\$_pt_n\" -gt 1 ] && [ -z \"\$_pt_bad_all\" ]"
+[ -z "$_pt_bad_name" ] || echo "  parts or files that broke the next check:$_pt_bad_name"
+check "#3594 each part's coverage line names its part" "[ \"\$_pt_n\" -gt 1 ] && [ -z \"\$_pt_bad_name\" ]"
+[ -z "$_pt_bad_head" ] || echo "  parts or files that broke the next check:$_pt_bad_head"
+check "#3594 each later part starts at the heading SUITE_PARTS_FROM names for it" "[ \"\$_pt_n\" -gt 1 ] && [ -z \"\$_pt_bad_head\" ]"
+# The whole question in one comparison: every section past the prelude, in exactly one part. A
+# section in no part, or in two, changes this list however the checks above were satisfied.
+check "#3680 between them the parts run every section past the prelude exactly once" \
+  "[ \"\${_pt_union#,}\" = \"\$(_pt_range \"\$(( _pt_pend + 1 ))\" \"\$_pt_total\")\" ]"
+[ -z "$_pt_bad_wrap" ] || echo "  parts or files that broke the next check:$_pt_bad_wrap"
+check "#3680 each part's own suite file runs that part" "[ \"\$_pt_n\" -gt 1 ] && [ -z \"\$_pt_bad_wrap\" ]"
+# And by its bare name from its own folder, which is how somebody standing in tests/ starts it: the
+# part file reads its number from its own name, and a name with no folder in front of it is the
+# shape a careless cut of that name gets wrong.
+_pt_bare="$(cd "$_pt_dir" && SUITE_SHARD=1/1 SUITE_SHARD_COVERAGE_ONLY=1 SUITE_NO_LOCK=1 SUITE_SECTION_TIMINGS= \
+  SUITE_DEPTH="$SUITE_CHILD_DEPTH" bash "test-claude-sync-part$_pt_n.sh" 2>&1)"
+check "#3680 the last part's file run by its bare name from its own folder runs that part" \
+  "[ \"\$_pt_n\" -gt 1 ] && [ \"\$(_pt_field \"\$_pt_bare\" part)\" = \"\$_pt_n\" ] && [ \"\$(_pt_field \"\$_pt_bare\" first)\" = \"\${_pt_first[\$_pt_n]:-}\" ]"
+# A suite file for a part that does not exist would fail by itself, but one MISSING is silent: its
+# sections would simply never run anywhere. So the files on disk are counted against the parts.
+_pt_files="$(cd "$_pt_dir" && ls test-claude-sync-part*.sh 2>/dev/null | sort | tr '\n' ' ')"
+_pt_want_files="$(_pt_k=2; while [ "$_pt_k" -le "$_pt_n" ]; do printf 'test-claude-sync-part%s.sh\n' "$_pt_k"; _pt_k=$(( _pt_k + 1 )); done | sort | tr '\n' ' ')"
+check "#3680 there is one suite file for each later part, and none for a part that does not exist" \
+  "[ -n \"\$_pt_want_files\" ] && [ \"\$_pt_files\" = \"\$_pt_want_files\" ]"
+# One implementation: the part files differ only in their names, which is where each reads its
+# number from, so a fix made to one cannot be missed in the others.
+_pt_diff=""
+for _pt_wf in "$_pt_dir"/test-claude-sync-part*.sh; do
+  cmp -s "$_pt_wf" "$_pt_dir/test-claude-sync-part2.sh" || _pt_diff="$_pt_diff ${_pt_wf##*/}"
+done
+[ -z "$_pt_diff" ] || echo "  parts or files that broke the next check:$_pt_diff"
+check "#3680 every part's suite file is the same file" "[ \"\$_pt_n\" -gt 1 ] && [ -z \"\$_pt_diff\" ]"
+# The CI step that checks the sync suite divided its own work looks for it in the deal by FILE
+# NAME (.github/workflows/tests.yml). Naming only the first part's file, it would pass a CI part
+# holding only a later part as having nothing to divide, so every part's file is put through that
+# step's own match here (#3680).
+_pt_ci="$(grep -F 'test-claude-sync' "$(dirname "$_pt_dir")/.github/workflows/tests.yml" 2>/dev/null | grep -m1 -F 'deal.tsv' | sed -n "s/.*-v p=\"\$HOOK_TESTS_PART\" '\([^']*\)'.*/\1/p")"
+_pt_ci_miss=""
+_pt_k=1
+while [ "$_pt_k" -le "$_pt_n" ]; do
+  if [ "$_pt_k" -eq 1 ]; then _pt_wf="tests/test-claude-sync.sh"; else _pt_wf="tests/test-claude-sync-part$_pt_k.sh"; fi
+  printf '%s\t%s\t1\tmeasured\n' "$_pt_k" "$_pt_wf" > "$WORK/claude-sync-ci-deal.tsv"
+  awk -F'\t' -v p="$_pt_k" "$_pt_ci" "$WORK/claude-sync-ci-deal.tsv" 2>/dev/null || _pt_ci_miss="$_pt_ci_miss $_pt_k"
+  _pt_k=$(( _pt_k + 1 ))
+done
+rm -f "$WORK/claude-sync-ci-deal.tsv"
+[ -z "$_pt_ci_miss" ] || echo "  parts or files that broke the next check:$_pt_ci_miss"
+check "#3680 the CI step that checks the sync suite divided its work recognises every part's file" \
+  "[ -n \"\$_pt_ci\" ] && [ \"\$_pt_n\" -gt 1 ] && [ -z \"\$_pt_ci_miss\" ]"
 _pt_none="$(SUITE_PART= SUITE_SHARD=1/1 SUITE_SHARD_COVERAGE_ONLY=1 SUITE_NO_LOCK=1 SUITE_SECTION_TIMINGS= \
   SUITE_DEPTH="$SUITE_CHILD_DEPTH" SCRIPT_SELF="$SCRIPT_SELF" bash "$SCRIPT_SELF" 2>&1)"
-check "#3594 a run naming no half is the first half" "[ \"\$(_pt_field \"\$_pt_none\" first)\" = \"\$_pt_f1\" ] && [ \"\$(_pt_field \"\$_pt_none\" last)\" = \"\$_pt_l1\" ]"
-_pt_bad="$(_pt_cov 3)"; _pt_bad_rc=$?
-check "#3594 a half that does not exist is refused" "[ \"\$_pt_bad_rc\" -eq 2 ] && grep -q \"SUITE_PART='3'\" <<< \"\$_pt_bad\""
+check "#3594 a run naming no part is the first part" "[ \"\$(_pt_field \"\$_pt_none\" first)\" = \"\${_pt_first[1]:-}\" ] && [ \"\$(_pt_field \"\$_pt_none\" last)\" = \"\${_pt_last[1]:-}\" ]"
+_pt_bad="$(_pt_cov "$(( _pt_n + 1 ))")"; _pt_bad_rc=$?
+check "#3594 a part that does not exist is refused" "[ \"\$_pt_bad_rc\" -eq 2 ] && grep -q \"SUITE_PART='\$(( _pt_n + 1 ))'\" <<< \"\$_pt_bad\""
 check "#3594 and the refusal decides nothing" "! grep -q '^SUITE-SHARD-COVERAGE ' <<< \"\$_pt_bad\""
-# The runner's own copy, which is the one CI and every pull run.
-_pt_wrap="$(_pt_cov '' "$(dirname "$SCRIPT_SELF")/test-claude-sync-part2.sh")"
-check "#3594 tests/test-claude-sync-part2.sh runs the second half" \
-  "[ \"\$(_pt_field \"\$_pt_wrap\" first)\" = \"\$_pt_f2\" ] && [ \"\$(_pt_field \"\$_pt_wrap\" last)\" = \"\$_pt_l2\" ] && [ \"\$(_pt_field \"\$_pt_wrap\" part)\" = 2 ]"
-# A section in the second half that needs one in the first would run that one twice, once in each
-# suite, so the selector refuses it rather than borrowing across the cut.
+_pt_zero="$(_pt_cov 0)"; _pt_zero_rc=$?
+_pt_word="$(_pt_cov two)"; _pt_word_rc=$?
+check "#3680 part 0 and a part named by a word are refused too" \
+  "[ \"\$_pt_zero_rc\" -eq 2 ] && [ \"\$_pt_word_rc\" -eq 2 ] && ! grep -q '^SUITE-SHARD-COVERAGE ' <<< \"\$_pt_zero\$_pt_word\""
+# A section in a later part that needs one in an earlier part would run that one twice, once in
+# each suite, so the selector refuses it rather than borrowing across the cut. The last part's
+# first section is made to need the first part's first section.
 _pt_cross="$WORK/claude-sync-cross-part.sh"
-awk -v from="$SUITE_PART2_FROM" '{ print } index($0, "section \"") == 1 && index($0, from) { print "# needs: only one suite run at a time (#32)" }' \
+_pt_needed="$(awk -v n="$(( _pt_pend + 1 ))" -F'\t' 'NR == n { print $2 }' <<< "$_pt_list")"
+_pt_needed="${_pt_needed#== }"; _pt_needed="${_pt_needed% ==}"
+awk -v from="$(_pt_from "$_pt_n")" -v need="$_pt_needed" '{ print } index($0, "section \"") == 1 && index($0, from) { print "# needs: " need }' \
   "$SCRIPT_SELF" > "$_pt_cross"
-_pt_xout="$(_pt_cov 2 "$_pt_cross")"; _pt_xrc=$?
-check "#3594 a second half section needing a first half one is refused" \
-  "[ \"\$_pt_xrc\" -eq 2 ] && grep -q 'the other half' <<< \"\$_pt_xout\""
-check "#3594 and the copy it was refused in did carry that declaration" "[ \"\$(grep -c '^# needs: only one suite run at a time (#32)$' \"\$_pt_cross\")\" = 1 ]"
+_pt_xout="$(_pt_cov "$_pt_n" "$_pt_cross")"; _pt_xrc=$?
+check "#3594 a later part's section needing an earlier part's one is refused" \
+  "[ \"\$_pt_xrc\" -eq 2 ] && grep -q 'another part' <<< \"\$_pt_xout\""
+check "#3594 and the copy it was refused in did carry that declaration" "[ -n \"\$_pt_needed\" ] && [ \"\$(grep -c -F -x -- \"# needs: \$_pt_needed\" \"\$_pt_cross\")\" = 1 ]"
 rm -f "$_pt_cross"
-# A copy without the cut, which is what the probe shards build and what a renamed heading would
-# leave: all of it is the first half, and the second half refuses rather than passing over nothing.
+# A copy without any cut, which is what the probe shards build: all of it is the first part, and
+# every later part refuses rather than passing over nothing.
 _pt_nocut="$WORK/claude-sync-no-cut.sh"
-awk -v from="$SUITE_PART2_FROM" '!(index($0, "section \"") == 1 && index($0, from))' "$SCRIPT_SELF" > "$_pt_nocut"
+cp "$SCRIPT_SELF" "$_pt_nocut"
+for _pt_cut in ${_pt_froms[@]+"${_pt_froms[@]}"}; do
+  awk -v from="$_pt_cut" '!(index($0, "section \"") == 1 && index($0, from))' "$_pt_nocut" > "$_pt_nocut.next" && mv "$_pt_nocut.next" "$_pt_nocut"
+done
 _pt_nc1="$(_pt_cov 1 "$_pt_nocut")"
-_pt_nc2="$(_pt_cov 2 "$_pt_nocut")"; _pt_nc2rc=$?
-check "#3594 a copy with no cut is all first half" "[ \"\$(_pt_field \"\$_pt_nc1\" last)\" = \"\$(( _pt_total - 1 ))\" ]"
-check "#3594 and its second half is refused as empty" \
-  "[ \"\$_pt_nc2rc\" -eq 2 ] && grep -q 'holds no sections' <<< \"\$_pt_nc2\" && ! grep -q '^SUITE-SHARD-COVERAGE ' <<< \"\$_pt_nc2\""
+_pt_nc_refused=0
+_pt_k=2
+while [ "$_pt_k" -le "$_pt_n" ]; do
+  _pt_c="$(_pt_cov "$_pt_k" "$_pt_nocut")"; _pt_crc=$?
+  if [ "$_pt_crc" -eq 2 ] && grep -q 'holds no sections' <<< "$_pt_c" && ! grep -q '^SUITE-SHARD-COVERAGE ' <<< "$_pt_c"; then
+    _pt_nc_refused=$(( _pt_nc_refused + 1 ))
+  fi
+  _pt_k=$(( _pt_k + 1 ))
+done
+check "#3594 a copy with no cut is all first part" "[ \"\$(_pt_field \"\$_pt_nc1\" last)\" = \"\$(( _pt_total - _pt_n + 1 ))\" ]"
+check "#3594 and every later part of it is refused as empty" "[ \"\$_pt_nc_refused\" -eq \"\$(( _pt_n - 1 ))\" ]"
 rm -f "$_pt_nocut"
+# A heading renamed in the real file, which is a cut going missing: that part is refused, and the
+# part before it takes its sections, so between them the parts still run every one of them.
+_pt_gone="$WORK/claude-sync-cut-gone.sh"
+awk -v from="$(_pt_from 2)" 'index($0, "section \"") == 1 && (i = index($0, from)) { $0 = substr($0, 1, i - 1) "a heading renamed since (#3680)" substr($0, i + length(from)) } { print }' "$SCRIPT_SELF" > "$_pt_gone"
+_pt_g1="$(_pt_cov 1 "$_pt_gone")"
+_pt_g2="$(_pt_cov 2 "$_pt_gone")"; _pt_g2rc=$?
+_pt_g3="$(_pt_cov 3 "$_pt_gone")"
+check "#3680 a later part whose heading went is refused, never passed over nothing" \
+  "[ \"\$_pt_g2rc\" -eq 2 ] && grep -q 'holds no sections' <<< \"\$_pt_g2\""
+check "#3680 and the part before it runs that part's sections, so none is left out" \
+  "[ \"\$(_pt_field \"\$_pt_g1\" first)\" = \"\${_pt_first[1]:-}\" ] && [ \"\$(_pt_field \"\$_pt_g1\" last)\" = \"\${_pt_last[2]:-}\" ] && [ \"\$(_pt_field \"\$_pt_g3\" first)\" = \"\${_pt_first[3]:-}\" ]"
+rm -f "$_pt_gone"
+# A section added later lands in the part whose range it falls in, and in no other.
+_pt_added="$WORK/claude-sync-section-added.sh"
+awk -v from="$(_pt_from 3)" 'index($0, "section \"") == 1 && index($0, from) && !d { print "section \"== zzz a section added later (#3680) ==\""; print "check \"zzz the added section ran\" \"true\""; d = 1 } { print }' "$SCRIPT_SELF" > "$_pt_added"
+_pt_a2="$(_pt_cov 2 "$_pt_added")"; _pt_a3="$(_pt_cov 3 "$_pt_added")"
+check "#3680 a section added later lands in the part it falls in" \
+  "[ \"\$(_pt_field \"\$_pt_a2\" last)\" = \"\$(( \${_pt_last[2]:-0} + 1 ))\" ] && [ \"\$(_pt_field \"\$_pt_a3\" first)\" = \"\$(( \${_pt_first[3]:-0} + 1 ))\" ]"
+rm -f "$_pt_added"
 
 section "== the runner says how much of the machine this suite may take (#136) =="
 # The runner starts several suites at once and this one splits itself into shards, and the two
@@ -12375,6 +12643,23 @@ _pl(){ SUITE_PLAN_ONLY=1 SUITE_NO_LOCK=1 SUITE_DEPTH="$SUITE_CHILD_DEPTH" SCRIPT
 _pl_def="$(_pl -u HOOK_TESTS_SLOTS -u SUITE_JOBS)"
 check "#136 with no grant and nothing asked for, the suite picks its own default" \
   "line_has \"\$_pl_def\" 'SUITE-PLAN' 'jobs=4' 'source=default'"
+
+# The nightly run at a shifted clock multiplies every wall limit by SUITE_WALL_SCALE (#4987), and
+# this suite's own two deadlines are its limits, so they take the same factor; unset, they are as
+# given. A part hands the factor on to the suite it starts, since arming takes it out of the
+# environment.
+_pl_wall="$(_pl -u SUITE_WALL_SCALE SUITE_TIMEOUT=1800 SUITE_STALL_TIMEOUT=480)"
+check "#4987 with no factor, the suite's two deadlines are as given" \
+  "line_has \"\$_pl_wall\" 'SUITE-PLAN' 'timeout=1800' 'stall=480'"
+_pl_wall="$(_pl SUITE_WALL_SCALE=2 SUITE_TIMEOUT=1800 SUITE_STALL_TIMEOUT=480)"
+check "#4987 a factor of 2 doubles both of the suite's deadlines, exactly" \
+  "line_has \"\$_pl_wall\" 'SUITE-PLAN' 'timeout=3600' 'stall=960'"
+_pl_wall="$(SUITE_PLAN_ONLY=1 SUITE_NO_LOCK=1 SUITE_DEPTH="$SUITE_CHILD_DEPTH" SCRIPT_SELF="$SCRIPT_SELF" SUITE_WALL_SCALE=2 SUITE_TIMEOUT=1800 SUITE_STALL_TIMEOUT=480 bash "${SCRIPT%/*}/tests/test-claude-sync-part2.sh" 2>&1)"
+check "#4987 ... and so do they when a part starts the suite" \
+  "line_has \"\$_pl_wall\" 'SUITE-PLAN' 'timeout=3600' 'stall=960'"
+_pl_wall="$(_pl SUITE_WALL_SCALE=two)"
+check "#4987 a factor that is not a whole number above zero is refused" \
+  "line_has \"\$_pl_wall\" \"SUITE_WALL_SCALE='two'\" 'not a whole number above zero'"
 
 _pl_grant="$(_pl -u SUITE_JOBS HOOK_TESTS_SLOTS=2)"
 check "#136 a grant from the runner decides how many shards run" \
@@ -13670,13 +13955,19 @@ dbg "send carrying the organisation in a file whose name holds a double quote: r
 check "#3499 a file whose name holds a double quote is scanned for work names, and the send refused" \
   "[ '$rc_wng2' -ne 0 ] && line_has \"\$out_wng2\" 'names a work organisation' 'agents/quo\"ted\.md:1' && out_lacks \"\$out_wng2\" 'acme-hq'"
 rm -f "$WNG/agents/quo\"ted.md"
-printf 'see acme-hq/widgets#12 for the history\n' > "$WNG/agents/two
+# Since claude-config#3540 the send never stages a name holding a line break, so such a file reaches
+# the scan only as a staged copy an older version of the tool left in the clone, which the send
+# commits. Made here by hand, as that version made it, so the scan still meets one.
+mkdir -p "$WNC/payload/agents"
+printf 'see acme-hq/widgets#12 for the history\n' > "$WNC/payload/agents/two
 lines.md"
 if out_wng3="$(_wng)"; then rc_wng3=0; else rc_wng3=$?; fi
 dbg "send carrying the organisation in a file whose name holds a line break: rc=$rc_wng3 $out_wng3"
 check "#3499 a file whose name holds a line break is scanned for work names, and the send refused" \
   "[ '$rc_wng3' -ne 0 ] && line_has \"\$out_wng3\" 'names a work organisation' 'lines\.md:1' && out_lacks \"\$out_wng3\" 'acme-hq'"
 check "#3499 and neither reached the shared repo" "[ \"\$(git -C '$WNB' rev-parse main)\" = '$wn_head0' ]"
+rm -f "$WNC/payload/agents/two
+lines.md"
 
 section "== a refused send is reported by status and stuck until a send gets through, and a lesson naming a work organisation is caught when written (#2530) =="
 # On one Mac the change watcher's send was refused 71 times by the work names scan, and the only
@@ -13978,6 +14269,12 @@ check "#3465 a file whose name holds a backslash is read by the check, and the s
 rm -f "$HPH/hooks/runq/back\\slash.json"
 printf '{"cwd":"%s/projects/site"}\n' "$HP_BAD" > "$HPH/hooks/runq/new
 line.json"
+# Since claude-config#3540 the send never stages a name holding a line break, so such a file reaches a
+# send only as a staged copy an older version of the tool left in the clone, which the send commits.
+# Made here by hand, as that version made it, so the check still meets one.
+mkdir -p "$HPC/payload/hooks/runq"
+cp "$HPH/hooks/runq/new
+line.json" "$HPC/payload/hooks/runq/"
 if out_hpq3="$(_hp bash "$SCRIPT" send)"; then rc_hpq3=0; else rc_hpq3=$?; fi
 dbg "send carrying a file whose name holds a newline: rc=$rc_hpq3 $out_hpq3"
 # The check prints that name across two lines, so reading its output line by line found no file and
@@ -13992,7 +14289,7 @@ out_hpq3_st="$(_hp bash "$SCRIPT" stuck)"
 check "#3499 and stuck names the same file on its one line" \
   "line_has \"\$out_hpq3_st\" 'send-refused' 'did not pass that check' 'runq/new.nline\.json:1'"
 check "#3465 and none of the three reached the shared repo" "[ \"\$(git -C '$HPB' rev-parse main)\" = '$hp_head_q' ]"
-rm -rf "$HPH/hooks/runq"
+rm -rf "$HPH/hooks/runq" "$HPC/payload/hooks/runq"
 if out_hpq4="$(_hp bash "$SCRIPT" send)"; then rc_hpq4=0; else rc_hpq4=$?; fi
 check "#3465 control: with those files gone the send goes through" "[ '$rc_hpq4' -eq 0 ]"
 # A commit the shared repo lacks is read even when the clone has no upstream set, as a commit made by
@@ -14497,6 +14794,11 @@ printf 'echo backslash\n' > "$HPH/hooks/back\\slash.sh"
 printf 'echo tab\n' > "$HPH/hooks/tab$(printf '\t')name.sh"
 printf 'echo two lines\n' > "$HPH/hooks/two
 lines.sh"
+# Since claude-config#3540 a send never stages a name holding a line break, so the only staged copy
+# of one a clone can hold is a copy an older version of the tool left there. Made here by hand, as
+# that version made it, so the set aside still meets one.
+printf 'echo two lines\n' > "$HPC/payload/hooks/two
+lines.sh"
 _hp_held_kept(){   # every file held with the failing one is still in this Mac's config, as written
   grep -q 'projects/site' "$HPH/hooks/run/k.json" && grep -qx 'echo quoted' "$HPH/hooks/quo\"ted.sh" \
     && grep -qx 'echo backslash' "$HPH/hooks/back\\slash.sh" && grep -qx 'echo tab' "$HPH/hooks/tab$(printf '\t')name.sh" \
@@ -14512,9 +14814,11 @@ check "#3499 and receives what the other Mac sent, into the clone and into this 
 check "#3499 and the held files are all still in this Mac's config, whatever their names hold" "_hp_held_kept"
 hp_left14="$(git -C "$HPC" status --porcelain --untracked-files=all -- payload 2>/dev/null || true)"
 dbg "what the held sync left uncommitted in the clone: $hp_left14"
-# A name holding a line break is the one kind left in the clone, on purpose and said: the apply that
-# follows reads its lists a line at a time, and with that staged copy set aside it removed the file
-# from this Mac's config (measured here on 2026-11-23, which is why it is left).
+# A name holding a line break is the one kind left in the clone, on purpose and said: a copy set
+# aside under such a name would be reported through lists read one name to a line (claude-config#3540,
+# see set_aside_payload_edits).
+check "#3540 and no comparison in the held sync fails on a name holding a line break" \
+  "out_lacks \"\$out_hp14\" 'newline in string'"
 check "#3499 and no staged copy with a quote, a backslash or a tab in its name is left behind in the clone" \
   "out_lacks \"\$hp_left14\" 'quo|slash|tab|k\.json'"
 # Each is a whole status line, as git spells the name in quotes, so a match is that one file in the
@@ -14560,7 +14864,7 @@ dbg "pull over a staged copy whose name holds a line break: rc=$rc_hp17 $out_hp1
 check "#3499 a pull that cannot receive over a staged copy whose name holds a line break refuses, and receives nothing" \
   "[ '$rc_hp17' -ne 0 ] && [ \"\$(git -C '$HPC' rev-parse HEAD)\" = '$hp_head4' ] && line_has \"\$out_hp17\" 'git refused to fast-forward' 'NOTHING was received'"
 check "#3499 and says which file stands in the way, why it was left there, and what clears it" \
-  "line_has \"\$out_hp17\" 'left where they were' 'line break' 'hooks/two.nlines\.sh' 'Rename each in this Mac.s config'"
+  "line_has \"\$out_hp17\" 'left where they were' 'line break or another control character' 'hooks/two.nlines\.sh' 'Move each out of'"
 check "#3499 and never calls it an edit outside the payload to commit or discard" \
   "out_lacks \"\$out_hp17\" 'OUTSIDE the payload|discard'"
 # The name is held in a variable the expression expands, so a failure prints the expression on one
@@ -14568,9 +14872,118 @@ check "#3499 and never calls it an edit outside the payload to commit or discard
 hp_nl_name=$'two\nlines.sh'
 check "#3499 and this Mac's own copy, and the staged one, are as they were" \
   "grep -qx 'echo two lines' \"$HPH/hooks/\$hp_nl_name\" && grep -qx 'echo two lines' \"$HPC/payload/hooks/\$hp_nl_name\""
+# What the refusal says clears it does (L111): since claude-config#3540 no receive changes such a
+# staged copy, so renaming this Mac's file alone left it standing in the way. Moved out of the
+# clone, the next pull receives, and this Mac's own copy is not touched.
+mv "$HPC/payload/hooks/$hp_nl_name" "$WORK/homepath-legacy-staged.aside"
+if out_hp18="$(_hp bash "$SCRIPT" pull)"; then rc_hp18=0; else rc_hp18=$?; fi
+dbg "pull once the staged copy is moved out of the clone: rc=$rc_hp18 $out_hp18"
+check "#3540 with that staged copy moved out of the clone, as the refusal says, the pull receives" \
+  "[ '$rc_hp18' -eq 0 ] && [ \"\$(git -C '$HPC' rev-parse HEAD)\" = \"\$(git -C '$HPB' rev-parse main)\" ]"
+check "#3540 and this Mac's own copy of it is untouched by what arrived under its name" \
+  "grep -qx 'echo two lines' \"$HPH/hooks/\$hp_nl_name\""
 rm -f "$HPH/hooks/quo\"ted.sh" "$HPH/hooks/back\\slash.sh" "$HPH/hooks/tab$(printf '\t')name.sh" "$HPH/hooks/two
 lines.sh" "$HPH/hooks/other.sh"
 rm -f "$HPH"/hooks/*.conflict-* 2>/dev/null || true
+# THIS MAC'S UNSENT FILE WHOSE NAME HOLDS A LINE BREAK, THROUGH AN APPLY (claude-config#3540). The
+# apply holds back this Mac's unsent files by reading rsync's itemized lines, and rsync prints a line
+# break in a name as \#012, so the name it printed matched no file, nothing was held back, and the
+# mirror's --delete removed the file. A plain pull did it, with no refused send before it. Such a
+# name is now never carried: never staged, never sent, never received, and never removed or replaced
+# on this Mac, and every run that meets one says so, the character written as an escape. Every odd
+# name is written here as an escape, and held in a variable the checks expand, so a failure prints
+# on one line (test-fail-margin.sh).
+LBB="$WORK/linebreak-bare.git"; git init -q --bare -b main "$LBB"
+LBC="$WORK/linebreak-clone"; git clone -q "$LBB" "$LBC" 2>/dev/null
+LBH="$WORK/linebreak-home"; mkdir -p "$LBH/hooks"; echo '{"hooks":{}}' > "$LBH/settings.json"
+printf 'echo base\n' > "$LBH/hooks/base.sh"
+LBO="$WORK/linebreak-other"
+_lb(){ env HOME="$HPE" HOOK_TESTS_RUNNING=1 SYNC_LOG_FILE="$WORK/linebreak-sync.log" SYNC_NO_HOOK_TESTS=1 SYNC_NO_SEND_TESTS=1 SYNC_NO_NOTIFY=1 SYNC_HOSTNAME=lbmac CLAUDE_HOME="$LBH" SYNC_REPO="$LBC" "$@" 2>&1; }
+_lb_other_sends(){   # $1 = a name under payload/hooks  $2 = its one line: the other Mac sends it
+  [ -d "$LBO" ] || git clone -q "$LBB" "$LBO" 2>/dev/null
+  git -C "$LBO" pull -q origin main 2>/dev/null
+  printf '%s\n' "$2" > "$LBO/payload/hooks/$1"
+  git -C "$LBO" add payload/hooks
+  git -C "$LBO" -c user.email=t@example.com -c user.name=t commit -q -m "the other Mac sends a hook"
+  git -C "$LBO" push -q origin HEAD:main
+}
+_lb bash "$SCRIPT" sync >/dev/null || true
+check "#3540 control: the line break fixture's first sync sends" "git -C '$LBB' rev-parse -q --verify main >/dev/null"
+lb_nl=$'two\nlines.sh'; lb_cr=$'car\rret.sh'; lb_ctl=$'bell\007.sh'
+lb_tab=$'tab\tname.sh'; lb_dash='-dash.sh'; lb_trail='trail.sh '; lb_bs='back\slash.sh'
+printf 'echo two lines\n' > "$LBH/hooks/$lb_nl"
+printf 'echo cr\n' > "$LBH/hooks/$lb_cr"
+printf 'echo bell\n' > "$LBH/hooks/$lb_ctl"
+printf 'echo tab\n' > "$LBH/hooks/$lb_tab"
+printf 'echo dash\n' > "$LBH/hooks/$lb_dash"
+printf 'echo trail\n' > "$LBH/hooks/$lb_trail"
+printf 'echo backslash\n' > "$LBH/hooks/$lb_bs"
+printf 'echo plain\n' > "$LBH/hooks/plain.sh"
+_lb_other_sends other1.sh 'echo from the other Mac'
+if out_lb1="$(_lb bash "$SCRIPT" pull)"; then rc_lb1=0; else rc_lb1=$?; fi
+dbg "plain pull over unsent files with awkward names: rc=$rc_lb1 $out_lb1"
+check "#3540 control: a plain pull receives, and keeps an unsent file with an ordinary name" \
+  "[ '$rc_lb1' -eq 0 ] && grep -qx 'echo from the other Mac' '$LBH/hooks/other1.sh' && grep -qx 'echo plain' '$LBH/hooks/plain.sh'"
+check "#3540 a plain pull keeps this Mac's unsent file whose name holds a line break" \
+  "grep -qx 'echo two lines' \"$LBH/hooks/\$lb_nl\""
+check "#3540 and one whose name holds a carriage return or another control character" \
+  "grep -qx 'echo cr' \"$LBH/hooks/\$lb_cr\" && grep -qx 'echo bell' \"$LBH/hooks/\$lb_ctl\""
+check "#3540 and says they are not carried, naming each on one line with the character written as an escape" \
+  "line_has \"\$out_lb1\" 'NOT carried' 'left exactly where' 'hooks/two.nlines\.sh' 'hooks/car.rret\.sh' 'hooks/bell.007\.sh' 'Rename each'"
+check "#3540 control: names with a tab, a leading dash, a trailing space or a backslash are kept, and held back as unsent edits" \
+  "grep -qx 'echo tab' \"$LBH/hooks/\$lb_tab\" && grep -qx 'echo dash' \"$LBH/hooks/\$lb_dash\" && grep -qx 'echo trail' \"$LBH/hooks/\$lb_trail\" && grep -qx 'echo backslash' \"$LBH/hooks/\$lb_bs\" && line_has \"\$out_lb1\" 'left them alone' 'hooks/-dash\.sh' 'hooks/back.slash\.sh'"
+check "#3540 and none of those four is named as not carried" \
+  "! printf '%s\n' \"\$out_lb1\" | grep 'NOT carried' | grep -qE 'hooks/(tab|-dash|trail|back)'"
+# The issue's own sequence: a refused send leaves its staged copies in the clone, and they are set
+# aside before an apply, as a held sync sets them aside. A name the sync does not carry was never
+# staged, so this Mac's copy is the only one, and the apply that follows still keeps it.
+mkdir -p "$LBH/hooks/run"; printf '{"cwd":"%s/projects/site"}\n' "$HP_BAD" > "$LBH/hooks/run/k.json"
+if out_lb2="$(_lb bash "$SCRIPT" send)"; then rc_lb2=0; else rc_lb2=$?; fi
+dbg "send held by the home path check: rc=$rc_lb2 $out_lb2"
+lb_left2="$(git -C "$LBC" status --porcelain --untracked-files=all -- payload 2>/dev/null || true)"
+dbg "what the held send staged: $lb_left2"
+check "#3540 control: the send is held, and leaves the files it staged in the clone" \
+  "[ '$rc_lb2' -ne 0 ] && grep -qE '^\?\? payload/hooks/plain\.sh$' <<< \"\$lb_left2\""
+check "#3540 and the send never staged a name holding a line break" \
+  "[ ! -e \"$LBC/payload/hooks/\$lb_nl\" ]"
+git -C "$LBC" checkout -q HEAD -- payload 2>/dev/null || true
+git -C "$LBC" clean -q -f -- payload 2>/dev/null || true
+rm -rf "$LBH/hooks/run"
+_lb_other_sends other2.sh 'echo from the other Mac again'
+if out_lb3="$(_lb bash "$SCRIPT" pull)"; then rc_lb3=0; else rc_lb3=$?; fi
+dbg "pull after the staged copies were set aside: rc=$rc_lb3 $out_lb3"
+check "#3540 with the staged copies set aside after a held send, the pull still keeps it" \
+  "[ '$rc_lb3' -eq 0 ] && grep -qx 'echo from the other Mac again' '$LBH/hooks/other2.sh' && grep -qx 'echo two lines' \"$LBH/hooks/\$lb_nl\""
+check "#3540 and no comparison fails on its name" "out_lacks \"\$out_lb3\" 'newline in string'"
+# A send that goes out carries everything else and never the name it cannot carry.
+if out_lb4="$(_lb bash "$SCRIPT" sync)"; then rc_lb4=0; else rc_lb4=$?; fi
+dbg "a sync that sends: rc=$rc_lb4 $out_lb4"
+lb_tree4="$(git -C "$LBB" ls-tree -r --name-only main -- payload/hooks 2>/dev/null || true)"
+check "#3540 a sync sends the ordinary files and never the one whose name holds a line break" \
+  "[ '$rc_lb4' -eq 0 ] && grep -q '^payload/hooks/plain\.sh$' <<< \"\$lb_tree4\" && ! grep -q 'lines\.sh' <<< \"\$lb_tree4\""
+check "#3540 and it is still on this Mac afterwards" "grep -qx 'echo two lines' \"$LBH/hooks/\$lb_nl\""
+# A copy the shared repo holds under such a name, put there by an older version, is never received,
+# so it can neither replace this Mac's copy nor be removed again by the next apply, and it is said.
+lb_in=$'in\ncoming.sh'
+_lb_other_sends "$lb_in" 'echo from an older version'
+if out_lb5="$(_lb bash "$SCRIPT" pull)"; then rc_lb5=0; else rc_lb5=$?; fi
+dbg "pull with such a name arriving: rc=$rc_lb5 $out_lb5"
+check "#3540 a name the shared repo holds with a line break in it is not received, and the pull says so" \
+  "[ '$rc_lb5' -eq 0 ] && [ ! -e \"$LBH/hooks/\$lb_in\" ] && line_has \"\$out_lb5\" 'NOT received' 'hooks/in.ncoming\.sh'"
+# The comparison that decides whether a set aside copy still holds anything, given a live file whose
+# name holds a backslash (claude-config#3540). It took that name as awk -v, which reads a backslash as
+# an escape (and refuses a line break outright, "newline in string"), so it read no live file and
+# counted every line of the copy as only there. A copy that is the live file re-wrapped holds nothing.
+lb_bsw='wrap\name.md'
+mkdir -p "$LBH/agents"; printf 'the same words wrapped again\n' > "$LBH/agents/$lb_bsw"
+printf 'the same words\nwrapped again\n' > "$LBH/agents/$lb_bsw.conflict-lbmac"
+out_lb6="$(_lb bash "$SCRIPT" status)"
+dbg "status with uncarried names and a re-wrapped conflict copy: $out_lb6"
+check "#3540 status names both, under its own heading" \
+  "line_has \"\$out_lb6\" 'never sent and never removed' 'hooks/two.nlines\.sh' && line_has \"\$out_lb6\" 'never received' 'hooks/in.ncoming\.sh'"
+check "#3540 a conflict copy beside a live file whose name holds a backslash is compared with that file" \
+  "line_has \"\$out_lb6\" 'wrap.name\.md\.conflict-lbmac' 'nothing in it is missing from the live file' && out_lacks \"\$out_lb6\" 'wrap.name\.md\.conflict-lbmac.*STILL only here'"
+rm -f "$LBH/agents/$lb_bsw" "$LBH/agents/$lb_bsw.conflict-lbmac"
 rm -rf "$HPH/hooks/run"
 # A check that could not run judged nothing, so the send is refused and says so, never passed
 # (L98): a copy of the tool with no check beside it, without git, where every file is being sent.
@@ -16100,6 +16513,13 @@ if [ "\${CI_STATE:-}" = "ratelimited" ]; then
   esac
   exit 1
 fi
+# A 502, logged as gh 2.89 logs one under GH_DEBUG=api, so the allowance helper reads its status.
+if [ "\${CI_STATE:-}" = "server502" ]; then
+  . "${SCRIPT%/*}/payload/hooks/gh-allowance-fixtures/fake-log.sh"
+  GHA_FAKE_STATUS="502 Bad Gateway" gha_fake_log core 4000
+  echo "gh: Server Error (HTTP 502)" >&2
+  exit 1
+fi
 printf '%s\n' "\$CI_STATE"
 STUB
 chmod +x "$CIBIN/gh"
@@ -16133,6 +16553,9 @@ CI_REG="$WORK/ci-clone-registry"; : > "$CI_REG"
 # is lost, so each publish records whether it landed, and one check at the end of the section reads
 # the record.
 ci_publish_a(){   # ci_publish_a <text> -> a commit making from-A.sh hold that text lands on the shared main
+  # Each publish asked is recorded before it is tried, so the check counts what the cases asked for
+  # rather than a number written down, and a publish that ended before saying how it went is seen.
+  printf 'asked %s\n' "$1" >> "$WORK/ci-publish.log"
   printf '%s\n' "$1" > "$WORK/ci-from-A.sh"
   # To stderr, so a FAIL it prints is seen in the run's log rather than captured as B's output.
   if fixture_land "$CIA" hooks/from-A.sh "$WORK/ci-from-A.sh" >&2; then
@@ -16259,6 +16682,78 @@ check "#593 an HTTP 429 is read as a rate limit, and as the short secondary kind
 out_rl4="$(CI_RL_KIND=other403 CI_RESET="$_rl_reset" ci_case ratelimited4 ratelimited)"
 check "#593 a 403 that is not a rate limit is not called one" \
   "case \"\$out_rl4\" in *'rate limit'*) false ;; *'could not read whether'*) true ;; *) false ;; esac"
+
+# THE ALLOWANCE FLOOR (claude-config#4841). The watcher's verdict reads go through
+# lib/gh-allowance.sh, so a run that has already seen the account's allowance fall under the floor
+# kept for merges asks GitHub nothing more and says so, rather than spending the reserve one commit
+# at a time. The run is held here by a call made through the helper first, under the same GHA_RUN,
+# with a stand in gh that answers as gh does under GH_DEBUG=api with 100 of 5000 left.
+_gha_dir="$WORK/ci-gha-state"; mkdir -p "$_gha_dir"
+cat > "$WORK/ci-low-gh" <<STUB
+#!/usr/bin/env bash
+. "${SCRIPT%/*}/payload/hooks/gh-allowance-fixtures/fake-log.sh"
+gha_fake_log core 100
+printf '[]\n'
+STUB
+chmod +x "$WORK/ci-low-gh"
+GH_ALLOWANCE_GH="$WORK/ci-low-gh" GH_ALLOWANCE_STATE_DIR="$_gha_dir" GHA_RUN=ci-held \
+  bash "${SCRIPT%/*}/payload/hooks/lib/gh-allowance.sh" call api user >/dev/null 2>&1
+check "#4841 the fixture really holds the run (its stop is recorded)" \
+  "[ -f '$_gha_dir/gh-allowance-stop.ci-held' ]"
+: > "$CI_CALLS"
+out_floor="$(GH_ALLOWANCE_STATE_DIR="$_gha_dir" GHA_RUN=ci-held ci_case floor success)"
+dbg "#4841 allowance floor: $out_floor"
+check "#4841 a run held at the allowance floor does not ask GitHub for the verdict" \
+  "! grep -q 'check-runs' '$CI_CALLS'"
+check "#4841 so the head is not applied on a verdict nobody read" "! ci_applied floor"
+check "#4841 and it names the allowance floor as the cause, not gh's login" \
+  "case \"\$out_floor\" in *'allowance'*'floor'*) true ;; *) false ;; esac"
+check "#4841 and it is the unreadable outcome, on the same clock as a rate limit" \
+  "case \"\$out_floor\" in *'SEND-OUTCOME ci-unreadable'*) true ;; *) false ;; esac"
+# The control: the same tick in a run nobody held reads the verdict and applies a green head, so
+# the refusal above is the floor's and not the fixture's.
+: > "$CI_CALLS"
+out_floor_ok="$(GH_ALLOWANCE_STATE_DIR="$_gha_dir" GHA_RUN=ci-free ci_case floor-free success)"
+check "#4841 a run not held reads the verdict through the helper and applies a green head" \
+  "grep -q 'check-runs' '$CI_CALLS' && ci_applied floor-free"
+# status, in the held run, on the clone the floor left behind main: the line saying it is behind
+# names the floor and the allowance left, and sends nobody to check a login that is fine.
+out_floor_st="$(GH_ALLOWANCE_STATE_DIR="$_gha_dir" GHA_RUN=ci-held CI_STATE=success SYNC_GH="$CIBIN/gh" \
+  SYNC_REPO_SLUG="$CI_SLUG" SYNC_CLONE_REGISTRY="$CI_REG" CLAUDE_HOME="$(ci_home floor)" SYNC_REPO="$(ci_repo floor)" \
+  SYNC_NO_NOTIFY=1 bash "$SCRIPT" status 2>&1)"
+dbg "#4841 allowance floor, status: $out_floor_st"
+check "#4841 status says the allowance floor held the read of whether main's commits passed" \
+  "case \"\$out_floor_st\" in *'behind main'*'allowance floor'*'100 of 5000'*) true ;; *) false ;; esac"
+check "#4841 and sends nobody to check gh's login for it" \
+  "case \"\$out_floor_st\" in *'Check that gh is installed and logged in'*) false ;; *) true ;; esac"
+# The run is more than a process id, which the system hands out again: a stop an older process left
+# under the id alone does not hold the claude-sync that is given the same id. The driver files that
+# stop under its own process id and then becomes claude-sync, so the two ids are one.
+cat > "$WORK/ci-reuse.sh" <<DRV
+#!/usr/bin/env bash
+printf '9999999999\tan older process\n' > "$_gha_dir/gh-allowance-stop.claude-sync_\$\$"
+exec bash "$SCRIPT" "\$@"
+DRV
+: > "$CI_CALLS"
+out_reuse="$(unset GHA_RUN; GH_ALLOWANCE_STATE_DIR="$_gha_dir" SCRIPT="$WORK/ci-reuse.sh" ci_case reuse success)"
+dbg "#4841 a reused process id: $out_reuse"
+check "#4841 a stop filed under a process id alone does not hold the claude-sync given that id" \
+  "grep -q 'check-runs' '$CI_CALLS' && ci_applied reuse"
+# The verdict read is made once per commit of a walk, so a server error there is never tried again
+# after a sleep inside the sync, nor waited on for a reset (#4830): the helper's retries are off for
+# it. The sleep is a stand in that records what it was asked for, so nothing here waits.
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$1" >> "%s"\n' "$WORK/ci-5xx-sleeps" > "$WORK/ci-5xx-sleep"
+chmod +x "$WORK/ci-5xx-sleep"
+: > "$CI_CALLS"; : > "$WORK/ci-5xx-sleeps"
+out_5xx="$(GH_ALLOWANCE_SLEEP="$WORK/ci-5xx-sleep" GH_ALLOWANCE_WAIT=1 \
+  GH_ALLOWANCE_STATE_DIR="$_gha_dir" GHA_RUN=ci-5xx ci_case server5xx server502)"
+dbg "#4830 a 502 on the verdict read: $out_5xx"
+check "#4830 the fixture really answers the verdict read with a 502" "grep -q 'check-runs' '$CI_CALLS'"
+check "#4830 a 502 on the verdict read is never slept on and tried again inside the sync" \
+  "[ ! -s '$WORK/ci-5xx-sleeps' ]"
+check "#4830 so each commit's verdict is asked once" \
+  "[ \"\$(grep -c 'check-runs' '$CI_CALLS')\" = \"\$(sort -u '$CI_CALLS' | grep -c 'check-runs')\" ]"
+check "#4830 and the head is not applied on a verdict nobody read" "! ci_applied server5xx"
 
 # AN UNREADABLE VERDICT MUST NOT BLOCK FOR EVER (claude-config#327). Failing closed is right while
 # the answer might still arrive, and wrong once it is clear no answer is coming: gh not logged in,
@@ -16491,10 +16986,10 @@ rm -f "$(ci_repo red)/.ci-red-since"
 out_rdstk2="$(CLAUDE_HOME="$(ci_home red)" SYNC_REPO="$(ci_repo red)" SYNC_NO_NOTIFY=1 bash "$SCRIPT" stuck 2>&1 || true)"
 check "#391 and says nothing at all once there is no record" \
   "[ -z \"\$out_rdstk2\" ]"
-# The record ci_publish_a keeps: 15 cases and the two clock commits, every one on the shared main
-# when it was published, so no refusal above passed on a commit that was never there (#2460).
-check "#2460 every commit A published reached the shared main, all 17 of them" \
-  "[ \"\$(grep -c '^landed ' '$WORK/ci-publish.log')\" -eq 17 ] && ! grep -q '^MISSING ' '$WORK/ci-publish.log'"
+# The record ci_publish_a keeps: each case's commit and the two clock commits, every one on the
+# shared main when it was published, so no refusal above passed on a commit that was never there (#2460).
+check "#2460 every commit A published reached the shared main, as many as the cases asked for" \
+  "[ \"\$(grep -c '^asked ' '$WORK/ci-publish.log')\" -gt 0 ] && [ \"\$(grep -c '^landed ' '$WORK/ci-publish.log')\" -eq \"\$(grep -c '^asked ' '$WORK/ci-publish.log')\" ] && ! grep -q '^MISSING ' '$WORK/ci-publish.log'"
 
 section "== the Mac that SENT a commit learns when its tests failed (#340) =="
 # needs: only a commit CI has passed is applied automatically
@@ -19918,7 +20413,7 @@ echo '{"hooks":{}}' > "$RT20H/settings.json"; printf '# rules\n' > "$RT20H/CLAUD
 rt20_src="$(cd "$(dirname "$SCRIPT")" && pwd)/payload/hooks"
 cp "$rt20_src/test-run-all-tests-real-tree.sh" "$rt20_src/run-all-tests.sh" "$RT20H/hooks/"
 python3 "$rt20_src/lib/install-hook-libs.py" "$rt20_src/lib" "$RT20H/hooks/lib" suite-deadline.sh suite-isolation.sh \
-  recorded-pid.sh repo-files.sh whole-number.sh load-average.sh checkout-root.sh >/dev/null \
+  recorded-pid.sh repo-files.sh whole-number.sh load-average.sh checkout-root.sh run-clock.sh >/dev/null \
   || bad "#2204 the runner's helpers could not be installed into the #2020 home"
 mkskill "$RT20H/skills/milestone/SKILL.md" 'a skill holding a suite'
 printf '#!/usr/bin/env bash\necho "SUITE-RESULT passed=1 failed=0"\n' > "$RT20H/skills/milestone/test-ms.sh"
@@ -25161,6 +25656,39 @@ check "#606 a Mac that never had mods publishes no mods placeholder, and changes
   "[ -n '$_md2c_mods0' ] && [ \"\$(git -C '$MD2CC' rev-parse HEAD:payload/mods 2>/dev/null)\" = '$_md2c_mods0' ]"
 MDB_LISTED=eps-mod CLAUDE_HOME="$MD2HB" SYNC_REPO="$MD2BB" SYNC_CLAUDE_BIN="$MDFAKE" SYNC_NO_NOTIFY=1 SYNC_NO_HOOK_TESTS=1 bash "$SCRIPT" pull >/dev/null 2>&1
 check "#606 so the other Mac keeps its mod" "[ -f '$MD2HB/mods/eps-mod/.claude-plugin/plugin.json' ]"
+
+section "== a mod check that timed out notifies only on the fifth sync in a row for that mod (#3759) =="
+# The row for SYNC_MOD_CHECK_TIMEOUTS_TO_NOTIFY in DESIGN.md is proved here, at the shipped default:
+# four time outs in a row notify nobody, the fifth does, and in words that never say not loading.
+# Everything else about the record (status, an unreadable record, the outcomes that still notify at
+# once) is tests/test-sync-mod-check-timeouts.sh, kept out of this file for its length (#2463).
+# The stand in answers late the way the bound ends a validation: it raises the alarm it inherited.
+M59R="$WORK/mods3759-repo"; M59H="$WORK/mods3759-home"
+mkdir -p "$M59R/payload/mods/late-mod/.claude-plugin" "$M59H/mods/late-mod/.claude-plugin"
+printf '{ "name": "late-mod" }\n' > "$M59R/payload/mods/late-mod/.claude-plugin/plugin.json"
+cp "$M59R/payload/mods/late-mod/.claude-plugin/plugin.json" "$M59H/mods/late-mod/.claude-plugin/plugin.json"
+echo '{"hooks":{}}' > "$M59H/settings.json"
+M59C="$WORK/mods3759-claude"
+cat > "$M59C" <<'M59FAKE'
+#!/bin/bash
+case "$1 $2" in
+  "plugin list") echo '[{"id":"late-mod@inline","enabled":true}]' ;;
+  "plugin validate") exec perl -e 'alarm 0 or exit 3; kill "ALRM", $$; sleep 60' ;;
+  *) exit 2 ;;
+esac
+M59FAKE
+chmod +x "$M59C"
+M59N="$WORK/mods3759-notified"; : > "$M59N"
+printf '#!/bin/bash\nwhile [ $# -gt 0 ]; do [ "$1" = -message ] && { printf "%%s\\n" "$2" >> "%s"; shift; }; shift; done\n' "$M59N" > "$WORK/mods3759-notifier"
+chmod +x "$WORK/mods3759-notifier"
+_m59pull(){ env -u SYNC_MOD_CHECK_TIMEOUTS_TO_NOTIFY SYNC_NO_GIT=1 SYNC_NO_NOTIFY=0 SYNC_NOTIFIER="$WORK/mods3759-notifier" SYNC_CLAUDE_BIN="$M59C" \
+  CLAUDE_HOME="$M59H" SYNC_REPO="$M59R" bash "$SCRIPT" pull > "$WORK/mods3759-out" 2>&1 < /dev/null; }
+for _m59 in 1 2 3 4; do _m59pull; done
+check "#3759 the bound stopped the stand in's validation, so the check ran" "grep -q 'could not check mod late-mod' '$WORK/mods3759-out'"
+check "#3759 four time outs in a row for one mod notify nobody" "[ ! -s '$M59N' ]"
+_m59pull
+check "#3759 the fifth in a row notifies, naming the mod" "grep -q 'could not check mod late-mod' '$M59N'"
+check "#3759 and never says a mod is not loading" "! grep -q -i 'not loading' '$M59N'"
 
 section "== a file left at an earlier release is stale, never a local edit (#638) =="
 # 2026-10-04: after PR #636 merged, this Mac's applied marker named the merge while seven mod files

@@ -144,8 +144,10 @@ check "no agent instruction file names a merge step" "$([ -z "$hits" ] && echo o
 # prevent. The refusal is Claude Code's own Write tool (2.1.322): any call from a subagent whose file
 # name matches the pattern below is refused, whatever it holds (measured from a subagent the same
 # day: findings.md and Summary-2.md refused; my-findings.md, findings.txt and evidence.md written).
-# REFUSED_MD is the pattern exactly as the bundle carries it, its one home in this repository.
-REFUSED_MD='/^(REPORT|SUMMARY|FINDINGS|ANALYSIS).*\.md$/i'
+# REFUSED_MD is the pattern's source, its one home in this repository. A bundle up to 2.1.337 holds
+# it as the literal /SOURCE/i; 2.1.339 holds every regex as its bare source with the flags stored
+# apart, so the source is what both carry, and the i flag is not readable there (#4655).
+REFUSED_MD='^(REPORT|SUMMARY|FINDINGS|ANALYSIS).*\.md$'
 # Rule C, over any file: prints file:line:name for each .md file name, standing after a backtick, a
 # slash, a quote or white space, that the pattern refuses.
 rule_c() {
@@ -197,26 +199,63 @@ check "no brief text names a file Claude Code refuses a subagent" "$([ -z "$hits
 # Both places that tell an agent where its detail goes name the files to use and the refusal, in one
 # wording, so an orchestrator writing a brief by hand does not reach for findings.md again.
 REFUSAL_WORDING='a `.md` file whose name starts with findings, report, summary or analysis'
+# The builds the refusal was measured on. The wording names the last, so moving it moves the wording.
+REFUSAL_FIRST_MEASURED=2.1.322
+REFUSAL_LAST_MEASURED=2.1.346
+REFUSAL_BUILDS_WORDING="Claude Code up to $REFUSAL_LAST_MEASURED refuses that name"
 for f in "$PAYLOAD/CLAUDE.md" "$PAYLOAD/skills/orchestrate/agent-rules.md"; do
   check "$(basename "$f") names the refused file names in the shared wording" \
     "$(grep -F -q -- "$REFUSAL_WORDING" "$f" && echo ok || echo "missing: $REFUSAL_WORDING")"
+  check "#5157 $(basename "$f") says which builds refuse the names" \
+    "$(grep -F -q -- "$REFUSAL_BUILDS_WORDING" "$f" && echo ok || echo "missing: $REFUSAL_BUILDS_WORDING")"
   check "$(basename "$f") names evidence.md and tests.txt for the detail" \
     "$(grep -F -q -- '`evidence.md`' "$f" && grep -F -q -- '`tests.txt`' "$f" && echo ok || echo 'missing `evidence.md` or `tests.txt`')"
 done
 
 # The wording states a fact about Claude Code, so it is checked against the installed bundle (L244):
-# a changed pattern fails here. With no bundle to read (CI, another layout) it is UNMEASURED, never a
-# pass. BUILDER_BRIEFS_CLAUDE_BIN points it at another file.
+# a changed pattern fails here, and a build later than the last one measured with no refusal at all
+# passes with a note, since the wording names the builds it holds for. Every failure names the build
+# read. With no bundle to read (CI, another layout) it is UNMEASURED, never a pass.
+# BUILDER_BRIEFS_CLAUDE_BIN points it at another file.
 cc_bin="${BUILDER_BRIEFS_CLAUDE_BIN:-}"
 if [ -z "$cc_bin" ] && command -v claude >/dev/null 2>&1; then
   cc_bin="$(readlink -f "$(command -v claude)" 2>/dev/null)"
 fi
+# The build a bundle is: its file name, where the installed layout keeps each build
+# (versions/<build>), else the first word `--version` answers, else unknown.
+bundle_build() { # bundle_build <bundle>
+  local b; b="$(basename "$1")"
+  if [[ "$b" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then echo "$b"; return; fi
+  if [ -x "$1" ]; then
+    b="$("$1" --version 2>/dev/null | awk 'NR == 1 { print $1 }')"
+    if [[ "$b" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then echo "$b"; return; fi
+  fi
+  echo unknown
+}
+build_after() { # build_after <a> <b>: true when build a is later than build b
+  awk -v a="$1" -v b="$2" 'BEGIN { split(a, x, "."); split(b, y, ".")
+    for (i = 1; i <= 3; i++) { if (x[i] + 0 > y[i] + 0) exit 0; if (x[i] + 0 < y[i] + 0) exit 1 }
+    exit 1 }'
+}
+refusal_gone_note() { # refusal_gone_note <bundle>
+  echo "NOTE: Claude Code build $(bundle_build "$1") at $1 carries no subagent report file refusal, which was measured on builds $REFUSAL_FIRST_MEASURED to $REFUSAL_LAST_MEASURED (claude-config#5157): the rule about the four report names holds only for a Mac still on one of those builds"
+}
+# The pattern now sits in a pool of regex sources far from the refusal's event name, so each alone
+# could outlive the refusal; ok needs both, or, on a build after the last one measured, neither.
 check_refusal_pattern() { # check_refusal_pattern <bundle>: ok, or why the wording no longer holds
-  if LC_ALL=C grep -a -F -q -- "$REFUSED_MD" "$1"; then echo ok
-  elif LC_ALL=C grep -a -F -q -- 'tengu_subagent_md_report_blocked' "$1"; then
-    echo "Claude Code at $1 still refuses subagent report files but no longer with $REFUSED_MD: re-measure it and update REFUSED_MD, rule C and the wording in CLAUDE.md and agent-rules.md"
+  local has_event=0 has_pattern=0 build read
+  LC_ALL=C grep -a -F -q -- 'tengu_subagent_md_report_blocked' "$1" && has_event=1
+  LC_ALL=C grep -a -F -q -- "$REFUSED_MD" "$1" && has_pattern=1
+  build="$(bundle_build "$1")"
+  read="Claude Code build $build at $1 (the refusal was last measured on build $REFUSAL_LAST_MEASURED)"
+  if [ "$has_event" = 1 ] && [ "$has_pattern" = 1 ]; then echo ok
+  elif [ "$has_event" = 1 ]; then
+    echo "$read still refuses subagent report files but no longer with $REFUSED_MD: re-measure it and update REFUSED_MD, rule C and the wording in CLAUDE.md and agent-rules.md"
+  elif [ "$has_pattern" = 1 ]; then
+    echo "$read holds the pattern $REFUSED_MD but not the refusal event tengu_subagent_md_report_blocked beside it: re-measure whether it still refuses subagent report files"
+  elif [ "$build" != unknown ] && build_after "$build" "$REFUSAL_LAST_MEASURED"; then echo ok
   else
-    echo "Claude Code at $1 no longer carries the subagent report file refusal: re-measure, and if it is gone drop the wording from CLAUDE.md and agent-rules.md"
+    echo "$read carries neither the subagent report file refusal nor its pattern, on a build that is not later than the last one measured: re-measure what this bundle is"
   fi
 }
 printf '%s\n' 'if(s.agentId&&/^(REPORT|SUMMARY|FINDINGS|NOTES).*\.md$/i.test(x))l("tengu_subagent_md_report_blocked")' > "$FIX/changed-bundle.js"
@@ -224,8 +263,50 @@ check "the bundle check fails on a changed pattern" \
   "$([ "$(check_refusal_pattern "$FIX/changed-bundle.js")" != ok ] && echo ok || echo "passed a bundle whose pattern changed")"
 printf '%s\n' 'if(s.agentId&&/^(REPORT|SUMMARY|FINDINGS|ANALYSIS).*\.md$/i.test(x))l("tengu_subagent_md_report_blocked")' > "$FIX/same-bundle.js"
 check "the bundle check passes the pattern as measured" "$(check_refusal_pattern "$FIX/same-bundle.js")"
+printf '%s\n' 'tengu_subagent_md_report_blocked is a directory' '^(?:--file|-f)$^(REPORT|SUMMARY|FINDINGS|ANALYSIS).*\.md$/__mocks__/' > "$FIX/source-pool-bundle.bin"
+check "the bundle check passes the pattern held as a bare source (2.1.339 layout)" "$(check_refusal_pattern "$FIX/source-pool-bundle.bin")"
+printf '%s\n' 'tengu_subagent_md_report_blocked is a directory' '^(?:--file|-f)$^(REPORT|SUMMARY|FINDINGS|NOTES).*\.md$/__mocks__/' > "$FIX/source-pool-changed.bin"
+check "the bundle check fails on a changed pattern held as a bare source" \
+  "$([ "$(check_refusal_pattern "$FIX/source-pool-changed.bin")" != ok ] && echo ok || echo "passed a bundle whose pattern changed")"
+printf '%s\n' '^(?:--file|-f)$^(REPORT|SUMMARY|FINDINGS|ANALYSIS).*\.md$/__mocks__/' > "$FIX/pattern-without-event.bin"
+check "the bundle check fails on the pattern with no refusal event beside it" \
+  "$([ "$(check_refusal_pattern "$FIX/pattern-without-event.bin")" != ok ] && echo ok || echo "passed a bundle holding the pattern but no tengu_subagent_md_report_blocked")"
+
+# 2.1.347 dropped the refusal on purpose (claude-config#5157), so a newer build carrying neither the
+# event nor the pattern passes with a note. On a build up to the last one measured, or one whose
+# build cannot be read, the same absence still fails. A fixture's build is its file name, as the
+# installed layout keeps each build under versions/<build>.
+mkdir -p "$FIX/v"
+printf '%s\n' 'tengu_write_tool_not_read_hypothetical errorCode3 changed_since_read is a directory' > "$FIX/v/2.1.347"
+cp "$FIX/v/2.1.347" "$FIX/v/2.1.346"
+cp "$FIX/v/2.1.347" "$FIX/v/2.2.0"
+cp "$FIX/v/2.1.347" "$FIX/v/cli.js"
+printf '%s\n' 'tengu_subagent_md_report_blocked is a directory' '^(?:--file|-f)$^(REPORT|SUMMARY|FINDINGS|NOTES).*\.md$/__mocks__/' > "$FIX/v/2.1.348"
+printf '%s\n' '^(?:--file|-f)$^(REPORT|SUMMARY|FINDINGS|ANALYSIS).*\.md$/__mocks__/' > "$FIX/v/2.1.349"
+gone_347="$(check_refusal_pattern "$FIX/v/2.1.347")"
+check "#5157 the bundle check passes a build after $REFUSAL_LAST_MEASURED carrying neither event nor pattern" \
+  "$([ "$gone_347" = ok ] && echo ok || echo "it said: $gone_347")"
+check "#5157 that pass carries a note naming the builds measured and the build read" \
+  "$(note="$(refusal_gone_note "$FIX/v/2.1.347")"; [[ "$note" == *"build 2.1.347"* && "$note" == *"$REFUSAL_FIRST_MEASURED to $REFUSAL_LAST_MEASURED"* ]] && echo ok || echo "the note was: $note")"
+check "#5157 the bundle check passes a newer minor build carrying neither" \
+  "$([ "$(check_refusal_pattern "$FIX/v/2.2.0")" = ok ] && echo ok || echo "it failed 2.2.0")"
+for f in 2.1.346 cli.js 2.1.348 2.1.349; do
+  out="$(check_refusal_pattern "$FIX/v/$f")"
+  check "#5157 the bundle check fails $f" "$([ "$out" != ok ] && echo ok || echo "passed $FIX/v/$f")"
+  check "#5157 the failure for $f names the build read and the last build measured" \
+    "$([[ "$out" == *"build $(bundle_build "$FIX/v/$f")"*"$REFUSAL_LAST_MEASURED"* ]] && echo ok || echo "it said: $out")"
+done
+check "#5157 a bundle whose file name is no build is read as an unknown build" \
+  "$([ "$(bundle_build "$FIX/v/cli.js")" = unknown ] && echo ok || echo "read $(bundle_build "$FIX/v/cli.js")")"
+check "#5157 the failure on a changed pattern names the build read" \
+  "$(out="$(check_refusal_pattern "$FIX/changed-bundle.js")"; [[ "$out" == *"build unknown"*"$REFUSAL_LAST_MEASURED"* ]] && echo ok || echo "it said: $out")"
+
 if [ -n "$cc_bin" ] && [ -f "$cc_bin" ]; then
-  check "the installed Claude Code refuses exactly the names the rules give" "$(check_refusal_pattern "$cc_bin")"
+  installed="$(check_refusal_pattern "$cc_bin")"
+  check "the installed Claude Code carries the report file refusal with the pattern the rules give, or is a later build without it" "$installed"
+  if [ "$installed" = ok ] && ! LC_ALL=C grep -a -F -q -- 'tengu_subagent_md_report_blocked' "$cc_bin"; then
+    refusal_gone_note "$cc_bin"
+  fi
 else
   echo "SUITE-PART-UNMEASURED the refused file name pattern was not checked against Claude Code, because no installed bundle could be read"
 fi

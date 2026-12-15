@@ -130,13 +130,17 @@ did_not_run() {   # $1 = what went wrong, as a clause
 # holds (mt_push_gate_scope).
 # shellcheck source=lib/merge-target.sh
 { . "$HOOK_DIR/lib/merge-target.sh" 2>/dev/null && declare -F mt_push_gate_scope >/dev/null; } \
-  || did_not_run "could not load lib/merge-target.sh, or lib/push-scope.sh beneath it (reinstall the hooks with claude-sync pull)"
+  || did_not_run "could not load lib/merge-target.sh${MT_UNLOADED:+, which stopped at lib/$MT_UNLOADED, a library it loads} (reinstall the hooks with claude-sync pull)"
 # shellcheck source=lib/ai-review-common.sh
 . "$HOOK_DIR/lib/ai-review-common.sh" 2>/dev/null \
   || did_not_run "could not load lib/ai-review-common.sh (reinstall the hooks with claude-sync pull)"
 
 # Cleaned before anything parses it: a lone surrogate escape made jq read nothing (claude-config#1944).
 payload="$(ps_clean_payload "$payload")"
+# What the segmented form hides is judged in a run of its own, in what is left of this hook's
+# registered time limit, which is the number here. This hook runs after the command, and says
+# so, so that it is never told the command was refused or should be sent again (claude-config#3739).
+ps_both_readings "$payload" 15 after
 parsed="$(ps_parse_payload "$payload" segmented)" || exit 0
 cmd="${parsed%%$'\x1f'*}"
 cwd="${parsed#*$'\x1f'}"
@@ -215,6 +219,13 @@ command -v python3 >/dev/null 2>&1 || say "skipped: python3 is not on PATH, and 
 repo_dir="$(ps_repo_dir "$cmd" "$cwd")" || exit 0
 [ -n "$repo_dir" ] || exit 0
 cd "$repo_dir" 2>/dev/null || exit 0
+# The code file patterns below are pathspecs, which git reads relative to the folder it runs in, so
+# the review is taken from the top of the repository: from a subfolder it saw only the code under
+# that folder (claude-config#4050).
+typed_dir="$PWD"
+repo_dir="$(git rev-parse --show-toplevel 2>/dev/null)" || repo_dir=""
+[ -n "$repo_dir" ] || say "skipped: git could not name the top of the repository holding $typed_dir, so the push was not read and no review was started."
+cd "$repo_dir" 2>/dev/null || say "skipped: $repo_dir, the top of the repository holding $typed_dir, could not be entered, so the push was not read and no review was started."
 
 head_sha="$(git rev-parse HEAD 2>/dev/null)"
 [ -n "$head_sha" ] || say "skipped: could not read HEAD in $repo_dir."

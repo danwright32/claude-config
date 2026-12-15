@@ -40,6 +40,23 @@ export type StepsStep = {
    */
   isAdded?: boolean
   /**
+   * For this session alone (#3770): never kept in the project's store, so it is not carried into the
+   * next session, where the session it is about is gone.
+   */
+  isSessionOnly?: boolean
+  /** Drawn with no Done (#3770): the step is done by an act that ends the session, so a press could only start a turn. */
+  isNoDone?: boolean
+  /**
+   * The session that pinned it, by its id (#3770): set when the steps tool pins the step or another
+   * mod adds it, and kept in the store, so a later session that carries the step in can tell it is
+   * not its own. Pinned again by a later session after its check, a step keeps the session it had.
+   * A step kept before this was recorded is given 'an earlier session' (card.ts EARLIER_SESSION) by
+   * the session that carries it in at its own start, which knows only that it did not pin it. Absent
+   * only on a step pinned before this was recorded in a session still running, or by a session whose
+   * id could not be read: a reader treats that as not known, never as nobody's.
+   */
+  pinnedBy?: string
+  /**
    * Done was pressed and "step N done" sent; Claude has not yet said whether it took. Never kept
    * in the store: the turn that would answer it does not reach another session.
    */
@@ -65,16 +82,64 @@ export type StepsPaneId = 'steps' | 'steps-card'
 /** The turn a "step N done" prompt started, so its end with no verdict brings Done back. */
 export type StepsWaiting = { turnId: string; step: number }
 
-/** The steps card: one per project, kept in $.store so unfinished steps carry over to the next session there. */
+/** The steps card: one per session, kept in $.store under it so unfinished steps carry over to the next session in its project once it closes (#4593). */
 export type StepsCard = {
   heading: string
   steps: StepsStep[]
-  /** Read from an earlier session and not yet re-checked by Claude in this one. */
+  /**
+   * Held, not shown: read from an earlier session and not yet re-checked by Claude in this one, or
+   * pinned by this session while Dan is away or asleep (`isPinnedAway` says which).
+   */
   isCarried?: boolean
+  /**
+   * With `isCarried`: this session pinned the card through the steps tool while scope modes held
+   * it, which it does while Dan is away and while he is asleep, so it is held for him and not for a
+   * check (#3817). The one record that this session has checked and pinned the steps it holds;
+   * written by the steps tool's call alone, and never kept in the store, so the next session starts
+   * with them unchecked.
+   */
+  isPinnedAway?: boolean
+}
+
+/**
+ * Why a held card is held, said to a mod whose added step was not shown for it (#3817): 'unchecked'
+ * for steps carried from an earlier session that nobody has checked in this one, 'away' for a card
+ * this session pinned while Dan was away or asleep. A caller tells the two apart by this value,
+ * never by the words of `reason`.
+ */
+export type ManualStepsHeld = 'unchecked' | 'away'
+
+/**
+ * That Claude's verdict (steps_done) finished the last open step of a card, so the card went
+ * (#3864). Another mod reads it from this mod's state to act on a card worked through: the goal box
+ * asks the session about its box. A step another mod finishes or takes off through the noun writes
+ * none.
+ */
+export type StepsEmptied = {
+  /** When, in epoch milliseconds, which tells one such moment from the next. */
+  at: number
+  /**
+   * How many of the card's steps were done in this session, checked by Claude or taken on Dan's
+   * word, and were this session's own or name no session. While this session's id cannot be read,
+   * a step naming any session but an earlier one counts too. None when every step left was taken
+   * off undone, was found done when pinned, or was another session's or another mod's.
+   */
+  done: number
 }
 
 /** A step another mod hands the card (#1107): the steps tool's own fields, a link or a location required. */
-export type ManualStepsAdded = { title: string; url?: string; location?: string; clicks?: string | string[]; value?: string; needs?: string }
+export type ManualStepsAdded = {
+  title: string
+  url?: string
+  location?: string
+  clicks?: string | string[]
+  value?: string
+  needs?: string
+  /** For this session alone, never kept for the next (#3770). */
+  sessionOnly?: boolean
+  /** Drawn with no Done (#3770). */
+  noDone?: boolean
+}
 
 /**
  * This mod's noun, for other mods (#1107). Each method is answered by this mod's own hook on its
@@ -85,12 +150,47 @@ export type ManualSteps = {
    * Adds one step to this project's card: at the end of the card pinned now, under its heading, or a
    * card of its own under `heading` when none is. A step already on the card unfinished, by its title,
    * is not added again. Shown as a new card is, never held while Dan is away: the caller decides when
-   * to add. `isShown` false says why: nobody at the prompt, the card carried from an earlier session
-   * and held, or the card could not be drawn. A step with no link or location throws, naming it.
+   * to add. `isShown` false says why in `reason`: nobody at the prompt, the card already held, or
+   * the card could not be drawn. A step added to a held card stays held with it, and `held` then
+   * says which hold it is. A step with no link or location throws, naming it.
    */
-  add: (input: { heading: string; step: ManualStepsAdded }) => Promise<{ isShown: boolean; reason?: string }>
+  add: (input: { heading: string; step: ManualStepsAdded }) => Promise<{ isShown: boolean; reason?: string; held?: ManualStepsHeld }>
   /** Finishes the unfinished step titled `title` as checked, whichever step is open; false when there is none. */
   finish: (input: { title: string }) => Promise<{ isFinished: boolean }>
+  /**
+   * Takes the unfinished step titled `title` off as withdrawn (#3770), drawn "taken off, not done",
+   * never as done; the card goes when nothing is left on it. A step for this session alone on a
+   * held card, which is drawn nowhere, leaves the card outright (#3817). False when there is none.
+   */
+  withdraw: (input: { title: string }) => Promise<{ isWithdrawn: boolean }>
+  /**
+   * #4593: every other session the session registry reads as open, with the unfinished steps its
+   * card holds, so a mod asking a session to pin a step asks only the session that holds it
+   * (mod-kit's hooks/stepowner.ts reads the answer). `self` is the asking session. Throws, saying
+   * why, when the registry or this mod's store cannot be read: never an empty list in its place.
+   */
+  owners: (input: Record<string, never>) => Promise<{ self: string; holders: StepsHolder[] }>
+}
+
+/** One live session other than the asking one, and the unfinished steps its card holds (#4593). */
+export type StepsHolder = { session: string; project: string; steps: { title: string; url?: string; location?: string; value?: string }[] }
+
+/**
+ * What this mod's store keeps for each session whose card holds unfinished steps, under
+ * `held:<session id>` (#4593): written by that session alone, and taken over by the next session
+ * started in `project` once that session has closed.
+ */
+export type StepsHeldRecord = {
+  v: 1
+  session: string
+  project: string
+  card: StepsCard
+  /** The card was carried in and not yet checked or shown here, so it holds no step for another session to stand down for. */
+  unchecked?: true
+  /** When this session last pinned the card (Date.now()), which settles two pins of one step at the same moment: the earlier keeps it. */
+  pinnedAt?: number
+  /** When the session ended in a /clear or a /resume (Date.now()): its process goes on under a new id and moves the record there, so no other session takes it over meanwhile. */
+  movingAt?: number
 }
 
 /**
@@ -117,8 +217,9 @@ declare module 'claude-code' {
     /**
      * The card the pane and band draw from, where it is shown (the band, or the pane by its id),
      * and the turn a Done waits on; and the main turn running now, by its id, or null (#734, #1703).
-     * In $.state so a reload keeps them. And the pages of steps published this turn (#1811).
+     * In $.state so a reload keeps them. And the pages of steps published this turn (#1811), and
+     * the last time Claude's verdict finished a card's last open step (#3864).
      */
-    'manual-steps': { card: StepsCard | null; place: StepsPaneId | 'band' | null; waiting: StepsWaiting | null; runningTurn: string | null; pages: StepsPages | null }
+    'manual-steps': { card: StepsCard | null; place: StepsPaneId | 'band' | null; waiting: StepsWaiting | null; runningTurn: string | null; pages: StepsPages | null; emptied: StepsEmptied | null; heldUnder: string | null; pinnedAt: number | null }
   }
 }

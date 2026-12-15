@@ -28,17 +28,23 @@ set -uo pipefail
 
 [ -n "${CLAUDE_DETACHED_RUN:-}" ] && exit 0
 [ "${LESSON_FANOUT_OFF:-}" = "1" ] && exit 0
-cat >/dev/null 2>&1 || true
+payload="$(cat 2>/dev/null || true)"
 
 CLAUDE_HOME="${CLAUDE_HOME:-$HOME/.claude}"
 # Asleep (sleep mode, claude-config#841): nobody is there to run it, so it waits, with no cooldown
-# spent, and the first tool call after wake asks. Unreadable counts as awake (lib/sleep.sh).
+# spent, and the first tool call after wake asks. Unreadable counts as awake (lib/sleep.sh). The
+# payload is kept only to hand the predicate its session: in one Dan took out of the night with
+# /wake-here somebody is there to run it (claude-config#4437).
 # Its own folder cut from its path in bash, never by dirname (claude-config#2081, #2130).
 case "${BASH_SOURCE[0]}" in */*) _HD="${BASH_SOURCE[0]%/*}" ;; *) _HD=. ;; esac
 _HD="$(cd "${_HD:-/}" && pwd)"
 if . "$_HD/lib/sleep.sh" 2>/dev/null \
   && sleep_active "$CLAUDE_HOME/state/sleep/current.json"; then
-  exit 0
+  # Only while the Mac sleeps does the session matter, so only then is the payload read for it,
+  # cleaned first: a lone surrogate escape would otherwise hide the session from jq.
+  # shellcheck source=lib/push-scope.sh
+  . "$_HD/lib/push-scope.sh" 2>/dev/null && payload="$(ps_clean_payload "$payload")"
+  sleep_active --payload "$payload" "$CLAUDE_HOME/state/sleep/current.json" && exit 0
 fi
 LESSONS="$CLAUDE_HOME/LESSONS.md"
 LEDGER="$CLAUDE_HOME/state/lesson-fanout.done"

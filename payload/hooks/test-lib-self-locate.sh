@@ -213,7 +213,8 @@ expect_dir "#1104 sourced by a bare name from its own folder, it knows it too" "
 # throwaway folder, so whatever a hook writes lands there. Each hook is traced, and passes only once
 # the trace shows it changing into its own folder: a hook that stopped before locating itself has
 # shown nothing, and is not counted as having passed (L98). It is tried with nothing on stdin, then
-# with a command naming the words the hooks that answer at once look for first.
+# with a command naming the words the hooks that answer at once look for first. psql is among them
+# because db-write-ask.sh locates its folder only after a command names a database tool (#4362).
 # shellcheck source=lib/bounded-run.sh
 . "$LIBDIR/bounded-run.sh" || { check "lib/bounded-run.sh loads" "it is missing, so no hook could be run"; }
 DECOY="$TMPROOT/decoy"
@@ -225,7 +226,7 @@ done
 INPUTS="$TMPROOT/inputs"
 mkdir -p "$INPUTS"
 : > "$INPUTS/1-empty"
-printf '{"session_id":"s","hook_event_name":"PreToolUse","tool_name":"Bash","cwd":"%s","tool_input":{"command":"gh issue create --title t --body b && gh run watch 1 -i 5 && rtk init -g && git branch -D x && gh pr comment 1 --body b && log show && screencapture -x a.png && gh issue view 1 --comments"}}' "$DECOY" > "$INPUTS/2-command"
+printf '{"session_id":"s","hook_event_name":"PreToolUse","tool_name":"Bash","cwd":"%s","tool_input":{"command":"gh issue create --title t --body b && gh run watch 1 -i 5 && rtk init -g && git branch -D x && gh pr comment 1 --body b && log show && screencapture -x a.png && gh issue view 1 --comments && gh pr edit 1 --add-label changelog/announce && psql -l"}}' "$DECOY" > "$INPUTS/2-command"
 # A Slack send, which slack-drafts-only-gate.sh lets past its quick exit; every other hook reads it as
 # a tool it does not judge (#2302).
 printf '{"session_id":"s","hook_event_name":"PreToolUse","tool_name":"mcp__claude_ai_Slack__slack_send_message","cwd":"%s","tool_input":{"channel_id":"C0","message":"m"}}' "$DECOY" > "$INPUTS/3-slack-send"

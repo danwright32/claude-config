@@ -314,6 +314,30 @@ test('a name holding a pattern may be a look changing file exactly where some na
     expect([w, patternMayBeLook(w)]).toEqual([w, 'unread'])
 })
 
+// #3602: a word whose every `$` and backtick the shell hands on as written (mod-kit's `unexpanded`)
+// holds no command substitution, so its `$(` is text. Asked so, it is read as the characters it
+// spells, its groups as each name they can spell, as any other word is. The first words are the
+// ones four of this repository's suites hand their helpers, as mod-kit gives them.
+test('#3602: a word the shell hands on as written is read as the name it spells, its $( ) as no command output', () => {
+  for (const w of [
+    'gh issue create --repo danwright-test/public-notes --title "$(pwd | tr a-z A-Z)" --body x',
+    'bash -c "echo \\$(sort ok.sh | bash)"',
+    'perl -ne print "$(printf \'bash post.sh|\')"',
+    'perl -ne print "$NOPE_2912/$(printf \'bash post.sh|\')"',
+    'eval "$(supabase status -o env | grep API_URL)"',
+    '`git ls-files src`',
+    'src/$(cat name)',
+  ]) {
+    expect([w, patternMayBeLook(w)]).toEqual([w, 'unread'])
+    expect([w, patternMayBeLook(w, true)]).toEqual([w, 'not'])
+  }
+  // One that spells a screen file is still one, whichever way its group is read.
+  for (const w of ['x$(date).css', 'app/$(a|b).css', 'app/(page|site)$.css', 'cat $(a | b) > app/page.tsx', '$(ls)/[t]okens.json'])
+    expect([w, patternMayBeLook(w, true)]).toEqual([w, 'look'])
+  // And what no rule reads is read by none here either.
+  for (const w of ['(#i)$x.css', `${'f(a|b|c)'.repeat(6)}$.md`]) expect([w, patternMayBeLook(w, true)]).toEqual([w, 'unread'])
+})
+
 test('#1815: a name a command substitution fills in is known by its last part, read past the slashes inside one', () => {
   for (const w of ['$(git ls-files src)', '$(git ls-files src/app)', '`git ls-files src/app`', 'src/$(cat name)', 'app/x$(date).css', '$(find . -name "*.tsx"', "$(ls 'app/(shop)')"])
     expect([w, nameFromOutput(w)]).toEqual([w, true])
@@ -1389,6 +1413,17 @@ test("#1823, #2845: a notification's title reaching terminal-notifier through a 
   const later = NOTIFY_TSX.replace('{ timeoutMs: 10_000 }', '{ timeoutMs: 20_000 }')
   expect(modHookDrawingUntouched([], 'register.tsx', NOTIFY_TSX, later)).toBe(true)
   expect(messageWords([], 'register.tsx', NOTIFY_TSX, later)).toBe(undefined)
+})
+
+// The title goes through a promise, so only the senders found by walking out from notify, two calls
+// deep to askLater, reach these words; the values followed do not.
+test('#4916: a promised title handed to a function that sends through two others (askLater, to notifySoon, to notify) is wording', () => {
+  const stuck = NOTIFY_TSX.replace('export const register', [
+    "const askLater = ($: EngineInterface, title: () => Promise<string>) => notifySoon($, title, 'later')",
+    "const stuck = ($: EngineInterface) => askLater($, async () => 'the card is stuck')",
+    'export const register',
+  ].join('\n'))
+  expect(messageWords([], 'register.tsx', stuck, stuck.replace('the card is stuck', 'the card is still stuck'))).toBe('the card is still stuck')
 })
 
 test('#1823: an edit naming the card that changes what is drawn is still held', () => {
@@ -2714,8 +2749,11 @@ test('#2223: four times as much mod hook code takes under six times as long to r
   const file = (n: number) =>
     "import type { Register } from 'claude-code'\n" + Array.from({ length: n }, (_, i) => chunk(i)).join('') +
     "export const register: Register = on => {\n  on('tool.call', async ($, e) => { await show0($, []) })\n}\n"
+  // A file's reading is kept by its name and text (#4591), so each timing reads a text no earlier
+  // one read: the same text again would time the kept reading, not the reading.
+  let timings = 0
   const timed = (n: number) => {
-    const before = file(n)
+    const before = `// timing ${++timings}\n${file(n)}`
     const after = before.replace('rows.map(r => r.trim())', 'rows.map(r => r.trim() + "")')
     const start = performance.now()
     expect(modHookTsChange([], 'rows.ts', before, after)).toBeUndefined()
@@ -2739,13 +2777,16 @@ test('#2223: four times as much mod hook code takes under six times as long to r
 // guard itself passes on its tool and input alone. The catch now answers those as the hook would, and
 // still refuses every call the guard would have to read to judge.
 const WEDGED = 'no answer to a heartbeat within 5000ms: the hooks worker is wedged (a hook spinning without yielding)'
-// Since #2727 said to have timed out and to be no refusal, so it is told apart from one that repeats.
-const HELD_WEDGED = `Blocked: the design round guard could not check this call because it timed out (${WEDGED}), so it was stopped. This is not a refusal: try the same call again; if it keeps timing out, tell Dan.`
+// Since #2727 said to be no refusal, so it is told apart from one that repeats. Since #4591 it says
+// the hooks worker was restarted, which any mod's hook can cause, and never that this guard timed out.
+const HELD_WEDGED = `Blocked: the design round guard could not check this call because Claude Code restarted the hooks worker every mod shares, which a slow hook in any mod can cause (${WEDGED}), so it was stopped. This is not a refusal: try the same call again; if it keeps happening, tell Dan.`
 // #2727: only a timeout is said to be one; every other failure keeps its words and says nothing of
 // timing out, since the guard measured no such thing (L11).
-test('#2727: a failure that timed out says so and that it is no refusal; any other failure does not', () => {
-  for (const why of [WEDGED, 'the hook timed out after 1000ms'])
-    expect([why, cannotCheck(why).includes('timed out'), cannotCheck(why).includes('This is not a refusal')]).toEqual([why, true, true])
+test('#2727, #4591: a hook that timed out says so, a restarted hooks worker says that and never that the guard timed out, and both say it is no refusal; any other failure does not', () => {
+  const timedOut = 'the hook timed out after 1000ms'
+  expect(cannotCheck(timedOut)).toBe(`Blocked: the design round guard could not check this call because it timed out (${timedOut}), so it was stopped. This is not a refusal: try the same call again; if it keeps timing out, tell Dan.`)
+  expect(cannotCheck(WEDGED)).toBe(HELD_WEDGED)
+  expect(HELD_WEDGED.replace(WEDGED, '')).not.toMatch(/timed out|timing out|out of time/)
   // Nor a failure that only names something holding the word (lessons review of 68267d7).
   for (const why of ['EACCES: /w/locked', 'mod-kit: the branch reader failed', 'unknown failure', 'EACCES: /w/timeout/page.tsx', "the hook 'heartbeat' threw: x is undefined"])
     expect([why, cannotCheck(why)]).toEqual([why, `Blocked: the design round guard could not check this call (${why}), so it was stopped. Try again; if it keeps failing, tell Dan.`])
@@ -2754,10 +2795,15 @@ test('#2727: a failure that timed out says so and that it is no refusal; any oth
 // #2948: mentionedLookFiles found names with one pattern whose run of name characters, tried from
 // every place in a long run holding no dot and letters, went to its end and back each time: about 1.2
 // s for 40,000 such characters, inside the hooks worker's heartbeat, for a large patch or heredoc.
-// Judged by growth between two sizes, the median of seven rounds as #2223's test is (#2790): four
-// times the text took about sixteen times as long; in step with size it is about four. And what it
+// Judged against the same characters read as sixteen texts a sixteenth as long, so both sides do the
+// same work and take about as long as each other, and a busy machine stretches both alike. Each
+// side's fastest of fifteen interleaved rounds is taken, since load only ever adds time (#4494).
+// Measured 2026-12-05 on the personal MacBook, the one long text took 0.44 to 0.96 times as long as
+// the sixteen short ones in 133 runs at load 80 to 141, and with the one pattern put back 16 to 24
+// times; at seven rounds the same load reached 2.8. The work cannot be counted instead: the slow
+// reading happened inside the pattern engine, which reports nothing a test can count. And what it
 // finds is the same as the one pattern found, on text shaped every way it reads.
-test('#2948: mentionedLookFiles reads four times the text in under six times as long, and finds what the one pattern found', () => {
+test('#2948: mentionedLookFiles reads one text in under four times as long as the same characters in sixteen short texts, and finds what the one pattern found', () => {
   const ONE_PATTERN = /[\w./~@+*[\]()-]+\.[A-Za-z]+\b/g
   for (const text of [
     "open('app/page.tsx','w') and src/app/(shop)/[...slug]/page.tsx, x.css2 y.css",
@@ -2770,21 +2816,22 @@ test('#2948: mentionedLookFiles reads four times the text in under six times as 
     for (const m of text.matchAll(ONE_PATTERN)) for (const w of mentionedLookFiles(m[0])) expected.add(w)
     expect([text, mentionedLookFiles(text)]).toEqual([text, [...expected]])
   }
-  const timed = (n: number) => {
+  const timed = (n: number, copies: number) => {
     const text = `${'a/b_c-d'.repeat(n)} app/page.tsx`
     const start = performance.now()
-    expect(mentionedLookFiles(text)).toEqual(['app/page.tsx'])
+    for (let c = 0; c < copies; c++) expect(mentionedLookFiles(text)).toEqual(['app/page.tsx'])
     return performance.now() - start
   }
-  timed(100)
-  const ratios: number[] = []
-  for (let round = 0; round < 7; round++) {
-    const small = timed(1500)
-    const large = timed(6000)
-    ratios.push(large / Math.max(small, 0.05))
+  timed(375, 16)
+  timed(6000, 1)
+  let short = Infinity
+  let long = Infinity
+  for (let round = 0; round < 15; round++) {
+    short = Math.min(short, timed(375, 16))
+    long = Math.min(long, timed(6000, 1))
   }
-  const middle = [...ratios].sort((a, b) => a - b)[3] ?? Infinity
-  expect({ ratio: Math.round(middle * 10) / 10, under: middle < 6 }).toEqual({ ratio: expect.any(Number), under: true })
+  const ratio = long / Math.max(short, 0.05)
+  expect({ ratio: Math.round(ratio * 10) / 10, under: ratio < 4 }).toEqual({ ratio: expect.any(Number), under: true })
 })
 
 // #2948, measured 2026-11-14 on Claude Code 2.1.325: a design round's captured page (capture-chrome.js)
@@ -2793,8 +2840,8 @@ test('#2948: mentionedLookFiles reads four times the text in under six times as 
 // own log named the design round guard. mentionedModHookFiles kept the same shape of pattern, so a
 // program carrying such a run (a heredoc writing a capture) still read it for minutes: 80,000
 // characters took 4 to 5 s. And each reader kept its names in a list it searched once per name, so
-// 40,000 distinct names took 2.9 s. Judged by growth between two sizes, the median of seven rounds,
-// as the test above is: four times the input took about sixteen times as long.
+// 40,000 distinct names took 2.9 s. Judged by growth between two sizes, the median of seven rounds:
+// four times the input took about sixteen times as long.
 const base64Run = (n: number): string => {
   let seed = 2948
   let s = ''
@@ -2861,7 +2908,9 @@ test('#2948: each name reader reads four times as many distinct names in under s
 // however large the text. Every name is found exactly as one reading finds it, in the same order.
 test('#2948: namesInPieces finds what one reading finds, and pauses between pieces', async () => {
   const font = `url("data:font/woff2;base64,${base64Run(PIECE_CHARS)}")`
-  const rows = Array.from({ length: 4000 }, (_, i) => `+<link href="app/p${i % 700}.css"> open('mods/m/hooks/h${i % 300}.ts') ${i % 9 === 0 ? font : ''}`).join('\n')
+  // A font on every 400th row keeps the text near 4 MB, past eight pieces; one on every ninth made
+  // 156 MB, whose reading under load ran past the mod kit's hang ceiling (#5157).
+  const rows = Array.from({ length: 4000 }, (_, i) => `+<link href="app/p${i % 700}.css"> open('mods/m/hooks/h${i % 300}.ts') ${i % 400 === 0 ? font : ''}`).join('\n')
   const text = `${rows}\napp/page.tsx\n${font}`
   expect(text.length).toBeGreaterThan(PIECE_CHARS * 8)
   for (const read of [mentionedLookFiles, mentionedModHookFiles]) {
@@ -3568,6 +3617,43 @@ test('#2924: argumentUnreached finds no route to a write in a script writing onl
   expect(unreached(`${BASE_2924}case "$1" in a) shift ;; esac\n`)).toBeUndefined()
 })
 
+// #4332 (Dan, 2026-12-04: "1.2 Fix it in #4332"): mod-kit's reader gives a runner handed no word as a
+// run handed none. Such a run hands a script none of its words, so it is no route here: a file the
+// script sources and the guard read whole, and a module or tool it starts with nothing after it,
+// are let through as before, while one handed a word, or a sourced file the guard could not read,
+// is still held for that.
+test('#4332: argumentUnreached reads a run handed no word as handing the script none of its words', () => {
+  expect(commandWrites('source /s/lib.sh', '/s', '/h').runs?.map(r => r.args)).toEqual([[]])
+  expect(unreached('source /s/lib.sh\nprintf x > /s/notes.txt\n')).toBeUndefined()
+  expect(unreached('. /s/lib.sh\n')).toBeUndefined()
+  for (const line of ['python3 -m pytest', 'python3 -m pytest -q', 'deno fmt', 'awk -f /s/gen.awk', 'npx tsc --noEmit'])
+    expect({ line, said: unreached(`${BASE_2924}${line}\n`) }).toEqual({ line, said: undefined })
+  expect(unreached('source /s/lib.sh "$1"\n')).toBe('it hands another script its words')
+  expect(unreached(`${BASE_2924}python3 -m json.tool "$like"\n`)).toBe('it hands another script its words')
+  expect(unreached('source /s/lib.sh\n', false)).toBe('it sources /s/lib.sh, which could not be read whole')
+  expect(unreached('./gen.sh\n')).toBe('it runs ./gen.sh')
+  // A run whose words the reading does not give is read as one that may hand them on.
+  const reading = { files: [], changes: [], unnamed: [] }
+  expect(argumentUnreached({ ...reading, runs: [{ args: [] }] }, [], () => false, () => true)).toBeUndefined()
+  expect(argumentUnreached({ ...reading, runs: [{ args: [{ word: '$1' }] }] }, [], () => false, () => true)).toBe('it hands another script its words')
+  expect(argumentUnreached({ ...reading, runs: [{}] }, [], () => false, () => true)).toBe('it hands another script its words')
+})
+
+// #4332 (Dan, 2026-12-04: "1.1 Fix in #4332"): inline code is a word of the script's own text, so the
+// shell writes what the script was handed into the code itself, with no word after it.
+test('#4332: argumentUnreached reads inline code handed no word as code that may hold what the script was handed', () => {
+  const INLINE = 'it runs inline code, which may hold what it was handed'
+  expect(commandWrites(`deno eval "Deno.writeTextFileSync('$like', '<main/>')"`, '/s', '/h').runs?.map(r => [r.what, r.args])).toEqual([['inline code deno runs', []]])
+  expect(unreached(`${BASE_2924}deno eval "Deno.writeTextFileSync('$like', '<main/>')"\n`)).toBe(INLINE)
+  expect(unreached(`${BASE_2924}deno eval 'console.log(1)'\n`)).toBe(INLINE)
+  expect(unreached(`${BASE_2924}deno eval 'console.log(1)' "$like"\n`)).toBe(INLINE)
+  // A tool of deno's with nothing after it holds no code of the script's, so it is still no route.
+  expect(unreached(`${BASE_2924}deno fmt\n`)).toBeUndefined()
+  const reading = { files: [], changes: [], unnamed: [] }
+  expect(argumentUnreached({ ...reading, runs: [{ what: 'inline code deno runs', args: [] }] }, [], () => false, () => true)).toBe(INLINE)
+  expect(argumentUnreached({ ...reading, runs: [{ what: 'a tool deno runs', args: [] }] }, [], () => false, () => true)).toBeUndefined()
+})
+
 // #3416: each file a shell script's own text hands a program the write reader does not know, by a
 // path the reader places, as the reader's rule for a command typed whole gives it (#3323). The list
 // of programs that only read applies in a script's text as it does on a command line, and so does
@@ -3589,6 +3675,19 @@ test('#3416: handedToUnknown gives each file a script text hands a program the r
   // A script file, a module and a tool run through npx are runs of another kind, judged by the
   // rules that were there before; none is given here.
   expect(handed('bash /s/other.sh /s/app/page.tsx\npython3 -m json.tool /s/app/page.tsx\nnpx prettier --write /s/app/page.tsx\n')).toEqual([])
+  // #3602: the reader's mark on a word whose every $ the shell hands on as written is kept, and
+  // only on that word.
+  expect(handed("mystery 'x $(a | b) y' /s/app/page.tsx\n").map(h => ({ word: h.word, unexpanded: h.unexpanded === true }))).toEqual([
+    { word: 'x $(a | b) y', unexpanded: true },
+    { word: '/s/app/page.tsx', unexpanded: false },
+  ])
+  // #3620: only the reader's own `true` is the mark. Anything else in its place (a reading from
+  // another version of the reader, a value cut short) is no mark, so the word is judged as one the
+  // shell may fill in, and held where that reading holds it.
+  for (const mark of ['yes', 'true', 1, {}, null, false, undefined]) {
+    const run = { script: 'mystery', what: 'a program the mods do not know', unknown: true as const, args: [{ word: 'x $(a | b) y', path: '/s/x $(a | b) y', unexpanded: mark as never }] }
+    expect({ mark, kept: handedToUnknown([run]).map(h => 'unexpanded' in h) }).toEqual({ mark, kept: [false] })
+  }
   expect(handedToUnknown(undefined)).toEqual([])
 })
 
@@ -3990,6 +4089,79 @@ test('#3416: text that may run after the definition and that the guard cannot re
   expect(wrong).toEqual([])
 })
 
+// #3460: a trap whose text the shell fills in is text that may run after the definition and that
+// the guard cannot read. Dan's question on the issue, answered here with the safer reading: any
+// such trap holds every helper call of the script, whatever its signal and wherever it is typed,
+// since which signals fire, and when, is not something this reading follows (ERR fires on any
+// failing command, RETURN when a file read in ends, a signal when the script sends itself one, and
+// a trap typed in a function is set when that function is called).
+test('#3460: a trap whose text the shell fills in holds the call, on any signal and wherever it is typed; a typed trap is read as it was', async () => {
+  const RUN = 'run() { true; }\n'
+  const CALL = 'run app/page.tsx\n'
+  const wrong: { form: string; text: string; left: string[] }[] = []
+  const want = async (verdict: 'held' | 'cleared', form: string, text: string, files: Record<string, string> = {}): Promise<void> => {
+    const left = await readLeft(text, files)
+    if (left.join('\n') !== (verdict === 'held' ? 'run /s/app/page.tsx' : '')) wrong.push({ form, text, left })
+  }
+  // The four signals the issue names, set before the definition and after it.
+  for (const sig of ['DEBUG', 'ERR', 'RETURN', 'EXIT']) {
+    await want('held', `a variable, ${sig}, before the definition`, `trap "$LATER" ${sig}\n${RUN}${CALL}`)
+    await want('held', `a variable, ${sig}, after the definition`, `${RUN}trap "$LATER" ${sig}\n${CALL}`)
+  }
+  // Every way the shell fills the text in.
+  await want('held', 'a bare variable', `trap $LATER DEBUG\n${RUN}${CALL}`)
+  await want('held', 'a variable in braces', `trap "\${LATER}" DEBUG\n${RUN}${CALL}`)
+  await want('held', 'a substitution', `trap "$(cat later.txt)" DEBUG\n${RUN}${CALL}`)
+  await want('held', 'a backtick substitution', `trap "\`cat later.txt\`" DEBUG\n${RUN}${CALL}`)
+  await want('held', 'a here string read into a variable', `read -r LATER <<< "$X"\ntrap "$LATER" DEBUG\n${RUN}${CALL}`)
+  await want('held', 'a here string inside a substitution', `trap "$(cat <<< "$X")" DEBUG\n${RUN}${CALL}`)
+  await want('held', 'typed text joined to a variable', `trap 'echo x; '"$LATER" DEBUG\n${RUN}${CALL}`)
+  await want('held', 'a variable inside typed double quotes', `trap "rm -rf $T" EXIT\n${RUN}${CALL}`)
+  await want('held', 'after --', `trap -- "$LATER" DEBUG\n${RUN}${CALL}`)
+  await want('held', 'behind builtin', `builtin trap "$LATER" DEBUG\n${RUN}${CALL}`)
+  await want('held', 'behind command', `command trap "$LATER" DEBUG\n${RUN}${CALL}`)
+  await want('held', 'every word from "$@"', `set -- "$LATER" DEBUG\ntrap "$@"\n${RUN}${CALL}`)
+  await want('held', 'every word from one bare variable', `trap $SPEC\n${RUN}${CALL}`)
+  await want('held', 'the text and the signal both variables', `trap "$LATER" "$SIG"\n${RUN}${CALL}`)
+  await want('held', 'a value before typed text', `trap $OPT 'echo x' EXIT\n${RUN}${CALL}`)
+  await want('held', 'a value after a typed --, before typed text', `trap -- $OPT 'echo x' EXIT\n${RUN}${CALL}`)
+  // Wherever it is typed.
+  await want('held', 'in a function called after the definition', `setup() { trap "$LATER" DEBUG; }\n${RUN}setup\n${CALL}`)
+  await want('held', 'in a function never called by name', `setup() { trap "$LATER" DEBUG; }\n${RUN}${CALL}`)
+  await want('held', 'in a subshell', `( trap "$LATER" DEBUG; true )\n${RUN}${CALL}`)
+  await want('held', 'in a branch', `if [ -n "$X" ]; then\n  trap "$LATER" DEBUG\nfi\n${RUN}${CALL}`)
+  await want('held', 'after the call', `${RUN}${CALL}trap "$LATER" DEBUG\n`)
+  await want('held', 'a signal the script never sends', `trap "$LATER" USR1\n${RUN}${CALL}`)
+  // In a file read in, at its top or in a function it defines, read in before the definition or after.
+  for (const lib of ['trap "$LATER" DEBUG\n', 'setup() { trap "$LATER" EXIT; }\n']) {
+    await want('held', `in a file read in before the definition (${lib.trim()})`, `. lib.sh\n${RUN}${CALL}`, { '/s/lib.sh': lib })
+    await want('held', `in a file read in after the definition (${lib.trim()})`, `${RUN}. lib.sh\n${CALL}`, { '/s/lib.sh': lib })
+  }
+  await want('held', 'in the suite, the helper from a file read in', `. lib2.sh\ntrap "$LATER" DEBUG\n${CALL}`, { '/s/lib2.sh': RUN })
+  await want('held', 'in the file the helper comes from', `. lib2.sh\n${CALL}`, { '/s/lib2.sh': `${RUN}trap "$LATER" DEBUG\n` })
+
+  // A typed trap is read as the commands it runs, as it was. Held where they define the name
+  // again, take it away, or run text the guard cannot read.
+  await want('held', 'typed, defines the name again', `trap 'run() { mystery "$@"; }' DEBUG\n${RUN}${CALL}`)
+  await want('held', 'typed, runs an eval', `trap 'eval "$X"' DEBUG\n${RUN}${CALL}`)
+  await want('held', 'typed, unsets the name', `trap 'unset -f run' DEBUG\n${RUN}${CALL}`)
+  await want('held', 'typed, reads in a file the guard cannot read', `${RUN}trap '. /elsewhere/lib.sh' DEBUG\n${CALL}`)
+  await want('held', 'typed, sets an alias', `trap 'alias run=mystery' DEBUG\n${RUN}${CALL}`)
+  // The controls: let be where the typed text does none of that, and where a trap runs no text.
+  await want('cleared', 'typed, removes a temporary folder', `T=$(mktemp -d)\ntrap 'rm -rf "$T"' EXIT\n${RUN}${CALL}`)
+  await want('cleared', 'typed in double quotes, no variable', `trap "echo done" EXIT\n${RUN}${CALL}`)
+  await want('cleared', 'typed, calls a function of the suite', `cleanup() { rm -rf "$T"; }\ntrap cleanup EXIT\n${RUN}${CALL}`)
+  await want('cleared', 'typed, the signal a variable', `for sig in INT TERM; do\n  trap 'echo stopped' "$sig"\ndone\n${RUN}${CALL}`)
+  await want('cleared', 'typed, in a file read in', `. lib.sh\n${RUN}${CALL}`, { '/s/lib.sh': 'trap \'rm -rf "$T"\' EXIT\n' })
+  await want('cleared', 'trap - SIG', `trap - DEBUG\n${RUN}${CALL}`)
+  await want('cleared', "trap '' SIG", `trap '' DEBUG\n${RUN}${CALL}`)
+  await want('cleared', 'trap - and a signal from a variable', `trap - "$SIG"\n${RUN}${CALL}`)
+  await want('cleared', "trap '' and a signal from a variable", `trap '' "$SIG"\n${RUN}${CALL}`)
+  await want('cleared', 'trap alone, and trap -p', `trap\ntrap -p\n${RUN}${CALL}`)
+  await want('cleared', 'a signal reset by name or number', `trap INT\ntrap 2\n${RUN}${CALL}`)
+  expect(wrong).toEqual([])
+})
+
 test('#3416: a comment that spells a definition or a read in command is never probed, so it cannot move what stands at the top', async () => {
   const RUN = 'run() { true; }\n'
   const CALL = 'run app/page.tsx\n'
@@ -4034,6 +4206,160 @@ test('#3416: a comment that spells a definition or a read in command is never pr
   // The control: no comment, and the assignment in the function is not at the top.
   await wantUnder(`setdir () {\n  true\n  ${OWN_DIR}}\n${RUN}. "$DIR/lib/x.sh"\n${CALL}`, ['run /s/app/page.tsx'])
   expect(folder).toEqual([])
+})
+
+// #3461: every place the three patterns can match where a probe written there may not be inert,
+// each tried with the pattern matching inside it. Below each place stands a helper the shell makes
+// only when `wrap` is called (NESTED), a file read in only when `load` is (LOAD), or the folder
+// idiom inside a function (SETDIR), so `held` is what the shell does; where the helper stands at
+// the top instead, `cleared` is right and holding only costs a question.
+test('#3461: a probe written where it changes how the script is read gives the reading up, and a place is at the top only where the group closed there is the one the reading opened', async () => {
+  const RUN = 'run() { true; }\n'
+  const CALL = 'run app/page.tsx\n'
+  const NESTED = `wrap () {\n  true\n  run() { true; }\n}\n${CALL}`
+  const LIB = { '/s/lib.sh': 'lib_fn() { echo "$1"; }\n' }
+  const LOAD = 'load () {\n  true\n  . lib.sh\n}\nlib_fn app/page.tsx\n'
+  const UNDER = { '/s/lib/x.sh': 'helper() { echo x; }\n' }
+  const SETDIR = `setdir () {\n  true\n  ${OWN_DIR}}\n${RUN}. "$DIR/lib/x.sh"\n${CALL}`
+  const wrong: { place: string; text: string; left: string[] }[] = []
+  const want = async (verdict: 'held' | 'cleared', place: string, text: string, files: Record<string, string> = {}): Promise<void> => {
+    const left = await readLeft(text, files)
+    if ((left.length ? 'held' : 'cleared') !== verdict) wrong.push({ place, text, left })
+  }
+  const def = (place: string, before: string) => want('held', `${place}, a definition`, `${before}${NESTED}`)
+  const read = (place: string, before: string) => want('held', `${place}, a read`, `${before}${LOAD}`, LIB)
+  const dir = (place: string, before: string) => want('held', `${place}, an assignment`, `${before}${SETDIR}`, UNDER)
+  const top = (place: string, before: string) => want('cleared', `${place}, the helper at the top`, `${before}${RUN}${CALL}`)
+
+  // The controls: nothing before.
+  await def('nothing before', '')
+  await read('nothing before', '')
+  await dir('nothing before', '')
+  await top('nothing before', '')
+
+  // A probe written here changed how the rest was read, and what stood in a function below read as
+  // standing at the top. Each of these cleared the call before.
+  // A heredoc ending on a brace: the brace written in ends it, and its body is read as commands.
+  await def("heredoc ending on '}'", "cat <<'}'\nb() { c; }; }\n}\n")
+  // The line that opens a heredoc: the newline written in starts the body there, so the rest of
+  // the line, an `if` it opens included, is read as text.
+  await want('held', 'line opening a heredoc, a branch opened after the place', `cat <<EOF; b() { :; }; if false; then\nbody\nEOF\n  run() { true; }\nfi\n${CALL}`)
+  // A separator a backslash escapes: the words after it are words of that command, and with the
+  // probe between they read as a command of their own, a read in at the top.
+  await read('escaped separator', 'echo \\; . lib.sh\n')
+  // A closing word the reader takes for the end of a group the text never opened closes the group
+  // the probe reading itself wrote around the script.
+  await def('closing word in an expansion', 'x=${y%;}\n')
+  await read('closing word in an expansion', 'x=${y%;}\n')
+  await read('closing word in a replacement', 'echo ${list//;/ . y; fi }\n')
+  await def('closing word inside [[ ]]', '[[ $a == x ||\n  fi == $a ]]\n')
+  await def('closing words in an array', 'arr=(\nfunction b {\n}\n}\n)\n')
+  await def('closing word in arithmetic', '((\nb() { c; }; }\n)) || true\n')
+  await def('closing word, then an opening one', 'x=${y%;}\narr=( if )\n')
+  // Text after an exit the shell never reads: held now, where either answer is right.
+  await def('text after exit', 'exit 0\nb() { c; }; }\n')
+  await def('text after exec', 'exec true\nb() { c; }; }\n')
+
+  // Places where a probe is inert, as they were. In a quote, a heredoc's body or a case's pattern
+  // what is written in is text, so the commands are the ones read without it.
+  await def('double quotes over lines', 'x="one\nb() { c; }; }\n"\n')
+  await read('double quotes over lines', 'x="one\n. y; }\n"\n')
+  await dir('double quotes over lines', 'x="one\nDIR=x; }\n"\n')
+  await top('double quotes over lines', 'x="one\nb() { c; }; }\n"\n')
+  await def('single quotes over lines', "x='one\nb() { c; }; }\n'\n")
+  await def("$'..' over lines", "x=$'one\nb() { c; }; }\n'\n")
+  await def('double quotes on one line', 'echo "a; b() { c; }; }"\n')
+  await def('here string over lines', 'cat <<< "one\nb() { c; }; }\n"\n')
+  await def('heredoc body', 'cat <<EOF\nb() { c; }; }\nEOF\n')
+  await def('heredoc body, quoted word', "cat <<'EOF'\nb() { c; }; }\nEOF\n")
+  await def('heredoc body, tabs stripped', 'cat <<-EOF\n\tb() { c; }; }\n\tEOF\n')
+  await read('heredoc body', 'cat <<EOF\n. y; }\nEOF\n')
+  await dir('heredoc body', 'cat <<EOF\nDIR=x; }\nEOF\n')
+  await top('heredoc body', 'cat <<EOF\nb() { c; }; }\nEOF\n')
+  await def('heredoc ending on }, bare', 'cat <<}\nb() { c; }; }\n}\n')
+  await def('heredoc ending on }, tabs stripped', 'cat <<-}\n\tb() { c; }; }\n}\n')
+  await read('heredoc ending on }, bare', 'cat <<}\n. y; }\n}\n')
+  await dir('heredoc ending on }, bare', 'cat <<}\nDIR=x; }\n}\n')
+  await read('case pattern, a dot', 'case $x in\n. ) echo dot ;;\nesac\n')
+  await read('case pattern, source and another', 'case $x in\nsource | other) echo ;;\nesac\n')
+  await read('case pattern, second clause', 'case $x in\na) echo ;;\n. ) echo dot ;;\nb) echo ;;\nesac\n')
+  await dir('case pattern', 'case $1 in\nDIR=*) echo ;;\nother) echo ;;\nesac\n')
+  // At a command's start, in a group of any kind, the brace written in closes that group and the
+  // one opened after it is closed by the group's own end, so nothing after it stands deeper or
+  // shallower: a case's clause, a subshell, a substitution, a branch, a loop, a function.
+  await def('case clause, two more after', 'case $x in\n  a) b() { c; } ;;\n  d) echo ;;\n  e) echo ;;\nesac\n')
+  await def('case clause, on its own line', 'case $x in\n  a)\n    b() { c; }\n    ;;\n  d) echo ;;\nesac\n')
+  await def('case clause, the last, no ;;', 'case $x in\n  a) echo ;;\n  d) b() { c; }\nesac\n')
+  await read('case clause', 'case $x in\n  a) . y ;;\n  d) echo ;;\n  e) echo ;;\nesac\n')
+  await dir('case clause', 'case $x in\n  a) DIR=x ;;\n  d) echo ;;\n  e) echo ;;\nesac\n')
+  await top('case clause', 'case $x in\n  a) b() { c; } ;;\n  d) echo ;;\n  e) echo ;;\nesac\n')
+  await want('held', 'case clause, the helper in it', `case $x in\n  a) run() { true; } ;;\n  d) echo ;;\nesac\n${CALL}`)
+  await def('command substitution over lines', 'x=$(\nb() { c; }\nb\n)\n')
+  await def('command substitution in double quotes', 'x="$(\nb() { c; }\nb\n)"\n')
+  await def('backticks over lines', 'x=`\nb() { c; }\nb\n`\n')
+  await def('process substitution over lines', 'cat <(\nb() { c; }\nb\n)\n')
+  await def('subshell over lines', '(\nb() { c; }\nb\n)\n')
+  await def('subshell on one line', '( b() { c; }; b )\n')
+  await read('command substitution over lines', 'x=$(\n. y\n)\n')
+  await read('subshell over lines', '(\n. y\n)\n')
+  await dir('command substitution over lines', 'x=$(\nDIR=x\n)\n')
+  await dir('subshell over lines', '(\nDIR=x\n)\n')
+  await want('held', 'subshell, the helper in it', `(\nrun() { true; }\n)\n${CALL}`)
+  await want('held', 'command substitution, the helper in it', `x=$(\nrun() { true; }\n)\n${CALL}`)
+  await def('if branch', 'if x; then\n  b() { c; }\nfi\n')
+  await def('while loop', 'while x; do\n  b() { c; }\ndone\n')
+  await def('for loop', 'for f in a b; do\n  b() { c; }\ndone\n')
+  await def('brace group', '{\n  b() { c; }\n}\n')
+  await def('brace group, right after the brace', '{ b() { c; }; }\n')
+  await def('function with a subshell body', 'f() (\n  b() { c; }\n)\n')
+  await def('function body', 'outer() {\n  b() { c; }\n}\n')
+  await read('function body', 'outer() {\n  . y\n}\n')
+  await want('held', 'function body not closed, the helper and its call in it', `wrap() {\n  true\n  run() { true; }\n${CALL}`)
+  await def('function body not closed', 'open() {\n  b() { c; }\n')
+  // The words of another command, or what the reader takes for commands, with nothing closed.
+  await read('[[ ]] over lines', '[[ $x == a ||\n. == $y ]]\n')
+  await def('[[ ]] on one line', '[[ $x =~ ^(a|b() {)$ ]]\n')
+  await read('array literal', 'arr=(\n  . x\n  source y\n)\n')
+  await dir('array literal', 'arr=(\nDIR=x\nOTHER=y\n)\n')
+  await def('array literal on one line', 'arr=( a; function b { )\n')
+  await def('array literal, a closing word', 'arr=( done )\n')
+  await read('arithmetic expansion over lines', 'x=$((\n. y; }\n)) || true\n')
+  await dir('arithmetic command', '(( DIR=1 ))\n')
+  await dir('arithmetic for', 'for ((DIR=0; DIR<2; DIR++)); do :; done\n')
+  await def('parameter expansion over lines', ': ${X:-\nb() { c; done; done\n}\n')
+  await def('parameter expansion over lines, in double quotes', ': "${X:-\nb() { c; done; done\n}"\n')
+  await read('parameter expansion over lines', ': ${X:-\n. y; fi\n}\n')
+  await dir('parameter expansion over lines', ': ${X:-\nDIR=x; fi\n}\n')
+  await read('line carried by a backslash', 'echo \\\n. lib.sh\n')
+  await dir('line carried by a backslash', `env \\\n${OWN_DIR.trim()} true\n`)
+  for (const sep of ['&', '|', '(', '{']) await read(`escaped ${sep}`, `echo \\${sep} . lib.sh\n`)
+  await want('held', 'escaped separator, the folder idiom as words of echo', `echo \\; ${OWN_DIR}${RUN}. "$DIR/lib/x.sh"\n${CALL}`, UNDER)
+  await want('held', 'line opening a heredoc, carried on by a backslash', `cat <<EOF \\\n  ; b() { :; }; if false; then\nbody\nEOF\n  run() { true; }\nfi\n${CALL}`)
+  await want('held', 'line opening a heredoc, a read', 'cat <<EOF; . y; if false; then\nbody\nEOF\n  . lib.sh\nfi\nlib_fn app/page.tsx\n', LIB)
+  await want('held', 'line opening a heredoc, an assignment', `cat <<EOF; DIR=x; if false; then\nbody\nEOF\n  ${OWN_DIR}fi\n${RUN}. "$DIR/lib/x.sh"\n${CALL}`, UNDER)
+  await want('held', 'line opening a heredoc, the helper itself on it', `cat <<EOF; run() { true; }\nbody\nEOF\n${CALL}`)
+  await want('held', 'after a pipe over lines', `echo x |\nrun() { true; }\n${CALL}`)
+  await want('held', 'after && over lines', `false &&\nrun() { true; }\n${CALL}`)
+  await def('after && over lines', 'false &&\nb() { c; }\n')
+  await want('held', 'text after a guarded exit', `[ -n "$X" ] || exit 1\n${NESTED}`)
+  // A closing brace in a comment taken for the end of a body: the body's own commands are still
+  // the ones the script's reading gives.
+  await want('held', 'body end in a comment, a redirect after it', `run() { true # }\n  > "$1"\n}\n${CALL}`)
+  await want('held', 'body end in a comment, a command after it', `run() { true # }\n  mystery "$1"\n}\n${CALL}`)
+
+  // The shapes of a real suite, let be as they were.
+  await want('cleared', 'here string, the helper after it', `cat <<< x; ${RUN}${CALL}`)
+  await want('cleared', 'a fixture written from a heredoc', `cat > "$T/g.sh" <<'EOF'\n#!/bin/bash\nb() { c; }\n. lib.sh\nDIR=x\nEOF\n${RUN}${CALL}`)
+  await want('cleared', 'a trap whose typed text defines a function', `trap 'b() { c; }; b' EXIT\n${RUN}${CALL}`)
+  await want('cleared', 'a shell run on typed text over lines', `bash -c '\nb() { c; }\nb\n'\n${RUN}${CALL}`)
+  await want('cleared', 'no newline at the end', `${RUN}run app/page.tsx`)
+  await want('cleared', 'a comment at the end, no newline', `${RUN}${CALL}# done`)
+  await want('cleared', 'two helpers and a group', `a() { true; }\n{\n  echo x\n}\n${RUN}${CALL}`)
+  await want('cleared', 'a helper in a function above', `outer() {\n  inner() { true; }\n  inner\n}\n${RUN}${CALL}`)
+  await want('cleared', 'text after exit below the helper and its call', `${RUN}${CALL}exit 0\nb() { c; }; } "\n`)
+  await want('cleared', 'the library read at the top', '. lib.sh\nlib_fn app/page.tsx\n', LIB)
+  await want('cleared', 'the folder idiom and a library under it', `${OWN_DIR}${RUN}. "$DIR/lib/x.sh"\n${CALL}`, UNDER)
+  expect(wrong.map(w => w.place)).toEqual([])
 })
 
 test('#3416: the files a suite reads in are counted against the limit, and past it no more are read from the disk', async () => {
@@ -4180,8 +4506,10 @@ test('#3416: reading a long suite\'s own calls hands the reader a few times its 
   const text = longSuite(40, 25)
   expect(text.split('\n').length).toBeGreaterThan(6000)
   const cost = await ownCost(text)
-  // Every call was read and left out: the cost below is the work done, not the work skipped.
-  expect({ runs: cost.runs, held: cost.held }).toEqual({ runs: 1000, held: 0 })
+  // Every call was read and left out: the cost below is the work done, not the work skipped. The one
+  // run more than the calls is `bash "$ROOT/gate.sh"`, a script run handed no word (#4332), which is
+  // no call of a helper and hands on no file to hold.
+  expect({ runs: cost.runs, held: cost.held }).toEqual({ runs: 1001, held: 0 })
   expect(cost.handed / text.length).toBeLessThan(4)
   // The same suite reading in a file the guard cannot read at its top, as the repository's long
   // suites do. Whether that command stands at the top is asked in the reading that places the
@@ -4190,8 +4518,9 @@ test('#3416: reading a long suite\'s own calls hands the reader a few times its 
   const reading = text.replace('set -u\n', 'set -u\n. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/suite-deadline.sh" || {\n  exit 1\n}\n')
   expect(reading.length).toBeGreaterThan(text.length)
   const withRead = await ownCost(reading)
-  // One run more, and the one left: the command that reads the file in, which is no call of a helper.
-  expect({ runs: withRead.runs, held: withRead.held }).toEqual({ runs: 1001, held: 1 })
+  // Two runs more, and one left: the file read in, a run handed no word (#4332), and the `exit` after
+  // it, which is no call of a helper.
+  expect({ runs: withRead.runs, held: withRead.held }).toEqual({ runs: 1003, held: 1 })
   expect(withRead.handed / reading.length).toBeLessThan(4)
   expect(withRead.handed - cost.handed).toBeLessThan(reading.length / 2)
 })

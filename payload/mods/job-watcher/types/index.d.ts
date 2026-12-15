@@ -85,6 +85,12 @@ export type JobWatch = {
   toldLookFailed: boolean
   harness?: string
   measured?: 'runs' | 'unknown'
+  /**
+   * #4791: what of the process group a finished job still runs in is safe to stop, as last read of
+   * that group: whether every process in it is the job's own, the pids that are, and whether one is
+   * the Claude Code process; or unread when ps could not list it. Only ever used for that group.
+   */
+  stoppable?: { group: number; whole: boolean; own: number[]; claude: boolean } | { group: number; unread: true }
   stalledBy?: 'silent' | 'repeating'
   /** #1976: each of the job's logs by path, with its size at the last look that could read it. */
   logSizes?: Record<string, number>
@@ -106,6 +112,12 @@ declare module 'claude-code' {
       startedBy: Record<string, string>
       /** How many times running each agent's stop has been refused, by agent id (#1326). */
       stopRefusals: Record<string, number>
+      /**
+       * How often a stop of each agent that the watcher's check could not answer has been answered
+       * for it, or ended by a stop the check did judge, by agent id: a count that only grows, odd
+       * while the agent's last stop was refused unchecked (#3655).
+       */
+      cutStops: Record<string, number>
       /** What Claude has still to be told, oldest first. */
       notices: WatcherNotice[]
       /** Each agent whose loop has not ended, with its last sign of life, by agent id (#759). */

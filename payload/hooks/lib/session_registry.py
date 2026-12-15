@@ -20,7 +20,30 @@ As a command:
                       track of a session plainly running is no evidence that any other one ended.
                       The registry folder is CLAUDE_SESSION_REGISTRY_DIR when set, else
                       ~/.claude/state/sessions.
+
+  claims NOW_MS SELF  reads claim short names (the first 12 hex digits of the SHA-256 of a session
+                      id, as orchestrate/claim-issue.sh posts them), one per line, on standard
+                      input, and prints one line for each: the short name, open, gone or unknown,
+                      and why, separated by tabs. Every one is unknown when the registry cannot be
+                      read or does not show SELF open, for the reason `ended` gives nothing then. A
+                      short name no record in the registry hashes to is gone when a record in the
+                      archive beside it (sessions-archive) does, and unknown when none does. The
+                      reasons never name a session id.
+
+  places NOW_MS       prints the working folders of every open session, one line each, as the
+                      session id, a tab and an absolute path: the folder its record says it started
+                      in, and the folder its transcript says it is in now, each also by its real
+                      path where that differs. The record's folder alone is not enough: a session
+                      that runs `cd` into a worktree carries that folder from one Bash call to the
+                      next, and neither its record nor any process's working directory shows it
+                      (claude-config#4516). Exits 1 with why on stderr, printing nothing, when the
+                      registry, a record that may be live, or a transcript cannot be read, so a
+                      caller removing folders keeps every one rather than read that as "nowhere".
+                      The transcripts folder is CLAUDE_PROJECTS_DIR when set, else
+                      ~/.claude/projects.
 """
+import glob
+import hashlib
 import json
 import os
 import re
@@ -96,7 +119,9 @@ class Registry:
                 except OSError:
                     pass
                 continue
-            if r.get("sessionId") == self_id or r.get("closedAt") is not None or self.now - r["lastSeen"] > DEAD_MS:
+            # With no asker (self_id None) nothing is the asker's own, so a record naming no session
+            # is kept for the caller to refuse rather than dropped as if it were this session's.
+            if (self_id is not None and r.get("sessionId") == self_id) or r.get("closedAt") is not None or self.now - r["lastSeen"] > DEAD_MS:
                 continue
             out.append(r)
         return out, damaged
@@ -112,7 +137,166 @@ def ended(registry, self_id, sids):
     return [s for s in sids if registry.session(s)[0] == "gone"], ""
 
 
+def claims(registry, self_id, shorts):
+    """[(short, state, why)] for each claim short name, judged by the session records it hashes to."""
+    if registry.missing:
+        return [(s, "unknown", registry.missing) for s in shorts]
+    state, _ = registry.session(self_id)
+    if state != "open":
+        why = "the session registry does not show this session open, so it is not believed about any other"
+        return [(s, "unknown", why) for s in shorts]
+    ids = {}
+    for name in registry.names:
+        if name.endswith(".json") and not name.startswith("."):
+            sid = name[: -len(".json")]
+            ids.setdefault(hashlib.sha256(sid.encode("utf-8", errors="surrogatepass")).hexdigest()[:12], []).append(sid)
+    # The registry mod moves a record to sessions-archive/<day>/ an hour after its session ends and
+    # keeps it for its KEEP_MS (mods/session-registry/hooks/register.ts), which must stay longer than
+    # a claim counts, so a claim whose session ended has its record in one of the two. One found in
+    # neither is unknown, never gone: it may be a running session the registry never recorded.
+    archived = set()
+    archive = os.path.join(os.path.dirname(os.path.normpath(registry.path)), "sessions-archive")
+    try:
+        days = os.listdir(archive)
+    except OSError:
+        days = []
+    for day in days:
+        try:
+            names = os.listdir(os.path.join(archive, day))
+        except OSError:
+            continue
+        for name in names:
+            if name.endswith(".json") and not name.startswith("."):
+                archived.add(hashlib.sha256(name[: -len(".json")].encode("utf-8", errors="surrogatepass")).hexdigest()[:12])
+    out = []
+    for s in shorts:
+        found = [(sid,) + registry.session(sid) for sid in ids.get(s, [])]
+        if not found:
+            if s in archived:
+                out.append((s, "gone", "it ended and its record was archived"))
+            else:
+                out.append((s, "unknown", "it is not in the session registry or its archive"))
+            continue
+        # Two ids sharing a short name is all but impossible; when it happens, open wins, then unknown.
+        for want in ("open", "unknown", "gone"):
+            hit = [f for f in found if f[1] == want]
+            if hit:
+                sid, st, why = hit[0]
+                out.append((s, st, why.replace("session %s" % sid, "it")))
+                break
+    return out
+
+
+def projects_path():
+    return os.environ.get("CLAUDE_PROJECTS_DIR") or os.path.expanduser("~/.claude/projects")
+
+
+TAIL_STEP = 256 * 1024
+
+
+def usable(place):
+    """A place that can be matched against a folder and printed on one line."""
+    return isinstance(place, str) and place.startswith("/") and "\n" not in place and "\t" not in place
+
+
+def last_cwd(path):
+    """The working folder of the last main thread entry of a transcript that records one, or None.
+
+    Read backwards from the end, so a transcript of tens of megabytes costs its last few entries.
+    Raises OSError when the file cannot be read."""
+    with open(path, "rb") as fh:
+        fh.seek(0, 2)
+        pos = fh.tell()
+        head = b""
+        while pos > 0:
+            step = min(TAIL_STEP, pos)
+            pos -= step
+            fh.seek(pos)
+            lines = (fh.read(step) + head).split(b"\n")
+            # The first piece may be the tail of a line that starts further back.
+            head = lines.pop(0) if pos > 0 else b""
+            for line in reversed(lines):
+                try:
+                    r = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(r, dict) and r.get("isSidechain") is not True and isinstance(r.get("cwd"), str):
+                    return r["cwd"]
+    return None
+
+
+def transcript_of(record, projects):
+    """The session's transcript: the path its record names, else where Claude Code keeps it, or None."""
+    named = record.get("transcriptPath")
+    if usable(named) and os.path.isfile(named):
+        return named
+    sid = record["sessionId"]
+    own = os.path.join(projects, re.sub(r"[^A-Za-z0-9]", "-", record["cwd"]), sid + ".jsonl")
+    if os.path.isfile(own):
+        return own
+    found = sorted(glob.glob(os.path.join(glob.escape(projects), "*", glob.escape(sid) + ".jsonl")))
+    return found[-1] if found else None
+
+
+def places(registry, projects):
+    """[(session id, folder)] for every open session, and why when they cannot all be told."""
+    if registry.missing:
+        return [], registry.missing
+    if not os.path.isdir(projects):
+        return [], "the transcripts folder %s could not be read, so where a session has moved to cannot be told" % projects
+    records, damaged = registry.open_records(None)
+    if damaged:
+        return [], "%s in the session registry changed in the last five minutes and cannot be read, so a live session may be missing" % ", ".join(damaged)
+    out = []
+    for r in records:
+        sid, cwd = r.get("sessionId"), r.get("cwd")
+        if not (isinstance(sid, str) and SESSION_ID.match(sid)):
+            return [], "an open session's registry record names no session id this reader accepts"
+        if not usable(cwd):
+            return [], "session %s's registry record holds no folder this reader can use" % sid
+        found = [cwd]
+        # No transcript anywhere is a session that has sent nothing yet, and so has run no command
+        # that could have moved it from where it started.
+        t = transcript_of(r, projects)
+        if t:
+            try:
+                now = last_cwd(t)
+            except OSError as e:
+                return [], "session %s's transcript %s could not be read (%s)" % (sid, t, e.strerror or e)
+            if now is not None:
+                if not usable(now):
+                    return [], "session %s's transcript records a working folder this reader cannot use" % sid
+                found.append(now)
+        for p in found:
+            for q in dict.fromkeys([p, os.path.realpath(p)]):
+                out.append((sid, q))
+    return out, ""
+
+
 def main(argv):
+    if len(argv) == 3 and argv[1] == "places":
+        try:
+            now = int(argv[2])
+        except ValueError:
+            print("session_registry.py: NOW_MS must be a whole number of milliseconds, got %r" % argv[2], file=sys.stderr)
+            return 2
+        out, why = places(Registry(default_path(), now), projects_path())
+        if why:
+            print(why, file=sys.stderr)
+            return 1
+        for sid, p in dict.fromkeys(out):
+            print("%s\t%s" % (sid, p))
+        return 0
+    if len(argv) == 4 and argv[1] == "claims":
+        try:
+            now = int(argv[2])
+        except ValueError:
+            print("session_registry.py: NOW_MS must be a whole number of milliseconds, got %r" % argv[2], file=sys.stderr)
+            return 2
+        shorts = [l.strip() for l in io.TextIOWrapper(sys.stdin.buffer, encoding="utf-8", errors="replace").read().splitlines() if l.strip()]
+        for s, st, why in claims(Registry(default_path(), now), argv[3], shorts):
+            print("%s\t%s\t%s" % (s, st, why))
+        return 0
     if len(argv) == 4 and argv[1] == "ended":
         try:
             now = int(argv[2])
@@ -126,7 +310,7 @@ def main(argv):
         for s in out:
             print(s)
         return 0
-    print("usage: session_registry.py ended NOW_MS SELF  (session ids on standard input)", file=sys.stderr)
+    print("usage: session_registry.py ended|claims NOW_MS SELF  (session ids, or claim short names, on standard input), or places NOW_MS", file=sys.stderr)
     return 2
 
 

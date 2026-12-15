@@ -28,14 +28,16 @@ permissions:
   contents: read
 
 jobs:
-  # Runs the newest release with no write access to anything: only the report job below may post.
+  # Runs the newest release, and installs the pinned version for the guard's proofs too, with no
+  # write access to anything: only the report job below may post.
   tests:
     runs-on: ubuntu-26.04
-    # The two suites bound their own wall clock (payload/hooks/lib/suite-deadline.sh); this sits above
-    # both of them together, with the install, so a suite is always the one to say where it hung.
-    # Sixty five, not fifty: this workflow sets no deadline for the suite runner, so
-    # tests/test-claude-sync.sh (#210) holds each of its jobs above the runner's default of an hour.
-    timeout-minutes: 65
+    # Each suite bounds its own wall clock at SUITE_WALL_DEFAULT (payload/hooks/lib/suite-deadline.sh);
+    # this sits above all of them together, with both installs, so a suite is always the one to say
+    # where it hung: it covers each suite run the tests step makes, at that default, then a few
+    # minutes more for the two Claude Code installs and the compiler. It is also above an hour, as tests/test-claude-sync.sh (#210)
+    # holds each job of a workflow that sets no deadline for the suite runner.
+    timeout-minutes: 125
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -50,19 +52,54 @@ jobs:
           "$claude_bin" --version | awk '{ print $1 }' > "$RUNNER_TEMP/mods-logs/version"
           echo "MODS_CLAUDE=$claude_bin" >> "$GITHUB_ENV"
 
+      - name: Install the pinned Claude Code, for the guard's proofs beside the newest
+        # The version the pull request checks pin (#5079). The proofs run on both in this one job, so a
+        # night red on the newest and green on the pinned names the release, with the runner, the tree
+        # and the way they are run the same for both. A failed install here stops no other suite: the
+        # step below then runs no proofs on the pinned version and fails them, saying the install did
+        # not finish, so the night is red and the report names that as the cause.
+        continue-on-error: true
+        run: |
+          pinned_bin="$(bash tools/install-claude-code.sh "$RUNNER_TEMP/claude-code-pinned")"
+          "$pinned_bin" --version | awk '{ print $1 }' > "$RUNNER_TEMP/mods-logs/pinned-version"
+          echo "PINNED_CLAUDE=$pinned_bin" >> "$GITHUB_ENV"
+
       - name: The mods' tests on it
-        # Both suites run whatever the first says, and the step fails when either did. Each one's
+        # Every suite runs whatever the others say, and the step fails when any did. Each one's
         # whole output is kept for the report job, which reads what failed from it. Of the mods
-        # suites, tests/test-mods.sh alone runs the installed claude (the real tree); the others,
-        # test-mods-fixtures.sh and test-mods-shared-parts.sh, run on a stub, so this build changes
-        # nothing they say (#3622).
+        # suites, the real tree's parts alone run the installed claude: tests/test-mods.sh and
+        # test-mods-real-tree-2.sh and -3.sh, each a part of the mods (#3622), into the one
+        # test-mods.log the report reads. The others, test-mods-fixtures.sh and
+        # test-mods-shared-parts.sh, run on a stub, so this build changes nothing they say.
+        #
+        # The bigger is better guard's proofs run here too (#4185): real headless sessions that
+        # show its refusals reach a session. A pull request runs them only when it touches the
+        # guard, on the pinned version, so this is the one run that meets a release nobody pinned.
+        # They are asked for by name, since on main the suite would skip itself, and whatever they
+        # cannot measure fails here, since a run that proved nothing would otherwise pass. They
+        # start no model but a stand in on this runner, so they spend no tokens.
+        #
+        # The proofs then run again on the pinned version, into proofs-pinned.log (#5079), and the
+        # step fails when either run did. A failing proof prints the guard's own records under its
+        # FAIL line, and is kept whole under proof-sessions/claude-code-<version>, less every file
+        # holding a secret, for the step below to upload.
+        env:
+          BIB_PROOFS_KEEP_FAILED: ${{ runner.temp }}/proof-sessions
         run: |
           set +e
           bash tests/test-mods.sh > "$RUNNER_TEMP/mods-logs/test-mods.log" 2>&1; mods_rc=$?
+          bash tests/test-mods-real-tree-2.sh >> "$RUNNER_TEMP/mods-logs/test-mods.log" 2>&1; part2_rc=$?
+          bash tests/test-mods-real-tree-3.sh >> "$RUNNER_TEMP/mods-logs/test-mods.log" 2>&1; part3_rc=$?
           bash tests/test-mods-load-engine.sh > "$RUNNER_TEMP/mods-logs/load-engine.log" 2>&1; load_rc=$?
-          grep -E '^(FAIL: |SUITE-NOTE |SUITE-PART-UNMEASURED |SUITE-RESULT )' "$RUNNER_TEMP/mods-logs/test-mods.log" "$RUNNER_TEMP/mods-logs/load-engine.log"
-          echo "test-mods.sh exited $mods_rc, test-mods-load-engine.sh exited $load_rc"
-          [ "$mods_rc" -eq 0 ] && [ "$load_rc" -eq 0 ]
+          BIB_PROOFS_ALWAYS=1 BIB_PROOFS_MUST_MEASURE=1 bash tests/test-bigger-is-better-proofs.sh > "$RUNNER_TEMP/mods-logs/proofs.log" 2>&1; proofs_rc=$?
+          if [ -n "${PINNED_CLAUDE:-}" ]; then
+            BIB_PROOFS_ALWAYS=1 BIB_PROOFS_MUST_MEASURE=1 BIB_PROOFS_CLAUDE="$PINNED_CLAUDE" bash tests/test-bigger-is-better-proofs.sh > "$RUNNER_TEMP/mods-logs/proofs-pinned.log" 2>&1; pinned_rc=$?
+          else
+            echo "FAIL: the guard's proofs ran on the pinned Claude Code (its install did not finish, so they did not run on it)" > "$RUNNER_TEMP/mods-logs/proofs-pinned.log"; pinned_rc=1
+          fi
+          grep -E '^(FAIL: |SUITE-NOTE |SUITE-PART-UNMEASURED |SUITE-RESULT )' "$RUNNER_TEMP/mods-logs/test-mods.log" "$RUNNER_TEMP/mods-logs/load-engine.log" "$RUNNER_TEMP/mods-logs/proofs.log" "$RUNNER_TEMP/mods-logs/proofs-pinned.log"
+          echo "the real tree's parts exited $mods_rc, $part2_rc and $part3_rc, test-mods-load-engine.sh exited $load_rc, test-bigger-is-better-proofs.sh exited $proofs_rc on the newest Claude Code ($(cat "$RUNNER_TEMP/mods-logs/version")) and $pinned_rc on the pinned one ($(cat "$RUNNER_TEMP/mods-logs/pinned-version"))"
+          [ "$mods_rc" -eq 0 ] && [ "$part2_rc" -eq 0 ] && [ "$part3_rc" -eq 0 ] && [ "$load_rc" -eq 0 ] && [ "$proofs_rc" -eq 0 ] && [ "$pinned_rc" -eq 0 ]
 
       - name: Keep the logs for the report
         if: always()
@@ -73,6 +110,21 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+      - name: Keep the failing proofs' sessions
+        # Only on a failing night, and for a week: each failing proof's transcripts, debug logs and
+        # the guard's own records and store, so its cause is read from the download with no rerun
+        # (#5079). The proofs copy no file holding a secret and list each one they left out in
+        # LEFT-OUT.txt. The guard's records are in hidden folders, which the upload leaves out unless
+        # told to keep them.
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: proof-sessions
+          path: ${{ runner.temp }}/proof-sessions
+          if-no-files-found: ignore
+          include-hidden-files: true
+          retention-days: 7
+
   # The only job that can write, and it runs no Claude Code: it reads the logs and posts, or not.
   report:
     needs: tests
@@ -81,9 +133,11 @@ jobs:
     # It ends in under a minute. The number is a backstop only, and sits above an hour for the same
     # check (#210) as the tests job's.
     timeout-minutes: 61
+    # actions: read for the last step alone, which lists another workflow's scheduled runs.
     permissions:
       contents: read
       issues: write
+      actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -105,3 +159,14 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/mods-logs"
           bash tools/report-mods-on-newest-claude-code.sh "$RUNNER_TEMP/mods-logs"
+
+      # The nightly run at a shifted clock cannot say it did not run, so this run, on a schedule of
+      # its own, says it for it: when the latest night shifted-clock.yml's schedule names, at least
+      # an hour before this step, did not run, it opens or comments on its one issue
+      # (tools/report-shifted-clock.sh), whatever the mods did here.
+      - name: Tell Dan when the nightly run at a shifted clock has stopped
+        if: always()
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: bash tools/report-shifted-clock.sh absent

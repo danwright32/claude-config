@@ -7,12 +7,16 @@ import {
   issueRefsIn,
   itemChoices,
   leavesUnanswered,
+  NO_RECOMMENDATION_LEAD,
   openQuestionsIn,
   questionWords,
+  RECOMMENDED_LEAD,
   SKIP_QUESTION,
+  withItemChecked,
   withQuestion,
 } from '../hooks/openquestions.ts'
 import { FENCE_FIXTURES } from './openquestions-fixtures.ts'
+import { ITEM_FIXTURES } from './openquestions-item-fixtures.ts'
 
 // #1279, Dan 2026-10-17: every issue's body holds an "Open questions" section (the filing gate
 // refuses one without it), listing what only Dan can decide, or None. /sleep asks every open item in
@@ -157,6 +161,62 @@ test("a question's words, without the issues /sleep puts in front of them", () =
   expect(questionWords('o/r#7: Keep the old flag?')).toBe('Keep the old flag?')
   expect(questionWords('o/r#12 and #14: Keep the old flag?')).toBe('Keep the old flag?')
   expect(questionWords('Should o/r#7 keep it?')).toBe('Should o/r#7 keep it?')
+})
+
+// #4734: /sleep says under its question which answer it recommends, or that there is none; that
+// line is not the question, so the item it is checked off or added by keeps the question's words.
+test("a question's words, without the line /sleep puts under them saying what it recommends", () => {
+  expect(questionWords(`o/r#7: Keep the old flag?\n${RECOMMENDED_LEAD}Keep it. Why: nothing reads the new one.`)).toBe('Keep the old flag?')
+  expect(questionWords(`o/r#7 and #9: Keep the old flag?\n${NO_RECOMMENDATION_LEAD}the choice is your preference.`)).toBe('Keep the old flag?')
+  // Only a question /sleep asks, which names its issues first, carries the line.
+  expect(questionWords(`Keep the old flag?\n${RECOMMENDED_LEAD}Keep it.`)).toBe(`Keep the old flag?\n${RECOMMENDED_LEAD}Keep it.`)
+  expect(RECOMMENDED_LEAD).toBe('Recommended: ')
+  expect(NO_RECOMMENDATION_LEAD).toBe('No recommendation: ')
+})
+
+// #4757: an Open questions item may name the answer it recommends and why after its choices, and a
+// numbered item is an item. The cases are the one set the filing gate's reader is held to as well.
+test("an item's choices, recommended answer and reason, on the cases the filing gate is held to too (#4757)", () => {
+  expect(ITEM_FIXTURES.length).toBeGreaterThan(0)
+  for (const f of ITEM_FIXTURES) expect({ name: f.name, items: openQuestionsIn(f.body).open.map(itemChoices) }).toEqual({ name: f.name, items: f.items })
+})
+
+test('a numbered item is checked off by its words, never added twice, and a new one goes after it (#4757)', () => {
+  const body = 'B\n\n## Open questions\n\n1. Keep the old flag? (choices: Keep it on / Turn it off) Recommended: Keep it on, since nothing reads the new one.\n2. Other?'
+  expect(withQuestion(body, 'Keep the old flag?')).toBe(body)
+  expect(withQuestion(body, 'Keep the old flag?', { answer: 'Keep it on', date: '2026-12-11' })).toBe('B\n\n## Open questions\n\n- [x] Keep the old flag? (answered 2026-12-11 ET: Keep it on)\n2. Other?')
+  expect(withQuestion(body, 'New one?')).toBe(`${body}\n- [ ] New one?`)
+})
+
+// #5177: /sleep never asks a question with no answers to pick, so no line under a question says
+// none were given, and words that say so under a question are read as the question's own.
+test("a line under a question saying no choices were given is no line of /sleep's, so it stays the question's own words (#5177)", () => {
+  const asked = 'o/r#7: Which ceiling should the guard use?\nNo choices were given with this question, so type your answer.'
+  expect(questionWords(asked)).toBe('Which ceiling should the guard use?\nNo choices were given with this question, so type your answer.')
+})
+
+// #5177: a line that records a decision already says the answer and when it was given, so it is
+// checked off as it is written. The first line is the one asked before bed on 2026-12-14, as the
+// issue quotes it.
+const DECIDED = 'Decided by Dan on 2026-12-14 (offer ..., the bigger version): yes, a weekly check is built in this issue'
+test('an open item is checked off as it is written, its words kept and nothing added (#5177)', () => {
+  const body = ['B', '', '## Open questions', '', `- [ ] ${DECIDED}`, '- [ ] Other?', '', SESSION].join('\n')
+  const checked = withItemChecked(body, DECIDED)
+  expect(checked).toBe(['B', '', '## Open questions', '', `- [x] ${DECIDED}`, '- [ ] Other?', '', SESSION].join('\n'))
+  expect(openQuestionsIn(checked).open).toEqual(['Other?'])
+  // Run twice, it changes nothing more (assume it runs twice).
+  expect(withItemChecked(checked, DECIDED)).toBe(checked)
+  // A numbered item or a plain bullet, and other spacing, are the same item.
+  expect(withItemChecked(`## Open questions\n1.  ${DECIDED.replace('Decided by', 'Decided  by')}`, DECIDED)).toBe(`## Open questions\n- [x] ${DECIDED.replace('Decided by', 'Decided  by')}`)
+  expect(withItemChecked(`## Open questions\r\n* ${DECIDED}\r\n- [ ] Other?`, DECIDED)).toBe(`## Open questions\r\n- [x] ${DECIDED}\r\n- [ ] Other?`)
+})
+
+test('checking an item off as written changes nothing when no open item has those words: no section, another item, or a fenced one (#5177)', () => {
+  expect(withItemChecked('B\n\n- [ ] Decided: keep it.', 'Decided: keep it.')).toBe('B\n\n- [ ] Decided: keep it.')
+  expect(withItemChecked('## Open questions\n\n- [ ] Other?', 'Decided: keep it.')).toBe('## Open questions\n\n- [ ] Other?')
+  expect(withItemChecked('## Open questions\n\nNone', 'Decided: keep it.')).toBe('## Open questions\n\nNone')
+  const fenced = '## Open questions\n\n```\n- [ ] Decided: keep it.\n```\n- [ ] Other?'
+  expect(withItemChecked(fenced, 'Decided: keep it.')).toBe(fenced)
 })
 
 test('the date an answer is given, in ET', () => {

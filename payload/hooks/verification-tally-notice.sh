@@ -43,7 +43,7 @@ HOOK_DIR="$(cd "${HOOK_DIR:-/}" && pwd)"
 TALLY_DIR="${VERIFICATION_HOME:-$HOME/.claude-verification}/merge-tally"
 [ -d "$TALLY_DIR" ] || exit 0
 
-if . "$HOOK_DIR/lib/sleep.sh" 2>/dev/null && sleep_active; then
+if . "$HOOK_DIR/lib/sleep.sh" 2>/dev/null && sleep_active --payload "$payload"; then
   exit 0
 fi
 

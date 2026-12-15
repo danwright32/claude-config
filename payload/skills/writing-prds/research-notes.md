@@ -19,7 +19,7 @@ Sources read by the research pass:
 
 "Settling the visual identity" does not come from the sources above; none of them covers it. It is generalized from one worked case, eleven design rounds on Ovation's main screen with Dan on 2026-09-06, recorded in that project's memory (`dan-judges-design-by-looking`) and in its `docs/design/README.md`.
 
-What is evidenced there: the round structure (render before asking, one variable per round, a switcher inside a full window, colour deferred until the structure is settled), Dan's objections turning out to be principles worth promoting into rules, and the committed self contained artifact with its decision record inside it.
+What is evidenced there: the round structure (render before asking, one variable per round, a switcher inside a full window, color chosen only after the structure is settled), Dan's objections turning out to be principles worth promoting into rules, and the committed self contained artifact with its decision record inside it.
 
 What is inferred rather than measured: the placement. The argument for putting it at the start of the build, rather than anywhere else, is only that a screen already built in the real framework makes every subsequent round cost a rebuild. Nobody has run the alternative.
 

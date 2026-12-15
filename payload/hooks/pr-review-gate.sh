@@ -60,48 +60,86 @@ refuse() { printf '%s\n' "$1" >&2; exit 2; }
 # be installed. Where the library, python3 or the judge is missing, or the text cannot be read, the
 # command is refused, since a reader that cannot run must not pass what it was asked to judge
 # (L490). There is no override: an override is exactly what a session forging a record would use.
-pr_review_names_record() { local rc=1; shopt -s nocasematch; case "$1" in *helper[-_]key*|*helper[-_]secret*|*readkeys*) rc=0 ;; esac; shopt -u nocasematch; return "$rc"; }
+#
+# THE OPENING CHECK'S RECORD OF A PASS IS GUARDED THE SAME WAY (claude-config#5136).
+# lib/pr-opening-check.sh records that a head passed its opening check, signed under the same
+# secret, and review-before-pr-gate.sh opens a pull request on that record. Its folder and the
+# functions that write, sign and read it are spelled opening-pass or opening_pass, matched and
+# judged by the rules above. A command naming that record and no other is refused in words about
+# it: what the record is, that the check alone writes it, and how a pass is made.
+pr_review_names_record() { local rc=1; shopt -s nocasematch; case "$1" in *helper[-_]key*|*helper[-_]secret*|*readkeys*|*opening[-_]pass*) rc=0 ;; esac; shopt -u nocasematch; return "$rc"; }
+pr_review_names_a_pass_alone() { local rc=1; shopt -s nocasematch; case "$1" in *helper[-_]key*|*helper[-_]secret*|*readkeys*) ;; *opening[-_]pass*) rc=0 ;; esac; shopt -u nocasematch; return "$rc"; }
+# What a refusal calls the record a command names, and the issues that say why it is guarded.
+PR_REVIEW_RECORD_WHAT="a record the lessons review keeps of whose merge or push was shown its findings"
+PR_REVIEW_RECORD_ISSUES="claude-config#1700, #1719"
+if pr_review_names_a_pass_alone "$payload"; then
+  PR_REVIEW_RECORD_WHAT="the record lib/pr-opening-check.sh keeps of a head having passed its opening check"
+  PR_REVIEW_RECORD_ISSUES="claude-config#5136"
+fi
 # What every refusal of this kind says about the other routes, the last sentence included because a
 # builder that went round a refusal with another tool and said nothing left it invisible to the
 # session that sent it (claude-config#2050).
 PR_REVIEW_RECORD_ROUTE_AROUND="To read or edit the code that keeps the records, use the Read, Grep or Edit tool, or a grep reading a pipe (gh pr diff 12 | grep -n <name>). A builder that goes on another way after this refusal says so in its hand back: the command refused, and the route it took instead."
+
+# The first filter of the merge reading (lib/merge-first-words.sh), loaded ahead of everything this
+# gate judges so that a gate missing a library says so whichever it is asked first. Without the
+# filter a payload naming a record or a merge is refused, naming the file; every other payload goes
+# on to the reader, and leaves below only where the filter itself would have had it leave, with
+# python3 or jq missing.
+# shellcheck source=lib/merge-first-words.sh
+{ . "$HOOK_DIR/lib/merge-first-words.sh" 2>/dev/null && declare -F mfw_may_merge >/dev/null; } || {
+  if pr_review_names_record "$payload"; then
+    refuse "Refused: this command names $PR_REVIEW_RECORD_WHAT, and pr-review-gate.sh could not load lib/merge-first-words.sh, or lib/script-run-words.sh beneath it, so this gate is not whole and nothing it judges is passed ($PR_REVIEW_RECORD_ISSUES). Reinstall the hooks with claude-sync pull and run it again."
+  fi
+  case "$payload" in
+    *SKIP_PR_REVIEW=1*) ;;
+    *merge*|*Merge*|*enqueuePullRequest*)
+      refuse "Refusing to merge: pr-review-gate.sh could not load lib/merge-first-words.sh, or lib/script-run-words.sh beneath it, which says whether a command could merge a pull request at all, so this gate is not whole and the lessons review of this merge was not checked. Reinstall the hooks with claude-sync pull. Override for one merge, explained to Dan first: SKIP_PR_REVIEW=1 <the same command>." ;;
+  esac
+  mfw_may_merge() { command -v python3 >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; }
+}
+
 if pr_review_names_record "$payload"; then
   . "$HOOK_DIR/lib/merge-target.sh" 2>/dev/null \
-    || refuse "Refused: this command names a record the lessons review keeps of whose merge or push was shown its findings, and lib/merge-target.sh is missing, so pr-review-gate.sh cannot read the command to tell whether it touches that record (claude-config#1700, #1719). Restore the hooks library and run it again."
+    || refuse "Refused: this command names $PR_REVIEW_RECORD_WHAT, and lib/merge-target.sh did not load${MT_UNLOADED:+ (it stopped at lib/$MT_UNLOADED, which it loads)}, so pr-review-gate.sh cannot read the command to tell whether it touches that record ($PR_REVIEW_RECORD_ISSUES). Restore the hooks library and run it again."
   if ps_reader_missing jq python3; then
-    refuse "Refused: $(ps_reader_absent_why "neither jq nor python3 is on PATH" "pr-review-gate.sh reads this command's text with one of them to tell whether it touches a record the lessons review keeps of whose merge or push was shown its findings (claude-config#1700, #1719)." "jq")"
+    refuse "Refused: $(ps_reader_absent_why "neither jq nor python3 is on PATH" "pr-review-gate.sh reads this command's text with one of them to tell whether it touches $PR_REVIEW_RECORD_WHAT ($PR_REVIEW_RECORD_ISSUES)." "jq")"
   fi
   named_parsed="$(ps_parse_payload "$payload" raw)" \
-    || refuse "Refused: this command names a record the lessons review keeps of whose merge or push was shown its findings, and pr-review-gate.sh could not read the command's text to tell whether it writes that record (claude-config#1700, #1719). $PR_REVIEW_RECORD_ROUTE_AROUND"
+    || refuse "Refused: this command names $PR_REVIEW_RECORD_WHAT, and pr-review-gate.sh could not read the command's text to tell whether it writes that record ($PR_REVIEW_RECORD_ISSUES). $PR_REVIEW_RECORD_ROUTE_AROUND"
   # Cut at the FIRST separator, as every caller does: the reader prints the command, 0x1f, then the
   # folder, and writes any 0x1f inside the command as U+FFFD (#2056), so the first one ends the
   # command and a folder holding the byte stays out of it (claude-config#2058).
   named_command="${named_parsed%%$'\x1f'*}"
   if pr_review_names_record "$named_command"; then
     command -v python3 >/dev/null 2>&1 && [ -f "$HOOK_DIR/lib/review-record-writes.py" ] \
-      || refuse "Refused: this command names a record the lessons review keeps of whose merge or push was shown its findings, and $(command -v python3 >/dev/null 2>&1 && echo "lib/review-record-writes.py is missing" || echo "python3 is not on PATH"), so pr-review-gate.sh cannot tell whether it writes that record (claude-config#1700, #1719, #2050). $PR_REVIEW_RECORD_ROUTE_AROUND"
+      || refuse "Refused: this command names $PR_REVIEW_RECORD_WHAT, and $(command -v python3 >/dev/null 2>&1 && echo "lib/review-record-writes.py is missing" || echo "python3 is not on PATH"), so pr-review-gate.sh cannot tell whether it writes that record ($PR_REVIEW_RECORD_ISSUES, #2050). $PR_REVIEW_RECORD_ROUTE_AROUND"
     record_why="$(printf '%s' "$named_command" | python3 "$HOOK_DIR/lib/review-record-writes.py" 2>/dev/null)"; record_rc=$?
     case "$record_rc" in
       0) ;;
-      2) refuse "Refused: this command ${record_why:-names a record the lessons review keeps}, and only the lessons review's own gates write the records of whose merge or push was shown its findings (the helper-keys folder under its state, the secret they are kept under, a review's read keys file), when they show the findings or see their key typed (claude-config#1700, #1719, #2050). To merge or push, read the findings and type their key in front of the command: PR_REVIEW_READ=<key> <the gh pr merge, git push or merge helper command>. $PR_REVIEW_RECORD_ROUTE_AROUND" ;;
-      *) refuse "Refused: this command names a record the lessons review keeps of whose merge or push was shown its findings, and lib/review-record-writes.py failed (exit $record_rc) reading it, so pr-review-gate.sh cannot tell whether it writes that record (claude-config#1700, #1719, #2050). $PR_REVIEW_RECORD_ROUTE_AROUND" ;;
+      2)
+        if pr_review_names_a_pass_alone "$named_command"; then
+          refuse "Refused: this command ${record_why:-names the record of a head having passed its opening check}, and only lib/pr-opening-check.sh writes the record of a head having passed its opening check (the opening-passes folder under the lessons review's state, each record signed under the secret kept there), when the head's checks pass (claude-config#5136, #2050). To have a head pass, run the check from the folder standing on its branch, in the background: bash ~/.claude/hooks/lib/pr-opening-check.sh --dir <that folder>. $PR_REVIEW_RECORD_ROUTE_AROUND"
+        fi
+        refuse "Refused: this command ${record_why:-names a record the lessons review keeps}, and only the lessons review's own gates write the records of whose merge or push was shown its findings (the helper-keys folder under its state, the secret they are kept under, a review's read keys file), when they show the findings or see their key typed (claude-config#1700, #1719, #2050). To merge or push, read the findings and type their key in front of the command: PR_REVIEW_READ=<key> <the gh pr merge, git push or merge helper command>. $PR_REVIEW_RECORD_ROUTE_AROUND" ;;
+      *) refuse "Refused: this command names $PR_REVIEW_RECORD_WHAT, and lib/review-record-writes.py failed (exit $record_rc) reading it, so pr-review-gate.sh cannot tell whether it writes that record ($PR_REVIEW_RECORD_ISSUES, #2050). $PR_REVIEW_RECORD_ROUTE_AROUND" ;;
     esac
   fi
 fi
 
 # It runs before EVERY Bash command, so the commonest case leaves before anything is loaded: every
-# route mt_runs_merge recognises names a merge, as mt__might_merge in lib/merge-target.sh says in
-# which words, and a payload naming none cannot be one (a GraphQL merge says "Merge" or nothing at
-# all, claude-config#1181).
-case "$payload" in *merge*|*Merge*|*enqueuePullRequest*) ;; *) exit 0 ;; esac
-
+# route mt_runs_merge recognises is one the first filter sends on, whether the command names a
+# merge, as mt__might_merge in lib/merge-target.sh says in which words (a GraphQL merge says "Merge"
+# or nothing at all, claude-config#1181), or names none, as a command that runs a script file does,
+# so a payload the filter does not send on cannot be one (lib/merge-first-words.sh, loaded above).
+mfw_may_merge "$payload" || exit 0
 
 # The libraries this gate reads through. Missing, it cannot tell a merge from anything else, so it
 # refuses only what could be one, by the cheap substring the matcher itself starts with.
 if ! . "$HOOK_DIR/lib/merge-target.sh" 2>/dev/null; then
   case "$payload" in
     *SKIP_PR_REVIEW=1*) exit 0 ;;
-    *) refuse "Refusing to merge: lib/merge-target.sh is missing, so pr-review-gate.sh cannot tell whether this command merges a pull request or read its head for the lessons review. Override for one merge, explained to Dan first: SKIP_PR_REVIEW=1 <the same command>." ;;
+    *) refuse "Refusing to merge: lib/merge-target.sh did not load${MT_UNLOADED:+ (it stopped at lib/$MT_UNLOADED, which it loads)}, so pr-review-gate.sh cannot tell whether this command merges a pull request or read its head for the lessons review. Override for one merge, explained to Dan first: SKIP_PR_REVIEW=1 <the same command>." ;;
   esac
   exit 0
 fi
@@ -118,7 +156,7 @@ fi
 # through (claude-config#1944). A payload still unreadable is judged by its words (#1922).
 payload="$(ps_clean_payload "$payload")"
 parsed="$(ps_parse_payload "$payload" raw)" \
-  || ps_unparsed_refuse "$payload" pr-review-gate.sh SKIP_PR_REVIEW "a merge of a pull request" '*merge*' '*Merge*' '*enqueuePullRequest*'
+  || mt_unparsed_refuse "$payload" pr-review-gate.sh SKIP_PR_REVIEW "a merge of a pull request" '*merge*' '*Merge*' '*enqueuePullRequest*'
 # Cut at the FIRST separator, as the record check above does: the reader writes a 0x1f inside the
 # command as U+FFFD (#2056), so the folder is everything after the first one, a byte of its own
 # included (claude-config#2058).
@@ -148,7 +186,7 @@ case "$command" in
     fi ;;
 esac
 
-mt_runs_merge "$command" || exit 0
+mt_runs_merge "$command" "$cwd" "$payload" || exit 0
 
 if ps_has_override "$command" SKIP_PR_REVIEW; then
   # To Dan as a systemMessage and to the session as context: a PreToolUse hook's plain stdout on exit

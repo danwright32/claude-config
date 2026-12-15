@@ -151,6 +151,48 @@ case "$ov_wd" in
 esac
 
 # ---------------------------------------------------------------------------
+# A suite the watchdog may not signal-test is still watched to its deadline (claude-config#4163).
+# ---------------------------------------------------------------------------
+# kill -0 exits 1 for a process the shell may not signal (under a sandbox that refuses signals) as
+# for one that has gone. A watchdog that read the refusal as gone stopped watching at once, and the
+# suite ran on past its deadline. The suite exports a kill that refuses kill -0 of the suite's own
+# pid while it lives, in bash's words, and passes every other signal to the real kill, so the
+# watchdog it starts can still stop it, and a suite that has gone still reads as gone.
+{
+  printf '#!/usr/bin/env bash\n'
+  printf 'echo "$$" > %q\n' "$TMPROOT/refused.pid"
+  printf 'kill(){ if [ "${1:-}" = -0 ] && [ "$#" -eq 2 ] && [ "$2" = "$(cat %q 2>/dev/null)" ] && builtin kill -0 "$2" 2>/dev/null; then echo "bash: kill: ($2) - Operation not permitted" >&2; return 1; fi; builtin kill "$@"; }\n' "$TMPROOT/refused.pid"
+  printf 'export -f kill\n'
+  printf '. %q\n' "$LIB"
+  printf 'suite_deadline_arm 60 || exit $?\n'
+  printf 'out="$(bash %q %q)"\n' "$HOLDER" "$TMPROOT/refused.child"
+  printf 'echo finished\n'
+} > "$TMPROOT/refused.sh"
+LOAD_AVERAGE_CMD="$QUIET_LOAD" LOAD_AVERAGE_CORES=12 \
+SUITE_WALL_STARTED=$(( now - 1000 )) SUITE_WALL_POLL=0.05 SUITE_WALL_PIDFILE="$TMPROOT/refused.wd" \
+  bash "$TMPROOT/refused.sh" > "$TMPROOT/refused.out" 2>&1 &
+rf=$!
+ALL_PIDS="$ALL_PIDS $rf"
+wait_file "$TMPROOT/refused.child" && rf_child="$(cat "$TMPROOT/refused.child")" || rf_child=""
+ALL_PIDS="$ALL_PIDS $rf_child"
+if wait_gone "$rf"; then wait "$rf"; rf_rc=$?; else rf_rc="still running after ${HANG_S}s"; fi
+[ "$rf_rc" = 124 ] \
+  && check "#4163 a suite whose kill -0 is refused is still stopped at its deadline, exit 124" ok \
+  || check "#4163 a suite whose kill -0 is refused is still stopped at its deadline, exit 124" "exit=$rf_rc out=$(cat "$TMPROOT/refused.out")"
+case "$(cat "$TMPROOT/refused.out")" in
+  *"FAIL: refused.sh ran past its own wall clock of 60s"*) check "#4163 and it says why it was stopped" ok ;;
+  *) check "#4163 and it says why it was stopped" "out=$(cat "$TMPROOT/refused.out")" ;;
+esac
+rf_wd="$(cat "$TMPROOT/refused.wd" 2>/dev/null || true)"
+case "$rf_wd" in
+  ''|*[!0-9]*) check "#4163 control: the watchdog ends once the suite has really gone" "pidfile held '$rf_wd'" ;;
+  *) ALL_PIDS="$ALL_PIDS $rf_wd"
+     wait_gone "$rf_wd" \
+       && check "#4163 control: the watchdog ends once the suite has really gone" ok \
+       || check "#4163 control: the watchdog ends once the suite has really gone" "pid $rf_wd is still running" ;;
+esac
+
+# ---------------------------------------------------------------------------
 # A deadline missed on a machine busier than its cores is UNMEASURED, not a failure (#1330).
 # ---------------------------------------------------------------------------
 # On 2026-10-18 seven suites ran past their deadlines in one full run at a load average of about 30
@@ -435,6 +477,35 @@ stop_and_check between TERM \
 # KILL while blocked on the child, which no handler of the suite's own could ever answer.
 stop_and_check blocked KILL "out=\"\$(bash '$HOLDER' '$TMPROOT/blocked.child')\"" 137
 
+# The same TERM, with the watchdog's kill -0 of the suite refused while it lives (claude-config#4163):
+# the watchdog still remembers what the suite started, and takes it once the suite has gone. The
+# suite exports a stand in like the deadline case's, refusing kill -0 of its own pid.
+{
+  printf '#!/usr/bin/env bash\n'
+  printf 'echo "$$" > %q\n' "$TMPROOT/rterm.pid"
+  printf 'kill(){ if [ "${1:-}" = -0 ] && [ "$#" -eq 2 ] && [ "$2" = "$(cat %q 2>/dev/null)" ] && builtin kill -0 "$2" 2>/dev/null; then echo "bash: kill: ($2) - Operation not permitted" >&2; return 1; fi; builtin kill "$@"; }\n' "$TMPROOT/rterm.pid"
+  printf 'export -f kill\n'
+  printf '. %q\n' "$LIB"
+  printf 'suite_deadline_arm 60 || exit $?\n'
+  printf 'bash %q %q & while :; do sleep 0.2; done\n' "$HOLDER" "$TMPROOT/rterm.child"
+} > "$TMPROOT/rterm.sh"
+SUITE_WALL_TIMEOUT="$HANG_S" SUITE_WALL_POLL=0.05 SUITE_WALL_PIDFILE="$TMPROOT/rterm.wd" \
+  bash "$TMPROOT/rterm.sh" > "$TMPROOT/rterm.out" 2>&1 &
+rt=$!
+ALL_PIDS="$ALL_PIDS $rt"
+wait_file "$TMPROOT/rterm.child" && rt_child="$(cat "$TMPROOT/rterm.child")" || rt_child=""
+ALL_PIDS="$ALL_PIDS $rt_child"
+hang_wait 'seen_by_watchdog "$rt_child" "$TMPROOT/rterm.wd.seen"' \
+  && check "#4163 the watchdog remembers the children of a suite whose kill -0 is refused" ok \
+  || check "#4163 the watchdog remembers the children of a suite whose kill -0 is refused" "child '$rt_child' never recorded in $(cat "$TMPROOT/rterm.wd.seen" 2>/dev/null)"
+kill -TERM "$rt" 2>/dev/null
+wait_gone "$rt" && wait "$rt" 2>/dev/null
+if [ -n "$rt_child" ] && wait_gone "$rt_child"; then
+  check "#4163 and takes them once that suite has really gone" ok
+else
+  check "#4163 and takes them once that suite has really gone" "child pid '${rt_child:-never started}' is still running"
+fi
+
 # A child the watchdog saw in the instant it was becoming what it runs (claude-config#1909). On
 # Linux a process inside execve shows an EMPTY command line for that instant, and on both systems a
 # child between fork and exec shows its parent's. The watchdog remembers each child's command line
@@ -547,6 +618,87 @@ case "$df_rc:$(cat "$TMPROOT/default.out")" in
   "124:"*"wall clock of ${SHARED_DEFAULT}s"*) check "#465 a suite arming with no limit is held to the shared default" ok ;;
   *) check "#465 a suite arming with no limit is held to the shared default" "exit=$df_rc out=$(cat "$TMPROOT/default.out")" ;;
 esac
+
+# ---------------------------------------------------------------------------
+# SUITE_WALL_SCALE multiplies the limit a suite arms, whichever it is, for one run (#4987).
+# ---------------------------------------------------------------------------
+# The nightly run at a shifted clock sets it to the measured slowdown, so every suite keeps its own
+# limit, doubled: the default, a number a suite arms itself, and none for a suite that arms none.
+# Each case starts the clock just past the doubled limit, so the limit the watchdog names is read
+# rather than waited for, and a factor not applied names the undoubled one.
+mk_scaled(){ # mk_scaled <name> <arm argument, or empty for the default> <hold: 1 waits to be stopped>
+  {
+    printf '#!/usr/bin/env bash\n'
+    printf '. "%s"\n' "$LIB"
+    printf 'suite_deadline_arm %s || exit $?\n' "$2"
+    printf 'echo "after arming the factor is ${SUITE_WALL_SCALE-unset}"\n'
+    [ "$3" = 1 ] && printf 'out="$(bash %q %q)"\n' "$HOLDER" "$TMPROOT/$1.child"
+    printf 'echo finished\n'
+  } > "$TMPROOT/$1.sh"
+}
+run_scaled(){ # run_scaled <name> <seconds already past> <env words...> -> sc_rc and the output in <name>.out
+  local name="$1" past="$2" p
+  shift 2
+  env LOAD_AVERAGE_CMD="$QUIET_LOAD" LOAD_AVERAGE_CORES=12 SUITE_WALL_STARTED=$(( $(date +%s) - past )) \
+    SUITE_WALL_POLL=0.05 "$@" bash "$TMPROOT/$name.sh" > "$TMPROOT/$name.out" 2>&1 &
+  p=$!
+  ALL_PIDS="$ALL_PIDS $p"
+  if wait_gone "$p"; then wait "$p"; sc_rc=$?; else sc_rc="still running"; fi
+  [ ! -s "$TMPROOT/$name.child" ] || ALL_PIDS="$ALL_PIDS $(cat "$TMPROOT/$name.child")"
+}
+mk_scaled scaled-own 60 1
+run_scaled scaled-own 125 SUITE_WALL_SCALE=2
+case "$sc_rc:$(cat "$TMPROOT/scaled-own.out")" in
+  "124:"*"wall clock of 120s"*) check "#4987 a factor of 2 doubles the number a suite arms itself, exactly" ok ;;
+  *) check "#4987 a factor of 2 doubles the number a suite arms itself, exactly" "exit=$sc_rc out=$(cat "$TMPROOT/scaled-own.out")" ;;
+esac
+case "$(cat "$TMPROOT/scaled-own.out")" in
+  *"after arming the factor is unset"*) check "#4987 the factor is this run's alone, so a suite this one starts does not double again" ok ;;
+  *) check "#4987 the factor is this run's alone, so a suite this one starts does not double again" "out=$(cat "$TMPROOT/scaled-own.out")" ;;
+esac
+mk_scaled scaled-default "" 1
+run_scaled scaled-default $(( 2 * ${SHARED_DEFAULT:-0} + 5 )) SUITE_WALL_SCALE=2
+case "$sc_rc:$(cat "$TMPROOT/scaled-default.out")" in
+  "124:"*"wall clock of $(( 2 * ${SHARED_DEFAULT:-0} ))s"*) check "#4987 a factor of 2 doubles the shared default, exactly" ok ;;
+  *) check "#4987 a factor of 2 doubles the shared default, exactly" "exit=$sc_rc out=$(cat "$TMPROOT/scaled-default.out")" ;;
+esac
+mk_scaled scaled-override "" 1
+run_scaled scaled-override 25 SUITE_WALL_SCALE=2 SUITE_WALL_TIMEOUT=10
+case "$sc_rc:$(cat "$TMPROOT/scaled-override.out")" in
+  "124:"*"wall clock of 20s"*) check "#4987 ... and a limit SUITE_WALL_TIMEOUT sets" ok ;;
+  *) check "#4987 ... and a limit SUITE_WALL_TIMEOUT sets" "exit=$sc_rc out=$(cat "$TMPROOT/scaled-override.out")" ;;
+esac
+mk_scaled scaled-none 0 0
+run_scaled scaled-none 100000 SUITE_WALL_SCALE=2
+case "$sc_rc:$(cat "$TMPROOT/scaled-none.out")" in
+  "0:"*finished*) check "#4987 a suite that arms no limit still has none under a factor" ok ;;
+  *) check "#4987 a suite that arms no limit still has none under a factor" "exit=$sc_rc out=$(cat "$TMPROOT/scaled-none.out")" ;;
+esac
+# The factor is read by lib/whole-number.sh; with that file missing, the refusal names it, never the
+# factor, which may be a whole number for all that was read. The library is installed with every
+# helper it needs and then whole-number.sh alone is taken away.
+python3 "$DIR/lib/install-hook-libs.py" "$DIR/lib" "$TMPROOT/lone" suite-deadline.sh >/dev/null \
+  || check "#4987 suite-deadline.sh and its helpers were installed for the missing library case" "lib/install-hook-libs.py failed"
+rm -f "$TMPROOT/lone/whole-number.sh"
+check "#4987 the missing library case really has no whole-number.sh beside suite-deadline.sh" \
+  "$([ -f "$TMPROOT/lone/suite-deadline.sh" ] && [ ! -e "$TMPROOT/lone/whole-number.sh" ] && echo ok || echo "lone folder holds: $(ls "$TMPROOT/lone" 2>&1 | tr '\n' ' ')")"
+printf '#!/usr/bin/env bash\n. "%s" || exit 3\nsuite_deadline_scale\n' "$TMPROOT/lone/suite-deadline.sh" > "$TMPROOT/lone.sh"
+lone_out="$(SUITE_WALL_SCALE=2 bash "$TMPROOT/lone.sh" 2>&1)"; lone_rc=$?
+case "$lone_rc:$lone_out" in
+  "2:"*"lib/whole-number.sh, which reads it, could not be loaded"*) check "#4987 a factor the missing whole-number.sh cannot read is refused naming the missing file" ok ;;
+  *) check "#4987 a factor the missing whole-number.sh cannot read is refused naming the missing file" "exit=$lone_rc out=$lone_out" ;;
+esac
+case "$lone_out" in
+  *"is not a whole number"*) check "#4987 ... and never as a factor that is not a whole number" "out=$lone_out" ;;
+  *) check "#4987 ... and never as a factor that is not a whole number" ok ;;
+esac
+for bad in two 0 00 1.5 -2 ''; do
+  run_scaled scaled-own 125 SUITE_WALL_SCALE="$bad"
+  case "$sc_rc:$(cat "$TMPROOT/scaled-own.out")" in
+    "2:"*"SUITE_WALL_SCALE='$bad' is not a whole number above zero"*) check "#4987 a factor of '$bad' is refused, loudly, before the suite runs" ok ;;
+    *) check "#4987 a factor of '$bad' is refused, loudly, before the suite runs" "exit=$sc_rc out=$(cat "$TMPROOT/scaled-own.out")" ;;
+  esac
+done
 
 # ---------------------------------------------------------------------------
 # Every suite arms it, and one that does not fails here (claude-config#465).

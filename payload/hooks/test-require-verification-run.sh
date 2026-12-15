@@ -64,134 +64,12 @@ WORK="$(mktemp -d "${TMPDIR:-/tmp}/test-vrun.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
 # The refused sign ins this suite fakes are recorded here, never as this Mac's (claude-config#1626).
 export MT_SIGNIN_LEDGER_DIR="$WORK/gh-signin"
-HEAD="1111111111111111111111111111111111111111"
-OLD="2222222222222222222222222222222222222222"
-BASE="3333333333333333333333333333333333333333"
-
-# The fake gh. Each answer is a file in $FAKE; a <name>.fail file makes that read fail with its text
-# on stderr, and a <name>.flaky file fails it once with its text and then answers.
-mkdir -p "$WORK/bin"
-cat > "$WORK/bin/gh" <<'SH'
-#!/usr/bin/env bash
-printf '%s\n' "$*" >> "$FAKE/log"
-answer(){  # $1 = name
-  if [ -f "$FAKE/$1.flaky" ]; then cat "$FAKE/$1.flaky" >&2; rm -f "$FAKE/$1.flaky"; exit 1; fi
-  if [ -f "$FAKE/$1.fail" ]; then cat "$FAKE/$1.fail" >&2; exit 1; fi
-  if [ -f "$FAKE/$1" ]; then cat "$FAKE/$1"; exit 0; fi
-  echo 'gh: Not Found (HTTP 404)' >&2; exit 1
-}
-case "$*" in
-  *"auth status"*) printf 'Logged in to github.com account danwright32 (keyring)\n' ;;
-  *"auth token -u "*) printf 'tok\n' ;;
-  *"pr view"*) answer view.json ;;
-  *"contents/.claude/verification/areas.json"*) answer areas.json ;;
-  *"contents/.claude/verification/guides/invoices.md"*) answer guide-invoices.md ;;
-  *"contents/.claude/verification/guides/clients.md"*) answer guide-clients.md ;;
-  *"/files"*) answer files.json ;;
-  *"/comments"*) answer comments.json ;;
-  *"/compare/"*) answer compare.json ;;
-  *"/contents/pr-"*) answer listing.json ;;
-  *" repos/acme/widget") answer repo.json ;;
-  *) echo "fake gh: no answer for: $*" >&2; exit 1 ;;
-esac
-SH
-chmod +x "$WORK/bin/gh"
-
-# The fixtures are written by Python through verification.py's own constants, so a record or a
-# receipt here has the shape the real writers give it.
-cat > "$WORK/fixture.py" <<'PY'
-import json, os, sys
-sys.dont_write_bytecode = True  # verification.py is carried by the sync: leave no cache beside it (#2919)
-sys.path.insert(0, os.environ["SCRIPTS"])
-import verification as v
-fake, home, spec = sys.argv[1], sys.argv[2], json.loads(sys.argv[3])
-HEAD, OLD, BASE = "1" * 40, "2" * 40, "3" * 40
-GUIDE = ("# Invoices\n\n## Roles\nOwner.\n\n## Reach\n/invoices\n\n## State setup\nDemo.\n\n## Checks\n"
-         "- [C1] The list shows every sent invoice.\n- [C2] Opening an invoice shows its total.\n"
-         "- [C3] A draft can be sent.\n\n## Known traps\nNone.\n")
-CHECKS = [("C1", "The list shows every sent invoice."), ("C2", "Opening an invoice shows its total."),
-          ("C3", "A draft can be sent.")]
-def w(path, text):
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    open(path, "w").write(text)
-mode = spec.get("mode", "block")
-areas = {"schema": "verification-areas/1", "mode": mode, "url": "http://127.0.0.1:4173",
-         "commands": {"serve": "x", "ready": "true", "stop": "true", "drive": "x"},
-         "areas": [{"name": "invoices", "guide": ".claude/verification/guides/invoices.md", "owns": ["src/invoices/**"]},
-                   {"name": "clients", "guide": ".claude/verification/guides/clients.md", "owns": ["src/clients/**"]}],
-         "exempt": [{"glob": "docs/**", "why": "documentation only"}]}
-if spec.get("screens"):
-    # The pictures check (#2516): invoices declares one screen, shot with a seed declared made up.
-    areas["seeds"] = {"demo": {"synthetic": True, "why": "made up invoices from the fixture seed"}}
-    areas["areas"][0]["screens"] = [{"name": "list", "path": "/invoices", "seed": "demo"}]
-    if spec.get("shots_mode"):
-        areas["screenshots"] = {"mode": spec["shots_mode"]}
-if spec.get("areas") != "absent":
-    w(os.path.join(fake, "areas.json"), spec.get("areas_text") or json.dumps(areas))
-w(os.path.join(fake, "guide-invoices.md"), GUIDE)
-pr = spec.get("pr", 7)
-w(os.path.join(fake, "view.json"), json.dumps({
-    "number": pr, "url": "https://github.com/acme/widget/pull/%d" % pr, "headRefOid": HEAD, "baseRefOid": BASE,
-    "baseRefName": "main", "body": "Fixes it.", "changedFiles": len(spec.get("files", ["src/invoices/list.ts"]))}))
-w(os.path.join(fake, "files.json"), json.dumps([{"filename": f} for f in spec.get("files", ["src/invoices/list.ts"])]))
-sha = OLD if spec.get("older") else HEAD
-rid = "20261022T230000Z-%s-a1b2c3" % sha[:7]
-rec = {"schema": "verification-run/1", "area": "invoices", "head_sha": sha, "receipt_id": rid,
-       "machine": spec.get("record_machine") or v.machine_name(), "runner_agent_id": "agent-abc123",
-       "checks": [dict({"id": c, "text": t, "result": "fail" if c in spec.get("fail", []) else "pass", "note": "seen"},
-                       **({"blame": "code"} if c in spec.get("fail", []) else {})) for c, t in CHECKS],
-       "done_when": [], "screenshots": [], "guide_edits": []}
-body = "## Verification run\n```verification-run\n%s\n```\n" % json.dumps(rec, indent=2)
-w(os.path.join(fake, "comments.json"), json.dumps([{"body": "LGTM"}] + ([] if spec.get("no_record") else [{"body": body}])))
-w(os.path.join(fake, "compare.json"), json.dumps({"status": "ahead", "files": [{"filename": f} for f in spec.get("since", [])]}))
-if not spec.get("no_receipt"):
-    egress = {"verdict": "unmeasured", "why": "no egress monitor exists"} if spec.get("unmeasured") else {"verdict": "clean", "why": "measured"}
-    w(os.path.join(home, "receipts", rid, "receipt.json"), json.dumps({
-        "schema": "verification-receipt/1", "receipt_id": rid, "machine": v.machine_name(), "head_sha": sha,
-        "checkout_sha": sha, "areas": ["invoices"], "stopped_at": "2026-10-22T23:10:00Z", "stopped_by": "stop",
-        "build_stamp": sha, "build_stamp_source": "stamp-command", "egress": egress}))
-    w(os.path.join(home, "receipts", rid, "drives.jsonl"), json.dumps({"area": "invoices", "exit": 0}) + "\n")
-    # The record posted is the one record render wrote (#1572), unless the case edits it afterwards.
-    if not spec.get("unrendered"):
-        v.remember_rendered(rid, [dict(rec, checks=[dict(c, result="fail") for c in rec["checks"]])] if spec.get("edited") else [rec], home)
-if spec.get("block"):
-    # A pictures block as screenshots.py publish and render make it, its pictures added in COMMIT.
-    import screenshots as s
-    COMMIT = "c" * 40
-    parsed = v.parse_areas(json.dumps(areas))
-    req = s.required_shots(parsed, ["invoices"])
-    folder = "pr-%d/%s" % (pr, HEAD)
-    base_rid = "20261022T225000Z-3333333-d4e5f6"
-    w(os.path.join(home, "receipts", base_rid, "receipt.json"), json.dumps({
-        "schema": "verification-receipt/1", "receipt_id": base_rid, "head_sha": BASE, "areas": ["invoices"]}))
-    m = {"schema": s.SCHEMA, "repo": "acme/widget", "pr": pr, "head_sha": HEAD, "base_sha": BASE,
-         "head_receipt": rid, "base_receipt": base_rid, "mode": "images", "link": None, "commit": COMMIT,
-         "folder": folder, "no_visible_change": False,
-         "screens": [{"area": "invoices", "screen": "list", "path": "/invoices", "seed": "demo", "synthetic": True}],
-         "shots": [dict(r, sha256="0" * 64, url=s.image_url("acme/widget", COMMIT, folder, r["name"])) for r in req]}
-    view = json.load(open(os.path.join(fake, "view.json")))
-    view["body"] = s.render_into_body(m, view["body"], home=home)
-    w(os.path.join(fake, "view.json"), json.dumps(view))
-    w(os.path.join(fake, "listing.json"), json.dumps([{"name": r["name"], "type": "file"} for r in req]))
-    w(os.path.join(fake, "repo.json"), json.dumps({"full_name": "acme/widget", "private": False}))
-PY
-
-N=0
-setup() {  # $1 = fixture spec JSON ; sets FAKE, HOME_V and REPO for this case
-  N=$((N + 1))
-  FAKE="$WORK/case$N/fake"; HOME_V="$WORK/case$N/home"; REPO="$WORK/case$N/repo"
-  mkdir -p "$FAKE" "$HOME_V" "$REPO"
-  ( cd "$REPO" && git init -q && git remote add origin https://github.com/acme/widget.git )
-  SCRIPTS="$SCRIPTS" python3 "$WORK/fixture.py" "$FAKE" "$HOME_V" "$1" || echo "  (fixture failed for case $N)"
-}
-
-payload() {  # $1 = command, $2 = cwd, $3 = extra JSON fields (with a leading comma) or empty
-  python3 -c 'import json,sys; print(json.dumps(dict({"tool_input": {"command": sys.argv[1]}, "cwd": sys.argv[2]}, **json.loads(sys.argv[3] or "{}"))))' "$1" "$2" "${3:-}"
-}
-
-run_hook() {  # $1 = command ; extra env through the environment of the call
-  payload "$1" "$REPO" | ( cd "$REPO" && PATH="$WORK/bin:$PATH" FAKE="$FAKE" VERIFICATION_HOME="$HOME_V" \
-    VR_SLEEP="${VR_SLEEP:-true}" bash "$HOOK" )
+# The stand in gh, the fixture writer and what runs the gate on a case (setup, payload, run_hook),
+# shared with the suite that tries each override word against each rule.
+. "$HOOK_DIR/lib/verification-run-fixture.sh" || {
+  echo "FAIL: $(basename "$0"): lib/verification-run-fixture.sh is missing, so there is no pull request to run the gate against. Refusing to run."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
 }
 
 echo "require-verification-run: a repository whose base branch holds no areas.json is untouched"
@@ -327,9 +205,87 @@ setup '{"older": true, "since": ["src/invoices/list.ts"]}'
 out="$(run_hook "$MERGE 7 --squash --match-head-commit $HEAD")"
 expect_deny "a stale record" "$out" "since then this pull request changed src/invoices/list.ts"
 grep -q "compare/$OLD...$HEAD" "$FAKE/log" && pass || fail "the compare was not asked from the record's commit to the head: $(cat "$FAKE/log")"
+# With no merge since the record the change is the pull request's own, and that one compare is all.
+compares="$(grep -c "/compare/" "$FAKE/log")"
+[ "$compares" = 1 ] && pass || fail "a stale record with no merge since asked GitHub for $compares compares, wanted 1: $(cat "$FAKE/log")"
 setup '{"older": true, "files": ["src/invoices/list.ts", "docs/notes.md"], "since": ["docs/notes.md"]}'
 out="$(run_hook "$MERGE 7 --squash --match-head-commit $HEAD")"
 expect_allow "a record from an older commit whose later patch leaves the area alone" "$out"
+
+echo "require-verification-run: a merge of main after the run, where main changed a file the pull request changes (claude-config#3574)"
+MB_THEN="4444444444444444444444444444444444444444"
+MB_NOW="5555555555555555555555555555555555555555"
+setup '{"older": true, "merged": "clean"}'
+out="$(run_hook "$MERGE 7 --squash --match-head-commit $HEAD")"
+expect_allow "#3574 the pull request's own patch is unchanged, so the record still describes the head" "$out"
+# What it costs: three compares more than the one every older record takes, each asked once.
+compares="$(grep -c "/compare/" "$FAKE/log")"
+[ "$compares" = 4 ] && pass || fail "#3574 the merged case asked GitHub for $compares compares, wanted 4: $(cat "$FAKE/log")"
+for pair in "$OLD...$HEAD" "$BASE...$OLD" "$BASE...$HEAD" "$MB_THEN...$MB_NOW"; do
+  [ "$(grep -c "compare/$pair" "$FAKE/log")" = 1 ] && pass || fail "#3574 the compare $pair was not asked exactly once: $(cat "$FAKE/log")"
+done
+# And one read more for the file's mode, which no compare shows: the four commits compared and the
+# file, each sent as a variable of the query.
+modes_asked="$(grep -c "^api graphql " "$FAKE/log")"
+[ "$modes_asked" = 1 ] && pass || fail "#3574 the merged case asked GitHub for the modes $modes_asked times, wanted 1: $(cat "$FAKE/log")"
+asked="$(jq -r '[.variables | to_entries[] | select(.key | test("^[cp][0-9]+$")) | .value] | sort | join(" ")' "$FAKE/modes.ask" 2>/dev/null)"
+[ "$asked" = "$HEAD $OLD $MB_THEN $MB_NOW src/invoices/list.ts" ] && pass || fail "#3574 the modes were asked for [$asked], wanted the four commits compared and the file"
+setup '{"older": true, "merged": "own"}'
+out="$(run_hook "$MERGE 7 --squash --match-head-commit $HEAD")"
+expect_deny "#3574 the pull request's own patch changed as well as the merge" "$out" "since then this pull request changed src/invoices/list.ts" "patch to it differs"
+modes_asked="$(grep -c "^api graphql " "$FAKE/log")"
+[ "$modes_asked" = 0 ] && pass || fail "#3574 a record that is stale anyway asked GitHub for the modes $modes_asked times, wanted 0: $(cat "$FAKE/log")"
+# The pull request made the file executable after the run, and main, which changed the file
+# elsewhere, was merged in: every compare reads as the clean merge's, and only the mode shows it.
+setup '{"older": true, "merged": "clean", "modes": [33188, 33188, 33188, 33261]}'
+out="$(run_hook "$MERGE 7 --squash --match-head-commit $HEAD")"
+expect_deny "#3574 the pull request changed the file's mode after the run" "$out" "since then this pull request changed src/invoices/list.ts" "change to its mode is not the one the run saw" "Run it again there"
+setup '{"older": true, "merged": "clean", "modes": [33188, 33188, 33261, 33261]}'
+out="$(run_hook "$MERGE 7 --squash --match-head-commit $HEAD")"
+expect_allow "#3574 a mode only main changed is main's change, so the record still describes the head" "$out"
+# A read that fails is never a record that still describes the head, and says what to do next.
+for pair in "$BASE...$OLD" "$BASE...$HEAD" "$MB_THEN...$MB_NOW"; do
+  setup '{"older": true, "merged": "clean"}'
+  printf 'gh: Server Error (HTTP 502)\n' > "$FAKE/compare-$pair.json.fail"
+  out="$(run_hook "$MERGE 7 --squash --match-head-commit $HEAD")"
+  expect_deny "#3574 the compare $pair could not be read" "$out" "GitHub could not be read for the changes from ${pair:0:7} to" "HTTP 502" "Try the merge again, or run this area again at ${HEAD:0:7}" "ALLOW_UNVERIFIED_MERGE=1"
+done
+setup '{"older": true, "merged": "clean"}'
+printf 'gh: Server Error (HTTP 502)\n' > "$FAKE/modes.json.fail"
+out="$(run_hook "$MERGE 7 --squash --match-head-commit $HEAD")"
+expect_deny "#3574 the file's mode could not be read" "$out" "GitHub could not be read for the mode of src/invoices/list.ts" "HTTP 502" "Try the merge again, or run this area again at ${HEAD:0:7}" "ALLOW_UNVERIFIED_MERGE=1"
+
+echo "require-verification-run: a file the pull request changed at the run and no longer changes (claude-config#3838)"
+# The record's commit held a change to a file the head's list of changed files does not name, and
+# no merge came since: the pull request's own commits took it out, which that one compare shows.
+setup '{"older": true, "since": ["src/invoices/other.ts"]}'
+out="$(run_hook "$MERGE 7 --squash --match-head-commit $HEAD")"
+expect_deny "#3838 a file dropped after the run" "$out" "since then src/invoices/other.ts changed and is no longer among the files this pull request changes" "Run it again there"
+compares="$(grep -c "/compare/" "$FAKE/log")"
+[ "$compares" = 1 ] && pass || fail "#3838 a dropped file with no merge since asked GitHub for $compares compares, wanted 1: $(cat "$FAKE/log")"
+# After a merge of main the same file may be one main alone changed. The pull request's patch at
+# the record says which: it names a dropped file, and does not name main's.
+setup '{"older": true, "merged": "clean", "gone": ["src/invoices/other.ts"]}'
+out="$(run_hook "$MERGE 7 --squash --match-head-commit $HEAD")"
+expect_deny "#3838 a file dropped after the run, with main merged in since" "$out" "since then src/invoices/other.ts changed and is no longer among the files this pull request changes" "GitHub lists it in this pull request's patch at the record and not in its files at the head"
+[ "$(grep -c "compare/$BASE...$OLD" "$FAKE/log")" = 1 ] && pass || fail "#3838 the pull request's patch at the record was not asked for exactly once: $(cat "$FAKE/log")"
+modes_asked="$(grep -c "^api graphql " "$FAKE/log")"
+[ "$modes_asked" = 0 ] && pass || fail "#3838 a record that is stale anyway asked GitHub for the modes $modes_asked times, wanted 0: $(cat "$FAKE/log")"
+setup '{"older": true, "merged": "clean", "mains": ["src/invoices/other.ts"]}'
+out="$(run_hook "$MERGE 7 --squash --match-head-commit $HEAD")"
+expect_allow "#3838 a file main alone changed, which the pull request never listed, leaves the record standing" "$out"
+compares="$(grep -c "/compare/" "$FAKE/log")"
+[ "$compares" = 4 ] && pass || fail "#3838 the merged case with a file of main's asked GitHub for $compares compares, wanted 4: $(cat "$FAKE/log")"
+# A read that failed says what to do next (#3838): a list every merge needs, and an older record's
+# first compare, which a record made at the head would not need.
+setup '{}'
+printf 'gh: Server Error (HTTP 502)\n' > "$FAKE/comments.json.fail"
+out="$(run_hook "$MERGE 7 --squash --match-head-commit $HEAD")"
+expect_deny "#3838 the comments could not be read" "$out" "GitHub could not be read for this pull request's comments" "HTTP 502" "Try the merge again: this is a read of GitHub that failed, and no new run replaces it"
+setup '{"older": true, "since": ["src/invoices/list.ts"]}'
+printf 'gh: Server Error (HTTP 502)\n' > "$FAKE/compare.json.fail"
+out="$(run_hook "$MERGE 7 --squash --match-head-commit $HEAD")"
+expect_deny "#3838 the changes since an older record could not be read" "$out" "GitHub could not be read for the changes since its newest record at ${OLD:0:7}" "HTTP 502" "Try the merge again, or run this area again at ${HEAD:0:7}: a record made at the head needs none of these reads"
 setup '{"unmeasured": true}'
 out="$(run_hook "$MERGE 7 --squash --match-head-commit $HEAD")"
 expect_deny "unmeasured egress is never clean" "$out" "egress as unmeasured"
@@ -445,6 +401,24 @@ cp -R "$HOME_V" "$WORK/home-bare"
 out="$(payload "ls" "$REPO" "" 2>/dev/null | (cd "$HOOK_DIR" && VERIFICATION_HOME="$WORK/home-bare" bash verification-tally-notice.sh))"
 if [ "$(printf '%s' "$out" | jq -r '.decision // ""' 2>/dev/null)" = block ] && says "$(printf '%s' "$out" | jq -r '.reason // ""' 2>/dev/null)" "Switch to block"; then pass
 else fail "run by its bare name from its own folder, the notice did not ask for the picker: ${out:0:300}"; fi
+# Asleep nobody is there to answer the picker, so the notice stands down. In the session Dan took
+# out of the night with /wake-here (claude-config#4437) it asks again, and in no other session.
+# Each on a copy of the tally, as above.
+boot="$(sysctl -n kern.boottime 2>/dev/null | sed -n -E 's/^\{ sec = ([0-9]+).*/\1/p')"
+mkdir -p "$WORK/night/awake/g-test"
+printf '{"v":1,"generation":"g-test","until":%s000,"bootTime":%s}\n' "$(( $(date +%s) + 3600 ))" "${boot:-0}" > "$WORK/night/current.json"
+notice_at_night() {  # $1 = a name for its copy of the tally, $2 = the session the payload names
+  cp -R "$HOME_V" "$WORK/home-$1"
+  payload "ls" "$REPO" "{\"session_id\": \"$2\"}" 2>/dev/null | CLAUDE_SLEEP_RECORD="$WORK/night/current.json" VERIFICATION_HOME="$WORK/home-$1" bash "$NOTICE"
+}
+out="$(notice_at_night asleep s1)"
+expect_allow "asleep, the notice stands down" "$out"
+printf '{"v":1,"generation":"g-test","session":"s1","at":0}\n' > "$WORK/night/awake/g-test/s1.json"
+out="$(notice_at_night left s1)"
+if [ "$(printf '%s' "$out" | jq -r '.decision // ""' 2>/dev/null)" = block ] && says "$(printf '%s' "$out" | jq -r '.reason // ""' 2>/dev/null)" "Switch to block"; then pass
+else fail "in the session Dan took out of the night, the notice did not ask for the picker: ${out:0:300}"; fi
+out="$(notice_at_night other s2)"
+expect_allow "with only another session out of the night, the notice still stands down" "$out"
 out="$(notice)"
 reason="$(printf '%s' "$out" | jq -r '.reason // ""' 2>/dev/null)"
 if [ "$(printf '%s' "$out" | jq -r '.decision // ""' 2>/dev/null)" = block ] && says "$reason" "AskUserQuestion" \

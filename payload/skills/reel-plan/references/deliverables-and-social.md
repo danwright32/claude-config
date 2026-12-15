@@ -12,7 +12,7 @@ A caveat on the evidence: most of what follows comes from social media marketing
 
 **2. The hero cut.** Vertical, **ten to twenty five seconds.** This is the lead social asset and the one that actually travels.
 
-The governing rule is not the number. **The hero cut runs exactly as long as the payoff needs, and not one beat longer.** The range is a sanity check on that judgement, not a target to hit.
+The governing rule is not the number. **The hero cut runs exactly as long as the payoff needs, and not one beat longer.** The range is a sanity check on that judgment, not a target to hit.
 
 Short reels get meaningfully more replays than long ones, and completion rate rather than length is what the platform rewards: a twenty second piece finished by seventy percent of viewers beats a ninety second piece finished by twenty five percent. But that data comes from generic social content, where the payoff is a punchline or a reveal that lands instantly. **In performing arts the payoff is usually a musical or emotional phrase, and phrases need room to breathe.** A held final chord, a face opening, a laugh cresting. Clipping any of those to chase a statistic optimizes for the wrong thing. Ten seconds is right when the payoff is a single visual beat. It is wrong when the payoff is a phrase.
 
@@ -47,7 +47,7 @@ The response is not to give up on sound. It is to build the vertical cut **silen
 - **Burned in text carries the meaning.** The piece, the composer or choreographer, the performer, the venue. Placed inside the safe area, away from the platform's own interface.
 - **A hook line in the first frame**, as text. Something that creates a question. "Watch the front row." "This is one take." "Wait for the key change."
 - **An explicit invitation to unmute**, placed just before the payoff. This is how creators whose work is fundamentally audio convert the silent majority at the exact moment it matters. It feels crude. It works.
-- **Captions on any spoken word**, always. Comedy and theatre are unwatchable muted without them.
+- **Captions on any spoken word**, always. Comedy and theater are unwatchable muted without them.
 
 The horizontal master does not need any of this. It is watched with intent.
 

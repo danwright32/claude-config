@@ -217,9 +217,10 @@ case "$OUT" in *"could not"*) check "hang says it could not check" ok ;; *) chec
 # hooks are missing a part, nothing on the network is wrong, and reinstalling is one command. Until
 # claude-config#2634 both took the failed fetch path, so a worktree the gate refuses with the
 # library in place was let through with a notice.
-gate_without() { # gate_without <library>: a copy of the gate and its libraries, with that one gone
-  mkdir -p "$WORK/without-$1"
-  cp "$GATE" "$WORK/without-$1/" && cp -R "$DIR/lib" "$WORK/without-$1/lib" && rm -f "$WORK/without-$1/lib/$1"
+gate_without() { # gate_without <library> [folder]: a copy of the gate and its libraries, with that one gone
+  local to="${2:-$WORK/without-$1}"
+  mkdir -p "$to"
+  cp "$GATE" "$to/" && cp -R "$DIR/lib" "$to/lib" && rm -f "$to/lib/$1"
 }
 gate_without bounded-run.sh
 gate_without whole-number.sh
@@ -253,6 +254,27 @@ run_gate Edit "$AGENT_WT/c1.txt" s9
 [ "$RC" -eq 2 ] && check "missing whole-number refused" ok || check "with lib/whole-number.sh missing the fetch is never run, so the first edit in a fresh worktree should exit 2" "exit $RC: $OUT $ERR"
 case "$ERR" in *"whole-number.sh"*"claude-sync pull"*) check "names whole-number.sh and the fix" ok ;;
   *) check "the refusal should name whole-number.sh and claude-sync pull" "$ERR" ;; esac
+
+echo "under a long TMPDIR the refusal still names lib/whole-number.sh (claude-config#3935)"
+# What bounded_run says with that library gone begins with the library's whole path, and the gate
+# keeps 200 characters of it, so the name has to survive a path longer than that. A suite's copy of
+# the hooks stands under TMPDIR, so the copy here stands under a TMPDIR made longer than 200
+# characters whatever TMPDIR this suite was given.
+LONG_TMPDIR="$WORK/long-tmpdir/$(printf '%0110d' 0)/$(printf '%0110d' 0)"
+GATE="$REAL_GATE"
+gate_without whole-number.sh "$LONG_TMPDIR/hooks"
+GATE="$LONG_TMPDIR/hooks/fresh-worktree-base-gate.sh"
+[ "${#LONG_TMPDIR}" -gt 200 ] && [ -f "$GATE" ] && [ ! -e "$LONG_TMPDIR/hooks/lib/whole-number.sh" ] && check "the long copy is longer than the cut" ok \
+  || check "the copy of the gate under a long TMPDIR should exist, without lib/whole-number.sh, at a path longer than 200 characters" "${#LONG_TMPDIR} characters: $LONG_TMPDIR"
+TMPDIR="$LONG_TMPDIR" run_gate Edit "$AGENT_WT/c1.txt" s11
+[ "$RC" -eq 2 ] && check "long TMPDIR, missing whole-number refused" ok || check "under a long TMPDIR with lib/whole-number.sh missing the first edit in a fresh worktree should exit 2" "exit $RC: $OUT $ERR"
+case "$ERR" in *"whole-number.sh is missing"*"claude-sync pull"*) check "long TMPDIR, names whole-number.sh and the fix" ok ;;
+  *) check "under a long TMPDIR the refusal should name whole-number.sh and claude-sync pull" "$ERR" ;; esac
+# The refusal for a worktree already behind on the local copy quotes the same text.
+TMPDIR="$LONG_TMPDIR" run_gate Edit "$WORK/repo2/.claude/worktrees/behind/c1.txt" s11
+[ "$RC" -eq 2 ] && check "long TMPDIR, behind on the local copy refused" ok || check "under a long TMPDIR, behind on the local ref should be refused with lib/whole-number.sh missing" "exit $RC: $ERR"
+case "$ERR" in *"whole-number.sh is missing"*"merge --ff-only origin/main"*) check "long TMPDIR, the behind refusal names whole-number.sh" ok ;;
+  *) check "under a long TMPDIR the refusal for a worktree behind on the local ref should name whole-number.sh and the fast forward" "$ERR" ;; esac
 
 echo "with every library in place the same edit, in a new session, passes in silence"
 GATE="$REAL_GATE"

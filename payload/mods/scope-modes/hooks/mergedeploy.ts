@@ -1,6 +1,8 @@
 import type { ModKitGh } from '../.claude-plugin/types/mod-kit/index.d.ts'
-import { deployWith, hasFlag, operations, runnerScript, type Cmd } from './nobuild.ts'
+import { apiMerges, graphqlCall, graphqlWords, mutationFields } from './mod-kit/apimerge.ts'
+import { deployWith, ghHostAdded, hasFlag, runnerScript, type Cmd } from './nobuild.ts'
 import { resolveDir, syncCall } from './overnight.ts'
+import { gitEnvNamed, gitFolder, gitGlobals, gitPlace, gitSpellsNaming } from './gitplace.ts'
 
 // Sleep mode phase 7 (#843): what may merge and deploy overnight, per repository.
 //
@@ -189,12 +191,16 @@ const isFlag = (w: string) => w.startsWith('-') && w !== '-'
 const name = (w: string | undefined) => (w ?? '').split('/').pop() ?? ''
 // The merge helper hands its arguments to `gh pr merge`, so mod-kit alone finds it and reads them as
 // gh reads them (L613, #961, #1251), asked once per command: the repository it names, undefined for
-// none, null for one that cannot be read.
-const helperRepo = (h: ModKitGh): string | null | undefined => (h.unreadable ? null : h.named)
+// none, null for one that cannot be read. GH_REPO in front of the helper is not read here: the
+// helper names its repository to gh on every call, the one its --repo gives or else the origin of
+// the folder it runs in, and a repository a gh command names wins over GH_REPO, so judged by
+// GH_REPO a merge into the folder's repository would pass as another's. GH_HOST+= in front of it
+// is read (ghHostAdded): the helper's gh calls take the session's host as any gh command does, so
+// the host its repository is on cannot be told.
+const helperRepo = (c: Cmd, h: ModKitGh): string | null | undefined => (h.unreadable || ghHostAdded(c) ? null : h.named)
 // The word naming a command's program, where mod-kit's reader says a value the shell expands names
 // it (its `unread`, #3021): `$sh` in `$sh -c '...'`, past the `builtin` that only runs it.
 const valueNamed = (c: Cmd): string | undefined => (c.unread?.startsWith('named by a value') ? c.words[c.words[0] === 'builtin' ? 1 : 0] : undefined)
-const MERGE_MUTATION = /^(?:mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest|mergeBranch)$/
 // Mutations that write a branch directly, which can be the default branch: refused everywhere, as a push to it is.
 const BRANCH_MUTATION = /^(?:createCommitOnBranch|updateRef|updateRefs|createRef|deleteRef)$/
 
@@ -268,7 +274,7 @@ export const actsOf = (c: Cmd, where: Where): Act[] => {
         ? 'run a command that may run merge-when-ready.sh, which cannot be read'
         : 'merge a PR with merge-when-ready.sh'
     const rewrite = word ? { rewrite: `If it merges nothing, write the command out where \`${word}\` stands: written that way it can be read, and you may send it again.` } : {}
-    out.push({ kind: 'merge', what, repo: helperRepo(c.mergeHelper), ...rewrite })
+    out.push({ kind: 'merge', what, repo: helperRepo(c, c.mergeHelper), ...rewrite })
   }
   if (c.git?.sub === 'push') {
     const p = pushToDefault(c.git.args, where)
@@ -281,25 +287,38 @@ export const actsOf = (c: Cmd, where: Where): Act[] => {
     // reading for cannot be read either.
     const a = c.gh ?? { sub: '', act: '', flags: [], positionals: [], named: null, unreadable: true }
     const { sub, act } = a
-    const repo = a.unreadable ? null : a.named
+    const named = a.unreadable ? null : a.named
+    // GH_REPO written in front of the command (#4873). gh takes it for a call that names no
+    // repository itself: it merges a pull request there, and fills an endpoint's placeholders
+    // from it (measured on gh 2.88.1), so those are judged as that repository, or as one that
+    // cannot be told where the setting cannot be (ghRepoWritten). A GraphQL call is not moved by
+    // it (measured), so it is judged as before. What `gh workflow run` makes of it was not
+    // measured, so with the setting written such a run is one whose repository cannot be told.
+    const viaEnv = named === undefined && c.ghRepoSet !== undefined
+    // GH_HOST+= written in front of the command (#4873): the host it reaches cannot be told
+    // (ghHostAdded), so neither can the repository, one the command names itself included.
+    const hostAdded = ghHostAdded(c)
+    const repo = hostAdded ? null : viaEnv ? c.ghRepoSet : named
     if (a.unreadable) out.push({ kind: 'merge', what: 'run a gh command whose flags cannot be read', repo: null })
     if (sub === 'pr' && act === 'merge') out.push({ kind: 'merge', what: `merge a PR${hasFlag(a, '--auto') ? ' (auto merge)' : ''}`, repo })
-    if (sub === 'workflow' && act === 'run') out.push({ kind: 'deploy', what: 'run a workflow (gh workflow run)', repo })
+    if (sub === 'workflow' && act === 'run') out.push({ kind: 'deploy', what: 'run a workflow (gh workflow run)', repo: viaEnv || hostAdded ? null : named })
     if (sub === 'api' && a.api) {
       const { method, endpoint, query: doc } = a.api
       // The repository its endpoint names as gh reaches it, else the one the command names; an
       // endpoint whose repository cannot be read is one that cannot be told (null), never the
       // command's or the checkout's (#961).
-      const at = a.api.repo === undefined ? repo : a.api.repo
-      if (endpoint === 'graphql') {
-        const fields = doc === null ? null : operations(doc).filter(o => o.kind === 'mutation').flatMap(o => (o.spreads ? ['...'] : o.fields))
-        if (fields === null) out.push({ kind: 'merge', what: 'call the GitHub API with a query that could not be read', repo: at })
-        else {
-          if (fields.some(f => f === '...' || MERGE_MUTATION.test(f))) out.push({ kind: 'merge', what: 'merge a PR through the GitHub API', repo: at })
-          if (fields.some(f => BRANCH_MUTATION.test(f))) out.push({ kind: 'push-default', what: 'write a branch through the GitHub API, which can be the default branch', repo: at })
-        }
-      } else if (method !== 'GET' && endpoint) {
-        if (/\/pulls\/\d+\/merge\/?$/.test(endpoint) || /\/merges\/?$/.test(endpoint)) out.push({ kind: 'merge', what: `merge through the GitHub API (${endpoint})`, repo: at })
+      const at = hostAdded ? null : a.api.repo === undefined ? repo : a.api.repo
+      const atGraphql = hostAdded ? null : a.api.repo === undefined ? named : a.api.repo
+      const graphql = graphqlCall(a.api)
+      // Which calls merge, by a GraphQL document or by REST, is mod-kit's one reading of them.
+      const merges = apiMerges(a.api)
+      if (graphql) {
+        const said = graphqlWords(graphql, endpoint)
+        for (const m of merges) if (m.by === 'graphql') out.push({ kind: 'merge', what: said(m.isRead ? 'merge a PR through the GitHub API' : 'call the GitHub API with a query that could not be read'), repo: atGraphql })
+        if (doc !== null && mutationFields(doc).some(f => BRANCH_MUTATION.test(f))) out.push({ kind: 'push-default', what: said('write a branch through the GitHub API, which can be the default branch'), repo: atGraphql })
+      }
+      if (merges.some(m => m.by === 'rest')) out.push({ kind: 'merge', what: `merge through the GitHub API (${endpoint})`, repo: at })
+      if (graphql !== 'sure' && method !== 'GET' && endpoint) {
         if (/\/dispatches\/?$/.test(endpoint)) out.push({ kind: 'deploy', what: `start a workflow through the GitHub API (${endpoint})`, repo: at })
         const ref = /\/git\/refs\/heads\/(.+?)\/?$/.exec(endpoint)?.[1]
         const unread = unreadDefault(where)
@@ -341,8 +360,12 @@ export const REPO_ANSWERS = [MERGE_NO_DEPLOY, HOLD_MERGES, MAY_DEPLOY] as const
 export const repoQuestion = (repo: string) =>
   `Choose "${MERGE_NO_DEPLOY}" only if a merge there does not itself deploy. Overnight in ${repo}, what may Claude do?`
 
-/** A marker file's text (the preparing marker, the answers lock): who holds it, since when, and its own nonce. */
-export type Marker = { owner: string; at: number; nonce: string }
+/**
+ * A marker file's text (the preparing marker, the answers lock): who holds it, since when, and its
+ * own nonce. `until`, where set, is the latest its holder can still be at work under it: before
+ * then it is held whatever the session registry reads of its owner.
+ */
+export type Marker = { owner: string; at: number; nonce: string; until?: number }
 export const markerText = (m: Marker) => JSON.stringify(m)
 export const readMarker = (text: string): Marker | { unreadable: string } => {
   let j: unknown
@@ -353,7 +376,7 @@ export const readMarker = (text: string): Marker | { unreadable: string } => {
   }
   const m = j as Partial<Marker> | null
   if (!m || typeof m.owner !== 'string' || typeof m.at !== 'number' || !Number.isFinite(m.at) || typeof m.nonce !== 'string') return { unreadable: 'it names no owner, time and nonce' }
-  return { owner: m.owner, at: m.at, nonce: m.nonce }
+  return { owner: m.owner, at: m.at, nonce: m.nonce, ...(typeof m.until === 'number' && Number.isFinite(m.until) ? { until: m.until } : {}) }
 }
 
 /** This Mac's own file (claude-config#1568), never sent between Macs. */
@@ -394,13 +417,17 @@ export type Place = Where & { own: string | undefined }
  * session's folder, moved by each `cd` or `pushd` before it, kept apart inside a subshell, and by a
  * git command's own -C, each through phase 3's one resolver (`resolveDir`); a claude-sync command's
  * is the folder its script lives in, the clone it acts on (#1106). Null where it cannot be
- * followed (a variable, a pattern, `cd -`, `popd`, or --git-dir and --work-tree, which name a
- * repository apart from any folder), which is a repository that cannot be told (L75).
+ * followed (a variable, a pattern, `cd -`, `popd`), and where a git command names its repository
+ * apart from any folder (--git-dir, --work-tree, GIT_DIR, GIT_WORK_TREE), which is a repository
+ * that cannot be told (L75). `raw` is the call's text, read for GIT_DIR, GIT_WORK_TREE or
+ * GIT_COMMON_DIR named anywhere but in front of the git command itself (#3398), and every caller
+ * hands it over: left out, `export GIT_DIR=...` earlier in the call would read as no naming.
  */
-export const dirsOf = (commands: Cmd[], cwd: string, home: string): (string | null)[] => {
+export const dirsOf = (commands: Cmd[], cwd: string, home: string, raw: string): (string | null)[] => {
   let dir: string | null = cwd || null
   const stack: (string | null)[] = []
   const out: (string | null)[] = []
+  const envNamed = gitEnvNamed(raw, commands)
   for (const c of commands) {
     const cmd = name(c.words[0])
     if (cmd === '(') stack.push(dir)
@@ -415,13 +442,21 @@ export const dirsOf = (commands: Cmd[], cwd: string, home: string): (string | nu
       continue
     }
     if (cmd === 'git') {
-      // git's own options, before its subcommand, as mod-kit's git reader reads them (each option
-      // that takes a value, -c included, takes it): its -C moves the folder; --git-dir and
-      // --work-tree name a repository apart from any folder; more than one -C is not followed.
-      const globals = c.git ? c.words.slice(1, c.words.length - c.git.args.length - (c.git.sub === undefined ? 0 : 1)) : c.words.slice(1)
-      let here: string | null = dir
-      if (!c.git || globals.filter(w => w === '-C').length > 1 || globals.some(w => /^--(?:git-dir|work-tree)(?:=|$)/.test(w))) here = null
-      else if (c.git.dir !== undefined) here = here === null ? null : resolveDir(c.git.dir, here, home)
+      // Where the command acts, from mod-kit's one reading of it (gitplace.ts, #3398): its -C moves
+      // the folder, and a repository or a working folder named apart, by an option or by GIT_DIR
+      // or GIT_WORK_TREE, is one no folder answers for. Until #3398 the two options were read from
+      // the words here and the two variables not at all, so `GIT_DIR=/other/.git git push` was
+      // judged by the branch of the folder it was typed in.
+      // More than one -C is still not followed, and neither is any -C behind a cd that cannot be
+      // followed, exactly as before: mod-kit now says where a chain leads (`place.runs`), and
+      // placing it there is the right reading and a loosening, so it waits for Dan (the pull
+      // request of #3398, "For Dan").
+      // A word before the subcommand that only spells --git-dir or --work-tree (the value of the
+      // option in front of it, or one with no value) closed this rule before #3398, which read the
+      // words, and closes it still (`gitSpellsNaming`, the review of #3532).
+      let here: string | null = null
+      if (c.git && dir !== null && gitGlobals(c.words, c.git).filter(w => w === '-C').length <= 1 && !gitSpellsNaming(c.words, c.git))
+        here = gitFolder(gitPlace(c.git, dir, (w, from) => resolveDir(w, from, home), envNamed))
       out.push(here)
       continue
     }
@@ -468,6 +503,35 @@ export const closedSentence = (night: NightRepos): string => {
   if (night.listWhy) return ` Merging and deploying are off for every repository tonight: ${night.listWhy}.`
   if (!night.closed.length) return ''
   return ` No merge and no deploy tonight in ${night.closed.map(c => `${c.repo} (${c.why})`).join('; ')}.`
+}
+
+/**
+ * Why a comment or a new issue posted from a folder that is no checkout is refused tonight (#4382),
+ * or undefined to allow it: only a night worker posts that way, and only to a repository the night
+ * holds open, one that may deploy or may merge. A repository open for a merge is open for a comment,
+ * whatever a merge there does, so `mergeDeploys` is not weighed.
+ */
+export const postRefusal = (night: unknown, worker: boolean, repo: string): string | undefined => {
+  if (!worker) return "this session is not one of the night's workers"
+  const policy = policyOf(night, repo)
+  return policy.kind === 'closed' ? policy.why : undefined
+}
+
+/** The repositories open tonight, as the lists spell them: every one `postRefusal` allows a worker. */
+export const openTonight = (night: unknown): string[] =>
+  isNight(night) ? [...night.mayDeploy, ...night.mergeOnly.map(e => e.repo)].filter(repo => policyOf(night, repo).kind !== 'closed') : []
+
+/**
+ * The workers standing in no checkout, as one line for /sleep's answer, or empty for none (#4382):
+ * what they can write to GitHub tonight and where, read from the same lists the refusal reads.
+ */
+export const noCheckoutSaid = (who: string[], night: unknown): string => {
+  if (!who.length) return ''
+  const open = openTonight(night)
+  const can = open.length
+    ? `The only GitHub writes made from there are a comment on an issue or a pull request and a new issue, each naming its repository with --repo, in: ${open.join(', ')}.`
+    : 'No repository is open tonight, so nothing can be written to GitHub from there.'
+  return ` In no checkout tonight: ${who.join('; ')}. ${can}`
 }
 
 /** Whether tonight's policy refuses an act, and the sentence saying why. */

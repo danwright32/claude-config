@@ -2,17 +2,18 @@
 # Tests for lib/merge-when-ready.sh's bypass merge, the one merge it sends with --admin itself, and
 # for sleep mode outranking it (claude-config#3534), with sleep mode's judgement asked through
 # lib/sleep-admin-merge.mjs and the rulesets GitHub answered with in
-# merge-when-ready-fixtures/review-bypass-2026-11-24.
+# merge-when-ready-fixtures/review-bypass-2026-11-24. It also holds the stop for an approval GitHub
+# reads as gone after the helper's own update (claude-config#4868), a section of its own.
 #
 # These were section 34 of test-merge-when-ready.sh until claude-config#3572. They added 249 checks
 # and about 48 runs of the helper, each a second or more, to a suite that was already near
 # run-all-tests.sh's 1,200 second wall limit, and on 2026-11-24 it ran out of time on a slow GitHub
 # runner (exit 124), which stopped the config sync between the two Macs. A suite of their own is
-# dealt to a part by its own measured cost (L315). Every check is as it was there.
+# dealt to a part by its own measured cost (L315). Every moved check is as it was there.
 #
 # The world they run in (the fake gh, the injected clock and sleep, the stub gates and review
 # checker, the checkout, the counters and the result line) is lib/merge-when-ready-harness.sh, the
-# one place all six of the helper's suites take it from, so nothing of it is copied here. Nothing
+# one place all seven of the helper's suites take it from, so nothing of it is copied here. Nothing
 # reaches the network or a real pull request (L2).
 set -uo pipefail
 
@@ -54,12 +55,15 @@ by_state(){   # a green, up to date pull request the base branch's rules block f
 }
 by_edit(){ jq -c "$2" "$ST/$1" > "$ST/$1.tmp" && mv "$ST/$1.tmp" "$ST/$1"; }   # by_edit <state file> <jq filter>
 by_admin(){ count gh-calls 'pr merge .* --admin '; }
+# BY_N is the issue a refusal's checks are named for: 3534 everywhere but the section on who opened
+# the pull request (claude-config#3571), which sets it and puts it back.
+BY_N=3534
 by_refused(){   # by_refused <the case> <exit> <output>: a refusal sends no bypass merge and names the review
-  check_eq "#3534 $1: it stops for a person" "1" "$2"
-  check_eq "#3534 $1: no bypass merge is sent" "0" "$(by_admin)"
-  check_eq "#3534 $1: nothing merged" "no" "$( [ -e "$ST/merged" ] && echo yes || echo no)"
-  check "#3534 $1: it says an approving review is missing" "GitHub refused the merge of #7 at ${OLD:0:7} for main's branch policy: it lacks an approving review GitHub requires" "$3"
-  check "#3534 $1: and that no bypass merge was sent" "No bypass merge was sent and nothing was merged." "$3"
+  check_eq "#$BY_N $1: it stops for a person" "1" "$2"
+  check_eq "#$BY_N $1: no bypass merge is sent" "0" "$(by_admin)"
+  check_eq "#$BY_N $1: nothing merged" "no" "$( [ -e "$ST/merged" ] && echo yes || echo no)"
+  check "#$BY_N $1: it says an approving review is missing" "GitHub refused the merge of #7 at ${OLD:0:7} for main's branch policy: it lacks an approving review GitHub requires" "$3"
+  check "#$BY_N $1: and that no bypass merge was sent" "No bypass merge was sent and nothing was merged." "$3"
 }
 
 # The review is the one thing missing and the account may bypass its ruleset: merged, as a bypass.
@@ -285,12 +289,135 @@ check_eq "#3534 and nothing merged" "no" "$( [ -e "$ST/merged" ] && echo yes || 
 
 # Whether an account may bypass is GitHub's answer about the account ASKING, so every ruleset is
 # read as the account the merge is made as, never the one that happened to read the pull request.
-by_state; printf 'reader\nwriter\n' > "$ST/accounts"; printf READ > "$ST/perm-reader"
+by_person(){ jq -nc --arg l "$1" '{id: "U_kgDOinvented", is_bot: false, login: $l, name: ""}'; }   # a person, as gh prints an author
+by_author(){ printf '%s' "$1" > "$ST/author"; }   # by_author <who opened the pull request, as JSON>
+by_state; printf 'reader\nwriter\n' > "$ST/accounts"; printf READ > "$ST/perm-reader"; by_author "$(by_person writer)"
 out="$(run 7 --squash)"; rc=$?
 check_eq "#3534 a merge made as a second account merges as a bypass" "0" "$rc"
 check_eq "#3534 every ruleset was read as the account that merges" "writer" "$(sort -u "$ST/ruleset-asked" | tr '\n' ' ' | sed 's/ $//')"
 check_eq "#3534 and the bypass merge was made as it" "writer" "$(tail -n 1 "$ST/merge-as")"
 check "#3534 which the line names" "which writer may bypass" "$out"
+
+# =================================================================================================
+# The bypass merge is sent only for a pull request the merging account opened (claude-config#3571).
+#     Until this the helper never read who opened the pull request, so it sent the bypass for
+#     whatever pull request it was run on: in a repository whose ruleset exists so that other
+#     people's pull requests wait for the owner's approval, a run on a teammate's or a bot's pull
+#     request merged it with no approval, and the only thing in the way was a session not running
+#     the helper there (L27). A pull request from anyone else never needs the bypass: the owner can
+#     approve it, and the plain merge then goes through.
+#     Who opened it is read in the read back that says its state, head and review. Who merges is
+#     GitHub's own answer for the token the merge is sent with, since that is the account GitHub
+#     will record as merging: the name gh holds for an account is what was true when it signed in,
+#     and with no account named the merge goes out as whichever account is active at that moment.
+#     So the token is taken once, GitHub is asked whose it is, and the bypass merge is sent with
+#     that same token. An author or a login that cannot be read is never taken as a match (L42).
+# =================================================================================================
+BY_N=3571
+BY_ELSE="Have it approved, then run the same command again."
+by_users(){ count gh-calls '^api user$'; }   # how often GitHub was asked whose token it is
+
+# Its own pull request: the bypass is sent as before, and the line says who opened it.
+by_state
+out="$(run 7 --squash)"; rc=$?
+check_eq "#3571 a pull request the merging account opened merges as a bypass, as before" "0" "$rc"
+check "#3571 its own pull request: as a bypass" "Merged #7 in acme/widget at ${OLD:0:7} $BY_AS" "$out"
+# The same read back names the merge commit and when it merged (claude-config#4770), for the merge
+# line's ledger, so the ledger costs no call of its own.
+check_eq "#3571 its own pull request: who opened it is read in the read back that says its state, head and review" "yes" "$(grep -qx 'pr view 7 --repo acme/widget --json state,headRefOid,reviewDecision,author,mergeCommit,mergedAt' "$ST/gh-calls" && echo yes || echo no)"
+check_eq "#4770 every read back is that one view, so the merge commit costs no read of its own" "0" "$(grep 'pr view 7 --repo acme/widget --json state,headRefOid' "$ST/gh-calls" | grep -c -v 'author,mergeCommit,mergedAt$')"
+check_eq "#3571 its own pull request: GitHub is asked once whose token the merge is sent with" "1" "$(by_users)"
+check "#3571 its own pull request: the line says who opened it" "#7 was opened by active, the account this merge is made as." "$out"
+
+# Someone else's: it waits for the review, and nothing about the rules is read.
+by_state; by_author "$(by_person teammate)"
+out="$(run 7 --squash)"; rc=$?
+by_refused "a pull request someone else opened" "$rc" "$out"
+check "#3571 a pull request someone else opened: it says who opened it and who would merge it" "#7 was opened by someone else (teammate, where this merge would be made as active), so it waits for that review" "$out"
+check "#3571 a pull request someone else opened: and what to do" "$BY_ELSE" "$out"
+check_eq "#3571 a pull request someone else opened: it is refused before the rules are read" "0" "$(count gh-calls 'rules/branches')"
+
+# A bot is someone else, whatever it is called.
+by_state; by_author '{"is_bot":true,"login":"app/dependabot"}'
+out="$(run 7 --squash)"; rc=$?
+by_refused "a pull request a bot opened" "$rc" "$out"
+check "#3571 a pull request a bot opened: it says a bot opened it" "#7 was opened by someone else (app/dependabot, a bot), so it waits for that review" "$out"
+check "#3571 a pull request a bot opened: and what to do" "$BY_ELSE" "$out"
+by_state; by_author '{"is_bot":true,"login":"active"}'
+out="$(run 7 --squash)"; rc=$?
+by_refused "a bot carrying the merging account's own name" "$rc" "$out"
+check "#3571 a bot carrying the merging account's own name: it is still a bot" "(active, a bot)" "$out"
+
+# An author GitHub's answer does not name is never taken as a match: none at all, one with no
+# login, one that does not say whether it is a bot, and an answer of another shape.
+for au in 'null' '{"id":"","is_bot":false,"login":"","name":""}' '{"login":"active"}' '{"is_bot":"false","login":"active"}' '"active"'; do
+  by_state; by_author "$au"
+  out="$(run 7 --squash)"; rc=$?
+  by_refused "an author GitHub does not name, $au" "$rc" "$out"
+  check "#3571 an author GitHub does not name, $au: it says so" "GitHub's answer did not say who opened #7 (author: ${au:0:120}), so whether the active gh account opened it is not known, and an answer that cannot be read is never taken as permission" "$out"
+  check "#3571 an author GitHub does not name, $au: and what to do" "Run the same command again once GitHub answers, or have it approved first." "$out"
+  check_eq "#3571 an author GitHub does not name, $au: nothing more is asked of GitHub about a bypass" "0 0" "$(by_users) $(count gh-calls 'rules/branches')"
+done
+
+# Nor is a login that cannot be read: GitHub not answering, an answer naming none, and no token.
+by_state; printf 'gh: Server Error (HTTP 502)\n' > "$ST/user-down"
+out="$(run 7 --squash)"; rc=$?
+by_refused "a login GitHub would not give" "$rc" "$out"
+check "#3571 a login GitHub would not give: it names the read that failed, and that it was asked again" "could not read GitHub's login for the active gh account (gh: Server Error (HTTP 502), still failing after 4 tries" "$out"
+check "#3571 a login GitHub would not give: and that an unread answer is not permission" "so whether it opened #7 is not known, and an answer that cannot be read is never taken as permission" "$out"
+for ans in '{"message":"Requires authentication","status":"401"}' '{"login":""}' '{"login":17}' '[]'; do
+  by_state; printf '%s' "$ans" > "$ST/user-answer"
+  out="$(run 7 --squash)"; rc=$?
+  by_refused "an answer naming no login, $ans" "$rc" "$out"
+  check "#3571 an answer naming no login, $ans: it says so" "GitHub's answer for the active gh account named no login (${ans:0:200}), so whether it opened #7 is not known" "$out"
+done
+by_state; : > "$ST/token-empty"
+out="$(run 7 --squash)"; rc=$?
+by_refused "no token to ask GitHub with" "$rc" "$out"
+check "#3571 no token to ask GitHub with: it says so" "gh gave no token for the active gh account, so which account the merge would be made as could not be asked of GitHub" "$out"
+check_eq "#3571 no token to ask GitHub with: so GitHub is not asked as some other account" "0" "$(by_users)"
+# A read made again after GitHub failed once is still believed, and a rate limit is waited out.
+by_state; printf 'gh: Server Error (HTTP 502)\n' > "$ST/user-fails"
+out="$(run 7 --squash)"; rc=$?
+check_eq "#3571 a login read GitHub fails once is asked again, and it merges" "0" "$rc"
+check "#3571 a login read GitHub fails once: as a bypass" "$BY_AS" "$out"
+by_state; printf '%s\n' "$LIMITED" > "$ST/user-fails"
+printf 'HTTP/2.0 200 OK\r\n\r\n{"resources":{"core":{"limit":5000,"remaining":4989,"reset":1003600},"graphql":{"limit":5000,"remaining":4900,"reset":1003600}}}\n' > "$ST/probe"
+out="$(run 7 --squash)"; rc=$?
+check_eq "#3571 a login read refused for the rate limit is made again after the pause, and it merges" "0" "$rc"
+check "#3571 a login read refused for the rate limit: said as a rate limit on that read" "GitHub refused reading GitHub's login for the active gh account for its rate limit" "$out"
+check_eq "#3571 a login read refused for the rate limit: with one bypass merge" "1" "$(by_admin)"
+
+# The account compared is the one the merge is MADE as, never the one that read the pull request.
+# Here reader, the active account, can only read the repository and opened the pull request, and
+# writer is the account every write is made as.
+by_state; printf 'reader\nwriter\n' > "$ST/accounts"; printf READ > "$ST/perm-reader"; by_author "$(by_person reader)"
+out="$(run 7 --squash)"; rc=$?
+by_refused "a pull request the account that only read it opened" "$rc" "$out"
+check "#3571 a pull request the account that only read it opened: it names both accounts" "#7 was opened by someone else (reader, where this merge would be made as writer), so it waits for that review" "$out"
+check_eq "#3571 a pull request the account that only read it opened: GitHub was asked as the account that merges" "writer" "$(cat "$ST/user-asked")"
+# And it is GitHub's login for that account's token, not the name gh holds for the account, which
+# is only what it was called when it signed in.
+by_state; printf 'reader\nwriter\n' > "$ST/accounts"; printf READ > "$ST/perm-reader"; by_author "$(by_person writer)"; printf 'writer-renamed' > "$ST/login-writer"
+out="$(run 7 --squash)"; rc=$?
+by_refused "an account GitHub now calls something else" "$rc" "$out"
+check "#3571 an account GitHub now calls something else: it names GitHub's login for it" "#7 was opened by someone else (writer, where this merge would be made as writer-renamed), so it waits for that review" "$out"
+by_state; printf 'reader\nwriter\n' > "$ST/accounts"; printf READ > "$ST/perm-reader"; by_author "$(by_person writer-renamed)"; printf 'writer-renamed' > "$ST/login-writer"
+out="$(run 7 --squash)"; rc=$?
+check_eq "#3571 a pull request opened under the login GitHub now gives the account merges" "0" "$rc"
+check_eq "#3571 a pull request opened under the login GitHub now gives the account: made as that account" "writer" "$(tail -n 1 "$ST/merge-as")"
+
+# The bypass merge is sent with the very token GitHub was asked about. Here alice is active and
+# opened the pull request, and another session switches gh to bob while the checks gate is asked
+# about the bypass command: the merge still goes out as alice, never as whoever is active by then.
+by_state; printf 'alice\nbob\n' > "$ST/accounts"; by_author "$(by_person alice)"
+printf '%s' "printf 'bob\\nalice\\n' > \"\$ST/accounts\"" > "$ST/on-red-gate-admin"
+out="$(run 7 --squash)"; rc=$?
+check_eq "#3571 gh's active account switched before the send: it merges" "0" "$rc"
+check_eq "#3571 gh's active account switched before the send: the switch happened, so bob is active by then" "bob" "$(head -1 "$ST/accounts")"
+check_eq "#3571 gh's active account switched before the send: the bypass merge is made as the account whose login was compared" "alice" "$(tail -n 1 "$ST/merge-as")"
+check_eq "#3571 gh's active account switched before the send: which is the one GitHub was asked about" "alice" "$(cat "$ST/user-asked")"
+BY_N=3534
 
 # SLEEP MODE OUTRANKS THE BYPASS (Dan, 2026-11-24: "Respect sleep mode first"). The bypass merge is made
 # inside the helper, where no hook sees it, so while this Mac is asleep the helper asks sleep mode's
@@ -398,6 +525,120 @@ printf '{"v":1,"bootTime":1700000000}' > "$BY_REC"
 check_eq "#3534 sleep mode's answer: a record naming no end" "unreadable: the sleep record names no end" "$(by_verdict)"
 rm -f "$BY_REC"
 check_eq "#3534 sleep mode's answer: no record" "awake: none" "$(by_verdict)"
+
+# =================================================================================================
+# An approval gone since this run's own update stops the run at once, unless it opened it (#4868).
+# =================================================================================================
+AD_SOMEONE='{"id":"U_kgDOsomeone","is_bot":false,"login":"someone","name":""}'
+ad_state(){   # ad_state <decision after the update>: approved, one commit behind, someone else's
+  fresh "$OLD" 1 "$GREEN"
+  printf 'APPROVED' > "$ST/review-decision"; printf '%s' "$AD_SOMEONE" > "$ST/author"
+  printf '%s\n' "$NEW" > "$ST/next-heads"
+  printf 'printf %%s %q > "$ST/review-decision"' "$1" > "$ST/on-update"
+}
+ad_turns(){ grep -l -x 'pr 7' "$MWR_TURN_DIR"/acme/widget/[0-9]* 2>/dev/null | wc -l | tr -d ' '; }
+# How many reads of the pull request came after the update, one a look.
+AD_LOOKS_AWK='$1 > u { n++ } END { print n + 0 }'
+ad_looks(){ awk -v u="$(head -1 "$ST/update-times")" "$AD_LOOKS_AWK" "$ST/view-times"; }
+# The new head's checks turn green at a sleep once <n> reads have come since the update.
+ad_green_after(){
+  local i step
+  step="$(printf '[ "$(awk -v u="$(head -1 "$ST/update-times")" %q "$ST/view-times")" -ge %s ] && printf %%s %q > "$ST/rollup"' "$AD_LOOKS_AWK" "$1" "$GREEN")"
+  for i in $(seq 1 40); do printf '%s\n' "$step" >> "$ST/on-sleep"; done
+}
+AD_STOP="GitHub has read its review as REVIEW_REQUIRED at head ${NEW:0:7} at two looks since this run updated it with main, where it read APPROVED before"
+
+# The approval is gone after the update, the checks of the new head still running: it stops at the
+# second look that reads it so, not after the checks and the merge's refusal.
+ad_state REVIEW_REQUIRED; : > "$ST/policy-blocks"
+out="$(run 7 --repo acme/widget --squash)"; rc=$?
+check_eq "#4868 an approval gone since the update stops for a person" "1" "$rc"
+check "#4868 it says so, naming the new head" "$AD_STOP" "$out"
+check "#4868 and who opened it, which is why no bypass is made" "#7 was opened by someone, not by the active gh account this merge is made as" "$out"
+check "#4868 and that its place in the merge line is given up" "Its place in the merge line is given up." "$out"
+check "#4868 and what to do" "Have it approved again, then run the same command again. Nothing was merged." "$out"
+check_not "#4868 it claims only what it read, never that the update dropped it" "the update dropped" "$out"
+check_eq "#4868 one update was made" "1" "$(count gh-calls 'pr update-branch 7')"
+check_eq "#4868 no merge was sent" "0" "$(count gh-calls 'pr merge')"
+check_eq "#4868 it stopped at the second look after the update" "2" "$(ad_looks)"
+check_eq "#4868 its ticket in the line is gone" "0" "$(ad_turns)"
+
+# One read of REVIEW_REQUIRED, then APPROVED again at the next look: a moment's answer stops nothing.
+ad_state APPROVED; printf 'REVIEW_REQUIRED\n' > "$ST/review-next.after"
+printf '; cp "$ST/review-next.after" "$ST/review-next"' >> "$ST/on-update"
+printf '%s' "$PENDING" > "$ST/rollup-after-update"; ad_green_after 2
+out="$(run 7 --squash)"; rc=$?
+check_eq "#4868 a REVIEW_REQUIRED read once, then APPROVED, merges" "0" "$rc"
+check "#4868 read once: the new head is the one merged" "--match-head-commit $NEW" "$(grep 'pr merge' "$ST/gh-calls")"
+check_eq "#4868 read once: the moment's answer was spent" "" "$(cat "$ST/review-next")"
+check_not "#4868 read once: not stopped for the review" "Stopped" "$out"
+
+# A bot opened it: someone else whatever its login, so it stops without asking GitHub who merges.
+ad_state REVIEW_REQUIRED; printf '%s' '{"is_bot":true,"login":"app/renovate"}' > "$ST/author"
+out="$(run 7 --squash)"; rc=$?
+check_eq "#4868 a bot's pull request whose approval is gone stops" "1" "$rc"
+check "#4868 a bot's: said as a bot" "#7 was opened by app/renovate, a bot" "$out"
+check_eq "#4868 a bot's: with no read of who merges" "0" "$(count gh-calls '^api user')"
+
+# The approval is still there after the update: it goes on and merges, saying nothing about it.
+ad_state APPROVED; printf '%s' "$GREEN" > "$ST/rollup-after-update"
+out="$(run 7 --squash)"; rc=$?
+check_eq "#4868 an approval still there after the update merges" "0" "$rc"
+check "#4868 still approved: the new head is the one merged" "--match-head-commit $NEW" "$(grep 'pr merge' "$ST/gh-calls")"
+check_not "#4868 still approved: nothing said about the review" "REVIEW_REQUIRED" "$out"
+
+# A policy that asks for no approval: GitHub reads no decision before or after, and nothing changes.
+ad_state ""; printf '' > "$ST/review-decision"; printf '%s' "$GREEN" > "$ST/rollup-after-update"
+out="$(run 7 --squash)"; rc=$?
+check_eq "#4868 a policy needing no approval merges after its update" "0" "$rc"
+check_not "#4868 no approval needed: nothing said about the review" "the review" "$out"
+# Approved before, and no decision after, as GitHub answers where no rule asks for one.
+ad_state ""; printf '%s' "$GREEN" > "$ST/rollup-after-update"
+out="$(run 7 --squash)"; rc=$?
+check_eq "#4868 approved, then no decision after the update: merges" "0" "$rc"
+check_not "#4868 no decision after: not stopped for the review" "REVIEW_REQUIRED" "$out"
+
+# A decision that cannot be read is unknown, said as such, and never stops the merge on its own.
+ad_state REVIEW_REQUIRED; printf '%s' "$GREEN" > "$ST/rollup-after-update"
+printf 'printf %%s REVIEW_REQUIRED > "$ST/review-decision"; printf 99 > "$ST/review-absent"' > "$ST/on-update"
+out="$(run 7 --squash)"; rc=$?
+check_eq "#4868 a decision that cannot be read merges" "0" "$rc"
+check "#4868 unreadable: it says the decision is unknown" "GitHub's answer for #7 at head ${NEW:0:7} did not say how it reads the review, so whether the approval it had before this run's update is still there is unknown. It goes on, and reads it again at the next look." "$out"
+check_eq "#4868 unreadable: said once for the head, not at every look" "1" "$(printf '%s\n' "$out" | grep -c 'did not say how it reads the review')"
+# Read again at the next look: unreadable once, then GitHub answers REVIEW_REQUIRED, and it stops.
+ad_state REVIEW_REQUIRED
+printf 'printf %%s REVIEW_REQUIRED > "$ST/review-decision"; printf 1 > "$ST/review-absent"' > "$ST/on-update"
+out="$(run 7 --squash)"; rc=$?
+check_eq "#4868 unreadable, then read: it stops once read so at two looks" "1" "$rc"
+check "#4868 unreadable, then read: said first as unknown" "did not say how it reads the review" "$out"
+check "#4868 unreadable, then read: then as gone" "$AD_STOP" "$out"
+check_eq "#4868 unreadable, then read: at the third look" "3" "$(ad_looks)"
+check_eq "#4868 unreadable, then read: no merge was sent" "0" "$(count gh-calls 'pr merge')"
+# A read of the pull request that fails after the update is retried, never read as no approval.
+ad_state REVIEW_REQUIRED
+printf '; printf "%%s\\n" %q > "$ST/view-fails"' "$WRONG" >> "$ST/on-update"
+out="$(run 7 --squash)"; rc=$?
+check_eq "#4868 a failed read after the update: stopped once GitHub answers" "1" "$rc"
+check "#4868 a failed read after the update: for the approval gone" "$AD_STOP" "$out"
+check_eq "#4868 a failed read after the update: the failure was spent on a read" "" "$(cat "$ST/view-fails")"
+
+# Its own pull request: the bypass merge can still take it past the missing review, so it goes on to
+# that merge as before (claude-config#3534), saying why it did not stop.
+ad_state REVIEW_REQUIRED; rm -f "$ST/author"; printf '%s' "$PENDING" > "$ST/rollup-after-update"; ad_green_after 2
+: > "$ST/policy-blocks"
+cp "$BY_FIX/rules.json" "$ST/rules"; cp "$BY_FIX/ruleset-501.json" "$ST/ruleset-501"; cp "$BY_FIX/ruleset-502.json" "$ST/ruleset-502"
+out="$(run 7 --squash)"; rc=$?
+check_eq "#4868 its own pull request whose approval is gone still merges as a bypass" "0" "$rc"
+check "#4868 its own: merged as a bypass at the new head" "Merged #7 in acme/widget at ${NEW:0:7} $BY_AS" "$out"
+check "#4868 its own: says why it goes on" "#7 was opened by the active gh account this merge is made as, so the bypass merge may still take it past that review. It goes on." "$out"
+# Who merges cannot be read: unknown, said, read once for the head, and it goes on.
+ad_state REVIEW_REQUIRED; rm -f "$ST/author"
+printf '; printf "%%s\\n" %q > "$ST/user-down"' "$SIGNIN" >> "$ST/on-update"
+out="$(MWR_READ_TRIES=1 MWR_DEADLINE_SECONDS=900 run 7 --squash)"; rc=$?
+check "#4868 who merges unreadable: said as unknown" "so whether #7 was opened by the account this merge is made as is unknown. It goes on." "$out"
+check_not "#4868 who merges unreadable: never stopped for the review on that" "Stopped: $AD_STOP" "$out"
+check_eq "#4868 who merges unreadable: it looked at least twice more after reading it" "yes" "$( [ "$(ad_looks)" -ge 4 ] && echo yes || echo "only $(ad_looks) looks")"
+check_eq "#4868 who merges unreadable: GitHub asked who merges once for the head, not at every look" "1" "$(count gh-calls '^api user')"
 
 echo
 mwr_harness_result

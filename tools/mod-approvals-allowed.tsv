@@ -1,0 +1,8 @@
+# The statements in payload/mods that tools/check-mod-approvals.sh allows by name (#3681).
+# One row per statement, tab separated: mod, file, route, statement, issue, reason.
+# A row allows one statement, follows it by its text and not its line, and fails the check once
+# the statement has gone. Adding a row is a decision for Dan, made on the issue the row names.
+# mod	file	route	statement	issue	reason
+scope-modes	hooks/register.ts	answers-allow	return { ...beneath, decision: { behavior: 'allow' } }	#3681	approves the permission prompt for an enrolled overnight worker while Dan is asleep
+job-watcher	hooks/register.ts	own-tool-call	const r = await $.tool.call({ tool: 'TaskStop', task_id: id } as never)	#3681	stops a background task by the id Claude Code gave it
+scope-modes	hooks/overnight.ts	holds-approve	const WRITES = new Set(['create', 'update', 'delete', 'remove', 'send', 'post', 'add', 'set', 'edit', 'write', 'upload', 'apply', 'deploy', 'merge', 'reset', 'rebase', 'restore', 'pause', 'save', 'schedule', 'respond', 'complete', 'propose', 'start', 'execute', 'exec', 'run', 'insert', 'publish', 'batch', 'move', 'cancel', 'clear', 'submit', 'upsert', 'patch', 'put', 'invite', 'archive', 'enable', 'disable', 'authenticate', 'navigate', 'click', 'type', 'press', 'fill', 'select', 'drag', 'drop', 'close', 'install', 'register', 'assign', 'share', 'approve', 'reject'])	#3681	holds the word approve in the list of verbs that mark a connector tool as one that writes

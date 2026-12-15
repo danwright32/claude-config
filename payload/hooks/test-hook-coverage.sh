@@ -48,6 +48,23 @@ hook_name_pattern(){   # $1 = a hook basename -> an ERE matching it as a whole n
   printf '(^|[^A-Za-z0-9_-])%s([^A-Za-z0-9_-]|$)' "$esc"
 }
 
+# The hooks the ratchet reads, each as its path under the hooks folder, one a line: shell and Python
+# in the folder and in its lib/, less the suites and the runner. One reading, for the ratchet and
+# for the comparison with the repository's own list below, so the two cannot come to read different
+# hooks (L370).
+# hooks/lib/*.py is in the glob since claude-config#246. It was the one combination the glob
+# missed, so a lib Python file with no suite at all was reported as fully covered, which is the
+# exact failure the ratchet exists to prevent, and invisible because the guard passed (L96).
+hooks_in(){   # $1 = a hooks folder
+  local d="${1%/}" f b
+  for f in "$d"/*.sh "$d"/*.py "$d"/lib/*.sh "$d"/lib/*.py; do
+    [ -e "$f" ] || continue
+    b="${f##*/}"
+    case "$b" in test-*|run-all-tests.sh) continue ;; esac
+    printf '%s\n' "${f#"$d"/}"
+  done
+}
+
 uncovered_now() { # uncovered_now <hooks dir>  -> one basename per line, sorted
   local d="${1%/}" f b
   # The suites are collected FIRST, and only ones that exist are passed to grep. Handed a path
@@ -67,16 +84,50 @@ uncovered_now() { # uncovered_now <hooks dir>  -> one basename per line, sorted
   # No suites at all is not "everything is uncovered", it is a derivation that read nothing, and
   # the caller has to be able to tell those apart (L98).
   [ "${#suites[@]}" -gt 0 ] || return 3
-  # hooks/lib/*.py is in the list since claude-config#246. It was the one combination the glob
-  # missed, so a lib Python file with no suite at all was reported as fully covered, which is the
-  # exact failure the ratchet exists to prevent, and invisible because the guard passed (L96).
-  for f in "$d"/*.sh "$d"/*.py "$d"/lib/*.sh "$d"/lib/*.py; do
-    [ -e "$f" ] || continue
-    b="$(basename "$f")"
-    case "$b" in test-*|run-all-tests.sh) continue ;; esac
-    if ! grep -lE "$(hook_name_pattern "$b")" "${suites[@]}" >/dev/null 2>&1; then
-      printf '%s\n' "$b"
-    fi
+  # Which hooks: hooks_in, above.
+  local hooks=()
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    hooks+=("${f##*/}")
+  done <<HOOKS
+$(hooks_in "$d")
+HOOKS
+  [ "${#hooks[@]}" -gt 0 ] || return 0
+  # The suites are read ONCE, not once per hook: one grep per hook over every suite was most of this
+  # suite's time (claude-config#4519). Every run of name characters ([A-Za-z0-9_.-]) in the suites is
+  # listed, and a hook is named when it is one of those runs or a piece of one cut at dots, which is
+  # where hook_name_pattern's boundary falls inside a run: a `.` is no name character to it, and
+  # every other character in a run is. A hook whose own name holds any other character cannot be
+  # found that way, so it is asked by hook_name_pattern itself.
+  # The hook list goes to awk as a file: a process substitution inside a command substitution can
+  # cut the capture short on macOS bash 3.2. With no temp file every hook reads as unnamed, so the
+  # suite fails rather than passing on an empty list.
+  local named="" hooklist
+  if ! hooklist="$(mktemp "${TMPDIR:-/tmp}/hookcov-list.XXXXXXXX")"; then
+    echo "hook coverage: no temp file for the hook list, so every hook reads as unnamed" >&2
+  else
+  printf '%s\n' "${hooks[@]}" > "$hooklist"
+  named="$(LC_ALL=C grep -ahoE '[A-Za-z0-9_.-]+' "${suites[@]}" 2>/dev/null \
+    | awk 'FILENAME == ARGV[1] { want[$0] = 1; next }
+      ($0 in seen) { next }
+      { seen[$0] = 1; n = split($0, seg, ".")
+        for (i = 1; i <= n; i++) {
+          s = seg[i]; if (s in want) print s
+          for (j = i + 1; j <= n; j++) { s = s "." seg[j]; if (s in want) print s }
+        } }' "$hooklist" - | LC_ALL=C sort -u)"
+  rm -f "$hooklist"
+  fi
+  for b in "${hooks[@]}"; do
+    case "$b" in
+      *[!ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.-]*)
+        grep -lE "$(hook_name_pattern "$b")" "${suites[@]}" >/dev/null 2>&1 || printf '%s\n' "$b" ;;
+      *)
+        case "
+$named
+" in *"
+$b
+"*) ;; *) printf '%s\n' "$b" ;; esac ;;
+    esac
   done | sort -u
 }
 read_baseline() { grep -vE '^[[:space:]]*(#|$)' "$1" 2>/dev/null | sed 's/[[:space:]]*$//' | sort -u; }
@@ -137,6 +188,32 @@ $got" in *"
 covered-lib.py"*) check "#246 and a lib Python file a suite names is covered" "it was reported uncovered" ;;
   *) check "#246 and a lib Python file a suite names is covered" ok ;;
 esac
+
+# The suites are read once, as runs of name characters cut at dots (claude-config#4519), so the
+# places that reading could differ from hook_name_pattern are held here: a name inside a longer
+# dotted run, a name followed by a name character, and a name holding a character no run is made
+# of, which is asked by the pattern itself. The same tree is then asked hook by hook through
+# hook_name_pattern, and the two answers must be the same set.
+RUNS="$TMPROOT/runs"; mkdir -p "$RUNS/lib"
+for h in dotted.sh tail_ed.sh 'odd+named.sh' 'odd+lone.sh' 'two words.sh'; do printf '#!/usr/bin/env bash\n' > "$RUNS/$h"; done
+printf '#!/usr/bin/env bash\ncp "$DIR/old.dotted.sh.orig" x\nbash "$DIR/tail_ed.sh_x"\nbash "$DIR/odd+named.sh"\n' > "$RUNS/test-runs.sh"
+runs_got="$(uncovered_now "$RUNS")"
+runs_want="$(printf "odd+lone.sh\ntail_ed.sh\ntwo words.sh\n" | sort -u)"
+[ "$runs_got" = "$runs_want" ] \
+  && check "#4519 a name inside a dotted run is covered, one followed by a name character is not, and a name of other characters is asked by the pattern" ok \
+  || check "#4519 a name inside a dotted run is covered, one followed by a name character is not, and a name of other characters is asked by the pattern" "it answered: [$runs_got], wanted: [$runs_want]"
+uncovered_by_pattern(){ # uncovered_by_pattern <hooks dir>: hook_name_pattern asked of each hook in turn
+  local f b
+  for f in "$1"/*.sh; do
+    b="$(basename "$f")"
+    [[ "$b" == test-* ]] && continue
+    grep -lE "$(hook_name_pattern "$b")" "$1"/test-*.sh >/dev/null 2>&1 || printf '%s\n' "$b"
+  done | sort -u
+}
+runs_by_pattern="$(uncovered_by_pattern "$RUNS")"
+[ "$runs_got" = "$runs_by_pattern" ] \
+  && check "#4519 the one reading of the suites gives the set hook_name_pattern gives hook by hook" ok \
+  || check "#4519 the one reading of the suites gives the set hook_name_pattern gives hook by hook" "one reading: [$runs_got], hook by hook: [$runs_by_pattern]"
 
 # ---------------------------------------------------------------------------
 # The comparison itself, both directions, against a fixture before the real tree.
@@ -215,6 +292,37 @@ $(printf '%s\n' "$closed" | sed 's/^/    /')
   Remove them, so the number left keeps meaning something." ;;
   *) check "the baseline has been tightened as suites were written" ok ;;
 esac
+
+# The ratchet read every hook the repository holds. It reads the folder by a glob, and the count
+# above cannot tell one hook missing among hundreds, so in a checkout the repository is asked for
+# its own list, uncommitted files included, and each hook on it must be one the ratchet read.
+# Asking through lib/repo-files.sh is also what makes scanners-before-push.sh run this suite before
+# a push: that gate picks a suite by a line of its code listing the repository's files, so taking
+# this section out takes the suite out of the gate, and a hook with no suite is found by CI alone
+# (claude-config#5161, timed then at 5.5 to 7.1 seconds alone, 7 runs at load 10 to 18 on 2026-12-15).
+ROOT="$(bash "$DIR/lib/checkout-root.sh" "$DIR/.." 2>/dev/null || true)"
+if [ -z "$ROOT" ]; then
+  echo "test-hook-coverage: not in a checkout, so the hooks read were not compared with a repository's list"
+else
+  # Where this folder sits in the repository, cut from the two paths with their links resolved.
+  dir_real="$(cd "$DIR" && pwd -P)"; root_real="$(cd "$ROOT" && pwd -P)"
+  rel="${dir_real#"$root_real"/}"
+  if repo_list="$(bash "$DIR/lib/repo-files.sh" "$ROOT" "$rel/*.sh" "$rel/*.py" 2>&1)"; then
+    # Of what the repository lists, the hooks by the ratchet's own reading: in the folder or its
+    # lib/, never a suite or the runner. hooks_in, run over the folder, gives the other side.
+    listed="$(printf '%s\n' "$repo_list" | awk -v pre="$rel/" 'index($0, pre) == 1 { r = substr($0, length(pre) + 1); n = split(r, p, "/"); b = p[n]
+      if ((n == 1 || (n == 2 && p[1] == "lib")) && b !~ /^test-/ && b != "run-all-tests.sh") print r }' | LC_ALL=C sort -u)"
+    unread="$(LC_ALL=C comm -23 <(printf '%s\n' "$listed") <(hooks_in "$DIR" | LC_ALL=C sort -u) | grep -v '^$' || true)"
+    n_listed="$(printf '%s\n' "$listed" | grep -c . || true)"
+    [ "${n_listed:-0}" -ge 100 ] && check "the repository lists the hooks under $rel" ok \
+      || check "the repository lists the hooks under $rel" "it lists only ${n_listed:-no} hooks there, so the comparison with what the ratchet read would mean nothing"
+    [ -z "$unread" ] && check "the ratchet read every hook the repository lists under $rel" ok \
+      || check "the ratchet read every hook the repository lists under $rel" "it did not read these, so it cannot vouch for them:
+$(printf '%s\n' "$unread" | sed 's/^/    /')"
+  else
+    check "the ratchet read every hook the repository lists" "lib/repo-files.sh could not list $ROOT, so whether it did is not known: $repo_list"
+  fi
+fi
 
 # ---------------------------------------------------------------------------
 # How the hooks are REGISTERED, not only whether a suite names them (claude-config#400).
@@ -535,9 +643,20 @@ printf '#!/usr/bin/env bash\nprintf %s\n' "'{\"hookSpecificOutput\": {\"hookEven
 # way in the real tree, so a resolver stopping at the settings would call it unregistered (L96).
 printf '#!/usr/bin/env bash\npython3 "$HERE/helper.py"\n' > "$OUT/hooks/caller.sh"
 printf '#!/usr/bin/env python3\nprint({"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": "x"}})\n' > "$OUT/hooks/helper.py"
+# Two hops, named so the files are read in the opposite order to the calls: zcaller.sh runs mmid.sh,
+# which runs adeep.py, so the event reaches adeep.py only on a second pass over the pairs. And a
+# hook named only inside longer names (x-lone.py, lone.py_old, lone.pyc) is not reached by the hook
+# naming those.
+printf '#!/usr/bin/env bash\nbash "$HERE/mmid.sh"\n' > "$OUT/hooks/zcaller.sh"
+printf '#!/usr/bin/env bash\npython3 "$HERE/adeep.py"\n' > "$OUT/hooks/mmid.sh"
+printf '#!/usr/bin/env python3\nprint({"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": "x"}})\n' > "$OUT/hooks/adeep.py"
+printf '#!/usr/bin/env bash\npython3 "$HERE/x-lone.py"\ncp "$HERE/lone.py_old" "$HERE/lone.pyc"\n' > "$OUT/hooks/sfx.sh"
+printf '#!/usr/bin/env python3\nprint({"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": "x"}})\n' > "$OUT/hooks/lone.py"
 cat > "$OUT/settings.json" <<'JSON'
 {"hooks": {"PreToolUse": [
   {"matcher": "Bash", "hooks": [
+    {"type": "command", "command": "__CLAUDE_HOME__/hooks/zcaller.sh"},
+    {"type": "command", "command": "__CLAUDE_HOME__/hooks/sfx.sh"},
     {"type": "command", "command": "__CLAUDE_HOME__/hooks/nameless.sh"},
     {"type": "command", "command": "__CLAUDE_HOME__/hooks/stranger.sh"},
     {"type": "command", "command": "__CLAUDE_HOME__/hooks/misplaced.sh"},
@@ -583,6 +702,14 @@ esac
 case "$printed" in
   *helper.py*) check "#478 a hook reached through the hook the settings name is not called unregistered" "it answered: [$printed]" ;;
   *) check "#478 a hook reached through the hook the settings name is not called unregistered" ok ;;
+esac
+case "$printed" in
+  *adeep.py*) check "#4519 a hook reached through two hooks, read in the opposite order, is not called unregistered" "it answered: [$printed]" ;;
+  *) check "#4519 a hook reached through two hooks, read in the opposite order, is not called unregistered" ok ;;
+esac
+case "$printed" in
+  *"UNREGISTERED lone.py"*) check "#4519 a hook named only inside a longer name is not reached through it" ok ;;
+  *) check "#4519 a hook named only inside a longer name is not reached through it" "it answered: [$printed]" ;;
 esac
 [ "$printed_rc" -eq 1 ] \
   && check "#478 faults are answered with exit 1" ok \

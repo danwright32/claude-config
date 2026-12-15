@@ -32,6 +32,19 @@ describe('commands', () => {
     expect(commands('X=1 sudo -E env FOO=2 cat .env')).toEqual([['cat', '.env']])
     expect(commands('exec printenv')).toEqual([['printenv']])
   })
+  // The shell runs a command with NAME+=value in front of it, the value added to the name's
+  // (bash and zsh), so read as the command's name the word hid the command behind it (#4873).
+  test('a setting written NAME+=value in front of a command is a setting, and the command behind it is read', () => {
+    expect(commands('NOTE+=x gh pr merge 7')).toEqual([['gh', 'pr', 'merge', '7']])
+    expect(commands('NOTE+=x sudo -E env FOO+=2 cat .env')).toEqual([['cat', '.env']])
+    expect(commands('if true; then NOTE+="a b" git push; fi')).toEqual(commands('if true; then NOTE="a b" git push; fi'))
+    expect(commands('if true; then NOTE+="a b" git push; fi')).toContainEqual(['git', 'push'])
+    // It is kept among the command's settings as written, so a reader can tell it from NAME=value.
+    expect(pipeline('NOTE=a NOTE+=b rtk gh pr merge 7').map(c => ({ words: c.words, env: c.env }))).toEqual([{ words: ['gh', 'pr', 'merge', '7'], env: ['NOTE=a', 'NOTE+=b'] }])
+    // Still possible: a word that only looks like one is the command's own.
+    expect(commands('gh pr merge 7 --body NOTE+=x')).toEqual([['gh', 'pr', 'merge', '7', '--body', 'NOTE+=x']])
+    expect(commands('+=x gh pr merge 7')).toEqual([['+=x', 'gh', 'pr', 'merge', '7']])
+  })
   // #743: a command that only sets variables runs nothing, so no guard is given it; the write reader
   // asks for it, to read a variable the command set as its value.
   test('a command that only sets variables is no command, unless a reader asks for its assignments', () => {
@@ -416,11 +429,32 @@ describe('git', () => {
     expect(git(['git', '-C', '/repo', 'merge', 'y'], ['GIT_AUTHOR_NAME=x', 'TMPDIR=/t'])).toEqual({ sub: 'merge', args: ['y'], dir: '/repo' })
     expect(git(['git', '--namespace', 'ns', 'merge', 'y'])).toEqual({ sub: 'merge', args: ['y'], dir: undefined })
   })
+  test('the value of --config-env or --attr-source written as a word of its own is no subcommand (#4120)', () => {
+    const merge = { sub: 'merge', args: ['y'], dir: undefined }
+    expect(git(['git', '--config-env', 'x.y=Z', 'merge', 'y'])).toEqual(merge)
+    expect(git(['git', '--attr-source', 'HEAD', 'merge', 'y'])).toEqual(merge)
+    expect(git(['git', '--attr-source', 'HEAD', '--config-env', 'x.y=Z', 'rebase', 'y'])).toEqual({ sub: 'rebase', args: ['y'], dir: undefined })
+    expect(git(['git', '--config-env', 'x.y=Z', '-C', '/repo', '--config-env', 'core.fsmonitor=F', 'status'])).toEqual({ sub: 'status', args: [], dir: '/repo' })
+    // Written in one word each is read as it was.
+    expect(git(['git', '--config-env=x.y=Z', 'merge', 'y'])).toEqual(merge)
+    expect(git(['git', '--attr-source=HEAD', 'merge', 'y'])).toEqual(merge)
+    // With no value after it there is no subcommand, and after the subcommand the word is its own.
+    expect(git(['git', '--config-env'])).toEqual({ sub: undefined, args: [], dir: undefined })
+    expect(git(['git', 'merge', '--attr-source', 'y'])).toEqual({ sub: 'merge', args: ['--attr-source', 'y'], dir: undefined })
+  })
   test('the settings the command reader gives a git command carry the two variables to it (#3337)', () => {
     const read = (command: string) => pipeline(command).map(c => git(c.words, c.env))
     expect(read('GIT_DIR=/other/.git git merge y')).toEqual([{ sub: 'merge', args: ['y'], dir: undefined, gitDir: '/other/.git' }])
     expect(read('env GIT_WORK_TREE=/w/x git restore app.css')).toEqual([{ sub: 'restore', args: ['app.css'], dir: undefined, workTree: '/w/x' }])
     expect(read('GIT_DIR=/other/.git GIT_WORK_TREE=/w/x git cherry-pick abc')).toEqual([{ sub: 'cherry-pick', args: ['abc'], dir: undefined, gitDir: '/other/.git', workTree: '/w/x' }])
+  })
+  // The shell adds the value to what the name holds, which is nothing where the session sets none.
+  test('either variable written NAME+=value is read as that variable set to the value (#4873)', () => {
+    const read = (command: string) => pipeline(command).map(c => git(c.words, c.env))
+    expect(read('GIT_DIR+=/other/.git git merge y')).toEqual([{ sub: 'merge', args: ['y'], dir: undefined, gitDir: '/other/.git' }])
+    expect(git(['git', 'restore', 'app.css'], ['GIT_WORK_TREE+=/w/x'])).toEqual({ sub: 'restore', args: ['app.css'], dir: undefined, workTree: '/w/x' })
+    // A name that only starts the same names neither.
+    expect(git(['git', 'merge', 'y'], ['GIT_DIRS+=/other/.git', '+=/x'])).toEqual({ sub: 'merge', args: ['y'], dir: undefined })
   })
   // #3398: git reads each -C from the one before it. Measured with git 2.51.1 on macOS on
   // 2026-11-22, in throwaway repositories m/a, m/a/b, m/b and m/c, run from m, asking `rev-parse
@@ -1012,7 +1046,9 @@ describe('commands: runners, tests, traps and what cannot be read (#3021)', () =
     expect(unreads('\\$x a')).toEqual([undefined])
     expect(unreads('X=$(date) make')).toEqual([undefined, undefined])
     expect(unreads('arr[$i]=x')).toEqual([undefined])
-    expect(unreads('n+=$i')).toEqual([undefined])
+    // One that only adds to a variable is no command, as one that only sets it is none (#4873).
+    expect(unreads('n+=$i')).toEqual(unreads('n=$i'))
+    expect(unreads('n+=$i')).toEqual([])
   })
   test('a bare value before the name is unread where the shell splits it into words, as bash does', () => {
     expect(unreads(`bash -c '$PREFIX/bin/tool x'`)).toEqual([NAMED])
@@ -1367,6 +1403,291 @@ describe('commands: a loop over programs written out names each one (#3272)', ()
   })
 })
 
+// A shell in the body of a loop over words written out runs what each word makes of its own words:
+// the script it names (`bash $t`, `bash dir/$s`) or the text it is handed (`sh -c "$c"`). So it is
+// read once for each word, as if typed with it (#4329). A word in quotes is read too where it
+// reaches the shell whole in bash and zsh alike, which is inside double quotes: written bare, bash
+// cuts a value holding a space into words and zsh does not, so that stays as written. Everything
+// the loop's reading of a program asks of the line is asked here as well.
+describe('commands: a shell in a loop over words written out is read once for each word (#4329)', () => {
+  const NAMED = 'named by a value the shell expands, so what it runs cannot be read'
+  // The commands the loop's body gives, each as its words.
+  const body = (cmd: string) => pipeline(cmd).map(c => c.words.join(' ')).filter(w => !/^(?:for |cd |done$)/.test(w))
+  // Whether no shell of the line is still handed a value, and no command is named by one.
+  const followed = (cmd: string) => !pipeline(cmd).some(c => c.unread === NAMED || (/(?:^|\/)(?:ba|z)?sh$/.test(c.words[0] ?? '') && c.words.some(w => w.includes('$'))))
+  test('the script a shell runs, named by the loop variable, is read as each word in turn', () => {
+    const cmd = 'for t in tests/test-a.sh tests/test-b.sh; do bash $t; done'
+    expect(body(cmd)).toEqual(['bash tests/test-a.sh', 'bash tests/test-b.sh'])
+    expect(pipeline(cmd).map(c => c.script?.files)).toEqual([undefined, ['tests/test-a.sh'], ['tests/test-b.sh'], undefined])
+    // In double quotes, in braces, as part of a path, with words after it, piped, behind a runner.
+    expect(body('for t in tests/test-a.sh tests/test-b.sh; do bash "$t"; done')).toEqual(['bash tests/test-a.sh', 'bash tests/test-b.sh'])
+    expect(body('for t in a.sh b.sh; do bash "${t}" --fast; done')).toEqual(['bash a.sh --fast', 'bash b.sh --fast'])
+    expect(body('for s in test-a.sh test-b.sh; do bash payload/hooks/$s; done')).toEqual(['bash payload/hooks/test-a.sh', 'bash payload/hooks/test-b.sh'])
+    expect(body('cd /w/tree && for t in a.sh b.sh; do echo "== $t"; bash $t 2>&1 | tail -3; done')).toEqual(['echo == $t', 'bash a.sh 2>&1', 'bash b.sh 2>&1', 'tail -3'])
+    expect(body('for t in a.sh b.sh; do timeout 60 /bin/zsh $t; done')).toEqual(['/bin/zsh a.sh', '/bin/zsh b.sh'])
+    expect(body('for t in a.sh b.sh; do if bash "$t" > /dev/null 2>&1; then echo "ok $t"; fi; done')).toEqual(['bash a.sh > /dev/null 2>&1', 'bash b.sh > /dev/null 2>&1', 'echo ok $t', 'fi'])
+  })
+  test('each reading is the command as it reads typed with that word', () => {
+    expect(pipeline('for t in a.sh b.sh; do bash $t x 2>&1; done').slice(1, 3)).toEqual([...pipeline('bash a.sh x 2>&1'), ...pipeline('bash b.sh x 2>&1')])
+    expect(pipeline('for c in "make test" "npm test"; do sh -c "$c"; done').slice(1, 3)).toEqual([...pipeline('sh -c "make test"'), ...pipeline('sh -c "npm test"')])
+  })
+  test('the text a shell is handed, named by the loop variable in double quotes, is read as what each word runs', () => {
+    const cmd = `for c in "make test" "python3 -m pytest -q" 'npm test'; do sh -c "$c"; done`
+    expect(pipeline(cmd).filter(c => c.behind).map(c => [c.words.join(' '), c.behind, c.unread])).toEqual([
+      ['make test', ['sh'], undefined],
+      ['python3 -m pytest -q', ['sh'], undefined],
+      ['npm test', ['sh'], undefined],
+    ])
+    // A setting in front of the shell, and text holding more than the variable.
+    expect(body('for c in "make test" "npm test"; do PATH=/s/stubs:/usr/bin sh -c "$c"; done')).toEqual(['make test', 'npm test'])
+    expect(body('for t in a.sh b.sh; do bash -c "echo $t && bash $t"; done')).toEqual(['echo a.sh', 'bash a.sh', 'echo b.sh', 'bash b.sh'])
+    // Inside single quotes the shell of the line fills nothing in, so the text is as written.
+    expect(body(`for t in a.sh b.sh; do bash -c 'bash $t'; done`)).toEqual(['bash $t'])
+  })
+  test('a program and what it runs, each named by a loop, are read together', () => {
+    expect(body('for b in /bin/bash /bin/zsh; do $b -c "echo $b"; done')).toEqual(['echo /bin/bash', 'echo /bin/zsh'])
+    expect(body('for s in bash zsh; do for t in a.sh b.sh; do $s $t; done; done')).toEqual(['bash a.sh', 'bash b.sh', 'zsh a.sh', 'zsh b.sh'])
+    // A program that is no shell keeps the words after it as written, whoever names it.
+    expect(body('for p in cat; do for f in a.txt b.txt; do $p $f; done; done')).toEqual(['cat $f'])
+    expect(body('for f in a.txt b.py; do cat $f; python3 $f; done')).toEqual(['cat $f', 'python3 $f'])
+  })
+  test('a heredoc whose marker is quoted holds nothing the shell fills in, so the loop beside it is read', () => {
+    const cmd = "cat > /s/probe.sh <<'EOF'\nlocale\nEOF\nfor b in /bin/bash /opt/homebrew/bin/bash; do $b /s/probe.sh; done"
+    expect(body(cmd)).toEqual(['cat > /s/probe.sh <<EOF', '/bin/bash /s/probe.sh', '/opt/homebrew/bin/bash /s/probe.sh'])
+    expect(followed("for t in a.sh b.sh; do bash $t <<'EOF'\nyes\nEOF\ndone")).toBe(true)
+    // One whose marker is bare may hold anything the shell fills in, and one that sets the variable does.
+    expect(followed('cat > /s/probe.sh <<EOF\nlocale\nEOF\nfor b in /bin/bash /opt/homebrew/bin/bash; do $b /s/probe.sh; done')).toBe(false)
+    expect(followed("for t in a.sh b.sh; do read t <<'EOF'\nx.sh\nEOF\nbash $t; done")).toBe(false)
+  })
+  test('a word made of more readings than a word is given stays as written', () => {
+    const eight = '1 2 3 4 5 6 7 8'
+    expect(body(`for a in ${eight}; do for b in ${eight}; do bash $a/$b.sh; done; done`).length).toBe(64)
+    expect(body(`for a in ${eight} 9; do for b in ${eight}; do bash $a/$b.sh; done; done`)).toEqual(['bash $a/$b.sh'])
+    // Counted before any reading is made: seven loops of ten words would make ten million.
+    const loops = [...'abcdefg'].map(v => `for ${v} in 0 1 2 3 4 5 6 7 8 9; do `).join('')
+    expect(body(`${loops}bash $a/$b/$c/$d/$e/$f/$g.sh; ${'done; '.repeat(6)}done`)).toEqual(['bash $a/$b/$c/$d/$e/$f/$g.sh'])
+  })
+  test('a value bash and zsh hand on differently, or one the line does not write out, stays as written', () => {
+    expect(followed('for t in a.sh b.sh; do bash $t; done')).toBe(true)
+    expect(followed('for c in "make test" "npm test"; do sh -c "$c"; done')).toBe(true)
+    const asWritten = [
+      // A value holding a space written bare, where the shell runs it or anywhere else in the line.
+      'for c in "make test" "npm test"; do sh -c $c; done',
+      'for c in "make test" "npm test"; do echo $c; sh -c "$c"; done',
+      // A value in quotes as the program itself.
+      `for sh in "/bin/bash" '/bin/zsh'; do $sh run.sh; done`,
+      `for sh in "/bin/bash"; do "$sh" run.sh; done`,
+      // A value in quotes the shell fills in, or holding more than plain text.
+      'for c in "make $T"; do sh -c "$c"; done',
+      'for c in "make `x`"; do sh -c "$c"; done',
+      'for c in "make \\"x\\""; do sh -c "$c"; done',
+      'for c in "make *.o"; do sh -c "$c"; done',
+      `for c in 'a;b'; do sh -c "$c"; done`,
+      `for c in '-n x'; do sh -c "$c"; done`,
+      `for c in $'make\\ttest'; do sh -c "$c"; done`,
+      `for c in "make"' test'; do sh -c "$c"; done`,
+      // A list the shell fills in: a substitution, a pattern, its arguments, a tilde.
+      'for t in $(ls tests); do bash $t; done',
+      'for t in $(cat list.txt); do bash $t; done',
+      'for t in tests/test-*.sh; do bash $t; done',
+      'for t in "$@"; do bash "$t"; done',
+      'for t in ~/a.sh; do bash $t; done',
+      // No loop, a plain setting, a loop that reads its values, the variable outside its loop's body.
+      'bash $t',
+      't=tests/test-a.sh; bash $t',
+      'while read t; do bash $t; done < list.txt',
+      'for t in a.sh b.sh; do :; done; bash $t',
+      // Set again in the body.
+      'for t in a.sh b.sh; do read t < list.txt; bash $t; done',
+      'for t in a.sh b.sh; do t=$OTHER; bash $t; done',
+      // More than the variable where it stands.
+      'for t in a.sh b.sh; do bash ${t}x; done',
+      'for t in a.sh b.sh; do bash $t:h; done',
+      'for t in a.sh b.sh; do bash ${t:-x.sh}; done',
+      'for t in a.sh b.sh; do bash $t$u; done',
+      // Any other value the shell fills in on the line, text run as commands, IFS.
+      'for t in a.sh b.sh; do bash $t; echo "rc=$?"; done',
+      'for t in a.sh b.sh; do eval "$X"; bash $t; done',
+      'IFS=.; for t in a.sh b.sh; do bash $t; done',
+      // A value in quotes holding a loop's name as a word of its own.
+      'for c in "x t"; do for t in a.sh; do echo "$c"; bash $t; done; done',
+    ]
+    expect(asWritten.filter(followed)).toEqual([])
+  })
+  test('text the shell of the line may run, behind a word that only runs what follows it, leaves the loop as written', () => {
+    // Controls: the same line where that word runs a program.
+    expect(followed('for t in a.sh; do nocorrect ls; bash $t; done')).toBe(true)
+    expect(followed('for t in a.sh; do noglob ls; - ls; bash $t; done')).toBe(true)
+    expect(followed('for b in /bin/bash; do noglob ls; $b x.sh; done')).toBe(true)
+    const text = `'eval "$Y"'`
+    const asWritten = [
+      // zsh's words that run the builtin after them, alone and one behind another.
+      `for t in a.sh; do noglob eval ${text}; bash $t; done`,
+      `for t in a.sh; do nocorrect eval ${text}; bash $t; done`,
+      `for t in a.sh; do - eval ${text}; bash $t; done`,
+      `for t in a.sh; do builtin eval ${text}; bash $t; done`,
+      `for t in a.sh; do command eval ${text}; bash $t; done`,
+      `for t in a.sh; do noglob builtin eval ${text}; bash $t; done`,
+      `for t in a.sh; do - noglob eval ${text}; bash $t; done`,
+      `for t in a.sh; do nocorrect command -p eval ${text}; bash $t; done`,
+      // emulate runs the text after its -c in this shell.
+      `for t in a.sh; do emulate sh -c ${text}; bash $t; done`,
+      `for t in a.sh; do emulate -L sh -c ${text}; bash $t; done`,
+      `for t in a.sh; do noglob emulate sh -c ${text}; bash $t; done`,
+      // zsh's short forms, which run a command with no word of the shell's grammar before it.
+      `for t in a.sh; do repeat 2 eval ${text}; bash $t; done`,
+      `for t in a.sh; do if [[ -n x ]] eval ${text}; bash $t; done`,
+      // A file run as commands of this shell, and the other builtins that keep text to run.
+      'for t in a.sh; do source ./env.sh; bash $t; done',
+      'for t in a.sh; do . ./env.sh; bash $t; done',
+      'for t in a.sh; do noglob source ./env.sh; bash $t; done',
+      'for t in a.sh; do nocorrect . ./env.sh; bash $t; done',
+      'for t in a.sh; do noglob . ./env.sh; bash $t; done',
+      'for t in a.sh; do - . ./env.sh; bash $t; done',
+      'for t in a.sh; do nocorrect command -p . ./env.sh; bash $t; done',
+      'for t in a.sh; do nocorrect X=1 . ./env.sh; bash $t; done',
+      'for run in repeat; do for b in /bin/bash; do $run 2 . ./env.sh; $b x.sh; done; done',
+      'for t in a.sh; do repeat 2 . ./env.sh; bash $t; done',
+      'for t in a.sh; do if [[ -n x ]] . ./env.sh; bash $t; done',
+      'for t in a.sh; do while [[ -n x ]] { . ./env.sh }; bash $t; done',
+      // The word that runs the text, wherever in its command the reader finds it.
+      `for t in a.sh; do nocorrect exec -a n eval ${text}; bash $t; done`,
+      `for t in a.sh; do coproc eval ${text}; bash $t; done`,
+      `for t in a.sh; do noglob trap 'x=1' DEBUG; bash $t; done`,
+      `for t in a.sh; do noglob alias ls='x=1'; bash $t; done`,
+      // A sum behind such a word.
+      'for t in a.sh; do noglob let x=1; bash $t; done',
+      'for t in a.sh; do nocorrect typeset -i n=x; bash $t; done',
+      // Text run inside a function the body calls.
+      `for t in a.sh; do f() { eval ${text}; }; f; bash $t; done`,
+      `f() { noglob eval ${text}; }; for t in a.sh; do f; bash $t; done`,
+      // The same where the loop names the program, and where a loop names the word itself.
+      `for b in /bin/bash; do noglob eval ${text}; $b x.sh; done`,
+      `for b in /bin/bash; do emulate sh -c ${text}; $b x.sh; done`,
+      'for run in noglob; do for b in /bin/bash; do $run . ./env.sh; $b x.sh; done; done',
+      `for run in emulate; do for b in /bin/bash; do $run sh -c ${text}; $b x.sh; done; done`,
+    ]
+    expect(asWritten.filter(followed)).toEqual([])
+  })
+  test('a loop whose name a shell may keep for itself fills in no word of a shell', () => {
+    // Controls: one letter, or capitals and small letters mixed, is no name a shell keeps.
+    expect(followed('for t in tests/a.sh tests/b.sh; do bash $t; done')).toBe(true)
+    expect(followed('for mySuite in tests/a.sh tests/b.sh; do bash $mySuite; done')).toBe(true)
+    const asWritten = [
+      // The shell finds every program through PATH, which zsh ties to path.
+      'for PATH in /tmp/d; do bash $PATH; done',
+      'for path in tests/a.sh tests/b.sh; do bash $path; done',
+      // A builtin sets these with no word naming them.
+      'for REPLY in a.sh b.sh; do read < list.txt; bash $REPLY; done',
+      'for MAPFILE in a.sh b.sh; do mapfile < list.txt; bash $MAPFILE; done',
+      'for reply in a.sh b.sh; do bash $reply; done',
+      'for _ in a.sh b.sh; do bash "$_"; done',
+      // Any other name of that form, whether a shell keeps it today or not.
+      'for suite in a.sh b.sh; do bash $suite; done',
+      'for c2 in "make test" "npm test"; do sh -c "$c2"; done',
+    ]
+    expect(asWritten.filter(followed)).toEqual([])
+    // The program such a loop names is read as before, with the words after it as written.
+    expect(body('for sh in bash zsh; do $sh run.sh; done')).toEqual(['bash run.sh', 'zsh run.sh'])
+    expect(body('for sh in /bin/bash; do $sh -c "echo $sh"; done')).toEqual(['echo $sh'])
+    // A shell inside a loop of such a name keeps its words as written too, whatever names them.
+    expect(body('for sh in bash zsh; do for t in a.sh b.sh; do $sh $t; done; done')).toEqual(['bash $t', 'zsh $t'])
+    expect(followed('for path in /s/dir; do for t in a.sh b.sh; do bash $t; done; done')).toBe(false)
+    expect(followed('for path; do for t in a.sh b.sh; do bash $t; done; done')).toBe(false)
+  })
+  test('a word that runs a file as commands of this shell counts wherever a command may begin', () => {
+    // Controls: a `.` that ends its command names a folder, since the builtin takes a file after it.
+    expect(followed('for t in a.sh; do ls .; bash $t; done')).toBe(true)
+    expect(followed('for t in a.sh; do git add . && bash $t; done')).toBe(true)
+    expect(followed('for b in /bin/bash; do ls .; $b x.sh; done')).toBe(true)
+    // Controls: a path whose last part is such a word, since a builtin is never reached through one.
+    expect(followed('for t in a.sh; do ls /usr/local docs/source src/eval; bash $t; done')).toBe(true)
+    expect(followed('for t in a.sh; do cp -r src/. /s/copy; bash $t; done')).toBe(true)
+    expect(followed('for b in /bin/bash; do cat lib/alias a/let; $b x.sh; done')).toBe(true)
+    const asWritten = [
+      // zsh takes a command straight after the brace that closes a list.
+      'for t in a.sh; do if { true } . ./env.sh; bash $t; done',
+      'for b in /bin/bash; do if { true } . ./env.sh; $b x.sh; done',
+      'for t in a.sh; do while { false } . ./env.sh; bash $t; done',
+      'for t in a.sh; do if { true } builtin . ./env.sh; bash $t; done',
+      'for t in a.sh; do if { true } typeset -i n=u; bash $t; done',
+      'for t in a.sh; do { true } always { . ./env.sh }; bash $t; done',
+      // After each other word or mark a shell lets a command follow.
+      'for t in a.sh; do case x in (x) . ./env.sh;; esac; bash $t; done',
+      'for t in a.sh; do case x in (x) true;& (y) . ./env.sh;| (z) let n=1;; esac; bash $t; done',
+      'for t in a.sh; do for u (x) . ./env.sh; bash $t; done',
+      'for t in a.sh; do X=1 . ./env.sh; bash $t; done',
+      'for t in a.sh; do ! . ./env.sh; bash $t; done',
+      'for t in a.sh; do time . ./env.sh; bash $t; done',
+      'for t in a.sh; do coproc . ./env.sh; bash $t; done',
+      'for t in a.sh; do if true; then . ./env.sh; else . ./other.sh; fi; bash $t; done',
+      'for t in a.sh; do true && . ./env.sh; bash $t; done',
+      'for t in a.sh; do\n. ./env.sh\nbash $t; done',
+      'for t in a.sh; do nocorrect time X=1 . ./env.sh; bash $t; done',
+      'for t in a.sh; do foreach u (x) . ./env.sh; end; bash $t; done',
+      // A sum wherever its word stands.
+      'for t in a.sh; do if { true } let n=1; bash $t; done',
+      'for t in a.sh; do repeat 2 integer n=u; bash $t; done',
+      // A `.` with a word after it, whatever stands before it.
+      'for t in a.sh; do find . -name x; bash $t; done',
+    ]
+    expect(asWritten.filter(followed)).toEqual([])
+  })
+  test('text of several words that names the loop variable leaves the loop as written', () => {
+    // Control: such text naming another variable.
+    expect(followed(`for t in a.sh; do echo 'read u < list.txt'; bash $t; done`)).toBe(true)
+    // Control: the name ending a path or an option in such text is no variable's name.
+    expect(followed(`for sh in /bin/bash /bin/zsh; do $sh -c 'lib/run.sh 12 --squash'; done`)).toBe(true)
+    const asWritten = [
+      // A builtin may keep the text and run it as commands of this shell.
+      `for t in a.sh; do zstyle -e :x y 'read t < list.txt'; zstyle -s :x y out; bash $t; done`,
+      `zstyle -e :x y 'read t < list.txt'; for t in a.sh; do zstyle -t :x y; bash $t; done`,
+      `for t in a.sh; do mapfile -c 1 -C 'printf -v t %.0s%s' arr < list.txt; bash $t; done`,
+      `for t in a.sh; do mapfile -c 1 -C 'read -r t <<<' arr < list.txt; bash $t; done`,
+      `for b in /bin/bash; do zstyle -e :x y 'read b < list.txt'; zstyle -s :x y out; $b x.sh; done`,
+      `for t in a.sh; do echo 'now t is set'; bash $t; done`,
+      // The name attached to an option, and the name beside quotes the shell takes out.
+      `for t in a.sh; do zstyle -e :x y 'printf -vt x'; zstyle -s :x y out; bash $t; done`,
+      `for b in /bin/bash; do zstyle -e :x y 'read $u""b < list.txt'; zstyle -s :x y out; $b x.sh; done`,
+    ]
+    expect(asWritten.filter(followed)).toEqual([])
+  })
+  test('text a builtin may keep and run later fills in no word of a shell', () => {
+    // Controls: plain text, and text the shell does not fill in handed to a program read by its kind.
+    expect(followed(`for t in a.sh; do echo 'all of it ran'; bash $t; done`)).toBe(true)
+    expect(followed(`for t in a.sh; do bash $t 2>&1 | awk '{print $1}'; done`)).toBe(true)
+    expect(followed(`for t in a.sh; do bash -c 'echo $HOME'; bash $t; done`)).toBe(true)
+    const tail = 'zstyle -s :x y out; bash $t; done'
+    const asWritten = [
+      // A word that runs text or works out a sum, inside text of several words.
+      `for t in a.sh; do zstyle -e :x y '. ./env.sh'; ${tail}`,
+      `for t in a.sh; do zstyle -e :x y 'source ./env.sh'; ${tail}`,
+      `for t in a.sh; do zstyle -e :x y 'if { true } . ./env.sh'; ${tail}`,
+      `for t in a.sh; do zstyle -e :x y 'eval "x"'; ${tail}`,
+      `for t in a.sh; do zstyle -e :x y 'typeset -i n=u'; ${tail}`,
+      `for t in a.sh; do zstyle -e :x y 'u=1;let n=u'; ${tail}`,
+      `for t in a.sh; do zstyle -e :x y '{. ./env.sh}'; ${tail}`,
+      `for t in a.sh; do zstyle -e :x y 'source<&0 ./env.sh'; ${tail}`,
+      // The same typed with quotes or a backslash the shell takes out when the text is run.
+      `for t in a.sh; do zstyle -e :x y "'.' ./env.sh"; ${tail}`,
+      `for t in a.sh; do zstyle -e :x y "s''ource ./env.sh"; ${tail}`,
+      `for t in a.sh; do zstyle -e :x y 's\\ource ./env.sh'; ${tail}`,
+      // Text the shell fills in only when it is run, handed to a program not read by its kind.
+      `for t in a.sh; do zstyle -e :x y 's\${u}ource ./env.sh'; ${tail}`,
+      `for t in a.sh; do zstyle -e :x y '$=u'; ${tail}`,
+      `u='. ./env.sh'; for t in a.sh; do zstyle -e :x y '$=u'; ${tail}`,
+      `for t in a.sh; do zstyle -e :x y 'read\${IFS}t'; ${tail}`,
+      "for t in a.sh; do zstyle -e :x y '`cat cmd.txt`'; " + tail,
+      `for t in a.sh; do bash $t 2>&1 | grep -E 'ok$'; done`,
+      // A word of the loop's own list.
+      'for c in "make test" "source env.sh"; do sh -c "$c"; done',
+    ]
+    expect(asWritten.filter(followed)).toEqual([])
+    // The program a loop names is read as before beside such text.
+    expect(body(`for b in /bin/bash; do zstyle -e :x y '. ./env.sh'; $b x.sh; done`)).toContain('/bin/bash x.sh')
+  })
+})
+
 // #3398 (Dan, 2026-11-22: "Follow the variable first"): a folder the call names with a variable it
 // sets itself just before. Counted on both Macs, a watched git command whose folder the collision
 // guard could not tell was nearly always this one form (12 of 13 past commands on one, 11 of 12 on
@@ -1571,6 +1892,36 @@ describe('pipeline: a variable the call itself sets, read as its value (#3398)',
       'W=/other; if true; then git -C "$W" checkout main; fi',
     ]
     expect(still.filter(cmd => folder(cmd) !== '/other')).toEqual([])
+  })
+
+  test('a word that is no command, though it reads like one that runs text or works out a sum, leaves the variable followed', () => {
+    followedAsWritten()
+    // Whether any command of the line has a word read as the folder the line sets.
+    const follows = (cmd: string) => pipeline(cmd, { follow: true }).some(c => c.followed?.includes('/r/x'))
+    const followed = [
+      // A path whose last part is such a word: a builtin is never reached through a path.
+      'W=/r/x; git -C "$W" status; ls /usr/local',
+      'W=/r/x; git -C "$W" checkout -b b; ls docs/source',
+      'W=/r/x; git -C "$W" log -- src/eval',
+      'W=/r/x; git -C "$W" checkout main -- lib/alias',
+      'W=/r/x; git -C "$W" commit -m "keep a/let"',
+      'W=/r/x; git -C "$W" status; brew --prefix /opt/homebrew/opt/declare',
+      'W=/r/x; cp -r src/. "$W"',
+      'W=/r/x; git -C "$W" status; cat ./. x',
+      // Such a word handed to a program, and a `.` that names the folder a program works in.
+      `W=/r/x; cd "$W" && find . -name '*.ts'`,
+      'W=/r/x; git -C "$W" log --oneline; find . -name x',
+      'W=/r/x; git -C "$W" checkout main; grep -rn local .',
+      `W=/r/x; git -C "$W" diff -- . ':!y'`,
+      'W=/r/x; git -C "$W" grep -n let',
+      'W=/r/x; git -C "$W" log --grep declare',
+      'W=/r/x; rg -n typeset "$W"',
+      'W=/r/x; rsync -a . "$W"',
+    ]
+    expect(followed.filter(cmd => !follows(cmd))).toEqual([])
+    // The controls: the same words where a command begins with one.
+    const not = ['W=/r/x; local W; git -C "$W" status', 'W=/r/x; source docs/env.sh; git -C "$W" status', 'W=/r/x; . ./env.sh; git -C "$W" status', 'W=/r/x; let n=1; git -C "$W" status', 'W=/r/x; builtin eval "$x"; git -C "$W" status']
+    expect(not.filter(follows)).toEqual([])
   })
 
   test('a name a shell may keep for itself is not followed: all capitals or all small letters, two or more', () => {
@@ -1840,7 +2191,10 @@ describe("$'...' and a script not read to its end (#3491)", () => {
     // reader reads each # as a comment, so it cannot say the << stands in text.
     expect(marked(`p3 \${x:- # it's}\np1 '\ncat <<NEVER\n${NEXT} # '`)).toEqual([['p1', HEREDOC]])
     expect(marked(`p3 $[ 1 # it's ]\np1 '\ncat <<NEVER\n${NEXT} # '`)).toEqual([['p1', HEREDOC]])
-    expect(marked(`(( 1 +\n # it's\n 2 ))\np1 '\ncat <<NEVER\n${NEXT} # '`)).toEqual([['p1', HEREDOC]])
+    // Since #3496 the third says so as well: a # and then a quote inside `(( ))` is read by zsh as
+    // a comment and by bash as a quote, so every command from the `((` on is marked for that, and
+    // the one fed the heredoc keeps the mark it had.
+    expect(marked(`(( 1 +\n # it's\n 2 ))\np1 '\ncat <<NEVER\n${NEXT} # '`)).toEqual([['(', SHELLS], ['(', SHELLS], ['1', SHELLS], ['2', SHELLS], [')', SHELLS], [')', SHELLS], ['p1', HEREDOC]])
     // After a heredoc the line reader closed inside quoted text, taking out a line that holds a quote
     // and a command both shells run: where the second << stands in the whole text is not known.
     expect(marked(`p1 '\nx << n\ny' ; p3 '\nn\n      cat <<NEVER\n${NEXT} # '`)).toEqual([['p1', HEREDOC]])
@@ -1890,8 +2244,9 @@ describe("$'...' and a script not read to its end (#3491)", () => {
       // Outside quotes both shells join the $ and the ' into a $'...' string that ends at its third
       // apostrophe, so the `((` stands outside quotes: zsh ran the last line and bash nothing.
       [`p1 $${BS}\n'a${BS}'b' ; (( 1 + 'a ))\n${NEXT} # b'`, [SHELLS]],
-      // A < either side of the pair: bash opened a heredoc and zsh ran nothing.
-      [`cat <${BS}\n<EOF\nit's\nEOF\n(( 1 + 'a ))\n${NEXT} # b'`, [undefined, SHELLS]],
+      // A < either side of the pair: bash opened a heredoc and zsh ran nothing. Since #3496 the
+      // command holding the pair says so itself, where it had no mark.
+      [`cat <${BS}\n<EOF\nit's\nEOF\n(( 1 + 'a ))\n${NEXT} # b'`, ['holding a backslash and a new line inside what bash joins into one mark and zsh does not, so what the shell runs there cannot be read', SHELLS]],
     ]
     for (const [cmd, marks] of kept) expect(marksIn(cmd)).toEqual({ cmd, marks })
     // The same for a << that never ends: after the joined $'...' string both shells opened the
@@ -2276,5 +2631,221 @@ describe('a heredoc the shells do not end where the reader ends it (#3592)', () 
       `cat <<E | sort ${BS}\n  -u\nbody\nE\ngit status`,
     ]
     expect(quiet.filter(cmd => pipeline(cmd).some(c => c.unread !== undefined))).toEqual([])
+  })
+})
+
+// #3496: commands a shell runs that the reader did not give, or gave with the wrong program, each
+// with no mark. Every text here was run on 2026-11-25 on the personal MacBook in bash 3.2.57 and
+// zsh 5.9, once each as a -c text, with stand in programs that only log their own words (p1 to
+// p5), in an empty folder: what each shell ran is in the comment above its test. Where the reader
+// can read the shape as the only shell that runs it does, it does. Where the two shells part, or
+// the reader cannot follow, the command keeps its words and is marked unread with a reason of its
+// own that joins READ_STOPPED, the direction every guard reads as hold or ask.
+describe('the commands the reader missed (#3496)', () => {
+  const BS = '\\'
+  const VT = String.fromCharCode(11)
+  const CR = String.fromCharCode(13)
+  const ZSH = 'holding a pattern whose qualifier zsh may run as code, so what the shell runs there cannot be read'
+  const WORD = 'holding a word bash and zsh do not hand on alike, so what it names cannot be read'
+  const JOINED = 'holding a backslash and a new line inside what bash joins into one mark and zsh does not, so what the shell runs there cannot be read'
+  const INPUTS = 'given more than one input, which zsh feeds it one after another and bash only the last of, so what it reads cannot be read'
+  const UNPLACED = 'beside a heredoc that no word of a command opens as read, so what is fed its body cannot be read'
+  const SOURCE = 'run as text by source from its standard input, which cannot be read, so what it runs cannot be read'
+  const SHELLS = 'read past a quote bash and zsh do not read alike, so what the shell runs from that quote on cannot be read'
+  const marks = (cmd: string) => pipeline(cmd).map(c => [c.words, c.unread])
+  const programs = (cmd: string) => pipeline(cmd).map(c => c.words[0])
+
+  test('every new reason is one the reader gives beside the words, never in their place', () => {
+    for (const why of [ZSH, WORD, JOINED, INPUTS, UNPLACED, SOURCE]) expect(READ_STOPPED.has(why)).toBe(true)
+  })
+
+  // zsh ran p2 once for each of the three files the pattern matched, then p1. bash refused the line.
+  test('a pattern whose qualifier zsh runs as code marks its command', () => {
+    expect(marks(`p1 /usr/bin/tru*(e:'p2 q':)`)).toEqual([[['p1', '/usr/bin/tru*(e:p2 q:)'], ZSH]])
+    expect(marks(`p1 *(+p2)`)).toEqual([[['p1', '*(+p2)'], ZSH]])
+    expect(marks(`p1 *(e{'p2 q'}) ; p3`)).toEqual([[['p1', '*(e{p2 q})'], ZSH], [['p3'], undefined]])
+  })
+  // zsh ran p1 with the one newest file and nothing else: a qualifier that sorts runs no code.
+  test('the controls: a qualifier that only sorts or picks, an array, and a function mark nothing', () => {
+    const quiet = [`p1 /usr/bin/tru*(om[1])`, `p1 *(.N)`, `x=(one +two) ; p1 a`, `x+=(e)`, `f() { p1 a; }`, `p1 "*(e:p2:)"`, `[[ $x == *(e) ]] && p1`, `p1 a(e)b`]
+    expect(quiet.filter(cmd => pipeline(cmd).some(c => c.unread !== undefined))).toEqual([])
+  })
+
+  // zsh ran p2 with b, then p1 with a, a file's name and c. bash refused the line.
+  test('zsh =( ) where a word begins: the commands inside are read, beside the words as they were', () => {
+    const cmds = pipeline(`p1 a =(p2 b) c`)
+    // The command it stands in keeps the words the reader always gave it, so a guard that read a
+    // file's name from one of them still does: the commands inside are added and nothing is taken.
+    expect(cmds.map(c => c.words)).toEqual([['p2', 'b'], ['p1', 'a', '=(p2', 'b)', 'c']])
+    expect(cmds[0]?.substitution).toBe(true)
+    expect(marks(`=(p2) a`)).toEqual([[['p2'], undefined], [['=(p2)', 'a'], undefined]])
+    expect(commands(`p1 =(p2; p3 x) c`)).toEqual([['p2'], ['p3', 'x'], ['p1', '=(p2'], ['p3', 'x)', 'c']])
+    // An array is still set, and inside double quotes it is text.
+    expect(commands(`x=(a) ; p1 "=(p2)"`)).toEqual([['p1', '=(p2)']])
+  })
+
+  // Two zsh shapes the first commit of #3496 read as zsh does, put back as they were, because that
+  // reading could give a guard less (measured 2026-11-25, bash 3.2.57 and zsh 5.9, once each).
+  // `{ p1 a } always { p2 b; }`: zsh ran p1 with a and then p2 with b, and bash ran p1 with the
+  // words a, }, always, {, p2 and b. Read as zsh does, the words bash hands p1 were gone, so
+  // `{ rm a } always { FILE; }` no longer removed FILE to the write reader. The reading is main's
+  // again until Dan chooses between a mark and both readings side by side.
+  test('zsh always on one line is left as it was read: bash hands the first command every word', () => {
+    expect(commands(`{ p1 a } always { p2 b; }`)).toEqual([['p1', 'a', '}', 'always', '{', 'p2', 'b'], ['}']])
+    expect(commands(`p1 a } always b`)).toEqual([['p1', 'a', '}', 'always', 'b']])
+    expect(marks(`{ p1 } always { p2 }`)).toEqual([[['p1', '}', 'always', '{', 'p2', '}'], undefined]])
+  })
+  // `noglob p1 a`, `nocorrect p1 a` and `repeat 2 p1 a`: zsh ran p1 with a (twice for repeat), and
+  // bash found no command of that name. Looked past, `noglob cat FILE` stopped being a program
+  // the mods do not know handed FILE, which several guards ask about, and became a plain read:
+  // right for both shells, and still a verdict that moves from ask to pass. Left as it was.
+  test('zsh words that only run the command after them are left as the program they were read as', () => {
+    expect(commands(`noglob p1 a`)).toEqual([['noglob', 'p1', 'a']])
+    expect(commands(`nocorrect p1 a`)).toEqual([['nocorrect', 'p1', 'a']])
+    expect(commands(`p4\n- p1 a`)).toEqual([['p4'], ['-', 'p1', 'a']])
+    expect(commands(`repeat 2 p1 a`)).toEqual([['repeat', '2', 'p1', 'a']])
+    expect(pipeline(`noglob rm x`)[0]?.behind).toBe(undefined)
+  })
+
+  // Both shells ran p2 and then p3 with the word a, the character and #x.
+  test('a # after a character only JavaScript calls a space starts no comment', () => {
+    expect(programs(`p3 a${VT}#x $(p2)`)).toEqual(['p2', 'p3'])
+    expect(programs(`p3 a${CR}#x $(p2)`)).toEqual(['p2', 'p3'])
+    // Both shells fed p3 the body and ran p2 and p1. The reader read the body's lines as commands,
+    // where the apostrophe opened a quote that took p2 and p1 for its text. The heredoc opens now,
+    // so p2 and p1 are given, and its lines are still read as commands beside it, as they were.
+    const cmds = pipeline(`p3 a${VT}#x <<EOF\nit's\nEOF\np2 ; p1 'y' # z'`)
+    expect(cmds.map(c => c.words)).toEqual([['its\nEOF'], ['p3', `a${VT}#x`, '<<EOF'], ['p2'], ['p1', 'y']])
+    expect(cmds[1]?.heredocs?.[0]?.body).toBe("it's")
+    expect(commands(`p3 a${VT}#x <<EOF\nit's\nEOF\np2 ; p1 'y' # z'`.replace(VT, CR)).slice(2)).toEqual([['p2'], ['p1', 'y']])
+  })
+  // Both shells ran p2 with `a #b` and printed the body, then ran p4.
+  test('a # after an escaped blank starts no comment, so the heredoc after it opens', () => {
+    // The heredoc's lines were read as commands before, and still are, beside the heredoc.
+    const cmds = pipeline(`p2 a${BS} #b ; cat <<EOF\np3 x\nEOF\np4 y`)
+    expect(cmds.map(c => c.words)).toEqual([['p2', 'a #b'], ['p3', 'x'], ['EOF'], ['cat', '<<EOF'], ['p4', 'y']])
+    expect(cmds[3]?.heredocs?.[0]?.body).toBe('p3 x')
+    // A heredoc after a real comment sign opens none, and one that always opened is read as it was.
+    expect(commands(`p2 a #b ; cat <<EOF\np3 x\nEOF\np4 y`)).toEqual([['p2', 'a'], ['p3', 'x'], ['EOF'], ['p4', 'y']])
+    expect(commands(`p2 a ; cat <<EOF\np3 x\nEOF\np4 y`)).toEqual([['p2', 'a'], ['cat', '<<EOF'], ['p4', 'y']])
+    // Both shells ran p3 inside the substitution: the ; is escaped, so the # is in the word.
+    expect(programs(`p2 a${BS};#b $(p3 x)`)).toEqual(['p3', 'p2'])
+    // A joined line: after a blank the # is a comment (both ran p2 and p4 alone), after a letter
+    // it is part of the word (both ran p3, p2 and p4).
+    expect(programs(`p2 a ${BS}\n#b $(p3 x)\np4`)).toEqual(['p2', 'p4'])
+    expect(programs(`p2 a${BS}\n#b $(p3 x)\np4`)).toEqual(['p3', 'p2', 'p4'])
+    // An ordinary comment is one still.
+    expect(commands(`p1 a # b $(p3 x)\np4 ;# c $(p3)`)).toEqual([['p1', 'a'], ['p4']])
+  })
+
+  // bash ran p3 with x, zsh with $x.
+  test('a $"..." word marks its command', () => {
+    expect(marks(`p3 $"x" ; p2`)).toEqual([[['p3', '$x'], WORD], [['p2'], undefined]])
+    expect(marks(`p3 "a$" "b" ${BS}$"c"`).map(m => m[1])).toEqual([undefined])
+  })
+
+  // bash ran p1 and p2, zsh nothing.
+  test('a quote after a ${ } inside another ${ } in double quotes is one the shells read differently', () => {
+    expect(pipeline(`p1 "\${u:-\${v}'"'}" ; p2 # it's`).map(c => c.unread)).toEqual([SHELLS])
+    // Both ran p1 and p2.
+    expect(marks(`p1 "\${u:-\${v:-'a'}}" ; p2 # it's`)).toEqual([[['p1', "${u:-${v:-'a'}}"], undefined], [['p2'], undefined]])
+  })
+
+  // bash ran p3 inside a substitution and zsh handed the text on; bash opened a heredoc and zsh
+  // refused the line; both read a $'...' string.
+  test('a backslash and a new line right after a $ or between two < marks its command', () => {
+    expect(marks(`p1 "$${BS}\n(p3 a)"`)).toEqual([[['p1', '$(p3 a)'], JOINED]])
+    expect(pipeline(`cat <${BS}\n<EOF\np2 x\nEOF\np3 y`).map(c => c.unread)).toEqual([JOINED, undefined, undefined, undefined])
+    expect(pipeline(`p1 $${BS}\n'a' ; p2`).map(c => c.unread)).toEqual([JOINED, undefined])
+    // An ordinary continuation between words marks nothing.
+    expect(marks(`p1 a ${BS}\n  b`)).toEqual([[['p1', 'a', 'b'], undefined]])
+  })
+
+  // zsh fed p2 the piped line and then the body; bash fed it the body alone.
+  test('a command given more than one input is marked', () => {
+    expect(pipeline(`echo piped | p2 <<EOF\nbody\nEOF`).map(c => c.unread)).toEqual([undefined, INPUTS])
+    expect(pipeline(`p2 <<A <<B\none\nA\ntwo\nB`).map(c => c.unread)).toEqual([INPUTS])
+    expect(pipeline(`p2 <<A </dev/null\none\nA`).map(c => c.unread)).toEqual([INPUTS])
+    expect(pipeline(`p2 <<A <<<x\none\nA`).map(c => c.unread)).toEqual([INPUTS])
+    // zsh ran `p3 one` from the pipe as sh's script; bash ran `p2 two` from the body alone.
+    expect(marks(`echo p3 one | sh <<EOF\np2 two\nEOF`)).toEqual([[['echo', 'p3', 'one'], undefined], [['p2', 'two'], INPUTS]])
+    // A group fed by a pipe and given a heredoc: zsh fed p2 both, bash the body alone.
+    expect(marks(`echo piped | { p2; } <<EOF\nbody\nEOF`)).toEqual([[['echo', 'piped'], undefined], [['p2'], undefined], [['}', '<<EOF'], INPUTS]])
+  })
+  test('the controls: one input each, a loop fed by a pipe, a quoted < and a test mark nothing', () => {
+    const quiet = [
+      `cat <<EOF | p2\nbody\nEOF`,
+      `echo a | while read l; do p2 <<<"$l"; done`,
+      `p1 < a.txt | p2 > b.txt`,
+      `echo a | grep '<' a.txt`,
+      `echo a | p2 "<b" '<<c'`,
+      `while read l; do p2; done < a.txt`,
+      `[[ a < b ]] && p1 < c.txt`,
+    ]
+    expect(quiet.filter(cmd => pipeline(cmd).some(c => c.unread !== undefined))).toEqual([])
+  })
+
+  // Both shells ran p2 with x from the body, then p3.
+  test('a heredoc no word of a command opens marks the command beside it, and its lines are read as commands', () => {
+    expect(marks(`bash -s '<'<<'EOF'\np2 x\nEOF\np3 y`)).toEqual([[['p2', 'x'], undefined], [['EOF'], undefined], [['EOF'], UNPLACED], [['p3', 'y'], undefined]])
+    expect(pipeline(`cat '<'<<'EOF'\np2 x\nEOF\np3 y`).find(c => c.words[0] === 'cat')?.unread).toBe(UNPLACED)
+    // A heredoc a word opens marks nothing.
+    expect(marks(`cat <<'EOF'\np2 x\nEOF\np3 y`)).toEqual([[['cat', '<<EOF'], undefined], [['p3', 'y'], undefined]])
+  })
+
+  // Both shells ran p2 with x.
+  test('source and . reading standard input: the text there is read as commands', () => {
+    expect(commands(`source /dev/stdin <<'EOF'\np2 x\nEOF`)).toEqual([['source', '/dev/stdin', '<<EOF'], ['p2', 'x']])
+    expect(commands(`. /dev/stdin <<'EOF'\np2 x\np3\nEOF`)).toEqual([['.', '/dev/stdin', '<<EOF'], ['p2', 'x'], ['p3']])
+    expect(commands(`echo p2 x | source /dev/stdin`)).toEqual([['echo', 'p2', 'x'], ['source', '/dev/stdin'], ['p2', 'x']])
+    // What cannot be read is said, and a file is a file.
+    expect(marks(`p1 | source /dev/stdin`)).toEqual([[['p1'], undefined], [['source', '/dev/stdin'], SOURCE]])
+    expect(marks(`source ./env.sh`)).toEqual([[['source', './env.sh'], undefined]])
+  })
+
+  // zsh piped p1 into p2 in each. bash refused each line.
+  test('a ; right after a pipe: zsh pipes into the command after it', () => {
+    for (const cmd of [`p1 x |; p2`, `p1 x | ; p2`, `p1 x |& ; p2`, `p1 x |\n; p2`]) {
+      const cmds = pipeline(cmd)
+      expect(cmds.map(c => c.words)).toEqual([['p1', 'x'], ['p2']])
+      expect(cmds[1]?.pipedFrom).toEqual(['p1', 'x'])
+    }
+    // A ; with no pipe before it pipes nothing.
+    expect(pipeline(`p1 ; p2`)[1]?.pipedFrom).toBe(undefined)
+    // A case clause's ;; after a pipe is no such thing: both shells refuse the line, and the ;;
+    // still ends the clause, so the next pattern is a pattern and never a command. Taken for a
+    // single ; it left `b` and `)` read as two commands.
+    for (const cmd of [`case x in a) p1 | ;; b) p2 ;; esac`, `case x in a) p1 |;; b) p2 ;; esac`]) {
+      expect(commands(cmd)).toEqual([['case', 'x', 'in'], ['p1'], ['p2'], ['esac']])
+      expect(pipeline(cmd).some(c => c.pipedFrom !== undefined)).toBe(false)
+    }
+  })
+
+  // After `(( 1 +`, `2 # it's` and `))`, zsh ran the two lines below and bash nothing; with `$((`
+  // bash ran them and zsh nothing.
+  test('a # and then a quote inside (( )) is read by one shell as a comment and by the other as a quote', () => {
+    expect(new Set(pipeline(`(( 1 +\n2 # it's\n))\np2 x\np3 ' y'`).map(c => c.unread))).toEqual(new Set([SHELLS]))
+    expect(new Set(pipeline(`p1 $(( 1 +\n2 # it's\n))\np2 x\np3 ' y'`).map(c => c.unread))).toEqual(new Set([SHELLS]))
+    // A comment with no quote, and a # that starts none, mark nothing.
+    expect(pipeline(`(( 1 +\n2 # two\n))\np2 x`).some(c => c.unread !== undefined)).toBe(false)
+    expect(pipeline(`p1 $(( \${#a} + 1 )) "b"`).some(c => c.unread !== undefined)).toBe(false)
+  })
+})
+
+// #3770: a command a lone & ends runs in the background, and outlives a foreground Bash call that
+// runs it, so the close this session card asks the reader which commands it put there.
+describe('the commands a lone & puts in the background (#3770)', () => {
+  const bg = (cmd: string) => pipeline(cmd).filter(c => c.background).map(c => c.words[0])
+  test('a trailing or inner & marks the command it ends, and what that command runs', () => {
+    expect(bg('sleep 5 &')).toEqual(['sleep'])
+    expect(bg('sleep 5& echo hi')).toEqual(['sleep'])
+    expect(bg('p1 & p2 ; p3')).toEqual(['p1'])
+    expect(bg('(p1; p2) &')).toEqual([')'])
+    expect(bg("bash -c 'p1 &'")).toEqual(['p1'])
+    expect(bg('p1 $(p2) &')).toEqual(['p2', 'p1'])
+  })
+  test('&&, a redirect, |&, a case clause\'s ;& and a quoted or escaped & mark nothing', () => {
+    for (const cmd of ['p1 && p2', 'p1 > f 2>&1', 'p1 &> f', 'p1 |& p2', "case x in a) p1 ;& b) p2 ;; esac", "echo 'a & b'", 'echo "a & b"', 'echo a\\&b', 'p1 >&2'])
+      expect(bg(cmd)).toEqual([])
   })
 })

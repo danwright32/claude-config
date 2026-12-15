@@ -1,26 +1,33 @@
 // An issue's "Open questions" section (#1279, Dan 2026-10-17): what only Dan can decide about the
 // issue, one item a question, or None. The filing gate (hooks/issue_field_gate.py) refuses a new
-// issue without the section; /sleep asks every open item in its goal issues' sections before the
-// night begins and checks each off as it is answered; picker-manners adds a question Dan is asked
-// about an issue. The one reader and the one writer of the section, pure, kept here and copied byte
+// issue without the section; /sleep asks the open items in its goal issues' sections before the
+// night begins and checks each off as it is answered, or as it is written when the item records a
+// decision already made (#5177); picker-manners adds a question Dan is asked about an issue. The
+// one reader and the one writer of the section, pure, kept here and copied byte
 // for byte into each mod that uses it (hooks/mod-kit/openquestions.ts, which
 // tools/check-mod-shared-parts.sh holds to this one), since a mod cannot import another's files.
 //
 // The shape:
 //   ## Open questions
 //
-//   - [ ] Keep the old flag?
-//   - [ ] Which copy? (choices: Short / Long)
+//   - [ ] Keep the old flag? (choices: Keep it on / Turn it off) Recommended: Keep it on, since nothing reads the new one.
+//   1. Which copy? (choices: The short copy / The long copy)
+//   - [ ] Which ceiling should the guard use?
 //   - [x] Rename it? (answered 2026-10-16 ET: Yes)
-// An unchecked box or a plain bullet is open; a checked box is answered; None means none. An item
-// may end with the answers Dan can pick (#1771), which /sleep offers as its dialog's choices.
+// An item is a line opening with a bullet or a number (#4757). An unchecked box or none is open; a
+// checked box is answered; None means none. An item may end with the answers Dan can pick (#1771),
+// which /sleep offers as its dialog's choices, and after them the one recommended and why (#4757),
+// which the filing gate asks of a new issue's question. The gate reads items by the same rule
+// (open_items in hooks/issue_field_gate.py), both held to tests/openquestions-item-fixtures.ts.
 
 // The whole heading, so "## Open questions about the API" is another section (lessons review); the
 // filing gate reads a markdown body by the same whole line (HEADING_LINE), and create-milestone.sh
 // asks the gate's reader (issue_field_gate.py --holds-open-questions) rather than matching it itself.
 const HEADING = /^#{1,6}[ \t]*Open questions[ \t]*$/i
 const ANY_HEADING = /^#{1,6}[ \t]/
-const BULLET = /^[ \t]*[-*][ \t]+(?:\[([ xX])\][ \t]+)?(.*)$/
+// An item's line: a bullet or a number of up to three digits (a longer one is a year opening a
+// sentence), then an optional box.
+const BULLET = /^[ \t]*(?:[-*]|\d{1,3}[.)])[ \t]+(?:\[([ xX])\][ \t]+)?(.*)$/
 const SESSION = /^Claude-Session:/
 
 // A fenced code block (#1320), by CommonMark's rule as GitHub renders it: a line of three or more
@@ -76,12 +83,64 @@ const wordsOf = (text: string) => itemChoices(text.replace(/ \(answered \d{4}-\d
 // the same question with or without them is one item, checked off by its words alone.
 const CHOICES = /\s*\(choices:\s*(.*)\)\s*$/i
 
-/** An item's question and the answers it names, each once; none when it names none. */
-export const itemChoices = (item: string): { words: string; choices: string[] } => {
-  const m = CHOICES.exec(item)
-  if (!m) return { words: oneLine(item), choices: [] }
-  const choices = [...new Set((m[1] ?? '').split(' / ').map(oneLine).filter(Boolean))]
-  return { words: oneLine(item.slice(0, m.index)), choices }
+// The answer an item recommends and why (#4757), named after its choices: "... (choices: Keep it /
+// Drop it) Recommended: Keep it, since nothing reads the new one." Read only after the choices or a
+// sentence's end, in this spelling, so the word inside a question stays the question's.
+const RECOMMENDED_AT = /[?.!)]\s+Recommended:\s*/g
+const SINCE = ', since '
+
+// Whether a text ends with a choices list whose parentheses pair up, so the parenthesis that ends
+// the text is the list's own and not one inside a choice.
+const endsWithChoices = (text: string): boolean => {
+  const m = CHOICES.exec(text)
+  if (!m) return false
+  const list = text.slice(m.index).trim()
+  let depth = 0
+  for (let i = 0; i < list.length; i++) {
+    if (list[i] === '(') depth++
+    else if (list[i] === ')' && --depth === 0) return i === list.length - 1
+  }
+  return false
+}
+
+// An item split at its "Recommended:": what stands before it and what it says; null when the item
+// names none. An item ending in a closing parenthesis may end with its choices or with a reason
+// such as "since it fits (see #5)", so there the split is the first one that leaves a whole choices
+// list before it, and with none the item ends with its choices.
+const recommendedTail = (item: string): { rest: string; said: string } | null => {
+  const closed = CHOICES.test(item)
+  for (const m of item.matchAll(RECOMMENDED_AT)) {
+    const at = m.index ?? 0
+    const rest = item.slice(0, at + 1)
+    if (!closed || endsWithChoices(rest)) return { rest, said: item.slice(at + m[0].length) }
+  }
+  return null
+}
+
+// The recommended answer and its reason in what follows "Recommended:". The answer is the choice
+// those words open with, the longest first, since a choice may hold a ", since" of its own; else
+// the words before ", since"; without one it is all of them, less a closing period.
+const adviceIn = (said: string, choices: readonly string[]): { recommended: string; reason: string } => {
+  const own = [...choices].sort((a, b) => b.length - a.length).find(c => said === c || said.startsWith(`${c}${SINCE}`))
+  if (own !== undefined) return { recommended: own, reason: said.slice(own.length + SINCE.length).trim() }
+  const at = said.indexOf(SINCE)
+  if (at < 0) return { recommended: said.replace(/[.!]+$/, '').trim(), reason: '' }
+  return { recommended: said.slice(0, at).trim(), reason: said.slice(at + SINCE.length).trim() }
+}
+
+/**
+ * An item's question and the answers it names, each once, none when it names none; and, where it
+ * names one after them, the answer it recommends with its reason ('' when it gives none). An item
+ * that ends with its choices is read as before it could name one.
+ */
+export const itemChoices = (item: string): { words: string; choices: string[]; recommended?: string; reason?: string } => {
+  const tail = recommendedTail(item)
+  const rest = tail ? tail.rest : item
+  const m = CHOICES.exec(rest)
+  const choices = m ? [...new Set((m[1] ?? '').split(' / ').map(oneLine).filter(Boolean))] : []
+  const words = oneLine(m ? rest.slice(0, m.index) : rest)
+  const advice = tail ? adviceIn(oneLine(tail.said), choices) : null
+  return advice?.recommended ? { words, choices, ...advice } : { words, choices }
 }
 
 // The two ways /sleep's before bed dialog leaves a question unanswered (#1771, Dan 2026-10-19: "just
@@ -134,8 +193,23 @@ export const bareIssuesIn = (question: string): number[] => {
   return out
 }
 
-/** A question's own words, without the issues /sleep puts in front of them ("o/r#12 and #14: "). */
-export const questionWords = (question: string): string => question.replace(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+#\d+(?: and #\d+)*:\s*/, '').trim()
+// The line /sleep's before bed dialog puts under a question (#4734): which answer it recommends and
+// why, or that it has none. Named here, since /sleep writes it and picker manners must read past it.
+// A question with no answers to pick is never asked (#5177), so no line says none were given.
+export const RECOMMENDED_LEAD = 'Recommended: '
+export const NO_RECOMMENDATION_LEAD = 'No recommendation: '
+const SLEEP_ISSUES = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+#\d+(?: and #\d+)*:\s*/
+const RECOMMENDATION_LINE = new RegExp(`\\n(?:${RECOMMENDED_LEAD}|${NO_RECOMMENDATION_LEAD})[^\\n]*$`)
+
+/**
+ * A question's own words, without the issues /sleep puts in front of them ("o/r#12 and #14: ") or
+ * the line it puts under them saying what it recommends. Only a question naming its issues first
+ * is /sleep's, so only there is that line taken off.
+ */
+export const questionWords = (question: string): string => {
+  const issues = SLEEP_ISSUES.exec(question)
+  return (issues ? question.slice(issues[0].length).replace(RECOMMENDATION_LINE, '') : question).trim()
+}
 
 const ET_DATE = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' })
 /** A moment's calendar date in ET, as an answer is dated in the section. */
@@ -203,4 +277,26 @@ export const withQuestion = (body: string, question: string, answered?: { answer
   if (last >= 0) lines.splice(last + 1, 0, item)
   else lines.splice(s.head + 1, 0, '', item)
   return lines.join(eol)
+}
+
+/**
+ * The body with the open item of these words checked off as it is written (#5177): its box ticked,
+ * its line kept word for word and nothing added, for a line that already says what was decided and
+ * when. The item is found as withQuestion finds one, by its words. A body with no such open item
+ * comes back unchanged, so nothing is ever added and running it twice changes nothing more.
+ */
+export const withItemChecked = (body: string, question: string): string => {
+  const q = oneLine(question)
+  const eol = body.includes('\r\n') ? '\r\n' : '\n'
+  const lines = body.split(/\r?\n/)
+  const code = fencesOf(lines).code
+  const s = sectionOf(lines, code)
+  if (!s) return body
+  for (let i = s.head + 1; i < s.end; i++) {
+    const m = code[i] ? null : BULLET.exec(lines[i] as string)
+    if (!m || m[1] === 'x' || m[1] === 'X' || wordsOf(m[2] ?? '') !== q) continue
+    lines[i] = `- [x] ${(m[2] ?? '').trim()}`
+    return lines.join(eol)
+  }
+  return body
 }
