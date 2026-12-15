@@ -254,7 +254,13 @@
 # what the line spent, by PRICE-RUNS run as a child: the ahead runs' Linux minutes, and the real
 # head's. On a hit the real head skipped what the ahead run ran, so the line's net is the real head's
 # own minutes; otherwise it is the ahead runs'. A run it cannot price is unmeasured, never 0.
-#   Answer:  after-update: <hit|full-despite-match|miss-tree|reused-other|wasted-<state>> run=<id> net=<n|unmeasured> calls=<n>
+# A repository may keep its reuse switched off while it judges what reuse would do (observe mode):
+# every job then runs, and its decide job's log says so and names the run its jobs would have stood
+# on. A real head that ran in full on the ahead tree is an observed-match when that log names an
+# ahead run, priced as any run in full, and full-despite-match when it names another run or none,
+# which is what reuse that is on and failed to carry the pass over looks like. reuse=off is added
+# to either answer whose logs say reuse is switched off, and kept in the ledger with the outcome.
+#   Answer:  after-update: <hit|observed-match|full-despite-match|miss-tree|reused-other|wasted-<state>> run=<id> net=<n|unmeasured> [reuse=off] calls=<n>
 #   or:      after-update: waiting <no-run|running> calls=<n>   or   after-update: none calls=<n>
 #   A run again for a head whose tree is already consumed by it (a run killed after writing the
 #   outcome and before answering) gives the outcome, run and net in the ledger, reading nothing.
@@ -996,6 +1002,8 @@ load_reuse_re(){
   # shellcheck source=reuse-outcome.sh
   . "$LIB_DIR/reuse-outcome.sh" 2>/dev/null
   [ -n "${REUSE_OUTCOME_RE:-}" ] || die "$LIB_DIR/reuse-outcome.sh is missing, so a reuse line cannot be read."
+  # An empty pattern matches every log, so a copy of that file from before observe mode is refused.
+  [ -n "${REUSE_OBSERVED_RE:-}" ] && [ -n "${REUSE_OFF_RE:-}" ] || die "$LIB_DIR/reuse-outcome.sh has no pattern for a repository whose reuse is switched off, so a run in full there cannot be told from a fault. Reinstall the hooks with claude-sync pull."
 }
 
 # THE LEDGER: one JSON file per ahead tree, <line dir>/ahead/<h>.json, each written whole by a rename.
@@ -1666,10 +1674,12 @@ price_of(){
   case "$out" in "price-runs: billed="*) priced="$(field "$out" billed)" ;; esac
 }
 # Which run, if any, the checks of the runs named say they stood on: sets reused to its id, or empty.
-# It answers in reused, never on stdout, so the calls it makes stay counted in calls.
+# With none, it sets observed to the runs an observe mode line names as the ones its jobs would have
+# stood on (lib/reuse-outcome.sh), each id between commas, and reuse_off to 1 when a log says reuse is
+# switched off there. It answers in those, never on stdout, so the calls it makes stay counted in calls.
 reused_from(){   # reused_from <repo> <run ids, one a line>
   local id jid
-  reused=""
+  reused=""; observed=","; reuse_off=""
   while IFS= read -r id; do
     [ -n "$id" ] || continue
     api "repos/$1/actions/runs/$id/jobs?per_page=100" || return 1
@@ -1678,14 +1688,16 @@ reused_from(){   # reused_from <repo> <run ids, one a line>
     for jid in $(printf '%s' "$ans" | jq -r '.jobs[]? | select((.conclusion == "skipped"
         or (.conclusion == "cancelled" and ((.steps // []) | length) == 0)) | not) | .id' 2>/dev/null); do
       api "repos/$1/actions/jobs/$jid/logs" || return 1
-      if [[ "$ans" =~ $REUSE_OUTCOME_RE ]]; then reused="${BASH_REMATCH[3]}"; return 0; fi
+      if [[ "$ans" =~ $REUSE_OUTCOME_RE ]]; then reused="${BASH_REMATCH[3]}"; observed=","; reuse_off=""; return 0; fi
+      if [[ "$ans" =~ $REUSE_OBSERVED_RE ]]; then observed="$observed${BASH_REMATCH[3]},"; reuse_off=1
+      elif [[ "$ans" =~ $REUSE_OFF_RE ]]; then reuse_off=1; fi
     done
   done <<< "$2"
   return 0
 }
 
 cmd_after_update(){
-  local repo="" pr="" head="" h e runs ids outcome from t_head t_ahead ahead_ids c_ahead c_cons msha
+  local repo="" pr="" head="" h e runs ids outcome from t_head t_ahead ahead_ids c_ahead c_cons msha off="" v
   now=""
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -1709,7 +1721,7 @@ cmd_after_update(){
       and (.consumer.outcome | type) == "string")] | sort_by(.created) | last | select(. != null)' 2>/dev/null)"
     [ -n "$e" ] || say_as after-update none
     after_said "$(printf '%s' "$e" | jq -r .consumer.outcome)" "$(printf '%s' "$e" | jq -r '[.runs[]? | .id // empty] | map(tostring) | join(",")')" \
-      "$(printf '%s' "$e" | jq -r '.cost.ahead // ""')" "$(printf '%s' "$e" | jq -r '.cost.consumer // ""')"
+      "$(printf '%s' "$e" | jq -r '.cost.ahead // ""')" "$(printf '%s' "$e" | jq -r '.cost.consumer // ""')" "$(printf '%s' "$e" | jq -r 'if .consumer.reuse == "off" then "off" else "" end')"
   fi
   e="$(entry_get "$h")"
   msha="$(printf '%s' "$e" | jq -r '.merge_sha // ""')"
@@ -1732,8 +1744,12 @@ cmd_after_update(){
     if [ "$t_head" != "$t_ahead" ]; then outcome=miss-tree
     else
       reused_from "$repo" "$ids" || say_as after-update "unreadable api-error logs of the head's checks"
-      from="$reused"
-      if [ -z "$from" ]; then outcome=full-despite-match
+      from="$reused"; off="$reuse_off"
+      if [ -z "$from" ]; then
+        # Reuse switched off runs every job whatever the tree, so a run in full there is a fault only
+        # when its log does not name an ahead run as the one it would have stood on.
+        outcome=full-despite-match
+        for v in ${ahead_ids//,/ }; do [[ "$observed" != *",$v,"* ]] || outcome=observed-match; done
       elif [[ ",$ahead_ids," == *",$from,"* ]]; then outcome=hit
       else outcome=reused-other; fi
     fi
@@ -1742,20 +1758,22 @@ cmd_after_update(){
   # minutes. Either one unpriced is left out, and the brake counts the entry as unpriced, never as 0.
   price_of "$repo" "$ahead_ids"; c_ahead="$priced"
   price_of "$repo" "$(printf '%s' "$ids" | paste -sd , -)"; c_cons="$priced"
-  entry_set "$h" '.consumer = {head: $head, outcome: $o, runs: ($ids | split("\n") | map(select(length > 0) | tonumber)), at: $now}
+  entry_set "$h" '.consumer = ({head: $head, outcome: $o, runs: ($ids | split("\n") | map(select(length > 0) | tonumber)), at: $now}
+      + (if $off == "" then {} else {reuse: "off"} end))
     | .cost.ahead = (if $ca == "" then null else ($ca | tonumber) end) | .cost.consumer = (if $cc == "" then null else ($cc | tonumber) end)' \
-    --arg head "$head" --arg o "$outcome" --arg ids "$ids" --argjson now "$now" --arg ca "$c_ahead" --arg cc "$c_cons"
-  after_said "$outcome" "$ahead_ids" "$c_ahead" "$c_cons"
+    --arg head "$head" --arg o "$outcome" --arg ids "$ids" --argjson now "$now" --arg ca "$c_ahead" --arg cc "$c_cons" --arg off "$off"
+  after_said "$outcome" "$ahead_ids" "$c_ahead" "$c_cons" "$off"
 }
-# after_said <outcome> <ahead run ids, comma separated> <their minutes> <the real head's minutes>:
-# after-update's answer, either price empty when unpriced. On a hit the real head skipped what the
-# ahead runs ran, so the net is less that saving; with either price unknown it is unmeasured.
+# after_said <outcome> <ahead run ids, comma separated> <their minutes> <the real head's minutes>
+# <anything when the head's log said reuse is switched off>: after-update's answer, either price
+# empty when unpriced. On a hit the real head skipped what the ahead runs ran, so the net is less
+# that saving; with either price unknown it is unmeasured.
 after_said(){
   local net
   if [ -n "$3" ] && [ -n "$4" ]; then
     net="$(awk -v a="$3" -v c="$4" -v hit="$([ "$1" = hit ] && echo 1 || echo 0)" 'BEGIN { d = a - c; if (d < 0) d = 0; n = hit ? a - d : a; printf "%.2f", n }')"
   else net=unmeasured; fi
-  say_as after-update "$1 run=${2%%,*} net=$net"
+  say_as after-update "$1 run=${2%%,*} net=$net${5:+ reuse=off}"
 }
 
 # What a push to main that has finished cost the line after a hit (<outcome>): sets pc to 0 when it
