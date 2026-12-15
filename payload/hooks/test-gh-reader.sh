@@ -854,8 +854,8 @@ print(sw.every_command(sys.argv[2]), [(t, w, y == sw.WHY_BRACE) for _d, t, w, y,
 # program together (`command {-p,gh}`), where the cut splits the runner off as a command of its
 # own; and they can be the program find -exec, script or watch runs. Each is read as the command
 # bash runs, with the runner in front of it, or marked.
-last_text(){ t="$(texts "$1")"; printf '%s' "${t##*|}"; }
-last_field(){ r="$(records "$1")"; printf '%s' "${r##* ; }"; }
+last_text(){ local t; t="$(texts "$1")"; printf '%s' "${t##*|}"; }
+last_field(){ local r; r="$(records "$1")"; printf '%s' "${r##* ; }"; }
 while IFS= read -r row; do
   line="${row%% => *}"; want="${row##* => }"
   check_eq "#5128 the command bash runs is the last record, its runner in front: $line" "$want" "$(last_text "$line")"
