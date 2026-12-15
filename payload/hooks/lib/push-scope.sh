@@ -322,7 +322,7 @@ ps_parse_payload() {   # $1 = payload JSON  $2 = segmented (default) | raw
   # A caller that captured the payload some other way still gets it cleaned (#1944).
   payload="$(ps_clean_payload "${1:-}")"
   if [ "$mode" = segmented ] && [ "$PS__READING" = second ]; then
-    out="$(printf '%s' "$payload" | python3 "${PS_SHELL_WORDS:-}" "$PS_WORDS_COPROC" second 2>/dev/null && printf x)" \
+    out="$(printf '%s' "$payload" | python3 "${PS_SHELL_WORDS:-}" second 2>/dev/null && printf x)" \
       && [ "${out: -1}" = x ] || return 1
     printf '%s' "${out%x}"; return 0
   fi
@@ -331,7 +331,7 @@ ps_parse_payload() {   # $1 = payload JSON  $2 = segmented (default) | raw
       *'\\\n'*|*'\\\u000'[aA]*|*'\u005'[cC]*)
         # Printed only once the reader has finished, the x keeping a line break that ends the text.
         if command -v python3 >/dev/null 2>&1 && [ -f "${PS_SHELL_WORDS:-}" ]; then
-          if out="$(printf '%s' "$payload" | python3 "$PS_SHELL_WORDS" "$PS_WORDS_COPROC" flatten 2>/dev/null && printf x)" \
+          if out="$(printf '%s' "$payload" | python3 "$PS_SHELL_WORDS" flatten 2>/dev/null && printf x)" \
             && [ "${out: -1}" = x ]; then
             printf '%s' "${out%x}"; return 0
           fi
@@ -536,7 +536,7 @@ ps_both_readings() {   # $1 = the payload as the hook read it  $2 = the hook's t
   # holds more commands after its heredoc openers than it rewrites, with that number alone on
   # standard error: a text rewritten only that far would pass whatever stands after it. Any
   # other failure is the reader not saying, which is not a command with nothing hidden.
-  said="$(printf '%s' "$clean" | python3 "$PS_SHELL_WORDS" "$PS_WORDS_COPROC" second 2>&1 >/dev/null)"; rc=$?
+  said="$(printf '%s' "$clean" | python3 "$PS_SHELL_WORDS" second 2>&1 >/dev/null)"; rc=$?
   [ "$rc" -ne 4 ] || return 0
   if [ "$rc" -eq 5 ]; then
     case "$said" in ''|*[!0-9]*) ;; *) over="$said" ;; esac
@@ -790,11 +790,6 @@ ps__crude_cut() {   # $1 = command
 _PS_LIB="${BASH_SOURCE[0]%/*}"; [ "$_PS_LIB" != "${BASH_SOURCE[0]}" ] || _PS_LIB=.
 _PS_LIB="$(cd "${_PS_LIB:-/}" && pwd)"
 PS_SHELL_WORDS="$_PS_LIB/shell-words.py"
-# How the reader is asked to read coproc, its first argument on every call here: as a command's
-# own name, unless a library loaded after this one asks for it to be passed over
-# (lib/merge-target.sh). Set here whatever the environment holds, so no variable a session
-# carries changes a reading, and part of what a kept reading is kept under.
-PS_WORDS_COPROC=--coproc=name
 PS__M_ENV=""
 PS__HIT=0
 PS__REC=0
@@ -1122,13 +1117,13 @@ ps__held() {   # $1 = text
 # not blank. Never call it in a command substitution where the answer matters: what it keeps would
 # stay in the subshell.
 ps__read() {   # $1 = command
-  local env="$PATH"$'\x1f'"$PS_SHELL_WORDS"$'\x1f'"$PS_WORDS_COPROC" k out rc
+  local env="$PATH"$'\x1f'"$PS_SHELL_WORDS" k out rc
   if [ "$env" != "$PS__M_ENV" ]; then ps__forget; PS__M_ENV="$env"; fi
   if ps__held "$1"; then return "${PS__M_RC[$PS__HIT]}"; fi
   command -v python3 >/dev/null 2>&1 || return 1
   [ -f "$PS_SHELL_WORDS" ] || return 1
   # The command goes in on stdin, never the environment, which a heredoc commit message can outgrow.
-  out="$(printf '%s' "$1" | python3 "$PS_SHELL_WORDS" "$PS_WORDS_COPROC" read 2>/dev/null)"; rc=$?
+  out="$(printf '%s' "$1" | python3 "$PS_SHELL_WORDS" read 2>/dev/null)"; rc=$?
   case "$rc" in 0|3) ;; *) return 1 ;; esac
   # A reader that printed nothing for a command holding words has not read it: answering "it runs
   # nothing" would stand every gate down on a reader's crash (L42, L490).
@@ -1221,7 +1216,7 @@ LOOP_INPUT
 # commands kept here count as one reading asked for (PS__M_MAX), as the commands one reading
 # brings with it do. PS__HIT is left on whichever was kept last.
 ps__read_each() {   # $@ = commands
-  local env="$PATH"$'\x1f'"$PS_SHELL_WORDS"$'\x1f'"$PS_WORDS_COPROC" IFS=$' \t\n' t k h held out rec one="" rc=0 left=0 i=-1 n
+  local env="$PATH"$'\x1f'"$PS_SHELL_WORDS" IFS=$' \t\n' t k h held out rec one="" rc=0 left=0 i=-1 n
   local -a need=() heads=() all=("$@")
   # The commands are held as a list from here and no longer as arguments: bash 3.2 copies a
   # function's arguments for every function it calls, and one is called for each command.
@@ -1236,7 +1231,7 @@ ps__read_each() {   # $@ = commands
   [ "$n" -gt 0 ] || return 0
   command -v python3 >/dev/null 2>&1 || return 0
   [ -f "$PS_SHELL_WORDS" ] || return 0
-  out="$(printf '%s\x1e' "${need[@]}" | python3 "$PS_SHELL_WORDS" "$PS_WORDS_COPROC" read-each "$n" 2>/dev/null)" || return 0
+  out="$(printf '%s\x1e' "${need[@]}" | python3 "$PS_SHELL_WORDS" read-each "$n" 2>/dev/null)" || return 0
   [ "$PS__M_ASKED" -lt "$PS__M_MAX" ] || ps__forget
   PS__M_ASKED=$((PS__M_ASKED + 1))
   while IFS= read -r -d $'\x1e' rec; do
@@ -1342,7 +1337,7 @@ ps_unreadable() {   # $1 = command
 # kept (ps__keep, ps__file), lowest index first, so only the few filed beside it are compared.
 ps__record_of() {   # $1 = one command's text
   local IFS=$' \t\n' k
-  [ "${PS__M_ENV}" = "$PATH"$'\x1f'"$PS_SHELL_WORDS"$'\x1f'"$PS_WORDS_COPROC" ] || return 1
+  [ "${PS__M_ENV}" = "$PATH"$'\x1f'"$PS_SHELL_WORDS" ] || return 1
   ps__filed "$1" 1
   # The first filed alone, then a long list moved by the finer number, as in ps__held.
   for k in $PS__FILED; do
@@ -1450,7 +1445,7 @@ ps__runs_tool() {   # $1 = one command, $2 = gh | git, $3 = the subcommand, $4 =
     ps__tool_field "${PS__R_TOOL[$PS__REC]}" "$2" "$3" "${4:-}"; return
   fi
   if [ -f "$PS_SHELL_WORDS" ] && command -v python3 >/dev/null 2>&1 \
-    && field="$(printf '%s' "$1" | python3 "$PS_SHELL_WORDS" "$PS_WORDS_COPROC" tool 2>/dev/null)"; then
+    && field="$(printf '%s' "$1" | python3 "$PS_SHELL_WORDS" tool 2>/dev/null)"; then
     ps__tool_field "$field" "$2" "$3" "${4:-}"; return
   fi
   # The words after the last one asked about are taken for its own, split on whitespace, so a caller
@@ -1813,7 +1808,7 @@ ps__action_records() {   # $1 = command  $2 = the action's predicate
           done
           if [ "$n" -gt 1 ]; then
             heads=(); pieces=(); m=-1
-            got="$(printf '%s\x1e' "${ask[@]}" | python3 "$PS_SHELL_WORDS" "$PS_WORDS_COPROC" bare-each "$n" 2>/dev/null)" || got=""
+            got="$(printf '%s\x1e' "${ask[@]}" | python3 "$PS_SHELL_WORDS" bare-each "$n" 2>/dev/null)" || got=""
             while IFS= read -r -d $'\x1e' piece; do
               if [ "$m" -lt 0 ]; then read -r -a heads <<< "$piece"; m=0
               else pieces[$m]="$piece"; m=$((m + 1)); fi
@@ -1844,7 +1839,7 @@ LOOP_INPUT
         if [ -n "${known[$p]-}" ]; then
           b="${bared[$p]}"
           if ! "$pred" "$b" </dev/null; then continue; fi
-        elif b="$(printf '%s' "$text" | python3 "$PS_SHELL_WORDS" "$PS_WORDS_COPROC" bare 2>/dev/null)" \
+        elif b="$(printf '%s' "$text" | python3 "$PS_SHELL_WORDS" bare 2>/dev/null)" \
           && ! "$pred" "$b" </dev/null; then
           continue
         fi ;;
@@ -1879,7 +1874,7 @@ ps_git_c_target() {   # $1 = one command; prints the path, or nothing
   if ps__record_of "$1"; then printf '%s' "${PS__R_GITDIR[$PS__REC]}"; return 0; fi
   command -v python3 >/dev/null 2>&1 || return 0
   [ -f "$PS_SHELL_WORDS" ] || return 0
-  printf '%s' "$1" | python3 "$PS_SHELL_WORDS" "$PS_WORDS_COPROC" gitdir 2>/dev/null
+  printf '%s' "$1" | python3 "$PS_SHELL_WORDS" gitdir 2>/dev/null
 }
 
 # ps_git_c_target into PS__GIT_C, for a caller asking about many commands: with no subshell for a
@@ -2003,8 +1998,6 @@ scripts = [] if scripts_cwd else None
 try:
     spec = importlib.util.spec_from_file_location("shell_words", os.environ["PS_SHELL_WORDS"])
     shell_words = importlib.util.module_from_spec(spec)
-    if sys.argv[1:2] == ["--coproc=past"]:
-        shell_words.COPROC_PAST = True
     spec.loader.exec_module(shell_words)
     git_command = shell_words.git_command
     # Every command the shell would run, as segments of their own beside the cut below: the commands
@@ -2217,7 +2210,7 @@ elif paths:
         print(p)
 else:
     print("UNKNOWN")
-' "$PS_WORDS_COPROC" 2>/dev/null
+' 2>/dev/null
 }
 
 # What the commit in a chained `… git commit … && git push` will take BEYOND what is already in the

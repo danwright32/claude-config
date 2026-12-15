@@ -5881,9 +5881,13 @@ content is unchanged from what it wrote, passes; any hand edit to such a file is
   now runs each against a broken copy that `tools/prove-it-fails.sh` makes, never the tree being
   worked in: a guard whose `isDesignRecord` takes every path fails the outside test, and one whose
   `settledRecord` passes without the seal check fails the edited page test. As its control, a copy
-  whose only change is a comment's words fails neither, so the harness can say NOT PROVED. Each
-  named test is first seen passing on the tree as it is, so one renamed or no longer run reads as a
-  failure. Without a claude command (CI's Linux runner) the suite says UNMEASURED.
+  whose only change is a comment's words fails neither, so the harness can say NOT PROVED. Since
+  #5097 each copy runs only the two named tests (its test wrapper registers no other, and its other
+  test files are removed), so the suite takes about 15 to 20 s rather than 651 to 1051 s; the
+  guard's whole suite runs in the mods' real tree parts instead. Before any break, a copy narrowed
+  the same way must show both tests passing, so one renamed or no longer run reads as a failure,
+  and the control needs a (pass) line for both, so a filter that ran no test never reads as
+  passing. Without a claude command (CI's Linux runner) the suite says UNMEASURED.
 
 ### What #1586 changed, 2026-10-23
 
