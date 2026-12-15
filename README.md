@@ -1372,12 +1372,59 @@ reads it from JSON, takes it from a loop or builds it from the environment keeps
 so a path that sits in a longer string cannot become a file the script opens without being read.
 Whether a script writes at all is still asked of its whole text, strings included. The names are
 lists, and no proof: a script written to get round them can run a command, as one written to get
-round the reading of paths always could (`"pay" + "load/x"`). A node, perl, ruby or php script,
-a script the shell expands (an unquoted end marker, `-c` in double quotes), a Python file written
-and then run, and a heredoc a shell runs are all read as before.
+round the reading of paths still can (a path built letter by letter). A node, perl, ruby or php
+script, a script the shell expands (an unquoted end marker, `-c` in double quotes), a Python file
+written and then run, and a heredoc a shell runs are all read as before.
 `hooks/test-payload-write-gate-text-table.sh` holds each case let through beside a twin that
 stays refused, on stand in files, and asks the table of the gate as it runs: with a row taken
 out, that row's text is read again by every reading.
+
+How an inline Python script opens a file to write, and where, is read from what Python says the
+script holds (#5169, #5150). Two readings missed writes into a checkout, each measured on stand in
+files. Whether a script writes at all was asked with a pattern that wanted a comma and then a
+quote before the mode, so `Path(p).open('w')`, `open(p, mode='w')` and `open(f(p), 'w')` were
+scripts that write nothing, and a payload path they named whole was judged by nobody. Now the
+words of each `open(` call are read to the bracket that closes it, and it writes where a word of
+it is a mode that writes (any of the 71 orders of `w`, `a`, `x` or `r+` with `b`, `t` and `+`
+that Python accepts: the second word of `open(`, any word of `.open(`, or `mode=`), where the
+mode is a value the gate cannot read (never one with a dollar sign, which is a variable of perl,
+php or the shell), where `open(` is handed its words as a list, and where `os.open` is given a
+flag that writes (`O_WRONLY`, `O_RDWR`, `O_APPEND`, `O_CREAT`, `O_TRUNC`, `O_EXCL`). The old
+pattern still says what it said to every reading that was here. It takes any quoted word after a
+comma that holds `w`, `a`, `x` or `+` for a mode, the word `'payload'` in
+`open(os.path.join(d, 'payload', f))` included, so the readings below, which are new, ask for
+more than that pattern alone: a script that only reads such a place is let through as it was.
+
+And where a script writes was read from its quoted words alone, so a place it put together and a
+place inside a longer string were read by nothing. For each script a command hands python inline
+(the word after `-c` in either kind of quotes, or a heredoc python reads from its input, its end
+marker quoted or not, after any `cd`, run through `env` or not, with or without a command after
+it) and only where the command holds a call that writes, three readings are added,
+each judged in the folder the shell runs that script in:
+
+- What one expression makes. Words joined by `+`, by `/` on a path object, by `join(` or
+  `joinpath(`, by `Path(` given several words, in an f string, by `.format` or by `%` are judged
+  as the one place they make, and a name set once to such words stands for them. Any other piece
+  (the environment, a call, a name set twice) stands as a value only the run knows, so the place
+  is refused as a typed path holding a shell variable is, where its words name payload:
+  `open(os.path.join(os.environ['RA'], 'payload', 'x'), 'w')` is refused as a write to
+  `${os.environ['RA']}/payload/x`, and the same call with `'tests'` is let through.
+- A string that is one word naming payload once Python has read it, where the script spells it
+  another way: an escape, a line joined by a backslash, two strings side by side.
+- A longer string that holds a payload path (a name with a space, a list of paths, a path behind
+  a comment), and a place made as above that holds a space. Only where the script does not write
+  out every place it opens (`script_places_known`, the test the script string row makes) or takes
+  a module, or a name of one, under another name. Where every place is written out no longer
+  string can be a file the script opens, so a script that writes `tests/a.sh` and only mentions a
+  payload path in what it writes is let through, with or without a command after it.
+
+A script Python cannot parse has every payload word it holds taken for a write. Each reading only
+adds places to judge, held to 256 for one script, a limit set in the gate and not a measurement.
+Not read, so read as before: a command the shared reader cannot say the folders of, a script
+piped into python (`cat <<EOF | python3`), a Python file written and then run, a path built some
+other way (a loop over letters, `chr`), and a node, perl, ruby or php script that joins its path.
+`hooks/test-payload-write-gate-python-writes.sh` holds the cases, each refusal beside a twin
+that stays allowed, on stand in files.
 
 A command is judged whole when a quoted word of it holds a separator (#4417). The gate cuts a
 command into segments at every `&&`, `||`, `;`, `|` and line break, quoted or not, and judges each
