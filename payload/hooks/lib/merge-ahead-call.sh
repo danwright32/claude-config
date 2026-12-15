@@ -32,6 +32,8 @@
 #             what the script printed for a person in the call that run is making now, read into a
 #             fault's reason and removed after the call. One a killed run left is removed by the
 #             next call, once its pid is gone
+#   reuse-off "since <epoch second>": a run read that the repository's reuse is switched off, and
+#             said so. Made by the first run to read it, removed by a run that stood on its ahead test
 #
 #   mah_init <owner/repo> <script> <bound in seconds>
 #                             1, with MAH_DIR empty, for a name that is not exactly an owner and a
@@ -68,6 +70,11 @@
 #   mah_trip <now> <why>      writes the breaker at once (claude-config#4772), for a predicted hit
 #                             that still ran in full: MAH_TRIPPED is 1 when this call wrote it, with
 #                             MAH_UNTIL and MAH_WHY, and empty when one already stood
+#   mah_reuse <now> <off|on>  what a head's checks showed of the repository's reuse switch
+#                             (claude-config#5126). off: MAH_REUSE_FIRST is 1 for the call that made
+#                             the reuse-off mark, so of every run that reads it one says it, and
+#                             empty when the mark stood or could not be made. on: the mark is
+#                             removed, so reuse switched off again later is said again
 #   mah_missed <timings file> <K>
 #                             THE MISSED RUN DETECTOR (claude-config#4772): over this Mac's own merges
 #                             in the repository (its merged ledger, so the other Mac's merges are never
@@ -305,6 +312,17 @@ mah_trip(){
     rm -f "$MAH_DIR"/faults.* 2>/dev/null
     MAH_TRIPPED=1; MAH_UNTIL=$(( t + MAH_BREAKER_SECONDS )); MAH_WHY="$why"
   fi
+  return 0
+}
+
+MAH_REUSE_FIRST=""
+mah_reuse(){
+  MAH_REUSE_FIRST=""
+  [ -n "$MAH_DIR" ] || return 0
+  if [ "$2" = on ]; then rm -f "$MAH_DIR/reuse-off" 2>/dev/null; return 0; fi
+  mkdir -p "$MAH_DIR" 2>/dev/null
+  # Made with noclobber, so of several runs reading it at once one says it.
+  if ( set -C; printf 'since %s\n' "$1" > "$MAH_DIR/reuse-off" ) 2>/dev/null; then MAH_REUSE_FIRST=1; fi
   return 0
 }
 

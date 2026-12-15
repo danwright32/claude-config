@@ -5183,7 +5183,11 @@ green, with their run ids and how many could not be judged. It also counts, per 
 whose merge commit has exactly the tree of the head that merged, read from GitHub's GraphQL API in one
 query for each hundred merges; a merge whose merge commit GitHub does not name, or whose pull request's
 last commit is not the head that merged, is counted as could not be judged, never as a match
-(claude-config#4833).
+(claude-config#4833). Its `ahead` line counts, from the timing records alone, the window's merges
+whose ahead test ended with a tree CI accepted: a hit, and an observed match in a repository whose
+reuse is switched off, so the two together show what reuse saves or would save; the other outcomes
+are counted by name, and a window with no ahead test ended is unmeasured, never 0
+(claude-config#5126).
 `hooks/lib/merge-ahead.sh` is the line's own script, run as a child process and never sourced, whose
 every subcommand exits 0 with one parsable answer line and exits non zero only when it crashed.
 `price` gives billed CI minutes per merged pull request over a window, each job priced at GitHub's
@@ -5312,8 +5316,16 @@ when neither is measured, and
 never more than an hour, claude-config#5083); and anything else lets its own run decide. Each wait
 says what it waits for and how long is left, and one that runs out says so and updates. After the
 update, `after-update` says whether its own run stood on the ahead run, priced by `price-runs`; a
-predicted hit that ran in full writes the breaker at once. The merge itself is the usual squash of
-the updated head, so its closing keywords act as they always did.
+predicted hit that ran in full writes the breaker at once. A repository may keep its reuse switched
+off while it judges what reuse would do, and its decide job's log then says so and names the run its
+jobs would have stood on (the patterns are in `hooks/lib/reuse-outcome.sh`). When that log names the
+ahead run, the run in full is an `observed-match` (claude-config#5126): it is said in one line,
+recorded as the run's line value and priced as any run in full, and it writes no breaker. A log
+naming another run, or none, is still `full-despite-match` and writes the breaker. The first run to
+read that reuse is off in a repository says once that ahead tests cannot save CI time there until
+reuse is switched on (a `reuse-off` mark in the line's folder for that repository, removed by a run
+that stood on an earlier one, so reuse switched off again is said again). The merge itself is the
+usual squash of the updated head, so its closing keywords act as they always did.
 
 The spending brake judges, before anything is built, the line's net Linux minutes per merged pull
 request from that Mac's ledger alone: the ahead runs and any full push to main after a hit, less what
@@ -18854,7 +18866,18 @@ request). It runs the bigger is better guard's proofs there too
 their own: a pull request runs them only when it touches the guard, and on the pinned version, so
 this is the one run where they meet a new release. A proof that could not be measured fails that
 run (`BIB_PROOFS_MUST_MEASURE=1`), and a failing proof names bigger-is-better among the failing
-mods. A passing day posts
+mods. The proofs then run again, in the same job, on the pinned version, into `proofs-pinned.log`
+(#5079), and the issue names that version and shows those lines apart, so a night red on the
+newest and green on the pinned names the release. Pull requests use the pinned version, so when a
+proof fails on it the issue's title and first paragraph say pull requests that touch the guard are
+affected, and when its install does not finish they name that as the cause; that install failing
+stops no other suite. Under each FAIL line a proof prints the guard's
+own records (decisions, events, errors) and every lock left in its folders. On a failing night each
+failing proof's whole session folder (transcripts, debug logs, the guard's records and store) is
+uploaded as the `proof-sessions` artifact, kept 7 days, under `claude-code-<version>/<proof>`; any
+file holding a secret (a credentials file, a token of a known shape, or the value of a secret
+variable of the run) is left out and named in `LEFT-OUT.txt`, and `FILES.txt` lists everything the
+folder held. A passing day posts
 nothing. A failing day opens one issue (labels `priority-p1`, `bug`, `mods`, milestone Ungrouped)
 naming the version and the failing mods, or, while that issue is open, comments on it instead
 (`tools/report-mods-on-newest-claude-code.sh`, which finds the open issue through
