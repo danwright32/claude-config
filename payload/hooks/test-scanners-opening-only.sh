@@ -3,17 +3,17 @@
 # (claude-config#5161), kept beside test-scanners-before-push.sh rather than in it, which is too big
 # already (#3926).
 #
-# A suite too slow to run before every push says so on a code line of its own,
+# A suite too slow to run before every push says so on a line that begins with
 # `OPENING_CHECK_ONLY="<its reason>"`. The gate then never runs it before a push, and lists it as
 # `AT-OPENING <path>`, which lib/pr-opening-check.sh reads and runs before a pull request opens. The
 # floor (.claude/scanners-floor.txt) names it in that form, and one that loses its mark blocks the
 # push by name, like any suite the floor names.
 #
-# The floor is held EQUAL to the selection at the push where the gate running is the checkout's own
-# copy, lib/repo-files.sh with it: a suite selected and not named blocks the push, naming the line
-# to add. Before this only test-scanners-before-push.sh held it equal, in CI alone, and that sent
-# pull requests back. A gate of another version selects by another rule, so there the old floor,
-# which only refuses a named suite no longer selected, still holds.
+# The floor is JUDGED against the listing, and no push is refused on it: a scanner selected and not
+# named never fails a push. Asked for its listing with SCANNERS_FLOOR=1, the gate adds what the
+# floor comes to against that listing, in FLOOR- lines. That is the one comparison of the two there
+# is: lib/pr-opening-check.sh reads it on a clone of the head, and test-scanners-before-push.sh
+# reads it over the real repository, which is the row CI runs.
 set -uo pipefail
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/suite-deadline.sh" || {
@@ -95,6 +95,10 @@ listing(){           # $1 = repo -> LIST, what the gate would run
   bounded_run "$CALL_DEADLINE" env SCANNERS_LIST=1 bash "$H" <<< "$(printf '{"tool_name":"Bash","tool_input":{"command":"git push"},"cwd":"%s"}' "$1")"
   LIST="$BOUNDED_OUT"
 }
+floor_listing(){     # $1 = repo -> LIST, the listing asked for the floor too, and FLOOR, its FLOOR- lines
+  bounded_run "$CALL_DEADLINE" env SCANNERS_LIST=1 SCANNERS_FLOOR=1 bash "$H" <<< "$(printf '{"tool_name":"Bash","tool_input":{"command":"git push"},"cwd":"%s"}' "$1")"
+  LIST="$BOUNDED_OUT"; FLOOR="$(grep '^FLOOR-' <<< "$LIST" || true)"
+}
 
 # --- the mark ----------------------------------------------------------------------------------
 R="$(mkrepo mark)"
@@ -112,8 +116,16 @@ suite "$R" blankmark "OPENING_CHECK_ONLY=\"\"
 $LISTS"
 suite "$R" commentmark "# OPENING_CHECK_ONLY=\"named in a comment\"
 $LISTS"
+# The gate reads lines, never shell: a line of a heredoc that begins with the mark is the mark.
+suite "$R" heredocmark "cat > /dev/null <<'FIXTURE'
+OPENING_CHECK_ONLY=\"a line of a fixture this suite writes\"
+FIXTURE
+$LISTS"
 commit_all "$R"
 listing "$R"
+[ "$(grep -E ' payload/hooks/test-heredocmark[.]sh$' <<< "$LIST")" = "AT-OPENING payload/hooks/test-heredocmark.sh" ] \
+  && check "a line inside a heredoc that begins with the mark is read as the mark: the suite is listed for the opening check, never left out" ok \
+  || check "a line inside a heredoc that begins with the mark is read as the mark: the suite is listed for the opening check, never left out" "got=$LIST"
 # Every line naming the suite, which must be the one AT-OPENING line and no SUITE line beside it.
 [ "$(grep -E ' payload/hooks/test-slowscan[.]sh$' <<< "$LIST")" = "AT-OPENING payload/hooks/test-slowscan.sh" ] \
   && check "a scanner marked OPENING_CHECK_ONLY is listed to run at the opening check, and not as a scanner" ok \
@@ -132,10 +144,11 @@ push "$R"
 
 # --- the floor names a marked suite in the listing's form ---------------------------------------
 floor "$R" payload/hooks/test-alpha.sh payload/hooks/test-blankmark.sh payload/hooks/test-commentmark.sh \
-  "AT-OPENING payload/hooks/test-slowscan.sh" "AT-OPENING payload/hooks/test-slowglob.sh"
+  "AT-OPENING payload/hooks/test-slowscan.sh" "AT-OPENING payload/hooks/test-slowglob.sh" \
+  "AT-OPENING payload/hooks/test-heredocmark.sh"
 commit_all "$R"
 push "$R"
-[ "$RC" -eq 0 ] && grep -q 'floor of 5' <<< "$OUT" \
+[ "$RC" -eq 0 ] && grep -q 'floor of 6' <<< "$OUT" \
   && check "a floor naming the suites marked for the opening check lets the push through" ok \
   || check "a floor naming the suites marked for the opening check lets the push through" "exit=$RC out=$OUT"
 suite "$R" slowglob "exit 0"; commit_all "$R"
@@ -144,7 +157,9 @@ push "$R"
   && check "a named suite that loses its mark for the opening check blocks the push, naming it" ok \
   || check "a named suite that loses its mark for the opening check blocks the push, naming it" "exit=$RC out=$OUT"
 
-# --- the floor held equal where the gate running is the checkout's own ---------------------------
+# --- an unnamed scanner never fails a push, the checkout's own gate or not -------------------------
+# The gate and its repository helper are the checkout's own copies here, byte for byte: the one
+# place a push was ever refused for a suite the floor does not name.
 R="$(mkrepo equal)"
 suite "$R" alpha "$LISTS"; suite "$R" beta "$LISTS"
 cp "$H" "$R/payload/hooks/scanners-before-push.sh"
@@ -156,32 +171,74 @@ push "$R"
 [ "$RC" -eq 0 ] \
   && check "a floor naming every suite the checkout's own gate selects lets the push through" ok \
   || check "a floor naming every suite the checkout's own gate selects lets the push through" "exit=$RC out=$OUT"
+floor_listing "$R"
+[ "$FLOOR" = "FLOOR-EQUAL 2" ] \
+  && check "asked for the floor with its listing, the gate says the floor names exactly the 2 suites listed" ok \
+  || check "asked for the floor with its listing, the gate says the floor names exactly the 2 suites listed" "got=$LIST"
+[ "$(grep -v '^FLOOR-' <<< "$LIST")" = "$(printf 'SUITE payload/hooks/test-alpha.sh\nSUITE payload/hooks/test-beta.sh')" ] \
+  && check "and the lines above it are the listing the gate always printed" ok \
+  || check "and the lines above it are the listing the gate always printed" "got=$LIST"
+listing "$R"
+[ "$LIST" = "$(printf 'SUITE payload/hooks/test-alpha.sh\nSUITE payload/hooks/test-beta.sh')" ] \
+  && check "a listing not asked for the floor carries no FLOOR line" ok \
+  || check "a listing not asked for the floor carries no FLOOR line" "got=$LIST"
+
+# A scanner run by section with no scanning section, the shape of tests/test-claude-sync.sh: the
+# gate selects it, lists no line for it and runs nothing of it, so the floor does not name it.
+suite "$R" bysection 'section(){ [ -z "${SECTION_ONLY:-}" ] || [ "$SECTION_ONLY" = "$1" ]; }
+section "one"
+n="$(git -C "$somewhere" ls-files | grep -c nested)"'
+commit_all "$R"
+push "$R"
+[ "$RC" -eq 0 ] && ! grep -q 'PUSH BLOCKED' <<< "$OUT" \
+  && check "a scanner run by section that has no scanning section, which no floor names, does not block the push" ok \
+  || check "a scanner run by section that has no scanning section, which no floor names, does not block the push" "exit=$RC out=$OUT"
+floor_listing "$R"
+[ "$FLOOR" = "FLOOR-EQUAL 2" ] \
+  && check "and the floor is still equal to the listing, which has no line for that suite" ok \
+  || check "and the floor is still equal to the listing, which has no line for that suite" "got=$LIST"
+
+# A draft suite nobody committed. CI reads the commit and never sees it.
+suite "$R" draft "$LISTS"
+push "$R"
+[ "$RC" -eq 0 ] && ! grep -q 'PUSH BLOCKED' <<< "$OUT" \
+  && check "a draft scanner not committed and not named does not block the push" ok \
+  || check "a draft scanner not committed and not named does not block the push" "exit=$RC status=$(git -C "$R" status --short | tr '\n' ' ') out=$OUT"
+rm -f "$R/payload/hooks/test-draft.sh"
+
+# Committed suites the floor does not name: still no refusal, and the floor's lines say which.
 suite "$R" gamma "$LISTS"
 suite "$R" slowmark "OPENING_CHECK_ONLY=\"a stand in\""
 commit_all "$R"
 push "$R"
-# The lines it lists to add are exactly the two unnamed ones: the named alpha and beta are not among them.
-[ "$RC" -eq 2 ] && [ "$(grep '^    ' <<< "$OUT")" = "$(printf '    payload/hooks/test-gamma.sh\n    AT-OPENING payload/hooks/test-slowmark.sh')" ] \
-  && check "with the checkout's own gate, a suite selected and not named blocks the push, naming each line to add" ok \
-  || check "with the checkout's own gate, a suite selected and not named blocks the push, naming each line to add" "exit=$RC out=$OUT"
-# By the fixture's folder name: git spells the top of the repository with its links resolved.
-grep -q -F "/equal/.claude/scanners-floor.txt does not name" <<< "$OUT" \
-  && check "and names the file the lines go in" ok \
-  || check "and names the file the lines go in" "out=$OUT"
-# The same push where the checkout's repository helper is another version.
-printf '# a later change to the helper\n' >> "$R/payload/hooks/lib/repo-files.sh"; commit_all "$R"
-push "$R"
-[ "$RC" -eq 0 ] \
-  && check "with a repository helper other than the checkout's own, a suite selected and not named does not block" ok \
-  || check "with a repository helper other than the checkout's own, a suite selected and not named does not block" "exit=$RC out=$OUT"
-# And where the gate is another version, as on a branch cut before a change to it.
-python3 "$DIR/lib/install-hook-libs.py" "$DIR/lib" "$R/payload/hooks/lib" repo-files.sh >/dev/null \
-  || check "the second install of the fixture's repository helper" "the install refused"
-printf '# a later change to the gate\n' >> "$R/payload/hooks/scanners-before-push.sh"; commit_all "$R"
-push "$R"
-[ "$RC" -eq 0 ] \
-  && check "with a gate other than the checkout's own, a suite selected and not named does not block" ok \
-  || check "with a gate other than the checkout's own, a suite selected and not named does not block" "exit=$RC out=$OUT"
+[ "$RC" -eq 0 ] && ! grep -q 'PUSH BLOCKED' <<< "$OUT" \
+  && check "a committed scanner selected and not named does not block the push" ok \
+  || check "a committed scanner selected and not named does not block the push" "exit=$RC out=$OUT"
+floor_listing "$R"
+[ "$FLOOR" = "$(printf 'FLOOR-UNNAMED AT-OPENING payload/hooks/test-slowmark.sh\nFLOOR-UNNAMED payload/hooks/test-gamma.sh')" ] \
+  && check "the floor's lines name each suite listed and not named, in the form the floor takes, and do not say equal" ok \
+  || check "the floor's lines name each suite listed and not named, in the form the floor takes, and do not say equal" "got=$LIST"
+
+# A suite the floor names that the gate does not list, and one named in the wrong form.
+floor "$R" payload/hooks/test-alpha.sh payload/hooks/test-beta.sh payload/hooks/test-gamma.sh \
+  payload/hooks/test-slowmark.sh payload/hooks/test-gone.sh
+commit_all "$R"
+floor_listing "$R"
+[ "$FLOOR" = "$(printf 'FLOOR-UNNAMED AT-OPENING payload/hooks/test-slowmark.sh\nFLOOR-UNSELECTED payload/hooks/test-gone.sh\nFLOOR-UNSELECTED payload/hooks/test-slowmark.sh')" ] \
+  && check "the floor's lines name a suite named and not listed, and one named bare that is listed for the opening check" ok \
+  || check "the floor's lines name a suite named and not listed, and one named bare that is listed for the opening check" "got=$LIST"
+
+# A floor that names no suite, or no floor at all, is said not judged: never equal, never a difference.
+printf '# a count, as the floor was before it named its suites\n3\n' > "$R/.claude/scanners-floor.txt"; commit_all "$R"
+floor_listing "$R"
+[ "$(grep -c . <<< "$FLOOR")" = 1 ] && grep -q '^FLOOR-NOT-JUDGED .*names no suite' <<< "$FLOOR" \
+  && check "a floor holding a count alone is said not judged, with why" ok \
+  || check "a floor holding a count alone is said not judged, with why" "got=$LIST"
+rm -f "$R/.claude/scanners-floor.txt"; commit_all "$R"
+floor_listing "$R"
+[ "$(grep -c . <<< "$FLOOR")" = 1 ] && grep -q '^FLOOR-NOT-JUDGED .*no [.]claude/scanners-floor[.]txt' <<< "$FLOOR" \
+  && check "a repository with no floor file is said not judged, with why" ok \
+  || check "a repository with no floor file is said not judged, with why" "got=$LIST"
 
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"

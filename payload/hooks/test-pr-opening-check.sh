@@ -135,6 +135,9 @@ here="$(printf '%s' "$payload" | sed -n 's/.*"cwd": *"\([^"]*\)".*/\1/p')"
 [ -d "$here/payload/hooks" ] || { echo "the folder named holds no payload/hooks" >&2; exit 2; }
 [ ! -f "$here/list-refuses" ] || { echo "PUSH BLOCKED: the stand in refuses to list" >&2; exit 2; }
 cat "$here/scanner-list.txt"
+# What it says of its floor, only when asked: a gate older than claude-config#5161 is never asked
+# in a way it answers, and floor-says.txt is absent for it.
+[ "${SCANNERS_FLOOR:-}" != 1 ] || [ ! -f "$here/floor-says.txt" ] || cat "$here/floor-says.txt"
 EOS
 }
 # A fixture suite. It fails as many checks as the number in the file beside it named
@@ -463,6 +466,52 @@ run
 check_eq "the check exits 1" "1" "$RC"
 check "it ran the three suites the gate lists, the one for the opening check among them" "Running 3 whole repository suites" "$OUT"
 check "and names that suite as failed, by its path" "FAILED: tests/test-gamma.sh:" "$OUT"
+
+# ---------------------------------------------------------------------------
+echo "the floor against the head's own listing is judged here, as the head's gate judges it (claude-config#5161)"
+mk floor
+run
+check_eq "a head whose gate says nothing of its floor passes" "0" "$RC"
+check "and the check says the floor was not judged, and who judges it first" "was not judged against the listing: the push gate at" "$OUT"
+check "naming CI's row" "test-scanners-before-push.sh in CI is the first to judge it" "$OUT"
+printf 'FLOOR-EQUAL 2\n' > "$REPO/floor-says.txt"; G add -A; G commit -q -m "a gate that judges its floor"
+run
+check_eq "a floor the head's gate says is equal passes" "0" "$RC"
+check "and the check says so, which shows it asked" "The floor names exactly the 2 suites the push gate lists" "$OUT"
+check_not "with no word of it not being judged" "was not judged" "$OUT"
+printf 'FLOOR-UNNAMED tests/test-new.sh\nFLOOR-UNNAMED AT-OPENING tests/test-slow.sh\nFLOOR-UNSELECTED tests/test-gone.sh\n' > "$REPO/floor-says.txt"
+G add -A; G commit -q -m "a floor that names other suites than the gate lists"
+run
+check_eq "a floor that differs from the listing fails the check" "1" "$RC"
+check "under the floor's own name" "FAILED: .claude/scanners-floor.txt:" "$OUT"
+check "naming each line to add, as the floor writes it" "add tests/test-new.sh, AT-OPENING tests/test-slow.sh" "$OUT"
+check "and each line to take out" "take out tests/test-gone.sh" "$OUT"
+check "the suites listed are still run, so every failure comes back at once" "All 2 whole repository suites passed" "$OUT"
+check_not "and the floor is not called equal" "The floor names exactly" "$OUT"
+verdict
+check_eq "the verdict is a failure" "1" "$VRC"
+check "naming the floor" ".claude/scanners-floor.txt" "$VOUT"
+# A gate that says both is not believed on the equal line.
+printf 'FLOOR-EQUAL 2\nFLOOR-UNSELECTED tests/test-gone.sh\n' > "$REPO/floor-says.txt"; G add -A; G commit -q -m "a gate that says both"
+run
+check_eq "a difference beside a line saying equal still fails the check" "1" "$RC"
+printf 'FLOOR-NOT-JUDGED .claude/scanners-floor.txt names no suite\n' > "$REPO/floor-says.txt"; G add -A; G commit -q -m "a floor that names nothing"
+run
+check_eq "a floor the gate could not judge passes" "0" "$RC"
+check "and the check gives the gate's reason" "was not judged against the listing: .claude/scanners-floor.txt names no suite" "$OUT"
+
+# ---------------------------------------------------------------------------
+echo "a listing line under a word this check does not know is said, and run when it names a suite"
+mk newword
+suite_text > "$REPO/tests/test-gamma.sh"; printf '1\n' > "$REPO/tests/test-gamma.sh.fails"
+printf 'SUITE tests/test-alpha.sh\nLATER tests/test-gamma.sh\nSOMETHING else entirely\n' > "$REPO/scanner-list.txt"
+G add -A; G commit -q -m "a gate newer than the check installed"
+run
+check_eq "the check exits 1" "1" "$RC"
+check "it says the word it does not know, and that the suite it names is run" "lists tests/test-gamma.sh under LATER, a word this check does not know. It is a suite of the head, so it is run with the rest" "$OUT"
+check "it ran that suite with the one it knows" "Running 2 whole repository suites" "$OUT"
+check "and names it as failed, by its path" "FAILED: tests/test-gamma.sh:" "$OUT"
+check "a line that names no suite of the head is said not read, in full" "a line this check cannot read (SOMETHING else entirely), so nothing was run for it" "$OUT"
 
 # ---------------------------------------------------------------------------
 echo "a suite failing on the base too is main being red: said, and not held against the branch"

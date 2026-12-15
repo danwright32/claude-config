@@ -1,22 +1,22 @@
 # The whole tree scanner suites scanners-before-push.sh is expected to select in this repository,
 # one path per line as `SCANNERS_LIST=1` prints them. It is a FLOOR: a suite listed here that the
 # gate no longer selects blocks the push and is named, while a scanner added and not yet listed
-# blocks it only where the installed gate is the checkout's own (below). Removing one deliberately
-# means taking its line out in the same change. It exists because on 2026-09-21 a conversion moved
-# the scanners off the text the installed gate recognised them by, two of them stopped being
-# selected in silence, and two defects that both of them catch reached main (claude-config#530). It
-# held a count until claude-config#1744, which said only that fewer were selected, never which, and
-# had drifted to 6 while 21 were selected (measured 2026-10-25). test-scanners-before-push.sh holds
-# this list equal to what the gate selects.
+# never does. Removing one deliberately means taking its line out in the same change. It exists
+# because on 2026-09-21 a conversion moved the scanners off the text the installed gate recognised
+# them by, two of them stopped being selected in silence, and two defects that both of them catch
+# reached main (claude-config#530). It held a count until claude-config#1744, which said only that
+# fewer were selected, never which, and had drifted to 6 while 21 were selected (measured 2026-10-25).
+# test-scanners-before-push.sh holds this list equal to what the gate selects.
 # Since claude-config#3183 it also names the suites that walk the checkout, which the gate runs only
 # when a push adds or changes a test suite, one per line as the listing prints them:
 # `WHEN-A-SUITE-CHANGES <path>`. One that stops being recognised is as silent as a scanner that does.
 # Never as a bare path: a gate installed before #3183 would take it for a scanner and block every push.
 # Since claude-config#5161 it also names the suites too slow for every push, which carry
-# `OPENING_CHECK_ONLY="<reason>"` on a code line; the gate never runs them before a push and
-# lists them for the opening check, one per line as `AT-OPENING <path>`. Where the gate installed
-# on the Mac is the checkout's own copy, it also refuses a push whose selection this file does not
-# name in full, naming each line to add.
+# `OPENING_CHECK_ONLY="<reason>"` at the start of a line; the gate never runs them before a push
+# and lists them for the opening check, one per line as `AT-OPENING <path>`. The opening check
+# (hooks/lib/pr-opening-check.sh) holds this list equal to the head's listing too, before a pull
+# request opens, by the gate's own comparison (`SCANNERS_FLOOR=1` with the listing), which is the
+# one test-scanners-before-push.sh reads. No push is refused for a suite this file does not name.
 payload/hooks/test-blank-check-cost.sh
 payload/hooks/test-branch-issue-reader.sh
 payload/hooks/test-check-duplication.sh

@@ -78,7 +78,7 @@ export HOOK_TESTS_RUNNING=1 WORK_NAMES_PROJECT_LIST="$TMPROOT/wn-projects.md"
 #     fixture, so SCANNERS_SUITE_PART=checkout runs them alone, and the case after the call further
 #     down runs them that way from a plain folder to see the lines.
 checkout_parts(){
-  local REAL _sel _unpublished _want _real_sel _real_floor _real_n _lockers _ln _sf _code _reg _declared _onfail _default _cap
+  local REAL _sel _unpublished _want _real_floor _real_n _lockers _ln _sf _code _reg _declared _onfail _default _cap
   # The selection against THIS repository, read rather than assumed. Fixtures can only confirm the
   # rule as written; what matters is which real suites it picks, and above all that it never picks
   # the four minute suite as a whole (measured 2026-09-21: the selection below runs in 27 seconds,
@@ -92,8 +92,12 @@ checkout_parts(){
   # it: the gate is handed the stub reader every fixture push gets (WN_READER, defined beside
   # wn_fire, before anything calls this function). Which commits count as added cannot be set from
   # here, since it is the checkout's own knowledge of its remote, so it is detected below.
+  # Asked for what the floor comes to against that listing in the same call (SCANNERS_FLOOR=1), and
+  # those lines are set apart, so every check below reads the listing alone.
   _sel="$(printf '{"tool_name":"Bash","tool_input":{"command":"git push"},"cwd":"%s"}' "$REAL" \
-          | SCANNERS_LIST=1 WORK_NAMES_REGISTRY_READER="$WN_READER" bash "$H" 2>&1)"
+          | SCANNERS_LIST=1 SCANNERS_FLOOR=1 WORK_NAMES_REGISTRY_READER="$WN_READER" bash "$H" 2>&1)"
+  _real_floor="$(grep '^FLOOR-' <<< "$_sel" || true)"
+  _sel="$(grep -v '^FLOOR-' <<< "$_sel" || true)"
   _unpublished=""
   case "$_sel" in
     *'PUSH BLOCKED: a commit this push adds names a work organisation or repository in its message.'*'Judged: every commit, since this repository knows no remote branch to compare against'*) _unpublished=1 ;;
@@ -142,7 +146,6 @@ checkout_parts(){
   # installed gate takes for a scanner it does not select and blocks every push on, fails here.
   # The suites marked to run at the opening check only (claude-config#5161) are named the same way,
   # `AT-OPENING <path>`.
-  _real_sel="$(awk '/^(SUITE|SECTION) / { print $2 } /^(WHEN-A-SUITE-CHANGES|AT-OPENING) / { print }' <<< "$_sel" | sort -u)"
   # The guards CI alone ran until claude-config#5161, each placed by its time alone: under 10
   # seconds at the median runs at every push, slower at the opening check (a setting, decided on
   # 2026-12-15, not a measurement).
@@ -165,11 +168,13 @@ checkout_parts(){
   grep -q 'test-slack-drafts-only-gate-runners[.]sh' <<< "$_sel" \
     && check "#3662 the real repo's Slack gate runners suite, which walks nothing of the checkout, is not selected" "got=$_sel" \
     || check "#3662 the real repo's Slack gate runners suite, which walks nothing of the checkout, is not selected" ok
-  _real_floor="$(awk '/^[[:space:]]*#/ { next } $1 ~ /[.]sh$/ { print $1 } $1 == "WHEN-A-SUITE-CHANGES" || $1 == "AT-OPENING" { print $1 " " $2 }' "$REAL/.claude/scanners-floor.txt" 2>/dev/null | sort -u)"
-  _real_n="$(grep -c . <<< "$_real_sel")"
-  [ "$_real_n" -ge 21 ] && [ "$_real_sel" = "$_real_floor" ] \
+  # The comparison is the gate's own (SCANNERS_FLOOR=1, asked with the listing above), the one
+  # lib/pr-opening-check.sh reads before a pull request opens (claude-config#5161), so this row and
+  # that check cannot come to judge the floor by two rules.
+  _real_n="$(sed -n 's/^FLOOR-EQUAL \([0-9][0-9]*\)$/\1/p' <<< "$_real_floor")"
+  [ "$_real_floor" = "FLOOR-EQUAL $_real_n" ] && [ "${_real_n:-0}" -ge 21 ] \
     && check "#1744 the repository's floor names exactly the $_real_n suites the gate selects" ok \
-    || check "#1744 the repository's floor names exactly the $_real_n suites the gate selects" "selected and not named: $(comm -23 <(printf '%s\n' "$_real_sel") <(printf '%s\n' "$_real_floor") | tr '\n' ' ')/ named and not selected: $(comm -13 <(printf '%s\n' "$_real_sel") <(printf '%s\n' "$_real_floor") | tr '\n' ' ')"
+    || check "#1744 the repository's floor names exactly the suites the gate selects, 21 or more" "the gate says of its floor: $(tr '\n' ';' <<< "${_real_floor:-nothing}")"
   # NO SCANNER WAITS ON ANOTHER SUITE RUN'S LOCK (claude-config#2033). Every refusal for time this
   # gate gave on 2026-11-01 after #1997, seven of them at load averages of 21 to 95, named one run
   # still going: the sync suite's section scanning comments for undated numbers, running for 1 or 2
