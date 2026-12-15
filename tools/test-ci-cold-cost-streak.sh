@@ -414,8 +414,8 @@ drifted "#3863 main's commits that cannot be listed leave the second check unmea
 # run's record. budget_row <case> <commit number> <seconds>: the scripts suite's budget note, the
 # seconds of the 11 second budget; so 6.6 s is 0.600 of it and 8.8 s is 0.800. These are not
 # measured: the budget is the gate's setting and the seconds are the fixture's. The note judges a
-# stand-in command, so its row is held by the rule as every row is: the real budget row is on warn
-# only (#4991, tested below), and these cases are about the rule.
+# stand-in command, so its row is held by the rule as every row is, and these cases are about the
+# rule.
 row(){
   local d="$TMPROOT/$1/dl-$((1000 + $2))/part-cost-rows-${4:-2}"
   mkdir -p "$d"
@@ -568,44 +568,54 @@ n="$(grep -c '^run download' "$TMPROOT/transition/calls" || true)"
 
 # WARN ONLY (#4991, Dan's decisions of 2026-12-14). The rows above use a budget note for a stand-in
 # command, a row the rule judges as every row is judged, so they show the other rows fail main
-# exactly as before. The real budget row, bash payload/hooks/test-pr-review.sh, is on warn only
-# until nine runs of main carry the yardstick: past its line it prints a warning in the step's log
-# and the second check stays green on the other rows; once nine runs carry the yardstick it is red,
-# so it cannot stay warn only for good. The seconds are the fixture's, not measured.
+# exactly as before. own-suite-folder, the drafts gate's own suite judged from the repository folder,
+# is on warn only until nine runs of main carry a reading of it: with fewer it is watched and the
+# second check stays green on the other rows; with nine it is red, so it cannot stay warn only for
+# good. The real budget row, bash payload/hooks/test-pr-review.sh, has its line fitted and is judged
+# as every row is. The figures are the fixture's, not measured.
 pr_row(){ row "$1" "$2" "$(printf '2026-12-09T09:34:29.4688035Z           note: drafts gate budget on Linux, judging bash payload/hooks/test-pr-review.sh: %s s of the 11 second budget (60 percent), 6.100 s of processor time (#4328)' "$3")"; }
 pr_yard_row(){ row "$1" "$2" "$(printf '2026-12-13T04:31:51.1413696Z           note: drafts gate budget on Linux, judging bash payload/hooks/test-pr-review.sh: %s s of the 11 second budget (50 percent), 5.100 s of processor time; yardstick 8 wall samples 0.1000, 0.1000, 0.1000, 0.1000, 0.1000, 0.1000, 0.1000, 0.1000, at 0.1000 s a sample on the personal MacBook, so 50 percent of the budget there (#4328)' "$3")"; }
+# folder_row <case> <commit number> <reading>: own-suite-folder's reading of a limit of 36.0, so 25.2
+# is 0.700 of it and 39.6 is 1.100.
+folder_row(){ row "$1" "$2" "$(printf '2026-12-14T09:34:29.4688035Z           note: drafts gate costs on Linux, every case but suite-cold: own-suite-folder %s (2.10 s of processor time, unit 0.083 s, ceiling 36.0, samples %s; seconds per reading 2.100; yardstick per reading 0.0832 from 7; yardstick 7 samples 0.0832, 0.0840, 0.0851, 0.0839, 0.0845, 0.0836, 0.0848; yardstick least 0.0832, median 0.0840, greatest 0.0851) (#3170)' "$3" "$3")"; }
 WARN_MARK="::warning title=Drafts gate cost row on warn only past its line::"
-make_case warn-past "$(rep M 9)"
-readings warn-past 80.0 "${HEALTHY[@]}"
-for n in 1 2 3 4 5 6 7 8 9; do pr_row warn-past "$n" 13.200; done
-drifted "#4991 the budget row past its line on nine runs read without a yardstick leaves the second check green, saying it is on warn only" green "every one of the drafts gate's 1 cost rows was within its line*: suite-cold $HMID_S (line $cold_line). On warn only, turning nothing red until their line is fitted (#4991): budget-test-pr-review 1.200 (line *), warn only." warn-past
-check "#4991 and the step's log names it in a warning of its own, with its reading" "$(grep -q "^${WARN_MARK}budget-test-pr-review is on warn only until 9 runs of main carry a yardstick.*took 1.200 of its limit, past its line" "$TMPROOT/warn-past.err" && echo ok || echo "stderr: $(grep -i "warn only" "$TMPROOT/warn-past.err" | cut -c1-500)")"
-make_case warn-under "$(rep M 9)"
-readings warn-under 80.0 "${HEALTHY[@]}"
-for n in 1 2 3 4 5 6 7 8 9; do pr_yard_row warn-under "$n" 5.500; done
 make_case warn-eight "$(rep M 9)"
 readings warn-eight 80.0 "${HEALTHY[@]}"
-for n in 1 2 3 4 5 6 7 8; do pr_yard_row warn-eight "$n" 5.500; done
-pr_row warn-eight 9 5.500
-drifted "#4991 under its line with eight of nine runs carrying the yardstick it is watched, and the second check is green" green "every one of the drafts gate's 1 cost rows was within its line*On warn only, turning nothing red until their line is fitted (#4991): budget-test-pr-review 0.500 (line *), warn only." warn-eight
-check "#4991 and a watched row under its line raises no warning" "$(! grep -q "^${WARN_MARK}" "$TMPROOT/warn-eight.err" && echo ok || echo "stderr: $(grep "warn only" "$TMPROOT/warn-eight.err" | cut -c1-400)")"
-drifted "#4991 once nine runs of main carry the yardstick and the row is still on warn only, the second check is red, saying apart from any row run close to its limit that its line is to be fitted" red "1 of the drafts gate's cost rows has ended its warn only, so its line is to be fitted before main is green again. budget-test-pr-review: its warn only has ended*fit its line*WARN_ONLY*Within their line: suite-cold $HMID_S (line $cold_line)." warn-under
-case "$(run_case warn-under)" in
-  *"ran close to their limit"*) check "#4991 and never counts that row among rows that ran close to their limit" "answered: $(run_case warn-under | tr '\n' '|' | cut -c1-600)" ;;
+for n in 1 2 3 4 5 6 7 8; do folder_row warn-eight "$n" 39.6; done
+drifted "#4991 the folder row past its line in eight of nine runs is watched, and the second check is green, saying it is on warn only" green "every one of the drafts gate's 1 cost rows was within its line*: suite-cold $HMID_S (line $cold_line). On warn only, turning nothing red until their line is fitted (#4991): own-suite-folder 8 of 9 runs, warn only." warn-eight
+check "#4991 and a watched row raises no warning" "$(! grep -q "^${WARN_MARK}" "$TMPROOT/warn-eight.err" && echo ok || echo "stderr: $(grep "warn only" "$TMPROOT/warn-eight.err" | cut -c1-400)")"
+make_case warn-ended "$(rep M 9)"
+readings warn-ended 80.0 "${HEALTHY[@]}"
+for n in 1 2 3 4 5 6 7 8 9; do folder_row warn-ended "$n" 25.2; done
+drifted "#4991 once nine runs of main carry a reading of the folder row and it is still on warn only, the second check is red, saying apart from any row run close to its limit that its line is to be fitted" red "1 of the drafts gate's cost rows has ended its warn only, so its line is to be fitted before main is green again. own-suite-folder: its warn only has ended*fit its line*WARN_ONLY*Within their line: suite-cold $HMID_S (line $cold_line)." warn-ended
+case "$(run_case warn-ended)" in
+  *"ran close to their limit"*) check "#4991 and never counts that row among rows that ran close to their limit" "answered: $(run_case warn-ended | tr '\n' '|' | cut -c1-600)" ;;
   *) check "#4991 and never counts that row among rows that ran close to their limit" ok ;;
 esac
 # A row run close to its limit beside a row whose warn only ended: each is counted and worded apart.
 make_case warn-and-rise "$(rep M 9)"
 readings warn-and-rise 80.0 "${HEALTHY[@]}"
-for n in 1 2 3 4 5 6 7 8 9; do pr_yard_row warn-and-rise "$n" 5.500; budget_row warn-and-rise "$n" "$(over_line 50)"; done
-drifted "#4991 a row past its line beside a row whose warn only ended is red, each counted in its own sentence" red "1 of the drafts gate's cost rows ran close to their limit over main's last runs. budget-test-stand-in: *1 of the drafts gate's cost rows has ended its warn only, so its line is to be fitted before main is green again. budget-test-pr-review: its warn only has ended*" warn-and-rise
-case "$(run_case warn-under)" in
-  *"fails a pull request"*|*"One run passes alone"*) check "#4991 that red gives the row's own instruction, not the advice for a row that ran close to its limit" "answered: $(run_case warn-under | tr '\n' '|' | cut -c1-600)" ;;
+for n in 1 2 3 4 5 6 7 8 9; do folder_row warn-and-rise "$n" 25.2; budget_row warn-and-rise "$n" "$(over_line 50)"; done
+drifted "#4991 a row past its line beside a row whose warn only ended is red, each counted in its own sentence" red "1 of the drafts gate's cost rows ran close to their limit over main's last runs. budget-test-stand-in: *1 of the drafts gate's cost rows has ended its warn only, so its line is to be fitted before main is green again. own-suite-folder: its warn only has ended*" warn-and-rise
+case "$(run_case warn-ended)" in
+  *"fails a pull request"*|*"One run passes alone"*) check "#4991 that red gives the row's own instruction, not the advice for a row that ran close to its limit" "answered: $(run_case warn-ended | tr '\n' '|' | cut -c1-600)" ;;
   *) check "#4991 that red gives the row's own instruction, not the advice for a row that ran close to its limit" ok ;;
 esac
 make_case warn-only-rows "$(rep M 9)"
-for n in 1 2 3 4 5 6 7 8 9; do pr_row warn-only-rows "$n" 5.500; done
+for n in 1 2 3 4 5 6 7 8; do folder_row warn-only-rows "$n" 25.2; done
 drifted "#4991 a walk whose only row is on warn only is not green, since no row was judged" unmeasured "*no row but those on warn only*" warn-only-rows
+# The real budget row's line is fitted: judged as every row is, red past it and green under it,
+# whether or not its notes carry the yardstick.
+pr_line="$(python3 -B "$DIR/gate-cost-rows.py" line budget-test-pr-review within 2>&1)"
+make_case pr-under "$(rep M 9)"
+readings pr-under 80.0 "${HEALTHY[@]}"
+for n in 1 2 3 4 5 6 7 8 9; do pr_yard_row pr-under "$n" 5.500; done
+drifted "#4991 the real budget row under its fitted line of $pr_line on nine runs is green, judged beside the other rows and not on warn only" green "every one of the drafts gate's 2 cost rows was within its line*: budget-test-pr-review 0.500 (line $pr_line), suite-cold $HMID_S (line $cold_line)." pr-under
+make_case pr-past "$(rep M 9)"
+readings pr-past 80.0 "${HEALTHY[@]}"
+for n in 1 2 3 4 5 6 7 8 9; do pr_row pr-past "$n" 13.200; done
+drifted "#4991 the real budget row past its line on nine runs read without a yardstick is red, as any row past its line" red "1 of the drafts gate's cost rows ran close to their limit over main's last runs. budget-test-pr-review: the middle one of the last 9 runs with a reading took 1.200 of its limit, past its line of $pr_line*" pr-past
+check "#4991 and the step's log raises no warn only warning for it" "$(! grep -q "^${WARN_MARK}" "$TMPROOT/pr-past.err" && echo ok || echo "stderr: $(grep "warn only" "$TMPROOT/pr-past.err" | cut -c1-400)")"
 
 # A newer run hands the cold line on in both records: it is one reading, not two.
 make_case both-records "$(rep M 9)"

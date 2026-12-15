@@ -10628,17 +10628,17 @@ from main's 20 runs that read this same judgement as the cold row, so their midd
 of it, and the line is fitted from those runs the way the cold row's was. A suite-live red says to
 cut what judging the suite costs, in the suite or in the gate, and never that a pull request will
 fail on it.
-Two rows are on warn only until a line can be fitted for them (`WARN_ONLY` in
-`tools/gate-cost-rows.py`, #4991, Dan's decisions of 2026-12-14). The budget row waits for nine runs
-of main carrying the yardstick: until then its drift turns nothing red, and while its middle is past
-its line of 0.900 the walk prints a warning naming it. own-suite-folder, the main suite's own
+The budget row is judged by the same rule as the others, red past its fitted line of 0.540 of its
+yardstick (`ROW_LINES` in `tools/gate-cost-rows.py`), fitted from the nine runs of main that first
+carried the yardstick (#4991, Dan's choice of 2026-12-14). One row is on warn only until a line can
+be fitted for it (`WARN_ONLY` there, #4991, Dan's decisions of 2026-12-14). own-suite-folder, the main suite's own
 command judged from the repository folder (where the gate follows the suite into what it names, and
 on the personal MacBook on 2026-12-13 read 62.8 to 66.2 units, about six times its 10.4 to 10.9 from `/`), is judged in no run alone and waits for nine runs of
-main with a reading of it. Each is named in every answer of the second check, its reading printed,
+main with a reading of it. It is named in every answer of the second check, its reading printed,
 and once nine runs carry what it waits for it is red until its line is fitted from those nine as the
 cold row's was (their middle plus 3.29 times 1.25 of one run's standard deviation over three, since
 nine runs make a single window), set in
-`ROW_LINES` and the row taken out of `WARN_ONLY`, so neither stays warn only for good. A walk whose
+`ROW_LINES` and the row taken out of `WARN_ONLY`, so it does not stay warn only for good. A walk whose
 only rows are on warn only is unmeasured, never green.
 The four controls, which the
 main suite holds to read past their limit, say so in their record, and are red when their middle
@@ -11961,7 +11961,8 @@ trap; a helper killed outright leaves a record that holds only while its orphane
 or until that time. A helper waiting on GitHub, or running its gates or lessons review, does not
 hold. A run holding the full suite slot is named on a line of its own and does not hold either,
 since whole runs already take turns in that slot. A record that cannot be read gives `HOLD`, saying
-what, with exit 2; otherwise the exit is 0. Nothing waits on it by itself: `run-all-tests.sh` and the
+what, with exit 2; any other `HOLD` exits 3, and `FREE` exits 0, so `mac-hold.sh && <run>` starts the
+run only on `FREE` (claude-config#5168). Nothing waits on it by itself: `run-all-tests.sh` and the
 push scanners do not read it.
 
 ### Measuring the section time budget's margin

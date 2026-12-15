@@ -153,11 +153,13 @@ ROOM_PERCENT = 5
 # main's cold row was red over a rise in every reference row that was then cut. On those 93 the
 # middles of nine reached three-lessons 0.906, one-lesson 0.808 and short-budget 0.806; in the
 # rise, 0.940, 0.857 and 0.838. suite-cold's and suite-live's lines are explained below.
-# THE BUDGET ROW'S LINE IS NOT FITTED. The row was wall seconds of the budget, with nothing to
-# divide them by, and its readings ran from 0.488 to 1.769 of the budget over main's nine runs to
-# 2026-12-13 on runner speed and load alone. Since #4991 a run's note carries a yardstick timed
-# beside the judgement, and the row is read against it, so its line can be fitted once nine runs
-# of main carry one; until then the line is Dan's choice, and a window holds both kinds of reading.
+# THE BUDGET ROW'S LINE (#4991) is fitted from the nine runs of main whose notes carried a yardstick
+# timed beside the judgement, 49374032100 to 49455094805, the row's share being the judgement's
+# time in yardstick samples over the budget's. Their shares, newest first: 0.448, 0.484, 0.556, 0.474, 0.506, 0.497,
+# 0.523, 0.475, 0.502; their middle 0.497 and one run's sd 0.0313. The line is that middle plus 3.29
+# times 1.25 of that sd over three, 0.540, the cold row's form, since nine runs make one window and
+# no spread between windows. Dan chose it on 2026-12-14. Refit it from main's runs when the budget,
+# the case it judges or the yardstick changes (L316).
 # The two long lines rows printed a limit from #4370 on, so theirs rest on 18 runs (from the limit
 # the runners suite holds them to) and the scatter a middle of nine has under a normal curve,
 # 1.25 of one run's standard deviation over three: binds middles 0.906 to 0.923 (one run's sd 0.021),
@@ -172,8 +174,7 @@ ROW_LINES = {
     "three-lessons": 0.928,
     "one-lesson": 0.826,
     "short-budget": 0.841,
-    # Not fitted: see THE BUDGET ROW'S LINE above.
-    "budget-test-pr-review": 0.900,
+    "budget-test-pr-review": 0.540,
     "long-lines-binds": 0.944,
     "long-lines-outside": 0.826,
 }
@@ -208,24 +209,21 @@ ROW_LINES = {
 # The limit's headroom of 1.293 in the drafts suite puts that median at 0.850 of the limit, one
 # run's sd 0.034, and the line is 0.850 plus 3.29 times 1.25 of that sd over three. The twelve
 # windows of nine in those runs had middles from 0.829 to 0.861.
-# WARN ONLY UNTIL A LINE CAN BE FITTED (#4991, Dan's decisions of 2026-12-14: "Make that one row warn
-# only until #4991 lands: its drift prints a warning and never turns main red, the other 13 rows
-# unchanged", and "Keep it judged from / and watch the folder reading as a row no single run fails
-# on"). A row here is judged by the rule as every row is, and its words printed, but it turns
-# nothing red: past its line it is "warn", which the walk over main's runs prints as a warning, and
-# otherwise "watched". Each waits for RUNS runs carrying what its line is to be fitted from, given
-# beside it with the mark a share must carry to count, None where every reading counts. Once RUNS of
-# the runs read carry it the row is "ended", which turns main red like a red row, until its line is fitted and it is taken out of here, so no
+# WARN ONLY UNTIL A LINE CAN BE FITTED (#4991, Dan's decision of 2026-12-14: "Keep it judged from /
+# and watch the folder reading as a row no single run fails on"). A row here is judged by the rule
+# as every row is, and its words printed, but it turns nothing red: past its line it is "warn",
+# which the walk over main's runs prints as a warning, and otherwise "watched". Each waits for RUNS
+# runs carrying what its line is to be fitted from, given beside it with the mark a share must carry
+# to count, None where every reading counts. Once RUNS of the runs read carry it the row is "ended",
+# which turns main red like a red row, until its line is fitted and it is taken out of here, so no
 # row stays warn only for good. That verdict names the fit those RUNS runs can give, the cold row's:
 # their middle plus 3.29 times 1.25 of one run's standard deviation over 3 (the scatter of a middle
 # of nine). The mean of several windows' middles, as the older rows were fitted, needs runs that
-# make more than one window, which RUNS runs do not. The budget row waits for the yardstick its line was never fitted
-# against (THE BUDGET ROW'S LINE above). own-suite-folder is the drafts gate's own suite judged from
-# the repository folder, where the gate follows the suite into what it names, judged in no run
-# alone: it had no reading on main to fit a line from, so it waits for nine of its own.
+# make more than one window, which RUNS runs do not. own-suite-folder is the drafts gate's own suite
+# judged from the repository folder, where the gate follows the suite into what it names, judged in
+# no run alone: it had no reading on main to fit a line from, so it waits for nine of its own.
 YARDSTICK = "yardstick"
 WARN_ONLY = {
-    "budget-test-pr-review": (YARDSTICK, "a yardstick timed beside the judgement"),
     "own-suite-folder": (None, "a reading of it"),
 }
 COLUMNS = ("run", "case", "limit", "least", "readings in units", "readings in seconds", "yardstick used",
