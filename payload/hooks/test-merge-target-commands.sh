@@ -591,6 +591,32 @@ if mt_api_merge_untold "GH_REPO=acme/other gh pr view 7 && gh pr merge 7"; then 
 if mt_api_merge_untold "GH_REPO=acme/other git fetch && gh pr merge 7"; then fail "#4873 a merge was refused for a GH_REPO set on a git command: $MT_API_WHY"; else pass; fi
 if mt_api_merge_untold "unset GH_REPO; gh pr merge 7"; then fail "#4873 a merge was refused for a GH_REPO the line unsets: $MT_API_WHY"; else pass; fi
 
+# A MERGE WHOSE PROGRAM IS NAMED IN BRACES (#5128). bash expands `{gh,pr} merge 7` into gh pr merge 7
+# before it runs anything, and zsh does behind a runner or a modifier, so the reading gives the
+# command bash makes of the braces as a record of its own, settings and all, and the merge is read
+# as the one typed out is: its number, the repository its flag or its GH_REPO names, and a
+# GH_REPO that may not reach gh.
+c="bash -c '{gh,pr} merge 7 --squash'"
+eq "$(mt_pr_number "$c")" "7" "#5128 a merge behind a name in braces names its number"
+c="command {gh,pr,merge} 7 --squash"
+eq "$(mt_pr_number "$c")" "7" "#5128 so does one with the action in the braces too"
+c="command {gh,pr} merge 7 --repo acme/widget"
+eq "$(mt_repo_flag "$c")" "acme/widget" "#5128 its flag names its repository"
+c="GH_REPO=acme/widget command {gh,pr} merge 7"
+eq "$(mt_repo_flag "$c")" "acme/widget" "#5128 GH_REPO in front of a runner and a name in braces names the merge's repository"
+c="GH_REPO=acme/widget command {gh,pr} merge 7"
+eq "$(mt_repo_flag "$c")" "$(mt_repo_flag "GH_REPO=acme/widget command gh pr merge 7")" "#5128 as it does typed out"
+c="bash -c 'GH_REPO=acme/widget command {gh,pr} merge 7'"
+eq "$(mt_repo_flag "$c")" "acme/widget" "#5128 and in a string a shell is handed"
+c="env GH_REPO=acme/widget {gh,pr} merge 7"
+eq "$(mt_repo_flag "$c")" "acme/widget" "#5128 a GH_REPO env gives a name in braces names the merge's repository"
+if mt_api_merge_untold "GH_REPO=acme/widget command {gh,pr} merge 7"; then fail "#5128 a merge behind a name in braces was refused for a GH_REPO that reaches gh: $MT_API_WHY"; else pass; fi
+if mt_api_merge_untold "GH_REPO=acme/widget sudo {gh,pr} merge 7"; then pass; else fail "#5128 a GH_REPO that may not reach a gh named in braces was taken for the merge's repository"; fi
+c="bash -c '{gh,pr} view 7'"
+eq "$(mt_pr_number "$c")" "" "#5128 control: a view behind a name in braces is no merge"
+c="bash -c \"'{gh,pr}' merge 7\""
+eq "$(mt_pr_number "$c")" "" "#5128 control: quoted braces name no gh"
+
 # THE FAILURE PATH (#4873): a GH_REPO that may not reach gh, or one gh may get from elsewhere in the
 # line, is a repository that cannot be told. Read as the setting's, a merge behind `env -u GH_REPO`
 # would be judged as one repository's pull request while gh merges the folder's.
