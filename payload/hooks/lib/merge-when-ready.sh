@@ -758,8 +758,8 @@ done
 # bypass_judge), and nothing for every other merge.
 merge_text_get(){ # merge_text_get <head> [<flag>]: the merge command's words, set in merge_text_r
   local mx_a
-  merge_text_r=gh
-  for mx_a in "${merge_argv[@]}" ${2:+"$2"} --match-head-commit "$1"; do merge_text_r="$merge_text_r $mx_a"; done
+  merge_text_r=""
+  for mx_a in gh "${merge_argv[@]}" ${2:+"$2"} --match-head-commit "$1"; do merge_text_r="${merge_text_r:+$merge_text_r }$mx_a"; done
 }
 
 # Hand one gate a PreToolUse payload for the merge command; prints its reason when it refuses.
