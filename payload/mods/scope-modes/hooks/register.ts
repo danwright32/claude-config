@@ -559,9 +559,10 @@ const resolves = async ($: EngineInterface, repo: string): Promise<string | null
 
 // A marker file (the preparing marker, the answers lock), placed whole: written beside itself
 // with its owner, time and nonce, then linked into place, so of two at once exactly one is placed
-// and a reader never sees half of one. A marker whose owner is no open session, or older than
-// `staleMs`, is taken over by moving it aside in one rename (only one mover wins) and linking ours,
-// never removed and made again. Each outcome is its own answer, so each is said as itself (L11).
+// and a reader never sees half of one. A marker still inside its own `until` time, or one this
+// session still holds (its nonce in `live`), is held whatever the registry reads. Past that, one
+// whose owner is no open session, or older than `staleMs`, is taken over by moving it aside in one
+// rename (only one mover wins) and linking ours, never removed and made again. Each outcome is its own answer, so each is said as itself (L11).
 // `here` says the holder is this session itself (#2582): a second /sleep typed while this session's
 // own still asked its questions was told another session held it, and offered /wake, which would
 // have cleared the night being prepared. Every message built from a held marker reads it from here.
@@ -1188,10 +1189,6 @@ const openQuestions = async ($: EngineInterface, dir: string, repos: string[], g
   return { questions, rank, problems }
 }
 
-// The before bed questions about the queue's issues, after the repositories' (decided in #836: a
-// repository's answer is kept for every night and covers all its issues, while an issue's covers
-// one), sharing their round. Every issue a question was left on goes into the night's unanswered
-// list; each answer is posted on its issue as Dan's dated decision.
 // A question's issues with no answer on record. A record that cannot be checked counts as no answer,
 // so the question is asked rather than dropped.
 const unansweredIssues = async ($: EngineInterface, dir: string, q: OpenQuestion): Promise<number[]> => {
@@ -1202,6 +1199,10 @@ const unansweredIssues = async ($: EngineInterface, dir: string, q: OpenQuestion
   }
   return out
 }
+// The before bed questions about the queue's issues, after the repositories' (decided in #836: a
+// repository's answer is kept for every night and covers all its issues, while an issue's covers
+// one), sharing their round. Every issue a question was left on goes into the night's unanswered
+// list; each answer is posted on its issue as Dan's dated decision.
 const askIssues = async ($: EngineInterface, dir: string, repos: string[], round: Round, goalIssueList: GoalIssue[] = []): Promise<IssueRound> => {
   const { questions, rank, problems } = await openQuestions($, dir, repos, goalIssueList)
   const ordered = orderQuestions(questions, (repo, n) => rank.get(`${repo.toLowerCase()}#${n}`) ?? 5)
@@ -1929,9 +1930,9 @@ const prepareSleep = async ($: EngineInterface, began: { is: boolean; unstarted?
   const self = await $.session.id()
   const night = nightOf(now)
   // The before bed questions hold a preparing marker while they ask, so a second /sleep waits on
-  // them: placed whole with its owner and time, and a marker left by a session that died (its owner
-  // gone from the registry, or older than PREPARING_STALE_MS, L523) is taken over in one rename.
-  // /wake clears any.
+  // them: placed whole with its owner and time, and held for PREPARING_LIVE_MS whatever the registry
+  // reads. Past that, a marker left by a session that died (its owner gone from the registry, or
+  // older than PREPARING_STALE_MS, L523) is taken over in one rename. /wake clears any.
   await run($, ['mkdir', '-p', p.dir])
   const claim = await claimMarker($, p.preparing, PREPARING_STALE_MS, m => abandonedClaims.has(m.nonce), preparingHere, PREPARING_LIVE_MS)
   if ('held' in claim) {
