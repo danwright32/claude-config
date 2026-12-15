@@ -44,10 +44,15 @@ Its words still say when GitHub has not said whether it conflicts, never that it
 WHETHER IT CONFLICTS. GitHub works this out only after it is asked, and answers UNKNOWN until
 then. settle() is the one reader of it here: check and offer ask GitHub again, at most
 SETTLE_READS more times inside SETTLE_SECONDS of waiting, each wait timed by the shared polling
-policy (hooks/lib/gh-poll.sh, through gh_poll.py), and only an answer still not given makes a pull
-request a question for Dan. A policy that cannot be read, a wait that cannot be made, or a policy
-holding the next look past the wait ends the asking toward a question, never toward a merge. A listing and `mine` read an unsaid one once more at once, with
-no wait, since nothing merges from a row and the end of turn check waits for nothing.
+policy (hooks/lib/gh-poll.sh, through gh_poll.py). The asking also ends early when the policy
+cannot be read, a wait cannot be made, or the policy holds the next look past the wait. What an
+answer still not given then does depends on the path:
+  check and offer   the pull request is a question for Dan, never a merge.
+  check --own, mine the pull request stays in the merge bucket and is handed to the session's
+                    watcher, which waits on it, and its words say GitHub has not said, never that
+                    it has no conflict.
+A listing and `mine` read an unsaid one once more at once, with no wait, since nothing merges from
+a row and the end of turn check waits for nothing.
 
 THE KEPT LIST. Sorting reads each pull request's issues from GitHub, so a repository's sorted
 list is kept in state/old-prs/lists/ and said again, with its age,
