@@ -117,7 +117,7 @@ red_row() {  # $1 = what runs the merge, the rest = the command
 red_row "make" make -s land
 red_row "a python subprocess" python3 land.py
 if command -v npm >/dev/null 2>&1; then
-  red_row "an npm script" npm run --silent land
+  red_row "an npm script" npm run --silent land  # row-may-skip: a machine with no npm runs the else branch
 else
   echo "SUITE-PART-UNMEASURED the row of a merge run by an npm script, because npm is not on PATH"
 fi

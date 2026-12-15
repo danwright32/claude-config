@@ -198,7 +198,7 @@ def has_open_questions(args, command, place=None):
                         place=place)
 
 
-# What each open question of the section carries (claude-config#4757). /sleep asks every open item
+# What each open question of the section carries (claude-config#4757). /sleep asks the open items
 # in a dialog before the night, so a new issue's item that asks a question names the answers Dan can
 # pick, the one recommended and one line of why:
 #   - [ ] Keep the old flag? (choices: Keep it on / Turn it off) Recommended: Keep it on, since <why>.
@@ -207,6 +207,11 @@ def has_open_questions(args, command, place=None):
 # (mods/mod-kit/tests/openquestions-item-fixtures.ts), and a question is judged by the check
 # sleep_note's writer holds a noted one to (bedtime_question_faults in lib/sleep-report.py), so the
 # two sources of a bedtime question are held to one rule.
+#
+# An open item is a question (claude-config#5177). /sleep never asks one that states something or
+# records a decision already made, so a new issue's item that is either is refused, saying what to
+# write instead. What an item is comes from the rule /sleep reads it by (open_line_kind in
+# lib/sleep-report.py, held with the mod's lineKind to one set of cases).
 WHOLE_HEADING = re.compile(r"(?i)^[ \t]*#{1,6}[ \t]*Open questions[ \t]*\r?$")
 ANY_HEADING = re.compile(r"^#{1,6}[ \t]")
 # An item's line: a bullet or a number of up to three digits, then an optional box.
@@ -282,7 +287,12 @@ def item_choices(item):
     return out
 
 
-def section_entries(text, spelled=False, every=False):
+def _indent(line):
+    spread = line.expandtabs(4)
+    return len(spread) - len(spread.lstrip(" "))
+
+
+def section_entries(text, spelled=False, every=False, layout=False):
     """What the Open questions section of a text holds, in order: ("item", <item_choices>) for each
     open item, and ("paragraph", <line>) for each other line that is not None, blank, code or the
     continuation of an item. The first section, as mod-kit reads a body; `every`: each section the
@@ -293,16 +303,22 @@ def section_entries(text, spelled=False, every=False):
     heading (holds_open_questions) and no section could be entered, the one entry is ("unread", None):
     the lines under the heading cannot be told from the rest of the command, and a caller must say
     so rather than take the section for one that holds no question.
+
+    `layout`: each item also says how it is laid out, for a refusal to say why /sleep reads it as
+    it does: "line", the item whole; "under", when it is indented deeper than the section's first
+    item; "more", when an indented line that is no item continues it.
     """
     lines = (SPELLED_LINE_BREAK if spelled else LINE_BREAK).split(text)
     code = fenced_lines(lines, spelled)
     out = []
     inside = in_item = seen = False
+    first_indent = continued = None
     for line, is_code in zip(lines, code):
         if is_code:
             continue
         if (SPELLED_HEADING.search(line) if spelled else WHOLE_HEADING.match(line)) and (every or not seen):
             inside, seen, in_item = True, True, False
+            first_indent = continued = None
             continue
         # Any heading at a line's start, or the session line, ends the section, as in mod-kit.
         if inside and (ANY_HEADING.match(line) or line.startswith(SESSION_MARK)):
@@ -311,12 +327,25 @@ def section_entries(text, spelled=False, every=False):
             continue
         m = ITEM.match(line)
         if m:
-            in_item = True
+            in_item, continued = True, None
+            if first_indent is None:
+                first_indent = _indent(line)
             if m.group(1) not in ("x", "X") and m.group(2).strip():
-                out.append(("item", item_choices(m.group(2).strip())))
+                entry = item_choices(m.group(2).strip())
+                if layout:
+                    entry["line"] = _one_line(m.group(2))
+                    if _indent(line) > first_indent:
+                        entry["under"] = True
+                    continued = entry
+                out.append(("item", entry))
         elif not line.strip():
-            in_item = False
-        elif not in_item and not NONE_LINE.match(line.strip()):
+            in_item, continued = False, None
+        elif in_item:
+            # What follows a body in a command's text is the rest of the command, at the line's
+            # start, so only an indented line is taken as the item going on.
+            if continued is not None and line[:1] in (" ", "\t"):
+                continued["more"] = True
+        elif not NONE_LINE.match(line.strip()):
             out.append(("paragraph", line.strip()))
     if not seen and holds_open_questions(text, spelled):
         return [("unread", None)]
@@ -354,6 +383,22 @@ QUESTION_NEEDS = {
     "no-reason": "it needs the reason after the recommended answer, as , since <one line of why>",
 }
 NOT_A_QUESTION = "not-a-question"
+# What an open item that is no question needs, by what it is (claude-config#5177).
+ITEM_NEEDS = {
+    "statement": ("it states something and asks nothing, so /sleep has nothing to ask Dan and the line would "
+                  "sit open. Write it as the question Dan must answer, ending in a question mark, with its "
+                  "choices and the recommended one, or move it into the issue's own text above the section"),
+    "decision": ("it records a decision already made, which is no open question, and asking it again "
+                 "invites a second answer. Write the decision in the issue's own text above the section, "
+                 "and keep the section for what Dan has still to decide"),
+}
+# What a refused item is told of its layout: /sleep reads every bullet as an item, and only the
+# bullet's own line, so a refusal that comes of either says so.
+UNDER_ANOTHER = ("it is indented under another item, and /sleep reads every bullet as an item of its own, "
+                 "whatever its indent: put its words on the line of the item above it, or in the issue's own "
+                 "text above the section")
+GOES_ON = ("/sleep reads only an item's own line, and this one goes on under it: a question written on a "
+           "line under the item is never asked, so put it on the item's own line")
 UNREAD_SECTION = ("the Open questions heading: the gate found it in this command but could not read the lines "
                   "under it as the command spells the body, so it cannot tell whether a question there names "
                   "its choices. Write the body as a heredoc or in a file passed with --body-file, the heading "
@@ -371,7 +416,11 @@ def question_line_faults(args, command, place=None):
     Read from the create's own --body and any --body-file the gate can read, where a question
     written as a paragraph is named too, since /sleep reads only items. A body neither shows (a
     variable, a file this command writes) is read from the command's text, items only, since what
-    follows a body there is the rest of the command. A line that asks nothing is never judged.
+    follows a body there is the rest of the command. An open item that asks nothing is named too
+    (claude-config#5177), as a statement or as a decision already made, unless it says there are no
+    open questions; a paragraph that asks nothing is the section's prose, and is never judged. A
+    refused item indented under another, and a statement that goes on under its own line, are told
+    how /sleep reads them.
 
     A section whose heading is found and whose lines cannot be read is said (UNREAD_SECTION), never
     passed as holding no question. Two bodies are left to the rules that own them: a body file the
@@ -381,13 +430,13 @@ def question_line_faults(args, command, place=None):
     sources = []
     for body in scan.flag_values(args, "--body", "-b"):
         if holds_open_questions(body, spelled=True):
-            sources.append(section_entries(body, spelled=True))
+            sources.append(section_entries(body, spelled=True, layout=True))
     files = body_files(args, command, place)
     for _, state, detail in files:
         if state == "text" and holds_open_questions(detail):
-            sources.append(section_entries(detail))
+            sources.append(section_entries(detail, layout=True))
     if not sources and not any(state in ("hidden", "unreadable", "missing") for _, state, _ in files):
-        sources.append([e for e in section_entries(command, spelled=True, every=True) if e[0] != "paragraph"])
+        sources.append([e for e in section_entries(command, spelled=True, every=True, layout=True) if e[0] != "paragraph"])
     out = [UNREAD_SECTION] if any(kind == "unread" for entries in sources for kind, _ in entries) else []
     sources = [[e for e in entries if e[0] != "unread"] for entries in sources]
     if not any(sources):
@@ -404,11 +453,21 @@ def question_line_faults(args, command, place=None):
                 needs = [] if NOT_A_QUESTION in faults else ["it asks a question but is not an item, so /sleep would never ask it"]
                 words = entry
             else:
-                note = {"text": entry["words"], "options": entry["choices"],
-                        "recommended": entry.get("recommended"), "reason": entry.get("reason")}
-                faults = rules.bedtime_question_faults(note)
-                needs = [] if NOT_A_QUESTION in faults else [QUESTION_NEEDS.get(f) or rules.fault_said(f, note) for f in faults]
                 words = entry["words"]
+                kind = rules.open_line_kind(words, entry.get("line"))
+                if kind == "none":
+                    continue
+                if kind in ITEM_NEEDS:
+                    needs = [ITEM_NEEDS[kind]]
+                else:
+                    note = {"text": words, "options": entry["choices"],
+                            "recommended": entry.get("recommended"), "reason": entry.get("reason")}
+                    faults = rules.bedtime_question_faults(note)
+                    needs = [QUESTION_NEEDS.get(f) or rules.fault_said(f, note) for f in faults]
+                if needs and entry.get("under"):
+                    needs.append(UNDER_ANOTHER)
+                if kind == "statement" and entry.get("more"):
+                    needs.append(GOES_ON)
             line = "%s: %s" % (_quoted(words), "; ".join(needs))
             if needs and line not in out:
                 out.append(line)
@@ -648,7 +707,9 @@ QUESTION_CHOICES_RULE = {
             "   - [ ] Keep the old export flag? (choices: Keep it for old reports / Drop it and convert "
             "them) Recommended: Keep it for old reports, since nothing reads the new format yet.\n"
             "   A question already settled, or one that is not Dan's to decide, is no open question: "
-            "leave it out, and write None under the heading when none is left."),
+            "leave it out, and write None under the heading when none is left. An open item that states "
+            "something or records a decision already made is refused for the same reason "
+            "(claude-config#5177): /sleep asks only questions, so it would sit in the section unasked."),
     "override": "SKIP_OPEN_QUESTIONS_CHECK=1",
 }
 

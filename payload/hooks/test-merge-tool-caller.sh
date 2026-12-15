@@ -287,8 +287,8 @@ tool_rows() {  # $1 = a name for the folders, $2 = the tool's declared path
   case "$how" in
     npm\ *)
       if command -v npm >/dev/null 2>&1; then
-        route "run as the declaration says ($how)" sh -c "$how"
-        started "run by an npm script that starts it by its own first line" npm run --silent merge-direct -- 7
+        route "run as the declaration says ($how)" sh -c "$how"  # row-may-skip: a machine with no npm runs the else branch
+        started "run by an npm script that starts it by its own first line" npm run --silent merge-direct -- 7  # row-may-skip: a machine with no npm runs the else branch
       else
         echo "SUITE-PART-UNMEASURED the rows of $path run as $how: npm is not on PATH"
       fi ;;
@@ -477,7 +477,7 @@ tool_rows() {  # $1 = a name for the folders, $2 = the tool's declared path
   if [ -r "$REPO/$path" ]; then
     echo "SUITE-PART-UNMEASURED the row of $path as a file git cannot read: this user reads a file of mode 000"
   else
-    table_row "$path" "a file git cannot read" 2 "$runner $REPO/$path $words" "could not read that file"
+    table_row "$path" "a file git cannot read" 2 "$runner $REPO/$path $words" "could not read that file"  # row-may-skip: root reads a file of mode 000, so there the branch above runs instead
   fi
   chmod 644 "$REPO/$path"
   REPO="$keep_repo"

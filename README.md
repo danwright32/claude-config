@@ -159,6 +159,42 @@ not read. Each README suite asks it whether the repository lists `README.md`. Me
 2026-12-14, 3 runs each at load averages of 70 to 74 on 12 cores: 3.8 to 6.4 seconds for the bad
 bytes suite, 0.6 to 1.2 for the mods table and 0.2 to 0.3 for the line length.
 
+Six more guards had sent pull requests back from CI alone in the same count, 6 of the 41 (#5161).
+Each was timed alone, 7 runs on 12 cores at load averages of 10 to 18 on 2026-12-15, and read
+from the durations CI records for four runs of main. The rule: a guard that adds under 10 seconds
+at the median, timed alone, runs at every push, and a slower one runs at the opening check only.
+Four run at every push, in five suites, each with a listing check of its own:
+`hooks/test-hook-coverage.sh` (5.5 to 7.1 seconds alone, 4 to 6 on CI),
+`tools/test-time-push-gates.sh` (2.5 to 2.7, CI 2), the builder and reader prompt budgets in
+`skills/orchestrate/test-builder-type.sh` (1.5 to 2.1, CI 1) and `hooks/test-rule-file-budget.sh`
+(2.9 to 3.7, CI 1), and the word position scan over the real hooks, in a suite of its own,
+`hooks/test-word-position-scan.sh` (0.3 for the scan). `hooks/test-gh-reader.sh` still holds the
+same run beside the fixtures that watch the scan fail, and takes 24 to 36 on CI. Two run at the
+opening check. `tests/test-sleep-silence.sh` took 9.3 to 11.1 seconds alone (median 9.9) and 8 to
+10 on CI (median 10). The other is the floor's equality with the listing, which only
+`test-scanners-before-push.sh` held, in CI. The gate makes that comparison itself: asked for its
+listing with `SCANNERS_FLOOR=1` as well, it adds what `.claude/scanners-floor.txt` comes to
+against the lines it lists, `FLOOR-EQUAL <n>`, or `FLOOR-UNNAMED <line>` and
+`FLOOR-UNSELECTED <line>` for each difference, or `FLOOR-NOT-JUDGED <why>` where the file is gone
+or names no suite. `hooks/lib/pr-opening-check.sh` asks the head's own gate that in the listing
+call it already makes on its clone of the head, so it adds no run, and fails naming each line to
+add or take out, or the gate's reason where the gate could not judge the file. CI's row reads the
+same lines and fails on the same two answers; the row also wants 21 suites or more, which the
+check does not ask. A difference is first asked of the base's own gate on a clone of the base: one
+the base holds in every line is said as `MAIN IS RED` and not held against the branch, and where
+the base holds part of it, or could not be asked, the failure says so. A head whose gate answers no
+such question, or answers in a `FLOOR-` word the installed check does not know, is told the floor
+was not judged, and passes; CI's row is then the first to judge it. No push is
+refused for a suite the floor does not name: a push reads the checkout, drafts nobody committed
+among them, while the floor is a fact about the commit, which is what the opening check and CI
+read.
+
+A suite runs at the opening check only when a line of it begins with `OPENING_CHECK_ONLY=` and
+its reason. The gate finds that line in every suite's whole text (it cannot be a comment, and a
+line of a heredoc counts like any other), never runs such a suite before a push, and lists it as
+`AT-OPENING <path>`, which `hooks/lib/pr-opening-check.sh` runs with the rest. The floor names it
+in that form, and one that loses its mark blocks the push by name.
+
 A push that adds or changes a test suite also runs the suites that walk the checkout without
 listing it through git (#3183). A suite is one of those when its own code runs
 `hooks/lib/checkout-root.sh` to find the checkout and walks a tree (`os.walk`, `rglob`, or a `find`
@@ -4187,7 +4223,11 @@ comment or a quoted string counts, which refuses more scripts than push.
 `-zsh-gates-push.sh` a row for every merge gate the hooks block registers. They were one suite until
 it took 752 s on GitHub's runners, past the suite cost guard's 600 s line, so its sections were
 dealt by measured cost into the six, which run in one world, `lib/merge-push-route-harness.sh`,
-with every check as it was (#3772).
+with every check as it was (#3772). Each suite sourcing that harness fails, naming the line, when a
+row line of its own file never ran: a row bash could not run (a row name glued to a path), a row
+in a loop over an empty list, a row after the suite ended early with success. A row that does not
+run on some machine is marked `# row-may-skip: <why>` at the end of its line (#5120,
+`test-merge-push-route-harness.sh`).
 
 GitHub closes every issue a pull request body puts a closing word in front of, whatever the sentence
 around it says (L1018): "This does not close #4358" closed Overture #4358. `check-closing-keyword.sh`
@@ -6328,8 +6368,12 @@ the background, does this, in order:
    suites that compare paths failed there and on the base's clone alike, and both were reported as
    main being red when main was green.
 3. Runs there every suite the head's own `scanners-before-push.sh` lists, the ones it keeps for a
-   push that changes a suite included, through the head's own `run-all-tests.sh`, which judges each
-   as CI does. Beside them it runs each script a pull request workflow step runs on the pull
+   push that changes a suite included, and those it lists `AT-OPENING`, too slow for every push
+   (#5161), through the head's own `run-all-tests.sh`, which judges each
+   as CI does. The check runs from the copy a Mac has installed, so the head's gate can list a
+   line under a word that copy does not know: it says each such line, and runs the suite it names
+   with the rest. It also fails a head whose `.claude/scanners-floor.txt` does not name exactly
+   the suites listed, by the gate's own comparison (above, "Six more guards"). Beside them it runs each script a pull request workflow step runs on the pull
    request's base, or its base and head: `lib/ci-direct-checks.py` reads `.github/workflows` for
    them, so a step added there is run here with no list to keep.
 4. Asks the lessons review of the head, the push gate's question, and waits for it.
@@ -6442,8 +6486,7 @@ read the whole repository, the kind a change breaks without touching. It takes n
 and does not wait for one. A suite that reports UNMEASURED on a busy Mac fails the check, with a
 line saying to run it again. A workflow step that runs something other than `bash <script>` with
 the pull request's base, or base and head, as its arguments is not read. A repository without
-the two marker files is asked for nothing. Six guards run by CI alone are not among the suites
-the push gate lists, so they are not run here; #5161 holds that work.
+the two marker files is asked for nothing.
 
 Tests: `payload/hooks/test-pr-opening-check.sh` (the command, against fixture repositories whose
 origin is a bare clone on disk), the last section of `payload/hooks/test-review-before-pr-gate.sh`
@@ -10714,16 +10757,16 @@ cut what judging the suite costs, in the suite or in the gate, and never that a 
 fail on it.
 The budget row is judged by the same rule as the others, red past its fitted line of 0.540 of its
 yardstick (`ROW_LINES` in `tools/gate-cost-rows.py`), fitted from the nine runs of main that first
-carried the yardstick (#4991, Dan's choice of 2026-12-14). One row is on warn only until a line can
-be fitted for it (`WARN_ONLY` there, #4991, Dan's decisions of 2026-12-14). own-suite-folder, the main suite's own
+carried the yardstick (#4991, Dan's choice of 2026-12-14). own-suite-folder, the main suite's own
 command judged from the repository folder (where the gate follows the suite into what it names, and
-on the personal MacBook on 2026-12-13 read 62.8 to 66.2 units, about six times its 10.4 to 10.9 from `/`), is judged in no run alone and waits for nine runs of
-main with a reading of it. It is named in every answer of the second check, its reading printed,
-and once nine runs carry what it waits for it is red until its line is fitted from those nine as the
-cold row's was (their middle plus 3.29 times 1.25 of one run's standard deviation over three, since
-nine runs make a single window), set in
-`ROW_LINES` and the row taken out of `WARN_ONLY`, so it does not stay warn only for good. A walk whose
-only rows are on warn only is unmeasured, never green.
+on the personal MacBook on 2026-12-13 read 62.8 to 66.2 units, about six times its 10.4 to 10.9 from
+`/`), is judged in no run alone, and red past its line of 1.328, fitted from the nine runs of main
+that ended its warn only as the cold row's was (their middle plus 3.29 times 1.25 of one run's
+standard deviation over three, since nine runs make a single window). A row with no line yet can be
+put on warn only (`WARN_ONLY` there, empty now): it is named in every answer of the second check, its
+reading printed, and once nine runs carry what it waits for it is red until its line is fitted and
+set in `ROW_LINES`, so it does not stay warn only for good. A walk whose only rows are on warn only
+is unmeasured, never green.
 The four controls, which the
 main suite holds to read past their limit, say so in their record, and are red when their middle
 falls under 1.200 of it. The limit a run printed is the suite's own figure for that runner, so no
@@ -17342,12 +17385,17 @@ rules show and `sleep_note` refuses fewer than two of, its recommended answer fi
 morning saying what it lacks rather than asked (#4734); the ones an Open questions item names as
 `(choices: A / B)`, with the one it recommends and why where `Recommended: A, since <why>` follows
 them (#4757), read by mod-kit's shared reader, which checks the item off by its words alone; or Yes
-and No for a yes or no question; an item with none of those is never refused: it is asked as a free
-answer whose text says no choices were given, and says plainly that it is not worded as a question
-when no sentence of it ends in a question mark), then "Skip this one" and "Go to sleep, no more
-questions", the last question leaving skip off when it has answers, and a question with three
-answers or more showing three and no skip, any past three named in its text to be typed, so no
-choice is hidden (#1792; anything typed is the answer). Each answer is posted on its issue as Dan's
+and No for a yes or no question; no question is asked as a typed answer (#5177): an item with fewer
+than two answers to pick, one not worded as a question, and any question with more than the three
+answers the dialog can offer are left for the morning saying why, their issues not worked that
+night; an item that records a decision, "Decided by ..." or "Decided: ..." opening the line or a
+sentence after its question, is checked off as it is written, and so is one a dated decision comment
+on the issue already answers, the night summary naming each; an item saying there are no open
+questions, "None" however it goes on, "N/A" or "No open questions", asks nothing), then "Skip this
+one" and "Go to sleep, no more questions", the last question leaving skip off, and a question with
+three answers showing all three and no skip, so no choice is hidden (#1792; the dialog names no
+answer to type, and anything typed into its own free text field is still the answer). Each answer
+is posted on its issue as Dan's
 decision, dated in ET with the question quoted, and recorded so it is not asked again; every issue a
 question was left on is written to `state/sleep/unanswered/<generation>` before the record, so the
 night's queue leaves it out (a list that cannot be written stops sleep starting), and the question
@@ -19548,18 +19596,27 @@ with a question mark ending it or one of its sentences, and give at least two an
 what picking it does, one of them recommended with a one line reason, or say the choice is only
 your preference; `sleep_note` refuses one that does not (claude-config#4734). The recommended
 answer is listed first, labeled "(Recommended)", with its reason under the question; a question
-with none says why in a "No recommendation:" line. An Open questions item, bulleted or numbered, is
-never refused (claude-config#4757). One written as
+with none says why in a "No recommendation:" line. An Open questions item, bulleted or numbered,
+written as
 `Keep the old flag? (choices: Keep it on / Turn it off) Recommended: Keep it on, since <why>.` is
 asked with those choices, the recommended one first and labeled, its reason under the question; a
 new issue's question must be written that way, or `require-issue-fields.sh` refuses the create and
-says how to write it. An older item is asked as it is written, its "(Recommended)" choice first
-where it marks one; with no choices the line under it says "No choices were given with this
-question, so type your answer.", and says the line is not worded as a question when it has no
-question mark. A question noted on an earlier night with no answers or no question is not asked; it is
-left for the morning saying what it lacks. Every question also has "Go to sleep, no more questions", which
-asks nothing more, and an issue's question has "Skip this one", which goes on to the next; the last
-question leaves skip off when it has answers, since nothing follows it. The questions share one 10
+says how to write it. Every question asked has two answers to pick or three, all of them offered,
+and none is asked as a typed answer (claude-config#5177). An older item naming two answers is
+asked as it is written, its "(Recommended)" choice first where it marks one. An item with fewer
+than two answers, one not worded as a question, or a question with more than three answers, which
+is as many as the dialog can offer beside going to sleep, is not asked: it is left for the morning
+saying why, and its issue is not worked that night. An item that records a decision ("Decided by
+..." or "Decided: ...", opening the line or a sentence after its question) is not asked either: it
+is checked off as it is written and the night summary says so, and so is an item your dated
+decision comment on the issue already answers. An item that says there are no open questions
+("None", "None yet.", "N/A", "No open questions") asks nothing and holds nothing back.
+`require-issue-fields.sh` refuses a new issue whose open item is a statement or a decision, and
+says what to write instead. A question noted on an earlier night with no answers or no question is
+not asked; it is left for the morning saying what it lacks. Every question also has "Go to sleep,
+no more questions", which asks nothing more, and an issue's question has "Skip this one", which
+goes on to the next; the last question leaves skip off, since nothing follows it, and so does a
+question with three answers, which needs the place. The questions share one 10
 minute wait (a chosen
 limit, not a measurement); anything you leave unanswered gets the strictest choice for the night (no
 goal and so no work, no merge, no deploy, and an issue whose question is unanswered is not worked)

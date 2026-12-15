@@ -1,8 +1,9 @@
 // An issue's "Open questions" section (#1279, Dan 2026-10-17): what only Dan can decide about the
 // issue, one item a question, or None. The filing gate (hooks/issue_field_gate.py) refuses a new
-// issue without the section; /sleep asks every open item in its goal issues' sections before the
-// night begins and checks each off as it is answered; picker-manners adds a question Dan is asked
-// about an issue. The one reader and the one writer of the section, pure, kept here and copied byte
+// issue without the section; /sleep asks the open items in its goal issues' sections before the
+// night begins and checks each off as it is answered, or as it is written when the item records a
+// decision already made (#5177); picker-manners adds a question Dan is asked about an issue. The
+// one reader and the one writer of the section, pure, kept here and copied byte
 // for byte into each mod that uses it (hooks/mod-kit/openquestions.ts, which
 // tools/check-mod-shared-parts.sh holds to this one), since a mod cannot import another's files.
 //
@@ -193,13 +194,12 @@ export const bareIssuesIn = (question: string): number[] => {
 }
 
 // The line /sleep's before bed dialog puts under a question (#4734): which answer it recommends and
-// why, or that it has none; or, for one with no answers to pick, that no choices were given with it
-// (#4757). Named here, since /sleep writes it and picker manners must read past it.
+// why, or that it has none. Named here, since /sleep writes it and picker manners must read past it.
+// A question with no answers to pick is never asked (#5177), so no line says none were given.
 export const RECOMMENDED_LEAD = 'Recommended: '
 export const NO_RECOMMENDATION_LEAD = 'No recommendation: '
-export const NO_CHOICES_LEAD = 'No choices were given'
 const SLEEP_ISSUES = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+#\d+(?: and #\d+)*:\s*/
-const RECOMMENDATION_LINE = new RegExp(`\\n(?:${RECOMMENDED_LEAD}|${NO_RECOMMENDATION_LEAD}|${NO_CHOICES_LEAD})[^\\n]*$`)
+const RECOMMENDATION_LINE = new RegExp(`\\n(?:${RECOMMENDED_LEAD}|${NO_RECOMMENDATION_LEAD})[^\\n]*$`)
 
 /**
  * A question's own words, without the issues /sleep puts in front of them ("o/r#12 and #14: ") or
@@ -277,4 +277,26 @@ export const withQuestion = (body: string, question: string, answered?: { answer
   if (last >= 0) lines.splice(last + 1, 0, item)
   else lines.splice(s.head + 1, 0, '', item)
   return lines.join(eol)
+}
+
+/**
+ * The body with the open item of these words checked off as it is written (#5177): its box ticked,
+ * its line kept word for word and nothing added, for a line that already says what was decided and
+ * when. The item is found as withQuestion finds one, by its words. A body with no such open item
+ * comes back unchanged, so nothing is ever added and running it twice changes nothing more.
+ */
+export const withItemChecked = (body: string, question: string): string => {
+  const q = oneLine(question)
+  const eol = body.includes('\r\n') ? '\r\n' : '\n'
+  const lines = body.split(/\r?\n/)
+  const code = fencesOf(lines).code
+  const s = sectionOf(lines, code)
+  if (!s) return body
+  for (let i = s.head + 1; i < s.end; i++) {
+    const m = code[i] ? null : BULLET.exec(lines[i] as string)
+    if (!m || m[1] === 'x' || m[1] === 'X' || wordsOf(m[2] ?? '') !== q) continue
+    lines[i] = `- [x] ${(m[2] ?? '').trim()}`
+    return lines.join(eol)
+  }
+  return body
 }

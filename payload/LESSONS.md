@@ -2768,6 +2768,9 @@ for reference; L6 was reviewed and deliberately not adopted.
 - **L888. A function that looks back over past days must be handed data loaded for that whole span, because a loader shared with callers that only look forward drops the past, and a missing past exception then reads as an ordinary day.** (slate#5691, 2026-12-05)
   NO CHECK: whether data covers the span a caller reads is a property of each call, so no general scan can see it; Slate#5691 adds its own test
   SHORT: A lookback must get data loaded for its whole span: a loader shared with forward-only callers drops the past, so a missing exception reads as normal.
+- **L927. A SQL guard written as IF NOT (condition) passes when the condition is NULL, so write IS NOT TRUE and prove it raises on a row with the nullable field empty.** (bidspoke#5407, 2026-12-15)
+  NO CHECK: a scan cannot tell which SQL conditions can be NULL
+  SHORT: A SQL guard IF NOT (cond) passes on NULL, so write IS NOT TRUE and prove it raises with the nullable field empty.
 
 ## Data safety
 
@@ -7774,6 +7777,14 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: Join a time to its AM or PM, and a figure to its unit, with a non-breaking space, or a narrow column wraps the suffix alone.
 
 ## External systems
+- **L1044. A program or data handed to another process as one command line argument must stay well under 128 KiB, because Linux refuses any single argument of 131072 bytes or more while macOS has no such limit, so the fault passes every run on a Mac and fails only on Linux.**
+  (claude-config#5221, 2026-12-15)
+  NO CHECK: the scan that would hold it is filed as danwright32/claude-config#5221 and is not built yet
+  SHORT: An inline program or payload passed as ONE argument must stay under 128 KiB: Linux refuses longer, macOS does not, so only CI on Linux fails.
+- **L925. A service key recreated under a different account inherits that account's plan, not the old key's, so before swapping compare the old key's daily volume with the new account's free limit, and read what the service does past it, since some fail open with no error.**
+  (trypennie#787, 2026-12-15)
+  NO CHECK: a key swap is done by hand in each vendor's console, so only reading the next day's usage can show it
+  SHORT: A key recreated in another account gets that account's plan: check its free limit against real volume, and whether it fails open, before swapping.
 - **L921. A CI check that reads a pull request's title or description must read it live from the API, not from the event that started the run, because a re-run replays that event and cannot see a fixed description.**
   (bidspoke#5110, 2026-12-11)
   NO CHECK: not built yet; a scan of workflow files for the event body would hold it, tracked in bidspoke#5110
@@ -9257,6 +9268,10 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: A plan shipped with its own audit unresolved is read as THE plan, so file the correction as a gating issue alongside the phase issues.
 
 ## Cross-system reliability
+- **L926. Rerunning a CI deploy run deploys that run's own commit, not the branch's newest, so a rerun after a later deploy succeeded rolls production back; to retry a deploy, dispatch a fresh run on the branch instead.**
+  (claude-config#5210, 2026-12-15)
+  NO CHECK: a hook can hold it but is not built yet, filed as claude-config#5210
+  SHORT: A deploy rerun deploys that run's OLD commit, so rerunning one a later deploy superseded rolls production back: dispatch a fresh run instead.
 - **L924. A handler whose action is only right before a moment (a call, a deadline) must check that moment when its event arrives late, because a replayed backlog acts after it.**
   (bidspoke#5320, 2026-12-14)
   NO CHECK: whether an action is time bound is a domain fact no static check can read
