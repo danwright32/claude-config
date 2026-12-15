@@ -7777,6 +7777,10 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: Join a time to its AM or PM, and a figure to its unit, with a non-breaking space, or a narrow column wraps the suffix alone.
 
 ## External systems
+- **L1044. A program or data handed to another process as one command line argument must stay well under 128 KiB, because Linux refuses any single argument of 131072 bytes or more while macOS has no such limit, so the fault passes every run on a Mac and fails only on Linux.**
+  (claude-config#5221, 2026-12-15)
+  NO CHECK: the scan that would hold it is filed as danwright32/claude-config#5221 and is not built yet
+  SHORT: An inline program or payload passed as ONE argument must stay under 128 KiB: Linux refuses longer, macOS does not, so only CI on Linux fails.
 - **L925. A service key recreated under a different account inherits that account's plan, not the old key's, so before swapping compare the old key's daily volume with the new account's free limit, and read what the service does past it, since some fail open with no error.**
   (trypennie#787, 2026-12-15)
   NO CHECK: a key swap is done by hand in each vendor's console, so only reading the next day's usage can show it
