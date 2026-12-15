@@ -658,6 +658,8 @@ runbash "$(printf 'cd %s && python3 - <<\x27EOF\x27\n%s\nEOF' "$FIX/dev/payload/
 refused "a script run after a cd into a payload folder keeps the old reading: a bare name it opens is a file there"
 runbash "$(printf 'python3 - <<\x27EOF\x27\n%s\nEOF' "$BODY")" "$FIX/dev/payload/hooks"
 refused "and so does a script started in a payload folder"
+runbash "$(printf 'cd %s && python3 - <<\x27EOF\x27\n%s\nEOF' "$FIX/dev/PAYLOAD/hooks" "$BODY")"
+refused "and so does one run after a cd into the payload folder spelled in capitals, the same folder on a volume that ignores case"
 runbash "$(printf 'cd - && python3 - <<\x27EOF\x27\n%s\nEOF' "$BODY")"
 refused "and one run after cd -, which names no folder"
 runbash "$(inline "$BODY")"

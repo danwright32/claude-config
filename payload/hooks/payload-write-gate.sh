@@ -1678,8 +1678,9 @@ def script_strings_as_text(cmd):
             if words[-1] == "-":
                 return cmd
             folder = os.path.join(folder, os.path.expanduser(words[-1]))
-        # Run inside a payload folder, a script writes there under any bare name it opens.
-        if "payload" in os.path.realpath(folder).split(os.sep):
+        # Run inside a payload folder, a script writes there under any bare name it opens. Any letter
+        # case, as elsewhere in this gate: a volume that ignores case opens the same folder.
+        if "payload" in os.path.realpath(folder).lower().split(os.sep):
             return cmd
         text = cmd[last["start"]:last["end"]]
         words = _sw.shell_tokens(text)
