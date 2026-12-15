@@ -659,8 +659,14 @@ runbash "$(printf 'cd %s && python3 - <<\x27EOF\x27\n%s\nEOF' "$FIX/dev/payload/
 refused "a script run after a cd into a payload folder keeps the old reading: a bare name it opens is a file there"
 runbash "$(printf 'python3 - <<\x27EOF\x27\n%s\nEOF' "$BODY")" "$FIX/dev/payload/hooks"
 refused "and so does a script started in a payload folder"
-runbash "$(printf 'cd %s && python3 - <<\x27EOF\x27\n%s\nEOF' "$FIX/dev/PAYLOAD/hooks" "$BODY")"
-refused "and so does one run after a cd into the payload folder spelled in capitals, the same folder on a volume that ignores case"
+# Only a volume that ignores letter case opens the payload folder under its name in capitals. Where
+# the volume tells case apart there is no such folder, and the script writes into none.
+if [ "$FIX/dev/PAYLOAD/hooks" -ef "$FIX/dev/payload/hooks" ]; then
+  runbash "$(printf 'cd %s && python3 - <<\x27EOF\x27\n%s\nEOF' "$FIX/dev/PAYLOAD/hooks" "$BODY")"
+  refused "and so does one run after a cd into the payload folder spelled in capitals, the same folder on a volume that ignores case"
+else
+  echo "SUITE-PART-UNMEASURED a script run after a cd into the payload folder spelled in capitals: this volume tells letter case apart, so PAYLOAD names no payload folder here"
+fi
 runbash "$(printf 'cd - && python3 - <<\x27EOF\x27\n%s\nEOF' "$BODY")"
 refused "and one run after cd -, which names no folder"
 runbash "$(inline "$BODY")"
