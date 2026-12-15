@@ -1272,16 +1272,16 @@ a link).
 `hooks/test-payload-write-gate-script-string.sh` holds the cases, on stand in files.
 
 What is only text is decided in one table (#5081). A command holds text it only writes, words the
-shell runs nothing from and no program is handed as a command, and three readings take such text
-for a write when it looks like one: the reading of every line as shell (a line that starts with
-`mkdir`, or holds a redirect), the reading of a quoted payload path in a script that writes, and
-the reading of a command string a script hands to a shell. Each kind of text used to be narrowed
-by itself, and on 2026-12-13 a builder was refused by all three readings in turn for the strings
-of one inline Python script that edited a test suite. Now the gate holds one table, `TEXT_KINDS`,
+shell runs nothing from and no program is handed as a command, and several of the gate's readings
+(`READINGS`) take such text for a write when it looks like one: the reading of every line as shell
+(a line that starts with `mkdir`, or holds a redirect), the reading of a quoted payload path in a
+script that writes, and the reading of a command string a script hands to a shell. A kind of text
+narrowed for one reading alone is still refused by the others, so the same harmless string is
+refused by each reading in turn. So the gate holds one table, `TEXT_KINDS`,
 and every reading takes its text from it (`as_read`): a kind of text is one row, blanked for the
 readings the row names, and nothing else narrows what a reading sees. Each row loosens the gate,
 so each is a decision of Dan made on its own terms, and where a row's terms do not hold or cannot
-be read the command is read as it always was. Three rows:
+be read the command is read as it always was. Its rows:
 
 - The single quoted arguments of a plain `printf` or `echo` (#3152, #3184), unchanged.
 - A heredoc body only `cat` or `tee` copies into a named file (#2722, #2789), unchanged.

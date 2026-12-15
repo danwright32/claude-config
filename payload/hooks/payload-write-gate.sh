@@ -665,8 +665,8 @@ def add_maybe(tok, base, written=True):
 # after it, as the pattern this gate kept did with <<E"OF", <<END-OF and a << inside a quoted string.
 # Where a body really ends is read by lib/shell-words.py, below, for the commands the shell runs.
 #
-# Three kinds of text are not read so, each a row of the one table every reading takes its text
-# from (TEXT_KINDS, below). The inside of a longer string of an inline Python script, whose code
+# Some kinds of text are not read so, each a row of the one table every reading takes its text
+# from (TEXT_KINDS, below), among them these. The inside of a longer string of an inline Python script, whose code
 # is still read as before (claude-config#5081, script_strings_as_text, below). The single quoted
 # arguments of a plain printf or echo (claude-config#3152,
 # printed_as_text, below). And (Dan, 2026-11-11, the middle path, claude-config#2722): a body only cat or tee copies
@@ -1372,7 +1372,7 @@ OPENED_PATH = r"open\(\s*([\"\x27][^\"\x27]+[\"\x27])\s*,\s*[\"\x27][wa]"
 #
 # An inline script that edits a file by string replacement holds the lines it writes in its
 # strings: a helper of a test suite that makes a fixture under "$RA/payload/...", a redirect, an
-# exec. Python runs none of it, and three readings below each refused it. The inside of such a
+# exec. Python runs none of it, and the readings in READINGS, below, each refused it. The inside of such a
 # string is blanked on every one of these terms, and the command is read as it always was
 # wherever one of them does not hold or cannot be read:
 #
@@ -1711,13 +1711,12 @@ def script_strings_as_text(cmd):
 # THE TEXT A COMMAND ONLY WRITES, DECIDED IN ONE TABLE (claude-config#5081).
 #
 # A command holds text it only writes: words the shell runs nothing from, handed to no program as
-# a command. Three readings below take such text for a write when it looks like one: the reading
+# a command. The readings in READINGS, below, take such text for a write when it looks like one: the reading
 # of every line as shell ("lines": a line that starts with mkdir, or holds a redirect), the
 # reading of a quoted payload path in a script that writes ("paths"), and the reading of a
 # command string a script hands to a shell ("strings"). The commands the shell itself runs are
-# read by lib/shell-words.py ("commands"). Each kind of text was narrowed by itself, for one
-# consumer at a time (#2722, #2789, #3152), and on 2026-12-13 a builder was refused by all three
-# readings in turn for the strings of one inline Python script.
+# read by lib/shell-words.py ("commands"). A kind of text narrowed for one reading alone is still
+# refused by the others, so the same harmless string is refused by each reading in turn.
 #
 # So what is text is decided once, here. Each row is one kind of text: the function that blanks
 # it, line breaks kept, and hands the command back unchanged wherever its terms do not hold or
@@ -1779,8 +1778,8 @@ segments = list(crude)
 # directory it runs in, so a cd inside one moves only what follows it there. Only added to the
 # segments of the whole command above, which still read every line of it, heredoc bodies included,
 # except a body only cat or tee copies into a named file, which is blank there (claude-config#2722),
-# and the single quoted arguments of a plain printf or echo, blank the same way (claude-config#3152).
-# So are the commands inside a substitution, which those segments never read as commands of their
+# and the single quoted arguments of a plain printf or echo, blank the same way (claude-config#3152),
+# and every other kind of text TEXT_KINDS names for the "lines" reading. So are the commands inside a substitution, which those segments never read as commands of their
 # own, those in the body of a heredoc whose end marker is unquoted among them, since the shell runs
 # them too (claude-config#2053). And with a heredoc, every command it runs, each in the directory it
 # runs in: the segments above read a cd in a body as moving the commands after it, which the shell

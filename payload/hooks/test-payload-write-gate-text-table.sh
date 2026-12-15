@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Tests for the payload write gate's one table of the text a command only writes (claude-config#5081).
 #
-# Three readings of a Bash call refused text that an inline Python script only holds in a string:
+# Several readings of a Bash call (the gate's READINGS) refused text that an inline Python script only holds in a string:
 # the reading of a quoted payload path in a script that writes, the reading of every heredoc line
 # as shell, and the reading of a command string handed to a shell. The gate now decides once, in
 # one table every reading consults, which parts of a command are text.
