@@ -61,7 +61,9 @@ import {
   askOptions,
   askText,
   BEDTIME_HEADER,
+  type Decision,
   decisionComment,
+  decisionsIn,
   GO_TO_SLEEP,
   goalAnswer,
   goalOptions,
@@ -71,12 +73,16 @@ import {
   groupQuestions,
   heldGuardsSaid,
   type HeldIssueState,
+  lineBeyond,
+  lineKind,
   orderQuestions,
   priorityRank,
   questionsIn,
   RECOMMENDED,
   refusedWhy,
   sectionQuestion,
+  type Settled,
+  settledSaid,
   SKIP_QUESTION,
   unansweredText,
   type IssueQuestion,
@@ -91,7 +97,7 @@ import { overnightData } from './overnightdata.ts'
 import { errorText, missingOf, skewNews } from './mod-kit/skew.ts'
 import { HOLD_MAX_MS, whileHeld } from './mod-kit/held.ts'
 import { type AskedIo, type AskedOptions, recordedAsk } from './mod-kit/asked.ts'
-import { openQuestionsIn, withQuestion } from './mod-kit/openquestions.ts'
+import { openQuestionsIn, withItemChecked, withQuestion } from './mod-kit/openquestions.ts'
 import { guardQuestion } from './mod-kit/designquestions.ts'
 import { askAnyAccount } from './mod-kit/ghaccounts.ts'
 import { answeredLook, failedLook, nextWaitMs, pollLib, takeLook, type Poll } from './mod-kit/ghpoll.ts'
@@ -1043,8 +1049,10 @@ const postAnswer = async (
 }
 
 // An answered question checked off in its issue's Open questions section (#1279): the body read and
-// written whole through gh, the item marked with the answer and its date. Null once it is; else why.
-const checkOff = async ($: EngineInterface, repo: string, issue: number, text: string, answer: string): Promise<string | null> => {
+// written whole through gh, the item marked with the answer and its date, which is today's unless
+// the answer was read from a comment that carries its own (#5177). An item that records a decision
+// has no answer to add (`answer` null), and is checked off as it is written. Null once it is; else why.
+const checkOff = async ($: EngineInterface, repo: string, issue: number, text: string, answer: string | null, date?: string): Promise<string | null> => {
   const r = await ghAnyAccount($, ['issue', 'view', String(issue), '--repo', repo, '--json', 'body'])
   if (!('stdout' in r)) return ghSaid(r.failures.find(f => !notFoundOnGitHub(f)) ?? (r.failures[0] as GhRun))
   let body: string
@@ -1054,7 +1062,7 @@ const checkOff = async ($: EngineInterface, repo: string, issue: number, text: s
   } catch {
     return "GitHub's answer was not JSON"
   }
-  const next = withQuestion(body, text, { answer, date: etDate(await $.clock.now()) })
+  const next = answer === null ? withItemChecked(body, text) : withQuestion(body, text, { answer, date: date ?? etDate(await $.clock.now()) })
   if (next === body) return null
   const w = await ghAnyAccount($, ['issue', 'edit', String(issue), '--repo', repo, '--body-file', '-'], notFoundOnGitHub, next)
   return 'stdout' in w ? null : ghSaid(w.failures.find(f => !notFoundOnGitHub(f)) ?? (w.failures[0] as GhRun))
@@ -1064,8 +1072,9 @@ const checkOff = async ($: EngineInterface, repo: string, issue: number, text: s
 // questions section of each goal's issues (#1279), still open: not yet answered on their issue, and
 // their issue not closed. Each failure to read is said, never read as no questions (L215).
 type GoalIssue = { repo: string; issue: number }
-const openQuestions = async ($: EngineInterface, dir: string, repos: string[], goalIssueList: GoalIssue[] = []): Promise<{ questions: OpenQuestion[]; rank: Map<string, number>; problems: string[] }> => {
+const openQuestions = async ($: EngineInterface, dir: string, repos: string[], goalIssueList: GoalIssue[] = []): Promise<{ questions: OpenQuestion[]; rank: Map<string, number>; problems: string[]; settled: Settled[] }> => {
   const problems: string[] = []
+  const settled: Settled[] = []
   const found: IssueQuestion[] = []
   const notesDir = `${dir}/notes`
   const ls = await run($, ['ls', '-1', notesDir])
@@ -1092,17 +1101,19 @@ const openQuestions = async ($: EngineInterface, dir: string, repos: string[], g
   const viewed = new Map<string, string>()
   for (const g of goalIssueList) {
     const k = `${g.repo.toLowerCase()}#${g.issue}`
-    const r = await ghAnyAccount($, ['issue', 'view', String(g.issue), '--repo', g.repo, '--json', 'state,labels,body,url'])
+    const r = await ghAnyAccount($, ['issue', 'view', String(g.issue), '--repo', g.repo, '--json', 'state,labels,body,url,comments'])
     if (!('stdout' in r)) {
       problems.push(`The Open questions of ${g.repo}#${g.issue} could not be read (${ghSaid(r.failures.find(f => !notFoundOnGitHub(f)) ?? (r.failures[0] as GhRun))}), so none of them was asked.`)
       continue
     }
     let body: string
+    let decisions: Decision[]
     try {
-      const j = JSON.parse(r.stdout) as { state?: unknown; body?: unknown; url?: unknown }
+      const j = JSON.parse(r.stdout) as { state?: unknown; body?: unknown; url?: unknown; comments?: unknown }
       // A pull request's number reads as an issue in gh issue view: it has no section to ask.
       if (String(j.state).toUpperCase() === 'CLOSED' || /\/pull\/\d+/.test(String(j.url ?? ''))) continue
       body = typeof j.body === 'string' ? j.body : ''
+      decisions = decisionsIn(j.comments)
     } catch {
       problems.push(`The Open questions of ${g.repo}#${g.issue} could not be read (GitHub's answer was not JSON), so none of them was asked.`)
       continue
@@ -1116,7 +1127,31 @@ const openQuestions = async ($: EngineInterface, dir: string, repos: string[], g
     // Each item with the answers it names and the one it recommends (#4757), or Yes and No for a yes
     // or no question (#1771); its words without them are the question, as an answer is recorded and
     // checked off by.
-    for (const item of section.open) found.push(sectionQuestion(g.repo, g.issue, item))
+    for (const item of section.open) {
+      const q = sectionQuestion(g.repo, g.issue, item)
+      const kind = lineKind(q.text, item)
+      // A line saying there are no open questions asks nothing and records nothing.
+      if (kind === 'none') continue
+      // An item that records a decision already made, or whose answer a decision comment on the
+      // issue already holds (another Mac's round posts one, and keeps its record there), is never
+      // asked (#5177): it is checked off here, and what is said of it goes in the night summary. A
+      // design round guard question is the guard's own to settle (#2261), whatever a comment says.
+      const decision = kind === 'decision' || guardQuestion(q.text) ? undefined : decisions.find(d => d.question === q.text)
+      if (kind !== 'decision' && !decision) {
+        found.push(q)
+        continue
+      }
+      const off = await checkOff($, g.repo, g.issue, q.text, decision ? decision.answer : null, decision?.date)
+      const line = decision ? undefined : lineBeyond(q.text, item)
+      settled.push({ repo: g.repo, issue: g.issue, text: q.text, ...(line ? { line } : {}), how: decision ? 'answered' : 'decided', ...(decision ? { answer: decision.answer, date: decision.date } : {}), ...(off ? { failed: off } : {}) })
+      // Kept as answered, so the same words an earlier night left and noted are passed over below
+      // and by the morning's pickers, checked off or not: the line is settled either way. A record
+      // already there is the round's own of the answer it posted, and is left as it is.
+      const path = answeredPath(dir, g.repo, g.issue, q.text)
+      if (await $.fs.exists(path).catch(() => false)) continue
+      const kept = await writeWhole($, path, `${JSON.stringify({ repo: g.repo, issue: g.issue, text: q.text, answer: decision ? decision.answer : q.text, at: await $.clock.now(), settled: decision ? 'answered in a comment' : 'decided in its line' })}\n`)
+      if (kept) problems.push(`${g.repo}#${g.issue}'s Open questions line "${q.text}" is settled, but the record that it is could not be kept (${kept}), so a note of it from an earlier night may still be left for the morning.`)
+    }
   }
   const open: IssueQuestion[] = []
   // A design round guard question is settled only by the guard's own picker (#2261): asked here, its
@@ -1186,7 +1221,7 @@ const openQuestions = async ($: EngineInterface, dir: string, repos: string[], g
   })
   if (held) problems.push(held)
   const questions = groupQuestions(open.filter(q => !closed.has(`${q.repo.toLowerCase()}#${q.issue}`)))
-  return { questions, rank, problems }
+  return { questions, rank, problems, settled }
 }
 
 // A question's issues with no answer on record. A record that cannot be checked counts as no answer,
@@ -1204,10 +1239,13 @@ const unansweredIssues = async ($: EngineInterface, dir: string, q: OpenQuestion
 // one), sharing their round. Every issue a question was left on goes into the night's unanswered
 // list; each answer is posted on its issue as Dan's dated decision.
 const askIssues = async ($: EngineInterface, dir: string, repos: string[], round: Round, goalIssueList: GoalIssue[] = []): Promise<IssueRound> => {
-  const { questions, rank, problems } = await openQuestions($, dir, repos, goalIssueList)
+  const { questions, rank, problems, settled } = await openQuestions($, dir, repos, goalIssueList)
   const ordered = orderQuestions(questions, (repo, n) => rank.get(`${repo.toLowerCase()}#${n}`) ?? 5)
   const left: Left[] = []
   const notes: Record<string, unknown>[] = []
+  // A line checked off without asking changed an issue with nobody watching, so it is said in the
+  // night summary and noted for the morning report too (#5177).
+  for (const s of settled) notes.push({ kind: 'finding', repo: s.repo, issue: s.issue, text: settledSaid([s]).join(' ') })
   const posted: string[] = []
   let answered = 0
   const unposted: string[] = []
@@ -1221,8 +1259,10 @@ const askIssues = async ($: EngineInterface, dir: string, repos: string[], round
     left.push(...issues.map(issue => ({ repo: q.repo, issue, text: q.text, options, why, ...(skippedAt !== undefined ? { skippedAt } : {}), ...(q.advice ? { advice: q.advice } : {}) })))
     leftSaid.push(`${issues.map(issue => `${q.repo}#${issue}`).join(' and ')}, "${q.text}" (${why})`)
   }
-  // One with no answers, no question or a broken recommendation is never put to Dan (#4734); it is
-  // left for the morning saying what it lacks, its issues out of tonight like any unanswered.
+  // One with no answers, no question or a broken recommendation is never put to Dan (#4734), an
+  // issue's Open questions line with fewer than two answers or no question included, and so is one
+  // with more answers than the dialog can offer to pick (#5177); it is left for the morning saying
+  // why, its issues out of tonight like any unanswered.
   const refused = new Map(ordered.map(q => [q, refusedWhy(q)]))
   for (const [at, listed] of ordered.entries()) {
     let q = listed
@@ -1242,8 +1282,8 @@ const askIssues = async ($: EngineInterface, dir: string, repos: string[], round
     const still = await unansweredIssues($, dir, q)
     if (!still.length) continue
     if (still.length < q.issues.length) q = { ...q, issues: still, ...(q.inSection ? { inSection: q.inSection.filter(n => still.includes(n)) } : {}) }
-    // The last question offers no skip when it has answers (#1771): nothing follows it. Nor does
-    // one with three answers or more, so none is hidden (#1792). Last is judged by the answered
+    // The last question offers no skip (#1771): nothing follows it. Nor does one with three
+    // answers, so none is hidden (#1792). Last is judged by the answered
     // records as read now, since a later question answered meanwhile is not asked (#5176).
     // An answer picked under its (Recommended) label is posted as the answer itself (#4734).
     let last = true
@@ -1314,7 +1354,7 @@ const askIssues = async ($: EngineInterface, dir: string, repos: string[], round
   let said = ''
   if (answered) said += ` Before bed: ${plural(answered, 'question')} answered and posted on ${andList([...new Set(posted)])}.`
   if (leftSaid.length) said += ` Left for the morning, so tonight the queue skips them: ${leftSaid.join('; ')}.`
-  for (const s of [...unposted, ...problems]) said += ` ${s}`
+  for (const s of [...settledSaid(settled), ...unposted, ...problems]) said += ` ${s}`
   return { left, notes, said }
 }
 
