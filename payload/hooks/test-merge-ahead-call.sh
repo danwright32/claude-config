@@ -308,6 +308,19 @@ check_eq "#4772 with its reason" "why a predicted hit ran in full" "$(grep '^why
 mah_trip "$(( T + 5 ))" "again"
 check_eq "#4772 a breaker already standing is not written again" "|why a predicted hit ran in full" "$MAH_TRIPPED|$(grep '^why ' "$D/breaker")"
 
+# mah_reuse (claude-config#5126): that a repository's reuse is switched off is marked by the first
+# run to read it, so one run says it, and the mark goes once a run stands on an earlier one.
+reset
+mah_reuse "$T" off
+check_eq "#5126 the first read that reuse is off makes the mark" "1|since $T" "$MAH_REUSE_FIRST|$(cat "$D/reuse-off" 2>/dev/null)"
+mah_reuse "$(( T + 5 ))" off
+check_eq "#5126 a later read is not the first, and leaves the mark as it was" "|since $T" "$MAH_REUSE_FIRST|$(cat "$D/reuse-off" 2>/dev/null)"
+check_eq "#5126 and it writes no breaker" "no" "$([ -e "$D/breaker" ] && echo yes || echo no)"
+mah_reuse "$(( T + 9 ))" on
+check_eq "#5126 reuse seen on removes the mark" "|no" "$MAH_REUSE_FIRST|$([ -e "$D/reuse-off" ] && echo yes || echo no)"
+mah_reuse "$(( T + 12 ))" off
+check_eq "#5126 so reuse switched off again is a first read again" "1|since $(( T + 12 ))" "$MAH_REUSE_FIRST|$(cat "$D/reuse-off" 2>/dev/null)"
+
 # mah_missed (claude-config#4772): the missed run detector, over this Mac's own merges only.
 TF="$WORKDIR/timings.jsonl"
 merged_line(){ printf '{"v":1,"pr":%s,"head":"h%s","recorded":1}\n' "$1" "$1" >> "$D/merged.jsonl"; }

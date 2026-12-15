@@ -63,6 +63,11 @@ DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
   printf 'SUITE-RESULT passed=0 failed=1\n'
   exit 1
 }
+. "$DIR/lib/slack-drafts-gate-cost-folder.sh" || {
+  echo "FAIL: $(basename "$0"): lib/slack-drafts-gate-cost-folder.sh is missing. Refusing to run."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
 
 # The helpers every case is driven through, copied as they are into each of the six suites: the
 # gate knows a shell function only where the text calling it defines it (lib/unknown-program.py,
@@ -1225,6 +1230,7 @@ cost_limit() {
     suite-cold) case "$platform" in Darwin) echo 67 ;; *) echo line:1.178:2.25:53.5:0.0768 ;; esac ;;
     suite-live) case "$platform" in Darwin) echo 74 ;; *) echo line:1.293:2.25:53.5:0.0768 ;; esac ;;
     own-suite) case "$platform" in Darwin) echo 17 ;; *) echo 18 ;; esac ;;
+    own-suite-folder) echo 75 ;;  # no run fails on it: lib/slack-drafts-gate-cost-folder.sh (#4991)
     *) echo "no cost limit is set for $1" >&2; return 1 ;;
   esac
 }
@@ -1262,7 +1268,7 @@ cost_unit() {
   local platform="${2:-$(uname -s)}"
   case "$1" in
     suite-cold|suite-live) case "$platform" in Darwin) echo least ;; *) echo median ;; esac ;;
-    one-lesson|short-budget|own-suite) echo least ;;
+    one-lesson|short-budget|own-suite|own-suite-folder) echo least ;;
     *) echo "no yardstick sample is set for $1" >&2; return 1 ;;
   esac
 }
@@ -1303,10 +1309,11 @@ unit_is() { if [ "$(unit_pair "$1")" = "$2" ]; then echo ok; else echo "$1 divid
 check "bash tests/test-claude-sync.sh is divided by the least yardstick sample on macOS and the median on Linux (#3406)" "$(unit_is suite-cold least/median)"
 check "this tree's own copy of it is divided as the cold case is (#4870)" "$(unit_is suite-live least/median)"
 check "every other cost case is divided by the least yardstick sample on each platform (#3406)" \
-  "$(for c in one-lesson short-budget own-suite; do [ "$(unit_pair "$c")" = least/least ] || printf '%s divides by %s; ' "$c" "$(unit_pair "$c")"; done | sed 's/; $//' | grep . || echo ok)"
+  "$(for c in one-lesson short-budget own-suite own-suite-folder; do [ "$(unit_pair "$c")" = least/least ] || printf '%s divides by %s; ' "$c" "$(unit_pair "$c")"; done | sed 's/; $//' | grep . || echo ok)"
 check "a cost case with no unit of its own is refused rather than given one (#3406)" \
   "$(if got="$(cost_unit no-such-case Linux 2>/dev/null)"; then echo "it was given '$got'"; else echo ok; fi)"
 check "the command that starts this suite is held to 17 units on macOS and 18 on Linux (#3255)" "$(limit_is own-suite 17/18)"
+check "judged from the repository folder it is read against 75 units on each, failing no run (#4991)" "$(limit_is own-suite-folder 75/75)"
 check "a cost case's limit, asked for with no platform, is this machine's (#3170)" \
   "$(limit_default one-lesson)"
 check "a cost case with no limit of its own is refused rather than given one (#3170)" \
@@ -1606,7 +1613,7 @@ def unit_of(samples):
     return unit
 samples = [yard() for _ in range(5)]
 def payload_for(command):
-    return json.dumps({"session_id": "s", "transcript_path": "/tmp/t.jsonl", "cwd": "/", "permission_mode": "auto",
+    return json.dumps({"session_id": "s", "transcript_path": "/tmp/t.jsonl", "cwd": os.environ.get("SLACK_GATE_COST_CWD") or "/", "permission_mode": "auto",
                        "hook_event_name": "PreToolUse", "tool_name": "Bash",
                        "tool_input": {"command": command, "description": "d"}, "tool_use_id": "t"})
 PAYLOAD = payload_for(line)
@@ -2065,6 +2072,7 @@ PY
 )"
   check "with no reference gate a case is held to the very limit its records print as by the unit limit alone (#4054)" "$one_limit"
   export SLACK_GATE_COST_LOG="$T/cost.log" SLACK_GATE_YARDSTICK="$DIR/lib/gate-yardstick.py"
+  cost_folder_probe
   # The reference gate's tree (cost_reference above), unpacked once from whichever checkout holds
   # the commit: this one, or the clone claude-sync is read from where the suite runs installed.
   ref_commit="$(cost_reference commit)"
@@ -3180,6 +3188,8 @@ PY
   # 19.4 to 20.1 units each time before (5 readings), and 20.2 then 1.8, 1.8, 1.8, 1.8 after.
   cost="$(SLACK_GATE_COST_LABEL=own-suite-warm SLACK_GATE_CACHE_DIR="$own_warm" env -u SLACK_GATE_TICK_BUDGET -u HOOK_TESTS_RUNNING python3 -B "$T/cost.py" "$HOOK" "$CS" 6 --line "bash $DIR/test-slack-drafts-only-gate.sh" 2>&1)"
   cost_case "judged a second time, the command that starts this suite takes at most 6 units of the yardstick, from the cache (#3255)" "$cost"
+  cost_folder_case
+  check "judged from the repository folder, it is recorded with every other cost reading (#4991)" "$(grep -q '^own-suite-folder ' "$T/cost.log" && echo ok || echo "the cost log holds no own-suite-folder record")"
   # Its readings are printed with every other cost case's, in the one note at the end of this part
   # (#3170), which took the place of a note of its own when the note cap was full.
   if [ -f "$unheld_made/slack-drafts-only-gate.sh" ]; then

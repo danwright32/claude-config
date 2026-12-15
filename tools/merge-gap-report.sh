@@ -45,7 +45,7 @@
 #
 # Each window prints one line (merges, gaps, waiting gaps, the share of gaps under 20 minutes, the
 # median waiting gap, merges with no record, calls) and a line per part (median, p75, how many gaps
-# measured it, nearest rank). Then three lines about the window's runs and merges, each with its own
+# measured it, nearest rank). Then four lines about the window's runs and merges, each with its own
 # calls:
 #
 #   reuse     of the window's green pull request runs that carry the step tests.yml runs only when a
@@ -66,7 +66,15 @@
 #             only where GitHub names its merge commit's tree and the pull request's last commit is
 #             the head that merged; the rest are counted as could not be judged, never as a match.
 #
-# Each refuses, as unmeasured too-many-runs, more runs to read than MERGE_GAP_MAX_RUNS (default
+#   ahead     of the window's merges whose timing record holds how its ahead test ended (the merge
+#             line's outcome in the record's line value, claude-config#4772), how many had a tree CI
+#             accepted: a hit, whose own run stood on the ahead test, and an observed-match, whose
+#             own run named the ahead test as the run it would have stood on in a repository whose
+#             reuse is switched off (claude-config#5126), so the two together are what reuse saves
+#             or would save. The other outcomes are counted by name. It reads the records alone and
+#             asks GitHub nothing; with no such merge it says unmeasured, never 0.
+#
+# reuse and main_red each refuse, as unmeasured too-many-runs, more runs to read than MERGE_GAP_MAX_RUNS (default
 # 1000, the most GitHub lists for a filtered query); a refusal is not a failure of the report. With more than one window, a spread line gives the min, median and max
 # of the median waiting gap over the windows that measured one (L395). A window with no merges says
 # so; one GitHub did not answer for says UNMEASURED and what failed, and the exit is then 1. A read
@@ -491,6 +499,23 @@ tree_report(){   # tree_report <since epoch> <until epoch>
   say "tree: window $label same_tree=$same/$((same + diff)) merges whose merge commit has the merged head's tree; $unj of $n could not be judged, calls=$((calls - c0))"
 }
 
+# From the timing records alone: a merge's record is the one the gaps are split by (record), and its
+# line value is an ahead test's outcome only when after-update wrote it.
+ahead_report(){   # ahead_report <since epoch> <until epoch>
+  local label="$(iso "$1")..$(iso "$2")" out
+  if [ -z "$list_ok" ]; then say "ahead: window $label UNMEASURED: GitHub did not answer for the closed pull requests into the default branch."; failed=1; return; fi
+  out="$(jq -s -r --argjson s "$1" --argjson u "$2" --slurpfile recs "$work/records" "$JQ_DEFS"'
+    def ended: . == "hit" or . == "observed-match" or . == "miss-tree" or . == "reused-other" or . == "full-despite-match" or startswith("wasted-");
+    [merges($s; $u)[] | record($recs[0]; .) | select(. != null) | .line | select(type == "string" and ended)] as $o
+    | ($o | map(select(. == "hit")) | length) as $h | ($o | map(select(. == "observed-match")) | length) as $m
+    | ($o | map(select(. != "hit" and . != "observed-match")) | group_by(.) | map("\(.[0])=\(length)") | join(", ")) as $rest
+    | if ($o | length) == 0 then "unmeasured: no merge in the window has a record holding how its ahead test ended"
+      else "accepted=\($h + $m)/\($o | length) ahead tests whose tree CI accepted, of the merges whose record holds how its ahead test ended: hit=\($h) (its own run stood on it), observed-match=\($m) (it would have with reuse on, which is switched off there); the rest: \(if $rest == "" then "none" else $rest end)"
+      end' "$work/pulls" 2>/dev/null)" || out=""
+  if [ -z "$out" ]; then say "ahead: window $label UNMEASURED: the timing records could not be read for what the merge line did."; failed=1; return; fi
+  say "ahead: window $label $out, calls=0"
+}
+
 printf 'prev\tpr\tgap\tbusy\trecord\tturn_wait\tsettle_wait\tupdate_to_first_job\tci\tlessons_review\tapproval_wait\tpoll_lag\tmerge\tother\trunner_queue\tunsplit_before_ci\tunsplit_after_green\n' > "$work/pairs"
 : > "$work/medians"
 for (( i = 0; i < windows; i++ )); do
@@ -498,6 +523,7 @@ for (( i = 0; i < windows; i++ )); do
   reuse_report $(( last_until - (i + 1) * len )) $(( last_until - i * len ))
   main_red_report $(( last_until - (i + 1) * len )) $(( last_until - i * len ))
   tree_report $(( last_until - (i + 1) * len )) $(( last_until - i * len ))
+  ahead_report $(( last_until - (i + 1) * len )) $(( last_until - i * len ))
 done
 if [ "$windows" -gt 1 ]; then
   if [ -s "$work/medians" ]; then
