@@ -2681,6 +2681,18 @@ check "as a check not passed, naming the base the pass was made against" "CHECK 
 check "and the command that runs the check against the base named" "--base release" "$err"
 check_eq "and no lessons review was started for it" "0" "$(calls)"
 
+# No base named, on a branch whose gh-merge-base setting names one: gh opens the pull request on
+# that base, so the pass made against main is not one for it. The record names another branch,
+# so the setting read is that of the branch this command opens from, which the gate hands on.
+reset_state; new_tx
+oc_record "$(oc_pass | sed 's/branch\\tfeat\/gadget/branch\\tfeat\/elsewhere/')"
+O config "branch.feat/gadget.gh-merge-base" release
+fire "$OCR" "$OC_CREATE"
+check_eq "a pass made against main, on a branch whose gh-merge-base setting names another base, is refused" "2" "$rc"
+check "as a check not passed, naming the base gh would open the pull request on" "against origin/main, and the pull request opens on release" "$err"
+check_eq "and no lessons review was started for it" "0" "$(calls)"
+O config --unset "branch.feat/gadget.gh-merge-base"
+
 NOCHECK="$WORKDIR/hooks-nocheck"; mkdir -p "$NOCHECK"
 cp "$GATE" "$NOCHECK/"; cp -R "$DIR/lib" "$NOCHECK/lib"; rm -f "$NOCHECK/lib/pr-opening-check.sh"
 reset_state; new_tx

@@ -17,8 +17,8 @@
 # with no pass is refused before either review below is asked, since that head is about to change.
 # A pass is for one commit, and the pull request opens on origin's copy of the branch, so the pass
 # counts only while origin's copy, as last fetched, is that commit. It is also for one base: the
-# verdict is asked for the base the command names with --base, and judges against origin's default
-# branch when it names none.
+# verdict is asked for the base the command names with --base, and when it names none judges
+# against the one gh opens on: the branch's gh-merge-base setting, else origin's default branch.
 # A repository with no whole repository checks is asked for nothing (that command's NEEDED).
 #
 # TWO REVIEWS ARE READ, each from a record this hook does not write.
@@ -452,9 +452,10 @@ oc_dir="$(oc_folder)"
 oc_none=""
 [ -n "$oc_dir" ] || oc_none=" (no folder on this Mac stands on $branch now, so check the branch out in a worktree first and name that folder)"
 # A pass is for the base the check was run against, so the base this command names is the one the
-# verdict is asked for; with none named, the verdict judges against origin's default branch.
+# verdict is asked for. With none named the verdict takes the base gh opens on, which is read from
+# the settings of the branch this pull request opens from, so the verdict is told that branch.
 oc_how="bash ~/.claude/hooks/lib/pr-opening-check.sh --dir ${oc_dir:-<a folder standing on $branch>}${base_flag:+ --base $base_flag}$oc_none"
-oc_args=(verdict --dir "$top" --sha "$head")
+oc_args=(verdict --dir "$top" --sha "$head" --branch "$branch")
 [ -z "$oc_dir" ] || oc_args+=(--from "$oc_dir")
 [ -z "$base_flag" ] || oc_args+=(--base "$base_flag")
 OC_WHY="CI and the merge read the branch brought up to date with its base, and CI runs every whole repository check on it, so the same is run before the pull request opens and what it finds is fixed before the opening, not by a push after it (claude-config#5136)."

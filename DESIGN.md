@@ -6041,8 +6041,12 @@ choices inside it, and why:
   runner's exit and its total have to match its own lines.
 - **A pass is for one base.** The verdict judged the base the run recorded, so a pass made against
   main stood for a pull request opened on another branch. The gate now hands the verdict the base
-  `gh pr create --base` names, with none named the verdict takes origin's default branch, and a
-  run against another base runs the checks again in place of renewing the pass.
+  `gh pr create --base` names, and a run against another base runs the checks again in place of
+  renewing the pass. With none named, the base is the one gh opens on: the branch's
+  `gh-merge-base` setting first, then origin's default branch. The first cut read only the
+  default, so on a stacked branch a pass against main stood for a pull request gh would open on
+  the branch below it. The run and the verdict read the base through one function, and the gate
+  tells the verdict which branch the pull request opens from.
 - **Two runs of one head cannot both start.** The first build read that no run was going, asked
   the lessons review, and only then wrote that it was running, so two runs started together both
   ran and shared one output file. The read and the write are now one step under a lock, and each
@@ -6060,7 +6064,14 @@ choices inside it, and why:
   the run that named it began no longer ago than a run's deadline and ten minutes (a setting, not
   measured), and group 0, group 1 and the reader's own group are never signaled. The suite reads
   which groups would be signaled through a stand in that sends nothing, so the row for group 1
-  can fail without signaling every process of the user.
+  can fail without signaling every process of the user. Each group is judged again just before
+  it is killed, and a first process the reader may not signal counts as there, not as gone.
+- **A run signals a job only while the shell says it is running.** bash collects a child the
+  moment it ends, not when the script waits on it, so a job's number is free for any process from
+  then on. The first cut kept every workflow script's number until the run ended and signaled
+  each one as it left, minutes after the scripts had ended, when the number could be another
+  session's shell. The run now asks the shell's own table of jobs before each signal and each
+  look, and drops a number once it has waited on it.
 - **Only where the checks exist.** A repository without the runner and the push gate in its
   checkout is asked for nothing, so no other project's opening changed.
 

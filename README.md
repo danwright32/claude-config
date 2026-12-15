@@ -6146,8 +6146,9 @@ before the opening, by a command the session runs, and the gate reads its record
 the background, does this, in order:
 
 1. Refuses a folder with uncommitted changes to tracked files, since the pull request opens on
-   commits. Fetches the base (`--base`, else origin's default branch, else `main`) and, where the
-   branch does not hold its tip, merges it in. A merge that conflicts is undone, the files both
+   commits. Fetches the base (`--base`, else the branch's `gh-merge-base` setting, else origin's
+   default branch, else `main`) and, where the branch does not hold its tip, merges it in. A
+   merge that conflicts is undone, the files both
    sides changed are named, and the branch is left as it was.
 2. Makes a throwaway clone of that head, borrowing the checkout's objects and told what is
    published as the merge helper tells its own clone, so each check reads the commit and nothing a
@@ -6192,8 +6193,18 @@ handed to something else. A group is stopped only while its first process is the
 when it began. A group whose first process is gone is known by its number alone, so it is stopped
 only while the run that named it began no longer ago than a run's deadline and ten minutes (a
 setting, not measured). Group 0, group 1 and the group the reader itself is in are never signaled.
-A run killed in the moment between starting a group and recording it leaves that one group
-running.
+A first process the reader could not look at (another account's) is not read as none: that group
+is left. Each group is judged again, the same way, just before it is killed, so one whose number
+came to name something else after it was asked to end is left. A run killed in the moment between
+starting a group and recording it leaves that one group running.
+
+**A run signals only its own jobs that are still running.** The shell collects a job the moment it
+ends, before the command waits on it, and from then the job's number is free for any other process
+(measured 2026-12-14: process numbers came round again in about 160 seconds on this Mac under
+load). So before each signal the run asks the shell's own table whether the job is still running,
+and a job that has ended is signaled neither by its number nor as a group. A job that ends when
+asked may leave a member that did not, so its group alone is then killed, and only while its
+number names no process.
 
 `review-before-pr-gate.sh` asks that record first (`verdict`), before either review, and only in a
 repository that has whole repository checks: one whose checkout holds
@@ -6215,9 +6226,11 @@ repository. The head is not asked to hold the base's newest commit: the base mov
 pass to outlive that. A run on a head that already holds a pass and the base just fetched renews
 it for another 24 hours. A pass stamped later than the clock reads now has no age to go by and is
 not one. A pass is for the base it was made against: the gate asks the verdict for the base
-`gh pr create --base` names, and with none named the verdict judges against origin's default
-branch, so a pass made against another base is refused, and the refusal names the command with
-that base. The pull request opens on what origin holds, so the gate also compares
+`gh pr create --base` names. With none named, the base is the one gh itself opens on: the
+`gh-merge-base` setting of the branch the pull request opens from (`branch.<name>.gh-merge-base`
+in git's config), else origin's default branch, else `main`. The run and the verdict read it
+through one function. So a pass made against another base is refused, and the refusal names the
+command with that base. The pull request opens on what origin holds, so the gate also compares
 origin's copy of the branch, as last fetched and with no network call of its own, with the commit
 that passed: where origin has no such branch or holds another commit, it refuses, names both
 commits and says which push to make.

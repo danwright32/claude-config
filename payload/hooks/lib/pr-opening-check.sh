@@ -4,7 +4,7 @@
 # run on that head what would otherwise be found after it opened (claude-config#5136).
 #
 #   bash ~/.claude/hooks/lib/pr-opening-check.sh [--dir <folder standing on the branch>] [--base <branch>]
-#   bash ~/.claude/hooks/lib/pr-opening-check.sh verdict --dir <checkout> --sha <commit> [--from <folder>] [--base <branch>]
+#   bash ~/.claude/hooks/lib/pr-opening-check.sh verdict --dir <checkout> --sha <commit> [--from <folder>] [--base <branch>] [--branch <branch>]
 #
 # Run it from the folder standing on the branch, or name that folder with --dir, in the background:
 # a round takes minutes, longer than one Bash call may run. review-before-pr-gate.sh refuses a
@@ -18,9 +18,9 @@
 # work is this command's and the gate reads only its record.
 #
 # WHAT IT DOES, in order:
-#   1. Fetches the base (--base, else origin's default branch, else main) and, where the branch
-#      does not hold its tip, merges it in. A merge that conflicts is undone and named: the branch
-#      is left as it was.
+#   1. Fetches the base (--base, else the branch's gh-merge-base setting, else origin's default
+#      branch, else main) and, where the branch does not hold its tip, merges it in. A merge that
+#      conflicts is undone and named: the branch is left as it was.
 #   2. Makes a throwaway clone of that head, borrowing this checkout's objects, told what is
 #      published the way the merge helper tells its own, so every check reads the commit and
 #      nothing a folder happens to hold beside it.
@@ -72,9 +72,12 @@
 # commit: the base moves too often for a pass to outlive that. A run on a head that already holds
 # a pass, and still holds the base it has just fetched, runs no suite again and renews the pass.
 # A pass is for the base it was made against: `verdict --base <branch>` is asked for the base the
-# pull request names, and with none named judges against origin's default branch, so a pass made
-# against another base is not one, and a run against another base runs the checks again. A pass
-# stamped later than the clock reads now has no age to go by and is not one.
+# pull request names, so a pass made against another base is not one, and a run against another
+# base runs the checks again. With no base named, the run and `verdict` take the one gh opens a
+# pull request on (default_base): the gh-merge-base setting of the branch it opens from, which
+# `verdict --branch` names and which is otherwise the branch the run recorded, else origin's
+# default branch, else main. A pass stamped later than the clock reads now has no age to go by
+# and is not one.
 #
 # WHAT IT SAYS WHILE IT RUNS, each line beginning with how long it has run:
 #   STARTED         once, naming the branch, the head and what will run
@@ -92,8 +95,17 @@
 # only while its first process is the one recorded, by when it began. One whose first process is
 # gone with others left is known by its number alone, so it is stopped only while the run that
 # named it began no longer ago than a run's own deadline and ten minutes; past that it is left.
-# Group 0, group 1 and the group the reader itself is in are never signaled. A run killed in the
-# moment between starting a group and recording it leaves that one group.
+# Group 0, group 1 and the group the reader itself is in are never signaled. A first process the
+# reader could not look at (another account's) is there, so its group is left. Each group is
+# judged again, the same way, just before it is killed: a number can come to name another group
+# after the first look. A run killed in the moment between starting a group and recording it
+# leaves that one group.
+#
+# A run signals a job of its own only while the shell's table of jobs says it is running. The
+# shell collects a job the moment it ends, before the wait on it here, and from then its number
+# is free for any process. A job that ended when asked may leave a member of its group that did
+# not: the group alone is then killed, while the number names no process. A job that had ended
+# before the run stopped is signaled by nothing, so a member it left is left.
 #
 # EXIT: 0 passed, the lessons review included. 1 a check failed or the review has findings.
 # 2 it could not run (no branch, uncommitted changes, no fetch, a conflict, the lock held).
@@ -128,21 +140,20 @@ LOCK_SECONDS=150
 LEADERLESS_SECONDS=$(( DEADLINE + 600 ))
 # For a suite only, under the hooks' test marker: a sleep that returns at once, the lessons review
 # asked of a stand in, fewer looks at a held lock, the time a record is stamped and aged by, and
-# a stand in for the signals sent to what a killed run left, so a suite can read which groups
-# would be signaled without one being sent.
+# a stand in every signal and every look at a process goes to, the shared lock's looks included,
+# so a suite can read what would be signaled without it being sent.
 SLEEP=sleep
-KILL=kill
 REVIEW="$LIB_DIR/pr-review.sh"
 now(){ date +%s; }
 if [ "${HOOK_TESTS_RUNNING:-}" = 1 ]; then
   SLEEP="${PR_OPENING_CHECK_SLEEP:-sleep}"
-  KILL="${PR_OPENING_CHECK_KILL:-kill}"
+  [ -z "${PR_OPENING_CHECK_KILL:-}" ] || kill(){ "$PR_OPENING_CHECK_KILL" "$@"; }
   REVIEW="${PR_OPENING_CHECK_REVIEW:-$REVIEW}"
   LOCK_SECONDS="$(num_or "${PR_OPENING_CHECK_LOCK_SECONDS:-}" "$LOCK_SECONDS")"
   case "${PR_OPENING_CHECK_NOW:-}" in ''|*[!0-9]*) ;; *) now(){ printf '%s' "$PR_OPENING_CHECK_NOW"; } ;; esac
 fi
 
-verb=run; dir=""; base=""; sha=""; from=""
+verb=run; dir=""; base=""; sha=""; from=""; opens_from=""
 case "${1:-}" in verdict|run) verb="$1"; shift ;; esac
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -154,6 +165,8 @@ while [ "$#" -gt 0 ]; do
     --sha=*) sha="${1#--sha=}"; shift ;;
     --from) from="${2:-}"; shift 2 || shift ;;
     --from=*) from="${1#--from=}"; shift ;;
+    --branch) opens_from="${2:-}"; shift 2 || shift ;;
+    --branch=*) opens_from="${1#--branch=}"; shift ;;
     -h|--help) sed -n '3,8p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) printf '%s: unknown argument %s\n' "$SELF" "$1" >&2; exit 2 ;;
   esac
@@ -211,47 +224,64 @@ alive(){   # of the loaded record
   [ -n "$began" ] && [ "${now_began# }" = "$began" ]
 }
 group_ours(){   # $1 = a process group, $2 = when its first process began, as recorded, $3 = seconds since its run started
-  local began g
+  local began g there
   # Signaling group 1 reaches every process this user may signal, and no run records it. A group
   # written any way but as the number itself is not one this command recorded.
   g="$(whole_above_zero "$1")" || return 1
   [ "$g" = "$1" ] && [ "$g" -gt 1 ] || return 1
   # Never the group this reader is in, and no group at all where that could not be read.
   [ -n "$own_group" ] && [ "$g" != "$own_group" ] || return 1
-  if "$KILL" -0 "$1" 2>/dev/null; then
+  # Whether the group's first process is there, in the three answers lib/pid-lock.sh gives: a
+  # process this user may not signal is there, and is not this run's.
+  there=0; pid_running "$1" || there=$?
+  if [ "$there" -eq 0 ]; then
     began="$(ps -o lstart= -p "$1" 2>/dev/null | tr -s ' ')"
     [ -n "$2" ] && [ "${began# }" = "$2" ]
     return
   fi
+  [ "$there" -eq 1 ] || return 1
   # No first process to check the start of. A start later than now gives no age to go by.
   case "$3" in ''|*[!0-9]*) return 1 ;; esac
   [ "$3" -le "$LEADERLESS_SECONDS" ] || return 1
-  "$KILL" -0 -- "-$1" 2>/dev/null
+  kill -0 -- "-$1" 2>/dev/null
 }
 # What the loaded record's run left when it was killed: every group it names is stopped and the
 # folder its clones were in is removed. Only for a record whose owner is gone. Returns 0 when
 # something was there.
 reap_left(){
-  local label a b g i round groups="" folders="" still did=1 age
-  age=$(( $(now) - $(num_or "$(field started)" 0) ))
+  local label a b g i round groups="" folders="" still did=1
+  # Whether a group the record names is still this run's to signal, asked afresh before each
+  # signal: a number that named this run's group at one look can name another's at the next.
+  left_ours(){   # $1 = a group the loaded record names
+    local began age
+    began="$(awk -F'\t' -v g="$1" '$1 == "group" && $2 == g { print $3; exit }' <<< "$rbody")"
+    age=$(( $(now) - $(num_or "$(field started)" 0) ))
+    group_ours "$1" "$began" "$age"
+  }
   while IFS=$'\t' read -r label a b; do
     case "$label" in
-      group) group_ours "$a" "$b" "$age" && groups="$groups $a" ;;
+      # Digits alone go on, each once; group_ours judges the number.
+      group) case "$a" in ''|*[!0-9]*) continue ;; esac
+             case " $groups " in *" $a "*) ;; *) groups="$groups $a" ;; esac ;;
       work) folders+="$a"$'\n' ;;
     esac
   done <<< "$rbody"
-  for g in $groups; do "$KILL" -TERM -- "-$g" 2>/dev/null; did=0; done
+  still=""
+  for g in $groups; do
+    if left_ours "$g"; then kill -TERM -- "-$g" 2>/dev/null; still="$still $g"; did=0; fi
+  done
+  groups="$still"
   # Each group is given five looks to end when asked, then killed and given five more to be gone.
   for round in asked killed; do
     i=0
     while [ "$i" -lt 5 ]; do
       still=""
-      for g in $groups; do "$KILL" -0 -- "-$g" 2>/dev/null && still="$still $g"; done
+      for g in $groups; do kill -0 -- "-$g" 2>/dev/null && still="$still $g"; done
       groups="$still"
       [ -n "$groups" ] || break
       "$SLEEP" 1; i=$((i + 1))
     done
-    [ "$round" = killed ] || for g in $groups; do "$KILL" -KILL -- "-$g" 2>/dev/null; done
+    [ "$round" = killed ] || for g in $groups; do left_ours "$g" && kill -KILL -- "-$g" 2>/dev/null; done
   done
   while IFS= read -r a; do
     # Only a folder this command names its own way, never a link to one.
@@ -275,11 +305,15 @@ unlock(){   # $1 = a lock file this process took
   [ "$(cat "$1" 2>/dev/null)" = "$$" ] && rm -f "$1"
   return 0
 }
-# The base a pull request opens on when none is named: origin's default branch, else main.
-default_base(){   # $1 = a checkout
-  local b
-  b="$(git -C "$1" symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null)" || b=""
-  b="${b#origin/}"
+# The base a pull request opens on when its command names none, read as gh reads it: the
+# gh-merge-base setting of the branch it opens from, else origin's default branch, else main.
+default_base(){   # $1 = a checkout, $2 = the branch the pull request opens from
+  local b=""
+  [ -z "${2:-}" ] || b="$(git -C "$1" config --get "branch.$2.gh-merge-base" 2>/dev/null)" || b=""
+  if [ -z "$b" ]; then
+    b="$(git -C "$1" symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null)" || b=""
+    b="${b#origin/}"
+  fi
   printf '%s' "${b:-main}"
 }
 # Whether two commits merge without a conflict. The trees a merge writes go to a folder of their
@@ -338,8 +372,9 @@ if [ "$verb" = verdict ]; then
         exit 2
       fi
       # A pass is for the base it was made against: the one the caller names for the pull request,
-      # or with none named the one a pull request opens on by default.
-      want_base="${base:-$(default_base "$top")}"
+      # or with none named the one gh opens on for the branch the caller says it opens from. With
+      # no branch said, that is the branch the run recorded.
+      want_base="${base:-$(default_base "$top" "${opens_from:-$(field branch)}")}"
       if [ "$base_name" != "$want_base" ]; then
         printf 'The opening check passed on %s against origin/%s, and the pull request opens on %s: a pass made against one base is not a pass for another. Run the check against %s, in the background: %s\n' "$short" "$base_name" "$want_base" "$want_base" "$how"
         exit 6
@@ -420,15 +455,45 @@ elapsed(){ dur $(( $(date +%s) - t0 )); }
 say(){ printf 'pr-opening-check: [%s] %s\n' "$(elapsed)" "$*"; }
 work=""; runner_pid=""; direct_pids=""; rec_mine=""; lock=""; lock_held=""
 live=""         # the record's lines for what is running now: the clones' folder, each group started
+# Whether a job this shell started is still running, by the shell's own table of its jobs. The
+# shell collects a job the moment it ends, before any wait here, and from then the job's number
+# is free for another process: so a signal or a look by that number is asked of the table first.
+job_running(){   # $1 = the pid of a job this shell started
+  local p
+  [ -n "$1" ] || return 1
+  for p in $(jobs -pr; jobs -ps); do [ "$p" = "$1" ] && return 0; done
+  return 1
+}
+# A workflow script's job is forgotten once it has been waited on or stopped.
+direct_drop(){   # $1 = its pid
+  local p kept=""
+  for p in $direct_pids; do [ "$p" = "$1" ] || kept="$kept $p"; done
+  direct_pids="$kept"
+}
 stop_group(){   # $1 = a job this shell started in a process group of its own
-  local i=0
+  local i=0 there
   [ -n "$1" ] || return 0
-  # The group exists only once perl has run setpgrp, so the job's own pid is signalled too.
-  kill -TERM -- "-$1" 2>/dev/null; kill -TERM "$1" 2>/dev/null
-  while kill -0 "$1" 2>/dev/null && [ "$i" -lt 5 ]; do "$SLEEP" 1; i=$((i + 1)); done
-  kill -KILL -- "-$1" 2>/dev/null; kill -KILL "$1" 2>/dev/null
+  # A job that has already ended is signaled by nothing: its number may be any process's by now.
+  if job_running "$1"; then
+    # The group exists only once perl has run setpgrp, so the job's own pid is signalled too.
+    kill -TERM -- "-$1" 2>/dev/null; kill -TERM "$1" 2>/dev/null
+    while job_running "$1" && [ "$i" -lt 5 ]; do "$SLEEP" 1; i=$((i + 1)); done
+    if job_running "$1"; then
+      kill -KILL -- "-$1" 2>/dev/null; kill -KILL "$1" 2>/dev/null
+    else
+      # It ended when asked. A member of its group that did not is killed by the group alone,
+      # and only while the number names no process: one there now is not this job.
+      there=0; pid_running "$1" || there=$?
+      [ "$there" -ne 1 ] || kill -KILL -- "-$1" 2>/dev/null
+    fi
+  fi
   wait "$1" 2>/dev/null
   return 0
+}
+stop_started(){   # everything this run started and has not waited on
+  local p
+  stop_group "$runner_pid"; runner_pid=""
+  for p in $direct_pids; do stop_group "$p"; direct_drop "$p"; done
 }
 write_record(){   # $1 = the state; the lines after it come on stdin
   {
@@ -446,10 +511,7 @@ note_group(){   # $1 = the job's pid, which is its group's id
   live+="group"$'\t'"$1"$'\t'"$began"$'\n'
 }
 cleanup(){
-  local p
-  stop_group "$runner_pid"; runner_pid=""
-  for p in $direct_pids; do stop_group "$p"; done
-  direct_pids=""
+  stop_started
   # A run that ends any other way than by writing its result says so in the record it began.
   if [ -n "$rec_mine" ]; then
     rec_mine=""
@@ -471,7 +533,7 @@ command -v git >/dev/null 2>&1 || cannot "git is not on PATH."
 top="$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null)" || cannot "the folder $dir is not inside a git repository."
 branch="$(git -C "$top" symbolic-ref --quiet --short HEAD 2>/dev/null)" \
   || cannot "the folder $top stands on no branch. Run this from the folder standing on the branch the pull request opens on, or name it with --dir."
-[ -n "$base" ] || base="$(default_base "$top")"
+[ -n "$base" ] || base="$(default_base "$top" "$branch")"
 [ "$branch" != "$base" ] || cannot "the folder $top stands on $base, the base itself, and a pull request opens on a branch of its own."
 # The checks read a commit, so what the folder holds beside its commit would be judged by nothing.
 dirty="$(git -C "$top" status --porcelain --untracked-files=no 2>/dev/null)" || cannot "git could not say whether $top has changes not committed."
@@ -641,7 +703,7 @@ finished_in(){
 runner_wait(){   # $1 = its output, $2 = how many suites, $3 = what is running, for the line
   local said now
   said="$(date +%s)"
-  while kill -0 "$runner_pid" 2>/dev/null; do
+  while job_running "$runner_pid"; do
     if out_of_time; then return 1; fi
     now="$(date +%s)"
     if [ $(( now - said )) -ge "$BEAT" ]; then
@@ -896,12 +958,12 @@ STILL
       while [ "$j" -lt "$i" ]; do
         j=$((j + 1))
         d_name="$(cat "$work/direct.$j.name")"; d_pid="$(cat "$work/direct.$j.pid")"
-        while kill -0 "$d_pid" 2>/dev/null; do
+        while job_running "$d_pid"; do
           if out_of_time; then stopped="${stopped:+$stopped, and }$d_name"; break; fi
           "$SLEEP" "$POLL"
         done
-        kill -0 "$d_pid" 2>/dev/null && continue
-        wait "$d_pid"; d_rc=$?
+        job_running "$d_pid" && continue
+        wait "$d_pid"; d_rc=$?; direct_drop "$d_pid"
         if [ "$d_rc" -ne 0 ]; then
           { printf '\n==== %s (exit %s) ====\n' "$d_name" "$d_rc"; cat "$work/direct.$j.out"; } >> "$kept" 2>/dev/null
           fail_add "$d_name" "exit $d_rc: $(tail -n 3 "$work/direct.$j.out" | tr '\n' ' ' | cut -c1-300)"
@@ -910,9 +972,7 @@ STILL
     fi
   fi
   if [ -n "$stopped" ]; then
-    stop_group "$runner_pid"; runner_pid=""
-    for p in $direct_pids; do stop_group "$p"; done
-    direct_pids=""
+    stop_started
     fail_add "the opening check" "STOPPED after $(dur "$DEADLINE"), the bound PR_OPENING_CHECK_DEADLINE_SECONDS sets, while waiting on $stopped. Everything it started was stopped, and not one check is counted as passed. If this Mac is busy, run it again"
   fi
   if [ -n "$failures" ]; then

@@ -81,6 +81,7 @@ if [ -n "${HOOK_TESTS_DEAL:-}" ]; then
 fi
 t0=$SECONDS
 [ -z "${RUNNER_ROOT_LOG:-}" ] || printf '%s\n' "$root" >> "$RUNNER_ROOT_LOG"
+[ -z "${RUNNER_PID_LOG:-}" ] || printf '%s\n' "$$" >> "$RUNNER_PID_LOG"
 total="$(awk -F'\t' -v p="$HOOK_TESTS_PART" '$1 == p' "$HOOK_TESTS_DEALT" | grep -c . || true)"
 echo "run-all-tests: part $HOOK_TESTS_PART of ${HOOK_TESTS_PARTS:-1}: $total suite(s), as dealt in $HOOK_TESTS_DEALT"
 ran=0; failed=0; unmeasured=0; table=""; guessed=""; failed_names=""
@@ -177,7 +178,8 @@ mk(){
     suite_text > "$REPO/tests/test-alpha.sh"; suite_text > "$REPO/tests/test-beta.sh"; suite_text > "$REPO/tests/test-unlisted.sh"
     printf 'SUITE tests/test-alpha.sh\nWHEN-A-SUITE-CHANGES tests/test-beta.sh\n' > "$REPO/scanner-list.txt"
     printf '5\n' > "$REPO/tests/test-unlisted.sh.fails"
-    printf '#!/usr/bin/env bash\nprintf "%%s %%s\\n" "$1" "$2" >> "$DIRECT_LOG"\n[ ! -f direct-fails ]\n' > "$REPO/tools/ci-direct.sh"
+    # It writes down its own process number as well, which is the job the check started it as.
+    printf '#!/usr/bin/env bash\nprintf "%%s %%s\\n" "$1" "$2" >> "$DIRECT_LOG"\nprintf "%%s\\n" "$$" >> "$DIRECT_LOG.pids"\n[ ! -f direct-fails ]\n' > "$REPO/tools/ci-direct.sh"
     cat > "$REPO/.github/workflows/tests.yml" <<'YML'
 on:
   pull_request:
@@ -200,7 +202,7 @@ YML
   G checkout -q -b feat/x
   printf 'work\n' >> "$REPO/notes.txt"; G commit -q -am "work"
   rm -f "$W/review-rc" "$W/review-said" "$W/review-status" "$W/calls"
-  export DIRECT_LOG="$W/$1-direct.log"; : > "$DIRECT_LOG"
+  export DIRECT_LOG="$W/$1-direct.log"; : > "$DIRECT_LOG"; : > "$DIRECT_LOG.pids"
 }
 # A commit on main that the branch does not hold, made in a second clone and taken by the origin
 # with a fetch of its own.
@@ -369,6 +371,29 @@ vb --base release
 check_eq "the verdict for that base is then a pass" "0" "$VRC"
 vb
 check_eq "and for origin's default it no longer is" "6" "$VRC"
+
+echo "with no base named, the base is the one gh opens the pull request on: the branch's gh-merge-base setting first"
+mk stacked
+git -C "$ORIGIN" branch release main 2>/dev/null; G fetch -q origin 2>/dev/null
+run
+s_head="$(G rev-parse HEAD)"
+vs(){ VOUT="$(bash "$CHECK" verdict --dir "$REPO" --sha "$s_head" "$@" 2>&1)"; VRC=$?; }
+vs
+check_eq "a pass against origin's default is a pass while the branch names no base of its own" "0" "$VRC"
+G config "branch.feat/x.gh-merge-base" release
+vs
+check_eq "once the branch's gh-merge-base setting names another base, that pass is not one" "6" "$VRC"
+check "naming the base gh would open the pull request on" "the pull request opens on release" "$VOUT"
+vs --branch feat/other
+check_eq "the setting read is that of the branch the caller says the pull request opens from" "0" "$VRC"
+vs --base main
+check_eq "and a base the caller names is taken before the setting" "0" "$VRC"
+run
+check_eq "a run with no base named exits 0" "0" "$RC"
+check "and checks against the base the setting names" "against origin/release" "$OUT"
+check "running the checks again, never renewing the pass made against origin's default" "All 2 whole repository suites passed" "$OUT"
+vs
+check_eq "after which the verdict with no base named is a pass" "0" "$VRC"
 
 # ---------------------------------------------------------------------------
 echo "the clone the checks run in is spelled as a checkout is, whatever the temp folder is called"
@@ -727,7 +752,32 @@ echo "what a killed run left is stopped by the group its record names, and never
 mk groups
 g_head="$(G rev-parse HEAD)"
 g_key="$(bash -c '. "$1"; ar_repo_key "$2"' _ "$DIR/lib/ai-review-common.sh" "$REPO")"
-printf '#!/usr/bin/env bash\nif [ "$1" = "-0" ]; then kill "$@" 2>/dev/null; exit $?; fi\nprintf "%%s\\n" "$*" >> "$KILL_LOG"\n' > "$W/bin/kill-log"; chmod +x "$W/bin/kill-log"
+# The stand in. A look is real and says what the shell says, but for a number the file KILL_DENY
+# names, which it answers as a process this user may not signal. Anything else is written to
+# KILL_LOG and not sent, with two things a row may ask for: the command in the file KILL_ON_TERM
+# names is run, once, when something is first asked to end, and a signal to a number the file
+# KILL_SEND_ONLY names is sent as well, so a job a row left running for the check to stop is stopped.
+cat > "$W/bin/kill-log" <<'EOS'
+#!/usr/bin/env bash
+if [ "$1" = "-0" ]; then
+  if [ -n "${KILL_DENY:-}" ] && [ -f "$KILL_DENY" ] && grep -qxF -- "$2" "$KILL_DENY"; then
+    echo "kill: ($2) - Operation not permitted" >&2; exit 1
+  fi
+  LC_ALL=C kill "$@"; exit $?
+fi
+printf '%s\n' "$*" >> "$KILL_LOG"
+if [ "$1" = "-TERM" ] && [ -n "${KILL_ON_TERM:-}" ] && [ -f "$KILL_ON_TERM" ]; then
+  then_run="$(cat "$KILL_ON_TERM")"; rm -f "$KILL_ON_TERM"
+  bash -c "$then_run"
+fi
+for to in "$@"; do :; done
+to="${to#-}"
+if [ -n "${KILL_SEND_ONLY:-}" ] && [ -f "$KILL_SEND_ONLY" ] && grep -qxF -- "$to" "$KILL_SEND_ONLY"; then
+  kill "$@" 2>/dev/null
+fi
+exit 0
+EOS
+chmod +x "$W/bin/kill-log"
 export KILL_LOG="$W/kill.log"
 began(){ local b; b="$(ps -o lstart= -p "$1" 2>/dev/null | tr -s ' ')"; printf '%s' "${b# }"; }
 # A record of a run that has gone, signed as the command signs one. $1 = when that run started;
@@ -771,9 +821,41 @@ check_eq "and the verdict is still stopped without finishing" "5" "$VRC"
 printf 'group\t%s\tMon Jan  1 00:00:00 2001\n' "$orphan" | left "$(( $(date +%s) + 86400 ))"
 g_verdict
 check_eq "nor is one signaled for a record stamped later than now" "0" "$(signaled "$orphan")"
-kill -KILL -- "-$ctl" "-$orphan" 2>/dev/null
+# The same group, its run begun a moment ago, with the look at its first process answered as a
+# process this user may not signal: that is not a group with no first process.
+printf '%s\n' "$orphan" > "$W/kill.deny"
+printf 'group\t%s\tMon Jan  1 00:00:00 2001\n' "$orphan" | left "$(date +%s)"
+KILL_DENY="$W/kill.deny" g_verdict
+check_eq "a group whose first process could not be looked at is not read as one with none" "0" "$(signaled "$orphan")"
+check_eq "and the verdict is still stopped without finishing" "5" "$VRC"
+
+echo "each group is looked at again just before it is killed, and one that changed since it was asked to end is left"
+# A group with its first process and a member. The first process is started by a shell that ends
+# at once, so when it is killed nothing holds its number as a process waiting to be collected.
+led_group(){   # $1 = the file its first process's number is written to
+  (perl -e 'setpgrp(0, 0); my $c = fork(); if (defined $c && $c == 0) { exec @ARGV or exit 127 } sleep 300' /bin/sleep 300 > /dev/null 2>&1 &
+   printf '%s\n' "$!" > "$1")
+}
+killed_count(){ grep -c -x -- "-KILL -- -$1" "$KILL_LOG" 2>/dev/null || true; }
+asked_count(){ grep -c -x -- "-TERM -- -$1" "$KILL_LOG" 2>/dev/null || true; }
+# What the stand in does as the group is asked to end: its first process goes, the member stays.
+first_goes(){ printf 'kill -KILL %s 2>/dev/null; i=0; while kill -0 %s 2>/dev/null && [ "$i" -lt 100 ]; do /bin/sleep 0.05; i=$((i + 1)); done\n' "$1" "$1" > "$W/on-term"; }
+led_group "$W/led-old.pid"; led_old="$(cat "$W/led-old.pid")"
+led_group "$W/led-new.pid"; led_new="$(cat "$W/led-new.pid")"
+hang_wait '[ "$(pgrep -g "$led_old" 2>/dev/null | grep -c .)" -ge 2 ] && [ "$(pgrep -g "$led_new" 2>/dev/null | grep -c .)" -ge 2 ]' || bad "the fixture's groups never held a first process and a member each"
+printf 'group\t%s\t%s\n' "$led_old" "$(began "$led_old")" | left "$(( $(date +%s) - ${g_deadline:-1800} - 660 ))"
+first_goes "$led_old"
+KILL_ON_TERM="$W/on-term" g_verdict
+if [ "$(asked_count "$led_old")" -ge 1 ]; then ok; else bad "the group the record named, its first process alive and begun when the record says, was not asked to end: $(tr '\n' ';' < "$KILL_LOG")"; fi
+if kill -0 "$led_old" 2>/dev/null; then bad "the fixture's first process was still there after the group was asked to end, so the row below measured nothing"; else ok; fi
+if kill -0 -- "-$led_old" 2>/dev/null; then ok; else bad "the fixture's group kept no member once its first process went, so the row below measured nothing"; fi
+check_eq "a group that lost its first process since it was asked to end, named by a run older than any run lasts, is not killed by its number" "0" "$(killed_count "$led_old")"
+printf 'group\t%s\t%s\n' "$led_new" "$(began "$led_new")" | left "$(date +%s)"
+first_goes "$led_new"
+KILL_ON_TERM="$W/on-term" g_verdict
+if [ "$(killed_count "$led_new")" -ge 1 ]; then ok; else bad "a group that lost its first process when asked to end, named by a run begun a moment ago, was not killed, so a member that does not end when asked lives on: $(tr '\n' ';' < "$KILL_LOG")"; fi
+kill -KILL -- "-$ctl" "-$orphan" "-$led_old" "-$led_new" 2>/dev/null
 wait "$ctl" 2>/dev/null
-unset KILL_LOG
 
 echo "a run ended by a signal says so as its last line, stops what it started and records no pass"
 mk signaled
@@ -788,6 +870,32 @@ check "its last line says it was ended before it finished, and that nothing is r
 verdict
 check_eq "the verdict is a failure, never a pass and never still running" "1" "$VRC"
 rm -f "$RUNNER_HOLD"; unset RUNNER_HOLD
+
+echo "a run signals only a job of its own that is still running, never the number of one that has ended"
+# The shell collects a job the moment it ends, and from then its number is free for any process.
+# Every signal goes to the stand in, which sends only those to the runner this row leaves held.
+mk quiet
+: > "$KILL_LOG"
+OUT="$(PR_OPENING_CHECK_KILL="$W/bin/kill-log" bash "$CHECK" --dir "$REPO" 2>&1)"; RC=$?
+check_eq "a run whose jobs all ended passes" "0" "$RC"
+if [ -s "$DIRECT_LOG.pids" ]; then ok; else bad "the workflow's script never wrote its process number, so no job of this run had a number to signal"; fi
+check_eq "and signals nothing as it leaves: every job it started had ended and been collected" "" "$(tr '\n' ';' < "$KILL_LOG")"
+mk ended
+mkdir -p "$W/t-ended"
+: > "$W/hold3"; : > "$W/ended-runner.pids"; : > "$KILL_LOG"
+RUNNER_HOLD="$W/hold3" RUNNER_PID_LOG="$W/ended-runner.pids" KILL_SEND_ONLY="$W/ended-runner.pids" PR_OPENING_CHECK_KILL="$W/bin/kill-log" TMPDIR="$W/t-ended" \
+  bash "$CHECK" --dir "$REPO" > "$W/ended.out" 2>&1 &
+ended_pid=$!
+hang_wait '[ -s "$W/ended-runner.pids" ] && [ -s "$DIRECT_LOG.pids" ] && ! kill -0 "$(sed -n 1p "$DIRECT_LOG.pids")" 2>/dev/null' \
+  || bad "the run never had its runner going with the workflow's script ended: $(tail -n 3 "$W/ended.out" | sed '2,$s/^/  /')"
+ended_script="$(sed -n 1p "$DIRECT_LOG.pids")"; ended_runner="$(sed -n 1p "$W/ended-runner.pids")"
+kill -TERM "$ended_pid" 2>/dev/null; wait "$ended_pid" 2>/dev/null; ended_rc=$?
+check_eq "ended by a signal while its runner is going, it exits as a run ended by that signal" "143" "$ended_rc"
+if [ "$(grep -c -x -- "-TERM -- -$ended_runner" "$KILL_LOG" 2>/dev/null || true)" -ge 1 ]; then ok; else bad "the runner still going was not asked to end: $(tr '\n' ';' < "$KILL_LOG")"; fi
+if pgrep -f "$W/t-ended/" >/dev/null 2>&1; then bad "the runner the signaled check started was still running when the check ended"; else ok; fi
+check_eq "the script that had ended, not yet waited on, is signaled neither by its number nor as a group" "0" "$(grep -c -E -- "(^| -?)${ended_script:-none}\$" "$KILL_LOG" 2>/dev/null || true)"
+rm -f "$W/hold3"
+unset KILL_LOG
 
 # ---------------------------------------------------------------------------
 echo "the lessons review's answer is the check's exit, and is kept out of the record"
