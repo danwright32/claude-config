@@ -568,17 +568,30 @@ n="$(grep -c '^run download' "$TMPROOT/transition/calls" || true)"
 
 # WARN ONLY (#4991, Dan's decisions of 2026-12-14). The rows above use a budget note for a stand-in
 # command, a row the rule judges as every row is judged, so they show the other rows fail main
-# exactly as before. own-suite-folder, the drafts gate's own suite judged from the repository folder,
-# is on warn only until nine runs of main carry a reading of it: with fewer it is watched and the
-# second check stays green on the other rows; with nine it is red, so it cannot stay warn only for
-# good. The real budget row, bash payload/hooks/test-pr-review.sh, has its line fitted and is judged
-# as every row is. The figures are the fixture's, not measured.
+# exactly as before. A row on warn only is watched until nine runs of main carry a reading of it,
+# and the second check stays green on the other rows; with nine it is red, so it cannot stay warn
+# only for good. No row is on warn only now, so the tool is run from a folder whose reader puts
+# own-suite-folder back on it with no line of its own. The real budget row, bash
+# payload/hooks/test-pr-review.sh, and the real own-suite-folder have their lines fitted and are
+# judged as every row is. The figures are the fixture's, not measured.
 pr_row(){ row "$1" "$2" "$(printf '2026-12-09T09:34:29.4688035Z           note: drafts gate budget on Linux, judging bash payload/hooks/test-pr-review.sh: %s s of the 11 second budget (60 percent), 6.100 s of processor time (#4328)' "$3")"; }
 pr_yard_row(){ row "$1" "$2" "$(printf '2026-12-13T04:31:51.1413696Z           note: drafts gate budget on Linux, judging bash payload/hooks/test-pr-review.sh: %s s of the 11 second budget (50 percent), 5.100 s of processor time; yardstick 8 wall samples 0.1000, 0.1000, 0.1000, 0.1000, 0.1000, 0.1000, 0.1000, 0.1000, at 0.1000 s a sample on the personal MacBook, so 50 percent of the budget there (#4328)' "$3")"; }
 # folder_row <case> <commit number> <reading>: own-suite-folder's reading of a limit of 36.0, so 25.2
 # is 0.700 of it and 39.6 is 1.100.
 folder_row(){ row "$1" "$2" "$(printf '2026-12-14T09:34:29.4688035Z           note: drafts gate costs on Linux, every case but suite-cold: own-suite-folder %s (2.10 s of processor time, unit 0.083 s, ceiling 36.0, samples %s; seconds per reading 2.100; yardstick per reading 0.0832 from 7; yardstick 7 samples 0.0832, 0.0840, 0.0851, 0.0839, 0.0845, 0.0836, 0.0848; yardstick least 0.0832, median 0.0840, greatest 0.0851) (#3170)' "$3" "$3")"; }
 WARN_MARK="::warning title=Drafts gate cost row on warn only past its line::"
+mkdir -p "$TMPROOT/warn-only"
+cp "$TOOL" "$TMPROOT/warn-only/ci-cold-cost-streak.sh"
+cat > "$TMPROOT/warn-only/gate-cost-rows.py" <<PY
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("gate_cost_rows", "$DIR/gate-cost-rows.py")
+rows = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(rows)
+rows.ROW_LINES.pop("own-suite-folder", None)
+rows.WARN_ONLY["own-suite-folder"] = (None, "a reading of it")
+sys.exit(rows.main(sys.argv[1:]))
+PY
+REAL_TOOL="$TOOL"; TOOL="$TMPROOT/warn-only/ci-cold-cost-streak.sh"
 make_case warn-eight "$(rep M 9)"
 readings warn-eight 80.0 "${HEALTHY[@]}"
 for n in 1 2 3 4 5 6 7 8; do folder_row warn-eight "$n" 39.6; done
@@ -604,6 +617,12 @@ esac
 make_case warn-only-rows "$(rep M 9)"
 for n in 1 2 3 4 5 6 7 8; do folder_row warn-only-rows "$n" 25.2; done
 drifted "#4991 a walk whose only row is on warn only is not green, since no row was judged" unmeasured "*no row but those on warn only*" warn-only-rows
+TOOL="$REAL_TOOL"
+folder_line="$(python3 -B "$DIR/gate-cost-rows.py" line own-suite-folder within 2>&1)"
+make_case folder-fitted "$(rep M 9)"
+readings folder-fitted 80.0 "${HEALTHY[@]}"
+for n in 1 2 3 4 5 6 7 8 9; do folder_row folder-fitted "$n" 39.6; done
+drifted "#4991 the real folder row at 1.100 of its limit on nine runs is green under its fitted line of $folder_line, judged beside the other rows and not on warn only" green "every one of the drafts gate's 2 cost rows was within its line*own-suite-folder 1.100 (line $folder_line)*suite-cold $HMID_S (line $cold_line)." folder-fitted
 # The real budget row's line is fitted: judged as every row is, red past it and green under it,
 # whether or not its notes carry the yardstick.
 pr_line="$(python3 -B "$DIR/gate-cost-rows.py" line budget-test-pr-review within 2>&1)"

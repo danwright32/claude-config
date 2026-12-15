@@ -470,29 +470,39 @@ out="$(python3 -B "$TOOL" judge "$WORK/warm.tsv" 2>&1)"; rc=$?
 check "#4370 a row printed in every run but unfilled in a third of them is not judged, and says its cache was never filled" "$([[ "$out" == *"unfilled"$'\t'"suite-warm"$'\t'*"never filled"*"r3"* ]] && echo ok || echo "exit $rc: $out")"
 check "#4370 and it leaves the answer short of all green, while the other row is still judged green" "$([ "$rc" = 1 ] && [[ "$out" == *"green"$'\t'"one-lesson"$'\t'* ]] && echo ok || echo "exit $rc: $out")"
 
-# WARN ONLY UNTIL ITS LINE IS FITTED (#4991, Dan's decisions of 2026-12-14). own-suite-folder, the
-# own suite judged from the repository folder, turns nothing red until nine runs carry a reading of
-# it. Every reading of it counts, so with fewer than nine it is "watched" and judge exits 0, and
-# with nine it is "ended", which fails like red, so it cannot stay warn only for good. A row whose
-# line waits on a mark its shares carry is "warn" past its line until nine carry the mark; no row in
-# the table waits on one now, so that is checked on a row put on warn only for the check. Every
-# other row is judged exactly as before. The shares below are made up around each row's line, read
-# from the rule.
+# WARN ONLY UNTIL ITS LINE IS FITTED (#4991, Dan's decisions of 2026-12-14). A row on warn only
+# whose every reading counts turns nothing red until nine runs carry a reading of it: with fewer
+# than nine it is "watched" and judge exits 0, and with nine it is "ended", which fails like red, so
+# it cannot stay warn only for good. A row whose line waits on a mark its shares carry is "warn"
+# past its line until nine carry the mark. No row in the table is on warn only now, so both are
+# checked on a row put on warn only for the check. Every other row is judged exactly as before.
+# The shares below are made up around each row's line, read from the rule.
 # warn_tsv <name> <case> <mark> <share>...: as judge_tsv, each line ending in <mark> when it is not "-".
 warn_tsv(){ local f="$WORK/$1.tsv" c="$2" m="$3" n=0 s; shift 3; : > "$f"; for s in "$@"; do n=$((n + 1)); if [ "$m" = - ]; then printf 'r%s\t%s\t%s\twithin\n' "$n" "$c" "$s"; else printf 'r%s\t%s\t%s\twithin\t%s\n' "$n" "$c" "$s" "$m"; fi >> "$f"; done; }
-warn_tsv folder-few own-suite-folder - 0.500 0.500 0.500
-out="$(python3 -B "$TOOL" judge "$WORK/folder-few.tsv" 2>&1)"; rc=$?
-check "#4991 a warn only row with too few readings to judge is watched, never unmeasured, so it holds no answer back" "$([ "$rc" = 0 ] && [[ "$out" == "watched"$'\t'"own-suite-folder"$'\t'*"only 3 runs had a reading"* ]] && echo ok || echo "exit $rc: $out")"
-warn_tsv folder-eight own-suite-folder - 1.100 1.100 1.100 1.100 1.100 1.100 1.100 1.100
-out="$(python3 -B "$TOOL" judge "$WORK/folder-eight.tsv" 2>&1)"; rc=$?
-check "#4991 the own suite judged from the repository folder, with eight readings past its line, is watched and turns nothing red" "$([ "$rc" = 0 ] && [[ "$out" == "watched"$'\t'"own-suite-folder"$'\t'*"warn only until 9 runs of main carry a reading of it"*"8 of the last 8"* ]] && echo ok || echo "exit $rc: $out")"
+# warn_run <mode> <file>: gate-cost-rows.py <mode> <file> with folder-row put on warn only, every
+# reading of it counting.
+warn_run(){ python3 -B - "$TOOL" "$@" <<'PY'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("gate_cost_rows", sys.argv[1])
+rows = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(rows)
+rows.WARN_ONLY["folder-row"] = (None, "a reading of it")
+sys.exit(rows.main(sys.argv[2:]))
+PY
+}
+warn_tsv folder-few folder-row - 0.500 0.500 0.500
+out="$(warn_run judge "$WORK/folder-few.tsv" 2>&1)"; rc=$?
+check "#4991 a warn only row with too few readings to judge is watched, never unmeasured, so it holds no answer back" "$([ "$rc" = 0 ] && [[ "$out" == "watched"$'\t'"folder-row"$'\t'*"only 3 runs had a reading"* ]] && echo ok || echo "exit $rc: $out")"
+warn_tsv folder-eight folder-row - 1.100 1.100 1.100 1.100 1.100 1.100 1.100 1.100
+out="$(warn_run judge "$WORK/folder-eight.tsv" 2>&1)"; rc=$?
+check "#4991 a warn only row with eight readings past its line, is watched and turns nothing red" "$([ "$rc" = 0 ] && [[ "$out" == "watched"$'\t'"folder-row"$'\t'*"warn only until 9 runs of main carry a reading of it"*"8 of the last 8"* ]] && echo ok || echo "exit $rc: $out")"
 { cat "$WORK/folder-eight.tsv"; for n in 1 2 3 4 5 6 7 8 9; do printf 'r%s\town-suite\t0.850\twithin\n' "$n"; done; } > "$WORK/warn-beside.tsv"
-out="$(python3 -B "$TOOL" judge "$WORK/warn-beside.tsv" 2>&1)"; rc=$?
-check "#4991 another row past its line beside it is red as before" "$([ "$rc" = 1 ] && [[ "$out" == *"red"$'\t'"own-suite"$'\t'*"past its line of 0.800"* ]] && [[ "$out" == *"watched"$'\t'"own-suite-folder"$'\t'* ]] && echo ok || echo "exit $rc: $out")"
-warn_tsv folder-nine own-suite-folder - 0.790 0.790 0.790 0.790 0.790 0.790 0.790 0.790 0.790
-out="$(python3 -B "$TOOL" judge "$WORK/folder-nine.tsv" 2>&1)"; rc=$?
-check "#4991 and with nine it is ended, a verdict of its own that fails like red however far under its line, and names a fit that nine runs can give" "$([ "$rc" = 1 ] && [[ "$out" == "ended"$'\t'"own-suite-folder"$'\t'*"warn only has ended"*"fit its line from those 9 runs: the middle one of them plus 3.29 times 1.25 of one run's standard deviation over 3"*"WARN_ONLY"*"Dan"* ]] && [[ "$out" != *"windows of nine that share no run"* ]] && echo ok || echo "exit $rc: $out")"
-out="$(python3 -B "$TOOL" room "$WORK/folder-nine.tsv" 2>&1)"; rc=$?
+out="$(warn_run judge "$WORK/warn-beside.tsv" 2>&1)"; rc=$?
+check "#4991 another row past its line beside it is red as before" "$([ "$rc" = 1 ] && [[ "$out" == *"red"$'\t'"own-suite"$'\t'*"past its line of 0.800"* ]] && [[ "$out" == *"watched"$'\t'"folder-row"$'\t'* ]] && echo ok || echo "exit $rc: $out")"
+warn_tsv folder-nine folder-row - 0.790 0.790 0.790 0.790 0.790 0.790 0.790 0.790 0.790
+out="$(warn_run judge "$WORK/folder-nine.tsv" 2>&1)"; rc=$?
+check "#4991 and with nine it is ended, a verdict of its own that fails like red however far under its line, and names a fit that nine runs can give" "$([ "$rc" = 1 ] && [[ "$out" == "ended"$'\t'"folder-row"$'\t'*"warn only has ended"*"fit its line from those 9 runs: the middle one of them plus 3.29 times 1.25 of one run's standard deviation over 3"*"WARN_ONLY"*"Dan"* ]] && [[ "$out" != *"windows of nine that share no run"* ]] && echo ok || echo "exit $rc: $out")"
+out="$(warn_run room "$WORK/folder-nine.tsv" 2>&1)"; rc=$?
 check "#4991 room names no row on warn only, even one with nine readings under 5 percent from its line" "$([ "$rc" = 0 ] && [ -z "$out" ] && echo ok || echo "exit $rc: $out")"
 printf 'r1\tone-lesson\t0.500\twithin\tsomething\n' > "$WORK/warn-odd-mark.tsv"
 out="$(python3 -B "$TOOL" judge "$WORK/warn-odd-mark.tsv" 2>&1)"; rc=$?
@@ -521,10 +531,21 @@ import importlib.util, sys
 spec = importlib.util.spec_from_file_location("gate_cost_rows", sys.argv[1])
 rows = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(rows)
-print("ok" if set(getattr(rows, "WARN_ONLY", {})) == {"own-suite-folder"} else "warn only holds %s" % sorted(getattr(rows, "WARN_ONLY", {})))
+print("ok" if getattr(rows, "WARN_ONLY", None) == {} else "warn only holds %s" % sorted(getattr(rows, "WARN_ONLY", {})))
 PY
 )"
-check "#4991 own-suite-folder is the only row on warn only, so the other rows are judged as before" "$out"
+check "#4991 no row is on warn only once own-suite-folder's line is fitted, so every row is judged by its line" "$out"
+
+# OWN-SUITE-FOLDER'S LINE (#4991): fitted from the nine runs of main that carried a reading of it,
+# as the ended verdict named: their middle plus 3.29 times 1.25 of one run's standard deviation
+# over 3. It is judged as every row held within its limit is.
+check "#4991 own-suite-folder's line is 1.328" "$([ "$(line_of own-suite-folder within)" = 1.328 ] && echo ok || echo "it said $(line_of own-suite-folder within)")"
+warn_tsv folder-main own-suite-folder - 1.203 0.939 0.709 1.327 1.148 1.108 1.080 0.955 0.948
+out="$(python3 -B "$TOOL" judge "$WORK/folder-main.tsv" 2>&1)"; rc=$?
+check "#4991 the nine runs of main own-suite-folder's line was fitted from are green, their middle 1.080" "$([ "$rc" = 0 ] && [[ "$out" == "green"$'\t'"own-suite-folder"$'\t'*"took 1.080 of its limit, at or under its line of 1.328"* ]] && echo ok || echo "exit $rc: $out")"
+warn_tsv folder-past own-suite-folder - 0.900 0.900 0.900 0.900 1.329 1.500 1.500 1.500 1.500
+out="$(python3 -B "$TOOL" judge "$WORK/folder-past.tsv" 2>&1)"; rc=$?
+check "#4991 a middle of nine own-suite-folder shares at 1.329, past its line, is red and judge exits 1" "$([ "$rc" = 1 ] && [[ "$out" == "red"$'\t'"own-suite-folder"$'\t'*"took 1.329 of its limit, past its line of 1.328"* ]] && echo ok || echo "exit $rc: $out")"
 
 # THE BUDGET ROW'S LINE (#4991, Dan's choice of 2026-12-14): fitted from the nine runs of main that
 # carried a yardstick, it is judged as every row held within its limit is, red past 0.540 and

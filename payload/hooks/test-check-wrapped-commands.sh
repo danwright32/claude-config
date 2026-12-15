@@ -661,9 +661,10 @@ done
 # Each reason the reader can give has a category of its own, so a new one arriving in
 # lib/shell-words.py with no category here fails this, rather than being counted as "other" for ever
 # (L96). The first eight cases above are one per reason; the last two, a script run by its path and
-# one sourced (claude-config#1623), share the script-file reason under wrappers of their own.
+# one sourced (claude-config#1623), share the script-file reason under wrappers of their own. The
+# ninth reason, a name in braces (claude-config#5128), is recorded in section 6 below.
 whys="$(python3 -c 'import re, sys; print(len(re.findall(r"^WHY_[A-Z_]+ = ", open(sys.argv[1]).read(), re.M)))' "$DIR/lib/shell-words.py")"
-check_eq "#1492 every reason the reader gives is one of the eight categories recorded above" "8" "$whys"
+check_eq "#1492 every reason the reader gives is one of the nine categories recorded in this suite" "9" "$whys"
 
 # An override is recorded as one, with what it overrode, and the command still runs in silence.
 recorded "the override" "SKIP_WRAPPED_CHECK=1 bash -c \"\$CMD\" # git" "bash -c" variable overridden
@@ -747,6 +748,132 @@ check_eq "#1885 with the reader, the command after the byte is judged and refuse
 check "#1885 and the refusal names the wrapper" "\`eval\`" "$out"
 utf8_run "$HOOK" "echo $BAD; git status"
 check_eq "#1885 control: a byte in front of a command naming no wrapper still passes in silence" "0|" "$rc|$out"
+
+# 6. A program's name written with braces (claude-config#5128). bash expands the braces in a
+# command's own name before it runs anything, and zsh does behind a runner or a modifier, so
+# `{g..g}{h..h} pr merge 7` runs gh with no gate having seen the name. Where the reader can say what
+# the braces make ({gh,pr}), the command bash runs is a record every gate judges, and this guard
+# stays out of it. Where it cannot (a sequence, braces inside braces, a quote or a variable among
+# them, an empty alternative, a second pair, or braces that make a cd), nobody can say what runs,
+# so the command is refused here whatever else it names: the braces can spell git, gh or rtk
+# without the line holding the word. The copy with no reader beside it (LONE1623) refuses whatever
+# the text filter does not pass, so each refused case holds the filter to seeing it too.
+refused_braces(){ # refused_braces <command>
+  judge "$1"
+  check_eq "#5128 refused: $1" "2" "$rc"
+  check "#5128 and the refusal says the name is in braces: $1" "names the program it runs with braces" "$out"
+  check "#5128 and says what to do instead: $1" "Write the program's name out in full" "$out"
+  check "#5128 and offers the one command override: $1" "SKIP_WRAPPED_CHECK=1" "$out"
+  out="$(payload "$1" | bash "$LONE1623/check-wrapped-commands.sh" 2>&1)"; rc=$?
+  check_eq "#5128 and the text filter does not pass it over: $1" "2" "$rc"
+  out="$(raw_payload "$(printf '%s' "$1" | python3 -c 'import json, sys; sys.stdout.write(json.dumps(sys.stdin.read())[1:-1])')" | bash "$LONE1623/check-wrapped-commands.sh" 2>&1)"; rc=$?
+  check_eq "#5128 nor in a payload written with no blanks: $1" "2" "$rc"
+}
+while IFS= read -r line; do
+  refused_braces "$line"
+done <<'UNMODELED'
+{g..g}{h..h} pr merge 7
+bash -c '{g..g}{h..h} pr merge 7 --squash'
+{{gh,pr},merge} 7
+{$x,pr} merge 7
+$x{,} pr merge 7
+{"gh",pr} merge 7
+{g\h,pr} merge 7
+{gh,'pr merge'} 7
+{"/tmp/my dir/tool",x} y
+{gh,} pr merge 7
+{g,g}{h,h} 7
+{gi,--work-tree=/tmp/roo}t push --force origin main
+GH_REPO=acme/widget command {g{h,x},pr} merge 7
+/usr/bin/{e..e}nv gh pr merge 7
+{cd,/tmp/other} && gh pr merge 7
+{a..c} x
+echo ok; {x,"y z"} w
+noglob {a..c} x
+command {a..c} x
+time -p {a..c} x
+if true; then {a..c} x; fi
+true | {a..c} x
+( {a..c} x )
+X=1 env Y=2 {a..c} x
+"command" {a..c} x
+echo "$(date)" && {a..c} x
+repeat 2 {a..c} x
+eval '{a..c} x'
+{command,-p} {g..g}{h..h} pr merge 7
+{command,-p} {a..c} x
+nice {command,-p} {gh,} pr merge 7
+find . -maxdepth 0 -exec {a..c} x \;
+script -q /dev/null {a..c} x
+find . -maxdepth 0 -exec {env,-i} {g..g}{h..h} pr merge 7 \;
+script -q /dev/null {command,-p} {a..c} x
+UNMODELED
+judge $'echo ok\n{a..c} x'
+check_eq "#5128 refused on a line of its own" "2" "$rc"
+judge $'bash <<\'EOF\'\n{a..c} x\nEOF'
+check_eq "#5128 refused in a heredoc a shell reads its commands from" "2" "$rc"
+judge '{a..c} x'
+check "#5128 the refusal says why the braces cannot be read" "braces the shell expands" "$out"
+check "#5128 and points at the issue" "claude-config#5128" "$out"
+judge '{cd,/tmp/other} && gh pr merge 7'
+check "#5128 braces that make a cd say so" "changes directory" "$out"
+# What the reader can say the braces make is judged by the gates themselves, and passes here.
+allowed "#5128 a name in braces the reader reads, in a string" "bash -c '{gh,pr} merge 7 --squash'"
+allowed "#5128 a name in braces the reader reads, behind a runner" "command {git,push} --force origin main"
+allowed "#5128 a name in braces the reader reads, with a setting" "GH_REPO=acme/widget command {gh,pr} merge 7"
+allowed "#5128 a name in braces the reader reads, naming none of the three" "{ls,-la} /tmp"
+allowed "#5128 a name in braces the reader reads, behind a runner the braces make" "{command,-p} {gh,pr} merge 7"
+allowed "#5128 a name in braces the reader reads, made with a runner's option" "command {-p,gh} pr merge 7"
+allowed "#5128 a name in braces the reader reads, run by find -exec" 'find . -maxdepth 0 -exec {gh,pr} merge 7 \;'
+allowed "#5128 two words in braces the reader reads, run by find -exec" 'find . -maxdepth 0 -exec {command,-p} {gh,pr} merge 7 \;'
+# Braces bash expands nothing of, and braces among a command's arguments, are no name in braces.
+while IFS= read -r line; do
+  allowed "#5128 control: $line" "$line"
+done <<'PLAIN'
+'{g..g}{h..h}' pr merge 7
+\{a..c} x
+{a..c\} x
+{ gh pr view 7; }
+echo {1..3}
+mkdir -p src/{a,b}/{1..3}
+cp notes.{txt,bak}
+git diff HEAD~{1,2}
+git stash show stash@{0}
+gh pr view 7 --json title --jq '{a,b}'
+find . -name '*.orig' -exec rm {} \;
+find . -name '*.{js,ts}' -exec git add {} +
+find . -type f -exec sh -c 'echo {a,b}' \;
+xargs -I{} git add {}
+for i in {1..3}; do git status; done
+awk '{print $1,$2}' notes.txt
+${HOME}/bin/tool --flag
+echo "${X:-{a,b}}"
+f() { git status; }; f
+PLAIN
+allowed "#5128 control: a heredoc body holding braces at the start of a line" $'cat > x.json <<\'EOF\'\n{a..c} x\n{"a":1,"b":2}\nEOF'
+allowed "#5128 the override, for one command" "SKIP_WRAPPED_CHECK=1 {a..c} x"
+recorded "a name in braces" "{a..c} x" "brace" brace
+recorded "braces that make a cd" "{cd,/tmp/other} && gh pr merge 7" "brace" eval-cd
+recorded "the override of a name in braces" "SKIP_WRAPPED_CHECK=1 {a..c} x" "brace" brace overridden
+# The text filter passes what holds no brace a shell could expand, so the reader is not started
+# for it: the copy with no reader refuses whatever reaches the reader.
+for c in "ls -la" "echo \${HOME} and \${X:-y}" "echo {} { }" "jq -n '{ \"a\": 1 }'"; do
+  out="$(payload "$c" | bash "$LONE1623/check-wrapped-commands.sh" 2>&1)"; rc=$?
+  check_eq "#5128 control: the text filter passes a command with no such brace: $c" "0|" "$rc|$out"
+  out="$(raw_payload "$(printf '%s' "$c" | python3 -c 'import json, sys; sys.stdout.write(json.dumps(sys.stdin.read())[1:-1])')" | bash "$LONE1623/check-wrapped-commands.sh" 2>&1)"; rc=$?
+  check_eq "#5128 control: and in a payload written with no blanks: $c" "0|" "$rc|$out"
+done
+# With no text filter beside the hook every command reaches the reader, and with no python3 a
+# command the filter flags cannot be read, so it is refused as not judged.
+out="$(payload '{a..c} x' | bash "$NOSRW/check-wrapped-commands.sh" 2>&1)"; rc=$?
+check_eq "#5128 with lib/script-run-words.sh missing a name in braces is still refused" "2" "$rc"
+out="$(payload 'ls -la' | bash "$NOSRW/check-wrapped-commands.sh" 2>&1)"; rc=$?
+check_eq "#5128 control: with it missing a plain command passes in silence" "0|" "$rc|$out"
+nopy '{a..c} x'
+check_eq "#5128 with no python3 a name in braces is refused as not judged" "2" "$rc"
+check "#5128 and the refusal does not say it stands beside git, gh or rtk" "holds braces a shell may expand into a program's name" "$out"
+nopy 'ls -la'
+check_eq "#5128 control: with no python3 a plain command passes in silence" "0|" "$rc|$out"
 
 echo
 echo "passed: $pass, failed: $fail"

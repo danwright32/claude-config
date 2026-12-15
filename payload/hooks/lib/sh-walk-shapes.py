@@ -858,7 +858,7 @@ def make(sh_special, sh_param, unknown_dir=None):
                     # here puts a command together and reads it as a line of its own, which knows
                     # none of the script's variables or of the words a -c string is handed, so
                     # there it can fail to read what the script's own reading reads: this
-                    # repository's test-merge-target.sh runs `"$BASH" -c '. "$0/lib/merge-target.sh";
+                    # repository's test-merge-target-readings.sh runs `"$BASH" -c '. "$0/lib/merge-target.sh";
                     # ...' "$HOOK_DIR"`, and read as a line the string's $0 is nobody's.
                     del self.unfollowed[noted:]
                     reason = None
