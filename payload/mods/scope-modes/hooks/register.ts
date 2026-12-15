@@ -1223,8 +1223,7 @@ const askIssues = async ($: EngineInterface, dir: string, repos: string[], round
   // One with no answers, no question or a broken recommendation is never put to Dan (#4734); it is
   // left for the morning saying what it lacks, its issues out of tonight like any unanswered.
   const refused = new Map(ordered.map(q => [q, refusedWhy(q)]))
-  const lastAsked = ordered.filter(q => !refused.get(q)).pop()
-  for (const listed of ordered) {
+  for (const [at, listed] of ordered.entries()) {
     let q = listed
     const why = refused.get(q)
     if (why) {
@@ -1243,9 +1242,16 @@ const askIssues = async ($: EngineInterface, dir: string, repos: string[], round
     if (!still.length) continue
     if (still.length < q.issues.length) q = { ...q, issues: still, ...(q.inSection ? { inSection: q.inSection.filter(n => still.includes(n)) } : {}) }
     // The last question offers no skip when it has answers (#1771): nothing follows it. Nor does
-    // one with three answers or more, so none is hidden (#1792).
+    // one with three answers or more, so none is hidden (#1792). Last is judged by the answered
+    // records as read now, since a later question answered meanwhile is not asked (#5176).
     // An answer picked under its (Recommended) label is posted as the answer itself (#4734).
-    const asked = await askOne($, 'bedtime issue question', askText(q), askOptions(q, listed === lastAsked), BEDTIME_HEADER, waitMs, async picked => {
+    let last = true
+    for (const later of ordered.slice(at + 1)) {
+      if (refused.get(later) || !(await unansweredIssues($, dir, later)).length) continue
+      last = false
+      break
+    }
+    const asked = await askOne($, 'bedtime issue question', askText(q), askOptions(q, last), BEDTIME_HEADER, waitMs, async picked => {
       // Answered after the wait: posted for the nights after; tonight its issues stay out.
       if (picked === SKIP_QUESTION) return
       const a = answerPicked(q, picked)

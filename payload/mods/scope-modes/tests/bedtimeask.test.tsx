@@ -243,5 +243,24 @@ test('a question answered while the round waits on an earlier one is not asked: 
   expect(w.files[UNANSWERED] ?? '').toBe('')
 })
 
+test('when the question that was to be asked last is answered meanwhile, the one asked last instead offers no skip (#5176, #1771)', withDeps, async ($, on) => {
+  let answerFirst: (a: string) => void = () => undefined
+  const first = new Promise<string>(resolve => (answerFirst = resolve))
+  const third = { kind: 'question', repo: 'o/r', issue: 14, text: 'Which footer?', options: ['A short footer', 'A long footer'], recommended: 'A short footer', reason: 'It fits.' }
+  const { w, clock } = world(on, {
+    files: { [LISTS_PATH]: LISTED, [NOTES_OLD]: noted(ADVISED, SECOND_Q, third) },
+    githubRepos: { default: ['o/r'] },
+    issueAnswers: { 'o/r#12: Which copy goes on the card?': first, 'o/r#13: Which band color?': 'A dark gray band' },
+  })
+  await start($ as never, clock)
+  const a = command($ as never, 'sleep')
+  await clock.advance(MIN)
+  w.files[`${SLEEP}/answered/${answerKey('o/r', 14, 'Which footer?')}.json`] = `${JSON.stringify({ repo: 'o/r', issue: 14, text: 'Which footer?', answer: 'A short footer', at: T0 })}\n`
+  answerFirst('Keep the short copy (Recommended)')
+  await a
+  expect(w.asked).toEqual(['o/r#12: Which copy goes on the card?', 'o/r#13: Which band color?'])
+  expect(w.askedOptions[1]).toEqual(['A deep blue band (Recommended)', 'A dark gray band', GO_TO_SLEEP])
+})
+
 // The last line of the file (#2132, #3321, #3446): its two closing checks read every world above.
 closingChecks({ holds: ['bedtime'], ownAsksOver: 0 })
