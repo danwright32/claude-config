@@ -1000,7 +1000,12 @@ printf '%s\n' "started branch=merge-line/0123456789abcdef run=pending prev=none 
   "running run=501 since=1000000 url=$AURL prev=none calls=6" > "$ST/ls-tick"
 printf '%s\n' "passed run=501 url=$AURL record=yes tree=6666666666666666666666666666666666666666 calls=3" > "$ST/ls-at-turn"
 printf '%s\n' "hit run=601 net=0 calls=4" > "$ST/ls-after-update"
+# An earlier run here read that the repository's reuse was switched off, and left its mark (#5126).
+REUSE_OFF_MARK="$MWR_LINE_DIR/acme/widget/reuse-off"
+mkdir -p "$MWR_LINE_DIR/acme/widget"; printf 'since 999000\n' > "$REUSE_OFF_MARK"
 ahead_run
+check_eq "#5126 a run that stood on its ahead test removes the mark that reuse is off, since reuse is on" "no" "$([ -e "$REUSE_OFF_MARK" ] && echo yes || echo no)"
+check_not "#5126 and says nothing of reuse being off" "Reuse is switched off" "$out"
 check_eq "#4772 a run tested ahead of its turn merges" "0" "$rc"
 check "#4772 the tree is said when it is built, naming the holder and the branch" "Testing #7 ahead of its turn, on top of #9 on top of main: built merge-line/0123456789abcdef on GitHub and started its checks there." "$out"
 check_eq "#4772 the first tick is at the first look in line, the second at once when the holder says its head is up to date" "2" "$(args_of tick | grep -c .)"
@@ -1200,6 +1205,45 @@ check_eq "#4772 the breaker is written, naming why" "why full-despite-match on #
 check "#4772 and noted in the issue spool" "ran in full though its ahead test had passed the same tree" "$(spool)"
 check_eq "#4772 and the merge still lands" "0|full-despite-match" "$rc|$(line_of)"
 check_eq "#4772 and is still recorded in the line's ledger, though no new ahead work starts" "1" "$(args_of record-merge | grep -c .)"
+REUSE_OFF_SAID="Reuse is switched off in acme/widget's CI, so the merge line's ahead tests cannot save CI time there until reuse is switched on. This is said once for acme/widget on this Mac."
+check_not "#5126 with nothing said of reuse being off, that is not said" "Reuse is switched off" "$out"
+
+# AN OBSERVED MATCH (claude-config#5126): the repository's reuse is switched off, so #7's own run ran
+# every check, and named the ahead test's run as the one it would have stood on. That is said in one
+# line and recorded as the run's line value, and it never writes the breaker.
+# ahead_observed <after-update's answer> [again]: with again, the line's folder is kept from the run
+# before, as it is between two runs on this Mac.
+ahead_observed(){
+  local keep="$WORKDIR/keep"
+  rm -rf "$keep"; mkdir -p "$keep"
+  [ "${2:-}" != again ] || [ ! -d "$MWR_LINE_DIR" ] || mv "$MWR_LINE_DIR" "$keep/line"
+  ahead_world
+  [ ! -d "$keep/line" ] || { rm -rf "$MWR_LINE_DIR"; mv "$keep/line" "$MWR_LINE_DIR"; }
+  printf '%s\n' "passed run=501 url=$AURL calls=4" > "$ST/ls-tick"
+  printf '%s\n' "passed run=501 url=$AURL record=yes tree=6666666666666666666666666666666666666666 calls=3" > "$ST/ls-at-turn"
+  printf '%s\n' "$1" > "$ST/ls-after-update"
+  ahead_run
+}
+ahead_observed "observed-match run=501 net=24 reuse=off calls=4"
+check "#5126 an observed match is said in one plain line" "#7's ahead test passed the same tree, and its own run would have stood on it with reuse on; reuse is off in acme/widget, so every check ran." "$out"
+check_eq "#5126 it writes no breaker" "no" "$([ -e "$BREAKER" ] && echo yes || echo no)"
+check_not "#5126 and the line is not said to be off" "the merge line is off for acme/widget" "$out"
+check_eq "#5126 the merge lands, and its timing record says observed-match" "0|observed-match" "$rc|$(line_of)"
+check_eq "#5126 it is no fault of the line" "0" "$(find "$MWR_LINE_DIR" -name 'faults.after-update' 2>/dev/null | grep -c .)"
+check_eq "#5126 and nothing is noted in the issue spool for it" "" "$(spool)"
+check "#5126 the first run to read that reuse is off in a repository says so" "$REUSE_OFF_SAID" "$out"
+check_eq "#5126 and marks it in the line's folder for that repository" "yes" "$([ -e "$REUSE_OFF_MARK" ] && echo yes || echo no)"
+# The next run in that repository on this Mac: the match is said again, the notice is not.
+ahead_observed "observed-match run=501 net=24 reuse=off calls=4" again
+check "#5126 a later observed match there is still said" "its own run would have stood on it with reuse on; reuse is off in acme/widget, so every check ran." "$out"
+check_not "#5126 and that reuse is off there is said once only" "$REUSE_OFF_SAID" "$out"
+check_eq "#5126 still with no breaker" "no|0|observed-match" "$([ -e "$BREAKER" ] && echo yes || echo no)|$rc|$(line_of)"
+# A run in full whose log names another run, or none, as the one it would have stood on keeps the
+# breaker, and still says that reuse is off there.
+ahead_observed "full-despite-match run=501 net=24 reuse=off calls=4"
+check "#5126 a run in full despite the match with reuse off still trips the breaker" "#7's own run ran in full though its ahead test had passed the same tree, so the merge line is off for acme/widget on this Mac until 1970-01-13 " "$out"
+check_eq "#5126 the breaker is written, naming why" "why full-despite-match on #7 (run 501)" "$(grep '^why ' "$BREAKER" 2>/dev/null)"
+check "#5126 and the run says that reuse is off there" "$REUSE_OFF_SAID" "$out"
 # A fault later in the run stops new ahead work, never the record of the merge it makes.
 ahead_world
 printf '%s\n' "passed run=501 url=$AURL calls=4" > "$ST/ls-tick"
