@@ -127,6 +127,24 @@ turn_field(){
   done 2>/dev/null < "$1"
   return 0
 }
+# turn__fields <file>: the fields of a ticket turn_order and turn_look read, in one pass of the file,
+# each as turn_field reads it (the first line starting "<key> "), set in TF_<key> rather than printed,
+# so a look at a line of N tickets costs no subshell a field (claude-config#4519). Empty when absent.
+turn__fields(){
+  local l p="" s="" c="" r="" f="" o=""
+  TF_pid=""; TF_start=""; TF_startc=""; TF_pr=""; TF_first=""; TF_order=""
+  while IFS= read -r l || [ -n "$l" ]; do
+    case "$l" in
+      "pid "*) [ -n "$p" ] || { TF_pid="${l#pid }"; p=1; } ;;
+      "start "*) [ -n "$s" ] || { TF_start="${l#start }"; s=1; } ;;
+      "startc "*) [ -n "$c" ] || { TF_startc="${l#startc }"; c=1; } ;;
+      "pr "*) [ -n "$r" ] || { TF_pr="${l#pr }"; r=1; } ;;
+      "first "*) [ -n "$f" ] || { TF_first="${l#first }"; f=1; } ;;
+      "order "*) [ -n "$o" ] || { TF_order="${l#order }"; o=1; } ;;
+    esac
+  done 2>/dev/null < "$1" || true
+  return 0
+}
 # turn__slurp <file>: sets TURN__TEXT to the file as $(cat) gives it (trailing newlines dropped), or
 # empty when it cannot be read.
 turn__slurp(){
@@ -352,15 +370,15 @@ turn_order(){
   for n in $(turn_tickets); do
     f="$TURN_REPO_DIR/$n"
     [ -s "$f" ] || continue
-    pid="$(turn_field "$f" pid)"
+    turn__fields "$f"; pid="$TF_pid"
     if turn__holds "$f" "$pid"; then held="$held $n"; continue; fi
-    if [ "$(turn_field "$f" first)" = 1 ]; then
+    if [ "$TF_first" = 1 ]; then
       before=""; after=""
       for tok in $placed; do
         case "$tok" in F*|O*) before="$before $after $tok"; after="" ;; *) after="$after $tok" ;; esac
       done
       placed="$before F$n $after"
-    elif [ "$(turn_field "$f" order)" = 2 ]; then placed="$placed N$n"
+    elif [ "$TF_order" = 2 ]; then placed="$placed N$n"
     else placed="$placed O$n"; fi
   done
   for tok in $held; do printf '%s\n' "$tok"; done
@@ -385,8 +403,9 @@ turn_look(){   # $1 = now, $2 = the bound on holding it, in seconds
   for n in $order; do
     [ "$n" = "$TURN_TICKET" ] && continue
     f="$TURN_REPO_DIR/$n"
-    if [ -n "$(turn_field "$f" startc)" ]; then cpids="$cpids $(turn_field "$f" pid)"
-    else pids="$pids $(turn_field "$f" pid)"; fi
+    turn__fields "$f"
+    if [ -n "$TF_startc" ]; then cpids="$cpids $TF_pid"
+    else pids="$pids $TF_pid"; fi
   done
   # shellcheck disable=SC2086
   turn__batch $pids
@@ -395,8 +414,7 @@ turn_look(){   # $1 = now, $2 = the bound on holding it, in seconds
   for n in $order; do
     f="$TURN_REPO_DIR/$n"
     [ -s "$f" ] || continue
-    pid="$(turn_field "$f" pid)"; start="$(turn_field "$f" start)"; startc="$(turn_field "$f" startc)"
-    pr="$(turn_field "$f" pr)"; fv="$(turn_field "$f" first)"
+    turn__fields "$f"; pid="$TF_pid"; start="$TF_start"; startc="$TF_startc"; pr="$TF_pr"; fv="$TF_first"
     if [ "$n" != "$TURN_TICKET" ] && ! turn_alive "$pid" "$start" "$startc"; then
       rm -f "$f" "$f.head" "$f.updated"
       TURN_SAID="${TURN_SAID}#${pr:-?}'s place in line was passed over: its run (pid $pid) is no longer running."$'\n'
