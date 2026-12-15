@@ -12,8 +12,8 @@
 # the same way is written once; twice with different words, it is refused (64).
 #
 # Exit codes: 0 the line is printed and copied; 1 the line is printed but copying it failed; 2 every item is
-# finished, nothing copied; 3 the line is past the 4000 characters a /goal condition may hold,
-# nothing copied; 4 an item's state could not be read, or is neither open nor closed, nothing
+# finished, nothing copied; 3 the line is past MAX, the length Claude Code's /goal documentation
+# gives for a condition (not measured here), nothing copied; 4 an item's state could not be read, or is neither open nor closed, nothing
 # copied (an unread item is never dropped, since it may be the open one); 64 the input is wrong.
 set -uo pipefail
 
@@ -48,6 +48,8 @@ add_to_repo() { # add_to_repo <owner/repo> <written item>
 
 errf="$(mktemp "${TMPDIR:-/tmp}/goal-draft-err.XXXXXX")"
 trap 'rm -f "$errf"' EXIT
+
+input="$(tr -d '\r' | tr '\t' "$SEP")"
 
 while IFS="$SEP" read -r kind a b c d rest || [[ -n "${kind:-}" ]]; do
   [[ -z "${kind:-}" ]] && continue
@@ -102,7 +104,9 @@ while IFS="$SEP" read -r kind a b c d rest || [[ -n "${kind:-}" ]]; do
       ;;
     *) bad "unknown line kind \"$kind\" (item, milestone, task or approve)" ;;
   esac
-done < <(tr -d '\r' | tr '\t' "$SEP")
+done <<EOF
+$input
+EOF
 
 [[ "$work_lines" -gt 0 ]] || bad "no items were given (an approval needs an item, milestone or task to go with)"
 

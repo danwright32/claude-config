@@ -431,7 +431,7 @@ describe('the goal a session has set (#1242)', () => {
   // the question points at the next /sleep, never at tonight.
   test('both questions about a session with no goal name /goal-draft, for the next /sleep', () => {
     for (const q of [goalQuestion('the session in o/r'), goalUnreadQuestion('the session in o/r', 'its transcript was not found')]) {
-      expect(q).toMatch(/Next time, run \/goal-draft in that session before \/sleep/)
+      expect(q).toMatch(/Next time, run \/goal-draft in it before \/sleep/)
       expect(q).not.toMatch(/to have it drafted/)
     }
   })

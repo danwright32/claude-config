@@ -417,7 +417,7 @@ export const NO_GOAL = 'No work for it tonight'
 
 /** The before bed question for a worker with no goal set: who it is, and what having none means. */
 export const goalQuestion = (who: string) =>
-  `${who.charAt(0).toUpperCase()}${who.slice(1)} has no /goal set, so it does no work tonight unless you give it one. What should it work toward: a milestone, issues, or a task, in your words? Next time, run /goal-draft in that session before /sleep, and it drafts one for you.`
+  `${who.charAt(0).toUpperCase()}${who.slice(1)} has no /goal set, so it does no work tonight unless you give it one. What should it work toward: a milestone, issues, or a task, in your words? Next time, run /goal-draft in it before /sleep, and it drafts one for you.`
 
 /**
  * The before bed question for a worker whose /goal could not be read (#1636): never "has no /goal
@@ -425,7 +425,7 @@ export const goalQuestion = (who: string) =>
  * there was none. `why` is a clause about the worker ("its transcript was not found").
  */
 export const goalUnreadQuestion = (who: string, why: string) =>
-  `The /goal of ${who} could not be read, because ${why}. It may have one set, but it does no work tonight unless you give it one here. What should it work toward: a milestone, issues, or a task, in your words? Next time, run /goal-draft in that session before /sleep, and it drafts one for you.`
+  `The /goal of ${who} could not be read, because ${why}. It may have one set, but it does no work tonight unless you give it one here. What should it work toward: a milestone, issues, or a task, in your words? Next time, run /goal-draft in it before /sleep, and it drafts one for you.`
 
 /** No work for it, or go to sleep; anything Dan types is the goal. */
 export const goalOptions = () => [NO_GOAL, GO_TO_SLEEP]

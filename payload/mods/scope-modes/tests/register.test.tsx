@@ -2426,7 +2426,7 @@ test("a transcript whose goal cannot be read, or that cannot be found, is asked 
 // session whose /goal was set. A goal that could not be read is asked about in its own words, saying
 // why, so an answer to it is never taken as proof there was none (L10, L11).
 const LOOKUP_FAILED = 'the search for s1.jsonl failed (find did not answer within 5 seconds)'
-const UNREAD_SELF_Q = `The /goal of this session could not be read, because its transcript could not be looked up: ${LOOKUP_FAILED}. It may have one set, but it does no work tonight unless you give it one here. What should it work toward: a milestone, issues, or a task, in your words? Next time, run /goal-draft in that session before /sleep, and it drafts one for you.`
+const UNREAD_SELF_Q = `The /goal of this session could not be read, because its transcript could not be looked up: ${LOOKUP_FAILED}. It may have one set, but it does no work tonight unless you give it one here. What should it work toward: a milestone, issues, or a task, in your words? Next time, run /goal-draft in it before /sleep, and it drafts one for you.`
 test('a goal whose transcript lookup failed is asked about as unread, with why, never as no goal (#1636)', withDeps, async ($, on) => {
   const { w, clock } = world(on, { selfSession: { transcriptPath: null, transcriptUnread: LOOKUP_FAILED }, issueAnswers: { [UNREAD_SELF_Q]: NO_GOAL } })
   await start($ as never, clock)
