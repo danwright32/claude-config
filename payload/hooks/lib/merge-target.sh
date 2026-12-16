@@ -2872,9 +2872,8 @@ mt__route_push_unread() {  # $1 = the default branch, or nothing, $2 = what coul
 }
 
 # The same refusal for a push of the command itself that nothing can place: one behind a cd or a
-# git -C that names no work tree, or pushes in more than one repository. One sentence for the
-# reading of the whole command (mt__push_route_read) and the reading of each merge in it
-# (mt__unplaced_why).
+# git -C that names no work tree, or pushes in more than one repository. Kept as one function so
+# the reading of the whole command and the reading of each merge in it refuse with one sentence.
 mt__route_push_unplaced() {
   mt__route_push_unread "" "its repository named by a cd or a git -C that cannot be read before the command runs (a folder that is a variable or a substitution, is not there yet, or is no repository), or with pushes in more than one repository" "Run the push as a command of its own with its folder written out, as git -C <path> push origin <branch>, one repository to a command."
 }
@@ -3902,23 +3901,52 @@ mt_target_unplaced() {  # $1 = a target's second field, as mt_merge_targets prin
   return 1
 }
 
-# A cd's folder as written, for a sentence and for a field of a target: one line holding no tab,
-# at most 120 characters.
-mt__said_cd() {  # $1 = the folder as the command writes it
+# A cd's folder for a sentence and for a field of a target: one line holding no tab, at most 120
+# characters.
+mt__said_cd() {  # $1 = the folder
   local t="${1//[$'\t\n\r\x1e\x1f']/ }"
   [ "${#t}" -le 120 ] || t="${t:0:117}..."
   printf '%s' "$t"
+}
+
+# The folder of the cd in force for one merge, as the command wrote it. The reading joins each cd
+# onto the one before it, so after `cd "$X"` and `cd "$Y"` the folder it holds is $X/$Y, which
+# nobody typed. The cd typed is the last cd command in front of the merge whose folder ends the
+# joined one. With none found, the joined folder is all there is to say.
+mt__typed_cd() {  # $1 = command, $2 = one record of it
+  local cmd="$1" dir="${2%%$'\x1f'*}" text="${2#*$'\x1f'}" first i words arg
+  # Asked again because a question about one merge's own words moves the reading held; the
+  # command's reading is kept, so this starts nothing.
+  ps__read "$cmd"
+  if [ "$?" -ne 1 ]; then
+    first="${PS__M_FIRST[$PS__HIT]}"; i=$((first + PS__M_COUNT[PS__HIT] - 1))
+    while [ "$i" -ge "$first" ]; do
+      [ "${PS__R_DIR[$i]}" != "$dir" ] || [ "${PS__R_TEXT[$i]}" != "$text" ] || break
+      i=$((i - 1))
+    done
+    i=$((i - 1))
+    while [ "$i" -ge "$first" ]; do
+      words="${PS__R_WORDS[$i]}"
+      if [ "${words%%$'\x1f'*}" = cd ] && [ "$words" != cd ]; then
+        arg="${words##*$'\x1f'}"
+        case "$dir" in "$arg"|*/"$arg") mt__said_cd "$arg"; return 0 ;; esac
+      fi
+      i=$((i - 1))
+    done
+  fi
+  mt__said_cd "$dir"
 }
 
 # Where ONE merge runs, from its record as ps__action_records prints it ("<the cd in force>" 0x1f
 # "<its command>"): MT_PLACE_DIR, the directory, and MT_PLACE_UNREAD, which is empty when the
 # directory was read and otherwise says what could not be, with MT_PLACE_DIR empty:
 #   push  a push whose own git -C, or the cd in force for it, names no work tree. Read by
-#         ps__record_dir, the reading every push gate makes of a push's folder, and asked first
-#         because git -C places a push whatever cd is in force.
+#         ps__record_dir, as a push's folder is read for the push route, and asked first because
+#         git -C places a push whatever cd is in force.
 #   cd    any other merge behind a cd that names no directory. gh has no option that names a
 #         folder, so the cd in force is all there is to read.
-# The one reading of a merge's folder: mt_repo_dir, mt_merge_targets and mt__unplaced_why all ask it.
+# Kept as one function so the folder a merge is judged in, the count of a command's merges and the
+# refusal of an unplaced one cannot disagree.
 mt__place() {  # $1 = one record, $2 = session cwd (a directory)
   local rec="$1" d="$2" text rc
   text="${rec#*$'\x1f'}"
@@ -3948,8 +3976,8 @@ mt__place() {  # $1 = one record, $2 = session cwd (a directory)
 #
 # Asked of each merge by itself, with the reading the targets are counted from (mt_merge_targets),
 # so a command whose unplaced pushes were counted as one target is refused here whatever the
-# reading of the whole command made of it. Called in a subshell by its one caller: the reading of
-# one merge's own words would otherwise replace the caller's reading of the command.
+# reading of the whole command made of it. To be called in a subshell: the reading of one merge's
+# own words would otherwise replace the caller's reading of the command.
 mt__unplaced_why() {  # $1 = command ; MT_SESSION_DIR = the session's directory, or nothing
   local cmd="$1" d="$MT_SESSION_DIR" recs rec rc i end any=0
   [ -n "$d" ] && [ -d "$d" ] || d=$PWD
@@ -3975,7 +4003,7 @@ mt__unplaced_why() {  # $1 = command ; MT_SESSION_DIR = the session's directory,
         return 0 ;;
       cd)
         [ -z "$(mt_repo_flag "${rec#*$'\x1f'}" </dev/null)" ] || continue
-        printf 'this command merges behind a cd that cannot be read before the command runs (cd %s: a folder that is a variable or a substitution, or is not there yet), and the merge names no repository, so which repository it merges in, and so which pull request, cannot be read here. Judged as the pull request of the folder this session runs in, another pull request'\''s checks, lessons review and changelog record would answer for it. Write the folder out, as cd <path> && gh pr merge <number>, or name the repository in the merge itself: gh pr merge <number> --repo <owner>/<name>.' "$(mt__said_cd "${rec%%$'\x1f'*}")"
+        printf 'this command merges behind a cd that cannot be read before the command runs (cd %s: a folder that is a variable or a substitution, or is not there yet), and the merge names no repository, so which repository it merges in, and so which pull request, cannot be read here. Judged as the pull request of the folder this session runs in, another pull request'\''s checks, lessons review and changelog record would answer for it. Write the folder out, as cd <path> && gh pr merge <number>, or name the repository in the merge itself: gh pr merge <number> --repo <owner>/<name>.' "$(mt__typed_cd "$cmd" "$rec")"
         return 0 ;;
     esac
   done <<< "$recs"
@@ -4063,7 +4091,7 @@ MTEOF
 # A command typed with a pair of braces and the command the shells make of it are one merge, listed
 # twice, and it is counted once, as the command made (ps__fold_built in lib/push-scope.sh).
 mt_merge_targets() {  # $1 = command, $2 = session cwd, $3 = "where" to add a fourth field
-  local cmd="$1" d="${2:-}" recs rec rc where unread flag pr top key slug seen=$'\n'
+  local cmd="$1" d="${2:-}" recs rec rc where unread flag pr top key slug id seen=$'\n'
   local -a hits=()
   [ -n "$d" ] && [ -d "$d" ] || d=$PWD
   # Read here first, so the subshell below and every question asked of each merge find the reading
@@ -4078,7 +4106,7 @@ mt_merge_targets() {  # $1 = command, $2 = session cwd, $3 = "where" to add a fo
   [ "${#hits[@]}" -gt 1 ] || return 1
   for rec in "${hits[@]}"; do
     mt__place "$rec" "$d"
-    where="$MT_PLACE_DIR"; unread="$MT_PLACE_UNREAD"
+    where="$MT_PLACE_DIR"; unread="$MT_PLACE_UNREAD"; id=""
     if [ "$unread" = push ]; then
       flag=""; pr=""; slug=""; key="$MT_UNPLACED_PUSH"
     else
@@ -4090,7 +4118,10 @@ mt_merge_targets() {  # $1 = command, $2 = session cwd, $3 = "where" to add a fo
         # cd cannot be read.
         [ -z "$unread" ] || where="$(mt_checkout_dir "$d")"
       elif [ "$unread" = cd ]; then
-        slug=""; key="$MT_UNPLACED_DIR (cd $(mt__said_cd "${rec%%$'\x1f'*}"))"
+        # Named by the cd as typed, and told apart by the folder the reading joined: two cds
+        # typed alike after different cds before them are two folders.
+        slug=""; key="$MT_UNPLACED_DIR (cd $(mt__typed_cd "$cmd" "$rec"))"
+        id="$MT_UNPLACED_DIR"$'\x1f'"${rec%%$'\x1f'*}"
       else
         top="$(git -C "$where" rev-parse --show-toplevel 2>/dev/null)" || top=""
         key="${top:-$where}"
@@ -4102,8 +4133,9 @@ mt_merge_targets() {  # $1 = command, $2 = session cwd, $3 = "where" to add a fo
     # same repository: nothing shows the two are the same pull request (merge time lessons review of
     # #1072). Only a readable number repeated is one target, and every push nothing can place.
     if [ -n "$pr" ] || [ "$unread" = push ]; then
-      case "$seen" in *$'\n'"${slug:-$key}"$'\t'"$pr"$'\n'*) continue ;; esac
-      seen+="${slug:-$key}"$'\t'"$pr"$'\n'
+      [ -n "$id" ] || id="${slug:-$key}"
+      case "$seen" in *$'\n'"$id"$'\t'"$pr"$'\n'*) continue ;; esac
+      seen+="$id"$'\t'"$pr"$'\n'
     fi
     if [ "${3:-}" = where ]; then printf '%s\t%s\t%s\t%s\n' "$slug" "$key" "$pr" "$where"
     else printf '%s\t%s\t%s\n' "$slug" "$key" "$pr"; fi

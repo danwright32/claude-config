@@ -163,8 +163,8 @@ check "#1082 and the unlisted second merge asks for nothing" eval '[ "$(grep -c 
 rm -f "$FIXTURE/pr-acme_widget.json" "$FIXTURE/pr-studio-partner_website.json"
 
 # --- A merge behind a cd nothing can read is in no repository this can name (claude-config#5151) ---
-# It was read as a merge in the session's folder, so from a listed checkout main was merged into
-# dev there, whichever repository the merge had run in.
+# The session stands in a listed checkout, whose dev must not be synced for a merge that ran in
+# some other folder.
 pr "$TP" MERGED main
 fire "$FIXTURE/tp" 'cd "$GONE_5151" && gh pr merge 7 --squash'
 check "#5151 a merge behind a cd to a variable syncs nothing in the session's repository" no_call

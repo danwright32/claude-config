@@ -1586,10 +1586,9 @@ rm -rf "$dir" "$dir2"
 
 echo "block-red-merge: a merge behind a cd nothing can read is not the session's pull request (#5151)"
 
-# `cd "$X" && gh pr merge` was judged as the pull request of the session's folder, so that one's
-# checks answered for whichever pull request gh resolves in $X. The commit pin stops that merge
-# only where the session's pull request reads green, because the pin is asked for on a green
-# reading alone: where it has no checks, nothing is pinned and the merge went through.
+# The checks of the session's pull request say nothing about whichever pull request gh resolves
+# in $X, and the commit pin cannot stand in for the refusal: it is asked for on a green reading
+# alone, so a session pull request with no checks pins nothing (claude-config#5151).
 UNREAD_CD='behind a cd that cannot be read before the command runs'
 dir=$(make_repo without-tool "$NONE_CLEAN")
 out=$(run_hook "$dir" 'gh pr merge --squash')

@@ -478,11 +478,9 @@ nospan "echo \"cd $root/deep && $MERGE 8\"; $MERGE 7" "$root/plain" "control: a 
 
 echo "merge-target: a merge or a push whose folder cannot be read is not the session's (#5151)"
 
-# A push or a merge behind a cd or a git -C nothing can read was placed in the session's checkout,
-# so each was "the pull request for the current branch" there: three pushes in throwaway
-# repositories were refused as merging more than one pull request, and one merge behind
-# `cd "$X"` was judged as the session's pull request. Each is placed nowhere, and refused as what
-# it is.
+# A push or a merge behind a cd or a git -C nothing can read runs in no folder that can be named,
+# the session's least of all. Each is placed nowhere and refused as what it is, however many the
+# command holds.
 UNREAD_PUSH='pushes with its repository named by a cd or a git -C that cannot be read before the command runs'
 UNREAD_CD='behind a cd that cannot be read before the command runs'
 unread_push() {  # $1 = command, $2 = session cwd, $3 = what
@@ -507,8 +505,8 @@ placed() {  # $1 = command, $2 = session cwd, $3 = the directory it runs in, $4 
   if mt_api_merge_untold "$1"; then fail "$4: refused as a merge nothing can place (said [$MT_API_WHY])"; else pass; fi
   eq "$(mt_repo_dir "$1" "$2")" "$3" "$4: where it runs"
 }
-# The command a builder ran: a script written by a heredoc and run, whose functions push in
-# throwaway repositories named by the function's own arguments.
+# A script written by a heredoc and run, whose functions push in throwaway repositories named by
+# the function's own arguments.
 builder_shape="$(cat <<OUTER
 mkdir -p $root/scratch && cat > $root/scratch/probe.sh <<'EOF'
 #!/usr/bin/env bash
@@ -547,6 +545,19 @@ unread_cd "cd \"\$X\" && $MERGE 7 --squash || $MERGE 7 --squash --admin" "$root/
 mt_runs_merge "cd \"\$X\" && $MERGE 7" "$root/plain" </dev/null; mt_api_merge_untold "cd \"\$X\" && $MERGE 7" || :
 if [[ "$MT_API_WHY" == *'cd $X'* && "$MT_API_WHY" == *'--repo <owner>/<name>'* ]]; then pass
 else fail "the refusal names the cd as written and the merge to type in its place (said [$MT_API_WHY])"; fi
+# The reader joins each cd onto the one before it, and the folder it joins is one nobody typed.
+says_cd() {  # $1 = command, $2 = session cwd, $3 = the cd the refusal must quote, $4 = words it must not hold, $5 = what
+  mt_runs_merge "$1" "$2" </dev/null || { fail "$5: not read as a merge at all"; return; }
+  mt_api_merge_untold "$1" || { fail "$5: not refused"; return; }
+  if [[ "$MT_API_WHY" == *"(cd $3: "* && "$MT_API_WHY" != *"$4"* ]]; then pass
+  else fail "$5: the refusal must quote [cd $3] and not hold [$4] (said [$MT_API_WHY])"; fi
+}
+says_cd "cd \"\$X\" && ls; cd \"\$Y\" && $MERGE 7" "$root/plain" '$Y' '$X/$Y' \
+  "after two cds to variables the refusal quotes the last one as typed"
+says_cd "cd $root/plain && cd \"\$X\" && $MERGE 7" "$root/parent" '$X' "plain/\$X" \
+  "after a cd that can be read and one that cannot, the refusal quotes the one that cannot"
+says_cd "cd $root/nope && $MERGE 7" "$root/plain" "$root/nope" "$root/nope/" \
+  "control: one cd to a folder that is not there is quoted whole"
 # A merge that names its repository is that repository's wherever it runs, and a cd that can be
 # read is where the merge runs.
 placed "cd $root/nope && $MERGE 7 --repo acme/widget" "$root/plain" "$root/plain" "control: a merge naming its repository behind a cd to a folder that is not there"
@@ -576,8 +587,11 @@ span_says "d=\"\$(mktemp -d)\"; git -C \"\$d/A\" push -q origin main; git -C \"\
   "(a push whose folder cannot be read before the command runs, pull request #8 in $gitrepo_top)" "current branch" \
   "two pushes nothing can place beside a merge are two targets, never three"
 span_says "cd \"\$X\" && $MERGE --squash; cd \"\$Y\" && $MERGE --squash" "$root/plain" \
-  'pull request for the current branch in a folder that cannot be read before the command runs (cd $X), pull request for the current branch in a folder that cannot be read before the command runs (cd $X/$Y)' "$root/plain" \
-  "two merges naming no number behind two cds to variables stay two"
+  'pull request for the current branch in a folder that cannot be read before the command runs (cd $X), pull request for the current branch in a folder that cannot be read before the command runs (cd $Y)' '$X/$Y' \
+  "two merges naming no number behind two cds to variables stay two, each named by the cd typed for it"
+span_says "cd \"\$X\" && $MERGE 7 --squash || (cd \"\$X\" && $MERGE 7 --admin)" "$root/plain" \
+  'pull request #7 in a folder that cannot be read before the command runs (cd $X), pull request #7 in a folder that cannot be read before the command runs (cd $X)' '$X/$X' \
+  "one number behind a cd to a variable and again behind a second cd to it stays two, since the second folder is not the first"
 span_says "cd \"\$X\" && $MERGE --squash || $MERGE --admin" "$root/plain" \
   'in a folder that cannot be read before the command runs (cd $X), pull request for the current branch in a folder' "$root/plain" \
   "two merges naming no number behind one cd to a variable are never one"

@@ -809,9 +809,8 @@ fi
 rm -rf "$dir" "$dir2"
 
 # A merge or a push whose folder cannot be read is in no repository this gate can ask the registry
-# about, and cannot tell is never "not gated" (claude-config#5151). Each was read as the session's
-# repository, so from a repository the registry does not gate one such push was refused and two
-# went through, and a merge behind a cd to a variable was judged as the session's pull request.
+# about, and cannot tell is never "not gated" (claude-config#5151). The session stands in a
+# repository the registry does not gate, where several such merges must be refused as one is.
 dir=$(make_repo acme/ungated-one "$TAGGED" "$REGISTRY")
 UNREAD_ONE='git -C "$d/A" push -q origin main'
 out=$(run_hook "$dir" "$UNREAD_ONE")
