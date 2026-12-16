@@ -8190,10 +8190,18 @@ of the 53,991 commands hold such a pair and none of those words (0.68%). The pus
 same start where they ask `ps_is_git_push` of a command that holds the pair and no `push` (446 of
 the 53,991, 0.83%): 0.021 to 0.074 seconds at `push-scope-notice.sh`, and thirteen hooks moved
 so. `check-add-scope.sh`, which hands a command holding the pair to its parser of adds, went
-from 0.041 to 0.098. Over all 49 hooks that run before a Bash call, main's code against the
-branch's, `ls src/{a,b}` went from 0.937 to 2.373 seconds summed (22 hooks moved by more than
-0.02), and `ls -la` (0.876 and 0.880) and `git stash show stash@{0}` (0.933 and 0.952) did not
-move; the median of nine interleaved readings each on 2026-12-15 (load average about 10). Over
+from 0.041 to 0.098. The other gates whose word test sends a pair on pay it too, fourteen of
+them in any session (`env-print-gate.sh` judges agents only and was not timed): 0.006 to 0.082
+seconds at `stacked-branch-delete-gate.sh`, 0.006 to 0.080 at `check-gh-watch-interval.sh` and
+0.007 to 0.159 at `check-work-names-publish.sh`. Over all 46
+hook files that run before a Bash call (51 entries of `settings.hooks.json`), main's code
+against the branch's, `ls src/{a,b}` went from 0.914 to 3.627 seconds summed (36 hooks moved by
+more than 0.02), and `ls -la` (0.862 and 0.875) and `git stash show stash@{0}` (0.942 and
+0.961) did not move; the median of nine interleaved readings each on 2026-12-16 (load average
+about 19). So a Bash call whose command holds a pair costs about 2.7 seconds more of processor
+time, summed over the hooks, in any session, and a call that holds none costs what it did.
+Each gate starts the reader for itself; one reading shared by every gate of a call is the
+lever this change did not pull. Over
 30 days of this Mac's real commands naming git, gh or rtk (30,078), the fast path answered 24,204
 before the reader loaded where main answered 26,842; 2,638 now reach the reader through it, 863 of
 them refused
