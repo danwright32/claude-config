@@ -375,6 +375,12 @@ START=$SECONDS
 runbash "echo x > $FIX/dev/payload/LESSONS.md"
 refused "f03: with a pipe where the log file should be, the call is still refused"
 [ $((SECONDS - START)) -le 8 ] && check "f03: and the gate does not wait on the pipe" ok || check "f03: and the gate does not wait on the pipe" "it took $((SECONDS - START)) seconds"
+# The writer's own time limit would end a wait on the pipe too, so the gate's time alone cannot
+# tell an open that waits from one that does not: the writer exits 3 only when that limit ran out.
+bashcall "echo x > $FIX/dev/payload/LESSONS.md" | PWG_LOG="$LOG" PWG_TOOL=Bash PWG_READING=lines \
+  python3 -B -I "$(dirname "$HOOK")/lib/payload-write-refusal-log.py" 3</dev/null >/dev/null 2>&1
+WRC=$?
+[ "$WRC" -eq 0 ] && check "f03: the writer opens the pipe without waiting on it" ok || check "f03: the writer opens the pipe without waiting on it" "exit $WRC, where 3 is its time limit running out"
 rm -f "$LOG/refusals.jsonl"
 
 fresh

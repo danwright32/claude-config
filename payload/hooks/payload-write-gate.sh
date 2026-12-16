@@ -141,6 +141,8 @@ GATE_ORIGINS=""
 refusal_named(){
   local writer="$HOOK_DIR/lib/payload-write-refusal-log.py" log="${PAYLOAD_WRITE_REFUSAL_LOG:-}" said here installed
   [ -f "$writer" ] || return 0
+  # Runs after the gate has answered: with no python3 the refusal stands, unnamed and unlogged.
+  command -v python3 >/dev/null 2>&1 || return 0
   if [ -z "$log" ]; then
     here="$(cd "$HOOK_DIR" 2>/dev/null && pwd -P)"
     installed="$(cd "${HOME:-/nonexistent}/.claude/hooks" 2>/dev/null && pwd -P)"

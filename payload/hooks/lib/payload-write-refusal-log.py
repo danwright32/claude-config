@@ -5,7 +5,8 @@ Run by the gate's exit trap, for a refusal made before a call and for nothing el
 sentence naming the reading, then writes the record. Neither can change the gate's answer: the gate
 has decided before this runs, exits with its own code whatever this does, and takes nothing from it
 but that sentence. So every failure here ends this quietly: a log that cannot be written is a record
-lost, never a call let through. It ends by itself within TIME_MAX seconds.
+lost, never a call let through. It ends by itself within TIME_MAX seconds, with exit 3 when that
+limit is what ended it and exit 0 otherwise; the gate reads neither.
 
 In:
   stdin        the hook payload, as the gate was given it
@@ -74,7 +75,8 @@ MARKS = "\x01\x02\x03\x04\x05"
 
 
 def quit_quietly(*_):
-    os._exit(0)
+    # The gate reads no exit code from this; 3 tells a test the time limit is what ended it.
+    os._exit(3)
 
 
 def reading_of(origins, line, explicit, tool):
