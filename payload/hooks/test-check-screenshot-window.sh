@@ -59,6 +59,11 @@ refused "in another case, which the file system still finds" "ScreenCapture -x /
 refused "after cd &&" "cd /tmp && screencapture -x shot.png"
 refused "after a semicolon" "git status; screencapture -x /tmp/shot.png"
 refused "after ||" "false || screencapture -x /tmp/shot.png"
+# A pair of braces both shells expand makes the name in a command that holds it nowhere
+# (claude-config#5178): they run the first of these as screencapture screencapture -x /tmp/shot.png.
+refused "#5178 the name made by a pair of braces" "screen{capture,capture} -x /tmp/shot.png"
+refused "#5178 control: the command that pair makes, typed plain" "screencapture screencapture -x /tmp/shot.png"
+allowed "#5178 control: a pair that makes no capture" "ls src/{a,b}"
 refused "in a pipe" "screencapture -c | cat"
 refused "in a subshell" "(cd /tmp && screencapture -x shot.png)"
 refused "in a command substitution" 'echo "$(screencapture -x /tmp/shot.png)"'

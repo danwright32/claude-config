@@ -1315,13 +1315,67 @@ git show HEAD~{0..2} --outpu{t..t}=x
 git diff --output out/{a,b}/{1..3}
 git -C repo{1..2} show HEAD~{0..2}
 git show +x{1..2}
-git log --pretty=format:{%h..%s}
+git log --pretty=format:{1..3}
+git show {a1..b2}
+git show {a..c..2}
+git show {1..5..2}
+git show {A..c}
+git show {...a}
+git show {$x..$y}
 git add packages/{web,api}/src/*.{ts,tsx}
 git push origin fea{t..t}:ma{i..i}n
 gh pr merge 7{0..1}
 rtk echo {1..3}
 rtk init --sho{w..w}
 JUDGED
+# The ends of a sequence are whole numbers or one character each, so two dots between ends of
+# two or more characters with no digit among them make no sequence in either shell: the word is
+# one word, a pretty format among them, and nothing is marked.
+while IFS= read -r line; do
+  check_eq "#5178 control: two dots between ends no sequence has add no record: $line" "$line" "$(texts "$line")"
+  check_eq "#5178 control: and mark nothing: $line" "none" "$(marks "$line")"
+  w="${line##* }"
+  for sh in /bin/bash /bin/zsh; do
+    [ -x "$sh" ] || continue
+    check_eq "#5178 control: and $sh makes one word of $w" "$w" "$(cd "$EMPTY5178" && "$sh" -c "echo $w" 2>&1)"
+  done
+done <<'NOSEQ'
+git log --pretty=format:{%h..%s}
+git log --format={%an..%ae}
+git show {ab..cd}
+git show {a..cd}
+git show {aa..a}
+git show {-a..-c}
+git push origin {x..yy}:main
+NOSEQ
+# braces_written writes each command's pairs out in the command's own place in the line, so a
+# reading that follows where a command's output goes reads what the shells run.
+written(){ # written <line>: the line with its pairs written out, asked until there are none
+  python3 -B -c '
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("sw", sys.argv[1]); sw = importlib.util.module_from_spec(spec); spec.loader.exec_module(sw)
+line, out = sys.argv[2], []
+for _ in range(6):
+    line = sw.braces_written(line)
+    if line is None:
+        break
+    out.append(line)
+sys.stdout.write(" ; ".join(out) or "none")' "$SW" "$1"
+}
+check_eq "#5178 a pair is written out in its command's place in a pipeline" "echo ab ac | cat" "$(written 'echo a{b,c} | cat')"
+check_eq "#5178 and a name a pair makes, after a cd" "cd . && echo echo x" "$(written 'cd . && ech{o,o} x')"
+check_eq "#5178 a command in a substitution is written out before the one that holds it" \
+  'echo {a,b} $(echo c d) ; echo a b $(echo c d)' "$(written 'echo {a,b} $(echo {c,d})')"
+check_eq "#5178 control: a pair in quotes is written out nowhere" "none" "$(written "echo 'a{b,c}' | cat")"
+check_eq "#5178 control: a line with no pair is not written again" "none" "$(written 'echo a | cat')"
+for line in 'echo a{b,c} | cat' 'cd . && ech{o,o} x' 'echo {a,b} $(echo {c,d})' 'echo x{1,2} > /dev/null; echo y{a,b}'; do
+  last="$(written "$line")"; last="${last##* ; }"
+  for sh in /bin/bash /bin/zsh; do
+    [ -x "$sh" ] || continue
+    check_eq "#5178 $sh prints the same for the line written out: $line" \
+      "$(cd "$EMPTY5178" && "$sh" -c "$line" 2>&1)" "$(cd "$EMPTY5178" && "$sh" -c "$last" 2>&1)"
+  done
+done
 # Every word the shape test says holds no expansion, over a small alphabet, is one word to both
 # shells: none it lets through is expanded.
 python3 -B -c '

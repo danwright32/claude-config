@@ -36,7 +36,17 @@ payload="$(cat 2>/dev/null || true)"
 # Only a subagent's command is judged, and only one holding one of the words, so nearly every call
 # leaves before any program starts.
 case "$payload" in *'"agent_id"'*) ;; *) exit 0 ;; esac
-case "$payload" in *env*|*set*|*declare*|*typeset*|*export*) ;; *) exit 0 ;; esac
+# A pair of braces the shells expand makes one of the words in a text that holds none of them
+# (`en{v,v}`, claude-config#5178), so a text holding one is read like a text holding the word.
+# The pair's one definition is loaded only for a text that holds a {, and one that cannot load
+# is a yes.
+holds_pair() {   # $1 = the payload, or the command
+  declare -F mfw_holds_pair >/dev/null || . "$HOOK_DIR/lib/merge-first-words.sh" 2>/dev/null || return 0
+  mfw_holds_pair "$1"
+}
+# In the payload a { of the command is one no " follows.
+pair_in_payload() { case "$payload" in *'{'[!\"]*) holds_pair "$payload" ;; *) return 1 ;; esac; }
+case "$payload" in *env*|*set*|*declare*|*typeset*|*export*) ;; *) pair_in_payload || exit 0 ;; esac
 
 # One of the words standing as a word of its own. In the payload a line break is written as a
 # backslash and a letter, which would otherwise read as part of the word after it.
@@ -53,7 +63,7 @@ LISTS="$STARTS"'(/usr/bin/)?(env|printenv|set|(declare|typeset)([[:space:]]+-[px
 held() { printf '%s' "$2" | LC_ALL=C grep -E -c -e "$1" >/dev/null; }
 
 held "$NAMED" "$payload"
-case "$?" in 1) exit 0 ;; esac
+case "$?" in 1) pair_in_payload || exit 0 ;; esac
 
 refuse() { printf '%s\n' "$1" >&2; exit 2; }
 
@@ -97,7 +107,7 @@ cmd="${parsed#*$'\x1f'}"
 
 # The words were found somewhere in the payload, which holds more than the command.
 held "$NAMED" "$cmd"
-case "$?" in 1) exit 0 ;; esac
+case "$?" in 1) case "$cmd" in *'{'*) holds_pair "$cmd" || exit 0 ;; *) exit 0 ;; esac ;; esac
 
 said="$(printf '%s' "$cmd" | python3 "$HOOK_DIR/lib/agent-overrides.py" environment-refusal "$agent" 2>&1)"; rc=$?
 # 10 is the reader's "nothing to refuse"; 1 is what Python exits on a crash, so it is unread.

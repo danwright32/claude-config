@@ -4239,25 +4239,49 @@ def _pair_may_expand(word):
     That is how bash looks for the end of a pair, so a } with no comma yet in front of it closes
     nothing (`{a},}` is `a}` and an empty word to it). The comma of `{owner},{repo}` and the dots
     of `HEAD@{1}..HEAD@{0}` stand between two pairs with no } behind them at that depth, and
-    neither shell expands those. Wider than the shells where it says yes (`{%h..%s}` is no
-    sequence to them); test-gh-reader.sh holds what it says no to against both shells.
+    neither shell expands those. Two dots with no comma make a sequence only between ends a
+    sequence can have (_no_sequence), so `--pretty=format:{%h..%s}` holds none. Wider than the
+    shells where it says yes; test-gh-reader.sh holds what it says no to against both shells.
 
     The word is read once. Every { still open that the same count of later { and } has gone
     by is one entry of levels, the last entry the ones at their own depth, and an entry says
-    whether a comma or two dots stood at that depth for any of them."""
+    whether a comma stood at that depth for any of them, whether two dots did, and where the
+    first of them is."""
     levels = []
     for b, c in enumerate(word):
         if c == "{":
-            levels.append(False)
+            levels.append([False, False, b])
         elif not levels:
             continue
         elif c == "}":
-            if levels[-1]:
+            comma, dots, start = levels[-1]
+            if comma or (dots and not _no_sequence(word[start + 1:b])):
                 return True
             if len(levels) > 1:
                 levels.pop()
-        elif c == "," or word.startswith("..", b):
-            levels[-1] = True
+        elif c == ",":
+            levels[-1][0] = True
+        elif word.startswith("..", b):
+            levels[-1][1] = True
+    return False
+
+
+SEQUENCE_END_UNREAD = frozenset("$`{}\0")
+
+
+def _no_sequence(inner):
+    """Whether the text between two braces, which holds two dots, is surely no sequence. The
+    ends of a sequence are whole numbers or one character each, in bash and in zsh, so it is
+    none where one of its two ends is two or more characters that are all ASCII, with no
+    digit among them and none whose value the reading does not know (a $, a backquote, a
+    brace, or the NUL _bare_word leaves for a piece the shell does not read bare). Only a
+    text whose two dots are its only dots is judged: more can part the ends in another place
+    (zsh takes `{...a}` for the characters from a dot to a) or add a step."""
+    if inner.count(".") != 2:
+        return False
+    for end in inner.split(".."):
+        if len(end) >= 2 and all(ord(c) < 128 and not c.isdigit() and c not in SEQUENCE_END_UNREAD for c in end):
+            return True
     return False
 
 
@@ -4470,6 +4494,43 @@ def _braces_judged(text, headed):
     return not (sub in GIT_READS and "--output" not in after and not any("{" in w for w in front))
 
 
+def command_front(text, rest):
+    """What stands in front of a command's own name, for a command's text and what command_rest
+    gives of it, or None where that cannot be told. rest is the end of the text, as typed or
+    with a glued redirection set apart (spaced)."""
+    return next((x[:len(x) - len(rest)] for x in (text, spaced(text), spaced(join_continuations(text)))
+                 if x.endswith(rest)), None)
+
+
+def braces_written(s):
+    """s with the braces of its commands written out as braced_command writes them, each command
+    in its own place in the line, so what stands around it (a pipe, a redirection, the command
+    before it) is read with what the shells make of it; None where no command of s holds braces
+    the reading writes out, or s cannot be cut into its commands. For a reading that follows a
+    line's commands in their places, which the records of a command made do not keep. A command
+    that holds another one written out, in a substitution, is left as typed, and a command made
+    can hold braces of its own, so a caller reads the answer again until there is none."""
+    if "{" not in s:
+        return None
+    parts = []
+    try:
+        cut = commands(s, "", parts=parts)
+    except Unreadable:
+        return None
+    out, first = s, len(s) + 1
+    for (_d, text), part in sorted(zip(cut, parts), key=lambda pair: -pair[1]["start"]):
+        start, end = part["start"], part["end"]
+        if "{" not in text or end > first or s[start:end] != text:
+            continue
+        rest = command_rest(text)[0]
+        front = command_front(text, rest)
+        found = braced_command(front, rest) if front is not None else None
+        if not found or found[0] is None or found[0] == text:
+            continue
+        out, first = out[:start] + found[0] + out[end:], start
+    return None if out == s else out
+
+
 def _brace_records(record, scripts, fields, unheld, feed, ahead=None, seen=None):
     """(records, crude) to add right after a record (dir, text, wrap, rest, assigns, field, depth)
     whose command holds a word with braces a shell may expand (braced_command): the commands of
@@ -4483,9 +4544,7 @@ def _brace_records(record, scripts, fields, unheld, feed, ahead=None, seen=None)
     that could not be told, which marks the command. seen, a set, holds each command made that
     has been read, so one the cut and the command as typed both make is read once."""
     d, t, _, rest, assigns, field, depth = record
-    # rest is the end of the text, as typed or with a glued redirection set apart (spaced).
-    front = next((x[:len(x) - len(rest)] for x in (t, spaced(t), spaced(join_continuations(t)))
-                  if x.endswith(rest)), None)
+    front = command_front(t, rest)
     if front is None:
         # What stands in front of the name cannot be told, so only the name on is read, and a
         # command the braces would make of it is one that cannot be put together.

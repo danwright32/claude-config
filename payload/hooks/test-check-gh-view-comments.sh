@@ -77,6 +77,11 @@ allowed "a comment being posted" "gh issue comment 12 --body 'see the comments'"
 allowed "a view only quoted in an echo" 'echo "gh issue view 12 --comments"'
 allowed "a repository named with a c" "gh issue view 12 -R acme/c"
 allowed "an ordinary command" "ls -la"
+# A pair of braces both shells expand makes the word view in a payload that holds it nowhere
+# (claude-config#5178): they run the first of these as gh pr -R=o/xew view 7 --comments.
+refused "#5178 the word view made by a pair of braces" "gh pr {-R=o/x,vi}ew 7 --comments"
+refused "#5178 control: the command that pair makes, typed plain" "gh pr -R=o/xew view 7 --comments"
+allowed "#5178 control: a pair that makes no view, beside a -c" "ls -c src/{a,b}"
 
 # Built is not wired (L3): registered once as a PreToolUse hook on Bash, in whichever spelling of the
 # settings file sits beside the hooks.

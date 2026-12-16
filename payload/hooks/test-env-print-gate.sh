@@ -170,6 +170,24 @@ agent_refused "env -S whose command is a listing" "env -S 'printenv'"
 agent_refused "env -S whose string only sets a variable, so env prints" "env -S 'FOO=1'"
 agent_refused "env --split-string= whose string only takes a variable out" "env --split-string='-u HOME'"
 agent_allowed "env -S whose string empties the environment first" "env -S '-i FOO=1'"
+
+echo "and one whose word a pair of braces makes (claude-config#5178)"
+# Both shells run the first of these as env env, and the third as env -u HOME.
+agent_refused "#5178 env made by a pair of braces" 'en{v,v}'
+agent_refused "#5178 control: the command that pair makes, typed plain" 'env env'
+agent_refused "#5178 env's option made by a pair" 'env {-u,HOME}'
+agent_refused "#5178 declare's options made by a pair" 'declare {-p,-x}'
+agent_refused "#5178 control: those options typed plain" 'declare -p -x'
+agent_refused "#5178 a made listing after a cd, through sort" 'cd /tmp && en{v,v} | sort'
+agent_refused "#5178 a listing piped into a search whose option a pair makes" 'env | grep {-v,x}'
+agent_refused "#5178 control: that search typed plain" 'env | grep -v x'
+agent_allowed "#5178 a made listing sent to a file" 'en{v,v} > /tmp/env.txt'
+agent_allowed "#5178 a made listing that is counted" 'en{v,v} | wc -l'
+agent_allowed "#5178 a pair that makes a variable's name" 'print{env,env}'
+agent_allowed "#5178 a pair that makes two exports" 'export FOO={a,b}'
+agent_allowed "#5178 a pair among another command's words" 'ls src/{a,b}'
+agent_allowed "#5178 a pair beside one of the words" 'ls env/{a,b}'
+main_allowed "#5178 the main session's made listing" 'en{v,v}'
 # The same reading asked of the library alone, which the gate must not owe to the wrapper reading
 # that runs in front of it.
 listing_of() { # listing_of <command>: the listing the library reads the command as, empty for none

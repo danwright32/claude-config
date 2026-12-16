@@ -137,9 +137,18 @@ names_gh_pr() {   # $1 = text as the payload spells it
   local LC_ALL=C
   [[ "$1" =~ $NAMES_GH_PR ]]
 }
+# A pair of braces the shells expand makes either word in a payload that holds neither (`env -u
+# {X,g}h pr create`, claude-config#5178), so a payload holding one is read. In the payload a {
+# of the command is one no " follows, and only then is the pair's one definition loaded; a
+# library that cannot load is a yes.
+holds_pair() {
+  case "$payload" in *'{'[!\"]*) ;; *) return 1 ;; esac
+  declare -F mfw_holds_pair >/dev/null || . "$HOOK_DIR/lib/merge-first-words.sh" 2>/dev/null || return 0
+  mfw_holds_pair "$payload"
+}
 case "$payload" in
   *'\\\n'*|*'\\\u000'[aA]*|*'\u005'[cC]*) ;;
-  *) names_gh_pr "$payload" || exit 0 ;;
+  *) names_gh_pr "$payload" || holds_pair || exit 0 ;;
 esac
 
 # Could this call open a pull request, asked where nothing can read the command as the shell would

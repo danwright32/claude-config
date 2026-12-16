@@ -103,6 +103,15 @@ denies "#1188 behind env with a setting"        "env GH_TOKEN=x gh issue create 
 denies "#1188 behind sudo"                      "sudo gh issue create --title \"T\" $P $C"
 allows "#1188 -R in front, all three present"   "gh -R o/x issue create --title \"T\" $ALL"
 allows "#1188 its --help files nothing"         "gh -R o/x issue create --help"
+# A pair of braces both shells expand makes the word issue in a command that holds it nowhere
+# (claude-config#5178): they run the first of these as gh -R=o/xue issue create, and the labels
+# of the fourth as --label=priority-p2 --label=bug.
+denies "#5178 issue made by a pair of braces, no milestone"  "gh {-R=o/x,iss}ue create --title \"T\" $P $C"
+denies "#5178 control: the command that pair makes, typed"   "gh -R=o/xue issue create --title \"T\" $P $C"
+allows "#5178 issue made by a pair, all three present"       "gh {-R=o/x,iss}ue create --title \"T\" $ALL"
+allows "#5178 both labels made by one pair"                  "gh issue create --title \"T\" $M --label={priority-p2,bug} $Q"
+denies "#5178 a pair that makes one label and a stray word"  "gh issue create --title \"T\" $M --label {priority-p2,bug} $Q"
+allows "#5178 control: a pair among another command's words" "ls issues/{a,b}"
 denies "empty milestone value"        "gh issue create --title \"T\" --milestone \"\" $P $C"
 denies "milestone flag with no value" "gh issue create --title \"T\" $P $C --milestone"
 denies "milestone followed by a flag" "gh issue create --title \"T\" --milestone $P $C"

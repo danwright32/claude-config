@@ -163,6 +163,20 @@ for cmd in "gh pr edit 7 --add-label=$LABEL" "gh pr edit 7 --add-label bug,$LABE
   check "R10 still possible once he has: $cmd" "$(passed "$r" && echo ok || echo "$r")"
   forget
 done
+# A pair of braces both shells expand makes the label's name in a command that holds it nowhere
+# (claude-config#5178): they run the first of these as gh pr edit 7 --add-label=changelog/announce
+# --add-label=changelog/a.
+BRACED="gh pr edit 7 --add-label=changelog/a{nnounce,}"
+r="$(run "$BRACED")"
+check "#5178 the label's name made by a pair of braces is refused until he approves" "$(asks_dan "$r" && echo ok || echo "$r")"
+approve
+r="$(run "$BRACED")"
+check "#5178 and still possible once he has" "$(passed "$r" && echo ok || echo "$r")"
+forget
+r="$(run "gh pr edit 7 --add-label=changelog/announce --add-label=changelog/a")"
+check "#5178 control: the command that pair makes, typed plain, is refused" "$(asks_dan "$r" && echo ok || echo "$r")"
+r="$(run "gh pr edit 7 --add-label=bug{,fix}")"
+check "#5178 control: a pair that makes other labels passes" "$(passed "$r" && echo ok || echo "$r")"
 
 echo "the wording a create or an edit would leave is read from the command"
 CREATE="gh pr create --title T --label $LABEL"

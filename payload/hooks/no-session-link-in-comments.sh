@@ -31,7 +31,18 @@ may_post() {
   case "$1" in *'"command"'*) text="${1#*\"command\"}" ;; esac
   [[ "$text" =~ $GH_WORD ]]
 }
-may_post "$payload" || exit 0
+# A pair of braces the shells expand makes the word gh in a payload that holds it nowhere (`env
+# -u {X,g}h issue comment 5`, claude-config#5178), so a payload holding one is read. In the
+# payload a { of the command is one no " follows, and only then is the pair's one definition
+# loaded, from this file's own folder; a library that cannot load is a yes.
+holds_pair() {
+  case "$payload" in *'{'[!\"]*) ;; *) return 1 ;; esac
+  local lib=./lib
+  case "${BASH_SOURCE[0]}" in */*) lib="${BASH_SOURCE[0]%/*}/lib" ;; esac
+  declare -F mfw_holds_pair >/dev/null || . "$lib/merge-first-words.sh" 2>/dev/null || return 0
+  mfw_holds_pair "$payload"
+}
+may_post "$payload" || holds_pair || exit 0
 
 # The folder is cut from the path in bash itself, never by dirname: with dirname missing from PATH,
 # `cd ""` stayed in the working directory, so the gate loaded whatever lib/ sat there, or none

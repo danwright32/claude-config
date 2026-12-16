@@ -83,9 +83,18 @@ payload="$(cat)"
 # word written across a backslash and line break is in the payload in two pieces, so a payload
 # that holds that pair, by any way JSON spells it, is not answered here (claude-config#3739).
 named_whole() { case "$payload" in *push*) return 0 ;; esac; return 1; }
+# A pair of braces the shells expand makes the word in a payload that holds none of it (`git
+# {-cx.y=pu,pu}sh origin x`, claude-config#5178), so a payload holding one is read. In the payload
+# a { of the command is one no " follows, and only then is the pair's one definition loaded; a
+# library that cannot load is a yes.
+holds_pair() {
+  case "$payload" in *'{'[!\"]*) ;; *) return 1 ;; esac
+  declare -F mfw_holds_pair >/dev/null || . "$HOOK_DIR/lib/merge-first-words.sh" 2>/dev/null || return 0
+  mfw_holds_pair "$payload"
+}
 case "$payload" in
   *'\\\n'*|*'\\\u000'[aA]*|*'\u005'[cC]*) ;;
-  *) named_whole || exit 0 ;;
+  *) named_whole || holds_pair || exit 0 ;;
 esac
 
 # A refusal made inside the run the gate times is marked as made (lib/gate-budget.sh), so a stop

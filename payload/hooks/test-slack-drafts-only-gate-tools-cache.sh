@@ -364,7 +364,7 @@ everyday_steps() {
     lib/merge-when-ready.sh) echo 16600 ;;    # 11044
     lib/issue-spool.sh) echo 1400 ;;          # 924
     lib/suite-deadline.sh) echo 1800 ;;       # 1160
-    lib/push-scope.sh) echo 5300 ;;           # 3475
+    lib/push-scope.sh) echo 5300 ;;           # 3528
     claude-sync) echo 25400 ;;                # 16903
     tools/load-window.sh) echo 2300 ;;        # 1506
     tests/test-claude-sync.sh) echo 61700 ;;  # 41099

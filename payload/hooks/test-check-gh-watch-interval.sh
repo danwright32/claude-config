@@ -95,6 +95,13 @@ allowed "a watcher only written in a heredoc body" "$(printf "cat > notes.md <<'
 allowed "an interval it cannot read is left to run" 'gh pr checks 12 --watch --interval "$N"'
 allowed "an ordinary command" "ls -la"
 allowed "a git command that mentions watch" "git log --grep watch"
+# A pair of braces both shells expand makes the word watch in a payload that holds it nowhere
+# (claude-config#5178): they run the first of these as gh run -R=o/xch watch 123456.
+refused "#5178 the word watch made by a pair of braces" "gh run {-R=o/x,wat}ch 123456"
+refused "#5178 control: the command that pair makes, typed plain" "gh run -R=o/xch watch 123456"
+refused "#5178 the flag made by a pair of braces" "gh pr checks 12 --wat{ch,ch}"
+refused "#5178 control: the flag given twice, typed plain" "gh pr checks 12 --watch --watch"
+allowed "#5178 control: a pair that makes no watcher" "ls src/{a,b}"
 
 # Built is not wired (L3): the hook is registered to see every Bash call before it runs. In the
 # repository the hooks block is payload/settings.hooks.json; installed under ~/.claude it is

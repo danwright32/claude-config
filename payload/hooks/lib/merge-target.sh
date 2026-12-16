@@ -3931,32 +3931,9 @@ MTEOF
 #
 # With $3 set to "where", each line carries a fourth field, the directory that merge runs in, for a
 # caller that acts on each merge where it ran (mt_merge_each, claude-config#1082).
-# A command typed with a pair of braces the reader writes out is a record, and the command the
-# shell makes of it is the record after it: one merge, listed twice. The typed one is taken out of
-# mt_merge_targets' hits where the hit after it, in the same directory, is a command its own
-# reading holds, so the merge is counted once, as the command the shell runs. Braces nothing
-# writes out make no such record, and that command stays in the count as typed.
-mt__fold_built() {  # reads and sets the caller's hits
-  local j=0 n="${#hits[@]}" t u i end same
-  local -a kept=()
-  while [ "$j" -lt "$n" ]; do
-    t="${hits[$j]#*$'\x1f'}"; same=0
-    if [ $((j + 1)) -lt "$n" ] && [ "${hits[$j]%%$'\x1f'*}" = "${hits[$((j + 1))]%%$'\x1f'*}" ] && ps__may_build "$t"; then
-      u="${hits[$((j + 1))]#*$'\x1f'}"
-      if [ "$u" != "$t" ] && { ps__read "$t"; [ $? -ne 1 ]; }; then
-        i="${PS__M_FIRST[$PS__HIT]}"; end=$((i + PS__M_COUNT[PS__HIT]))
-        while [ "$i" -lt "$end" ]; do
-          if [ "${PS__R_TEXT[$i]}" = "$u" ]; then same=1; break; fi
-          i=$((i + 1))
-        done
-      fi
-    fi
-    [ "$same" = 1 ] || kept[${#kept[@]}]="${hits[$j]}"
-    j=$((j + 1))
-  done
-  hits=("${kept[@]}")
-}
-
+#
+# A command typed with a pair of braces and the command the shells make of it are one merge, listed
+# twice, and it is counted once, as the command made (ps__fold_built in lib/push-scope.sh).
 mt_merge_targets() {  # $1 = command, $2 = session cwd, $3 = "where" to add a fourth field
   local cmd="$1" d="${2:-}" recs rec rc where flag pr top key slug seen=$'\n'
   local -a hits=()
@@ -3969,7 +3946,7 @@ mt_merge_targets() {  # $1 = command, $2 = session cwd, $3 = "where" to add a fo
   [ "$rc" -eq 0 ] || return 1
   while IFS= read -r -d $'\x1e' rec; do hits[${#hits[@]}]="$rec"; done <<< "$recs"
   [ "${#hits[@]}" -gt 1 ] || return 1
-  mt__fold_built
+  ps__fold_built
   [ "${#hits[@]}" -gt 1 ] || return 1
   for rec in "${hits[@]}"; do
     where="$(mt__merge_dir "${rec%%$'\x1f'*}" "$d")"

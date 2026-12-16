@@ -2435,6 +2435,10 @@ def main():
         return 0
     command = (data.get("tool_input") or {}).get("command") or ""
     cwd = data.get("cwd") if isinstance(data.get("cwd"), str) else None
+    if isinstance(command, str):
+        # Judged as the shells run it: a pair of braces they expand makes the word gh in a
+        # command that holds it nowhere (`env -u {X,g}h issue comment 5`).
+        command = scan.written_out(command)
     if not re.search(r"\bgh\b", command):
         return 0
     reasons = evaluate(command, cwd)

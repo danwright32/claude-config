@@ -356,6 +356,12 @@ fire "$REPO" "$CREATE"
 check_eq "R1 an opening while that review runs is refused again" "2" "$rc"
 check "R1 as still running, with how long it has run" "is still running (" "$err"
 check_eq "R1 and no second review was started" "1" "$(calls)"
+# The word gh made by a pair of braces: both shells run env -u Xh gh pr create.
+fire "$REPO" 'env -u {X,g}h pr create --title "Sync fix" --body-file body.md'
+check_eq "#5178 an opening whose gh a pair of braces makes is refused as the plain one is" "2" "$rc"
+check "#5178 and for the reason the plain one is" "is still running (" "$err"
+fire "$REPO" 'ls src/{a,b}'
+check_eq "#5178 control: a pair of braces that opens nothing passes" "0|" "$rc|$out$err"
 out_running="$(bash "$LIB" outcome --dir "$REPO" --sha "$HEAD_SHA")"
 check_eq "the outcome verb reads a review in flight as running" "running" "${out_running%%$'\t'*}"
 # A start it cannot read is a dash, never a count of seconds from now.

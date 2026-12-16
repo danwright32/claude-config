@@ -973,7 +973,7 @@ git show HEAD~{0..2} --outpu{t..t}=x
 git diff --output out/{a,b}/{1..3}
 git -C repo{1..2} show HEAD~{0..2}
 git show +x{1..2}
-git log --pretty=format:{%h..%s}
+git log --pretty=format:{1..3}
 git add packages/{web,api}/src/*.{ts,tsx}
 git push origin fea{t..t}:ma{i..i}n
 gh pr merge 7{0..1}
@@ -1041,6 +1041,8 @@ git diff HEAD@{1}..HEAD@{0}
 git log @{u}..@{push}
 git log stash@{0}..stash@{1}
 gh api repos/{owner}/{repo}/compare/main...{branch}
+git log --pretty=format:{%h..%s}
+git log --format={%an..%ae} -3
 nice -n 5 ls x{1..3}
 timeout 5 ls x{1..3}
 env A=1 ls x{1..3}

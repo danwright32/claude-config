@@ -1653,7 +1653,18 @@ ps_repo_dirs() {
   # again: the first of a work tree is the one printed either way. No more than PS__DIRS_KEPT
   # answers are kept, so looking one up stays short; an action past them is asked as before.
   local key one k hit
-  local -a keys=()
+  local -a keys=() hits=()
+  # A command typed with a pair of braces and the command the shells make of it are one action,
+  # which runs where the command made says (`git {-C,<dir>} push` pushes in <dir> alone), so the
+  # typed one is taken out first. Only a command holding such a pair is gathered for that.
+  if ps__may_build "$cmd"; then
+    while IFS= read -r -d $'\x1e' rec; do hits[${#hits[@]}]="$rec"; done <<< "$recs"
+    if [ "${#hits[@]}" -gt 1 ]; then
+      ps__fold_built
+      recs=""
+      for rec in "${hits[@]}"; do recs+="$rec"$'\x1e'; done
+    fi
+  fi
   while IFS= read -r -d $'\x1e' rec; do
     one="${rec#*$'\x1f'}"
     ps__git_c "$one"
@@ -1888,6 +1899,36 @@ LOOP_INPUT
   done
   [ -n "$out" ] || return 1
   printf '%s' "$out"
+}
+
+# A command typed with a pair of braces the reader writes out is a record, and the command the
+# shell makes of it is the record after it: one action, listed twice by ps__action_records. The
+# typed one is taken out of the caller's hits (each a record as ps__action_records prints it,
+# without its 0x1e) where the hit after it, in the same cd, is a command that stands after the
+# typed one in the typed one's own reading, so the action is counted once, as the command the
+# shell runs. A command of one of its substitutions stands before it there and is another
+# command, which the shell runs as well. Braces nothing writes out make no such record, and that
+# command stays in the count as typed.
+ps__fold_built() {  # reads and sets the caller's hits
+  local j=0 n="${#hits[@]}" t u i end same after
+  local -a kept=()
+  while [ "$j" -lt "$n" ]; do
+    t="${hits[$j]#*$'\x1f'}"; same=0
+    if [ $((j + 1)) -lt "$n" ] && [ "${hits[$j]%%$'\x1f'*}" = "${hits[$((j + 1))]%%$'\x1f'*}" ] && ps__may_build "$t"; then
+      u="${hits[$((j + 1))]#*$'\x1f'}"
+      if [ "$u" != "$t" ] && { ps__read "$t"; [ $? -ne 1 ]; }; then
+        i="${PS__M_FIRST[$PS__HIT]}"; end=$((i + PS__M_COUNT[PS__HIT])); after=0
+        while [ "$i" -lt "$end" ]; do
+          if [ "$after" = 1 ] && [ "${PS__R_TEXT[$i]}" = "$u" ]; then same=1; break; fi
+          [ "${PS__R_TEXT[$i]}" = "$t" ] && after=1
+          i=$((i + 1))
+        done
+      fi
+    fi
+    [ "$same" = 1 ] || kept[${#kept[@]}]="${hits[$j]}"
+    j=$((j + 1))
+  done
+  hits=("${kept[@]}")
 }
 
 # The FIRST such record, without its 0x1e, for ps_cd_target. Only mt_repo_dir reads that, and every

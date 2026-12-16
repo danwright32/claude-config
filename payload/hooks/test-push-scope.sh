@@ -878,6 +878,40 @@ got="$(ps_repo_dirs "cd $T && git push" "$S")"; rc=$?
 got="$(ps_repo_dirs "cd $T && git push; cd $RD/no-such-dir && git push" "$S" 2>/dev/null)"; rc=$?
 [ "$rc" -eq 2 ] && [ -z "$got" ] && check "#1062 ps_repo_dirs refuses when any one directory cannot be resolved" ok \
   || check "#1062 ps_repo_dirs refuses when any one directory cannot be resolved" "rc=$rc got [$got]"
+# A command typed with a pair of braces and the command the shells make of it are one push, in
+# the repository the command made names (claude-config#5178): both shells run git -C <O> push.
+want_repo "git -C $O push" "$O" \
+  "#5178 control: a push naming a repository with git -C resolves to it"
+want_repo "git {-C,$O} push" "$O" \
+  "#5178 a push whose git -C a pair of braces makes resolves to the repository the shells push from"
+want_repo "git {-C,$O} push; git -C $O push" "$O" \
+  "#5178 and beside a second push in that repository it is still that one"
+want_repo "cd $T && git {-C,$O} push" "$O" \
+  "#5178 and behind a cd it is the repository the pair names, as for the plain push"
+want_repo "cd $T && git -C $O push" "$O" \
+  "#5178 control: a plain git -C push behind a cd resolves to the repository it names"
+want_repo "git -C $T {-C,$O} push" "$O" \
+  "#5178 and a second git -C a pair makes composes with the first as git composes them"
+spans "git {-C,$O} push; cd $T && git push" \
+  "#5178 two pushes in two repositories are still refused where one holds a pair that makes its git -C"
+spans "cd $T && git push origin fe{at,at}; cd $O && git push" \
+  "#5178 and where one holds a pair among its other words"
+# ps__fold_built takes a typed command out only for the command its own braces make, which stands
+# after it in its reading. A substitution's command stands before it and is another command.
+hits=("$S"$'\x1f''gh pr merge 7 --squash --subject "{a,b} $(gh pr merge 8 --squash)"' "$S"$'\x1f''gh pr merge 8 --squash')
+ps__fold_built
+[ "${#hits[@]}" -eq 2 ] && check "#5178 a later command that a typed one's substitution also runs is not what its braces make" ok \
+  || check "#5178 a later command that a typed one's substitution also runs is not what its braces make" "kept ${#hits[@]} of 2"
+hits=("$S"$'\x1f''gh pr mer{ge,ge} 7 --squash' "$S"$'\x1f''gh pr merge merge 7 --squash')
+ps__fold_built
+[ "${#hits[@]}" -eq 1 ] && [ "${hits[0]#*$'\x1f'}" = 'gh pr merge merge 7 --squash' ] \
+  && check "#5178 control: a typed command and the command its braces make are counted once, as the one made" ok \
+  || check "#5178 control: a typed command and the command its braces make are counted once, as the one made" "kept ${#hits[@]}: [${hits[0]#*$'\x1f'}]"
+hits=("$S"$'\x1f''gh pr mer{ge,ge} 7 --squash' "$T"$'\x1f''gh pr merge merge 7 --squash')
+ps__fold_built
+[ "${#hits[@]}" -eq 2 ] && check "#5178 control: the same two commands in two directories stay two" ok \
+  || check "#5178 control: the same two commands in two directories stay two" "kept ${#hits[@]} of 2"
+unset hits
 
 # With lib/shell-words.py missing, a command that names a directory is REFUSED by name, never judged
 # in the session directory (lessons review of #1017, L490): a reader that cannot run reads no cd,

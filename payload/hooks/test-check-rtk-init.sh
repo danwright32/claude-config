@@ -73,6 +73,13 @@ refused "behind env" "env rtk init -g"
 refused "behind env with a setting" "env RTK_TELEMETRY_DISABLED=1 rtk init -g"
 refused "behind an inline assignment" "HOME=/tmp/x rtk init -g"
 refused "behind sudo" "sudo rtk init"
+# A pair of braces both shells expand makes either word in a payload that holds it nowhere
+# (claude-config#5178): they run the first of these as rtk init in-g.
+refused "#5178 init made by a pair of braces" "rtk in{it,-g}"
+refused "#5178 control: the command that pair makes, typed plain" "rtk init in-g"
+refused "#5178 rtk made by a pair of braces" "env -u {X,r}tk init -g"
+refused "#5178 control: the command that pair makes, typed plain" "env -u Xtk rtk init -g"
+allowed "#5178 control: a pair that makes neither word" "ls src/{a,b}"
 refused "behind exec" "exec rtk init"
 refused "--show beside a flag that writes" "rtk init --show --auto-patch"
 # A quote never closed leaves only the crude cut at every separator, which still holds the init.

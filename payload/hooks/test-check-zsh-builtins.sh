@@ -91,6 +91,11 @@ refused "piped to wc, the control that exposed it" "log show --last 2m | wc -l" 
 refused "errors hidden and piped to tail" "log show --last 1m 2>/dev/null | tail -5" "/usr/bin/log show"
 refused "after cd &&" "cd /tmp && log show --last 1m" "/usr/bin/log show"
 refused "after a semicolon" "true; log show" "/usr/bin/log show"
+# A pair of braces both shells expand makes the word log in a command that holds it nowhere
+# (claude-config#5178): they run the first of these as log log show --last 1m.
+refused "#5178 log made by a pair of braces" "lo{g,g} show --last 1m" "/usr/bin/log log"
+refused "#5178 control: the command that pair makes, typed plain" "log log show --last 1m" "/usr/bin/log log"
+allowed "#5178 control: a pair that makes no builtin" "ls src/{a,b}"
 refused "after ||" "false || log show" "/usr/bin/log show"
 refused "in a subshell" "(log show --last 1m)" "/usr/bin/log show"
 refused "in a group" "{ log show; }" "/usr/bin/log show"

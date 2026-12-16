@@ -94,6 +94,13 @@ denies "pr comment, inline body" "gh pr comment 5 --body \"Agreed.
 
 $LINK\""
 denies "issue comment, -b short flag" "gh issue comment 22 -b \"Agreed. $LINK\""
+# A pair of braces both shells expand makes the word issue in a command that holds it nowhere
+# (claude-config#5178): they run the first of these as gh -R=o/xue issue comment 22.
+denies "#5178 issue made by a pair of braces" "gh {-R=o/x,iss}ue comment 22 -b \"Agreed. $LINK\""
+denies "#5178 control: the command that pair makes, typed plain" "gh -R=o/xue issue comment 22 -b \"Agreed. $LINK\""
+denies "#5178 gh made by a pair of braces" "env -u {X,g}h issue comment 22 -b \"Agreed. $LINK\""
+denies "#5178 control: the command that pair makes, typed plain" "env -u Xh gh issue comment 22 -b \"Agreed. $LINK\""
+allows "#5178 control: a pair among another command's words" "ls comments/{a,b}"
 denies "issue comment, the bare url without the label" "gh issue comment 22 --body \"Agreed. https://claude.ai/code/session_01AbCdEf\""
 denies "issue comment, heredoc in a substitution" "gh issue comment 22 --repo acme/widgets --body \"\$(cat <<'EOF'
 Agreed on all of it.

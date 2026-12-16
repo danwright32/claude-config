@@ -4694,14 +4694,22 @@ main -- src/{a,b}/{x,y}.ts`. The words of rtk's own reading are judged by the sa
 (`rtk ls src/{a,b}/{1..3}`). Still refused: `git add packages/{web,api}/src/*.{ts,tsx}`
 (`check-add-scope.sh` judges the paths an add names, and `src/{.,x}{.,y}` makes `src/..`), `git
 show {a..c}` and `rtk echo {1..3}` (nothing plain in front of the braces), `git log
---pretty=format:{%h..%s}` (the word begins as an option does), and every such word of a gh
+--pretty=format:{1..3}` (the word begins as an option does), and every such word of a gh
 command, a commit or a push.
 
 A comma or two dots between two pairs make no expansion in either shell (bash ends a pair at
 the first `}` behind a comma at the pair's own depth), so `git diff HEAD@{1}..HEAD@{0}`, `git
 log @{u}..@{push}` and `gh api repos/{owner}/{repo}/compare/main...{branch}` hold no such form
 (`_pair_may_expand`; test-gh-reader.sh runs every word of up to six characters over `{`, `}`,
-`,`, `.` and a letter that it lets through under both shells).
+`,`, `.` and a letter that it lets through under both shells). Nor do two dots between ends no
+sequence has: the ends of a sequence are whole numbers or one character each in both shells,
+so braces holding two dots, no other dot and no comma are no sequence where one end is two or
+more ASCII characters with no digit, `$`, backquote or brace among them (`_no_sequence`), and
+`git log --pretty=format:{%h..%s}` is read as typed. Of 71,856 words shaped like a sequence,
+with ends of one to three characters over `a`, `%`, `1`, `-`, `.` and `Z`, the test lets 19,104
+through and bash 3.2 and zsh 5.9 expand none of them (measured on 2026-12-15; a first cut that
+judged a text with a third dot let through `{...a}`, which zsh expands, and that count found
+it).
 
 Such a command is a record marked `brace` with a reason of its own (`WHY_BRACE_WORD`, the
 ledger's `brace-word`), and `check-wrapped-commands.sh` refuses it, since `git push --forc{e..e}
@@ -4718,12 +4726,49 @@ program, as a first cut did, refused 6, one of them a real listing behind a quot
 Measured on 2026-12-15.
 
 A gate that leaves on a text screen of its own before the reader starts is no judge of a pair
-that splits the word the screen looks for, so the screens of the two agent gates and of the
-merge gates send a command holding a pair on to the reading, whatever its text names.
-`amend-force-push-gate.sh` refuses `git commit
+that splits the word the screen looks for, so the screens of the two agent gates, of the merge
+gates and of fifteen more gates send a command holding a pair on to the reading, whatever its
+text names. `amend-force-push-gate.sh` refuses `git commit
 -{-amend,-no-edit}`, `git pu{sh,sh} --force origin main` and `env -u {X,gi}t push --force
 origin main`, and `no-verify-gate.sh` refuses `git push --no-verif{y,y} origin main`. Both judge
-agents only and send on any command with a `{`, a comma and a `}`.
+agents only and send on any command with a `{`, a comma and a `}`. The others ask the
+pair's one definition (`mfw_holds_pair`), loaded only for a payload with a `{` that no `"`
+follows: `pr-review-push-gate.sh`, which left on a payload without the word push, so `git
+{-cx.y=pu,pu}sh origin <branch>` started no review of the branch; `stacked-branch-delete-gate.sh`,
+whose screen looks for a delete's words (`git push origin --del{ete,ete} <base>`, `git push
+origin -{d,d} <base>` and `gh pr merge 7 --squash -{d,s}` each deleted a branch with a pull
+request stacked on it; a payload read for its pair alone is judged only in the commands that
+name a delete once the pair is written out, so `git push <remote> feat/{x,y}` is not refused
+as a delete where the remote cannot be told); `review-before-pr-gate.sh`, whose screen looks for gh as a word (`env
+-u {X,g}h pr create`); through `cs_may_name` in `lib/command-screen.sh`,
+`check-closing-keyword.sh` (`git {-cx.y=comm,comm}it -m "this does not fix #12"`) and
+`require-issue-fields.sh`; `check-gh-watch-interval.sh` (`gh run {-R=o/x,wat}ch 5`);
+`check-gh-view-comments.sh` (`gh pr {-R=o/x,vi}ew 7 --comments`); `check-rtk-init.sh` (`rtk
+in{it,-g}`); `check-zsh-builtins.sh` (`lo{g,g} show`); `check-screenshot-window.sh`
+(`screen{capture,capture} -x f.png`); `temp-worktree-gate.sh` (`git {-cx.y=wor,wor}ktree add
+/tmp/x`, whose reader `lib/temp-worktree.py` left on the same word); `env-print-gate.sh` (an
+agent's `en{v,v}`, which both shells run as `env env`); `no-session-link-in-comments.sh` and
+`check-work-names-publish.sh`, whose screens look for gh as a word (`env -u {X,g}h issue comment
+5`); and `announce-label-ask.sh` (`gh pr edit 7 --add-label=changelog/a{nnounce,}`; a file edit,
+which no shell reads, is not asked). Each suite asks the braced command beside the plain one
+the shells make of it, and each braced row was seen to fail against the gate as it was.
+
+Two readings follow a command's place in its line (where its output goes, which folder it
+runs in, which file it reads a body from), and the record of a command made keeps none of
+that. They read the line with its pairs written out in place: `braces_written` in
+`lib/shell-words.py` writes each command's pairs out where the command stands, by the reader's
+one expander (`braced_command`), and is asked again until no pair is left. The issue scan
+(`written_out` in `gh_issue_scan.py`, read by `require-issue-fields.sh`,
+`no-session-link-in-comments.sh`, `check-work-names-publish.sh`, `announce-label-ask.sh` and
+`check-filed-issue-session.sh`) reads that line in place of the typed one: `gh {-R=o/x,iss}ue
+create --title T` is denied as `gh -R=o/xue issue create --title T` is, and
+`--label={priority-p2,bug}` is the two labels the shells pass, where the typed reading found one
+label of that whole name. The python halves of the session link, work names and announce gates,
+and of the check that reads a filed issue back, test the words of that line as well. The
+environment listing (`environment_prints` in
+`lib/agent-overrides.py`) reads that line beside the typed one, so an agent's `declare
+{-p,-x}` and `env | grep {-v,x}` are refused and `en{v,v} > file` passes. What is still not read
+is listed under "Not read" below.
 
 The merge gates look for a merge's words in a command's text twice before anything is read, in
 the first filter they share (`mfw_may_merge` in `lib/merge-first-words.sh`) and in the reader's
@@ -4745,10 +4790,15 @@ read. The push route is entered for a pair only where the reader's records hold 
 push nothing can read; a push whose subcommand is written with a pair is refused whatever it
 pushes, by the rule that already refused `git {push,-q} origin x`. A command typed with a pair
 and the command the reader makes of it are two records of one merge, so the count of a command's
-merges leaves the typed one out where the merge after it, in the same directory, is a command
-its own reading holds (`mt__fold_built`). Counted twice, `git push origin feature:m{ai,xx}n` was
+merges leaves the typed one out where the merge after it, behind the same cd, is a command that
+stands after the typed one in the typed one's own reading (`ps__fold_built` in
+`lib/push-scope.sh`; a command of one of its substitutions stands before it there, and is
+another command). Counted twice, `git push origin feature:m{ai,xx}n` was
 refused as a command that merges more than one pull request, which it is not; two merges of
-which one holds a pair are still two. Of the 484 commands of the
+which one holds a pair are still two. The count of the repositories a command pushes in
+(`ps_repo_dirs`) leaves the typed one out the same way, so `git {-C,<folder>} push` is a push in
+that folder alone, as `git -C <folder> push` is, where it was refused as a push in two
+repositories. Of the 484 commands of the
 seven day sample that hold such a pair (366 of them were not read before), `block-red-merge.sh`
 and `pr-review-gate.sh` refuse the same one with the tests changed as without, asked in a
 throwaway repository on 2026-12-15. With no reader installed nothing writes a pair out, and a
@@ -4786,8 +4836,11 @@ push hook that could not load the library, which looks for the word in the paylo
 rule for a wrapper nobody can read beside a named add (`ps__git_names_add`), which looks for
 `git` and `add` typed on one line; a merge or an add whose word is made by a form the reader does
 not write out (`gh pr merg{e..e} 7`, `git ad{d..d} -A`), which `check-wrapped-commands.sh` refuses
-for the mark and neither a merge gate nor `check-add-scope.sh` reads; the text
-screens of every other gate, which were not read for words a pair can split;
+for the mark and neither a merge gate nor `check-add-scope.sh` reads; a listing whose option
+is made by a form the reader does not write out behind a builtin (`declare -{p..p}`, which
+passed every gate asked on 2026-12-15, where `env -{u..u} HOME` and `en{u..v}` are refused for
+the mark); a path under `payload/` that a pair makes, which `payload-write-gate.sh` reads with
+its own parser (read only, not measured);
 and the backslash and quote spellings no text screen sees (claude-config#5179).
 The program behind more than eight runners is not read, with braces or without
 (claude-config#5216).

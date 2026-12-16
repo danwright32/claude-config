@@ -59,7 +59,16 @@ say_notice() {   # the notice, once: stamped, then said as this hook's last word
   hook_allow_notice "$notice" PreToolUse
 }
 
-if ! may_post "$payload"; then
+# A pair of braces the shells expand makes the word gh in a payload that holds it nowhere (`env
+# -u {X,g}h issue comment 5`, claude-config#5178), so a payload holding one is read. In the
+# payload a { of the command is one no " follows, and only then is the pair's one definition
+# loaded; a library that cannot load is a yes.
+holds_pair() {
+  case "$payload" in *'{'[!\"]*) ;; *) return 1 ;; esac
+  declare -F mfw_holds_pair >/dev/null || . "$HERE/lib/merge-first-words.sh" 2>/dev/null || return 0
+  mfw_holds_pair "$payload"
+}
+if ! may_post "$payload" && ! holds_pair; then
   [ -n "$notice" ] && say_notice
   exit 0
 fi

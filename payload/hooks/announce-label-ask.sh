@@ -57,7 +57,21 @@ judged_call() {
   shopt -u nocasematch
   return "$found"
 }
-judged_call "$payload" || exit 0
+# A pair of braces the shells expand makes the label's name in a payload that holds it nowhere
+# (`--add-label=changelog/a{nnounce,}`, claude-config#5178), so a payload holding one is read. In
+# the payload a { of the command is one no " follows, and only then is the pair's one definition
+# loaded, from this file's own folder; a library that cannot load is a yes. No shell reads a
+# file edit, whose text holds such pairs all the time, so one is not asked: its tool's name
+# stands in the payload's own quotes, which a quote inside a command never is.
+holds_pair() {
+  case "$payload" in *'"tool_name":"'[EMNW]*|*'"tool_name": "'[EMNW]*) return 1 ;; esac
+  case "$payload" in *'{'[!\"]*) ;; *) return 1 ;; esac
+  local lib=./lib
+  case "${BASH_SOURCE[0]}" in */*) lib="${BASH_SOURCE[0]%/*}/lib" ;; esac
+  declare -F mfw_holds_pair >/dev/null || . "$lib/merge-first-words.sh" 2>/dev/null || return 0
+  mfw_holds_pair "$payload"
+}
+judged_call "$payload" || holds_pair || exit 0
 
 # Its own folder cut from its path in bash, never by dirname (claude-config#2081, #2130).
 case "${BASH_SOURCE[0]}" in */*) HERE="${BASH_SOURCE[0]%/*}" ;; *) HERE=. ;; esac

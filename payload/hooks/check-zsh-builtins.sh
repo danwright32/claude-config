@@ -64,7 +64,18 @@ FAST='(^|[^A-Za-z0-9_./~-]|\\[nt])log([^A-Za-z0-9_./~-]|$)'
 # The same for the names zsh ties to an uppercase twin (claude-config#2347). A $ in front is a read.
 TIED_NAMES='(path|cdpath|fpath|manpath|module_path)'
 TIED_FAST='(^|[^A-Za-z0-9_./~$-]|\\[nt])'"$TIED_NAMES"'([^A-Za-z0-9_./~-]|$)'
-payload_match "$payload" "$FAST" || payload_match "$payload" "$TIED_FAST" || exit 0
+# A pair of braces the shells expand makes any of those words in a payload that holds none of
+# them (`lo{g,g} show`, claude-config#5178), so a payload holding one is read. In the payload a {
+# of the command is one no " follows, and only then is the pair's one definition loaded, from
+# this file's own folder; a library that cannot load is a yes.
+holds_pair() {
+  case "$payload" in *'{'[!\"]*) ;; *) return 1 ;; esac
+  local lib=./lib
+  case "${BASH_SOURCE[0]}" in */*) lib="${BASH_SOURCE[0]%/*}/lib" ;; esac
+  declare -F mfw_holds_pair >/dev/null || . "$lib/merge-first-words.sh" 2>/dev/null || return 0
+  mfw_holds_pair "$payload"
+}
+payload_match "$payload" "$FAST" || payload_match "$payload" "$TIED_FAST" || holds_pair || exit 0
 
 shell_name="${SHELL##*/}"
 if [ -n "$shell_name" ] && [ "$shell_name" != zsh ]; then
