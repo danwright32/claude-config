@@ -1762,8 +1762,8 @@ def _unseen_command(argv):
     if detach:
         due = repos or unseen_claim()
         if due:
-            # In a session of its own with nothing of the caller's open, so the hook that started it
-            # waits on nothing and its output is held by nothing.
+            # In a session of its own with nothing of the caller's open, so once the look below ends
+            # the hook that started it waits on nothing and its output is held by nothing.
             words = [sys.executable, os.path.abspath(__file__), "unseen"]
             for slug in due:
                 words += ["--repo", slug]

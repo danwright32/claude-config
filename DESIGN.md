@@ -6300,8 +6300,10 @@ was a rate over the merges a hook happened to see.
   with the failure, and the question recommends Keep warn; while a count is running the question
   waits for it, at most 10 minutes. Those times are chosen, not measured, as the next point says.
 - **When it runs.** `verification-tally-notice.sh` starts it in a process of its own, every 6
-  hours a repository and an hour after a failure, and never waits on it: the hook has 10 seconds
-  and runs after every Bash call. The time the next count is due is kept in
+  hours a repository and an hour after a failure, and never waits for it to finish: the hook has
+  10 seconds and runs after every Bash call. On a call where a count is due, the start looks for
+  at most half a second (`DETACH_LOOK_S`) for the count failing at once, the one ending its own
+  record might not say. The time the next count is due is kept in
   `merge-tally/unseen-next`, so the calls in between start no python for it. 6 hours, 1 hour, 12
   hours, 10 minutes and 30 pages were chosen, not measured.
 
