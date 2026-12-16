@@ -75,7 +75,7 @@ cleanup() { if [ -n "$MODEL_PID" ]; then { kill "$MODEL_PID"; wait "$MODEL_PID";
 trap cleanup EXIT
 
 # Copies, so the types the engine lays into a loaded mod's folder never land in the checkout.
-cp -R "$ROOT/payload/mods" "$WORK/mods" || unmeasured "payload/mods could not be copied to $WORK"
+cp -RL "$ROOT/payload/mods" "$WORK/mods" || unmeasured "payload/mods could not be copied to $WORK"
 cp -RL "$DIR/large-apply-probe" "$WORK/probe" || unmeasured "tests/large-apply-probe could not be copied to $WORK"
 
 python3 "$DIR/sleep-real-engine-model.py" "$WORK/model.port" "$WORK/model.log" &

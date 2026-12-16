@@ -5,9 +5,8 @@
 A suite can be run from a folder whose entries are links to the real hooks folder: a folder of links
 handed to run-all-tests.sh to run a few suites. Its own folder is then that folder of links, and BSD
 cp -R (and -r, and -a) copies a link as a link. A suite that copies "$DIR/lib" and then writes a
-stand in, or removes a file, in the copy does it to the real checkout: the merge suites' harness
-overwrote the real lib/pr-review.sh that way on 2026-12-14. A copy that follows links (cp -RL)
-holds files, whatever the folder was run from.
+stand in, or removes a file, in the copy does it to the real checkout. A copy that follows links
+(cp -RL) holds files, whatever the folder was run from.
 
 WHAT IT LOOKS FOR, in a suite file (a test-*.sh) or a harness a suite sources (a *harness*.sh): a
 recursive cp (-R, -r or -a, called as cp, /bin/cp or /usr/bin/cp, its operands read across lines
@@ -19,7 +18,8 @@ before sourcing one. A variable assigned a path under one of those (`HOOK="$DIR/
 `LIB="$(cd "$DIR/lib" && pwd)"`, `$(dirname "$HOOK")`, `${HOOK%/*}`, `${X:-$DIR/x.sh}`) is in it
 too. A path through `..` leaves it: from a folder of links that is wherever the folder of links
 sits, never the real checkout. A source that is not reached through the folder (a fixture the suite
-built in its own temporary folder, or a checkout found by git) is not judged, and neither is a
+built in its own temporary folder, or the checkout's root as the repository reports it) is not
+judged, and neither is a
 cp inside a quoted string, a comment or a heredoc's body (lib/shell_code_lines.py).
 
 WHAT IT CANNOT SEE, being a scan of lines: a copy run through a variable (`CP="cp -R"; $CP ...`), a
@@ -117,7 +117,10 @@ def value_of(line, at):
 
 def own_folder_vars(text, harness):
     assigned = {}
-    for _, line in shell_code_lines.code_lines(text):
+    body = shell_code_lines.heredoc_body_lines(text)
+    for n, line, kind, _, _ in shell_code_lines.read_lines(text):
+        if kind != 'code' or n in body:
+            continue
         m = ASSIGN.match(line)
         if m:
             assigned.setdefault(m.group(1), set()).add(value_of(line, m.end()))
@@ -136,16 +139,27 @@ def own_folder_vars(text, harness):
 
 
 def operands(rest):
-    lex = shlex.shlex(rest, posix=True, punctuation_chars=';&|')
+    """The words of one command, up to its end, with its redirections (`2>/dev/null`, `2>&1`,
+    `> out`) left out, so a destination before one is still read as the destination."""
+    lex = shlex.shlex(rest, posix=True, punctuation_chars=';&|<>')
     lex.whitespace_split = True
     words = []
+    skip = False
     try:
         for tok in lex:
-            if tok and set(tok) <= set(';&|'):
-                break
+            if tok and set(tok) <= set(';&|<>'):
+                if not set(tok) & set('<>'):
+                    break
+                if words and words[-1].isdigit():
+                    words.pop()
+                skip = True
+                continue
+            if skip:
+                skip = False
+                continue
             words.append(tok)
     except ValueError:
-        words = [unquote(w) for w in re.split(r'[;&|]', rest)[0].split()]
+        words = [unquote(w) for w in re.split(r'[;&|<>]', rest)[0].split()]
     return words
 
 
@@ -179,7 +193,8 @@ def judge(text, harness):
             k += 1
         for m in CP_RAW.finditer(whole):
             words = operands(whole[m.end():])
-            flags = ''.join(w[1:] for w in words if w.startswith('-') and w != '--')
+            # Short options only: a long one (--force, --preserve=mode) spells no flag letters.
+            flags = ''.join(w[1:] for w in words if re.match(r'^-[A-Za-z]+$', w))
             if not re.search(r'[Rra]', flags):
                 continue
             # Of -H, -L and -P the last given wins, and -a carries -P where it stands.

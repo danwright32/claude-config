@@ -145,10 +145,10 @@ WF_CI=$'name: ci\n"on":\n  push:\n    branches: [main]\n  pull_request:   # ever
 WF_APP=$'name: account limits app\non:\n  pull_request:\n    paths:\n      - \'apps/account-limits/**\'\n      - \'.github/workflows/account-limits-app.yml\'\njobs:\n  app:\n    runs-on: macos-26\n'
 RUNS_CI_DONE='{"total_count":1,"workflow_runs":[{"id":51,"name":"ci","path":".github/workflows/ci.yml","status":"completed","conclusion":"success"}]}'
 ex_wf(){ mkdir -p "$ST/wf"; printf '%s' "$2" > "$ST/wf/$1"; }
-# The cases that run out of time wait past the helper's longest fixed waits (600 s for a run to be
-# created, 300 s for checks to be listed), so a wait that gave up at either and merged would fail
-# them. A run's cost is mostly its looks, so they look every five minutes on the injected clock
-# rather than every 30 seconds (claude-config#5170).
+# The cases that run out of time wait past the helper's longest fixed waits, MWR_NO_CHECKS_GRACE_SECONDS
+# and MWR_CHECKS_LIST_SECONDS at their defaults (settings the helper sets, not measurements), so a
+# wait that gave up at either and merged would fail them. A run's cost is mostly its looks, so they
+# look at a slower pace on the injected clock than the harness's (claude-config#5170).
 OUT_OF_TIME=900
 OUT_OF_TIME_PACE=300
 
