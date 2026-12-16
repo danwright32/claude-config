@@ -477,15 +477,23 @@ def _pull(gh, slug, pr, head_sha):
         v.fail("screenshots-body-unreadable", "the description of #%d on %s could not be read from GitHub (%s), so"
                " nothing was written to it" % (pr, slug, (err or "its answer held no description").strip()[:300]))
     body = pull["body"] or ""
-    pr_head = (pull.get("head") or {}).get("sha") if isinstance(pull.get("head"), dict) else None
+    pr_head = pull["head"].get("sha") if isinstance(pull.get("head"), dict) else None
+    if not isinstance(pr_head, str) or not v.SHA_RE.match(pr_head):
+        v.fail("screenshots-body-unreadable", "GitHub's answer for #%d on %s names no head commit, so whether its"
+               " description already shows pictures taken at its head cannot be told, and nothing was written to"
+               " it" % (pr, slug))
     starts, ends = body.count(BEGIN), body.count(END)
-    if (starts, ends) != (0, 0) and ((starts, ends) != (1, 1) or _region(body) is None):
-        v.fail("screenshots-body-markers", "the description of #%d on %s holds %d `%s` and %d `%s`, so which of its"
-               " text is the %s section cannot be told, and nothing else in a description is ever removed. Nothing"
-               " was written: delete those lines from the description by hand, and run this again"
-               % (pr, slug, starts, BEGIN, ends, END, HEADING))
-    there = parse_block(body)["manifest"]
-    if there and pr_head and there["head_sha"] == pr_head and head_sha != pr_head:
+    found = parse_block(body)
+    # One start and one end are a block only where a manifest reads between them: the two lines can
+    # also be quoted in a person's own words, and everything between them would be replaced.
+    if (starts, ends) != (0, 0) and ((starts, ends) != (1, 1) or found["errors"]):
+        why = "; ".join(found["errors"]) or "the body holds %d block starts and %d block ends" % (starts, ends)
+        v.fail("screenshots-body-markers", "the description of #%d on %s holds %d `%s` and %d `%s`, and they do not"
+               " mark one block this wrote (%s), so which of its text is the %s section cannot be told, and nothing"
+               " else in a description is ever removed. Nothing was written: delete those lines from the"
+               " description by hand, and run this again" % (pr, slug, starts, BEGIN, ends, END, why, HEADING))
+    there = found["manifest"]
+    if there and there["head_sha"] == pr_head and head_sha != pr_head:
         v.fail("screenshots-older-than-body", "the description of #%d on %s already shows pictures taken at its head,"
                " %s, and these were taken at %s, so they were not written over them. Run at %s to replace them"
                % (pr, slug, pr_head[:7], head_sha[:7], pr_head[:7]))

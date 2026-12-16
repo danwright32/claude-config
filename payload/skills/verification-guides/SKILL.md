@@ -495,9 +495,11 @@ What the write holds to:
 - **A write that failed is said, never passed over.** The command exits non zero with its refusal,
   and the head receipt keeps it as `screenshots_section` (`written`, `kind`, `detail`, the pull
   request and when), which `run_session.py status <head receipt id>` prints. The refusals of the
-  edit itself: `screenshots-body-unreadable` (GitHub would not give the description, nothing was
-  uploaded), `screenshots-body-markers` (the description holds stray block start or end lines,
-  which a person deletes by hand, since nothing else in a description is ever removed),
+  edit itself: `screenshots-body-unreadable` (GitHub would not give the description, or its answer
+  named no head commit; nothing was uploaded), `screenshots-body-markers` (the description holds
+  block start or end lines that do not mark one block with a manifest that reads: stray ones, the
+  two quoted in a person's own words, or a block damaged by hand. A person deletes them by hand,
+  since nothing else in a description is ever removed),
   `screenshots-body-not-written` (GitHub did not take the edit, its reason quoted) and
   `screenshots-body-unconfirmed` (GitHub answered the edit and the description it answered with
   does not hold the section). After the last two the pictures are published and only the edit is

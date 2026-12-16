@@ -714,6 +714,19 @@ class Writing(Base):
         self.assertEqual(self.refused()[0], "screenshots-body-unreadable")
         self.assertEqual(self.edits(), [])
 
+    def test_an_answer_that_names_no_head_commit_is_refused_and_the_body_is_left_as_it_was(self):
+        # Without it, whether the description already shows pictures at the head cannot be asked.
+        self.write()
+        held = self.body()
+        for name, head in (("no head", None), ("a head with no commit", {}), ("a commit that is not one", {"sha": "main"})):
+            with self.subTest(name):
+                self.gh.pulls[7] = {"number": 7, "body": held, "head": head}
+                uploads, edits = len(self.gh.posts("git/blobs")), len(self.edits())
+                kind, msg = self.refused()
+                self.assertEqual(kind, "screenshots-body-unreadable")
+                self.assertIn("head", msg)
+                self.assertEqual((self.body(), len(self.gh.posts("git/blobs")), len(self.edits())), (held, uploads, edits))
+
     def test_a_pull_request_with_no_description_gets_the_section_alone(self):
         self.gh.pull(7, None)
         self.write()
@@ -725,7 +738,13 @@ class Writing(Base):
         good = self.body()
         for name, body in (("two blocks", good + "\n" + good), ("a start with no end", "x\n" + s.BEGIN + "\ny\n"),
                            ("an end with no start", "x\n" + s.END + "\ny\n"),
-                           ("an end before its start", s.END + "\n" + s.BEGIN + "\n")):
+                           ("an end before its start", s.END + "\n" + s.BEGIN + "\n"),
+                           # One of each, in order, and what lies between them is a person's words.
+                           ("both markers quoted in a sentence", "Docs: the block sits between `%s` and `%s`"
+                            " markers.\n\nReviewer notes here.\n" % (s.BEGIN, s.END)),
+                           ("each marker quoted in a code fence of its own",
+                            "```\n%s\n```\nand\n```\n%s\n```\n" % (s.BEGIN, s.END)),
+                           ("a block whose manifest no longer reads", good.replace('"schema"', '"schema'))):
             with self.subTest(name):
                 self.gh.pull(7, body)
                 uploads, edits = len(self.gh.posts("git/blobs")), len(self.edits())

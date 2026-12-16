@@ -4180,6 +4180,15 @@ class ScreenshotsSectionTests(unittest.TestCase):
         self.assertIn("verification: screenshots-body-unreadable:", err)
         self.assertEqual((self.section()["written"], self.section()["kind"]), (False, "screenshots-body-unreadable"))
 
+    def test_an_answer_naming_no_head_commit_fails_the_command_and_is_kept_in_the_receipt(self):
+        self.gh.pulls[7] = {"number": 7, "body": "Fixes the list.\n", "head": {}}
+        code, out, err = self.run_it()
+        self.assertEqual((code, out), (4, ""))
+        self.assertIn("verification: screenshots-body-unreadable:", err)
+        self.assertEqual((self.section()["written"], self.section()["kind"]), (False, "screenshots-body-unreadable"))
+        self.assertIn("head", self.section()["detail"])
+        self.assertEqual(self.gh.pulls[7]["body"], "Fixes the list.\n")
+
     def test_a_crash_while_writing_is_kept_in_the_receipt_and_still_raised(self):
         def broken(args, data=None):
             raise RuntimeError("the stand in for gh broke")
