@@ -465,7 +465,7 @@ for g in $(cat "$WORK/needing"); do
     T="$WORK/$n"
     mkdir -p "$T/repo"
     cp "$DIR/$g" "$T/$g"
-    cp -R "$DIR/lib" "$T/lib"
+    cp -RL "$DIR/lib" "$T/lib"
     rm -f "$T/lib/$lib"
     run_gate "$T/$g" "$judged" "$T/repo"
     if [ "$RC" -eq "$want" ]; then ok; else bad "$g with lib/$lib missing: '$judged' should exit $want, exited $RC, said: ${OUT:0:200}"; fi
@@ -592,7 +592,7 @@ for g in require-tests-before-push.sh simplify-before-push.sh; do
   T="$WORK/$n"
   mkdir -p "$T/repo"
   cp "$DIR/$g" "$T/$g"
-  cp -R "$DIR/lib" "$T/lib"
+  cp -RL "$DIR/lib" "$T/lib"
   : > "$T/lib/push-changes.sh"
   run_gate "$T/$g" "git push origin feature" "$T/repo"
   case "$RC:$OUT" in
@@ -650,7 +650,7 @@ for g in $(cat "$WORK/unusable-gates"); do
     T="$WORK/$n"
     mkdir -p "$T/repo"
     cp "$DIR/$g" "$T/$g"
-    cp -R "$DIR/lib" "$T/lib"
+    cp -RL "$DIR/lib" "$T/lib"
     what="in place and unusable ($state)"
     case "$state" in
       whole) ;;
@@ -894,7 +894,7 @@ for h in "${ALL_HOOKS[@]}"; do
     T="$WORK/$n"
     mkdir -p "$T/repo"
     cp "$DIR/$h" "$T/$h"
-    cp -R "$DIR/lib" "$T/lib"
+    cp -RL "$DIR/lib" "$T/lib"
     rm -f "$T/lib/$lib"
     advisory_payload "$event" "$acts" "$T/repo" > "$WORK/in.json"
     OUT="$( cd "$T/repo" && HOME="$T" PATH="$WORK/advbin:$PATH" CLAUDE_DETACHED_RUN= bash "$T/$h" < "$WORK/in.json" 2>/dev/null )"; RC=$?
@@ -1276,7 +1276,7 @@ echo "a gate decides alike without a library it loads with a stand in (claude-co
 # the same call cut short must still be refused, said or asked about as its row says, and an
 # unrelated call must pass.
 copy_hooks(){ # copy_hooks <dest>: the hooks as they are installed
-  mkdir -p "$1" && cp -R "$DIR/." "$1/"
+  mkdir -p "$1" && cp -RL "$DIR/." "$1/"
 }
 # standin_runs <folder> <gate> <tool> <input> <extra> <whole copy> <copy without the library>
 standin_runs(){

@@ -442,7 +442,7 @@ run_timed 0 "" "$PUSH"
 
 # A reader that fails is not a reader saying there is no second reading.
 mkdir -p "$T/lib-fails"
-cp -R "$DIR/lib/." "$T/lib-fails/"
+cp -RL "$DIR/lib/." "$T/lib-fails/"
 cat > "$T/lib-fails/shell-words.py" <<PYEND
 import os, sys
 if sys.argv[1:2] == ["second"]:

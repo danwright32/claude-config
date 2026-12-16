@@ -70,7 +70,7 @@ copy_hooks() {   # copy_hooks <dest>
   mkdir -p "$1/lib"
   local f
   for f in "${GATE_FILES[@]}"; do cp "$DIR/$f" "$1/"; done
-  find "$DIR/lib" -mindepth 1 -maxdepth 1 ! -name __pycache__ -exec cp -R {} "$1/lib/" \;
+  find -H "$DIR/lib" -mindepth 1 -maxdepth 1 ! -name __pycache__ -exec cp -RL {} "$1/lib/" \;
   find "$1/lib" -name __pycache__ -prune -exec rm -rf {} +
 }
 copy_hooks "$WORK/nohelp" && rm -f "$WORK/nohelp/lib/unsure-reading.py"

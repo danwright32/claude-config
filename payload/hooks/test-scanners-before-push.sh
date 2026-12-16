@@ -1187,7 +1187,7 @@ case "$o23" in *kappa*) check "and still blocks the push" ok ;;
 R1734="$(mkrepo homepath1734)"
 : > "$R1734/claude-sync"
 cp "$DIR/check-home-paths.sh" "$DIR/test-check-home-paths.sh" "$R1734/payload/hooks/"
-cp -R "$DIR/lib" "$R1734/payload/hooks/lib"
+cp -RL "$DIR/lib" "$R1734/payload/hooks/lib"
 # A suite run earlier leaves lib/__pycache__ behind, ignored by the real repository but committed by
 # this one, which the home path check skips: a file listed and never read fails it (PR #1741's CI, 2026-10-25).
 find "$R1734/payload/hooks/lib" -name __pycache__ -type d -prune -exec rm -rf {} +
@@ -1213,7 +1213,7 @@ o1734="$(fire "$R1734" "git push")"; c1734=$?
 #     nothing, and the suite as a plain pass with those checks missing.
 checkout_parts
 PLAIN="$TMPROOT/plain-folder"; mkdir -p "$PLAIN/hooks"
-if ! { cp "$H" "$DIR/test-scanners-before-push.sh" "$PLAIN/hooks/" && cp -R "$DIR/lib" "$PLAIN/hooks/lib"; }; then
+if ! { cp "$H" "$DIR/test-scanners-before-push.sh" "$PLAIN/hooks/" && cp -RL "$DIR/lib" "$PLAIN/hooks/lib"; }; then
   check "#2232 a copy of this suite could be made in a plain folder" "the copy into $PLAIN failed"
 elif _plain_top="$(git -C "$PLAIN" rev-parse --show-toplevel 2>/dev/null)"; then
   printf 'SUITE-PART-UNMEASURED #2232 the parts that read the checkout, run from a plain folder: this temporary folder sits inside the git repository at %s, so no plain folder could be made here\n' "$_plain_top"
@@ -1245,7 +1245,7 @@ fi
 #     of this suite and the gate. It has no scanners, so where the selection IS read its checks
 #     fail, in the child's output only: that failure is how the cases below see it was read.
 U3312="$(mkrepo unpublished3312)"; : > "$U3312/claude-sync"
-cp "$H" "$DIR/test-scanners-before-push.sh" "$U3312/payload/hooks/" && cp -R "$DIR/lib" "$U3312/payload/hooks/lib" \
+cp "$H" "$DIR/test-scanners-before-push.sh" "$U3312/payload/hooks/" && cp -RL "$DIR/lib" "$U3312/payload/hooks/lib" \
   || check "#3312 a copy of this suite could be made in a fixture checkout" "the copy into $U3312 failed"
 find "$U3312/payload/hooks/lib" -name __pycache__ -type d -prune -exec rm -rf {} +
 git -C "$U3312" add -A >/dev/null 2>&1

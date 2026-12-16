@@ -195,7 +195,7 @@ refused "and a caller whose session is unknown cannot write on a named session's
 # (the lessons review of #1894).
 mkdir -p "$FIX/noholdreader"
 cp "$HOOK" "$FIX/noholdreader/payload-write-gate.sh"
-cp -R "$DIR/lib" "$FIX/noholdreader/lib"
+cp -RL "$DIR/lib" "$FIX/noholdreader/lib"
 rm -f "$FIX/noholdreader/lib/hold-record.sh"
 HOOK_SAVED="$HOOK"; HOOK="$FIX/noholdreader/payload-write-gate.sh"
 printf '%s %s host session=unknown from a terminal\n' "$(( $(date +%s) + 3600 ))" "$(date +%s)" > "$HOLD"
@@ -728,7 +728,7 @@ allowed "#3947 control: a setting ending in /git that names a folder at no risk 
 # still read, one whose folder is called git included.
 mkdir -p "$FIX/noreader3947"
 cp "$HOOK" "$FIX/noreader3947/payload-write-gate.sh"
-cp -R "$DIR/lib" "$FIX/noreader3947/lib"
+cp -RL "$DIR/lib" "$FIX/noreader3947/lib"
 rm -f "$FIX/noreader3947/lib/shell-words.py"
 HOOK_SAVED="$HOOK"; HOOK="$FIX/noreader3947/payload-write-gate.sh"
 runbash "GIT_WORK_TREE=$FIX/w3947/git git checkout -- payload" "$FIX/elsewhere"
@@ -744,7 +744,7 @@ HOOK="$HOOK_SAVED"
 # checkout of the bare word payload does not, so left to fail it let this write through.
 mkdir -p "$FIX/brokensettings3947"
 cp "$HOOK" "$FIX/brokensettings3947/payload-write-gate.sh"
-cp -R "$DIR/lib" "$FIX/brokensettings3947/lib"
+cp -RL "$DIR/lib" "$FIX/brokensettings3947/lib"
 python3 - "$FIX/brokensettings3947/lib/shell-words.py" <<'PY'
 import sys
 p = sys.argv[1]
@@ -847,7 +847,7 @@ allowed "#1478 control: a cd inside bash -c does not move a copy after it"
 # #1478, L42). A copy of the hook whose reader raises there.
 mkdir -p "$FIX/brokenreader"
 cp "$HOOK" "$FIX/brokenreader/payload-write-gate.sh"
-cp -R "$DIR/lib" "$FIX/brokenreader/lib"
+cp -RL "$DIR/lib" "$FIX/brokenreader/lib"
 python3 - "$FIX/brokenreader/lib/shell-words.py" <<'PY'
 import sys
 p = sys.argv[1]
@@ -873,7 +873,7 @@ HOOK="$HOOK_SAVED"
 # is still read (claude-config#2080, L42): never every line after the opener hidden as its body.
 mkdir -p "$FIX/brokencommands"
 cp "$HOOK" "$FIX/brokencommands/payload-write-gate.sh"
-cp -R "$DIR/lib" "$FIX/brokencommands/lib"
+cp -RL "$DIR/lib" "$FIX/brokencommands/lib"
 python3 - "$FIX/brokencommands/lib/shell-words.py" <<'PY'
 import re, sys
 p = sys.argv[1]
@@ -1433,7 +1433,7 @@ SAVED_HOOK="$HOOK"
 for gone in sync-clone.sh push-scope.sh; do
   rm -rf "$FIX/nolib"; mkdir -p "$FIX/nolib"
   cp "$SAVED_HOOK" "$FIX/nolib/payload-write-gate.sh"
-  cp -R "$DIR/lib" "$FIX/nolib/lib"
+  cp -RL "$DIR/lib" "$FIX/nolib/lib"
   rm -f "$FIX/nolib/lib/$gone"
   HOOK="$FIX/nolib/payload-write-gate.sh"
   rm -f "$HOLD"

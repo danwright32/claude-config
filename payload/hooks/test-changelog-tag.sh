@@ -716,7 +716,7 @@ if [ "$NOREAD_RC" -eq 0 ] && [ -z "$NOREAD_OUT" ]; then pass; else
 # the sentence. Each now says it.
 NOLIB="$(mktemp -d)"
 cp "$HOOK" "$NOLIB/"
-cp -R "$HOOK_DIR/lib" "$NOLIB/lib"
+cp -RL "$HOOK_DIR/lib" "$NOLIB/lib"
 rm -f "$NOLIB/lib/merge-target.sh"
 out=$(HOOK="$NOLIB/require-changelog-tag.sh" run_hook "$dir" "$MERGE 7 --repo acme/widget --squash" 2>&1); rc=$?
 if [ "$rc" -eq 2 ] && says "$out" "could not load"; then pass; else
@@ -1276,7 +1276,7 @@ rm -rf "$dir"
 # of the hooks whose judge throws, and whose every other answer is the real library's.
 BROKEN="$(mktemp -d)"
 cp "$HOOK" "$BROKEN/"
-cp -R "$HOOK_DIR/lib" "$BROKEN/lib"
+cp -RL "$HOOK_DIR/lib" "$BROKEN/lib"
 mv "$BROKEN/lib/changelog-entry.js" "$BROKEN/lib/changelog-entry.real.js"
 cat > "$BROKEN/lib/changelog-entry.js" <<'JS'
 const real = require('./changelog-entry.real.js');
@@ -1415,7 +1415,7 @@ done
 # is refused like any other the judge could not read (L98), never let through as before.
 BROKEN="$(mktemp -d)"
 cp "$HOOK" "$BROKEN/"
-cp -R "$HOOK_DIR/lib" "$BROKEN/lib"
+cp -RL "$HOOK_DIR/lib" "$BROKEN/lib"
 mv "$BROKEN/lib/changelog-entry.js" "$BROKEN/lib/changelog-entry.real.js"
 cat > "$BROKEN/lib/changelog-entry.js" <<'JS'
 const real = require('./changelog-entry.real.js');
@@ -1612,7 +1612,7 @@ rm -rf "$dir"
 # library throws, and whose every other answer is the real one.
 BROKEN="$(mktemp -d)"
 cp "$HOOK" "$BROKEN/"
-cp -R "$HOOK_DIR/lib" "$BROKEN/lib"
+cp -RL "$HOOK_DIR/lib" "$BROKEN/lib"
 # With the reader of the call's writes, which the gate asks before the approval (#3742, item 4).
 cp "$HOOK_DIR/gh_issue_scan.py" "$BROKEN/"
 printf 'raise RuntimeError("the approval reader broke")\n' > "$BROKEN/lib/announce-approval.py"
@@ -1670,7 +1670,7 @@ else fail "#3742 item 4, still possible: an approved announce merge through Grap
 # lacks the reader of the call's writes, and then the same copy with it.
 BROKEN="$(mktemp -d)"
 cp "$HOOK" "$BROKEN/"
-cp -R "$HOOK_DIR/lib" "$BROKEN/lib"
+cp -RL "$HOOK_DIR/lib" "$BROKEN/lib"
 out=$(HOOK="$BROKEN/require-changelog-tag.sh" run_hook "$dir" "$MERGE 7 --squash" 2>/dev/null)
 if denied "$out" && says "$out" "could not be read" && says "$out" "gh_issue_scan.py" && says "$out" "ALLOW_UNTAGGED_MERGE=1 does not cover"; then pass
 else fail "#3742 item 4: an announce pull request merged, or was refused in other words, when the call's GitHub writes could not be counted: $out"; fi
@@ -1944,7 +1944,7 @@ rm -rf "$dir"
 # before and the library is not needed for it.
 BROKEN="$(mktemp -d)"
 cp "$HOOK" "$BROKEN/"
-cp -R "$HOOK_DIR/lib" "$BROKEN/lib"
+cp -RL "$HOOK_DIR/lib" "$BROKEN/lib"
 cp "$HOOK_DIR/gh_issue_scan.py" "$BROKEN/"
 printf 'raise RuntimeError("the approval reader broke")\n' > "$BROKEN/lib/announce-approval.py"
 dir=$(make_repo acme/widget "$VISIBLE_OK" "$REGISTRY_ANNOUNCES")
@@ -1977,7 +1977,7 @@ rm -rf "$dir" "$BROKEN"
 # what it was asked: the first answer says what it spent, and the second question is handed that.
 SPY="$(mktemp -d)"
 cp "$HOOK" "$SPY/"
-cp -R "$HOOK_DIR/lib" "$SPY/lib"
+cp -RL "$HOOK_DIR/lib" "$SPY/lib"
 cp "$HOOK_DIR/gh_issue_scan.py" "$SPY/"
 cat > "$SPY/lib/announce-approval.py" <<'PY'
 import os, sys
@@ -2013,7 +2013,7 @@ rm -rf "$dir" "$SPY"
 # 4, then, asked again with 5 not merged, SPY_SECOND (6 and 4 unless a case says otherwise).
 SPY="$(mktemp -d)"
 cp "$HOOK" "$SPY/"
-cp -R "$HOOK_DIR/lib" "$SPY/lib"
+cp -RL "$HOOK_DIR/lib" "$SPY/lib"
 cp "$HOOK_DIR/gh_issue_scan.py" "$SPY/"
 cat > "$SPY/lib/announce-approval.py" <<'PY'
 import os, sys

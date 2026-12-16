@@ -194,7 +194,7 @@ rev_after_clear="${rev#*CLEAR}"
 # ---------------------------------------------------------------------------
 COPY="$WORK/elsewhere/hooks"
 mkdir -p "$(dirname "$COPY")"
-cp -R "$DIR" "$COPY"
+cp -RL "$DIR" "$COPY"
 
 for hook in feature-issue-review session-reflection; do
   reason="$(reason_of "$(run_hook "$COPY/$hook.sh")")"
@@ -214,7 +214,7 @@ done
 # ---------------------------------------------------------------------------
 BROKEN="$WORK/broken/hooks"
 mkdir -p "$(dirname "$BROKEN")"
-cp -R "$DIR" "$BROKEN"
+cp -RL "$DIR" "$BROKEN"
 rm -rf "$BROKEN/review"
 
 for hook in feature-issue-review session-reflection; do

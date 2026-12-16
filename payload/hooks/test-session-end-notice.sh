@@ -165,7 +165,7 @@ lib_gone() { # lib_gone <library> -> a hooks folder copy without it, printed
   local d="$WORK/without-${1%.sh}"
   rm -rf "$d"; mkdir -p "$d"
   cp "$END_HOOK" "$PROMPT_HOOK" "$d/"
-  cp -R "$DIR/lib" "$d/lib"
+  cp -RL "$DIR/lib" "$d/lib"
   rm -f "$d/lib/$1"
   printf '%s' "$d"
 }

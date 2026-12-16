@@ -1486,7 +1486,7 @@ PY
   # A busy machine can leave the gate's BUDGET_SECONDS too few to judge the line, and the count must
   # hold there too, so it is seen on a copy whose seconds are far too few (#4054).
   few="$T/few-seconds"
-  mkdir -p "$few" && cp -R "$DIR/lib" "$few/lib" \
+  mkdir -p "$few" && cp -RL "$DIR/lib" "$few/lib" \
     && sed 's/^BUDGET_SECONDS = 11$/BUDGET_SECONDS = 0.05/' "$DIR/slack_drafts_only_gate.py" > "$few/slack_drafts_only_gate.py"
   if grep -q '^BUDGET_SECONDS = 0\.05$' "$few/slack_drafts_only_gate.py" 2>/dev/null; then
     work="$(counted_work "$few/slack_drafts_only_gate.py" | tail -n 1)"
@@ -2446,7 +2446,7 @@ if isinstance(before, str) and re.fullmatch("[0-9a-f]{40}", before) and before.s
     "judging it took*the reference gate took*" "$(planted_run link.sh link.sh)"
   # A copy of the gate outside the checkout judging it, as the short budget case's copy does, where
   # the change is to the gate's own Python file in the checkout.
-  mkdir -p "$T/copy-gate" && cp "$HOOK" "$DIR/slack_drafts_only_gate.py" "$T/copy-gate/" && cp -R "$DIR/lib" "$T/copy-gate/lib"
+  mkdir -p "$T/copy-gate" && cp "$HOOK" "$DIR/slack_drafts_only_gate.py" "$T/copy-gate/" && cp -RL "$DIR/lib" "$T/copy-gate/lib"
   answers "a real judgement past its share by a copy of the gate, on a change to the gate's own code in the checkout, fails (#4054)" \
     "judging it took*the reference gate took*" "$(planted_run "$(basename "$DIR")/slack_drafts_only_gate.py" big.sh "$here_root" "$T/copy-gate/slack-drafts-only-gate.sh")"
   answers "replayed, a reference gate that refuses the line fails the case in words (#4054)" \
@@ -2465,7 +2465,7 @@ if isinstance(before, str) and re.fullmatch("[0-9a-f]{40}", before) and before.s
   # processor time stays well inside the gate's 11 s budget, which sixteen times again (5.4 s) once
   # ran past at a load of 35 (#3037, 2026-11-15).
   slow="$T/slow-gate"
-  mkdir -p "$slow" && cp "$HOOK" "$DIR/slack_drafts_only_gate.py" "$slow/" && cp -R "$DIR/lib" "$slow/lib"
+  mkdir -p "$slow" && cp "$HOOK" "$DIR/slack_drafts_only_gate.py" "$slow/" && cp -RL "$DIR/lib" "$slow/lib"
   cat >> "$slow/lib/shell-words.py" <<'PY'
 _plain_commands = commands
 def commands(*a, **k):
@@ -3086,7 +3086,7 @@ PY
   # ceiling (cost_limit, 36 on macOS and 46 off it) it is inside, and with a ceiling of 1 unit,
   # which no gate meets, it must fail.
   short="$T/short-gate"
-  mkdir -p "$short" && cp "$HOOK" "$short/" && cp -R "$DIR/lib" "$short/lib" \
+  mkdir -p "$short" && cp "$HOOK" "$short/" && cp -RL "$DIR/lib" "$short/lib" \
     && sed 's/^BUDGET_SECONDS = 11$/BUDGET_SECONDS = 0.2/' "$DIR/slack_drafts_only_gate.py" > "$short/slack_drafts_only_gate.py"
   if grep -q '^BUDGET_SECONDS = 0\.2$' "$short/slack_drafts_only_gate.py" 2>/dev/null; then
     short_cold="$(row_cache)"

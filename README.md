@@ -2338,9 +2338,23 @@ took 166 to 173 seconds with the load average under 25 (265 to 269 above 40), an
 94 seconds each alone. A replayed receive that picks the hook coverage suite took 219 seconds instead
 of 695. One that picks all seven merge suites still took 623, held up by `test-pr-review.sh` and
 `test-merge-script-route.sh`. #4519 then cut the short lived processes the merge helper started
-(its readers, clock and gates now set variables in the running shell) and split
+(its readers, clock and gates now set variables in the running shell), from 594 to 239 on a plain
+merge run as measured on the personal MacBook on 2026-12-14, and split
 `test-merge-when-ready-line.sh`, moving sections 34 to 37 to `test-merge-when-ready-switch.sh`; the
-processes the helper still starts on each look at a pull request are #5250.
+processes the helper still starts on each look at a pull request are #5250. A quiet receive of a
+merge helper change was not measured there: its estimate, about 475 seconds, misses that change's
+420 second promise.
+
+`test-merge-when-ready-ci.sh` spent most of its time in seven runs that wait on the injected clock,
+since each look the helper takes starts dozens of processes: four ran out a 15 minute deadline
+looking every 30 seconds, and three crossed the helper's default waits at that pace. The four keep
+their 15 minute deadline, which outlasts the helper's fixed 10 and 5 minute waits so a wait that gave
+up at either would fail them, and look every 5 minutes; the three look at the helper's own default
+minute (claude-config#5170). Measured on the personal MacBook on 2026-12-15 with the Mac loaded (load
+average 28 to 148; no quiet sample could be had), before and after alternating, three runs each,
+every check kept: 83 to 106 CPU seconds before and 52 to 64 after, 33 to 40% less in each pair; wall
+time 105 to 300 seconds before and 68 to 125 after. What is left is the helper's own cost per look,
+which a change to the suite cannot cut (#5250).
 
 The nightly run is `recheck` on a schedule. Both run every suite under one limit,
 `SYNC_NIGHTLY_SUITE_TIMEOUT` (default `10800` seconds, three hours), never the receive's

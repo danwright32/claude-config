@@ -1952,7 +1952,7 @@ if refused_red "$out"; then pass; else fail "#4604 control: one failed check was
 # A lib/merge-read.sh from before mt_check_verdicts existed, beside this gate: the sync can write
 # the gate before the lib. The copy keeps every other function, so only the missing one differs.
 stale="$(mktemp -d)"
-cp "$HOOK" "$stale/block-red-merge.sh"; cp -R "${HOOK%/*}/lib" "$stale/lib"
+cp "$HOOK" "$stale/block-red-merge.sh"; cp -RL "${HOOK%/*}/lib" "$stale/lib"
 python3 - "$stale/lib/merge-read.sh" <<'PY'
 import sys
 p = sys.argv[1]; s = open(p).read()
@@ -2178,7 +2178,7 @@ rm -rf "$dir"
 # and hands back its own complaint where gh's answer would be. A gate without the file says so and
 # refuses, and under the override never passes that complaint off as what gh said.
 T="$(mktemp -d)"
-cp "$HOOK" "$T/block-red-merge.sh"; cp -R "${HOOK%/*}/lib" "$T/lib"; rm -f "$T/lib/whole-number.sh"
+cp "$HOOK" "$T/block-red-merge.sh"; cp -RL "${HOOK%/*}/lib" "$T/lib"; rm -f "$T/lib/whole-number.sh"
 dir=$(make_repo without-tool "$(with_branch "$RED" merge-line/7-on-6)")
 out="$(HOOK="$T/block-red-merge.sh" run_hook "$dir" "gh pr merge 7 --squash" 2>&1)"; rc=$?
 if [ "$rc" -eq 2 ] && holds "$out" "lib/whole-number.sh"; then pass; else
@@ -2262,7 +2262,7 @@ if [ "$rc" -eq 0 ] && [ -z "$out" ]; then pass; else
 # typed one, so under the override the tool's rule refuses, where it used to be skipped. A
 # repository carrying no tool has no use for the library, and the override still lets its merge by.
 T="$(mktemp -d)"
-cp "$HOOK" "$T/block-red-merge.sh"; cp -R "${HOOK%/*}/lib" "$T/lib"; rm -f "$T/lib/merge-caller.sh"
+cp "$HOOK" "$T/block-red-merge.sh"; cp -RL "${HOOK%/*}/lib" "$T/lib"; rm -f "$T/lib/merge-caller.sh"
 out="$(HOOK="$T/block-red-merge.sh" run_hook "$dir" "$OVER_PINNED" 2>&1)"
 if denied "$out" && holds "$out" "SKIP_MERGE_TOOL=1" && holds "$out" "lib/merge-caller.sh"; then pass; else
   fail "#4867 under the override a gate without lib/merge-caller.sh did not refuse a plain merge in a repository carrying its own merge tool, naming the file: $out"; fi
@@ -2389,7 +2389,7 @@ if let_by_unread && names_tool_rule "$NOREAD_OUT"; then pass; else
 rm -rf "$dir"
 # lib/bounded-run.sh not loading.
 T="$(mktemp -d)"
-cp "$HOOK" "$T/block-red-merge.sh"; cp -R "${HOOK%/*}/lib" "$T/lib"; rm -f "$T/lib/bounded-run.sh"
+cp "$HOOK" "$T/block-red-merge.sh"; cp -RL "${HOOK%/*}/lib" "$T/lib"; rm -f "$T/lib/bounded-run.sh"
 dir=$(make_repo with-tool "$red_at")
 out="$(HOOK="$T/block-red-merge.sh" run_hook "$dir" "$OVER_PINNED" 2>&1)"
 if denied "$out" && holds "$out" "SKIP_MERGE_TOOL=1" && holds "$out" "wait_for_checks.py 7 --merge"; then pass; else
@@ -2407,7 +2407,7 @@ echo "block-red-merge: every pass under ALLOW_RED_MERGE=1 of a command the gate 
 all_unchecked() { unchecked "$1" && names_tool_rule "$1"; }
 dir=$(make_repo with-tool "$red_at")
 T="$(mktemp -d)"
-cp "$HOOK" "$T/block-red-merge.sh"; cp -R "${HOOK%/*}/lib" "$T/lib"; rm -f "$T/lib/merge-target.sh"
+cp "$HOOK" "$T/block-red-merge.sh"; cp -RL "${HOOK%/*}/lib" "$T/lib"; rm -f "$T/lib/merge-target.sh"
 out="$(HOOK="$T/block-red-merge.sh" run_hook "$dir" "gh pr merge 7 --squash" 2>&1)"; rc=$?
 if [ "$rc" -eq 2 ] && holds "$out" "lib/merge-target.sh"; then pass; else
   fail "#4867 control: a gate without lib/merge-target.sh did not refuse a merge, naming the file (rc=$rc): $out"; fi
@@ -2420,7 +2420,7 @@ if [ "$rc" -eq 0 ] && holds "$out" '"systemMessage"' && holds "$out" "merge-line
 rm -rf "$T"
 # A lib/merge-read.sh older than the gate.
 T="$(mktemp -d)"
-cp "$HOOK" "$T/block-red-merge.sh"; cp -R "${HOOK%/*}/lib" "$T/lib"
+cp "$HOOK" "$T/block-red-merge.sh"; cp -RL "${HOOK%/*}/lib" "$T/lib"
 python3 - "$T/lib/merge-read.sh" <<'PY'
 import sys
 p = sys.argv[1]; s = open(p).read()

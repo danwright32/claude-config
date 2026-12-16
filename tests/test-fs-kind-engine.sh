@@ -167,7 +167,7 @@ said "measured earlier" && said "2001-09-08 21:46 ET" \
 run_stub "$STORE" STUB_VERSION=2.1.901
 [ "$CODE" -eq 0 ] && [ "$(calls)" = 2 ] && [ -f "$STORE/claude-2.1.901.txt" ] \
   && check "a changed version is probed again" ok || check "a changed version is probed again" "$(show) calls=$(calls)"
-cp -R "$DIR/fs-kind-probe" "$WORK/probe-copy"
+cp -RL "$DIR/fs-kind-probe" "$WORK/probe-copy"
 run_stub "$STORE" STUB_VERSION=2.1.901 FS_KIND_PROBE_SRC="$WORK/probe-copy"
 echo '// changed' >> "$WORK/probe-copy/hooks/register.ts"
 run_stub "$STORE" STUB_VERSION=2.1.901 FS_KIND_PROBE_SRC="$WORK/probe-copy"
