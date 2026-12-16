@@ -1000,11 +1000,7 @@ HTML
   else
     # A test that was skipped or never ran would leave the assertions below reading an old folder (L288).
     # The tests that judge their own pictures have no other line here, so this one is also their
-    # verdict: a view that fades, springs or grows in as it appears, or waits before it does, is
-    # pictured as it ends; one that changes and then stops, once it has stopped; one that never
-    # stops, when the wait runs out and not before; a frame longer than one picture of a window,
-    # whole; a view pictured in pieces, as it is pictured whole; a pure primary, as the display
-    # shows it.
+    # verdict.
     if said "Executed 13 tests, with 0 failures" "$T/swift.log"; then ok; else bad "all thirteen snapshot tests ran, none skipped and none failed" "$(grep -E 'error:|Executed' "$T/swift.log")"; fi
     # The shared capture's picture against a window screenshot of the same view (claude-config#5278).
     # The screenshot is at the scale the window is drawn at, so it is brought to one pixel a point
