@@ -1937,9 +1937,11 @@ class StreamWatcher(unittest.TestCase):
     def test_where_the_kernel_cannot_report_the_streams_exit_the_watcher_still_sees_it(self):
         with tempfile.TemporaryDirectory() as tmp:
             go = os.path.join(tmp, "go")
-            os.mkfifo(go)
-            p = self.watch("import sys\nprint('up', flush=True)\nopen(%r).read()\nsys.exit(5)\n" % go,
-                           prelude=NO_PROC_EVENTS)
+            # The stream waits for this file to appear, up to the watcher limit, so a test that fails
+            # before making it leaves nothing waiting.
+            p = self.watch("import os, sys, time\nprint('up', flush=True)\nend = time.monotonic() + %r\n"
+                           "while not os.path.exists(%r) and time.monotonic() < end:\n    time.sleep(0.01)\n"
+                           "sys.exit(5)\n" % (WATCHER_LIMIT_S, go), prelude=NO_PROC_EVENTS)
             self.up(p)
             with open(go, "w") as f:
                 f.write("go")

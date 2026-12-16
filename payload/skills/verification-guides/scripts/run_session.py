@@ -73,8 +73,8 @@ receipt, so no `stop` can signal one.) It waits DISK_WAIT_S for the removal, and
 has not said in that time that the file is gone or emptied, a disk that hangs or refuses both, a
 supervisor that still holds a child leaves with nothing signalled, nothing collected and no ending
 recorded, as if it had been killed outright: after one log line and one flush, each given
-DISK_WAIT_S. Its children keep their numbers, and while the file is whole a later `stop` ends them
-by the receipt. The cost is that the app runs on until that `stop`, and one case is worse: a
+DISK_WAIT_S. Serve keeps its number, and while the file is whole a later `stop` ends it by the
+receipt; the report stream ends by itself once its supervisor is gone (egress.STREAM_WATCHER). The cost is that the app runs on until that `stop`, and one case is worse: a
 removal that lands after the wait is over leaves the file gone with nothing signalled, a later
 `stop` then signals nothing and exits 8, and the app is for a person to end. Once the system HAS
 said yes the supervisor remembers it and does not ask again (the fifth #3807 review), so a disk
@@ -599,8 +599,8 @@ def leave_unended(rdir, leave=None):
     told the file is gone (see FORBIDDEN), and every signal to serve's group or to the report
     stream of a monitor that started, and every collecting of either, comes after a yes. So this
     supervisor has signalled and collected neither number in the receipt, has run no stop command
-    and has recorded no ending, and while the file is whole a later `stop` ends the run by the
-    receipt's numbers. (A monitor that fails its own start ends the stream it had begun, and its
+    and has recorded no ending, and while the file is whole a later `stop` ends serve by the
+    receipt's number; the report stream ends by itself once this supervisor is gone. (A monitor that fails its own start ends the stream it had begun, and its
     beat program whenever a heartbeat fails, file or no file: neither number is ever in a receipt,
     so no `stop` can signal one.) Says so in the log first, which
     with the flush in leave_now is up to two waits of DISK_WAIT_S. With the real `leave` this never
@@ -613,10 +613,11 @@ def leave_unended(rdir, leave=None):
     person to end. The line says both."""
     say_within("verification: leaving without ending the run: the system has not told this supervisor that %s is"
                " gone, so it has signalled neither process group in the receipt, serve's or the report stream's,"
-               " has collected neither, and has recorded no ending. They are left running. While that file is whole"
-               " `run_session.py stop` ends them by the numbers in the receipt, as it does for a supervisor that"
-               " was killed outright. If the removal this supervisor asked for lands after all, `stop` signals"
-               " nothing, exits 8 and says so, and they are then for a person to end"
+               " has collected neither, and has recorded no ending. Serve's is left running, and the report stream"
+               " ends by itself once this supervisor is gone. While that file is whole `run_session.py stop` ends"
+               " serve by the number in the receipt, as it does for a supervisor that was killed outright. If the"
+               " removal this supervisor asked for lands after all, `stop` signals nothing, exits 8 and says so,"
+               " and serve's group is then for a person to end"
                % recover_path(rdir))
     (leave or leave_now)()
     return None
