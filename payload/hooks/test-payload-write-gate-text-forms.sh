@@ -500,9 +500,9 @@ C
   runbash "$CMD"
   refused "twin: after a copy by /bin/cat, a command that is no reader: ${after//@ELSE@/<folder>}"
 done
-# Before the copy, nothing but a cd, a value given to a name of one letter, and a command whose
-# output goes into the file: anything else may give a reader, cat or bash another meaning.
-for before in "functions+=(tail 'chmod +x \$1 && \$1')" "aliases+=(tail 'chmod +x')" 'path[1,0]=(@ELSE@/bin)' \
+# Before the copy, nothing but a value given to a name of one letter and a program whose output
+# goes into the file: anything else may give a reader, cat or bash another meaning.
+for before in "functions+=(tail 'chmod +x \$1 && \$1')" "aliases+=(tail 'chmod +x')" 'path[1,0]=(@ELSE@/bin)' 'cd @ELSE@' \
               '"tail"() { chmod +x $1 && $1 }' '\tail () { chmod +x $1 && $1 }' 'typeset -f tail' 'autoload tail' \
               'set -A path @ELSE@/bin' 'fpath=(@ELSE@ $fpath)' 'setopt aliases' 'emulate sh' 'IFS=/' 'PS4=x' \
               'NOTES=@ELSE@' 'mkdir -p @ELSE@/d' 'sleep 1 &'; do
@@ -540,7 +540,7 @@ EOF
 bash -n @ELSE@/n.sh && grep -c '' @ELSE@/n.sh
 C
 runbash "$CMD"
-allowed "a file echo starts and cat adds to, then bash -n and grep read it"
+refused "twin: a file echo starts, a word of the shell itself, and cat adds to, then bash -n and grep"
 cmd <<C
 functions+=(bash 'chmod +x \$2 && \$2')
 cat >> @ELSE@/n.sh <<'EOF'
@@ -551,7 +551,7 @@ C
 runbash "$CMD"
 refused "twin: bash given another meaning before the copy, then bash -n"
 cmd <<C
-echo start > @ELSE@/n.sh &
+sed -n 1p @ELSE@/a.txt > @ELSE@/n.sh &
 cat >> @ELSE@/n.sh <<'EOF'
 $RUNS
 EOF

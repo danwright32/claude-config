@@ -1799,12 +1799,12 @@ def script_strings_as_text(cmd):
 #         reads to nothing that runs it. A command that is no reader may run the file without
 #         holding its name: the shell keeps the last word of the reader before it, which is
 #         the file, and a pattern or a split quote names the file too.
-#      c. Every command written before the copy is a cd to one folder written out, one value
-#         written out given to a name of one letter (sets_nothing_up), or a pipeline the shell
-#         waits for whose output goes into the file by > or >> (writes_the_file). Any other
-#         command may give cat, a reader or bash another meaning, and the spellings of that
-#         are more than a list holds. The list is still asked (NOT_READ_BACK, DEFINES), of the
-#         commands of such a pipeline.
+#      c. Every command written before the copy is one value written out given to a name of
+#         one letter (sets_nothing_up), or a pipeline the shell waits for whose output goes
+#         into the file by > or >>, each of its commands a program named by a plain word and
+#         no word of the shell itself (writes_the_file, SHELL_OWN). Any other command may give
+#         cat, a reader or bash another meaning, and the spellings of that are more than a
+#         list holds. The list is still asked of the whole command (NOT_READ_BACK, DEFINES).
 #      d. Any other word of the command that holds the name of the file keeps the body read,
 #         as it was: a value, the body of another heredoc.
 #    bash -n reads a file and runs none of it, and the shared reader takes any file bash is
@@ -1846,13 +1846,13 @@ NOT_PLAIN_SED = re.compile(OTHER_MEANING % "sed")
 DEFINES = (".", "source", "eval", "exec", "coproc", "trap", "builtin", "enable", "disable", "autoload", "unhash", "unalias",
            "unfunction", "functions", "alias", "hash", "rehash", "typeset", "declare", "local", "export", "readonly",
            "integer", "float", "set", "setopt", "unsetopt", "emulate", "shopt", "zmodload")
-# The words zsh and bash keep for themselves, but echo: a command that starts with one runs in
-# the session shell and may change what a later word means there. Asked of the commands that
-# write the file before a copy (writes_the_file), which otherwise start a program.
+# The words zsh and bash keep for themselves: a command that starts with one runs in the
+# session shell and may change what a later word means there. Asked of the commands that write
+# the file before a copy (writes_the_file), which otherwise start a program.
 SHELL_OWN = frozenset("""
 - . : [ [[ ]] ! { } alias autoload bg bind bindkey break builtin bye caller cap case cd chdir clone command
 comparguments compcall compctl compdescribe compfiles compgen compgroups complete compopt compquote comptags
-comptry compvalues continue coproc declare dirs disable disown do done echotc echoti elif else emulate enable
+comptry compvalues continue coproc declare dirs disable disown do done echo echotc echoti elif else emulate enable
 end esac eval exec exit export false fc fg fi float for foreach function functions getcap getln getopts hash
 help history if in integer jobs kill let limit local log logout mapfile nocorrect noglob popd print printf
 private pushd pushln pwd r read readarray readonly rehash repeat return sched select set setcap setopt shift
@@ -1885,11 +1885,11 @@ def defines_nothing(cmd, parts):
             return False
     return True
 
-def sets_nothing_up(cmd, p, names=True):
-    """Whether the command p is a cd to one folder written out or, with names, gives one value
-    written out to a name of one letter, and is joined to what follows by && or ; or a line
-    break. Such a command gives no later word another meaning: no name the shell or a program
-    it starts reads is one letter long."""
+def sets_nothing_up(cmd, p, moves):
+    """Whether the command p is, with moves, a cd to one folder written out or, without, one
+    value written out given to a name of one letter, and is joined to what follows by && or ;
+    or a line break. Such a command gives no later word another meaning: no name the shell or
+    a program it starts reads is one letter long."""
     if p["scope"] != (0,) or p["inner"] or p["openers"] or p["how"] not in ("&&", ";", "\n"):
         return False
     text = cmd[p["start"]:p["end"]]
@@ -1897,9 +1897,9 @@ def sets_nothing_up(cmd, p, names=True):
     if not words:
         return False
     first = text[words[0][0]:words[0][1]]
-    if len(words) == 2 and first == "cd":
-        return bool(words[1][2]) and not words[1][2].startswith("-")
-    return names and len(words) == 1 and re.match(r"[A-Za-z]=", first) is not None
+    if moves:
+        return len(words) == 2 and first == "cd" and bool(words[1][2]) and not words[1][2].startswith("-")
+    return len(words) == 1 and re.match(r"[A-Za-z]=", first) is not None
 
 def file_script_strings_as_text(cmd):
     """cmd with the inside of each longer string of a Python file blanked, line breaks kept, where
@@ -2122,7 +2122,7 @@ def read_back(cmd):
                     continue
                 if k > at:
                     kind = only_reads(cmd, parts, k, spelled, names)
-                elif sets_nothing_up(cmd, p):
+                elif sets_nothing_up(cmd, p, False):
                     kind = "sets"
                 else:
                     kind = writes_the_file(cmd, parts, k, names)
@@ -2304,7 +2304,7 @@ def sed_expressions_as_text(cmd):
                 continue
             # Before it, only a cd and another sed -i of this kind: any other command may give
             # sed another meaning, in a spelling no list of them would hold.
-            if not all(q["start"] >= p["start"] or q in of_this_kind or sets_nothing_up(cmd, q, False) for q in parts):
+            if not all(q["start"] >= p["start"] or q in of_this_kind or sets_nothing_up(cmd, q, True) for q in parts):
                 continue
             # Nor a sed that anything is piped into: only one that stands alone in its pipeline.
             before = cmd[:p["start"]].rstrip()

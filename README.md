@@ -1389,10 +1389,10 @@ be read the command is read as it always was. Its rows:
   joined to the name (`n.sh$X`), a count under a value (`tail -n $K`) and the file under another
   value keep the body read. Any other command after the copy keeps it read, whatever its words:
   the shell keeps the last word of a reader, which is the file (`tail FILE; $_`), and a pattern
-  names the file without holding its name. Every command written before the copy is a `cd` to one
-  folder written out, one value written out given to a name of one letter (`N=/some/folder`), or
-  a pipeline the shell waits for whose output goes into the file, each of its commands a program
-  named by a plain word and, `echo` aside, no word the shell keeps for itself (`read`, `printf`).
+  names the file without holding its name. Every command written before the copy is one value
+  written out given to a name of one letter (`N=/some/folder`), or a pipeline the shell waits
+  for whose output goes into the file, each of its commands a program named by a plain word and
+  no word the shell keeps for itself (`read`, `printf`, `echo`).
   Anything else before the copy may give cat, a reader or bash another meaning. A command with a
   group, a loop or a test in it is not narrowed at all. `bash -n` reads a file and runs none of
   it, so a `bash -n` of such a file is no longer read as a script being run.
