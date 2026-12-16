@@ -507,7 +507,9 @@ placed() {  # $1 = command, $2 = session cwd, $3 = the directory it runs in, $4 
 }
 # A script written by a heredoc and run, whose functions push in throwaway repositories named by
 # the function's own arguments.
-builder_shape="$(cat <<OUTER
+# Read outside a command substitution: bash 3.2 cannot parse a heredoc inside one once its body
+# holds an unpaired quote.
+IFS= read -r -d '' builder_shape <<OUTER || true
 mkdir -p $root/scratch && cat > $root/scratch/probe.sh <<'EOF'
 #!/usr/bin/env bash
 set -u
@@ -524,7 +526,7 @@ rm -rf "\$W"
 EOF
 bash $root/scratch/probe.sh 2>&1 | tail -30
 OUTER
-)"
+builder_shape="${builder_shape%$'\n'}"
 unread_push "$builder_shape" "$gitrepo" "the builder's command: a script written and run whose functions push in throwaway repositories"
 unread_push 'd="$(mktemp -d)"; git -C "$d/A" push -q origin main; git -C "$d/A" push -q origin main' "$gitrepo" \
   "two pushes by git -C to a folder in a variable"

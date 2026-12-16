@@ -682,6 +682,12 @@ fi
 quiz_hold() {
   local dir merges rec m slug
   dir="$(held_dir)"
+  # A merge with no directory ran behind a cd that could not be read and names no repository
+  # (mt_merge_each, claude-config#5151), so a release has nowhere to ask GitHub about it, and
+  # `cd ""` below would stay put and record the session's repository as its own. Not held.
+  while IFS= read -r m <&3; do
+    [ -z "$m" ] || [ -n "${m%%$'\t'*}" ] || return 1
+  done 3<<< "$quizzed_lines"
   mkdir -p "$dir" 2>/dev/null || return 1
   # Each merge's repository is resolved NOW, while its folder certainly exists: a worktree is often
   # removed straight after its merge, and the release must still be able to ask about it.
@@ -823,8 +829,16 @@ elif [ "$merge_count" -gt 1 ]; then
   while IFS= read -r m <&3; do
     [ -n "$m" ] || continue
     m_flag="$(printf '%s' "$m" | cut -f2)"
-    m_repo="${m_flag:-$(cd "${m%%$'\t'*}" 2>/dev/null && mt_remote_slug)}"
-    merged_list="${merged_list:+$merged_list, }$(mt_pr_label "${m##*$'\t'}") in ${m_repo:-${m%%$'\t'*}}"
+    m_dir="${m%%$'\t'*}"
+    if [ -n "$m_flag" ]; then m_repo="$m_flag"
+    elif [ -z "$m_dir" ]; then
+      # No directory is a merge behind a cd that could not be read (claude-config#5151): `cd ""`
+      # stays put, which would name the session's repository as this merge's.
+      m_repo="a folder that could not be read before the command ran"
+    else
+      m_repo="$(cd "$m_dir" 2>/dev/null && mt_remote_slug)"
+    fi
+    merged_list="${merged_list:+$merged_list, }$(mt_pr_label "${m##*$'\t'}") in ${m_repo:-$m_dir}"
   done 3<<< "$quizzed_lines"
   notice="$notice
 

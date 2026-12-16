@@ -40,7 +40,9 @@ case "$merge_gates" in *block-red-merge.sh*) pass ;; *) fail "control: the hooks
 # A script written by a heredoc and run, whose functions push in throwaway repositories named by
 # their own arguments. Every push of it stands in a folder nothing can read, and the command
 # merges no pull request (claude-config#5151).
-BUILDER_SHAPE="$(cat <<OUTER
+# Read outside a command substitution: bash 3.2 cannot parse a heredoc inside one once its body
+# holds an unpaired quote.
+IFS= read -r -d '' BUILDER_SHAPE <<OUTER || true
 mkdir -p $WORK/scratch && cat > $WORK/scratch/probe.sh <<'EOF'
 #!/usr/bin/env bash
 W="\$(mktemp -d $WORK/scratch/probe.XXXXXX)"
@@ -53,7 +55,7 @@ git -C "\$d/A" reset -q --hard HEAD~1; git -C "\$d/A" push -q -f origin main
 EOF
 bash $WORK/scratch/probe.sh 2>&1 | tail -30
 OUTER
-)"
+BUILDER_SHAPE="${BUILDER_SHAPE%$'\n'}"
 UNREAD_CD='behind a cd that cannot be read before the command runs'
 UNREAD_PUSH='pushes with its repository named by a cd or a git -C that cannot be read before the command runs'
 # The changelog gate refuses every merge before it reads the command when this Mac's dev update
