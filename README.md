@@ -1376,6 +1376,59 @@ be read the command is read as it always was. Its rows:
   from a loop or a search of the folders keeps the old reading, and so does a script run inside
   a payload folder. And the string is a longer string: with the space
   and one pair of quotes around it set aside it still holds a space, a line break or a quote.
+- The inside of a longer string of a Python file that `cat` writes and `python3` then runs
+  (#5149). Every term of the row above is asked of the file's text, and these besides. The call
+  is those two commands and nothing else, after any number of `cd` commands: `cat > FILE` from a
+  heredoc whose end marker is quoted (`cat` by its bare name or `/bin/cat`, with no option), then `python3 FILE` as the next and last command. FILE is one plain word ending in
+  `.py`, written the same both times, and python3 is given nothing else. Every word of the two
+  commands is written out, as below, so the file is never one whose folder is spelled in pieces
+  (`'pay'load`), which the gate does not find by the word payload. The places the file
+  makes in one expression are judged as an inline script's are (#5169, below), so a place the
+  file joins from words is refused as it was. A file that holds `chdir` or `chroot` keeps its
+  strings read: it opens its names in the folder it moves to or makes its root.
+- A heredoc body `cat` copies by its full path, or into a file the command afterwards only
+  reads (#5149). `/bin/cat` is cat, where a Mac keeps it, and no other path is. Every word of
+  the copy is written out: plain characters, bare or inside one pair of quotes, with a tilde
+  only bare and in front as the home folder. No reading judges a file with a value put in, and
+  a file is found by the word payload in it, so a file under a value (`"$N/a.sh"`, `~N/a.sh`), one
+  whose folder is spelled in pieces (`pay""load`) and one the shell works out (`=name`) keep
+  the body read. Every heredoc of the command has a quoted end marker (`<<'EOF'`): the shell
+  works out a body under a bare marker as cat copies it, and a flag of zsh runs a substitution
+  written there with an escaped dollar sign (`${(e)${:-\$(touch FILE)}}`). Every command
+  written after the copy is `tail`, `head`, `cut`, `grep`, `cat` or `wc` under its bare name, or
+  `bash -n FILE` and nothing more, with no redirection and no substitution, and every member of
+  its pipeline is such a command. Where it names the file, the file is spelled as the copy
+  spells it, quotes included, and no other word of that pipeline holds a dollar sign: a value
+  joined to the name (`n.sh$X`), a count under a value (`tail -n $K`) and the file under another
+  value keep the body read. Any other command after the copy keeps it read, whatever its words:
+  the shell keeps the last word of a reader, which is the file (`tail FILE; $_`), and a pattern
+  names the file without holding its name. No word of a reader holds both a dollar sign and a
+  square bracket: zsh works a subscript on a value out as arithmetic (`$PWD[x]`), where a
+  substitution kept in another value runs. No command is written before the copy, a value
+  given to a name (`N=/some/folder`) included. A command there may give cat, a reader or bash
+  another meaning, and a program that writes the file first (`awk ... > FILE`) is not read: it
+  may leave something running, or write a payload file by an option of its own. A command with a
+  group, a loop or a test in it is not narrowed at all. `bash -n` reads a file and runs none of
+  it, so a `bash -n` of such a file is no longer read as a script being run.
+- The expression of `sed -i ''` (#5149): `sed -i '' EXPRESSION FILE...`, or `-e` before each
+  expression, with `-E`, `-n` or `-r` as words of their own. The expression is one word in
+  single quotes from end to end, on one line, holding `s` commands and nothing else (the flags
+  `g`, `p`, `i`, `I` and a count, no bracket in the pattern, joined by `;`). A `w` command or
+  flag writes a file and the `e` of GNU sed runs one, so an expression holding either is never
+  text. Every other word of that sed is one the shell hands over as written: beside an
+  expression the shell fills in (a value or a substitution in double quotes, an unquoted
+  pattern), no expression of the command is text, since which word is a file can then no longer
+  be told. The delimiter of each `s` command is one plain ASCII character. sed is named bare,
+  runs at the top of the command, is piped nowhere and has nothing piped into it, and before it
+  stands nothing but a `cd` to one folder written out and another `sed -i ''` of this kind: any
+  other command there may give sed another meaning. After it stands nothing but another such
+  sed and a pipeline of the readers above (`grep`, `head`, `cat`), whose words may hold a bar in
+  quotes: a write the gate does not read when it stands alone (`sort -o`, a sed `w` command)
+  was refused beside the expression, and is not let through because of this row. Every file word
+  is judged as before and is written out, as is the folder of a `cd`, and the expression is still judged as the name of a file in every folder
+  the command may run in: a sed that takes no word after `-i` reads `''` as its script and the
+  expression as a file to edit. What the row stops reading is only what the shell never fills
+  in, a dollar sign or a pattern inside single quotes.
 
 So a string that is, whole, one word is never text: `p = "$RA/payload/x"` and
 `open('payload/LESSONS.md', 'w')` are refused as before, and so is the first word of `open(`,
@@ -1387,10 +1440,15 @@ Whether a script writes at all is still asked of its whole text, strings include
 lists, and no proof: a script written to get round them can run a command, as one written to get
 round the reading of paths still can (a path built letter by letter). A node, perl, ruby or php
 script, a script the shell expands (an unquoted end marker, `-c` in double quotes), a Python file
-written and then run, and a heredoc a shell runs are all read as before.
+written and then run in any shape but the one its row takes, and a heredoc a shell runs are all
+read as before. So are a sed expression in double quotes or put together from pieces, `sed -i`
+with no empty word after it, an expression with an address or a bracket, and a copied file that
+anything but those six readers names.
 `hooks/test-payload-write-gate-text-table.sh` holds each case let through beside a twin that
 stays refused, on stand in files, and asks the table of the gate as it runs: with a row taken
 out, that row's text is read again by every reading.
+`hooks/test-payload-write-gate-text-forms.sh` does the same for the three rows of #5149, and
+also runs a draft of each row that asks less, to show that the twin it guards then gets through.
 
 How an inline Python script opens a file to write, and where, is read from what Python says the
 script holds (#5169, #5150). Two readings missed writes into a checkout, each measured on stand in
@@ -1465,7 +1523,8 @@ in the gate and not measurements. A script with more is refused as one the gate 
 reading, where it holds the word payload at all or runs inside a payload folder. The reading
 takes one step for each piece of the script, so its cost grows with the script's size.
 Not read, so read as before: a command the shared reader cannot say the folders of, a script
-piped into python (`cat <<EOF | python3`), a Python file written and then run, a path built some
+piped into python (`cat <<EOF | python3`), a Python file written and then run in any shape but
+the one the file row of the table takes (#5149), a path built some
 other way (a loop over letters, `chr`), a piece joined to the word payload with no slash
 (`f"payload{sub}/x.sh"`), a piece after the payload words that is a full path elsewhere, a place
 with a piece only the run knows that a script hands to a writer outside those five modules
@@ -4715,7 +4774,8 @@ The reader gets those words with their quotes already off, so there the word rea
 command's name is read as bare braces whether or not it was quoted. Once that
 word is in braces, every word in braces behind it is read as bare too, since what the name
 makes can be a runner (`find . -exec {env,-i} {git,push} --force origin main \;`). Behind a
-name typed plain, a word in braces stays the argument it is. So every gate that walks the
+name typed plain, a word in braces stays the argument it is in those words, and is read from
+the line itself where it was typed bare (below). So every gate that walks the
 shared records judges `gh pr merge 7`: the merge gates, the force push and amend gate, the no
 verify gate (`{git,commit} --no-verify -m x`) and the database ask
 (`{psql,-q} "$DATABASE_URL" -c "update ..."`). Only one pair of braces holding two or more
@@ -4729,14 +4789,251 @@ variable or an `=` among them, and braces that make a `cd`) is a record marked w
 `{g..g}{h..h} pr merge 7` runs gh in a command that holds none of git, gh or rtk. That refusal
 takes the gate's own one command override, `SKIP_WRAPPED_CHECK=1`. A command holding a brace a
 shell may expand starts the shared reader in that gate, where one naming no wrapper left before
-anything loaded. Not read, and not marked: braces among a command's arguments
-(`gh {pr,merge} 7`); braces standing where a runner takes an option's value or an operand of its
-own, which bash can still turn into the program (`nice -n {5,gh} pr merge 7`,
-`env -u {X,gh} pr merge 7`, `timeout {5,gh} pr merge 7`, `{nice,-n} {5,gh} pr merge 7`, and
-braces that make find's own `-exec`, `find . {-exec,gh} pr merge 7 \;`; claude-config#5178);
-what a pipe feeds a shell whose own name the braces make (`echo ... | {command,bash}`, read
-without the pipe); and the gates that walk a command's words themselves in place of the shared
-records. The program behind more than eight runners is not read, with braces or without.
+anything loaded.
+
+Brace expansion in every other word of a command is read the same way (claude-config#5178),
+since bash and zsh expand each word of a command and not only its name: `git push
+{--force,origin} main` is a force push, `gh {pr,merge} 7` a merge, and `nice -n {5,gh} pr merge
+7` runs gh, whose name stands where the reading takes a runner's option value (so do `env -u
+{X,gh} pr merge 7`, `{nice,-n} {5,gh} pr merge 7` and `find . {-exec,gh} pr merge 7 \;`). Behind
+a name typed plain, every pair among the command's words, and among the words behind the first
+runner in front of it, is written out in one text (`braced_command` in `lib/shell-words.py`),
+and that text is read as a command line of its own right after the command as typed, so a
+command holding many pairs adds one command. A name in braces is still written out first and
+alone, and the command it makes is read again. In these words a pair may also stand beside, or
+hold, an `=`, a `~`, a `*` or a `?` (`BRACE_WORD`), which each shell reads only once the braces
+are written out, and one of its words may be empty where the word holds more than the braces
+(`notes.txt{,.bak}`). test-gh-reader.sh holds the words made of each form to the ones a real
+bash 3.2 and zsh 5.9 make. Left as typed, with nothing marked, are the places where no shell
+turns braces into words of the command: a quoted word, a setting typed in front of the command
+and whatever else stands in front of its first runner, the target of a redirection (bash
+refuses the command and zsh writes each file), a `[[ ]]` test, the word of a `case`, the list
+in the head of a `for` or `select` loop, and the `{}` that find and xargs fill in, with a comma
+beside it or without (`sh -c 'echo {},{}'`).
+
+Every other form in a word (a sequence, braces inside braces, a second pair in the one word, an
+empty word alone, and a quote, a backslash, a variable or a substitution anywhere in the word)
+cannot be written out, and it is marked only where what it makes can change what a gate judges
+(`_braces_judged`):
+
+- where the command is gh, git or rtk's own (by `program_field`, the one reading of which
+  program a command runs), whose words the gates read (`git push --forc{e..e} origin main`,
+  `xargs git push --forc{e..e}`, `gh pr merge 7{0..1}`);
+- where the command runs what its own words make: a shell, `eval`, a sourced file, find, watch,
+  script, parallel, or a runner left standing as the command's name, as `env -S` is
+  (`HANDS_ON`, made of the reader's own lists). There the braces can make the option that hands
+  a command on, or the program handed, with no word of the line naming either: `find .
+  -exe{c..c} "$E"git push --force origin main \;`, `env -Sgit push --forc{e..e} origin main`,
+  `sh -{c..c} "$X"`. So `find . -maxdepth 0 -exec echo {1..3} \;`
+  and `watch -{n..n} 1 'ls -la'` are refused too;
+- where the braces stand in front of the program's name, among a runner's own words, and can
+  become the program (`nice -n {1..5} ls` runs a program named 2);
+- on a typed `cd`, which moves the commands after it.
+
+A word whose end cannot be told (`$[$(echo 1)]`) ends the reading of the words, so braces
+anywhere from that word on are braces not written out, marked by the same rule: `git push
+$[$(echo 0)] --forc{e..e} origin main` is refused and `ls $[$(echo 1)] src/{a,b}` is not. Where
+such a word stands in front of the name (a setting, as in `A=$[$(echo 1)] git push
+{--force,origin} main`, or the target of a redirection typed first), the words are read from the
+name on, where the reading of the command found it: the pair is written out and the push is
+judged, and braces between that word and the name mark the command. A command of settings alone
+has no name and runs no program, so braces behind such a word in it mark nothing (an array
+setting whose comment holds an apostrophe, with `"src/{a,b}.ts"` among its strings). A heredoc inside a
+substitution is read past first, so a commit message handed as `"$(cat <<'EOF' ... EOF)"` with
+an apostrophe and braces in it is one quoted word, and a pair typed behind it is written out
+like any other.
+
+Among git's words one such form is left as typed: a word that begins with plain text no option
+begins with (a letter, a digit, `_`, `.` or `/`, then plain characters up to the first brace:
+`BRACE_HEAD`), behind a subcommand that only reads (`GIT_READS`: diff, log, ls-files, show,
+status) typed in front of every brace, with no `--output` among the words. Every word either
+shell makes of such braces begins with that text (test-gh-reader.sh runs 1,671 words under
+both), so none is an option and what they name is only read: `git show HEAD~{0..2}`, `git diff
+main -- src/{a,b}/{x,y}.ts`. The words of rtk's own reading are judged by the same plain start
+(`rtk ls src/{a,b}/{1..3}`). Still refused: `git add packages/{web,api}/src/*.{ts,tsx}`
+(`check-add-scope.sh` judges the paths an add names, and `src/{.,x}{.,y}` makes `src/..`), `git
+show {a..c}` and `rtk echo {1..3}` (nothing plain in front of the braces), `git log
+--pretty=format:{1..3}` (the word begins as an option does), and every such word of a gh
+command, a commit or a push.
+
+A comma or two dots between two pairs make no expansion in either shell (bash ends a pair at
+the first `}` behind a comma at the pair's own depth), so `git diff HEAD@{1}..HEAD@{0}`, `git
+log @{u}..@{push}` and `gh api repos/{owner}/{repo}/compare/main...{branch}` hold no such form
+(`_pair_may_expand`; test-gh-reader.sh runs every word of up to six characters over `{`, `}`,
+`,`, `.` and a letter that it lets through under both shells). Nor do two dots between ends no
+sequence has: the ends of a sequence are whole numbers or one character each in both shells,
+so braces holding two dots, no other dot and no comma are no sequence where one end is two or
+more ASCII characters with no digit, `$`, backquote or brace among them (`_no_sequence`), and
+`git log --pretty=format:{%h..%s}` is read as typed. Of 71,856 words shaped like a sequence,
+with ends of one to three characters over `a`, `%`, `1`, `-`, `.` and `Z`, the test lets 19,104
+through and bash 3.2 and zsh 5.9 expand none of them (measured on 2026-12-15). Braces with a
+third dot are never let through this way: zsh expands `{...a}`.
+
+Such a command is a record marked `brace` with a reason of its own (`WHY_BRACE_WORD`, the
+ledger's `brace-word`), and `check-wrapped-commands.sh` refuses it, since `git push --forc{e..e}
+origin main` holds no `--force`; `SKIP_WRAPPED_CHECK=1` is the way through. Behind any other
+program the word is that program's argument and nothing else, so `echo {1..3}`, `mkdir -p
+src/{a,b}/{1..3}` and `ls "$dir"/{a,b}` are left as typed and allowed, as #5128 left them, and a
+simple pair beside such a word is still written out. So are a mention (`rg 'git push'
+src/{a,b}/*.{ts,tsx}`) and a git handed to a program the reader reads no command out of (`flock
+x.lock git push --forc{e..e} origin main`), which no gate reads typed plain either. The
+database gate reads psql's words itself and asks for `psql -{c..c} "update ..."` with no mark
+from the reader. Over seven days of this Mac's Bash commands (62,867 calls, 53,991 distinct,
+4,361 of them holding a `{`) the change newly refuses none, where marking such a word behind
+every program refuses 6, one of them a real listing behind a quoted variable (measured on
+2026-12-15).
+
+A gate that leaves on a text screen of its own before the reader starts is no judge of a pair
+that splits the word the screen looks for, so the screens of the two agent gates, of the merge
+gates and of fifteen more gates send a command holding a pair on to the reading, whatever its
+text names. `amend-force-push-gate.sh` refuses `git commit
+-{-amend,-no-edit}`, `git pu{sh,sh} --force origin main` and `env -u {X,gi}t push --force
+origin main`, and `no-verify-gate.sh` refuses `git push --no-verif{y,y} origin main`. Both judge
+agents only and send on any command with a `{`, a comma and a `}`. The others ask
+`bp_holds_pair` in `lib/brace-pair.sh`, the one home of the pair's pattern (a `{`, a comma and a
+`}` with no blank, quote or brace between them) and of that test. The test reads the text
+bytewise, since a hook hands it the raw payload and under a UTF-8 locale bash's `=~` reads
+nothing past a byte that is not UTF-8: `echo <such a byte>; rtk in{it,-g}` is refused like the
+call alone. A hook loads the library by
+one line, which asks whether the function is there once the file has loaded, since a copy cut
+short above its code loads cleanly and defines nothing. Where it is not there, the library gone
+or cut short, the line answers yes for every text with a `{` that no `"` follows. Each gate's
+suite asks its gate a braced call from a copy of the hooks with the library gone and from one
+with it cut short (`lib/hooks-without.sh`), and `hooks/test-brace-pair.sh` fails on a gate that
+loads the library and has no such rows. `lib/hand-rolled-brace-pair.py` (run over the tree by
+that suite) fails on a hook that names the pattern itself, defines a test of its own, loads the
+library by a line that leaves the question out, or asks the library without the line. Run over
+the tree as it stood before the gates loaded the library (eec01b64f), it names 14 lines, the
+test each of thirteen gates defined and the one in `lib/merge-first-words.sh` they asked
+(measured on 2026-12-16). The library sources no file: the Slack drafts gate follows the
+files a script sources three deep, and with the pattern one level further down it refused to run
+three suites (`tests/test-hang-wait-suites-gate.sh`). The gates are
+`pr-review-push-gate.sh`, which left on a payload without the word push, so `git
+{-cx.y=pu,pu}sh origin <branch>` started no review of the branch; `stacked-branch-delete-gate.sh`,
+whose screen looks for a delete's words (`git push origin --del{ete,ete} <base>`, `git push
+origin -{d,d} <base>` and `gh pr merge 7 --squash -{d,s}` each deleted a branch with a pull
+request stacked on it; a payload read for its pair alone is judged only in the commands that
+name a delete once the pair is written out, so `git push <remote> feat/{x,y}` is not refused
+as a delete where the remote cannot be told); `review-before-pr-gate.sh`, whose screen looks for gh as a word (`env
+-u {X,g}h pr create`); through `cs_may_name` in `lib/command-screen.sh`,
+`check-closing-keyword.sh` (`git {-cx.y=comm,comm}it -m "this does not fix #12"`) and
+`require-issue-fields.sh`; `check-gh-watch-interval.sh` (`gh run {-R=o/x,wat}ch 5`);
+`check-gh-view-comments.sh` (`gh pr {-R=o/x,vi}ew 7 --comments`); `check-rtk-init.sh` (`rtk
+in{it,-g}`); `check-zsh-builtins.sh` (`lo{g,g} show`); `check-screenshot-window.sh`
+(`screen{capture,capture} -x f.png`); `temp-worktree-gate.sh` (`git {-cx.y=wor,wor}ktree add
+/tmp/x`, whose reader `lib/temp-worktree.py` left on the same word); `env-print-gate.sh` (an
+agent's `en{v,v}`, which both shells run as `env env`); `no-session-link-in-comments.sh` and
+`check-work-names-publish.sh`, whose screens look for gh as a word (`env -u {X,g}h issue comment
+5`); and `announce-label-ask.sh` (`gh pr edit 7 --add-label=changelog/a{nnounce,}`; a file edit,
+which no shell reads, is not asked). Each suite asks the braced command beside the plain one
+the shells make of it, and each braced row was seen to fail against the gate as it was.
+
+With a library missing, a gate that cannot read a command gives one holding a pair the answer
+it gives an ordinary command that names its word, measured on 2026-12-16 by taking each
+library a gate names away in turn. Three gates refuse a command that names their word when
+they cannot read it, and refuse one holding a pair the same way, saying what it holds:
+`pr-review-push-gate.sh`, `review-before-pr-gate.sh` and `check-rtk-init.sh`.
+`check-work-names-publish.sh` and `announce-label-ask.sh` refuse both too. The other ten pass
+both: `check-gh-watch-interval.sh` and `check-gh-view-comments.sh` pass what they cannot read,
+with a notice only for a command naming their word; `check-closing-keyword.sh`,
+`require-issue-fields.sh` and `no-session-link-in-comments.sh` pass; and
+`stacked-branch-delete-gate.sh`, `temp-worktree-gate.sh`, `check-zsh-builtins.sh`,
+`check-screenshot-window.sh` and `env-print-gate.sh` refuse only a text holding a narrower
+pattern of their own (`worktree add`, a push with `--delete`), which a command holding only a
+pair does not, so a pair that makes that pattern passes them while the library is missing, as
+other spellings of it do.
+
+Two readings follow a command's place in its line (where its output goes, which folder it
+runs in, which file it reads a body from), and the record of a command made keeps none of
+that. They read the line with its pairs written out in place: `braces_written` in
+`lib/shell-words.py` writes each command's pairs out where the command stands, by the reader's
+one expander (`braced_command`), and is asked again until no pair is left. The issue scan
+(`written_out` in `gh_issue_scan.py`, read by `require-issue-fields.sh`,
+`no-session-link-in-comments.sh`, `check-work-names-publish.sh`, `announce-label-ask.sh` and
+`check-filed-issue-session.sh`) reads that line in place of the typed one: `gh {-R=o/x,iss}ue
+create --title T` is denied as `gh -R=o/xue issue create --title T` is, and
+`--label={priority-p2,bug}` is the two labels the shells pass, where the typed reading found one
+label of that whole name. The python halves of the session link, work names and announce gates,
+and of the check that reads a filed issue back, test the words of that line as well. The
+environment listing (`environment_prints` in
+`lib/agent-overrides.py`) reads that line beside the typed one, so an agent's `declare
+{-p,-x}` and `env | grep {-v,x}` are refused and `en{v,v} > file` passes. What is still not read
+is listed under "Not read" below.
+
+The merge gates look for a merge's words in a command's text twice before anything is read, in
+the first filter they share (`mfw_may_merge` in `lib/merge-first-words.sh`) and in the reader's
+own tests (`lib/merge-target.sh`), and `gh pr {mer,--subject=x}ge 7 --squash`, which both shells
+run as `gh pr merge --subject=xge 7 --squash`, merged a red pull request past every one of them
+(claude-config#5243). Both now send on a command holding the pair the reader writes out
+(`bp_holds_pair`: a `{`, a comma and a `}` with no blank, quote or brace between them), in any
+session and whatever program the text names, since braces can make the program's name too. What
+the pair makes is then judged as the plain command is: a merge through gh or its REST endpoint,
+`npm run mer{ge,ge}`, `git {-cx.y=pu,pu}sh origin HEAD:main` and a curl to
+`.../pulls/7/mer{ge,ge}` are refused by each merge gate that refuses the command the shells make
+of it, and by `monitor-action-gate.sh` in a Monitor (`test-gh-merge-gates.sh` asks each gate
+both, and holds each pair of commands to real bash and zsh). In `lib/merge-target.sh` the pair
+is asked about beside each test that left on a command naming no merge or no push
+(`mt__may_build`); `mt__might_merge` stays a test for the words alone, because it also decides
+whether a GraphQL document file is read, and a command holding a pair still has its document
+read. The push route is entered for a pair only where the reader's records hold a push
+(`ps_is_git_push`), so `git {status,-s}` and `git pu{ll,ll} origin main` are not refused as a
+push nothing can read; a push whose subcommand is written with a pair is refused whatever it
+pushes, by the rule that already refused `git {push,-q} origin x`. A command typed with a pair
+and the command the reader makes of it are two records of one merge, so the count of a command's
+merges leaves the typed one out where the merge after it, behind the same cd, is a command that
+stands after the typed one in the typed one's own reading (`ps__fold_built` in
+`lib/push-scope.sh`; a command of one of its substitutions stands before it there, and is
+another command). Counted twice, `git push origin feature:m{ai,xx}n` was
+refused as a command that merges more than one pull request, which it is not; two merges of
+which one holds a pair are still two. The count of the repositories a command pushes in
+(`ps_repo_dirs`) leaves the typed one out the same way, so `git {-C,<folder>} push` is a push in
+that folder alone, as `git -C <folder> push` is, where it was refused as a push in two
+repositories. Of the 484 commands of the
+seven day sample that hold such a pair (366 of them were not read before), `block-red-merge.sh`
+and `pr-review-gate.sh` refuse the same one with the tests changed as without, asked in a
+throwaway repository on 2026-12-15. With no reader installed nothing writes a pair out, and a
+command that names no merge leaves the gates as before.
+
+The questions the push hooks ask of a command, in `lib/push-scope.sh`, left on the same kind of
+test: a text that does not hold the word was no push, commit or add, so `git pu{sh,sh} origin x`,
+`git {-cx.y=comm,comm}it -m x` and `git {-cx.y=a,a}dd -A` were none, and `check-add-scope.sh`
+exited 0 for `git a{dd,dd} -A` where it refuses `git add -A`. Every question of that file that
+looks for a word before it reads now reads on a command holding the pair (`ps__may_build`, which
+asks `bp_holds_pair` and is what `mt__may_build` asks too, so the merge gates and the push
+questions look for one pair), and answers from the command the reader writes out:
+`ps_is_git_push`, `ps_is_git_commit` and `ps_is_git_add` (`ps__runs_git_sub`),
+`ps_is_gh_pr_create`, the three questions about what a command does before its push
+(`ps_unread_commit_route`, `ps_unread_move_or_stage`, `ps_unread_write`), the walk of what a push
+names (`ps__walk_pushes`), and the paths a commit names (`ps_add_scope`). What an add takes
+(`ps_add_takes_all`, `ps_add_scope`) is read by a parser that was handed the reader's commands
+already, behind a cheap pattern that found no add in the braced text, so a command holding the
+pair now goes to the parser. Two questions are a pattern and nothing else (`ps_commit_in_chain`,
+and whether a commit stages with `-a`), and that pattern is now asked of the reader's commands as
+well (`ps__built_text`). `test-push-scope.sh` asks each question of a braced command and of the
+plain one both shells make of it, and holds the two answers equal; `test-check-add-scope.sh` and
+`test-require-tests-before-push.sh` hold the two gates to the same. A command with no such pair
+starts no reader, as before (`test-push-scope.sh` counts the starts). With no python3 nothing
+writes a pair out, so a pair makes no push and no add there, and `ps_add_scope_unreadable` does
+not report a path in braces as an add nothing could read.
+
+Not read: what a pipe feeds a shell whose own name the braces make (`echo ... |
+{command,bash}`, read without the pipe; claude-config#5216); the gates that walk a command's
+words themselves in place of the shared records; braces among the words of a program whose name
+is a variable or an alias, which no gate reads typed plain either (`$X push --force origin
+main`); a word in braces that cannot be written out behind a program other than gh, git and rtk,
+which a gate reading that program's words gets as typed; a git subcommand a pair makes, at a
+push hook that could not load the library, which looks for the word in the payload, and at the
+rule for a wrapper nobody can read beside a named add (`ps__git_names_add`), which looks for
+`git` and `add` typed on one line; a merge or an add whose word is made by a form the reader does
+not write out (`gh pr merg{e..e} 7`, `git ad{d..d} -A`), which `check-wrapped-commands.sh` refuses
+for the mark and neither a merge gate nor `check-add-scope.sh` reads; a listing whose option
+is made by a form the reader does not write out behind a builtin (`declare -{p..p}`, which
+passed every gate asked on 2026-12-15, where `env -{u..u} HOME` and `en{u..v}` are refused for
+the mark); a path under `payload/` that a pair makes, which `payload-write-gate.sh` reads with
+its own parser (read only, not measured);
+and the backslash and quote spellings no text screen sees (claude-config#5179).
+The program behind more than eight runners is not read, with braces or without
+(claude-config#5216).
 
 A cut may add a command and must never take a setting off the one it was typed in front of.
 test-gh-reader.sh holds the class, not only the lines above: for a table of lines (settings,
@@ -4851,7 +5148,8 @@ batch briefs do.
 Every refusal it makes is recorded, overrides included (#1492), one line each in
 `~/.claude/state/wrapped-commands/refusals.tsv`: the time, the Mac, the wrapper (`direct` for a
 script run by its path, `source` for one sourced), a reason category
-(`variable`, `quote`, `input`, `depth`, `eval-cd`, `script-file`, `execdir`, `unended`, or why it
+(`variable`, `quote`, `input`, `depth`, `eval-cd`, `script-file`, `execdir`, `unended`, `brace`,
+`brace-word`, or why it
 could not judge at all) and whether it was refused or overridden. Never the command and never a path.
 Per Mac and never synced, and capped, keeping the newest (5,000 by default, set by `WRAPPED_REFUSAL_LEDGER_MAX`). A record it cannot
 write never changes the decision; the gate says so once in what it prints. Read it on each Mac with:
@@ -8001,7 +8299,41 @@ Refusing a program's name in braces (#5128) starts the reader for any command ho
 shell may expand, whatever it names: `git stash show stash@{0}` went from 0.016 to 0.140 seconds
 and `awk '{print $1}' notes.txt` from 0.014 to 0.178, while `ls -la`, `git status` and a command
 whose only braces are `${HOME}` stayed at 0.014 to 0.020; the median of nine readings each on
-2026-12-14 (load average about 150). Over
+2026-12-14 (load average about 150). Reading the other words in braces (#5178) moved none of
+those past the noise: `ls src/{a,b}` took 0.076 seconds before and 0.079 after, `git push
+{--force,origin} main` 0.076 and 0.078, `git stash show stash@{0}` 0.080 and 0.081, and `echo
+{1..3}` 0.078 and 0.080, the median of nine interleaved readings each on 2026-12-15 (load
+average about 80). The two text screens that send a pair on (#5178) cost a reader start where
+they answered at once: at `amend-force-push-gate.sh`, an agent's `git stash show stash@{0}` and
+`awk '{print $1}' notes.txt` went from 0.007 to 0.043 seconds (the command is read out of the
+payload and holds no comma between braces) and `ls src/{a,b}` from 0.015 to 0.120, and
+`no-verify-gate.sh` did not move past the noise (0.123 and 0.138 for `ls src/{a,b}`). The
+median of nine interleaved readings each on 2026-12-15 (load average about 12). Of the 53,991
+distinct commands of that Mac's seven days, 4,361 hold a brace (an agent's call of one reaches
+the amend gate's second screen) and 2,389 hold a `{`, a comma and a `}` (an agent's reaches its
+reader). The merge gates' two tests for a pair (#5243) cost each of the eight merge gates on
+Bash a reader start, in any session, for a command that holds the pair and none of the words
+the first filter already sent on: `ls src/{a,b}` went from 0.009 to 0.091 seconds at
+`block-red-merge.sh` and from 0.067 to 0.746 summed over the eight, and `mkdir -p a/{b,c}
+d/{e,f}` the same, while `ls -la`, `git stash show stash@{0}` and an awk program stayed at
+0.064 to 0.066 summed and `git push origin feature/{a,b}`, read already, went from 0.817 to
+0.867; the median of nine interleaved readings each on 2026-12-15 (load average about 15). 366
+of the 53,991 commands hold such a pair and none of those words (0.68%). The push hooks pay the
+same start where they ask `ps_is_git_push` of a command that holds the pair and no `push` (446 of
+the 53,991, 0.83%): 0.021 to 0.074 seconds at `push-scope-notice.sh`, and thirteen hooks moved
+so. `check-add-scope.sh`, which hands a command holding the pair to its parser of adds, went
+from 0.041 to 0.098. The other gates whose word test sends a pair on pay it too, fourteen of
+them in any session (`env-print-gate.sh` judges agents only and was not timed): 0.006 to 0.082
+seconds at `stacked-branch-delete-gate.sh`, 0.006 to 0.080 at `check-gh-watch-interval.sh` and
+0.007 to 0.159 at `check-work-names-publish.sh`. Over all 46
+hook files that run before a Bash call (51 entries of `settings.hooks.json`), main's code
+against the branch's, `ls src/{a,b}` went from 0.914 to 3.627 seconds summed (36 hooks moved by
+more than 0.02), and `ls -la` (0.862 and 0.875) and `git stash show stash@{0}` (0.942 and
+0.961) did not move; the median of nine interleaved readings each on 2026-12-16 (load average
+about 19). So a Bash call whose command holds a pair costs about 2.7 seconds more of processor
+time, summed over the hooks, in any session, and a call that holds none costs what it did.
+Each gate starts the reader for itself; one reading shared by every gate of a call is the
+lever this change did not pull. Over
 30 days of this Mac's real commands naming git, gh or rtk (30,078), the fast path answered 24,204
 before the reader loaded where main answered 26,842; 2,638 now reach the reader through it, 863 of
 them refused

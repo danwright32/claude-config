@@ -197,6 +197,28 @@ check "a title naming one, with the repository read from the checkout: $out" ref
 check "and the visibility was asked about the checkout's repository" has "$(cat "$CALLS")" "repo view --json"
 run 'gh issue comment 5 --repo danwright-test/public-notes --body "the acme-corp board"'
 check "a comment naming a listed owner: $out" refused
+# A pair of braces both shells expand makes the word gh in a command that holds it nowhere
+# (claude-config#5178): they run the first of these as env -u Xh gh issue comment 5.
+run 'env -u {X,g}h issue comment 5 --repo danwright-test/public-notes --body "the acme-corp board"'
+check "#5178 gh made by a pair of braces: $out" refused
+run 'env -u Xh gh issue comment 5 --repo danwright-test/public-notes --body "the acme-corp board"'
+check "#5178 control: the command that pair makes, typed plain: $out" refused
+run 'ls notes/{a,b}'
+check "#5178 control: a pair among another command's words: $out" passed
+# The same calls where lib/brace-pair.sh is gone, and where it was cut short above its code and
+# so defines nothing: the load line's stand in answers, and the gate decides as it does with the
+# library. A copy that could not be made is removed, so its rows fail.
+. "$HERE/lib/hooks-without.sh"
+KEPT_GATE="$GATE"
+for bp_how in gone cut; do
+  hooks_without "$WORK/bp-$bp_how" brace-pair.sh "$bp_how" || rm -rf "$WORK/bp-$bp_how"
+  GATE="$WORK/bp-$bp_how/check-work-names-publish.sh"
+  run 'env -u {X,g}h issue comment 5 --repo danwright-test/public-notes --body "the acme-corp board"'
+  check "#5178 gh made by a pair of braces, with lib/brace-pair.sh $bp_how: $out" refused
+  run 'ls notes/{a,b}'
+  check "#5178 control: a pair among another command's words, with lib/brace-pair.sh $bp_how: $out" passed
+done
+GATE="$KEPT_GATE"
 run 'gh pr comment 5 --repo danwright-test/public-notes -b "see acme-widgets#12"'
 check "a pull request comment, written name#N: $out" refused
 run 'gh pr edit 5 --repo danwright-test/public-notes --body "zephyr"'

@@ -490,11 +490,12 @@ MTEOF
 # enablePullRequestAutoMerge says "Merge", and the merge queue's enqueuePullRequest says neither. The
 # gates filter a payload before they load this library with mfw_may_merge in
 # lib/merge-first-words.sh, which tests the same three words first and then sends on the payloads
-# that name no merge and may still hold one (a push, graphql, a merge endpoint in another
-# spelling, a gh api call that can write, a run of a script file). The REST merge endpoint says
-# "merge" only as gh's own form writes it: in other capitals, with an escape, filled in for a
-# placeholder or cut by a quote it says none of the three, and mt__gh_read_on below is what reads
-# such a command on.
+# that name no merge and may still hold one (a push, graphql, a pair of braces, a merge endpoint
+# in another spelling, a gh api call that can write, a run of a script file). The REST merge
+# endpoint says "merge" only as gh's own form writes it: in other capitals, with an escape, filled
+# in for a placeholder or cut by a quote it says none of the three, and mt__gh_read_on below is
+# what reads such a command on. A command whose merge a pair of braces makes says none of them
+# either, and mt__may_build below is what reads that one on.
 mt__might_merge() {  # $1 = command or payload
   case "$1" in *merge*|*Merge*|*enqueuePullRequest*) return 0 ;; esac
   return 1
@@ -571,12 +572,28 @@ mt__gh_may_write() {  # $1 = command
   mfw_api_may_write "$1"
 }
 
+# A pair of braces the shells expand can make a merge's words, or the word push, in a command
+# whose text holds neither (`gh pr mer{ge,ge} 7`, `git {-cx.y=pu,pu}sh origin main`,
+# claude-config#5243). The shared reader writes such a pair out, so the questions that leave on a
+# command naming no merge or no push (the reading through gh, a merge tool, a variable or curl,
+# and a push) read on one that holds a pair, and what the pair makes is judged as the plain
+# command is. mt__might_merge is left a test for the words alone: what it decides besides
+# reading on (whether a document file is read, which script is refused unread) is about a
+# command that names a merge. Which text holds such a pair is ps__may_build's to say
+# (lib/push-scope.sh), the test the questions about a git subcommand ask too. Where no reader is
+# installed nothing writes a pair out, so nothing is read on for one.
+mt__may_build() {  # $1 = command
+  ps__may_build "$1" || return 1
+  ! mt_reader_missing
+}
+
 # Whether a command as written is read for a merge through gh: it holds a merge's words, may send
-# GraphQL a document from a file, may ask for a merge endpoint in another spelling, or may be a
-# gh api call that can write. Every question about the command as written starts here, so they
-# read the same commands.
+# GraphQL a document from a file, may ask for a merge endpoint in another spelling, may be a
+# gh api call that can write, or holds a pair of braces that can make a merge's words. Every
+# question about the command as written starts here, so they read the same commands.
 mt__gh_read_on() {  # $1 = command
-  mt__might_merge "$1" || mt__gh_may_send_document "$1" || mt__gh_may_name_endpoint "$1" || mt__gh_may_write "$1"
+  mt__might_merge "$1" || mt__gh_may_send_document "$1" || mt__gh_may_name_endpoint "$1" || mt__gh_may_write "$1" \
+    || mt__may_build "$1"
 }
 
 # Keeps the session's directory a caller handed, and the hook payload where it handed one. What a
@@ -685,7 +702,7 @@ mt_runs_merge() {  # $1 = command, $2 = the session's directory, or nothing, $3 
   mt__session_dir "$@"
   if mt__gh_read_on "$1"; then ps__read "$1" || :; fi
   mt_is_pr_merge "$1" && return 0
-  mt__might_merge "$1" || return 1
+  mt__might_merge "$1" || mt__may_build "$1" || return 1
   mt__runs_wrapper "$1"
 }
 
@@ -1420,7 +1437,7 @@ mt__unread_route() {  # $1 = command
 }
 
 mt__unread_route_find() {  # $1 = command
-  mt__might_merge "$1" || mt__may_send_document "$1" || return 1
+  mt__might_merge "$1" || mt__may_send_document "$1" || mt__may_build "$1" || return 1
   mt__unread_route_walk "$1"
 }
 
@@ -3481,13 +3498,17 @@ MTEOF
 # or a subcommand that is still a variable taken for git and for push. The filled readings are the
 # strict ones (MT__PUSH_STRICT): a refspec that still holds a variable or a substitution there is
 # one nothing can fill in, and is refused where it may name the default branch.
+# A command whose text holds no push runs one only where a pair of braces makes the word, and
+# then the reader's records hold the push written out, which is what ps_is_git_push answers
+# from. Asked before the route is walked, so a git subcommand in braces that makes no push
+# (`git {status,-s}`) is not refused as a push nothing can read.
 MT__PUSH_STRICT=0; MT__PUSH_EXACT=0; MT__PUSH_CAND=""
 # 1 while a script file's commands are read (mt__script_pushes), 0 for the command itself.
 MT__PUSH_SCRIPT=0
 mt__push_route() {  # $1 = command
   local rc i end seg cut next all
   [ -n "$MT_SESSION_DIR" ] || return 1
-  case "$1" in *push*) ;; *) return 1 ;; esac
+  case "$1" in *push*) ;; *) ps_is_git_push "$1" || return 1 ;; esac
   # Held by name from here, never as an argument, which bash 3.2 copies for every function called:
   # one is called below for each command of a long script.
   all="$1"; set --
@@ -3910,6 +3931,9 @@ MTEOF
 #
 # With $3 set to "where", each line carries a fourth field, the directory that merge runs in, for a
 # caller that acts on each merge where it ran (mt_merge_each, claude-config#1082).
+#
+# A command typed with a pair of braces and the command the shells make of it are one merge, listed
+# twice, and it is counted once, as the command made (ps__fold_built in lib/push-scope.sh).
 mt_merge_targets() {  # $1 = command, $2 = session cwd, $3 = "where" to add a fourth field
   local cmd="$1" d="${2:-}" recs rec rc where flag pr top key slug seen=$'\n'
   local -a hits=()
@@ -3921,6 +3945,8 @@ mt_merge_targets() {  # $1 = command, $2 = session cwd, $3 = "where" to add a fo
   [ "$rc" -eq 2 ] && return 2
   [ "$rc" -eq 0 ] || return 1
   while IFS= read -r -d $'\x1e' rec; do hits[${#hits[@]}]="$rec"; done <<< "$recs"
+  [ "${#hits[@]}" -gt 1 ] || return 1
+  ps__fold_built
   [ "${#hits[@]}" -gt 1 ] || return 1
   for rec in "${hits[@]}"; do
     where="$(mt__merge_dir "${rec%%$'\x1f'*}" "$d")"

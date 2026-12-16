@@ -148,6 +148,24 @@ run "#1188 behind env with a setting"          $BLOCK 'env GH_TOKEN=x gh -R o/x 
 run "#1188 behind sudo"                        $BLOCK 'sudo gh pr -R o/x edit 12 --body "does not resolve #5"'
 run "#1188 a commit with git -C in front"      $BLOCK 'git -C /tmp commit -m "this does not fix #12"'
 run "#1188 a commit behind env"                $BLOCK 'env A=1 git commit -m "this does not fix #12"'
+# A pair of braces makes the word commit, or the group word, in a command whose letters spell
+# neither (claude-config#5178): both shells run the first as git -cx.y=commit commit.
+run "#5178 a commit whose word a pair of braces makes is read" $BLOCK 'git {-cx.y=comm,comm}it -m "this does not fix #12"'
+run "#5178 control: the plain commit the shells make of it"    $BLOCK 'git -cx.y=commit commit -m "this does not fix #12"'
+run "#5178 control: a clean commit a pair makes passes"        $ALLOW 'git {-cx.y=comm,comm}it -m "tidy the notes"'
+run "#5178 control: braces that make no commit pass"           $ALLOW 'ls src/{a,b}'
+# The same calls where lib/brace-pair.sh is gone, and where it was cut short above its code and
+# so defines nothing: the load line's stand in answers, and the gate decides as it does with the
+# library. A copy that could not be made is removed, so its rows fail.
+. "$DIR/lib/hooks-without.sh"
+KEPT_HOOK="$HOOK"
+for bp_how in gone cut; do
+  hooks_without "$WORK/bp-$bp_how" brace-pair.sh "$bp_how" || rm -rf "$WORK/bp-$bp_how"
+  HOOK="$WORK/bp-$bp_how/check-closing-keyword.sh"
+  run "#5178 a commit whose word a pair of braces makes is read, with lib/brace-pair.sh $bp_how" $BLOCK 'git {-cx.y=comm,comm}it -m "this does not fix #12"'
+  run "#5178 control: braces that make no commit pass, with lib/brace-pair.sh $bp_how" $ALLOW 'ls src/{a,b}'
+done
+HOOK="$KEPT_HOOK"
 # --- run by another program it is the same creation, edit or commit (#1478) ---
 run "#1478 a pr create in bash -c"             $BLOCK "bash -c 'gh pr create --title x --body \"It does not close #897.\"'"
 run "#1478 a pr edit in sh -c after a cd"      $BLOCK "sh -c 'cd /tmp && gh pr edit 12 --body \"does not resolve #5\"'"

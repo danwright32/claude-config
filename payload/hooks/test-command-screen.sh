@@ -44,6 +44,12 @@ may "uptime; date is a no" no 'uptime; date' "$PR" "$COMMIT"
 may "a quoted sed range is a no" no "sed -n '40,57p' /tmp/notes.txt" "$PR" "$COMMIT"
 may "a grep with a quoted word is a no" no 'grep -n "timeout" /tmp/x.json | head -20' "$PR" "$COMMIT"
 may "a line break that parts no word is a no" no $'ls\nwc -l /tmp/x' "$PR" "$COMMIT"
+# A pair of braces both shells expand can make the word in a text that holds none of it
+# (claude-config#5178): bash and zsh run the first of these as git -cx.y=commit commit -m x.
+may "#5178 a pair of braces that makes the word is a yes" yes 'git {-cx.y=comm,comm}it -m x' "$PR" "$COMMIT"
+may "#5178 a pair that makes the group word is a yes" yes 'env -u {X,g}h {-R=o/x,p}r create' "$PR"
+may "#5178 control: braces with no comma between them are a no" no 'git stash show stash@{0}' "$PR" "$COMMIT"
+may "#5178 control: an awk program in quotes is a no" no "awk '{n++} END {x = n}' /tmp/x" "$PR" "$COMMIT"
 
 # No program to remove quotes with is a yes: without tr nothing here can read the command (L42).
 got=no

@@ -7,7 +7,9 @@
 #                           into a command holds (mt__might_merge in lib/merge-target.sh), names a
 #                           push, which can land a branch on the default branch, names graphql,
 #                           where a document sent from a file holds the merge's words and the
-#                           command none (mt__may_send_document in lib/merge-target.sh), names
+#                           command none (mt__may_send_document in lib/merge-target.sh), holds a
+#                           pair of braces, which can make any of those words (bp_holds_pair in
+#                           lib/brace-pair.sh), names
 #                           another spelling of that address beside a file (mfw_names_graphql),
 #                           may ask gh api for a pull request's merge endpoint in a spelling that
 #                           holds none of those words (mfw_names_merge_endpoint), may be a gh api
@@ -41,6 +43,11 @@
 _MFW_LIB="${BASH_SOURCE[0]%/*}"; [ "$_MFW_LIB" != "${BASH_SOURCE[0]}" ] || _MFW_LIB=.
 # shellcheck source=script-run-words.sh
 { . "$_MFW_LIB/script-run-words.sh" 2>/dev/null && declare -F srw_may_run_script >/dev/null; } || return 1
+# A pair of braces the shells expand can make the word merge, or push, in a text that holds
+# neither (`gh pr mer{ge,ge} 7`, claude-config#5243). Which text holds one is lib/brace-pair.sh's
+# to say; without that file the stand in sends every text with a brace on to the reader.
+# shellcheck source=brace-pair.sh
+{ . "$_MFW_LIB/brace-pair.sh" 2>/dev/null && declare -F bp_holds_pair >/dev/null; } || bp_holds_pair() { case "$1" in *'{'[!\"]*) ;; *) return 1 ;; esac; }
 
 # Whether a text may name a GraphQL address, or a pull request's merge endpoint, without spelling
 # the word as written (claude-config#4599): gh requests an address in any capitals, with an escape
@@ -121,6 +128,7 @@ mfw_may_merge() {   # $1 = the hook payload, as received
   case "$1" in *merge*|*Merge*|*enqueuePullRequest*) return 0 ;; esac
   command -v python3 >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 || return 1
   case "$1" in *push*|*graphql*) return 0 ;; esac
+  if bp_holds_pair "$1"; then return 0; fi
   # Another spelling of the GraphQL address matters only where a file may hold the document, and
   # the words that name one are few enough to keep an escape in an ordinary command from the
   # reader. A merge endpoint in another spelling needs no file.

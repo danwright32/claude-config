@@ -11,8 +11,10 @@
 # `"pr"` and `p\<line break>r` into the word pr, so a match on the raw text would miss them and pass a
 # command the reader judges. So quotes, backslashes and line breaks are taken out first, which can only
 # join letters, never part them. A $ or a backtick anywhere is a yes: an expansion can spell anything.
-# The reader does no brace or glob expansion and reads no gh or git alias from a config file, so
-# nothing else turns other letters into a word.
+# So is a pair of braces of the kind the reader writes out as the shells expand it (bp_holds_pair
+# in lib/brace-pair.sh, the one test for it): `git {-cx.y=comm,comm}it` runs a commit
+# and holds no such word (claude-config#5178). The reader does no glob expansion and reads no gh
+# or git alias from a config file, so nothing else turns other letters into a word.
 #
 # A yes means "read it properly", never "it runs one": the gate goes on exactly as before. Only a no
 # changes anything, and only by leaving with the answer the reader would have given.
@@ -38,6 +40,11 @@
 # of folder, and the command holds no separator of its own (ps_parse_payload writes each as U+FFFD),
 # so what it leaves is the command unless the folder holds the byte too. Only then, which no real
 # folder does, is the cut made by read.
+
+# Its own folder by parameter expansion, never dirname (claude-config#1104).
+_CS_LIB="${BASH_SOURCE[0]%/*}"; [ "$_CS_LIB" != "${BASH_SOURCE[0]}" ] || _CS_LIB=.
+# shellcheck source=brace-pair.sh
+{ . "$_CS_LIB/brace-pair.sh" 2>/dev/null && declare -F bp_holds_pair >/dev/null; } || bp_holds_pair() { case "$1" in *'{'[!\"]*) ;; *) return 1 ;; esac; }
 
 cs_cut() {
   local rest=""
@@ -66,6 +73,8 @@ cs_may_name() {
     case "$1" in $pat) return 0 ;; esac
   done
   case "$1" in *'$'*|*'`'*) return 0 ;; esac
+  # Asked of the command as typed: with its quotes off, a JSON body would read as a pair.
+  bp_holds_pair "$1" && return 0
   case "$1" in
     *[\'\"\\]*|*$'\n'*|*$'\r'*)
       # A tr that cannot run leaves nothing to judge by, so the answer is yes.

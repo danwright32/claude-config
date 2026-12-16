@@ -170,6 +170,22 @@ run "git ${PAIR}add seed.txt"
 allowed "#3470 control: git, the pair, an add of one named file is allowed"
 run "git ${PAIR}status"
 allowed "#3470 control: git, the pair, status is no add"
+# An add whose word a pair of braces makes is the same add (claude-config#5178): bash and zsh make
+# `git add add -A` of the first and `git -cx.y=add add -A` of the second, and the text of neither
+# holds the word, so the test that looks for it before any reading let both through on this tree.
+run "git add add -A"
+refused "#5178 control: the plain add a pair of braces makes is refused"
+run "git a{dd,dd} -A"
+refused "#5178 an add whose word a pair of braces makes is refused as the plain one is"
+says "#5178 and it is the same file named" "later.txt"
+run "git {-cx.y=a,a}dd -A"
+refused "#5178 an add a pair of braces makes behind an option is refused"
+run "git a{dd,dd} seed.txt"
+allowed "#5178 control: a pair that makes an add of one named file is allowed"
+run "ls src/{a,b}"
+allowed "#5178 control: braces that make no add are no add"
+run "git {status,-s}"
+allowed "#5178 control: a pair that makes another subcommand is no add"
 # Only a Bash call writes files by script: a Read running over the same moment does not credit it.
 rm -f "$REPO/later.txt"
 read_call t585b "$((now - 200))" "$((now - 190))"

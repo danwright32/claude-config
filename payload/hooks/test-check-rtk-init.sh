@@ -73,6 +73,25 @@ refused "behind env" "env rtk init -g"
 refused "behind env with a setting" "env RTK_TELEMETRY_DISABLED=1 rtk init -g"
 refused "behind an inline assignment" "HOME=/tmp/x rtk init -g"
 refused "behind sudo" "sudo rtk init"
+# A pair of braces both shells expand makes either word in a payload that holds it nowhere
+# (claude-config#5178): they run the first of these as rtk init in-g.
+refused "#5178 init made by a pair of braces" "rtk in{it,-g}"
+refused "#5178 control: the command that pair makes, typed plain" "rtk init in-g"
+refused "#5178 rtk made by a pair of braces" "env -u {X,r}tk init -g"
+refused "#5178 control: the command that pair makes, typed plain" "env -u Xtk rtk init -g"
+allowed "#5178 control: a pair that makes neither word" "ls src/{a,b}"
+# The same calls where lib/brace-pair.sh is gone, and where it was cut short above its code and
+# so defines nothing: the load line's stand in answers, and the gate decides as it does with the
+# library. A copy that could not be made is removed, so its rows fail.
+. "$DIR/lib/hooks-without.sh"
+KEPT_HOOK="$HOOK"
+for bp_how in gone cut; do
+  hooks_without "$WORKDIR/bp-$bp_how" brace-pair.sh "$bp_how" || rm -rf "$WORKDIR/bp-$bp_how"
+  HOOK="$WORKDIR/bp-$bp_how/check-rtk-init.sh"
+  refused "#5178 init made by a pair of braces, with lib/brace-pair.sh $bp_how" "rtk in{it,-g}"
+  allowed "#5178 control: a pair that makes neither word, with lib/brace-pair.sh $bp_how" "ls src/{a,b}"
+done
+HOOK="$KEPT_HOOK"
 refused "behind exec" "exec rtk init"
 refused "--show beside a flag that writes" "rtk init --show --auto-patch"
 # A quote never closed leaves only the crude cut at every separator, which still holds the init.
@@ -174,6 +193,17 @@ check_eq "#1468 a payload nothing can read, naming rtk init, is refused" "2" "$r
 check "#1468 and says the payload could not be read" "could not read the hook payload" "$out"
 out="$(payload "ls -la" | bash "$LONE/check-rtk-init.sh" 2>&1)"; rc=$?
 check_eq "#1468 control: a command naming neither passes in silence even with the reader missing" "0|" "$rc|$out"
+# A pair of braces can make both words, and nothing here can write the pair out, so a command
+# holding one gets the answer one naming them gets, said of what it holds (claude-config#5178).
+out="$(payload "ls src/{a,b}" | bash "$LONE/check-rtk-init.sh" 2>&1)"; rc=$?
+check_eq "#5178 with lib/shell-words.py missing a command holding a pair of braces is refused, as one naming rtk init is" "2" "$rc"
+check "#5178 and says what it holds" "holds a pair of braces, which can make the words rtk and init" "$out"
+check "#5178 and names that file" "shell-words.py" "$out"
+out="$(payload "echo {a b}" | bash "$LONE/check-rtk-init.sh" 2>&1)"; rc=$?
+check_eq "#5178 control: a command whose braces are no pair passes in silence" "0|" "$rc|$out"
+nopy "ls src/{a,b}"
+check_eq "#5178 with no python3 a command holding a pair of braces is refused" "2" "$rc"
+check "#5178 and says it could not be judged" "could not be read" "$out"
 
 # 5. A redirection in front of rtk is the shell's, never the command's name (claude-config#2235).
 # `2>/dev/null rtk init -g` runs rtk init. The reader took the redirection for the command's name, so

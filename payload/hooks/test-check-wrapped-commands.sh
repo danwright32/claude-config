@@ -33,7 +33,12 @@ LEDGER="$WRAPPED_REFUSAL_LEDGER_DIR/refusals.tsv"
 pass=0; fail=0
 ok(){ pass=$((pass + 1)); }
 bad(){ fail=$((fail + 1)); echo "FAIL: $1"; }
-check_eq(){ if [[ "$3" == "$2" ]]; then ok; else bad "$1 (expected '$2', got '$3')"; fi; }
+# A row handed more than its three arguments had a substitution run once for each word bash 3.2
+# made of braces in its program, and would compare only the first of those runs.
+check_eq(){
+  if [ "$#" -ne 3 ]; then bad "$1 (handed $# arguments in place of 3: braces in a substitution were expanded before it ran)"
+  elif [[ "$3" == "$2" ]]; then ok; else bad "$1 (expected '$2', got '$3')"; fi
+}
 check(){ if [[ "$3" == *"$2"* ]]; then ok; else bad "$1"; echo "  expected to contain: $2"; echo "  actual: ${3:0:1500}"; fi; }
 
 command -v python3 >/dev/null 2>&1 || { echo "test-check-wrapped-commands: python3 is not on PATH, so nothing was verified." >&2; exit 2; }
@@ -662,9 +667,10 @@ done
 # lib/shell-words.py with no category here fails this, rather than being counted as "other" for ever
 # (L96). The first eight cases above are one per reason; the last two, a script run by its path and
 # one sourced (claude-config#1623), share the script-file reason under wrappers of their own. The
-# ninth reason, a name in braces (claude-config#5128), is recorded in section 6 below.
+# ninth reason, a name in braces (claude-config#5128), is recorded in section 6 below, and the
+# tenth, a word in braces (claude-config#5178), in section 7.
 whys="$(python3 -c 'import re, sys; print(len(re.findall(r"^WHY_[A-Z_]+ = ", open(sys.argv[1]).read(), re.M)))' "$DIR/lib/shell-words.py")"
-check_eq "#1492 every reason the reader gives is one of the nine categories recorded in this suite" "9" "$whys"
+check_eq "#1492 every reason the reader gives is one of the ten categories recorded in this suite" "10" "$whys"
 
 # An override is recorded as one, with what it overrode, and the command still runs in silence.
 recorded "the override" "SKIP_WRAPPED_CHECK=1 bash -c \"\$CMD\" # git" "bash -c" variable overridden
@@ -874,6 +880,200 @@ check_eq "#5128 with no python3 a name in braces is refused as not judged" "2" "
 check "#5128 and the refusal does not say it stands beside git, gh or rtk" "holds braces a shell may expand into a program's name" "$out"
 nopy 'ls -la'
 check_eq "#5128 control: with no python3 a plain command passes in silence" "0|" "$rc|$out"
+
+# 7. Braces among a command's words (claude-config#5178). The shells expand braces in every word
+# of a command, so `git push --forc{e..e} origin main` is a force push in a line that holds no
+# --force. Where the reader can write the braces out (one pair of plain words, as in
+# {--force,origin}), the command the shell runs is a record every gate judges, and this guard
+# stays out of it. Where it cannot (a sequence, braces inside braces, a second pair, a quote or a
+# variable among them), no gate can say what the word is when the program runs, so the command is
+# refused here, but only where that can change what a gate judges: among the words of a command
+# that holds gh, git or rtk, or in front of the name, where the braces can make the program.
+# Behind any other program the word is that program's argument and nothing more, so `echo
+# {1..3}`, `mkdir -p src/{a,b}/{1..3}` and `ls "$B"/{a,b}` pass as they did. Braces in quotes,
+# behind a $, in a test, in the list of a loop or in the target of a redirection are no such word.
+refused_words(){ # refused_words <command>
+  judge "$1"
+  check_eq "#5178 refused: $1" "2" "$rc"
+  check "#5178 and the refusal says a word is in braces: $1" "was not run, because one of its words is written with braces" "$out"
+  check "#5178 and says what to do instead: $1" "Write each word out in full" "$out"
+  check "#5178 and offers the one command override: $1" "SKIP_WRAPPED_CHECK=1" "$out"
+  out="$(payload "$1" | bash "$LONE1623/check-wrapped-commands.sh" 2>&1)"; rc=$?
+  check_eq "#5178 and the text filter does not pass it over: $1" "2" "$rc"
+  out="$(raw_payload "$(printf '%s' "$1" | python3 -c 'import json, sys; sys.stdout.write(json.dumps(sys.stdin.read())[1:-1])')" | bash "$LONE1623/check-wrapped-commands.sh" 2>&1)"; rc=$?
+  check_eq "#5178 nor in a payload written with no blanks: $1" "2" "$rc"
+}
+while IFS= read -r line; do
+  refused_words "$line"
+done <<'UNMODELED'
+git push --forc{e..e} origin main
+git push -{f..f} origin main
+gh pr merge {7..7}
+gh pr merge {{7,8},9}
+gh pr merge {7,8}{a,b}
+gh pr merge {$x,7}
+gh pr merge $x{a,b}
+gh pr merge {"7",8}
+gh pr merge {7,'8 9'}
+gh pr merge 7 --body {a,}
+nice -n {1..5} ls
+env -u {X,g{h,x}} pr merge 7
+bash -c 'git log {1..3}'
+if true; then gh pr view {a..c}; fi
+true | git log {a..c}
+git log {1..3}
+gh api repos/o/x/issues -f body={"a":1,"b":2}
+git add src/{a,b}/{1..3}
+git add {a,b},c
+git add "$B"/{a,b}
+find . -maxdepth 0 -exec git add {1..3} \;
+script -q /dev/null git push --forc{e..e} origin main
+rtk init --forc{e..e}
+git {push,-q} --forc{e..e} origin main
+git add {{},x}
+git add {}{a,b}
+cd /srv/{a,b} && ls
+git commit -m $[$(echo 1)] {--amend,--no-edit}
+git push $[$(echo 0)] --forc{e..e} origin main
+git push origin main$[$(echo 0)] {--force,-q}
+env -S 'git push' --forc{e..e} origin main
+env -S 'git commit' --amen{d..d} --no-edit
+env -S 'git commit' --no-verif{y..y} -m x
+env -S 'gh pr merge' {7..7} --admin
+env -{S..S} 'git push --force origin main'
+nohup env -S 'git push' --forc{e..e} origin main
+find . -maxdepth 0 -exec env -S 'git push' --forc{e..e} origin main \;
+find . -maxdepth 0 -exe{c..c} sh -c 'git push --force origin main' \;
+watch -{n..n} 1 'git push --force origin main'
+git add x{1}..{3,4}
+git log {a,{b}}
+A=$[$(echo 1)] git push --forc{e..e} origin main
+A=$[$(echo 1)] nice -n {5,git} push --force origin main
+A=$[$(echo 1)] gh pr merg{e..e} 7
+A=$[$(echo 1)]{a,b} git status
+>$[$(echo 1)].log git push --forc{e..e} origin main
+env -S'git push' --forc{e..e} origin main
+env -S"git push" --forc{e..e} origin main
+env -Sgit push --forc{e..e} origin main
+env "-Sgit push" --forc{e..e} origin main
+env -iS'git push' --forc{e..e} origin main
+env -S'gh pr' merg{e..e} 7 --admin
+env -Sgh pr merg{e..e} 7
+find . -maxdepth 0 -exe{c..c} "$E"git push --force origin main \;
+find . -maxdepth 0 -exe{c..c} sh -c "$X" \;
+find . -maxdepth 0 -exec echo {1..3} \;
+watch -{n..n} 1 "$E"'git push --force origin main'
+watch -{n..n} 1 'ls -la'
+sh -{c..c} "$X"
+bash ./wrap{p..p}er.sh
+source ./wrap{p..p}er.sh
+eval "$X" {a..b}
+git show {a..c}
+git show HEAD~{0..2} --outpu{t..t}=x
+git diff --output out/{a,b}/{1..3}
+git -C repo{1..2} show HEAD~{0..2}
+git show +x{1..2}
+git log --pretty=format:{1..3}
+git add packages/{web,api}/src/*.{ts,tsx}
+git push origin fea{t..t}:ma{i..i}n
+gh pr merge 7{0..1}
+rtk echo {1..3}
+UNMODELED
+# The program such a command is handed, written in braces, is a name in braces, and is
+# refused in those words.
+while IFS= read -r line; do
+  refused_braces "$line"
+done <<'HANDED'
+find . -maxdepth 0 -exec {g..g}{i..i}t push --force origin main \;
+watch {g..g}{i..i}t push --force origin main
+script -q /dev/null {g..g}{i..i}t push --force origin main
+HANDED
+refused_words $'git commit -m "$(cat <<\'EOF\'\nfix: it\'s done (see `x`\nEOF\n)" --amen{d..d}'
+judge 'git log {1..3}'
+check "#5178 the refusal says why the braces cannot be read" "braces the shell expands" "$out"
+check "#5178 and points at the issue" "claude-config#5178" "$out"
+# What the reader can write out is judged by the gates themselves, and passes here, and so does
+# every brace the shells expand nothing of.
+while IFS= read -r line; do
+  allowed "#5178 control: $line" "$line"
+done <<'PLAIN'
+git push origin feature/{a,b}
+git push {--force,origin} main
+gh {pr,view} 7
+gh pr view {7,--json,state}
+mkdir -p src/{a,b}
+cp notes.txt{,.bak}
+grep -r needle --include=*.{ts,tsx} .
+ls ~/{a,b}
+nice -n {5,ls} -la
+git diff HEAD~{1,2} -- src/{a,b}.ts
+curl -s -d '{"a":1,"b":2}' https://example.invalid/x
+gh api repos/o/x/issues -f body='{"a":1,"b":[2,3]}'
+git commit -m "fix {a,b} and {1..3}"
+jq '{a: .a, b: .b}' x.json
+[[ abb =~ ^ab{1,3}$ ]] && git status
+for i in {1..3}; do git status; done
+for f in src/{a,b}/{1..3}; do git add "$f"; done
+case {a,b} in *) git status ;; esac
+X={1..3} git status
+git status > out{1..3}.txt
+git log --format='%h {%an,%ae}'
+git status # see {1..3}
+echo \{1..3\}
+echo ${X}{.txt} $((1 + 2))
+git stash show stash@{0}
+find . -name '*.{js,ts}' -exec git add {} +
+echo {},{} a{},{}b
+xargs -I{} sh -c 'echo {},{}'
+find . -type f -exec sh -c 'echo {},{}' \;
+echo {1..3}
+mkdir -p src/{a,b}/{1..3}
+ls "$B"/{a,b}
+ls {a,b},c
+echo {"a":1,"b":2}
+printf '%s\n' {a..c} {{a,b},c}
+bash -c 'echo {1..3}'
+if true; then echo {a..c}; fi
+true | echo {a..c}
+psql -{c..c} 'select 1'
+ls {a,b} {1..3}
+git diff HEAD@{1}..HEAD@{0}
+git log @{u}..@{push}
+git log stash@{0}..stash@{1}
+gh api repos/{owner}/{repo}/compare/main...{branch}
+git log --pretty=format:{%h..%s}
+git log --format={%an..%ae} -3
+nice -n 5 ls x{1..3}
+timeout 5 ls x{1..3}
+env A=1 ls x{1..3}
+xargs -n1 ls x{1..3}
+ls $[$(echo 1)] src/{a,b}
+mkdir -p out/$[$(date +%Y)]/{a,b}
+A=$[$(echo 1)] ls src/{a,b}/{1..3}
+git show HEAD~{0..2}
+git --no-pager show HEAD^{0..2}
+git diff main -- src/{a,b}/{x,y}.ts
+git log --oneline -- docs/{a,b}/{1..3}.md
+rtk ls src/{a,b}/{1..3}
+grep -rn "gh pr merge" docs/{a,b}/*.{md,txt}
+rg 'git push' src/{a,b}/*.{ts,tsx}
+echo "git" {1..3}
+flock x.lock git push --forc{e..e} origin main
+A=$[$(echo 1)] git push {--force,origin} main
+A=$[$(echo 1)] B={a,b}
+PLAIN
+allowed "#5178 control: an array setting whose comment holds an apostrophe, with braces in a string" $'P=(\n# it\'s a list\n"src/{a,b}.ts"\n)\nls "${P[@]}"'
+allowed "#5178 control: a heredoc commit message holding an apostrophe and braces" $'git commit -m "$(cat <<\'EOF\'\nfix: it\'s {a,b} and {1..3} (so far\nEOF\n)"'
+allowed "#5178 control: a pair behind such a message is the amend gate's to judge" $'git commit -m "$(cat <<\'EOF\'\nfix: it\'s done\nEOF\n)" {--amend,--no-edit}'
+allowed "#5178 control: a heredoc body holding a sequence among its words" $'cat > x.txt <<\'EOF\'\necho {1..3} {a,{b,c}}\nEOF'
+allowed "#5178 the override, for one command" "SKIP_WRAPPED_CHECK=1 git log {1..3}"
+recorded "a word in braces" "git log {1..3}" "brace" brace-word
+recorded "the override of a word in braces" "SKIP_WRAPPED_CHECK=1 git log {1..3}" "brace" brace-word overridden
+nopy 'git log {1..3}'
+check_eq "#5178 with no python3 a word in braces is refused as not judged" "2" "$rc"
+nopy 'ls src/{a,b}'
+check_eq "#5178 with no python3 a word in braces behind another program is refused as not judged" "2" "$rc"
+check "#5178 and that refusal names the issue that reads braces in every word" "refused rather than passed unjudged (claude-config#5178)" "$out"
 
 echo
 echo "passed: $pass, failed: $fail"

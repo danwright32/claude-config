@@ -255,6 +255,84 @@ if holds "$out" "gone.graphql" && holds "$out" "could not be read"; then pass; e
 out="$(gate block-red-merge.sh "$FEAT" 'gh api graphql --input /dev/stdin')"
 if holds "$out" "/dev/stdin" && holds "$out" "could not be read"; then pass; else fail "the typed refusal does not name the standard input device as what could not be read: $out"; fi
 
+# A pair of braces can make a merge's words in a command whose text holds none
+# (claude-config#5243). bash and zsh make of each braced command below the plain one beside it,
+# and a gate that refuses the plain one must refuse the braced one. The design score gate refuses
+# no merge in this world, so its judge here is a stand in that fails when asked about a merge.
+printf 'import sys\nsys.exit(3 if "--merge" in sys.argv else 0)\n' > "$WORK/judge-refuses-merges.py"
+BUILT=(
+  'gh pr merge --subject=xge 7 --squash|gh pr {mer,--subject=x}ge 7 --squash'
+  'gh pr merge merge 7 --squash|gh pr mer{ge,ge} 7 --squash'
+  'gh api -X PUT repos/acme/widget/pulls/7/merge -Hx:ge|gh api -X PUT {repos/acme/widget/pulls/7/mer,-Hx:}ge'
+  'npm run merge merge|npm run mer{ge,ge}'
+  'git -cx.y=push push origin HEAD:main|git {-cx.y=pu,pu}sh origin HEAD:main'
+  'curl -X PUT https://api.github.com/repos/acme/widget/pulls/7/merge https://api.github.com/repos/acme/widget/pulls/7/merge|curl -X PUT https://api.github.com/repos/acme/widget/pulls/7/mer{ge,ge}'
+)
+for row in "${BUILT[@]}"; do
+  plain="${row%%|*}"; braced="${row#*|}"
+  case "$braced" in *merge*|*Merge*|*push*) fail "control: the braced command [$braced] holds a word the gates' text tests look for, so it does not test a pair that makes one" ;; *) pass ;; esac
+  for sh in bash zsh; do
+    command -v "$sh" >/dev/null 2>&1 || continue
+    made="$("$sh" -c "echo $braced")"
+    if [ "$made" = "$plain" ]; then pass; else fail "#5243 control: $sh makes [$made] of [$braced], not [$plain]"; fi
+  done
+done
+export DESIGN_SCORE_GATE_PY="$WORK/judge-refuses-merges.py"
+twos5178=0
+for g in $merge_gates; do
+  judged=0
+  for row in "${BUILT[@]}"; do
+    plain="${row%%|*}"; braced="${row#*|}"
+    refused "$(gate "$g" "$FEAT" "$plain")" || continue
+    judged=$((judged + 1))
+    out="$(gate "$g" "$FEAT" "$braced")"
+    if refused "$out"; then pass; else fail "#5243 $g refuses [$plain] and did not refuse [$braced], which the shells make into it: $out"; fi
+  done
+  if [ "$judged" -ge 3 ]; then pass; else fail "#5243 control: $g refused only $judged of the plain merges, so its rows above were asked of few commands or none"; fi
+  for c in 'gh pr vi{ew,ew} 7' 'mkdir -p a/{b,c}' 'gh issue list --label {a,b}' 'npm run te{st,st}' \
+    'git {status,-s}' 'git pu{ll,ll} origin main' 'git diff main -- src/{a,b}.ts'; do
+    out="$(gate "$g" "$FEAT" "$c")"
+    if refused "$out"; then fail "#5243 control: $g refused [$c], whose braces make no merge: $out"; else pass; fi
+  done
+  # A command holding a pair still has its GraphQL document read from the file.
+  out="$(gate "$g" "$FEAT" 'gh api graphql -F query=@land.graphql -Hx:{a,b}')"
+  if refused "$out"; then pass; else fail "#5243 $g did not refuse a call holding a pair whose document, in a file, merges: $out"; fi
+  out="$(gate "$g" "$FEAT" 'gh api graphql -F query=@look.graphql -Hx:{a,b}')"
+  if refused "$out"; then fail "#5243 control: $g refused a call holding a pair whose document only reads: $out"; else pass; fi
+  # A command typed with a pair and the command the shells make of it are one merge, so a gate
+  # that refuses it says why that merge is refused, never that the command merges two.
+  for c in 'git {-cx.y=pu,pu}sh origin HEAD:main' 'git push origin feature:m{ai,xx}n' 'gh pr mer{ge,ge} 7 --squash'; do
+    out="$(gate "$g" "$FEAT" "$c")"
+    if holds "$out" "more than one pull request"; then fail "#5178 $g counts [$c], one merge, as two: $out"; else pass; fi
+  done
+  # Two merges are still two where one of them holds a pair: one the reader writes out, and one
+  # in quotes, which no shell expands and no later command is the making of.
+  for row in 'gh pr merge 7 --squash; gh pr merge merge 8 --squash|gh pr merge 7 --squash; gh pr mer{ge,ge} 8 --squash' \
+    'gh pr merge merge 7 --squash; gh pr merge 8 --squash|gh pr mer{ge,ge} 7 --squash; gh pr merge 8 --squash' \
+    'gh pr merge 7 --squash --subject "a,b"; gh pr merge 8 --squash|gh pr merge 7 --squash --subject "{a,b}"; gh pr merge 8 --squash'; do
+    plain="${row%%|*}"; braced="${row#*|}"
+    holds "$(gate "$g" "$FEAT" "$plain")" "more than one pull request" || continue
+    twos5178=$((twos5178 + 1))
+    out="$(gate "$g" "$FEAT" "$braced")"
+    if holds "$out" "more than one pull request"; then pass; else fail "#5178 $g refuses [$plain] as two merges and not [$braced]: $out"; fi
+  done
+done
+if [ "$twos5178" -ge 9 ]; then pass; else fail "#5178 control: the gates refused only $twos5178 of the plain commands as two merges, so the rows for two merges were asked of few commands or none"; fi
+unset DESIGN_SCORE_GATE_PY
+# The pair the first filter and the reader's own test look for is the one the shared reader
+# writes out, and no brace of a payload's own JSON or of an ordinary program is one.
+if declare -F bp_holds_pair >/dev/null; then
+  for c in 'gh pr mer{ge,ge} 7' 'cp notes.txt{,.bak}' '{"tool_name":"Bash","tool_input":{"command":"git {-cx.y=pu,pu}sh origin main"}}'; do
+    if bp_holds_pair "$c"; then pass; else fail "#5243 bp_holds_pair finds no pair in [$c]"; fi
+  done
+  for c in '{"tool_name":"Bash","tool_input":{"command":"ls -la"},"cwd":"/x"}' "awk '{print \$1, \$2}' notes.txt" \
+    "python3 -c 'd = {\"a\": 1, \"b\": 2}'" 'echo {1..3}' 'git stash show stash@{0}' "jq '{a: .x, b: .y}' f.json"; do
+    if bp_holds_pair "$c"; then fail "#5243 control: bp_holds_pair finds a pair in [$c], which holds none the reader writes out"; else pass; fi
+  done
+else
+  fail "#5243 lib/merge-first-words.sh brings no bp_holds_pair, the one test for a pair of braces that can make a merge's words"
+fi
+
 # Through the guard, where a program runs the call.
 doc_row() {  # $1 = what, $2 = words of the call that must not reach gh, $3 = a word the refusal must hold, the rest = the command
   local what="$1" word="$2" says="$3" out; shift 3

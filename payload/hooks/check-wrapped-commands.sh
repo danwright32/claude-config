@@ -24,7 +24,7 @@
 # naming none of them (`eval "$(ssh-agent -s)"` on its own). A mention (echo, a grep pattern, a
 # commit message, a heredoc body) is no wrapper. A command naming none of the three, or naming no
 # wrapper and running no script by its path, passes before anything is loaded, unless it holds a
-# brace a shell may expand into a program's name (below).
+# brace a shell may expand into a program's name or another of its words (below).
 #
 # A PROGRAM'S NAME WRITTEN WITH BRACES (claude-config#5128). bash expands braces before it looks
 # for a command's name, and zsh does behind a runner or a modifier, so `{gh,pr} merge 7` runs gh pr
@@ -33,10 +33,28 @@
 # {a..c}, braces inside braces, a second pair, an empty word, a quote, a variable or an = among
 # them, or braces that make a cd), the reader marks the command with the wrapper `brace`, and it
 # is refused here WHATEVER ELSE IT NAMES: `{g..g}{h..h} pr merge 7` runs gh in a command that
-# holds none of git, gh or rtk, so asking for one of the three would pass it. Braces among a
-# command's arguments, in quotes, behind a $, or opening a group are no name in braces. The text
-# filter for it is BRACE_PAYLOAD, below; a command it flags that cannot then be read (no python3,
-# a missing lib) is refused as not judged, beside git, gh or rtk or not.
+# holds none of git, gh or rtk, so asking for one of the three would pass it. Braces in quotes,
+# behind a $, or opening a group are no name in braces. The text filter for it is BRACE_PAYLOAD,
+# below; a command it flags that cannot then be read (no python3, a missing lib) is refused as
+# not judged, beside git, gh or rtk or not.
+#
+# ANY OTHER WORD WRITTEN WITH BRACES (claude-config#5178). The shells expand braces in every word
+# of a command, so `git push {--force,origin} main` is a force push. Where the reader can write
+# the braces out (one pair of plain words), the command the shell runs is again a record every
+# gate judges. Where it cannot (`git push --forc{e..e} origin main`), the reader marks the command
+# with the same wrapper and a reason of its own, and it is refused here: the word can be an
+# option or a subcommand no gate saw. The reader marks such a word only where that can change
+# what a gate judges: the command is gh, git or rtk's own, or one that runs what its own words
+# make (a shell, eval, a sourced file, env -S, find, watch, script, parallel), where the braces
+# can make the option that hands a command on or the program handed; the braces stand in front
+# of the program's name, where they can become the program (`nice -n {1..5} ls`); or the
+# command is a cd. Behind any other program the word is that program's argument and nothing
+# else, so `echo {1..3}`, `mkdir -p src/{a,b}/{1..3}` and `ls "$dir"/{a,b}` are left alone. So
+# is a word that begins with plain text behind a git subcommand that only reads (`git show
+# HEAD~{0..2}`), since no word its braces make is an option. This guard holds no list of
+# programs of its own: the reader decides. Braces the shells expand nothing of are no such
+# word: in quotes, in a setting typed in front of the command, in a test, in the head of a loop
+# or a case, or in the target of a redirection.
 #
 # A SCRIPT RUN BY ITS PATH (claude-config#1623). `./build.sh && git push` runs a script file exactly
 # as `bash ./build.sh && git push` does, and passed here unread, since it names no shell. The reader
@@ -153,7 +171,8 @@ GUARDED_WORD='(^|[^A-Za-z0-9_.-]|\\[nt])(git|gh|rtk)([^A-Za-z0-9_.-]|$)'
 # The same test on a command's own text, not its JSON. The one copy: lib/shell-words.py
 # data_set_aside is handed it (DATA_GUARDED_RE) rather than keeping one of its own (#1492).
 GUARDED_TEXT='(^|[^A-Za-z0-9_.-])(git|gh|rtk)([^A-Za-z0-9_.-]|$)'
-# A brace a shell may expand into a command's name (claude-config#5128), on the payload's text:
+# A brace a shell may expand into one of a command's words, its name (claude-config#5128) or any
+# other (claude-config#5178), on the payload's text:
 # one with no $ in front, since ${ opens no brace expansion (a $$ or an escaped $ in front leaves
 # it one), and with something behind it other than a blank, a } or a JSON quote, which is what
 # stands behind every brace of the payload's own JSON and every brace that opens a group. A quote
@@ -192,7 +211,7 @@ elif srw_may_run_script "$payload"; then
     *) NAMED_WRAPPER=direct; NAMED_WHAT="runs a script by its path" ;;
   esac
 elif [ "$BRACED" = 1 ]; then
-  NAMED_WRAPPER=brace; NAMED_WHAT="holds braces a shell may expand into a program's name"
+  NAMED_WRAPPER=brace; NAMED_WHAT="holds braces a shell may expand into a program's name or another of its words"
 else
   exit 0
 fi
@@ -259,8 +278,8 @@ not_judged() {   # $1 = what went wrong, as a clause  $2 = its reason category
   local wrapper="$NAMED_WRAPPER" what="$NAMED_WHAT beside git, gh or rtk, and whether it runs one of them where no gate can see it could not be read" issue=1478
   # Reached naming none of the three, the command is here for its braces alone.
   if [ "$GUARDED" = 0 ]; then
-    wrapper=brace; issue=5128
-    what="holds braces a shell may expand into a program's name, and what they make could not be read"
+    wrapper=brace; issue=5178
+    what="holds braces a shell may expand into a program's name or another of its words, and what they make could not be read"
   fi
   case "$payload" in
     *"$OVERRIDE=1"*) record_refusal "$wrapper" "$2" overridden; say_record_note; exit 0 ;;
@@ -284,6 +303,7 @@ why_category() {   # $1 = the reason, as the reader says it; sets REASON
     "it runs its command in the directory of each file"*) REASON=execdir ;;
     "its "*" command never ends"*) REASON=unended ;;
     "its name is written with braces"*) REASON=brace ;;
+    "one of its words is written with braces"*) REASON=brace-word ;;
     *) REASON=other ;;
   esac
 }
@@ -335,7 +355,8 @@ first_unexcused() {   # $1 = command
 }
 
 # Sets BRACE_WHY to the reason of the first record of the command just read that the reader marked
-# as a name in braces it cannot work out (wrapper `brace`), and fails when there is none.
+# as a name, or another word, in braces it cannot work out (wrapper `brace`), and fails when there
+# is none.
 braced_name() {
   local i="${PS__M_FIRST[$PS__HIT]}" end u
   end=$((i + PS__M_COUNT[PS__HIT]))
@@ -394,7 +415,10 @@ case $? in
 esac
 
 # A name in braces the reader could not work out is refused whatever else the command names
-# (claude-config#5128): what the braces make can be any program, one of the three included.
+# (claude-config#5128): what the braces make can be any program, one of the three included. So
+# is a command the reader marked for another word in such braces (claude-config#5178): what they
+# make can be an option or a subcommand of gh, git or rtk, the program itself, or where a cd
+# goes.
 if [ "$BRACED" = 1 ] && braced_name; then
   why_category "$BRACE_WHY"
   if [ "$overridden" = 1 ]; then
@@ -403,6 +427,10 @@ if [ "$BRACED" = 1 ] && braced_name; then
     exit 0
   fi
   record_refusal brace "$REASON" refused
+  if [ "$REASON" = brace-word ]; then
+    echo "BLOCKED: this command was not run, because $BRACE_WHY. Braces can spell an option, a subcommand or a program that a gate would refuse without the command holding it (--forc{e..e} is --force once the shell has read it), so no gate can judge what this command would run (claude-config#5178). That holds where the command is gh, git or rtk, where it runs what its own words make (a shell, eval, env -S, find, watch, script, parallel), where the braces stand in front of the program's name, and for a cd; braces among the words of any other program are left alone, and so is a word that begins with plain text behind a git command that only reads (git show HEAD~{0..2}). Write each word out in full, with no braces in it, so every gate can read it; one pair of plain words such as {a,b} is read and may stay. If this refusal is wrong, say so and add $OVERRIDE=1 to that one command.${RECORD_NOTE:+ $RECORD_NOTE}" >&2
+    exit 2
+  fi
   echo "BLOCKED: this command names the program it runs with braces: $BRACE_WHY. Braces can spell git, gh, rtk or any other program without the command holding its name, so no gate can judge what would run, and it is refused whatever else it names (claude-config#5128). Write the program's name out in full, with no braces in it, so every gate can read it. If this refusal is wrong, say so and add $OVERRIDE=1 to that one command.${RECORD_NOTE:+ $RECORD_NOTE}" >&2
   exit 2
 fi

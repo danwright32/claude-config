@@ -33,10 +33,13 @@ HOOK_DIR="$(cd "${HOOK_DIR:-/}" && pwd)"
 payload="$(cat 2>/dev/null || true)"
 
 # Only a subagent's git command is judged, and only one naming an amend or a push, so nearly every
-# call leaves before python starts.
+# call leaves before python starts. A pair of braces can make each of those words with none of
+# them in the text (`git pu{sh,sh}`, `git commit -{-amend,-no-edit}`, `env -u {X,gi}t push`,
+# claude-config#5178), so a command holding one is read whatever it names. In the payload a {
+# of the command is one no " follows: every { of the JSON around it opens a key.
 case "$payload" in *'"agent_id"'*) ;; *) exit 0 ;; esac
-case "$payload" in *git*) ;; *) exit 0 ;; esac
-case "$payload" in *--am*|*push*) ;; *) exit 0 ;; esac
+case "$payload" in *git*|*'{'[!\"]*) ;; *) exit 0 ;; esac
+case "$payload" in *--am*|*push*|*'{'[!\"]*) ;; *) exit 0 ;; esac
 
 refuse() { printf '%s\n' "$1" >&2; exit 2; }
 
@@ -80,7 +83,7 @@ agent="${parsed%%$'\x1f'*}"
 cmd="${parsed#*$'\x1f'}"
 [ -n "$agent" ] || agent="(no id given)"
 
-case "$cmd" in *--am*|*push*) ;; *) exit 0 ;; esac
+case "$cmd" in *--am*|*push*|*'{'*,*'}'*) ;; *) exit 0 ;; esac
 
 said="$(printf '%s' "$cmd" | python3 "$HOOK_DIR/lib/agent-overrides.py" rewrite-refusal "$agent" 2>&1)"; rc=$?
 # 10 is the reader's "nothing to refuse"; 1 is what Python exits on a crash, so it is unread.
