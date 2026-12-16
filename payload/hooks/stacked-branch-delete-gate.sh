@@ -75,16 +75,11 @@ payload="$(cat)"
 fast_re='(^|[[:space:]"'"'"'])(-[A-Za-z]*d|\+?:[A-Za-z0-9_./-]+)([[:space:]"'"'"'\\]|$)'
 # A pair of braces the shells expand makes each of those words in a payload that holds none of
 # them (`git push origin --del{ete,ete} x`, `gh pr merge 7 -{d,s}`, claude-config#5178), so a
-# payload holding one is read. In the payload a { of the command is one no " follows, and only
-# then is the pair's one definition loaded, from this file's own folder; a library that cannot
-# load is a yes.
-holds_pair() {
-  case "$payload" in *'{'[!\"]*) ;; *) return 1 ;; esac
-  local lib=./lib
-  case "${BASH_SOURCE[0]}" in */*) lib="${BASH_SOURCE[0]%/*}/lib" ;; esac
-  declare -F mfw_holds_pair >/dev/null || . "$lib/merge-first-words.sh" 2>/dev/null || return 0
-  mfw_holds_pair "$payload"
-}
+# payload holding one is read. Which payload holds one is lib/brace-pair.sh's to say, loaded from
+# this file's own folder.
+case "${BASH_SOURCE[0]}" in */*) BP_DIR="${BASH_SOURCE[0]%/*}" ;; *) BP_DIR=. ;; esac
+# shellcheck source=lib/brace-pair.sh
+. "$BP_DIR/lib/brace-pair.sh" 2>/dev/null || bp_holds_pair() { case "$1" in *'{'[!\"]*) ;; *) return 1 ;; esac; }
 # The method is matched in any case (gh api -X delete deletes just the same), and so is --delete.
 # pair_only: the payload names no delete and is read for its pair alone.
 pair_only=""
@@ -92,7 +87,7 @@ shopt -s nocasematch
 case "$payload" in
   *delete*|*graphql*) ;;
   *'\\\n'*|*'\\\u000'[aA]*|*'\u005'[cC]*) ;;
-  *) if ! payload_match "$payload" "$fast_re"; then holds_pair || exit 0; pair_only=1; fi ;;
+  *) if ! payload_match "$payload" "$fast_re"; then bp_holds_pair "$payload" || exit 0; pair_only=1; fi ;;
 esac
 shopt -u nocasematch
 # names_delete <a command's text>: the test above for a delete's words, asked of one command.

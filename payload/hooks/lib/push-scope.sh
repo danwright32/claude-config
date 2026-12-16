@@ -712,16 +712,11 @@ ps_is_git_add() { ps__runs_git_sub "$1" add; }
 # A pair of braces the shells expand can make a word in a command whose text does not hold it
 # (`git pu{sh,sh} origin x`, claude-config#5178), and the shared reader writes such a pair out as
 # a command of its own, whose text holds the word. So a question that leaves on a command's text
-# before any reading reads on a command that holds such a pair. Which text holds one has a single
-# definition, mfw_holds_pair in lib/merge-first-words.sh, the one the merge gates' text tests ask;
-# with that file not loadable every command holding a brace is read on.
+# before any reading reads on a command that holds such a pair. Which text holds one is
+# lib/brace-pair.sh's to say, the one test every hook asks; with it, or the definition behind
+# it, not loadable every command holding a brace that could open a pair is read on.
 ps__may_build() {   # $1 = command
-  case "$1" in *'{'*) ;; *) return 1 ;; esac
-  # shellcheck source=merge-first-words.sh
-  declare -F mfw_holds_pair >/dev/null \
-    || { . "$_PS_LIB/merge-first-words.sh" 2>/dev/null && declare -F mfw_holds_pair >/dev/null; } \
-    || return 0
-  mfw_holds_pair "$1"
+  bp_holds_pair "$1"
 }
 
 # For a question that is a pattern over a command's text and has no reading behind it: the text of
@@ -826,6 +821,8 @@ ps__crude_cut() {   # $1 = command
 # caller's folder (claude-config#1104, test-lib-self-locate.sh).
 _PS_LIB="${BASH_SOURCE[0]%/*}"; [ "$_PS_LIB" != "${BASH_SOURCE[0]}" ] || _PS_LIB=.
 _PS_LIB="$(cd "${_PS_LIB:-/}" && pwd)"
+# shellcheck source=brace-pair.sh
+. "$_PS_LIB/brace-pair.sh" 2>/dev/null || bp_holds_pair() { case "$1" in *'{'[!\"]*) ;; *) return 1 ;; esac; }
 PS_SHELL_WORDS="$_PS_LIB/shell-words.py"
 PS__M_ENV=""
 PS__HIT=0

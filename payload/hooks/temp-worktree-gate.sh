@@ -51,19 +51,14 @@ refuse_unread() {   # $1 = the text to look in, $2 = why it could not be read
 
 payload="$(ps_read_payload)"
 # A pair of braces the shells expand makes the word in a text that holds it nowhere (`git
-# {-cx.y=wor,wor}ktree add /tmp/x`, claude-config#5178), so a text holding one is read like a
-# text holding the word. The pair's one definition is loaded only for a text that holds a {,
-# and one that cannot load is a yes.
-holds_pair() {   # $1 = the payload, or the command
-  declare -F mfw_holds_pair >/dev/null || . "$HOOK_DIR/lib/merge-first-words.sh" 2>/dev/null || return 0
-  mfw_holds_pair "$1"
-}
-# Nearly every call leaves here, before anything starts. In the payload a { of the command is
-# one no " follows.
+# {-cx.y=wor,wor}ktree add /tmp/x`, claude-config#5178), so a text holding one is read like a text
+# holding the word. Which text holds one is lib/brace-pair.sh's to say.
+# shellcheck source=lib/brace-pair.sh
+. "$HOOK_DIR/lib/brace-pair.sh" 2>/dev/null || bp_holds_pair() { case "$1" in *'{'[!\"]*) ;; *) return 1 ;; esac; }
+# Nearly every call leaves here, before anything starts.
 case "$payload" in
   *orktree*) ;;
-  *'{'[!\"]*) holds_pair "$payload" || exit 0 ;;
-  *) exit 0 ;;
+  *) bp_holds_pair "$payload" || exit 0 ;;
 esac
 
 unparsed() {
@@ -93,8 +88,7 @@ sys.stdout.write((ti.get("path") or "") + "\x1f" + (cwd if isinstance(cwd, str) 
     parsed="$(ps_parse_payload "$payload" raw 2>/dev/null)" || unparsed
     case "${parsed%%$'\x1f'*}" in
       *worktree*) ;;
-      *'{'*) holds_pair "${parsed%%$'\x1f'*}" || exit 0 ;;
-      *) exit 0 ;;
+      *) bp_holds_pair "${parsed%%$'\x1f'*}" || exit 0 ;;
     esac
     ps_payload_unread "$payload" command && unparsed ;;
 esac

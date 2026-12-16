@@ -84,17 +84,13 @@ payload="$(cat)"
 # that holds that pair, by any way JSON spells it, is not answered here (claude-config#3739).
 named_whole() { case "$payload" in *push*) return 0 ;; esac; return 1; }
 # A pair of braces the shells expand makes the word in a payload that holds none of it (`git
-# {-cx.y=pu,pu}sh origin x`, claude-config#5178), so a payload holding one is read. In the payload
-# a { of the command is one no " follows, and only then is the pair's one definition loaded; a
-# library that cannot load is a yes.
-holds_pair() {
-  case "$payload" in *'{'[!\"]*) ;; *) return 1 ;; esac
-  declare -F mfw_holds_pair >/dev/null || . "$HOOK_DIR/lib/merge-first-words.sh" 2>/dev/null || return 0
-  mfw_holds_pair "$payload"
-}
+# {-cx.y=pu,pu}sh origin x`, claude-config#5178), so a payload holding one is read. Which payload
+# holds one is lib/brace-pair.sh's to say.
+# shellcheck source=lib/brace-pair.sh
+. "$HOOK_DIR/lib/brace-pair.sh" 2>/dev/null || bp_holds_pair() { case "$1" in *'{'[!\"]*) ;; *) return 1 ;; esac; }
 case "$payload" in
   *'\\\n'*|*'\\\u000'[aA]*|*'\u005'[cC]*) ;;
-  *) named_whole || holds_pair || exit 0 ;;
+  *) named_whole || bp_holds_pair "$payload" || exit 0 ;;
 esac
 
 # A refusal made inside the run the gate times is marked as made (lib/gate-budget.sh), so a stop
@@ -105,16 +101,16 @@ OVERRIDE_HOW="Override for one push, explained to Dan first: SKIP_PR_REVIEW=1 <t
 # The libraries it reads through (merge-target.sh sources merge-read.sh, push-scope.sh and
 # whole-number.sh, and does not load without each).
 # Missing, it cannot tell a push from anything else, so it refuses only what could be one, by the
-# cheap filter above. A payload here only for the pair it holds names push nowhere whole, and with
-# nothing to join its pieces it is let through.
+# cheap filter above: a payload naming push whole, and one holding a pair of braces, which can
+# make the word where nothing can write the pair out.
 if ! . "$HOOK_DIR/lib/merge-target.sh" 2>/dev/null || ! declare -F ps_is_git_push >/dev/null \
   || ! declare -F mt_push_gate_scope >/dev/null || ! declare -F whole_above_zero >/dev/null; then
-  named_whole || exit 0
+  named_whole || bp_holds_pair "$payload" || exit 0
   case "$payload" in *SKIP_PR_REVIEW=1*) exit 0 ;; esac
   refuse "Refusing to push: lib/merge-target.sh, lib/merge-read.sh, lib/push-scope.sh or lib/whole-number.sh is missing, so pr-review-push-gate.sh cannot tell whether this command pushes, and the lessons review of the branch cannot be asked. $OVERRIDE_HOW"
 fi
 if ps_reader_missing jq python3; then
-  named_whole || exit 0
+  named_whole || bp_holds_pair "$payload" || exit 0
   case "$payload" in *SKIP_PR_REVIEW=1*) exit 0 ;; esac
   refuse "Refusing to push: $(ps_reader_absent_why "neither jq nor python3 is on PATH" "pr-review-push-gate.sh reads the command with one of them, so it cannot tell a push from anything else." "jq or python3") $OVERRIDE_HOW"
 fi

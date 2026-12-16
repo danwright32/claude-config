@@ -4813,9 +4813,15 @@ gates and of fifteen more gates send a command holding a pair on to the reading,
 text names. `amend-force-push-gate.sh` refuses `git commit
 -{-amend,-no-edit}`, `git pu{sh,sh} --force origin main` and `env -u {X,gi}t push --force
 origin main`, and `no-verify-gate.sh` refuses `git push --no-verif{y,y} origin main`. Both judge
-agents only and send on any command with a `{`, a comma and a `}`. The others ask the
-pair's one definition (`mfw_holds_pair`), loaded only for a payload with a `{` that no `"`
-follows: `pr-review-push-gate.sh`, which left on a payload without the word push, so `git
+agents only and send on any command with a `{`, a comma and a `}`. The others ask
+`bp_holds_pair` in `lib/brace-pair.sh`, the one copy of that test: it loads the pair's one
+definition (`mfw_holds_pair`) only for a text with a `{` that no `"` follows, and answers yes
+for such a text when the definition cannot load. A hook loads the library by one line, which
+gives that same answer when the library itself cannot load, and `lib/hand-rolled-brace-pair.py`
+(run over the tree by `hooks/test-brace-pair.sh`) fails on a hook that asks the definition
+itself, defines a test of its own, or asks the library without that line; it was seen to fail
+on the thirteen gates and two libraries that each held a copy. The gates are
+`pr-review-push-gate.sh`, which left on a payload without the word push, so `git
 {-cx.y=pu,pu}sh origin <branch>` started no review of the branch; `stacked-branch-delete-gate.sh`,
 whose screen looks for a delete's words (`git push origin --del{ete,ete} <base>`, `git push
 origin -{d,d} <base>` and `gh pr merge 7 --squash -{d,s}` each deleted a branch with a pull
@@ -4834,6 +4840,21 @@ agent's `en{v,v}`, which both shells run as `env env`); `no-session-link-in-comm
 5`); and `announce-label-ask.sh` (`gh pr edit 7 --add-label=changelog/a{nnounce,}`; a file edit,
 which no shell reads, is not asked). Each suite asks the braced command beside the plain one
 the shells make of it, and each braced row was seen to fail against the gate as it was.
+
+With a library missing, a gate that cannot read a command gives one holding a pair the answer
+it gives an ordinary command that names its word, measured on 2026-12-16 by taking each
+library a gate names away in turn. Three gates refuse a command that names their word when
+they cannot read it, and refuse one holding a pair the same way, saying what it holds:
+`pr-review-push-gate.sh`, `review-before-pr-gate.sh` and `check-rtk-init.sh`.
+`check-work-names-publish.sh` and `announce-label-ask.sh` refuse both too. The other ten pass
+both: `check-gh-watch-interval.sh` and `check-gh-view-comments.sh` pass what they cannot read,
+with a notice only for a command naming their word; `check-closing-keyword.sh`,
+`require-issue-fields.sh` and `no-session-link-in-comments.sh` pass; and
+`stacked-branch-delete-gate.sh`, `temp-worktree-gate.sh`, `check-zsh-builtins.sh`,
+`check-screenshot-window.sh` and `env-print-gate.sh` refuse only a text holding a narrower
+pattern of their own (`worktree add`, a push with `--delete`), which a command holding only a
+pair does not, so a pair that makes that pattern passes them while the library is missing, as
+other spellings of it do.
 
 Two readings follow a command's place in its line (where its output goes, which folder it
 runs in, which file it reads a body from), and the record of a command made keeps none of
@@ -4891,7 +4912,7 @@ test: a text that does not hold the word was no push, commit or add, so `git pu{
 `git {-cx.y=comm,comm}it -m x` and `git {-cx.y=a,a}dd -A` were none, and `check-add-scope.sh`
 exited 0 for `git a{dd,dd} -A` where it refuses `git add -A`. Every question of that file that
 looks for a word before it reads now reads on a command holding the pair (`ps__may_build`, which
-asks `mfw_holds_pair` and is what `mt__may_build` asks too, so the merge gates and the push
+asks `bp_holds_pair` and is what `mt__may_build` asks too, so the merge gates and the push
 questions look for one pair), and answers from the command the reader writes out:
 `ps_is_git_push`, `ps_is_git_commit` and `ps_is_git_add` (`ps__runs_git_sub`),
 `ps_is_gh_pr_create`, the three questions about what a command does before its push

@@ -11,8 +11,8 @@
 # `"pr"` and `p\<line break>r` into the word pr, so a match on the raw text would miss them and pass a
 # command the reader judges. So quotes, backslashes and line breaks are taken out first, which can only
 # join letters, never part them. A $ or a backtick anywhere is a yes: an expansion can spell anything.
-# So is a pair of braces of the kind the reader writes out as the shells expand it (mfw_holds_pair
-# in lib/merge-first-words.sh, the one definition of it): `git {-cx.y=comm,comm}it` runs a commit
+# So is a pair of braces of the kind the reader writes out as the shells expand it (bp_holds_pair
+# in lib/brace-pair.sh, the one test for it): `git {-cx.y=comm,comm}it` runs a commit
 # and holds no such word (claude-config#5178). The reader does no glob expansion and reads no gh
 # or git alias from a config file, so nothing else turns other letters into a word.
 #
@@ -41,6 +41,11 @@
 # so what it leaves is the command unless the folder holds the byte too. Only then, which no real
 # folder does, is the cut made by read.
 
+# Its own folder by parameter expansion, never dirname (claude-config#1104).
+_CS_LIB="${BASH_SOURCE[0]%/*}"; [ "$_CS_LIB" != "${BASH_SOURCE[0]}" ] || _CS_LIB=.
+# shellcheck source=brace-pair.sh
+. "$_CS_LIB/brace-pair.sh" 2>/dev/null || bp_holds_pair() { case "$1" in *'{'[!\"]*) ;; *) return 1 ;; esac; }
+
 cs_cut() {
   local rest=""
   CS_COMMAND="${1%$'\x1f'*}"
@@ -68,13 +73,8 @@ cs_may_name() {
     case "$1" in $pat) return 0 ;; esac
   done
   case "$1" in *'$'*|*'`'*) return 0 ;; esac
-  # Asked of the command as typed: with its quotes off, a JSON body would read as a pair. A
-  # definition that cannot load is a yes.
-  case "$1" in
-    *'{'*','*'}'*)
-      declare -F mfw_holds_pair >/dev/null || . "${BASH_SOURCE[0]%/*}/merge-first-words.sh" 2>/dev/null || return 0
-      mfw_holds_pair "$1" && return 0 ;;
-  esac
+  # Asked of the command as typed: with its quotes off, a JSON body would read as a pair.
+  bp_holds_pair "$1" && return 0
   case "$1" in
     *[\'\"\\]*|*$'\n'*|*$'\r'*)
       # A tr that cannot run leaves nothing to judge by, so the answer is yes.

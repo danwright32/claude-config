@@ -40,28 +40,27 @@ payload="$(cat)"
 # answered here (claude-config#3739).
 named_whole() { case "$payload" in *rtk*) ;; *) return 1 ;; esac; case "$payload" in *init*) ;; *) return 1 ;; esac; }
 # A pair of braces the shells expand makes either word in a payload that holds it nowhere (`rtk
-# in{it,-g}`, claude-config#5178), so a payload holding one is read. In the payload a { of the
-# command is one no " follows, and only then is the pair's one definition loaded, from this
-# file's own folder; a library that cannot load is a yes.
-holds_pair() {
-  case "$payload" in *'{'[!\"]*) ;; *) return 1 ;; esac
-  local lib=./lib
-  case "${BASH_SOURCE[0]}" in */*) lib="${BASH_SOURCE[0]%/*}/lib" ;; esac
-  declare -F mfw_holds_pair >/dev/null || . "$lib/merge-first-words.sh" 2>/dev/null || return 0
-  mfw_holds_pair "$payload"
-}
+# in{it,-g}`, claude-config#5178), so a payload holding one is read. Which payload holds one is
+# lib/brace-pair.sh's to say, loaded from this file's own folder.
+case "${BASH_SOURCE[0]}" in */*) BP_DIR="${BASH_SOURCE[0]%/*}" ;; *) BP_DIR=. ;; esac
+# shellcheck source=lib/brace-pair.sh
+. "$BP_DIR/lib/brace-pair.sh" 2>/dev/null || bp_holds_pair() { case "$1" in *'{'[!\"]*) ;; *) return 1 ;; esac; }
 case "$payload" in
   *'\\\n'*|*'\\\u000'[aA]*|*'\u005'[cC]*) ;;
-  *) named_whole || holds_pair || exit 0 ;;
+  *) named_whole || bp_holds_pair "$payload" || exit 0 ;;
 esac
 
-# Refuse, saying the command could not be read rather than that it runs rtk init. A payload here
-# only for the pair it holds names the two words nowhere whole, and with nothing to join its
-# pieces it is let through.
+# Refuse, saying the command could not be read rather than that it runs rtk init. A payload
+# holding a pair of braces is refused with one naming the two words whole: the pair can make
+# them, and nothing here can write it out.
 not_judged() {   # $1 = what went wrong, as a clause
-  named_whole || exit 0
+  local holds="names rtk and init"
+  if ! named_whole; then
+    bp_holds_pair "$payload" || exit 0
+    holds="holds a pair of braces, which can make the words rtk and init"
+  fi
   case "$payload" in *"$OVERRIDE=1"*) exit 0 ;; esac
-  echo "BLOCKED: this command names rtk and init, and whether it runs rtk init could not be read: $1. $HARM So it is refused rather than guessed at. $DECISION $ASK" >&2
+  echo "BLOCKED: this command $holds, and whether it runs rtk init could not be read: $1. $HARM So it is refused rather than guessed at. $DECISION $ASK" >&2
   exit 2
 }
 

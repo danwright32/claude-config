@@ -434,6 +434,13 @@ out="$(pre_payload "$REPO" "echo one \\
 two" | bash "$NOLIB/pr-review-push-gate.sh" 2>&1)"; rc=$?
 check_eq "#3739 and passes a command continued over a line that names no push" "0" "$rc"
 check_eq "#3739 saying nothing" "" "$out"
+# A pair of braces can make the word, and nothing here can write the pair out, so a command
+# holding one gets the answer a push named whole gets (claude-config#5178).
+out="$(pre_payload "$REPO" "ls src/{a,b}" | bash "$NOLIB/pr-review-push-gate.sh" 2>&1)"; rc=$?
+check_eq "#5178 a push gate without its libraries refuses a command holding a pair of braces, as it does a push named whole" "2" "$rc"
+check "#5178 and says which are missing" "lib/merge-target.sh" "$out"
+out="$(pre_payload "$REPO" "ls -la src" | bash "$NOLIB/pr-review-push-gate.sh" 2>&1)"; rc=$?
+check_eq "#5178 control: and passes a command holding neither, saying nothing" "0|" "$rc|$out"
 # Neither reader on PATH: the same.
 NOREADER="$WORKDIR/noreader"; cp -R "$NOCLAUDE" "$NOREADER"; rm -f "$NOREADER"/jq "$NOREADER"/python3*
 out="$(pre_payload "$REPO" "git push" | PATH="$NOREADER" bash "$PUSH_GATE" 2>&1)"; rc=$?
@@ -443,6 +450,11 @@ out="$(pre_payload "$REPO" "echo one \\
 two" | PATH="$NOREADER" bash "$PUSH_GATE" 2>&1)"; rc=$?
 check_eq "#3739 and passes a command continued over a line that names no push" "0" "$rc"
 check_eq "#3739 saying nothing" "" "$out"
+out="$(pre_payload "$REPO" "ls src/{a,b}" | PATH="$NOREADER" bash "$PUSH_GATE" 2>&1)"; rc=$?
+check_eq "#5178 a push gate with neither jq nor python3 refuses a command holding a pair of braces, as it does a push named whole" "2" "$rc"
+check "#5178 and says a reader is missing" "neither jq nor python3" "$out"
+out="$(pre_payload "$REPO" "echo {a b}" | PATH="$NOREADER" bash "$PUSH_GATE" 2>&1)"; rc=$?
+check_eq "#5178 control: and passes a command whose braces are no pair, saying nothing" "0|" "$rc|$out"
 
 # 4e. the override: allowed, with a line saying it was skipped.
 reset_state

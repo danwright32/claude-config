@@ -275,6 +275,8 @@ declare_standin(){ printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4"; }
     "says the notice and exits 0, as the library's own does, so it decides nothing; test-hook-notice.sh holds every hook to the one body the library's header gives (#1906)"
   declare_standin this-mac.sh this_mac_name '^[[:space:]]*\{[[:space:]]*return 1;[[:space:]]*\}[[:space:]]*$' \
     "answers as the library's own does when the Mac's name cannot be read; the name goes into a record and decides nothing (#2561)"
+  declare_standin brace-pair.sh bp_holds_pair '^[[:space:]]*\{ case "\$1" in \*'"'"'\{'"'"'\[!\\"\]\*\) ;; \*\) return 1 ;; esac; \}[[:space:]]*$' \
+    "answers yes for every text with a brace that could open a pair, as the library's own does when the pair's definition cannot load, and a yes only sends the call on to the gate's own reading; lib/hand-rolled-brace-pair.py holds every hook to the one body the library's header gives (#5178)"
 } > "$WORK/standins"
 examined_standin(){ # examined_standin <library> <function> <rest of the line>
   local lib fn shape _why

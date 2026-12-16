@@ -1595,6 +1595,14 @@ for lib in pr-opening.sh merge-target.sh shell-words.py; do
   check "N7 as this command, which it could not read" "Refusing this command, which names gh and then pr: RECORD NOT READ" "$(cat "$ERR")"
   check_not "N7 and never as an opening" "Refusing to open the pull request" "$(cat "$ERR")"
   check "N7 with lib/$lib missing, the refusal names the reinstall" "claude-sync pull" "$(cat "$ERR")"
+  # A pair of braces can make gh and pr, and nothing here can write the pair out, so a command
+  # holding one gets the answer a gh pr command gets, said of what it holds (claude-config#5178).
+  payload_of "$REPO" "ls src/{a,b}" | bash "$MISSING/review-before-pr-gate.sh" > "$OUT" 2> "$ERR"; rc=$?
+  check_eq "#5178 with lib/$lib missing, a command holding a pair of braces is refused as a gh pr command is" "2" "$rc"
+  check "#5178 as this command, saying what it holds" "Refusing this command, which holds a pair of braces that can make gh and pr: RECORD NOT READ" "$(cat "$ERR")"
+  check_not "#5178 and never as one naming them" "which names gh and then pr" "$(cat "$ERR")"
+  payload_of "$REPO" "echo {a b}" | bash "$MISSING/review-before-pr-gate.sh" > "$OUT" 2> "$ERR"; rc=$?
+  check_eq "#5178 control: with lib/$lib missing, a command whose braces are no pair passes" "0" "$rc"
 done
 # The shared reading's own word file missing, with a review agent running: without that file the
 # shared reading takes any gh pr command for an opening, so each is refused as this command,

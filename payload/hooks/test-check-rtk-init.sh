@@ -181,6 +181,17 @@ check_eq "#1468 a payload nothing can read, naming rtk init, is refused" "2" "$r
 check "#1468 and says the payload could not be read" "could not read the hook payload" "$out"
 out="$(payload "ls -la" | bash "$LONE/check-rtk-init.sh" 2>&1)"; rc=$?
 check_eq "#1468 control: a command naming neither passes in silence even with the reader missing" "0|" "$rc|$out"
+# A pair of braces can make both words, and nothing here can write the pair out, so a command
+# holding one gets the answer one naming them gets, said of what it holds (claude-config#5178).
+out="$(payload "ls src/{a,b}" | bash "$LONE/check-rtk-init.sh" 2>&1)"; rc=$?
+check_eq "#5178 with lib/shell-words.py missing a command holding a pair of braces is refused, as one naming rtk init is" "2" "$rc"
+check "#5178 and says what it holds" "holds a pair of braces, which can make the words rtk and init" "$out"
+check "#5178 and names that file" "shell-words.py" "$out"
+out="$(payload "echo {a b}" | bash "$LONE/check-rtk-init.sh" 2>&1)"; rc=$?
+check_eq "#5178 control: a command whose braces are no pair passes in silence" "0|" "$rc|$out"
+nopy "ls src/{a,b}"
+check_eq "#5178 with no python3 a command holding a pair of braces is refused" "2" "$rc"
+check "#5178 and says it could not be judged" "could not be read" "$out"
 
 # 5. A redirection in front of rtk is the shell's, never the command's name (claude-config#2235).
 # `2>/dev/null rtk init -g` runs rtk init. The reader took the redirection for the command's name, so
