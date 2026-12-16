@@ -2246,7 +2246,10 @@ took 166 to 173 seconds with the load average under 25 (265 to 269 above 40), an
 `test-merge-when-ready.sh` (sections 1 to 9b) and `test-merge-when-ready-ci.sh` (9c to 10), 89 and
 94 seconds each alone. A replayed receive that picks the hook coverage suite took 219 seconds instead
 of 695. One that picks all seven merge suites still took 623, held up by `test-pr-review.sh` and
-`test-merge-script-route.sh`, so #4519 stays open for them.
+`test-merge-script-route.sh`. #4519 then closed with pull request 5182, which cut the processes a
+plain merge run starts from 594 to 239 and split `test-merge-when-ready-line.sh` in two, measured on
+the personal MacBook on 2026-12-14. A quiet receive of a merge helper change was not measured there:
+its estimate, about 475 seconds, misses that pull request's 420 second promise.
 
 `test-merge-when-ready-ci.sh` spent most of its time in seven runs that wait on the injected clock,
 since each look the helper takes starts dozens of processes: four ran out a 15 minute deadline
