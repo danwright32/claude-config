@@ -225,9 +225,9 @@ field_is "k06: no input key beyond the command" "$LOG" 'sorted(r["input"])' "['c
 field_is "k07: nothing was taken out of it" "$LOG" 'r["redacted"]' "0"
 field_is "k08: the time, in UTC" "$LOG" 'r["at"].endswith("Z") and len(r["at"]) == 20' "True"
 field_is "k09: the tool call's id" "$LOG" 'r["tool_use_id"]' "toolu_log_test"
-LOGMODE="$(stat -f '%Lp' "$LOG" 2>/dev/null)"
+LOGMODE="$(stat -c '%a' "$LOG" 2>/dev/null || stat -f '%Lp' "$LOG" 2>/dev/null)"
 [ "$LOGMODE" = 700 ] && check "k10: the log folder is this account's alone" ok || check "k10: the log folder is this account's alone" "mode $LOGMODE"
-FILEMODE="$(stat -f '%Lp' "$LOG/refusals.jsonl" 2>/dev/null)"
+FILEMODE="$(stat -c '%a' "$LOG/refusals.jsonl" 2>/dev/null || stat -f '%Lp' "$LOG/refusals.jsonl" 2>/dev/null)"
 [ "$FILEMODE" = 600 ] && check "k11: the log file is this account's alone" ok || check "k11: the log file is this account's alone" "mode $FILEMODE"
 
 fresh
