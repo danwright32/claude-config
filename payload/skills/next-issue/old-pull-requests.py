@@ -1082,7 +1082,8 @@ def bottom_of(row, waiting):
             return row
         seen.add(below["number"])
         at = below
-    return row
+    # The last step can land on the bottom itself.
+    return at if waiting.get(at.get("on")) is None else row
 
 
 def cmd_offer(argv):

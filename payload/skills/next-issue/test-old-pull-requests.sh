@@ -1066,6 +1066,32 @@ same "one per stack: the lowest pull request that would not merge is the one ask
 reset
 prs prs.json '{"number":41,"headRefName":"fix/41-a","baseRefName":"fix/42-b"}' '{"number":42,"headRefName":"fix/42-b","baseRefName":"fix/41-a"}'
 same "one per stack: a stack that comes back round asks about each of its pull requests" "41 42" "$(asked_over 2)"
+# A stack 52 deep runs past the walk's bound (STACK_DEPTH, 50 steps): the top is 51 steps above the
+# bottom, so it finds no bottom and is asked about as itself, and the bottom names the 50 within
+# reach, the first five by name and then how many more. Branch names carry no digits, so no row
+# names an issue to read.
+reset
+deep=()
+while IFS= read -r spec; do deep+=("$spec"); done < <(python3 -I -c '
+import json
+name = lambda i: "deep-" + chr(97 + i // 26) + chr(97 + i % 26)
+for i in range(52):
+    r = {"number": 1001 + i, "title": f"Level {i}", "headRefName": name(i), "createdAt": f"2026-11-{29 - i // 4:02d}T12:00:00Z"}
+    if i:
+        r["baseRefName"] = name(i - 1)
+    else:
+        r["isDraft"] = True
+    if i == 51:
+        r["createdAt"] = "2026-11-01T12:00:00Z"
+    print(json.dumps(r))')
+prs prs.json "${deep[@]}"
+run offer --now "$NOW"
+has "deep stack: a row past the walk's bound finds no bottom and is asked about as itself" "ASK PR #1052 " "$out"
+run offer --now 2026-12-08T13:00:00Z
+has "deep stack: the bottom is asked about too" "ASK PR #1001 " "$out"
+has "deep stack: naming the first five that wait on it, then how many more" \
+  'ASK WAITING 50 of Dan'"'"'s old pull requests here are stacked on this one and wait on this answer: pull request 1002, "Level 1"; pull request 1003, "Level 2"; pull request 1004, "Level 3"; pull request 1005, "Level 4"; pull request 1006, "Level 5"; and 45 more.' "$out"
+has "deep stack: the row past the bound is counted as waiting apart" "ASK MORE 1 more of Dan's old pull requests here waits on his answer" "$out"
 # A list kept before rows named what they are stacked on is still read whole, each row its own question.
 reset
 mkdir -p "$LISTS"
