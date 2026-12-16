@@ -496,7 +496,8 @@ What the write holds to:
   and the head receipt keeps it as `screenshots_section` (`written`, `kind`, `detail`, the pull
   request and when), which `run_session.py status <head receipt id>` prints. The refusals of the
   edit itself: `screenshots-body-unreadable` (GitHub would not give the description, or its answer
-  named no head commit; nothing was uploaded), `screenshots-body-markers` (the description holds
+  named no head commit; the description was left as it was, and the pictures were uploaded only
+  where the refusal came at the second read, just before the edit), `screenshots-body-markers` (the description holds
   block start or end lines that do not mark one block with a manifest that reads: stray ones, the
   two quoted in a person's own words, or a block damaged by hand. A person deletes them by hand,
   since nothing else in a description is ever removed),

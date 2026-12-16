@@ -417,7 +417,8 @@ def remember_block(receipt_id, text, home=None):
             f.write(line)
     except OSError as e:
         v.fail("render-not-remembered", "the fingerprint of the screenshots block could not be written to %s (%s),"
-               " so the merge check would refuse it: render it again once that is fixed" % (path, e))
+               " so the merge check would refuse it: run the command that wrote the block again once that"
+               " is fixed" % (path, e))
 
 
 def load_block_digests(receipt_id, home=None):
@@ -503,8 +504,9 @@ def _pull(gh, slug, pr, head_sha):
 def write_section(areas, slug, pr, base_rid, head_rid, gh=None, home=None, link=None):
     """Publish a run's pictures and write their block into the pull request's body on GitHub.
 
-    The body is read twice: before anything is uploaded, so every refusal comes first, and again
-    right before the edit, so the body written into is the one GitHub holds then. Only the block is
+    The body is read twice: before anything is uploaded, so a refusal there uploads nothing, and
+    again right before the edit, so the body written into is the one GitHub holds then. A refusal
+    at the second read comes after the pictures were uploaded and leaves the body as it was. Only the block is
     changed (apply_block). The edit counts as made once the body GitHub answers it with holds the
     block. Returns what was written; every refusal is a VerificationError.
     """
