@@ -1818,6 +1818,11 @@ def script_strings_as_text(cmd):
 #         (NOT_READ_BACK, DEFINES).
 #      d. Any other word of the command that holds the name of the file keeps the body read,
 #         as it was: a value, the body of another heredoc.
+#      e. Every heredoc of the command has a quoted end marker. The shell works out a body
+#         under a marker with no quotes as cat copies it, and a flag of zsh runs a
+#         substitution written there with an escaped dollar sign, which no reading takes for
+#         a command. Main refuses such a call only for the bash -n that the parsed only row
+#         blanks.
 #    bash -n reads a file and runs none of it, and the shared reader takes any file bash is
 #    given for one it runs. So a bash -n of such a file is blanked for the reading of commands
 #    alone (the parsed only row), and the body stays in that reading, where a script file the
@@ -2094,7 +2099,10 @@ def read_back(cmd):
     try:
         parts, spans, heredocs = [], [], []
         _sw.commands(cmd, heredocs=heredocs, parts=parts, spans=spans)
-        if len(heredocs) != len(spans):
+        # The shell works out a body whose end marker is not quoted as cat copies it, and a
+        # flag of zsh runs a substitution there that no reading takes for a command. One
+        # such body anywhere in the call is enough, so every heredoc of the call is quoted.
+        if len(heredocs) != len(spans) or not all(quoted for quoted, _, _ in heredocs):
             return nothing
         parts.sort(key=lambda p: p["start"])
         # Inside a group, a loop or a test, what a reader prints goes where the whole of that
@@ -2102,7 +2110,7 @@ def read_back(cmd):
         if any(p["how"] == "case" or COMPOUND.match(cmd[p["start"]:p["end"]]) for p in parts):
             return nothing
         bodies, parsed, rest_of_it = [], [], list(cmd)
-        for (opener, start, end), (quoted, _, _) in zip(spans, heredocs):
+        for opener, start, end in spans:
             at = next((k for k, p in enumerate(parts) if any(o[0] == opener for o in p["openers"])), None)
             # Only a command the session shell runs itself, its output not piped on to another.
             if at is None or parts[at]["scope"] != (0,) or parts[at]["how"] == "|":
@@ -2151,8 +2159,7 @@ def read_back(cmd):
                 continue
             bodies.append((start, end))
             parsed += parsing
-            if quoted:
-                rest_of_it[start:end] = " " * (end - start)
+            rest_of_it[start:end] = " " * (end - start)
         if not bodies or NOT_READ_BACK.search("".join(rest_of_it)) or not defines_nothing(cmd, parts):
             return nothing
         READ_BACK[cmd] = (bodies, parsed)

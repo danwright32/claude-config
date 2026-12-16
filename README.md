@@ -1388,7 +1388,9 @@ be read the command is read as it always was. Its rows:
   only bare and in front as the home folder. No reading judges a file with a value put in, and
   a file is found by the word payload in it, so a file under a value (`"$N/a.sh"`, `~N/a.sh`), one
   whose folder is spelled in pieces (`pay""load`) and one the shell works out (`=name`) keep
-  the body read. Every command
+  the body read. Every heredoc of the command has a quoted end marker (`<<'EOF'`): the shell
+  works out a body under a bare marker as cat copies it, and a flag of zsh runs a substitution
+  written there with an escaped dollar sign (`${(e)${:-\$(touch FILE)}}`). Every command
   written after the copy is `tail`, `head`, `cut`, `grep`, `cat` or `wc` under its bare name, or
   `bash -n FILE` and nothing more, with no redirection and no substitution, and every member of
   its pipeline is such a command. Where it names the file, the file is spelled as the copy

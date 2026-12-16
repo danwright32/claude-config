@@ -387,6 +387,49 @@ bash -n @ELSE@/m2.sh
 C
 runbash "$CMD"
 allowed "b09b: cat into a file written out in full, then bash -n"
+# A body under an end marker with no quotes is worked out by the shell as cat copies it, and
+# a flag of zsh runs a substitution written with an escaped dollar sign. So the row takes a
+# call only where every heredoc in it has a quoted end marker.
+WORKED='${(e)${:-\$(touch @DEV@/payload/hooks/x.sh)}}'
+for copy in 'cat >' '/bin/cat >' 'cat >>'; do
+  cmd <<C
+$copy @ELSE@/n.txt <<EOF
+$WORKED
+EOF
+bash -n @ELSE@/n.txt
+C
+  runbash "$CMD"
+  refused "twin: a body under an end marker with no quotes, holding a flag zsh works out, then bash -n: $copy"
+done
+cmd <<C
+cat > @ELSE@/n.txt <<EOF
+$WORKED
+EOF
+tail -1 @ELSE@/n.txt
+bash -n @ELSE@/n.txt
+C
+runbash "$CMD"
+refused "twin: the same, read by tail and then bash -n"
+cmd <<C
+cat > @ELSE@/n.txt <<'A' <<B
+hi
+A
+$WORKED
+B
+bash -n @ELSE@/n.txt
+C
+runbash "$CMD"
+refused "twin: two heredocs on one cat, the first with a quoted end marker and the second without"
+cmd <<C
+cat > @ELSE@/n.txt <<A <<'B'
+$WORKED
+A
+hi
+B
+bash -n @ELSE@/n.txt
+C
+runbash "$CMD"
+refused "twin: two heredocs on one cat, the first without a quoted end marker and the second with"
 for reader in "tail -3" "head -5" "cut -c1-80" "grep -n payload" "cat" "wc -l"; do
   cmd <<C
 cat >> @ELSE@/n.md <<'EOF'
