@@ -21,7 +21,7 @@ fail=0
 check() { if [[ "$2" == "ok" ]]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL: $1 ($2)" | sed '2,$s/^/  /'; fi; }
 check_eq() { if [[ "$3" == "$2" ]]; then check "$1" ok; else check "$1" "expected '$2', got '$3'"; fi; }
 
-for f in "$HELPER" "$SCAN" "$DIR/lib/merge-first-words.sh"; do
+for f in "$HELPER" "$SCAN"; do
   if [ ! -f "$f" ]; then
     echo "FAIL: test-brace-pair: ${f#"$DIR"/} is missing beside this suite"
     printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" 1
@@ -54,10 +54,8 @@ install_in() {
     || check "lib/brace-pair.sh installs into ${1#"$TMPROOT"/}" "install-hook-libs.py refused it"
 }
 FULL="$TMPROOT/full/probe.sh"
-NODEF="$TMPROOT/nodef/probe.sh"
 NOLIB="$TMPROOT/nolib/probe.sh"
 probe_in "$TMPROOT/full"; install_in "$TMPROOT/full"
-probe_in "$TMPROOT/nodef"; install_in "$TMPROOT/nodef"
 probe_in "$TMPROOT/nolib"
 # payload_of <command>: the command inside a hook payload, as JSON spells it.
 payload_of() { python3 -c 'import json,sys; print(json.dumps({"tool_name": "Bash", "tool_input": {"command": sys.argv[1]}, "cwd": "/x"}))' "$1"; }
@@ -83,32 +81,20 @@ ROWS
 check_eq "a payload holding no command has no pair for its own JSON" "1" \
   "$(bash "$FULL" '{"tool_name":"Read","tool_input":{"file_path":"/x","limit":5},"cwd":"/x"}' 2>&1)"
 
-echo "lib/brace-pair.sh: a definition, or a library, that cannot load is a yes"
-# The definition is loaded only for a text with a brace that could open a pair, and a text with
-# none is answered without it.
-NODEF_LIB="$TMPROOT/nodef/lib"
-rm -f "$NODEF_LIB/merge-first-words.sh"
-check_eq "without lib/merge-first-words.sh a text with a brace is a yes" "0" "$(bash "$NODEF" "echo ${OPEN}a b}" 2>&1)"
-check_eq "and its payload is a yes" "0" "$(bash "$NODEF" "$(payload_of "echo ${OPEN}a b}")" 2>&1)"
-check_eq "and a text with no brace is still a no" "1" "$(bash "$NODEF" "ls -la" 2>&1)"
-check_eq "and so is the payload of one" "1" "$(bash "$NODEF" "$(payload_of "ls -la")" 2>&1)"
-# A definition that loads but defines nothing is no answer either.
-printf 'return 1\n' > "$NODEF_LIB/merge-first-words.sh"
-check_eq "with a lib/merge-first-words.sh that defines nothing a text with a brace is a yes" "0" "$(bash "$NODEF" "ls src/${OPEN}a,b}" 2>&1)"
-# Without the library itself the one load line answers as the library does without the
-# definition: yes for a text with a brace, and no for a text with none, so a hook with nothing
-# to read by still lets a command through that holds no brace.
+echo "lib/brace-pair.sh: it sources nothing, and a hook without it errs wide"
+# The Slack drafts gate follows the files a script sources three deep and is sure of no name past
+# that, so a library that lib/push-scope.sh and lib/merge-first-words.sh load may add no level
+# below them: with one more, the gate refused to run three suites (tests/test-hang-wait-suites-gate.sh).
+# install-hook-libs.py copies a library with every file it sources, so alone it copies one file.
+check_eq "lib/brace-pair.sh installs alone, since it sources no file" "brace-pair.sh" "$(ls "$TMPROOT/full/lib" | tr '\n' ' ' | sed 's/ $//')"
+# Without the library the one load line answers yes for a text with a brace that could open a
+# pair, and no for a text with none, so a hook with nothing to read by still lets a command
+# through that holds no brace.
 check_eq "without lib/brace-pair.sh the load line answers yes for a text with a pair" "0" "$(bash "$NOLIB" "ls src/${OPEN}a,b}" 2>&1)"
 check_eq "and for the payload of one" "0" "$(bash "$NOLIB" "$(payload_of "ls src/${OPEN}a,b}")" 2>&1)"
 check_eq "and for a text with a brace that is no pair" "0" "$(bash "$NOLIB" "echo ${OPEN}a b}" 2>&1)"
 check_eq "and no for a text with no brace" "1" "$(bash "$NOLIB" "ls -la" 2>&1)"
 check_eq "and for the payload of one" "1" "$(bash "$NOLIB" "$(payload_of "ls -la")" 2>&1)"
-# The definition is not loaded for a text it is not needed for: a library that would say so is
-# never sourced.
-printf 'echo LOADED\nmfw_holds_pair() { return 1; }\n' > "$NODEF_LIB/merge-first-words.sh"
-check_eq "the definition is not loaded for a text with no brace" "1" "$(bash "$NODEF" "ls -la" 2>&1)"
-check_eq "nor for a payload whose only braces are its own" "1" "$(bash "$NODEF" "$(payload_of "ls -la")" 2>&1)"
-check_eq "and is loaded for one with a brace" "LOADED 1" "$(bash "$NODEF" "ls src/${OPEN}a,b}" 2>&1 | tr '\n' ' ' | sed 's/ $//')"
 
 echo "a gate without lib/brace-pair.sh decides a braced command as it does with it"
 # test-gates-fail-closed.sh runs every gate with this library gone on a call that names the gate's
@@ -153,27 +139,26 @@ TH="$T/payload/hooks"
 mkdir -p "$TH/lib" "$T/tools"
 # The shapes the hooks used, one per file, each a copy.
 printf '%s\n' '#!/usr/bin/env bash' 'holds_pair() {' '  case "$payload" in *x*) ;; *) return 1 ;; esac' \
-  '  declare -F mfw_holds_pair >/dev/null || . "$HOOK_DIR/lib/merge-first-words.sh" 2>/dev/null || return 0' \
-  '  mfw_holds_pair "$payload"' '}' > "$TH/own-shim.sh"
-printf '%s\n' '#!/usr/bin/env bash' 'f() { [[ "$1" =~ $MFW_PAIR ]]; }' > "$TH/lib/own-pattern.sh"
+  '  [[ "$payload" =~ $BP_PAIR ]]' '}' > "$TH/own-shim.sh"
+printf '%s\n' '#!/usr/bin/env bash' 'f() { [[ "$1" =~ $BP_PAIR ]]; }' > "$TH/lib/own-pattern.sh"
 printf '%s\n' '#!/bin/bash' 'pair_holds_pair() { return 1; }' > "$TH/own-noext"
 # Asking the library with no load line, or behind a load with another fallback, is a copy too:
 # a missing library would then read as no pair anywhere.
 printf '%s\n' '#!/usr/bin/env bash' 'bp_holds_pair "$payload" || exit 0' > "$TH/own-noload.sh"
 printf '%s\n' '#!/usr/bin/env bash' '. "$HOOK_DIR/lib/brace-pair.sh" 2>/dev/null || bp_holds_pair() { return 0; }' \
   'bp_holds_pair "$payload" || exit 0' > "$TH/own-fallback.sh"
-# What is not a copy: the one load line and a question after it, a comment, a suite, the library,
-# the file holding the definition, and a file outside the hooks.
-printf '%s\n' '#!/usr/bin/env bash' '# asks mfw_holds_pair through the library' \
+# What is not a copy: the one load line and a question after it, a comment, a suite, the library
+# and a file outside the hooks.
+printf '%s\n' '#!/usr/bin/env bash' '# asks for BP_PAIR through the library' \
   "$LOAD_LINE" \
   'bp_holds_pair "$payload" || exit 0' > "$TH/clean.sh"
 printf '%s\n' '#!/usr/bin/env bash' '. "${_X_LIB}/brace-pair.sh"'"${LOAD_LINE#*'brace-pair.sh"'}" \
   'x() { bp_holds_pair "$1"; }' > "$TH/lib/clean-lib.sh"
 printf '%s\n' '#!/usr/bin/env bash' 'echo "no pair here"' > "$TH/plain.sh"
-printf '%s\n' '#!/usr/bin/env bash' 'mfw_holds_pair "$1"' > "$TH/test-clean.sh"
+printf '%s\n' '#!/usr/bin/env bash' '[[ "$1" =~ $BP_PAIR ]]' > "$TH/test-clean.sh"
 python3 "$DIR/lib/install-hook-libs.py" "$DIR/lib" "$TH/lib" brace-pair.sh >/dev/null \
   || check "lib/brace-pair.sh installs into the scan's tree" "install-hook-libs.py refused it"
-printf '%s\n' '#!/usr/bin/env bash' 'mfw_holds_pair "$1"' > "$T/tools/clean.sh"
+printf '%s\n' '#!/usr/bin/env bash' '[[ "$1" =~ $BP_PAIR ]]' > "$T/tools/clean.sh"
 LIST="payload/hooks/own-shim.sh
 payload/hooks/lib/own-pattern.sh
 payload/hooks/own-noext
@@ -184,16 +169,15 @@ payload/hooks/lib/clean-lib.sh
 payload/hooks/plain.sh
 payload/hooks/test-clean.sh
 payload/hooks/lib/brace-pair.sh
-payload/hooks/lib/merge-first-words.sh
 tools/clean.sh"
 out="$(printf '%s\n' "$LIST" | python3 "$SCAN" --root "$T" 2>"$TMPROOT/err")"; rc=$?
 check_eq "a tree holding a hand written copy fails the scan" "1" "$rc"
-for f in payload/hooks/own-shim.sh:2 payload/hooks/own-shim.sh:4 payload/hooks/own-shim.sh:5 payload/hooks/lib/own-pattern.sh:2 \
+for f in payload/hooks/own-shim.sh:2 payload/hooks/own-shim.sh:4 payload/hooks/lib/own-pattern.sh:2 \
   payload/hooks/own-noext:2 payload/hooks/own-noload.sh:2 payload/hooks/own-fallback.sh:2; do
   case "$out" in *"$f: "*) check "and names $f" ok ;; *) check "and names $f" "$out" ;; esac
 done
 for f in payload/hooks/clean.sh payload/hooks/lib/clean-lib.sh payload/hooks/plain.sh payload/hooks/test-clean.sh \
-  payload/hooks/lib/brace-pair.sh payload/hooks/lib/merge-first-words.sh tools/clean.sh; do
+  payload/hooks/lib/brace-pair.sh tools/clean.sh; do
   case "$out" in *"$f:"*) check "and does not name $f" "$out" ;; *) check "and does not name $f" ok ;; esac
 done
 grep -q 'lib/brace-pair.sh' "$TMPROOT/err" && check "and says to ask lib/brace-pair.sh" ok \

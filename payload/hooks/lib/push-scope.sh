@@ -713,8 +713,8 @@ ps_is_git_add() { ps__runs_git_sub "$1" add; }
 # (`git pu{sh,sh} origin x`, claude-config#5178), and the shared reader writes such a pair out as
 # a command of its own, whose text holds the word. So a question that leaves on a command's text
 # before any reading reads on a command that holds such a pair. Which text holds one is
-# lib/brace-pair.sh's to say, the one test every hook asks; with it, or the definition behind
-# it, not loadable every command holding a brace that could open a pair is read on.
+# lib/brace-pair.sh's to say, the one test every hook asks; with it not loadable every command
+# holding a brace that could open a pair is read on.
 ps__may_build() {   # $1 = command
   bp_holds_pair "$1"
 }

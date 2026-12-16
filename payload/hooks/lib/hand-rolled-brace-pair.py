@@ -3,14 +3,14 @@
 asking lib/brace-pair.sh (claude-config#5178).
 
 A gate that leaves on a command's text before any reader loads must read on when the text holds
-such a pair, since the pair can make the word the gate looks for. Asking that takes three steps
-that have to agree everywhere: a cheap test for a brace, a load of the pair's one definition only
-when that test says yes, and a yes when the definition cannot load. lib/brace-pair.sh is the one
-copy of those steps, and this finds the next hook that writes its own (L613).
+such a pair, since the pair can make the word the gate looks for. Which text holds one, and what
+a hook answers when it cannot ask, have to agree everywhere. lib/brace-pair.sh is the one copy of
+the pair's pattern and of the function that asks it, and this finds the next hook that writes its
+own (L613).
 
 WHAT IT LOOKS FOR, in a shell file under payload/hooks/ (a .sh, or a file with no extension whose
 first line runs a shell):
-  - a line that names the definition itself, mfw_holds_pair or MFW_PAIR;
+  - a line that names the pattern itself, BP_PAIR;
   - a line that defines a function whose name ends in holds_pair, other than the one line a hook
     loads the library by, which answers yes for every text with a brace that could open a pair
     when the library cannot load (the line is in lib/brace-pair.sh's header), with the hook's
@@ -20,8 +20,8 @@ first line runs a shell):
 Comments, and a line inside a quoted string spanning lines, are not code and are not judged
 (lib/shell_code_lines.py).
 
-NOT READ: the suites (a test-*.sh); lib/brace-pair.sh, which is the copy; lib/merge-first-words.sh,
-which holds the definition; and anything outside payload/hooks/.
+NOT READ: the suites (a test-*.sh); lib/brace-pair.sh, which is the copy; and anything outside
+payload/hooks/.
 
 stdin is the files to judge, one per line relative to --root, as lib/repo-files.sh lists them. Each
 finding is printed as <file>:<line>: <text>. Exit 1 with findings, 0 with none, and 2 when no file
@@ -39,11 +39,11 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from shell_code_lines import code_lines  # noqa: E402
 
 HOOKS = 'payload/hooks/'
-OWNERS = ('payload/hooks/lib/brace-pair.sh', 'payload/hooks/lib/merge-first-words.sh')
+OWNERS = ('payload/hooks/lib/brace-pair.sh',)
 SUITE = re.compile(r'(^|/)test-[^/]*$')
 SHEBANG = re.compile(r'^#!.*\b(ba|z|k|da)?sh\b')
 
-DEFINITION = re.compile(r'\b(?:mfw_holds_pair|MFW_PAIR)\b')
+DEFINITION = re.compile(r'\bBP_PAIR\b')
 DEFINES = re.compile(r'(?:^|[;&|{(]|\bfunction)\s*\w*holds_pair\s*\(\)')
 FALLBACK = "bp_holds_pair() { case \"$1\" in *'{'[!\\\"]*) ;; *) return 1 ;; esac; }"
 LOAD = re.compile(r'^\s*\. "\$\{?[A-Za-z_][A-Za-z0-9_]*\}?/(?:lib/)?brace-pair\.sh" 2>/dev/null \|\| '

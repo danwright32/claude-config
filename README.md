@@ -4814,13 +4814,15 @@ text names. `amend-force-push-gate.sh` refuses `git commit
 -{-amend,-no-edit}`, `git pu{sh,sh} --force origin main` and `env -u {X,gi}t push --force
 origin main`, and `no-verify-gate.sh` refuses `git push --no-verif{y,y} origin main`. Both judge
 agents only and send on any command with a `{`, a comma and a `}`. The others ask
-`bp_holds_pair` in `lib/brace-pair.sh`, the one copy of that test: it loads the pair's one
-definition (`mfw_holds_pair`) only for a text with a `{` that no `"` follows, and answers yes
-for such a text when the definition cannot load. A hook loads the library by one line, which
-gives that same answer when the library itself cannot load, and `lib/hand-rolled-brace-pair.py`
-(run over the tree by `hooks/test-brace-pair.sh`) fails on a hook that asks the definition
-itself, defines a test of its own, or asks the library without that line; it was seen to fail
-on the thirteen gates and two libraries that each held a copy. The gates are
+`bp_holds_pair` in `lib/brace-pair.sh`, the one home of the pair's pattern (a `{`, a comma and a
+`}` with no blank, quote or brace between them) and of that test. A hook loads the library by
+one line, which answers yes for every text with a `{` that no `"` follows when the library
+cannot load, and `lib/hand-rolled-brace-pair.py` (run over the tree by
+`hooks/test-brace-pair.sh`) fails on a hook that names the pattern itself, defines a test of its
+own, or asks the library without that line; it was seen to fail on the thirteen gates and two
+libraries that each held a copy. The library sources no file: the Slack drafts gate follows the
+files a script sources three deep, and with the pattern one level further down it refused to run
+three suites (`tests/test-hang-wait-suites-gate.sh`). The gates are
 `pr-review-push-gate.sh`, which left on a payload without the word push, so `git
 {-cx.y=pu,pu}sh origin <branch>` started no review of the branch; `stacked-branch-delete-gate.sh`,
 whose screen looks for a delete's words (`git push origin --del{ete,ete} <base>`, `git push
@@ -4878,7 +4880,7 @@ the first filter they share (`mfw_may_merge` in `lib/merge-first-words.sh`) and 
 own tests (`lib/merge-target.sh`), and `gh pr {mer,--subject=x}ge 7 --squash`, which both shells
 run as `gh pr merge --subject=xge 7 --squash`, merged a red pull request past every one of them
 (claude-config#5243). Both now send on a command holding the pair the reader writes out
-(`mfw_holds_pair`: a `{`, a comma and a `}` with no blank, quote or brace between them), in any
+(`bp_holds_pair`: a `{`, a comma and a `}` with no blank, quote or brace between them), in any
 session and whatever program the text names, since braces can make the program's name too. What
 the pair makes is then judged as the plain command is: a merge through gh or its REST endpoint,
 `npm run mer{ge,ge}`, `git {-cx.y=pu,pu}sh origin HEAD:main` and a curl to
