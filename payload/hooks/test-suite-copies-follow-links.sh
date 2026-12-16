@@ -55,10 +55,13 @@ refused="$(cd "$TMPROOT" && DIR="$DIR" OUTSIDE="$OUTSIDE" bash -c '
   printf "folder %s %s|" "$rc" "$said"
   said="$( (installed block-red-merge.sh "$STUBS/red-gate.sh") 2>&1)"; rc=$?
   case "$said" in *"refusing to write the stand in $FAKE_HOOKS/block-red-merge.sh"*"SUITE-RESULT passed=0 failed=1"*) said=named ;; esac
-  printf "file %s %s" "$rc" "$said"
+  printf "file %s %s|" "$rc" "$said"
+  said="$( (FAKE_HOOKS_REAL=""; installed lib/pr-review.sh "$STUBS/pr-review.sh") 2>&1)"; rc=$?
+  case "$said" in *"could not read where the installed copy $FAKE_HOOKS is"*"SUITE-RESULT passed=0 failed=1"*) said=named ;; esac
+  printf "unread %s %s" "$rc" "$said"
 ' 2>&1)"
-check_eq "#5173 the harness refuses a stand in through a linked folder or over a linked file, naming it and saying the suite failed, and writes neither" \
-  "folder 2 named|file 2 named|real lib|real gate" "$refused|$(cat "$OUTSIDE/pr-review.sh")|$(cat "$OUTSIDE/gate.sh")"
+check_eq "#5173 the harness refuses a stand in through a linked folder, over a linked file, or when where its copy is could not be read, naming why and saying the suite failed, and writes none" \
+  "folder 2 named|file 2 named|unread 2 named|real lib|real gate" "$refused|$(cat "$OUTSIDE/pr-review.sh")|$(cat "$OUTSIDE/gate.sh")"
 
 # ---- the scan: no suite copies its own folder, or anything in it, keeping links ----
 SCAN="$DIR/lib/linked-copy-scan.py"

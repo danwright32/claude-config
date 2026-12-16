@@ -800,6 +800,12 @@ installed(){ # installed <path inside the fake hooks folder> <the script it hand
   # A stand in is written only where its path resolves inside this copy: through a link it would
   # overwrite whatever the link points at, which is the real checkout's file (claude-config#5173).
   local at="$FAKE_HOOKS/$1" parent
+  # Empty, the test below would accept every absolute path.
+  if [ -z "$FAKE_HOOKS_REAL" ] || [ ! -d "$FAKE_HOOKS_REAL" ]; then
+    echo "merge-when-ready-harness: refusing to write the stand in $at: could not read where the installed copy $FAKE_HOOKS is, so whether the stand in stays inside it cannot be told" >&2
+    printf 'SUITE-RESULT passed=0 failed=1\n'
+    exit 2
+  fi
   parent="$(cd "${at%/*}" 2>/dev/null && pwd -P)"
   case "$parent/" in "$FAKE_HOOKS_REAL"/*) ;; *) parent="" ;; esac
   if [ -z "$parent" ] || [ -L "$at" ]; then
