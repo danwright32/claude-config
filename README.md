@@ -763,7 +763,10 @@ of them: `skills/next-issue/old-pull-requests.py`.
   quotes the first sentence of a section of its description saying why it is held, such as `Held
   as a draft` (claude-config#5207): on 2026-12-15 Dan picked a merge for the third draft of a stack
   held for a migration and two sign offs, which the question had not said. A held section makes no
-  ready pull request a question (Dan, 2026-12-15). A pull request is closed only on his pick of
+  ready pull request a question (Dan, 2026-12-15). A stack is one question, about the pull request
+  at its bottom, saying which stacked on it wait on the answer: one stacked on a pull request that
+  also waits on him cannot merge first, so it is offered only once that one no longer waits
+  (claude-config#5256). A pull request is closed only on his pick of
   the close answer `offer` prints, `Close pull request <n> unmerged`, which names the one asked
   about whatever other pull request the question names.
   Measured on this repository on 2026-12-08: 51 old, 7 in merge, 44 in ask (26 for a description

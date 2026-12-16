@@ -5421,6 +5421,17 @@ lists. How it works is in README, "Pull requests a session left open". The decis
   close answer, `Close pull request <n> unmerged`, for every row: the scope modes mod records a
   close as his only when the words he picked name exactly one pull request, and it reads the
   answer before the question. Its own suite holds that those words are recorded.
+- **A stack is one question, about its bottom (#5256).** Nothing stacked on a pull request can merge
+  before it, so asking about each one of a stack asked Dan the same question several times: in the
+  #5106 investigation 6 old pull requests in two stacks were 6 questions. Each kept row records the
+  number of the open pull request it is stacked on (`on`), and `offer` follows a row down through
+  the rows it is stacked on while each also waits on Dan, to the lowest one, which is the only one
+  of the stack offered, with an `ASK WAITING` line naming how many and which wait on its answer. A
+  row stacked on one in the merge bucket, or on one that is not in the list (too young, another
+  account's), is the bottom itself. The walk is bounded (`STACK_DEPTH`), and a stack that comes back
+  round, or runs deeper, has no bottom found, so each of its rows is asked about as itself rather
+  than none being asked. A list kept before rows carried `on` is read whole, each row its own
+  question. What may merge is unchanged: this decides only which question is put to Dan.
 - **The list is kept, and nothing acts on a kept row.** Measured on 2026-12-08, sorting cost 42 to 91 seconds for 52 pull
   requests, on every `/next-issue` run, while it read each one's changes; reading only issues and
   a second reading of the unanswered conflicts it was 59 seconds for 51. The daily count now keeps each repository's sorted list,

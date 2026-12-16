@@ -75,9 +75,12 @@ Usage:
       <bucket>: <why> | <title>`, then `ASK STACKED <sentence>` saying what it is stacked on (a
       pull request by number and title, a branch no open pull request merges, or that this could
       not be read) when its why does not already say so, `ASK HELD <sentence>` quoting the first
-      sentence of a section of its description saying why it is held, when it has one, `ASK CLOSE
-      Close pull request <n> unmerged`, the close answer's words, always, then `ASK MORE` saying
-      how many others wait, when any do. It is the one
+      sentence of a section of its description saying why it is held, when it has one, `ASK
+      WAITING <sentence>` naming how many and which old pull requests are stacked on it and wait
+      on this answer, when any are, `ASK CLOSE Close pull request <n> unmerged`, the close
+      answer's words, always, then `ASK MORE` saying how many others wait, when any do. A stack is
+      one question, about its bottom: a row stacked on another row that waits on Dan is not
+      offered while that one waits (#5256). It is the one
       offered longest ago, never offered first, so each comes round whatever he answers, and it is
       read from GitHub again before it is printed. Nothing when none waits on him.
   old-pull-requests.py check <n> [--own] [--repo <owner/name>] [--now T] [--days 2]
@@ -738,7 +741,8 @@ def bucket(pr, where=HERE, own=False, under=(), patience=NOW):
     judged by these same rules, and only when the same account opened it; under holds the pull
     requests stacked above it, and patience is how hard a base GitHub has not said conflicts or not
     is asked again, as settle() takes it. Sets pr["stack"], the sentence saying what it is stacked
-    on for the question, empty when it is not stacked or when the why already says so."""
+    on for the question, empty when it is not stacked or when the why already says so, and pr["on"],
+    the number of the open pull request it is stacked on, None when there is none or it is unread."""
     conflict = pr.get("conflict")
     if conflict not in ("none", "conflicts", "unsaid"):
         raise Unsettled(f"pull request #{pr.get('number')} reached the sorter before settle() read whether it conflicts")
@@ -752,6 +756,7 @@ def bucket(pr, where=HERE, own=False, under=(), patience=NOW):
     pr["stack"] = (f"{base_unread[0].upper()}{base_unread[1:]}." if base_unread else
                    f"It is stacked on {pr_named(base)}, which has to merge first." if base else
                    f"{lone_why[0].upper()}{lone_why[1:]}." if lone else "")
+    pr["on"] = base["number"] if base else None
     closed, unread = closed_issues(pr, where)
     if closed:
         return CLOSING, closed, True
@@ -809,15 +814,17 @@ def row_of(pr, b, why):
     """A row of the list, from a pull request bucket() has sorted, which set its stack."""
     return {"number": pr["number"], "created": stamp(pr["created"]), "state": state_words(pr), "bucket": b,
             "why": why, "title": str(pr.get("title") or ""), "stack": str(pr.get("stack") or ""),
-            "held": held_sentence(pr.get("body"))}
+            "held": held_sentence(pr.get("body")), "on": pr.get("on")}
 
 
 def sound_row(r):
-    # stack and held are absent from a list kept before they were (#5106, #5207).
+    # stack and held are absent from a list kept before they were (#5106, #5207), and on from one
+    # kept before it was (#5256): such a row is asked about as itself.
     return (isinstance(r, dict) and isinstance(r.get("number"), int) and parse_time(r.get("created")) is not None
             and r.get("bucket") in (MERGE, ASK, CLOSING)
             and all(isinstance(r.get(k), str) for k in ("state", "why", "title"))
-            and all(isinstance(r.get(k, ""), str) for k in ("stack", "held")))
+            and all(isinstance(r.get(k, ""), str) for k in ("stack", "held"))
+            and (r.get("on") is None or (isinstance(r.get("on"), int) and not isinstance(r.get("on"), bool))))
 
 
 def kept(repo, folder=None):
@@ -1057,44 +1064,80 @@ def one(n, o, own=False, repo=None):
     return pr, None, where
 
 
+STACK_DEPTH = 50
+WAITING_NAMED = 5
+
+
+def bottom_of(row, waiting):
+    """The row at the bottom of row's stack, among waiting (the rows that wait on Dan, by number):
+    followed down through the row each is stacked on while that one waits too, at most STACK_DEPTH
+    steps. A stack that comes back round, or runs deeper, has no bottom found here, so row is its
+    own and is asked about as itself: no row is passed over for one never asked about."""
+    at, seen = row, {row["number"]}
+    for _ in range(STACK_DEPTH):
+        below = waiting.get(at.get("on"))
+        if below is None:
+            return at
+        if below["number"] in seen:
+            return row
+        seen.add(below["number"])
+        at = below
+    return row
+
+
 def cmd_offer(argv):
     o = parse(argv)
     data, from_kept = read_list(o)
-    reads = 0
+    reads, read_now = 0, set()
     while True:
-        waiting = [r for r in data["rows"] if r["bucket"] != MERGE]
+        waiting = {r["number"]: r for r in data["rows"] if r["bucket"] != MERGE}
         if not waiting:
             return 0
+        # One question a stack (#5256): a pull request stacked on one that waits on Dan cannot merge
+        # before it, so only the bottom of each stack is offered, saying what waits on its answer.
+        bottoms = {n: bottom_of(r, waiting)["number"] for n, r in waiting.items()}
+        asked = [r for n, r in waiting.items() if bottoms[n] == n]
         # Never offered sorts first, then the one offered longest ago, so no answer holds the slot.
-        waiting.sort(key=lambda r: (data["offered"].get(str(r["number"]), ""), r["created"], r["number"]))
-        pick = waiting[0]
-        if from_kept and reads == OFFER_READS:
-            # That many rows in a row no longer held, so the kept list is not worth reading on.
-            data, from_kept = read_list(o, True)
-            continue
-        # A kept row can be out of date, and one GitHub had not said of is asked again over the wait
-        # before Dan is asked about it, however fresh.
-        if from_kept or (reads < OFFER_READS and NO_ANSWER in pick["why"]):
-            reads += 1
-            try:
-                pr, refusal, _ = one(pick["number"], o)
-                now_row = None if refusal else row_of(pr, *bucket(pr, patience=WAIT)[:2])
-            except Unread as e:
-                say(2, f"UNREAD pull request #{pick['number']} could not be read again before Dan is asked about it: {e}")
-            data["rows"] = [now_row if r is pick else r for r in data["rows"] if now_row or r is not pick]
-            if now_row is None or now_row["bucket"] == MERGE:
-                write_kept(data)
+        asked.sort(key=lambda r: (data["offered"].get(str(r["number"]), ""), r["created"], r["number"]))
+        pick = asked[0]
+        if pick["number"] not in read_now:
+            if from_kept and reads == OFFER_READS:
+                # That many rows in a row no longer held, so the kept list is not worth reading on.
+                data, from_kept = read_list(o, True)
                 continue
-            pick = now_row
+            # A kept row can be out of date, and one GitHub had not said of is asked again over the
+            # wait before Dan is asked about it, however fresh. The row read now can be stacked on
+            # another that waits, so the stacks are worked out again before anything is offered.
+            if from_kept or (reads < OFFER_READS and NO_ANSWER in pick["why"]):
+                reads += 1
+                read_now.add(pick["number"])
+                try:
+                    pr, refusal, _ = one(pick["number"], o)
+                    now_row = None if refusal else row_of(pr, *bucket(pr, patience=WAIT)[:2])
+                except Unread as e:
+                    say(2, f"UNREAD pull request #{pick['number']} could not be read again before Dan is asked about it: {e}")
+                data["rows"] = [now_row if r is pick else r for r in data["rows"] if now_row or r is not pick]
+                if now_row is None or now_row["bucket"] == MERGE:
+                    write_kept(data)
+                continue
+        above = sorted((r for n, r in waiting.items() if n != pick["number"] and bottoms[n] == pick["number"]),
+                       key=lambda r: r["number"])
         data["offered"][str(pick["number"])] = stamp(o["now"])
         write_kept(data)
-        more = len(waiting) - 1
+        more = len(waiting) - 1 - len(above)
         sys.stdout.reconfigure(errors="replace")
         print("ASK PR " + row_words(pick, o["now"]))
         if pick.get("stack"):
             print("ASK STACKED " + pick["stack"])
         if pick.get("held"):
             print(f'ASK HELD Its description says why it is held: "{pick["held"]}"')
+        if above:
+            names = "; ".join(pr_named(r) for r in above[:WAITING_NAMED])
+            if len(above) > WAITING_NAMED:
+                names += f"; and {len(above) - WAITING_NAMED} more"
+            one_ = len(above) == 1
+            print(f"ASK WAITING {len(above)} of Dan's old pull requests here {'is' if one_ else 'are'} stacked on "
+                  f"this one and {'waits' if one_ else 'wait'} on this answer: {names}.")
         # The close answer names the one asked about, so the scope modes mod records it as Dan's
         # whatever other pull request the question names (closedecision.ts reads the answer first).
         print(f"ASK CLOSE Close pull request {pick['number']} unmerged")

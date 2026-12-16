@@ -854,12 +854,14 @@ run check 69 --now "$NOW"
 same "stacked: at check too, this repository's pull request is the base, never the fork's beside it" 0 "$code"
 
 # The question names the pull request a row is stacked on, whatever puts the row in front of Dan,
-# and quotes the first sentence of a section of its description that holds it.
+# and quotes the first sentence of a section of its description that holds it. Its base is too young
+# to be asked about itself, so the row is the bottom of its stack among those waiting on Dan (#5256).
 reset
 held_body=$'Moves the cover drill.\n\n## Held as a draft\n\nThis waits for the migration\nDan applies by hand. Then two guard sign offs.\n\n## Tests\n\nAll green.'
 prs prs.json \
-  '{"number":71,"title":"Trap runs variable text","headRefName":"fix/71-base","mergeable":"CONFLICTING","createdAt":"2026-12-02T12:00:00Z"}' \
-  "$(python3 -c 'import json,sys; print(json.dumps({"number":81,"title":"Third in the stack","baseRefName":"fix/71-base","isDraft":True,"createdAt":"2026-11-30T12:00:00Z","body":sys.argv[1]}))' "$held_body")"
+  '{"number":71,"title":"Trap runs variable text","headRefName":"fix/71-base","mergeable":"CONFLICTING","createdAt":"2026-12-07T12:00:00Z"}' \
+  "$(python3 -c 'import json,sys; print(json.dumps({"number":81,"title":"Third in the stack","baseRefName":"fix/71-base","isDraft":True,"createdAt":"2026-11-30T12:00:00Z","body":sys.argv[1]}))' "$held_body")" \
+  '{"number":84,"isDraft":true,"createdAt":"2026-12-02T12:00:00Z"}'
 run offer --now "$NOW"
 same "stacked offer: exits 0" 0 "$code"
 has "stacked offer: the row is the draft's own" "ASK PR #81 [8 days, draft] ask: it is a draft | Third in the stack" "$out"
@@ -868,7 +870,7 @@ has "stacked offer: and names the pull request it is stacked on, by number and t
 has "stacked offer: and quotes the first sentence of its held section, wrapped lines joined" \
   'ASK HELD Its description says why it is held: "This waits for the migration Dan applies by hand."' "$out"
 run offer --now 2026-12-08T13:00:00Z
-has "stacked offer: the next one is offered" "ASK PR #71 " "$out"
+has "stacked offer: the next one is offered" "ASK PR #84 " "$out"
 lacks "stacked offer: one on the default branch names no stack" "ASK STACKED" "$out"
 lacks "stacked offer: one with no held section quotes nothing" "ASK HELD" "$out"
 # From a kept list the row is read from GitHub again, and still names both.
@@ -985,7 +987,7 @@ has "deep stack: the end of turn check sorts it the same way" 'OPEN	o/r#66	ask	i
 # The question says each fact once: with the stack as the why, no ASK STACKED line repeats it, and
 # every offer gives the close answer's words, naming the one asked about, as the scope modes mod reads them.
 reset
-prs prs.json '{"number":71,"title":"Trap","headRefName":"fix/71-base","mergeable":"CONFLICTING","createdAt":"2026-12-02T12:00:00Z"}' \
+prs prs.json '{"number":71,"title":"Trap","headRefName":"fix/71-base","mergeable":"CONFLICTING","createdAt":"2026-12-07T12:00:00Z"}' \
   '{"number":72,"baseRefName":"fix/71-base","createdAt":"2026-11-30T12:00:00Z"}'
 run offer --now "$NOW"
 has "once: the stack is the why" 'ASK PR #72 [8 days, waiting] ask: it is stacked on pull request 71, "Trap"' "$out"
@@ -1002,6 +1004,76 @@ run list --now "$NOW"
 has "held: a ready pull request with a held section still merges" "OLD PR #83 [7 days, waiting] merge: " "$out"
 same "held: bullets are sentences of their own" 'ASK HELD Its description says why it is held: "Apply migration 0042."' \
   "$(heldtry $'## Held as a draft\n- Apply migration 0042\n- Two guard sign offs')"
+
+# ==== 13c. one question per stack, about the pull request at its bottom (#5256) ====
+# Measured in the #5106 investigation: 6 old pull requests in two stacks, #3719 > #3722 > #3729 and
+# #3751 under both #3777 and #3796, were 6 questions, one each. Nothing above the bottom of a stack
+# can merge before it does, so the stack is one question, about the bottom, saying what waits on it.
+stack6(){
+  prs prs.json \
+    '{"number":3719,"title":"Bottom","headRefName":"fix/3719-bottom","mergeable":"CONFLICTING","createdAt":"2026-11-20T12:00:00Z"}' \
+    '{"number":3722,"title":"Middle","headRefName":"fix/3722-middle","baseRefName":"fix/3719-bottom","createdAt":"2026-11-21T12:00:00Z"}' \
+    '{"number":3729,"title":"Top","headRefName":"fix/3729-top","baseRefName":"fix/3722-middle","isDraft":true,"createdAt":"2026-11-19T12:00:00Z"}' \
+    '{"number":3751,"title":"Second base","headRefName":"fix/3751-base","isDraft":true,"createdAt":"2026-11-25T12:00:00Z"}' \
+    '{"number":3777,"title":"Left","headRefName":"fix/3777-left","baseRefName":"fix/3751-base","createdAt":"2026-11-18T12:00:00Z"}' \
+    '{"number":3796,"title":"Right","headRefName":"fix/3796-right","baseRefName":"fix/3751-base","createdAt":"2026-11-26T12:00:00Z"}'
+}
+asked_over(){ # asked_over <runs> -> the distinct pull requests offer asked about, one run an hour
+  local i nums=""
+  for i in $(seq 1 "$1"); do
+    run offer --now "2026-12-08T$(printf '%02d' $((11 + i))):00:00Z"
+    nums="$nums $(printf '%s\n' "$out" | sed -n 's/^ASK PR #\([0-9]*\) .*/\1/p')"
+  done
+  printf '%s\n' $nums | sort -un | tr '\n' ' ' | sed 's/ $//'
+}
+reset; stack6
+run list --now "$NOW"
+same "one per stack: the list still sorts every row" 6 "$(printf '%s\n' "$out" | grep -c '^OLD PR #')"
+reset; stack6
+same "one per stack: 6 stacked pull requests are 2 questions, each about the bottom of its stack" "3719 3751" "$(asked_over 6)"
+reset; stack6
+run offer --now "$NOW"
+has "one per stack: the bottom is asked about, though a pull request stacked on it is older" "ASK PR #3719 [18 days, conflicting] ask: it conflicts with its base | Bottom" "$out"
+has "one per stack: saying which stacked pull requests wait on its answer, through the whole chain" \
+  'ASK WAITING 2 of Dan'"'"'s old pull requests here are stacked on this one and wait on this answer: pull request 3722, "Middle"; pull request 3729, "Top"' "$out"
+has "one per stack: and how many others wait, the other stack's included" "ASK MORE 3 more of Dan's old pull requests here wait on his answer" "$out"
+has "one per stack: the close answer still names only the bottom" "ASK CLOSE Close pull request 3719 unmerged" "$out"
+run offer --now 2026-12-08T13:00:00Z
+has "one per stack: two stacked on one base are one question about it" "ASK PR #3751 " "$out"
+has "one per stack: naming both" 'are stacked on this one and wait on this answer: pull request 3777, "Left"; pull request 3796, "Right"' "$out"
+# Once the bottom is closed, the next one up is the bottom, asked about with what still waits on it.
+python3 -I - "$G/prs.json" "$G/others.json" <<'PY'
+import json, sys
+rows = json.load(open(sys.argv[1]))
+gone = [dict(r, state="CLOSED") for r in rows if r["number"] == 3719]
+json.dump([r for r in rows if r["number"] != 3719], open(sys.argv[1], "w"))
+json.dump({"3719": gone[0]}, open(sys.argv[2], "w"))
+PY
+run offer --now 2026-12-08T14:00:00Z
+same "one per stack: a closed bottom read again exits 0" 0 "$code"
+has "one per stack: once the bottom has gone, the one above it is asked about" "ASK PR #3722 " "$out"
+has "one per stack: with what still waits on it" 'is stacked on this one and waits on this answer: pull request 3729, "Top"' "$out"
+lacks "one per stack: the closed bottom is never asked about" "ASK PR #3719 " "$out"
+# A bottom that would merge is no question: the lowest one that would not is asked about.
+reset
+prs prs.json \
+  '{"number":3719,"title":"Bottom","headRefName":"fix/3719-bottom"}' \
+  '{"number":3722,"title":"Middle","headRefName":"fix/3722-middle","baseRefName":"fix/3719-bottom","isDraft":true}' \
+  '{"number":3729,"title":"Top","baseRefName":"fix/3722-middle"}'
+same "one per stack: the lowest pull request that would not merge is the one asked about" "3722" "$(asked_over 3)"
+# A stack that comes back round has no bottom, so each of its pull requests is asked about as itself,
+# and none is passed over for ever.
+reset
+prs prs.json '{"number":41,"headRefName":"fix/41-a","baseRefName":"fix/42-b"}' '{"number":42,"headRefName":"fix/42-b","baseRefName":"fix/41-a"}'
+same "one per stack: a stack that comes back round asks about each of its pull requests" "41 42" "$(asked_over 2)"
+# A list kept before rows named what they are stacked on is still read whole, each row its own question.
+reset
+mkdir -p "$LISTS"
+printf '{"repo":"o/r","read":"2026-12-08T11:00:00Z","days":2,"open":2,"rows":[{"number":45,"created":"2026-12-01T12:00:00+00:00","state":"draft","bucket":"ask","why":"it is a draft","title":"Change 45"}],"offered":{}}\n' > "$LISTS/o__r.json"
+prs prs.json '{"number":45,"isDraft":true}'
+run offer --now "$NOW"
+has "one per stack: a list kept before this change is still offered from" "ASK PR #45 " "$out"
+lacks "one per stack: without reading GitHub's whole listing again" "pr list --state open --limit" "$(calls)"
 
 # ==== 8. the skill runs it, and merges only what check passes ====
 skill="$(cat "$SKILL")"
@@ -1021,6 +1093,7 @@ has "skill: old pull requests take one question of a picker, so the issues alway
 lacks "skill: the ask rows no longer go ahead of the issues" "The ask rows of section 3 come first" "$skill"
 has "skill: the question says the pull request it is stacked on, as the helper words it" "ASK STACKED" "$skill"
 has "skill: and quotes its held section, as the helper words it" "ASK HELD" "$skill"
+has "skill: a stack is one question, saying what waits on its answer, as the helper words it" "ASK WAITING" "$skill"
 has "skill: a question naming a second pull request names the one to close in the close answer" 'Close pull request <n> unmerged' "$skill"
 
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
