@@ -3348,6 +3348,9 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: Judge a stored artifact by the rules it was written under: a new requirement fails every older one, and a restore gated on it refuses good data.
 
 ## Honest failure
+- **L933. An alert that counts failures must count the distinct subjects that failed (leads, users, jobs), never attempts, because one subject retried in a burst passes any small count and pages as an outage.** (bidspoke#5507, 2026-12-16)
+  NO CHECK: what counts as one subject differs per alert and lives in its query, so no scan can tell attempts from subjects
+  SHORT: An alert counting failures counts distinct subjects, never attempts: one subject retried in a burst passes a small count and pages as an outage.
 - **L928. A monitor that judges a lookback window against what the running code expects must not hold records made before that code went live to the new expectation; judge each subject from the first record that shows the new expectation met, never from the upload time, which a gradual deploy leaves the old code running past, or a deploy that adds work pages as a failure for the whole window.**
   (slate#6222, 2026-12-15)
   NO CHECK: each monitor derives its own expectations, so no shared scanner can see which windows span a deploy
