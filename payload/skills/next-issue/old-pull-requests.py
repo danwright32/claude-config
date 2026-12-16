@@ -29,8 +29,13 @@ BUCKETS. Each old pull request is sorted into one of three, by the first rule th
          any line but one recording it as given ("Dan's sign off: given on 2026-12-09"), an
          issue it names could not be read, a reviewer asked for changes or a required review is
          missing, it conflicts with its base or GitHub has not said whether it does, a check did
-         not pass or has not finished, or no check has reported on it.
+         not pass or has not finished, no check has reported on it, or its base is not the
+         default branch and is the branch of an open pull request that another account opened
+         or that would not be in the merge bucket itself, or of no open pull request (the
+         watcher stops on both), or its base could not be read.
   merge  none of those: it has no conflict and every check on it is green.
+A section of its description saying why it is held (Held as a draft, Before merging) is quoted in
+the question and moves no pull request out of merge (Dan, 2026-12-15).
 What a pull request changes is not judged here. Dan's rule: "if it's ready to merge and all checks
 are green, it can merge". The merge itself is merge-when-ready.sh's, whose gates judge it again.
 A reading that is not plainly ready leans toward ask: no check reported is not every check green.
@@ -67,7 +72,12 @@ Usage:
       old the reading is. Nothing when none is old. --fresh reads GitHub whatever is kept.
   old-pull-requests.py offer [--now T] [--days 2] [--limit 200]
       The one old pull request to put to Dan in this picker, as `ASK PR #<n> [<age>, <state>]
-      <bucket>: <why> | <title>`, then `ASK MORE` saying how many others wait. It is the one
+      <bucket>: <why> | <title>`, then `ASK STACKED <sentence>` saying what it is stacked on (a
+      pull request by number and title, a branch no open pull request merges, or that this could
+      not be read) when its why does not already say so, `ASK HELD <sentence>` quoting the first
+      sentence of a section of its description saying why it is held, when it has one, `ASK CLOSE
+      Close pull request <n> unmerged`, the close answer's words, always, then `ASK MORE` saying
+      how many others wait, when any do. It is the one
       offered longest ago, never offered first, so each comes round whatever he answers, and it is
       read from GitHub again before it is printed. Nothing when none waits on him.
   old-pull-requests.py check <n> [--own] [--repo <owner/name>] [--now T] [--days 2]
@@ -114,7 +124,7 @@ DEFAULT_LIMIT = 200
 KEEP_HOURS = 36
 OFFER_READS = 3
 LIST_FIELDS = ("number,title,url,createdAt,isDraft,mergeable,reviewDecision,statusCheckRollup,author,"
-               "headRefName,body,closingIssuesReferences")
+               "headRefName,baseRefName,isCrossRepository,body,closingIssuesReferences")
 VIEW_FIELDS = LIST_FIELDS + ",state"
 COUNT_FIELDS = "number,createdAt,author"
 GREEN_CONCLUSIONS = {"SUCCESS", "NEUTRAL", "SKIPPED"}
@@ -571,18 +581,177 @@ def closed_issues(pr, where):
     return ("; ".join(said), None) if said else (None, None)
 
 
+# ---------- stacked on another pull request's branch (#5106), and held by its description (#5207) ----------
+
+# The open pull requests here by their branch, as (repository, branch), and the repositories whose
+# whole open listing filled it, so a branch missing from one is known to have no open pull request.
+OPEN_HEADS = {}
+LISTED = set()
+
+
+def know_open(rows, where):
+    """Takes a repository's whole open listing as the answer to which pull request each branch is.
+    A fork's branch is left out: its name can be the base branch's (a fork's main) by chance."""
+    LISTED.add(where.repo)
+    for r in rows:
+        if not r.get("isCrossRepository"):
+            OPEN_HEADS.setdefault((where.repo, head_of(r)), []).append(r)
+
+
+DEFAULTS = {}
+
+
+def default_branch(where):
+    """The repository's default branch, as GitHub names it, read once a run: a reading that failed
+    is kept as its Unread, so every row after it says the same without asking GitHub again."""
+    if where.repo not in DEFAULTS:
+        try:
+            got = gh_json(["repo", "view"] + ([where.repo] if where.repo else []) + ["--json", "defaultBranchRef"],
+                          "which branch is this repository's default", where)
+            ref = got.get("defaultBranchRef") if isinstance(got, dict) else None
+            name = str(ref.get("name") or "").strip() if isinstance(ref, dict) else ""
+            DEFAULTS[where.repo] = name or Unread("GitHub did not name this repository's default branch")
+        except Unread as e:
+            DEFAULTS[where.repo] = e
+    if isinstance(DEFAULTS[where.repo], Unread):
+        raise DEFAULTS[where.repo]
+    return DEFAULTS[where.repo]
+
+
+def stacked_on(pr, where):
+    """(None, None) when pr is based on the default branch, (the open pull request whose branch it is
+    based on, None), or (None, (its base branch, the default branch)) when no open pull request has
+    that branch: merge-when-ready.sh waits only on a base that is not the default branch, and stops
+    on one nothing open merges. Raises Unread when any of it could not be read: never guessed."""
+    base = pr.get("baseRefName")
+    if not isinstance(base, str) or not base.strip():
+        raise Unread("GitHub did not name its base branch")
+    base = base.strip()
+    default = default_branch(where)
+    if base == default:
+        return None, None
+    key = (where.repo, base)
+    if key not in OPEN_HEADS and where.repo not in LISTED:
+        got = gh_json(["pr", "list"] + where.args() + ["--head", base, "--state", "open", "--limit", "20",
+                                                       "--json", LIST_FIELDS],
+                      f"the open pull requests whose branch is {base}", where)
+        if not isinstance(got, list):
+            raise Unread(f"gh's answer for the open pull requests whose branch is {base} is not a list")
+        OPEN_HEADS[key] = [read_pr(r) for r in got if isinstance(r, dict) and not r.get("isCrossRepository")
+                           and str(r.get("headRefName") or "").strip() == base]
+    found = sorted((r for r in OPEN_HEADS.get(key, []) if r["number"] != pr.get("number")), key=lambda r: r["number"])
+    return (found[0], None) if found else (None, (base, default))
+
+
+def pr_named(pr):
+    # By number with no hash: a picker naming a second pull request must name the one to close in
+    # its close answer, and a bare #N is read as maybe a pull request (scope modes' closedecision.ts).
+    return f'pull request {pr["number"]}, "{str(pr.get("title") or "").strip()}"'
+
+
+# A heading of a description that says why the pull request is held: matched from the heading's
+# start, so "What stays held" (a guard's behavior) is no held section.
+HELD_TOPIC = re.compile(r"(?:held|on hold)\b|why (?:this|it) is (?:held|(?:still )?a draft)|"
+                        r"(?:what to know )?before (?:merging|this merges|it merges)|do not merge|"
+                        r"not (?:yet )?ready to merge|draft until", re.I)
+HELD_CHARS = 200
+
+
+def heading_text(line):
+    s = line.strip()
+    m = re.fullmatch(r"#{1,6}\s+(.*?)[\s#]*", s)
+    if m:
+        return m.group(1)
+    m = re.fullmatch(r"(\*\*|__)(.+?)\1:?", s)
+    return m.group(2) if m else None
+
+
+def held_sentence(body):
+    """The first sentence of the description's held section, as written, wrapped lines joined and
+    cut to HELD_CHARS; empty when it has none, or nothing under its heading."""
+    lines = str(body or "").splitlines()
+    for i, line in enumerate(lines):
+        topic = heading_text(line)
+        if topic is None or not HELD_TOPIC.match(topic.strip()):
+            continue
+        words = []
+        for nxt in lines[i + 1:]:
+            if heading_text(nxt) is not None:
+                break
+            item = re.match(r"^\s*(?:>\s*)*(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?", nxt)
+            text = (nxt[item.end():] if item else re.sub(r"^\s*(?:>\s*)*", "", nxt)).strip()
+            if not text:
+                if words:
+                    break
+                continue
+            if item and words and not re.search(r"[.!?:]$", words[-1]):
+                # A list item is a sentence of its own, so the one before it ends there.
+                words[-1] += "."
+            words.append(text)
+        para = " ".join(" ".join(words).split())
+        if not para:
+            return ""
+        m = re.match(r"(.+?[.!?])(?=\s|$)", para)
+        sentence = m.group(1) if m else para
+        if len(sentence) > HELD_CHARS:
+            sentence = sentence[:HELD_CHARS].rsplit(" ", 1)[0].rstrip(" ,;:") + "..."
+        return sentence
+    return ""
+
+
+def stack_why(pr, base, lone_why, base_unread, where, own, under, patience):
+    """(ask, why, sure) when what pr is stacked on keeps it from merging, else None."""
+    if base_unread:
+        return ASK, base_unread, False
+    if lone_why:
+        return ASK, lone_why, True
+    if base is None:
+        return None
+    if base["number"] in under or base["number"] == pr.get("number"):
+        return ASK, f"its stack of pull requests comes back round to {pr_named(base)}", True
+    if base.get("login") != pr.get("login"):
+        # Nothing here merges another account's pull request, so the watcher would wait on it for
+        # hours (Dan, 2026-12-15).
+        return (ASK, f"it is stacked on {pr_named(base)}, which {base.get('login') or 'an account GitHub did not name'} "
+                     f"opened, not {pr.get('login') or 'the account that opened this one'}, so it merges only when they merge it", True)
+    if base.get("conflict") != "none":
+        base = settle(base, where, patience)
+    if base.get("state", "OPEN") != "OPEN":
+        return ASK, f"it is stacked on {pr_named(base)}, which is now {str(base.get('state')).lower()}", False
+    below, why, sure = bucket(base, where, own, under + (pr.get("number"),), patience)
+    if below == MERGE:
+        return None
+    # The base's why speaks of it as "this pull request", which here is the one above it.
+    why = why.replace("this pull request", f"pull request {base['number']}")
+    return ASK, f"it is stacked on {pr_named(base)}, which is not ready to merge: {why}", sure
+
+
 def named(names, verb_one, verb_many):
     return f"{plural(len(names), 'check')} {verb_one if len(names) == 1 else verb_many} ({', '.join(names[:5])})"
 
 
-def bucket(pr, where=HERE, own=False):
+def bucket(pr, where=HERE, own=False, under=(), patience=NOW):
     """(bucket, why, sure) for one pull request of Dan's, which settle() has read. What it changes
     is not read. sure is False when it is put to Dan only for something a later reading may answer
     differently. own is for the session that opened it, whose watcher waits for what has not
-    finished."""
+    finished. One based on another open pull request's branch merges only when that one would,
+    judged by these same rules, and only when the same account opened it; under holds the pull
+    requests stacked above it, and patience is how hard a base GitHub has not said conflicts or not
+    is asked again, as settle() takes it. Sets pr["stack"], the sentence saying what it is stacked
+    on for the question, empty when it is not stacked or when the why already says so."""
     conflict = pr.get("conflict")
     if conflict not in ("none", "conflicts", "unsaid"):
         raise Unsettled(f"pull request #{pr.get('number')} reached the sorter before settle() read whether it conflicts")
+    base, lone, base_unread = None, None, None
+    try:
+        base, lone = stacked_on(pr, where)
+    except Unread as e:
+        base_unread = f"whether it is stacked on another pull request could not be read ({e})"
+    lone_why = (f"it is based on the branch {lone[0]}, not on {lone[1]}, and no open pull request merges that branch"
+                if lone else "")
+    pr["stack"] = (f"{base_unread[0].upper()}{base_unread[1:]}." if base_unread else
+                   f"It is stacked on {pr_named(base)}, which has to merge first." if base else
+                   f"{lone_why[0].upper()}{lone_why[1:]}." if lone else "")
     closed, unread = closed_issues(pr, where)
     if closed:
         return CLOSING, closed, True
@@ -601,6 +770,10 @@ def bucket(pr, where=HERE, own=False):
     failed, pending, green = checks(pr)
     if failed:
         return ASK, named(failed, "did not pass", "did not pass"), True
+    stacked = stack_why(pr, base, lone_why, base_unread, where, own, under, patience)
+    if stacked:
+        pr["stack"] = ""
+        return stacked
     ready = conflict == "none" and green and not pending
     if own and not ready:
         # The watcher waits on what has not finished, but the words claim nothing GitHub has not said.
@@ -633,14 +806,18 @@ def stamp(when):
 
 
 def row_of(pr, b, why):
+    """A row of the list, from a pull request bucket() has sorted, which set its stack."""
     return {"number": pr["number"], "created": stamp(pr["created"]), "state": state_words(pr), "bucket": b,
-            "why": why, "title": str(pr.get("title") or "")}
+            "why": why, "title": str(pr.get("title") or ""), "stack": str(pr.get("stack") or ""),
+            "held": held_sentence(pr.get("body"))}
 
 
 def sound_row(r):
+    # stack and held are absent from a list kept before they were (#5106, #5207).
     return (isinstance(r, dict) and isinstance(r.get("number"), int) and parse_time(r.get("created")) is not None
             and r.get("bucket") in (MERGE, ASK, CLOSING)
-            and all(isinstance(r.get(k), str) for k in ("state", "why", "title")))
+            and all(isinstance(r.get(k), str) for k in ("state", "why", "title"))
+            and all(isinstance(r.get(k, ""), str) for k in ("stack", "held")))
 
 
 def kept(repo, folder=None):
@@ -687,13 +864,15 @@ def keep(repo, old, total, o, where, folder=None):
                for r in sorted(old, key=lambda r: (r["created"], r["number"]))]
     rows = []
     for r, b, why in sorted_:
-        if r["conflict"] == "unsaid" and why == r["unsaid"]:
-            # The listing has just asked GitHub, so one only GitHub's answer holds back is read once
-            # more now that the others have been sorted, with no wait: nothing merges from a row.
-            r = settle(r, where, ONCE)
-            if r.get("state", "OPEN") != "OPEN":
-                continue
-            b, why = bucket(r, where)[:2]
+        if NO_ANSWER in why:
+            # The listing has just asked GitHub, so one only GitHub's answer holds back, about it or
+            # the pull request it is stacked on, is read once more now that the others have been
+            # sorted, with no wait: nothing merges from a row.
+            if r["conflict"] == "unsaid":
+                r = settle(r, where, ONCE)
+                if r.get("state", "OPEN") != "OPEN":
+                    continue
+            b, why = bucket(r, where, patience=ONCE)[:2]
         rows.append(row_of(r, b, why))
     before = kept(repo, folder) or {}
     still = {str(r["number"]) for r in rows}
@@ -813,6 +992,7 @@ def the_list(o, fresh):
         raise Unread(f"could not list this repository's open pull requests: {e}")
     cutoff = o["now"] - timedelta(days=o["days"])
     old = [r for r in rows if r["login"] in mine and r["created"] < cutoff]
+    know_open(rows, HERE)
     return keep(repo, old, len(rows), o, HERE), False
 
 
@@ -894,11 +1074,11 @@ def cmd_offer(argv):
             continue
         # A kept row can be out of date, and one GitHub had not said of is asked again over the wait
         # before Dan is asked about it, however fresh.
-        if from_kept or (reads < OFFER_READS and pick["why"].startswith(NO_ANSWER)):
+        if from_kept or (reads < OFFER_READS and NO_ANSWER in pick["why"]):
             reads += 1
             try:
                 pr, refusal, _ = one(pick["number"], o)
-                now_row = None if refusal else row_of(pr, *bucket(pr)[:2])
+                now_row = None if refusal else row_of(pr, *bucket(pr, patience=WAIT)[:2])
             except Unread as e:
                 say(2, f"UNREAD pull request #{pick['number']} could not be read again before Dan is asked about it: {e}")
             data["rows"] = [now_row if r is pick else r for r in data["rows"] if now_row or r is not pick]
@@ -911,6 +1091,13 @@ def cmd_offer(argv):
         more = len(waiting) - 1
         sys.stdout.reconfigure(errors="replace")
         print("ASK PR " + row_words(pick, o["now"]))
+        if pick.get("stack"):
+            print("ASK STACKED " + pick["stack"])
+        if pick.get("held"):
+            print(f'ASK HELD Its description says why it is held: "{pick["held"]}"')
+        # The close answer names the one asked about, so the scope modes mod records it as Dan's
+        # whatever other pull request the question names (closedecision.ts reads the answer first).
+        print(f"ASK CLOSE Close pull request {pick['number']} unmerged")
         if more:
             print(f"ASK MORE {more} more of Dan's old pull requests here {'waits' if more == 1 else 'wait'} on his answer")
         return 0
@@ -929,7 +1116,7 @@ def cmd_check(argv):
             forget(pr)
         print(f"NOT MERGED {refusal}")
         return 4
-    b, why, _ = bucket(pr, where, o["own"])
+    b, why, _ = bucket(pr, where, o["own"], patience=WAIT)
     if b != MERGE:
         print(f"NOT MERGED {name} is in the {b} bucket: {why}")
         return 4
@@ -1004,6 +1191,7 @@ def cmd_count(argv):
         found.append((repo, len(old), oldest))
         print(f"REPO\t{repo}\t{len(old)}\t{'-' if oldest is None else oldest}")
         if o["lists"]:
+            know_open(rows, where)
             keep(repo, old, len(rows), o, where, o["lists"])
     if o["alert"]:
         text = alert_text(found, failed, o["days"], cutoff)
@@ -1065,7 +1253,7 @@ def cmd_mine(argv):
             line = f"FOREIGN\t{key}\t{author.get('login') or 'unknown'}"
         else:
             try:
-                b, said, sure = bucket(read_pr(got), where, own=True)
+                b, said, sure = bucket(read_pr(got), where, own=True, patience=ONCE)
             except Unread as e:
                 b, said, sure = ASK, str(e), False
             if sure:
