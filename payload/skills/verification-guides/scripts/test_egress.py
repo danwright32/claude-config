@@ -1995,8 +1995,8 @@ WATCHER_LIMIT_S = 30  # how long a watcher is waited for: a limit on the conditi
 
 # -- the kernel's own connection log (claude-config#5236) ------------------------------------------
 #
-# Every line below is in a shape macOS 27.2 wrote on 2026-12-16, copied from the stream with only
-# the numbers changed.
+# Every line below is in a shape macOS 27.2 writes, copied from the stream with only the numbers
+# changed.
 
 def kernel_connect(pid, port, process="node", protocol="udp", family=4, local=50000, interface="", skipped=1059,
                    socket=None, error=0):
@@ -2172,6 +2172,7 @@ class KernelFixture(unittest.TestCase):
         self.spawn(SERVE, ME, name="sh")
         self.m.serve_started(SERVE)
         self.names = {}
+        self.exact = {}
 
     def spawn(self, pid, parent, group=None, name="node", free=False):
         """A process starts, and the reader's next look at the process table sees it."""
@@ -2191,11 +2192,12 @@ class KernelFixture(unittest.TestCase):
 
     def read(self, lines):
         """Read the stream's lines, sandbox reports and kernel lines alike, naming each connection
-        from self.names: (pid, port) -> its addresses."""
+        from self.names: (pid, port) -> its addresses. A kernel line is named by its one socket
+        where self.exact has it: (pid, local port) -> its addresses."""
         self.m.proc = FakeStream([line if isinstance(line, bytes) else kline(line) for line in lines])
 
         def exact(pid, local, port):
-            return self.names.get((pid, port), []), None, []
+            return self.exact.get((pid, local), self.names.get((pid, port), [])), None, []
         with mock.patch.object(self.m, "_name", side_effect=lambda pid, port: (self.names.get((pid, port), []), None, [])), \
                 mock.patch.object(self.m, "_name_exact", side_effect=exact):
             self.m._read()
@@ -2261,6 +2263,32 @@ class KernelTies(KernelFixture):
         self.drive_said(701)
         out = self.judged(self.withheld() + [kernel_connect(701, 9, process="egress-beat")])
         self.assertEqual((out["verdict"], out["kernel"]["untied"], out["kernel"]["unreported"]), ("clean", [], []), out)
+
+    def written(self):
+        with open(self.m.events_path) as f:
+            return [(e["pid"], e["whose"]) for e in map(json.loads, f) if e.get("event") == "kernel"]
+
+    def test_a_drive_calls_test_connection_read_before_it_said_its_pid_is_recorded_as_nobodys_yet_never_the_runs(self):
+        # It says its pid only once it has ended, and until then its line reads like one by the
+        # drive helper: a connect to the same port by a child of the same harness.
+        self.spawn(700, 160, name="Python")  # the drive harness
+        egress.ledger_write(self.m.ledger, "drive-700-1-before", "fired", now=lambda: self.now[0])
+        self.spawn(701, 700, name="egress-beat")
+        self.read(self.withheld() + [kernel_connect(701, 9, process="egress-beat")])
+        self.assertEqual(self.written(), [(701, None)])
+        egress.ledger_write(self.m.ledger, "drive-700-1-before-pid", "pid", pid=701, now=lambda: self.now[0])
+        self.k.close()
+        out = self.m.judge()
+        self.assertEqual((out["verdict"], out["kernel"]["untied"], out["kernel"]["unreported"]), ("clean", [], []), out)
+
+    def test_a_drive_helpers_connection_is_recorded_as_the_runs_when_it_is_read(self):
+        self.spawn(700, 160, name="Python")
+        egress.ledger_write(self.m.ledger, "drive-700-1-before", "fired", now=lambda: self.now[0])
+        self.spawn(702, 700, name="sh")
+        self.spawn(703, 702, name="chrome-headless-")
+        self.read(self.withheld() + [kernel_connect(702, 443, process="sh", protocol="tcp", local=51000),
+                                     kernel_connect(703, 9, process="chrome-headless-", local=51001)])
+        self.assertEqual(self.written(), [(702, "run"), (703, "run")])
 
     def test_a_canary_gone_before_it_was_seen_is_known_by_the_pid_it_said(self):
         with mock.patch.object(egress.subprocess, "run", side_effect=canary_runs()):
@@ -2399,7 +2427,7 @@ class KernelTies(KernelFixture):
         self.assertEqual(table.info(1)[2], "launchd")
         self.assertTrue(table.unboxed(1))
         gone = subprocess.Popen(["/usr/bin/true"])
-        gone.wait()
+        gone.wait(timeout=30)
         self.assertIsNone(table.info(gone.pid))
         self.assertFalse(table.unboxed(gone.pid), "a pid nobody holds must never read as under no sandbox")
 
@@ -2442,7 +2470,7 @@ class KernelRule(KernelFixture):
         out = self.judged(self.withheld() + [kernel_connect(210, 443, protocol="tcp", interface="en0", local=51000),
                                              kernel_summary(210, 443, 517, 4, protocol="tcp", local=51000)])
         self.assertEqual(out["verdict"], "not-clean", out)
-        self.assertIn("the sandbox never reported", out["why"])
+        self.assertIn("that no sandbox report named", out["why"])
         self.assertIn("203.0.113.7 port 443 (node)", out["why"])
         self.assertEqual(out["kernel"]["unreported"], [{
             "process": "node", "pid": 210, "port": 443, "protocol": "tcp", "family": 4, "interface": "en0",
@@ -2465,24 +2493,78 @@ class KernelRule(KernelFixture):
         self.assertIn("203.0.113.5 port 443 (api.example)", out["why"])
         self.assertEqual(out["kernel"]["unreported"][0]["outside"], [])
 
-    def test_more_kernel_lines_than_reports_for_one_process_and_port_are_all_judged(self):
-        # Two connections, one report: which of the two went unreported is not known.
+    def allowing(self, address="203.0.113.5", name="api.example"):
+        self.m.allowed_ips = {address: name}
+        return mock.patch.object(egress, "resolve", return_value=({address: name}, []))
+
+    def test_a_report_for_something_else_on_the_same_process_and_port_never_covers_a_kernel_line_to_an_outside_host(self):
+        # Serve sent a UDP datagram to an allowed host on port 443, which the sandbox reported and
+        # the kernel never logs, and connected over TCP to 192.0.2.1 on port 443, whose report was
+        # lost. One report and one kernel line for one process and port: a report says no protocol.
         self.spawn(210, SERVE)
-        lines = [report(210, 443, self.m.tag), kernel_connect(210, 443, protocol="tcp", local=51000),
-                 kernel_connect(210, 443, protocol="tcp", local=51001)]
+        self.names[(210, 443)] = ["203.0.113.5"]
+        self.exact[(210, 51000)] = ["192.0.2.1"]
+        with self.allowing():
+            out = self.judged(self.withheld() + [report(210, 443, self.m.tag),
+                                                 kernel_connect(210, 443, protocol="tcp", interface="en0", local=51000)])
+        self.assertEqual(out["verdict"], "not-clean", out)
+        self.assertIn("192.0.2.1 port 443 (node)", out["why"])
+        self.assertFalse(out["kernel"]["stood_in"])
+        self.assertEqual([k["outside"] for k in out["kernel"]["unreported"]], [["192.0.2.1"]])
+
+    def test_the_same_is_not_clean_on_a_mac_that_reported_every_test_connection(self):
+        self.spawn(210, SERVE)
+        self.names[(210, 443)] = ["203.0.113.5"]
+        self.exact[(210, 51000)] = ["192.0.2.1"]
+        with self.allowing():
+            out = self.judged(self.withheld(made=3, reported=(1, 2, 3)) + [
+                report(210, 443, self.m.tag), kernel_connect(210, 443, protocol="tcp", interface="en0", local=51000)])
+        self.assertEqual(out["verdict"], "not-clean", out)
+        self.assertIn("192.0.2.1 port 443 (node)", out["why"])
+
+    def test_a_report_never_covers_a_kernel_line_whose_address_was_never_read(self):
+        # The report named an allowed host. The logged connection had closed before it could be
+        # named, and nothing shows the report was for it.
+        self.spawn(210, SERVE)
+        self.names[(210, 443)] = ["203.0.113.5"]
+        self.exact[(210, 51000)] = []
+        with self.allowing():
+            out = self.judged(self.withheld() + [report(210, 443, self.m.tag),
+                                                 kernel_connect(210, 443, protocol="tcp", interface="en0", local=51000)])
+        self.assertEqual(out["verdict"], "not-clean", out)
+        self.assertIn("whose address was never read: node port 443 (TCP): closed before it could be read", out["why"])
+        self.assertNotIn("sandbox never reported", out["why"], "nothing shows whether this connection was reported")
+
+    def test_as_many_reports_as_kernel_lines_cover_none_of_them_when_no_address_was_read(self):
+        self.spawn(210, SERVE)
+        lines = [report(210, 443, self.m.tag), report(210, 443, self.m.tag),
+                 kernel_connect(210, 443, protocol="tcp", local=51000), kernel_connect(210, 443, protocol="tcp", local=51001)]
         out = self.judged(self.withheld() + lines)
         self.assertEqual(out["verdict"], "not-clean", out)
         self.assertEqual(len(out["kernel"]["unreported"]), 2)
 
-    def test_duplicate_reports_cover_as_many_kernel_lines(self):
+    def test_one_report_that_named_an_address_covers_every_kernel_line_to_that_address(self):
+        # Where each went is known and is among the reported destinations, judged there.
         self.spawn(210, SERVE)
-        self.m.allowed_ips = {"203.0.113.5": "api.example"}
         self.names[(210, 443)] = ["203.0.113.5"]
-        lines = [report(210, 443, self.m.tag), report(210, 443, self.m.tag, dupes=2)] + [
+        lines = [report(210, 443, self.m.tag)] + [
             kernel_connect(210, 443, protocol="tcp", local=51000 + i) for i in range(3)]
-        with mock.patch.object(egress, "resolve", return_value=({"203.0.113.5": "api.example"}, [])):
+        with self.allowing():
             out = self.judged(self.withheld() + lines)
         self.assertEqual((out["verdict"], out["kernel"]["unreported"]), ("clean", []), out)
+        self.assertEqual([(d["address"], d["reports"]) for d in out["destinations"]], [("203.0.113.5", 1)])
+
+    def test_a_kernel_line_to_an_allowed_address_no_report_named_is_said_beside_the_reported_ones(self):
+        self.spawn(210, SERVE)
+        self.m.allowed_ips = {"203.0.113.5": "api.example", "203.0.113.6": "cdn.example"}
+        self.names[(210, 443)] = ["203.0.113.5"]
+        self.exact[(210, 51000)] = ["203.0.113.6"]
+        with mock.patch.object(egress, "resolve", return_value=(dict(self.m.allowed_ips), [])):
+            out = self.judged(self.withheld() + [report(210, 443, self.m.tag),
+                                                 kernel_connect(210, 443, protocol="tcp", interface="en0", local=51000)])
+        self.assertEqual(out["verdict"], "clean", out)
+        self.assertIn("that no sandbox report named, each to an allowed host: 203.0.113.6 port 443 (cdn.example)", out["why"])
+        self.assertEqual([k["addresses"] for k in out["kernel"]["unreported"]], [["203.0.113.6"]])
 
     def test_a_finding_in_the_kernel_log_stands_when_every_sandbox_report_arrived(self):
         self.spawn(210, SERVE)

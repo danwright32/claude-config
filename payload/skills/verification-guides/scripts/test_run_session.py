@@ -1079,8 +1079,8 @@ class EgressTests(RunFixture):
         return False
 
     def logged_only(self, egress):
-        """(process, port) of every connection off this machine that only the kernel's connection
-        log showed (claude-config#5236): no sandbox report covers it, and its address is outside
+        """(process, port) of every connection off this machine that the kernel's connection log
+        showed beyond what the sandbox's reports named (claude-config#5236): its address is outside
         the allowed hosts or was never read."""
         return sorted({(k["process"], k["port"]) for k in egress["kernel"]["unreported"]
                        if k["outside"] or not k["addresses"]})
@@ -1127,7 +1127,7 @@ class EgressTests(RunFixture):
         self.assertEqual(egress["verdict"], "not-clean", egress)
         self.assertIn(WITHHELD, egress["why"])
         if logged:
-            self.assertIn("the sandbox never reported", egress["why"])
+            self.assertIn("the kernel's connection log shows connections by serve or the drive helper", egress["why"])
         out = self.merge_verdict(rid, sha)
         self.assertEqual(out["decision"], "refuse")
         self.assertEqual(sorted({p["kind"] for p in out["problems"]}), ["egress-not-clean"])
@@ -1334,7 +1334,7 @@ class EgressTests(RunFixture):
             self.skipTest("UNMEASURED, not passed: the kernel's connection log was not read in this run: %s"
                           % egress["kernel"]["why"])
         self.assertEqual(egress["verdict"], "not-clean", egress)
-        self.assertIn("the sandbox never reported", egress["why"])
+        self.assertIn("outside egress.allow that no sandbox report named", egress["why"])
         self.assertIn("192.0.2.1 port 9 (Python)", egress["why"])
         found = [(k["process"], k["port"], k["protocol"], k["outside"]) for k in egress["kernel"]["unreported"]]
         self.assertEqual(found, [("Python", 9, "tcp", ["192.0.2.1"])], egress)
@@ -1620,7 +1620,9 @@ class EgressTests(RunFixture):
                          [("other-program", port, None, ["127.0.0.1"])], egress)
         self.assertIn("other-program port %d" % port, egress["why"])
         self.assertIn("was to this machine (127.0.0.1)", egress["why"])
-        self.assertNotIn("closed before it could be read", egress["why"])
+        # The REPORT is never said to be for a connection that closed. The kernel's own line for
+        # the UDP connect may be there too, and that one did close before it could be read.
+        self.assertNotRegex(egress["why"], r"\(\d+ reports?\): closed before it could be read")
         seen = self.events(rid, "report")
         self.assertEqual({(e["process"], e["port"], tuple(e["addresses"]), tuple(e["this_machine"])) for e in seen},
                          {("other-program", port, (), ("127.0.0.1",))}, seen)

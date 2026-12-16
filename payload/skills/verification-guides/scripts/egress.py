@@ -123,11 +123,13 @@ How, and why this way (measured on macOS 26 without a password, 2026-10-23; see 
     above KERNEL_SAYS hold what was measured). It has a line for every TCP connect and every UDP
     connect a process makes off this machine, whoever signed the program, and the monitor ties a
     line to the run by its pid (class Kernel). A connection in it by serve or the drive helper
-    that no sandbox report covers is judged like a report, in every run: an address outside the
-    allowed hosts, or one never read, is `not-clean`. And a run whose ONLY gap is reports this
-    Mac never wrote reads `clean` where that log was whole for the run: every test connection in
-    it, no line skipped by the kernel, every line read and tied to the run or ruled out. Where
-    it was not whole the run is `unmeasured` as before, saying why the log could not stand in.
+    is judged like a report, in every run: an address outside the allowed hosts, or one never
+    read, is `not-clean`. Only a line whose address a report for its process and port also
+    named is left to that report, and no number of reports covers a line. And a run whose ONLY
+    gap is reports this Mac never wrote reads `clean` where that log was whole for the run:
+    every test connection in it, no line skipped by the kernel, every line read and tied to the
+    run or ruled out. Where it was not whole the run is `unmeasured` as before, saying why the
+    log could not stand in.
     A beat program that failed, a drive call left open, a ledger or a reader that failed are
     never made up for by it. What that log cannot show: anything that is not a TCP connect or a
     UDP connect, a UDP datagram sent with no connect (sendto) above all. One of those whose
@@ -210,9 +212,10 @@ ATTACH_PORT = 9
 # program this short has often ended before anything could look it up.
 ATTACH_SAYING_PID = "echo $$; " + ATTACH
 PID_SAID = "-pid"  # what the key of the ledger line carrying such a pid adds to the connection's own key
-# The report stream runs under this watcher (claude-config#5237). `log stream` is filtered to the
-# run's own tag, so once the run is over it never writes again, and a stream whose supervisor is
-# gone never learns it, and would run until something signals it. The watcher leads the stream's group and
+# The report stream runs under this watcher (claude-config#5237). `log stream` never ends by
+# itself, and nothing tells it that its supervisor is gone: at most a write into a pipe nobody
+# reads ends it, whenever it next has a line to write, and that is not relied on. Left alone it
+# could run until something signals it. The watcher leads the stream's group and
 # holds the stream as its child, uncollected until it has ended, so the stream's pid is the
 # watcher's to signal. Its input is a pipe whose write end the supervisor alone holds: when the
 # supervisor is gone, however it went, the pipe ends and the watcher ends the stream, SIGTERM and
@@ -594,8 +597,8 @@ def resolve(hosts):
 # The second reader. macOS's kernel writes a line of its own for every TCP connect and every UDP
 # connect a process makes off this machine, whoever signed the program, and counts the lines it
 # skips. The monitor's one `log stream` carries those lines beside the sandbox reports, and what
-# they show stands in for sandbox reports this Mac never wrote. Everything below was measured on
-# macOS 27.2 on 2026-12-16; the line shapes are pinned by KernelLines in test_egress.py.
+# they show stands in for sandbox reports this Mac never wrote. Everything below is what macOS
+# 27.2 does; the line shapes are pinned by KernelLines in test_egress.py.
 #
 #   * A line names the process, its pid, both ports, the interface and a running count of the
 #     lines the kernel has skipped, and no address (net.inet.ip.log.privacy). A second line when
@@ -614,7 +617,7 @@ def resolve(hosts):
 #     beyond it. So a Mac that has one is a case never measured, and the log stands in for nothing
 #     there (ipv6_routed).
 #   * `log stream` shows these lines to a predicate on the message and none to one on the
-#     subsystem (measured: 0 lines in 30 seconds), so the stream asks by how a message begins.
+#     subsystem, so the stream asks by how a message begins.
 KERNEL_SAYS = ("udp connect:", "tcp connect outgoing:", "udp_connection_summary ", "tcp_connection_summary (")
 _KERNEL_ENDS = (r"\[<IPv([46])-redacted>:(\d+)<-><IPv[46]-redacted>:(\d+)\] interface: (\S*) \(skipped: (\d+)\)\n"
                 r"so_gencnt: (\d+) ")
@@ -1121,8 +1124,11 @@ class Kernel:
             # Named now, while the connection may be open, by the one socket with this local port.
             # `whose` is what was known when the line was read: null for a process not tied to the
             # run or ruled out yet, which one of the monitor's own short programs is until it has
-            # said its pid. The verdict sorts every kept line again at the end.
+            # said its pid. The test connection beside a drive call is one of them, though its
+            # parent ties it to the run. The verdict sorts every kept line again at the end.
             entry["addresses"], entry["name_error"], entry["here"] = m._name_exact(pid, got["local_port"], port)
+            if self._like_a_drive_beat(entry):
+                kind = None
             m._event({"event": "kernel", "at": v.utc_now(), "whose": kind, "process": entry["process"], "pid": pid, "port": port,
                       "protocol": entry["protocol"], "family": entry["family"], "interface": entry["interface"],
                       "addresses": entry["addresses"], "name_error": entry["name_error"], "this_machine": entry["here"]})
@@ -1206,6 +1212,14 @@ class Kernel:
             return "other", None
         return self._kind(parent, hops + 1)
 
+    def _like_a_drive_beat(self, e):
+        """Whether a kept line reads like the test connection beside a drive call: a UDP connect to
+        its port by a child of a drive harness. The drive helper is a child of that harness too,
+        so only the pid the test connection says tells the two apart."""
+        rec = e["rec"]
+        return (e["protocol"] == "udp" and e["port"] == ATTACH_PORT and rec is not None
+                and rec["parent"] in self.harness)
+
     def _sorted(self):
         """The kept lines sorted: the run's connections off this machine by (pid, port), and those
         that could not be tied to the run or ruled out."""
@@ -1221,7 +1235,7 @@ class Kernel:
             elif kind == "run":
                 if e["here"] and not e["addresses"] and not e["name_error"]:
                     here += 1  # the one socket with its local port went to this Mac's own address
-                elif unsaid and e["protocol"] == "udp" and e["port"] == ATTACH_PORT and e["rec"]["parent"] in self.harness:
+                elif unsaid and self._like_a_drive_beat(e):
                     pass  # it may be the test connection that never said its pid: gap() says so
                 else:
                     runs.setdefault((e["pid"], e["port"]), []).append(e)
@@ -1343,20 +1357,22 @@ class Kernel:
 
     def judged(self, reports, allowed_ips):
         """The run's connections off this machine that are in the kernel's log and that no sandbox
-        report covers, each with the addresses outside the allowed hosts. A connection is covered
-        when the sandbox reported its process on its port at least as many times as the kernel
-        logged it: a report names no more than that. Where the kernel logged more, which of them
-        went unreported is not known, so every one of them is judged."""
+        report has already judged, each with the addresses outside the allowed hosts. A line is
+        left out only where lsof named where it went and a report for its process and port named
+        every one of those addresses too: each is then among the reported destinations, and is
+        judged there. How many reports there were covers nothing. A report says no protocol, and
+        one is also written for what the kernel never logs (a datagram sent with no connect, a
+        connect the kernel turned down), so the report beside a line may be for something else."""
         if self.procs is None:
             return []
-        covered = collections.Counter()
+        named = {}
         for r in reports:
-            covered[(r["pid"], r["port"])] += r["count"]
+            named.setdefault((r["pid"], r["port"]), set()).update(r.get("addresses") or ())
         found = []
         for key, lines in sorted(self._sorted()[0].items()):
-            if len(lines) <= covered[key]:
-                continue
             for e in lines:
+                if e["addresses"] and named.get(key, set()).issuperset(e["addresses"]):
+                    continue
                 found.append({"process": e["process"], "pid": e["pid"], "port": e["port"], "protocol": e["protocol"],
                               "family": e["family"], "interface": e["interface"], "addresses": list(e["addresses"]),
                               "outside": [a for a in e["addresses"] if a not in allowed_ips],
@@ -2508,9 +2524,9 @@ class Monitor:
                                                           u["this_machine"]))
         outside = [d for d in dests if not d["allowed"]]
         let_through = [let_through[k] for k in sorted(let_through)]
-        # What the kernel's own connection log shows of the run that no sandbox report covers. It is
-        # judged like a report, whatever else the log could or could not show: an address outside
-        # the allowed hosts, or one never read, is not clean.
+        # What the kernel's own connection log shows of the run beyond the addresses the sandbox's
+        # reports named. It is judged like a report, whatever else the log could or could not
+        # show: an address outside the allowed hosts, or one never read, is not clean.
         logged = self.kernel.judged(reports, allowed_ips)
         logged_outside = sorted({"%s port %d (%s)" % (addr, k["port"], k["process"])
                                  for k in logged for addr in k["outside"]})
@@ -2564,11 +2580,13 @@ class Monitor:
                     % (u["process"], u["port"], plural(u["reports"]), ", ".join(u["this_machine"]))
                     for u in beside))
             if logged_outside:
-                parts.append("the kernel's connection log shows connections by serve or the drive helper that the"
-                             " sandbox never reported, to hosts outside egress.allow: " + "; ".join(logged_outside))
+                parts.append("the kernel's connection log shows connections by serve or the drive helper to hosts"
+                             " outside egress.allow that no sandbox report named: " + "; ".join(logged_outside))
             if logged_unread:
-                parts.append("the kernel's connection log shows connections by serve or the drive helper that the"
-                             " sandbox never reported and whose address was never read: " + "; ".join(logged_unread))
+                # Whatever the sandbox reported for that process and port: a report cannot be shown
+                # to be for this connection, so one that named an address excuses nothing here.
+                parts.append("the kernel's connection log shows connections by serve or the drive helper whose"
+                             " address was never read: " + "; ".join(logged_unread))
             return self.field("not-clean", ". ".join(parts) + refused_said, dests, unnamed, refused)
         if dests:
             why = "every connection outside this machine went to an allowed host: " + "; ".join(
@@ -2577,8 +2595,8 @@ class Monitor:
             why = ("the sandbox reported no connection from serve or the drive helper to any host other than %s"
                    " or %s for the whole run" % (", ".join(v.EGRESS_LOCAL_HOSTS[:-1]), v.EGRESS_LOCAL_HOSTS[-1]))
         if logged_allowed:
-            why += (". The kernel's connection log shows connections the sandbox never reported, each to an allowed"
-                    " host: " + "; ".join(logged_allowed))
+            why += (". The kernel's connection log shows connections that no sandbox report named, each to an"
+                    " allowed host: " + "; ".join(logged_allowed))
         return self.field("clean", why + refused_said, dests, unnamed, refused)
 
 
