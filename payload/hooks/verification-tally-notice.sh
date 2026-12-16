@@ -94,7 +94,7 @@ for d in due:
         rec = "Recommended: Keep warn, since %d of the last %d would have been refused." % (d["refused"], d["prs"])
     parts.append("%s: %s. %d would have passed and %d would have been refused (by reason: %s). %s"
                  % (d["repo"], seen, d["passed"], d["refused"], kinds, rec))
-print("The verification merge check pass rate has changed, so it asks about block mode. " + " ".join(parts) +
+print("The verification merge check asks about block mode. " + " ".join(parts) +
       " Ask Dan now with one AskUserQuestion picker per repository, before anything else, with the recommended option"
       " first and marked: \"Switch to block\" (merges in that repository are then refused until every area they"
       " touch has a passing verification run at the merge head; the switch is setting \"mode\" to \"block\" in"

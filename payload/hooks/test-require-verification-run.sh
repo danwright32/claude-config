@@ -418,6 +418,25 @@ cp -R "$HOME_V" "$WORK/home-bare"
 out="$(payload "ls" "$REPO" "" 2>/dev/null | (cd "$HOOK_DIR" && VERIFICATION_HOME="$WORK/home-bare" bash verification-tally-notice.sh))"
 if [ "$(printf '%s' "$out" | jq -r '.decision // ""' 2>/dev/null)" = block ] && says "$(printf '%s' "$out" | jq -r '.reason // ""' 2>/dev/null)" "Switch to block"; then pass
 else fail "run by its bare name from its own folder, the notice did not ask for the picker: ${out:0:300}"; fi
+# A rate that held at 90% or more for a week asks without having moved, so the question says it held
+# and never that it changed. Fifty passes ten days ago and ten since, on a tally never asked about.
+mkdir -p "$WORK/home-held"
+VERIFICATION_HOME="$WORK/home-held" python3 -B -c '
+import json, os, sys, time
+sys.path.insert(0, sys.argv[1])
+import verification as v
+path = v.tally_file("acme/widget")
+os.makedirs(os.path.dirname(path), exist_ok=True)
+now = int(time.time())
+stamps = [now - 10 * 86400 + 60 * i for i in range(50)] + [now - 86400 + 60 * i for i in range(10)]
+with open(path, "w") as f:
+    for pr, t in enumerate(stamps, 100):
+        f.write(json.dumps({"schema": v.TALLY_SCHEMA, "repo": "acme/widget", "pr": pr, "head_sha": "1" * 40,
+                            "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t)), "passed": True, "kinds": []}) + "\n")
+' "$HOOK_DIR/../skills/verification-guides/scripts" || fail "the held tally could not be written"
+held="$(payload "ls" "$REPO" "" 2>/dev/null | VERIFICATION_HOME="$WORK/home-held" bash "$NOTICE" | jq -r '.reason // ""' 2>/dev/null)"
+if says "$held" "has held at 90% or more" && ! says "$held" "has changed"; then pass
+else fail "a held pass rate was not asked about as held, or was said to have changed: ${held:0:300}"; fi
 # Asleep nobody is there to answer the picker, so the notice stands down. In the session Dan took
 # out of the night with /wake-here (claude-config#4437) it asks again, and in no other session.
 # Each on a copy of the tally, as above.
