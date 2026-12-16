@@ -265,13 +265,37 @@ check_eq "control: that answer is a refusal" "2 py said" \
   "$(answer check-wrapped-commands.sh main 'SKIP_WRAPPED_CHECK="1" bash /tmp/quoted-words.sh && git push')"
 check_eq "control: a flag that holds an equals sign is still written plain" 'git push --force-with-lease=x' \
   "$(printf '%s' 'git push --for"ce"-with-lease=x' | "$REAL_PY" "$DIR/lib/shell-words.py" plain)"
+# The elements of a list an assignment holds are its value, and no command's words until
+# something expands the name. What a list could hide is read on: a substitution among its
+# elements, the commands after it closes, and a `NAME=(` that stands inside a quoted string.
+NL=$'\n'
+check_eq "the reader leaves the elements of a list an assignment holds as typed" \
+  'ID=(-c user.name="a-b" -c user.email="a@b"); git status' \
+  "$(printf '%s' 'ID=(-c user.name="a-b" -c user.email="a@b"); g\it status' | "$REAL_PY" "$DIR/lib/shell-words.py" plain)"
+check_eq "a list that runs over lines too" "ID=(-c${NL}  user.name=\"a-b\"${NL})${NL}git status" \
+  "$(printf '%s' "ID=(-c${NL}  user.name=\"a-b\"${NL})${NL}g\\it status" | "$REAL_PY" "$DIR/lib/shell-words.py" plain)"
+check_eq "control: a substitution among a list's elements is still written plain" \
+  'X=(a"b"c $(git push --force origin main) de)' \
+  "$(printf '%s' 'X=(a"b"c $(g\it push --force origin main) d"e")' | "$REAL_PY" "$DIR/lib/shell-words.py" plain)"
+check_eq "control: a list opened inside a quoted string is no list, and the word after it is written plain" \
+  'echo " X=(" git status' "$(printf '%s' 'echo " X=(" g\it status' | "$REAL_PY" "$DIR/lib/shell-words.py" plain)"
+check_eq "control: a flag whose value opens with a parenthesis is no list" \
+  'cmd --opt=(a bc)' "$(printf '%s' 'cmd --opt=(a "b"c)' | "$REAL_PY" "$DIR/lib/shell-words.py" plain)"
+
+echo "a word ends where the shell ends it, so a word quoted whole in front of a ; or a < is left"
+# A reserved word or a number quoted whole is a command's name or an argument. Read on past the
+# ; or the < it stands against it would be written plain, and `'if';` would be the reserved word
+# and `'2'<f` a descriptor's redirection.
+plain_of() { printf '%s' "$1" | "$REAL_PY" "$DIR/lib/shell-words.py" plain; }
+check_eq "a word quoted whole in front of a ; is left as typed" "echo 'none'; git status" "$(plain_of "echo 'none'; g\\it status")"
+check_eq "a reserved word quoted whole in front of a ; stays a command's name" "'if'; git status" "$(plain_of "'if'; g\\it status")"
+check_eq "a number quoted whole in front of a < stays an argument" "echo '2'<f; git status" "$(plain_of "echo '2'<f; g\\it status")"
+check_eq "control: a cut word in front of a ; is still written plain" "git status; git log" "$(plain_of "g\\it status; gi't' log")"
 
 echo "a heredoc's body is left as typed unless the shell runs what it holds"
 # What a command is fed is data to whoever reads it (a body posted, a file written), so the
 # reader leaves it. A body a shell runs is a line of its own to the reader, and a substitution
 # in a body the shell expands runs as the line's own commands do, so both are still read.
-NL=$'\n'
-plain_of() { printf '%s' "$1" | "$REAL_PY" "$DIR/lib/shell-words.py" plain; }
 BODY_QUOTED="cat > f <<'EOF'${NL}Sess\\ion: x \"a\"b${NL}EOF${NL}\"g\"it status"
 check_eq "a quoted heredoc's body is left as typed, the command after it written plain" \
   "cat > f <<'EOF'${NL}Sess\\ion: x \"a\"b${NL}EOF${NL}git status" "$(plain_of "$BODY_QUOTED")"
@@ -289,6 +313,40 @@ check_eq "and in a body a shell is fed as its commands" "$FORCE" \
 # start. The reader then finds no command in it, and the call passes with nothing said.
 check_eq "a quoted body that holds a cut word of no command is read and passed" \
   "0 py quiet" "$(answer amend-force-push-gate.sh agent "cat > f <<'EOF'${NL}a \"b\"c${NL}EOF")"
+# A quote that stands alone in a body (an apostrophe in a sentence) closes at no quote after
+# the body: read as one text, it took every command up to the next quote for a string.
+APOS="cat > f <<'EOF'${NL}it's a note${NL}EOF${NL}"
+check_eq "a quote alone in a body pairs with nothing after it, so a cut word on a later line is written plain" \
+  "${APOS}git push --force origin main 'x'" "$(plain_of "${APOS}git pu\"sh\" --force origin main 'x'")"
+check_eq "the database gate asks about a cut client after such a body as about the plain one" \
+  "$(answer db-write-ask.sh main "${APOS}psql -c 'delete from t'")" "$(answer db-write-ask.sh main "${APOS}p\\sql -c 'delete from t'")"
+check_eq "control: that answer is a question" "0 py said" "$(answer db-write-ask.sh main "${APOS}psql -c 'delete from t'")"
+check_eq "a body inside a substitution is left as typed, the command after it written plain" \
+  "x=\$(cat <<EOF${NL}it's \"a\"b${NL}EOF${NL}) && git status" "$(plain_of "x=\$(cat <<EOF${NL}it's \"a\"b${NL}EOF${NL}) && g\\it status")"
+check_eq "a body given to a loop's end is left as typed, the commands round it written plain" \
+  "while read x; do git status; done <<EOF${NL}a \"b\"c${NL}EOF${NL}echo finished" \
+  "$(plain_of "while read x; do g\\it status; done <<EOF${NL}a \"b\"c${NL}EOF${NL}echo fi\"ni\"shed")"
+# The words outside the bodies are one text to the shell: a quoted string that opens before a
+# body closes after it, and one that follows a body holds what it holds, a quote and a
+# backslash included.
+BODY_HALF="cat > f <<EOF${NL}exec \"\$(command -v grep)\" \"\\\$@\"${NL}EOF${NL}"
+STRING_AFTER="printf 'a \"%s/calls\"\\nexec \"%s\"' x"
+check_eq "a string after a body that holds a substitution and a quote alone is left as typed" \
+  "${BODY_HALF}${STRING_AFTER}" "$(plain_of "${BODY_HALF}${STRING_AFTER}")"
+check_eq "a cut word after such a body is written plain, the string beside it left as typed" \
+  "${BODY_HALF}git status; ${STRING_AFTER}" "$(plain_of "${BODY_HALF}g\\it status; ${STRING_AFTER}")"
+check_eq "a string that opens before a body and closes after it hides no cut word behind it" \
+  "x=\"\$(cat <<EOF${NL}it's${NL}EOF${NL})\"; git push --force origin main \"x y\"" \
+  "$(plain_of "x=\"\$(cat <<EOF${NL}it's${NL}EOF${NL})\"; g\\it push --force origin main \"x y\"")"
+SPANS="x=\"\$(cat <<EOF${NL}it's${NL}EOF${NL})\"; "
+check_eq "the database gate asks about a cut client behind such a string as about the plain one" \
+  "$(answer db-write-ask.sh main "${SPANS}psql -c 'delete from t'")" "$(answer db-write-ask.sh main "${SPANS}p\\sql -c 'delete from t'")"
+check_eq "control: that answer is a question too" "0 py said" "$(answer db-write-ask.sh main "${SPANS}psql -c 'delete from t'")"
+check_eq "two bodies opened on one line are both left as typed, the command after them written plain" \
+  "cat <<A; cat <<'B'${NL}it's${NL}A${NL}a \"b\"c${NL}B${NL}git status" \
+  "$(plain_of "cat <<A; cat <<'B'${NL}it's${NL}A${NL}a \"b\"c${NL}B${NL}g\\it status")"
+check_eq "a body that never closes hides no cut word: the lines after its opener are read as commands" \
+  "cat <<EOF${NL}git push --force origin main" "$(plain_of "cat <<EOF${NL}g\\it push --force origin main")"
 
 echo "a command that cuts no word stays on the fast path"
 # The other half: quoting that cuts no word starts no reader in a hook that reads none of the

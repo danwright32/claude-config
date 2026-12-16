@@ -4972,7 +4972,8 @@ line break inside a word. `bp_holds_pair` answers yes for one too, so every text
 a pair on sends these on, and the reader writes each such word plain before it cuts the line
 into commands (`quoting_off` in `lib/shell-words.py`), so a test that asks a command's own text
 for a word finds it. A word that reads as an assignment is left as typed, since `NAME="1"`
-written plain would be the `NAME=1` a gate takes for its override. The text tests stay, and a
+written plain would be the `NAME=1` a gate takes for its override, and so is an element of a
+list an assignment holds (`NAME=(-c a="b")`), which is its value. The text tests stay, and a
 command whose text holds none of those shapes starts no reader; one that holds a shape inside a
 quoted string, where it cuts no word, is read and passed, at the cost given with the gates' other
 costs below.
@@ -4981,8 +4982,13 @@ for it; the last asks before `ps\ql -c 'delete from t'`, which holds none of its
 `check-add-scope.sh`'s text test takes a `git` or an `add` quoted whole (`"git" add -A`, which
 passed it), and the gh gates' scan writes the words plain where it writes a pair out
 (`written_out` in `gh_issue_scan.py`). A heredoc's body is left as typed, since it is what the
-command is fed, unless the shell expands it and it holds a substitution; a body a shell runs is
-read as a line of its own. The suite holds its table to `settings.hooks.json`: a hook registered
+command is fed. The reader finds each body from the one reading of the line a caller keeps, so
+a large script is cut into commands once, and reads the words outside the bodies as the one text
+they are to the shell: a quote that stands alone in a body pairs with nothing after it, and a
+string that opens before a body closes after it. Of a body the shell expands, only the commands
+of a substitution in it are written plain; a body a shell runs is read as a line of its own. A
+word ends where the shell ends it, so a word quoted whole in front of a `;` or a `<` is left as
+typed. The suite holds its table to `settings.hooks.json`: a hook registered
 before a Bash call that has neither a row nor a stated reason for having none fails it.
 
 Not read: what a pipe feeds a shell whose own name the braces make (`echo ... |
@@ -5005,7 +5011,11 @@ and a word that holds a dollar quote (`$'git' push --force origin main`, `$'g\x6
 `pr-review-gate.sh` and `design-score-gate.sh` refuse one as a program known only as it runs
 (measured on main on 2026-12-16), so writing it plain would trade those refusals for the plain
 command's answer, and every other gate reads it as it reads a program held in a variable
-(claude-config#5179).
+(claude-config#5179). One word is written plain that the shell does not read the same either
+way: a pattern behind `=~` that holds an escaped character (`[[ $d =~ a\.b ]]`, where `\.` is a
+dot and `.` is any character). It is a command's argument and no gate reads a pattern, so the
+record's text is wrong there and no answer moves (one line in the 748 scripts under `hooks/`
+and `tests/`, 2026-12-16).
 The program behind more than eight runners is not read, with braces or without
 (claude-config#5216).
 
@@ -8321,6 +8331,14 @@ a Mac's commands hold such a shape has not been counted. The lever not pulled is
 shape that stands among a command's own words from one inside a quoted string, which would keep
 the two kinds above on the fast path: it needs the payload's quoting followed in bash, and the
 list of programs that run a string held to the reader's.
+A gate that reads whole script files pays the reader's pass over each one. The Slack drafts
+gate's cost rows, main's run beside the branch's on 2026-12-16 in units of that suite's
+yardstick: judging `bash tests/test-claude-sync.sh` from an empty cache 58.2 and 60.0 (ceilings
+69.9 and 73.2), `claude-sync lesson L174` 25.1 and 25.6, and the three lesson row 38.3 and 42.3,
+one run each on a busy Mac. A script that holds a cut word is cut into commands once more, since
+its text as read is another text; `claude-sync` and `tests/test-claude-sync.sh` held none on
+that day. Writing each command plain after the one cut, in place of the whole text before it,
+is the lever not pulled there.
 Each gate starts the reader for itself; one reading shared by every gate of a call is the
 lever this change did not pull. Over
 30 days of this Mac's real commands naming git, gh or rtk (30,078), the fast path answered 24,204
