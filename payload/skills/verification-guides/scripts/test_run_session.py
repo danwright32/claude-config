@@ -1567,6 +1567,142 @@ def fail_guides_dir(path, *args, **kwargs):
     return REAL_MAKEDIRS(path, *args, **kwargs)
 
 
+def identity(pid):
+    """The process group and start time ps shows for `pid`, or None when no process has it."""
+    out = subprocess.run(["ps", "-o", "pgid=,lstart=", "-p", str(pid)], capture_output=True, text=True,
+                         env=dict(os.environ, LC_ALL="C"))
+    return out.stdout.strip() or None
+
+
+def lock_holders(path):
+    """The pids holding `path` open, read with lsof: for supervisor.lock, the supervisor alone,
+    since the file is opened non-inheritable and no child of the supervisor holds it."""
+    out = subprocess.run(["lsof", "-t", path], capture_output=True, text=True)
+    return [int(p) for p in out.stdout.split()]
+
+
+class ReportStreamTests(RunFixture):
+    """A run leaves no report stream of its own running once it is over (claude-config#5237).
+
+    `log stream` is filtered to the run's own tag, so once the run is over it never writes again,
+    and a stream whose reader is gone never learns it: one outlived its run by 11 days. Each test
+    reads the stream's group from the receipt while the supervisor is alive, and its members with
+    ps, then ends the run a different way and asks ps whether any of those processes is left."""
+
+    def live_stream(self, rid):
+        """The stream's group and its members, read while the run is live. A member still there
+        when the test ends, started when it was read, is killed by the pid read here."""
+        pgid = self.receipt(rid).get("egress_monitor_pgid")
+        if not pgid:
+            self.skipTest("UNMEASURED, not passed: the egress monitor did not start on this Mac, so the run had"
+                          " no report stream")
+        members = live_members(pgid)
+        self.assertTrue(members, "the report stream was not running while the run was live")
+        seen = {pid: identity(pid) for pid in members}
+        self.addCleanup(self.end_leftovers, seen)
+        return pgid, members
+
+    def end_leftovers(self, seen):
+        for pid, was in seen.items():
+            if was and identity(pid) == was:
+                os.kill(pid, signal.SIGKILL)
+
+    def assert_none_left(self, members, why):
+        self.assertEqual(wait_gone(members), [], why)
+
+    @MEASURED
+    def test_a_stopped_run_leaves_no_report_stream_running(self):
+        r = self.start(self.commit())
+        self.assertEqual(r.returncode, 0, r.stderr)
+        rid = json.loads(r.stdout)["receipt_id"]
+        pgid, members = self.live_stream(rid)
+        s = self.run_cli("stop", rid)
+        self.assertEqual(s.returncode, 0, s.stderr)
+        # Asked once, with no wait: the stop has returned, so the stream must be gone already.
+        self.assertEqual(live_members(pgid), [], "the report stream outlived the stop of its run")
+        self.assertEqual([p for p in members if alive(p)], [], "a process of the report stream outlived the stop")
+
+    @MEASURED
+    def test_a_run_whose_supervisor_is_killed_ends_its_report_stream_with_no_stop(self):
+        # Nothing may ever run `stop`: the session that started the run can be gone too. The stream
+        # must end with its supervisor, as the beat program does.
+        r = self.start(self.commit())
+        self.assertEqual(r.returncode, 0, r.stderr)
+        rid = json.loads(r.stdout)["receipt_id"]
+        rec = self.receipt(rid)
+        pgid, members = self.live_stream(rid)
+        self.assertTrue(run_session.supervisor_alive(os.path.join(self.home, "receipts", rid)))
+        os.kill(rec["supervisor_pid"], signal.SIGKILL)
+        self.assert_none_left(members, "the report stream outlived its supervisor, and nothing but a `stop` that may"
+                                       " never come would end it")
+
+    @MEASURED
+    def test_a_run_whose_supervisor_dies_while_ending_it_leaves_no_report_stream_after_the_recovery(self):
+        # The supervisor began its stop, which takes back the record that lets a later `stop` end
+        # its groups by number, and was killed in the project's stop command. That later `stop`
+        # signals nothing (see run_session.forbid_recovery), so the stream must have ended already.
+        self.stand_in("stopper", HELD_FIRST % {
+            "python": sys.executable, "name": "stopper",
+            # The project's stop command is what ends the app here, as it often is: nothing else will.
+            # Only its first call does, while the supervisor still holds serve, so the pid is serve's.
+            "before": "import signal\n    with open(os.path.join(fake, 'serve.pid')) as f:\n"
+                      "        os.kill(int(f.read()), signal.SIGTERM)",
+            "then": "open(os.path.join(fake, 'stop-ran'), 'w').close()"})
+        self.hold()
+        r = self.start(self.commit(stop='"$FAKE_DIR/bin/stopper"'))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        rid = json.loads(r.stdout)["receipt_id"]
+        rdir = os.path.join(self.home, "receipts", rid)
+        rec = self.receipt(rid)
+        pgid, members = self.live_stream(rid)
+        stopping = subprocess.Popen(self.cli("stop", rid), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                                    env=self.env())
+        self.addCleanup(stopping.communicate)
+        self.assertIsNotNone(wait_for_file(os.path.join(self.fake, "stopper-held", "pid"), 120),
+                             "the supervisor never ran the project's stop command")
+        self.assertFalse(os.path.exists(os.path.join(rdir, RECOVER_BY_RECEIPT)),
+                         "the supervisor ran the project's stop command before it took back recovery by number")
+        self.assertTrue(run_session.supervisor_alive(rdir))
+        os.kill(rec["supervisor_pid"], signal.SIGKILL)
+        self.let_go()
+        stopping.communicate(timeout=stop_limit(rdir))
+        self.assertEqual(self.receipt(rid)["stopped_by"], "recovered")
+        self.assert_none_left(members, "the report stream outlived a supervisor that died while ending its run,"
+                                       " and the `stop` that recovered the run may not signal its number")
+
+    @unittest.skipIf(sys.platform != "darwin", "UNMEASURED, not passed: the monitor whose start holds the"
+                     " supervisor here only starts on macOS")
+    def test_a_supervisor_killed_while_its_monitor_starts_leaves_no_report_stream(self):
+        # The stream runs from before its number is in the receipt: the monitor records it only once
+        # the stream has shown its canaries. A supervisor killed in that time leaves a stream no
+        # `stop` has a number for, so the stream must end with the supervisor.
+        self.stand_in("log", HELD_FIRST % {
+            "python": sys.executable, "name": "log", "then": "",
+            "before": 'print("Filtering the log data using the fake predicate", flush=True)'})
+        self.hold()
+        self.extra_env = {"VERIFICATION_EGRESS_LOG": os.path.join(self.fake, "bin", "log"),
+                          "VERIFICATION_EGRESS_SANDBOX": self.stand_in("sandbox-exec", FAKE_SANDBOX)}
+        self.doc_over = {"timeouts": {"ready_s": 20, "ready_interval_s": 1, "max_run_s": 3600, "stop_s": 10,
+                                      "egress_s": 120}}
+        sha = self.commit()
+        starting = subprocess.Popen(self.cli("start", "--repo", self.repo, "--sha", sha, "--areas", "invoices"),
+                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=self.env(),
+                                    pass_fds=self.tie[:1])
+        self.addCleanup(starting.communicate)
+        said = wait_for_file(os.path.join(self.fake, "log-held", "pid"), 120)
+        self.assertIsNotNone(said, "the supervisor never started its report stream")
+        stream = int(said)
+        rid = self.only_receipt_id()
+        self.started.append(rid)
+        rdir = os.path.join(self.home, "receipts", rid)
+        self.assertIsNone(self.receipt(rid)["egress_monitor_pgid"], "the stream's number was recorded before it"
+                          " had shown its canaries")
+        holders = lock_holders(os.path.join(rdir, "supervisor.lock"))
+        self.assertEqual(len(holders), 1, "the supervisor is the one process holding its lock: %s" % holders)
+        os.kill(holders[0], signal.SIGKILL)
+        self.assert_none_left([stream], "a report stream whose number was not yet recorded outlived its supervisor")
+
+
 NATIVE_AREAS = [{"name": "invoices", "guide": ".claude/verification/guides/invoices.md", "owns": ["src/**"],
                  "screens": [{"name": "list", "test": "AppHostedTests/VerificationScreens",
                               "frame": "invoice-list", "seed": "demo"}]}]
@@ -2479,6 +2615,47 @@ class CutOffTests(RunFixture):
         self.assertEqual((rec["stopped_by"], rec["egress"]["verdict"]), ("recovered", "unmeasured"), rec)
         self.assertEqual(rec["stop_detail"], "the supervisor was gone without stopping serve")
         self.assertEqual(rec["serve_survivors"], [])
+
+    def recover_stream(self, started):
+        """A run whose supervisor was killed outright, recovered by a later `stop`, its stream's start
+        recorded as `started`. Returns what was asked to be signalled and the receipt."""
+        serve, stream = self.child(), self.child()
+        rdir = self.a_run_on_disk(recoverable=True, serve_pid=serve.pid, serve_pgid=serve.pid,
+                                  egress_monitor_pgid=stream.pid, egress_monitor_started=started(stream))
+        answers = {serve.pid: [[]], stream.pid: [[]]}
+        with self.no_signal_reaches(serve.pid, stream.pid) as asked:
+            rec, raised = self.stop_from_another_process(rdir, wait_gone=lambda pgid, limit_s: True,
+                                                         live_members=lambda pgid: answers[pgid][0])
+        self.assertIsNone(raised)
+        return [a for a in asked if a[1] == stream.pid], stream.pid, rec
+
+    @unittest.skipIf(sys.platform != "darwin", "UNMEASURED, not passed: a start time is read only on macOS")
+    def test_a_recovering_stop_signals_no_report_stream_whose_number_another_process_has_now(self):
+        # A stream started by this version ends with its supervisor (egress.STREAM_WATCHER), so by
+        # the time a later `stop` recovers the run its number is free, and on this Mac a free number
+        # is handed out again within minutes. The process under it here started at another time.
+        sent, _, rec = self.recover_stream(lambda stream: "1.000001")
+        self.assertEqual(sent, [], "a recovering stop signalled a number the report stream no longer has")
+        self.assertEqual((rec["stopped_by"], rec["egress"]["verdict"]), ("recovered", "unmeasured"), rec)
+
+    @unittest.skipIf(sys.platform != "darwin", "UNMEASURED, not passed: a start time is read only on macOS")
+    def test_a_recovering_stop_still_ends_a_report_stream_that_started_when_its_receipt_says(self):
+        # The control: the stream outlived its supervisor after all, so its number is still its own.
+        sent, pid, rec = self.recover_stream(lambda stream: run_session.process_started(stream.pid))
+        self.assertEqual(sent, [("group", pid, "SIGTERM")])
+        self.assertEqual(rec["stopped_by"], "recovered", rec)
+
+    @unittest.skipIf(sys.platform != "darwin", "UNMEASURED, not passed: a start time is read only on macOS")
+    def test_a_process_start_time_agrees_with_ps_and_is_none_for_a_pid_no_process_has(self):
+        p = self.child()
+        started = run_session.process_started(p.pid)
+        said = subprocess.run(["ps", "-o", "lstart=", "-p", str(p.pid)], capture_output=True, text=True,
+                              env=dict(os.environ, LC_ALL="C")).stdout.strip()
+        self.assertEqual(int(float(started)), int(time.mktime(time.strptime(" ".join(said.split()),
+                                                                           "%a %b %d %H:%M:%S %Y"))),
+                         "the start time read from the kernel is not the one ps shows")
+        self.assertEqual(run_session.process_started(p.pid), started, "one process read twice gave two start times")
+        self.assertIsNone(run_session.process_started(4194303))  # a pid no process can have
 
     def test_a_stop_signals_nothing_for_a_run_with_no_such_file_beside_its_receipt(self):
         # A run started by a version of the harness older than the file, whose supervisor was then

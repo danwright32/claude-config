@@ -28,6 +28,12 @@ outright before it began any of that, `stop` sees its lock free with no stop rec
 same work itself, by the process groups it recorded (L1011). Waiting for the end of a run is
 waiting for that lock, never a poll of a fixed length (L290).
 
+The egress monitor's report stream and its beat program do not wait for that `stop`: each ends by
+itself once its supervisor is gone, however it went, because each reads a pipe whose write end only
+the supervisor holds (egress.STREAM_WATCHER, claude-config#5237; the beat program, #3576). A `stop`
+may never come, and a stream filtered to one run's tag never writes again once the run is over, so
+it would never learn that its reader had gone.
+
 A supervisor never signals a process or group number unless something it holds pins that number to
 its own child (the second claude-config#3807 review). A group's number is its leader's pid, and it
 stays the group's only while the leader is a child of the supervisor that has not been collected.
@@ -153,6 +159,8 @@ Exit codes are verification.py's: 0 ok, 2 usage, 3 not found, 4 refused, 5 busy,
 
 import argparse
 import contextlib
+import ctypes
+import ctypes.util
 import errno
 import fcntl
 import hashlib
@@ -164,6 +172,7 @@ import select
 import shutil
 import signal
 import stat
+import struct
 import subprocess
 import sys
 import threading
@@ -574,6 +583,16 @@ def holds_a_child(proc, monitor):
     return held(proc) or held(getattr(monitor, "proc", None))
 
 
+def stream_started(monitor):
+    """When the report stream's leader started (see process_started), read while this supervisor
+    holds it uncollected, so the pid is still its own; None when it cannot be read, and a later
+    `stop` then signals no number for the stream (see finish_egress)."""
+    try:
+        return process_started(monitor.proc.pid)
+    except OSError:
+        return None
+
+
 def leave_unended(rdir, leave=None):
     """What a supervisor that holds a child does when forbid_recovery said False: it leaves, as if
     it had been killed outright. forbid_recovery says False only to a process the system has never
@@ -642,6 +661,25 @@ def signal_group(pgid, sig):
         # leader that has exited and is not yet collected, and of another user's processes.
         return False
     return True
+
+
+def process_started(pid):
+    """When the process `pid` started, to the microsecond, as the kernel keeps it, or None when no
+    process has that pid. A pid with its start time names one process for good: the system hands
+    a freed number to a new process with a later start time. Raises OSError when it cannot be read."""
+    if sys.platform != "darwin":
+        raise OSError(errno.ENOSYS, "a process's start time is read here only on macOS")
+    libc = ctypes.CDLL(ctypes.util.find_library("c"), use_errno=True)
+    mib = (ctypes.c_int * 4)(1, 14, 1, pid)  # CTL_KERN, KERN_PROC, KERN_PROC_PID
+    info = ctypes.create_string_buffer(1024)  # a struct kinfo_proc, 648 bytes on macOS
+    size = ctypes.c_size_t(len(info))
+    if libc.sysctl(mib, 4, info, ctypes.byref(size), None, 0) != 0:
+        e = ctypes.get_errno()
+        raise OSError(e, os.strerror(e))
+    if size.value == 0:
+        return None
+    sec, usec = struct.unpack_from("qi", info.raw, 0)  # kp_proc.p_starttime, a struct timeval, is first
+    return "%d.%06d" % (sec, usec)
 
 
 # A NUMBER IS SIGNALLED ONLY WHILE SOMETHING THIS PROCESS HOLDS PINS IT TO ITS OWN CHILD (the second
@@ -846,7 +884,12 @@ def finish_egress(rdir, rec, monitor, egress_why, by_receipt=False):
     group is gone. Without one, nothing measured the run: the reason is recorded as unmeasured.
     For `stop` doing the work of a supervisor killed outright (by_receipt, passed only while
     recovery_allowed), a stream that supervisor left running is stopped by the process group it
-    recorded (L1011): nothing pins that number, and no supervisor takes this path (see held).
+    recorded (L1011), and no supervisor takes this path (see held). A stream started by this
+    version ends by itself once its supervisor is gone (egress.STREAM_WATCHER), so by now its
+    number is most often free or another program's: the receipt's egress_monitor_started says when
+    the stream's leader started, and the group is signalled only while the process under that
+    number is the one that started then. A receipt with no such field is a run started by an older
+    version, whose stream outlives its supervisor, and its number is signalled as it always was.
     Without by_receipt and without a monitor nothing is signalled. The monitor's beat program ended by itself when the
     supervisor's death closed its input; the copy of it left in the receipt folder is removed here
     (claude-config#3576).
@@ -857,11 +900,22 @@ def finish_egress(rdir, rec, monitor, egress_why, by_receipt=False):
     if left:
         egress_why += "; " + left
     pgid = rec.get("egress_monitor_pgid") if by_receipt else None
+    if pgid and "egress_monitor_started" in rec:
+        try:
+            now = process_started(pgid)
+        except OSError as e:
+            now = None
+            egress_why += ("; whether the report stream (process %s) had ended with its supervisor could not be read,"
+                           " so it was not signalled: %s" % (pgid, e))
+        if now is None or now != rec["egress_monitor_started"]:
+            pgid = None  # ended, or the number is another program's now
     if pgid:
         try:
             signal_group(pgid, signal.SIGTERM)
             if not wait_gone(pgid, egress.STREAM_STOP_S):
                 signal_group(pgid, signal.SIGKILL)
+                if not wait_gone(pgid, egress.STREAM_STOP_S):
+                    egress_why += "; the report stream (process group %s) was killed and had not gone" % pgid
         except v.VerificationError as e:  # ps failed: said beside the reason, and the stop still recorded
             egress_why += "; the report stream (process group %s) may still be running: %s" % (pgid, e)
     return {"verdict": "unmeasured", "why": egress_why, "monitor": egress.MONITOR}
@@ -1322,7 +1376,8 @@ def supervise(rdir, repo_lock_fd, pipe_w, lifeline_fd=None):
             # (the helper browser's UDP connect to port 443 off this machine, claude-config#3319).
             drive_wrap = None if unavailable else [monitor.sandbox, "-f", monitor.drive_profile]
             update_receipt(rdir, egress_sandbox=wrap, egress_drive_sandbox=drive_wrap,
-                           egress_monitor_pgid=None if unavailable else monitor.proc.pid)
+                           egress_monitor_pgid=None if unavailable else monitor.proc.pid,
+                           egress_monitor_started=None if unavailable else stream_started(monitor))
             if not unavailable:
                 # Where a drive call writes the test connections it makes around the helper, for this
                 # monitor to read: named in the receipt, since `drive` may run under another environment.
@@ -1531,7 +1586,8 @@ def start(repo, sha, areas_csv):
                        stop_command_exit=None, worktree=wt, worktree_removed=False, supervisor_pid=None,
                        serve_pid=None, serve_pgid=None, build_stamp=None, build_stamp_source="none",
                        egress={"verdict": "unmeasured", "why": EGRESS_WHY}, egress_sandbox=None,
-                       egress_drive_sandbox=None, egress_monitor_pgid=None, drives="drives.jsonl")
+                       egress_drive_sandbox=None, egress_monitor_pgid=None, egress_monitor_started=None,
+                       drives="drives.jsonl")
         git(repo, "worktree", "add", "--detach", wt, sha)
         checkout = git(wt, "rev-parse", "HEAD").stdout.strip()
         update_receipt(rdir, checkout_sha=checkout)

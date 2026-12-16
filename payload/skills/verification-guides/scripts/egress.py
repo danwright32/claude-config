@@ -183,6 +183,59 @@ UNREPORTED_KEPT = 20  # how many unreported test connections a receipt lists; it
 # input closes, so a supervisor that is killed leaves no beat program behind.
 BEAT_LOOP = 'while read -r n; do { :; } 3<>"/dev/udp/198.51.100.1/$n"; echo "$n $?"; done'
 BEAT_FINISH_S = 2 * BEAT_RUN_MAX_S + 1 + 2 * SETTLE_S + BEAT_STOP_S  # SETTLE_S twice: its own reports, then the ledger's
+# The report stream runs under this watcher (claude-config#5237). `log stream` is filtered to the
+# run's own tag, so once the run is over it never writes again, and a stream whose supervisor is
+# gone never learns it: nothing ended one for 11 days. The watcher leads the stream's group and
+# holds the stream as its child, uncollected until it has ended, so the stream's pid is the
+# watcher's to signal. Its input is a pipe whose write end the supervisor alone holds: when the
+# supervisor is gone, however it went, the pipe ends and the watcher ends the stream, SIGTERM and
+# then SIGKILL after argv[1] seconds. A signal to the group reaches both: the watcher only waits for
+# the stream and then ends the way the stream did, so the exit the monitor reads is the stream's.
+# One thread and one kqueue, so nothing collects the stream between a check and a signal.
+STREAM_WATCHER = r'''
+import os, select, signal, subprocess, sys, time
+stop_s = float(sys.argv[1])
+signal.signal(signal.SIGTERM, lambda *a: None)  # a handler, not SIG_IGN: the stream is born with the default
+try:
+    pid = subprocess.Popen(sys.argv[2:], stdin=subprocess.DEVNULL).pid
+except OSError as e:
+    print("the report stream %s could not start: %s" % (sys.argv[2], e), flush=True)
+    os._exit(127)
+quiet = os.open(os.devnull, os.O_WRONLY)
+os.dup2(quiet, 1)  # the stream alone holds the monitor's pipe now, so it ends when the stream does
+os.dup2(quiet, 2)
+kq = select.kqueue()
+poll = None  # how often to look for the stream's exit when the kernel cannot say it
+try:
+    kq.control([select.kevent(pid, select.KQ_FILTER_PROC, select.KQ_EV_ADD, select.KQ_NOTE_EXIT)], 0)
+except ProcessLookupError:
+    pass  # it has exited already, and the wait below collects it at once
+except OSError:
+    poll = 0.5
+kq.control([select.kevent(0, select.KQ_FILTER_READ, select.KQ_EV_ADD)], 0)
+kill_at = None  # when the stream gets SIGKILL: none until the supervisor is gone
+while True:
+    got, status = os.waitpid(pid, os.WNOHANG)
+    if got:
+        break
+    if kill_at is not None and time.monotonic() >= kill_at:
+        os.kill(pid, signal.SIGKILL)  # still uncollected, so the pid is the stream's
+        kill_at = None
+    waits = [w for w in (poll, None if kill_at is None else max(0, kill_at - time.monotonic())) if w is not None]
+    for ev in kq.control(None, 4, min(waits) if waits else None):
+        if ev.filter == select.KQ_FILTER_READ and not os.read(0, 512):  # the pipe ended: the supervisor is gone
+            kq.control([select.kevent(0, select.KQ_FILTER_READ, select.KQ_EV_DELETE)], 0)
+            os.kill(pid, signal.SIGTERM)
+            kill_at = time.monotonic() + stop_s
+code = os.waitstatus_to_exitcode(status)
+if code < 0:
+    try:
+        signal.signal(-code, signal.SIG_DFL)
+    except (OSError, ValueError):
+        pass
+    os.kill(os.getpid(), -code)
+os._exit(code if code >= 0 else 128 - code)
+'''
 
 
 def finish_budget_s(egress_s):
@@ -576,9 +629,13 @@ class Monitor:
             f.write(drive_profile_text(self.tag))
         self.allowed_ips, self.unresolved = resolve(self.allow)
         predicate = 'sender == "Sandbox" AND eventMessage CONTAINS "%s"' % self.tag
+        if not os.access(self.log, os.X_OK):  # the watcher would say so too, but only once it had started
+            raise Unavailable("the report stream %s could not start: it is not a program on this machine" % self.log)
         try:
-            proc = subprocess.Popen([self.log, "stream", "--style", "ndjson", "--predicate", predicate],
-                                    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            # Under STREAM_WATCHER, whose input is a pipe this process alone holds the write end of.
+            proc = subprocess.Popen([sys.executable, "-I", "-S", "-c", STREAM_WATCHER, str(STREAM_STOP_S),
+                                     self.log, "stream", "--style", "ndjson", "--predicate", predicate],
+                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                     stderr=subprocess.STDOUT, start_new_session=True)
         except OSError as e:
             raise Unavailable("the report stream %s could not start: %s" % (self.log, e))
@@ -1268,6 +1325,12 @@ class Monitor:
                 except (ProcessLookupError, PermissionError):
                     pass
                 status = self.proc.wait()
+        tie = getattr(self.proc, "stdin", None)  # STREAM_WATCHER's input, kept open until the stream has ended
+        if tie is not None:
+            try:
+                tie.close()
+            except OSError:
+                pass
         if self.stream_exit is None:
             self.stream_exit = {"exit": status, "early": early is not None, "killed": killed}
             try:
