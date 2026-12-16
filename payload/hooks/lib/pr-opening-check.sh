@@ -293,10 +293,15 @@ reap_left(){
   # is, the number has named this one group throughout, whatever became of its first process: the
   # system hands a group's number to nothing else while the group holds a process.
   seen_still(){   # $1 = a group that was asked to end
+    local line now_there
     [ -n "$seen" ] || return 1
-    awk -F'\t' -v g="$1" 'FILENAME == ARGV[1] { if ($1 == g) was[$2 "\t" $3] = 1; next }
-      $1 == g && (($2 "\t" $3) in was) { found = 1; exit }
-      END { exit !found }' <(printf '%s\n' "$seen") <(group_members)
+    now_there="$(group_members)"
+    # A line is a group, a process and when it began, so the same line in both readings is the
+    # same process in the same group.
+    while IFS= read -r line; do
+      case "$line" in "$1"$'\t'*) grep -qxF -- "$line" <<< "$now_there" && return 0 ;; esac
+    done <<< "$seen"
+    return 1
   }
   while IFS=$'\t' read -r label a b; do
     case "$label" in
