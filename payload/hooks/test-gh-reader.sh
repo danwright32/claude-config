@@ -26,7 +26,12 @@ trap 'rm -rf "$WORK"' EXIT
 pass=0; fail=0
 ok(){ pass=$((pass + 1)); }
 bad(){ fail=$((fail + 1)); echo "FAIL: $1"; }
-check_eq(){ if [[ "$3" == "$2" ]]; then ok; else bad "$1 (expected '$2', got '$3')"; fi; }
+# A row handed more than its three arguments had a substitution run once for each word bash 3.2
+# made of braces in its program, and would compare only the first of those runs.
+check_eq(){
+  if [ "$#" -ne 3 ]; then bad "$1 (handed $# arguments in place of 3: braces in a substitution were expanded before it ran)"
+  elif [[ "$3" == "$2" ]]; then ok; else bad "$1 (expected '$2', got '$3')"; fi
+}
 
 command -v python3 >/dev/null 2>&1 || { echo "test-gh-reader: python3 is not on PATH, so nothing was verified." >&2; exit 2; }
 
@@ -1093,7 +1098,6 @@ bash -c 'gh pr merge {7..7}'
 if true; then gh pr view {a..c}; fi
 find . -maxdepth 0 -exec gh pr merge {7..7} \;
 script -q /dev/null git push --forc{e..e} origin main
-flock x.lock git push --forc{e..e} origin main
 nice -n {1..5} ls
 PLACES
 u="$(marks "$(printf 'git log \\\n{1..3}')")"
@@ -1126,7 +1130,27 @@ p {a,} {7,8}{a,b} {{7,8},9} $x{a,b}
 printf '%s\n' {a..c}
 psql -{c..c} 'select 1'
 UNGUARDED
-check_eq "#5178 control: nor behind find -exec, where the program find runs is no gate's" "none" "$(marks 'find . -maxdepth 0 -exec echo {1..3} \;')"
+# A runner the reading passes over hands its words to the program typed behind it, so the form
+# is judged as that program's.
+while IFS= read -r line; do
+  check_eq "#5178 control: nor behind a runner in front of such a program: $line" "none" "$(marks "$line")"
+done <<'PASSED'
+nice -n 5 ls x{1..3}
+timeout 5 ls x{1..3}
+env A=1 ls x{1..3}
+xargs -n1 ls x{1..3}
+PASSED
+# A program the reader reads no command out of is handed its words as arguments, typed plain
+# or in braces, and a mention of a gate's program runs none.
+while IFS= read -r line; do
+  check_eq "#5178 control: nor where a gate's program is an argument or a mention: $line" "none" "$(marks "$line")"
+done <<'ARGUMENTS'
+flock x.lock git push --forc{e..e} origin main
+echo git {1..3}
+echo "git" {1..3}
+grep -rn "gh pr merge" docs/{a,b}/*.{md,txt}
+rg 'git push' src/{a,b}/*.{ts,tsx}
+ARGUMENTS
 c='ls {a,b} {1..3}'
 check_eq "#5178 control: a pair is still written out beside such a form" "$c|ls a b {1..3}" "$(texts "$c")"
 check_eq "#5178 control: and the command is not marked" "none" "$(marks "$c")"
@@ -1139,7 +1163,40 @@ done <<'UNTOLD'
 git commit -m $[$(echo 1)] {--amend,--no-edit}
 git push $[$(echo 0)] --forc{e..e} origin main
 git push origin main$[$(echo 0)] {--force,-q}
+A=$[$(echo 1)] git push --forc{e..e} origin main
+A=$[$(echo 1)] nice -n {5,git} push --force origin main
+A=$[$(echo 1)] gh pr merg{e..e} 7
+>$[$(echo 1)].log git push --forc{e..e} origin main
 UNTOLD
+# Such a word in front of the name hides no more than one behind it: the name stands where the
+# reading of the command found it, and the words behind the name are read from there.
+c='A=$[$(echo 1)] git push {--force,origin} main'
+case "$(texts "$c")" in *' push --force origin main') ok ;; *) bad "#5178 a pair behind a setting whose end cannot be told is written out: $(texts "$c")" ;; esac
+check_eq "#5178 ps_is_git_push sees the push behind such a setting" "yes" "$(asks ps_is_git_push -- "$c")"
+c='B=2 A=$[$(echo 1)] git commit {--amend,--no-edit}'
+case "$(texts "$c")" in *' commit --amend --no-edit') ok ;; *) bad "#5178 and so is the pair of a commit behind two settings: $(texts "$c")" ;; esac
+c='>$[$(echo 1)].log git push {--force,origin} main'
+case "$(texts "$c")" in *' push --force origin main') ok ;; *) bad "#5178 and behind a redirection typed first, whose target's end cannot be told: $(texts "$c")" ;; esac
+check_eq "#5178 a subcommand in braces behind such a setting is read as that subcommand" "gh|pr|merge" "$(last_field 'A=$[$(echo 1)] gh {pr,merge} 7')"
+# Behind a program no gate reads, braces behind such a word are that program's arguments.
+while IFS= read -r line; do
+  check_eq "#5178 control: braces behind a word whose end cannot be told, behind a program no gate reads: $line" "none" "$(marks "$line")"
+done <<'UNTOLD_UNGUARDED'
+ls $[$(echo 1)] src/{a,b}
+mkdir -p out/$[$(date +%Y)]/{a,b}
+A=$[$(echo 1)] ls src/{a,b}/{1..3}
+UNTOLD_UNGUARDED
+# A command of settings alone runs no program, so braces behind such a word in it make none.
+while IFS= read -r line; do
+  check_eq "#5178 control: nor in a command of settings alone: $line" "none" "$(marks "$line")"
+done <<'UNTOLD_SETTINGS'
+A=$[$(echo 1)] B={a,b}
+A=$[$(echo 1)]{a,b}
+UNTOLD_SETTINGS
+c=$'P=(\n# it\'s a list\n"src/{a,b}.ts"\n)\nls "${P[@]}"'
+check_eq "#5178 control: nor in an array whose comment holds an apostrophe" "none" "$(marks "$c")"
+u="$(marks 'A=$[$(echo 1)]{a,b} git status')"
+check_eq "#5178 braces between such a setting and a name are still marked" "brace" "${u%%|*}"
 # A heredoc in a substitution is read past whatever its body holds (an apostrophe in a commit
 # message), so braces behind it are read as any other word's, and braces in the body stay text.
 c=$'git commit -m "$(cat <<\'EOF\'\nfix: it\'s done\nEOF\n)" {--amend,--no-edit}'
@@ -1152,11 +1209,13 @@ check_eq "#5178 a form not written out behind such a message is marked" "brace" 
 c=$'git commit -m "$(cat <<\'EOF\'\nfix: it\'s {a,b} and {1..3} (so far\nEOF\n)"'
 check_eq "#5178 control: braces in a heredoc message holding an apostrophe mark nothing" "none" "$(marks "$c")"
 case "$(texts "$c")" in *'--amend'*|*' a b '*) bad "#5178 control: nor are they written out: $(texts "$c")" ;; *) ok ;; esac
-# The program a gate reads can stand in a string the command runs, so a form not written out
-# is marked where gh, git or rtk is a word of a string too.
+# A command the reader reads another command out of (a shell, eval, a sourced file, find, watch,
+# script, parallel, a runner left standing as env -S is) runs what its words make, so a form not
+# written out among them can make the option that hands a command on, or the program handed,
+# with no word of the line naming either. It is marked whatever the words typed name.
 while IFS= read -r line; do
   u="$(marks "$line")"
-  check_eq "#5178 a form not written out is marked where the gate's program stands in a string: $line" "brace" "${u%%|*}"
+  check_eq "#5178 a form not written out is marked among the words of a command that hands a command on: $line" "brace" "${u%%|*}"
 done <<'STRINGS'
 env -S 'git push' --forc{e..e} origin main
 env -S 'git commit' --amen{d..d} --no-edit
@@ -1167,17 +1226,43 @@ nohup env -S 'git push' --forc{e..e} origin main
 find . -maxdepth 0 -exec env -S 'git push' --forc{e..e} origin main \;
 find . -maxdepth 0 -exe{c..c} sh -c 'git push --force origin main' \;
 watch -{n..n} 1 'git push --force origin main'
+env -S'git push' --forc{e..e} origin main
+env -S"git push" --forc{e..e} origin main
+env -Sgit push --forc{e..e} origin main
+env "-Sgit push" --forc{e..e} origin main
+env -iS'git push' --forc{e..e} origin main
+env -S'gh pr' merg{e..e} 7 --admin
+env -Sgh pr merg{e..e} 7
+find . -maxdepth 0 -exe{c..c} "$E"git push --force origin main \;
+find . -maxdepth 0 -exe{c..c} sh -c "$X" \;
+find . -maxdepth 0 -exec {g..g}{i..i}t push --force origin main \;
+find . -maxdepth 0 -exec echo {1..3} \;
+watch -{n..n} 1 "$E"'git push --force origin main'
+watch {g..g}{i..i}t push --force origin main
+watch -{n..n} 1 'ls -la'
+script -q /dev/null {g..g}{i..i}t push --force origin main
+sh -{c..c} "$X"
+bash ./wrap{p..p}er.sh
+source ./wrap{p..p}er.sh
+eval "$X" {a..b}
 STRINGS
-check_eq "#5178 control: and not where the string names no such program" "none" "$(marks "watch -{n..n} 1 'ls -la'")"
-# The scan for the gate's program asks the program reading at every word of the command, so it
-# hands it a short piece each time: handed all that follows, a command of many words costs the
-# square of its length.
-check_eq "#5178 the scan for a gate's program asks with short pieces, at every word" "False True True" "$(python3 -B -c '
-import importlib.util, sys
+# The time to read braces grows with their count, behind a word whose end cannot be told and
+# in one word alike: looked for from each brace in turn, it grew with the square, and each of
+# these took over twenty seconds where the limit is five. Both are one word of braces, since
+# the cut of the line into commands has a cost of its own for each word that begins with one.
+# The program is set to a name first, since bash 3.2 expands braces in a program handed to a
+# command inside a substitution.
+cost5178="$(python3 -B -c '
+import importlib.util, sys, time
 spec = importlib.util.spec_from_file_location("sw", sys.argv[1]); sw = importlib.util.module_from_spec(spec); spec.loader.exec_module(sw)
-seen, real = [], sw.program_field
-sw.program_field = lambda t: (seen.append(len(t)), real(t))[1]
-print(sw._gate_program("echo " + "word " * 2000 + "{1..3}"), len(seen) > 1000, max(seen) <= sw.GATE_HEAD)' "$SW")"
+took = []
+for text in ("git log $[$(echo 1)] " + "{x" * 50000, "echo " + "{" * 40000 + ",}"):
+    start = time.perf_counter()
+    sw._records(text, "", 0)
+    spent = time.perf_counter() - start
+    took.append("ok" if spent < 5 else "%.0f s" % spent)
+print(" ".join(took))' "$SW")"
+check_eq "#5178 braces by the thousand are read in time that grows with their count" "ok ok" "$cost5178"
 # A comma or two dots between two pairs of braces make no expansion in either shell, so a range
 # of reflog entries and gh's own placeholders are no such word.
 while IFS= read -r line; do
@@ -1204,6 +1289,39 @@ git add {a}{b,c}
 git log {a,{b}}
 git log @{1}..{2..3}
 INSIDE
+# A git command that only reads (diff, log, show, status, ls-files) takes revisions and paths
+# behind its subcommand, so a form not written out there is left as typed where the word begins
+# with plain text no option begins with: every word its braces make begins with that text, so
+# none of them is an option. The words of rtk's own reading are judged the same.
+while IFS= read -r line; do
+  check_eq "#5178 control: a word that begins plain behind a git command that only reads adds no record: $line" "$line" "$(texts "$line")"
+  check_eq "#5178 control: and is not marked: $line" "none" "$(marks "$line")"
+done <<'READS'
+git show HEAD~{0..2}
+git --no-pager show HEAD^{0..2}
+git diff main -- src/{a,b}/{x,y}.ts
+git log --oneline -- docs/{a,b}/{1..3}.md
+rtk ls src/{a,b}/{1..3}
+READS
+# Still marked: a word with nothing plain in front of its braces or one that begins as an
+# option does, a word behind --output (the file git writes), braces among git's own options, a
+# subcommand whose words a gate judges (add, push), gh, and a word of rtk's with no plain start.
+while IFS= read -r line; do
+  u="$(marks "$line")"
+  check_eq "#5178 a form not written out stays marked where it can change what a gate judges: $line" "brace" "${u%%|*}"
+done <<'JUDGED'
+git show {a..c}
+git show HEAD~{0..2} --outpu{t..t}=x
+git diff --output out/{a,b}/{1..3}
+git -C repo{1..2} show HEAD~{0..2}
+git show +x{1..2}
+git log --pretty=format:{%h..%s}
+git add packages/{web,api}/src/*.{ts,tsx}
+git push origin fea{t..t}:ma{i..i}n
+gh pr merge 7{0..1}
+rtk echo {1..3}
+rtk init --sho{w..w}
+JUDGED
 # Every word the shape test says holds no expansion, over a small alphabet, is one word to both
 # shells: none it lets through is expanded.
 python3 -B -c '
@@ -1221,9 +1339,24 @@ if [ "${all5178:-0}" -eq 19530 ] && [ "${quiet5178:-0}" -ge 10000 ]; then ok; el
 for sh in /bin/bash /bin/zsh; do
   [ -x "$sh" ] || continue
   check_eq "#5178 $sh expands no word the shape test lets through" "$quiet5178 of $quiet5178:" "$(cd "$EMPTY5178" && "$sh" "$WORK/shape-5178.sh" 2>/dev/null | awk '
-    NR == FNR { want[FNR] = $0; n = FNR; next }
+    FILENAME == ARGV[1] { want[FNR] = $0; n = FNR; next }
     { m = FNR; if ($0 != want[FNR] && $0 != "PARSE-ERROR") grew = grew " " want[FNR] }
     END { print m " of " n ":" substr(grew, 1, 200) }' "$WORK/shape-5178.txt" -)"
+done
+# Every word either shell makes of braces with plain text in front of them begins with that
+# text, over the words of the same alphabet the shape test says may expand.
+loud5178="$(python3 -B -c '
+import importlib.util, itertools, sys
+spec = importlib.util.spec_from_file_location("sw", sys.argv[1]); sw = importlib.util.module_from_spec(spec); spec.loader.exec_module(sw)
+loud = [w for w in ("".join(w) for k in range(1, 7) for w in itertools.product("{},.a", repeat=k)) if sw._pair_may_expand(w)]
+open(sys.argv[2], "w").write("".join("eval \x27echo ab/%s\x27 2>/dev/null || echo PARSE-ERROR\n" % w for w in loud))
+print(len(loud))' "$SW" "$WORK/head-5178.sh")"
+if [ "${loud5178:-0}" -ge 1000 ]; then ok; else bad "#5178 the plain start test was asked about $loud5178 words"; fi
+for sh in /bin/bash /bin/zsh; do
+  [ -x "$sh" ] || continue
+  check_eq "#5178 every word $sh makes of braces behind plain text begins with that text" "$loud5178:" "$(cd "$EMPTY5178" && "$sh" "$WORK/head-5178.sh" 2>/dev/null | awk '
+    { n++; if ($0 != "PARSE-ERROR") for (i = 1; i <= NF; i++) if (substr($i, 1, 3) != "ab/") { off = off " " $0; break } }
+    END { print n ":" substr(off, 1, 200) }')"
 done
 # Braces the shells expand nothing of, and braces where no shell expands any, add no record and
 # mark nothing.
@@ -1271,6 +1404,27 @@ check_eq "#5178 control: and mark nothing" "none" "$(marks 'p one # {a,b} {1..3}
 c="$(printf "cat <<'EOF'\np {a,b} {1..3}\nEOF")"
 check_eq "#5178 control: braces in a heredoc body nothing runs mark nothing" "none" "$(marks "$c")"
 check_eq "#5178 control: nor add a record" "cat <<'EOF'" "$(texts "$c")"
+# Reading braces only ever adds records: every record of the reading that expands none stands,
+# in its order, in the reading that does, over a table of settings and runners in front, programs
+# and words in braces. The program is set to a name first: bash 3.2 expands the braces of a
+# quoted program where it is a command's argument inside a substitution, and runs it once for
+# each word they make.
+kept5178="$(python3 -B -c '
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("sw", sys.argv[1]); sw = importlib.util.module_from_spec(spec); spec.loader.exec_module(sw)
+fronts = ("", "A=1 ", "A=$[$(echo 1)] ", "cd /tmp/a && ", "nice -n 5 ", "{nice,-n} {5,x} ", "true | ")
+programs = ("git push", "git show", "gh pr merge 7", "rtk ls", "ls", "echo", "find . -exec git add", "watch -n 1 ls",
+            "env -S \x27git push\x27", "bash -c \x27git log {a,b} {1..3}\x27", "{git,-P} log", "cd")
+words = ("{a,b}", "x{1..3}", "--forc{e..e}", "{--force,origin}", "{a,{b,c}}", "$x{a,b}", "\x27{a,b}\x27", "HEAD~{0..2}",
+         "{}", "{a}b,c{d}", "$[$(echo 1)] {a,b}", "src/{a,b}/{x,y}.ts")
+lost, grew, n = [], 0, 0
+for line in (f + p + " " + w + " main" for f in fronts for p in programs for w in words):
+    plain, read = sw._records(line, "", 0, braces=False)[0], sw._records(line, "", 0)[0]
+    n, grew, rest = n + 1, grew + (len(read) > len(plain)), iter(read)
+    if not all(any(r == kept for r in rest) for kept in plain):
+        lost.append(line)
+print("%d lost of %d, %s%s" % (len(lost), n, "some grew" if grew > 100 else "only %d grew" % grew, "".join(": " + x for x in lost[:1])))' "$SW")"
+check_eq "#5178 every record of the reading that expands no braces is in the one that does" "0 lost of 1008, some grew" "$kept5178"
 # every_command, the reading the gates written in python take, gives the same records.
 c='gh {pr,merge} 7'; d='git log {1..3}'
 check_eq "#5178 every_command gives the command made of the braces, and the mark" "[('', 'gh {pr,merge} 7', '', '', 0), ('', 'gh pr merge 7', '', '', 0)] [('git log {1..3}', '', False), ('git log {1..3}', 'brace', True)]" "$(python3 -B -c '

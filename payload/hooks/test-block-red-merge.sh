@@ -282,7 +282,8 @@ for worded in "gh {pr,merge} 7 --squash" "gh pr {merge,7} --squash" "gh pr {merg
               "bash -c 'gh {pr,merge} 7 --squash'" "env GH_TOKEN=x gh {pr,merge} 7 --squash" "if true; then gh {pr,merge} 7; fi" \
               "nice -n {5,gh} pr merge 7 --squash" "{nice,-n} {5,gh} pr merge 7 --squash" "env -u {X,gh} pr merge 7 --squash" \
               "find . -maxdepth 0 {-exec,gh} pr merge 7 --squash \\;" "find . -maxdepth 0 -exec gh {pr,merge} 7 --squash \\;" \
-              "script {-q,/dev/null,gh} pr merge 7 --squash"; do
+              "script {-q,/dev/null,gh} pr merge 7 --squash" "A=\$[\$(echo 1)] gh {pr,merge} 7 --squash" \
+              "gh pr {mer,--subject=x}ge 7 --squash" "gh pr mer{ge,ge} 7 --squash" "bash -c 'gh pr {mer,--subject=x}ge 7 --squash'"; do
   out=$(run_hook "$dir" "$worded")
   if denied "$out" && says "$out" "not green"; then pass; else
     fail "#5178 a red pull request was allowed to merge with braces among the command's words: $worded: $out"

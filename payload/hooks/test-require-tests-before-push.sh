@@ -414,6 +414,18 @@ W="$(mk_repo)"; seed_source_only "$W"
 run_hook "$W" "git push"
 want_code 2 "canary: source with no test must BLOCK"
 
+# A pair of braces makes the word push in a command whose text holds none (claude-config#5178).
+# bash and zsh run the braced command as the plain one beside it, and both must block.
+W="$(mk_repo)"; seed_source_only "$W"
+run_hook "$W" "git -cx.y=push push"
+want_code 2 "#5178 control: the plain push a pair of braces makes must BLOCK"
+W="$(mk_repo)"; seed_source_only "$W"
+run_hook "$W" "git {-cx.y=pu,pu}sh"
+want_code 2 "#5178 a push whose subcommand a pair of braces makes must BLOCK as the plain one does"
+W="$(mk_repo)"; seed_source_only "$W"
+run_hook "$W" "ls src/{a,b}"
+want_code 0 "#5178 control: a command whose braces make no push stays out of the way"
+
 # --- The repo comes from the COMMAND when the session sits elsewhere ------
 # The payload's cwd is the SESSION's directory, not the project's. A session
 # rooted somewhere else reaches a project as `cd <repo> && git push` or

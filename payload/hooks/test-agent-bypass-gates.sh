@@ -370,8 +370,11 @@ git {-c,core.hooksPath=/dev/null} commit -m x
 bash -c 'git commit {--no-verify,-m} x'
 nice -n {5,git} commit --no-verify -m x
 find . -maxdepth 0 -exec git commit {--no-verify,-m} x \;
+git push --no-verif{y,y} origin main
+git push {--no-verif,-}y origin main
+A=$[$(echo 1)] git commit {--no-verify,-m} x
 WORDS
-for line in "git commit {-m,x}" "git commit -m '{--no-verify,x}'" "nice -n {5,git} commit -m x"; do
+for line in "git commit {-m,x}" "git commit -m '{--no-verify,x}'" "nice -n {5,git} commit -m x" "git push origin feature/{a,b}" "ls src/{a,b} docs/{x,y}"; do
   run_hook "$NV_GATE" "$(bash_payload "$line" a1b2c3d4)"
   allowed "#5178 control: an agent's commit that skips nothing with braces among its words goes through: $line"
 done
@@ -731,6 +734,13 @@ mon 'while pgrep -f "git push origin x" >/dev/null; do sleep 30; done'
 allowed "waiting on a push's process is allowed"
 mon 'gh pr checks 2679 --watch'
 allowed "watching checks is allowed"
+# A pair of braces makes the word merge in a command whose text holds none (claude-config#5243).
+mon 'until gh pr {mer,--subject=x}ge 2679 --squash; do sleep 60; done'
+refused "#5243 a merge whose word a pair of braces makes, retried in a Monitor, is refused"
+mon 'gh api -X PUT {repos/o/x/pulls/7/mer,-Hx:}ge'
+refused "#5243 an API merge whose address a pair of braces makes is refused in a Monitor"
+mon 'tail -n +1 -f /tmp/x/{a,b}.log'
+allowed "#5243 control: a Monitor watching two logs named with a pair is allowed"
 run_hook "$MON_GATE" '{"tool_name":"Monitor","tool_input":{"ws":{"url":"wss://x"}},"hook_event_name":"PreToolUse"}'
 allowed "a WebSocket Monitor has no command and is allowed"
 # Every path that cannot read the command judges what the reading path would (lessons review at

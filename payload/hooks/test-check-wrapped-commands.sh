@@ -33,7 +33,12 @@ LEDGER="$WRAPPED_REFUSAL_LEDGER_DIR/refusals.tsv"
 pass=0; fail=0
 ok(){ pass=$((pass + 1)); }
 bad(){ fail=$((fail + 1)); echo "FAIL: $1"; }
-check_eq(){ if [[ "$3" == "$2" ]]; then ok; else bad "$1 (expected '$2', got '$3')"; fi; }
+# A row handed more than its three arguments had a substitution run once for each word bash 3.2
+# made of braces in its program, and would compare only the first of those runs.
+check_eq(){
+  if [ "$#" -ne 3 ]; then bad "$1 (handed $# arguments in place of 3: braces in a substitution were expanded before it ran)"
+  elif [[ "$3" == "$2" ]]; then ok; else bad "$1 (expected '$2', got '$3')"; fi
+}
 check(){ if [[ "$3" == *"$2"* ]]; then ok; else bad "$1"; echo "  expected to contain: $2"; echo "  actual: ${3:0:1500}"; fi; }
 
 command -v python3 >/dev/null 2>&1 || { echo "test-check-wrapped-commands: python3 is not on PATH, so nothing was verified." >&2; exit 2; }
@@ -923,7 +928,6 @@ git add {a,b},c
 git add "$B"/{a,b}
 find . -maxdepth 0 -exec git add {1..3} \;
 script -q /dev/null git push --forc{e..e} origin main
-flock x.lock git push --forc{e..e} origin main
 rtk init --forc{e..e}
 git {push,-q} --forc{e..e} origin main
 git add {{},x}
@@ -943,7 +947,47 @@ find . -maxdepth 0 -exe{c..c} sh -c 'git push --force origin main' \;
 watch -{n..n} 1 'git push --force origin main'
 git add x{1}..{3,4}
 git log {a,{b}}
+A=$[$(echo 1)] git push --forc{e..e} origin main
+A=$[$(echo 1)] nice -n {5,git} push --force origin main
+A=$[$(echo 1)] gh pr merg{e..e} 7
+A=$[$(echo 1)]{a,b} git status
+>$[$(echo 1)].log git push --forc{e..e} origin main
+env -S'git push' --forc{e..e} origin main
+env -S"git push" --forc{e..e} origin main
+env -Sgit push --forc{e..e} origin main
+env "-Sgit push" --forc{e..e} origin main
+env -iS'git push' --forc{e..e} origin main
+env -S'gh pr' merg{e..e} 7 --admin
+env -Sgh pr merg{e..e} 7
+find . -maxdepth 0 -exe{c..c} "$E"git push --force origin main \;
+find . -maxdepth 0 -exe{c..c} sh -c "$X" \;
+find . -maxdepth 0 -exec echo {1..3} \;
+watch -{n..n} 1 "$E"'git push --force origin main'
+watch -{n..n} 1 'ls -la'
+sh -{c..c} "$X"
+bash ./wrap{p..p}er.sh
+source ./wrap{p..p}er.sh
+eval "$X" {a..b}
+git show {a..c}
+git show HEAD~{0..2} --outpu{t..t}=x
+git diff --output out/{a,b}/{1..3}
+git -C repo{1..2} show HEAD~{0..2}
+git show +x{1..2}
+git log --pretty=format:{%h..%s}
+git add packages/{web,api}/src/*.{ts,tsx}
+git push origin fea{t..t}:ma{i..i}n
+gh pr merge 7{0..1}
+rtk echo {1..3}
 UNMODELED
+# The program such a command is handed, written in braces, is a name in braces, and is
+# refused in those words.
+while IFS= read -r line; do
+  refused_braces "$line"
+done <<'HANDED'
+find . -maxdepth 0 -exec {g..g}{i..i}t push --force origin main \;
+watch {g..g}{i..i}t push --force origin main
+script -q /dev/null {g..g}{i..i}t push --force origin main
+HANDED
 refused_words $'git commit -m "$(cat <<\'EOF\'\nfix: it\'s done (see `x`\nEOF\n)" --amen{d..d}'
 judge 'git log {1..3}'
 check "#5178 the refusal says why the braces cannot be read" "braces the shell expands" "$out"
@@ -991,15 +1035,32 @@ printf '%s\n' {a..c} {{a,b},c}
 bash -c 'echo {1..3}'
 if true; then echo {a..c}; fi
 true | echo {a..c}
-find . -maxdepth 0 -exec echo {1..3} \;
 psql -{c..c} 'select 1'
 ls {a,b} {1..3}
 git diff HEAD@{1}..HEAD@{0}
 git log @{u}..@{push}
 git log stash@{0}..stash@{1}
 gh api repos/{owner}/{repo}/compare/main...{branch}
-watch -{n..n} 1 'ls -la'
+nice -n 5 ls x{1..3}
+timeout 5 ls x{1..3}
+env A=1 ls x{1..3}
+xargs -n1 ls x{1..3}
+ls $[$(echo 1)] src/{a,b}
+mkdir -p out/$[$(date +%Y)]/{a,b}
+A=$[$(echo 1)] ls src/{a,b}/{1..3}
+git show HEAD~{0..2}
+git --no-pager show HEAD^{0..2}
+git diff main -- src/{a,b}/{x,y}.ts
+git log --oneline -- docs/{a,b}/{1..3}.md
+rtk ls src/{a,b}/{1..3}
+grep -rn "gh pr merge" docs/{a,b}/*.{md,txt}
+rg 'git push' src/{a,b}/*.{ts,tsx}
+echo "git" {1..3}
+flock x.lock git push --forc{e..e} origin main
+A=$[$(echo 1)] git push {--force,origin} main
+A=$[$(echo 1)] B={a,b}
 PLAIN
+allowed "#5178 control: an array setting whose comment holds an apostrophe, with braces in a string" $'P=(\n# it\'s a list\n"src/{a,b}.ts"\n)\nls "${P[@]}"'
 allowed "#5178 control: a heredoc commit message holding an apostrophe and braces" $'git commit -m "$(cat <<\'EOF\'\nfix: it\'s {a,b} and {1..3} (so far\nEOF\n)"'
 allowed "#5178 control: a pair behind such a message is the amend gate's to judge" $'git commit -m "$(cat <<\'EOF\'\nfix: it\'s done\nEOF\n)" {--amend,--no-edit}'
 allowed "#5178 control: a heredoc body holding a sequence among its words" $'cat > x.txt <<\'EOF\'\necho {1..3} {a,{b,c}}\nEOF'

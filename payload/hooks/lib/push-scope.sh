@@ -709,14 +709,51 @@ ps_is_git_commit() { ps__runs_git_sub "$1" commit; }
 # about, so the cd it reads is the one in force for the add (claude-config#1017).
 ps_is_git_add() { ps__runs_git_sub "$1" add; }
 
+# A pair of braces the shells expand can make a word in a command whose text does not hold it
+# (`git pu{sh,sh} origin x`, claude-config#5178), and the shared reader writes such a pair out as
+# a command of its own, whose text holds the word. So a question that leaves on a command's text
+# before any reading reads on a command that holds such a pair. Which text holds one has a single
+# definition, mfw_holds_pair in lib/merge-first-words.sh, the one the merge gates' text tests ask;
+# with that file not loadable every command holding a brace is read on.
+ps__may_build() {   # $1 = command
+  case "$1" in *'{'*) ;; *) return 1 ;; esac
+  # shellcheck source=merge-first-words.sh
+  declare -F mfw_holds_pair >/dev/null \
+    || { . "$_PS_LIB/merge-first-words.sh" 2>/dev/null && declare -F mfw_holds_pair >/dev/null; } \
+    || return 0
+  mfw_holds_pair "$1"
+}
+
+# For a question that is a pattern over a command's text and has no reading behind it: the text of
+# every command the reader gives for a command holding such a pair, one to a line, into PS__BUILT,
+# so the pattern asked of it finds the word the pair makes where the command's own text holds none.
+# Returns 1, with PS__BUILT empty, for a command that holds no pair and where nothing read the
+# command: with no reader nothing writes a pair out.
+PS__BUILT=""
+ps__built_text() {   # $1 = command
+  local rc i end
+  PS__BUILT=""
+  ps__may_build "$1" || return 1
+  ps__read "$1"; rc=$?
+  [ "$rc" -ne 1 ] || return 1
+  i="${PS__M_FIRST[$PS__HIT]}"; end=$((i + PS__M_COUNT[PS__HIT]))
+  while [ "$i" -lt "$end" ]; do
+    PS__BUILT+="${PS__R_TEXT[$i]}"$'\n'
+    i=$((i + 1))
+  done
+  [ -n "$PS__BUILT" ]
+}
+
 ps__runs_git_sub() {   # $1 = command, $2 = the git subcommand
   local cmd="$1" sub="$2" seg rc i end
   # Held by name from here: bash 3.2 copies a function's arguments for every function it calls,
   # and one is called for each command of a long script.
   set --
   # Most commands never mention it, and this runs before every Bash call, so they leave here
-  # without starting anything.
-  case "$cmd" in *"$sub"*) ;; *) return 1 ;; esac
+  # without starting anything. One that holds a pair of braces may still run it (ps__may_build):
+  # the command the pair makes is then a record below whose text holds the subcommand. With no
+  # reader nothing writes a pair out, and the crude cut finds no segment that names it.
+  case "$cmd" in *"$sub"*) ;; *) ps__may_build "$cmd" || return 1 ;; esac
   # Split where the SHELL would, outside quotes and heredoc bodies (claude-config#532). The old
   # split cut on every separator in the text, so a push quoted inside an argument (an issue body, a
   # commit message) started a segment of its own and read as a push. Read whole, once, in THIS shell
@@ -1281,7 +1318,8 @@ ps__keep_unheld() {   # the arguments of ps__keep
 # of each command, in a subshell that keeps nothing, and a command holding a substitution is not
 # among the readings the script's own reading brings, so each cost a start of the reader. The
 # commands taken here are among the ones it asks about: the same wrappers left out, and only a
-# command whose text holds the word, as ps__runs_git_sub reads no other. Only one that holds a
+# command whose text holds the word: ps__runs_git_sub reads no other but one whose braces may
+# make it, which costs a start of its own. Only one that holds a
 # substitution is taken: a command with no substitution is among the readings the script's own
 # reading brings, or costs the start it always did. ps__read_each asks of each command taken
 # whether a reading of it is held, one lookup (ps__held) for each.
@@ -1398,10 +1436,12 @@ ps__segment_is_push() { ps_runs_git "$1" push; }
 # how a session scopes a call to one of Dan's accounts; `rtk` in front is the same command.
 # The cheap tests look for the group's word, pr, never the action's: ps_runs_gh reads `gh pr new` as
 # the create it is (lib/shell-words.py GH_ACTION_ALIASES, claude-config#2411), and every other name of
-# the pr group holds the word pr (test-gh-write-aliases.sh holds that).
+# the pr group holds the word pr (test-gh-write-aliases.sh holds that). A pair of braces can make
+# that word in a command whose text holds none (`gh {--repo=o/x,p}r create`), so one that holds a
+# pair is read on, as ps__runs_git_sub reads on for a git subcommand.
 ps_is_gh_pr_create() {   # $1 = command
   local cmd="$1" seg i end
-  case "$cmd" in *pr*) ;; *) return 1 ;; esac
+  case "$cmd" in *pr*) ;; *) ps__may_build "$cmd" || return 1 ;; esac
   # The one reading, in this shell, so each command's words are the ones it holds (#1040).
   if ps__read "$cmd" || [ "$?" -eq 3 ]; then
     i="${PS__M_FIRST[$PS__HIT]}"; end=$((i + PS__M_COUNT[PS__HIT]))
@@ -1919,6 +1959,14 @@ ps_commit_in_chain() {
   # commit, so no gate folded the pending commit in and it went out unread. Either spelling may be
   # the last word of its command, so what closes the brackets, or a separator, may follow it with no
   # space between: `(git commit)`, `git commit;git push`.
+  #
+  # A pair of braces can make either spelling in a command whose text holds neither
+  # (`git {-cx.y=comm,comm}it -m x`), so the pattern is asked of the commands the reader writes
+  # such a pair out as too (ps__built_text).
+  ps__commit_in_text "$1" && return 0
+  ps__built_text "$1" && ps__commit_in_text "$PS__BUILT"
+}
+ps__commit_in_text() {   # $1 = text
   local runs_git='(^|[[:space:];&|"'"'"'(`])([^[:space:]]*/)?(rtk[[:space:]]+)?git([[:space:]]+[^[:space:]]+)*[[:space:]]+'
   grep -Eq "$runs_git"'(commit|merge[[:space:]]+--continue)([[:space:];&|"'"'"')`]|$)' <<< "$1"
 }
@@ -1949,7 +1997,14 @@ ps__git_add_in_chain() {
 ps__git_names_add() {
   grep -Eq '(^|[[:space:];&|"'"'"'])([^[:space:]]*/)?(rtk[[:space:]]+)?git([[:space:]]+[^[:space:]]+)*[[:space:]]+add([[:space:]"'"'"']|$)' <<< "$1"
 }
+# A pair of braces can make the -a, or the commit it stands behind, in a command whose text holds
+# neither (`git commit -{a,m} x`), so the pattern is asked of what the reader writes the pair out as
+# too (ps__built_text).
 ps__commit_stages_all() {
+  ps__stages_all_in_text "$1" && return 0
+  ps__built_text "$1" && ps__stages_all_in_text "$PS__BUILT"
+}
+ps__stages_all_in_text() {   # $1 = text
   grep -Eq 'git[[:space:]][^&|;]*commit[[:space:]][^&|;]*-[A-Za-z]*a' <<< "$1"
 }
 
@@ -2237,8 +2292,11 @@ else:
 ps_add_scope() {   # $1 = command
   local out="" named="" p
   # The pattern is a cheap filter only: the parser decides, so an add named inside a message
-  # (`git commit -m "fix git add"`) is not taken for one.
-  if ps__git_add_in_chain "$1"; then
+  # (`git commit -m "fix git add"`) is not taken for one. A pair of braces can make the add in a
+  # command the pattern finds none in (`git a{dd,dd} -A`), and the parser is handed the command
+  # the reader writes such a pair out as, so a command holding a pair goes to the parser too, where
+  # there is one: with no python3 nothing writes a pair out, and no answer would read as UNKNOWN.
+  if ps__git_add_in_chain "$1" || { ps__may_build "$1" && ! ps_reader_missing python3; }; then
     out="$(ps__read_adds "$1" scope)"
     # No answer at all (python missing or dead) is the same as an add nobody can account for.
     [ -n "$out" ] || out="UNKNOWN"
@@ -2251,8 +2309,12 @@ ps_add_scope() {   # $1 = command
   esac
   # The paths a commit names itself, `git commit <paths>`, which it takes from the files with no add
   # (claude-config#3111). They join whatever the adds take: under ALL they are in it already, and
-  # paths nobody can read from the command (a list in a file) make the whole answer UNKNOWN.
-  case "$1" in *commit*) named="$(ps__commit_paths "$1")" ;; esac
+  # paths nobody can read from the command (a list in a file) make the whole answer UNKNOWN. A
+  # command whose text holds no commit can still run one a pair of braces makes (ps__may_build).
+  case "$1" in
+    *commit*) named="$(ps__commit_paths "$1")" ;;
+    *) if ps__may_build "$1"; then named="$(ps__commit_paths "$1")"; fi ;;
+  esac
   case "$named" in
     '') ;;
     UNKNOWN*) [ "$out" = ALL ] || out=UNKNOWN ;;
@@ -2431,10 +2493,14 @@ LOOP_INPUT
 # only adds that take everything are in a script, PS_ADD_SCRIPT_DIR is set to the directory the
 # first of them inside a repository runs in, its own git -C counted (claude-config#3234), and
 # PS_ADD_SCRIPT to that script's path; both are empty otherwise.
+#
+# A command the cheap filter finds no add in is still handed to the parser when it holds a pair of
+# braces (ps__may_build): the pair can make the add (`git a{dd,dd} -A`), and the parser reads the
+# command the reader writes it out as.
 ps_add_takes_all() {   # $1 = command  $2 = the session directory, to read the scripts it runs
   local out
   PS_ADD_SCRIPT_DIR=""; PS_ADD_SCRIPT=""
-  ps__git_add_in_chain "$1" || [ -n "${2:-}" ] || return 1
+  ps__git_add_in_chain "$1" || [ -n "${2:-}" ] || ps__may_build "$1" || return 1
   out="$(ps__read_adds "$1" takes "${2:-}")"
   [ "${out%%$'\n'*}" = "yes" ] || return 1
   case "$out" in
@@ -2804,8 +2870,12 @@ ps_pending_merge_of_default() {   # $1 = the command  $2 = the repository direct
 # PS_NO otherwise.
 ps_unread_commit_route() {   # $1 = the command
   local cmd="$1" rc i end seg sub found="" loop_input
-  case "$cmd" in *push*) ;; *) return "$PS_NO" ;; esac
-  case "$cmd" in *rebase*|*cherry-pick*|*revert*|*merge*|*pull*|*am*) ;; *) return "$PS_NO" ;; esac
+  # A pair of braces can make the push or the route in a command whose text holds neither word, and
+  # the reading below holds the command the pair is written out as (ps__may_build).
+  if ! ps__may_build "$cmd"; then
+    case "$cmd" in *push*) ;; *) return "$PS_NO" ;; esac
+    case "$cmd" in *rebase*|*cherry-pick*|*revert*|*merge*|*pull*|*am*) ;; *) return "$PS_NO" ;; esac
+  fi
   ps__read "$cmd"; rc=$?
   if [ "$rc" -ne 1 ]; then
     i="${PS__M_FIRST[$PS__HIT]}"; end=$((i + PS__M_COUNT[PS__HIT]))
@@ -2921,12 +2991,16 @@ ps__commit_route() {
 # pop`) and returns 0; returns PS_NO otherwise. A move is named ahead of a staging route.
 ps_unread_move_or_stage() {   # $1 = the command
   local cmd="$1" rc i end seg sub move="" stage="" taken=0 loop_input
-  case "$cmd" in *push*) ;; *) return "$PS_NO" ;; esac
-  case "$cmd" in
-    *checkout*|*switch*|*reset*|*update-ref*|*symbolic-ref*|*bisect*|*filter-branch*|*--abort*) ;;
-    *stash*|*apply*|*[[:space:]]rm*|*[[:space:]]mv*|*restore*|*read-tree*|*update-index*) ;;
-    *) return "$PS_NO" ;;
-  esac
+  # The words are looked for only in a command that holds no pair of braces: a pair can make any
+  # of them, and the reading below holds the command it is written out as (ps__may_build).
+  if ! ps__may_build "$cmd"; then
+    case "$cmd" in *push*) ;; *) return "$PS_NO" ;; esac
+    case "$cmd" in
+      *checkout*|*switch*|*reset*|*update-ref*|*symbolic-ref*|*bisect*|*filter-branch*|*--abort*) ;;
+      *stash*|*apply*|*[[:space:]]rm*|*[[:space:]]mv*|*restore*|*read-tree*|*update-index*) ;;
+      *) return "$PS_NO" ;;
+    esac
+  fi
   ps__read "$cmd"; rc=$?
   if [ "$rc" -ne 1 ]; then
     i="${PS__M_FIRST[$PS__HIT]}"; end=$((i + PS__M_COUNT[PS__HIT]))
@@ -3111,8 +3185,12 @@ ps__move_or_stage() {
 # PS_NO otherwise.
 ps_unread_write() {   # $1 = the command
   local cmd="$1" rc i end seg prog wrote="" stale="" taken=0 loop_input
-  case "$cmd" in *push*) ;; *) return "$PS_NO" ;; esac
-  case "$cmd" in *commit*|*merge*) ;; *) return "$PS_NO" ;; esac
+  # The words are looked for only in a command that holds no pair of braces: a pair can make the
+  # push or the commit, and the reading below holds the command it is written out as (ps__may_build).
+  if ! ps__may_build "$cmd"; then
+    case "$cmd" in *push*) ;; *) return "$PS_NO" ;; esac
+    case "$cmd" in *commit*|*merge*) ;; *) return "$PS_NO" ;; esac
+  fi
   ps__read "$cmd"; rc=$?
   if [ "$rc" -ne 1 ]; then
     i="${PS__M_FIRST[$PS__HIT]}"; end=$((i + PS__M_COUNT[PS__HIT]))
@@ -3356,7 +3434,9 @@ ps_unread_push_source() {   # $1 = the command  $2 = the repository directory th
 ps__walk_pushes() {   # $1 = the command  $2 = the repository directory  $3 = the judge
   local cmd="$1" dir="$2" judge="$3" rc i end seg sub loop_input
   PS__SRC_MADE=" "; PS__SRC_MADE_CUR=" "; PS__SRC_MOVED=" "; PS__SRC_COMMITTED=0
-  case "$cmd" in *push*) ;; *) return "$PS_NO" ;; esac
+  # A command whose text holds no push can still run one a pair of braces makes, and the reading
+  # below holds the command the pair is written out as (ps__may_build).
+  case "$cmd" in *push*) ;; *) ps__may_build "$cmd" || return "$PS_NO" ;; esac
   ps__read "$cmd"; rc=$?
   if [ "$rc" -ne 1 ]; then
     i="${PS__M_FIRST[$PS__HIT]}"; end=$((i + PS__M_COUNT[PS__HIT]))

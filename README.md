@@ -4502,23 +4502,48 @@ beside it or without (`sh -c 'echo {},{}'`).
 
 Every other form in a word (a sequence, braces inside braces, a second pair in the one word, an
 empty word alone, and a quote, a backslash, a variable or a substitution anywhere in the word)
-cannot be written out, and it is marked only where what it makes can change what a gate judges:
+cannot be written out, and it is marked only where what it makes can change what a gate judges
+(`_braces_judged`):
 
-- where a program the reader reads for the gates (gh, git or rtk's own, by `program_field`, the
-  one reading of which program a command runs) is among the command's words, as the command
-  itself or as one it is handed to run (`git push --forc{e..e} origin main`, `find . -exec git
-  add {1..3} \;`, `xargs git push --forc{e..e}`), or among the words of a string the command
-  holds, which it may run (`env -S 'git push' --forc{e..e} origin main`, `find . -exe{c..c} sh
-  -c 'git push --force origin main' \;`), so a mention of one of them in a string counts too
-  (`rg 'git push' src/{a,b}/*.{ts,tsx}` is refused);
+- where the command is gh, git or rtk's own (by `program_field`, the one reading of which
+  program a command runs), whose words the gates read (`git push --forc{e..e} origin main`,
+  `xargs git push --forc{e..e}`, `gh pr merge 7{0..1}`);
+- where the command runs what its own words make: a shell, `eval`, a sourced file, find, watch,
+  script, parallel, or a runner left standing as the command's name, as `env -S` is
+  (`HANDS_ON`, made of the reader's own lists). There the braces can make the option that hands
+  a command on, or the program handed, with no word of the line naming either: `find .
+  -exe{c..c} "$E"git push --force origin main \;`, `env -Sgit push --forc{e..e} origin main`,
+  `sh -{c..c} "$X"`. So `find . -maxdepth 0 -exec echo {1..3} \;`
+  and `watch -{n..n} 1 'ls -la'` are refused too;
 - where the braces stand in front of the program's name, among a runner's own words, and can
   become the program (`nice -n {1..5} ls` runs a program named 2);
-- where the end of a word cannot be told (`$[$(echo 1)]`) and braces stand anywhere from that
-  word on, since the words behind it cannot be told apart either. A heredoc inside a
-  substitution is read past first, so a commit message handed as `"$(cat <<'EOF' ... EOF)"`
-  with an apostrophe and braces in it is one quoted word, and a pair typed behind it is
-  written out like any other;
 - on a typed `cd`, which moves the commands after it.
+
+A word whose end cannot be told (`$[$(echo 1)]`) ends the reading of the words, so braces
+anywhere from that word on are braces not written out, marked by the same rule: `git push
+$[$(echo 0)] --forc{e..e} origin main` is refused and `ls $[$(echo 1)] src/{a,b}` is not. Where
+such a word stands in front of the name (a setting, as in `A=$[$(echo 1)] git push
+{--force,origin} main`, or the target of a redirection typed first), the words are read from the
+name on, where the reading of the command found it: the pair is written out and the push is
+judged, and braces between that word and the name mark the command. A command of settings alone
+has no name and runs no program, so braces behind such a word in it mark nothing (an array
+setting whose comment holds an apostrophe, with `"src/{a,b}.ts"` among its strings). A heredoc inside a
+substitution is read past first, so a commit message handed as `"$(cat <<'EOF' ... EOF)"` with
+an apostrophe and braces in it is one quoted word, and a pair typed behind it is written out
+like any other.
+
+Among git's words one such form is left as typed: a word that begins with plain text no option
+begins with (a letter, a digit, `_`, `.` or `/`, then plain characters up to the first brace:
+`BRACE_HEAD`), behind a subcommand that only reads (`GIT_READS`: diff, log, ls-files, show,
+status) typed in front of every brace, with no `--output` among the words. Every word either
+shell makes of such braces begins with that text (test-gh-reader.sh runs 1,671 words under
+both), so none is an option and what they name is only read: `git show HEAD~{0..2}`, `git diff
+main -- src/{a,b}/{x,y}.ts`. The words of rtk's own reading are judged by the same plain start
+(`rtk ls src/{a,b}/{1..3}`). Still refused: `git add packages/{web,api}/src/*.{ts,tsx}`
+(`check-add-scope.sh` judges the paths an add names, and `src/{.,x}{.,y}` makes `src/..`), `git
+show {a..c}` and `rtk echo {1..3}` (nothing plain in front of the braces), `git log
+--pretty=format:{%h..%s}` (the word begins as an option does), and every such word of a gh
+command, a commit or a push.
 
 A comma or two dots between two pairs make no expansion in either shell (bash ends a pair at
 the first `}` behind a comma at the pair's own depth), so `git diff HEAD@{1}..HEAD@{0}`, `git
@@ -4531,24 +4556,89 @@ ledger's `brace-word`), and `check-wrapped-commands.sh` refuses it, since `git p
 origin main` holds no `--force`; `SKIP_WRAPPED_CHECK=1` is the way through. Behind any other
 program the word is that program's argument and nothing else, so `echo {1..3}`, `mkdir -p
 src/{a,b}/{1..3}` and `ls "$dir"/{a,b}` are left as typed and allowed, as #5128 left them, and a
-simple pair beside such a word is still written out. The mark keeps no list of programs of its
-own. The database gate reads psql's words itself and asks for `psql -{c..c} "update ..."` with
-no mark from the reader. Over seven days of this Mac's Bash commands (62,867 calls, 53,991
-distinct, 4,361 of them holding a `{`) the change newly refuses none; marking such a word behind
-every program, as a first cut did, refused 6, one of them a real listing behind a quoted
-variable. Measured on 2026-12-15.
+simple pair beside such a word is still written out. So are a mention (`rg 'git push'
+src/{a,b}/*.{ts,tsx}`) and a git handed to a program the reader reads no command out of (`flock
+x.lock git push --forc{e..e} origin main`), which no gate reads typed plain either. The
+database gate reads psql's words itself and asks for `psql -{c..c} "update ..."` with no mark
+from the reader. Over seven days of this Mac's Bash commands (62,867 calls, 53,991 distinct,
+4,361 of them holding a `{`) the change newly refuses none; marking such a word behind every
+program, as a first cut did, refused 6, one of them a real listing behind a quoted variable.
+Measured on 2026-12-15.
+
+A gate that leaves on a text screen of its own before the reader starts is no judge of a pair
+that splits the word the screen looks for, so the screens of the two agent gates and of the
+merge gates send a command holding a pair on to the reading, whatever its text names.
+`amend-force-push-gate.sh` refuses `git commit
+-{-amend,-no-edit}`, `git pu{sh,sh} --force origin main` and `env -u {X,gi}t push --force
+origin main`, and `no-verify-gate.sh` refuses `git push --no-verif{y,y} origin main`. Both judge
+agents only and send on any command with a `{`, a comma and a `}`.
+
+The merge gates look for a merge's words in a command's text twice before anything is read, in
+the first filter they share (`mfw_may_merge` in `lib/merge-first-words.sh`) and in the reader's
+own tests (`lib/merge-target.sh`), and `gh pr {mer,--subject=x}ge 7 --squash`, which both shells
+run as `gh pr merge --subject=xge 7 --squash`, merged a red pull request past every one of them
+(claude-config#5243). Both now send on a command holding the pair the reader writes out
+(`mfw_holds_pair`: a `{`, a comma and a `}` with no blank, quote or brace between them), in any
+session and whatever program the text names, since braces can make the program's name too. What
+the pair makes is then judged as the plain command is: a merge through gh or its REST endpoint,
+`npm run mer{ge,ge}`, `git {-cx.y=pu,pu}sh origin HEAD:main` and a curl to
+`.../pulls/7/mer{ge,ge}` are refused by each merge gate that refuses the command the shells make
+of it, and by `monitor-action-gate.sh` in a Monitor (`test-gh-merge-gates.sh` asks each gate
+both, and holds each pair of commands to real bash and zsh). In `lib/merge-target.sh` the pair
+is asked about beside each test that left on a command naming no merge or no push
+(`mt__may_build`); `mt__might_merge` stays a test for the words alone, because it also decides
+whether a GraphQL document file is read, and a command holding a pair still has its document
+read. The push route is entered for a pair only where the reader's records hold a push
+(`ps_is_git_push`), so `git {status,-s}` and `git pu{ll,ll} origin main` are not refused as a
+push nothing can read; a push whose subcommand is written with a pair is refused whatever it
+pushes, by the rule that already refused `git {push,-q} origin x`. A command typed with a pair
+and the command the reader makes of it are two records of one merge, so the count of a command's
+merges leaves the typed one out where the merge after it, in the same directory, is a command
+its own reading holds (`mt__fold_built`). Counted twice, `git push origin feature:m{ai,xx}n` was
+refused as a command that merges more than one pull request, which it is not; two merges of
+which one holds a pair are still two. Of the 484 commands of the
+seven day sample that hold such a pair (366 of them were not read before), `block-red-merge.sh`
+and `pr-review-gate.sh` refuse the same one with the tests changed as without, asked in a
+throwaway repository on 2026-12-15. With no reader installed nothing writes a pair out, and a
+command that names no merge leaves the gates as before.
+
+The questions the push hooks ask of a command, in `lib/push-scope.sh`, left on the same kind of
+test: a text that does not hold the word was no push, commit or add, so `git pu{sh,sh} origin x`,
+`git {-cx.y=comm,comm}it -m x` and `git {-cx.y=a,a}dd -A` were none, and `check-add-scope.sh`
+exited 0 for `git a{dd,dd} -A` where it refuses `git add -A`. Every question of that file that
+looks for a word before it reads now reads on a command holding the pair (`ps__may_build`, which
+asks `mfw_holds_pair` and is what `mt__may_build` asks too, so the merge gates and the push
+questions look for one pair), and answers from the command the reader writes out:
+`ps_is_git_push`, `ps_is_git_commit` and `ps_is_git_add` (`ps__runs_git_sub`),
+`ps_is_gh_pr_create`, the three questions about what a command does before its push
+(`ps_unread_commit_route`, `ps_unread_move_or_stage`, `ps_unread_write`), the walk of what a push
+names (`ps__walk_pushes`), and the paths a commit names (`ps_add_scope`). What an add takes
+(`ps_add_takes_all`, `ps_add_scope`) is read by a parser that was handed the reader's commands
+already, behind a cheap pattern that found no add in the braced text, so a command holding the
+pair now goes to the parser. Two questions are a pattern and nothing else (`ps_commit_in_chain`,
+and whether a commit stages with `-a`), and that pattern is now asked of the reader's commands as
+well (`ps__built_text`). `test-push-scope.sh` asks each question of a braced command and of the
+plain one both shells make of it, and holds the two answers equal; `test-check-add-scope.sh` and
+`test-require-tests-before-push.sh` hold the two gates to the same. A command with no such pair
+starts no reader, as before (`test-push-scope.sh` counts the starts). With no python3 nothing
+writes a pair out, so a pair makes no push and no add there, and `ps_add_scope_unreadable` does
+not report a path in braces as an add nothing could read.
 
 Not read: what a pipe feeds a shell whose own name the braces make (`echo ... |
-{command,bash}`, read without the pipe); the gates that walk a command's words themselves in
-place of the shared records; braces among the words of a program whose name is a variable or an
-alias, which no gate reads typed plain either (`$X push --force origin main`); a word in braces
-that cannot be written out behind a program other than gh, git and rtk, which a gate reading
-that program's words gets as typed; and a gate that leaves on its own text screen before the
-reader starts, where a pair splits the word the screen looks for (`git commit
--{-amend,-no-edit}` passes `amend-force-push-gate.sh`, whose screen looks for `--am` or `push`,
-and `git push --no-verif{y,y} origin main` passes `no-verify-gate.sh`, whose screen finds none
-of its words in that text; claude-config#5179).
-The program behind more than eight runners is not read, with braces or without.
+{command,bash}`, read without the pipe; claude-config#5216); the gates that walk a command's
+words themselves in place of the shared records; braces among the words of a program whose name
+is a variable or an alias, which no gate reads typed plain either (`$X push --force origin
+main`); a word in braces that cannot be written out behind a program other than gh, git and rtk,
+which a gate reading that program's words gets as typed; a git subcommand a pair makes, at a
+push hook that could not load the library, which looks for the word in the payload, and at the
+rule for a wrapper nobody can read beside a named add (`ps__git_names_add`), which looks for
+`git` and `add` typed on one line; a merge or an add whose word is made by a form the reader does
+not write out (`gh pr merg{e..e} 7`, `git ad{d..d} -A`), which `check-wrapped-commands.sh` refuses
+for the mark and neither a merge gate nor `check-add-scope.sh` reads; the text
+screens of every other gate, which were not read for words a pair can split;
+and the backslash and quote spellings no text screen sees (claude-config#5179).
+The program behind more than eight runners is not read, with braces or without
+(claude-config#5216).
 
 A cut may add a command and must never take a setting off the one it was typed in front of.
 test-gh-reader.sh holds the class, not only the lines above: for a table of lines (settings,
@@ -7782,7 +7872,29 @@ whose only braces are `${HOME}` stayed at 0.014 to 0.020; the median of nine rea
 those past the noise: `ls src/{a,b}` took 0.076 seconds before and 0.079 after, `git push
 {--force,origin} main` 0.076 and 0.078, `git stash show stash@{0}` 0.080 and 0.081, and `echo
 {1..3}` 0.078 and 0.080, the median of nine interleaved readings each on 2026-12-15 (load
-average about 80). Over
+average about 80). The two text screens that send a pair on (#5178) cost a reader start where
+they answered at once: at `amend-force-push-gate.sh`, an agent's `git stash show stash@{0}` and
+`awk '{print $1}' notes.txt` went from 0.007 to 0.043 seconds (the command is read out of the
+payload and holds no comma between braces) and `ls src/{a,b}` from 0.015 to 0.120, and
+`no-verify-gate.sh` did not move past the noise (0.123 and 0.138 for `ls src/{a,b}`). The
+median of nine interleaved readings each on 2026-12-15 (load average about 12). Of the 53,991
+distinct commands of that Mac's seven days, 4,361 hold a brace (an agent's call of one reaches
+the amend gate's second screen) and 2,389 hold a `{`, a comma and a `}` (an agent's reaches its
+reader). The merge gates' two tests for a pair (#5243) cost each of the eight merge gates on
+Bash a reader start, in any session, for a command that holds the pair and none of the words
+the first filter already sent on: `ls src/{a,b}` went from 0.009 to 0.091 seconds at
+`block-red-merge.sh` and from 0.067 to 0.746 summed over the eight, and `mkdir -p a/{b,c}
+d/{e,f}` the same, while `ls -la`, `git stash show stash@{0}` and an awk program stayed at
+0.064 to 0.066 summed and `git push origin feature/{a,b}`, read already, went from 0.817 to
+0.867; the median of nine interleaved readings each on 2026-12-15 (load average about 15). 366
+of the 53,991 commands hold such a pair and none of those words (0.68%). The push hooks pay the
+same start where they ask `ps_is_git_push` of a command that holds the pair and no `push` (446 of
+the 53,991, 0.83%): 0.021 to 0.074 seconds at `push-scope-notice.sh`, and thirteen hooks moved
+so. `check-add-scope.sh`, which hands a command holding the pair to its parser of adds, went
+from 0.041 to 0.098. Over all 49 hooks that run before a Bash call, main's code against the
+branch's, `ls src/{a,b}` went from 0.937 to 2.373 seconds summed (22 hooks moved by more than
+0.02), and `ls -la` (0.876 and 0.880) and `git stash show stash@{0}` (0.933 and 0.952) did not
+move; the median of nine interleaved readings each on 2026-12-15 (load average about 10). Over
 30 days of this Mac's real commands naming git, gh or rtk (30,078), the fast path answered 24,204
 before the reader loaded where main answered 26,842; 2,638 now reach the reader through it, 863 of
 them refused
