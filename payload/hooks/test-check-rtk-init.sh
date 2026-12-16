@@ -80,6 +80,18 @@ refused "#5178 control: the command that pair makes, typed plain" "rtk init in-g
 refused "#5178 rtk made by a pair of braces" "env -u {X,r}tk init -g"
 refused "#5178 control: the command that pair makes, typed plain" "env -u Xtk rtk init -g"
 allowed "#5178 control: a pair that makes neither word" "ls src/{a,b}"
+# The same calls where lib/brace-pair.sh is gone, and where it was cut short above its code and
+# so defines nothing: the load line's stand in answers, and the gate decides as it does with the
+# library. A copy that could not be made is removed, so its rows fail.
+. "$DIR/lib/hooks-without.sh"
+KEPT_HOOK="$HOOK"
+for bp_how in gone cut; do
+  hooks_without "$WORKDIR/bp-$bp_how" brace-pair.sh "$bp_how" || rm -rf "$WORKDIR/bp-$bp_how"
+  HOOK="$WORKDIR/bp-$bp_how/check-rtk-init.sh"
+  refused "#5178 init made by a pair of braces, with lib/brace-pair.sh $bp_how" "rtk in{it,-g}"
+  allowed "#5178 control: a pair that makes neither word, with lib/brace-pair.sh $bp_how" "ls src/{a,b}"
+done
+HOOK="$KEPT_HOOK"
 refused "behind exec" "exec rtk init"
 refused "--show beside a flag that writes" "rtk init --show --auto-patch"
 # A quote never closed leaves only the crude cut at every separator, which still holds the init.

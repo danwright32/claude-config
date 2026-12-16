@@ -456,6 +456,20 @@ check_eq "#5178 a delete a pair of braces makes is still refused to a remote the
 judge "git push nosuch {:feat/x,feat/y}"
 check_eq "#5178 and so is a bare :branch a pair of braces makes" "2" "$rc"
 check_eq "#5178 and none of them asked GitHub anything" "" "$calls"
+# The same calls where lib/brace-pair.sh is gone, and where it was cut short above its code and
+# so defines nothing: the load line's stand in answers, and the gate decides as it does with the
+# library. A copy that could not be made is removed, so its rows fail.
+. "$DIR/lib/hooks-without.sh"
+KEPT_HOOK="$HOOK"
+for bp_how in gone cut; do
+  hooks_without "$WORKDIR/bp-$bp_how" brace-pair.sh "$bp_how" || rm -rf "$WORKDIR/bp-$bp_how"
+  HOOK="$WORKDIR/bp-$bp_how/stacked-branch-delete-gate.sh"
+  judge "git push nosuch --del{ete,ete} feat/x"
+  check_eq "#5178 a delete a pair of braces makes is refused, with lib/brace-pair.sh $bp_how" "2" "$rc"
+  judge "git push nosuch feat/{x,y}"
+  check_eq "#5178 control: a push holding a pair of braces that deletes nothing passes, with lib/brace-pair.sh $bp_how" "0|" "$rc|$out"
+done
+HOOK="$KEPT_HOOK"
 # Controls: a remote that is plainly not GitHub (another host, a local path) still passes unasked.
 BARE="$WORKDIR/elsewhere.git"
 git init -q --bare "$BARE"

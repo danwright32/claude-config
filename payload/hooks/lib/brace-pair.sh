@@ -14,12 +14,14 @@
 # JSON is one of those, so the same test serves a payload and a command, and a text with no other
 # { is answered before the pattern is asked.
 #
-# It is a cheap filter, never an answer. A hook loads this file by one line, whose stand in errs
-# wide when this file cannot load: yes for a text with a { that could open a pair, and no for a
-# text with none, so that a hook with nothing to read by still lets through a command that holds
-# no brace. The scan lib/hand-rolled-brace-pair.py holds every hook to that line:
+# It is a cheap filter, never an answer. A hook loads this file by one line, which asks whether
+# the function is there once the file has loaded: a copy cut short above its code loads cleanly
+# and defines nothing. Without the function the line's stand in errs wide: yes for a text with a
+# { that could open a pair, and no for a text with none, so that a hook with nothing to read by
+# still lets through a command that holds no brace. The scan lib/hand-rolled-brace-pair.py holds
+# every hook to that line:
 #
-#   . "$HOOK_DIR/lib/brace-pair.sh" 2>/dev/null || bp_holds_pair() { case "$1" in *'{'[!\"]*) ;; *) return 1 ;; esac; }
+#   { . "$HOOK_DIR/lib/brace-pair.sh" 2>/dev/null && declare -F bp_holds_pair >/dev/null; } || bp_holds_pair() { case "$1" in *'{'[!\"]*) ;; *) return 1 ;; esac; }
 #
 # This file sources nothing. The Slack drafts gate follows the files a script sources only a few
 # deep, and a library that libraries load may add no level below them.

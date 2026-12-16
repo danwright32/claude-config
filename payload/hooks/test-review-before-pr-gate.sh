@@ -362,6 +362,21 @@ check_eq "#5178 an opening whose gh a pair of braces makes is refused as the pla
 check "#5178 and for the reason the plain one is" "is still running (" "$err"
 fire "$REPO" 'ls src/{a,b}'
 check_eq "#5178 control: a pair of braces that opens nothing passes" "0|" "$rc|$out$err"
+# The same calls where lib/brace-pair.sh is gone, and where it was cut short above its code and
+# so defines nothing: the load line's stand in answers, and the gate decides as it does with the
+# library. A copy that could not be made is removed, so its rows fail.
+. "$DIR/lib/hooks-without.sh"
+KEPT_GATE="$GATE"
+for bp_how in gone cut; do
+  hooks_without "$WORKDIR/bp-$bp_how" brace-pair.sh "$bp_how" || rm -rf "$WORKDIR/bp-$bp_how"
+  GATE="$WORKDIR/bp-$bp_how/review-before-pr-gate.sh"
+  fire "$REPO" 'env -u {X,g}h pr create --title "Sync fix" --body-file body.md'
+  check_eq "#5178 an opening whose gh a pair of braces makes is refused, with lib/brace-pair.sh $bp_how" "2" "$rc"
+  check "#5178 and for the reason the plain one is, with lib/brace-pair.sh $bp_how" "is still running (" "$err"
+  fire "$REPO" 'ls src/{a,b}'
+  check_eq "#5178 control: a pair of braces that opens nothing passes, with lib/brace-pair.sh $bp_how" "0|" "$rc|$out$err"
+done
+GATE="$KEPT_GATE"
 out_running="$(bash "$LIB" outcome --dir "$REPO" --sha "$HEAD_SHA")"
 check_eq "the outcome verb reads a review in flight as running" "running" "${out_running%%$'\t'*}"
 # A start it cannot read is a dash, never a count of seconds from now.

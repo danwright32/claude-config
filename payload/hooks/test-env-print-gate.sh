@@ -188,6 +188,18 @@ agent_allowed "#5178 a pair that makes two exports" 'export FOO={a,b}'
 agent_allowed "#5178 a pair among another command's words" 'ls src/{a,b}'
 agent_allowed "#5178 a pair beside one of the words" 'ls env/{a,b}'
 main_allowed "#5178 the main session's made listing" 'en{v,v}'
+# The same calls where lib/brace-pair.sh is gone, and where it was cut short above its code and
+# so defines nothing: the load line's stand in answers, and the gate decides as it does with the
+# library. A copy that could not be made is removed, so its rows fail.
+. "$DIR/lib/hooks-without.sh"
+KEPT_GATE="$GATE"
+for bp_how in gone cut; do
+  hooks_without "$WORK/bp-$bp_how" brace-pair.sh "$bp_how" || rm -rf "$WORK/bp-$bp_how"
+  GATE="$WORK/bp-$bp_how/env-print-gate.sh"
+  agent_refused "#5178 env made by a pair of braces, with lib/brace-pair.sh $bp_how" 'en{v,v}'
+  agent_allowed "#5178 a pair among another command's words, with lib/brace-pair.sh $bp_how" 'ls src/{a,b}'
+done
+GATE="$KEPT_GATE"
 # The same reading asked of the library alone, which the gate must not owe to the wrapper reading
 # that runs in front of it.
 listing_of() { # listing_of <command>: the listing the library reads the command as, empty for none

@@ -181,6 +181,18 @@ run_bash_cases
 PAYLOAD_CWD="$HOME_CWD"; PAYLOAD_SHAPE=claude
 run_bash_cases
 PAYLOAD_CWD="$TMP_DIR"; PAYLOAD_SHAPE=short
+# The same calls where lib/brace-pair.sh is gone, and where it was cut short above its code and
+# so defines nothing: the load line's stand in answers, and the gate decides as it does with the
+# library. A copy that could not be made is removed, so its rows fail.
+. "$DIR/lib/hooks-without.sh"
+KEPT_HOOK="$HOOK"
+for bp_how in gone cut; do
+  hooks_without "$TMP_DIR/bp-$bp_how" brace-pair.sh "$bp_how" || rm -rf "$TMP_DIR/bp-$bp_how"
+  HOOK="$TMP_DIR/bp-$bp_how/no-session-link-in-comments.sh"
+  denies "#5178 gh made by a pair of braces, with lib/brace-pair.sh $bp_how" "env -u {X,g}h issue comment 22 -b \"Agreed. $LINK\""
+  allows "#5178 control: a pair among another command's words, with lib/brace-pair.sh $bp_how" "ls comments/{a,b}"
+done
+HOOK="$KEPT_HOOK"
 
 # --- A command that cannot post skips the Python start, whatever the cwd (claude-config#1880) ---
 # A python3 on PATH that records each start and then runs the real one.

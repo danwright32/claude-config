@@ -44,7 +44,7 @@
 # Its own folder by parameter expansion, never dirname (claude-config#1104).
 _CS_LIB="${BASH_SOURCE[0]%/*}"; [ "$_CS_LIB" != "${BASH_SOURCE[0]}" ] || _CS_LIB=.
 # shellcheck source=brace-pair.sh
-. "$_CS_LIB/brace-pair.sh" 2>/dev/null || bp_holds_pair() { case "$1" in *'{'[!\"]*) ;; *) return 1 ;; esac; }
+{ . "$_CS_LIB/brace-pair.sh" 2>/dev/null && declare -F bp_holds_pair >/dev/null; } || bp_holds_pair() { case "$1" in *'{'[!\"]*) ;; *) return 1 ;; esac; }
 
 cs_cut() {
   local rest=""

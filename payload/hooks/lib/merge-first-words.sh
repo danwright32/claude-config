@@ -47,7 +47,7 @@ _MFW_LIB="${BASH_SOURCE[0]%/*}"; [ "$_MFW_LIB" != "${BASH_SOURCE[0]}" ] || _MFW_
 # neither (`gh pr mer{ge,ge} 7`, claude-config#5243). Which text holds one is lib/brace-pair.sh's
 # to say; without that file the stand in sends every text with a brace on to the reader.
 # shellcheck source=brace-pair.sh
-. "$_MFW_LIB/brace-pair.sh" 2>/dev/null || bp_holds_pair() { case "$1" in *'{'[!\"]*) ;; *) return 1 ;; esac; }
+{ . "$_MFW_LIB/brace-pair.sh" 2>/dev/null && declare -F bp_holds_pair >/dev/null; } || bp_holds_pair() { case "$1" in *'{'[!\"]*) ;; *) return 1 ;; esac; }
 
 # Whether a text may name a GraphQL address, or a pull request's merge endpoint, without spelling
 # the word as written (claude-config#4599): gh requests an address in any capitals, with an escape

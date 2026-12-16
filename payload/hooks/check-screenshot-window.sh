@@ -63,7 +63,7 @@ SCRIPT_RUN='\.(sh|bash|zsh|ksh|command)([^A-Za-z0-9_]|$)|(^|[^A-Za-z0-9_])(bash|
 # Which payload holds one is lib/brace-pair.sh's to say, loaded from this file's own folder.
 case "${BASH_SOURCE[0]}" in */*) BP_DIR="${BASH_SOURCE[0]%/*}" ;; *) BP_DIR=. ;; esac
 # shellcheck source=lib/brace-pair.sh
-. "$BP_DIR/lib/brace-pair.sh" 2>/dev/null || bp_holds_pair() { case "$1" in *'{'[!\"]*) ;; *) return 1 ;; esac; }
+{ . "$BP_DIR/lib/brace-pair.sh" 2>/dev/null && declare -F bp_holds_pair >/dev/null; } || bp_holds_pair() { case "$1" in *'{'[!\"]*) ;; *) return 1 ;; esac; }
 [[ $payload == *screencapture* ]] || payload_match "$payload" "$SCRIPT_RUN" || bp_holds_pair "$payload" || exit 0
 
 # Refuse a command whose text puts screencapture at the start of a command or of a quoted string

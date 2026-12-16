@@ -69,7 +69,7 @@ TIED_FAST='(^|[^A-Za-z0-9_./~$-]|\\[nt])'"$TIED_NAMES"'([^A-Za-z0-9_./~-]|$)'
 # is lib/brace-pair.sh's to say, loaded from this file's own folder.
 case "${BASH_SOURCE[0]}" in */*) BP_DIR="${BASH_SOURCE[0]%/*}" ;; *) BP_DIR=. ;; esac
 # shellcheck source=lib/brace-pair.sh
-. "$BP_DIR/lib/brace-pair.sh" 2>/dev/null || bp_holds_pair() { case "$1" in *'{'[!\"]*) ;; *) return 1 ;; esac; }
+{ . "$BP_DIR/lib/brace-pair.sh" 2>/dev/null && declare -F bp_holds_pair >/dev/null; } || bp_holds_pair() { case "$1" in *'{'[!\"]*) ;; *) return 1 ;; esac; }
 payload_match "$payload" "$FAST" || payload_match "$payload" "$TIED_FAST" || bp_holds_pair "$payload" || exit 0
 
 shell_name="${SHELL##*/}"

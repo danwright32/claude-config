@@ -34,9 +34,9 @@ TMPROOT="$(mktemp -d "${TMPDIR:-/tmp}/brace-pair.XXXXXXXX")" || TMPROOT=""
 trap 'rm -rf "$TMPROOT"' EXIT
 
 # The one line a hook loads the library by, as the library's own header gives it.
-LOAD_LINE="$(sed -n 's/^#   \(\. "\$HOOK_DIR\/lib\/brace-pair\.sh" .*\)$/\1/p' "$HELPER")"
+LOAD_LINE="$(sed -n 's/^#   \({ \. "\$HOOK_DIR\/lib\/brace-pair\.sh" .*\)$/\1/p' "$HELPER")"
 case "$LOAD_LINE" in
-  '. "$HOOK_DIR/lib/brace-pair.sh" 2>/dev/null || bp_holds_pair() {'*) check "the library's header gives the line a hook loads it by" ok ;;
+  '{ . "$HOOK_DIR/lib/brace-pair.sh" 2>/dev/null && declare -F bp_holds_pair >/dev/null; } || bp_holds_pair() {'*) check "the library's header gives the line a hook loads it by" ok ;;
   *) check "the library's header gives the line a hook loads it by" "read [$LOAD_LINE]" ;;
 esac
 # probe_in <scratch folder>: a stand in for a hook there. It loads the library from the lib folder
@@ -96,42 +96,107 @@ check_eq "and for a text with a brace that is no pair" "0" "$(bash "$NOLIB" "ech
 check_eq "and no for a text with no brace" "1" "$(bash "$NOLIB" "ls -la" 2>&1)"
 check_eq "and for the payload of one" "1" "$(bash "$NOLIB" "$(payload_of "ls -la")" 2>&1)"
 
-echo "a gate without lib/brace-pair.sh decides a braced command as it does with it"
+echo "lib/brace-pair.sh cut short: the load line answers as it does with the library gone"
+# A library whose write was cut short above its code sources cleanly and defines nothing, so a load
+# line that only asks whether the file loaded leaves the function undefined and the hook's question
+# answered by a command that is not there. The line asks whether the function is there too.
+# cuts_by <load line>: the library cut after each of its bytes and loaded by the line. One line
+# for each cut the line answers otherwise than the stand in does (yes for a pair, no for no brace,
+# yes for a brace that opens no pair) or than the whole library does, then which cuts it answers
+# as the whole library does. Only the cut that drops the file's last newline leaves the function
+# whole. Each cut is asked in a subshell, never a command substitution, which bash 3.2 cannot
+# read the stand in's case inside.
+cuts_by() {
+  mkdir -p "$TMPROOT/cuthooks/lib"
+  printf '%s\n' '#!/usr/bin/env bash' \
+    'whole="$(cat "$1"; printf x)"; whole="${whole%x}"; HOOK_DIR="$2"; n=0; own=""' \
+    'while [ "$n" -lt "${#whole}" ]; do' \
+    '  printf "%s" "${whole:0:n}" > "$HOOK_DIR/lib/brace-pair.sh"' \
+    '  (' \
+    "    $1" \
+    '    bp_holds_pair "ls src/{a,b}"; a=$?; bp_holds_pair "ls -la"; b=$?; bp_holds_pair "echo {a b}"; c=$?; echo "$a $b $c"' \
+    '  ) > "$HOOK_DIR/got" 2>/dev/null' \
+    '  got=""; read -r got < "$HOOK_DIR/got"' \
+    '  case "$got" in "0 1 0") ;; "0 1 1") own="$own $n" ;; *) echo "cut after $n bytes: $got" ;; esac' \
+    '  n=$((n + 1))' \
+    'done' \
+    'echo "cuts asked: $n, answered as the whole library does after:$own"' > "$TMPROOT/cuts.sh"
+  LC_ALL=C bash "$TMPROOT/cuts.sh" "$HELPER" "$TMPROOT/cuthooks" 2>/dev/null
+}
+# Its lines go to a file and are read from there, so a failing row shows the first few of them and
+# no pipeline ends before its producer does.
+cuts_by "$LOAD_LINE" > "$TMPROOT/cuts.out"
+size="$(LC_ALL=C wc -c < "$HELPER" | tr -d ' ')"
+check_eq "the library cut short after any of its bytes answers as the stand in does" \
+  "cuts asked: $size, answered as the whole library does after: $((size - 1))" "$(head -5 "$TMPROOT/cuts.out")"
+# The same question can tell a load line that does not ask: the line without its question answers
+# with a command that is not there (exit 127) for a library cut above its code.
+UNASKED="${LOAD_LINE#'{ '}"; UNASKED="${UNASKED%%' && declare -F'*} ||${UNASKED#*'; } ||'}"
+case "$UNASKED" in
+  '. "$HOOK_DIR/lib/brace-pair.sh" 2>/dev/null || bp_holds_pair() {'*) check "control: the load line without its question was made" ok ;;
+  *) check "control: the load line without its question was made" "made [$UNASKED]" ;;
+esac
+cuts_by "$UNASKED" > "$TMPROOT/cuts-unasked.out"
+check_eq "control: a load line that does not ask whether the function is there answers 127 for a library cut to nothing" \
+  "cut after 0 bytes: 127 127 127" "$(head -1 "$TMPROOT/cuts-unasked.out")"
+
+echo "a hook whose lib/brace-pair.sh is gone or cut short decides a braced command as it does with it"
 # test-gates-fail-closed.sh runs every gate with this library gone on a call that names the gate's
-# word, which never asks the stand in. Here two gates are asked a call whose word only a pair
-# makes, from a copy of the hooks with the library and from one without it.
-WITH="$TMPROOT/hooks-with"
-GONE="$TMPROOT/hooks-gone"
-mkdir -p "$WITH" "$GONE" "$TMPROOT/home"
-for g in check-rtk-init.sh check-gh-watch-interval.sh; do
-  cp "$DIR/$g" "$WITH/$g" && cp "$DIR/$g" "$GONE/$g" || check "$g is copied" "cp failed"
+# word, which never asks the stand in. So each gate's own suite asks it a call whose word only a
+# pair makes, from a copy of the hooks with the library gone and from one with it cut short
+# (lib/hooks-without.sh), and every gate that loads the library must have such rows.
+. "$DIR/lib/hooks-without.sh" || check "lib/hooks-without.sh loads" "it is missing beside this suite"
+for how in gone cut; do
+  hooks_without "$TMPROOT/bp-$how" brace-pair.sh "$how" && check "a copy of the hooks with lib/brace-pair.sh $how was made" ok \
+    || { check "a copy of the hooks with lib/brace-pair.sh $how was made" "hooks_without failed"; rm -rf "$TMPROOT/bp-$how"; }
 done
-cp -R "$DIR/lib" "$WITH/lib" && cp -R "$DIR/lib" "$GONE/lib" && rm -f "$GONE/lib/brace-pair.sh" \
-  || check "the libraries are copied, once without lib/brace-pair.sh" "cp failed"
-[ -f "$WITH/lib/brace-pair.sh" ] && [ ! -e "$GONE/lib/brace-pair.sh" ] && check "one copy holds the library and the other does not" ok \
-  || check "one copy holds the library and the other does not" "the copies are not as built"
+check_eq "the copy without the library holds none, and no suite" "0" \
+  "$(ls "$TMPROOT/bp-gone" "$TMPROOT/bp-gone/lib" 2>/dev/null | grep -c -e '^brace-pair\.sh$' -e '^test-')"
+printf '%s\n' '. "$1" 2>/dev/null; a=$?; declare -F bp_holds_pair >/dev/null; echo "$a $?"' > "$TMPROOT/defines.sh"
+check_eq "the cut library sources cleanly and defines nothing" "0 1" "$(bash "$TMPROOT/defines.sh" "$TMPROOT/bp-cut/lib/brace-pair.sh" 2>&1)"
+hooks_without "$TMPROOT/bp-none" no-such-library.sh 2>/dev/null; check_eq "a copy without a library the hooks do not hold is refused, not made" "1" "$?"
+LOADERS="$(grep -l 'brace-pair\.sh" 2>/dev/null' "$DIR"/*.sh 2>/dev/null | sed 's|.*/||' | grep -v '^test-' | tr '\n' ' ')"
+[ -n "$LOADERS" ] && check "the gates that load lib/brace-pair.sh were found" ok \
+  || check "the gates that load lib/brace-pair.sh were found" "none beside this suite, so none was checked for rows"
+for g in $LOADERS; do
+  asked=""
+  for s in "$DIR"/test-*.sh; do
+    grep -q -F "bp-\$bp_how/$g\"" "$s" 2>/dev/null && grep -q -F 'brace-pair.sh "$bp_how"' "$s" 2>/dev/null && { asked="$s"; break; }
+  done
+  [ -n "$asked" ] && check "$g has a suite asking it a braced call with the library gone and cut short" ok \
+    || check "$g has a suite asking it a braced call with the library gone and cut short" "no suite beside this one asks it from a copy lib/hooks-without.sh made"
+done
+# The libraries that load it are asked here, each by the function of its own that asks the pair.
+LIB_LOADERS="$(grep -l 'brace-pair\.sh" 2>/dev/null' "$DIR"/lib/*.sh 2>/dev/null | sed 's|.*/||' | grep -v '^brace-pair\.sh$' | tr '\n' ' ')"
+check_eq "the libraries that load lib/brace-pair.sh are the ones asked below" "command-screen.sh merge-first-words.sh push-scope.sh " "$LIB_LOADERS"
+# lib_answer <hooks folder> <library> <function> <words>: the function's exit code in a shell that
+# sourced the library from that folder.
+printf '%s\n' '. "$1/lib/$2" >/dev/null 2>&1; shift 2; "$@" >/dev/null 2>&1; echo "$?"' > "$TMPROOT/lib-answer.sh"
+lib_answer() { bash "$TMPROOT/lib-answer.sh" "$@"; }
+for how in whole gone cut; do
+  case "$how" in whole) H="$DIR" ;; *) H="$TMPROOT/bp-$how" ;; esac
+  check_eq "lib/push-scope.sh with lib/brace-pair.sh $how reads on for a pair" "0" "$(lib_answer "$H" push-scope.sh ps__may_build "git pu${OPEN}sh,sh} origin x")"
+  check_eq "and not for a command with no brace" "1" "$(lib_answer "$H" push-scope.sh ps__may_build "ls -la")"
+  check_eq "lib/command-screen.sh with lib/brace-pair.sh $how reads on for a pair" "0" "$(lib_answer "$H" command-screen.sh cs_may_name "git ${OPEN}-cx.y=comm,comm}it -m x" '*commit*')"
+  check_eq "and not for a command with no brace" "1" "$(lib_answer "$H" command-screen.sh cs_may_name "ls -la" '*commit*')"
+  check_eq "lib/merge-first-words.sh with lib/brace-pair.sh $how reads on for a pair" "0" "$(lib_answer "$H" merge-first-words.sh mfw_may_merge "$(payload_of "gh pr mer${OPEN}ge,ge} 7")")"
+  check_eq "and not for a command with no brace" "1" "$(lib_answer "$H" merge-first-words.sh mfw_may_merge "$(payload_of "ls -la")")"
+done
+# The gate suites' rows can tell a stand in that answers no, and a load line that does not ask
+# whether the function is there: one gate, changed each way, lets the braced call through.
+mkdir -p "$TMPROOT/home"
 # gate_exit <gate file> <command>: the gate's exit code for the command as a Bash call.
 gate_exit() { payload_of "$2" > "$TMPROOT/call.json"; HOME="$TMPROOT/home" bash "$1" < "$TMPROOT/call.json" >/dev/null 2>&1; echo "$?"; }
-while IFS='|' read -r g want text; do
-  [ -n "$g" ] || continue
-  check_eq "$g with the library: [$text]" "$want" "$(gate_exit "$WITH/$g" "$text")"
-  check_eq "$g without the library: [$text]" "$want" "$(gate_exit "$GONE/$g" "$text")"
-done <<ROWS
-check-rtk-init.sh|2|rtk in${OPEN}it,-g}
-check-rtk-init.sh|0|ls src/${OPEN}a,b}
-check-rtk-init.sh|0|ls -la
-check-gh-watch-interval.sh|2|gh run ${OPEN}-R=o/x,wat}ch 5
-check-gh-watch-interval.sh|0|ls src/${OPEN}a,b}
-check-gh-watch-interval.sh|0|ls -la
-ROWS
-# The rows above can tell a stand in that answers no: the same gate, with its stand in changed to
-# one, lets the braced call through where the library is gone.
-DEAF="$TMPROOT/hooks-deaf"
-mkdir -p "$DEAF"
-cp -R "$GONE/lib" "$DEAF/lib"
-sed 's/|| bp_holds_pair() { case .*$/|| bp_holds_pair() { return 1; }/' "$DIR/check-rtk-init.sh" > "$DEAF/check-rtk-init.sh"
-check_eq "control: the copy's stand in was changed" "1" "$(grep -c '|| bp_holds_pair() { return 1; }$' "$DEAF/check-rtk-init.sh")"
-check_eq "control: with a stand in that answers no, the braced call passes the gate" "0" "$(gate_exit "$DEAF/check-rtk-init.sh" "rtk in${OPEN}it,-g}")"
+BRACED_INIT="rtk in${OPEN}it,-g}"
+sed 's/|| bp_holds_pair() { case .*$/|| bp_holds_pair() { return 1; }/' "$DIR/check-rtk-init.sh" > "$TMPROOT/bp-gone/deaf.sh"
+check_eq "control: one gate's stand in was changed to answer no" "1" "$(grep -c '|| bp_holds_pair() { return 1; }$' "$TMPROOT/bp-gone/deaf.sh")"
+check_eq "control: with the library gone that gate lets the braced call through" "0" "$(gate_exit "$TMPROOT/bp-gone/deaf.sh" "$BRACED_INIT")"
+check_eq "control: and the gate as written refuses it there" "2" "$(gate_exit "$TMPROOT/bp-gone/check-rtk-init.sh" "$BRACED_INIT")"
+sed 's/^{ \(\. "[^"]*brace-pair\.sh" 2>\/dev\/null\) && declare -F bp_holds_pair >\/dev\/null; } ||/\1 ||/' "$DIR/check-rtk-init.sh" > "$TMPROOT/bp-cut/unasked.sh"
+check_eq "control: one gate's load line was changed not to ask whether the function is there" "1" \
+  "$(grep -c '^\. "[^"]*brace-pair\.sh" 2>/dev/null || bp_holds_pair() {' "$TMPROOT/bp-cut/unasked.sh")"
+check_eq "control: with the library cut short that gate lets the braced call through" "0" "$(gate_exit "$TMPROOT/bp-cut/unasked.sh" "$BRACED_INIT")"
+check_eq "control: and the gate as written refuses it there" "2" "$(gate_exit "$TMPROOT/bp-cut/check-rtk-init.sh" "$BRACED_INIT")"
 
 echo "lib/hand-rolled-brace-pair.py: the next hook asking by hand fails"
 T="$TMPROOT/tree"
@@ -147,12 +212,15 @@ printf '%s\n' '#!/bin/bash' 'pair_holds_pair() { return 1; }' > "$TH/own-noext"
 printf '%s\n' '#!/usr/bin/env bash' 'bp_holds_pair "$payload" || exit 0' > "$TH/own-noload.sh"
 printf '%s\n' '#!/usr/bin/env bash' '. "$HOOK_DIR/lib/brace-pair.sh" 2>/dev/null || bp_holds_pair() { return 0; }' \
   'bp_holds_pair "$payload" || exit 0' > "$TH/own-fallback.sh"
+# So is the load line without its question whether the function is there: a library cut short
+# above its code would leave the function undefined.
+printf '%s\n' '#!/usr/bin/env bash' "$UNASKED" 'bp_holds_pair "$payload" || exit 0' > "$TH/own-unasked.sh"
 # What is not a copy: the one load line and a question after it, a comment, a suite, the library
 # and a file outside the hooks.
 printf '%s\n' '#!/usr/bin/env bash' '# asks for BP_PAIR through the library' \
   "$LOAD_LINE" \
   'bp_holds_pair "$payload" || exit 0' > "$TH/clean.sh"
-printf '%s\n' '#!/usr/bin/env bash' '. "${_X_LIB}/brace-pair.sh"'"${LOAD_LINE#*'brace-pair.sh"'}" \
+printf '%s\n' '#!/usr/bin/env bash' '{ . "${_X_LIB}/brace-pair.sh"'"${LOAD_LINE#*'brace-pair.sh"'}" \
   'x() { bp_holds_pair "$1"; }' > "$TH/lib/clean-lib.sh"
 printf '%s\n' '#!/usr/bin/env bash' 'echo "no pair here"' > "$TH/plain.sh"
 printf '%s\n' '#!/usr/bin/env bash' '[[ "$1" =~ $BP_PAIR ]]' > "$TH/test-clean.sh"
@@ -164,6 +232,7 @@ payload/hooks/lib/own-pattern.sh
 payload/hooks/own-noext
 payload/hooks/own-noload.sh
 payload/hooks/own-fallback.sh
+payload/hooks/own-unasked.sh
 payload/hooks/clean.sh
 payload/hooks/lib/clean-lib.sh
 payload/hooks/plain.sh
@@ -173,7 +242,8 @@ tools/clean.sh"
 out="$(printf '%s\n' "$LIST" | python3 "$SCAN" --root "$T" 2>"$TMPROOT/err")"; rc=$?
 check_eq "a tree holding a hand written copy fails the scan" "1" "$rc"
 for f in payload/hooks/own-shim.sh:2 payload/hooks/own-shim.sh:4 payload/hooks/lib/own-pattern.sh:2 \
-  payload/hooks/own-noext:2 payload/hooks/own-noload.sh:2 payload/hooks/own-fallback.sh:2; do
+  payload/hooks/own-noext:2 payload/hooks/own-noload.sh:2 payload/hooks/own-fallback.sh:2 \
+  payload/hooks/own-unasked.sh:2; do
   case "$out" in *"$f: "*) check "and names $f" ok ;; *) check "and names $f" "$out" ;; esac
 done
 for f in payload/hooks/clean.sh payload/hooks/lib/clean-lib.sh payload/hooks/plain.sh payload/hooks/test-clean.sh \

@@ -492,6 +492,22 @@ check_eq "#5178 a push whose word a pair of braces makes starts the review the p
 reset_state
 fire_push "ls src/{a,b}" >/dev/null
 check_eq "#5178 control: braces that make no push start no review" "0" "$(calls)"
+# The same calls where lib/brace-pair.sh is gone, and where it was cut short above its code and
+# so defines nothing: the load line's stand in answers, and the gate decides as it does with the
+# library. A copy that could not be made is removed, so its rows fail.
+. "$DIR/lib/hooks-without.sh"
+KEPT_PUSH_GATE="$PUSH_GATE"
+for bp_how in gone cut; do
+  hooks_without "$WORKDIR/bp-$bp_how" brace-pair.sh "$bp_how" || rm -rf "$WORKDIR/bp-$bp_how"
+  PUSH_GATE="$WORKDIR/bp-$bp_how/pr-review-push-gate.sh"
+  reset_state
+  FAKE_CLAUDE_OUT='No issues found.' FAKE_SLEEP_WAITS=1 fire_push "git {-cx.y=pu,pu}sh origin feat/sync" >/dev/null
+  check_eq "#5178 a push whose word a pair of braces makes starts the review the plain one does, with lib/brace-pair.sh $bp_how" "$plain5178" "$(calls)"
+  reset_state
+  out="$(fire_push "ls src/{a,b}")"; rc=$?
+  check_eq "#5178 control: braces that make no push pass in silence and start no review, with lib/brace-pair.sh $bp_how" "0||0" "$rc|$out|$(calls)"
+done
+PUSH_GATE="$KEPT_PUSH_GATE"
 
 # 4g. a commit and a push in one command: the head being pushed does not exist yet, so nothing can
 #     have reviewed it. Refused, asking for the commit first, never judged on the old head.

@@ -177,6 +177,20 @@ r="$(run "gh pr edit 7 --add-label=changelog/announce --add-label=changelog/a")"
 check "#5178 control: the command that pair makes, typed plain, is refused" "$(asks_dan "$r" && echo ok || echo "$r")"
 r="$(run "gh pr edit 7 --add-label=bug{,fix}")"
 check "#5178 control: a pair that makes other labels passes" "$(passed "$r" && echo ok || echo "$r")"
+# The same calls where lib/brace-pair.sh is gone, and where it was cut short above its code and
+# so defines nothing: the load line's stand in answers, and the gate decides as it does with the
+# library. A copy that could not be made is removed, so its rows fail.
+. "$DIR/lib/hooks-without.sh"
+KEPT_HOOK="$HOOK"
+for bp_how in gone cut; do
+  hooks_without "$WORK/bp-$bp_how" brace-pair.sh "$bp_how" || rm -rf "$WORK/bp-$bp_how"
+  HOOK="$WORK/bp-$bp_how/announce-label-ask.sh"
+  r="$(run "$BRACED")"
+  check "#5178 the label's name made by a pair of braces is refused until he approves, with lib/brace-pair.sh $bp_how" "$(asks_dan "$r" && echo ok || echo "$r")"
+  r="$(run "gh pr edit 7 --add-label=bug{,fix}")"
+  check "#5178 control: a pair that makes other labels passes, with lib/brace-pair.sh $bp_how" "$(passed "$r" && echo ok || echo "$r")"
+done
+HOOK="$KEPT_HOOK"
 
 echo "the wording a create or an edit would leave is read from the command"
 CREATE="gh pr create --title T --label $LABEL"

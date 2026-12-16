@@ -4816,11 +4816,17 @@ origin main`, and `no-verify-gate.sh` refuses `git push --no-verif{y,y} origin m
 agents only and send on any command with a `{`, a comma and a `}`. The others ask
 `bp_holds_pair` in `lib/brace-pair.sh`, the one home of the pair's pattern (a `{`, a comma and a
 `}` with no blank, quote or brace between them) and of that test. A hook loads the library by
-one line, which answers yes for every text with a `{` that no `"` follows when the library
-cannot load, and `lib/hand-rolled-brace-pair.py` (run over the tree by
-`hooks/test-brace-pair.sh`) fails on a hook that names the pattern itself, defines a test of its
-own, or asks the library without that line; it was seen to fail on the thirteen gates and two
-libraries that each held a copy. The library sources no file: the Slack drafts gate follows the
+one line, which asks whether the function is there once the file has loaded, since a copy cut
+short above its code loads cleanly and defines nothing. Where it is not there, the library gone
+or cut short, the line answers yes for every text with a `{` that no `"` follows. Each gate's
+suite asks its gate a braced call from a copy of the hooks with the library gone and from one
+with it cut short (`lib/hooks-without.sh`), and `hooks/test-brace-pair.sh` fails on a gate that
+loads the library and has no such rows. `lib/hand-rolled-brace-pair.py` (run over the tree by
+that suite) fails on a hook that names the pattern itself, defines a test of its own, loads the
+library by a line that leaves the question out, or asks the library without the line. Run over
+the tree as it stood before the gates loaded the library (eec01b64f), it names 14 lines, the
+test each of thirteen gates defined and the one in `lib/merge-first-words.sh` they asked
+(measured on 2026-12-16). The library sources no file: the Slack drafts gate follows the
 files a script sources three deep, and with the pattern one level further down it refused to run
 three suites (`tests/test-hang-wait-suites-gate.sh`). The gates are
 `pr-review-push-gate.sh`, which left on a payload without the word push, so `git
