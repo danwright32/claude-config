@@ -742,8 +742,11 @@ of them: `skills/next-issue/old-pull-requests.py`.
   until it can.
 - **Picked up later.** `/next-issue` runs `old-pull-requests.py list` before it ranks issues. Each
   pull request of Dan's older than 2 days is sorted into **merge** (it is not a draft, has no
-  conflict with its base, and every check on it is green), **ask** (anything short of that: a
-  draft, a conflict, a check that did not pass or has not finished, no check reported at all, a
+  conflict with its base, every check on it is green, and when its base is not the default branch,
+  it is the branch of an open pull request the same account opened that would be in this bucket
+  too), **ask** (anything short of that: a draft, a conflict, a base pull request not ready to
+  merge, opened by another account (Dan, 2026-12-15) or missing, named in the why
+  (claude-config#5106), a check that did not pass or has not finished, no check reported at all, a
   review asked for or missing, a description that mentions Dan's sign off anywhere but on a line
   of its own recording it, `Dan's sign off: given on 2026-12-09`, or something that could not be
   read) or **ask about closing** (every issue it closes is closed). What a pull
@@ -756,7 +759,13 @@ of them: `skills/next-issue/old-pull-requests.py`.
   `--repo` rather than answer for the folder under another name. Every other row is a question to
   Dan, one pull request in each picker after the issue question, chosen by `old-pull-requests.py
   offer` as the one offered longest ago, so the issues always have their question and no pull
-  request holds the slot. A pull request is closed only on his pick of `Close it unmerged`.
+  request holds the slot. The question also says what one is stacked on, by number and title, and
+  quotes the first sentence of a section of its description saying why it is held, such as `Held
+  as a draft` (claude-config#5207): on 2026-12-15 Dan picked a merge for the third draft of a stack
+  held for a migration and two sign offs, which the question had not said. A held section makes no
+  ready pull request a question (Dan, 2026-12-15). A pull request is closed only on his pick of
+  the close answer `offer` prints, `Close pull request <n> unmerged`, which names the one asked
+  about whatever other pull request the question names.
   Measured on this repository on 2026-12-08: 51 old, 7 in merge, 44 in ask (26 for a description
   that waits on his sign off, 9 for a check that did not pass, 8 for a conflict, 1 draft), 0 to
   ask about closing.
@@ -2246,10 +2255,13 @@ took 166 to 173 seconds with the load average under 25 (265 to 269 above 40), an
 `test-merge-when-ready.sh` (sections 1 to 9b) and `test-merge-when-ready-ci.sh` (9c to 10), 89 and
 94 seconds each alone. A replayed receive that picks the hook coverage suite took 219 seconds instead
 of 695. One that picks all seven merge suites still took 623, held up by `test-pr-review.sh` and
-`test-merge-script-route.sh`. #4519 then closed with pull request 5182, which cut the processes a
-plain merge run starts from 594 to 239 and split `test-merge-when-ready-line.sh` in two, measured on
-the personal MacBook on 2026-12-14. A quiet receive of a merge helper change was not measured there:
-its estimate, about 475 seconds, misses that pull request's 420 second promise.
+`test-merge-script-route.sh`. #4519 then cut the short lived processes the merge helper started
+(its readers, clock and gates now set variables in the running shell), from 594 to 239 on a plain
+merge run as measured on the personal MacBook on 2026-12-14, and split
+`test-merge-when-ready-line.sh`, moving sections 34 to 37 to `test-merge-when-ready-switch.sh`; the
+processes the helper still starts on each look at a pull request are #5250. A quiet receive of a
+merge helper change was not measured there: its estimate, about 475 seconds, misses that change's
+420 second promise.
 
 `test-merge-when-ready-ci.sh` spent most of its time in seven runs that wait on the injected clock,
 since each look the helper takes starts dozens of processes: four ran out a 15 minute deadline
@@ -2259,8 +2271,8 @@ up at either would fail them, and look every 5 minutes; the three look at the he
 minute (claude-config#5170). Measured on the personal MacBook on 2026-12-15 with the Mac loaded (load
 average 28 to 148; no quiet sample could be had), before and after alternating, three runs each,
 every check kept: 83 to 106 CPU seconds before and 52 to 64 after, 33 to 40% less in each pair; wall
-time 105 to 300 seconds before and 68 to 125 after. What is left is the helper's own cost per run,
-which a change to the suite cannot cut.
+time 105 to 300 seconds before and 68 to 125 after. What is left is the helper's own cost per look,
+which a change to the suite cannot cut (#5250).
 
 The nightly run is `recheck` on a schedule. Both run every suite under one limit,
 `SYNC_NIGHTLY_SUITE_TIMEOUT` (default `10800` seconds, three hours), never the receive's
@@ -5271,7 +5283,13 @@ grows to three minutes between looks, as the wait on checks does, and is bounded
 (`MWR_LINE_SECONDS`), ending in exit 3. A base nothing will merge stops it at once, exit 1, naming
 the base pull request and saying to set the base by hand (`gh pr edit <pr> --base main`): a base
 branch with no pull request, one closed without merging, or one that merged while this pull request
-stayed on its branch past `MWR_HEAD_LAG_SECONDS`.
+stayed on its branch past `MWR_HEAD_LAG_SECONDS`. So does an open base pull request that cannot merge
+as it stands, a draft, one that conflicts with its base or one with a check that did not pass, and
+one another account opened, which nothing here merges (Dan, 2026-12-15), naming it by number and
+title and what holds it (claude-config#5106): on 2026-12-15 a run waited 93 minutes on a base that
+conflicted with main, saying only that it waited. Checks still running and a conflict GitHub has
+not worked out are still waited for. A fork's pull request is never the base, and of two open ones
+from the branch the lowest numbered is, as `old-pull-requests.py` judges.
 A pull request the others in line need merged first goes to the front with `--first`
 (claude-config#2474). On 2026-11-08 #2471 made the sync suite cheaper, which the five pull requests
 ahead of it needed to pass CI, and each of them would have held the line for about 50 minutes of mostly

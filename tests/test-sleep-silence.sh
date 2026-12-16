@@ -444,7 +444,7 @@ seed_route() {   # seed_route <script> <arguments>
 {"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t2","content":"https://github.com/acme/widget/pull/12"}]}}'
       mkdir -p "$H/bin" "$H/fake-gh"
       printf '["dan-a"]\n' > "$H/fake-gh/accounts.json"
-      printf '[{"number":12,"title":"Change 12","state":"OPEN","author":{"login":"dan-a"},"createdAt":"2026-10-26T19:43:00Z","body":"","headRefName":"fix/x","closingIssuesReferences":[]}]\n' \
+      printf '[{"number":12,"title":"Change 12","state":"OPEN","author":{"login":"dan-a"},"createdAt":"2026-10-26T19:43:00Z","body":"","headRefName":"fix/x","baseRefName":"main","isCrossRepository":false,"closingIssuesReferences":[]}]\n' \
         > "$H/fake-gh/prs-acme_widget.json"
       printf '#!/bin/bash\nFAKE_GH_DIR=%s exec python3 -I %s "$@"\n' "'$H/fake-gh'" "'$PAYLOAD/skills/next-issue/tests/fake-gh.py'" > "$H/bin/gh"
       chmod +x "$H/bin/gh"

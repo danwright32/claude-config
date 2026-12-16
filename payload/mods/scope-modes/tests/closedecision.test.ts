@@ -117,6 +117,17 @@ test('his answer counts for the one pull request the words he read name, the ans
   expect(one('Leave PR #711 closed?', 'Leave it closed', ['Leave it closed', 'Reopen it'])).toEqual([])
 })
 
+test('the close answer /next-issue offers for an old pull request is recorded whatever else its question names (#5207)', () => {
+  // The question carries the helper's ASK STACKED and ASK HELD sentences, which name other pull
+  // requests; the answer is the ASK CLOSE line's words (skills/next-issue/old-pull-requests.py offer).
+  const question = 'Pull request 81, "Third in the stack", 8 days old: it is a draft. It is stacked on pull request 71, "Trap runs variable text", which has to merge first. Its description says why it is held: "Held until PR #3489 merges, then #12." 2 more wait. What should happen to it?'
+  const offered = labels('Merge it once green', 'Close pull request 81 unmerged', 'Leave it open')
+  expect(closeDecisions(picker(question, offered), answered(question, 'Close pull request 81 unmerged'))).toEqual([{ pr: { number: 81 }, answer: 'Close pull request 81 unmerged', unless: [] }])
+  // The unnumbered answer under that question names no one pull request, so it is never recorded.
+  const unnumbered = labels('Merge it once green', 'Close it unmerged', 'Leave it open')
+  expect(closeDecisions(picker(question, unnumbered), answered(question, 'Close it unmerged'))).toEqual([])
+})
+
 test('nothing a session can write for itself, and nothing he did not pick, is read as his decision', () => {
   // The call carrying its own answers: only the dialog's answer is his.
   expect(closeDecisions({ ...picker(), answers: { [SIGN_OFF]: CLOSE_IT } }, answered(SIGN_OFF, CLOSE_IT))).toEqual([])

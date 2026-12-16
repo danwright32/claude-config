@@ -10662,6 +10662,10 @@ Read alongside L524 (an injectable sleep from day one), L284 (every seam set or 
   seconds of their shell suites)
   SHORT: A test that waits a FIXED time for something is asserting about the machine's load, so wait on the condition itself, or SET the clock.
 
+- **L931. A fake clock wait loop advances only to the next timer the code set: a fixed step per turn charges every real await to the code's time budget.**
+  (bidspoke#5451, 2026-12-15)
+  NO CHECK: a wait loop's spelling varies too much for a pattern scan; bidspoke#5451 sweeps it by hand
+
 - **L291. A test that can only pass by REACHING something (a network, a live service, a real
   client) is either an integration test that lives with the others, or a test with a missing
   seam, and one that asserts only that a failure happened is satisfied by the environment failing

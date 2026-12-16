@@ -54,7 +54,7 @@ created(){ bash_call "cd /repo && GH_TOKEN=\"\$(gh auth token -u dan-a)\" gh pr 
 
 https://github.com/$1/pull/$2"; link "$1" "$2"; }
 # pr <n> <state> <login> [more fields, each written ,"key":value]: one pull request as gh answers it.
-pr(){ printf '{"number":%s,"title":"Change %s","state":"%s","author":{"login":"%s"},"createdAt":"2026-12-08T10:00:00Z","body":"","headRefName":"fix/x","closingIssuesReferences":[]%s}' "$1" "$1" "$2" "$3" "${4:-}"; }
+pr(){ printf '{"number":%s,"title":"Change %s","state":"%s","author":{"login":"%s"},"createdAt":"2026-12-08T10:00:00Z","body":"","headRefName":"fix/x","baseRefName":"main","isCrossRepository":false,"closingIssuesReferences":[]%s}' "$1" "$1" "$2" "$3" "${4:-}"; }
 listing(){ local f="$G/prs-$(printf '%s' "$1" | tr / _).json"; shift; local IFS=,; printf '[%s]\n' "$*" > "$f"; }
 
 # On a loaded Mac the stand in gh (a Python process behind the allowance helper) can outrun the
