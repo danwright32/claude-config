@@ -50,9 +50,10 @@
 // blue, 0 0 255, comes back 0 22 255. The score counts such a pixel against the build, and the
 // same build can score differently on a Mac with another display.
 //
-// The window server pictures a window only inside a logged in session, and the capture throws
-// where it hands back none. It needs no screen recording permission: a process may always picture
-// its own window.
+// The capture throws where the window server hands back no picture, or where this macOS has no
+// call to ask it with. Neither has been seen, so what brings the first about is not measured: a
+// test run outside a logged in session is one cause to rule out. It needs no screen recording
+// permission: a process may always picture its own window.
 //
 // The decision checks are Swift here, since a SwiftUI view has no DOM: each frame's closure returns
 // one DesignScoreCheck per decision the map verifies by a check on that frame. They cannot run on the
@@ -276,7 +277,7 @@ public enum DesignScoreCapture {
             guard let image = picture(.null, CGWindowListOption.optionIncludingWindow.rawValue,
                                       CGWindowID(window.windowNumber), options)?.takeRetainedValue(),
                   let bytes = image.dataProvider?.data as Data? else {
-                throw DesignScoreCaptureError.render("the window server handed back no picture of the window for \(name); it pictures a window only inside a logged in session")
+                throw DesignScoreCaptureError.render("the window server handed back no picture of the window for \(name). Why was not measured: a test run outside a logged in session is one cause to rule out")
             }
             let now = ProcessInfo.processInfo.systemUptime
             if bytes != last {

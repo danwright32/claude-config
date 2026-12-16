@@ -855,7 +855,9 @@ on the local machine, never in a deployment), or for a mod, the mod's own band f
   as the numbers the view set). The view is pictured at rest: its animations are switched off, so
   a view that animates in as it appears is drawn as it ends, and the picture is taken once it has
   stayed the same for a tenth of a second (a view that never rests is pictured after two). It
-  needs a logged in session, and its colors are the Mac's display's: a color the display cannot
+  throws where the window server hands back no picture, which has not been seen, so its cause is
+  not measured (a run outside a logged in session is one to rule out). Its colors are the Mac's
+  display's: a color the display cannot
   show comes back as the display shows it, and the score counts that against the build. On a
   MacBook's own display those are the saturated blues with almost no green (pure blue comes back
   0 22 255), so a design that uses one scores below 100% there on a correct build.

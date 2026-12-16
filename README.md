@@ -14370,9 +14370,10 @@ the view put them. The view is pictured at rest: its animations are switched off
 fades, springs or grows in as it appears is drawn as it ends, and the picture is taken once it
 has stayed the same for a tenth of a second, read a frame apart; a view that never rests is
 pictured after two seconds. A frame longer than one picture of a window (16,384 pixels a side) is
-pictured a piece at a time, to within a few levels of the whole. It needs a logged in session and
-no screen recording permission, and on a display drawn two pixels a point each pixel is the mean
-of the four the window drew. A color comes back as the Mac's display shows it: within a level or
+pictured a piece at a time, to within a few levels of the whole. It needs no screen recording
+permission, and it throws where the window server hands back no picture, which has not been seen,
+so its cause is not measured: a run outside a logged in session is one to rule out. On a display
+drawn two pixels a point each pixel is the mean of the four the window drew. A color comes back as the Mac's display shows it: within a level or
 two, and further only where the display cannot show the color, which the window server cut to
 the nearest it can before any picture existed (six window color spaces and three depths were
 tried, and none changes it). On a MacBook's own display those are the saturated blues with almost
@@ -14385,8 +14386,8 @@ whose toolchain is the command line tools alone, which have no XCTest: `score/sw
 that from the `swift test` attempt itself and still fails on any other compile error
 (claude-config#1400, tested by `test-swift-xctest.sh`). It also runs the whole
 chain: a settled file `make-settled.py` wrote, against an app drawing the same fixture in the same
-chrome, at 100%, and failing the decision when the app's heading changes. All of it took 27 seconds
-on this Mac on 2026-10-20.
+chrome, at 100%, and failing the decision when the app's heading changes. All of it took 46 seconds
+on this Mac on 2026-12-16, read once, with the SwiftUI adapter's thirteen snapshot tests in it.
 
 **One Playwright per Mac, and a copy for an app's CI** (claude-config#1385, Dan's decisions of
 2026-10-20). `capture-web.mjs` draws with the app's own Playwright first (the booking app has one), then the

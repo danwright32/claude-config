@@ -772,7 +772,7 @@ final class FrontReference: NSWindow {
 /// the window is drawn at: what a screenshot of the window holds. It shares no code with the
 /// capture and asks the window server the same way, so it holds the capture's own steps (its
 /// pieces, its scaling, its colors, its file) to the window, and cannot see a fault of the asking.
-/// Nil where the window server hands this process no picture.
+/// Nil where the window server hands this process no picture, or this macOS has no call to ask it with.
 @MainActor func windowPicture(of view: some View, width: Int, height: Int, front: Bool) -> CGImage? {
     let rect = NSRect(x: 0, y: 0, width: width, height: height)
     let window: NSWindow = front
@@ -826,10 +826,14 @@ func writeInSRGB(_ image: CGImage, to url: URL) throws {
 final class ProofTests: XCTestCase {
     /// Where the window server hands this process no picture of its own window, the capture has
     /// nothing to draw with. That is the machine's state and no fault of the adapter, so the test
-    /// stands down and says why in the folder the suite reads.
+    /// stands down and says what it saw in the folder the suite reads. A macOS with no call to ask
+    /// the window server with is the adapter's to answer for, so there the test fails.
     @MainActor func needWindowPictures() throws {
+        guard dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGWindowListCreateImage") != nil else {
+            throw DesignScoreCaptureError.render("this macOS has no CGWindowListCreateImage, the call the capture pictures a window with")
+        }
         if windowPicture(of: Color.white, width: 8, height: 8, front: false) != nil { return }
-        let why = "the window server handed the test no picture of its own window, which it does only in a logged in session"
+        let why = "macOS has the call that pictures a window, and the window server handed the test no picture of its own window. Why was not measured: a test run outside a logged in session is one cause to rule out"
         if let folder = ProcessInfo.processInfo.environment["CAPTURE_WINDOW"] {
             try why.write(toFile: folder + "/unmeasured.txt", atomically: true, encoding: .utf8)
         }
@@ -996,11 +1000,12 @@ HTML
     unmeasured_part "the SwiftUI adapter's snapshot tests drew nothing: $(cat "$T/swift-window/unmeasured.txt")"
   else
     # A test that was skipped or never ran would leave the assertions below reading an old folder (L288).
-    # Nine of them judge their own pictures, so this line is also their verdict: a view that fades,
-    # springs or grows in as it appears, or waits before it does, is pictured as it ends; one that
-    # changes and then stops, once it has stopped; one that never stops, when the wait runs out
-    # and not before; a frame longer than one picture of a window, whole; a view pictured in
-    # pieces, as it is pictured whole; a pure primary, as the display shows it.
+    # The tests that judge their own pictures have no other line here, so this one is also their
+    # verdict: a view that fades, springs or grows in as it appears, or waits before it does, is
+    # pictured as it ends; one that changes and then stops, once it has stopped; one that never
+    # stops, when the wait runs out and not before; a frame longer than one picture of a window,
+    # whole; a view pictured in pieces, as it is pictured whole; a pure primary, as the display
+    # shows it.
     if said "Executed 13 tests, with 0 failures" "$T/swift.log"; then ok; else bad "all thirteen snapshot tests ran, none skipped and none failed" "$(grep -E 'error:|Executed' "$T/swift.log")"; fi
     # The shared capture's picture against a window screenshot of the same view (claude-config#5278).
     # The screenshot is at the scale the window is drawn at, so it is brought to one pixel a point
