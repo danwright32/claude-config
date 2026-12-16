@@ -288,6 +288,15 @@ fresh
 runbash "cat $FIX/dev/payload/LESSONS.md"
 allowed "w05: a read is let through"
 [ ! -e "$LOG/refusals.jsonl" ] && check "w05: and nothing is logged for it" ok || check "w05: and nothing is logged for it" "a record was written"
+# The suites are installed beside the gate, so one run from there is the installed gate: the shared
+# suite isolation must point the log away from that home, as it does every other record.
+rm -rf "$FIX/home/.claude-payload-write-gate-refusals"
+cp "$DIR/test-payload-write-gate-quoted-separators.sh" "$INST/"
+env -u PAYLOAD_WRITE_REFUSAL_LOG HOME="$FIX/home" bash "$INST/test-payload-write-gate-quoted-separators.sh" > "$FIX/inst-suite.out" 2>&1
+WRC=$?
+[ "$WRC" -eq 0 ] && check "w06: a gate suite run from the installed copy passes" ok || check "w06: a gate suite run from the installed copy passes" "exit $WRC: $(tail -3 "$FIX/inst-suite.out")"
+[ ! -e "$FIX/home/.claude-payload-write-gate-refusals" ] && check "w06: and leaves no record in that home's real log" ok \
+  || check "w06: and leaves no record in that home's real log" "$(records "$FIX/home/.claude-payload-write-gate-refusals") records in $FIX/home/.claude-payload-write-gate-refusals"
 
 echo "4. how it is bounded"
 
