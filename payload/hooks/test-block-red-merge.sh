@@ -273,6 +273,41 @@ if denied "$(run_hook "$dir" "$named")"; then pass; else
 fi
 rm -rf "$dir"
 
+# claude-config#5178: the shells expand braces in every word of a command, so `gh {pr,merge} 7`
+# is the merge too, and so is one whose program stands where a runner takes an option's value.
+# Read with the braces left in its words it was no merge to this gate, and a red pull request
+# merged.
+dir=$(make_repo without-tool "$RED")
+for worded in "gh {pr,merge} 7 --squash" "gh pr {merge,7} --squash" "gh pr {merge,--squash} 7" \
+              "bash -c 'gh {pr,merge} 7 --squash'" "env GH_TOKEN=x gh {pr,merge} 7 --squash" "if true; then gh {pr,merge} 7; fi" \
+              "nice -n {5,gh} pr merge 7 --squash" "{nice,-n} {5,gh} pr merge 7 --squash" "env -u {X,gh} pr merge 7 --squash" \
+              "find . -maxdepth 0 {-exec,gh} pr merge 7 --squash \\;" "find . -maxdepth 0 -exec gh {pr,merge} 7 --squash \\;" \
+              "script {-q,/dev/null,gh} pr merge 7 --squash" "A=\$[\$(echo 1)] gh {pr,merge} 7 --squash" \
+              "gh pr {mer,--subject=x}ge 7 --squash" "gh pr mer{ge,ge} 7 --squash" "bash -c 'gh pr {mer,--subject=x}ge 7 --squash'"; do
+  out=$(run_hook "$dir" "$worded")
+  if denied "$out" && says "$out" "not green"; then pass; else
+    fail "#5178 a red pull request was allowed to merge with braces among the command's words: $worded: $out"
+  fi
+done
+# Where the braces stand behind the word merge the command as typed is a merge already, and the
+# one written out is a second record of it: the gate refuses the pair, whatever it says of them.
+for worded in "gh pr merge {7,--squash}" "gh pr merge 7 {--squash,--delete-branch}"; do
+  if denied "$(run_hook "$dir" "$worded")"; then pass; else
+    fail "#5178 a red pull request was allowed to merge with braces behind the word merge: $worded"
+  fi
+done
+for worded in "gh {pr,view} 7" "gh pr view {7,--json,state}" "gh pr comment 7 --body '{pr,merge}'"; do
+  if denied "$(run_hook "$dir" "$worded")"; then
+    fail "#5178 control: a command that merges nothing was refused as a merge: $worded"; else pass; fi
+done
+rm -rf "$dir"
+dir=$(make_repo with-tool "$GREEN")
+worded="gh {pr,merge} 7 --squash"
+if denied "$(run_hook "$dir" "$worded")"; then pass; else
+  fail "#5178 a plain merge with braces among its words was allowed in a repo that carries the pinned merge tool"
+fi
+rm -rf "$dir"
+
 # 6. Anything that is not a merge is none of this hook's business.
 dir=$(make_repo with-tool "$GREEN")
 if denied "$(run_hook "$dir" "gh pr view 7")"; then
@@ -1104,6 +1139,31 @@ rm -rf "$dir"
 two_repos SUCCESS
 out=$(run_hook "$dir" "$named")
 if denied "$out"; then fail "#5128 control: a green pull request named by GH_REPO in front of a runner and a gh in braces was refused: $out"; else pass; fi
+rm -rf "$dir"
+# claude-config#5178: the repository can itself be among the words the braces make, where
+# --repo and its value are written in one pair, and so can the pull request's number.
+for worded in "gh {--repo,other/repo} pr merge 7 $PIN" "gh pr {merge,7} --repo other/repo $PIN" \
+              "gh {pr,merge,7} {--repo,other/repo} $PIN"; do
+  two_repos FAILURE
+  out=$(run_hook "$dir" "$worded")
+  if denied "$out" && holds "$out" "is not green: tests=FAILURE"; then pass; else
+    fail "#5178 a red pull request whose repository or number the braces make was not refused as red: $worded: $out"
+  fi
+  if asked_about "other/repo"; then pass; else
+    fail "#5178 a repository the braces make did not make the gate ask gh about other/repo: $worded: $(cat "$GH_CALL_LOG")"
+  fi
+  rm -rf "$dir"
+done
+# The command as typed stays a record, so a merge the gate refused for it is refused still: read
+# with its braces left in, `gh pr merge 7 {--repo,other/repo}` is a merge in the folder's own
+# repository, which holds no pull request 7.
+two_repos SUCCESS
+for worded in "gh pr merge 7 {--repo,other/repo} $PIN" "gh pr merge {7,--repo,other/repo} $PIN"; do
+  out=$(run_hook "$dir" "$worded")
+  if denied "$out"; then pass; else fail "#5178 a merge refused for the command as typed was allowed once its braces were written out: $worded"; fi
+done
+out=$(run_hook "$dir" "gh pr {merge,7} --repo other/repo $PIN")
+if denied "$out"; then fail "#5178 control: a green pull request merged by a subcommand the braces make was refused: $out"; else pass; fi
 rm -rf "$dir"
 
 # A cd that does not lead the command: after an assignment, and a relative one.
@@ -1952,7 +2012,7 @@ if refused_red "$out"; then pass; else fail "#4604 control: one failed check was
 # A lib/merge-read.sh from before mt_check_verdicts existed, beside this gate: the sync can write
 # the gate before the lib. The copy keeps every other function, so only the missing one differs.
 stale="$(mktemp -d)"
-cp "$HOOK" "$stale/block-red-merge.sh"; cp -R "${HOOK%/*}/lib" "$stale/lib"
+cp "$HOOK" "$stale/block-red-merge.sh"; cp -RL "${HOOK%/*}/lib" "$stale/lib"
 python3 - "$stale/lib/merge-read.sh" <<'PY'
 import sys
 p = sys.argv[1]; s = open(p).read()
@@ -2178,7 +2238,7 @@ rm -rf "$dir"
 # and hands back its own complaint where gh's answer would be. A gate without the file says so and
 # refuses, and under the override never passes that complaint off as what gh said.
 T="$(mktemp -d)"
-cp "$HOOK" "$T/block-red-merge.sh"; cp -R "${HOOK%/*}/lib" "$T/lib"; rm -f "$T/lib/whole-number.sh"
+cp "$HOOK" "$T/block-red-merge.sh"; cp -RL "${HOOK%/*}/lib" "$T/lib"; rm -f "$T/lib/whole-number.sh"
 dir=$(make_repo without-tool "$(with_branch "$RED" merge-line/7-on-6)")
 out="$(HOOK="$T/block-red-merge.sh" run_hook "$dir" "gh pr merge 7 --squash" 2>&1)"; rc=$?
 if [ "$rc" -eq 2 ] && holds "$out" "lib/whole-number.sh"; then pass; else
@@ -2262,7 +2322,7 @@ if [ "$rc" -eq 0 ] && [ -z "$out" ]; then pass; else
 # typed one, so under the override the tool's rule refuses, where it used to be skipped. A
 # repository carrying no tool has no use for the library, and the override still lets its merge by.
 T="$(mktemp -d)"
-cp "$HOOK" "$T/block-red-merge.sh"; cp -R "${HOOK%/*}/lib" "$T/lib"; rm -f "$T/lib/merge-caller.sh"
+cp "$HOOK" "$T/block-red-merge.sh"; cp -RL "${HOOK%/*}/lib" "$T/lib"; rm -f "$T/lib/merge-caller.sh"
 out="$(HOOK="$T/block-red-merge.sh" run_hook "$dir" "$OVER_PINNED" 2>&1)"
 if denied "$out" && holds "$out" "SKIP_MERGE_TOOL=1" && holds "$out" "lib/merge-caller.sh"; then pass; else
   fail "#4867 under the override a gate without lib/merge-caller.sh did not refuse a plain merge in a repository carrying its own merge tool, naming the file: $out"; fi
@@ -2389,7 +2449,7 @@ if let_by_unread && names_tool_rule "$NOREAD_OUT"; then pass; else
 rm -rf "$dir"
 # lib/bounded-run.sh not loading.
 T="$(mktemp -d)"
-cp "$HOOK" "$T/block-red-merge.sh"; cp -R "${HOOK%/*}/lib" "$T/lib"; rm -f "$T/lib/bounded-run.sh"
+cp "$HOOK" "$T/block-red-merge.sh"; cp -RL "${HOOK%/*}/lib" "$T/lib"; rm -f "$T/lib/bounded-run.sh"
 dir=$(make_repo with-tool "$red_at")
 out="$(HOOK="$T/block-red-merge.sh" run_hook "$dir" "$OVER_PINNED" 2>&1)"
 if denied "$out" && holds "$out" "SKIP_MERGE_TOOL=1" && holds "$out" "wait_for_checks.py 7 --merge"; then pass; else
@@ -2407,7 +2467,7 @@ echo "block-red-merge: every pass under ALLOW_RED_MERGE=1 of a command the gate 
 all_unchecked() { unchecked "$1" && names_tool_rule "$1"; }
 dir=$(make_repo with-tool "$red_at")
 T="$(mktemp -d)"
-cp "$HOOK" "$T/block-red-merge.sh"; cp -R "${HOOK%/*}/lib" "$T/lib"; rm -f "$T/lib/merge-target.sh"
+cp "$HOOK" "$T/block-red-merge.sh"; cp -RL "${HOOK%/*}/lib" "$T/lib"; rm -f "$T/lib/merge-target.sh"
 out="$(HOOK="$T/block-red-merge.sh" run_hook "$dir" "gh pr merge 7 --squash" 2>&1)"; rc=$?
 if [ "$rc" -eq 2 ] && holds "$out" "lib/merge-target.sh"; then pass; else
   fail "#4867 control: a gate without lib/merge-target.sh did not refuse a merge, naming the file (rc=$rc): $out"; fi
@@ -2420,7 +2480,7 @@ if [ "$rc" -eq 0 ] && holds "$out" '"systemMessage"' && holds "$out" "merge-line
 rm -rf "$T"
 # A lib/merge-read.sh older than the gate.
 T="$(mktemp -d)"
-cp "$HOOK" "$T/block-red-merge.sh"; cp -R "${HOOK%/*}/lib" "$T/lib"
+cp "$HOOK" "$T/block-red-merge.sh"; cp -RL "${HOOK%/*}/lib" "$T/lib"
 python3 - "$T/lib/merge-read.sh" <<'PY'
 import sys
 p = sys.argv[1]; s = open(p).read()

@@ -245,7 +245,12 @@ def bash(s, cwd):
     and a line break split) is one nobody can read, so a command holding one that names a worktree
     add or move is refused, as every command this cannot read is. Answering by either reading
     means asking never refuses less than not asking did."""
-    if "worktree" not in s:
+    # A pair of braces the shells expand makes the word in a line that holds it nowhere (`git
+    # {-cx.y=wor,wor}ktree add /tmp/x`), and the reader gives the command it makes as a record.
+    # A reader without braces_written, which a sync can leave beside this file for a while,
+    # gives no such record either.
+    written = getattr(sw, "braces_written", None)
+    if "worktree" not in s and (not callable(written) or written(s) is None):
         return None
     said = _read(s, cwd)
     if said:

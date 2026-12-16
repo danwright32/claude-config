@@ -59,6 +59,23 @@ refused "in another case, which the file system still finds" "ScreenCapture -x /
 refused "after cd &&" "cd /tmp && screencapture -x shot.png"
 refused "after a semicolon" "git status; screencapture -x /tmp/shot.png"
 refused "after ||" "false || screencapture -x /tmp/shot.png"
+# A pair of braces both shells expand makes the name in a command that holds it nowhere
+# (claude-config#5178): they run the first of these as screencapture screencapture -x /tmp/shot.png.
+refused "#5178 the name made by a pair of braces" "screen{capture,capture} -x /tmp/shot.png"
+refused "#5178 control: the command that pair makes, typed plain" "screencapture screencapture -x /tmp/shot.png"
+allowed "#5178 control: a pair that makes no capture" "ls src/{a,b}"
+# The same calls where lib/brace-pair.sh is gone, and where it was cut short above its code and
+# so defines nothing: the load line's stand in answers, and the gate decides as it does with the
+# library. A copy that could not be made is removed, so its rows fail.
+. "$DIR/lib/hooks-without.sh"
+KEPT_HOOK="$HOOK"
+for bp_how in gone cut; do
+  hooks_without "$WORKDIR/bp-$bp_how" brace-pair.sh "$bp_how" || rm -rf "$WORKDIR/bp-$bp_how"
+  HOOK="$WORKDIR/bp-$bp_how/check-screenshot-window.sh"
+  refused "#5178 the name made by a pair of braces, with lib/brace-pair.sh $bp_how" "screen{capture,capture} -x /tmp/shot.png"
+  allowed "#5178 control: a pair that makes no capture, with lib/brace-pair.sh $bp_how" "ls src/{a,b}"
+done
+HOOK="$KEPT_HOOK"
 refused "in a pipe" "screencapture -c | cat"
 refused "in a subshell" "(cd /tmp && screencapture -x shot.png)"
 refused "in a command substitution" 'echo "$(screencapture -x /tmp/shot.png)"'
@@ -196,7 +213,7 @@ check_eq "#2908 control: with the reader missing, a command naming nothing of it
 # The judge missing is the same.
 NOJUDGE="$WORKDIR/nojudge"; mkdir -p "$NOJUDGE"
 cp "$HOOK" "$NOJUDGE/"
-cp -R "$DIR/lib" "$NOJUDGE/lib"
+cp -RL "$DIR/lib" "$NOJUDGE/lib"
 judge "screencapture -x /tmp/shot.png" "$NOJUDGE/check-screenshot-window.sh"
 check_eq "#2908 with the judge missing, a capture is refused" "2" "$rc"
 check "#2908 and names the judge" "screenshot_window_gate.py" "$out"

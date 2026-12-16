@@ -137,9 +137,14 @@ names_gh_pr() {   # $1 = text as the payload spells it
   local LC_ALL=C
   [[ "$1" =~ $NAMES_GH_PR ]]
 }
+# A pair of braces the shells expand makes either word in a payload that holds neither (`env -u
+# {X,g}h pr create`, claude-config#5178), so a payload holding one is read. Which payload holds
+# one is lib/brace-pair.sh's to say.
+# shellcheck source=lib/brace-pair.sh
+{ . "$HOOK_DIR/lib/brace-pair.sh" 2>/dev/null && declare -F bp_holds_pair >/dev/null; } || bp_holds_pair() { case "$1" in *'{'[!\"]*) ;; *) return 1 ;; esac; }
 case "$payload" in
   *'\\\n'*|*'\\\u000'[aA]*|*'\u005'[cC]*) ;;
-  *) names_gh_pr "$payload" || exit 0 ;;
+  *) names_gh_pr "$payload" || bp_holds_pair "$payload" || exit 0 ;;
 esac
 
 # Could this call open a pull request, asked where nothing can read the command as the shell would
@@ -148,6 +153,9 @@ esac
 # pr on calls that open nothing, the one that repairs the install among them. A command that
 # cannot be cut out is judged by the whole payload. What follows a command is taken from the same
 # match, never by removing a prefix, which bash 3.2 does in the square of the text's size.
+# A command holding a pair of braces could open one too: the pair can make gh and pr, and nothing
+# here can write it out. could_by says which of the two the answer rests on, for the refusal.
+could_by=words
 could_open() {
   local rest="$payload" v found=1
   local re='"command"[[:space:]]*:[[:space:]]*"(([^"\\]|\\.)*)"(.*)$'
@@ -158,10 +166,12 @@ could_open() {
     v="${v//'\\\n'/}"   # a word written across a backslash and line break, joined as the shell joins it
     case "$v" in *'\u000'[aA]*|*'\u005'[cC]*) return 0 ;; esac
     names_gh_pr "\"$v\"" && return 0
+    if bp_holds_pair "$v"; then could_by=pair; return 0; fi
   done
   [ "$found" -eq 0 ] && return 1
   case "$payload" in *'\\\n'*|*'\\\u000'[aA]*|*'\u005'[cC]*) return 0 ;; esac
-  names_gh_pr "$payload"
+  names_gh_pr "$payload" && return 0
+  bp_holds_pair "$payload" && could_by=pair
 }
 
 # One line a refusal in a ledger beside the lessons review's (pr-opening-refusals.tsv in its state
@@ -225,7 +235,10 @@ not_read() { led_cases="RECORD NOT READ"; refuse "Refusing to open the pull requ
 # an opening from anything else, so it refuses only what could be one, by its command's own text.
 # Where it cannot tell what the command is, the refusal is of the command, which may open nothing
 # (gh pr view is refused here too), never of an opening.
-not_told() { led_cases="RECORD NOT READ"; refuse "Refusing this command, which names gh and then pr: RECORD NOT READ: $1 It may open a pull request, and one is not opened unjudged. $WHY"; }
+not_told() {
+  local holds="names gh and then pr"
+  [ "$could_by" = pair ] && holds="holds a pair of braces that can make gh and pr"
+  led_cases="RECORD NOT READ"; refuse "Refusing this command, which $holds: RECORD NOT READ: $1 It may open a pull request, and one is not opened unjudged. $WHY"; }
 # Every function of theirs it calls is checked, since a library of another version can load
 # without one, and an unknown command answers as if the command opened nothing.
 if ! . "$HOOK_DIR/lib/merge-target.sh" 2>/dev/null \

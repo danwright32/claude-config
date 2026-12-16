@@ -458,7 +458,7 @@ esac
 # Asked of a copy of the hook whose library has the question renamed away; the copy with the
 # library whole is the control, so the refusal is the missing question's and not the copy's.
 copy_hook() { # copy_hook <folder> [<the library function to take away>] -> the hook and lib/ copied there
-  mkdir -p "$1" && cp "$HOOK" "$1/push-scope-notice.sh" && cp -R "$DIR/lib" "$1/lib" || return 1
+  mkdir -p "$1" && cp "$HOOK" "$1/push-scope-notice.sh" && cp -RL "$DIR/lib" "$1/lib" || return 1
   [ -n "${2:-}" ] || return 0
   sed "s/^$2() {/${2}_taken_away() {/" "$DIR/lib/push-scope.sh" > "$1/lib/push-scope.sh"
 }

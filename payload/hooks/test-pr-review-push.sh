@@ -434,6 +434,13 @@ out="$(pre_payload "$REPO" "echo one \\
 two" | bash "$NOLIB/pr-review-push-gate.sh" 2>&1)"; rc=$?
 check_eq "#3739 and passes a command continued over a line that names no push" "0" "$rc"
 check_eq "#3739 saying nothing" "" "$out"
+# A pair of braces can make the word, and nothing here can write the pair out, so a command
+# holding one gets the answer a push named whole gets (claude-config#5178).
+out="$(pre_payload "$REPO" "ls src/{a,b}" | bash "$NOLIB/pr-review-push-gate.sh" 2>&1)"; rc=$?
+check_eq "#5178 a push gate without its libraries refuses a command holding a pair of braces, as it does a push named whole" "2" "$rc"
+check "#5178 and says which are missing" "lib/merge-target.sh" "$out"
+out="$(pre_payload "$REPO" "ls -la src" | bash "$NOLIB/pr-review-push-gate.sh" 2>&1)"; rc=$?
+check_eq "#5178 control: and passes a command holding neither, saying nothing" "0|" "$rc|$out"
 # Neither reader on PATH: the same.
 NOREADER="$WORKDIR/noreader"; cp -R "$NOCLAUDE" "$NOREADER"; rm -f "$NOREADER"/jq "$NOREADER"/python3*
 out="$(pre_payload "$REPO" "git push" | PATH="$NOREADER" bash "$PUSH_GATE" 2>&1)"; rc=$?
@@ -443,6 +450,11 @@ out="$(pre_payload "$REPO" "echo one \\
 two" | PATH="$NOREADER" bash "$PUSH_GATE" 2>&1)"; rc=$?
 check_eq "#3739 and passes a command continued over a line that names no push" "0" "$rc"
 check_eq "#3739 saying nothing" "" "$out"
+out="$(pre_payload "$REPO" "ls src/{a,b}" | PATH="$NOREADER" bash "$PUSH_GATE" 2>&1)"; rc=$?
+check_eq "#5178 a push gate with neither jq nor python3 refuses a command holding a pair of braces, as it does a push named whole" "2" "$rc"
+check "#5178 and says a reader is missing" "neither jq nor python3" "$out"
+out="$(pre_payload "$REPO" "echo {a b}" | PATH="$NOREADER" bash "$PUSH_GATE" 2>&1)"; rc=$?
+check_eq "#5178 control: and passes a command whose braces are no pair, saying nothing" "0|" "$rc|$out"
 
 # 4e. the override: allowed, with a line saying it was skipped.
 reset_state
@@ -467,6 +479,35 @@ out="$(fire_push "git push origin main")"; rc=$?
 check_eq "a push of the default branch is not gated" "0" "$rc"
 check_eq "and starts no review" "0" "$(calls)"
 G checkout -q feat/sync
+
+# 4f2. a push whose word a pair of braces makes is the push both shells run, in a payload that
+# holds the word nowhere (claude-config#5178).
+reset_state
+FAKE_CLAUDE_OUT='No issues found.' FAKE_SLEEP_WAITS=1 fire_push "git -cx.y=push push origin feat/sync" >/dev/null
+plain5178="$(calls)"
+reset_state
+FAKE_CLAUDE_OUT='No issues found.' FAKE_SLEEP_WAITS=1 fire_push "git {-cx.y=pu,pu}sh origin feat/sync" >/dev/null
+check_eq "#5178 control: the plain push the shells make starts a review" "1" "$plain5178"
+check_eq "#5178 a push whose word a pair of braces makes starts the review the plain one does" "$plain5178" "$(calls)"
+reset_state
+fire_push "ls src/{a,b}" >/dev/null
+check_eq "#5178 control: braces that make no push start no review" "0" "$(calls)"
+# The same calls where lib/brace-pair.sh is gone, and where it was cut short above its code and
+# so defines nothing: the load line's stand in answers, and the gate decides as it does with the
+# library. A copy that could not be made is removed, so its rows fail.
+. "$DIR/lib/hooks-without.sh"
+KEPT_PUSH_GATE="$PUSH_GATE"
+for bp_how in gone cut; do
+  hooks_without "$WORKDIR/bp-$bp_how" brace-pair.sh "$bp_how" || rm -rf "$WORKDIR/bp-$bp_how"
+  PUSH_GATE="$WORKDIR/bp-$bp_how/pr-review-push-gate.sh"
+  reset_state
+  FAKE_CLAUDE_OUT='No issues found.' FAKE_SLEEP_WAITS=1 fire_push "git {-cx.y=pu,pu}sh origin feat/sync" >/dev/null
+  check_eq "#5178 a push whose word a pair of braces makes starts the review the plain one does, with lib/brace-pair.sh $bp_how" "$plain5178" "$(calls)"
+  reset_state
+  out="$(fire_push "ls src/{a,b}")"; rc=$?
+  check_eq "#5178 control: braces that make no push pass in silence and start no review, with lib/brace-pair.sh $bp_how" "0||0" "$rc|$out|$(calls)"
+done
+PUSH_GATE="$KEPT_PUSH_GATE"
 
 # 4g. a commit and a push in one command: the head being pushed does not exist yet, so nothing can
 #     have reviewed it. Refused, asking for the commit first, never judged on the old head.
@@ -575,7 +616,7 @@ case "$B_WAIT:$B_LIMIT:$B_STOP:$B_BUDGET" in
 esac
 # The library that keeps the time, gone: a push is refused naming it, never run unbounded.
 NO_BUDGET="$WORKDIR/no-budget"; mkdir -p "$NO_BUDGET"
-cp "$PUSH_GATE" "$NO_BUDGET/"; cp -R "$DIR/lib" "$NO_BUDGET/lib"; rm -f "$NO_BUDGET/lib/gate-budget.sh"
+cp "$PUSH_GATE" "$NO_BUDGET/"; cp -RL "$DIR/lib" "$NO_BUDGET/lib"; rm -f "$NO_BUDGET/lib/gate-budget.sh"
 reset_state
 out="$(pre_payload "$REPO" "git push" | bash "$NO_BUDGET/pr-review-push-gate.sh" 2>&1)"; rc=$?
 check_eq "#4715 a push gate with lib/gate-budget.sh gone refuses a push" "2" "$rc"

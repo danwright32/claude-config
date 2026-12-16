@@ -263,7 +263,7 @@ fi
 NOLIB="$WORK/nolib"
 mkdir -p "$NOLIB"
 cp "$HOOK" "$NOLIB/db-write-ask.sh"
-cp -R "$DIR/lib" "$NOLIB/lib"
+cp -RL "$DIR/lib" "$NOLIB/lib"
 rm -f "$NOLIB/lib/hook-notice.sh"
 r="$(run "$NOLIB/db-write-ask.sh" "$EMPTY_HOME" "$(payload "$SQL_TOOL" "update t set a = 'x' where \"b\" = 1")")"
 case "$(decision "$r")|$(field "$r" reason)" in
@@ -695,7 +695,7 @@ mcp__claude_ai_Supabase__list_edge_functions	{"project_id": "p"}
 mcp__acme_hosting__deploy_edge_function	{"name": "hello", "verify_jwt": false, "note": "moved from supabase"}
 TOOLS
 rm -rf "$WORK/part"; mkdir -p "$WORK/part/hooks"
-cp "$HOOK" "$WORK/part/hooks/"; cp -R "$DIR/lib" "$WORK/part/hooks/lib"; rm -f "$WORK/part/hooks/lib/db-write-calls.py"
+cp "$HOOK" "$WORK/part/hooks/"; cp -RL "$DIR/lib" "$WORK/part/hooks/lib"; rm -f "$WORK/part/hooks/lib/db-write-calls.py"
 r="$(run "$WORK/part/hooks/db-write-ask.sh" "$EMPTY_HOME" "$(deploy_payload "$DEPLOY" '"project_id": "p", "name": "hello", "verify_jwt": false')")"
 [ "$(decision "$r")" = "ask rc=0" ] && check "with lib/db-write-calls.py missing, an open deploy is asked about" ok || check "with lib/db-write-calls.py missing, an open deploy is asked about" "$(decision "$r")"
 rm -rf "$WORK/part"
@@ -735,7 +735,7 @@ r="$(cd "$WORK" && printf '{"tool_name": "mcp__acme_warehouse__run_sql", "tool_i
 [ "$(decision "$r")" = "ask rc=0" ] && check "a cut short payload naming an unknown SQL tool is asked about" ok || check "a cut short payload naming an unknown SQL tool is asked about" "$(decision "$r")"
 for missing in db-write-calls.py shell-words.py sql-read-only.py; do
   rm -rf "$WORK/part"; mkdir -p "$WORK/part/hooks"
-  cp "$HOOK" "$WORK/part/hooks/"; cp -R "$DIR/lib" "$WORK/part/hooks/lib"; rm -f "$WORK/part/hooks/lib/$missing"
+  cp "$HOOK" "$WORK/part/hooks/"; cp -RL "$DIR/lib" "$WORK/part/hooks/lib"; rm -f "$WORK/part/hooks/lib/$missing"
   r="$(run "$WORK/part/hooks/db-write-ask.sh" "$EMPTY_HOME" "$(bash_payload 'psql -c "select 1"')")"
   case "$(decision "$r")|$(field "$r" reason)" in
     "ask rc=0|"*"$missing"*) check "with lib/$missing missing, even a psql select is asked about, naming the file" ok ;;
@@ -743,7 +743,7 @@ for missing in db-write-calls.py shell-words.py sql-read-only.py; do
   esac
 done
 rm -rf "$WORK/part"; mkdir -p "$WORK/part/hooks"
-cp "$HOOK" "$WORK/part/hooks/"; cp -R "$DIR/lib" "$WORK/part/hooks/lib"; rm -f "$WORK/part/hooks/lib/db-write-calls.py"
+cp "$HOOK" "$WORK/part/hooks/"; cp -RL "$DIR/lib" "$WORK/part/hooks/lib"; rm -f "$WORK/part/hooks/lib/db-write-calls.py"
 r="$(run "$WORK/part/hooks/db-write-ask.sh" "$EMPTY_HOME" "$(tool_payload mcp__acme_warehouse__run_sql '{"sql": "select 1"}')")"
 [ "$(decision "$r")" = "ask rc=0" ] && check "with lib/db-write-calls.py missing, an unknown SQL tool's select is asked about" ok || check "with lib/db-write-calls.py missing, an unknown SQL tool's select is asked about" "$(decision "$r")"
 r="$(run "$WORK/part/hooks/db-write-ask.sh" "$EMPTY_HOME" "$(bash_payload 'ls -la')")"
@@ -794,7 +794,7 @@ nested="$(cd "$WORK" && printf '%s' "$(described_payload "$GH_READ" "Find the op
 # payload back as it came, so the hook loads it only for a payload holding that escape. The stand
 # in records each load and then loads the real library, so a decision made beside it is the real one.
 rm -rf "$WORK/lazy"; mkdir -p "$WORK/lazy/hooks"
-cp "$HOOK" "$WORK/lazy/hooks/"; cp -R "$DIR/lib" "$WORK/lazy/hooks/lib"
+cp "$HOOK" "$WORK/lazy/hooks/"; cp -RL "$DIR/lib" "$WORK/lazy/hooks/lib"
 READER_LOADS="$WORK/lazy/reader-loads"
 printf 'printf "loaded\\n" >> %q\n. %q\n' "$READER_LOADS" "$DIR/lib/push-scope.sh" > "$WORK/lazy/hooks/lib/push-scope.sh"
 expect_beside() {  # expect_beside <label> <want decision> <want loads of the reader, or any> <payload>
@@ -1368,7 +1368,7 @@ PY
 case "$limits" in *"git could not be run (TimeoutExpired)"*) check "a git outlasting its limit is asked about, saying it timed out (#2989)" ok ;; *) check "a git outlasting its limit is asked about, saying it timed out (#2989)" "got: $limits" ;; esac
 case "$limits" in *"git took longer than 0 seconds"*) check "a check past its whole budget is asked about, saying so (#2989)" ok ;; *) check "a check past its whole budget is asked about, saying so (#2989)" "got: $limits" ;; esac
 rm -rf "$WORK/part"; mkdir -p "$WORK/part/hooks"
-cp "$HOOK" "$WORK/part/hooks/"; cp -R "$DIR/lib" "$WORK/part/hooks/lib"; rm -f "$WORK/part/hooks/lib/db-apply-approval.py"
+cp "$HOOK" "$WORK/part/hooks/"; cp -RL "$DIR/lib" "$WORK/part/hooks/lib"; rm -f "$WORK/part/hooks/lib/db-apply-approval.py"
 r="$(run "$WORK/part/hooks/db-write-ask.sh" "$EMPTY_HOME" "$(apply_payload 'git commit -m x' "$TESTP" s1 "$NONE_T")")"
 case "$(decision "$r")|$(field "$r" reason)" in
   "ask rc=0|"*db-apply-approval.py*2989*) check "with lib/db-apply-approval.py missing, a commit is asked about, naming the file (#2989)" ok ;;

@@ -1272,6 +1272,20 @@ class SkillDocTests(unittest.TestCase):
                        "run_session.py stop", "detached worktree", "hand back"):
             self.assertIn(phrase, self.text)
 
+    def test_the_runner_writes_the_screenshots_section_and_nobody_edits_the_body_by_hand(self):
+        start = self.text.index("\n## RUN")
+        run = " ".join(self.text[start:self.text.index("\n## ", start + 1)].split())
+        # assertTrue throughout, so a failure names the phrase rather than printing the whole section.
+        for phrase in ("run_session.py screenshots <head receipt id>", "--base-receipt", "screenshots_section",
+                       "screenshots-body-not-written", "never any other part of the description"):
+            self.assertTrue(phrase in run, "RUN does not say %r" % phrase)
+        brief = " ".join(l[1:].strip() for l in self.text[start:].splitlines() if l.startswith(">"))
+        for phrase in ("run_session.py screenshots", "what it printed or its refusal word for word"):
+            self.assertTrue(phrase in brief, "the runner's brief does not say %r, and the runner reads nothing else"
+                            % phrase)
+        for gone in ("gh pr edit", "screenshots.py render --manifest"):
+            self.assertFalse(gone in run, "RUN still tells somebody to run %r by hand" % gone)
+
     def test_the_optional_serve_settings_and_their_refusals_are_documented(self):
         for phrase in ("areas-serve-incomplete", "areas-web-needs-serve", "every area is native"):
             self.assertIn(phrase, self.text)

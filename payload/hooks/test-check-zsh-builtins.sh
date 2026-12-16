@@ -91,6 +91,23 @@ refused "piped to wc, the control that exposed it" "log show --last 2m | wc -l" 
 refused "errors hidden and piped to tail" "log show --last 1m 2>/dev/null | tail -5" "/usr/bin/log show"
 refused "after cd &&" "cd /tmp && log show --last 1m" "/usr/bin/log show"
 refused "after a semicolon" "true; log show" "/usr/bin/log show"
+# A pair of braces both shells expand makes the word log in a command that holds it nowhere
+# (claude-config#5178): they run the first of these as log log show --last 1m.
+refused "#5178 log made by a pair of braces" "lo{g,g} show --last 1m" "/usr/bin/log log"
+refused "#5178 control: the command that pair makes, typed plain" "log log show --last 1m" "/usr/bin/log log"
+allowed "#5178 control: a pair that makes no builtin" "ls src/{a,b}"
+# The same calls where lib/brace-pair.sh is gone, and where it was cut short above its code and
+# so defines nothing: the load line's stand in answers, and the gate decides as it does with the
+# library. A copy that could not be made is removed, so its rows fail.
+. "$DIR/lib/hooks-without.sh"
+KEPT_HOOK="$HOOK"
+for bp_how in gone cut; do
+  hooks_without "$WORKDIR/bp-$bp_how" brace-pair.sh "$bp_how" || rm -rf "$WORKDIR/bp-$bp_how"
+  HOOK="$WORKDIR/bp-$bp_how/check-zsh-builtins.sh"
+  refused "#5178 log made by a pair of braces, with lib/brace-pair.sh $bp_how" "lo{g,g} show --last 1m" "/usr/bin/log log"
+  allowed "#5178 control: a pair that makes no builtin, with lib/brace-pair.sh $bp_how" "ls src/{a,b}"
+done
+HOOK="$KEPT_HOOK"
 refused "after ||" "false || log show" "/usr/bin/log show"
 refused "in a subshell" "(log show --last 1m)" "/usr/bin/log show"
 refused "in a group" "{ log show; }" "/usr/bin/log show"

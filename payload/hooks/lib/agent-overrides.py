@@ -886,6 +886,18 @@ def environment_prints(s, depth=0, unread=None):
                 fed = sw._Fed(s, cut, parts, spans, bodies)
             for script in fed.scripts(nth, wrapper, why):
                 found.extend(environment_prints(script, depth + 1, unread))
+    # The shells run what a pair of braces among a command's words makes (`en{v,v}`, `declare
+    # {-p,-x}`, `env | grep {-v,x}`), so the line with those written out is read too, each
+    # command in its place, where its output goes as the line says. A reader without
+    # braces_written, which a sync can leave beside this file for a while, writes none out.
+    written = getattr(sw, "braces_written", None)
+    made = written(s) if callable(written) else None
+    if made is not None:
+        if depth >= sw.MAX_DEPTH:
+            if unread is not None:
+                unread.append(s)
+        else:
+            found.extend(f for f in environment_prints(made, depth + 1, unread) if f not in found)
     return found
 
 

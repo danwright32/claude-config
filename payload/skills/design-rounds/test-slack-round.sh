@@ -220,7 +220,7 @@ check_eq "an unknown kind is still refused" "2" "$rc"
 check "and the refusal now lists slack among the kinds" "email, document, new-product, slack" "$out"
 
 # A copy of the tool whose Slack drawing is missing refuses a Slack round and names the file.
-cp -R "$DIR" "$TMP/nodrawing"
+cp -RL "$DIR" "$TMP/nodrawing"
 rm -f "$TMP/nodrawing/screens/slack.css"
 out="$(python3 "$TMP/nodrawing/make-switcher.py" "$R/spec.json" "$TMP/nodrawing-out.html" 2>&1)"; rc=$?
 check_eq "a Slack round whose drawing is missing is refused" "2" "$rc"
@@ -486,7 +486,7 @@ refused "a record the checker cannot read as written" "$RECORD; s['record'] = 'b
 
 # A copy of the tool with no slack-alerts skill beside it cannot judge a message, so it draws none.
 mkdir -p "$TMP/nochecker"
-cp -R "$DIR" "$TMP/nochecker/design-rounds"
+cp -RL "$DIR" "$TMP/nochecker/design-rounds"
 round "$R/failing.json" "$FAILING"
 lone() { python3 "$TMP/nochecker/design-rounds/make-switcher.py" "$1" "$TMP/nochecker/out.html" 2>&1; } # lone <spec>
 out="$(lone "$R/spec.json")"; rc=$?

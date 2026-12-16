@@ -630,6 +630,9 @@ def main():
     command = tool_input["command"]
     if not isinstance(command, str):
         raise TypeError("the command is not text")
+    # Judged as the shells run it: a pair of braces they expand makes the label's name, or the
+    # record's, in a command that holds it nowhere (`--add-label=changelog/a{nnounce,}`).
+    command = scan.written_out(command)
     held = judge_record(command, cwd)
     if held:
         return deny("this command may write " + RECORD_IS + ": " + held + ". " + RECORD_RULE)

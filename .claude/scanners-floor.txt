@@ -18,6 +18,7 @@
 # request opens, by the gate's own comparison (`SCANNERS_FLOOR=1` with the listing), which is the
 # one test-scanners-before-push.sh reads. No push is refused for a suite this file does not name.
 payload/hooks/test-blank-check-cost.sh
+payload/hooks/test-brace-pair.sh
 payload/hooks/test-branch-issue-reader.sh
 payload/hooks/test-check-duplication.sh
 payload/hooks/test-check-home-paths.sh
@@ -45,6 +46,7 @@ payload/hooks/test-rule-file-budget.sh
 payload/hooks/test-run-all-tests-real-tree.sh
 payload/hooks/test-settings-file.sh
 payload/hooks/test-shell-code-lines.sh
+payload/hooks/test-suite-copies-follow-links.sh
 payload/hooks/test-suite-modes.sh
 payload/hooks/test-suite-result-line.sh
 payload/hooks/test-suite-scratch-isolation.sh

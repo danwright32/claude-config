@@ -445,7 +445,7 @@ ut_fixture(){
     printf '#!/usr/bin/env bash\n# reads "$HERE/../hooks/lib/b-code.sh"\nprintf "SUITE-RESULT passed=1 failed=0\\n"\n' > "$UW/tests/test-b.sh"
     printf '#!/usr/bin/env bash\n# reads "$ROOT/mods/one/register.ts"\nprintf "SUITE-RESULT passed=1 failed=0\\n"\n' > "$UW/tests/test-c.sh"
     chmod +x "$UW/hooks/test-a.sh" "$UW/tests/test-b.sh" "$UW/tests/test-c.sh"
-    mkdir -p "$UW/payload/hooks"; cp "$DIR/run-all-tests.sh" "$UW/payload/hooks/"; cp -R "$DIR/lib" "$UW/payload/hooks/lib"
+    mkdir -p "$UW/payload/hooks"; cp "$DIR/run-all-tests.sh" "$UW/payload/hooks/"; cp -RL "$DIR/lib" "$UW/payload/hooks/lib"
   fi
   git -C "$UW" add -A; git -C "$UW" commit -qm base
   git -C "$UW" checkout -q -b feat/x

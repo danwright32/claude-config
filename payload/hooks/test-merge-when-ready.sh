@@ -236,7 +236,7 @@ check_eq "#4604 a newer pass listed before the older failure does not stop the u
 # A lib/merge-read.sh older than the helper, without mt_check_verdicts, stops it before anything is
 # read or updated, naming the function, rather than reaching the update with a read that cannot run.
 stale="$WORKDIR/stale-merge-read"; rm -rf "$stale"; mkdir -p "$stale"
-cp -R "$DIR/lib" "$stale/lib"
+cp -RL "$DIR/lib" "$stale/lib"
 python3 - "$stale/lib/merge-read.sh" <<'PY'
 import sys
 p = sys.argv[1]; s = open(p).read()

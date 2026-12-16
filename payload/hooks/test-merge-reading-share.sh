@@ -501,7 +501,7 @@ echo "merge-reading-share: a changed reader, and no record keeper (#4337)"
 # a gate of the copy left, and reads for itself once a library differs by a line.
 COPY="$WORK/hooks-copy"
 mkdir -p "$COPY"
-cp -R "$HOOK_DIR/lib" "$COPY/lib"
+cp -RL "$HOOK_DIR/lib" "$COPY/lib"
 cp "$HOOK_DIR/block-red-merge.sh" "$COPY/block-red-merge.sh"
 copy_gate() {  # $1 = command, $2 = the tool call's id ; the copy's block-red-merge.sh, as gate prints
   local out rc

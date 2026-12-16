@@ -133,7 +133,7 @@ echo "slack drafts gate helper copies: a suite sharing the harness refuses to ru
 # there would say nothing about the harness (the lessons review of this change, 2026-11-25). One
 # check per suite, named by it, so a new suite is covered when it sources the harness.
 bare_ready=1
-mkdir -p "$T/bare/hooks" && cp -R "$HOOKS/lib" "$T/bare/hooks/lib" \
+mkdir -p "$T/bare/hooks" && cp -RL "$HOOKS/lib" "$T/bare/hooks/lib" \
   && rm "$T/bare/hooks/lib/slack-drafts-gate-harness.sh" && [ -f "$T/bare/hooks/lib/suite-deadline.sh" ] || bare_ready=0
 if [ "$bare_ready" -eq 1 ]; then
   check "a hooks folder with every lib file but the harness was made" ok

@@ -154,6 +154,9 @@ def _api_writes_with_link(command, cwd):
 def judge_bash(command, cwd):
     """The kind of post that would carry the link ("comment", "review", "closing comment" or
     "comment or reply"), or None."""
+    # Judged as the shells run it: a pair of braces they expand makes the word gh in a command
+    # that holds it nowhere (`env -u {X,g}h issue comment 5`).
+    command = scan.written_out(command)
     # Only a command naming gh can post; a body file may hold the link the command text does not.
     if not re.search(r"\bgh\b", command):
         return None

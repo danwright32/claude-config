@@ -364,7 +364,7 @@ everyday_steps() {
     lib/merge-when-ready.sh) echo 16600 ;;    # 11044
     lib/issue-spool.sh) echo 1400 ;;          # 924
     lib/suite-deadline.sh) echo 1800 ;;       # 1160
-    lib/push-scope.sh) echo 3400 ;;           # 2244
+    lib/push-scope.sh) echo 5200 ;;           # 3416
     claude-sync) echo 25400 ;;                # 16903
     tools/load-window.sh) echo 2300 ;;        # 1506
     tests/test-claude-sync.sh) echo 61700 ;;  # 41099
@@ -391,7 +391,7 @@ everyday_tool() { # everyday_tool <command> <the check's name> <its ceiling of s
 # command has been judged. Its watchdog stays where the gate's is, so the copy has as long as the
 # gate has to say it ran out.
 slow3863="$T/slow-3863"; slow3863_made=""
-mkdir -p "$slow3863" && cp "$HOOK" "$slow3863/" && cp -R "$DIR/lib" "$slow3863/lib" \
+mkdir -p "$slow3863" && cp "$HOOK" "$slow3863/" && cp -RL "$DIR/lib" "$slow3863/lib" \
   && sed -e 's/^BUDGET_SECONDS = 11$/BUDGET_SECONDS = 0/' -e 's/^HARD_STOP_SECONDS = BUDGET_SECONDS + 2$/HARD_STOP_SECONDS = 13/' \
        "$DIR/slack_drafts_only_gate.py" > "$slow3863/slack_drafts_only_gate.py"
 if [ "$(grep -c -e '^BUDGET_SECONDS = 11$' -e '^HARD_STOP_SECONDS = BUDGET_SECONDS + 2$' "$DIR/slack_drafts_only_gate.py" 2>/dev/null)" = 2 ] \
@@ -459,7 +459,7 @@ fi
 # A refusal that only quotes a run out is not one: the wrapper's own, for a reader that printed the
 # words and then failed. It fails the case as it is.
 crash3863="$T/crash-3863"
-mkdir -p "$crash3863" && cp "$HOOK" "$crash3863/" && cp -R "$DIR/lib" "$crash3863/lib" \
+mkdir -p "$crash3863" && cp "$HOOK" "$crash3863/" && cp -RL "$DIR/lib" "$crash3863/lib" \
   && printf '%s\n' 'import sys' 'print("outoftime")' 'print("BLOCKED: slack-drafts-only-gate.sh ran out of time judging this call: it stopped after 11 seconds")' 'sys.exit(3)' > "$crash3863/slack_drafts_only_gate.py"
 HOOK="$crash3863/slack-drafts-only-gate.sh" run_bash "bash $DIR/lib/issue-spool.sh"
 refused "a copy of the gate whose reader prints a run out and then fails refuses the call (#3863)"

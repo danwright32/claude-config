@@ -878,6 +878,40 @@ got="$(ps_repo_dirs "cd $T && git push" "$S")"; rc=$?
 got="$(ps_repo_dirs "cd $T && git push; cd $RD/no-such-dir && git push" "$S" 2>/dev/null)"; rc=$?
 [ "$rc" -eq 2 ] && [ -z "$got" ] && check "#1062 ps_repo_dirs refuses when any one directory cannot be resolved" ok \
   || check "#1062 ps_repo_dirs refuses when any one directory cannot be resolved" "rc=$rc got [$got]"
+# A command typed with a pair of braces and the command the shells make of it are one push, in
+# the repository the command made names (claude-config#5178): both shells run git -C <O> push.
+want_repo "git -C $O push" "$O" \
+  "#5178 control: a push naming a repository with git -C resolves to it"
+want_repo "git {-C,$O} push" "$O" \
+  "#5178 a push whose git -C a pair of braces makes resolves to the repository the shells push from"
+want_repo "git {-C,$O} push; git -C $O push" "$O" \
+  "#5178 and beside a second push in that repository it is still that one"
+want_repo "cd $T && git {-C,$O} push" "$O" \
+  "#5178 and behind a cd it is the repository the pair names, as for the plain push"
+want_repo "cd $T && git -C $O push" "$O" \
+  "#5178 control: a plain git -C push behind a cd resolves to the repository it names"
+want_repo "git -C $T {-C,$O} push" "$O" \
+  "#5178 and a second git -C a pair makes composes with the first as git composes them"
+spans "git {-C,$O} push; cd $T && git push" \
+  "#5178 two pushes in two repositories are still refused where one holds a pair that makes its git -C"
+spans "cd $T && git push origin fe{at,at}; cd $O && git push" \
+  "#5178 and where one holds a pair among its other words"
+# ps__fold_built takes a typed command out only for the command its own braces make, which stands
+# after it in its reading. A substitution's command stands before it and is another command.
+hits=("$S"$'\x1f''gh pr merge 7 --squash --subject "{a,b} $(gh pr merge 8 --squash)"' "$S"$'\x1f''gh pr merge 8 --squash')
+ps__fold_built
+[ "${#hits[@]}" -eq 2 ] && check "#5178 a later command that a typed one's substitution also runs is not what its braces make" ok \
+  || check "#5178 a later command that a typed one's substitution also runs is not what its braces make" "kept ${#hits[@]} of 2"
+hits=("$S"$'\x1f''gh pr mer{ge,ge} 7 --squash' "$S"$'\x1f''gh pr merge merge 7 --squash')
+ps__fold_built
+[ "${#hits[@]}" -eq 1 ] && [ "${hits[0]#*$'\x1f'}" = 'gh pr merge merge 7 --squash' ] \
+  && check "#5178 control: a typed command and the command its braces make are counted once, as the one made" ok \
+  || check "#5178 control: a typed command and the command its braces make are counted once, as the one made" "kept ${#hits[@]}: [${hits[0]#*$'\x1f'}]"
+hits=("$S"$'\x1f''gh pr mer{ge,ge} 7 --squash' "$T"$'\x1f''gh pr merge merge 7 --squash')
+ps__fold_built
+[ "${#hits[@]}" -eq 2 ] && check "#5178 control: the same two commands in two directories stay two" ok \
+  || check "#5178 control: the same two commands in two directories stay two" "kept ${#hits[@]} of 2"
+unset hits
 
 # With lib/shell-words.py missing, a command that names a directory is REFUSED by name, never judged
 # in the session directory (lessons review of #1017, L490): a reader that cannot run reads no cd,
@@ -941,7 +975,7 @@ else check "#1017 reading an add leaves no shell-words bytecode beside it" ok; f
 # loader's own setting is measured (L322). The copy holds no bytecode before a run, so anything
 # there afterwards was written by it.
 PYC2353="$RD/pyc2353"; mkdir -p "$PYC2353/snippets"
-cp -R "$DIR/lib" "$PYC2353/lib" && find "$PYC2353/lib" -name __pycache__ -type d -prune -exec rm -rf {} +
+cp -RL "$DIR/lib" "$PYC2353/lib" && find "$PYC2353/lib" -name __pycache__ -type d -prune -exec rm -rf {} +
 pyc2353_run() { env -u PYTHONDONTWRITEBYTECODE -u PYTHONPYCACHEPREFIX "$@"; }
 # Only the runner's own bytecode counts: the probe below loads ai-review-placement.py itself.
 pyc2353_left() { find "$PYC2353/lib" -name 'ai-review-run*.pyc' -print | tr '\n' ' '; }
@@ -1576,6 +1610,128 @@ got="$(PATH="$CNT/bin:$PATH" bash -c '. "$1"; ps_is_git_push "git push" && print
 got="$(bash -c '. "$1"; ps_is_git_push "cd $2 && git push" >/dev/null; PS_SHELL_WORDS=/nonexistent/shell-words.py; ps_repo_dir "cd $2 && git push" "$3"' _ "$LIB" "$T" "$S" 2>&1)"; rc=$?
 [ "$rc" -eq 2 ] && check "#1040 a reading is not reused once the reader it came from is gone" ok \
   || check "#1040 a reading is not reused once the reader it came from is gone" "rc=$rc said [$got]"
+# A pair of braces the shells expand makes the subcommand in a command whose text holds none
+# (claude-config#5178). bash and zsh make of each braced command below the plain one beside it,
+# and the question that says yes to the plain one must say yes to the braced one.
+BUILT=(
+  'ps_is_git_push|push|git push push origin x|git pu{sh,sh} origin x'
+  'ps_is_git_push|push|git -cx.y=push push origin x|git {-cx.y=pu,pu}sh origin x'
+  'ps_is_git_commit|commit|git -cx.y=commit commit -m x|git {-cx.y=comm,comm}it -m x'
+  'ps_is_git_add|add|git -cx.y=add add -A|git {-cx.y=a,a}dd -A'
+)
+for row in "${BUILT[@]}"; do
+  IFS='|' read -r pred sub plain braced <<ROW
+$row
+ROW
+  case "$braced" in
+    *"$sub"*) check "#5178 control: [$braced] holds no $sub" "it holds the word, so it does not test a pair that makes it" ;;
+    *) check "#5178 control: [$braced] holds no $sub" ok ;;
+  esac
+  for sh in bash zsh; do
+    command -v "$sh" >/dev/null 2>&1 || continue
+    made="$("$sh" -c "echo $braced")"
+    [ "$made" = "$plain" ] && check "#5178 control: $sh makes [$plain] of [$braced]" ok \
+      || check "#5178 control: $sh makes [$plain] of [$braced]" "it makes [$made]"
+  done
+  if counted "$pred" "$plain"; then check "#5178 control: $pred sees the plain $plain" ok; else check "#5178 control: $pred sees the plain $plain" "not seen"; fi
+  if counted "$pred" "$braced"; then check "#5178 $pred sees the $sub a pair of braces makes: $braced" ok
+  else check "#5178 $pred sees the $sub a pair of braces makes: $braced" "not seen"; fi
+  n="$(starts)"
+  [ "$n" -eq 1 ] && check "#5178 and reads it in one start: $braced" ok || check "#5178 and reads it in one start: $braced" "$n starts"
+done
+if counted ps_is_git_push 'ls a/{b,c} && git pu{sh,sh} origin x'; then check "#5178 ps_is_git_push sees the push a pair makes behind another command" ok
+else check "#5178 ps_is_git_push sees the push a pair makes behind another command" "not seen"; fi
+for row in "ps_is_git_push|ls src/{a,b}" "ps_is_git_commit|ls src/{a,b}" "ps_is_git_add|ls src/{a,b}" \
+           "ps_is_git_push|git {status,-s}" "ps_is_git_push|git pu{ll,ll} origin main" "ps_is_git_push|echo git pu{sh,sh} origin x" \
+           "ps_is_git_push|git commit -m '{pu,pu}sh'" "ps_is_git_commit|git log --grep={comm,comm}it" \
+           "ps_is_git_add|git commit -m x src/{a,a}dd.txt"; do
+  pred="${row%%|*}"; c="${row#*|}"
+  if counted "$pred" "$c"; then check "#5178 control: $pred says no to braces that make none: $c" "it said yes"
+  else check "#5178 control: $pred says no to braces that make none: $c" ok; fi
+done
+# A brace that is no pair the reader writes out starts nothing, as a command with no brace does.
+for c in "ls -la" "awk '{print \$1, \$2}' notes.txt" "git stash show stash@{0}" "echo {1..3}"; do
+  counted ps_is_git_push "$c"
+  n="$(starts)"
+  [ "$n" -eq 0 ] && check "#5178 control: no reader starts for a command with no pair and no push: $c" ok \
+    || check "#5178 control: no reader starts for a command with no pair and no push: $c" "$n starts"
+done
+# With no reader nothing writes a pair out, so the pair is no push and the plain one still is.
+got="$(PS_SHELL_WORDS=/nonexistent/shell-words.py; ps_is_git_push 'git pu{sh,sh} origin x' && printf y || printf n; ps_is_git_push 'git push origin x' && printf y || printf n)"
+[ "$got" = "ny" ] && check "#5178 with no reader a pair makes no push and a plain push is still one" ok \
+  || check "#5178 with no reader a pair makes no push and a plain push is still one" "answered [$got]"
+# The other questions that look for a word in a command's text before they read it, each asked of
+# a command in which a pair of braces makes that word and of the plain command the shells make of
+# it: the two answers must be the same one, and the plain one's must be a yes, so the row cannot
+# pass on two noes. Each row is the question, the word, what stands in front, the plain command,
+# the braced one, what stands behind, and the question's second argument. Only the braced command
+# alone is handed to a shell, behind echo, and never one that holds a separator: a row's whole
+# line is text for the question and is run by nothing.
+answer() {  # answer <question> <command> [<argument>]: its exit code and what it printed, in a fresh shell
+  local out rc
+  if [ -n "${3:-}" ]; then out="$(bash -c '. "$1"; shift; "$@"' _ "$LIB" "$1" "$2" "$3" 2>&1)"; rc=$?
+  else out="$(bash -c '. "$1"; shift; "$@"' _ "$LIB" "$1" "$2" 2>&1)"; rc=$?; fi
+  printf '%s [%s]' "$rc" "$out"
+}
+TWINS=(
+  'ps_commit_in_chain|commit||git -cx.y=commit commit -m x|git {-cx.y=comm,comm}it -m x| && git push|'
+  'ps_commit_in_chain|merge||git -cx.y=merge merge --continue|git {-cx.y=mer,mer}ge --continue||'
+  'ps_add_takes_all|add||git add add -A|git a{dd,dd} -A||'
+  'ps_add_takes_all|add||git -cx.y=add add -A|git {-cx.y=a,a}dd -A||'
+  'ps_add_scope|add||git -cx.y=add add -A|git {-cx.y=a,a}dd -A| && git commit -m x|'
+  'ps_add_scope| -a||git commit -a -m x|git commit -{a,m} x||'
+  'ps_add_scope|commit||git -cx.y=commit commit a.txt -m x|git {-cx.y=comm,comm}it a.txt -m x||'
+  'ps_is_gh_pr_create|pr||gh --repo=o/xr pr create|gh {--repo=o/x,p}r create||'
+  'ps_unread_commit_route|push|git rebase main && |git -cx.y=push push|git {-cx.y=pu,pu}sh||'
+  'ps_unread_commit_route|rebase||git -cx.y=rebase rebase main|git {-cx.y=reba,reba}se main| && git push|'
+  'ps_unread_move_or_stage|push|git checkout other && |git -cx.y=push push|git {-cx.y=pu,pu}sh||'
+  'ps_unread_move_or_stage|checkout||git -cx.y=checkout checkout other|git {-cx.y=check,check}out other| && git push|'
+  'ps_unread_write|push|cp a b && git add b && git commit -m x && |git -cx.y=push push|git {-cx.y=pu,pu}sh||'
+  'ps_unread_write|commit|cp a b && git add b && |git -cx.y=commit commit -m x|git {-cx.y=comm,comm}it -m x| && git push|'
+  "ps_unread_push_source|push||git -cx.y=push push origin no-such-5178|git {-cx.y=pu,pu}sh origin no-such-5178||$CNT/repo"
+)
+# A push's source is judged only in a repository that holds a commit.
+git init -q "$CNT/repo" 2>/dev/null
+git -C "$CNT/repo" -c user.email=t@example.com -c user.name=t -c commit.gpgsign=false commit -q --allow-empty -m one >/dev/null 2>&1
+for row in "${TWINS[@]}"; do
+  IFS='|' read -r pred word lead plain braced tail arg <<ROW
+$row
+ROW
+  case "$braced" in
+    *[\;\&\|\<\>\$\`\(\)]*) check "#5178 control: [$braced] is one command with nothing a shell runs beside it" "it holds a separator or a substitution"; continue ;;
+  esac
+  case "$lead$braced$tail" in
+    *"$word"*) check "#5178 control: [$lead$braced$tail] holds no [$word]" "it holds the word, so it does not test a pair that makes it" ;;
+    *) check "#5178 control: [$lead$braced$tail] holds no [$word]" ok ;;
+  esac
+  for sh in bash zsh; do
+    command -v "$sh" >/dev/null 2>&1 || continue
+    made="$("$sh" -c "echo $braced")"
+    [ "$made" = "$plain" ] && check "#5178 control: $sh makes [$plain] of [$braced]" ok \
+      || check "#5178 control: $sh makes [$plain] of [$braced]" "it makes [$made]"
+  done
+  want="$(answer "$pred" "$lead$plain$tail" "$arg")"
+  case "$want" in
+    "0 [INDEX]"|[!0]*) check "#5178 control: $pred answers yes for the plain $lead$plain$tail" "it answered $want" ;;
+    *) check "#5178 control: $pred answers yes for the plain $lead$plain$tail" ok ;;
+  esac
+  got="$(answer "$pred" "$lead$braced$tail" "$arg")"
+  [ "$got" = "$want" ] && check "#5178 $pred answers for the $word a pair of braces makes as for the plain one: $lead$braced$tail" ok \
+    || check "#5178 $pred answers for the $word a pair of braces makes as for the plain one: $lead$braced$tail" "it answered $got, and $want for the plain one"
+done
+# Braces that make none of it change no answer: each question says of them what it says of the
+# same command with the braces written out by hand.
+for row in 'ls src/{a,b}|ls src/a src/b' 'echo git a{dd,dd} -A|echo git add add -A' \
+           'echo git {-cx.y=pu,pu}sh && git status|echo git -cx.y=push push && git status' \
+           "git commit -m '{a,a}dd -A' && git push|git commit -m 'add -A' && git push" \
+           'git log --grep={comm,comm}it|git log --grep=commit --grep=commit'; do
+  braced="${row%%|*}"; plain="${row#*|}"
+  for pred in ps_commit_in_chain ps_add_takes_all ps_add_scope ps_is_gh_pr_create ps_unread_commit_route ps_unread_move_or_stage ps_unread_write ps_add_scope_unreadable; do
+    want="$(answer "$pred" "$plain")"; got="$(answer "$pred" "$braced")"
+    [ "$got" = "$want" ] && check "#5178 control: $pred answers for braces that make none of it as for the plain one: $braced" ok \
+      || check "#5178 control: $pred answers for braces that make none of it as for the plain one: $braced" "it answered $got, and $want for [$plain]"
+  done
+done
 rm -rf "$CNT"
 
 rm -rf "$RD" "$MB"
@@ -1658,6 +1814,13 @@ else check "with python3 present the add is read" ok; fi
 if nopy_lib ps_add_scope_unreadable "git push" >/dev/null 2>&1; then
   check "a command with no add is not blamed on the missing reader" "it was reported anyway"
 else check "a command with no add is not blamed on the missing reader" ok; fi
+# Nor is a command whose braces nothing here can write out: with no reader a pair makes no add, as
+# it makes no push, so a path in braces is not refused as an add nothing could read (#5178).
+for c in 'ls src/{a,b}' 'cp notes/{a,b}.txt out/'; do
+  if nopy_lib ps_add_scope_unreadable "$c" >/dev/null 2>&1; then
+    check "#5178 control: braces that make no add are not blamed on the missing reader: $c" "it was reported"
+  else check "#5178 control: braces that make no add are not blamed on the missing reader: $c" ok; fi
+done
 
 rm -rf "$NOPY_ROOT"
 

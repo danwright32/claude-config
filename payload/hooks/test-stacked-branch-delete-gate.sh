@@ -286,6 +286,11 @@ judge "git push -d origin feat/x"
 check_eq "#1723 git push -d is read" "2" "$rc"
 judge "git push origin :feat/x"
 check_eq "#1723 git push origin :branch is read" "2" "$rc"
+# The word that makes a push a delete, made by a pair of braces: both shells run --delete twice.
+judge "git push origin --del{ete,ete} feat/x"
+check_eq "#5178 a --delete a pair of braces makes is refused as the plain one is" "2" "$rc"
+judge "git push origin -{d,d} feat/x"
+check_eq "#5178 a -d a pair of braces makes is refused" "2" "$rc"
 judge "git -C $REPO push origin --delete refs/heads/feat/x" "/tmp"
 check_eq "#1723 git -C names the checkout, and refs/heads/ is read as the branch" "2" "$rc"
 fresh
@@ -336,6 +341,8 @@ check "#1723 and the helper that merges, moves and then deletes" "merge-when-rea
 judge "gh pr merge 7 -sd -R acme/widget"
 check_eq "#1723 -sd and -R are read" "2" "$rc"
 check "#1723 and the pull request is read in the repository named" "pr view 7 --repo acme/widget" "$calls"
+judge "gh pr merge 7 --squash -{d,s}"
+check_eq "#5178 a -d a pair of braces makes on a merge is refused" "2" "$rc"
 fresh
 echo '{"number":7,"headRefName":"feat/x","baseRefName":"main","isCrossRepository":false}' > "$ST/view"
 echo '[]' > "$ST/stacked"
@@ -365,6 +372,8 @@ for c in \
   "git push mirror --delete feat/x" \
   "git branch -d feat/x" \
   "gh pr merge 7 --squash" \
+  "git push origin feat/{x,y}" \
+  "ls src/{a,b}" \
   "SKIP_STACKED_CHECK=1 gh api -X DELETE repos/acme/widget/git/refs/heads/feat/x"; do
   judge "$c"
   check_eq "#1723 control: allowed in silence: $c" "0|" "$rc|$out"
@@ -428,6 +437,39 @@ check_eq "#1723 a push whose first word git reads as the remote, and which names
 judge "git -C $WORKDIR/missing push origin --delete feat/x" "/tmp"
 check_eq "#1723 a push from a checkout that is not there is refused" "2" "$rc"
 check_eq "#1723 and none of them asked GitHub anything" "" "$calls"
+# A payload read only for the pair of braces it holds names a delete in no command but one the
+# pair makes, so a push that deletes nothing is not asked where its remote is, as the plain push
+# the shells make of it is not (claude-config#5178).
+fresh
+echo '[]' > "$ST/stacked"
+judge "git push nosuch feat/x feat/y"
+plain5178="$rc|$out"
+check_eq "#5178 control: a plain push that deletes nothing passes to a remote the checkout does not have" "0|" "$plain5178"
+judge "git push nosuch feat/{x,y}"
+check_eq "#5178 a push holding a pair of braces that deletes nothing passes there as the plain one does" "$plain5178" "$rc|$out"
+judge 'cd "$W" && git push origin feat/{x,y}'
+check_eq "#5178 and behind a cd to a folder nobody can read" "0|" "$rc|$out"
+judge "git -C $WORKDIR/missing push origin feat/{x,y}" "/tmp"
+check_eq "#5178 and from a checkout that is not there" "0|" "$rc|$out"
+judge "git push nosuch --del{ete,ete} feat/x"
+check_eq "#5178 a delete a pair of braces makes is still refused to a remote the checkout does not have" "2" "$rc"
+judge "git push nosuch {:feat/x,feat/y}"
+check_eq "#5178 and so is a bare :branch a pair of braces makes" "2" "$rc"
+check_eq "#5178 and none of them asked GitHub anything" "" "$calls"
+# The same calls where lib/brace-pair.sh is gone, and where it was cut short above its code and
+# so defines nothing: the load line's stand in answers, and the gate decides as it does with the
+# library. A copy that could not be made is removed, so its rows fail.
+. "$DIR/lib/hooks-without.sh"
+KEPT_HOOK="$HOOK"
+for bp_how in gone cut; do
+  hooks_without "$WORKDIR/bp-$bp_how" brace-pair.sh "$bp_how" || rm -rf "$WORKDIR/bp-$bp_how"
+  HOOK="$WORKDIR/bp-$bp_how/stacked-branch-delete-gate.sh"
+  judge "git push nosuch --del{ete,ete} feat/x"
+  check_eq "#5178 a delete a pair of braces makes is refused, with lib/brace-pair.sh $bp_how" "2" "$rc"
+  judge "git push nosuch feat/{x,y}"
+  check_eq "#5178 control: a push holding a pair of braces that deletes nothing passes, with lib/brace-pair.sh $bp_how" "0|" "$rc|$out"
+done
+HOOK="$KEPT_HOOK"
 # Controls: a remote that is plainly not GitHub (another host, a local path) still passes unasked.
 BARE="$WORKDIR/elsewhere.git"
 git init -q --bare "$BARE"

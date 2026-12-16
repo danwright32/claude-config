@@ -414,6 +414,18 @@ W="$(mk_repo)"; seed_source_only "$W"
 run_hook "$W" "git push"
 want_code 2 "canary: source with no test must BLOCK"
 
+# A pair of braces makes the word push in a command whose text holds none (claude-config#5178).
+# bash and zsh run the braced command as the plain one beside it, and both must block.
+W="$(mk_repo)"; seed_source_only "$W"
+run_hook "$W" "git -cx.y=push push"
+want_code 2 "#5178 control: the plain push a pair of braces makes must BLOCK"
+W="$(mk_repo)"; seed_source_only "$W"
+run_hook "$W" "git {-cx.y=pu,pu}sh"
+want_code 2 "#5178 a push whose subcommand a pair of braces makes must BLOCK as the plain one does"
+W="$(mk_repo)"; seed_source_only "$W"
+run_hook "$W" "ls src/{a,b}"
+want_code 0 "#5178 control: a command whose braces make no push stays out of the way"
+
 # --- The repo comes from the COMMAND when the session sits elsewhere ------
 # The payload's cwd is the SESSION's directory, not the project's. A session
 # rooted somewhere else reaches a project as `cd <repo> && git push` or
@@ -927,7 +939,7 @@ else fail=$((fail+1)); echo "FAIL: #2021 a setting of 500 was not held to 110: 9
 # the hook and its libraries with that one file taken away, so the real tree is never touched.
 NWN="$TMPROOT/no-whole-number"; mkdir -p "$NWN"
 cp "$HOOK" "$NWN/require-tests-before-push.sh"
-cp -R "$DIR/lib" "$NWN/lib"
+cp -RL "$DIR/lib" "$NWN/lib"
 rm -f "$NWN/lib/whole-number.sh"
 REAL_HOOK="$HOOK"; HOOK="$NWN/require-tests-before-push.sh"
 if [ ! -e "$NWN/lib/whole-number.sh" ] && [ -f "$NWN/lib/push-changes.sh" ]; then pass=$((pass+1))
@@ -1931,7 +1943,7 @@ note_shown "(control) the same push with git whole"
 # The gate beside a library older than itself, which has no note: the push is judged as before, and
 # the gate says the note was not there instead of judging in silence.
 OLD_LIB_HOOKS="$TMPROOT/old-lib-hooks"; mkdir -p "$OLD_LIB_HOOKS"
-cp "$HOOK" "$OLD_LIB_HOOKS/"; cp -R "$DIR/lib" "$OLD_LIB_HOOKS/lib"
+cp "$HOOK" "$OLD_LIB_HOOKS/"; cp -RL "$DIR/lib" "$OLD_LIB_HOOKS/lib"
 printf '\nunset -f pc_subjects_note_set pc_subjects_note pc_paths pc_paths_failure\nunset PC_MESSAGES_NOTE PC_NOTE_TESTS PC_NOTE_SIMPLIFY PC_PATHS_MAX\n' >> "$OLD_LIB_HOOKS/lib/push-changes.sh"
 HOOK_NOW="$HOOK"; HOOK="$OLD_LIB_HOOKS/${HOOK##*/}"
 held_rules "NOTHING_MATCHES=none"

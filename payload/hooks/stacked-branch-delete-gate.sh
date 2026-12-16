@@ -73,14 +73,31 @@ payload="$(cat)"
 # across a backslash and line break is in the payload in two pieces, so a payload that holds that
 # pair, by any way JSON spells it, is not answered here (claude-config#3739).
 fast_re='(^|[[:space:]"'"'"'])(-[A-Za-z]*d|\+?:[A-Za-z0-9_./-]+)([[:space:]"'"'"'\\]|$)'
+# A pair of braces the shells expand makes each of those words in a payload that holds none of
+# them (`git push origin --del{ete,ete} x`, `gh pr merge 7 -{d,s}`, claude-config#5178), so a
+# payload holding one is read. Which payload holds one is lib/brace-pair.sh's to say, loaded from
+# this file's own folder.
+case "${BASH_SOURCE[0]}" in */*) BP_DIR="${BASH_SOURCE[0]%/*}" ;; *) BP_DIR=. ;; esac
+# shellcheck source=lib/brace-pair.sh
+{ . "$BP_DIR/lib/brace-pair.sh" 2>/dev/null && declare -F bp_holds_pair >/dev/null; } || bp_holds_pair() { case "$1" in *'{'[!\"]*) ;; *) return 1 ;; esac; }
 # The method is matched in any case (gh api -X delete deletes just the same), and so is --delete.
+# pair_only: the payload names no delete and is read for its pair alone.
+pair_only=""
 shopt -s nocasematch
 case "$payload" in
   *delete*|*graphql*) ;;
   *'\\\n'*|*'\\\u000'[aA]*|*'\u005'[cC]*) ;;
-  *) payload_match "$payload" "$fast_re" || exit 0 ;;
+  *) if ! payload_match "$payload" "$fast_re"; then bp_holds_pair "$payload" || exit 0; pair_only=1; fi ;;
 esac
 shopt -u nocasematch
+# names_delete <a command's text>: the test above for a delete's words, asked of one command.
+names_delete() {
+  local r=1
+  shopt -s nocasematch
+  case "$1" in *delete*|*graphql*) r=0 ;; *) payload_match "$1" "$fast_re" && r=0 ;; esac
+  shopt -u nocasematch
+  return $r
+}
 
 # The crude reading used only when the real one cannot run: does the payload LOOK like a delete?
 # The system grep stops matching at a byte that is not UTF-8 under a UTF-8 locale, as =~ does, so it
@@ -685,7 +702,12 @@ judge_target() {   # $1 = a target
 i="${PS__M_FIRST[$PS__HIT]}"; end=$((i + PS__M_COUNT[PS__HIT]))
 while [ "$i" -lt "$end" ]; do
   targets=()
-  if ps_runs_at gh "$i" api; then
+  # A payload read for its pair alone names a delete in no command but one the pair makes, so a
+  # command naming none is not judged, as the first test answers for it typed plain. Judged, a
+  # push that deletes nothing would be refused wherever its remote cannot be told.
+  if [ -n "$pair_only" ] && ! names_delete "${PS__R_TEXT[$i]}"; then
+    :
+  elif ps_runs_at gh "$i" api; then
     record_context "$i"; api_target
   elif ps_runs_at git "$i" push; then
     record_context "$i"; push_target

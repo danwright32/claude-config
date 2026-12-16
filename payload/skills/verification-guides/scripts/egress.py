@@ -119,7 +119,24 @@ How, and why this way (measured on macOS 26 without a password, 2026-10-23; see 
     made while this run measured and never reported makes this run `unmeasured`, and so does a
     line of the ledger that cannot be written or read. A report still outstanding there is waited
     for no longer than SETTLE_S after it was asked for.
-  What this does not catch, stated: a window whose withheld reports all fall on connections by
+  * The kernel's own connection log is read too, by the same stream (claude-config#5236; the notes
+    above KERNEL_SAYS hold what was measured). It has a line for every TCP connect and every UDP
+    connect a process makes off this machine, whoever signed the program, and the monitor ties a
+    line to the run by its pid (class Kernel). A connection in it by serve or the drive helper
+    is judged like a report, in every run: an address outside the allowed hosts, or one never
+    read, is `not-clean`. Only a line whose address a report for its process and port also
+    named is left to that report, and no number of reports covers a line. And a run whose ONLY
+    gap is reports this Mac never wrote reads `clean` where that log was whole for the run:
+    every test connection in it, no line skipped by the kernel, every line read and tied to the
+    run or ruled out. Where it was not whole the run is `unmeasured` as before, saying why the
+    log could not stand in.
+    A beat program that failed, a drive call left open, a ledger or a reader that failed are
+    never made up for by it. What that log cannot show: anything that is not a TCP connect or a
+    UDP connect, a UDP datagram sent with no connect (sendto) above all. One of those whose
+    sandbox report was withheld is seen by nobody, and the run can read `clean` beside it.
+  What the sandbox's reports alone do not catch, stated (the kernel's log shows a TCP connection
+  or a connected UDP socket among these wherever its line was read and tied to the run, and
+  nothing else among them): a window whose withheld reports all fall on connections by
   serve or the drive helper and none on any test connection, which needs them to arrive between
   two test connections (a second apart, or closer beside serve's start and a drive call). A report
   withheld from a program that is no verification run's, or from a run whose monitor predates the
@@ -142,6 +159,10 @@ VERIFICATION_EGRESS_LEDGER (default ~/.claude-verification/egress-ledger), the l
 test whose monitor makes no real connection sets it, so that no real run reads its lines.
 """
 
+import collections
+import ctypes
+import ctypes.util
+import datetime
 import ipaddress
 import json
 import os
@@ -183,15 +204,80 @@ UNREPORTED_KEPT = 20  # how many unreported test connections a receipt lists; it
 # input closes, so a supervisor that is killed leaves no beat program behind.
 BEAT_LOOP = 'while read -r n; do { :; } 3<>"/dev/udp/198.51.100.1/$n"; echo "$n $?"; done'
 BEAT_FINISH_S = 2 * BEAT_RUN_MAX_S + 1 + 2 * SETTLE_S + BEAT_STOP_S  # SETTLE_S twice: its own reports, then the ledger's
+ATTACH_PORT = 9  # the port of a drive call's test connection, the attach canary's connect
+# The attach canary by a program that says its pid first. bash runs both words itself, so the pid is the
+# one that connects. The kernel's connection log knows a connection by its pid alone, and a
+# program this short has often ended before anything could look it up.
+ATTACH_SAYING_PID = "echo $$; " + ATTACH
+PID_SAID = "-pid"  # what the key of the ledger line carrying such a pid adds to the connection's own key
+# The report stream runs under this watcher (claude-config#5237). `log stream` never ends by
+# itself, and nothing tells it that its supervisor is gone: at most a write into a pipe nobody
+# reads ends it, whenever it next has a line to write, and that is not relied on. Left alone it
+# could run until something signals it. The watcher leads the stream's group and
+# holds the stream as its child, uncollected until it has ended, so the stream's pid is the
+# watcher's to signal. Its input is a pipe whose write end the supervisor alone holds: when the
+# supervisor is gone, however it went, the pipe ends and the watcher ends the stream, SIGTERM and
+# then SIGKILL after argv[1] seconds. A signal to the group reaches both: the watcher only waits for
+# the stream and then ends the way the stream did, so the exit the monitor reads is the stream's.
+# One thread and one kqueue, so nothing collects the stream between a check and a signal.
+STREAM_WATCHER = r'''
+import os, select, signal, subprocess, sys, time
+stop_s = float(sys.argv[1])
+signal.signal(signal.SIGTERM, lambda *a: None)  # a handler, not SIG_IGN: the stream is born with the default
+try:
+    # Kept for the watcher's life: a Popen that is dropped can be cleaned up by collecting the
+    # stream, and the wait below would then find nothing to collect.
+    stream = subprocess.Popen(sys.argv[2:], stdin=subprocess.DEVNULL)
+    pid = stream.pid
+except OSError as e:
+    print("the report stream %s could not start: %s" % (sys.argv[2], e), flush=True)
+    os._exit(127)
+quiet = os.open(os.devnull, os.O_WRONLY)
+os.dup2(quiet, 1)  # the stream alone holds the monitor's pipe now, so it ends when the stream does
+os.dup2(quiet, 2)
+kq = select.kqueue()
+# The kernel's word that the stream exited wakes the loop at once, and the loop also looks for
+# itself this often: a watch registered while the stream is exiting can be accepted and never
+# fire, which streams that exit at once were measured to hit, and one can be refused outright.
+poll = 0.5
+try:
+    kq.control([select.kevent(pid, select.KQ_FILTER_PROC, select.KQ_EV_ADD, select.KQ_NOTE_EXIT)], 0)
+except OSError:
+    pass  # refused, or "no such process" for a stream already exiting: the poll finds its exit
+kq.control([select.kevent(0, select.KQ_FILTER_READ, select.KQ_EV_ADD)], 0)
+kill_at = None  # when the stream gets SIGKILL: none until the supervisor is gone
+while True:
+    got, status = os.waitpid(pid, os.WNOHANG)
+    if got:
+        break
+    if kill_at is not None and time.monotonic() >= kill_at:
+        os.kill(pid, signal.SIGKILL)  # still uncollected, so the pid is the stream's
+        kill_at = None
+    waits = [w for w in (poll, None if kill_at is None else max(0, kill_at - time.monotonic())) if w is not None]
+    for ev in kq.control(None, 4, min(waits) if waits else None):
+        if ev.filter == select.KQ_FILTER_READ and not os.read(0, 512):  # the pipe ended: the supervisor is gone
+            kq.control([select.kevent(0, select.KQ_FILTER_READ, select.KQ_EV_DELETE)], 0)
+            os.kill(pid, signal.SIGTERM)
+            kill_at = time.monotonic() + stop_s
+code = os.waitstatus_to_exitcode(status)
+if code < 0:
+    try:
+        signal.signal(-code, signal.SIG_DFL)
+    except (OSError, ValueError):
+        pass
+    os.kill(os.getpid(), -code)
+os._exit(code if code >= 0 else 128 - code)
+'''
 
 
 def finish_budget_s(egress_s):
     """The longest Monitor.finish can take: the heartbeat's last test connection and one more, canaries
     until egress_s, the last round started just before it and each of its processes running its whole
-    limit, the wait for reports still outstanding (its own, then the ledger's), then stopping the beat
-    program and the stream and joining its reader (which may be in the middle of one lsof). Whoever
-    waits for a supervisor's stop adds this (the #1571 review)."""
-    return egress_s + len(CANARY_PARTS) * CANARY_RUN_MAX_S + 3 * STREAM_STOP_S + BEAT_FINISH_S
+    limit, the wait for reports still outstanding (its own, then the ledger's), the wait for the last
+    test connection's line in the kernel's connection log and the kernel's settings read again, then
+    stopping the beat program and the stream and joining its reader (which may be in the middle of
+    one lsof). Whoever waits for a supervisor's stop adds this (the #1571 review)."""
+    return egress_s + len(CANARY_PARTS) * CANARY_RUN_MAX_S + 3 * STREAM_STOP_S + BEAT_FINISH_S + KERNEL_FINISH_S
 # The one refusal (claude-config#3319). The helper browser is known by the file name of its
 # executable, which is all a sandbox profile can know a process by here, and the port is the one its
 # reachability probe uses.
@@ -350,15 +436,19 @@ def ledger_files(folder):
     return [(rid, os.path.join(folder, rid + ".jsonl")) for rid in ids if v.RECEIPT_ID_RE.match(rid)]
 
 
-def ledger_write(path, key, event, why=None, now=time.time):
+def ledger_write(path, key, event, why=None, now=time.time, pid=None):
     """Append one line: test connection `key` was `fired`, `seen` (its report arrived), `unmade` (its
     program never ran, so nothing connected) or `failed` (its program ran and did not succeed, so
     it may have connected), the last two with `why`. One write of one short line, so two
-    processes' lines never mix."""
+    processes' lines never mix. A line with `pid` says which process made a drive call's test
+    connection (see drive_beat), under a key of its own that ledger_read counts as no connection."""
     os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
     try:
-        os.write(fd, (json.dumps({"k": key, "e": event, "t": now(), "why": why}) + "\n").encode("ascii", "strict"))
+        line = {"k": key, "e": event, "t": now(), "why": why}
+        if pid is not None:
+            line["pid"] = pid
+        os.write(fd, (json.dumps(line) + "\n").encode("ascii", "strict"))
     finally:
         os.close(fd)
 
@@ -400,20 +490,30 @@ def drive_beat(rdir, receipt_id, ledger, sandbox, call, side, run=subprocess.run
         return "%s could not be written: %s" % (ledger, e)
     # Only a program that never ran is `unmade`. One that ran and exited badly, or was cut off, may
     # have connected, and every other run on the Mac must count it unless its report arrives.
-    why, ended, program = None, "failed", beat_program_path(rdir)
+    why, ended, program, said = None, "failed", beat_program_path(rdir), []
     try:
         if not os.access(program, os.X_OK):
             raise FileNotFoundError("the run's beat program %s is not there to run" % program)
         with open(profile, "w", errors="replace") as f:
             f.write(profile_text("vg-egress-%s-%s" % (receipt_id, key)))
-        r = run([sandbox, "-f", profile, program, "-c", ATTACH], capture_output=True, text=True,
+        r = run([sandbox, "-f", profile, program, "-c", ATTACH_SAYING_PID], capture_output=True, text=True,
                 timeout=BEAT_RUN_MAX_S, errors="replace")
         if r.returncode != 0:
             why = "exit %d: %s" % (r.returncode, (r.stderr or r.stdout).strip()[-300:])
+        said = (r.stdout or "").split()
     except OSError as e:
         why, ended = "%s: %s" % (type(e).__name__, e), "unmade"
     except subprocess.TimeoutExpired as e:
         why = "%s: %s" % (type(e).__name__, e)
+    if said and said[0].isdigit():
+        # Which process made it, for the reader of the kernel's connection log, under a key of its
+        # own that counts as no test connection. Without this line that reader cannot tell this
+        # connection from one the drive helper made, and it then stands in for nothing: it says so
+        # itself, so a line that could not be written here changes no verdict for the worse.
+        try:
+            ledger_write(ledger, key + PID_SAID, "pid", pid=int(said[0]))
+        except OSError:
+            pass
     try:
         os.unlink(profile)
     except OSError:
@@ -426,13 +526,15 @@ def drive_beat(rdir, receipt_id, ledger, sandbox, call, side, run=subprocess.run
     return why
 
 
-def _remotes(lsof_output, port):
-    """The remote end of every connection on `port` in `lsof -F n` output, as (the host as lsof wrote
-    it, its address or None when the host is not written as an address)."""
+def _sockets(lsof_output, port):
+    """Every connection to `port` in `lsof -F n` output, as (its local port, or None when lsof wrote
+    none; the remote host as lsof wrote it; its address, or None when the host is not written as
+    an address)."""
     for line in lsof_output.splitlines():
         if not line.startswith("n") or "->" not in line:
             continue
-        remote = line.split("->", 1)[1].strip()
+        near, remote = line[1:].split("->", 1)
+        remote = remote.strip()
         if remote.startswith("["):
             host, _, rport = remote[1:].partition("]:")
         else:
@@ -440,10 +542,19 @@ def _remotes(lsof_output, port):
         if rport != str(port):
             continue
         host = host.split("%", 1)[0]
+        local = near.rpartition(":")[2]
+        local = int(local) if local.isdigit() else None
         try:
-            yield host, ipaddress.ip_address(host)
+            yield local, host, ipaddress.ip_address(host)
         except ValueError:
-            yield host, None
+            yield local, host, None
+
+
+def _remotes(lsof_output, port):
+    """The remote end of every connection on `port` in `lsof -F n` output, as (the host as lsof wrote
+    it, its address or None when the host is not written as an address)."""
+    for _local, host, ip in _sockets(lsof_output, port):
+        yield host, ip
 
 
 def remote_addresses(lsof_output, port):
@@ -477,6 +588,813 @@ def resolve(hosts):
         except OSError as e:
             unresolved.append("%s (%s)" % (host, e))
     return by_ip, unresolved
+
+
+# -- the kernel's own connection log (claude-config#5236) ------------------------------------------
+#
+# The second reader. macOS's kernel writes a line of its own for every TCP connect and every UDP
+# connect a process makes off this machine, whoever signed the program, and counts the lines it
+# skips. The monitor's one `log stream` carries those lines beside the sandbox reports, and what
+# they show stands in for sandbox reports this Mac never wrote. Everything below is what macOS
+# 27.2 does; the line shapes are pinned by KernelLines in test_egress.py.
+#
+#   * A line names the process, its pid, both ports, the interface and a running count of the
+#     lines the kernel has skipped, and no address (net.inet.ip.log.privacy). A second line when
+#     the connection closes carries the bytes and packets it sent.
+#   * What is NOT in the log: a connection to a loopback address; a UDP datagram sent with no
+#     connect (sendto), which only a sandbox report records; a connect the sandbox refused; a TCP
+#     connect the kernel turned down for want of a route. A UDP connect it turned down is there,
+#     with an error and no port, and is counted as no connection.
+#   * A TCP connection to one of this Mac's own addresses is there on the interface lo0, and a
+#     UDP connect to one is there like any other, where the sandbox reports neither. So lo0 is
+#     left out, and a line is named by the one socket that has its local port, whose remote end
+#     this Mac's own address (own_address) excuses.
+#   * The kernel writes at most 1,000 lines a minute for each protocol, for the whole Mac, and
+#     counts the rest in every line and in net.inet.<protocol>.log.rate_exceeded_total.
+#   * IPv6 was measured to addresses on the local network only: this Mac had no route for IPv6
+#     beyond it. So a Mac that has one is a case never measured, and the log stands in for nothing
+#     there (ipv6_routed).
+#   * `log stream` shows these lines to a predicate on the message and none to one on the
+#     subsystem, so the stream asks by how a message begins.
+KERNEL_SAYS = ("udp connect:", "tcp connect outgoing:", "udp_connection_summary ", "tcp_connection_summary (")
+_KERNEL_ENDS = (r"\[<IPv([46])-redacted>:(\d+)<-><IPv[46]-redacted>:(\d+)\] interface: (\S*) \(skipped: (\d+)\)\n"
+                r"so_gencnt: (\d+) ")
+KERNEL_CONNECT = re.compile(r"^(udp|tcp) connect(?: outgoing)?: " + _KERNEL_ENDS +
+                            r"(?:so_state|t_state): \S+ process: ([^\n]*):(\d+) (?:SYN in/out: \d+/\d+ )?"
+                            r"bytes in/out: \d+/\d+ pkts in/out: \d+/\d+ (?:[^\n]*? )?error: (-?\d+) so_error: -?\d+ ")
+KERNEL_SUMMARY = re.compile(r"^(udp|tcp)_connection_summary (?:\([^)\n]*\))?" + _KERNEL_ENDS +
+                            r"[^\n]*? process: ([^\n]*):(\d+) Duration: [^\n]*? bytes in/out: \d+/(\d+)"
+                            r" pkts in/out: \d+/(\d+) ")
+KERNEL_KEPT = 2000  # how many lines that may be the run's a reader keeps to judge; past it, it stands in for nothing
+KERNEL_PROBE_PORT = 19000  # the reader's own connections go to the ports after this one
+KERNEL_PROBE_PORTS = 900
+PROCESS_POLL_S = 0.02  # how often the process table is looked at for processes that have started or gone
+PROCESSES_KEPT = 400000  # how many processes a reader keeps a record of
+TIE_LATE_S = 5.0  # how long after its connect a process may first have been seen in the process table
+TIE_EARLY_S = 0.05  # how far the clock that timed a line is trusted against the one that timed a look
+LAUNCHD = 1
+SYSCTL = "/usr/sbin/sysctl"
+SYSCTL_MAX_S = 10
+KERNEL_FILTERS = ("local_port_included", "remote_port_included", "local_port_excluded", "remote_port_excluded")
+KERNEL_SETTINGS = tuple("net.inet.%s.log.%s" % (p, k) for p in ("tcp", "udp")
+                        for k in ("enable",) + KERNEL_FILTERS + ("rate_exceeded_total",))
+# net.inet.<protocol>.log.enable: connects (0x1) to the local network (0x20) and through a gateway
+# (0x40) are logged, and loopback (0x10) is not. The other bits add lines this reader does not ask for.
+KERNEL_ENABLE_MASK, KERNEL_ENABLE = 0x71, 0x61
+KERNEL_FINISH_S = SETTLE_S + SYSCTL_MAX_S  # the wait for the last test connection's line, then the settings read again
+DRIVE_KEY = re.compile(r"^(drive-(\d+)-\d+-(?:before|after))(%s)?\Z" % re.escape(PID_SAID))
+IPV6_UNMEASURED = ("this Mac has a route for IPv6 beyond its own network, and the kernel's connection log was never"
+                   " measured for IPv6 through a gateway")
+KERNEL_STOOD_IN = (". Sandbox reports were lost in this run (%s), so that reading alone proves nothing. The kernel's own"
+                   " connection log stood in for them: it was read for the whole run with no line skipped, and it shows"
+                   " no TCP connection and no connected UDP socket off this machine by serve or the drive helper beyond"
+                   " those above. That log shows TCP connections and connected UDP sockets only: anything else that leaves"
+                   " this machine, such as a UDP datagram sent without connecting, is recorded only by a sandbox report,"
+                   " so one whose report was lost was seen by nobody")
+
+
+def stream_predicate(tag):
+    """What the monitor's one stream asks `log` for: this run's sandbox reports, and the kernel's
+    connection lines of every process, since a line cannot be asked for by the run it belongs to."""
+    return ('(sender == "Sandbox" AND eventMessage CONTAINS "%s") OR (process == "kernel" AND (%s))'
+            % (tag, " OR ".join('eventMessage BEGINSWITH "%s"' % said for said in KERNEL_SAYS)))
+
+
+def kernel_line(message):
+    """One line of the kernel's connection log, read: a connect or the summary of a connection that
+    closed. None for any other message. Raises ValueError for a connection line in a shape never
+    measured, which a reader must count and never pass over: what it said is then not known."""
+    if not message.startswith(KERNEL_SAYS):
+        return None
+    m = KERNEL_CONNECT.match(message)
+    if m:
+        return {"line": "connect", "protocol": m.group(1), "family": int(m.group(2)), "local_port": int(m.group(3)),
+                "port": int(m.group(4)), "interface": m.group(5), "skipped": int(m.group(6)), "socket": int(m.group(7)),
+                "process": m.group(8), "pid": int(m.group(9)), "error": int(m.group(10))}
+    m = KERNEL_SUMMARY.match(message)
+    if m:
+        return {"line": "summary", "protocol": m.group(1), "socket": int(m.group(7)), "pid": int(m.group(9)),
+                "interface": m.group(5), "skipped": int(m.group(6)), "bytes_out": int(m.group(10)),
+                "packets_out": int(m.group(11))}
+    raise ValueError("a line of the kernel's connection log in a shape this reader was never measured on: %r"
+                     % message[:300])
+
+
+def kernel_settings(run=subprocess.run):
+    """The kernel's settings for its connection log and its counts of skipped lines, by name. Raises
+    Unavailable when any of them cannot be read."""
+    try:
+        r = run([SYSCTL] + list(KERNEL_SETTINGS), capture_output=True, text=True, timeout=SYSCTL_MAX_S, errors="replace")
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise Unavailable("%s could not read the kernel's settings for its connection log: %s" % (SYSCTL, e))
+    out = {}
+    for line in r.stdout.splitlines():
+        name, _, value = line.partition(": ")
+        if name in KERNEL_SETTINGS and value.strip().isdigit():
+            out[name] = int(value)
+    missing = [name for name in KERNEL_SETTINGS if name not in out]
+    if missing:
+        raise Unavailable("%s did not say %s (exit %s: %s)" % (SYSCTL, ", ".join(missing), r.returncode,
+                                                                (r.stderr or "").strip()[-200:] or "nothing"))
+    return out
+
+
+def settings_gap(settings):
+    """Why the kernel's connection log, as this Mac is set, is not the log this reader was measured
+    on, or None."""
+    for protocol in ("tcp", "udp"):
+        name = "net.inet.%s.log.enable" % protocol
+        if settings[name] & KERNEL_ENABLE_MASK != KERNEL_ENABLE:
+            return ("%s is %d on this Mac, and the kernel's connection log was measured only where every %s connect"
+                    " off this machine is logged and none to a loopback address" % (name, settings[name], protocol.upper()))
+        for key in KERNEL_FILTERS:
+            name = "net.inet.%s.log.%s" % (protocol, key)
+            if settings[name] != 0:
+                return "%s is %d on this Mac, so the kernel leaves some ports out of its connection log" % (name, settings[name])
+    return None
+
+
+def probe_connect(port):
+    """One connection of the reader's own: a UDP connect, which sends no packet, by this process."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.connect(("198.51.100.1", port))
+
+
+def ipv6_routed():
+    """Whether this Mac has a route for IPv6 beyond its own network, asked the way a program would
+    find out: a UDP connect, which sends no packet, to an address kept for documentation."""
+    try:
+        with socket.socket(socket.AF_INET6, socket.SOCK_DGRAM) as s:
+            s.connect(("2001:db8::1", ATTACH_PORT))
+        return True
+    except OSError:
+        return False
+
+
+def own_address(ip):
+    """Whether `ip` is one of this Mac's own addresses: one a socket here can be bound to. The
+    unspecified address and a multicast one can be bound to as well and are nobody's own."""
+    if ip.is_unspecified or ip.is_multicast:
+        return False
+    try:
+        with socket.socket(socket.AF_INET6 if ip.version == 6 else socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.bind((str(ip), 0))
+        return True
+    except OSError:
+        return False
+
+
+class ProcessTable:
+    """This Mac's process table, read through libproc, which answers for every user's processes
+    without root, and whether a process is under a sandbox."""
+
+    class Short(ctypes.Structure):  # struct proc_bsdshortinfo, <sys/proc_info.h>
+        _fields_ = [("pid", ctypes.c_uint32), ("parent", ctypes.c_uint32), ("group", ctypes.c_uint32),
+                    ("status", ctypes.c_uint32), ("name", ctypes.c_char * 16), ("flags", ctypes.c_uint32),
+                    ("uid", ctypes.c_uint32), ("gid", ctypes.c_uint32), ("ruid", ctypes.c_uint32),
+                    ("rgid", ctypes.c_uint32), ("svuid", ctypes.c_uint32), ("svgid", ctypes.c_uint32),
+                    ("rfu", ctypes.c_uint32)]
+
+    SHORT_INFO = 13  # PROC_PIDT_SHORTBSDINFO
+    ROOM = 65536  # pids: far more than macOS runs
+
+    def __init__(self):
+        if sys.platform != "darwin":
+            raise OSError("the process table is read here only on macOS")
+        self.proc = ctypes.CDLL(ctypes.util.find_library("proc") or "/usr/lib/libproc.dylib", use_errno=True)
+        self.proc.proc_listallpids.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        self.proc.proc_pidinfo.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_uint64, ctypes.c_void_p, ctypes.c_int]
+        self.system = ctypes.CDLL(ctypes.util.find_library("System") or "/usr/lib/libSystem.B.dylib", use_errno=True)
+        self.system.sandbox_check.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int]
+        self.system.sandbox_check.restype = ctypes.c_int
+        self.room = (ctypes.c_int * self.ROOM)()
+
+    def pids(self):
+        n = self.proc.proc_listallpids(self.room, ctypes.sizeof(self.room))
+        if n <= 0 or n >= self.ROOM:
+            raise OSError("libproc listed %d processes (errno %d)" % (n, ctypes.get_errno()))
+        return set(self.room[:n])
+
+    def info(self, pid):
+        """(parent, process group, name) of the process `pid`, or None when no process has it."""
+        short = self.Short()
+        if self.proc.proc_pidinfo(pid, self.SHORT_INFO, 0, ctypes.byref(short), ctypes.sizeof(short)) != ctypes.sizeof(short):
+            return None
+        return short.parent, short.group, short.name.decode(errors="replace")
+
+    def unboxed(self, pid):
+        """True only for a process that is alive and under no sandbox. Measured: 0 for a process under
+        none, 1 for one under any of the monitor's profiles, a child left behind in a session of
+        its own included, and 1 for a pid nobody holds. sandbox-exec itself is under none until it
+        has applied its profile, which is before the program it runs makes any connection."""
+        return self.system.sandbox_check(pid, None, 0) == 0
+
+
+class Processes:
+    """Who held which pid, and when: the process table looked at every PROCESS_POLL_S, so a process
+    that has exited by the time its line is read can still be tied to its parent. A record is the
+    pid, its parent and group as first seen, when it was first seen, when it was found gone, and
+    whether it was there at the first look. Never raises: a table that cannot be read is `failure`."""
+
+    def __init__(self, table, clock=time.time):
+        self.table, self.clock = table, clock
+        self.lock = threading.Lock()
+        self.recs = {}  # pid -> the records of the processes seen under it, newest last
+        self.live = set()
+        self.count = 0
+        self.failure = None
+        self.stop = threading.Event()
+        self.thread = None
+
+    def _failed(self, e):
+        if self.failure is None:
+            self.failure = "the process table could not be read: %s: %s" % (type(e).__name__, e)
+
+    def poll(self, first=False):
+        try:
+            now = self.table.pids()
+            with self.lock:
+                at = self.clock()
+                for pid in self.live - now:
+                    self._gone(pid, at)
+                for pid in now - self.live:
+                    self._note(pid, at, first)
+        except Exception as e:
+            self._failed(e)
+
+    def _gone(self, pid, at):
+        self.live.discard(pid)
+        recs = self.recs.get(pid)
+        if recs and recs[-1]["gone"] is None:
+            recs[-1]["gone"] = at
+
+    def _note(self, pid, at, pre=False):
+        info = self.table.info(pid)
+        if info is None:
+            return None
+        if self.count >= PROCESSES_KEPT:
+            raise OSError("more than %d processes started during the run" % PROCESSES_KEPT)
+        rec = {"pid": pid, "parent": info[0], "group": info[1], "name": info[2], "seen": at, "gone": None, "pre": pre}
+        self.recs.setdefault(pid, []).append(rec)
+        self.live.add(pid)
+        self.count += 1
+        return rec
+
+    def look(self, pid):
+        """Look at one pid now, between two looks at the whole table: a process not seen yet is
+        recorded, and one that has gone is marked gone."""
+        try:
+            with self.lock:
+                alive = self.table.info(pid) is not None
+                if alive and pid not in self.live:
+                    self._note(pid, self.clock())
+                elif not alive and pid in self.live:
+                    self._gone(pid, self.clock())
+        except Exception as e:
+            self._failed(e)
+
+    def at(self, pid, when):
+        """The record of the process that held `pid` at `when`, or None when no process seen under
+        it did. A pid comes round again only after every other one has been handed out, which
+        takes far longer than TIE_LATE_S, so two records of one pid are never both in reach."""
+        with self.lock:
+            for rec in reversed(self.recs.get(pid, ())):
+                if rec["seen"] <= when + TIE_LATE_S and (rec["gone"] is None or rec["gone"] >= when - TIE_EARLY_S):
+                    return rec
+        return None
+
+    def start(self):
+        self.thread = threading.Thread(target=self._run, daemon=True)
+        self.thread.start()
+
+    def _run(self):
+        while not self.stop.wait(PROCESS_POLL_S):
+            self.poll()
+
+    def end(self):
+        self.stop.set()
+        t = self.thread
+        if t is not None and t is not threading.current_thread():
+            t.join(timeout=STREAM_STOP_S)
+
+
+class Kernel:
+    """The reader of the kernel's connection log for one monitor (see the notes above KERNEL_SAYS).
+
+    What it decides: which lines are connections by this run (serve's process group and its
+    descendants, and whatever a drive call started), and whether the log was whole for the whole
+    run. A line is tied to the run by its pid. The run's own processes are all under the
+    monitor's sandbox, so a line by a process that is alive under none is some other program's.
+    Any other is tied by the process table: there before the run, a child of such a process, or
+    anything started by a program that is still there under no sandbox (another run's supervisor
+    is one) is another program's; serve, anything in its group and their descendants are the
+    run's, and so is whatever a drive call's harness started. A monitor's own short programs (a
+    canary, the test connection beside a drive call) say their pid, in the ledger for every run
+    on the Mac to read, and are known by it. A line whose process was gone before it was ever
+    seen and that said no pid, or that started during the run with launchd as its parent, cannot
+    be tied to the run or ruled out: with one such line the log stands in for nothing.
+
+    The log is shown to be read from first to last by the monitor's own test connections, about
+    one a second: every one must be in it. The verdict's rule is Monitor.judge's."""
+
+    def __init__(self, monitor, table=None, settings=kernel_settings, routed6=ipv6_routed, clock=time.time, me=None,
+                 connect=probe_connect):
+        self.monitor, self.table, self.settings, self.routed6, self.clock = monitor, table, settings, routed6, clock
+        self.me = os.getpid() if me is None else me
+        self.connect = connect
+        self.procs = None
+        self.began = False  # the settings were as measured and the process table was read
+        self.attached = False  # the stream showed one of this reader's own connections
+        self.closed = False
+        self.failure = None  # the first thing that went wrong, in words
+        self.before, self.after, self.after_failure = None, None, None
+        self.high = {"udp": 0, "tcp": 0}  # the highest count of skipped lines any line read carried
+        self.probes, self.probes_seen = 0, set()
+        self.beat_pid = None
+        self.beat_lines = collections.Counter()  # the lines of the beat program's connections, by port
+        self.serve_pid = None
+        self.lock = threading.Lock()  # the ledger is read, and `said` written, by the reader and by the monitor
+        self.harness = set()  # the pids of drive calls' harnesses, read from the ledger (see _roots)
+        # The pids of the monitor's own short programs, each with when it said so: a canary, and a
+        # drive call's test connection. Such a program is often gone before the process table is
+        # looked at, so its line is known by the pid it wrote down and by when.
+        self.said = {}
+        self.elsewhere = {}  # the same of the other runs on this Mac, read from their ledgers (_others_said)
+        self.started = self.clock()
+        self.drive_fired, self.drive_said = set(), set()  # keys of drive calls' test connections: made, and with a pid
+        self.ledger_at = 0
+        self.lines = self.others = self.here = self.here_named = self.failed = self.unparsed = self.over = 0
+        self.odd = None
+        self.kept, self.by_socket = [], {}
+        self.found, self.stood_in = [], False
+
+    # -- starting --------------------------------------------------------------------------------
+
+    def begin(self):
+        """Check that the kernel's log here is the one that was measured and take the first look at
+        the process table. Raises Unavailable."""
+        if self.table is None:
+            try:
+                self.table = ProcessTable()
+            except OSError as e:
+                raise Unavailable("the process table could not be read: %s" % e)
+        self.before = self.settings()
+        why = settings_gap(self.before)
+        if why:
+            raise Unavailable(why)
+        if self.routed6():
+            raise Unavailable(IPV6_UNMEASURED)
+        self.procs = Processes(self.table, self.clock)
+        self.procs.poll(first=True)
+        if self.procs.failure:
+            raise Unavailable(self.procs.failure)
+        if not self.table.unboxed(LAUNCHD):
+            raise Unavailable("the check of whether a process is under a sandbox said that launchd is, so it cannot"
+                              " be relied on to rule a process out")
+        self.began = True
+
+    def start(self):
+        """Begin, then make connections of this reader's own until the stream shows one. Never
+        raises and never fails the monitor: what went wrong is why the log stands in for nothing."""
+        try:
+            self.begin()
+            self.procs.start()
+            self._attach()
+        except Unavailable as e:
+            self._fail(str(e))
+        except Exception as e:
+            self._fail("the reader of the kernel's connection log could not start: %s: %s" % (type(e).__name__, e))
+
+    def _attach(self):
+        m = self.monitor
+        deadline = time.monotonic() + m.egress_s
+        while time.monotonic() < deadline:
+            self.probes += 1
+            port = KERNEL_PROBE_PORT + 1 + (self.probes - 1) % KERNEL_PROBE_PORTS
+            self.connect(port)
+            with m.cond:
+                m.cond.wait_for(lambda: port in self.probes_seen or m.stream_ended,
+                                timeout=max(0.0, min(ATTACH_RETRY_S, deadline - time.monotonic())))
+                if port in self.probes_seen:
+                    self.attached = True
+                    return
+                if m.stream_ended:
+                    break
+        raise Unavailable("the report stream showed none of the monitor's own %d connections in the kernel's connection"
+                          " log within %ss, so it was never shown to carry the kernel's connection lines"
+                          % (self.probes, m.egress_s))
+
+    def _fail(self, why):
+        if self.failure is None:
+            self.failure = why
+
+    def beats_by(self, pid):
+        """The beat program's pid: its connections are the monitor's own, and every one of them must
+        be in the log."""
+        self.beat_pid = pid
+
+    def calibrate(self):
+        """Once the beat program has made a connection, so it is under its sandbox: the check that
+        rules a process out must not call it free of one."""
+        if self.began and self.beat_pid is not None and self.table.unboxed(self.beat_pid):
+            self._fail("the check of whether a process is under a sandbox said that the beat program, which runs"
+                       " under this run's, is under none, so it cannot be relied on to rule a process out")
+
+    def serve(self, pid):
+        self.serve_pid = pid
+        if self.procs is not None:
+            self.procs.look(pid)
+
+    def own(self, pid, at=None):
+        """A program of the monitor's own said its pid at `at` (now, unless given)."""
+        with self.lock:
+            self.said.setdefault(pid, []).append(self.clock() if at is None else at)
+
+    def _said(self, pid, first, last):
+        """Whether one of the monitor's own programs said `pid` while the process that held it from
+        `first` to `last` (None: still there) was alive, or within TIE_LATE_S of that. A pid comes
+        round again only long after."""
+        with self.lock:
+            return any(first - TIE_LATE_S <= t and (last is None or t <= last + TIE_LATE_S)
+                       for t in self.said.get(pid, []) + self.elsewhere.get(pid, []))
+
+    def _others_said(self):
+        """Read the pids the other runs on this Mac said for their own short programs, from the
+        ledger of each: a canary of another run, or the test connection of its drive call, is in
+        this run's log too, and has often ended before the process table here was looked at.
+        Never raises: a ledger that cannot be read rules nothing out, and a line left untied is
+        the reader's own reason to stand in for nothing."""
+        found = {}
+        try:
+            files = ledger_files(os.path.dirname(self.monitor.ledger))
+        except OSError:
+            files = []
+        for _, path in files:
+            try:
+                if path == self.monitor.ledger or os.path.getmtime(path) < self.started - LEDGER_SLACK_S:
+                    continue
+                with open(path, "rb") as f:
+                    lines = f.read().splitlines()
+            except OSError:
+                continue
+            for raw in lines:
+                try:
+                    ev = json.loads(raw)
+                    if ev["e"] == "pid" and isinstance(ev["pid"], int):
+                        found.setdefault(ev["pid"], []).append(float(ev["t"]))
+                except (ValueError, KeyError, TypeError):
+                    continue
+        with self.lock:
+            self.elsewhere = found
+
+    # -- reading ---------------------------------------------------------------------------------
+
+    def line(self, message, stamp=None):
+        """One message of the stream that begins like a line of the kernel's connection log. Never
+        raises: a line that cannot be read or handled is counted, and the log then stands in for
+        nothing, while the sandbox's reports go on being read."""
+        try:
+            got = kernel_line(message)
+        except ValueError as e:
+            self.unparsed += 1
+            self.odd = str(e)
+            return
+        try:
+            if got is None:
+                return
+            self.high[got["protocol"]] = max(self.high[got["protocol"]], got["skipped"])
+            if got["line"] == "summary":
+                entry = self.by_socket.get(got["socket"])
+                if entry is not None and entry["pid"] == got["pid"]:
+                    entry["bytes_out"], entry["packets_out"] = got["bytes_out"], got["packets_out"]
+            else:
+                self._connect(got, stamp)
+        except Exception as e:
+            self._fail("a line of the kernel's connection log could not be handled: %s: %s" % (type(e).__name__, e))
+
+    def _when(self, stamp):
+        """When the kernel wrote a line, by its own stamp, or now for a line that carries none."""
+        try:
+            return datetime.datetime.strptime(stamp, "%Y-%m-%d %H:%M:%S.%f%z").timestamp()
+        except (TypeError, ValueError):
+            return self.clock()
+
+    def _connect(self, got, stamp):
+        m, pid, port = self.monitor, got["pid"], got["port"]
+        if pid == self.me:
+            with m.cond:
+                self.probes_seen.add(port)
+                m.cond.notify_all()
+            return
+        if not self.attached or self.closed:
+            return  # not yet shown to be reading, or after the run was judged: not part of the run
+        self.lines += 1
+        if pid == self.beat_pid:
+            with m.cond:
+                self.beat_lines[port] += 1
+                m.cond.notify_all()
+            return
+        if got["error"]:
+            self.failed += 1  # the kernel turned the connect down and told the program so: no connection
+            return
+        if got["protocol"] == "tcp" and got["interface"] == "lo0":
+            self.here += 1  # to one of this Mac's own addresses
+            return
+        when = self._when(stamp)
+        self.procs.look(pid)
+        rec = self.procs.at(pid, when)
+        if rec is not None and rec["gone"] is None and self.table.unboxed(pid):
+            self.others += 1
+            return
+        self._roots()
+        kind = self._whose(pid, rec, when)[0]
+        if kind == "other":
+            self.others += 1
+            return
+        if len(self.kept) >= KERNEL_KEPT:
+            self.over += 1
+            return
+        entry = {key: got[key] for key in ("process", "pid", "port", "local_port", "protocol", "family", "interface")}
+        entry.update(rec=rec, when=when, addresses=[], name_error=None, here=[], bytes_out=None, packets_out=None)
+        self.kept.append(entry)
+        self.by_socket[got["socket"]] = entry
+        if kind != "own":
+            # Named now, while the connection may be open, by the one socket with this local port.
+            # `whose` is what was known when the line was read: null for a process not tied to the
+            # run or ruled out yet, which one of the monitor's own short programs is until it has
+            # said its pid. The test connection beside a drive call is one of them, though its
+            # parent ties it to the run. The verdict sorts every kept line again at the end.
+            entry["addresses"], entry["name_error"], entry["here"] = m._name_exact(pid, got["local_port"], port)
+            if self._like_a_drive_beat(entry):
+                kind = None
+            m._event({"event": "kernel", "at": v.utc_now(), "whose": kind, "process": entry["process"], "pid": pid, "port": port,
+                      "protocol": entry["protocol"], "family": entry["family"], "interface": entry["interface"],
+                      "addresses": entry["addresses"], "name_error": entry["name_error"], "this_machine": entry["here"]})
+
+    # -- whose a line is -------------------------------------------------------------------------
+
+    def _roots(self):
+        """Read what the ledger has gained since the last look: a drive call's harness writes its own
+        pid into the key of each test connection before it starts anything, and each of those says
+        which process made it (drive_beat). Never raises."""
+        with self.lock:
+            try:
+                with open(self.monitor.ledger, "rb") as f:
+                    f.seek(self.ledger_at)
+                    data = f.read()
+            except OSError:
+                return
+            end = data.rfind(b"\n") + 1
+            self.ledger_at += end
+            for raw in data[:end].splitlines():
+                try:
+                    ev = json.loads(raw)
+                    m = DRIVE_KEY.match(ev["k"])
+                    at = float(ev["t"])
+                except (ValueError, KeyError, TypeError):
+                    continue
+                if not m:
+                    continue
+                self.harness.add(int(m.group(2)))
+                if m.group(3):
+                    if isinstance(ev.get("pid"), int):
+                        self.said.setdefault(ev["pid"], []).append(at)
+                        self.drive_said.add(m.group(1))
+                elif ev.get("e") == "fired":
+                    self.drive_fired.add(m.group(1))
+                elif ev.get("e") == "unmade":
+                    self.drive_said.add(m.group(1))  # its program never ran, so there is no process to name
+
+    def kind(self, rec):
+        """Whose the process of a record is: `run`, `own` (the monitor's), `other`, or None with why
+        it cannot be told."""
+        self._roots()
+        return self._kind(rec, 0)
+
+    def _whose(self, pid, rec, when):
+        """The same for the line `pid` wrote at `when`. A process that was gone before it was ever
+        seen is the monitor's own where it said its pid then, and nobody's otherwise."""
+        if rec is None and self._said(pid, when, when):
+            return "own", None
+        return self._kind(rec, 0)
+
+    def _kind(self, rec, hops):
+        if rec is None:
+            return None, "its process was gone before it was ever seen"
+        pid = rec["pid"]
+        if not rec["pre"] and pid == self.serve_pid:
+            return "run", None
+        if pid == self.me or (not rec["pre"] and self._said(pid, rec["seen"], rec["gone"])):
+            return "own", None
+        if rec["pre"]:
+            return "other", None
+        if self.serve_pid is not None and rec["group"] == self.serve_pid:
+            return "run", None
+        if rec["parent"] == LAUNCHD:
+            return None, ("it started during the run with launchd as its parent, as a process serve left behind"
+                          " would have")
+        if hops > 64:
+            return None, "its line of parents could not be followed"
+        self.procs.look(rec["parent"])
+        parent = self.procs.at(rec["parent"], rec["seen"])
+        if parent is None:
+            return None, "its parent was gone before it was ever seen"
+        if parent["pid"] in self.harness and not parent["pre"]:
+            return "run", None
+        if parent["pid"] == self.me:
+            return "own", None  # the monitor's canaries and its other children: serve was known above
+        if parent["gone"] is None and self.table.unboxed(parent["pid"]):
+            # Started by a program that is still there under no sandbox, and that is neither this
+            # run's supervisor nor a drive call's harness: nothing of the run starts that way.
+            # Another run's supervisor is one, and so its beat program and its serve are ruled out.
+            return "other", None
+        return self._kind(parent, hops + 1)
+
+    def _like_a_drive_beat(self, e):
+        """Whether a kept line reads like the test connection beside a drive call: a UDP connect to
+        its port by a child of a drive harness. The drive helper is a child of that harness too,
+        so only the pid the test connection says tells the two apart."""
+        rec = e["rec"]
+        return (e["protocol"] == "udp" and e["port"] == ATTACH_PORT and rec is not None
+                and rec["parent"] in self.harness)
+
+    def _sorted(self):
+        """The kept lines sorted: the run's connections off this machine by (pid, port), and those
+        that could not be tied to the run or ruled out."""
+        self._roots()
+        self._others_said()
+        runs, untied, here = {}, [], 0
+        unsaid = self.drive_fired - self.drive_said
+        for e in self.kept:
+            kind, why = self._whose(e["pid"], e["rec"], e["when"])
+            if kind is None:
+                untied.append({"process": e["process"], "pid": e["pid"], "port": e["port"], "protocol": e["protocol"],
+                               "why": why})
+            elif kind == "run":
+                if e["here"] and not e["addresses"] and not e["name_error"]:
+                    here += 1  # the one socket with its local port went to this Mac's own address
+                elif unsaid and self._like_a_drive_beat(e):
+                    pass  # it may be the test connection that never said its pid: gap() says so
+                else:
+                    runs.setdefault((e["pid"], e["port"]), []).append(e)
+        self.here_named = here
+        return runs, untied
+
+    # -- ending ----------------------------------------------------------------------------------
+
+    def _unlogged(self):
+        """When each test connection that is not in the log yet was made, on the monotonic clock."""
+        left = collections.Counter(self.beat_lines)
+        out = []
+        for b in self.monitor.beats:
+            if left[b["port"]] > 0:
+                left[b["port"]] -= 1
+            else:
+                out.append(b["t"])
+        return out
+
+    def settle(self):
+        """Wait for the line of every test connection made, on the condition, and for none of them
+        longer than SETTLE_S after it was made: the last of them is the end of what was read."""
+        if not self.attached:
+            return
+        m = self.monitor
+        with m.cond:
+            while not m.stream_ended:
+                waiting = self._unlogged()
+                if not waiting:
+                    return
+                left = max(waiting) + SETTLE_S - time.monotonic()
+                if left <= 0:
+                    return
+                m.cond.wait(timeout=left)
+
+    def close(self):
+        """Stop looking at the process table and read the kernel's settings and counts again. Never
+        raises, and the first reading is kept."""
+        if self.closed:
+            return
+        self.closed = True
+        if self.procs is not None:
+            self.procs.end()
+        if not self.began:
+            return
+        try:
+            self.after = self.settings()
+            self.after_failure = settings_gap(self.after) or (IPV6_UNMEASURED if self.routed6() else None)
+        except Unavailable as e:
+            self.after_failure = "how many lines the kernel skipped could not be read at the end of the run: %s" % e
+        except Exception as e:
+            self.after_failure = ("the kernel's connection log could not be checked at the end of the run: %s: %s"
+                                  % (type(e).__name__, e))
+
+    def skipped(self):
+        """How many lines the kernel skipped during the run, by protocol: by its own totals, read
+        before and after, and by the count in every line read."""
+        out = {}
+        for protocol in ("udp", "tcp"):
+            name = "net.inet.%s.log.rate_exceeded_total" % protocol
+            if self.before is None:
+                out[protocol] = 0
+                continue
+            last = max(self.high[protocol], (self.after or {}).get(name, 0))
+            out[protocol] = max(0, last - self.before[name])
+        return out
+
+    def gap(self):
+        """Why the kernel's log cannot stand in for sandbox reports that were lost, or None."""
+        if not self.began and self.failure is None:
+            return "the kernel's connection log was not read in this run"
+        said = []
+        if self.failure:
+            said.append(self.failure)
+        elif not self.attached:
+            said.append("the report stream was never shown to carry the kernel's connection lines")
+        if self.procs is not None and self.procs.failure and self.procs.failure not in said:
+            said.append(self.procs.failure)
+        if self.unparsed:
+            one = self.unparsed == 1
+            said.append("%d line%s of the kernel's connection log %s in a shape this reader was never measured on, so"
+                        " what %s said is not known (%s)" % (self.unparsed, "" if one else "s", "was" if one else "were",
+                                                             "it" if one else "they", self.odd))
+        skipped = sum(self.skipped().values())
+        if skipped:
+            said.append("the kernel skipped %d line%s of its connection log during the run (it writes at most 1,000 a"
+                        " minute for the whole Mac), and a skipped line is a connection nobody saw"
+                        % (skipped, "" if skipped == 1 else "s"))
+        if self.began and not self.closed:
+            said.append("the kernel's count of skipped lines was not read at the end of the run")
+        if self.after_failure:
+            said.append(self.after_failure)
+        made = len(self.monitor.beats)
+        unlogged = len(self._unlogged())
+        if unlogged:
+            said.append("%d of the %d test connections the monitor made %s not in the kernel's connection log, so the"
+                        " log cannot be shown to have been read for the whole run"
+                        % (unlogged, made, "is" if unlogged == 1 else "are"))
+        elif not made:
+            said.append("the monitor made no test connection, so nothing shows the kernel's connection log was read for"
+                        " the whole run")
+        untied = self._sorted()[1] if self.procs is not None else []
+        if untied:
+            one = len(untied) == 1
+            said.append("%d connection%s in the kernel's connection log %s by a process that could not be tied to this"
+                        " run or ruled out: %s" % (len(untied), "" if one else "s", "is" if one else "are", "; ".join(
+                            "%s (pid %d) port %d: %s" % (u["process"], u["pid"], u["port"], u["why"])
+                            for u in untied[:UNREPORTED_KEPT])))
+        if self.over:
+            said.append("more than %d lines that may be the run's were in the kernel's connection log, and the reader"
+                        " keeps no more" % KERNEL_KEPT)
+        unsaid = self.drive_fired - self.drive_said
+        if unsaid:
+            one = len(unsaid) == 1
+            said.append("%d test connection%s around drive calls did not say which process made %s, so the kernel's"
+                        " connection log cannot tell %s from a connection by the drive helper"
+                        % (len(unsaid), "" if one else "s", "it" if one else "them", "it" if one else "them"))
+        return "; and ".join(said) or None
+
+    def judged(self, reports, allowed_ips):
+        """The run's connections off this machine that are in the kernel's log and that no sandbox
+        report has already judged, each with the addresses outside the allowed hosts. A line is
+        left out only where lsof named where it went and a report for its process and port named
+        every one of those addresses too: each is then among the reported destinations, and is
+        judged there. How many reports there were covers nothing. A report says no protocol, and
+        one is also written for what the kernel never logs (a datagram sent with no connect, a
+        connect the kernel turned down), so the report beside a line may be for something else."""
+        if self.procs is None:
+            return []
+        named = {}
+        for r in reports:
+            named.setdefault((r["pid"], r["port"]), set()).update(r.get("addresses") or ())
+        found = []
+        for key, lines in sorted(self._sorted()[0].items()):
+            for e in lines:
+                if e["addresses"] and named.get(key, set()).issuperset(e["addresses"]):
+                    continue
+                found.append({"process": e["process"], "pid": e["pid"], "port": e["port"], "protocol": e["protocol"],
+                              "family": e["family"], "interface": e["interface"], "addresses": list(e["addresses"]),
+                              "outside": [a for a in e["addresses"] if a not in allowed_ips],
+                              "name_error": e["name_error"], "bytes_out": e["bytes_out"],
+                              "packets_out": e["packets_out"]})
+        self.found = found
+        return found
+
+    def field(self):
+        """What the kernel's log showed, for the receipt. Never raises: the monitor writes this into
+        every verdict, the ones it reaches by failing included."""
+        try:
+            gap = self.gap()
+            made = len(self.monitor.beats)
+            return {"state": "unmeasured" if gap else "measured", "why": gap, "stood_in": self.stood_in,
+                    "lines": self.lines, "others": self.others, "this_machine": self.here + self.here_named,
+                    "failed": self.failed, "unparsed": self.unparsed, "skipped": self.skipped(),
+                    "test_connections": {"made": made, "logged": made - len(self._unlogged())},
+                    "unreported": self.found[:UNREPORTED_KEPT],
+                    "untied": self._sorted()[1][:UNREPORTED_KEPT] if self.procs is not None else []}
+        except Exception as e:
+            return {"state": "unmeasured", "stood_in": False,
+                    "why": "what the kernel's connection log showed could not be put together: %s: %s"
+                           % (type(e).__name__, e)}
 
 
 class Monitor:
@@ -545,6 +1463,7 @@ class Monitor:
         self.failure = None
         self.started_at = None
         self.allowed_ips, self.unresolved = {}, []
+        self.kernel = Kernel(self)  # the second reader, of the kernel's connection log, fed by the one stream
 
     # -- starting --------------------------------------------------------------------------------
 
@@ -559,6 +1478,7 @@ class Monitor:
         if self.failure:
             self._stop_beats()
             self.stop_stream()
+            self.kernel.close()
         return self.failure
 
     def _start(self):
@@ -575,10 +1495,14 @@ class Monitor:
         with open(self.drive_profile, "w", errors="replace") as f:
             f.write(drive_profile_text(self.tag))
         self.allowed_ips, self.unresolved = resolve(self.allow)
-        predicate = 'sender == "Sandbox" AND eventMessage CONTAINS "%s"' % self.tag
+        predicate = stream_predicate(self.tag)
+        if not os.access(self.log, os.X_OK):  # the watcher would say so too, but only once it had started
+            raise Unavailable("the report stream %s could not start: it is not a program on this machine" % self.log)
         try:
-            proc = subprocess.Popen([self.log, "stream", "--style", "ndjson", "--predicate", predicate],
-                                    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            # Under STREAM_WATCHER, whose input is a pipe this process alone holds the write end of.
+            proc = subprocess.Popen([sys.executable, "-I", "-S", "-c", STREAM_WATCHER, str(STREAM_STOP_S),
+                                     self.log, "stream", "--style", "ndjson", "--predicate", predicate],
+                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                     stderr=subprocess.STDOUT, start_new_session=True)
         except OSError as e:
             raise Unavailable("the report stream %s could not start: %s" % (self.log, e))
@@ -589,6 +1513,8 @@ class Monitor:
             raise Unavailable("the report stream showed no report at all within %ss, not even of the attach canary"
                               " the monitor fires first, so it cannot be shown to see this run's connections%s"
                               % (self.egress_s, self._stream_state()))
+        # Before the first test connection, so every one of them is looked for in the kernel's log.
+        self.kernel.start()
         # The first test connection goes BEFORE the first canary: on a Mac that withholds reports the
         # canary (whatever python runs this) could take every withheld one itself and leave none to see.
         self._start_beats()
@@ -614,7 +1540,16 @@ class Monitor:
                 except ValueError:
                     self.chatter = (self.chatter + [line[:200]])[-5:]
                     continue
-                m = REPORT.match(ev.get("eventMessage") or "") if isinstance(ev, dict) else None
+                message = (ev.get("eventMessage") or "") if isinstance(ev, dict) else ""
+                if not isinstance(message, str):
+                    continue
+                if message.startswith(KERNEL_SAYS):
+                    # A line of the kernel's connection log. Its reader never raises: a line it
+                    # cannot handle is its own reason to stand in for nothing, and the sandbox's
+                    # reports go on being read.
+                    self.kernel.line(message, ev.get("timestamp"))
+                    continue
+                m = REPORT.match(message)
                 if not m:
                     continue
                 # The kernel's own word says whether the connection was let through or refused, and
@@ -697,16 +1632,44 @@ class Monitor:
         """What `pid` holds open on `port`, read now, while the connection may be open: the remote
         addresses off this machine, why they could not be read (or None), and the loopback addresses,
         which are connections to this machine itself. A failure to read gives neither list."""
+        said, why = self._lsof(pid)
+        if why:
+            return [], why, []
+        return sorted(remote_addresses(said, port)), None, sorted(this_machine_addresses(said, port))
+
+    def _lsof(self, pid):
+        """The internet sockets `pid` holds now, as `lsof -F n` writes them, and why they could not be
+        read (or None)."""
         try:
             r = subprocess.run([LSOF, "-a", "-n", "-P", "-p", str(pid), "-i", "-F", "n"],
                                capture_output=True, text=True, timeout=10, errors="replace")
         except (OSError, subprocess.TimeoutExpired) as e:
-            return [], "lsof could not read the sockets of pid %d: %s" % (pid, e), []
+            return "", "lsof could not read the sockets of pid %d: %s" % (pid, e)
         # lsof exits 1 when the process holds no matching socket any more, which is an answer (the
         # connection closed first); anything else, or 1 with an error said, is a failure to read.
         if r.returncode not in (0, 1) or (r.returncode == 1 and r.stderr.strip()):
-            return [], "lsof exited %d reading pid %d: %s" % (r.returncode, pid, r.stderr.strip()[-200:]), []
-        return sorted(remote_addresses(r.stdout, port)), None, sorted(this_machine_addresses(r.stdout, port))
+            return "", "lsof exited %d reading pid %d: %s" % (r.returncode, pid, r.stderr.strip()[-200:])
+        return r.stdout, None
+
+    def _name_exact(self, pid, local_port, port):
+        """What the ONE socket of `pid` with `local_port` holds open to `port`, for a line of the
+        kernel's connection log, which names both ports: the remote addresses off this machine, why
+        they could not be read (or None), and the remote addresses that are this machine's own. A
+        loopback address is one, and so is any address a socket here can be bound to (own_address):
+        the kernel logs a connection to this Mac's own network address like any other, and the
+        socket's two ends are what tell it apart."""
+        said, why = self._lsof(pid)
+        if why:
+            return [], why, []
+        away, here = set(), set()
+        for local, host, ip in _sockets(said, port):
+            if local != local_port:
+                continue
+            if ip is not None and (ip.is_loopback or own_address(ip)):
+                here.add(str(ip))
+            else:
+                away.add(host if ip is None else str(ip))
+        return sorted(away), None, sorted(here)
 
     def _event(self, obj):
         fd = os.open(self.events_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
@@ -750,6 +1713,7 @@ class Monitor:
             if r.returncode != 0 or len(out) != 2 or out[0] not in ("passed", "refused") or not out[1].isdigit():
                 raise Unavailable("the canary could not run under %s (exit %s): %s"
                                   % (self.sandbox, r.returncode, (r.stderr or r.stdout).strip()[-300:]))
+            self._said_pid(key, out[1:])
             if out[0] != must:
                 # The kernel did the opposite of what this profile is written to do, so nothing the
                 # profiles of this run say about what is refused can be relied on here.
@@ -811,14 +1775,24 @@ class Monitor:
         with open(self.attach_profile, "w", errors="replace") as f:
             f.write(profile_text(tag))
         try:
-            r = subprocess.run([self.sandbox, "-f", self.attach_profile, BASH, "-c", ATTACH],
+            r = subprocess.run([self.sandbox, "-f", self.attach_profile, BASH, "-c", ATTACH_SAYING_PID],
                                capture_output=True, text=True, timeout=CANARY_RUN_MAX_S, errors="replace")
         except (OSError, subprocess.TimeoutExpired) as e:
             raise Unavailable("the attach canary could not run under %s: %s" % (self.sandbox, e))
         if r.returncode != 0:
             raise Unavailable("the attach canary could not run under %s (exit %s): %s"
                               % (self.sandbox, r.returncode, (r.stderr or r.stdout).strip()[-300:]))
+        self._said_pid("attach-%d" % self.attach_fired, (r.stdout or "").split()[:1])
         return tag
+
+    def _said_pid(self, key, said):
+        """One of the monitor's own short programs said its pid: for this run's reader of the
+        kernel's connection log, and in the ledger for every other run's, whose log shows the
+        connection too. One that said none is a line that reader cannot rule out, which is its own
+        reason to stand in for nothing."""
+        if said and said[0].isdigit():
+            self.kernel.own(int(said[0]))
+            self._ledger(key + PID_SAID, "pid", pid=int(said[0]))
 
     def _attached(self):
         """Fire attach canaries until a report of one arrives, the stream ends, or egress_s passes."""
@@ -881,7 +1855,9 @@ class Monitor:
             proc = subprocess.Popen(self._beat_argv(), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                     stderr=self.beat_err, start_new_session=True, bufsize=0)
             self.beat_proc = proc
+            self.kernel.beats_by(proc.pid)
             self._beat()
+            self.kernel.calibrate()
             exited = proc.poll()
             if exited is not None:  # it answered once and left: nothing would make the run's other test connections
                 raise Unavailable("the beat program ended by itself (%s) right after its first test connection%s"
@@ -1019,6 +1995,11 @@ class Monitor:
         self._stop_heartbeat()
         self.beat_now()
 
+    def serve_started(self, pid):
+        """Serve's own process, which leads its process group: the reader of the kernel's connection
+        log ties a line to the run by it."""
+        self.kernel.serve(pid)
+
     def beat_now(self):
         """One more test connection, at a moment of the supervisor's choosing: right before it starts
         serve and right after, since serve's first connections could otherwise all fall between two
@@ -1035,11 +2016,11 @@ class Monitor:
 
     # -- this Mac's ledger (claude-config#3576) ---------------------------------------------------
 
-    def _ledger(self, key, event, why=None):
+    def _ledger(self, key, event, why=None, pid=None):
         """Write one line of this run's ledger. Never raises: a line that could not be written is a
         reason the run reads unmeasured, since its drive calls and the other runs read nothing else."""
         try:
-            ledger_write(self.ledger, key, event, why, self.clock)
+            ledger_write(self.ledger, key, event, why, self.clock, pid)
         except OSError as e:
             if self.ledger_failure is None:
                 self.ledger_failure = "%s could not be written: %s" % (self.ledger, e)
@@ -1268,6 +2249,12 @@ class Monitor:
                 except (ProcessLookupError, PermissionError):
                     pass
                 status = self.proc.wait()
+        tie = getattr(self.proc, "stdin", None)  # STREAM_WATCHER's input, kept open until the stream has ended
+        if tie is not None:
+            try:
+                tie.close()
+            except OSError:
+                pass
         if self.stream_exit is None:
             self.stream_exit = {"exit": status, "early": early is not None, "killed": killed}
             try:
@@ -1295,15 +2282,20 @@ class Monitor:
                                   " refused late in the run may be missing%s"
                                   % (self._canary_gap("end"), self.egress_s, self._stream_state()))
             self._settle()
+            self.kernel.settle()
             self._read_ledgers()
             self._stop_beats()
             self.stop_stream()
+            # After the stream has ended, so the kernel's count of skipped lines is read once every
+            # line of the run has been.
+            self.kernel.close()
             return self.judge()
         except Exception as e:
             return self.field("unmeasured", "the egress monitor failed while finishing: %s: %s" % (type(e).__name__, e))
         finally:
             self._stop_beats()
             self.stop_stream()
+            self.kernel.close()
 
     # -- the verdict -----------------------------------------------------------------------------
 
@@ -1327,7 +2319,10 @@ class Monitor:
                 # calls, and those of the other runs that measured while this one did.
                 "ledger": {"drive_beats": dict(self.ledger_found["drive"]),
                            "other_runs": dict(self.ledger_found["others"]),
-                           "failure": self.ledger_failure or self.ledger_found["failure"]}}
+                           "failure": self.ledger_failure or self.ledger_found["failure"]},
+                # What the kernel's own connection log showed (claude-config#5236), and whether it
+                # stood in for sandbox reports that were lost.
+                "kernel": self.kernel.field()}
 
     def refused(self):
         """What the sandbox refused, one entry per process name, port and `mismatch`. `mismatch` says
@@ -1363,12 +2358,20 @@ class Monitor:
     def withheld(self):
         """Why finding nothing would prove nothing, in words, or None when every report this monitor
         asked for arrived. One missing report is enough: the rule rests on no count and no timing."""
+        reports, rest = self._gaps()
+        return "; and ".join(reports + rest) or None
+
+    def _gaps(self):
+        """The reasons of withheld(), in two lists. First those that say only that a report this Mac
+        was asked for never arrived, which is the one gap the kernel's connection log can stand in
+        for (see judge). Then every other: the monitor could not make its test connections, or
+        could not keep or read its record of them, and no other log makes up for that."""
         with self.cond:
             fired = len(self.beats)
             unreported = sum(1 for b in self.beats if not b["seen"])
         canaries = self.canaries()
         unseen = canaries["fired"] - canaries["seen"]
-        said = []
+        reports, said = [], []
         missing = []
         if unreported:
             missing.append("%d of the %d test connections the monitor made from a program not signed by Apple"
@@ -1383,11 +2386,11 @@ class Monitor:
         if others["unreported"]:
             missing.append("%d that other verification runs on this Mac made meanwhile" % others["unreported"])
         if missing:
-            said.append("this Mac did not report every connection it was asked to report during the run (%s"
-                        " never reported)" % " and ".join(missing))
+            reports.append("this Mac did not report every connection it was asked to report during the run (%s"
+                           " never reported)" % " and ".join(missing))
         if others["unreported"]:
-            said.append("the limit on reports is one for the whole Mac, so a report withheld from another run could"
-                        " as well have been this run's")
+            reports.append("the limit on reports is one for the whole Mac, so a report withheld from another run could"
+                           " as well have been this run's")
         if drive["unmade"]:
             said.append("a test connection around a drive call could not be made: " + drive["failure"])
         if drive["unclosed"]:
@@ -1408,7 +2411,7 @@ class Monitor:
         elif not fired:
             said.append("the monitor made no test connection, so nothing shows that this Mac reports every"
                         " connection")
-        return "; and ".join(said) or None
+        return reports, said
 
     def unread(self):
         """Why the record may be short of lines the report stream carried, in words, or None. The
@@ -1421,29 +2424,47 @@ class Monitor:
 
     def judge(self):
         """The verdict over the reports that arrived, and never clean when one the monitor asked for
-        did not, or when the reader stopped on an error. The end round being
+        did not, unless the kernel's connection log was read whole for the run and stands in for
+        it, or when the reader stopped on an error. The end round being
         whole does not excuse a reader that stopped after it: the lines it never read are missing
         all the same. A connection that was seen outside the allowed hosts is still not-clean: what
         was seen is never downgraded by what was not."""
         # Asked before the reports are read: a reader that ends between the two has written all of
         # its lines by the time they are read, and one asked about afterwards may not have.
         lost = self.unread()
+        self.kernel.stood_in = False
         out = self._judge_reports()
-        gap = self.withheld()
+        reports, rest = self._gaps()
+        gap = "; and ".join(reports + rest) or None
         if lost is None and gap is None:
             return out
         said = "; and ".join(why for why in (lost, gap) if why)
         if out["verdict"] == "not-clean":
             out["why"] += ". And there may have been more: " + said
             return out
+        # The one thing the kernel's connection log stands in for (claude-config#5236): reports this
+        # Mac was asked for and never wrote, when nothing else is short. The log must have been read
+        # for the whole run with no line skipped and every line in it tied to the run or ruled out
+        # (Kernel.gap), and what it shows of the run is already judged above, so a connection in it
+        # that no report covers has made the run not-clean before this line.
+        stand_in = self.kernel.gap() if reports else None
+        if reports and not rest and lost is None and stand_in is None:
+            self.kernel.stood_in = True
+            clean = self.field("clean", out["why"] + KERNEL_STOOD_IN % "; and ".join(reports),
+                               out["destinations"], out["unnamed"], out["refused"])
+            if clean["kernel"].get("state") == "measured":
+                return clean
+            self.kernel.stood_in, stand_in = False, clean["kernel"].get("why")
         could = []
         if lost:
             could.append("could be among the lines the reader never read")
         if gap:
             could.append("could have gone unreported the same way")
-        return self.field("unmeasured", said + ". So a reading that found nothing outside the allowed hosts cannot be"
-                          " trusted: a connection by serve or the drive helper " + ", or ".join(could),
-                          out["destinations"], out["unnamed"], out["refused"])
+        said += (". So a reading that found nothing outside the allowed hosts cannot be trusted: a connection by serve"
+                 " or the drive helper " + ", or ".join(could))
+        if stand_in:
+            said += ". The kernel's connection log could not stand in for the reports that were lost: " + stand_in
+        return self.field("unmeasured", said, out["destinations"], out["unnamed"], out["refused"])
 
     def _judge_reports(self):
         more, unresolved = resolve(self.allow)
@@ -1502,7 +2523,19 @@ class Monitor:
                                                           u["this_machine"]))
         outside = [d for d in dests if not d["allowed"]]
         let_through = [let_through[k] for k in sorted(let_through)]
-        if outside or unnamed or strays or unruled or let_through:
+        # What the kernel's own connection log shows of the run beyond the addresses the sandbox's
+        # reports named. It is judged like a report, whatever else the log could or could not
+        # show: an address outside the allowed hosts, or one never read, is not clean.
+        logged = self.kernel.judged(reports, allowed_ips)
+        logged_outside = sorted({"%s port %d (%s)" % (addr, k["port"], k["process"])
+                                 for k in logged for addr in k["outside"]})
+        logged_unread = sorted({"%s port %d (%s): %s" % (
+            k["process"], k["port"], k["protocol"].upper(),
+            "lsof could not read it: " + k["name_error"] if k["name_error"] else "closed before it could be read")
+            for k in logged if not k["addresses"]})
+        logged_allowed = sorted({"%s port %d (%s)" % (addr, k["port"], allowed_ips[addr])
+                                 for k in logged for addr in k["addresses"] if addr in allowed_ips})
+        if outside or unnamed or strays or unruled or let_through or logged_outside or logged_unread:
             parts = []
             if let_through:
                 # Fail closed, whatever host it reached: the kernel let through what the one refusal
@@ -1545,6 +2578,14 @@ class Monitor:
                     " already closed is not ruled out"
                     % (u["process"], u["port"], plural(u["reports"]), ", ".join(u["this_machine"]))
                     for u in beside))
+            if logged_outside:
+                parts.append("the kernel's connection log shows connections by serve or the drive helper to hosts"
+                             " outside egress.allow that no sandbox report named: " + "; ".join(logged_outside))
+            if logged_unread:
+                # Whatever the sandbox reported for that process and port: a report cannot be shown
+                # to be for this connection, so one that named an address excuses nothing here.
+                parts.append("the kernel's connection log shows connections by serve or the drive helper whose"
+                             " address was never read: " + "; ".join(logged_unread))
             return self.field("not-clean", ". ".join(parts) + refused_said, dests, unnamed, refused)
         if dests:
             why = "every connection outside this machine went to an allowed host: " + "; ".join(
@@ -1552,6 +2593,9 @@ class Monitor:
         else:
             why = ("the sandbox reported no connection from serve or the drive helper to any host other than %s"
                    " or %s for the whole run" % (", ".join(v.EGRESS_LOCAL_HOSTS[:-1]), v.EGRESS_LOCAL_HOSTS[-1]))
+        if logged_allowed:
+            why += (". The kernel's connection log shows connections that no sandbox report named, each to an"
+                    " allowed host: " + "; ".join(logged_allowed))
         return self.field("clean", why + refused_said, dests, unnamed, refused)
 
 

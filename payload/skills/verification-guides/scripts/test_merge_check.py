@@ -1827,8 +1827,9 @@ def with_screens(doc, shots_mode=None):
     return doc
 
 
-def publish_block(f):
-    """Every picture shot, published through the fake git data API and rendered into the body."""
+def publish_block(f, by_the_runner=False):
+    """Every picture shot, published through the fake git data API and rendered into the body: by
+    hand, or by the runner's own write of the pull request's body (claude-config#5227)."""
     from test_screenshots import FakeGitHub
     areas = v.parse_areas(json.dumps(f.areas))
     req = shots.required_shots(areas, ["invoices"])
@@ -1837,8 +1838,14 @@ def publish_block(f):
         write(os.path.join(f.home, "receipts", RID if r["side"] == "head" else RID_BASE, r["name"]),
               "png " + r["name"])
     gh = FakeGitHub()  # it answers for SLUG, the fixture's repository
-    m = shots.publish(areas, SLUG, 7, RID_BASE, RID, gh=gh, home=f.home)
-    f.view["body"] = shots.render_into_body(m, BODY, home=f.home)
+    if by_the_runner:
+        gh.pull(7, BODY, head=HEAD)
+        shots.write_section(areas, SLUG, 7, RID_BASE, RID, gh=gh, home=f.home)
+        f.view["body"] = gh.pulls[7]["body"]
+        m = shots.parse_block(f.view["body"])["manifest"]
+    else:
+        m = shots.publish(areas, SLUG, 7, RID_BASE, RID, gh=gh, home=f.home)
+        f.view["body"] = shots.render_into_body(m, BODY, home=f.home)
     f.listings = {m["commit"]: [r["name"] for r in req]}
     return m
 
@@ -1935,6 +1942,24 @@ class Screenshots(unittest.TestCase):
         self.f.compares = {HEAD: {"status": "ahead", "files": [{"filename": "src/invoices/list.ts"}]}}
         out = self.f.judge()
         self.assertEqual([p["kind"] for p in out["screenshots"]["problems"]], ["screenshots-stale"])
+
+    def test_the_section_the_runner_writes_leaves_block_mode_nothing_to_refuse(self):
+        self.f.areas = with_screens(areas_doc(), shots_mode="block")
+        publish_block(self.f, by_the_runner=True)
+        self.assertTrue(self.f.view["body"].startswith(BODY), "the body the pull request had is still there")
+        out = self.f.judge()
+        self.assertEqual((out["decision"], out["screenshots"]["problems"], out["say"]), ("allow", [], False))
+
+    def test_the_section_the_runner_wrote_for_an_older_head_is_refused_in_block_mode(self):
+        self.f.areas = with_screens(areas_doc(), shots_mode="block")
+        publish_block(self.f, by_the_runner=True)
+        self.f.view["headRefOid"] = OLD
+        self.f.receipt(RID_OLD, OLD)
+        self.f.comments = [comment(record(sha=OLD, rid=RID_OLD))]
+        self.f.pin = "required " + OLD
+        self.f.compares = {HEAD: {"status": "ahead", "files": [{"filename": "src/invoices/list.ts"}]}}
+        out = self.f.judge()
+        self.assertEqual((out["decision"], shot_kinds(out)), ("refuse", ["screenshots-stale"]))
 
     def test_warn_tally_carries_the_screenshot_kinds(self):
         self.f.areas = with_screens(areas_doc(mode="warn"))

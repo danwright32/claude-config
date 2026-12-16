@@ -275,6 +275,8 @@ declare_standin(){ printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4"; }
     "says the notice and exits 0, as the library's own does, so it decides nothing; test-hook-notice.sh holds every hook to the one body the library's header gives (#1906)"
   declare_standin this-mac.sh this_mac_name '^[[:space:]]*\{[[:space:]]*return 1;[[:space:]]*\}[[:space:]]*$' \
     "answers as the library's own does when the Mac's name cannot be read; the name goes into a record and decides nothing (#2561)"
+  declare_standin brace-pair.sh bp_holds_pair '^[[:space:]]*\{ case "\$1" in \*'"'"'\{'"'"'\[!\\"\]\*\) ;; \*\) return 1 ;; esac; \}[[:space:]]*$' \
+    "answers yes for every text with a brace that could open a pair, which is every text the library's own says yes for and more, and a yes sends the call on to the gate's own reading, or to its refusal where it cannot read; lib/hand-rolled-brace-pair.py holds every hook to the one body the library's header gives (#5178)"
 } > "$WORK/standins"
 examined_standin(){ # examined_standin <library> <function> <rest of the line>
   local lib fn shape _why
@@ -465,7 +467,7 @@ for g in $(cat "$WORK/needing"); do
     T="$WORK/$n"
     mkdir -p "$T/repo"
     cp "$DIR/$g" "$T/$g"
-    cp -R "$DIR/lib" "$T/lib"
+    cp -RL "$DIR/lib" "$T/lib"
     rm -f "$T/lib/$lib"
     run_gate "$T/$g" "$judged" "$T/repo"
     if [ "$RC" -eq "$want" ]; then ok; else bad "$g with lib/$lib missing: '$judged' should exit $want, exited $RC, said: ${OUT:0:200}"; fi
@@ -592,7 +594,7 @@ for g in require-tests-before-push.sh simplify-before-push.sh; do
   T="$WORK/$n"
   mkdir -p "$T/repo"
   cp "$DIR/$g" "$T/$g"
-  cp -R "$DIR/lib" "$T/lib"
+  cp -RL "$DIR/lib" "$T/lib"
   : > "$T/lib/push-changes.sh"
   run_gate "$T/$g" "git push origin feature" "$T/repo"
   case "$RC:$OUT" in
@@ -650,7 +652,7 @@ for g in $(cat "$WORK/unusable-gates"); do
     T="$WORK/$n"
     mkdir -p "$T/repo"
     cp "$DIR/$g" "$T/$g"
-    cp -R "$DIR/lib" "$T/lib"
+    cp -RL "$DIR/lib" "$T/lib"
     what="in place and unusable ($state)"
     case "$state" in
       whole) ;;
@@ -894,7 +896,7 @@ for h in "${ALL_HOOKS[@]}"; do
     T="$WORK/$n"
     mkdir -p "$T/repo"
     cp "$DIR/$h" "$T/$h"
-    cp -R "$DIR/lib" "$T/lib"
+    cp -RL "$DIR/lib" "$T/lib"
     rm -f "$T/lib/$lib"
     advisory_payload "$event" "$acts" "$T/repo" > "$WORK/in.json"
     OUT="$( cd "$T/repo" && HOME="$T" PATH="$WORK/advbin:$PATH" CLAUDE_DETACHED_RUN= bash "$T/$h" < "$WORK/in.json" 2>/dev/null )"; RC=$?
@@ -1276,7 +1278,7 @@ echo "a gate decides alike without a library it loads with a stand in (claude-co
 # the same call cut short must still be refused, said or asked about as its row says, and an
 # unrelated call must pass.
 copy_hooks(){ # copy_hooks <dest>: the hooks as they are installed
-  mkdir -p "$1" && cp -R "$DIR/." "$1/"
+  mkdir -p "$1" && cp -RL "$DIR/." "$1/"
 }
 # standin_runs <folder> <gate> <tool> <input> <extra> <whole copy> <copy without the library>
 standin_runs(){

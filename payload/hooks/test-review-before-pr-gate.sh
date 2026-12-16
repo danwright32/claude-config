@@ -356,6 +356,27 @@ fire "$REPO" "$CREATE"
 check_eq "R1 an opening while that review runs is refused again" "2" "$rc"
 check "R1 as still running, with how long it has run" "is still running (" "$err"
 check_eq "R1 and no second review was started" "1" "$(calls)"
+# The word gh made by a pair of braces: both shells run env -u Xh gh pr create.
+fire "$REPO" 'env -u {X,g}h pr create --title "Sync fix" --body-file body.md'
+check_eq "#5178 an opening whose gh a pair of braces makes is refused as the plain one is" "2" "$rc"
+check "#5178 and for the reason the plain one is" "is still running (" "$err"
+fire "$REPO" 'ls src/{a,b}'
+check_eq "#5178 control: a pair of braces that opens nothing passes" "0|" "$rc|$out$err"
+# The same calls where lib/brace-pair.sh is gone, and where it was cut short above its code and
+# so defines nothing: the load line's stand in answers, and the gate decides as it does with the
+# library. A copy that could not be made is removed, so its rows fail.
+. "$DIR/lib/hooks-without.sh"
+KEPT_GATE="$GATE"
+for bp_how in gone cut; do
+  hooks_without "$WORKDIR/bp-$bp_how" brace-pair.sh "$bp_how" || rm -rf "$WORKDIR/bp-$bp_how"
+  GATE="$WORKDIR/bp-$bp_how/review-before-pr-gate.sh"
+  fire "$REPO" 'env -u {X,g}h pr create --title "Sync fix" --body-file body.md'
+  check_eq "#5178 an opening whose gh a pair of braces makes is refused, with lib/brace-pair.sh $bp_how" "2" "$rc"
+  check "#5178 and for the reason the plain one is, with lib/brace-pair.sh $bp_how" "is still running (" "$err"
+  fire "$REPO" 'ls src/{a,b}'
+  check_eq "#5178 control: a pair of braces that opens nothing passes, with lib/brace-pair.sh $bp_how" "0|" "$rc|$out$err"
+done
+GATE="$KEPT_GATE"
 out_running="$(bash "$LIB" outcome --dir "$REPO" --sha "$HEAD_SHA")"
 check_eq "the outcome verb reads a review in flight as running" "running" "${out_running%%$'\t'*}"
 # A start it cannot read is a dash, never a count of seconds from now.
@@ -1589,6 +1610,14 @@ for lib in pr-opening.sh merge-target.sh shell-words.py; do
   check "N7 as this command, which it could not read" "Refusing this command, which names gh and then pr: RECORD NOT READ" "$(cat "$ERR")"
   check_not "N7 and never as an opening" "Refusing to open the pull request" "$(cat "$ERR")"
   check "N7 with lib/$lib missing, the refusal names the reinstall" "claude-sync pull" "$(cat "$ERR")"
+  # A pair of braces can make gh and pr, and nothing here can write the pair out, so a command
+  # holding one gets the answer a gh pr command gets, said of what it holds (claude-config#5178).
+  payload_of "$REPO" "ls src/{a,b}" | bash "$MISSING/review-before-pr-gate.sh" > "$OUT" 2> "$ERR"; rc=$?
+  check_eq "#5178 with lib/$lib missing, a command holding a pair of braces is refused as a gh pr command is" "2" "$rc"
+  check "#5178 as this command, saying what it holds" "Refusing this command, which holds a pair of braces that can make gh and pr: RECORD NOT READ" "$(cat "$ERR")"
+  check_not "#5178 and never as one naming them" "which names gh and then pr" "$(cat "$ERR")"
+  payload_of "$REPO" "echo {a b}" | bash "$MISSING/review-before-pr-gate.sh" > "$OUT" 2> "$ERR"; rc=$?
+  check_eq "#5178 control: with lib/$lib missing, a command whose braces are no pair passes" "0" "$rc"
 done
 # The shared reading's own word file missing, with a review agent running: without that file the
 # shared reading takes any gh pr command for an opening, so each is refused as this command,
@@ -2272,7 +2301,7 @@ esac
 
 # The library that keeps the time, gone: an opening is refused naming it, never run unbounded.
 NO_BUDGET="$WORKDIR/hooks-no-budget"; mkdir -p "$NO_BUDGET"
-cp "$GATE" "$NO_BUDGET/"; cp -R "$DIR/lib" "$NO_BUDGET/lib"; rm -f "$NO_BUDGET/lib/gate-budget.sh"
+cp "$GATE" "$NO_BUDGET/"; cp -RL "$DIR/lib" "$NO_BUDGET/lib"; rm -f "$NO_BUDGET/lib/gate-budget.sh"
 reset_state; new_tx
 GATE_WHOLE="$GATE"; GATE="$NO_BUDGET/review-before-pr-gate.sh"
 fire "$REPO" "$CREATE"
@@ -2514,7 +2543,7 @@ check_eq "the scan names a call that nothing checks" "hook_context_json" "$(lib_
 # The nudge with lib/hook-notice.sh gone: the fallback says only the notice, so the nudge says it
 # did not run, and never drops its advice in silence.
 NOTICELESS="$WORKDIR/hooks-noticeless"; mkdir -p "$NOTICELESS"
-cp "$NUDGE" "$NOTICELESS/"; cp -R "$DIR/lib" "$NOTICELESS/lib"; rm -f "$NOTICELESS/lib/hook-notice.sh"
+cp "$NUDGE" "$NOTICELESS/"; cp -RL "$DIR/lib" "$NOTICELESS/lib"; rm -f "$NOTICELESS/lib/hook-notice.sh"
 NUDGE_WHOLE="$NUDGE"; NUDGE="$NOTICELESS/review-after-pr-nudge.sh"
 FAKE_GH_LIST="$OPEN_PR" nudge "$REPO" "$BRIEF"
 NUDGE="$NUDGE_WHOLE"
@@ -2526,7 +2555,7 @@ check_not "and no unknown command is run past" "command not found" "$err"
 # The gate with a push-scope.sh of another version, one without ps_runs_gh: the shared reading of
 # an opening runs through it, and without it every command reads as no opening.
 SHORT_LIB="$WORKDIR/hooks-short"; mkdir -p "$SHORT_LIB"
-cp "$GATE" "$SHORT_LIB/"; cp -R "$DIR/lib" "$SHORT_LIB/lib"
+cp "$GATE" "$SHORT_LIB/"; cp -RL "$DIR/lib" "$SHORT_LIB/lib"
 printf '\nunset -f ps_runs_gh\n' >> "$SHORT_LIB/lib/pr-opening.sh"
 reset_state; new_tx
 GATE_WHOLE="$GATE"; GATE="$SHORT_LIB/review-before-pr-gate.sh"
@@ -2694,7 +2723,7 @@ check_eq "and no lessons review was started for it" "0" "$(calls)"
 O config --unset "branch.feat/gadget.gh-merge-base"
 
 NOCHECK="$WORKDIR/hooks-nocheck"; mkdir -p "$NOCHECK"
-cp "$GATE" "$NOCHECK/"; cp -R "$DIR/lib" "$NOCHECK/lib"; rm -f "$NOCHECK/lib/pr-opening-check.sh"
+cp "$GATE" "$NOCHECK/"; cp -RL "$DIR/lib" "$NOCHECK/lib"; rm -f "$NOCHECK/lib/pr-opening-check.sh"
 reset_state; new_tx
 GATE_WHOLE="$GATE"; GATE="$NOCHECK/review-before-pr-gate.sh"
 fire "$OCR" "$OC_CREATE"
