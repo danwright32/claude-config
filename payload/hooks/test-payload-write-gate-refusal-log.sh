@@ -262,7 +262,7 @@ runbash "cd $FIX/dev && bash tests/mk.sh"
 field_is "k19: a script file the gate read is named" "$LOG" '[f["path"] for f in r["files"]]' "['$FIX/dev/tests/mk.sh']"
 BLOB="$(git hash-object "$FIX/dev/tests/mk.sh")"
 field_is "k20: a file git tracks, by its blob, which a replay reads back from git" "$LOG" '(r["files"][0]["tracked"], r["files"][0]["blob"])' "(True, '$BLOB')"
-grep -r -q -F "payload/hooks/z.sh" "$LOG" 2>/dev/null && check "k21: and nothing of its text is kept in the log" "it is" \
+grep -r -q -F "ln -s ../tests/a.sh" "$LOG" 2>/dev/null && check "k21: and nothing of its text is kept in the log" "it is" \
   || check "k21: and nothing of its text is kept in the log" ok
 
 fresh
