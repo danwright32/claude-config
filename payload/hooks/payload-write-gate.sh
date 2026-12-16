@@ -1602,7 +1602,7 @@ def script_places_known(tree, from_names, told=None):
             if not n.args or not known(n.args[0]) or any(k.arg in ("file", None) for k in n.keywords):
                 return False
         elif isinstance(f, ast.Attribute) and f.attr == "open":
-            if not all(known(a) for a in n.args):
+            if not (all(known(a) for a in n.args) and all(known(k.value) for k in n.keywords)):
                 return False
         elif file_call(n) or (isinstance(f, ast.Attribute) and f.attr in SCRIPT_PATH_MAKERS + SCRIPT_PATH_MOVERS and path_method(f)):
             if not (all(known(a) for a in n.args) and all(known(k.value) for k in n.keywords)):
@@ -1779,19 +1779,24 @@ def script_strings_as_text(cmd):
 #     joinpath(, by a path type given several words, in an f string, by .format or by % are
 #     judged as the one place they make. A name set once, to such words, stands for them, and
 #     the folder the script runs in stands for itself (os.getcwd(), Path.cwd(), os.curdir, in
-#     a script that names no chdir). Any other piece (the environment, a call, a name set
-#     twice, a name from a loop) is a value only the run knows, written ${the piece as the
-#     script has it}. What such a place is judged by:
-#       a. Where a folder stands before the piece, the words up to that folder are the known
-#          part of the place, and they are judged where they land, as a typed path is: refused
-#          in a payload folder at risk, let through in a folder that is none.
-#       b. Where no folder stands before the piece, where the place lands cannot be told. It
-#          is judged as a typed path holding a shell variable is: refused where its words
-#          name payload.
+#     a script that holds no chdir and gives os, the path type and getcwd no meaning of its
+#     own). Any other piece (the environment, a call, a name set twice, a name from a loop)
+#     is a value only the run knows, written ${the piece as the script has it}, or $_ where
+#     that would read as a value of the shell. What such a place is judged by:
+#       a. Where the piece comes after every payload word and a folder stands before it, the
+#          words up to that folder are the known part of the place, and they are judged where
+#          they land, as a typed path is: refused in a payload folder at risk, let through
+#          in a folder that is none.
+#       b. Where a payload word follows the piece, or no folder stands before it, where the
+#          place lands cannot be told: the piece may be a full path, which a join starts
+#          over from, or a folder of any name. It is judged as a typed path holding a shell
+#          variable is: refused where its words name payload, whatever folder is written
+#          before the piece.
 #       c. Where the script writes out every place it opens (script_places_known), such a
 #          place is handed to no call that takes a file, so it is no place the script opens
 #          (a web address, a message), unless that test takes the piece itself for written
-#          out (a call of os this reading follows no further).
+#          out (a call of os or tempfile this reading follows no further, so a place under
+#          tempfile.mkdtemp() is refused by b).
 #  2. A string that is one word naming payload once Python has read it, where the script spells
 #     it some other way (an escape, a line joined by a backslash, two strings side by side).
 #  3. A longer string, and a place made in 1 that holds a space: its payload words, and the
@@ -1823,12 +1828,33 @@ def script_places(script):
     in a string, by the readings above. Raises where Python cannot parse the script."""
     tree = ast.parse(script)
     nodes = list(ast.walk(tree))
-    stores, assigns, bad, from_names, renamed, moves = {}, {}, set(), [], False, False
+    stores, assigns, bad, from_names, renamed = {}, {}, set(), [], False
+    # A script that moves to another folder, by whatever name it calls that, has no folder its
+    # places can be judged from.
+    moves = "chdir" in script
+    # own: the names the script gives a meaning of its own, so os, a path type or getcwd under
+    # one of them no longer comes from Python. patched: the names it sets on something else
+    # (os.getcwd). from_os: the names taken from os as they are.
+    own, patched, from_os = set(), set(), set()
     for n in nodes:
         if isinstance(n, ast.Name) and not isinstance(n.ctx, ast.Load):
             stores[n.id] = stores.get(n.id, 0) + 1
-        if getattr(n, "attr", getattr(n, "id", None)) in ("chdir", "fchdir"):
-            moves = True
+            own.add(n.id)
+        if isinstance(n, ast.Attribute) and not isinstance(n.ctx, ast.Load):
+            patched.add(n.attr)
+        if isinstance(n, (ast.Import, ast.ImportFrom)):
+            home = None if isinstance(n, ast.Import) or n.level else n.module
+            for a in n.names:
+                if a.asname or a.name == "*" or home not in (None, "os", "pathlib"):
+                    own.add(a.asname or a.name)
+                elif home == "os":
+                    from_os.add(a.name)
+        elif not isinstance(n, (ast.alias, ast.keyword)):
+            for field in ("name", "rest", "arg"):
+                if isinstance(getattr(n, field, None), str):
+                    own.add(getattr(n, field))
+        if isinstance(n, (ast.Global, ast.Nonlocal)):
+            own.update(n.names)
         if isinstance(n, ast.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name):
             assigns.setdefault(n.targets[0].id, []).append(n.value)
         for field in ("name", "rest", "arg", "asname"):
@@ -1851,7 +1877,13 @@ def script_places(script):
         if getattr(n, "end_lineno", None) == getattr(n, "lineno", 0) and n.lineno <= len(rows):
             src = re.sub(r"\s+", "", rows[n.lineno - 1][n.col_offset:n.end_col_offset].decode("utf-8", "replace"))
         plain = src and len(src) <= 60 and re.search(r"[{}`\x00-\x1f\x7f]|(?i:payload)", src) is None
-        return "${" + src + "}" if plain else HOLE
+        # A name of the script spelled HOME or PWD is no value of the shell, so it is never
+        # written as one the place of a path would fill in.
+        return "${" + src + "}" if plain and src not in ("HOME", "PWD") else HOLE
+    def here(name):
+        # Whether a call or a value reached by this name still stands for the folder the script
+        # runs in: the script stays in that folder and gives no such name a meaning of its own.
+        return not moves and name not in own and "*" not in own and not patched & set(("getcwd", "cwd", "curdir"))
     def joined(pieces):
         out = ""
         for p in pieces:
@@ -1896,7 +1928,7 @@ def script_places(script):
                 chain[0] -= 1
                 named[n.id] = v if len(v) <= PLACE_CHARS else None
             return hole(n) if named[n.id] is None else named[n.id]
-        if isinstance(n, ast.Attribute) and n.attr == "curdir" and root_of(n) == "os" and not moves:
+        if isinstance(n, ast.Attribute) and n.attr == "curdir" and root_of(n) == "os" and here("os"):
             return "."
         if isinstance(n, ast.BinOp):
             if isinstance(n.op, ast.Add):
@@ -1913,9 +1945,10 @@ def script_places(script):
             f = n.func
             name = f.attr if isinstance(f, ast.Attribute) else f.id if isinstance(f, ast.Name) else ""
             # The folder the script runs in is the one its places are judged from, unless the
-            # script moves to another.
-            if name in ("getcwd", "cwd") and not n.args and not n.keywords and not moves \
-                    and (isinstance(f, ast.Name) or root_of(f) in ("os", "pathlib") + SCRIPT_PATH_TYPES):
+            # script moves to another or the call does not come from Python.
+            if name in ("getcwd", "cwd") and not n.args and not n.keywords \
+                    and (here(f.id) and f.id == "getcwd" and f.id in from_os if isinstance(f, ast.Name)
+                         else root_of(f) in ("os", "pathlib") + SCRIPT_PATH_TYPES and here(root_of(f))):
                 return "."
             if name == "join" and isinstance(f, ast.Attribute):
                 sep = f.value.value if isinstance(f.value, ast.Constant) else None
@@ -1958,10 +1991,12 @@ def script_places(script):
     out, seen, count, more = [], set(), {True: 0, False: 0}, [False]
     def note(words):
         at = SHELL_VALUE.search(words)
-        if at is not None and PLACE_NAMES.search(words):
-            # A piece only the run knows. The words before it, to the folder they end in, are the
-            # known part of the place, judged where it lands. Where no folder stands before the
-            # piece, where the place lands cannot be told, and its words are kept whole.
+        if at is not None and PLACE_NAMES.search(words) and PLACE_NAMES.search(words, at.start()) is None:
+            # A piece only the run knows, after every payload word. The words before it, to the
+            # folder they end in, are the known part of the place, judged where it lands. Where
+            # a payload word follows the piece, or no folder stands before it, where the place
+            # lands cannot be told (the piece may be a full path, or a folder of any name), and
+            # its words are kept whole.
             known_part = words[:words.rfind("/", 0, at.start()) + 1]
             if [s for s in known_part.split("/") if s not in ("", ".")]:
                 words = known_part

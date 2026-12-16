@@ -16,11 +16,14 @@
 #   5. a payload path inside a longer string, read only where the places are not written out;
 #   6. each way a script is handed to python, judged in the folder it runs in;
 #   7. a script Python cannot read;
-#   8. a place with a piece only the run knows, judged by its known part and where that lands;
+#   8. a place with a piece only the run knows: refused where a payload word follows the piece,
+#      judged by its known part and where that lands where the piece follows every payload word;
 #   9. a made place that names no payload folder, judged by where it really is alone;
 #  10. a flag of os.open, a write only beside a call to open(;
 #  11. what the first reading of made places left unread, and its limit;
-#  12. drafts of the gate, one line changed, that these rows catch: one that lets through what
+#  12. a place handed to open( by name, a script that moves to another folder or has a cwd of
+#      its own, and a piece spelled as a value of the shell;
+#  13. drafts of the gate, one line changed, that these rows catch: one that lets through what
 #      was refused before this change, and one that refuses a twin.
 #
 # Every file here is a stand in under a temporary folder. The watcher is a real process with a
@@ -479,10 +482,14 @@ PY
 script "$BODY"
 allowed "twin: a script that does not parse and writes nothing"
 
-echo "8. a piece only the run knows: the place is judged by its known part, where that lands"
+echo "8. a piece only the run knows: after every payload word, the place is judged by its known part"
 
 E="$FIX/elsewhere"
 mkdir -p "$E/payload/hooks"
+# The word payload as a script writes it in a join, and its twin: the name of the work folder
+# holds those letters too, so a twin swaps the quoted word alone.
+QUOTED_PAYLOAD='"payload"'
+QUOTED_TESTS='"tests"'
 # The script handed to python3 from a folder other than the checkout.
 script_in(){ runbash "$(printf 'cd %s && python3 - <<\x27EOF\x27\n%s\nEOF' "$1" "$2")"; }
 
@@ -533,7 +540,49 @@ for name in ["a", "b"]:
     open(os.path.join("$E", name, "payload", "x"), "w").write("x")
 PY
 script "$BODY"
-allowed "a piece from a loop in the middle of a place whose folder is written out and is no checkout"
+refused "a piece from a loop before the payload folder: no folder written before it settles where the place lands"
+says "as a path with a value only the run knows" "a path only the shell can work out"
+script "${BODY//$QUOTED_PAYLOAD/$QUOTED_TESTS}"
+allowed "twin: the same with a folder that is not payload"
+# Why: the piece can be the name of a checkout, a dot, or a full path, which a join starts over from.
+body <<PY
+import os
+for name in ["dev"]:
+    open(os.path.join("$FIX", name, "payload", "hooks", "x.sh"), "w").write("x")
+PY
+script "$BODY"
+refused "the folder above the checkout written out, the name of the checkout from a loop"
+body <<PY
+for wt in ["."]:
+    open(f"$FIX/dev/{wt}/payload/hooks/x.sh", "w").write("x")
+PY
+script "$BODY"
+refused "the checkout written out, a piece from a loop, then the payload folder"
+body <<'PY'
+for name in ["dev"]:
+    open(f"../{name}/payload/hooks/x.sh", "w").write("x")
+PY
+script "$BODY"
+refused "the folder above the one the script runs in, a piece from a loop, then the payload folder"
+script "${BODY//payload/tests}"
+allowed "twin: the same with a folder that is not payload"
+body <<PY
+import os
+sub = os.environ["RA"]
+open(os.path.join("$E", sub, "payload", "hooks", "x.sh"), "w").write("x")
+PY
+script "$BODY"
+refused "a folder that is no checkout, then a piece that may be a full path, then the payload folder"
+body <<PY
+import os
+from pathlib import Path
+sub = os.environ["RA"]
+(Path("$E") / sub / "payload" / "hooks" / "x.sh").write_text("x")
+PY
+script "$BODY"
+refused "the same with a path object"
+script "${BODY//$QUOTED_PAYLOAD/$QUOTED_TESTS}"
+allowed "twin: the same with a folder that is not payload"
 body <<'PY'
 import os, sys
 for d in sys.argv[1:]:
@@ -688,7 +737,95 @@ else
   echo "not measured: no Python older than 3.12 under /usr/bin, so the row for a script only a newer Python parses was not asked"
 fi
 
-echo "12. drafts of the gate these rows would catch"
+echo "12. a place handed over by name, a folder the script moves to, a piece spelled as the shell's own"
+
+body <<'PY'
+import io, os
+root = os.environ["RA"]
+with io.open(file=f"{root}/payload/hooks/x.sh", mode="w") as f:
+    f.write("x")
+PY
+script "$BODY"
+refused "io.open with the place given by name (file=), its start from the environment"
+script "${BODY//payload/tests}"
+allowed "twin: the same outside payload"
+body <<'PY'
+import os
+root = os.environ["RA"]
+os.open(path=root + "/payload/hooks/new.sh", flags=os.O_WRONLY | os.O_CREAT)
+PY
+script "$BODY"
+refused "os.open with the place given by name (path=)"
+script "${BODY//payload/tests}"
+allowed "twin: the same outside payload"
+body <<PY
+import io, sys
+host = sys.argv[0]
+with io.open(file="$E/out.txt", mode="w", encoding="utf-8") as f:
+    f.write(f"{host}/api/payload")
+PY
+script "$BODY"
+allowed "twin: a place given by name and written out, beside a web address the script only writes down"
+body <<PY
+from os import chdir as cd
+import os
+cd("$FIX/dev")
+open(os.path.join(os.getcwd(), "payload", "hooks", "x.sh"), "w").write("x")
+PY
+script_in "$E" "$BODY"
+refused "chdir taken from os under another name, then the folder the script is in joined with payload"
+body <<PY
+import os
+def cwd():
+    return "$FIX/dev"
+open(os.path.join(cwd(), "payload", "hooks", "x.sh"), "w").write("x")
+PY
+script_in "$E" "$BODY"
+refused "a function of the script named cwd, joined with payload"
+body <<PY
+import os
+def getcwd():
+    return "$FIX/dev"
+open(os.path.join(getcwd(), "payload", "hooks", "x.sh"), "w").write("x")
+PY
+script_in "$E" "$BODY"
+refused "a function of the script named getcwd, joined with payload"
+body <<'PY'
+import os
+from os import getcwd
+open(os.path.join(getcwd(), "payload", "hooks", "x.sh"), "w").write("x")
+PY
+script "$BODY"
+refused "twin: getcwd taken from os, run in the checkout"
+says "by the file it makes" "$FIX/dev/payload/hooks/x.sh"
+script_in "$E" "$BODY"
+allowed "twin: the same script run in a folder that is no checkout"
+body <<'PY'
+import os
+cwd = os.getcwd()
+open(os.path.join(cwd, "payload", "hooks", "x.sh"), "w").write("x")
+PY
+script "$BODY"
+refused "twin: a name of the script spelled cwd that holds os.getcwd(), run in the checkout"
+says "by the file it makes" "$FIX/dev/payload/hooks/x.sh"
+script_in "$E" "$BODY"
+allowed "twin: the same script run in a folder that is no checkout, where the name is no function"
+for spelled in HOME PWD; do
+  body <<PY
+for $spelled in ["$FIX/dev"]:
+    open(f"{$spelled}/payload/hooks/x.sh", "w").write("x")
+PY
+  script_in "$E" "$BODY"
+  refused "a loop name spelled $spelled, which is no value of the shell"
+done
+body <<PY
+for HOME in ["$E"]:
+    open(f"{HOME}/tests/x.sh", "w").write("x")
+PY
+script_in "$E" "$BODY"
+allowed "twin: the same loop name with a folder that is not payload"
+
+echo "13. drafts of the gate these rows would catch"
 
 # A copy of the gate with one line changed, beside the same lib folder. A copy that did not come
 # out one line different proves nothing, so that is checked first.
