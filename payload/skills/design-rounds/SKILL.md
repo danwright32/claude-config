@@ -845,9 +845,14 @@ on the local machine, never in a deployment), or for a mod, the mod's own band f
   without it the score counts only on the code it was measured on, and says so.
 - **SwiftUI**: `node capture-web.mjs --design <settled.html> --out <folder> --design-only` draws the
   design's side; then a snapshot test in the app's UI test target, using
-  `score/swiftui/DesignScoreTests/DesignScoreCapture.swift` (copied into that target), renders the
-  real view for each frame from the fixture at the frame's size, scale 1, in sRGB, with its decision
-  checks written in Swift, and fills in the same capture; `design_score.py score <folder>` scores it.
+  `score/swiftui/DesignScoreTests/DesignScoreCapture.swift` (copied into that target), pictures the
+  real view for each frame from the fixture at the frame's size, one pixel a point, in sRGB, with its
+  decision checks written in Swift, and fills in the same capture; `design_score.py score <folder>`
+  scores it. The picture is the window server's own picture of the view in a window on no screen,
+  drawn as the app's front window draws it, so it holds every control and shadow as the app shows
+  them (claude-config#5278: the same card pictured by the capture and by a window screenshot
+  agrees at every pixel). It needs a logged in session, and its colors are the Mac's display's: a
+  color the display cannot show comes back as the display shows it.
   Measured 2026-10-19: a SwiftUI view of two color bands matched Chrome's drawing of the same HTML
   at 100%, and the same view 15 levels off did not. Swift checks cannot run on the HTML design, so a
   SwiftUI score says its checks have no positive control.

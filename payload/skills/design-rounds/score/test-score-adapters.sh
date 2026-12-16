@@ -585,14 +585,131 @@ import PackageDescription
 let package = Package(name: "DesignScoreProof", platforms: [.macOS(.v14)],
   targets: [.target(name: "DesignScore"), .testTarget(name: "DesignScoreTests", dependencies: ["DesignScore"])])
 SWIFT
-  # Two snapshot tests, each filling its own capture: the view as designed, and one drawn 15 levels off.
+  # Four snapshot tests. Two fill a capture each: the view as designed, and one drawn 15 levels off.
+  # One pictures a card with a shadow over the controls AppKit draws, through the shared capture and
+  # in a window of the test's own, for the comparison below (claude-config#5278). One pictures a view
+  # that never stops changing.
   cat > "$PKG/Tests/DesignScoreTests/ProofTests.swift" <<'SWIFT'
-import DesignScore
+import AppKit
+@testable import DesignScore
 import SwiftUI
 import XCTest
 
+/// A card with a shadow, holding the controls AppKit draws for SwiftUI: a typed field, a switch, a
+/// slider and the default button. The foot of its frame is left bare.
+struct PanelView: View {
+    @State private var name = "Avery Quinn"
+    @State private var keep = true
+    @State private var level = 0.4
+    var body: some View {
+        ZStack {
+            Color(.sRGB, red: 0.94, green: 0.91, blue: 0.89).padding(.bottom, 24)
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Delete this draft").font(.headline)
+                TextField("Name", text: $name).textFieldStyle(.roundedBorder)
+                Toggle("Keep a copy", isOn: $keep).toggleStyle(.switch)
+                Slider(value: $level)
+                HStack {
+                    Spacer()
+                    Button("Cancel") {}
+                    Button("Delete") {}.buttonStyle(.borderedProminent)
+                }
+            }
+            .padding(16)
+            .frame(width: 260)
+            .background(Color(.sRGB, red: 0.98, green: 0.96, blue: 0.94))
+            .shadow(color: .black.opacity(0.3), radius: 12, y: 6)
+        }
+    }
+}
+
+@MainActor final class Ticker: ObservableObject {
+    @Published var ticks = 0
+}
+
+/// A view whose color is another one at every tick.
+struct MovingView: View {
+    @ObservedObject var ticker: Ticker
+    var body: some View {
+        Color(hue: Double(ticker.ticks % 10) / 10, saturation: 1, brightness: 1)
+    }
+}
+
+/// The reference's window. AppKit draws a window's controls as the front window of the app in use
+/// when the window answers yes to these two, which no header declares.
+final class FrontReference: NSWindow {
+    @objc(hasKeyAppearance) func looksKey() -> Bool { true }
+    @objc(hasMainAppearance) func looksMain() -> Bool { true }
+}
+
+/// The window server's picture of `view` in a clear window of this test's own making, at the scale
+/// the window is drawn at: what a screenshot of the window holds. It shares no code with the
+/// capture. Nil where the window server hands this process no picture.
+@MainActor func windowPicture(of view: some View, width: Int, height: Int, front: Bool) -> CGImage? {
+    let rect = NSRect(x: 0, y: 0, width: width, height: height)
+    let window: NSWindow = front
+        ? FrontReference(contentRect: rect, styleMask: .borderless, backing: .buffered, defer: false)
+        : NSWindow(contentRect: rect, styleMask: .borderless, backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.animationBehavior = .none
+    window.isOpaque = false
+    window.backgroundColor = .clear
+    window.hasShadow = false
+    window.appearance = NSAppearance(named: .aqua)
+    window.contentView = NSHostingView(rootView: view.frame(width: CGFloat(width), height: CGFloat(height)))
+    window.setFrameOrigin(NSPoint(x: -30_000, y: -30_000))
+    window.orderBack(nil)
+    defer { window.close() }
+    // By name, so this compiles whatever macOS the package is built for.
+    typealias Picture = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?
+    guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGWindowListCreateImage") else { return nil }
+    let picture = unsafeBitCast(symbol, to: Picture.self)
+    let options = CGWindowImageOption([.boundsIgnoreFraming, .bestResolution]).rawValue
+    var last: (image: CGImage, bytes: Data)?
+    for _ in 0..<120 {
+        window.displayIfNeeded()
+        CATransaction.flush()
+        guard let image = picture(.null, CGWindowListOption.optionIncludingWindow.rawValue,
+                                  CGWindowID(window.windowNumber), options)?.takeRetainedValue(),
+              let bytes = image.dataProvider?.data as Data? else { return nil }
+        if bytes == last?.bytes { return image }
+        last = (image, bytes)
+        RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(1.0 / 60))
+    }
+    return last?.image
+}
+
+/// Writes a picture as it is, pixel for pixel, in sRGB.
+func writeInSRGB(_ image: CGImage, to url: URL) throws {
+    guard let srgb = CGColorSpace(name: CGColorSpace.sRGB),
+          let context = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8,
+                                  bytesPerRow: 0, space: srgb, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
+        throw CocoaError(.fileWriteUnknown)
+    }
+    context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+    guard let out = context.makeImage(),
+          let dest = CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil) else {
+        throw CocoaError(.fileWriteUnknown)
+    }
+    CGImageDestinationAddImage(dest, out, nil)
+    guard CGImageDestinationFinalize(dest) else { throw CocoaError(.fileWriteUnknown) }
+}
+
 final class ProofTests: XCTestCase {
+    /// Where the window server hands this process no picture of its own window, the capture has
+    /// nothing to draw with. That is the machine's state and no fault of the adapter, so the test
+    /// stands down and says why in the folder the suite reads.
+    @MainActor func needWindowPictures() throws {
+        if windowPicture(of: Color.white, width: 8, height: 8, front: false) != nil { return }
+        let why = "the window server handed the test no picture of its own window, which it does only in a logged in session"
+        if let folder = ProcessInfo.processInfo.environment["CAPTURE_WINDOW"] {
+            try why.write(toFile: folder + "/unmeasured.txt", atomically: true, encoding: .utf8)
+        }
+        throw XCTSkip(why)
+    }
+
     @MainActor func draw(_ folder: String, sky: Double) throws {
+        try needWindowPictures()
         try DesignScoreCapture.capture(
             folder: URL(fileURLWithPath: ProcessInfo.processInfo.environment[folder]!),
             build: "BandsView", commit: String(repeating: "c", count: 40), dirty: false,
@@ -604,8 +721,45 @@ final class ProofTests: XCTestCase {
     }
     @MainActor func testAsDesigned() throws { try draw("CAPTURE_MATCH", sky: 60) }
     @MainActor func testOffByFifteen() throws { try draw("CAPTURE_OFF", sky: 75) }
+
+    @MainActor func testTheCaptureAndAWindowOfTheSameView() throws {
+        try needWindowPictures()
+        let folder = URL(fileURLWithPath: ProcessInfo.processInfo.environment["CAPTURE_WINDOW"]!)
+        // The one frame of this capture. Its design picture only says what size to draw at.
+        let (width, height) = (360, 260)
+        let blank = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                              space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        try writeInSRGB(try XCTUnwrap(blank?.makeImage()), to: folder.appendingPathComponent("panel-design.png"))
+        try Data(#"{"format": "design-capture", "version": 1, "frames": [{"id": "panel", "designImage": "panel-design.png"}]}"#.utf8)
+            .write(to: folder.appendingPathComponent("capture.json"))
+        try DesignScoreCapture.capture(
+            folder: folder, build: "PanelView", commit: String(repeating: "c", count: 40), dirty: false,
+            view: { _ in AnyView(PanelView()) }, checks: { _ in [] })
+        let window = try XCTUnwrap(windowPicture(of: PanelView(), width: width, height: height, front: true))
+        try writeInSRGB(window, to: folder.appendingPathComponent("panel-window.png"))
+        let dimmed = try XCTUnwrap(windowPicture(of: PanelView(), width: width, height: height, front: false))
+        try writeInSRGB(dimmed, to: folder.appendingPathComponent("panel-dimmed.png"))
+    }
+
+    @MainActor func testAViewThatNeverStopsChangingIsPicturedWhenTheWaitRunsOut() throws {
+        try needWindowPictures()
+        let ticker = Ticker()
+        let timer = Timer(timeInterval: 0.002, repeats: true) { _ in MainActor.assumeIsolated { ticker.ticks += 1 } }
+        RunLoop.current.add(timer, forMode: .default)
+        defer { timer.invalidate() }
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("design-score-moving-\(UUID().uuidString).png")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let ceiling = DesignScoreCapture.settleCeiling
+        DesignScoreCapture.settleCeiling = 0.25
+        defer { DesignScoreCapture.settleCeiling = ceiling }
+        try DesignScoreCapture.render(AnyView(MovingView(ticker: ticker)), width: 60, height: 40, to: file)
+        XCTAssertGreaterThan(ticker.ticks, 5, "the view changed while the capture waited on it")
+        let size = try DesignScoreCapture.pictureSize(file)
+        XCTAssertEqual([size.width, size.height], [60, 40])
+    }
 }
 SWIFT
+  mkdir -p "$T/swift-window"
   cat > "$T/bands.html" <<'HTML'
 <!doctype html>
 <html><head><meta charset="utf-8"><style>html, body { margin: 0; } .a, .b { width: 120px; height: 40px; } .a { background: #3c98da; } .b { background: #f6efe3; }</style></head>
@@ -619,12 +773,82 @@ HTML
     DESIGN_SCORE_PLAYWRIGHT="$PW" node "$ADAPTER" --design "$T/bands.html" --out "$T/swift-$name" --design-only --channel chrome --repo "$APP" > "$T/swift-$name.design.log" 2>&1 \
       || bad "the design side of the SwiftUI capture is drawn by the web adapter (--design-only)" "$(cat "$T/swift-$name.design.log")"
   done
-  verdict="$(CAPTURE_MATCH="$T/swift-match" CAPTURE_OFF="$T/swift-off" swift_xctest_run "$PKG" "$T/swift.log")"
+  verdict="$(CAPTURE_MATCH="$T/swift-match" CAPTURE_OFF="$T/swift-off" CAPTURE_WINDOW="$T/swift-window" swift_xctest_run "$PKG" "$T/swift.log")"
   if [ "${verdict%% *}" = unmeasured ]; then
     unmeasured_part "the SwiftUI adapter's snapshot tests were not run: ${verdict#unmeasured }"
   elif [ "$verdict" != ran ]; then
     bad "the SwiftUI snapshot tests run ($verdict)" "$(tail -30 "$T/swift.log")"
+  elif [ -s "$T/swift-window/unmeasured.txt" ]; then
+    unmeasured_part "the SwiftUI adapter's snapshot tests drew nothing: $(cat "$T/swift-window/unmeasured.txt")"
   else
+    # A test that was skipped or never ran would leave the assertions below reading an old folder (L288).
+    if said "Executed 4 tests, with 0 failures" "$T/swift.log"; then ok; else bad "all four snapshot tests ran, none skipped" "$(grep 'Executed' "$T/swift.log")"; fi
+    # The shared capture's picture against a window screenshot of the same view (claude-config#5278).
+    # The screenshot is at the scale the window is drawn at, so it is brought to one pixel a point
+    # here, by the mean of each square of pixels, and compared by the score's own rule. Both are
+    # compared as a window holds its pixels, each color scaled by its alpha: a clear pixel has no
+    # color to average, and the color a PNG keeps for a nearly clear one is mostly rounding.
+    python3 -B - "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)" "$T/swift-window" > "$T/swift-window.txt" 2>&1 <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+import design_score
+import pngio
+
+folder = sys.argv[2]
+
+
+def scaled_by_alpha(path):
+    wide, high, pixels = pngio.read_png(path)
+    out = bytearray(pixels)
+    for i in range(0, len(out), 4):
+        alpha = out[i + 3]
+        if alpha != 255:
+            out[i:i + 3] = bytes((c * alpha + 127) // 255 for c in out[i:i + 3])
+    return wide, high, bytes(out)
+
+
+built = scaled_by_alpha(folder + "/panel-built.png")
+window = scaled_by_alpha(folder + "/panel-window.png")
+dimmed = scaled_by_alpha(folder + "/panel-dimmed.png")
+
+
+def at_one_pixel_a_point(picture, width, height):
+    wide, high, pixels = picture
+    scale = wide // width
+    if scale < 1 or (wide, high) != (width * scale, height * scale):
+        return None
+    out = bytearray(width * height * 4)
+    area = scale * scale
+    for y in range(height):
+        rows = [(y * scale + dy) * wide * 4 for dy in range(scale)]
+        for x in range(width):
+            for channel in range(4):
+                total = sum(pixels[row + (x * scale + dx) * 4 + channel] for row in rows for dx in range(scale))
+                out[(y * width + x) * 4 + channel] = (total + area // 2) // area
+    return width, height, bytes(out)
+
+
+print("size %d by %d" % built[:2])
+screenshot = at_one_pixel_a_point(window, built[0], built[1])
+if screenshot is None:
+    print("the window screenshot is %d by %d, no whole multiple of the capture" % window[:2])
+else:
+    matched, compared, _ = design_score.compare(screenshot, built, [])
+    print("same %d of %d" % (matched, compared))
+# The mark ImageRenderer leaves where AppKit draws a control: a block of flat yellow.
+pixels = built[2]
+print("placeholder %d" % sum(1 for i in range(0, len(pixels), 4)
+                             if pixels[i] >= 240 and 180 <= pixels[i + 1] <= 220 and pixels[i + 2] <= 40))
+print("bare %d" % pixels[3::4].count(0))
+matched, compared, _ = design_score.compare(window, dimmed, [])
+print("front %d" % (compared - matched))
+PY
+    if said "^size 360 by 260$" "$T/swift-window.txt" && said "^same 93600 of 93600$" "$T/swift-window.txt"; then ok; else bad "the shared capture's picture of a card with a shadow over a typed field, a switch, a slider and buttons is a window screenshot of the same view, at every pixel" "$(cat "$T/swift-window.txt")"; fi
+    if said "^placeholder 0$" "$T/swift-window.txt"; then ok; else bad "the capture holds no placeholder where AppKit draws a control" "$(cat "$T/swift-window.txt")"; fi
+    if said "^bare [1-9]" "$T/swift-window.txt"; then ok; else bad "the capture is transparent where the view leaves its frame bare" "$(cat "$T/swift-window.txt")"; fi
+    # The screenshot is of a window drawn as the app's front window, which is how the app is seen in
+    # use: a window left in the background dims its switch and its default button.
+    if said "^front [1-9]" "$T/swift-window.txt"; then ok; else bad "the window the capture is compared with draws its controls as the front window does, not dimmed" "$(cat "$T/swift-window.txt")"; fi
     python3 "$SCORE" score "$T/swift-match" > "$T/swift-match.score" 2>&1; rc=$?
     if [ "$rc" -eq 0 ] && said "MATCHED" "$T/swift-match.score" && said ", swiftui," "$T/swift-match.score"; then ok; else bad "the real SwiftUI view, drawn at the frame's size in sRGB, matches the browser's drawing of the design at 100% (rc=$rc)" "$(cat "$T/swift-match.score")"; fi
     python3 "$SCORE" score "$T/swift-off" > "$T/swift-off.score" 2>&1; rc=$?

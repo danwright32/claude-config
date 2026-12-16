@@ -14334,7 +14334,16 @@ file (the document its `designFrameDocument(<id>)` gives, as a page of its own) 
 fixture route (the page with `?frame=<id>`) at the
 frame's width in one Chrome, runs `<design>.checks.js` on both, and scores. `score/swiftui/DesignScoreTests/DesignScoreCapture.swift` (SwiftUI) is copied into an
 app's UI test target: after `capture-web.mjs --design-only` draws the design's side, a snapshot test
-renders the real view per frame at scale 1 in sRGB, with Swift checks, into the same capture.
+pictures the real view per frame, one pixel a point in sRGB, with Swift checks, into the same capture.
+The picture is the window server's own picture of the view in a clear window that is on no screen,
+never comes to the front, and is drawn as the app's front window draws it, so it holds every
+control AppKit draws and every shadow where it falls (claude-config#5278). `ImageRenderer` drew a
+yellow placeholder for each such control, and reading the window back with `cacheDisplay` drew
+every shadow on the wrong side; `test-score-adapters.sh` holds the capture to a window screenshot
+of the same card, at every pixel. It needs a logged in session and no screen recording
+permission, a color comes back as the Mac's display shows it (within a level or two, further
+only where the display cannot show the color), and on a display drawn two pixels a point each
+pixel is the mean of the four the window drew.
 `test-score-adapters.sh` runs the web and terminal adapters' logic against a stand in browser
 everywhere, and on a Mac with Playwright, Chrome and Swift it runs all three for real on fixtures, at
 100% and then changed on purpose; elsewhere each part left unmeasured is said on a `SUITE-PART-UNMEASURED` line, which the
