@@ -391,6 +391,12 @@ ctx="$(printf '%s' "$out" | jq -r '.hookSpecificOutput.additionalContext // ""' 
 if denied "$out"; then fail "warn mode refused a merge whose run was attempted and failed: ${out:0:400}"
 elif says "$ctx" "so this merge is allowed" && says "$ctx" "would be refused in block mode" && says "$ctx" "fails C2"; then pass
 else fail "a failed run in warn mode did not merge with its verdict said: ${out:0:500}"; fi
+# The same attempted run under a merge that pins no head: an auto merge waits, a later push moves
+# the head, and what lands is a commit no run was attempted at. Refused until it pins.
+out="$(run_hook "$MERGE 7 --auto --squash")"
+expect_deny "warn mode with a run attempted and a merge that pins no head" "$out" "does not pin the head" \
+  "--match-head-commit $HEAD" "ALLOW_UNVERIFIED_MERGE=1"
+if says "$out" "so this merge is allowed"; then fail "an unpinned warn mode merge was also said to be allowed: ${out:0:400}"; else pass; fi
 # A run started at the head on this machine with no record posted from it is an attempt too.
 setup '{"mode": "warn", "no_record": true}'
 out="$(run_hook "$MERGE 7 --squash --match-head-commit $HEAD")"
@@ -564,6 +570,8 @@ else fail "the notice did not ask for the picker with the tally: ${out:0:500}"; 
 says "$reason" "Recommended: Keep warn" && pass || fail "with every refusal unmeasured egress, keeping warn is not what it recommends: $reason"
 says "$reason" "unseen-merge 1" && says "$reason" "unseen-merge is a pull request merged with no merge check" && pass \
   || fail "the question does not count the merge no hook saw, or does not say what one is: $reason"
+says "$reason" "on the GitHub website, by another tool, or with ALLOW_UNVERIFIED_MERGE=1" && pass \
+  || fail "the question does not name the override among the ways a merge goes unseen: $reason"
 says "$reason" "moved from 50% (when Dan was last asked" && says "$reason" "to 0%" && pass \
   || fail "the question does not say how the pass rate moved: $reason"
 out="$(notice)"

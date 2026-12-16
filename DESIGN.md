@@ -6233,7 +6233,7 @@ merge with no run attempted, and the tally counts the merges no hook saw.
 #5226 put the verification run in the merge steps of two skills, and left warn mode allowing every
 merge. A session that merged without following its skill, or was handed only a merge command by the
 end of turn check on its open pull requests, still merged with no run, and a merge made on GitHub's
-website or by another tool never reached the gate at all, so the pass rate that unlocks block mode
+website, by another tool or with `ALLOW_UNVERIFIED_MERGE=1` was never judged by the gate at all, so the pass rate that unlocks block mode
 was a rate over the merges a hook happened to see.
 
 - **Warn refuses no run, and merges on a failed one.** In `mode: warn` the merge check refuses a
@@ -6248,6 +6248,12 @@ was a rate over the merges a hook happened to see.
   run that started and died, or ended at its deadline, merge with its verdict said: warn exists to
   watch real runs fail. A malformed block alone is no attempt, since the commit it was made at
   cannot be read from it; neither is a record the area has changed since.
+- **A merge that pins no head is refused where a run verifies an area it touches.** A run speaks
+  for the head it was judged at. With a run attempted at one head, `gh pr merge --auto` with no
+  `--match-head-commit` passed the gate, and a later push could then merge a head no run was
+  attempted at. Warn now refuses `merge-unpinned` and `merge-pinned-elsewhere` there, as block
+  does, whatever the run found. A pull request touching only exempt files, or only areas no run
+  can verify, merges unpinned as before, and a merge tool that pins for itself is not asked to.
 - **Cannot tell refuses.** Comments or a list of files that GitHub did not answer for, or cut
   short, leave it unknown whether a run was attempted or which areas are touched, and warn mode
   used to merge on that. It now refuses, as `need` refuses to answer on the same three kinds.
@@ -6272,7 +6278,20 @@ was a rate over the merges a hook happened to see.
   passed, and leaving it out would let the rate that unlocks block mode read high while merges
   skip the check. That counts a merge whose run would have passed against the rate, which errs
   toward staying in warn. A merge made with `ALLOW_UNVERIFIED_MERGE=1` that the gate never judged
-  at that head is counted the same way.
+  at that head is counted the same way: the override leaves the gate before it judges, so such a
+  merge is unseen like one made on the website, and the question says so where it explains the
+  kind.
+- **Read as the account that can see the repository.** The count asks as the active gh account
+  first. Where GitHub tells that one the repository is not there or not its to read (a 401, 403
+  or 404), each other account signed in to github.com is tried by its token, the active account
+  never switched, and the first that reads the repository makes the rest of that count's reads.
+  Any other failure is a failed read and no other account is asked. No account able to read it
+  is a failed count that says so.
+- **One count of a repository at a time.** A count holds the system's own lock on
+  `<name>.unseen.lock` for as long as it runs. A second one, started by another session at the
+  same moment or by the hook once a slow count has outlasted the time it is waited on, finds
+  the lock held, reads nothing and records nothing. The lock goes with its holder however that
+  ends, so a count that died holds nothing and no age is guessed for it (L409).
 - **A failed read is said, never read as nothing unseen.** GitHub not answering, an answer that
   is not the shape expected, more closed pull requests than the 30 pages one count reads, and a
   stop for the GitHub allowance add and remove nothing. `<name>.unseen` beside the tally records
@@ -6296,8 +6315,16 @@ count due against 0.15 to 0.43 for the hook before this change, run in turn, so 
 disk adds nothing measurable; 0.26 to 0.33 seconds on the call that starts a count against 0.17 to
 0.26 on the call after it.
 
-Not covered: a merge into a branch other than the default one is not counted. The count reads with
-the gh account that is active when it runs, so a repository that account cannot read records a
-failed count each hour, which is said. The largest thing left alone: the count runs only on a Mac
-where a main session makes a Bash call, so a tally on a Mac nobody uses goes stale, which is said
-as the rate possibly reading high the next time it is read there.
+Not covered:
+
+- A repository with no line from the gate yet is never counted. The count reads back to a tally's
+  first entry, and only the gate starts a tally, so merges in a repository the gate has not judged
+  once on this Mac are in no rate.
+- A merge into a branch other than the default one is not counted.
+- An unseen line takes the time it was written, not the time of its merge (which it keeps apart, as
+  `merged_at`). So the first count of a tally lands every old unseen merge in the newest window at
+  once, and the rate can move on that day by more than any one day's merges would move it.
+- A repository no signed in account can read records a failed count each hour, which is said.
+- The largest thing left alone: the count runs only on a Mac where a main session makes a Bash
+  call, so a tally on a Mac nobody uses goes stale, which is said as the rate possibly reading
+  high the next time it is read there.

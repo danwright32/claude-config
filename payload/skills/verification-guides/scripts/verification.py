@@ -54,6 +54,7 @@ VERIFICATION_TRANSCRIPTS (default ~/.claude/projects) for whoami.
 """
 
 import calendar
+import fcntl
 import hashlib
 import ipaddress
 import json
@@ -1164,8 +1165,10 @@ def load_drives(receipt_id, home=None):
 # public repository and these lines name work repositories.
 #
 # THE MERGES NO HOOK SAW (claude-config#5284). The gate writes a line only for a merge it judges, so
-# one made on the GitHub website or by another tool would never be here. merge_check.py unseen reads
-# the repository's merged pull requests and appends each such one with the kind TALLY_UNSEEN, and
+# one made on the GitHub website, by another tool, or with ALLOW_UNVERIFIED_MERGE=1 at a head the
+# gate had not judged (the override leaves the gate before it judges) would never be here.
+# merge_check.py unseen reads the repository's merged pull requests and appends each such one with
+# the kind TALLY_UNSEEN, and
 # <name>.unseen beside the tally records when that count last started, last finished whole and last
 # failed. It COUNTS AS NOT PASSED, the same as a merge with no record: nothing judged it, so it
 # cannot be said to have passed, and leaving it out would let the rate that unlocks block mode read
@@ -1179,7 +1182,9 @@ TALLY_UNSEEN = "unseen-merge"
 TALLY_UNSEEN_SCHEMA = "verification-tally-unseen/1"
 # Chosen, not measured: how often a repository's merged pull requests are read, how soon after a
 # read that failed, how old a whole count may be before the rate is said to leave merges out, and
-# how long a count that has started is waited on before it is taken to have died.
+# how long a count that has started is waited on: the question is held that long for it, and the
+# hook tries to start one again after it. Whether a second count may run beside it is decided by
+# tally_unseen_lock, never by that time.
 TALLY_UNSEEN_EVERY_S = 6 * 3600
 TALLY_UNSEEN_RETRY_S = 3600
 TALLY_UNSEEN_FRESH_S = 2 * TALLY_UNSEEN_EVERY_S
@@ -1410,6 +1415,25 @@ def tally_unseen_write(slug, home=None, **times):
                             "through": _iso(mark["through"]), "failed": _iso(mark["failed"]),
                             "error": mark["error"]}) + "\n")
     os.replace(tmp, path)
+
+
+def tally_unseen_lock(slug, home=None):
+    """The hold on a repository's count of unseen merges, one at a time: an open file to close when
+    the count ends, or None while another process counts. It is the system's own lock on
+    <name>.unseen.lock, which goes with its holder however that ends, so a count that died holds
+    nothing and no age has to be guessed for it. The file itself stays."""
+    path = _unseen_path(slug, home) + ".lock"
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    held = open(path, "a")
+    try:
+        fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        held.close()
+        return None
+    except OSError:
+        held.close()
+        raise
+    return held
 
 
 def _unseen_running(mark, now):

@@ -15,9 +15,10 @@
 # through a subagent's merge or through merge-when-ready.sh is still asked about here (L247).
 #
 # THE MERGES NO HOOK SAW (claude-config#5284). A merge made on the GitHub website or by another tool
-# never reaches the gate, so this hook also starts the count that puts those in the tally:
+# never reaches the gate, and one made with ALLOW_UNVERIFIED_MERGE=1 leaves it before it judges, so
+# this hook also starts the count that puts those in the tally:
 # `merge_check.py unseen --detach`, which reads each repository's merged pull requests in a process
-# of its own that this hook never waits on. When a count is next due is kept as a time in
+# of its own that this hook never waits on, one count of a repository at a time. When a count is next due is kept as a time in
 # merge-tally/unseen-next, so the calls in between start no python for it. The question is held
 # while a count runs, and where the merges could not be counted it says so, with why, and does not
 # recommend block on a rate that may leave merges out.
@@ -106,8 +107,8 @@ for d in due:
                 " last asked, or when it was first measured) to %s" % (d["prs"], pct(d["last_rate"]), pct(d["rate"])))
     unseen = mc.unseen_said(d["unseen"])
     if d["kinds"].get(v.TALLY_UNSEEN):
-        unseen = (" %s is a pull request merged with no merge check, on the GitHub website or by another tool: it"
-                  " counts as would have been refused, since nothing judged it.%s" % (v.TALLY_UNSEEN, unseen))
+        unseen = (" %s is a pull request merged with no merge check, %s: it counts as would have been refused,"
+                  " since nothing judged it.%s" % (v.TALLY_UNSEEN, mc.UNSEEN_HOW, unseen))
     if d["unseen"]["state"] == "uncounted":
         rec = ("Recommended: Keep warn, until those merges are counted: the count is tried again every %d minutes, and"
                " this is asked again once the rate that holds them moves." % (v.TALLY_UNSEEN_RETRY_S // 60))

@@ -1686,6 +1686,48 @@ class WarnNeedsARun(unittest.TestCase):
         out = self.f.judge()
         self.assertEqual((out["decision"], out["passed"]), ("allow", True))
 
+    def test_an_unpinned_merge_is_refused_after_a_run_that_failed_since_a_later_push_could_land_with_none(self):
+        self.f.comments = [comment(record(fail=("C2",)))]
+        self.f.pin = "required "
+        out = self.f.judge()
+        self.assertEqual(kinds(out), ["failing-record", "merge-unpinned", "receipt-missing"])
+        self.refused(out, "does not pin", "--match-head-commit %s" % HEAD, "a push landing after this check")
+        self.assertNotIn("so this merge is allowed", out["text"])
+        self.assertIn("merge-unpinned", v.tally_read(SLUG, home=self.f.home)[7]["kinds"])
+
+    def test_an_unpinned_merge_is_refused_after_a_run_that_passed_too(self):
+        f = Fixture(os.path.join(self.tmp.name, "passing"))
+        f.areas = areas_doc(mode="warn")
+        f.pin = "required "
+        out = f.judge()
+        self.assertEqual(kinds(out), ["merge-unpinned"])
+        self.refused(out, "does not pin")
+
+    def test_a_merge_pinned_to_another_commit_is_refused_as_an_unpinned_one_is(self):
+        self.f.comments = [comment(record(fail=("C2",)))]
+        self.f.pin = "required " + OLD
+        out = self.f.judge()
+        self.refused(out, "this merge pins %s" % OLD)
+
+    def test_an_unpinned_merge_with_no_run_attempted_is_told_both_things_at_once(self):
+        self.f.pin = "required "
+        self.refused(self.f.judge(), "no verification run was attempted", "does not pin")
+
+    def test_an_unpinned_merge_touching_only_exempt_files_merges_as_before(self):
+        self.f.files = [{"filename": "docs/readme.md"}]
+        self.f.pin = "required "
+        self.allowed(self.f.judge(), "merge-unpinned")
+
+    def test_an_unpinned_merge_touching_only_an_area_no_run_can_verify_merges_as_before(self):
+        self.f.guides["invoices"] = MODEL_GUIDE
+        self.f.pin = "required "
+        self.allowed(self.f.judge(), "model-check-area", "merge-unpinned")
+
+    def test_a_merge_tool_that_pins_for_itself_is_not_asked_to_pin(self):
+        self.f.comments = [comment(record(fail=("C2",)))]
+        self.f.pin = "not-required"
+        self.allowed(self.f.judge(), "failing-record")
+
     def test_comments_github_did_not_answer_for_refuse_since_no_attempt_can_be_shown(self):
         write(os.path.join(self.f.dir, "comments.err"), "gh: Server Error (HTTP 502)")
         out = self.f.judge(skip=("comments",))
@@ -2179,6 +2221,118 @@ class UnseenMerges(unittest.TestCase):
         self.assertEqual((out["ok"], out["added"], self.calls), (True, [], []))
 
 
+class UnseenAccounts(unittest.TestCase):
+    """The count reads a repository as whichever signed in account can see it: the active one, and
+    where GitHub tells that one the repository is not there or not its to read, each other one by
+    its token, the active account never switched. Read as one account alone, a tally of a
+    repository another account owns could never be counted."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.home = self.tmp.name
+        self.now = T0 + 10 * DAY
+        self.logins = [("me", True), ("other", False), ("work", False)]   # (login, the active one)
+        self.sees = {None: False, "tok-work": True}   # who can read the repository; None is the active account
+        self.no_token = set()                         # logins gh hands no token for
+        self.refusal = "gh: Not Found (HTTP 404)"
+        self.calls = []                               # (token, words) of every call
+        path = v.tally_file(SLUG, home=self.home)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            f.write(json.dumps({"schema": v.TALLY_SCHEMA, "repo": SLUG, "pr": 1, "head_sha": HEAD, "at": iso(T0),
+                                "passed": True, "kinds": []}) + "\n")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def gh(self, args, token=None):
+        self.calls.append((token, list(args)))
+        if args[:2] == ["auth", "status"]:
+            return 0, json.dumps({"hosts": {"github.com": [{"login": l, "active": a} for l, a in self.logins]}}), ""
+        if args[:3] == ["auth", "token", "-u"]:
+            if args[3] in self.no_token:
+                return 1, "", "no oauth token found for github.com account %s" % args[3]
+            return 0, "tok-%s\n" % args[3], ""
+        if not self.sees.get(token):
+            return 1, "", self.refusal
+        url = next((a for a in args if a.startswith("repos/")), "")
+        if url == "repos/%s" % SLUG:
+            return 0, json.dumps({"full_name": SLUG, "default_branch": "main"}), ""
+        if "/pulls?" in url:
+            return 0, json.dumps([{"number": 8, "merged_at": iso(T0 + DAY), "updated_at": iso(T0 + DAY),
+                                   "head": {"sha": OLD}, "base": {"ref": "main", "sha": BASE}}]), ""
+        if "/contents/" in url:
+            return 0, json.dumps(areas_doc(mode="warn")), ""
+        return 1, "", "gh: unexpected call %r" % (args,)
+
+    def count(self):
+        return mc.unseen(SLUG, gh=self.gh, home=self.home, now=self.now)
+
+    def reads(self):
+        """The token each read of the repository's pull requests and files was made with."""
+        return [t for t, a in self.calls if any("/pulls?" in w or "/contents/" in w for w in a)]
+
+    def test_a_repository_the_active_account_cannot_see_is_read_as_the_account_that_can(self):
+        out = self.count()
+        self.assertEqual((out["ok"], out["added"], out["error"]), (True, [8], None))
+        self.assertEqual(self.reads(), ["tok-work", "tok-work"])
+        self.assertNotIn("tok-", json.dumps(out))
+
+    def test_the_active_account_reads_alone_when_it_can(self):
+        self.sees[None] = True
+        self.assertEqual(self.count()["added"], [8])
+        self.assertEqual(self.reads(), [None, None])
+        self.assertEqual([a for _t, a in self.calls if a[0] == "auth"], [])
+
+    def test_a_repository_no_signed_in_account_can_see_is_a_failed_count_that_says_so(self):
+        self.sees = {}
+        out = self.count()
+        self.assertEqual((out["ok"], out["added"]), (False, []))
+        self.assertIn("under any signed in account", out["error"])
+        self.assertIn("HTTP 404", out["error"])
+        self.assertNotIn("tok-", out["error"])
+        self.assertEqual(sorted(v.tally_read(SLUG, home=self.home)), [1])
+        self.assertEqual(v.tally_unseen_state(SLUG, home=self.home, now=self.now + 1)["state"], "uncounted")
+
+    def test_an_account_gh_hands_no_token_for_is_passed_over(self):
+        self.sees = {None: False, "tok-work": True}
+        self.no_token = {"other"}
+        self.assertEqual(self.count()["added"], [8])
+        self.assertNotIn("tok-other", [t for t, _a in self.calls])
+
+    def test_github_not_answering_is_a_failed_read_and_no_other_account_is_asked(self):
+        self.refusal = "gh: Server Error (HTTP 502)"
+        out = self.count()
+        self.assertEqual((out["ok"], out["added"]), (False, []))
+        self.assertIn("HTTP 502", out["error"])
+        self.assertEqual([a for _t, a in self.calls if a[0] == "auth"], [])
+
+    def test_cli_reads_through_gh_as_the_account_that_can_see_the_repository(self):
+        bin_dir = os.path.join(self.tmp.name, "bin")
+        os.makedirs(bin_dir)
+        gh = os.path.join(bin_dir, "gh")
+        listing = json.dumps([{"number": 8, "merged_at": iso(T0 + DAY), "updated_at": iso(T0 + DAY),
+                               "head": {"sha": OLD}, "base": {"ref": "main", "sha": BASE}}])
+        with open(gh, "w") as f:
+            f.write("#!/bin/sh\ncase \"$*\" in\n"
+                    "  'auth status'*) echo '{\"hosts\": {\"github.com\": [{\"login\": \"me\", \"active\": true},"
+                    " {\"login\": \"work\", \"active\": false}]}}'; exit 0 ;;\n"
+                    "  'auth token -u work') echo tok-work; exit 0 ;;\nesac\n"
+                    "[ \"$GH_TOKEN\" = tok-work ] || { echo 'gh: Not Found (HTTP 404)' >&2; exit 1; }\n"
+                    "case \"$*\" in\n  *pulls*) cat <<'EOF'\n%s\nEOF\n  ;;\n  *contents*) cat <<'EOF'\n%s\nEOF\n  ;;\n"
+                    "  *) echo '{\"default_branch\": \"main\"}' ;;\nesac\n"
+                    % (listing, json.dumps(areas_doc(mode="warn"))))
+        os.chmod(gh, 0o755)
+        env = dict(os.environ, VERIFICATION_HOME=self.home, PATH=bin_dir + os.pathsep + os.environ["PATH"],
+                   GH_ALLOWANCE_RETRIES="0", GH_ALLOWANCE_STATE_DIR=self.tmp.name)
+        env.pop("GH_TOKEN", None)
+        r = subprocess.run([sys.executable, os.path.join(HERE, "merge_check.py"), "unseen"],
+                           capture_output=True, text=True, env=env)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual([(o["repo"], o["ok"], o["added"]) for o in json.loads(r.stdout)], [(SLUG, True, [8])])
+        self.assertNotIn("tok-work", r.stdout + r.stderr)
+
+
 class UnseenSchedule(unittest.TestCase):
     """When the merges no hook saw are counted: every TALLY_UNSEEN_EVERY_S a repository, sooner after
     a read that failed, and never twice at once. The block mode question waits for a count that is
@@ -2303,6 +2457,91 @@ class UnseenSchedule(unittest.TestCase):
         out = json.loads(r.stdout)
         self.assertEqual([(o["repo"], o["ok"]) for o in out], [(SLUG, False)])
         self.assertIn("HTTP 502", r.stderr)
+
+
+class UnseenOneAtATime(unittest.TestCase):
+    """One count of a repository runs at a time, whoever starts the second: two sessions at once, or
+    the hook again once a slow count has outlasted the time it is waited on. The second reads
+    nothing and records nothing, and a count that died holds nothing."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.home = self.tmp.name
+        self.now = T0 + 10 * DAY
+        self.calls = []
+        self.meanwhile = None   # run once, while the listing is being read
+        path = v.tally_file(SLUG, home=self.home)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            f.write(json.dumps({"schema": v.TALLY_SCHEMA, "repo": SLUG, "pr": 1, "head_sha": HEAD, "at": iso(T0),
+                                "passed": True, "kinds": []}) + "\n")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def gh(self, args):
+        self.calls.append(list(args))
+        url = next((a for a in args if a.startswith("repos/")), "")
+        if "/pulls?" in url:
+            if self.meanwhile:
+                then, self.meanwhile = self.meanwhile, None
+                then()
+            return 0, json.dumps([{"number": 8, "merged_at": iso(T0 + DAY), "updated_at": iso(T0 + DAY),
+                                   "head": {"sha": OLD}, "base": {"ref": "main", "sha": BASE}}]), ""
+        if "/contents/" in url:
+            return 0, json.dumps(areas_doc(mode="warn")), ""
+        return 0, json.dumps({"full_name": SLUG, "default_branch": "main"}), ""
+
+    def count(self, now=None):
+        return mc.unseen(SLUG, gh=self.gh, home=self.home, now=self.now if now is None else now)
+
+    def test_a_second_count_started_beside_a_slow_one_reads_nothing_and_records_nothing(self):
+        second = {}
+
+        def started_again():
+            asked = len(self.calls)
+            # Later than a started count is waited on, as the hook would start it.
+            second["out"] = self.count(self.now + v.TALLY_UNSEEN_RUN_S + 1)
+            second["asked"] = len(self.calls) - asked
+
+        self.meanwhile = started_again
+        out = self.count()
+        self.assertEqual((second["out"]["running"], second["out"]["added"], second["asked"]), (True, [], 0))
+        self.assertEqual((out["ok"], out["running"], out["added"]), (True, False, [8]))
+        self.assertEqual(sorted(v.tally_read(SLUG, home=self.home)), [1, 8])
+        mark = v.tally_unseen_read(SLUG, home=self.home)
+        self.assertEqual((mark["started"], mark["through"], mark["failed"]), (self.now, self.now, None))
+
+    def test_a_count_another_process_holds_is_left_alone_and_one_that_died_holds_nothing(self):
+        holder = subprocess.Popen(
+            [sys.executable, "-B", "-c",
+             "import sys\nsys.path.insert(0, sys.argv[1])\nimport verification as v\n"
+             "lock = v.tally_unseen_lock(sys.argv[2], sys.argv[3])\n"
+             "print('held' if lock else 'refused', flush=True)\nsys.stdin.read()\n", HERE, SLUG, self.home],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        try:
+            self.assertEqual(holder.stdout.readline().strip(), "held")
+            out = self.count()
+            self.assertEqual((out["running"], out["added"], self.calls), (True, [], []))
+            self.assertEqual(v.tally_unseen_read(SLUG, home=self.home)["started"], None)
+            holder.kill()
+            holder.wait()
+            out = self.count()
+            self.assertEqual((out["ok"], out["running"], out["added"]), (True, False, [8]))
+        finally:
+            holder.kill()
+            holder.wait()
+            holder.stdin.close()
+            holder.stdout.close()
+
+    def test_a_count_whose_read_failed_holds_nothing_afterwards(self):
+        def broken(args):
+            return (1, "", "gh: Server Error (HTTP 502)") if any("/pulls?" in a for a in args) else self.gh(args)
+
+        out = mc.unseen(SLUG, gh=broken, home=self.home, now=self.now)
+        self.assertEqual((out["ok"], out["running"]), (False, False))
+        out = self.count(self.now + 1)
+        self.assertEqual((out["ok"], out["running"], out["added"]), (True, False, [8]))
 
 
 class Readers(unittest.TestCase):

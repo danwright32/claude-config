@@ -671,7 +671,10 @@ In `mode: warn` a merge goes ahead on a run that was attempted, whatever the run
 full verdict reaches the session. A merge that needs a run (an area `merge_check.py need` would
 name in `run_areas`) with none attempted at its head is refused, with the RUN step named, and so is
 one of which that cannot be told: GitHub did not answer for the pull request's files or comments,
-or cut its list of files short (claude-config#5284). A run counts as attempted for an area when
+or cut its list of files short (claude-config#5284). A merge that does not pin the head judged
+(no `--match-head-commit`, or one naming another commit) is refused as well wherever a run
+verifies an area it touches, whatever its run found: an auto merge that pins nothing can land a
+later push no run was attempted at. A run counts as attempted for an area when
 either holds, and nothing else does:
 
 - the pull request's comments hold a well formed `verification-run` record for the area made at the
@@ -686,13 +689,17 @@ attempt. An area a run cannot mend (a model check area, a guide missing on the b
 file no area owns never ask for a run, so they merge unverified in warn as before. Refused or not,
 the verdict is added to a
 tally per pull request under `~/.claude-verification/merge-tally/`. The tally also holds the merges
-no hook saw, made on the GitHub website or by another tool: `merge_check.py unseen` reads the pull
-requests merged into the default branch since the tally began and adds each one the gate did not
+no hook saw, made on the GitHub website, by another tool, or with `ALLOW_UNVERIFIED_MERGE=1` at a
+head the gate had not judged (the override leaves the gate before it judges):
+`merge_check.py unseen` reads the pull requests merged into the default branch since the tally began and adds each one the gate did not
 judge at the head that merged as not passed, with the kind `unseen-merge`, once per pull request.
 It counts against the pass rate like a merge with no record, since nothing judged it; a pull
 request whose base commit holds no areas.json, or one in block mode, is left out, as the gate
 would have left it. The notice hook starts that count for each repository every 6 hours, in a
-process of its own, and an hour after a read that failed. A failed read (GitHub not answering, more
+process of its own, and an hour after a read that failed. One count of a repository runs at a
+time, held by a lock the system drops with its holder, and it reads as the active gh account or,
+where that one cannot see the repository, as another signed in one, the active account never
+switched. A failed read (GitHub not answering, more
 closed pull requests than the 30 pages one count reads, the GitHub allowance kept for merges)
 adds and removes nothing; it is recorded in `<name>.unseen` beside the tally, and the verdict and
 the question then say the rate may read high, with why. `hooks/verification-tally-notice.sh`

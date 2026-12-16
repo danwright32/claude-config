@@ -35,7 +35,9 @@
 # whose run was attempted, whatever the run found, and hands the full verdict to the session through
 # additionalContext; it refuses a merge that needs a run (as `merge_check.py need` judges it) and has
 # none attempted at its head, or of which that cannot be told, naming the RUN step
-# (claude-config#5284). A run is attempted for an area once the pull request's comments hold a well
+# (claude-config#5284). It also refuses a merge that does not pin the head judged, where a run
+# verifies an area it touches: an unpinned auto merge can land a later push no run was attempted
+# at. A run is attempted for an area once the pull request's comments hold a well
 # formed record for it that speaks for the head, or this machine holds a receipt run_session.py start
 # wrote at the head naming it. Either way warn appends the verdict to a tally keyed by pull request
 # (verification.py, outside ~/.claude); verification-tally-notice.sh asks Dan whether to switch to
