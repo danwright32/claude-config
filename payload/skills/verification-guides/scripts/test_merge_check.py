@@ -2557,6 +2557,19 @@ class UnseenDetached(unittest.TestCase):
                 raise subprocess.TimeoutExpired("count", timeout)
             return self.rc
 
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.home = self.tmp.name
+        self.was = os.environ.get("VERIFICATION_HOME")
+        os.environ["VERIFICATION_HOME"] = self.home
+
+    def tearDown(self):
+        if self.was is None:
+            os.environ.pop("VERIFICATION_HOME", None)
+        else:
+            os.environ["VERIFICATION_HOME"] = self.was
+        self.tmp.cleanup()
+
     def start(self, rc):
         started = []
         real = mc.subprocess.Popen
@@ -2571,6 +2584,21 @@ class UnseenDetached(unittest.TestCase):
         finally:
             mc.subprocess.Popen = real
         return out, started
+
+    def test_a_count_that_ended_at_once_is_recorded_as_failed_with_its_exit_so_the_question_can_say_why(self):
+        self.start(3)
+        mark = v.tally_unseen_read(SLUG, self.home)
+        self.assertIsNotNone(mark["failed"])
+        self.assertIn("exit 3", mark["error"] or "")
+
+    def test_a_count_that_wrote_its_own_failure_keeps_that_reason(self):
+        v.tally_unseen_write(SLUG, self.home, started=T0, failed=T0 + 1, error="GitHub said 502")
+        self.start(4)
+        self.assertEqual(v.tally_unseen_read(SLUG, self.home)["error"], "GitHub said 502")
+
+    def test_a_count_still_running_records_no_failure(self):
+        self.start(None)
+        self.assertIsNone(v.tally_unseen_read(SLUG, self.home)["failed"])
 
     def test_a_count_still_running_when_the_start_is_left_is_a_start_that_worked(self):
         rc, started = self.start(None)

@@ -1777,8 +1777,20 @@ def _unseen_command(argv):
             except subprocess.TimeoutExpired:
                 return 0
             if rc != 0:
-                print("merge_check: unseen: the count started for %s ended at once (exit %s)"
-                      % (", ".join(due), rc), file=sys.stderr)
+                # Recorded as the count's own failure, so the question says these merges are
+                # uncounted and why, and the retry after a failure applies; the hook keeps no stderr.
+                why = "the count ended as it started (exit %s)" % rc
+                at = time.time()
+                for slug in due:
+                    try:
+                        mark = v.tally_unseen_read(slug, None)
+                        began = mark.get("started") or 0
+                        if any((mark.get(k) or 0) >= began and mark.get(k) for k in ("failed", "through")):
+                            continue  # the count wrote how it ended, which says more than its exit
+                        v.tally_unseen_write(slug, None, failed=at, error=why)
+                    except (v.VerificationError, OSError):
+                        pass  # the next due start tries again, and says it then
+                print("merge_check: unseen: %s: %s" % (", ".join(due), why), file=sys.stderr)
                 return 4
         return 0
     out = unseen_all(repos or None)
