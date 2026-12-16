@@ -1407,20 +1407,32 @@ each judged in the folder the shell runs that script in:
 - What one expression makes. Words joined by `+`, by `/` on a path object, by `join(` or
   `joinpath(`, by `Path(` given several words, in an f string, by `.format` or by `%` are judged
   as the one place they make, and a name set once to such words stands for them. So does the
-  folder the script runs in (`os.getcwd()`, `Path.cwd()`, `os.curdir`), in a script that names
-  no `chdir`. Any other piece (the environment, a call, a name set twice, a name from a loop) is
-  a value only the run knows, and the place is judged by what is known of it:
-  - Where a folder stands before the piece, the words up to that folder are judged where they
-    land, as a typed path is. `(Path("<a folder>/payload/hooks") / name).write_text(...)` in a
-    loop is refused where that folder is a checkout at risk, and let through in a session's own
-    worktree, in a copy with no repository and in another project.
-  - Where no folder stands before the piece, where the place lands cannot be told, and it is
-    refused as a typed path holding a shell variable is, where its words name payload:
+  folder the script runs in (`os.getcwd()`, `Path.cwd()`, `os.curdir`, a `getcwd()` taken from
+  os), in a script that holds no `chdir` under any name and gives `os`, the path type and
+  `getcwd` no meaning of its own; in one that does, that folder is a piece like any other. Any
+  other piece (the environment, a call, a name set twice, a name from a loop, whatever the name
+  is: one spelled `HOME` is not the shell's) is a value only the run knows, and the place is
+  judged by what is known of it:
+  - Where the piece comes after every payload word and a folder stands before it, the words up
+    to that folder are judged where they land, as a typed path is.
+    `(Path("<a folder>/payload/hooks") / name).write_text(...)` in a loop is refused where that
+    folder is a checkout at risk, and let through in a session's own worktree, in a copy with no
+    repository and in another project.
+  - Where a payload word follows the piece, or no folder stands before it, where the place lands
+    cannot be told, and it is refused as a typed path holding a shell variable is, whatever
+    folder is written before the piece: `os.path.join` starts over from a piece that is a full
+    path, and a piece may be a folder of any name, so the folder written first proves nothing.
     `open(os.path.join(os.environ['RA'], 'payload', 'x'), 'w')` is refused as a write to
-    `${os.environ['RA']}/payload/x`, and the same call with `'tests'` is let through.
-  - Where the script writes out every place it opens, such a place is handed to no call that
-    takes a file, so it is no place the script opens and is not judged: a web address
-    (`f"{host}/api/payload"`) in a script that writes `"out.txt"`.
+    `${os.environ['RA']}/payload/x`, and so is `os.path.join("<any folder>", name, "payload",
+    "x")` with `name` from a loop, in every project and in a session's own worktree. The same
+    calls with `'tests'` are let through.
+  - Where the script writes out every place it opens (to `open(`, to `.open(` by position or by
+    name, to a path object and to the functions of os, shutil, pathlib, io and tempfile), such
+    a place is handed to no call that takes a file, so it is no place the script opens and is
+    not judged: a web address (`f"{host}/api/payload"`) in a script that writes `"out.txt"`.
+    A piece that test itself takes for written out is still judged, since it is a folder: a
+    place under `tempfile.mkdtemp()` or `os.path.dirname(...)` joined with payload is refused,
+    a fixture in a temporary folder included.
 - A string that is one word naming payload once Python has read it, where the script spells it
   another way: an escape, a line joined by a backslash, two strings side by side.
 - A longer string that holds a payload path (a name with a space, a list of paths, a path behind
@@ -1441,7 +1453,11 @@ reading, where it holds the word payload at all or runs inside a payload folder.
 takes one step for each piece of the script, so its cost grows with the script's size.
 Not read, so read as before: a command the shared reader cannot say the folders of, a script
 piped into python (`cat <<EOF | python3`), a Python file written and then run, a path built some
-other way (a loop over letters, `chr`), and a node, perl, ruby or php script that joins its path.
+other way (a loop over letters, `chr`), a piece joined to the word payload with no slash
+(`f"payload{sub}/x.sh"`), a piece after the payload words that is a full path elsewhere, a place
+with a piece only the run knows that a script hands to a writer outside those five modules
+(`logging.basicConfig(filename=...)`, `zipfile`, `sqlite3.connect`) while it writes out every
+place it opens, and a node, perl, ruby or php script that joins its path.
 `hooks/test-payload-write-gate-python-writes.sh` holds the cases, each refusal beside a twin
 that stays allowed, on stand in files.
 
