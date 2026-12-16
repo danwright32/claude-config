@@ -1996,15 +1996,27 @@ r="$(sed -n 's/^  \([A-Za-z_]*\):.*$/\1/p' <<< "$app_triggers" | sort | tr '\n' 
 [ "$r" = "pull_request " ] \
   && check "#3981 the app workflow runs on pull requests and on nothing else" ok \
   || check "#3981 the app workflow runs on pull requests and on nothing else" "its triggers are: '$r'"
-# What starts it: the app, the helper the app starts, the fixtures its Swift tests decode, the two
-# suites it runs, and itself. A path left out is a change that can break the Swift tests with no
-# run to say so, and a skipped job reads as a passing one.
+# What starts it: the app, the helper the app starts, the fixtures its Swift tests decode, the
+# design score capture its tests compile from the design rounds skill, the two suites it runs, and
+# itself. A path left out is a change that can break the Swift tests with no run to say so, and a
+# skipped job reads as a passing one.
 app_paths="$(sed -n "s/^      - '\\(.*\\)'[[:space:]]*\$/\\1/p" <<< "$app_triggers" | sort)"
 want_paths="$(printf '%s\n' '.github/workflows/account-limits-app.yml' 'apps/account-limits/**' 'payload/mods/account-room/**' \
+  'payload/skills/design-rounds/score/swiftui/DesignScoreTests/DesignScoreCapture.swift' \
   'tests/fixtures/account-limits-board/**' 'tests/test-account-limits-app-scan.sh' 'tests/test-account-limits-app.sh' | sort)"
 [ "$app_paths" = "$want_paths" ] \
-  && check "#3981 the app workflow starts on the app, its helper, its fixtures, its two suites and itself" ok \
-  || check "#3981 the app workflow starts on the app, its helper, its fixtures, its two suites and itself" "its paths are: $(tr '\n' ' ' <<< "$app_paths")"
+  && check "#3981 the app workflow starts on the app, its helper, its fixtures, the capture its tests compile, its two suites and itself" ok \
+  || check "#3981 the app workflow starts on the app, its helper, its fixtures, the capture its tests compile, its two suites and itself" "its paths are: $(tr '\n' ' ' <<< "$app_paths")"
+# A source the project compiles from outside the app's folder changes the app's tests as surely as
+# one inside it, so each such source is held to the filter by what the project itself names.
+outside_sources="$(sed -n 's|.*path = "\.\./\.\./\([^"]*\)";.*|\1|p' "$DIR/../apps/account-limits/AccountLimits.xcodeproj/project.pbxproj" 2>/dev/null | sort -u)"
+unfiltered=""
+while IFS= read -r outside; do
+  [ -z "$outside" ] || grep -qxF "$outside" <<< "$app_paths" || unfiltered="$unfiltered $outside"
+done <<< "$outside_sources"
+[ -n "$outside_sources" ] && [ -z "$unfiltered" ] \
+  && check "#5278 every source the app's project compiles from outside its folder starts the app workflow" ok \
+  || check "#5278 every source the app's project compiles from outside its folder starts the app workflow" "the project names '$(tr '\n' ' ' <<< "$outside_sources")', and the filter lacks:${unfiltered:- (the project named none)}"
 # The fixtures entry is held to what the app's own sources name, in both directions, so a second
 # fixtures folder the Swift tests come to read cannot stay out of the filter.
 named_fixtures="$(grep -rhoE 'tests/fixtures/[A-Za-z0-9_-]+' "$DIR/../apps/account-limits" 2>/dev/null | sort -u)"
