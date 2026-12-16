@@ -804,6 +804,7 @@ installed(){ # installed <path inside the fake hooks folder> <the script it hand
   case "$parent/" in "$FAKE_HOOKS_REAL"/*) ;; *) parent="" ;; esac
   if [ -z "$parent" ] || [ -L "$at" ]; then
     echo "merge-when-ready-harness: refusing to write the stand in $at: it resolves outside the installed copy $FAKE_HOOKS_REAL, so it would overwrite a real file" >&2
+    printf 'SUITE-RESULT passed=0 failed=1\n'
     exit 2
   fi
   printf '#!/usr/bin/env bash\nprintf "%%s\\n" "%s" >> "$ST/installed-asked"\nexec bash "%s" "$@"\n' "$1" "$2" > "$at"

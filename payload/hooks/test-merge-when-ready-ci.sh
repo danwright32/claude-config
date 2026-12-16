@@ -43,9 +43,8 @@ mwr_harness_build
 #     issue's working notes). These sections run on the helper's own default waits, never the suite's
 #     zero, and every wait is crossed on the injected clock.
 # =================================================================================================
-# A run's cost is mostly its looks, each of which starts many processes, so these waits, the longest
-# in the suite, look at the helper's own default pace of a minute rather than the harness's 30
-# seconds: half the looks, and every bound below still holds at that pace (claude-config#5170).
+# A run's cost grows with how often it looks, so these long waits look less often
+# (claude-config#5170).
 mwr_poll_was="$MWR_POLL_SECONDS"
 export MWR_POLL_SECONDS=60
 # tick: run on every sleep, it moves GitHub along by the time since the update, as 2026-11-18 went:

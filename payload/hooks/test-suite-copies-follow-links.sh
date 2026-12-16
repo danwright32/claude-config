@@ -51,13 +51,13 @@ refused="$(cd "$TMPROOT" && DIR="$DIR" OUTSIDE="$OUTSIDE" bash -c '
   rm -rf "$FAKE_HOOKS/lib" && ln -s "$OUTSIDE" "$FAKE_HOOKS/lib" || exit 9
   rm -f "$FAKE_HOOKS/block-red-merge.sh" && ln -s "$OUTSIDE/gate.sh" "$FAKE_HOOKS/block-red-merge.sh" || exit 9
   said="$( (installed lib/pr-review.sh "$STUBS/pr-review.sh") 2>&1)"; rc=$?
-  case "$said" in *"refusing to write the stand in $FAKE_HOOKS/lib/pr-review.sh"*) said=named ;; esac
+  case "$said" in *"refusing to write the stand in $FAKE_HOOKS/lib/pr-review.sh"*"SUITE-RESULT passed=0 failed=1"*) said=named ;; esac
   printf "folder %s %s|" "$rc" "$said"
   said="$( (installed block-red-merge.sh "$STUBS/red-gate.sh") 2>&1)"; rc=$?
-  case "$said" in *"refusing to write the stand in $FAKE_HOOKS/block-red-merge.sh"*) said=named ;; esac
+  case "$said" in *"refusing to write the stand in $FAKE_HOOKS/block-red-merge.sh"*"SUITE-RESULT passed=0 failed=1"*) said=named ;; esac
   printf "file %s %s" "$rc" "$said"
 ' 2>&1)"
-check_eq "#5173 the harness refuses a stand in through a linked folder or over a linked file, naming it, and writes neither" \
+check_eq "#5173 the harness refuses a stand in through a linked folder or over a linked file, naming it and saying the suite failed, and writes neither" \
   "folder 2 named|file 2 named|real lib|real gate" "$refused|$(cat "$OUTSIDE/pr-review.sh")|$(cat "$OUTSIDE/gate.sh")"
 
 # ---- the scan: no suite copies its own folder, or anything in it, keeping links ----
@@ -120,16 +120,78 @@ check_eq "#5173 a listed suite that cannot be read stops the scan with exit 2 an
 
 # Every suite and harness in the repository, read from the files git ships rather than a list of
 # names (L96).
-SELF_TOP="$(bash "$DIR/lib/checkout-root.sh" "$DIR/.." 2>/dev/null || true)"
-FILES="$(bash "$DIR/lib/repo-files.sh" "$SELF_TOP" 2>/dev/null || true)"
-if [ -n "$SELF_TOP" ] && [ -f "$SELF_TOP/claude-sync" ] && [ -n "$FILES" ]; then
-  found="$(printf '%s\n' "$FILES" | python3 "$SCAN" --root "$SELF_TOP" 2>&1)"; found_rc=$?
-  check_eq "#5173 no suite or harness copies its own folder, or anything in it, keeping links; each copies with cp -RL" \
-    "0" "$found_rc${found:+
-$found}"
-else
-  echo "SUITE-PART-UNMEASURED this copy is not in a claude-config checkout, so its suites were not scanned for a copy that keeps links"
-fi
+# Sets WR_STATE to scanned (WR_TOP and WR_FILES hold the checkout and its files), not-checkout (the
+# payload is genuinely in no claude-config checkout, which leaves the scan unmeasured) or unread (it
+# could not be told, which fails the suite), and WR_TEXT to the reason. A "no" from the checkout test
+# is believed only when no folder above the payload holds claude-sync, a .git and this payload,
+# since the test answers no for any git failure too.
+whole_repo(){ # whole_repo <payload dir> <checkout-root script> <repo-files script>
+  WR_STATE=unread; WR_TEXT=""; WR_TOP=""; WR_FILES=""
+  local rc err real at
+  if ! command -v git >/dev/null 2>&1; then
+    WR_TEXT="git is not on the path, so whether $1 is in a checkout could not be asked"; return
+  fi
+  WR_TOP="$(bash "$2" "$1" 2>"$TMPROOT/wr-err")"; rc=$?
+  err="$(cat "$TMPROOT/wr-err" 2>/dev/null)"
+  if [ "$rc" -eq 1 ]; then
+    real="$(cd "$1" 2>/dev/null && pwd -P)"
+    at="$real"
+    while [ -n "$at" ] && [ "$at" != / ]; do
+      at="${at%/*}"; [ -n "$at" ] || at=/
+      if [ -f "$at/claude-sync" ] && [ -e "$at/.git" ] && [ "$(cd "$at/payload" 2>/dev/null && pwd -P)" = "$real" ]; then
+        WR_TEXT="checkout-root.sh said no although $at holds claude-sync, a .git and this payload, so git could not read it ($err)"; return
+      fi
+    done
+    WR_STATE=not-checkout; WR_TEXT="$err"; return
+  fi
+  if [ "$rc" -ne 0 ] || [ -z "$WR_TOP" ]; then
+    WR_TEXT="checkout-root.sh exited $rc, so whether $1 is in a checkout could not be read ($err)"; return
+  fi
+  WR_FILES="$(bash "$3" "$WR_TOP" 2>"$TMPROOT/wr-err")"; rc=$?
+  err="$(cat "$TMPROOT/wr-err" 2>/dev/null)"
+  if [ "$rc" -ne 0 ]; then
+    WR_TEXT="repo-files.sh exited $rc, so the files of $WR_TOP could not be listed ($err)"; return
+  fi
+  if [ -z "$WR_FILES" ]; then
+    WR_TEXT="repo-files.sh listed no files, although $WR_TOP holds this suite"; return
+  fi
+  WR_STATE=scanned
+}
+STUB="$TMPROOT/stubs"; mkdir -p "$STUB" "$TMPROOT/nogit" "$TMPROOT/loose/payload" "$TMPROOT/broken/payload"
+printf 'echo "checkout-root: it is in no git repository." >&2\nexit 1\n' > "$STUB/not-checkout.sh"
+printf 'exit 127\n' > "$STUB/exit-127.sh"
+printf 'echo "repo-files: git could not list the files." >&2\nexit 1\n' > "$STUB/list-fails.sh"
+printf 'exit 0\n' > "$STUB/list-empty.sh"
+: > "$TMPROOT/broken/claude-sync"; mkdir -p "$TMPROOT/broken/.git"
+wr_said(){ # the state, and the reason up to its first comma or "although"
+  local t
+  whole_repo "$@"; t="${WR_TEXT%%,*}"; printf '%s|%s' "$WR_STATE" "${t%% although*}"
+}
+check_eq "#5173 a payload in no checkout is unmeasured, saying the reason the checkout test gave" \
+  "not-checkout|checkout-root: it is in no git repository." "$(wr_said "$TMPROOT/loose/payload" "$STUB/not-checkout.sh" "$DIR/lib/repo-files.sh")"
+check_eq "#5173 a checkout test that ends other than yes or no is a failure to read, never unmeasured" \
+  "unread|checkout-root.sh exited 127" "$(wr_said "$TMPROOT/loose/payload" "$STUB/exit-127.sh" "$DIR/lib/repo-files.sh")"
+check_eq "#5173 a checkout git cannot read (claude-sync beside a broken .git) is a failure to read, never unmeasured" \
+  "unread|checkout-root.sh said no" "$(wr_said "$TMPROOT/broken/payload" "$DIR/lib/checkout-root.sh" "$DIR/lib/repo-files.sh")"
+check_eq "#5173 a file list that fails is a failure to read" \
+  "unread|repo-files.sh exited 1" "$(wr_said "$DIR/.." "$DIR/lib/checkout-root.sh" "$STUB/list-fails.sh")"
+check_eq "#5173 an empty file list from a checkout holding this suite is a failure to read" \
+  "unread|repo-files.sh listed no files" "$(wr_said "$DIR/.." "$DIR/lib/checkout-root.sh" "$STUB/list-empty.sh")"
+check_eq "#5173 git missing from the path is a failure to read" \
+  "unread|git is not on the path" "$(PATH="$TMPROOT/nogit" wr_said "$TMPROOT/loose/payload" "$STUB/not-checkout.sh" "$DIR/lib/repo-files.sh")"
+
+whole_repo "$DIR/.." "$DIR/lib/checkout-root.sh" "$DIR/lib/repo-files.sh"
+case "$WR_STATE" in
+  scanned)
+    found="$(printf '%s\n' "$WR_FILES" | python3 "$SCAN" --root "$WR_TOP" 2>&1)"; found_rc=$?
+    check_eq "#5173 no suite or harness copies its own folder, or anything in it, keeping links; each copies with cp -RL" \
+      "0" "$found_rc${found:+
+$found}" ;;
+  not-checkout)
+    echo "SUITE-PART-UNMEASURED the scan of every suite for a copy that keeps links, because $WR_TEXT" ;;
+  *)
+    check_eq "#5173 the repository's files could be read for the scan" "read" "$WR_TEXT" ;;
+esac
 
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
