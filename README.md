@@ -1378,20 +1378,24 @@ be read the command is read as it always was. Its rows:
   heredoc whose end marker is quoted (`cat` by its bare name or `/bin/cat`, with no option), then `python3 FILE` as the next and last command. FILE is one plain word ending in
   `.py`, written the same both times, and python3 is given nothing else. The places the file
   makes in one expression are judged as an inline script's are (#5169, below), so a place the
-  file joins from words is refused as it was.
+  file joins from words is refused as it was. A file that holds `chdir` keeps its strings read:
+  it opens its bare names in the folder it moves to.
 - A heredoc body `cat` copies by its full path, or into a file the command afterwards only
-  reads (#5149). `/bin/cat` is cat, where a Mac keeps it, and no other path is. The file may be
-  named again by `tail`, `head`, `cut`, `grep`, `cat` or `wc` under its bare name, or by
-  `bash -n FILE` and nothing more, where that command has no redirection and no substitution,
-  and every member of its pipeline is such a command. The file is spelled there as the copy
-  spells it, quotes included, and no other word of a reader holds a dollar sign: a value joined
-  to the name (`n.sh$X`), a count under a value (`tail -n $K`) and the file under another value
-  keep the body read. A command written before the copy may send its output to the file. Any other word
-  that holds the file's name keeps the body read as it was: a shell, `source`, an interpreter,
-  `chmod`, a value set to the name. A command with a group, a loop or a test in it is not
-  narrowed at all, and neither is one that could give a reader another meaning (a function, an
-  alias, `hash`, `PATH=`, `eval`, `source`, `exec`). `bash -n` reads a file and runs none of it,
-  so a `bash -n` of such a file is no longer read as a script being run.
+  reads (#5149). `/bin/cat` is cat, where a Mac keeps it, and no other path is. Every command
+  written after the copy is `tail`, `head`, `cut`, `grep`, `cat` or `wc` under its bare name, or
+  `bash -n FILE` and nothing more, with no redirection and no substitution, and every member of
+  its pipeline is such a command. Where it names the file, the file is spelled as the copy
+  spells it, quotes included, and no other word of that pipeline holds a dollar sign: a value
+  joined to the name (`n.sh$X`), a count under a value (`tail -n $K`) and the file under another
+  value keep the body read. Any other command after the copy keeps it read, whatever its words:
+  the shell keeps the last word of a reader, which is the file (`tail FILE; $_`), and a pattern
+  names the file without holding its name. Every command written before the copy is a `cd` to one
+  folder written out, one value written out given to a name of one letter (`N=/some/folder`), or
+  a pipeline the shell waits for whose output goes into the file, each of its commands a program
+  named by a plain word and, `echo` aside, no word the shell keeps for itself (`read`, `printf`).
+  Anything else before the copy may give cat, a reader or bash another meaning. A command with a
+  group, a loop or a test in it is not narrowed at all. `bash -n` reads a file and runs none of
+  it, so a `bash -n` of such a file is no longer read as a script being run.
 - The expression of `sed -i ''` (#5149): `sed -i '' EXPRESSION FILE...`, or `-e` before each
   expression, with `-E`, `-n` or `-r` as words of their own. The expression is one word in
   single quotes from end to end, on one line, holding `s` commands and nothing else (the flags
@@ -1400,8 +1404,10 @@ be read the command is read as it always was. Its rows:
   text. Every other word of that sed is one the shell hands over as written: beside an
   expression the shell fills in (a value or a substitution in double quotes, an unquoted
   pattern), no expression of the command is text, since which word is a file can then no longer
-  be told. sed is named bare, runs at the top of the command, is piped nowhere and has nothing
-  piped into it. Every file word
+  be told. The delimiter of each `s` command is one plain ASCII character. sed is named bare,
+  runs at the top of the command, is piped nowhere and has nothing piped into it, and before it
+  stands nothing but a `cd` to one folder written out and another `sed -i ''` of this kind: any
+  other command there may give sed another meaning. Every file word
   is judged as before, and the expression is still judged as the name of a file in every folder
   the command may run in: a sed that takes no word after `-i` reads `''` as its script and the
   expression as a file to edit. What the row stops reading is only what the shell never fills

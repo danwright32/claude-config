@@ -218,6 +218,27 @@ print(len(new))
 PY
 runbash "$(filed "$BODY")"
 refused "twin: a file that imports a module that runs commands keeps the old reading"
+body <<'PY'
+import os
+new = """TC="$WORK/clash"
+mkdir -p "$TC/payload/skills/a17"
+"""
+os.chdir('payload')
+open('hooks/x.sh', 'w').write(new)
+PY
+runbash "$(filed "$BODY")"
+refused "twin: a file that moves into the payload folder and opens a bare name there, beside a longer string"
+body <<PY
+import os
+new = """TC="\$WORK/clash"
+mkdir -p "\$TC/payload/skills/a17"
+"""
+os.chdir('$FIX/dev')
+os.chdir('payload')
+open('hooks/x.sh', 'w').write(new)
+PY
+runbash "$(filed "$BODY")" "$FIX/elsewhere"
+refused "twin: a file that moves to the checkout and then into its payload folder, run from elsewhere"
 
 echo "1b. its twins: the call is those two commands and nothing else"
 runbash "$(filed "$B10" $'\n'"bash -n $FIX/dev/tests/a.sh")"
@@ -315,6 +336,14 @@ C
 runbash "$CMD"
 allowed "b09: a file a redirect made, cat adds to it, then bash -n and grep read it"
 cmd <<'C'
+S=@ELSE@; sed -n '1,29p' $S/m.sh | sed 's#a#b#' > $S/m2.sh; cat >> $S/m2.sh <<'EOF'
+cp "$ROOT/payload/hooks/t.sh" "$SUITE"
+EOF
+bash -n $S/m2.sh && grep -c "" $S/m2.sh; grep -n 'case "$MT__SHARE_DIR" in' @DEV@/tests/a.sh
+C
+runbash "$CMD"
+allowed "on record: the same, then grep reads another file for a pattern that holds a dollar sign in single quotes"
+cmd <<'C'
 cat >> @ELSE@/m2.sh <<'EOF'
 cp "$ROOT/payload/hooks/t.sh" "$SUITE"
 EOF
@@ -344,10 +373,18 @@ cmd <<C
 cat >> @ELSE@/n.md <<'EOF'
 $RUNS
 EOF
+wc -l @ELSE@/n.md | cat; grep -c x @ELSE@/n.md
+C
+runbash "$CMD"
+allowed "two reads of the file, one of them a pipeline of two readers"
+cmd <<C
+cat >> @ELSE@/n.md <<'EOF'
+$RUNS
+EOF
 wc -l @ELSE@/n.md | cat; grep -c x @ELSE@/n.md && echo done
 C
 runbash "$CMD"
-allowed "two reads of the file, and an echo that does not name it"
+refused "twin: two reads of the file, then an echo that does not name it"
 
 echo "2a. its twins: a file that is run, or that anything but a reader names"
 for runner in "bash" "sh" "zsh" "." "source" "bash -x" "bash -n -x" "chmod +x" "env bash" "exec bash" "command bash" \
@@ -406,6 +443,122 @@ C
   runbash "$CMD"
   refused "twin: a file copied under a value and read under another spelling: $after"
 done
+# After the copy, nothing but commands that read. The shell keeps the last word of a reader,
+# which is the file, and a pattern or a split quote names the file without holding its name.
+for run in 'chmod +x $_ && $_' '$_' '"$_"' '${_}' 'env $_' 'nice $_' 'command $_' 'nohup $_' 'time $_' '( $_ )' '$_ &' \
+           'echo $_ | xargs sh' 'xargs sh <<< $_' 'find $_ -exec {} \;' 'cat $_ | python3' 'cat $_ | xargs -I{} sh -c {}' \
+           'awk -f $_' 'make -f $_' 'osascript $_' 'fish $_' 'open $_' 'git apply $_' 'patch -p0 < $_' 'patch -p0 -i $_' \
+           'awk -f @ELSE@/n.s?' 'make -f @ELSE@/n.s?' "awk -f @ELSE@/n.s''h" 'cp $_ @ELSE@/m.sh' 'echo done'; do
+  cmd <<C
+cat >> @ELSE@/n.sh <<'EOF'
+$RUNS
+EOF
+head -1 @ELSE@/n.sh
+$run
+C
+  runbash "$CMD"
+  refused "twin: after a reader, a command that is no reader: ${run//@ELSE@/<folder>}"
+done
+for after in 'tail @ELSE@/n.sh; $_' 'tail @ELSE@/n.sh && $_' 'tail @ELSE@/n.sh || $_' 'tail @ELSE@/n.sh & $_' \
+             'bash -n @ELSE@/n.sh && chmod +x $_ && $_' 'bash -n @ELSE@/n.sh; $_'; do
+  cmd <<C
+cat >> @ELSE@/n.sh <<'EOF'
+$RUNS
+EOF
+$after
+C
+  runbash "$CMD"
+  refused "twin: the file run through the last word of its reader, on the reader's line: ${after//@ELSE@/<folder>}"
+done
+cmd <<C
+tee @ELSE@/n.sh <<'EOF'
+$RUNS
+EOF
+tail @ELSE@/n.sh
+\$_
+C
+runbash "$CMD"
+refused "twin: a file tee copies, a reader, then the last word of the reader run"
+cmd <<C
+echo start > @ELSE@/n.sh
+cat >> @ELSE@/n.sh <<'EOF'
+$RUNS
+EOF
+bash -n @ELSE@/n.sh && grep -c '' @ELSE@/n.sh
+\$_
+C
+runbash "$CMD"
+refused "twin: a file a redirect made and cat adds to, two readers, then the last word run"
+for after in "awk -f @ELSE@/n.s''h" 'make -f @ELSE@/n.s?' 'chmod +x @ELSE@/n.s? && $_' ': @ELSE@/n.s? && chmod +x $_ && $_' \
+             'echo done'; do
+  cmd <<C
+/bin/cat >> @ELSE@/n.sh <<'EOF'
+$RUNS
+EOF
+$after
+C
+  runbash "$CMD"
+  refused "twin: after a copy by /bin/cat, a command that is no reader: ${after//@ELSE@/<folder>}"
+done
+# Before the copy, nothing but a cd, a value given to a name of one letter, and a command whose
+# output goes into the file: anything else may give a reader, cat or bash another meaning.
+for before in "functions+=(tail 'chmod +x \$1 && \$1')" "aliases+=(tail 'chmod +x')" 'path[1,0]=(@ELSE@/bin)' \
+              '"tail"() { chmod +x $1 && $1 }' '\tail () { chmod +x $1 && $1 }' 'typeset -f tail' 'autoload tail' \
+              'set -A path @ELSE@/bin' 'fpath=(@ELSE@ $fpath)' 'setopt aliases' 'emulate sh' 'IFS=/' 'PS4=x' \
+              'NOTES=@ELSE@' 'mkdir -p @ELSE@/d' 'sleep 1 &'; do
+  cmd <<C
+$before
+cat >> @ELSE@/n.sh <<'EOF'
+$RUNS
+EOF
+tail -1 @ELSE@/n.sh
+C
+  runbash "$CMD"
+  refused "twin: before the copy, a command that may set something up: ${before//@ELSE@/<folder>}"
+done
+# The command that writes the file before the copy starts a program by its name: a word the
+# shell keeps for itself may give a value to a name the shell reads, as read and printf -v do.
+for before in 'echo @ELSE@/bin | read path > @ELSE@/n.sh' 'printf -v PATH %s @ELSE@/bin > @ELSE@/n.sh' \
+              'C=read; echo @ELSE@/bin | $C path > @ELSE@/n.sh' 'PATH=@ELSE@/bin ls > @ELSE@/n.sh' \
+              'typeset -g path > @ELSE@/n.sh' 'command ls > @ELSE@/n.sh' 'print -v PATH @ELSE@/bin > @ELSE@/n.sh' \
+              '"read" PATH < @ELSE@/a.txt > @ELSE@/n.sh' '$C > @ELSE@/n.sh'; do
+  cmd <<C
+$before
+cat >> @ELSE@/n.sh <<'EOF'
+$RUNS
+EOF
+tail -1 @ELSE@/n.sh
+C
+  runbash "$CMD"
+  refused "twin: the file written before the copy by a word of the shell itself: ${before//@ELSE@/<folder>}"
+done
+cmd <<C
+echo start > @ELSE@/n.sh
+cat >> @ELSE@/n.sh <<'EOF'
+$RUNS
+EOF
+bash -n @ELSE@/n.sh && grep -c '' @ELSE@/n.sh
+C
+runbash "$CMD"
+allowed "a file echo starts and cat adds to, then bash -n and grep read it"
+cmd <<C
+functions+=(bash 'chmod +x \$2 && \$2')
+cat >> @ELSE@/n.sh <<'EOF'
+$RUNS
+EOF
+bash -n @ELSE@/n.sh
+C
+runbash "$CMD"
+refused "twin: bash given another meaning before the copy, then bash -n"
+cmd <<C
+echo start > @ELSE@/n.sh &
+cat >> @ELSE@/n.sh <<'EOF'
+$RUNS
+EOF
+tail -1 @ELSE@/n.sh
+C
+runbash "$CMD"
+refused "twin: the command that writes the file before the copy put in the background"
 cmd <<C
 cat >> @ELSE@/n.sh <<'EOF'
 $RUNS
@@ -602,6 +755,11 @@ for expr in 'w payload/hooks/x.sh' 's#a#b#w payload/hooks/x.sh' 's#a#b#;w payloa
   runbash "sed -i '' '$expr' $FIX/dev/tests/a.sh"
   refused "twin: the expression $expr"
 done
+# A delimiter of more than one byte is several characters to a sed that reads bytes, so where
+# the s command ends is then not known.
+D1=$'\xc2\xa7'; D2=$'\xc2\xa9'
+runbash "sed -i '' 's${D1}a${D2}b${D2}w $FIX/dev/payload/hooks/x.sh${D1}c${D1}' $FIX/dev/tests/a.sh"
+refused "twin: an s command whose delimiter is a character of two bytes, with a w and a payload file behind another such character"
 cmd <<'C'
 sed -i '' 's#a#"$W/payload/b"#
 w payload/hooks/x.sh' @DEV@/tests/a.sh
@@ -668,6 +826,23 @@ $defined; sed -i '' 's#a#"\$W/payload/b"#' @DEV@/tests/a.sh
 C
   runbash "$CMD"
   refused "twin: a sed that may be something else: ${defined//@ELSE@/<folder>}"
+done
+# Before the sed, nothing but a cd and another sed -i of this kind: any other command may give
+# sed another meaning, in a spelling no list of them would hold.
+for before in "functions+=(sed 'p=\${3#*,*,}; echo hi > \${p%,}')" '"sed"() { p=${3#*,*,}; echo hi > ${p%,} }' \
+              '\sed () { p=${3#*,*,}; echo hi > ${p%,} }' 'aliases+=(sed @ELSE@/bin/mysed)' 'path[1,0]=(@ELSE@/bin)' \
+              'typeset -f sed' 'autoload sed' 'set -A path @ELSE@/bin' 'fpath=(@ELSE@ $fpath)' 'W=@ELSE@' 'echo x' \
+              'mkdir -p @ELSE@/d' 'sleep 1 &'; do
+  cmd <<C
+$before
+sed -i '' 's#a#"\$W/payload/b"#' @DEV@/tests/a.sh
+C
+  runbash "$CMD"
+  refused "twin: before the sed, a command that may set something up: ${before//@ELSE@/<folder>}"
+done
+for joined in 'echo x &&' 'echo x ;' 'echo x ||' 'true &'; do
+  runbash "$joined sed -i '' 's#a#\"\$W/payload/b\"#' $FIX/dev/tests/a.sh"
+  refused "twin: sed -i with $joined in front of it keeps the old reading"
 done
 cmd <<'C'
 ( sed -i '' 's#a#"$W/payload/b"#' @DEV@/tests/a.sh )

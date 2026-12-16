@@ -1784,20 +1784,29 @@ def script_strings_as_text(cmd):
 #      b. The places the file makes in one expression are judged as an inline script has them
 #         judged (FILE_SCRIPTS, read where the inline scripts are): the strings blanked here
 #         were, by accident, all that refused a file writing to a place joined from words.
+#      c. The file holds no chdir: one that moves to another folder opens its bare names
+#         there, and the strings blanked here were all that refused it.
 #
 # 2. A BODY CAT COPIES BY ITS FULL PATH, OR INTO A FILE THAT IS AFTERWARDS ONLY READ
 #    (copied_and_read_as_text, parsed_only_as_nothing). The copied row takes a body for text
 #    where cat or tee is named bare and the file is named nowhere else in the command. Here:
 #      a. cat may be named /bin/cat, where a Mac keeps it. No other path is cat for certain.
-#      b. The file may be named again by a command that only reads it: tail, head, cut, grep,
-#         cat or wc by its bare name, or bash -n FILE and nothing more, with no redirection and
-#         no substitution, and every member of its pipeline such a command. The file is spelled
-#         there as the copy spells it, quotes included, and no other word of a reader holds a
-#         dollar sign (spelled_as_copied). A reader hands what it reads to nothing that runs it.
-#      c. A command written before the copy may send its output to the file (> or >>), which
-#         writes the file and runs nothing.
+#      b. Every command written after the copy only reads: tail, head, cut, grep, cat or wc by
+#         its bare name, or bash -n FILE and nothing more, with no redirection and no
+#         substitution, and every member of its pipeline such a command. Where it names the
+#         file, the file is spelled as the copy spells it, quotes included, and no other word
+#         of that pipeline holds a dollar sign (spelled_as_copied). A reader hands what it
+#         reads to nothing that runs it. A command that is no reader may run the file without
+#         holding its name: the shell keeps the last word of the reader before it, which is
+#         the file, and a pattern or a split quote names the file too.
+#      c. Every command written before the copy is a cd to one folder written out, one value
+#         written out given to a name of one letter (sets_nothing_up), or a pipeline the shell
+#         waits for whose output goes into the file by > or >> (writes_the_file). Any other
+#         command may give cat, a reader or bash another meaning, and the spellings of that
+#         are more than a list holds. The list is still asked (NOT_READ_BACK, DEFINES), of the
+#         commands of such a pipeline.
 #      d. Any other word of the command that holds the name of the file keeps the body read,
-#         as it was: a shell, a source, an interpreter, a value, the body of another heredoc.
+#         as it was: a value, the body of another heredoc.
 #    bash -n reads a file and runs none of it, and the shared reader takes any file bash is
 #    given for one it runs. So a bash -n of such a file is blanked for the reading of commands
 #    alone (the parsed only row), and the body stays in that reading, where a script file the
@@ -1810,8 +1819,10 @@ def script_strings_as_text(cmd):
 #      a. It is one word in single quotes from end to end, so the shell changes nothing in it,
 #         on one line, and it is s commands and nothing else (only_substitutes): a w command or
 #         flag writes a file, the e command or flag of GNU sed runs one, and neither is text.
+#         The delimiter of each s command is one plain ASCII character.
 #      b. sed is named bare, runs at the top of the command, piped nowhere and with nothing
-#         piped into it, and nothing in the command can make sed something else.
+#         piped into it. Before it stands nothing but a cd to one folder written out and
+#         another sed -i of this kind, so nothing in the command can make sed something else.
 #    Every file word is judged as it was. And the expression is STILL JUDGED AS A FILE, by where
 #    a file of exactly that name would be (SED_WORDS, add_literal): a sed that takes no word
 #    after -i reads the empty word as its script and the expression as a file to edit, so an
@@ -1822,15 +1833,38 @@ CAT_PATHS = ("/bin/cat",)
 READERS = ("tail", "head", "cut", "grep", "cat", "wc")
 # What in a command may give cat, tee, a reader or sed another meaning, or hand a body on to a
 # shell. Asked of the command with the text being judged blanked, so a word of that text is no
-# such thing. DEFINES is asked of the first word of every command the shared reader finds.
-OTHER_MEANING = (r"[<>]\(|\bfunction\b|\balias\b|\bhash\b|\b(?:PATH|path)\+?=|\b(?:functions|aliases|galiases|commands)\["
+# such thing. DEFINES is asked of the first word of every command the shared reader finds, and
+# of every word of one that starts with a word such as command or with a value given to a name.
+OTHER_MEANING = (r"[<>]\(|\(\s*\)|\bfunction\b|\balias\b|\bhash\b|\bautoload\b"
+                 r"|(?<![A-Za-z0-9_])(?:PATH|path|FPATH|fpath|CDPATH|cdpath|functions|aliases|galiases|saliases|commands"
+                 r"|dis_functions|dis_aliases|dis_galiases|dis_saliases|builtins|options|module_path|MODULE_PATH)(?:\+|=|\[)"
                  r"|(?:^|[\s;&|(){}])(?:[^\s;&|(){}]*/)?(?:%s)\s*\(\s*\)")
 NOT_READ_BACK = re.compile(OTHER_MEANING % "|".join(READERS + ("tee", "bash")))
 NOT_PLAIN_SED = re.compile(OTHER_MEANING % "sed")
 # A first word that gives a later word another meaning, runs text as commands, or sends what
 # every later command prints somewhere else.
-DEFINES = (".", "source", "eval", "exec", "coproc", "trap", "builtin", "enable", "autoload", "unhash", "unalias",
-           "unfunction")
+DEFINES = (".", "source", "eval", "exec", "coproc", "trap", "builtin", "enable", "disable", "autoload", "unhash", "unalias",
+           "unfunction", "functions", "alias", "hash", "rehash", "typeset", "declare", "local", "export", "readonly",
+           "integer", "float", "set", "setopt", "unsetopt", "emulate", "shopt", "zmodload")
+# The words zsh and bash keep for themselves, but echo: a command that starts with one runs in
+# the session shell and may change what a later word means there. Asked of the commands that
+# write the file before a copy (writes_the_file), which otherwise start a program.
+SHELL_OWN = frozenset("""
+- . : [ [[ ]] ! { } alias autoload bg bind bindkey break builtin bye caller cap case cd chdir clone command
+comparguments compcall compctl compdescribe compfiles compgen compgroups complete compopt compquote comptags
+comptry compvalues continue coproc declare dirs disable disown do done echotc echoti elif else emulate enable
+end esac eval exec exit export false fc fg fi float for foreach function functions getcap getln getopts hash
+help history if in integer jobs kill let limit local log logout mapfile nocorrect noglob popd print printf
+private pushd pushln pwd r read readarray readonly rehash repeat return sched select set setcap setopt shift
+shopt source stat strftime suspend syserror sysopen sysread sysseek syswrite test then time times trap true
+ttyctl type typeset ulimit umask unalias unfunction unhash unlimit unset unsetopt until vared wait whence
+where which while zcompile zcurses zformat zftp zle zmodload zparseopts zprof zpty zregexparse zselect
+zsocket zstat zstyle zsystem ztcp
+""".split())
+PROGRAM_NAME = re.compile(r"[A-Za-z0-9_.+-][A-Za-z0-9_./+-]*\Z")
+# Words in front of a command that leave it the command it is, and a word that only gives a value.
+IN_FRONT = ("command", "noglob", "nocorrect", "time", "-", "!")
+GIVES_A_VALUE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:\[[^\]]*\])?\+?=")
 SCRIPT_FILE_NAME = re.compile(r"(?!-)[A-Za-z0-9_./@%+,:=-]+\.py\Z")
 FILE_RUN = re.compile(r"\n[ \t]*python[0-9.]*[ \t]+\S")
 # The heredoc bodies the file script string row read as scripts: (where the << is, body start, body end).
@@ -1843,9 +1877,29 @@ def defines_nothing(cmd, parts):
             words = _sw.shell_tokens(cmd[p["start"]:p["end"]])
         except Exception:
             return False
-        if words and words[0] in DEFINES:
+        k = 0
+        while k < len(words) and (words[k] in IN_FRONT or GIVES_A_VALUE.match(words[k])):
+            k += 1
+        # Behind a word such as command, an option may still stand before the word asked about.
+        if any(w in DEFINES for w in (words[k:] if k else words[:1])):
             return False
     return True
+
+def sets_nothing_up(cmd, p, names=True):
+    """Whether the command p is a cd to one folder written out or, with names, gives one value
+    written out to a name of one letter, and is joined to what follows by && or ; or a line
+    break. Such a command gives no later word another meaning: no name the shell or a program
+    it starts reads is one letter long."""
+    if p["scope"] != (0,) or p["inner"] or p["openers"] or p["how"] not in ("&&", ";", "\n"):
+        return False
+    text = cmd[p["start"]:p["end"]]
+    words = plain_words(text)
+    if not words:
+        return False
+    first = text[words[0][0]:words[0][1]]
+    if len(words) == 2 and first == "cd":
+        return bool(words[1][2]) and not words[1][2].startswith("-")
+    return names and len(words) == 1 and re.match(r"[A-Za-z]=", first) is not None
 
 def file_script_strings_as_text(cmd):
     """cmd with the inside of each longer string of a Python file blanked, line breaks kept, where
@@ -1887,6 +1941,10 @@ def file_script_strings_as_text(cmd):
         if not heredocs[0][0] or cmd.startswith("<<-", spans[0][0]):
             return cmd
         start, end = spans[0][1], spans[0][2]
+        # A file that moves to another folder opens its bare names there, which nothing here
+        # works out, so its strings stay read.
+        if "chdir" in cmd[start:end]:
+            return cmd
         found = script_text(cmd[start:end])
         if not found:
             return cmd
@@ -1954,6 +2012,8 @@ def only_reads(cmd, parts, at, spelled, names):
         hi += 1
     if parts[hi]["how"] == "|":
         return None
+    # A pipeline that does not name the file reads something else, under whatever words it has.
+    held = any(n in cmd[p["start"]:p["end"]] for p in parts[lo:hi + 1] for n in names)
     kinds = []
     for p in parts[lo:hi + 1]:
         if p["scope"] != (0,) or p["inner"] or p["openers"]:
@@ -1962,10 +2022,34 @@ def only_reads(cmd, parts, at, spelled, names):
         if not words:
             return None
         kind = names_reader(words)
-        if kind is None or not spelled_as_copied(cmd[p["start"]:p["end"]], spelled, names):
+        if kind is None or (held and not spelled_as_copied(cmd[p["start"]:p["end"]], spelled, names)):
             return None
         kinds.append(kind)
     return kinds[at - lo]
+
+def writes_the_file(cmd, parts, at, names):
+    """Whether the command parts[at], written before the copy, belongs to a pipeline the session
+    shell runs itself and waits for, whose last command sends its output to the file and names
+    it no other way: "writes" for that last command, "feeds" for one before it, or None."""
+    lo = hi = at
+    while lo > 0 and parts[lo - 1]["how"] == "|":
+        lo -= 1
+    while parts[hi]["how"] == "|" and hi + 1 < len(parts):
+        hi += 1
+    if parts[hi]["how"] not in ("&&", ";", "\n"):
+        return None
+    for p in parts[lo:hi + 1]:
+        if p["scope"] != (0,) or p["inner"] or p["openers"]:
+            return None
+        # Each starts a program by a name written out. A word of the shell itself may give a
+        # value to a name the shell reads (read, printf -v), and so may a value in front.
+        words = _sw.shell_tokens(cmd[p["start"]:p["end"]])
+        if not words or isinstance(words[0], _sw.Redirection) or words[0] in SHELL_OWN \
+                or not PROGRAM_NAME.match(words[0]):
+            return None
+    if not only_sends_output_to(cmd[parts[hi]["start"]:parts[hi]["end"]], names):
+        return None
+    return "writes" if at == hi else "feeds"
 
 def only_sends_output_to(text, names):
     """Whether every word of one command that holds one of names is the file an output
@@ -2026,20 +2110,31 @@ def read_back(cmd):
             left, parsing = list(cmd), []
             left[parts[at]["start"]:parts[at]["end"]] = " " * (parts[at]["end"] - parts[at]["start"])
             left[start:end] = " " * (end - start)
+            # After the copy, every command only reads: the shell keeps the last word of a
+            # reader, which is the file, and a pattern names the file without holding its name,
+            # so a command that is no reader may run the file whatever its words are. Before the
+            # copy, every command sets nothing up or writes the file: any other may give cat, a
+            # reader or bash another meaning, in a spelling no list of them would hold.
+            plain = True
             for k, p in enumerate(parts):
                 text = cmd[p["start"]:p["end"]]
-                if k == at or not any(n in text for n in names):
+                if k == at or not text.strip():
                     continue
-                kind = only_reads(cmd, parts, k, spelled, names)
-                if kind is None and k < at and p["scope"] == (0,) and not p["inner"] and not p["openers"] \
-                        and only_sends_output_to(text, names):
-                    kind = "writes"
+                if k > at:
+                    kind = only_reads(cmd, parts, k, spelled, names)
+                elif sets_nothing_up(cmd, p):
+                    kind = "sets"
+                else:
+                    kind = writes_the_file(cmd, parts, k, names)
                 if kind is None:
+                    plain = False
+                    break
+                if kind in ("sets", "feeds") or not any(n in text for n in names):
                     continue
                 left[p["start"]:p["end"]] = " " * (p["end"] - p["start"])
                 if kind == "parses":
                     parsing.append((p["start"], p["end"]))
-            if any(n in "".join(left) for n in names):
+            if not plain or any(n in "".join(left) for n in names):
                 continue
             bodies.append((start, end))
             parsed += parsing
@@ -2120,7 +2215,9 @@ def only_substitutes(script):
         if script[i] != "s" or i + 1 >= n:
             return False
         d = script[i + 1]
-        if d.isalnum() or d.isspace() or d in "\\;":
+        # A delimiter outside plain ASCII is several bytes, and a sed that reads bytes ends the
+        # pattern at the first of them.
+        if d.isalnum() or d.isspace() or d in "\\;" or not " " < d < "\x7f":
             return False
         i += 2
         for pattern in (True, False):
@@ -2200,18 +2297,25 @@ def sed_expressions_as_text(cmd):
         _sw.commands(cmd, parts=parts, unsure=unsure)
         if unsure or _sw.read_crudely(cmd):
             return cmd
-        found = []
+        found, of_this_kind = [], []
         top = sorted((p for p in parts if p["scope"] == (0,)), key=lambda p: p["start"])
         for k, p in enumerate(top):
             if p["inner"] or p["openers"] or p["how"] in ("|", "&"):
+                continue
+            # Before it, only a cd and another sed -i of this kind: any other command may give
+            # sed another meaning, in a spelling no list of them would hold.
+            if not all(q["start"] >= p["start"] or q in of_this_kind or sets_nothing_up(cmd, q, False) for q in parts):
                 continue
             # Nor a sed that anything is piped into: only one that stands alone in its pipeline.
             before = cmd[:p["start"]].rstrip()
             if (k and top[k - 1]["how"] == "|") or before.endswith("|&") \
                     or (before.endswith("|") and not before.endswith("||")):
                 continue
-            for a, b, value in sed_scripts(cmd[p["start"]:p["end"]]):
+            scripts = sed_scripts(cmd[p["start"]:p["end"]])
+            for a, b, value in scripts:
                 found.append((p["start"] + a, p["start"] + b, value))
+            if scripts:
+                of_this_kind.append(p)
         if not found:
             return cmd
         narrowed = blanked(cmd, [(a, b) for a, b, _ in found])
