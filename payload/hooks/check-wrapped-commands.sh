@@ -278,7 +278,7 @@ not_judged() {   # $1 = what went wrong, as a clause  $2 = its reason category
   local wrapper="$NAMED_WRAPPER" what="$NAMED_WHAT beside git, gh or rtk, and whether it runs one of them where no gate can see it could not be read" issue=1478
   # Reached naming none of the three, the command is here for its braces alone.
   if [ "$GUARDED" = 0 ]; then
-    wrapper=brace; issue=5128
+    wrapper=brace; issue=5178
     what="holds braces a shell may expand into a program's name or another of its words, and what they make could not be read"
   fi
   case "$payload" in

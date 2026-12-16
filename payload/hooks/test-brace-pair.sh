@@ -81,6 +81,53 @@ ROWS
 check_eq "a payload holding no command has no pair for its own JSON" "1" \
   "$(bash "$FULL" '{"tool_name":"Read","tool_input":{"file_path":"/x","limit":5},"cwd":"/x"}' 2>&1)"
 
+echo "lib/brace-pair.sh: a byte that is not UTF-8 hides no pair"
+# Under a UTF-8 locale bash's =~ reads nothing past a byte that is not UTF-8, and a hook hands the
+# library its raw payload, which can carry one anywhere. Each row is asked under each variable a
+# session can come by such a locale through, with the other two unset.
+BAD=$'\xff'
+UTF8_LOCALE=""
+. "$DIR/lib/test_bad_byte_locale.sh" || check "lib/test_bad_byte_locale.sh loads" "it is missing beside this suite, so the rows have no UTF-8 locale to run under"
+if declare -F bad_byte_measured >/dev/null && bad_byte_measured regex "#5178 a pair of braces beside a byte that is not UTF-8"; then
+  UTF8_LOCALE="$(bad_byte_locale)"
+fi
+# under <variable> <command>: the command's output with the UTF-8 locale set by that variable alone.
+under() {
+  local way="$1"; shift
+  ( unset LC_ALL LC_CTYPE LANG; export "$way=$UTF8_LOCALE"; "$@" 2>&1 )
+}
+# A stand in for a hook that asks the library's pattern with a plain =~, and one that says how long
+# a word of four letters and five bytes is once the library has answered.
+sed '$d' "$FULL" > "$TMPROOT/full/plain.sh"
+printf '%s\n' '[[ "$1" =~ $BP_PAIR ]]; echo "$?"' >> "$TMPROOT/full/plain.sh"
+sed '$d' "$FULL" > "$TMPROOT/full/after.sh"
+printf '%s\n' 'bp_holds_pair "$1"; w="$2"; echo "${#w}"' >> "$TMPROOT/full/after.sh"
+if [ -n "$UTF8_LOCALE" ]; then
+  BAD_PAYLOAD="{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"$BAD git pu${OPEN}sh,sh} origin x\"},\"cwd\":\"/x\"}"
+  for way in LC_ALL LANG LC_CTYPE; do
+    check_eq "control: under $way a plain =~ reads no pair after the byte" "1" "$(under "$way" bash "$TMPROOT/full/plain.sh" "$BAD git pu${OPEN}sh,sh} origin x")"
+    while IFS='|' read -r want text; do
+      [ -n "$want" ] || continue
+      check_eq "under $way, with the library, [$text]" "$want" "$(under "$way" bash "$FULL" "${text//BYTE/$BAD}")"
+      check_eq "under $way, without it, [$text]" "$want" "$(under "$way" bash "$NOLIB" "${text//BYTE/$BAD}")"
+    done <<ROWS
+0|BYTE git pu${OPEN}sh,sh} origin x
+0|git BYTEpu${OPEN}sh,sh} origin x
+0|git pu${OPEN}BYTEsh,sh} origin x
+0|git pu${OPEN}sh,shBYTE} origin x
+0|git ${OPEN}BYTE,sh} origin x
+0|git pu${OPEN}sh,sh}BYTE origin x
+1|BYTE git push origin x
+1|git stash show BYTE stash@${OPEN}"0"}
+ROWS
+    check_eq "under $way the raw payload of a command with the byte before its pair" "0" "$(under "$way" bash "$FULL" "$BAD_PAYLOAD")"
+    check_eq "under $way the library leaves the caller's locale as it found it" "4" \
+      "$(under "$way" bash "$TMPROOT/full/after.sh" "$BAD git pu${OPEN}sh,sh} origin x" $'caf\xc3\xa9')"
+  done
+  check_eq "control: the same word is five long in the C locale, so a locale left behind would show" "5" \
+    "$(LC_ALL=C bash "$TMPROOT/full/after.sh" "ls -la" $'caf\xc3\xa9' 2>&1)"
+fi
+
 echo "lib/brace-pair.sh: it sources nothing, and a hook without it errs wide"
 # The Slack drafts gate follows the files a script sources three deep and is sure of no name past
 # that, so a library that lib/push-scope.sh and lib/merge-first-words.sh load may add no level
@@ -173,6 +220,7 @@ check_eq "the libraries that load lib/brace-pair.sh are the ones asked below" "c
 # sourced the library from that folder.
 printf '%s\n' '. "$1/lib/$2" >/dev/null 2>&1; shift 2; "$@" >/dev/null 2>&1; echo "$?"' > "$TMPROOT/lib-answer.sh"
 lib_answer() { bash "$TMPROOT/lib-answer.sh" "$@"; }
+BAD_MERGE="{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"$BAD gh pr mer${OPEN}ge,ge} 7\"},\"cwd\":\"/x\"}"
 for how in whole gone cut; do
   case "$how" in whole) H="$DIR" ;; *) H="$TMPROOT/bp-$how" ;; esac
   check_eq "lib/push-scope.sh with lib/brace-pair.sh $how reads on for a pair" "0" "$(lib_answer "$H" push-scope.sh ps__may_build "git pu${OPEN}sh,sh} origin x")"
@@ -181,6 +229,13 @@ for how in whole gone cut; do
   check_eq "and not for a command with no brace" "1" "$(lib_answer "$H" command-screen.sh cs_may_name "ls -la" '*commit*')"
   check_eq "lib/merge-first-words.sh with lib/brace-pair.sh $how reads on for a pair" "0" "$(lib_answer "$H" merge-first-words.sh mfw_may_merge "$(payload_of "gh pr mer${OPEN}ge,ge} 7")")"
   check_eq "and not for a command with no brace" "1" "$(lib_answer "$H" merge-first-words.sh mfw_may_merge "$(payload_of "ls -la")")"
+  [ -n "$UTF8_LOCALE" ] || continue
+  check_eq "lib/push-scope.sh with lib/brace-pair.sh $how reads on for a pair after a byte that is not UTF-8" "0" \
+    "$(under LC_ALL lib_answer "$H" push-scope.sh ps__may_build "$BAD git pu${OPEN}sh,sh} origin x")"
+  check_eq "lib/command-screen.sh with lib/brace-pair.sh $how reads on for a pair after such a byte" "0" \
+    "$(under LC_ALL lib_answer "$H" command-screen.sh cs_may_name "$BAD git ${OPEN}-cx.y=comm,comm}it -m x" '*commit*')"
+  check_eq "lib/merge-first-words.sh with lib/brace-pair.sh $how reads on for a pair after such a byte" "0" \
+    "$(under LC_ALL lib_answer "$H" merge-first-words.sh mfw_may_merge "$BAD_MERGE")"
 done
 # The gate suites' rows can tell a stand in that answers no, and a load line that does not ask
 # whether the function is there: one gate, changed each way, lets the braced call through.
@@ -197,6 +252,14 @@ check_eq "control: one gate's load line was changed not to ask whether the funct
   "$(grep -c '^\. "[^"]*brace-pair\.sh" 2>/dev/null || bp_holds_pair() {' "$TMPROOT/bp-cut/unasked.sh")"
 check_eq "control: with the library cut short that gate lets the braced call through" "0" "$(gate_exit "$TMPROOT/bp-cut/unasked.sh" "$BRACED_INIT")"
 check_eq "control: and the gate as written refuses it there" "2" "$(gate_exit "$TMPROOT/bp-cut/check-rtk-init.sh" "$BRACED_INIT")"
+# One gate end to end: its payload as a session hands it, with the byte in a command before the
+# braced call. raw_exit <gate file>: the gate's exit code for that payload.
+if [ -n "$UTF8_LOCALE" ]; then
+  printf '%s' "{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"echo $BAD; $BRACED_INIT\"},\"cwd\":\"/x\"}" > "$TMPROOT/bad-call.json"
+  raw_exit() { HOME="$TMPROOT/home" bash "$1" < "$TMPROOT/bad-call.json" >/dev/null 2>&1; echo "$?"; }
+  check_eq "a gate refuses a braced call that follows a byte that is not UTF-8 in its payload" "2" "$(under LC_ALL raw_exit "$DIR/check-rtk-init.sh")"
+  check_eq "and refuses it with the library gone" "2" "$(under LC_ALL raw_exit "$TMPROOT/bp-gone/check-rtk-init.sh")"
+fi
 
 echo "lib/hand-rolled-brace-pair.py: the next hook asking by hand fails"
 T="$TMPROOT/tree"

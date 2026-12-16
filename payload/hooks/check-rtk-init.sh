@@ -51,8 +51,8 @@ case "$payload" in
 esac
 
 # Refuse, saying the command could not be read rather than that it runs rtk init. A payload
-# holding a pair of braces is refused with one naming the two words whole: the pair can make
-# them, and nothing here can write it out.
+# that names the two words nowhere is refused as one that holds a pair of braces, which can make
+# the words rtk and init: nothing here can write the pair out.
 not_judged() {   # $1 = what went wrong, as a clause
   local holds="names rtk and init"
   if ! named_whole; then

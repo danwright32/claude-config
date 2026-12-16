@@ -4789,9 +4789,8 @@ so braces holding two dots, no other dot and no comma are no sequence where one 
 more ASCII characters with no digit, `$`, backquote or brace among them (`_no_sequence`), and
 `git log --pretty=format:{%h..%s}` is read as typed. Of 71,856 words shaped like a sequence,
 with ends of one to three characters over `a`, `%`, `1`, `-`, `.` and `Z`, the test lets 19,104
-through and bash 3.2 and zsh 5.9 expand none of them (measured on 2026-12-15; a first cut that
-judged a text with a third dot let through `{...a}`, which zsh expands, and that count found
-it).
+through and bash 3.2 and zsh 5.9 expand none of them (measured on 2026-12-15). Braces with a
+third dot are never let through this way: zsh expands `{...a}`.
 
 Such a command is a record marked `brace` with a reason of its own (`WHY_BRACE_WORD`, the
 ledger's `brace-word`), and `check-wrapped-commands.sh` refuses it, since `git push --forc{e..e}
@@ -4803,9 +4802,9 @@ src/{a,b}/*.{ts,tsx}`) and a git handed to a program the reader reads no command
 x.lock git push --forc{e..e} origin main`), which no gate reads typed plain either. The
 database gate reads psql's words itself and asks for `psql -{c..c} "update ..."` with no mark
 from the reader. Over seven days of this Mac's Bash commands (62,867 calls, 53,991 distinct,
-4,361 of them holding a `{`) the change newly refuses none; marking such a word behind every
-program, as a first cut did, refused 6, one of them a real listing behind a quoted variable.
-Measured on 2026-12-15.
+4,361 of them holding a `{`) the change newly refuses none, where marking such a word behind
+every program refuses 6, one of them a real listing behind a quoted variable (measured on
+2026-12-15).
 
 A gate that leaves on a text screen of its own before the reader starts is no judge of a pair
 that splits the word the screen looks for, so the screens of the two agent gates, of the merge
@@ -4815,7 +4814,10 @@ text names. `amend-force-push-gate.sh` refuses `git commit
 origin main`, and `no-verify-gate.sh` refuses `git push --no-verif{y,y} origin main`. Both judge
 agents only and send on any command with a `{`, a comma and a `}`. The others ask
 `bp_holds_pair` in `lib/brace-pair.sh`, the one home of the pair's pattern (a `{`, a comma and a
-`}` with no blank, quote or brace between them) and of that test. A hook loads the library by
+`}` with no blank, quote or brace between them) and of that test. The test reads the text
+bytewise, since a hook hands it the raw payload and under a UTF-8 locale bash's `=~` reads
+nothing past a byte that is not UTF-8: `echo <such a byte>; rtk in{it,-g}` is refused like the
+call alone. A hook loads the library by
 one line, which asks whether the function is there once the file has loaded, since a copy cut
 short above its code loads cleanly and defines nothing. Where it is not there, the library gone
 or cut short, the line answers yes for every text with a `{` that no `"` follows. Each gate's

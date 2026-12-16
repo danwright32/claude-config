@@ -1071,6 +1071,9 @@ recorded "a word in braces" "git log {1..3}" "brace" brace-word
 recorded "the override of a word in braces" "SKIP_WRAPPED_CHECK=1 git log {1..3}" "brace" brace-word overridden
 nopy 'git log {1..3}'
 check_eq "#5178 with no python3 a word in braces is refused as not judged" "2" "$rc"
+nopy 'ls src/{a,b}'
+check_eq "#5178 with no python3 a word in braces behind another program is refused as not judged" "2" "$rc"
+check "#5178 and that refusal names the issue that reads braces in every word" "refused rather than passed unjudged (claude-config#5178)" "$out"
 
 echo
 echo "passed: $pass, failed: $fail"

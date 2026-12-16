@@ -480,7 +480,7 @@ check_eq "a push of the default branch is not gated" "0" "$rc"
 check_eq "and starts no review" "0" "$(calls)"
 G checkout -q feat/sync
 
-# 4g. a push whose word a pair of braces makes is the push both shells run, in a payload that
+# 4f2. a push whose word a pair of braces makes is the push both shells run, in a payload that
 # holds the word nowhere (claude-config#5178).
 reset_state
 FAKE_CLAUDE_OUT='No issues found.' FAKE_SLEEP_WAITS=1 fire_push "git -cx.y=push push origin feat/sync" >/dev/null

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # merge-first-words.sh: whether a hook payload could hold a merge of a pull request at all, read off
-# the payload's raw text before any reader loads (claude-config#3772). Source it; it defines five
+# the payload's raw text before any reader loads (claude-config#3772). Source it; it defines four
 # functions.
 #
 #   mfw_may_merge PAYLOAD   exit 0 when the payload names a merge, by the words every merge typed

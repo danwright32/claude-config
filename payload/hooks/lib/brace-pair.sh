@@ -6,7 +6,8 @@
 # defines one function and the pattern behind it, and it is the one home of both.
 #
 #   bp_holds_pair TEXT   exit 0 when the text, a hook payload or a command, holds a pair of the
-#                        kind the shared reader writes out; exit 1 when it holds none.
+#                        kind the shared reader writes out; exit 1 when it holds none. A byte
+#                        that is not UTF-8 hides no pair, whatever locale the hook runs in.
 #
 # Every pair the reader writes out is a {, a comma and a } with no blank, quote or brace between
 # them, so that is the pair looked for, whatever program the text names: braces can make the
@@ -28,5 +29,10 @@
 BP_PAIR='\{[^[:space:]"'"'"'{}]*,[^[:space:]"'"'"'{}]*\}'
 bp_holds_pair() {   # $1 = a payload, or a command
   case "$1" in *'{'[!\"]*) ;; *) return 1 ;; esac
+  # A payload can carry a byte that is not UTF-8, and under a UTF-8 locale =~ reads nothing past
+  # one, so the pattern is asked bytewise, as the shells expand a pair. It misses no pair the
+  # session's locale would find: no byte of a longer character is a blank, a quote or a brace.
+  # The setting ends with the function, so the caller's locale is as it was.
+  local LC_ALL=C
   [[ "$1" =~ $BP_PAIR ]]
 }
