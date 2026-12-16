@@ -721,7 +721,7 @@ wt_fresh(){ # a fresh state, and a fresh agent worktree on feat/x whose head the
   G -C "$WREPO" worktree add -q -b feat/x "$AGENT" >/dev/null 2>&1
   printf 'feat/x\t%s\t7\n' "$(G -C "$AGENT" rev-parse HEAD)" > "$ST/merged-list"
 }
-wrun(){ (cd "$WREPO" && bash "$HELPER" "$@" 2>&1); }
+wrun(){ (cd "$WREPO" && mwr_helper "$@" 2>&1); }
 there(){ [ -d "$AGENT" ] && echo yes || echo no; }
 CAN_SEE_USE=0
 { command -v lsof >/dev/null 2>&1 || [ -d /proc/self/cwd ]; } && CAN_SEE_USE=1
@@ -790,13 +790,13 @@ fi
 # The caller's own folder: an agent merging from inside its worktree keeps it, and says the sweep
 # will take it, rather than deleting the floor under itself.
 wt_fresh
-out="$(cd "$AGENT" && bash "$HELPER" 7 --squash 2>&1)"; rc=$?
+out="$(cd "$AGENT" && mwr_helper 7 --squash 2>&1)"; rc=$?
 check_eq "#1521 a merge run from inside the worktree succeeds" "0" "$rc"
 check_eq "#1521 the caller's own worktree is never removed" "yes" "$(there)"
 check "#1521 saying it is the folder the merge was run from, left to the sweep" "is the folder this merge was run from" "$out"
 check "#1521 and naming the sweep that takes it later" "stale worktree sweep" "$out"
 mkdir -p "$AGENT/sub"
-out="$(cd "$AGENT/sub" && bash "$HELPER" 7 --squash 2>&1)"; rc=$?
+out="$(cd "$AGENT/sub" && mwr_helper 7 --squash 2>&1)"; rc=$?
 check_eq "#1521 so is one run from a folder inside it" "yes" "$(there)"
 rmdir "$AGENT/sub"
 
@@ -809,12 +809,12 @@ check_eq "#1521 and the worktree is kept" "yes" "$(there)"
 check "#1521 saying it could not be judged" "could not read the merged pull requests" "$out"
 wt_fresh
 printf '#!/usr/bin/env bash\necho "line 3: syntax error" >&2\nexit 3\n' > "$WORKDIR/broken-check.sh"
-out="$(cd "$WREPO" && MWR_WORKTREE_CHECK="$WORKDIR/broken-check.sh" bash "$HELPER" 7 --squash 2>&1)"; rc=$?
+out="$(cd "$WREPO" && MWR_WORKTREE_CHECK="$WORKDIR/broken-check.sh" mwr_helper 7 --squash 2>&1)"; rc=$?
 check_eq "#1521 a check that breaks still leaves the merge at exit 0" "0" "$rc"
 check "#1521 and says the check broke, with what it said" "syntax error" "$out"
 check_eq "#1521 and the worktree is kept" "yes" "$(there)"
 wt_fresh
-out="$(cd "$WREPO" && MWR_WORKTREE_CHECK="$WORKDIR/not-there.sh" bash "$HELPER" 7 --squash 2>&1)"; rc=$?
+out="$(cd "$WREPO" && MWR_WORKTREE_CHECK="$WORKDIR/not-there.sh" mwr_helper 7 --squash 2>&1)"; rc=$?
 check_eq "#1521 a check that is missing still leaves the merge at exit 0" "0" "$rc"
 check_eq "#1521 and the worktree is kept" "yes" "$(there)"
 # Outside a test run the worktree check named in the environment is never run (claude-config#2317):

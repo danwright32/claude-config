@@ -90,8 +90,12 @@ the step asks for no line.
 ## The Open questions section
 Every issue body ends with a "## Open questions" section (claude-config#1279, Dan 2026-10-17): one "- [ ]"
 line for each decision only Dan can make, or None, so /sleep asks each before the night begins. Each
-line that asks a question names the answers he can pick, the one recommended and one line of why, as
+line is a question, and names the answers he can pick (two or three, since the dialog offers no
+more), the one recommended and one line of why, as
 "(choices: Keep it on / Turn it off) Recommended: Keep it on, since nothing reads the new one.",
-which /sleep offers in its dialog (claude-config#1771, #4757). The filing gate refuses a create
-without the section, or with a question that lacks those, and its refusal says what to write;
-NAMING.md has the rule.
+which /sleep offers in its dialog (claude-config#1771, #4757). A line that states something, or
+records a decision already made ("Decided by ...", "Decided: ..."), is no open question: it goes in
+the issue's own text above the section (claude-config#5177). The filing gate refuses a create
+without the section, with a question that lacks its answers, recommendation or reason, or with an
+open item that is a statement or a decision, and its refusal says what to write; NAMING.md has the
+rule.

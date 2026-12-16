@@ -146,7 +146,7 @@ stacked_fresh(){ # stacked_fresh <behind> <base pull request answer>
   printf 'feat/base' > "$ST/base-ref"
   printf '%s\n' "$2" > "$ST/base-prs"
 }
-OPEN6='[{"number":6,"state":"OPEN"}]'
+OPEN6='[{"number":6,"state":"OPEN","author":{"login":"active"}}]'
 
 # Its base merges while it waits, and the pull request is moved onto main: it then merges, into main.
 stacked_fresh 0 "$OPEN6"
@@ -204,10 +204,63 @@ check_eq "#3118 moved onto main within the lag, it merges" "0" "$rc"
 check_eq "#3118 into main" "main" "$(cat "$ST/merged-into" 2>/dev/null)"
 
 # An open base pull request is the one waited for, wherever GitHub lists it.
-stacked_fresh 0 '[{"number":5,"state":"CLOSED"},{"number":6,"state":"OPEN"}]'
+stacked_fresh 0 '[{"number":5,"state":"CLOSED"},{"number":6,"state":"OPEN","author":{"login":"active"}}]'
 printf '%s\n' "printf main > \"\$ST/base-ref\"" > "$ST/on-sleep"
 out="$(run 7 --squash)"; rc=$?
 check "#3118 an open base pull request is named over a closed one" "Waiting for #6 (feat/base) to merge" "$out"
+
+# A base pull request that cannot merge as it stands stops it at once, naming that pull request and
+# what holds it, rather than waiting on it (claude-config#5106).
+stacked_fresh 0 '[{"number":6,"state":"OPEN","author":{"login":"active"},"title":"Base change","isDraft":false,"mergeable":"CONFLICTING","statusCheckRollup":[]}]'
+out="$(run 7 --squash)"; rc=$?
+check_eq "#5106 a base that conflicts stops it for a person" "1" "$rc"
+check "#5106 naming the base pull request by number and title, and that it conflicts" '#6, the pull request for feat/base ("Base change"), conflicts with its base' "$out"
+check "#5106 and what to do" "resolve #6's conflict and run the same command again" "$out"
+check_eq "#5106 a conflicting base is no wait" "0" "$(count sleeps .)"
+check_eq "#5106 a conflicting base merges nothing" "0" "$(count gh-calls 'pr merge')"
+stacked_fresh 0 '[{"number":6,"state":"OPEN","author":{"login":"active"},"title":"Base change","isDraft":true,"mergeable":"MERGEABLE","statusCheckRollup":[]}]'
+out="$(run 7 --squash)"; rc=$?
+check_eq "#5106 a base that is a draft stops it" "1" "$rc"
+check "#5106 saying so" '#6, the pull request for feat/base ("Base change"), is a draft' "$out"
+check_eq "#5106 a draft base is no wait" "0" "$(count sleeps .)"
+stacked_fresh 0 '[{"number":6,"state":"OPEN","author":{"login":"active"},"title":"Base change","isDraft":false,"mergeable":"MERGEABLE","statusCheckRollup":[{"__typename":"CheckRun","name":"tests","status":"COMPLETED","conclusion":"SUCCESS"},{"__typename":"CheckRun","name":"lint","status":"COMPLETED","conclusion":"FAILURE"},{"__typename":"StatusContext","context":"ci/deploy","state":"ERROR"}]}]'
+out="$(run 7 --squash)"; rc=$?
+check_eq "#5106 a base with a check that did not pass stops it" "1" "$rc"
+check "#5106 naming the checks" '#6, the pull request for feat/base ("Base change"), has checks that did not pass (ci/deploy, lint)' "$out"
+check_eq "#5106 a base with failed checks merges nothing" "0" "$(count gh-calls 'pr merge')"
+# Checks still running, or a conflict GitHub has not worked out, are waited for as before.
+stacked_fresh 0 '[{"number":6,"state":"OPEN","author":{"login":"active"},"title":"Base change","isDraft":false,"mergeable":"UNKNOWN","statusCheckRollup":[{"__typename":"CheckRun","name":"tests","status":"IN_PROGRESS","conclusion":""}]}]'
+printf '%s\n' "printf main > \"\$ST/base-ref\"" > "$ST/on-sleep"
+out="$(run 7 --squash)"; rc=$?
+check_eq "#5106 a base still being checked is waited for, and it merges once moved" "0" "$rc"
+check "#5106 having said what it waits for" "Waiting for #6 (feat/base) to merge" "$out"
+# A base another account opened, however green, is someone else's to merge: it stops rather than wait
+# on them (Dan, 2026-12-15), as old-pull-requests.py asks Dan about it.
+stacked_fresh 0 '[{"number":6,"state":"OPEN","author":{"login":"teammate"},"title":"Base change","isDraft":false,"mergeable":"MERGEABLE","statusCheckRollup":[]}]'
+out="$(run 7 --squash)"; rc=$?
+check_eq "#5106 a base another account opened stops it" "1" "$rc"
+check "#5106 naming it and who opened it" '#6, the pull request for feat/base ("Base change"), was opened by teammate, not by active' "$out"
+check_eq "#5106 a teammate's base is no wait" "0" "$(count sleeps .)"
+stacked_fresh 0 '[{"number":6,"state":"OPEN","title":"Base change","isDraft":false,"mergeable":"MERGEABLE","statusCheckRollup":[]}]'
+out="$(run 7 --squash)"; rc=$?
+check_eq "#5106 a base whose author GitHub did not name stops it" "1" "$rc"
+check "#5106 saying who opened it could not be read" "who opened #6, the pull request for feat/base, could not be read" "$out"
+# Who opened this pull request unread: said as unread, never as a difference between two accounts.
+stacked_fresh 0 '[{"number":6,"state":"OPEN","author":{"login":"active"},"title":"Base change","isDraft":false,"mergeable":"MERGEABLE","statusCheckRollup":[]}]'
+printf '%s\n' '{"id":"U_kgDOinvented","is_bot":false,"name":""}' > "$ST/author"
+out="$(run 7 --squash)"; rc=$?
+check_eq "#5106 this pull request's author unread stops it" "1" "$rc"
+check "#5106 saying who opened it could not be read" "who opened #7 could not be read, so whether #6, the pull request for feat/base, was opened by the same account is not known" "$out"
+check_not "#5106 and claiming no other account" "not by the account that opened #7" "$out"
+# A fork's branch named like the base is no pull request of this repository.
+stacked_fresh 0 '[{"number":6,"state":"OPEN","author":{"login":"stranger"},"isCrossRepository":true,"title":"Fork","isDraft":true}]'
+out="$(run 7 --squash)"; rc=$?
+check "#5106 a fork's pull request is never the base" "no pull request merges feat/base" "$out"
+# Two open pull requests from the base branch: the lowest numbered, as old-pull-requests.py judges.
+stacked_fresh 0 '[{"number":9,"state":"OPEN","author":{"login":"active"},"title":"Later","isDraft":true},{"number":6,"state":"OPEN","author":{"login":"active"},"title":"Base change","isDraft":false,"mergeable":"MERGEABLE","statusCheckRollup":[]}]'
+printf '%s\n' "printf main > \"\$ST/base-ref\"" > "$ST/on-sleep"
+out="$(run 7 --squash)"; rc=$?
+check "#5106 the lowest numbered open base is the one waited for" "Waiting for #6 (feat/base) to merge" "$out"
 
 # The base pull request cannot be read: a stop that says so, never a merge.
 stacked_fresh 0 "$OPEN6"
@@ -405,7 +458,7 @@ ut_fixture(){
   ut_state
 }
 UT_ROLLUP='[{"__typename":"CheckRun","name":"suite","workflowName":"tests","status":"COMPLETED","conclusion":"SUCCESS","startedAt":"2026-11-20T10:00:00Z","detailsUrl":"https://github.com/acme/widget/actions/runs/900/job/501"}]'
-ut_run(){ (cd "$US" && TMPDIR="$UT_TMP" GIT_CONFIG_GLOBAL="$UT_CONF" MWR_UNTESTED_RUNNER="${UT_RUNNER-$STUBS/untested-runner.sh}" MWR_UNTESTED_DIR="$UT/records" bash "$HELPER" "$@" 2>&1); }
+ut_run(){ (cd "$US" && TMPDIR="$UT_TMP" GIT_CONFIG_GLOBAL="$UT_CONF" MWR_UNTESTED_RUNNER="${UT_RUNNER-$STUBS/untested-runner.sh}" MWR_UNTESTED_DIR="$UT/records" mwr_helper "$@" 2>&1); }
 ut_left(){ find "$UT_TMP" -mindepth 1 -maxdepth 1 -name 'mwr-untested*' | wc -l | tr -d ' '; }
 ut_before(){ # ut_before <text> <later text> <output>: ok when the first is said before the second
   local a b
@@ -1161,7 +1214,7 @@ check "#4777 saying its failed jobs have had their rerun" "its failed jobs have 
 
 # An exit before the passes are defined (no GitHub origin) runs the exit's cleanup without error.
 mkdir -p "$UT/uc-no-origin" && git init -q "$UT/uc-no-origin"
-out="$(cd "$UT/uc-no-origin" && bash "$HELPER" 7 --squash 2>&1)"; rc=$?
+out="$(cd "$UT/uc-no-origin" && mwr_helper 7 --squash 2>&1)"; rc=$?
 check_eq "#4777 a checkout with no GitHub origin is a usage stop" "64" "$rc"
 check_not "#4777 and its exit cleanup finds every command it calls" "command not found" "$out"
 unset MWR_UNTESTED_SKIP

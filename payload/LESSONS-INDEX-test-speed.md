@@ -6,6 +6,7 @@ anything: `~/claude-config-sync/claude-sync lesson L174`, or the entry in ~/.cla
 which is NOT loaded into the session.
 
 - L290. A test that waits a FIXED time for something is asserting about the machine's load, so wait on the condition itself, or SET the clock.
+- L931. A fake clock wait loop advances only to the next timer the code set: a fixed step per turn charges every real await to the code's time budget.
 - L291. A test that can only pass by REACHING a real service is either an integration test or one with a missing seam, and pays a timeout to prove nothing.
 - L292. Run a subsumption sweep even when it finds nothing, and when it does find a deletion, name which surviving test covers each deleted assertion.
 - L293. A flake is a speed cost priced at a full re-run, and a retry hides the price, so count flakes and rank a recurring one with the speed findings.

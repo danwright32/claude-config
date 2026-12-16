@@ -159,6 +159,42 @@ not read. Each README suite asks it whether the repository lists `README.md`. Me
 2026-12-14, 3 runs each at load averages of 70 to 74 on 12 cores: 3.8 to 6.4 seconds for the bad
 bytes suite, 0.6 to 1.2 for the mods table and 0.2 to 0.3 for the line length.
 
+Six more guards had sent pull requests back from CI alone in the same count, 6 of the 41 (#5161).
+Each was timed alone, 7 runs on 12 cores at load averages of 10 to 18 on 2026-12-15, and read
+from the durations CI records for four runs of main. The rule: a guard that adds under 10 seconds
+at the median, timed alone, runs at every push, and a slower one runs at the opening check only.
+Four run at every push, in five suites, each with a listing check of its own:
+`hooks/test-hook-coverage.sh` (5.5 to 7.1 seconds alone, 4 to 6 on CI),
+`tools/test-time-push-gates.sh` (2.5 to 2.7, CI 2), the builder and reader prompt budgets in
+`skills/orchestrate/test-builder-type.sh` (1.5 to 2.1, CI 1) and `hooks/test-rule-file-budget.sh`
+(2.9 to 3.7, CI 1), and the word position scan over the real hooks, in a suite of its own,
+`hooks/test-word-position-scan.sh` (0.3 for the scan). `hooks/test-gh-reader.sh` still holds the
+same run beside the fixtures that watch the scan fail, and takes 24 to 36 on CI. Two run at the
+opening check. `tests/test-sleep-silence.sh` took 9.3 to 11.1 seconds alone (median 9.9) and 8 to
+10 on CI (median 10). The other is the floor's equality with the listing, which only
+`test-scanners-before-push.sh` held, in CI. The gate makes that comparison itself: asked for its
+listing with `SCANNERS_FLOOR=1` as well, it adds what `.claude/scanners-floor.txt` comes to
+against the lines it lists, `FLOOR-EQUAL <n>`, or `FLOOR-UNNAMED <line>` and
+`FLOOR-UNSELECTED <line>` for each difference, or `FLOOR-NOT-JUDGED <why>` where the file is gone
+or names no suite. `hooks/lib/pr-opening-check.sh` asks the head's own gate that in the listing
+call it already makes on its clone of the head, so it adds no run, and fails naming each line to
+add or take out, or the gate's reason where the gate could not judge the file. CI's row reads the
+same lines and fails on the same two answers; the row also wants 21 suites or more, which the
+check does not ask. A difference is first asked of the base's own gate on a clone of the base: one
+the base holds in every line is said as `MAIN IS RED` and not held against the branch, and where
+the base holds part of it, or could not be asked, the failure says so. A head whose gate answers no
+such question, or answers in a `FLOOR-` word the installed check does not know, is told the floor
+was not judged, and passes; CI's row is then the first to judge it. No push is
+refused for a suite the floor does not name: a push reads the checkout, drafts nobody committed
+among them, while the floor is a fact about the commit, which is what the opening check and CI
+read.
+
+A suite runs at the opening check only when a line of it begins with `OPENING_CHECK_ONLY=` and
+its reason. The gate finds that line in every suite's whole text (it cannot be a comment, and a
+line of a heredoc counts like any other), never runs such a suite before a push, and lists it as
+`AT-OPENING <path>`, which `hooks/lib/pr-opening-check.sh` runs with the rest. The floor names it
+in that form, and one that loses its mark blocks the push by name.
+
 A push that adds or changes a test suite also runs the suites that walk the checkout without
 listing it through git (#3183). A suite is one of those when its own code runs
 `hooks/lib/checkout-root.sh` to find the checkout and walks a tree (`os.walk`, `rglob`, or a `find`
@@ -706,8 +742,11 @@ of them: `skills/next-issue/old-pull-requests.py`.
   until it can.
 - **Picked up later.** `/next-issue` runs `old-pull-requests.py list` before it ranks issues. Each
   pull request of Dan's older than 2 days is sorted into **merge** (it is not a draft, has no
-  conflict with its base, and every check on it is green), **ask** (anything short of that: a
-  draft, a conflict, a check that did not pass or has not finished, no check reported at all, a
+  conflict with its base, every check on it is green, and when its base is not the default branch,
+  it is the branch of an open pull request the same account opened that would be in this bucket
+  too), **ask** (anything short of that: a draft, a conflict, a base pull request not ready to
+  merge, opened by another account (Dan, 2026-12-15) or missing, named in the why
+  (claude-config#5106), a check that did not pass or has not finished, no check reported at all, a
   review asked for or missing, a description that mentions Dan's sign off anywhere but on a line
   of its own recording it, `Dan's sign off: given on 2026-12-09`, or something that could not be
   read) or **ask about closing** (every issue it closes is closed). What a pull
@@ -720,7 +759,13 @@ of them: `skills/next-issue/old-pull-requests.py`.
   `--repo` rather than answer for the folder under another name. Every other row is a question to
   Dan, one pull request in each picker after the issue question, chosen by `old-pull-requests.py
   offer` as the one offered longest ago, so the issues always have their question and no pull
-  request holds the slot. A pull request is closed only on his pick of `Close it unmerged`.
+  request holds the slot. The question also says what one is stacked on, by number and title, and
+  quotes the first sentence of a section of its description saying why it is held, such as `Held
+  as a draft` (claude-config#5207): on 2026-12-15 Dan picked a merge for the third draft of a stack
+  held for a migration and two sign offs, which the question had not said. A held section makes no
+  ready pull request a question (Dan, 2026-12-15). A pull request is closed only on his pick of
+  the close answer `offer` prints, `Close pull request <n> unmerged`, which names the one asked
+  about whatever other pull request the question names.
   Measured on this repository on 2026-12-08: 51 old, 7 in merge, 44 in ask (26 for a description
   that waits on his sign off, 9 for a check that did not pass, 8 for a conflict, 1 draft), 0 to
   ask about closing.
@@ -1285,6 +1330,63 @@ a count, a limit set in the gate and not a measurement (256 command strings, 4,0
 one string, 512 files of a pattern, 8 script files, 256 quoted paths of one script file that makes
 a link).
 `hooks/test-payload-write-gate-script-string.sh` holds the cases, on stand in files.
+
+What is only text is decided in one table (#5081). A command holds text it only writes, words the
+shell runs nothing from and no program is handed as a command, and several of the gate's readings
+(`READINGS`) take such text for a write when it looks like one: the reading of every line as shell
+(a line that starts with `mkdir`, or holds a redirect), the reading of a quoted payload path in a
+script that writes, and the reading of a command string a script hands to a shell. A kind of text
+narrowed for one reading alone is still refused by the others, so the same harmless string is
+refused by each reading in turn. So the gate holds one table, `TEXT_KINDS`,
+and every reading takes its text from it (`as_read`): a kind of text is one row, blanked for the
+readings the row names, and nothing else narrows what a reading sees. Each row loosens the gate,
+so each is a decision of Dan made on its own terms, and where a row's terms do not hold or cannot
+be read the command is read as it always was. Its rows:
+
+- The single quoted arguments of a plain `printf` or `echo` (#3152, #3184), unchanged.
+- A heredoc body only `cat` or `tee` copies into a named file (#2722, #2789), unchanged.
+- The inside of a longer string of an inline Python script (#5081). Only when all of this holds.
+  The call is that script and nothing else: any number of `cd` commands, then `python3`,
+  `python` or `python3.N` by that bare name as the last command, not piped, not in the background,
+  not in brackets or a substitution, and not run inside a payload folder. Nothing may follow the
+  script, a command that only reads the edited file included: whether such a follow on counts as
+  running nothing is still open. The shell expands nothing in the script: it is a heredoc body
+  whose end marker is quoted, or the one
+  word after `-c` in single quotes from end to end, with no other word, option, setting or
+  redirection. Python's own `tokenize` says where the strings are, the script parses, and it
+  names no character coding of its own. The script's code, its strings set aside, holds none of
+  the names by which a script ordinarily runs a command, runs code from a string, makes a shell
+  value real or reaches a name made as it runs (a bare `compile`, `run`, `call`, `expandvars`,
+  `getattr`, `globals`, `get_type_hints`, any name written with two underscores each side and
+  the rest of `SCRIPT_RUNS`; `system`, `popen`, `subprocess`, `exec`, `eval`, `spawn`, `fork`,
+  `breakpoint`, `frame`, `builtin`, `globals` or `locals` anywhere in a name), and no name with a
+  letter outside ASCII, which Python may fold into one of them. It imports only modules of a short list (`SCRIPT_MODULES`: `re`, `os`,
+  `sys`, `json`, `pathlib` and the like), each under its own name and before its first other
+  line, so it imports no module it wrote itself. A string the script fills in as it runs (an f
+  string) is code. Where the script writes is written out: each place handed to `open(`, to a
+  path object or to a function of `os`, `shutil`, `io` or `tempfile` is a whole word in quotes, a
+  name set only to such words, or made from those by a path object or a function of those
+  modules, and a path object that writes, moves, links or removes is one made that way
+  (`script_places_known`). Each of those modules is reached by its own name, never through
+  another (`glob.os`). A place cut out of a string, read from JSON or the environment, or taken
+  from a loop or a search of the folders keeps the old reading, and so does a script run inside
+  a payload folder. And the string is a longer string: with the space
+  and one pair of quotes around it set aside it still holds a space, a line break or a quote.
+
+So a string that is, whole, one word is never text: `p = "$RA/payload/x"` and
+`open('payload/LESSONS.md', 'w')` are refused as before, and so is the first word of `open(`,
+either word of a link, the command that follows a shell and its `-c` in a list, and a longer
+string that itself holds such a call to `open(`. A script that cuts its place out of a string,
+reads it from JSON, takes it from a loop or builds it from the environment keeps the old reading,
+so a path that sits in a longer string cannot become a file the script opens without being read.
+Whether a script writes at all is still asked of its whole text, strings included. The names are
+lists, and no proof: a script written to get round them can run a command, as one written to get
+round the reading of paths always could (`"pay" + "load/x"`). A node, perl, ruby or php script,
+a script the shell expands (an unquoted end marker, `-c` in double quotes), a Python file written
+and then run, and a heredoc a shell runs are all read as before.
+`hooks/test-payload-write-gate-text-table.sh` holds each case let through beside a twin that
+stays refused, on stand in files, and asks the table of the gate as it runs: with a row taken
+out, that row's text is read again by every reading.
 
 A command is judged whole when a quoted word of it holds a separator (#4417). The gate cuts a
 command into segments at every `&&`, `||`, `;`, `|` and line break, quoted or not, and judges each
@@ -2153,7 +2255,10 @@ took 166 to 173 seconds with the load average under 25 (265 to 269 above 40), an
 `test-merge-when-ready.sh` (sections 1 to 9b) and `test-merge-when-ready-ci.sh` (9c to 10), 89 and
 94 seconds each alone. A replayed receive that picks the hook coverage suite took 219 seconds instead
 of 695. One that picks all seven merge suites still took 623, held up by `test-pr-review.sh` and
-`test-merge-script-route.sh`, so #4519 stays open for them.
+`test-merge-script-route.sh`. #4519 then cut the short lived processes the merge helper started
+(its readers, clock and gates now set variables in the running shell) and split
+`test-merge-when-ready-line.sh`, moving sections 34 to 37 to `test-merge-when-ready-switch.sh`; the
+processes the helper still starts on each look at a pull request are #5250.
 
 The nightly run is `recheck` on a schedule. Both run every suite under one limit,
 `SYNC_NIGHTLY_SUITE_TIMEOUT` (default `10800` seconds, three hours), never the receive's
@@ -2528,6 +2633,49 @@ characters (the booking app's day header cell is 131), because the setting that 
 real push in four, which is the setting nobody reads by the second week (L36). The deferral list
 lost "later", "not yet" and "eventually" to measurement: 419 hits across the booking app and not one a
 deferral.
+
+**The duplication check's own time (#5147).** On 2026-12-14 a push on the work MacBook was refused
+twice, two minutes apart, with only Claude Code's `[command hook 7]: timed out; blocking because
+onFailure is "block"`, while other sessions ran suites on that Mac. Claude Code numbers a command
+hook as the Nth distinct command line of its event across every matcher (fitted to labels kept in
+transcripts on the personal MacBook, as under `tools/transcript-shares.py` below), and the seventh
+for a Bash call is `check-duplication.sh`. That it was this hook on the work MacBook is inferred:
+the refused call is in no transcript on the personal MacBook, where the reading was made. What
+the check costs grows with the repository's source roots, never with the push: both sides are
+unpacked whole and `python3` is started for each reading, which is process starts and disk, the
+work that queues longest on a busy Mac. Measured on the personal MacBook on 2026-12-15, a push in
+a clone of 95 to 114 source files took 0.70 to 0.77 seconds at a load average of 15 to 25, and
+with 44 copies started at once the slowest took 11.5 seconds. A run past the old 60 second limit
+was not reproduced.
+
+So the check is registered with 180 seconds, and once a command is known to push, the rest of it
+runs in a shell of its own against a stop the first shell keeps (`lib/gate-budget.sh`, described
+under the review before pull request gate below), 170 seconds from the hook's start. The seconds
+in this paragraph are settings and what follows from them, not measured. At the stop
+the run and everything it started are ended, the folder it was unpacking into is removed, and the
+push is refused in the check's words: `PUSH BLOCKED: the duplication check did not finish`, the
+step it was in, how long it had run, that nothing was compared and nothing is a finding about the
+push, that the Mac was too busy for it to finish or the step hung, and to send the same push
+again. It offers no override there, since `SKIP_DUPLICATION_CHECK=1` is for a copy that cannot
+share code. Time that runs out is a refusal, never a pass. Where the stop came just as the run
+ended and only its exit code was lost, the refusal says the answer was lost and the comparison
+may have finished, never that nothing was compared. What the stop does not cover: reading
+the command before it is known to push, which every Bash call pays and only Claude Code's limit
+bounds; and, in a command with two readings (#3739), the time the helper takes to start the first
+run, which counts its 170 seconds from its own start. The second run is given what the first left
+less 3 seconds, and the helper ends it there with a signal. Whenever the first run took more
+than 7 seconds, that comes before the check's own stop, so the refusal is the helper's: it
+names the check and says to write the hidden command on a line of its own and send the whole
+command again, where the check's own says to send the push again as it is. A check ended by a
+signal never reaches its stop, so it names a function for
+that case (`GB_ON_SIGNAL`, which the library empties on loading and calls once the run is
+ended) that removes the folder too. Section 12 of `test-check-duplication.sh` brings the
+stop on with a `git archive` held open and a file whose presence is the stop, so no row waits on
+the clock; it also holds the numbers against the registration, the folder's removal at the stop
+and after a signal, the same push passing once the step comes back, and a missing or older
+library refusing a push by name. The stop
+by the clock itself is held by `test-gate-budget.sh`. The limit is part of `settings.json`, so it
+reaches each Mac on its next pull.
 
 The AI review runs on the developer's own Claude subscription, so it costs usage allowance rather
 than money. Its cap on what it sends (300 KB) skipped none of the booking app's last 200 pushes; its
@@ -4144,7 +4292,11 @@ comment or a quoted string counts, which refuses more scripts than push.
 `-zsh-gates-push.sh` a row for every merge gate the hooks block registers. They were one suite until
 it took 752 s on GitHub's runners, past the suite cost guard's 600 s line, so its sections were
 dealt by measured cost into the six, which run in one world, `lib/merge-push-route-harness.sh`,
-with every check as it was (#3772).
+with every check as it was (#3772). Each suite sourcing that harness fails, naming the line, when a
+row line of its own file never ran: a row bash could not run (a row name glued to a path), a row
+in a loop over an empty list, a row after the suite ended early with success. A row that does not
+run on some machine is marked `# row-may-skip: <why>` at the end of its line (#5120,
+`test-merge-push-route-harness.sh`).
 
 GitHub closes every issue a pull request body puts a closing word in front of, whatever the sentence
 around it says (L1018): "This does not close #4358" closed Overture #4358. `check-closing-keyword.sh`
@@ -5272,7 +5424,13 @@ grows to three minutes between looks, as the wait on checks does, and is bounded
 (`MWR_LINE_SECONDS`), ending in exit 3. A base nothing will merge stops it at once, exit 1, naming
 the base pull request and saying to set the base by hand (`gh pr edit <pr> --base main`): a base
 branch with no pull request, one closed without merging, or one that merged while this pull request
-stayed on its branch past `MWR_HEAD_LAG_SECONDS`.
+stayed on its branch past `MWR_HEAD_LAG_SECONDS`. So does an open base pull request that cannot merge
+as it stands, a draft, one that conflicts with its base or one with a check that did not pass, and
+one another account opened, which nothing here merges (Dan, 2026-12-15), naming it by number and
+title and what holds it (claude-config#5106): on 2026-12-15 a run waited 93 minutes on a base that
+conflicted with main, saying only that it waited. Checks still running and a conflict GitHub has
+not worked out are still waited for. A fork's pull request is never the base, and of two open ones
+from the branch the lowest numbered is, as `old-pull-requests.py` judges.
 A pull request the others in line need merged first goes to the front with `--first`
 (claude-config#2474). On 2026-11-08 #2471 made the sync suite cheaper, which the five pull requests
 ahead of it needed to pass CI, and each of them would have held the line for about 50 minutes of mostly
@@ -5440,10 +5598,13 @@ claude-config#3572 the helper's checks are several suites, not one: on 2026-11-2
 `hooks/test-merge-when-ready.sh` ran past the runner's 1,200 second wall limit on GitHub's runners,
 so its sections were cut into `test-merge-when-ready.sh` (the documentation checks and sections 1
 to 9b), `-ci` (9c to 10), `-heads` (11 to 21), `-turn` (22 to 26b), `-line` (27 to 30),
-`-untested` (31 to 33) and `-bypass`, each dealt to a part by its own measured cost. Sections 9c to
-10 left the first suite for `-ci` on 2026-12-06 (claude-config#4519), when it was still the longest
-a receive could pick. All seven run the helper in one shared world, `hooks/lib/merge-when-ready-harness.sh`,
-as does the timing record's suite, `-timings`.
+`-untested` (31 to 33), `-bypass` and `-switch` (34 to 37), each dealt to a part by its own measured
+cost. Sections 9c to 10 left the first suite for `-ci` on 2026-12-06, and sections 34 to 37 left
+`-line` for `-switch` (claude-config#4519), each when its suite was the longest a receive could pick.
+They all run the helper in one shared world, `hooks/lib/merge-when-ready-harness.sh`, as do the
+timing record's suite, `-timings`, and `-starts`, which counts the processes four of the helper's
+paths start and holds each under a ceiling, so a change that makes a merge start many more fails
+there (claude-config#4519).
 
 Where the time between merges goes (claude-config#4769, the first phase of the merge line). At its
 end, however it ends, the helper appends one JSON line to
@@ -5533,7 +5694,7 @@ beside the ledger; the next record removes those whose process has gone
 (`hooks/test-merge-ahead.sh`). With the line off the helper asks GitHub exactly what it asked before the
 line existed, apart from the one read of the switch and the read back after the merge, which now
 names `mergeCommit` and `mergedAt` in every repository: section 34 of
-`hooks/test-merge-when-ready-line.sh` holds one whole merge against a recorded call log,
+`hooks/test-merge-when-ready-switch.sh` holds one whole merge against a recorded call log,
 `hooks/merge-when-ready-fixtures/line-off-gh-calls.txt`, for a repository with no switch, one
 switched off, the `OFF` file, the breaker, and the script missing, crashing, answering what cannot
 be read or never answering, and fails the same comparison with the switch on. Ten ways the switch
@@ -5561,7 +5722,7 @@ said, and a breaker file that cannot be read is said as that, with no end made u
 (`tests/test-status-merge-line-breaker.sh`). Each read of the switch is recorded too, and three
 failed reads running (neither a clean answer nor a 404) of a switch that was on when last read
 cleanly are noted in the issue spool, once (`hooks/test-merge-ahead-call.sh`, and section 35 of
-`hooks/test-merge-when-ready-line.sh` for what the helper says and notes). Several runs at once in
+`hooks/test-merge-when-ready-switch.sh` for what the helper says and notes). Several runs at once in
 one repository share none of this unprotected: each run's script speaks to a file of its own, and
 the switch's record is updated under a lock (`hooks/lib/pid-lock.sh`).
 
@@ -5631,7 +5792,7 @@ Mac's own merges in the repository (its merged ledger) by what the line did for 
 `line` field of each run's timing record (version 2): three running that the line should have tested
 ahead and did not, or that left no record, are said and noted in the issue spool once, beside the
 tally of every outcome, outside moves and correct declines by their own names. Suites:
-`hooks/test-merge-ahead-line.sh` for the script, section 37 of `hooks/test-merge-when-ready-line.sh`
+`hooks/test-merge-ahead-line.sh` for the script, section 37 of `hooks/test-merge-when-ready-switch.sh`
 for the helper.
 
 This repository's own switch is `.claude/merge-ahead.json` (claude-config#5018), and it is in the
@@ -6440,8 +6601,12 @@ the background, does this, in order:
    suites that compare paths failed there and on the base's clone alike, and both were reported as
    main being red when main was green.
 3. Runs there every suite the head's own `scanners-before-push.sh` lists, the ones it keeps for a
-   push that changes a suite included, through the head's own `run-all-tests.sh`, which judges each
-   as CI does. Beside them it runs each script a pull request workflow step runs on the pull
+   push that changes a suite included, and those it lists `AT-OPENING`, too slow for every push
+   (#5161), through the head's own `run-all-tests.sh`, which judges each
+   as CI does. The check runs from the copy a Mac has installed, so the head's gate can list a
+   line under a word that copy does not know: it says each such line, and runs the suite it names
+   with the rest. It also fails a head whose `.claude/scanners-floor.txt` does not name exactly
+   the suites listed, by the gate's own comparison (above, "Six more guards"). Beside them it runs each script a pull request workflow step runs on the pull
    request's base, or its base and head: `lib/ci-direct-checks.py` reads `.github/workflows` for
    them, so a step added there is run here with no list to keep.
 4. Asks the lessons review of the head, the push gate's question, and waits for it.
@@ -6554,8 +6719,7 @@ read the whole repository, the kind a change breaks without touching. It takes n
 and does not wait for one. A suite that reports UNMEASURED on a busy Mac fails the check, with a
 line saying to run it again. A workflow step that runs something other than `bash <script>` with
 the pull request's base, or base and head, as its arguments is not read. A repository without
-the two marker files is asked for nothing. Six guards run by CI alone are not among the suites
-the push gate lists, so they are not run here; #5161 holds that work.
+the two marker files is asked for nothing.
 
 Tests: `payload/hooks/test-pr-opening-check.sh` (the command, against fixture repositories whose
 origin is a bare clone on disk), the last section of `payload/hooks/test-review-before-pr-gate.sh`
@@ -10852,16 +11016,16 @@ cut what judging the suite costs, in the suite or in the gate, and never that a 
 fail on it.
 The budget row is judged by the same rule as the others, red past its fitted line of 0.540 of its
 yardstick (`ROW_LINES` in `tools/gate-cost-rows.py`), fitted from the nine runs of main that first
-carried the yardstick (#4991, Dan's choice of 2026-12-14). One row is on warn only until a line can
-be fitted for it (`WARN_ONLY` there, #4991, Dan's decisions of 2026-12-14). own-suite-folder, the main suite's own
+carried the yardstick (#4991, Dan's choice of 2026-12-14). own-suite-folder, the main suite's own
 command judged from the repository folder (where the gate follows the suite into what it names, and
-on the personal MacBook on 2026-12-13 read 62.8 to 66.2 units, about six times its 10.4 to 10.9 from `/`), is judged in no run alone and waits for nine runs of
-main with a reading of it. It is named in every answer of the second check, its reading printed,
-and once nine runs carry what it waits for it is red until its line is fitted from those nine as the
-cold row's was (their middle plus 3.29 times 1.25 of one run's standard deviation over three, since
-nine runs make a single window), set in
-`ROW_LINES` and the row taken out of `WARN_ONLY`, so it does not stay warn only for good. A walk whose
-only rows are on warn only is unmeasured, never green.
+on the personal MacBook on 2026-12-13 read 62.8 to 66.2 units, about six times its 10.4 to 10.9 from
+`/`), is judged in no run alone, and red past its line of 1.328, fitted from the nine runs of main
+that ended its warn only as the cold row's was (their middle plus 3.29 times 1.25 of one run's
+standard deviation over three, since nine runs make a single window). A row with no line yet can be
+put on warn only (`WARN_ONLY` there, empty now): it is named in every answer of the second check, its
+reading printed, and once nine runs carry what it waits for it is red until its line is fitted and
+set in `ROW_LINES`, so it does not stay warn only for good. A walk whose only rows are on warn only
+is unmeasured, never green.
 The four controls, which the
 main suite holds to read past their limit, say so in their record, and are red when their middle
 falls under 1.200 of it. The limit a run printed is the suite's own figure for that runner, so no
@@ -11859,8 +12023,15 @@ lines: their prefix is shared with no line claude-sync, CI, the gates or the sui
 `test-runner-progress.sh` holds each of those readers to that.
 
 Four other outcomes are told apart rather than folded into pass or fail. A suite whose output says
-`command not found` fails, naming the line, whatever its own score says: a case calling a helper
-that does not exist adds no pass and no fail, so it otherwise reads as one that passed (#1044). A
+`command not found`, or carries bash's own line for a line it could not run
+(`<file>: line N: <word>: No such file or directory`, or `Permission denied`, `is a directory`,
+`cannot execute`, a bad interpreter), fails, naming the line, whatever its own score says: a case
+calling a helper that does not exist, or a command word glued to a path, adds no pass and no fail,
+so it otherwise reads as one that passed (#1044, #5120). Bash's line counts only where the file it
+names is a suite (`test-*.sh`, which is why the sync suite runs its copy under that name): the same
+shape from a program under test, a library a suite sources or a `bash -c` child is what the suite
+ran saying something, not a line of the suite. A redirect bash cannot open prints the same shape
+and stops its command too, so in a suite's own lines it counts. A
 suite refused its lock because another run of it holds it prints `SUITE-LOCK-REFUSED <holder>` and
 is reported as NOT RUN with that holder, not as FAIL; under CI, where nothing else should hold it,
 it fails (#1083). A local run first asks each suite to wait for that lock, up to
@@ -17480,12 +17651,17 @@ rules show and `sleep_note` refuses fewer than two of, its recommended answer fi
 morning saying what it lacks rather than asked (#4734); the ones an Open questions item names as
 `(choices: A / B)`, with the one it recommends and why where `Recommended: A, since <why>` follows
 them (#4757), read by mod-kit's shared reader, which checks the item off by its words alone; or Yes
-and No for a yes or no question; an item with none of those is never refused: it is asked as a free
-answer whose text says no choices were given, and says plainly that it is not worded as a question
-when no sentence of it ends in a question mark), then "Skip this one" and "Go to sleep, no more
-questions", the last question leaving skip off when it has answers, and a question with three
-answers or more showing three and no skip, any past three named in its text to be typed, so no
-choice is hidden (#1792; anything typed is the answer). Each answer is posted on its issue as Dan's
+and No for a yes or no question; no question is asked as a typed answer (#5177): an item with fewer
+than two answers to pick, one not worded as a question, and any question with more than the three
+answers the dialog can offer are left for the morning saying why, their issues not worked that
+night; an item that records a decision, "Decided by ..." or "Decided: ..." opening the line or a
+sentence after its question, is checked off as it is written, and so is one a dated decision comment
+on the issue already answers, the night summary naming each; an item saying there are no open
+questions, "None" however it goes on, "N/A" or "No open questions", asks nothing), then "Skip this
+one" and "Go to sleep, no more questions", the last question leaving skip off, and a question with
+three answers showing all three and no skip, so no choice is hidden (#1792; the dialog names no
+answer to type, and anything typed into its own free text field is still the answer). Each answer
+is posted on its issue as Dan's
 decision, dated in ET with the question quoted, and recorded so it is not asked again; every issue a
 question was left on is written to `state/sleep/unanswered/<generation>` before the record, so the
 night's queue leaves it out (a list that cannot be written stops sleep starting), and the question
@@ -19686,18 +19862,27 @@ with a question mark ending it or one of its sentences, and give at least two an
 what picking it does, one of them recommended with a one line reason, or say the choice is only
 your preference; `sleep_note` refuses one that does not (claude-config#4734). The recommended
 answer is listed first, labeled "(Recommended)", with its reason under the question; a question
-with none says why in a "No recommendation:" line. An Open questions item, bulleted or numbered, is
-never refused (claude-config#4757). One written as
+with none says why in a "No recommendation:" line. An Open questions item, bulleted or numbered,
+written as
 `Keep the old flag? (choices: Keep it on / Turn it off) Recommended: Keep it on, since <why>.` is
 asked with those choices, the recommended one first and labeled, its reason under the question; a
 new issue's question must be written that way, or `require-issue-fields.sh` refuses the create and
-says how to write it. An older item is asked as it is written, its "(Recommended)" choice first
-where it marks one; with no choices the line under it says "No choices were given with this
-question, so type your answer.", and says the line is not worded as a question when it has no
-question mark. A question noted on an earlier night with no answers or no question is not asked; it is
-left for the morning saying what it lacks. Every question also has "Go to sleep, no more questions", which
-asks nothing more, and an issue's question has "Skip this one", which goes on to the next; the last
-question leaves skip off when it has answers, since nothing follows it. The questions share one 10
+says how to write it. Every question asked has two answers to pick or three, all of them offered,
+and none is asked as a typed answer (claude-config#5177). An older item naming two answers is
+asked as it is written, its "(Recommended)" choice first where it marks one. An item with fewer
+than two answers, one not worded as a question, or a question with more than three answers, which
+is as many as the dialog can offer beside going to sleep, is not asked: it is left for the morning
+saying why, and its issue is not worked that night. An item that records a decision ("Decided by
+..." or "Decided: ...", opening the line or a sentence after its question) is not asked either: it
+is checked off as it is written and the night summary says so, and so is an item your dated
+decision comment on the issue already answers. An item that says there are no open questions
+("None", "None yet.", "N/A", "No open questions") asks nothing and holds nothing back.
+`require-issue-fields.sh` refuses a new issue whose open item is a statement or a decision, and
+says what to write instead. A question noted on an earlier night with no answers or no question is
+not asked; it is left for the morning saying what it lacks. Every question also has "Go to sleep,
+no more questions", which asks nothing more, and an issue's question has "Skip this one", which
+goes on to the next; the last question leaves skip off, since nothing follows it, and so does a
+question with three answers, which needs the place. The questions share one 10
 minute wait (a chosen
 limit, not a measurement); anything you leave unanswered gets the strictest choice for the night (no
 goal and so no work, no merge, no deploy, and an issue whose question is unanswered is not worked)
