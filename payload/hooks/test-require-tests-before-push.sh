@@ -414,6 +414,49 @@ W="$(mk_repo)"; seed_source_only "$W"
 run_hook "$W" "git push"
 want_code 2 "canary: source with no test must BLOCK"
 
+# --- A name git prints in quotes is judged like any other (claude-config#3955) ---
+# git prints a name holding a double quote or a character outside ASCII in quotes with escapes. Read
+# as printed, the line ends in a quote, so the file is not source and a push changing only that file
+# has nothing to refuse. Each row is the canary with one such name, beside the same push under an
+# ordinary name, and the two refusals must differ in the name alone.
+seed_named_source() {   # $1 = repo  $2 = file name under src/  $3 = commit, or pending to leave it uncommitted
+  (
+    cd "$1" || exit 1
+    mkdir -p src
+    printf 'export function add(a, b) { return a + b; }\n' > "src/$2"
+    [ "${3:-commit}" = pending ] && exit 0
+    git add src
+    git commit -qm "add a file"
+  ) >/dev/null 2>&1
+}
+want_named_refusal() {   # $1 = file name under src/  $2 = command  $3 = commit or pending  $4 = label
+  local plain_err
+  W="$(mk_repo)"; seed_named_source "$W" "weird.ts" "$3"
+  run_hook "$W" "$2"
+  want_code 2 "#3955 (control) $4, under an ordinary name"
+  plain_err="$ERR"
+  W="$(mk_repo)"; seed_named_source "$W" "$1" "$3"
+  run_hook "$W" "$2"
+  want_code 2 "#3955 $4"
+  want_stderr "adds or modifies no tests" "#3955 $4: the refusal is the zero test floor's"
+  # The ordinary refusal is rewritten to carry this name, never this one to carry the ordinary name:
+  # the name would have to be quoted as the pattern, and bash 3.2 misreads a quoted pattern inside
+  # a quoted substitution.
+  if [ -n "$plain_err" ] && [ "$ERR" = "${plain_err//src\/weird.ts/src/$1}" ]; then pass=$((pass+1))
+  else fail=$((fail+1)); echo "FAIL: #3955 $4: the refusal should be the ordinary name's with src/$1 in its place. Its lines naming a file: [$(grep -F 'src/' <<< "$ERR" | tr '\n' '|')] against [$(grep -F 'src/' <<< "$plain_err" | tr '\n' '|')]"; fi
+}
+NAME_3955_UTF8="$(printf 'caf\303\251.ts')"
+want_named_refusal 'we"ird.ts' "git push" commit "a pushed source file with a double quote in its name and no test must BLOCK"
+want_named_refusal "$NAME_3955_UTF8" "git push" commit "a pushed source file with a name outside ASCII and no test must BLOCK"
+want_named_refusal 'we"ird.ts' "git add -A && git commit -m x && git push" pending "a source file with a double quote in its name that the command's commit takes must BLOCK"
+want_named_refusal "$NAME_3955_UTF8" "git add -A && git commit -m x && git push" pending "a source file with a name outside ASCII that the command's commit takes must BLOCK"
+# A name holding a control byte stays in quotes and is not counted. The source beside it is still
+# counted, so the push is refused for that file exactly as it is without the odd name.
+W="$(mk_repo)"; seed_named_source "$W" "plain.ts" pending; seed_named_source "$W" "$(printf 'a\tb.ts')"
+run_hook "$W" "git push"
+want_code 2 "#3955 a source file with no test beside a file with a tab in its name must BLOCK"
+want_stderr "^  - src/plain\.ts$" "#3955 the refusal names the ordinary file beside a name with a tab in it"
+
 # --- The repo comes from the COMMAND when the session sits elsewhere ------
 # The payload's cwd is the SESSION's directory, not the project's. A session
 # rooted somewhere else reaches a project as `cd <repo> && git push` or

@@ -62,12 +62,23 @@ PC_EXCLUDES=(':(exclude)*.lock' ':(exclude)*-lock.json' ':(exclude)*.snap'
   ':(exclude)*.png' ':(exclude)*.jpg' ':(exclude)*.jpeg' ':(exclude)*.gif')
 
 # ---- which files the push carries ----
+# One listing of names, one a line, each as it is on disk: git writes them null separated and
+# ps_names_from_z (lib/push-scope.sh) makes the lines, since a name read as git prints it can come
+# in quotes, which no gate counts as source and no pathspec matches. Fails when git does, or when
+# the names could not be made into lines.
+pc__names() {   # $@ = a git listing of names, -z among its arguments
+  local -a st
+  git "$@" 2>/dev/null | ps_names_from_z
+  st=("${PIPESTATUS[@]}")
+  [ "${st[0]}" -eq 0 ] && [ "${st[1]}" -eq 0 ]
+}
+
 # The files added, copied, modified or renamed between $1 (a commit or tree) and HEAD, one per line,
 # relative to the repository root; fails when git does. One listing for the push's own range in
 # pc_resolve and for the tests a branch pushed earlier, which the test gate reads since
 # claude-config#2153.
 pc_files_since() {   # $1 = commit or tree
-  git diff --name-only --diff-filter=ACMR "$1" HEAD 2>/dev/null
+  pc__names diff --name-only --diff-filter=ACMR -z "$1" HEAD
 }
 
 # pc_resolve: run in the directory the push runs in (ps_repo_dir's answer). Sets:
@@ -94,7 +105,8 @@ pc_files_since() {   # $1 = commit or tree
 #   PC_COMMIT_IN_CHAIN 1 when the command commits before it pushes
 #   PC_WIDENED         1 when the command's git add could not be read and the whole working tree
 #                      was counted instead; a refusal must say so (lib/push-scope.sh, #457)
-#   PC_FILES           the files, one per line, relative to the repository root
+#   PC_FILES           the files, one per line, relative to the repository root, each name as it is
+#                      on disk (one a line list cannot carry is in quotes, see ps_names_from_z)
 #   PC_LIST_FAILED     which listing git failed, empty when every listing was read
 # and moves the shell to the repository root, which every path above is relative to.
 #
@@ -143,9 +155,9 @@ pc_resolve() {   # $1 = command  $2 = stacked, for a gate that judges a stacked 
   # directory the command runs in, because the paths its git add names are relative to it.
   PC_WIDENED=0; PC_PENDING_ALL=""
   if [ "$PC_COMMIT_IN_CHAIN" -eq 1 ]; then
-    pending="$(git diff --cached --name-only --diff-filter=ACMR 2>/dev/null)" \
+    pending="$(pc__names diff --cached --name-only --diff-filter=ACMR -z)" \
       || PC_LIST_FAILED="${PC_LIST_FAILED:+$PC_LIST_FAILED, and }the staged files the commit in this command takes"
-    pending_list="$(ps_pending_files "$1")"
+    pending_list="$(ps_pending_files "$1" real)"
     [ "${pending_list%%$'\n'*}" = "WIDENED" ] && PC_WIDENED=1
     # Every path the commit takes beyond the index, deletions included, for pc_push_tree.
     PC_PENDING_ALL="$(printf '%s\n' "$pending_list" | tail -n +2)"
@@ -501,7 +513,7 @@ pc_diff() {   # $@ = pathspecs (a path, ".", or ":(exclude)..." items)
   # as a first file, so an empty list cannot be mistaken for the stream (test-two-file-awk.sh). It is
   # read into a variable first, so a failed listing is seen rather than lost on the left of a pipe.
   local untracked loop_input
-  untracked="$(git ls-files --others --exclude-standard --full-name -- "$@" "${PC_EXCLUDES[@]}" 2>/dev/null)" || return 5
+  untracked="$(pc__names ls-files --others --exclude-standard --full-name -z -- "$@" "${PC_EXCLUDES[@]}")" || return 5
   loop_input="$(PC_WANT="$PC_FILES" awk 'BEGIN { n = split(ENVIRON["PC_WANT"], a, "\n"); for (i = 1; i <= n; i++) if (a[i] != "") want[a[i]] = 1 } ($0 in want)' <<< "$untracked")" || true
   while IFS= read -r u; do
     [ -f "$u" ] || continue
@@ -594,7 +606,7 @@ PC_PATHS_MAX=20000
 #  15  a path is named like one of the marks      14  awk failed where the list is held to the code
 # pc_paths_failure words each. On any of them nothing is printed: part of a list is not the list.
 pc_paths() {   # $1 = paths the gate counted as tested and does not show, one a line
-  local from="${PC_FROM:-}" chain=0 tree net seen="" part raw p s x pat mark bare out="" rc=0
+  local from="${PC_FROM:-}" chain=0 tree net have seen="" part raw p s x pat mark bare out="" rc=0
   local gone=" (deleted)" never=" (never shown: a generated, lock or image file)"
   # The whole working tree was counted in place of a git add that could not be read, so a path
   # listed from it can be a file the commit does not take, and nothing here can tell which.
@@ -610,6 +622,7 @@ pc_paths() {   # $1 = paths the gate counted as tested and does not show, one a 
       from=HEAD
     fi
     net="$(git diff --name-status --no-renames "$from" "$tree" 2>/dev/null)" || return 4
+    have="$(pc__names diff --name-only --no-renames -z "$from" "$tree")" || return 4
     part="$(git diff --cached --name-status --no-renames 2>/dev/null)" || return 4
     seen="$seen"$'\n'"$part"
     part="$(git diff --name-status --no-renames HEAD 2>/dev/null)" || return 4
@@ -617,15 +630,19 @@ pc_paths() {   # $1 = paths the gate counted as tested and does not show, one a 
   else
     [ -n "$from" ] || return 8
     net="$(git diff --name-status --no-renames "$from" HEAD 2>/dev/null)" || return 3
+    have="$(pc__names diff --name-only --no-renames -z "$from" HEAD)" || return 3
   fi
-  # The one listing, then a line holding no tab, then what the code is read from. Every path of the
-  # second part, and of PC_FILES, must be in the first. PC_FILES goes in through the environment, as
-  # in pc_diff.
+  # The one listing twice, then what the code is read from, a line holding only "//" between them:
+  # its names as they are on disk, which the names of PC_FILES must all be among, then the listing
+  # as git prints it, which every path of the last part must be in, and which is what is listed,
+  # since the diff a judge reads beside the list names each path that way. PC_FILES goes in through
+  # the environment, as in pc_diff.
   raw="$(PC_WANT="${PC_FILES:-}" LC_ALL=C awk -F '\t' '
-    BEGIN { n = split(ENVIRON["PC_WANT"], a, "\n"); for (i = 1; i <= n; i++) if (a[i] != "") need[a[i]] = 1 }
-    $0 == "//" { second = 1; next }
-    NF >= 2 { p = $0; sub(/^[^\t]*\t/, "", p); if (second) need[p] = 1; else st[p] = substr($1, 1, 1) }
-    END { for (p in need) if (!(p in st)) exit 1; for (p in st) print p "\t" st[p] }' <<< "$net"$'\n'"//"$'\n'"$seen")" || rc=$?
+    BEGIN { n = split(ENVIRON["PC_WANT"], a, "\n"); for (i = 1; i <= n; i++) if (a[i] != "") want[a[i]] = 1 }
+    $0 == "//" { part++; next }
+    part == 0 { have[$0] = 1; next }
+    NF >= 2 { p = $0; sub(/^[^\t]*\t/, "", p); if (part == 2) need[p] = 1; else st[p] = substr($1, 1, 1) }
+    END { for (p in want) if (!(p in have)) exit 1; for (p in need) if (!(p in st)) exit 1; for (p in st) print p "\t" st[p] }' <<< "$have"$'\n'"//"$'\n'"$net"$'\n'"//"$'\n'"$seen")" || rc=$?
   # Status 1 is the END rule finding a path the listing lacks. Any other is awk itself failing, as
   # when the file list is too long for the system to hand it over, and says nothing of the paths.
   case "$rc" in 0) ;; 1) return 11 ;; *) return 14 ;; esac
