@@ -24,7 +24,8 @@ only when its screens all use a seed declared synthetic (made up data). Everythi
 Formats, read only here (the merge check imports this file, L370):
   verification-screenshots/1   the ```verification-screenshots manifest inside the `## Screenshots`
                                block of the PR body, between BEGIN and END
-  rendered-screenshots.jsonl   beside the HEAD receipt, the fingerprint of every block render wrote,
+  rendered-screenshots.jsonl   beside the HEAD receipt, the fingerprint of every block render or
+                               the runner's screenshots command wrote,
                                so a block edited by hand is refused, as rendered.jsonl does for run
                                records (#1572)
 
@@ -34,6 +35,10 @@ CLI (every refusal prints `verification: <kind>: <message>` on stderr):
   screenshots.py publish --areas-file <f> --repo <owner/name> --pr <n> --base-receipt <id>
                          --head-receipt <id> [--link <private Artifact URL>]      manifest on stdout
   screenshots.py render --manifest <f> --body <f>          the new PR body on stdout
+
+Neither publish nor render edits a pull request. The runner does, with `run_session.py screenshots`
+(claude-config#5227), which calls write_section here: publish, then the block written into the body
+GitHub holds, only the block changed, and the edit read back.
 """
 
 import argparse
@@ -60,6 +65,7 @@ BEGIN = "<!-- verification-screenshots:begin -->"
 END = "<!-- verification-screenshots:end -->"
 FENCE = "```verification-screenshots"
 UPLOAD_TRIES = 3
+GH_TIMEOUT_S = 120  # how long one gh call of write_section may take before it counts as failed
 FOLDER_RE = re.compile(r"^pr-[1-9][0-9]{0,9}/[0-9a-f]{40}\Z")
 ARTIFACT_RE = re.compile(r"^https://claude\.ai/(code/)?artifact/[A-Za-z0-9-]{8,}\Z")
 
@@ -344,10 +350,15 @@ def _region(body):
 
 
 def apply_block(body, block):
-    """The body with its block replaced in place, or the block added at the end: one block, always."""
+    """The body with its block replaced in place, or the block added at the end: one block, always.
+
+    Every character of the body outside its block is kept as it was, in its place. A block added at
+    the end comes after an empty line, which is added only where the body does not end in one.
+    """
     r = _region(body)
     if r is None:
-        return body.rstrip("\n") + "\n\n" + block + "\n"
+        gap = "" if not body or body.endswith(("\n\n", "\n\r\n")) else "\n" if body.endswith("\n") else "\n\n"
+        return body + gap + block + "\n"
     return body[:r[0]] + block + body[r[1]:]
 
 
@@ -407,11 +418,12 @@ def remember_block(receipt_id, text, home=None):
             f.write(line)
     except OSError as e:
         v.fail("render-not-remembered", "the fingerprint of the screenshots block could not be written to %s (%s),"
-               " so the merge check would refuse it: render it again once that is fixed" % (path, e))
+               " so the merge check would refuse it: run the command that wrote the block again once that"
+               " is fixed" % (path, e))
 
 
 def load_block_digests(receipt_id, home=None):
-    """Every block fingerprint render wrote beside this receipt. No file is an answer: none."""
+    """Every block fingerprint render or write_section wrote beside this receipt. No file is an answer: none."""
     path = _digest_path(receipt_id, home)
     try:
         with open(path, errors="strict") as f:
@@ -435,6 +447,98 @@ def render_into_body(m, body, home=None):
     block = render_block(m)
     remember_block(m["head_receipt"], block, home)
     return apply_block(body, block)
+
+
+# ---------------------------------------------------------------------------------------------
+# the block, written into the pull request on GitHub (claude-config#5227)
+
+
+def _gh_exact(args, data=None):
+    """gh for a body that is read and then written back: UTF-8 both ways whatever the locale, and an
+    answer that is not UTF-8 is a failure, so no character of a body is ever replaced on the way
+    through. A gh that cannot be run, or does not answer in GH_TIMEOUT_S, is a failure too."""
+    try:
+        r = subprocess.run(["gh"] + list(args), input=None if data is None else data.encode("utf-8", "strict"),
+                           capture_output=True, timeout=GH_TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        return 1, "", "gh did not answer in %d seconds" % GH_TIMEOUT_S
+    except OSError as e:
+        return 1, "", "gh could not be run: %s" % e
+    err = r.stderr.decode("utf-8", "replace")
+    try:
+        return r.returncode, r.stdout.decode("utf-8", "strict"), err
+    except UnicodeDecodeError as e:
+        return 1, "", "gh's answer was not UTF-8 (%s)" % e
+
+
+def _pull(gh, slug, pr, head_sha):
+    """(body, head) of the pull request as GitHub holds it now, refused where the block cannot go in."""
+    rc, out, err = _api(gh, "repos/%s/pulls/%d" % (slug, pr))
+    pull = _json(out) if rc == 0 else None
+    if not isinstance(pull, dict) or "body" not in pull or not isinstance(pull["body"], (str, type(None))):
+        v.fail("screenshots-body-unreadable", "the description of #%d on %s could not be read from GitHub (%s), so"
+               " nothing was written to it" % (pr, slug, (err or "its answer held no description").strip()[:300]))
+    body = pull["body"] or ""
+    pr_head = pull["head"].get("sha") if isinstance(pull.get("head"), dict) else None
+    if not isinstance(pr_head, str) or not v.SHA_RE.match(pr_head):
+        v.fail("screenshots-body-unreadable", "GitHub's answer for #%d on %s names no head commit, so whether its"
+               " description already shows pictures taken at its head cannot be told, and nothing was written to"
+               " it" % (pr, slug))
+    starts, ends = body.count(BEGIN), body.count(END)
+    found = parse_block(body)
+    # One start and one end are a block only where a manifest reads between them: the two lines can
+    # also be quoted in a person's own words, and everything between them would be replaced.
+    if (starts, ends) != (0, 0) and ((starts, ends) != (1, 1) or found["errors"]):
+        why = "; ".join(found["errors"]) or "the body holds %d block starts and %d block ends" % (starts, ends)
+        v.fail("screenshots-body-markers", "the description of #%d on %s holds %d `%s` and %d `%s`, and they do not"
+               " mark one block this wrote (%s), so which of its text is the %s section cannot be told, and nothing"
+               " else in a description is ever removed. Nothing was written: delete those lines from the"
+               " description by hand, and run this again" % (pr, slug, starts, BEGIN, ends, END, why, HEADING))
+    there = found["manifest"]
+    if there and there["head_sha"] == pr_head and head_sha != pr_head:
+        v.fail("screenshots-older-than-body", "the description of #%d on %s already shows pictures taken at its head,"
+               " %s, and these were taken at %s, so they were not written over them. Run at %s to replace them"
+               % (pr, slug, pr_head[:7], head_sha[:7], pr_head[:7]))
+    return body, pr_head
+
+
+def write_section(areas, slug, pr, base_rid, head_rid, gh=None, home=None, link=None):
+    """Publish a run's pictures and write their block into the pull request's body on GitHub.
+
+    The body is read twice: before anything is uploaded, so a refusal there uploads nothing, and
+    again right before the edit, so the body written into is the one GitHub holds then. A refusal
+    at the second read comes after the pictures were uploaded and leaves the body as it was. Only the block is
+    changed (apply_block). The edit counts as made once the body GitHub answers it with holds the
+    block. Returns what was written; every refusal is a VerificationError.
+    """
+    gh = gh or _gh_exact
+    if not isinstance(pr, int) or pr < 1:
+        v.fail("usage", "--pr must be the pull request number")
+    head_sha = v.load_receipt(head_rid, home)["head_sha"]
+    _pull(gh, slug, pr, head_sha)
+    m = publish(areas, slug, pr, base_rid, head_rid, gh=gh, home=home, link=link)
+    block = render_block(m)
+    body, pr_head = _pull(gh, slug, pr, head_sha)
+    new = apply_block(body, block)
+    # Kept before the edit: a block in the body with no fingerprint here is refused as edited by hand.
+    remember_block(head_rid, block, home)
+    rc, out, err = _api(gh, "repos/%s/pulls/%d" % (slug, pr), "PATCH", {"body": new})
+    if rc != 0:
+        # A timeout can come after GitHub took the edit, so a failure here never says it did not.
+        v.fail("screenshots-body-not-written", "the edit of #%d's description on %s did not come back as made (%s),"
+               " so whether the %s section is in it is not known. Read the description, and run this again if it"
+               " does not show the pictures" % (pr, slug, (err or "no reason given").strip()[:300], HEADING))
+    after = _json(out)
+    landed = parse_block(after.get("body") or "") if isinstance(after, dict) and isinstance(
+        after.get("body"), (str, type(None))) else {"text": None}
+    if landed["text"] is None or block_digest(landed["text"]) != block_digest(block):
+        v.fail("screenshots-body-unconfirmed", "GitHub answered the edit of #%d's description on %s, and the"
+               " description it answered with does not hold the %s section as it was written, so whether the"
+               " pictures show there is not known. Read the description, and run this again if they do not"
+               % (pr, slug, HEADING))
+    return {"written": True, "repo": slug, "pr": pr, "head_sha": m["head_sha"], "pr_head": pr_head,
+            "at_pr_head": m["head_sha"] == pr_head, "replaced": _region(body) is not None, "mode": m["mode"],
+            "shots": len(m["shots"]), "commit": m["commit"], "digest": block_digest(block)}
 
 
 # ---------------------------------------------------------------------------------------------
@@ -478,12 +582,12 @@ def judge(areas, touched, body, head, private, listings, changed_since, home=Non
     found = parse_block(body)
     if not found["found"]:
         add("screenshots-missing", names, "the body has no %s block, and these pictures are missing: %s. Take them"
-            " with the verification-guides skill's RUN procedure (screenshots.py shoot, publish and render)"
-            % (HEADING, _named(required)))
+            " with the verification-guides skill's RUN procedure (screenshots.py shoot, then run_session.py"
+            " screenshots, which writes the block)" % (HEADING, _named(required)))
         return out
     if found["errors"]:
-        add("screenshots-malformed", names, "the %s block is malformed: %s. Render it again with screenshots.py"
-            " render" % (HEADING, "; ".join(found["errors"])))
+        add("screenshots-malformed", names, "the %s block is malformed: %s. Write it again with run_session.py"
+            " screenshots" % (HEADING, "; ".join(found["errors"])))
         return out
     m = found["manifest"]
     try:
@@ -493,9 +597,9 @@ def judge(areas, touched, body, head, private, listings, changed_since, home=Non
             % (m["head_receipt"], *e.problems[0]))
         return out
     if block_digest(found["text"]) not in digests:
-        add("screenshots-edited", names, "the %s block is not one screenshots.py render wrote from receipt %s on this"
-            " machine: it was changed by hand, or rendered elsewhere. Render it again and put it in the body"
-            " unchanged" % (HEADING, m["head_receipt"]))
+        add("screenshots-edited", names, "the %s block is not one written from receipt %s on this machine: it was"
+            " changed by hand, or written on another machine. Write it again with run_session.py screenshots"
+            % (HEADING, m["head_receipt"]))
         return out
     if m["head_sha"] != head and changed_since is None:
         # Asked for, and the rest judged meanwhile, so one round of reads answers every question.

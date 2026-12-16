@@ -4105,5 +4105,122 @@ class DeadlineValueTests(unittest.TestCase):
             self.assertEqual(run_session.deadline_s({"timeouts": {"max_run_s": 1234}}), 617)
 
 
+class ScreenshotsSectionTests(unittest.TestCase):
+    """`screenshots` writes the pull request's Screenshots section from a run's pictures
+    (claude-config#5227), and what came of it is in the command's exit, what it prints and the head
+    run's receipt. GitHub is the in memory stand in the screenshots tests publish to."""
+
+    def setUp(self):
+        import test_screenshots as ts
+        self.ts = ts
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.home = os.path.join(self.tmp.name, "home")
+        self.areas_file = os.path.join(self.tmp.name, "areas.json")
+        with open(self.areas_file, "w") as f:
+            json.dump(ts.areas_raw(), f)
+        for rid, sha, side in ((ts.RID_B, ts.BASE, "base"), (ts.RID_H, ts.HEAD, "head")):
+            rdir = os.path.join(self.home, "receipts", rid)
+            os.makedirs(rdir)
+            run_session.update_receipt(rdir, schema=v.RECEIPT_SCHEMA, receipt_id=rid, machine=v.machine_name(),
+                                       head_sha=sha, areas=["invoices"], stopped_at="2026-11-10T23:10:00Z",
+                                       stopped_by="stop")
+            for shot in run_session.shots.required_shots(ts.areas_doc(), ["invoices"]):
+                if shot["side"] == side:
+                    ts.write(os.path.join(rdir, shot["name"]), ts.PNG + shot["name"].encode())
+        self.gh = ts.FakeGitHub().pull(7, "Fixes the list.\n")
+
+    def run_it(self, *more, gh=None):
+        out, err = io.StringIO(), io.StringIO()
+        argv = ["screenshots", self.ts.RID_H, "--areas-file", self.areas_file, "--repo", self.ts.SLUG, "--pr", "7",
+                "--base-receipt", self.ts.RID_B, *more]
+        with mock.patch.dict(os.environ, VERIFICATION_HOME=self.home), \
+                mock.patch.object(run_session.shots, "_gh_exact", gh or self.gh), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = run_session.main(argv)
+        return code, out.getvalue(), err.getvalue()
+
+    def section(self):
+        return v.load_receipt(self.ts.RID_H, self.home).get("screenshots_section")
+
+    def test_a_run_that_wrote_the_section_says_so_and_its_receipt_does(self):
+        code, out, err = self.run_it()
+        self.assertEqual((code, err), (0, ""))
+        said = json.loads(out)
+        self.assertEqual((said["written"], said["pr"], said["repo"], said["shots"]), (True, 7, self.ts.SLUG, 8))
+        kept = self.section()
+        self.assertEqual((kept["written"], kept["kind"], kept["pr"], kept["digest"]), (True, None, 7, said["digest"]))
+        self.assertTrue(kept["at"])
+        found = run_session.shots.parse_block(self.gh.pulls[7]["body"])
+        self.assertEqual(run_session.shots.block_digest(found["text"]), said["digest"])
+
+    def test_an_edit_github_refuses_fails_the_command_and_is_kept_in_the_receipt(self):
+        self.gh.edit_fails = "gh: Resource not accessible by personal access token (HTTP 403)"
+        code, out, err = self.run_it()
+        self.assertEqual((code, out), (4, ""))
+        self.assertIn("verification: screenshots-body-not-written:", err)
+        self.assertIn("HTTP 403", err)
+        kept = self.section()
+        self.assertEqual((kept["written"], kept["kind"], kept["pr"], kept["repo"]),
+                         (False, "screenshots-body-not-written", 7, self.ts.SLUG))
+        self.assertIn("HTTP 403", kept["detail"])
+        self.assertEqual(self.gh.pulls[7]["body"], "Fixes the list.\n")
+
+    def test_a_later_write_that_lands_replaces_the_failure_in_the_receipt(self):
+        self.gh.edit_fails = "gh: Bad Gateway (HTTP 502)"
+        self.assertEqual(self.run_it()[0], 4)
+        self.gh.edit_fails = None
+        self.assertEqual(self.run_it()[0], 0)
+        self.assertEqual((self.section()["written"], self.section()["kind"]), (True, None))
+
+    def test_a_refusal_before_the_edit_is_kept_in_the_receipt_too(self):
+        self.gh.pulls = {}
+        code, _, err = self.run_it()
+        self.assertEqual(code, 4)
+        self.assertIn("verification: screenshots-body-unreadable:", err)
+        self.assertEqual((self.section()["written"], self.section()["kind"]), (False, "screenshots-body-unreadable"))
+
+    def test_an_answer_naming_no_head_commit_fails_the_command_and_is_kept_in_the_receipt(self):
+        self.gh.pulls[7] = {"number": 7, "body": "Fixes the list.\n", "head": {}}
+        code, out, err = self.run_it()
+        self.assertEqual((code, out), (4, ""))
+        self.assertIn("verification: screenshots-body-unreadable:", err)
+        self.assertEqual((self.section()["written"], self.section()["kind"]), (False, "screenshots-body-unreadable"))
+        self.assertIn("head", self.section()["detail"])
+        self.assertEqual(self.gh.pulls[7]["body"], "Fixes the list.\n")
+
+    def test_a_crash_while_writing_is_kept_in_the_receipt_and_still_raised(self):
+        def broken(args, data=None):
+            raise RuntimeError("the stand in for gh broke")
+        with self.assertRaises(RuntimeError):
+            self.run_it(gh=broken)
+        kept = self.section()
+        self.assertEqual((kept["written"], kept["kind"]), (False, "error"))
+        self.assertIn("the stand in for gh broke", kept["detail"])
+
+    def test_a_receipt_that_does_not_exist_is_refused_and_none_is_made(self):
+        os.rename(os.path.join(self.home, "receipts", self.ts.RID_H), os.path.join(self.home, "receipts", "aside"))
+        code, _, err = self.run_it()
+        self.assertEqual(code, 3)
+        self.assertIn("verification: receipt-missing:", err)
+        self.assertFalse(os.path.exists(os.path.join(self.home, "receipts", self.ts.RID_H)))
+        self.assertEqual(self.gh.calls, [])
+
+    def test_a_private_link_is_passed_through(self):
+        with open(self.areas_file, "w") as f:
+            json.dump(self.ts.areas_raw(synthetic=False), f)
+        code, out, _ = self.run_it("--link", self.ts.LINK)
+        self.assertEqual((code, json.loads(out)["mode"]), (0, "link"))
+        self.assertIn(self.ts.LINK, self.gh.pulls[7]["body"])
+
+    def test_status_shows_what_came_of_the_write(self):
+        self.gh.edit_fails = "gh: Bad Gateway (HTTP 502)"
+        self.run_it()
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, VERIFICATION_HOME=self.home), contextlib.redirect_stdout(out):
+            self.assertEqual(run_session.main(["status", self.ts.RID_H]), 0)
+        self.assertEqual(json.loads(out.getvalue())["screenshots_section"]["kind"], "screenshots-body-not-written")
+
+
 if __name__ == "__main__":
     unittest.main()

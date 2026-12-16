@@ -30,6 +30,11 @@ LINK = "https://claude.ai/code/artifact/0b9f7a2c-1111-4222-8333-444455556666"
 
 
 def areas_doc(synthetic=True, shots_mode=None, screens=True):
+    return v.parse_areas(json.dumps(areas_raw(synthetic, shots_mode, screens)))
+
+
+def areas_raw(synthetic=True, shots_mode=None, screens=True):
+    """The areas.json as a project writes it, before it is read."""
     doc = {
         "schema": "verification-areas/1", "mode": "warn", "url": "http://127.0.0.1:4173",
         "commands": {"serve": "x", "ready": "true", "stop": "true", "drive": "x"},
@@ -45,7 +50,7 @@ def areas_doc(synthetic=True, shots_mode=None, screens=True):
                                        "rows": "[data-row]", "min_rows": 136}]
     if shots_mode:
         doc["screenshots"] = {"mode": shots_mode}
-    return v.parse_areas(json.dumps(doc))
+    return doc
 
 
 def write(path, data):
@@ -63,10 +68,19 @@ class FakeGitHub:
         self.calls = []
         self.race_once = False
         self.n = 0
+        self.pulls = {}  # {number: {"body", "head": {"sha"}}}, as repos/<slug>/pulls/<number> answers
+        self.edit_fails = None  # what GitHub says when it refuses an edit of a pull request's body
+        self.edit_dropped = False  # an edit is answered as made, and the body stays as it was
+        self.crlf = False  # an edited body is stored with the line ends GitHub's own editor writes
+        self.before = None  # called with (method, rest) before each call is answered
 
     def _sha(self):
         self.n += 1
         return "%040x" % (0xabc000 + self.n)
+
+    def pull(self, number, body, head=HEAD):
+        self.pulls[number] = {"number": number, "body": body, "head": {"sha": head}}
+        return self
 
     def __call__(self, args, data=None):
         self.calls.append(list(args))
@@ -74,8 +88,21 @@ class FakeGitHub:
         method = args[args.index("--method") + 1] if "--method" in args else "GET"
         path = [a for a in args if a.startswith("repos/")][0]
         rest = path[len("repos/%s/" % SLUG):] if path != "repos/" + SLUG else ""
+        if self.before:
+            self.before(method, rest)
         if rest == "":
             return 0, json.dumps({"full_name": SLUG, "private": self.private}), ""
+        if rest.startswith("pulls/"):
+            number = int(rest[len("pulls/"):])
+            if number not in self.pulls:
+                return 1, "", "gh: Not Found (HTTP 404)"
+            if method == "PATCH":
+                if self.edit_fails:
+                    return 1, "", self.edit_fails
+                if not self.edit_dropped:
+                    new = body["body"]
+                    self.pulls[number]["body"] = new.replace("\r\n", "\n").replace("\n", "\r\n") if self.crlf else new
+            return 0, json.dumps(self.pulls[number]), ""
         if rest == "git/ref/heads/" + s.BRANCH:
             if s.BRANCH not in self.refs:
                 return 1, "", "gh: Not Found (HTTP 404)"
@@ -575,6 +602,222 @@ class Judging(Base):
     def test_two_blocks_are_malformed(self):
         body, _ = self.good_body()
         self.assertEqual(self.kinds(self.judge(body + "\n" + body)), ["screenshots-malformed"])
+
+
+RID_O = "20261110T220000Z-2222222-0a0b0c"
+ABOVE = "## What and why\r\n\r\nThe list pages.  \r\n\r\n"
+BELOW = "\n\n## Decision record\n\nnone\n\n<!-- changelog label -->\n\n\n"
+
+
+class Writing(Base):
+    """The runner writes the block into the pull request's body on GitHub (claude-config#5227), and
+    the merge check's own judge is asked about the body GitHub then holds."""
+
+    judge, listings, kinds = Judging.judge, Judging.listings, Judging.kinds
+
+    def setUp(self):
+        super().setUp()
+        self.shoot_all()
+        self.gh = FakeGitHub().pull(7, "Fixes the list.\n")
+
+    def write(self, head_rid=RID_H, link=None):
+        return s.write_section(self.areas, SLUG, 7, RID_B, head_rid, gh=self.gh, home=self.home, link=link)
+
+    def body(self):
+        return self.gh.pulls[7]["body"]
+
+    def edits(self):
+        return [c for c in self.gh.calls if "PATCH" in c and any(a.endswith("pulls/7") for a in c)]
+
+    def refused(self, head_rid=RID_H):
+        with self.assertRaises(v.VerificationError) as e:
+            self.write(head_rid)
+        return e.exception.problems[0]
+
+    def reshoot_head(self):
+        for r in s.required_shots(self.areas, ["invoices"]):
+            if r["side"] == "head":
+                write(os.path.join(self.home, "receipts", RID_H, r["name"]), PNG + b"again " + r["name"].encode())
+
+    def test_a_body_with_no_section_gets_one_the_merge_check_accepts(self):
+        out = self.write()
+        self.assertEqual(self.judge(self.body())["problems"], [])
+        self.assertEqual((out["written"], out["replaced"], out["shots"], out["at_pr_head"]), (True, False, 8, True))
+        self.assertEqual(out["digest"], s.block_digest(s.parse_block(self.body())["text"]))
+
+    def test_an_added_section_leaves_every_byte_already_in_the_body(self):
+        for before in ("", "Fixes the list.", "Fixes the list.\n", "Fixes the list.\n\n\n", ABOVE):
+            with self.subTest(before=before):
+                self.gh.pull(7, before)
+                self.write()
+                block = s.parse_block(self.body())["text"]
+                self.assertEqual(self.body()[:len(before)], before)
+                self.assertEqual(self.body()[len(before):].lstrip("\n"), block + "\n")
+
+    def test_replacing_the_section_changes_nothing_before_or_after_it(self):
+        self.write()
+        old = s.parse_block(self.body())["text"]
+        self.gh.pull(7, ABOVE + old + BELOW)
+        self.reshoot_head()
+        out = self.write()
+        new = s.parse_block(self.body())["text"]
+        self.assertNotEqual(new, old, "the second run's pictures differ, so its block must")
+        self.assertEqual(self.body(), ABOVE + new + BELOW)
+        self.assertTrue(out["replaced"])
+        self.assertEqual(self.judge(self.body())["problems"], [])
+
+    def test_a_section_written_for_an_older_head_is_refused_as_stale(self):
+        self.write()
+        newer = "4" * 40
+        out = self.judge(self.body(), head=newer, changed_since=["src/invoices/list.tsx"])
+        self.assertEqual(self.kinds(out), ["screenshots-stale"])
+        self.assertEqual(self.judge(self.body(), head=HEAD)["problems"], [], "at the head it was written for it passes")
+
+    def test_pictures_of_another_commit_never_replace_a_section_at_the_pull_requests_head(self):
+        self.write()
+        held, uploads, edits = self.body(), len(self.gh.posts("git/blobs")), len(self.edits())
+        self.receipt(RID_O, OLD, [r["name"] for r in s.required_shots(self.areas, ["invoices"]) if r["side"] == "head"])
+        kind, msg = self.refused(RID_O)
+        self.assertEqual(kind, "screenshots-older-than-body")
+        self.assertIn(OLD[:7], msg)
+        self.assertIn(HEAD[:7], msg)
+        self.assertEqual((self.body(), len(self.gh.posts("git/blobs")), len(self.edits())), (held, uploads, edits))
+
+    def test_a_run_at_a_head_the_pull_request_has_left_still_writes_and_says_so(self):
+        self.gh.pull(7, "Fixes the list.\n", head="4" * 40)
+        out = self.write()
+        self.assertEqual((out["written"], out["at_pr_head"], out["pr_head"], out["head_sha"]),
+                         (True, False, "4" * 40, HEAD))
+        self.assertEqual(s.parse_block(self.body())["manifest"]["head_sha"], HEAD)
+
+    def test_an_edit_github_refuses_is_a_refusal_naming_githubs_reason(self):
+        self.gh.edit_fails = "gh: Validation Failed: body is too long (HTTP 422)"
+        kind, msg = self.refused()
+        self.assertEqual(kind, "screenshots-body-not-written")
+        self.assertIn("body is too long (HTTP 422)", msg)
+        self.assertEqual(self.body(), "Fixes the list.\n")
+
+    def test_an_edit_answered_without_the_section_is_not_called_written(self):
+        self.gh.edit_dropped = True
+        kind, _ = self.refused()
+        self.assertEqual(kind, "screenshots-body-unconfirmed")
+
+    def test_a_body_github_cannot_give_is_refused_before_anything_is_uploaded(self):
+        self.gh.pulls = {}
+        kind, msg = self.refused()
+        self.assertEqual(kind, "screenshots-body-unreadable")
+        self.assertIn("HTTP 404", msg)
+        self.assertEqual(self.gh.posts("git/blobs"), [])
+
+    def test_an_answer_that_holds_no_body_is_unreadable_not_an_empty_body(self):
+        self.gh.pulls[7] = {"number": 7, "head": {"sha": HEAD}}
+        self.assertEqual(self.refused()[0], "screenshots-body-unreadable")
+        self.assertEqual(self.edits(), [])
+
+    def test_an_answer_that_names_no_head_commit_is_refused_and_the_body_is_left_as_it_was(self):
+        # Without it, whether the description already shows pictures at the head cannot be asked.
+        self.write()
+        held = self.body()
+        for name, head in (("no head", None), ("a head with no commit", {}), ("a commit that is not one", {"sha": "main"})):
+            with self.subTest(name):
+                self.gh.pulls[7] = {"number": 7, "body": held, "head": head}
+                uploads, edits = len(self.gh.posts("git/blobs")), len(self.edits())
+                kind, msg = self.refused()
+                self.assertEqual(kind, "screenshots-body-unreadable")
+                self.assertIn("head", msg)
+                self.assertEqual((self.body(), len(self.gh.posts("git/blobs")), len(self.edits())), (held, uploads, edits))
+
+    def test_a_pull_request_with_no_description_gets_the_section_alone(self):
+        self.gh.pull(7, None)
+        self.write()
+        self.assertTrue(self.body().startswith(s.HEADING))
+        self.assertEqual(self.judge(self.body())["problems"], [])
+
+    def test_stray_block_markers_are_refused_and_the_body_is_left_as_it_was(self):
+        self.write()
+        good = self.body()
+        for name, body in (("two blocks", good + "\n" + good), ("a start with no end", "x\n" + s.BEGIN + "\ny\n"),
+                           ("an end with no start", "x\n" + s.END + "\ny\n"),
+                           ("an end before its start", s.END + "\n" + s.BEGIN + "\n"),
+                           # One of each, in order, and what lies between them is a person's words.
+                           ("both markers quoted in a sentence", "Docs: the block sits between `%s` and `%s`"
+                            " markers.\n\nReviewer notes here.\n" % (s.BEGIN, s.END)),
+                           ("each marker quoted in a code fence of its own",
+                            "```\n%s\n```\nand\n```\n%s\n```\n" % (s.BEGIN, s.END)),
+                           ("a block whose manifest no longer reads", good.replace('"schema"', '"schema'))):
+            with self.subTest(name):
+                self.gh.pull(7, body)
+                uploads, edits = len(self.gh.posts("git/blobs")), len(self.edits())
+                kind, msg = self.refused()
+                self.assertEqual(kind, "screenshots-body-markers")
+                self.assertIn("by hand", msg)
+                self.assertEqual((self.body(), len(self.gh.posts("git/blobs")), len(self.edits())), (body, uploads, edits))
+
+    def test_the_body_as_it_reads_right_before_the_edit_is_the_one_written_into(self):
+        def someone_edits(method, rest):
+            if rest == "git/refs" and method == "POST":
+                self.gh.pulls[7]["body"] = "Fixes the list.\n\nAdded while the pictures were uploading.\n"
+        self.gh.before = someone_edits
+        self.write()
+        self.assertTrue(self.body().startswith("Fixes the list.\n\nAdded while the pictures were uploading.\n"))
+        self.assertEqual(self.judge(self.body())["problems"], [])
+
+    def test_a_section_github_stores_with_crlf_line_ends_is_confirmed_and_accepted(self):
+        self.gh.crlf = True
+        self.assertTrue(self.write()["written"])
+        self.assertIn("\r\n", s.parse_block(self.body())["text"])
+        self.assertEqual(self.judge(self.body())["problems"], [])
+
+    def test_a_private_link_is_written_with_nothing_uploaded(self):
+        self.areas = areas_doc(synthetic=False)
+        out = self.write(link=LINK)
+        self.assertEqual((out["mode"], self.gh.posts("git/blobs")), ("link", []))
+        self.assertIn(LINK, self.body())
+        self.assertEqual(self.judge(self.body(), listing={})["problems"], [])
+
+    def test_a_refusal_of_the_pictures_leaves_the_body_alone(self):
+        os.remove(os.path.join(self.home, "receipts", RID_B, "invoices__list__base__1280__dark.png"))
+        self.assertEqual(self.refused()[0], "screenshots-missing-shot")
+        self.assertEqual((self.body(), self.edits()), ("Fixes the list.\n", []))
+
+
+class ExactGh(unittest.TestCase):
+    """The gh the body is read and written back through gives it exactly or says it could not."""
+
+    def gh(self, script):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(lambda: __import__("shutil").rmtree(tmp, ignore_errors=True))
+        with open(os.path.join(tmp, "gh"), "w", errors="strict") as f:
+            f.write("#!/bin/sh\n" + script)
+        os.chmod(os.path.join(tmp, "gh"), 0o755)
+        from unittest import mock
+        patch = mock.patch.dict(os.environ, {"PATH": tmp + os.pathsep + os.environ.get("PATH", "")})
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_text_outside_ascii_comes_back_as_it_was_sent(self):
+        self.gh("cat\n")
+        rc, out, _ = s._gh_exact(["api", "x", "--input", "-"], "café 日本 \U0001F600")
+        self.assertEqual((rc, out), (0, "café 日本 \U0001F600"))
+
+    def test_an_answer_that_is_not_utf8_is_a_failure_never_a_body_with_a_byte_replaced(self):
+        self.gh("printf '{\"body\":\"caf\\377\"}'\n")
+        rc, out, err = s._gh_exact(["api", "x"])
+        self.assertEqual((rc, out), (1, ""))
+        self.assertIn("UTF-8", err)
+
+    def test_a_gh_that_does_not_answer_is_a_failure(self):
+        from unittest import mock
+        gone = s.subprocess.TimeoutExpired(["gh"], s.GH_TIMEOUT_S)
+        with mock.patch.object(s.subprocess, "run", side_effect=gone):
+            rc, _, err = s._gh_exact(["api", "x"])
+        self.assertEqual(rc, 1)
+        self.assertIn("did not answer", err)
+
+    def test_a_gh_that_is_not_installed_is_a_failure(self):
+        from unittest import mock
+        with mock.patch.object(s.subprocess, "run", side_effect=FileNotFoundError("gh")):
+            self.assertEqual(s._gh_exact(["api", "x"])[0], 1)
 
 
 NATIVE_SCREEN = {"name": "list", "test": "AppHostedTests/VerificationScreens", "frame": "invoice-list",
