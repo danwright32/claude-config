@@ -1769,7 +1769,8 @@ def _unseen_command(argv):
             proc = subprocess.Popen(words, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                     stderr=subprocess.DEVNULL, start_new_session=True, close_fds=True)
             # A count still running when this look ends says how it ended in its record, which the
-            # notice reads; one that ended inside the look ended before it could write one.
+            # notice reads. One that failed inside the look is said here too, since it may have ended
+            # before writing a record (a bad argument, a module that would not load).
             try:
                 rc = proc.wait(timeout=DETACH_LOOK_S)
             except subprocess.TimeoutExpired:
