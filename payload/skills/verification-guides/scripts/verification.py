@@ -1424,7 +1424,7 @@ def tally_unseen_lock(slug, home=None):
     nothing and no age has to be guessed for it. The file itself stays."""
     path = _unseen_path(slug, home) + ".lock"
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    held = open(path, "a")
+    held = open(path, "ab")  # held only for its lock, never read or written
     try:
         fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:

@@ -2544,6 +2544,48 @@ class UnseenOneAtATime(unittest.TestCase):
         self.assertEqual((out["ok"], out["running"], out["added"]), (True, False, [8]))
 
 
+class UnseenDetached(unittest.TestCase):
+    """The hook starts a count it does not wait for. A count still running when the start is left is
+    its record's to report; one that ended at once with a failure is said by the start itself."""
+
+    class Proc:
+        def __init__(self, rc):
+            self.rc = rc
+
+        def wait(self, timeout=None):
+            if self.rc is None:
+                raise subprocess.TimeoutExpired("count", timeout)
+            return self.rc
+
+    def start(self, rc):
+        started = []
+        real = mc.subprocess.Popen
+
+        def popen(words, **kw):
+            started.append(words)
+            return self.Proc(rc)
+
+        mc.subprocess.Popen = popen
+        try:
+            out = mc._unseen_command(["--detach", "--repo", SLUG])
+        finally:
+            mc.subprocess.Popen = real
+        return out, started
+
+    def test_a_count_still_running_when_the_start_is_left_is_a_start_that_worked(self):
+        rc, started = self.start(None)
+        self.assertEqual((rc, len(started)), (0, 1))
+
+    def test_a_count_that_ended_at_once_with_a_failure_fails_the_start(self):
+        rc, started = self.start(3)
+        self.assertNotEqual(rc, 0)
+        self.assertEqual(len(started), 1)
+
+    def test_a_count_that_finished_at_once_is_a_start_that_worked(self):
+        rc, _ = self.start(0)
+        self.assertEqual(rc, 0)
+
+
 class Readers(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

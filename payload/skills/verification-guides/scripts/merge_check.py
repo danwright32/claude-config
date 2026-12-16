@@ -1495,6 +1495,10 @@ UNSEEN_PAGES = 30
 # merge. Chosen, not measured. A pull request read twice is counted once: the tally is keyed by it.
 UNSEEN_OVERLAP_S = 3600
 NEXT_FILE = "unseen-next"
+# How long the start of a detached count looks for it ending at once (a bad argument, a module that
+# will not load), the only ending no record of its own would say. Chosen, not measured: the hook
+# pays it at most once a count is due, every 6 hours.
+DETACH_LOOK_S = 0.5
 
 
 # How a merge comes to be in no line of the gate, said wherever the kind unseen-merge is explained.
@@ -1725,7 +1729,7 @@ def _write_next(home, now):
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
         tmp = "%s.tmp.%d" % (path, os.getpid())
-        with open(tmp, "w") as f:
+        with open(tmp, "w", encoding="utf-8", errors="strict") as f:  # digits only, so strict refuses nothing
             f.write("%d\n" % max(min(times), 0))
         os.replace(tmp, path)
     except OSError:
@@ -1762,8 +1766,18 @@ def _unseen_command(argv):
             words = [sys.executable, os.path.abspath(__file__), "unseen"]
             for slug in due:
                 words += ["--repo", slug]
-            subprocess.Popen(words, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                             start_new_session=True, close_fds=True)
+            proc = subprocess.Popen(words, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                    stderr=subprocess.DEVNULL, start_new_session=True, close_fds=True)
+            # A count still running when this look ends says how it ended in its record, which the
+            # notice reads; one that ended inside the look ended before it could write one.
+            try:
+                rc = proc.wait(timeout=DETACH_LOOK_S)
+            except subprocess.TimeoutExpired:
+                return 0
+            if rc != 0:
+                print("merge_check: unseen: the count started for %s ended at once (exit %s)"
+                      % (", ".join(due), rc), file=sys.stderr)
+                return 4
         return 0
     out = unseen_all(repos or None)
     print(json.dumps(out, indent=2))

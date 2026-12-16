@@ -25,6 +25,13 @@ set -uo pipefail
 }
 suite_deadline_arm || exit $?
 
+# Every wait on a condition gives up at the one ceiling only a hang reaches (lib/hang-wait.sh).
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/hang-wait.sh" || {
+  echo "FAIL: $(basename "$0"): lib/hang-wait.sh is missing, so this suite's waits have no ceiling."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
+
 HOOK_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 HOOK="$HOOK_DIR/require-verification-run.sh"
 NOTICE="$HOOK_DIR/verification-tally-notice.sh"
@@ -463,9 +470,9 @@ before="$(closed_asked)"
 out="$(notice)"
 expect_allow "five pull requests judged, with no pass rate yet, ask nothing" "$out"
 # The count runs in a process of its own that the hook does not wait on, so its record is waited on
-# here, for at most ten seconds.
-waited=0
-until grep -E -q '"(through|failed)": "' "$UNSEEN" 2>/dev/null || [ "$waited" -ge 100 ]; do sleep 0.1; waited=$((waited + 1)); done
+# here.
+unseen_settled(){ grep -E -q '"(through|failed)": "' "$UNSEEN" 2>/dev/null; }
+hang_wait 'unseen_settled'
 grep -q '"through": "' "$UNSEEN" 2>/dev/null && pass || fail "the notice did not count the merges no hook saw: $(cat "$UNSEEN" 2>&1)"
 [ "$(grep -c '"unseen-merge"' "$HOME_V/merge-tally/acme/widget.jsonl")" = 1 ] \
   && [ "$(grep '"unseen-merge"' "$HOME_V/merge-tally/acme/widget.jsonl" | jq -r '"\(.pr) \(.passed) \(.head_sha)"')" = "900 false 9999999999999999999999999999999999999999" ] \
