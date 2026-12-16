@@ -92,6 +92,13 @@ fi
 sync_one() {  # $1 = directory, $2 = repo flag or empty, $3 = pr number or empty
   local repo_flag="$2" pr="$3" slug listed line by_hand envelope state base num account token resp code sha first
   local -a merge_args
+  # No directory is a merge behind a cd that could not be read, naming no repository
+  # (mt_merge_each, claude-config#5151). `cd ""` succeeds and stays put, so it would be synced as
+  # a merge in the session's repository, whichever repository it ran in.
+  if [ -z "$1" ]; then
+    say "a merge in this command ran behind a cd that could not be read (a folder that is a variable or a substitution, or was not there when the command was read) and named no repository, so which repository it merged in is not known, and main was NOT merged into dev for it. If it merged into main in a repository listed in $REPOS_FILE, merge main into dev there by hand: gh api -X POST repos/<owner>/<name>/merges -f base=dev -f head=main -f commit_message='Merge main into dev'"
+    return 0
+  fi
   cd "$1" 2>/dev/null || return 0
   slug="${repo_flag:-$(mt_remote_slug)}"
   [ -n "$slug" ] || return 0

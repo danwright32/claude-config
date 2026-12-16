@@ -375,9 +375,11 @@ eq "$(mt_repo_dir "$MERGE 7" "$root/deep/a/b")" "$root/deep" "repo above the cwd
 eq "$(mt_repo_dir "cd $root/plain && $MERGE 7" "$root/parent")" "$root/plain" "explicit cd wins"
 eq "$(mt_repo_dir "cd \"$root/plain\" && $MERGE 7" "$root/parent")" "$root/plain" "quoted cd wins"
 
-# A cd to somewhere that does not exist is not a target. Following it would put
-# the gate in the wrong place and it would answer about the wrong repo.
-eq "$(mt_repo_dir "cd $root/nope && $MERGE 7" "$root/plain")" "$root/plain" "cd to a missing directory is ignored"
+# A cd to somewhere that does not exist is not a target, and neither is the session's folder in
+# its place: the merge runs in neither, so no directory is answered and the gates refuse it
+# (claude-config#5151). A merge that names its repository is that repository's wherever it runs.
+eq "$(mt_repo_dir "cd $root/nope && $MERGE 7" "$root/plain")" "" "#5151 a merge behind a cd to a missing directory is placed nowhere"
+eq "$(mt_repo_dir "cd $root/nope && $MERGE 7 --repo acme/widget" "$root/plain")" "$root/plain" "a merge naming its repository behind a cd to a missing directory runs from the session's checkout"
 
 # A cd that does not LEAD the command still decides where the merge runs (claude-config#463). The
 # gate used to honour only a leading cd, so a merge written after an assignment was judged in the
@@ -473,6 +475,143 @@ nospan "cd $root/plain && $MERGE 7" "$root/parent" "control: one merge is one ta
 nospan "$MERGE 7 --squash || $MERGE 7 --squash --admin" "$root/plain" "control: the same pull request twice is one target"
 nospan "cd $root/plain && $MERGE 7; cd $root/plain && $MERGE 7 --admin" "$root/parent" "control: the same pull request from the same directory twice is one target"
 nospan "echo \"cd $root/deep && $MERGE 8\"; $MERGE 7" "$root/plain" "control: a merge quoted in an echo is not a second merge"
+
+echo "merge-target: a merge or a push whose folder cannot be read is not the session's (#5151)"
+
+# A push or a merge behind a cd or a git -C nothing can read was placed in the session's checkout,
+# so each was "the pull request for the current branch" there: three pushes in throwaway
+# repositories were refused as merging more than one pull request, and one merge behind
+# `cd "$X"` was judged as the session's pull request. Each is placed nowhere, and refused as what
+# it is.
+UNREAD_PUSH='pushes with its repository named by a cd or a git -C that cannot be read before the command runs'
+UNREAD_CD='behind a cd that cannot be read before the command runs'
+unread_push() {  # $1 = command, $2 = session cwd, $3 = what
+  local why
+  mt_runs_merge "$1" "$2" </dev/null || { fail "$3: not read as a merge at all"; return; }
+  if why="$(mt_merge_span_why "$1" "$2")"; then fail "$3: refused as more than one pull request (said [$why])"; return; fi
+  if mt_api_merge_untold "$1" && [ "$MT_API_ROUTE" = untold ] && [[ "$MT_API_WHY" == *"$UNREAD_PUSH"* ]]; then pass
+  else fail "$3: not refused as a push whose folder cannot be read (said [$MT_API_WHY])"; fi
+}
+unread_cd() {  # $1 = command, $2 = session cwd, $3 = what
+  local why dir rc
+  mt_runs_merge "$1" "$2" </dev/null || { fail "$3: not read as a merge at all"; return; }
+  if why="$(mt_merge_span_why "$1" "$2")"; then fail "$3: refused as more than one pull request (said [$why])"; return; fi
+  if mt_api_merge_untold "$1" && [ "$MT_API_ROUTE" = untold ] && [[ "$MT_API_WHY" == *"$UNREAD_CD"* ]]; then pass
+  else fail "$3: not refused as a merge behind a cd nothing can read (said [$MT_API_WHY])"; fi
+  dir="$(mt_repo_dir "$1" "$2")"; rc=$?
+  if [ -z "$dir" ] && [ "$rc" -eq 2 ]; then pass
+  else fail "$3: mt_repo_dir placed it (rc=$rc, said [$dir])"; fi
+}
+placed() {  # $1 = command, $2 = session cwd, $3 = the directory it runs in, $4 = what
+  mt_runs_merge "$1" "$2" </dev/null || { fail "$4: not read as a merge at all"; return; }
+  if mt_api_merge_untold "$1"; then fail "$4: refused as a merge nothing can place (said [$MT_API_WHY])"; else pass; fi
+  eq "$(mt_repo_dir "$1" "$2")" "$3" "$4: where it runs"
+}
+# The command a builder ran: a script written by a heredoc and run, whose functions push in
+# throwaway repositories named by the function's own arguments.
+builder_shape="$(cat <<OUTER
+mkdir -p $root/scratch && cat > $root/scratch/probe.sh <<'EOF'
+#!/usr/bin/env bash
+set -u
+W="\$(mktemp -d $root/scratch/probe.XXXXXX)"
+G="git -c user.name=f -c user.email=f@example.invalid"
+mk(){ mkdir -p "\$1"; git init -q --bare -b main "\$1/bare.git"; git clone -q "\$1/bare.git" "\$1/A" 2>/dev/null
+  echo base > "\$1/A/f"; git -C "\$1/A" add f; \$G -C "\$1/A" commit -q -m base; git -C "\$1/A" push -q origin main
+}
+pub(){ echo "\$3" > "\$1/A/\$2"; git -C "\$1/A" add "\$2"; \$G -C "\$1/A" commit -q -m "\$2 \$3"; git -C "\$1/A" push -q origin main; git -C "\$1/A" rev-parse HEAD
+}
+d="\$W/one"; mk "\$d"; pub "\$d" a A1 >/dev/null
+git -C "\$d/A" reset -q --hard HEAD~1; git -C "\$d/A" push -q -f origin main
+rm -rf "\$W"
+EOF
+bash $root/scratch/probe.sh 2>&1 | tail -30
+OUTER
+)"
+unread_push "$builder_shape" "$gitrepo" "the builder's command: a script written and run whose functions push in throwaway repositories"
+unread_push 'd="$(mktemp -d)"; git -C "$d/A" push -q origin main; git -C "$d/A" push -q origin main' "$gitrepo" \
+  "two pushes by git -C to a folder in a variable"
+unread_push 'd="$(mktemp -d)"; git -C "$d/A" push -q origin main; git -C "$d/B" push -q origin main; git -C "$d/A" push -q -f origin main' "$gitrepo" \
+  "three pushes by git -C to folders in a variable"
+unread_push 'git -C "$HOME/no-such-5151-a" push origin feature; git -C "$HOME/no-such-5151-b" push origin feature' "$gitrepo" \
+  "two pushes of a branch to its own name by git -C to folders that are not there"
+unread_push 'cd "$X" && git push origin main; cd "$Y" && git push origin main' "$gitrepo" \
+  "two pushes behind a cd to a variable"
+unread_push 'git -C "$d/A" push -q origin main' "$gitrepo" "control: one such push is refused the same way"
+unread_cd "X=\"\$(mktemp -d)\"; cd \"\$X\" && $MERGE --squash" "$root/plain" "one merge naming no number behind a cd to a variable"
+unread_cd "cd \"\$X\" && $MERGE 7 --squash" "$root/plain" "one merge naming a number behind a cd to a variable"
+unread_cd "cd \"\$(git rev-parse --show-toplevel)\" && $MERGE 7" "$root/plain" "one merge behind a cd to a substitution"
+unread_cd "cd $root/nope && $MERGE 7" "$root/plain" "one merge behind a cd to a folder that is not there"
+unread_cd "cd \"\$X\" && ./scripts/merge-when-green.sh 7" "$root/plain" "a repo's own merge tool behind a cd to a variable"
+unread_cd "cd \"\$X\" && $MERGE 7 --squash || $MERGE 7 --squash --admin" "$root/plain" \
+  "the same pull request twice behind one cd to a variable is one merge nothing can place"
+mt_runs_merge "cd \"\$X\" && $MERGE 7" "$root/plain" </dev/null; mt_api_merge_untold "cd \"\$X\" && $MERGE 7" || :
+if [[ "$MT_API_WHY" == *'cd $X'* && "$MT_API_WHY" == *'--repo <owner>/<name>'* ]]; then pass
+else fail "the refusal names the cd as written and the merge to type in its place (said [$MT_API_WHY])"; fi
+# A merge that names its repository is that repository's wherever it runs, and a cd that can be
+# read is where the merge runs.
+placed "cd $root/nope && $MERGE 7 --repo acme/widget" "$root/plain" "$root/plain" "control: a merge naming its repository behind a cd to a folder that is not there"
+placed "cd \"\$X\" && $MERGE https://github.com/acme/widget/pull/7" "$root/plain" "$root/plain" "control: a merge naming its pull request by a link behind a cd to a variable"
+placed "cd \"\$X\" && gh api -X PUT repos/acme/widget/pulls/7/merge" "$root/plain" "$root/plain" "control: a merge through the API, whose endpoint names its repository, behind a cd to a variable"
+placed "cd $root/plain && $MERGE 7" "$root/parent" "$root/plain" "control: a merge behind a cd that can be read"
+placed "cd ../plain && $MERGE 7" "$root/deep" "$root/deep/../plain" "control: a merge behind a relative cd that can be read"
+placed "$MERGE 7" "$root/deep/a/b" "$root/deep" "control: a merge behind no cd"
+placed "cd \"\$X\"; cd $root/plain && $MERGE 7" "$root/parent" "$root/plain" "control: the last cd before the merge can be read"
+# Beside a merge the gates can name, each is still a target of its own, named as what it is and
+# never as a pull request of the session's folder.
+span_says() {  # $1 = command, $2 = session cwd, $3 = words the sentence must hold, $4 = words it must not, $5 = what
+  local why
+  mt_runs_merge "$1" "$2" </dev/null || { fail "$5: not read as a merge at all"; return; }
+  if ! why="$(mt_merge_span_why "$1" "$2")" || [[ "$why" != *"more than one pull request"* ]]; then
+    fail "$5: not refused as more than one pull request (said [$why])"; return
+  fi
+  if [[ "$why" == *"$3"* && "$why" != *"$4"* ]]; then pass
+  else fail "$5: the sentence must hold [$3] and not [$4] (said [$why])"; fi
+}
+# The work tree as git names it, which is how a target in a checkout is named.
+gitrepo_top="$(git -C "$gitrepo" rev-parse --show-toplevel)"
+span_says "d=\"\$(mktemp -d)\"; git -C \"\$d/A\" push -q origin main; $MERGE 8 --squash" "$gitrepo" \
+  "(a push whose folder cannot be read before the command runs, pull request #8 in $gitrepo_top)" "current branch" \
+  "a push nothing can place beside a merge that names its number"
+span_says "d=\"\$(mktemp -d)\"; git -C \"\$d/A\" push -q origin main; git -C \"\$d/B\" push -q origin main; $MERGE 8 --squash" "$gitrepo" \
+  "(a push whose folder cannot be read before the command runs, pull request #8 in $gitrepo_top)" "current branch" \
+  "two pushes nothing can place beside a merge are two targets, never three"
+span_says "cd \"\$X\" && $MERGE --squash; cd \"\$Y\" && $MERGE --squash" "$root/plain" \
+  'pull request for the current branch in a folder that cannot be read before the command runs (cd $X), pull request for the current branch in a folder that cannot be read before the command runs (cd $X/$Y)' "$root/plain" \
+  "two merges naming no number behind two cds to variables stay two"
+span_says "cd \"\$X\" && $MERGE --squash || $MERGE --admin" "$root/plain" \
+  'in a folder that cannot be read before the command runs (cd $X), pull request for the current branch in a folder' "$root/plain" \
+  "two merges naming no number behind one cd to a variable are never one"
+span_says "cd \"\$X\" && $MERGE 7; cd $root/plain && $MERGE 7" "$root/parent" \
+  "pull request #7 in a folder that cannot be read before the command runs (cd \$X), pull request #7 in $root/plain" "$root/parent" \
+  "the same number behind a cd nothing can read and in a checkout are two pull requests"
+span_says "cd \"\$X\" && $MERGE 7 --repo acme/widget; $MERGE 8 --repo acme/widget" "$root/plain" \
+  "pull request #7 in acme/widget, pull request #8 in acme/widget" "cannot be read" \
+  "control: two merges naming their repository are named by it behind any cd"
+nospan "cd \"\$X\" && $MERGE 7 --repo acme/widget; cd $gitrepo && $MERGE 7" "$root/plain" \
+  "control: one pull request named by --repo behind a cd nothing can read and by a checkout of its repository is one target"
+# What the targets hold for a caller: no repository and no directory for one nothing can place.
+mt_runs_merge "$MERGE 8" "$gitrepo" </dev/null
+eq "$(mt_merge_targets "git -C \"\$d/A\" push -q origin main; git -C \"\$d/B\" push -q origin main; $MERGE 8 --squash" "$gitrepo" where)" \
+  $'\t'"${MT_UNPLACED_PUSH-}"$'\t\t\n'"acme/widget"$'\t'"$gitrepo_top"$'\t'"8"$'\t'"$gitrepo" \
+  "mt_merge_targets gives pushes nothing can place one target with no repository and no directory"
+eq "$(mt_merge_each "cd \"\$X\" && $MERGE 7; cd $gitrepo && $MERGE 8" "$root/plain")" \
+  $'\t\t'"7"$'\n'"$gitrepo"$'\t\t'"8" \
+  "mt_merge_each hands a merge nothing can place no directory and no repository"
+eq "$(mt_merge_each "cd \"\$X\" && $MERGE 7" "$root/plain")" $'\t\t'"7" \
+  "mt_merge_each hands one merge nothing can place no directory"
+eq "$(mt_merge_each "cd \"\$X\" && $MERGE 7 --repo acme/widget" "$root/plain")" "$root/plain"$'\t'"acme/widget"$'\t'"7" \
+  "control: mt_merge_each hands a merge naming its repository the session's checkout to run in"
+# Each merge is asked by itself whether anything places it, so pushes counted as one target are
+# refused whatever the reading of the whole command made of them.
+MT_SESSION_DIR="$gitrepo"
+alone_why="$(mt__unplaced_why 'git -C "$d/A" push -q origin main; git -C "$d/B" push -q origin main')"
+if [[ "$alone_why" == "this command $UNREAD_PUSH"* ]]; then pass
+else fail "each push nothing can place is refused by the reading of that push alone (said [$alone_why])"; fi
+eq "$(mt__unplaced_why "cd $root/plain && $MERGE 7; git push origin feature")" "" \
+  "control: a merge behind a cd that can be read, and a push nothing reads as a merge, are placed"
+if mt_target_unplaced "${MT_UNPLACED_PUSH-}" && mt_target_unplaced "${MT_UNPLACED_DIR-} (cd \$X)" \
+  && ! mt_target_unplaced "$root/plain" && ! mt_target_unplaced "acme/widget" && ! mt_target_unplaced ""; then pass
+else fail "mt_target_unplaced tells a target nothing can place from a work tree and a repository's name"; fi
 
 echo "merge-target: the repository a merge names with --repo (#463)"
 

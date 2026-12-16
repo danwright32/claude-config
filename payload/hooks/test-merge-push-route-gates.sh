@@ -37,6 +37,24 @@ mpr_gates
 echo "merge-push-route: every merge gate the hooks block registers (#3772)"
 
 case "$merge_gates" in *block-red-merge.sh*) pass ;; *) fail "control: the hooks block lists no block-red-merge.sh as a merge gate: [$merge_gates]" ;; esac
+# A script written by a heredoc and run, whose functions push in throwaway repositories named by
+# their own arguments: the command a builder ran, refused as merging more than one pull request
+# (claude-config#5151).
+BUILDER_SHAPE="$(cat <<OUTER
+mkdir -p $WORK/scratch && cat > $WORK/scratch/probe.sh <<'EOF'
+#!/usr/bin/env bash
+W="\$(mktemp -d $WORK/scratch/probe.XXXXXX)"
+mk(){ git init -q --bare -b main "\$1/bare.git"; git clone -q "\$1/bare.git" "\$1/A" 2>/dev/null; git -C "\$1/A" push -q origin main
+}
+pub(){ git -C "\$1/A" commit -q --allow-empty -m "\$2"; git -C "\$1/A" push -q origin main; git -C "\$1/A" rev-parse HEAD
+}
+d="\$W/one"; mk "\$d"; pub "\$d" a >/dev/null
+git -C "\$d/A" reset -q --hard HEAD~1; git -C "\$d/A" push -q -f origin main
+EOF
+bash $WORK/scratch/probe.sh 2>&1 | tail -30
+OUTER
+)"
+UNREAD_CD='behind a cd that cannot be read before the command runs'
 gate_count=0
 while IFS= read -r h; do
   [ -n "$h" ] || continue
@@ -96,6 +114,21 @@ while IFS= read -r h; do
   if as_merge "$out"; then pass; else fail "$h let through pushes in two repositories: $out"; fi
   out="$(gate "$h" "$OWN" "cd $FEAT && git push origin feature")"
   if refused "$out"; then fail "control: $h refused a branch pushed to its own name after a cd that can be read: $out"; else pass; fi
+  # Several pushes whose folder cannot be read are refused as that, never as several pull requests
+  # of the session's folder (claude-config#5151).
+  for c in "$BUILDER_SHAPE" \
+    'd="$(mktemp -d)"; git -C "$d/A" push -q origin main; git -C "$d/A" push -q origin main' \
+    'd="$(mktemp -d)"; git -C "$d/A" push -q origin main; git -C "$d/B" push -q origin main; git -C "$d/A" push -q -f origin main'; do
+    out="$(gate "$h" "$FEAT" "$c")"
+    if as_merge "$out" && ! holds "$out" "more than one pull request"; then pass
+    else fail "#5151 $h did not refuse pushes whose folder cannot be read as that: [${c:0:90}]: $out"; fi
+  done
+  # A merge behind a cd nothing can read is refused as that, never judged as the session's pull request.
+  for c in 'cd "$X" && gh pr merge 7 --squash' 'cd "$X" && gh pr merge --squash' "cd $WORK/no-such-folder && gh pr merge 7 --squash"; do
+    out="$(gate "$h" "$FEAT" "$c")"
+    if refused "$out" && { holds "$out" "$UNREAD_CD" || holds "$out" "dev update registry"; }; then pass
+    else fail "#5151 $h did not refuse a merge behind a cd nothing can read as that: [$c]: $out"; fi
+  done
   # Short options written in one cluster on the command that moves the default branch.
   out="$(gate "$h" "$FB" 'git branch -fq main feature && git push origin main')"
   if as_merge "$out"; then pass; else fail "$h let through the default branch forced onto a branch by -fq and pushed: $out"; fi

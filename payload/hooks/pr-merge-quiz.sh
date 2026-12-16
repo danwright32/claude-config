@@ -499,7 +499,10 @@ quizzed_lines=""; opted_out_repos=""; merge_count=0
 while IFS= read -r m <&3; do
   [ -n "$m" ] || continue
   merge_count=$((merge_count + 1))
-  quiz_repo="$(mt_checkout_dir "${m%%$'\t'*}")"
+  # A merge with no directory ran behind a cd that could not be read (mt_merge_each,
+  # claude-config#5151): no repository's marker speaks for it, the session's least of all.
+  quiz_repo=""
+  [ -z "${m%%$'\t'*}" ] || quiz_repo="$(mt_checkout_dir "${m%%$'\t'*}")"
   if [ -n "$quiz_repo" ] && [ -f "$quiz_repo/$QUIZ_OPT_OUT_MARKER" ]; then
     case " $opted_out_repos " in *" $(basename "$quiz_repo") "*) ;; *) opted_out_repos="${opted_out_repos:+$opted_out_repos }$(basename "$quiz_repo")" ;; esac
   else
@@ -606,6 +609,9 @@ quiz_owed_for() {  # $1 = the directory the merge runs in, $2 = the repository i
   # read asked gh about the session's folder whatever the merge named, so a merge from another
   # project had its label read from a stranger's pull request, or from nothing at all.
   local repo_flag="$2"
+  # No directory is a merge behind a cd that could not be read (claude-config#5151): `cd ""`
+  # succeeds and stays put, which would read the session's pull request as this merge's.
+  [ -n "$1" ] || return 0
   cd "$1" 2>/dev/null || return 0
 
   local slug pr="$3" envelope labels

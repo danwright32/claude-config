@@ -481,6 +481,15 @@ out="$(opted_out_line "cd $FIXTURE/other && $MERGE_CMD 42" "$FIXTURE/repo")"
 if holds "$out" '"block"'; then pass=$((pass+1)); else
   fail=$((fail+1)); echo "FAIL: a cd into a repo without the marker was treated as opted out"; fi
 
+# A merge behind a cd nothing can read ran in no repository this hook can name, so the marker of
+# the session's repository does not speak for it (claude-config#5151).
+out="$(opted_out_line "cd \"\$GONE_5151\" && $MERGE_CMD 42" "$FIXTURE/repo")"
+if holds "$out" '"block"'; then pass=$((pass+1)); else
+  fail=$((fail+1)); echo "FAIL: #5151 a merge behind a cd to a variable was treated as opted out by the session's repository"; fi
+out="$(opted_out_line "cd $FIXTURE/no-such-folder && $MERGE_CMD 42" "$FIXTURE/repo")"
+if holds "$out" '"block"'; then pass=$((pass+1)); else
+  fail=$((fail+1)); echo "FAIL: #5151 a merge behind a cd to a folder that is not there was treated as opted out by the session's repository"; fi
+
 # The control: the same record with the marker gone quizzes, so the skips above are the
 # marker and not a fixture that never fires.
 rm -f "$FIXTURE/repo/.no-pr-quiz"

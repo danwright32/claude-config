@@ -808,6 +808,54 @@ if denied "$out"; then pass; else
 fi
 rm -rf "$dir" "$dir2"
 
+# A merge or a push whose folder cannot be read is in no repository this gate can ask the registry
+# about, and cannot tell is never "not gated" (claude-config#5151). Each was read as the session's
+# repository, so from a repository the registry does not gate one such push was refused and two
+# went through, and a merge behind a cd to a variable was judged as the session's pull request.
+dir=$(make_repo acme/ungated-one "$TAGGED" "$REGISTRY")
+UNREAD_ONE='git -C "$d/A" push -q origin main'
+out=$(run_hook "$dir" "$UNREAD_ONE")
+if denied "$out" && says "$out" "cannot be read before the command runs"; then pass; else
+  fail "#5151 control: one push whose folder cannot be read was not refused: $out"
+fi
+for unread in "$UNREAD_ONE; $UNREAD_ONE" \
+  "$UNREAD_ONE; git -C \"\$d/B\" push -q origin main; git -C \"\$d/A\" push -q -f origin main" \
+  "git -C \"\$HOME/no-such-5151-a\" push origin feature; git -C \"\$HOME/no-such-5151-b\" push origin feature" \
+  "$UNREAD_ONE; git -C \"\$d/B\" push -q origin main; $MERGE 8 --repo acme/ungated-two --squash" \
+  "cd \"\$X\" && $MERGE --squash; cd \"\$Y\" && $MERGE --squash" \
+  "cd \"\$X\" && $MERGE 7 --squash; $MERGE 8 --repo acme/ungated-two --squash"; do
+  out=$(run_hook "$dir" "$unread")
+  if denied "$out" && says "$out" "cannot be read before the command runs"; then pass; else
+    fail "#5151 a command whose merges or pushes include one in a folder nothing can read went through from a repository the registry does not gate: [$unread]: $out"
+  fi
+done
+out=$(run_hook "$dir" "cd \"\$X\" && $MERGE 7 --squash")
+if denied "$out" && says "$out" "behind a cd that cannot be read before the command runs"; then pass; else
+  fail "#5151 one merge behind a cd to a variable was judged as the session's pull request: $out"
+fi
+out=$(run_hook "$dir" "cd \"\$X\" && ALLOW_UNTAGGED_MERGE=1 $MERGE 7 --squash" 2>/dev/null)
+if denied "$out" && says "$out" "ALLOW_UNTAGGED_MERGE=1 does not clear this"; then pass; else
+  fail "#5151 with the override typed, a merge behind a cd to a variable was let through: $out"
+fi
+# The same for any merge nothing can name among several: one is refused, so two are.
+CURL_MERGE='curl -X PUT https://api.github.com/repos/acme/ungated-one/pulls'
+out=$(run_hook "$dir" "$CURL_MERGE/7/merge")
+if denied "$out"; then pass; else fail "#5151 control: one merge sent with curl was not refused: $out"; fi
+out=$(run_hook "$dir" "$CURL_MERGE/7/merge; $CURL_MERGE/8/merge")
+if denied "$out"; then pass; else
+  fail "#5151 two merges sent with curl went through where one is refused: $out"
+fi
+# A merge that names its repository is asked about by that name, behind any cd.
+out=$(run_hook "$dir" "cd $dir/no-such-folder && $MERGE 7 --repo acme/ungated-two --squash")
+if [ -z "$out" ]; then pass; else
+  fail "#5151 control: a merge naming a repository the registry does not gate, behind a cd to a folder that is not there, was refused: $out"
+fi
+out=$(run_hook "$dir" "cd \"\$X\" && $MERGE 7 --repo acme/ungated-one --squash; cd \"\$Y\" && $MERGE 8 --repo acme/ungated-two --squash")
+if [ -z "$out" ]; then pass; else
+  fail "#5151 control: two merges naming repositories the registry does not gate, behind cds to variables, were refused: $out"
+fi
+rm -rf "$dir"
+
 # THE OVERRIDE DOES NOT CLEAR IT (Dan, 2026-11-25, claude-config#3666: "Refuse it"). Phase 1 let a
 # command merging several pull requests through when ALLOW_UNTAGGED_MERGE=1 was typed, with a
 # sentence that an announcement could not be ruled out, and no case here held that path either way.

@@ -340,11 +340,20 @@ if span_why="$(mt_merge_span_why "$command" "$cwd")"; then
   while IFS= read -r t_line; do
     [ -n "$t_line" ] || continue
     t_slug="${t_line%%$'\t'*}"; t_where="${t_line#*$'\t'}"; t_where="${t_where%%$'\t'*}"
+    # A merge or a push whose folder cannot be read is in no repository to ask the registry about
+    # (claude-config#5151), and cannot tell is never "not gated".
+    if mt_target_unplaced "$t_where"; then gated="$t_where"; break; fi
     t_scope="$(scope_for "$t_slug")"
     if [ -z "$t_scope" ] || [ "$(printf '%s' "$t_scope" | jq -r '(.inScope // false) or (.unreadable // false) or (.missingFrom // false) or (.badDate // false)')" != "false" ]; then
       gated="${t_slug:-$t_where}"; break
     fi
   done <<< "$t_all"
+  # A merge nothing can name among them (one sent with curl, a push that lands a branch on the
+  # default branch) is refused below when it is the command's only merge, whichever repository
+  # the session is in, because nothing says which repository it is in. Its target above is the
+  # session's folder only for want of a name, so one among several is refused the same way, or
+  # two would go through where one is refused (claude-config#5151).
+  if [ -z "$gated" ] && mt_api_merge_untold "$command"; then gated="a merge nothing here can name"; fi
   [ -n "$gated" ] || exit 0
   # THE OVERRIDE DOES NOT CLEAR THIS ONE (Dan, 2026-11-25, claude-config#3666: "Refuse it"). Phase 1
   # (#3665) let the command through when the override was typed, saying an announcement could not be
