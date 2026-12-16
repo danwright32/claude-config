@@ -196,10 +196,12 @@ fi
 # A git config is read whatever it names, since a section's removal or an edit changes the key
 # without naming it (claude-config#2135). So is config through the environment, any -c (whose key the
 # shell may spell so no word names it), and a config include (claude-config#2140). So is any of git's
-# environment settings, and a git directory named on the command (claude-config#2160).
+# environment settings, and a git directory named on the command (claude-config#2160). So is a
+# command holding a pair of braces, which can make any of those words with none of them in the
+# text (`git push --no-verif{y,y}`, claude-config#5178).
 case "$cmd" in
   *commit*|*no-verify*|*$HOOKS_KEY_ANY_CASE*|*HUSKY*|*LEFTHOOK*|*SIMPLE_GIT_HOOKS*|*config*|*CONFIG*|*-c*|*$INCLUDE_ANY_CASE*|\
-  *GIT_*|*git-dir*) ;;
+  *GIT_*|*git-dir*|*'{'*,*'}'*) ;;
   *) exit 0 ;;
 esac
 

@@ -39,18 +39,28 @@ payload="$(cat)"
 # the payload in two pieces, so a payload that holds that pair, by any way JSON spells it, is not
 # answered here (claude-config#3739).
 named_whole() { case "$payload" in *rtk*) ;; *) return 1 ;; esac; case "$payload" in *init*) ;; *) return 1 ;; esac; }
+# A pair of braces the shells expand makes either word in a payload that holds it nowhere (`rtk
+# in{it,-g}`, claude-config#5178), so a payload holding one is read. Which payload holds one is
+# lib/brace-pair.sh's to say, loaded from this file's own folder.
+case "${BASH_SOURCE[0]}" in */*) BP_DIR="${BASH_SOURCE[0]%/*}" ;; *) BP_DIR=. ;; esac
+# shellcheck source=lib/brace-pair.sh
+{ . "$BP_DIR/lib/brace-pair.sh" 2>/dev/null && declare -F bp_holds_pair >/dev/null; } || bp_holds_pair() { case "$1" in *'{'[!\"]*) ;; *) return 1 ;; esac; }
 case "$payload" in
   *'\\\n'*|*'\\\u000'[aA]*|*'\u005'[cC]*) ;;
-  *) named_whole || exit 0 ;;
+  *) named_whole || bp_holds_pair "$payload" || exit 0 ;;
 esac
 
-# Refuse, saying the command could not be read rather than that it runs rtk init. A payload here
-# only for the pair it holds names the two words nowhere whole, and with nothing to join its
-# pieces it is let through.
+# Refuse, saying the command could not be read rather than that it runs rtk init. A payload
+# that names the two words nowhere is refused as one that holds a pair of braces, which can make
+# the words rtk and init: nothing here can write the pair out.
 not_judged() {   # $1 = what went wrong, as a clause
-  named_whole || exit 0
+  local holds="names rtk and init"
+  if ! named_whole; then
+    bp_holds_pair "$payload" || exit 0
+    holds="holds a pair of braces, which can make the words rtk and init"
+  fi
   case "$payload" in *"$OVERRIDE=1"*) exit 0 ;; esac
-  echo "BLOCKED: this command names rtk and init, and whether it runs rtk init could not be read: $1. $HARM So it is refused rather than guessed at. $DECISION $ASK" >&2
+  echo "BLOCKED: this command $holds, and whether it runs rtk init could not be read: $1. $HARM So it is refused rather than guessed at. $DECISION $ASK" >&2
   exit 2
 }
 

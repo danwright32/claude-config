@@ -103,6 +103,28 @@ denies "#1188 behind env with a setting"        "env GH_TOKEN=x gh issue create 
 denies "#1188 behind sudo"                      "sudo gh issue create --title \"T\" $P $C"
 allows "#1188 -R in front, all three present"   "gh -R o/x issue create --title \"T\" $ALL"
 allows "#1188 its --help files nothing"         "gh -R o/x issue create --help"
+# A pair of braces both shells expand makes the word issue in a command that holds it nowhere
+# (claude-config#5178): they run the first of these as gh -R=o/xue issue create, and the labels
+# of the fourth as --label=priority-p2 --label=bug.
+denies "#5178 issue made by a pair of braces, no milestone"  "gh {-R=o/x,iss}ue create --title \"T\" $P $C"
+denies "#5178 control: the command that pair makes, typed"   "gh -R=o/xue issue create --title \"T\" $P $C"
+allows "#5178 issue made by a pair, all three present"       "gh {-R=o/x,iss}ue create --title \"T\" $ALL"
+allows "#5178 both labels made by one pair"                  "gh issue create --title \"T\" $M --label={priority-p2,bug} $Q"
+denies "#5178 a pair that makes one label and a stray word"  "gh issue create --title \"T\" $M --label {priority-p2,bug} $Q"
+allows "#5178 control: a pair among another command's words" "ls issues/{a,b}"
+# The same calls where lib/brace-pair.sh is gone, and where it was cut short above its code and
+# so defines nothing: the load line's stand in answers, and the gate decides as it does with the
+# library. A copy that could not be made is removed, so its rows fail.
+. "$DIR/lib/hooks-without.sh"
+KEPT_HOOK="$HOOK"
+for bp_how in gone cut; do
+  hooks_without "$TMP_DIR/bp-$bp_how" brace-pair.sh "$bp_how" || rm -rf "$TMP_DIR/bp-$bp_how"
+  HOOK="$TMP_DIR/bp-$bp_how/require-issue-fields.sh"
+  # The gate reads on for any quote, so the command asked here holds none and names no priority.
+  denies "#5178 issue made by a pair of braces in a command with no quote, no milestone, with lib/brace-pair.sh $bp_how" "gh {-R=o/x,iss}ue create --title T $C"
+  allows "#5178 control: a pair among another command's words, with lib/brace-pair.sh $bp_how" "ls issues/{a,b}"
+done
+HOOK="$KEPT_HOOK"
 denies "empty milestone value"        "gh issue create --title \"T\" --milestone \"\" $P $C"
 denies "milestone flag with no value" "gh issue create --title \"T\" $P $C --milestone"
 denies "milestone followed by a flag" "gh issue create --title \"T\" --milestone $P $C"

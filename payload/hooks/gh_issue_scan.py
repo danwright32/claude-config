@@ -435,6 +435,26 @@ def _follow(place, words):
         place.move(place.stack.pop() if place.stack and not rest else None)
 
 
+def written_out(command):
+    """The command with each pair of braces the shared reader writes out written out, every
+    command in its own place in the line (claude-config#5178).
+
+    The shells run what a pair among a command's words makes (`gh {-R=o/x,iss}ue create` runs
+    gh -R=o/xue issue create), so the scan reads this text, and a caller that tests which words
+    a command holds before it asks the scan tests this text too. A command made can hold pairs
+    of its own, so the reader is asked until there are none. A reader without braces_written,
+    which a sync can leave beside this file for a while, writes none out, and with no reader the
+    command is given back as it is.
+    """
+    written = getattr(_sw, "braces_written", None) if READER_ERROR is None else None
+    for _ in range(MAX_DEPTH if callable(written) else 0):
+        made = written(command)
+        if made is None:
+            break
+        command = made
+    return command
+
+
 def scan_creates(command):
     """Find every real `gh issue create` in a command string.
 
@@ -479,7 +499,8 @@ def scan_gh_in_context(command, cwd=None, environ=None, kinds=frozenset({CREATE}
     if not command or not command.strip():
         return []
 
-    command = _lexed(command)
+    # Read as the shells run it, with its brace pairs written out.
+    command = _lexed(written_out(command))
 
     try:
         # The shared reader's tokens: shell operators are separate tokens so a segment head can be

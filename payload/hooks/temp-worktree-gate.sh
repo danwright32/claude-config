@@ -50,8 +50,16 @@ refuse_unread() {   # $1 = the text to look in, $2 = why it could not be read
 }
 
 payload="$(ps_read_payload)"
+# A pair of braces the shells expand makes the word in a text that holds it nowhere (`git
+# {-cx.y=wor,wor}ktree add /tmp/x`, claude-config#5178), so a text holding one is read like a text
+# holding the word. Which text holds one is lib/brace-pair.sh's to say.
+# shellcheck source=lib/brace-pair.sh
+{ . "$HOOK_DIR/lib/brace-pair.sh" 2>/dev/null && declare -F bp_holds_pair >/dev/null; } || bp_holds_pair() { case "$1" in *'{'[!\"]*) ;; *) return 1 ;; esac; }
 # Nearly every call leaves here, before anything starts.
-case "$payload" in *orktree*) ;; *) exit 0 ;; esac
+case "$payload" in
+  *orktree*) ;;
+  *) bp_holds_pair "$payload" || exit 0 ;;
+esac
 
 unparsed() {
   ps_unparsed_refuse "$payload" temp-worktree-gate.sh ALLOW_TEMP_WORKTREE \
@@ -78,7 +86,10 @@ sys.stdout.write((ti.get("path") or "") + "\x1f" + (cwd if isinstance(cwd, str) 
     kind=bash
     # jq where it is, python3 otherwise, as every gate reads a command (lib/push-scope.sh).
     parsed="$(ps_parse_payload "$payload" raw 2>/dev/null)" || unparsed
-    case "${parsed%%$'\x1f'*}" in *worktree*) ;; *) exit 0 ;; esac
+    case "${parsed%%$'\x1f'*}" in
+      *worktree*) ;;
+      *) bp_holds_pair "${parsed%%$'\x1f'*}" || exit 0 ;;
+    esac
     ps_payload_unread "$payload" command && unparsed ;;
 esac
 value="${parsed%%$'\x1f'*}"

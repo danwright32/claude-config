@@ -26,7 +26,12 @@ trap 'rm -rf "$WORK"' EXIT
 pass=0; fail=0
 ok(){ pass=$((pass + 1)); }
 bad(){ fail=$((fail + 1)); echo "FAIL: $1"; }
-check_eq(){ if [[ "$3" == "$2" ]]; then ok; else bad "$1 (expected '$2', got '$3')"; fi; }
+# A row handed more than its three arguments had a substitution run once for each word bash 3.2
+# made of braces in its program, and would compare only the first of those runs.
+check_eq(){
+  if [ "$#" -ne 3 ]; then bad "$1 (handed $# arguments in place of 3: braces in a substitution were expanded before it ran)"
+  elif [[ "$3" == "$2" ]]; then ok; else bad "$1 (expected '$2', got '$3')"; fi
+}
 
 command -v python3 >/dev/null 2>&1 || { echo "test-gh-reader: python3 is not on PATH, so nothing was verified." >&2; exit 2; }
 
@@ -829,12 +834,10 @@ done <<'PLAIN'
 {gh} pr merge 7
 {gh,pr merge 7
 {gh..pr merge 7
-gh pr merge 7 --body {a,b}
-echo {1..3}
 ${HOME}/bin/tool --flag
 PLAIN
 check_eq "#5128 control: a group's braces are no expansion" "{ gh pr merge 7|}" "$(texts '{ gh pr merge 7; }')"
-check_eq "#5128 control: braces among the arguments add no record" "- ; - ; gh|pr|merge" "$(records 'command {gh,pr} merge 7 --body {a,b}')"
+check_eq "#5178 braces among the arguments are written out once those of the name are, in the command the name's braces make" "command|{gh,pr} merge 7 --body {a,b}|command gh pr merge 7 --body {a,b}|command gh pr merge 7 --body a b" "$(texts 'command {gh,pr} merge 7 --body {a,b}')"
 # The command the braces make is read again for a name in braces of its own, never for the
 # commands of a substitution in it, which the line's own reading expands, so names in braces
 # standing N deep inside one another read in at most N squared records, never doubling with each
@@ -908,7 +911,7 @@ c="find . -maxdepth 0 -exec {nohup,nice} {nohup,nice} $G push --force origin mai
 check_eq "#5128 ps_is_git_push sees the push typed plain behind two runners in braces that find -exec runs" "yes" "$(asks ps_is_git_push -- "$c")"
 c="script -q /dev/null {nice,-n,5} {$G,push} --force origin main"
 check_eq "#5128 ps_is_git_push sees the push behind two words in braces that script runs" "yes" "$(asks ps_is_git_push -- "$c")"
-check_eq "#5128 control: the braces find fills in stay a word behind a name in braces" "find . -maxdepth 0 -exec {ls,-la} {} \\;|{ls,-la} '{}'|ls -la '{}'" "$(texts 'find . -maxdepth 0 -exec {ls,-la} {} \;')"
+check_eq "#5128 control: the braces find fills in stay a word behind a name in braces, in the command find runs and in the line with its braces written out (#5178)" "find . -maxdepth 0 -exec {ls,-la} {} \\;|{ls,-la} '{}'|ls -la '{}'|find . -maxdepth 0 -exec ls -la {} \\;|ls -la '{}'" "$(texts 'find . -maxdepth 0 -exec {ls,-la} {} \;')"
 # A name in braces the reading does not model is marked wherever it stands behind such a runner.
 while IFS= read -r line; do
   u="$(marks "$line")"
@@ -923,7 +926,7 @@ script -q /dev/null {a..c} x
 find . -maxdepth 0 -exec {env,-i} {g..g}{h..h} pr merge 7 \;
 script -q /dev/null {command,-p} {a..c} x
 UNMODELED
-# The braces find hands a program, and braces among a command's arguments, are no name in braces.
+# The braces find hands a program are no name in braces.
 while IFS= read -r row; do
   line="${row%% => *}"; want="${row##* => }"
   check_eq "#5128 control: no record is added behind a runner or find -exec: $line" "$want" "$(texts "$line")"
@@ -932,10 +935,7 @@ done <<'PLAIN'
 find . -maxdepth 0 -exec gh pr merge 7 \; => find . -maxdepth 0 -exec gh pr merge 7 \;|gh pr merge 7
 find . -name x -exec echo {} + => find . -name x -exec echo {} +|echo '{}'
 find . -name '*.{js,ts}' -exec ls {} + => find . -name '*.{js,ts}' -exec ls {} +|ls '{}'
-find . -type f -exec sh -c 'echo {a,b}' \; => find . -type f -exec sh -c 'echo {a,b}' \;|sh -c 'echo {a,b}'|echo {a,b}
 ls | xargs -I{} echo {} => ls|xargs -I{} echo {}
-command -p ls {a,b} => command -p ls {a,b}
-find . -name x -exec echo {a,b} {} + => find . -name x -exec echo {a,b} {} +|echo '{a,b}' '{}'
 PLAIN
 # A name in braces at every level of strings handed to bash inside substitutions is expanded
 # once at each level. Read again inside the command the braces of each level above make, the
@@ -948,6 +948,543 @@ for _ in range(5):
 print(s, end="")')"
 n="$(printf '%s' "$nested" | python3 -B "$SW" read | tr -cd '\036' | wc -c | tr -d ' ')"
 if [ "${n:-0}" -ge 20 ] && [ "$n" -le 80 ]; then ok; else bad "#5128 names in braces in five strings handed to bash inside one another read in $n records, outside 20 to 80"; fi
+
+# --- a brace expansion among a command's words (claude-config#5178) -------------------------------
+# bash and zsh expand braces in every word of a command, not only its name, so `git push
+# {--force,origin} main` is a force push and `gh {pr,merge} 7` a merge (measured with bash 3.2.57
+# and zsh 5.9). The command as typed stays a record, and the command the shell makes of it, every
+# pair in it written out, is one record right after it. One pair of plain words is written out,
+# one of them empty where the word has more to it than the braces, with plain characters, a
+# tilde, an = or a * or ? around it. Any other form the shells expand is marked, as a name is.
+# Each command is held in a variable first: bash 3.2 expands braces it finds in a command
+# substitution written inside double quotes, so a row would be handed the words they make.
+c="$G push {--force,origin} main"
+check_eq "#5178 the command the shell makes of braces among the words is a record after the one typed" "$c|$G push --force origin main" "$(texts "$c")"
+c="$G push --for{ce,ce} origin main"
+check_eq "#5178 a word spelled across the braces" "$c|$G push --force --force origin main" "$(texts "$c")"
+check_eq "#5178 a subcommand the braces make is read as that subcommand" "gh|pr|merge" "$(last_field 'gh {pr,merge} 7')"
+c='gh {pr,create} --fill'
+check_eq "#5178 ps_is_gh_pr_create sees the create in the record the braces make" "yes" "$(asks ps_is_gh_pr_create -- "$c")"
+c="$G {commit,-m} x"
+check_eq "#5178 ps_is_git_commit sees the commit a subcommand in braces makes" "yes" "$(asks ps_is_git_commit -- "$c")"
+check_eq "#5178 every pair in the command is written out in one record" "p {a,b} x{c,d} {e,f}y z|p a b xc xd ey fy z" "$(texts 'p {a,b} x{c,d} {e,f}y z')"
+check_eq "#5178 an empty word in the braces, where the word has more to it" "cp notes.txt{,.bak}|cp notes.txt notes.txt.bak" "$(texts 'cp notes.txt{,.bak}')"
+many="p$(printf ' {a,b}%.0s' 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40)"
+check_eq "#5178 forty words in braces are two records, the one typed and the one they make" "2" "$(printf '%s' "$many" | python3 -B "$SW" read | tr -cd '\036' | wc -c | tr -d ' ')"
+# The words the reader writes are the ones a real shell makes: the command typed and the command
+# the reader makes of it print the same under bash, and under zsh where the Mac has it, in a
+# folder holding nothing a pattern could match.
+EMPTY5178="$WORK/empty-5178"; mkdir -p "$EMPTY5178"
+while IFS= read -r w; do
+  typed="echo $w 7"
+  made="$(last_text "$typed")"
+  if [ "$made" != "$typed" ]; then ok; else bad "#5178 the braces of $w are written out (the last record is the command as typed)"; fi
+  for sh in bash zsh; do
+    command -v "$sh" >/dev/null 2>&1 || continue
+    check_eq "#5178 $sh makes the words of $w that the reader does" "$(cd "$EMPTY5178" && "$sh" -c "setopt nonomatch 2>/dev/null; $typed" 2>&1)" "$(cd "$EMPTY5178" && "$sh" -c "setopt nonomatch 2>/dev/null; $made" 2>&1)"
+  done
+done <<'WORDS'
+{--force,origin}
+--for{ce,ce}
+-{f,u}
+{pr,merge}
+a{b,c}d
+{a,b,c}
+feature/{a,b}
+x:{a,b}@y%z+w-v
+--include=*.{ts,tsx}
+x?{a,b}
+~/{a,b}
+{~,x}
+HEAD~{1,2}
+a={b,c}
+--repo={o/a,o/b}
+notes.txt{,.bak}
+a{,,}b
+{,x}y
+WORDS
+# Where a runner takes an option's value or a word of its own, the braces can make that value and
+# the program behind it, and the reader steps over the typed word as the value.
+while IFS= read -r row; do
+  line="${row%% => *}"; want="${row##* => }"
+  check_eq "#5178 the command the shell runs is the last record: $line" "$want" "$(last_text "$line")"
+  check_eq "#5178 and it is read as the merge: $line" "gh|pr|merge" "$(last_field "$line")"
+done <<'VALUES'
+nice -n {5,gh} pr merge 7 => nice -n 5 gh pr merge 7
+env -u {X,gh} pr merge 7 => env -u X gh pr merge 7
+timeout {5,gh} pr merge 7 => timeout 5 gh pr merge 7
+timeout {-s,KILL,5,gh} pr merge 7 => timeout -s KILL 5 gh pr merge 7
+caffeinate -t {5,gh} pr merge 7 => caffeinate -t 5 gh pr merge 7
+sudo -u {root,gh} pr merge 7 => sudo -u root gh pr merge 7
+exec -a {x,gh} pr merge 7 => exec -a x gh pr merge 7
+echo 7 | xargs -n {1,gh} pr merge => xargs -n 1 gh pr merge
+{nice,-n} {5,gh} pr merge 7 => nice -n 5 gh pr merge 7
+env>/dev/null -u {X,gh} pr merge 7 => env >/dev/null -u X gh pr merge 7
+X={a,b} nice -n {5,gh} pr merge 7 => X={a,b} nice -n 5 gh pr merge 7
+find . -maxdepth 0 {-exec,gh} pr merge 7 \; => gh pr merge 7
+script {-q,/dev/null,gh} pr merge 7 => gh pr merge 7
+find . -maxdepth 0 -exec gh {pr,merge} 7 \; => gh pr merge 7
+bash -c 'gh {pr,merge} 7' => gh pr merge 7
+gh pr {merge,7} => gh pr merge 7
+gh pr mer{ge,ge} 7 => gh pr merge merge 7
+VALUES
+check_eq "#5178 a setting in front stays on the command made of the braces" "GH_REPO=o/x>GH_REPO=o/x gh {pr,merge} 7 ; GH_REPO=o/x>GH_REPO=o/x gh pr merge 7" "$(kept 'GH_REPO=o/x gh {pr,merge} 7')"
+c="cd /tmp/a && $G push {--force,origin}"
+check_eq "#5178 the command made of the braces runs where the one typed does" "- ; $G|push|@/tmp/a ; $G|push|@/tmp/a" "$(records "$c")"
+c="$G push {--force,origin} main"
+check_eq "#5178 nothing unreadable in braces that are written out" "none" "$(unread "$c")"
+check_eq "#5178 the words find -exec runs are read from the line with its braces written out" "find . -name x -exec echo {a,b} {} +|echo '{a,b}' '{}'|find . -name x -exec echo a b {} +|echo a b '{}'" "$(texts 'find . -name x -exec echo {a,b} {} +')"
+c="find . -type f -exec sh -c 'echo {a,b}' \\;"
+check_eq "#5178 and so are the words of a string a shell is handed by find" "$c|sh -c 'echo {a,b}'|echo {a,b}|echo a b" "$(texts "$c")"
+check_eq "#5178 braces behind a runner's own options" "command -p ls {a,b}|command -p ls a b" "$(texts 'command -p ls {a,b}')"
+# What the reading does not write out is a record marked as unreadable, the command as typed,
+# and each such word is one a real shell makes other words of than the ones typed.
+while IFS= read -r w; do
+  line="gh pr merge $w"
+  u="$(unread "$line")"
+  check_eq "#5178 braces among the words that the reading does not model are marked: $line" "brace" "${u%%|*}"
+  case "$u" in *"one of its words is written with braces the shell expands"*) ok ;; *) bad "#5178 and the mark says a word is in braces: $line: $u" ;; esac
+  grew=no
+  for sh in bash zsh; do
+    command -v "$sh" >/dev/null 2>&1 || continue
+    [ "$(cd "$EMPTY5178" && "$sh" -c "x=VX; echo $w" 2>/dev/null)" = "$w" ] || grew=yes
+  done
+  check_eq "#5178 and a real shell makes other words of it: $w" "yes" "$grew"
+done <<'UNMODELED'
+{1..3}
+{a..c}
+{7..7}
+--forc{e..e}
+{{7,8},9}
+{7,8}{a,b}
+{{},7}
+{}{7,8}
+{7,}
+{,7}
+{$x,7}
+$x{a,b}
+${x}{a,b}
+{"7",8}
+{7\ ,8}
+{7,'8 9'}
+{7,8},9
+{7,$(echo 8)}
+{7,`echo 8`}
+x{a,b}{
+}{a,b}
+{"a":1,"b":2}
+{a,b}#c
+{a,b}^c
+UNMODELED
+# A name in braces is written out alone and the command it makes is read again, so each command
+# made on the way stays a record, and a word in braces that the first pair leaves standing as
+# the name is judged as a name: an = in it is a setting to one shell and a program to another.
+c='{command,-p} {echo,RAN} x'
+check_eq "#5178 the commands a name in braces makes on the way stay records" "$c|command -p|{echo,RAN} x|command -p echo RAN x" "$(texts "$c")"
+check_eq "#5178 and nothing of it is marked" "none" "$(marks "$c")"
+c='{command,-p} {A=1,gh} pr merge 7'
+u="$(marks "$c")"
+check_eq "#5178 a word in braces behind a runner the braces make is judged as a name" "brace" "${u%%|*}"
+case "$u" in *"its name is written with braces the shell expands"*) ok ;; *) bad "#5178 and the mark says the name is in braces: $c: $u" ;; esac
+c='{nice,-n} {5,gh} pr merge 7'
+check_eq "#5178 an option's value in braces behind a runner the braces make" "$c|nice -n {5,gh} pr merge 7|nice -n 5 gh pr merge 7" "$(texts "$c")"
+while IFS= read -r line; do
+  u="$(marks "$line")"
+  check_eq "#5178 braces the reading does not model are marked wherever the word stands: $line" "brace" "${u%%|*}"
+done <<'PLACES'
+nice -n {1..5} gh pr merge 7
+env -u {X,g{h,x}} pr merge 7
+bash -c 'gh pr merge {7..7}'
+if true; then gh pr view {a..c}; fi
+find . -maxdepth 0 -exec gh pr merge {7..7} \;
+script -q /dev/null git push --forc{e..e} origin main
+nice -n {1..5} ls
+PLACES
+u="$(marks "$(printf 'git log \\\n{1..3}')")"
+check_eq "#5178 and on a line a backslash joins to the command" "brace" "${u%%|*}"
+check_eq "#5178 a pair a backslash and a line break stand inside is written out as the shell joins it" "p a b" "$(last_text "$(printf 'p {a,\\\nb}')")"
+check_eq "#5178 the marked record is the command as typed, after the one that was always there" "git log {1..3}|git log {1..3}" "$(texts 'git log {1..3}')"
+# A command holding both a pair the reading writes out and a form it does not is given both: the
+# record with the pair written out, which a gate with no override judges, and the mark.
+c="$G push {--force,origin} x{1..2}"
+check_eq "#5178 what can be written out is, beside a form that cannot" "$G push --force origin x{1..2}" "$(texts "$c" | tr '|' '\n' | sed -n 2p)"
+u="$(marks "$c")"
+check_eq "#5178 and the command is marked" "brace" "${u%%|*}"
+check_eq "#5178 ps_is_git_push sees the push in it" "yes" "$(asks ps_is_git_push -- "$c")"
+# A cd whose own words hold braces moves the commands after it to a directory the reading of
+# them did not have: bash goes to the first word the braces make and zsh to neither.
+u="$(marks 'cd /srv/{a,b} && p')"
+check_eq "#5178 a cd whose directory is written with braces is marked" "brace" "${u%%|*}"
+# A form the reading cannot write out is marked only where it can change what a gate judges: among
+# the words of a command that holds a program the reader reads (gh, git, rtk's own), or in front
+# of the name, where it can make the program. Behind any other program it is that program's
+# argument and nothing more, so the command reads as it did before: no record added, no mark.
+while IFS= read -r line; do
+  check_eq "#5178 control: a form not written out behind a program no gate reads adds no record: $line" "$line" "$(texts "$line")"
+  check_eq "#5178 control: and is not marked: $line" "none" "$(marks "$line")"
+done <<'UNGUARDED'
+echo {1..3}
+mkdir -p src/{a,b}/{1..3}
+ls "$B"/{a,b}
+p {a,} {7,8}{a,b} {{7,8},9} $x{a,b}
+printf '%s\n' {a..c}
+psql -{c..c} 'select 1'
+UNGUARDED
+# A runner the reading passes over hands its words to the program typed behind it, so the form
+# is judged as that program's.
+while IFS= read -r line; do
+  check_eq "#5178 control: nor behind a runner in front of such a program: $line" "none" "$(marks "$line")"
+done <<'PASSED'
+nice -n 5 ls x{1..3}
+timeout 5 ls x{1..3}
+env A=1 ls x{1..3}
+xargs -n1 ls x{1..3}
+PASSED
+# A program the reader reads no command out of is handed its words as arguments, typed plain
+# or in braces, and a mention of a gate's program runs none.
+while IFS= read -r line; do
+  check_eq "#5178 control: nor where a gate's program is an argument or a mention: $line" "none" "$(marks "$line")"
+done <<'ARGUMENTS'
+flock x.lock git push --forc{e..e} origin main
+echo git {1..3}
+echo "git" {1..3}
+grep -rn "gh pr merge" docs/{a,b}/*.{md,txt}
+rg 'git push' src/{a,b}/*.{ts,tsx}
+ARGUMENTS
+c='ls {a,b} {1..3}'
+check_eq "#5178 control: a pair is still written out beside such a form" "$c|ls a b {1..3}" "$(texts "$c")"
+check_eq "#5178 control: and the command is not marked" "none" "$(marks "$c")"
+# A word whose end the reading cannot tell hides nothing behind it: the words after it cannot be
+# told apart either, so braces anywhere from that word on mark the command.
+while IFS= read -r line; do
+  u="$(marks "$line")"
+  check_eq "#5178 braces behind a word whose end cannot be told are marked: $line" "brace" "${u%%|*}"
+done <<'UNTOLD'
+git commit -m $[$(echo 1)] {--amend,--no-edit}
+git push $[$(echo 0)] --forc{e..e} origin main
+git push origin main$[$(echo 0)] {--force,-q}
+A=$[$(echo 1)] git push --forc{e..e} origin main
+A=$[$(echo 1)] nice -n {5,git} push --force origin main
+A=$[$(echo 1)] gh pr merg{e..e} 7
+>$[$(echo 1)].log git push --forc{e..e} origin main
+UNTOLD
+# Such a word in front of the name hides no more than one behind it: the name stands where the
+# reading of the command found it, and the words behind the name are read from there.
+c='A=$[$(echo 1)] git push {--force,origin} main'
+case "$(texts "$c")" in *' push --force origin main') ok ;; *) bad "#5178 a pair behind a setting whose end cannot be told is written out: $(texts "$c")" ;; esac
+check_eq "#5178 ps_is_git_push sees the push behind such a setting" "yes" "$(asks ps_is_git_push -- "$c")"
+c='B=2 A=$[$(echo 1)] git commit {--amend,--no-edit}'
+case "$(texts "$c")" in *' commit --amend --no-edit') ok ;; *) bad "#5178 and so is the pair of a commit behind two settings: $(texts "$c")" ;; esac
+c='>$[$(echo 1)].log git push {--force,origin} main'
+case "$(texts "$c")" in *' push --force origin main') ok ;; *) bad "#5178 and behind a redirection typed first, whose target's end cannot be told: $(texts "$c")" ;; esac
+check_eq "#5178 a subcommand in braces behind such a setting is read as that subcommand" "gh|pr|merge" "$(last_field 'A=$[$(echo 1)] gh {pr,merge} 7')"
+# Behind a program no gate reads, braces behind such a word are that program's arguments.
+while IFS= read -r line; do
+  check_eq "#5178 control: braces behind a word whose end cannot be told, behind a program no gate reads: $line" "none" "$(marks "$line")"
+done <<'UNTOLD_UNGUARDED'
+ls $[$(echo 1)] src/{a,b}
+mkdir -p out/$[$(date +%Y)]/{a,b}
+A=$[$(echo 1)] ls src/{a,b}/{1..3}
+UNTOLD_UNGUARDED
+# A command of settings alone runs no program, so braces behind such a word in it make none.
+while IFS= read -r line; do
+  check_eq "#5178 control: nor in a command of settings alone: $line" "none" "$(marks "$line")"
+done <<'UNTOLD_SETTINGS'
+A=$[$(echo 1)] B={a,b}
+A=$[$(echo 1)]{a,b}
+UNTOLD_SETTINGS
+c=$'P=(\n# it\'s a list\n"src/{a,b}.ts"\n)\nls "${P[@]}"'
+check_eq "#5178 control: nor in an array whose comment holds an apostrophe" "none" "$(marks "$c")"
+u="$(marks 'A=$[$(echo 1)]{a,b} git status')"
+check_eq "#5178 braces between such a setting and a name are still marked" "brace" "${u%%|*}"
+# A heredoc in a substitution is read past whatever its body holds (an apostrophe in a commit
+# message), so braces behind it are read as any other word's, and braces in the body stay text.
+c=$'git commit -m "$(cat <<\'EOF\'\nfix: it\'s done\nEOF\n)" {--amend,--no-edit}'
+case "$(texts "$c")" in *' --amend --no-edit'*) ok ;; *) bad "#5178 a pair behind a heredoc message holding an apostrophe is written out: $(texts "$c")" ;; esac
+check_eq "#5178 ps_is_git_commit sees the commit in it" "yes" "$(asks ps_is_git_commit -- "$c")"
+check_eq "#5178 and nothing of it is marked" "none" "$(marks "$c")"
+c=$'git commit -m "$(cat <<\'EOF\'\nfix: it\'s done (see `x`\nEOF\n)" --amen{d..d}'
+u="$(marks "$c")"
+check_eq "#5178 a form not written out behind such a message is marked" "brace" "${u%%|*}"
+c=$'git commit -m "$(cat <<\'EOF\'\nfix: it\'s {a,b} and {1..3} (so far\nEOF\n)"'
+check_eq "#5178 control: braces in a heredoc message holding an apostrophe mark nothing" "none" "$(marks "$c")"
+case "$(texts "$c")" in *'--amend'*|*' a b '*) bad "#5178 control: nor are they written out: $(texts "$c")" ;; *) ok ;; esac
+# A command the reader reads another command out of (a shell, eval, a sourced file, find, watch,
+# script, parallel, a runner left standing as env -S is) runs what its words make, so a form not
+# written out among them can make the option that hands a command on, or the program handed,
+# with no word of the line naming either. It is marked whatever the words typed name.
+while IFS= read -r line; do
+  u="$(marks "$line")"
+  check_eq "#5178 a form not written out is marked among the words of a command that hands a command on: $line" "brace" "${u%%|*}"
+done <<'STRINGS'
+env -S 'git push' --forc{e..e} origin main
+env -S 'git commit' --amen{d..d} --no-edit
+env -S 'git commit' --no-verif{y..y} -m x
+env -S 'gh pr merge' {7..7} --admin
+env -{S..S} 'git push --force origin main'
+nohup env -S 'git push' --forc{e..e} origin main
+find . -maxdepth 0 -exec env -S 'git push' --forc{e..e} origin main \;
+find . -maxdepth 0 -exe{c..c} sh -c 'git push --force origin main' \;
+watch -{n..n} 1 'git push --force origin main'
+env -S'git push' --forc{e..e} origin main
+env -S"git push" --forc{e..e} origin main
+env -Sgit push --forc{e..e} origin main
+env "-Sgit push" --forc{e..e} origin main
+env -iS'git push' --forc{e..e} origin main
+env -S'gh pr' merg{e..e} 7 --admin
+env -Sgh pr merg{e..e} 7
+find . -maxdepth 0 -exe{c..c} "$E"git push --force origin main \;
+find . -maxdepth 0 -exe{c..c} sh -c "$X" \;
+find . -maxdepth 0 -exec {g..g}{i..i}t push --force origin main \;
+find . -maxdepth 0 -exec echo {1..3} \;
+watch -{n..n} 1 "$E"'git push --force origin main'
+watch {g..g}{i..i}t push --force origin main
+watch -{n..n} 1 'ls -la'
+script -q /dev/null {g..g}{i..i}t push --force origin main
+sh -{c..c} "$X"
+bash ./wrap{p..p}er.sh
+source ./wrap{p..p}er.sh
+eval "$X" {a..b}
+STRINGS
+# The time to read braces grows with their count, behind a word whose end cannot be told and
+# in one word alike: looked for from each brace in turn, it grew with the square, and each of
+# these took over twenty seconds where the limit is five. Both are one word of braces, since
+# the cut of the line into commands has a cost of its own for each word that begins with one.
+# The program is set to a name first, since bash 3.2 expands braces in a program handed to a
+# command inside a substitution.
+cost5178="$(python3 -B -c '
+import importlib.util, sys, time
+spec = importlib.util.spec_from_file_location("sw", sys.argv[1]); sw = importlib.util.module_from_spec(spec); spec.loader.exec_module(sw)
+took = []
+for text in ("git log $[$(echo 1)] " + "{x" * 50000, "echo " + "{" * 40000 + ",}"):
+    start = time.perf_counter()
+    sw._records(text, "", 0)
+    spent = time.perf_counter() - start
+    took.append("ok" if spent < 5 else "%.0f s" % spent)
+print(" ".join(took))' "$SW")"
+check_eq "#5178 braces by the thousand are read in time that grows with their count" "ok ok" "$cost5178"
+# A comma or two dots between two pairs of braces make no expansion in either shell, so a range
+# of reflog entries and gh's own placeholders are no such word.
+while IFS= read -r line; do
+  check_eq "#5178 control: a comma or dots between two pairs add no record: $line" "$line" "$(texts "$line")"
+  check_eq "#5178 control: and mark nothing: $line" "none" "$(marks "$line")"
+  w="${line##* }"
+  for sh in /bin/bash /bin/zsh; do
+    [ -x "$sh" ] || continue
+    check_eq "#5178 control: and $sh makes one word of $w" "$w" "$(cd "$EMPTY5178" && "$sh" -c "echo $w" 2>&1)"
+  done
+done <<'BETWEEN'
+git diff HEAD@{1}..HEAD@{0}
+git log @{u}..@{push}
+git log stash@{0}..stash@{1}
+gh api repos/{owner}/{repo}/compare/main...{branch}
+git show {a}b,c{d}
+BETWEEN
+while IFS= read -r line; do
+  u="$(marks "$line")"
+  check_eq "#5178 a pair with its comma or dots inside it is still marked beside such a word: $line" "brace" "${u%%|*}"
+done <<'INSIDE'
+git add x{1}..{3,4}
+git add {a}{b,c}
+git log {a,{b}}
+git log @{1}..{2..3}
+INSIDE
+# A git command that only reads (diff, log, show, status, ls-files) takes revisions and paths
+# behind its subcommand, so a form not written out there is left as typed where the word begins
+# with plain text no option begins with: every word its braces make begins with that text, so
+# none of them is an option. The words of rtk's own reading are judged the same.
+while IFS= read -r line; do
+  check_eq "#5178 control: a word that begins plain behind a git command that only reads adds no record: $line" "$line" "$(texts "$line")"
+  check_eq "#5178 control: and is not marked: $line" "none" "$(marks "$line")"
+done <<'READS'
+git show HEAD~{0..2}
+git --no-pager show HEAD^{0..2}
+git diff main -- src/{a,b}/{x,y}.ts
+git log --oneline -- docs/{a,b}/{1..3}.md
+rtk ls src/{a,b}/{1..3}
+READS
+# Still marked: a word with nothing plain in front of its braces or one that begins as an
+# option does, a word behind --output (the file git writes), braces among git's own options, a
+# subcommand whose words a gate judges (add, push), gh, and a word of rtk's with no plain start.
+while IFS= read -r line; do
+  u="$(marks "$line")"
+  check_eq "#5178 a form not written out stays marked where it can change what a gate judges: $line" "brace" "${u%%|*}"
+done <<'JUDGED'
+git show {a..c}
+git show HEAD~{0..2} --outpu{t..t}=x
+git diff --output out/{a,b}/{1..3}
+git -C repo{1..2} show HEAD~{0..2}
+git show +x{1..2}
+git log --pretty=format:{1..3}
+git show {a1..b2}
+git show {a..c..2}
+git show {1..5..2}
+git show {A..c}
+git show {...a}
+git show {$x..$y}
+git add packages/{web,api}/src/*.{ts,tsx}
+git push origin fea{t..t}:ma{i..i}n
+gh pr merge 7{0..1}
+rtk echo {1..3}
+rtk init --sho{w..w}
+JUDGED
+# The ends of a sequence are whole numbers or one character each, so two dots between ends of
+# two or more characters with no digit among them make no sequence in either shell: the word is
+# one word, a pretty format among them, and nothing is marked.
+while IFS= read -r line; do
+  check_eq "#5178 control: two dots between ends no sequence has add no record: $line" "$line" "$(texts "$line")"
+  check_eq "#5178 control: and mark nothing: $line" "none" "$(marks "$line")"
+  w="${line##* }"
+  for sh in /bin/bash /bin/zsh; do
+    [ -x "$sh" ] || continue
+    check_eq "#5178 control: and $sh makes one word of $w" "$w" "$(cd "$EMPTY5178" && "$sh" -c "echo $w" 2>&1)"
+  done
+done <<'NOSEQ'
+git log --pretty=format:{%h..%s}
+git log --format={%an..%ae}
+git show {ab..cd}
+git show {a..cd}
+git show {aa..a}
+git show {-a..-c}
+git push origin {x..yy}:main
+NOSEQ
+# braces_written writes each command's pairs out in the command's own place in the line, so a
+# reading that follows where a command's output goes reads what the shells run.
+written(){ # written <line>: the line with its pairs written out, asked until there are none
+  python3 -B -c '
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("sw", sys.argv[1]); sw = importlib.util.module_from_spec(spec); spec.loader.exec_module(sw)
+line, out = sys.argv[2], []
+for _ in range(6):
+    line = sw.braces_written(line)
+    if line is None:
+        break
+    out.append(line)
+sys.stdout.write(" ; ".join(out) or "none")' "$SW" "$1"
+}
+check_eq "#5178 a pair is written out in its command's place in a pipeline" "echo ab ac | cat" "$(written 'echo a{b,c} | cat')"
+check_eq "#5178 and a name a pair makes, after a cd" "cd . && echo echo x" "$(written 'cd . && ech{o,o} x')"
+check_eq "#5178 a command in a substitution is written out before the one that holds it" \
+  'echo {a,b} $(echo c d) ; echo a b $(echo c d)' "$(written 'echo {a,b} $(echo {c,d})')"
+check_eq "#5178 control: a pair in quotes is written out nowhere" "none" "$(written "echo 'a{b,c}' | cat")"
+check_eq "#5178 control: a line with no pair is not written again" "none" "$(written 'echo a | cat')"
+for line in 'echo a{b,c} | cat' 'cd . && ech{o,o} x' 'echo {a,b} $(echo {c,d})' 'echo x{1,2} > /dev/null; echo y{a,b}'; do
+  last="$(written "$line")"; last="${last##* ; }"
+  for sh in /bin/bash /bin/zsh; do
+    [ -x "$sh" ] || continue
+    check_eq "#5178 $sh prints the same for the line written out: $line" \
+      "$(cd "$EMPTY5178" && "$sh" -c "$line" 2>&1)" "$(cd "$EMPTY5178" && "$sh" -c "$last" 2>&1)"
+  done
+done
+# Every word the shape test says holds no expansion, over a small alphabet, is one word to both
+# shells: none it lets through is expanded.
+python3 -B -c '
+import importlib.util, itertools, sys
+spec = importlib.util.spec_from_file_location("sw", sys.argv[1]); sw = importlib.util.module_from_spec(spec); spec.loader.exec_module(sw)
+words = ["".join(w) for k in range(1, 7) for w in itertools.product("{},.a", repeat=k)]
+quiet = [w for w in words if not sw._pair_may_expand(w)]
+open(sys.argv[2], "w").write("".join("eval \x27echo %s\x27 2>/dev/null || echo PARSE-ERROR\n" % w for w in quiet))
+open(sys.argv[3], "w").write("".join(w + "\n" for w in quiet))
+print(len(words), len(quiet))' "$SW" "$WORK/shape-5178.sh" "$WORK/shape-5178.txt" > "$WORK/shape-5178.count"
+read -r all5178 quiet5178 < "$WORK/shape-5178.count"
+if [ "${all5178:-0}" -eq 19530 ] && [ "${quiet5178:-0}" -ge 10000 ]; then ok; else bad "#5178 the shape test was asked about $all5178 words and let $quiet5178 through"; fi
+# zsh does not parse some of the words (a } where it reads one as a reserved word), so each is
+# run by an eval of its own, and a word it cannot parse is one it does not expand.
+for sh in /bin/bash /bin/zsh; do
+  [ -x "$sh" ] || continue
+  check_eq "#5178 $sh expands no word the shape test lets through" "$quiet5178 of $quiet5178:" "$(cd "$EMPTY5178" && "$sh" "$WORK/shape-5178.sh" 2>/dev/null | awk '
+    FILENAME == ARGV[1] { want[FNR] = $0; n = FNR; next }
+    { m = FNR; if ($0 != want[FNR] && $0 != "PARSE-ERROR") grew = grew " " want[FNR] }
+    END { print m " of " n ":" substr(grew, 1, 200) }' "$WORK/shape-5178.txt" -)"
+done
+# Every word either shell makes of braces with plain text in front of them begins with that
+# text, over the words of the same alphabet the shape test says may expand.
+loud5178="$(python3 -B -c '
+import importlib.util, itertools, sys
+spec = importlib.util.spec_from_file_location("sw", sys.argv[1]); sw = importlib.util.module_from_spec(spec); spec.loader.exec_module(sw)
+loud = [w for w in ("".join(w) for k in range(1, 7) for w in itertools.product("{},.a", repeat=k)) if sw._pair_may_expand(w)]
+open(sys.argv[2], "w").write("".join("eval \x27echo ab/%s\x27 2>/dev/null || echo PARSE-ERROR\n" % w for w in loud))
+print(len(loud))' "$SW" "$WORK/head-5178.sh")"
+if [ "${loud5178:-0}" -ge 1000 ]; then ok; else bad "#5178 the plain start test was asked about $loud5178 words"; fi
+for sh in /bin/bash /bin/zsh; do
+  [ -x "$sh" ] || continue
+  check_eq "#5178 every word $sh makes of braces behind plain text begins with that text" "$loud5178:" "$(cd "$EMPTY5178" && "$sh" "$WORK/head-5178.sh" 2>/dev/null | awk '
+    { n++; if ($0 != "PARSE-ERROR") for (i = 1; i <= NF; i++) if (substr($i, 1, 3) != "ab/") { off = off " " $0; break } }
+    END { print n ":" substr(off, 1, 200) }')"
+done
+# Braces the shells expand nothing of, and braces where no shell expands any, add no record and
+# mark nothing.
+while IFS= read -r line; do
+  check_eq "#5178 control: no braces a shell expands, so no record is added: $line" "$line" "$(texts "$line")"
+  check_eq "#5178 control: and nothing is marked: $line" "none" "$(marks "$line")"
+done <<'PLAIN'
+p '{a,b}' "{c,d}"
+p \{a,b\}
+p \{a,b}
+p {a,b\}
+p {a\,b}
+p {a} {a,b
+p ${x} ${x:-a,b} $${a,b}
+p {} x{}y,z
+p {},{} a{},{}b {}a,b}
+p stash@{0} HEAD@{1} @{u}
+curl -s -d '{"a":1,"b":2}' https://example.invalid/x
+gh api repos/o/x/issues -f body='{"a":1,"b":[2,3]}'
+awk '{print $1, $2}' notes.txt
+jq '{a: .a, b: .b}' x.json
+gh pr merge 7 --body "{a,b} and {1..3}"
+[[ abb =~ ^ab{1,3}$ ]]
+[[ $x == {a,b} ]]
+for i in {1..3}
+for f in src/{a,b}/{c,d}.txt
+select s in {a,b}
+case {a,b} in
+X={a,b} p
+X={1..3} Y={a,b} p x
+X={a,b}
+p > out{1,2}.txt
+p 2>err{1..3}.txt x
+cat <<< {a,b}
+p $((1 + 2)) $[ 3 ]
+xargs -I{} echo {}
+PLAIN
+# The {} that find and xargs fill in is two characters no shell expands, with a comma beside
+# it or without, so a string a shell is handed may hold them.
+for line in "xargs -I{} sh -c 'echo {},{}'" "find . -type f -exec sh -c 'echo {},{}' \\;"; do
+  check_eq "#5178 control: the braces find and xargs fill in are no expansion with a comma between them: $line" "none" "$(marks "$line")"
+done
+check_eq "#5178 control: braces in a comment add no record" "p one" "$(texts 'p one # {a,b} {1..3}')"
+check_eq "#5178 control: and mark nothing" "none" "$(marks 'p one # {a,b} {1..3}')"
+c="$(printf "cat <<'EOF'\np {a,b} {1..3}\nEOF")"
+check_eq "#5178 control: braces in a heredoc body nothing runs mark nothing" "none" "$(marks "$c")"
+check_eq "#5178 control: nor add a record" "cat <<'EOF'" "$(texts "$c")"
+# Reading braces only ever adds records: every record of the reading that expands none stands,
+# in its order, in the reading that does, over a table of settings and runners in front, programs
+# and words in braces. The program is set to a name first: bash 3.2 expands the braces of a
+# quoted program where it is a command's argument inside a substitution, and runs it once for
+# each word they make.
+kept5178="$(python3 -B -c '
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("sw", sys.argv[1]); sw = importlib.util.module_from_spec(spec); spec.loader.exec_module(sw)
+fronts = ("", "A=1 ", "A=$[$(echo 1)] ", "cd /tmp/a && ", "nice -n 5 ", "{nice,-n} {5,x} ", "true | ")
+programs = ("git push", "git show", "gh pr merge 7", "rtk ls", "ls", "echo", "find . -exec git add", "watch -n 1 ls",
+            "env -S \x27git push\x27", "bash -c \x27git log {a,b} {1..3}\x27", "{git,-P} log", "cd")
+words = ("{a,b}", "x{1..3}", "--forc{e..e}", "{--force,origin}", "{a,{b,c}}", "$x{a,b}", "\x27{a,b}\x27", "HEAD~{0..2}",
+         "{}", "{a}b,c{d}", "$[$(echo 1)] {a,b}", "src/{a,b}/{x,y}.ts")
+lost, grew, n = [], 0, 0
+for line in (f + p + " " + w + " main" for f in fronts for p in programs for w in words):
+    plain, read = sw._records(line, "", 0, braces=False)[0], sw._records(line, "", 0)[0]
+    n, grew, rest = n + 1, grew + (len(read) > len(plain)), iter(read)
+    if not all(any(r == kept for r in rest) for kept in plain):
+        lost.append(line)
+print("%d lost of %d, %s%s" % (len(lost), n, "some grew" if grew > 100 else "only %d grew" % grew, "".join(": " + x for x in lost[:1])))' "$SW")"
+check_eq "#5178 every record of the reading that expands no braces is in the one that does" "0 lost of 1008, some grew" "$kept5178"
+# every_command, the reading the gates written in python take, gives the same records.
+c='gh {pr,merge} 7'; d='git log {1..3}'
+check_eq "#5178 every_command gives the command made of the braces, and the mark" "[('', 'gh {pr,merge} 7', '', '', 0), ('', 'gh pr merge 7', '', '', 0)] [('git log {1..3}', '', False), ('git log {1..3}', 'brace', True)]" "$(python3 -B -c '
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("sw", sys.argv[1]); sw = importlib.util.module_from_spec(spec); spec.loader.exec_module(sw)
+print(sw.every_command(sys.argv[2]), [(t, w, y == sw.WHY_BRACE_WORD) for _d, t, w, y, _n in sw.every_command(sys.argv[3])])' "$SW" "$c" "$d")"
 
 # --- a redirection written in front of the command word (claude-config#2235) ----------------------
 # The shell takes every redirection out of a command before it finds the command's name, so

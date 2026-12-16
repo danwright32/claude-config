@@ -58,7 +58,13 @@ payload_match() { [[ $1 =~ $2 ]] && return 0; local LC_ALL=C; [[ $1 =~ $2 ]]; }
 # which reads the file (lib/shell-words.py every_command, claude-config#2301). The payload's own
 # "tool_name":"Bash" is followed by a quote, never a space, so it sends nothing on.
 SCRIPT_RUN='\.(sh|bash|zsh|ksh|command)([^A-Za-z0-9_]|$)|(^|[^A-Za-z0-9_])(bash|sh|zsh|dash|ksh|source)[[:space:]]|\./|(^|[;&|(]|\\n)[[:space:]]*\.[[:space:]]'
-[[ $payload == *screencapture* ]] || payload_match "$payload" "$SCRIPT_RUN" || exit 0
+# A pair of braces the shells expand makes the name in a payload that holds it nowhere
+# (`screen{capture,capture} -x f.png`, claude-config#5178), so a payload holding one is read.
+# Which payload holds one is lib/brace-pair.sh's to say, loaded from this file's own folder.
+case "${BASH_SOURCE[0]}" in */*) BP_DIR="${BASH_SOURCE[0]%/*}" ;; *) BP_DIR=. ;; esac
+# shellcheck source=lib/brace-pair.sh
+{ . "$BP_DIR/lib/brace-pair.sh" 2>/dev/null && declare -F bp_holds_pair >/dev/null; } || bp_holds_pair() { case "$1" in *'{'[!\"]*) ;; *) return 1 ;; esac; }
+[[ $payload == *screencapture* ]] || payload_match "$payload" "$SCRIPT_RUN" || bp_holds_pair "$payload" || exit 0
 
 # Refuse a command whose text puts screencapture at the start of a command or of a quoted string
 # (behind a path, or one of the commonest runners), saying it could not be read word by word; pass

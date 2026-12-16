@@ -123,6 +123,26 @@ refused "relative after a cd, climbing into /private/tmp" "cd $REPO && git workt
 refused "relative to the session folder, climbing into /tmp" 'git worktree add ../../../../tmp/wt-2528' "$SUGGEST"
 refused "behind rtk" 'rtk git worktree add /tmp/wt-2528' "$SUGGEST"
 refused "behind env" 'env GIT_TRACE=0 git worktree add /tmp/wt-2528' "$SUGGEST"
+# A pair of braces both shells expand makes the word worktree in a command that holds it nowhere
+# (claude-config#5178): they run the first of these as git -cx.y=worktree worktree add
+# /tmp/wt-2528, and the third as git worktree add /tmp/wt-2528 /x.
+refused "#5178 worktree made by a pair of braces" 'git {-cx.y=wor,wor}ktree add /tmp/wt-2528' "$SUGGEST"
+refused "#5178 control: the command that pair makes, typed plain" 'git -cx.y=worktree worktree add /tmp/wt-2528' "$SUGGEST"
+refused "#5178 the temp folder made by a pair of braces" 'git worktree add /{tmp/wt-2528,x}' "$SUGGEST"
+allowed "#5178 control: a pair that makes no worktree" 'ls src/{a,b}'
+allowed "#5178 control: a pair beside a worktree outside any temp folder" 'git {-cx.y=wor,wor}ktree add .claude/worktrees/wt-2528'
+# The same calls where lib/brace-pair.sh is gone, and where it was cut short above its code and
+# so defines nothing: the load line's stand in answers, and the gate decides as it does with the
+# library. A copy that could not be made is removed, so its rows fail.
+. "$DIR/lib/hooks-without.sh"
+KEPT_GATE="$GATE"
+for bp_how in gone cut; do
+  hooks_without "$WORK/bp-$bp_how" brace-pair.sh "$bp_how" || rm -rf "$WORK/bp-$bp_how"
+  GATE="$WORK/bp-$bp_how/temp-worktree-gate.sh"
+  refused "#5178 worktree made by a pair of braces, with lib/brace-pair.sh $bp_how" 'git {-cx.y=wor,wor}ktree add /tmp/wt-2528' "$SUGGEST"
+  allowed "#5178 control: a pair that makes no worktree, with lib/brace-pair.sh $bp_how" 'ls src/{a,b}'
+done
+GATE="$KEPT_GATE"
 refused "inside bash -c" "bash -c 'git worktree add /tmp/wt-2528 -b fix/2528'" "$SUGGEST"
 # zsh runs the command behind coproc, behind repeat and its count, and behind the head of a short
 # loop or test, so none of those is the command's name (claude-config#4597). The count is not read.

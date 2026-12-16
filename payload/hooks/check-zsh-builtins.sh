@@ -64,7 +64,13 @@ FAST='(^|[^A-Za-z0-9_./~-]|\\[nt])log([^A-Za-z0-9_./~-]|$)'
 # The same for the names zsh ties to an uppercase twin (claude-config#2347). A $ in front is a read.
 TIED_NAMES='(path|cdpath|fpath|manpath|module_path)'
 TIED_FAST='(^|[^A-Za-z0-9_./~$-]|\\[nt])'"$TIED_NAMES"'([^A-Za-z0-9_./~-]|$)'
-payload_match "$payload" "$FAST" || payload_match "$payload" "$TIED_FAST" || exit 0
+# A pair of braces the shells expand makes any of those words in a payload that holds none of them
+# (`lo{g,g} show`, claude-config#5178), so a payload holding one is read. Which payload holds one
+# is lib/brace-pair.sh's to say, loaded from this file's own folder.
+case "${BASH_SOURCE[0]}" in */*) BP_DIR="${BASH_SOURCE[0]%/*}" ;; *) BP_DIR=. ;; esac
+# shellcheck source=lib/brace-pair.sh
+{ . "$BP_DIR/lib/brace-pair.sh" 2>/dev/null && declare -F bp_holds_pair >/dev/null; } || bp_holds_pair() { case "$1" in *'{'[!\"]*) ;; *) return 1 ;; esac; }
+payload_match "$payload" "$FAST" || payload_match "$payload" "$TIED_FAST" || bp_holds_pair "$payload" || exit 0
 
 shell_name="${SHELL##*/}"
 if [ -n "$shell_name" ] && [ "$shell_name" != zsh ]; then

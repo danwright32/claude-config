@@ -29,9 +29,15 @@ payload="$(cat)"
 # word written across a backslash and line break is in the payload in two pieces, so a payload
 # that holds that pair, by any way JSON spells it, is not answered here (claude-config#3739).
 named_whole() { case "$payload" in *--comments*|*-c*) ;; *) return 1 ;; esac; case "$payload" in *view*) ;; *) return 1 ;; esac; }
+# A pair of braces the shells expand makes either word in a payload that holds it nowhere (`gh pr
+# {-R=o/x,vi}ew 7 --comments`, claude-config#5178), so a payload holding one is read. Which
+# payload holds one is lib/brace-pair.sh's to say, loaded from this file's own folder.
+case "${BASH_SOURCE[0]}" in */*) BP_DIR="${BASH_SOURCE[0]%/*}" ;; *) BP_DIR=. ;; esac
+# shellcheck source=lib/brace-pair.sh
+{ . "$BP_DIR/lib/brace-pair.sh" 2>/dev/null && declare -F bp_holds_pair >/dev/null; } || bp_holds_pair() { case "$1" in *'{'[!\"]*) ;; *) return 1 ;; esac; }
 case "$payload" in
   *'\\\n'*|*'\\\u000'[aA]*|*'\u005'[cC]*) ;;
-  *) named_whole || exit 0 ;;
+  *) named_whole || bp_holds_pair "$payload" || exit 0 ;;
 esac
 # Its own folder cut from its path in bash, never by dirname (claude-config#2081, #2130).
 case "${BASH_SOURCE[0]}" in */*) HOOK_DIR="${BASH_SOURCE[0]%/*}" ;; *) HOOK_DIR=. ;; esac

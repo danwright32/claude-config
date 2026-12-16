@@ -182,6 +182,42 @@ agent_refused "#5128 push --force behind two words in braces that find -exec run
 agent_refused "#5128 push --force typed plain behind two runners in braces that find -exec runs" 'find . -maxdepth 0 -exec {nohup,nice} {nohup,nice} git push --force origin main \;'
 agent_refused "#5128 push --force behind a runner with its options in braces that find -exec runs" 'find . -maxdepth 0 -exec {nice,-n,5} {git,push} --force origin main \;'
 agent_refused "#5128 push --force behind two words in braces that script runs" 'script -q /dev/null {nice,-n,5} {git,push} --force origin main'
+# The shells expand braces in every word of a command, so a flag, a subcommand or a refspec
+# written in braces is that word when git runs (claude-config#5178).
+agent_refused "#5178 push with --force made by braces among its words" 'git push {--force,origin} main'
+agent_refused "#5178 push with --force spelled across braces" 'git push --for{ce,ce} origin main'
+agent_refused "#5178 push with -f made by braces" 'git push {-f,origin} main'
+agent_refused "#5178 push with -f spelled across braces" 'git push -{f,u} origin main'
+agent_refused "#5178 push made by braces behind the program's name, with --force" 'git {push,--force} origin main'
+agent_refused "#5178 push with a forced refspec made by braces" 'git push origin {+main,feature}'
+agent_refused "#5178 push with --force-with-lease made by braces" 'git push {origin,--force-with-lease} main'
+agent_refused "#5178 commit with --amend made by braces" 'git commit {--amend,--no-edit}'
+agent_refused "#5178 commit with --amend spelled across braces" 'git commit --am{end,end} --no-edit'
+agent_refused "#5178 push --force made by braces in a string bash runs" "bash -c 'git push {--force,origin} main'"
+agent_refused "#5178 push --force made by braces behind a cd" 'cd /tmp/repo && git push {--force,origin} main'
+agent_refused "#5178 push --force made by braces behind a setting" 'GIT_DIR=/tmp/elsewhere/.git git push {--force,origin} main'
+agent_refused "#5178 push --force made by braces among the words find -exec runs" 'find . -maxdepth 0 -exec git push {--force,origin} main \;'
+agent_refused "#5178 push --force where braces make a runner's option value and the program" 'nice -n {5,git} push --force origin main'
+agent_refused "#5178 push --force where braces make the runner and a second pair its value and the program" '{nice,-n} {5,git} push --force origin main'
+agent_refused "#5178 push --force where braces make the name env unsets and the program" 'env -u {X,git} push --force origin main'
+agent_refused "#5178 push --force where braces make find's own -exec" 'find . -maxdepth 0 {-exec,git} push --force origin main \;'
+agent_refused "#5178 push --force with braces in two of its words" 'git {push,-q} {--force,origin} main'
+agent_refused "#5178 commit with --amend made by braces behind a heredoc message holding an apostrophe" $'git commit -m "$(cat <<\'EOF\'\nfix: it\'s done\nEOF\n)" {--amend,--no-edit}'
+agent_allowed "#5178 control: a commit with such a message and braces in it" $'git commit -m "$(cat <<\'EOF\'\nfix: it\'s {--amend,--no-edit} (so far\nEOF\n)"'
+# A pair can split each word the gate looks for before it reads the command (git, push, --am),
+# so a command holding a pair is read whatever its text names.
+agent_refused "#5178 commit with --amend where a pair splits the dashes from the word" 'git commit -{-amend,-no-edit}'
+agent_refused "#5178 commit with --amend where a pair stands inside the word" 'git commit --a{mend,mend} --no-edit'
+agent_refused "#5178 push --force where a pair makes a setting of git's and the word push" 'git {-cx.y=pu,pu}sh --force origin main'
+agent_refused "#5178 push --force where a pair ends the word push" 'git pu{sh,sh} --force origin main'
+agent_refused "#5178 push --force where a pair makes the name env unsets and the program's name" 'env -u {X,gi}t push --force origin main'
+# A setting or a redirection whose end the reading cannot tell, typed in front of the command.
+agent_refused "#5178 push --force made by braces behind a setting whose end cannot be told" 'A=$[$(echo 1)] git push {--force,origin} main'
+agent_refused "#5178 commit --amend made by braces behind two settings, one of them such" 'B=2 A=$[$(echo 1)] git commit {--amend,--no-edit}'
+agent_refused "#5178 push --force made by braces behind a redirection typed first" '>$[$(echo 1)].log git push {--force,origin} main'
+agent_allowed "#5178 control: a plain push of two branches behind such a setting" 'A=$[$(echo 1)] git push origin feature/{a,b}'
+agent_allowed "#5178 control: a pair that makes no amend and no push" 'git commit -F /tmp/m{1,2}.txt'
+agent_allowed "#5178 control: a pair in a command that runs no git" 'ls src/{a,b} docs/{x,y}'
 
 # ---------------------------------------------------------------------------------------------
 echo "a subagent's plain commit and push go through, and so does a mention of the flags"
@@ -195,6 +231,11 @@ agent_allowed "#5128 control: a plain push behind a runner the braces make" '{co
 agent_allowed "#5128 control: a plain push where the braces make a runner's options and the program" 'nice {-n,5,git} push origin feature'
 agent_allowed "#5128 control: a plain push behind a name in braces that find -exec runs" 'find . -maxdepth 0 -exec {git,push} origin feature \;'
 agent_allowed "#5128 control: a plain push behind two words in braces that find -exec runs" 'find . -maxdepth 0 -exec {env,-i} {git,push} origin feature \;'
+agent_allowed "#5178 control: a plain push of two branches written in braces" 'git push origin feature/{a,b}'
+agent_allowed "#5178 control: quoted braces among the words are data" "git commit -m '{--amend,x}'"
+agent_allowed "#5178 control: so are braces in double quotes" 'git push origin "{--force,main}"'
+agent_allowed "#5178 control: and escaped ones" 'git push origin \{--force,main\}'
+agent_allowed "#5178 control: a plain push where braces make a runner's option value and the program" 'nice -n {5,git} push origin feature'
 agent_allowed "push -u" 'git push -u origin feature'
 agent_allowed "push of a branch whose name holds f" 'git push origin fix-force-flag'
 agent_allowed "a message naming --amend is not an amend" 'git commit -m "refuse --amend from agents"'
