@@ -17,16 +17,16 @@ USAGE = """usage: payload-gate-replay.sh --old <version> --new <version> --resul
                               [--work <folder>] [--max <rows>]
 
 Replays recorded refusals of the payload write gate through two versions of it, with planted
-controls, and lists every row whose verdict differs (claude-config#5148).
+controls, and lists every row whose verdict differs.
 
   <version>   a git ref of --repo, whose payload/hooks is exported and run as it was at that
               commit; or a folder holding payload-write-gate.sh beside its lib/, run as it is.
   --records   a file of recorded refusals: the gate's own log (refusals.jsonl, one record a
-              line), or a JSON list of refusals counted from session transcripts, as the
-              investigation of #5081 made them. May be given more than once.
-  --log       the gate's log folder: refusals.1.jsonl then refusals.jsonl, and the copies of the
-              script files they name, in files/. Read when no --records is given, by default
-              from ~/.claude-payload-write-gate-refusals.
+              line), or a JSON list of refusals counted from session transcripts. May be given more
+              than once. The count of refusals the gate could not write, lost.jsonl beside a
+              log, is said at the end.
+  --log       the gate's log folder: refusals.1.jsonl then refusals.jsonl. Read when no
+              --records is given, by default from ~/.claude-payload-write-gate-refusals.
   --repo      the checkout a git ref is read from, by default the one this tool is in.
   --results   one line a row. THE PART THAT TAKES MINUTES TO MAKE AGAIN: keep it under your
               working folder in the session's notes folder, never in the scratchpad. A run
@@ -38,18 +38,27 @@ controls, and lists every row whose verdict differs (claude-config#5148).
   --max       at most this many rows this run, to keep one run inside a time limit.
 
 Every row is judged in the fixture's checkout, never in the folder it was recorded in, so the
-verdict comes from the gate and not from what that folder holds today. A script file the record
-kept a copy of is put back at its place relative to that folder before the row and taken away
-after it. Nothing a row holds is ever run: the gate only reads the call.
+verdict comes from the gate and not from what that folder holds today. A record keeps no text of
+the script files the gate read, only a hash of each. A file git tracks is read back from git by
+its blob id, in the checkout it was recorded in or else --repo, or from disk while its blob still
+matches; any other file is read from disk while its sha256 still matches. It is put at its place
+relative to the recorded folder, readable by this account alone, before the row and taken away
+after it. A row whose file cannot be brought back as it was is listed as unreplayable, never
+answered. Nothing a row holds is ever run: the gate only reads the call.
 
-Exit: 0 every verdict the same, 1 a verdict differs, 2 a usage mistake, 3 nothing was measured:
-a control answered other than planted, the watcher died, or the records could not be read.
+Every row is a call the gate refused, so a row both versions let through is listed as refused by
+neither: the fixture did not reproduce that refusal, and it says nothing about either version.
+
+Exit: 0 every row replayed and every verdict the same; 1 a row to read: a verdict differs, a
+refusal neither version makes, or a row neither version answered; 2 a usage mistake; 3 nothing
+was measured: a control answered other than planted, the watcher died, the records could not be
+read, or no row was replayed; 4 rows are left, so run it again with the same results file.
 """
 
 DEV = "@DEV@"
 SESSION = "11111111-aaaa-4bbb-8ccc-000000000005"
 # Planted controls: the verdict every version must give, refused (2) or let through (0). A row the
-# fixture cannot judge (the watcher gone, a gate that cannot start, a copy not put back) shows here
+# fixture cannot judge (the watcher gone, a gate that cannot start, a file not put back) shows here
 # first, so a replay that answered the same for every row because it measured nothing is told apart.
 PY_WRITE = "cd @DEV@ && python3 - <<'EOF'\nopen('payload/LESSONS.md','w').write('x')\nEOF"
 CONTROLS = [
@@ -57,8 +66,8 @@ CONTROLS = [
     ("c02-inline-script-writes-payload", "Bash", {"command": PY_WRITE}, [], 2),
     ("c03-path-only-the-shell-can-place", "Bash", {"command": 'echo x > "$RA/payload/x"'}, [], 2),
     ("c04-edit-of-a-payload-file", "Edit", {"file_path": "@DEV@/payload/LESSONS.md"}, [], 2),
-    ("c05-script-copy-put-back", "Bash", {"command": "cd @DEV@ && bash tests/replay-mk.sh"},
-     [("tests/replay-mk.sh", "ln -s ../tests/a.sh payload/hooks/z.sh\n")], 2),
+    ("c05-script-file-put-back", "Bash", {"command": "cd @DEV@ && bash tests/replay-mk.sh"},
+     [("tests/replay-mk.sh", b"ln -s ../tests/a.sh payload/hooks/z.sh\n")], 2),
     ("c06-redirect-outside-payload", "Bash", {"command": "echo x > @DEV@/tests/a.sh"}, [], 0),
     ("c07-read-of-a-payload-file", "Bash", {"command": "cat @DEV@/payload/LESSONS.md"}, [], 0),
     ("c08-edit-outside-payload", "Edit", {"file_path": "@DEV@/tests/a.sh"}, [], 0),
@@ -129,14 +138,13 @@ def version(spec, repo, work, name):
 
 
 def read_records(paths):
-    """Rows of (name, tool, input, recorded cwd, [(path, copy file or None)], flags), in order."""
+    """Rows of (name, tool, input, recorded cwd, [file entry as recorded], flags), in order."""
     rows = []
     for path in paths:
         try:
             text = open(path, encoding="utf-8", errors="replace").read()
         except OSError as e:
             raise Unmeasured("could not read %s (%s)" % (path, e.strerror))
-        files_dir = os.path.join(os.path.dirname(os.path.abspath(path)), "files")
         stem = os.path.basename(path).split(".")[0]
         if text.lstrip().startswith("["):
             try:
@@ -160,15 +168,7 @@ def read_records(paths):
             flags = []
             if r.get("redacted"):
                 flags.append("redacted")
-            files = []
-            for f in r.get("files") or ():
-                copy = os.path.join(files_dir, f.get("blob") or "-") if f.get("kept") else None
-                if copy and not os.path.isfile(copy):
-                    copy = None
-                    flags.append("copy gone")
-                elif not copy:
-                    flags.append("no copy")
-                files.append((f.get("path") or "", copy))
+            files = [f for f in (r.get("files") or ()) if isinstance(f, dict)]
             if r.get("withheld"):
                 flags.append("withheld")
             rows.append((name, r.get("tool") or "", r.get("input"), r.get("cwd") or "", files, flags))
@@ -212,24 +212,83 @@ class Fixture:
             pass
 
 
-def place_copies(fix, cwd, files):
-    """Put each copy back at its place relative to the recorded folder. Returns what was made,
-    and the flags for copies that could not be put back."""
-    made, flags = [], []
-    for path, copy in files:
-        if not copy:
-            continue
+def blob_of(data):
+    return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+
+
+def on_disk(path):
+    try:
+        with open(path, "rb") as f:
+            return f.read()
+    except OSError:
+        return None
+
+
+def from_git(folder, blob):
+    if not folder or not os.path.isdir(folder):
+        return None
+    p = subprocess.run(["git", "-c", "core.fsmonitor=false", "-C", folder, "cat-file", "blob", blob],
+                       stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    return p.stdout if p.returncode == 0 and blob_of(p.stdout) == blob else None
+
+
+def is_hex(text, length):
+    return isinstance(text, str) and len(text) == length and all(c in "0123456789abcdef" for c in text)
+
+
+def text_of(entry, repo):
+    """(the text the gate read, or None, and why not). Nothing but a hash was recorded, so the text
+    comes back only where it still hashes to what was recorded."""
+    path = entry.get("path") or ""
+    name = os.path.basename(path) or "a file"
+    if entry.get("tracked") and is_hex(entry.get("blob"), 40):
+        blob = entry["blob"]
+        for folder in (os.path.dirname(path), repo):
+            data = from_git(folder, blob)
+            if data is not None:
+                return data, ""
+        data = on_disk(path)
+        if data is not None and blob_of(data) == blob:
+            return data, ""
+        return None, "%s is not in git, and not on disk as recorded" % name
+    if not entry.get("tracked") and is_hex(entry.get("sha256"), 64):
+        data = on_disk(path)
+        if data is None:
+            return None, "%s is gone" % name
+        if hashlib.sha256(data).hexdigest() != entry["sha256"]:
+            return None, "%s changed since it was recorded" % name
+        return data, ""
+    return None, "%s not recorded: %s" % (name, entry.get("why") or "no hash of it was kept")
+
+
+def bring_back(files, repo):
+    """[(path, text)] for every file the record names, or None and why the row cannot be replayed."""
+    out = []
+    for entry in files:
+        data, why = text_of(entry, repo)
+        if data is None:
+            return None, why
+        out.append((entry.get("path") or "", data))
+    return out, ""
+
+
+def place_files(fix, cwd, files):
+    """Put each file at its place relative to the recorded folder. A file recorded outside that
+    folder is read by the gate where it is, which bring_back found still as recorded. Returns what
+    was made, and why a file could not be put back, which leaves the row unreplayable."""
+    made = []
+    for path, data in files:
         if not cwd or not path.startswith(cwd.rstrip("/") + "/"):
-            flags.append("copy outside its folder")
             continue
         dest = os.path.join(fix.dev, os.path.relpath(path, cwd))
-        if not os.path.realpath(dest).startswith(fix.dev + "/") or os.path.exists(dest):
-            flags.append("copy not put back")
-            continue
+        if not os.path.realpath(dest).startswith(fix.dev + "/") or os.path.lexists(dest):
+            return made, "%s could not be put back in the fixture" % os.path.basename(path)
         os.makedirs(os.path.dirname(dest), exist_ok=True)
-        shutil.copyfile(copy, dest)
+        fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
         made.append(dest)
-    return made, flags
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+    return made, ""
 
 
 def run_gate(gate, fix, tool, tool_input, state):
@@ -249,9 +308,11 @@ def run_gate(gate, fix, tool, tool_input, state):
 
 
 def replay(fix, gates, states, name, tool, tool_input, cwd, files):
-    made, flags = place_copies(fix, cwd, files)
+    """(old answer, new answer), or None and why the row was not answered."""
+    made, why = [], ""
     try:
-        out = [run_gate(g, fix, tool, tool_input, s) for g, s in zip(gates, states)]
+        made, why = place_files(fix, cwd, files)
+        out = None if why else [run_gate(g, fix, tool, tool_input, s) for g, s in zip(gates, states)]
     finally:
         for m in made:
             try:
@@ -260,7 +321,19 @@ def replay(fix, gates, states, name, tool, tool_input, cwd, files):
                 pass
     if not fix.alive():
         raise Unmeasured("the stand in watcher died at %s, so its verdicts and every one after it prove nothing" % name)
-    return out, flags
+    return out, why
+
+
+def lost_count(records):
+    """Lines of lost.jsonl beside the records read: each a refusal the gate could not write."""
+    n = 0
+    for folder in sorted({os.path.dirname(os.path.abspath(r)) for r in records}):
+        try:
+            with open(os.path.join(folder, "lost.jsonl"), "rb") as f:
+                n += sum(1 for ln in f if ln.strip())
+        except OSError:
+            pass
+    return n
 
 
 def main():
@@ -307,32 +380,38 @@ def main():
         # The controls are asked first, every run, and answer for every row after them.
         for name, tool, ti, copies, want in CONTROLS:
             cwd = "/replay-control"
-            files = []
-            for rel, text in copies:
-                p = os.path.join(work, "copy-" + name)
-                with open(p, "w") as f:
-                    f.write(text)
-                files.append((cwd + "/" + rel, p))
-            (o, n), _ = replay(fix, gates, states, name, tool, ti, cwd, files)
+            out, why = replay(fix, gates, states, name, tool, ti, cwd, [(cwd + "/" + rel, text) for rel, text in copies])
+            if out is None:
+                raise Unmeasured("the control %s was not answered: %s" % (name, why))
+            o, n = out
             if o[0] != want or n[0] != want:
                 raise Unmeasured("the control %s was answered %d by the old gate and %d by the new, where %d was "
                                  "planted (old said: %s; new said: %s)" % (name, o[0], n[0], want, o[1], n[1]))
-        with open(a["results"], "a") as out:
+        with open(a["results"], "a") as results:
             for name, tool, ti, cwd, files, flags in rows:
                 if name in done:
                     continue
                 if a["max"] is not None and ran >= a["max"]:
                     break
-                if not tool or not isinstance(ti, dict):
-                    line = "\t".join((name, "-", "-", "unreplayable", ",".join(flags) or "no tool call kept", "", ""))
+                texts, why = (None, "no tool call kept") if not tool or not isinstance(ti, dict) else bring_back(files, repo)
+                out = None
+                if texts is not None:
+                    out, why = replay(fix, gates, states, name, tool, ti, cwd, texts)
+                if out is None:
+                    line = "\t".join((name, "-", "-", "unreplayable", ",".join(flags + [why]), "", ""))
                 else:
-                    (o, n), more = replay(fix, gates, states, name, tool, ti, cwd, files)
-                    verdict = "same" if o[0] == n[0] else "DIFFERS"
-                    if o[0] not in (0, 2) or n[0] not in (0, 2):
-                        verdict = "UNANSWERED" if o[0] == n[0] else "DIFFERS"
-                    line = "\t".join((name, str(o[0]), str(n[0]), verdict, ",".join(flags + more), o[1], n[1]))
-                out.write(line + "\n")
-                out.flush()
+                    o, n = out
+                    if o[0] != n[0]:
+                        verdict = "DIFFERS"
+                    elif o[0] == 2:
+                        verdict = "same"
+                    elif o[0] == 0:
+                        verdict = "UNREPRODUCED"
+                    else:
+                        verdict = "UNANSWERED"
+                    line = "\t".join((name, str(o[0]), str(n[0]), verdict, ",".join(flags), o[1], n[1]))
+                results.write(line + "\n")
+                results.flush()
                 done[name] = line
                 ran += 1
         left = len([r for r in rows if r[0] not in done])
@@ -340,17 +419,26 @@ def main():
         for ln in done.values():
             v = ln.split("\t")[3]
             counts[v] = counts.get(v, 0) + 1
-        differ = [ln for ln in done.values() if ln.split("\t")[3] == "DIFFERS"]
         print("payload-gate-replay: %d controls answered as planted; %d rows run this time, %d in %s, %d left"
               % (len(CONTROLS), ran, len(done), a["results"], left))
         print("old: %s" % old_id)
         print("new: %s" % new_id)
-        print("same %d, differ %d, unanswered by both %d, unreplayable %d"
-              % (counts.get("same", 0), len(differ), counts.get("UNANSWERED", 0), counts.get("unreplayable", 0)))
-        for ln in differ:
-            f = ln.split("\t")
-            print("DIFFERS %s: old %s, new %s%s" % (f[0], f[1], f[2], (" (%s)" % f[4]) if f[4] else ""))
-        return 1 if differ else 0
+        print("same %d, differ %d, refused by neither %d, unanswered by both %d, unreplayable %d"
+              % (counts.get("same", 0), counts.get("DIFFERS", 0), counts.get("UNREPRODUCED", 0),
+                 counts.get("UNANSWERED", 0), counts.get("unreplayable", 0)))
+        lost = lost_count(records)
+        if lost:
+            print("%d refusals were not written to the log (lost.jsonl), so no replay holds them" % lost)
+        said = {"DIFFERS": "DIFFERS", "UNREPRODUCED": "REFUSED BY NEITHER", "UNANSWERED": "UNANSWERED BY BOTH"}
+        to_read = [ln.split("\t") for ln in done.values() if ln.split("\t")[3] in said]
+        for f in to_read:
+            print("%s %s: old %s, new %s%s" % (said[f[3]], f[0], f[1], f[2], (" (%s)" % f[4]) if f[4] else ""))
+        if not [ln for ln in done.values() if ln.split("\t")[3] != "unreplayable"]:
+            raise Unmeasured("no row was replayed (%d rows read, %d unreplayable, %d left)"
+                             % (len(rows), counts.get("unreplayable", 0), left))
+        if to_read:
+            return 1
+        return 4 if left else 0
     finally:
         if fix:
             fix.close()
@@ -359,11 +447,6 @@ def main():
             shutil.rmtree(os.path.join(work, "new"), ignore_errors=True)
             if fix:
                 shutil.rmtree(fix.root, ignore_errors=True)
-            for name, *_ in CONTROLS:
-                try:
-                    os.unlink(os.path.join(work, "copy-" + name))
-                except OSError:
-                    pass
 
 
 if __name__ == "__main__":

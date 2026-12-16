@@ -1,13 +1,12 @@
 #!/usr/bin/env bash
 #
 # payload-gate-replay.sh: replay recorded refusals of the payload write gate through two versions
-# of it, with planted controls, and list every row whose verdict differs (claude-config#5148). Not
-# installed: run it from a checkout.
+# of it, with planted controls, and list every row whose verdict differs. Not installed: run it
+# from a checkout.
 #
-# Each form of text the gate wrongly took for a write was found by rebuilding a replay by hand
-# from session transcripts (#2722, #2789, #3152, #4119, #5081, #5149). The gate now logs each
-# refusal it makes on this Mac (payload-write-gate.sh, lib/payload-write-refusal-log.py), and
-# this reads that log back, or a list counted from transcripts, through any two versions.
+# It reads back the log of refusals the gate keeps on this Mac (payload-write-gate.sh,
+# lib/payload-write-refusal-log.py), or a list counted from session transcripts, and runs each
+# through any two versions of the gate.
 #
 #   bash tools/payload-gate-replay.sh --old origin/main --new payload/hooks --results <file>
 #
