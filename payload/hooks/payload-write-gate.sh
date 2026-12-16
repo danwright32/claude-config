@@ -1809,12 +1809,13 @@ def script_strings_as_text(cmd):
 #         the file, and a pattern or a split quote names the file too. No word of a reader
 #         holds both a dollar sign and a square bracket: zsh works a subscript on a value out
 #         as arithmetic, where a substitution kept in another value runs.
-#      c. Every command written before the copy is one value written out given to a name of
-#         one letter, with no dollar sign and no backquote in it (sets_nothing_up). Any other
-#         command may give cat, a reader or bash another meaning, and the spellings of that
-#         are more than a list holds. A program that writes the file first is such a command
-#         too: what it starts or writes by its own options is not read. The list is still
-#         asked of the whole command (NOT_READ_BACK, DEFINES).
+#      c. No command is written before the copy. One may give cat, a reader or bash another
+#         meaning, and the spellings of that are more than a list holds. A program that
+#         writes the file first is such a command too: what it starts or writes by its own
+#         options is not read. A value given to a name is one as well: the copy and its
+#         readers are written out, so it has no use there, and zsh works a value out again
+#         where arithmetic meets its name. The list is still asked of the whole command
+#         (NOT_READ_BACK, DEFINES).
 #      d. Any other word of the command that holds the name of the file keeps the body read,
 #         as it was: a value, the body of another heredoc.
 #    bash -n reads a file and runs none of it, and the shared reader takes any file bash is
@@ -1935,23 +1936,15 @@ def all_written_out(text, home=False):
     words = raw_words(text)
     return bool(words) and all(op == "<<" or written_out(w, home) for w, op in words)
 
-def sets_nothing_up(cmd, p, moves):
-    """Whether the command p is, with moves, a cd to one folder written out or, without, one
-    value written out given to a name of one letter, and is joined to what follows by && or ;
-    or a line break. Such a command gives no later word another meaning: no name the shell or
-    a program it starts reads is one letter long. The value holds no dollar sign and no
-    backquote, in quotes or out: zsh works a value out again where arithmetic meets its name."""
+def sets_nothing_up(cmd, p):
+    """Whether the command p is a cd to one folder written out, joined to what follows by && or
+    ; or a line break. Such a command gives no later word another meaning."""
     if p["scope"] != (0,) or p["inner"] or p["openers"] or p["how"] not in ("&&", ";", "\n"):
         return False
     text = cmd[p["start"]:p["end"]]
     words = plain_words(text)
-    if not words:
-        return False
-    first = text[words[0][0]:words[0][1]]
-    if moves:
-        return len(words) == 2 and first == "cd" and not words[1][2].startswith("-") \
-            and written_out(text[words[1][0]:words[1][1]])
-    return len(words) == 1 and re.match(r"[A-Za-z]=", first) is not None and "$" not in text and "`" not in text
+    return bool(words) and len(words) == 2 and text[words[0][0]:words[0][1]] == "cd" \
+        and not words[1][2].startswith("-") and written_out(text[words[1][0]:words[1][1]])
 
 def file_script_strings_as_text(cmd):
     """cmd with the inside of each longer string of a Python file blanked, line breaks kept, where
@@ -2137,20 +2130,19 @@ def read_back(cmd):
             # After the copy, every command only reads: the shell keeps the last word of a
             # reader, which is the file, and a pattern names the file without holding its name,
             # so a command that is no reader may run the file whatever its words are. Before the
-            # copy, every command sets nothing up: any other may give cat, a reader or bash
-            # another meaning, in a spelling no list of them would hold, or start a program
-            # whose doings are not read.
+            # copy stands no command at all: one may give cat, a reader or bash another
+            # meaning, in a spelling no list of them would hold, or start a program whose
+            # doings are not read.
             plain = True
             for k, p in enumerate(parts):
                 text = cmd[p["start"]:p["end"]]
                 if k == at or not text.strip():
                     continue
-                kind = only_reads(cmd, parts, k, spelled, names) if k > at \
-                    else ("sets" if sets_nothing_up(cmd, p, False) else None)
+                kind = only_reads(cmd, parts, k, spelled, names) if k > at else None
                 if kind is None:
                     plain = False
                     break
-                if kind == "sets" or not any(n in text for n in names):
+                if not any(n in text for n in names):
                     continue
                 left[p["start"]:p["end"]] = " " * (p["end"] - p["start"])
                 if kind == "parses":
@@ -2328,7 +2320,7 @@ def sed_expressions_as_text(cmd):
                 continue
             # Before it, only a cd and another sed -i of this kind: any other command may give
             # sed another meaning, in a spelling no list of them would hold.
-            if not all(q["start"] >= p["start"] or q in of_this_kind or sets_nothing_up(cmd, q, True) for q in parts):
+            if not all(q["start"] >= p["start"] or q in of_this_kind or sets_nothing_up(cmd, q) for q in parts):
                 continue
             # Nor a sed that anything is piped into: only one that stands alone in its pipeline.
             before = cmd[:p["start"]].rstrip()
@@ -2347,7 +2339,7 @@ def sed_expressions_as_text(cmd):
         order = sorted(parts, key=lambda p: p["start"])
         first = min(p["start"] for p in of_this_kind)
         for k, q in enumerate(order):
-            if q in of_this_kind or not cmd[q["start"]:q["end"]].strip() or sets_nothing_up(cmd, q, True):
+            if q in of_this_kind or not cmd[q["start"]:q["end"]].strip() or sets_nothing_up(cmd, q):
                 continue
             if q["start"] < first or only_reads(cmd, order, k, [], [], True) != "reads":
                 return cmd

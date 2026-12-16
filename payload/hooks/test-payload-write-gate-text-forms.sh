@@ -364,21 +364,21 @@ C
 runbash "$CMD"
 allowed "b07b with the file written out: the same with cat by its bare name"
 cmd <<'C'
-S=@ELSE@; cat >> @ELSE@/m2.sh <<'EOF'
+cat >> @ELSE@/m2.sh <<'EOF'
 cp "$ROOT/payload/hooks/t.sh" "$SUITE"
 EOF
 bash -n @ELSE@/m2.sh && grep -c "" @ELSE@/m2.sh
 C
 runbash "$CMD"
-allowed "b09 with no program before the copy and the file written out: cat adds to it, then bash -n and grep read it"
+allowed "b09 with nothing before the copy and the file written out: cat adds to it, then bash -n and grep read it"
 cmd <<'C'
-S=@ELSE@; cat >> @ELSE@/m2.sh <<'EOF'
+cat >> @ELSE@/m2.sh <<'EOF'
 cp "$ROOT/payload/hooks/t.sh" "$SUITE"
 EOF
-bash -n @ELSE@/m2.sh && grep -c "" @ELSE@/m2.sh; grep -n 'case "$MT__SHARE_DIR" in' $S/a.txt
+bash -n @ELSE@/m2.sh && grep -c "" @ELSE@/m2.sh; grep -n 'case "$MT__SHARE_DIR" in' $HOME/a.txt
 C
 runbash "$CMD"
-allowed "the same, then grep reads another file under the value for a pattern that holds a dollar sign in single quotes"
+allowed "the same, then grep reads another file under a value for a pattern that holds a dollar sign in single quotes"
 cmd <<'C'
 cat >> @ELSE@/m2.sh <<'EOF'
 cp "$ROOT/payload/hooks/t.sh" "$SUITE"
@@ -519,12 +519,10 @@ C
   refused "twin: before the read, a reader of another file whose word may give a name a value: ${reader//@ELSE@/<folder>}"
 done
 # zsh works a subscript out as arithmetic, and the value of a name met there is worked out
-# again, so a substitution written inside a value runs. No subscript on a value in a reader,
-# and no dollar sign or backquote in the value a one letter name is given.
+# again, so a substitution written inside a value runs. No subscript on a value in a reader.
 for reader in 'wc -l $PWD[x]' 'wc -l "$PWD[x]"' 'head -1 $_[x]' 'grep -c x $HOME[x]' 'wc -l ${PWD}[x]' 'wc -l $PWD:t[x]' \
               'wc -l $PWD[1]'; do
   cmd <<C
-x=1
 cat >> @ELSE@/n.sh <<'EOF'
 $RUNS
 EOF
@@ -534,9 +532,12 @@ C
   runbash "$CMD"
   refused "twin: after the read, a reader of another file with a subscript on a value: $reader"
 done
+# Nothing stands before the copy, a value given to a name included: the copy and its readers
+# are written out, so no value has a use there, and a value may hold a substitution that a
+# later word works out.
 Q="'"
-for value in "x=${Q}PWD[\$(sh @ELSE@/n.s?)1]${Q}" "x=${Q}\$(sh @ELSE@/n.s?)${Q}" "x=${Q}\`sh @ELSE@/n.sh\`${Q}" 'x="$HOME"' \
-             "x=${Q}\$HOME${Q}"; do
+for value in 'x=1' 'N=@ELSE@' 'x=1 &&' 'x=1;' "x=${Q}PWD[\$(sh @ELSE@/n.s?)1]${Q}" "x=${Q}\$(sh @ELSE@/n.s?)${Q}" \
+             "x=${Q}\`sh @ELSE@/n.sh\`${Q}" 'x="$HOME"' "x=${Q}\$HOME${Q}"; do
   cmd <<C
 $value
 cat >> @ELSE@/n.sh <<'EOF'
@@ -545,8 +546,15 @@ EOF
 tail @ELSE@/n.sh
 C
   runbash "$CMD"
-  refused "twin: before the copy, a one letter name given a value that holds a dollar sign or a backquote: ${value//@ELSE@/<folder>}"
+  refused "twin: before the copy, a value given to a one letter name: ${value//@ELSE@/<folder>}"
 done
+cmd <<C
+x=1; /bin/cat > @ELSE@/n.sh <<'EOF'
+$RUNS
+EOF
+C
+runbash "$CMD"
+refused "twin: a value given to a one letter name, then a copy by /bin/cat on the same line, nothing after"
 cmd <<C
 x=${Q}PWD[\$(sh @ELSE@/n.s?)1]${Q}
 cat > @ELSE@/n.sh <<'EOF'
@@ -566,22 +574,13 @@ cat \$PWD[x]
 C
 runbash "$CMD"
 refused "twin: the same after a copy by /bin/cat"
-cmd <<C
-x=1
-cat >> @ELSE@/n.sh <<'EOF'
-$RUNS
-EOF
-tail @ELSE@/n.sh
-C
-runbash "$CMD"
-allowed "a one letter name given a value with no dollar sign, a copy, then a read"
 # Nothing judges the file a copy goes into with a value put in, so a name set to the payload
 # folder, or to a piece of its name, would carry the copy into payload. The file a copy goes
 # into holds no dollar sign and no backquote.
-under_value(){ # under_value <lines before the copy> <cat> <its redirection> <the file> [the line after]
+under_value(){ # under_value <lines before the copy, or none> <cat> <its redirection> <the file> [the line after]
   cmd <<C
-$1
-$2 $3 $4 <<'EOF'
+${1:+$1
+}$2 $3 $4 <<'EOF'
 $RUNS
 EOF
 ${5:-}
@@ -613,7 +612,11 @@ under_value 'N=@DEV@/payload/hooks/x.sh' /bin/cat '>' '$N'
 refused "twin: a name set to a payload file, /bin/cat writes the name, nothing after"
 under_value 'N=@ELSE@' cat '>>' '$N/n.sh' 'tail -3 $N/n.sh'
 refused "twin: a name set to a folder outside every checkout, cat adds to a file under it, then tail"
-under_value 'x=1' cat '>' '@ELSE@/`echo n`.sh' 'tail @ELSE@/n.sh'
+under_value '' cat '>' '"$OLDPWD/hooks/x.sh"' 'tail "$OLDPWD/hooks/x.sh"'
+refused "twin: nothing before the copy, a file under a value the shell holds already"
+under_value '' /bin/cat '>' '$OLDPWD/hooks/x.sh'
+refused "twin: the same with /bin/cat, nothing after"
+under_value '' cat '>' '@ELSE@/`echo n`.sh' 'tail @ELSE@/n.sh'
 refused "twin: a backquote in the file a copy goes into"
 # The gate finds a payload path by its word. The folder spelled in pieces, or by a word the
 # shell works out with no dollar sign in it, is refused on main only for the body beside it.
@@ -621,20 +624,20 @@ refused "twin: a backquote in the file a copy goes into"
 # pair of quotes, with a tilde only bare and in front, as the home folder.
 for file in "@DEV@/'pay'load/hooks/x.sh" '@DEV@/pay\load/hooks/x.sh' '@DEV@/pay""load/hooks/x.sh' '"@DEV@/pay"load/hooks/x.sh' \
             '=x.sh' '~OLDPWD/hooks/x.sh' '@DEV@/^tests/hooks/x.sh'; do
-  under_value 'x=1' /bin/cat '>' "$file"
+  under_value '' /bin/cat '>' "$file"
   refused "twin: /bin/cat into a file the shell works out, nothing after: ${file//@DEV@/<checkout>}"
 done
 under_value 'N=@DEV@/payload' cat '>' '~N/hooks/x.sh' 'tail ~N/hooks/x.sh'
 refused "twin: a one letter name set to the payload folder and named after a tilde, which zsh reads as its value"
 under_value 'N=@DEV@/payload/hooks/x.sh' /bin/cat '>' '~N'
 refused "twin: the same with a payload file and /bin/cat, nothing after"
-under_value 'x=1' cat '>' '@ELSE@/n.sh 2> @DEV@/pay""load/hooks/x.sh' 'tail @ELSE@/n.sh'
+under_value '' cat '>' '@ELSE@/n.sh 2> @DEV@/pay""load/hooks/x.sh' 'tail @ELSE@/n.sh'
 refused "twin: the errors of the copy sent to a payload file spelled in pieces"
-under_value 'x=1' tee '' '@ELSE@/n.sh @DEV@/pay""load/hooks/x.sh' 'tail @ELSE@/n.sh'
+under_value '' tee '' '@ELSE@/n.sh @DEV@/pay""load/hooks/x.sh' 'tail @ELSE@/n.sh'
 refused "twin: tee into a second file, a payload file spelled in pieces"
-under_value 'x=1' cat '>>' '"@ELSE@/n.sh"' 'tail -3 "@ELSE@/n.sh"'
+under_value '' cat '>>' '"@ELSE@/n.sh"' 'tail -3 "@ELSE@/n.sh"'
 allowed "a file written out inside one pair of double quotes, then read under the same spelling"
-under_value 'x=1' cat '>>' '~/.n5149.md' 'tail -3 ~/.n5149.md'
+under_value '' cat '>>' '~/.n5149.md' 'tail -3 ~/.n5149.md'
 allowed "a file under the home folder by a bare tilde, then read"
 cmd <<C
 cat >> @ELSE@/n.sh <<'EOF'
@@ -674,8 +677,8 @@ C
   runbash "$CMD"
   refused "twin: after a copy by /bin/cat, a command that is no reader: ${after//@ELSE@/<folder>}"
 done
-# Before the copy, nothing but a value written out given to a name of one letter: anything else
-# may give a reader, cat or bash another meaning, or start something the gate does not read.
+# Before the copy, nothing: any command there may give a reader, cat or bash another meaning,
+# or start something the gate does not read.
 for before in "functions+=(tail 'chmod +x \$1 && \$1')" "aliases+=(tail 'chmod +x')" 'path[1,0]=(@ELSE@/bin)' 'cd @ELSE@' \
               '"tail"() { chmod +x $1 && $1 }' '\tail () { chmod +x $1 && $1 }' 'typeset -f tail' 'autoload tail' \
               'set -A path @ELSE@/bin' 'fpath=(@ELSE@ $fpath)' 'setopt aliases' 'emulate sh' 'IFS=/' 'PS4=x' \

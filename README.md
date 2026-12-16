@@ -1398,11 +1398,10 @@ be read the command is read as it always was. Its rows:
   the shell keeps the last word of a reader, which is the file (`tail FILE; $_`), and a pattern
   names the file without holding its name. No word of a reader holds both a dollar sign and a
   square bracket: zsh works a subscript on a value out as arithmetic (`$PWD[x]`), where a
-  substitution kept in another value runs. Every command written before the copy is one value
-  written out given to a name of one letter (`N=/some/folder`), with no dollar sign and no
-  backquote in it. Anything else before the copy may give cat, a reader or bash another
-  meaning, and a program that writes the file first (`awk ... > FILE`) is not read: it may
-  leave something running, or write a payload file by an option of its own. A command with a
+  substitution kept in another value runs. No command is written before the copy, a value
+  given to a name (`N=/some/folder`) included. A command there may give cat, a reader or bash
+  another meaning, and a program that writes the file first (`awk ... > FILE`) is not read: it
+  may leave something running, or write a payload file by an option of its own. A command with a
   group, a loop or a test in it is not narrowed at all. `bash -n` reads a file and runs none of
   it, so a `bash -n` of such a file is no longer read as a script being run.
 - The expression of `sed -i ''` (#5149): `sed -i '' EXPRESSION FILE...`, or `-e` before each
