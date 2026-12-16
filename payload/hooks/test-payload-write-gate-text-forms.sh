@@ -470,6 +470,18 @@ C
   runbash "$CMD"
   refused "twin: the file run through the last word of its reader, on the reader's line: ${after//@ELSE@/<folder>}"
 done
+# A reader of some other file may hold a plain value and no word that gives a name a value.
+for reader in 'cat ${path::=@ELSE@/bin}' 'grep -c x ${PATH::=@ELSE@/bin}/a.txt' 'wc -l @ELSE@/a.txt${x:=1}' 'head -1 ${(e)x}'; do
+  cmd <<C
+cat >> @ELSE@/n.sh <<'EOF'
+$RUNS
+EOF
+$reader
+tail @ELSE@/n.sh
+C
+  runbash "$CMD"
+  refused "twin: before the read, a reader of another file whose word may give a name a value: ${reader//@ELSE@/<folder>}"
+done
 cmd <<C
 tee @ELSE@/n.sh <<'EOF'
 $RUNS
