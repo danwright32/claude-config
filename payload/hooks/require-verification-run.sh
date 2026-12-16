@@ -34,9 +34,9 @@
 # MODE. areas.json's `mode` decides. `block` refuses with every problem named. `warn` allows every
 # merge, hands the full verdict to the session through additionalContext, and appends it to a tally
 # keyed by pull request (verification.py, outside ~/.claude); verification-tally-notice.sh asks Dan
-# whether to switch to block once the pass rate in that tally moves (claude-config#5226). Where the mode cannot be read (the
-# pull request or areas.json unreadable, areas.json malformed), the gate refuses: cannot tell is
-# never "not gated" (L490).
+# whether to switch to block once the pass rate in that tally moves, or holds high for a week
+# (claude-config#5226). Where the mode cannot be read (the pull request or areas.json unreadable,
+# areas.json malformed), the gate refuses: cannot tell is never "not gated" (L490).
 #
 # EGRESS: run_session.py's egress monitor (skills/verification-guides/scripts/egress.py, #1571) gives
 # each receipt a verdict. Only `clean` passes; `not-clean` names the hosts reached outside the
