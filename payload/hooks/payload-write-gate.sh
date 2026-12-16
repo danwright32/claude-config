@@ -3974,7 +3974,7 @@ try:
         every = own
         if any(w and _sw.script_file(why) for _, _, w, why, _ in own):
             every = _sw.every_command(cmd, cwd_abs, read_by_reader)
-            FILES_OPENED.extend(p for p, _ in read_by_reader)
+            FILES_OPENED.extend(x[0] for x in read_by_reader if isinstance(x, tuple) and x)
     left = {}
     for d, text, _, _, depth in own:
         left[(d, text, depth)] = left.get((d, text, depth), 0) + 1
