@@ -80,6 +80,10 @@ if [ -n "${HOOK_TESTS_DEAL:-}" ]; then
   exit 0
 fi
 t0=$SECONDS
+# The real runner ends every child it still has on every way out, a finish included, with
+# lib/kill-tree.sh. Where RUNNER_KILL_TREE names that file this one does the same, and writes
+# down in the file RUNNER_KILL_REPORT names what that ended and, beside it, that it ran.
+[ -z "${RUNNER_KILL_TREE:-}" ] || trap 'bash "$RUNNER_KILL_TREE" "$$" "$RUNNER_KILL_REPORT"; echo ran >> "$RUNNER_KILL_REPORT.ran"' EXIT
 [ -z "${RUNNER_ROOT_LOG:-}" ] || printf '%s\n' "$root" >> "$RUNNER_ROOT_LOG"
 [ -z "${RUNNER_PID_LOG:-}" ] || printf '%s\n' "$$" >> "$RUNNER_PID_LOG"
 total="$(awk -F'\t' -v p="$HOOK_TESTS_PART" '$1 == p' "$HOOK_TESTS_DEALT" | grep -c . || true)"
@@ -1107,11 +1111,16 @@ left_gone(){
   if [ -n "$left_pid" ]; then ok; else bad "$2 never wrote the number of the process it left, so the row on it measured nothing"; return; fi
   if hang_wait '! kill -0 "$left_pid" 2>/dev/null'; then ok; else bad "the process $2 left running in its group was still running after it ended"; kill -KILL "$left_pid" 2>/dev/null; fi
 }
-: > "$DIRECT_LOG.left"; : > "$DIRECT_LOG.suite-left"; : > "$KILL_LOG"
-OUT="$(PR_OPENING_CHECK_KILL="$W/bin/kill-log" bash "$CHECK" --dir "$REPO" 2>&1)"; RC=$?
+# The runner ends its own children on its way out as the real one does, with the real
+# lib/kill-tree.sh: a watcher that was the runner's child would be ended there, before the runner
+# had ended, and what the suite left would live on.
+: > "$DIRECT_LOG.left"; : > "$DIRECT_LOG.suite-left"; : > "$KILL_LOG"; rm -f "$W/kill-tree.report" "$W/kill-tree.report.ran"
+OUT="$(RUNNER_KILL_TREE="$DIR/lib/kill-tree.sh" RUNNER_KILL_REPORT="$W/kill-tree.report" PR_OPENING_CHECK_KILL="$W/bin/kill-log" bash "$CHECK" --dir "$REPO" 2>&1)"; RC=$?
 check_eq "a run whose workflow script and suite each left a process running still passes" "0" "$RC"
 left_gone "$DIRECT_LOG.left" "the workflow's script that exited 0"
-left_gone "$DIRECT_LOG.suite-left" "a suite of the runner"
+if [ -s "$W/kill-tree.report.ran" ]; then ok; else bad "the runner's stand in never ran lib/kill-tree.sh on its way out, so the row below did not measure a runner that ends its own children"; fi
+check_eq "the runner's own cleanup of its children on its way out finds no watcher among them to end" "" "$(tr '\n' ' ' < "$W/kill-tree.report" 2>/dev/null)"
+left_gone "$DIRECT_LOG.suite-left" "a suite of a runner that ends its own children on its way out"
 check_eq "and the run itself signaled nothing: every job it started had ended and been collected" "" "$(tr '\n' ';' < "$KILL_LOG")"
 : > "$REPO/leaves-deaf"; G add leaves-deaf; G commit -q -m "what the script leaves does not end when asked"
 : > "$DIRECT_LOG.left"; : > "$KILL_LOG"
@@ -1120,20 +1129,31 @@ check_eq "a run whose workflow script left a process that does not end when aske
 left_gone "$DIRECT_LOG.left" "the workflow's script, one that does not end when asked,"
 check_eq "and again the run itself signaled nothing" "" "$(tr '\n' ';' < "$KILL_LOG")"
 G rm -q leaves-deaf; printf '3\n' > "$REPO/leaves-exit"; G add leaves-exit; G commit -q -m "the script fails and leaves a process"
-# The runner is held until what the script left has gone, so the script's output is read only
-# after its watcher has written to it.
-: > "$DIRECT_LOG.left"; : > "$DIRECT_LOG.pids"; : > "$KILL_LOG"; : > "$W/hold5"
-RUNNER_HOLD="$W/hold5" PR_OPENING_CHECK_KILL="$W/bin/kill-log" bash "$CHECK" --dir "$REPO" > "$W/leaves-failed.out" 2>&1 &
-leaves_failed_pid=$!
-hang_wait '[ -s "$DIRECT_LOG.left" ]' || bad "the workflow's script that fails never ran: $(tail -n 3 "$W/leaves-failed.out" | sed '2,$s/^/  /')"
-left_gone "$DIRECT_LOG.left" "the workflow's script that failed"
-rm -f "$W/hold5"
-wait "$leaves_failed_pid" 2>/dev/null; RC=$?; OUT="$(cat "$W/leaves-failed.out")"
+# leaves_failed <what>: a run of a head whose workflow script fails and leaves a process. The
+# runner is held until the script's group holds nothing, its watcher included, so the script's
+# output is read only after the watcher has written its last line to it. Sets OUT, RC and
+# leaves_failed_script, the script's number.
+leaves_failed(){
+  : > "$DIRECT_LOG.left"; : > "$DIRECT_LOG.pids"; : > "$KILL_LOG"; : > "$W/hold5"
+  RUNNER_HOLD="$W/hold5" PR_OPENING_CHECK_KILL="$W/bin/kill-log" bash "$CHECK" --dir "$REPO" > "$W/leaves-failed.out" 2>&1 &
+  leaves_failed_pid=$!
+  hang_wait '[ -s "$DIRECT_LOG.left" ]' || bad "$1 never ran: $(tail -n 3 "$W/leaves-failed.out" | sed '2,$s/^/  /')"
+  left_gone "$DIRECT_LOG.left" "$1"
+  leaves_failed_script="$(sed -n 1p "$DIRECT_LOG.pids")"
+  hang_wait '[ -z "$(pgrep -g "${leaves_failed_script:-0}" 2>/dev/null)" ]' || bad "the group of $1 still held a process after what it left had gone, so its watcher had not ended"
+  rm -f "$W/hold5"
+  wait "$leaves_failed_pid" 2>/dev/null; RC=$?; OUT="$(cat "$W/leaves-failed.out")"
+}
+leaves_failed "the workflow's script that failed"
 check_eq "a workflow script that failed and left a process running fails the run" "1" "$RC"
-check "by the exit the script itself gave, with what its watcher said of the process it left" "FAILED: tools/ci-direct.sh: exit 3: pr-opening-check: the job that ran as process $(sed -n 1p "$DIRECT_LOG.pids") ended and left 1 other process of its group running. It is stopped now." "$OUT"
+check "by the exit the script itself gave, with what its watcher found and what came of asking it to end" "FAILED: tools/ci-direct.sh: exit 3: pr-opening-check: the job that ran as process $leaves_failed_script ended and left 1 other process of its group running. pr-opening-check: that group was asked to end, and nothing else of it is running now." "$OUT"
+: > "$REPO/leaves-deaf"; G add leaves-deaf; G commit -q -m "the script fails and what it leaves does not end when asked"
+leaves_failed "the workflow's script that failed, leaving a process that does not end when asked,"
+check_eq "it fails the run as well" "1" "$RC"
+check "and its watcher says the group was killed, and why" "FAILED: tools/ci-direct.sh: exit 3: pr-opening-check: the job that ran as process $leaves_failed_script ended and left 1 other process of its group running. pr-opening-check: that group was asked to end, and something of it was still running after that, so it is being killed." "$OUT"
 # The script has ended and the runner is held, so the run is still going when what the script left
 # is looked for: it is stopped when its job ends, not when the run does.
-G rm -q leaves-exit; G commit -q -m "the script passes again"
+G rm -q leaves-exit leaves-deaf; G commit -q -m "the script passes again"
 mkdir -p "$W/t-leaves"
 : > "$W/hold4"; : > "$W/leaves-runner.pids"; : > "$DIRECT_LOG.left"; : > "$DIRECT_LOG.pids"; : > "$KILL_LOG"
 RUNNER_HOLD="$W/hold4" RUNNER_PID_LOG="$W/leaves-runner.pids" KILL_SEND_ONLY="$W/leaves-runner.pids" PR_OPENING_CHECK_KILL="$W/bin/kill-log" TMPDIR="$W/t-leaves" \

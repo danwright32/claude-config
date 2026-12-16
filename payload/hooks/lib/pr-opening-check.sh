@@ -116,9 +116,13 @@
 # before the run stopped is signaled by nothing from this shell. What it left running in its
 # group is stopped by the watcher every job is started with, a process in the job's own group
 # that waits for the job to end, asks whatever else the group holds to end, and kills the group,
-# itself included, if something is still there five seconds later. So a workflow script or a
-# runner that exits and leaves a process behind has it stopped then, whatever the script's exit
-# was, and that exit is still the one the run reads. A process that left the group (a session or
+# itself included, if something is still there five seconds later. It is not the job's child,
+# so the runner's own cleanup of its children on its way out (lib/kill-tree.sh) does not end it.
+# So a workflow script or a runner that exits and leaves a process behind has it stopped then,
+# whatever the script's exit was, and that exit is still the one the run reads. Where ps cannot
+# be read the watcher cannot tell whether anything was left, and it stops its group all the
+# same: that group holds only what the job started. Each thing it finds and does it says in the
+# job's output. A process that left the group (a session or
 # a group of its own) is out of the watcher's reach, as it is out of every stop's here, and a
 # watcher that was itself killed stops nothing: what its job leaves is then left, as before.
 #
@@ -511,13 +515,21 @@ job_running(){   # $1 = the pid of a job this shell started
 # nothing outside the group can tell that group from another by the number; the watcher is in the
 # group, and the one it signals is its own. It ignores the request to end that a stop sends the
 # group, so it is still there to end what did not, and it holds no path in its arguments, so a
-# search for a clone's processes by the clone's folder does not find it.
+# search for a clone's processes by the clone's folder does not find it. It is not the job's
+# child: the real runner ends every child it has on its way out, a finish included, and would
+# end a watcher among them before it had ended itself. So the job's end is read by a look at the
+# job's number, which is the group's own and is handed to no other process while the watcher is
+# in the group. What it finds and does it says in the job's output, each line after the fact.
 WATCH_PL='
 my ($lead, $look, $looks) = @ARGV;
 $SIG{TERM} = "IGNORE";
 chdir "/";
 open(STDIN, "<", "/dev/null"); open(STDOUT, ">", "/dev/null");
-exit 0 unless getpgrp() == $lead;
+my $job = "pr-opening-check: the job that ran as process $lead";
+if (getpgrp() != $lead) {
+  print STDERR "pr-opening-check: the watcher beside the job that ran as process $lead is not in the process group of that job, so it stops nothing: a process the job leaves running when it ends is not stopped.\n";
+  exit 0;
+}
 sub others {   # how many other processes the group holds, or -1 where ps did not say
   my $ps = open(my $fh, "-|", "ps", "-A", "-o", "pid=,pgid=") or return -1;
   my ($n, $me) = (0, 0);
@@ -532,26 +544,43 @@ sub others {   # how many other processes the group holds, or -1 where ps did no
   close $fh;
   return $me ? $n : -1;
 }
-select(undef, undef, undef, $look) while getppid() == $lead;
+# A process this user may not signal is there, so the job is too.
+select(undef, undef, undef, $look) while kill(0, $lead) || $!{EPERM};
 my $left = others();
 exit 0 if $left == 0;
-print STDERR "pr-opening-check: the job that ran as process $lead ended",
-  $left == 1 ? " and left 1 other process of its group running. It is stopped now.\n"
-  : $left > 1 ? " and left $left other processes of its group running. They are stopped now.\n"
-  : ", and ps did not say whether it left a process of its group running. Its group is stopped all the same.\n";
+print STDERR $left == 1 ? "$job ended and left 1 other process of its group running.\n"
+  : $left > 1 ? "$job ended and left $left other processes of its group running.\n"
+  : "$job ended, and ps could not be read, so whether it left a process of its group running is not known.\n";
+# Its own group, whatever ps said: that can reach only what the job started.
 kill "TERM", 0;
-for (1 .. $looks) { select(undef, undef, undef, $look); exit 0 if others() == 0 }
+for (1 .. $looks) { select(undef, undef, undef, $look); $left = others(); last if $left == 0 }
+if ($left == 0) {
+  print STDERR "pr-opening-check: that group was asked to end, and nothing else of it is running now.\n";
+  exit 0;
+}
+print STDERR $left > 0
+  ? "pr-opening-check: that group was asked to end, and something of it was still running after that, so it is being killed.\n"
+  : "pr-opening-check: that group was asked to end, and ps could not be read to see what is left of it, so it is being killed.\n";
 kill "KILL", 0;
 '
 # What every job is started through: it becomes the first process of a group of its own, starts
-# the watcher in that group, then becomes the command it was handed.
+# the watcher in that group, then becomes the command it was handed. The watcher is started by a
+# process in between that ends at once and is collected here, so the job is never its parent.
 LEAD_PL='
 setpgrp(0, 0);
 my ($watch, $look, $looks) = (shift, shift, shift);
 my $lead = $$;
-my $w = fork();
-if (defined $w && $w == 0) { $SIG{TERM} = "IGNORE"; exec $^X, "-e", $watch, $lead, $look, $looks or exit 127 }
-defined $w or print STDERR "pr-opening-check: no watcher could be started beside this job (fork: $!), so a process it leaves running when it ends is not stopped.\n";
+my $none = "pr-opening-check: no watcher could be started beside this job (%s), so a process it leaves running when it ends is not stopped.\n";
+my $between = fork();
+if (!defined $between) { printf STDERR $none, "fork: $!" }
+elsif ($between == 0) {
+  $SIG{TERM} = "IGNORE";
+  my $w = fork();
+  if (!defined $w) { printf STDERR $none, "fork: $!"; exit 0 }
+  exit 0 if $w;
+  exec $^X, "-e", $watch, $lead, $look, $looks or do { printf STDERR $none, "exec of $^X: $!"; exit 127 };
+}
+else { waitpid($between, 0) }
 exec @ARGV or exit 127;
 '
 in_own_group(){   # the command to become -> never returns

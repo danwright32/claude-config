@@ -6596,10 +6596,14 @@ after the suites, minutes later, and by then the script's number can name anothe
 signal by that number is safe. So every job is started with a watcher, a small process in the
 job's own group. It waits for the job to end, asks whatever else the group holds to end, and
 kills the group, itself included, if something is still there five seconds later (a setting, not
-measured). The group it signals is its own, so no number is trusted. The job's exit is still the
-one the run reads, and a line in the job's output says that processes were left and stopped. A
-process that moved to a session or group of its own is out of its reach, as it is out of every
-stop's here.
+measured). The group it signals is its own, so no number is trusted. It is in the job's group
+but is not the job's child: `run-all-tests.sh` ends every child it has on its way out, a normal
+finish included (`lib/kill-tree.sh`), and would end a watcher among them before a process a
+suite left could be stopped. The job's exit is still the one the run reads, and the job's output
+says how many processes were left, that the group was asked to end, and whether it then had to
+be killed. Where `ps` cannot be read the watcher cannot count what was left, and it stops its
+group all the same, saying so: that group holds only what the job started. A process that moved
+to a session or group of its own is out of its reach, as it is out of every stop's here.
 
 `review-before-pr-gate.sh` asks that record first (`verdict`), before either review, and only in a
 repository that has whole repository checks: one whose checkout holds
