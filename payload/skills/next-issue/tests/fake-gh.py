@@ -23,6 +23,9 @@ $FAKE_GH_DIR/calls. The files it reads, all optional:
   replies-<n>.json        a list of such fields, one taken by each `gh pr view <n>` in turn and the
                           last kept once the list runs out, as GitHub answers while it works out
                           mergeable; a reply {"__fail": "<text>"} makes that view fail with the text
+  areas-<owner>_<name>    present when that repository holds .claude/verification/areas.json, for
+                          `gh api repos/<owner>/<name>/contents/.claude/verification/areas.json`;
+                          without it the file is not found, and areas-<owner>_<name>.fail fails it
   slow                    seconds every call but `gh auth` waits before it answers
 """
 import json
@@ -46,6 +49,7 @@ with open(os.path.join(D, "calls"), "a") as f:
     f.write(" ".join(args) + (" TOKEN=" + os.environ["GH_TOKEN"] if os.environ.get("GH_TOKEN") else "") + "\n")
 
 ISSUE_ENDPOINT = re.compile(r"repos/(?:[\w.-]+/[\w.-]+|\{owner\}/\{repo\})/issues/(\d+)$")
+AREAS_ENDPOINT = re.compile(r"repos/([\w.-]+)/([\w.-]+)/contents/\.claude/verification/areas\.json\?ref=")
 
 
 def path(name):
@@ -182,5 +186,13 @@ elif args[:1] == ["api"] and len(args) > 1 and ISSUE_ENDPOINT.match(args[1]):
     else:
         print(json.dumps({"message": "Not Found", "status": "404"}))
         die("gh: Not Found (HTTP 404)")
+elif args[:1] == ["api"] and len(args) > 1 and AREAS_ENDPOINT.match(args[1]):
+    name = "areas-%s_%s" % AREAS_ENDPOINT.match(args[1]).groups()
+    if os.path.exists(path(name + ".fail")):
+        die("gh: Bad Gateway (HTTP 502)")
+    if not os.path.exists(path(name)):
+        print(json.dumps({"message": "Not Found", "status": "404"}))
+        die("gh: Not Found (HTTP 404)")
+    print("0" * 40)
 else:
     die("fake gh: no answer for: " + " ".join(args), 9)

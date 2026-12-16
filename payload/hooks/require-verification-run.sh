@@ -31,12 +31,18 @@
 # format through verification.py, the one reader the skill writes them with (L370, L655). This file
 # only gathers what GitHub says into a bundle folder and turns the verdict into a hook answer.
 #
-# MODE. areas.json's `mode` decides. `block` refuses with every problem named. `warn` allows every
-# merge, hands the full verdict to the session through additionalContext, and appends it to a tally
-# keyed by pull request (verification.py, outside ~/.claude); verification-tally-notice.sh asks Dan
-# whether to switch to block once the pass rate in that tally moves, or holds high for a week
-# (claude-config#5226). Where the mode cannot be read (the pull request or areas.json unreadable,
-# areas.json malformed), the gate refuses: cannot tell is never "not gated" (L490).
+# MODE. areas.json's `mode` decides. `block` refuses with every problem named. `warn` allows a merge
+# whose run was attempted, whatever the run found, and hands the full verdict to the session through
+# additionalContext; it refuses a merge that needs a run (as `merge_check.py need` judges it) and has
+# none attempted at its head, or of which that cannot be told, naming the RUN step
+# (claude-config#5284). A run is attempted for an area once the pull request's comments hold a well
+# formed record for it that speaks for the head, or this machine holds a receipt run_session.py start
+# wrote at the head naming it. Either way warn appends the verdict to a tally keyed by pull request
+# (verification.py, outside ~/.claude); verification-tally-notice.sh asks Dan whether to switch to
+# block once the pass rate in that tally moves, or holds high for a week (claude-config#5226), and
+# starts the count that adds the merges no hook saw to it. Where the mode cannot be read (the pull
+# request or areas.json unreadable, areas.json malformed), the gate refuses: cannot tell is never
+# "not gated" (L490).
 #
 # EGRESS: run_session.py's egress monitor (skills/verification-guides/scripts/egress.py, #1571) gives
 # each receipt a verdict. Only `clean` passes; `not-clean` names the hosts reached outside the

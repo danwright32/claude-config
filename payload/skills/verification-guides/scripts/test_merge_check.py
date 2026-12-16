@@ -9,6 +9,7 @@ hooks/test-require-verification-run.sh, which drives the real hook end to end.
 import difflib
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -1531,15 +1532,15 @@ class WarnMode(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def test_warn_allows_a_refused_verdict_says_so_and_tallies_it(self):
-        self.f.comments = []
+    def test_warn_allows_a_run_that_failed_says_so_and_tallies_it(self):
+        self.f.comments = [comment(record(fail=("C2",)))]
         out = self.f.judge()
-        self.assertEqual((out["decision"], out["passed"], kinds(out)), ("allow", False, ["no-record"]))
+        self.assertEqual((out["decision"], out["passed"], kinds(out)), ("allow", False, ["failing-record"]))
         self.assertIn("warn", out["text"])
         self.assertIn("would be refused", out["text"])
         tally = v.tally_read(SLUG, home=self.f.home)
         self.assertEqual(sorted(tally), [7])
-        self.assertEqual(tally[7]["kinds"], ["no-record"])
+        self.assertEqual(tally[7]["kinds"], ["failing-record"])
 
     def test_warn_tallies_a_pass_too(self):
         out = self.f.judge()
@@ -1566,6 +1567,165 @@ class WarnMode(unittest.TestCase):
         out = self.f.judge()
         self.assertIn("would have passed, against", out["text"])
         self.assertIn("moves %d points" % v.TALLY_MOVE_POINTS, out["text"])
+
+
+class WarnNeedsARun(unittest.TestCase):
+    """In warn mode a merge goes ahead on a run that failed, never on no run (claude-config#5284): a
+    pull request that needs a run, as `need` judges it, with none attempted at its head is refused,
+    whichever path reached the merge. A run counts as attempted for an area when a well formed
+    record in the pull request's comments speaks for the head, or this machine holds a receipt
+    run_session.py start wrote at the head naming the area."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.f = Fixture(self.tmp.name)
+        self.f.areas = areas_doc(mode="warn")
+        # No run was started at the head on this machine, and none is recorded.
+        shutil.rmtree(os.path.join(self.f.home, "receipts", RID))
+        self.f.render_all = False
+        self.f.comments = ["Looks good to me"]
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def refused(self, out, *says):
+        self.assertEqual((out["mode"], out["decision"], out["passed"]), ("warn", "refuse", False))
+        for needle in says + ("ALLOW_UNVERIFIED_MERGE=1",):
+            self.assertIn(needle, out["text"])
+
+    def allowed(self, out, *want):
+        self.assertEqual((out["mode"], out["decision"], out["passed"]), ("warn", "allow", False))
+        self.assertIn("would be refused in block mode", out["text"])
+        for kind in want:
+            self.assertIn(kind, kinds(out))
+
+    def test_no_record_and_no_receipt_at_the_head_refuses_naming_the_run_step_and_the_override(self):
+        out = self.f.judge()
+        self.assertEqual(kinds(out), ["no-record"])
+        self.refused(out, "no verification run was attempted", "for invoices", "RUN step",
+                     "merge_check.py need --repo %s --pr 7" % SLUG)
+        self.assertNotIn("so this merge is allowed", out["text"])
+
+    def test_the_refusal_is_tallied_as_what_it_saw(self):
+        self.f.judge()
+        entry = v.tally_read(SLUG, home=self.f.home)[7]
+        self.assertEqual((entry["passed"], entry["kinds"], entry["head_sha"]), (False, ["no-record"], HEAD))
+
+    def test_a_failing_record_at_the_head_is_an_attempt_and_merges_with_the_warning(self):
+        self.f.comments = [comment(record(fail=("C2",)))]
+        self.allowed(self.f.judge(), "failing-record")
+
+    def test_a_record_at_the_head_whose_receipt_is_not_on_this_machine_is_still_an_attempt(self):
+        self.f.comments = [comment(record())]
+        self.allowed(self.f.judge(), "receipt-missing")
+
+    def test_a_receipt_at_the_head_naming_the_area_is_an_attempt_with_no_record_posted(self):
+        self.f.receipt(RID, HEAD)
+        out = self.f.judge()
+        self.assertEqual(kinds(out), ["no-record"])
+        self.allowed(out)
+
+    def test_a_receipt_at_the_head_for_another_area_is_no_attempt_at_this_one(self):
+        self.f.receipt(RID, HEAD, areas=["clients"])
+        self.refused(self.f.judge(), "for invoices")
+
+    def test_a_receipt_at_another_commit_is_no_attempt_at_the_head(self):
+        self.f.receipt(RID_OLD, OLD)
+        self.refused(self.f.judge(), "for invoices")
+
+    def test_a_receipt_that_does_not_read_is_no_attempt(self):
+        write(os.path.join(self.f.home, "receipts", RID, "receipt.json"), "{oops")
+        self.refused(self.f.judge(), "for invoices")
+
+    def test_a_record_at_a_commit_the_area_changed_since_is_no_attempt_at_the_head(self):
+        self.f.receipt(RID_OLD, OLD)
+        self.f.comments = [comment(record(sha=OLD, rid=RID_OLD))]
+        self.f.compares = {OLD: {"status": "ahead", "files": [{"filename": "src/invoices/list.ts"}]}}
+        out = self.f.judge()
+        self.assertEqual(kinds(out), ["stale-record"])
+        self.refused(out, "for invoices")
+
+    def test_a_failing_record_at_an_older_commit_the_area_is_untouched_since_is_an_attempt(self):
+        self.f.receipt(RID_OLD, OLD)
+        self.f.comments = [comment(record(sha=OLD, rid=RID_OLD, fail=("C1",)))]
+        self.f.files = [{"filename": "src/invoices/list.ts"}, {"filename": "docs/notes.md"}]
+        self.f.view["changedFiles"] = 2
+        self.f.compares = {OLD: {"status": "ahead", "files": [{"filename": "docs/notes.md"}]}}
+        self.allowed(self.f.judge(), "failing-record")
+
+    def test_a_malformed_block_alone_is_no_attempt_since_its_commit_cannot_be_read(self):
+        self.f.comments = [comment(raw='{"schema": "verification-run/1", "area": "invoices"}')]
+        out = self.f.judge()
+        self.assertEqual(kinds(out), ["malformed-record"])
+        self.refused(out, "for invoices")
+
+    def test_a_record_at_the_head_under_a_newer_malformed_block_is_an_attempt(self):
+        self.f.comments = [comment(record()), comment(raw="{oops")]
+        self.allowed(self.f.judge(), "malformed-record")
+
+    def test_each_area_needs_its_own_attempt_and_the_refusal_names_only_those_without(self):
+        self.f.files = [{"filename": "src/invoices/list.ts"}, {"filename": "src/clients/list.ts"}]
+        self.f.view["changedFiles"] = 2
+        self.f.comments = [comment(record(fail=("C1",)))]
+        out = self.f.judge()
+        self.refused(out, "for clients")
+        self.assertNotIn("for invoices", out["text"])
+
+    def test_an_area_no_run_can_verify_is_not_held_for_a_run(self):
+        # A model check area is verified by no served run, so `need` asks for none and the merge goes
+        # ahead in warn mode with the warning, as before.
+        self.f.guides["invoices"] = MODEL_GUIDE
+        self.allowed(self.f.judge(), "model-check-area")
+
+    def test_a_file_no_area_owns_is_not_held_for_a_run(self):
+        self.f.files = [{"filename": "scripts/build.sh"}]
+        self.allowed(self.f.judge(), "unowned-file")
+
+    def test_a_pull_request_touching_only_exempt_files_merges(self):
+        self.f.files = [{"filename": "docs/readme.md"}]
+        out = self.f.judge()
+        self.assertEqual((out["decision"], out["passed"]), ("allow", True))
+
+    def test_comments_github_did_not_answer_for_refuse_since_no_attempt_can_be_shown(self):
+        write(os.path.join(self.f.dir, "comments.err"), "gh: Server Error (HTTP 502)")
+        out = self.f.judge(skip=("comments",))
+        self.assertEqual(kinds(out), ["github-unreadable"])
+        self.refused(out, "cannot be told", "HTTP 502")
+
+    def test_a_file_list_github_did_not_answer_for_refuses_since_the_areas_touched_cannot_be_told(self):
+        write(os.path.join(self.f.dir, "files.err"), "gh: Server Error (HTTP 502)")
+        out = self.f.judge(skip=("files",))
+        self.refused(out, "cannot be told", "HTTP 502")
+
+    def test_asked_before_the_merge_the_answer_is_the_same_and_nothing_is_tallied(self):
+        self.f.save()
+        out = mc.verdict(self.f.dir, home=self.f.home, record=False)
+        self.assertEqual(out["decision"], "refuse")
+        self.assertEqual(v.tally_read(SLUG, home=self.f.home), {})
+
+    def test_block_mode_refuses_the_same_pull_request_in_its_own_words(self):
+        self.f.areas = areas_doc(mode="block")
+        out = self.f.judge()
+        self.assertEqual((out["mode"], out["decision"], kinds(out)), ("block", "refuse", ["no-record"]))
+        self.assertIn("until every area it touches has a passing verification run there", out["text"])
+        self.assertNotIn("no verification run was attempted", out["text"])
+        self.assertEqual(v.tally_read(SLUG, home=self.f.home), {})
+
+
+class NeedAndTheGateAgree(unittest.TestCase):
+    """The gate holds a warn mode merge for the areas `need` asks a run for that no run was attempted
+    at: both read one sorting of the verdict's problems."""
+
+    def test_the_areas_a_run_can_mend_are_sorted_from_those_it_cannot(self):
+        problems = [{"kind": "no-record", "area": "invoices", "message": ""},
+                    {"kind": "model-check-area", "area": "clients", "message": ""},
+                    {"kind": "base-guide-missing", "area": "billing", "message": ""},
+                    {"kind": "no-record", "area": "billing", "message": ""},
+                    {"kind": "unowned-file", "area": None, "message": ""}]
+        s = mc.sort_areas(problems, ["invoices", "clients", "billing", "reports"])
+        self.assertEqual((s["run"], s["model_check"], s["passing"]), (["invoices"], ["clients"], ["reports"]))
+        self.assertEqual([name for name, _kinds in s["not_by_a_run"]], ["billing"])
+        self.assertEqual(s["faults"]["billing"], ["base-guide-missing", "no-record"])
 
 
 T0 = 1793491200  # 2026-11-01T00:00:00Z
@@ -1779,6 +1939,370 @@ class Tally(unittest.TestCase):
         r = subprocess.run([sys.executable, os.path.join(HERE, "verification.py"), "tally", "due"],
                            capture_output=True, text=True, env=env)
         self.assertEqual(json.loads(r.stdout), [])
+
+
+class UnseenMerges(unittest.TestCase):
+    """The tally is written by the gate alone, so a pull request merged on the GitHub website or by a
+    tool no hook sees was never in it, and the pass rate that unlocks block mode could read high
+    while merges skipped the check (claude-config#5284). The count reads the repository's merged
+    pull requests since the tally began and adds each one the gate did not judge at the head that
+    merged, as not passed with the kind unseen-merge. GitHub is a function here: nothing is asked."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.home = self.tmp.name
+        self.now = T0 + 10 * DAY
+        self.closed = []     # GitHub's closed pull requests of the repository
+        self.areas_at = {BASE: areas_doc(mode="warn")}   # areas.json by commit; a commit not here holds none
+        self.broken = {}     # a piece of a call's words: the error that call fails with
+        self.listing_text = None   # an answer to the listing written as it is
+        self.default = "main"
+        self.calls = []
+        self.tallied(1, T0)  # the tally begins here
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def tallied(self, pr, at, head=HEAD, passed=True, kinds_=()):
+        path = v.tally_file(SLUG, home=self.home)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "a") as f:
+            f.write(json.dumps({"schema": v.TALLY_SCHEMA, "repo": SLUG, "pr": pr, "head_sha": head, "at": iso(at),
+                                "passed": passed, "kinds": list(kinds_)}) + "\n")
+
+    def merged(self, pr, at, head=HEAD, base="main", base_sha=BASE, updated=None, merged=True):
+        self.closed.append({"number": pr, "merged_at": iso(at) if merged else None,
+                            "updated_at": iso(at if updated is None else updated),
+                            "head": {"sha": head}, "base": {"ref": base, "sha": base_sha}})
+
+    def gh(self, args):
+        self.calls.append(list(args))
+        said = " ".join(args)
+        for piece, err in self.broken.items():
+            if piece in said:
+                return 1, "", err
+        url = next((a for a in args if a.startswith("repos/")), "")
+        if url == "repos/%s" % SLUG:
+            return 0, json.dumps({"full_name": SLUG, "default_branch": self.default}), ""
+        if url.startswith("repos/%s/pulls?" % SLUG):
+            if self.listing_text is not None:
+                return 0, self.listing_text, ""
+            q = dict(p.split("=", 1) for p in url.split("?", 1)[1].split("&"))
+            if (q["state"], q["sort"], q["direction"], q["per_page"]) != ("closed", "updated", "desc", "100"):
+                return 1, "", "gh: unexpected listing %r" % url
+            rows = sorted((p for p in self.closed if p["base"]["ref"] == q["base"]),
+                          key=lambda p: p["updated_at"], reverse=True)
+            page = int(q["page"])
+            return 0, json.dumps(rows[(page - 1) * 100:page * 100]), ""
+        prefix = "repos/%s/contents/%s?ref=" % (SLUG, v.AREAS_PATH)
+        if url.startswith(prefix):
+            doc = self.areas_at.get(url[len(prefix):])
+            if doc is None:
+                return 1, "", "gh: Not Found (HTTP 404)"
+            return 0, doc if isinstance(doc, str) else json.dumps(doc), ""
+        return 1, "", "gh: unexpected call %r" % (args,)
+
+    def count(self, now=None):
+        return mc.unseen(SLUG, gh=self.gh, home=self.home, now=self.now if now is None else now)
+
+    def lines(self):
+        with open(v.tally_file(SLUG, home=self.home)) as f:
+            return [json.loads(line) for line in f if line.strip()]
+
+    def test_a_merge_no_hook_saw_is_added_once_and_one_the_gate_saw_is_left_as_it_was(self):
+        self.tallied(7, T0 + DAY, passed=True)
+        self.merged(7, T0 + DAY + 60)
+        self.merged(8, T0 + 2 * DAY, head=OLD)
+        out = self.count()
+        self.assertEqual((out["ok"], out["added"]), (True, [8]))
+        prs = v.tally_read(SLUG, home=self.home)
+        self.assertEqual(sorted(prs), [1, 7, 8])
+        self.assertEqual((prs[8]["passed"], prs[8]["kinds"], prs[8]["head_sha"], prs[8]["merged_at"]),
+                         (False, ["unseen-merge"], OLD, iso(T0 + 2 * DAY)))
+        self.assertEqual((prs[7]["passed"], prs[7]["kinds"]), (True, []))
+        self.assertEqual([e["pr"] for e in self.lines()], [1, 7, 8])
+
+    def test_a_line_the_gate_writes_while_github_is_read_is_seen_so_its_merge_is_not_counted_too(self):
+        self.merged(9, T0 + DAY)
+        answer = self.gh
+
+        def gate_writes_meanwhile(args):
+            out = answer(args)
+            if any("/pulls?" in a for a in args):
+                self.tallied(9, T0 + DAY - 30, passed=True)
+            return out
+
+        out = mc.unseen(SLUG, gh=gate_writes_meanwhile, home=self.home, now=self.now)
+        self.assertEqual((out["ok"], out["added"]), (True, []))
+        self.assertEqual([(e["pr"], e["passed"]) for e in self.lines()], [(1, True), (9, True)])
+
+    def test_counting_again_adds_nothing(self):
+        self.merged(8, T0 + 2 * DAY)
+        self.count()
+        out = self.count(self.now + DAY)
+        self.assertEqual((out["ok"], out["added"]), (True, []))
+        self.assertEqual([e["pr"] for e in self.lines()], [1, 8])
+
+    def test_a_pull_request_the_gate_tallies_later_is_still_one_pull_request(self):
+        self.merged(8, T0 + 2 * DAY)
+        self.count()
+        v.tally_append(SLUG, 8, HEAD, True, [], home=self.home)
+        s = v.tally_summary(SLUG, home=self.home)
+        self.assertEqual(sorted(s["prs"]), [1, 8])
+        self.assertEqual((s["prs"][8]["passed"], s["prs"][8]["kinds"]), (True, []))
+        self.assertEqual(v.tally_progress(SLUG, home=self.home)["judged"], 2)
+        self.assertEqual(self.count(self.now + DAY)["added"], [])
+
+    def test_a_merge_at_another_head_than_the_gate_judged_was_not_seen(self):
+        # The gate judged it at one head, more was pushed, and it merged on the website.
+        self.tallied(7, T0 + DAY, head=OLD, passed=True)
+        self.merged(7, T0 + 2 * DAY, head=HEAD)
+        self.assertEqual(self.count()["added"], [7])
+        prs = v.tally_read(SLUG, home=self.home)
+        self.assertEqual((prs[7]["passed"], prs[7]["kinds"], prs[7]["head_sha"]), (False, ["unseen-merge"], HEAD))
+        self.assertEqual(sorted(prs), [1, 7])
+
+    def test_only_pull_requests_merged_into_the_default_branch_since_the_tally_began_count(self):
+        self.merged(2, T0 - DAY, updated=T0 + 3 * DAY)        # merged before the tally began
+        self.merged(3, T0 + DAY, base="release")              # merged into another branch
+        self.merged(4, T0 + DAY, merged=False)                # closed without merging
+        self.merged(5, T0 + DAY)
+        out = self.count()
+        self.assertEqual(out["added"], [5])
+        self.assertIn("base=main", " ".join(self.calls[1]))
+
+    def test_the_default_branch_is_the_one_github_names(self):
+        self.default = "trunk"
+        self.merged(5, T0 + DAY, base="trunk")
+        self.merged(6, T0 + DAY, base="main")
+        self.assertEqual(self.count()["added"], [5])
+
+    def test_a_merge_the_gate_would_not_have_tallied_is_not_counted_and_its_reason_is_kept(self):
+        # The warn tally holds what the gate judges in warn mode: a base with no areas.json has not
+        # opted in, and one in block mode is not tallied.
+        self.areas_at["4" * 40] = areas_doc(mode="block")
+        self.areas_at["6" * 40] = "{not json"
+        self.merged(5, T0 + DAY, base_sha="5" * 40)
+        self.merged(6, T0 + DAY, base_sha="4" * 40)
+        self.merged(7, T0 + DAY, base_sha="6" * 40)
+        self.merged(8, T0 + DAY)
+        out = self.count()
+        self.assertEqual(out["added"], [8])
+        self.assertEqual(out["skipped"], {"not-opted-in": 1, "block-mode": 1, "areas-invalid": 1})
+
+    def test_a_listing_github_did_not_answer_for_adds_nothing_and_is_said(self):
+        self.merged(8, T0 + DAY)
+        before = self.lines()
+        self.broken["/pulls?"] = "gh: Server Error (HTTP 502)"
+        out = self.count()
+        self.assertEqual((out["ok"], out["added"]), (False, []))
+        self.assertIn("HTTP 502", out["error"])
+        self.assertEqual(self.lines(), before)
+        st = v.tally_unseen_state(SLUG, home=self.home, now=self.now)
+        self.assertEqual(st["state"], "uncounted")
+        self.assertIn("HTTP 502", st["error"])
+
+    def test_a_read_that_fails_part_way_adds_none_of_what_it_had_found(self):
+        self.merged(8, T0 + DAY, base_sha=BASE)
+        self.merged(9, T0 + 2 * DAY, base_sha="7" * 40)
+        before = self.lines()
+        self.broken["?ref=" + "7" * 40] = "gh: Server Error (HTTP 502)"
+        out = self.count()
+        self.assertEqual((out["ok"], out["added"]), (False, []))
+        self.assertEqual(self.lines(), before)
+
+    def test_a_stop_for_the_github_allowance_is_a_failed_read(self):
+        self.merged(8, T0 + DAY)
+        self.broken["/pulls?"] = "STOPPED FOR THE GITHUB ALLOWANCE: under the floor kept for merges"
+        out = self.count()
+        self.assertEqual((out["ok"], out["added"]), (False, []))
+        self.assertIn("ALLOWANCE", out["error"])
+        self.assertEqual([e["pr"] for e in self.lines()], [1])
+
+    def test_an_answer_that_is_not_a_list_of_pull_requests_is_a_failed_read(self):
+        for answer in ('{"message": "Moved"}', "[", json.dumps([{"number": 8, "merged_at": iso(T0 + DAY)}])):
+            self.listing_text = answer
+            out = self.count()
+            self.assertEqual((out["ok"], out["added"]), (False, []), answer)
+        self.assertEqual([e["pr"] for e in self.lines()], [1])
+
+    def test_a_failed_count_after_a_good_one_keeps_what_the_good_one_added(self):
+        self.merged(8, T0 + DAY)
+        self.count()
+        self.broken["/pulls?"] = "gh: Server Error (HTTP 502)"
+        self.count(self.now + DAY)
+        self.assertEqual([e["pr"] for e in self.lines()], [1, 8])
+        st = v.tally_unseen_state(SLUG, home=self.home, now=self.now + DAY)
+        self.assertEqual((st["state"], st["through"]), ("uncounted", iso(self.now)))
+        self.assertIn("HTTP 502", st["error"])
+
+    def test_the_listing_is_read_page_by_page_back_to_where_the_tally_began_and_no_further(self):
+        for n in range(100, 350):
+            self.merged(n, T0 + DAY + n, updated=T0 + DAY + n)
+        for n in range(350, 600):
+            self.merged(n, T0 - DAY - n, updated=T0 - DAY - n)   # older than the tally
+        out = self.count()
+        self.assertEqual(len(out["added"]), 250)
+        pages = [c for c in self.calls if "/pulls?" in " ".join(c)]
+        self.assertEqual(len(pages), 3)
+        self.assertEqual(len(v.tally_read(SLUG, home=self.home)), 251)
+
+    def test_a_later_count_reads_back_only_to_the_last_one(self):
+        for n in range(100, 350):
+            self.merged(n, T0 + DAY + n)
+        self.count()
+        del self.calls[:]
+        self.merged(900, self.now + 60)
+        out = self.count(self.now + 7 * 3600)
+        self.assertEqual(out["added"], [900])
+        self.assertEqual(len([c for c in self.calls if "/pulls?" in " ".join(c)]), 1)
+
+    def test_a_listing_longer_than_the_page_limit_is_a_failed_read_never_a_short_count(self):
+        for n in range(100, 100 + 100 * mc.UNSEEN_PAGES + 1):
+            self.merged(n, T0 + DAY + n)
+        out = self.count()
+        self.assertEqual((out["ok"], out["added"]), (False, []))
+        self.assertIn("%d pages" % mc.UNSEEN_PAGES, out["error"])
+        self.assertEqual([e["pr"] for e in self.lines()], [1])
+
+    def test_an_unseen_merge_counts_against_the_pass_rate_as_a_merge_with_no_record_does(self):
+        for n in range(100, 100 + v.TALLY_WINDOW - 5):
+            self.tallied(n, T0 + n, passed=True)
+            self.merged(n, T0 + n)
+        for n in range(200, 205):
+            self.merged(n, T0 + DAY + n)
+        self.count()
+        self.assertEqual(v.tally_rate(SLUG, home=self.home), (v.TALLY_WINDOW - 5) / v.TALLY_WINDOW)
+
+    def test_a_repository_with_no_tally_is_asked_nothing(self):
+        out = mc.unseen("acme/other", gh=self.gh, home=self.home, now=self.now)
+        self.assertEqual((out["ok"], out["added"], self.calls), (True, [], []))
+
+
+class UnseenSchedule(unittest.TestCase):
+    """When the merges no hook saw are counted: every TALLY_UNSEEN_EVERY_S a repository, sooner after
+    a read that failed, and never twice at once. The block mode question waits for a count that is
+    running, and says so when the merges could not be counted."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.home = self.tmp.name
+        self.now = T0 + 30 * DAY
+        self.listing = (0, "[]", "")
+        self.asked = []
+        v.tally_append(SLUG, 1, HEAD, True, [], home=self.home)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def gh(self, args):
+        self.asked.append(list(args))
+        if any("/pulls?" in a for a in args):
+            return self.listing
+        return 0, json.dumps({"default_branch": "main"}), ""
+
+    def run_due(self, now):
+        return mc.unseen_all(gh=self.gh, home=self.home, now=now)
+
+    def state(self, now):
+        return v.tally_unseen_state(SLUG, home=self.home, now=now)["state"]
+
+    def test_a_tally_never_counted_is_due_and_then_waits_out_the_interval(self):
+        self.assertEqual(self.state(self.now), "uncounted")
+        self.assertEqual([r["repo"] for r in self.run_due(self.now)], [SLUG])
+        self.assertEqual(self.state(self.now), "counted")
+        self.assertEqual(self.run_due(self.now + v.TALLY_UNSEEN_EVERY_S - 1), [])
+        self.assertEqual([r["repo"] for r in self.run_due(self.now + v.TALLY_UNSEEN_EVERY_S)], [SLUG])
+
+    def test_a_failed_read_is_tried_again_sooner_and_not_at_every_call(self):
+        self.listing = (1, "", "gh: Server Error (HTTP 502)")
+        self.assertEqual([r["ok"] for r in self.run_due(self.now)], [False])
+        self.assertEqual(self.run_due(self.now + v.TALLY_UNSEEN_RETRY_S - 1), [])
+        self.assertEqual([r["ok"] for r in self.run_due(self.now + v.TALLY_UNSEEN_RETRY_S)], [False])
+
+    def test_a_count_that_has_started_is_not_started_again_until_its_time_is_up(self):
+        self.assertEqual(mc.unseen_claim(home=self.home, now=self.now), [SLUG])
+        self.assertEqual(self.state(self.now + 1), "counting")
+        self.assertEqual(mc.unseen_claim(home=self.home, now=self.now + 1), [])
+        # A count that never finished is not waited on for ever.
+        late = self.now + v.TALLY_UNSEEN_RUN_S + 1
+        self.assertEqual(self.state(late), "uncounted")
+        self.assertEqual(mc.unseen_claim(home=self.home, now=late), [SLUG])
+
+    def test_a_count_goes_stale_once_twice_the_interval_has_passed(self):
+        self.run_due(self.now)
+        self.assertEqual(self.state(self.now + v.TALLY_UNSEEN_FRESH_S), "counted")
+        self.assertEqual(self.state(self.now + v.TALLY_UNSEEN_FRESH_S + 1), "uncounted")
+
+    def test_when_the_next_count_is_due_is_kept_for_the_hook_to_read_without_starting_python(self):
+        self.run_due(self.now)
+        with open(os.path.join(v.tally_dir(self.home), "unseen-next")) as f:
+            self.assertEqual(f.read().strip(), str(int(self.now + v.TALLY_UNSEEN_EVERY_S)))
+        self.listing = (1, "", "gh: Server Error (HTTP 502)")
+        late = self.now + v.TALLY_UNSEEN_EVERY_S
+        self.run_due(late)
+        with open(os.path.join(v.tally_dir(self.home), "unseen-next")) as f:
+            self.assertEqual(f.read().strip(), str(int(late + v.TALLY_UNSEEN_RETRY_S)))
+
+    def fill(self, rate):
+        """A window of pull requests judged at `rate` in the last hours before now, on a tally asked
+        about at 30% before them."""
+        path = v.tally_file(SLUG, home=self.home)
+        t = self.now - 2 * 3600
+        with open(path, "a") as f:
+            for i in range(v.TALLY_WINDOW):
+                f.write(json.dumps({"schema": v.TALLY_SCHEMA, "repo": SLUG, "pr": 100 + i, "head_sha": HEAD,
+                                    "at": iso(t + i), "passed": (i % 10) < round(rate * 10),
+                                    "kinds": [] if (i % 10) < round(rate * 10) else ["no-record"]}) + "\n")
+        with open(path[:-len(".jsonl")] + ".asked", "w") as f:
+            f.write(json.dumps({"schema": v.TALLY_ASKED_SCHEMA, "rate": 0.3, "at": iso(t - 60), "prs": 50}))
+
+    def test_the_block_mode_question_waits_for_a_count_that_is_running(self):
+        self.fill(0.6)
+        mc.unseen_claim(home=self.home, now=self.now)
+        self.assertEqual(v.tally_due(home=self.home, now=self.now + 1), [])
+        mc.unseen(SLUG, gh=self.gh, home=self.home, now=self.now + 2)
+        due = v.tally_due(home=self.home, now=self.now + 3)
+        self.assertEqual([(d["repo"], d["why"], d["unseen"]["state"]) for d in due], [(SLUG, "moved", "counted")])
+
+    def test_the_question_is_asked_with_the_failure_when_the_merges_could_not_be_counted(self):
+        self.fill(0.6)
+        self.listing = (1, "", "gh: Server Error (HTTP 502)")
+        self.run_due(self.now)
+        due = v.tally_due(home=self.home, now=self.now + 1)
+        self.assertEqual([d["unseen"]["state"] for d in due], ["uncounted"])
+        self.assertIn("HTTP 502", due[0]["unseen"]["error"])
+
+    def test_the_gate_says_when_the_merges_no_hook_saw_could_not_be_counted(self):
+        self.listing = (1, "", "gh: Server Error (HTTP 502)")
+        mc.unseen_all(gh=self.gh, home=self.home, now=v.time.time())
+        f = Fixture(os.path.join(self.tmp.name, "case"))
+        f.home = self.home
+        f.receipt(RID, HEAD)
+        f.areas = areas_doc(mode="warn")
+        out = f.judge()
+        self.assertIn("could not be counted", out["text"])
+        self.assertIn("HTTP 502", out["text"])
+        self.listing = (0, "[]", "")
+        mc.unseen(SLUG, gh=self.gh, home=self.home, now=v.time.time())
+        self.assertNotIn("could not be counted", f.judge()["text"])
+
+    def test_cli_counts_each_repository_due_and_exits_4_when_a_read_failed(self):
+        bin_dir = os.path.join(self.tmp.name, "bin")
+        os.makedirs(bin_dir)
+        gh = os.path.join(bin_dir, "gh")
+        with open(gh, "w") as f:
+            f.write("#!/bin/sh\ncase \"$*\" in\n  *pulls*) echo 'gh: Server Error (HTTP 502)' >&2; exit 1 ;;\n"
+                    "  *) echo '{\"default_branch\": \"main\"}' ;;\nesac\n")
+        os.chmod(gh, 0o755)
+        env = dict(os.environ, VERIFICATION_HOME=self.home, PATH=bin_dir + os.pathsep + os.environ["PATH"],
+                   GH_ALLOWANCE_RETRIES="0", GH_ALLOWANCE_STATE_DIR=self.tmp.name)
+        r = subprocess.run([sys.executable, os.path.join(HERE, "merge_check.py"), "unseen"],
+                           capture_output=True, text=True, env=env)
+        self.assertEqual(r.returncode, 4, r.stdout + r.stderr)
+        out = json.loads(r.stdout)
+        self.assertEqual([(o["repo"], o["ok"]) for o in out], [(SLUG, False)])
+        self.assertIn("HTTP 502", r.stderr)
 
 
 class Readers(unittest.TestCase):

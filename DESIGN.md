@@ -6225,4 +6225,79 @@ question came about 77 times with nothing able to change its answer.
 
 Not covered: merges made by teammates, from the personal MacBook or on GitHub's website, and a
 session that merges without following its skill, which nothing here refuses in warn mode. In block
-mode the merge check refuses such a merge.
+mode the merge check refuses such a merge. Both were taken up in #5284, below: warn mode refuses a
+merge with no run attempted, and the tally counts the merges no hook saw.
+
+## Warn mode refuses a merge with no run attempted, and the tally counts every merge (#5284)
+
+#5226 put the verification run in the merge steps of two skills, and left warn mode allowing every
+merge. A session that merged without following its skill, or was handed only a merge command by the
+end of turn check on its open pull requests, still merged with no run, and a merge made on GitHub's
+website or by another tool never reached the gate at all, so the pass rate that unlocks block mode
+was a rate over the merges a hook happened to see.
+
+- **Warn refuses no run, and merges on a failed one.** In `mode: warn` the merge check refuses a
+  pull request that needs a run with none attempted at its head, naming the RUN step and the
+  override. What needs a run is `merge_check.py need`'s own sorting of the verdict's problems
+  (`sort_areas`, the one copy both read, L370), so the gate and the step that asks first cannot
+  disagree about it. An area no run can mend and a file no area owns still merge unverified, as
+  `need` answers `unverified` for them. Block mode's decisions and words are unchanged.
+- **Attempted is read from what the merge check already reads.** A well formed record in the pull
+  request's comments that speaks for the head, whatever its checks found, or a receipt on this
+  machine that `run_session.py start` wrote at the head naming the area. The receipt is what lets a
+  run that started and died, or ended at its deadline, merge with its verdict said: warn exists to
+  watch real runs fail. A malformed block alone is no attempt, since the commit it was made at
+  cannot be read from it; neither is a record the area has changed since.
+- **Cannot tell refuses.** Comments or a list of files that GitHub did not answer for, or cut
+  short, leave it unknown whether a run was attempted or which areas are touched, and warn mode
+  used to merge on that. It now refuses, as `need` refuses to answer on the same three kinds.
+- **The refusal is tallied.** Warn appends its verdict whether it lets the merge go ahead or holds
+  it, as it did for every merge before, keyed by pull request, so a pull request refused and then
+  merged after its run is one entry holding its last verdict.
+- **The end of turn check names the step.** `session-open-prs.py` hands a session its merge
+  command with `merge_check.py need` before it, for a repository whose base branch holds
+  `.claude/verification/areas.json`, which the sorter reads (one more read for each open pull
+  request it sorts for that check, inside the reading's existing deadline). Unreadable is said as unknown with the step
+  still named, never as a repository that asks for no runs.
+- **The merges no hook saw.** `merge_check.py unseen` lists a repository's closed pull requests,
+  newest update first, through `gh_allowance.py`, back to the tally's first entry (later, to an
+  hour before the last whole count), and appends each one merged into the default branch that the
+  tally does not hold at the head that merged, as not passed with the kind `unseen-merge`. The
+  tally is read again after the listing: the gate writes its line before the merge it judges, so a
+  line for any merged pull request is in by then, and a pull request is never counted twice (the
+  tally is keyed by it, and a line the gate writes later is its verdict). A pull request whose
+  base commit held no areas.json, or one in block mode, is left out, as the gate would have left
+  it. Every read is made before anything is appended.
+- **It counts as not passed.** Nothing judged an unseen merge, so it cannot be said to have
+  passed, and leaving it out would let the rate that unlocks block mode read high while merges
+  skip the check. That counts a merge whose run would have passed against the rate, which errs
+  toward staying in warn. A merge made with `ALLOW_UNVERIFIED_MERGE=1` that the gate never judged
+  at that head is counted the same way.
+- **A failed read is said, never read as nothing unseen.** GitHub not answering, an answer that
+  is not the shape expected, more closed pull requests than the 30 pages one count reads, and a
+  stop for the GitHub allowance add and remove nothing. `<name>.unseen` beside the tally records
+  when a count started, last finished whole and last failed, and why. While no whole count is at
+  most 12 hours old, the gate's verdict and the block mode question say the rate may read high,
+  with the failure, and the question recommends Keep warn; while a count is running the question
+  waits for it, at most 10 minutes. Those times are chosen, not measured, as the next point says.
+- **When it runs.** `verification-tally-notice.sh` starts it in a process of its own, every 6
+  hours a repository and an hour after a failure, and never waits on it: the hook has 10 seconds
+  and runs after every Bash call. The time the next count is due is kept in
+  `merge-tally/unseen-next`, so the calls in between start no python for it. 6 hours, 1 hour, 12
+  hours, 10 minutes and 30 pages were chosen, not measured.
+
+Measured on 2026-12-16, read only, against the one real tally, a work repository's: 395 pull
+requests in the tally; 401 merged into the default branch since it began, 394 of them judged by the
+gate at the head that merged, none judged only at another head, and 7 with no entry (6 opened by
+bots, 1 by a person); 5 pages read. So a first count adds 7 entries, each costing one more read of
+areas.json at its base commit. The notice hook, timed from outside on a throwaway tally of 60 pull
+requests against a stand in gh at load average 21, five readings each: 0.15 to 0.37 seconds with no
+count due against 0.15 to 0.43 for the hook before this change, run in turn, so the time kept on
+disk adds nothing measurable; 0.26 to 0.33 seconds on the call that starts a count against 0.17 to
+0.26 on the call after it.
+
+Not covered: a merge into a branch other than the default one is not counted. The count reads with
+the gh account that is active when it runs, so a repository that account cannot read records a
+failed count each hour, which is said. The largest thing left alone: the count runs only on a Mac
+where a main session makes a Bash call, so a tally on a Mac nobody uses goes stale, which is said
+as the rate possibly reading high the next time it is read there.

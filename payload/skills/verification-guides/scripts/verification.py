@@ -1033,6 +1033,28 @@ def load_receipt(receipt_id, home=None):
     return rec
 
 
+def receipts_at(head_sha, home=None):
+    """Every receipt on this machine that a run started at this commit wrote. One that does not read
+    is left out: it shows no run."""
+    root = os.path.join(home or verification_home(), "receipts")
+    try:
+        names = sorted(os.listdir(root))
+    except OSError:
+        return []
+    out = []
+    for rid in names:
+        # A receipt's id carries the first seven characters of its commit, so only those are opened.
+        if not RECEIPT_ID_RE.match(rid) or rid.split("-")[1] != head_sha[:7]:
+            continue
+        try:
+            r = load_receipt(rid, home)
+        except (VerificationError, OSError, UnicodeDecodeError):
+            continue
+        if r.get("head_sha") == head_sha:
+            out.append(r)
+    return out
+
+
 # Keys a reader adds to a record it parsed, never part of what record render wrote.
 _READER_KEYS = ("passed", "sha_matches")
 
@@ -1131,17 +1153,37 @@ def load_drives(receipt_id, home=None):
 # ---------------------------------------------------------------------------------------------
 # the warn tally (claude-config#1529)
 #
-# In `mode: warn` the merge check allows every merge and appends its verdict here, one line per
-# judgment, keyed by pull request; the latest line for a pull request is its verdict. A main session
+# In `mode: warn` the merge check appends its verdict here whether it lets the merge go ahead or
+# holds it for a run, one line per judgment, keyed by pull request; the latest line for a pull
+# request is its verdict. A main session
 # hook asks Dan whether to switch a repository to block when the pass rate moves (claude-config#5226):
 # over the last TALLY_WINDOW pull requests judged, by TALLY_MOVE_POINTS or more since he was last
 # asked, or held at TALLY_HOLD_POINTS or more across the last TALLY_HOLD_DAYS. Never on a count of
 # merges alone: at a pass rate that does not move, the answer cannot change, so the question is not
 # asked again. Kept under VERIFICATION_HOME, never ~/.claude, because the sync mirrors ~/.claude to a
 # public repository and these lines name work repositories.
+#
+# THE MERGES NO HOOK SAW (claude-config#5284). The gate writes a line only for a merge it judges, so
+# one made on the GitHub website or by another tool would never be here. merge_check.py unseen reads
+# the repository's merged pull requests and appends each such one with the kind TALLY_UNSEEN, and
+# <name>.unseen beside the tally records when that count last started, last finished whole and last
+# failed. It COUNTS AS NOT PASSED, the same as a merge with no record: nothing judged it, so it
+# cannot be said to have passed, and leaving it out would let the rate that unlocks block mode read
+# high while merges skip the check. That counts a merge that would have passed against the rate,
+# which errs toward staying in warn. It has a kind of its own so the question to Dan can tell a
+# merge nobody judged from one judged to have no record.
 
 TALLY_SCHEMA = "verification-tally/1"
 TALLY_ASKED_SCHEMA = "verification-tally-asked/1"
+TALLY_UNSEEN = "unseen-merge"
+TALLY_UNSEEN_SCHEMA = "verification-tally-unseen/1"
+# Chosen, not measured: how often a repository's merged pull requests are read, how soon after a
+# read that failed, how old a whole count may be before the rate is said to leave merges out, and
+# how long a count that has started is waited on before it is taken to have died.
+TALLY_UNSEEN_EVERY_S = 6 * 3600
+TALLY_UNSEEN_RETRY_S = 3600
+TALLY_UNSEEN_FRESH_S = 2 * TALLY_UNSEEN_EVERY_S
+TALLY_UNSEEN_RUN_S = 600
 # Chosen, not measured. Fewer than TALLY_WINDOW pull requests judged gives no rate at all, so a new
 # repository is not asked on a handful of merges (L716).
 TALLY_WINDOW = 50
@@ -1162,10 +1204,15 @@ def tally_file(slug, home=None):
     return os.path.join(tally_dir(home), owner, name + ".jsonl")
 
 
-def tally_append(slug, pr, head_sha, passed, kinds, home=None):
+def tally_append(slug, pr, head_sha, passed, kinds, home=None, merged_at=None):
+    """One judgment. `merged_at` is GitHub's time of the merge, given for a merge no hook saw: `at`
+    stays the time the line was written, so the lines are in the order every reader walks them."""
     path = tally_file(slug, home)
-    line = json.dumps({"schema": TALLY_SCHEMA, "repo": slug, "pr": int(pr), "head_sha": head_sha,
-                       "at": utc_now(), "passed": bool(passed), "kinds": sorted(set(kinds))}) + "\n"
+    entry = {"schema": TALLY_SCHEMA, "repo": slug, "pr": int(pr), "head_sha": head_sha,
+             "at": utc_now(), "passed": bool(passed), "kinds": sorted(set(kinds))}
+    if merged_at is not None:
+        entry["merged_at"] = merged_at
+    line = json.dumps(entry) + "\n"
     os.makedirs(os.path.dirname(path), exist_ok=True)
     # One write to a file opened for append, so two merges judged at once never interleave a line.
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
@@ -1324,12 +1371,107 @@ def _judge(slug, home, now):
     return s, window, rate, last, why
 
 
+def _iso(seconds):
+    return None if seconds is None else time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(seconds))
+
+
+def _unseen_path(slug, home=None):
+    return tally_file(slug, home)[:-len(".jsonl")] + ".unseen"
+
+
+def tally_unseen_read(slug, home=None):
+    """{started, through, failed (seconds, or None), error}: when the count of merges no hook saw
+    last started, the start of the last one that finished whole, and when one last failed and why.
+    A record that does not read is one never written, which costs one count."""
+    out = {"started": None, "through": None, "failed": None, "error": None}
+    try:
+        with open(_unseen_path(slug, home), errors="replace") as f:
+            mark = json.loads(f.read())
+    except (OSError, ValueError):
+        return out
+    if isinstance(mark, dict) and mark.get("schema") == TALLY_UNSEEN_SCHEMA:
+        for key in ("started", "through", "failed"):
+            out[key] = _utc_seconds(mark.get(key))
+        if isinstance(mark.get("error"), str):
+            out["error"] = mark["error"]
+    return out
+
+
+def tally_unseen_write(slug, home=None, **times):
+    """Record a count's start, whole finish or failure (`started`, `through` or `failed`, in
+    seconds, and `error` with a failure), keeping what the record already held of the others."""
+    mark = tally_unseen_read(slug, home)
+    mark.update(times)
+    path = _unseen_path(slug, home)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = "%s.tmp.%d" % (path, os.getpid())
+    with open(tmp, "w", errors="replace") as f:
+        f.write(json.dumps({"schema": TALLY_UNSEEN_SCHEMA, "started": _iso(mark["started"]),
+                            "through": _iso(mark["through"]), "failed": _iso(mark["failed"]),
+                            "error": mark["error"]}) + "\n")
+    os.replace(tmp, path)
+
+
+def _unseen_running(mark, now):
+    """Whether a count that started has had neither its result nor its time yet."""
+    started = mark["started"]
+    return (started is not None and now - started <= TALLY_UNSEEN_RUN_S
+            and all(mark[k] is None or mark[k] < started for k in ("through", "failed")))
+
+
+def tally_unseen_state(slug, home=None, now=None):
+    """Whether the pass rate holds the merges no hook saw: {state, through, error}. `counted` while
+    a whole count is at most TALLY_UNSEEN_FRESH_S old, `counting` while one that started may still
+    finish, and otherwise `uncounted`, with the last whole count's time and, where the newest thing
+    known is a failure, why it failed."""
+    now = time.time() if now is None else now
+    mark = tally_unseen_read(slug, home)
+    through, failed = mark["through"], mark["failed"]
+    if through is not None and now - through <= TALLY_UNSEEN_FRESH_S:
+        state = "counted"
+    elif _unseen_running(mark, now):
+        state = "counting"
+    else:
+        state = "uncounted"
+    error = mark["error"] if failed is not None and (through is None or failed >= through) else None
+    return {"state": state, "through": _iso(through), "error": error if state == "uncounted" else None}
+
+
+def tally_unseen_next(slug, home=None, now=None):
+    """The time, in seconds, the next count of this repository's unseen merges is due: now or
+    earlier when it is due already."""
+    now = time.time() if now is None else now
+    mark = tally_unseen_read(slug, home)
+    if _unseen_running(mark, now):
+        return mark["started"] + TALLY_UNSEEN_RUN_S
+    through, failed = mark["through"], mark["failed"]
+    if failed is not None and (through is None or failed >= through):
+        return failed + TALLY_UNSEEN_RETRY_S
+    if through is not None:
+        return through + TALLY_UNSEEN_EVERY_S
+    return now
+
+
+def tally_repos(home=None):
+    """Every repository that has a warn tally, as owner/name."""
+    root = tally_dir(home)
+    out = []
+    for owner in sorted(os.listdir(root)) if os.path.isdir(root) else []:
+        odir = os.path.join(root, owner)
+        for name in sorted(os.listdir(odir)) if os.path.isdir(odir) else []:
+            if name.endswith(".jsonl"):
+                out.append("%s/%s" % (owner, name[:-len(".jsonl")]))
+    return out
+
+
 def tally_progress(slug, home=None, now=None):
-    """{judged, rate, last_rate}: how many pull requests have been judged, the pass rate over the
-    last TALLY_WINDOW of them (None while fewer), and the rate it is compared with."""
+    """{judged, rate, last_rate, unseen}: how many pull requests have been judged, the pass rate over
+    the last TALLY_WINDOW of them (None while fewer), the rate it is compared with, and whether the
+    merges no hook saw are counted in it (tally_unseen_state)."""
     now = time.time() if now is None else now
     s, _window_, rate, last, _why = _judge(slug, home, now)
-    return {"judged": len(s["prs"]), "rate": rate, "last_rate": last["rate"]}
+    return {"judged": len(s["prs"]), "rate": rate, "last_rate": last["rate"],
+            "unseen": tally_unseen_state(slug, home, now)}
 
 
 def tally_due(home=None, mark=False, now=None):
@@ -1338,38 +1480,37 @@ def tally_due(home=None, mark=False, now=None):
     With `mark`, records each one as asked at its current rate and time, so the next question waits
     for the rate to move again (or a whole week held after it) rather than repeating on every tool
     call.
+
+    Each carries `unseen` (tally_unseen_state). A repository whose count of the merges no hook saw
+    is running is left out until it ends, at most TALLY_UNSEEN_RUN_S later, so the question is put
+    on a rate that holds them; one whose merges are uncounted is asked about with that said.
     """
     now = time.time() if now is None else now
-    root = tally_dir(home)
     due = []
-    for owner in sorted(os.listdir(root)) if os.path.isdir(root) else []:
-        odir = os.path.join(root, owner)
-        for name in sorted(os.listdir(odir)) if os.path.isdir(odir) else []:
-            if not name.endswith(".jsonl"):
-                continue
-            slug = "%s/%s" % (owner, name[:-len(".jsonl")])
-            try:
-                s, window, rate, last, why = _judge(slug, home, now)
-            except VerificationError:
-                continue
-            if why is None:
-                continue
-            counts = {}
-            for e in window:
-                for k in e.get("kinds") or []:
-                    counts[k] = counts.get(k, 0) + 1
-            passed = sum(1 for e in window if e.get("passed") is True)
-            due.append({"repo": slug, "why": why, "rate": rate, "last_rate": last["rate"],
-                        "last_at": None if last["at"] is None else time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(last["at"])),
-                        "prs": len(window), "judged": len(s["prs"]), "passed": passed, "refused": len(window) - passed,
-                        "kinds": counts, "unreadable_lines": s["unreadable_lines"]})
-            if mark:
-                tmp = _asked_path(slug, home) + ".tmp"
-                with open(tmp, "w", errors="replace") as f:
-                    f.write(json.dumps({"schema": TALLY_ASKED_SCHEMA, "rate": rate, "why": why,
-                                        "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now)),
-                                        "prs": len(s["prs"])}) + "\n")
-                os.replace(tmp, _asked_path(slug, home))
+    for slug in tally_repos(home):
+        try:
+            s, window, rate, last, why = _judge(slug, home, now)
+        except VerificationError:
+            continue
+        if why is None:
+            continue
+        unseen = tally_unseen_state(slug, home, now)
+        if unseen["state"] == "counting":
+            continue
+        counts = {}
+        for e in window:
+            for k in e.get("kinds") or []:
+                counts[k] = counts.get(k, 0) + 1
+        passed = sum(1 for e in window if e.get("passed") is True)
+        due.append({"repo": slug, "why": why, "rate": rate, "last_rate": last["rate"], "last_at": _iso(last["at"]),
+                    "prs": len(window), "judged": len(s["prs"]), "passed": passed, "refused": len(window) - passed,
+                    "kinds": counts, "unreadable_lines": s["unreadable_lines"], "unseen": unseen})
+        if mark:
+            tmp = _asked_path(slug, home) + ".tmp"
+            with open(tmp, "w", errors="replace") as f:
+                f.write(json.dumps({"schema": TALLY_ASKED_SCHEMA, "rate": rate, "why": why, "at": _iso(now),
+                                    "prs": len(s["prs"])}) + "\n")
+            os.replace(tmp, _asked_path(slug, home))
     return due
 
 

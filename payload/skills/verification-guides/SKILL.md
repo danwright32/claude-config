@@ -516,9 +516,10 @@ same unattended.
 ### When a session merges a pull request
 
 This is the one home of the step the merge steps of `/next-issue` and `/orchestrate` point at
-(claude-config#5226). The merge check only judges a run that exists, so without this step a merge in
-warn mode goes through with none: 233 of the 265 merges one work repository's tally would have
-refused had no run at all. Before the main session merges a pull request, ask:
+(claude-config#5226). The merge check only judges a run that exists and never starts one: 233 of
+the 265 merges one work repository's tally would have refused had no run at all. So in either mode
+it refuses a merge that needs a run and has none attempted at its head (claude-config#5284), and
+this step is what makes the run. Before the main session merges a pull request, ask:
 
     python3 ~/.claude/skills/verification-guides/scripts/merge_check.py need --repo <owner/repo> --pr <n>
 
@@ -530,7 +531,8 @@ merge check's own judgment with nothing tallied, receipts on this Mac included. 
   check would accept the run record of every area it touches. Merge as usual.
 - `run`: an area in `run_areas` has no run record the merge check would accept (`faults` says
   why, by area). Run the steps above for those areas, from the main session, and merge only once
-  the runner's record is posted and its failing checks have been acted on as step 4 says.
+  the runner's record is posted and its failing checks have been acted on as step 4 says. Until a
+  run is attempted there the merge check refuses the merge, in `mode: warn` too.
 - `unverified`: no run is needed or can help, but something no run mends is owed, which `say`
   names: an owner for a changed file no area owns (MAINTAIN, in a pull request of its own), a
   model check area's Model check guides steps, or a guide missing on the base. In `mode: warn` the
@@ -544,8 +546,10 @@ a command written wrongly, and any other is the tool failing. Do not merge on an
 again, and say the line to Dan if it fails again. One run at a time per project, so pull requests
 waiting on runs merge one after another.
 A run that refuses to start, or ends at its deadline (`timeouts.max_run_s`), says so word for word:
-tell Dan, and in `mode: warn` merge anyway, since the merge check records the missing run; in
-`mode: block` the merge waits for a passing run. The run starts here, at the merge, rather than when
+tell Dan. In `mode: warn` a run that started and ended at its deadline was attempted, so the merge
+goes ahead and the merge check records what is missing; one that refused to start left nothing, so
+the merge check refuses the merge until a run starts, and merging without one is Dan's call, with
+the override below. In `mode: block` the merge waits for a passing run. The run starts here, at the merge, rather than when
 the pull request opens, because its record counts only at the head it ran at (or at an earlier one
 whose area the pull request's own patch has not changed since), and review fixes go on moving the
 head until the merge.
@@ -663,14 +667,43 @@ build stamp equal to the record's commit, and a successful drive call for the ar
 exactly as `record render` wrote it from that receipt (its fingerprint in `rendered.jsonl`). The
 merge must pin that head with `--match-head-commit`.
 
-In `mode: warn` every merge is allowed, the full verdict reaches the session, and it is added to a
-tally per pull request under `~/.claude-verification/merge-tally/`. `hooks/verification-tally-notice.sh`
+In `mode: warn` a merge goes ahead on a run that was attempted, whatever the run found, and the
+full verdict reaches the session. A merge that needs a run (an area `merge_check.py need` would
+name in `run_areas`) with none attempted at its head is refused, with the RUN step named, and so is
+one of which that cannot be told: GitHub did not answer for the pull request's files or comments,
+or cut its list of files short (claude-config#5284). A run counts as attempted for an area when
+either holds, and nothing else does:
+
+- the pull request's comments hold a well formed `verification-run` record for the area made at the
+  head, or at an older commit since which the pull request's own patch leaves the area alone (the
+  rule a record is accepted by), whatever its checks found;
+- this machine holds a receipt `run_session.py start` wrote at the head naming the area, so a run
+  that started and never posted a record, or ended at its deadline, still counts.
+
+A malformed record block alone, a record made before a later change to the area, a record whose
+"still describes the head" read GitHub did not answer, and a receipt that does not read are no
+attempt. An area a run cannot mend (a model check area, a guide missing on the base) and a changed
+file no area owns never ask for a run, so they merge unverified in warn as before. Refused or not,
+the verdict is added to a
+tally per pull request under `~/.claude-verification/merge-tally/`. The tally also holds the merges
+no hook saw, made on the GitHub website or by another tool: `merge_check.py unseen` reads the pull
+requests merged into the default branch since the tally began and adds each one the gate did not
+judge at the head that merged as not passed, with the kind `unseen-merge`, once per pull request.
+It counts against the pass rate like a merge with no record, since nothing judged it; a pull
+request whose base commit holds no areas.json, or one in block mode, is left out, as the gate
+would have left it. The notice hook starts that count for each repository every 6 hours, in a
+process of its own, and an hour after a read that failed. A failed read (GitHub not answering, more
+closed pull requests than the 30 pages one count reads, the GitHub allowance kept for merges)
+adds and removes nothing; it is recorded in `<name>.unseen` beside the tally, and the verdict and
+the question then say the rate may read high, with why. `hooks/verification-tally-notice.sh`
 asks Dan in the main session whether to switch the repository to `block` only when the pass rate
 over the last 50 pull requests judged has moved 10 points or more since he was last asked (or since
 the rate was first measured), or has held at 90% or more across the last 7 days, which recommends
 Switch to block; never on a count of merges alone (claude-config#5226). The numbers and the rule
 are `tally_due` in `verification.py`; the question names the refusals by reason, and the mark of
-the last ask, beside the tally, holds the rate and time it was asked at. Before the rule changed,
+the last ask, beside the tally, holds the rate and time it was asked at. It waits while a count of
+the merges no hook saw is running, and where they could not be counted it says so and recommends
+Keep warn. Before the rule changed,
 one work repository was asked about 77 times in 385 merges while its weekly pass rate stayed
 between 23% and 43%. The merge steps run the verification first, as "When a session merges a pull
 request" says. The override is `ALLOW_UNVERIFIED_MERGE=1 <the same command>`.
