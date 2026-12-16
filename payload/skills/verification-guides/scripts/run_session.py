@@ -1397,6 +1397,10 @@ def supervise(rdir, repo_lock_fd, pipe_w, lifeline_fd=None):
                 proc = subprocess.Popen((wrap or []) + ["/bin/sh", "-c", doc["commands"]["serve"]],
                                         cwd=rec["worktree"], start_new_session=True, stdin=subprocess.DEVNULL,
                                         stdout=log, stderr=subprocess.STDOUT)
+                if not unavailable:
+                    # Which process serve is, for the reader of the kernel's connection log, which ties
+                    # a connection to the run by it: told before serve can have connected to anything.
+                    monitor.serve_started(proc.pid)
                 update_receipt(rdir, supervisor_pid=os.getpid(), serve_pid=proc.pid, serve_pgid=proc.pid)
                 if not unavailable:
                     monitor.beat_now()
