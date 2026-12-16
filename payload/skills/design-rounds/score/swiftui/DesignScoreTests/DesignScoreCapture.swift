@@ -31,10 +31,24 @@
 // Where the Mac draws two pixels a point, each pixel of the picture is the mean of the four the
 // window drew for that point.
 //
-// The window server holds a window in the colors of the Mac's display, so a color comes back as
-// that display shows it: within a level or two of the sRGB color the view set, and further off only
-// for a color the display cannot show (on a MacBook's own display, a saturated blue with almost no
-// green).
+// THE VIEW IS PICTURED AT REST. Its animations are switched off, so a view that fades, slides or
+// grows in as it appears is drawn as it ends, and the picture is taken once it has stayed the same
+// for a tenth of a second, read a frame apart. A view that never comes to rest (a spinner, a clock)
+// is pictured as it stands after two seconds. A view that changes only after a longer quiet than
+// that tenth of a second is pictured before the change.
+//
+// A frame longer than the window server pictures in one go (16,384 pixels a side: 8,192 points
+// where the Mac draws two pixels a point) is pictured a piece at a time. A shadow is drawn with a
+// grain that falls its own way in each piece, so such a picture is the whole frame's to within a
+// few levels, not to the last one.
+//
+// THE COLORS ARE THE DISPLAY'S. The window server holds a window in the colors of the Mac's
+// display, eight bits a channel, and no setting of the window changes that. So a color comes back
+// as that display shows it: within a level or two of the sRGB color the view set, and further off
+// only for a color the display cannot show, which was cut to the nearest it can before any picture
+// existed. On a MacBook's own display those are the saturated blues with almost no green: pure
+// blue, 0 0 255, comes back 0 22 255. The score counts such a pixel against the build, and the
+// same build can score differently on a Mac with another display.
 //
 // The window server pictures a window only inside a logged in session, and the capture throws
 // where it hands back none. It needs no screen recording permission: a process may always picture
@@ -134,13 +148,24 @@ public enum DesignScoreCapture {
     /// How long a view may go on changing before it is pictured as it stands.
     static var settleCeiling: TimeInterval = 2
 
+    /// How long a view's picture must stay the same to be taken for the view at rest.
+    static var settleQuiet: TimeInterval = 0.1
+
+    /// The most pixels a side the window server pictures of one window: it hands back no picture of
+    /// a window drawn larger. A longer frame is pictured a piece at a time.
+    static var pictureSide = 16_384
+
+    /// How far, in points, a piece is pictured past the part of it that is kept. A shadow or a blur
+    /// is drawn from what the window holds, so within its own reach of the window's edge it is not
+    /// the one the whole frame would draw.
+    static var pieceMargin = 256
+
     /// Pictures `view` in a window `width` by `height` points, one pixel a point, into an sRGB PNG.
     static func render(_ view: AnyView, width: Int, height: Int, to url: URL) throws {
         let name = url.lastPathComponent
-        let size = CGSize(width: width, height: height)
         let look = WindowLook()
-        let window = FrontWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: .borderless,
-                                 backing: .buffered, defer: false)
+        let window = FrontWindow(contentRect: NSRect(x: 0, y: 0, width: 1, height: 1),
+                                 styleMask: .borderless, backing: .buffered, defer: false)
         // A window made in code releases itself when closed, which under ARC is one release too many.
         window.isReleasedWhenClosed = false
         // A window that zooms open is pictured part grown.
@@ -150,21 +175,48 @@ public enum DesignScoreCapture {
         window.backgroundColor = .clear
         window.hasShadow = false
         window.appearance = NSAppearance(named: .aqua)
-        window.contentView = NSHostingView(
-            rootView: view.frame(width: size.width, height: size.height).background(LookProbe(look: look)))
+        let hosting = NSHostingView(
+            rootView: view.frame(width: CGFloat(width), height: CGFloat(height)).background(LookProbe(look: look))
+                // A view that animates in as it appears is at its first frame while the animation
+                // runs, and one that eases in or waits first looks at rest long before it is. With
+                // no animation the view is drawn as it ends.
+                .transaction {
+                    $0.animation = nil
+                    $0.disablesAnimations = true
+                })
+        // The frame keeps the size asked for, whatever piece of it the window shows.
+        hosting.sizingOptions = []
+        let holder = NSView()
+        holder.addSubview(hosting)
+        window.contentView = holder
         // Outside every display and behind every window, where nobody sees it and it takes nothing
         // from the window in front. A window never ordered in is not drawn at all.
         window.setFrameOrigin(NSPoint(x: -30_000, y: -30_000))
         window.orderBack(nil)
         defer { window.close() }
-        window.layoutIfNeeded()
+        // The window shows one piece of the frame at a time: the whole of it unless the frame is
+        // longer than one picture holds at the scale the window is drawn at.
+        let side = max(1, pictureSide / max(1, Int(window.backingScaleFactor.rounded(.up))))
+        let shown = (width: min(width, side), height: min(height, side))
+        window.setContentSize(NSSize(width: shown.width, height: shown.height))
 
-        let drawn = try settledPicture(of: window, for: name)
-        guard look.isFront else {
-            throw DesignScoreCaptureError.render("the window for \(name) was drawn dimmed, as a window left behind, and not as the app's front window: this macOS no longer asks a window hasKeyAppearance and hasMainAppearance")
+        guard let picture = pixels(width, height) else {
+            throw DesignScoreCaptureError.render("no sRGB picture \(width) by \(height) for \(name)")
         }
-        let image = try atOnePixelAPoint(drawn, width: width, height: height, for: name)
-        guard let dest = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil) else {
+        for down in pieces(of: shown.height, along: height) {
+            for across in pieces(of: shown.width, along: width) {
+                // The holder counts up from its foot, the frame down from its head.
+                hosting.frame = NSRect(x: -across.start, y: shown.height - height + down.start, width: width, height: height)
+                holder.layoutSubtreeIfNeeded()
+                let drawn = try settledPicture(of: window, for: name)
+                guard look.isFront else {
+                    throw DesignScoreCaptureError.render("the window for \(name) was drawn dimmed, as a window left behind, and not as the app's front window: this macOS no longer asks a window hasKeyAppearance and hasMainAppearance")
+                }
+                try add(drawn, of: shown, to: picture, across: across, down: down, for: name)
+            }
+        }
+        guard let image = picture.makeImage(),
+              let dest = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil) else {
             throw DesignScoreCaptureError.render("\(name) could not be written")
         }
         CGImageDestinationAddImage(dest, image, nil)
@@ -173,9 +225,37 @@ public enum DesignScoreCapture {
         }
     }
 
-    /// The window server's picture of `window`, at the scale the window is drawn at, once two
-    /// readings a frame apart are the same. A view that never stops changing (a spinner) is pictured
-    /// as it stands when `settleCeiling` runs out.
+    /// One sitting of the window along a length of the frame: where the window starts, and the part
+    /// of the length kept from its picture.
+    private typealias Piece = (start: Int, kept: Range<Int>)
+
+    /// The sittings of a window `shown` long that picture all of `length`. Each keeps what it shows
+    /// but for a margin at an end the frame runs on past.
+    private static func pieces(of shown: Int, along length: Int) -> [Piece] {
+        let margin = min(pieceMargin, (shown - 1) / 2)
+        var pieces: [Piece] = []
+        var from = 0
+        while from < length {
+            let start = from == 0 ? 0 : min(from - margin, length - shown)
+            let end = start + shown >= length ? length : start + shown - margin
+            pieces.append((start, from..<end))
+            from = end
+        }
+        return pieces
+    }
+
+    /// Eight bit premultiplied RGBA in sRGB, whatever space the window server answers in, so a
+    /// channel compares with the browser's.
+    private static func pixels(_ wide: Int, _ high: Int) -> CGContext? {
+        CGColorSpace(name: CGColorSpace.sRGB).flatMap {
+            CGContext(data: nil, width: wide, height: high, bitsPerComponent: 8, bytesPerRow: wide * 4,
+                      space: $0, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        }
+    }
+
+    /// The window server's picture of `window`, at the scale the window is drawn at, once it has
+    /// stayed the same for `settleQuiet`, read a frame apart. A view that never stops changing (a
+    /// spinner) is pictured as it stands when `settleCeiling` runs out.
     private static func settledPicture(of window: NSWindow, for name: String) throws -> CGImage {
         // Found by name. The SDK refuses a direct call from code built for macOS 15 or later, and
         // ScreenCaptureKit, which it names in its place, pictures nothing until a person grants
@@ -186,8 +266,10 @@ public enum DesignScoreCapture {
         }
         let picture = unsafeBitCast(symbol, to: Picture.self)
         let options = CGWindowImageOption([.boundsIgnoreFraming, .bestResolution]).rawValue
+        let frame: TimeInterval = 1.0 / 60
         let started = ProcessInfo.processInfo.systemUptime
         var last: Data?
+        var sameSince = started
         while true {
             window.displayIfNeeded()
             CATransaction.flush()
@@ -196,44 +278,48 @@ public enum DesignScoreCapture {
                   let bytes = image.dataProvider?.data as Data? else {
                 throw DesignScoreCaptureError.render("the window server handed back no picture of the window for \(name); it pictures a window only inside a logged in session")
             }
-            if bytes == last || ProcessInfo.processInfo.systemUptime - started >= settleCeiling { return image }
-            last = bytes
-            RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(1.0 / 60))
+            let now = ProcessInfo.processInfo.systemUptime
+            if bytes != last {
+                last = bytes
+                sameSince = now
+            }
+            if now - sameSince >= settleQuiet || now - started >= settleCeiling { return image }
+            // One turn of the run loop ends at the first timer or event it handles, which can be
+            // a moment after it began, so turns are run until a whole frame has gone by.
+            let next = Date(timeIntervalSinceNow: frame)
+            while Date() < next {
+                if !RunLoop.current.run(mode: .default, before: next) { Thread.sleep(until: next) }
+            }
         }
     }
 
-    /// `drawn` in sRGB at `width` by `height` pixels: each pixel the mean of the square of pixels the
-    /// window drew for that point.
-    private static func atOnePixelAPoint(_ drawn: CGImage, width: Int, height: Int, for name: String) throws -> CGImage {
-        let scale = width > 0 ? drawn.width / width : 0
-        guard scale >= 1, drawn.width == width * scale, drawn.height == height * scale else {
-            throw DesignScoreCaptureError.render("the window for \(name) was pictured \(drawn.width) by \(drawn.height) pixels, no whole multiple of the \(width) by \(height) asked for")
+    /// Writes the part of the frame that `across` and `down` keep into `picture` in sRGB, from
+    /// `drawn`, the window's picture of the frame from where those sittings start: each pixel the
+    /// mean of the square of pixels the window drew for that point.
+    private static func add(_ drawn: CGImage, of shown: (width: Int, height: Int), to picture: CGContext,
+                            across: Piece, down: Piece, for name: String) throws {
+        let scale = shown.width > 0 ? drawn.width / shown.width : 0
+        guard scale >= 1, drawn.width == shown.width * scale, drawn.height == shown.height * scale else {
+            throw DesignScoreCaptureError.render("the window for \(name) was pictured \(drawn.width) by \(drawn.height) pixels, no whole multiple of the \(shown.width) by \(shown.height) points it shows")
         }
-        // Into sRGB, whatever space the window server answered in, so a channel compares with the browser's.
-        func pixels(_ wide: Int, _ high: Int) -> CGContext? {
-            CGColorSpace(name: CGColorSpace.sRGB).flatMap {
-                CGContext(data: nil, width: wide, height: high, bitsPerComponent: 8, bytesPerRow: wide * 4,
-                          space: $0, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
-            }
-        }
-        guard let full = pixels(drawn.width, drawn.height), let small = pixels(width, height),
+        guard let full = pixels(drawn.width, drawn.height),
               let from = full.data?.assumingMemoryBound(to: UInt32.self),
-              let to = small.data?.assumingMemoryBound(to: UInt32.self) else {
+              let to = picture.data?.assumingMemoryBound(to: UInt32.self) else {
             throw DesignScoreCaptureError.render("no sRGB context for \(name)")
         }
         full.draw(drawn, in: CGRect(x: 0, y: 0, width: drawn.width, height: drawn.height))
         // A pixel is four channels in one word. Two of them are summed in each of two words, sixteen
         // bits apart, which holds the sum of any square of pixels a display is drawn at.
-        let fromRow = full.bytesPerRow / 4, toRow = small.bytesPerRow / 4
+        let fromRow = full.bytesPerRow / 4, toRow = picture.bytesPerRow / 4
         let area = UInt32(scale * scale), half = area / 2
-        var y = 0
-        while y < height {
-            var x = 0
-            while x < width {
+        var y = down.kept.lowerBound
+        while y < down.kept.upperBound {
+            var x = across.kept.lowerBound
+            while x < across.kept.upperBound {
                 var even: UInt32 = 0, odd: UInt32 = 0
                 var row = 0
                 while row < scale {
-                    var at = (y * scale + row) * fromRow + x * scale
+                    var at = ((y - down.start) * scale + row) * fromRow + (x - across.start) * scale
                     let end = at + scale
                     while at < end {
                         even += from[at] & 0x00FF_00FF
@@ -249,10 +335,6 @@ public enum DesignScoreCapture {
             }
             y += 1
         }
-        guard let image = small.makeImage() else {
-            throw DesignScoreCaptureError.render("no sRGB picture for \(name)")
-        }
-        return image
     }
 }
 

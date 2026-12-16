@@ -14339,11 +14339,20 @@ The picture is the window server's own picture of the view in a clear window tha
 never comes to the front, and is drawn as the app's front window draws it, so it holds every
 control AppKit draws and every shadow where it falls (claude-config#5278). `ImageRenderer` drew a
 yellow placeholder for each such control, and reading the window back with `cacheDisplay` drew
-every shadow on the wrong side; `test-score-adapters.sh` holds the capture to a window screenshot
-of the same card, at every pixel. It needs a logged in session and no screen recording
-permission, a color comes back as the Mac's display shows it (within a level or two, further
-only where the display cannot show the color), and on a display drawn two pixels a point each
-pixel is the mean of the four the window drew.
+every shadow on the wrong side; `test-score-adapters.sh` holds the capture to the same card in a
+window of the test's own, at every pixel. That window is asked of the window server the way the
+capture asks, so the suite also reads flat colors back as the numbers the view set, at the places
+the view put them. The view is pictured at rest: its animations are switched off, so a view that
+fades, springs or grows in as it appears is drawn as it ends, and the picture is taken once it
+has stayed the same for a tenth of a second, read a frame apart; a view that never rests is
+pictured after two seconds. A frame longer than one picture of a window (16,384 pixels a side) is
+pictured a piece at a time, to within a few levels of the whole. It needs a logged in session and
+no screen recording permission, and on a display drawn two pixels a point each pixel is the mean
+of the four the window drew. A color comes back as the Mac's display shows it: within a level or
+two, and further only where the display cannot show the color, which the window server cut to
+the nearest it can before any picture existed (six window color spaces and three depths were
+tried, and none changes it). On a MacBook's own display those are the saturated blues with almost
+no green, pure blue coming back 0 22 255, and the score counts such a pixel against the build.
 `test-score-adapters.sh` runs the web and terminal adapters' logic against a stand in browser
 everywhere, and on a Mac with Playwright, Chrome and Swift it runs all three for real on fixtures, at
 100% and then changed on purpose; elsewhere each part left unmeasured is said on a `SUITE-PART-UNMEASURED` line, which the
