@@ -131,7 +131,9 @@ egress.allow. The verdict is `clean` only when the monitor was proved live from 
 started until after it stopped, every report the monitor asked for itself arrived (its canaries and
 its test connections, #3576) and nothing outside the allowed hosts was reached; `not-clean`
 names what was; `unmeasured` says why the monitor could not see, a Mac that did not report every
-connection it was asked to among the reasons, and never passes for clean.
+connection it was asked to among the reasons, and never passes for clean. Drive calls run under a
+second profile that also refuses one kind of connection, the helper browser's UDP connect to port
+443 off this machine, and the receipt counts each refusal in `egress.refused` (#3319).
 
 Env: VERIFICATION_HOME (see verification.py). VERIFICATION_LIFELINE_FD, read by `start` alone: the
 number of a descriptor that is the read end of a pipe (the lifeline above), or unset for a run with
@@ -1316,7 +1318,10 @@ def supervise(rdir, repo_lock_fd, pipe_w, lifeline_fd=None):
             monitor = egress.Monitor(rdir, rec["receipt_id"], doc["egress"]["allow"], doc["timeouts"]["egress_s"])
             unavailable = monitor.start()
             wrap = None if unavailable else [monitor.sandbox, "-f", monitor.profile]
-            update_receipt(rdir, egress_sandbox=wrap,
+            # Drive calls get a profile of their own: serve's, and the one refusal egress.py describes
+            # (the helper browser's UDP connect to port 443 off this machine, claude-config#3319).
+            drive_wrap = None if unavailable else [monitor.sandbox, "-f", monitor.drive_profile]
+            update_receipt(rdir, egress_sandbox=wrap, egress_drive_sandbox=drive_wrap,
                            egress_monitor_pgid=None if unavailable else monitor.proc.pid)
             if not unavailable:
                 # Where a drive call writes the test connections it makes around the helper, for this
@@ -1526,7 +1531,7 @@ def start(repo, sha, areas_csv):
                        stop_command_exit=None, worktree=wt, worktree_removed=False, supervisor_pid=None,
                        serve_pid=None, serve_pgid=None, build_stamp=None, build_stamp_source="none",
                        egress={"verdict": "unmeasured", "why": EGRESS_WHY}, egress_sandbox=None,
-                       egress_monitor_pgid=None, drives="drives.jsonl")
+                       egress_drive_sandbox=None, egress_monitor_pgid=None, drives="drives.jsonl")
         git(repo, "worktree", "add", "--detach", wt, sha)
         checkout = git(wt, "rev-parse", "HEAD").stdout.strip()
         update_receipt(rdir, checkout_sha=checkout)
@@ -1622,9 +1627,12 @@ def drive(rid, area, args):
     env.pop("VERIFICATION_URL", None)  # set only when this run serves, never inherited (claude-config#2951)
     if rec.get("url"):
         env["VERIFICATION_URL"] = rec["url"]
-    # Under the same reporting sandbox as serve, so the run's egress verdict covers the drive helper
-    # too. None when the monitor could not start, and then the verdict is already unmeasured.
-    wrap = rec.get("egress_sandbox") or []
+    # Under the reporting sandbox, so the run's egress verdict covers the drive helper too: the drive
+    # profile, which reports as serve's does and also refuses the helper browser's UDP connect to port
+    # 443 off this machine (claude-config#3319). A run whose supervisor predates that profile recorded
+    # only serve's, and its drive calls keep running under that. None when the monitor could not
+    # start, and then the verdict is already unmeasured.
+    wrap = rec.get("egress_drive_sandbox") or rec.get("egress_sandbox") or []
     # One test connection right before the helper starts and one right after it ends, which the run's
     # monitor reads from the ledger its supervisor named (claude-config#3576). A call that is
     # interrupted makes no second one, and the run then reads unmeasured: what the helper started

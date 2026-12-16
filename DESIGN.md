@@ -5386,8 +5386,9 @@ lists. How it works is in README, "Pull requests a session left open". The decis
   issue of two was enough, and the year of a date in a branch name was read as a number. So the
   helper holds no command that closes, the numbers read are closing keywords and the ones the
   branch names (read by mod-kit's one reader of a branch, never a second reading kept here), each is confirmed an issue at the issues endpoint, every one has to be
-  closed, and the result is a question: `Close it unmerged` is the answer the scope modes mod
-  records as his own decision, in a question that names that pull request and no other.
+  closed, and the result is a question: `Close pull request <n> unmerged`, the words `offer` prints,
+  is the answer the scope modes mod records as his own decision, since it names that pull request
+  whatever else the question names (#5207).
 - **One old pull request question a picker.** The first build put every ask row ahead of the
   issues, four questions a picker, so 50 rows left the issues no question for a dozen runs. Now the
   issue question always comes first and at most one pull request follows it. The other choice was
@@ -5396,6 +5397,30 @@ lists. How it works is in README, "Pull requests a session left open". The decis
   answer and nothing else, and the backlog is the triage's job, not the loop's. Which one is
   `offer`'s choice: the one offered longest ago, so a pull request he leaves open comes round only
   after the others, and none can hold the slot.
+- **A stacked pull request merges only when the one under it would (#5106, #5207).** One based on
+  another open pull request's branch is judged by the same rules applied to that pull request,
+  however old it is, since the watcher waits for it to merge first. The sorter and the watcher
+  agree on what a stack is: a base that is not the repository's default branch, as GitHub names
+  it (so a release pull request from `main` stacks nothing on `main`), and the lowest numbered
+  open pull request of this repository from that branch, never a fork's. A base branch no open
+  pull request merges is a question, since the watcher stops on it. Dan's decision on 2026-12-15:
+  a base another account opened, a teammate's, is a question however green, and the watcher stops
+  on it rather than wait hours on someone else's merge. Another account means another login, his
+  own other account included (his decision the same day). A base GitHub has not said conflicts or
+  not is asked again with the same patience as the row itself before the stack is called not
+  ready. The listing already holds every open pull request, so a list asks GitHub only for the
+  default branch; `check`, `offer` and `mine` ask for the base branch's pull requests too, and
+  anything about the base that cannot be read is a question for Dan, never a merge.
+- **The question says what a merge waits on (#5207).** It names what a pull request is stacked on
+  when its why does not already, and quotes the first sentence of a held section of its
+  description, a heading that starts with words such as `Held`, `Why this is a draft` or `Before
+  merging`; list items are sentences of their own. Matching the heading's start keeps out headings
+  like `What stays held`, which in this repository describe a guard. Dan's decision on 2026-12-15:
+  a held section makes no ready pull request a question; the quote shows only when it is asked
+  about for another reason. Those sentences can name other pull requests, so `offer` prints the
+  close answer, `Close pull request <n> unmerged`, for every row: the scope modes mod records a
+  close as his only when the words he picked name exactly one pull request, and it reads the
+  answer before the question. Its own suite holds that those words are recorded.
 - **The list is kept, and nothing acts on a kept row.** Measured on 2026-12-08, sorting cost 42 to 91 seconds for 52 pull
   requests, on every `/next-issue` run, while it read each one's changes; reading only issues and
   a second reading of the unanswered conflicts it was 59 seconds for 51. The daily count now keeps each repository's sorted list,
