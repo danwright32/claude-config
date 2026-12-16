@@ -5,7 +5,8 @@ name: account limits app
 # them unmeasured.
 #
 # It runs only on a pull request that changes the app, the helper the app starts, the board fixtures
-# its Swift tests decode, the two suites below, or this file. No other pull request gets a check from
+# its Swift tests decode, the design score capture those tests compile from the design rounds skill,
+# the two suites below, or this file. No other pull request gets a check from
 # it, and the merge flow waits for the checks a pull request has, never for one by name, so it holds
 # up nothing else. It must stay out of any list of required checks on GitHub: a required check that
 # a path filter skips never reports, and the pull request waits for it forever.
@@ -15,6 +16,7 @@ on:
     paths:
       - 'apps/account-limits/**'
       - 'payload/mods/account-room/**'
+      - 'payload/skills/design-rounds/score/swiftui/DesignScoreTests/DesignScoreCapture.swift'
       - 'tests/fixtures/account-limits-board/**'
       - 'tests/test-account-limits-app.sh'
       - 'tests/test-account-limits-app-scan.sh'

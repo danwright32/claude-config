@@ -14690,7 +14690,26 @@ file (the document its `designFrameDocument(<id>)` gives, as a page of its own) 
 fixture route (the page with `?frame=<id>`) at the
 frame's width in one Chrome, runs `<design>.checks.js` on both, and scores. `score/swiftui/DesignScoreTests/DesignScoreCapture.swift` (SwiftUI) is copied into an
 app's UI test target: after `capture-web.mjs --design-only` draws the design's side, a snapshot test
-renders the real view per frame at scale 1 in sRGB, with Swift checks, into the same capture.
+pictures the real view per frame, one pixel a point in sRGB, with Swift checks, into the same capture.
+The picture is the window server's own picture of the view in a clear window that is on no screen,
+never comes to the front, and is drawn as the app's front window draws it, so it holds every
+control AppKit draws and every shadow where it falls (claude-config#5278). `ImageRenderer` drew a
+yellow placeholder for each such control, and reading the window back with `cacheDisplay` drew
+every shadow on the wrong side; `test-score-adapters.sh` holds the capture to the same card in a
+window of the test's own, at every pixel. That window is asked of the window server the way the
+capture asks, so the suite also reads flat colors back as the numbers the view set, at the places
+the view put them. The view is pictured at rest: its animations are switched off, so a view that
+fades, springs or grows in as it appears is drawn as it ends, and the picture is taken once it
+has stayed the same for a tenth of a second, read a frame apart; a view that never rests is
+pictured after two seconds. A frame longer than one picture of a window (16,384 pixels a side) is
+pictured a piece at a time, to within a few levels of the whole. It needs no screen recording
+permission, and it throws where the window server hands back no picture, which has not been seen,
+so its cause is not measured: a run outside a logged in session is one to rule out. On a display
+drawn two pixels a point each pixel is the mean of the four the window drew. A color comes back as the Mac's display shows it: within a level or
+two, and further only where the display cannot show the color, which the window server cut to
+the nearest it can before any picture existed (six window color spaces and three depths were
+tried, and none changes it). On a MacBook's own display those are the saturated blues with almost
+no green, pure blue coming back 0 22 255, and the score counts such a pixel against the build.
 `test-score-adapters.sh` runs the web and terminal adapters' logic against a stand in browser
 everywhere, and on a Mac with Playwright, Chrome and Swift it runs all three for real on fixtures, at
 100% and then changed on purpose; elsewhere each part left unmeasured is said on a `SUITE-PART-UNMEASURED` line, which the
@@ -14699,8 +14718,8 @@ whose toolchain is the command line tools alone, which have no XCTest: `score/sw
 that from the `swift test` attempt itself and still fails on any other compile error
 (claude-config#1400, tested by `test-swift-xctest.sh`). It also runs the whole
 chain: a settled file `make-settled.py` wrote, against an app drawing the same fixture in the same
-chrome, at 100%, and failing the decision when the app's heading changes. All of it took 27 seconds
-on this Mac on 2026-10-20.
+chrome, at 100%, and failing the decision when the app's heading changes. All of it took 46 seconds
+on this Mac on 2026-12-16, read once, with the SwiftUI adapter's thirteen snapshot tests in it.
 
 **One Playwright per Mac, and a copy for an app's CI** (claude-config#1385, Dan's decisions of
 2026-10-20). `capture-web.mjs` draws with the app's own Playwright first (the booking app has one), then the
