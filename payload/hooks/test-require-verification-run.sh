@@ -2,7 +2,8 @@
 #
 # test-require-verification-run.sh: the merge check that requires a passing verification run per
 # touched area (claude-config#1529), and verification-tally-notice.sh, the main session hook that
-# asks Dan to switch a repository to block once its warn tally reaches its count.
+# asks Dan to switch a repository to block once the pass rate in its warn tally moves, or holds
+# high for a week (#5226).
 #
 # Every case runs the REAL hook with a fake `gh` first on PATH, so what is tested is the hook's own
 # reading of GitHub's answers and its own words, not a rewrite of its logic here (L52). The judgment
@@ -383,12 +384,29 @@ lines="$(cat "$HOME_V/merge-tally/acme/widget.jsonl" 2>/dev/null | grep -c .)"
 [ "$lines" = 5 ] && pass || fail "the tally holds $lines lines, wanted 5"
 says "$ctx" "5 pull requests judged" && pass || fail "the last verdict does not count the tally: $ctx"
 
-echo "verification-tally-notice: the count reached raises the switch to block picker, in the main session only"
+echo "verification-tally-notice: a moved pass rate raises the switch to block picker, in the main session only"
 notice() {  # $1 = extra payload JSON or empty
   # A guard that leaves before reading stdin closes the pipe on the writer, which is the hook doing
   # its job, so the writer's broken pipe is not reported.
   payload "ls" "$REPO" "${1:-}" 2>/dev/null | VERIFICATION_HOME="$HOME_V" bash "$NOTICE"
 }
+# Five pull requests judged is fewer than the window, so there is no pass rate yet, and a count alone
+# never asks (claude-config#5226).
+out="$(notice)"
+expect_allow "five pull requests judged, with no pass rate yet, ask nothing" "$out"
+# Grown to the window, every one refused for unmeasured egress, after Dan was last asked at 50%: the
+# rate has moved 50 points.
+# The scripts folder is spelt from HOOK_DIR as an argument, as the notice spells it, so the Slack
+# drafts gate can place the import.
+VERIFICATION_HOME="$HOME_V" python3 -B -c '
+import json, sys
+sys.path.insert(0, sys.argv[1])
+import verification as v
+for pr in range(100, 100 + v.TALLY_WINDOW - 5):
+    v.tally_append("acme/widget", pr, "1" * 40, False, ["egress-unmeasured"])
+with open(v.tally_file("acme/widget")[:-len(".jsonl")] + ".asked", "w") as f:
+    f.write(json.dumps({"schema": v.TALLY_ASKED_SCHEMA, "rate": 0.5, "at": "2026-11-01T00:00:00Z", "prs": 40}))
+' "$HOOK_DIR/../skills/verification-guides/scripts" || fail "the tally could not be grown to the window"
 out="$(notice '{"agent_id": "abc"}')"
 expect_allow "a subagent is never asked to raise a picker" "$out"
 out="$(CLAUDE_DETACHED_RUN=1 notice)"
@@ -401,6 +419,25 @@ cp -R "$HOME_V" "$WORK/home-bare"
 out="$(payload "ls" "$REPO" "" 2>/dev/null | (cd "$HOOK_DIR" && VERIFICATION_HOME="$WORK/home-bare" bash verification-tally-notice.sh))"
 if [ "$(printf '%s' "$out" | jq -r '.decision // ""' 2>/dev/null)" = block ] && says "$(printf '%s' "$out" | jq -r '.reason // ""' 2>/dev/null)" "Switch to block"; then pass
 else fail "run by its bare name from its own folder, the notice did not ask for the picker: ${out:0:300}"; fi
+# A rate that held at 90% or more for a week asks without having moved, so the question says it held
+# and never that it changed. Fifty passes ten days ago and ten since, on a tally never asked about.
+mkdir -p "$WORK/home-held"
+VERIFICATION_HOME="$WORK/home-held" python3 -B -c '
+import json, os, sys, time
+sys.path.insert(0, sys.argv[1])
+import verification as v
+path = v.tally_file("acme/widget")
+os.makedirs(os.path.dirname(path), exist_ok=True)
+now = int(time.time())
+stamps = [now - 10 * 86400 + 60 * i for i in range(50)] + [now - 86400 + 60 * i for i in range(10)]
+with open(path, "w") as f:
+    for pr, t in enumerate(stamps, 100):
+        f.write(json.dumps({"schema": v.TALLY_SCHEMA, "repo": "acme/widget", "pr": pr, "head_sha": "1" * 40,
+                            "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t)), "passed": True, "kinds": []}) + "\n")
+' "$HOOK_DIR/../skills/verification-guides/scripts" || fail "the held tally could not be written"
+held="$(payload "ls" "$REPO" "" 2>/dev/null | VERIFICATION_HOME="$WORK/home-held" bash "$NOTICE" | jq -r '.reason // ""' 2>/dev/null)"
+if says "$held" "has held at 90% or more" && ! says "$held" "has changed"; then pass
+else fail "a held pass rate was not asked about as held, or was said to have changed: ${held:0:300}"; fi
 # Asleep nobody is there to answer the picker, so the notice stands down. In the session Dan took
 # out of the night with /wake-here (claude-config#4437) it asks again, and in no other session.
 # Each on a copy of the tally, as above.
@@ -425,8 +462,10 @@ if [ "$(printf '%s' "$out" | jq -r '.decision // ""' 2>/dev/null)" = block ] && 
    && says "$reason" "acme/widget" && says "$reason" "Switch to block" && says "$reason" "egress-unmeasured"; then pass
 else fail "the notice did not ask for the picker with the tally: ${out:0:500}"; fi
 says "$reason" "Recommended: Keep warn" && pass || fail "with every refusal unmeasured egress, keeping warn is not what it recommends: $reason"
+says "$reason" "moved from 50% (when Dan was last asked" && says "$reason" "to 0%" && pass \
+  || fail "the question does not say how the pass rate moved: $reason"
 out="$(notice)"
-expect_allow "asked once, then quiet until five more pull requests" "$out"
+expect_allow "asked once, then quiet until the pass rate moves again" "$out"
 rm -rf "$WORK/empty-home"; mkdir -p "$WORK/empty-home"
 out="$(payload "ls" "$REPO" "" | VERIFICATION_HOME="$WORK/empty-home" bash "$NOTICE")"
 expect_allow "no tally at all" "$out"

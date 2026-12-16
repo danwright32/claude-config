@@ -1297,11 +1297,47 @@ def stepped(world, change):
         return (stack[-1], stack[:-1] + (d,), keeps) if stack else world
     return (stack[-1], stack[:-1], keeps) if stack else world
 
-def shell_runs(text, start, shown=None, depth=0):
+PYTHON_PROGRAM = re.compile(r"python[0-9.]*\Z")
+
+def python_given(command):
+    """What one command hands python to run: the word after -c as the shell hands it over, "" where
+    the script is read by python from its input, or None where the command is no python, or runs
+    a file or a module."""
+    try:
+        words = _sw.shell_split(_sw.command_rest(command)[0])
+    except Exception:
+        return None
+    if not words or not PYTHON_PROGRAM.match(words[0].rsplit("/", 1)[-1]):
+        return None
+    k = 1
+    while k < len(words):
+        w = words[k]
+        if w == "-" or _sw.REDIRECT_WORD.match(w):
+            return ""
+        if w.startswith("--"):
+            k += 2 if w == "--check-hash-based-pycs" else 1
+        elif w.startswith("-"):
+            step = 1
+            for j, c in enumerate(w[1:], 1):
+                if c == "c":
+                    return w[j + 1:] or (words[k + 1] if k + 1 < len(words) else None)
+                if c == "m":
+                    return None
+                if c in "WX":
+                    step = 1 if w[j + 1:] else 2
+                    break
+            k += step
+        else:
+            return None
+    return ""
+
+def shell_runs(text, start, shown=None, depth=0, scripts=None):
     """(folders, text) for each pipeline text runs, each string one of its commands hands a shell
     and each heredoc body it holds, with every folder the shell may run it in. shown is text with
     the bodies that are only copied blanked, and is where a body is read from. Raises when the
-    shared reader cannot vouch for its reading, so the caller judges every folder there is."""
+    shared reader cannot vouch for its reading, so the caller judges every folder there is.
+    scripts, a list, is given (folders, script) for each script a command hands python inline: the
+    word after -c, or the heredoc body python reads from its input (claude-config#5169)."""
     parts, spans, heredocs, unsure = [], [], [], []
     found = _sw.commands(text, "", heredocs=heredocs, parts=parts, spans=spans, unsure=unsure)
     if unsure or len(found) != len(parts) or len(heredocs) != len(spans):
@@ -1324,6 +1360,10 @@ def shell_runs(text, start, shown=None, depth=0):
             f = shells[scope[-1]] = {"worlds": list(opened_by["worlds"]), "pipe": [], "in": None, "piped": False}
         worlds = f["worlds"]
         ran_in.append(folders(worlds))
+        if scripts is not None:
+            given = python_given(t)
+            if given:
+                scripts.append((ran_in[-1], given))
         if f["in"] is None:
             f["in"] = folders(worlds)
         f["pipe"].append(t)
@@ -1344,7 +1384,7 @@ def shell_runs(text, start, shown=None, depth=0):
                 # here, the string was read by nothing new and said nothing (L42).
                 if string and string[1] is not None:
                     for d in dirs:
-                        out += shell_runs(string[1], d, None, depth + 1)
+                        out += shell_runs(string[1], d, None, depth + 1, scripts)
         target = _sw.cd_target(t)
         change = ("cd", target) if target is not None else stack_change(t)
         if change is None or p["how"] == "&":
@@ -1368,6 +1408,8 @@ def shell_runs(text, start, shown=None, depth=0):
             raise ValueError("a heredoc body no command was found for")
         body = (shown if shown is not None else text)[body_start:body_end]
         out.append((ran_in[at], Unrun(body) if no_runner else body))
+        if scripts is not None and python_given(found[at][1]) == "":
+            scripts.append((ran_in[at], body))
     return out
 
 base = cwd
@@ -1404,7 +1446,7 @@ OPENED_PATH = r"open\(\s*([\"\x27][^\"\x27]+[\"\x27])\s*,\s*[\"\x27][wa]"
 #     so no module it wrote itself is imported. A string the script fills in as it runs (an f
 #     string) is code, never text. These are lists of names. They are no proof that a script
 #     cannot run a command: one written to get round them can, as one written to get round the
-#     reading of paths always could ("pay" + "load/x").
+#     reading of paths still can (a path built letter by letter).
 #  5. Where the script writes is written out (script_places_known). Each place handed to open(,
 #     to a path object or to a function of os, shutil, io or tempfile is a whole word in quotes,
 #     a name set only to such words, or made from those by a path object or by a function of
@@ -1415,7 +1457,7 @@ OPENED_PATH = r"open\(\s*([\"\x27][^\"\x27]+[\"\x27])\s*,\s*[\"\x27][wa]"
 #     folders keeps the old reading, so a path that sits in a longer string cannot become a file
 #     the script opens without being read. Each of those modules is reached by its own name,
 #     never through another module (glob.os). A place put together from separate words is
-#     still not judged, here as before.
+#     judged by a reading of its own (script_places, below), which this row leaves as it is.
 #  6. The string is a longer string: with the space around it and one pair of quotes around it
 #     set aside, it still holds a space, a line break or a quote. A string that is, whole, one
 #     word is never blanked, so a path the script names is judged exactly as before, with or
@@ -1469,10 +1511,11 @@ def script_name_runs(word):
     return (SCRIPT_RUNS.match(word) is not None or SCRIPT_RUNS_PART.search(word) is not None
             or not word.isascii())
 
-def script_places_known(tree, from_names):
+def script_places_known(tree, from_names, told=None):
     """Whether every place the script hands to a call that takes a file is written out in it: a
     whole word in quotes, a name set only to such words, or made from those alone. from_names
-    are the names the script took out of a module of files."""
+    are the names the script took out of a module of files. told, a list, is given the test
+    this makes of one expression, for a caller that asks it of others."""
     roots = SCRIPT_FILE_MODULES + SCRIPT_PATH_TYPES + tuple(from_names)
     def root_of(n):
         while isinstance(n, ast.Attribute):
@@ -1530,6 +1573,8 @@ def script_places_known(tree, from_names):
     for _ in range(8):
         good = set(k for k, values in assigns.items()
                    if k not in bad and len(values) == stores.get(k, 0) and all(known(v) for v in values))
+    if told is not None:
+        told.append(known)
     for n in nodes:
         for child in ast.iter_child_nodes(n):
             # open, a path type or a module of files stands only where it is called or read
@@ -1557,7 +1602,7 @@ def script_places_known(tree, from_names):
             if not n.args or not known(n.args[0]) or any(k.arg in ("file", None) for k in n.keywords):
                 return False
         elif isinstance(f, ast.Attribute) and f.attr == "open":
-            if not all(known(a) for a in n.args):
+            if not (all(known(a) for a in n.args) and all(known(k.value) for k in n.keywords)):
                 return False
         elif file_call(n) or (isinstance(f, ast.Attribute) and f.attr in SCRIPT_PATH_MAKERS + SCRIPT_PATH_MOVERS and path_method(f)):
             if not (all(known(a) for a in n.args) and all(known(k.value) for k in n.keywords)):
@@ -1715,6 +1760,313 @@ def script_strings_as_text(cmd):
     except Exception:
         return cmd
 
+# THE PLACES AN INLINE PYTHON SCRIPT MAKES OR HOLDS IN A LONGER STRING (claude-config#5169, #5150).
+#
+# Where a script writes was read from its quoted words alone: a word in quotes that names
+# payload/. So a place the script puts together was read by nothing, and neither was one that
+# sits inside a longer string. Each wrote into a checkout unseen, measured on stand in files:
+#
+#   open(os.path.join("payload", "hooks", "x.sh"), "w")       words joined by a call
+#   open("pay" + "load/hooks/x.sh", "w")                      or by a +, or two strings side by side
+#   open(os.path.join(os.environ["RA"], "payload", "x"), "w") a value from the environment
+#   Path("payload/hooks/a b.sh").write_text("x")              a name with a space
+#   for p in "payload/a payload/b".split(): open(p, "w")      a list of paths in one string
+#
+# So Python is asked what the script says (ast), in the text the "paths" reading has, where the
+# rows of TEXT_KINDS have already blanked what is only text. Three readings, each only added:
+#
+#  1. What one expression makes. Words joined by +, by / on a path object, by a join( or a
+#     joinpath(, by a path type given several words, in an f string, by .format or by % are
+#     judged as the one place they make. A name set once, to such words, stands for them, and
+#     the folder the script runs in stands for itself (os.getcwd(), Path.cwd(), os.curdir, in
+#     a script that holds no chdir and gives os, the path type and getcwd no meaning of its
+#     own). Any other piece (the environment, a call, a name set twice, a name from a loop)
+#     is a value only the run knows, written ${the piece as the script has it}, or $_ where
+#     that would read as a value of the shell. What such a place is judged by:
+#       a. Where the piece comes after every payload word and a folder stands before it, the
+#          words up to that folder are the known part of the place, and they are judged where
+#          they land, as a typed path is: refused in a payload folder at risk, let through
+#          in a folder that is none.
+#       b. Where a payload word follows the piece, or no folder stands before it, where the
+#          place lands cannot be told: the piece may be a full path, which a join starts
+#          over from, or a folder of any name. It is judged as a typed path holding a shell
+#          variable is: refused where its words name payload, whatever folder is written
+#          before the piece.
+#       c. Where the script writes out every place it opens (script_places_known), such a
+#          place is handed to no call that takes a file, so it is no place the script opens
+#          (a web address, a message), unless that test takes the piece itself for written
+#          out (a call of os or tempfile this reading follows no further, so a place under
+#          tempfile.mkdtemp() is refused by b).
+#  2. A string that is one word naming payload once Python has read it, where the script spells
+#     it some other way (an escape, a line joined by a backslash, two strings side by side).
+#  3. A longer string, and a place made in 1 that holds a space: its payload words, and the
+#     whole of it where it is one line, since a name may hold a space. Only where the script
+#     does not write out every place it opens (script_places_known, the test the script string
+#     row of TEXT_KINDS makes) or takes a module or a name of one under another name. Where
+#     every place is written out, no longer string can be a file the script opens, and a script
+#     that only mentions a payload path in what it writes is read as it was.
+#
+# A place that names no payload folder and holds a slash is judged by where it really is (MAYBE),
+# and never by how many names the file there has (TEXT): that is asked of a path the script has
+# whole in quotes. A script Python cannot parse has every payload word it holds outside a comment
+# taken for a write. Held to PLACES_MAX places that name payload and as many that name none for
+# one script: with more, the rest cannot be told, and that is refused in its own words (UNTOLD).
+# Each step is taken once for each piece of the script, so the reading grows with its size.
+PLACE = object()  # marks a place read here: (PLACE, its words, whether they name payload)
+PLACES_MAX = 256
+# No path is longer than this, so a name that stands for more is a value, never a place.
+PLACE_CHARS = 1024
+PLACE_NAMES = re.compile(r"(?i)payload/|(?:^|/)payload\Z")
+QUOTED_PLACE = re.compile(r"(?=([\"\x27])([^\"\x27\s]*)\1)")
+PLACE_STEPS = ("expandvars", "expanduser", "abspath", "realpath", "normpath", "normcase", "fspath", "fsdecode",
+               "fsencode", "str", "strip", "rstrip", "lstrip", "resolve", "absolute", "as_posix", "decode", "encode")
+FORMAT_FIELD = r"%(?:\([^)\n]*\))?[-#0 +]*[0-9*]*(?:\.[0-9*]+)?[sdrifaxXeEgGco]"
+
+def script_places(script):
+    """(the places, whether there were more than are read). A place is (its words, whether they
+    name payload), one for each place an inline Python script makes in one expression or holds
+    in a string, by the readings above. Raises where Python cannot parse the script."""
+    tree = ast.parse(script)
+    nodes = list(ast.walk(tree))
+    stores, assigns, bad, from_names, renamed = {}, {}, set(), [], False
+    # A script that moves to another folder, by whatever name it calls that, has no folder its
+    # places can be judged from.
+    moves = "chdir" in script
+    # own: the names the script gives a meaning of its own, so os, a path type or getcwd under
+    # one of them no longer comes from Python. patched: the names it sets on something else
+    # (os.getcwd). from_os: the names taken from os as they are.
+    own, patched, from_os = set(), set(), set()
+    for n in nodes:
+        if isinstance(n, ast.Name) and not isinstance(n.ctx, ast.Load):
+            stores[n.id] = stores.get(n.id, 0) + 1
+            own.add(n.id)
+        if isinstance(n, ast.Attribute) and not isinstance(n.ctx, ast.Load):
+            patched.add(n.attr)
+        if isinstance(n, (ast.Import, ast.ImportFrom)):
+            home = None if isinstance(n, ast.Import) or n.level else n.module
+            for a in n.names:
+                if a.asname or a.name == "*" or home not in (None, "os", "pathlib"):
+                    own.add(a.asname or a.name)
+                elif home == "os":
+                    from_os.add(a.name)
+        elif not isinstance(n, (ast.alias, ast.keyword)):
+            for field in ("name", "rest", "arg"):
+                if isinstance(getattr(n, field, None), str):
+                    own.add(getattr(n, field))
+        if isinstance(n, (ast.Global, ast.Nonlocal)):
+            own.update(n.names)
+        if isinstance(n, ast.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name):
+            assigns.setdefault(n.targets[0].id, []).append(n.value)
+        for field in ("name", "rest", "arg", "asname"):
+            if isinstance(getattr(n, field, None), str):
+                bad.add(getattr(n, field).split(".")[0])
+        if isinstance(n, (ast.Global, ast.Nonlocal)):
+            bad.update(n.names)
+        if isinstance(n, (ast.Import, ast.ImportFrom)):
+            renamed = renamed or any(a.asname or a.name == "*" for a in n.names)
+            if isinstance(n, ast.ImportFrom) and n.module and not n.level and n.module.split(".")[0] in SCRIPT_FILE_MODULES:
+                from_names += [a.name for a in n.names]
+    taken = set()
+    rows = []
+    def hole(n):
+        # The piece as the script has it, cut from its own line by the offsets Python gives, the
+        # lines split once. With no space in it, so a place is one word whatever the piece holds.
+        if not rows:
+            rows.extend(r.encode("utf-8", "replace") for r in re.split(r"\r\n|\r|\n", script))
+        src = ""
+        if getattr(n, "end_lineno", None) == getattr(n, "lineno", 0) and n.lineno <= len(rows):
+            src = re.sub(r"\s+", "", rows[n.lineno - 1][n.col_offset:n.end_col_offset].decode("utf-8", "replace"))
+        plain = src and len(src) <= 60 and re.search(r"[{}`\x00-\x1f\x7f]|(?i:payload)", src) is None
+        # A name of the script spelled HOME or PWD is no value of the shell, so it is never
+        # written as one the place of a path would fill in.
+        return "${" + src + "}" if plain and src not in ("HOME", "PWD") else HOLE
+    def here(name):
+        # Whether a call or a value reached by this name still stands for the folder the script
+        # runs in: the script stays in that folder and gives no such name a meaning of its own.
+        return not moves and name not in own and "*" not in own and not patched & set(("getcwd", "cwd", "curdir"))
+    def joined(pieces):
+        out = ""
+        for p in pieces:
+            out = p if not out or p.startswith("/") else out.rstrip("/") + "/" + p
+        return out
+    def spread(args):
+        # f(*[a, b]) hands f the words a and b.
+        out = []
+        for a in args:
+            out += a.value.elts if isinstance(a, ast.Starred) and isinstance(a.value, (ast.List, ast.Tuple)) else [a]
+        return out
+    def root_of(n):
+        while isinstance(n, ast.Attribute):
+            n = n.value
+        return n.id if isinstance(n, ast.Name) else None
+    named, chain = {}, [0]
+    def piece(n, depth=0, own=True):
+        # own: n is written inside the expression being judged, so it is judged with that
+        # expression and never by itself. What a name stands for is written elsewhere, and is
+        # judged there as well.
+        if own:
+            taken.add(id(n))
+        if depth > 24:
+            return hole(n)
+        if isinstance(n, ast.Constant):
+            if isinstance(n.value, str):
+                return n.value
+            return n.value.decode("utf-8", "replace") if isinstance(n.value, bytes) else hole(n)
+        if isinstance(n, ast.JoinedStr):
+            return "".join(piece(v, depth + 1, own) for v in n.values)
+        if isinstance(n, ast.FormattedValue):
+            return piece(n.value, depth + 1, own)
+        if isinstance(n, ast.Name):
+            # What a name set once stands for is worked out once, however often it is used.
+            if n.id not in named:
+                values = assigns.get(n.id, [])
+                if n.id in bad or len(values) != 1 or stores.get(n.id, 0) != 1 or chain[0] >= 24:
+                    return hole(n)
+                named[n.id] = None
+                chain[0] += 1
+                v = piece(values[0], 0, False)
+                chain[0] -= 1
+                named[n.id] = v if len(v) <= PLACE_CHARS else None
+            return hole(n) if named[n.id] is None else named[n.id]
+        if isinstance(n, ast.Attribute) and n.attr == "curdir" and root_of(n) == "os" and here("os"):
+            return "."
+        if isinstance(n, ast.BinOp):
+            if isinstance(n.op, ast.Add):
+                return piece(n.left, depth + 1, own) + piece(n.right, depth + 1, own)
+            if isinstance(n.op, ast.Div):
+                return joined([piece(n.left, depth + 1, own), piece(n.right, depth + 1, own)])
+            if isinstance(n.op, ast.Mod):
+                right = n.right.elts if isinstance(n.right, ast.Tuple) else [n.right]
+                given = [] if isinstance(n.right, ast.Dict) else [piece(e, depth + 1, own) for e in right]
+                return re.sub(FORMAT_FIELD, lambda m: given.pop(0) if given and "(" not in m.group(0) else HOLE,
+                              piece(n.left, depth + 1, own))
+            return hole(n)
+        if isinstance(n, ast.Call):
+            f = n.func
+            name = f.attr if isinstance(f, ast.Attribute) else f.id if isinstance(f, ast.Name) else ""
+            # The folder the script runs in is the one its places are judged from, unless the
+            # script moves to another or the call does not come from Python.
+            if name in ("getcwd", "cwd") and not n.args and not n.keywords \
+                    and (here(f.id) and f.id == "getcwd" and f.id in from_os if isinstance(f, ast.Name)
+                         else root_of(f) in ("os", "pathlib") + SCRIPT_PATH_TYPES and here(root_of(f))):
+                return "."
+            if name == "join" and isinstance(f, ast.Attribute):
+                sep = f.value.value if isinstance(f.value, ast.Constant) else None
+                if isinstance(f.value, ast.Attribute) and f.value.attr == "sep" and root_of(f.value) == "os":
+                    sep = "/"
+                if sep is not None or isinstance(f.value, ast.Constant):
+                    if isinstance(sep, str) and len(n.args) == 1 and isinstance(n.args[0], (ast.List, ast.Tuple)):
+                        return sep.join(piece(e, depth + 1, own) for e in n.args[0].elts)
+                    return hole(n)
+                return joined([piece(a, depth + 1, own) for a in spread(n.args)]) if n.args else hole(n)
+            if name == "joinpath" and isinstance(f, ast.Attribute):
+                return joined([piece(f.value, depth + 1, own)] + [piece(a, depth + 1, own) for a in spread(n.args)])
+            if name in SCRIPT_PATH_TYPES:
+                return joined([piece(a, depth + 1, own) for a in spread(n.args)]) if n.args else "."
+            if name == "format" and isinstance(f, ast.Attribute):
+                given = [piece(a, depth + 1, own) for a in n.args]
+                by_name = dict((k.arg, piece(k.value, depth + 1, own)) for k in n.keywords if k.arg)
+                met = [0]
+                def field(m):
+                    key = re.split(r"[.\[!:]", m.group(1), 1)[0]
+                    if key == "":
+                        key = str(met[0])
+                        met[0] += 1
+                    if key.isdigit():
+                        return given[int(key)] if int(key) < len(given) else HOLE
+                    return by_name.get(key, HOLE)
+                return re.sub(r"\{([^{}\n]*)\}", field, piece(f.value, depth + 1, own))
+            if name in PLACE_STEPS:
+                of_module = isinstance(f, ast.Name) or root_of(f) in ("os", "posixpath", "ntpath", "pathlib")
+                if of_module and n.args:
+                    return piece(n.args[0], depth + 1, own)
+                if isinstance(f, ast.Attribute) and not of_module:
+                    return piece(f.value, depth + 1, own)
+        return hole(n)
+    told = []
+    try:
+        written_out = not renamed and script_places_known(tree, from_names, told)
+    except Exception:
+        written_out = False
+    out, seen, count, more = [], set(), {True: 0, False: 0}, [False]
+    def note(words):
+        at = SHELL_VALUE.search(words)
+        if at is not None and PLACE_NAMES.search(words) and PLACE_NAMES.search(words, at.start()) is None:
+            # A piece only the run knows, after every payload word. The words before it, to the
+            # folder they end in, are the known part of the place, judged where it lands. Where
+            # a payload word follows the piece, or no folder stands before it, where the place
+            # lands cannot be told (the piece may be a full path, or a folder of any name), and
+            # its words are kept whole.
+            known_part = words[:words.rfind("/", 0, at.start()) + 1]
+            if [s for s in known_part.split("/") if s not in ("", ".")]:
+                words = known_part
+        if words in seen or "\n" in words or "\x00" in words:
+            return
+        sure = PLACE_NAMES.search(words) is not None
+        if count[sure] >= PLACES_MAX:
+            more[0] = True
+            return
+        count[sure] += 1
+        seen.add(words)
+        out.append((words, sure))
+    def longer(value):
+        if written_out:
+            return
+        whole = value.strip()
+        if PLACE_NAMES.search(whole):
+            note(whole)
+        for m in re.finditer(PAYLOAD_WORD, value):
+            note(m.group(0))
+    # The words the script has whole in quotes: the reading of quoted words judges those.
+    quoted = set(m.group(2) for m in QUOTED_PLACE.finditer(script) if PLACE_NAMES.search(m.group(2)))
+    for n in nodes:
+        # A piece of a place already made above is judged with that place, never by itself.
+        if id(n) in taken:
+            continue
+        if isinstance(n, ast.Constant) and isinstance(n.value, str):
+            v = n.value
+            if re.search(r"[\s\"\x27]", v):
+                longer(v)
+            elif PLACE_NAMES.search(v) and v not in quoted:
+                note(v)
+            continue
+        made = isinstance(n, ast.JoinedStr) or (isinstance(n, ast.BinOp) and isinstance(n.op, (ast.Add, ast.Div, ast.Mod)))
+        if isinstance(n, ast.Call):
+            f = n.func
+            name = f.attr if isinstance(f, ast.Attribute) else f.id if isinstance(f, ast.Name) else ""
+            made = name in ("join", "joinpath", "format") + SCRIPT_PATH_TYPES
+        if not made:
+            continue
+        v = piece(n)
+        # Where the script writes out every place it opens, a place with a piece only the run
+        # knows is handed to no call that takes a file, unless that test takes the piece for
+        # written out (a call of os it can follow no further).
+        if written_out and SHELL_VALUE.search(v) and not (told and told[0](n)):
+            continue
+        if re.search(r"\s", v):
+            longer(v)
+        elif PLACE_NAMES.search(v) or ("/" in v and "$" not in v):
+            note(v)
+    return out, more[0]
+
+def unread_places(script):
+    """(every payload word of a script Python could not parse, each taken for a write, whether
+    there were more than are read). A comment is set aside where the script can still be cut
+    into its words: a version of Python newer than the one this gate runs under may parse what
+    this one cannot, and a comment is no place in any version."""
+    text = script
+    try:
+        lines = script.split("\n")
+        for tok in tokenize.generate_tokens(io.StringIO(script).readline):
+            if tok.type == tokenize.COMMENT:
+                row, start = tok.start
+                lines[row - 1] = lines[row - 1][:start] + " " * (tok.end[1] - start) + lines[row - 1][tok.end[1]:]
+        text = "\n".join(lines)
+    except Exception:
+        text = script
+    words = list(dict.fromkeys(m.group(0) for m in re.finditer(PAYLOAD_WORD, text)))
+    return [(w, True) for w in words[:PLACES_MAX]], len(words) > PLACES_MAX
+
 # THE TEXT A COMMAND ONLY WRITES, DECIDED IN ONE TABLE (claude-config#5081).
 #
 # A command holds text it only writes: words the shell runs nothing from, handed to no program as
@@ -1838,6 +2190,94 @@ LINK_CALLS = (r"\.(?:sym|hard)?link(?:Sync|_to)?\(",
               r"(?:^|[\s;&|(])(?:perl|ruby|php)\b[^\n]*?(?<![A-Za-z0-9_.])(?:sym)?link\s+[\"\x27$@]",
               r"[\[(,]\s*[\"\x27]ln[\"\x27]\s*[,\])]")
 WRITE_CALLS += LINK_CALLS
+# EVERY WAY PYTHON OPENS A FILE TO WRITE (claude-config#5169). The first pattern of WRITE_CALLS
+# wants a comma and then a quote before the mode, and stops at the first closing bracket. So
+# Path(p).open("w"), open(p, mode="w") and open(f(p), "w") were scripts that write nothing, and a
+# payload path such a script names whole was judged by nobody. The words of each open( call are
+# read here instead, brackets and quotes followed to the bracket that closes the call, and the
+# call writes where:
+#   1. a word of it is, whole, a mode that writes: the second word of open(, any word of .open(,
+#      where a path object takes the mode first and a module (io, gzip) takes it second;
+#   2. its mode= is such a mode, or is no quoted word at all, so it cannot be read;
+#   3. the second word of open( is no quoted word: one that holds a mode that writes
+#      ("w" if new else "r"), or a value, which cannot be read (never one with a dollar sign, a
+#      variable of perl, php or the shell, nor the flag O_RDONLY);
+#   4. open( is handed its words as a list (*words, **named).
+# A call whose closing bracket is not found within OPEN_WORDS_MAX characters writes where any
+# quoted word after it is such a mode. And any call to open( writes where the text also holds a
+# flag os.open takes to write, in the call or held in a name. Such a flag with no call to open(
+# anywhere is a word and nothing more, as in a search of a file for it.
+# This reading is only added: the patterns above still say what they said.
+OPEN_FLAG = re.compile(r"(?<![A-Za-z0-9_])O_(?:WRONLY|RDWR|APPEND|CREAT|TRUNC|EXCL)(?![A-Za-z0-9_])")
+OPEN_CALL = re.compile(r"(?<![A-Za-z0-9_])open\s*\(")
+OPEN_WORDS_MAX = 2000
+QUOTED_ALONE = re.compile(r"[rbuRBU]{0,2}\\?([\"\x27])([^\"\x27\\\n]*)\\?\1\Z")
+MODE_WORD = re.compile(r"\\?[\"\x27]([rwaxbt+]{1,4})\\?[\"\x27]")
+
+def write_mode(word):
+    """Whether word is a mode open() takes that writes: one of r, w, a and x, at most one of b
+    and t, at most one +, no letter twice, and w, a, x or + among them."""
+    return (len(set(word)) == len(word) and len([c for c in word if c in "rwax"]) == 1
+            and not ("b" in word and "t" in word) and re.search(r"[wax+]", word) is not None)
+
+def call_words(text, at):
+    """(the words of the call whose opening bracket ends at text[at], cut at each comma of the
+    call itself, whether its closing bracket was found)."""
+    words, depth, start, k, end = [], 0, at, at, min(len(text), at + OPEN_WORDS_MAX)
+    while k < end:
+        c = text[k]
+        if c == "\\":
+            k += 1
+        elif c in "\"\x27":
+            k += 1
+            while k < end and text[k] != c:
+                k += 2 if text[k] == "\\" else 1
+        elif c in "([{":
+            depth += 1
+        elif c in ")]}":
+            if depth == 0:
+                return words + [text[start:k]], True
+            depth -= 1
+        elif c == "," and depth == 0:
+            words.append(text[start:k])
+            start = k + 1
+        k += 1
+    return words + [text[start:end]], False
+
+def opens_to_write(text):
+    """Whether text holds a call to open( that may write, by the terms above."""
+    if OPEN_FLAG.search(text) and OPEN_CALL.search(text):
+        return True
+    for m in OPEN_CALL.finditer(text):
+        method = text[max(m.start() - 1, 0):m.start()] == "."
+        words, closed = call_words(text, m.end())
+        if not closed:
+            if any(write_mode(w) for w in MODE_WORD.findall(text[m.end():m.end() + OPEN_WORDS_MAX])):
+                return True
+            continue
+        for i, word in enumerate(words):
+            word = word.strip()
+            named = re.match(r"([A-Za-z_][A-Za-z0-9_]*)\s*=(?!=)\s*", word)
+            value = word[named.end():] if named else word
+            alone = QUOTED_ALONE.match(value)
+            if named:
+                if named.group(1) == "mode" and (alone is None or write_mode(alone.group(2))):
+                    return True
+            elif word.startswith("*"):
+                if not method:
+                    return True
+            elif alone is not None:
+                if write_mode(alone.group(2)) and (method or i == 1):
+                    return True
+            elif i == (0 if method else 1) and value:
+                if any(write_mode(w) for w in MODE_WORD.findall(value)):
+                    return True
+                # A value is no mode this can read. Left as it was read before where it is a
+                # variable of perl, php or the shell, whose open( takes its mode another way, and
+                # where it is the flag that only reads.
+                if not method and "$" not in value and re.fullmatch(r"(?:[A-Za-z_]+\.)*O_RDONLY", value) is None:
+                    return True
+    return False
 # A script that runs a command from a list of words, as subprocess is given one, is read further
 # down (word_lists, claude-config#3689 and #3775): no pattern for it is kept in this list.
 # A script that runs ln as one string (os.system, subprocess, perl and ruby system, with or
@@ -1846,6 +2286,18 @@ WRITE_CALLS += LINK_CALLS
 # never any quoted text starting with ln: a search of a payload file for those letters reads.
 LN_STRING = r"(?:system|popen|Popen|exec[a-z]*|spawn[A-Za-z]*|run|call|check_call|check_output|getoutput)\s*\(?\s*[\"\x27](ln\s[^\"\x27]*)[\"\x27]"
 WRITE_SCRIPT = any(re.search(p, as_read("writes")) for p in WRITE_CALLS)
+try:
+    OPENS_TO_WRITE = opens_to_write(as_read("writes"))
+except Exception:
+    # A call to open( this could not read is taken for one that writes.
+    OPENS_TO_WRITE = True
+# The first pattern takes any quoted word after a comma that holds w, a, x or + for a mode, the
+# word "payload" in open(os.path.join(d, "payload", f)) among them, so by it alone a script that
+# only reads such a place writes. What it says stands for every reading that was here. The
+# reading of the places a script makes (script_places) is new, and asks for more than that
+# pattern alone, so a read of a joined payload path is refused by nothing that let it through.
+FIRST_PATTERN_ALONE = WRITE_SCRIPT and not OPENS_TO_WRITE and not any(re.search(p, as_read("writes")) for p in WRITE_CALLS[1:])
+WRITE_SCRIPT = WRITE_SCRIPT or OPENS_TO_WRITE
 # payload in any letter case: a volume that does not tell case apart opens the same folder.
 SCRIPT_PATH = r"[\"\x27]([^\"\x27\s]*(?i:payload)/[^\"\x27\s]*)[\"\x27]"
 # Any other quoted word holding a slash, or starting at the home folder: it may be a path.
@@ -2073,10 +2525,14 @@ def list_writes(command):
 # A script holding a list that writes, and naming a payload path, is one that may write there, as
 # a script holding any other writing call is. A reading of the lists that fails is taken for one
 # that found a write, the reading that sees more writes, never fewer (L42).
-try:
-    WRITE_SCRIPT = WRITE_SCRIPT or any(list_writes(c) for _, c in word_lists(as_read("strings")))
-except Exception:
-    WRITE_SCRIPT = True
+LIST_WRITES = False
+if not WRITE_SCRIPT or FIRST_PATTERN_ALONE:
+    try:
+        LIST_WRITES = any(list_writes(c) for _, c in word_lists(as_read("strings")))
+    except Exception:
+        LIST_WRITES = True
+WRITE_SCRIPT = WRITE_SCRIPT or LIST_WRITES
+FIRST_PATTERN_ALONE = FIRST_PATTERN_ALONE and not LIST_WRITES
 
 strings_read = [0]
 strings_ran = set()
@@ -2157,8 +2613,9 @@ except Exception:
 # of it names one.
 SINGLE_AMP = r"(?<![&>|<])&(?![&>])"
 again = []
+inline_scripts = []
 try:
-    for dirs, text in shell_runs(cmd, cwd, as_read("lines")):
+    for dirs, text in shell_runs(cmd, cwd, as_read("lines"), 0, inline_scripts):
         for d in dirs:
             again += [(CD_TO, d)] + segments_of(text)
 except Exception:
@@ -2167,6 +2624,29 @@ except Exception:
         for seg in crude:
             for piece in dict.fromkeys([seg] + re.split(SINGLE_AMP, seg)):
                 again += [(CD_TO, b), piece]
+    # With no reading of which command is handed which script, no script is read here, and the
+    # command keeps the reading it had.
+    inline_scripts = []
+# The places each inline Python script makes or holds in a longer string (script_places), judged
+# in each folder the shell may run that script in. Only for a script that writes at all, as a
+# quoted payload path is, and by more than the first pattern of WRITE_CALLS alone.
+for dirs, script in (inline_scripts if WRITE_SCRIPT and not FIRST_PATTERN_ALONE else ()):
+    try:
+        places, more = script_places(script)
+    except Exception:
+        places, more = unread_places(script)
+    for d in dirs:
+        again += [(CD_TO, d)] + [(PLACE, words, sure) for words, sure in places]
+        # More places than are read: the rest cannot be told, where the script holds the word
+        # payload at all or runs inside a payload folder. Told last, so a place that was read
+        # and lands in a payload folder is refused by its own name first.
+        if more and (re.search(r"(?i)payload", script) or re.search(IN_PAYLOAD, d.lstrip(UNKNOWN))):
+            again.append((PLACE, None, UNTOLD + "an inline Python script that makes more places than this gate reads\t"
+                          + "payload-write-gate.sh could not tell where all of them are: it reads at most %d places that "
+                            "name payload, and %d that name none, of those one script makes or holds in a longer "
+                            "string.\t" % (PLACES_MAX, PLACES_MAX)
+                          + "Write the script with fewer places, or write the paths it opens out in full, each a "
+                            "whole word in quotes.\t"))
 segments.append((AGAIN, again))
 
 placed = set()
@@ -2226,6 +2706,18 @@ for at, seg in in_turn():
         continue
     if isinstance(seg, tuple) and seg[0] is CD_TO:
         base = seg[1]
+        continue
+    if isinstance(seg, tuple) and seg[0] is PLACE:
+        if seg[1] is None:
+            if seg[2] not in targets:
+                targets.append(seg[2])
+        elif seg[2]:
+            add(seg[1], base)
+        else:
+            # A made place that names no payload folder is judged by where it really is alone,
+            # never by how many names the file there has: that is asked of a path the script
+            # has whole in quotes, as it was before this reading.
+            add_maybe(seg[1], base, False)
         continue
     # A segment held back that was already read in this folder says nothing new, so it is not read
     # twice (claude-config#3855: every command is added again in the folder the shell runs it in,
