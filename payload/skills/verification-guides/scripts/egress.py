@@ -185,7 +185,7 @@ BEAT_LOOP = 'while read -r n; do { :; } 3<>"/dev/udp/198.51.100.1/$n"; echo "$n 
 BEAT_FINISH_S = 2 * BEAT_RUN_MAX_S + 1 + 2 * SETTLE_S + BEAT_STOP_S  # SETTLE_S twice: its own reports, then the ledger's
 # The report stream runs under this watcher (claude-config#5237). `log stream` is filtered to the
 # run's own tag, so once the run is over it never writes again, and a stream whose supervisor is
-# gone never learns it: nothing ended one for 11 days. The watcher leads the stream's group and
+# gone never learns it, and would run until something signals it. The watcher leads the stream's group and
 # holds the stream as its child, uncollected until it has ended, so the stream's pid is the
 # watcher's to signal. Its input is a pipe whose write end the supervisor alone holds: when the
 # supervisor is gone, however it went, the pipe ends and the watcher ends the stream, SIGTERM and
@@ -197,7 +197,10 @@ import os, select, signal, subprocess, sys, time
 stop_s = float(sys.argv[1])
 signal.signal(signal.SIGTERM, lambda *a: None)  # a handler, not SIG_IGN: the stream is born with the default
 try:
-    pid = subprocess.Popen(sys.argv[2:], stdin=subprocess.DEVNULL).pid
+    # Kept for the watcher's life: a Popen that is dropped can be cleaned up by collecting the
+    # stream, and the wait below would then find nothing to collect.
+    stream = subprocess.Popen(sys.argv[2:], stdin=subprocess.DEVNULL)
+    pid = stream.pid
 except OSError as e:
     print("the report stream %s could not start: %s" % (sys.argv[2], e), flush=True)
     os._exit(127)
@@ -205,13 +208,14 @@ quiet = os.open(os.devnull, os.O_WRONLY)
 os.dup2(quiet, 1)  # the stream alone holds the monitor's pipe now, so it ends when the stream does
 os.dup2(quiet, 2)
 kq = select.kqueue()
-poll = None  # how often to look for the stream's exit when the kernel cannot say it
+# The kernel's word that the stream exited wakes the loop at once, and the loop also looks for
+# itself this often: a watch registered while the stream is exiting can be accepted and never
+# fire, which streams that exit at once were measured to hit, and one can be refused outright.
+poll = 0.5
 try:
     kq.control([select.kevent(pid, select.KQ_FILTER_PROC, select.KQ_EV_ADD, select.KQ_NOTE_EXIT)], 0)
-except ProcessLookupError:
-    pass  # it has exited already, and the wait below collects it at once
 except OSError:
-    poll = 0.5
+    pass  # refused, or "no such process" for a stream already exiting: the poll finds its exit
 kq.control([select.kevent(0, select.KQ_FILTER_READ, select.KQ_EV_ADD)], 0)
 kill_at = None  # when the stream gets SIGKILL: none until the supervisor is gone
 while True:

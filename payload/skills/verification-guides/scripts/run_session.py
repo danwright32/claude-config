@@ -884,12 +884,12 @@ def finish_egress(rdir, rec, monitor, egress_why, by_receipt=False):
     group is gone. Without one, nothing measured the run: the reason is recorded as unmeasured.
     For `stop` doing the work of a supervisor killed outright (by_receipt, passed only while
     recovery_allowed), a stream that supervisor left running is stopped by the process group it
-    recorded (L1011), and no supervisor takes this path (see held). A stream started by this
-    version ends by itself once its supervisor is gone (egress.STREAM_WATCHER), so by now its
-    number is most often free or another program's: the receipt's egress_monitor_started says when
-    the stream's leader started, and the group is signalled only while the process under that
-    number is the one that started then. A receipt with no such field is a run started by an older
-    version, whose stream outlives its supervisor, and its number is signalled as it always was.
+    recorded (L1011), and no supervisor takes this path (see held). A receipt that has the field
+    egress_monitor_started is from a run whose stream ends by itself once its supervisor is gone
+    (egress.STREAM_WATCHER), so by now its number is most often free or another program's: the
+    field says when the stream's leader started, and the group is signalled only while the process
+    under that number is the one that started then. A receipt without egress_monitor_started is
+    from a run whose stream outlives its supervisor, and its number is signalled as it always was.
     Without by_receipt and without a monitor nothing is signalled. The monitor's beat program ended by itself when the
     supervisor's death closed its input; the copy of it left in the receipt folder is removed here
     (claude-config#3576).

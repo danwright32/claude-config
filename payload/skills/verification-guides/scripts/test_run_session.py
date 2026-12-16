@@ -1585,7 +1585,7 @@ class ReportStreamTests(RunFixture):
     """A run leaves no report stream of its own running once it is over (claude-config#5237).
 
     `log stream` is filtered to the run's own tag, so once the run is over it never writes again,
-    and a stream whose reader is gone never learns it: one outlived its run by 11 days. Each test
+    and a stream whose reader is gone never learns it, so it runs until something signals it. Each test
     reads the stream's group from the receipt while the supervisor is alive, and its members with
     ps, then ends the run a different way and asks ps whether any of those processes is left."""
 
@@ -2631,7 +2631,8 @@ class CutOffTests(RunFixture):
 
     @unittest.skipIf(sys.platform != "darwin", "UNMEASURED, not passed: a start time is read only on macOS")
     def test_a_recovering_stop_signals_no_report_stream_whose_number_another_process_has_now(self):
-        # A stream started by this version ends with its supervisor (egress.STREAM_WATCHER), so by
+        # A receipt with egress_monitor_started is from a run whose stream ends with its supervisor
+        # (egress.STREAM_WATCHER), so by
         # the time a later `stop` recovers the run its number is free, and on this Mac a free number
         # is handed out again within minutes. The process under it here started at another time.
         sent, _, rec = self.recover_stream(lambda stream: "1.000001")
@@ -2651,8 +2652,11 @@ class CutOffTests(RunFixture):
         started = run_session.process_started(p.pid)
         said = subprocess.run(["ps", "-o", "lstart=", "-p", str(p.pid)], capture_output=True, text=True,
                               env=dict(os.environ, LC_ALL="C")).stdout.strip()
-        self.assertEqual(int(float(started)), int(time.mktime(time.strptime(" ".join(said.split()),
-                                                                           "%a %b %d %H:%M:%S %Y"))),
+        # Compared as ps shows it, in local time, so the hour that repeats when daylight saving ends
+        # cannot make one instant read as two.
+        local = time.localtime(int(float(started)))
+        self.assertEqual([time.strftime("%a", local), time.strftime("%b", local), str(local.tm_mday),
+                          time.strftime("%H:%M:%S", local), str(local.tm_year)], said.split(),
                          "the start time read from the kernel is not the one ps shows")
         self.assertEqual(run_session.process_started(p.pid), started, "one process read twice gave two start times")
         self.assertIsNone(run_session.process_started(4194303))  # a pid no process can have
