@@ -2,7 +2,8 @@
 #
 # test-require-verification-run.sh: the merge check that requires a passing verification run per
 # touched area (claude-config#1529), and verification-tally-notice.sh, the main session hook that
-# asks Dan to switch a repository to block once the pass rate in its warn tally moves (#5226).
+# asks Dan to switch a repository to block once the pass rate in its warn tally moves, or holds
+# high for a week (#5226).
 #
 # Every case runs the REAL hook with a fake `gh` first on PATH, so what is tested is the hook's own
 # reading of GitHub's answers and its own words, not a rewrite of its logic here (L52). The judgment
