@@ -4963,10 +4963,10 @@ backslash out of a word before they run it, so `g\it push --force origin main`, 
 backslash and a line break each run the plain command, and a gate that left on a text test for
 a word the payload does not hold passed them. `hooks/test-quoted-words.sh` asks every hook
 registered before a Bash call a plain command it reads and then each spelling of its program
-and its subcommand: on main at bf0db2f98, 156 of the 479 such rows got another answer than the
-plain command's, each of them a pass with nothing said, at 35 of the 40 hooks the table holds
-(2026-12-16). `bp_holds_split` in
-`lib/brace-pair.sh` says which texts hold such a word: a quoted piece standing against a letter
+and its subcommand: on main at bf0db2f98, 161 of the 485 such rows got another answer than the
+plain command's, each of them a pass with nothing said, at 36 of the 41 hooks the table holds
+(2026-12-16). `bp_holds_split` in `lib/brace-pair.sh` says which texts hold such a word: a
+quoted piece standing against a letter
 or a dash of the same word, a backslash in front of a letter inside a word, or a backslash and a
 line break inside a word. `bp_holds_pair` answers yes for one too, so every text test that sends
 a pair on sends these on, and the reader writes each such word plain before it cuts the line

@@ -4656,9 +4656,8 @@ def _typed_parts(cut, parts, wholes):
 # redirection), a word that would read as an assignment (`"A"=b` is a command where `A=b` is none,
 # and `SKIP_X="1"` written plain would be the `SKIP_X=1` a gate takes for its override, which it
 # does not take the quoted one for), and the word after a heredoc's operator, whose quoting says
-# how the body is read. A quoted
-# string that holds anything else (a blank, a $, a glob) is passed over whole, so nothing inside
-# it is rewritten, and a comment is left as typed.
+# how the body is read. A quoted string that holds anything else (a blank, a $, a glob) is passed
+# over whole, so nothing inside it is rewritten, and a comment is left as typed.
 #
 # A word that holds a dollar quote (`$'git'`, `$'g\x69t'`, bash's `$"git"`) is left as typed too,
 # though the shells run it as git. Every reading takes a word that starts with a $ as it takes a

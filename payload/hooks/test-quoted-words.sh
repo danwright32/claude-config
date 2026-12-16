@@ -2,8 +2,8 @@
 # Tests that every hook registered before a Bash call answers for a command whose program or
 # subcommand is written with a quote or a backslash inside the word as it answers for the plain
 # command (claude-config#5179). bash and zsh take the quoting out before they run the word, so
-# `g\it push`, `"g"it push`, `git 'p'ush` and `$'g\x69t' push` all run git push, and a hook that
-# left on its first text test for holding no such word passed them unread.
+# `g\it push`, `"g"it push` and `git 'p'ush` all run git push, and a hook that left on its first
+# text test for holding no such word passed them unread.
 #
 # Each row is a hook and a plain command it reads. The row first shows the hook does read the
 # plain command (its answer differs from its answer to a command naming nothing), then asks each
@@ -63,7 +63,6 @@ scratchpad-subagent-gate.sh|its text test is for a folder's path and the agent's
 read-only-query-allow.sh|it allows, never refuses, and only for a tool call that is no Bash command
 slack-drafts-only-gate.sh|it reads every Bash command with no word tested first
 announce-label-ask.sh|its first test is for a label's name inside a quoted argument, which no spelling of the program hides
-check-zsh-builtins.sh|its rows need zsh named as the shell, which test-check-zsh-builtins.sh sets up
 "
 
 # hook|who|what stands in front|program|subcommand|the rest
@@ -117,6 +116,7 @@ stacked-branch-delete-gate.sh|main||git|branch|-D feature
 temp-worktree-gate.sh|main||git|worktree|add /tmp/quoted-words-wt -b x
 db-write-ask.sh|main||psql||-c 'delete from t'
 check-wrapped-commands.sh|main|bash /tmp/quoted-words.sh && |git|status|
+check-zsh-builtins.sh|main||log||show --last 1m
 "
 
 # The table against the settings file: every hook before a Bash call is in one list.
@@ -167,7 +167,8 @@ spelled() {
 answer() { answer_at "$DIR/$1" "$2" "$3"; }
 # answer_at <the hook's path> <who> <command>: the same, of a hook in any folder.
 # The payload is written here, a command's backslash, double quote and line break as JSON writes
-# them, so a row costs the hook's run and no python3 of the suite's own.
+# them, so a row costs the hook's run and no python3 of the suite's own. zsh is named as the
+# shell, since one gate refuses only what zsh would run.
 answer_at() {
   local out rc py=-- said=quiet text="$3" agent=""
   rm -f "$TMPROOT/py-started"
@@ -175,7 +176,7 @@ answer_at() {
   [ "$2" = agent ] && agent=', "agent_id": "a1"'
   printf '{"session_id": "s1", "hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": "%s", "tool_input": {"command": "%s"}%s}' \
     "$TMPROOT/work" "$text" "$agent" > "$TMPROOT/payloads/p.json"
-  out="$(cd "$TMPROOT/work" && HOME="$TMPROOT/home" PATH="$TMPROOT/bin:$PATH" bash "$1" < "$TMPROOT/payloads/p.json" 2>&1)"; rc=$?
+  out="$(cd "$TMPROOT/work" && HOME="$TMPROOT/home" SHELL=/bin/zsh PATH="$TMPROOT/bin:$PATH" bash "$1" < "$TMPROOT/payloads/p.json" 2>&1)"; rc=$?
   [ -e "$TMPROOT/py-started" ] && py=py
   [ -n "$out" ] && said=said
   printf '%s %s %s' "$rc" "$py" "$said"
