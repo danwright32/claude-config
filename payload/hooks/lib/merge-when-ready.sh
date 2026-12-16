@@ -2454,8 +2454,11 @@ wait_for_base(){
       if [ -z "$base_pr_author" ]; then
         stop 1 "Stopped: #$pr is based on $base, not $repo_default, and who opened #$base_pr, the pull request for $base, could not be read, so whether anything here will merge it is not known. Nothing was merged; run the same command again, or $how"
       fi
+      if [ -z "$opener" ]; then
+        stop 1 "Stopped: #$pr is based on $base, not $repo_default, and who opened #$pr could not be read, so whether #$base_pr, the pull request for $base, was opened by the same account is not known. Nothing was merged; run the same command again, or $how"
+      fi
       if [ "$base_pr_author" != "$opener" ]; then
-        stop 1 "Stopped: #$pr is based on $base, not $repo_default, and #$base_pr, the pull request for $base (\"$base_pr_title\"), was opened by $base_pr_author, not by ${opener:-the account that opened #$pr}, so nothing here merges it and this would wait on them. Nothing was merged; once #$base_pr has merged, run the same command again, or $how"
+        stop 1 "Stopped: #$pr is based on $base, not $repo_default, and #$base_pr, the pull request for $base (\"$base_pr_title\"), was opened by $base_pr_author, not by $opener, so nothing here merges it and this would wait on them. Nothing was merged; once #$base_pr has merged, run the same command again, or $how"
       fi
       if [ -n "$base_pr_held" ]; then
         fix="mark #$base_pr ready for review once it is ready and run the same command again"

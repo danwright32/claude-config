@@ -2255,7 +2255,10 @@ took 166 to 173 seconds with the load average under 25 (265 to 269 above 40), an
 `test-merge-when-ready.sh` (sections 1 to 9b) and `test-merge-when-ready-ci.sh` (9c to 10), 89 and
 94 seconds each alone. A replayed receive that picks the hook coverage suite took 219 seconds instead
 of 695. One that picks all seven merge suites still took 623, held up by `test-pr-review.sh` and
-`test-merge-script-route.sh`, so #4519 stays open for them.
+`test-merge-script-route.sh`. #4519 then cut the short lived processes the merge helper started
+(its readers, clock and gates now set variables in the running shell) and split
+`test-merge-when-ready-line.sh`, moving sections 34 to 37 to `test-merge-when-ready-switch.sh`; the
+processes the helper still starts on each look at a pull request are #5250.
 
 The nightly run is `recheck` on a schedule. Both run every suite under one limit,
 `SYNC_NIGHTLY_SUITE_TIMEOUT` (default `10800` seconds, three hours), never the receive's

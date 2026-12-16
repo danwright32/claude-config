@@ -5386,8 +5386,9 @@ lists. How it works is in README, "Pull requests a session left open". The decis
   issue of two was enough, and the year of a date in a branch name was read as a number. So the
   helper holds no command that closes, the numbers read are closing keywords and the ones the
   branch names (read by mod-kit's one reader of a branch, never a second reading kept here), each is confirmed an issue at the issues endpoint, every one has to be
-  closed, and the result is a question: `Close it unmerged` is the answer the scope modes mod
-  records as his own decision, in a question that names that pull request and no other.
+  closed, and the result is a question: `Close pull request <n> unmerged`, the words `offer` prints,
+  is the answer the scope modes mod records as his own decision, since it names that pull request
+  whatever else the question names (#5207).
 - **One old pull request question a picker.** The first build put every ask row ahead of the
   issues, four questions a picker, so 50 rows left the issues no question for a dozen runs. Now the
   issue question always comes first and at most one pull request follows it. The other choice was

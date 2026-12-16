@@ -245,6 +245,13 @@ stacked_fresh 0 '[{"number":6,"state":"OPEN","title":"Base change","isDraft":fal
 out="$(run 7 --squash)"; rc=$?
 check_eq "#5106 a base whose author GitHub did not name stops it" "1" "$rc"
 check "#5106 saying who opened it could not be read" "who opened #6, the pull request for feat/base, could not be read" "$out"
+# Who opened this pull request unread: said as unread, never as a difference between two accounts.
+stacked_fresh 0 '[{"number":6,"state":"OPEN","author":{"login":"active"},"title":"Base change","isDraft":false,"mergeable":"MERGEABLE","statusCheckRollup":[]}]'
+printf '%s\n' '{"id":"U_kgDOinvented","is_bot":false,"name":""}' > "$ST/author"
+out="$(run 7 --squash)"; rc=$?
+check_eq "#5106 this pull request's author unread stops it" "1" "$rc"
+check "#5106 saying who opened it could not be read" "who opened #7 could not be read, so whether #6, the pull request for feat/base, was opened by the same account is not known" "$out"
+check_not "#5106 and claiming no other account" "not by the account that opened #7" "$out"
 # A fork's branch named like the base is no pull request of this repository.
 stacked_fresh 0 '[{"number":6,"state":"OPEN","author":{"login":"stranger"},"isCrossRepository":true,"title":"Fork","isDraft":true}]'
 out="$(run 7 --squash)"; rc=$?
