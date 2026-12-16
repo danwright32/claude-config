@@ -79,8 +79,10 @@ Usage:
       WAITING <sentence>` naming how many and which old pull requests are stacked on it and wait
       on this answer, when any are, `ASK CLOSE Close pull request <n> unmerged`, the close
       answer's words, always, then `ASK MORE` saying how many others wait, when any do. A stack is
-      one question, about its bottom: a row stacked on another row that waits on Dan is not
-      offered while that one waits (#5256). It is the one
+      one question, about its bottom (#5256): a row whose bottom the walk down its stack finds
+      (another row waiting on Dan) is not offered itself but waits under that bottom's question;
+      one in a stack that loops back, or more than STACK_DEPTH steps above its bottom, is asked
+      about as itself. It is the one
       offered longest ago, never offered first, so each comes round whatever he answers, and it is
       read from GitHub again before it is printed. Nothing when none waits on him.
   old-pull-requests.py check <n> [--own] [--repo <owner/name>] [--now T] [--days 2]
@@ -1096,7 +1098,8 @@ def cmd_offer(argv):
         if not waiting:
             return 0
         # One question a stack (#5256): a pull request stacked on one that waits on Dan cannot merge
-        # before it, so only the bottom of each stack is offered, saying what waits on its answer.
+        # before it, so a row whose bottom the walk finds waits under that bottom's question, which
+        # says what waits on its answer; a row in a loop or past the bound is offered as itself.
         bottoms = {n: bottom_of(r, waiting)["number"] for n, r in waiting.items()}
         asked = [r for n, r in waiting.items() if bottoms[n] == n]
         # Never offered sorts first, then the one offered longest ago, so no answer holds the slot.

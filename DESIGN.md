@@ -5425,8 +5425,8 @@ lists. How it works is in README, "Pull requests a session left open". The decis
   before it, so asking about each one of a stack asked Dan the same question several times: in the
   #5106 investigation 6 old pull requests in two stacks were 6 questions. Each kept row records the
   number of the open pull request it is stacked on (`on`), and `offer` follows a row down through
-  the rows it is stacked on while each also waits on Dan, to the lowest one, which is the only one
-  of the stack offered, with an `ASK WAITING` line naming how many and which wait on its answer. A
+  the rows it is stacked on while each also waits on Dan, to the lowest one, which is offered for
+  every row that reaches it, with an `ASK WAITING` line naming how many and which wait on its answer. A
   row stacked on one in the merge bucket, or on one that is not in the list (too young, another
   account's), is the bottom itself. The walk is bounded (`STACK_DEPTH` steps). In a stack that comes
   back round no row finds a bottom, so each is asked about as itself rather than none being asked.

@@ -765,8 +765,9 @@ of them: `skills/next-issue/old-pull-requests.py`.
   held for a migration and two sign offs, which the question had not said. A held section makes no
   ready pull request a question (Dan, 2026-12-15). A stack is one question, about the pull request
   at its bottom, saying which stacked on it wait on the answer: one stacked on a pull request that
-  also waits on him cannot merge first, so it is offered only once that one no longer waits
-  (claude-config#5256). A pull request is closed only on his pick of
+  also waits on him cannot merge first, so a row whose bottom the walk down its stack finds waits
+  under that bottom's question, and one in a stack that loops back, or more than `STACK_DEPTH`
+  steps above its bottom, is asked about as itself (claude-config#5256). A pull request is closed only on his pick of
   the close answer `offer` prints, `Close pull request <n> unmerged`, which names the one asked
   about whatever other pull request the question names.
   Measured on this repository on 2026-12-08: 51 old, 7 in merge, 44 in ask (26 for a description
