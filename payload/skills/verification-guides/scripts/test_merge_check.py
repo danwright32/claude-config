@@ -2569,6 +2569,17 @@ class Need(unittest.TestCase):
         self.files = [{"filename": "docs/list.md", "previous_filename": "src/invoices/list.ts", "status": "renamed"}]
         self.assertEqual(self.need()["run_areas"], ["invoices"])
 
+    def test_every_answer_names_the_pull_request_with_its_noun(self):
+        said = [self.need()["say"]]
+        self.files = [{"filename": "src/other/thing.ts", "status": "added"}]
+        said.append(self.need()["say"])
+        self.files = [{"filename": "docs/notes.md", "status": "modified"}]
+        said.append(self.need()["say"])
+        self.areas = None
+        said.append(self.need()["say"])
+        for text in said:
+            self.assertTrue(text.startswith("Pull request 7 ") or text.startswith("Pull request 7's "), text)
+
     def test_an_unowned_file_beside_a_touched_area_still_runs_that_area_and_names_the_file(self):
         # run_session.py runs the areas it is given and never buckets, so a file no area owns stops
         # nothing but its own coverage: the owned areas are run, and the ownership fix is owed.

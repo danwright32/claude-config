@@ -1288,7 +1288,7 @@ def need(slug, number, gh=_gh, home=None):
     areas_text = read("%s at the base commit %s" % (v.AREAS_PATH, base),
                       raw + ["repos/%s/contents/%s?ref=%s" % (slug, v.AREAS_PATH, base)], absent_ok=True)
     if areas_text is None:
-        out["say"] = "%s's base commit holds no %s, so no verification run is needed: merge as usual." % (pr, v.AREAS_PATH)
+        out["say"] = "Pull request %s's base commit holds no %s, so no verification run is needed: merge as usual." % (pr, v.AREAS_PATH)
         return out
     files = read("pull request %s's changed files" % pr, ["api", "--paginate", "repos/%s/pulls/%s/files?per_page=100" % (slug, pr)])
     comments = read("pull request %s's comments" % pr, ["api", "--paginate", "repos/%s/issues/%s/comments?per_page=100" % (slug, pr)])
@@ -1390,16 +1390,16 @@ def need(slug, number, gh=_gh, home=None):
             "In mode warn the merge goes ahead without them, unverified there, and the merge check records it."))
     if out["run_areas"]:
         out["decision"] = "run"
-        out["say"] = ("%s touches %s with no run record the merge check would accept at its head %s: run the"
+        out["say"] = ("Pull request %s touches %s with no run record the merge check would accept at its head %s: run the"
                       " verification-guides RUN step for %s, and merge once its record is posted.%s" % (
                           pr, _named(out["run_areas"]), head[:7], ",".join(out["run_areas"]), then))
     elif owed:
         out["decision"] = "unverified"
-        out["say"] = "%s needs no run, but is not verified.%s" % (pr, then)
+        out["say"] = "Pull request %s needs no run, but is not verified.%s" % (pr, then)
     elif answer["touched_areas"]:
-        out["say"] = "%s has a run record the merge check accepts for %s: merge." % (pr, _named(out["passing_at_head"]))
+        out["say"] = "Pull request %s has a run record the merge check accepts for %s: merge." % (pr, _named(out["passing_at_head"]))
     else:
-        out["say"] = "%s touches no checked area, so no verification run is needed: merge as usual." % pr
+        out["say"] = "Pull request %s touches no checked area, so no verification run is needed: merge as usual." % pr
     return out
 
 
