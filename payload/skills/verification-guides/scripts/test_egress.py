@@ -8,9 +8,12 @@ report stream written here, so the rules hold wherever the suite runs.
 import io
 import json
 import os
+import signal
+import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from unittest import mock
 
@@ -1845,6 +1848,107 @@ class TheMacsLedger(unittest.TestCase):
         self.m.beat_now()
         self.assertEqual(len(self.m.beats), 1)
         self.assertEqual(self.m.beat_failure, "the copy of /bin/bash could not be signed ad hoc")
+
+
+# Run before the watcher, so the kernel cannot say when the stream exits: every registration of a
+# process to watch is refused, as it would be on a kernel without that filter.
+NO_PROC_EVENTS = r'''
+import select
+_real = select.kqueue
+class _KQ:
+    def __init__(self):
+        self.kq = _real()
+    def control(self, changes, n, timeout=None):
+        if changes and any(c.filter == select.KQ_FILTER_PROC for c in changes):
+            raise OSError(22, "Invalid argument")
+        return self.kq.control(changes, n, timeout)
+    def __getattr__(self, name):  # close, fileno and the rest, which selectors uses
+        return getattr(self.kq, name)
+select.kqueue = _KQ
+'''
+# A stream that says it is up and then waits for a signal. Its input is the watcher's /dev/null,
+# so it holds nothing of the test's: it ends when the watcher ends it, and the watcher ends it when
+# the test's end of the watcher's input closes, however the test ended.
+WAITS = "import signal\nprint('up', flush=True)\nsignal.pause()\n"
+IGNORES_TERM = "import signal\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)\nprint('up', flush=True)\nsignal.pause()\n"
+
+
+@unittest.skipIf(sys.platform != "darwin", "UNMEASURED, not passed: the watcher waits with a kqueue, which is macOS's")
+class StreamWatcher(unittest.TestCase):
+    """egress.STREAM_WATCHER run as the monitor runs it, over a stand in for `log stream`
+    (claude-config#5237). The test holds the write end of the watcher's input, as the supervisor
+    does, and the watcher is its own uncollected child, so its group's number is the test's to signal."""
+
+    def watch(self, stream_program=None, stop_s=30, argv=None, prelude=""):
+        argv = argv or [sys.executable, "-c", stream_program]
+        p = subprocess.Popen([sys.executable, "-I", "-S", "-c", prelude + egress.STREAM_WATCHER, str(stop_s)] + argv,
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                             start_new_session=True)
+        self.addCleanup(self.end, p)
+        return p
+
+    def end(self, p):
+        if p.poll() is None:  # still this test's uncollected child, so the number is its group's
+            os.killpg(p.pid, signal.SIGKILL)
+            p.wait()
+        for f in (p.stdin, p.stdout):
+            f.close()
+
+    def up(self, p):
+        self.assertEqual(p.stdout.readline(), b"up\n", "the stand in stream did not start")
+
+    def ended(self, p):
+        """How the watcher ended, waited for up to WATCHER_LIMIT_S."""
+        try:
+            return p.wait(timeout=WATCHER_LIMIT_S)
+        except subprocess.TimeoutExpired:
+            self.fail("the watcher had not ended %ss later" % WATCHER_LIMIT_S)
+
+    def test_the_streams_exit_code_is_the_watchers(self):
+        p = self.watch("import sys\nsys.exit(3)\n")
+        self.assertEqual(self.ended(p), 3)
+
+    def test_a_stream_ended_by_a_signal_to_the_group_ends_the_watcher_by_the_same_signal(self):
+        p = self.watch(WAITS)
+        self.up(p)
+        os.killpg(p.pid, signal.SIGTERM)
+        self.assertEqual(self.ended(p), -signal.SIGTERM)
+
+    def test_the_supervisor_gone_ends_the_stream(self):
+        p = self.watch(WAITS)
+        self.up(p)
+        p.stdin.close()  # as the supervisor's death closes it
+        self.assertEqual(self.ended(p), -signal.SIGTERM)
+        self.assertEqual(p.stdout.read(), b"", "the stream's output pipe was held open after it ended")
+
+    def test_a_stream_that_cannot_start_gives_127_and_says_why(self):
+        p = self.watch(argv=["/nonexistent/log", "stream"])
+        self.assertEqual(self.ended(p), 127)
+        self.assertIn(b"the report stream /nonexistent/log could not start", p.stdout.read())
+
+    def test_a_stream_that_ignores_sigterm_is_killed_after_the_stop_time(self):
+        p = self.watch(IGNORES_TERM, stop_s=0.5)
+        self.up(p)
+        asked = time.monotonic()
+        p.stdin.close()
+        self.assertEqual(self.ended(p), -signal.SIGKILL)
+        self.assertGreaterEqual(time.monotonic() - asked, 0.5, "the stream was killed before its stop time")
+
+    def test_where_the_kernel_cannot_report_the_streams_exit_the_watcher_still_sees_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            go = os.path.join(tmp, "go")
+            # The stream waits for this file to appear, up to the watcher limit, so a test that fails
+            # before making it leaves nothing waiting.
+            p = self.watch("import os, sys, time\nprint('up', flush=True)\nend = time.monotonic() + %r\n"
+                           "while not os.path.exists(%r) and time.monotonic() < end:\n    time.sleep(0.01)\n"
+                           "sys.exit(5)\n" % (WATCHER_LIMIT_S, go), prelude=NO_PROC_EVENTS)
+            self.up(p)
+            with open(go, "w") as f:
+                f.write("go")
+            self.assertEqual(self.ended(p), 5)
+
+
+WATCHER_LIMIT_S = 30  # how long a watcher is waited for: a limit on the condition, never a wait
 
 
 if __name__ == "__main__":
