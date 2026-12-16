@@ -5,6 +5,7 @@ test_run_session.py and run only on a Mac. These drive the monitor's reader and 
 report stream written here, so the rules hold wherever the suite runs.
 """
 
+import datetime
 import io
 import json
 import os
@@ -1365,6 +1366,15 @@ class StopBudget(unittest.TestCase):
         self.assertGreaterEqual(egress.BEAT_FINISH_S, beats)
         self.assertGreaterEqual(egress.finish_budget_s(30), 30 + egress.CANARY_RUN_MAX_S + 3 * egress.STREAM_STOP_S + beats)
 
+    def test_the_budget_covers_the_wait_on_the_kernels_connection_log(self):
+        # After its reports have settled, finish waits as long for the last test connection's line
+        # in the kernel's log, and reads the kernel's settings again once the stream has ended
+        # (claude-config#5236).
+        kernel = egress.SETTLE_S + egress.SYSCTL_MAX_S
+        self.assertGreaterEqual(egress.KERNEL_FINISH_S, kernel)
+        self.assertGreaterEqual(egress.finish_budget_s(30), 30 + 3 * egress.CANARY_RUN_MAX_S + 3 * egress.STREAM_STOP_S
+                                + egress.BEAT_FINISH_S + kernel)
+
     def test_a_copy_of_areas_json_from_before_egress_s_still_has_a_budget(self):
         self.assertGreater(run_session.stop_wait_s({"stop_s": 10}), 2 * 10 + 30)
 
@@ -1503,11 +1513,11 @@ class TheMacsLedger(unittest.TestCase):
         with mock.patch.object(self.m, "_name", side_effect=lambda pid, port: ((names or {}).get(pid, []), None, [])):
             self.m._read()
 
-    def helper(self, exit_status=0, said=""):
+    def helper(self, exit_status=0, said="", out=""):
         def run(argv, **kwargs):
             with open(argv[2]) as f:
                 self.ran.append({"argv": argv, "profile": f.read(), "ledger": egress.ledger_read(self.m.ledger)})
-            return egress.subprocess.CompletedProcess(argv, exit_status, "", said)
+            return egress.subprocess.CompletedProcess(argv, exit_status, out, said)
         return run
 
     def drive_beat(self, side, call="77-1", run=None):
@@ -1541,10 +1551,42 @@ class TheMacsLedger(unittest.TestCase):
         tag = self.drive_beat("before")
         (ran,) = self.ran
         self.assertEqual(ran["argv"][:2] + ran["argv"][3:],
-                         ["/stand/in/sandbox-exec", "-f", egress.beat_program_path(self.rdir), "-c", egress.ATTACH])
+                         ["/stand/in/sandbox-exec", "-f", egress.beat_program_path(self.rdir), "-c", egress.ATTACH_SAYING_PID])
+        self.assertTrue(egress.ATTACH_SAYING_PID.endswith(egress.ATTACH), "it makes the same connection the attach canary does")
         self.assertEqual(ran["profile"], egress.profile_text(tag))
         self.assertIsNotNone(ran["ledger"]["drive-77-1-before"]["fired"], "it connected before it was recorded")
         self.assertFalse(os.path.exists(ran["argv"][2]), "the test connection's profile was left behind")
+
+    def ledger_lines(self):
+        with open(self.m.ledger) as f:
+            return [json.loads(line) for line in f]
+
+    def test_a_drive_test_connection_says_which_process_made_it_in_a_line_that_counts_as_no_connection(self):
+        # For the reader of the kernel's connection log, which knows a connection by its pid alone.
+        self.drive_beat("before", run=self.helper(out="701\n"))
+        said = [(e["k"], e["e"], e.get("pid")) for e in self.ledger_lines()]
+        self.assertEqual(said, [("drive-77-1-before", "fired", None), ("drive-77-1-before-pid", "pid", 701)])
+        self.assertEqual(list(egress.ledger_read(self.m.ledger)), ["drive-77-1-before"])
+        self.read([])
+        self.logged(0)
+        self.assertEqual(self.judged()["ledger"]["drive_beats"]["fired"], 1)
+
+    def test_a_drive_test_connection_whose_pid_could_not_be_written_is_still_one_that_was_made(self):
+        write = egress.ledger_write
+
+        def full(path, key, event, why=None, **kw):
+            if key.endswith(egress.PID_SAID):
+                raise OSError("no space left on device")
+            return write(path, key, event, why, **kw)
+        with mock.patch.object(egress, "ledger_write", side_effect=full):
+            why = egress.drive_beat(self.rdir, RID, self.m.ledger, "/stand/in/sandbox-exec", "77-1", "before",
+                                    run=self.helper(out="701\n"))
+        self.assertIsNone(why)
+        self.assertIsNone(egress.ledger_read(self.m.ledger)["drive-77-1-before"]["end"])
+
+    def test_a_drive_test_connection_that_said_no_pid_writes_no_pid_line(self):
+        self.drive_beat("before", run=self.helper(out="not a pid\n"))
+        self.assertEqual([e["k"] for e in self.ledger_lines()], ["drive-77-1-before"])
 
     def logged(self, calls):
         """The harness's own log of the drive calls that ended, one line each, beside the receipt."""
@@ -1949,6 +1991,960 @@ class StreamWatcher(unittest.TestCase):
 
 
 WATCHER_LIMIT_S = 30  # how long a watcher is waited for: a limit on the condition, never a wait
+
+
+# -- the kernel's own connection log (claude-config#5236) ------------------------------------------
+#
+# Every line below is in a shape macOS 27.2 writes, copied from the stream with only the numbers
+# changed.
+
+def kernel_connect(pid, port, process="node", protocol="udp", family=4, local=50000, interface="", skipped=1059,
+                   socket=None, error=0):
+    """The kernel's line for one outgoing connect."""
+    ends = "[<IPv%d-redacted>:%d<-><IPv%d-redacted>:%d] interface: %s (skipped: %d)\nso_gencnt: %d " % (
+        family, local, family, port, interface, skipped, socket or (581000000 + local))
+    if protocol == "udp":
+        return ("udp connect: " + ends + "so_state: 0x%04x process: %s:%d bytes in/out: 0/0 pkts in/out: 0/0 error: %d"
+                " so_error: 0 svc/tc: 0 flow: 0x80ac9c19" % (0 if error else 2, process, pid, error))
+    return ("tcp connect outgoing: " + ends + "t_state: SYN_SENT process: %s:%d SYN in/out: 0/1 bytes in/out: 0/0"
+            " pkts in/out: 0/0 rtt: 0.0 ms rttvar: 250.0 ms base_rtt: 11 ms error: %d so_error: 0 svc/tc: 0"
+            " flow: 0x99aef5a4" % (process, pid, error))
+
+
+def kernel_summary(pid, port, sent, packets, process="node", protocol="udp", local=50000, interface="en0", skipped=1059,
+                   socket=None):
+    """The kernel's line for a connection that has closed, which carries what it sent."""
+    ends = "[<IPv4-redacted>:%d<-><IPv4-redacted>:%d] interface: %s (skipped: %d)\nso_gencnt: %d " % (
+        local, port, interface, skipped, socket or (581000000 + local))
+    if protocol == "udp":
+        return ("udp_connection_summary " + ends + "so_state: 0x0002 process: %s:%d Duration: 0.000 sec Conn_Time: 0.000"
+                " sec bytes in/out: 0/%d pkts in/out: 0/%d rxnospace pkts/bytes: 0/0 so_error: 0 svc/tc: 0 flow: 0xbeced31f"
+                " flowctl: 0us (0x)" % (process, pid, sent, packets))
+    return ("tcp_connection_summary (tcp_drop:1281)" + ends + "t_state: CLOSED process: %s:%d Duration: 0.024 sec"
+            " Conn_Time: 0.011 sec bytes in/out: 301/%d pkts in/out: 1/%d pkt rxmit: 0 ooo pkts: 0 dup bytes in: 0 ACKs"
+            " delayed: 0 delayed ACKs sent: 0\nrtt: 11.000 ms rttvar: 4.125 ms base rtt: 11 ms so_error: 0 svc/tc: 0"
+            " flow: 0xba5ae33a" % (process, pid, sent, packets))
+
+
+def kline(message):
+    return json.dumps({"eventMessage": message}).encode() + b"\n"
+
+
+class KernelLines(unittest.TestCase):
+    def test_a_udp_connect_names_the_process_its_pid_both_ports_and_the_interface(self):
+        got = egress.kernel_line(kernel_connect(35658, 30777, process="otherbash", local=65446, socket=578678732))
+        self.assertEqual(got, {"line": "connect", "protocol": "udp", "family": 4, "local_port": 65446, "port": 30777,
+                               "interface": "", "skipped": 1059, "socket": 578678732, "process": "otherbash",
+                               "pid": 35658, "error": 0})
+
+    def test_a_tcp_connect_is_read_the_same_way(self):
+        got = egress.kernel_line(kernel_connect(47992, 80, process="Python", protocol="tcp", local=56868,
+                                                interface="en0", skipped=23594))
+        self.assertEqual((got["line"], got["protocol"], got["pid"], got["port"], got["local_port"], got["interface"],
+                          got["skipped"]), ("connect", "tcp", 47992, 80, 56868, "en0", 23594))
+
+    def test_an_ipv6_line_is_read_like_an_ipv4_one(self):
+        for protocol in ("udp", "tcp"):
+            got = egress.kernel_line(kernel_connect(15238, 33006, protocol=protocol, family=6, interface="en0"))
+            self.assertEqual((got["family"], got["pid"], got["port"]), (6, 15238, 33006), protocol)
+
+    def test_a_summary_names_the_bytes_and_the_packets_sent(self):
+        got = egress.kernel_line(kernel_summary(47992, 32003, 3, 1, local=65018, socket=581129928))
+        self.assertEqual(got, {"line": "summary", "protocol": "udp", "socket": 581129928, "pid": 47992,
+                               "interface": "en0", "skipped": 1059, "bytes_out": 3, "packets_out": 1})
+        got = egress.kernel_line(kernel_summary(47992, 80, 19, 1, protocol="tcp", socket=581129944))
+        self.assertEqual((got["protocol"], got["socket"], got["bytes_out"], got["packets_out"]),
+                         ("tcp", 581129944, 19, 1))
+
+    def test_a_process_name_with_spaces_or_a_colon_is_read_whole(self):
+        for name in ("Google Chrome He", "odd:name", "2.1.348"):
+            self.assertEqual(egress.kernel_line(kernel_connect(7, 443, process=name))["process"], name)
+
+    def test_a_failed_connect_carries_its_error(self):
+        got = egress.kernel_line(kernel_connect(47992, 0, family=6, local=0, error=65))
+        self.assertEqual((got["error"], got["port"], got["family"]), (65, 0, 6))
+
+    def test_a_connection_line_in_a_shape_never_measured_is_refused_and_not_skipped(self):
+        # An address that is not redacted is a setting this reader was never measured under.
+        odd = kernel_connect(7, 443).replace("<IPv4-redacted>", "192.0.2.1")
+        with self.assertRaises(ValueError):
+            egress.kernel_line(odd)
+        with self.assertRaises(ValueError):
+            egress.kernel_line("udp connect: something else entirely")
+
+    def test_any_other_message_is_no_connection_line(self):
+        for message in ("", "Sandbox: node(1) allow network-outbound remote:*:443\ntag",
+                        "tcp connected: [<IPv4-redacted>:1<-><IPv4-redacted>:2] interface: en0 (skipped: 0)",
+                        "tcp_connection_summary [<IPv4-redacted>:1<-><IPv4-redacted>:2] interface: en0 (skipped: 0)"):
+            self.assertIsNone(egress.kernel_line(message), message)
+
+    def test_the_one_stream_asks_for_the_sandbox_reports_of_this_run_and_the_kernels_connection_lines(self):
+        said = egress.stream_predicate("vg-egress-x")
+        self.assertIn('sender == "Sandbox" AND eventMessage CONTAINS "vg-egress-x"', said)
+        for prefix in ("udp connect:", "tcp connect outgoing:", "udp_connection_summary", "tcp_connection_summary ("):
+            self.assertIn('eventMessage BEGINSWITH "%s' % prefix, said)
+        self.assertIn('process == "kernel"', said)
+
+
+MEASURED_SETTINGS = {"net.inet.tcp.log.enable": 4193, "net.inet.udp.log.enable": 97,
+                     "net.inet.tcp.log.rate_exceeded_total": 23594, "net.inet.udp.log.rate_exceeded_total": 1059}
+for _p in ("tcp", "udp"):
+    for _k in ("local_port_included", "remote_port_included", "local_port_excluded", "remote_port_excluded"):
+        MEASURED_SETTINGS["net.inet.%s.log.%s" % (_p, _k)] = 0
+
+
+class KernelSettings(unittest.TestCase):
+    def test_the_settings_measured_on_macos_27_leave_no_gap(self):
+        self.assertIsNone(egress.settings_gap(MEASURED_SETTINGS))
+
+    def test_a_kernel_that_does_not_log_every_connect_cannot_stand_in(self):
+        for name, value in (("net.inet.tcp.log.enable", 4192), ("net.inet.udp.log.enable", 96),
+                            ("net.inet.udp.log.enable", 65), ("net.inet.tcp.log.enable", 4129)):
+            why = egress.settings_gap(dict(MEASURED_SETTINGS, **{name: value}))
+            self.assertIn(name, why or "")
+
+    def test_a_kernel_that_also_logs_loopback_was_never_measured(self):
+        self.assertIn("net.inet.udp.log.enable", egress.settings_gap(dict(MEASURED_SETTINGS, **{"net.inet.udp.log.enable": 113})))
+
+    def test_a_port_filter_on_the_log_cannot_stand_in(self):
+        why = egress.settings_gap(dict(MEASURED_SETTINGS, **{"net.inet.tcp.log.remote_port_excluded": 443}))
+        self.assertIn("net.inet.tcp.log.remote_port_excluded", why)
+
+    def test_the_settings_are_read_with_sysctl_and_a_missing_one_is_said(self):
+        def run(cmd, **kw):
+            self.assertEqual(cmd[0], egress.SYSCTL)
+            out = "".join("%s: %d\n" % kv for kv in MEASURED_SETTINGS.items())
+            return egress.subprocess.CompletedProcess(cmd, 0, out, "")
+        self.assertEqual(egress.kernel_settings(run), MEASURED_SETTINGS)
+
+        def short(cmd, **kw):
+            return egress.subprocess.CompletedProcess(cmd, 1, "net.inet.tcp.log.enable: 4193\n", "unknown oid")
+        with self.assertRaises(egress.Unavailable):
+            egress.kernel_settings(short)
+
+
+class FakeTable:
+    """A process table written by hand: pid -> (parent, group, name), and the pids under no sandbox.
+    The run's own processes are always under one; launchd never is."""
+
+    def __init__(self, procs, free=(1,)):
+        self.procs, self.free = dict(procs), set(free)
+
+    def pids(self):
+        return set(self.procs)
+
+    def info(self, pid):
+        return self.procs.get(pid)
+
+    def unboxed(self, pid):
+        return pid in self.procs and pid in self.free
+
+
+ME = 100  # the supervisor in these tables
+SERVE = 200
+BEATS = 4242  # the beat program
+BASE = {1: (0, 1, "launchd"), ME: (1, ME, "Python"), 150: (1, 150, "Finder"), 160: (150, 160, "zsh")}
+
+
+class KernelFixture(unittest.TestCase):
+    """A monitor whose kernel log reader is reading, with a process table written by hand. The Mac
+    here withheld sandbox reports unless a test says otherwise: ten test connections were made and
+    only the last two were reported, which without the kernel log reads unmeasured."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        # A ledger of its own: these tests write drive calls into it, which every other test would read.
+        env = mock.patch.dict(os.environ, VERIFICATION_EGRESS_LEDGER=os.path.join(self.tmp.name, "ledger"))
+        env.start()
+        self.addCleanup(env.stop)
+        self.m = egress.Monitor(self.tmp.name, RID, list(v.EGRESS_LOCAL_HOSTS), 30)
+        self.table = FakeTable(BASE)
+        self.now = [1000.0]
+        self.settings = dict(MEASURED_SETTINGS)
+        self.routed6 = False
+        self.k = self.m.kernel = egress.Kernel(self.m, table=self.table, settings=lambda: dict(self.settings),
+                                               routed6=lambda: self.routed6, clock=lambda: self.now[0], me=ME)
+        self.k.begin()
+        self.k.attached = True
+        self.spawn(BEATS, ME, name="egress-beat")
+        self.k.beats_by(BEATS)
+        self.spawn(SERVE, ME, name="sh")
+        self.m.serve_started(SERVE)
+        self.names = {}
+        self.exact = {}
+
+    def spawn(self, pid, parent, group=None, name="node", free=False):
+        """A process starts, and the reader's next look at the process table sees it."""
+        self.table.procs[pid] = (parent, group or self.table.procs.get(parent, (0, parent))[1], name)
+        if free:
+            self.table.free.add(pid)
+        self.tick()
+
+    def exits(self, *pids):
+        for pid in pids:
+            del self.table.procs[pid]
+        self.tick()
+
+    def tick(self):
+        self.now[0] += 0.02
+        self.k.procs.poll()
+
+    def read(self, lines):
+        """Read the stream's lines, sandbox reports and kernel lines alike, naming each connection
+        from self.names: (pid, port) -> its addresses. A kernel line is named by its one socket
+        where self.exact has it: (pid, local port) -> its addresses."""
+        self.m.proc = FakeStream([line if isinstance(line, bytes) else kline(line) for line in lines])
+
+        def exact(pid, local, port):
+            return self.exact.get((pid, local), self.names.get((pid, port), [])), None, []
+        with mock.patch.object(self.m, "_name", side_effect=lambda pid, port: (self.names.get((pid, port), []), None, [])), \
+                mock.patch.object(self.m, "_name_exact", side_effect=exact):
+            self.m._read()
+
+    def withheld(self, made=10, reported=(9, 10), logged=None):
+        """`made` test connections, the sandbox reports of `reported` and the kernel's lines of `logged`
+        (all of them unless said)."""
+        fired(self.m, made)
+        return ([beat_report(self.m, i) for i in reported] +
+                [kline(kernel_connect(BEATS, 20000 + i, process="egress-beat"))
+                 for i in (range(1, made + 1) if logged is None else logged)])
+
+    def judged(self, lines):
+        self.read(lines)
+        self.k.close()
+        return self.m.judge()
+
+
+class KernelTies(KernelFixture):
+    """Which process a kernel line belongs to: the run's (serve's group and its descendants, and what
+    a drive call started), the monitor's own, some other program's, or nobody this reader can name."""
+
+    def tie(self, pid, when=None):
+        return self.k.kind(self.k.procs.at(pid, self.now[0] if when is None else when))[0]
+
+    def test_serve_and_its_children_and_grandchildren_are_the_runs(self):
+        self.spawn(210, SERVE)
+        self.spawn(211, 210)
+        self.assertEqual([self.tie(p) for p in (SERVE, 210, 211)], ["run", "run", "run"])
+
+    def test_a_process_in_serves_group_whose_parent_is_gone_is_the_runs(self):
+        self.table.procs[230] = (1, SERVE, "node")  # first seen after its parent had exited
+        self.tick()
+        self.assertEqual(self.tie(230), "run")
+
+    def test_a_process_that_was_there_before_the_run_is_not_the_runs(self):
+        self.assertEqual(self.tie(150), "other")
+
+    def test_a_child_of_a_process_that_was_there_before_the_run_is_not_the_runs(self):
+        self.spawn(300, 160, name="curl")
+        self.spawn(301, 300, name="git")
+        self.assertEqual([self.tie(300), self.tie(301)], ["other", "other"])
+
+    def test_the_monitors_own_children_are_its_own(self):
+        self.spawn(500, ME, name="Python")  # a canary
+        self.assertEqual([self.tie(500), self.tie(BEATS)], ["own", "own"])
+
+    def test_what_a_drive_call_started_is_the_runs_and_its_test_connections_are_the_monitors(self):
+        self.spawn(700, 160, name="Python")  # the drive harness, started from a shell that was there before
+        egress.ledger_write(self.m.ledger, "drive-700-1-before", "fired")
+        self.spawn(701, 700, name="egress-beat")
+        egress.ledger_write(self.m.ledger, "drive-700-1-before-pid", "pid", pid=701)
+        self.spawn(702, 700, name="sh")  # the helper
+        self.spawn(703, 702, name="chrome-headless-")
+        self.assertEqual([self.tie(p) for p in (700, 701, 702, 703)], ["other", "own", "run", "run"])
+
+    def drive_said(self, pid, key="drive-700-1-before"):
+        egress.ledger_write(self.m.ledger, key, "fired", now=lambda: self.now[0])
+        egress.ledger_write(self.m.ledger, key + "-pid", "pid", pid=pid, now=lambda: self.now[0])
+
+    def test_a_drive_calls_test_connection_gone_before_it_was_seen_is_known_by_the_pid_it_said(self):
+        # One short shell command: it has often exited before the process table is looked at.
+        self.drive_said(701)
+        out = self.judged(self.withheld() + [kernel_connect(701, 9, process="egress-beat")])
+        self.assertEqual((out["verdict"], out["kernel"]["untied"], out["kernel"]["unreported"]), ("clean", [], []), out)
+
+    def written(self):
+        with open(self.m.events_path) as f:
+            return [(e["pid"], e["whose"]) for e in map(json.loads, f) if e.get("event") == "kernel"]
+
+    def test_a_drive_calls_test_connection_read_before_it_said_its_pid_is_recorded_as_nobodys_yet_never_the_runs(self):
+        # It says its pid only once it has ended, and until then its line reads like one by the
+        # drive helper: a connect to the same port by a child of the same harness.
+        self.spawn(700, 160, name="Python")  # the drive harness
+        egress.ledger_write(self.m.ledger, "drive-700-1-before", "fired", now=lambda: self.now[0])
+        self.spawn(701, 700, name="egress-beat")
+        self.read(self.withheld() + [kernel_connect(701, 9, process="egress-beat")])
+        self.assertEqual(self.written(), [(701, None)])
+        egress.ledger_write(self.m.ledger, "drive-700-1-before-pid", "pid", pid=701, now=lambda: self.now[0])
+        self.k.close()
+        out = self.m.judge()
+        self.assertEqual((out["verdict"], out["kernel"]["untied"], out["kernel"]["unreported"]), ("clean", [], []), out)
+
+    def test_a_drive_helpers_connection_is_recorded_as_the_runs_when_it_is_read(self):
+        self.spawn(700, 160, name="Python")
+        egress.ledger_write(self.m.ledger, "drive-700-1-before", "fired", now=lambda: self.now[0])
+        self.spawn(702, 700, name="sh")
+        self.spawn(703, 702, name="chrome-headless-")
+        self.read(self.withheld() + [kernel_connect(702, 443, process="sh", protocol="tcp", local=51000),
+                                     kernel_connect(703, 9, process="chrome-headless-", local=51001)])
+        self.assertEqual(self.written(), [(702, "run"), (703, "run")])
+
+    def test_a_canary_gone_before_it_was_seen_is_known_by_the_pid_it_said(self):
+        with mock.patch.object(egress.subprocess, "run", side_effect=canary_runs()):
+            self.m._fire_canary()  # each of its processes says 500
+        out = self.judged(self.withheld() + [kernel_connect(500, 9, process="Python")])
+        self.assertEqual((out["verdict"], out["kernel"]["untied"]), ("clean", []), out)
+
+    def test_a_pid_the_monitors_own_program_said_long_before_excuses_no_later_process(self):
+        # The pid came round again, to a process that was gone before it was seen.
+        self.drive_said(701)
+        self.now[0] += 120
+        out = self.judged(self.withheld() + [kernel_connect(701, 9, process="curl")])
+        self.assertEqual(out["verdict"], "unmeasured", out)
+        self.assertEqual([u["pid"] for u in out["kernel"]["untied"]], [701])
+
+    def test_a_pid_the_monitors_own_program_said_long_before_is_the_runs_when_serve_starts_a_process_under_it(self):
+        self.drive_said(701)
+        self.now[0] += 120
+        self.spawn(701, SERVE, name="curl")
+        self.assertEqual(self.tie(701), "run")
+
+    def test_a_short_lived_child_seen_before_it_exited_is_tied_to_the_run_by_its_parent(self):
+        self.spawn(240, SERVE, name="curl")
+        seen = self.now[0]
+        self.exits(240)
+        self.assertEqual(self.tie(240, when=seen), "run")
+
+    def test_a_short_lived_child_whose_pid_was_gone_before_it_was_ever_seen_is_nobodys(self):
+        self.assertIsNone(self.tie(250))
+
+    def test_a_process_started_under_launchd_during_the_run_is_nobodys(self):
+        # A job launchd started, or a child serve left behind before it was seen: the table cannot say.
+        self.spawn(260, 1, group=260, name="node")
+        self.spawn(261, 260)
+        self.assertEqual([self.tie(260), self.tie(261)], [None, None])
+
+    def another_run(self):
+        """Another verification run on this Mac, started during this one: its supervisor is under no
+        sandbox with launchd as its parent, and its beat program and its serve are under ITS sandbox."""
+        self.spawn(800, 1, group=800, name="Python", free=True)
+        self.spawn(801, 800, group=801, name="egress-beat")
+        self.spawn(802, 800, group=802, name="sh")
+        self.spawn(803, 802, name="node")
+
+    def test_what_a_program_under_no_sandbox_started_is_not_the_runs(self):
+        # Everything this run starts has this run's supervisor, serve or a drive call above it.
+        self.another_run()
+        self.assertEqual([self.tie(p) for p in (801, 802, 803)], ["other", "other", "other"])
+
+    def test_what_a_program_started_cannot_be_ruled_out_by_it_once_it_is_gone(self):
+        self.another_run()
+        self.exits(800)
+        self.assertEqual([self.tie(p) for p in (801, 803)], [None, None])
+
+    def test_another_runs_connections_do_not_stop_the_log_standing_in(self):
+        self.another_run()
+        out = self.judged(self.withheld() + [kernel_connect(801, 20001, process="egress-beat"),
+                                             kernel_connect(803, 443, protocol="tcp", interface="en0")])
+        self.assertEqual((out["verdict"], out["kernel"]["untied"], out["kernel"]["unreported"]), ("clean", [], []), out)
+
+    def test_another_runs_short_programs_gone_before_they_were_seen_are_known_by_the_pid_its_ledger_holds(self):
+        # Its canaries and the test connections around its drive calls are in this run's log too.
+        self.read(self.withheld() + [kernel_connect(901, 9, process="egress-beat"), kernel_connect(902, 9, process="Python")])
+        egress.ledger_write(egress.ledger_path(OTHER), "drive-77-1-before-pid", "pid", pid=901, now=lambda: self.now[0])
+        egress.ledger_write(egress.ledger_path(OTHER), "canary-1-pid", "pid", pid=902, now=lambda: self.now[0])
+        self.k.close()
+        out = self.m.judge()
+        self.assertEqual((out["verdict"], out["kernel"]["untied"]), ("clean", []), out)
+
+    def test_a_pid_another_runs_ledger_holds_from_long_before_excuses_no_later_process(self):
+        egress.ledger_write(egress.ledger_path(OTHER), "drive-77-1-before-pid", "pid", pid=901, now=lambda: self.now[0] - 120)
+        out = self.judged(self.withheld() + [kernel_connect(901, 9, process="curl")])
+        self.assertEqual((out["verdict"], [u["pid"] for u in out["kernel"]["untied"]]), ("unmeasured", [901]), out)
+
+    def test_a_ledger_no_run_has_written_since_before_this_run_began_is_not_read(self):
+        # A day of other runs' files is kept there, and none of them can hold a pid of this run's time.
+        path = egress.ledger_path(OTHER)
+        egress.ledger_write(path, "drive-77-1-before-pid", "pid", pid=901, now=lambda: self.now[0])
+        os.utime(path, (self.k.started - 60, self.k.started - 60))
+        with mock.patch("builtins.open", side_effect=lambda p, *a, **kw: self.fail("it was read") if p == path else io.open(p, *a, **kw)):
+            self.k._others_said()
+        self.assertEqual(self.k.elsewhere, {})
+
+    def test_another_runs_ledger_that_cannot_be_read_rules_nothing_out(self):
+        os.makedirs(os.path.dirname(egress.ledger_path(OTHER)), exist_ok=True)
+        with open(egress.ledger_path(OTHER), "w") as f:
+            f.write("not a ledger line\n{\"k\": \"x-pid\", \"e\": \"pid\", \"pid\": \"901\", \"t\": 1}\n")
+        out = self.judged(self.withheld() + [kernel_connect(901, 9, process="egress-beat")])
+        self.assertEqual((out["verdict"], [u["pid"] for u in out["kernel"]["untied"]]), ("unmeasured", [901]), out)
+
+    def test_a_canary_says_its_pid_in_the_ledger_for_the_other_runs_to_read(self):
+        with mock.patch.object(egress.subprocess, "run", side_effect=canary_runs()):
+            self.m._fire_canary()
+        with open(self.m.ledger) as f:
+            said = [(e["k"], e["pid"]) for e in map(json.loads, f) if e["e"] == "pid"]
+        self.assertEqual(said, [("canary-1-pid", 500), ("canary-1-drive-pid", 500), ("canary-1-self-refused-pid", 500)])
+        self.assertEqual(sorted(egress.ledger_read(self.m.ledger)),
+                         ["canary-1", "canary-1-drive", "canary-1-self-refused"], "a pid line is no connection")
+
+    def test_an_attach_canary_says_its_pid_to_this_run_and_to_the_others(self):
+        ran = []
+
+        def run(argv, **kw):
+            ran.append(argv)
+            return egress.subprocess.CompletedProcess(argv, 0, "640\n", "")
+        with mock.patch.object(egress.subprocess, "run", side_effect=run):
+            self.m._fire_attach()
+        self.assertEqual(ran[0][-2:], ["-c", egress.ATTACH_SAYING_PID])
+        with open(self.m.ledger) as f:
+            self.assertEqual([(e["k"], e["e"], e["pid"]) for e in map(json.loads, f)], [("attach-1-pid", "pid", 640)])
+        out = self.judged(self.withheld() + [kernel_connect(640, 9, process="bash")])
+        self.assertEqual((out["verdict"], out["kernel"]["untied"]), ("clean", []), out)
+
+    def test_a_pid_handed_to_a_new_process_is_tied_by_who_held_it_when_the_line_was_written(self):
+        self.spawn(270, SERVE, name="curl")
+        then = self.now[0]
+        self.exits(270)
+        self.now[0] += 120
+        self.spawn(270, 160, name="git")
+        self.assertEqual([self.tie(270, when=then), self.tie(270)], ["run", "other"])
+
+    def test_a_line_by_a_process_alive_under_no_sandbox_is_never_kept(self):
+        # Everything the run starts is under its sandbox, which no process can leave.
+        self.spawn(260, 1, group=260, name="2.1.348", free=True)
+        out = self.judged(self.withheld() + [kernel_connect(260, 443, process="2.1.348", protocol="tcp", interface="en0")])
+        self.assertEqual((out["verdict"], out["kernel"]["untied"]), ("clean", []), out)
+
+    def test_the_real_table_reads_this_process_and_says_it_is_under_no_sandbox(self):
+        if sys.platform != "darwin":
+            self.skipTest("libproc is macOS's")
+        table = egress.ProcessTable()
+        me = os.getpid()
+        self.assertIn(me, table.pids())
+        self.assertEqual(table.info(me)[0], os.getppid())
+        self.assertEqual(table.info(me)[1], os.getpgrp())
+        self.assertEqual(table.info(1)[2], "launchd")
+        self.assertTrue(table.unboxed(1))
+        gone = subprocess.Popen(["/usr/bin/true"])
+        gone.wait(timeout=30)
+        self.assertIsNone(table.info(gone.pid))
+        self.assertFalse(table.unboxed(gone.pid), "a pid nobody holds must never read as under no sandbox")
+
+
+class KernelRule(KernelFixture):
+    """When a run reads clean although sandbox reports were lost (claude-config#5236)."""
+
+    def test_lost_sandbox_reports_read_clean_when_the_kernel_log_was_whole_and_shows_nothing_unreported(self):
+        out = self.judged(self.withheld())
+        self.assertEqual(out["verdict"], "clean", out)
+        self.assertIn("8 of the 10 test connections", out["why"])
+        self.assertIn("kernel's own connection log", out["why"])
+        self.assertIn("UDP datagram sent without connecting", out["why"])
+        self.assertTrue(out["kernel"]["stood_in"])
+        self.assertIsNotNone(out["measured_to"])
+
+    def test_without_the_kernel_log_lost_reports_are_unmeasured_as_they_always_were(self):
+        self.m.kernel = egress.Kernel(self.m)  # never started
+        fired(self.m, 10)
+        self.read([beat_report(self.m, 9), beat_report(self.m, 10)])
+        out = self.m.judge()
+        self.assertEqual(out["verdict"], "unmeasured", out)
+        self.assertIn("8 of the 10 test connections", out["why"])
+        self.assertIn("kernel's connection log could not stand in", out["why"])
+        self.assertFalse(out["kernel"]["stood_in"])
+
+    def test_a_connection_the_sandbox_reported_is_judged_once_by_its_report(self):
+        self.spawn(210, SERVE)
+        self.m.allow, self.m.allowed_ips = self.m.allow + ["203.0.113.5"], {"203.0.113.5": "203.0.113.5"}
+        self.names[(210, 443)] = ["203.0.113.5"]
+        out = self.judged(self.withheld() + [report(210, 443, self.m.tag),
+                                             kernel_connect(210, 443, protocol="tcp", interface="en0")])
+        self.assertEqual(out["verdict"], "clean", out)
+        self.assertEqual(out["kernel"]["unreported"], [])
+        self.assertEqual([(d["address"], d["reports"]) for d in out["destinations"]], [("203.0.113.5", 1)])
+
+    def test_a_connection_only_the_kernel_logged_to_an_outside_host_is_not_clean(self):
+        self.spawn(210, SERVE)
+        self.names[(210, 443)] = ["203.0.113.7"]
+        out = self.judged(self.withheld() + [kernel_connect(210, 443, protocol="tcp", interface="en0", local=51000),
+                                             kernel_summary(210, 443, 517, 4, protocol="tcp", local=51000)])
+        self.assertEqual(out["verdict"], "not-clean", out)
+        self.assertIn("that no sandbox report named", out["why"])
+        self.assertIn("203.0.113.7 port 443 (node)", out["why"])
+        self.assertEqual(out["kernel"]["unreported"], [{
+            "process": "node", "pid": 210, "port": 443, "protocol": "tcp", "family": 4, "interface": "en0",
+            "addresses": ["203.0.113.7"], "outside": ["203.0.113.7"], "name_error": None, "bytes_out": 517,
+            "packets_out": 4}])
+
+    def test_a_connection_only_the_kernel_logged_whose_address_was_never_read_is_not_clean(self):
+        self.spawn(210, SERVE)
+        out = self.judged(self.withheld() + [kernel_connect(210, 53)])
+        self.assertEqual(out["verdict"], "not-clean", out)
+        self.assertIn("node port 53 (UDP): closed before it could be read", out["why"])
+
+    def test_a_connection_only_the_kernel_logged_to_an_allowed_host_is_clean_and_said(self):
+        self.spawn(210, SERVE)
+        self.m.allowed_ips = {"203.0.113.5": "api.example"}
+        self.names[(210, 443)] = ["203.0.113.5"]
+        with mock.patch.object(egress, "resolve", return_value=({"203.0.113.5": "api.example"}, [])):
+            out = self.judged(self.withheld() + [kernel_connect(210, 443, protocol="tcp", interface="en0")])
+        self.assertEqual(out["verdict"], "clean", out)
+        self.assertIn("203.0.113.5 port 443 (api.example)", out["why"])
+        self.assertEqual(out["kernel"]["unreported"][0]["outside"], [])
+
+    def allowing(self, address="203.0.113.5", name="api.example"):
+        self.m.allowed_ips = {address: name}
+        return mock.patch.object(egress, "resolve", return_value=({address: name}, []))
+
+    def test_a_report_for_something_else_on_the_same_process_and_port_never_covers_a_kernel_line_to_an_outside_host(self):
+        # Serve sent a UDP datagram to an allowed host on port 443, which the sandbox reported and
+        # the kernel never logs, and connected over TCP to 192.0.2.1 on port 443, whose report was
+        # lost. One report and one kernel line for one process and port: a report says no protocol.
+        self.spawn(210, SERVE)
+        self.names[(210, 443)] = ["203.0.113.5"]
+        self.exact[(210, 51000)] = ["192.0.2.1"]
+        with self.allowing():
+            out = self.judged(self.withheld() + [report(210, 443, self.m.tag),
+                                                 kernel_connect(210, 443, protocol="tcp", interface="en0", local=51000)])
+        self.assertEqual(out["verdict"], "not-clean", out)
+        self.assertIn("192.0.2.1 port 443 (node)", out["why"])
+        self.assertFalse(out["kernel"]["stood_in"])
+        self.assertEqual([k["outside"] for k in out["kernel"]["unreported"]], [["192.0.2.1"]])
+
+    def test_the_same_is_not_clean_on_a_mac_that_reported_every_test_connection(self):
+        self.spawn(210, SERVE)
+        self.names[(210, 443)] = ["203.0.113.5"]
+        self.exact[(210, 51000)] = ["192.0.2.1"]
+        with self.allowing():
+            out = self.judged(self.withheld(made=3, reported=(1, 2, 3)) + [
+                report(210, 443, self.m.tag), kernel_connect(210, 443, protocol="tcp", interface="en0", local=51000)])
+        self.assertEqual(out["verdict"], "not-clean", out)
+        self.assertIn("192.0.2.1 port 443 (node)", out["why"])
+
+    def test_a_report_never_covers_a_kernel_line_whose_address_was_never_read(self):
+        # The report named an allowed host. The logged connection had closed before it could be
+        # named, and nothing shows the report was for it.
+        self.spawn(210, SERVE)
+        self.names[(210, 443)] = ["203.0.113.5"]
+        self.exact[(210, 51000)] = []
+        with self.allowing():
+            out = self.judged(self.withheld() + [report(210, 443, self.m.tag),
+                                                 kernel_connect(210, 443, protocol="tcp", interface="en0", local=51000)])
+        self.assertEqual(out["verdict"], "not-clean", out)
+        self.assertIn("whose address was never read: node port 443 (TCP): closed before it could be read", out["why"])
+        self.assertNotIn("sandbox never reported", out["why"], "nothing shows whether this connection was reported")
+
+    def test_as_many_reports_as_kernel_lines_cover_none_of_them_when_no_address_was_read(self):
+        self.spawn(210, SERVE)
+        lines = [report(210, 443, self.m.tag), report(210, 443, self.m.tag),
+                 kernel_connect(210, 443, protocol="tcp", local=51000), kernel_connect(210, 443, protocol="tcp", local=51001)]
+        out = self.judged(self.withheld() + lines)
+        self.assertEqual(out["verdict"], "not-clean", out)
+        self.assertEqual(len(out["kernel"]["unreported"]), 2)
+
+    def test_one_report_that_named_an_address_covers_every_kernel_line_to_that_address(self):
+        # Where each went is known and is among the reported destinations, judged there.
+        self.spawn(210, SERVE)
+        self.names[(210, 443)] = ["203.0.113.5"]
+        lines = [report(210, 443, self.m.tag)] + [
+            kernel_connect(210, 443, protocol="tcp", local=51000 + i) for i in range(3)]
+        with self.allowing():
+            out = self.judged(self.withheld() + lines)
+        self.assertEqual((out["verdict"], out["kernel"]["unreported"]), ("clean", []), out)
+        self.assertEqual([(d["address"], d["reports"]) for d in out["destinations"]], [("203.0.113.5", 1)])
+
+    def test_a_kernel_line_to_an_allowed_address_no_report_named_is_said_beside_the_reported_ones(self):
+        self.spawn(210, SERVE)
+        self.m.allowed_ips = {"203.0.113.5": "api.example", "203.0.113.6": "cdn.example"}
+        self.names[(210, 443)] = ["203.0.113.5"]
+        self.exact[(210, 51000)] = ["203.0.113.6"]
+        with mock.patch.object(egress, "resolve", return_value=(dict(self.m.allowed_ips), [])):
+            out = self.judged(self.withheld() + [report(210, 443, self.m.tag),
+                                                 kernel_connect(210, 443, protocol="tcp", interface="en0", local=51000)])
+        self.assertEqual(out["verdict"], "clean", out)
+        self.assertIn("that no sandbox report named, each to an allowed host: 203.0.113.6 port 443 (cdn.example)", out["why"])
+        self.assertEqual([k["addresses"] for k in out["kernel"]["unreported"]], [["203.0.113.6"]])
+
+    def test_a_finding_in_the_kernel_log_stands_when_every_sandbox_report_arrived(self):
+        self.spawn(210, SERVE)
+        self.names[(210, 443)] = ["203.0.113.7"]
+        out = self.judged(self.withheld(made=3, reported=(1, 2, 3)) + [kernel_connect(210, 443, protocol="tcp")])
+        self.assertEqual(out["verdict"], "not-clean", out)
+        self.assertIn("203.0.113.7 port 443 (node)", out["why"])
+
+    def test_a_finding_in_the_kernel_log_stands_when_the_log_cannot_stand_in(self):
+        self.spawn(210, SERVE)
+        self.names[(210, 443)] = ["203.0.113.7"]
+        out = self.judged(self.withheld(logged=(1, 2)) + [kernel_connect(210, 443, protocol="tcp")])
+        self.assertEqual(out["verdict"], "not-clean", out)
+        self.assertIn("there may have been more", out["why"])
+
+    def test_a_run_with_every_report_stays_clean_when_the_kernel_log_could_not_be_read(self):
+        self.k.failure = "the process table could not be read"
+        out = self.judged(self.withheld(made=3, reported=(1, 2, 3), logged=()))
+        self.assertEqual(out["verdict"], "clean", out)
+        self.assertFalse(out["kernel"]["stood_in"])
+
+    # What stops the kernel log standing in: each is unmeasured, never clean.
+
+    def unmeasured(self, out, *said):
+        self.assertEqual(out["verdict"], "unmeasured", out)
+        self.assertIn("kernel's connection log could not stand in", out["why"])
+        for words in said:
+            self.assertIn(words, out["why"])
+        self.assertFalse(out["kernel"]["stood_in"])
+        self.assertIsNone(out["measured_to"])
+
+    def test_a_skipped_line_during_the_run_is_unmeasured_never_clean(self):
+        lines = self.withheld()
+        lines[-1] = kline(kernel_connect(BEATS, 20010, process="egress-beat", skipped=1062))
+        out = self.judged(lines)
+        self.unmeasured(out, "skipped 3 lines")
+        self.assertEqual(out["kernel"]["skipped"], {"udp": 3, "tcp": 0})
+
+    def test_lines_the_kernel_counted_as_skipped_by_the_end_of_the_run_are_unmeasured(self):
+        # No line read carried the count: the kernel's own total had risen when the run ended.
+        self.read(self.withheld())
+        self.settings["net.inet.tcp.log.rate_exceeded_total"] += 40
+        self.k.close()
+        out = self.m.judge()
+        self.unmeasured(out, "skipped 40 lines")
+        self.assertEqual(out["kernel"]["skipped"], {"udp": 0, "tcp": 40})
+
+    def test_a_count_of_skipped_lines_that_cannot_be_read_at_the_end_is_unmeasured(self):
+        self.read(self.withheld())
+        self.k.settings = mock.Mock(side_effect=egress.Unavailable("sysctl said nothing"))
+        self.k.close()
+        self.unmeasured(self.m.judge(), "sysctl said nothing")
+
+    def test_a_setting_of_the_log_changed_during_the_run_is_unmeasured(self):
+        self.read(self.withheld())
+        self.settings["net.inet.udp.log.enable"] = 0
+        self.k.close()
+        self.unmeasured(self.m.judge(), "net.inet.udp.log.enable")
+
+    def test_a_test_connection_missing_from_the_kernel_log_is_unmeasured(self):
+        self.unmeasured(self.judged(self.withheld(logged=(1, 2, 3, 4, 5, 6, 7, 9, 10))),
+                        "1 of the 10 test connections the monitor made is not in the kernel's connection log")
+
+    def test_a_line_in_a_shape_never_measured_is_unmeasured(self):
+        odd = kernel_connect(999, 443).replace("<IPv4-redacted>", "192.0.2.1")
+        out = self.judged(self.withheld() + [odd])
+        self.unmeasured(out, "in a shape this reader was never measured on")
+        self.assertEqual(out["kernel"]["unparsed"], 1)
+
+    def test_a_line_by_a_short_lived_child_whose_pid_was_gone_before_it_was_seen_is_unmeasured_never_clean(self):
+        # The process made its connection and exited between two looks at the process table, so
+        # nothing says whether serve started it.
+        out = self.judged(self.withheld() + [kernel_connect(250, 443, process="curl", protocol="tcp", interface="en0")])
+        self.unmeasured(out, "could not be tied to this run or ruled out", "curl (pid 250) port 443")
+        self.assertEqual(out["kernel"]["untied"], [{"process": "curl", "pid": 250, "port": 443, "protocol": "tcp",
+                                                    "why": "its process was gone before it was ever seen"}])
+
+    def test_a_line_by_a_process_started_under_launchd_during_the_run_is_unmeasured(self):
+        self.spawn(260, 1, group=260, name="node")
+        out = self.judged(self.withheld() + [kernel_connect(260, 443, protocol="tcp")])
+        self.unmeasured(out, "node (pid 260) port 443")
+
+    def test_a_route_for_ipv6_off_this_network_is_unmeasured(self):
+        # IPv6 through a gateway could not be measured on the Mac this was built on.
+        self.read(self.withheld())
+        self.routed6 = True
+        self.k.close()
+        self.unmeasured(self.m.judge(), "IPv6")
+
+    def test_a_reader_that_was_never_shown_to_read_the_kernel_log_is_unmeasured(self):
+        self.k.attached = False
+        self.unmeasured(self.judged(self.withheld()), "was never shown to carry the kernel's connection lines")
+
+    def test_a_process_table_that_stopped_being_read_is_unmeasured(self):
+        self.read(self.withheld())
+        self.table.pids = mock.Mock(side_effect=OSError("libproc said no"))
+        self.tick()
+        self.k.close()
+        self.unmeasured(self.m.judge(), "libproc said no")
+
+    def test_more_lines_than_the_reader_keeps_is_unmeasured(self):
+        self.spawn(260, 1, group=260, name="node")
+        with mock.patch.object(egress, "KERNEL_KEPT", 3):
+            out = self.judged(self.withheld() + [kernel_connect(260, 443, local=51000 + i) for i in range(5)])
+        self.unmeasured(out, "more than 3")
+
+    # What the kernel log never excuses.
+
+    def test_a_drive_test_connection_that_never_said_its_pid_is_unmeasured(self):
+        # Without its pid it cannot be told from a connection by the drive helper beside it.
+        self.spawn(700, 160, name="Python")  # the drive harness
+        egress.ledger_write(self.m.ledger, "drive-700-1-before", "fired")
+        self.spawn(701, 700, name="egress-beat")
+        out = self.judged(self.withheld() + [kernel_connect(701, 9, process="egress-beat")])
+        self.unmeasured(out, "did not say which process made it")
+        self.assertEqual(out["kernel"]["unreported"], [])
+
+    def test_a_drive_test_connection_that_was_never_made_has_no_pid_to_say(self):
+        egress.ledger_write(self.m.ledger, "drive-700-1-before", "fired")
+        egress.ledger_write(self.m.ledger, "drive-700-1-before", "unmade", "the beat program is not there")
+        self.read(self.withheld())
+        self.k.close()
+        self.assertIsNone(self.k.gap())
+
+    def test_a_line_is_timed_by_the_kernels_own_stamp(self):
+        # The process that held the pid when the kernel wrote the line, never when it was read.
+        self.spawn(270, SERVE, name="curl")
+        then = self.now[0]
+        self.exits(270)
+        self.now[0] += 120
+        self.spawn(270, 160, name="make", free=True)
+        stamp = datetime.datetime.fromtimestamp(then, datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S.%f%z")
+        line = json.dumps({"eventMessage": kernel_connect(270, 443, process="curl", protocol="tcp"),
+                           "timestamp": stamp}).encode() + b"\n"
+        out = self.judged(self.withheld() + [line])
+        self.assertEqual(out["verdict"], "not-clean", out)
+        self.assertEqual([k["process"] for k in out["kernel"]["unreported"]], ["curl"])
+
+    def test_finish_waits_for_the_last_lines_and_reads_the_kernels_counts_once_the_stream_has_ended(self):
+        # A line skipped at the very end is counted only by a reading taken after the last line.
+        self.read(self.withheld())
+        self.m.started_at = v.utc_now()
+        order = []
+        settle, close = self.k.settle, self.k.close
+        with mock.patch.object(self.m, "_last_beat"), mock.patch.object(self.m, "_canary_seen", return_value=True), \
+                mock.patch.object(self.m, "_settle"), mock.patch.object(self.m, "_stop_beats"), \
+                mock.patch.object(self.m, "stop_stream", side_effect=lambda: order.append("the stream stopped")), \
+                mock.patch.object(self.k, "settle", side_effect=lambda: order.append("settled") or settle()), \
+                mock.patch.object(self.k, "close", side_effect=lambda: order.append("counts read") or close()):
+            out = self.m.finish()
+        self.assertEqual(order[:3], ["settled", "the stream stopped", "counts read"])
+        self.assertEqual((out["verdict"], out["kernel"]["stood_in"]), ("clean", True), out)
+
+    def test_the_kernel_reader_is_told_the_beat_programs_pid_before_its_first_test_connection(self):
+        order = []
+        beat = self.m._beat
+
+        def made():
+            with open(self.m.beat_program, "w") as f:
+                f.write("stand in\n")
+        self.addCleanup(self.m._stop_beats)
+        with mock.patch.object(self.m, "_make_beat_program", side_effect=made), \
+                mock.patch.object(self.m, "_beat_argv", return_value=["/bin/sh", "-c", SH_LOOP_OK]), \
+                mock.patch.object(self.k, "beats_by", side_effect=lambda pid: order.append(("its pid", pid))), \
+                mock.patch.object(self.k, "calibrate", side_effect=lambda: order.append("checked")), \
+                mock.patch.object(self.m, "_beat", side_effect=lambda: order.append("a test connection") or beat()):
+            self.m._start_beats()
+        self.assertIsNone(self.m.beat_failure)
+        self.assertEqual(order, [("its pid", self.m.beat_proc.pid), "a test connection", "checked"])
+
+    def test_a_beat_program_that_failed_stays_unmeasured(self):
+        self.m.beat_failure = "the beat program ended by itself (exit 1) before the run was over"
+        out = self.judged(self.withheld())
+        self.assertEqual(out["verdict"], "unmeasured", out)
+        self.assertFalse(out["kernel"]["stood_in"])
+
+    def test_a_drive_call_with_no_test_connection_after_it_stays_unmeasured(self):
+        self.read(self.withheld())
+        self.k.close()
+        self.m.ledger_found["drive"]["unclosed"] = 1
+        self.assertEqual(self.m.judge()["verdict"], "unmeasured")
+
+    def test_a_reader_that_stopped_on_an_error_stays_unmeasured(self):
+        self.read(self.withheld())
+        self.k.close()
+        self.m.reader_error = "OSError: no space left"
+        self.assertEqual(self.m.judge()["verdict"], "unmeasured")
+
+    def test_a_run_with_no_test_connection_at_all_stays_unmeasured(self):
+        out = self.judged([])
+        self.assertEqual(out["verdict"], "unmeasured", out)
+
+    # What is no connection off this machine.
+
+    def test_a_tcp_connection_over_the_loopback_interface_stayed_on_this_machine(self):
+        # This Mac's own LAN address: the sandbox never reports it and the kernel logs it on lo0.
+        self.spawn(210, SERVE)
+        out = self.judged(self.withheld() + [kernel_connect(210, 5173, protocol="tcp", interface="lo0"),
+                                             kernel_connect(210, 5173, protocol="tcp", family=6, interface="lo0")])
+        self.assertEqual((out["verdict"], out["kernel"]["this_machine"], out["kernel"]["unreported"]), ("clean", 2, []), out)
+
+    def test_a_udp_connect_named_as_this_macs_own_address_stayed_on_this_machine(self):
+        self.spawn(210, SERVE)
+        self.m.proc = FakeStream(self.withheld() + [kline(kernel_connect(210, 33003, local=53367))])
+        sockets = lsof_answers({210: ["192.168.1.20:53367->192.168.1.20:33003", "192.168.1.20:53368->203.0.113.7:33003"]})
+        with mock.patch.object(egress.subprocess, "run", side_effect=sockets), \
+                mock.patch.object(egress, "own_address", side_effect=lambda ip: str(ip) == "192.168.1.20"):
+            self.m._read()
+        self.k.close()
+        out = self.m.judge()
+        self.assertEqual((out["verdict"], out["kernel"]["this_machine"], out["kernel"]["unreported"]), ("clean", 1, []), out)
+
+    def test_a_kernel_line_is_named_by_the_socket_with_its_own_local_port(self):
+        sockets = lsof_answers({210: ["192.168.1.20:53367->198.51.100.9:443", "192.168.1.20:53368->203.0.113.7:443",
+                                      "[fddd::2]:53369->[fddd::dead:beef]:443"]})
+        with mock.patch.object(egress.subprocess, "run", side_effect=sockets), \
+                mock.patch.object(egress, "own_address", return_value=False):
+            self.assertEqual(self.m._name_exact(210, 53368, 443), (["203.0.113.7"], None, []))
+            self.assertEqual(self.m._name_exact(210, 53369, 443), (["fddd::dead:beef"], None, []))
+            self.assertEqual(self.m._name_exact(210, 60000, 443), ([], None, []))
+
+    def test_a_connect_the_kernel_turned_down_is_counted_and_is_no_connection(self):
+        # No route to the host: the program was told so, and the line carries no port.
+        self.spawn(210, SERVE)
+        out = self.judged(self.withheld() + [kernel_connect(210, 0, family=6, local=0, error=65)])
+        self.assertEqual((out["verdict"], out["kernel"]["failed"], out["kernel"]["unreported"]), ("clean", 1, []), out)
+
+    # The record.
+
+    def test_the_receipt_says_what_the_kernel_log_showed(self):
+        self.spawn(300, 160, name="curl")
+        out = self.judged(self.withheld() + [kernel_connect(300, 443, process="curl", protocol="tcp"),
+                                             kernel_connect(150, 443, process="Finder", protocol="tcp")])
+        k = out["kernel"]
+        self.assertEqual((k["state"], k["why"], k["lines"], k["others"], k["test_connections"], k["skipped"]),
+                         ("measured", None, 12, 2, {"made": 10, "logged": 10}, {"udp": 0, "tcp": 0}), k)
+
+    def test_a_connection_that_may_be_the_runs_is_written_into_the_record(self):
+        self.spawn(210, SERVE)
+        self.names[(210, 443)] = ["203.0.113.7"]
+        self.judged(self.withheld() + [kernel_connect(210, 443, protocol="tcp", interface="en0")])
+        with open(self.m.events_path) as f:
+            events = [json.loads(line) for line in f]
+        got = [e for e in events if e["event"] == "kernel"]
+        self.assertEqual([(e["whose"], e["process"], e["pid"], e["port"], e["protocol"], e["addresses"]) for e in got],
+                         [("run", "node", 210, 443, "tcp", ["203.0.113.7"])])
+
+    def test_a_kernel_line_that_cannot_be_handled_never_stops_the_sandbox_reports_being_read(self):
+        self.spawn(210, SERVE)
+        self.names[(210, 443)] = ["203.0.113.7"]
+        with mock.patch.object(self.k, "_connect", side_effect=RuntimeError("boom")):
+            out = self.judged([kernel_connect(210, 443)] + self.withheld(made=2, reported=(1, 2)) +
+                              [report(210, 443, self.m.tag)])
+        self.assertEqual(out["verdict"], "not-clean", out)
+        self.assertIn("RuntimeError: boom", out["kernel"]["why"])
+
+    def test_a_line_read_before_the_reader_was_shown_to_read_is_not_the_runs(self):
+        self.k.attached = False
+        self.spawn(210, SERVE)
+        self.read([kernel_connect(210, 443)])
+        self.assertEqual(self.k.kept, [])
+
+
+class KernelStarting(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.m = egress.Monitor(self.tmp.name, RID, list(v.EGRESS_LOCAL_HOSTS), 0.5)
+        self.settings = dict(MEASURED_SETTINGS)
+        self.made = []
+
+    def kernel(self, connect, table=None, **kw):
+        k = self.m.kernel = egress.Kernel(self.m, table=table or FakeTable(BASE), settings=lambda: dict(self.settings),
+                                          routed6=lambda: False, me=ME, connect=connect, **kw)
+        self.addCleanup(k.close)
+        return k
+
+    def test_the_monitor_starts_its_one_stream_asking_for_the_kernels_lines_too(self):
+        asked = []
+
+        def popen(argv, **kw):
+            asked.append(argv)
+            raise OSError("as far as this case goes")
+        self.m.sandbox = self.m.log = sys.executable  # programs that are there, and never run
+        with mock.patch.object(egress.sys, "platform", "darwin"), mock.patch.object(egress, "resolve", return_value=({}, [])), \
+                mock.patch.object(egress.subprocess, "Popen", side_effect=popen):
+            self.assertIn("as far as this case goes", self.m.start())
+        (argv,) = asked
+        self.assertEqual(argv[-2:], ["--predicate", egress.stream_predicate(self.m.tag)])
+        self.assertIn(egress.STREAM_WATCHER, argv, "the one stream is the one that ends with its supervisor")
+
+    def test_the_kernel_reader_starts_once_the_stream_is_attached_and_before_the_first_test_connection(self):
+        # Every test connection is looked for in the kernel's log, the first one included.
+        order = []
+
+        def step(name, result=None):
+            return lambda *a, **kw: order.append(name) or result
+        self.m.sandbox = self.m.log = sys.executable  # programs that are there, and never run
+        with mock.patch.object(egress.sys, "platform", "darwin"), mock.patch.object(egress, "resolve", return_value=({}, [])), \
+                mock.patch.object(egress.subprocess, "Popen", return_value=FakeStream([])), \
+                mock.patch.object(self.m, "_attached", side_effect=step("attached", True)), \
+                mock.patch.object(self.m.kernel, "start", side_effect=step("the kernel reader started")), \
+                mock.patch.object(self.m, "_start_beats", side_effect=step("the first test connection")), \
+                mock.patch.object(self.m, "_canary_seen", side_effect=step("the first canary", True)):
+            self.m.start()
+        self.assertEqual(order, ["attached", "the kernel reader started", "the first test connection", "the first canary"])
+
+    def test_its_own_connections_are_made_until_the_stream_shows_one(self):
+        def connect(port):
+            self.made.append(port)
+            if len(self.made) == 3:  # the stream attached in time for the third
+                self.k.line(kernel_connect(ME, port, process="Python"))
+        self.m.egress_s = 30  # a limit, never a wait: each connection is waited for ATTACH_RETRY_S at most
+        self.k = self.kernel(connect)
+        self.k.start()
+        self.assertEqual((self.k.failure, self.k.attached, len(self.made)), (None, True, 3))
+        self.assertEqual(len(set(self.made)), 3, "each of its connections goes to a port of its own")
+
+    def test_a_stream_that_never_shows_the_kernels_lines_cannot_stand_in_and_the_run_goes_on(self):
+        self.k = self.kernel(lambda port: None)
+        self.k.start()
+        self.assertFalse(self.k.attached)
+        self.assertIn("showed none of the monitor's own", self.k.failure)
+        self.assertEqual(self.k.field()["state"], "unmeasured")
+
+    def test_settings_that_were_never_measured_cannot_stand_in(self):
+        self.settings["net.inet.tcp.log.enable"] = 0
+        self.k = self.kernel(lambda port: self.fail("no connection is made once the settings are known to be short"))
+        self.k.start()
+        self.assertIn("net.inet.tcp.log.enable", self.k.failure)
+
+    def test_a_check_that_calls_launchd_sandboxed_cannot_be_relied_on(self):
+        self.k = self.kernel(lambda port: None, table=FakeTable(BASE, free=()))
+        self.k.start()
+        self.assertIn("launchd", self.k.failure)
+
+    def test_a_check_that_calls_the_beat_program_free_of_its_sandbox_cannot_be_relied_on(self):
+        table = FakeTable({**BASE, BEATS: (ME, BEATS, "egress-beat")}, free=(1, BEATS))
+        self.k = self.kernel(lambda port: self.k.line(kernel_connect(ME, port, process="Python")), table=table)
+        self.k.start()
+        self.k.beats_by(BEATS)
+        self.k.calibrate()
+        self.assertIn("beat program", self.k.failure)
+
+    def test_a_process_table_that_cannot_be_read_cannot_stand_in(self):
+        table = FakeTable(BASE)
+        table.pids = mock.Mock(side_effect=OSError("libproc said no"))
+        self.k = self.kernel(lambda port: None, table=table)
+        self.k.start()
+        self.assertIn("libproc said no", self.k.failure)
+
+    def test_the_monitors_start_never_waits_on_or_fails_for_the_kernel_log(self):
+        self.k = self.kernel(mock.Mock(side_effect=OSError("no socket")))
+        self.k.start()  # never raises
+        self.assertIn("no socket", self.k.failure)
+
+    def test_settling_waits_for_a_late_line_of_a_test_connection_and_never_past_its_limit(self):
+        self.k = self.kernel(lambda port: self.k.line(kernel_connect(ME, port, process="Python")))
+        self.k.start()
+        self.k.beats_by(BEATS)
+        fired(self.m, 2)
+        for b in self.m.beats:
+            b["t"] = time.monotonic()
+        self.k.line(kernel_connect(BEATS, 20001, process="egress-beat"))
+        late = threading.Timer(0.2, lambda: self.k.line(kernel_connect(BEATS, 20002, process="egress-beat")))
+        late.start()
+        self.addCleanup(late.cancel)
+        began = time.monotonic()
+        with mock.patch.object(egress, "SETTLE_S", 30):
+            self.k.settle()
+        self.assertLess(time.monotonic() - began, 10, "settling waits on the line, never the whole limit")
+        self.assertEqual(self.k.field()["test_connections"], {"made": 2, "logged": 2})
+        self.m.beats[0]["t"] = time.monotonic()
+        fired_again = dict(self.m.beats[0], beat=3, port=20003, t=time.monotonic())
+        self.m.beats.append(fired_again)
+        with mock.patch.object(egress, "SETTLE_S", 0.2):
+            began = time.monotonic()
+            self.k.settle()
+        self.assertLess(time.monotonic() - began, 5)
+        self.assertEqual(self.k.field()["test_connections"], {"made": 3, "logged": 2})
 
 
 if __name__ == "__main__":

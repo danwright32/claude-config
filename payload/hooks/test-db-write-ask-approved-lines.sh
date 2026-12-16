@@ -464,7 +464,7 @@ else
   # Without lib/hook-notice.sh beside the hook the write is still let through, and the failed save
   # still said, in the hook's own plain JSON.
   NONOTE="$WORK/nonote"; mkdir -p "$NONOTE/hooks"
-  cp "$HOOK" "$NONOTE/hooks/"; cp -R "$DIR/lib" "$NONOTE/hooks/lib"; rm -f "$NONOTE/hooks/lib/hook-notice.sh"
+  cp "$HOOK" "$NONOTE/hooks/"; cp -RL "$DIR/lib" "$NONOTE/hooks/lib"; rm -f "$NONOTE/hooks/lib/hook-notice.sh"
   # The shared check of a picker's text sits where an install puts it, beside the hooks folder
   # (#3321): lib/picker-check.mjs reads it from mods/mod-kit, and without it no picker is taken.
   mkdir -p "$NONOTE/mods/mod-kit/hooks"; cp "$DIR/../mods/mod-kit/hooks/shown.ts" "$NONOTE/mods/mod-kit/hooks/"
@@ -621,7 +621,7 @@ fi
 # which only a command holding < or > can have. Without the library beside the hook a plain commit
 # is still read, and one with a redirection is asked about, naming the library.
 PART="$WORK/part"; mkdir -p "$PART/hooks"
-cp "$HOOK" "$PART/hooks/"; cp -R "$DIR/lib" "$PART/hooks/lib"; rm -f "$PART/hooks/lib/db-write-calls.py"
+cp "$HOOK" "$PART/hooks/"; cp -RL "$DIR/lib" "$PART/hooks/lib"; rm -f "$PART/hooks/lib/db-write-calls.py"
 R="$WORK/nolib"; new_repo "$R" nolibref0000000001
 stage_line "$R" nolibref0000000001
 partial() { local body rc; body="$(cd "$WORK" && bash_payload PreToolUse "$1" "$R" | env -u CLAUDE_HOME HOME="$HOME_A" bash "$PART/hooks/db-write-ask.sh" 2>/dev/null)"; rc=$?; said "$body" "$rc"; }

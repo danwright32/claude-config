@@ -78,7 +78,7 @@ unset HOOK_TESTS_SLOT HOOK_TESTS_SLOT_WAIT HOOK_TESTS_SLOT_STILL HOOK_TESTS_SLOT
 FX="$T/fx"
 mkdir -p "$FX/payload/hooks"
 cp "$RUNNER" "$FX/payload/hooks/run-all-tests.sh"
-cp -R "$DIR/lib" "$FX/payload/hooks/lib"
+cp -RL "$DIR/lib" "$FX/payload/hooks/lib"
 cat > "$FX/payload/hooks/test-a.sh" <<'SUITE'
 #!/usr/bin/env bash
 # Marks that it ran. In the race case it also records whether another copy of itself was inside at
@@ -368,7 +368,7 @@ make_fx(){ # make_fx <repository> <suite path inside it>...
   shift
   mkdir -p "$fx/payload/hooks"
   cp "$RUNNER" "$fx/payload/hooks/run-all-tests.sh"
-  cp -R "$DIR/lib" "$fx/payload/hooks/lib"
+  cp -RL "$DIR/lib" "$fx/payload/hooks/lib"
   for s in "$@"; do
     mkdir -p "$fx/${s%/*}"
     printf '%s\n' '#!/usr/bin/env bash' '[ -n "${SLOT_MARK:-}" ] && : > "$SLOT_MARK"' 'echo "SUITE-RESULT passed=1 failed=0"' > "$fx/$s"

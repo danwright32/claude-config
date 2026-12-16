@@ -616,7 +616,7 @@ case "$B_WAIT:$B_LIMIT:$B_STOP:$B_BUDGET" in
 esac
 # The library that keeps the time, gone: a push is refused naming it, never run unbounded.
 NO_BUDGET="$WORKDIR/no-budget"; mkdir -p "$NO_BUDGET"
-cp "$PUSH_GATE" "$NO_BUDGET/"; cp -R "$DIR/lib" "$NO_BUDGET/lib"; rm -f "$NO_BUDGET/lib/gate-budget.sh"
+cp "$PUSH_GATE" "$NO_BUDGET/"; cp -RL "$DIR/lib" "$NO_BUDGET/lib"; rm -f "$NO_BUDGET/lib/gate-budget.sh"
 reset_state
 out="$(pre_payload "$REPO" "git push" | bash "$NO_BUDGET/pr-review-push-gate.sh" 2>&1)"; rc=$?
 check_eq "#4715 a push gate with lib/gate-budget.sh gone refuses a push" "2" "$rc"

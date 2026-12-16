@@ -5,12 +5,20 @@
     run_session.py drive <receipt id> --area <name> -- <drive helper arguments>
     run_session.py stop <receipt id>
     run_session.py status <receipt id>
+    run_session.py screenshots <head receipt id> --areas-file <base areas.json> --repo <owner/name>
+                               --pr <n> --base-receipt <id> [--link <private Artifact URL>]
 
 `start` checks out the PR head in a DETACHED worktree under the run's receipt folder, starts the
 project's serve command under a supervisor, waits for the project's ready command, and prints the
 receipt id. `drive` runs the project's drive helper (never the Playwright tools, which a subagent
 may not use) and logs every call against the area it was for. `stop` ends the run. A record of the
 run can only be rendered once the receipt shows serve stopped.
+
+`screenshots` publishes the pictures the head run and a run of the base took (screenshots.py shoot)
+and writes their `## Screenshots` block into the pull request's description on GitHub, adding it or
+replacing the one there and nothing else (claude-config#5227; screenshots.write_section). It prints
+what it wrote, and keeps what came of it in the head receipt as `screenshots_section`, a refusal
+with its kind and message included, so a write that failed is never read as one that landed.
 
 A project whose areas are all native may give no serve, ready or url (claude-config#2951). Its run
 starts no serve and waits for no ready command: the supervisor still holds the run's locks and its
@@ -184,6 +192,7 @@ import traceback
 sys.dont_write_bytecode = True  # a module beside this one is carried by the sync: leave no cache (#2919)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import egress  # noqa: E402
+import screenshots as shots  # noqa: E402
 import verification as v  # noqa: E402
 
 EGRESS_WHY = "the run has not stopped yet, and its egress verdict is written when it does"
@@ -1397,6 +1406,10 @@ def supervise(rdir, repo_lock_fd, pipe_w, lifeline_fd=None):
                 proc = subprocess.Popen((wrap or []) + ["/bin/sh", "-c", doc["commands"]["serve"]],
                                         cwd=rec["worktree"], start_new_session=True, stdin=subprocess.DEVNULL,
                                         stdout=log, stderr=subprocess.STDOUT)
+                if not unavailable:
+                    # Which process serve is, for the reader of the kernel's connection log, which ties
+                    # a connection to the run by it: told before serve can have connected to anything.
+                    monitor.serve_started(proc.pid)
                 update_receipt(rdir, supervisor_pid=os.getpid(), serve_pid=proc.pid, serve_pgid=proc.pid)
                 if not unavailable:
                     monitor.beat_now()
@@ -1795,6 +1808,27 @@ def status(rid):
     return 0
 
 
+def write_screenshots(rid, areas_file, slug, pr, base_rid, link=None):
+    """Write the pull request's Screenshots section from this run's pictures and a base run's, and
+    keep what came of it in this run's receipt, whichever way it went."""
+    rdir = v.receipt_dir(rid)
+    v.load_receipt(rid)
+    about = {"at": v.utc_now(), "repo": slug, "pr": pr, "base_receipt": base_rid}
+    try:
+        out = shots.write_section(v.load_areas(areas_file), slug, pr, base_rid, rid, link=link)
+    except v.VerificationError as e:
+        update_receipt(rdir, screenshots_section=dict(about, written=False, kind=e.problems[0][0],
+                                                      detail=e.problems[0][1]))
+        raise
+    except Exception as e:
+        update_receipt(rdir, screenshots_section=dict(about, written=False, kind="error",
+                                                      detail="%s: %s" % (type(e).__name__, e)))
+        raise
+    update_receipt(rdir, screenshots_section=dict(about, kind=None, detail=None, **out))
+    print(json.dumps(out))
+    return 0
+
+
 def main(argv):
     # SIGCHLD is set back to its default. Where the system acts on an ignored SIGCHLD it collects
     # every child of the process the moment the child exits, and then no child would pin its number
@@ -1826,6 +1860,12 @@ def main(argv):
     s.add_argument("--areas", required=True)
     for name in ("stop", "status"):
         sub.add_parser(name).add_argument("receipt_id")
+    s = sub.add_parser("screenshots")
+    s.add_argument("receipt_id")
+    for k in ("--areas-file", "--repo", "--base-receipt"):
+        s.add_argument(k, required=True)
+    s.add_argument("--pr", required=True, type=int)
+    s.add_argument("--link")
     a = ap.parse_args(argv) if argv_drive is None else None
     try:
         if argv_drive is not None:
@@ -1834,6 +1874,8 @@ def main(argv):
             return start(a.repo, a.sha, a.areas)
         if a.cmd == "stop":
             return stop(a.receipt_id)
+        if a.cmd == "screenshots":
+            return write_screenshots(a.receipt_id, a.areas_file, a.repo, a.pr, a.base_receipt, a.link)
         return status(a.receipt_id)
     except v.VerificationError as e:
         for kind, msg in e.problems:

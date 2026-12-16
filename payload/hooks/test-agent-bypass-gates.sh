@@ -887,7 +887,7 @@ allowed "#4327 control: a Monitor payload that cannot be parsed and names nothin
 # the file taken away is the copy's.
 MONNW="$WORK/mon-nowords"
 mkdir -p "$MONNW/lib"
-cp -R "$DIR/lib/." "$MONNW/lib/"
+cp -RL "$DIR/lib/." "$MONNW/lib/"
 rm -f "$MONNW/lib/shell-words.py"
 cp "$MON_GATE" "$MONNW/monitor-action-gate.sh"
 mon_nw() { GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 run_hook "$MONNW/monitor-action-gate.sh" "$(mon_payload_in "$1")"; }

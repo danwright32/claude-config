@@ -160,7 +160,8 @@ Under that text a drive helper that opens a page served on this machine reads cl
 still report such a connection, the monitor excuses none of it.
 
 `clean` means the monitor was proved live for the whole run,
-every report it asked for itself arrived, and every destination was allowed; `not-clean` names what
+every report it asked for itself arrived, or the kernel's own connection log stood in for the ones
+that did not (#5236, below), and every destination was allowed; `not-clean` names what
 was reached, and an unnamed connection is never clean; `unmeasured` gives the reason the monitor
 could not see (not a Mac, `sandbox-exec` missing or refused, the canary never reported, a report
 the monitor asked for never arrived, the reader of the report stream stopped on an error, the
@@ -257,11 +258,68 @@ not be written or read. The receipt records it as `egress.ledger`: `drive_beats`
 `reported`, `unmade`, `unclosed`, `failure`), `other_runs` (`runs`, `unreported`, the receipt ids
 they came `from`, `failure`) and `failure`.
 
-So on a Mac that withholds reports this check cannot be relied on for a clean reading, and in
-`block` mode a pull request that needs an area's run cannot merge on a receipt from that Mac,
-until the monitor refuses every host the project has not allowed instead of watching for them
-(#3576, not built). A Mac that reports everything reads as before. Three things are not covered,
-stated: a run on a withholding Mac that starts and ends after a window's withheld reports are
+The kernel's own connection log is read too, by the same stream (#5236). macOS's kernel writes a
+line for every TCP connect and every UDP connect a process makes off this machine, whoever signed
+the program: it names the process, its pid, both ports and the interface, and no address, and a
+second line when the connection closes carries the bytes sent. The kernel writes at most 1,000
+lines a minute for each protocol, for the whole Mac, and counts the ones it skips. The monitor
+ties a line to the run by its pid: serve, anything in serve's process group and their descendants,
+and whatever a drive call started, from a record of the process table it keeps for the whole run,
+so a child that has exited can still be tied to its parent. A line by a process that is alive
+under no sandbox is some other program's, since everything a run starts is under the monitor's,
+and so is one by anything such a program started. Each monitor's own short programs (a canary,
+the test connection beside a drive call) say their pid in the ledger, for this run and for every
+other run on the Mac, whose log shows them too. Two rules follow.
+
+- A connection in that log by one of the run's processes is judged like a report, on every Mac
+  and whatever else the log could show: the monitor names it with `lsof` by the one socket that
+  has its local port, and an address outside `egress.allow`, or one never read, makes the run
+  `not-clean`. Only a line whose address a sandbox report for the same process and port also
+  named is left to that report. No number of reports covers a line: a report says no protocol
+  and is also written for what the kernel never logs, so the report beside a line may be for
+  something else. So a connection that closed before its line could be named is `not-clean`
+  even where a report for that process and port named an allowed host.
+- A run whose only gap is reports this Mac never wrote (of test connections, of canary
+  connections, of those beside drive calls, or another run's) reads `clean` where the log was
+  whole for the run, and its reason says which reports were lost and that the kernel's log stood
+  in for them. The log is whole only when every test connection the monitor made is in it, the
+  kernel skipped no line during the run, every connection line could be read, every line was
+  tied to the run or ruled out, and the kernel's settings for the log were the ones measured at
+  the start and at the end. Where it was not, the run is `unmeasured` as before and the reason
+  says why the log could not stand in. A line whose process was gone before the monitor ever saw
+  it, or that started during the run with launchd as its parent, can be neither tied to the run
+  nor ruled out, and one such line is enough. One skipped line is enough too: a skipped line is
+  never read as nothing having happened.
+
+Nothing else is made up for by that log: a beat program that could not be made or ended badly, a
+test connection beside a drive call that could not be made, a drive call with none after it, a
+ledger that could not be written or read, an end canary that never arrived whole, or a reader
+that stopped on an error is `unmeasured` whatever the log shows. What the log cannot show,
+stated: it has TCP connects and UDP connects only, so a UDP datagram sent with no connect
+(`sendto`), or a packet of any other kind, is recorded only by a sandbox report, and one whose
+report was withheld is seen by nobody; a run can read `clean` beside it. It was measured on
+macOS 27.2 on 2026-12-16, for IPv4 and for IPv6 to addresses on the local network. IPv6 through
+a gateway could not be measured there, so on a Mac that has a route for IPv6 beyond its own
+network the log stands in for nothing. The receipt records it as `egress.kernel`: `state`
+(`measured` or `unmeasured`) and `why`, `stood_in`, `lines`, `others`, `this_machine`, `failed`,
+`unparsed`, `skipped` for each protocol, `test_connections` (`made`, `logged`), the first 20
+`unreported` (process, pid, port, protocol, `family`, interface, addresses, those `outside` the
+allowed hosts, `name_error` saying why an address could not be read, and the bytes and packets
+sent where the connection had closed) and the first 20 `untied`.
+`egress.jsonl` has a `kernel` event for each line that may have been the run's when it was read.
+Its `whose` is what was known then: `run`, or null for a line not yet tied to the run or ruled
+out, which the test connection beside a drive call is until it has said its pid. The verdict
+sorts every line again at the end.
+
+So on a Mac that withholds reports this check can be relied on for a clean reading only where
+the kernel's connection log was whole for the run. Where it was not, the run is `unmeasured`,
+and in `block` mode a pull request that needs an area's run cannot merge on that receipt. A
+monitor that refuses every host the project has not allowed, instead of watching for them, is
+not built (#3576). A Mac that reports everything reads as before, but for what the kernel's log
+adds under the first rule above. Three things are not covered by
+the sandbox's reports alone, stated; the kernel's log shows a TCP connection or a connected UDP
+socket among them wherever its line was read and tied to the run, and nothing else among them:
+a run on a withholding Mac that starts and ends after a window's withheld reports are
 spent (a second run within the minute) can still read `clean`, with every one of its test
 connections reported; a window whose withheld reports all fall on connections by serve or the
 drive helper, between two test connections, leaves no test connection unreported; and a report
@@ -326,20 +384,23 @@ The main session:
 2. Find the touched areas: `gh pr diff <n> --name-only | python3 ~/.claude/skills/verification-guides/scripts/verification.py bucket <scratch>/areas.json`.
    An unowned or ambiguous file is covered by no run: run the areas that are owned, and fix the
    ownership rules (MAINTAIN), which block mode needs before the pull request merges.
-3. Read the head SHA (`gh pr view <n> --json headRefOid --jq .headRefOid`) and make a nonce
+3. Read the head and base SHAs (`gh pr view <n> --json headRefOid,baseRefOid`) and make a nonce
    (`verification.py nonce`). Dispatch the runner from the MAIN session, never from a subagent: the
    runner proves its agent id from its own transcript, by the nonce in its brief.
 4. Brief it with the text below, filled in. Read its hand back; for each failing check, act on its
-   blame as MAINTAIN says.
+   blame as MAINTAIN says. Where it hands back a refusal of the pictures (step 7 of its brief), the
+   pull request's description is not known to hold this run's pictures: act on the refusal's own
+   words, as Screenshots below says.
 
 The runner's brief:
 
 > You are the verification runner for PR #<n> in <owner/repo>, checkout <path>, head <sha>,
-> areas <a,b>. Nonce <nonce>. Follow the subagent rules in payload/CLAUDE.md (installed as
-> ~/.claude/CLAUDE.md): never call a Playwright tool (the Playwright gate refuses a subagent's
-> call, and the browser belongs to the main session), keep your files in
-> `<scratchpad>/verify-<n>/`, run plain commands with literal paths, and hand back a report rather
-> than ending your turn to wait on anything. Do not edit, commit or push anything in the checkout.
+> base <base sha>, areas <a,b>, base areas.json at <scratch>/areas.json. Nonce <nonce>. Follow the
+> subagent rules in payload/CLAUDE.md (installed as ~/.claude/CLAUDE.md):
+> never call a Playwright tool (the Playwright gate refuses a subagent's call, and the browser
+> belongs to the main session), keep your files in `<scratchpad>/verify-<n>/`, run plain commands
+> with literal paths, and hand back a report rather than ending your turn to wait on anything. Do
+> not edit, commit or push anything in the checkout, and never edit the PR's description yourself.
 >
 > 1. Start: `python3 ~/.claude/skills/verification-guides/scripts/run_session.py start --repo <path> --sha <sha> --areas <a,b>`.
 >    It serves the head in a detached worktree and prints the receipt id and receipt folder. If it
@@ -351,25 +412,39 @@ The runner's brief:
 >    Name screenshots `<area>-C<n>-<word>.png`.
 > 4. A failing check gets a blame: `code` when the product is wrong, `guide` when the check is.
 >    For `guide`, write the new check and why. Judge every done when item too.
-> 5. Stop, always, also when something above failed:
+> 5. Pictures, when `python3 ~/.claude/skills/verification-guides/scripts/screenshots.py shots <scratch>/areas.json --areas <a,b>`
+>    lists any: shoot the head's before you stop it,
+>    `python3 ~/.claude/skills/verification-guides/scripts/screenshots.py shoot <receipt id> --side head --areas-file <scratch>/areas.json`.
+> 6. Stop, always, also when something above failed:
 >    `python3 ~/.claude/skills/verification-guides/scripts/run_session.py stop <receipt id>`.
 >    When `stop` exits non zero, report its refusal word for word in your hand back and start no
 >    further run: the app may still be running and holding its port.
-> 6. Write the draft `{"receipt_id", "nonce", "areas": [{"area", "checks": [{"id", "result", "note", "blame"}], "done_when": [{"id", "result", "note"}], "screenshots", "guide_edits": [{"check_id", "new", "why"}]}]}`
+> 7. When step 5 listed pictures, take the base's and write the section. Start a run of the base
+>    (`git -C <path> fetch origin <base sha>`, then `run_session.py start --repo <path> --sha <base sha> --areas <a,b>`),
+>    shoot it (`screenshots.py shoot <base receipt id> --side base --areas-file <scratch>/areas.json`)
+>    and stop it, always. Then
+>    `python3 ~/.claude/skills/verification-guides/scripts/run_session.py screenshots <head receipt id> --areas-file <scratch>/areas.json --repo <owner/repo> --pr <n> --base-receipt <base receipt id>`
+>    publishes the pictures and writes the `## Screenshots` section into the PR's description
+>    itself. Keep what it printed or its refusal word for word. After a refusal the description
+>    is not known to hold this run's pictures: do not write them in any other way.
+> 8. Write the draft `{"receipt_id", "nonce", "areas": [{"area", "checks": [{"id", "result", "note", "blame"}], "done_when": [{"id", "result", "note"}], "screenshots", "guide_edits": [{"check_id", "new", "why"}]}]}`
 >    to `<scratchpad>/verify-<n>/draft.json`, render it with
 >    `python3 ~/.claude/skills/verification-guides/scripts/verification.py record render --pr-body <scratchpad>/verify-<n>/body.md < <scratchpad>/verify-<n>/draft.json > <scratchpad>/verify-<n>/comment.md`,
 >    and post it: `gh pr comment <n> --repo <owner/repo> --body-file <scratchpad>/verify-<n>/comment.md`.
 >    Render refuses a running receipt, a check list that is not the guide's, done when items that
 >    are not the PR's, a missing screenshot and a guide blame with no edit; fix the draft, never
 >    the guide.
-> 7. Hand back: the receipt id, the comment's URL, and each failing check with its blame and note.
+> 9. Hand back: the receipt id, the comment's URL, each failing check with its blame and note, and
+>    for the pictures of step 7 what it printed or its refusal word for word.
 
 ### Screenshots, when a touched area declares screens
 
-[scripts/screenshots.py](scripts/screenshots.py) takes, publishes and renders them; the runner does
-this in the same run, before step 5 stops the head run:
+[scripts/screenshots.py](scripts/screenshots.py) takes and publishes them, and the runner's own
+`run_session.py screenshots` writes them into the pull request's description (claude-config#5227),
+so a run that passes leaves the merge check's pictures check nothing to refuse. Steps 5 and 7 of
+the runner's brief are these, in the same run:
 
-1. Shoot the head: `python3 ~/.claude/skills/verification-guides/scripts/screenshots.py shoot <receipt id> --side head --areas-file <scratch>/areas.json`,
+1. Shoot the head, before step 6 stops the head run: `python3 ~/.claude/skills/verification-guides/scripts/screenshots.py shoot <receipt id> --side head --areas-file <scratch>/areas.json`,
    with the BASE areas.json the main session read. It calls the drive helper once a picture as
    `screenshot <path> <width> <light|dark> <file.png> <rows selector or -> <min rows>`, through
    `run_session.py drive`, and the helper saves the file into `VERIFICATION_RECEIPT_DIR`.
@@ -392,8 +467,9 @@ this in the same run, before step 5 stops the head run:
    already wraps it.
 2. Shoot the base: `run_session.py start` at the PR's `baseRefOid` (fetch it first), `shoot ... --side base`,
    then `run_session.py stop`. One run at a time per project, so the base run follows the head run's stop.
-3. Publish: `screenshots.py publish --areas-file <scratch>/areas.json --repo <owner/repo> --pr <n> --base-receipt <id> --head-receipt <id> > <scratchpad>/verify-<n>/shots.json`.
-   It refuses a missing picture by area, screen, side, width and theme before uploading anything.
+3. Write the section: `run_session.py screenshots <head receipt id> --areas-file <scratch>/areas.json --repo <owner/repo> --pr <n> --base-receipt <id>`.
+   It publishes the pictures, then writes the `## Screenshots` block into the description on
+   GitHub. It refuses a missing picture by area, screen, side, width and theme before uploading anything.
    In a private repository, and in a public one whose screens all use a seed declared synthetic, it
    adds the pictures to the orphan `pr-screenshots` branch through GitHub's git data API (no push),
    under `pr-<n>/<head sha>/`, linked by the commit that added them, keeping everything already
@@ -402,10 +478,36 @@ this in the same run, before step 5 stops the head run:
    `PRIVATE_REPO_IMAGES`). A public repository with a seed not declared synthetic is refused
    `screenshots-need-private-link`: publish the pictures to a private Artifact page and run it again
    with `--link <that page>`, which uploads nothing.
-4. Render: `screenshots.py render --manifest <scratchpad>/verify-<n>/shots.json --body <scratchpad>/verify-<n>/body.md > <scratchpad>/verify-<n>/new-body.md`,
-   then `gh pr edit <n> --body-file <scratchpad>/verify-<n>/new-body.md`. The `## Screenshots`
-   block is replaced in place, so rendering again leaves one block, and its fingerprint is kept in
-   `rendered-screenshots.jsonl` beside the head receipt: a block edited by hand is refused.
+
+What the write holds to:
+
+- **Only the section changes.** A description with no block gets one at its end, and one with a
+  block has that block replaced where it stands: never any other part of the description, which is
+  kept character for character. The description is read from GitHub right before the edit, so a
+  change somebody made while the pictures uploaded is kept. Nobody edits the description by hand
+  for the pictures, and a block edited by hand is refused: its fingerprint is kept in
+  `rendered-screenshots.jsonl` beside the head receipt.
+- **The section shows the head the run checked.** Its manifest names the head receipt's commit. A
+  section already in the description for the pull request's present head is never replaced by
+  pictures of another commit (`screenshots-older-than-body`). A run whose head the pull request
+  has since left still writes, prints `at_pr_head: false`, and the merge check refuses the section
+  as stale where a pictured area changed since.
+- **A write that failed is said, never passed over.** The command exits non zero with its refusal,
+  and the head receipt keeps it as `screenshots_section` (`written`, `kind`, `detail`, the pull
+  request and when), which `run_session.py status <head receipt id>` prints. The refusals of the
+  edit itself: `screenshots-body-unreadable` (GitHub would not give the description, or its answer
+  named no head commit; the description was left as it was, and the pictures were uploaded only
+  where the refusal came at the second read, just before the edit), `screenshots-body-markers` (the description holds
+  block start or end lines that do not mark one block with a manifest that reads: stray ones, the
+  two quoted in a person's own words, or a block damaged by hand. A person deletes them by hand,
+  since nothing else in a description is ever removed),
+  `screenshots-body-not-written` (the edit did not come back as made, its reason quoted; after a
+  time out it may still have landed, so read the description before running it again) and
+  `screenshots-body-unconfirmed` (GitHub answered the edit and the description it answered with
+  does not hold the section). After the last two the pictures are published and only the edit is
+  owed: run the command again.
+- `screenshots.py publish` and `screenshots.py render` remain, for reading a manifest or a
+  description before anything is written: neither one edits the pull request's description.
 
 If the runner ends without stopping, `run_session.py stop <receipt id>` from the main session
 stops serve, runs the project's stop command and removes the worktree; the run's deadline does the

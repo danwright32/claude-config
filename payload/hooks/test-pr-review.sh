@@ -1637,7 +1637,7 @@ check_not "#1696 a sealed page outside docs/design is not" "src/page.html" "$dca
 design_tree(){   # $1 = a name, $2 = the stand-in design_file.py or nothing for none -> the copy's lib
   local t="$WORKDIR/designtree/$1"
   mkdir -p "$t/hooks" "$t/skills/design-rounds"
-  cp -R "$DIR/lib" "$t/hooks/lib"
+  cp -RL "$DIR/lib" "$t/hooks/lib"
   [ -z "$2" ] || cp "$2" "$t/skills/design-rounds/design_file.py"
   # The copy is driven by a script written beside it and run as a process of its own, which
   # sources the copy from its own directory and runs the call it is handed. Sourcing the copy from

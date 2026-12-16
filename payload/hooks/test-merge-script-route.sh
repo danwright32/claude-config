@@ -2047,7 +2047,7 @@ for lost in merge-first-words.sh script-run-words.sh; do
   lost_n=$((lost_n + 1))
   T="$WORK/lost$lost_n"
   mkdir -p "$T"
-  cp -R "$HOOK_DIR/lib" "$T/lib"
+  cp -RL "$HOOK_DIR/lib" "$T/lib"
   rm -f "$T/lib/$lost"
   while IFS= read -r h; do
     [ -n "$h" ] || continue
@@ -2078,7 +2078,7 @@ echo "merge-script-route: every merge gate with nothing to cut a command into wo
 # command runs by its words. The file is still found behind a shell's options.
 T="$WORK/nowords"
 mkdir -p "$T"
-cp -R "$HOOK_DIR/lib" "$T/lib"
+cp -RL "$HOOK_DIR/lib" "$T/lib"
 rm -f "$T/lib/shell-words.py"
 # Refused as a script judged by its words, or for the library a gate reads the merge's folder
 # with: either way by a gate that had nothing to cut the command with.
@@ -2118,7 +2118,7 @@ for f in "$WORK/readerset"/*.sh; do
   gone_n=$((gone_n + 1))
   T="$WORK/gone$gone_n"
   mkdir -p "$T"
-  cp -R "$HOOK_DIR/lib" "$T/lib"
+  cp -RL "$HOOK_DIR/lib" "$T/lib"
   rm -f "$T/lib/$lost"
   # The copy is loaded by a script beside it, run as a process of its own, so no path made at run
   # time is sourced from here.

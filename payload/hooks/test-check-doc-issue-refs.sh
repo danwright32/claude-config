@@ -758,7 +758,7 @@ want_says "could not be told from the branch's" "the refusal says part of what i
 
 # ... and the same when the helper that sets the merge apart is missing beside the hook.
 NOPC="$WORKDIR/nopc"; mkdir -p "$NOPC"
-cp "$HOOK" "$NOPC/" && cp -R "$DIR/lib" "$NOPC/lib" && rm -f "$NOPC/lib/push-changes.sh"
+cp "$HOOK" "$NOPC/" && cp -RL "$DIR/lib" "$NOPC/lib" && rm -f "$NOPC/lib/push-changes.sh"
 BIN="$(mk_bin)"; set_state "$BIN" 1041 CLOSED "x"
 R="$(mk_merged "Nothing to see.")"
 SAVED_HOOK="$HOOK"; HOOK="$NOPC/check-doc-issue-refs.sh"

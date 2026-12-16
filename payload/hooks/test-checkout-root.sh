@@ -86,7 +86,7 @@ check_eq "no folder given is a usage error" "2" "$rc"
 # committed, so each is a file the unrelated repository would list.
 HOME_REPO="$TMPROOT/home"
 mkdir -p "$HOME_REPO/.claude"
-cp -R "$DIR" "$HOME_REPO/.claude/hooks"
+cp -RL "$DIR" "$HOME_REPO/.claude/hooks"
 git init -q "$HOME_REPO" 2>/dev/null
 for suite in test-two-file-awk.sh test-pipefail-shortcircuit.sh test-lib-self-locate.sh test-branch-issue-reader.sh; do
   [ -f "$HOME_REPO/.claude/hooks/$suite" ] || { check_eq "$suite is there to copy" yes no; continue; }

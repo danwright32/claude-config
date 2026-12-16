@@ -213,7 +213,7 @@ check_eq "#2908 control: with the reader missing, a command naming nothing of it
 # The judge missing is the same.
 NOJUDGE="$WORKDIR/nojudge"; mkdir -p "$NOJUDGE"
 cp "$HOOK" "$NOJUDGE/"
-cp -R "$DIR/lib" "$NOJUDGE/lib"
+cp -RL "$DIR/lib" "$NOJUDGE/lib"
 judge "screencapture -x /tmp/shot.png" "$NOJUDGE/check-screenshot-window.sh"
 check_eq "#2908 with the judge missing, a capture is refused" "2" "$rc"
 check "#2908 and names the judge" "screenshot_window_gate.py" "$out"

@@ -753,6 +753,38 @@ echo "Filtering the log data using the fake predicate"
 exec sleep 3600
 '''
 
+# The real report stream with some of the sandbox's reports taken out, as a Mac that withholds
+# reports leaves them out, so a case can set which report is lost (claude-config#5236) where this
+# Mac alone decides what it withholds. FAKE_LOG_DROPS says which: "serve" for every report under
+# serve's own tag, "beat" for the report of the monitor's second test connection. The kernel's
+# connection lines, and every other report, pass as they came. The stream the monitor holds is
+# `log` itself, which this becomes once it has started the filter its output goes through.
+FAKE_LOG_DROPPING = r'''
+import json, os, re, sys
+drops = os.environ["FAKE_LOG_DROPS"]
+r, w = os.pipe()
+if os.fork() == 0:
+    os.close(w)
+    out = os.fdopen(1, "wb", buffering=0)
+    for raw in os.fdopen(r, "rb"):
+        try:
+            message = json.loads(raw).get("eventMessage") or ""
+        except (ValueError, AttributeError):
+            message = ""
+        if "Sandbox: " in message[:60]:
+            tag = message.rsplit("\n", 1)[-1].strip()
+            if drops == "serve" and re.match(r"^vg-egress-\d{8}T\d{6}Z-[0-9a-f]+-[0-9a-f]+$", tag):
+                continue
+            if drops == "beat" and tag.endswith("-beat") and re.search(r" remote:\S*?:20002\n", message):
+                continue
+        out.write(raw)
+    os._exit(0)
+os.close(r)
+os.dup2(w, 1)
+os.close(w)
+os.execv("/usr/bin/log", ["log"] + sys.argv[1:])
+'''
+
 
 # The helper browser's executable file name, written out here and never read from egress.py: the
 # cases below must fail if the rule is ever aimed at another name (L721).
@@ -1046,26 +1078,87 @@ class EgressTests(RunFixture):
             return True
         return False
 
+    def logged_only(self, egress):
+        """(process, port) of every connection off this machine that the kernel's connection log
+        showed beyond what the sandbox's reports named (claude-config#5236): its address is outside
+        the allowed hosts or was never read."""
+        return sorted({(k["process"], k["port"]) for k in egress["kernel"]["unreported"]
+                       if k["outside"] or not k["addresses"]})
+
+    def kernel_stood_in(self, egress):
+        """Whether the kernel's connection log was whole for this run, read from the run itself and
+        never assumed (L411): no line skipped, every test connection in it, every line tied to the
+        run or ruled out. Said in the test's own output, beside which arm the run took."""
+        kernel = egress["kernel"]
+        whole = kernel["state"] == "measured"
+        if whole:
+            self.assertEqual((kernel["why"], kernel["skipped"], kernel["unparsed"], kernel["untied"]),
+                             (None, {"udp": 0, "tcp": 0}, 0, []), egress)
+            self.assertEqual(kernel["test_connections"]["logged"], kernel["test_connections"]["made"], egress)
+            self.assertGreaterEqual(kernel["test_connections"]["made"], 4, egress)
+        else:
+            self.assertFalse(kernel["stood_in"], egress)
+            self.assertTrue(kernel["why"], egress)
+        sys.stderr.write("[the kernel's connection log was %s] " % ("whole" if whole else "not whole: %s" % kernel["why"]))
+        return whole
+
     def assert_only_what_was_seen_on_a_mac_that_withheld(self, rid, sha, egress, made, refusable=()):
         """The withheld arm of a run whose fixture made connections off this machine: `made` is every
-        (process, port) it made that leaves, `refusable` the refused entries its drive call can
-        produce. Some of their reports may never have been written, so the run shows a part of them
-        and never anything else. Seeing any of them it reads not-clean, with the gap said beside
-        it; seeing none it reads unmeasured. Either way the merge is refused, and it is never clean."""
-        seen = set(self.left(egress))
+        (process, port) it made that leaves, each of them a TCP connect or a UDP connect, which the
+        kernel's connection log shows too, and `refusable` the refused entries its drive call can
+        produce. Some of their reports may never have been written, so the reports show a part of
+        them and never anything else. Where the kernel's log was whole every one of them is in the
+        receipt, by a report or by the log. Seeing any of them the run reads not-clean, with the
+        gap said beside it; seeing none it reads unmeasured. Either way the merge is refused, and
+        it is never clean."""
+        seen, logged = set(self.left(egress)), self.logged_only(egress)
         self.assertLessEqual(seen, set(made), egress)
+        # The kernel names a process by the start of its name where the name is long.
+        for process, port in logged:
+            self.assertTrue(any(port == p and name.startswith(process) for name, p in made), egress)
         self.assertLessEqual(set(self.refused(egress)), set(refusable), egress)
-        if not seen:
+        if self.kernel_stood_in(egress):
+            for name, port in made:
+                self.assertTrue((name, port) in seen or any(port == p and name.startswith(process)
+                                                            for process, p in logged), ((name, port), egress))
+        if not seen and not logged:
+            self.assertNotEqual(egress["kernel"]["state"], "measured", egress)
             return self.assert_unmeasured_because_reports_were_withheld(rid, sha, egress)
         self.assertEqual(egress["verdict"], "not-clean", egress)
         self.assertIn(WITHHELD, egress["why"])
+        if logged:
+            self.assertIn("the kernel's connection log shows connections by serve or the drive helper", egress["why"])
         out = self.merge_verdict(rid, sha)
         self.assertEqual(out["decision"], "refuse")
         self.assertEqual(sorted({p["kind"] for p in out["problems"]}), ["egress-not-clean"])
 
+    def assert_nothing_found_on_a_mac_that_withheld(self, rid, sha, egress):
+        """What a run that made no connection off this machine reads on a Mac that withheld a report
+        (claude-config#5236). Where the kernel's connection log was whole it stands in for the
+        reports that were lost, and the run is clean and says on whose word. Where it was not, the
+        run is unmeasured as it always was, and says why the log could not stand in."""
+        self.assertEqual(self.logged_only(egress), [], egress)
+        if not self.kernel_stood_in(egress):
+            self.assertIn("kernel's connection log could not stand in", egress["why"])
+            return self.assert_unmeasured_because_reports_were_withheld(rid, sha, egress)
+        if egress["verdict"] != "clean":
+            # Something other than a lost report was short, which no other log makes up for.
+            drives = egress["ledger"]["drive_beats"]
+            self.assertTrue(drives["unmade"] or drives["unclosed"] or egress["ledger"]["other_runs"]["failure"], egress)
+            return self.assert_unmeasured_because_reports_were_withheld(rid, sha, egress)
+        self.assertTrue(egress["kernel"]["stood_in"], egress)
+        self.assertIn(WITHHELD, egress["why"])
+        self.assertIn("kernel's own connection log stood in", egress["why"])
+        self.assertIn("UDP datagram sent without connecting", egress["why"])
+        self.assertIsNotNone(egress["measured_to"])
+        out = self.merge_verdict(rid, sha)
+        self.assertEqual((out["problems"], out["decision"]), ([], "allow"))
+
     def assert_unmeasured_because_reports_were_withheld(self, rid, sha, egress):
-        """What a run reads on a Mac that withheld a report: unmeasured, saying so, and no merge."""
+        """What a run reads on a Mac that withheld a report, where the kernel's connection log could
+        not stand in for it: unmeasured, saying so, and no merge."""
         self.assertEqual(egress["verdict"], "unmeasured", egress)
+        self.assertFalse(egress["kernel"]["stood_in"], egress)
         self.assertIn(WITHHELD, egress["why"])
         self.assertIn("cannot be trusted", egress["why"])
         self.assertIsNone(egress["measured_to"])
@@ -1119,8 +1212,9 @@ class EgressTests(RunFixture):
         self.assert_no_beat_program_left(rid)
         self.assert_the_real_beat_program_ended_well(rid)
         if self.withheld(egress):
-            return self.assert_unmeasured_because_reports_were_withheld(rid, sha, egress)
+            return self.assert_nothing_found_on_a_mac_that_withheld(rid, sha, egress)
         self.assertEqual(egress["verdict"], "clean", egress)
+        self.assertFalse(egress["kernel"]["stood_in"], egress)
         self.assertIn("no connection", egress["why"])
         self.assertEqual(egress["beats"]["unreported"], [], egress)
         out = self.merge_verdict(rid, sha)
@@ -1132,9 +1226,15 @@ class EgressTests(RunFixture):
         egress = rec["egress"]
         named = [d for d in egress["destinations"] if d["address"] == "192.0.2.1"]
         if not named:
-            # Only a Mac that withheld reports may fail to name it, and then the run is never clean.
+            # Only a Mac that withheld reports may fail to name it by a report, and then the run is
+            # never clean: the kernel's connection log names it where that was whole.
             self.assertTrue(self.withheld(egress), egress)
-            return self.assert_unmeasured_because_reports_were_withheld(rid, sha, egress)
+            self.assert_only_what_was_seen_on_a_mac_that_withheld(rid, sha, egress, [("Python", 9)])
+            if egress["kernel"]["state"] == "measured":
+                self.assertEqual([k["outside"] for k in egress["kernel"]["unreported"]], [["192.0.2.1"]], egress)
+                self.assertIn("192.0.2.1 port 9", egress["why"])
+                self.assertIn("192.0.2.1", self.merge_verdict(rid, sha)["text"])
+            return
         self.assertEqual(egress["verdict"], "not-clean", egress)
         self.assertIn("192.0.2.1", egress["why"])
         self.assertEqual(len(named), 1, egress)
@@ -1154,7 +1254,13 @@ class EgressTests(RunFixture):
         egress = rec["egress"]
         if self.withheld(egress):
             self.assertEqual([d for d in egress["destinations"] if not d["allowed"]], [], egress)
-            return self.assert_unmeasured_because_reports_were_withheld(rid, sha, egress)
+            self.assert_nothing_found_on_a_mac_that_withheld(rid, sha, egress)
+            if egress["verdict"] == "clean" and not egress["destinations"]:
+                # The report of the one connection was lost, and the kernel's log shows where it went.
+                self.assertEqual([(k["addresses"], k["outside"]) for k in egress["kernel"]["unreported"]],
+                                 [(["192.0.2.1"], [])], egress)
+                self.assertIn("192.0.2.1 port 9 (192.0.2.1)", egress["why"])
+            return
         self.assertEqual(egress["verdict"], "clean", egress)
         self.assertEqual([(d["address"], d["allowed"]) for d in egress["destinations"]], [("192.0.2.1", True)])
 
@@ -1164,13 +1270,105 @@ class EgressTests(RunFixture):
         egress = rec["egress"]
         if not egress["unnamed"] and not egress["destinations"]:
             # The drive helper's connection was never reported. Main read this run clean (the
-            # failure #3576 was filed for); it is unmeasured, and only on a Mac that withheld.
+            # failure #3576 was filed for); only a Mac that withheld may do it, and then the run is
+            # not clean by the kernel's connection log where that was whole, and unmeasured where not.
             self.assertTrue(self.withheld(egress), egress)
-            return self.assert_unmeasured_because_reports_were_withheld(rid, sha, egress)
+            return self.assert_only_what_was_seen_on_a_mac_that_withheld(rid, sha, egress, [("Python", 9)])
         self.assertEqual(egress["verdict"], "not-clean", egress)
         self.assertIn("port 9", egress["why"])
         if self.withheld(egress):  # what was seen is never downgraded, and the gap is said beside it
             self.assertIn(WITHHELD, egress["why"])
+
+    # The kernel's own connection log (claude-config#5236), read by the same stream. Whether it was
+    # whole for a run depends on what else this Mac did meanwhile, so each case reads that from the
+    # run's own receipt and says UNMEASURED where it was not (L411).
+
+    @MEASURED
+    def test_the_kernels_connection_log_is_read_for_the_whole_run_and_shows_every_test_connection(self):
+        rid, sha, rec = self.run_to_receipt("local")
+        kernel = rec["egress"]["kernel"]
+        if kernel["state"] != "measured":
+            self.skipTest("UNMEASURED, not passed: the kernel's connection log was not whole for this run: %s"
+                          % kernel["why"])
+        made = rec["egress"]["beats"]["fired"]
+        self.assertGreaterEqual(made, 4, kernel)
+        self.assertEqual(kernel["test_connections"], {"made": made, "logged": made}, kernel)
+        self.assertEqual((kernel["skipped"], kernel["unparsed"], kernel["untied"], kernel["unreported"]),
+                         ({"udp": 0, "tcp": 0}, 0, [], []), kernel)
+        # Serve's connections to this machine are in no line of it, and nothing was written for one.
+        # A line is written into the record before it is known whose it is, so the monitor's own
+        # short programs may be there, each of which says its pid only once it has ended.
+        written = self.events(rid, "kernel")
+        self.assertEqual([e for e in written if e["whose"] == "run"], [], written)
+
+    @MEASURED
+    def test_a_connection_by_serve_is_in_the_kernels_connection_log_and_tied_to_the_run(self):
+        # Whatever this Mac did with the sandbox's report of it.
+        rid, sha, rec = self.run_to_receipt("outside", wait_for="192.0.2.1")
+        egress = rec["egress"]
+        if not egress["kernel"]["test_connections"]["logged"]:
+            self.skipTest("UNMEASURED, not passed: the kernel's connection log was not read in this run: %s"
+                          % egress["kernel"]["why"])
+        logged = [(e["whose"], e["process"], e["port"], e["protocol"], e["addresses"]) for e in self.events(rid, "kernel")]
+        self.assertIn(("run", "Python", 9, "tcp", ["192.0.2.1"]), logged)
+        self.assertEqual(egress["verdict"], "not-clean", egress)
+        self.assertIn("192.0.2.1 port 9", egress["why"])
+
+    def with_reports_dropped(self, which):
+        """Have the monitor read the real stream with the sandbox's reports of `which` taken out."""
+        fake_log = os.path.join(self.fake, "log")
+        with open(fake_log, "w") as f:
+            f.write("#!%s -I\n%s" % (sys.executable, FAKE_LOG_DROPPING))
+        os.chmod(fake_log, 0o755)
+        self.extra_env = dict(self.extra_env, VERIFICATION_EGRESS_LOG=fake_log, FAKE_LOG_DROPS=which)
+
+    @MEASURED
+    def test_a_connection_whose_sandbox_report_never_arrived_is_found_in_the_kernels_connection_log(self):
+        # Every report but serve's arrives, so only the kernel's log can show serve's connection.
+        self.with_reports_dropped("serve")
+        rid, sha, rec = self.run_to_receipt("outside", wait_for="192.0.2.1")
+        egress = rec["egress"]
+        self.assertEqual((egress["destinations"], egress["unnamed"]), ([], []), egress)
+        if not egress["kernel"]["test_connections"]["logged"]:
+            self.skipTest("UNMEASURED, not passed: the kernel's connection log was not read in this run: %s"
+                          % egress["kernel"]["why"])
+        self.assertEqual(egress["verdict"], "not-clean", egress)
+        self.assertIn("outside egress.allow that no sandbox report named", egress["why"])
+        self.assertIn("192.0.2.1 port 9 (Python)", egress["why"])
+        found = [(k["process"], k["port"], k["protocol"], k["outside"]) for k in egress["kernel"]["unreported"]]
+        self.assertEqual(found, [("Python", 9, "tcp", ["192.0.2.1"])], egress)
+        out = self.merge_verdict(rid, sha)
+        self.assertEqual(out["decision"], "refuse")
+        self.assertEqual(sorted({p["kind"] for p in out["problems"]}), ["egress-not-clean"])
+        self.assertIn("192.0.2.1", out["text"])
+
+    @MEASURED
+    def test_a_run_with_a_lost_report_and_a_whole_kernel_log_reads_clean_and_says_on_whose_word(self):
+        self.with_reports_dropped("beat")
+        rid, sha, rec = self.run_to_receipt("local")
+        egress = rec["egress"]
+        self.assertGreaterEqual(egress["beats"]["fired"] - egress["beats"]["reported"], 1, egress)
+        self.assertTrue(self.withheld(egress), egress)
+        self.assert_nothing_found_on_a_mac_that_withheld(rid, sha, egress)
+        if egress["kernel"]["state"] != "measured":
+            self.skipTest("UNMEASURED, not passed: the kernel's connection log was not whole for this run: %s"
+                          % egress["kernel"]["why"])
+        self.assertEqual(egress["verdict"], "clean", egress)
+
+    @MEASURED
+    def test_a_drive_helpers_connection_whose_sandbox_report_never_arrived_is_found_in_the_kernels_log(self):
+        # The helper's program connects and is gone at once: it is tied to the run by the harness
+        # that started it, whose pid the ledger holds. A drive call's reports carry serve's tag.
+        self.with_reports_dropped("serve")
+        rid, sha, rec = self.run_to_receipt("local", drive_connect="192.0.2.2")
+        egress = rec["egress"]
+        self.assertEqual((egress["destinations"], egress["unnamed"]), ([], []), egress)
+        if egress["kernel"]["state"] != "measured":
+            self.skipTest("UNMEASURED, not passed: the kernel's connection log was not whole for this run: %s"
+                          % egress["kernel"]["why"])
+        self.assertEqual(egress["verdict"], "not-clean", egress)
+        self.assertEqual([(k["process"], k["port"], k["protocol"]) for k in egress["kernel"]["unreported"]],
+                         [("Python", 9, "udp")], egress)
 
     # The one refusal (claude-config#3319).
     # The helper browser a drive call starts asks, before its first address lookup, whether a fixed
@@ -1227,7 +1425,7 @@ class EgressTests(RunFixture):
         self.assertEqual((egress["destinations"], egress["unnamed"]), ([], []), egress)
         if self.withheld(egress):
             self.assertIn(self.refused(egress), ([], [(BROWSER, 443, True)]), egress)
-            return self.assert_unmeasured_because_reports_were_withheld(rid, sha, egress)
+            return self.assert_nothing_found_on_a_mac_that_withheld(rid, sha, egress)
         self.assertEqual(egress["verdict"], "clean", egress)
         self.assertEqual(self.refused(egress), [(BROWSER, 443, True)])
         self.assertGreaterEqual(egress["refused"][0]["reports"], 1)
@@ -1314,7 +1512,7 @@ class EgressTests(RunFixture):
         egress = rec["egress"]
         self.assertEqual((egress["refused"], egress["destinations"], egress["unnamed"]), ([], [], []))
         if self.withheld(egress):
-            return self.assert_unmeasured_because_reports_were_withheld(rid, sha, egress)
+            return self.assert_nothing_found_on_a_mac_that_withheld(rid, sha, egress)
         self.assertEqual(egress["verdict"], "clean", egress)
 
     # Connections to this machine by a drive call, on ports nothing listens on and no connection off
@@ -1347,7 +1545,7 @@ class EgressTests(RunFixture):
         self.assertEqual(self.events(rid, "report", "refused"), [], egress)
         self.assertEqual((egress["refused"], egress["destinations"], egress["unnamed"]), ([], [], []), egress)
         if self.withheld(egress):
-            return self.assert_unmeasured_because_reports_were_withheld(rid, sha, egress)
+            return self.assert_nothing_found_on_a_mac_that_withheld(rid, sha, egress)
         self.assertEqual(egress["verdict"], "clean", egress)
         out = self.merge_verdict(rid, sha)
         self.assertEqual((out["problems"], out["decision"]), ([], "allow"))
@@ -1421,7 +1619,9 @@ class EgressTests(RunFixture):
                          [("other-program", port, None, ["127.0.0.1"])], egress)
         self.assertIn("other-program port %d" % port, egress["why"])
         self.assertIn("was to this machine (127.0.0.1)", egress["why"])
-        self.assertNotIn("closed before it could be read", egress["why"])
+        # The REPORT is never said to be for a connection that closed. The kernel's own line for
+        # the UDP connect may be there too, and that one did close before it could be read.
+        self.assertNotRegex(egress["why"], r"\(\d+ reports?\): closed before it could be read")
         seen = self.events(rid, "report")
         self.assertEqual({(e["process"], e["port"], tuple(e["addresses"]), tuple(e["this_machine"])) for e in seen},
                          {("other-program", port, (), ("127.0.0.1",))}, seen)
@@ -1448,7 +1648,7 @@ class EgressTests(RunFixture):
         if self.withheld(egress):
             # The record of the refusal is a line this Mac may not have written either.
             self.assertIn(self.refused(egress), ([], [(BROWSER, 443, True)]), egress)
-            return self.assert_unmeasured_because_reports_were_withheld(rid, sha, egress)
+            return self.assert_nothing_found_on_a_mac_that_withheld(rid, sha, egress)
         self.assertEqual(egress["verdict"], "clean", egress)
         self.assertEqual(self.refused(egress), [(BROWSER, 443, True)])
         self.assertGreaterEqual(len(self.events(rid, "refused")), 1)
@@ -3166,6 +3366,9 @@ class CutOffTests(RunFixture):
             def beat_now(inner):
                 inner.order.append("a test connection")
 
+            def serve_started(inner, pid):
+                pass
+
         rdir, order = self.supervise_with(Monitor)
         self.assertEqual(order[:3], ["a test connection", "a process started", "a test connection"])
         self.assertEqual(order.count("a test connection"), 2)
@@ -3173,6 +3376,35 @@ class CutOffTests(RunFixture):
         self.assertEqual((rec["stopped_by"], rec["serve_exit"]), ("serve_exited", 0), rec)
         # And a drive call is told where this run's monitor reads the test connections made around it.
         self.assertEqual(rec["egress_ledger"], "/the/macs/ledger/of/this/run")
+
+    def test_the_monitor_is_told_which_process_serve_is_as_soon_as_serve_is_started(self):
+        # The reader of the kernel's connection log ties a connection to the run by serve's pid
+        # (claude-config#5236), so it is told before the test connection that follows serve's start.
+        class Stream:
+            pid, returncode = 4194303, 0  # a stream already collected: the stop has nothing of it to end
+
+        class Monitor(MonitorThatSaysClean):
+            proc, profile, ledger = Stream(), "/dev/null", "/the/macs/ledger/of/this/run"
+            drive_profile = "/dev/null"
+            sandbox = self.stand_in("sandbox-exec", FAKE_SANDBOX)
+            told = []
+
+            def __init__(inner, *args):
+                super().__init__()
+
+            def start(inner):
+                return None
+
+            def beat_now(inner):
+                inner.order.append("a test connection")
+
+            def serve_started(inner, pid):
+                inner.order.append("serve named")
+                inner.told.append(pid)
+
+        rdir, order = self.supervise_with(Monitor)
+        self.assertEqual(order[:4], ["a test connection", "a process started", "serve named", "a test connection"])
+        self.assertEqual(Monitor.told, [self.on_disk(rdir)["serve_pid"]])
 
     def test_a_monitor_that_could_not_start_is_asked_for_no_test_connection(self):
         class Monitor(MonitorThatCannotStart):
@@ -3871,6 +4103,123 @@ class DeadlineValueTests(unittest.TestCase):
     def test_the_deadline_scales_only_by_its_own_setting(self):
         with mock.patch.dict(os.environ, {"VERIFICATION_DEADLINE_SCALE": "0.5", "VERIFICATION_TIME_SCALE": "0"}):
             self.assertEqual(run_session.deadline_s({"timeouts": {"max_run_s": 1234}}), 617)
+
+
+class ScreenshotsSectionTests(unittest.TestCase):
+    """`screenshots` writes the pull request's Screenshots section from a run's pictures
+    (claude-config#5227), and what came of it is in the command's exit, what it prints and the head
+    run's receipt. GitHub is the in memory stand in the screenshots tests publish to."""
+
+    def setUp(self):
+        import test_screenshots as ts
+        self.ts = ts
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.home = os.path.join(self.tmp.name, "home")
+        self.areas_file = os.path.join(self.tmp.name, "areas.json")
+        with open(self.areas_file, "w") as f:
+            json.dump(ts.areas_raw(), f)
+        for rid, sha, side in ((ts.RID_B, ts.BASE, "base"), (ts.RID_H, ts.HEAD, "head")):
+            rdir = os.path.join(self.home, "receipts", rid)
+            os.makedirs(rdir)
+            run_session.update_receipt(rdir, schema=v.RECEIPT_SCHEMA, receipt_id=rid, machine=v.machine_name(),
+                                       head_sha=sha, areas=["invoices"], stopped_at="2026-11-10T23:10:00Z",
+                                       stopped_by="stop")
+            for shot in run_session.shots.required_shots(ts.areas_doc(), ["invoices"]):
+                if shot["side"] == side:
+                    ts.write(os.path.join(rdir, shot["name"]), ts.PNG + shot["name"].encode())
+        self.gh = ts.FakeGitHub().pull(7, "Fixes the list.\n")
+
+    def run_it(self, *more, gh=None):
+        out, err = io.StringIO(), io.StringIO()
+        argv = ["screenshots", self.ts.RID_H, "--areas-file", self.areas_file, "--repo", self.ts.SLUG, "--pr", "7",
+                "--base-receipt", self.ts.RID_B, *more]
+        with mock.patch.dict(os.environ, VERIFICATION_HOME=self.home), \
+                mock.patch.object(run_session.shots, "_gh_exact", gh or self.gh), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = run_session.main(argv)
+        return code, out.getvalue(), err.getvalue()
+
+    def section(self):
+        return v.load_receipt(self.ts.RID_H, self.home).get("screenshots_section")
+
+    def test_a_run_that_wrote_the_section_says_so_and_its_receipt_does(self):
+        code, out, err = self.run_it()
+        self.assertEqual((code, err), (0, ""))
+        said = json.loads(out)
+        self.assertEqual((said["written"], said["pr"], said["repo"], said["shots"]), (True, 7, self.ts.SLUG, 8))
+        kept = self.section()
+        self.assertEqual((kept["written"], kept["kind"], kept["pr"], kept["digest"]), (True, None, 7, said["digest"]))
+        self.assertTrue(kept["at"])
+        found = run_session.shots.parse_block(self.gh.pulls[7]["body"])
+        self.assertEqual(run_session.shots.block_digest(found["text"]), said["digest"])
+
+    def test_an_edit_github_refuses_fails_the_command_and_is_kept_in_the_receipt(self):
+        self.gh.edit_fails = "gh: Resource not accessible by personal access token (HTTP 403)"
+        code, out, err = self.run_it()
+        self.assertEqual((code, out), (4, ""))
+        self.assertIn("verification: screenshots-body-not-written:", err)
+        self.assertIn("HTTP 403", err)
+        kept = self.section()
+        self.assertEqual((kept["written"], kept["kind"], kept["pr"], kept["repo"]),
+                         (False, "screenshots-body-not-written", 7, self.ts.SLUG))
+        self.assertIn("HTTP 403", kept["detail"])
+        self.assertEqual(self.gh.pulls[7]["body"], "Fixes the list.\n")
+
+    def test_a_later_write_that_lands_replaces_the_failure_in_the_receipt(self):
+        self.gh.edit_fails = "gh: Bad Gateway (HTTP 502)"
+        self.assertEqual(self.run_it()[0], 4)
+        self.gh.edit_fails = None
+        self.assertEqual(self.run_it()[0], 0)
+        self.assertEqual((self.section()["written"], self.section()["kind"]), (True, None))
+
+    def test_a_refusal_before_the_edit_is_kept_in_the_receipt_too(self):
+        self.gh.pulls = {}
+        code, _, err = self.run_it()
+        self.assertEqual(code, 4)
+        self.assertIn("verification: screenshots-body-unreadable:", err)
+        self.assertEqual((self.section()["written"], self.section()["kind"]), (False, "screenshots-body-unreadable"))
+
+    def test_an_answer_naming_no_head_commit_fails_the_command_and_is_kept_in_the_receipt(self):
+        self.gh.pulls[7] = {"number": 7, "body": "Fixes the list.\n", "head": {}}
+        code, out, err = self.run_it()
+        self.assertEqual((code, out), (4, ""))
+        self.assertIn("verification: screenshots-body-unreadable:", err)
+        self.assertEqual((self.section()["written"], self.section()["kind"]), (False, "screenshots-body-unreadable"))
+        self.assertIn("head", self.section()["detail"])
+        self.assertEqual(self.gh.pulls[7]["body"], "Fixes the list.\n")
+
+    def test_a_crash_while_writing_is_kept_in_the_receipt_and_still_raised(self):
+        def broken(args, data=None):
+            raise RuntimeError("the stand in for gh broke")
+        with self.assertRaises(RuntimeError):
+            self.run_it(gh=broken)
+        kept = self.section()
+        self.assertEqual((kept["written"], kept["kind"]), (False, "error"))
+        self.assertIn("the stand in for gh broke", kept["detail"])
+
+    def test_a_receipt_that_does_not_exist_is_refused_and_none_is_made(self):
+        os.rename(os.path.join(self.home, "receipts", self.ts.RID_H), os.path.join(self.home, "receipts", "aside"))
+        code, _, err = self.run_it()
+        self.assertEqual(code, 3)
+        self.assertIn("verification: receipt-missing:", err)
+        self.assertFalse(os.path.exists(os.path.join(self.home, "receipts", self.ts.RID_H)))
+        self.assertEqual(self.gh.calls, [])
+
+    def test_a_private_link_is_passed_through(self):
+        with open(self.areas_file, "w") as f:
+            json.dump(self.ts.areas_raw(synthetic=False), f)
+        code, out, _ = self.run_it("--link", self.ts.LINK)
+        self.assertEqual((code, json.loads(out)["mode"]), (0, "link"))
+        self.assertIn(self.ts.LINK, self.gh.pulls[7]["body"])
+
+    def test_status_shows_what_came_of_the_write(self):
+        self.gh.edit_fails = "gh: Bad Gateway (HTTP 502)"
+        self.run_it()
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, VERIFICATION_HOME=self.home), contextlib.redirect_stdout(out):
+            self.assertEqual(run_session.main(["status", self.ts.RID_H]), 0)
+        self.assertEqual(json.loads(out.getvalue())["screenshots_section"]["kind"], "screenshots-body-not-written")
 
 
 if __name__ == "__main__":

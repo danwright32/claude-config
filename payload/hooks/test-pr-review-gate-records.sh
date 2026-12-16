@@ -68,7 +68,7 @@ refused(){ # refused <label> <command>
 OWN_HOOKS="$WORKDIR/own-hooks"
 mkdir -p "$OWN_HOOKS/lib"
 cp "$GATE" "$OWN_HOOKS/pr-review-gate.sh"
-find "$(dirname "$GATE")/lib" -mindepth 1 -maxdepth 1 ! -name __pycache__ -exec cp -R {} "$OWN_HOOKS/lib/" \;
+find -H "$(dirname "$GATE")/lib" -mindepth 1 -maxdepth 1 ! -name __pycache__ -exec cp -RL {} "$OWN_HOOKS/lib/" \;
 find "$OWN_HOOKS/lib" -name __pycache__ -prune -exec rm -rf {} +
 got="$(unset PYTHONDONTWRITEBYTECODE PYTHONPYCACHEPREFIX; GATE="$OWN_HOOKS/pr-review-gate.sh"; fire "grep -n ar_readkeys_issue payload/hooks/test-pr-review.sh")"
 rc="${got##*$'\n'}"; out="${got%$'\n'*}"

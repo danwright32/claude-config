@@ -333,7 +333,7 @@ esac
 # check and why, once per session like every other state.
 rm -rf "$FIX/nolib"; mkdir -p "$FIX/nolib"
 cp "$HOOK" "$FIX/nolib/payload-revert-warning.sh"
-cp -R "$DIR/lib" "$FIX/nolib/lib"
+cp -RL "$DIR/lib" "$FIX/nolib/lib"
 rm -f "$FIX/nolib/lib/sync-clone.sh"
 fresh
 run_nolib(){ printf '{"session_id":"%s","cwd":"%s"}' "$1" "$FIX/dev" \

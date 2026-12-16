@@ -282,7 +282,7 @@ want_code 2 "#3901 a failed listing never lets a finding through"
 
 # The gate beside a library older than itself, which has no note: judged as before, and said.
 OLD_LIB_HOOKS="$TMPROOT/old-lib-hooks"; mkdir -p "$OLD_LIB_HOOKS"
-cp "$HOOK" "$OLD_LIB_HOOKS/"; cp -R "$DIR/lib" "$OLD_LIB_HOOKS/lib"
+cp "$HOOK" "$OLD_LIB_HOOKS/"; cp -RL "$DIR/lib" "$OLD_LIB_HOOKS/lib"
 printf '\nunset -f pc_subjects_note_set pc_subjects_note pc_paths pc_paths_failure\nunset PC_MESSAGES_NOTE PC_NOTE_TESTS PC_NOTE_SIMPLIFY PC_PATHS_MAX\n' >> "$OLD_LIB_HOOKS/lib/push-changes.sh"
 HOOK_NOW="$HOOK"; HOOK="$OLD_LIB_HOOKS/${HOOK##*/}"
 W="$(mk_repo)"; seed_source "$W"

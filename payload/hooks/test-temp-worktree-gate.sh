@@ -319,7 +319,7 @@ fi
 # through, and no other worktree command is refused for it.
 OLDER="$WORK/older-reader"; mkdir -p "$OLDER"
 cp "$GATE" "$OLDER/temp-worktree-gate.sh"
-cp -R "$DIR/lib" "$OLDER/lib"
+cp -RL "$DIR/lib" "$OLDER/lib"
 printf '\ndel data_call_spans\n' >> "$OLDER/lib/shell-words.py"
 run_older() { # run_older <command>
   local errf; errf="$(mktemp "$WORK/err.XXXXXXXX")"

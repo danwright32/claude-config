@@ -811,7 +811,7 @@ done <<<"$item_out"
 NOLIB="$TMP_DIR/no-sleep-report"
 mkdir -p "$NOLIB"
 cp "$HOOK" "$DIR/issue_field_gate.py" "$DIR/gh_issue_scan.py" "$NOLIB/"
-cp -R "$DIR/lib" "$NOLIB/lib"
+cp -RL "$DIR/lib" "$NOLIB/lib"
 rm "$NOLIB/lib/sleep-report.py"
 nolib() { printf '%s' "$1" | python3 -c 'import sys, json; json.dump({"tool_name": "Bash", "tool_input": {"command": sys.stdin.read()}}, sys.stdout)' \
   | env -u CLAUDE_CODE_SESSION_ID -u CLAUDE_CODE_BRIDGE_SESSION_ID bash "$NOLIB/require-issue-fields.sh" 2>&1; }
@@ -1266,7 +1266,7 @@ missing_gate() {
   local copy="$TMP_DIR/missing-$2" path_for="$PATH" out
   mkdir -p "$copy"
   cp "$HOOK" "$DIR/issue_field_gate.py" "$DIR/gh_issue_scan.py" "$copy/"
-  cp -R "$DIR/lib" "$copy/lib"
+  cp -RL "$DIR/lib" "$copy/lib"
   if [ "$2" = python3 ]; then
     # jq stays, so the payload is parsed and the screen is reached: without jq and python3 the
     # payload goes unparsed and never gets that far.
@@ -1294,7 +1294,7 @@ missing_gate "#3690 with gh_issue_scan.py missing, uptime; date still says the g
 SW_COPY="$TMP_DIR/missing-shell-words"
 mkdir -p "$SW_COPY"
 cp "$HOOK" "$DIR/issue_field_gate.py" "$DIR/gh_issue_scan.py" "$SW_COPY/"
-cp -R "$DIR/lib" "$SW_COPY/lib"
+cp -RL "$DIR/lib" "$SW_COPY/lib"
 rm "$SW_COPY/lib/shell-words.py"
 : > "$SHIM3690/log"
 sw_out="$(printf '{"tool_input":{"command":"uptime; date"}}' \
