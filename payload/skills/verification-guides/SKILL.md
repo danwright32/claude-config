@@ -271,10 +271,14 @@ and so is one by anything such a program started. Each monitor's own short progr
 the test connection beside a drive call) say their pid in the ledger, for this run and for every
 other run on the Mac, whose log shows them too. Two rules follow.
 
-- A connection in that log by one of the run's processes that no sandbox report covers is judged
-  like a report, on every Mac and whatever else the log could show: the monitor names it with
-  `lsof` by the one socket that has its local port, and an address outside `egress.allow`, or one
-  never read, makes the run `not-clean`.
+- A connection in that log by one of the run's processes is judged like a report, on every Mac
+  and whatever else the log could show: the monitor names it with `lsof` by the one socket that
+  has its local port, and an address outside `egress.allow`, or one never read, makes the run
+  `not-clean`. Only a line whose address a sandbox report for the same process and port also
+  named is left to that report. No number of reports covers a line: a report says no protocol
+  and is also written for what the kernel never logs, so the report beside a line may be for
+  something else. So a connection that closed before its line could be named is `not-clean`
+  even where a report for that process and port named an allowed host.
 - A run whose only gap is reports this Mac never wrote (of test connections, of canary
   connections, of those beside drive calls, or another run's) reads `clean` where the log was
   whole for the run, and its reason says which reports were lost and that the kernel's log stood
@@ -302,12 +306,16 @@ network the log stands in for nothing. The receipt records it as `egress.kernel`
 `unreported` (process, pid, port, protocol, interface, addresses, those `outside` the allowed
 hosts, and the bytes and packets sent where the connection had closed) and the first 20 `untied`.
 `egress.jsonl` has a `kernel` event for each line that may have been the run's when it was read.
+Its `whose` is what was known then: `run`, or null for a line not yet tied to the run or ruled
+out, which the test connection beside a drive call is until it has said its pid. The verdict
+sorts every line again at the end.
 
 So on a Mac that withholds reports this check can be relied on for a clean reading only where
 the kernel's connection log was whole for the run. Where it was not, the run is `unmeasured`,
 and in `block` mode a pull request that needs an area's run cannot merge on that receipt. A
 monitor that refuses every host the project has not allowed, instead of watching for them, is
-not built (#3576). A Mac that reports everything reads as before. Three things are not covered by
+not built (#3576). A Mac that reports everything reads as before, but for what the kernel's log
+adds under the first rule above. Three things are not covered by
 the sandbox's reports alone, stated; the kernel's log shows a TCP connection or a connected UDP
 socket among them wherever its line was read and tied to the run, and nothing else among them:
 a run on a withholding Mac that starts and ends after a window's withheld reports are
