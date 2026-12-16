@@ -1072,7 +1072,7 @@ same "one per stack: a stack that comes back round asks about each of its pull r
 # names an issue to read.
 reset
 deep=()
-while IFS= read -r spec; do deep+=("$spec"); done < <(python3 -I -c '
+python3 -I -c '
 import json
 name = lambda i: "deep-" + chr(97 + i // 26) + chr(97 + i % 26)
 for i in range(52):
@@ -1083,7 +1083,8 @@ for i in range(52):
         r["isDraft"] = True
     if i == 51:
         r["createdAt"] = "2026-11-01T12:00:00Z"
-    print(json.dumps(r))')
+    print(json.dumps(r))' > "$SCRATCH/deep-specs"
+while IFS= read -r spec; do deep+=("$spec"); done < "$SCRATCH/deep-specs"
 prs prs.json "${deep[@]}"
 run offer --now "$NOW"
 has "deep stack: a row past the walk's bound finds no bottom and is asked about as itself" "ASK PR #1052 " "$out"

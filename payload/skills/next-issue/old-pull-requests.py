@@ -1071,8 +1071,9 @@ WAITING_NAMED = 5
 def bottom_of(row, waiting):
     """The row at the bottom of row's stack, among waiting (the rows that wait on Dan, by number):
     followed down through the row each is stacked on while that one waits too, at most STACK_DEPTH
-    steps. A stack that comes back round, or runs deeper, has no bottom found here, so row is its
-    own and is asked about as itself: no row is passed over for one never asked about."""
+    steps. When row is in a stack that comes back round, or is more than STACK_DEPTH steps above
+    the bottom, no bottom is found here, so row is its own and is asked about as itself: no row is
+    passed over for one never asked about. Rows within reach of the bottom still find it."""
     at, seen = row, {row["number"]}
     for _ in range(STACK_DEPTH):
         below = waiting.get(at.get("on"))

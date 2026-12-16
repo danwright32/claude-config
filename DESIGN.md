@@ -5428,9 +5428,11 @@ lists. How it works is in README, "Pull requests a session left open". The decis
   the rows it is stacked on while each also waits on Dan, to the lowest one, which is the only one
   of the stack offered, with an `ASK WAITING` line naming how many and which wait on its answer. A
   row stacked on one in the merge bucket, or on one that is not in the list (too young, another
-  account's), is the bottom itself. The walk is bounded (`STACK_DEPTH`), and a stack that comes back
-  round, or runs deeper, has no bottom found, so each of its rows is asked about as itself rather
-  than none being asked. A list kept before rows carried `on` is read whole, each row its own
+  account's), is the bottom itself. The walk is bounded (`STACK_DEPTH` steps). In a stack that comes
+  back round no row finds a bottom, so each is asked about as itself rather than none being asked.
+  In a stack deeper than the bound only the rows more than `STACK_DEPTH` steps above the bottom
+  find none and are asked about as themselves; the rows within reach still wait under the bottom's
+  question. A list kept before rows carried `on` is read whole, each row its own
   question. What may merge is unchanged: this decides only which question is put to Dan.
 - **The list is kept, and nothing acts on a kept row.** Measured on 2026-12-08, sorting cost 42 to 91 seconds for 52 pull
   requests, on every `/next-issue` run, while it read each one's changes; reading only issues and
