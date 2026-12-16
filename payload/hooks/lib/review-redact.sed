@@ -24,6 +24,25 @@ s/AIza[0-9A-Za-z_-]{30,}/[REDACTED]/g
 # The flag keeps its name. A value starting like a path, a variable, a placeholder or the next flag
 # is not a secret and is kept, and it needs the same 12 characters as the generic rule above.
 s/(--[A-Za-z0-9_-]*([Tt][Oo][Kk][Ee][Nn]|[Aa][Pp][Ii][-_]?[Kk][Ee][Yy]|[Ss][Ee][Cc][Rr][Ee][Tt]|[Pp][Aa][Ss][Ss][Ww][Oo][Rr][Dd]|[Aa][Uu][Tt][Hh]))[[:space:]]+["']?[^[:space:]"',()$<./~-][^[:space:]"',()]{11,}/\1 [REDACTED]/g
+# A value given to a variable whose upper case name says it holds a secret, any length from six:
+# PGPASSWORD=..., DB_PASS=..., AWS_SECRET_ACCESS_KEY=.... A value starting like a variable, a
+# command, a path or a placeholder is kept, and so is a short flag like SKIP_KEY_CHECK=1. A quoted
+# value is taken whole, every word of it.
+s/(^|[^A-Za-z0-9_])([A-Z0-9_]*(PASS|PASSWD|PASSWORD|SECRET|TOKEN|KEY|AUTH|CREDENTIALS?)[A-Z0-9_]*=)"[^$<{/~."][^"]{5,}"/\1\2"[REDACTED]"/g
+s/(^|[^A-Za-z0-9_])([A-Z0-9_]*(PASS|PASSWD|PASSWORD|SECRET|TOKEN|KEY|AUTH|CREDENTIALS?)[A-Z0-9_]*=)'[^$<{/~.'][^']{5,}'/\1\2'[REDACTED]'/g
+s/(^|[^A-Za-z0-9_])([A-Z0-9_]*(PASS|PASSWD|PASSWORD|SECRET|TOKEN|KEY|AUTH|CREDENTIALS?)[A-Z0-9_]*=)(["']?)[^$<{/~.[:space:]"'][^[:space:]"';&|)]{5,}/\1\2\4[REDACTED]/g
+# A password inside an address (scheme://user:password@host), and after curl's -u or --user.
+s/(:\/\/[^/:@[:space:]"']+:)[^/@[:space:]"'$][^/@[:space:]"']*@/\1[REDACTED]@/g
+s/((^|[[:space:]])(-u|--user)[[:space:]]*["']?[^[:space:]:"'$]+:)[^[:space:]"'$][^[:space:]"']*/\1[REDACTED]/g
+# A header whose name ends in Auth, Authorization, Key, Token, Secret or Signature, sixteen
+# characters or more: X-Auth: <hex>, Authorization: <token> with no scheme. A scheme word
+# (Basic, Bearer, token) is shorter, so the rules for what follows it still apply.
+s/([A-Za-z0-9-]*([Aa][Uu][Tt][Hh]([Oo][Rr][Ii][Zz][Aa][Tt][Ii][Oo][Nn])?|[Kk][Ee][Yy]|[Tt][Oo][Kk][Ee][Nn]|[Ss][Ee][Cc][Rr][Ee][Tt]|[Ss][Ii][Gg][Nn][Aa][Tt][Uu][Rr][Ee]):[[:space:]]*)[^[:space:]"',$]{16,}/\1[REDACTED]/g
+# A key in a query string, six characters or more.
+s/([?&]([Kk][Ee][Yy]|[Aa][Pp][Ii][-_]?[Kk][Ee][Yy]|[Tt][Oo][Kk][Ee][Nn]|[Aa][Cc][Cc][Ee][Ss][Ss]_[Tt][Oo][Kk][Ee][Nn]|[Ss][Ii][Gg]|[Ss][Ii][Gg][Nn][Aa][Tt][Uu][Rr][Ee]|[Ss][Ee][Cc][Rr][Ee][Tt]|[Pp][Aa][Ss][Ss]([Ww][Oo][Rr][Dd])?|[Aa][Uu][Tt][Hh])=)[^&[:space:]"'#$]{6,}/\1[REDACTED]/g
+# A password, secret, token or key as a JSON string of any length holding a digit, so a schema's
+# "password": "string" is kept.
+s/("([Pp][Aa][Ss][Ss]([Ww][Oo][Rr][Dd]|[Ww][Dd])?|[Ss][Ee][Cc][Rr][Ee][Tt]|[Tt][Oo][Kk][Ee][Nn]|[Aa][Pp][Ii]_?[Kk][Ee][Yy])"[[:space:]]*:[[:space:]]*")[^"]*[0-9][^"]*"/\1[REDACTED]"/g
 # A bare Cloudflare API token (#1585): exactly 40 characters of letters, digits, _ and -, standing alone.
 # A commit id is 40 characters too, and so is the odd long name, so a run is marked first, and the
 # mark is taken off again unless it holds a digit, an upper case letter AND a lower case letter, which
@@ -38,3 +57,16 @@ s/@@cf40@@([^0-9@]{40})@@/\1/g
 s/@@cf40@@([^A-Z@]{40})@@/\1/g
 s/@@cf40@@([^a-z@]{40})@@/\1/g
 s/@@cf40@@[A-Za-z0-9_-]{40}@@/[REDACTED]/g
+# The body of a private key, between its BEGIN and END lines: each line of base64 alone, one for
+# one, so a following line that is not base64 is never touched even when the END line is missing.
+/-----BEGIN [A-Z ]*PRIVATE KEY-----/,/-----END [A-Z ]*PRIVATE KEY-----/s/^[[:space:]]*[A-Za-z0-9+\/=]{16,}[[:space:]]*$/[REDACTED]/
+# A known token cut by a line continuation: each line has been through every rule above, the next
+# line is joined to this one only to find the cut, both halves are redacted, and the first line is
+# printed and the second sent back through every rule as a line of its own. Lines in, lines out:
+# the allow rule sweep pairs each rule with its answer by line.
+/\\$/{
+$!N
+s/(sb_secret_|sk-|gh[pousr]_|github_pat_|xox[abprs]-|AKIA|AIza)[A-Za-z0-9_-]*(\\)(\n)[[:space:]]*[A-Za-z0-9_-]+/[REDACTED]\2\3[REDACTED]/
+P
+D
+}
