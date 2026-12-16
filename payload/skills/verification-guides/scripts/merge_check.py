@@ -1218,11 +1218,21 @@ def verdict(bundle, home=None, final=False, record=True):
 
 
 def _gh(args):
+    """need()'s GitHub reads, through the allowance helper (claude-config#4841): it pages a pull
+    request's files and comments, so it stops at the floor kept for merges, and a stop is a read
+    GitHub did not answer. Imported here, so the verdict the hook asks for never depends on it."""
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "hooks", "lib"))
     try:
-        r = subprocess.run(["gh"] + list(args), capture_output=True, timeout=120)
+        import gh_allowance
+    finally:
+        sys.path.pop(0)
+    try:
+        r = gh_allowance.run(list(args), encoding="utf-8", errors="strict", timeout=120)
+    except gh_allowance.Stopped as e:
+        return 1, "", str(e)
     except (OSError, subprocess.TimeoutExpired) as e:
         return 1, "", str(e)
-    return r.returncode, r.stdout.decode("utf-8", "strict"), r.stderr.decode("utf-8", "replace")
+    return r.returncode, r.stdout, r.stderr
 
 
 # The rounds of reads the merge check may ask for, as require-verification-run.sh allows them.

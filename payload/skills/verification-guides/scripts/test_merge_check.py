@@ -2403,6 +2403,37 @@ class Need(unittest.TestCase):
     gate would accept the run records; a run is needed for each area the judgment faults that a run
     can mend."""
 
+    def test_need_reads_github_through_the_allowance_helper_and_a_stop_is_a_failed_read(self):
+        # need() pages a pull request's files and comments, so its reads keep the floor of GitHub
+        # allowance merges need; a stop there is a read GitHub did not answer, never no files.
+        import types
+        calls = []
+        fake = types.ModuleType("gh_allowance")
+
+        class Stopped(Exception):
+            pass
+
+        def run(args, exe=None, **kw):
+            calls.append(list(args))
+            if "stop" in args:
+                raise Stopped("STOPPED FOR THE GITHUB ALLOWANCE: under the floor")
+            return subprocess.CompletedProcess(["gh"] + list(args), 0, "[]", "")
+
+        fake.Stopped, fake.run = Stopped, run
+        saved = sys.modules.get("gh_allowance")
+        sys.modules["gh_allowance"] = fake
+        try:
+            self.assertEqual(mc._gh(["api", "repos/o/r/pulls/1/files"]), (0, "[]", ""))
+            rc, out, err = mc._gh(["api", "stop"])
+        finally:
+            if saved is None:
+                del sys.modules["gh_allowance"]
+            else:
+                sys.modules["gh_allowance"] = saved
+        self.assertEqual(calls, [["api", "repos/o/r/pulls/1/files"], ["api", "stop"]])
+        self.assertNotEqual(rc, 0)
+        self.assertIn("STOPPED FOR THE GITHUB ALLOWANCE", err)
+
     def test_need_asks_for_as_many_rounds_of_reads_as_the_hook_allows(self):
         # need() stands in for the hook's gathering, so a judgment that needs one round more than
         # need() allows would read as unanswered here and as answered at the merge.
