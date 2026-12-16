@@ -3675,8 +3675,8 @@ class SuiteStoppedAsAGroupTests(unittest.TestCase):
 
 
 class DeadlineValueTests(unittest.TestCase):
-    """A run ends at its deadline, timeouts.max_run_s (claude-config#5226 R4). The deadline test above
-    proves a deadline stops the run and says so; these hold how long it is."""
+    """A run ends at its deadline, timeouts.max_run_s, so a hung run never holds a merge for ever. The
+    deadline test above proves a deadline stops the run and says so; these hold how long it is."""
 
     def test_the_default_deadline_is_one_hour(self):
         self.assertEqual(v.TIMEOUT_DEFAULTS["max_run_s"], 3600)
