@@ -145,17 +145,19 @@ WF_CI=$'name: ci\n"on":\n  push:\n    branches: [main]\n  pull_request:   # ever
 WF_APP=$'name: account limits app\non:\n  pull_request:\n    paths:\n      - \'apps/account-limits/**\'\n      - \'.github/workflows/account-limits-app.yml\'\njobs:\n  app:\n    runs-on: macos-26\n'
 RUNS_CI_DONE='{"total_count":1,"workflow_runs":[{"id":51,"name":"ci","path":".github/workflows/ci.yml","status":"completed","conclusion":"success"}]}'
 ex_wf(){ mkdir -p "$ST/wf"; printf '%s' "$2" > "$ST/wf/$1"; }
-# The cases that run out of time do it on a two minute deadline: a few looks with a wait between
-# them, then the stop. A run's cost is mostly its looks, and a longer deadline only adds looks that
-# prove the same stop (claude-config#5170).
-OUT_OF_TIME=120
+# The cases that run out of time wait past the helper's longest fixed waits (600 s for a run to be
+# created, 300 s for checks to be listed), so a wait that gave up at either and merged would fail
+# them. A run's cost is mostly its looks, so they look every five minutes on the injected clock
+# rather than every 30 seconds (claude-config#5170).
+OUT_OF_TIME=900
+OUT_OF_TIME_PACE=300
 
 # The incident: a head whose only check is Dependabot's, in a repository whose ci workflow runs on
 # every pull request, with no run of it. It waits for that run and never merges; out of time, the
 # stop names the workflow it waited for.
 fresh "$OLD" 0 "$DEPENDABOT"
 ex_wf ci.yml "$WF_CI"
-out="$(MWR_DEADLINE_SECONDS=$OUT_OF_TIME run 7 --squash)"; rc=$?
+out="$(MWR_DEADLINE_SECONDS=$OUT_OF_TIME MWR_POLL_SECONDS=$OUT_OF_TIME_PACE run 7 --squash)"; rc=$?
 check_eq "#4317 a head with only Dependabot's check and no run of its ci workflow is not merged" "0" "$(count gh-calls 'pr merge')"
 check_eq "#4317 it stops out of time" "3" "$rc"
 check "#4317 the wait names the workflow it waits for" "Head ${OLD:0:7}: waiting, no run yet of ci (.github/workflows/ci.yml)" "$out"
@@ -176,7 +178,7 @@ check_eq "#4317 the workflows are read once for the head, not at every look" "1"
 # with no run of it yet, it is waited for by name, which only a judged workflow can be.
 fresh "$OLD" 0 "$DEPENDABOT"
 ex_wf ci.yml "$WF_CI$(printf '# %01000d\n' $(seq 1 1300))"
-out="$(MWR_DEADLINE_SECONDS=$OUT_OF_TIME run 7 --squash)"; rc=$?
+out="$(MWR_DEADLINE_SECONDS=$OUT_OF_TIME MWR_POLL_SECONDS=$OUT_OF_TIME_PACE run 7 --squash)"; rc=$?
 check_eq "#4317 a 1.3 MB workflow is judged: no run of it, so nothing merged" "3 0" "$rc $(count gh-calls 'pr merge')"
 check "#4317 and it is waited for by name" "no run yet of ci (.github/workflows/ci.yml)" "$out"
 check_not "#4317 with no argument list too long" "too long" "$out"
@@ -195,7 +197,7 @@ check "#4317 and that nothing more is expected" "Head ${OLD:0:7}: no check is ex
 fresh "$OLD" 0 "$DEPENDABOT"
 ex_wf account-limits-app.yml "$WF_APP"
 printf 'README.md\napps/account-limits/Sources/App.swift\n' > "$ST/changed-files"
-out="$(MWR_DEADLINE_SECONDS=$OUT_OF_TIME run 7 --squash)"; rc=$?
+out="$(MWR_DEADLINE_SECONDS=$OUT_OF_TIME MWR_POLL_SECONDS=$OUT_OF_TIME_PACE run 7 --squash)"; rc=$?
 check_eq "#4317 control: a change inside the paths filter waits for the run and does not merge" "3 0" "$rc $(count gh-calls 'pr merge')"
 check "#4317 control: naming that workflow" "no run yet of account limits app (.github/workflows/account-limits-app.yml)" "$out"
 
@@ -219,7 +221,7 @@ check_eq "#4317 and with GitHub reading it as clean, the base's rules are not re
 fresh "$OLD" 0 "$DEPENDABOT"
 printf 'BLOCKED' > "$ST/merge-state"
 printf '%s' '[{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"Dependabot"},{"context":"deploy preview","integration_id":15368}]},"ruleset_id":501}]' > "$ST/rules"
-out="$(MWR_DEADLINE_SECONDS=$OUT_OF_TIME run 7 --squash)"; rc=$?
+out="$(MWR_DEADLINE_SECONDS=$OUT_OF_TIME MWR_POLL_SECONDS=$OUT_OF_TIME_PACE run 7 --squash)"; rc=$?
 check_eq "#4317 a required check not reported is waited for and nothing merged" "3 0" "$rc $(count gh-calls 'pr merge')"
 check "#4317 naming that check and only that one" "waiting, required check not reported yet: deploy preview (main's rules require it)." "$out"
 

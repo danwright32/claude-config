@@ -2249,13 +2249,15 @@ of 695. One that picks all seven merge suites still took 623, held up by `test-p
 `test-merge-script-route.sh`, so #4519 stays open for them.
 
 `test-merge-when-ready-ci.sh` spent most of its time in seven runs that wait on the injected clock,
-since each look the helper takes starts dozens of processes: four ran out a 15 minute deadline to
-prove a stop a 2 minute one proves, and three crossed the helper's default waits looking every 30
-seconds. Those now run out a 2 minute deadline and look at the helper's own default minute
-(claude-config#5170). Measured on the personal MacBook on 2026-12-15 with the load average between 25
-and 53 (no quiet sample could be had), three runs each, every check kept: 87 to 97 CPU seconds and
-142 to 200 seconds of wall time before, 57 to 58 CPU seconds and 87 to 92 seconds after. What is left
-is the helper's own cost per run, which a change to the suite cannot cut.
+since each look the helper takes starts dozens of processes: four ran out a 15 minute deadline
+looking every 30 seconds, and three crossed the helper's default waits at that pace. The four keep
+their 15 minute deadline, which outlasts the helper's fixed 10 and 5 minute waits so a wait that gave
+up at either would fail them, and look every 5 minutes; the three look at the helper's own default
+minute (claude-config#5170). Measured on the personal MacBook on 2026-12-15 with the Mac loaded (load
+average 28 to 148; no quiet sample could be had), before and after alternating, three runs each,
+every check kept: 83 to 106 CPU seconds before and 52 to 64 after, 33 to 40% less in each pair; wall
+time 105 to 300 seconds before and 68 to 125 after. What is left is the helper's own cost per run,
+which a change to the suite cannot cut.
 
 The nightly run is `recheck` on a schedule. Both run every suite under one limit,
 `SYNC_NIGHTLY_SUITE_TIMEOUT` (default `10800` seconds, three hours), never the receive's

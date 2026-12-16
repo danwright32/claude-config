@@ -10,14 +10,21 @@ overwrote the real lib/pr-review.sh that way on 2026-12-14. A copy that follows 
 holds files, whatever the folder was run from.
 
 WHAT IT LOOKS FOR, in a suite file (a test-*.sh) or a harness a suite sources (a *harness*.sh): a
-recursive cp with no -L whose source is reached through the suite's own folder. The suite's own
-folder is any variable the file assigns from BASH_SOURCE or $0, and in a harness also DIR, which
-every suite sets to its folder before sourcing one. A variable assigned a path under one of those
-(`HOOK="$DIR/x.sh"`, `LIB="$(cd "$DIR/lib" && pwd)"`, `$(dirname "$HOOK")`, `${HOOK%/*}`) is in it
+recursive cp (-R, -r or -a, called as cp, /bin/cp or /usr/bin/cp, its operands read across lines
+continued with a backslash) that does not end up following links (of -H, -L and -P the last wins,
+so -RLP keeps links), whose source is reached through the suite's own folder, or a
+`find <folder> ... -exec cp -R {}` whose folder is. The suite's own folder is any variable the file
+assigns from BASH_SOURCE or $0, and in a harness also DIR, which every suite sets to its folder
+before sourcing one. A variable assigned a path under one of those (`HOOK="$DIR/x.sh"`,
+`LIB="$(cd "$DIR/lib" && pwd)"`, `$(dirname "$HOOK")`, `${HOOK%/*}`, `${X:-$DIR/x.sh}`) is in it
 too. A path through `..` leaves it: from a folder of links that is wherever the folder of links
 sits, never the real checkout. A source that is not reached through the folder (a fixture the suite
 built in its own temporary folder, or a checkout found by git) is not judged, and neither is a
 cp inside a quoted string, a comment or a heredoc's body (lib/shell_code_lines.py).
+
+WHAT IT CANNOT SEE, being a scan of lines: a copy run through a variable (`CP="cp -R"; $CP ...`), a
+source named by a loop variable, a copy made by rsync or ditto, and any file that is not a suite or
+a harness, such as lib/placement-copy.sh, which copies from whatever folder its caller names.
 
 Reads the paths to judge, relative to --root, one per line on stdin, and judges only the suite and
 harness files among them. Prints `<path>:<line>: <source>: <text>` for each, and exits 1 when there
@@ -37,12 +44,16 @@ import shell_code_lines  # noqa: E402
 
 SUITE = re.compile(r'(^|/)test-[^/]*\.sh$')
 HARNESS = re.compile(r'(^|/)[^/]*harness[^/]*\.sh$')
-CP_WORD = re.compile(r'(?<![\w./$-])cp(?=\s)')
-CP_RAW = re.compile(r'(?<![\w./$\'"-])cp\s+')
+# `cp` as a command word, by its name or by /bin/cp or /usr/bin/cp.
+CP_WORD = re.compile(r'(?:(?<![\w./$-])(?:/usr)?/bin/cp|(?<![\w./$-])cp)(?=\s)')
+CP_RAW = re.compile(r'(?:(?<![\w./$\'"-])(?:/usr)?/bin/cp|(?<![\w./$\'"-])cp)\s+')
+# The folder a `find ... -exec cp ... {}` walks, read from the same line.
+FIND_WORD = re.compile(r'(?<![\w./$-])find\s+')
 ASSIGN = re.compile(r'^\s*(?:(?:local|export|readonly|declare)\s+(?:-\w+\s+)?)?([A-Za-z_]\w*)=')
 OWN_FOLDER = re.compile(r'BASH_SOURCE|\$\{?0\b')
 # A path's leading variable, read through the ways the suites name a folder from it.
 WRAPPED = [
+    re.compile(r'^\$\{[A-Za-z_]\w*:?-(.*?)\}(.*)$'),
     re.compile(r'^\$\(\s*cd\s+(.*?)\s*&&\s*pwd(?:\s+-P)?\s*\)(.*)$'),
     re.compile(r'^\$\(\s*dirname\s+(.*?)\s*\)(.*)$'),
 ]
@@ -138,23 +149,50 @@ def operands(rest):
     return words
 
 
+def find_root(before):
+    """The first folder a `find` in this text walks, or None."""
+    m = None
+    for m in FIND_WORD.finditer(before):
+        pass
+    if not m:
+        return None
+    for word in operands(before[m.end():]):
+        if word not in ('-H', '-L', '-P', '-E', '-X', '-d', '-s', '-x'):
+            return word
+    return None
+
+
 def judge(text, harness):
     own = own_folder_vars(text, harness)
     if not own:
         return []
     body = shell_code_lines.heredoc_body_lines(text)
+    raw = text.split('\n')
     found = []
     for n, line, kind, bare, _ in shell_code_lines.read_lines(text):
         if kind != 'code' or n in body or not CP_WORD.search(bare):
             continue
-        for m in CP_RAW.finditer(line):
-            words = operands(line[m.end():])
+        # A command continued with a trailing backslash is read whole, its operands included.
+        whole, k = line, n
+        while whole.rstrip().endswith('\\') and k < len(raw):
+            whole = whole.rstrip()[:-1] + ' ' + raw[k]
+            k += 1
+        for m in CP_RAW.finditer(whole):
+            words = operands(whole[m.end():])
             flags = ''.join(w[1:] for w in words if w.startswith('-') and w != '--')
-            if not re.search(r'[Rra]', flags) or 'L' in flags:
+            if not re.search(r'[Rra]', flags):
+                continue
+            # Of -H, -L and -P the last given wins, and -a carries -P where it stands.
+            last = re.findall(r'[HLPa]', flags)
+            if last and last[-1] == 'L':
                 continue
             paths = [w for w in words if not w.startswith('-')]
             for source in paths[:-1]:
-                if lead_var(source) in own:
+                if source == '{}':
+                    root = find_root(whole[:m.start()])
+                    if root and lead_var(root) in own:
+                        found.append((n, 'find ' + root, line.strip()))
+                elif lead_var(source) in own:
                     found.append((n, source, line.strip()))
     return found
 

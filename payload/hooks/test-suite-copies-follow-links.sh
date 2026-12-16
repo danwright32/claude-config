@@ -87,13 +87,22 @@ printf 'cp -R "$DIR/lib" x\n' > "$T/fixture.sh"
 cat > "$T/stand-in.sh" <<'IN'
 cp -R "$DIR/lib" "$T/lib"
 IN
+/bin/cp -R "$DIR/lib" "$T/lib7"
+cp -RLP "$DIR/lib" "$T/lib8"
+cp -RPL "$DIR/lib" "$T/lib9"
+cp -R \
+  "$DIR/lib" "$T/lib10"
+find "$DIR/lib" -mindepth 1 -exec cp -R {} "$T/lib11/" \;
+find -H "$DIR/lib" -mindepth 1 -exec cp -RL {} "$T/lib12/" \;
+DEF="${OVERRIDE:-$DIR}"
+cp -R "$DEF/lib" "$T/lib13"
 PROBE
 printf '#!/usr/bin/env bash\ncp -R "$DIR/lib" "$FAKE/lib"\n' > "$TMPROOT/scan/payload/hooks/lib/probe-harness.sh"
 printf '#!/usr/bin/env bash\ncp -R "$DIR/lib" "$FAKE/lib"\n' > "$TMPROOT/scan/payload/hooks/lib/probe-helper.sh"
 probe="$(printf 'payload/hooks/test-probe.sh\npayload/hooks/lib/probe-harness.sh\npayload/hooks/lib/probe-helper.sh\n' | python3 "$SCAN" --root "$TMPROOT/scan" 2>&1)"; probe_rc=$?
 probe_lines="$(printf '%s\n' "$probe" | awk -F': ' 'NF { n = split($1, p, ":"); printf "%s:%s=%s ", p[1], p[2], $2 }')"
-check_eq "#5173 the scan names each recursive copy of the suite's own folder or a part of it that keeps links (by -R, -r, -a, through a variable, \${V%/*}, dirname, a cd), and a harness's \$DIR, and not one with -L, one through .., a temporary folder's, a file's, a comment, a printf fixture, a heredoc, or a file that is not a suite or harness" \
-  "1 payload/hooks/test-probe.sh:7=\$DIR/lib payload/hooks/test-probe.sh:8=\$DIR payload/hooks/test-probe.sh:9=\$DIR/. payload/hooks/test-probe.sh:10=\${HOOK%/*}/lib payload/hooks/test-probe.sh:11=\$(dirname \$GATE)/lib payload/hooks/test-probe.sh:12=\$LIB payload/hooks/lib/probe-harness.sh:2=\$DIR/lib " \
+check_eq "#5173 the scan names each recursive copy of the suite's own folder or a part of it that keeps links (by -R, -r, -a, /bin/cp, -RLP, a continued line, find -exec, through a variable, \${V%/*}, \${V:-default}, dirname, a cd), and a harness's \$DIR, and not one with -L last, one through .., a temporary folder's, a file's, a comment, a printf fixture, a heredoc, or a file that is not a suite or harness" \
+  "1 payload/hooks/test-probe.sh:7=\$DIR/lib payload/hooks/test-probe.sh:8=\$DIR payload/hooks/test-probe.sh:9=\$DIR/. payload/hooks/test-probe.sh:10=\${HOOK%/*}/lib payload/hooks/test-probe.sh:11=\$(dirname \$GATE)/lib payload/hooks/test-probe.sh:12=\$LIB payload/hooks/test-probe.sh:24=\$DIR/lib payload/hooks/test-probe.sh:25=\$DIR/lib payload/hooks/test-probe.sh:27=\$DIR/lib payload/hooks/test-probe.sh:29=find \$DIR/lib payload/hooks/test-probe.sh:32=\$DEF/lib payload/hooks/lib/probe-harness.sh:2=\$DIR/lib " \
   "$probe_rc $probe_lines"
 printf '#!/usr/bin/env bash\nDIR="$(cd "$(dirname "$0")" && pwd)"\ncp -RL "$DIR/lib" "$T/lib"\n' > "$TMPROOT/scan/tests/test-clean.sh"
 clean="$(printf 'tests/test-clean.sh\n' | python3 "$SCAN" --root "$TMPROOT/scan" 2>&1)"; clean_rc=$?
