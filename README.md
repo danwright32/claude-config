@@ -1376,6 +1376,59 @@ be read the command is read as it always was. Its rows:
   from a loop or a search of the folders keeps the old reading, and so does a script run inside
   a payload folder. And the string is a longer string: with the space
   and one pair of quotes around it set aside it still holds a space, a line break or a quote.
+- The inside of a longer string of a Python file that `cat` writes and `python3` then runs
+  (#5149). Every term of the row above is asked of the file's text, and these besides. The call
+  is those two commands and nothing else, after any number of `cd` commands: `cat > FILE` from a
+  heredoc whose end marker is quoted (`cat` by its bare name or `/bin/cat`, with no option), then `python3 FILE` as the next and last command. FILE is one plain word ending in
+  `.py`, written the same both times, and python3 is given nothing else. Every word of the two
+  commands is written out, as below, so the file is never one whose folder is spelled in pieces
+  (`'pay'load`), which the gate does not find by the word payload. The places the file
+  makes in one expression are judged as an inline script's are (#5169, below), so a place the
+  file joins from words is refused as it was. A file that holds `chdir` or `chroot` keeps its
+  strings read: it opens its names in the folder it moves to or makes its root.
+- A heredoc body `cat` copies by its full path, or into a file the command afterwards only
+  reads (#5149). `/bin/cat` is cat, where a Mac keeps it, and no other path is. Every word of
+  the copy is written out: plain characters, bare or inside one pair of quotes, with a tilde
+  only bare and in front as the home folder. No reading judges a file with a value put in, and
+  a file is found by the word payload in it, so a file under a value (`"$N/a.sh"`, `~N/a.sh`), one
+  whose folder is spelled in pieces (`pay""load`) and one the shell works out (`=name`) keep
+  the body read. Every heredoc of the command has a quoted end marker (`<<'EOF'`): the shell
+  works out a body under a bare marker as cat copies it, and a flag of zsh runs a substitution
+  written there with an escaped dollar sign (`${(e)${:-\$(touch FILE)}}`). Every command
+  written after the copy is `tail`, `head`, `cut`, `grep`, `cat` or `wc` under its bare name, or
+  `bash -n FILE` and nothing more, with no redirection and no substitution, and every member of
+  its pipeline is such a command. Where it names the file, the file is spelled as the copy
+  spells it, quotes included, and no other word of that pipeline holds a dollar sign: a value
+  joined to the name (`n.sh$X`), a count under a value (`tail -n $K`) and the file under another
+  value keep the body read. Any other command after the copy keeps it read, whatever its words:
+  the shell keeps the last word of a reader, which is the file (`tail FILE; $_`), and a pattern
+  names the file without holding its name. No word of a reader holds both a dollar sign and a
+  square bracket: zsh works a subscript on a value out as arithmetic (`$PWD[x]`), where a
+  substitution kept in another value runs. No command is written before the copy, a value
+  given to a name (`N=/some/folder`) included. A command there may give cat, a reader or bash
+  another meaning, and a program that writes the file first (`awk ... > FILE`) is not read: it
+  may leave something running, or write a payload file by an option of its own. A command with a
+  group, a loop or a test in it is not narrowed at all. `bash -n` reads a file and runs none of
+  it, so a `bash -n` of such a file is no longer read as a script being run.
+- The expression of `sed -i ''` (#5149): `sed -i '' EXPRESSION FILE...`, or `-e` before each
+  expression, with `-E`, `-n` or `-r` as words of their own. The expression is one word in
+  single quotes from end to end, on one line, holding `s` commands and nothing else (the flags
+  `g`, `p`, `i`, `I` and a count, no bracket in the pattern, joined by `;`). A `w` command or
+  flag writes a file and the `e` of GNU sed runs one, so an expression holding either is never
+  text. Every other word of that sed is one the shell hands over as written: beside an
+  expression the shell fills in (a value or a substitution in double quotes, an unquoted
+  pattern), no expression of the command is text, since which word is a file can then no longer
+  be told. The delimiter of each `s` command is one plain ASCII character. sed is named bare,
+  runs at the top of the command, is piped nowhere and has nothing piped into it, and before it
+  stands nothing but a `cd` to one folder written out and another `sed -i ''` of this kind: any
+  other command there may give sed another meaning. After it stands nothing but another such
+  sed and a pipeline of the readers above (`grep`, `head`, `cat`), whose words may hold a bar in
+  quotes: a write the gate does not read when it stands alone (`sort -o`, a sed `w` command)
+  was refused beside the expression, and is not let through because of this row. Every file word
+  is judged as before and is written out, as is the folder of a `cd`, and the expression is still judged as the name of a file in every folder
+  the command may run in: a sed that takes no word after `-i` reads `''` as its script and the
+  expression as a file to edit. What the row stops reading is only what the shell never fills
+  in, a dollar sign or a pattern inside single quotes.
 
 So a string that is, whole, one word is never text: `p = "$RA/payload/x"` and
 `open('payload/LESSONS.md', 'w')` are refused as before, and so is the first word of `open(`,
@@ -1387,10 +1440,15 @@ Whether a script writes at all is still asked of its whole text, strings include
 lists, and no proof: a script written to get round them can run a command, as one written to get
 round the reading of paths still can (a path built letter by letter). A node, perl, ruby or php
 script, a script the shell expands (an unquoted end marker, `-c` in double quotes), a Python file
-written and then run, and a heredoc a shell runs are all read as before.
+written and then run in any shape but the one its row takes, and a heredoc a shell runs are all
+read as before. So are a sed expression in double quotes or put together from pieces, `sed -i`
+with no empty word after it, an expression with an address or a bracket, and a copied file that
+anything but those six readers names.
 `hooks/test-payload-write-gate-text-table.sh` holds each case let through beside a twin that
 stays refused, on stand in files, and asks the table of the gate as it runs: with a row taken
 out, that row's text is read again by every reading.
+`hooks/test-payload-write-gate-text-forms.sh` does the same for the three rows of #5149, and
+also runs a draft of each row that asks less, to show that the twin it guards then gets through.
 
 How an inline Python script opens a file to write, and where, is read from what Python says the
 script holds (#5169, #5150). Two readings missed writes into a checkout, each measured on stand in
@@ -1465,7 +1523,8 @@ in the gate and not measurements. A script with more is refused as one the gate 
 reading, where it holds the word payload at all or runs inside a payload folder. The reading
 takes one step for each piece of the script, so its cost grows with the script's size.
 Not read, so read as before: a command the shared reader cannot say the folders of, a script
-piped into python (`cat <<EOF | python3`), a Python file written and then run, a path built some
+piped into python (`cat <<EOF | python3`), a Python file written and then run in any shape but
+the one the file row of the table takes (#5149), a path built some
 other way (a loop over letters, `chr`), a piece joined to the word payload with no slash
 (`f"payload{sub}/x.sh"`), a piece after the payload words that is a full path elsewhere, a place
 with a piece only the run knows that a script hands to a writer outside those five modules
@@ -14631,7 +14690,26 @@ file (the document its `designFrameDocument(<id>)` gives, as a page of its own) 
 fixture route (the page with `?frame=<id>`) at the
 frame's width in one Chrome, runs `<design>.checks.js` on both, and scores. `score/swiftui/DesignScoreTests/DesignScoreCapture.swift` (SwiftUI) is copied into an
 app's UI test target: after `capture-web.mjs --design-only` draws the design's side, a snapshot test
-renders the real view per frame at scale 1 in sRGB, with Swift checks, into the same capture.
+pictures the real view per frame, one pixel a point in sRGB, with Swift checks, into the same capture.
+The picture is the window server's own picture of the view in a clear window that is on no screen,
+never comes to the front, and is drawn as the app's front window draws it, so it holds every
+control AppKit draws and every shadow where it falls (claude-config#5278). `ImageRenderer` drew a
+yellow placeholder for each such control, and reading the window back with `cacheDisplay` drew
+every shadow on the wrong side; `test-score-adapters.sh` holds the capture to the same card in a
+window of the test's own, at every pixel. That window is asked of the window server the way the
+capture asks, so the suite also reads flat colors back as the numbers the view set, at the places
+the view put them. The view is pictured at rest: its animations are switched off, so a view that
+fades, springs or grows in as it appears is drawn as it ends, and the picture is taken once it
+has stayed the same for a tenth of a second, read a frame apart; a view that never rests is
+pictured after two seconds. A frame longer than one picture of a window (16,384 pixels a side) is
+pictured a piece at a time, to within a few levels of the whole. It needs no screen recording
+permission, and it throws where the window server hands back no picture, which has not been seen,
+so its cause is not measured: a run outside a logged in session is one to rule out. On a display
+drawn two pixels a point each pixel is the mean of the four the window drew. A color comes back as the Mac's display shows it: within a level or
+two, and further only where the display cannot show the color, which the window server cut to
+the nearest it can before any picture existed (six window color spaces and three depths were
+tried, and none changes it). On a MacBook's own display those are the saturated blues with almost
+no green, pure blue coming back 0 22 255, and the score counts such a pixel against the build.
 `test-score-adapters.sh` runs the web and terminal adapters' logic against a stand in browser
 everywhere, and on a Mac with Playwright, Chrome and Swift it runs all three for real on fixtures, at
 100% and then changed on purpose; elsewhere each part left unmeasured is said on a `SUITE-PART-UNMEASURED` line, which the
@@ -14640,8 +14718,8 @@ whose toolchain is the command line tools alone, which have no XCTest: `score/sw
 that from the `swift test` attempt itself and still fails on any other compile error
 (claude-config#1400, tested by `test-swift-xctest.sh`). It also runs the whole
 chain: a settled file `make-settled.py` wrote, against an app drawing the same fixture in the same
-chrome, at 100%, and failing the decision when the app's heading changes. All of it took 27 seconds
-on this Mac on 2026-10-20.
+chrome, at 100%, and failing the decision when the app's heading changes. All of it took 46 seconds
+on this Mac on 2026-12-16, read once, with the SwiftUI adapter's thirteen snapshot tests in it.
 
 **One Playwright per Mac, and a copy for an app's CI** (claude-config#1385, Dan's decisions of
 2026-10-20). `capture-web.mjs` draws with the app's own Playwright first (the booking app has one), then the
