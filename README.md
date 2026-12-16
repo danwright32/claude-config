@@ -1376,12 +1376,19 @@ be read the command is read as it always was. Its rows:
   (#5149). Every term of the row above is asked of the file's text, and these besides. The call
   is those two commands and nothing else, after any number of `cd` commands: `cat > FILE` from a
   heredoc whose end marker is quoted (`cat` by its bare name or `/bin/cat`, with no option), then `python3 FILE` as the next and last command. FILE is one plain word ending in
-  `.py`, written the same both times, and python3 is given nothing else. The places the file
+  `.py`, written the same both times, and python3 is given nothing else. Every word of the two
+  commands is written out, as below, so the file is never one whose folder is spelled in pieces
+  (`'pay'load`), which the gate does not find by the word payload. The places the file
   makes in one expression are judged as an inline script's are (#5169, below), so a place the
   file joins from words is refused as it was. A file that holds `chdir` or `chroot` keeps its
   strings read: it opens its names in the folder it moves to or makes its root.
 - A heredoc body `cat` copies by its full path, or into a file the command afterwards only
-  reads (#5149). `/bin/cat` is cat, where a Mac keeps it, and no other path is. Every command
+  reads (#5149). `/bin/cat` is cat, where a Mac keeps it, and no other path is. Every word of
+  the copy is written out: plain characters, bare or inside one pair of quotes, with a tilde
+  only bare and in front as the home folder. No reading judges a file with a value put in, and
+  a file is found by the word payload in it, so a file under a value (`"$N/a.sh"`, `~N/a.sh`), one
+  whose folder is spelled in pieces (`pay""load`) and one the shell works out (`=name`) keep
+  the body read. Every command
   written after the copy is `tail`, `head`, `cut`, `grep`, `cat` or `wc` under its bare name, or
   `bash -n FILE` and nothing more, with no redirection and no substitution, and every member of
   its pipeline is such a command. Where it names the file, the file is spelled as the copy
@@ -1413,7 +1420,7 @@ be read the command is read as it always was. Its rows:
   sed and a pipeline of the readers above (`grep`, `head`, `cat`), whose words may hold a bar in
   quotes: a write the gate does not read when it stands alone (`sort -o`, a sed `w` command)
   was refused beside the expression, and is not let through because of this row. Every file word
-  is judged as before, and the expression is still judged as the name of a file in every folder
+  is judged as before and is written out, as is the folder of a `cd`, and the expression is still judged as the name of a file in every folder
   the command may run in: a sed that takes no word after `-i` reads `''` as its script and the
   expression as a file to edit. What the row stops reading is only what the shell never fills
   in, a dollar sign or a pattern inside single quotes.

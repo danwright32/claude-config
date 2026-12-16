@@ -302,6 +302,14 @@ refused "twin: the two run inside a payload folder"
 runbash "cat > $FIX/dev/payload/hooks/t3.py <<'PY'"$'\n'"$B10"$'\n'"PY"$'\n'"python3 $FIX/dev/payload/hooks/t3.py"
 refused "twin: the file itself written into the checkout's payload"
 says "twin: by the file cat writes" "$FIX/dev/payload/hooks/t3.py"
+# The gate finds that file by the word payload, so a name spelled in pieces is found only while
+# the strings beside it are read. The name is plain characters, bare or in one pair of quotes.
+for name in "$FIX/dev/'pay'load/hooks/t3.py" "$FIX/dev/pay\\load/hooks/t3.py" "$FIX/dev/pay\"\"load/hooks/t3.py" "=t3.py"; do
+  runbash "cat > $name <<'PY'"$'\n'"$B10"$'\n'"PY"$'\n'"python3 $name"
+  refused "twin: the file itself written under a name the shell works out: ${name//$FIX/<fixture>}"
+done
+runbash "cd ~OLDPWD"$'\n'"cat > t3.py <<'PY'"$'\n'"$B10"$'\n'"PY"$'\n'"python3 t3.py"
+refused "twin: a cd to a folder the shell works out, then the two on a bare name"
 
 echo "2. a body cat copies by its full path, or into a file that is afterwards only read"
 
@@ -321,6 +329,8 @@ EOF
 C
 runbash "$CMD"
 allowed "a body /bin/cat writes into a new file outside every checkout"
+# b07 and b07b copy into a file under a value. No reading judges that file with the value put
+# in, so each is refused as on main, and passes with the file written out.
 cmd <<C
 N="@DEV@/tests"; /bin/cat >> "\$N/a.sh" <<'EOF'
 $NOTE
@@ -328,7 +338,7 @@ EOF
 tail -3 "\$N/a.sh" | cut -c1-80
 C
 runbash "$CMD"
-allowed "b07: /bin/cat into a file under a value, then tail and cut read it"
+refused "b07: /bin/cat into a file under a value, then tail and cut read it"
 cmd <<C
 N="@DEV@/tests"; cat >> "\$N/a.sh" <<'EOF'
 $NOTE
@@ -336,23 +346,39 @@ EOF
 tail -3 "\$N/a.sh" | cut -c1-80
 C
 runbash "$CMD"
-allowed "b07b: the same with cat by its bare name"
-cmd <<'C'
-S=@ELSE@; cat >> $S/m2.sh <<'EOF'
-cp "$ROOT/payload/hooks/t.sh" "$SUITE"
+refused "b07b: the same with cat by its bare name"
+cmd <<C
+/bin/cat >> "@DEV@/tests/a.sh" <<'EOF'
+$NOTE
 EOF
-bash -n $S/m2.sh && grep -c "" $S/m2.sh
+tail -3 "@DEV@/tests/a.sh" | cut -c1-80
 C
 runbash "$CMD"
-allowed "b09 with no program before the copy: cat adds to a file under a value, then bash -n and grep read it"
-cmd <<'C'
-S=@ELSE@; cat >> $S/m2.sh <<'EOF'
-cp "$ROOT/payload/hooks/t.sh" "$SUITE"
+allowed "b07 with the file written out: /bin/cat into it, then tail and cut read it"
+cmd <<C
+cat >> "@DEV@/tests/a.sh" <<'EOF'
+$NOTE
 EOF
-bash -n $S/m2.sh && grep -c "" $S/m2.sh; grep -n 'case "$MT__SHARE_DIR" in' @DEV@/tests/a.sh
+tail -3 "@DEV@/tests/a.sh" | cut -c1-80
 C
 runbash "$CMD"
-allowed "the same, then grep reads another file for a pattern that holds a dollar sign in single quotes"
+allowed "b07b with the file written out: the same with cat by its bare name"
+cmd <<'C'
+S=@ELSE@; cat >> @ELSE@/m2.sh <<'EOF'
+cp "$ROOT/payload/hooks/t.sh" "$SUITE"
+EOF
+bash -n @ELSE@/m2.sh && grep -c "" @ELSE@/m2.sh
+C
+runbash "$CMD"
+allowed "b09 with no program before the copy and the file written out: cat adds to it, then bash -n and grep read it"
+cmd <<'C'
+S=@ELSE@; cat >> @ELSE@/m2.sh <<'EOF'
+cp "$ROOT/payload/hooks/t.sh" "$SUITE"
+EOF
+bash -n @ELSE@/m2.sh && grep -c "" @ELSE@/m2.sh; grep -n 'case "$MT__SHARE_DIR" in' $S/a.txt
+C
+runbash "$CMD"
+allowed "the same, then grep reads another file under the value for a pattern that holds a dollar sign in single quotes"
 cmd <<'C'
 cat >> @ELSE@/m2.sh <<'EOF'
 cp "$ROOT/payload/hooks/t.sh" "$SUITE"
@@ -549,6 +575,67 @@ tail @ELSE@/n.sh
 C
 runbash "$CMD"
 allowed "a one letter name given a value with no dollar sign, a copy, then a read"
+# Nothing judges the file a copy goes into with a value put in, so a name set to the payload
+# folder, or to a piece of its name, would carry the copy into payload. The file a copy goes
+# into holds no dollar sign and no backquote.
+under_value(){ # under_value <lines before the copy> <cat> <its redirection> <the file> [the line after]
+  cmd <<C
+$1
+$2 $3 $4 <<'EOF'
+$RUNS
+EOF
+${5:-}
+C
+  runbash "$CMD"
+}
+under_value 'N=@DEV@/payload' cat '>>' '"$N/hooks/x.sh"' 'tail -3 "$N/hooks/x.sh" | cut -c1-80'
+refused "twin: a one letter name set to the payload folder, cat adds to a file under it, then tail and cut read it"
+under_value 'N=@DEV@/payload' /bin/cat '>>' '"$N/hooks/x.sh"' 'tail -3 "$N/hooks/x.sh" | cut -c1-80'
+refused "twin: the same with /bin/cat"
+under_value 'N=@DEV@/pay' cat '>' '${N}load/hooks/x.sh' 'tail ${N}load/hooks/x.sh'
+refused "twin: a name set to the first half of the payload folder, the other half written after it"
+under_value 'N=@DEV@/pay' cat '>' '"${N}load/hooks/x.sh"' 'tail "${N}load/hooks/x.sh"'
+refused "twin: the same in double quotes"
+under_value 'N=@DEV@/pay' /bin/cat '>' '${N}load/hooks/x.sh' 'tail ${N}load/hooks/x.sh'
+refused "twin: the same with /bin/cat"
+under_value 'N=@DEV@/pay' cat '>' '${N}load/hooks/x.sh' 'bash -n ${N}load/hooks/x.sh'
+refused "twin: the same, then bash -n"
+under_value 'N=pay' cat '>' '@DEV@/${N}load/hooks/x.sh' 'tail @DEV@/${N}load/hooks/x.sh'
+refused "twin: a name set to the first half of the word payload alone"
+under_value 'N=load' cat '>' '@DEV@/pay$N/hooks/x.sh' 'tail @DEV@/pay$N/hooks/x.sh'
+refused "twin: a name set to the second half of the word payload"
+under_value 'N=@DEV@/pay
+M=load' cat '>' '$N$M/hooks/x.sh' 'tail $N$M/hooks/x.sh'
+refused "twin: the payload folder in two names, one after the other"
+under_value 'N=@DEV@/payload/hooks/x.sh' cat '>' '$N' 'tail $N'
+refused "twin: a name set to a payload file, cat writes the name, then tail reads it"
+under_value 'N=@DEV@/payload/hooks/x.sh' /bin/cat '>' '$N'
+refused "twin: a name set to a payload file, /bin/cat writes the name, nothing after"
+under_value 'N=@ELSE@' cat '>>' '$N/n.sh' 'tail -3 $N/n.sh'
+refused "twin: a name set to a folder outside every checkout, cat adds to a file under it, then tail"
+under_value 'x=1' cat '>' '@ELSE@/`echo n`.sh' 'tail @ELSE@/n.sh'
+refused "twin: a backquote in the file a copy goes into"
+# The gate finds a payload path by its word. The folder spelled in pieces, or by a word the
+# shell works out with no dollar sign in it, is refused on main only for the body beside it.
+# So every word of the copy is a place written out: plain characters, bare or inside one
+# pair of quotes, with a tilde only bare and in front, as the home folder.
+for file in "@DEV@/'pay'load/hooks/x.sh" '@DEV@/pay\load/hooks/x.sh' '@DEV@/pay""load/hooks/x.sh' '"@DEV@/pay"load/hooks/x.sh' \
+            '=x.sh' '~OLDPWD/hooks/x.sh' '@DEV@/^tests/hooks/x.sh'; do
+  under_value 'x=1' /bin/cat '>' "$file"
+  refused "twin: /bin/cat into a file the shell works out, nothing after: ${file//@DEV@/<checkout>}"
+done
+under_value 'N=@DEV@/payload' cat '>' '~N/hooks/x.sh' 'tail ~N/hooks/x.sh'
+refused "twin: a one letter name set to the payload folder and named after a tilde, which zsh reads as its value"
+under_value 'N=@DEV@/payload/hooks/x.sh' /bin/cat '>' '~N'
+refused "twin: the same with a payload file and /bin/cat, nothing after"
+under_value 'x=1' cat '>' '@ELSE@/n.sh 2> @DEV@/pay""load/hooks/x.sh' 'tail @ELSE@/n.sh'
+refused "twin: the errors of the copy sent to a payload file spelled in pieces"
+under_value 'x=1' tee '' '@ELSE@/n.sh @DEV@/pay""load/hooks/x.sh' 'tail @ELSE@/n.sh'
+refused "twin: tee into a second file, a payload file spelled in pieces"
+under_value 'x=1' cat '>>' '"@ELSE@/n.sh"' 'tail -3 "@ELSE@/n.sh"'
+allowed "a file written out inside one pair of double quotes, then read under the same spelling"
+under_value 'x=1' cat '>>' '~/.n5149.md' 'tail -3 ~/.n5149.md'
+allowed "a file under the home folder by a bare tilde, then read"
 cmd <<C
 cat >> @ELSE@/n.sh <<'EOF'
 $RUNS
@@ -868,6 +955,26 @@ C
 runbash "$CMD"
 refused "twin: an expression that is also the name of a file under the checkout's payload"
 says "twin: by the file that name is" "$FIX/dev/payload/hooks/x.sh#"
+# A file of the sed is judged by the word payload in it, so the folder spelled in pieces is
+# found only while the expression beside it is read. Every file, and the folder of a cd, is
+# plain characters, bare or inside one pair of quotes.
+for file in "@DEV@/'pay'load/hooks/x.sh" '@DEV@/pay""load/hooks/x.sh' '"@DEV@/pay"load/hooks/x.sh' '=x.sh' '@DEV@/^tests/hooks/x.sh'; do
+  cmd <<C
+sed -i '' 's#^src="\$W/payload/hooks/t.sh"#src="x"#' $file
+C
+  runbash "$CMD"
+  refused "twin: a file of the sed the shell works out: ${file//@DEV@/<checkout>}"
+done
+cmd <<'C'
+cd @DEV@/'pay'load/hooks && sed -i '' 's#^src="$W/payload/hooks/t.sh"#src="x"#' x.sh
+C
+runbash "$CMD"
+refused "twin: a cd into the payload folder spelled in pieces, then the sed on a bare name"
+cmd <<'C'
+sed -i '' 's#^src="$W/payload/hooks/t.sh"#src="x"#' "@DEV@/tests/a.sh"
+C
+runbash "$CMD"
+allowed "a file of the sed written out inside one pair of double quotes"
 cmd <<'C'
 cd "$D" && sed -i '' 's#a#x/payload/b#' tests/a.sh
 C

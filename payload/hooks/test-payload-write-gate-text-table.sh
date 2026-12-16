@@ -271,10 +271,15 @@ runbash "cat > $FIX/dev/tests/a.sh <<'EOF'"$'\n''mkdir -p "$FIX/dev/payload/hook
 refused "a22: a script written by cat and then run in the same call"
 runbash "cd $FIX/dev && node -e 'require(\"fs\").writeFileSync(\"tests/a.sh\", \"mk \\\"\$RA/payload/x\\\"\\n\")'"
 refused "b05: a node script is read as it was, the new row is for Python alone"
-# A body cat copies by its full path or into a file then only read (b06, b07, b09b), a Python
-# file cat writes and python3 runs (b10) and a sed -i expression (a30) are text by rows of their
-# own: test-payload-write-gate-text-forms.sh holds each beside its twins.
+# A body cat copies by its full path or into a file then only read (b06, b09b), a Python file
+# cat writes and python3 runs (b10) and a sed -i expression (a30) are text by rows of their
+# own: test-payload-write-gate-text-forms.sh holds each beside its twins. b07 and b07b copy
+# into a file under a value, which no reading judges with the value put in.
 TEXTLINE='| `bash <head>/payload/hooks/lib/push-scope.sh` (3,166 lines) |'
+runbash "N=\"$FIX/dev/tests\"; /bin/cat >> \"\$N/a.sh\" <<'EOF'"$'\n'"$TEXTLINE"$'\n'"EOF"$'\n''tail -3 "$N/a.sh" | cut -c1-80'
+refused "b07: the same, the file then read by tail"
+runbash "N=\"$FIX/dev/tests\"; cat >> \"\$N/a.sh\" <<'EOF'"$'\n'"$TEXTLINE"$'\n'"EOF"$'\n''tail -3 "$N/a.sh" | cut -c1-80'
+refused "b07b: a body copied by cat, the file then read by tail"
 runbash "cat >> $FIX/dev/tests/a.sh <<'EOF'"$'\n''   push-scope.sh > <scratch>/3772-round-8/x5/payload/hooks/lib/push-scope.sh` (a control)'$'\n'"EOF"$'\n'"bash $FIX/dev/tests/a.sh note . \"words\" \"who\""
 refused "b08: a body copied by cat, the file then run by bash"
 runbash "S=$FIX/elsewhere; sed -n '1,29p' \$S/m.sh | sed 's#a#b#' > \$S/m2.sh; cat >> \$S/m2.sh <<'EOF'"$'\n''cp "$ROOT/payload/hooks/t.sh" "$SUITE"'$'\n'"EOF"$'\n''bash -n $S/m2.sh && grep -c "" $S/m2.sh'

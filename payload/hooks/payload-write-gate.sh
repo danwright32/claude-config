@@ -1781,6 +1781,8 @@ def script_strings_as_text(cmd):
 #         written out. cat is named bare or by its full path and given no option, FILE is one
 #         plain word ending in .py written the same both times, and python3 is given that word
 #         and nothing else. One > writes the file, so it holds the body and nothing more.
+#         Every word of the two commands is written out (written_out): the file itself is
+#         found by the word payload in its name, which a name spelled in pieces hides.
 #      b. The places the file makes in one expression are judged as an inline script has them
 #         judged (FILE_SCRIPTS, read where the inline scripts are): the strings blanked here
 #         were, by accident, all that refused a file writing to a place joined from words.
@@ -1792,6 +1794,11 @@ def script_strings_as_text(cmd):
 #    (copied_and_read_as_text, parsed_only_as_nothing). The copied row takes a body for text
 #    where cat or tee is named bare and the file is named nowhere else in the command. Here:
 #      a. cat may be named /bin/cat, where a Mac keeps it. No other path is cat for certain.
+#         Every word of the copy is written out (written_out): plain characters, bare or
+#         inside one pair of quotes, a tilde only as the home folder in front. No reading
+#         judges the file with a value put in, and the file is found by the word payload in
+#         it, so a file under a value, or one whose folder is spelled in pieces or worked out
+#         by the shell, would carry the copy into payload unread.
 #      b. Every command written after the copy only reads: tail, head, cut, grep, cat or wc by
 #         its bare name, or bash -n FILE and nothing more, with no redirection and no
 #         substitution, and every member of its pipeline such a command. Where it names the
@@ -1831,7 +1838,9 @@ def script_strings_as_text(cmd):
 #         was refused beside the expression, and is not let through because of this row. A
 #         word of such a reader may hold a bar, which inside a word is in quotes: no file was
 #         copied here that a reader could hand on.
-#    Every file word is judged as it was. And the expression is STILL JUDGED AS A FILE, by where
+#    Every file word is judged as it was, and each is written out (written_out), as is the
+#    folder of a cd: a file is found by the word payload in it, which a folder spelled in
+#    pieces hides. And the expression is STILL JUDGED AS A FILE, by where
 #    a file of exactly that name would be (SED_WORDS, add_literal): a sed that takes no word
 #    after -i reads the empty word as its script and the expression as a file to edit, so an
 #    expression that is also the name of a payload file is refused as that file always was.
@@ -1877,6 +1886,55 @@ def defines_nothing(cmd, parts):
             return False
     return True
 
+# A place written out: plain characters and nothing the shell works out. No dollar sign, no
+# backquote, no tilde, no pattern, and no equals sign, which zsh reads in front of a word as
+# the path of a program.
+WRITTEN_OUT = re.compile(r"[A-Za-z0-9_./@%+,:-]+\Z")
+
+def raw_words(text):
+    """(word, the < and > written just before it) for each word of one command as it is spelled,
+    split at blanks and at < and >, or None where a quote is not closed or a backslash stands
+    outside single quotes."""
+    out, i, n, op = [], 0, len(text), ""
+    while i < n:
+        if text[i] in " \t\n":
+            i += 1
+        elif text[i] in "<>":
+            j = i
+            while j < n and text[j] in "<>":
+                j += 1
+            op, i = text[i:j], j
+        else:
+            j = i
+            while j < n and text[j] not in " \t\n<>":
+                if text[j] == "\\":
+                    return None
+                if text[j] in "\x27\"":
+                    e = text.find(text[j], j + 1)
+                    if e < 0 or (text[j] == "\"" and "\\" in text[j:e]):
+                        return None
+                    j = e
+                j += 1
+            out.append((text[i:j], op))
+            op, i = "", j
+    return out
+
+def written_out(word, home=False):
+    """Whether word, one word as a command spells it, is a place written out: plain characters,
+    bare or inside one pair of quotes from end to end. The gate finds a payload path by the
+    word payload, so a folder spelled in pieces, or one the shell works out, is a place it does
+    not find. With home, a bare word may start with the tilde and slash of the home folder."""
+    if len(word) >= 2 and word[0] in "\x27\"" and word[-1] == word[0]:
+        word = word[1:-1]
+    elif home and word.startswith("~/"):
+        word = word[2:]
+    return WRITTEN_OUT.match(word) is not None
+
+def all_written_out(text, home=False):
+    """Whether every word of one command, but the end marker of a heredoc, is written out."""
+    words = raw_words(text)
+    return bool(words) and all(op == "<<" or written_out(w, home) for w, op in words)
+
 def sets_nothing_up(cmd, p, moves):
     """Whether the command p is, with moves, a cd to one folder written out or, without, one
     value written out given to a name of one letter, and is joined to what follows by && or ;
@@ -1891,7 +1949,8 @@ def sets_nothing_up(cmd, p, moves):
         return False
     first = text[words[0][0]:words[0][1]]
     if moves:
-        return len(words) == 2 and first == "cd" and bool(words[1][2]) and not words[1][2].startswith("-")
+        return len(words) == 2 and first == "cd" and not words[1][2].startswith("-") \
+            and written_out(text[words[1][0]:words[1][1]])
     return len(words) == 1 and re.match(r"[A-Za-z]=", first) is not None and "$" not in text and "`" not in text
 
 def file_script_strings_as_text(cmd):
@@ -1926,6 +1985,10 @@ def file_script_strings_as_text(cmd):
         if not (isinstance(wrote[1], _sw.Redirection) and isinstance(wrote[3], _sw.Redirection)):
             return cmd
         if not SCRIPT_FILE_NAME.match(name) or ran[1] != name or not PYTHON_NAME.match(ran[0]):
+            return cmd
+        # The file itself is judged by the word payload in its name, in the folder the cd
+        # commands leave the shell in, so every word of the call is written out.
+        if not all(all_written_out(cmd[p["start"]:p["end"]]) for p in parts):
             return cmd
         if writer["how"] != "\n" or len(writer["openers"]) != 1 or spans[0][0] != writer["openers"][0][0] \
                 or runner["openers"] or cmd[runner["end"]:].strip() or runner["how"] not in (";", "\n", "end"):
@@ -2054,6 +2117,11 @@ def read_back(cmd):
             files = copy_targets(cmd[parts[at]["start"]:parts[at]["end"]], True)
             names = [os.path.basename(f.rstrip("/")) for f in files]
             if not files or not all(names):
+                continue
+            # No reading judges a file with a value put in, and a value may be the payload
+            # folder or a piece of its name. So every word of the copy is written out: no
+            # dollar sign, no backquote, nothing spelled in pieces.
+            if not all_written_out(cmd[parts[at]["start"]:parts[at]["end"]], True):
                 continue
             spelled = spellings(cmd[parts[at]["start"]:parts[at]["end"]], files)
             # A body the copied row takes on its own terms is left to that row, so that this row
@@ -2229,6 +2297,9 @@ def sed_scripts(text):
         k += 1
     # Then its files and nothing else: an option after them is one some sed still reads.
     if not scripts or k >= len(raw) or any(w[2].startswith("-") or not w[2] for w in words[k:]):
+        return []
+    # A file is judged by the word payload in it, so each is written out, never in pieces.
+    if not all(written_out(r) for r in raw[k:]):
         return []
     found = []
     for start, end, value, single in scripts:
