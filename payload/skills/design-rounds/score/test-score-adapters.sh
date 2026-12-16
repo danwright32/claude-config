@@ -589,8 +589,7 @@ SWIFT
   # One pictures a card with a shadow over the controls AppKit draws, through the shared capture and
   # in a window of the test's own, for the comparison below, and one pictures flat colors whose
   # values the comparison below holds as numbers (claude-config#5278). The rest judge their own
-  # pictures: views that animate in as they appear, a view that changes and then stops, one that
-  # never stops, a frame longer than one picture of a window, and the pure primaries.
+  # pictures, each against the case its name gives.
   cat > "$PKG/Tests/DesignScoreTests/ProofTests.swift" <<'SWIFT'
 import AppKit
 @testable import DesignScore
