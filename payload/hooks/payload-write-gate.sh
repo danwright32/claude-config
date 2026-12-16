@@ -115,10 +115,58 @@ after_call(){
   esac
   return 1
 }
+
+# EACH REFUSAL NAMES THE READING THAT MADE IT, AND THE INSTALLED GATE LOGS IT (claude-config#5148).
+#
+# Without a record, each form of text this gate wrongly took for a write was found only by digging
+# through session transcripts (#2722, #2789, #3152, #4119, #5081). So on the way out of a refusal
+# made before a call, lib/payload-write-refusal-log.py says in one last sentence which reading made
+# it, and writes it to a log that tools/payload-gate-replay.sh reads back through two versions of
+# this gate.
+#
+# THE LOG NEVER DECIDES ANYTHING. It runs after the refusal has been said, in the exit trap, and
+# the gate leaves with the code it was leaving with whatever the writer does: a writer missing,
+# failing, slow (it ends itself within 3 seconds) or facing a log it cannot write loses the record
+# and nothing else. A call let through, and every exit after a call, runs nothing here.
+#
+# WHERE: only the installed gate (~/.claude/hooks) logs by itself, to ~/.claude-payload-write-gate-
+# refusals, outside ~/.claude so the sync never carries it. A copy run from anywhere else (a
+# checkout, a suite, a replay) logs nothing unless PAYLOAD_WRITE_REFUSAL_LOG names a folder, so the
+# suites' hundreds of planted refusals never push real ones out of a log bounded in size (L191).
+# PAYLOAD_WRITE_REFUSAL_LOG=off turns it off. What a record keeps, and how the log is bounded, is
+# said in the writer.
+REFUSAL_READING=""
+refusing_line=""
+GATE_ORIGINS=""
+refusal_named(){
+  local writer="$HOOK_DIR/lib/payload-write-refusal-log.py" log="${PAYLOAD_WRITE_REFUSAL_LOG:-}" said here installed
+  [ -f "$writer" ] || return 0
+  if [ -z "$log" ]; then
+    here="$(cd "$HOOK_DIR" 2>/dev/null && pwd -P)"
+    installed="$(cd "${HOME:-/nonexistent}/.claude/hooks" 2>/dev/null && pwd -P)"
+    [ -n "$here" ] && [ "$here" = "$installed" ] && log="$HOME/.claude-payload-write-gate-refusals"
+  fi
+  [ "$log" = off ] && log=""
+  said="$(PWG_LOG="$log" PWG_READING="${REFUSAL_READING:-}" PWG_LINE="${refusing_line:-}" PWG_TOOL="${tool:-}" \
+    PWG_GATE="$HOOK_DIR/payload-write-gate.sh" PWG_REDACT="$HOOK_DIR/lib/ai-review-common.sh" \
+    python3 -B -I "$writer" 3<<<"${GATE_ORIGINS:-}" <<<"${payload:-}" 2>/dev/null)"
+  [ -n "$said" ] && printf '\n%s\n' "$said" >&2
+  return 0
+}
+gate_exit(){
+  local rc=$?
+  if [ "$rc" -eq 2 ] && ! after_call; then
+    refusal_named
+  fi
+  exit "$rc"
+}
+trap gate_exit EXIT
+
 unloaded(){   # $1 = the library file that could not be loaded
   case "$payload" in *SKIP_PAYLOAD_WRITE_CHECK=1*) exit 0 ;; esac
   after_call && exit 0
   case "$payload" in *payload/*) ;; *) exit 0 ;; esac
+  REFUSAL_READING=library
   cat >&2 <<MSG
 claude-sync: REFUSED a write that may be under a development checkout's payload/.
 
@@ -241,6 +289,7 @@ refuse_unread(){
   # branch never took.
   after_call && exit 0
   case "$payload" in *payload/*) ;; *) exit 0 ;; esac
+  REFUSAL_READING="${REFUSAL_READING:-unread call}"
   unreadable_root="$(sc_clone_root_of "$PWD" 2>/dev/null || true)"
   sc_watcher_possible || exit 0
   if [ -n "$unreadable_root" ]; then
@@ -570,7 +619,21 @@ def command_settings(words):
     return list(words[:cut])
 
 cwd = os.environ.get("GATE_CWD") or os.getcwd()
-targets = []
+
+# WHICH READING NAMED EACH DESTINATION (claude-config#5148). The list holds what it always held, in
+# the same order; beside it, each destination is noted with the reading that named it first, which
+# the refusal names and its log keeps. READING_NOW is set where each reading starts. Nothing is
+# judged from the note.
+READING_NOW = ["commands"]
+FILES_OPENED = []
+class Destinations(list):
+    def __init__(self):
+        super().__init__()
+        self.by = {}
+    def append(self, t):
+        self.by.setdefault(t, READING_NOW[0])
+        super().append(t)
+targets = Destinations()
 
 # A directory only the shell can work out (a cd to a variable, or to an OLDPWD this cannot know) is
 # kept as its words behind this mark, never taken for the directory it was moved from: that let a
@@ -2765,6 +2828,7 @@ try:
     unread = _sw.read_crudely(cmd)
 except Exception:
     unread = True
+READING_NOW[0] = "crude"
 if unread:
     # With no reading of the wrapped commands, a command naming a wrapper has every payload path it
     # holds taken for a write: the reading that sees more writes, never fewer (L42). So does one
@@ -3007,6 +3071,7 @@ def add_literal(word, base):
 # Every reading is asked for first, so each expression any of them blanked is here.
 for _reading in READINGS:
     as_read(_reading)
+READING_NOW[0] = "row: sed expression"
 for _word in sorted(SED_WORDS):
     for _b in ALL_BASES:
         add_literal(_word, _b)
@@ -3222,6 +3287,7 @@ def read_strings(text, bases, cut):
 # How many segments the command itself holds: every one after them is added from a command string
 # or a list of words, here or as the loop below reads on.
 OWN_SEGMENTS = len(segments)
+READING_NOW[0] = "strings"
 try:
     for extra in read_strings(as_read("strings"), ALL_BASES, True):
         segments.append(extra)
@@ -3249,6 +3315,7 @@ except Exception:
 SINGLE_AMP = r"(?<![&>|<])&(?![&>])"
 again = []
 inline_scripts = []
+READING_NOW[0] = "again"
 try:
     for dirs, text in shell_runs(cmd, cwd, as_read("lines"), 0, inline_scripts):
         for d in dirs:
@@ -3326,7 +3393,19 @@ def in_turn():
             continue
         yield at, segments[at]
         at += 1
+def segment_reading(at, seg):
+    """Which reading a segment of the loop below belongs to, for the note beside the destinations."""
+    if isinstance(seg, Fed):
+        return "fed"
+    if isinstance(seg, tuple) and seg and seg[0] is PLACE:
+        return "places"
+    if reading_held[0]:
+        return "again"
+    if at < len(crude):
+        return "lines"
+    return "commands" if at < OWN_SEGMENTS else "strings"
 for at, seg in in_turn():
+    READING_NOW[0] = segment_reading(at, seg)
     if isinstance(seg, Whole):
         whole_back.extend([(CD_TO, move(seg.folder, base) if seg.folder else base), Fed(seg)])
         continue
@@ -3438,6 +3517,7 @@ for at, seg in in_turn():
 # holding a ; or |): one no segment of the command itself placed is judged where the session is,
 # as it always was, rather than not at all (L42). Asked of placed_own, never placed: a path a
 # command string placed is still judged here.
+READING_NOW[0] = "paths"
 for m in (re.finditer(SCRIPT_PATH, as_read("paths")) if WRITE_SCRIPT else ()):
     if m.group(1) not in placed_own:
         add(m.group(1), cwd)
@@ -3588,6 +3668,7 @@ def file_text(p):
     (None, why it could not be read)."""
     try:
         with open(p, "rb") as f:
+            FILES_OPENED.append(p)
             return f.read(FILE_MAX).decode("utf-8", "replace"), ""
     except OSError as e:
         return None, e.strerror or "it could not be opened"
@@ -3883,6 +3964,7 @@ def heredoc_written():
     return out
 
 RUNS_A_FILE = re.compile(r"(?:^|[\s;&|(){}\"\x27`])(?:(?:ba|z|da|k)?sh|source|\.|python[0-9.]*|perl|ruby|node|nodejs|php|deno|bun)(?:\s|$)|[^\s\"\x27=]*/[^\s\"\x27]*")
+READING_NOW[0] = "script files"
 try:
     own = every = []
     read_by_reader = []
@@ -3892,6 +3974,7 @@ try:
         every = own
         if any(w and _sw.script_file(why) for _, _, w, why, _ in own):
             every = _sw.every_command(cmd, cwd_abs, read_by_reader)
+            FILES_OPENED.extend(p for p, _ in read_by_reader)
     left = {}
     for d, text, _, _, depth in own:
         left[(d, text, depth)] = left.get((d, text, depth), 0) + 1
@@ -4002,6 +4085,7 @@ except Exception:
 # A write that names no payload path lands in one only where the command runs inside a payload
 # folder, and there the text is refused as one this gate could not read, on the terms a pattern
 # with more files than are read is: only where that folder is in a checkout at risk.
+READING_NOW[0] = "unread text"
 for unread_text in WHOLE_UNREAD:
     for b in ALL_BASES:
         for m in re.finditer(PAYLOAD_WORD, unread_text):
@@ -4026,9 +4110,31 @@ seen = []
 for t in targets:
     if t not in seen:
         seen.append(t)
+# First, one line of where each destination came from (claude-config#5148), for the last sentence
+# of a refusal and its log alone, cut off by the shell before anything is judged. Then the
+# destinations, exactly as they were printed before it.
+def rows_for(reading):
+    out, text = [], AS_TYPED
+    for row in TEXT_KINDS:
+        if reading in row["text_for"]:
+            after = _blanked.get((row["kind"], text), text)
+            if after != text:
+                out.append(row["kind"])
+            text = after
+    return out
+try:
+    import json as _json
+    sys.stdout.write(_json.dumps({"by": targets.by, "files": FILES_OPENED,
+                                  "rows": {r: rows_for(r) for r in READINGS}}) + "\n")
+except Exception:
+    sys.stdout.write("{}\n")
 print("\n".join(seen))
 '
-    targets="$(printf '%s' "$cmd" | GATE_CWD="$cwd" PS_SHELL_WORDS="$PS_SHELL_WORDS" python3 -B -c 'exec(compile(open(3, "rb").read(), "the reading of where a shell command writes", "exec"))' 3<<<"$WRITE_READING_PY" 2>/dev/null)" || refuse_unread "payload-write-gate.sh read this command and then could not work out which files it writes: the reading of where a shell command writes failed partway, and @WATCHER@. A reading that failed is not one that found nothing, so the call is refused rather than allowed (claude-config#1900)."
+    read_out="$(printf '%s' "$cmd" | GATE_CWD="$cwd" PS_SHELL_WORDS="$PS_SHELL_WORDS" python3 -B -c 'exec(compile(open(3, "rb").read(), "the reading of where a shell command writes", "exec"))' 3<<<"$WRITE_READING_PY" 2>/dev/null)" || { REFUSAL_READING="failed reading"; refuse_unread "payload-write-gate.sh read this command and then could not work out which files it writes: the reading of where a shell command writes failed partway, and @WATCHER@. A reading that failed is not one that found nothing, so the call is refused rather than allowed (claude-config#1900)."; }
+    # Its first line is where each destination came from, for the refusal log alone; the
+    # destinations are every line after it.
+    GATE_ORIGINS="${read_out%%$'\n'*}"
+    case "$read_out" in *$'\n'*) targets="${read_out#*$'\n'}" ;; *) targets="" ;; esac
     ;;
   *) exit 0 ;;
 esac
@@ -4077,6 +4183,7 @@ WANTED
 }
 refuse_real_step(){
   sc_hold_covers "$sid" && return 0
+  REFUSAL_READING="real path"
   local what="a write whose destination this gate could not read" about="payload-write-gate.sh could not read where this call's destinations really are: the step that asks the system for the real path of each one failed before it answered, so whether one of them is a file under a development checkout's payload/ by another name is unknown. A reading that failed is not one that found nothing, so the call is refused rather than allowed (claude-config#3537)."
   watcher_seen || refuse_watcher_unread "$what" "$about"
   others_note "the second way below"
@@ -4289,6 +4396,9 @@ refuse_real=""
 refuse_untold=""
 while IFS= read -r t; do
   [ -n "$t" ] || continue
+  # The line as the reading printed it: the loop leaves on the first refusal, so after it this is
+  # the destination that refused, for the refusal log (claude-config#5148).
+  refusing_line="$t"
   case "$t" in
     # A part of the command this gate could not tell the writes of (claude-config#3689): a command
     # string an inline script puts together as it runs, a script file it could not read, a pattern
