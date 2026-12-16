@@ -6167,3 +6167,49 @@ check can fail for the load alone, and says to run it again. The promise this wa
 of merged pull requests with a push after opening that is not a base merge; that is measured with
 `tools/review-before-pr-count.py --pr-figures` over a week after it ships, and was not measured
 here.
+
+## Merges run the verification check, and block mode is asked about when the pass rate moves (#5226)
+
+The verification merge check judged every merge in a work repository in warn mode, and asked Dan
+whether to switch it to block every five pull requests. Measured on 2026-12-15 over that tally:
+385 pull requests judged, 265 of which block mode would have refused, 233 of those for `no-record`,
+a run that never happened. Nothing in the merge steps started one: the RUN step lived only in the
+verification-guides skill, and `merge-when-ready.sh` calls the merge check as a gate, which judges
+a run and never starts one. The weekly pass rate held between 23% and 43% with no trend, so the same
+question came about 77 times with nothing able to change its answer.
+
+- **The merge steps ask first.** `/next-issue` and `/orchestrate` point at one step in the
+  verification-guides skill, "When a session merges a pull request", which runs
+  `merge_check.py need`. It makes the reads the merge check's hook makes, in the same rounds, and
+  asks the merge check's own verdict with nothing tallied, so `merge` means the merge check would
+  accept every touched area's run record, receipt included, and `run` names each area whose
+  faults a run can mend. A first cut judged records by itself and read no receipt, and the review
+  found it answered merge for a record whose receipt was on another Mac: a second copy of the
+  judgment drifts from the first (L370). A file no area owns does not stop the owned areas' run;
+  it is named as owed beside it, since the run itself never buckets, and a stop there left a pull
+  request touching an owned area merging in warn mode with no run. A read GitHub does not answer,
+  a 404 anywhere but the base areas.json or a guide, and a list of files GitHub cut short are
+  errors, never no run needed. What the merge check refuses or allows did not change; the verdict
+  only gained a switch that leaves the tally alone.
+- **The run starts at the merge, not when the pull request opens** (the issue's open question). A
+  record counts at the head it ran at, or an earlier one whose area the pull request's own patch has
+  not changed since, and review fixes go on moving the head until the merge, so a run started at
+  opening is often run twice. A run takes a median of 161 seconds and 425 at the 90th percentile
+  (78 receipts on the work MacBook, read on 2026-12-15), which the merge waits for.
+- **The question is asked when the pass rate moves.** Over the last 50 pull requests judged (fewer
+  gives no rate, so a new repository is not asked on a handful of merges), Dan is asked when the
+  rate has moved 10 points or more since he was last asked, or has held at 90% or more at every
+  judgment across the last 7 days; that one recommends Switch to block, and comes at most once a
+  week while it holds, and only when a pull request has been judged since the last ask: a
+  repository switched to block adds nothing to its warn tally, and without that it was asked to
+  switch again every week for ever. 50, 10 and 90% over 7 days were chosen, not measured. Never asked, the rate
+  is compared with the rate when the window first filled. The mark of the last ask holds the rate
+  and time; the older mark, a count alone, is read as the rate the tally showed at the mark's own
+  modification time. On a copy of the real tally on 2026-12-15 the rate was 32% and the last ask
+  read back as 32%, so nothing is asked until it moves; `tally due` took 0.07 to 0.08 seconds, five
+  readings at load average 62, the same as importing the module alone, so the rule adds nothing
+  measurable to the notice that runs after every Bash call.
+
+Not covered: merges made by teammates, from the personal MacBook or on GitHub's website, and a
+session that merges without following its skill, which nothing here refuses in warn mode. In block
+mode the merge check refuses such a merge.
