@@ -71,7 +71,7 @@ its limits or character classes is written here.
   - A picker the check refuses is not taken, and the question about the write says what in it he
     could not have read and to ask it again in plain words.
   - When the check cannot run (no node on PATH, a node too old for --experimental-strip-types, no
-    answer in PICKER_CHECK_SECONDS or in what is left of the hook's shared deadline, no time left
+    answer in picker_check_seconds() or in what is left of the hook's shared deadline, no time left
     of it at all, an answer that cannot be read), no picker is taken and the
     question says so. The write is then asked about, as one with no Apply is: never let through on
     a picker nobody judged, and never refused, since Dan's yes to the hook's own question still
@@ -174,6 +174,7 @@ nor is one that writes a picker into the transcript, which the Apply shares.
 # datetime and hashlib are imported where they are used: a commit check, which every `git commit`
 # pays for, needs neither (2.6 ms of the two on the personal MacBook, 2026-11-15, #3023).
 import json
+import math
 import os
 import re
 import subprocess
@@ -207,6 +208,20 @@ SHA = re.compile(r"[0-9a-f]{64}")
 # file, and how long one run of it may take (HIS ANSWER COUNTS ONLY FOR A PICKER HE COULD READ).
 PICKER_CHECK = "picker-check.mjs"
 PICKER_CHECK_SECONDS = 3
+
+
+def picker_check_seconds():
+    """How long one run of the picker check may take: DB_APPLY_PICKER_CHECK_SECONDS when it holds a
+    positive finite number, else PICKER_CHECK_SECONDS. A suite sets it to its hang ceiling, so a
+    verdict it waits for is never cut off by how fast a loaded machine starts node
+    (claude-config#5043). Whatever it holds, a check that has not answered is never taken: a shorter
+    limit asks sooner, and one past the hook's own limit is stopped by Claude Code, whose onFailure
+    block then refuses the call."""
+    try:
+        limit = float(os.environ.get("DB_APPLY_PICKER_CHECK_SECONDS", ""))
+    except ValueError:
+        return PICKER_CHECK_SECONDS
+    return limit if math.isfinite(limit) and limit > 0 else PICKER_CHECK_SECONDS
 
 
 class PickerCheckFailed(Exception):
@@ -261,7 +276,7 @@ def _picker_faults(asks, deadline=None, sizes=None):
     for a caller that must know whether the text is past the dialog's size (lib/lesson-merge.py,
     claude-config#3583); a measure that cannot be read raises as a verdict that cannot."""
     import shutil
-    limit = PICKER_CHECK_SECONDS
+    limit = picker_check_seconds()
     if deadline is not None:
         limit = min(limit, deadline - time.monotonic())
         if limit <= 0:

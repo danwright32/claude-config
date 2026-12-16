@@ -29,6 +29,13 @@ HOOK="$DIR/db-write-ask.sh"
 READ_HOOK="$DIR/read-only-query-allow.sh"
 . "$DIR/lib/settings-file.sh" 2>/dev/null || { echo "FAIL: lib/settings-file.sh is missing beside this suite"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 SETTINGS="$(hook_settings_file "$DIR/..")" || SETTINGS=""
+# The check of a picker Dan answered may take PICKER_CHECK_SECONDS in the hook, and one that has
+# not answered by then is a call asked about. Every case here that lets a call through waits for
+# that check's verdict, so the hook is given the one ceiling only a hang reaches, never a judgement
+# of how fast a loaded machine starts node (claude-config#5043). The cases that hold the limit
+# itself unset it.
+. "$DIR/lib/hang-wait.sh" || { echo "FAIL: lib/hang-wait.sh is missing beside this suite"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
+export DB_APPLY_PICKER_CHECK_SECONDS="$HANG_S"
 
 pass=0
 fail=0
@@ -939,10 +946,11 @@ printf '{"type": "user", "sessionId": "s1", "message": {"role": "user", "content
 GOOD_T="$APPLY/apply.jsonl"
 transcript "$GOOD_T" s1 "$MIG" "$(sha_of "$MIG")" exampleprojectref000 Apply
 both() {  # both <label> <want read hook> <want this hook> <payload>
-  local a b
+  local a b out
   a="$(decision "$(run "$READ_HOOK" "$EMPTY_HOME" "$4")")"
-  b="$(decision "$(run "$HOOK" "$EMPTY_HOME" "$4")")"
-  [ "$a|$b" = "$2 rc=0|$3 rc=0" ] && check "$1" ok || check "$1" "wanted read hook $2, this hook $3; got read hook $a, this hook $b"
+  out="$(run "$HOOK" "$EMPTY_HOME" "$4")"
+  b="$(decision "$out")"
+  [ "$a|$b" = "$2 rc=0|$3 rc=0" ] && check "$1" ok || check "$1" "wanted read hook $2, this hook $3; got read hook $a, this hook $b, saying: $(field "$out" reason | cut -c1-400)"
 }
 PUSH='supabase db push --linked --yes'
 
@@ -1001,6 +1009,52 @@ else
   [ "$(decision "$out")" = "ask rc=0" ] && check "with no node, a push after a readable Apply is asked about, not refused" ok || check "with no node, a push after a readable Apply is asked about, not refused" "got: $(decision "$out")"
   case "$(field "$out" reason)" in *"could not be checked"*"node is not on PATH"*) check "and the question says the check could not run for want of node" ok ;; *) check "and the question says the check could not run for want of node" "reason: $(field "$out" reason | cut -c1-500)" ;; esac
 fi
+# #5043: the picker check's limit. A node that answers only after 4 seconds, past the hook's own 3,
+# is waited for when DB_APPLY_PICKER_CHECK_SECONDS allows it, as this suite sets it to; a hook run
+# without that setting stops the check at 3 seconds and asks, naming the limit. A node that never
+# answers stands in for the slow one there, so the case costs the limit and no more.
+REAL_NODE="$(command -v node)"
+if [ -z "$REAL_NODE" ]; then
+  echo "NOT MEASURED: no node on PATH, so the picker check's limit cannot be held here"
+else
+  SLOWNODE="$APPLY/slow-node"; HANGNODE="$APPLY/hang-node"; mkdir -p "$SLOWNODE" "$HANGNODE"
+  printf '#!/bin/sh\nsleep 4\nexec %s "$@"\n' "$(printf '%q' "$REAL_NODE")" > "$SLOWNODE/node"
+  printf '#!/bin/sh\nexec sleep 60\n' > "$HANGNODE/node"
+  chmod +x "$SLOWNODE/node" "$HANGNODE/node"
+  out="$(PATH="$SLOWNODE:$PATH" run "$HOOK" "$EMPTY_HOME" "$(apply_payload "$PUSH" "$PROJ" s1 "$GOOD_T")")"
+  [ "$(decision "$out")" = "allow rc=0" ] && check "#5043 a picker check slower than the hook's 3 seconds is waited for when DB_APPLY_PICKER_CHECK_SECONDS allows it" ok \
+    || check "#5043 a picker check slower than the hook's 3 seconds is waited for when DB_APPLY_PICKER_CHECK_SECONDS allows it" "got: $(decision "$out"), saying: $(field "$out" reason | cut -c1-400)"
+  out="$(unset DB_APPLY_PICKER_CHECK_SECONDS; PATH="$HANGNODE:$PATH" run "$HOOK" "$EMPTY_HOME" "$(apply_payload "$PUSH" "$PROJ" s1 "$GOOD_T")")"
+  case "$(decision "$out")|$(field "$out" reason)" in
+    "ask rc=0|"*"could not be checked"*"did not answer in 3.0 seconds"*) check "#5043 without the setting, a picker check that does not answer is stopped at 3 seconds and the push asked about" ok ;;
+    *) check "#5043 without the setting, a picker check that does not answer is stopped at 3 seconds and the push asked about" "got: $(decision "$out"), saying: $(field "$out" reason | cut -c1-400)" ;;
+  esac
+fi
+# What the hook makes of each value of the setting: a positive number is the limit, and anything
+# else, an empty value, a word, zero, a negative, a value that is not finite, is the hook's own 3.
+limits="$(python3 -I -B - "$DIR/lib/db-apply-approval.py" <<'PY'
+import importlib.util, os, sys
+spec = importlib.util.spec_from_file_location("db_apply_approval_limit", sys.argv[1])
+ap = importlib.util.module_from_spec(spec)
+try:
+    spec.loader.exec_module(ap)
+except Exception as e:
+    print("lib/db-apply-approval.py did not load: " + type(e).__name__); sys.exit()
+out = []
+for v in (None, "", "abc", "0", "-2", "nan", "inf", "-inf", "1e999", "7.5", " 9 "):
+    os.environ.pop("DB_APPLY_PICKER_CHECK_SECONDS", None)
+    if v is not None:
+        os.environ["DB_APPLY_PICKER_CHECK_SECONDS"] = v
+    try:
+        out.append("[%s]=%g" % (v, ap.picker_check_seconds()))
+    except Exception as e:
+        out.append("[%s]=raised %s" % (v, type(e).__name__))
+print(" ".join(out))
+PY
+)"
+check_limits_want="[None]=3 []=3 [abc]=3 [0]=3 [-2]=3 [nan]=3 [inf]=3 [-inf]=3 [1e999]=3 [7.5]=7.5 [ 9 ]=9"
+[ "$limits" = "$check_limits_want" ] && check "#5043 only a positive finite DB_APPLY_PICKER_CHECK_SECONDS changes the picker check's limit" ok \
+  || check "#5043 only a positive finite DB_APPLY_PICKER_CHECK_SECONDS changes the picker check's limit" "got: ${limits:0:500}"
 both "a push with --include-seed is asked about" none ask "$(apply_payload "supabase db push --linked --yes --include-seed" "$PROJ" s1 "$GOOD_T")"
 both "a push with --db-url is asked about" none ask "$(apply_payload 'supabase db push --yes --db-url postgresql://x' "$PROJ" s1 "$GOOD_T")"
 both "a push chained to another command is asked about" none ask "$(apply_payload "$PUSH && rm -f note.txt" "$PROJ" s1 "$GOOD_T")"
