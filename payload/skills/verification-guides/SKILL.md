@@ -303,8 +303,9 @@ a gateway could not be measured there, so on a Mac that has a route for IPv6 bey
 network the log stands in for nothing. The receipt records it as `egress.kernel`: `state`
 (`measured` or `unmeasured`) and `why`, `stood_in`, `lines`, `others`, `this_machine`, `failed`,
 `unparsed`, `skipped` for each protocol, `test_connections` (`made`, `logged`), the first 20
-`unreported` (process, pid, port, protocol, interface, addresses, those `outside` the allowed
-hosts, and the bytes and packets sent where the connection had closed) and the first 20 `untied`.
+`unreported` (process, pid, port, protocol, `family`, interface, addresses, those `outside` the
+allowed hosts, `name_error` saying why an address could not be read, and the bytes and packets
+sent where the connection had closed) and the first 20 `untied`.
 `egress.jsonl` has a `kernel` event for each line that may have been the run's when it was read.
 Its `whose` is what was known then: `run`, or null for a line not yet tied to the run or ruled
 out, which the test connection beside a drive call is until it has said its pid. The verdict

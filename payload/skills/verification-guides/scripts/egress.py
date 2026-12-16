@@ -204,10 +204,8 @@ UNREPORTED_KEPT = 20  # how many unreported test connections a receipt lists; it
 # input closes, so a supervisor that is killed leaves no beat program behind.
 BEAT_LOOP = 'while read -r n; do { :; } 3<>"/dev/udp/198.51.100.1/$n"; echo "$n $?"; done'
 BEAT_FINISH_S = 2 * BEAT_RUN_MAX_S + 1 + 2 * SETTLE_S + BEAT_STOP_S  # SETTLE_S twice: its own reports, then the ledger's
-# A drive call's test connection: the attach canary's connect, by a program that first says its own
-# pid, which is the pid the kernel's connection log names for it (claude-config#5236).
-ATTACH_PORT = 9
-# The same by a program that says its pid first. bash runs both words itself, so the pid is the
+ATTACH_PORT = 9  # the port of a drive call's test connection, the attach canary's connect
+# The attach canary by a program that says its pid first. bash runs both words itself, so the pid is the
 # one that connects. The kernel's connection log knows a connection by its pid alone, and a
 # program this short has often ended before anything could look it up.
 ATTACH_SAYING_PID = "echo $$; " + ATTACH
@@ -2426,7 +2424,8 @@ class Monitor:
 
     def judge(self):
         """The verdict over the reports that arrived, and never clean when one the monitor asked for
-        did not, or when the reader stopped on an error. The end round being
+        did not, unless the kernel's connection log was read whole for the run and stands in for
+        it, or when the reader stopped on an error. The end round being
         whole does not excuse a reader that stopped after it: the lines it never read are missing
         all the same. A connection that was seen outside the allowed hosts is still not-clean: what
         was seen is never downgraded by what was not."""

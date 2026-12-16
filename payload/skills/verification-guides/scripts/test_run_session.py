@@ -1324,8 +1324,7 @@ class EgressTests(RunFixture):
 
     @MEASURED
     def test_a_connection_whose_sandbox_report_never_arrived_is_found_in_the_kernels_connection_log(self):
-        # Main read this run clean on a Mac that reported everything else: the one report that was
-        # lost was serve's. The kernel logged the connection all the same.
+        # Every report but serve's arrives, so only the kernel's log can show serve's connection.
         self.with_reports_dropped("serve")
         rid, sha, rec = self.run_to_receipt("outside", wait_for="192.0.2.1")
         egress = rec["egress"]
