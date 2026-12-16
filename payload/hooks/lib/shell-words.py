@@ -75,6 +75,10 @@ hook that slow is killed and the command goes unscreened.
   shell-words.py bare       stdin: one command
       the command with the contents of every $( ) and backquote substitution taken out, so a caller
       can ask what it runs itself rather than inside them (claude-config#1062); see bare().
+  shell-words.py plain      stdin: a whole command
+      the command with each word cut by quoting written plain, as the shells run it (`g\\it` and
+      `"g"it` as git), for a hook that asks a command's text for a name before it asks a reading
+      (claude-config#5179); see quoting_off().
   shell-words.py data-set-aside '<path>[ <subcommand>]'...   stdin: a whole command
       the command with each declared call in it replaced by `:`, exit 0, or nothing, exit 1, when
       none stands in it. A declared call is a pipeline of the command itself that is exactly `bash
@@ -4637,6 +4641,143 @@ def _typed_parts(cut, parts, wholes):
     return typed_cut, typed, where, heads
 
 
+# ---- a word cut by quoting, given plain (claude-config#5179) --------------------------------------
+# The shells take a quote and a backslash out of a word before they run it, so `g\it`, `"g"it`,
+# `gi''t` and `pu'sh'` are git and push. The words reading (command_words) has always taken them
+# out, but a record's text is the command as typed, and the hooks ask that text for a word before
+# they ask the reading (`case "$seg" in *push*`): a word cut by quoting was in no such text, and
+# the push it ran was no push to them. So a line is read with each such word written plain.
+#
+# Only a word the shells read the same either way is rewritten: every piece of it is plain text, a
+# quoted string or one escaped character, each made of nothing but what a program's name, a
+# subcommand, a flag or a path is written with, or a backslash and a line break. A word quoted
+# whole is left as typed: its text holds the word already. So is a word that would become
+# something else unquoted: an empty word, a reserved word, a number (a descriptor in front of a
+# redirection), a word that would read as an assignment (`"A"=b` is a command where `A=b` is none,
+# and `SKIP_X="1"` written plain would be the `SKIP_X=1` a gate takes for its override, which it
+# does not take the quoted one for), and the word after a heredoc's operator, whose quoting says
+# how the body is read. A quoted
+# string that holds anything else (a blank, a $, a glob) is passed over whole, so nothing inside
+# it is rewritten, and a comment is left as typed.
+#
+# A word that holds a dollar quote (`$'git'`, `$'g\x69t'`, bash's `$"git"`) is left as typed too,
+# though the shells run it as git. Every reading takes a word that starts with a $ as it takes a
+# program held in a variable, and some gates refuse it as a program known only as it runs;
+# written plain it would get the plain command's answer in their place, and a refusal dropped is
+# a decision of its own.
+_QUOTING_CHARS = r"A-Za-z0-9_./:@%+,-"
+_QUOTING_PIECE = re.compile(r"([" + _QUOTING_CHARS + r"=]+)|'([" + _QUOTING_CHARS + r"]*)'|\"([" + _QUOTING_CHARS
+                            + r"]*)\"|\\([" + _QUOTING_CHARS + r"])|(\\\n)")
+_QUOTING_ENDS = ";|&()<>"
+_QUOTING_NEXT = re.compile(r"['\"\\]|(?:^|(?<=[\s;|&()]))#")
+_QUOTING_ASSIGNS = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\+?=")
+_QUOTING_KEPT = frozenset(("!", "{", "}", "if", "then", "else", "elif", "fi", "do", "done", "while", "until", "for",
+                           "case", "esac", "in", "select", "function", "time", "coproc"))
+
+
+def _quoting_plain(s, i, n):
+    """(the word of s that starts at i with its quoting taken out, where it ends), or None where
+    that word is not one to rewrite."""
+    j, out, kinds = i, [], 0
+    while j < n:
+        m = _QUOTING_PIECE.match(s, j)
+        if m is None:
+            break
+        plain, single, double, escaped, _ = m.groups()
+        if plain is not None:
+            out.append(plain)
+        else:
+            kinds += 1
+            out.append(next((x for x in (single, double, escaped) if x is not None), ""))
+        j = m.end()
+    if not kinds or (j < n and not s[j].isspace() and s[j] not in _QUOTING_ENDS):
+        return None
+    word = "".join(out)
+    whole = kinds == 1 and len(out) == 1 and s[i] in "'\"" and s[j - 1] == s[i]
+    if whole or not word or word in _QUOTING_KEPT or word.isdigit() or _QUOTING_ASSIGNS.match(word):
+        return None
+    return word, j
+
+
+def quoting_off(s):
+    """s with each word cut by quoting written plain, as the shells run it; s itself where it
+    holds no such word.
+
+    A heredoc's body is left as typed: it is what the command is fed, and a reader of that text
+    (a body posted, a file written) is owed the text. A body a shell runs is read as a line of
+    its own, with its own words written plain. The one body read here is one the shell expands
+    and that holds a substitution, whose commands run as the line's own do. Where the line
+    cannot be read for its heredocs, every word of it is written plain: the reading that misses
+    no command.
+    """
+    if "\\" not in s and "'" not in s and '"' not in s:
+        return s
+    made = _quoting_off_all(s)
+    if made == s or "<<" not in s:
+        return made
+    spans, bodies = [], []
+    try:
+        commands(s, spans=spans, heredocs=bodies)
+    except Exception:  # noqa: BLE001
+        return made
+    if len(spans) != len(bodies):
+        return made
+    out, at = [], 0
+    for (_, start, end), body in sorted(zip(spans, bodies), key=lambda pair: pair[0][1]):
+        if not at <= start <= end <= len(s):
+            return made
+        text = s[start:end]
+        out.append(_quoting_off_all(s[at:start]))
+        out.append(_quoting_off_all(text) if not body[0] and ("$(" in text or "`" in text) else text)
+        at = end
+    out.append(_quoting_off_all(s[at:]))
+    return "".join(out)
+
+
+def _quoting_off_all(s):
+    """quoting_off with nothing known of the line's heredocs: every word of s it rewrites."""
+    out, i, n, probe = [], 0, len(s), s + "\n"
+    while i < n:
+        m = _QUOTING_NEXT.search(s, i)
+        if m is None:
+            break
+        p = m.start()
+        if s[p] == "#":
+            j = s.find("\n", p)
+            j = n if j < 0 else j
+            out.append(s[i:j])
+            i = j
+            continue
+        w = p
+        while w > i and not s[w - 1].isspace() and s[w - 1] not in _QUOTING_ENDS:
+            w -= 1
+        out.append(s[i:w])
+        b = w
+        while b > 0 and s[b - 1] in " \t":
+            b -= 1
+        heredoc = s[max(0, b - 2):b] == "<<" or s[max(0, b - 3):b] == "<<-"
+        made = None if heredoc else _quoting_plain(s, w, n)
+        if made is not None:
+            out.append(made[0])
+            i = made[1]
+            continue
+        j = w
+        while j < n and not s[j].isspace() and s[j] not in _QUOTING_ENDS:
+            ch = s[j]
+            if ch == "\\":
+                j += 2
+            elif ch in "'\"`" or (ch == "$" and s[j + 1:j + 2] in ("'", "{")):
+                k = _past(probe, j)
+                j = k if j < k <= n else j + 1
+            else:
+                j += 1
+        j = min(j, n)
+        out.append(s[w:j])
+        i = j
+    out.append(s[i:])
+    return "".join(out)
+
+
 def _records(s, cwd, depth, scripts=None, fields=True, unheld=None, feed=True, braces=True):
     """(records, crude) for a command line: each record (dir, text, wrap, rest, assigns, field, depth), a
     wrapper's commands right after it (claude-config#1478). wrap is "" for a command that is no
@@ -4666,7 +4807,9 @@ def _records(s, cwd, depth, scripts=None, fields=True, unheld=None, feed=True, b
     only for the commands of s itself, never for those of a substitution in it, and braces=False
     for none:
     the reading of the text such a command makes, whose substitutions the line's own reading
-    has expanded already."""
+    has expanded already. A word cut by quoting is read plain (quoting_off), so every record's
+    text holds the word the shells run."""
+    s = quoting_off(s)
     try:
         cut, crude = commands(s, cwd), False
         wholes = _wholes_of(s, cwd)
@@ -5646,6 +5789,7 @@ def main(argv):
         sys.stdout.buffer.write(flat.encode("utf-8", "replace"))
     elif mode == "commands":
         # Exit 3 says only the crude reading was possible; its records are printed all the same.
+        data = quoting_off(data)
         try:
             records, rc = commands(data), 0
         except Unreadable:
@@ -5666,13 +5810,17 @@ def main(argv):
             for op in heredoc_openers(line):
                 if "\n" not in op[1]:
                     sys.stdout.write("%d\t%s\n" % (n, op[1]))
+    elif mode == "plain":
+        # The line with each word cut by quoting written plain (quoting_off), for a hook that asks
+        # a command's text for a name before it asks a reading.
+        sys.stdout.write(quoting_off(data))
     elif mode == "split":
         if data.endswith("\n"):
             data = data[:-1]
         assigns, rest = split(data)
         sys.stdout.write("".join(a + "\n" for a in assigns) + "\x1f\n" + rest)
     else:
-        sys.stderr.write("usage: shell-words.py read|commands|split|words|gitdir|bare|tool|heredoc-markers < text, read-each|bare-each <how many> < texts each ended by 0x1e, flatten|second < payload, or data-set-aside '<path>[ <subcommand>]'... < text\n")
+        sys.stderr.write("usage: shell-words.py read|commands|split|words|gitdir|bare|plain|tool|heredoc-markers < text, read-each|bare-each <how many> < texts each ended by 0x1e, flatten|second < payload, or data-set-aside '<path>[ <subcommand>]'... < text\n")
         return 64
     return 0
 

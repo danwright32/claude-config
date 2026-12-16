@@ -445,13 +445,21 @@ def written_out(command):
     of its own, so the reader is asked until there are none. A reader without braces_written,
     which a sync can leave beside this file for a while, writes none out, and with no reader the
     command is given back as it is.
+
+    A word cut by quoting is written plain too, before the pairs and after each round of them
+    (`g\\h issue create` and `gh 'iss'ue create` run gh issue create, claude-config#5179), by
+    the reader's quoting_off, with the same allowance for a reader that has none.
     """
     written = getattr(_sw, "braces_written", None) if READER_ERROR is None else None
+    plain = getattr(_sw, "quoting_off", None) if READER_ERROR is None else None
+    if not callable(plain):
+        plain = str
+    command = plain(command)
     for _ in range(MAX_DEPTH if callable(written) else 0):
         made = written(command)
         if made is None:
             break
-        command = made
+        command = plain(made)
     return command
 
 

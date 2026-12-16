@@ -167,6 +167,13 @@ SRW_LOADED=0
 case "${BASH_SOURCE[0]}" in */*) _SRW="${BASH_SOURCE[0]%/*}/lib/script-run-words.sh" ;; *) _SRW=lib/script-run-words.sh ;; esac
 # shellcheck source=lib/script-run-words.sh
 { . "$_SRW" 2>/dev/null && declare -F srw_may_run_script >/dev/null && SRW_LOADED=1; } || true
+# A quote or a backslash inside a word, which the shells take out, spells a wrapper or one of the
+# three programs in a text that holds neither (`ba\sh -c ...`, `g"i"t`, claude-config#5179).
+# Which texts hold such a word is lib/brace-pair.sh's to say; without the file every text with a
+# quote or a backslash is taken to.
+_BP="${_SRW%/*}"
+{ . "$_BP/brace-pair.sh" 2>/dev/null && declare -F bp_holds_pair >/dev/null; } || bp_holds_pair() { case "$1" in *'{'[!\"]*|*[\'\\]*) ;; '{"'*) return 1 ;; *\"*) ;; *) return 1 ;; esac; }
+declare -F bp_holds_split >/dev/null || bp_holds_split() { bp_holds_pair "$@"; }
 GUARDED_WORD='(^|[^A-Za-z0-9_.-]|\\[nt])(git|gh|rtk)([^A-Za-z0-9_.-]|$)'
 # The same test on a command's own text, not its JSON. The one copy: lib/shell-words.py
 # data_set_aside is handed it (DATA_GUARDED_RE) rather than keeping one of its own (#1492).
@@ -199,6 +206,21 @@ payload="$(cat)"
 # word is written \n or \t there.
 BRACED=0
 payload_match "$payload" "$BRACE_PAYLOAD" && BRACED=1
+# A word cut by quoting can be the wrapper's name or the program's, so such a payload is read on
+# and judged by the command the shells make of it, written out below.
+SPLIT=0
+bp_holds_split "$payload" && SPLIT=1
+# Whether a command's text names git, gh or rtk. A text holding a word cut by quoting is asked
+# with every quote and backslash out as well: a name can be cut inside a longer quoted string
+# (`X='g''it push'; sh -c "$X"`), which is no word to write plain. Taking them out only joins
+# letters, and a tr that cannot run leaves nothing to judge by, so the answer is then yes.
+guarded_text() {   # $1 = a command's text
+  local bare
+  [[ $1 =~ $GUARDED_TEXT ]] && return 0
+  [ "$SPLIT" = 1 ] || return 1
+  bare="$(printf '%s' "$1" | LC_ALL=C tr -d "'\"\\\\" 2>/dev/null)" || return 0
+  [[ $bare =~ $GUARDED_TEXT ]]
+}
 if [ "$SRW_LOADED" = 0 ]; then
   # No filter: the reader below decides, and a refusal made before it can only say so.
   NAMED_WRAPPER=unfiltered
@@ -212,13 +234,15 @@ elif srw_may_run_script "$payload"; then
   esac
 elif [ "$BRACED" = 1 ]; then
   NAMED_WRAPPER=brace; NAMED_WHAT="holds braces a shell may expand into a program's name or another of its words"
+elif [ "$SPLIT" = 1 ]; then
+  NAMED_WRAPPER=quoted; NAMED_WHAT="holds a word cut by a quote or a backslash, which can spell a wrapper or a program its text does not hold,"
 else
   exit 0
 fi
 # A name in braces is judged whatever else the command names, so only a command with no such brace
 # leaves here for naming none of the three.
 GUARDED=1
-payload_match "$payload" "$GUARDED_WORD" || GUARDED=0
+payload_match "$payload" "$GUARDED_WORD" || [ "$SPLIT" = 1 ] || GUARDED=0
 [ "$GUARDED" = 1 ] || [ "$BRACED" = 1 ] || exit 0
 
 LEDGER_DIR="${WRAPPED_REFUSAL_LEDGER_DIR:-$HOME/.claude/state/wrapped-commands}"
@@ -398,7 +422,14 @@ parsed="$(ps_parse_payload "$payload" raw)" \
   || not_judged "it could not read the hook payload (neither jq nor python3 could parse it as JSON)" payload-unreadable
 cmd="${parsed%%$'\x1f'*}"
 [ -n "$cmd" ] || exit 0
-[[ $cmd =~ $GUARDED_TEXT ]] || GUARDED=0
+# A command holding a word cut by quoting is judged as the reader writes it, each such word
+# plain: the tests below ask the command's text for a name.
+if [ "$SPLIT" = 1 ] && bp_holds_split "$cmd" command; then
+  plain="$(printf '%s' "$cmd" | python3 "$PS_SHELL_WORDS" plain 2>/dev/null)" && [ -n "$plain" ] \
+    || not_judged "$PS_SHELL_WORDS could not write out a word of the command that a quote or a backslash cuts" reader-failed
+  cmd="$plain"
+fi
+guarded_text "$cmd" || GUARDED=0
 payload_match "$cmd" "$BRACE_TEXT" || BRACED=0
 [ "$GUARDED" = 1 ] || [ "$BRACED" = 1 ] || exit 0
 # The override is read here and honoured below, once the command has been judged, so an override of
@@ -452,7 +483,7 @@ why_category "$PS_UNREAD_WHY"
 if [ "$REASON" = script-file ]; then
   rest="$(printf '%s' "$cmd" | DATA_GUARDED_RE="$GUARDED_TEXT" python3 "$PS_SHELL_WORDS" data-set-aside "${DATA_ARGUMENT_SCRIPTS[@]}" 2>/dev/null)" \
     && [ -n "$rest" ] && {
-      [[ $rest =~ $GUARDED_TEXT ]] || exit 0
+      guarded_text "$rest" || exit 0
       held_wrapper="$PS_UNREAD_WRAPPER"; held_why="$PS_UNREAD_WHY"
       ps__read "$rest"
       case $? in

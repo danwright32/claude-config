@@ -81,6 +81,76 @@ ROWS
 check_eq "a payload holding no command has no pair for its own JSON" "1" \
   "$(bash "$FULL" '{"tool_name":"Read","tool_input":{"file_path":"/x","limit":5},"cwd":"/x"}' 2>&1)"
 
+echo "lib/brace-pair.sh: which texts hold a word cut by quoting (#5179)"
+# bash runs each 0 row as the plain command its words make, so a hook that left on the text alone
+# passed it. Each 1 row holds quoting that cuts no word, and must stay on the fast path.
+while IFS='|' read -r want text; do
+  [ -n "$want" ] || continue
+  check_eq "a command's text [$text]" "$want" "$(bash "$FULL" "$text" 2>&1)"
+  check_eq "the payload of [$text]" "$want" "$(bash "$FULL" "$(payload_of "$text")" 2>&1)"
+done <<'ROWS'
+0|g\it push --force origin main
+0|"g"it push --force origin main
+0|'g'it push --force origin main
+0|g''it push --force origin main
+0|''git push --force origin main
+0|g""it push --force origin main
+0|git pu\sh origin x
+0|git p\ush origin x
+0|git "pu"sh origin x
+0|gh pr 'mer'ge 7
+0|gh pr me\rge 7
+0|git commit --no-ver\ify -m x
+0|git commit --"amend"
+0|git commit "--"amend
+0|"gi"\t push origin x
+0|\g"i"t push origin x
+0|/usr/bin/"g"it push origin x
+0|"/usr/bin/g"it push origin x
+0|e\nv
+0|{ "g"it push origin x; }
+1|ls -la
+1|git commit -m "a message"
+1|git commit -m 'a message'
+1|"git" push origin x
+1|\git status
+1|$'git' push origin x
+1|$"git" push origin x
+1|echo "don't stop"
+1|echo it's
+1|grep -n 'foo' file.txt
+1|printf '%s\n' "$x"
+1|tr '\n' ' '
+1|sed 's/a/b/g' f
+1|git log --format='%H %s'
+1|echo "$HOME"/bin
+1|A="b" cmd
+1|jq '.a' f.json
+ROWS
+NL=$'\n'
+JOINED_NAME="g\\${NL}it push origin x"
+JOINED_SUB="git pu\\${NL}sh origin x"
+TWO_LINES="echo a${NL}b"
+QUOTED_THEN_LINE="echo 'foo'${NL}ls \"x\"${NL}pwd"
+HEREDOC="cat <<'EOF'${NL}body${NL}EOF"
+SPACED_JOIN="echo x \\${NL}  y"
+for name in JOINED_NAME JOINED_SUB; do
+  check_eq "a command's text with a line break [$name]" "0" "$(bash "$FULL" "${!name}" 2>&1)"
+  check_eq "the payload with a line break [$name]" "0" "$(bash "$FULL" "$(payload_of "${!name}")" 2>&1)"
+done
+for name in TWO_LINES QUOTED_THEN_LINE HEREDOC SPACED_JOIN; do
+  check_eq "a command's text with a line break [$name]" "1" "$(bash "$FULL" "${!name}" 2>&1)"
+  check_eq "the payload with a line break [$name]" "1" "$(bash "$FULL" "$(payload_of "${!name}")" 2>&1)"
+done
+# A command known to be one is read as one whatever it opens with: a single backslash in front
+# of n, r, t, b, f or u is a payload's own escape only in a payload.
+printf '%s\n' '#!/usr/bin/env bash' ". \"$TMPROOT/full/lib/brace-pair.sh\"" 'bp_holds_split "$1" command; echo "$?"' > "$TMPROOT/full/as-command.sh"
+check_eq "a command that opens as a payload does, asked as a command" "0" "$(bash "$TMPROOT/full/as-command.sh" '{ "tool_x"; git p\ush origin x; }' 2>&1)"
+check_eq "control: the same text asked with no kind given is read as a payload" "1" "$(bash "$FULL" '{ "tool_x"; git p\ush origin x; }' 2>&1)"
+check_eq "a command that opens with a brace and a quote and holds no payload key is read as a command" "0" "$(bash "$FULL" '{ "x"; git p\ush origin x; }' 2>&1)"
+check_eq "a payload holding no command has no cut word for its own JSON" "1" \
+  "$(bash "$FULL" '{"tool_name":"Read","tool_input":{"file_path":"/x","limit":5,"note":""},"cwd":"/x","ok":true}' 2>&1)"
+
 echo "lib/brace-pair.sh: a byte that is not UTF-8 hides no pair"
 # Under a UTF-8 locale bash's =~ reads nothing past a byte that is not UTF-8, and a hook hands the
 # library its raw payload, which can carry one anywhere. Each row is asked under each variable a
@@ -118,8 +188,11 @@ if [ -n "$UTF8_LOCALE" ]; then
 0|git ${OPEN}BYTE,sh} origin x
 0|git pu${OPEN}sh,sh}BYTE origin x
 1|BYTE git push origin x
-1|git stash show BYTE stash@${OPEN}"0"}
 ROWS
+    # A { that a " follows opens no pair. The library says so; the stand in says yes to any
+    # command holding a double quote, since a quoted piece can cut a word (#5179).
+    check_eq "under $way, with the library, a brace a quote follows" "1" "$(under "$way" bash "$FULL" "git stash show $BAD stash@${OPEN}\"0\"}")"
+    check_eq "under $way, without it, a brace a quote follows is sent on for its quote" "0" "$(under "$way" bash "$NOLIB" "git stash show $BAD stash@${OPEN}\"0\"}")"
     check_eq "under $way the raw payload of a command with the byte before its pair" "0" "$(under "$way" bash "$FULL" "$BAD_PAYLOAD")"
     check_eq "under $way the library leaves the caller's locale as it found it" "4" \
       "$(under "$way" bash "$TMPROOT/full/after.sh" "$BAD git pu${OPEN}sh,sh} origin x" $'caf\xc3\xa9')"

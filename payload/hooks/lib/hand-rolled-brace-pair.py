@@ -47,7 +47,8 @@ SHEBANG = re.compile(r'^#!.*\b(ba|z|k|da)?sh\b')
 
 DEFINITION = re.compile(r'\bBP_PAIR\b')
 DEFINES = re.compile(r'(?:^|[;&|{(]|\bfunction)\s*\w*holds_pair\s*\(\)')
-FALLBACK = "bp_holds_pair() { case \"$1\" in *'{'[!\\\"]*) ;; *) return 1 ;; esac; }"
+FALLBACK = ("bp_holds_pair() { case \"$1\" in *'{'[!\\\"]*|*[\\'\\\\]*) ;; '{\"'*) return 1 ;; *\\\"*) ;; "
+            "*) return 1 ;; esac; }")
 LOAD = re.compile(r'^\s*\{ \. "\$\{?[A-Za-z_][A-Za-z0-9_]*\}?/(?:lib/)?brace-pair\.sh" 2>/dev/null '
                   r'&& declare -F bp_holds_pair >/dev/null; \} \|\| ' + re.escape(FALLBACK) + r'\s*$')
 ASKS = re.compile(r'\bbp_holds_pair\b')

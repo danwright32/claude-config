@@ -1400,6 +1400,61 @@ if ! npp_reaches_python3 "$NOPY"; then
   esac
 fi
 
+# A client's name cut by a quote or a backslash (claude-config#5179). The shells take the quoting
+# out and run the client, and the name so written holds none of the screen's words whole
+# (`ps\ql`), or holds one and is no client's name to the classifier (`"p"sql`). It is asked about
+# as the plain name is, and a command that cuts a word and names no client is passed.
+cut_asked() {  # cut_asked <name> <command> <words the question holds>
+  r="$(run "$HOOK" "$EMPTY_HOME" "$(bash_payload "$2")")"
+  case "$(decision "$r")|$(field "$r" reason)" in
+    "ask rc=0|"*"$3"*) check "#5179 $1 is asked about" ok ;;
+    *) check "#5179 $1 is asked about" "$(decision "$r") $(field "$r" reason)" ;;
+  esac
+}
+cut_passed() {  # cut_passed <name> <command>
+  r="$(run "$HOOK" "$EMPTY_HOME" "$(bash_payload "$2")")"
+  [ "$(decision "$r")" = "none rc=0" ] && check "#5179 $1 is passed" ok || check "#5179 $1 is passed" "$(decision "$r") $(field "$r" reason)"
+}
+cut_asked "a delete by psql written with a backslash in front of its s" "p\\sql -c 'delete from t'" "psql is not provably read only"
+cut_asked "a delete by psql written with a backslash that leaves no screen word" "ps\\ql -c 'delete from t'" "psql is not provably read only"
+cut_asked "a delete by psql written with a quoted letter" "\"p\"sql -c 'delete from t'" "psql is not provably read only"
+cut_asked "a delete by psql written with an empty pair of quotes" "ps''ql -c 'delete from t'" "psql is not provably read only"
+cut_asked "a client this hook does not read, written with a quoted piece" "mon'go'sh --eval x" "mongosh is a database client"
+cut_passed "a select by psql written with a quoted letter" "\"p\"sql -c 'select 1'"
+cut_passed "a command that cuts a word and names no client" "echo 'a'b && ls -la"
+cut_passed "control: a command holding quotes that cut no word" "echo 'go' sh"
+# With python3 failing or missing nothing can take the quoting out, so a Bash call that cuts a
+# word is asked about, saying so, and one that cuts none is passed as before.
+r="$(PATH="$PYFAIL:$PATH" run "$HOOK" "$EMPTY_HOME" "$(bash_payload "ps\\ql -c 'delete from t'")")"
+case "$(decision "$r")|$(field "$r" reason)" in
+  "ask rc=0|"*"before this command"*"classifier (python3) failed"*"a quote or a backslash inside it"*5179*) check "#5179 with python3 failing, a command that cuts a word is asked about, saying why" ok ;;
+  *) check "#5179 with python3 failing, a command that cuts a word is asked about, saying why" "$(decision "$r") $(field "$r" reason)" ;;
+esac
+r="$(PATH="$PYFAIL:$PATH" run "$HOOK" "$EMPTY_HOME" "$(bash_payload "echo 'go' sh")")"
+[ "$(decision "$r")" = "none rc=0" ] && check "#5179 control: with python3 failing, a command that cuts no word is passed" ok || check "#5179 control: with python3 failing, a command that cuts no word is passed" "$(decision "$r") $(field "$r" reason)"
+# With a reader that will not load the quoting stays on: a client named as typed is asked about
+# in the words it always was, and a command that names none as typed, where the quoting may be
+# what hides one, is asked about saying so.
+rm -rf "$WORK/cutpart"; mkdir -p "$WORK/cutpart/hooks"
+cp "$HOOK" "$WORK/cutpart/hooks/"; cp -RL "$DIR/lib" "$WORK/cutpart/hooks/lib"; printf 'def broken(:\n' > "$WORK/cutpart/hooks/lib/shell-words.py"
+r="$(run "$WORK/cutpart/hooks/db-write-ask.sh" "$EMPTY_HOME" "$(bash_payload "ps\\ql -c 'delete from t'")")"
+case "$(decision "$r")|$(field "$r" reason)" in
+  "ask rc=0|"*"before this command"*"shell-words.py could not be loaded"*"a quote or a backslash inside it"*5179*) check "#5179 with a reader that will not load, a command that cuts a word and names no client as typed is asked about, saying why" ok ;;
+  *) check "#5179 with a reader that will not load, a command that cuts a word and names no client as typed is asked about, saying why" "$(decision "$r") $(field "$r" reason)" ;;
+esac
+r="$(run "$WORK/cutpart/hooks/db-write-ask.sh" "$EMPTY_HOME" "$(bash_payload "psql -c 'delete from t' && echo 'a'b")")"
+case "$(decision "$r")|$(field "$r" reason)" in
+  "ask rc=0|"*"shell-words.py could not be loaded"*"names a database client, could not be read"*) check "#5179 and one naming a client as typed is asked about in the words it was before" ok ;;
+  *) check "#5179 and one naming a client as typed is asked about in the words it was before" "$(decision "$r") $(field "$r" reason)" ;;
+esac
+if ! npp_reaches_python3 "$NOPY"; then
+  r="$(run_nopy "$(bash_payload "ps\\ql -c 'delete from t'")")"
+  case "$(decision "$r")|$(field "$r" reason)" in
+    "ask rc=0|"*"before this command"*"python3 is not on PATH"*"a quote or a backslash inside it"*5179*) check "#5179 with no python3, a command that cuts a word is asked about, naming python3" ok ;;
+    *) check "#5179 with no python3, a command that cuts a word is asked about, naming python3" "$(decision "$r") $(field "$r" reason)" ;;
+  esac
+fi
+
 # The commands the skill itself tells a session to run, read from its text, so the skill cannot
 # drift into a shape the hooks never let through (L562).
 SKILL_MD="$DIR/../skills/db-apply/SKILL.md"

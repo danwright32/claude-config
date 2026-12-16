@@ -40,7 +40,7 @@ case "$payload" in *'"agent_id"'*) ;; *) exit 0 ;; esac
 # (`en{v,v}`, claude-config#5178), so a text holding one is read like a text holding the word.
 # Which text holds one is lib/brace-pair.sh's to say.
 # shellcheck source=lib/brace-pair.sh
-{ . "$HOOK_DIR/lib/brace-pair.sh" 2>/dev/null && declare -F bp_holds_pair >/dev/null; } || bp_holds_pair() { case "$1" in *'{'[!\"]*) ;; *) return 1 ;; esac; }
+{ . "$HOOK_DIR/lib/brace-pair.sh" 2>/dev/null && declare -F bp_holds_pair >/dev/null; } || bp_holds_pair() { case "$1" in *'{'[!\"]*|*[\'\\]*) ;; '{"'*) return 1 ;; *\"*) ;; *) return 1 ;; esac; }
 case "$payload" in *env*|*set*|*declare*|*typeset*|*export*) ;; *) bp_holds_pair "$payload" || exit 0 ;; esac
 
 # One of the words standing as a word of its own. In the payload a line break is written as a

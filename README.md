@@ -4957,6 +4957,34 @@ starts no reader, as before (`test-push-scope.sh` counts the starts). With no py
 writes a pair out, so a pair makes no push and no add there, and `ps_add_scope_unreadable` does
 not report a path in braces as an add nothing could read.
 
+A word cut by quoting is read the same way (claude-config#5179). bash and zsh take a quote and a
+backslash out of a word before they run it, so `g\it push --force origin main`, `"g"it push
+--force origin main`, `git 'pu'sh --force origin main`, `gh pr me\rge 7` and a name cut by a
+backslash and a line break each run the plain command, and a gate that left on a text test for
+a word the payload does not hold passed them. `hooks/test-quoted-words.sh` asks every hook
+registered before a Bash call a plain command it reads and then each spelling of its program
+and its subcommand: on main at bf0db2f98, 156 of the 479 such rows got another answer than the
+plain command's, each of them a pass with nothing said, at 35 of the 40 hooks the table holds
+(2026-12-16). `bp_holds_split` in
+`lib/brace-pair.sh` says which texts hold such a word: a quoted piece standing against a letter
+or a dash of the same word, a backslash in front of a letter inside a word, or a backslash and a
+line break inside a word. `bp_holds_pair` answers yes for one too, so every text test that sends
+a pair on sends these on, and the reader writes each such word plain before it cuts the line
+into commands (`quoting_off` in `lib/shell-words.py`), so a test that asks a command's own text
+for a word finds it. A word that reads as an assignment is left as typed, since `NAME="1"`
+written plain would be the `NAME=1` a gate takes for its override. The text tests stay, and a
+command whose text holds none of those shapes starts no reader; one that holds a shape inside a
+quoted string, where it cuts no word, is read and passed, at the cost given with the gates' other
+costs below.
+`amend-force-push-gate.sh`, `check-wrapped-commands.sh` and `db-write-ask.sh` load the library
+for it; the last asks before `ps\ql -c 'delete from t'`, which holds none of its screen's words.
+`check-add-scope.sh`'s text test takes a `git` or an `add` quoted whole (`"git" add -A`, which
+passed it), and the gh gates' scan writes the words plain where it writes a pair out
+(`written_out` in `gh_issue_scan.py`). A heredoc's body is left as typed, since it is what the
+command is fed, unless the shell expands it and it holds a substitution; a body a shell runs is
+read as a line of its own. The suite holds its table to `settings.hooks.json`: a hook registered
+before a Bash call that has neither a row nor a stated reason for having none fails it.
+
 Not read: what a pipe feeds a shell whose own name the braces make (`echo ... |
 {command,bash}`, read without the pipe; claude-config#5216); the gates that walk a command's
 words themselves in place of the shared records; braces among the words of a program whose name
@@ -4972,7 +5000,12 @@ is made by a form the reader does not write out behind a builtin (`declare -{p..
 passed every gate asked on 2026-12-15, where `env -{u..u} HOME` and `en{u..v}` are refused for
 the mark); a path under `payload/` that a pair makes, which `payload-write-gate.sh` reads with
 its own parser (read only, not measured);
-and the backslash and quote spellings no text screen sees (claude-config#5179).
+and a word that holds a dollar quote (`$'git' push --force origin main`, `$'g\x69t'`, bash's
+`$"git"`), which runs the plain word and which the reader leaves as typed: `temp-worktree-gate.sh`,
+`pr-review-gate.sh` and `design-score-gate.sh` refuse one as a program known only as it runs
+(measured on main on 2026-12-16), so writing it plain would trade those refusals for the plain
+command's answer, and every other gate reads it as it reads a program held in a variable
+(claude-config#5179).
 The program behind more than eight runners is not read, with braces or without
 (claude-config#5216).
 
@@ -8273,6 +8306,21 @@ more than 0.02), and `ls -la` (0.862 and 0.875) and `git stash show stash@{0}` (
 0.961) did not move; the median of nine interleaved readings each on 2026-12-16 (load average
 about 19). So a Bash call whose command holds a pair costs about 2.7 seconds more of processor
 time, summed over the hooks, in any session, and a call that holds none costs what it did.
+Reading a word cut by quoting (#5179) costs the same kind of start wherever a text test now
+sends one on. Over the 47 hook files that run before a Bash call, main's code against the
+branch's, `g\it status` went from 3.01 to 9.34 seconds summed over the hooks and from 0.35 to
+0.54 at the slowest of them, which is what a call waits for where its hooks run side by side.
+The text test cannot tell a word from the inside of a quoted string, so two kinds of command
+that cut no word pay the same: `python3 -c "import re; print(re.sub(r'a', 'b', 'abc'))"`, a
+letter against a quoted piece, went from 2.19 to 7.55 summed (0.29 to 0.46 at the slowest), and
+`printf 'a\tb' | grep -E 'foo\b bar'`, a backslash between letters, from 2.25 to 7.60 (0.22 to
+0.37). `ls -la` (3.38 and 2.56), `grep -n 'foo' file.txt | sort -u` (2.83 and 2.81), `git push
+origin main` (8.14 and 8.17) and `ls src/{a,b}` (6.87 and 6.98) did not move past the noise;
+the median of five interleaved readings each on 2026-12-16 (load average 30 to 60). How many of
+a Mac's commands hold such a shape has not been counted. The lever not pulled is telling a
+shape that stands among a command's own words from one inside a quoted string, which would keep
+the two kinds above on the fast path: it needs the payload's quoting followed in bash, and the
+list of programs that run a string held to the reader's.
 Each gate starts the reader for itself; one reading shared by every gate of a call is the
 lever this change did not pull. Over
 30 days of this Mac's real commands naming git, gh or rtk (30,078), the fast path answered 24,204

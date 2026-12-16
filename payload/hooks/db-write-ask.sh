@@ -289,7 +289,24 @@ case "$payload" in
         if payload_match "$payload" "$bash_tool"; then commit_call=1; fi ;;
     esac ;;
 esac
-[ "$db_call$sf_call$commit_call" != 000 ] || exit 0
+# A word cut by quoting holds none of the words above and runs the client all the same (`ps\ql`,
+# `mon"go"sh`, and `"p"sql`, which holds sql and is no client's name to the classifier), since the
+# shells take the quoting out first (claude-config#5179). So a Bash call holding one is read, with
+# the quoting off. Which payload holds one is lib/brace-pair.sh's to say, asked only of a payload
+# holding a quote or a backslash and the word Bash; the folder is cut here without a subshell.
+split_call=0
+case "$payload" in
+  *'"Bash"'*)
+    case "$payload" in
+      *[\'\\]*)
+        case "${BASH_SOURCE[0]}" in */*) _BP="${BASH_SOURCE[0]%/*}" ;; *) _BP=. ;; esac
+        # shellcheck source=lib/brace-pair.sh
+        { . "$_BP/lib/brace-pair.sh" 2>/dev/null && declare -F bp_holds_pair >/dev/null; } || bp_holds_pair() { case "$1" in *'{'[!\"]*|*[\'\\]*) ;; '{"'*) return 1 ;; *\"*) ;; *) return 1 ;; esac; }
+        declare -F bp_holds_split >/dev/null || bp_holds_split() { bp_holds_pair "$@"; }
+        if bp_holds_split "$payload" && payload_match "$payload" '"tool_name"[[:space:]]*:[[:space:]]*"Bash"'; then split_call=1; fi ;;
+    esac ;;
+esac
+[ "$db_call$sf_call$commit_call$split_call" != 0000 ] || exit 0
 
 # Its own folder cut from its path in bash, never by dirname (claude-config#2081, #2130). Found
 # below the screen, since it costs a subshell and nothing above this line reads it.
@@ -323,6 +340,7 @@ fi
 if ps_reader_missing python3; then
   [ "$db_call" = 1 ] && hook_ask_json "db-write-ask.sh asks before this database call because python3 is not on PATH, and it is what classifies a statement as read only, so nothing could be. Install python3 (claude-config#2521)"
   [ "$db_call$commit_call" = 01 ] && hook_ask_json "db-write-ask.sh asks before this commit because python3 is not on PATH, so whether it adds a project to a test project list could not be told. Install python3 (claude-config#3023)"
+  [ "$db_call$commit_call$split_call" = 001 ] && hook_ask_json "db-write-ask.sh asks before this command because python3 is not on PATH, and a word of the command is written with a quote or a backslash inside it, so whether it names a database client could not be told. Install python3 (claude-config#5179)"
   exit 0
 fi
 
@@ -492,7 +510,21 @@ tool = d.get("tool_name") if isinstance(d, dict) else None
 # commit check needs this library to take a redirection out of a command and, since #3472, to read
 # the command a second time, so it is loaded in the commit check and not before: a call that is
 # neither still pays nothing for it (7 ms a load, the personal MacBook, 2026-11-15, claude-config#3023).
-COMMIT_ONLY = tool == "Bash" and sys.argv[2:3] == ["0"]
+# A Bash call the screen found a word cut by quoting in (the third argument) is read with the
+# quoting off, as the shells run it (claude-config#5179): every test below, of a word or by the
+# reader, is of that text. Such a call is read past the commit check whatever the screen found.
+# Where the quoting could not be taken off, the command is read as typed, and asked about below
+# where it then names no client, since the quoting may be what hides one.
+SPLIT = tool == "Bash" and sys.argv[3:4] == ["1"]
+split_sw, split_failed = None, None
+if SPLIT and isinstance(d.get("tool_input"), dict) and isinstance(d["tool_input"].get("command"), str):
+    split_sw, split_failed = part("shell_words_shared", "shell-words.py")
+    try:
+        d["tool_input"]["command"] = split_sw.quoting_off(d["tool_input"]["command"])
+    except Exception as e:
+        split_failed = split_failed or "lib/shell-words.py beside the hook could not take the quoting off (" + type(e).__name__ + ")"
+        split_sw = None
+COMMIT_ONLY = tool == "Bash" and sys.argv[2:3] == ["0"] and not SPLIT
 calls, calls_why = None, None
 def load_calls():
     global calls, calls_why
@@ -666,8 +698,11 @@ if tool == "Bash":
                 "call could not be classified as read only", "2536")
         sys.exit()
     if not calls.CLIENT_WORD.search(command):
+        if split_failed is not None:
+            ask(split_failed + ", and a word of the command is written with a quote or a backslash inside it, so "
+                "whether it names a database client could not be told", "5179", "command")
         sys.exit()
-    sw, sw_why = part("shell_words_shared", "shell-words.py")
+    sw, sw_why = (split_sw, None) if split_sw is not None else part("shell_words_shared", "shell-words.py")
     if sw is None:
         ask(sw_why + ", so the command, which names a database client, could not be read", "2536")
     cwd = d.get("cwd")
@@ -777,7 +812,7 @@ if found is None:
 why, s = found
 ask(why + (", on " + where if isinstance(project, str) and project else "")
     + ("" if s is None else ". " + said(s)), "2536")
-' "$HOOK_DIR" "$db_call" 2>/dev/null)"
+' "$HOOK_DIR" "$db_call" "$split_call" 2>/dev/null)"
 rc=$?
 
 US=$'\x1f'
@@ -822,4 +857,5 @@ fi
 # screen let through as a database call, by the raw text, since nothing parsed it.
 [ "$db_call" = 1 ] && hook_ask_json "db-write-ask.sh asks before this database call because its classifier (python3) failed, so the statement could not be classified as read only (claude-config#2521)"
 [ "$db_call$commit_call" = 01 ] && hook_ask_json "db-write-ask.sh asks before this commit because its classifier (python3) failed, so whether it adds a project to a test project list could not be told (claude-config#2989)"
+[ "$db_call$commit_call$split_call" = 001 ] && hook_ask_json "db-write-ask.sh asks before this command because its classifier (python3) failed, and a word of the command is written with a quote or a backslash inside it, so whether it names a database client could not be told (claude-config#5179)"
 exit 0
