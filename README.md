@@ -1388,8 +1388,10 @@ words of each `open(` call are read to the bracket that closes it, and it writes
 it is a mode that writes (any of the 71 orders of `w`, `a`, `x` or `r+` with `b`, `t` and `+`
 that Python accepts: the second word of `open(`, any word of `.open(`, or `mode=`), where the
 mode is a value the gate cannot read (never one with a dollar sign, which is a variable of perl,
-php or the shell), where `open(` is handed its words as a list, and where `os.open` is given a
-flag that writes (`O_WRONLY`, `O_RDWR`, `O_APPEND`, `O_CREAT`, `O_TRUNC`, `O_EXCL`). The old
+php or the shell), where `open(` is handed its words as a list, and where the command holds both
+a call to `open(` and a flag `os.open` takes to write (`O_WRONLY`, `O_RDWR`, `O_APPEND`,
+`O_CREAT`, `O_TRUNC`, `O_EXCL`), in the call or held in a name. Such a flag with no call to
+`open(` beside it is only a word, as in a search of a payload file for it. The old
 pattern still says what it said to every reading that was here. It takes any quoted word after a
 comma that holds `w`, `a`, `x` or `+` for a mode, the word `'payload'` in
 `open(os.path.join(d, 'payload', f))` included, so the readings below, which are new, ask for
@@ -1404,11 +1406,21 @@ each judged in the folder the shell runs that script in:
 
 - What one expression makes. Words joined by `+`, by `/` on a path object, by `join(` or
   `joinpath(`, by `Path(` given several words, in an f string, by `.format` or by `%` are judged
-  as the one place they make, and a name set once to such words stands for them. Any other piece
-  (the environment, a call, a name set twice) stands as a value only the run knows, so the place
-  is refused as a typed path holding a shell variable is, where its words name payload:
-  `open(os.path.join(os.environ['RA'], 'payload', 'x'), 'w')` is refused as a write to
-  `${os.environ['RA']}/payload/x`, and the same call with `'tests'` is let through.
+  as the one place they make, and a name set once to such words stands for them. So does the
+  folder the script runs in (`os.getcwd()`, `Path.cwd()`, `os.curdir`), in a script that names
+  no `chdir`. Any other piece (the environment, a call, a name set twice, a name from a loop) is
+  a value only the run knows, and the place is judged by what is known of it:
+  - Where a folder stands before the piece, the words up to that folder are judged where they
+    land, as a typed path is. `(Path("<a folder>/payload/hooks") / name).write_text(...)` in a
+    loop is refused where that folder is a checkout at risk, and let through in a session's own
+    worktree, in a copy with no repository and in another project.
+  - Where no folder stands before the piece, where the place lands cannot be told, and it is
+    refused as a typed path holding a shell variable is, where its words name payload:
+    `open(os.path.join(os.environ['RA'], 'payload', 'x'), 'w')` is refused as a write to
+    `${os.environ['RA']}/payload/x`, and the same call with `'tests'` is let through.
+  - Where the script writes out every place it opens, such a place is handed to no call that
+    takes a file, so it is no place the script opens and is not judged: a web address
+    (`f"{host}/api/payload"`) in a script that writes `"out.txt"`.
 - A string that is one word naming payload once Python has read it, where the script spells it
   another way: an escape, a line joined by a backslash, two strings side by side.
 - A longer string that holds a payload path (a name with a space, a list of paths, a path behind
@@ -1418,8 +1430,15 @@ each judged in the folder the shell runs that script in:
   string can be a file the script opens, so a script that writes `tests/a.sh` and only mentions a
   payload path in what it writes is let through, with or without a command after it.
 
-A script Python cannot parse has every payload word it holds taken for a write. Each reading only
-adds places to judge, held to 256 for one script, a limit set in the gate and not a measurement.
+A made place that names no payload folder is judged by where it really is alone (a link into a
+payload folder is still seen), never by how many names the file there has: that is asked of a
+path the script has whole in quotes, as before. A script Python cannot parse has every payload
+word it holds outside a comment taken for a write: the Python the gate runs under may be older
+than the one that runs the script, and a comment is a place in neither. Each reading only adds
+places to judge, held to 256 that name payload and 256 that name none for one script, limits set
+in the gate and not measurements. A script with more is refused as one the gate could not finish
+reading, where it holds the word payload at all or runs inside a payload folder. The reading
+takes one step for each piece of the script, so its cost grows with the script's size.
 Not read, so read as before: a command the shared reader cannot say the folders of, a script
 piped into python (`cat <<EOF | python3`), a Python file written and then run, a path built some
 other way (a loop over letters, `chr`), and a node, perl, ruby or php script that joins its path.

@@ -15,7 +15,13 @@
 #   4. the two probes of #5150, and the other ways one expression makes a path, beside twins;
 #   5. a payload path inside a longer string, read only where the places are not written out;
 #   6. each way a script is handed to python, judged in the folder it runs in;
-#   7. a script Python cannot read.
+#   7. a script Python cannot read;
+#   8. a place with a piece only the run knows, judged by its known part and where that lands;
+#   9. a made place that names no payload folder, judged by where it really is alone;
+#  10. a flag of os.open, a write only beside a call to open(;
+#  11. what the first reading of made places left unread, and its limit;
+#  12. drafts of the gate, one line changed, that these rows catch: one that lets through what
+#      was refused before this change, and one that refuses a twin.
 #
 # Every file here is a stand in under a temporary folder. The watcher is a real process with a
 # real command line, for the reason test-payload-write-gate.sh gives.
@@ -83,8 +89,10 @@ runbash(){ # runbash <command> [cwd, the development checkout when left out]
   OUT="$(python3 -c '
 import json, sys
 print(json.dumps({"tool_name": "Bash", "session_id": sys.argv[3], "cwd": sys.argv[2], "tool_input": {"command": sys.argv[1]}}))
-' "$1" "${2:-$FIX/dev}" "$SID" | env SYNC_WATCH_PID_FILE="$PIDF" SYNC_HOLD_FILE="$HOLD" PAYLOAD_WRITE_STATE_DIR="$FIX/state" bash "${GATE:-$HOOK}" 2>&1)"; RC=$?
+' "$1" "${2:-$FIX/dev}" "$SID" | env PATH="${GATE_PATH:-$PATH}" SYNC_WATCH_PID_FILE="$PIDF" SYNC_HOLD_FILE="$HOLD" PAYLOAD_WRITE_STATE_DIR="$FIX/state" bash "${GATE:-$HOOK}" 2>&1)"; RC=$?
 }
+# GATE_PATH, when set, is the PATH the gate alone is run with: which python3 it finds.
+GATE_PATH=""
 refused(){ if [ "$RC" -eq 2 ]; then check "$1" ok; else check "$1" "exit $RC, said: ${OUT:0:160}"; fi; }
 allowed(){
   if [ "$RC" -eq 0 ] && [ -z "$(printf '%s' "$OUT" | tr -d '[:space:]')" ]; then check "$1" ok
@@ -470,6 +478,264 @@ print(len(open("payload/hooks/x.sh").read()))
 PY
 script "$BODY"
 allowed "twin: a script that does not parse and writes nothing"
+
+echo "8. a piece only the run knows: the place is judged by its known part, where that lands"
+
+E="$FIX/elsewhere"
+mkdir -p "$E/payload/hooks"
+# The script handed to python3 from a folder other than the checkout.
+script_in(){ runbash "$(printf 'cd %s && python3 - <<\x27EOF\x27\n%s\nEOF' "$1" "$2")"; }
+
+body <<PY
+from pathlib import Path
+root = Path("$E/payload/hooks")
+for name in ["a.sh", "b.sh"]:
+    (root / name).write_text("x")
+PY
+script "$BODY"
+allowed "a loop over file names under a written out folder that is no checkout"
+body <<PY
+from pathlib import Path
+root = Path("$FIX/dev/payload/hooks")
+for name in ["a.sh", "b.sh"]:
+    (root / name).write_text("x")
+PY
+script_in "$E" "$BODY"
+refused "twin: the same loop under the payload folder of the checkout"
+says "by the folder its known part lands in" "$FIX/dev/payload/hooks"
+body <<'PY'
+from pathlib import Path
+root = Path("payload/hooks")
+for name in ["a.sh", "b.sh"]:
+    (root / name).write_text("x")
+PY
+script "$BODY"
+refused "twin: the same loop under a folder written from where the script runs, in the checkout"
+script_in "$E" "$BODY"
+allowed "and the same script run in a folder that is no checkout"
+body <<PY
+import os
+for name in ["a", "b"]:
+    open(f"$E/payload/{name}", "w").write("x")
+PY
+script "$BODY"
+allowed "an f string whose folder is written out and is no checkout, its file name from a loop"
+body <<PY
+import os
+for name in ["a", "b"]:
+    open(f"$FIX/dev/payload/{name}", "w").write("x")
+PY
+script_in "$E" "$BODY"
+refused "twin: the same f string under the payload folder of the checkout"
+body <<PY
+import os
+for name in ["a", "b"]:
+    open(os.path.join("$E", name, "payload", "x"), "w").write("x")
+PY
+script "$BODY"
+allowed "a piece from a loop in the middle of a place whose folder is written out and is no checkout"
+body <<'PY'
+import os, sys
+for d in sys.argv[1:]:
+    open(os.path.join(d, "payload", "x"), "w").write("x")
+PY
+script "$BODY"
+refused "twin: the piece from a loop is the start of the place, so its folder cannot be told"
+says "as a path with a value only the run knows" "a path only the shell can work out"
+script "${BODY//payload/tests}"
+allowed "twin: the same with a folder that is not payload"
+
+body <<PY
+import sys
+host = sys.argv[0]
+url = f"{host}/api/payload"
+open("$E/out.txt", "w").write(url)
+PY
+script "$BODY"
+allowed "a web address ending in /payload, in a script that writes out every place it opens"
+body <<PY
+import sys
+host = sys.argv[0]
+url = host + "/api/payload/"
+open("$E/out.txt", "w").write(url)
+PY
+script "$BODY"
+allowed "the same address joined by a +"
+body <<'PY'
+import sys
+host = sys.argv[0]
+open(f"{host}/payload/x", "w").write("x")
+PY
+script "$BODY"
+refused "twin: such a string handed to open( to write"
+body <<PY
+import os
+n = len(os.listdir(os.path.join(os.getcwd(), "payload", "hooks")))
+open("$E/out.txt", "w").write(str(n))
+PY
+script_in "$E" "$BODY"
+allowed "the folder the script runs in, joined with payload, where that folder is no checkout"
+script "$BODY"
+refused "twin: the same script run in the checkout"
+says "by the folder it names there" "$FIX/dev/payload/hooks"
+body <<'PY'
+import os, sys
+os.chdir(sys.argv[1])
+open(os.path.join(os.getcwd(), "payload", "x"), "w").write("x")
+PY
+script_in "$E" "$BODY"
+refused "twin: a script that moves to another folder first, so the folder it runs in is not known"
+
+echo "9. a made place that names no payload folder is judged by where it really is alone"
+
+ln "$E/a.txt" "$E/b.txt" 2>/dev/null
+ln -s "$FIX/dev/payload/hooks" "$E/link" 2>/dev/null
+if [ "$(ls -l "$E/a.txt" 2>/dev/null | awk '{print $2}')" = "2" ] && [ -L "$E/link" ]; then
+  script "open('$E/a.txt', 'w').write('x')"
+  refused "control: a file with two names, written whole in quotes, was refused before and still is"
+  script "import os"$'\n'"g = os.path.join('$E', 'a.txt')"$'\n'"open('$E/out.txt', 'w').write(g)"
+  allowed "a joined path to a file with two names, in a script that writes elsewhere"
+  script "import os"$'\n'"open(os.path.join('$E', 'link', 'x.sh'), 'w').write('x')"
+  refused "twin: a joined path through a link into the payload folder of the checkout"
+  says "by the file it really is" "$FIX/dev/payload/hooks/x.sh"
+else
+  not_run "the fixture could not make a file with two names and a link to a folder"
+fi
+
+echo "10. a flag of os.open is a write only beside a call to open("
+
+runbash "cd $FIX/dev && grep -c \"O_CREAT\" 'payload/hooks/x.sh'"
+allowed "a search of a quoted payload file for the word O_CREAT"
+runbash "cd $FIX/dev && grep -c \"CREAT\" 'payload/hooks/x.sh'"
+allowed "twin: the same search for another word"
+script "import os"$'\n'"how = os.O_WRONLY | os.O_CREAT"$'\n'"os.close(os.open('payload/hooks/x.sh', how))"
+refused "twin: os.open of a payload file, its flags held in a name"
+script "import os"$'\n'"how = os.O_WRONLY | os.O_CREAT"$'\n'"os.close(os.open('tests/a.sh', how))"
+allowed "twin: the same call outside payload"
+
+echo "11. what the reading of made places left unread"
+
+body <<'PY'
+import os
+open(os.path.join(os.path.relpath(".", "."), "payload", "hooks", "x.sh"), "w").write("x")
+PY
+script "$BODY"
+refused "a piece the script writes with a space in it, at the start of a payload place"
+script "${BODY//payload/tests}"
+allowed "twin: the same outside payload"
+body <<PY
+import os
+if True:
+    d = "pay" + "load/hooks/x.sh"
+t = os.path.join(d, "$E/out.txt")
+open(d, "w").write("x")
+PY
+script "$BODY"
+refused "a place set under a name, the name then used in an expression that drops it"
+says "by the file it makes" "$FIX/dev/payload/hooks/x.sh"
+script "${BODY//pay/tes}"
+allowed "twin: the same outside payload"
+while IFS= read -r line; do
+  [ -n "$line" ] || continue
+  script "import os"$'\n'"$line"
+  refused "words joined another way: $line"
+  says "by the file they make: $line" "$FIX/dev/payload/hooks/x.sh"
+  script "import os"$'\n'"${line//payload/tests}"
+  allowed "twin outside payload: ${line//payload/tests}"
+done <<'PLACES'
+open(os.sep.join(["payload", "hooks", "x.sh"]), "w").write("x")
+open(os.path.join(*["payload", "hooks", "x.sh"]), "w").write("x")
+open(os.path.join(os.curdir, "payload", "hooks", "x.sh"), "w").write("x")
+PLACES
+MANY="$(seq 1 300 | sed 's/.*/p& = os.path.join("tests", "f&")/')"
+script "import os"$'\n'"$MANY"$'\n''open(os.path.join("payload", "hooks", "x.sh"), "w").write("x")'
+refused "more places that name no payload folder than the gate reads, then a joined payload path"
+says "by the file it makes" "$FIX/dev/payload/hooks/x.sh"
+MANY_NAMED="$(seq 1 300 | sed "s#.*#p& = os.path.join(\"$E/payload\", \"f&\")#")"
+script "import os"$'\n'"$MANY_NAMED"$'\n''open("tests/a.sh", "w").write("x")'
+refused "more places that name payload than the gate reads"
+says "in words of its own" "makes more places than this gate reads"
+script "import os"$'\n'"$MANY"$'\n''open("tests/a.sh", "w").write("x")'
+allowed "twin: as many places in a script that holds the word payload nowhere"
+body <<PY
+x = = 1
+# see payload/hooks/x.sh
+open("$E/out.txt", "w").write("x")
+PY
+script "$BODY"
+allowed "a script that does not parse, its only payload word in a comment"
+body <<PY
+x = = 1
+p = "payload/hooks/a b.sh"
+open("$E/out.txt", "w").write("x")
+PY
+script "$BODY"
+refused "twin: the same script with that word in a string"
+# A script only a newer Python parses, read by a gate running under an older one. Measured only
+# where this machine has such a Python.
+OLD_PATH="/usr/bin:/bin:/usr/sbin:/sbin"
+if env PATH="$OLD_PATH" python3 -c 'import sys; sys.exit(0 if sys.version_info < (3, 12) else 1)' 2>/dev/null; then
+  body <<PY
+d = {"k": 1}
+# see payload/hooks/x.sh
+open("$E/out.txt", "w").write(f"{d["k"]}")
+PY
+  GATE_PATH="$OLD_PATH"
+  script "$BODY"
+  allowed "under a Python older than 3.12: a script only 3.12 parses, its only payload word in a comment"
+  GATE_PATH=""
+else
+  echo "not measured: no Python older than 3.12 under /usr/bin, so the row for a script only a newer Python parses was not asked"
+fi
+
+echo "12. drafts of the gate these rows would catch"
+
+# A copy of the gate with one line changed, beside the same lib folder. A copy that did not come
+# out one line different proves nothing, so that is checked first.
+DRAFTS="$FIX/drafts"
+draft(){ # draft <name> <how the line to change starts> <what that line becomes>
+  mkdir -p "$DRAFTS/$1"
+  ln -s "$DIR/lib" "$DRAFTS/$1/lib"
+  python3 -c '
+import sys
+gate, copy, start, new = sys.argv[1:5]
+lines = open(gate).read().split("\n")
+hits = [i for i, l in enumerate(lines) if l.startswith(start)]
+if len(hits) == 1:
+    lines[hits[0]] = new
+    open(copy, "w").write("\n".join(lines))
+sys.exit(0 if len(hits) == 1 else 1)
+' "$HOOK" "$DRAFTS/$1/payload-write-gate.sh" "$2" "$3" 2>/dev/null \
+    || not_run "the draft of the gate named $1 did not come out one line different from the gate"
+}
+draft open-alone 'WRITE_SCRIPT = WRITE_SCRIPT or OPENS_TO_WRITE' 'WRITE_SCRIPT = OPENS_TO_WRITE'
+draft no-first-pattern 'WRITE_CALLS = (r"open\(' 'WRITE_CALLS = (r"(?!)", r"\.write_(text|bytes)\(",'
+draft first-pattern-counts 'FIRST_PATTERN_ALONE = FIRST_PATTERN_ALONE and not LIST_WRITES' 'FIRST_PATTERN_ALONE = False'
+KEPT_GATE="${GATE:-}"
+
+WRITES_TEXT="from pathlib import Path"$'\n'"Path('payload/hooks/x.sh').write_text('x')"
+body <<'PY'
+import os, sys
+root = sys.argv[0]
+print(open(os.path.join(root, 'payload', 'x')).read(), 'payload/hooks/x.sh')
+PY
+OLD_PATTERN="$BODY"
+READS="import os"$'\n'"print(len(open(os.path.join(os.environ['RA'], 'payload', 'x')).read()))"
+GATE="$KEPT_GATE"
+script "$WRITES_TEXT"
+refused "refused before this change and still: write_text to a payload path in quotes"
+script "$OLD_PATTERN"
+refused "refused before this change and still: a read the old pattern takes for a write, beside a payload path in quotes"
+GATE="$DRAFTS/open-alone/payload-write-gate.sh"
+script "$WRITES_TEXT"
+allowed "a draft where the new reading of open( stands in place of the old patterns lets the first through"
+GATE="$DRAFTS/no-first-pattern/payload-write-gate.sh"
+script "$OLD_PATTERN"
+allowed "a draft with the old pattern for open( taken out lets the second through"
+GATE="$DRAFTS/first-pattern-counts/payload-write-gate.sh"
+script "$READS"
+refused "a draft where the old pattern alone is enough for the new reading refuses a twin: a read of a joined payload path"
+GATE="$KEPT_GATE"
 
 case "$(ps -o command= -p "$WPID" 2>/dev/null || true)" in
   *claude-sync*watch*) check "the stand in watcher lived to the end of the suite" ok ;;
