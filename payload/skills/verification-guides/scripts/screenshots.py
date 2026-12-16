@@ -24,7 +24,8 @@ only when its screens all use a seed declared synthetic (made up data). Everythi
 Formats, read only here (the merge check imports this file, L370):
   verification-screenshots/1   the ```verification-screenshots manifest inside the `## Screenshots`
                                block of the PR body, between BEGIN and END
-  rendered-screenshots.jsonl   beside the HEAD receipt, the fingerprint of every block render wrote,
+  rendered-screenshots.jsonl   beside the HEAD receipt, the fingerprint of every block render or
+                               the runner's screenshots command wrote,
                                so a block edited by hand is refused, as rendered.jsonl does for run
                                records (#1572)
 
@@ -422,7 +423,7 @@ def remember_block(receipt_id, text, home=None):
 
 
 def load_block_digests(receipt_id, home=None):
-    """Every block fingerprint render wrote beside this receipt. No file is an answer: none."""
+    """Every block fingerprint render or write_section wrote beside this receipt. No file is an answer: none."""
     path = _digest_path(receipt_id, home)
     try:
         with open(path, errors="strict") as f:
@@ -523,9 +524,10 @@ def write_section(areas, slug, pr, base_rid, head_rid, gh=None, home=None, link=
     remember_block(head_rid, block, home)
     rc, out, err = _api(gh, "repos/%s/pulls/%d" % (slug, pr), "PATCH", {"body": new})
     if rc != 0:
-        v.fail("screenshots-body-not-written", "GitHub did not take the edit of #%d's description on %s (%s), so the"
-               " %s section is not known to be in it. Only the edit failed: run this again"
-               % (pr, slug, (err or "no reason given").strip()[:300], HEADING))
+        # A timeout can come after GitHub took the edit, so a failure here never says it did not.
+        v.fail("screenshots-body-not-written", "the edit of #%d's description on %s did not come back as made (%s),"
+               " so whether the %s section is in it is not known. Read the description, and run this again if it"
+               " does not show the pictures" % (pr, slug, (err or "no reason given").strip()[:300], HEADING))
     after = _json(out)
     landed = parse_block(after.get("body") or "") if isinstance(after, dict) and isinstance(
         after.get("body"), (str, type(None))) else {"text": None}

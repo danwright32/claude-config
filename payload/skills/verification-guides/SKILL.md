@@ -501,7 +501,8 @@ What the write holds to:
   block start or end lines that do not mark one block with a manifest that reads: stray ones, the
   two quoted in a person's own words, or a block damaged by hand. A person deletes them by hand,
   since nothing else in a description is ever removed),
-  `screenshots-body-not-written` (GitHub did not take the edit, its reason quoted) and
+  `screenshots-body-not-written` (the edit did not come back as made, its reason quoted; after a
+  time out it may still have landed, so read the description before running it again) and
   `screenshots-body-unconfirmed` (GitHub answered the edit and the description it answered with
   does not hold the section). After the last two the pictures are published and only the edit is
   owed: run the command again.
