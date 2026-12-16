@@ -103,24 +103,35 @@
 # Group 0, group 1 and the group the reader itself is in are never signaled. A first process the
 # reader could not look at (another account's) is there, so its group is left. Each group is
 # judged again, the same way, just before it is killed: a number can come to name another group
-# after the first look. A run killed in the moment between starting a group and recording it
-# leaves that one group.
+# after the first look. One thing more says a group is still the one that was asked to end: a
+# process that was in it before it was asked is in it still. So a group whose first process went
+# when asked, leaving one that did not, is killed however old its record is, and one that holds
+# only processes never seen in it is left to the age above. A run killed in the moment between
+# starting a group and recording it leaves that one group.
 #
 # A run signals a job of its own only while the shell's table of jobs says it is running. The
 # shell collects a job the moment it ends, before the wait on it here, and from then its number
 # is free for any process. A job that ended when asked may leave a member of its group that did
 # not: the group alone is then killed, while the number names no process. A job that had ended
-# before the run stopped is signaled by nothing, so a member it left is left.
+# before the run stopped is signaled by nothing from this shell. What it left running in its
+# group is stopped by the watcher every job is started with, a process in the job's own group
+# that waits for the job to end, asks whatever else the group holds to end, and kills the group,
+# itself included, if something is still there five seconds later. So a workflow script or a
+# runner that exits and leaves a process behind has it stopped then, whatever the script's exit
+# was, and that exit is still the one the run reads. A process that left the group (a session or
+# a group of its own) is out of the watcher's reach, as it is out of every stop's here, and a
+# watcher that was itself killed stops nothing: what its job leaves is then left, as before.
 #
-# EXIT: 0 passed, the lessons review included. 1 a check failed or the review has findings.
+# EXIT: 0 passed, with the lessons review passed or ended as no review (too large, failed, timed
+# out), which the PASSED line then says. 1 a check failed or the review has findings.
 # 2 it could not run (no branch, uncommitted changes, no fetch, a conflict, the lock held).
 # 3 another run of the same head is going. `verdict` exits 0 passed, 1 failed, 3 running, 4 never
 # run, 5 stopped without finishing, 6 passed but the pass no longer stands or is for another base,
 # 7 a record is there that this command did not write, 10 not needed here, 2 the record could not
 # be read.
 #
-# The deadline, the beat, the poll, the 24 hours, the wait for a lock and the ten minutes are
-# settings, not measurements. A record is kept RECORD_KEEP_DAYS and removed by a later run. That is the age
+# The deadline, the beat, the poll, the 24 hours, the wait for a lock, the ten minutes and the
+# watcher's five seconds are settings, not measurements. A record is kept RECORD_KEEP_DAYS and removed by a later run. That is the age
 # lib/ai-review-common.sh removes the lessons review's own files at: the gate reads the two
 # together for one head, so a pass that left first would send a head back for a check while its
 # review still stood.
@@ -143,10 +154,15 @@ LOCK_SECONDS=150
 # out again. So one is stopped only while the run that named it began no longer ago than a run
 # lasts, and ten minutes.
 LEADERLESS_SECONDS=$(( DEADLINE + 600 ))
+# The watcher beside each job: the seconds between its looks, and how many looks it gives what
+# the job left running to end when asked before it kills its group. About five seconds in all.
+LEFT_LOOK=0.2
+LEFT_LOOKS=25
 # For a suite only, under the hooks' test marker: a sleep that returns at once, the lessons review
-# asked of a stand in, fewer looks at a held lock, the time a record is stamped and aged by, and
-# a stand in every signal and every look at a process goes to, the shared lock's looks included,
-# so a suite can read what would be signaled without it being sent.
+# asked of a stand in, fewer looks at a held lock, the time a record is stamped and aged by, a
+# shorter time between a watcher's looks, and a stand in every signal and every look at a process
+# this shell makes goes to, the shared lock's looks included, so a suite can read what would be
+# signaled without it being sent. A watcher's signals go to its own group and are always sent.
 SLEEP=sleep
 REVIEW="$LIB_DIR/pr-review.sh"
 now(){ date +%s; }
@@ -155,6 +171,8 @@ if [ "${HOOK_TESTS_RUNNING:-}" = 1 ]; then
   [ -z "${PR_OPENING_CHECK_KILL:-}" ] || kill(){ "$PR_OPENING_CHECK_KILL" "$@"; }
   REVIEW="${PR_OPENING_CHECK_REVIEW:-$REVIEW}"
   LOCK_SECONDS="$(num_or "${PR_OPENING_CHECK_LOCK_SECONDS:-}" "$LOCK_SECONDS")"
+  # Above zero only: a watcher that waited no time between looks would never rest.
+  case "${PR_OPENING_CHECK_LEFT_LOOK_SECONDS:-}" in ''|*[!0-9.]*|*.*.*) ;; *[1-9]*) LEFT_LOOK="$PR_OPENING_CHECK_LEFT_LOOK_SECONDS" ;; esac
   case "${PR_OPENING_CHECK_NOW:-}" in ''|*[!0-9]*) ;; *) now(){ printf '%s' "$PR_OPENING_CHECK_NOW"; } ;; esac
 fi
 
@@ -250,11 +268,15 @@ group_ours(){   # $1 = a process group, $2 = when its first process began, as re
   [ "$3" -le "$LEADERLESS_SECONDS" ] || return 1
   kill -0 -- "-$1" 2>/dev/null
 }
+# Every process ps lists, a line each: its group, its number and when it began.
+group_members(){
+  ps -A -o pgid=,pid=,lstart= 2>/dev/null | awk '{ g = $1; p = $2; $1 = ""; $2 = ""; sub(/^ +/, ""); print g "\t" p "\t" $0 }'
+}
 # What the loaded record's run left when it was killed: every group it names is stopped and the
 # folder its clones were in is removed. Only for a record whose owner is gone. Returns 0 when
 # something was there.
 reap_left(){
-  local label a b g i round groups="" folders="" still did=1
+  local label a b g i round groups="" folders="" still seen did=1
   # Whether a group the record names is still this run's to signal, asked afresh before each
   # signal: a number that named this run's group at one look can name another's at the next.
   left_ours(){   # $1 = a group the loaded record names
@@ -262,6 +284,15 @@ reap_left(){
     began="$(awk -F'\t' -v g="$1" '$1 == "group" && $2 == g { print $3; exit }' <<< "$rbody")"
     age=$(( $(now) - $(num_or "$(field started)" 0) ))
     group_ours "$1" "$began" "$age"
+  }
+  # Whether a process that was in the group before it was asked to end is in it still. While one
+  # is, the number has named this one group throughout, whatever became of its first process: the
+  # system hands a group's number to nothing else while the group holds a process.
+  seen_still(){   # $1 = a group that was asked to end
+    [ -n "$seen" ] || return 1
+    awk -F'\t' -v g="$1" 'FILENAME == ARGV[1] { if ($1 == g) was[$2 "\t" $3] = 1; next }
+      $1 == g && (($2 "\t" $3) in was) { found = 1; exit }
+      END { exit !found }' <(printf '%s\n' "$seen") <(group_members)
   }
   while IFS=$'\t' read -r label a b; do
     case "$label" in
@@ -271,6 +302,9 @@ reap_left(){
       work) folders+="$a"$'\n' ;;
     esac
   done <<< "$rbody"
+  # Read before any group is judged, so what it shows of a group then judged this run's, by its
+  # first process, was in that same group.
+  seen=""; [ -z "$groups" ] || seen="$(group_members)"
   still=""
   for g in $groups; do
     if left_ours "$g"; then kill -TERM -- "-$g" 2>/dev/null; still="$still $g"; did=0; fi
@@ -286,7 +320,10 @@ reap_left(){
       [ -n "$groups" ] || break
       "$SLEEP" 1; i=$((i + 1))
     done
-    [ "$round" = killed ] || for g in $groups; do left_ours "$g" && kill -KILL -- "-$g" 2>/dev/null; done
+    # A group that lost its first process as it was asked to end is no longer judged this run's
+    # by that process, and past the age above not by its number either: it is killed all the same
+    # while a process seen in it before it was asked is in it still.
+    [ "$round" = killed ] || for g in $groups; do { left_ours "$g" || seen_still "$g"; } && kill -KILL -- "-$g" 2>/dev/null; done
   done
   while IFS= read -r a; do
     # Only a folder this command names its own way, never a link to one.
@@ -469,6 +506,57 @@ job_running(){   # $1 = the pid of a job this shell started
   for p in $(jobs -pr; jobs -ps); do [ "$p" = "$1" ] && return 0; done
   return 1
 }
+# The watcher that runs beside a job, in the job's own process group. It is what stops a process
+# the job leaves running when it ends. By then the job's number is free for any process, so
+# nothing outside the group can tell that group from another by the number; the watcher is in the
+# group, and the one it signals is its own. It ignores the request to end that a stop sends the
+# group, so it is still there to end what did not, and it holds no path in its arguments, so a
+# search for a clone's processes by the clone's folder does not find it.
+WATCH_PL='
+my ($lead, $look, $looks) = @ARGV;
+$SIG{TERM} = "IGNORE";
+chdir "/";
+open(STDIN, "<", "/dev/null"); open(STDOUT, ">", "/dev/null");
+exit 0 unless getpgrp() == $lead;
+sub others {   # how many other processes the group holds, or -1 where ps did not say
+  my $ps = open(my $fh, "-|", "ps", "-A", "-o", "pid=,pgid=") or return -1;
+  my ($n, $me) = (0, 0);
+  while (my $line = <$fh>) {
+    my ($p, $g) = split " ", $line;
+    next unless defined $g;
+    $me = 1 if $p == $$;
+    # Not the job itself, which has ended by the time this is asked and is listed until the
+    # shell that started it has collected it.
+    $n++ if $g == $lead && $p != $$ && $p != $ps && $p != $lead;
+  }
+  close $fh;
+  return $me ? $n : -1;
+}
+select(undef, undef, undef, $look) while getppid() == $lead;
+my $left = others();
+exit 0 if $left == 0;
+print STDERR "pr-opening-check: the job that ran as process $lead ended",
+  $left == 1 ? " and left 1 other process of its group running. It is stopped now.\n"
+  : $left > 1 ? " and left $left other processes of its group running. They are stopped now.\n"
+  : ", and ps did not say whether it left a process of its group running. Its group is stopped all the same.\n";
+kill "TERM", 0;
+for (1 .. $looks) { select(undef, undef, undef, $look); exit 0 if others() == 0 }
+kill "KILL", 0;
+'
+# What every job is started through: it becomes the first process of a group of its own, starts
+# the watcher in that group, then becomes the command it was handed.
+LEAD_PL='
+setpgrp(0, 0);
+my ($watch, $look, $looks) = (shift, shift, shift);
+my $lead = $$;
+my $w = fork();
+if (defined $w && $w == 0) { $SIG{TERM} = "IGNORE"; exec $^X, "-e", $watch, $lead, $look, $looks or exit 127 }
+defined $w or print STDERR "pr-opening-check: no watcher could be started beside this job (fork: $!), so a process it leaves running when it ends is not stopped.\n";
+exec @ARGV or exit 127;
+'
+in_own_group(){   # the command to become -> never returns
+  exec perl -e "$LEAD_PL" "$WATCH_PL" "$LEFT_LOOK" "$LEFT_LOOKS" "$@"
+}
 # A workflow script's job is forgotten once it has been waited on or stopped.
 direct_drop(){   # $1 = its pid
   local p kept=""
@@ -479,6 +567,7 @@ stop_group(){   # $1 = a job this shell started in a process group of its own
   local i=0 there
   [ -n "$1" ] || return 0
   # A job that has already ended is signaled by nothing: its number may be any process's by now.
+  # What it left running in its group was its watcher's to stop.
   if job_running "$1"; then
     # The group exists only once perl has run setpgrp, so the job's own pid is signalled too.
     kill -TERM -- "-$1" 2>/dev/null; kill -TERM "$1" 2>/dev/null
@@ -702,7 +791,7 @@ runner_deal(){   # $1 = a clone, $2 = a file of suite paths, $3 = where the deal
 }
 runner_start(){   # $1 = a clone, $2 = the deal, $3 = where its output goes -> sets runner_pid
   local runner="$1/payload/hooks/run-all-tests.sh"
-  (cd "$1" && exec perl -e 'setpgrp(0, 0); exec @ARGV or exit 127' env -u HOOK_TESTS_DEAL \
+  (cd "$1" && in_own_group env -u HOOK_TESTS_DEAL \
     HOOK_TESTS_ROOT="$1" HOOK_TESTS_DEALT="$2" HOOK_TESTS_PART=1 HOOK_TESTS_PARTS=2 HOOK_TESTS_SLOT=0 \
     HOOK_TESTS_UNMEASURED_FILE="$2.still" bash "$runner") > "$3" 2>&1 </dev/null &
   runner_pid=$!
@@ -934,7 +1023,7 @@ BAD
         if [ "$d_args" = 2 ]; then set -- "$base_sha" "$head"; else set -- "$base_sha"; fi
         # Nothing is printed between this start and the wait below that reaps it by the same name:
         # the script writes to a file of its own.
-        (cd "$wt" && exec perl -e 'setpgrp(0, 0); exec @ARGV or exit 127' bash "$wt/$d_path" "$@") > "$work/direct.$i.out" 2>&1 </dev/null &
+        (cd "$wt" && in_own_group bash "$wt/$d_path" "$@") > "$work/direct.$i.out" 2>&1 </dev/null &
         d_pid=$!
         printf '%s\n' "$d_pid" > "$work/direct.$i.pid"
         direct_pids="$direct_pids $d_pid"
@@ -1142,10 +1231,21 @@ if [ "$rc" -eq 0 ]; then
   ahead=""
   pushed="$(git -C "$top" rev-parse --verify -q "refs/remotes/origin/$branch^{commit}" 2>/dev/null)" || pushed=""
   [ "$pushed" = "$head" ] || ahead=" origin does not have $short as $branch yet, so push it first: the gate opens a pull request only on the commit origin holds."
-  if [ -n "$has_checks" ]; then
-    say "PASSED: $branch at $short holds origin/$base (${base_sha:0:7}), its whole repository checks passed${main_red:+ (with main red, named above)} and its lessons review is done. The pass is recorded for $short alone, and stands for 24 hours while $short still merges cleanly with origin/$base.$ahead"
+  holds="$branch at $short holds origin/$base (${base_sha:0:7})"
+  checks_passed="its whole repository checks passed${main_red:+ (with main red, named above)}"
+  # A review that ended as no review is not done, so the line that says the run passed says so.
+  if [ "$review_state" = "no review" ]; then
+    unfinished="Its lessons review did not finish, so the merge gate asks for it again."
+    if [ -n "$has_checks" ]; then holds="$holds and $checks_passed. $unfinished"; else holds="$holds. $unfinished"; fi
+  elif [ -n "$has_checks" ]; then
+    holds="$holds, $checks_passed and its lessons review is done."
   else
-    say "PASSED: $branch at $short holds origin/$base (${base_sha:0:7}) and its lessons review is done. This repository has no whole repository checks, so none was run.$ahead"
+    holds="$holds and its lessons review is done."
+  fi
+  if [ -n "$has_checks" ]; then
+    say "PASSED: $holds The pass is recorded for $short alone, and stands for 24 hours while $short still merges cleanly with origin/$base.$ahead"
+  else
+    say "PASSED: $holds This repository has no whole repository checks, so none was run.$ahead"
   fi
 fi
 exit "$rc"
