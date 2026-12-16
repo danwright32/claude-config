@@ -6554,7 +6554,10 @@ the background, does this, in order:
    the suites listed, by the gate's own comparison (above, "Six more guards"). Beside them it runs each script a pull request workflow step runs on the pull
    request's base, or its base and head: `lib/ci-direct-checks.py` reads `.github/workflows` for
    them, so a step added there is run here with no list to keep.
-4. Asks the lessons review of the head, the push gate's question, and waits for it.
+4. Asks the lessons review of the head, the push gate's question, and waits for it. A review that
+   ended as no review (too large, failed, timed out) is not held against the head, and the
+   `PASSED` line then says it did not finish and that the merge gate asks for it again, never
+   that it is done (#5197).
 5. Records the result of step 3 for that exact head, signed as described below, and says each
    check that failed by name. What the runner printed is kept in a file of that run's own, which
    the `FAILED` line names, so a second run of a head never writes into what a session is reading
@@ -6588,8 +6591,13 @@ only while the run that named it began no longer ago than a run's deadline and t
 setting, not measured). Group 0, group 1 and the group the reader itself is in are never signaled.
 A first process the reader could not look at (another account's) is not read as none: that group
 is left. Each group is judged again, the same way, just before it is killed, so one whose number
-came to name something else after it was asked to end is left. A run killed in the moment between
-starting a group and recording it leaves that one group running.
+came to name something else after it was asked to end is left. One thing more says a group is
+still the one that was asked: a process that was in it before it was asked, by its number and
+when it began, is in it still, and while a group holds a process its number is handed to nothing
+else. So a group whose first process went when asked, leaving a member that did not, is killed
+however old its record is (#5174), and one holding only processes never seen in it is left to the
+age above. A run killed in the moment between starting a group and recording it leaves that one
+group running.
 
 **A run signals only its own jobs that are still running.** The shell collects a job the moment it
 ends, before the command waits on it, and from then the job's number is free for any other process
@@ -6598,6 +6606,22 @@ load). So before each signal the run asks the shell's own table whether the job 
 and a job that has ended is signaled neither by its number nor as a group. A job that ends when
 asked may leave a member that did not, so its group alone is then killed, and only while its
 number names no process.
+
+**What a job leaves running when it ends is stopped from inside its group (#5174).** A workflow
+script that exits 0 with a child still running (`sh -c 'sleep 300 & exit 0'`), or a runner whose
+suite did the same, used to leave that child running: the run waits on a workflow script only
+after the suites, minutes later, and by then the script's number can name another process, so no
+signal by that number is safe. So every job is started with a watcher, a small process in the
+job's own group. It waits for the job to end, asks whatever else the group holds to end, and
+kills the group, itself included, if something is still there five seconds later (a setting, not
+measured). The group it signals is its own, so no number is trusted. It is in the job's group
+but is not the job's child: `run-all-tests.sh` ends every child it has on its way out, a normal
+finish included (`lib/kill-tree.sh`), and would end a watcher among them before a process a
+suite left could be stopped. The job's exit is still the one the run reads, and the job's output
+says how many processes were left, that the group was asked to end, and whether it then had to
+be killed. Where `ps` cannot be read the watcher cannot count what was left, and it stops its
+group all the same, saying so: that group holds only what the job started. A process that moved
+to a session or group of its own is out of its reach, as it is out of every stop's here.
 
 `review-before-pr-gate.sh` asks that record first (`verdict`), before either review, and only in a
 repository that has whole repository checks: one whose checkout holds
