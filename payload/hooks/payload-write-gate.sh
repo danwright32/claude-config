@@ -116,25 +116,23 @@ after_call(){
   return 1
 }
 
-# EACH REFUSAL NAMES THE READING THAT MADE IT, AND THE INSTALLED GATE LOGS IT (claude-config#5148).
-#
-# Without a record, each form of text this gate wrongly took for a write was found only by digging
-# through session transcripts (#2722, #2789, #3152, #4119, #5081). So on the way out of a refusal
-# made before a call, lib/payload-write-refusal-log.py says in one last sentence which reading made
-# it, and writes it to a log that tools/payload-gate-replay.sh reads back through two versions of
-# this gate.
+# EACH REFUSAL NAMES THE READINGS THAT MADE IT, AND THE INSTALLED GATE LOGS IT. On the way out of a
+# refusal made before a call, lib/payload-write-refusal-log.py says in one last sentence every
+# reading that named the refused destination, and writes the refusal to a log that
+# tools/payload-gate-replay.sh reads back through two versions of this gate.
 #
 # THE LOG NEVER DECIDES ANYTHING. It runs after the refusal has been said, in the exit trap, and
 # the gate leaves with the code it was leaving with whatever the writer does: a writer missing,
-# failing, slow (it ends itself within 3 seconds) or facing a log it cannot write loses the record
-# and nothing else. A call let through, and every exit after a call, runs nothing here.
+# failing, slow (it bounds its own time) or facing a log it cannot write loses the record and
+# nothing else. A call let through, and every exit after a call, runs nothing here.
 #
 # WHERE: only the installed gate (~/.claude/hooks) logs by itself, to ~/.claude-payload-write-gate-
 # refusals, outside ~/.claude so the sync never carries it. A copy run from anywhere else (a
-# checkout, a suite, a replay) logs nothing unless PAYLOAD_WRITE_REFUSAL_LOG names a folder, so the
-# suites' hundreds of planted refusals never push real ones out of a log bounded in size (L191).
-# PAYLOAD_WRITE_REFUSAL_LOG=off turns it off. What a record keeps, and how the log is bounded, is
-# said in the writer.
+# checkout, a replay) logs nothing unless PAYLOAD_WRITE_REFUSAL_LOG names a folder by its full
+# path; any other value counts as none named, and off turns it off. The suites are installed
+# beside this gate, so lib/suite-isolation.sh points that variable at a throwaway folder for every
+# suite, and planted refusals never push real ones out of a log bounded in size. What a record
+# keeps, and how the log is bounded, is said in the writer.
 REFUSAL_READING=""
 refusing_line=""
 GATE_ORIGINS=""
@@ -143,6 +141,10 @@ refusal_named(){
   [ -f "$writer" ] || return 0
   # Runs after the gate has answered: with no python3 the refusal stands, unnamed and unlogged.
   command -v python3 >/dev/null 2>&1 || return 0
+  case "$log" in
+    /*|off) ;;
+    *) log="" ;;
+  esac
   if [ -z "$log" ]; then
     here="$(cd "$HOOK_DIR" 2>/dev/null && pwd -P)"
     installed="$(cd "${HOME:-/nonexistent}/.claude/hooks" 2>/dev/null && pwd -P)"
@@ -622,19 +624,29 @@ def command_settings(words):
 
 cwd = os.environ.get("GATE_CWD") or os.getcwd()
 
-# WHICH READING NAMED EACH DESTINATION (claude-config#5148). The list holds what it always held, in
-# the same order; beside it, each destination is noted with the reading that named it first, which
-# the refusal names and its log keeps. READING_NOW is set where each reading starts. Nothing is
-# judged from the note.
+# WHICH READINGS NAMED EACH DESTINATION. The list holds what it always held, in the same order;
+# beside it, each destination is noted with every reading that named it, in the order they named
+# it, which the refusal names and its log keeps. A reading that names a destination already listed
+# asks whether it is in the list before adding it, so that question notes it too. READING_NOW is
+# set where each reading starts. Nothing is judged from the note.
 READING_NOW = ["commands"]
 FILES_OPENED = []
 class Destinations(list):
     def __init__(self):
         super().__init__()
         self.by = {}
+    def note(self, t):
+        named = self.by.setdefault(t, [])
+        if READING_NOW[0] not in named:
+            named.append(READING_NOW[0])
     def append(self, t):
-        self.by.setdefault(t, READING_NOW[0])
+        self.note(t)
         super().append(t)
+    def __contains__(self, t):
+        found = super().__contains__(t)
+        if found:
+            self.note(t)
+        return found
 targets = Destinations()
 
 # A directory only the shell can work out (a cd to a variable, or to an OLDPWD this cannot know) is
@@ -3448,6 +3460,9 @@ for at, seg in in_turn():
         add(m.group(1), base)
     # A script opens a relative path from where it runs, which is where a cd earlier in the command
     # left it, not the session directory (claude-config#2128).
+    # A quoted path a script in this segment writes is the path reading, applied to the segment.
+    segment_is = READING_NOW[0]
+    READING_NOW[0] = "paths"
     for m in (re.finditer(SCRIPT_PATH, seg) if WRITE_SCRIPT else ()):
         add(m.group(1), base)
         placed.add(m.group(1))
@@ -3456,6 +3471,7 @@ for at, seg in in_turn():
     for m in (re.finditer(MAYBE_PATH, seg) if WRITE_SCRIPT else ()):
         if m.group(1) not in placed:
             add_maybe(m.group(1), base)
+    READING_NOW[0] = segment_is
     # A redirection among these words is placed with them, unlike in place_link below: this loop
     # and plain_writes judge a command as it is typed, and a typed link command with 2>/dev/null
     # run inside a payload folder is refused for that word. Taking it out here lets through
@@ -3476,11 +3492,13 @@ for at, seg in in_turn():
             untold("a command an inline script hands to a shell as a value: " + m.group(1)[:80], UNTOLD_STRING, base)
     except Exception:
         untold("a command string an inline script hands to a shell", UNTOLD_STRING, base)
+    READING_NOW[0] = "paths"
     for m in re.finditer(OPENED_PATH, seg):
         add(m.group(1), base)
         placed.add(m.group(1))
         if typed:
             placed_own.add(m.group(1))
+    READING_NOW[0] = segment_is
     words = seg.split()
     if not words:
         continue
@@ -4112,7 +4130,7 @@ seen = []
 for t in targets:
     if t not in seen:
         seen.append(t)
-# First, one line of where each destination came from (claude-config#5148), for the last sentence
+# First, one line of where each destination came from, for the last sentence
 # of a refusal and its log alone, cut off by the shell before anything is judged. Then the
 # destinations, exactly as they were printed before it.
 def rows_for(reading):
@@ -4399,7 +4417,7 @@ refuse_untold=""
 while IFS= read -r t; do
   [ -n "$t" ] || continue
   # The line as the reading printed it: the loop leaves on the first refusal, so after it this is
-  # the destination that refused, for the refusal log (claude-config#5148).
+  # the destination that refused, for the refusal log.
   refusing_line="$t"
   case "$t" in
     # A part of the command this gate could not tell the writes of (claude-config#3689): a command

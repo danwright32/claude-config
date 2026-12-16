@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
-# Tests for the payload write gate's refusal log (claude-config#5148).
+# Tests for the payload write gate's refusal log.
 #
-# Each refusal the gate makes names the reading that made it, in the last sentence it says, and
-# the installed gate writes it to a log on this Mac that a replay can read back
+# Each refusal the gate makes names every reading that refused it, in the last sentence it says,
+# and the installed gate writes it to a log on this Mac that a replay can read back
 # (tools/payload-gate-replay.sh). What this suite holds:
-#   1. each kind of refusal names its reading, and the log record names the same one;
-#   2. what a record keeps: the least a replay needs, a secret taken out, an Edit's text never;
-#   3. where the log is: beside the installed gate alone, unless a folder is named, and never
-#      for a call let through;
-#   4. how it is bounded, in size, in age and in the script copies it keeps;
+#   1. each kind of refusal names its readings, and the log record names the same;
+#   2. what a record keeps: the least a replay needs, a secret taken out, an Edit's text never,
+#      and of a file the gate read only its path and a hash;
+#   3. where the log is: beside the installed gate alone, unless a full path is named, never for
+#      a call let through, and never from a suite;
+#   4. how it is bounded in size and age, and that a bad line stops no later record;
 #   5. a log that cannot be written leaves the refusal standing, exactly as it was said, and a
 #      call let through stays let through and silent.
 #
@@ -136,26 +137,34 @@ runbash "echo x > $FIX/dev/payload/LESSONS.md"
 refused "n01: a redirect into payload is refused"
 first_line_is "n01: its first line is the refusal it always was" "claude-sync: REFUSED a write to $FIX/dev/payload/LESSONS.md."
 last_says "n01: its last line names the heredoc line reading" "(lines)"
-field_is "n01: the record names the same reading" "$LOG" 'r["reading"]' "lines"
+field_is "n01: the record names the same readings, one here" "$LOG" 'r["readings"]' "['lines']"
 field_is "n01: and what was refused" "$LOG" 'r["what"]' "$FIX/dev/payload/LESSONS.md"
+
+# A quoted path an inline script writes is found by the path reading, applied to a line of the
+# command, and that reading is what the refusal names, never the line reading it was applied to.
+fresh
+runbash "cd $FIX/dev && python3 -c \"open('payload/LESSONS.md','w').write('x')\""
+refused "n10: an inline script given as a string, writing a payload file, is refused"
+last_says "n10: its last line names the path reading, which found the destination" "(paths)"
+field_is "n10: the record names the same, and not the line reading" "$LOG" 'r["readings"]' "['paths']"
 
 fresh
 runedit "$FIX/dev/payload/LESSONS.md" "new text"
 refused "n02: an Edit of a payload file is refused"
 last_says "n02: it names the tool's own path" "(tool path)"
-field_is "n02: the record names the same" "$LOG" 'r["reading"]' "tool path"
+field_is "n02: the record names the same" "$LOG" 'r["readings"]' "['tool path']"
 
 fresh
 runbash "cd $FIX/dev/payload && sed -i '' 's/a/b/' ../tests/a.sh"
 refused "n03: a sed -i run in payload/, whose expression is also the name of a file there, is refused"
 last_says "n03: it names the sed expression row of the text table" "(row: sed expression)"
-field_is "n03: the record names the same" "$LOG" 'r["reading"]' "row: sed expression"
+field_is "n03: the record names the same" "$LOG" '"row: sed expression" in r["readings"]' "True"
 
 fresh
 runbash "echo x > $FIX/elsewhere/one"
 refused "n04: a write to a file with two names is refused"
 last_says "n04: it names the real path reading" "(real path)"
-field_is "n04: the record names the same" "$LOG" 'r["reading"]' "real path"
+field_is "n04: the record names the same" "$LOG" '"real path" in r["readings"]' "True"
 
 fresh
 runbash 'echo x > "$RA/payload/x"'
@@ -167,7 +176,7 @@ fresh
 runbash "cd $FIX/dev && bash tests/mk.sh"
 refused "n06: a script file that links into payload is refused"
 last_says "n06: it names the script file reading" "(script files)"
-field_is "n06: the record names the same" "$LOG" 'r["reading"]' "script files"
+field_is "n06: the record names the same" "$LOG" '"script files" in r["readings"]' "True"
 
 fresh
 mkdir -p "$FIX/nolib/lib"
@@ -177,7 +186,7 @@ rm -f "$FIX/nolib/lib/sync-clone.sh"
 GATE="$FIX/nolib/payload-write-gate.sh" runbash "echo x > $FIX/dev/payload/LESSONS.md"
 refused "n07: a gate missing a library refuses a call naming payload/"
 last_says "n07: it names no reading, a library it could not load" "(library)"
-field_is "n07: the record names the same" "$LOG" 'r["reading"]' "library"
+field_is "n07: the record names the same" "$LOG" 'r["readings"]' "['library']"
 
 fresh
 # A payload it cannot read is judged in the folder the gate runs in, never one the suite was run from.
@@ -186,7 +195,7 @@ gate '{"tool_name": "Bash", "cwd": "'"$FIX/dev"'", "tool_input": {"command": "ec
 cd "$FIX" || not_run "cannot enter $FIX"
 refused "n08: a hook payload that is not JSON and names payload/ is refused"
 last_says "n08: it names no reading, a call it could not read" "(unread call)"
-field_is "n08: the record names the same" "$LOG" 'r["reading"]' "unread call"
+field_is "n08: the record names the same" "$LOG" 'r["readings"]' "['unread call']"
 field_is "n08: and keeps none of the text it could not read" "$LOG" 'r.get("input")' "None"
 
 fresh
@@ -196,7 +205,7 @@ print("cd %s && python3 - <<'EOF'\nopen('payload/LESSONS.md','w').write('x')\nEO
 PY
 runbash "$(cat "$FIX/many.cmd")"
 refused "n09: an inline script writing a payload file is refused"
-READING9="$(field "$LOG" 'r["reading"]')"
+READING9="$(field "$LOG" 'r["readings"][0]')"
 case "$READING9" in
   lines|commands|strings|paths|places|again|fed|crude|"script files"|"unread text"|"real path"|"row: "*) check "n09: the record names a reading of the command ($READING9)" ok ;;
   *) check "n09: the record names a reading of the command" "it named '$READING9'" ;;
@@ -248,12 +257,49 @@ grep -q "$TOKEN" "$LOG/refusals.jsonl" 2>/dev/null \
 field_is "k18: the record says the command was withheld" "$LOG" 'bool(r["withheld"]) and r.get("input") is None' "True"
 
 fresh
+git -C "$FIX/dev" -c core.fsmonitor=false add tests/mk.sh
 runbash "cd $FIX/dev && bash tests/mk.sh"
 field_is "k19: a script file the gate read is named" "$LOG" '[f["path"] for f in r["files"]]' "['$FIX/dev/tests/mk.sh']"
 BLOB="$(git hash-object "$FIX/dev/tests/mk.sh")"
-field_is "k20: by its blob" "$LOG" 'r["files"][0]["blob"]' "$BLOB"
-cmp -s "$LOG/files/$BLOB" "$FIX/dev/tests/mk.sh" && check "k21: and a copy of it is kept, so a replay reads what this gate read" ok \
-  || check "k21: and a copy of it is kept, so a replay reads what this gate read" "no copy at files/$BLOB"
+field_is "k20: a file git tracks, by its blob, which a replay reads back from git" "$LOG" '(r["files"][0]["tracked"], r["files"][0]["blob"])' "(True, '$BLOB')"
+grep -r -q -F "payload/hooks/z.sh" "$LOG" 2>/dev/null && check "k21: and nothing of its text is kept in the log" "it is" \
+  || check "k21: and nothing of its text is kept in the log" ok
+
+fresh
+printf 'DB_PASS=Tr0ub4dor-FAKE-env-value\n' > "$FIX/dev/tests/.env"
+runbash "cd $FIX/dev && source tests/.env && echo x > payload/LESSONS.md"
+refused "k23: a command that sources an env file and writes payload is refused"
+field_is "k23: the env file, which git does not track, is named by its sha256 alone" "$LOG" \
+  '[(f["path"], f["tracked"], len(f["sha256"]), "blob" in f) for f in r["files"]]' "[('$FIX/dev/tests/.env', False, 64, False)]"
+grep -r -q -F "Tr0ub4dor" "$LOG" 2>/dev/null && check "k24: and nothing of the env file is anywhere in the log" "its value is" \
+  || check "k24: and nothing of the env file is anywhere in the log" ok
+rm -f "$FIX/dev/tests/.env"
+
+# Every key shape the shared redactor takes out of a command (test-review-redact.sh holds the
+# same shapes), each in a refused command: none of it reaches the log.
+fresh
+k=0
+while IFS='|' read -r label secret command; do
+  [ -n "$label" ] || continue
+  k=$((k + 1))
+  fresh
+  runbash "$(printf '%b' "$command") > $FIX/dev/payload/LESSONS.md"
+  if [ "$RC" -ne 2 ]; then check "k25.$k: $label" "not refused (exit $RC)"
+  elif grep -r -q -F -- "$secret" "$LOG" 2>/dev/null; then check "k25.$k: $label" "it reached the log"
+  else check "k25.$k: $label" ok; fi
+done <<'SHAPES'
+a short password in an environment assignment|hunter2pw|PGPASSWORD=hunter2pw psql -c 'select 1'
+a long value under a name the list does not hold|Tr0ub4dor|export DB_PASS=Tr0ub4dor-long-value-FAKE0123; echo x
+a password inside an address|S3cr3tPassw0rdFAKE|curl https://deploy:S3cr3tPassw0rdFAKE@example.invalid/x
+a password after curl -u|S3cr3tPassw0rdFAKE|curl -u admin:S3cr3tPassw0rdFAKE https://example.invalid/x
+a private key block in a heredoc|MIIEvQIBADANBgkqhkiG9w0BAQEFAASC|cat <<'EOF'\n-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCFAKEfakeFAKEfake0123456789abcd\n-----END PRIVATE KEY-----\nEOF\necho x
+a 40 character key holding a slash|wJalrXUtnFEMI|AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG/bPxRfiCYFAKEKEY012 aws s3 ls
+32 hex characters in a header of another name|0123456789abcdef0123456789abcdef|curl -H 'X-Auth: 0123456789abcdef0123456789abcdef' https://example.invalid
+a key in a query string|key-FAKE0123fake|curl 'https://example.invalid/v1?key=key-FAKE0123fake'
+a short password in a JSON body|hunter2pw|curl -d '{"password":"hunter2pw"}' https://example.invalid
+a token in an Authorization header with no scheme|Zz9FAKEfake0123yY8xX7wW6|curl -H 'Authorization: Zz9FAKEfake0123yY8xX7wW6' https://example.invalid
+a known token split by a line continuation|ghp_FAKEfake01|curl -H 'Authorization: token ghp_FAKEfake01\\\n23456789abcdFAKE' https://example.invalid
+SHAPES
 
 fresh
 python3 -c 'import sys; print("echo " + "a" * 70000 + " > " + sys.argv[1])' "$FIX/dev/payload/LESSONS.md" > "$FIX/long.cmd"
@@ -288,6 +334,17 @@ fresh
 runbash "cat $FIX/dev/payload/LESSONS.md"
 allowed "w05: a read is let through"
 [ ! -e "$LOG/refusals.jsonl" ] && check "w05: and nothing is logged for it" ok || check "w05: and nothing is logged for it" "a record was written"
+# A log folder named by a relative path would land in whatever folder the session stands in.
+mkdir -p "$FIX/standing"
+cd "$FIX/standing" || not_run "cannot enter $FIX/standing"
+rm -rf "$FIX/home/.claude-payload-write-gate-refusals"
+LOG=relative-log GATE="$INST/payload-write-gate.sh" GATE_HOME="$FIX/home" runbash "echo x > $FIX/dev/payload/LESSONS.md"
+cd "$FIX" || not_run "cannot enter $FIX"
+refused "w07: with a relative log folder named the installed gate still refuses"
+[ -z "$(ls -A "$FIX/standing")" ] && check "w07: and makes no folder where it stands" ok || check "w07: and makes no folder where it stands" "it made: $(ls -A "$FIX/standing")"
+[ "$(records "$FIX/home/.claude-payload-write-gate-refusals")" = 1 ] && check "w07: and logs where it would with none named" ok \
+  || check "w07: and logs where it would with none named" "no record in $FIX/home/.claude-payload-write-gate-refusals"
+rm -rf "$FIX/home/.claude-payload-write-gate-refusals"
 # The suites are installed beside the gate, so one run from there is the installed gate: the shared
 # suite isolation must point the log away from that home, as it does every other record.
 rm -rf "$FIX/home/.claude-payload-write-gate-refusals"
@@ -342,21 +399,28 @@ grep -q NEWER-RECORD "$LOG/refusals.jsonl" && check "b05: a record younger than 
 [ "$(records "$LOG")" = 2 ] && check "b05: beside the new one" ok || check "b05: beside the new one" "$(records "$LOG") records"
 
 fresh
-mkdir -p "$LOG/files"
-printf 'not named by any record\n' > "$LOG/files/0123456789012345678901234567890123456789"
-runbash "cd $FIX/dev && bash tests/mk.sh"
-[ ! -e "$LOG/files/0123456789012345678901234567890123456789" ] && check "b06: a copy no record names is removed" ok \
-  || check "b06: a copy no record names is removed" "it is still there"
-[ -e "$LOG/files/$BLOB" ] && check "b07: a copy a record names is kept" ok || check "b07: a copy a record names is kept" "it went"
-
-fresh
 printf 'big\n' > "$FIX/dev/tests/big.sh"
 head -c 70000 /dev/zero | tr '\0' '#' >> "$FIX/dev/tests/big.sh"
 printf '\nln -s ../tests/a.sh payload/hooks/z.sh\n' >> "$FIX/dev/tests/big.sh"
 runbash "cd $FIX/dev && bash tests/big.sh"
-refused "b08: a script file larger than a copy keeps"
-field_is "b08: is named with no copy, and says why" "$LOG" 'r["files"][0]["kept"] is False and "64" in r["files"][0]["why"]' "True"
-[ -z "$(ls "$LOG/files" 2>/dev/null)" ] && check "b09: and nothing of it is copied" ok || check "b09: and nothing of it is copied" "$(ls "$LOG/files")"
+refused "b06: a large script file"
+field_is "b06: is named by its hash" "$LOG" '[len(f["sha256"]) for f in r["files"]]' "[64]"
+[ "$(ls -A "$LOG" | tr '\n' ' ')" = ".lock refusals.jsonl " ] && check "b07: and the log folder holds its records and nothing else" ok \
+  || check "b07: and the log folder holds its records and nothing else" "it holds: $(ls -A "$LOG" | tr '\n' ' ')"
+
+# A line that is not a record as this writer writes it must not stop the records after it.
+fresh
+mkdir -p "$LOG"
+printf '{"v": 1, "at": 12345}\n' > "$LOG/refusals.jsonl"
+runbash "echo x > $FIX/dev/payload/LESSONS.md"
+runbash "echo x > $FIX/dev/payload/LESSONS.md"
+[ "$(records "$LOG")" = 3 ] && check "b08: a line whose time is a number stops no later record" ok \
+  || check "b08: a line whose time is a number stops no later record" "$(records "$LOG") lines, not 3"
+fresh
+mkdir -p "$LOG"
+printf '{"v": 1, "at": "2026-01-01T00:00:00Z", "what": "CUT SHO' > "$LOG/refusals.jsonl"
+runbash "echo x > $FIX/dev/payload/LESSONS.md"
+field_is "b09: a last line cut short leaves the next record whole on a line of its own" "$LOG" 'r["tool"]' "Bash"
 
 echo "5. a log that cannot be written leaves the refusal standing"
 
@@ -367,7 +431,19 @@ runbash "echo x > $FIX/dev/payload/LESSONS.md"
 refused "f01: with a file where the log folder should be, the call is still refused"
 first_line_is "f01: in the words it always had" "$REFUSAL"
 says "f01: with every way on it always gave" "claude-sync hold 120"
+last_says "f01: and its last line says the refusal was not written to the log" "was not written to the refusal log"
 rm -f "$LOG"
+
+fresh
+mkdir -p "$LOG/refusals.jsonl"
+runbash "echo x > $FIX/dev/payload/LESSONS.md"
+refused "f09: with a folder where the log file should be, the call is still refused"
+last_says "f09: saying the record was not written" "was not written to the refusal log"
+[ "$(grep -c '' "$LOG/lost.jsonl" 2>/dev/null)" = 1 ] && check "f10: and a line beside the log counts the record lost" ok \
+  || check "f10: and a line beside the log counts the record lost" "lost.jsonl holds $(grep -c '' "$LOG/lost.jsonl" 2>/dev/null || echo no) lines"
+grep -q -F "LESSONS" "$LOG/lost.jsonl" 2>/dev/null && check "f10: holding nothing of the call" "it holds the destination" \
+  || check "f10: holding nothing of the call" ok
+rmdir "$LOG/refusals.jsonl"
 
 fresh
 mkdir -p "$LOG"

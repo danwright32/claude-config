@@ -1,35 +1,41 @@
-"""payload-write-refusal-log.py: names the reading that made a refusal of payload-write-gate.sh, and
-writes the refusal to the gate's log on this Mac (claude-config#5148).
+"""payload-write-refusal-log.py: names every reading that refused a call of payload-write-gate.sh,
+and writes the refusal to the gate's log on this Mac.
 
-Run by the gate's exit trap, for a refusal made before a call and for nothing else. It prints one
-sentence naming the reading, then writes the record. Neither can change the gate's answer: the gate
-has decided before this runs, exits with its own code whatever this does, and takes nothing from it
-but that sentence. So every failure here ends this quietly: a log that cannot be written is a record
-lost, never a call let through. It ends by itself within TIME_MAX seconds, with exit 3 when that
-limit is what ended it and exit 0 otherwise; the gate reads neither.
+Run by the gate's exit trap, for a refusal made before a call and for nothing else. It writes the
+record, then prints one sentence naming the readings, which also says so when the record could not
+be written. Neither can change the gate's answer: the gate has decided before this runs, exits with
+its own code whatever this does, and takes nothing from it but that sentence. So every failure here
+is a record lost, never a call let through. It ends by itself within TIME_MAX seconds, with exit 3
+when that limit is what ended it and exit 0 otherwise; the gate reads neither.
 
 In:
   stdin        the hook payload, as the gate was given it
-  descriptor 3 the first line the gate's reading of a Bash command printed: for each destination the
-               reading that first named it, the text table rows that set text aside for each
-               reading, and the script files the reading opened. Empty for any other refusal.
+  descriptor 3 the first line the gate's reading of a Bash command printed: for each destination
+               every reading that named it, in the order they named it, the text table rows that
+               set text aside for each reading, and the files the reading opened. Empty for any
+               other refusal.
   PWG_READING  the reading the gate named itself, for a refusal no destination made
   PWG_LINE     the destination line that refused, as the reading printed it
   PWG_TOOL     the tool, as the gate read it
   PWG_GATE     the gate file, whose git blob the record names
-  PWG_LOG      the log folder, or empty for no log
+  PWG_LOG      the log folder as a full path; empty, or anything else, is no log
   PWG_REDACT   lib/ai-review-common.sh, whose ar_redact (lib/review-redact.sed) takes keys out
 
 The log folder, this account's alone (0700, each file 0600), never followed through a link:
   refusals.jsonl     one record a line, the newest last
   refusals.1.jsonl   the file before it, set aside once the live one passed LIVE_MAX
-  files/<blob>       a copy of a script file the gate read, named by the git blob of what it read
+  lost.jsonl         one line for each record that could not be written: when, and why, and
+                     nothing of the call
   .lock
 
 A record keeps the least a replay needs (tools/payload-gate-replay.sh): for a Bash call the command
 and the folder it ran in, with every key the redactor finds taken out; for an Edit, Write,
 MultiEdit or NotebookEdit the paths alone, never the text written. A command the redactor cannot
-run on, or longer than CMD_MAX, is withheld whole, never kept raw or cut short.
+run on, or longer than CMD_MAX, is withheld whole, never kept raw or cut short. Of each file the
+reading opened it keeps the path and a hash, never the text: a file git tracks by its git blob,
+which a replay reads back from git, and any other file by its sha256, which a replay checks the
+file on disk against. A file's text can hold what a command never shows, an env file's values
+among them.
 """
 import fcntl
 import hashlib
@@ -45,11 +51,10 @@ TIME_MAX = 3
 LIVE_MAX = 1024 * 1024
 AGE_MAX_DAYS = 90
 CMD_MAX = 64 * 1024
-COPY_MAX = 64 * 1024
-COPIES_MAX = 200
 FILES_NAMED_MAX = 16
-LIVE, SET_ASIDE, FILES, LOCK = "refusals.jsonl", "refusals.1.jsonl", "files", ".lock"
+LIVE, SET_ASIDE, LOST, LOCK = "refusals.jsonl", "refusals.1.jsonl", "lost.jsonl", ".lock"
 PLACEHOLDER = "REDACTED_SECRET"
+NOT_WRITTEN = " It was not written to the refusal log (%s)."
 
 # Each reading the gate names, and the words the refusal's last sentence gives it.
 READINGS = {
@@ -72,31 +77,56 @@ READINGS = {
     "failed reading": "no reading: the reading of where the command writes failed partway",
 }
 MARKS = "\x01\x02\x03\x04\x05"
+# What the time limit's handler says: the sentence once it is known, and whether a log was named.
+SAID = {"sentence": "", "logging": False}
 
 
-def quit_quietly(*_):
+def out_of_time(*_):
+    if SAID["sentence"]:
+        tail = NOT_WRITTEN % "the writer ran out of its time" if SAID["logging"] else ""
+        try:
+            os.write(1, (SAID["sentence"] + tail + "\n").encode())
+        except OSError:
+            pass
     # The gate reads no exit code from this; 3 tells a test the time limit is what ended it.
     os._exit(3)
 
 
-def reading_of(origins, line, explicit, tool):
+def readings_of(origins, line, explicit, tool):
+    """Every reading that refused the call, in the order they named its destination."""
     if explicit:
-        return explicit
+        return [explicit]
     if tool and tool != "Bash":
-        return "tool path"
-    by = origins.get("by") or {}
-    if line in by:
-        return by[line]
-    plain = {}
-    for k, v in by.items():
-        plain.setdefault(k.lstrip("\x03\x05"), v)
-    if line.lstrip("\x03\x05") in plain:
-        return plain[line.lstrip("\x03\x05")]
+        return ["tool path"]
+    by = origins.get("by") if isinstance(origins.get("by"), dict) else {}
+    found = by.get(line)
+    if found is None:
+        plain = {}
+        for k, v in by.items():
+            plain.setdefault(k.lstrip("\x03\x05"), v)
+        found = plain.get(line.lstrip("\x03\x05"))
+    if isinstance(found, str):
+        found = [found]
+    found = [r for r in (found or []) if isinstance(r, str)]
+    if found:
+        return found
     if line.startswith("\x04"):
-        return "pattern"
+        return ["pattern"]
     if line[:1] in ("\x01", "\x02", "/"):
-        return "real path"
-    return "unknown"
+        return ["real path"]
+    return ["unknown"]
+
+
+def sentence_of(readings, rows):
+    named = ["%s (%s)" % (READINGS.get(r, "a reading this gate does not name"), r) for r in readings]
+    if len(named) == 1:
+        said = "The reading that refused this call: %s." % named[0]
+    else:
+        said = "The readings that refused this call, each naming the destination it refused: %s." % "; ".join(named)
+    aside = ["for %s, %s" % (r, ", ".join(rows[r])) for r in readings if rows.get(r)]
+    if aside:
+        said += " Rows of the text table (TEXT_KINDS) that set text aside first: %s." % "; ".join(aside)
+    return said
 
 
 def what_of(line):
@@ -142,6 +172,39 @@ def input_of(tool, ti):
     return kept
 
 
+def tracked(path):
+    """Whether git tracks the file. core.fsmonitor is set off: git runs it on reading the index."""
+    folder, name = os.path.split(path)
+    try:
+        p = subprocess.run(["git", "-c", "core.fsmonitor=false", "-C", folder or ".", "ls-files", "--error-unmatch",
+                            "--", name], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, timeout=0.5)
+    except Exception:
+        return False
+    return p.returncode == 0
+
+
+def file_entry(path):
+    """The path and a hash of what the gate read, never the text."""
+    entry = {"path": path}
+    try:
+        with open(path, "rb") as f:
+            size = os.fstat(f.fileno()).st_size
+            blob, whole = hashlib.sha1(b"blob %d\0" % size), hashlib.sha256()
+            for chunk in iter(lambda: f.read(1 << 16), b""):
+                blob.update(chunk)
+                whole.update(chunk)
+    except OSError as e:
+        entry["tracked"] = False
+        entry["why"] = "it could not be read again (%s)" % (e.strerror or type(e).__name__)
+        return entry
+    if tracked(path):
+        entry["tracked"], entry["blob"] = True, blob.hexdigest()
+    else:
+        entry["tracked"], entry["sha256"] = False, whole.hexdigest()
+    return entry
+
+
 def open_dir(path, parent_fd=None):
     try:
         os.mkdir(path, 0o700, dir_fd=parent_fd)
@@ -161,8 +224,23 @@ def open_file(name, dfd, flags):
     fd = os.open(name, flags | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600, dir_fd=dfd)
     if not stat.S_ISREG(os.fstat(fd).st_mode):
         os.close(fd)
-        raise OSError("not a plain file")
+        raise OSError("it is not a plain file")
     return fd
+
+
+def append_line(name, dfd, line):
+    """One write of the whole line. A file whose last line has no end gets one first, so a write
+    cut short before never swallows this one."""
+    fd = open_file(name, dfd, os.O_RDWR | os.O_APPEND | os.O_CREAT)
+    try:
+        data = (line + "\n").encode()
+        size = os.fstat(fd).st_size
+        if size and os.pread(fd, 1, size - 1) != b"\n":
+            data = b"\n" + data
+        while data:
+            data = data[os.write(fd, data):]
+    finally:
+        os.close(fd)
 
 
 def read_lines(name, dfd):
@@ -187,79 +265,42 @@ def write_whole(name, dfd, text):
 
 
 def record_at(line):
+    """A record's time, or None for a line whose age cannot be read, which is never dropped for age."""
     try:
-        return json.loads(line).get("at") or ""
-    except Exception:
-        return ""
+        r = json.loads(line)
+    except ValueError:
+        return None
+    at = r.get("at") if isinstance(r, dict) else None
+    return at if isinstance(at, str) else None
 
 
-def keep_bounded(dfd, now):
-    """Under the lock: a live file past LIVE_MAX set aside, replacing the one set aside before,
-    and every record older than AGE_MAX_DAYS dropped from both."""
-    try:
-        st = os.stat(LIVE, dir_fd=dfd, follow_symlinks=False)
-        if stat.S_ISREG(st.st_mode) and st.st_size >= LIVE_MAX:
-            os.rename(LIVE, SET_ASIDE, src_dir_fd=dfd, dst_dir_fd=dfd)
-    except OSError:
-        pass
+def set_aside_if_full(dfd):
+    """A live file past LIVE_MAX set aside, replacing the one set aside before."""
+    st = os.stat(LIVE, dir_fd=dfd, follow_symlinks=False)
+    if stat.S_ISREG(st.st_mode) and st.st_size >= LIVE_MAX:
+        os.rename(LIVE, SET_ASIDE, src_dir_fd=dfd, dst_dir_fd=dfd)
+
+
+def drop_old(dfd, now):
+    """Every record older than AGE_MAX_DAYS dropped from both files."""
     oldest = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - AGE_MAX_DAYS * 86400))
     for name in (LIVE, SET_ASIDE):
         lines = read_lines(name, dfd)
-        if not lines or record_at(lines[0]) >= oldest:
+        if not lines:
             continue
-        kept = [ln for ln in lines if record_at(ln) >= oldest]
+        old = [(record_at(ln) or oldest) < oldest for ln in lines]
+        if not any(old):
+            continue
+        kept = [ln for ln, o in zip(lines, old) if not o]
         if kept:
             write_whole(name, dfd, "\n".join(kept) + "\n")
         else:
             os.unlink(name, dir_fd=dfd)
 
 
-def keep_copies(dfd):
-    """Under the lock: every copy no record names removed, and past COPIES_MAX the oldest."""
-    named = set()
-    for name in (LIVE, SET_ASIDE):
-        for ln in read_lines(name, dfd) or ():
-            try:
-                for f in json.loads(ln).get("files") or ():
-                    if f.get("kept"):
-                        named.add(f.get("blob"))
-            except Exception:
-                continue
-    try:
-        ffd = open_dir(FILES, dfd)
-    except OSError:
-        return
-    try:
-        kept = []
-        for n in os.listdir(ffd):
-            if n not in named:
-                os.unlink(n, dir_fd=ffd)
-            else:
-                kept.append((os.stat(n, dir_fd=ffd, follow_symlinks=False).st_mtime, n))
-        for _, n in sorted(kept)[:max(0, len(kept) - COPIES_MAX)]:
-            os.unlink(n, dir_fd=ffd)
-    finally:
-        os.close(ffd)
-
-
-def copy_files(dfd, copies):
-    if not copies:
-        return
-    ffd = open_dir(FILES, dfd)
-    try:
-        for blob, text in copies:
-            try:
-                fd = os.open(blob, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=ffd)
-            except FileExistsError:
-                os.utime(blob, dir_fd=ffd, follow_symlinks=False)
-                continue
-            with os.fdopen(fd, "wb") as f:
-                f.write(text.encode())
-    finally:
-        os.close(ffd)
-
-
-def write_log(folder, rec, copies, now):
+def write_log(folder, rec, now):
+    """Appends the record. The upkeep around it runs under the lock and in its own try, so it can
+    never cost the record; a writer that missed the lock still adds a whole record."""
     dfd = open_dir(folder)
     try:
         lock = os.open(LOCK, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600, dir_fd=dfd)
@@ -272,25 +313,37 @@ def write_log(folder, rec, copies, now):
             except OSError:
                 time.sleep(0.025)
         if held:
-            keep_bounded(dfd, now)
-        # One write of the whole line, appended: a writer that missed the lock still adds a whole
-        # record, and only the upkeep waits for its next turn.
-        fd = open_file(LIVE, dfd, os.O_WRONLY | os.O_APPEND | os.O_CREAT)
-        try:
-            data = (json.dumps(rec, ensure_ascii=True) + "\n").encode()
-            while data:
-                data = data[os.write(fd, data):]
-        finally:
-            os.close(fd)
-        copy_files(dfd, copies)
+            try:
+                set_aside_if_full(dfd)
+            except OSError:
+                pass
+        append_line(LIVE, dfd, json.dumps(rec, ensure_ascii=True))
         if held:
-            keep_copies(dfd)
+            try:
+                drop_old(dfd, now)
+            except Exception:
+                pass
+    finally:
+        os.close(dfd)
+
+
+def note_lost(folder, at, why):
+    """A line beside the log for a record that could not be written: when and why, nothing of the
+    call. Where the folder itself cannot be written, the refusal's own sentence is the only trace."""
+    try:
+        dfd = open_dir(folder)
+    except Exception:
+        return
+    try:
+        append_line(LOST, dfd, json.dumps({"v": 1, "at": at, "why": why}, ensure_ascii=True))
+    except Exception:
+        pass
     finally:
         os.close(dfd)
 
 
 def main():
-    signal.signal(signal.SIGALRM, quit_quietly)
+    signal.signal(signal.SIGALRM, out_of_time)
     signal.alarm(TIME_MAX)
     raw = sys.stdin.buffer.read().decode("utf-8", "replace")
     try:
@@ -307,22 +360,34 @@ def main():
         payload = None
     tool = os.environ.get("PWG_TOOL") or ((payload or {}).get("tool_name") or "")
     line = os.environ.get("PWG_LINE", "")
-    reading = reading_of(origins, line, os.environ.get("PWG_READING", ""), tool)
-    rows = list((origins.get("rows") or {}).get(reading) or [])
-    sentence = "The reading that refused this call: %s (%s)." % (READINGS.get(reading, "a reading this gate does not name"), reading)
-    if rows:
-        sentence += " Rows of the text table (TEXT_KINDS) that set text aside for it first: %s." % ", ".join(rows)
-    sys.stdout.write(sentence + "\n")
-    sys.stdout.flush()
+    readings = readings_of(origins, line, os.environ.get("PWG_READING", ""), tool)
+    all_rows = origins.get("rows") if isinstance(origins.get("rows"), dict) else {}
+    rows = {r: list(all_rows.get(r) or []) for r in readings if all_rows.get(r)}
+    SAID["sentence"] = sentence_of(readings, rows)
 
     folder = os.environ.get("PWG_LOG", "")
-    if not folder:
-        return
-    now = time.time()
+    if not os.path.isabs(folder):
+        folder = ""
+    SAID["logging"] = bool(folder)
+    lost = ""
+    if folder:
+        now = time.time()
+        at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now))
+        try:
+            write_log(folder, record_of(payload, tool, line, readings, rows, origins, at), now)
+        except Exception as e:
+            lost = getattr(e, "strerror", None) or str(e) or type(e).__name__
+            note_lost(folder, at, lost)
+    signal.alarm(0)
+    sys.stdout.write(SAID["sentence"] + (NOT_WRITTEN % lost if lost else "") + "\n")
+    sys.stdout.flush()
+
+
+def record_of(payload, tool, line, readings, rows, origins, at):
     common = os.environ.get("PWG_REDACT", "")
-    rec = {"v": 1, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now)), "gate": os.environ.get("PWG_GATE", ""),
-           "gate_blob": "", "event": "", "tool": tool, "cwd": "", "session_id": "", "tool_use_id": "",
-           "reading": reading, "rows": rows, "what": "", "input": None, "withheld": "", "redacted": 0, "files": []}
+    rec = {"v": 1, "at": at, "gate": os.environ.get("PWG_GATE", ""), "gate_blob": "", "event": "", "tool": tool,
+           "cwd": "", "session_id": "", "tool_use_id": "", "readings": readings, "rows": rows, "what": "",
+           "input": None, "withheld": "", "redacted": 0, "files": []}
     try:
         with open(rec["gate"], "rb") as f:
             rec["gate_blob"] = blob_of(f.read())
@@ -352,31 +417,10 @@ def main():
                     kept, redacted = {"command": clean}, redacted + n
         rec["input"] = kept
     rec["redacted"] = redacted
-    copies = []
-    for path in list(dict.fromkeys(origins.get("files") or []))[:FILES_NAMED_MAX]:
-        entry = {"path": path, "blob": "", "kept": False, "why": "", "redacted": 0}
-        try:
-            with open(path, "rb") as f:
-                data = f.read(COPY_MAX + 1)
-            if len(data) > COPY_MAX:
-                entry["why"] = "it is larger than 64 KB, so no copy is kept"
-                with open(path, "rb") as f:
-                    entry["blob"] = blob_of(f.read())
-            else:
-                entry["blob"] = blob_of(data)
-                text, n = redact(data.decode("utf-8", "replace"), common)
-                if text is None:
-                    entry["why"] = "no copy is kept: %s" % n
-                else:
-                    entry["kept"], entry["redacted"] = True, n
-                    copies.append((entry["blob"], text))
-        except OSError as e:
-            entry["why"] = "it could not be read again (%s)" % (e.strerror or type(e).__name__)
-        rec["files"].append(entry)
-    try:
-        write_log(folder, rec, copies, now)
-    except Exception:
-        pass
+    files = origins.get("files") if isinstance(origins.get("files"), list) else []
+    for path in list(dict.fromkeys(p for p in files if isinstance(p, str)))[:FILES_NAMED_MAX]:
+        rec["files"].append(file_entry(path))
+    return rec
 
 
 try:
