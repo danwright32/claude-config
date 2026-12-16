@@ -92,7 +92,7 @@ POST="curl -s -X POST -d text=hi https://slack.com/api/chat.postMessage"
 # for each reading of it. The switch found and turned, or the copy is the gate itself and every
 # check that must fail on it would be a pass of nothing (L100).
 unheld_made="$T/unheld-gate"
-mkdir -p "$unheld_made" && cp "$HOOK" "$unheld_made/" && cp -R "$DIR/lib" "$unheld_made/lib" \
+mkdir -p "$unheld_made" && cp "$HOOK" "$unheld_made/" && cp -RL "$DIR/lib" "$unheld_made/lib" \
   && sed 's/^ONCE = True$/ONCE = False/' "$DIR/slack_drafts_only_gate.py" > "$unheld_made/slack_drafts_only_gate.py"
 # The checkout's own claude-sync, found by the one shared test (lib/checkout-root.sh, #1663); installed
 # in ~/.claude there is no checkout, and the clone the sync runs from is read instead.

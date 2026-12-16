@@ -40,6 +40,11 @@ check_eq(){ if [[ "$3" == "$2" ]]; then ok; else bad "$1 (expected '$2', got '$3
 
 export HOOK_TESTS_RUNNING=1
 export AI_REVIEW_STATE_DIR="$W/state"
+# Every repository mk makes holds the same files, so two made within one second hold the same
+# commits, and a head's record then sits in each one's folder (claude-config#5260). Every commit is
+# made at one fixed time, so on every run every repository shares its heads with the others: a
+# record looked up by its head alone, rather than in this repository's folder, fails every time.
+export GIT_AUTHOR_DATE='@1767225600 +0000' GIT_COMMITTER_DATE='@1767225600 +0000'
 export FAKE_HANG_S="$HANG_S"
 mkdir -p "$W/bin"
 printf '#!/usr/bin/env bash\nexec /bin/sleep 0.1\n' > "$W/bin/nap"; chmod +x "$W/bin/nap"
@@ -223,6 +228,15 @@ main_moves(){   # $1 = a file, $2 = its content
   git -C "$ORIGIN" fetch -q "$other" main:main 2>/dev/null
   rm -rf "$other"
 }
+# in_repo <name>: the first file of that name (a find pattern) under the state folder, looked for
+# only in the folder of REPO's own key, since another repository's folder can hold the same head.
+# Nothing when there is none or the key could not be read.
+in_repo(){
+  local key
+  key="$(bash -c '. "$1"; ar_repo_key "$2"' _ "$DIR/lib/ai-review-common.sh" "$REPO")" || return 0
+  [ -n "$key" ] || return 0
+  find "$W/state" -type f -path "*/$key/$1" 2>/dev/null | sed -n 1p
+}
 run(){ OUT="$(bash "$CHECK" --dir "$REPO" "$@" 2>&1)"; RC=$?; }
 verdict(){ VOUT="$(bash "$CHECK" verdict --dir "$REPO" --sha "$(G rev-parse HEAD)" 2>&1)"; VRC=$?; }
 
@@ -263,8 +277,8 @@ if [ -n "$theirs" ]; then ok; else bad "lib/ai-review-common.sh no longer remove
 check_eq "a record is kept the days the lessons review's own files are" "$theirs" "$mine"
 # A file's age, set in days: the two below stand either side of that number.
 aged(){ python3 -c 'import os, sys, time; t = time.time() - float(sys.argv[2]) * 86400; os.utime(sys.argv[1], (t, t))' "$1" "$2"; }
-rec_dir="$(find "$W/state" -type f -name "$passed_head" 2>/dev/null)"; rec_dir="${rec_dir%%$'\n'*}"; rec_dir="${rec_dir%/*}"
-out_dir="$(find "$W/state" -type f -name "$passed_head*.out" 2>/dev/null)"; out_dir="${out_dir%%$'\n'*}"; out_dir="${out_dir%/*}"
+rec_dir="$(in_repo "$passed_head")"; rec_dir="${rec_dir%/*}"
+out_dir="$(in_repo "$passed_head*.out")"; out_dir="${out_dir%/*}"
 if [ -n "$rec_dir" ] && [ -n "$out_dir" ] && [ -n "$theirs" ]; then
   young="$rec_dir/1111111111111111111111111111111111111111"; old="$rec_dir/2222222222222222222222222222222222222222"
   old_out="$out_dir/2222222222222222222222222222222222222222.1.1.out"
@@ -288,7 +302,7 @@ run
 verdict
 check_eq "a record the command made is read as a pass" "0" "$VRC"
 signed_head="$(G rev-parse HEAD)"
-rec_file="$(find "$W/state" -type f -name "$signed_head" 2>/dev/null)"; rec_file="${rec_file%%$'\n'*}"
+rec_file="$(in_repo "$signed_head")"
 if [ -n "$rec_file" ]; then ok; else bad "the record of the head that passed was not found under the state folder"; fi
 printf 'again\n' >> "$REPO/notes.txt"; G commit -q -am "another head"
 other_head="$(G rev-parse HEAD)"
@@ -768,7 +782,7 @@ unset REVIEW_HOLD
 check_eq "the first run passes" "0" "$twice_rc"
 
 echo "a run waits for the lock another run holds on the head's record, and takes over only one whose holder has gone"
-lock_dir="$(find "$W/state" -type f -name "$(G rev-parse HEAD)" 2>/dev/null)"; lock_dir="${lock_dir%%$'\n'*}"; lock_dir="${lock_dir%/*}"
+lock_dir="$(in_repo "$(G rev-parse HEAD)")"; lock_dir="${lock_dir%/*}"
 printf 'next\n' >> "$REPO/notes.txt"; G commit -q -am "next"
 if [ -n "$lock_dir" ]; then
   lock="$lock_dir/$(G rev-parse HEAD).lock"
@@ -829,7 +843,7 @@ check_eq "the verdict is stopped without finishing" "5" "$VRC"
 check "and says to run it again" "stopped without finishing" "$VOUT"
 if pgrep -f "$W/t-killed/" >/dev/null 2>&1; then bad "the runner the killed run left was still running after the verdict read its record"; else ok; fi
 check_eq "and the clone it ran in is removed" "" "$(find "$W/t-killed" -mindepth 1 -maxdepth 1 2>/dev/null)"
-killed_rec="$(find "$W/state" -type f -name "$(G rev-parse HEAD)" 2>/dev/null)"; killed_rec="${killed_rec%%$'\n'*}"
+killed_rec="$(in_repo "$(G rev-parse HEAD)")"
 check_eq "the record no longer says the run is going" $'state\tstopped' "$(sed -n 1p "$killed_rec" 2>/dev/null)"
 check_eq "nor names a process group for a later reader to look for again" "0" "$(grep -c $'^group\t' "$killed_rec" 2>/dev/null || true)"
 verdict
@@ -853,7 +867,7 @@ if pgrep -f "$W/t-killed2/" >/dev/null 2>&1; then bad "the runner the killed run
 check_eq "and the clone the killed run left is removed" "" "$(find "$W/t-killed2" -mindepth 1 -maxdepth 1 2>/dev/null)"
 check "it says what it stopped" "stopped what an earlier run of this repository left running" "$OUT"
 rm -f "$W/hold2"
-killed2_rec="$(find "$W/state" -type f -name "$killed2_head" 2>/dev/null)"; killed2_rec="${killed2_rec%%$'\n'*}"
+killed2_rec="$(in_repo "$killed2_head")"
 check_eq "and the killed run's record no longer says it is going, so no later run looks for its groups" $'state\tstopped' "$(sed -n 1p "$killed2_rec" 2>/dev/null)"
 
 echo "what a killed run left is stopped by the group its record names, and never group 0, group 1 or the reader's own"

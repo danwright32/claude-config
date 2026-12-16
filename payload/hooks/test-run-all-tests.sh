@@ -1916,7 +1916,7 @@ esac
 rm -f "$SPOOL2"/*.jsonl "$SP2/suites"/test-libwriter.sh
 mkdir -p "$SP2/runner"
 cp "$RUNNER" "$SP2/runner/run-all-tests.sh"
-cp -R "$DIR/lib" "$SP2/runner/lib"
+cp -RL "$DIR/lib" "$SP2/runner/lib"
 STUBLIB="$SP2/runner/lib/issue-spool.sh"
 {
   printf '#!/usr/bin/env bash\n'
