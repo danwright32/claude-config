@@ -623,8 +623,8 @@ check "#4977 a call past its timeout raises TimeoutExpired" "TimeoutExpired afte
 check "#4977 ... with gh, in the call's process group, killed" "gh killed: True within bound: True" "$out"
 check "#4977 ... and the helper answers the next call" "next call 0" "$out"
 leftover "timeout"
-# #5043: a gh that has not started when its call times out, as on a loaded CI runner, is not judged
-# killed or alive: the scenario waits for a try whose gh was running.
+# A gh that has not started when its call times out, as on a loaded machine, is not judged killed
+# or alive: the scenario waits for a try whose gh was running.
 fresh
 out="$(HOLD_WORD=latehold HANG_LIMIT="$HANG_S" served timeout)"
 check "#5043 a call whose gh starts after its first timeout is tried again until gh is running, then judged" "TimeoutExpired after the timeout given" "$out"
@@ -706,7 +706,7 @@ fresh
 rm -f "$RM_RELEASE"
 out="$(PATH="$WORKDIR/holdbin:$PATH" HOLD_RM=always SHORT_HELPER_LIMIT=1 served exit-held)"
 ended="$(python3 -c 'import time; print("%.3f" % time.time())')"
-took="$(printf '%s\n' "$out" | awk -v e="$ended" '/^exit starts at / { printf "%d", e - $4 }')"
+took="$(awk -v e="$ended" '/^exit starts at / { printf "%d", e - $4 }' <<< "$out")"
 check "#5037 a helper whose cleanup is held answered its call" "call 0 exit-held done" "$out"
 leftover "exit-held past the limit: Python removes the folder itself"
 check_eq "#5037 ... and the exit waited no longer than about the limit (took ${took:-an unknown time}s)" "yes" "$([ -n "$took" ] && [ "$took" -lt 10 ] && echo yes)"

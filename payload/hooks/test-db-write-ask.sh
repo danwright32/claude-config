@@ -1009,10 +1009,9 @@ else
   [ "$(decision "$out")" = "ask rc=0" ] && check "with no node, a push after a readable Apply is asked about, not refused" ok || check "with no node, a push after a readable Apply is asked about, not refused" "got: $(decision "$out")"
   case "$(field "$out" reason)" in *"could not be checked"*"node is not on PATH"*) check "and the question says the check could not run for want of node" ok ;; *) check "and the question says the check could not run for want of node" "reason: $(field "$out" reason | cut -c1-500)" ;; esac
 fi
-# #5043: the picker check's limit. A node that answers only after 4 seconds, past the hook's own 3,
-# is waited for when DB_APPLY_PICKER_CHECK_SECONDS allows it, as this suite sets it to; a hook run
-# without that setting stops the check at 3 seconds and asks, naming the limit. A node that never
-# answers stands in for the slow one there, so the case costs the limit and no more.
+# The picker check's limit. The slow node below is made, by this test, to answer only after the
+# hook's own limit (PICKER_CHECK_SECONDS, which the code sets). For the run without the setting, a
+# node that never answers stands in for the slow one, so that case costs the limit and no more.
 REAL_NODE="$(command -v node)"
 if [ -z "$REAL_NODE" ]; then
   echo "NOT MEASURED: no node on PATH, so the picker check's limit cannot be held here"
