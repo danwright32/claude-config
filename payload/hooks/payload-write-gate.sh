@@ -1301,8 +1301,8 @@ PYTHON_PROGRAM = re.compile(r"python[0-9.]*\Z")
 
 def python_given(command):
     """What one command hands python to run: the word after -c as the shell hands it over, "" where
-    python reads the script from its input, or None where the command is no python, or runs a file
-    or a module."""
+    the script is read by python from its input, or None where the command is no python, or runs
+    a file or a module."""
     try:
         words = _sw.shell_split(_sw.command_rest(command)[0])
     except Exception:

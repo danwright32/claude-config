@@ -183,7 +183,7 @@ runbash "cd $FIX/dev && python3 -c 'from os import open, close, O_RDONLY; close(
 allowed "twin: os.open under its bare name, with the flag that only reads"
 runbash "cd $FIX/dev && perl -e 'open(my \$fh, \$ARGV[0]) or die; print <\$fh>' \"payload/hooks/x.sh\""
 allowed "twin: a perl open( of two words, its second a variable, reads as it did"
-runbash "cd $FIX/dev && ruby -e 'puts File.open(ARGV[0]).read' \"payload/hooks/x.sh\""
+runbash "ruby -e 'puts File.open(ARGV[0]).read' \"payload/hooks/x.sh\"" "$FIX/dev"
 allowed "twin: a ruby File.open( of a value reads as it did"
 
 echo "2. every mode Python opens a file to write in, and every mode it only reads in"
