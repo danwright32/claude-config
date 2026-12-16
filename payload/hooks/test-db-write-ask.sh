@@ -29,11 +29,12 @@ HOOK="$DIR/db-write-ask.sh"
 READ_HOOK="$DIR/read-only-query-allow.sh"
 . "$DIR/lib/settings-file.sh" 2>/dev/null || { echo "FAIL: lib/settings-file.sh is missing beside this suite"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 SETTINGS="$(hook_settings_file "$DIR/..")" || SETTINGS=""
-# The check of a picker Dan answered may take PICKER_CHECK_SECONDS in the hook, and one that has
-# not answered by then is a call asked about. Every case here that lets a call through waits for
-# that check's verdict, so the hook is given the one ceiling only a hang reaches, never a judgement
-# of how fast a loaded machine starts node (claude-config#5043). The cases that hold the limit
-# itself unset it.
+# The check of a picker Dan answered may take as long as DB_APPLY_PICKER_CHECK_SECONDS says
+# (PICKER_CHECK_SECONDS when it is not set), and one that has not answered by then is a call asked
+# about. Every case here that lets a call through waits for that check's verdict, so this suite
+# exports DB_APPLY_PICKER_CHECK_SECONDS as the one ceiling only a hang reaches, never a judgement
+# of how fast a loaded machine starts node (claude-config#5043). The cases that hold the hook's
+# own limit unset it.
 . "$DIR/lib/hang-wait.sh" || { echo "FAIL: lib/hang-wait.sh is missing beside this suite"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 export DB_APPLY_PICKER_CHECK_SECONDS="$HANG_S"
 
