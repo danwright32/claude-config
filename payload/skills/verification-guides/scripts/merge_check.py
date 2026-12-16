@@ -81,8 +81,9 @@ CLI: merge_check.py unseen [--detach] [--repo <owner/name>]...   (claude-config#
   running, added, skipped, error}]: `running` is a count another process already has in hand, which
   this one leaves alone. Exit 0 when every count was whole and 4 when a read failed, which adds
   nothing, is recorded beside the tally and is said wherever the pass rate is. With --detach it starts the
-  count in a process of its own and returns at once, printing nothing: how
-  hooks/verification-tally-notice.sh starts it.
+  count in a process of its own and looks for it ending for at most DETACH_LOOK_S: it returns 0,
+  printing nothing, while the count still runs or once it ended well, and 4 with the exit said on
+  stderr when it failed inside that look. That is how hooks/verification-tally-notice.sh starts it.
 
 Every problem has its own kind, so distinct causes never share a message (L11): github-unreadable,
 base-areas-invalid, base-guide-missing, base-guide-invalid, model-check-area (a model check guide

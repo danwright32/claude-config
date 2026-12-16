@@ -18,7 +18,9 @@
 # never reaches the gate, and one made with ALLOW_UNVERIFIED_MERGE=1 leaves it before it judges, so
 # this hook also starts the count that puts those in the tally:
 # `merge_check.py unseen --detach`, which reads each repository's merged pull requests in a process
-# of its own that this hook never waits on, one count of a repository at a time. When a count is next due is kept as a time in
+# of its own, one count of a repository at a time. The start looks for the count failing at once
+# for at most half a second (DETACH_LOOK_S), and only on a call where a count is due; it never waits
+# for the count itself. When a count is next due is kept as a time in
 # merge-tally/unseen-next, so the calls in between start no python for it. The question is held
 # while a count runs, and where the merges could not be counted it says so, with why, and does not
 # recommend block on a rate that may leave merges out.
