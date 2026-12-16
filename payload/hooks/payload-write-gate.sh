@@ -1790,9 +1790,10 @@ def script_strings_as_text(cmd):
 #    where cat or tee is named bare and the file is named nowhere else in the command. Here:
 #      a. cat may be named /bin/cat, where a Mac keeps it. No other path is cat for certain.
 #      b. The file may be named again by a command that only reads it: tail, head, cut, grep,
-#         cat or wc by its bare name, or bash -n FILE and nothing more, with no redirection, no
-#         substitution and no value but a plain variable among its words, and every member of
-#         its pipeline such a command. A reader hands what it reads to nothing that runs it.
+#         cat or wc by its bare name, or bash -n FILE and nothing more, with no redirection and
+#         no substitution, and every member of its pipeline such a command. The file is spelled
+#         there as the copy spells it, quotes included, and no other word of a reader holds a
+#         dollar sign (spelled_as_copied). A reader hands what it reads to nothing that runs it.
 #      c. A command written before the copy may send its output to the file (> or >>), which
 #         writes the file and runs nothing.
 #      d. Any other word of the command that holds the name of the file keeps the body read,
@@ -1809,8 +1810,8 @@ def script_strings_as_text(cmd):
 #      a. It is one word in single quotes from end to end, so the shell changes nothing in it,
 #         on one line, and it is s commands and nothing else (only_substitutes): a w command or
 #         flag writes a file, the e command or flag of GNU sed runs one, and neither is text.
-#      b. sed is named bare, runs at the top of the command, piped nowhere, and nothing in
-#         the command can make sed something else.
+#      b. sed is named bare, runs at the top of the command, piped nowhere and with nothing
+#         piped into it, and nothing in the command can make sed something else.
 #    Every file word is judged as it was. And the expression is STILL JUDGED AS A FILE, by where
 #    a file of exactly that name would be (SED_WORDS, add_literal): a sed that takes no word
 #    after -i reads the empty word as its script and the expression as a file to edit, so an
@@ -1923,9 +1924,29 @@ def names_reader(words):
         return "parses"
     return None
 
-def only_reads(cmd, parts, at):
+def spellings(text, files):
+    """How the command text spells each of files as one word of it: bare, or whole inside one pair
+    of quotes. A file it spells no such way is left out."""
+    found = []
+    for f in files:
+        for c in ("\"" + f + "\"", "\x27" + f + "\x27", f):
+            if re.search(r"(?<![^\s>])" + re.escape(c) + r"(?!\S)", text):
+                found.append(c)
+                break
+    return found
+
+def spelled_as_copied(text, spelled, names):
+    """Whether the only words of one command that hold a dollar sign or one of names are, whole,
+    one of spelled: the file as the copy spells it. A value anywhere else is one more thing the
+    shell fills in, and another spelling of the file is not known to be the file."""
+    for c in spelled:
+        text = re.sub(r"(?<!\S)" + re.escape(c) + r"(?!\S)", " ", text)
+    return "$" not in text and not any(n in text for n in names)
+
+def only_reads(cmd, parts, at, spelled, names):
     """What names_reader says of the command parts[at], where every command of its pipeline is
-    such a reader that the session shell runs itself, or None. parts is in the order written."""
+    such a reader that the session shell runs itself and names the file as spelled, or None.
+    parts is in the order written."""
     lo = hi = at
     while lo > 0 and parts[lo - 1]["how"] == "|":
         lo -= 1
@@ -1941,7 +1962,7 @@ def only_reads(cmd, parts, at):
         if not words:
             return None
         kind = names_reader(words)
-        if kind is None:
+        if kind is None or not spelled_as_copied(cmd[p["start"]:p["end"]], spelled, names):
             return None
         kinds.append(kind)
     return kinds[at - lo]
@@ -1994,6 +2015,7 @@ def read_back(cmd):
             names = [os.path.basename(f.rstrip("/")) for f in files]
             if not files or not all(names):
                 continue
+            spelled = spellings(cmd[parts[at]["start"]:parts[at]["end"]], files)
             # A body the copied row takes on its own terms is left to that row, so that this row
             # out of the table leaves it text and that row out leaves it read.
             rest = cmd[:parts[at]["start"]] + cmd[parts[at]["end"]:start] + cmd[end:]
@@ -2008,7 +2030,7 @@ def read_back(cmd):
                 text = cmd[p["start"]:p["end"]]
                 if k == at or not any(n in text for n in names):
                     continue
-                kind = only_reads(cmd, parts, k)
+                kind = only_reads(cmd, parts, k, spelled, names)
                 if kind is None and k < at and p["scope"] == (0,) and not p["inner"] and not p["openers"] \
                         and only_sends_output_to(text, names):
                     kind = "writes"
@@ -2179,8 +2201,14 @@ def sed_expressions_as_text(cmd):
         if unsure or _sw.read_crudely(cmd):
             return cmd
         found = []
-        for p in parts:
-            if p["scope"] != (0,) or p["inner"] or p["openers"] or p["how"] in ("|", "&"):
+        top = sorted((p for p in parts if p["scope"] == (0,)), key=lambda p: p["start"])
+        for k, p in enumerate(top):
+            if p["inner"] or p["openers"] or p["how"] in ("|", "&"):
+                continue
+            # Nor a sed that anything is piped into: only one that stands alone in its pipeline.
+            before = cmd[:p["start"]].rstrip()
+            if (k and top[k - 1]["how"] == "|") or before.endswith("|&") \
+                    or (before.endswith("|") and not before.endswith("||")):
                 continue
             for a, b, value in sed_scripts(cmd[p["start"]:p["end"]]):
                 found.append((p["start"] + a, p["start"] + b, value))

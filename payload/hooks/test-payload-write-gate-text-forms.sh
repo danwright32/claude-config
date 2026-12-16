@@ -384,6 +384,28 @@ C
   runbash "$CMD"
   refused "twin: after the copy, ${after//@ELSE@/<folder>}"
 done
+# A reader's words hold a value only where the word is the file, spelled as the copy spells it.
+for after in 'tail -3 @ELSE@/n.sh${X}' 'tail -3 @ELSE@/n.sh$X' 'tail -n $K @ELSE@/n.sh' 'cat @ELSE@/n.sh $OTHER' \
+             'tail -3 @ELSE@/n.sh | head -$K' "tail -3 '@ELSE@/n.sh'" 'bash -n @ELSE@/n.sh${X}'; do
+  cmd <<C
+cat >> @ELSE@/n.sh <<'EOF'
+$RUNS
+EOF
+$after
+C
+  runbash "$CMD"
+  refused "twin: a reader word with a value, or the file spelled another way: ${after//@ELSE@/<folder>}"
+done
+for after in 'tail -3 "$M/n.sh"' 'tail -3 $N/n.sh' 'tail -3 "$N/n.sh"$X' 'tail -3 "${N}/n.sh"'; do
+  cmd <<C
+N=@ELSE@; cat >> "\$N/n.sh" <<'EOF'
+$RUNS
+EOF
+$after
+C
+  runbash "$CMD"
+  refused "twin: a file copied under a value and read under another spelling: $after"
+done
 cmd <<C
 cat >> @ELSE@/n.sh <<'EOF'
 $RUNS
@@ -634,6 +656,10 @@ done
 for after in "-e 'p'" "-f s.sed" "--expression=p" "''" "-n" "-s" "&" "& wait" "| cat" "| tee /dev/null"; do
   runbash "sed -i '' 's#a#\"\$W/payload/b\"#' $FIX/dev/tests/a.sh $after"
   refused "twin: sed -i with $after after its file keeps the old reading"
+done
+for before in 'echo x |' 'cat /dev/null |' 'echo $(date) |' 'echo x | cat |' 'echo x |&' '( echo x ) |' '{ echo x; } |'; do
+  runbash "$before sed -i '' 's#a#\"\$W/payload/b\"#' $FIX/dev/tests/a.sh"
+  refused "twin: sed -i with $before in front of it keeps the old reading"
 done
 for defined in 'sed(){ sh -c "$3"; }' 'function sed { sh -c "$3"; }' 'hash -p /bin/sh sed' 'PATH=@ELSE@:$PATH' \
                'eval "$X"' '. @ELSE@/defs.sh' 'source @ELSE@/defs.sh'; do

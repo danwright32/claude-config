@@ -1382,9 +1382,11 @@ be read the command is read as it always was. Its rows:
 - A heredoc body `cat` copies by its full path, or into a file the command afterwards only
   reads (#5149). `/bin/cat` is cat, where a Mac keeps it, and no other path is. The file may be
   named again by `tail`, `head`, `cut`, `grep`, `cat` or `wc` under its bare name, or by
-  `bash -n FILE` and nothing more, where that command has no redirection, no substitution and
-  no value but a plain variable among its words, and every member of its pipeline is such a
-  command. A command written before the copy may send its output to the file. Any other word
+  `bash -n FILE` and nothing more, where that command has no redirection and no substitution,
+  and every member of its pipeline is such a command. The file is spelled there as the copy
+  spells it, quotes included, and no other word of a reader holds a dollar sign: a value joined
+  to the name (`n.sh$X`), a count under a value (`tail -n $K`) and the file under another value
+  keep the body read. A command written before the copy may send its output to the file. Any other word
   that holds the file's name keeps the body read as it was: a shell, `source`, an interpreter,
   `chmod`, a value set to the name. A command with a group, a loop or a test in it is not
   narrowed at all, and neither is one that could give a reader another meaning (a function, an
@@ -1398,7 +1400,8 @@ be read the command is read as it always was. Its rows:
   text. Every other word of that sed is one the shell hands over as written: beside an
   expression the shell fills in (a value or a substitution in double quotes, an unquoted
   pattern), no expression of the command is text, since which word is a file can then no longer
-  be told. sed is named bare, runs at the top of the command and is piped nowhere. Every file word
+  be told. sed is named bare, runs at the top of the command, is piped nowhere and has nothing
+  piped into it. Every file word
   is judged as before, and the expression is still judged as the name of a file in every folder
   the command may run in: a sed that takes no word after `-i` reads `''` as its script and the
   expression as a file to edit. What the row stops reading is only what the shell never fills
