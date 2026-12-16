@@ -324,7 +324,8 @@ The main session:
 1. Read the BASE copy of areas.json, so the PR cannot change what judges it:
    `git -C <checkout> show origin/<base>:.claude/verification/areas.json > <scratch>/areas.json`.
 2. Find the touched areas: `gh pr diff <n> --name-only | python3 ~/.claude/skills/verification-guides/scripts/verification.py bucket <scratch>/areas.json`.
-   An unowned or ambiguous file stops the run: fix the ownership rules first (MAINTAIN).
+   An unowned or ambiguous file is covered by no run: run the areas that are owned, and fix the
+   ownership rules (MAINTAIN), which block mode needs before the pull request merges.
 3. Read the head SHA (`gh pr view <n> --json headRefOid --jq .headRefOid`) and make a nonce
    (`verification.py nonce`). Dispatch the runner from the MAIN session, never from a subagent: the
    runner proves its agent id from its own transcript, by the nonce in its brief.
@@ -409,6 +410,43 @@ this in the same run, before step 5 stops the head run:
 If the runner ends without stopping, `run_session.py stop <receipt id>` from the main session
 stops serve, runs the project's stop command and removes the worktree; the run's deadline does the
 same unattended.
+
+### When a session merges a pull request
+
+This is the one home of the step the merge steps of `/next-issue` and `/orchestrate` point at
+(claude-config#5226). The merge check only judges a run that exists, so without this step a merge in
+warn mode goes through with none: 233 of the 265 merges one work repository's tally would have
+refused had no run at all. Before the main session merges a pull request, ask:
+
+    python3 ~/.claude/skills/verification-guides/scripts/merge_check.py need --repo <owner/repo> --pr <n>
+
+It makes the reads the merge check's hook makes, at the pull request's BASE commit, and asks the
+merge check's own judgment with nothing tallied, receipts on this Mac included. It prints its
+`decision` and a `say` sentence:
+
+- `merge`: the base holds no areas.json, the pull request touches no checked area, or the merge
+  check would accept the run record of every area it touches. Merge as usual.
+- `run`: an area in `run_areas` has no run record the merge check would accept (`faults` says
+  why, by area). Run the steps above for those areas, from the main session, and merge only once
+  the runner's record is posted and its failing checks have been acted on as step 4 says.
+- `unverified`: no run is needed or can help, but something no run mends is owed, which `say`
+  names: an owner for a changed file no area owns (MAINTAIN, in a pull request of its own), a
+  model check area's Model check guides steps, or a guide missing on the base. In `mode: warn` the
+  merge goes ahead unverified there and the merge check records it; in `mode: block` the merge
+  check refuses it until that is done.
+
+A changed file no area owns does not stop the run of the areas that are owned: `run` comes with
+the file named in `say` as owed. Any exit but 0 is no answer, never "no run needed": 4 is a read
+GitHub did not answer, a list of files GitHub cut short, or an areas.json that does not read, 2 is
+a command written wrongly, and any other is the tool failing. Do not merge on any of them: ask
+again, and say the line to Dan if it fails again. One run at a time per project, so pull requests
+waiting on runs merge one after another.
+A run that refuses to start, or ends at its deadline (`timeouts.max_run_s`), says so word for word:
+tell Dan, and in `mode: warn` merge anyway, since the merge check records the missing run; in
+`mode: block` the merge waits for a passing run. The run starts here, at the merge, rather than when
+the pull request opens, because its record counts only at the head it ran at (or at an earlier one
+whose area the pull request's own patch has not changed since), and review fixes go on moving the
+head until the merge.
 
 ## Model check guides
 
@@ -524,9 +562,16 @@ exactly as `record render` wrote it from that receipt (its fingerprint in `rende
 merge must pin that head with `--match-head-commit`.
 
 In `mode: warn` every merge is allowed, the full verdict reaches the session, and it is added to a
-tally per pull request under `~/.claude-verification/merge-tally/`. Each time the tally has grown by
-`TALLY_ASK_EVERY` pull requests (set in `verification.py`), `hooks/verification-tally-notice.sh` asks Dan in the main session whether to switch
-the repository to `block`. The override is `ALLOW_UNVERIFIED_MERGE=1 <the same command>`.
+tally per pull request under `~/.claude-verification/merge-tally/`. `hooks/verification-tally-notice.sh`
+asks Dan in the main session whether to switch the repository to `block` only when the pass rate
+over the last 50 pull requests judged has moved 10 points or more since he was last asked (or since
+the rate was first measured), or has held at 90% or more across the last 7 days, which recommends
+Switch to block; never on a count of merges alone (claude-config#5226). The numbers and the rule
+are `tally_due` in `verification.py`; the question names the refusals by reason, and the mark of
+the last ask, beside the tally, holds the rate and time it was asked at. Before the rule changed,
+one work repository was asked about 77 times in 385 merges while its weekly pass rate stayed
+between 23% and 43%. The merge steps run the verification first, as "When a session merges a pull
+request" says. The override is `ALLOW_UNVERIFIED_MERGE=1 <the same command>`.
 
 The same check judges the pictures (claude-config#2516), under `screenshots.mode` rather than
 `mode`. For a UI pull request it names, by area, screen, side, width and theme, every picture the

@@ -53,6 +53,7 @@ mirrors ~/.claude to a public repository, and receipts hold screenshots of priva
 VERIFICATION_TRANSCRIPTS (default ~/.claude/projects) for whoami.
 """
 
+import calendar
 import hashlib
 import ipaddress
 import json
@@ -1132,12 +1133,21 @@ def load_drives(receipt_id, home=None):
 #
 # In `mode: warn` the merge check allows every merge and appends its verdict here, one line per
 # judgment, keyed by pull request; the latest line for a pull request is its verdict. A main session
-# hook asks Dan whether to switch a repository to block once TALLY_ASK_EVERY distinct pull requests
-# have been judged since he was last asked. Kept under VERIFICATION_HOME, never ~/.claude, because
-# the sync mirrors ~/.claude to a public repository and these lines name work repositories.
+# hook asks Dan whether to switch a repository to block when the pass rate moves (claude-config#5226):
+# over the last TALLY_WINDOW pull requests judged, by TALLY_MOVE_POINTS or more since he was last
+# asked, or held at TALLY_HOLD_POINTS or more across the last TALLY_HOLD_DAYS. Never on a count of
+# merges alone: at a pass rate that does not move, the answer cannot change, so the question is not
+# asked again. Kept under VERIFICATION_HOME, never ~/.claude, because the sync mirrors ~/.claude to a
+# public repository and these lines name work repositories.
 
 TALLY_SCHEMA = "verification-tally/1"
-TALLY_ASK_EVERY = 5   # chosen, not measured: enough merges to see whether block would refuse them all
+TALLY_ASKED_SCHEMA = "verification-tally-asked/1"
+# Chosen, not measured. Fewer than TALLY_WINDOW pull requests judged gives no rate at all, so a new
+# repository is not asked on a handful of merges (L716).
+TALLY_WINDOW = 50
+TALLY_MOVE_POINTS = 10
+TALLY_HOLD_POINTS = 90
+TALLY_HOLD_DAYS = 7
 SLUG_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\Z")
 
 
@@ -1165,10 +1175,18 @@ def tally_append(slug, pr, head_sha, passed, kinds, home=None):
         os.close(fd)
 
 
+def _utc_seconds(text):
+    """Seconds since the epoch for a time utc_now wrote, or None for anything else."""
+    try:
+        return calendar.timegm(time.strptime(text, "%Y-%m-%dT%H:%M:%SZ"))
+    except (TypeError, ValueError):
+        return None
+
+
 def tally_summary(slug, home=None):
-    """{prs: {pr: latest entry}, unreadable_lines: n} for one repository's tally."""
+    """{prs: {pr: latest entry}, events: [(seconds, entry)] in the order judged, unreadable_lines: n}."""
     path = tally_file(slug, home)
-    prs, bad = {}, 0
+    prs, events, bad = {}, [], 0
     try:
         # Replaced (#1923): the tally only decides when to ask, and a line a stand in breaks is
         # counted below as unreadable, so one damaged tally does not stop every other repository's.
@@ -1185,41 +1203,143 @@ def tally_summary(slug, home=None):
         except (ValueError, KeyError, TypeError):
             bad += 1
             continue
-        if obj.get("schema") != TALLY_SCHEMA:
+        at = _utc_seconds(obj.get("at"))
+        if obj.get("schema") != TALLY_SCHEMA or at is None:
             bad += 1
             continue
         prs[pr] = obj
-    return {"prs": prs, "unreadable_lines": bad}
+        events.append((at, obj))
+    return {"prs": prs, "events": events, "unreadable_lines": bad}
 
 
 def tally_read(slug, home=None):
     return tally_summary(slug, home)["prs"]
 
 
+def _window(events, at=None):
+    """The latest verdict of each of the last TALLY_WINDOW pull requests judged by `at` (all when
+    None), oldest first; None while fewer than TALLY_WINDOW have been judged."""
+    latest = {}
+    for t, e in events:
+        if at is not None and t > at:
+            continue
+        latest.pop(int(e["pr"]), None)  # re-inserted, so a pull request judged again moves to the end
+        latest[int(e["pr"])] = e
+    if len(latest) < TALLY_WINDOW:
+        return None
+    return list(latest.values())[-TALLY_WINDOW:]
+
+
+def _rate(window):
+    return None if window is None else sum(1 for e in window if e.get("passed") is True) / len(window)
+
+
+def tally_rate(slug, home=None, at=None):
+    """The pass rate over the last TALLY_WINDOW pull requests judged by `at`, or None."""
+    return _rate(_window(tally_summary(slug, home)["events"], at))
+
+
 def _asked_path(slug, home=None):
     return tally_file(slug, home)[:-len(".jsonl")] + ".asked"
 
 
-def _asked_at(slug, home=None):
-    """How many pull requests the tally held when Dan was last asked; 0 when he never was."""
-    try:
-        with open(_asked_path(slug, home), errors="replace") as f:
-            return int(f.read().strip() or 0)
-    except (OSError, ValueError):
-        return 0
+def _last_ask(slug, events, home=None):
+    """{rate, at} that Dan was last asked at, or, when he never was, the rate when the window first
+    filled with `at` None. {rate: None} while it has not filled yet.
 
-
-def tally_progress(slug, home=None, every=TALLY_ASK_EVERY):
-    """(pull requests judged so far, the count at which Dan is next asked) for one repository."""
-    return len(tally_read(slug, home)), _asked_at(slug, home) + every
-
-
-def tally_due(home=None, every=TALLY_ASK_EVERY, mark=False):
-    """Every repository whose tally has grown by `every` pull requests since Dan was last asked.
-
-    With `mark`, records each one as asked at its current count, so the next question waits for
-    `every` more pull requests rather than repeating on every tool call.
+    Read in both formats: since claude-config#5226 a JSON object holding the rate and time; before
+    it, only the count of pull requests asked at, whose time is the file's own and whose rate is read
+    back from the tally's lines up to that time. A mark that cannot be read counts as never asked,
+    which costs at most one question.
     """
+    path = _asked_path(slug, home)
+    try:
+        with open(path, errors="replace") as f:
+            text = f.read().strip()
+        mtime = os.path.getmtime(path)
+    except OSError:
+        text, mtime = None, None
+    if text:
+        try:
+            mark = json.loads(text)
+        except ValueError:
+            mark = None
+        if isinstance(mark, dict) and mark.get("schema") == TALLY_ASKED_SCHEMA \
+                and isinstance(mark.get("rate"), (int, float)) and not isinstance(mark.get("rate"), bool) \
+                and _utc_seconds(mark.get("at")) is not None:
+            return {"rate": float(mark["rate"]), "at": _utc_seconds(mark["at"])}
+        if isinstance(mark, int) and not isinstance(mark, bool):
+            rate = _rate(_window(events, mtime))
+            if rate is not None:
+                return {"rate": rate, "at": mtime}
+    seen = set()
+    for t, e in events:
+        seen.add(int(e["pr"]))
+        if len(seen) == TALLY_WINDOW:
+            return {"rate": _rate(_window(events, t)), "at": None}
+    return {"rate": None, "at": None}
+
+
+def _held_since(events, since):
+    """Whether the rate stood at TALLY_HOLD_POINTS or more from `since` to now, at every judgment.
+
+    The notice reads it after every Bash call in the main session, so the tally is walked once and
+    the window is rebuilt only for the judgments inside the week.
+    """
+    latest, checked = {}, False
+    for t, e in events:
+        if t > since and not checked:
+            if len(latest) < TALLY_WINDOW or _points(_rate(list(latest.values())[-TALLY_WINDOW:])) < TALLY_HOLD_POINTS:
+                return False
+            checked = True
+        latest.pop(int(e["pr"]), None)
+        latest[int(e["pr"])] = e
+        if checked and _points(_rate(list(latest.values())[-TALLY_WINDOW:])) < TALLY_HOLD_POINTS:
+            return False
+    # Nothing judged after `since` leaves the rate then as the rate now.
+    return checked or (len(latest) >= TALLY_WINDOW
+                       and _points(_rate(list(latest.values())[-TALLY_WINDOW:])) >= TALLY_HOLD_POINTS)
+
+
+def _points(rate):
+    return int(round(rate * 100))
+
+
+def _judge(slug, home, now):
+    s = tally_summary(slug, home)
+    events = s["events"]
+    window = _window(events, now)
+    rate = _rate(window)
+    last = _last_ask(slug, events, home)
+    why = None
+    if rate is not None and last["rate"] is not None:
+        if abs(_points(rate) - _points(last["rate"])) >= TALLY_MOVE_POINTS:
+            why = "moved"
+        # A held rate asks again only once something has been judged since the last ask: a
+        # repository switched to block adds nothing to its warn tally, and nor does a quiet one.
+        elif (last["at"] is None or (last["at"] <= now - TALLY_HOLD_DAYS * 86400
+                                     and any(t > last["at"] for t, _e in events))) \
+                and _held_since(events, now - TALLY_HOLD_DAYS * 86400):
+            why = "held"
+    return s, window, rate, last, why
+
+
+def tally_progress(slug, home=None, now=None):
+    """{judged, rate, last_rate}: how many pull requests have been judged, the pass rate over the
+    last TALLY_WINDOW of them (None while fewer), and the rate it is compared with."""
+    now = time.time() if now is None else now
+    s, _window_, rate, last, _why = _judge(slug, home, now)
+    return {"judged": len(s["prs"]), "rate": rate, "last_rate": last["rate"]}
+
+
+def tally_due(home=None, mark=False, now=None):
+    """Every repository whose pass rate has moved, or held high, since Dan was last asked.
+
+    With `mark`, records each one as asked at its current rate and time, so the next question waits
+    for the rate to move again (or a whole week held after it) rather than repeating on every tool
+    call.
+    """
+    now = time.time() if now is None else now
     root = tally_dir(home)
     due = []
     for owner in sorted(os.listdir(root)) if os.path.isdir(root) else []:
@@ -1229,24 +1349,26 @@ def tally_due(home=None, every=TALLY_ASK_EVERY, mark=False):
                 continue
             slug = "%s/%s" % (owner, name[:-len(".jsonl")])
             try:
-                s = tally_summary(slug, home)
+                s, window, rate, last, why = _judge(slug, home, now)
             except VerificationError:
                 continue
-            asked = _asked_at(slug, home)
-            n = len(s["prs"])
-            if n < asked + every:
+            if why is None:
                 continue
             counts = {}
-            for e in s["prs"].values():
+            for e in window:
                 for k in e.get("kinds") or []:
                     counts[k] = counts.get(k, 0) + 1
-            passed = sum(1 for e in s["prs"].values() if e.get("passed") is True)
-            due.append({"repo": slug, "prs": n, "passed": passed, "refused": n - passed, "kinds": counts,
-                        "asked_at": asked, "unreadable_lines": s["unreadable_lines"]})
+            passed = sum(1 for e in window if e.get("passed") is True)
+            due.append({"repo": slug, "why": why, "rate": rate, "last_rate": last["rate"],
+                        "last_at": None if last["at"] is None else time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(last["at"])),
+                        "prs": len(window), "judged": len(s["prs"]), "passed": passed, "refused": len(window) - passed,
+                        "kinds": counts, "unreadable_lines": s["unreadable_lines"]})
             if mark:
                 tmp = _asked_path(slug, home) + ".tmp"
                 with open(tmp, "w", errors="replace") as f:
-                    f.write(str(n))
+                    f.write(json.dumps({"schema": TALLY_ASKED_SCHEMA, "rate": rate, "why": why,
+                                        "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now)),
+                                        "prs": len(s["prs"])}) + "\n")
                 os.replace(tmp, _asked_path(slug, home))
     return due
 

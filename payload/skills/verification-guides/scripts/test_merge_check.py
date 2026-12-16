@@ -1557,11 +1557,36 @@ class WarnMode(unittest.TestCase):
             self.f.judge()
         self.assertEqual(len(v.tally_read(SLUG, home=self.f.home)), 1)
 
+    def test_the_verdict_says_the_rate_rule_and_never_a_count_to_ask_at(self):
+        out = self.f.judge()
+        self.assertIn("1 pull request judged", out["text"])
+        self.assertIn("measured once %d have been" % v.TALLY_WINDOW, out["text"])
+        for pr in range(100, 100 + v.TALLY_WINDOW):
+            v.tally_append(SLUG, pr, HEAD, False, ["no-record"], home=self.f.home)
+        out = self.f.judge()
+        self.assertIn("would have passed, against", out["text"])
+        self.assertIn("moves %d points" % v.TALLY_MOVE_POINTS, out["text"])
+
+
+T0 = 1793491200  # 2026-11-01T00:00:00Z
+DAY = 86400
+
+
+def iso(t):
+    return v.time.strftime("%Y-%m-%dT%H:%M:%SZ", v.time.gmtime(t))
+
 
 class Tally(unittest.TestCase):
+    """The switch to block question is asked when the pass rate moves, never on a count of merges
+    (claude-config#5226): over the last TALLY_WINDOW pull requests judged, a move of
+    TALLY_MOVE_POINTS since Dan was last asked, or a hold at TALLY_HOLD_POINTS or more across
+    TALLY_HOLD_DAYS."""
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.home = self.tmp.name
+        self.next_pr = 1
+        self.t = T0
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -1569,35 +1594,154 @@ class Tally(unittest.TestCase):
     def add(self, pr, passed=False, kinds_=("egress-unmeasured",), slug=SLUG):
         v.tally_append(slug, pr, HEAD, passed, list(kinds_), home=self.home)
 
-    def test_nothing_is_due_before_the_count(self):
-        for pr in range(1, v.TALLY_ASK_EVERY):
-            self.add(pr)
+    def judged(self, n, rate, every=60, kinds_=("no-record",)):
+        """n new pull requests judged `every` seconds apart, the first round(n * rate) of each ten
+        passing, so any window of them holds that rate."""
+        path = v.tally_file(SLUG, home=self.home)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "a") as f:
+            for i in range(n):
+                passed = (i % 10) < round(rate * 10)
+                f.write(json.dumps({"schema": v.TALLY_SCHEMA, "repo": SLUG, "pr": self.next_pr, "head_sha": HEAD,
+                                    "at": iso(self.t), "passed": passed,
+                                    "kinds": [] if passed else list(kinds_)}) + "\n")
+                self.next_pr += 1
+                self.t += every
+
+    def asked_file(self, text, at):
+        path = v.tally_file(SLUG, home=self.home)[:-len(".jsonl")] + ".asked"
+        with open(path, "w") as f:
+            f.write(text)
+        os.utime(path, (at, at))
+        return path
+
+    def test_an_unchanged_pass_rate_asks_nothing_however_many_pull_requests_merge(self):
+        # Dan was asked at 50 pull requests, at 30%: at a rate that does not move his answer cannot
+        # change, so however many more merge, nothing is asked.
+        self.judged(50, 0.3)
+        self.asked_file("50", self.t)
+        self.judged(200, 0.3)
         self.assertEqual(v.tally_due(home=self.home), [])
 
-    def test_due_at_the_count_with_a_summary(self):
-        for pr in range(1, v.TALLY_ASK_EVERY + 1):
-            self.add(pr, passed=(pr == 1), kinds_=() if pr == 1 else ("egress-unmeasured",))
-        due = v.tally_due(home=self.home)
+    def test_fewer_pull_requests_than_the_window_never_ask(self):
+        self.judged(v.TALLY_WINDOW - 1, 1.0)
+        self.assertEqual(v.tally_due(home=self.home, now=self.t + 30 * DAY), [])
+
+    def test_never_asked_the_rate_is_measured_from_when_the_window_first_filled(self):
+        self.judged(50, 0.3)
+        self.judged(40, 0.3)
+        self.assertEqual(v.tally_due(home=self.home, now=self.t), [])
+        self.judged(50, 0.6)
+        due = v.tally_due(home=self.home, now=self.t)
         self.assertEqual(len(due), 1)
         d = due[0]
-        self.assertEqual((d["repo"], d["prs"], d["passed"], d["refused"]), (SLUG, v.TALLY_ASK_EVERY, 1, v.TALLY_ASK_EVERY - 1))
-        self.assertEqual(d["kinds"], {"egress-unmeasured": v.TALLY_ASK_EVERY - 1})
+        self.assertEqual((d["repo"], d["why"], d["rate"], d["last_rate"]), (SLUG, "moved", 0.6, 0.3))
+        self.assertEqual((d["prs"], d["passed"], d["refused"]), (50, 30, 20))
+        self.assertEqual(d["kinds"], {"no-record": 20})
 
-    def test_marking_asked_waits_for_the_next_count(self):
-        for pr in range(1, v.TALLY_ASK_EVERY + 1):
-            self.add(pr)
-        v.tally_due(home=self.home, mark=True)
-        self.assertEqual(v.tally_due(home=self.home), [])
-        for pr in range(100, 100 + v.TALLY_ASK_EVERY):
-            self.add(pr)
-        self.assertEqual(len(v.tally_due(home=self.home)), 1)
+    def test_a_move_of_ten_points_since_the_last_ask_asks(self):
+        self.judged(50, 0.3)
+        self.asked_file(json.dumps({"schema": v.TALLY_ASKED_SCHEMA, "rate": 0.3, "at": iso(self.t), "prs": 50}), self.t)
+        self.judged(50, 0.4)
+        due = v.tally_due(home=self.home, now=self.t)
+        self.assertEqual([(d["why"], d["rate"], d["last_rate"]) for d in due], [("moved", 0.4, 0.3)])
+
+    def test_a_move_of_less_than_ten_points_asks_nothing(self):
+        self.judged(50, 0.3)
+        self.asked_file(json.dumps({"schema": v.TALLY_ASKED_SCHEMA, "rate": 0.32, "at": iso(self.t), "prs": 50}), self.t)
+        self.judged(50, 0.4)
+        self.assertEqual(v.tally_due(home=self.home, now=self.t), [])
+
+    def test_a_fall_asks_as_a_rise_does(self):
+        self.judged(50, 0.6)
+        self.asked_file(json.dumps({"schema": v.TALLY_ASKED_SCHEMA, "rate": 0.6, "at": iso(self.t), "prs": 50}), self.t)
+        self.judged(50, 0.4)
+        self.assertEqual([d["why"] for d in v.tally_due(home=self.home, now=self.t)], ["moved"])
+
+    def test_an_old_count_mark_is_read_as_the_rate_the_tally_showed_when_it_was_written(self):
+        # The format before #5226 held only the count asked at. Its time is the file's own, and the
+        # rate then is read back from the tally's lines up to that time.
+        self.judged(50, 0.3)
+        self.asked_file("50", self.t)
+        self.judged(50, 0.5)
+        due = v.tally_due(home=self.home, now=self.t)
+        self.assertEqual([(d["why"], d["rate"], d["last_rate"]) for d in due], [("moved", 0.5, 0.3)])
+
+    def test_an_unreadable_mark_is_read_as_never_asked(self):
+        self.judged(50, 0.3)
+        self.asked_file("{oops", self.t)
+        self.judged(30, 0.3)
+        self.assertEqual(v.tally_due(home=self.home, now=self.t), [])
+        self.judged(50, 0.6)
+        self.assertEqual([d["last_rate"] for d in v.tally_due(home=self.home, now=self.t)], [0.3])
+
+    def test_held_at_ninety_across_seven_days_asks_with_switch_to_block(self):
+        self.judged(50, 0.9)
+        self.judged(60, 0.9, every=DAY // 6)
+        due = v.tally_due(home=self.home, now=self.t)
+        self.assertEqual([(d["why"], d["rate"]) for d in due], [("held", 0.9)])
+
+    def test_held_for_less_than_seven_days_asks_nothing(self):
+        self.judged(50, 0.9)
+        self.judged(30, 0.9, every=DAY // 6)
+        self.assertEqual(v.tally_due(home=self.home, now=self.t), [])
+
+    def test_a_dip_below_ninety_inside_the_week_asks_nothing(self):
+        self.judged(50, 0.9)
+        self.judged(50, 0.9, every=DAY // 6)
+        self.judged(10, 0.0)
+        self.judged(10, 1.0)
+        self.judged(50, 0.9)
+        self.assertEqual(v.tally_rate(SLUG, home=self.home, at=self.t), 0.9)
+        self.assertEqual(v.tally_due(home=self.home, now=self.t), [])
+
+    def test_marking_records_the_rate_and_time_asked_and_quiets_the_question(self):
+        self.judged(50, 0.3)
+        self.judged(50, 0.6)
+        now = self.t
+        self.assertEqual(len(v.tally_due(home=self.home, now=now, mark=True)), 1)
+        with open(v.tally_file(SLUG, home=self.home)[:-len(".jsonl")] + ".asked") as f:
+            mark = json.load(f)
+        self.assertEqual((mark["schema"], mark["rate"], mark["at"], mark["prs"]),
+                         (v.TALLY_ASKED_SCHEMA, 0.6, iso(now), 100))
+        self.assertEqual(v.tally_due(home=self.home, now=now + 60), [])
+        self.judged(50, 0.6)
+        self.assertEqual(v.tally_due(home=self.home, now=self.t), [])
+
+    def test_after_a_held_question_the_next_waits_for_a_whole_week_after_it(self):
+        self.judged(50, 0.9)
+        self.judged(60, 0.9, every=DAY // 6)
+        asked = self.t
+        self.assertEqual(len(v.tally_due(home=self.home, now=asked, mark=True)), 1)
+        self.judged(20, 0.9, every=DAY // 6)
+        self.assertEqual(v.tally_due(home=self.home, now=self.t), [])
+        self.judged(30, 0.9, every=DAY // 6)
+        self.assertEqual([d["why"] for d in v.tally_due(home=self.home, now=self.t)], ["held"])
+
+    def test_held_high_with_no_merge_judged_since_is_asked_once_however_long_it_stands(self):
+        # A repository switched to block stops adding to its warn tally, and a quiet one adds
+        # nothing: a held rate that nothing new has been judged against is not asked again.
+        self.judged(50, 0.9)
+        self.judged(60, 0.9, every=DAY // 6)
+        asked = self.t
+        self.assertEqual(len(v.tally_due(home=self.home, now=asked, mark=True)), 1)
+        for week in (1, 2, 3):
+            self.assertEqual(v.tally_due(home=self.home, now=asked + week * 7 * DAY + 60), [], "week %d" % week)
 
     def test_a_repeated_pull_request_counts_once_with_its_latest_verdict(self):
-        for _ in range(v.TALLY_ASK_EVERY + 2):
+        for _ in range(7):
             self.add(5)
         self.add(5, passed=True, kinds_=())
         self.assertEqual(v.tally_read(SLUG, home=self.home)[5]["passed"], True)
         self.assertEqual(v.tally_due(home=self.home), [])
+
+    def test_progress_says_the_rate_and_what_it_is_compared_with(self):
+        self.judged(10, 0.3)
+        p = v.tally_progress(SLUG, home=self.home, now=self.t)
+        self.assertEqual((p["judged"], p["rate"]), (10, None))
+        self.judged(50, 0.3)
+        p = v.tally_progress(SLUG, home=self.home, now=self.t)
+        self.assertEqual((p["judged"], p["rate"], p["last_rate"]), (60, 0.3, 0.3))
 
     def test_a_bad_slug_is_refused(self):
         with self.assertRaises(v.VerificationError) as e:
@@ -1617,9 +1761,16 @@ class Tally(unittest.TestCase):
             f.write(b"{caf\xff\n")
         self.assertEqual(v.tally_summary(SLUG, home=self.home)["unreadable_lines"], 1)
 
+    def test_a_line_with_no_readable_time_is_counted_unreadable(self):
+        self.judged(50, 0.3)
+        with open(v.tally_file(SLUG, home=self.home), "a") as f:
+            f.write(json.dumps({"schema": v.TALLY_SCHEMA, "repo": SLUG, "pr": 999, "head_sha": HEAD,
+                                "at": "yesterday", "passed": True, "kinds": []}) + "\n")
+        self.assertEqual(v.tally_summary(SLUG, home=self.home)["unreadable_lines"], 1)
+
     def test_cli_due_and_mark(self):
-        for pr in range(1, v.TALLY_ASK_EVERY + 1):
-            self.add(pr)
+        self.judged(50, 0.3)
+        self.judged(50, 0.6)
         env = dict(os.environ, VERIFICATION_HOME=self.home)
         r = subprocess.run([sys.executable, os.path.join(HERE, "verification.py"), "tally", "due", "--mark"],
                            capture_output=True, text=True, env=env)
@@ -2242,6 +2393,306 @@ class Cli(unittest.TestCase):
     def test_usage(self):
         r = subprocess.run([sys.executable, os.path.join(HERE, "merge_check.py")], capture_output=True, text=True)
         self.assertEqual(r.returncode, 2)
+
+
+
+class Need(unittest.TestCase):
+    """merge_check.py need (claude-config#5226): the merge steps of /next-issue and /orchestrate ask
+    it whether a pull request needs a verification run before it merges. It gathers what the merge
+    check reads and asks the merge check's own judgment, with nothing tallied, so `merge` means the
+    gate would accept the run records; a run is needed for each area the judgment faults that a run
+    can mend."""
+
+    def test_need_reads_github_through_the_allowance_helper_and_a_stop_is_a_failed_read(self):
+        # need() pages a pull request's files and comments, so its reads keep the floor of GitHub
+        # allowance merges need; a stop there is a read GitHub did not answer, never no files.
+        import types
+        calls = []
+        fake = types.ModuleType("gh_allowance")
+
+        class Stopped(Exception):
+            pass
+
+        def run(args, exe=None, **kw):
+            calls.append(list(args))
+            if "stop" in args:
+                raise Stopped("STOPPED FOR THE GITHUB ALLOWANCE: under the floor")
+            return subprocess.CompletedProcess(["gh"] + list(args), 0, "[]", "")
+
+        fake.Stopped, fake.run = Stopped, run
+        saved = sys.modules.get("gh_allowance")
+        sys.modules["gh_allowance"] = fake
+        try:
+            self.assertEqual(mc._gh(["api", "repos/o/r/pulls/1/files"]), (0, "[]", ""))
+            rc, out, err = mc._gh(["api", "stop"])
+        finally:
+            if saved is None:
+                del sys.modules["gh_allowance"]
+            else:
+                sys.modules["gh_allowance"] = saved
+        self.assertEqual(calls, [["api", "repos/o/r/pulls/1/files"], ["api", "stop"]])
+        self.assertNotEqual(rc, 0)
+        self.assertIn("STOPPED FOR THE GITHUB ALLOWANCE", err)
+
+    def test_need_asks_for_as_many_rounds_of_reads_as_the_hook_allows(self):
+        # need() stands in for the hook's gathering, so a judgment that needs one round more than
+        # need() allows would read as unanswered here and as answered at the merge.
+        hook = os.path.join(HERE, "..", "..", "..", "hooks", "require-verification-run.sh")
+        with open(hook, encoding="utf-8") as f:
+            lines = [l for l in f if l.startswith("NEED_ROUNDS=")]
+        self.assertEqual(len(lines), 1, lines)
+        self.assertEqual(mc.NEED_ROUNDS, int(lines[0].split("=", 1)[1]))
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.f = Fixture(self.tmp.name)  # its receipt home holds this Mac's receipt RID at HEAD
+        self.areas = areas_doc(mode="warn")
+        self.files = [{"filename": "src/invoices/list.ts", "status": "modified"}]
+        self.changed = None  # changedFiles as GitHub reports it; None for len(files)
+        self.comments = []
+        self.guides = {"invoices": GUIDE, "clients": GUIDE.replace("Invoices", "Clients")}
+        self.unanswered = {}
+        self.compares = {}  # GitHub's compare of a commit with the head, by that commit
+        self.calls = []
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def post(self, *records, rendered=True):
+        """A comment holding these records, each recorded as record render wrote it unless not."""
+        if rendered:
+            self.f.rendered(*records)
+        self.comments.append(comment(*records))
+
+    def gh(self, args):
+        self.calls.append(list(args))
+        key = next((k for k in self.unanswered if any(k in a for a in args)), None)
+        if key:
+            return 1, "", self.unanswered[key]
+        if args[:2] == ["pr", "view"]:
+            return 0, json.dumps({"baseRefOid": BASE, "headRefOid": HEAD, "number": 7, "baseRefName": "main",
+                                  "url": "https://github.com/acme/widget/pull/7", "body": BODY,
+                                  "changedFiles": len(self.files) if self.changed is None else self.changed}), ""
+        url = next((a for a in args if a.startswith("repos/")), "")
+        if url == "repos/%s/contents/%s?ref=%s" % (SLUG, v.AREAS_PATH, BASE):
+            if self.areas is None:
+                return 1, "", "gh: Not Found (HTTP 404)"
+            return 0, json.dumps(self.areas), ""
+        if url == "repos/%s/pulls/7/files?per_page=100" % SLUG:
+            return 0, json.dumps(self.files[:1]) + json.dumps(self.files[1:]), ""
+        if url == "repos/%s/issues/7/comments?per_page=100" % SLUG:
+            return 0, json.dumps([{"body": b} for b in self.comments]), ""
+        for sha, answer in self.compares.items():
+            if url == "repos/%s/compare/%s...%s" % (SLUG, sha, HEAD):
+                return 0, json.dumps(answer), ""
+        for a in self.areas["areas"] if self.areas else []:
+            if url == "repos/%s/contents/%s?ref=%s" % (SLUG, a["guide"], BASE):
+                return 0, self.guides[a["name"]], ""
+        return 1, "", "gh: unexpected call %r" % (args,)
+
+    def need(self):
+        return mc.need(SLUG, 7, gh=self.gh, home=self.f.home)
+
+    def test_an_area_touched_with_no_record_at_the_head_needs_a_run(self):
+        out = self.need()
+        self.assertEqual((out["decision"], out["run_areas"], out["head"]), ("run", ["invoices"], HEAD))
+        self.assertIn("invoices", out["say"])
+
+    def test_a_passing_record_at_the_head_needs_no_run(self):
+        self.post(record())
+        out = self.need()
+        self.assertEqual((out["decision"], out["run_areas"], out["passing_at_head"]), ("merge", [], ["invoices"]))
+
+    def test_nothing_is_tallied(self):
+        self.need()
+        self.assertEqual(v.tally_read(SLUG, home=self.f.home), {})
+
+    def test_a_record_at_an_older_commit_needs_a_run(self):
+        self.f.receipt(RID_OLD, OLD)
+        self.post(record(sha=OLD, rid=RID_OLD))
+        self.compares[OLD] = {"status": "ahead", "total_commits": 1, "files": [{"filename": "src/invoices/list.ts"}],
+                              "commits": [{"sha": HEAD, "parents": [{"sha": OLD}]}]}
+        out = self.need()
+        self.assertEqual(out["run_areas"], ["invoices"])
+        self.assertIn("stale-record", out["faults"]["invoices"])
+
+    def test_a_failing_record_at_the_head_needs_a_run(self):
+        self.post(record(fail=("C1",)))
+        self.assertEqual(self.need()["run_areas"], ["invoices"])
+
+    def test_a_passing_record_whose_receipt_is_not_on_this_mac_needs_a_run(self):
+        # The merge check judges a record by its receipt, so need does: merge means the gate accepts.
+        self.post(record(rid="20261023T230000Z-3333333-abcdef"), rendered=False)
+        out = self.need()
+        self.assertEqual((out["decision"], out["run_areas"]), ("run", ["invoices"]))
+        self.assertIn("receipt-missing", out["faults"]["invoices"])
+
+    def test_a_passing_record_edited_after_render_needs_a_run(self):
+        self.post(record(), rendered=False)
+        out = self.need()
+        self.assertEqual((out["decision"], out["run_areas"]), ("run", ["invoices"]))
+        self.assertIn("record-not-rendered", out["faults"]["invoices"])
+
+    def test_a_passing_record_whose_receipt_saw_unclean_egress_needs_a_run(self):
+        self.f.receipt(RID, HEAD, egress={"verdict": "not-clean", "why": "reached example.com"})
+        self.post(record())
+        self.assertEqual(self.need()["run_areas"], ["invoices"])
+
+    def test_a_broken_record_newer_than_a_passing_one_needs_a_run(self):
+        self.post(record())
+        self.comments.append(comment(raw="{not json"))
+        self.assertEqual(self.need()["run_areas"], ["invoices"])
+
+    def test_only_the_areas_without_a_passing_record_are_run(self):
+        self.files.append({"filename": "src/clients/page.ts", "status": "modified"})
+        self.post(record())
+        out = self.need()
+        self.assertEqual((out["decision"], out["touched_areas"], out["run_areas"]),
+                         ("run", ["invoices", "clients"], ["clients"]))
+
+    def test_a_pull_request_touching_no_area_merges_with_no_run(self):
+        self.files = [{"filename": "docs/readme.md", "status": "modified"}]
+        out = self.need()
+        self.assertEqual((out["decision"], out["touched_areas"], out["run_areas"]), ("merge", [], []))
+
+    def test_a_base_with_no_areas_file_is_not_opted_in_and_merges(self):
+        self.areas = None
+        out = self.need()
+        self.assertEqual((out["opted_in"], out["decision"]), (False, "merge"))
+
+    def test_areas_and_guides_are_read_at_the_base_commit(self):
+        self.need()
+        reads = [a for c in self.calls for a in c if a.startswith("repos/%s/contents/" % SLUG)]
+        self.assertTrue(reads and all(r.endswith("?ref=" + BASE) for r in reads), reads)
+
+    def test_a_rename_is_bucketed_by_both_its_paths(self):
+        self.files = [{"filename": "docs/list.md", "previous_filename": "src/invoices/list.ts", "status": "renamed"}]
+        self.assertEqual(self.need()["run_areas"], ["invoices"])
+
+    def test_every_answer_names_the_pull_request_with_its_noun(self):
+        said = [self.need()["say"]]
+        self.files = [{"filename": "src/other/thing.ts", "status": "added"}]
+        said.append(self.need()["say"])
+        self.files = [{"filename": "docs/notes.md", "status": "modified"}]
+        said.append(self.need()["say"])
+        self.areas = None
+        said.append(self.need()["say"])
+        for text in said:
+            self.assertTrue(text.startswith("Pull request 7 ") or text.startswith("Pull request 7's "), text)
+
+    def test_an_unowned_file_beside_a_touched_area_still_runs_that_area_and_names_the_file(self):
+        # run_session.py runs the areas it is given and never buckets, so a file no area owns stops
+        # nothing but its own coverage: the owned areas are run, and the ownership fix is owed.
+        self.files.append({"filename": "src/other/thing.ts", "status": "added"})
+        out = self.need()
+        self.assertEqual((out["decision"], out["unowned"], out["run_areas"]), ("run", ["src/other/thing.ts"], ["invoices"]))
+        self.assertIn("an owner for src/other/thing.ts", out["say"])
+
+    def test_an_unowned_file_alone_says_the_merge_goes_ahead_unverified(self):
+        self.files = [{"filename": "src/other/thing.ts", "status": "added"}]
+        out = self.need()
+        self.assertEqual((out["decision"], out["run_areas"]), ("unverified", []))
+        self.assertIn("unverified", out["say"])
+        self.assertIn("src/other/thing.ts", out["say"])
+
+    def test_in_block_mode_an_unowned_file_says_the_merge_is_refused_until_it_has_an_owner(self):
+        self.areas = areas_doc(mode="block")
+        self.files.append({"filename": "src/other/thing.ts", "status": "added"})
+        out = self.need()
+        self.assertEqual((out["decision"], out["run_areas"]), ("run", ["invoices"]))
+        self.assertIn("refuses", out["say"])
+
+    def test_a_model_check_area_is_named_and_never_run(self):
+        self.guides["invoices"] = MODEL_GUIDE
+        out = self.need()
+        self.assertEqual((out["decision"], out["model_check_areas"], out["run_areas"]), ("unverified", ["invoices"], []))
+        self.assertIn("Model check guides", out["say"])
+
+    def test_an_older_record_whose_area_this_pull_request_left_alone_since_merges(self):
+        # As the merge check judges it: what GitHub's compare shows changed since is not the area's.
+        self.f.receipt(RID_OLD, OLD)
+        self.post(record(sha=OLD, rid=RID_OLD))
+        self.compares[OLD] = {"status": "ahead", "total_commits": 1, "files": [{"filename": "docs/notes.md"}],
+                              "commits": [{"sha": HEAD, "parents": [{"sha": OLD}]}]}
+        self.files.append({"filename": "docs/notes.md", "status": "modified"})
+        out = self.need()
+        self.assertEqual((out["decision"], out["passing_at_head"]), ("merge", ["invoices"]), out["say"])
+
+    def test_github_unreadable_is_refused_never_read_as_no_run(self):
+        for what in ("pulls/7/files", "issues/7/comments", "areas.json", "guides/invoices.md"):
+            self.unanswered = {what: "gh: Server Error (HTTP 502)"}
+            with self.assertRaises(v.VerificationError) as e:
+                self.need()
+            self.assertEqual(e.exception.problems[0][0], "github-unreadable", what)
+            self.assertIn("HTTP 502", e.exception.problems[0][1])
+
+    def test_a_404_on_the_files_or_comments_is_unreadable_never_no_files(self):
+        for what in ("pulls/7/files", "issues/7/comments"):
+            self.unanswered = {what: "gh: Not Found (HTTP 404)"}
+            with self.assertRaises(v.VerificationError) as e:
+                self.need()
+            self.assertEqual(e.exception.problems[0][0], "github-unreadable", what)
+
+    def test_a_list_of_files_cut_short_is_refused(self):
+        self.changed = len(self.files) + 1
+        with self.assertRaises(v.VerificationError) as e:
+            self.need()
+        self.assertEqual(e.exception.problems[0][0], "files-incomplete")
+
+    def test_a_pull_request_whose_head_is_unreported_is_refused(self):
+        real = self.gh
+        self.gh = lambda args: (0, json.dumps({"baseRefOid": BASE, "headRefOid": ""}), "") if args[:2] == ["pr", "view"] else real(args)
+        with self.assertRaises(v.VerificationError) as e:
+            self.need()
+        self.assertEqual(e.exception.problems[0][0], "github-unreadable")
+
+    def test_invalid_base_areas_are_refused(self):
+        self.areas = {"schema": "verification-areas/1"}
+        with self.assertRaises(v.VerificationError) as e:
+            self.need()
+        self.assertEqual(e.exception.problems[0][0], "base-areas-invalid")
+
+    def test_the_merge_steps_of_next_issue_and_orchestrate_ask_before_they_merge(self):
+        skills = os.path.dirname(os.path.dirname(HERE))
+        home = "When a session merges a pull request"
+        with open(os.path.join(skills, "verification-guides", "SKILL.md")) as f:
+            self.assertIn("### " + home, f.read())
+        for skill in ("next-issue", "orchestrate"):
+            with open(os.path.join(skills, skill, "SKILL.md")) as f:
+                text = f.read()
+            # assertTrue, so a failure names the skill rather than printing its whole text.
+            self.assertTrue(home in text, "%s does not point at %r" % (skill, home))
+            self.assertTrue("merge_check.py need" in text, "%s does not name merge_check.py need" % skill)
+        with open(os.path.join(skills, "next-issue", "SKILL.md")) as f:
+            merge_row = next(l for l in f if l.startswith("1. **merge**"))
+        self.assertTrue("merge_check.py need" in merge_row, "section 3's merge command does not ask need first")
+
+    def test_cli_prints_the_answer_through_gh(self):
+        self.post(record())
+        with tempfile.TemporaryDirectory() as tmp:
+            answers = os.path.join(tmp, "answers.json")
+            with open(answers, "w") as f:
+                json.dump({"pr view": self.gh(["pr", "view"])[1],
+                           "areas.json?ref=": json.dumps(areas_doc(mode="warn")),
+                           "pulls/7/files": json.dumps(self.files),
+                           "issues/7/comments": json.dumps([{"body": b} for b in self.comments]),
+                           "invoices.md?ref=": GUIDE}, f)
+            fake = os.path.join(tmp, "bin", "gh")
+            write(fake, "#!%s\nimport json, sys\nargs = ' '.join(sys.argv[1:])\n"
+                        "for k, out in json.load(open(%r)).items():\n"
+                        "    if k in args:\n        sys.stdout.write(out)\n        sys.exit(0)\n"
+                        "sys.stderr.write('gh: Not Found (HTTP 404)')\nsys.exit(1)\n" % (sys.executable, answers))
+            os.chmod(fake, 0o755)
+            env = dict(os.environ, PATH=os.path.dirname(fake) + os.pathsep + os.environ.get("PATH", ""),
+                       VERIFICATION_HOME=self.f.home)
+            cli = [sys.executable, os.path.join(HERE, "merge_check.py"), "need", "--repo"]
+            r = subprocess.run(cli + [SLUG, "--pr", "7"], capture_output=True, text=True, env=env)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(json.loads(r.stdout)["decision"], "merge")
+            r = subprocess.run(cli + ["../x", "--pr", "7"], capture_output=True, text=True, env=env)
+            self.assertEqual(r.returncode, 4, r.stderr)
+            r = subprocess.run(cli + [SLUG, "--pr", "²"], capture_output=True, text=True, env=env)
+            self.assertEqual(r.returncode, 2, r.stderr)
 
 
 if __name__ == "__main__":

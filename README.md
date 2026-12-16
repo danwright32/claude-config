@@ -1381,12 +1381,94 @@ reads it from JSON, takes it from a loop or builds it from the environment keeps
 so a path that sits in a longer string cannot become a file the script opens without being read.
 Whether a script writes at all is still asked of its whole text, strings included. The names are
 lists, and no proof: a script written to get round them can run a command, as one written to get
-round the reading of paths always could (`"pay" + "load/x"`). A node, perl, ruby or php script,
-a script the shell expands (an unquoted end marker, `-c` in double quotes), a Python file written
-and then run, and a heredoc a shell runs are all read as before.
+round the reading of paths still can (a path built letter by letter). A node, perl, ruby or php
+script, a script the shell expands (an unquoted end marker, `-c` in double quotes), a Python file
+written and then run, and a heredoc a shell runs are all read as before.
 `hooks/test-payload-write-gate-text-table.sh` holds each case let through beside a twin that
 stays refused, on stand in files, and asks the table of the gate as it runs: with a row taken
 out, that row's text is read again by every reading.
+
+How an inline Python script opens a file to write, and where, is read from what Python says the
+script holds (#5169, #5150). Two readings missed writes into a checkout, each measured on stand in
+files. Whether a script writes at all was asked with a pattern that wanted a comma and then a
+quote before the mode, so `Path(p).open('w')`, `open(p, mode='w')` and `open(f(p), 'w')` were
+scripts that write nothing, and a payload path they named whole was judged by nobody. Now the
+words of each `open(` call are read to the bracket that closes it, and it writes where a word of
+it is a mode that writes (any of the 71 orders of `w`, `a`, `x` or `r+` with `b`, `t` and `+`
+that Python accepts: the second word of `open(`, any word of `.open(`, or `mode=`), where the
+mode is a value the gate cannot read (never one with a dollar sign, which is a variable of perl,
+php or the shell), where `open(` is handed its words as a list, and where the command holds both
+a call to `open(` and a flag `os.open` takes to write (`O_WRONLY`, `O_RDWR`, `O_APPEND`,
+`O_CREAT`, `O_TRUNC`, `O_EXCL`), in the call or held in a name. Such a flag with no call to
+`open(` beside it is only a word, as in a search of a payload file for it. The old
+pattern still says what it said to every reading that was here. It takes any quoted word after a
+comma that holds `w`, `a`, `x` or `+` for a mode, the word `'payload'` in
+`open(os.path.join(d, 'payload', f))` included, so the readings below, which are new, ask for
+more than that pattern alone: a script that only reads such a place is let through as it was.
+
+And where a script writes was read from its quoted words alone, so a place it put together and a
+place inside a longer string were read by nothing. For each script a command hands python inline
+(the word after `-c` in either kind of quotes, or a heredoc python reads from its input, its end
+marker quoted or not, after any `cd`, run through `env` or not, with or without a command after
+it) and only where the command holds a call that writes, three readings are added,
+each judged in the folder the shell runs that script in:
+
+- What one expression makes. Words joined by `+`, by `/` on a path object, by `join(` or
+  `joinpath(`, by `Path(` given several words, in an f string, by `.format` or by `%` are judged
+  as the one place they make, and a name set once to such words stands for them. So does the
+  folder the script runs in (`os.getcwd()`, `Path.cwd()`, `os.curdir`, a `getcwd()` taken from
+  os), in a script that holds no `chdir` under any name and gives `os`, the path type and
+  `getcwd` no meaning of its own; in one that does, that folder is a piece like any other. Any
+  other piece (the environment, a call, a name set twice, a name from a loop, whatever the name
+  is: one spelled `HOME` is not the shell's) is a value only the run knows, and the place is
+  judged by what is known of it:
+  - Where the piece comes after every payload word and a folder stands before it, the words up
+    to that folder are judged where they land, as a typed path is.
+    `(Path("<a folder>/payload/hooks") / name).write_text(...)` in a loop is refused where that
+    folder is a checkout at risk, and let through in a session's own worktree, in a copy with no
+    repository and in another project.
+  - Where a payload word follows the piece, or no folder stands before it, where the place lands
+    cannot be told, and it is refused as a typed path holding a shell variable is, whatever
+    folder is written before the piece: `os.path.join` starts over from a piece that is a full
+    path, and a piece may be a folder of any name, so the folder written first proves nothing.
+    `open(os.path.join(os.environ['RA'], 'payload', 'x'), 'w')` is refused as a write to
+    `${os.environ['RA']}/payload/x`, and so is `os.path.join("<any folder>", name, "payload",
+    "x")` with `name` from a loop, in every project and in a session's own worktree. The same
+    calls with `'tests'` are let through.
+  - Where the script writes out every place it opens (to `open(`, to `.open(` by position or by
+    name, to a path object and to the functions of os, shutil, pathlib, io and tempfile), such
+    a place is handed to no call that takes a file, so it is no place the script opens and is
+    not judged: a web address (`f"{host}/api/payload"`) in a script that writes `"out.txt"`.
+    A piece that test itself takes for written out is still judged, since it is a folder: a
+    place under `tempfile.mkdtemp()` or `os.path.dirname(...)` joined with payload is refused,
+    a fixture in a temporary folder included.
+- A string that is one word naming payload once Python has read it, where the script spells it
+  another way: an escape, a line joined by a backslash, two strings side by side.
+- A longer string that holds a payload path (a name with a space, a list of paths, a path behind
+  a comment), and a place made as above that holds a space. Only where the script does not write
+  out every place it opens (`script_places_known`, the test the script string row makes) or takes
+  a module, or a name of one, under another name. Where every place is written out no longer
+  string can be a file the script opens, so a script that writes `tests/a.sh` and only mentions a
+  payload path in what it writes is let through, with or without a command after it.
+
+A made place that names no payload folder is judged by where it really is alone (a link into a
+payload folder is still seen), never by how many names the file there has: that is asked of a
+path the script has whole in quotes, as before. A script Python cannot parse has every payload
+word it holds outside a comment taken for a write: the Python the gate runs under may be older
+than the one that runs the script, and a comment is a place in neither. Each reading only adds
+places to judge, held to 256 that name payload and 256 that name none for one script, limits set
+in the gate and not measurements. A script with more is refused as one the gate could not finish
+reading, where it holds the word payload at all or runs inside a payload folder. The reading
+takes one step for each piece of the script, so its cost grows with the script's size.
+Not read, so read as before: a command the shared reader cannot say the folders of, a script
+piped into python (`cat <<EOF | python3`), a Python file written and then run, a path built some
+other way (a loop over letters, `chr`), a piece joined to the word payload with no slash
+(`f"payload{sub}/x.sh"`), a piece after the payload words that is a full path elsewhere, a place
+with a piece only the run knows that a script hands to a writer outside those five modules
+(`logging.basicConfig(filename=...)`, `zipfile`, `sqlite3.connect`) while it writes out every
+place it opens, and a node, perl, ruby or php script that joins its path.
+`hooks/test-payload-write-gate-python-writes.sh` holds the cases, each refusal beside a twin
+that stays allowed, on stand in files.
 
 A command is judged whole when a quoted word of it holds a separator (#4417). The gate cuts a
 command into segments at every `&&`, `||`, `;`, `|` and line break, quoted or not, and judges each
