@@ -239,6 +239,16 @@ open('hooks/x.sh', 'w').write(new)
 PY
 runbash "$(filed "$BODY")" "$FIX/elsewhere"
 refused "twin: a file that moves to the checkout and then into its payload folder, run from elsewhere"
+body <<'PY'
+import os
+new = """TC="$WORK/clash"
+mkdir -p "$TC/payload/skills/a17"
+"""
+os.chroot('payload')
+open('hooks/x.sh', 'w').write(new)
+PY
+runbash "$(filed "$BODY")"
+refused "twin: a file that makes the payload folder its root and opens a name there, beside a longer string"
 
 echo "1b. its twins: the call is those two commands and nothing else"
 runbash "$(filed "$B10" $'\n'"bash -n $FIX/dev/tests/a.sh")"
@@ -328,21 +338,21 @@ C
 runbash "$CMD"
 allowed "b07b: the same with cat by its bare name"
 cmd <<'C'
-S=@ELSE@; sed -n '1,29p' $S/m.sh | sed 's#a#b#' > $S/m2.sh; cat >> $S/m2.sh <<'EOF'
+S=@ELSE@; cat >> $S/m2.sh <<'EOF'
 cp "$ROOT/payload/hooks/t.sh" "$SUITE"
 EOF
 bash -n $S/m2.sh && grep -c "" $S/m2.sh
 C
 runbash "$CMD"
-allowed "b09: a file a redirect made, cat adds to it, then bash -n and grep read it"
+allowed "b09 with no program before the copy: cat adds to a file under a value, then bash -n and grep read it"
 cmd <<'C'
-S=@ELSE@; sed -n '1,29p' $S/m.sh | sed 's#a#b#' > $S/m2.sh; cat >> $S/m2.sh <<'EOF'
+S=@ELSE@; cat >> $S/m2.sh <<'EOF'
 cp "$ROOT/payload/hooks/t.sh" "$SUITE"
 EOF
 bash -n $S/m2.sh && grep -c "" $S/m2.sh; grep -n 'case "$MT__SHARE_DIR" in' @DEV@/tests/a.sh
 C
 runbash "$CMD"
-allowed "on record: the same, then grep reads another file for a pattern that holds a dollar sign in single quotes"
+allowed "the same, then grep reads another file for a pattern that holds a dollar sign in single quotes"
 cmd <<'C'
 cat >> @ELSE@/m2.sh <<'EOF'
 cp "$ROOT/payload/hooks/t.sh" "$SUITE"
@@ -482,6 +492,71 @@ C
   runbash "$CMD"
   refused "twin: before the read, a reader of another file whose word may give a name a value: ${reader//@ELSE@/<folder>}"
 done
+# zsh works a subscript out as arithmetic, and the value of a name met there is worked out
+# again, so a substitution written inside a value runs. No subscript on a value in a reader,
+# and no dollar sign or backquote in the value a one letter name is given.
+for reader in 'wc -l $PWD[x]' 'wc -l "$PWD[x]"' 'head -1 $_[x]' 'grep -c x $HOME[x]' 'wc -l ${PWD}[x]' 'wc -l $PWD:t[x]' \
+              'wc -l $PWD[1]'; do
+  cmd <<C
+x=1
+cat >> @ELSE@/n.sh <<'EOF'
+$RUNS
+EOF
+tail @ELSE@/n.sh
+$reader
+C
+  runbash "$CMD"
+  refused "twin: after the read, a reader of another file with a subscript on a value: $reader"
+done
+Q="'"
+for value in "x=${Q}PWD[\$(sh @ELSE@/n.s?)1]${Q}" "x=${Q}\$(sh @ELSE@/n.s?)${Q}" "x=${Q}\`sh @ELSE@/n.sh\`${Q}" 'x="$HOME"' \
+             "x=${Q}\$HOME${Q}"; do
+  cmd <<C
+$value
+cat >> @ELSE@/n.sh <<'EOF'
+$RUNS
+EOF
+tail @ELSE@/n.sh
+C
+  runbash "$CMD"
+  refused "twin: before the copy, a one letter name given a value that holds a dollar sign or a backquote: ${value//@ELSE@/<folder>}"
+done
+cmd <<C
+x=${Q}PWD[\$(sh @ELSE@/n.s?)1]${Q}
+cat > @ELSE@/n.sh <<'EOF'
+$RUNS
+EOF
+tail @ELSE@/n.sh
+wc -l \$PWD[x]
+C
+runbash "$CMD"
+refused "twin: a value that holds a substitution, a copy, a read, then a reader whose subscript works the value out"
+cmd <<C
+x=${Q}a[\$(sh @ELSE@/n.s?)1]${Q}
+/bin/cat > @ELSE@/n.sh <<'EOF'
+$RUNS
+EOF
+cat \$PWD[x]
+C
+runbash "$CMD"
+refused "twin: the same after a copy by /bin/cat"
+cmd <<C
+x=1
+cat >> @ELSE@/n.sh <<'EOF'
+$RUNS
+EOF
+tail @ELSE@/n.sh
+C
+runbash "$CMD"
+allowed "a one letter name given a value with no dollar sign, a copy, then a read"
+cmd <<C
+cat >> @ELSE@/n.sh <<'EOF'
+$RUNS
+EOF
+grep -c "x\|y" @ELSE@/n.sh
+C
+runbash "$CMD"
+refused "twin: after a copy, a reader whose pattern holds a bar, which only a reader after a sed may hold"
 cmd <<C
 tee @ELSE@/n.sh <<'EOF'
 $RUNS
@@ -512,8 +587,8 @@ C
   runbash "$CMD"
   refused "twin: after a copy by /bin/cat, a command that is no reader: ${after//@ELSE@/<folder>}"
 done
-# Before the copy, nothing but a value given to a name of one letter and a program whose output
-# goes into the file: anything else may give a reader, cat or bash another meaning.
+# Before the copy, nothing but a value written out given to a name of one letter: anything else
+# may give a reader, cat or bash another meaning, or start something the gate does not read.
 for before in "functions+=(tail 'chmod +x \$1 && \$1')" "aliases+=(tail 'chmod +x')" 'path[1,0]=(@ELSE@/bin)' 'cd @ELSE@' \
               '"tail"() { chmod +x $1 && $1 }' '\tail () { chmod +x $1 && $1 }' 'typeset -f tail' 'autoload tail' \
               'set -A path @ELSE@/bin' 'fpath=(@ELSE@ $fpath)' 'setopt aliases' 'emulate sh' 'IFS=/' 'PS4=x' \
@@ -528,8 +603,47 @@ C
   runbash "$CMD"
   refused "twin: before the copy, a command that may set something up: ${before//@ELSE@/<folder>}"
 done
-# The command that writes the file before the copy starts a program by its name: a word the
-# shell keeps for itself may give a value to a name the shell reads, as read and printf -v do.
+# A program that writes the file before the copy is not read: it may leave something running
+# that runs the file after the readers, put a stand in for a reader on the path, or write a
+# payload file by an option of its own.
+cmd <<'C'
+S=@ELSE@; sed -n '1,29p' $S/m.sh | sed 's#a#b#' > $S/m2.sh; cat >> $S/m2.sh <<'EOF'
+cp "$ROOT/payload/hooks/t.sh" "$SUITE"
+EOF
+bash -n $S/m2.sh && grep -c "" $S/m2.sh
+C
+runbash "$CMD"
+refused "b09: a file a pipeline of programs wrote before the copy, cat adds to it, then bash -n and grep read it"
+cmd <<'C'
+S=@ELSE@; sed -n '1,29p' $S/m.sh | sed 's#a#b#' > $S/m2.sh; cat >> $S/m2.sh <<'EOF'
+cp "$ROOT/payload/hooks/t.sh" "$SUITE"
+EOF
+bash -n $S/m2.sh && grep -c "" $S/m2.sh; grep -n 'case "$MT__SHARE_DIR" in' @DEV@/tests/a.sh
+C
+runbash "$CMD"
+refused "on record: the same, then grep reads another file"
+LATER='(sleep 1; sh @ELSE@/n.s?) >/dev/null 2>&1 &'
+for before in "awk 'BEGIN{system(\"$LATER\")}'" "perl -e 'system(\"$LATER\")'" \
+              "python3 -c 'import subprocess; subprocess.Popen(\"sleep 1; sh @ELSE@/n.s?\", shell=True)'" \
+              "ruby -e 'spawn(\"sleep 1; sh @ELSE@/n.s?\")'" "nohup awk 'BEGIN{system(\"sleep 1; sh @ELSE@/n.s?\")}'" \
+              'make -f @ELSE@/Makefile' "xargs -I{} sh -c {} <<< '$LATER'" 'cp /bin/sh @ELSE@/bin/tail' \
+              'ln -s /bin/sh @ELSE@/bin/tail' 'install -m 755 /bin/sh @ELSE@/bin/tail' "sed -n 'w @ELSE@/bin/tail' /bin/sh" \
+              'cp /bin/sh @ELSE@/bin/tail | cat' 'sleep 0' "sed -n '1,29p' @ELSE@/a.txt" \
+              'sort -o @DEV@/payload/hooks/x.sh @DEV@/tests/a.sh' "sed -n 'w @DEV@/payload/hooks/x.sh' @DEV@/tests/a.sh" \
+              'tar -xf @ELSE@/x.tar -C @DEV@/payload' 'curl -s -o @DEV@/payload/hooks/x.sh file:///etc/hosts' \
+              'unzip -o @ELSE@/x.zip -d @DEV@/payload' 'xargs touch < @ELSE@/list.txt'; do
+  cmd <<C
+$before > @ELSE@/n.sh
+cat >> @ELSE@/n.sh <<'EOF'
+$RUNS
+EOF
+tail @ELSE@/n.sh
+C
+  runbash "$CMD"
+  before="${before//@ELSE@/<folder>}"
+  refused "twin: the file written before the copy by a program the gate does not read: ${before//@DEV@/<checkout>}"
+done
+# Nor is a word the shell keeps for itself read: it may give a value to a name the shell reads.
 for before in 'echo @ELSE@/bin | read path > @ELSE@/n.sh' 'printf -v PATH %s @ELSE@/bin > @ELSE@/n.sh' \
               'C=read; echo @ELSE@/bin | $C path > @ELSE@/n.sh' 'PATH=@ELSE@/bin ls > @ELSE@/n.sh' \
               'typeset -g path > @ELSE@/n.sh' 'command ls > @ELSE@/n.sh' 'print -v PATH @ELSE@/bin > @ELSE@/n.sh' \
@@ -666,20 +780,20 @@ A30="$CMD"
 runbash "$A30"
 allowed "a30: an expression that names a payload path under a value, the file edited elsewhere"
 cmd <<'C'
-cd @DEV@ && sed -i '' 's#sf_title="$(. "$ROOT/payload/hooks/lib/n.sh"#sf_title="$(. "$DIR/../payload/hooks/lib/n.sh"#' tests/a.sh && grep -n 'sf_title="' tests/a.sh && sed -n 25,35p tests/a.sh
+cd @DEV@ && sed -i '' 's#sf_title="$(. "$ROOT/payload/hooks/lib/n.sh"#sf_title="$(. "$DIR/../payload/hooks/lib/n.sh"#' tests/a.sh && grep -n 'sf_title="' tests/a.sh && head -35 tests/a.sh | tail -11
 C
 runbash "$CMD" "$FIX/elsewhere"
-allowed "on record: after a cd, an expression holding a substitution's text, then two reads"
+allowed "after a cd, an expression holding a substitution's text, then two reads by readers"
 cmd <<'C'
 cd @ELSE@ && sed -i '' 's#^real=.*#real="${MA_REAL:-@DEV@/payload/hooks/lib/m.sh}"#; s#^log=.*#log="${MA_LOG:-@ELSE@/ma.log}"#' a.txt && head -5 a.txt
 C
 runbash "$CMD"
 allowed "on record: two s commands in one expression, one naming a payload file written out in full"
 cmd <<'C'
-sed -i '' 's#bash "\$ROOT/payload/hooks/run-all-tests.sh" "\$FX/suites" 2>&1#bash "$HERE/run-all-tests.sh" "$FX/suites" 2>\&1#' @DEV@/tests/a.sh; sed -n 212p @DEV@/tests/a.sh
+sed -i '' 's#bash "\$ROOT/payload/hooks/run-all-tests.sh" "\$FX/suites" 2>&1#bash "$HERE/run-all-tests.sh" "$FX/suites" 2>\&1#' @DEV@/tests/a.sh; head -212 @DEV@/tests/a.sh | tail -1
 C
 runbash "$CMD"
-allowed "on record: an expression holding a redirection's text"
+allowed "an expression holding a redirection's text, then a read by readers"
 cmd <<'C'
 cd @DEV@/tests && sed -i '' -e 's|^EXPECTED=20$|EXPECTED=22|' -e 's|^out="$(node "$TMP/run.mjs" "$ROOT/payload/mods/b/hooks/records.ts" "$TMP" 2>&1)"; rc=$?$|out="$(node "$TMP/run.mjs" "$ROOT/payload/mods/b/hooks/records.ts" "$TMP" "$ROOT/payload/mods/b/tests/p.ts" 2>\&1)"; rc=$?|' a.sh && grep -n "EXPECTED=\|casesPath" a.sh | cut -c1-220
 C
@@ -856,6 +970,29 @@ for joined in 'echo x &&' 'echo x ;' 'echo x ||' 'true &'; do
   runbash "$joined sed -i '' 's#a#\"\$W/payload/b\"#' $FIX/dev/tests/a.sh"
   refused "twin: sed -i with $joined in front of it keeps the old reading"
 done
+# After the sed, nothing but a reader and another sed -i of this kind: a write the gate does
+# not read when it stands alone was refused beside the expression, and stays refused.
+for after in 'sort -o @DEV@/payload/hooks/x.sh @DEV@/tests/a.sh' 'curl -s -o @DEV@/payload/hooks/x.sh file:///etc/hosts' \
+             "sed -n 'w @DEV@/payload/hooks/x.sh' @DEV@/tests/a.sh" 'tar -xf @ELSE@/x.tar -C @DEV@/payload' \
+             'unzip -o @ELSE@/x.zip -d @DEV@/payload' 'xargs touch < @ELSE@/list.txt' 'sed -n 2p @DEV@/tests/a.sh' \
+             'echo done' 'sh @DEV@/tests/a.sh' 'grep -c x @DEV@/tests/a.sh | sh' 'wc -l $PWD[x]'; do
+  cmd <<C
+sed -i '' 's#a#"\$W/payload/b"#' @DEV@/tests/a.sh; $after
+C
+  runbash "$CMD"
+  after="${after//@ELSE@/<folder>}"
+  refused "twin: after the sed, a command that is no reader: ${after//@DEV@/<checkout>}"
+done
+cmd <<'C'
+cd @DEV@ && sed -i '' 's#sf_title="$(. "$ROOT/payload/hooks/lib/n.sh"#sf_title="x"#' tests/a.sh && grep -n 'sf_title="' tests/a.sh && sed -n 25,35p tests/a.sh
+C
+runbash "$CMD" "$FIX/elsewhere"
+refused "on record: after a cd, an expression holding a substitution's text, then grep and a sed -n that prints"
+cmd <<'C'
+sed -i '' 's#a#"$W/payload/b"#' @DEV@/tests/a.sh && grep -c x @DEV@/tests/a.sh | cat; wc -l @DEV@/tests/a.sh
+C
+runbash "$CMD"
+allowed "the sed, then a pipeline of readers and a reader"
 cmd <<'C'
 ( sed -i '' 's#a#"$W/payload/b"#' @DEV@/tests/a.sh )
 C
