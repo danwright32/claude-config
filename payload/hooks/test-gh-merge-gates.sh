@@ -428,7 +428,7 @@ echo "gh-merge-gates: what the guard does with each answer a gate can give (#448
 TREE="$WORK/tree"; T_HOOKS="$TREE/hooks"
 mkdir -p "$T_HOOKS/bin"
 cp "$HOOK_DIR/bin/gh" "$T_HOOKS/bin/gh"
-cp -R "$HOOK_DIR/lib" "$T_HOOKS/lib"
+cp -RL "$HOOK_DIR/lib" "$T_HOOKS/lib"
 # The work names judge is another suite's: this stands in for it, running gh as the real one does
 # for a call it clears.
 cat > "$T_HOOKS/work_names_publish_gate.py" <<'PY'
@@ -1005,7 +1005,7 @@ echo "gh-merge-gates: the rule for which hooks are merge gates is written once (
 # A suite that lists the gates through the harness loops over the list, so a library that did not
 # load must fail the suite: an empty list would ask every row of no gate and pass.
 mkdir -p "$WORK/nolib/hooks"
-cp -R "$HOOK_DIR/lib" "$WORK/nolib/hooks/lib"
+cp -RL "$HOOK_DIR/lib" "$WORK/nolib/hooks/lib"
 rm -f "$WORK/nolib/hooks/lib/merge-gates.sh"
 printf '%s "%s" && mpr_gates; echo "failed=$failed gates=[$merge_gates]"\n' . "$WORK/nolib/hooks/lib/merge-push-route-harness.sh" > "$WORK/nolib/lists-gates.sh"
 out="$(HOOK_DIR="$WORK/nolib/hooks" bash "$WORK/nolib/lists-gates.sh" 2>&1)"

@@ -941,7 +941,7 @@ else check "#1017 reading an add leaves no shell-words bytecode beside it" ok; f
 # loader's own setting is measured (L322). The copy holds no bytecode before a run, so anything
 # there afterwards was written by it.
 PYC2353="$RD/pyc2353"; mkdir -p "$PYC2353/snippets"
-cp -R "$DIR/lib" "$PYC2353/lib" && find "$PYC2353/lib" -name __pycache__ -type d -prune -exec rm -rf {} +
+cp -RL "$DIR/lib" "$PYC2353/lib" && find "$PYC2353/lib" -name __pycache__ -type d -prune -exec rm -rf {} +
 pyc2353_run() { env -u PYTHONDONTWRITEBYTECODE -u PYTHONPYCACHEPREFIX "$@"; }
 # Only the runner's own bytecode counts: the probe below loads ai-review-placement.py itself.
 pyc2353_left() { find "$PYC2353/lib" -name 'ai-review-run*.pyc' -print | tr '\n' ' '; }

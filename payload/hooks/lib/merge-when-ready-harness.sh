@@ -791,10 +791,29 @@ hint(){ printf 'for f in "$MWR_TURN_DIR"/acme/widget/[0-9]*; do case "${f##*/}" 
 # command outside a test run with every setting naming a decoy (sections 10 and 20).
 FAKE_HOOKS="$WORKDIR/installed-hooks"
 mkdir -p "$FAKE_HOOKS"
-cp -R "$DIR/lib" "$FAKE_HOOKS/lib"
+# -L: run from a folder of links, "$DIR/lib" is a link, and BSD cp -R copies the link itself, so the
+# stand ins below were written into the real lib (claude-config#5173).
+cp -RL "$DIR/lib" "$FAKE_HOOKS/lib"
 FAKE_HELPER="$FAKE_HOOKS/lib/merge-when-ready.sh"
+FAKE_HOOKS_REAL="$(cd "$FAKE_HOOKS" && pwd -P)"
 installed(){ # installed <path inside the fake hooks folder> <the script it hands to>
-  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "%s" >> "$ST/installed-asked"\nexec bash "%s" "$@"\n' "$1" "$2" > "$FAKE_HOOKS/$1"
+  # A stand in is written only where its path resolves inside this copy: through a link it would
+  # overwrite whatever the link points at, which is the real checkout's file (claude-config#5173).
+  local at="$FAKE_HOOKS/$1" parent
+  # Empty, the test below would accept every absolute path.
+  if [ -z "$FAKE_HOOKS_REAL" ] || [ ! -d "$FAKE_HOOKS_REAL" ]; then
+    echo "merge-when-ready-harness: refusing to write the stand in $at: could not read where the installed copy $FAKE_HOOKS is, so whether the stand in stays inside it cannot be told" >&2
+    printf 'SUITE-RESULT passed=0 failed=1\n'
+    exit 2
+  fi
+  parent="$(cd "${at%/*}" 2>/dev/null && pwd -P)"
+  case "$parent/" in "$FAKE_HOOKS_REAL"/*) ;; *) parent="" ;; esac
+  if [ -z "$parent" ] || [ -L "$at" ]; then
+    echo "merge-when-ready-harness: refusing to write the stand in $at: it resolves outside the installed copy $FAKE_HOOKS_REAL, so it would overwrite a real file" >&2
+    printf 'SUITE-RESULT passed=0 failed=1\n'
+    exit 2
+  fi
+  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "%s" >> "$ST/installed-asked"\nexec bash "%s" "$@"\n' "$1" "$2" > "$at"
 }
 installed block-red-merge.sh "$STUBS/red-gate.sh"
 installed pr-review-gate.sh "$STUBS/review-gate.sh"

@@ -57,7 +57,7 @@ git init -q "$FIX/dev" 2>/dev/null
 # The gate as an install that lost the one file: a copy with its own lib folder, pid-lock.sh removed.
 mkdir -p "$FIX/nolib"
 cp "$HOOK" "$FIX/nolib/payload-write-gate.sh"
-cp -R "$DIR/lib" "$FIX/nolib/lib"
+cp -RL "$DIR/lib" "$FIX/nolib/lib"
 rm -f "$FIX/nolib/lib/pid-lock.sh"
 [ -f "$FIX/nolib/lib/sync-clone.sh" ] && [ ! -e "$FIX/nolib/lib/pid-lock.sh" ] \
   && check "(fixture) the copied gate has sync-clone.sh and no pid-lock.sh beside it" ok \
