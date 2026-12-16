@@ -1,0 +1,801 @@
+#!/usr/bin/env bash
+# Tests for three more kinds of text in the payload write gate's table of text kinds
+# (claude-config#5149, phase 3 of #5081).
+#
+# Each kind is the text form of a refusal on record, and each stands beside twins that stay refused:
+#   1. the inside of a longer string of a Python file that cat writes and python3 then runs, on
+#      the terms the script string row already holds an inline script to;
+#   2. a heredoc body cat or tee copies to a file, where cat is named by its full path, or where
+#      the file is afterwards only read (tail, head, cut, grep, cat, wc, bash -n);
+#   3. the expression of sed -i, with every file it edits still judged, and the expression itself
+#      still judged as the file a sed that takes it for one would open.
+# Then the table itself, asked of the gate as it runs: with a row taken out the text of that row is
+# read again, and a draft of a row that asks less than the row does lets a twin through.
+#
+# Every file here is a stand in under a temporary folder. The watcher is a real process with a
+# real command line, for the reason test-payload-write-gate.sh gives.
+set -uo pipefail
+
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/suite-deadline.sh" || {
+  echo "FAIL: $(basename "$0"): lib/suite-deadline.sh is missing, so this suite cannot bound its own wall clock. Refusing to run unbounded."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
+suite_deadline_arm || exit $?
+
+DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+HOOK="$DIR/payload-write-gate.sh"
+
+pass=0
+fail=0
+check() { if [[ "$2" == "ok" ]]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL: $1 ($2)"; fi; }
+not_run(){ # not_run <why>
+  echo "test-payload-write-gate-text-forms: $1" >&2
+  printf 'SUITE-NOT-RUN %s\n' "$1"
+  echo "passed: $pass, failed: $fail"
+  printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
+  exit 2
+}
+[ -f "$HOOK" ] || not_run "needs payload-write-gate.sh beside it"
+
+# A failed mktemp must stop the suite: an empty FIX would make the EXIT trap remove the folder it ran in.
+FIX_MADE="$(mktemp -d "${TMPDIR:-/tmp}/payload-write-gate-forms.XXXXXXXX")" || not_run "mktemp -d made no folder to work in"
+FIX="$(cd "$FIX_MADE" && pwd -P)" || not_run "cannot enter $FIX_MADE"
+[ -n "$FIX" ] && [ -d "$FIX" ] || not_run "the work folder $FIX_MADE resolved to nothing"
+trap 'rm -rf "$FIX"; [ -n "${WPID:-}" ] && kill "$WPID" 2>/dev/null; true' EXIT
+
+# Two clones, as in the sibling suites: the development checkout and the one the daemon runs from.
+mkdir -p "$FIX/dev/payload/hooks" "$FIX/dev/tests" "$FIX/src/payload/hooks" "$FIX/elsewhere" "$FIX/state"
+: > "$FIX/dev/claude-sync"
+: > "$FIX/src/claude-sync"
+: > "$FIX/dev/payload/LESSONS.md"
+: > "$FIX/dev/payload/hooks/x.sh"
+: > "$FIX/dev/tests/a.sh"
+: > "$FIX/elsewhere/a.txt"
+git init -q "$FIX/dev" 2>/dev/null
+git init -q "$FIX/src" 2>/dev/null
+[ -e "$FIX/dev/.git" ] && [ -e "$FIX/src/.git" ] || not_run "the fixture checkouts could not be made git checkouts"
+
+HOLD="$FIX/hold"
+PIDF="$FIX/watch.pid"
+# It sleeps longer than this suite is allowed to run, and the last check says so if it ever goes.
+( bash -c 'exec -a "'"$FIX"'/src/claude-sync watch" sleep 1500' </dev/null >/dev/null 2>&1 &
+  printf '%s\n' "$!" > "$PIDF" ) </dev/null >/dev/null 2>&1
+WPID="$(cat "$PIDF" 2>/dev/null)"
+for _ in $(seq 1 200); do
+  case "$(ps -o command= -p "$WPID" 2>/dev/null || true)" in *claude-sync*watch*) break ;; esac
+done
+case "$(ps -o command= -p "$WPID" 2>/dev/null || true)" in
+  *claude-sync*watch*) ;;
+  *) not_run "the fixture watcher process could not be started with a readable command line" ;;
+esac
+
+RC=0; OUT=""
+unset CLAUDE_CODE_SESSION_ID
+SID="11111111-aaaa-4bbb-8ccc-000000000001"
+runbash(){ # runbash <command> [cwd, the development checkout when left out]
+  OUT="$(python3 -c '
+import json, sys
+print(json.dumps({"tool_name": "Bash", "session_id": sys.argv[3], "cwd": sys.argv[2], "tool_input": {"command": sys.argv[1]}}))
+' "$1" "${2:-$FIX/dev}" "$SID" | env SYNC_WATCH_PID_FILE="$PIDF" SYNC_HOLD_FILE="$HOLD" PAYLOAD_WRITE_STATE_DIR="$FIX/state" bash "${GATE:-$HOOK}" 2>&1)"; RC=$?
+}
+refused(){ if [ "$RC" -eq 2 ]; then check "$1" ok; else check "$1" "exit $RC, said: ${OUT:0:160}"; fi; }
+allowed(){
+  if [ "$RC" -eq 0 ] && [ -z "$(printf '%s' "$OUT" | tr -d '[:space:]')" ]; then check "$1" ok
+  else check "$1" "exit $RC, said: ${OUT:0:160}"; fi
+}
+says(){ case "$OUT" in *"$2"*) check "$1" ok ;; *) check "$1" "did not say '$2', said: ${OUT:0:160}"; esac; }
+
+# A command read from a heredoc of this suite, so its quotes need no escaping. @DEV@ stands for
+# the development checkout and @ELSE@ for a folder outside every checkout.
+cmd(){ CMD="$(cat)"; CMD="${CMD//@DEV@/$FIX/dev}"; CMD="${CMD//@ELSE@/$FIX/elsewhere}"; }
+# The text of a Python script, read the same way.
+body(){ BODY="$(cat)"; }
+# The call on record: cat writes the script to a file outside every checkout, and python3 runs
+# that file as the next command. $2 is what follows the file name on the python3 line.
+PYF="$FIX/elsewhere/t3.py"
+filed(){ printf 'cat > %s <<\x27PY\x27\n%s\nPY\npython3 %s%s' "$PYF" "$1" "$PYF" "${2:-}"; }
+
+# The fixture is only a fixture if a plain write is refused and a plain write elsewhere is not.
+runbash "echo x > $FIX/dev/payload/LESSONS.md"
+refused "control a01: a redirect to the checkout's payload is refused"
+runbash "echo x > $FIX/dev/tests/a.sh"
+allowed "control a02: a redirect outside payload is let through"
+
+echo "1. a Python file cat writes and python3 then runs"
+
+body <<'PY'
+p = 'tests/a.sh'
+s = open(p).read()
+new = """TC="$WORK/clash"
+mkdir -p "$TC/payload/skills/a17"
+"""
+open(p, 'w').write(s + new)
+PY
+B10="$BODY"
+runbash "$(filed "$B10")"
+allowed "b10: a mkdir line and a payload path inside a longer string of a file cat writes and python3 runs"
+runbash "cd $FIX/dev && $(filed "$B10")" "$FIX/elsewhere"
+allowed "b10 after a cd to the checkout"
+runbash "cat <<'PY' > $PYF"$'\n'"$B10"$'\n'"PY"$'\n'"python3 $PYF"
+allowed "b10 with the heredoc written before the file"
+runbash "/bin/cat > $PYF <<'PY'"$'\n'"$B10"$'\n'"PY"$'\n'"python3 $PYF"
+allowed "b10 with cat named by its full path"
+body <<'PY'
+p='tests/a.sh'
+s=open(p).read()
+new='  mkskill "$RA/payload/skills/$1/SKILL.md" "$2"\n'
+open(p,'w').write(s+new)
+PY
+runbash "$(filed "$BODY")"
+allowed "a13 as a file: the path inside a longer string written in single quotes"
+body <<'PY'
+new = """echo x > "$TC/payload/skills/a17/SKILL.md"
+"""
+print(len(new))
+PY
+runbash "$(filed "$BODY")"
+allowed "b02 as a file: a redirect line inside a longer string is not read as a redirect the shell makes"
+body <<'PY'
+p = 'tests/a.sh'
+s = open(p).read()
+new = """exec "$REALGIT" "\\$@"
+"""
+note = "see payload/skills for the fixture"
+open(p, 'w').write(s + new)
+PY
+runbash "$(filed "$BODY")"
+allowed "c02 as a file: an exec line inside a longer string is not read as a hand off to a shell"
+body <<'PY'
+p='tests/a.sh'
+s=open(p).read()
+open(p,'w').write(s + 'PUSH = "payload/hooks/test-merge-push-route.sh"\n')
+PY
+runbash "$(filed "$BODY")"
+allowed "b19 as a file: a relative payload path inside a longer string, in the checkout itself"
+
+echo "1a. its twins: where the script writes is still read"
+body <<'PY'
+p="$RA/payload/x"
+open(p,'w').write('x')
+PY
+runbash "$(filed "$BODY")"
+refused "twin b13: a string that is, whole, a payload path with a shell value stays refused"
+says "twin b13: by that path" '$RA/payload/x'
+body <<'PY'
+open('payload/LESSONS.md','w').write('x')
+PY
+runbash "$(filed "$BODY")"
+refused "twin a42: a string that is, whole, a payload path in the checkout stays refused"
+says "twin a42: by the file it opens" "$FIX/dev/payload/LESSONS.md"
+runbash "$(filed "$B10"$'\n''q="$RA/payload/y"')"
+refused "twin: b10 with one more string that is, whole, a payload path"
+says "twin: by that path and no other" '$RA/payload/y,'
+body <<'PY'
+import os
+note = 'see "$RA/payload/x" in the suite'
+open(os.path.join('payload', 'hooks', 'x.sh'), 'w').write(note)
+PY
+MADE="$BODY"
+runbash "$(filed "$MADE")"
+refused "twin: a place the file puts together from words, beside a longer string that names payload"
+says "twin: by the place it makes" "$FIX/dev/payload/hooks/x.sh"
+body <<'PY'
+note = 'see "$RA/payload/x" in the suite'
+open('pay' + 'load/hooks/x.sh', 'w').write(note)
+PY
+runbash "$(filed "$BODY")"
+refused "twin: a place joined by a plus sign, beside a longer string that names payload"
+body <<'PY'
+import os
+note = 'see "$RA/payload/x" in the suite'
+open(os.path.join(os.environ['RA'], 'payload', 'x'), 'w').write(note)
+PY
+runbash "$(filed "$BODY")"
+refused "twin b21: a file that takes the place it opens from the environment keeps the old reading"
+body <<'PY'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+new = """mkdir -p "$TC/payload/skills/a17"
+"""
+open(p, 'w').write(s + new)
+PY
+runbash "$(filed "$BODY" " $FIX/dev/tests/a.sh && bash -n $FIX/dev/tests/a.sh && echo syntax-ok")"
+refused "twin: a file handed the place it writes as a word of the command, with commands after it (a row on record that stays refused)"
+body <<'PY'
+import os
+os.system('cp tests/a.sh "$RA/payload/x"')
+PY
+runbash "$(filed "$BODY")"
+refused "twin a41: a line handed to os.system stays refused"
+body <<'PY'
+import subprocess
+new = """TC="$WORK/clash"
+mkdir -p "$TC/payload/skills/a17"
+"""
+print(len(new))
+PY
+runbash "$(filed "$BODY")"
+refused "twin: a file that imports a module that runs commands keeps the old reading"
+
+echo "1b. its twins: the call is those two commands and nothing else"
+runbash "$(filed "$B10" $'\n'"bash -n $FIX/dev/tests/a.sh")"
+refused "twin: a command after the python3 line"
+runbash "$(filed "$B10" " && echo done")"
+refused "twin: an echo after the python3 line"
+runbash "$(filed "$B10" " | sh")"
+refused "twin: the python3 line piped to a shell"
+runbash "$(filed "$B10" " &")"
+refused "twin: the python3 line sent to the background"
+runbash "$(filed "$B10" " > $FIX/elsewhere/out.txt")"
+refused "twin: the python3 line with its output sent to a file"
+runbash "$(filed "$B10" " one")"
+refused "twin: the file given a word"
+runbash "$(filed "$B10" $'\n'"python3 $PYF")"
+refused "twin: the file run twice"
+runbash "cat > $PYF <<'PY'"$'\n'"$B10"$'\n'"PY"$'\n'"python3 $FIX/elsewhere/other.py"
+refused "twin: python3 runs another file than the one cat wrote"
+runbash "cat > $PYF <<'PY'"$'\n'"$B10"$'\n'"PY"$'\n'"python3 $FIX/elsewhere/./t3.py"
+refused "twin: the file named another way on the python3 line"
+runbash "cat > $PYF <<'PY'"$'\n'"$B10"$'\n'"PY"$'\n'"python3 -I $PYF"
+refused "twin: python3 given an option"
+runbash "cat > $PYF <<'PY'"$'\n'"$B10"$'\n'"PY"$'\n'"/usr/bin/python3 $PYF"
+refused "twin: python3 named by a path"
+runbash "cat > $PYF <<'PY'"$'\n'"$B10"$'\n'"PY"$'\n'"X=1 python3 $PYF"
+refused "twin: a setting before python3"
+runbash "cat > $PYF <<'PY'"$'\n'"$B10"$'\n'"PY"$'\n'"bash $PYF"
+refused "twin a22: the file run by a shell"
+runbash "cat > $PYF <<'PY'"$'\n'"$B10"$'\n'"PY"$'\n'"node $PYF"
+refused "twin: the file run by another interpreter"
+runbash "cat > $PYF <<PY"$'\n'"$B10"$'\n'"PY"$'\n'"python3 $PYF"
+refused "twin: a heredoc the shell expands (its end marker unquoted)"
+runbash "cat > $PYF <<-'PY'"$'\n'"$B10"$'\n'"PY"$'\n'"python3 $PYF"
+refused "twin: a heredoc whose leading tabs are taken off"
+runbash "cat >> $PYF <<'PY'"$'\n'"$B10"$'\n'"PY"$'\n'"python3 $PYF"
+refused "twin: the script added to the end of a file that may hold more"
+runbash "cat -n > $PYF <<'PY'"$'\n'"$B10"$'\n'"PY"$'\n'"python3 $PYF"
+refused "twin: cat given an option"
+runbash "tee $PYF <<'PY'"$'\n'"$B10"$'\n'"PY"$'\n'"python3 $PYF"
+refused "twin: the file written by tee"
+runbash "cat > $FIX/elsewhere/t3.txt <<'PY'"$'\n'"$B10"$'\n'"PY"$'\n'"python3 $FIX/elsewhere/t3.txt"
+refused "twin: a file whose name does not end in .py"
+runbash "true; $(filed "$B10")"
+refused "twin: a command that is no cd before the two"
+runbash "D=$FIX/dev; cd \"\$D\" && $(filed "$B10")"
+refused "twin: a cd to a value before the two"
+runbash "( $(filed "$B10")"$'\n'")"
+refused "twin: the two in brackets"
+runbash "$(filed "$B10")" "$FIX/dev/payload/hooks"
+refused "twin: the two run inside a payload folder"
+runbash "cat > $FIX/dev/payload/hooks/t3.py <<'PY'"$'\n'"$B10"$'\n'"PY"$'\n'"python3 $FIX/dev/payload/hooks/t3.py"
+refused "twin: the file itself written into the checkout's payload"
+says "twin: by the file cat writes" "$FIX/dev/payload/hooks/t3.py"
+
+echo "2. a body cat copies by its full path, or into a file that is afterwards only read"
+
+NOTE='| `bash <head>/payload/hooks/lib/push-scope.sh` (3,166 lines) |'
+RUNS='echo x > "$FIX/dev/payload/LESSONS.md"'
+cmd <<C
+/bin/cat >> @DEV@/tests/a.sh <<'EOF'
+$NOTE
+EOF
+C
+runbash "$CMD"
+allowed "b06: a body /bin/cat copies into a file"
+cmd <<C
+/bin/cat > @ELSE@/n.md <<'EOF'
+$NOTE
+EOF
+C
+runbash "$CMD"
+allowed "a body /bin/cat writes into a new file outside every checkout"
+cmd <<C
+N="@DEV@/tests"; /bin/cat >> "\$N/a.sh" <<'EOF'
+$NOTE
+EOF
+tail -3 "\$N/a.sh" | cut -c1-80
+C
+runbash "$CMD"
+allowed "b07: /bin/cat into a file under a value, then tail and cut read it"
+cmd <<C
+N="@DEV@/tests"; cat >> "\$N/a.sh" <<'EOF'
+$NOTE
+EOF
+tail -3 "\$N/a.sh" | cut -c1-80
+C
+runbash "$CMD"
+allowed "b07b: the same with cat by its bare name"
+cmd <<'C'
+S=@ELSE@; sed -n '1,29p' $S/m.sh | sed 's#a#b#' > $S/m2.sh; cat >> $S/m2.sh <<'EOF'
+cp "$ROOT/payload/hooks/t.sh" "$SUITE"
+EOF
+bash -n $S/m2.sh && grep -c "" $S/m2.sh
+C
+runbash "$CMD"
+allowed "b09: a file a redirect made, cat adds to it, then bash -n and grep read it"
+cmd <<'C'
+cat >> @ELSE@/m2.sh <<'EOF'
+cp "$ROOT/payload/hooks/t.sh" "$SUITE"
+EOF
+bash -n @ELSE@/m2.sh
+C
+runbash "$CMD"
+allowed "b09b: cat into a file written out in full, then bash -n"
+for reader in "tail -3" "head -5" "cut -c1-80" "grep -n payload" "cat" "wc -l"; do
+  cmd <<C
+cat >> @ELSE@/n.md <<'EOF'
+$RUNS
+EOF
+$reader @ELSE@/n.md
+C
+  runbash "$CMD"
+  allowed "a body cat copies, then read by: $reader"
+done
+cmd <<C
+tee @ELSE@/n.md <<'EOF'
+$RUNS
+EOF
+head -2 @ELSE@/n.md
+C
+runbash "$CMD"
+allowed "a body tee copies, then read by head"
+cmd <<C
+cat >> @ELSE@/n.md <<'EOF'
+$RUNS
+EOF
+wc -l @ELSE@/n.md | cat; grep -c x @ELSE@/n.md && echo done
+C
+runbash "$CMD"
+allowed "two reads of the file, and an echo that does not name it"
+
+echo "2a. its twins: a file that is run, or that anything but a reader names"
+for runner in "bash" "sh" "zsh" "." "source" "bash -x" "bash -n -x" "chmod +x" "env bash" "exec bash" "command bash" \
+              "perl" "python3" "awk -f" "make -f" "osascript" "xargs -n1 sh -c" "ssh host sh" "patch -p1 -i"; do
+  cmd <<C
+cat >> @ELSE@/n.sh <<'EOF'
+$RUNS
+EOF
+$runner @ELSE@/n.sh
+C
+  runbash "$CMD"
+  refused "twin: the file then handed to: $runner"
+done
+cmd <<C
+cat >> @DEV@/tests/a.sh <<'EOF'
+$RUNS
+EOF
+bash @DEV@/tests/a.sh note . "words" "who"
+C
+runbash "$CMD"
+refused "twin b08: the file run by bash with words after it"
+for after in 'bash -n @ELSE@/n.sh && bash @ELSE@/n.sh' 'bash -n @ELSE@/n.sh extra' 'bash @ELSE@/n.sh -n' \
+             'cat @ELSE@/n.sh | sh' 'head -5 @ELSE@/n.sh | bash' 'grep . @ELSE@/n.sh | xargs -I{} sh -c {}' \
+             'bash -n @ELSE@/n.sh | sh' 'cat @ELSE@/n.sh > @ELSE@/g.sh; bash @ELSE@/g.sh' \
+             'eval "$(cat @ELSE@/n.sh)"' 'bash -c "$(cat @ELSE@/n.sh)"' 'bash <(cat @ELSE@/n.sh)' \
+             'head -$(sh @ELSE@/n.sh) @ELSE@/n.sh' 'LC_ALL=C grep -c x @ELSE@/n.sh' '/usr/bin/tail -3 @ELSE@/n.sh' \
+             'tail -3 @ELSE@/n.sh 2>&1 | sh' 'tail -3 @ELSE@/n.sh; F=@ELSE@/n.sh; bash "$F"'; do
+  cmd <<C
+cat >> @ELSE@/n.sh <<'EOF'
+$RUNS
+EOF
+$after
+C
+  runbash "$CMD"
+  refused "twin: after the copy, ${after//@ELSE@/<folder>}"
+done
+cmd <<C
+cat >> @ELSE@/n.sh <<'EOF'
+$RUNS
+EOF
+bash <<'B'
+bash @ELSE@/n.sh
+B
+C
+runbash "$CMD"
+refused "twin: the file run from the body of a heredoc a shell is given"
+cmd <<C
+chmod +x @ELSE@/n.sh; cat >> @ELSE@/n.sh <<'EOF'
+$RUNS
+EOF
+tail -1 @ELSE@/n.sh
+C
+runbash "$CMD"
+refused "twin: the file named before the copy by a command that is no redirect"
+cmd <<C
+cat >> @ELSE@/n.sh <<'EOF'
+$RUNS
+EOF
+echo done > @ELSE@/n.sh
+C
+runbash "$CMD"
+refused "twin: the file written again after the copy, which only a redirect before the copy may do"
+for defined in 'tail(){ sh "$2"; }' 'function tail { sh "$2"; }' 'hash -p /bin/sh tail' 'PATH=@ELSE@:$PATH' 'cat(){ sh; }'; do
+  cmd <<C
+$defined; cat >> @ELSE@/n.sh <<'EOF'
+$RUNS
+EOF
+tail -1 @ELSE@/n.sh
+C
+  runbash "$CMD"
+  refused "twin: a reader that may be something else: ${defined//@ELSE@/<folder>}"
+done
+for copier in "./cat" "bin/cat" "/tmp/cat" "/usr/bin/tee" "/usr/bin/cat" "/usr/local/bin/cat" "command cat"; do
+  case "$copier" in */tee) to="" ;; *) to=">>" ;; esac
+  cmd <<C
+$copier $to @ELSE@/n.md <<'EOF'
+$RUNS
+EOF
+bash -n @ELSE@/n.md
+C
+  runbash "$CMD"
+  refused "twin: a copy made by $copier is no copy by cat's full path"
+done
+cmd <<C
+/bin/cat(){ sh; }; /bin/cat >> @ELSE@/n.md <<'EOF'
+$RUNS
+EOF
+C
+runbash "$CMD"
+refused "twin: a function given the name /bin/cat"
+cmd <<C
+/bin/cat >> @ELSE@/n.md <<EOF
+\$(echo x > @DEV@/payload/LESSONS.md)
+EOF
+C
+runbash "$CMD"
+refused "twin: a substitution in a body the shell expands still runs"
+cmd <<C
+/bin/cat >> @ELSE@/n.md <<'EOF' | sh
+$RUNS
+EOF
+C
+runbash "$CMD"
+refused "twin: /bin/cat piped on to a shell"
+cmd <<C
+/bin/cat >> @DEV@/payload/hooks/x.sh <<'EOF'
+some text
+EOF
+C
+runbash "$CMD"
+refused "twin: /bin/cat into a file of the checkout's payload"
+says "twin: by the file it writes" "$FIX/dev/payload/hooks/x.sh"
+cmd <<C
+cat >> @DEV@/payload/LESSONS.md <<'EOF'
+some text
+EOF
+tail -1 @DEV@/payload/LESSONS.md
+C
+runbash "$CMD"
+refused "twin: cat into a payload file that is then read"
+says "twin: by the file it writes" "$FIX/dev/payload/LESSONS.md"
+
+echo "3. the expression of sed -i"
+
+cmd <<'C'
+sed -i '' 's#^src="$W/payload/hooks/t.sh"#src="$S8/trees/hd/payload/hooks/t.sh"#' @DEV@/tests/a.sh
+C
+A30="$CMD"
+runbash "$A30"
+allowed "a30: an expression that names a payload path under a value, the file edited elsewhere"
+cmd <<'C'
+cd @DEV@ && sed -i '' 's#sf_title="$(. "$ROOT/payload/hooks/lib/n.sh"#sf_title="$(. "$DIR/../payload/hooks/lib/n.sh"#' tests/a.sh && grep -n 'sf_title="' tests/a.sh && sed -n 25,35p tests/a.sh
+C
+runbash "$CMD" "$FIX/elsewhere"
+allowed "on record: after a cd, an expression holding a substitution's text, then two reads"
+cmd <<'C'
+cd @ELSE@ && sed -i '' 's#^real=.*#real="${MA_REAL:-@DEV@/payload/hooks/lib/m.sh}"#; s#^log=.*#log="${MA_LOG:-@ELSE@/ma.log}"#' a.txt && head -5 a.txt
+C
+runbash "$CMD"
+allowed "on record: two s commands in one expression, one naming a payload file written out in full"
+cmd <<'C'
+sed -i '' 's#bash "\$ROOT/payload/hooks/run-all-tests.sh" "\$FX/suites" 2>&1#bash "$HERE/run-all-tests.sh" "$FX/suites" 2>\&1#' @DEV@/tests/a.sh; sed -n 212p @DEV@/tests/a.sh
+C
+runbash "$CMD"
+allowed "on record: an expression holding a redirection's text"
+cmd <<'C'
+cd @DEV@/tests && sed -i '' -e 's|^EXPECTED=20$|EXPECTED=22|' -e 's|^out="$(node "$TMP/run.mjs" "$ROOT/payload/mods/b/hooks/records.ts" "$TMP" 2>&1)"; rc=$?$|out="$(node "$TMP/run.mjs" "$ROOT/payload/mods/b/hooks/records.ts" "$TMP" "$ROOT/payload/mods/b/tests/p.ts" 2>\&1)"; rc=$?|' a.sh && grep -n "EXPECTED=\|casesPath" a.sh | cut -c1-220
+C
+runbash "$CMD"
+allowed "on record: expressions given by -e, one holding a pipe, a semicolon and a substitution's text"
+cmd <<'C'
+cd @DEV@/tests && sed -i '' -e 's|^EXPECTED=20$|EXPECTED=22|' -e "s|^import { a, b } from 'node:fs'$|import { a, b, c } from 'node:fs'|" -e 's|^const R = await import(recordsPath)$|const R = await import(recordsPath)\
+// The cases the world'"'"'s stand ins are held to.\
+const F = await import(casesPath)|' -e 's|^out="$(node "$TMP/run.mjs" "$ROOT/payload/mods/b/hooks/records.ts" "$TMP" 2>&1)"; rc=$?$|out="$(node "$TMP/run.mjs" "$ROOT/payload/mods/b/hooks/records.ts" "$TMP" "$ROOT/payload/mods/b/tests/p.ts" 2>\&1)"; rc=$?|' a.sh && grep -n "EXPECTED=\|casesPath" a.sh | cut -c1-220
+C
+runbash "$CMD"
+allowed "on record: the same beside an expression in double quotes the shell changes nothing in and one of three lines put together from pieces"
+cmd <<'C'
+cd @ELSE@ && sed -i '' 's|^cd @DEV@/payload/hooks|cd "${2:-@DEV@/payload/hooks}"|' a.txt && sed -i '' 's|^# \$1 = output folder.*|# $1 = output folder, $2 = the hooks folder.|' a.txt && cat a.txt
+C
+runbash "$CMD"
+allowed "on record: two sed -i commands, then a read"
+cmd <<'C'
+sed -n -i '' -E 's#^(src)="$W/payload/hooks/t.sh"#\1="x"#gp' @DEV@/tests/a.sh @ELSE@/a.txt
+C
+runbash "$CMD"
+allowed "with -n and -E, flags on the s command and two files"
+
+echo "3a. its twins: every file sed edits is still judged"
+cmd <<'C'
+sed -i '' 's#a#"$W/payload/b"#' @DEV@/payload/hooks/x.sh
+C
+runbash "$CMD"
+refused "twin: the file after the expression is a payload file"
+says "twin: by that file" "$FIX/dev/payload/hooks/x.sh"
+cmd <<'C'
+sed -i '' 's#a#"$W/payload/b"#' @DEV@/tests/a.sh @DEV@/payload/hooks/x.sh
+C
+runbash "$CMD"
+refused "twin: the second file is a payload file"
+says "twin: by that file" "$FIX/dev/payload/hooks/x.sh"
+cmd <<'C'
+sed -i '' -e 's#a#"$W/payload/b"#' -e 's#c#d#' @DEV@/payload/hooks/x.sh
+C
+runbash "$CMD"
+refused "twin: the file after two -e expressions is a payload file"
+cmd <<'C'
+sed -i '' 's#a#b#' "$W/payload/hooks/x.sh"
+C
+runbash "$CMD"
+refused "twin: the file is a payload path under a value"
+says "twin: by that path" '$W/payload/hooks/x.sh'
+cmd <<'C'
+sed -i '' 's#a#b#' '$W/payload/hooks/x.sh'
+C
+runbash "$CMD"
+refused "twin: the file is a payload path in single quotes"
+cmd <<'C'
+cd @DEV@ && sed -i '' 's#a#"$W/payload/b"#' payload/hooks/x.sh
+C
+runbash "$CMD" "$FIX/elsewhere"
+refused "twin: the file is a payload path read from the folder a cd leaves"
+cmd <<'C'
+sed -i '' 's#a#"$W/payload/b"#' x.sh
+C
+runbash "$CMD" "$FIX/dev/payload/hooks"
+refused "twin: the file is a bare name in a payload folder"
+cmd <<'C'
+sed -i '' 'payload/hooks/x.sh' tests/a.sh
+C
+runbash "$CMD"
+refused "twin: a payload file where the expression stands, which a sed that takes no word after -i edits"
+says "twin: by that file" "$FIX/dev/payload/hooks/x.sh"
+cmd <<'C'
+sed -i '' 's#x#/../payload/hooks/x.sh#' tests/a.sh
+C
+runbash "$CMD"
+refused "twin: an expression that is also the name of a file under the checkout's payload"
+says "twin: by the file that name is" "$FIX/dev/payload/hooks/x.sh#"
+cmd <<'C'
+cd "$D" && sed -i '' 's#a#x/payload/b#' tests/a.sh
+C
+runbash "$CMD"
+refused "twin: an expression read as a file from a folder only the shell knows"
+
+echo "3b. its twins: an expression that can write or run, and a sed that may be something else"
+for expr in 'w payload/hooks/x.sh' 's#a#b#w payload/hooks/x.sh' 's#a#b#;w payload/hooks/x.sh' 's#a#echo x > payload/hooks/x.sh#e' \
+            '1w payload/hooks/x.sh' '/a/s#a#"$W/payload/b"#' 's#[#]#"$W/payload/b"#' '1d;s#a#"$W/payload/b"#' \
+            'e echo x > payload/hooks/x.sh' 'r payload/hooks/x.sh' '$!N;s#a#"$W/payload/b"#' 's#a#"$W/payload/b"#M'; do
+  runbash "sed -i '' '$expr' $FIX/dev/tests/a.sh"
+  refused "twin: the expression $expr"
+done
+cmd <<'C'
+sed -i '' 's#a#"$W/payload/b"#
+w payload/hooks/x.sh' @DEV@/tests/a.sh
+C
+runbash "$CMD"
+refused "twin: an expression of two lines, the second a write"
+cmd <<'C'
+sed -i '' "s#a#$W/payload/b#" @DEV@/tests/a.sh
+C
+runbash "$CMD"
+refused "twin: an expression in double quotes, which the shell fills in"
+cmd <<'C'
+sed -i '' 's#a#'"$W"'/payload/b#' @DEV@/tests/a.sh
+C
+runbash "$CMD"
+refused "twin: an expression put together from quoted pieces and a value"
+cmd <<'C'
+sed -i '' -e 's#a#"$W/payload/b"#' -e "s#c#$D#" @DEV@/tests/a.sh
+C
+runbash "$CMD"
+refused "twin: beside an expression in double quotes that holds a value, no expression of the command is text"
+cmd <<'C'
+sed -i '' -e 's#a#"$W/payload/b"#' -e "s#c#$(echo d)$|#" @DEV@/tests/a.sh
+C
+runbash "$CMD"
+refused "twin: the same where it holds a substitution"
+cmd <<'C'
+sed -i '' -e 's#a#"$W/payload/b"#' -e "s#c#${D}$|#" @DEV@/tests/a.sh
+C
+runbash "$CMD"
+refused "twin: the same where it holds a value in braces"
+cmd <<'C'
+sed -i '' -e 's#a#"$W/payload/b"#' -e "w payload/hooks/x.sh" @DEV@/tests/a.sh
+C
+runbash "$CMD"
+refused "twin: an expression in double quotes that writes a payload file, beside one that is text"
+cmd <<'C'
+sed -i '' -e 's#a#b$|#' -e "s#c#d$|#;w $FIX/dev/payload/hooks/x.sh" @DEV@/tests/a.sh
+C
+runbash "$CMD"
+refused "twin: an expression in double quotes is never text itself, so the file its w names under a value is read"
+cmd <<'C'
+sed -i '' 's#a#"$W/payload/b"#' @DEV@/tests/a.sh -e 'w payload/hooks/x.sh'
+C
+runbash "$CMD"
+refused "twin: a second expression after the file, which one sed reads as the only expression"
+for form in "sed -i" "sed -i.bak" "sed -i -e" "sed -i '' -f" "sed -i '' --" "sed -i '' -s" \
+            "/usr/bin/sed -i ''" "sudo sed -i ''" "env sed -i ''" "command sed -i ''" "X=1 sed -i ''" "xargs sed -i ''"; do
+  runbash "$form 's#a#\"\$W/payload/b\"#' $FIX/dev/tests/a.sh"
+  refused "twin: the form $form keeps the old reading"
+done
+for after in "-e 'p'" "-f s.sed" "--expression=p" "''" "-n" "-s" "&" "& wait" "| cat" "| tee /dev/null"; do
+  runbash "sed -i '' 's#a#\"\$W/payload/b\"#' $FIX/dev/tests/a.sh $after"
+  refused "twin: sed -i with $after after its file keeps the old reading"
+done
+for defined in 'sed(){ sh -c "$3"; }' 'function sed { sh -c "$3"; }' 'hash -p /bin/sh sed' 'PATH=@ELSE@:$PATH' \
+               'eval "$X"' '. @ELSE@/defs.sh' 'source @ELSE@/defs.sh'; do
+  cmd <<C
+$defined; sed -i '' 's#a#"\$W/payload/b"#' @DEV@/tests/a.sh
+C
+  runbash "$CMD"
+  refused "twin: a sed that may be something else: ${defined//@ELSE@/<folder>}"
+done
+cmd <<'C'
+( sed -i '' 's#a#"$W/payload/b"#' @DEV@/tests/a.sh )
+C
+runbash "$CMD"
+refused "twin: sed -i in brackets"
+cmd <<'C'
+x=$(sed -i '' 's#a#"$W/payload/b"#' @DEV@/tests/a.sh)
+C
+runbash "$CMD"
+refused "twin: sed -i in a substitution"
+cmd <<'C'
+sed -i '' 's#a#"$W/payload/b"#' @DEV@/tests/a.sh | sh
+C
+runbash "$CMD"
+refused "twin: sed -i piped on to a shell"
+cmd <<'C'
+bash -c "sed -i '' 's#a#\$W/payload/b#' @DEV@/tests/a.sh"
+C
+runbash "$CMD"
+refused "twin: sed -i inside a string handed to a shell"
+cmd <<'C'
+sed -i '' 's#a#"$W/payload/b"#' @DEV@/tests/a.sh > "$W/payload/out"
+C
+runbash "$CMD"
+refused "twin: sed -i with its output sent to a payload path under a value"
+cmd <<'C'
+sed 's#a#b#' @DEV@/tests/a.sh > "$W/payload/hooks/x.sh"
+C
+runbash "$CMD"
+refused "twin: a sed that edits nothing in place, its output sent to a payload path under a value"
+
+echo "4. the table, asked of the gate as it runs"
+
+# A copy of the gate with one row of its table taken out, or with one line of a row's reading
+# changed, beside the same lib folder. A copy that did not come out changed in exactly the place
+# asked for proves nothing, so that is checked first.
+G4="$FIX/gates"
+variant(){ # variant <name> drop <kind of the row to take out>, or: variant <name> swap <text> <text to put in its place>
+  mkdir -p "$G4/$1"
+  ln -s "$DIR/lib" "$G4/$1/lib"
+  python3 -c '
+import sys
+gate, copy, how, old, new = sys.argv[1:6]
+s = open(gate).read()
+if how == "drop":
+    t = "".join(l for l in s.splitlines(True) if not l.startswith("    {\"kind\": \"" + old + "\","))
+    changed = s.count("\n") - t.count("\n") == 1
+else:
+    t = s.replace(old, new, 1)
+    changed = s.count(old) == 1 and t != s
+open(copy, "w").write(t)
+sys.exit(0 if changed else 1)
+' "$HOOK" "$G4/$1/payload-write-gate.sh" "$2" "$3" "${4:-}" 2>/dev/null \
+    || not_run "the copy of the gate named $1 did not come out changed in the one place asked for"
+}
+variant no-file-script drop "file script string"
+variant no-copied-read drop "copied and read"
+variant no-parsed drop "parsed only"
+variant no-sed drop "sed expression"
+
+cmd <<C
+/bin/cat >> @DEV@/tests/a.sh <<'EOF'
+$NOTE
+EOF
+C
+B06="$CMD"
+cmd <<'C'
+S=@ELSE@; sed -n '1,29p' $S/m.sh | sed 's#a#b#' > $S/m2.sh; cat >> $S/m2.sh <<'EOF'
+cp "$ROOT/payload/hooks/t.sh" "$SUITE"
+EOF
+bash -n $S/m2.sh && grep -c "" $S/m2.sh
+C
+B09="$CMD"
+GATE="$G4/no-file-script/payload-write-gate.sh"
+runbash "$(filed "$B10")"
+refused "with the file script string row out, b10 is read as it was"
+runbash "$B06"
+allowed "and b06 still passes, by its own row"
+runbash "$A30"
+allowed "and a30 still passes, by its own row"
+GATE="$G4/no-copied-read/payload-write-gate.sh"
+runbash "$B06"
+refused "with the copied and read row out, b06 is read as shell again"
+runbash "$(filed "$B10")"
+allowed "and b10 still passes, by its own row"
+GATE="$G4/no-parsed/payload-write-gate.sh"
+runbash "$B09"
+refused "with the parsed only row out, b09 is read as a file bash runs again"
+runbash "$B06"
+allowed "and b06 still passes, by its own row"
+GATE="$G4/no-sed/payload-write-gate.sh"
+runbash "$A30"
+refused "with the sed expression row out, a30 is read as a file sed edits again"
+runbash "$B06"
+allowed "and b06 still passes, by its own row"
+unset GATE
+
+echo "4a. a draft of each row that asks less lets a twin through, so each twin can fail"
+variant draft-unplaced swap "FILE_SCRIPTS.append(spans[0])" "pass"
+GATE="$G4/draft-unplaced/payload-write-gate.sh"
+runbash "$(filed "$MADE")"
+allowed "a draft that does not read the places the file makes lets through the place joined from words"
+variant draft-any-follower swap "kind = names_reader(words)" "kind = \"reads\""
+GATE="$G4/draft-any-follower/payload-write-gate.sh"
+cmd <<C
+cat >> @ELSE@/n.sh <<'EOF'
+$RUNS
+EOF
+perl @ELSE@/n.sh
+C
+runbash "$CMD"
+allowed "a draft that takes any command for a reader lets through the file run by perl"
+variant draft-any-script swap "if not only_substitutes(value):" "if not value:"
+GATE="$G4/draft-any-script/payload-write-gate.sh"
+runbash "sed -i '' 'w payload/hooks/x.sh' $FIX/dev/tests/a.sh"
+allowed "a draft that asks nothing of the expression lets through a w command into payload"
+variant draft-unjudged swap "SED_WORDS.add(value)" "pass"
+GATE="$G4/draft-unjudged/payload-write-gate.sh"
+runbash "sed -i '' 's#x#/../payload/hooks/x.sh#' tests/a.sh"
+allowed "a draft that does not judge the expression as a file lets through one that names a payload file"
+unset GATE
+
+echo "5. what passed before still passes"
+cmd <<C
+cat > @DEV@/tests/a.sh <<'EOF'
+mkdir -p "\$FIX/dev/payload/hooks"
+$RUNS
+EOF
+C
+runbash "$CMD"
+allowed "a20: a body cat copies, its file named nowhere else (#2722)"
+runbash "printf '%s\\n' 'a finding:"$'\n'"> payload/hooks/x.sh is read' >> $FIX/elsewhere/notes.md"
+allowed "a36: text printed in single quotes (#3152)"
+runbash "sed -i '' 's#a#b#' $FIX/dev/tests/a.sh"
+allowed "a sed -i whose expression names no payload path"
+runbash "sed -n '1,5p' $FIX/dev/payload/hooks/x.sh"
+allowed "a sed that only reads a payload file"
+body <<'PY'
+p='tests/a.sh'
+s=open(p).read()
+new="""  mkskill "$RA/payload/skills/$1/SKILL.md" "$2"
+"""
+open(p,'w').write(s+new)
+PY
+runbash "$(printf 'cd %s && python3 - <<\x27EOF\x27\n%s\nEOF' "$FIX/dev" "$BODY")"
+allowed "a10: the inline script of the script string row (#5081)"
+
+case "$(ps -o command= -p "$WPID" 2>/dev/null || true)" in
+  *claude-sync*watch*) check "the stand in watcher lived to the end of the suite" ok ;;
+  *) check "the stand in watcher lived to the end of the suite" "it had gone, so every answer after that was given with no watcher and proves nothing" ;;
+esac
+
+echo
+echo "passed: $pass, failed: $fail"
+printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
+[ "$fail" -eq 0 ]

@@ -1372,6 +1372,37 @@ be read the command is read as it always was. Its rows:
   from a loop or a search of the folders keeps the old reading, and so does a script run inside
   a payload folder. And the string is a longer string: with the space
   and one pair of quotes around it set aside it still holds a space, a line break or a quote.
+- The inside of a longer string of a Python file that `cat` writes and `python3` then runs
+  (#5149). Every term of the row above is asked of the file's text, and these besides. The call
+  is those two commands and nothing else, after any number of `cd` commands: `cat > FILE` from a
+  heredoc whose end marker is quoted (`cat` by its bare name or `/bin/cat`, with no option), then `python3 FILE` as the next and last command. FILE is one plain word ending in
+  `.py`, written the same both times, and python3 is given nothing else. The places the file
+  makes in one expression are judged as an inline script's are (#5169, below), so a place the
+  file joins from words is refused as it was.
+- A heredoc body `cat` copies by its full path, or into a file the command afterwards only
+  reads (#5149). `/bin/cat` is cat, where a Mac keeps it, and no other path is. The file may be
+  named again by `tail`, `head`, `cut`, `grep`, `cat` or `wc` under its bare name, or by
+  `bash -n FILE` and nothing more, where that command has no redirection, no substitution and
+  no value but a plain variable among its words, and every member of its pipeline is such a
+  command. A command written before the copy may send its output to the file. Any other word
+  that holds the file's name keeps the body read as it was: a shell, `source`, an interpreter,
+  `chmod`, a value set to the name. A command with a group, a loop or a test in it is not
+  narrowed at all, and neither is one that could give a reader another meaning (a function, an
+  alias, `hash`, `PATH=`, `eval`, `source`, `exec`). `bash -n` reads a file and runs none of it,
+  so a `bash -n` of such a file is no longer read as a script being run.
+- The expression of `sed -i ''` (#5149): `sed -i '' EXPRESSION FILE...`, or `-e` before each
+  expression, with `-E`, `-n` or `-r` as words of their own. The expression is one word in
+  single quotes from end to end, on one line, holding `s` commands and nothing else (the flags
+  `g`, `p`, `i`, `I` and a count, no bracket in the pattern, joined by `;`). A `w` command or
+  flag writes a file and the `e` of GNU sed runs one, so an expression holding either is never
+  text. Every other word of that sed is one the shell hands over as written: beside an
+  expression the shell fills in (a value or a substitution in double quotes, an unquoted
+  pattern), no expression of the command is text, since which word is a file can then no longer
+  be told. sed is named bare, runs at the top of the command and is piped nowhere. Every file word
+  is judged as before, and the expression is still judged as the name of a file in every folder
+  the command may run in: a sed that takes no word after `-i` reads `''` as its script and the
+  expression as a file to edit. What the row stops reading is only what the shell never fills
+  in, a dollar sign or a pattern inside single quotes.
 
 So a string that is, whole, one word is never text: `p = "$RA/payload/x"` and
 `open('payload/LESSONS.md', 'w')` are refused as before, and so is the first word of `open(`,
@@ -1383,10 +1414,15 @@ Whether a script writes at all is still asked of its whole text, strings include
 lists, and no proof: a script written to get round them can run a command, as one written to get
 round the reading of paths still can (a path built letter by letter). A node, perl, ruby or php
 script, a script the shell expands (an unquoted end marker, `-c` in double quotes), a Python file
-written and then run, and a heredoc a shell runs are all read as before.
+written and then run in any shape but the one its row takes, and a heredoc a shell runs are all
+read as before. So are a sed expression in double quotes or put together from pieces, `sed -i`
+with no empty word after it, an expression with an address or a bracket, and a copied file that
+anything but those six readers names.
 `hooks/test-payload-write-gate-text-table.sh` holds each case let through beside a twin that
 stays refused, on stand in files, and asks the table of the gate as it runs: with a row taken
 out, that row's text is read again by every reading.
+`hooks/test-payload-write-gate-text-forms.sh` does the same for the three rows of #5149, and
+also runs a draft of each row that asks less, to show that the twin it guards then gets through.
 
 How an inline Python script opens a file to write, and where, is read from what Python says the
 script holds (#5169, #5150). Two readings missed writes into a checkout, each measured on stand in
@@ -1461,7 +1497,8 @@ in the gate and not measurements. A script with more is refused as one the gate 
 reading, where it holds the word payload at all or runs inside a payload folder. The reading
 takes one step for each piece of the script, so its cost grows with the script's size.
 Not read, so read as before: a command the shared reader cannot say the folders of, a script
-piped into python (`cat <<EOF | python3`), a Python file written and then run, a path built some
+piped into python (`cat <<EOF | python3`), a Python file written and then run in any shape but
+the one the file row of the table takes (#5149), a path built some
 other way (a loop over letters, `chr`), a piece joined to the word payload with no slash
 (`f"payload{sub}/x.sh"`), a piece after the payload words that is a full path elsewhere, a place
 with a piece only the run knows that a script hands to a writer outside those five modules
