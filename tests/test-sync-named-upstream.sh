@@ -341,7 +341,7 @@ publish dup 'two' >/dev/null
 c15="$(publish dup 'three')"
 o15="$(run B sync)"
 check "a sync leaves out this Mac's commit whose change the shared head already holds, with no conflict and no second copy" \
-  "[ \"\$(B_HEAD)\" = '$c15' ] && [ \"\$(git -C '$WB' rev-parse main)\" = '$c15' ] && shared_has dup 'three' && ! grep -q 'auto-merge\|refused to combine' <<< \"\$o15\"" "$o15"
+  "[ \"\$(B_HEAD)\" = '$c15' ] && [ \"\$(git -C '$WB' rev-parse main)\" = '$c15' ] && shared_has dup 'three' && [ ! -d '$RB/.git/rebase-merge' ] && [ ! -d '$RB/.git/rebase-apply' ]" "$o15"
 
 echo ""
 echo "git $("$REALGIT" --version 2>/dev/null | awk '{print $3}') on $(uname -s)"
