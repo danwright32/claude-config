@@ -37,6 +37,34 @@ mpr_gates
 echo "merge-push-route: every merge gate the hooks block registers (#3772)"
 
 case "$merge_gates" in *block-red-merge.sh*) pass ;; *) fail "control: the hooks block lists no block-red-merge.sh as a merge gate: [$merge_gates]" ;; esac
+# A script written by a heredoc and run, whose functions push in throwaway repositories named by
+# their own arguments. Every push of it stands in a folder nothing can read, and the command
+# merges no pull request (claude-config#5151).
+# Read outside a command substitution: bash 3.2 cannot parse a heredoc inside one once its body
+# holds an unpaired quote.
+IFS= read -r -d '' BUILDER_SHAPE <<OUTER || true
+mkdir -p $WORK/scratch && cat > $WORK/scratch/probe.sh <<'EOF'
+#!/usr/bin/env bash
+W="\$(mktemp -d $WORK/scratch/probe.XXXXXX)"
+mk(){ git init -q --bare -b main "\$1/bare.git"; git clone -q "\$1/bare.git" "\$1/A" 2>/dev/null; git -C "\$1/A" push -q origin main
+}
+pub(){ git -C "\$1/A" commit -q --allow-empty -m "\$2"; git -C "\$1/A" push -q origin main; git -C "\$1/A" rev-parse HEAD
+}
+d="\$W/one"; mk "\$d"; pub "\$d" a >/dev/null
+git -C "\$d/A" reset -q --hard HEAD~1; git -C "\$d/A" push -q -f origin main
+EOF
+bash $WORK/scratch/probe.sh 2>&1 | tail -30
+OUTER
+BUILDER_SHAPE="${BUILDER_SHAPE%$'\n'}"
+UNREAD_CD='behind a cd that cannot be read before the command runs'
+UNREAD_PUSH='pushes with its repository named by a cd or a git -C that cannot be read before the command runs'
+# The changelog gate refuses every merge before it reads the command when this Mac's dev update
+# registry is missing, as it is in the scratch home, so a row about its reading of a command hands
+# it a registry that gates no repository.
+printf '%s\n' '{"repos":[]}' > "$WORK/registry-none.json"
+gate_past_registry() {  # as gate
+  ( export CHANGELOG_REGISTRY="$WORK/registry-none.json"; gate "$@" )
+}
 gate_count=0
 while IFS= read -r h; do
   [ -n "$h" ] || continue
@@ -96,6 +124,29 @@ while IFS= read -r h; do
   if as_merge "$out"; then pass; else fail "$h let through pushes in two repositories: $out"; fi
   out="$(gate "$h" "$OWN" "cd $FEAT && git push origin feature")"
   if refused "$out"; then fail "control: $h refused a branch pushed to its own name after a cd that can be read: $out"; else pass; fi
+  # Several pushes whose folder cannot be read are refused as that, never as several pull requests
+  # of the session's folder (claude-config#5151).
+  # Asked past the registry (gate_past_registry), so the changelog gate's answer is its reading of
+  # the command and not the registry's.
+  for c in "$BUILDER_SHAPE" \
+    'd="$(mktemp -d)"; git -C "$d/A" push -q origin main; git -C "$d/A" push -q origin main' \
+    'd="$(mktemp -d)"; git -C "$d/A" push -q origin main; git -C "$d/B" push -q origin main; git -C "$d/A" push -q -f origin main'; do
+    out="$(gate_past_registry "$h" "$FEAT" "$c")"
+    if refused "$out" && holds "$out" "$UNREAD_PUSH" && ! holds "$out" "more than one pull request"; then pass
+    else fail "#5151 $h did not refuse pushes whose folder cannot be read as that: [${c:0:90}]: $out"; fi
+  done
+  # A merge behind a cd nothing can read is refused as that, never judged as the session's pull request.
+  for c in 'cd "$X" && gh pr merge 7 --squash' 'cd "$X" && gh pr merge --squash' "cd $WORK/no-such-folder && gh pr merge 7 --squash"; do
+    out="$(gate_past_registry "$h" "$FEAT" "$c")"
+    if refused "$out" && holds "$out" "$UNREAD_CD"; then pass
+    else fail "#5151 $h did not refuse a merge behind a cd nothing can read as that: [$c]: $out"; fi
+  done
+  # The registry above gates nothing, so a merge in the session's folder is the changelog gate's to
+  # let through: the refusals above are of the commands, not of every merge.
+  if [ "$h" = require-changelog-tag.sh ]; then
+    out="$(gate_past_registry "$h" "$FEAT" 'gh pr merge 7 --squash')"
+    if refused "$out"; then fail "control: #5151 $h refused a plain merge in a repository its registry does not gate: $out"; else pass; fi
+  fi
   # Short options written in one cluster on the command that moves the default branch.
   out="$(gate "$h" "$FB" 'git branch -fq main feature && git push origin main')"
   if as_merge "$out"; then pass; else fail "$h let through the default branch forced onto a branch by -fq and pushed: $out"; fi

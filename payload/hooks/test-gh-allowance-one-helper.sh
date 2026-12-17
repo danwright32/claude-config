@@ -54,8 +54,9 @@ chmod +x "$WORKDIR/bin/bash"
 
 # The stand in gh: it logs each call, answers with rate limit headers well over the floor, and
 # acts on the endpoint's first word: echo (its arguments, GH_TOKEN and folder), fail (exit 3),
-# hold (records its pid, then sleeps), killgroup (kills its own process group), stdin (prints its
-# input). Anything else answers [].
+# hold (records its pid, then sleeps), latehold (the same, a second and a half after it starts, as
+# a gh slow to start on a loaded machine), killgroup (kills its own process group), stdin (prints
+# its input). Anything else answers [].
 cat > "$WORKDIR/bin/gh" <<'GH'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$FAKE_LOG"
@@ -66,6 +67,7 @@ case "${2:-}" in
   echo/*) printf '{"args": "%s", "token": "%s", "pwd": "%s"}\n' "$*" "${GH_TOKEN:-}" "$(pwd -P)" ;;
   fail/*) printf 'part of an answer\n'; echo "gh: no such thing (HTTP 404)" >&2; exit 3 ;;
   hold/*) echo "$$" > "$HOLD_PID"; exec sleep 30 ;;
+  latehold/*) sleep 1.5; echo "$$" > "$HOLD_PID"; exec sleep 30 ;;
   killgroup/*) kill -KILL 0 ;;
   stdin/*) printf 'in:'; cat ;;
   *) echo '[]' ;;
@@ -244,6 +246,15 @@ def wait_for(path, bound=20):
         return int(fh.read().strip())
 
 
+def short_limit():
+    """From here on, the helper limit SHORT_HELPER_LIMIT names, when it names one. A scenario that
+    tests a short limit calls this after the call that starts the helper, which is then bounded by
+    the usual limit: a short one there judges how fast a loaded machine starts bash and the helper,
+    not the code (claude-config#5043)."""
+    if os.environ.get("SHORT_HELPER_LIMIT"):
+        os.environ["GH_ALLOWANCE_HELPER_LIMIT"] = os.environ["SHORT_HELPER_LIMIT"]
+
+
 if mode == "parity":
     # Each call as a command of its own, then through the served twin: the same three things.
     for words in (["api", "x"], ["api", "fail/x"], ["api", "echo/x"]):
@@ -323,23 +334,44 @@ elif mode == "threads":
         t.join(60)
     print("kept apart" if all('"args": "api echo/%d"' % i in got.get(i, "") for i in range(6)) else "MIXED %r" % got)
 elif mode == "timeout":
-    start = time.monotonic()
-    try:
-        g.run(["api", "hold/x"], timeout=1)
-        print("no timeout")
-    except subprocess.TimeoutExpired as e:
-        print("TimeoutExpired after", e.timeout)
-    pid = wait_for(os.environ["HOLD_PID"])
-    end = time.monotonic() + 10
-    while alive(pid) and time.monotonic() < end:
-        time.sleep(0.02)
-    print("gh killed:", not alive(pid), "within bound:", time.monotonic() - start < 15)
-    print("next call", g.run(["api", "x"]).returncode)
+    # The timeout counts from the request, so on a loaded machine it can end the call before gh has
+    # written its pid, and then there is no gh to have killed (claude-config#5043). The call has
+    # been reaped by the time TimeoutExpired is raised, so a pid file absent then is never written:
+    # that try is made again with twice the timeout, while the tries' timeouts together stay within
+    # the hang ceiling, and the try judged is the first whose gh was running when its call timed out.
+    hold, limit, t, spent, pid = os.environ["HOLD_PID"], float(os.environ["HANG_LIMIT"]), 1, 0, None
+    while pid is None:
+        if os.path.exists(hold):
+            os.remove(hold)
+        try:
+            g.run(["api", os.environ.get("HOLD_WORD", "hold") + "/x"], timeout=t)
+            print("no timeout")
+            break
+        except subprocess.TimeoutExpired as e:
+            raised, named = time.monotonic(), e.timeout
+        spent += t
+        try:
+            with open(hold) as fh:
+                pid = int(fh.read().strip())
+        except (OSError, ValueError):
+            if spent + t * 2 > limit:
+                print("gh had not started when any call timed out, the last after %g seconds" % t)
+                break
+            t *= 2
+    if pid is not None:
+        print("TimeoutExpired after the timeout given" if named == t
+              else "TimeoutExpired naming %r, not the timeout given, %r" % (named, t))
+        end = time.monotonic() + 10
+        while alive(pid) and time.monotonic() < end:
+            time.sleep(0.02)
+        print("gh killed:", not alive(pid), "within bound:", time.monotonic() - raised < 15)
+        print("next call", g.run(["api", "x"]).returncode)
 elif mode == "killgroup":
     own = subprocess.run(["bash", HELPER, "call", "api", "killgroup/x"], capture_output=True, start_new_session=True)
     print("own", own.returncode, "served", g.run(["api", "killgroup/x"]).returncode, "next", g.run(["api", "x"]).returncode)
 elif mode == "helper-killed":
     g.run(["api", "x"])
+    short_limit()
     h = g._state["helper"]
     os.kill(h.proc.pid, signal.SIGKILL)
     h.proc.wait()
@@ -371,6 +403,7 @@ elif mode == "helper-killed-mid-call":
     print("gh killed:", not alive(pid))
 elif mode == "helper-stuck":
     g.run(["api", "x"])
+    short_limit()
     h = g._state["helper"]
     os.kill(h.proc.pid, signal.SIGSTOP)
     start = time.monotonic()
@@ -473,6 +506,7 @@ elif mode == "settle-past-limit":
     # same, and its ending marked done, so nothing waiting on it waits on.
     os.environ["PY_PID"] = str(os.getpid())
     g.run(["api", "x"])
+    short_limit()
     h = g._state["helper"]
     g._settle()
     print("ending marked done:", h.ended.is_set(), "folder left:", os.path.isdir(h.dir))
@@ -515,6 +549,9 @@ elif mode == "exit-held":
     # The helper's cleanup is held by the suite's rm; this process only makes a call and exits.
     os.environ["PY_PID"] = str(os.getpid())
     print("call", g.run(["api", "x"]).returncode, "exit-held done")
+    if os.environ.get("SHORT_HELPER_LIMIT"):
+        short_limit()
+        print("exit starts at %.3f" % time.time())
 PY
 served(){ python3 -B "$WORKDIR/served.py" "$DIR/lib" "$@" 2>&1; }
 
@@ -581,11 +618,19 @@ check_eq "#4977 ... through one helper" "1" "$(starts)"
 leftover "threads"
 
 fresh
-out="$(served timeout)"
-check "#4977 a call past its timeout raises TimeoutExpired" "TimeoutExpired after 1" "$out"
+out="$(HANG_LIMIT="$HANG_S" served timeout)"
+check "#4977 a call past its timeout raises TimeoutExpired" "TimeoutExpired after the timeout given" "$out"
 check "#4977 ... with gh, in the call's process group, killed" "gh killed: True within bound: True" "$out"
 check "#4977 ... and the helper answers the next call" "next call 0" "$out"
 leftover "timeout"
+# A gh that has not started when its call times out, as on a loaded machine, is not judged killed
+# or alive: the scenario waits for a try whose gh was running.
+fresh
+out="$(HOLD_WORD=latehold HANG_LIMIT="$HANG_S" served timeout)"
+check "#5043 a call whose gh starts after its first timeout is tried again until gh is running, then judged" "TimeoutExpired after the timeout given" "$out"
+check "#5043 ... and that gh is killed in the call's process group" "gh killed: True within bound: True" "$out"
+check "#5043 ... and the helper answers the next call" "next call 0" "$out"
+leftover "timeout, gh late"
 
 fresh
 out="$(served killgroup)"
@@ -593,7 +638,7 @@ check_eq "#4977 a call killed by a signal gives the same negative exit as a comm
 leftover "killgroup"
 
 fresh
-out="$(GH_ALLOWANCE_HELPER_LIMIT=2 served helper-killed)"
+out="$(SHORT_HELPER_LIMIT=2 served helper-killed)"
 check "#4977 the helper ended: the next call raises HelperFailed, an OSError, at once" "call 1 HelperFailed True True the GitHub allowance helper" "$out"
 check "#4977 ... and so does every later call: it is not started again" "call 2 HelperFailed True True" "$out"
 check "#4977 ... and neither asked GitHub" "asked 1" "$out"
@@ -607,7 +652,7 @@ check "#4977 ... and the call's gh is killed" "gh killed: True" "$out"
 leftover "helper-killed-mid-call"
 
 fresh
-out="$(GH_ALLOWANCE_HELPER_LIMIT=1 served helper-stuck)"
+out="$(SHORT_HELPER_LIMIT=1 served helper-stuck)"
 check "#4977 a helper that stops answering fails the call within GH_ALLOWANCE_HELPER_LIMIT" "HelperFailed within bound: True" "$out"
 check "#4977 ... naming the limit" "did not start a call within 1 seconds" "$out"
 check "#4977 ... and is ended" "helper ended: True" "$out"
@@ -641,7 +686,7 @@ rm -f "$WORKDIR/stray"
 
 fresh
 rm -f "$RM_RELEASE"
-out="$(PATH="$WORKDIR/holdbin:$PATH" HOLD_RM=always GH_ALLOWANCE_HELPER_LIMIT=1 served settle-past-limit)"
+out="$(PATH="$WORKDIR/holdbin:$PATH" HOLD_RM=always SHORT_HELPER_LIMIT=1 served settle-past-limit)"
 check "#5037 exit's wait past the limit ends the helper and marks its ending done, folder removed" "ending marked done: True folder left: False" "$out"
 leftover "settle-past-limit"
 release_rm
@@ -659,12 +704,12 @@ release_rm
 # ends it and removes the folder itself.
 fresh
 rm -f "$RM_RELEASE"
-start_s=$SECONDS
-out="$(PATH="$WORKDIR/holdbin:$PATH" HOLD_RM=always GH_ALLOWANCE_HELPER_LIMIT=1 served exit-held)"
-took=$((SECONDS - start_s))
+out="$(PATH="$WORKDIR/holdbin:$PATH" HOLD_RM=always SHORT_HELPER_LIMIT=1 served exit-held)"
+ended="$(python3 -c 'import time; print("%.3f" % time.time())')"
+took="$(awk -v e="$ended" '/^exit starts at / { printf "%d", e - $4 }' <<< "$out")"
 check "#5037 a helper whose cleanup is held answered its call" "call 0 exit-held done" "$out"
 leftover "exit-held past the limit: Python removes the folder itself"
-check_eq "#5037 ... and the exit waited no longer than about the limit (took ${took}s)" "yes" "$([ "$took" -lt 10 ] && echo yes)"
+check_eq "#5037 ... and the exit waited no longer than about the limit (took ${took:-an unknown time}s)" "yes" "$([ -n "$took" ] && [ "$took" -lt 10 ] && echo yes)"
 release_rm
 
 

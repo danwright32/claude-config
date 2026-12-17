@@ -16,7 +16,9 @@
 # BASE, NOT HEAD. areas.json (the ownership rules, which are the areas command, #1528) and every
 # guide are read from the base commit GitHub reports for the pull request, so a pull request cannot
 # edit what judges it: a record run against a guide the pull request changed does not count, and a
-# new file no area owns needs an owner merged first.
+# file no area owns needs an owner merged first. One narrow case reads the head (claude-config#5263):
+# a file the pull request itself adds may be owned by a pattern its own areas.json adds to an area
+# the base already has, never by a new area or an exemption.
 #
 # WHAT PASSES. Every changed file lands in exactly one bucket, and each touched area's newest record
 # at the head (or at an earlier commit since which this pull request's own patch leaves the area
@@ -31,12 +33,20 @@
 # format through verification.py, the one reader the skill writes them with (L370, L655). This file
 # only gathers what GitHub says into a bundle folder and turns the verdict into a hook answer.
 #
-# MODE. areas.json's `mode` decides. `block` refuses with every problem named. `warn` allows every
-# merge, hands the full verdict to the session through additionalContext, and appends it to a tally
-# keyed by pull request (verification.py, outside ~/.claude); verification-tally-notice.sh asks Dan
-# whether to switch to block once the pass rate in that tally moves, or holds high for a week
-# (claude-config#5226). Where the mode cannot be read (the pull request or areas.json unreadable,
-# areas.json malformed), the gate refuses: cannot tell is never "not gated" (L490).
+# MODE. areas.json's `mode` decides. `block` refuses with every problem named. `warn` allows a merge
+# whose run was attempted, whatever the run found, and hands the full verdict to the session through
+# additionalContext; it refuses a merge that needs a run (as `merge_check.py need` judges it) and has
+# none attempted at its head, or of which that cannot be told, naming the RUN step
+# (claude-config#5284). It also refuses a merge that does not pin the head judged, where a run
+# verifies an area it touches: an unpinned auto merge can land a later push no run was attempted
+# at. A run is attempted for an area once the pull request's comments hold a well
+# formed record for it that speaks for the head, or this machine holds a receipt run_session.py start
+# wrote at the head naming it. Either way warn appends the verdict to a tally keyed by pull request
+# (verification.py, outside ~/.claude); verification-tally-notice.sh asks Dan whether to switch to
+# block once the pass rate in that tally moves, or holds high for a week (claude-config#5226), and
+# starts the count that adds the merges no hook saw to it. Where the mode cannot be read (the pull
+# request or areas.json unreadable, areas.json malformed), the gate refuses: cannot tell is never
+# "not gated" (L490).
 #
 # EGRESS: run_session.py's egress monitor (skills/verification-guides/scripts/egress.py, #1571) gives
 # each receipt a verdict. Only `clean` passes; `not-clean` names the hosts reached outside the
@@ -133,14 +143,17 @@ case "$command" in
   *ALLOW_UNVERIFIED_MERGE=1*) exit 0 ;;
 esac
 
+# The reason goes to jq on stdin: as an argument, one past the platform's limit (128 KiB on Linux)
+# stops jq from starting, and a hook that prints nothing lets the merge through. Should jq still
+# fail, a fixed refusal is printed in its place.
 deny() {
-  jq -nc --arg reason "$1" '{
+  printf '%s' "$1" | jq -Rsc '{
     hookSpecificOutput: {
       hookEventName: "PreToolUse",
       permissionDecision: "deny",
-      permissionDecisionReason: $reason
+      permissionDecisionReason: .
     }
-  }'
+  }' || printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"require-verification-run.sh refused this merge, and its reason could not be printed (jq failed). Run the merge again; set ALLOW_UNVERIFIED_MERGE=1 only once the verification run is settled by hand."}}'
   exit 0
 }
 
@@ -305,6 +318,14 @@ keep_or_fail(){  # $1 = the answer file, $2 = vr_get's return code
 }
 vr_get "$WORK/files.json" "this pull request's changed files" --paginate "repos/$api_slug/pulls/$number/files?per_page=100"
 keep_or_fail "$WORK/files.json" "$?"
+# A pull request that changes areas.json may name the owner of a file it adds (claude-config#5263),
+# so its own copy is read too, at the head, and only then. The judge takes one thing from it, and a
+# read that fails leaves areas.head.err, on which the base judges alone.
+if [[ "$head" =~ ^[0-9a-f]{40}$ ]] && [ -f "$WORK/files.json" ] \
+   && jq -e -s --arg p "$AREAS_PATH" 'any(.[][]?; .filename? == $p)' "$WORK/files.json" >/dev/null 2>&1; then
+  vr_get "$WORK/areas.head.json" "$AREAS_PATH at the head commit $head" -H "$RAW" "repos/$api_slug/contents/$AREAS_PATH?ref=$head"
+  keep_or_fail "$WORK/areas.head.json" "$?"
+fi
 vr_get "$WORK/comments.json" "this pull request's comments" --paginate "repos/$api_slug/issues/$number/comments?per_page=100"
 keep_or_fail "$WORK/comments.json" "$?"
 
@@ -365,15 +386,35 @@ LOOP_INPUT
   done <<LOOP_INPUT
 $loop_input
 LOOP_INPUT
-  # The modes of the files a record would otherwise outlive (#3574): one GraphQL read however many
-  # files and commits, since GitHub's compare shows no change of mode. The judge wrote the query,
-  # with every commit and path as a variable and none in the query's own text, and it is sent as it
-  # is. A read that fails leaves modes.err, which the judge refuses on.
-  modes_ask="$(printf '%s' "$verdict" | jq -c '.need.modes // empty' 2>/dev/null)" || modes_ask=""
-  if [ -n "$modes_ask" ]; then
-    printf '%s' "$modes_ask" > "$WORK/modes.ask"
-    vr_get "$WORK/modes.json" "the file modes" graphql --input "$WORK/modes.ask"
-    keep_or_fail "$WORK/modes.json" "$?"
+  # The modes of the files a record would otherwise outlive (#3574), since GitHub's compare shows
+  # no change of mode. The judge writes the reads (merge_check.py modes-calls), each one's document
+  # and variables on the command line, where the guard on gh reads them and sees they merge nothing:
+  # a document in a file names no pull request, so the guard holds it as a possible merge. One read,
+  # or several where one would be too long for a command line, each one's words a JSON array on its
+  # own line. The first read that fails leaves modes.err, which the judge refuses on, and the rest
+  # are not sent; their answers are otherwise joined into modes.json by the judge (modes-join).
+  if [ "$(printf '%s' "$verdict" | jq -r '.need.modes != null' 2>/dev/null)" = "true" ]; then
+    python3 "$SCRIPTS/merge_check.py" modes-calls "$WORK" > "$WORK/modes.calls" 2>"$WORK/judge.err" \
+      && [ -s "$WORK/modes.calls" ] || judge_failed
+    modes_rc=0; modes_answers=(); i=0
+    while IFS= read -r call; do
+      [ -n "$call" ] || continue
+      # gh's words, split at the NUL jq writes after each: a path may hold any other character. A
+      # NUL cannot stand in a variable or a here document, so they go through a file.
+      i=$((i + 1))
+      words=()
+      if printf '%s' "$call" | jq -j '.[] | ., "\u0000"' > "$WORK/modes.words.$i" 2>/dev/null; then
+        while IFS= read -r -d '' word; do words+=("$word"); done < "$WORK/modes.words.$i"
+      fi
+      [ "${#words[@]}" -gt 2 ] && [ "${words[0]}" = api ] || { printf 'merge_check.py modes-calls wrote a read that is not gh api: %s' "${call:0:200}" > "$WORK/judge.err"; judge_failed; }
+      vr_get "$WORK/modes.$i.json" "the file modes" "${words[@]:1}" </dev/null; modes_rc=$?
+      [ "$modes_rc" = 0 ] || break
+      modes_answers+=("$WORK/modes.$i.json")
+    done < "$WORK/modes.calls"
+    if [ "$modes_rc" = 0 ]; then
+      python3 "$SCRIPTS/merge_check.py" modes-join "${modes_answers[@]}" > "$WORK/modes.json" 2>"$WORK/judge.err" || judge_failed
+    fi
+    keep_or_fail "$WORK/modes.json" "$modes_rc"
   fi
   # The screenshots check's reads (#2516), asked only when a pictures block makes them matter:
   # whether the repository is public, and each folder of pictures on the pr-screenshots branch at
@@ -412,7 +453,7 @@ case "$decision" in
   refuse) deny "$text" ;;
   allow)
     if [ "$mode" = warn ] || [ "$say" = true ]; then
-      jq -nc --arg t "$text" '{hookSpecificOutput: {hookEventName: "PreToolUse", additionalContext: $t}}'
+      printf '%s' "$text" | jq -Rsc '{hookSpecificOutput: {hookEventName: "PreToolUse", additionalContext: .}}'
     fi
     exit 0 ;;
   *) judge_failed ;;

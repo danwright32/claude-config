@@ -259,8 +259,9 @@ not be written or read. The receipt records it as `egress.ledger`: `drive_beats`
 they came `from`, `failure`) and `failure`.
 
 The kernel's own connection log is read too, by the same stream (#5236). macOS's kernel writes a
-line for every TCP connect and every UDP connect a process makes off this machine, whoever signed
-the program: it names the process, its pid, both ports and the interface, and no address, and a
+line for the TCP connects and UDP connects a process makes off this machine through a socket,
+whoever signed the program, but not for a request made through NSURLSession, which left no line
+when measured (#5274): a line names the process, its pid, both ports and the interface, and no address, and a
 second line when the connection closes carries the bytes sent. The kernel writes at most 1,000
 lines a minute for each protocol, for the whole Mac, and counts the ones it skips. The monitor
 ties a line to the run by its pid: serve, anything in serve's process group and their descendants,
@@ -291,17 +292,62 @@ other run on the Mac, whose log shows them too. Two rules follow.
   nor ruled out, and one such line is enough. One skipped line is enough too: a skipped line is
   never read as nothing having happened.
 
+That second rule also needs a reading taken by hand (#5274). The test connections come one a
+second, so a stream that lost lines only when many came at once would show every one of them, and
+no run can show of itself that it does not. The measuring command,
+[scripts/kernel_log_measure.py](scripts/kernel_log_measure.py), fires 10 bursts of 25 connections
+of the reader's own kind while the Mac is loaded (it starts itself in the Mac's one load window,
+`tools/load-window.sh`, which only a checkout has: that of the checkout the command is run from
+or of the one `--record` names, and the installed copy given neither measures nothing) and
+counts the ones whose line reached the stream. Each result is a record in [kernel-log-readings.json](kernel-log-readings.json), under a
+name somebody chose for the Mac that took it, with the macOS version, the date, the cores, the
+load it ran under and the counts. A reading is matched by its macOS version alone: one reading
+covers every Mac on that macOS version, whichever Mac took it, and a new macOS version needs a
+fresh reading before the log can stand in there. The log stands in only on a macOS version that
+has a reading which lost no line and none which lost one or whose stream said it lost messages.
+A record that says it lost none is believed only when its own counts say so too: all 250
+connections fired and logged within the 5 seconds the monitor waits at the end of a run, no line
+skipped by the kernel, no loss said by the stream, and every busy loop and process launching loop
+of the load window (its loops alone, never its helpers) running before the bursts and after. The
+load is at least what the command asks for by itself, a busy loop for every core of the Mac that
+took the reading and a launching loop for every two: a record taken under less was not taken under
+load and is not believed, and the command refuses to start with less. A
+reading that fired only some, that saw the kernel skip lines, or whose lines came late has a
+verdict of its own, shows nothing either way and is not recorded. With no reading of that exact
+version, with one that measured nothing, with a readings file that cannot be read, or with a
+reading that came back as nothing, a run that lost sandbox reports is `unmeasured` and its reason
+names the command. So take one after every macOS update, from any Mac on the new version:
+
+    python3 ~/.claude/skills/verification-guides/scripts/kernel_log_measure.py --label <a name for this Mac> --record <a checkout of the claude-config repository>
+
+`--record` writes the reading into that checkout's copy of the readings file, for a pull request:
+nothing reads it until that is merged. It refuses the installed copy under `~/.claude`, which the
+sync would send up with nobody having read it. The command prints a verdict for each of its two
+questions and exits 0 only when no line was lost and a request through NSURLSession leaves a line
+(its header lists every verdict and exit). A reading that found lines missing or a stream that
+lost messages is never written over by a later one that found none: whoever decides it no longer
+holds removes it from the file by hand. The readings file holds what each reading found.
+
 Nothing else is made up for by that log: a beat program that could not be made or ended badly, a
 test connection beside a drive call that could not be made, a drive call with none after it, a
 ledger that could not be written or read, an end canary that never arrived whole, or a reader
 that stopped on an error is `unmeasured` whatever the log shows. What the log cannot show,
-stated: it has TCP connects and UDP connects only, so a UDP datagram sent with no connect
-(`sendto`), or a packet of any other kind, is recorded only by a sandbox report, and one whose
-report was withheld is seen by nobody; a run can read `clean` beside it. It was measured on
+stated: it has TCP connects and UDP connects by a socket only, so a UDP datagram sent with no
+connect (`sendto`), or a packet of any other kind, is recorded only by a sandbox report, and one
+whose report was withheld is seen by nobody; a run can read `clean` beside it. The same holds for
+a request made through NSURLSession, Apple's own HTTP client, to a host off this machine: the
+measuring command's second question found that an `nscurl` request to 192.0.2.1 left no line on
+macOS 27.2, and no socket for `lsof` to read, where a plain connect to the same address left a
+line and the same request to this Mac's own address left one. Nothing in a run tells the monitor
+whether serve made such a request, so where the log stood in, the reason says what the reading
+found of NSURLSession, and a served app that uses it can read `clean` beside a request nobody
+saw. The log was measured on
 macOS 27.2 on 2026-12-16, for IPv4 and for IPv6 to addresses on the local network. IPv6 through
 a gateway could not be measured there, so on a Mac that has a route for IPv6 beyond its own
 network the log stands in for nothing. The receipt records it as `egress.kernel`: `state`
-(`measured` or `unmeasured`) and `why`, `stood_in`, `lines`, `others`, `this_machine`, `failed`,
+(`measured` or `unmeasured`) and `why`, `stood_in`, `reading` (the `macos` version, the `readings`
+of it, `gap` saying why they let the log stand in for nothing, or null, and what they found of
+`nsurlsession`), `lines`, `others`, `this_machine`, `failed`,
 `unparsed`, `skipped` for each protocol, `test_connections` (`made`, `logged`), the first 20
 `unreported` (process, pid, port, protocol, `family`, interface, addresses, those `outside` the
 allowed hosts, `name_error` saying why an address could not be read, and the bytes and packets
@@ -312,7 +358,8 @@ out, which the test connection beside a drive call is until it has said its pid.
 sorts every line again at the end.
 
 So on a Mac that withholds reports this check can be relied on for a clean reading only where
-the kernel's connection log was whole for the run. Where it was not, the run is `unmeasured`,
+the kernel's connection log was whole for the run, on a macOS version whose reading lost no line.
+Where it was not, the run is `unmeasured`,
 and in `block` mode a pull request that needs an area's run cannot merge on that receipt. A
 monitor that refuses every host the project has not allowed, instead of watching for them, is
 not built (#3576). A Mac that reports everything reads as before, but for what the kernel's log
@@ -372,6 +419,35 @@ check is a pull request of its own saying why. When code moves, its area's `owns
 with it in the same pull request, proved again with `bucket`. When a runner is fooled, the trap
 goes under Known traps.
 
+A pull request that adds files adds their owner in the same pull request (claude-config#5263): a
+pattern in the `owns` of an area the base branch already has. `merge_check.py need` names it under
+`owner_hints`, each with the `files`, the `area` and the exact `pattern` to add, worked out from
+which area owns the most files in the nearest folder above. The pattern is the new folder and
+everything under it. It falls back to the file's own path in two cases: where its folder is not
+new, and where the new folder also holds a changed file that already has an owner or an
+exemption, which a pattern for the whole folder would give a second bucket. Add that pattern to
+that area in
+`.claude/verification/areas.json`, commit it to the pull request, and ask `need` again: the area is
+then one the pull request touches, so it is run like any other. A hint whose `majority` is false
+names the area with the most files beside the new ones, but no more than half of them: a folder
+several areas share, where the lead says little. Check that area against what the files do before
+adding the pattern to it, and add it to another area the base has where that fits better. Where a
+hint names no area (no area owns a file in a folder above, or two are tied; `reason` says which),
+choose the area by what the files do, and never settle it by exempting them.
+
+The merge check accepts an owner this way only for a file the pull request itself adds. A new
+area, an exemption, and an owner for a file the base branch already holds (`same_pull_request`
+false) judge nothing until they merge, so each of those is still a pull request of its own first.
+So is a new file whose name holds `*` or `?`, which no pattern names alone.
+
+Before adding a pattern, read whether the pull request already holds one that did not count. A
+hint's `not_counted`, and `say`, give the reason: the pull request's own areas.json was not used
+(`head_areas_not_used`: GitHub did not answer for it, or it does not validate), or it gives the
+file to an exemption or to an area it adds (`refused_owners`). For the first, ask `need` again once
+that copy reads and validates, and add a pattern only if the file still has no owner then. For the
+second, take the file out of that exemption or new area and give it to an area the base has.
+Adding the hinted pattern on top of either changes nothing, and `need` would name it again.
+
 ## RUN
 
 Before a pull request in an opted in project merges. One run covers every area the PR touches and
@@ -383,7 +459,10 @@ The main session:
    `git -C <checkout> show origin/<base>:.claude/verification/areas.json > <scratch>/areas.json`.
 2. Find the touched areas: `gh pr diff <n> --name-only | python3 ~/.claude/skills/verification-guides/scripts/verification.py bucket <scratch>/areas.json`.
    An unowned or ambiguous file is covered by no run: run the areas that are owned, and fix the
-   ownership rules (MAINTAIN), which block mode needs before the pull request merges.
+   ownership rules (MAINTAIN), which block mode needs before the pull request merges. A file the
+   pull request adds and gives an owner itself (MAINTAIN) is in no bucket of the base copy:
+   `merge_check.py need` lists it under `added_owners` and counts its area in `run_areas`, so run
+   that area too.
 3. Read the head and base SHAs (`gh pr view <n> --json headRefOid,baseRefOid`) and make a nonce
    (`verification.py nonce`). Dispatch the runner from the MAIN session, never from a subagent: the
    runner proves its agent id from its own transcript, by the nonce in its brief.
@@ -516,9 +595,10 @@ same unattended.
 ### When a session merges a pull request
 
 This is the one home of the step the merge steps of `/next-issue` and `/orchestrate` point at
-(claude-config#5226). The merge check only judges a run that exists, so without this step a merge in
-warn mode goes through with none: 233 of the 265 merges one work repository's tally would have
-refused had no run at all. Before the main session merges a pull request, ask:
+(claude-config#5226). The merge check only judges a run that exists and never starts one: 233 of
+the 265 merges one work repository's tally would have refused had no run at all. So in either mode
+it refuses a merge that needs a run and has none attempted at its head (claude-config#5284), and
+this step is what makes the run. Before the main session merges a pull request, ask:
 
     python3 ~/.claude/skills/verification-guides/scripts/merge_check.py need --repo <owner/repo> --pr <n>
 
@@ -530,22 +610,31 @@ merge check's own judgment with nothing tallied, receipts on this Mac included. 
   check would accept the run record of every area it touches. Merge as usual.
 - `run`: an area in `run_areas` has no run record the merge check would accept (`faults` says
   why, by area). Run the steps above for those areas, from the main session, and merge only once
-  the runner's record is posted and its failing checks have been acted on as step 4 says.
+  the runner's record is posted and its failing checks have been acted on as step 4 says. Until a
+  run is attempted there the merge check refuses the merge, in `mode: warn` too.
 - `unverified`: no run is needed or can help, but something no run mends is owed, which `say`
-  names: an owner for a changed file no area owns (MAINTAIN, in a pull request of its own), a
-  model check area's Model check guides steps, or a guide missing on the base. In `mode: warn` the
-  merge goes ahead unverified there and the merge check records it; in `mode: block` the merge
-  check refuses it until that is done.
+  names: an owner for a changed file no area owns, a model check area's Model check guides steps,
+  or a guide missing on the base. In `mode: warn` the merge goes ahead unverified there and the
+  merge check records it; in `mode: block` the merge check refuses it until that is done.
 
 A changed file no area owns does not stop the run of the areas that are owned: `run` comes with
-the file named in `say` as owed. Any exit but 0 is no answer, never "no run needed": 4 is a read
-GitHub did not answer, a list of files GitHub cut short, or an areas.json that does not read, 2 is
+the file named in `say` as owed. For each such file `owner_hints` and `say` name the area and the
+exact pattern to add, and whether this pull request can carry it. Before merging, add the owner of
+every file the pull request itself adds to this pull request, as MAINTAIN says, and ask `need`
+again, which then counts the file's area: one pull request, where waiting for an owner to merge
+first would take two. A hint with `same_pull_request` false is a file the base branch already
+holds, whose owner is a pull request of its own.
+
+Any exit but 0 is no answer, never "no run needed": 4 is a read GitHub did not answer, a list of
+files GitHub cut short, or an areas.json that does not read, 2 is
 a command written wrongly, and any other is the tool failing. Do not merge on any of them: ask
 again, and say the line to Dan if it fails again. One run at a time per project, so pull requests
 waiting on runs merge one after another.
 A run that refuses to start, or ends at its deadline (`timeouts.max_run_s`), says so word for word:
-tell Dan, and in `mode: warn` merge anyway, since the merge check records the missing run; in
-`mode: block` the merge waits for a passing run. The run starts here, at the merge, rather than when
+tell Dan. In `mode: warn` a run that started and ended at its deadline was attempted, so the merge
+goes ahead and the merge check records what is missing; one that refused to start left nothing, so
+the merge check refuses the merge until a run starts, and merging without one is Dan's call, with
+the override below. In `mode: block` the merge waits for a passing run. The run starts here, at the merge, rather than when
 the pull request opens, because its record counts only at the head it ran at (or at an earlier one
 whose area the pull request's own patch has not changed since), and review fixes go on moving the
 head until the merge.
@@ -651,9 +740,17 @@ the pstack plugin (MIT license), first tried on 2026-11-22 (#3471). No text of i
 pull request's BASE commit holds `.claude/verification/areas.json`, through
 [scripts/merge_check.py](scripts/merge_check.py), which reads everything through
 `verification.py`. It reads areas.json and the guides from the base commit, so a pull request
-cannot change what judges it: a new file needs an owner merged first, and a guide the pull request
-edits counts only once it has merged. A merge passes when every changed file lands in exactly one
-bucket and each touched area's newest record at the head (or at an earlier commit since which the
+cannot change what judges it: a file no bucket owns needs an owner merged first, and a guide the
+pull request edits counts only once it has merged. One narrow case reads the pull request's own
+areas.json, and only when the pull request changes that file (claude-config#5263): a file the
+pull request itself adds (status `added` in its list of files), which the base gives no bucket,
+is owned by an area the base already has when the head's areas.json puts the file in that area and
+in no other bucket. A new area and an exemption own nothing until they merge, a file the base
+already holds is judged by the base alone whatever pattern the head adds, and a head areas.json
+that cannot be read or does not validate leaves the base to judge alone.
+
+A merge passes when every changed file lands in exactly one bucket and each touched area's newest
+record at the head (or at an earlier commit since which the
 pull request's own patch leaves the area alone; a file the base branch alone changed, merged into
 the branch since, does not count, claude-config#3574, and a file the pull request changed at the
 run and no longer changes makes the record stale whichever area owns it, claude-config#3838)
@@ -663,14 +760,50 @@ build stamp equal to the record's commit, and a successful drive call for the ar
 exactly as `record render` wrote it from that receipt (its fingerprint in `rendered.jsonl`). The
 merge must pin that head with `--match-head-commit`.
 
-In `mode: warn` every merge is allowed, the full verdict reaches the session, and it is added to a
-tally per pull request under `~/.claude-verification/merge-tally/`. `hooks/verification-tally-notice.sh`
+In `mode: warn` a merge goes ahead on a run that was attempted, whatever the run found, and the
+full verdict reaches the session. A merge that needs a run (an area `merge_check.py need` would
+name in `run_areas`) with none attempted at its head is refused, with the RUN step named, and so is
+one of which that cannot be told: GitHub did not answer for the pull request's files or comments,
+or cut its list of files short (claude-config#5284). A merge that does not pin the head judged
+(no `--match-head-commit`, or one naming another commit) is refused as well wherever a run
+verifies an area it touches, whatever its run found: an auto merge that pins nothing can land a
+later push no run was attempted at. A run counts as attempted for an area when
+either holds, and nothing else does:
+
+- the pull request's comments hold a well formed `verification-run` record for the area made at the
+  head, or at an older commit since which the pull request's own patch leaves the area alone (the
+  rule a record is accepted by), whatever its checks found;
+- this machine holds a receipt `run_session.py start` wrote at the head naming the area, so a run
+  that started and never posted a record, or ended at its deadline, still counts.
+
+A malformed record block alone, a record made before a later change to the area, a record whose
+"still describes the head" read GitHub did not answer, and a receipt that does not read are no
+attempt. An area a run cannot mend (a model check area, a guide missing on the base) and a changed
+file no area owns never ask for a run, so they merge unverified in warn as before. Refused or not,
+the verdict is added to a
+tally per pull request under `~/.claude-verification/merge-tally/`. The tally also holds the merges
+no hook saw, made on the GitHub website, by another tool, or with `ALLOW_UNVERIFIED_MERGE=1` at a
+head the gate had not judged (the override leaves the gate before it judges):
+`merge_check.py unseen` reads the pull requests merged into the default branch since the tally began and adds each one the gate did not
+judge at the head that merged as not passed, with the kind `unseen-merge`, once per pull request.
+It counts against the pass rate like a merge with no record, since nothing judged it; a pull
+request whose base commit holds no areas.json, or one in block mode, is left out, as the gate
+would have left it. The notice hook starts that count for each repository every 6 hours, in a
+process of its own, and an hour after a read that failed. One count of a repository runs at a
+time, held by a lock the system drops with its holder, and it reads as the active gh account or,
+where that one cannot see the repository, as another signed in one, the active account never
+switched. A failed read (GitHub not answering, more
+closed pull requests than the 30 pages one count reads, the GitHub allowance kept for merges)
+adds and removes nothing; it is recorded in `<name>.unseen` beside the tally, and the verdict and
+the question then say the rate may read high, with why. `hooks/verification-tally-notice.sh`
 asks Dan in the main session whether to switch the repository to `block` only when the pass rate
 over the last 50 pull requests judged has moved 10 points or more since he was last asked (or since
 the rate was first measured), or has held at 90% or more across the last 7 days, which recommends
 Switch to block; never on a count of merges alone (claude-config#5226). The numbers and the rule
 are `tally_due` in `verification.py`; the question names the refusals by reason, and the mark of
-the last ask, beside the tally, holds the rate and time it was asked at. Before the rule changed,
+the last ask, beside the tally, holds the rate and time it was asked at. It waits while a count of
+the merges no hook saw is running, and where they could not be counted it says so and recommends
+Keep warn. Before the rule changed,
 one work repository was asked about 77 times in 385 merges while its weekly pass rate stayed
 between 23% and 43%. The merge steps run the verification first, as "When a session merges a pull
 request" says. The override is `ALLOW_UNVERIFIED_MERGE=1 <the same command>`.

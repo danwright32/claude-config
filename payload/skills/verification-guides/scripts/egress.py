@@ -120,9 +120,9 @@ How, and why this way (measured on macOS 26 without a password, 2026-10-23; see 
     line of the ledger that cannot be written or read. A report still outstanding there is waited
     for no longer than SETTLE_S after it was asked for.
   * The kernel's own connection log is read too, by the same stream (claude-config#5236; the notes
-    above KERNEL_SAYS hold what was measured). It has a line for every TCP connect and every UDP
-    connect a process makes off this machine, whoever signed the program, and the monitor ties a
-    line to the run by its pid (class Kernel). A connection in it by serve or the drive helper
+    above KERNEL_SAYS hold what was measured). It logs the socket connects a process makes off
+    this machine, whoever signed the program, but not a request NSURLSession makes, which left no
+    line when measured (#5274); the monitor ties a line to the run by its pid (class Kernel). A connection in it by serve or the drive helper
     is judged like a report, in every run: an address outside the allowed hosts, or one never
     read, is `not-clean`. Only a line whose address a report for its process and port also
     named is left to that report, and no number of reports covers a line. And a run whose ONLY
@@ -130,10 +130,31 @@ How, and why this way (measured on macOS 26 without a password, 2026-10-23; see 
     every test connection in it, no line skipped by the kernel, every line read and tied to the
     run or ruled out. Where it was not whole the run is `unmeasured` as before, saying why the
     log could not stand in.
+    Whole for the run is not enough by itself (claude-config#5274). The test connections come
+    one a second, so a stream that lost lines only when many came at once would show every one
+    of them and no skipped line. Whether it does is measured by hand, with
+    kernel_log_measure.py: it fires bursts of connections of the reader's own kind while the Mac
+    is loaded, in the Mac's one load window, and counts the ones whose line reached the stream.
+    Each result is a record in kernel-log-readings.json beside the skill, read here through
+    kernel_readings.py, and matched by macOS version alone: one reading covers every Mac on
+    that macOS version, whichever Mac took it, and a new macOS version needs a fresh reading
+    before the log stands in there. The log stands in only on a macOS version with a reading
+    that lost no line and none that lost one or whose stream said it lost messages. A reading
+    that says it lost none is believed only when its own counts say so: every connection
+    planned fired and logged in time, nothing skipped, and the load running before and after.
+    No reading of this exact version, a reading that measured nothing, readings that cannot be
+    read and a reading that came back as nothing all stand in for nothing: the run is
+    `unmeasured` and its reason names the command to run.
     A beat program that failed, a drive call left open, a ledger or a reader that failed are
     never made up for by it. What that log cannot show: anything that is not a TCP connect or a
-    UDP connect, a UDP datagram sent with no connect (sendto) above all. One of those whose
-    sandbox report was withheld is seen by nobody, and the run can read `clean` beside it.
+    UDP connect by a socket. That is a UDP datagram sent with no connect (sendto) above all, and
+    a request made through NSURLSession to a host off this machine, which the same command
+    measures: on macOS 27.2 an nscurl request to 192.0.2.1 left no line, and no socket for lsof
+    to read while it was being tried, where a plain connect to the same address left a line and
+    the same request to this Mac's own address left one. One of those whose sandbox report was
+    withheld is seen by nobody, and the run can read `clean` beside it. Where the log stood in,
+    the reason says what the reading found of NSURLSession, and nothing in a run tells the
+    monitor whether serve made such a request.
   What the sandbox's reports alone do not catch, stated (the kernel's log shows a TCP connection
   or a connected UDP socket among these wherever its line was read and tied to the run, and
   nothing else among them): a window whose withheld reports all fall on connections by
@@ -177,6 +198,7 @@ import threading
 import time
 
 sys.dont_write_bytecode = True  # a module beside this one is carried by the sync: leave no cache (#2919)
+import kernel_readings  # noqa: E402
 import verification as v  # noqa: E402
 
 SANDBOX_EXEC = "/usr/bin/sandbox-exec"
@@ -616,6 +638,12 @@ def resolve(hosts):
 #     there (ipv6_routed).
 #   * `log stream` shows these lines to a predicate on the message and none to one on the
 #     subsystem, so the stream asks by how a message begins.
+#   * Whether the stream loses lines when many come at once, and whether a request made through
+#     NSURLSession leaves a line, are measured by hand for each macOS version, by
+#     kernel_log_measure.py (claude-config#5274). Kernel.gap reads the result through
+#     kernel_readings.py, which matches a reading by macOS version alone: it covers every Mac on
+#     that version, and a new version needs a fresh one. A request through NSURLSession to a
+#     host off this machine opens no socket (lsof shows a channel in its place) and left no line.
 KERNEL_SAYS = ("udp connect:", "tcp connect outgoing:", "udp_connection_summary ", "tcp_connection_summary (")
 _KERNEL_ENDS = (r"\[<IPv([46])-redacted>:(\d+)<-><IPv[46]-redacted>:(\d+)\] interface: (\S*) \(skipped: (\d+)\)\n"
                 r"so_gencnt: (\d+) ")
@@ -653,11 +681,15 @@ KERNEL_STOOD_IN = (". Sandbox reports were lost in this run (%s), so that readin
                    " so one whose report was lost was seen by nobody")
 
 
+def kernel_predicate():
+    """What a stream asks `log` for to be shown the kernel's connection lines."""
+    return 'process == "kernel" AND (%s)' % " OR ".join('eventMessage BEGINSWITH "%s"' % said for said in KERNEL_SAYS)
+
+
 def stream_predicate(tag):
     """What the monitor's one stream asks `log` for: this run's sandbox reports, and the kernel's
     connection lines of every process, since a line cannot be asked for by the run it belongs to."""
-    return ('(sender == "Sandbox" AND eventMessage CONTAINS "%s") OR (process == "kernel" AND (%s))'
-            % (tag, " OR ".join('eventMessage BEGINSWITH "%s"' % said for said in KERNEL_SAYS)))
+    return '(sender == "Sandbox" AND eventMessage CONTAINS "%s") OR (%s)' % (tag, kernel_predicate())
 
 
 def kernel_line(message):
@@ -895,13 +927,18 @@ class Kernel:
     be tied to the run or ruled out: with one such line the log stands in for nothing.
 
     The log is shown to be read from first to last by the monitor's own test connections, about
-    one a second: every one must be in it. The verdict's rule is Monitor.judge's."""
+    one a second: every one must be in it. That it loses no line between them is nothing a run
+    can show, so it rests on a reading of this macOS version taken by hand (kernel_readings.py),
+    and without one the log stands in for nothing. The verdict's rule is Monitor.judge's."""
 
     def __init__(self, monitor, table=None, settings=kernel_settings, routed6=ipv6_routed, clock=time.time, me=None,
-                 connect=probe_connect):
+                 connect=probe_connect, reading=kernel_readings.kernel_reading):
         self.monitor, self.table, self.settings, self.routed6, self.clock = monitor, table, settings, routed6, clock
         self.me = os.getpid() if me is None else me
         self.connect = connect
+        # What was measured by hand of this macOS version's log (claude-config#5274): whether it
+        # loses lines in bursts under load, which no run can show of itself. Asked once, in begin.
+        self.reading, self.measured = reading, None
         self.procs = None
         self.began = False  # the settings were as measured and the process table was read
         self.attached = False  # the stream showed one of this reader's own connections
@@ -933,6 +970,12 @@ class Kernel:
     def begin(self):
         """Check that the kernel's log here is the one that was measured and take the first look at
         the process table. Raises Unavailable."""
+        try:
+            self.measured = self.reading()
+        except Exception as e:
+            self.measured = {"macos": None, "nsurlsession": kernel_readings.UNMEASURED, "readings": [],
+                             "gap": "the readings of the kernel's connection log could not be consulted: %s: %s"
+                                    % (type(e).__name__, e)}
         if self.table is None:
             try:
                 self.table = ProcessTable()
@@ -1312,6 +1355,10 @@ class Kernel:
             said.append("the report stream was never shown to carry the kernel's connection lines")
         if self.procs is not None and self.procs.failure and self.procs.failure not in said:
             said.append(self.procs.failure)
+        if self.reading_gap():
+            # Whatever this run's log showed: a log that loses lines in bursts shows every test
+            # connection, one a second, and no skipped line, and is still not whole.
+            said.append(self.reading_gap())
         if self.unparsed:
             one = self.unparsed == 1
             said.append("%d line%s of the kernel's connection log %s in a shape this reader was never measured on, so"
@@ -1386,15 +1433,43 @@ class Kernel:
             gap = self.gap()
             made = len(self.monitor.beats)
             return {"state": "unmeasured" if gap else "measured", "why": gap, "stood_in": self.stood_in,
-                    "lines": self.lines, "others": self.others, "this_machine": self.here + self.here_named,
+                    "reading": self.measured, "lines": self.lines, "others": self.others, "this_machine": self.here + self.here_named,
                     "failed": self.failed, "unparsed": self.unparsed, "skipped": self.skipped(),
                     "test_connections": {"made": made, "logged": made - len(self._unlogged())},
                     "unreported": self.found[:UNREPORTED_KEPT],
                     "untied": self._sorted()[1][:UNREPORTED_KEPT] if self.procs is not None else []}
         except Exception as e:
-            return {"state": "unmeasured", "stood_in": False,
+            return {"state": "unmeasured", "stood_in": False, "reading": self.measured,
                     "why": "what the kernel's connection log showed could not be put together: %s: %s"
                            % (type(e).__name__, e)}
+
+    def reading_gap(self):
+        """Why the reading taken by hand does not let the log stand in, or None. None only where
+        the reading says so itself: one that never came back, or came back with no word on it, is
+        a gap, so a reader handed nothing never passes for one handed a clean reading."""
+        measured = self.measured
+        if isinstance(measured, dict) and "gap" in measured:
+            if measured["gap"] is None:
+                return None
+            if isinstance(measured["gap"], str) and measured["gap"]:
+                return measured["gap"]
+        return ("no reading of the kernel's connection log was consulted (what was asked of the readings came back as"
+                " %s, with no word on whether that log can stand in), so nothing shows it loses no line on this macOS"
+                " version" % ("nothing" if measured is None else "a %s" % type(measured).__name__))
+
+    def left_out(self):
+        """What to say, where the log stood in, of a request made through NSURLSession, which the
+        log of this macOS version does not show or was never measured to show."""
+        measured = self.measured if isinstance(self.measured, dict) else {}
+        request = measured.get("nsurlsession")
+        if request == kernel_readings.NS_LINE:
+            return ""
+        if request == kernel_readings.NS_NO_LINE:
+            return (". Nor does that log show a request made through NSURLSession to a host off this machine: by the"
+                    " reading of macOS %s (%s) such a request leaves no line in it, so one whose sandbox report was"
+                    " lost was seen by nobody" % (measured.get("macos"), ", ".join(measured.get("readings") or ())))
+        return (". Whether that log shows a request made through NSURLSession was never measured on this macOS"
+                " version, so one whose sandbox report was lost may have been seen by nobody")
 
 
 class Monitor:
@@ -2444,13 +2519,14 @@ class Monitor:
             return out
         # The one thing the kernel's connection log stands in for (claude-config#5236): reports this
         # Mac was asked for and never wrote, when nothing else is short. The log must have been read
-        # for the whole run with no line skipped and every line in it tied to the run or ruled out
-        # (Kernel.gap), and what it shows of the run is already judged above, so a connection in it
-        # that no report covers has made the run not-clean before this line.
+        # for the whole run with no line skipped and every line in it tied to the run or ruled out,
+        # on a macOS version whose reading lost no line in bursts under load (Kernel.gap), and what
+        # it shows of the run is already judged above, so a connection in it that no report covers
+        # has made the run not-clean before this line.
         stand_in = self.kernel.gap() if reports else None
         if reports and not rest and lost is None and stand_in is None:
             self.kernel.stood_in = True
-            clean = self.field("clean", out["why"] + KERNEL_STOOD_IN % "; and ".join(reports),
+            clean = self.field("clean", out["why"] + KERNEL_STOOD_IN % "; and ".join(reports) + self.kernel.left_out(),
                                out["destinations"], out["unnamed"], out["refused"])
             if clean["kernel"].get("state") == "measured":
                 return clean

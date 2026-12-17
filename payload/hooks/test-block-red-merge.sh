@@ -1584,6 +1584,43 @@ if denied "$out"; then pass; else
 fi
 rm -rf "$dir" "$dir2"
 
+echo "block-red-merge: a merge behind a cd nothing can read is not the session's pull request (#5151)"
+
+# The checks of the session's pull request say nothing about whichever pull request gh resolves
+# in $X, and the commit pin cannot stand in for the refusal: it is asked for on a green reading
+# alone, so a session pull request with no checks pins nothing (claude-config#5151).
+UNREAD_CD='behind a cd that cannot be read before the command runs'
+dir=$(make_repo without-tool "$NONE_CLEAN")
+out=$(run_hook "$dir" 'gh pr merge --squash')
+if denied "$out"; then fail "#5151 control: a merge of a pull request with no checks, in a repository with no CI, was refused: $out"; else pass; fi
+out=$(run_hook "$dir" 'cd "$X" && gh pr merge --squash')
+if denied "$out" && says "$out" "$UNREAD_CD"; then pass; else
+  fail "#5151 a merge behind a cd to a variable went through on the session's pull request, which has no checks and so asks for no pin: $out"
+fi
+out=$(run_hook "$dir" "cd $dir/no-such-folder && gh pr merge 7 --squash")
+if denied "$out" && says "$out" "$UNREAD_CD"; then pass; else
+  fail "#5151 a merge behind a cd to a folder that is not there went through on the session's pull request: $out"
+fi
+out=$(run_hook "$dir" 'cd "$X" && ALLOW_RED_MERGE=1 gh pr merge --squash')
+if denied "$out" && says "$out" "$UNREAD_CD"; then pass; else
+  fail "#5151 the override let through a merge behind a cd to a variable: $out"
+fi
+rm -rf "$dir"
+dir=$(make_repo without-tool "$GREEN")
+out=$(run_hook "$dir" "gh pr merge 7 --squash --match-head-commit $HEAD_SHA")
+if denied "$out"; then fail "#5151 control: a green, pinned merge behind no cd was refused: $out"; else pass; fi
+out=$(run_hook "$dir" "cd \"\$X\" && gh pr merge 7 --squash --match-head-commit $HEAD_SHA")
+if denied "$out" && says "$out" "$UNREAD_CD"; then pass; else
+  fail "#5151 a merge behind a cd to a variable went through pinned to the head of the session's pull request: $out"
+fi
+out=$(run_hook "$dir" 'cd "$X" && gh pr merge 7 --squash')
+if denied "$out" && says "$out" "$UNREAD_CD" && ! says "$out" "is green"; then pass; else
+  fail "#5151 a merge behind a cd to a variable was answered with the session's pull request's checks: $out"
+fi
+out=$(run_hook "$dir" "cd $dir/repo && gh pr merge 7 --squash --match-head-commit $HEAD_SHA")
+if denied "$out"; then fail "#5151 control: a green, pinned merge behind a cd that can be read was refused: $out"; else pass; fi
+rm -rf "$dir"
+
 echo "block-red-merge: a fast check reporting first is not the head's CI (#1087)"
 
 # Slate #3645 was merged on 2026-10-12 with one check on its head, a green one from a separate fast

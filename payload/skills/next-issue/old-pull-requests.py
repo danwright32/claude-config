@@ -100,7 +100,9 @@ Usage:
       --lists-out, each repository's old pull requests are sorted and its list kept in D.
   old-pull-requests.py mine --pr <owner/name>#<n>... [--deadline S]
       For the end of turn check (hooks/lib/session-open-prs.py), one line per pull request:
-      `OPEN<TAB><pr><TAB><bucket><TAB><why><TAB><title>`, `SETTLED<TAB><pr><TAB><merged or closed>`,
+      `OPEN<TAB><pr><TAB><bucket><TAB><why><TAB><title><TAB><runs, no-runs or unread>` (whether its
+      base branch holds .claude/verification/areas.json, so a merge is held for a verification
+      run), `SETTLED<TAB><pr><TAB><merged or closed>`,
       `FOREIGN<TAB><pr><TAB><author>` or `FAILED<TAB><pr><TAB><why>`. Age is not asked of these:
       the session that opened them is the one asking. After S seconds nothing more is asked of
       GitHub: the one being read is FAILED, and each not reached is `LATER<TAB><pr><TAB><why>`.
@@ -122,6 +124,7 @@ import signal
 import subprocess
 import sys
 import time
+import urllib.parse
 from datetime import datetime, timedelta, timezone
 
 DAYS = 2
@@ -132,6 +135,7 @@ LIST_FIELDS = ("number,title,url,createdAt,isDraft,mergeable,reviewDecision,stat
                "headRefName,baseRefName,isCrossRepository,body,closingIssuesReferences")
 VIEW_FIELDS = LIST_FIELDS + ",state"
 COUNT_FIELDS = "number,createdAt,author"
+AREAS_FILE = ".claude/verification/areas.json"
 GREEN_CONCLUSIONS = {"SUCCESS", "NEUTRAL", "SKIPPED"}
 MERGE, ASK, CLOSING = "merge", "ask", "ask about closing"
 NO_ANSWER = "GitHub has not said whether it conflicts with its base"
@@ -1256,6 +1260,20 @@ def cmd_count(argv):
     return 2 if failed else 0
 
 
+def asks_for_runs(pr, repo, where):
+    """Whether the pull request's base branch holds the verification-guides areas file, which is how a
+    repository asks for a verification run before a merge: `runs`, `no-runs`, or `unread` when
+    GitHub did not say, which is never read as none."""
+    base = pr.get("baseRefName")
+    if not isinstance(base, str) or not base.strip():
+        return "unread"
+    try:
+        gh(["api", f"repos/{repo}/contents/{AREAS_FILE}?ref={urllib.parse.quote(base.strip(), safe='')}", "--jq", ".sha"], where)
+    except Unread as e:
+        return "no-runs" if "HTTP 404" in str(e) else "unread"
+    return "runs"
+
+
 def cmd_mine(argv):
     """For the end of turn check: which of the named pull requests are still open and Dan's, and
     whether each may merge or waits on him."""
@@ -1306,7 +1324,7 @@ def cmd_mine(argv):
                 b, said, sure = ASK, str(e), False
             if sure:
                 title = str(got.get("title") or "").replace("\t", " ")
-                line = f"OPEN\t{key}\t{b}\t{said.replace(chr(9), ' ')}\t{title}"
+                line = f"OPEN\t{key}\t{b}\t{said.replace(chr(9), ' ')}\t{title}\t{asks_for_runs(got, repo, where)}"
             else:
                 # Not told as waiting on Dan: a later turn's reading may find it merges.
                 why = f"it is open, but whether it may merge could not be read: {said}"

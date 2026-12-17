@@ -97,6 +97,7 @@ has "opened: naming the pull request and its title" "o/r#5 (Change 5)" "$out"
 lacks "opened: and none it only looked at" "o/r#3" "$out"
 has "opened: the merge goes through the sorter's check, in one command with the watcher" "old-pull-requests.py check 5 --own --repo o/r && bash ~/.claude/hooks/lib/merge-when-ready.sh 5 --repo o/r" "$out"
 same "opened: no merge is told without the check before it" 1 "$(printf '%s' "$out" | grep -o 'merge-when-ready.sh' | wc -l | tr -d ' ')"
+lacks "opened: a repository whose base branch holds no areas.json is handed no verification step" "merge_check.py need" "$out"
 # The command as handed over, run from the folder of another repository whose own #5 has a conflict.
 printf '[%s]\n' "$(pr 5 OPEN dan-a ',"mergeable":"CONFLICTING"')" > "$G/prs.json"
 handed=""; [[ "$out" =~ (check\ 5\ --own[^\&]*) ]] && handed="${BASH_REMATCH[1]}"
@@ -287,6 +288,29 @@ crash s8 "$long"
 has "crash: a different fault in the same session is said" "OPEN PULL REQUESTS: this check could not run" "$out"
 same "crash: the exception's words are cut to 200 characters" "200 ..." \
   "$(printf '%s' "$out" | python3 -c 'import json,re,sys; w=re.search(r"could not run \((.*)\), so whether", json.load(sys.stdin)["reason"]).group(1); print(len(w), w[-3:])' 2>&1)"
+
+# ==== a repository that asks for verification runs is handed the step that asks whether this one needs a run ====
+# The merge check refuses a merge with no run attempted at its head (claude-config#5284), so the
+# command a session is handed here must not lead it straight into that refusal.
+T="$S/t10.jsonl"; : > "$T"; SID=s10
+created o/v 90; created o/v 91
+listing o/v "$(pr 90 OPEN dan-a)" "$(pr 91 OPEN dan-a ',"mergeable":"CONFLICTING"')"
+touch "$G/areas-o_v"
+fire
+has "runs: one that may merge is told to ask whether it needs a run first" "python3 ~/.claude/skills/verification-guides/scripts/merge_check.py need --repo o/v --pr 90" "$out"
+has "runs: and what to do where the answer is run" "RUN step" "$out"
+has "runs: before the same check and watcher as any other" "old-pull-requests.py check 90 --own --repo o/v && bash ~/.claude/hooks/lib/merge-when-ready.sh 90 --repo o/v" "$out"
+has "runs: one not ready to merge is told the same step for when it is" "merge_check.py need --repo o/v --pr 91" "$out"
+has "runs: read at the pull request's base branch" "contents/.claude/verification/areas.json?ref=main" "$(cat "$G/calls")"
+T="$S/t11.jsonl"; : > "$T"; SID=s11
+created o/u 92
+listing o/u "$(pr 92 OPEN dan-a)"
+touch "$G/areas-o_u.fail"
+fire
+has "runs: where GitHub did not answer for areas.json the pull request is still told" "o/u#92 (Change 92)" "$out"
+has "runs: with the step, since the need command answers for a repository that asks for none" "merge_check.py need --repo o/u --pr 92" "$out"
+has "runs: and says that it could not be read" "could not be read" "$out"
+unset SID
 
 # ==== it is wired as a Stop hook ====
 . "$DIR/lib/settings-file.sh"

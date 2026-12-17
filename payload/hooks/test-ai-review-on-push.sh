@@ -761,6 +761,55 @@ check_eq "300 unshown whole branch reviews of this repository start no more proc
 check_eq "and none of them is shown, since the merge gate shows them with their read key" "" "$OUT"
 rm -f "$AI_REVIEW_STATE_DIR/$own_key"-pr-*
 
+# The bound a review is let through on is never under what the review prints. Redaction can
+# lengthen a line: a value of one character becomes the ten of [REDACTED]. The bound is read
+# through the hook's own function, cut out by name, with the hook's own limits.
+plain_review(){ # plain_review <n> <branch> <lines> -> one finished push review of long plain lines
+  local sha l
+  sha="$(printf '%040d' "$1")"
+  {
+    printf 'repo=repo\nbranch=%s\nsha=%s\nstarted=1\nfinished=2\nstatus=ok\n\n' "$2" "$sha"
+    l=0; while [ "$l" -lt "$3" ]; do l=$((l + 1)); printf 'src/calendar.ts:%s: %s\n' "$l" "$(printf 'plain words %.0s' 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22)"; done
+  } > "$AI_REVIEW_STATE_DIR/$own_key-$sha.txt"
+}
+values_review(){ # values_review <n> <branch> <line>... -> one finished push review of those lines
+  local sha
+  sha="$(printf '%040d' "$1")"
+  { printf 'repo=repo\nbranch=%s\nsha=%s\nstarted=1\nfinished=2\nstatus=ok\n\n' "$2" "$sha"; shift 2; printf '%s\n' "$@"; } > "$AI_REVIEW_STATE_DIR/$own_key-$sha.txt"
+}
+bound_of(){ # bound_of <review file> -> BOUND (what the hook allows for it), PRINTED (what it prints)
+  BOUND="$(eval "$(grep -E '^NUDGE_(LINES|CHARS)=' "$NUDGE")"; eval "$(sed -n '/^body_bound() {/,/^}/p' "$NUDGE")"; body_bound "$1"; printf '%s' "${bound:-none}")"
+  PRINTED="$(eval "$(grep -E '^NUDGE_(LINES|CHARS)=' "$NUDGE")"; ar_capped_body "$1" "$NUDGE_LINES" "$NUDGE_CHARS" | wc -c | tr -d ' ')"
+}
+# Nineteen addresses to a line, each with a one character password, twenty lines.
+address_line="$(printf '://u:p@%.0s' 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19)"
+values_review 900002 feat/short "$address_line" "$address_line" "$address_line" "$address_line" "$address_line" \
+  "$address_line" "$address_line" "$address_line" "$address_line" "$address_line" "$address_line" "$address_line" \
+  "$address_line" "$address_line" "$address_line" "$address_line" "$address_line" "$address_line" "$address_line" "$address_line"
+bound_of "$AI_REVIEW_STATE_DIR/$own_key-$(printf '%040d' 900002).txt"
+case "$BOUND$PRINTED" in *[!0-9]*|'') bad "the bound and the printed length of a review of short values could not be read (bound '$BOUND', printed '$PRINTED')" ;;
+  *) [ "$PRINTED" -gt 3000 ] && ok || bad "the review of short values prints what redaction makes of it (printed $PRINTED characters, expected over 3000)"
+     [ "$PRINTED" -le "$BOUND" ] && ok || bad "a review of one character passwords prints no more than its bound (bound $BOUND, printed $PRINTED)" ;;
+esac
+# The shortest value each rule that lengthens a line can take, one to a line.
+values_review 900003 feat/each '{"password":"1"}' 'curl -u a:b x' '://u:p@' 'DB_PASS=abcdef' '?key=abcdef&sig=abcdef' 'echo sk-\' 'a b'
+bound_of "$AI_REVIEW_STATE_DIR/$own_key-$(printf '%040d' 900003).txt"
+case "$BOUND$PRINTED" in *[!0-9]*|'') bad "the bound and the printed length of a review of each rule's shortest value could not be read (bound '$BOUND', printed '$PRINTED')" ;;
+  *) [ "$PRINTED" -le "$BOUND" ] && ok || bad "a review of each rule's shortest value prints no more than its bound (bound $BOUND, printed $PRINTED)" ;;
+esac
+rm -f "$AI_REVIEW_STATE_DIR/$own_key-$(printf '%040d' 900003).txt"
+# And in the hook itself: a review of plain lines is shown, and the review of short values, which
+# only fits the budget when the lengthening is left out, waits for the next prompt.
+plain_review 900001 feat/plain 14
+count_launches n1
+check "a review of plain lines is shown" "branch feat/plain" "$OUT"
+check_not "a review that redaction lengthens past the budget is held" "branch feat/short" "$OUT"
+[ "${#OUT}" -lt 10000 ] && ok || bad "and the output stays under the 10,000 character hook cap (was ${#OUT})"
+count_launches n1
+check "and it is shown on the next prompt" "branch feat/short" "$OUT"
+check_not "with its passwords taken out" ":p@" "$OUT"
+rm -f "$AI_REVIEW_STATE_DIR/$own_key-$(printf '%040d' 900001).txt" "$AI_REVIEW_STATE_DIR/$own_key-$(printf '%040d' 900002).txt"
+
 i=0; while [ "$i" -lt 30 ]; do own_review push "$i"; i=$((i + 1)); done
 count_launches p30; push30="$LAUNCHES"
 check "30 unshown push reviews of this repository: the first is shown" "own review 0 finding 1" "$OUT"

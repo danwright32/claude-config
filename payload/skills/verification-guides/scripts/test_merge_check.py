@@ -7,8 +7,11 @@ hooks/test-require-verification-run.sh, which drives the real hook end to end.
 """
 
 import difflib
+import glob
 import json
 import os
+import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -118,6 +121,10 @@ class Fixture:
         self.view = {"number": 7, "url": "https://github.com/acme/widget/pull/7", "headRefOid": HEAD,
                      "baseRefOid": BASE, "baseRefName": "main", "body": BODY, "changedFiles": 1}
         self.areas = areas_doc()
+        # The pull request's own areas.json, read at its head only when its list of files names
+        # that file (#5263): None for no read, "fail" for a read that failed, a string for an
+        # answer written as it is.
+        self.head_areas = None
         self.files = [{"filename": "src/invoices/list.ts", "status": "modified"}]
         self.comments = [comment(record())]
         self.guides = {"invoices": GUIDE, "clients": GUIDE.replace("Invoices", "Clients")}
@@ -165,6 +172,11 @@ class Fixture:
         write(os.path.join(self.dir, "slug"), SLUG)
         write(os.path.join(self.dir, "pin"), self.pin)
         write(os.path.join(self.dir, "areas.json"), json.dumps(self.areas))
+        if self.head_areas == "fail":
+            write(os.path.join(self.dir, "areas.head.err"), "gh: Server Error (HTTP 502)")
+        elif self.head_areas is not None:
+            write(os.path.join(self.dir, "areas.head.json"),
+                  self.head_areas if isinstance(self.head_areas, str) else json.dumps(self.head_areas))
         if "files" not in skip:
             write(os.path.join(self.dir, "files.json"), json.dumps(self.files))
         if "comments" not in skip:
@@ -1531,15 +1543,15 @@ class WarnMode(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def test_warn_allows_a_refused_verdict_says_so_and_tallies_it(self):
-        self.f.comments = []
+    def test_warn_allows_a_run_that_failed_says_so_and_tallies_it(self):
+        self.f.comments = [comment(record(fail=("C2",)))]
         out = self.f.judge()
-        self.assertEqual((out["decision"], out["passed"], kinds(out)), ("allow", False, ["no-record"]))
+        self.assertEqual((out["decision"], out["passed"], kinds(out)), ("allow", False, ["failing-record"]))
         self.assertIn("warn", out["text"])
         self.assertIn("would be refused", out["text"])
         tally = v.tally_read(SLUG, home=self.f.home)
         self.assertEqual(sorted(tally), [7])
-        self.assertEqual(tally[7]["kinds"], ["no-record"])
+        self.assertEqual(tally[7]["kinds"], ["failing-record"])
 
     def test_warn_tallies_a_pass_too(self):
         out = self.f.judge()
@@ -1566,6 +1578,207 @@ class WarnMode(unittest.TestCase):
         out = self.f.judge()
         self.assertIn("would have passed, against", out["text"])
         self.assertIn("moves %d points" % v.TALLY_MOVE_POINTS, out["text"])
+
+
+class WarnNeedsARun(unittest.TestCase):
+    """In warn mode a merge goes ahead on a run that failed, never on no run (claude-config#5284): a
+    pull request that needs a run, as `need` judges it, with none attempted at its head is refused,
+    whichever path reached the merge. A run counts as attempted for an area when a well formed
+    record in the pull request's comments speaks for the head, or this machine holds a receipt
+    run_session.py start wrote at the head naming the area."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.f = Fixture(self.tmp.name)
+        self.f.areas = areas_doc(mode="warn")
+        # No run was started at the head on this machine, and none is recorded.
+        shutil.rmtree(os.path.join(self.f.home, "receipts", RID))
+        self.f.render_all = False
+        self.f.comments = ["Looks good to me"]
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def refused(self, out, *says):
+        self.assertEqual((out["mode"], out["decision"], out["passed"]), ("warn", "refuse", False))
+        for needle in says + ("ALLOW_UNVERIFIED_MERGE=1",):
+            self.assertIn(needle, out["text"])
+
+    def allowed(self, out, *want):
+        self.assertEqual((out["mode"], out["decision"], out["passed"]), ("warn", "allow", False))
+        self.assertIn("would be refused in block mode", out["text"])
+        for kind in want:
+            self.assertIn(kind, kinds(out))
+
+    def test_no_record_and_no_receipt_at_the_head_refuses_naming_the_run_step_and_the_override(self):
+        out = self.f.judge()
+        self.assertEqual(kinds(out), ["no-record"])
+        self.refused(out, "no verification run was attempted", "for invoices", "RUN step",
+                     "merge_check.py need --repo %s --pr 7" % SLUG)
+        self.assertNotIn("so this merge is allowed", out["text"])
+
+    def test_the_refusal_is_tallied_as_what_it_saw(self):
+        self.f.judge()
+        entry = v.tally_read(SLUG, home=self.f.home)[7]
+        self.assertEqual((entry["passed"], entry["kinds"], entry["head_sha"]), (False, ["no-record"], HEAD))
+
+    def test_a_failing_record_at_the_head_is_an_attempt_and_merges_with_the_warning(self):
+        self.f.comments = [comment(record(fail=("C2",)))]
+        self.allowed(self.f.judge(), "failing-record")
+
+    def test_a_record_at_the_head_whose_receipt_is_not_on_this_machine_is_still_an_attempt(self):
+        self.f.comments = [comment(record())]
+        self.allowed(self.f.judge(), "receipt-missing")
+
+    def test_a_receipt_at_the_head_naming_the_area_is_an_attempt_with_no_record_posted(self):
+        self.f.receipt(RID, HEAD)
+        out = self.f.judge()
+        self.assertEqual(kinds(out), ["no-record"])
+        self.allowed(out)
+
+    def test_a_receipt_at_the_head_for_another_area_is_no_attempt_at_this_one(self):
+        self.f.receipt(RID, HEAD, areas=["clients"])
+        self.refused(self.f.judge(), "for invoices")
+
+    def test_a_receipt_at_another_commit_is_no_attempt_at_the_head(self):
+        self.f.receipt(RID_OLD, OLD)
+        self.refused(self.f.judge(), "for invoices")
+
+    def test_a_receipt_that_does_not_read_is_no_attempt(self):
+        write(os.path.join(self.f.home, "receipts", RID, "receipt.json"), "{oops")
+        self.refused(self.f.judge(), "for invoices")
+
+    def test_a_record_at_a_commit_the_area_changed_since_is_no_attempt_at_the_head(self):
+        self.f.receipt(RID_OLD, OLD)
+        self.f.comments = [comment(record(sha=OLD, rid=RID_OLD))]
+        self.f.compares = {OLD: {"status": "ahead", "files": [{"filename": "src/invoices/list.ts"}]}}
+        out = self.f.judge()
+        self.assertEqual(kinds(out), ["stale-record"])
+        self.refused(out, "for invoices")
+
+    def test_a_failing_record_at_an_older_commit_the_area_is_untouched_since_is_an_attempt(self):
+        self.f.receipt(RID_OLD, OLD)
+        self.f.comments = [comment(record(sha=OLD, rid=RID_OLD, fail=("C1",)))]
+        self.f.files = [{"filename": "src/invoices/list.ts"}, {"filename": "docs/notes.md"}]
+        self.f.view["changedFiles"] = 2
+        self.f.compares = {OLD: {"status": "ahead", "files": [{"filename": "docs/notes.md"}]}}
+        self.allowed(self.f.judge(), "failing-record")
+
+    def test_a_malformed_block_alone_is_no_attempt_since_its_commit_cannot_be_read(self):
+        self.f.comments = [comment(raw='{"schema": "verification-run/1", "area": "invoices"}')]
+        out = self.f.judge()
+        self.assertEqual(kinds(out), ["malformed-record"])
+        self.refused(out, "for invoices")
+
+    def test_a_record_at_the_head_under_a_newer_malformed_block_is_an_attempt(self):
+        self.f.comments = [comment(record()), comment(raw="{oops")]
+        self.allowed(self.f.judge(), "malformed-record")
+
+    def test_each_area_needs_its_own_attempt_and_the_refusal_names_only_those_without(self):
+        self.f.files = [{"filename": "src/invoices/list.ts"}, {"filename": "src/clients/list.ts"}]
+        self.f.view["changedFiles"] = 2
+        self.f.comments = [comment(record(fail=("C1",)))]
+        out = self.f.judge()
+        self.refused(out, "for clients")
+        self.assertNotIn("for invoices", out["text"])
+
+    def test_an_area_no_run_can_verify_is_not_held_for_a_run(self):
+        # A model check area is verified by no served run, so `need` asks for none and the merge goes
+        # ahead in warn mode with the warning, as before.
+        self.f.guides["invoices"] = MODEL_GUIDE
+        self.allowed(self.f.judge(), "model-check-area")
+
+    def test_a_file_no_area_owns_is_not_held_for_a_run(self):
+        self.f.files = [{"filename": "scripts/build.sh"}]
+        self.allowed(self.f.judge(), "unowned-file")
+
+    def test_a_pull_request_touching_only_exempt_files_merges(self):
+        self.f.files = [{"filename": "docs/readme.md"}]
+        out = self.f.judge()
+        self.assertEqual((out["decision"], out["passed"]), ("allow", True))
+
+    def test_an_unpinned_merge_is_refused_after_a_run_that_failed_since_a_later_push_could_land_with_none(self):
+        self.f.comments = [comment(record(fail=("C2",)))]
+        self.f.pin = "required "
+        out = self.f.judge()
+        self.assertEqual(kinds(out), ["failing-record", "merge-unpinned", "receipt-missing"])
+        self.refused(out, "does not pin", "--match-head-commit %s" % HEAD, "a push landing after this check")
+        self.assertNotIn("so this merge is allowed", out["text"])
+        self.assertIn("merge-unpinned", v.tally_read(SLUG, home=self.f.home)[7]["kinds"])
+
+    def test_an_unpinned_merge_is_refused_after_a_run_that_passed_too(self):
+        f = Fixture(os.path.join(self.tmp.name, "passing"))
+        f.areas = areas_doc(mode="warn")
+        f.pin = "required "
+        out = f.judge()
+        self.assertEqual(kinds(out), ["merge-unpinned"])
+        self.refused(out, "does not pin")
+
+    def test_a_merge_pinned_to_another_commit_is_refused_as_an_unpinned_one_is(self):
+        self.f.comments = [comment(record(fail=("C2",)))]
+        self.f.pin = "required " + OLD
+        out = self.f.judge()
+        self.refused(out, "this merge pins %s" % OLD)
+
+    def test_an_unpinned_merge_with_no_run_attempted_is_told_both_things_at_once(self):
+        self.f.pin = "required "
+        self.refused(self.f.judge(), "no verification run was attempted", "does not pin")
+
+    def test_an_unpinned_merge_touching_only_exempt_files_merges_as_before(self):
+        self.f.files = [{"filename": "docs/readme.md"}]
+        self.f.pin = "required "
+        self.allowed(self.f.judge(), "merge-unpinned")
+
+    def test_an_unpinned_merge_touching_only_an_area_no_run_can_verify_merges_as_before(self):
+        self.f.guides["invoices"] = MODEL_GUIDE
+        self.f.pin = "required "
+        self.allowed(self.f.judge(), "model-check-area", "merge-unpinned")
+
+    def test_a_merge_tool_that_pins_for_itself_is_not_asked_to_pin(self):
+        self.f.comments = [comment(record(fail=("C2",)))]
+        self.f.pin = "not-required"
+        self.allowed(self.f.judge(), "failing-record")
+
+    def test_comments_github_did_not_answer_for_refuse_since_no_attempt_can_be_shown(self):
+        write(os.path.join(self.f.dir, "comments.err"), "gh: Server Error (HTTP 502)")
+        out = self.f.judge(skip=("comments",))
+        self.assertEqual(kinds(out), ["github-unreadable"])
+        self.refused(out, "cannot be told", "HTTP 502")
+
+    def test_a_file_list_github_did_not_answer_for_refuses_since_the_areas_touched_cannot_be_told(self):
+        write(os.path.join(self.f.dir, "files.err"), "gh: Server Error (HTTP 502)")
+        out = self.f.judge(skip=("files",))
+        self.refused(out, "cannot be told", "HTTP 502")
+
+    def test_asked_before_the_merge_the_answer_is_the_same_and_nothing_is_tallied(self):
+        self.f.save()
+        out = mc.verdict(self.f.dir, home=self.f.home, record=False)
+        self.assertEqual(out["decision"], "refuse")
+        self.assertEqual(v.tally_read(SLUG, home=self.f.home), {})
+
+    def test_block_mode_refuses_the_same_pull_request_in_its_own_words(self):
+        self.f.areas = areas_doc(mode="block")
+        out = self.f.judge()
+        self.assertEqual((out["mode"], out["decision"], kinds(out)), ("block", "refuse", ["no-record"]))
+        self.assertIn("until every area it touches has a passing verification run there", out["text"])
+        self.assertNotIn("no verification run was attempted", out["text"])
+        self.assertEqual(v.tally_read(SLUG, home=self.f.home), {})
+
+
+class NeedAndTheGateAgree(unittest.TestCase):
+    """The gate holds a warn mode merge for the areas `need` asks a run for that no run was attempted
+    at: both read one sorting of the verdict's problems."""
+
+    def test_the_areas_a_run_can_mend_are_sorted_from_those_it_cannot(self):
+        problems = [{"kind": "no-record", "area": "invoices", "message": ""},
+                    {"kind": "model-check-area", "area": "clients", "message": ""},
+                    {"kind": "base-guide-missing", "area": "billing", "message": ""},
+                    {"kind": "no-record", "area": "billing", "message": ""},
+                    {"kind": "unowned-file", "area": None, "message": ""}]
+        s = mc.sort_areas(problems, ["invoices", "clients", "billing", "reports"])
+        self.assertEqual((s["run"], s["model_check"], s["passing"]), (["invoices"], ["clients"], ["reports"]))
+        self.assertEqual([name for name, _kinds in s["not_by_a_run"]], ["billing"])
+        self.assertEqual(s["faults"]["billing"], ["base-guide-missing", "no-record"])
 
 
 T0 = 1793491200  # 2026-11-01T00:00:00Z
@@ -1779,6 +1992,637 @@ class Tally(unittest.TestCase):
         r = subprocess.run([sys.executable, os.path.join(HERE, "verification.py"), "tally", "due"],
                            capture_output=True, text=True, env=env)
         self.assertEqual(json.loads(r.stdout), [])
+
+
+class UnseenMerges(unittest.TestCase):
+    """The tally is written by the gate alone, so a pull request merged on the GitHub website or by a
+    tool no hook sees was never in it, and the pass rate that unlocks block mode could read high
+    while merges skipped the check (claude-config#5284). The count reads the repository's merged
+    pull requests since the tally began and adds each one the gate did not judge at the head that
+    merged, as not passed with the kind unseen-merge. GitHub is a function here: nothing is asked."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.home = self.tmp.name
+        self.now = T0 + 10 * DAY
+        self.closed = []     # GitHub's closed pull requests of the repository
+        self.areas_at = {BASE: areas_doc(mode="warn")}   # areas.json by commit; a commit not here holds none
+        self.broken = {}     # a piece of a call's words: the error that call fails with
+        self.listing_text = None   # an answer to the listing written as it is
+        self.default = "main"
+        self.calls = []
+        self.tallied(1, T0)  # the tally begins here
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def tallied(self, pr, at, head=HEAD, passed=True, kinds_=()):
+        path = v.tally_file(SLUG, home=self.home)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "a") as f:
+            f.write(json.dumps({"schema": v.TALLY_SCHEMA, "repo": SLUG, "pr": pr, "head_sha": head, "at": iso(at),
+                                "passed": passed, "kinds": list(kinds_)}) + "\n")
+
+    def merged(self, pr, at, head=HEAD, base="main", base_sha=BASE, updated=None, merged=True):
+        self.closed.append({"number": pr, "merged_at": iso(at) if merged else None,
+                            "updated_at": iso(at if updated is None else updated),
+                            "head": {"sha": head}, "base": {"ref": base, "sha": base_sha}})
+
+    def gh(self, args):
+        self.calls.append(list(args))
+        said = " ".join(args)
+        for piece, err in self.broken.items():
+            if piece in said:
+                return 1, "", err
+        url = next((a for a in args if a.startswith("repos/")), "")
+        if url == "repos/%s" % SLUG:
+            return 0, json.dumps({"full_name": SLUG, "default_branch": self.default}), ""
+        if url.startswith("repos/%s/pulls?" % SLUG):
+            if self.listing_text is not None:
+                return 0, self.listing_text, ""
+            q = dict(p.split("=", 1) for p in url.split("?", 1)[1].split("&"))
+            if (q["state"], q["sort"], q["direction"], q["per_page"]) != ("closed", "updated", "desc", "100"):
+                return 1, "", "gh: unexpected listing %r" % url
+            rows = sorted((p for p in self.closed if p["base"]["ref"] == q["base"]),
+                          key=lambda p: p["updated_at"], reverse=True)
+            page = int(q["page"])
+            return 0, json.dumps(rows[(page - 1) * 100:page * 100]), ""
+        prefix = "repos/%s/contents/%s?ref=" % (SLUG, v.AREAS_PATH)
+        if url.startswith(prefix):
+            doc = self.areas_at.get(url[len(prefix):])
+            if doc is None:
+                return 1, "", "gh: Not Found (HTTP 404)"
+            return 0, doc if isinstance(doc, str) else json.dumps(doc), ""
+        return 1, "", "gh: unexpected call %r" % (args,)
+
+    def count(self, now=None):
+        return mc.unseen(SLUG, gh=self.gh, home=self.home, now=self.now if now is None else now)
+
+    def lines(self):
+        with open(v.tally_file(SLUG, home=self.home)) as f:
+            return [json.loads(line) for line in f if line.strip()]
+
+    def test_a_merge_no_hook_saw_is_added_once_and_one_the_gate_saw_is_left_as_it_was(self):
+        self.tallied(7, T0 + DAY, passed=True)
+        self.merged(7, T0 + DAY + 60)
+        self.merged(8, T0 + 2 * DAY, head=OLD)
+        out = self.count()
+        self.assertEqual((out["ok"], out["added"]), (True, [8]))
+        prs = v.tally_read(SLUG, home=self.home)
+        self.assertEqual(sorted(prs), [1, 7, 8])
+        self.assertEqual((prs[8]["passed"], prs[8]["kinds"], prs[8]["head_sha"], prs[8]["merged_at"]),
+                         (False, ["unseen-merge"], OLD, iso(T0 + 2 * DAY)))
+        self.assertEqual((prs[7]["passed"], prs[7]["kinds"]), (True, []))
+        self.assertEqual([e["pr"] for e in self.lines()], [1, 7, 8])
+
+    def test_a_line_the_gate_writes_while_github_is_read_is_seen_so_its_merge_is_not_counted_too(self):
+        self.merged(9, T0 + DAY)
+        answer = self.gh
+
+        def gate_writes_meanwhile(args):
+            out = answer(args)
+            if any("/pulls?" in a for a in args):
+                self.tallied(9, T0 + DAY - 30, passed=True)
+            return out
+
+        out = mc.unseen(SLUG, gh=gate_writes_meanwhile, home=self.home, now=self.now)
+        self.assertEqual((out["ok"], out["added"]), (True, []))
+        self.assertEqual([(e["pr"], e["passed"]) for e in self.lines()], [(1, True), (9, True)])
+
+    def test_counting_again_adds_nothing(self):
+        self.merged(8, T0 + 2 * DAY)
+        self.count()
+        out = self.count(self.now + DAY)
+        self.assertEqual((out["ok"], out["added"]), (True, []))
+        self.assertEqual([e["pr"] for e in self.lines()], [1, 8])
+
+    def test_a_pull_request_the_gate_tallies_later_is_still_one_pull_request(self):
+        self.merged(8, T0 + 2 * DAY)
+        self.count()
+        v.tally_append(SLUG, 8, HEAD, True, [], home=self.home)
+        s = v.tally_summary(SLUG, home=self.home)
+        self.assertEqual(sorted(s["prs"]), [1, 8])
+        self.assertEqual((s["prs"][8]["passed"], s["prs"][8]["kinds"]), (True, []))
+        self.assertEqual(v.tally_progress(SLUG, home=self.home)["judged"], 2)
+        self.assertEqual(self.count(self.now + DAY)["added"], [])
+
+    def test_a_merge_at_another_head_than_the_gate_judged_was_not_seen(self):
+        # The gate judged it at one head, more was pushed, and it merged on the website.
+        self.tallied(7, T0 + DAY, head=OLD, passed=True)
+        self.merged(7, T0 + 2 * DAY, head=HEAD)
+        self.assertEqual(self.count()["added"], [7])
+        prs = v.tally_read(SLUG, home=self.home)
+        self.assertEqual((prs[7]["passed"], prs[7]["kinds"], prs[7]["head_sha"]), (False, ["unseen-merge"], HEAD))
+        self.assertEqual(sorted(prs), [1, 7])
+
+    def test_only_pull_requests_merged_into_the_default_branch_since_the_tally_began_count(self):
+        self.merged(2, T0 - DAY, updated=T0 + 3 * DAY)        # merged before the tally began
+        self.merged(3, T0 + DAY, base="release")              # merged into another branch
+        self.merged(4, T0 + DAY, merged=False)                # closed without merging
+        self.merged(5, T0 + DAY)
+        out = self.count()
+        self.assertEqual(out["added"], [5])
+        self.assertIn("base=main", " ".join(self.calls[1]))
+
+    def test_the_default_branch_is_the_one_github_names(self):
+        self.default = "trunk"
+        self.merged(5, T0 + DAY, base="trunk")
+        self.merged(6, T0 + DAY, base="main")
+        self.assertEqual(self.count()["added"], [5])
+
+    def test_a_merge_the_gate_would_not_have_tallied_is_not_counted_and_its_reason_is_kept(self):
+        # The warn tally holds what the gate judges in warn mode: a base with no areas.json has not
+        # opted in, and one in block mode is not tallied.
+        self.areas_at["4" * 40] = areas_doc(mode="block")
+        self.areas_at["6" * 40] = "{not json"
+        self.merged(5, T0 + DAY, base_sha="5" * 40)
+        self.merged(6, T0 + DAY, base_sha="4" * 40)
+        self.merged(7, T0 + DAY, base_sha="6" * 40)
+        self.merged(8, T0 + DAY)
+        out = self.count()
+        self.assertEqual(out["added"], [8])
+        self.assertEqual(out["skipped"], {"not-opted-in": 1, "block-mode": 1, "areas-invalid": 1})
+
+    def test_a_listing_github_did_not_answer_for_adds_nothing_and_is_said(self):
+        self.merged(8, T0 + DAY)
+        before = self.lines()
+        self.broken["/pulls?"] = "gh: Server Error (HTTP 502)"
+        out = self.count()
+        self.assertEqual((out["ok"], out["added"]), (False, []))
+        self.assertIn("HTTP 502", out["error"])
+        self.assertEqual(self.lines(), before)
+        st = v.tally_unseen_state(SLUG, home=self.home, now=self.now)
+        self.assertEqual(st["state"], "uncounted")
+        self.assertIn("HTTP 502", st["error"])
+
+    def test_a_read_that_fails_part_way_adds_none_of_what_it_had_found(self):
+        self.merged(8, T0 + DAY, base_sha=BASE)
+        self.merged(9, T0 + 2 * DAY, base_sha="7" * 40)
+        before = self.lines()
+        self.broken["?ref=" + "7" * 40] = "gh: Server Error (HTTP 502)"
+        out = self.count()
+        self.assertEqual((out["ok"], out["added"]), (False, []))
+        self.assertEqual(self.lines(), before)
+
+    def test_a_stop_for_the_github_allowance_is_a_failed_read(self):
+        self.merged(8, T0 + DAY)
+        self.broken["/pulls?"] = "STOPPED FOR THE GITHUB ALLOWANCE: under the floor kept for merges"
+        out = self.count()
+        self.assertEqual((out["ok"], out["added"]), (False, []))
+        self.assertIn("ALLOWANCE", out["error"])
+        self.assertEqual([e["pr"] for e in self.lines()], [1])
+
+    def test_an_answer_that_is_not_a_list_of_pull_requests_is_a_failed_read(self):
+        for answer in ('{"message": "Moved"}', "[", json.dumps([{"number": 8, "merged_at": iso(T0 + DAY)}])):
+            self.listing_text = answer
+            out = self.count()
+            self.assertEqual((out["ok"], out["added"]), (False, []), answer)
+        self.assertEqual([e["pr"] for e in self.lines()], [1])
+
+    def test_a_failed_count_after_a_good_one_keeps_what_the_good_one_added(self):
+        self.merged(8, T0 + DAY)
+        self.count()
+        self.broken["/pulls?"] = "gh: Server Error (HTTP 502)"
+        self.count(self.now + DAY)
+        self.assertEqual([e["pr"] for e in self.lines()], [1, 8])
+        st = v.tally_unseen_state(SLUG, home=self.home, now=self.now + DAY)
+        self.assertEqual((st["state"], st["through"]), ("uncounted", iso(self.now)))
+        self.assertIn("HTTP 502", st["error"])
+
+    def test_the_listing_is_read_page_by_page_back_to_where_the_tally_began_and_no_further(self):
+        for n in range(100, 350):
+            self.merged(n, T0 + DAY + n, updated=T0 + DAY + n)
+        for n in range(350, 600):
+            self.merged(n, T0 - DAY - n, updated=T0 - DAY - n)   # older than the tally
+        out = self.count()
+        self.assertEqual(len(out["added"]), 250)
+        pages = [c for c in self.calls if "/pulls?" in " ".join(c)]
+        self.assertEqual(len(pages), 3)
+        self.assertEqual(len(v.tally_read(SLUG, home=self.home)), 251)
+
+    def test_a_later_count_reads_back_only_to_the_last_one(self):
+        for n in range(100, 350):
+            self.merged(n, T0 + DAY + n)
+        self.count()
+        del self.calls[:]
+        self.merged(900, self.now + 60)
+        out = self.count(self.now + 7 * 3600)
+        self.assertEqual(out["added"], [900])
+        self.assertEqual(len([c for c in self.calls if "/pulls?" in " ".join(c)]), 1)
+
+    def test_a_listing_longer_than_the_page_limit_is_a_failed_read_never_a_short_count(self):
+        for n in range(100, 100 + 100 * mc.UNSEEN_PAGES + 1):
+            self.merged(n, T0 + DAY + n)
+        out = self.count()
+        self.assertEqual((out["ok"], out["added"]), (False, []))
+        self.assertIn("%d pages" % mc.UNSEEN_PAGES, out["error"])
+        self.assertEqual([e["pr"] for e in self.lines()], [1])
+
+    def test_an_unseen_merge_counts_against_the_pass_rate_as_a_merge_with_no_record_does(self):
+        for n in range(100, 100 + v.TALLY_WINDOW - 5):
+            self.tallied(n, T0 + n, passed=True)
+            self.merged(n, T0 + n)
+        for n in range(200, 205):
+            self.merged(n, T0 + DAY + n)
+        self.count()
+        self.assertEqual(v.tally_rate(SLUG, home=self.home), (v.TALLY_WINDOW - 5) / v.TALLY_WINDOW)
+
+    def test_a_repository_with_no_tally_is_asked_nothing(self):
+        out = mc.unseen("acme/other", gh=self.gh, home=self.home, now=self.now)
+        self.assertEqual((out["ok"], out["added"], self.calls), (True, [], []))
+
+
+class UnseenAccounts(unittest.TestCase):
+    """The count reads a repository as whichever signed in account can see it: the active one, and
+    where GitHub tells that one the repository is not there or not its to read, each other one by
+    its token, the active account never switched. Read as one account alone, a tally of a
+    repository another account owns could never be counted."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.home = self.tmp.name
+        self.now = T0 + 10 * DAY
+        self.logins = [("me", True), ("other", False), ("work", False)]   # (login, the active one)
+        self.sees = {None: False, "tok-work": True}   # who can read the repository; None is the active account
+        self.no_token = set()                         # logins gh hands no token for
+        self.refusal = "gh: Not Found (HTTP 404)"
+        self.calls = []                               # (token, words) of every call
+        path = v.tally_file(SLUG, home=self.home)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            f.write(json.dumps({"schema": v.TALLY_SCHEMA, "repo": SLUG, "pr": 1, "head_sha": HEAD, "at": iso(T0),
+                                "passed": True, "kinds": []}) + "\n")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def gh(self, args, token=None):
+        self.calls.append((token, list(args)))
+        if args[:2] == ["auth", "status"]:
+            return 0, json.dumps({"hosts": {"github.com": [{"login": l, "active": a} for l, a in self.logins]}}), ""
+        if args[:3] == ["auth", "token", "-u"]:
+            if args[3] in self.no_token:
+                return 1, "", "no oauth token found for github.com account %s" % args[3]
+            return 0, "tok-%s\n" % args[3], ""
+        if not self.sees.get(token):
+            return 1, "", self.refusal
+        url = next((a for a in args if a.startswith("repos/")), "")
+        if url == "repos/%s" % SLUG:
+            return 0, json.dumps({"full_name": SLUG, "default_branch": "main"}), ""
+        if "/pulls?" in url:
+            return 0, json.dumps([{"number": 8, "merged_at": iso(T0 + DAY), "updated_at": iso(T0 + DAY),
+                                   "head": {"sha": OLD}, "base": {"ref": "main", "sha": BASE}}]), ""
+        if "/contents/" in url:
+            return 0, json.dumps(areas_doc(mode="warn")), ""
+        return 1, "", "gh: unexpected call %r" % (args,)
+
+    def count(self):
+        return mc.unseen(SLUG, gh=self.gh, home=self.home, now=self.now)
+
+    def reads(self):
+        """The token each read of the repository's pull requests and files was made with."""
+        return [t for t, a in self.calls if any("/pulls?" in w or "/contents/" in w for w in a)]
+
+    def test_a_repository_the_active_account_cannot_see_is_read_as_the_account_that_can(self):
+        out = self.count()
+        self.assertEqual((out["ok"], out["added"], out["error"]), (True, [8], None))
+        self.assertEqual(self.reads(), ["tok-work", "tok-work"])
+        self.assertNotIn("tok-", json.dumps(out))
+
+    def test_the_active_account_reads_alone_when_it_can(self):
+        self.sees[None] = True
+        self.assertEqual(self.count()["added"], [8])
+        self.assertEqual(self.reads(), [None, None])
+        self.assertEqual([a for _t, a in self.calls if a[0] == "auth"], [])
+
+    def test_a_repository_no_signed_in_account_can_see_is_a_failed_count_that_says_so(self):
+        self.sees = {}
+        out = self.count()
+        self.assertEqual((out["ok"], out["added"]), (False, []))
+        self.assertIn("under any signed in account", out["error"])
+        self.assertIn("HTTP 404", out["error"])
+        self.assertNotIn("tok-", out["error"])
+        self.assertEqual(sorted(v.tally_read(SLUG, home=self.home)), [1])
+        self.assertEqual(v.tally_unseen_state(SLUG, home=self.home, now=self.now + 1)["state"], "uncounted")
+
+    def test_an_account_gh_hands_no_token_for_is_passed_over(self):
+        self.sees = {None: False, "tok-work": True}
+        self.no_token = {"other"}
+        self.assertEqual(self.count()["added"], [8])
+        self.assertNotIn("tok-other", [t for t, _a in self.calls])
+
+    def test_github_not_answering_is_a_failed_read_and_no_other_account_is_asked(self):
+        self.refusal = "gh: Server Error (HTTP 502)"
+        out = self.count()
+        self.assertEqual((out["ok"], out["added"]), (False, []))
+        self.assertIn("HTTP 502", out["error"])
+        self.assertEqual([a for _t, a in self.calls if a[0] == "auth"], [])
+
+    def test_cli_reads_through_gh_as_the_account_that_can_see_the_repository(self):
+        bin_dir = os.path.join(self.tmp.name, "bin")
+        os.makedirs(bin_dir)
+        gh = os.path.join(bin_dir, "gh")
+        listing = json.dumps([{"number": 8, "merged_at": iso(T0 + DAY), "updated_at": iso(T0 + DAY),
+                               "head": {"sha": OLD}, "base": {"ref": "main", "sha": BASE}}])
+        with open(gh, "w") as f:
+            f.write("#!/bin/sh\ncase \"$*\" in\n"
+                    "  'auth status'*) echo '{\"hosts\": {\"github.com\": [{\"login\": \"me\", \"active\": true},"
+                    " {\"login\": \"work\", \"active\": false}]}}'; exit 0 ;;\n"
+                    "  'auth token -u work') echo tok-work; exit 0 ;;\nesac\n"
+                    "[ \"$GH_TOKEN\" = tok-work ] || { echo 'gh: Not Found (HTTP 404)' >&2; exit 1; }\n"
+                    "case \"$*\" in\n  *pulls*) cat <<'EOF'\n%s\nEOF\n  ;;\n  *contents*) cat <<'EOF'\n%s\nEOF\n  ;;\n"
+                    "  *) echo '{\"default_branch\": \"main\"}' ;;\nesac\n"
+                    % (listing, json.dumps(areas_doc(mode="warn"))))
+        os.chmod(gh, 0o755)
+        env = dict(os.environ, VERIFICATION_HOME=self.home, PATH=bin_dir + os.pathsep + os.environ["PATH"],
+                   GH_ALLOWANCE_RETRIES="0", GH_ALLOWANCE_STATE_DIR=self.tmp.name)
+        env.pop("GH_TOKEN", None)
+        r = subprocess.run([sys.executable, os.path.join(HERE, "merge_check.py"), "unseen"],
+                           capture_output=True, text=True, env=env)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual([(o["repo"], o["ok"], o["added"]) for o in json.loads(r.stdout)], [(SLUG, True, [8])])
+        self.assertNotIn("tok-work", r.stdout + r.stderr)
+
+
+class UnseenSchedule(unittest.TestCase):
+    """When the merges no hook saw are counted: every TALLY_UNSEEN_EVERY_S a repository, sooner after
+    a read that failed, and never twice at once. The block mode question waits for a count that is
+    running, and says so when the merges could not be counted."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.home = self.tmp.name
+        self.now = T0 + 30 * DAY
+        self.listing = (0, "[]", "")
+        self.asked = []
+        v.tally_append(SLUG, 1, HEAD, True, [], home=self.home)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def gh(self, args):
+        self.asked.append(list(args))
+        if any("/pulls?" in a for a in args):
+            return self.listing
+        return 0, json.dumps({"default_branch": "main"}), ""
+
+    def run_due(self, now):
+        return mc.unseen_all(gh=self.gh, home=self.home, now=now)
+
+    def state(self, now):
+        return v.tally_unseen_state(SLUG, home=self.home, now=now)["state"]
+
+    def test_a_tally_never_counted_is_due_and_then_waits_out_the_interval(self):
+        self.assertEqual(self.state(self.now), "uncounted")
+        self.assertEqual([r["repo"] for r in self.run_due(self.now)], [SLUG])
+        self.assertEqual(self.state(self.now), "counted")
+        self.assertEqual(self.run_due(self.now + v.TALLY_UNSEEN_EVERY_S - 1), [])
+        self.assertEqual([r["repo"] for r in self.run_due(self.now + v.TALLY_UNSEEN_EVERY_S)], [SLUG])
+
+    def test_a_failed_read_is_tried_again_sooner_and_not_at_every_call(self):
+        self.listing = (1, "", "gh: Server Error (HTTP 502)")
+        self.assertEqual([r["ok"] for r in self.run_due(self.now)], [False])
+        self.assertEqual(self.run_due(self.now + v.TALLY_UNSEEN_RETRY_S - 1), [])
+        self.assertEqual([r["ok"] for r in self.run_due(self.now + v.TALLY_UNSEEN_RETRY_S)], [False])
+
+    def test_a_count_that_has_started_is_not_started_again_until_its_time_is_up(self):
+        self.assertEqual(mc.unseen_claim(home=self.home, now=self.now), [SLUG])
+        self.assertEqual(self.state(self.now + 1), "counting")
+        self.assertEqual(mc.unseen_claim(home=self.home, now=self.now + 1), [])
+        # A count that never finished is not waited on for ever.
+        late = self.now + v.TALLY_UNSEEN_RUN_S + 1
+        self.assertEqual(self.state(late), "uncounted")
+        self.assertEqual(mc.unseen_claim(home=self.home, now=late), [SLUG])
+
+    def test_a_count_goes_stale_once_twice_the_interval_has_passed(self):
+        self.run_due(self.now)
+        self.assertEqual(self.state(self.now + v.TALLY_UNSEEN_FRESH_S), "counted")
+        self.assertEqual(self.state(self.now + v.TALLY_UNSEEN_FRESH_S + 1), "uncounted")
+
+    def test_when_the_next_count_is_due_is_kept_for_the_hook_to_read_without_starting_python(self):
+        self.run_due(self.now)
+        with open(os.path.join(v.tally_dir(self.home), "unseen-next")) as f:
+            self.assertEqual(f.read().strip(), str(int(self.now + v.TALLY_UNSEEN_EVERY_S)))
+        self.listing = (1, "", "gh: Server Error (HTTP 502)")
+        late = self.now + v.TALLY_UNSEEN_EVERY_S
+        self.run_due(late)
+        with open(os.path.join(v.tally_dir(self.home), "unseen-next")) as f:
+            self.assertEqual(f.read().strip(), str(int(late + v.TALLY_UNSEEN_RETRY_S)))
+
+    def fill(self, rate):
+        """A window of pull requests judged at `rate` in the last hours before now, on a tally asked
+        about at 30% before them."""
+        path = v.tally_file(SLUG, home=self.home)
+        t = self.now - 2 * 3600
+        with open(path, "a") as f:
+            for i in range(v.TALLY_WINDOW):
+                f.write(json.dumps({"schema": v.TALLY_SCHEMA, "repo": SLUG, "pr": 100 + i, "head_sha": HEAD,
+                                    "at": iso(t + i), "passed": (i % 10) < round(rate * 10),
+                                    "kinds": [] if (i % 10) < round(rate * 10) else ["no-record"]}) + "\n")
+        with open(path[:-len(".jsonl")] + ".asked", "w") as f:
+            f.write(json.dumps({"schema": v.TALLY_ASKED_SCHEMA, "rate": 0.3, "at": iso(t - 60), "prs": 50}))
+
+    def test_the_block_mode_question_waits_for_a_count_that_is_running(self):
+        self.fill(0.6)
+        mc.unseen_claim(home=self.home, now=self.now)
+        self.assertEqual(v.tally_due(home=self.home, now=self.now + 1), [])
+        mc.unseen(SLUG, gh=self.gh, home=self.home, now=self.now + 2)
+        due = v.tally_due(home=self.home, now=self.now + 3)
+        self.assertEqual([(d["repo"], d["why"], d["unseen"]["state"]) for d in due], [(SLUG, "moved", "counted")])
+
+    def test_the_question_is_asked_with_the_failure_when_the_merges_could_not_be_counted(self):
+        self.fill(0.6)
+        self.listing = (1, "", "gh: Server Error (HTTP 502)")
+        self.run_due(self.now)
+        due = v.tally_due(home=self.home, now=self.now + 1)
+        self.assertEqual([d["unseen"]["state"] for d in due], ["uncounted"])
+        self.assertIn("HTTP 502", due[0]["unseen"]["error"])
+
+    def test_the_gate_says_when_the_merges_no_hook_saw_could_not_be_counted(self):
+        self.listing = (1, "", "gh: Server Error (HTTP 502)")
+        mc.unseen_all(gh=self.gh, home=self.home, now=v.time.time())
+        f = Fixture(os.path.join(self.tmp.name, "case"))
+        f.home = self.home
+        f.receipt(RID, HEAD)
+        f.areas = areas_doc(mode="warn")
+        out = f.judge()
+        self.assertIn("could not be counted", out["text"])
+        self.assertIn("HTTP 502", out["text"])
+        self.listing = (0, "[]", "")
+        mc.unseen(SLUG, gh=self.gh, home=self.home, now=v.time.time())
+        self.assertNotIn("could not be counted", f.judge()["text"])
+
+    def test_cli_counts_each_repository_due_and_exits_4_when_a_read_failed(self):
+        bin_dir = os.path.join(self.tmp.name, "bin")
+        os.makedirs(bin_dir)
+        gh = os.path.join(bin_dir, "gh")
+        with open(gh, "w") as f:
+            f.write("#!/bin/sh\ncase \"$*\" in\n  *pulls*) echo 'gh: Server Error (HTTP 502)' >&2; exit 1 ;;\n"
+                    "  *) echo '{\"default_branch\": \"main\"}' ;;\nesac\n")
+        os.chmod(gh, 0o755)
+        env = dict(os.environ, VERIFICATION_HOME=self.home, PATH=bin_dir + os.pathsep + os.environ["PATH"],
+                   GH_ALLOWANCE_RETRIES="0", GH_ALLOWANCE_STATE_DIR=self.tmp.name)
+        r = subprocess.run([sys.executable, os.path.join(HERE, "merge_check.py"), "unseen"],
+                           capture_output=True, text=True, env=env)
+        self.assertEqual(r.returncode, 4, r.stdout + r.stderr)
+        out = json.loads(r.stdout)
+        self.assertEqual([(o["repo"], o["ok"]) for o in out], [(SLUG, False)])
+        self.assertIn("HTTP 502", r.stderr)
+
+
+class UnseenOneAtATime(unittest.TestCase):
+    """One count of a repository runs at a time, whoever starts the second: two sessions at once, or
+    the hook again once a slow count has outlasted the time it is waited on. The second reads
+    nothing and records nothing, and a count that died holds nothing."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.home = self.tmp.name
+        self.now = T0 + 10 * DAY
+        self.calls = []
+        self.meanwhile = None   # run once, while the listing is being read
+        path = v.tally_file(SLUG, home=self.home)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            f.write(json.dumps({"schema": v.TALLY_SCHEMA, "repo": SLUG, "pr": 1, "head_sha": HEAD, "at": iso(T0),
+                                "passed": True, "kinds": []}) + "\n")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def gh(self, args):
+        self.calls.append(list(args))
+        url = next((a for a in args if a.startswith("repos/")), "")
+        if "/pulls?" in url:
+            if self.meanwhile:
+                then, self.meanwhile = self.meanwhile, None
+                then()
+            return 0, json.dumps([{"number": 8, "merged_at": iso(T0 + DAY), "updated_at": iso(T0 + DAY),
+                                   "head": {"sha": OLD}, "base": {"ref": "main", "sha": BASE}}]), ""
+        if "/contents/" in url:
+            return 0, json.dumps(areas_doc(mode="warn")), ""
+        return 0, json.dumps({"full_name": SLUG, "default_branch": "main"}), ""
+
+    def count(self, now=None):
+        return mc.unseen(SLUG, gh=self.gh, home=self.home, now=self.now if now is None else now)
+
+    def test_a_second_count_started_beside_a_slow_one_reads_nothing_and_records_nothing(self):
+        second = {}
+
+        def started_again():
+            asked = len(self.calls)
+            # Later than a started count is waited on, as the hook would start it.
+            second["out"] = self.count(self.now + v.TALLY_UNSEEN_RUN_S + 1)
+            second["asked"] = len(self.calls) - asked
+
+        self.meanwhile = started_again
+        out = self.count()
+        self.assertEqual((second["out"]["running"], second["out"]["added"], second["asked"]), (True, [], 0))
+        self.assertEqual((out["ok"], out["running"], out["added"]), (True, False, [8]))
+        self.assertEqual(sorted(v.tally_read(SLUG, home=self.home)), [1, 8])
+        mark = v.tally_unseen_read(SLUG, home=self.home)
+        self.assertEqual((mark["started"], mark["through"], mark["failed"]), (self.now, self.now, None))
+
+    def test_a_count_another_process_holds_is_left_alone_and_one_that_died_holds_nothing(self):
+        holder = subprocess.Popen(
+            [sys.executable, "-B", "-c",
+             "import sys\nsys.path.insert(0, sys.argv[1])\nimport verification as v\n"
+             "lock = v.tally_unseen_lock(sys.argv[2], sys.argv[3])\n"
+             "print('held' if lock else 'refused', flush=True)\nsys.stdin.read()\n", HERE, SLUG, self.home],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        try:
+            self.assertEqual(holder.stdout.readline().strip(), "held")
+            out = self.count()
+            self.assertEqual((out["running"], out["added"], self.calls), (True, [], []))
+            self.assertEqual(v.tally_unseen_read(SLUG, home=self.home)["started"], None)
+            holder.kill()
+            holder.wait()
+            out = self.count()
+            self.assertEqual((out["ok"], out["running"], out["added"]), (True, False, [8]))
+        finally:
+            holder.kill()
+            holder.wait()
+            holder.stdin.close()
+            holder.stdout.close()
+
+    def test_a_count_whose_read_failed_holds_nothing_afterwards(self):
+        def broken(args):
+            return (1, "", "gh: Server Error (HTTP 502)") if any("/pulls?" in a for a in args) else self.gh(args)
+
+        out = mc.unseen(SLUG, gh=broken, home=self.home, now=self.now)
+        self.assertEqual((out["ok"], out["running"]), (False, False))
+        out = self.count(self.now + 1)
+        self.assertEqual((out["ok"], out["running"], out["added"]), (True, False, [8]))
+
+
+class UnseenDetached(unittest.TestCase):
+    """The hook starts a count it does not wait for. A count still running when the start is left is
+    its record's to report; one that ended at once with a failure is said by the start itself."""
+
+    class Proc:
+        def __init__(self, rc):
+            self.rc = rc
+
+        def wait(self, timeout=None):
+            if self.rc is None:
+                raise subprocess.TimeoutExpired("count", timeout)
+            return self.rc
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.home = self.tmp.name
+        self.was = os.environ.get("VERIFICATION_HOME")
+        os.environ["VERIFICATION_HOME"] = self.home
+
+    def tearDown(self):
+        if self.was is None:
+            os.environ.pop("VERIFICATION_HOME", None)
+        else:
+            os.environ["VERIFICATION_HOME"] = self.was
+        self.tmp.cleanup()
+
+    def start(self, rc):
+        started = []
+        real = mc.subprocess.Popen
+
+        def popen(words, **kw):
+            started.append(words)
+            return self.Proc(rc)
+
+        mc.subprocess.Popen = popen
+        try:
+            out = mc._unseen_command(["--detach", "--repo", SLUG])
+        finally:
+            mc.subprocess.Popen = real
+        return out, started
+
+    def test_a_count_that_ended_at_once_is_recorded_as_failed_with_its_exit_so_the_question_can_say_why(self):
+        self.start(3)
+        mark = v.tally_unseen_read(SLUG, self.home)
+        self.assertIsNotNone(mark["failed"])
+        self.assertIn("exit 3", mark["error"] or "")
+
+    def test_a_count_that_wrote_its_own_failure_keeps_that_reason(self):
+        v.tally_unseen_write(SLUG, self.home, started=T0, failed=T0 + 1, error="GitHub said 502")
+        self.start(4)
+        self.assertEqual(v.tally_unseen_read(SLUG, self.home)["error"], "GitHub said 502")
+
+    def test_a_count_still_running_records_no_failure(self):
+        self.start(None)
+        self.assertIsNone(v.tally_unseen_read(SLUG, self.home)["failed"])
+
+    def test_a_count_still_running_when_the_start_is_left_is_a_start_that_worked(self):
+        rc, started = self.start(None)
+        self.assertEqual((rc, len(started)), (0, 1))
+
+    def test_a_count_that_ended_at_once_with_a_failure_fails_the_start(self):
+        rc, started = self.start(3)
+        self.assertNotEqual(rc, 0)
+        self.assertEqual(len(started), 1)
+
+    def test_a_count_that_finished_at_once_is_a_start_that_worked(self):
+        rc, _ = self.start(0)
+        self.assertEqual(rc, 0)
 
 
 class Readers(unittest.TestCase):
@@ -2404,6 +3248,161 @@ class NextSteps(unittest.TestCase):
         self.assertNotIn("Try the merge again", out["text"])
 
 
+AREAS_FILE = {"filename": v.AREAS_PATH, "status": "modified"}
+NEW = "src/billing/new.ts"
+RULES_EXEMPT = [{"glob": "docs/**", "why": "documentation only"},
+                {"glob": ".claude/**", "why": "the verification rules themselves"}]
+
+
+def owning(doc, area, *patterns):
+    """`doc` as a pull request's head holds it once `patterns` are added to that area's owns."""
+    out = json.loads(json.dumps(doc))
+    next(a for a in out["areas"] if a["name"] == area)["owns"] += list(patterns)
+    return out
+
+
+class OwnerInTheSameChange(unittest.TestCase):
+    """claude-config#5263: ownership is read at the base, so a pull request cannot exempt its own
+    files, with one narrow case. A file the pull request itself adds may be owned by a pattern its
+    head's areas.json adds to an area the base already has. Nothing else the head says counts."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.f = Fixture(self.tmp.name)
+        self.f.areas = areas_doc(exempt=RULES_EXEMPT)
+        self.f.files = [{"filename": "src/invoices/list.ts", "status": "modified"}, AREAS_FILE,
+                        {"filename": NEW, "status": "added"}]
+        self.f.view["changedFiles"] = 3
+        self.f.head_areas = owning(self.f.areas, "invoices", "src/billing/**")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def unowned(self, out):
+        self.assertEqual(kinds(out), ["unowned-file"], out["text"])
+        return next(p["message"] for p in out["problems"] if p["kind"] == "unowned-file")
+
+    def test_a_file_the_pull_request_adds_is_owned_by_a_pattern_its_head_adds_to_an_area_the_base_has(self):
+        out = self.f.judge()
+        self.assertEqual(out["problems"], [])
+        self.assertEqual((out["passed"], out["decision"], out["touched_areas"]), (True, "allow", ["invoices"]))
+        self.assertEqual(out["ownership"], {"unowned": [], "ambiguous": [], "added_owners": {NEW: "invoices"},
+                                            "head_not_used": None, "refused": {}})
+
+    def test_the_area_that_takes_the_new_file_is_touched_and_needs_its_own_record(self):
+        self.f.head_areas = owning(self.f.areas, "clients", "src/billing/**")
+        out = self.f.judge()
+        self.assertEqual(out["touched_areas"], ["invoices", "clients"])
+        self.assertEqual([(p["kind"], p["area"]) for p in out["problems"]], [("no-record", "clients")])
+
+    def test_a_new_exemption_at_the_head_owns_nothing(self):
+        self.f.head_areas = json.loads(json.dumps(self.f.areas))
+        self.f.head_areas["exempt"].append({"glob": "src/billing/**", "why": "nothing to check"})
+        said = self.unowned(self.f.judge())
+        self.assertIn(NEW, said)
+        self.assertIn("an exemption this pull request adds", said)
+
+    def test_an_exemption_whose_pattern_the_head_changed_owns_nothing(self):
+        self.f.head_areas = json.loads(json.dumps(self.f.areas))
+        self.f.head_areas["exempt"][0]["glob"] = "src/billing/**"
+        self.assertIn("an exemption this pull request adds", self.unowned(self.f.judge()))
+
+    def test_a_new_area_at_the_head_owns_nothing(self):
+        self.f.head_areas = json.loads(json.dumps(self.f.areas))
+        self.f.head_areas["areas"].append({"name": "billing", "guide": ".claude/verification/guides/billing.md",
+                                           "owns": ["src/billing/**"]})
+        out = self.f.judge()
+        self.assertIn("the area billing, which this pull request adds", self.unowned(out))
+        self.assertEqual(out["touched_areas"], ["invoices"])
+
+    def test_a_file_the_base_already_holds_is_never_owned_by_the_head(self):
+        for status in ("modified", "renamed", "changed", "copied", "removed", "unchanged", None):
+            with self.subTest(status=status):
+                self.f.files[2] = dict({"filename": NEW}, **({"status": status} if status else {}))
+                out = self.f.judge()
+                self.assertIn(NEW, self.unowned(out))
+                self.assertEqual(out["ownership"]["added_owners"], {})
+
+    def test_the_old_path_of_a_rename_is_never_owned_by_the_head(self):
+        self.f.files[2] = {"filename": "src/invoices/moved.ts", "previous_filename": NEW, "status": "renamed"}
+        self.assertIn(NEW, self.unowned(self.f.judge()))
+
+    def test_a_head_that_does_not_read_or_validate_judges_by_the_base_alone(self):
+        for head, why in (("{not json", "areas-not-json"), (json.dumps({"schema": "verification-areas/1"}), "areas-missing-key"),
+                          ("fail", "HTTP 502")):
+            with self.subTest(head=head):
+                self.f.head_areas = head
+                if head == "fail" and os.path.exists(os.path.join(self.f.dir, "areas.head.json")):
+                    os.remove(os.path.join(self.f.dir, "areas.head.json"))
+                said = self.unowned(self.f.judge())
+                self.assertIn(NEW, said)
+                self.assertIn(why, said)
+                self.assertIn("judged alone", said)
+
+    def test_with_no_copy_of_the_head_in_the_bundle_the_base_judges_alone(self):
+        self.f.head_areas = None
+        self.assertIn(NEW, self.unowned(self.f.judge()))
+
+    def test_a_pattern_the_head_adds_changes_nothing_for_a_file_the_base_holds(self):
+        self.f.files.append({"filename": "src/billing/old.ts", "status": "modified"})
+        self.f.view["changedFiles"] = 4
+        out = self.f.judge()
+        said = self.unowned(out)
+        self.assertIn("src/billing/old.ts", said)
+        self.assertNotIn(NEW, said)
+        self.assertEqual(out["ownership"]["unowned"], ["src/billing/old.ts"])
+
+    def test_a_pattern_the_head_adds_never_takes_or_splits_a_file_the_base_gives_an_area(self):
+        self.f.head_areas = owning(self.f.areas, "invoices", "src/**")
+        self.f.files = [{"filename": "src/invoices/list.ts", "status": "modified"}, AREAS_FILE,
+                        {"filename": "src/clients/list.ts", "status": "modified"},
+                        {"filename": "src/clients/new.ts", "status": "added"}]
+        self.f.view["changedFiles"] = 4
+        out = self.f.judge()
+        self.assertEqual([(p["kind"], p["area"]) for p in out["problems"]], [("no-record", "clients")])
+        self.assertEqual(out["ownership"], {"unowned": [], "ambiguous": [], "added_owners": {}, "head_not_used": None,
+                                            "refused": {}})
+
+    def test_two_areas_claiming_the_new_file_at_the_head_is_ambiguous(self):
+        self.f.head_areas = owning(self.f.head_areas, "clients", "src/billing/*.ts")
+        out = self.f.judge()
+        self.assertEqual(kinds(out), ["ambiguous-file"])
+        said = out["problems"][0]["message"]
+        self.assertIn(NEW, said)
+        self.assertIn("this pull request's own", said)
+        self.assertEqual(out["ownership"], {"unowned": [], "ambiguous": [NEW], "added_owners": {}, "head_not_used": None,
+                                            "refused": {}})
+
+    def test_a_new_file_the_head_gives_an_area_and_also_exempts_is_ambiguous(self):
+        self.f.head_areas["exempt"].append({"glob": "src/billing/**", "why": "nothing to check"})
+        self.assertEqual(kinds(self.f.judge()), ["ambiguous-file"])
+
+    def test_an_older_record_does_not_outlive_a_file_added_to_its_area_since(self):
+        self.f.comments = [comment(record(sha=OLD, rid=RID_OLD))]
+        self.f.receipt(RID_OLD, OLD)
+        self.f.compares = {OLD: {"status": "ahead", "files": [{"filename": NEW}]}}
+        out = self.f.judge()
+        self.assertEqual(kinds(out), ["stale-record"])
+        self.assertIn(NEW, out["text"])
+
+    def test_a_new_file_whose_name_reads_as_a_wildcard_is_not_taken(self):
+        self.f.files[2] = {"filename": "src/billing/a*b.ts", "status": "added"}
+        self.assertIn("src/billing/a*b.ts", self.unowned(self.f.judge()))
+
+    def test_a_new_file_with_no_owner_is_told_it_may_take_one_in_this_pull_request(self):
+        self.f.head_areas = self.f.areas
+        said = self.unowned(self.f.judge())
+        self.assertIn("in this pull request", said)
+        self.assertIn("merge_check.py need --repo acme/widget --pr 7", said)
+        self.assertNotIn("pull request of its own", said)
+
+    def test_a_file_the_base_holds_with_no_owner_is_still_sent_to_a_pull_request_of_its_own(self):
+        self.f.files[2] = {"filename": NEW, "status": "modified"}
+        said = self.unowned(self.f.judge())
+        self.assertIn("in a pull request of its own", said)
+        self.assertNotIn("merge_check.py need", said)
+
+
 class Cli(unittest.TestCase):
     def test_the_verdict_command_prints_json(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -2478,6 +3477,10 @@ class Need(unittest.TestCase):
         self.guides = {"invoices": GUIDE, "clients": GUIDE.replace("Invoices", "Clients")}
         self.unanswered = {}
         self.compares = {}  # GitHub's compare of a commit with the head, by that commit
+        self.head_areas = None  # the pull request's own areas.json at its head; None for a 404
+        # Every file the base commit holds, as GitHub's recursive tree lists them (#5263).
+        self.tree = ["src/invoices/list.ts", "src/clients/page.ts", "docs/readme.md", v.AREAS_PATH]
+        self.truncated = False
         self.calls = []
 
     def tearDown(self):
@@ -2503,6 +3506,15 @@ class Need(unittest.TestCase):
             if self.areas is None:
                 return 1, "", "gh: Not Found (HTTP 404)"
             return 0, json.dumps(self.areas), ""
+        if url == "repos/%s/contents/%s?ref=%s" % (SLUG, v.AREAS_PATH, HEAD):
+            if self.head_areas is None:
+                return 1, "", "gh: Not Found (HTTP 404)"
+            return 0, self.head_areas if isinstance(self.head_areas, str) else json.dumps(self.head_areas), ""
+        if url == "repos/%s/git/trees/%s?recursive=1" % (SLUG, BASE):
+            folders = sorted({p.rsplit("/", i)[0] for p in self.tree for i in range(1, p.count("/") + 1)})
+            return 0, json.dumps({"sha": BASE, "truncated": self.truncated,
+                                  "tree": [{"path": d, "type": "tree"} for d in folders] +
+                                          [{"path": p, "type": "blob"} for p in self.tree]}), ""
         if url == "repos/%s/pulls/7/files?per_page=100" % SLUG:
             return 0, json.dumps(self.files[:1]) + json.dumps(self.files[1:]), ""
         if url == "repos/%s/issues/7/comments?per_page=100" % SLUG:
@@ -2627,6 +3639,252 @@ class Need(unittest.TestCase):
         self.assertEqual((out["decision"], out["run_areas"]), ("run", ["invoices"]))
         self.assertIn("refuses", out["say"])
 
+    # The tests from here to the model check area: a file the pull request adds takes its owner
+    # in the same change, and need() names the area and the pattern (claude-config#5263).
+
+    def lib(self, *new, status="added"):
+        """A project whose src/lib is shared out: invoices owns two of its files and clients one.
+        The pull request changes `new` and nothing else."""
+        self.areas = areas_doc(mode="warn", exempt=RULES_EXEMPT + [{"glob": "src/gen/*.snap", "why": "generated"}])
+        self.areas["areas"][0]["owns"] += ["src/lib/money/**"]
+        self.areas["areas"][1]["owns"] += ["src/lib/people.ts"]
+        self.tree = ["src/invoices/list.ts", "src/invoices/total.ts", "src/clients/page.ts", "src/lib/money/round.ts",
+                     "src/lib/money/sum.ts", "src/lib/people.ts", "src/lib/readme.txt", "src/misc/readme.txt",
+                     "src/gen/a.snap", "docs/notes.md", "tools/old/run.sh", v.AREAS_PATH]
+        self.files = [{"filename": p, "status": status} for p in new]
+
+    def hints(self):
+        out = self.need()
+        self.assertEqual(sorted(p for h in out["owner_hints"] for p in h["files"]), sorted(out["unowned"]))
+        return out, out["owner_hints"]
+
+    def test_the_head_areas_file_is_read_only_for_a_pull_request_that_changes_it(self):
+        self.need()
+        self.assertFalse([c for c in self.calls if any(a.endswith("?ref=" + HEAD) for a in c)], self.calls)
+        self.lib(NEW)
+        self.files.append(AREAS_FILE)
+        self.head_areas = owning(self.areas, "clients", "src/billing/**")
+        self.calls = []
+        self.need()
+        reads = [a for c in self.calls for a in c if a.endswith("?ref=" + HEAD)]
+        self.assertEqual(reads, ["repos/%s/contents/%s?ref=%s" % (SLUG, v.AREAS_PATH, HEAD)])
+
+    def test_a_new_file_owned_at_the_head_by_an_area_the_base_has_runs_that_area(self):
+        self.lib(NEW)
+        self.files.append(AREAS_FILE)
+        self.head_areas = owning(self.areas, "clients", "src/billing/**")
+        out = self.need()
+        self.assertEqual((out["decision"], out["unowned"], out["run_areas"], out["owner_hints"]), ("run", [], ["clients"], []))
+        self.assertEqual(out["added_owners"], {NEW: "clients"})
+
+    def test_a_head_areas_file_that_cannot_be_read_leaves_the_base_to_judge_and_still_answers(self):
+        self.lib(NEW)
+        self.files.append(AREAS_FILE)
+        owned = owning(self.areas, "invoices", "src/billing/**")  # the owner need() would name is there already
+        for head, unanswered, why in (("{not json", {}, "areas-not-json"), (None, {}, "HTTP 404"),
+                                      (owned, {"?ref=" + HEAD: "gh: Server Error (HTTP 502)"}, "HTTP 502")):
+            with self.subTest(head=head, unanswered=unanswered):
+                self.head_areas, self.unanswered = head, unanswered
+                out = self.need()
+                self.assertEqual((out["decision"], out["unowned"], out["added_owners"]), ("unverified", [NEW], {}))
+                # A session told only to add the pattern would add what the head already holds, for ever.
+                self.assertIn(why, out["head_areas_not_used"])
+                hint = out["owner_hints"][0]
+                self.assertEqual((hint["area"], hint["pattern"]), ("invoices", "src/billing/**"))
+                self.assertIn(why, hint["not_counted"])
+                self.assertIn("was not used (", out["say"])
+                self.assertIn(why, out["say"])
+                self.assertIn("Ask again once that copy reads and validates", out["say"])
+                self.assertNotIn('an owner for %s: add "' % NEW, out["say"])
+                self.assertIn('then still has no owner: add "src/billing/**" to the owns of area invoices', out["say"])
+
+    def test_a_head_that_was_read_and_used_says_nothing_of_it(self):
+        self.lib(NEW)
+        self.files.append(AREAS_FILE)
+        self.head_areas = self.areas
+        out = self.need()
+        self.assertEqual((out["head_areas_not_used"], out["refused_owners"], out["owner_hints"][0]["not_counted"]),
+                         (None, {}, None))
+        self.assertIn('an owner for %s: add "src/billing/**" to the owns of area invoices' % NEW, out["say"])
+
+    def test_an_owner_the_head_gives_through_an_exemption_or_a_new_area_is_said_and_to_be_taken_out(self):
+        self.lib(NEW)
+        self.files.append(AREAS_FILE)
+        exempted = json.loads(json.dumps(self.areas))
+        exempted["exempt"].append({"glob": "src/billing/**", "why": "nothing to check"})
+        new_area = json.loads(json.dumps(self.areas))
+        new_area["areas"].append({"name": "billing", "guide": ".claude/verification/guides/billing.md",
+                                  "owns": ["src/billing/**"]})
+        for head, why in ((exempted, "an exemption this pull request adds"),
+                          (new_area, "the area billing, which this pull request adds")):
+            with self.subTest(why=why):
+                self.head_areas = head
+                out = self.need()
+                self.assertEqual(out["unowned"], [NEW])
+                self.assertIn(why, out["refused_owners"][NEW])
+                self.assertIn(why, out["owner_hints"][0]["not_counted"])
+                self.assertIn(why, out["say"])
+                self.assertIn("owns nothing until it merges", out["say"])
+                self.assertIn('Take it out of there, then: add "src/billing/**" to the owns of area invoices', out["say"])
+                self.assertIsNone(out["head_areas_not_used"])
+
+    def test_a_new_file_whose_name_reads_as_a_wildcard_is_never_told_to_add_a_pattern(self):
+        wild = "src/billing/a*b.ts"
+        self.lib(wild, "src/billing/plain.ts")
+        self.files.append(AREAS_FILE)
+        self.head_areas = self.areas
+        out, hints = self.hints()
+        self.assertEqual([(h["files"], h["area"], h["pattern"], h["same_pull_request"]) for h in hints],
+                         [([wild], None, None, False), (["src/billing/plain.ts"], "invoices", "src/billing/**", True)])
+        self.assertIn("wildcard", hints[0]["reason"])
+        # With the folder's pattern at the head the plain file is owned, and the other is still said.
+        self.head_areas = owning(self.areas, "invoices", "src/billing/**")
+        out, hints = self.hints()
+        self.assertEqual((out["unowned"], out["added_owners"]), ([wild], {"src/billing/plain.ts": "invoices"}))
+        self.assertIn("wildcard", out["refused_owners"][wild])
+        self.assertIn("wildcard", hints[0]["not_counted"])
+        self.assertIn("in a pull request of its own", out["say"])
+        self.assertNotIn('add "', out["say"])
+
+    def test_the_files_at_the_base_are_listed_only_when_a_file_has_no_owner(self):
+        self.need()
+        self.assertFalse([c for c in self.calls if any("git/trees" in a for a in c)], self.calls)
+        self.lib("src/lib/newthing/a.ts")
+        self.calls = []
+        self.need()
+        trees = [a for c in self.calls for a in c if "git/trees" in a]
+        self.assertEqual(trees, ["repos/%s/git/trees/%s?recursive=1" % (SLUG, BASE)])
+
+    def test_a_new_folder_is_given_to_the_area_owning_the_most_files_beside_it(self):
+        self.lib("src/lib/newthing/a.ts", "src/lib/newthing/deep/b.ts")
+        out, hints = self.hints()
+        self.assertEqual(hints, [{"files": ["src/lib/newthing/a.ts", "src/lib/newthing/deep/b.ts"], "area": "invoices",
+                                  "pattern": "src/lib/newthing/**", "same_pull_request": True, "majority": True, "not_counted": None,
+                                  "reason": "invoices owns 2 of the 3 files an area owns under src/lib"}])
+        self.assertIn('add "src/lib/newthing/**" to the owns of area invoices', out["say"])
+        self.assertIn("in this pull request", out["say"])
+        self.assertNotIn("pull request of its own", out["say"])
+
+    def test_the_owner_named_is_one_the_merge_check_then_accepts(self):
+        self.lib("src/lib/newthing/a.ts", "src/lib/newthing/deep/b.ts")
+        hint = self.hints()[1][0]
+        self.head_areas = owning(self.areas, hint["area"], hint["pattern"])
+        self.files.append(AREAS_FILE)
+        out = self.need()
+        self.assertEqual((out["unowned"], out["owner_hints"], out["run_areas"]), ([], [], ["invoices"]))
+        self.assertEqual(sorted(out["added_owners"]), ["src/lib/newthing/a.ts", "src/lib/newthing/deep/b.ts"])
+
+    def test_the_leading_area_of_a_shared_folder_is_named_as_under_half_and_to_be_checked(self):
+        # Measured on one real project: a new folder left unowned sat in a folder several areas
+        # share, where the leading area owned 40% and 42% of the files. Most is not a majority.
+        self.lib("src/lib/newthing/a.ts")
+        self.areas["areas"].append({"name": "reports", "guide": ".claude/verification/guides/reports.md",
+                                    "owns": ["src/lib/chart.ts"]})
+        self.tree.append("src/lib/chart.ts")
+        out, hints = self.hints()
+        self.assertEqual((hints[0]["area"], hints[0]["pattern"], hints[0]["majority"]),
+                         ("invoices", "src/lib/newthing/**", False))
+        self.assertEqual(hints[0]["reason"], "invoices owns 2 of the 4 files an area owns under src/lib")
+        self.assertIn("no more than half", out["say"])
+        self.assertIn("check that against what the files do", out["say"])
+        self.assertNotIn('add "src/lib/newthing/**" to the owns of area invoices', out["say"])
+
+    def test_a_hint_that_names_no_area_has_no_majority_to_report(self):
+        self.lib("scripts/b.sh")
+        self.assertIsNone(self.hints()[1][0]["majority"])
+
+    def test_a_tie_between_areas_names_no_area_and_looks_no_higher(self):
+        self.lib("src/lib/newthing/a.ts")
+        self.tree.remove("src/lib/money/sum.ts")  # one file each under src/lib; invoices leads under src
+        out, hints = self.hints()
+        self.assertEqual((hints[0]["area"], hints[0]["pattern"]), (None, "src/lib/newthing/**"))
+        self.assertEqual(hints[0]["reason"], "clients and invoices each own 1 of the files an area owns under src/lib, a tie")
+        self.assertIn("no area could be placed", out["say"])
+        self.assertNotIn("owns of area", out["say"])
+
+    def test_a_folder_with_nothing_owned_beside_it_looks_to_the_folder_above(self):
+        self.lib("src/misc/gen/a.ts")
+        hint = self.hints()[1][0]
+        self.assertEqual((hint["area"], hint["pattern"]), ("invoices", "src/misc/gen/**"))
+        self.assertEqual(hint["reason"], "invoices owns 4 of the 6 files an area owns under src")
+
+    def test_exempt_files_beside_it_place_no_area(self):
+        self.lib("src/gen/new.ts")
+        hint = self.hints()[1][0]
+        self.assertEqual((hint["area"], hint["pattern"]), ("invoices", "src/gen/new.ts"))
+        self.assertIn("under src", hint["reason"])
+
+    def test_nothing_owned_in_any_folder_above_names_no_area(self):
+        self.lib("tools/old/new/a.sh", "scripts/b.sh", "c.sh")
+        out, hints = self.hints()
+        self.assertEqual([(h["files"], h["area"], h["pattern"]) for h in hints],
+                         [(["tools/old/new/a.sh"], None, "tools/old/new/**"), (["scripts/b.sh"], None, "scripts/**"),
+                          (["c.sh"], None, "c.sh")])
+        self.assertEqual(hints[0]["reason"], "no area owns a file under tools/old or under a folder above it")
+        for h in hints[1:]:
+            self.assertEqual(h["reason"], "it sits at the top of the repository, where no folder says which area it"
+                                          " belongs with")
+        self.assertNotIn("owns of area", out["say"])
+
+    def test_a_new_file_in_a_folder_the_base_holds_is_named_by_its_own_path(self):
+        self.lib("src/lib/extra.ts")
+        hint = self.hints()[1][0]
+        self.assertEqual((hint["area"], hint["pattern"], hint["same_pull_request"]), ("invoices", "src/lib/extra.ts", True))
+
+    def test_a_new_folder_holding_a_file_the_base_already_buckets_is_named_file_by_file(self):
+        # A pattern for the whole folder would give the exempt file a second bucket once merged.
+        self.lib("src/lib/newthing/a.ts", "src/lib/newthing/README.md")
+        self.areas["exempt"].append({"glob": "**/*.md", "why": "notes"})
+        out, hints = self.hints()
+        self.assertEqual(out["unowned"], ["src/lib/newthing/a.ts"])
+        self.assertEqual([(h["files"], h["area"], h["pattern"]) for h in hints],
+                         [(["src/lib/newthing/a.ts"], "invoices", "src/lib/newthing/a.ts")])
+
+    def test_a_file_the_base_holds_is_sent_to_a_pull_request_of_its_own_with_the_nearest_fit(self):
+        self.lib("src/lib/readme.txt", status="modified")
+        out, hints = self.hints()
+        self.assertEqual(hints, [{"files": ["src/lib/readme.txt"], "area": "invoices", "pattern": "src/lib/readme.txt",
+                                  "same_pull_request": False, "majority": True, "not_counted": None,
+                                  "reason": "invoices owns 2 of the 3 files an area owns under src/lib"}])
+        self.assertIn("in a pull request of its own", out["say"])
+        self.assertNotIn("in this pull request", out["say"])
+
+    def test_new_and_held_files_in_one_folder_are_told_apart(self):
+        self.lib("src/lib/extra.ts")
+        self.files.append({"filename": "src/lib/readme.txt", "status": "modified"})
+        hints = self.hints()[1]
+        self.assertEqual([(h["files"], h["same_pull_request"]) for h in hints],
+                         [(["src/lib/extra.ts"], True), (["src/lib/readme.txt"], False)])
+
+    def test_a_path_no_pattern_can_name_gets_no_pattern(self):
+        self.lib("src/lib/a[1].ts", "src/lib/what?.ts")
+        brackets, wild = self.hints()[1]
+        self.assertEqual((brackets["area"], brackets["pattern"], brackets["same_pull_request"]), (None, None, True))
+        self.assertIn("cannot be written as a pattern", brackets["reason"])
+        # A name a pattern reads as a wildcard is one the merge check never takes from the head.
+        self.assertEqual((wild["area"], wild["pattern"], wild["same_pull_request"]), (None, None, False))
+        self.assertIn("wildcard", wild["reason"])
+
+    def test_files_at_the_base_that_cannot_be_listed_name_no_area_and_say_why(self):
+        self.lib("src/lib/newthing/a.ts")
+        cases = (({"git/trees": "gh: Server Error (HTTP 502)"}, False, "HTTP 502"), ({}, True, "cut its list"))
+        for unanswered, truncated, why in cases:
+            with self.subTest(why=why):
+                self.unanswered, self.truncated = unanswered, truncated
+                out, hints = self.hints()
+                self.assertEqual((hints[0]["area"], hints[0]["pattern"], hints[0]["same_pull_request"]), (None, None, True))
+                self.assertIn(why, hints[0]["reason"])
+                self.assertEqual(out["decision"], "unverified")
+                self.assertIn("an owner for src/lib/newthing/a.ts", out["say"])
+                self.assertIn(why, out["say"])
+
+    def test_a_file_two_buckets_claim_gets_no_hint(self):
+        self.lib("src/lib/people.ts", status="modified")
+        self.areas["areas"][0]["owns"] += ["src/lib/*.ts"]
+        out = self.need()
+        self.assertEqual((out["ambiguous"], out["unowned"], out["owner_hints"]), (["src/lib/people.ts"], [], []))
+        self.assertIn("one owner for src/lib/people.ts", out["say"])
+
     def test_a_model_check_area_is_named_and_never_run(self):
         self.guides["invoices"] = MODEL_GUIDE
         out = self.need()
@@ -2692,6 +3950,18 @@ class Need(unittest.TestCase):
             merge_row = next(l for l in f if l.startswith("1. **merge**"))
         self.assertTrue("merge_check.py need" in merge_row, "section 3's merge command does not ask need first")
 
+    def test_the_skill_names_the_keys_a_session_adds_an_owner_from(self):
+        self.lib("src/lib/newthing/a.ts")
+        out = self.need()
+        with open(os.path.join(os.path.dirname(HERE), "SKILL.md")) as f:
+            text = f.read()
+        for key in ("owner_hints", "added_owners", "head_areas_not_used", "refused_owners"):
+            self.assertIn(key, out)
+            self.assertTrue("`%s`" % key in text, "SKILL.md does not name %s" % key)
+        for key in ("files", "area", "pattern", "reason", "same_pull_request", "majority", "not_counted"):
+            self.assertIn(key, out["owner_hints"][0])
+            self.assertTrue("`%s`" % key in text, "SKILL.md does not name a hint's %s" % key)
+
     def test_cli_prints_the_answer_through_gh(self):
         self.post(record())
         with tempfile.TemporaryDirectory() as tmp:
@@ -2708,16 +3978,202 @@ class Need(unittest.TestCase):
                         "    if k in args:\n        sys.stdout.write(out)\n        sys.exit(0)\n"
                         "sys.stderr.write('gh: Not Found (HTTP 404)')\nsys.exit(1)\n" % (sys.executable, answers))
             os.chmod(fake, 0o755)
+            state = os.path.join(tmp, "allowance")
+            os.mkdir(state)
             env = dict(os.environ, PATH=os.path.dirname(fake) + os.pathsep + os.environ.get("PATH", ""),
-                       VERIFICATION_HOME=self.f.home)
+                       VERIFICATION_HOME=self.f.home, GH_ALLOWANCE_RETRIES="0", GH_ALLOWANCE_STATE_DIR=state)
             cli = [sys.executable, os.path.join(HERE, "merge_check.py"), "need", "--repo"]
             r = subprocess.run(cli + [SLUG, "--pr", "7"], capture_output=True, text=True, env=env)
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertEqual(json.loads(r.stdout)["decision"], "merge")
+            # The run's allowance files are kept in this test's own folder, never the Mac's TMPDIR.
+            self.assertTrue(glob.glob(os.path.join(state, "gh-allowance-stop.*")), os.listdir(state))
             r = subprocess.run(cli + ["../x", "--pr", "7"], capture_output=True, text=True, env=env)
             self.assertEqual(r.returncode, 4, r.stderr)
             r = subprocess.run(cli + [SLUG, "--pr", "²"], capture_output=True, text=True, env=env)
             self.assertEqual(r.returncode, 2, r.stderr)
+
+
+class NeedModes(OlderRecord, unittest.TestCase):
+    """need() asks GitHub for the file modes with the GraphQL document written on the command line
+    (claude-config#5308), where the guard on gh reads it and sees it merges nothing. A document read
+    from a file names no pull request, so the guard held that read as a possible merge."""
+
+    MODES_CALL = re.compile(r"c(\d+):object\(oid:\$c\1\)\{\.\.\. on Commit\{oid ((?:f\d+:file\(path:\$p\d+\)"
+                            r"\{path mode type\} ?)*)\}\}")
+
+    def setUp(self):
+        super().setUp()
+        self.f.rendered(record(sha=OLD, rid=RID_OLD))
+        self.calls = []
+        self.fail_batch = None  # which modes call (counted from 1) GitHub fails, or answers with batch_text
+        self.batch_text = None
+
+    def asked(self, args):
+        """The (commit, path) pairs a modes call asks for, read from its query and variables as
+        GitHub reads them: each commit's object holds the files asked at it."""
+        fields = dict(args[i + 1].split("=", 1) for i, a in enumerate(args) if a == "-f")
+        out = set()
+        for c, body in self.MODES_CALL.findall(fields["query"]):
+            for p in re.findall(r"file\(path:\$p(\d+)\)", body):
+                out.add((fields["c" + c], fields["p" + p]))
+        return out
+
+    def modes_calls(self):
+        return [c for c in self.calls if c[:2] == ["api", "graphql"]]
+
+    def gh(self, args):
+        self.calls.append(list(args))
+        f = self.f
+        if args[:2] == ["pr", "view"]:
+            return 0, json.dumps(f.view), ""
+        if args[:2] == ["api", "graphql"]:
+            n = len(self.modes_calls())
+            if n == self.fail_batch and self.batch_text is None:
+                return 1, "", "gh: Server Error (HTTP 502)"
+            if n == self.fail_batch:
+                return 0, self.batch_text, ""
+            return 0, json.dumps(modes_answer({k: f.modes[k] for k in self.asked(args) if k in f.modes})), ""
+        url = next((a for a in args if a.startswith("repos/")), "")
+        if url == "repos/%s/contents/%s?ref=%s" % (SLUG, v.AREAS_PATH, BASE):
+            return 0, json.dumps(f.areas), ""
+        if url == "repos/%s/pulls/7/files?per_page=100" % SLUG:
+            return 0, json.dumps(f.files), ""
+        if url == "repos/%s/issues/7/comments?per_page=100" % SLUG:
+            return 0, json.dumps([{"body": b} for b in f.comments]), ""
+        for a in f.areas["areas"]:
+            if url == "repos/%s/contents/%s?ref=%s" % (SLUG, a["guide"], BASE):
+                return 0, f.guides[a["name"]], ""
+        for sha, answer in f.compares.items():
+            if url == "repos/%s/compare/%s...%s" % (SLUG, sha, HEAD):
+                return 0, json.dumps(answer), ""
+        for (a, b), answer in f.diffs.items():
+            if url == "repos/%s/compare/%s...%s" % (SLUG, a, b):
+                return 0, json.dumps(answer), ""
+        return 1, "", "gh: unexpected call %r" % (args,)
+
+    def need(self, limit=None):
+        if limit is None:
+            return mc.need(SLUG, 7, gh=self.gh, home=self.f.home)
+        saved, mc.MODES_ARGS_MAX = mc.MODES_ARGS_MAX, limit
+        try:
+            return mc.need(SLUG, 7, gh=self.gh, home=self.f.home)
+        finally:
+            mc.MODES_ARGS_MAX = saved
+
+    def two_areas(self):
+        other = "src/clients/list.ts"
+        self.merged(rows(), edit(rows(), *OWN), edit(rows(), *MAINS), edit(rows(), *OWN, *MAINS),
+                    more=[(other, rows(), edit(rows(), *OWN), edit(rows(), *MAINS), edit(rows(), *OWN, *MAINS))])
+        self.f.comments = [comment(record(sha=OLD, rid=RID_OLD), record(area="clients", sha=OLD, rid=RID_OLD))]
+        self.f.receipt(RID_OLD, OLD, areas=["invoices", "clients"],
+                       drives=({"area": "invoices", "exit": 0}, {"area": "clients", "exit": 0}))
+        self.f.rendered(record(sha=OLD, rid=RID_OLD), record(area="clients", sha=OLD, rid=RID_OLD))
+        return {(c, p) for c in (MB_THEN, OLD, MB_NOW, HEAD) for p in (PATH, other)}
+
+    @staticmethod
+    def size(args):
+        return sum(len(a.encode("utf-8")) + 1 for a in args)
+
+    def one_file_a_read(self, wanted):
+        """A limit that holds the words asking for any one file's four commits and not for two files."""
+        limit = max(self.size(mc._modes_args(mc._modes_request(SLUG, {w for w in wanted if w[1] == p})))
+                    for p in {p for _, p in wanted})
+        self.assertGreater(self.size(mc._modes_args(mc._modes_request(SLUG, wanted))), limit)
+        return limit
+
+    def test_the_modes_query_is_sent_on_the_command_line_and_answered_as_before(self):
+        self.clean_merge()
+        out = self.need()
+        calls = self.modes_calls()
+        self.assertEqual(len(calls), 1, self.calls)
+        args = calls[0]
+        self.assertNotIn("--input", args)
+        self.assertFalse([a for a in args if a.startswith("@") or "=@" in a], args)
+        self.assertTrue(all(args[i] == "-f" for i in range(2, len(args), 2)), args)
+        query = [a for a in args if a.startswith("query=")]
+        self.assertEqual(len(query), 1, args)
+        self.assertTrue(query[0].startswith("query=query("), query)
+        self.assertIn("owner=acme", args)
+        self.assertIn("name=widget", args)
+        self.assertEqual(self.asked(args), {(c, PATH) for c in (MB_THEN, OLD, MB_NOW, HEAD)})
+        self.assertEqual((out["decision"], out["run_areas"], out["faults"]), ("merge", [], {}))
+
+    def test_a_mode_the_answer_reports_changed_makes_the_record_stale_as_before(self):
+        self.clean_merge()
+        self.modes(PLAIN, PLAIN, PLAIN, EXEC)
+        out = self.need()
+        self.assertEqual(out["run_areas"], ["invoices"])
+        self.assertIn("stale-record", out["faults"]["invoices"])
+
+    def test_a_query_too_long_for_one_call_is_sent_in_several_that_ask_for_every_mode_once(self):
+        wanted = self.two_areas()
+        limit = self.one_file_a_read(wanted)
+        out = self.need(limit=limit)
+        calls = self.modes_calls()
+        self.assertEqual(len(calls), 2)
+        for args in calls:
+            self.assertLessEqual(self.size(args), limit)
+        asked = [self.asked(args) for args in calls]
+        self.assertEqual(set().union(*asked), wanted)
+        self.assertEqual(sum(len(a) for a in asked), len(wanted))
+        self.assertEqual((out["decision"], out["run_areas"]), ("merge", []))
+
+    def test_a_mode_changed_in_the_second_of_two_reads_makes_the_record_stale(self):
+        # Files are asked in the order of their paths, so the later path is in the second read.
+        wanted = self.two_areas()
+        later = max(p for _, p in wanted)
+        self.modes(PLAIN, PLAIN, PLAIN, EXEC, path=later)
+        out = self.need(limit=self.one_file_a_read(wanted))
+        self.assertEqual(len(self.modes_calls()), 2)
+        self.assertIn(later, {p for _, p in self.asked(self.modes_calls()[1])})
+        self.assertEqual(out["run_areas"], ["invoices"] if later == PATH else ["clients"])
+
+    def test_one_modes_call_that_fails_is_a_failed_read(self):
+        wanted = self.two_areas()
+        self.fail_batch = 2
+        with self.assertRaises(v.VerificationError) as e:
+            self.need(limit=self.one_file_a_read(wanted))
+        self.assertEqual(len(self.modes_calls()), 2)
+        self.assertIn("HTTP 502", str(e.exception.problems))
+
+    def test_one_modes_call_answering_an_error_is_refused_as_one_answer_would_be(self):
+        wanted = self.two_areas()
+        self.fail_batch = 2
+        self.batch_text = json.dumps({"data": None, "errors": [{"message": "Something went wrong"}]})
+        with self.assertRaises(v.VerificationError) as e:
+            self.need(limit=self.one_file_a_read(wanted))
+        self.assertIn("reported an error", str(e.exception.problems))
+
+    def test_the_largest_realistic_ask_is_cut_into_calls_under_the_limit(self):
+        # An area's record is judged against GitHub's compares, which list at most COMPARE_FILES_CAP
+        # files, so an area asks at most that many files at its four commits. Here ten areas at ten
+        # different record commits, every path long, all asked in one pass.
+        wanted = set()
+        for area in range(10):
+            commits = ["%040x" % (area * 4 + k + 1) for k in range(3)] + [HEAD]
+            for n in range(mc.COMPARE_FILES_CAP):
+                path = "src/area%d/%s/file%03d.ts" % (area, "deeply/nested/folder/" * 6, n)
+                wanted |= {(c, path) for c in commits}
+        calls = mc._modes_calls(SLUG, sorted(wanted))
+        self.assertGreater(len(calls), 1)
+        got = set()
+        for args in calls:
+            self.assertLessEqual(self.size(args), mc.MODES_ARGS_MAX)
+            got |= self.asked(args)
+        self.assertEqual(got, wanted)
+        self.assertEqual(mc._modes_calls(SLUG, [(HEAD, PATH)]),
+                         [mc._modes_args(mc._modes_request(SLUG, [(HEAD, PATH)]))])
+
+    def test_a_path_holding_a_byte_that_is_not_utf8_is_measured_not_raised_on(self):
+        # A file name git holds as bytes that are not UTF-8 reaches Python as a lone surrogate.
+        odd = "src/caf\udce9.ts"
+        wanted = [(HEAD, PATH), (HEAD, odd)]
+        calls = mc._modes_calls(SLUG, wanted)
+        got = set()
+        for args in calls:
+            got |= self.asked(args)
+        self.assertEqual(got, set(wanted))
 
 
 if __name__ == "__main__":

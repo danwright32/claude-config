@@ -56,7 +56,8 @@ suite_isolation_seams(){
     'MT_SIGNIN_LEDGER_DIR gh-signin' \
     'MWR_PHASE_DIR merge-phases' \
     'SYNC_LOG_FILE sync-log' \
-    'CLAUDE_SLEEP_RECORD sleep-record/current.json'
+    'CLAUDE_SLEEP_RECORD sleep-record/current.json' \
+    'PAYLOAD_WRITE_REFUSAL_LOG payload-write-refusals'
 }
 
 # Takes out of the environment the settings that belong to one run of run-all-tests.sh alone. The
@@ -119,6 +120,7 @@ suite_isolate(){
       MWR_PHASE_DIR) export MWR_PHASE_DIR="$at" ;;
       SYNC_LOG_FILE) export SYNC_LOG_FILE="$at" ;;
       CLAUDE_SLEEP_RECORD) export CLAUDE_SLEEP_RECORD="$at" ;;
+      PAYLOAD_WRITE_REFUSAL_LOG) export PAYLOAD_WRITE_REFUSAL_LOG="$at" ;;
       *) echo "suite-isolation: the seam $var is listed but suite_isolate has no line setting it." >&2; return 2 ;;
     esac
   done <<< "$seams"

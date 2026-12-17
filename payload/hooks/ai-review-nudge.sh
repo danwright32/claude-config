@@ -243,11 +243,12 @@ read_meta() {   # $1 = file -> sets m_repo m_repository m_branch m_sha m_started
 
 # The most characters ar_capped_body can print for this review, worked out in bash from the file,
 # so the budget can decide BEFORE anything is started for the review (claude-config#1090). Each
-# body line prints at most NUDGE_CHARS characters and "...", and a line under that at its own length
-# plus whatever redaction adds: every rule in lib/review-redact.sed replaces a match of at least 9
-# characters with the 10 of [REDACTED], so a line grows by at most one ninth. Past NUDGE_LINES, the
-# line saying how many more and where they are. An upper bound, so a review let through by it never
-# pushes the output past the budget.
+# body line prints at most NUDGE_CHARS characters and "...", and a line under that at most ten
+# times its own length: a rule in lib/review-redact.sed puts the 10 characters of [REDACTED] where
+# a value stood and adds nothing else, and the shortest value one takes is a single character (a
+# password in an address, after curl -u, or in a JSON string), so no character of a line can come
+# back as more than ten. Past NUDGE_LINES, the line saying how many more and where they are. An
+# upper bound, so a review let through by it never pushes the output past the budget.
 body_bound() {   # $1 = finished review file -> sets bound
   local line in_body=0 n=0 len
   bound=0
@@ -255,7 +256,7 @@ body_bound() {   # $1 = finished review file -> sets bound
     if [ "$in_body" -eq 0 ]; then [ -n "$line" ] || in_body=1; continue; fi
     n=$((n + 1))
     if [ "$n" -gt "$NUDGE_LINES" ]; then bound=$((bound + 120 + ${#1})); break; fi
-    len=$(( ${#line} + ${#line} / 9 + 1 ))
+    len=$(( ${#line} * 10 ))
     [ "$len" -gt "$NUDGE_CHARS" ] && len="$NUDGE_CHARS"
     bound=$((bound + len + 4))
   done < "$1"

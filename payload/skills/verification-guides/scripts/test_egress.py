@@ -2140,6 +2140,8 @@ class FakeTable:
         return pid in self.procs and pid in self.free
 
 
+# The Mac of these tests was measured: no line lost in bursts under load, and NSURLSession leaves a line.
+MEASURED_READING = {"macos": "27.2", "gap": None, "nsurlsession": "line", "readings": ["a-mac 2026-12-16"]}
 ME = 100  # the supervisor in these tables
 SERVE = 200
 BEATS = 4242  # the beat program
@@ -2164,7 +2166,8 @@ class KernelFixture(unittest.TestCase):
         self.settings = dict(MEASURED_SETTINGS)
         self.routed6 = False
         self.k = self.m.kernel = egress.Kernel(self.m, table=self.table, settings=lambda: dict(self.settings),
-                                               routed6=lambda: self.routed6, clock=lambda: self.now[0], me=ME)
+                                               routed6=lambda: self.routed6, clock=lambda: self.now[0], me=ME,
+                                               reading=lambda: dict(MEASURED_READING))
         self.k.begin()
         self.k.attached = True
         self.spawn(BEATS, ME, name="egress-beat")
@@ -2838,7 +2841,8 @@ class KernelStarting(unittest.TestCase):
 
     def kernel(self, connect, table=None, **kw):
         k = self.m.kernel = egress.Kernel(self.m, table=table or FakeTable(BASE), settings=lambda: dict(self.settings),
-                                          routed6=lambda: False, me=ME, connect=connect, **kw)
+                                          routed6=lambda: False, me=ME, connect=connect,
+                                          reading=lambda: dict(MEASURED_READING), **kw)
         self.addCleanup(k.close)
         return k
 
