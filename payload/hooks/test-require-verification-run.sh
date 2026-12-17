@@ -260,8 +260,28 @@ done
 # file, each sent as a variable of the query.
 modes_asked="$(grep -c "^api graphql " "$FAKE/log")"
 [ "$modes_asked" = 1 ] && pass || fail "#3574 the merged case asked GitHub for the modes $modes_asked times, wanted 1: $(cat "$FAKE/log")"
-asked="$(jq -r '[.variables | to_entries[] | select(.key | test("^[cp][0-9]+$")) | .value] | sort | join(" ")' "$FAKE/modes.ask" 2>/dev/null)"
+asked="$(jq -r '[.[] | select(test("^[cp][0-9]+="))] | map(sub("^[cp][0-9]+=";"")) | sort | join(" ")' "$FAKE/modes.calls" 2>/dev/null)"
 [ "$asked" = "$HEAD $OLD $MB_THEN $MB_NOW src/invoices/list.ts" ] && pass || fail "#3574 the modes were asked for [$asked], wanted the four commits compared and the file"
+# The hook asks with the judge's own builder (#5317): the words gh was handed are the ones
+# merge_check.py's _modes_calls writes for the same pairs, the document on the command line.
+cat > "$WORK/judge_calls.py" <<'PY'
+import json, sys
+sys.dont_write_bytecode = True
+sys.path.insert(0, sys.argv[1])
+import merge_check as mc
+for call in mc._modes_calls("acme/widget", {(c, sys.argv[2]) for c in sys.argv[3:]}):
+    print(json.dumps(call))
+PY
+judge_calls(){  # $1 = the path ; prints the judge's calls for it at the four commits, one JSON array a line
+  python3 "$WORK/judge_calls.py" "$SCRIPTS" "$1" "$MB_THEN" "$OLD" "$MB_NOW" "$HEAD"
+}
+same_calls(){  # $1 = what, $2 = the path ; the hook's calls against the judge's
+  local hook judge
+  hook="$(jq -c . "$FAKE/modes.calls" 2>/dev/null)"; judge="$(judge_calls "$2" | jq -c .)"
+  if [ -n "$judge" ] && [ "$hook" = "$judge" ]; then pass; else fail "$1: the hook's mode reads are not the judge's own for the same pairs: hook [${hook:0:300}] judge [${judge:0:300}]"; fi
+  if grep -q -e "--input" "$FAKE/log"; then fail "$1: a mode read was sent with its document in a file: $(grep -e "--input" "$FAKE/log" | cut -c1-200)"; else pass; fi
+}
+same_calls "#5317 the merged case" "src/invoices/list.ts"
 setup '{"older": true, "merged": "own"}'
 out="$(run_hook "$MERGE 7 --squash --match-head-commit $HEAD")"
 expect_deny "#3574 the pull request's own patch changed as well as the merge" "$out" "since then this pull request changed src/invoices/list.ts" "patch to it differs"
@@ -282,6 +302,36 @@ for pair in "$BASE...$OLD" "$BASE...$HEAD" "$MB_THEN...$MB_NOW"; do
   out="$(run_hook "$MERGE 7 --squash --match-head-commit $HEAD")"
   expect_deny "#3574 the compare $pair could not be read" "$out" "GitHub could not be read for the changes from ${pair:0:7} to" "HTTP 502" "Try the merge again, or run this area again at ${HEAD:0:7}" "ALLOW_UNVERIFIED_MERGE=1"
 done
+# A path so long the read is too long for one command line: it is split into as many reads as keep
+# each one within merge_check.py's limit, every pair asked once, and their answers joined (#5317).
+LONG="src/invoices/$(printf 'a%.0s' $(seq 1 101000)).ts"
+setup "{\"older\": true, \"merged\": \"clean\", \"path\": \"$LONG\"}"
+out="$(run_hook "$MERGE 7 --squash --match-head-commit $HEAD")"
+expect_allow "#5317 a mode read split in parts, every part answering an ordinary file" "$out"
+modes_asked="$(grep -c "^api graphql " "$FAKE/log")"
+[ "$modes_asked" = 4 ] && pass || fail "#5317 the long path's modes were asked in $modes_asked reads, wanted one for each of the four commits"
+same_calls "#5317 the long path" "$LONG"
+setup "{\"older\": true, \"merged\": \"clean\", \"path\": \"$LONG\", \"modes\": [33188, 33188, 33188, 33261]}"
+out="$(run_hook "$MERGE 7 --squash --match-head-commit $HEAD")"
+expect_deny "#5317 a mode the pull request changed, read in the last of several parts" "$out" "change to its mode is not the one the run saw"
+# A part that fails is the read failing, whatever the others answered.
+setup "{\"older\": true, \"merged\": \"clean\", \"path\": \"$LONG\"}"
+printf 'gh: Server Error (HTTP 502)\n' > "$FAKE/modes.json.fail"
+out="$(run_hook "$MERGE 7 --squash --match-head-commit $HEAD")"
+expect_deny "#5317 a part of a split mode read could not be read" "$out" "HTTP 502" "ALLOW_UNVERIFIED_MERGE=1"
+# A read that fails may be asked again, as every read is, so the reads are counted apart.
+modes_asked="$(sort -u "$FAKE/modes.calls" | grep -c .)"
+[ "$modes_asked" = 1 ] && pass || fail "#5317 the reads went on after one failed: $modes_asked different reads were sent, wanted 1"
+# The hook's own reads, made through the real guard on gh first on PATH, as a session runs them: a
+# path holding a merge's words, quotes, a space and gh's placeholders reaches GitHub, and the merge
+# is judged on its answer, never held as a possible merge.
+HOSTILE='src/invoices/pr merge 7/it'"'"'s {owner} $(x) mutation {mergePullRequest}.ts'
+setup "$(jq -cn --arg p "$HOSTILE" '{older: true, merged: "clean", path: $p, modes: [33188, 33188, 33188, 33261]}')"
+out="$(payload "$MERGE 7 --squash --match-head-commit $HEAD" "$REPO" | ( cd "$REPO" && HOME="$WORK/guard-home" \
+  PATH="$HOOK_DIR/bin:$WORK/bin:$PATH" FAKE="$FAKE" VERIFICATION_HOME="$HOME_V" VR_SLEEP=true bash "$HOOK" ))"
+expect_deny "#5317 the mode read through the real guard on gh" "$out" "change to its mode is not the one the run saw"
+if says "$out" "was not sent to GitHub"; then fail "#5317 the guard on gh held the hook's mode read: ${out:0:600}"; else pass; fi
+same_calls "#5317 the mode read through the real guard on gh" "$HOSTILE"
 setup '{"older": true, "merged": "clean"}'
 printf 'gh: Server Error (HTTP 502)\n' > "$FAKE/modes.json.fail"
 out="$(run_hook "$MERGE 7 --squash --match-head-commit $HEAD")"

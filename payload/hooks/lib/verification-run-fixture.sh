@@ -36,8 +36,20 @@ case "$*" in
   *"auth status"*) printf 'Logged in to github.com account danwright32 (keyring)\n' ;;
   *"auth token -u "*) printf 'tok\n' ;;
   *"pr view"*) answer view.json ;;
-  # The one GraphQL read of file modes (#3574). What was sent is kept, so a case can read it.
-  "api graphql --input "*) cp "${@: -1}" "$FAKE/modes.ask" 2>/dev/null; answer modes.json ;;
+  # The reads of file modes (#3574), their document and variables on the command line (#5317). Each
+  # call's words are kept as one JSON line in modes.calls, so a case can read what was sent, and
+  # each is answered with the mode modes.map.json gives each commit it names, for each path it names.
+  "api graphql "*)
+    python3 -c 'import json, sys; print(json.dumps(sys.argv[1:]))' "$@" >> "$FAKE/modes.calls"
+    [ -f "$FAKE/modes.json.fail" ] && { cat "$FAKE/modes.json.fail" >&2; exit 1; }
+    exec python3 -c '
+import json, sys
+args, table = sys.argv[2:], json.load(open(sys.argv[1], encoding="utf-8"))
+words = dict(args[i + 1].split("=", 1) for i in range(len(args) - 1) if args[i] == "-f")
+paths = [words["p%d" % j] for j in range(len(words)) if "p%d" % j in words]
+print(json.dumps({"data": {"repository": {k: dict({"oid": c}, **{"f%d" % j: {"path": p, "mode": table[c], "type": "blob"}
+    for j, p in enumerate(paths)}) for k, c in words.items() if k[:1] == "c" and k[1:].isdigit()}}}))
+' "$FAKE/modes.map.json" "$@" ;;
   # The pull request's own copy, read at its head only when its list of files names it (#5263).
   *"contents/.claude/verification/areas.json?ref=1111111111111111111111111111111111111111"*) answer areas-head.json ;;
   *"contents/.claude/verification/areas.json"*) answer areas.json ;;
@@ -102,13 +114,15 @@ if spec.get("areas") != "absent":
     w(os.path.join(fake, "areas.json"), spec.get("areas_text") or json.dumps(areas))
 w(os.path.join(fake, "guide-invoices.md"), GUIDE)
 pr = spec.get("pr", 7)
+# The file the pull request changes, which a case may name to try a path of its own.
+PATH = spec.get("path", "src/invoices/list.ts")
 w(os.path.join(fake, "view.json"), json.dumps({
     "number": pr, "url": "https://github.com/acme/widget/pull/%d" % pr, "headRefOid": HEAD, "baseRefOid": BASE,
-    "baseRefName": "main", "body": "Fixes it.", "changedFiles": len(spec.get("files", ["src/invoices/list.ts"]))}))
+    "baseRefName": "main", "body": "Fixes it.", "changedFiles": len(spec.get("files", [PATH]))}))
 # A file named under "added" is one the pull request itself adds, as GitHub's list marks it.
 w(os.path.join(fake, "files.json"), json.dumps([
     dict({"filename": f}, **({"status": "added"} if f in spec.get("added", []) else {}))
-    for f in spec.get("files", ["src/invoices/list.ts"])]))
+    for f in spec.get("files", [PATH])]))
 sha = OLD if spec.get("older") else HEAD
 rid = "20261022T230000Z-%s-a1b2c3" % sha[:7]
 rec = {"schema": "verification-run/1", "area": "invoices", "head_sha": sha, "receipt_id": rid,
@@ -128,7 +142,7 @@ if spec.get("merged"):
     def entry(old, new):
         text = "\n".join(list(difflib.unified_diff(old, new, lineterm="", n=3))[2:])
         marks = [line[0] for line in text.split("\n")]
-        return [{"filename": "src/invoices/list.ts", "status": "modified", "additions": marks.count("+"),
+        return [{"filename": PATH, "status": "modified", "additions": marks.count("+"),
                  "deletions": marks.count("-"), "patch": text}]
     def own(rows, value):
         return ["const row20 = %d;" % value if r == "const row20 = 20;" else r for r in rows]
@@ -151,9 +165,7 @@ if spec.get("merged"):
     # record, the branch's at the record, main's at the head's merge base, the branch's at the head.
     # 33188 is an ordinary file (100644) and 33261 an executable one (100755).
     modes = spec.get("modes", [33188, 33188, 33188, 33188])
-    w(os.path.join(fake, "modes.json"), json.dumps({"data": {"repository": {
-        "c%d" % i: {"oid": c, "f0": {"path": "src/invoices/list.ts", "mode": m, "type": "blob"}}
-        for i, (c, m) in enumerate(zip((MB_THEN, OLD, MB_NOW, HEAD), modes))}}}))
+    w(os.path.join(fake, "modes.map.json"), json.dumps(dict(zip((MB_THEN, OLD, MB_NOW, HEAD), modes))))
 if not spec.get("no_receipt"):
     egress = {"verdict": "unmeasured", "why": "no egress monitor exists"} if spec.get("unmeasured") else {"verdict": "clean", "why": "measured"}
     w(os.path.join(home, "receipts", rid, "receipt.json"), json.dumps({

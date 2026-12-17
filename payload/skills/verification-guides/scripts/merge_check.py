@@ -44,8 +44,8 @@ The bundle is a folder the hook writes:
   modes.json | modes.err       GitHub's answer to the GraphQL read the judge asks for (#3574): the
                                mode of each file those compares would let a record outlive, at the
                                four commits compared, since a compare shows no change of mode. One
-                               read, or for need() several when one would be too long, their
-                               answers joined into one (_modes_joined)
+                               read, or several when one would be too long for a command line
+                               (_modes_calls), their answers joined into one (_modes_joined)
   repo.json | repo.err        gh api repos/<slug>, read only when a screenshots block links images,
                                for whether the repository is public (#2516)
   shots/<commit>.json | .err   the folder of pictures a screenshots block links, listed at that commit
@@ -55,8 +55,9 @@ CLI: merge_check.py verdict <bundle> [--final]
   Prints {"need": {"guides": [{area, path}], "compares": [sha], "diffs": [{from, to}], "modes":
   null or {query, variables}, "listings": [{commit, folder}], "repo": true or false}} while the
   bundle lacks something a verdict needs; the hook fetches those (diffs into
-  compare/<from>...<to>.json, the modes by sending that GraphQL query as it is and keeping the answer
-  in modes.json, listings into shots/<commit>.json, the repository into repo.json) and asks again,
+  compare/<from>...<to>.json, the modes by the reads modes-calls below prints, their answers joined
+  by modes-join into modes.json, listings into shots/<commit>.json, the repository into repo.json)
+  and asks again,
   since one answer can call for another, and the last time
   with --final, where anything still missing is GitHub unreadable. Otherwise the verdict: {"mode", "passed",
   "decision" (allow or refuse), "text", "problems" [{kind, area, message}], "touched_areas",
@@ -75,6 +76,15 @@ CLI: merge_check.py verdict <bundle> [--final]
   area alone since), or this machine holds a receipt run_session.py start wrote at the head naming
   it. Exit 0 whenever it printed an answer, 2 on usage; a crash prints no JSON, and the hook
   refuses on that.
+
+CLI: merge_check.py modes-calls <bundle>   (claude-config#5317)
+  The reads that answer the modes the verdict on <bundle> asks for: gh's words for each, after
+  `gh`, one JSON array a line, built by _modes_calls, the builder need() sends its own reads with. It
+  prints nothing when the verdict asks for no modes. Exit 0 whenever it printed them, 2 on usage.
+
+CLI: merge_check.py modes-join <answer file>...
+  Those reads' answers, in the order they were sent, printed as one answer for modes.json
+  (_modes_joined). Exit 0 whenever it printed it, 2 on usage, 4 for a file that is not UTF-8.
 
 CLI: merge_check.py need --repo <owner/name> --pr <n>   (claude-config#5226)
   Asked by a session's merge step before it merges, never by the hook: whether the pull request
@@ -461,12 +471,13 @@ class _Asked:
 
 
 def _modes_request(slug, wanted):
-    """The one GraphQL read that gives the mode of every (commit, path) in `wanted`, as the body gh
-    sends: {query, variables}. Every commit and path travels as a variable, never in the query's own
-    text, so a file's name cannot change what is asked. Each commit answers with its own oid and each
-    file with its own path, so the answer is read by what it says, not by where it sits (_modes_read).
-    One call whatever the count, where the trees API takes one call a commit and the contents API
-    gives no mode at all (measured, 2026-11-27)."""
+    """The GraphQL read that gives the mode of every (commit, path) in `wanted`, as {query,
+    variables}. Every commit and path travels as a variable, never in the query's own text, so a
+    file's name cannot change what is asked. Each commit answers with its own oid and each file with
+    its own path, so the answer is read by what it says, not by where it sits (_modes_read). One
+    read covers any count of commits and files, where the trees API takes one call a commit and the
+    contents API gives no mode at all (measured, 2026-11-27); only the length of a command line
+    splits it (_modes_calls)."""
     owner, _, name = slug.partition("/")
     commits, paths = sorted({c for c, _ in wanted}), sorted({p for _, p in wanted})
     variables = {"owner": owner, "name": name}
@@ -481,7 +492,7 @@ def _modes_request(slug, wanted):
             "variables": variables}
 
 
-# The most bytes the words of one modes read in need() may take. macOS gives a program 1 MiB for its
+# The most bytes the words of one modes read may take. macOS gives a program 1 MiB for its
 # words and environment together, and the guard on gh hands the whole command to every merge gate in
 # an environment variable and in JSON, so one read keeps to a tenth of that. A setting, not a
 # measurement.
@@ -2202,6 +2213,30 @@ def main(argv):
                   % (e.object[e.start], e.start), file=sys.stderr)
             return 4
         return 0
+    if len(argv) == 2 and argv[0] == "modes-calls":
+        try:
+            judged = _Verdict(argv[1], None, record=False)
+            asked = judged.run(False)
+        except UnicodeDecodeError as e:
+            print("merge_check: a file in the bundle holds a byte that is not UTF-8 (0x%02x at offset %d)"
+                  % (e.object[e.start], e.start), file=sys.stderr)
+            return 4
+        if (asked.get("need") or {}).get("modes"):
+            for call in _modes_calls(judged.slug, judged.modes_wanted):
+                print(json.dumps(call))
+        return 0
+    if len(argv) >= 2 and argv[0] == "modes-join":
+        texts = []
+        for path in argv[1:]:
+            try:
+                with open(path, encoding="utf-8", errors="strict") as f:
+                    texts.append(f.read())
+            except UnicodeDecodeError as e:
+                print("merge_check: the answer %s holds a byte that is not UTF-8 (0x%02x at offset %d)"
+                      % (path, e.object[e.start], e.start), file=sys.stderr)
+                return 4
+        sys.stdout.write(_modes_joined(texts))
+        return 0
     if len(argv) in (2, 3) and argv[0] == "verdict" and argv[2:] in ([], ["--final"]):
         try:
             # Named apart from the module `v`, which a local of that name hides for the whole function.
@@ -2213,7 +2248,8 @@ def main(argv):
             return 4
         print(json.dumps(said, indent=2))
         return 0
-    print("merge_check: usage: merge_check.py verdict <bundle> [--final] | merge_check.py need --repo <owner/name> --pr <n>"
+    print("merge_check: usage: merge_check.py verdict <bundle> [--final] | merge_check.py modes-calls <bundle>"
+          " | merge_check.py modes-join <answer file>... | merge_check.py need --repo <owner/name> --pr <n>"
           " | merge_check.py unseen [--detach] [--repo <owner/name>]...",
           file=sys.stderr)
     return 2

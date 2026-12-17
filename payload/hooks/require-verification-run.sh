@@ -383,15 +383,32 @@ LOOP_INPUT
   done <<LOOP_INPUT
 $loop_input
 LOOP_INPUT
-  # The modes of the files a record would otherwise outlive (#3574): one GraphQL read however many
-  # files and commits, since GitHub's compare shows no change of mode. The judge wrote the query,
-  # with every commit and path as a variable and none in the query's own text, and it is sent as it
-  # is. A read that fails leaves modes.err, which the judge refuses on.
-  modes_ask="$(printf '%s' "$verdict" | jq -c '.need.modes // empty' 2>/dev/null)" || modes_ask=""
-  if [ -n "$modes_ask" ]; then
-    printf '%s' "$modes_ask" > "$WORK/modes.ask"
-    vr_get "$WORK/modes.json" "the file modes" graphql --input "$WORK/modes.ask"
-    keep_or_fail "$WORK/modes.json" "$?"
+  # The modes of the files a record would otherwise outlive (#3574), since GitHub's compare shows
+  # no change of mode. The judge writes the reads (merge_check.py modes-calls), each one's document
+  # and variables on the command line, where the guard on gh reads them and sees they merge nothing:
+  # a document in a file names no pull request, so the guard holds it as a possible merge. One read,
+  # or several where one would be too long for a command line, each one's words a JSON array on its
+  # own line. The first read that fails leaves modes.err, which the judge refuses on, and the rest
+  # are not sent; their answers are otherwise joined into modes.json by the judge (modes-join).
+  if [ "$(printf '%s' "$verdict" | jq -r '.need.modes != null' 2>/dev/null)" = "true" ]; then
+    python3 "$SCRIPTS/merge_check.py" modes-calls "$WORK" > "$WORK/modes.calls" 2>"$WORK/judge.err" \
+      && [ -s "$WORK/modes.calls" ] || judge_failed
+    modes_rc=0; modes_answers=(); i=0
+    while IFS= read -r call; do
+      [ -n "$call" ] || continue
+      # gh's words, split at the NUL jq writes after each: a path may hold any other character.
+      words=()
+      while IFS= read -r -d '' word; do words+=("$word"); done < <(printf '%s' "$call" | jq -j '.[] | ., "\u0000"')
+      [ "${#words[@]}" -gt 2 ] && [ "${words[0]}" = api ] || { printf 'merge_check.py modes-calls wrote a read that is not gh api: %s' "${call:0:200}" > "$WORK/judge.err"; judge_failed; }
+      i=$((i + 1))
+      vr_get "$WORK/modes.$i.json" "the file modes" "${words[@]:1}" </dev/null; modes_rc=$?
+      [ "$modes_rc" = 0 ] || break
+      modes_answers+=("$WORK/modes.$i.json")
+    done < "$WORK/modes.calls"
+    if [ "$modes_rc" = 0 ]; then
+      python3 "$SCRIPTS/merge_check.py" modes-join "${modes_answers[@]}" > "$WORK/modes.json" 2>"$WORK/judge.err" || judge_failed
+    fi
+    keep_or_fail "$WORK/modes.json" "$modes_rc"
   fi
   # The screenshots check's reads (#2516), asked only when a pictures block makes them matter:
   # whether the repository is public, and each folder of pictures on the pr-screenshots branch at
