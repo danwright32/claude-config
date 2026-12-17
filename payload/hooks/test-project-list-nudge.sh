@@ -232,6 +232,89 @@ else
 fi
 
 # ---------------------------------------------------------------------------
+# The daily read of GitHub that check-trusted-paths.sh judges this Mac's repository lines by is
+# started from here (claude-config#5337): once a day, again within the hour after a try that
+# failed, never while one is running, and never as part of the prompt. The Mac is
+# automode-environment-fixtures/fixture.sh's and gh is its stand in.
+# ---------------------------------------------------------------------------
+. "$DIR/automode-environment-fixtures/fixture.sh"
+ae_fixture "$TMPROOT/daily"
+MARK="$AE_STATE/read.in-progress"
+nudge_daily() { # nudge_daily <session>
+  payload "$1" | ae_run env PROJECT_LIST_FILE="$ALL_THERE" PROJECT_LIST_HOST=Mac-A \
+    PROJECT_LIST_STATE_DIR="$STATE" bash "$NUDGE" 2>/dev/null
+}
+# Waits on the condition, never a fixed time: a read that was started wrote its mark before the
+# nudge returned and removes it only once it has finished.
+settled() { local i=0; while [ -e "$MARK" ] && [ "$i" -lt 300 ]; do sleep 0.1; i=$((i + 1)); done; [ ! -e "$MARK" ]; }
+old() { touch -t 202001010000 "$@"; }
+
+: > "$AE_GH_DIR/down"
+nudge_daily daily-0 > /dev/null; code=$?
+[ "$code" -eq 0 ] && check "a prompt on a Mac with no reading yet is not blocked" ok \
+  || check "a prompt on a Mac with no reading yet is not blocked" "exit=$code"
+settled
+[ -s "$AE_STATE/asked-since" ] && [ ! -e "$AE_STATE/reading.local.json" ] \
+  && check "while no read has worked, when one first fell due is recorded" ok \
+  || check "while no read has worked, when one first fell due is recorded" "state: $(ls "$AE_STATE" 2>/dev/null | tr '\n' ' ')"
+rm -f "$AE_GH_DIR/down"
+old "$AE_STATE/attempt.local.json"
+nudge_daily daily-1 > /dev/null; settled
+[ -s "$AE_STATE/reading.local.json" ] && check "the read a prompt started kept what GitHub said" ok \
+  || check "the read a prompt started kept what GitHub said" "no reading under $AE_STATE after the read: $(cat "$AE_STATE/read.log" 2>/dev/null | head -5)"
+[ ! -e "$AE_STATE/asked-since" ] && check "and a read that worked ends the count of days one was due" ok \
+  || check "and a read that worked ends the count of days one was due" "asked-since is still there"
+calls="$(ae_calls)"
+[ "$calls" -ge 1 ] && check "GitHub was asked" ok || check "GitHub was asked" "$calls calls"
+
+nudge_daily daily-2 > /dev/null; settled
+[ "$(ae_calls)" -eq "$calls" ] && check "a prompt the same day starts no second read" ok \
+  || check "a prompt the same day starts no second read" "calls went from $calls to $(ae_calls)"
+
+old "$AE_STATE/reading.local.json"
+nudge_daily daily-3 > /dev/null; settled
+[ "$(ae_calls)" -eq "$calls" ] && check "a reading a day old is not read again within the hour of the last try" ok \
+  || check "a reading a day old is not read again within the hour of the last try" "calls went from $calls to $(ae_calls)"
+old "$AE_STATE/attempt.local.json"
+nudge_daily daily-4 > /dev/null; settled
+[ "$(ae_calls)" -gt "$calls" ] && check "a reading a day old, last tried over an hour ago, is read again" ok \
+  || check "a reading a day old, last tried over an hour ago, is read again" "still $calls calls"
+
+: > "$AE_GH_DIR/down"
+old "$AE_STATE/reading.local.json" "$AE_STATE/attempt.local.json"
+nudge_daily daily-5 > /dev/null; code=$?; settled
+[ "$code" -eq 0 ] && check "a read that fails does not block the prompt" ok \
+  || check "a read that fails does not block the prompt" "exit=$code"
+case "$(cat "$AE_STATE/attempt.local.json" 2>/dev/null)" in
+  *'"ok": false'*) check "and is recorded as a try that failed" ok ;;
+  *) check "and is recorded as a try that failed" "attempt record: $(cat "$AE_STATE/attempt.local.json" 2>/dev/null)" ;;
+esac
+[ -s "$AE_STATE/asked-since" ] && check "and since when a read has been due is recorded again" ok \
+  || check "and since when a read has been due is recorded again" "no asked-since under $AE_STATE"
+rm -f "$AE_GH_DIR/down"
+
+# A settings file the nudge is pointed at is not this Mac's, so nothing is read for it.
+ae_fixture "$TMPROOT/daily-pointed"
+payload daily-6 | ae_run env PROJECT_LIST_FILE="$ALL_THERE" PROJECT_LIST_HOST=Mac-A \
+  TRUSTED_PATHS_SETTINGS_FILE="$TRUSTED_SETTINGS" PROJECT_LIST_STATE_DIR="$STATE" bash "$NUDGE" > /dev/null 2>&1
+[ ! -e "$AE_STATE/asked-since" ] && [ ! -e "$AE_STATE/read.in-progress" ] && [ "$(ae_calls)" -eq 0 ] \
+  && check "a nudge pointed at another settings file starts no read" ok \
+  || check "a nudge pointed at another settings file starts no read" "state: $(ls "$AE_STATE" 2>/dev/null | tr '\n' ' '), calls: $(ae_calls)"
+
+# On a Mac whose lines are right, the read runs and the prompt hears nothing.
+ae_fixture "$TMPROOT/daily-healthy"
+MARK="$AE_STATE/read.in-progress"
+shown="$(ae_run python3 "$AE_GEN" 2>&1)"
+ae_run python3 "$AE_GEN" --yes "$(printf '%s\n' "$shown" | sed -n 's/.*--yes \([0-9a-f]\{12\}\).*/\1/p' | head -1)" > /dev/null 2>&1
+old "$AE_STATE/reading.local.json" "$AE_STATE/attempt.local.json"
+out_h="$(nudge_daily daily-7)"; settled
+[ -z "$out_h" ] && check "a healthy Mac's prompt hears nothing while its daily read runs" ok \
+  || check "a healthy Mac's prompt hears nothing while its daily read runs" "it said: $out_h"
+out_h2="$(nudge_daily daily-8)"
+[ -z "$out_h2" ] && check "and nothing once that read is in" ok \
+  || check "and nothing once that read is in" "it said: $out_h2"
+
+# ---------------------------------------------------------------------------
 # Wired, not merely written. The defect this closes is a check nothing invokes, so the hook being
 # named in the settings the sync ships is part of the fix and not a separate chore (L3, L27).
 # ---------------------------------------------------------------------------

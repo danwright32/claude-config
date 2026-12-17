@@ -12117,6 +12117,8 @@ names were measured on the personal MacBook only. Suites: `test-db-write-ask.sh`
 
 The auto mode settings themselves (`autoMode` in `settings.json`, with its `soft_deny` and
 `environment` lists) are per Mac: the sync carries neither, so each Mac's copy is corrected on that Mac.
+The repository lines of `environment` are written there by `hooks/lib/automode_environment.py`
+("The repository lines are written from GitHub, and a line that goes wrong is said", below).
 
 ## Connector deletes and live changes ask Dan first
 
@@ -12260,6 +12262,62 @@ and goes through that hook's one notice per distinct answer per session record, 
 and again only when the answer changes. That record holds a hash of the answer, never its text,
 because on the work MacBook the paths name work repositories. Tests point it elsewhere with
 `TRUSTED_PATHS_SETTINGS_FILE`. Suites: `test-check-trusted-paths.sh`, `test-project-list-nudge.sh`.
+
+### The repository lines are written from GitHub, and a line that goes wrong is said
+
+`autoMode.environment` replaces auto mode's built in environment lines unless the list holds
+`"$defaults"`, and its lines about repositories were written by hand, so they named a visibility, a
+default branch and a protection that nothing kept true (#5337). One command writes them on each
+Mac from that Mac's own project list and from GitHub:
+
+    python3 ~/.claude/hooks/lib/automode_environment.py
+
+It prints the diff and saves nothing. Under the diff it prints the same command with `--yes <id>`,
+and only that saves: the id is a hash of the list as it is and the list shown, so a list or an
+answer from GitHub that changed since is refused and shown again. A save keeps a copy of the
+settings file first in `~/.claude/state/automode-environment/` (the newest five are kept, and the
+command prints the `cp` that puts one back), replaces the bytes of that one list and nothing else,
+and refuses when the result does not parse or differs from the old settings anywhere but that
+list. `--list` prints the list it would write as JSON.
+
+It owns `"$defaults"` (put first where it is missing), the lines labeled Repository visibility,
+Default / protected branches, Source control and Trusted repos, and one line per repository
+labeled `Trusted repo: <owner>/<name>`, which says whether it is private or PUBLIC, where its
+checkout is, and what GitHub requires on its default branch, read from every active ruleset and
+branch protection rule that applies to it. A public repository's line says that anything written to
+it is published. A line that is word for word a built in line is dropped, since `"$defaults"` brings
+it. Every other line stays as it is. A bypass actor GitHub does not show the account `gh` runs as
+is written as that, never as no bypass.
+
+What is a choice and not a fact is read from the Mac's own `~/.claude/automode-environment.local.json`,
+which the sync never carries, and is never decided in code: `also_repositories` (checkouts to give
+a line that are not on the project list), `leave_out` (listed projects to give none),
+`own_approval_bypass` (`"say"` or `"leave out"`: whether a line says that the account sessions run
+as may merge without a ruleset's approval; the command stops and asks for it where such a bypass
+exists), `about` and `also` (words for one checkout's line), `lines` (a whole line worded by hand,
+by label) and `drop` (entries to remove). A key it does not know is refused. No repository name is
+written in the command or its suites, since this repository is public.
+
+GitHub is read in one GraphQL call for every ten repositories, through `lib/gh_allowance.py`. When
+the call fails, or any one repository is not answered, the command exits 3 saying it could not
+read, and builds no line. Exit 2 is a refusal (a file that does not parse, a choice not recorded, an
+id that is not the shown list's).
+
+`hooks/check-trusted-paths.sh` asks three questions of the same lines on every prompt, with the
+command's own code, and prints nothing on a healthy day: does every `autoMode` list hold
+`"$defaults"`, does every project on this Mac's list (less `leave_out`, plus `also_repositories`)
+have a Trusted repo line, and does each line still say what GitHub said at the last read. A no is
+one line and exit 1. `hooks/project-list-nudge.sh` starts that read (`--read`) detached, once a day,
+and again an hour after a try that failed; it keeps GitHub's answers in `reading.local.json` and
+the last try in `attempt.local.json`, in the same state folder. A read that failed says nothing
+about any line: once a read has been due for 3 days with none that worked, the check says it could
+not read GitHub, with the reason the last try gave, or says that none was tried, and exits 4. The
+days are counted from `asked-since`, written when a read falls due or fails and dropped by a read
+that works, never from the age of the last reading, so a Mac nobody used for a week is not told
+its reads failed. A settings file named by `TRUSTED_PATHS_SETTINGS_FILE`
+is asked the first question only, and no read is started for it. Suites:
+`test-automode-environment.sh`, `test-check-trusted-paths.sh`, `test-project-list-nudge.sh`, all
+three on the invented Mac in `hooks/automode-environment-fixtures/fixture.sh`.
 
 Each Mac's own project list, `~/.claude/projects.local.txt`, says which Mac it lists on a line
 `Mac: <short hostname>` (#4852). The work name guard reads its entries as work names only where

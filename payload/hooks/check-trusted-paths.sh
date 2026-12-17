@@ -26,13 +26,31 @@
 # its slashes follow a colon, and a word like read/write is not, because its slash follows a letter.
 # A glob is cut back to the directory before its first wildcard. ~ is expanded against HOME.
 #
+# It also asks three questions about the lines themselves (claude-config#5337), each answered by
+# lib/automode_environment.py, the command that writes those lines, so the check and the command
+# cannot come to word a line differently:
+#   1. Does every autoMode list (environment, allow, soft_deny, hard_deny) hold "$defaults"? A list
+#      without it replaces auto mode's built in lines instead of adding to them.
+#   2. Does every project on this Mac's list, less what its own automode-environment.local.json
+#      leaves out and plus what that file adds, have a Trusted repo line of its own?
+#   3. Does each of those lines still say what GitHub said at the last daily read (visibility,
+#      default branch, archive state, what the default branch requires)?
+# The read of GitHub is not made here: project-list-nudge.sh starts it once a day, and this check
+# reads only what it kept. A read that failed is never a finding about a line. Once a read has been
+# due for 3 days with none that worked it says "could not read GitHub", with the reason the last
+# try gave, or that none was tried.
+#
 # Run:  bash ~/.claude/hooks/check-trusted-paths.sh
 #
-# Exit 0 = every path found is there, or there is nothing to check: no settings file, no autoMode
-#          block, or no path in any entry. Silent, because each of those is a normal state on a Mac
-#          that has not set auto mode up.
-# Exit 1 = at least one path is not on this Mac. One line per path, naming it, the line of the
-#          settings file holding the entry, and the entry.
+# Exit 0 = every path found is there and every question is answered yes, or there is nothing to
+#          check: no settings file, no autoMode block. Silent, because each of those is a normal
+#          state on a Mac that has not set auto mode up, and a healthy day has nothing to say.
+# Exit 1 = at least one path is not on this Mac (one line per path, naming it, the line of the
+#          settings file holding the entry, and the entry), or one of the three questions was
+#          answered no (one line per question, naming what is missing or no longer matches).
+# Exit 4 = nothing was found wrong, and something could not be checked: a read of GitHub has been
+#          due for 3 days with none that worked, or the lines could not be judged at all. Its own code, because it says
+#          nothing about any line.
 # Exit 2 = the settings file is there and is not valid JSON, so nothing in it could be checked. One
 #          line, said rather than passed over, because reading nothing and finding nothing wrong
 #          are indistinguishable otherwise (L98).
@@ -41,11 +59,18 @@
 #
 # Environment:
 #   TRUSTED_PATHS_SETTINGS_FILE  read this file instead of the settings.json in CLAUDE_HOME
-#                                (default ~/.claude)
+#                                (default ~/.claude). A file named this way is not this Mac's own
+#                                settings, so this Mac's project list and its last read of GitHub
+#                                say nothing about it: questions 2 and 3 are then asked only where
+#                                AUTOMODE_ENV_PROJECTS, AUTOMODE_ENV_INPUTS and
+#                                AUTOMODE_ENV_STATE_DIR name what to judge it by.
 
 set -uo pipefail
 
 SETTINGS="${TRUSTED_PATHS_SETTINGS_FILE:-${CLAUDE_HOME:-$HOME/.claude}/settings.json}"
+# Its own folder cut from its path in bash, never by dirname (claude-config#2081, #2130).
+case "${BASH_SOURCE[0]}" in */*) HERE="${BASH_SOURCE[0]%/*}" ;; *) HERE=. ;; esac
+HERE="$(cd "${HERE:-/}" && pwd)"
 
 # No settings file is a Mac that has not set auto mode up, not a fault.
 [ -f "$SETTINGS" ] || exit 0
@@ -55,7 +80,7 @@ if ! command -v python3 > /dev/null 2>&1; then
   exit 3
 fi
 
-python3 - "$SETTINGS" <<'PY'
+python3 - "$SETTINGS" "$HERE/lib" "${TRUSTED_PATHS_SETTINGS_FILE:+pointed}" <<'PY'
 import json, os, re, sys
 
 # A JSON string can spell a lone surrogate, which no encoder writes; replaced, the finding is still
@@ -81,7 +106,9 @@ entries = auto.get("environment") if isinstance(auto, dict) else None
 if isinstance(entries, str):
     entries = [entries]
 if not isinstance(entries, list):
-    sys.exit(0)
+    # No environment list has no path to look for. The questions below are still asked, since
+    # another autoMode list can drop its built in lines without one.
+    entries = []
 
 # A delimited span first, taken whole so a path with a space in it is not cut short; then a bare
 # span, whose first reading ends at whitespace (MORE below adds the longer ones). Either must start
@@ -182,13 +209,25 @@ for entry in entries:
             continue
         missing.append((token, line_of(entry, token), entry))
 
-if not missing:
-    sys.exit(0)
-
 name = os.path.basename(path)
 for token, line, entry in missing:
     where = f"{name} line {line}" if line else name
     print(f"check-trusted-paths: auto mode is told to trust `{token}`, which is not on this Mac ({where}, entry: {excerpt(entry)}). "
           f"The classifier trusts a checkout that is gone and does not recognise where it moved to; correct the path in that entry of {path} on this Mac, since the sync does not carry it.")
-sys.exit(1)
+
+# The three questions, answered by the command that writes the lines. A question that could not be
+# asked is said as that, never passed over and never read as a line being wrong.
+findings, unchecked = [], []
+try:
+    sys.dont_write_bytecode = True
+    sys.path.insert(0, sys.argv[2])
+    import automode_environment
+    findings, unchecked = automode_environment.questions(
+        data, automode_environment.Where(settings=path, pointed=sys.argv[3] == "pointed"))
+except Exception as exc:
+    unchecked = [f"the auto mode lines in {path} could not be checked against this Mac's project list and GitHub "
+                 f"({type(exc).__name__}: {exc})."]
+for line in findings + unchecked:
+    print(f"check-trusted-paths: {line}")
+sys.exit(1 if missing or findings else 4 if unchecked else 0)
 PY
