@@ -284,7 +284,7 @@ healthy_mac() { # healthy_mac <name> [what to change in GitHub's answers first]:
   [ -z "${2:-}" ] || ae_github "$2"
   local shown id
   shown="$(ae_run python3 "$AE_GEN" 2>&1)"
-  id="$(printf '%s\n' "$shown" | sed -n 's/.*--yes \([0-9a-f]\{12\}\).*/\1/p' | head -1)"
+  id="$(ae_id "$shown")"
   ae_run python3 "$AE_GEN" --yes "$id" > /dev/null 2>&1 \
     || { check "the fixture Mac's lines could be written ($1)" "the save failed: ${shown:0:600}"; return 1; }
 }

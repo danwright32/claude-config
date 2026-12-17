@@ -238,6 +238,7 @@ fi
 # automode-environment-fixtures/fixture.sh's and gh is its stand in.
 # ---------------------------------------------------------------------------
 . "$DIR/automode-environment-fixtures/fixture.sh"
+. "$DIR/lib/hang-wait.sh" || { echo "FAIL: lib/hang-wait.sh is missing"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 ae_fixture "$TMPROOT/daily"
 MARK="$AE_STATE/read.in-progress"
 nudge_daily() { # nudge_daily <session>
@@ -246,7 +247,7 @@ nudge_daily() { # nudge_daily <session>
 }
 # Waits on the condition, never a fixed time: a read that was started wrote its mark before the
 # nudge returned and removes it only once it has finished.
-settled() { local i=0; while [ -e "$MARK" ] && [ "$i" -lt 300 ]; do sleep 0.1; i=$((i + 1)); done; [ ! -e "$MARK" ]; }
+settled() { hang_wait '[ ! -e "$MARK" ]'; }
 old() { touch -t 202001010000 "$@"; }
 
 : > "$AE_GH_DIR/down"
@@ -260,8 +261,9 @@ settled
 rm -f "$AE_GH_DIR/down"
 old "$AE_STATE/attempt.local.json"
 nudge_daily daily-1 > /dev/null; settled
+read_log="$(cat "$AE_STATE/read.log" 2>/dev/null)"
 [ -s "$AE_STATE/reading.local.json" ] && check "the read a prompt started kept what GitHub said" ok \
-  || check "the read a prompt started kept what GitHub said" "no reading under $AE_STATE after the read: $(cat "$AE_STATE/read.log" 2>/dev/null | head -5)"
+  || check "the read a prompt started kept what GitHub said" "no reading under $AE_STATE after the read: ${read_log:0:600}"
 [ ! -e "$AE_STATE/asked-since" ] && check "and a read that worked ends the count of days one was due" ok \
   || check "and a read that worked ends the count of days one was due" "asked-since is still there"
 calls="$(ae_calls)"
@@ -322,7 +324,7 @@ AE_ENV=()
 ae_fixture "$TMPROOT/daily-healthy"
 MARK="$AE_STATE/read.in-progress"
 shown="$(ae_run python3 "$AE_GEN" 2>&1)"
-ae_run python3 "$AE_GEN" --yes "$(printf '%s\n' "$shown" | sed -n 's/.*--yes \([0-9a-f]\{12\}\).*/\1/p' | head -1)" > /dev/null 2>&1
+ae_run python3 "$AE_GEN" --yes "$(ae_id "$shown")" > /dev/null 2>&1
 old "$AE_STATE/reading.local.json" "$AE_STATE/attempt.local.json"
 out_h="$(nudge_daily daily-7)"; settled
 [ -z "$out_h" ] && check "a healthy Mac's prompt hears nothing while its daily read runs" ok \

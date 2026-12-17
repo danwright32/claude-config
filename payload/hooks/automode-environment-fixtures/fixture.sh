@@ -15,6 +15,7 @@
 #                     top["viewer"] the account it answers as: a list answers the first call as
 #                     its first, the next as its second, and every later call as its last.
 #   ae_calls          how many times gh has been run since the fixture was built.
+#   ae_id TEXT        the id of the list the command showed in TEXT, or nothing when it showed none.
 #
 # The stand in gh answers a GraphQL query from $AE_GH_DIR/repos.json by the aliases the query names,
 # fails as a dropped connection does while $AE_GH_DIR/down exists, and logs under GH_DEBUG=api the
@@ -248,4 +249,9 @@ EOF
 
 ae_calls() {
   if [ -f "$AE_GH_DIR/calls.log" ]; then grep -c . "$AE_GH_DIR/calls.log"; else echo 0; fi
+}
+
+ae_id() { # <what the command printed>
+  local re='--yes ([0-9a-f]{12})'
+  if [[ "$1" =~ $re ]]; then printf '%s\n' "${BASH_REMATCH[1]}"; fi
 }

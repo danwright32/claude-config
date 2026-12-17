@@ -332,6 +332,11 @@ def _gh(args):
         raise Unread("gh could not be run (%s)" % exc)
 
 
+def _graphql(query):
+    """gh's answer to one GraphQL query."""
+    return _gh(("api", "graphql", "-f", "query=" + query))
+
+
 def read_github(slugs):
     """(the account gh runs as, {index: repository node}, {index: why it was not answered}).
     Raises Unread when a call gave no answer at all."""
@@ -347,7 +352,7 @@ def read_github(slugs):
         for i, slug in part:
             owner, name = slug.split("/", 1)
             fields.append(REPOSITORY % ("r%d" % i, json.dumps(owner), json.dumps(name)))
-        done = _gh(["api", "graphql", "-f", "query=query { viewer { login } %s }" % " ".join(fields)])
+        done = _graphql("query { viewer { login } %s }" % " ".join(fields))
         try:
             body = json.loads(done.stdout)
         except (TypeError, ValueError):

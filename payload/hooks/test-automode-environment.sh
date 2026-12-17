@@ -39,7 +39,6 @@ for e in json.load(sys.stdin):
         print(e)
         break' "$2"
 }
-id_of() { printf '%s\n' "$1" | sed -n 's/.*--yes \([0-9a-f]\{12\}\).*/\1/p' | head -1; }
 sha() { shasum "$1" | cut -d' ' -f1; }
 
 # ---------------------------------------------------------------------------
@@ -52,7 +51,7 @@ same "showing the diff exits 0" 0 "$code"
 has "the diff takes out an old line" '-**Source control**: example-org/alpha only' "$out"
 has "and puts in a line for a repository" '+**Trusted repo: example-org/alpha** (private)' "$out"
 has "it says nothing was saved" "Nothing was saved" "$out"
-[ -n "$(id_of "$out")" ] && check "and gives the id a save needs" ok || check "and gives the id a save needs" "no --yes id in: ${out:0:1500}"
+[ -n "$(ae_id "$out")" ] && check "and gives the id a save needs" ok || check "and gives the id a save needs" "no --yes id in: ${out:0:1500}"
 same "showing changes no byte of the settings file" "$before" "$(sha "$AE_SETTINGS")"
 ls "$AE_STATE"/settings-before-* > /dev/null 2>&1 \
   && check "and keeps no copy, since it saved nothing" "a copy was written" \
@@ -147,15 +146,19 @@ out="$(gen --yes 2>&1)"; code=$?
 same "and changes nothing either" "$before" "$(sha "$AE_SETTINGS")"
 
 shown="$(gen 2>&1)"
-out="$(gen --yes "$(id_of "$shown")" 2>&1)"; code=$?
+out="$(gen --yes "$(ae_id "$shown")" 2>&1)"; code=$?
 same "a save with the shown diff's id exits 0" 0 "$code"
 has "and says it saved" "Saved" "$out"
-copy="$(ls "$AE_STATE"/settings-before-*.local.json 2>/dev/null | head -1)"
+copy=""
+for before_copy in "$AE_STATE"/settings-before-*.local.json; do
+  if [ -e "$before_copy" ]; then copy="$before_copy"; break; fi
+done
 [ -n "$copy" ] && cmp -s "$copy" "$TMPROOT/save/original.json" \
   && check "a copy of the file as it was is kept first" ok \
   || check "a copy of the file as it was is kept first" "no copy equal to the original under $AE_STATE"
 has "the save says where the copy is" "$copy" "$out"
-outside="$(python3 - "$TMPROOT/save/original.json" "$AE_SETTINGS" <<'EOF'
+# Read outside the substitution: bash 3.2 refuses a heredoc holding a quote inside one.
+IFS= read -r -d '' outside_py <<'EOF' || true
 import json, sys
 old, new = open(sys.argv[1]).read(), open(sys.argv[2]).read()
 a, b = old.index('"environment": ['), new.index('"environment": [')
@@ -163,7 +166,7 @@ za, zb = old.index("]", old.index("Org-specific")), new.index("]", new.index("Or
 print("same" if old[:a] == new[:b] and old[za:] == new[zb:] else "differs")
 print("list" if json.loads(new)["autoMode"]["environment"][0] == "$defaults" else "nolist")
 EOF
-)"
+outside="$(python3 -c "$outside_py" "$TMPROOT/save/original.json" "$AE_SETTINGS" </dev/null)"
 same "every byte outside the one list is as it was, and the list is the new one" "same list" "$(printf '%s' "$outside" | tr '\n' ' ' | sed 's/ $//')"
 out="$(gen 2>&1)"; code=$?
 has "run again, it has nothing to change" "Nothing to change" "$out"
@@ -249,7 +252,7 @@ same "and left as it was" "$before" "$(sha "$AE_SETTINGS")"
 printf '{"autoMode": {"environment": ["one"]}, "autoMode": {"environment": ["**Trusted repos**: two"]}}\n' > "$AE_SETTINGS"
 before="$(sha "$AE_SETTINGS")"
 shown="$(gen 2>&1)"
-out="$(gen --yes "$(id_of "$shown")" 2>&1)"; code=$?
+out="$(gen --yes "$(ae_id "$shown")" 2>&1)"; code=$?
 [ "$code" -ne 0 ] && check "a save whose result would not be the list that was shown is refused" ok \
   || check "a save whose result would not be the list that was shown is refused" "exit 0: ${out:0:600}"
 same "and the file is left as it was" "$before" "$(sha "$AE_SETTINGS")"
@@ -460,7 +463,7 @@ lacks "and never as one approval on every pull request" "1 code owner approval" 
 # The id is of one list: a list that changed after it was shown is not saved under it.
 # ---------------------------------------------------------------------------
 ae_fixture "$TMPROOT/stale-github"
-shown="$(gen 2>&1)"; old="$(id_of "$shown")"
+shown="$(gen 2>&1)"; old="$(ae_id "$shown")"
 before="$(sha "$AE_SETTINGS")"
 ae_github "repos['example-org/two-words']['rulesets'] = {'totalCount': 0, 'nodes': []}"
 out="$(gen --yes "$old" 2>&1)"; code=$?
@@ -468,7 +471,7 @@ same "an id shown before GitHub's answers changed is refused" 2 "$code"
 has "saying it is not the id of the list as it is now" "is not the id of the list shown above" "$out"
 same "and nothing is saved" "$before" "$(sha "$AE_SETTINGS")"
 ae_fixture "$TMPROOT/stale-list"
-shown="$(gen 2>&1)"; old="$(id_of "$shown")"
+shown="$(gen 2>&1)"; old="$(ae_id "$shown")"
 python3 - "$AE_SETTINGS" <<'EOF'
 import json, sys
 d = json.load(open(sys.argv[1]))
