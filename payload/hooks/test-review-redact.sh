@@ -43,6 +43,18 @@ kept(){ # kept <label> <text>: comes back exactly
   out="$(redact "$2")"
   [ "$out" = "$2" ] && check "$1" ok || check "$1" "came back: $out"
 }
+# alone <label> <line> <next line> <secret part>: a line ending in a continuation, with no key cut
+# by it, comes back as the two lines would each alone, and the secret is gone.
+alone(){
+  local out want
+  out="$(redact "$2"$'\n'"$3")"
+  want="$(redact "$2")"$'\n'"$(redact "$3")"
+  if [ "$out" != "$want" ]; then
+    check "$1" "came back: ${out:0:200}; each line alone: ${want:0:200}"
+  else
+    case "$out" in *"$4"*) check "$1" "left in: $4" ;; *) check "$1" ok ;; esac
+  fi
+}
 
 echo "review-redact: shapes a command or a finding can hold a secret in"
 gone "a short password in an environment assignment" "PGPASSWORD=hunter2pw psql -c 'select 1'" "hunter2pw"
@@ -63,6 +75,16 @@ gone "a short password in a JSON body" "curl -d '{\"password\":\"hunter2pw\"}' h
 gone "a token in an Authorization header with no scheme" "curl -H 'Authorization: Zz9FAKEfake0123yY8xX7wW6' https://example.invalid" "Zz9FAKEfake0123yY8xX7wW6"
 gone "a known token split by a line continuation" "curl -H 'Authorization: token ghp_FAKEfake01\\
 23456789abcdFAKE' https://example.invalid" "ghp_FAKEfake01" "23456789abcdFAKE"
+gone "a known token cut after its sixteenth character" "curl -H 'Authorization: token ghp_FAKEfake01234567\\
+789abcdFAKEtail' https://example.invalid" "ghp_FAKEfake01234567" "789abcdFAKEtail"
+gone "a secret word that starts the name" "SECRET_KEY_BASE=FAKEfake0123456789 rails server" "FAKEfake0123456789"
+gone "a password after curl -u, other flags before it" "curl -s -X POST -u admin:S3cr3tPassw0rdFAKE https://example.invalid/x" "S3cr3tPassw0rdFAKE"
+
+echo "review-redact: a continuation after a word holding a token's start"
+alone "task- then a password" 'run --task-id\' 'password=hunter2hunter2hunter2' "hunter2hunter2"
+alone "disk- then a Bearer token" 'mount /dev/disk-\' 'Bearer FAKEfake0123456789tokenvalue' "FAKEfake0123456789"
+alone "task- then --token" 'run --task-\' '--token FAKEfake0123456789tokenvalue' "FAKEfake0123456789"
+alone "disk- then api_key:" 'ls disk-\' 'api_key: FAKEfake0123456789tokenvalue' "FAKEfake0123456789"
 
 echo "review-redact: text with no secret comes back as it went in"
 kept "a variable standing for a password" 'PGPASSWORD=$PGPASS psql; export DB_PASS="$(cat ~/.pass)"'
@@ -79,6 +101,16 @@ kept "a line continuation with no secret" 'git log --oneline \
 kept "a commit id and a long plain name" 'at 4dbee97a1c2e3f4a5b6c7d8e9f00112233445566 run_every_hook_against_its_own_suite_now'
 kept "a private key header with no key under it" '-----BEGIN PRIVATE KEY-----
 -----END PRIVATE KEY-----'
+kept "git config given through the environment" 'GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.fsmonitor GIT_CONFIG_VALUE_0=false git status'
+kept "names holding AUTHOR, PASSED, KEYBOARD and a plural" 'GIT_AUTHOR_DATE=2026-12-16T19:00:00 PASSED=123456 KEYBOARD_LAYOUT=dvorak-layout MAX_TOKENS=100000 API_KEYS=present'
+kept "PASS inside a name, not its end" 'ARCH_PASS_TODAY=yes-it-did BYPASSED_ROUTES_SINCE=yesterday'
+kept "date -u and other commands whose -u is no user" "date -u +%Y-%m-%dT%H:%M:%SZ; docker run -u 1000:1000 image; sort -u a:b"
+kept "code with key before a colon" 'key: keyOf(identifierName, agentName)'
+kept "a label ending in Key" 'defaults.set(value, forKey: someVeryLongIdentifierName)'
+kept "a shell default after key" 'echo "${key:-default_value_that_is_long}"'
+kept "a workflow cache key" '          key: shared-playwright-cache-${{ runner.os }}-${{ hashFiles(x) }}'
+kept "a property path after key" '    dispatchEvent(new KeyboardEvent("keydown", { key: event.data.drKeyName, bubbles: true }));'
+kept "a pattern after a key name" "HOOKS_KEY_ANY_CASE='[hH][oO][oO][kK][sS][pP][aA][tT][hH]'"
 
 echo
 echo "passed: $pass, failed: $fail"

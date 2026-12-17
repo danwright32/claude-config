@@ -27,17 +27,31 @@ s/(--[A-Za-z0-9_-]*([Tt][Oo][Kk][Ee][Nn]|[Aa][Pp][Ii][-_]?[Kk][Ee][Yy]|[Ss][Ee][
 # A value given to a variable whose upper case name says it holds a secret, any length from six:
 # PGPASSWORD=..., DB_PASS=..., AWS_SECRET_ACCESS_KEY=.... A value starting like a variable, a
 # command, a path or a placeholder is kept, and so is a short flag like SKIP_KEY_CHECK=1. A quoted
-# value is taken whole, every word of it.
-s/(^|[^A-Za-z0-9_])([A-Z0-9_]*(PASS|PASSWD|PASSWORD|SECRET|TOKEN|KEY|AUTH|CREDENTIALS?)[A-Z0-9_]*=)"[^$<{/~."][^"]{5,}"/\1\2"[REDACTED]"/g
-s/(^|[^A-Za-z0-9_])([A-Z0-9_]*(PASS|PASSWD|PASSWORD|SECRET|TOKEN|KEY|AUTH|CREDENTIALS?)[A-Z0-9_]*=)'[^$<{/~.'][^']{5,}'/\1\2'[REDACTED]'/g
-s/(^|[^A-Za-z0-9_])([A-Z0-9_]*(PASS|PASSWD|PASSWORD|SECRET|TOKEN|KEY|AUTH|CREDENTIALS?)[A-Z0-9_]*=)(["']?)[^$<{/~.[:space:]"'][^[:space:]"';&|)]{5,}/\1\2\4[REDACTED]/g
-# A password inside an address (scheme://user:password@host), and after curl's -u or --user.
+# value is taken whole, every word of it. The word is a whole part of the name: its end (DB_PASS,
+# PGPASSWORD, API_KEY), or bounded by _ on both sides or the name's start (SECRET_KEY_BASE), so
+# PASSED, AUTHOR, KEYBOARD and NEXTAUTH_URL are not secrets. PASS and AUTH count only as the end,
+# since ARCH_PASS_TODAY and AUTH_URL name no secret. A plural (MAX_TOKENS, API_KEYS) is not a
+# secret's name. GIT_CONFIG_KEY_n names a git setting, so it is set aside around these rules.
+# The rules run only on a line where such a word comes before an =, which a plain search finds at
+# a small part of their cost.
+/(PASS|SECRET|TOKEN|KEY|AUTH|CREDENTIAL)[A-Z0-9_]*=/{
+s/(^|[^A-Za-z0-9_])GIT_CONFIG_KEY_/\1GIT_CONFIG_K@@EY_/g
+s/(^|[^A-Za-z0-9_])(([A-Z0-9_]*(PASS|PASSWD|PASSWORD|PASSPHRASE|SECRET|TOKEN|KEY|AUTH|CREDENTIALS?)|([A-Z0-9_]*_)?(PASSWD|PASSWORD|PASSPHRASE|SECRET|TOKEN|KEY|CREDENTIALS?)_[A-Z0-9_]*)=)"[^[$<{/~."][^"]{5,}"/\1\2"[REDACTED]"/g
+s/(^|[^A-Za-z0-9_])(([A-Z0-9_]*(PASS|PASSWD|PASSWORD|PASSPHRASE|SECRET|TOKEN|KEY|AUTH|CREDENTIALS?)|([A-Z0-9_]*_)?(PASSWD|PASSWORD|PASSPHRASE|SECRET|TOKEN|KEY|CREDENTIALS?)_[A-Z0-9_]*)=)'[^[$<{/~.'][^']{5,}'/\1\2'[REDACTED]'/g
+s/(^|[^A-Za-z0-9_])(([A-Z0-9_]*(PASS|PASSWD|PASSWORD|PASSPHRASE|SECRET|TOKEN|KEY|AUTH|CREDENTIALS?)|([A-Z0-9_]*_)?(PASSWD|PASSWORD|PASSPHRASE|SECRET|TOKEN|KEY|CREDENTIALS?)_[A-Z0-9_]*)=)(["']?)[^[$<{/~.[:space:]"'][^[:space:]"';&|)]{5,}/\1\2\7[REDACTED]/g
+s/GIT_CONFIG_K@@EY_/GIT_CONFIG_KEY_/g
+}
+# A password inside an address (scheme://user:password@host), and after curl's -u or --user in
+# the same command, where the user has no % or + (date -u +%H:%M and docker run -u 1000:1000 are
+# no user and password).
 s/(:\/\/[^/:@[:space:]"']+:)[^/@[:space:]"'$][^/@[:space:]"']*@/\1[REDACTED]@/g
-s/((^|[[:space:]])(-u|--user)[[:space:]]*["']?[^[:space:]:"'$]+:)[^[:space:]"'$][^[:space:]"']*/\1[REDACTED]/g
-# A header whose name ends in Auth, Authorization, Key, Token, Secret or Signature, sixteen
-# characters or more: X-Auth: <hex>, Authorization: <token> with no scheme. A scheme word
-# (Basic, Bearer, token) is shorter, so the rules for what follows it still apply.
-s/([A-Za-z0-9-]*([Aa][Uu][Tt][Hh]([Oo][Rr][Ii][Zz][Aa][Tt][Ii][Oo][Nn])?|[Kk][Ee][Yy]|[Tt][Oo][Kk][Ee][Nn]|[Ss][Ee][Cc][Rr][Ee][Tt]|[Ss][Ii][Gg][Nn][Aa][Tt][Uu][Rr][Ee]):[[:space:]]*)[^[:space:]"',$]{16,}/\1[REDACTED]/g
+s/(curl[[:space:]]([^|;&]*[[:space:]])?(-u|--user)[[:space:]]*["']?[^[:space:]:"'$%+]+:)[^[:space:]"'$][^[:space:]"']*/\1[REDACTED]/g
+# A header whose name is Auth, Authorization, Key, Token, Secret or Signature, alone or as the last
+# part after a hyphen, standing at the start of the line or after a space or quote, with a value of
+# sixteen characters or more: X-Auth: <hex>, Authorization: <token> with no scheme. A scheme word
+# (Basic, Bearer, token) is shorter, so the rules for what follows it still apply. A value that
+# starts with - ( or {, or runs on into $ ( { or a dot, is code (forKey:, key: keyOf(x), ${key:-x}).
+s/(^|[[:space:]"'])(([A-Za-z0-9]+-)*([Aa][Uu][Tt][Hh]([Oo][Rr][Ii][Zz][Aa][Tt][Ii][Oo][Nn])?|[Kk][Ee][Yy]|[Tt][Oo][Kk][Ee][Nn]|[Ss][Ee][Cc][Rr][Ee][Tt]|[Ss][Ii][Gg][Nn][Aa][Tt][Uu][Rr][Ee]):[[:space:]]*)[^-[:space:]"',$(){}.][^[:space:]"',$(){}.]{15,}([[:space:]"',;]|$)/\1\2[REDACTED]\6/g
 # A key in a query string, six characters or more.
 s/([?&]([Kk][Ee][Yy]|[Aa][Pp][Ii][-_]?[Kk][Ee][Yy]|[Tt][Oo][Kk][Ee][Nn]|[Aa][Cc][Cc][Ee][Ss][Ss]_[Tt][Oo][Kk][Ee][Nn]|[Ss][Ii][Gg]|[Ss][Ii][Gg][Nn][Aa][Tt][Uu][Rr][Ee]|[Ss][Ee][Cc][Rr][Ee][Tt]|[Pp][Aa][Ss][Ss]([Ww][Oo][Rr][Dd])?|[Aa][Uu][Tt][Hh])=)[^&[:space:]"'#$]{6,}/\1[REDACTED]/g
 # A password, secret, token or key as a JSON string of any length holding a digit, so a schema's
@@ -63,10 +77,13 @@ s/@@cf40@@[A-Za-z0-9_-]{40}@@/[REDACTED]/g
 # A known token cut by a line continuation: each line has been through every rule above, the next
 # line is joined to this one only to find the cut, both halves are redacted, and the first line is
 # printed and the second sent back through every rule as a line of its own. Lines in, lines out:
-# the allow rule sweep pairs each rule with its answer by line.
+# the allow rule sweep pairs each rule with its answer by line. The cut is a known start at the
+# start of a word (never the sk- of task- or disk-), or a head a rule above already took out,
+# glued to the backslash. The next line's first word is the tail only when no = or : follows it,
+# so a name a rule keys on (password=, api_key:) is never taken for one.
 /\\$/{
 $!N
-s/(sb_secret_|sk-|gh[pousr]_|github_pat_|xox[abprs]-|AKIA|AIza)[A-Za-z0-9_-]*(\\)(\n)[[:space:]]*[A-Za-z0-9_-]+/[REDACTED]\2\3[REDACTED]/
+s/((^|[^A-Za-z0-9-])(sb_secret_|sk-|gh[pousr]_|github_pat_|xox[abprs]-|AKIA|AIza)[A-Za-z0-9_-]*|\[REDACTED\])(\\)(\n)([[:space:]]*)[A-Za-z0-9_-]+([^=:A-Za-z0-9_-]|$)/\2[REDACTED]\4\5\6[REDACTED]\7/
 P
 D
 }
