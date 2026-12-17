@@ -6,6 +6,7 @@ versions of the gate in a throwaway fixture, and lists every row whose verdict d
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -38,13 +39,18 @@ controls, and lists every row whose verdict differs.
   --max       at most this many rows this run, to keep one run inside a time limit.
 
 Every row is judged in the fixture's checkout, never in the folder it was recorded in, so the
-verdict comes from the gate and not from what that folder holds today. A record keeps no text of
-the script files the gate read, only a hash of each. A file git tracks is read back from git by
-its blob id, in the checkout it was recorded in or else --repo, or from disk while its blob still
-matches; any other file is read from disk while its sha256 still matches. It is put at its place
-relative to the recorded folder, readable by this account alone, before the row and taken away
-after it. A row whose file cannot be brought back as it was is listed as unreplayable, never
-answered. Nothing a row holds is ever run: the gate only reads the call.
+verdict comes from the gate and not from what that folder holds today. The checkout a call was
+recorded in (the nearest folder at or above its recorded folder that holds a .git today, else that
+folder) stands for the fixture's: its path in the call is written as the fixture's, and the call
+runs in the fixture's folder for the one it ran in. A path outside that checkout reaches the gate
+as it was recorded. A record keeps no text of the script files the gate read, only a hash of each.
+A file git tracks is read back from git by its blob id, in the checkout it was recorded in or else
+--repo, or from disk while its blob still matches; any other file is read from disk while its
+sha256 still matches. It is put at its place in the fixture, readable by this account alone,
+before the row and taken away after it. A file recorded outside the checkout is read by the gate
+where it is, so only while it is on disk as recorded. A row whose file cannot be brought back as
+it was is listed as unreplayable, never answered. Nothing a row holds is ever run: the gate only
+reads the call.
 
 Every row is a call the gate refused, so a row both versions let through is listed as refused by
 neither: the fixture did not reproduce that refusal, and it says nothing about either version.
@@ -52,7 +58,8 @@ neither: the fixture did not reproduce that refusal, and it says nothing about e
 Exit: 0 every row replayed and every verdict the same; 1 a row to read: a verdict differs, a
 refusal neither version makes, or a row neither version answered; 2 a usage mistake; 3 nothing
 was measured: a control answered other than planted, the watcher died, the records could not be
-read, or no row was replayed; 4 rows are left, so run it again with the same results file.
+read, no row was replayed, or the replay stopped on an error of its own; 4 rows are left, so run
+it again with the same results file.
 """
 
 DEV = "@DEV@"
@@ -138,14 +145,24 @@ def version(spec, repo, work, name):
 
 
 def read_records(paths):
-    """Rows of (name, tool, input, recorded cwd, [file entry as recorded], flags), in order."""
-    rows = []
+    """Rows of (name, tool, input, recorded cwd, [file entry as recorded], flags), in order. A row
+    is skipped later when its name is in the results already, so no two rows share one: a file is
+    named by everything before its .jsonl, which tells a log's set aside file from its live one,
+    and a name used before gets its count after it."""
+    rows, stems = [], {}
     for path in paths:
         try:
             text = open(path, encoding="utf-8", errors="replace").read()
         except OSError as e:
             raise Unmeasured("could not read %s (%s)" % (path, e.strerror))
-        stem = os.path.basename(path).split(".")[0]
+        stem = os.path.basename(path)
+        for end in (".jsonl", ".json"):
+            if stem.endswith(end) and len(stem) > len(end):
+                stem = stem[:-len(end)]
+                break
+        stems[stem] = stems.get(stem, 0) + 1
+        if stems[stem] > 1:
+            stem = "%s~%d" % (stem, stems[stem])
         if text.lstrip().startswith("["):
             try:
                 found = json.loads(text)
@@ -172,6 +189,11 @@ def read_records(paths):
             if r.get("withheld"):
                 flags.append("withheld")
             rows.append((name, r.get("tool") or "", r.get("input"), r.get("cwd") or "", files, flags))
+    seen = {}
+    for i, row in enumerate(rows):
+        seen[row[0]] = seen.get(row[0], 0) + 1
+        if seen[row[0]] > 1:
+            rows[i] = ("%s~%d" % (row[0], seen[row[0]]),) + row[1:]
     return rows
 
 
@@ -272,15 +294,44 @@ def bring_back(files, repo):
     return out, ""
 
 
-def place_files(fix, cwd, files):
-    """Put each file at its place relative to the recorded folder. A file recorded outside that
-    folder is read by the gate where it is, which bring_back found still as recorded. Returns what
-    was made, and why a file could not be put back, which leaves the row unreplayable."""
+def root_of(cwd):
+    """The checkout a call was recorded in: the nearest folder, the recorded one or one above it,
+    that holds a .git today, which is where git puts a checkout's top. The recorded folder itself
+    where there is none, or it is gone."""
+    cwd = os.path.normpath(cwd) if os.path.isabs(cwd or "") else ""
+    d = cwd
+    while len(d) > 1:
+        if os.path.lexists(os.path.join(d, ".git")):
+            return d
+        d = os.path.dirname(d)
+    return cwd if len(cwd) > 1 else ""
+
+
+def moved(value, root, dev):
+    """The tool input with the recorded checkout's path written as the fixture's, wherever it is a
+    whole path or the start of one. A longer name that only starts the same way is left alone."""
+    if isinstance(value, dict):
+        return {k: moved(v, root, dev) for k, v in value.items()}
+    if isinstance(value, list):
+        return [moved(v, root, dev) for v in value]
+    if isinstance(value, str) and root:
+        part = "A-Za-z0-9._~+@%-"
+        return re.sub("(?<![%s])%s(?![%s])" % (part, re.escape(root), part), lambda _: dev, value)
+    return value
+
+
+def place_files(fix, root, files):
+    """Put each file at its place in the fixture, relative to the checkout it was recorded in. A
+    file recorded outside that checkout is read by the gate where it is, so it must be on disk as
+    it was recorded: one brought back from git whose text on disk has changed since leaves the row
+    unreplayable. Returns what was made, and why a file could not be put back."""
     made = []
     for path, data in files:
-        if not cwd or not path.startswith(cwd.rstrip("/") + "/"):
+        if not root or not path.startswith(root + "/"):
+            if on_disk(path) != data:
+                return made, "%s is outside the folder the call ran in, and not on disk as recorded" % os.path.basename(path)
             continue
-        dest = os.path.join(fix.dev, os.path.relpath(path, cwd))
+        dest = os.path.join(fix.dev, os.path.relpath(path, root))
         if not os.path.realpath(dest).startswith(fix.dev + "/") or os.path.lexists(dest):
             return made, "%s could not be put back in the fixture" % os.path.basename(path)
         os.makedirs(os.path.dirname(dest), exist_ok=True)
@@ -291,16 +342,20 @@ def place_files(fix, cwd, files):
     return made, ""
 
 
-def run_gate(gate, fix, tool, tool_input, state):
-    ti = json.loads(json.dumps(tool_input).replace(DEV, fix.dev))
-    payload = json.dumps({"tool_name": tool, "session_id": SESSION, "cwd": fix.dev, "tool_use_id": "toolu_replay",
+def run_gate(gate, fix, tool, tool_input, state, root="", here=""):
+    """One gate's answer to the call, run in HERE, the fixture's folder for the one the call was
+    recorded in. The recorded checkout's path is moved first, so the fixture's own path is never
+    read as one."""
+    here = here or fix.dev
+    ti = json.loads(json.dumps(moved(tool_input, root, fix.dev)).replace(DEV, fix.dev))
+    payload = json.dumps({"tool_name": tool, "session_id": SESSION, "cwd": here, "tool_use_id": "toolu_replay",
                           "hook_event_name": "PreToolUse", "tool_input": ti})
     env = {k: v for k, v in os.environ.items() if k not in ("CLAUDE_CODE_SESSION_ID", "PAYLOAD_WRITE_REFUSAL_LOG")}
     env.update({"SYNC_WATCH_PID_FILE": fix.pidf, "SYNC_HOLD_FILE": os.path.join(fix.root, "no-hold"),
                 "PAYLOAD_WRITE_STATE_DIR": state, "PAYLOAD_WRITE_REFUSAL_LOG": "off"})
     try:
         p = subprocess.run(["bash", gate], input=payload.encode(), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                           env=env, cwd=fix.dev, timeout=120)
+                           env=env, cwd=here, timeout=120)
     except subprocess.TimeoutExpired:
         return 124, "the gate gave no answer within 120 seconds"
     said = (p.stderr or p.stdout).decode("utf-8", "replace").strip().split("\n", 1)[0]
@@ -308,15 +363,34 @@ def run_gate(gate, fix, tool, tool_input, state):
 
 
 def replay(fix, gates, states, name, tool, tool_input, cwd, files):
-    """(old answer, new answer), or None and why the row was not answered."""
-    made, why = [], ""
+    """(old answer, new answer), or None and why the row was not answered. The checkout the call
+    was recorded in stands for the fixture's, so the call runs in the fixture's folder for the one
+    it was recorded in, which is made for the row where the fixture has none."""
+    made, folders, why = [], [], ""
+    root = root_of(cwd)
+    here = fix.dev
+    if root and os.path.normpath(cwd).startswith(root + "/"):
+        here = os.path.join(fix.dev, os.path.relpath(os.path.normpath(cwd), root))
     try:
-        made, why = place_files(fix, cwd, files)
-        out = None if why else [run_gate(g, fix, tool, tool_input, s) for g, s in zip(gates, states)]
+        made, why = place_files(fix, root, files)
+        d = here
+        while not why and not os.path.lexists(d):
+            folders.append(d)
+            d = os.path.dirname(d)
+        for d in reversed(folders):
+            os.mkdir(d)
+        if not why and not (os.path.isdir(here) and (os.path.realpath(here) + "/").startswith(fix.dev + "/")):
+            why = "the folder the call ran in could not be made in the fixture"
+        out = None if why else [run_gate(g, fix, tool, tool_input, s, root, here) for g, s in zip(gates, states)]
     finally:
         for m in made:
             try:
                 os.unlink(m)
+            except OSError:
+                pass
+        for d in folders:
+            try:
+                os.rmdir(d)
             except OSError:
                 pass
     if not fix.alive():
@@ -454,4 +528,9 @@ if __name__ == "__main__":
         sys.exit(main())
     except Unmeasured as e:
         print("payload-gate-replay: nothing measured: %s" % e, file=sys.stderr)
+        sys.exit(3)
+    except Exception as e:
+        # Python's own exit for an error is 1, which here means a row to read.
+        print("payload-gate-replay: nothing concluded: the replay stopped on an error of its own (%s: %s)"
+              % (type(e).__name__, e), file=sys.stderr)
         sys.exit(3)

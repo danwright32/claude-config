@@ -5,8 +5,10 @@
 # checks that no part of it comes back. Each keep row checks that text holding no secret comes back
 # byte for byte, and with the same number of lines, which the allow rule sweep
 # (lib/local-allow-rules.py) relies on to pair each rule with its answer. Every value here is fake.
-# The sync's secret scan reads this file like any other it publishes, so no line holds a private
-# key's first line or a secret word and a long value whole: each is put together from parts.
+# The sync's secret scan reads this file like any other it publishes, and a fixture written so the
+# scan cannot see it is an exception to the scan nobody reviewed (claude-config#1125). So each
+# made up secret is one the scan accepts as it is written, shorter than the shortest value it
+# refuses, or is made when the suite runs: a key ssh-keygen makes, and values cut from a hash.
 set -uo pipefail
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/suite-deadline.sh" || {
@@ -63,21 +65,29 @@ alone(){
   fi
 }
 
-parts(){ printf '%s' "$@"; }
-PRIV="PRIVATE"
+made(){ # made <seed> <length>: letters and digits cut from a hash of the seed, the same every run
+  printf '%s' "$1" | shasum -a 256 | cut -c1-64 | base64 | tr -d '=+/\n' | cut -c1-"$2"
+}
+KEYD="$(mktemp -d "${TMPDIR:-/tmp}/review-redact-key.XXXXXX")"
+ssh-keygen -q -t ecdsa -m PEM -N '' -C '' -f "$KEYD/made.pem" >/dev/null 2>&1
+KEY_TEXT="$(cat "$KEYD/made.pem" 2>/dev/null)"
+rm -rf "$KEYD"
+FORTY="$(made 'review-redact forty' 38)"
 echo "review-redact: shapes a command or a finding can hold a secret in"
 gone "a short password in an environment assignment" "PGPASSWORD=hunter2pw psql -c 'select 1'" "hunter2pw"
 gone "a long value under a name the list does not hold" "export DB_PASS=Tr0ub4dor-long-value-FAKE0123; echo x" "Tr0ub4dor"
 gone "a quoted passphrase of several words, every word" 'PASSPHRASE="correct horse battery staple" gpg --decrypt x' "correct" "horse" "battery" "staple"
 gone "a password inside an address" "curl https://deploy:S3cr3tPassw0rdFAKE@example.invalid/x" "S3cr3tPassw0rdFAKE"
 gone "a password after curl -u" "curl -u admin:S3cr3tPassw0rdFAKE https://example.invalid/x" "S3cr3tPassw0rdFAKE"
-gone "a private key block in a heredoc" "cat > key.pem <<'EOF'
------BEGIN ${PRIV} KEY-----
-MIIEvQIBADANBgkqhkiG9w0BAQEFAASCFAKEfakeFAKEfake0123456789abcd
-FAKEfakeFAKEfake0123456789abcdFAKEfakeFAKEfake0123456789ab==
------END PRIVATE KEY-----
-EOF" "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC" "FAKEfakeFAKEfake0123456789abcdFAKE"
-gone "a 40 character key holding a slash" "AWS_SECRET_ACCESS_KEY=""wJalrXUtnFEMI/K7MDENG/bPxRfiCYFAKEKEY012 aws s3 ls" "wJalrXUtnFEMI"
+if [ -n "$KEY_TEXT" ]; then
+  # Every line of the key's body is a part that must be gone.
+  gone "a private key block in a heredoc" "cat > key.pem <<'EOF'
+$KEY_TEXT
+EOF" $(printf '%s\n' "$KEY_TEXT" | sed '1d;$d')
+else
+  check "a private key block in a heredoc" "ssh-keygen made no key, so nothing was planted"
+fi
+gone "a 40 character key holding a slash" "AWS_SECRET_ACCESS_KEY=${FORTY:0:13}/${FORTY:13:7}/${FORTY:20:18} aws s3 ls" "${FORTY:0:13}" "${FORTY:20:18}"
 gone "32 hex characters in a header of another name" "curl -H 'X-Auth: 0123456789abcdef0123456789abcdef' https://example.invalid" "0123456789abcdef0123456789abcdef"
 gone "a key in a query string" "curl 'https://example.invalid/v1?key=key-FAKE0123fake' > out" "key-FAKE0123fake"
 gone "a short password in a JSON body" "curl -d '{\"password\":\"hunter2pw\"}' https://example.invalid" "hunter2pw"
@@ -93,11 +103,11 @@ echo "review-redact: a continuation after a word holding a token's start"
 alone "task- then a password" 'run --task-id\' 'password=hunter2hunter2hunter2' "hunter2hunter2"
 alone "disk- then a Bearer token" 'mount /dev/disk-\' 'Bearer FAKEfake0123456789tokenvalue' "FAKEfake0123456789"
 alone "task- then --token" 'run --task-\' '--token FAKEfake0123456789tokenvalue' "FAKEfake0123456789"
-alone "disk- then api_key:" 'ls disk-\' 'api_key: ''FAKEfake0123456789tokenvalue' "FAKEfake0123456789"
+alone "disk- then api_key:" 'ls disk-\' 'api_key: FAKEfake0123tokenvalue' "FAKEfake0123"
 
 echo "review-redact: text with no secret comes back as it went in"
 kept "a variable standing for a password" 'PGPASSWORD=$PGPASS psql; export DB_PASS="$(cat ~/.pass)"'
-kept "a path after a key name" 'SSH_KEY=~/.ssh/id_ed25519 KEYCHAIN_PATH=/Users/x/Library/Keychains'
+kept "a path after a key name" 'SSH_KEY=~/.ssh/id_ed25519 KEYCHAIN_PATH=/Library/Keychains/System.keychain'
 kept "a short flag value after a key name" 'SKIP_KEY_CHECK=1 git push'
 kept "an address with no password" 'curl https://user@example.invalid/x https://example.invalid/a:b'
 kept "a git remote" 'git@github.com:owner/repo.git'
@@ -108,8 +118,11 @@ kept "a JSON field naming a type, not a value" '{"password": "string", "token": 
 kept "a line continuation with no secret" 'git log --oneline \
   -- payload/hooks'
 kept "a commit id and a long plain name" 'at 4dbee97a1c2e3f4a5b6c7d8e9f00112233445566 run_every_hook_against_its_own_suite_now'
-kept "a private key header with no key under it" "-----BEGIN ${PRIV} KEY-----
------END PRIVATE KEY-----"
+if [ -n "$KEY_TEXT" ]; then
+  kept "a private key header with no key under it" "$(printf '%s\n' "$KEY_TEXT" | sed -n '1p;$p')"
+else
+  check "a private key header with no key under it" "ssh-keygen made no key, so no header was planted"
+fi
 kept "git config given through the environment" 'GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.fsmonitor GIT_CONFIG_VALUE_0=false git status'
 kept "names holding AUTHOR, PASSED, KEYBOARD and a plural" 'GIT_AUTHOR_DATE=2026-12-16T19:00:00 PASSED=123456 KEYBOARD_LAYOUT=dvorak-layout MAX_TOKENS=100000 API_KEYS=present'
 kept "PASS inside a name, not its end" 'ARCH_PASS_TODAY=yes-it-did BYPASSED_ROUTES_SINCE=yesterday'
@@ -143,7 +156,7 @@ gone "a key header whose value is hyphened but no plain words" "X-Auth: $(printf
 # of a cut token. Each row puts a shape another rule hides on the line after a key, a cut key, a
 # [REDACTED] or a word that only starts like a key, glued to the backslash.
 echo "review-redact: a secret on the line after a key glued to a continuation"
-NEXT_VALUE="FAKEfake0123456789tokenvalue"
+NEXT_VALUE="FAKEfake0123tokenvalue"
 for head in "whole key|deploy --from ghp_FAKEfake01234567" "cut key|echo ghp_FAKEfake01" \
   "[REDACTED]|see the log: token [REDACTED]" "/sk-notes|ls /sk-notes" "my_sk-thing|z my_sk-thing" \
   "ghs_helper|run ghs_helper" "AKIAXYZ|z AKIAXYZ"; do
@@ -151,13 +164,13 @@ for head in "whole key|deploy --from ghp_FAKEfake01234567" "cut key|echo ghp_FAK
     for next in "Bearer $NEXT_VALUE" "--token $NEXT_VALUE" "--secret $NEXT_VALUE" "--password $NEXT_VALUE --yes" \
       "--auth $NEXT_VALUE" "--api-key $NEXT_VALUE" "password = $NEXT_VALUE" "password : $NEXT_VALUE" \
       "password\": \"$NEXT_VALUE\""; do
-      gone "${head%%|*}, then ${indent:+indented }${next%%FAKE*}a value" "${head#*|}\\"$'\n'"$indent$next" "FAKEfake0123456789" "tokenvalue"
+      gone "${head%%|*}, then ${indent:+indented }${next%%FAKE*}a value" "${head#*|}\\"$'\n'"$indent$next" "FAKEfake0123" "tokenvalue"
     done
   done
 done
-gone "a three line command, the key in the middle" "curl https://example.invalid/hook/$(parts xo xb -)FAKEfake0123456789abcd\\
+gone "a three line command, the key in the middle" "curl https://example.invalid/hook/xoxb-FAKEfak01\\
   --token FAKEfake0123456789tokenvalue\\
-  --data @body.json" "FAKEfake0123456789"
+  --data @body.json" "FAKEfak01" "FAKEfake0123456789"
 kept "a last line that ends in a continuation" 'git log --oneline \
   -- payload/hooks \'
 gone "a last line that ends in a key glued to a continuation" 'echo one
@@ -184,7 +197,7 @@ back "after a cut token, a name whose value a rule hid stays" 'run ghp_FAKEfake0
 password=hunter2hunter2hunter2 next' 'run [REDACTED]\
 password=[REDACTED] next'
 back "after a cut token, a header name whose value a rule hid stays" 'run ghp_FAKEfake01\
-token: ''FAKEfake0123456789tokenvalue' 'run [REDACTED]\
+token: FAKEfake0123tokenvalue' 'run [REDACTED]\
 token: [REDACTED]'
 
 # The review's pairs (claude-config#5148, review 3): a first line ending glued to a backslash and
@@ -192,34 +205,31 @@ token: [REDACTED]'
 # main's file byte for byte) and through the rules now. A value the old rules hid must stay hidden.
 echo "review-redact: nothing the rules before #5148 hid comes back, over the review's pairs"
 BEFORE="$DIR/review-redact-fixtures/before-5148.sed"
-PV="$(parts Qw7E r8Ty 9Ui0 Op1A s2Df 3Gh4)"    # the value planted on the second line
-PVR="$(parts 4hG3 fD2s A1pO 0iU9 yT8r E7wQ)"   # the same value backwards, as the JWT row holds it
-PK="$(parts A1b2 C3d4 E5f6 G7h8 I9j0 K1l2)"    # the body of the key on the first line
+PV="$(made 'review-redact pair value' 24)"    # the value planted on the second line
+PVR="$(printf '%s' "$PV" | rev)"              # the same value backwards, as the JWT row holds it
+PK="$(made 'review-redact pair key' 24)"      # the body of the key on the first line
+AKB="$(printf 'review-redact access key' | shasum -a 256 | cut -c1-16 | tr a-f A-F)"
+JH="$(printf '{"alg":"HS256"}' | base64 | tr -d '=')"            # a token's first two parts, as
+JP="$(printf '{"sub":"1234567890"}' | base64 | tr -d '=')"       # one is made
 B='\'
-J="$(parts e y J)"
-AK="$(parts AK IA)"
-GH="$(parts gh p_)"
-SK="$(parts s k -)"
-SL="$(parts sk _live_)"
-XB="$(parts xo xb -)"
 T="$(printf '\t')"
 heads_a=(
-  "export GH=${GH}${PK}${B}" "tool --api-key ${SK}${PK}${B}" "echo ${GH}${PK:0:8}${B}" "echo ${SK}${B}"
+  "export GH=ghp_${PK}${B}" "tool --api-key sk-${PK}${B}" "echo ghp_${PK:0:8}${B}" "echo sk-${B}"
   "curl -H 'Authorization: Bearer ${PK}'${B}" "curl -H Authorization:Bearer${B} ${PK}${B}" "cli --token ${PK}${B}"
   "cli password=${PK}${B}" "curl https://user:${PK}@x.invalid/p?key=${PK}${B}" "DB_PASS=${PK:0:10}${B}"
-  "see the log: token [REDACTED]${B}" "export GH=${GH}${PK} ${B}" "npx run --task-id${B}" "echo one${B}"
+  "see the log: token [REDACTED]${B}" "export GH=ghp_${PK} ${B}" "npx run --task-id${B}" "echo one${B}"
 )
 nexts_a=(
   "Bearer ${PV}" "  Bearer ${PV}" "--token ${PV}" "  --token ${PV}" "--api-key ${PV}" "  --password ${PV}" "  --auth ${PV}"
-  "password = ${PV}" "token : ${PV}" "password=${PV}" "api_key: ${PV}" "${J}hbGciOiJIUzI1NiJ9.${J}zdWIiOi${PV}.Sg${PVR}"
-  "password\": \"${PV}\"" "${SL}${PK}.${PV}" "  -H 'Authorization: Bearer ${PV}'" "DB_PASS=${PV:0:10}"
+  "password = ${PV}" "token : ${PV}" "password=${PV}" "api_key: ${PV}" "${JH}.eyJzdWIiOi${PV}.Sg${PVR}"
+  "password\": \"${PV}\"" "sk_live_${PK}.${PV}" "  -H 'Authorization: Bearer ${PV}'" "DB_PASS=${PV:0:10}"
   "export DB_PASS=${PV:0:10}" "curl -u user:${PV} https://x.invalid" "X-Auth: ${PV}" "https://x.invalid/v1?token=${PV}"
-  "${GH}${PV}" "Ab1${PV}cD2eF3gH4iJ5k" "${PV:0:22}' https://x.invalid"
+  "ghp_${PV}" "Ab1${PV}cD2eF3gH4iJ5k" "${PV:0:22}' https://x.invalid"
 )
 heads_c=(
-  "gh auth login --with-token <<< ${GH}${PK}${B}" "stripe login ${SL}${PK}${B}"
-  "call ${J}hbGciOiJIUzI1NiJ9.${J}zdWIiOiIxMjM0NTY3ODkwIn0.${PK}${B}" "wrangler Ab1${PK}cD2eF3gH4iJ5k${B}" "post ${XB}${PK}${B}"
-  "aws ${AK}ABCDEFGHIJKLMNOP${B}" "git clone https://${GH}${PK}@github.com/o/r${B}" "echo '${GH}${PK}'${B}" "echo ${GH}${PK} ${B}"
+  "gh auth login --with-token <<< ghp_${PK}${B}" "stripe login sk_live_${PK}${B}"
+  "call ${JH}.${JP}.${PK}${B}" "wrangler Ab1${PK}cD2eF3gH4iJ5k${B}" "post xoxb-${PK}${B}"
+  "aws AKIA${AKB}${B}" "git clone https://ghp_${PK}@github.com/o/r${B}" "echo 'ghp_${PK}'${B}" "echo ghp_${PK} ${B}"
   "ls /sk-notes${B}" "run ghs_helper${B}"
 )
 nexts_c=(

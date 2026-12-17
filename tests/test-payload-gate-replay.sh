@@ -52,17 +52,22 @@ row_is(){ # row_is <name> <results file> <row> <old rc> <new rc> <verdict>
   [ "$got" = "$4 $5 $6" ] && check "$1" ok || check "$1" "row $3 was '$got', not '$4 $5 $6'"
 }
 flags_say(){ # flags_say <name> <results file> <row> <text>
-  awk -F'\t' -v r="$3" '$1 == r { print $5 }' "$2" | grep -q -F "$4" \
-    && check "$1" ok || check "$1" "row $3 flags were '$(awk -F'\t' -v r="$3" '$1 == r { print $5 }' "$2")'"
+  local got; got="$(awk -F'\t' -v r="$3" '$1 == r { print $5 }' "$2")"
+  case "$got" in *"$4"*) check "$1" ok ;; *) check "$1" "row $3 flags were '$got'" ;; esac
 }
-records(){ # records <file> <json list of [command, files, withheld]>: a log as the gate writes it
+records(){ # records <file> <json list of [command, files, withheld, folder]>: a log as the gate writes it
+  # A file's path is under the record's folder unless it is written whole; the folder is $REC
+  # unless the record names its own.
   python3 - "$1" "$REC" "$2" <<'PY'
 import json, sys
-out, cwd, spec = sys.argv[1], sys.argv[2], json.loads(sys.argv[3])
+out, rec, spec = sys.argv[1], sys.argv[2], json.loads(sys.argv[3])
 with open(out, "w") as f:
-    for command, files, withheld in spec:
+    for item in spec:
+        command, files, withheld = item[:3]
+        cwd = item[3] if len(item) > 3 else rec
+        named = [dict(e, path=e["path"] if e["path"].startswith("/") else cwd + "/" + e["path"]) for e in files]
         r = {"v": 1, "at": "2026-12-16T19:00:00Z", "tool": "Bash", "cwd": cwd, "readings": ["lines"],
-             "redacted": 0, "withheld": withheld, "files": [dict(e, path=cwd + "/" + e["path"]) for e in files],
+             "redacted": 0, "withheld": withheld, "files": named,
              "input": None if withheld else {"command": command}}
         f.write(json.dumps(r) + "\n")
 PY
@@ -107,7 +112,7 @@ row_is "s07: a script git does not track is used from disk while its sha256 matc
 row_is "s08: one whose text has changed since is listed, never answered" "$T/same.tsv" refusals-0005 - - unreplayable
 flags_say "s08: and says why" "$T/same.tsv" refusals-0005 "changed since it was recorded"
 says "s09: refusals the log could not keep are counted" "2 refusals were not written to the log"
-ls "$T/work" 2>/dev/null | grep -q '^fix\.' \
+compgen -G "$T/work/fix.*" >/dev/null \
   && check "s10: the fixture is taken away at the end" "$(ls "$T/work")" || check "s10: the fixture is taken away at the end" ok
 [ ! -e "$REC/tests/mk2.sh.replay" ] && [ "$(cat "$REC/tests/mk2.sh")" = "echo changed since" ] \
   && check "s11: the recorded checkout is only read" ok || check "s11: the recorded checkout is only read" "$(ls "$REC/tests")"
@@ -212,7 +217,7 @@ row_is "k03: the second" "$T/study.tsv" 001-unplaced 2 2 same
 
 mkdir -p "$T/repo/payload/hooks/lib"
 cp "$HOOKS/payload-write-gate.sh" "$T/repo/payload/hooks/"
-cp -R "$HOOKS/lib/." "$T/repo/payload/hooks/lib/"
+cp -RL "$HOOKS/lib/." "$T/repo/payload/hooks/lib/"
 git init -q "$T/repo" && git -C "$T/repo" add -A && git -C "$T/repo" -c user.name=replay -c user.email=replay@example.invalid commit -q -m gate
 SHA="$(git -C "$T/repo" rev-parse HEAD 2>/dev/null)"
 if [ -n "$SHA" ]; then
@@ -233,6 +238,71 @@ replay --old "$HOOKS" --new "$HOOKS" --log "$T/log" --results "$T/part.tsv"
 exits "p02: the next run does the rest, exit 0" 0
 says "p02: and says so" "5 rows run this time, 6 in $T/part.tsv, 0 left"
 [ "$(grep -c -v '^#' "$T/part.tsv")" = 6 ] && check "p03: each row once" ok || check "p03: each row once" "$(grep -c -v '^#' "$T/part.tsv") lines"
+
+echo "6. every file of records is replayed, each row under a name of its own"
+mkdir -p "$T/two"
+records "$T/two/refusals.1.jsonl" '[["echo x > @DEV@/payload/LESSONS.md", [], ""]]'
+records "$T/two/refusals.jsonl" '[["echo x > @DEV@/payload/hooks/new.sh", [], ""]]'
+replay --old "$HOOKS" --new "$HOOKS" --log "$T/two" --results "$T/two.tsv"
+exits "n01: a log's set aside file and its live file are both replayed" 0
+says "n01: every row of both" "2 rows run this time, 2 in $T/two.tsv, 0 left"
+row_is "n02: the set aside file's row under its own name" "$T/two.tsv" refusals.1-0000 2 2 same
+row_is "n03: and the live file's under its own" "$T/two.tsv" refusals-0000 2 2 same
+replay --old "$HOOKS" --new "$HOOKS" --records "$T/log/refusals.jsonl" --records "$T/two/refusals.jsonl" --results "$T/twice.tsv"
+says "n04: two files of one name in two folders are both replayed" "7 rows run this time, 7 in $T/twice.tsv, 0 left"
+row_is "n04: the second file's row under a name of its own" "$T/twice.tsv" refusals~2-0000 2 2 same
+
+echo "7. a script file recorded outside the folder the call ran in"
+OUTSIDE="$T/outside"
+mkdir -p "$OUTSIDE"
+printf 'ln -s ../tests/a.sh payload/hooks/w.sh\n' > "$OUTSIDE/mk6.sh"
+git init -q "$OUTSIDE" && git -C "$OUTSIDE" add mk6.sh \
+  && git -C "$OUTSIDE" -c user.name=replay -c user.email=replay@example.invalid commit -q -m outside || not_run "the checkout outside the recorded folder could not be made"
+BLOB6="$(git hash-object "$OUTSIDE/mk6.sh")"
+printf 'echo changed since\n' > "$OUTSIDE/mk6.sh"
+printf 'ln -s ../tests/a.sh payload/hooks/v.sh\n' > "$OUTSIDE/mk7.sh"
+SHA7="$(shasum -a 256 "$OUTSIDE/mk7.sh" | cut -d' ' -f1)"
+mkdir -p "$T/out"
+records "$T/out/refusals.jsonl" "$(cat <<EOF
+[["cd @DEV@ && bash $OUTSIDE/mk6.sh", [{"path": "$OUTSIDE/mk6.sh", "tracked": true, "blob": "$BLOB6"}], ""],
+ ["cd @DEV@ && bash $OUTSIDE/mk7.sh", [{"path": "$OUTSIDE/mk7.sh", "tracked": false, "sha256": "$SHA7"}], ""]]
+EOF
+)"
+replay --old "$HOOKS" --new "$HOOKS" --log "$T/out" --results "$T/out.tsv"
+exits "o01: the replay runs" 0
+row_is "o01: one whose text on disk has changed since is listed, never answered from today's text" "$T/out.tsv" refusals-0000 - - unreplayable
+flags_say "o01: saying why" "$T/out.tsv" refusals-0000 "outside the folder the call ran in"
+row_is "o02: one still on disk as recorded is read where it is" "$T/out.tsv" refusals-0001 2 2 same
+[ "$(cat "$OUTSIDE/mk6.sh")" = "echo changed since" ] && check "o03: and nothing outside the fixture is written" ok \
+  || check "o03: and nothing outside the fixture is written" "mk6.sh now reads: $(cat "$OUTSIDE/mk6.sh")"
+
+echo "8. the folder a call was recorded in is the fixture's, wherever the record names it"
+mkdir -p "$T/place" "$REC/payload/hooks"
+records "$T/place/refusals.jsonl" "$(cat <<EOF
+[["echo x > /no-such-checkout/claude-config/payload/LESSONS.md", [], "", "/no-such-checkout/claude-config"],
+ ["echo x > ../payload/LESSONS.md", [], "", "$REC/tests"],
+ ["echo x > $REC/payload/LESSONS.md", [], "", "$REC/payload/hooks"],
+ ["cd $REC && bash tests/mk3.sh", [{"path": "$REC/tests/mk3.sh", "tracked": false, "sha256": "$SHA3"}], "", "$REC/payload/hooks"],
+ ["echo x > /no-such-checkout/claude-config-other/payload/LESSONS.md", [], "", "/no-such-checkout/claude-config"]]
+EOF
+)"
+replay --old "$HOOKS" --new "$HOOKS" --log "$T/place" --results "$T/place.tsv"
+row_is "g01: a full path under a recorded folder that is gone is judged in the fixture" "$T/place.tsv" refusals-0000 2 2 same
+row_is "g02: a call recorded in a folder below the checkout's top runs in that folder of the fixture" "$T/place.tsv" refusals-0001 2 2 same
+row_is "g03: and a full path under its checkout is the fixture's" "$T/place.tsv" refusals-0002 2 2 same
+row_is "g04: a script file is put back at its place in the checkout, not in the folder below" "$T/place.tsv" refusals-0003 2 2 same
+row_is "g05: a path that only starts like the recorded folder is left as it is" "$T/place.tsv" refusals-0004 0 0 UNREPRODUCED
+[ ! -e "$REC/payload/LESSONS.md" ] && check "g06: and the recorded checkout is only read" ok || check "g06: and the recorded checkout is only read" "a file was written in it"
+
+echo "9. a replay that stops on something else says nothing was concluded"
+replay --old "$HOOKS" --new "$HOOKS" --log "$T/log" --results "$T/no-such-folder/x.tsv"
+exits "x01: a results file that cannot be made is exit 3, never the 1 of a row to read" 3
+says "x01: saying what stopped it" "No such file or directory"
+mkdir -p "$T/repo-work/old"
+if [ -n "$SHA" ]; then
+  OUT="$(bash "$TOOL" --work "$T/repo-work" --old "$SHA" --new "$HOOKS" --repo "$T/repo" --log "$T/log" --results "$T/exists.tsv" 2>&1)"; RC=$?
+  exits "x02: a work folder that already holds an exported gate is exit 3 too" 3
+fi
 
 echo
 echo "passed: $pass, failed: $fail"

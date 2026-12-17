@@ -24,8 +24,8 @@ In:
 The log folder, this account's alone (0700, each file 0600), never followed through a link:
   refusals.jsonl     one record a line, the newest last
   refusals.1.jsonl   the file before it, set aside once the live one passed LIVE_MAX
-  lost.jsonl         one line for each record that could not be written: when, and why, and
-                     nothing of the call
+  lost.jsonl         one line for each record that could not be written, one the time limit cut
+                     off included: when, and why, and nothing of the call
   .lock
 
 A record keeps the least a replay needs (tools/payload-gate-replay.sh): for a Bash call the command
@@ -48,6 +48,8 @@ import sys
 import time
 
 TIME_MAX = 3
+# The part of TIME_MAX kept back for counting a record lost once the rest has run out.
+LOST_TIME = 0.5
 LIVE_MAX = 1024 * 1024
 AGE_MAX_DAYS = 90
 CMD_MAX = 64 * 1024
@@ -77,18 +79,27 @@ READINGS = {
     "failed reading": "no reading: the reading of where the command writes failed partway",
 }
 MARKS = "\x01\x02\x03\x04\x05"
-# What the time limit's handler says: the sentence once it is known, and whether a log was named.
-SAID = {"sentence": "", "logging": False}
+OUT_OF_TIME = "the writer ran out of its time"
+# What the time limit's handler needs: the sentence once it is known, the log folder where one was
+# named, when the refusal was, and whether its record is in the log yet.
+SAID = {"sentence": "", "folder": "", "at": "", "written": False}
 
 
 def out_of_time(*_):
+    """Says the sentence, then counts the record lost where it is not in the log. The count comes
+    last and has LOST_TIME of its own, since whatever used up the time may hold the log folder
+    too, and the gate waits on this process. The gate reads no exit code from this; 3 tells a test
+    the time limit is what ended it."""
+    lost = bool(SAID["folder"]) and not SAID["written"]
     if SAID["sentence"]:
-        tail = NOT_WRITTEN % "the writer ran out of its time" if SAID["logging"] else ""
         try:
-            os.write(1, (SAID["sentence"] + tail + "\n").encode())
+            os.write(1, (SAID["sentence"] + (NOT_WRITTEN % OUT_OF_TIME if lost else "") + "\n").encode("utf-8", "replace"))
         except OSError:
             pass
-    # The gate reads no exit code from this; 3 tells a test the time limit is what ended it.
+    if lost:
+        signal.signal(signal.SIGALRM, lambda *_: os._exit(3))
+        signal.setitimer(signal.ITIMER_REAL, LOST_TIME)
+        note_lost(SAID["folder"], SAID["at"] or time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), OUT_OF_TIME)
     os._exit(3)
 
 
@@ -145,7 +156,7 @@ def redact(text, common):
     if not common or not os.path.isfile(common):
         return None, "the redactor (lib/ai-review-common.sh) is missing"
     try:
-        p = subprocess.run(["bash", "-c", '. "$1" && ar_redact', "_", common], input=(text + "\n").encode(),
+        p = subprocess.run(["bash", "-c", '. "$1" && ar_redact', "_", common], input=(text + "\n").encode("utf-8", "strict"),
                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=1.5)
     except Exception as e:
         return None, "the redactor did not run (%s)" % type(e).__name__
@@ -233,7 +244,7 @@ def append_line(name, dfd, line):
     cut short before never swallows this one."""
     fd = open_file(name, dfd, os.O_RDWR | os.O_APPEND | os.O_CREAT)
     try:
-        data = (line + "\n").encode()
+        data = (line + "\n").encode("utf-8", "strict")
         size = os.fstat(fd).st_size
         if size and os.pread(fd, 1, size - 1) != b"\n":
             data = b"\n" + data
@@ -260,7 +271,7 @@ def write_whole(name, dfd, text):
         pass
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=dfd)
     with os.fdopen(fd, "wb") as f:
-        f.write(text.encode())
+        f.write(text.encode("utf-8", "replace"))
     os.rename(tmp, name, src_dir_fd=dfd, dst_dir_fd=dfd)
 
 
@@ -318,6 +329,7 @@ def write_log(folder, rec, now):
             except OSError:
                 pass
         append_line(LIVE, dfd, json.dumps(rec, ensure_ascii=True))
+        SAID["written"] = True
         if held:
             try:
                 drop_old(dfd, now)
@@ -343,8 +355,12 @@ def note_lost(folder, at, why):
 
 
 def main():
+    folder = os.environ.get("PWG_LOG", "")
+    folder = SAID["folder"] = folder if os.path.isabs(folder) else ""
     signal.signal(signal.SIGALRM, out_of_time)
-    signal.alarm(TIME_MAX)
+    signal.setitimer(signal.ITIMER_REAL, TIME_MAX - LOST_TIME)
+    # A reading's words can hold half of a character pair, which stdout would refuse whole.
+    sys.stdout.reconfigure(errors="replace")
     raw = sys.stdin.buffer.read().decode("utf-8", "replace")
     try:
         origins = json.loads(os.fdopen(3, "rb").read().decode("utf-8", "replace") or "{}")
@@ -365,20 +381,16 @@ def main():
     rows = {r: list(all_rows.get(r) or []) for r in readings if all_rows.get(r)}
     SAID["sentence"] = sentence_of(readings, rows)
 
-    folder = os.environ.get("PWG_LOG", "")
-    if not os.path.isabs(folder):
-        folder = ""
-    SAID["logging"] = bool(folder)
     lost = ""
     if folder:
         now = time.time()
-        at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now))
+        at = SAID["at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now))
         try:
             write_log(folder, record_of(payload, tool, line, readings, rows, origins, at), now)
         except Exception as e:
             lost = getattr(e, "strerror", None) or str(e) or type(e).__name__
             note_lost(folder, at, lost)
-    signal.alarm(0)
+    signal.setitimer(signal.ITIMER_REAL, 0)
     sys.stdout.write(SAID["sentence"] + (NOT_WRITTEN % lost if lost else "") + "\n")
     sys.stdout.flush()
 

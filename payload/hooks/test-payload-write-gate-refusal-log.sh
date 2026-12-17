@@ -26,6 +26,10 @@ suite_deadline_arm || exit $?
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 HOOK="$DIR/payload-write-gate.sh"
+# The pipes here stand where a file should be, and are made by lib/fifo-gate.sh, whose keeper holds
+# each open so that nothing waits at one past the hang ceiling.
+. "$DIR/lib/hang-wait.sh" || { echo "FAIL: lib/hang-wait.sh is missing"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
+. "$DIR/lib/fifo-gate.sh" || { echo "FAIL: lib/fifo-gate.sh could not be read, so this suite's pipes would have no keeper"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 
 pass=0
 fail=0
@@ -181,7 +185,7 @@ field_is "n06: the record names the same" "$LOG" '"script files" in r["readings"
 fresh
 mkdir -p "$FIX/nolib/lib"
 cp "$HOOK" "$FIX/nolib/payload-write-gate.sh"
-cp -R "$DIR/lib/." "$FIX/nolib/lib/"
+cp -RL "$DIR/lib/." "$FIX/nolib/lib/"
 rm -f "$FIX/nolib/lib/sync-clone.sh"
 GATE="$FIX/nolib/payload-write-gate.sh" runbash "echo x > $FIX/dev/payload/LESSONS.md"
 refused "n07: a gate missing a library refuses a call naming payload/"
@@ -248,7 +252,7 @@ field_is "k16: and keeps the rest of the command" "$LOG" '"> " + r["input"]["com
 fresh
 mkdir -p "$FIX/noredact/lib"
 cp "$HOOK" "$FIX/noredact/payload-write-gate.sh"
-cp -R "$DIR/lib/." "$FIX/noredact/lib/"
+cp -RL "$DIR/lib/." "$FIX/noredact/lib/"
 rm -f "$FIX/noredact/lib/review-redact.sed"
 GATE="$FIX/noredact/payload-write-gate.sh" runbash "curl -H 'Authorization: token $TOKEN' https://example.invalid > $FIX/dev/payload/LESSONS.md"
 refused "k17: with the redactor missing the refusal stands"
@@ -277,25 +281,36 @@ rm -f "$FIX/dev/tests/.env"
 
 # Every key shape the shared redactor takes out of a command (test-review-redact.sh holds the
 # same shapes), each in a refused command: none of it reaches the log. The sync's secret scan
-# reads this file too, so a private key's first line and a secret word with a long value are
-# written with an escape in them (\x20 a space, \x3d an equals sign), which printf puts back.
+# reads this file too and refuses a private key or a secret word with a long value written out, so
+# those two are made here when the suite runs: a key ssh-keygen makes, and a value cut from a hash.
 fresh
 k=0
-while IFS='|' read -r label secret command; do
-  [ -n "$label" ] || continue
+shape(){ # shape <label> <secret> <command>: the command is refused, and the secret is nowhere in the log
   k=$((k + 1))
   fresh
-  runbash "$(printf '%b' "$command") > $FIX/dev/payload/LESSONS.md"
-  if [ "$RC" -ne 2 ]; then check "k25.$k: $label" "not refused (exit $RC)"
-  elif grep -r -q -F -- "$secret" "$LOG" 2>/dev/null; then check "k25.$k: $label" "it reached the log"
-  else check "k25.$k: $label" ok; fi
+  runbash "$3 > $FIX/dev/payload/LESSONS.md"
+  if [ "$RC" -ne 2 ]; then check "k25.$k: $1" "not refused (exit $RC)"
+  elif [ -z "$2" ] || grep -r -q -F -- "$2" "$LOG" 2>/dev/null; then check "k25.$k: $1" "it reached the log"
+  else check "k25.$k: $1" ok; fi
+}
+ssh-keygen -q -t ecdsa -m PEM -N '' -C '' -f "$FIX/made.pem" >/dev/null 2>&1
+rm -f "$FIX/made.pem.pub"
+if [ -s "$FIX/made.pem" ]; then
+  shape "a private key block in a heredoc" "$(sed -n 2p "$FIX/made.pem")" "cat <<'EOF'"$'\n'"$(cat "$FIX/made.pem")"$'\n'"EOF"$'\n'"echo x"
+else
+  check "k25: a private key block in a heredoc" "ssh-keygen made no key, so nothing was planted"
+fi
+rm -f "$FIX/made.pem"
+MADE="$(printf 'payload write gate refusal log' | shasum -a 256 | cut -c1-39)"
+shape "a 40 character key holding a slash" "${MADE:0:13}" "AWS_SECRET_ACCESS_KEY=${MADE:0:13}/${MADE:13:26} aws s3 ls"
+while IFS='|' read -r label secret command; do
+  [ -n "$label" ] || continue
+  shape "$label" "$secret" "$(printf '%b' "$command")"
 done <<'SHAPES'
 a short password in an environment assignment|hunter2pw|PGPASSWORD=hunter2pw psql -c 'select 1'
 a long value under a name the list does not hold|Tr0ub4dor|export DB_PASS=Tr0ub4dor-long-value-FAKE0123; echo x
 a password inside an address|S3cr3tPassw0rdFAKE|curl https://deploy:S3cr3tPassw0rdFAKE@example.invalid/x
 a password after curl -u|S3cr3tPassw0rdFAKE|curl -u admin:S3cr3tPassw0rdFAKE https://example.invalid/x
-a private key block in a heredoc|MIIEvQIBADANBgkqhkiG9w0BAQEFAASC|cat <<'EOF'\n-----BEGIN PRIVATE\x20KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCFAKEfakeFAKEfake0123456789abcd\n-----END PRIVATE KEY-----\nEOF\necho x
-a 40 character key holding a slash|wJalrXUtnFEMI|AWS_SECRET_ACCESS_KEY\x3dwJalrXUtnFEMI/K7MDENG/bPxRfiCYFAKEKEY012 aws s3 ls
 32 hex characters in a header of another name|0123456789abcdef0123456789abcdef|curl -H 'X-Auth: 0123456789abcdef0123456789abcdef' https://example.invalid
 a key in a query string|key-FAKE0123fake|curl 'https://example.invalid/v1?key=key-FAKE0123fake'
 a short password in a JSON body|hunter2pw|curl -d '{"password":"hunter2pw"}' https://example.invalid
@@ -314,7 +329,7 @@ echo "3. where the log is"
 INST="$FIX/home/.claude/hooks"
 mkdir -p "$INST/lib"
 cp "$HOOK" "$INST/payload-write-gate.sh"
-cp -R "$DIR/lib/." "$INST/lib/"
+cp -RL "$DIR/lib/." "$INST/lib/"
 : > "$FIX/installed-stamp"
 LOG=unset GATE="$INST/payload-write-gate.sh" GATE_HOME="$FIX/home" runbash "echo x > $FIX/dev/payload/LESSONS.md"
 refused "w01: the installed gate refuses"
@@ -322,7 +337,7 @@ refused "w01: the installed gate refuses"
   || check "w01: and logs beside the installed config, outside it" "no record in $FIX/home/.claude-payload-write-gate-refusals"
 [ -z "$(find "$FIX/home/.claude" -newer "$FIX/installed-stamp" -type f 2>/dev/null)" ] \
   && check "w02: and writes nothing under the installed config, which the sync carries" ok \
-  || check "w02: and writes nothing under the installed config, which the sync carries" "$(find "$FIX/home/.claude" -newer "$FIX/installed-stamp" -type f | head -3)"
+  || check "w02: and writes nothing under the installed config, which the sync carries" "$(find "$FIX/home/.claude" -newer "$FIX/installed-stamp" -type f | awk 'NR <= 3')"
 mkdir -p "$FIX/home2"
 LOG=unset GATE_HOME="$FIX/home2" runbash "echo x > $FIX/dev/payload/LESSONS.md"
 refused "w03: a gate run from a checkout refuses"
@@ -457,18 +472,26 @@ chmod 700 "$LOG"
 
 fresh
 mkdir -p "$LOG"
-mkfifo "$LOG/refusals.jsonl"
-START=$SECONDS
-runbash "echo x > $FIX/dev/payload/LESSONS.md"
-refused "f03: with a pipe where the log file should be, the call is still refused"
-[ $((SECONDS - START)) -le 8 ] && check "f03: and the gate does not wait on the pipe" ok || check "f03: and the gate does not wait on the pipe" "it took $((SECONDS - START)) seconds"
-# The writer's own time limit would end a wait on the pipe too, so the gate's time alone cannot
-# tell an open that waits from one that does not: the writer exits 3 only when that limit ran out.
-bashcall "echo x > $FIX/dev/payload/LESSONS.md" | PWG_LOG="$LOG" PWG_TOOL=Bash PWG_READING=lines \
-  python3 -B -I "$(dirname "$HOOK")/lib/payload-write-refusal-log.py" 3</dev/null >/dev/null 2>&1
-WRC=$?
-[ "$WRC" -eq 0 ] && check "f03: the writer opens the pipe without waiting on it" ok || check "f03: the writer opens the pipe without waiting on it" "exit $WRC, where 3 is its time limit running out"
-rm -f "$LOG/refusals.jsonl"
+# The pipe is one the keeper holds, where no open waits whoever makes it. So these rows show that a
+# pipe is never taken for the log and written into, and not that the writer's own open would not
+# wait at a pipe nobody holds.
+if fifo_gate_make "$LOG/refusals.jsonl"; then
+  START=$SECONDS
+  runbash "echo x > $FIX/dev/payload/LESSONS.md"
+  refused "f03: with a pipe where the log file should be, the call is still refused"
+  [ $((SECONDS - START)) -le 8 ] && check "f03: and the gate does not wait on the pipe" ok || check "f03: and the gate does not wait on the pipe" "it took $((SECONDS - START)) seconds"
+  last_says "f03: saying the record was not written" "was not written to the refusal log (it is not a plain file)"
+  [ -p "$LOG/refusals.jsonl" ] && [ "$(grep -c '' "$LOG/lost.jsonl" 2>/dev/null)" = 1 ] && check "f03: the pipe is left a pipe, and the record counted lost" ok \
+    || check "f03: the pipe is left a pipe, and the record counted lost" "lost.jsonl holds $(grep -c '' "$LOG/lost.jsonl" 2>/dev/null || echo no) lines"
+  # The writer exits 3 only when its own time limit is what ended it.
+  bashcall "echo x > $FIX/dev/payload/LESSONS.md" > "$FIX/call"
+  PWG_LOG="$LOG" PWG_TOOL=Bash PWG_READING=lines python3 -B -I "$DIR/lib/payload-write-refusal-log.py" < "$FIX/call" 3</dev/null >/dev/null 2>&1
+  WRC=$?
+  [ "$WRC" -eq 0 ] && check "f03: the writer ends without its time limit running out" ok || check "f03: the writer ends without its time limit running out" "exit $WRC, where 3 is its time limit running out"
+  rm -f "$LOG/refusals.jsonl"
+else
+  check "f03: with a pipe where the log file should be, the call is still refused" "the pipe could not be made"
+fi
 
 fresh
 mkdir -p "$FIX/aside"
@@ -481,7 +504,7 @@ rm -f "$LOG"
 fresh
 mkdir -p "$FIX/nowriter/lib"
 cp "$HOOK" "$FIX/nowriter/payload-write-gate.sh"
-cp -R "$DIR/lib/." "$FIX/nowriter/lib/"
+cp -RL "$DIR/lib/." "$FIX/nowriter/lib/"
 rm -f "$FIX/nowriter/lib/payload-write-refusal-log.py"
 GATE="$FIX/nowriter/payload-write-gate.sh" runbash "echo x > $FIX/dev/payload/LESSONS.md"
 refused "f05: with the log writer missing, the call is still refused"
@@ -500,6 +523,56 @@ allowed "f07: a call let through with the log unwritable is still let through, s
 rm -f "$LOG"
 GATE="$FIX/nowriter/payload-write-gate.sh" runbash "echo x > $FIX/dev/tests/a.sh"
 allowed "f08: and with a log writer that fails, the same"
+
+echo "6. the writer by itself: its time limit, and text it cannot print as it stands"
+
+# The writer run as the gate's trap runs it: the hook payload on stdin and the reading's note on
+# descriptor 3. SAID is what it printed, WRC its exit code.
+SAID=""; WRC=0
+writer(){ # writer <note json> <hook payload json>
+  printf '%s' "$1" > "$FIX/note"
+  printf '%s' "$2" > "$FIX/call"
+  PWG_LOG="$LOG" PWG_TOOL=Bash PWG_READING=lines PWG_REDACT="$DIR/lib/ai-review-common.sh" \
+    python3 -B -I "$DIR/lib/payload-write-refusal-log.py" < "$FIX/call" 3< "$FIX/note" > "$FIX/said" 2>/dev/null
+  WRC=$?
+  SAID="$(cat "$FIX/said")"
+}
+lost_lines(){ [ -f "$LOG/lost.jsonl" ] && grep -c '' "$LOG/lost.jsonl" || echo 0; }
+
+# A file the reading opened that never ends: a pipe the keeper holds open gives no end of file, so
+# the writer is still reading it when its time runs out, with the record not yet written.
+fresh
+if fifo_gate_make "$FIX/never-ends"; then
+  writer "{\"files\": [\"$FIX/never-ends\"]}" "$(bashcall "echo x > $FIX/dev/payload/LESSONS.md")"
+  [ "$WRC" -eq 3 ] && check "t01: a writer still reading at its time limit ends there, with exit 3" ok \
+    || check "t01: a writer still reading at its time limit ends there, with exit 3" "exit $WRC"
+  case "$SAID" in
+    *"The reading that refused this call"*"It was not written to the refusal log (the writer ran out of its time)"*) check "t02: it still names the reading, and says the record was not written" ok ;;
+    *) check "t02: it still names the reading, and says the record was not written" "said: ${SAID:0:200}" ;;
+  esac
+  [ "$(records "$LOG")" = 0 ] && check "t03: no record is in the log" ok || check "t03: no record is in the log" "$(records "$LOG") are"
+  [ "$(lost_lines)" = 1 ] && check "t04: and a line beside the log counts the record lost" ok \
+    || check "t04: and a line beside the log counts the record lost" "lost.jsonl holds $(lost_lines) lines"
+  lost_why="$(cat "$LOG/lost.jsonl" 2>/dev/null)"
+  case "$lost_why" in *"ran out of its time"*) check "t05: saying why" ok ;; *) check "t05: saying why" "the line: ${lost_why:0:160}" ;; esac
+  rm -f "$FIX/never-ends"
+else
+  check "t01: a writer still reading at its time limit ends there, with exit 3" "the pipe that stands for the file could not be made"
+fi
+
+# Half of a character pair, which JSON can carry and UTF-8 cannot: in a row the reading set aside,
+# and in the command itself.
+fresh
+writer '{"rows": {"lines": ["a row with half a pair \ud83d in it"]}}' "$(bashcall "echo x > $FIX/dev/payload/LESSONS.md")"
+case "$SAID" in
+  *"The reading that refused this call"*"Rows of the text table"*"a row with half a pair"*) check "u01: a row that cannot be printed as it stands still gets its sentence" ok ;;
+  *) check "u01: a row that cannot be printed as it stands still gets its sentence" "exit $WRC, said: ${SAID:0:200}" ;;
+esac
+[ "$(records "$LOG")" = 1 ] && check "u02: and its record is written" ok || check "u02: and its record is written" "$(records "$LOG") records"
+fresh
+writer '{}' '{"tool_name": "Bash", "session_id": "s", "cwd": "/x", "tool_use_id": "t", "hook_event_name": "PreToolUse", "tool_input": {"command": "echo half a pair \ud83d > payload/x"}}'
+case "$SAID" in *"The reading that refused this call"*) check "u03: a command that cannot be encoded still gets its sentence" ok ;; *) check "u03: a command that cannot be encoded still gets its sentence" "exit $WRC, said: ${SAID:0:200}" ;; esac
+field_is "u04: and is withheld whole from its record, never kept altered" "$LOG" 'r.get("input") is None and bool(r["withheld"])' "True"
 
 case "$(ps -o command= -p "$WPID" 2>/dev/null || true)" in
   *claude-sync*watch*) check "the stand in watcher lived to the end of the suite" ok ;;
