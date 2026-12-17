@@ -4846,7 +4846,10 @@ break, and a yes with nothing to read by could only be a refusal (a push gate al
 refused `grep -n 'foo' "a b"` while the line asked, found by `hooks/test-pr-review-push.sh`).
 Still refused more than on main: a hook with the reader beside it and its other libraries gone,
 where six gates refuse and two speak for a command that holds a quote and names nothing (24 of
-64 probe rows, 2026-12-16). Each gate's
+64 probe rows, 2026-12-16); and a gate that has the library and lacks its reader or another
+library, which refuses a command holding a cut word as it refuses one holding a pair
+(`review-before-pr-gate.sh` without `lib/pr-opening.sh` refuses `g\it status`, and a command with
+one of the shapes inside a quoted string, where main passes both). Each gate's
 suite asks its gate a braced call from a copy of the hooks with the library gone and from one
 with it cut short (`lib/hooks-without.sh`), and `hooks/test-brace-pair.sh` fails on a gate that
 loads the library and has no such rows. `lib/hand-rolled-brace-pair.py` (run over the tree by
@@ -4983,8 +4986,8 @@ for a word finds it. The library reads a text that opens as a payload does (a br
 and a key beginning `"tool_`) as a payload, where a backslash in front of `n`, `r`, `t` or `u` is
 JSON's own, so a gate that asks about a command it has already cut out of the payload says it
 is a command (`bp_holds_pair TEXT command`): asked bare, `{ "tool_x"; git p\ush origin main; }`
-was left unread at 27 of the suite's hooks (2026-12-16), and the suite asks every hook such a
-command. A word that reads as an assignment is left as typed, since `NAME="1"`
+passed with nothing said at 27 of the suite's hooks (2026-12-16), and the suite asks every hook
+such a command. A word that reads as an assignment is left as typed, since `NAME="1"`
 written plain would be the `NAME=1` a gate takes for its override, and so is an element of a
 list an assignment holds (`NAME=(-c a="b")`), which is its value. The text tests stay, and a
 command whose text holds none of those shapes starts no reader; one that holds a shape inside a
