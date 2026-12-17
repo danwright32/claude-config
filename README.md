@@ -1450,6 +1450,25 @@ out, that row's text is read again by every reading.
 `hooks/test-payload-write-gate-text-forms.sh` does the same for the three rows of #5149, and
 also runs a draft of each row that asks less, to show that the twin it guards then gets through.
 
+One reading of the whole call is being built beside those rows (#5081, phase 1), and no hook
+reads it yet, so it changes no verdict. `hooks/lib/call-reading.py` reads a call once into its
+commands, their words and quotes, their redirections and the command each heredoc is handed to,
+and one table (`TABLE`) says what each program it knows does with each word: read, written, text
+or code. It turns the call into the calls the gate is asked instead: a command the table proves
+only reads or prints is left out, a write is asked as a plain write of the same word, and a
+command the table does not know or an inline Python script is kept as typed, with every write
+before it. A command that sets a variable is carried into every call asked, and a write through
+a variable the call sets once, at the top, to a plain value is asked both with that value written
+out and as typed. Only `$N` and `${N}` are written out, never a form zsh or bash changes
+(`$N:h`, `$N[1,3]`, `${N:-x}`); a write through a variable set any other way is kept as typed.
+A form it cannot read (a `case`, a function, a `cd` that may not run, a setting of `PATH` or a
+like name by assignment, `export`, `read`, `printf -v`, `unset`, `${PATH:=x}` or a for loop) keeps
+today's verdict, never a pass.
+`tools/payload-gate-replay.sh --reading` asks it what it would answer beside the gate, row by
+row. `hooks/test-payload-write-gate-call-reading.sh` holds its cases and runs the 138 commands of
+`hooks/call-reading-fixtures/corpus.txt` through the gate: no real write today's gate refuses is
+let through by the reading.
+
 How an inline Python script opens a file to write, and where, is read from what Python says the
 script holds (#5169, #5150). Two readings missed writes into a checkout, each measured on stand in
 files. Whether a script writes at all was asked with a pattern that wanted a comma and then a

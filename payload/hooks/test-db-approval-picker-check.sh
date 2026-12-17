@@ -23,6 +23,10 @@ set -uo pipefail
 suite_deadline_arm || exit $?
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# The cases that read a verdict wait for it, never on how fast a loaded machine starts node, as
+# test-db-write-ask.sh says (claude-config#5043). The cases that hold a limit set their own.
+. "$DIR/lib/hang-wait.sh" || { echo "FAIL: lib/hang-wait.sh is missing beside this suite"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
+export DB_APPLY_PICKER_CHECK_SECONDS="$HANG_S"
 ENTRY="$DIR/lib/picker-check.mjs"
 SHOWN="$DIR/../mods/mod-kit/hooks/shown.ts"
 
@@ -137,11 +141,13 @@ with open(path, "w") as f:
 #   trusted  the refs Dan trusted, then why his pickers could not all be taken
 reader() {
   python3 -I -B - "$DIR/lib" "$1" "$2" "${3:-}" "${4:-}" <<'PY'
-import importlib.util, sys, time
+import importlib.util, os, sys, time
 spec = importlib.util.spec_from_file_location("ap", sys.argv[1] + "/db-apply-approval.py")
 ap = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(ap)
 if sys.argv[4]:
+    # The suite's own ceiling would win over the limit this case holds.
+    os.environ.pop("DB_APPLY_PICKER_CHECK_SECONDS", None)
     ap.PICKER_CHECK_SECONDS = float(sys.argv[4])
 t = time.monotonic()
 if sys.argv[3] == "applies":
