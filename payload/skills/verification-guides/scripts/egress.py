@@ -634,9 +634,12 @@ def resolve(hosts):
 #     this Mac's own address (own_address) excuses.
 #   * The kernel writes at most 1,000 lines a minute for each protocol, for the whole Mac, and
 #     counts the rest in every line and in net.inet.<protocol>.log.rate_exceeded_total.
-#   * IPv6 was measured to addresses on the local network only: this Mac had no route for IPv6
-#     beyond it. So a Mac that has one is a case never measured, and the log stands in for nothing
-#     there (ipv6_routed).
+#   * IPv6 was measured to addresses on the local network only. So a Mac with a route for IPv6
+#     beyond its own network is a case never measured, and the log stands in for nothing there.
+#     The routes are read from the routing table (ipv6_routes_beyond) when the reader begins,
+#     after every test connection of the heartbeat and at the end, and a route seen at any of
+#     those looks counts for the whole run. One for a single prefix counts like a default route:
+#     a connect to one address kept for documentation finds only a route that covers it.
 #   * `log stream` shows these lines to a predicate on the message and none to one on the
 #     subsystem, so the stream asks by how a message begins.
 #   * Whether the stream loses lines when many come at once, and whether a request made through
@@ -670,7 +673,10 @@ KERNEL_SETTINGS = tuple("net.inet.%s.log.%s" % (p, k) for p in ("tcp", "udp")
 # net.inet.<protocol>.log.enable: connects (0x1) to the local network (0x20) and through a gateway
 # (0x40) are logged, and loopback (0x10) is not. The other bits add lines this reader does not ask for.
 KERNEL_ENABLE_MASK, KERNEL_ENABLE = 0x71, 0x61
-KERNEL_FINISH_S = SETTLE_S + SYSCTL_MAX_S  # the wait for the last test connection's line, then the settings read again
+NETSTAT = "/usr/sbin/netstat"
+NETSTAT_MAX_S = 5
+# The wait for the last test connection's line, then the settings and the IPv6 routes read again.
+KERNEL_FINISH_S = SETTLE_S + SYSCTL_MAX_S + NETSTAT_MAX_S
 DRIVE_KEY = re.compile(r"^(drive-(\d+)-\d+-(?:before|after))(%s)?\Z" % re.escape(PID_SAID))
 IPV6_UNMEASURED = ("this Mac has a route for IPv6 beyond its own network, and the kernel's connection log was never"
                    " measured for IPv6 through a gateway")
@@ -753,15 +759,60 @@ def probe_connect(port):
         s.connect(("198.51.100.1", port))
 
 
-def ipv6_routed():
-    """Whether this Mac has a route for IPv6 beyond its own network, asked the way a program would
-    find out: a UDP connect, which sends no packet, to an address kept for documentation."""
+def ipv6_route_table(run=subprocess.run):
+    """This Mac's IPv6 routing table, as netstat prints it. Raises Unavailable when it cannot be read."""
     try:
-        with socket.socket(socket.AF_INET6, socket.SOCK_DGRAM) as s:
-            s.connect(("2001:db8::1", ATTACH_PORT))
-        return True
-    except OSError:
-        return False
+        r = run([NETSTAT, "-rn", "-f", "inet6"], capture_output=True, text=True, timeout=NETSTAT_MAX_S, errors="replace")
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise Unavailable("%s could not read this Mac's IPv6 routes: %s" % (NETSTAT, e))
+    if r.returncode != 0:
+        raise Unavailable("%s could not read this Mac's IPv6 routes (exit %s: %s)"
+                          % (NETSTAT, r.returncode, (r.stderr or "").strip()[-200:] or "nothing"))
+    return r.stdout
+
+
+def ipv6_routes_beyond(table):
+    """The routes in an IPv6 routing table, as `netstat -rn -f inet6` prints it, that lead beyond
+    this Mac's own network: each as its destination, gateway, flags and interface. A route counts
+    unless it is placed on this Mac or its network by one of these: it is tied to one interface
+    (the flag I), which only a socket bound to that interface takes, as each tunnel's default
+    route is on a Mac with no IPv6 beyond its network; it goes onto the loopback interface; its
+    destination is a loopback, link local or multicast address; it is a host with a link layer
+    address (H and L: a neighbor, or one of this Mac's own addresses); or it is the prefix of a
+    network this Mac is on (C, and neither G nor S). So a route through a gateway counts, whether
+    for every address or for one prefix, and so does any route this reader cannot place: what it
+    costs is the log standing in, never a finding. Raises ValueError for a table in another shape,
+    which must never read as a table with no such route."""
+    lines = table.splitlines()
+    if not lines or lines[0].strip() != "Routing tables":
+        raise ValueError("this Mac's IPv6 routing table does not begin as netstat writes one: %r" % table[:200])
+    at = next((i for i, line in enumerate(lines) if line.strip() == "Internet6:"), None)
+    if at is None:
+        return []
+    rows = lines[at + 1:]
+    if not rows or rows[0].split()[:4] != ["Destination", "Gateway", "Flags", "Netif"]:
+        raise ValueError("this Mac's IPv6 routing table has no line of column names where netstat writes one: %r"
+                         % (rows[0] if rows else ""))
+    found = []
+    for row in rows[1:]:
+        if not row.strip():
+            break
+        fields = row.split()
+        if len(fields) < 4:
+            raise ValueError("a line of this Mac's IPv6 routing table is not a route as netstat writes one: %r" % row)
+        destination, gateway, flags, interface = fields[:4]
+        if "I" in flags or interface == "lo0":
+            continue
+        try:
+            address = ipaddress.IPv6Address(destination.split("/", 1)[0].split("%", 1)[0])
+        except ValueError:
+            address = None  # `default`, or a spelling never measured: placed nowhere
+        if address is not None and (address.is_loopback or address.is_link_local or address.is_multicast):
+            continue
+        if "G" not in flags and (("H" in flags and "L" in flags) or ("C" in flags and "S" not in flags)):
+            continue
+        found.append({"destination": destination, "gateway": gateway, "flags": flags, "interface": interface})
+    return found
 
 
 def own_address(ip):
@@ -935,9 +986,10 @@ class Kernel:
     can show, so it rests on a reading of this macOS version taken by hand (kernel_readings.py),
     and without one the log stands in for nothing. The verdict's rule is Monitor.judge's."""
 
-    def __init__(self, monitor, table=None, settings=kernel_settings, routed6=ipv6_routed, clock=time.time, me=None,
+    def __init__(self, monitor, table=None, settings=kernel_settings, routes6=ipv6_route_table, clock=time.time, me=None,
                  connect=probe_connect, reading=kernel_readings.kernel_reading):
-        self.monitor, self.table, self.settings, self.routed6, self.clock = monitor, table, settings, routed6, clock
+        self.monitor, self.table, self.settings, self.routes6, self.clock = monitor, table, settings, routes6, clock
+        self.routed = None  # why IPv6 keeps the log from standing in, from the first look that found it
         self.me = os.getpid() if me is None else me
         self.connect = connect
         # What was measured by hand of this macOS version's log (claude-config#5274): whether it
@@ -989,8 +1041,9 @@ class Kernel:
         why = settings_gap(self.before)
         if why:
             raise Unavailable(why)
-        if self.routed6():
-            raise Unavailable(IPV6_UNMEASURED)
+        # A route for IPv6 off this network stops the log standing in and nothing else: the
+        # reader still reads, since what the log shows of the run is judged on every Mac.
+        self.round()
         self.procs = Processes(self.table, self.clock)
         self.procs.poll(first=True)
         if self.procs.failure:
@@ -1034,6 +1087,28 @@ class Kernel:
     def _fail(self, why):
         if self.failure is None:
             self.failure = why
+
+    def round(self):
+        """Look at this Mac's IPv6 routes now: when the reader begins, after each test connection
+        of the heartbeat and at the end, so a route that comes mid run is seen within a round. The
+        first look that finds one leading off this network, or that cannot read the table, is
+        kept, and nothing is read after it: a route that was there for part of a run is one the
+        run had. Never raises."""
+        if self.routed is not None:
+            return
+        try:
+            beyond = ipv6_routes_beyond(self.routes6())
+        except Unavailable as e:
+            self.routed = "%s, so nothing shows this Mac had no route for IPv6 beyond its own network" % e
+        except Exception as e:
+            self.routed = ("this Mac's IPv6 routing table could not be read for routes beyond its own network: %s: %s"
+                           % (type(e).__name__, e))
+        else:
+            if beyond:
+                more = len(beyond) - 3
+                self.routed = "%s (%s%s)" % (IPV6_UNMEASURED, "; ".join(
+                    "%s through %s on %s" % (r["destination"], r["gateway"], r["interface"]) for r in beyond[:3]),
+                    "; and %d more" % more if more > 0 else "")
 
     def beats_by(self, pid):
         """The beat program's pid: its connections are the monitor's own, and every one of them must
@@ -1362,9 +1437,10 @@ class Kernel:
             self.procs.end()
         if not self.began:
             return
+        self.round()
         try:
             self.after = self.settings()
-            self.after_failure = settings_gap(self.after) or (IPV6_UNMEASURED if self.routed6() else None)
+            self.after_failure = settings_gap(self.after)
         except Unavailable as e:
             self.after_failure = "how many lines the kernel skipped could not be read at the end of the run: %s" % e
         except Exception as e:
@@ -1413,6 +1489,8 @@ class Kernel:
             said.append("the kernel's count of skipped lines was not read at the end of the run")
         if self.after_failure:
             said.append(self.after_failure)
+        if self.routed:
+            said.append(self.routed)
         made = len(self.monitor.beats)
         unlogged = len(self._unlogged())
         if unlogged:
@@ -2089,7 +2167,8 @@ class Monitor:
 
     def _heartbeat(self):
         """One test connection about every BEAT_EVERY_S until stopped. The first that cannot be made
-        ends it with the reason: a heartbeat that died is never a heartbeat that saw nothing wrong."""
+        ends it with the reason: a heartbeat that died is never a heartbeat that saw nothing wrong.
+        After each, the reader of the kernel's connection log looks at this Mac's IPv6 routes."""
         while not self.beat_stop.wait(BEAT_EVERY_S):
             try:
                 self._beat()
@@ -2099,6 +2178,8 @@ class Monitor:
             except Exception as e:
                 self._beats_failed("the heartbeat failed: %s: %s" % (type(e).__name__, e))
                 return
+            if self.kernel.began:
+                self.kernel.round()
 
     def _stop_heartbeat(self):
         self.beat_stop.set()

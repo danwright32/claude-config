@@ -1368,9 +1368,9 @@ class StopBudget(unittest.TestCase):
 
     def test_the_budget_covers_the_wait_on_the_kernels_connection_log(self):
         # After its reports have settled, finish waits as long for the last test connection's line
-        # in the kernel's log, and reads the kernel's settings again once the stream has ended
-        # (claude-config#5236).
-        kernel = egress.SETTLE_S + egress.SYSCTL_MAX_S
+        # in the kernel's log, and reads the kernel's settings and this Mac's IPv6 routes again once
+        # the stream has ended (claude-config#5236).
+        kernel = egress.SETTLE_S + egress.SYSCTL_MAX_S + egress.NETSTAT_MAX_S
         self.assertGreaterEqual(egress.KERNEL_FINISH_S, kernel)
         self.assertGreaterEqual(egress.finish_budget_s(30), 30 + 3 * egress.CANARY_RUN_MAX_S + 3 * egress.STREAM_STOP_S
                                 + egress.BEAT_FINISH_S + kernel)
@@ -2123,6 +2123,74 @@ class KernelSettings(unittest.TestCase):
             egress.kernel_settings(short)
 
 
+class Ipv6Routes(unittest.TestCase):
+    """Which of a Mac's IPv6 routes lead beyond its own network, read from its routing table."""
+
+    def beyond(self, *more):
+        return egress.ipv6_routes_beyond(ROUTES_HOME + "".join(more))
+
+    def test_a_mac_with_no_ipv6_beyond_its_network_has_no_such_route(self):
+        # The default routes there are each tied to one tunnel interface, which no ordinary socket uses.
+        self.assertEqual(self.beyond(), [])
+
+    def test_another_networks_prefix_through_a_router_is_one_though_no_default_route_is_there(self):
+        self.assertEqual(self.beyond(ROUTE_BY_A_ROUTER),
+                         [{"destination": "fd00:9abc:def0:1::/64", "gateway": "fe80::f6aa:bbff:fecc:dd52%en0",
+                           "flags": "UGc", "interface": "en0"}])
+
+    def test_a_default_route_no_interface_is_tied_to_is_one(self):
+        # The first line of the table above without the flag that ties it to its interface.
+        found = self.beyond("default                                 fe80::%utun0                            UGcg                utun0\n")
+        self.assertEqual([(r["destination"], r["interface"]) for r in found], [("default", "utun0")])
+
+    def test_a_route_this_reader_cannot_place_counts_as_one(self):
+        # A prefix that is neither this Mac's own network's nor through a gateway: placed nowhere,
+        # it is taken to lead off the network, which costs a run its stand in and never a finding.
+        found = self.beyond("2001:db8:77::/48                        link#15                                 US                    en0\n")
+        self.assertEqual([r["destination"] for r in found], ["2001:db8:77::/48"])
+
+    def test_a_route_onto_the_loopback_interface_leaves_nothing(self):
+        # Not a line captured from a Mac: whatever is routed onto lo0 stays on this machine.
+        self.assertEqual(self.beyond("2001:db8:77::/48                        ::1                                     UGRS                  lo0\n"), [])
+
+    def test_a_table_with_no_ipv6_part_has_no_such_route(self):
+        self.assertEqual(egress.ipv6_routes_beyond("Routing tables\n"), [])
+
+    def test_a_table_in_another_shape_is_refused_and_never_read_as_no_route(self):
+        for said in ("", "netstat: illegal option\n", "Routing tables\n\nInternet6:\ndefault fe80::1%en0 UGc en0\n",
+                     "Routing tables\n\nInternet6:\nDestination Gateway Flags Netif Expire\ndefault fe80::1%en0\n"):
+            with self.assertRaises(ValueError, msg=repr(said)):
+                egress.ipv6_routes_beyond(said)
+
+    def test_the_table_is_read_with_netstat_and_a_failure_to_read_it_is_said(self):
+        ran = []
+
+        def run(cmd, **kw):
+            ran.append((cmd, kw.get("timeout")))
+            return egress.subprocess.CompletedProcess(cmd, 0, ROUTES_HOME, "")
+        self.assertEqual(egress.ipv6_route_table(run), ROUTES_HOME)
+        self.assertEqual(ran, [(["/usr/sbin/netstat", "-rn", "-f", "inet6"], egress.NETSTAT_MAX_S)])
+
+        def failed(cmd, **kw):
+            return egress.subprocess.CompletedProcess(cmd, 1, "", "netstat: sysctl: net.route.0.0.dump estimate: nope")
+        with self.assertRaisesRegex(egress.Unavailable, "exit 1.*nope"):
+            egress.ipv6_route_table(failed)
+
+        def hung(cmd, **kw):
+            raise egress.subprocess.TimeoutExpired(cmd, kw["timeout"])
+        with self.assertRaisesRegex(egress.Unavailable, "could not read this Mac's IPv6 routes"):
+            egress.ipv6_route_table(hung)
+
+    def test_the_real_table_of_this_mac_can_be_read(self):
+        if sys.platform != "darwin":
+            self.skipTest("UNMEASURED, not passed: netstat's IPv6 table is read here only on macOS")
+        found = egress.ipv6_routes_beyond(egress.ipv6_route_table())
+        self.assertIsInstance(found, list)
+        for route in found:
+            self.assertNotIn("I", route["flags"], route)
+            self.assertNotEqual(route["interface"], "lo0", route)
+
+
 class FakeTable:
     """A process table written by hand: pid -> (parent, group, name), and the pids under no sandbox.
     The run's own processes are always under one; launchd never is."""
@@ -2142,6 +2210,41 @@ class FakeTable:
 
 # The Mac of these tests was measured: no line lost in bursts under load, and NSURLSession leaves a line.
 MEASURED_READING = {"macos": "27.2", "gap": None, "nsurlsession": "line", "readings": ["a-mac 2026-12-16"]}
+# A Mac's IPv6 routing table as `netstat -rn -f inet6` prints it on macOS 27.2, with only the
+# addresses changed and the lines of all but one tunnel left out: a default route tied to each
+# tunnel interface, this Mac's own addresses, the network it is on, its neighbors there, and each
+# interface's link local and multicast routes. No ordinary socket leaves this Mac's network by it.
+ROUTES_HOME = """Routing tables
+
+Internet6:
+Destination                             Gateway                                 Flags               Netif Expire
+default                                 fe80::%utun0                            UGcIg               utun0
+default                                 fe80::%utun1                            UGcIg               utun1
+::1                                     ::1                                     UHL                   lo0
+fd00:1234:5678:1::/64                   link#15                                 UC                    en0
+fd00:1234:5678:1:e1:3333:4444:6f6a      link#15                                 UHLWI                 en0
+fd00:1234:5678:1:893:5555:6666:25d7     2:0:5e:5e:41:97                         UHL                   lo0
+fd00:1234:5678:1:1c1b:7777:8888:64dd    2:0:5e:41:e4:3                          UHLWI                 en0
+fe80::%lo0/64                           fe80::1%lo0                             UcI                   lo0
+fe80::1%lo0                             link#1                                  UHLI                  lo0
+fe80::%en0/64                           link#15                                 UCI                   en0
+fe80::1b:aaaa:bbbb:10f2%en0             2:0:5e:23:71:95                         UHLWI                 en0
+fe80::832:cccc:dddd:293f%en0            2:0:5e:41:e4:3                          UHLWIi                en0
+fe80::877:eeee:ffff:8008%en0            2:0:5e:5e:41:97                         UHLI                  lo0
+fe80::%utun0/64                         fe80::fa84:1111:2222:d55d%utun0         UcI                 utun0
+fe80::fa84:1111:2222:d55d%utun0         link#18                                 UHLI                  lo0
+ff00::/8                                ::1                                     UmCI                  lo0
+ff00::/8                                link#15                                 UmCI                  en0
+ff00::/8                                fe80::fa84:1111:2222:d55d%utun0         UmCI                utun0
+ff01::%lo0/32                           ::1                                     UmCI                  lo0
+ff01::%en0/32                           link#15                                 UmCI                  en0
+ff02::%lo0/32                           ::1                                     UmCI                  lo0
+ff02::%en0/32                           link#15                                 UmCI                  en0
+"""
+# The one line of the same Mac's table that leads off its network: another network's prefix, reached
+# through a router on en0. A connect to 2001:db8::1 has no route there, so asking about that one
+# address read this Mac as having no IPv6 beyond its own network.
+ROUTE_BY_A_ROUTER = "fd00:9abc:def0:1::/64                   fe80::f6aa:bbff:fecc:dd52%en0           UGc                   en0\n"
 ME = 100  # the supervisor in these tables
 SERVE = 200
 BEATS = 4242  # the beat program
@@ -2164,9 +2267,16 @@ class KernelFixture(unittest.TestCase):
         self.table = FakeTable(BASE)
         self.now = [1000.0]
         self.settings = dict(MEASURED_SETTINGS)
-        self.routed6 = False
+        self.routes6, self.routes_read = ROUTES_HOME, 0
+        self.names = {}
+        self.exact = {}
+        self.begin_reader()
+
+    def begin_reader(self):
+        """A reader that begins now, on this Mac as it stands, before the beat program and serve start."""
+        self.table.procs = dict(BASE)
         self.k = self.m.kernel = egress.Kernel(self.m, table=self.table, settings=lambda: dict(self.settings),
-                                               routed6=lambda: self.routed6, clock=lambda: self.now[0], me=ME,
+                                               routes6=self.routes, clock=lambda: self.now[0], me=ME,
                                                reading=lambda: dict(MEASURED_READING))
         self.k.begin()
         self.k.attached = True
@@ -2174,8 +2284,13 @@ class KernelFixture(unittest.TestCase):
         self.k.beats_by(BEATS)
         self.spawn(SERVE, ME, name="sh")
         self.m.serve_started(SERVE)
-        self.names = {}
-        self.exact = {}
+
+    def routes(self):
+        """This Mac's IPv6 routing table as it stands now, or the error reading it gave."""
+        self.routes_read += 1
+        if isinstance(self.routes6, Exception):
+            raise self.routes6
+        return self.routes6
 
     def spawn(self, pid, parent, group=None, name="node", free=False):
         """A process starts, and the reader's next look at the process table sees it."""
@@ -2668,11 +2783,69 @@ class KernelRule(KernelFixture):
         self.unmeasured(out, "node (pid 260) port 443")
 
     def test_a_route_for_ipv6_off_this_network_is_unmeasured(self):
-        # IPv6 through a gateway could not be measured on the Mac this was built on.
+        # The kernel's log was never measured for IPv6 through a gateway. This route was there at
+        # the end of the run, for one network's prefix and not for every address.
         self.read(self.withheld())
-        self.routed6 = True
+        self.routes6 = ROUTES_HOME + ROUTE_BY_A_ROUTER
         self.k.close()
-        self.unmeasured(self.m.judge(), "IPv6")
+        self.unmeasured(self.m.judge(), "IPv6", "fd00:9abc:def0:1::/64 through fe80::f6aa:bbff:fecc:dd52%en0 on en0")
+
+    def test_a_route_for_ipv6_that_was_there_only_between_two_test_connections_is_unmeasured(self):
+        self.read(self.withheld())
+        self.routes6 = ROUTES_HOME + ROUTE_BY_A_ROUTER
+        self.k.round()
+        self.routes6 = ROUTES_HOME
+        self.k.round()
+        self.k.close()
+        self.unmeasured(self.m.judge(), "IPv6", "fd00:9abc:def0:1::/64")
+
+    def test_a_route_for_ipv6_there_from_the_start_stops_the_log_standing_in_and_its_findings_stand(self):
+        # The reader still reads: what the log shows of the run is judged on every Mac.
+        self.routes6 = ROUTES_HOME + ROUTE_BY_A_ROUTER
+        self.begin_reader()
+        self.assertIsNotNone(self.k.procs, "the reader did not begin")
+        self.spawn(210, SERVE)
+        self.names[(210, 443)] = ["203.0.113.7"]
+        out = self.judged(self.withheld() + [kernel_connect(210, 443, protocol="tcp", interface="en0")])
+        self.assertEqual(out["verdict"], "not-clean", out)
+        self.assertIn("203.0.113.7 port 443 (node)", out["why"])
+        self.assertIn("IPv6", out["kernel"]["why"])
+        self.assertFalse(out["kernel"]["stood_in"])
+
+    def test_a_routing_table_that_could_not_be_read_at_one_look_is_unmeasured(self):
+        self.read(self.withheld())
+        self.routes6 = egress.Unavailable("/usr/sbin/netstat could not read this Mac's IPv6 routes: it timed out")
+        self.k.round()
+        self.routes6 = ROUTES_HOME
+        self.k.close()
+        self.unmeasured(self.m.judge(), "could not read this Mac's IPv6 routes: it timed out")
+
+    def test_a_routing_table_in_a_shape_never_measured_is_unmeasured(self):
+        self.read(self.withheld())
+        self.routes6 = "Routing tables\n\nInternet6:\nDestination Gateway Flags Netif Expire\ndefault\n"
+        self.k.close()
+        self.unmeasured(self.m.judge(), "IPv6 routing table", "'default'")
+
+    def test_the_routes_are_looked_at_when_the_reader_begins_at_each_round_and_at_the_end(self):
+        self.assertEqual(self.routes_read, 1)
+        self.k.round()
+        self.k.round()
+        self.assertEqual(self.routes_read, 3)
+        out = self.judged(self.withheld())
+        self.assertEqual(self.routes_read, 4)
+        self.assertIsNone(out["kernel"]["why"])
+
+    def test_the_heartbeat_has_the_routes_looked_at_after_each_test_connection(self):
+        looks = []
+
+        def beat():
+            looks.append(self.routes_read)
+            if len(looks) == 3:
+                self.m.beat_stop.set()
+        with mock.patch.object(self.m, "_beat", side_effect=beat), mock.patch.object(egress, "BEAT_EVERY_S", 0.001):
+            self.m._heartbeat()
+        self.assertEqual(looks, [1, 2, 3], "one look when the reader began, then one after each test connection")
+        self.assertEqual(self.routes_read, 4)
 
     def test_a_reader_that_was_never_shown_to_read_the_kernel_log_is_unmeasured(self):
         self.k.attached = False
@@ -2925,7 +3098,7 @@ class KernelStarting(unittest.TestCase):
 
     def kernel(self, connect, table=None, **kw):
         k = self.m.kernel = egress.Kernel(self.m, table=table or FakeTable(BASE), settings=lambda: dict(self.settings),
-                                          routed6=lambda: False, me=ME, connect=connect,
+                                          routes6=lambda: ROUTES_HOME, me=ME, connect=connect,
                                           reading=lambda: dict(MEASURED_READING), **kw)
         self.addCleanup(k.close)
         return k
