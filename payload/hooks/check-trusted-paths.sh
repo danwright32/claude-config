@@ -32,9 +32,11 @@
 #   1. Does every autoMode list (environment, allow, soft_deny, hard_deny) hold "$defaults"? A list
 #      without it replaces auto mode's built in lines instead of adding to them.
 #   2. Does every project on this Mac's list, less what its own automode-environment.local.json
-#      leaves out and plus what that file adds, have a Trusted repo line of its own?
+#      leaves out and plus what that file adds, have a Trusted repo line of its own? And is there a
+#      Trusted repo line for a checkout that is none of those, which nothing checks?
 #   3. Does each of those lines still say what GitHub said at the last daily read (visibility,
-#      default branch, archive state, what the default branch requires)?
+#      default branch, archive state, what the default branch requires, and for a public
+#      repository the sentence saying that it is public)?
 # The read of GitHub is not made here: project-list-nudge.sh starts it once a day, and this check
 # reads only what it kept. A read that failed is never a finding about a line. Once a read has been
 # due for 3 days with none that worked it says "could not read GitHub", with the reason the last

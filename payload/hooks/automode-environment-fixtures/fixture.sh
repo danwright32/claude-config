@@ -11,6 +11,7 @@
 #                     set), its stand ins for gh and claude, and each NAME=value in the array AE_ENV.
 #   ae_github EXPR    changes what the stand in GitHub answers: EXPR is Python run with `repos`
 #                     (owner/name -> the repository node) and `top` (the whole file) in scope.
+#                     top["errors"] is a list of errors the answer then carries as they are.
 #   ae_calls          how many times gh has been run since the fixture was built.
 #
 # The stand in gh answers a GraphQL query from $AE_GH_DIR/repos.json by the aliases the query names,
@@ -194,6 +195,7 @@ for alias, owner, name in re.findall(r"(\w+): repository\(owner: %s, name: %s\)"
     if data[alias] is None:
         errors.append({"type": "NOT_FOUND", "path": [alias],
                        "message": "Could not resolve to a Repository with the name '%s'." % slug})
+errors.extend(top.get("errors") or [])
 out = {"data": data}
 if errors:
     out["errors"] = errors

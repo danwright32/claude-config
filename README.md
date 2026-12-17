@@ -12286,27 +12286,49 @@ labeled `Trusted repo: <owner>/<name>`, which says whether it is private or PUBL
 checkout is, and what GitHub requires on its default branch, read from every active ruleset and
 branch protection rule that applies to it. A public repository's line says that anything written to
 it is published. A line that is word for word a built in line is dropped, since `"$defaults"` brings
-it. Every other line stays as it is. A bypass actor GitHub does not show the account `gh` runs as
-is written as that, never as no bypass.
+it. Every other line stays as it is.
+
+A line says the account is held to a rule only where GitHub's answer shows it. A list of who may
+bypass that GitHub did not give, a bypass actor it counted and would not describe, a team whose
+members it hides or listed only part of, and a role it does not place the account against are each
+written as not shown, with the account named as one that may hold the bypass, never as no bypass.
+A bypass on the only rule that asks for a pull request is worded as what it is, a bypass of the
+pull request whose holder can push straight to the branch; "covers the approval only" is said only
+of a bypass used when merging a pull request, or where a rule nobody may bypass asks for a pull
+request as well. A branch protection rule's allowances to skip its pull request or to force push
+are read and named for the part of the rule they cover, and admins are named where the rule is not
+enforced for them. A role or an organization admin bypass is tied to the account from what GitHub
+says the account holds on that repository. Which branches a ruleset covers is read in the fnmatch
+syntax GitHub documents; where a pattern has two readings (`{a,b}`, or `**` with no slash after
+it), the ruleset is claimed for the default branch only when both include it and neither excludes
+it. The diff says which account GitHub was read as, since each of those sentences is about that
+account.
 
 What is a choice and not a fact is read from the Mac's own `~/.claude/automode-environment.local.json`,
 which the sync never carries, and is never decided in code: `also_repositories` (checkouts to give
 a line that are not on the project list), `leave_out` (listed projects to give none),
 `own_approval_bypass` (`"say"` or `"leave out"`: whether a line says that the account sessions run
-as may merge without a ruleset's approval; the command stops and asks for it where such a bypass
-exists), `about` and `also` (words for one checkout's line), `lines` (a whole line worded by hand,
-by label) and `drop` (entries to remove). A key it does not know is refused. No repository name is
-written in the command or its suites, since this repository is public.
+as may merge a pull request without a ruleset's approval; the command stops and asks for it where
+such a bypass exists, and a bypass that lets the account push to the branch is said whatever it
+is), `account` (the GitHub account the lines are written for: a read made while `gh` is signed in
+as another is a read that could not be made, so it is never kept or compared), `about` and `also`
+(words for one checkout's line), `lines` (a whole line worded by hand, by label) and `drop`
+(entries to remove). A key it does not know is refused. No repository name is written in the
+command or its suites, since this repository is public.
 
 GitHub is read in one GraphQL call for every ten repositories, through `lib/gh_allowance.py`. When
-the call fails, or any one repository is not answered, the command exits 3 saying it could not
+the call fails, or any one repository is not answered, or an answer lacks a part that says which
+rules exist (its rulesets, a ruleset's rules or the branches it covers, a branch pattern that
+cannot be read, an error GitHub tied to no repository), the command exits 3 saying it could not
 read, and builds no line. Exit 2 is a refusal (a file that does not parse, a choice not recorded, an
 id that is not the shown list's).
 
 `hooks/check-trusted-paths.sh` asks three questions of the same lines on every prompt, with the
 command's own code, and prints nothing on a healthy day: does every `autoMode` list hold
 `"$defaults"`, does every project on this Mac's list (less `leave_out`, plus `also_repositories`)
-have a Trusted repo line, and does each line still say what GitHub said at the last read. A no is
+have a Trusted repo line, and does each line still say what GitHub said at the last read. The
+third also names a public repository's line that lost the sentence saying it is public, and the
+second a Trusted repo line for a checkout this Mac keeps no line for, which nothing checks. A no is
 one line and exit 1. `hooks/project-list-nudge.sh` starts that read (`--read`) detached, once a day,
 and again an hour after a try that failed; it keeps GitHub's answers in `reading.local.json` and
 the last try in `attempt.local.json`, in the same state folder. A read that failed says nothing

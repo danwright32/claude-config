@@ -199,7 +199,7 @@ has "told to leave the bypass out, the approval is stated" "A pull request also 
 lacks "and the bypass is not" "unless it is merged" "$(labeled "$L" "Trusted repo: example-org/alpha")"
 lacks "a project this Mac's file leaves out gets no line" "example-org/old" "$L"
 lacks "a repository no longer added gets no line" "example-org/extra" "$L"
-printf '{"own_aproval_bypass": "say"}\n' > "$AE_INPUTS"
+printf '{"own_approval_bypass": "say", "own_aproval_bypass": "say"}\n' > "$AE_INPUTS"
 out="$(gen 2>&1)"; code=$?
 same "a key this Mac's file misspells is refused, not ignored" 2 "$code"
 has "naming the key" "own_aproval_bypass" "$out"
@@ -277,6 +277,257 @@ same "a read that cannot reach GitHub exits 3" 3 "$code"
 has "saying it could not read" "could not read" "$out"
 same "the last good reading is kept" "$kept" "$(sha "$AE_STATE/reading.local.json")"
 same "and the try is recorded as one that failed" "False" "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["ok"])' "$AE_STATE/attempt.local.json" 2>&1)"
+
+# ---------------------------------------------------------------------------
+# What a line may claim. Where the read cannot show that the account is held to a rule, the line
+# never says it is: a part GitHub did not show is written as not shown, or no line is built.
+# ---------------------------------------------------------------------------
+two_words() { labeled "$(list)" "Trusted repo: example-org/two-words"; }
+set_inputs() { # set_inputs <python statements with d, this Mac's choices, in scope>
+  python3 - "$AE_INPUTS" "$1" <<'EOF'
+import json, sys
+d = json.load(open(sys.argv[1]))
+exec(sys.argv[2])
+json.dump(d, open(sys.argv[1], "w"))
+EOF
+}
+one_ruleset() { # one_ruleset <rules as Python> <bypassActors as Python>: two-words' only ruleset
+  ae_github "
+repos['example-org/two-words']['rulesets'] = {'totalCount': 1, 'nodes': [{'enforcement': 'ACTIVE', 'target': 'BRANCH',
+  'conditions': {'refName': {'include': ['refs/heads/main'], 'exclude': []}},
+  'bypassActors': $2, 'rules': {'totalCount': len($1), 'nodes': $1}}]}"
+}
+actor() { # actor <mode> <the rest of the node as Python dict items>
+  printf "{'bypassMode': '%s', 'organizationAdmin': False, 'repositoryRoleName': None, 'deployKey': False, 'actor': None, %s}" "$1" "$2"
+}
+approval="[{'type': 'PULL_REQUEST', 'parameters': {'__typename': 'PullRequestParameters', 'requiredApprovingReviewCount': 1, 'requireCodeOwnerReview': False}}]"
+sam="'actor': {'__typename': 'User', 'login': 'sam-example'}"
+
+ae_fixture "$TMPROOT/claims"
+ae_github "repos['example-org/two-words']['rulesets']['nodes'][0]['bypassActors'] = None"
+line="$(two_words)"
+lacks "a bypass list GitHub returned as nothing is never written as no bypass" "no bypass" "$line"
+same "it is written as a list GitHub does not show" \
+  "**Trusted repo: example-org/two-words** (private): Second invented app, with a space in its folder. Checkout $AE_HOME/Apps/Two Words. Default branch main, protected by one active ruleset. A ruleset that bypass actors GitHub does not show this account may bypass sets these rules: changes land only through a pull request (0 approvals required) and 1 required status check must pass. That protection does not block force pushes or deletion of main." \
+  "$line"
+ae_github "repos['example-org/two-words']['rulesets']['nodes'][0]['bypassActors'] = {'nodes': []}"
+line="$(two_words)"
+lacks "nor is a bypass list with no count" "no bypass" "$line"
+has "which is not shown either" "bypass actors GitHub does not show this account" "$line"
+
+# A team whose members GitHub hides may hold the account, so the choice to leave the account's own
+# bypass out never takes that team off the line.
+ae_fixture "$TMPROOT/hidden-team"
+ae_github "repos['example-org/alpha']['rulesets']['nodes'][0]['bypassActors']['nodes'][0]['actor']['members'] = None"
+set_inputs 'd["own_approval_bypass"] = "leave out"'
+line="$(labeled "$(list)" "Trusted repo: example-org/alpha")"
+has "a team whose members GitHub hides stays on the line" "unless it is merged by the alpha-approvers team (GitHub does not show this account its members)" "$line"
+ae_github "repos['example-org/alpha']['rulesets']['nodes'][0]['bypassActors']['nodes'][0]['actor']['members'] = {'totalCount': 7, 'nodes': [{'login': 'pat-example'}]}"
+line="$(labeled "$(list)" "Trusted repo: example-org/alpha")"
+has "and so does a team GitHub listed only part of" "the alpha-approvers team (7 members, not all of them read, so sam-example, the account sessions on this Mac run as, may be one)" "$line"
+
+# A part of the answer GitHub left out is no statement that the repository has no rule.
+for part in "['rulesets'] = None" "['rulesets']['nodes'][0]['rules'] = None" "['rulesets']['nodes'][0]['conditions'] = None" \
+            "['rulesets'] = {'nodes': []}"; do
+  parts=$((${parts:-0} + 1))
+  ae_fixture "$TMPROOT/part$parts"
+  ae_github "repos['example-org/two-words']$part"
+  out="$(gen 2>&1)"; code=$?
+  same "an answer missing a part ($part) builds no line and exits 3" 3 "$code"
+  has "naming the repository it could not read" "example-org/two-words" "$out"
+  lacks "and building no line from it" "+**Trusted repo" "$out"
+done
+ae_fixture "$TMPROOT/pathless"
+ae_github "top['errors'] = [{'type': 'SERVICE_UNAVAILABLE', 'message': 'Something went wrong while executing your query.'}]"
+out="$(gen 2>&1)"; code=$?
+same "an error GitHub ties to no repository leaves the whole answer unread" 3 "$code"
+has "saying what GitHub said" "Something went wrong" "$out"
+lacks "and building no line" "+**Trusted repo" "$out"
+
+# A bypass on the only rule that asks for a pull request is a bypass of the pull request, so its
+# holder can push straight to the branch. That is never worded as covering the approval only, and
+# the choice to leave the account's own approval bypass out does not hide it.
+ae_fixture "$TMPROOT/direct"
+one_ruleset "$approval" "{'totalCount': 1, 'nodes': [$(actor ALWAYS "$sam")]}"
+line="$(two_words)"
+same "an always bypass on the only pull request rule says its holder can push to the branch" \
+  "**Trusted repo: example-org/two-words** (private): Second invented app, with a space in its folder. Checkout $AE_HOME/Apps/Two Words. Default branch main, protected by one active ruleset. A pull request needs 1 approval, which sam-example, the account sessions on this Mac run as, may bypass. That bypass covers the pull request itself, so whoever holds it can push straight to main. That protection does not block force pushes or deletion of main." \
+  "$line"
+lacks "and never that it covers the approval only" "covers the approval only" "$line"
+set_inputs 'd["own_approval_bypass"] = "leave out"'
+line="$(two_words)"
+has "told to leave the approval bypass out, a bypass of the push is still said" "sam-example, the account sessions on this Mac run as, may bypass" "$line"
+has "with what it allows" "push straight to main" "$line"
+one_ruleset "$approval" "{'totalCount': 1, 'nodes': [$(actor PULL_REQUEST "$sam")]}"
+same "a bypass that only merges a pull request without the approval is the one that choice leaves out" \
+  "**Trusted repo: example-org/two-words** (private): Second invented app, with a space in its folder. Checkout $AE_HOME/Apps/Two Words. Default branch main, protected by one active ruleset. A pull request needs 1 approval. That protection does not block force pushes or deletion of main." \
+  "$(two_words)"
+set_inputs 'd["own_approval_bypass"] = "say"'
+has "and said, it is worded as covering the approval only" "A pull request needs 1 approval unless it is merged by sam-example, the account sessions on this Mac run as. That bypass covers the approval only." "$(two_words)"
+pat="'actor': {'__typename': 'User', 'login': 'pat-example'}"
+one_ruleset "$approval" "{'totalCount': 2, 'nodes': [$(actor PULL_REQUEST "$sam"), $(actor ALWAYS "$pat")]}"
+has "one bypass of each kind: each is worded as what it covers" \
+  "A pull request needs 1 approval unless it is merged by sam-example, the account sessions on this Mac run as, a bypass that covers the approval only. The pull request itself may be bypassed by pat-example: whoever holds that bypass can push straight to main." "$(two_words)"
+
+# A role or an organization admin bypass is tied to the account where GitHub says what it holds.
+ae_fixture "$TMPROOT/role"
+# No other bypass of the account's own on this Mac, so the choice is asked for the role alone.
+ae_github "
+for one in repos['example-org/alpha']['rulesets']['nodes']:
+    one['bypassActors'] = {'totalCount': 0, 'nodes': []}"
+one_ruleset "$approval" "{'totalCount': 1, 'nodes': [$(actor ALWAYS "'repositoryRoleName': 'admin'")]}"
+ae_github "repos['example-org/two-words']['viewerPermission'] = 'ADMIN'"
+has "a role the account holds is said to be held by it" "anyone with the admin role (which sam-example, the account sessions on this Mac run as, holds) may bypass" "$(two_words)"
+ae_github "repos['example-org/two-words']['viewerPermission'] = 'WRITE'"
+line="$(two_words)"
+has "a role above the account's own is named alone" "which anyone with the admin role may bypass" "$line"
+lacks "with no word about the account" "sam-example" "$line"
+ae_github "repos['example-org/two-words']['viewerPermission'] = None"
+has "a role GitHub does not place the account against may be held by it" "anyone with the admin role (which sam-example, the account sessions on this Mac run as, may hold)" "$(two_words)"
+one_ruleset "$approval" "{'totalCount': 1, 'nodes': [$(actor ALWAYS "'organizationAdmin': True")]}"
+ae_github "repos['example-org/two-words']['owner'] = {'__typename': 'Organization', 'viewerCanAdminister': True}"
+has "an organization admin bypass is tied to the account the same way" "an organization admin (which sam-example, the account sessions on this Mac run as, is)" "$(two_words)"
+one_ruleset "$approval" "{'totalCount': 1, 'nodes': [$(actor PULL_REQUEST "'repositoryRoleName': 'admin'")]}"
+ae_github "repos['example-org/two-words']['viewerPermission'] = 'ADMIN'"
+set_inputs 'del d["own_approval_bypass"]'
+out="$(gen 2>&1)"; code=$?
+same "and a role the account holds asks for the choice like any bypass of its own" 2 "$code"
+has "naming the choice" "own_approval_bypass" "$out"
+
+# A branch protection rule: who may skip its pull request is read, never taken from one flag.
+classic() { # classic <isAdminEnforced> <pull request allowances> <force push allowances>
+  ae_github "
+repos['other-org/beta']['defaultBranchRef']['branchProtectionRule'] = {
+  'requiresApprovingReviews': True, 'requiredApprovingReviewCount': 1, 'requiresCodeOwnerReviews': False,
+  'requiresStatusChecks': False, 'requiredStatusCheckContexts': [], 'allowsForcePushes': False, 'allowsDeletions': False,
+  'requiresLinearHistory': False, 'isAdminEnforced': $1, 'bypassPullRequestAllowances': $2, 'bypassForcePushAllowances': $3}"
+}
+beta() { labeled "$(list)" "Trusted repo: other-org/beta"; }
+none="{'totalCount': 0, 'nodes': []}"
+ae_fixture "$TMPROOT/classic"
+classic True "$none" "$none"
+has "a branch protection rule nobody may bypass is said to have no bypass" \
+  "Default branch main, protected by a branch protection rule with no bypass: changes land only through a pull request with 1 approval and force pushes and deletion of main are blocked." "$(beta)"
+classic True "{'totalCount': 1, 'nodes': [{'actor': {'__typename': 'User', 'login': 'pat-example'}}]}" "$none"
+line="$(beta)"
+lacks "one that lets somebody skip the pull request is never written as no bypass" "with no bypass: changes land only through a pull request" "$line"
+has "it names who may skip it, and that they can push to the branch" \
+  "A pull request needs 1 approval, which pat-example may bypass. That bypass covers the pull request itself, so whoever holds it can push straight to main." "$line"
+has "and keeps what nobody may bypass apart" "force pushes and deletion of main are blocked, with no bypass" "$line"
+classic True None "$none"
+has "allowances GitHub does not show are written as not shown" "which bypass actors GitHub does not show this account may bypass" "$(beta)"
+classic True "$none" "{'totalCount': 1, 'nodes': [{'actor': {'__typename': 'App', 'slug': 'release-bot'}}]}"
+line="$(beta)"
+has "an allowance to force push is said of the force push alone" \
+  "Part of the branch protection rule, which the release-bot app may bypass, sets these rules: force pushes to main are blocked." "$line"
+has "beside what nobody may bypass" "changes land only through a pull request with 1 approval and deletion of main is blocked, with no bypass" "$line"
+classic False "$none" "$none"
+ae_github "repos['other-org/beta']['viewerPermission'] = 'ADMIN'"
+line="$(beta)"
+has "with admins not held to it, the admin role may bypass all of it" \
+  "Default branch main, protected by a branch protection rule. The branch protection rule, which anyone with the admin role (which sam-example, the account sessions on this Mac run as, holds) may bypass, sets these rules: changes land only through a pull request with 1 approval and force pushes and deletion of main are blocked." "$line"
+lacks "and it is not called a ruleset" "A ruleset" "$line"
+
+# Which branches a ruleset covers, read as GitHub reads the pattern. Where two readings of a
+# pattern differ, the ruleset is claimed for the branch only when both say it covers it.
+ae_fixture "$TMPROOT/patterns"
+covered="protected by one active ruleset"
+for pattern in 'refs/heads/[m]ain' 'refs/heads/[a-z]ain' 'refs/heads/{main,dev}' 'refs/heads/ma?n' 'refs/**/main'; do
+  ae_github "repos['example-org/two-words']['rulesets']['nodes'][0]['conditions']['refName'] = {'include': ['~ALL'], 'exclude': ['$pattern']}"
+  lacks "a ruleset whose exclude pattern $pattern takes main out is not claimed for main" "$covered" "$(two_words)"
+done
+for pattern in 'refs/heads/[!m]ain' 'refs/heads/{dev,next}' 'refs/heads/mai' 'refs/heads/*/main'; do
+  ae_github "repos['example-org/two-words']['rulesets']['nodes'][0]['conditions']['refName'] = {'include': ['~ALL'], 'exclude': ['$pattern']}"
+  has "a ruleset whose exclude pattern $pattern leaves main in is claimed for it" "$covered" "$(two_words)"
+done
+ae_github "repos['example-org/two-words']['rulesets']['nodes'][0]['conditions']['refName'] = {'include': ['refs/heads/{main,dev}'], 'exclude': []}"
+lacks "an include pattern only one reading of which covers main is not claimed" "$covered" "$(two_words)"
+ae_github "repos['example-org/two-words']['rulesets']['nodes'][0]['conditions']['refName'] = {'include': ['refs/heads/[m]ain'], 'exclude': []}"
+has "an include pattern with a set that covers main is claimed" "$covered" "$(two_words)"
+ae_github "repos['example-org/two-words']['rulesets']['nodes'][0]['conditions']['refName'] = {'include': ['~ALL'], 'exclude': ['refs/heads/[main']}"
+out="$(gen 2>&1)"; code=$?
+same "a pattern that cannot be read builds no line and exits 3" 3 "$code"
+has "naming the pattern" "refs/heads/[main" "$out"
+
+# A code owner review with no count of approvals is asked only of files that have an owner.
+ae_fixture "$TMPROOT/owner"
+one_ruleset "[{'type': 'PULL_REQUEST', 'parameters': {'__typename': 'PullRequestParameters', 'requiredApprovingReviewCount': 0, 'requireCodeOwnerReview': True}}]" "{'totalCount': 0, 'nodes': []}"
+line="$(two_words)"
+has "a code owner review with no approval count is worded as that" "a pull request with a code owner's approval on files that have an owner" "$line"
+lacks "and never as one approval on every pull request" "1 code owner approval" "$line"
+
+# ---------------------------------------------------------------------------
+# The id is of one list: a list that changed after it was shown is not saved under it.
+# ---------------------------------------------------------------------------
+ae_fixture "$TMPROOT/stale-github"
+shown="$(gen 2>&1)"; old="$(id_of "$shown")"
+before="$(sha "$AE_SETTINGS")"
+ae_github "repos['example-org/two-words']['rulesets'] = {'totalCount': 0, 'nodes': []}"
+out="$(gen --yes "$old" 2>&1)"; code=$?
+same "an id shown before GitHub's answers changed is refused" 2 "$code"
+has "saying it is not the id of the list as it is now" "is not the id of the list shown above" "$out"
+same "and nothing is saved" "$before" "$(sha "$AE_SETTINGS")"
+ae_fixture "$TMPROOT/stale-list"
+shown="$(gen 2>&1)"; old="$(id_of "$shown")"
+python3 - "$AE_SETTINGS" <<'EOF'
+import json, sys
+d = json.load(open(sys.argv[1]))
+d["autoMode"]["environment"].append("**A line added by hand**: after the diff was shown")
+json.dump(d, open(sys.argv[1], "w"), indent=2)
+EOF
+before="$(sha "$AE_SETTINGS")"
+out="$(gen --yes "$old" 2>&1)"; code=$?
+same "an id shown before the list itself changed is refused" 2 "$code"
+same "and the list as it is now is left alone" "$before" "$(sha "$AE_SETTINGS")"
+ls "$AE_STATE"/settings-before-* > /dev/null 2>&1 \
+  && check "with no copy kept, since nothing was saved" "a copy was written" \
+  || check "with no copy kept, since nothing was saved" ok
+# The settings file changing between the read and the save, which no id can see.
+ae_fixture "$TMPROOT/raced"
+out="$(ae_run python3 -B - "$AE_GEN" "$AE_SETTINGS" <<'EOF' 2>&1
+import importlib.util, sys
+sys.dont_write_bytecode = True
+spec = importlib.util.spec_from_file_location("automode_environment", sys.argv[1])
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+where = m.Where()
+raw, text, data = m.read_settings(where.settings)
+with open(sys.argv[2], "ab") as fh:
+    fh.write(b"\n")
+try:
+    m.save(where, raw, text.replace("Example Cloud", "Another Cloud"))
+    print("saved")
+except m.Refused as exc:
+    print("refused: %s" % exc)
+EOF
+)"
+has "a settings file something else changed while this ran is not written over" "refused:" "$out"
+has "and it says so" "changed by something else while this ran" "$out"
+lacks "the file keeps the other writer's bytes" "Another Cloud" "$(cat "$AE_SETTINGS")"
+ls "$AE_STATE"/settings-before-* > /dev/null 2>&1 \
+  && check "and the copy made for the save is taken away again" "a copy was left" \
+  || check "and the copy made for the save is taken away again" ok
+
+# ---------------------------------------------------------------------------
+# Which account GitHub was read as is said before anything is signed off, and a read made as an
+# account other than the one this Mac's file names is a read that could not be made.
+# ---------------------------------------------------------------------------
+ae_fixture "$TMPROOT/account"
+out="$(gen 2>&1)"
+has "the diff says which account GitHub was read as" "GitHub was read as sam-example" "$out"
+set_inputs 'd["account"] = "sam-example"'
+out="$(gen 2>&1)"; code=$?
+same "read as the account this Mac's file names, the diff is shown" 0 "$code"
+set_inputs 'd["account"] = "pat-example"'
+out="$(gen 2>&1)"; code=$?
+same "read as another account, it exits 3" 3 "$code"
+has "saying it could not read as that account" "could not read GitHub: gh is signed in as sam-example" "$out"
+lacks "and building no line" "+**Trusted repo" "$out"
+kept="$(sha "$AE_STATE/reading.local.json")"
+out="$(AE_NOW_IS=$((AE_NOW + 3600)) gen --read 2>&1)"; code=$?
+same "the daily read as another account exits 3 too" 3 "$code"
+same "and keeps the reading made as the right one" "$kept" "$(sha "$AE_STATE/reading.local.json")"
+same "recording a try that failed" "False" "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["ok"])' "$AE_STATE/attempt.local.json" 2>&1)"
 
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"

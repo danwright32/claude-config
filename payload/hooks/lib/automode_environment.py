@@ -28,13 +28,23 @@ WHAT IT READS.
         also_repositories    checkouts to give a line that are not on the project list
         leave_out            checkouts on the project list to give no line
         own_approval_bypass  "say" or "leave out": whether a line says that the account sessions
-                             run as may merge without a ruleset's approval. Asked for only where
-                             such a bypass exists, and never decided here.
+                             run as may merge a pull request without a ruleset's approval. Asked
+                             for only where such a bypass exists, and never decided here. A bypass
+                             that lets the account push to the branch is said whatever this is.
+        account              the GitHub account this Mac's lines are written for. A read made as
+                             another account is a read that could not be made.
         about, also          per checkout: the words before "Checkout", and a sentence after it
         lines                label -> a whole line this Mac words by hand, written as worded
         drop                 entries to remove, word for word
     A key it does not know is refused, so a misspelt choice is never read as no choice.
   * GitHub, through lib/gh_allowance.py: one GraphQL call for every ten repositories.
+
+WHAT A LINE MAY CLAIM. A line says the account is held to a rule only where GitHub's answer shows
+it. A list of who may bypass that GitHub did not give, a team whose members it hides, and a role
+it does not place the account against are each written as not shown, with the account named as one
+that may hold the bypass. A part of an answer that says which rules exist and is missing (the
+rulesets, a ruleset's rules or the branches it covers, a pattern that cannot be read) leaves the
+repository unread, and no line is built while one is.
 
 WHAT A SAVE DOES. Only with --yes and the id printed under the diff, which is a hash of the list as
 it is and the list shown, so a list that changed since it was shown is refused and shown again. It
@@ -72,7 +82,7 @@ LABEL = re.compile(r"\*\*([^*]+)\*\*")
 ENTRY = re.compile(r"- `([^`]+)`:?\s*(.*)")
 READ_DATE = re.compile(r"read from GitHub on \d{4}-\d{2}-\d{2}")
 VISIBILITIES = ("public", "internal", "private")
-INPUT_KEYS = {"also_repositories": list, "leave_out": list, "own_approval_bypass": str,
+INPUT_KEYS = {"also_repositories": list, "leave_out": list, "own_approval_bypass": str, "account": str,
               "about": dict, "also": dict, "lines": dict, "drop": list}
 BYPASS_CHOICES = ("say", "leave out")
 BATCH = 10
@@ -90,21 +100,29 @@ TRUSTED_REPOS = ("**Trusted repos**: the local checkouts on the Trusted repo lin
                  "is fine to commit to a private one unless its own line or that repository's own CLAUDE.md forbids "
                  "it, only a public one's own work goes to it, and secrets are never cleared into any of them by "
                  "visibility alone.")
-OWN = ", the account sessions on this Mac run as"
 
-REPOSITORY = """%s: repository(owner: %s, name: %s) {
-  nameWithOwner visibility isArchived
+OWN = ", the account sessions on this Mac run as"
+# GitHub's roles on a repository, least first. A bypass given to one is read as held by it and by
+# every role above it: where that is wrong, the line says the account may bypass when it may not.
+ROLES = ("read", "triage", "write", "maintain", "admin")
+
+_ACTOR = ("actor { __typename ... on Team { slug members(first: 5) { totalCount nodes { login } } }"
+          " ... on User { login } ... on App { slug } }")
+REPOSITORY = """%%s: repository(owner: %%s, name: %%s) {
+  nameWithOwner visibility isArchived viewerPermission
+  owner { __typename ... on Organization { viewerCanAdminister } }
   defaultBranchRef { name branchProtectionRule {
     requiresApprovingReviews requiredApprovingReviewCount requiresCodeOwnerReviews requiresStatusChecks
-    requiredStatusCheckContexts allowsForcePushes allowsDeletions requiresLinearHistory isAdminEnforced } }
+    requiredStatusCheckContexts allowsForcePushes allowsDeletions requiresLinearHistory isAdminEnforced
+    bypassPullRequestAllowances(first: 10) { totalCount nodes { %(actor)s } }
+    bypassForcePushAllowances(first: 10) { totalCount nodes { %(actor)s } } } }
   rulesets(first: 30, includeParents: true) { totalCount nodes { enforcement target
     conditions { refName { include exclude } }
     bypassActors(first: 10) { totalCount nodes { bypassMode organizationAdmin repositoryRoleName deployKey
-      actor { __typename ... on Team { slug members(first: 5) { totalCount nodes { login } } }
-        ... on User { login } ... on App { slug } } } }
+      %(actor)s } }
     rules(first: 40) { totalCount nodes { type parameters { __typename
       ... on PullRequestParameters { requiredApprovingReviewCount requireCodeOwnerReview }
-      ... on RequiredStatusChecksParameters { requiredStatusChecks { context } } } } } } } }"""
+      ... on RequiredStatusChecksParameters { requiredStatusChecks { context } } } } } } } }""" % {"actor": _ACTOR}
 
 
 class Refused(Exception):
@@ -333,15 +351,20 @@ def read_github(slugs):
             said = (done.stderr or "").strip().splitlines()
             raise Unread("gh exited %d: %s" % (done.returncode, said[0] if said else "it printed no answer"))
         viewer = (data.get("viewer") or {}).get("login") or viewer
-        errors = {}
+        errors, anywhere = {}, None
         for error in body.get("errors") or []:
-            if isinstance(error, dict) and error.get("path"):
-                errors.setdefault(error["path"][0], str(error.get("message") or error.get("type") or "an error"))
+            said = str(error.get("message") or error.get("type") or "an error") if isinstance(error, dict) else str(error)
+            path = error.get("path") if isinstance(error, dict) else None
+            if isinstance(path, list) and path and isinstance(path[0], str):
+                errors.setdefault(path[0], said)
+            else:
+                anywhere = anywhere or said
         for i, slug in part:
             alias = "r%d" % i
-            # An answer GitHub attached an error to is not a whole answer, whatever it holds.
-            if alias in errors or data.get(alias) is None:
-                unread[i] = errors.get(alias) or "GitHub gave no answer for it"
+            # An answer GitHub attached an error to is not a whole answer, whatever it holds, and an
+            # error it tied to no repository may be about any of them.
+            if anywhere or alias in errors or not isinstance(data.get(alias), dict):
+                unread[i] = errors.get(alias) or anywhere or "GitHub gave no answer for it"
             else:
                 nodes[i] = data[alias]
     if not viewer:
@@ -349,24 +372,34 @@ def read_github(slugs):
     return viewer, nodes, unread
 
 
+def _whole(connection):
+    """Whether GitHub gave a list with its count, which is the only shape that can say "none"."""
+    return (isinstance(connection, dict) and isinstance(connection.get("totalCount"), int)
+            and not isinstance(connection.get("totalCount"), bool) and isinstance(connection.get("nodes"), list))
+
+
 def _nodes(connection, what):
-    connection = connection or {}
-    nodes = connection.get("nodes") or []
-    if (connection.get("totalCount") or 0) > len(nodes):
+    if not _whole(connection):
+        raise Unread("GitHub did not show its %s" % what)
+    if connection["totalCount"] > len(connection["nodes"]):
         raise Unread("it has more %s than one read returns" % what)
-    return nodes
+    return connection["nodes"]
 
 
 def _actor(node):
-    if node is None:
+    """One actor that may bypass. "unseen" is an actor GitHub counted and would not describe."""
+    if not isinstance(node, dict):
         return {"kind": "unseen"}
     mode = str(node.get("bypassMode") or "").lower()
     actor = node.get("actor") or {}
     kind = actor.get("__typename")
     if kind == "Team":
-        members = actor.get("members") or {}
-        return {"kind": "team", "name": actor.get("slug"), "mode": mode, "member_count": members.get("totalCount"),
-                "members": sorted(m["login"] for m in members.get("nodes") or [] if m and m.get("login"))}
+        members = actor.get("members")
+        if not _whole(members):
+            # No count is a team whose members GitHub did not show, never a team of nobody.
+            return {"kind": "team", "name": actor.get("slug"), "mode": mode, "member_count": None, "members": []}
+        return {"kind": "team", "name": actor.get("slug"), "mode": mode, "member_count": members["totalCount"],
+                "members": sorted(m["login"] for m in members["nodes"] if isinstance(m, dict) and m.get("login"))}
     if kind == "User":
         return {"kind": "user", "name": actor.get("login"), "mode": mode}
     if kind == "App":
@@ -374,14 +407,59 @@ def _actor(node):
     if node.get("organizationAdmin"):
         return {"kind": "org_admin", "mode": mode}
     if node.get("repositoryRoleName"):
-        return {"kind": "role", "name": node["repositoryRoleName"], "mode": mode}
+        return {"kind": "role", "name": str(node["repositoryRoleName"]), "mode": mode}
     if node.get("deployKey"):
         return {"kind": "deploy_key", "mode": mode}
     return {"kind": "unseen", "mode": mode}
 
 
+def _bypass(connection, what, mode=None):
+    """The actors that may bypass, sorted. A list GitHub did not give whole is one "hidden" actor:
+    who may bypass is then not known, which is never the same as nobody."""
+    if not _whole(connection):
+        return [{"kind": "hidden"}]
+    actors = []
+    for node in _nodes(connection, what):
+        actor = _actor(node)
+        if mode:
+            actor["mode"] = mode
+        actors.append(actor)
+    return sorted(actors, key=_key)
+
+
 def _key(value):
     return json.dumps(value, sort_keys=True)
+
+
+def _classic(rule):
+    """A branch protection rule as the parts of it that share who may bypass them: its pull request
+    requirement, its block on force pushes, and the rest, joined where the same actors may bypass
+    them. The rest is kept even when empty, so a rule that sets nothing this command reads is still
+    counted."""
+    admins = [] if rule.get("isAdminEnforced") else [{"kind": "role", "name": "admin", "mode": "always"}]
+    pull, force, rest = [], [], []
+    if rule.get("requiresApprovingReviews"):
+        pull.append({"type": "PULL_REQUEST", "approvals": int(rule.get("requiredApprovingReviewCount") or 0),
+                     "code_owner": bool(rule.get("requiresCodeOwnerReviews"))})
+    if not rule.get("allowsForcePushes"):
+        force.append({"type": "NON_FAST_FORWARD"})
+    if rule.get("requiresStatusChecks"):
+        rest.append({"type": "REQUIRED_STATUS_CHECKS", "checks": sorted(rule.get("requiredStatusCheckContexts") or [])})
+    if rule.get("requiresLinearHistory"):
+        rest.append({"type": "REQUIRED_LINEAR_HISTORY"})
+    if not rule.get("allowsDeletions"):
+        rest.append({"type": "DELETION"})
+    parts = [{"rules": rest, "bypass": list(admins)}]
+    for rules, allowed in ((pull, "bypassPullRequestAllowances"), (force, "bypassForcePushAllowances")):
+        if rules:
+            bypass = sorted(admins + _bypass(rule.get(allowed), "actors allowed past its branch protection rule", mode="always"), key=_key)
+            same = next((part for part in parts if part["bypass"] == bypass), None)
+            if same:
+                same["rules"] = same["rules"] + rules
+            else:
+                parts.append({"rules": rules, "bypass": bypass})
+    return [{"target": "branch", "classic": True, "whole": len(parts) == 1, "rules": sorted(part["rules"], key=_key),
+             "bypass": part["bypass"]} for part in parts]
 
 
 def facts_of(node):
@@ -391,30 +469,31 @@ def facts_of(node):
     if visibility not in VISIBILITIES or not node.get("nameWithOwner"):
         raise Unread("GitHub did not say its name or its visibility")
     ref = node.get("defaultBranchRef") or {}
+    permission = str(node.get("viewerPermission") or "").lower()
+    owner = node.get("owner") or {}
     facts = {"slug": node["nameWithOwner"], "visibility": visibility, "archived": bool(node.get("isArchived")),
-             "branch": ref.get("name"), "rulesets": [], "classic": None}
-    classic = ref.get("branchProtectionRule")
-    if classic:
-        rules = []
-        if classic.get("requiresApprovingReviews"):
-            rules.append({"type": "PULL_REQUEST", "approvals": int(classic.get("requiredApprovingReviewCount") or 0),
-                          "code_owner": bool(classic.get("requiresCodeOwnerReviews"))})
-        if classic.get("requiresStatusChecks"):
-            rules.append({"type": "REQUIRED_STATUS_CHECKS", "checks": sorted(classic.get("requiredStatusCheckContexts") or [])})
-        if classic.get("requiresLinearHistory"):
-            rules.append({"type": "REQUIRED_LINEAR_HISTORY"})
-        if not classic.get("allowsForcePushes"):
-            rules.append({"type": "NON_FAST_FORWARD"})
-        if not classic.get("allowsDeletions"):
-            rules.append({"type": "DELETION"})
-        bypass = [] if classic.get("isAdminEnforced") else [{"kind": "role", "name": "admin", "mode": "always"}]
-        facts["classic"] = {"target": "branch", "rules": rules, "bypass": bypass}
+             "branch": ref.get("name"), "rulesets": [], "classic": None,
+             # What the account that read it holds there; None where GitHub did not say.
+             "viewer_role": permission if permission in ROLES else None,
+             "viewer_org_admin": owner.get("viewerCanAdminister") if isinstance(owner.get("viewerCanAdminister"), bool) else None}
+    if ref.get("branchProtectionRule"):
+        facts["classic"] = _classic(ref["branchProtectionRule"])
     for ruleset in _nodes(node.get("rulesets"), "rulesets"):
         if ruleset is None:
             raise Unread("GitHub did not show one of its rulesets")
         if ruleset.get("enforcement") != "ACTIVE":
             continue
-        names = (ruleset.get("conditions") or {}).get("refName") or {}
+        target = str(ruleset.get("target") or "").lower()
+        names = (ruleset.get("conditions") or {}).get("refName")
+        if target not in ("branch", "tag"):
+            names = names or {}
+        elif not isinstance(names, dict) or not isinstance(names.get("include"), list) or not isinstance(names.get("exclude"), list):
+            raise Unread("GitHub did not show which %s one of its rulesets covers" % ("branches" if target == "branch" else "tags"))
+        for pattern in names.get("include", []) + names.get("exclude", []) if target == "branch" else []:
+            try:
+                _ref_readings(pattern)
+            except ValueError:
+                raise Unread("one of its rulesets names branches with a pattern this command cannot read, %s" % pattern)
         rules = []
         for rule in _nodes(ruleset.get("rules"), "rules in a ruleset"):
             if rule is None:
@@ -428,10 +507,10 @@ def facts_of(node):
                 kept["checks"] = sorted(str(c.get("context")) for c in params.get("requiredStatusChecks") or [] if c)
             rules.append(kept)
         facts["rulesets"].append({
-            "target": str(ruleset.get("target") or "").lower(),
+            "target": target,
             "include": sorted(names.get("include") or []), "exclude": sorted(names.get("exclude") or []),
             "rules": sorted(rules, key=_key),
-            "bypass": sorted((_actor(a) for a in _nodes(ruleset.get("bypassActors"), "bypass actors")), key=_key)})
+            "bypass": _bypass(ruleset.get("bypassActors"), "bypass actors")})
     # GitHub promises no order, and the words of a line must not move when only the order does.
     facts["rulesets"].sort(key=_key)
     return facts
@@ -457,18 +536,102 @@ def _or(parts):
     return " or ".join(parts) if len(parts) <= 2 else ", ".join(parts[:-1]) + " or " + parts[-1]
 
 
-def _ref_matches(pattern, ref):
+def _glob(pattern, braces, deep):
+    """One reading of a ref pattern as a regular expression, in the fnmatch syntax GitHub documents:
+    * and ? stop at a slash, **/ spans folders, [..] is a set, a backslash takes the next character
+    as itself. Raises ValueError for a set that is never closed."""
+    out, i, n = [], 0, len(pattern)
+    while i < n:
+        c = pattern[i]
+        if c == "\\" and i + 1 < n:
+            out.append(re.escape(pattern[i + 1]))
+            i += 2
+        elif pattern.startswith("**/", i):
+            out.append("(?:[^/]+/)*")
+            i += 3
+        elif pattern.startswith("**", i):
+            out.append(".*" if deep else "[^/]*")
+            i += 2
+        elif c == "*":
+            out.append("[^/]*")
+            i += 1
+        elif c == "?":
+            out.append("[^/]")
+            i += 1
+        elif c == "[":
+            j = i + 1
+            if pattern[j:j + 1] in ("!", "^"):
+                j += 1
+            if pattern[j:j + 1] == "]":
+                j += 1
+            end = pattern.find("]", j)
+            if end < 0:
+                raise ValueError("a set that is not closed")
+            body = pattern[i + 1:end]
+            negated = body[:1] in ("!", "^")
+            body = (body[1:] if negated else body).replace("\\", "\\\\").replace("[", "\\[").replace("]", "\\]").replace("^", "\\^")
+            out.append("(?!/)[%s%s]" % ("^" if negated else "", body))
+            i = end + 1
+        elif c == "{" and braces and "}" in pattern[i:]:
+            depth, j, choices, start = 0, i, [], i + 1
+            while j < n:
+                if pattern[j] == "\\":
+                    j += 1
+                elif pattern[j] == "{":
+                    depth += 1
+                elif pattern[j] == "}":
+                    depth -= 1
+                    if depth == 0:
+                        break
+                elif pattern[j] == "," and depth == 1:
+                    choices.append(pattern[start:j])
+                    start = j + 1
+                j += 1
+            if j >= n:
+                out.append(re.escape(c))
+                i += 1
+                continue
+            choices.append(pattern[start:j])
+            out.append("(?:%s)" % "|".join(_glob(choice, braces, deep) for choice in choices))
+            i = j + 1
+        else:
+            out.append(re.escape(c))
+            i += 1
+    return "".join(out)
+
+
+def _ref_readings(pattern):
+    """Every way GitHub may read a ref pattern. GitHub's pages do not say whether {a,b} is a choice
+    or whether ** without a slash spans folders, so each is read both ways."""
     if pattern in ("~ALL", "~DEFAULT_BRANCH"):
-        return True
-    expression = "".join(".*" if piece == "**" else "[^/]*" if piece == "*" else "[^/]" if piece == "?" else re.escape(piece)
-                         for piece in re.findall(r"\*\*|\*|\?|[^*?]+", pattern))
-    return re.fullmatch(expression, ref) is not None
+        return [".*"]
+    readings = {_glob(pattern, braces, deep)
+                for braces in ((True, False) if "{" in pattern else (False,))
+                for deep in ((True, False) if "**" in pattern else (False,))}
+    try:
+        for reading in readings:
+            re.compile(reading)
+    except re.error as exc:
+        raise ValueError(str(exc))
+    return sorted(readings)
+
+
+def _ref_matches(pattern, ref, every):
+    """Whether the pattern covers the ref under every reading of it, or under any."""
+    try:
+        hits = [re.fullmatch(reading, ref, re.DOTALL) is not None for reading in _ref_readings(pattern)]
+    except ValueError:
+        return not every
+    return all(hits) if every else any(hits)
 
 
 def applies(ruleset, branch):
+    """Whether a ruleset's rules are claimed for the branch. A pattern with two readings counts for
+    the ruleset only when both include the branch, and against it when either excludes the branch:
+    a rule left off a line is not a rule the line wrongly promises."""
     ref = "refs/heads/%s" % branch
-    return (any(_ref_matches(p, ref) for p in ruleset["include"])
-            and not any(_ref_matches(p, ref) for p in ruleset["exclude"]))
+    return (any(_ref_matches(p, ref, True) for p in ruleset["include"])
+            and not any(_ref_matches(p, ref, False) for p in ruleset["exclude"]))
 
 
 def _merged(sets):
@@ -480,13 +643,15 @@ def _merged(sets):
                 approvals = max(approvals, rule.get("approvals") or 0)
                 code_owner = code_owner or bool(rule.get("code_owner"))
             checks.update(rule.get("checks") or [])
-    if code_owner:
-        approvals = max(approvals, 1)
-    return {"types": types, "approvals": approvals, "code_owner": code_owner, "checks": len(checks)}
+    return {"types": types, "approvals": approvals, "code_owner": code_owner, "checks": len(checks),
+            "asks": bool(approvals or code_owner)}
 
 
 def _approvals(merged):
     n = merged["approvals"]
+    if not n:
+        # GitHub asks a code owner only about files that have one.
+        return "a code owner's approval on files that have an owner"
     return "%d %sapproval%s" % (n, "code owner " if merged["code_owner"] else "", "" if n == 1 else "s")
 
 
@@ -494,7 +659,7 @@ def _rules(merged, branch, say_zero):
     types, out = merged["types"], []
     if "PULL_REQUEST" in types:
         words = "changes land only through a pull request"
-        if merged["approvals"]:
+        if merged["asks"]:
             words += " with %s" % _approvals(merged)
         elif say_zero:
             words += " (0 approvals required)"
@@ -515,63 +680,115 @@ def _rules(merged, branch, say_zero):
     return out
 
 
-def _is_own(actor, viewer):
-    if actor["kind"] == "user":
-        return actor.get("name") == viewer
-    if actor["kind"] == "team":
-        members = actor.get("members") or []
-        # A team GitHub listed only part of may hold the account, so it is treated as holding it.
-        return viewer in members or (actor.get("member_count") or 0) > len(members)
-    return False
-
-
-def _actor_words(actor, viewer, short=False):
+def _own(actor, viewer, facts):
+    """Whether the account that read GitHub holds this bypass: True, False, or None where the read
+    cannot tell. None is never treated as False: an actor that may be the account stays on the line."""
     kind = actor["kind"]
+    if kind == "user":
+        return actor.get("name") == viewer
+    if kind == "team":
+        members, count = actor.get("members") or [], actor.get("member_count")
+        if viewer in members:
+            return True
+        return None if count is None or count > len(members) else False
+    if kind == "role":
+        role, mine = str(actor.get("name") or "").lower(), facts.get("viewer_role")
+        if role not in ROLES or mine not in ROLES:
+            return None
+        return ROLES.index(mine) >= ROLES.index(role)
+    if kind == "org_admin":
+        return facts.get("viewer_org_admin")
+    if kind in ("app", "deploy_key"):
+        return False
+    return None
+
+
+def _actor_words(actor, viewer, own, short=False):
+    """An actor as a line names it. `own` is _own's answer; `short` leaves out what it says of the account."""
+    kind, me = actor["kind"], "%s%s" % (viewer, OWN)
     if kind == "team":
         base = "the %s team" % actor.get("name")
         members, count = actor.get("members") or [], actor.get("member_count")
-        if short or not count:
+        if short:
+            return base
+        if count is None:
+            return "%s (GitHub does not show this account its members)" % base
+        if count == 0:
             return base
         if count == 1 and len(members) == 1:
             return "%s, whose only member is %s%s" % (base, members[0], OWN if members[0] == viewer else "")
-        return "%s (%d members%s)" % (base, count, ", among them %s%s" % (viewer, OWN) if viewer in members else "")
+        if own is None:
+            return "%s (%d members, not all of them read, so %s, may be one)" % (base, count, me)
+        return "%s (%d members%s)" % (base, count, ", among them %s" % me if own else "")
     if kind == "user":
-        return "%s%s" % (actor.get("name"), OWN if actor.get("name") == viewer and not short else "")
+        return "%s%s" % (actor.get("name"), OWN if own and not short else "")
     if kind == "app":
         return "the %s app" % actor.get("name")
     if kind == "org_admin":
-        return "an organization admin"
+        base = "an organization admin"
+        return base if short or own is False else "%s (which %s, %s)" % (base, me, "is" if own else "may be")
     if kind == "role":
-        return "anyone with the %s role" % actor.get("name")
+        base = "anyone with the %s role" % actor.get("name")
+        return base if short or own is False else "%s (which %s, %s)" % (base, me, "holds" if own else "may hold")
     if kind == "deploy_key":
         return "a deploy key"
+    if kind == "hidden":
+        return "bypass actors GitHub does not show this account"
     return "an actor GitHub does not show this account"
 
 
-def _bypassable(one, firm, every, branch, viewer, own_bypass):
-    actors = one["bypass"]
-    if any(_is_own(a, viewer) for a in actors):
+def _bypassable(one, firm, every, branch, viewer, own_bypass, facts):
+    """The sentence for one ruleset, or one part of a branch protection rule, that somebody may bypass."""
+    merged = _merged([one])
+    approval = merged["types"] == {"PULL_REQUEST"} and merged["asks"]
+    held = "PULL_REQUEST" in firm["types"]
+
+    def through(actor):
+        # Whether this actor's bypass still leaves it a pull request to go through: it bypasses
+        # only when merging one, or a rule nobody may bypass asks for one as well.
+        return approval and (held or actor.get("mode") == "pull_request")
+
+    actors = [(a, _own(a, viewer, facts)) for a in one["bypass"]]
+    # own_approval_bypass is about the approval and nothing wider, so a bypass that lets the account
+    # push to the branch is said whatever that choice is.
+    if any(own is True and through(a) for a, own in actors):
         if own_bypass is None:
             raise NeedChoice()
         if own_bypass == "leave out":
-            actors = [a for a in actors if not _is_own(a, viewer)]
-    who = _or(_actor_words(a, viewer) for a in actors)
-    in_pull_request = bool(actors) and all(a.get("mode") == "pull_request" for a in actors)
-    merged = _merged([one])
-    if merged["types"] == {"PULL_REQUEST"} and merged["approvals"]:
-        words = "A pull request %sneeds %s" % ("also " if "PULL_REQUEST" in firm["types"] else "", _approvals(merged))
-        if not who:
+            actors = [(a, own) for a, own in actors if not (own is True and through(a))]
+
+    def named(group, then=False):
+        # `then` is for a name with more of the sentence after it, which closes the aside about the account.
+        who = _or(_actor_words(a, viewer, own) for a, own in group)
+        return who + "," if then and who.endswith(OWN) else who
+
+    if approval:
+        words = "A pull request %sneeds %s" % ("also " if held else "", _approvals(merged))
+        if not actors:
             return words + "."
-        words += " unless it is merged by %s." % who if in_pull_request else ", which %s may bypass." % who
-        cover = "That bypass covers the approval only"
+        merging = [(a, own) for a, own in actors if a.get("mode") == "pull_request"]
+        direct = [(a, own) for a, own in actors if not through(a)]
+        only = "covers the approval only"
         if firm["checks"]:
-            cover += ", never the check%s" % ("" if firm["checks"] == 1 else "s")
-        return "%s %s." % (words, cover)
-    rules = _and(_rules(merged, branch, every["approvals"] == 0)) or "none this command reads"
-    if not who:
-        return "Another ruleset sets these rules: %s." % rules
-    return "A ruleset that %s may bypass%s sets these rules: %s." % (
-        who, " when merging a pull request" if in_pull_request else "", rules)
+            only += ", never the check%s" % ("" if firm["checks"] == 1 else "s")
+        if not direct:
+            words += (" unless it is merged by %s." % named(actors) if len(merging) == len(actors)
+                      else ", which %s may bypass." % named(actors, then=True))
+            return "%s That bypass %s." % (words, only)
+        if not merging:
+            return ("%s, which %s may bypass. That bypass covers the pull request itself, so whoever holds it can push straight to %s."
+                    % (words, named(direct, then=True), branch))
+        return ("%s unless it is merged by %s, a bypass that %s. The pull request itself may be bypassed by %s: "
+                "whoever holds that bypass can push straight to %s." % (words, named(merging), only, named(direct), branch))
+    rules = _and(_rules(merged, branch, not every["asks"])) or "none this command reads"
+    classic = one.get("classic")
+    if not actors:
+        return "%s sets these rules: %s." % ("The branch protection rule also" if classic else "Another ruleset", rules)
+    merging = " when merging a pull request" if all(a.get("mode") == "pull_request" for a, _ in actors) else ""
+    if classic:
+        return "%s, which %s may bypass, sets these rules: %s." % (
+            "The branch protection rule" if one.get("whole") else "Part of the branch protection rule", named(actors, then=True), rules)
+    return "A ruleset that %s may bypass%s sets these rules: %s." % (named(actors, then=True), merging, rules)
 
 
 def _tags(ruleset, viewer):
@@ -582,7 +799,7 @@ def _tags(ruleset, viewer):
              if types & kinds]
     if not verbs:
         return "Another ruleset sets rules for %s." % names
-    who = _or(_actor_words(a, viewer, short=True) for a in ruleset["bypass"])
+    who = _or(_actor_words(a, viewer, None, short=True) for a in ruleset["bypass"])
     return "Another ruleset lets %s %s %s." % ("only %s" % who if who else "nobody", _or(verbs), names)
 
 
@@ -592,7 +809,7 @@ def protection(facts, viewer, own_bypass):
     if facts["archived"]:
         return ". " + ARCHIVED
     rulesets = [r for r in facts["rulesets"] if r["target"] == "branch" and applies(r, branch)]
-    sets =([facts["classic"]] if facts.get("classic") else []) + rulesets
+    sets = list(facts.get("classic") or []) + rulesets
     if not sets:
         words = ". GitHub has no ruleset or branch protection on it, so nothing on the server stops a direct push or a force push to %s." % branch
     else:
@@ -605,7 +822,7 @@ def protection(facts, viewer, own_bypass):
         counted = " and ".join(counted)
         loose = [s for s in sets if s["bypass"]]
         firm, every = _merged([s for s in sets if not s["bypass"]]), _merged(sets)
-        rules = _and(_rules(firm, branch, every["approvals"] == 0))
+        rules = _and(_rules(firm, branch, not every["asks"]))
         if not loose:
             words = ", protected by %s with no bypass: %s." % (counted, rules or "it sets no rule this command reads")
         elif rules:
@@ -613,7 +830,8 @@ def protection(facts, viewer, own_bypass):
         else:
             words = ", protected by %s." % counted
         for one in loose:
-            words += " " + _bypassable(one, firm, every, branch, viewer, own_bypass)
+            if one["rules"] or not one.get("classic"):
+                words += " " + _bypassable(one, firm, every, branch, viewer, own_bypass, facts)
         force, deletion = "NON_FAST_FORWARD" in every["types"], "DELETION" in every["types"]
         if not force and not deletion:
             words += " That protection does not block force pushes or deletion of %s." % branch
@@ -799,6 +1017,11 @@ def take_reading(where, inputs):
     if asks:
         try:
             viewer, nodes, unread = read_github([row["slug"] for row in asks])
+            # Every sentence about what the account may bypass is about the account that read. One
+            # read as another account would be kept as this Mac's, and its lines judged against it.
+            if inputs.get("account") and viewer != inputs["account"]:
+                raise Unread("gh is signed in as %s, and %s says this Mac's lines are written for %s"
+                             % (viewer, where.inputs, inputs["account"]))
         except Unread as exc:
             record_attempt(where.state, False, str(exc))
             raise
@@ -1020,6 +1243,8 @@ def _against_github(line, facts, viewer, own_bypass):
         differs.append("archive state: GitHub said it is %sarchived" % ("" if facts["archived"] else "not "))
     elif branch_and_protection(facts, viewer, own_bypass) not in line:
         differs.append("what %s requires" % facts["branch"])
+    if facts["visibility"] == "public" and PUBLIC_CAUTION not in line:
+        differs.append("the sentence saying it is public, and what may be written there, is gone or changed")
     return differs
 
 
@@ -1058,6 +1283,13 @@ def questions(data, where):
                             "GitHub says of %s. `%s` shows the lines it would write and saves nothing without a yes."
                             % (len(missing), len(wants), "has" if len(missing) == 1 else "have", "its" if len(missing) == 1 else "their",
                                ", ".join("`%s`" % p for p in missing), "it" if len(missing) == 1 else "them", command()))
+        strays = [line for line in lines if line.startswith("**" + REPO_LABEL) and not any(_own_line([line], w["path"]) for w in wants)]
+        if strays:
+            one = len(strays) == 1
+            findings.append("%d Trusted repo line%s in autoMode.environment (%s) %s for no checkout this Mac keeps auto mode lines for, "
+                            "so nothing checks %s against GitHub. `%s` shows the list without %s and saves nothing without a yes."
+                            % (len(strays), "" if one else "s", ", ".join((label_of(s) or REPO_LABEL)[len(REPO_LABEL):] or "unnamed" for s in strays),
+                               "is" if one else "are", "it" if one else "them", command(), "it" if one else "them"))
     if not where.state:
         return findings, unchecked
     t = now()
@@ -1248,8 +1480,12 @@ def main(argv=None):
             _say(json.dumps(proposed, indent=2, ensure_ascii=False))
             return 0
         identity = _identity(current, proposed)
-        _say("autoMode.environment in %s, against GitHub as read at %s by %s (%d repositories)."
-             % (where.settings, when(reading["read_at"]), reading["viewer"], len(repos)))
+        _say("autoMode.environment in %s, against GitHub as read at %s (%d repositories)."
+             % (where.settings, when(reading["read_at"]), len(repos)))
+        _say("GitHub was read as %s, the account gh is signed in as on this Mac now. Every line below that says what "
+             '"the account sessions on this Mac run as" may bypass is about that account.%s'
+             % (reading["viewer"], "" if inputs.get("account") else
+                ' To hold every later read to it, record "account": "%s" in %s.' % (reading["viewer"], where.inputs)))
         for note in notes:
             _say(note)
         if proposed == current:

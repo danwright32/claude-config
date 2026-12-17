@@ -352,6 +352,25 @@ has "and it says when GitHub said so" "2026-12-17" "$out"
 n="$(printf '%s\n' "$out" | grep -c .)"
 [ "$n" -eq 1 ] && check "in one line" ok || check "in one line" "$n lines: $out"
 
+# What a line was edited to stop saying, and a line nobody checks.
+healthy_mac edited
+edit_settings '
+env = d["autoMode"]["environment"]
+for i, line in enumerate(env):
+    if line.startswith("**Trusted repo: other-org/beta**"):
+        cut = line.index("This repository is public")
+        env[i] = line[:cut] + line[line.index("Default branch"):]
+    if line.startswith("**Trusted repo: example-org/alpha**"):
+        apps = line.split("Checkout ")[1].split("/Alpha.")[0]
+env.append("**Trusted repo: example-org/stray** (private): Checkout %s. Default branch main, protected by one active ruleset with no bypass: force pushes to main are blocked." % apps)'
+out="$(asked)"; code=$?
+[ "$code" -eq 1 ] && check "a public line edited to drop its caution, and a line for no project, exit 1" ok \
+  || check "a public line edited to drop its caution, and a line for no project, exit 1" "exit=$code, said: $out"
+has "the public repository's line is named for the sentence it lost" "other-org/beta (the sentence saying it is public" "$out"
+has "a Trusted repo line for a checkout this Mac keeps no line for is named" "example-org/stray" "$out"
+has "as a line nothing checks against GitHub" "nothing checks" "$out"
+lacks "a line for a checkout it does keep one for is not named as that" "example-org/alpha" "$out"
+
 # A failed read is never a wrong line: the last answers GitHub gave still stand.
 healthy_mac unread
 : > "$AE_GH_DIR/down"

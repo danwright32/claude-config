@@ -267,11 +267,14 @@ nudge_daily daily-1 > /dev/null; settled
 calls="$(ae_calls)"
 [ "$calls" -ge 1 ] && check "GitHub was asked" ok || check "GitHub was asked" "$calls calls"
 
+# The try is made old, so the reading being today's is the only thing that holds the second read.
+old "$AE_STATE/attempt.local.json"
 nudge_daily daily-2 > /dev/null; settled
 [ "$(ae_calls)" -eq "$calls" ] && check "a prompt the same day starts no second read" ok \
   || check "a prompt the same day starts no second read" "calls went from $calls to $(ae_calls)"
 
 old "$AE_STATE/reading.local.json"
+touch "$AE_STATE/attempt.local.json"
 nudge_daily daily-3 > /dev/null; settled
 [ "$(ae_calls)" -eq "$calls" ] && check "a reading a day old is not read again within the hour of the last try" ok \
   || check "a reading a day old is not read again within the hour of the last try" "calls went from $calls to $(ae_calls)"
@@ -300,6 +303,20 @@ payload daily-6 | ae_run env PROJECT_LIST_FILE="$ALL_THERE" PROJECT_LIST_HOST=Ma
 [ ! -e "$AE_STATE/asked-since" ] && [ ! -e "$AE_STATE/read.in-progress" ] && [ "$(ae_calls)" -eq 0 ] \
   && check "a nudge pointed at another settings file starts no read" ok \
   || check "a nudge pointed at another settings file starts no read" "state: $(ls "$AE_STATE" 2>/dev/null | tr '\n' ' '), calls: $(ae_calls)"
+
+# A read that dies before it records anything leaves only what the nudge wrote, which is what the
+# check counts the days without a read from. The stand in python3 ends a --read at once and is
+# python3 for everything else.
+ae_fixture "$TMPROOT/daily-dies"
+mkdir -p "$TMPROOT/no-read"
+printf '#!/bin/sh\ncase " $* " in *" --read "*) exit 1 ;; esac\nexec "%s" "$@"\n' "$(command -v python3)" > "$TMPROOT/no-read/python3"
+chmod +x "$TMPROOT/no-read/python3"
+AE_ENV=(PATH="$TMPROOT/no-read:$PATH")
+nudge_daily daily-9 > /dev/null
+AE_ENV=()
+[ -s "$AE_STATE/asked-since" ] && [ ! -e "$AE_STATE/attempt.local.json" ] \
+  && check "a read that dies before recording anything still leaves since when one has been due" ok \
+  || check "a read that dies before recording anything still leaves since when one has been due" "state: $(ls "$AE_STATE" 2>/dev/null | tr '\n' ' ')"
 
 # On a Mac whose lines are right, the read runs and the prompt hears nothing.
 ae_fixture "$TMPROOT/daily-healthy"
