@@ -706,7 +706,9 @@ fixture 'Bash(NOTE="run mytool again later" kill 48213)' \
   'Bash(-dashprog --port 12345)'
 offer
 check "#4608 quoted value: a word inside a quoted assignment is not the program" "$(has 'rule 1 (Bash): ')"
-check "#4608 quoted value: the review's passphrase rule shows its path and no word of the value" "$(has 'rule 2 (Bash ~/Apps): ')"
+# The redactor reads a passphrase given to a PASS name as a key, so this rule is flagged for one and,
+# like every rule flagged only for a key, shows no path.
+check "#4608 quoted value: the review's passphrase rule is flagged for its key and shows no path" "$(has 'rule 2 (Bash): holds a key or token')"
 check "#4608 quoted value: no word of the passphrase is printed" "$(lacks 'horse' 'a word of the quoted value')"
 check "#4608 quoted value: no program after an assignment with nothing behind its =" "$(has 'rule 3 (Bash): ')"
 check "#4608 quoted value: a URL holding = is the program word, so the word after it is not" "$(has 'rule 4 (Bash): ')"
