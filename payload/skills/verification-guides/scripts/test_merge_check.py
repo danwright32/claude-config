@@ -4160,6 +4160,16 @@ class NeedModes(OlderRecord, unittest.TestCase):
         self.assertEqual(mc._modes_calls(SLUG, [(HEAD, PATH)]),
                          [mc._modes_args(mc._modes_request(SLUG, [(HEAD, PATH)]))])
 
+    def test_a_path_holding_a_byte_that_is_not_utf8_is_measured_not_raised_on(self):
+        # A file name git holds as bytes that are not UTF-8 reaches Python as a lone surrogate.
+        odd = "src/caf\udce9.ts"
+        wanted = [(HEAD, PATH), (HEAD, odd)]
+        calls = mc._modes_calls(SLUG, wanted)
+        got = set()
+        for args in calls:
+            got |= self.asked(args)
+        self.assertEqual(got, set(wanted))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -507,7 +507,7 @@ def _modes_calls(slug, wanted):
     while todo:
         part = todo.pop(0)
         args = _modes_args(_modes_request(slug, set(part)))
-        if len(part) > 1 and sum(len(a.encode("utf-8")) + 1 for a in args) > MODES_ARGS_MAX:
+        if len(part) > 1 and sum(len(a.encode("utf-8", errors="surrogateescape")) + 1 for a in args) > MODES_ARGS_MAX:
             todo[:0] = [part[:len(part) // 2], part[len(part) // 2:]]
         else:
             out.append(args)
