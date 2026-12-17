@@ -7,8 +7,10 @@ here (claude-config#5273), and test_children.py refuses one that does it any oth
   registers its stop as the test's cleanup, so the stop runs whether the test passed, failed or
   errored. started(argv, ...) is the same as a context manager, for code outside a test.
 - The stop sends SIGTERM to the group, waits for it to empty up to a bounded limit on an injectable
-  clock, sends SIGKILL to what is left, reaps the leader and closes its pipes. A child stopped and
-  reaped is dropped, so its number, free for any new process from then on, is never used again.
+  clock, sends SIGKILL to what is left, reaps the leader, keeps how it ended, and closes its pipes.
+  A child is dropped once its leader is reaped and its group is seen empty, so its number, free for
+  any new process from then on, is never used again; one whose group still has a member is kept
+  for the end check.
 - Each child leads a session of its own, so an interrupt from the terminal or a signal to the
   runner's group never reaches it, and unittest runs no cleanup on KeyboardInterrupt. So the first
   start installs handlers for SIGINT, SIGTERM and SIGHUP, and an atexit hook, that stop every child
@@ -101,10 +103,24 @@ def close_pipes(p):
 
 
 class Child:
-    def __init__(self, p, said, pgid):
+    """One child a suite holds. status is how its leader ended, as wait() gives it, once reaped:
+    None until then."""
+
+    def __init__(self, said, p=None, pgid=None):
         self.p, self.said = p, said
         self.pgid = pgid  # None for an adopted child that leads no group: it is signalled by its pid alone
         self.gone = False  # leader reaped and group seen empty: the number is no longer this child's
+        self.status = None
+
+    def start(self, argv, popen_kwargs):
+        self.p = subprocess.Popen(argv, start_new_session=True, **popen_kwargs)
+        self.pgid = self.p.pid
+        return self.p
+
+    def reap(self, limit_s):
+        """Wait up to limit_s for the leader to end, and keep how it ended."""
+        self.status = self.p.wait(timeout=limit_s)
+        return self.status
 
     def name(self):
         return ("process group %d" if self.pgid is not None else "pid %d") % self.p.pid
@@ -139,7 +155,9 @@ def _install():
     for sig in STOP_SIGNALS:
         before = signal.getsignal(sig)
         if before is signal.SIG_IGN or before is None:
-            continue  # ignored on purpose, or set outside Python: not this module's to take over
+            # Ignored (a runner under nohup or &), it never stops the runner, so the cleanups and
+            # the end check still stop the children; set outside Python, it is not this module's.
+            continue
         signal.signal(sig, lambda signum, frame, before=before: _on_signal(before, signum, frame))
 
 
@@ -161,9 +179,10 @@ class Registry:
         if refused:
             raise ValueError("children starts every child in a group of its own; drop %s" % ", ".join(refused))
         _install()
-        p = subprocess.Popen(argv, start_new_session=True, **popen_kwargs)
-        self.children.append(Child(p, describe(argv), p.pid))
-        return p
+        c = Child(describe(argv))
+        c.start(argv, popen_kwargs)
+        self.children.append(c)
+        return c.p
 
     def adopt(self, p):
         """Hold a child the code under test started, through a pass through a test patched in, as
@@ -174,7 +193,7 @@ class Registry:
             pgid = p.pid if os.getpgid(p.pid) == p.pid else None
         except ProcessLookupError:
             pgid = None  # gone already, and reaped by whoever waited on it
-        self.children.append(Child(p, describe(p.args), pgid))
+        self.children.append(Child(describe(p.args), p, pgid))
         return p
 
     def start(self, test, argv, **popen_kwargs):
@@ -227,11 +246,13 @@ class Registry:
             self.children.remove(c)
 
     def stop(self, p):
+        """Stop p's group and return how its leader ended."""
         c = next((c for c in self.children if c.p is p), None)
         if c is None:
             close_pipes(p)  # stopped already, or never started here
-            return
+            return p.returncode
         self.stop_children([c])
+        return c.status
 
     def stop_all(self):
         """Stop every child still held, all at once: an interrupt has no time for one wait each.
@@ -254,7 +275,7 @@ class Registry:
                     self.signal(c, signal.SIGKILL)
             for c in cs:
                 try:
-                    c.p.wait(timeout=self.reap_limit_s)
+                    c.reap(self.reap_limit_s)
                 except subprocess.TimeoutExpired:
                     raise AssertionError("a child was sent SIGKILL and still could not be reaped within %ss: %s"
                                          % (self.reap_limit_s, c.said))

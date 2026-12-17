@@ -1,11 +1,10 @@
 """Tests for children.py, and the scan that keeps every test here on it (claude-config#5273).
 
-A verification test that starts a process running past the call used to stop it, if at all, by
-hand, and two stand in serves outlived the suites that started them by days. children.py starts
-each such child in a group of its own with a stop that runs however the test ends (a failure, an
-interrupt, a signal to the runner), and its end of suite check fails a suite that left one alive.
-Every case below that proves a failure plants the failure in a Registry of its own, so the real
-suite's check never sees it.
+What these cases hold children.py to: a child a verification test starts leads a group of its
+own, and is stopped however the test ends (a failure, an interrupt, a signal to the runner), since
+a child in a group of its own is reached by no signal to the runner and would outlive the suite
+unseen. The end of suite check fails a suite that left one alive. Every case below that proves a failure plants the failure
+in a Registry of its own, so the real suite's check never sees it.
 
 The scan at the end reads every test file in this folder and refuses a process started any other
 way, with named exceptions that must each still be needed.
@@ -49,11 +48,16 @@ while True:
 '''
 
 # A suite as small as one can be: one test that starts a WAITER through children, says its pid, and
-# waits to be interrupted. With "CHAINED" it first sets a SIGHUP handler of its own, which must
-# still run. argv: the scripts folder, the WAITER program, then the words.
+# waits to be interrupted. It first sets the stop signals as a terminal hands them over, since a
+# runner started with & passes SIGINT down ignored and nohup passes SIGHUP. With "CHAINED" it then
+# sets a SIGHUP handler of its own, which must still run; with "IGNORE_HUP" it ignores SIGHUP, as
+# under nohup. argv: the scripts folder, the WAITER program, then the words.
 TINY_SUITE = r'''
 import os, signal, subprocess, sys, unittest
 sys.path.insert(0, sys.argv[1])
+signal.signal(signal.SIGINT, signal.default_int_handler)
+signal.signal(signal.SIGTERM, signal.SIG_DFL)
+signal.signal(signal.SIGHUP, signal.SIG_IGN if "IGNORE_HUP" in sys.argv else signal.SIG_DFL)
 if "CHAINED" in sys.argv:
     def mine(signum, frame):
         print("chained", flush=True)
@@ -175,6 +179,23 @@ class StartAndStop(ChildCase):
         self.assertFalse(alive(kid), "the stop ended the leader and left its child running")
         self.assertTrue(p.stdout.closed)
 
+    def test_the_stop_reads_and_keeps_how_the_child_ended(self):
+        r = self.registry()
+        p = r.start(NoCleanup(), waiter(), stdout=subprocess.PIPE)
+        self.up(p)
+        c = r.children[0]
+        self.assertIsNone(c.status)
+        self.assertEqual(r.stop(p), -signal.SIGTERM)
+        self.assertEqual(c.status, -signal.SIGTERM)
+
+    def test_a_child_that_ended_by_itself_keeps_its_own_exit_status(self):
+        r = self.registry()
+        p = r.start(NoCleanup(), [sys.executable, "-c", "import sys; sys.exit(3)"])
+        c = r.children[0]
+        p.wait(timeout=INTERRUPT_LIMIT_S)
+        self.assertEqual(r.stop(p), 3)
+        self.assertEqual(c.status, 3)
+
     def test_a_group_that_ignores_sigterm_is_killed_once_the_limit_passes_on_the_clock(self):
         fake = FakeClock()
         r = self.registry(clock=fake.clock, sleep=fake.sleep, stop_limit_s=5)
@@ -185,8 +206,9 @@ class StartAndStop(ChildCase):
         self.assertEqual(p.returncode, -signal.SIGKILL)
         self.assertGreaterEqual(fake.slept, 5, "SIGKILL was sent before the limit had passed")
         self.assertLess(fake.slept, 5 + 2 * children.POLL_S, "the wait ran on past its limit")
+        # The stop reaps only the leader, so the grandchild may still be dying: wait on it.
+        self.assertTrue(wait_gone(kid), "SIGKILL to the group left the grandchild running")
         self.assertEqual(r.members(p.pid), [])
-        self.assertFalse(alive(kid))
 
     def test_a_child_the_test_already_reaped_is_not_signalled_again(self):
         r = self.registry()
@@ -231,8 +253,9 @@ class StartAndStop(ChildCase):
 
 
 class Forgetting(ChildCase):
-    """A child stopped and reaped is dropped, so its pid, free for any new process from then on, is
-    never looked up or signalled again."""
+    """A child is dropped once its leader is reaped and its group is seen empty, so its pid, free
+    for any new process from then on, is never looked up or signalled again. One whose group still
+    has a member is kept for the end check."""
 
     def test_a_stopped_child_is_dropped_from_the_registry(self):
         r = self.registry()
@@ -291,7 +314,7 @@ class Interrupted(ChildCase):
     a test's cleanups and tearDownModule on KeyboardInterrupt, so the stop has to come from children's
     own handlers. Each case runs a suite in a process of its own and interrupts it there."""
 
-    def interrupt(self, sig, *words):
+    def interrupt(self, sig, *words, first=None):
         suite = children.start(self, [sys.executable, "-c", TINY_SUITE, HERE, WAITER] + list(words),
                                stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         line = suite.stdout.readline()
@@ -300,6 +323,8 @@ class Interrupted(ChildCase):
         kid = int(line)
         # The child leads its own group, so this reaches it only if nothing else did.
         self.addCleanup(lambda: alive(kid) and children.signal_group(kid, signal.SIGKILL))
+        if first is not None:
+            os.kill(suite.pid, first)
         os.kill(suite.pid, sig)
         suite.wait(timeout=INTERRUPT_LIMIT_S)
         self.assertTrue(wait_gone(kid), "the child outlived its suite, interrupted by %s" % signal.Signals(sig).name)
@@ -313,6 +338,13 @@ class Interrupted(ChildCase):
 
     def test_a_suite_sent_sighup_stops_its_child(self):
         self.assertEqual(self.interrupt(signal.SIGHUP).returncode, -signal.SIGHUP)
+
+    def test_a_signal_the_suite_was_handed_ignored_stays_ignored(self):
+        # An ignored hangup leaves the runner running, so its own cleanups still stop the child;
+        # taken over, it would stop the child mid test and end a run started under nohup. SIGHUP
+        # is handled before SIGTERM when both are pending, so a taken over one ends the suite.
+        suite = self.interrupt(signal.SIGTERM, "IGNORE_HUP", first=signal.SIGHUP)
+        self.assertEqual(suite.returncode, -signal.SIGTERM)
 
     def test_a_handler_already_set_still_runs_after_the_stop(self):
         suite = self.interrupt(signal.SIGHUP, "CHAINED")
