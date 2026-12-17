@@ -758,11 +758,26 @@ printf 'x\n' > "$REPO/direct-fails"; G add -A; G commit -q -m "break the direct 
 lose_run direct
 check_eq "a workflow's script that exited 1 fails the run, though the shell lost its exit" "1" "$RC"
 check "by the exit it gave, never the 127 that begins the same way" "FAILED: tools/ci-direct.sh: exit 1: " "$OUT"
+check "a run with nothing not read counts its failure in its last line as it always has" "is not ready to open. 1 failed: tools/ci-direct.sh. " "$OUT"
+check "and says to fix it with a new commit" "Fix each with a new commit, then run this again: the record is for the exact head." "$OUT"
+check_not "and calls nothing not read" "could not be read" "$OUT"
 G rm -q direct-fails; G commit -q -m "the script passes again"
 lose_run direct too
 check_eq "a workflow's script whose exit nothing holds fails the run: it is not shown to have passed" "1" "$RC"
 check "and is said as not read, never as failed" "NOT READ: tools/ci-direct.sh: " "$OUT"
 check_not "with no exit it did not give" "FAILED: tools/ci-direct.sh" "$OUT"
+check "the run's last line counts it as not read" "is not ready to open. 1 could not be read: tools/ci-direct.sh. " "$OUT"
+check_not "and counts nothing as failed" "1 failed: " "$OUT"
+check "and says only a rerun is needed" "Run this again: a check whose exit could not be read needs no change, only another run." "$OUT"
+check_not "never a new commit" "Fix each with a new commit" "$OUT"
+verdict
+check_eq "and no pass is recorded: the verdict is a failure" "1" "$VRC"
+printf '2\n' > "$REPO/tests/test-beta.sh.fails"; G add -A; G commit -q -m "break beta while the script's exit is lost"
+lose_run direct too
+check_eq "a run with one check not read and one suite failing fails" "1" "$RC"
+check "and its last line counts the two apart" "is not ready to open. 1 failed: tests/test-beta.sh; and 1 could not be read: tools/ci-direct.sh. " "$OUT"
+check "and says the failure needs a new commit" "Fix each with a new commit, then run this again: the record is for the exact head." "$OUT"
+G rm -q tests/test-beta.sh.fails; G commit -q -m "beta passes again"
 G commit -q --allow-empty -m "the runner's exit is lost"
 lose_run runner
 check_eq "a runner whose every suite passed passes the run, though the shell lost its exit" "0" "$RC"
