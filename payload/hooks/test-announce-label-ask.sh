@@ -19,6 +19,11 @@ set -uo pipefail
 suite_deadline_arm || exit $?
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# The cases that take his answer wait for the picker check's verdict, never on how fast a loaded
+# machine starts node, as test-db-write-ask.sh says (claude-config#5043). The library's own
+# deadline for reading pickers back (CHECK_SECONDS in lib/announce-approval.py) still bounds it.
+. "$DIR/lib/hang-wait.sh" || { echo "FAIL: lib/hang-wait.sh is missing beside this suite"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
+export DB_APPLY_PICKER_CHECK_SECONDS="$HANG_S"
 HOOK="$DIR/announce-label-ask.sh"
 ENTRY="$DIR/lib/changelog-entry.js"
 LABEL="changelog/announce"
