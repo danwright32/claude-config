@@ -34,6 +34,10 @@
 # Bash builtins only up to the python call: with python3 missing, PATH may hold nothing else.
 IFS= read -r -d '' payload
 
+# Its own folder cut from its path in bash, never by dirname (claude-config#2081, #2130), and before
+# the first exit, so that every run shows where it took its folder from.
+case "${BASH_SOURCE[0]}" in */*) HOOK_DIR="${BASH_SOURCE[0]%/*}" ;; *) HOOK_DIR=. ;; esac
+
 # The raw payload is matched in the session locale and then in C, since under a UTF-8 locale =~
 # stops at a byte that is not UTF-8 and every word after it reads as absent (claude-config#1885).
 payload_match() { [[ $1 =~ $2 ]] && return 0; local LC_ALL=C; [[ $1 =~ $2 ]]; }
@@ -72,8 +76,6 @@ not_judged() {   # $1 = why it could not be read
   exit 0
 }
 
-# Its own folder cut from its path in bash, never by dirname (claude-config#2081, #2130).
-case "${BASH_SOURCE[0]}" in */*) HOOK_DIR="${BASH_SOURCE[0]%/*}" ;; *) HOOK_DIR=. ;; esac
 HOOK_DIR="$(cd "${HOOK_DIR:-/}" && pwd)"
 JUDGE="$HOOK_DIR/zsh_words_gate.py"
 

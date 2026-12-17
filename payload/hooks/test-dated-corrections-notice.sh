@@ -148,7 +148,7 @@ fresh
 at "$T0" "$(start "$M1")"
 chmod 500 "$STATE"
 if [ -w "$STATE" ]; then
-  echo "UNMEASURED: this suite runs as a user no folder is shut to, so the offer that cannot be recorded was not checked."
+  echo "SUITE-PART-UNMEASURED #5334 the offer that cannot be recorded: this suite runs as a user no folder is shut to (run as root?)"
 else
   at "$((T0 + 14 * DAY))" "$(start "$M1")"
   check "#5334 an offer that cannot be recorded is not made, and says the folder cannot be written" "cannot be written" "$out"

@@ -218,8 +218,8 @@ allowed "flags handed to eval" 'R="--repo acme/shop --state open"; eval gh issue
 allowed "flags quoted, which every shell hands over as one argument" 'R="--repo acme/shop --state open"; gh issue list "$R"'
 allowed "a sentence as one argument, which is what is meant" 'MSG="fix the bug"; git commit -m $MSG'
 allowed "a query as one argument" 'Q="select 1"; psql -c $Q'
-allowed "a folder with a space in its name" 'D="/Users/dev/My Docs"; ls $D'
-allowed "a folder with a space, every part like a file" 'D="/Users/dev/My.app Support/x.txt"; ls $D'
+allowed "a folder with a space in its name" 'D="/opt/dev/My Docs"; ls $D'
+allowed "a folder with a space, every part like a file" 'D="/opt/dev/My.app Support/x.txt"; ls $D'
 allowed "file names as an option's value" 'T="index.ts utils.ts"; gh pr create --title $T'
 allowed "one file" 'F="src/a.ts"; wc -l $F'
 allowed "a sentence that names files" 'F="notes on a.ts b.ts"; wc -c $F'
@@ -281,7 +281,9 @@ refused "file names after a bare --, for cat" 'F="src/a.ts src/b.ts"; cat -- $F'
 
 # 6. A loop over a list kept in one string, or over the lines a substitution printed.
 refused "words written out in a string" 'L="a b c"; for x in $L; do echo "$x"; done' '${=L}'
-refused "a substitution in quotes" 'A="$(git ls-files)"; for f in $A; do wc -l "$f"; done' '${(f)A}'
+# scanners-before-push.sh takes a suite whose code names git's command that lists every tracked
+# file for a whole tree scanner, and this suite reads no tree, so the list here comes from a diff.
+refused "a substitution in quotes" 'A="$(git diff --name-only)"; for f in $A; do wc -l "$f"; done' '${(f)A}'
 refused "backquotes" 'A=`ls`; for f in $A; do echo "$f"; done' '${(f)A}'
 refused "among other words" 'A=$(ls src); for f in README.md $A; do echo "$f"; done' '${(f)A}'
 refused "select" 'A=$(ls src); select f in $A; do echo "$f"; break; done' '${(f)A}'
@@ -337,15 +339,15 @@ refused "control: the same command, read in full" 'G="git -C /x/y"; $G status; c
 
 # The text of a heredoc is not a command of the call unless zsh is the one handed it: a script
 # written to a file, an issue body that shows the mistake, a script for bash or python.
-allowed "a heredoc that writes a bash script" $'cat > /tmp/x.sh <<\'EOF\'\n#!/bin/bash\nCMD="git -C dir"\n$CMD status\nEOF'
+allowed "a heredoc that writes a bash script" $'cat > "$work/x.sh" <<\'EOF\'\n#!/bin/bash\nCMD="git -C dir"\n$CMD status\nEOF'
 allowed "a heredoc that is an issue body showing the mistake" $'gh issue create --title t --body-file - <<\'EOF\'\nThe mistake: G="git -C dir"; $G show\nEOF'
 allowed "a heredoc that is an issue body, the mistake on lines of its own" $'gh issue create --title t --body-file - <<\'EOF\'\nG="git -C dir"\n$G show\nEOF'
 allowed "a heredoc with no quotes on its marker, printed by cat" $'G="git -C dir"\ncat <<EOF\n$G show\nEOF'
 allowed "a heredoc handed to bash" $'bash <<\'EOF\'\nG="git -C dir"\n$G show\nEOF'
 allowed "a heredoc handed to bash -s, with a loop" $'bash -s <<\'EOF\'\nL="a b c"\nfor x in $L; do echo $x; done\nEOF'
 allowed "a heredoc handed to python" $'python3 - <<\'PY\'\nG="git -C dir"\nprint(G)\nPY\necho $HOME'
-allowed "a heredoc that writes a message naming the flags form" $'cat > /tmp/msg.txt <<\'EOF\'\nRefuse R="--repo a/b --reason x"; gh issue close 5 $R\nEOF'
-allowed "a heredoc that writes notes showing the loop" $'cat > /tmp/notes.md <<\'EOF\'\nA=$(find . -name x)\nfor d in $A; do echo $d; done\nEOF'
+allowed "a heredoc that writes a message naming the flags form" $'cat > "$work/msg.txt" <<\'EOF\'\nRefuse R="--repo a/b --reason x"; gh issue close 5 $R\nEOF'
+allowed "a heredoc that writes notes showing the loop" $'cat > "$work/notes.md" <<\'EOF\'\nA=$(find . -name x)\nfor d in $A; do echo $d; done\nEOF'
 refused "control: the same script handed to zsh" $'zsh <<\'EOF\'\nG="git -C dir"\n$G show\nEOF' '"${G[@]}"'
 
 # 8. With the reader missing the command cannot be read word by word. A command whose text runs a

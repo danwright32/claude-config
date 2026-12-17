@@ -172,7 +172,7 @@ check_eq "#5334 as a time in whole seconds" "" "$(cat "$STATE/runs/model-busy" 2
 # The floor comes from the rate the row was sorted at: at 300 in 100,000 a zero needs 1,000 calls.
 registry "$SPLIT_ROW" "correction${TAB}Never cluster the replace flag.${TAB}rg-replace-cluster${TAB}-${TAB}300${TAB}the rg line" "$FACT_ROW"
 retest
-few="$(part 'Too few calls to tell')"; gone="$(part 'No longer showing up')"
+few="$(part 'Cannot tell')"; gone="$(part 'No longer showing up')"
 check "#5334 a zero on too few calls is listed as too few to tell" "Never cluster the replace flag." "$few"
 check "#5334 with the calls it would need" "1,000" "$few"
 check_not "#5334 and is not offered as a candidate to delete" "Never cluster the replace flag." "$gone"
@@ -222,6 +222,72 @@ held="$(part 'Held by a check')"
 check "#5334 a background job that runs until stopped and never ended in its transcript is counted" "1 of 2 background jobs that run until stopped never ended" "$held"
 check "#5334 beside the jobs that end by themselves, the rate a session closing early gives" "1 of 2 that end by themselves" "$held"
 
+# A command the gate's judge or the shared reader fails on was not read, so it counts neither as
+# the mistake nor as free of it. The tool runs here from a folder of its own, beside a judge and a
+# reader that are the real ones except that each raises on a command holding one word.
+BROKEN="$WORKDIR/broken"; mkdir -p "$BROKEN/lib"
+cp "$TOOL" "$BROKEN/"
+python3 "$DIR/lib/install-hook-libs.py" "$DIR/lib" "$BROKEN/lib" conversation_records.py \
+  || bad "#5334 the reader of transcripts could not be installed beside the copy of the tool"
+cat > "$BROKEN/zsh_words_gate.py" <<'PY'
+import importlib.util, os, sys
+sys.dont_write_bytecode = True
+_spec = importlib.util.spec_from_file_location("real_gate", os.path.join(os.environ["REAL_HOOKS"], "zsh_words_gate.py"))
+_real = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(_real)
+sw = _real.sw
+def refusal(command, shell=None):
+    if "UNREADABLE" in command:
+        raise ValueError("a command this judge cannot read")
+    return _real.refusal(command, shell)
+PY
+cat > "$BROKEN/lib/shell-words.py" <<'PY'
+import importlib.util, os, sys
+sys.dont_write_bytecode = True
+_spec = importlib.util.spec_from_file_location("real_reader", os.path.join(os.environ["REAL_HOOKS"], "lib", "shell-words.py"))
+_real = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(_real)
+def every_command(command):
+    if "UNREADABLE" in command:
+        raise ValueError("a command this reader cannot cut")
+    return _real.every_command(command)
+PY
+UNREAD="$WORKDIR/unread-projects"
+python3 - "$UNREAD/-opt-dev-shop/s1.jsonl" <<'PY'
+import json, os, sys, time
+stamp = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(time.time() - 3600))
+commands = ["git status"] * 40 + ['G="UNREADABLE x"; $G', 'G="UNREADABLE y"; $G', "rg -rn UNREADABLE src"]
+os.makedirs(os.path.dirname(sys.argv[1]), exist_ok=True)
+with open(sys.argv[1], "w") as f:
+    for n, c in enumerate(commands):
+        f.write(json.dumps({"type": "assistant", "timestamp": stamp, "message": {"model": "model-busy", "content": [
+            {"type": "tool_use", "id": "q%d" % n, "name": "Bash", "input": {"command": c}}]}}) + "\n")
+PY
+broken_retest(){ out="$(REAL_HOOKS="$DIR" python3 "$BROKEN/dated-corrections-retest.py" --rules "$PAYLOAD/CLAUDE.md" --registry "$WORKDIR/registry.tsv" --projects "$UNREAD" --state "$WORKDIR/unread-state" 2>&1)"; rc=$?; }
+registry "$SPLIT_ROW" "$RG_ROW" "$FACT_ROW"
+broken_retest
+check_eq "#5334 a re-test that met commands it could not read still finishes" "0" "$rc"
+[ "$rc" = 0 ] || echo "  it said: ${out:0:2500}"
+gone="$(part 'No longer showing up')"; cannot="$(part 'Cannot tell')"
+check_not "#5334 a zero beside commands the judge failed on is not offered as a candidate to delete" "A list in a variable is one word." "$gone"
+check "#5334 and is listed as one that cannot be told" "A list in a variable is one word." "$cannot"
+check "#5334 with how many commands the judge could not read, by model" "2 more could not be read (model-busy 2)" "$cannot"
+check_not "#5334 a zero beside a command the shared reader failed on is not offered as a candidate to delete either" "Never cluster the replace flag." "$gone"
+check "#5334 and is listed as one that cannot be told, with its count" "1 more could not be read (model-busy 1)" "$cannot"
+
+# With the mistake made as well, the row is still happening, and says what was not read beside it.
+python3 - "$UNREAD/-opt-dev-shop/s2.jsonl" <<'PY'
+import json, sys, time
+stamp = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(time.time() - 3600))
+with open(sys.argv[1], "w") as f:
+    f.write(json.dumps({"type": "assistant", "timestamp": stamp, "message": {"model": "model-busy", "content": [
+        {"type": "tool_use", "id": "m1", "name": "Bash", "input": {"command": 'G="git -C /x/y"; $G status'}}]}}) + "\n")
+PY
+broken_retest
+still="$(part 'Still happening')"
+check "#5334 a mistake counted beside commands that could not be read is still happening" "1 in 44 Bash calls" "$still"
+check "#5334 and its line says how many were not read" "2 more could not be read" "$still"
+
 # --- 4. What stops a run -----------------------------------------------------------------------------
 registry "$SPLIT_ROW" "$FACT_ROW"
 rm -rf "$STATE"
@@ -260,7 +326,7 @@ check_eq "#5334 once the first has ended, whether it finished or died, the next 
 
 mkdir -p "$WORKDIR/shut-state"; chmod 500 "$WORKDIR/shut-state"
 if [ -w "$WORKDIR/shut-state" ]; then
-  echo "UNMEASURED: this suite runs as a user no folder is shut to, so the run that cannot be recorded was not checked."
+  echo "SUITE-PART-UNMEASURED #5334 the run that cannot be recorded: this suite runs as a user no folder is shut to (run as root?)"
 else
   out="$(python3 "$TOOL" --rules "$PAYLOAD/CLAUDE.md" --registry "$WORKDIR/registry.tsv" --projects "$PROJECTS" --state "$WORKDIR/shut-state" 2>&1)"; rc=$?
   check_eq "#5334 a run that cannot be recorded says so with its own exit code" "5" "$rc"

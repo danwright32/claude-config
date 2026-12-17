@@ -7935,7 +7935,7 @@ the rule lives, which was 8 to 16 ms of python3 on the same day.
 
 ### What a push actually waits on
 
-Forty-six PreToolUse hooks fire on a `git push` here, declaring timeouts of 10 to 650 seconds,
+Forty-seven PreToolUse hooks fire on a `git push` here, declaring timeouts of 10 to 650 seconds,
 which the settings SET and are not measurements of anything. `bash tools/time-push-gates.sh --list`
 names them from the installed settings, and `tools/test-time-push-gates.sh` reads the same list from
 `payload/settings.hooks.json` and fails until this sentence carries its count and its timeouts
@@ -11853,9 +11853,11 @@ before it runs.
 - **The re-test**, `hooks/dated-corrections-retest.py`, run by hand. It counts, by model, the
   mistake each dated correction in the global `CLAUDE.md` names, over the Bash calls in this Mac's
   session transcripts of the last 30 days, and prints four lists: no longer showing up (a candidate
-  to delete), still happening, held by a check, and too few calls to tell. A zero counts only on a
+  to delete), still happening, held by a check, and cannot tell. A zero counts only on a
   model with enough calls, three times the calls in which one mistake was expected when the row was
-  sorted, and 100,000 where no rate is known. It changes no rule. It takes about two minutes over
+  sorted, and 100,000 where no rate is known. A command the gate's judge or the shared reader fails
+  on counts neither as the mistake nor as free of it: each list says how many there were, and a
+  zero beside any is listed as cannot tell, never as a candidate. It changes no rule. It takes about two minutes over
   18,722 transcripts.
 - **The registry**, `hooks/lib/dated-corrections.tsv`, sorts every dated line of the global
   `CLAUDE.md` that does not name Dan with its date as a correction, a fact or a decision, and

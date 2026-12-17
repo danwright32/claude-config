@@ -18,7 +18,10 @@ The re-test counts each signature over the window, by model, and prints four lis
                           proof: the line was loaded in every call counted.
   Still happening         the mistake was made with the line loaded.
   Held by a check         a hook or mod refuses the mistake, so the line is not what holds it.
-  Too few calls to tell   no mistake, on too few calls for that to mean anything.
+  Cannot tell             no mistake counted, on too few calls for that to mean anything, or
+                          beside commands the judge or the shared reader could not read. Such a
+                          command counts neither as the mistake nor as free of it, and every list
+                          says how many there were.
 
 It changes no rule and no transcript. It prints, and it records in ~/.claude/state/dated-corrections
 that a run finished for each model seen, which is what dated-corrections-notice.sh reads to stop
@@ -93,7 +96,7 @@ def _load(name, path):
 
 def zsh_words(command):
     """The word splitting gate's own answer for one command, so the count is the gate's predicate
-    and never a second reading beside it."""
+    and never a second reading beside it. None when the judge could not read the command."""
     if not (SETS_A_STRING.search(command) and READS_A_VARIABLE.search(command)):
         return False
     gate = _load("zsh_words_gate", os.path.join(HOOKS, "zsh_words_gate.py"))
@@ -102,18 +105,19 @@ def zsh_words(command):
     try:
         return gate.refusal(command, "zsh") is not None
     except Exception:
-        return False
+        return None
 
 
 def rg_replace_cluster(command):
-    """rg run with its replace flag clustered in front of other letters."""
+    """rg run with its replace flag clustered in front of other letters. None when the shared
+    reader could not cut the command."""
     if not RG_NAMED.search(command):
         return False
     reader = _load("shell_words", os.path.join(HOOKS, "lib", "shell-words.py"))
     try:
         records = list(reader.every_command(command))
     except Exception:
-        return False
+        return None
     for _, text, _, _, _ in records:
         words = text.split()
         if not words or os.path.basename(words[0]) != "rg":
@@ -127,7 +131,8 @@ def rg_replace_cluster(command):
 
 
 # The signatures counted call by call: each is asked of one Bash command and says whether it holds
-# the mistake. background-left is counted from the jobs of a transcript instead (see scan).
+# the mistake, or None when the command could not be read, which is counted as neither answer.
+# background-left is counted from the jobs of a transcript instead (see scan).
 PER_CALL = {"zsh-words": zsh_words, "rg-replace-cluster": rg_replace_cluster}
 SIGNATURES = tuple(PER_CALL) + ("background-left",)
 
@@ -154,11 +159,13 @@ def _text_of(content):
 
 def scan(job):
     """One transcript: its Bash calls by model, each per call signature's count by model with a few
-    of the commands, and for a main session its background jobs by whether they run until stopped
-    and whether the transcript shows them ending."""
+    of the commands, for a main session its background jobs by whether they run until stopped and
+    whether the transcript shows them ending, and each per call signature's count by model of the
+    commands it could not read."""
     path, since, wanted = job
     calls = collections.Counter()
     hits = {name: collections.Counter() for name in wanted if name in PER_CALL}
+    blind = {name: collections.Counter() for name in hits}
     seen = {name: [] for name in hits}
     pending, started, ended = {}, {}, set()
     try:
@@ -186,7 +193,10 @@ def scan(job):
                     calls[model] += 1
                     pending[block.get("id")] = (command, model)
                     for name, holds in hits.items():
-                        if PER_CALL[name](command):
+                        answer = PER_CALL[name](command)
+                        if answer is None:
+                            blind[name][model] += 1
+                        elif answer:
                             holds[model] += 1
                             if len(seen[name]) < 3:
                                 seen[name].append(command)
@@ -205,14 +215,14 @@ def scan(job):
     if "/subagents/" not in path:
         for job_id, (command, model) in started.items():
             jobs[(model, runs_until_stopped(command), job_id in ended)] += 1
-    return calls, hits, seen, jobs
+    return calls, hits, seen, jobs, blind
 
 
 def read_registry(path):
     """(rows, faults). A row is a dict of the six columns, with its line number."""
     rows, faults = [], []
     try:
-        lines = open(path, encoding="utf-8").read().splitlines()
+        lines = open(path, encoding="utf-8", errors="replace").read().splitlines()
     except OSError as error:
         return rows, ["the registry %s could not be read (%s), so no dated line is sorted" % (path, error.strerror)]
     for number, line in enumerate(lines, 1):
@@ -286,7 +296,7 @@ def record_run(state, models, now):
         for model in models:
             name = re.sub(r"[^A-Za-z0-9._-]", "_", model)
             temporary = os.path.join(runs, ".%s.%d" % (name, os.getpid()))
-            with open(temporary, "w") as handle:
+            with open(temporary, "w", encoding="utf-8", errors="replace") as handle:
                 handle.write("%d\n" % now)
             os.replace(temporary, os.path.join(runs, name))
     except OSError:
@@ -305,7 +315,7 @@ def main():
     args = parser.parse_args()
 
     try:
-        rule_lines = list(enumerate(open(args.rules, encoding="utf-8").read().splitlines(), 1))
+        rule_lines = list(enumerate(open(args.rules, encoding="utf-8", errors="replace").read().splitlines(), 1))
     except OSError as error:
         print("The rules file %s could not be read (%s), so nothing was sorted or counted." % (args.rules, error.strerror))
         return 1
@@ -323,7 +333,7 @@ def main():
 
     try:
         os.makedirs(args.state, exist_ok=True)
-        lock = open(os.path.join(args.state, "lock"), "w")
+        lock = open(os.path.join(args.state, "lock"), "w", encoding="utf-8", errors="replace")
     except OSError as error:
         print("This run could not be recorded in %s (%s), so the session start notice would go on saying a re-test is "
               "due. Nothing was counted. Put the folder right and run it again." % (args.state, error.strerror))
@@ -347,6 +357,7 @@ def main():
     wanted = sorted({r["signature"] for r in rows if r["signature"] in PER_CALL})
     calls = collections.Counter()
     hits = {name: collections.Counter() for name in wanted}
+    blind = {name: collections.Counter() for name in wanted}
     seen = {name: [] for name in wanted}
     jobs = collections.Counter()
     unread = 0
@@ -359,6 +370,7 @@ def main():
             jobs.update(result[3])
             for name in wanted:
                 hits[name].update(result[1][name])
+                blind[name].update(result[4][name])
                 seen[name] += result[2][name][:max(0, 3 - len(seen[name]))]
     total = sum(calls.values())
     if not total:
@@ -383,7 +395,7 @@ def main():
             lasting_left = sum(n for (_, endless, done), n in jobs.items() if endless and not done)
             ending = sum(n for (_, endless, _), n in jobs.items() if not endless)
             ending_left = sum(n for (_, endless, done), n in jobs.items() if not endless and not done)
-            count = lasting_left
+            count, not_read = lasting_left, 0
             measure = ("%s of %s background jobs that run until stopped never ended in their transcript, beside %s of "
                        "%s that end by themselves (a session closing early gives both)"
                        % (comma(lasting_left), comma(lasting), comma(ending_left), comma(ending)))
@@ -393,6 +405,10 @@ def main():
             measure = "%s in %s Bash calls" % (comma(count), comma(total))
             if count:
                 measure += " (%s)" % by_model(hits[name])
+            # A command nothing could read is neither the mistake nor free of it.
+            not_read = sum(blind[name].values())
+            if not_read:
+                measure += "; %s more could not be read (%s), and count as neither" % (comma(not_read), by_model(blind[name]))
             need = floor_of(row)
             enough = sorted(m for m, n in calls.items() if n >= need)
             short = sorted(m for m, n in calls.items() if n < need)
@@ -402,6 +418,8 @@ def main():
             held.append(["  %s" % title, "    held by %s; %s. %s." % (check, state, measure)] + examples)
         elif count:
             still.append(["  %s" % title, "    %s." % measure] + examples)
+        elif not_read:
+            few.append(["  %s" % title, "    %s, so this is not a zero." % measure])
         elif enough:
             line = "    0 in %s Bash calls; enough to tell on %s" % (comma(total), ", ".join(enough))
             if short:
@@ -429,7 +447,7 @@ def main():
             "and only a run without the line can show the line is not what holds it):", gone)
     section("Still happening with the line loaded (keep the line, or turn it into a check):", still)
     section("Held by a check (the check is what holds it):", held)
-    section("Too few calls to tell:", few)
+    section("Cannot tell (too few calls, or commands that could not be read):", few)
     facts = sum(1 for r in rows if r["kind"] == "fact")
     decisions = sum(1 for r in rows if r["kind"] == "decision")
     print("Not re-tested here: %d fact%s about the machine and its tools, and %d decision%s."
