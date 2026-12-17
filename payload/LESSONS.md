@@ -3348,6 +3348,9 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: Judge a stored artifact by the rules it was written under: a new requirement fails every older one, and a restore gated on it refuses good data.
 
 ## Honest failure
+- **L934. A post meant for one person that tags them in a channel reaches them only if they are a member, and Slack accepts it either way, so check membership first or send it as a DM.** (slate#6317, 2026-12-17)
+  NO CHECK: each project posts to Slack through its own code, so no one check can see a tag
+  SHORT: A tag in a Slack channel reaches only members and posts fine either way, so check the person is in it or DM them.
 - **L933. An alert that counts failures must count the distinct subjects that failed (leads, users, jobs), never attempts, because one subject retried in a burst passes any small count and pages as an outage.** (bidspoke#5507, 2026-12-16)
   NO CHECK: what counts as one subject differs per alert and lives in its query, so no scan can tell attempts from subjects
   SHORT: An alert counting failures counts distinct subjects, never attempts: one subject retried in a burst passes a small count and pages as an outage.

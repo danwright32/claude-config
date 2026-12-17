@@ -47,6 +47,54 @@
         "udp": 0
       },
       "stream_losses": 0
+    },
+    {
+      "build": "25G83",
+      "bursts": {
+        "bursts": 10,
+        "fired": 250,
+        "late": 0,
+        "logged": 250,
+        "missing": 0,
+        "per_burst": 25,
+        "slowest_s": 0.125
+      },
+      "cores": 12,
+      "date": "2026-12-17",
+      "drop": "none",
+      "drop_why": "every one of the 250 connections fired in bursts was in the log within the 5s the monitor waits, under load, while the kernel skipped no line and the stream said it lost no message",
+      "label": "personal-macbook",
+      "load": {
+        "average_1m": [
+          120.5,
+          145.85
+        ],
+        "running": {
+          "spawners": [
+            6,
+            6
+          ],
+          "workers": [
+            12,
+            12
+          ]
+        },
+        "spawners": 6,
+        "workers": 12
+      },
+      "macos": "26.6.2",
+      "nsurlsession": {
+        "client": "nscurl",
+        "off_machine": "no-line",
+        "this_mac": "line",
+        "this_mac_why": "the log has a line for it, by nscurl on lo0",
+        "why": "a plain connect to the same address left a line and the request left none"
+      },
+      "skipped": {
+        "tcp": 0,
+        "udp": 0
+      },
+      "stream_losses": 0
     }
   ],
   "what": "Readings of what the kernel's connection log can be relied on for, written by scripts/kernel_log_measure.py --record and never by hand (claude-config#5274). A reading is matched by its macOS version alone: it covers every Mac on that macOS version, whichever Mac took it, and a new macOS version needs a fresh reading. The egress monitor lets that log stand in for lost sandbox reports only on a macOS version with a reading here whose drop is \"none\" and none that found a drop or a stream that lost messages."
