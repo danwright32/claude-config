@@ -11976,7 +11976,7 @@ report_set_aside(){   # $1 = why they were set aside, a clause
   return 0
 }
 
-# The shared head a receive takes in is the commit the run's one fetch left at
+# The shared head a receive takes in is the commit the receive's one fetch left at
 # refs/remotes/origin/<branch>, read once into a variable and named by its id from then on. Every
 # check the run makes (the CI gate's test verdict, the ahead and behind counts, the files compared)
 # is about that commit, so the take in names it too, and nothing newer comes with it: the receive
@@ -12021,7 +12021,7 @@ pull_from_repo_or_die(){
   if ! branch="$(sync_branch)"; then
     die "this clone has no branch checked out (HEAD is detached) and no rebase is in progress, so there is no ref to receive onto. NOTHING was received and nothing on this Mac was changed. Put $SYNC_REPO back on a branch, then run this again."
   fi
-  # Fetched first, and only here, for three reasons. Reaching the remote is the only thing a pull
+  # Fetched first, and only once for this receive, for three reasons. Reaching the remote is the only thing a pull
   # can prove about the network, and it is what the outage clock measures, so it is stamped the
   # moment it is observed rather than at the end of a run that can still fail for reasons saying
   # nothing about reachability (the argument do_sync already makes at its own fetch). The
@@ -14186,10 +14186,11 @@ receive_left_on_branch(){   # $1 = the branch the receive began on  $2 = what mo
 # commit they became, so what the pull replays is only what is newer. Without this the pull met
 # them as unsent snapshots of files the shared repo already holds, and dropped them with a notice
 # about another checkout that never existed.
-# Given a target, only when what went up is inside it (claude-config#2230): taking in an older commit
-# whose tests passed must never move this clone onto the commit sent on top of the untested head,
-# which carries that head with it. The record is then kept for do_sync to re-point after the rebase.
-adopt_sent_over_untested(){   # $1 = what is being taken in, when it is not the shared head
+# Only when what went up is inside the commit this run takes in (claude-config#2230, #5029): taking
+# in an older commit whose tests passed, or the head this run checked when a newer one has landed
+# since, must never move this clone onto the commit sent on top of a head nobody checked, which
+# carries that head with it. The record is then kept for do_sync to re-point after the rebase.
+adopt_sent_over_untested(){   # $1 = the commit this run takes in
   local mark l p target="${1:-}"
   [ -f "$SENT_OVER_UNTESTED_FILE" ] || return 0
   if ! mark="$(sent_over_untested)"; then

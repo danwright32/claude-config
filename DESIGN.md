@@ -6055,7 +6055,7 @@ forward. A head pushed between the two was taken in although its test check had 
 one; the `git pull` calls before #4986 had the same gap. `status` also moves that ref, without the
 lock, so even one fetch per run left the ref able to change under a receive that read it by name.
 
-Now each run fetches once. `shared_head_fetched` reads the commit that fetch left at the ref, and
+Now each receive fetches once. `shared_head_fetched` reads the commit that fetch left at the ref, and
 `do_sync` and `pull_from_repo_or_die` name that commit, by its id, everywhere after: the gate judges
 it (`ci_gate_blocks_pull` takes it as an argument), the send over an untested head builds on it,
 the snapshot drop compares with it and resets onto it, the rebase is onto it, and the fast forward
@@ -6079,7 +6079,7 @@ run's length depend on how often the other Mac pushes, and the next tick is minu
 pull's fetch, and, for a watcher tick, just after the tick's test check read its verdict, also
 fetching it into the clone as a status run would. Against the code before this change both receives
 took the newer head in; now each takes in the head it checked, and the next run takes in the newer
-one. Section 7 now fails the run's one fetch, which is the only fetch left to fail. Section 9 gives
+one. Section 7 now fails the receive's fetch, the one the counts and the gate are read from. Section 9 gives
 the clone a commit whose change the shared head holds under another id, with a later shared commit
 changing the same line: the sync leaves it out, with no conflict and no second copy. Against the
 first version of this change, which always rebased from the fork point, it stopped on a conflict.
