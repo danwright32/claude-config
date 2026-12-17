@@ -366,7 +366,17 @@ names the command. So take one after every macOS update, from any Mac on the new
 
 `--record` writes the reading into that checkout's copy of the readings file, for a pull request:
 nothing reads it until that is merged. It refuses the installed copy under `~/.claude`, which the
-sync would send up with nobody having read it. The command prints a verdict for each of its two
+sync would send up with nobody having read it. A checkout the sync's change watcher could write
+over is never written either (asked of `hooks/lib/sync-clone.sh`, the library the payload write
+gate asks, where a watcher that cannot be read counts as live): `~/claude-config-sync` on a Mac
+whose watcher runs, the primary checkout, or a worktree on the default branch. There the command
+makes a fresh `git clone --depth 1` of that checkout's origin under the temporary folder, commits
+the reading in it on a branch named for the label and the date, and prints the clone's folder and
+the one command that pushes the branch. It never pushes: run that command, then open the pull
+request. A linked worktree on a branch of its own, or a Mac with no watcher, is written in place
+for you to commit. Where the library cannot be loaded or answered, the command refuses before it
+measures anything, and a clone, branch or commit that fails names the step and records nothing.
+The command prints a verdict for each of its two
 questions and exits 0 only when no line was lost and a request through NSURLSession leaves a line
 (its header lists every verdict and exit). A reading that found lines missing or a stream that
 lost messages is never written over by a later one that found none: whoever decides it no longer
