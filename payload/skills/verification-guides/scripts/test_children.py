@@ -344,9 +344,11 @@ class EndOfSuite(ChildCase):
         r.stop(p)
         r.end_of_suite()
 
-    def test_a_leaked_group_fails_the_suite_naming_its_command_and_is_then_killed(self):
-        fake = FakeClock()
-        r = self.registry(clock=fake.clock, sleep=fake.sleep, stop_limit_s=LEAK_WAIT_S)
+    def test_a_leaked_group_fails_the_suite_naming_its_command_and_is_then_stopped_with_sigterm_first(self):
+        # SIGTERM first, as a supervisor needs it to end its own run: SIGKILL would orphan its serve.
+        # The real clock, so the stop's own wait gives SIGTERM the time it takes; the wait for a stop
+        # already under way is held short, since nothing here is stopping it.
+        r = self.registry(end_wait_s=LEAK_WAIT_S)
         p = r.start(NoCleanup(), waiter("LEAKED-ON-PURPOSE"), stdout=subprocess.PIPE)
         self.up(p)
         with self.assertRaises(AssertionError) as ctx:
@@ -354,8 +356,7 @@ class EndOfSuite(ChildCase):
         said = str(ctx.exception)
         self.assertIn("process group %d" % p.pid, said)
         self.assertIn("LEAKED-ON-PURPOSE", said)
-        self.assertGreaterEqual(fake.slept, LEAK_WAIT_S, "the check failed without waiting for a stop under way")
-        self.assertEqual(p.wait(timeout=10), -signal.SIGKILL, "a child surely the suite's was left running")
+        self.assertEqual(p.wait(timeout=10), -signal.SIGTERM, "a child surely the suite's was not stopped")
 
     def test_a_process_carrying_the_mark_fails_the_suite_though_it_was_never_started_here(self):
         # The state a stand in serve leaves: started by the code under test, its command carrying the mark.
@@ -367,7 +368,8 @@ class EndOfSuite(ChildCase):
         with self.assertRaises(AssertionError) as ctx:
             r.end_of_suite()
         self.assertIn("pid %d, carrying this suite's mark" % p.pid, str(ctx.exception))
-        self.assertEqual(p.wait(timeout=10), -signal.SIGKILL)
+        self.assertGreaterEqual(fake.slept, LEAK_WAIT_S, "the check failed without waiting for a stop under way")
+        self.assertIn(p.wait(timeout=10), (-signal.SIGTERM, -signal.SIGKILL))
 
     def test_a_marked_process_of_a_suite_whose_runner_is_another_is_named_and_not_killed(self):
         # A suite that inherited its mark from a live parent run has no say over that run's processes.
@@ -378,7 +380,7 @@ class EndOfSuite(ChildCase):
         self.up(p)
         with self.assertRaises(AssertionError) as ctx:
             r.end_of_suite()
-        self.assertIn("not killed", str(ctx.exception))
+        self.assertIn("not stopped", str(ctx.exception))
         self.assertIsNone(p.poll())
 
     def test_a_process_with_another_suites_mark_is_not_this_suites(self):
@@ -400,7 +402,7 @@ class EndOfSuite(ChildCase):
         self.addCleanup(os.kill, kid, signal.SIGKILL)  # the grandchild, by the pid it said
         with self.assertRaises(AssertionError) as ctx:
             r.end_of_suite()
-        self.assertIn("not killed", str(ctx.exception))
+        self.assertIn("not stopped", str(ctx.exception))
         self.assertTrue(alive(kid))
 
     def test_the_mark_is_handed_to_what_the_suite_starts(self):
@@ -410,6 +412,53 @@ class EndOfSuite(ChildCase):
         self.assertEqual(children.runner_of(children.make_mark()), os.getpid())
         self.assertEqual(children.runner_of(children.make_mark(4242)), 4242)
         self.assertIsNone(children.runner_of("a command with no mark"))
+
+
+class Adopted(ChildCase):
+    """A process the code under test starts through a pass through a test patched in (a supervisor,
+    started with a session of its own) is the suite's to stop, though no test started it."""
+
+    def adopted(self, *words):
+        planter = self.registry()
+        p = planter.start(NoCleanup(), waiter(*words), stdout=subprocess.PIPE)
+        self.up(p)
+        r = self.registry(end_wait_s=LEAK_WAIT_S)
+        self.assertIs(r.adopt(p), p)
+        return r, p
+
+    def test_an_adopted_child_left_running_fails_the_suite_and_is_stopped_with_sigterm(self):
+        r, p = self.adopted("ADOPTED")
+        with self.assertRaises(AssertionError) as ctx:
+            r.end_of_suite()
+        self.assertIn("process group %d" % p.pid, str(ctx.exception))
+        self.assertIn("ADOPTED", str(ctx.exception))
+        self.assertEqual(p.wait(timeout=10), -signal.SIGTERM)
+
+    def test_an_adopted_child_that_ended_is_dropped(self):
+        r, p = self.adopted()
+        children.signal_group(p.pid, signal.SIGTERM)  # still this process's own uncollected child
+        p.wait()
+        r.end_of_suite()
+        self.assertEqual(r.children, [])
+
+    def test_an_adopted_child_in_the_tests_own_group_is_stopped_by_its_pid_never_its_group(self):
+        planter = self.registry()
+        p = planter.start(NoCleanup(), waiter(), stdout=subprocess.PIPE)
+        self.up(p)
+        r = self.registry(end_wait_s=LEAK_WAIT_S)
+        really_getpgid, really_signal = os.getpgid, children.signal_group
+        sent = []
+        os.getpgid = lambda pid: os.getpgrp()  # as a child started with no group of its own reads
+        children.signal_group = lambda pgid, sig: sent.append((pgid, sig))
+        try:
+            r.adopt(p)
+            with self.assertRaises(AssertionError) as ctx:
+                r.end_of_suite()
+        finally:
+            os.getpgid, children.signal_group = really_getpgid, really_signal
+        self.assertIn("pid %d, started as" % p.pid, str(ctx.exception))
+        self.assertEqual(sent, [], "a group was signalled for a child that leads none, which is the test's own")
+        self.assertEqual(p.wait(timeout=10), -signal.SIGTERM)
 
 
 class Orphans(ChildCase):
@@ -460,8 +509,8 @@ OS_STARTS = {"fork", "forkpty", "system", "popen"}
 # assigns, or "*" for the whole file. Every entry must still match a finding, or it is stale.
 EXCEPTIONS = {
     ("test_run_session.py", "REAL_POPEN"):
-        "a pass through for run_session's own Popen while a test patches it: what it starts is the code"
-        " under test's child, never the test's",
+        "a pass through for run_session's own Popen while a test patches it: it starts the code under"
+        " test's child, and hands it to children.adopt so the end check holds it",
 }
 
 

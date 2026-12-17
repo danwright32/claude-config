@@ -1759,7 +1759,17 @@ def fail_areas_copy(obj, f, *args, **kwargs):
 def fail_supervisor_launch(argv, *args, **kwargs):
     if "_supervise" in argv:
         raise OSError(errno.EAGAIN, "Resource temporarily unavailable")
-    return REAL_POPEN(argv, *args, **kwargs)
+    # What run_session starts through here no test cleanup stops, so the suite holds it: the end
+    # check fails on it, and stops it, if a test leaves it running.
+    return children.adopt(REAL_POPEN(argv, *args, **kwargs))
+
+
+class PassThroughTests(unittest.TestCase):
+    def test_a_child_started_through_the_pass_through_is_held_by_the_suite(self):
+        p = fail_supervisor_launch(
+            [sys.executable, "-c", "import time; time.sleep(30)", children.mark()])
+        self.addCleanup(children.REGISTRY.stop, p)
+        self.assertIn(p, [c.p for c in children.REGISTRY.children])
 
 
 def fail_guides_dir(path, *args, **kwargs):
