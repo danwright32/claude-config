@@ -40,11 +40,16 @@ WHAT IT READS.
   * GitHub, through lib/gh_allowance.py: one GraphQL call for every ten repositories.
 
 WHAT A LINE MAY CLAIM. A line says the account is held to a rule only where GitHub's answer shows
-it. A list of who may bypass that GitHub did not give, a team whose members it hides, and a role
-it does not place the account against are each written as not shown, with the account named as one
-that may hold the bypass. A part of an answer that says which rules exist and is missing (the
-rulesets, a ruleset's rules or the branches it covers, a pattern that cannot be read) leaves the
-repository unread, and no line is built while one is.
+it. A list of who may bypass that GitHub did not give, and a team whose members it hides, are
+written as not shown, and never as no bypass. A team it listed only some members of, and a role it
+does not place the account against, name the account as one that may hold the bypass. A part of an
+answer that says which rules exist and is missing (the rulesets, a ruleset's rules or the branches
+it covers, a pattern that cannot be read) leaves the repository unread, and no line is built while
+one is. A ruleset whose branch pattern has two readings that disagree is left off the line and
+said to be one this command cannot place. Where GitHub shows the account is an admin of the
+repository, the line says it can edit or delete what the repository itself sets, since a rule
+nobody may bypass still holds only until an admin changes it; a ruleset set above the repository
+is counted as its to change only where GitHub shows it administers the organization that set it.
 
 WHAT A SAVE DOES. Only with --yes and the id printed under the diff, which is a hash of the list as
 it is and the list shown, so a list that changed since it was shown is refused and shown again. It
@@ -53,7 +58,8 @@ one list in a new file beside the settings, and moves that over them only when t
 and equals the old settings in everything but that list. The newest five copies are kept.
 
 THE STATE FOLDER is $CLAUDE_HOME/state/automode-environment (AUTOMODE_ENV_STATE_DIR, --state), on
-this Mac only: reading.local.json (GitHub's answers at the last read that worked),
+this Mac only: reading.local.json (GitHub's answers at the last read that worked: one that
+answered for at least one repository, as one account),
 attempt.local.json (the last try and why it failed), asked-since (since when a read has been due
 with none that worked: written when one falls due by project-list-nudge.sh, which starts the daily
 read, or by a try that fails, and dropped by a read that works) and the copies.
@@ -116,7 +122,7 @@ REPOSITORY = """%%s: repository(owner: %%s, name: %%s) {
     requiredStatusCheckContexts allowsForcePushes allowsDeletions requiresLinearHistory isAdminEnforced
     bypassPullRequestAllowances(first: 10) { totalCount nodes { %(actor)s } }
     bypassForcePushAllowances(first: 10) { totalCount nodes { %(actor)s } } } }
-  rulesets(first: 30, includeParents: true) { totalCount nodes { enforcement target
+  rulesets(first: 30, includeParents: true) { totalCount nodes { enforcement target source { __typename }
     conditions { refName { include exclude } }
     bypassActors(first: 10) { totalCount nodes { bypassMode organizationAdmin repositoryRoleName deployKey
       %(actor)s } }
@@ -350,7 +356,10 @@ def read_github(slugs):
         if not isinstance(data, dict):
             said = (done.stderr or "").strip().splitlines()
             raise Unread("gh exited %d: %s" % (done.returncode, said[0] if said else "it printed no answer"))
-        viewer = (data.get("viewer") or {}).get("login") or viewer
+        login = (data.get("viewer") or {}).get("login")
+        if viewer and login and login != viewer:
+            raise Unread("GitHub answered as two accounts in one read, %s and %s" % (viewer, login))
+        viewer = login or viewer
         errors, anywhere = {}, None
         for error in body.get("errors") or []:
             said = str(error.get("message") or error.get("type") or "an error") if isinstance(error, dict) else str(error)
@@ -506,8 +515,11 @@ def facts_of(node):
             elif kept["type"] == "REQUIRED_STATUS_CHECKS":
                 kept["checks"] = sorted(str(c.get("context")) for c in params.get("requiredStatusChecks") or [] if c)
             rules.append(kept)
+        source = str((ruleset.get("source") or {}).get("__typename") or "").lower()
         facts["rulesets"].append({
             "target": target,
+            # Who set it: the repository itself, or something above it. None where GitHub did not say.
+            "source": source if source in ("repository", "organization", "enterprise") else None,
             "include": sorted(names.get("include") or []), "exclude": sorted(names.get("exclude") or []),
             "rules": sorted(rules, key=_key),
             "bypass": _bypass(ruleset.get("bypassActors"), "bypass actors")})
@@ -632,6 +644,14 @@ def applies(ruleset, branch):
     ref = "refs/heads/%s" % branch
     return (any(_ref_matches(p, ref, True) for p in ruleset["include"])
             and not any(_ref_matches(p, ref, False) for p in ruleset["exclude"]))
+
+
+def may_apply(ruleset, branch):
+    """Whether some reading of a ruleset's patterns puts it on the branch. One that may apply and
+    is not claimed is a ruleset the line cannot place, which is not the same as none."""
+    ref = "refs/heads/%s" % branch
+    return (any(_ref_matches(p, ref, False) for p in ruleset["include"])
+            and not any(_ref_matches(p, ref, True) for p in ruleset["exclude"]))
 
 
 def _merged(sets):
@@ -803,14 +823,58 @@ def _tags(ruleset, viewer):
     return "Another ruleset lets %s %s %s." % ("only %s" % who if who else "nobody", _or(verbs), names)
 
 
+def _number(n):
+    return COUNT[n] if n < len(COUNT) else str(n)
+
+
+def _counted(n, noun):
+    return "%s %s%s" % (_number(n), noun, "" if n == 1 else "s")
+
+
+def _admin(facts, viewer):
+    """The sentence saying the account can change what protects the repository, or nothing.
+
+    Said only where GitHub shows the account holds the admin role there: a rule nobody may bypass
+    holds only until an admin edits it. A ruleset set above the repository is the account's to
+    change only where GitHub shows it administers the organization that set it."""
+    if facts.get("viewer_role") != "admin":
+        return ""
+    own = [r for r in facts["rulesets"] if r.get("source") == "repository"]
+    above = [r for r in facts["rulesets"] if r.get("source") != "repository"]
+    both = bool(above) and facts.get("viewer_org_admin") is True and all(r.get("source") == "organization" for r in above)
+    who = "%s%s, is an admin of this repository%s" % (viewer, OWN, " and of its organization" if both else "")
+    if not facts["rulesets"] and not facts.get("classic"):
+        return " %s, so it can edit or delete any ruleset added to it." % who
+    held = [] if both else above
+    what = []
+    if facts["rulesets"] and not held:
+        what.append("its rulesets")
+    elif own:
+        what.append("the %s this repository sets itself" % _counted(len(own), "ruleset"))
+    if facts.get("classic"):
+        what.append("its branch protection rule")
+    if not what:
+        return ""
+    words = " %s, so it can edit or delete %s." % (who, " and ".join(what))
+    if held:
+        words += " GitHub does not show that it can change the %s set above the repository." % _number(len(held))
+    return words
+
+
 def protection(facts, viewer, own_bypass):
     """What follows "Default branch <name>" on a repository's line: how GitHub protects it."""
     branch = facts["branch"]
     if facts["archived"]:
         return ". " + ARCHIVED
     rulesets = [r for r in facts["rulesets"] if r["target"] == "branch" and applies(r, branch)]
+    unplaced = [r for r in facts["rulesets"] if r["target"] == "branch" and not applies(r, branch) and may_apply(r, branch)]
     sets = list(facts.get("classic") or []) + rulesets
-    if not sets:
+    if not sets and unplaced:
+        n = len(unplaced)
+        words = (". GitHub has %s whose branch pattern%s may or may not cover %s, so %s rules are not claimed here, and no other "
+                 "ruleset or branch protection is on %s." % (_counted(n, "ruleset"), "" if n == 1 else "s", branch,
+                                                              "its" if n == 1 else "their", branch))
+    elif not sets:
         words = ". GitHub has no ruleset or branch protection on it, so nothing on the server stops a direct push or a force push to %s." % branch
     else:
         counted = []
@@ -839,10 +903,15 @@ def protection(facts, viewer, own_bypass):
             words += " That protection does not block force pushes to %s." % branch
         elif not deletion:
             words += " That protection does not block deletion of %s." % branch
+        if unplaced:
+            n = len(unplaced)
+            words += (" %s more ruleset%s that may or may not cover %s, so %s rules are not claimed here."
+                      % (_number(n).capitalize(), " has a branch pattern" if n == 1 else "s have branch patterns",
+                         branch, "its" if n == 1 else "their"))
     for ruleset in facts["rulesets"]:
         if ruleset["target"] == "tag":
             words += " " + _tags(ruleset, viewer)
-    return words
+    return words + _admin(facts, viewer)
 
 
 def visibility_word(visibility):
@@ -1000,7 +1069,8 @@ def record_attempt(state, ok, why=""):
 
 def take_reading(where, inputs):
     """Asks GitHub about every checkout this Mac wants a line for and keeps the answers. Returns the
-    reading; raises Unread, having recorded the try, when GitHub gave no answer at all."""
+    reading; raises Unread, having recorded the try and kept the last reading as it was, when
+    GitHub gave no answer, answered as the wrong account, or answered for no repository."""
     wants = wanted(where, inputs)
     earlier = {r.get("path"): r for r in (load_reading(where.state) or {}).get("repositories", [])}
     rows, asks = [], []
@@ -1036,6 +1106,13 @@ def take_reading(where, inputs):
                 before = earlier.get(row["path"]) or {}
                 row["unread"] = why
                 row["unread_since"] = before.get("unread_since") if "unread" in before else now()
+        if not any("facts" in row for row in asks):
+            # Kept, it would replace the last good reading with one that holds no answer, and the
+            # check would have nothing to compare a line with while the try reads as one that worked.
+            why = "GitHub answered for none of the %d repositor%s asked about (%s: %s)" % (
+                len(asks), "y" if len(asks) == 1 else "ies", asks[0]["slug"], asks[0]["unread"])
+            record_attempt(where.state, False, why)
+            raise Unread(why)
     reading = {"read_at": now(), "viewer": viewer, "repositories": rows}
     keep_reading(where.state, reading)
     return reading
@@ -1241,7 +1318,9 @@ def _against_github(line, facts, viewer, own_bypass):
         differs.append("default branch: the line says %s, GitHub said %s" % (said_branch or "none", facts["branch"] or "none"))
     elif (ARCHIVED in line) != facts["archived"]:
         differs.append("archive state: GitHub said it is %sarchived" % ("" if facts["archived"] else "not "))
-    elif branch_and_protection(facts, viewer, own_bypass) not in line:
+    # What the branch requires ends the line, so a sentence left on it after GitHub stopped saying
+    # it (the account no longer an admin there) is a difference too.
+    elif not line.endswith(" " + branch_and_protection(facts, viewer, own_bypass)):
         differs.append("what %s requires" % facts["branch"])
     if facts["visibility"] == "public" and PUBLIC_CAUTION not in line:
         differs.append("the sentence saying it is public, and what may be written there, is gone or changed")
@@ -1308,6 +1387,13 @@ def questions(data, where):
         return findings, unchecked
     in_scope = None if wants is None else {w["path"] for w in wants}
     viewer, own_bypass = reading.get("viewer"), inputs.get("own_approval_bypass")
+    if inputs.get("account") and viewer != inputs["account"]:
+        # A reading kept before the account was recorded: what it says the account may bypass is
+        # about another account, so no line is judged by it.
+        unchecked.append("GitHub was read as %s at the last read (%s), and %s says this Mac's lines are written for %s, so no line "
+                         "was checked against that reading. `%s --read` reads again, as the account gh is signed in as."
+                         % (viewer or "an account it did not name", when(reading["read_at"]), where.inputs, inputs["account"], command()))
+        return findings, unchecked
     differing, undecided, compared = [], False, []
     for row in rows:
         if in_scope is not None and row.get("path") not in in_scope:
@@ -1483,7 +1569,7 @@ def main(argv=None):
         _say("autoMode.environment in %s, against GitHub as read at %s (%d repositories)."
              % (where.settings, when(reading["read_at"]), len(repos)))
         _say("GitHub was read as %s, the account gh is signed in as on this Mac now. Every line below that says what "
-             '"the account sessions on this Mac run as" may bypass is about that account.%s'
+             '"the account sessions on this Mac run as" may bypass or can change is about that account.%s'
              % (reading["viewer"], "" if inputs.get("account") else
                 ' To hold every later read to it, record "account": "%s" in %s.' % (reading["viewer"], where.inputs)))
         for note in notes:

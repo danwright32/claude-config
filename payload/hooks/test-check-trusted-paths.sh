@@ -279,8 +279,9 @@ esac
 has() { case "$3" in *"$2"*) check "$1" ok ;; *) check "$1" "no [$2] in: ${3:0:1500}" ;; esac; }
 lacks() { case "$3" in *"$2"*) check "$1" "unexpected [$2] in: ${3:0:1500}" ;; *) check "$1" ok ;; esac; }
 asked() { ae_run bash "$CHECK" 2>&1; }
-healthy_mac() { # healthy_mac <name>: a Mac whose lines the command wrote from GitHub's answers
+healthy_mac() { # healthy_mac <name> [what to change in GitHub's answers first]: a Mac whose lines the command wrote from them
   ae_fixture "$TMPROOT/$1"
+  [ -z "${2:-}" ] || ae_github "$2"
   local shown id
   shown="$(ae_run python3 "$AE_GEN" 2>&1)"
   id="$(printf '%s\n' "$shown" | sed -n 's/.*--yes \([0-9a-f]\{12\}\).*/\1/p' | head -1)"
@@ -461,6 +462,68 @@ printf '{"autoMode": {"environment": ["$defaults", "**Organization**: None confi
 out="$(TRUSTED_PATHS_SETTINGS_FILE="$POINTED" ae_run bash "$CHECK" 2>&1)"; code=$?
 [ "$code" -eq 0 ] && [ -z "$out" ] && check "a settings file named by TRUSTED_PATHS_SETTINGS_FILE is not judged by this Mac's project list" ok \
   || check "a settings file named by TRUSTED_PATHS_SETTINGS_FILE is not judged by this Mac's project list" "exit=$code, said: $out"
+
+# One repository GitHub stops answering for is named once it has gone three days unread, while
+# the reads themselves go on working.
+healthy_mac onegone
+ae_github 'top["gone"] = repos.pop("example-org/extra")'
+ae_run python3 "$AE_GEN" --read > /dev/null 2>&1
+out="$(asked)"; code=$?
+[ "$code" -eq 0 ] && [ -z "$out" ] && check "a repository GitHub did not answer for today is not named yet" ok \
+  || check "a repository GitHub did not answer for today is not named yet" "exit=$code, said: $out"
+AE_NOW_IS=$((AE_NOW + 2 * 86400)) ae_run python3 "$AE_GEN" --read > /dev/null 2>&1
+out="$(AE_NOW_IS=$((AE_NOW + 2 * 86400 + 60)) asked)"; code=$?
+[ "$code" -eq 0 ] && [ -z "$out" ] && check "nor after two days of reads without it" ok \
+  || check "nor after two days of reads without it" "exit=$code, said: $out"
+AE_NOW_IS=$((AE_NOW + 3 * 86400 + 30)) ae_run python3 "$AE_GEN" --read > /dev/null 2>&1
+out="$(AE_NOW_IS=$((AE_NOW + 3 * 86400 + 60)) asked)"; code=$?
+[ "$code" -eq 4 ] && check "a repository unread for three days exits 4" ok \
+  || check "a repository unread for three days exits 4" "exit=$code, said: $out"
+has "naming it and for how long" "could not read example-org/extra from GitHub for 3 days" "$out"
+has "and what GitHub said of it" "Could not resolve to a Repository" "$out"
+has "and that its line has not been checked" "so its line has not been checked" "$out"
+lacks "and never that GitHub as a whole could not be read" "could not read GitHub for" "$out"
+ae_github 'repos["example-org/extra"] = top.pop("gone")'
+AE_NOW_IS=$((AE_NOW + 3 * 86400 + 90)) ae_run python3 "$AE_GEN" --read > /dev/null 2>&1
+out="$(AE_NOW_IS=$((AE_NOW + 3 * 86400 + 120)) asked)"; code=$?
+[ "$code" -eq 0 ] && [ -z "$out" ] && check "and a read that answers for it ends the count" ok \
+  || check "and a read that answers for it ends the count" "exit=$code, said: $out"
+
+# A reading kept as one account is not what the lines of a Mac that records another are judged by.
+healthy_mac otheraccount
+python3 - "$AE_INPUTS" <<'EOF'
+import json, sys
+d = json.load(open(sys.argv[1]))
+d["account"] = "pat-example"
+json.dump(d, open(sys.argv[1], "w"))
+EOF
+edit_settings '
+env = d["autoMode"]["environment"]
+for i, line in enumerate(env):
+    if line.startswith("**Trusted repo: example-org/alpha**"):
+        env[i] = line.replace("(private)", "(internal)")'
+out="$(asked)"; code=$?
+[ "$code" -eq 4 ] && check "a reading kept as an account other than the one this Mac's file names exits 4" ok \
+  || check "a reading kept as an account other than the one this Mac's file names exits 4" "exit=$code, said: $out"
+has "saying which account it was read as" "was read as sam-example" "$out"
+has "and which one the lines are written for" "written for pat-example" "$out"
+lacks "and no line is judged by it" "no longer match" "$out"
+
+# The sentence saying the account can change a repository's rulesets is checked like the rest of
+# its line: an account that is no longer an admin there is a line that no longer matches.
+healthy_mac adminrole "repos['example-org/two-words']['viewerPermission'] = 'ADMIN'"
+grep -q "is an admin of this repository, so it can edit or delete its rulesets" "$AE_SETTINGS" \
+  && check "the saved line says the account can edit or delete the repository's rulesets" ok \
+  || check "the saved line says the account can edit or delete the repository's rulesets" "no such sentence in $AE_SETTINGS"
+out="$(asked)"; code=$?
+[ "$code" -eq 0 ] && [ -z "$out" ] && check "while GitHub still shows the role, the check says nothing" ok \
+  || check "while GitHub still shows the role, the check says nothing" "exit=$code, said: $out"
+ae_github "repos['example-org/two-words']['viewerPermission'] = 'WRITE'"
+ae_run python3 "$AE_GEN" --read > /dev/null 2>&1
+out="$(asked)"; code=$?
+[ "$code" -eq 1 ] && check "an account that is no longer an admin there exits 1" ok \
+  || check "an account that is no longer an admin there exits 1" "exit=$code, said: $out"
+has "naming the repository whose line no longer matches" "example-org/two-words (what main requires)" "$out"
 
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"

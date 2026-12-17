@@ -11,7 +11,9 @@
 #                     set), its stand ins for gh and claude, and each NAME=value in the array AE_ENV.
 #   ae_github EXPR    changes what the stand in GitHub answers: EXPR is Python run with `repos`
 #                     (owner/name -> the repository node) and `top` (the whole file) in scope.
-#                     top["errors"] is a list of errors the answer then carries as they are.
+#                     top["errors"] is a list of errors the answer then carries as they are, and
+#                     top["viewer"] the account it answers as: a list answers the first call as
+#                     its first, the next as its second, and every later call as its last.
 #   ae_calls          how many times gh has been run since the fixture was built.
 #
 # The stand in gh answers a GraphQL query from $AE_GH_DIR/repos.json by the aliases the query names,
@@ -102,14 +104,14 @@ EOF
       "nameWithOwner": "example-org/alpha", "visibility": "PRIVATE", "isArchived": false,
       "defaultBranchRef": {"name": "main", "branchProtectionRule": null},
       "rulesets": {"totalCount": 5, "nodes": [
-        {"enforcement": "ACTIVE", "target": "BRANCH",
+        {"source": {"__typename": "Repository"}, "enforcement": "ACTIVE", "target": "BRANCH",
          "conditions": {"refName": {"include": ["~DEFAULT_BRANCH"], "exclude": []}},
          "bypassActors": {"totalCount": 1, "nodes": [
            {"bypassMode": "PULL_REQUEST", "organizationAdmin": false, "repositoryRoleName": null, "deployKey": false,
             "actor": {"__typename": "Team", "slug": "alpha-approvers", "members": {"totalCount": 1, "nodes": [{"login": "sam-example"}]}}}]},
          "rules": {"totalCount": 1, "nodes": [
            {"type": "PULL_REQUEST", "parameters": {"__typename": "PullRequestParameters", "requiredApprovingReviewCount": 1, "requireCodeOwnerReview": true}}]}},
-        {"enforcement": "ACTIVE", "target": "BRANCH",
+        {"source": {"__typename": "Repository"}, "enforcement": "ACTIVE", "target": "BRANCH",
          "conditions": {"refName": {"include": ["~DEFAULT_BRANCH"], "exclude": []}},
          "bypassActors": {"totalCount": 0, "nodes": []},
          "rules": {"totalCount": 4, "nodes": [
@@ -117,7 +119,7 @@ EOF
            {"type": "NON_FAST_FORWARD", "parameters": null},
            {"type": "PULL_REQUEST", "parameters": {"__typename": "PullRequestParameters", "requiredApprovingReviewCount": 0, "requireCodeOwnerReview": false}},
            {"type": "REQUIRED_STATUS_CHECKS", "parameters": {"__typename": "RequiredStatusChecksParameters", "requiredStatusChecks": [{"context": "one"}, {"context": "two"}, {"context": "three"}]}}]}},
-        {"enforcement": "ACTIVE", "target": "TAG",
+        {"source": {"__typename": "Repository"}, "enforcement": "ACTIVE", "target": "TAG",
          "conditions": {"refName": {"include": ["refs/tags/v*"], "exclude": []}},
          "bypassActors": {"totalCount": 1, "nodes": [
            {"bypassMode": "ALWAYS", "organizationAdmin": false, "repositoryRoleName": null, "deployKey": false,
@@ -127,11 +129,11 @@ EOF
            {"type": "UPDATE", "parameters": {"__typename": "UpdateParameters"}},
            {"type": "DELETION", "parameters": null},
            {"type": "NON_FAST_FORWARD", "parameters": null}]}},
-        {"enforcement": "EVALUATE", "target": "BRANCH",
+        {"source": {"__typename": "Repository"}, "enforcement": "EVALUATE", "target": "BRANCH",
          "conditions": {"refName": {"include": ["~ALL"], "exclude": []}},
          "bypassActors": {"totalCount": 0, "nodes": []},
          "rules": {"totalCount": 1, "nodes": [{"type": "REQUIRED_SIGNATURES", "parameters": null}]}},
-        {"enforcement": "ACTIVE", "target": "BRANCH",
+        {"source": {"__typename": "Repository"}, "enforcement": "ACTIVE", "target": "BRANCH",
          "conditions": {"refName": {"include": ["refs/heads/release/*"], "exclude": []}},
          "bypassActors": {"totalCount": 0, "nodes": []},
          "rules": {"totalCount": 1, "nodes": [{"type": "LOCK_BRANCH", "parameters": null}]}}
@@ -141,7 +143,7 @@ EOF
       "nameWithOwner": "example-org/two-words", "visibility": "PRIVATE", "isArchived": false,
       "defaultBranchRef": {"name": "main", "branchProtectionRule": null},
       "rulesets": {"totalCount": 1, "nodes": [
-        {"enforcement": "ACTIVE", "target": "BRANCH",
+        {"source": {"__typename": "Repository"}, "enforcement": "ACTIVE", "target": "BRANCH",
          "conditions": {"refName": {"include": ["refs/heads/main"], "exclude": []}},
          "bypassActors": {"totalCount": 0, "nodes": []},
          "rules": {"totalCount": 2, "nodes": [
@@ -163,7 +165,7 @@ EOF
       "nameWithOwner": "example-org/extra", "visibility": "PRIVATE", "isArchived": false,
       "defaultBranchRef": {"name": "main", "branchProtectionRule": null},
       "rulesets": {"totalCount": 1, "nodes": [
-        {"enforcement": "ACTIVE", "target": "BRANCH",
+        {"source": {"__typename": "Repository"}, "enforcement": "ACTIVE", "target": "BRANCH",
          "conditions": {"refName": {"include": ["refs/heads/main"], "exclude": []}},
          "bypassActors": {"totalCount": 1, "nodes": [null]},
          "rules": {"totalCount": 3, "nodes": [
@@ -187,7 +189,11 @@ if os.path.exists(os.path.join(d, "down")):
 query = next((a[len("query="):] for a in sys.argv if a.startswith("query=")), "")
 with open(os.path.join(d, "repos.json")) as fh:
     top = json.load(fh)
-data, errors = {"viewer": {"login": top["viewer"]}}, []
+who = top["viewer"]
+if isinstance(who, list):
+    with open(os.path.join(d, "calls.log")) as log:
+        who = who[min(len(log.readlines()), len(who)) - 1]
+data, errors = {"viewer": {"login": who}}, []
 STRING = r'("(?:[^"\\]|\\.)*")'
 for alias, owner, name in re.findall(r"(\w+): repository\(owner: %s, name: %s\)" % (STRING, STRING), query):
     slug = json.loads(owner) + "/" + json.loads(name)

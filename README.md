@@ -12289,9 +12289,9 @@ it is published. A line that is word for word a built in line is dropped, since 
 it. Every other line stays as it is.
 
 A line says the account is held to a rule only where GitHub's answer shows it. A list of who may
-bypass that GitHub did not give, a bypass actor it counted and would not describe, a team whose
-members it hides or listed only part of, and a role it does not place the account against are each
-written as not shown, with the account named as one that may hold the bypass, never as no bypass.
+bypass that GitHub did not give, a bypass actor it counted and would not describe, and a team whose
+members it hides are each written as not shown, never as no bypass. A team it listed only part of,
+and a role it does not place the account against, name the account as one that may hold the bypass.
 A bypass on the only rule that asks for a pull request is worded as what it is, a bypass of the
 pull request whose holder can push straight to the branch; "covers the approval only" is said only
 of a bypass used when merging a pull request, or where a rule nobody may bypass asks for a pull
@@ -12301,8 +12301,19 @@ enforced for them. A role or an organization admin bypass is tied to the account
 says the account holds on that repository. Which branches a ruleset covers is read in the fnmatch
 syntax GitHub documents; where a pattern has two readings (`{a,b}`, or `**` with no slash after
 it), the ruleset is claimed for the default branch only when both include it and neither excludes
-it. The diff says which account GitHub was read as, since each of those sentences is about that
-account.
+it, and a ruleset left off for that reason is said to be one the command cannot place, never
+counted as none. The diff says which account GitHub was read as, since each of those sentences is
+about that account.
+
+A rule nobody may bypass holds only until an admin edits it. So where GitHub shows the account is
+an admin of the repository (the role it returns for the account that read, never assumed), the
+line ends by saying the account can edit or delete the repository's rulesets, its branch
+protection rule, or any ruleset added to a repository that has none. A ruleset set above the
+repository is counted as the account's to change only where GitHub shows it administers the
+organization that set it; otherwise the line says GitHub does not show that. Nothing is said where
+the role is lower or not shown, or on an archived repository's line. The check compares that
+sentence like the rest of the line, so an account that stops being an admin is a line that no
+longer matches.
 
 What is a choice and not a fact is read from the Mac's own `~/.claude/automode-environment.local.json`,
 which the sync never carries, and is never decided in code: `also_repositories` (checkouts to give
@@ -12311,7 +12322,8 @@ a line that are not on the project list), `leave_out` (listed projects to give n
 as may merge a pull request without a ruleset's approval; the command stops and asks for it where
 such a bypass exists, and a bypass that lets the account push to the branch is said whatever it
 is), `account` (the GitHub account the lines are written for: a read made while `gh` is signed in
-as another is a read that could not be made, so it is never kept or compared), `about` and `also`
+as another is a read that could not be made, so it is never kept, and a reading kept as another
+account before the key was recorded is one the check says it will not judge lines by), `about` and `also`
 (words for one checkout's line), `lines` (a whole line worded by hand, by label) and `drop`
 (entries to remove). A key it does not know is refused. No repository name is written in the
 command or its suites, since this repository is public.
@@ -12321,7 +12333,9 @@ the call fails, or any one repository is not answered, or an answer lacks a part
 rules exist (its rulesets, a ruleset's rules or the branches it covers, a branch pattern that
 cannot be read, an error GitHub tied to no repository), the command exits 3 saying it could not
 read, and builds no line. Exit 2 is a refusal (a file that does not parse, a choice not recorded, an
-id that is not the shown list's).
+id that is not the shown list's). The daily read keeps what GitHub said when at least one
+repository was answered, as one account; one answered for no repository, or as two accounts, is a
+read that failed: it exits 3, the last good reading stays, and it counts toward the 3 days below.
 
 `hooks/check-trusted-paths.sh` asks three questions of the same lines on every prompt, with the
 command's own code, and prints nothing on a healthy day: does every `autoMode` list hold
@@ -12336,7 +12350,8 @@ about any line: once a read has been due for 3 days with none that worked, the c
 not read GitHub, with the reason the last try gave, or says that none was tried, and exits 4. The
 days are counted from `asked-since`, written when a read falls due or fails and dropped by a read
 that works, never from the age of the last reading, so a Mac nobody used for a week is not told
-its reads failed. A settings file named by `TRUSTED_PATHS_SETTINGS_FILE`
+its reads failed. One repository that reads go on not answering for is named the same way once it
+has gone 3 days unread, with what GitHub said of it. A settings file named by `TRUSTED_PATHS_SETTINGS_FILE`
 is asked the first question only, and no read is started for it. Suites:
 `test-automode-environment.sh`, `test-check-trusted-paths.sh`, `test-project-list-nudge.sh`, all
 three on the invented Mac in `hooks/automode-environment-fixtures/fixture.sh`.

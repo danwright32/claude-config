@@ -293,7 +293,7 @@ EOF
 }
 one_ruleset() { # one_ruleset <rules as Python> <bypassActors as Python>: two-words' only ruleset
   ae_github "
-repos['example-org/two-words']['rulesets'] = {'totalCount': 1, 'nodes': [{'enforcement': 'ACTIVE', 'target': 'BRANCH',
+repos['example-org/two-words']['rulesets'] = {'totalCount': 1, 'nodes': [{'source': {'__typename': 'Repository'}, 'enforcement': 'ACTIVE', 'target': 'BRANCH',
   'conditions': {'refName': {'include': ['refs/heads/main'], 'exclude': []}},
   'bypassActors': $2, 'rules': {'totalCount': len($1), 'nodes': $1}}]}"
 }
@@ -528,6 +528,81 @@ out="$(AE_NOW_IS=$((AE_NOW + 3600)) gen --read 2>&1)"; code=$?
 same "the daily read as another account exits 3 too" 3 "$code"
 same "and keeps the reading made as the right one" "$kept" "$(sha "$AE_STATE/reading.local.json")"
 same "recording a try that failed" "False" "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["ok"])' "$AE_STATE/attempt.local.json" 2>&1)"
+
+# ---------------------------------------------------------------------------
+# An account that is an admin of the repository can edit or delete what protects it, so a line
+# says so wherever GitHub shows the account holds that role there, and only there.
+# ---------------------------------------------------------------------------
+ae_fixture "$TMPROOT/admin"
+is_admin="sam-example, the account sessions on this Mac run as, is an admin of this repository"
+lacks "a role GitHub did not show says nothing about what the account can change" "is an admin of this repository" "$(list)"
+ae_github "repos['example-org/two-words']['viewerPermission'] = 'ADMIN'"
+L="$(list)"
+line="$(labeled "$L" "Trusted repo: example-org/two-words")"
+case "$line" in
+  *" $is_admin, so it can edit or delete its rulesets.") check "an account GitHub shows as an admin of the repository can edit or delete its rulesets" ok ;;
+  *) check "an account GitHub shows as an admin of the repository can edit or delete its rulesets" "the line: ${line:0:1500}" ;;
+esac
+lacks "said only on the line of the repository it is an admin of" "is an admin of this repository" "$(labeled "$L" "Trusted repo: example-org/alpha")"
+ae_github "repos['example-org/two-words']['viewerPermission'] = 'MAINTAIN'"
+lacks "a role under admin says nothing" "is an admin of this repository" "$(two_words)"
+# A ruleset the organization sets is not the repository's to change.
+ae_github "
+repos['example-org/two-words']['viewerPermission'] = 'ADMIN'
+repos['example-org/two-words']['rulesets']['nodes'][0]['source'] = {'__typename': 'Organization'}"
+lacks "an admin of a repository whose only ruleset its organization sets is not said to be able to change it" "can edit or delete" "$(two_words)"
+ae_github "repos['example-org/two-words']['owner'] = {'__typename': 'Organization', 'viewerCanAdminister': True}"
+has "unless GitHub shows it administers the organization too" "$is_admin and of its organization, so it can edit or delete its rulesets." "$(two_words)"
+ae_github "
+repos['example-org/alpha']['viewerPermission'] = 'ADMIN'
+repos['example-org/alpha']['owner'] = {'__typename': 'Organization', 'viewerCanAdminister': False}
+repos['example-org/alpha']['rulesets']['nodes'][1]['source'] = {'__typename': 'Organization'}"
+has "with rulesets of both kinds, only the repository's own are said to be its to change" \
+  "$is_admin, so it can edit or delete the three rulesets this repository sets itself. GitHub does not show that it can change the one set above the repository." \
+  "$(labeled "$(list)" "Trusted repo: example-org/alpha")"
+ae_github "del repos['example-org/alpha']['rulesets']['nodes'][1]['source']"
+has "a ruleset GitHub names no source for is not said to be the repository's" "GitHub does not show that it can change the one set above the repository." "$(labeled "$(list)" "Trusted repo: example-org/alpha")"
+ae_github "repos['other-org/beta']['viewerPermission'] = 'ADMIN'"
+has "an admin of a repository with nothing on its branch can change any ruleset added to it" "$is_admin, so it can edit or delete any ruleset added to it." "$(beta)"
+classic True "$none" "$none"
+has "a branch protection rule is named as what it can change" "$is_admin, so it can edit or delete its branch protection rule." "$(beta)"
+ae_github "repos['example-org/old']['viewerPermission'] = 'ADMIN'"
+lacks "an archived repository's line says nothing of it" "is an admin of this repository" "$(labeled "$(list)" "Trusted repo: example-org/old")"
+
+# A ruleset left off a line because its pattern has two readings is not a repository with none.
+ae_fixture "$TMPROOT/unplaced"
+lacks "a ruleset no reading of which covers main is not mentioned" "may or may not cover" "$(labeled "$(list)" "Trusted repo: example-org/alpha")"
+ae_github "repos['example-org/two-words']['rulesets']['nodes'][0]['conditions']['refName'] = {'include': ['refs/heads/{main,dev}'], 'exclude': []}"
+line="$(two_words)"
+lacks "a ruleset whose pattern may cover main is never written as no ruleset" "GitHub has no ruleset" "$line"
+has "it is written as one this command cannot place" "GitHub has one ruleset whose branch pattern may or may not cover main, so its rules are not claimed here, and no other ruleset or branch protection is on main." "$line"
+ae_github "repos['example-org/alpha']['rulesets']['nodes'][0]['conditions']['refName'] = {'include': ['~ALL'], 'exclude': ['refs/heads/{main,dev}']}"
+has "beside rulesets that do cover main, it is a sentence of its own" "One more ruleset has a branch pattern that may or may not cover main, so its rules are not claimed here." "$(labeled "$(list)" "Trusted repo: example-org/alpha")"
+
+# ---------------------------------------------------------------------------
+# A read GitHub answers for no repository is a read that failed, and so is one answered as two
+# accounts: the last good reading stays, and the days without a read go on being counted.
+# ---------------------------------------------------------------------------
+ae_fixture "$TMPROOT/empty"
+gen --read > /dev/null 2>&1
+kept="$(sha "$AE_STATE/reading.local.json")"
+ae_github "top['errors'] = [{'message': 'Something went wrong while executing your query.'}]"
+out="$(AE_NOW_IS=$((AE_NOW + 3600)) gen --read 2>&1)"; code=$?
+same "a daily read GitHub answers for no repository exits 3" 3 "$code"
+has "saying what GitHub said" "Something went wrong" "$out"
+same "and keeps the last good reading" "$kept" "$(sha "$AE_STATE/reading.local.json")"
+same "recorded as a try that failed" "False" "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["ok"])' "$AE_STATE/attempt.local.json" 2>&1)"
+[ -s "$AE_STATE/asked-since" ] && check "and counted toward the days without a read" ok \
+  || check "and counted toward the days without a read" "no asked-since under $AE_STATE: $(ls "$AE_STATE" | tr '\n' ' ')"
+ae_fixture "$TMPROOT/two-accounts"
+ae_github "top['viewer'] = ['sam-example', 'pat-example']"
+AE_ENV=(AUTOMODE_ENV_BATCH=1)
+out="$(gen --read 2>&1)"; code=$?
+AE_ENV=()
+same "a read GitHub answered as two accounts exits 3" 3 "$code"
+has "naming both" "sam-example and pat-example" "$out"
+[ ! -e "$AE_STATE/reading.local.json" ] && check "and keeps no reading made that way" ok \
+  || check "and keeps no reading made that way" "a reading was kept under $AE_STATE"
 
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"

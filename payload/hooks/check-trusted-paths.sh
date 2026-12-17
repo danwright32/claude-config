@@ -40,7 +40,9 @@
 # The read of GitHub is not made here: project-list-nudge.sh starts it once a day, and this check
 # reads only what it kept. A read that failed is never a finding about a line. Once a read has been
 # due for 3 days with none that worked it says "could not read GitHub", with the reason the last
-# try gave, or that none was tried.
+# try gave, or that none was tried. One repository the reads went 3 days without an answer for is
+# named the same way, and so is a reading kept as an account other than the one this Mac's file
+# names, which no line is judged by.
 #
 # Run:  bash ~/.claude/hooks/check-trusted-paths.sh
 #
@@ -51,8 +53,9 @@
 #          settings file holding the entry, and the entry), or one of the three questions was
 #          answered no (one line per question, naming what is missing or no longer matches).
 # Exit 4 = nothing was found wrong, and something could not be checked: a read of GitHub has been
-#          due for 3 days with none that worked, or the lines could not be judged at all. Its own code, because it says
-#          nothing about any line.
+#          due for 3 days with none that worked, one repository has gone 3 days unread, the last
+#          reading was made as another account, or the lines could not be judged at all. Its own
+#          code, because it says nothing about any line.
 # Exit 2 = the settings file is there and is not valid JSON, so nothing in it could be checked. One
 #          line, said rather than passed over, because reading nothing and finding nothing wrong
 #          are indistinguishable otherwise (L98).
