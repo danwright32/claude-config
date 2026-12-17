@@ -9,6 +9,7 @@ import datetime
 import io
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -629,7 +630,7 @@ class Refusals(unittest.TestCase):
 
     def test_only_drive_calls_get_the_rule_and_it_names_only_the_helper_browser(self):
         serve, drive = egress.profile_text("T"), egress.drive_profile_text("T")
-        self.assertNotIn("deny", serve)
+        self.assertNotIn("deny network", serve)
         self.assertTrue(drive.startswith(serve), drive)
         self.assertEqual(drive[len(serve):].splitlines(), [
             '(deny network-outbound (require-all (process-path-regex "/chrome-headless-shell$")'
@@ -665,6 +666,125 @@ class Refusals(unittest.TestCase):
         self.assertEqual(canary, egress.profile_text("T") + egress.refusal_rule("^/", "T") + local + "\n")
         refusal_part = [part for part in egress.CANARY_PARTS if part[0] == "refusal"]
         self.assertEqual([part[1] for part in refusal_part], [egress.canary_profile_text])
+
+    # The ledger's folder is closed to everything a run's profiles hold (claude-config#5267): a line
+    # there excuses a connection, so nothing serve or a drive call starts may write one.
+
+    def ledger_rule(self, folder):
+        return '(deny file-write* (subpath "%s"))' % folder
+
+    def test_every_profile_refuses_writes_under_the_ledgers_folder_named_by_its_real_path(self):
+        # A sandbox matches a path as resolved, so the rule names where the folder really is.
+        real = os.path.join(os.path.realpath(self.tmp.name), "ledger")
+        os.mkdir(real)
+        os.symlink(real, os.path.join(self.tmp.name, "by-a-link"))
+        with mock.patch.dict(os.environ, VERIFICATION_EGRESS_LEDGER=os.path.join(self.tmp.name, "by-a-link")):
+            for text in (egress.profile_text, egress.drive_profile_text, egress.canary_profile_text):
+                lines = text("T").splitlines()
+                self.assertEqual(lines[:3], ["(version 1)", "(allow default)", self.ledger_rule(real)], text.__name__)
+                self.assertEqual([line for line in lines if "subpath" in line], [self.ledger_rule(real)])
+                # Before every rule about connections, whose order decides what a profile reports.
+                about = ["network" in line for line in lines[2:]]
+                self.assertEqual(about, sorted(about), text.__name__)
+                self.assertTrue(all("file-write" in line for line, network in zip(lines[2:], about) if not network))
+
+    def kept_in_place(self, text):
+        """The names a profile lets nothing rename, remove or replace."""
+        return re.findall(r'^\(deny file-write\* \(literal "(.*)"\)\)$', text, re.M)
+
+    def test_no_folder_above_the_ledgers_can_be_renamed_away_or_replaced(self):
+        # With the folder alone refused, a program can rename the folder above it, put a symlink
+        # there and write a run's file through it. So every name on the way is refused as a name:
+        # it cannot be renamed, removed or replaced, and what is under it still can.
+        top = os.path.realpath(self.tmp.name)
+        folder = os.path.join(top, "home", "kept", "ledger")
+        os.makedirs(folder)
+        kept = self.kept_in_place(egress.profile_text("T", folder))
+        above = [os.path.join(top, "home", "kept"), os.path.join(top, "home"), top]
+        while above[-1] != os.path.dirname(above[-1]):
+            above.append(os.path.dirname(above[-1]))
+        self.assertEqual(sorted(kept), sorted(above[:-1]), "every folder above it, and never the root")
+        self.assertNotIn(folder, kept, "the folder itself is refused with everything under it")
+
+    def test_a_symlink_on_the_way_to_the_ledgers_folder_is_kept_in_place_with_the_way_to_what_it_names(self):
+        # The monitor reaches the folder by the name it was given, so a symlink on that way is a
+        # name whose swap would move the ledger, and so is every folder its target is reached by.
+        top = os.path.realpath(self.tmp.name)
+        os.makedirs(os.path.join(top, "disk", "deep", "ledger"))
+        os.symlink("deep", os.path.join(top, "disk", "near"))  # a relative one
+        os.symlink(os.path.join(top, "disk", "near"), os.path.join(top, "first"))  # to one more symlink
+        text = egress.profile_text("T", os.path.join(top, "first", "ledger"))
+        self.assertIn(self.ledger_rule(os.path.join(top, "disk", "deep", "ledger")) + "\n", text)
+        kept = self.kept_in_place(text)
+        for name in ("first", "disk", "disk/near", "disk/deep"):
+            self.assertIn(os.path.join(top, name), kept)
+        self.assertEqual(len(kept), len(set(kept)), "each name once")
+
+    def test_symlinks_that_name_each_other_are_a_reason_and_never_a_profile_with_no_rule(self):
+        top = os.path.realpath(self.tmp.name)
+        os.symlink(os.path.join(top, "b"), os.path.join(top, "a"))
+        os.symlink(os.path.join(top, "a"), os.path.join(top, "b"))
+        with self.assertRaises(OSError):
+            egress.profile_text("T", os.path.join(top, "a", "ledger"))
+
+    def test_the_rule_names_the_folder_every_run_on_this_mac_writes_where_no_other_is_set(self):
+        with mock.patch.dict(os.environ):
+            os.environ.pop("VERIFICATION_EGRESS_LEDGER", None)
+            self.assertIn(self.ledger_rule(os.path.realpath(egress.LEDGER_DIR)) + "\n", egress.profile_text("T"))
+            self.assertEqual(os.path.dirname(egress.ledger_path(RID)), egress.LEDGER_DIR)
+
+    def test_a_folder_named_with_a_quote_or_a_backslash_cannot_end_a_rule_early(self):
+        top = os.path.realpath(self.tmp.name)
+        text = egress.profile_text("T", os.path.join(top, 'ab"ove\\y', 'led"ger\\x'))
+        self.assertIn('(deny file-write* (subpath "%s/ab\\"ove\\\\y/led\\"ger\\\\x"))\n' % top, text)
+        self.assertIn('(deny file-write* (literal "%s/ab\\"ove\\\\y"))\n' % top, text)
+
+    def test_every_profile_the_monitor_writes_names_its_own_ledgers_folder_which_is_there_by_then(self):
+        # The folder is made before the first profile is written, so the path the rule names is the
+        # real one, and it is the monitor's own whatever the environment says by then.
+        folder = os.path.join(self.tmp.name, "its-ledger")
+        with mock.patch.dict(os.environ, VERIFICATION_EGRESS_LEDGER=folder):
+            m = egress.Monitor(self.tmp.name, RID, list(v.EGRESS_LOCAL_HOSTS), 30)
+        rule = self.ledger_rule(os.path.realpath(folder)) + "\n"
+        before, real_open = [], open
+
+        def watched(path, mode="r", *a, **kw):
+            if str(path).endswith(".sb") and "w" in mode and not os.path.isdir(folder):
+                before.append(os.path.basename(path))
+            return real_open(path, mode, *a, **kw)
+
+        def run(cmd, **kw):
+            if cmd[-2:] == ["-c", egress.ATTACH_SAYING_PID]:
+                return egress.subprocess.CompletedProcess(cmd, 0, "640\n", "")
+            return canary_runs()(cmd, **kw)
+
+        stream = FakeStream([])
+        stream.poll = lambda: None  # still running, as the stream of a monitor that starts is
+        with mock.patch.object(egress.sys, "platform", "darwin"), mock.patch.object(egress.os, "access", return_value=True), \
+                mock.patch.object(egress, "resolve", return_value=({}, [])), mock.patch("builtins.open", side_effect=watched), \
+                mock.patch.object(egress.subprocess, "Popen", return_value=stream), \
+                mock.patch.object(m, "_attached", side_effect=lambda: bool(m._fire_attach())), \
+                mock.patch.object(m.kernel, "start"), mock.patch.object(m, "_start_beats"), \
+                mock.patch.object(m, "_canary_seen", side_effect=lambda: bool(m._fire_canary())), \
+                mock.patch.object(m, "_start_heartbeat"), mock.patch.object(egress.subprocess, "run", side_effect=run):
+            self.assertIsNone(m.start())
+        self.assertEqual(before, [], "written before the ledger's folder was made")
+        for name in ("egress.sb", "egress-drive.sb", "egress-attach.sb", "egress-canary.sb"):
+            with open(os.path.join(self.tmp.name, name)) as f:
+                self.assertIn(rule, f.read(), name)
+
+    def test_the_beat_programs_profile_refuses_writes_to_the_ledgers_folder_too(self):
+        rule = self.ledger_rule(os.path.realpath(os.path.dirname(self.m.ledger))) + "\n"
+
+        def made():
+            with open(self.m.beat_program, "w") as f:
+                f.write("stand in\n")
+        with mock.patch.object(self.m, "_make_beat_program", side_effect=made), \
+                mock.patch.object(self.m, "_beat_argv", return_value=["/bin/sh", "-c", 'read -r n; echo "$n 0"; read -r n']):
+            self.m._start_beats()
+        self.addCleanup(self.m._stop_beats)
+        with open(self.m.beat_profile) as f:
+            self.assertIn(rule, f.read())
 
     def test_the_monitor_writes_both_profiles_or_does_not_start(self):
         real_open = open
@@ -1554,8 +1674,18 @@ class TheMacsLedger(unittest.TestCase):
                          ["/stand/in/sandbox-exec", "-f", egress.beat_program_path(self.rdir), "-c", egress.ATTACH_SAYING_PID])
         self.assertTrue(egress.ATTACH_SAYING_PID.endswith(egress.ATTACH), "it makes the same connection the attach canary does")
         self.assertEqual(ran["profile"], egress.profile_text(tag))
+        self.assertIn('(deny file-write* (subpath "%s"))\n' % os.path.realpath(os.path.dirname(self.m.ledger)), ran["profile"])
         self.assertIsNotNone(ran["ledger"]["drive-77-1-before"]["fired"], "it connected before it was recorded")
         self.assertFalse(os.path.exists(ran["argv"][2]), "the test connection's profile was left behind")
+
+    def test_a_drive_test_connections_profile_names_the_folder_of_the_ledger_it_was_handed(self):
+        # A drive call may run under another environment than the supervisor: the ledger it writes
+        # is the one the receipt names, and that folder is the one its profile refuses writes to.
+        with mock.patch.dict(os.environ, VERIFICATION_EGRESS_LEDGER=os.path.join(self.tmp.name, "another-folder")):
+            self.drive_beat("before")
+        (ran,) = self.ran
+        self.assertIn('(deny file-write* (subpath "%s"))\n' % os.path.realpath(os.path.dirname(self.m.ledger)), ran["profile"])
+        self.assertNotIn("another-folder", ran["profile"])
 
     def ledger_lines(self):
         with open(self.m.ledger) as f:

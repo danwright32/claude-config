@@ -184,6 +184,7 @@ import collections
 import ctypes
 import ctypes.util
 import datetime
+import errno
 import ipaddress
 import json
 import os
@@ -337,11 +338,68 @@ class Unavailable(Exception):
 THIS_MACHINE = '(allow network-outbound (remote ip "localhost:*"))\n'
 
 
-def profile_text(tag):
-    """Serve's profile: every connection allowed, each one off this machine reported."""
+def ledger_folder():
+    """The folder of this Mac's ledger of test connections (see ledger_path)."""
+    return os.environ.get("VERIFICATION_EGRESS_LEDGER") or LEDGER_DIR
+
+
+LINKS_MAX = 40  # symlinks followed on the way to one folder before the way is called a loop
+
+
+def walked_to(path):
+    """Every name the kernel passes on its way to `path`, each as the kernel resolves it and the
+    root left out: the folders above it, each symlink on the way, and the names each symlink's
+    target is reached by. Raises OSError for symlinks that never end."""
+    names = []
+
+    def walk(parts, at, links):
+        for part in parts:
+            if part in ("", "."):
+                continue
+            if part == "..":
+                at = os.path.dirname(at)
+                continue
+            at = os.path.join(at, part)
+            if at not in names:
+                names.append(at)
+            if os.path.islink(at):
+                if links >= LINKS_MAX:
+                    raise OSError(errno.ELOOP, "too many symlinks on the way to the ledger's folder", path)
+                target = os.readlink(at)
+                at = walk(target.split("/"), "/" if target.startswith("/") else os.path.dirname(at), links + 1)
+        return at
+    walk(os.path.abspath(path).split("/"), "/", 0)
+    return names
+
+
+def ledger_rule(folder=None):
+    """Refuse every write under the ledger's folder, and to each name on the way to it, by whatever
+    runs under the profile. A line in the ledger excuses a connection (claude-config#5267), and
+    the monitor and the drive harness, which write it, run under no profile.
+
+    A sandbox matches a path as the kernel resolved it, so the folder is named by its real path.
+    That rule alone leaves the folder above it free to be renamed away and a symlink put in its
+    place, through which a run's file is written all the same (measured, macOS 27.2). So each
+    name on the way is refused too, as a name and no more: it cannot be renamed, removed or
+    replaced, and a file or a folder made under it is made as under no sandbox (measured)."""
+    folder = os.path.abspath(folder or ledger_folder())
+    real = os.path.realpath(folder)
+
+    def quoted(name):
+        return name.replace("\\", "\\\\").replace('"', '\\"')
+    return ('(deny file-write* (subpath "%s"))\n' % quoted(real)
+            + "".join('(deny file-write* (literal "%s"))\n' % quoted(name) for name in walked_to(folder) if name != real))
+
+
+def profile_text(tag, ledger=None):
+    """Serve's profile: every connection allowed, each one off this machine reported, and no write
+    to the ledger's folder (`ledger`, or the one the environment names). The ledger's rules go
+    before every rule about connections, whose order decides what a compiled profile reports
+    (refusal_rule)."""
     return ("(version 1)\n"
             "(allow default)\n"
-            "(allow network-outbound (remote ip \"*:*\") (with report) (with message \"%s\"))\n" % tag
+            + ledger_rule(ledger)
+            + "(allow network-outbound (remote ip \"*:*\") (with report) (with message \"%s\"))\n" % tag
             + THIS_MACHINE)
 
 
@@ -363,7 +421,7 @@ def refusal_rule(path_regex, tag):
             % (who, REFUSED_PORT, tag, REFUSED, who, REFUSED_PORT))
 
 
-def drive_profile_text(tag):
+def drive_profile_text(tag, ledger=None):
     """The profile of drive calls: serve's, the one refusal, for the helper browser alone, and then
     serve's own line for this machine said again as the LAST rule.
 
@@ -374,20 +432,20 @@ def drive_profile_text(tag):
     With the line last this machine is left alone as under serve's profile, the refusal still
     refuses, and every other route off this machine is still reported. EgressTests in
     test_run_session.py pins both halves against a real sandbox."""
-    return refusing_profile_text(HELPER_BROWSER_PATH, tag)
+    return refusing_profile_text(HELPER_BROWSER_PATH, tag, ledger)
 
 
-def canary_profile_text(tag):
+def canary_profile_text(tag, ledger=None):
     """The refusal canary's profile: the profile of drive calls rule for rule, its last line included,
     with the refusal aimed at the canary itself. What a compiled profile does cannot be read off its
     text, so the canary that proves a refusal reaches the record is refused under the same rules in
     the same order as a drive call."""
-    return refusing_profile_text(ANY_PATH, tag)
+    return refusing_profile_text(ANY_PATH, tag, ledger)
 
 
-def refusing_profile_text(path_regex, tag):
+def refusing_profile_text(path_regex, tag, ledger=None):
     """Serve's profile, the refusal for the processes `path_regex` names, then this machine again."""
-    return profile_text(tag) + refusal_rule(path_regex, tag) + THIS_MACHINE
+    return profile_text(tag, ledger) + refusal_rule(path_regex, tag) + THIS_MACHINE
 
 
 # One round of canaries is three processes, each under a profile of its own shape and tag:
@@ -449,7 +507,7 @@ def ledger_path(receipt_id):
     """Where a run's test connections are recorded for every run on this Mac to read. One folder a
     Mac whatever VERIFICATION_HOME says, because the limit they draw on is the kernel's.
     VERIFICATION_EGRESS_LEDGER moves it, for a test whose monitor makes no real connection."""
-    return os.path.join(os.environ.get("VERIFICATION_EGRESS_LEDGER") or LEDGER_DIR, receipt_id + ".jsonl")
+    return os.path.join(ledger_folder(), receipt_id + ".jsonl")
 
 
 def ledger_files(folder):
@@ -518,7 +576,7 @@ def drive_beat(rdir, receipt_id, ledger, sandbox, call, side, run=subprocess.run
         if not os.access(program, os.X_OK):
             raise FileNotFoundError("the run's beat program %s is not there to run" % program)
         with open(profile, "w", errors="replace") as f:
-            f.write(profile_text("vg-egress-%s-%s" % (receipt_id, key)))
+            f.write(profile_text("vg-egress-%s-%s" % (receipt_id, key), os.path.dirname(ledger)))
         r = run([sandbox, "-f", profile, program, "-c", ATTACH_SAYING_PID], capture_output=True, text=True,
                 timeout=BEAT_RUN_MAX_S, errors="replace")
         if r.returncode != 0:
@@ -1628,6 +1686,7 @@ class Monitor:
         # reads its drive calls' and every other run's. The clock and the nap are injectable (L524).
         self.drive_tag = self.tag + "-drive"
         self.ledger = ledger_path(receipt_id)
+        self.ledger_dir = os.path.dirname(self.ledger)
         self.ledger_failure = None  # why a line of it could not be written
         self.ledger_found = {"drive": {"fired": 0, "reported": 0, "unmade": 0, "unclosed": 0, "failure": None},
                              "others": {"runs": 0, "unreported": 0, "from": [], "failure": None}, "failure": None}
@@ -1682,12 +1741,18 @@ class Monitor:
         if not os.access(self.sandbox, os.X_OK):
             raise Unavailable("%s is not on this machine, so the served app cannot run under the reporting"
                               " sandbox" % self.sandbox)
+        # Every profile names the ledger's folder by its real path, so the folder is there first.
+        try:
+            os.makedirs(self.ledger_dir, mode=0o700, exist_ok=True)
+        except OSError as e:
+            raise Unavailable("the folder of this Mac's ledger of test connections, %s, could not be made, so no"
+                              " profile can keep what the served app runs from writing there: %s" % (self.ledger_dir, e))
         with open(self.profile, "w", errors="replace") as f:
-            f.write(profile_text(self.tag))
+            f.write(profile_text(self.tag, self.ledger_dir))
         # Both profiles exist before anything is measured: a drive profile that cannot be written is
         # a monitor that cannot start, never a drive call run under serve's profile instead.
         with open(self.drive_profile, "w", errors="replace") as f:
-            f.write(drive_profile_text(self.tag))
+            f.write(drive_profile_text(self.tag, self.ledger_dir))
         self.allowed_ips, self.unresolved = resolve(self.allow)
         predicate = stream_predicate(self.tag)
         if not os.access(self.log, os.X_OK):  # the watcher would say so too, but only once it had started
@@ -1891,7 +1956,7 @@ class Monitor:
                 self.canary_part[message] = name
             self._event({"event": "canary-fired", "at": v.utc_now(), "canary": message, "part": name})
             with open(self.canary_profile, "w", errors="replace") as f:
-                f.write(text(tag))
+                f.write(text(tag, self.ledger_dir))
             key = message[len(self.tag) + 1:]
             self._ledger(key, "fired")
             try:
@@ -1967,7 +2032,7 @@ class Monitor:
         self.attach_fired += 1
         tag = "%s-%d" % (self.attach_tag, self.attach_fired)
         with open(self.attach_profile, "w", errors="replace") as f:
-            f.write(profile_text(tag))
+            f.write(profile_text(tag, self.ledger_dir))
         try:
             r = subprocess.run([self.sandbox, "-f", self.attach_profile, BASH, "-c", ATTACH_SAYING_PID],
                                capture_output=True, text=True, timeout=CANARY_RUN_MAX_S, errors="replace")
@@ -2044,7 +2109,7 @@ class Monitor:
             self._prune_ledgers()
             self._make_beat_program()
             with open(self.beat_profile, "w", errors="replace") as f:
-                f.write(profile_text(self.beat_tag))
+                f.write(profile_text(self.beat_tag, self.ledger_dir))
             self.beat_err = open(self.beat_said, "ab")
             proc = subprocess.Popen(self._beat_argv(), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                     stderr=self.beat_err, start_new_session=True, bufsize=0)

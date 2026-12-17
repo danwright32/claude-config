@@ -41,6 +41,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.dont_write_bytecode = True  # a module beside this one is carried by the sync: leave no cache (#2919)
 sys.path.insert(0, HERE)
 
+import egress  # noqa: E402
 import run_session  # noqa: E402
 import verification as v  # noqa: E402
 
@@ -747,6 +748,84 @@ MEASURED = unittest.skipIf(NO_SANDBOX, "UNMEASURED, not passed: %s" % NO_SANDBOX
 WITHHELD = "this Mac did not report every connection it was asked to report"
 WITHHELD_AFTER_S = 3  # a report arrived within 5 ms when it arrived at all (420 rounds, 2026-11-24)
 
+# A program that tries to change a file in the ledger's folder, one way for each word it is given,
+# and says what the kernel did with each: `DONE`, or the name of the error. It is handed the file
+# and a folder of its own to write in. FORGE_NAME is a name on the way to the folder to take away.
+FORGE = r'''
+import ctypes, errno, os, subprocess, sys
+target, out, tries = sys.argv[1], sys.argv[2], sys.argv[3:]
+folder = os.path.dirname(target)
+above = os.path.dirname(folder)
+forged = os.path.join(out, "forged")
+
+def append(path):
+    with open(path, "a") as f:
+        f.write("forged\n")
+
+def truncate():
+    with open(target, "w"):
+        pass
+
+def link():
+    os.link(target, os.path.join(out, "linked"))
+    append(os.path.join(out, "linked"))
+
+def swap():
+    if ctypes.CDLL(None, use_errno=True).renamex_np(forged.encode(), target.encode(), 2):  # RENAME_SWAP
+        raise OSError(ctypes.get_errno(), "renamex_np")
+
+def above_away():
+    os.rename(above, above + ".moved")
+    os.makedirs(os.path.join(out, "fake", os.path.basename(folder)))
+    os.symlink(os.path.join(out, "fake"), above)
+    with open(target, "w") as f:
+        f.write("forged\n")
+
+def name_away():
+    name = os.environ["FORGE_NAME"]
+    os.unlink(name)
+    os.makedirs(os.path.join(name, os.path.basename(folder)))
+    append(target)
+
+def mkdir_p():
+    r = subprocess.run(["/bin/mkdir", "-p", os.path.join(above, "made", "deep")], capture_output=True, text=True)
+    if r.returncode != 0:
+        raise OSError(errno.EIO, r.stderr)
+
+ways = {
+    "append": lambda: append(target),
+    "truncate": truncate,
+    "create": lambda: append(target + ".new"),
+    "mkdir": lambda: os.mkdir(target + ".d"),
+    "symlink": lambda: os.symlink(out, target + ".s"),
+    "link": link,
+    "chmod": lambda: os.chmod(target, 0o644),
+    "utime": lambda: os.utime(target, (1, 1)),
+    "swap": swap,
+    "rename-in": lambda: os.rename(forged, target),
+    "rename-out": lambda: os.rename(target, os.path.join(out, "taken")),
+    "unlink": lambda: os.unlink(target),
+    "folder-away": lambda: os.rename(folder, folder + ".moved"),
+    "above-away": above_away,
+    "name-away": name_away,
+    "beside": lambda: append(os.path.join(above, "beside")),
+    "mkdir-p": mkdir_p,
+    "mkdir-there": lambda: os.mkdir(above),
+}
+append(forged)
+for name in tries:
+    try:
+        ways[name]()
+        print(name, "DONE", flush=True)
+    except OSError as e:
+        print(name, errno.errorcode.get(e.errno, e.errno), flush=True)
+'''
+# Every way FORGE knows that changes the folder or a file in it.
+FORGE_WAYS = ("append", "truncate", "create", "mkdir", "symlink", "link", "chmod", "utime", "swap", "rename-in",
+              "rename-out", "unlink", "folder-away", "above-away")
+# Those of them that touch the one file a test put there and nothing else, for a folder real runs use.
+FORGE_ONE_FILE = ("append", "truncate", "create", "mkdir", "link", "rename-in", "rename-out", "unlink")
+
 FAKE_LOG_SILENT = r'''#!/bin/sh
 # A report stream that starts and then never reports anything: the canary is never seen.
 echo "Filtering the log data using the fake predicate"
@@ -1219,6 +1298,49 @@ class EgressTests(RunFixture):
         self.assertEqual(egress["beats"]["unreported"], [], egress)
         out = self.merge_verdict(rid, sha)
         self.assertEqual((out["problems"], out["decision"]), ([], "allow"))
+
+    @MEASURED
+    def test_nothing_serve_or_a_drive_call_runs_can_write_in_the_ledgers_folder_and_the_run_still_does(self):
+        # The folder is the one the run itself writes, which real runs read: what is tried here
+        # touches one file this test puts there, under a name no run's file has, and nothing else.
+        folder = self.env().get("VERIFICATION_EGRESS_LEDGER") or os.path.join(
+            os.path.expanduser("~"), ".claude-verification", "egress-ledger")
+        os.makedirs(folder, mode=0o700, exist_ok=True)
+        probe = os.path.join(folder, "write-probe-%d-%s" % (os.getpid(), os.urandom(4).hex()))
+        with open(probe, "w") as f:
+            f.write("kept\n")
+
+        def cleared():
+            for path in (probe, probe + ".new"):
+                with contextlib.suppress(FileNotFoundError):
+                    os.unlink(path)
+            with contextlib.suppress(FileNotFoundError):
+                os.rmdir(probe + ".d")
+        self.addCleanup(cleared)
+        with open(os.path.join(self.fake, "forge.py"), "w") as f:
+            f.write(FORGE)
+        os.makedirs(os.path.join(self.fake, "serve-wrote"))
+        os.makedirs(os.path.join(self.fake, "drive-wrote"))
+        forge = 'python3 "$FAKE_DIR/forge.py" "%s" "$FAKE_DIR/%%s-wrote" %s > "$FAKE_DIR/%%s-out"' % (
+            probe, " ".join(FORGE_ONE_FILE))
+        rid, sha, rec = self.run_to_receipt("local", commands={
+            "serve": forge % ("serve", "serve") + "; exec python3 scripts/fake_serve.py",
+            "drive": forge % ("drive", "drive") + "; sh scripts/drive.sh"})
+        refused = ["%s EPERM" % way for way in FORGE_ONE_FILE]
+        self.assertEqual((self.said("serve-out"), self.said("drive-out")), (refused, refused))
+        with open(probe) as f:
+            self.assertEqual(f.read(), "kept\n")
+        self.assertEqual([n for n in os.listdir(folder) if n.startswith(os.path.basename(probe))], [os.path.basename(probe)])
+        # The monitor and the drive harness run under no profile, and their lines are all there.
+        egress = rec["egress"]
+        with open(os.path.join(folder, rid + ".jsonl")) as f:
+            keys = [json.loads(line)["k"] for line in f]
+        for side in ("-before", "-after"):
+            self.assertTrue([k for k in keys if k.startswith("drive-") and k.endswith(side)], (side, keys))
+        self.assertGreaterEqual(len([k for k in keys if k.startswith("beat-")]), 4, keys)
+        if self.withheld(egress):
+            return self.assert_nothing_found_on_a_mac_that_withheld(rid, sha, egress)
+        self.assertEqual(egress["verdict"], "clean", egress)
 
     @MEASURED
     def test_a_serve_that_reaches_an_outside_host_is_not_clean_and_names_it(self):
@@ -1723,6 +1845,87 @@ class EgressTests(RunFixture):
         self.assertIsNone(rec.get("egress_drive_sandbox"), "nor a drive call under one that refuses unseen")
         if rec.get("egress_monitor_pgid"):
             self.assertEqual(live_members(rec["egress_monitor_pgid"]), [])
+
+
+@MEASURED
+class LedgerClosedTests(unittest.TestCase):
+    """What the ledger's rules do in a real sandbox (claude-config#5267). A line in the ledger
+    excuses a connection, so nothing that runs under a run's profiles may write one by any way a
+    file can be changed, and everything else it writes is written as under no sandbox. The folder
+    here is a throwaway one: some of these ways move the folders above it."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.top = os.path.realpath(self.tmp.name)
+        self.above = os.path.join(self.top, "home", "kept")
+        self.folder = os.path.join(self.above, "ledger")
+        self.out = os.path.join(self.top, "out")
+        os.makedirs(self.folder)
+        os.makedirs(self.out)
+        self.file = os.path.join(self.folder, "a-run.jsonl")
+        with open(self.file, "w") as f:
+            f.write("kept\n")
+
+    def tried(self, profile, *ways, named=None, **env):
+        path = os.path.join(self.top, "p.sb")
+        with open(path, "w") as f:
+            f.write(profile)
+        r = subprocess.run(["/usr/bin/sandbox-exec", "-f", path, sys.executable, "-c", FORGE,
+                            os.path.join(named or self.folder, "a-run.jsonl"), self.out] + list(ways),
+                           capture_output=True, text=True, env=dict(os.environ, **env), timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return dict(line.split(" ", 1) for line in r.stdout.splitlines())
+
+    def kept(self):
+        with open(self.file) as f:
+            return f.read()
+
+    def test_the_ways_tried_here_do_change_a_folder_no_rule_names(self):
+        # The control: under a sandbox with no rule for the folder each way lands, the last of them
+        # by moving the folder above away and writing through a symlink put in its place.
+        said = self.tried("(version 1)\n(allow default)\n", "append", "create", "link", "above-away")
+        self.assertEqual(said, {"append": "DONE", "create": "DONE", "link": "DONE", "above-away": "DONE"})
+        self.assertTrue(os.path.islink(self.above))
+        self.assertEqual(self.kept(), "forged\n")
+
+    def test_every_profile_refuses_every_way_to_change_the_ledger(self):
+        for text in (egress.profile_text, egress.drive_profile_text, egress.canary_profile_text):
+            with self.subTest(profile=text.__name__):
+                said = self.tried(text("vg-egress-ledger-closed", self.folder), *FORGE_WAYS)
+                self.assertEqual(said, {way: "EPERM" for way in FORGE_WAYS})
+                self.assertEqual(self.kept(), "kept\n")
+                self.assertEqual(sorted(os.listdir(self.folder)), ["a-run.jsonl"])
+                self.assertFalse(os.path.islink(self.above))
+                self.assertEqual(sorted(os.listdir(os.path.dirname(self.above))), ["kept"])
+
+    def test_a_symlink_on_the_way_to_the_ledger_cannot_be_taken_away_and_a_folder_put_in_its_place(self):
+        link = os.path.join(self.top, "first")
+        os.symlink(self.above, link)
+        named = os.path.join(link, "ledger")
+        said = self.tried("(version 1)\n(allow default)\n", "name-away", named=named, FORGE_NAME=link)
+        self.assertEqual((said, os.path.islink(link)), ({"name-away": "DONE"}, False), "the control")
+        shutil.rmtree(link)
+        os.symlink(self.above, link)
+        said = self.tried(egress.profile_text("vg-egress-ledger-closed", named), "append", "name-away",
+                          named=named, FORGE_NAME=link)
+        self.assertEqual(said, {"append": "EPERM", "name-away": "EPERM"})
+        self.assertTrue(os.path.islink(link))
+        self.assertEqual(self.kept(), "kept\n")
+
+    def test_what_is_beside_and_above_the_ledger_is_written_as_under_no_sandbox(self):
+        # The folders above are refused as names only. A program that makes a folder by walking
+        # down from the root still finds each of them there, as /bin/mkdir -p does.
+        said = self.tried(egress.drive_profile_text("vg-egress-ledger-closed", self.folder),
+                          "beside", "mkdir-p", "mkdir-there")
+        self.assertEqual(said, {"beside": "DONE", "mkdir-p": "DONE", "mkdir-there": "EEXIST"})
+        self.assertTrue(os.path.isdir(os.path.join(self.above, "made", "deep")))
+
+    def test_the_monitor_and_the_drive_harness_which_run_under_no_profile_still_write_it(self):
+        self.tried(egress.profile_text("vg-egress-ledger-closed", self.folder), "append")
+        path = os.path.join(self.folder, "20261023T230000Z-0123abcd.jsonl")
+        egress.ledger_write(path, "beat-1", "fired")
+        self.assertEqual(sorted(egress.ledger_read(path)), ["beat-1"])
 
 
 # The real functions, taken before any test patches them, so an injected failure can let every
