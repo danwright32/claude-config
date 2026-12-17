@@ -90,14 +90,16 @@ s/@@cf40@@[A-Za-z0-9_-]{40}@@/[REDACTED]/g
 # backslash that ends the line: it is taken out, and the hold space remembers the cut. The tail is
 # the first word of the line after, and it is taken out here, at the end of that line's own turn
 # through every rule above, never before it: a word a rule keys on (Bearer, --token, password =)
-# has hidden its value by then. A first word with = or : straight after it is a name and stays.
+# has hidden its value by then. A first word stays only where a rule above took out the value
+# straight after its = or : and so read it as a name. The cut is forgotten on the line after it,
+# whatever that line holds, or every later line would lose its first word.
 # No line is joined to another, so lines in, lines out: the allow rule sweep pairs each rule with
 # its answer by line.
 x
 /^cut$/{
 s/.*//
 x
-s/^([[:space:]]*)[A-Za-z0-9_-]+([^=:A-Za-z0-9_-]|$)/\1[REDACTED]\2/
+/^[[:space:]]*[A-Za-z0-9_-]+[=:][[:space:]]*["']?\[REDACTED\]/!s/^([[:space:]]*)[A-Za-z0-9_-]+/\1[REDACTED]/
 x
 }
 x

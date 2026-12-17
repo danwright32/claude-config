@@ -45,6 +45,11 @@ kept(){ # kept <label> <text>: comes back exactly
   out="$(redact "$2")"
   [ "$out" = "$2" ] && check "$1" ok || check "$1" "came back: $out"
 }
+back(){ # back <label> <text> <want>: comes back as exactly the wanted text
+  local out
+  out="$(redact "$2")"
+  [ "$out" = "$3" ] && check "$1" ok || check "$1" "came back: $out"
+}
 # alone <label> <line> <next line> <secret part>: a line ending in a continuation, with no key cut
 # by it, comes back as the two lines would each alone, and the secret is gone.
 alone(){
@@ -157,6 +162,30 @@ kept "a last line that ends in a continuation" 'git log --oneline \
   -- payload/hooks \'
 gone "a last line that ends in a key glued to a continuation" 'echo one
 echo ghp_FAKEfake01234567\' "FAKEfake01234567"
+back "a cut is remembered for one line: the lines after the tail's keep their first words" 'echo ghp_FAKEfake01\
+234567tailFAKE and more
+third line stays whole
+  fourth line too' 'echo [REDACTED]\
+[REDACTED] and more
+third line stays whole
+  fourth line too'
+back "a blank line after a cut token ends the cut" 'echo ghp_FAKEfake01\
+
+third line stays whole' 'echo [REDACTED]\
+
+third line stays whole'
+gone "a cut token's tail with a colon straight after it" 'git clone https://ghp_FAKEfake01\
+234567tailFAKE:x-oauth-basic@github.com/o/r' "234567tailFAKE"
+gone "a cut token's tail with an equals sign straight after it" 'echo sk-FAKEfake01\
+234567tailFAKE== | base64 -d' "234567tailFAKE"
+gone "a cut token's tail with a harmless value after its equals sign" 'echo ghp_FAKEfake01\
+234567tailFAKE=plain' "234567tailFAKE"
+back "after a cut token, a name whose value a rule hid stays" 'run ghp_FAKEfake01\
+password=hunter2hunter2hunter2 next' 'run [REDACTED]\
+password=[REDACTED] next'
+back "after a cut token, a header name whose value a rule hid stays" 'run ghp_FAKEfake01\
+token: FAKEfake0123456789tokenvalue' 'run [REDACTED]\
+token: [REDACTED]'
 
 # The review's pairs (claude-config#5148, review 3): a first line ending glued to a backslash and
 # a second line holding a made up value, through the rules as they were before #5148 (the fixture,
