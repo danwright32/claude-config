@@ -3,7 +3,7 @@
 each word of it (claude-config#5081, phase 1).
 
 The payload write gate reads a call several times over, each reading a search of the raw text, and
-seven rows of its TEXT_KINDS each recognize one whole shape of call. This reads the call once: its
+the rows of its TEXT_KINDS each recognize one whole shape of call. This reads the call once: its
 commands, their words and quotes, their redirections, and which command each heredoc is handed
 to. One table (TABLE) then says, for each program it knows, which of its words are read, which
 are written, which are only text and which are code. Text is whatever no program writes, runs or
@@ -21,6 +21,11 @@ What callers can rely on:
   only reads or only prints is left out. A write the reading finds is asked as a plain write of
   the same word, as typed, in the folder the shell runs it in. A command the table does not know,
   and an inline Python script, are kept as typed, so today's reading judges them.
+- A command at the top of the call that sets a name (N=..., export, read, printf -v, set --) is
+  carried into every call asked, as typed. A word naming a variable the call sets is read with
+  the value written out where the call sets it once, at the top, to a value with nothing for the
+  shell to work out, and the calls are then asked a second time with every word as typed.
+  Anywhere else a write through such a name is kept as typed.
 - class "unread": a form this reading does not know. The caller keeps today's verdict for the
   whole call. Never a pass.
 - class "partial": some command was kept as typed because the table does not know it.
@@ -522,7 +527,7 @@ class Parser:
             name = self.word()
             if name is None or name.literal is None or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name.literal):
                 raise Unread("a for loop this reading does not know")
-            node = Node("for", s, start)
+            node = Node("for", s, start, var=name.literal)
             self.blanks()
             if self.word_here() == "in":
                 self.i += 2
@@ -913,6 +918,9 @@ def sed(args):
     while i < len(args):
         w, lit = args[i], args[i].literal
         if lit is None:
+            # GNU sed reads an option after a file too, so such a word can be -i wherever it stands.
+            if not ended:
+                raise Unknown("a word only the shell can work out, where sed's -i may stand")
             files.append(w)
         elif ended or not lit.startswith("-") or lit == "-":
             files.append(w)
@@ -994,6 +1002,8 @@ GIT_READS = {"status", "diff", "log", "show", "rev-parse", "rev-list", "ls-files
              "range-diff", "count-objects", "var", "help", "version", "ls-remote", "show-branch"}
 GIT_DENIED = ("--output", "--ext-diff", "--textconv", "--open-files-in-pager", "-O", "--exec", "--upload-pack",
               "--receive-pack")
+# Options that are whole names of their own while also the start of one above.
+GIT_EXACT = {"--text"}
 
 
 def git(args):
@@ -1015,8 +1025,15 @@ def git(args):
         return Roles([(w.raw, TEXT) for w in args])
     sub, rest = args[i].literal, args[i + 1:]
     lits = [w.literal for w in rest]
-    if any(l is not None and l.startswith(GIT_DENIED) for l in lits):
-        raise Unknown("a git option that writes a file or runs a program")
+    paths = lits.index("--") if "--" in lits else len(lits)
+    if any(l is None for l in lits[:paths]):
+        raise Unknown("a git word only the shell can work out, where an option that writes may stand")
+    for l in lits[:paths]:
+        name = l.partition("=")[0]
+        # git takes a long option by any unique start of its name.
+        if l.startswith(GIT_DENIED) or (len(name) >= 4 and name not in GIT_EXACT and
+                                        any(d.startswith(name) for d in GIT_DENIED if d.startswith("--"))):
+            raise Unknown("a git option that writes a file or runs a program")
     reads = sub in GIT_READS
     if sub == "config":
         reads = bool({"--get", "--get-all", "--get-regexp", "--list", "-l", "--show-origin", "--show-scope"} & set(lits))
@@ -1233,7 +1250,7 @@ def xxd(args):
 
 
 def date(args):
-    pos, roles, _ = options(args, "ujnR", {"r": READ, "d": TEXT, "f": TEXT, "v": TEXT, "j": TEXT})
+    pos, roles, _ = options(args, "ujnR", {"r": READ, "d": TEXT, "f": TEXT, "v": TEXT})
     return Roles(roles + [(w.raw, TEXT) for w in pos])
 
 
@@ -1253,14 +1270,6 @@ def assigner(args):
         m = ASSIGNMENT.match(w.raw)
         if m and danger(m.group(1)):
             raise Unread("sets %s, which changes what later commands do" % m.group(1))
-    return text_only(args)
-
-
-def setter(args):
-    for w in args:
-        lit = w.literal
-        if lit is None or (lit.startswith(("-", "+")) and not re.fullmatch(r"[-+][euxvo]+|[-+]o|--", lit)) or lit == "-o" or lit == "+o":
-            pass
     return text_only(args)
 
 
@@ -1303,7 +1312,7 @@ TABLE = {
     "find": find, "jq": jq, "git": git, "gh": gh,
     "date": date, "printf": printf, "command": command_v,
     "export": assigner, "local": assigner, "declare": assigner, "typeset": assigner, "readonly": assigner,
-    "set": setter,
+    "set": text_only,
     "mkdir": writer("pv", {"m": TEXT}),
     "touch": writer("acmhf", {"t": TEXT, "d": TEXT, "r": READ, "A": TEXT}),
     "rm": writer("rfRidvPWx"), "rmdir": writer("pv"), "unlink": writer(""),
@@ -1335,7 +1344,8 @@ WRAPPERS = {"builtin", "exec", "nohup"}
 # THE CALLS THE GATE IS ASKED INSTEAD.
 
 class Item:
-    """kind cd, write or verbatim; andor is the and-or list it stands in at the top of the call."""
+    """kind cd, set, write or verbatim; andor is the and-or list it stands in at the top of the
+    call. A cd with a why moves to a folder this reading could not work out."""
     def __init__(self, kind, text, andor=-1, sep=";", code=False, why=""):
         self.kind, self.text, self.andor, self.sep, self.code, self.why = kind, text, andor, sep, code, why
         self.typed = False
@@ -1361,11 +1371,199 @@ def text_of(node, heredocs):
     return out
 
 
+# A word's references to variables, the positional ones included.
+VAR_REF = re.compile(r"\$\{?([A-Za-z_][A-Za-z0-9_]*|[0-9@*#])")
+VAR_PLAIN = re.compile(r"\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))")
+NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+# Commands whose words name variables they set or unset.
+SETTERS = {"read", "getopts", "mapfile", "readarray", "unset", "export", "local", "declare", "typeset", "readonly"}
+POSITIONAL = [str(d) for d in range(10)] + ["@", "*", "#"]
+
+
+def refs(raw, names):
+    return set(VAR_REF.findall(raw)) & names
+
+
+def expand(raw, values):
+    """The value of a word whose every part is literal or a variable in values, else None. A
+    variable outside quotes is split and globbed by the shell, so one whose value would be is None."""
+    out, i, n, dq = [], 0, len(raw), False
+    while i < n:
+        ch = raw[i]
+        if ch == "$":
+            m = VAR_PLAIN.match(raw, i)
+            name = m and (m.group(1) or m.group(2))
+            if name not in values:
+                return None
+            v = values[name]
+            if not dq and (v == "" or re.search(r"[\s*?\[]", v)):
+                return None
+            out.append(v)
+            i = m.end()
+        elif ch == "`":
+            return None
+        elif dq:
+            if ch == '"':
+                dq = False
+                i += 1
+            elif ch == "\\" and i + 1 < n and raw[i + 1] in '$`"\\\n':
+                out.append(raw[i + 1] if raw[i + 1] != "\n" else "")
+                i += 2
+            else:
+                out.append(ch)
+                i += 1
+        elif ch == "'":
+            j = raw.find("'", i + 1)
+            if j < 0:
+                return None
+            out.append(raw[i + 1:j])
+            i = j + 1
+        elif ch == '"':
+            dq = True
+            i += 1
+        elif ch == "\\":
+            if i + 1 >= n:
+                return None
+            out.append(raw[i + 1] if raw[i + 1] != "\n" else "")
+            i += 2
+        elif ch in "*?[{~":
+            return None
+        else:
+            out.append(ch)
+            i += 1
+    return None if dq else "".join(out)
+
+
+def walk(node, nested, visit):
+    """visit(node, nested) for every command in node, substitutions and bodies included. nested
+    is True inside a subshell, a substitution, a compound command or a pipe of several."""
+    k = node.kind
+    if k == "list":
+        for andor, _ in node.items:
+            walk(andor, nested, visit)
+    elif k == "andor":
+        for p in node.items:
+            walk(p, nested, visit)
+    elif k == "pipeline":
+        for x in node.items:
+            walk(x, nested or len(node.items) > 1, visit)
+    else:
+        visit(node, nested)
+        for w in list(node.assigns) + list(node.words) + [r.target for r in node.redirs if r.target is not None]:
+            for sub in w.subs:
+                walk(sub, True, visit)
+        for r in node.redirs:
+            for sub in (r.heredoc.subs if r.heredoc is not None else []):
+                walk(sub, True, visit)
+        for lst in node.lists:
+            walk(lst, True, visit)
+
+
+def sets_of(node, nested):
+    """[(name, how)] for the names this command sets: how is "bare" for an assignment standing
+    alone at the top of the call, "prefix" for one set only for the command it stands before,
+    "cmd" for a command that sets it (export, read, printf -v, set --), and "other" elsewhere."""
+    if node.kind == "for":
+        return [(node.var, "other")]
+    if node.kind != "simple":
+        return []
+    out = []
+    for a in node.assigns:
+        name = ASSIGNMENT.match(a.raw).group(1)
+        if node.words:
+            out.append((name, "prefix"))
+            continue
+        if danger(name):
+            raise Unread("sets %s, which changes what later commands do" % name)
+        out.append((name, "other" if nested else "bare"))
+    words = list(node.words)
+    while words and words[0].literal in ("builtin", "command", "exec", "nohup", "noglob"):
+        words = words[1:]
+    if not words or words[0].literal is None:
+        return out
+    prog, args = words[0].literal.rpartition("/")[2], words[1:]
+    named = []
+    if prog in SETTERS:
+        for w in args:
+            if w.literal is None:
+                raise Unread("%s sets a name only the shell can work out" % prog)
+            m = ASSIGNMENT.match(w.literal)
+            if m:
+                named.append(m.group(1))
+            elif NAME.fullmatch(w.literal):
+                named.append(w.literal)
+    elif prog == "printf" and args:
+        first = args[0].literal
+        if first is None:
+            raise Unread("printf whose first word only the shell can work out, which may be -v")
+        if first == "-v":
+            if len(args) < 2 or args[1].literal is None:
+                raise Unread("printf -v into a name only the shell can work out")
+            named.append(args[1].literal)
+        elif first.startswith("-v"):
+            named.append(first[2:])
+    elif prog == "shift" or (prog == "set" and any(w.literal is None or not w.literal.startswith(("-", "+"))
+                                                   for w in args)):
+        named += POSITIONAL
+    for name in named:
+        if danger(name):
+            raise Unread("sets %s, which changes what later commands do" % name)
+    return out + [(name, "cmd" if not nested else "other") for name in named]
+
+
 class Analysis:
-    def __init__(self, call):
-        self.call = call
+    """With expand False, every word stays as typed, the settings carried beside it: the calls
+    today's gate would be asked with the rest of the call taken away."""
+    def __init__(self, call, expand=True):
+        self.call, self.expand, self.expanded = call, expand, False
         self.heredocs = getattr(call, "heredocs", [])
         self.log = []
+        # Every name the call sets, how many times, and which top level pipelines set one as a
+        # command of their own, to carry into what the gate is asked.
+        self.counts, self.carried, self.values = {}, set(), {}
+        for andor, _ in call.items:
+            for p in andor.items:
+                found = []
+                walk(p, False, lambda node, nested: found.extend(sets_of(node, nested)))
+                for name, how in found:
+                    self.counts[name] = self.counts.get(name, 0) + 1
+                if any(how in ("bare", "cmd") for _, how in found):
+                    self.carried.add(id(p))
+        self.names = set(self.counts)
+
+    def resolved(self, w):
+        """The word with the value of each variable the call sets written out, where it can be."""
+        if w is None or not self.expand or not refs(w.raw, self.names):
+            return w
+        v = expand(w.raw, self.values)
+        if v is None:
+            return w
+        self.expanded = True
+        return Word(shlex.quote(v), w.start, w.end, v, [])
+
+    def remember(self, p, k, sep):
+        """The value of each name p sets, where the call sets it once, at the top, unconditionally."""
+        node = p.items[0]
+        if k != 0 or sep == "&" or len(p.items) != 1 or p.bang or node.kind != "simple" or node.words:
+            return
+        for a in node.assigns:
+            m = ASSIGNMENT.match(a.raw)
+            name = m.group(1)
+            if (self.counts.get(name) == 1 and a.literal is not None and not a.raw[:m.end()].endswith("+=")
+                    and "~" not in a.raw):
+                self.values[name] = a.literal.partition("=")[2]
+
+    def cd_text(self, p):
+        """(the cd as asked, why the folder it moves to is not known, or "")."""
+        text = p.src[p.start:p.end]
+        args = p.items[0].words[1:]
+        if not self.expand or not any(refs(w.raw, self.names) for w in args):
+            return text, ""
+        vals = [expand(w.raw, self.values) for w in args]
+        if any(v is None for v in vals):
+            return text, "a cd into a folder the call sets to a value this reading cannot work out"
+        self.expanded = True
+        return "cd " + " ".join(shlex.quote(v) for v in vals), ""
 
     def program(self, words):
         """(the program's name, its words after it), past the wrappers that only run it."""
@@ -1436,7 +1634,8 @@ class Analysis:
                     items += self.subs(r.heredoc, ctx)
                 elif r.target is not None:
                     items += self.subs(r.target, ctx)
-            name, args = self.program(node.words) if node.words else (None, [])
+            words = [self.resolved(w) for w in node.words]
+            name, args = self.program(words) if words else (None, [])
             entry["program"] = name
             if name is not None:
                 spec = TABLE.get(name)
@@ -1459,14 +1658,15 @@ class Analysis:
                     raise Verbatim("a script handed to %s on its input" % name)
                 for raw, role in roles.roles:
                     if role == WRITE:
-                        items.append(self.write("touch -- " + raw, ctx))
+                        items.append(self.write_to(raw, "touch -- " + raw, ctx))
                 for raw in roles.extra:
-                    items.append(self.write("touch -- " + raw, ctx))
+                    items.append(self.write_to(raw, "touch -- " + raw, ctx))
             for r in node.redirs:
                 if r.target is not None and r.heredoc is None and (r.op in WRITE_OPS or (r.op == ">&")):
-                    if r.target.literal == "/dev/null":
+                    target = self.resolved(r.target)
+                    if target.literal == "/dev/null":
                         continue
-                    items.append(self.write(": %s%s %s" % (r.fd, r.op, r.target.raw), ctx))
+                    items.append(self.write_to(target.raw, ": %s%s %s" % (r.fd, r.op, target.raw), ctx))
             if any(i.kind == "write" for i in items):
                 entry["kind"] = "write"
             return items
@@ -1474,6 +1674,11 @@ class Analysis:
             if entry["kind"] != "code":
                 entry["kind"], entry["why"] = "unknown", v.why
             raise
+
+    def write_to(self, raw, core, ctx):
+        if self.expand and refs(raw, self.names):
+            raise Verbatim("a write through a name the call sets, to a value this reading cannot work out")
+        return self.write(core, ctx)
 
     def write(self, core, ctx):
         if not ctx:
@@ -1516,8 +1721,9 @@ class Analysis:
             elif r.target is not None:
                 items += self.subs(r.target, ctx)
                 if r.op in WRITE_OPS or r.op == ">&":
-                    if r.target.literal != "/dev/null":
-                        items.append(self.write(": %s%s %s" % (r.fd, r.op, r.target.raw), ctx))
+                    target = self.resolved(r.target)
+                    if target.literal != "/dev/null":
+                        items.append(self.write_to(target.raw, ": %s%s %s" % (r.fd, r.op, target.raw), ctx))
         return items
 
     def pipeline(self, p, ctx):
@@ -1535,7 +1741,10 @@ class Analysis:
                     after = andor.ops[k] if k < len(andor.ops) else None
                     if not allow_cd or k != 0 or after not in (None, "&&"):
                         raise Unread("a cd that may not run, or that moves commands outside where it stands")
-                    ctx.append((p.src[p.start:p.end], after or ";"))
+                    text, why = self.cd_text(p)
+                    if why:
+                        raise Verbatim(why)
+                    ctx.append((text, after or ";"))
                     continue
                 try:
                     items += self.pipeline(p, ctx)
@@ -1561,7 +1770,7 @@ class Analysis:
     def groups(self):
         """(the pipeline as typed, its and-or list, its items) for each pipeline at the top."""
         groups = []
-        for n, (andor, _) in enumerate(self.call.items):
+        for n, (andor, sep) in enumerate(self.call.items):
             skip = set()
             for k, p in enumerate(andor.items):
                 if k in skip:
@@ -1570,15 +1779,18 @@ class Analysis:
                     after = andor.ops[k] if k < len(andor.ops) else None
                     if k != 0:
                         raise Unread("a cd that may not run")
+                    text, why = self.cd_text(p)
                     if after == "||":
                         nxt = andor.items[k + 1]
                         words = nxt.items[0].words if nxt.items[0].kind == "simple" else []
                         if len(andor.items) != 2 or not words or words[0].literal not in ("exit", "return"):
                             raise Unread("a cd whose failure is not the end of the call")
-                        groups.append(("", n, [Item("cd", andor.src[andor.start:andor.end], n, ";")]))
+                        whole = andor.src[andor.start:andor.end]
+                        why = why or ("a cd into a folder the call sets" if text != p.src[p.start:p.end] else "")
+                        groups.append(("", n, [Item("cd", whole, n, ";", why=why)]))
                         skip.add(k + 1)
                         continue
-                    groups.append(("", n, [Item("cd", p.src[p.start:p.end], n, after or ";")]))
+                    groups.append(("", n, [Item("cd", text, n, after or ";", why=why)]))
                     continue
                 text = text_of(p, self.heredocs)
                 try:
@@ -1588,6 +1800,9 @@ class Analysis:
                 except Verbatim as v:
                     code = v.code and len(p.items) == 1
                     items = [Item("verbatim", text, n, code=code, why=v.why)]
+                if id(p) in self.carried and not any(it.kind == "verbatim" for it in items):
+                    items = [Item("set", text, n)] + items
+                self.remember(p, k, sep)
                 groups.append((text, n, items))
         return groups
 
@@ -1609,7 +1824,7 @@ def assemble(items):
         c = items.index(codes[0])
         if not any(it.kind == "write" for it in items[:c]):
             rest = [it for it in items if it is not codes[0]]
-            calls = [join([it for it in items[:c] if it.kind == "cd"] + [codes[0]])]
+            calls = [join([it for it in items[:c] if it.kind in ("cd", "set")] + [codes[0]])]
             if any(it.kind == "write" for it in rest):
                 calls.append(join(rest))
             return calls
@@ -1624,12 +1839,18 @@ def pieces(text):
         call = read_call(text)
         a = Analysis(call)
         items = a.top()
+        calls = assemble(items)
+        # Where a value was written out, the writes are asked as typed as well, so the gate's own
+        # answer to a path it cannot place still stands beside its answer to where the path lands.
+        if a.expanded:
+            calls += [c for c in assemble(Analysis(call, expand=False).top()) if c not in calls]
     except Unread as e:
         return {"class": "unread", "why": str(e), "calls": [], "commands": []}
     except RecursionError:
         return {"class": "unread", "why": "a call nested deeper than this reading goes", "calls": [], "commands": []}
-    unknown = [it.why for it in items if it.kind == "verbatim" and not it.code and not it.typed]
-    return {"class": "partial" if unknown else "whole", "why": "; ".join(unknown), "calls": assemble(items),
+    unknown = [it.why for it in items if (it.kind == "verbatim" and not it.code and not it.typed)
+               or (it.kind == "cd" and it.why)]
+    return {"class": "partial" if unknown else "whole", "why": "; ".join(unknown), "calls": calls,
             "commands": a.log}
 
 

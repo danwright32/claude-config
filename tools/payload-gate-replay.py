@@ -14,6 +14,9 @@ import sys
 import tempfile
 import time
 
+# lib/call-reading.py is loaded from the gate's folder, which may be the installed one.
+sys.dont_write_bytecode = True
+
 USAGE = """usage: payload-gate-replay.sh --old <version> --new <version> --results <file>
                               [--records <file>]... [--log <folder>] [--repo <checkout>]
                               [--work <folder>] [--max <rows>] [--reading]

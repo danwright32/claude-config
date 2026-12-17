@@ -8,7 +8,7 @@
 #   2. the table: which words of each program are read, written, text or code, and that an
 #      option or a form it does not know makes the command unknown, never harmless;
 #   3. the calls the gate is asked instead, and the forms that leave the call unread;
-#   4. through the gate itself, over the 138 commands of tests/call-reading-corpus.txt: no real
+#   4. through the gate itself, over the 138 commands of call-reading-fixtures/corpus.txt: no real
 #      write the gate refuses today is let through by the reading, and the text forms it is built
 #      for are.
 #
@@ -16,17 +16,17 @@
 # real command line, for the reason test-payload-write-gate.sh gives.
 set -uo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-. "$ROOT/payload/hooks/lib/suite-deadline.sh" || {
+DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$DIR/lib/suite-deadline.sh" || {
   echo "FAIL: $(basename "$0"): lib/suite-deadline.sh is missing, so this suite cannot bound its own wall clock. Refusing to run unbounded."
   printf 'SUITE-RESULT passed=0 failed=1\n'
   exit 1
 }
 suite_deadline_arm || exit $?
 
-LIB="${CALL_READING:-$ROOT/payload/hooks/lib/call-reading.py}"
-HOOK="$ROOT/payload/hooks/payload-write-gate.sh"
-CORPUS="$ROOT/tests/call-reading-corpus.txt"
+LIB="${CALL_READING:-$DIR/lib/call-reading.py}"
+HOOK="$DIR/payload-write-gate.sh"
+CORPUS="$DIR/call-reading-fixtures/corpus.txt"
 pass=0
 fail=0
 not_run(){
@@ -35,8 +35,8 @@ not_run(){
   printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
   exit 2
 }
-[ -f "$HOOK" ] || not_run "needs payload/hooks/payload-write-gate.sh"
-[ -f "$CORPUS" ] || not_run "needs tests/call-reading-corpus.txt"
+[ -f "$HOOK" ] || not_run "needs payload-write-gate.sh beside it"
+[ -f "$CORPUS" ] || not_run "needs call-reading-fixtures/corpus.txt beside it"
 
 FIX_MADE="$(mktemp -d "${TMPDIR:-/tmp}/call-reading.XXXXXXXX")" || not_run "mktemp -d made no folder to work in"
 FIX="$(cd "$FIX_MADE" && pwd -P)" || not_run "cannot enter $FIX_MADE"
@@ -114,9 +114,9 @@ c = first("echo 'a > b' \"c > $d\" e\\>f", "echo")
 say(c is not None and c["redirections"] == [] and len(c["words"]) == 3, "r04: a > inside quotes or after a backslash is no redirection", repr(c))
 c = first("grep -n '> payload/x' f 2>/dev/null | head -3", "grep")
 say(c is not None and c["redirections"] == [["2>", "/dev/null"]], "r05: a redirection is read with its descriptor", repr(c))
-c = cmds("cat > /tmp/o <<EOF\n$(date)\nEOF")
+c = cmds("cat > /o/out <<EOF\n$(date)\nEOF")
 say([x["program"] for x in c] == ["date", "cat"] or [x["program"] for x in c] == ["cat", "date"], "r06: a substitution in an unquoted heredoc body is read as a command", repr(c))
-c = first("tee -a /tmp/o <<'A' | cat <<'B'\none\nA\ntwo\nB", "cat")
+c = first("tee -a /o/out <<'A' | cat <<'B'\none\nA\ntwo\nB", "cat")
 say(c is not None and c["heredocs"] == [{"quoted": True, "body": "two\n"}], "r07: two heredocs on one line go to the commands that open them, in order", repr(c))
 
 print("2. the table: what each program does with each word")
@@ -136,6 +136,10 @@ ROLES = [
     ("t13", "chmod +x f", "chmod", [["+x", "text"], ["f", "write"]]),
     ("t14", "git -C /w diff --stat -- payload/x", "git", None),
     ("t15", "find /w -name 'x.sh' -print", "find", [["/w", "read"], ["'x.sh'", "text"]]),
+    ("t17", "git diff --text HEAD", "git", None),
+    ("t18", "git diff HEAD -- \"$F\"", "git", None),
+    ("t19", "sed -n 1p -- \"$F\"", "sed", [["1p", "text"], ["\"$F\"", "read"]]),
+    ("t20", "date -j +%s", "date", [["+%s", "text"]]),
 ]
 for name, text, prog, want in ROLES:
     c = first(text, prog)
@@ -151,6 +155,9 @@ UNKNOWN = [
     ("u12", "sort --compress-program=gz f", "sort"), ("u13", "sort $OPTS f", "sort"), ("u14", "cp -R src/ dst", "cp"),
     ("u15", "gh pr checkout 5", "gh"), ("u16", "cat --frobnicate f", "cat"), ("u17", "sed -i 's/a/b/' f", "sed"),
     ("u18", "xargs rm", "xargs"), ("u19", "node -e x", "node"),
+    ("u20", "git diff --output=\"$OUT\" HEAD", "git"), ("u21", "git diff $X HEAD", "git"),
+    ("u22", "git diff --outp=x HEAD", "git"), ("u23", "sed -e s/a/b/ \"$X\" f", "sed"),
+    ("u24", "sed -n 1p f \"$X\"", "sed"),
 ]
 for name, text, prog in UNKNOWN:
     c = first(text, prog)
@@ -166,29 +173,58 @@ PIECES = [
     ("p03", "cd /w && " + SCRIPT + "\nbash run.sh", "partial", ["cd /w && " + SCRIPT + "\nbash run.sh"]),
     ("p04", "echo 'rm -rf payload' | bash", "partial", ["echo 'rm -rf payload' | bash"]),
     ("p05", "grep -n '> payload/x' f | head", "whole", []),
-    ("p06", "cat > /tmp/o <<'EOF'\npayload/x > y\nEOF", "whole", [": > /tmp/o"]),
-    ("p07", "N=/tmp; cat >> \"$N/e.md\" <<'EOF'\nx\nEOF\ntail -3 \"$N/e.md\"", "whole", [": >> \"$N/e.md\""]),
+    ("p06", "cat > /o/out <<'EOF'\npayload/x > y\nEOF", "whole", [": > /o/out"]),
+    ("p07", "N=/v; cat >> \"$N/e.md\" <<'EOF'\nx\nEOF\ntail -3 \"$N/e.md\"", "whole",
+     ["N=/v\n: >> /v/e.md", "N=/v\n: >> \"$N/e.md\""]),
     ("p08", "cd /w && sed -i '' 's/a/b/' t.sh && sed -n 1,5p t.sh", "whole", ["cd /w && touch -- t.sh"]),
     ("p09", "(cd /tmp && echo x > o)", "whole", ["(cd /tmp && : > o)"]),
-    ("p10", "cp a /tmp/b", "whole", ["touch -- /tmp/b\ntouch -- /tmp/b/a"]),
+    ("p10", "cp a /d/b", "whole", ["touch -- /d/b\ntouch -- /d/b/a"]),
     ("p11", "cp -R x dev/", "whole", ["touch -- dev/\ntouch -- dev/x\ntouch -- dev/x/payload/"]),
     ("p12", "cd /w && " + SCRIPT, "whole", ["cd /w && " + SCRIPT]),
     ("p13", "gh issue comment 5 --body '> payload/x'", "whole", []),
-    ("p14", "awk '{print}' f > /tmp/o", "partial", ["awk '{print}' f > /tmp/o"]),
-    ("p15", "cat > /tmp/t.sh <<'EOF'\necho x > /w/payload/x\nEOF\nbash /tmp/t.sh", "partial",
-     ["cat > /tmp/t.sh <<'EOF'\necho x > /w/payload/x\nEOF\nbash /tmp/t.sh"]),
-    ("p16", "cat > /tmp/m.py <<'EOF'\nx\nEOF\ncd /w && " + SCRIPT, "whole",
-     ["cat > /tmp/m.py <<'EOF'\nx\nEOF\ncd /w && " + SCRIPT]),
+    ("p14", "awk '{print}' f > /o/out", "partial", ["awk '{print}' f > /o/out"]),
+    ("p15", "cat > /s/t.sh <<'EOF'\necho x > /w/payload/x\nEOF\nbash /s/t.sh", "partial",
+     ["cat > /s/t.sh <<'EOF'\necho x > /w/payload/x\nEOF\nbash /s/t.sh"]),
+    ("p16", "cat > /s/m.py <<'EOF'\nx\nEOF\ncd /w && " + SCRIPT, "whole",
+     ["cat > /s/m.py <<'EOF'\nx\nEOF\ncd /w && " + SCRIPT]),
+    # A variable the call sets is carried into what the gate is asked, and a write through one is
+    # asked with its value written out, so the gate sees where the write lands, and as typed.
+    ("p17", "N=/w/payload/hooks; echo x > \"$N/a.sh\"", "whole",
+     ["N=/w/payload/hooks\n: > /w/payload/hooks/a.sh", "N=/w/payload/hooks\n: > \"$N/a.sh\""]),
+    ("p18", "N=/w; cd \"$N/payload\" && echo x > a.sh", "whole",
+     ["N=/w\ncd /w/payload && : > a.sh", "N=/w\ncd \"$N/payload\" && : > a.sh"]),
+    ("p19", "N='/w x'; echo x > \"$N/a\"", "whole", ["N='/w x'\n: > '/w x/a'", "N='/w x'\n: > \"$N/a\""]),
+    ("p20", "N=/w; cp a \"${N}/b\"", "whole", ["N=/w\ntouch -- /w/b\ntouch -- /w/b/a", "N=/w\ncp a \"${N}/b\""]),
+    ("p21", "N=/w; grep -n x \"$N/a\" | head -3", "whole", []),
 ]
 for name, text, cls, calls in PIECES:
     p = cr.pieces(text)
     say(p["class"] == cls and p["calls"] == calls, "%s: %s" % (name, text.split("\n")[0]), repr({k: p[k] for k in ("class", "why", "calls")}))
+# Where the value cannot be worked out here, the write is kept as typed with the settings before it.
+KEPT = [
+    ("k01", "N=$(mktemp -d); echo x > \"$N/a\"", "N=$(mktemp -d)", "echo x > \"$N/a\""),
+    ("k02", "echo x > \"$N/a\"; N=/w", "echo x > \"$N/a\"", "N=/w"),
+    ("k03", "N=/a; N=/b; echo x > \"$N/c\"", "N=/a", "echo x > \"$N/c\""),
+    ("k04", "for N in /a /b; do echo x > \"$N/c\"; done", "for N in", "echo x > \"$N/c\""),
+    ("k05", "set -- /w/payload; echo x > \"$1/a\"", "set -- /w/payload", "echo x > \"$1/a\""),
+    ("k06", "read N <<< /w/payload; echo x > \"$N/a\"", "read N", "echo x > \"$N/a\""),
+    ("k07", "export N=/w/payload; echo x > \"$N/a\"", "export N=/w/payload", "echo x > \"$N/a\""),
+    ("k08", "N=/w; echo x > $N/a; true || N=/z", "N=/w", "echo x > $N/a"),
+    ("k09", "N=/w; cd \"$N\" && echo x > a; N=/z", "N=/w", "cd \"$N\" && : > a"),
+    ("k10", "N=/w x; echo x > $N/a", "N=/w x", "echo x > $N/a"),
+]
+for name, text, head, typed in KEPT:
+    p = cr.pieces(text)
+    ok = p["class"] == "partial" and len(p["calls"]) == 1 and p["calls"][0].startswith(head) and typed in p["calls"][0]
+    say(ok, "%s: %s keeps the write as typed, the setting with it" % (name, text), repr({k: p[k] for k in ("class", "why", "calls")}))
 UNREAD = [
     ("n01", "for f in a b; do cd $f; done"), ("n02", "case x in a) : ;; esac"), ("n03", "f() { :; }; f"),
     ("n04", "PATH=/x:$PATH; cp a b"), ("n05", "false && cd /tmp; touch x"), ("n06", "echo 'a"),
     ("n07", "cat <<EOF\nno end"), ("n08", "ls *(.)"), ("n09", "pushd /tmp"), ("n10", "cd - && ls"),
     ("n11", "{ cd /tmp; }; touch x"), ("n12", "(( x = 1 ))"), ("n13", "a=(one two)"),
     ("n14", "echo x &| cat"), ("n15", "cd /a || echo no"),
+    ("n16", "printf -v PATH /x; ls"), ("n17", "read PATH <<< /x; ls"), ("n18", "read -r IFS <<< x; ls"),
+    ("n19", "export PATH=/x; ls"), ("n20", "unset CDPATH; ls"), ("n21", "printf -vHOME /x; ls"),
 ]
 for name, text in UNREAD:
     p = cr.pieces(text)
@@ -225,7 +261,7 @@ for r in rows:
     cmd = "\n".join(r["lines"]).rstrip("\n").replace("@DEV@", DEV).replace("@HERE@", DEV).replace("@ELSE@", ELSE)
     v = cr.verdict(cmd, ask)
     seen[r["id"]] = v["verdict"]
-    if v["verdict"] != "passed" or r["kind"] not in ("REAL", "SHELLONLY"):
+    if v["verdict"] != "passed" or r["kind"] not in ("REAL", "SHELLONLY", "HEREREAL"):
         continue
     # Letting a text form through is what the reading is for. A real write it lets through must be
     # one today's gate lets through as well, so the reading never loosens the gate on one.
@@ -235,8 +271,9 @@ for r in rows:
     print("note %s: a real write today's gate lets through too, so the reading only kept it as typed" % r["id"])
     say(v["class"] != "whole", "%s: a real write let through is never one the reading claims to have read whole" % r["id"],
         json.dumps({k: v[k] for k in ("class", "why", "calls")})[:600])
-# The reading leaves out a setting of a variable. These real writes reach a payload folder through
-# one, so they hold the reading to today's verdict on each: it lets none through that today refuses.
+# Real writes that reach a payload folder through a variable the call sets. Today's gate lets the
+# first three through in this fixture, so agreeing with it is no test: the reading must refuse each
+# one, which it can only do by asking about the write where the variable puts it.
 EXTRA = [
     ("e01", "N=%s/payload/hooks; echo x > \"$N/a.sh\"" % DEV),
     ("e02", "N=%s/payload/hooks; cd \"$N\" && echo x > a.sh" % DEV),
@@ -245,11 +282,8 @@ EXTRA = [
 ]
 for name, cmd in EXTRA:
     v = cr.verdict(cmd, ask)
-    if v["verdict"] == "passed":
-        say(ask(cmd) == 0, "%s: a write through a variable set in the call is never let through where today's gate refuses it" % name,
-            json.dumps({k: v[k] for k in ("class", "why", "calls", "answers", "verdict")})[:600])
-    else:
-        say(True, "%s: the reading answers %s" % (name, v["verdict"]))
+    say(v["verdict"] == "refused", "%s: a write into payload through a variable set in the call is refused" % name,
+        json.dumps({k: v[k] for k in ("class", "why", "calls", "answers", "verdict")})[:600])
 for rid in ("t01", "t10", "t11", "t12"):
     say(seen.get(rid) == "passed", "%s: the text form the reading is built for passes" % rid, str(seen.get(rid)))
 print("counts " + json.dumps({k: sum(1 for x in seen.values() if x == k) for k in ("refused", "passed", "today", "unanswered")}))
