@@ -459,9 +459,6 @@ OS_STARTS = {"fork", "forkpty", "system", "popen"}
 # Each entry is (file, scope): scope is the function a finding is in, the name a module level line
 # assigns, or "*" for the whole file. Every entry must still match a finding, or it is stale.
 EXCEPTIONS = {
-    ("test_egress.py", "*"):
-        "its four Popen sites are held for the open change to egress.py and test_egress.py, and move onto"
-        " children.py in this same change once that one merges",
     ("test_run_session.py", "REAL_POPEN"):
         "a pass through for run_session's own Popen while a test patches it: what it starts is the code"
         " under test's child, never the test's",
