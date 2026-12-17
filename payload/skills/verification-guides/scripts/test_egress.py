@@ -2414,10 +2414,27 @@ class KernelTies(KernelFixture):
         self.assertEqual([self.tie(270, when=then), self.tie(270)], ["run", "other"])
 
     def test_a_line_by_a_process_alive_under_no_sandbox_is_never_kept(self):
-        # Everything the run starts is under its sandbox, which no process can leave.
-        self.spawn(260, 1, group=260, name="2.1.348", free=True)
+        # Everything the run starts itself is under its sandbox, which no process can leave. This
+        # one's parent was gone before it was ever seen, and it is some other program's all the same.
+        self.spawn(260, 259, group=260, name="2.1.348", free=True)
         out = self.judged(self.withheld() + [kernel_connect(260, 443, process="2.1.348", protocol="tcp", interface="en0")])
-        self.assertEqual((out["verdict"], out["kernel"]["untied"]), ("clean", []), out)
+        self.assertEqual((out["verdict"], out["kernel"]["untied"], out["kernel"]["others"]), ("clean", [], 1), out)
+
+    def test_a_line_by_a_program_launchd_started_during_the_run_is_kept_though_it_is_under_no_sandbox(self):
+        # launchd starts a program for whoever asks it to, serve included, and what it starts is
+        # under no sandbox of the run's. So being free of one rules such a program out of nothing.
+        self.spawn(260, 1, group=260, name="node", free=True)
+        out = self.judged(self.withheld() + [kernel_connect(260, 443, protocol="tcp", interface="en0")])
+        self.assertEqual(out["verdict"], "unmeasured", out)
+        self.assertEqual([(u["process"], u["pid"], u["port"]) for u in out["kernel"]["untied"]], [("node", 260, 443)])
+        self.assertIn("launchd", out["kernel"]["untied"][0]["why"])
+        self.assertEqual(out["kernel"]["others"], 0)
+        self.assertIn("node (pid 260) port 443", out["why"])
+
+    def test_a_program_launchd_started_before_the_run_is_ruled_out_as_before(self):
+        self.table.free.add(150)
+        out = self.judged(self.withheld() + [kernel_connect(150, 443, process="Finder", protocol="tcp", interface="en0")])
+        self.assertEqual((out["verdict"], out["kernel"]["untied"], out["kernel"]["others"]), ("clean", [], 1), out)
 
     def test_the_real_table_reads_this_process_and_says_it_is_under_no_sandbox(self):
         if sys.platform != "darwin":
@@ -2691,6 +2708,73 @@ class KernelRule(KernelFixture):
         self.read(self.withheld())
         self.k.close()
         self.assertIsNone(self.k.gap())
+
+    def drive_call_that_said_no_pid(self):
+        """A drive call whose test connection never said which process made it: the harness, the
+        test connection's program and the drive helper, which sh ran in its own place, so both are
+        children of the harness. Returns the two programs' lines to the test connection's port."""
+        self.spawn(700, 160, name="Python")  # the drive harness
+        egress.ledger_write(self.m.ledger, "drive-700-1-before", "fired", now=lambda: self.now[0])
+        self.spawn(701, 700, name="egress-beat")
+        self.spawn(702, 700, name="perl")
+        return [kernel_connect(701, 9, process="egress-beat", local=51001),
+                kernel_connect(702, 9, process="perl", local=51002)]
+
+    def test_a_drive_helpers_connect_to_the_test_port_on_another_host_is_a_finding_though_a_test_connection_said_no_pid(self):
+        # The test connection goes to one address. A line that was read going anywhere else is not it.
+        lines = self.drive_call_that_said_no_pid()
+        self.exact[(702, 51002)] = ["203.0.113.9"]
+        out = self.judged(self.withheld() + lines)
+        self.assertEqual(out["verdict"], "not-clean", out)
+        self.assertIn("203.0.113.9 port 9 (perl)", out["why"])
+        self.assertEqual([(k["pid"], k["outside"]) for k in out["kernel"]["unreported"]], [(702, ["203.0.113.9"])])
+
+    def test_the_same_is_a_finding_when_every_report_arrived(self):
+        lines = self.drive_call_that_said_no_pid()
+        self.exact[(702, 51002)] = ["203.0.113.9"]
+        out = self.judged(self.withheld(reported=range(1, 11)) + lines)
+        self.assertEqual(out["verdict"], "not-clean", out)
+        self.assertIn("203.0.113.9 port 9 (perl)", out["why"])
+
+    def test_a_connect_that_may_be_the_drive_helpers_or_the_unsaid_test_connection_is_unmeasured_though_every_report_arrived(self):
+        # Both closed before they were read: nothing tells the helper's from the test connection's,
+        # so neither is judged, and a run in which a connection went unjudged is never clean.
+        lines = self.drive_call_that_said_no_pid()
+        out = self.judged(self.withheld(reported=range(1, 11)) + lines)
+        self.assertEqual(out["verdict"], "unmeasured", out)
+        self.assertIn("cannot be told from", out["why"])
+        self.assertIn("perl (pid 702)", out["why"])
+        self.assertEqual([(u["pid"], u["addresses"]) for u in out["kernel"]["unjudged"]], [(701, []), (702, [])])
+        self.assertEqual(out["kernel"]["unreported"], [])
+        self.assertIsNone(out["measured_to"])
+
+    def test_a_connect_to_the_test_connections_own_address_is_unjudged_too(self):
+        lines = self.drive_call_that_said_no_pid()
+        self.exact[(702, 51002)] = [egress.ATTACH_ADDRESS]
+        out = self.judged(self.withheld(reported=range(1, 11)) + lines[1:])
+        self.assertEqual(out["verdict"], "unmeasured", out)
+        self.assertEqual([(u["pid"], u["addresses"]) for u in out["kernel"]["unjudged"]], [(702, ["198.51.100.1"])])
+
+    def test_a_test_connection_that_said_no_pid_and_left_no_line_changes_nothing_when_every_report_arrived(self):
+        self.drive_call_that_said_no_pid()
+        out = self.judged(self.withheld(reported=range(1, 11)))
+        self.assertEqual((out["verdict"], out["kernel"]["unjudged"]), ("clean", []), out)
+
+    def test_once_the_test_connection_said_its_pid_the_helpers_connect_to_its_port_is_judged_as_before(self):
+        lines = self.drive_call_that_said_no_pid()
+        egress.ledger_write(self.m.ledger, "drive-700-1-before-pid", "pid", pid=701, now=lambda: self.now[0])
+        out = self.judged(self.withheld(reported=range(1, 11)) + lines)
+        self.assertEqual(out["verdict"], "not-clean", out)
+        self.assertIn("perl port 9 (UDP): closed before it could be read", out["why"])
+        self.assertEqual(out["kernel"]["unjudged"], [])
+
+    def test_the_attach_canarys_command_is_made_from_the_port_and_the_address_the_reader_knows_it_by(self):
+        with open(egress.__file__, errors="replace") as f:
+            written = [line for line in f if line.startswith("ATTACH = ")]
+        self.assertEqual(len(written), 1, written)
+        self.assertIn("ATTACH_PORT", written[0], "the port is written twice, so one can change without the other")
+        self.assertIn("ATTACH_ADDRESS", written[0])
+        self.assertEqual(egress.ATTACH, "{ :; } 3<>/dev/udp/%s/%d" % (egress.ATTACH_ADDRESS, egress.ATTACH_PORT))
 
     def test_a_line_is_timed_by_the_kernels_own_stamp(self):
         # The process that held the pid when the kernel wrote the line, never when it was read.

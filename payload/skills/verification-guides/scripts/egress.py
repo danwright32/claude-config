@@ -212,7 +212,9 @@ BASH = "/bin/bash"  # signed by Apple: the attach canary runs it as it is, the b
 CODESIGN = "/usr/bin/codesign"
 CODESIGN_MAX_S = 30
 ATTACH_RETRY_S = 0.25  # how long one attach canary is waited for before another is fired
-ATTACH = "{ :; } 3<>/dev/udp/198.51.100.1/9"  # bash connects a UDP socket, which sends nothing, and closes it
+ATTACH_PORT = 9  # the port of a drive call's test connection, the attach canary's connect
+ATTACH_ADDRESS = "198.51.100.1"  # and where it goes: TEST-NET-2, reserved
+ATTACH = "{ :; } 3<>/dev/udp/%s/%d" % (ATTACH_ADDRESS, ATTACH_PORT)  # bash connects a UDP socket, which sends nothing, and closes it
 BEAT_EVERY_S = 1.0  # the heartbeat: one test connection about this often for the whole run
 BEAT_RUN_MAX_S = 10  # how long the beat program may take to answer for one test connection
 BEAT_STOP_S = 5  # how long the beat program may take to end once its input is closed
@@ -226,7 +228,6 @@ UNREPORTED_KEPT = 20  # how many unreported test connections a receipt lists; it
 # input closes, so a supervisor that is killed leaves no beat program behind.
 BEAT_LOOP = 'while read -r n; do { :; } 3<>"/dev/udp/198.51.100.1/$n"; echo "$n $?"; done'
 BEAT_FINISH_S = 2 * BEAT_RUN_MAX_S + 1 + 2 * SETTLE_S + BEAT_STOP_S  # SETTLE_S twice: its own reports, then the ledger's
-ATTACH_PORT = 9  # the port of a drive call's test connection, the attach canary's connect
 # The attach canary by a program that says its pid first. bash runs both words itself, so the pid is the
 # one that connects. The kernel's connection log knows a connection by its pid alone, and a
 # program this short has often ended before anything could look it up.
@@ -916,15 +917,18 @@ class Kernel:
     What it decides: which lines are connections by this run (serve's process group and its
     descendants, and whatever a drive call started), and whether the log was whole for the whole
     run. A line is tied to the run by its pid. The run's own processes are all under the
-    monitor's sandbox, so a line by a process that is alive under none is some other program's.
+    monitor's sandbox, so a line by a process that is alive under none is some other program's,
+    unless launchd started it during the run: launchd starts a program for whoever asks it to,
+    serve included, and what it starts is under no sandbox of the run's.
     Any other is tied by the process table: there before the run, a child of such a process, or
     anything started by a program that is still there under no sandbox (another run's supervisor
     is one) is another program's; serve, anything in its group and their descendants are the
     run's, and so is whatever a drive call's harness started. A monitor's own short programs (a
     canary, the test connection beside a drive call) say their pid, in the ledger for every run
     on the Mac to read, and are known by it. A line whose process was gone before it was ever
-    seen and that said no pid, or that started during the run with launchd as its parent, cannot
-    be tied to the run or ruled out: with one such line the log stands in for nothing.
+    seen and that said no pid, or that started during the run with launchd as its parent, under
+    a sandbox or under none, cannot be tied to the run or ruled out: with one such line the log
+    stands in for nothing.
 
     The log is shown to be read from first to last by the monitor's own test connections, about
     one a second: every one must be in it. That it loses no line between them is nothing a run
@@ -1146,7 +1150,7 @@ class Kernel:
         when = self._when(stamp)
         self.procs.look(pid)
         rec = self.procs.at(pid, when)
-        if rec is not None and rec["gone"] is None and self.table.unboxed(pid):
+        if rec is not None and rec["gone"] is None and self.table.unboxed(pid) and not self._by_launchd(rec):
             self.others += 1
             return
         self._roots()
@@ -1233,9 +1237,9 @@ class Kernel:
             return "other", None
         if self.serve_pid is not None and rec["group"] == self.serve_pid:
             return "run", None
-        if rec["parent"] == LAUNCHD:
-            return None, ("it started during the run with launchd as its parent, as a process serve left behind"
-                          " would have")
+        if self._by_launchd(rec):
+            return None, ("it started during the run with launchd as its parent, as a process serve left behind or"
+                          " had launchd start would have")
         if hops > 64:
             return None, "its line of parents could not be followed"
         self.procs.look(rec["parent"])
@@ -1253,6 +1257,13 @@ class Kernel:
             return "other", None
         return self._kind(parent, hops + 1)
 
+    @staticmethod
+    def _by_launchd(rec):
+        """Whether a process started during the run with launchd as its parent. launchd starts a
+        program for whoever asks it to, serve included, and what it starts is under no sandbox of
+        the run's, so being alive under none rules such a process out of nothing."""
+        return not rec["pre"] and rec["parent"] == LAUNCHD
+
     def _like_a_drive_beat(self, e):
         """Whether a kept line reads like the test connection beside a drive call: a UDP connect to
         its port by a child of a drive harness. The drive helper is a child of that harness too,
@@ -1262,11 +1273,14 @@ class Kernel:
                 and rec["parent"] in self.harness)
 
     def _sorted(self):
-        """The kept lines sorted: the run's connections off this machine by (pid, port), and those
-        that could not be tied to the run or ruled out."""
+        """The kept lines sorted: the run's connections off this machine by (pid, port), those that
+        could not be tied to the run or ruled out, and those nobody can judge. The last are lines
+        that read like a drive call's test connection while one of those never said its pid: such
+        a line may be that test connection or the drive helper's own connect to the same port. One
+        read going to any address but the test connection's is the helper's and is judged."""
         self._roots()
         self._others_said()
-        runs, untied, here = {}, [], 0
+        runs, untied, unjudged, here = {}, [], [], 0
         unsaid = self.drive_fired - self.drive_said
         for e in self.kept:
             kind, why = self._whose(e["pid"], e["rec"], e["when"])
@@ -1276,12 +1290,38 @@ class Kernel:
             elif kind == "run":
                 if e["here"] and not e["addresses"] and not e["name_error"]:
                     here += 1  # the one socket with its local port went to this Mac's own address
-                elif unsaid and self._like_a_drive_beat(e):
-                    pass  # it may be the test connection that never said its pid: gap() says so
+                elif (unsaid and self._like_a_drive_beat(e)
+                      and (not e["addresses"] or ATTACH_ADDRESS in e["addresses"])):
+                    unjudged.append({"process": e["process"], "pid": e["pid"], "port": e["port"],
+                                     "protocol": e["protocol"], "addresses": list(e["addresses"]),
+                                     "name_error": e["name_error"]})
                 else:
                     runs.setdefault((e["pid"], e["port"]), []).append(e)
         self.here_named = here
-        return runs, untied
+        return runs, untied, unjudged
+
+    def unjudged(self):
+        """Why a connection in the log that may be the drive helper's was judged by nobody, or None.
+        Unlike gap(), this holds whatever the sandbox reported: the line is there and was left out
+        of the verdict, so the run is never clean beside it. Never raises."""
+        try:
+            left = self._sorted()[2] if self.procs is not None else []
+            if not left:
+                return None
+            one, unsaid = len(left) == 1, len(self.drive_fired - self.drive_said)
+            return ("%d connection%s in the kernel's connection log to the port of a drive call's test connection (UDP"
+                    " port %d), by a process a drive call started, cannot be told from the %d test connection%s that"
+                    " never said which process made %s, so %s may be the drive helper's own and nothing judged %s: %s"
+                    % (len(left), "" if one else "s", ATTACH_PORT, unsaid, "" if unsaid == 1 else "s",
+                       "it" if unsaid == 1 else "them", "it" if one else "they", "it" if one else "them",
+                       "; ".join("%s (pid %d): %s" % (
+                           u["process"], u["pid"],
+                           "to " + ", ".join(u["addresses"]) if u["addresses"]
+                           else "lsof could not read it: " + u["name_error"] if u["name_error"]
+                           else "closed before it could be read") for u in left[:UNREPORTED_KEPT])))
+        except Exception as e:
+            return ("whether a connection in the kernel's connection log went unjudged could not be worked out: %s: %s"
+                    % (type(e).__name__, e))
 
     # -- ending ----------------------------------------------------------------------------------
 
@@ -1432,12 +1472,13 @@ class Kernel:
         try:
             gap = self.gap()
             made = len(self.monitor.beats)
+            _, untied, unjudged = self._sorted() if self.procs is not None else ({}, [], [])
             return {"state": "unmeasured" if gap else "measured", "why": gap, "stood_in": self.stood_in,
                     "reading": self.measured, "lines": self.lines, "others": self.others, "this_machine": self.here + self.here_named,
                     "failed": self.failed, "unparsed": self.unparsed, "skipped": self.skipped(),
                     "test_connections": {"made": made, "logged": made - len(self._unlogged())},
                     "unreported": self.found[:UNREPORTED_KEPT],
-                    "untied": self._sorted()[1][:UNREPORTED_KEPT] if self.procs is not None else []}
+                    "untied": untied[:UNREPORTED_KEPT], "unjudged": unjudged[:UNREPORTED_KEPT]}
         except Exception as e:
             return {"state": "unmeasured", "stood_in": False, "reading": self.measured,
                     "why": "what the kernel's connection log showed could not be put together: %s: %s"
@@ -2500,7 +2541,8 @@ class Monitor:
     def judge(self):
         """The verdict over the reports that arrived, and never clean when one the monitor asked for
         did not, unless the kernel's connection log was read whole for the run and stands in for
-        it, or when the reader stopped on an error. The end round being
+        it, or when the reader stopped on an error, or when a line of the kernel's log that may be
+        the drive helper's was judged by nobody (Kernel.unjudged). The end round being
         whole does not excuse a reader that stopped after it: the lines it never read are missing
         all the same. A connection that was seen outside the allowed hosts is still not-clean: what
         was seen is never downgraded by what was not."""
@@ -2511,9 +2553,12 @@ class Monitor:
         out = self._judge_reports()
         reports, rest = self._gaps()
         gap = "; and ".join(reports + rest) or None
-        if lost is None and gap is None:
+        # A line of the kernel's log that may be the drive helper's and that nothing judged, which
+        # holds whatever was reported: the run is never clean beside it.
+        unjudged = self.kernel.unjudged()
+        if lost is None and gap is None and unjudged is None:
             return out
-        said = "; and ".join(why for why in (lost, gap) if why)
+        said = "; and ".join(why for why in (lost, gap, unjudged) if why)
         if out["verdict"] == "not-clean":
             out["why"] += ". And there may have been more: " + said
             return out
@@ -2524,7 +2569,7 @@ class Monitor:
         # it shows of the run is already judged above, so a connection in it that no report covers
         # has made the run not-clean before this line.
         stand_in = self.kernel.gap() if reports else None
-        if reports and not rest and lost is None and stand_in is None:
+        if reports and not rest and lost is None and unjudged is None and stand_in is None:
             self.kernel.stood_in = True
             clean = self.field("clean", out["why"] + KERNEL_STOOD_IN % "; and ".join(reports) + self.kernel.left_out(),
                                out["destinations"], out["unnamed"], out["refused"])
@@ -2536,6 +2581,8 @@ class Monitor:
             could.append("could be among the lines the reader never read")
         if gap:
             could.append("could have gone unreported the same way")
+        if unjudged:
+            could.append("may be one of the connections nothing judged")
         said += (". So a reading that found nothing outside the allowed hosts cannot be trusted: a connection by serve"
                  " or the drive helper " + ", or ".join(could))
         if stand_in:
