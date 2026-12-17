@@ -22,7 +22,8 @@
 # A call this cannot read (no python3, a library missing, a payload that is not a call, a path held
 # in a variable, the reader crashing) is refused when it names a worktree add or move, or holds a
 # word cut by quoting or made by braces, which can spell either, and passes otherwise (L42, L490):
-# a path nobody can know may be a temp one, and writing it literally costs one retry.
+# a path nobody can know may be a temp one, and writing it literally costs one retry. The cut word
+# is asked of lib/brace-pair.sh alone, so with that library missing as well such a call passes.
 #
 # Override, for one command and visible in it: ALLOW_TEMP_WORKTREE=1 <the same command>.
 

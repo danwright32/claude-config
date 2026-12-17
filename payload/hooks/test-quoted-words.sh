@@ -63,7 +63,7 @@ rtk-rewrite.sh|it refuses nothing: it hands the command to rtk's own binary, whi
 scratchpad-subagent-gate.sh|its text test is for a folder's path and the agent's id, and it reads every command naming the folder
 read-only-query-allow.sh|it allows, never refuses, and only for a tool call that is no Bash command
 slack-drafts-only-gate.sh|it reads every Bash command with no word tested first
-announce-label-ask.sh|its first test is for a label's name inside a quoted argument, which no spelling of the program hides
+announce-label-ask.sh|its first test is for a label's name, not a program's, so it is asked rows of its own in place of the table's: the lines it cannot read, further down
 "
 
 # hook|who|what stands in front|program|subcommand|the rest
@@ -486,8 +486,8 @@ check_eq "control: check-work-names-publish.sh passes [gh pr createx --title t -
   "$(answer check-work-names-publish.sh main "gh pr view 7 'unclosed")" "$(answer check-work-names-publish.sh main "gh pr createx --title t --body b 'unclosed")"
 check_eq "control: check-work-names-publish.sh passes [gh pr create\"x\" --title t --body b], which it can read" \
   "$(answer check-work-names-publish.sh main 'gh pr createx --title t --body b')" "$(answer check-work-names-publish.sh main 'gh pr create"x" --title t --body b')"
-# Two more gh gates refuse a line they cannot read for what its text names as typed: a comment
-# that carries the session link, and a command that may put the announce label on a pull request.
+# A gh gate refuses a line it cannot read for what its text names as typed: a comment that
+# carries the session link, and a command that may put the announce label on a pull request.
 while IFS= read -r unread; do
   [ -n "$unread" ] || continue
   check_eq "no-session-link-in-comments.sh refuses [$unread], which it cannot read and which posts a comment as typed" "0 py said" "$(answer no-session-link-in-comments.sh main "$unread")"

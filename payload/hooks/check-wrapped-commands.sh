@@ -428,7 +428,7 @@ cmd="${parsed%%$'\x1f'*}"
 # A command holding a word cut by quoting is judged twice, since the tests below ask the
 # command's text for a name: as the reader writes it, each such word plain (`"g"it` is git), and
 # then as typed (`git"x"` is the word gitx written plain, and holds the name as typed). What
-# either judgement refuses is refused.
+# either judgment refuses is refused.
 typed_cmd=""
 if [ "$SPLIT" = 1 ] && bp_holds_split "$cmd" command; then
   plain="$(printf '%s' "$cmd" | python3 "$PS_SHELL_WORDS" plain 2>/dev/null)" && [ -n "$plain" ] \
