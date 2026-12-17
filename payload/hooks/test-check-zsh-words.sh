@@ -1,0 +1,300 @@
+#!/usr/bin/env bash
+# Tests for check-zsh-words.sh and its judge zsh_words_gate.py (claude-config#5334): a Bash command
+# that keeps several words in one variable and uses it unquoted, which zsh does not split, is
+# refused before it runs, naming the form to write, and a command that is right as written passes.
+#
+# The forms, each measured with zsh 5.9 (the readings are in the judge's header):
+#   G="git -C dir"; $G show            one word, so "command not found: git -C dir"
+#   R="--repo a --reason b"; gh x $R   one argument, so "unknown flag"
+#   F="a.ts b.ts"; wc -l $F            one argument, so "a.ts b.ts: No such file"
+#   A=$(find ...); for d in $A         one pass through the loop, with every line as its one item
+#
+# The hook never runs the command, so nothing here does either: each case hands the hook a
+# PreToolUse payload and reads its exit code and what it said. Every refused case is also run
+# against a LOOSER copy of the judge whose table of rules is empty, and must pass there (L1): that
+# proves the refusal comes from a rule, not from a reader that failed and refused everything.
+#
+# check-zsh-words-fixtures/ holds commands sessions really ran, with their names and paths made
+# neutral: refused.jsonl, each with the rule that refuses it and the fix its refusal must name, and
+# passed.jsonl, commands that ran right and must never be refused.
+set -uo pipefail
+
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/suite-deadline.sh" || {
+  echo "FAIL: $(basename "$0"): lib/suite-deadline.sh is missing, so this suite cannot bound its own wall clock. Refusing to run unbounded."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
+suite_deadline_arm || exit $?
+
+DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+HOOK="$DIR/check-zsh-words.sh"
+JUDGE="$DIR/zsh_words_gate.py"
+FIXTURES="$DIR/check-zsh-words-fixtures"
+WORKDIR="$(mktemp -d)"
+trap 'rm -rf "$WORKDIR"' EXIT
+
+pass=0; fail=0
+ok(){ pass=$((pass + 1)); }
+bad(){ fail=$((fail + 1)); echo "FAIL: $1"; }
+check_eq(){ if [[ "$3" == "$2" ]]; then ok; else bad "$1 (expected '$2', got '${3:0:400}')"; fi; }
+check(){ if [[ "$3" == *"$2"* ]]; then ok; else bad "$1"; echo "  expected to contain: $2"; echo "  actual: ${3:0:1500}"; fi; }
+
+command -v python3 >/dev/null 2>&1 || { echo "test-check-zsh-words: python3 is not on PATH, so nothing was verified." >&2; exit 2; }
+
+# The looser copy: the hook, its judge and its libraries, with the judge's table of rules emptied.
+LOOSE="$WORKDIR/loose"; mkdir -p "$LOOSE/lib"
+cp "$HOOK" "$JUDGE" "$LOOSE/" 2>/dev/null || bad "#5334 $HOOK or $JUDGE does not exist, so there is no hook to copy"
+python3 "$DIR/lib/install-hook-libs.py" "$DIR/lib" "$LOOSE/lib" push-scope.sh shell-words.py || bad "#5334 the hook helpers could not be installed into $LOOSE/lib"
+# The table is emptied where it is written, and found to have been, since an edit that matched
+# nothing would leave every looser run proving nothing (L100).
+loosened="$(python3 - "$LOOSE/zsh_words_gate.py" <<'PY'
+import sys
+p = sys.argv[1]
+try:
+    s = open(p).read()
+except OSError:
+    s = ""
+if s.count("\nRULES = (\n") != 1:
+    print("missing")
+else:
+    open(p, "w").write(s.replace("\nRULES = (\n", "\nRULES = () and (\n", 1))
+PY
+)"
+[ -z "$loosened" ] || bad "#5334 the line RULES = ( was not found once in the judge to empty, so the looser runs prove nothing"
+
+payload(){ # payload <command>
+  python3 -c 'import json, sys; print(json.dumps({"tool_name": "Bash", "tool_input": {"command": sys.argv[1]}, "cwd": sys.argv[2]}))' "$1" "$WORKDIR"
+}
+judge(){ # judge <command> [hook]: sets out and rc, as zsh runs the Bash tool on both Macs
+  out="$(payload "$1" | SHELL=/bin/zsh bash "${2:-$HOOK}" 2>&1)"; rc=$?
+}
+refused(){ # refused <name> <command> <the fix the refusal must name>
+  judge "$2"
+  check_eq "#5334 refused: $1" "2" "$rc"
+  check "#5334 and the refusal names the fix: $1" "$3" "$out"
+  judge "$2" "$LOOSE/check-zsh-words.sh"
+  check_eq "#5334 the looser copy, whose table of rules is empty, lets it through: $1" "0|" "$rc|$out"
+}
+allowed(){ # allowed <name> <command>
+  judge "$2"
+  check_eq "#5334 allowed: $1" "0|" "$rc|$out"
+}
+rule_of(){ # rule_of <command>: the name of the rule that refuses it, as the judge's --name mode says it
+  payload "$1" | SHELL=/bin/zsh python3 "$JUDGE" --name 2>/dev/null
+}
+
+# 1. The fixture of commands sessions really ran and that failed: each is refused, by the rule its
+# row names, and the refusal names the fix. A fixture that could not be read fails here rather than
+# running no case (L98).
+python3 - "$FIXTURES" "$WORKDIR/rows" <<'PY' || bad "#5334 the fixtures in $FIXTURES could not be read"
+import json, os, sys
+src, out = sys.argv[1:3]
+for kind, keys in (("refused", ("rule", "name", "fix", "command")), ("passed", ("name", "command"))):
+    os.makedirs(os.path.join(out, kind))
+    rows = [json.loads(line) for line in open(os.path.join(src, kind + ".jsonl")) if line.strip()]
+    for n, row in enumerate(rows):
+        for key in keys:
+            with open(os.path.join(out, kind, "%03d.%s" % (n, key)), "w") as f:
+                f.write(row[key])
+    with open(os.path.join(out, kind + ".count"), "w") as f:
+        f.write(str(len(rows)))
+PY
+n_refused="$(cat "$WORKDIR/rows/refused.count" 2>/dev/null || echo 0)"
+n_passed="$(cat "$WORKDIR/rows/passed.count" 2>/dev/null || echo 0)"
+[ "$n_refused" -ge 16 ] && ok || bad "#5334 the fixture of real failing commands holds $n_refused rows, fewer than the 16 it was written with"
+[ "$n_passed" -ge 29 ] && ok || bad "#5334 the fixture of real passing commands holds $n_passed rows, fewer than the 29 it was written with"
+for f in "$WORKDIR"/rows/refused/*.command; do
+  [ -e "$f" ] || continue
+  b="${f%.command}"
+  name="$(cat "$b.name")"; command="$(cat "$f")"
+  refused "a real failing command, $name" "$command" "$(cat "$b.fix")"
+  check_eq "#5334 and it is refused by the rule its row names: $name" "$(cat "$b.rule")" "$(rule_of "$command")"
+done
+
+# 2. The fixture of commands that ran right: none is refused.
+for f in "$WORKDIR"/rows/passed/*.command; do
+  [ -e "$f" ] || continue
+  allowed "a real passing command, $(cat "${f%.command}.name")" "$(cat "$f")"
+done
+
+# 3. Every rule in the judge's table has a real failing command in the fixture, so a rule added to
+# the table without one fails here.
+rules="$(python3 "$JUDGE" --rules 2>/dev/null)"
+[ -n "$rules" ] && ok || bad "#5334 the judge's --rules mode printed no rule"
+while IFS= read -r rule; do
+  [ -n "$rule" ] || continue
+  if grep -q -x -F "$rule" "$WORKDIR"/rows/refused/*.rule 2>/dev/null; then ok; else bad "#5334 the rule \"$rule\" has no real failing command in $FIXTURES/refused.jsonl"; fi
+done <<EOF
+$rules
+EOF
+
+# 4. A command run from a variable holding several words.
+refused "the name in braces" 'G="git -C /x/y"; ${G} status' '"${G[@]}"'
+refused "a single quoted value" "G='git -C /x/y'; \$G status" '"${G[@]}"'
+refused "behind command" 'G="git -C /x/y"; command $G status' '"${G[@]}"'
+refused "behind noglob" 'G="git -C /x/y"; noglob $G status' '"${G[@]}"'
+refused "behind time" 'G="git -C /x/y"; time $G status' '"${G[@]}"'
+refused "inside if" 'G="git -C /x/y"; if $G diff --quiet; then echo same; fi' '"${G[@]}"'
+refused "in a subshell" 'G="git -C /x/y"; ( $G status )' '"${G[@]}"'
+refused "set with export" 'export G="git -C /x/y"; $G status' '"${G[@]}"'
+refused "set with local in a function" 'f() { local G="git -C /x/y"; $G status; }; f' '"${G[@]}"'
+refused "in zsh -c" "zsh -c 'G=\"git -C /x/y\"; \$G status'" '"${G[@]}"'
+refused "the refusal writes the array out" 'G="git -C /x/y"; $G status' 'G=(git -C /x/y)'
+judge 'G="git -C /x/y"; $G status | wc -l'
+check "#5334 the refusal says what zsh does" "does not split" "$out"
+check "#5334 and what the failure looks like" "command not found" "$out"
+check "#5334 and names the variable" '$G' "$out"
+allowed "one word in the variable" 'G=git; $G status'
+allowed "one word in quotes" 'G="git"; $G status'
+allowed "an array, run quoted" 'G=(git -C /x/y); "${G[@]}" status'
+allowed "split on purpose with =" 'G="git -C /x/y"; ${=G} status'
+allowed "split on purpose with the short form" 'G="git -C /x/y"; $=G status'
+allowed "handed to eval, which reads the words again" 'G="git -C /x/y"; eval $G status'
+allowed "shwordsplit turned on" 'setopt shwordsplit; G="git -C /x/y"; $G status'
+allowed "SH_WORD_SPLIT turned on" 'setopt SH_WORD_SPLIT; G="git -C /x/y"; $G status'
+allowed "emulate sh" 'emulate sh; G="git -C /x/y"; $G status'
+allowed "set again to one word before it is run" 'G="git -C /x/y"; G=git; $G status'
+allowed "read into before it is run" 'G="git -C /x/y"; read -r G < f.txt; $G status'
+allowed "a loop's own name" 'G="git -C /x/y"; for G in ls pwd; do $G; done'
+# A path with a space in it is one word to zsh, and zsh runs it (measured): refusing it would
+# refuse a command that works.
+allowed "a program whose path holds a space" 'APP="/Applications/Some App.app/Contents/MacOS/Some App"; $APP --version'
+allowed "a relative program path that starts with a spaced folder" 'T="My Tools/run.sh"; $T'
+allowed "quoted where it is run, which fails the same way in every shell" 'G="git -C /x/y"; "$G" status'
+allowed "bash -c, where the variable is split" "bash -c 'G=\"git -C /x/y\"; \$G status'"
+allowed "sh -c" "sh -c 'G=\"git -C /x/y\"; \$G status'"
+allowed "the variable is never run" 'G="git -C /x/y"; echo "$G status"'
+
+# 5. Flags, or file names, kept in one string and handed over as one argument.
+refused "two short flags" 'O="-n -e"; grep $O pattern file.txt' '"${O[@]}"'
+refused "a long flag and its value" 'R="--repo acme/shop"; gh issue list $R' '"${R[@]}"'
+refused "a short flag with a value, then another flag" 'P="-U postgres -h localhost"; psql $P -c "select 1"' '"${P[@]}"'
+refused "the flags in braces" 'R="--repo acme/shop --state open"; gh issue list ${R}' '"${R[@]}"'
+refused "two files for wc" 'F="src/a.ts src/b.ts"; wc -l $F' '"${F[@]}"'
+judge 'R="--repo acme/shop --state open"; gh issue list $R'
+check "#5334 the flags refusal says what the command is given" "one argument" "$out"
+check "#5334 and writes the array out" "R=(--repo acme/shop --state open)" "$out"
+# One short flag and its value in one word is read by getopt as the flag and its value (measured:
+# N="-n 2"; head $N prints two lines), so it works and passes.
+allowed "one short flag and its value" 'N="-n 5"; head $N file.txt'
+allowed "one short flag and a sentence" 'M="-m two words"; git commit $M'
+allowed "flags printed" 'R="--repo acme/shop --state open"; echo $R'
+allowed "flags tested" 'R="--repo acme/shop --state open"; [ -n $R ] && echo set'
+allowed "flags copied to another variable" 'R="--repo acme/shop --state open"; X=$R'
+allowed "flags handed to eval" 'R="--repo acme/shop --state open"; eval gh issue list $R'
+allowed "flags quoted, which every shell hands over as one argument" 'R="--repo acme/shop --state open"; gh issue list "$R"'
+allowed "a sentence as one argument, which is what is meant" 'MSG="fix the bug"; git commit -m $MSG'
+allowed "a query as one argument" 'Q="select 1"; psql -c $Q'
+allowed "a folder with a space in its name" 'D="/Users/dev/My Docs"; ls $D'
+allowed "a folder with a space, every part like a file" 'D="/Users/dev/My.app Support/x.txt"; ls $D'
+allowed "file names as an option's value" 'T="index.ts utils.ts"; gh pr create --title $T'
+allowed "one file" 'F="src/a.ts"; wc -l $F'
+allowed "a sentence that names files" 'F="notes on a.ts b.ts"; wc -c $F'
+allowed "versions, not files" 'V="1.2 1.3"; tool check $V'
+
+# 6. A loop over a list kept in one string, or over the lines a substitution printed.
+refused "words written out in a string" 'L="a b c"; for x in $L; do echo "$x"; done' '${=L}'
+refused "a substitution in quotes" 'A="$(git ls-files)"; for f in $A; do wc -l "$f"; done' '${(f)A}'
+refused "backquotes" 'A=`ls`; for f in $A; do echo "$f"; done' '${(f)A}'
+refused "among other words" 'A=$(ls src); for f in README.md $A; do echo "$f"; done' '${(f)A}'
+refused "select" 'A=$(ls src); select f in $A; do echo "$f"; break; done' '${(f)A}'
+judge 'A=$(ls src); for f in $A; do echo "$f"; done'
+check "#5334 the loop refusal says the loop runs once" "runs once" "$out"
+allowed "a substitution written in the loop, which zsh splits" 'for f in $(ls src); do echo "$f"; done'
+allowed "one value by construction, head -1" 'A=$(ls -t | head -1); for f in $A; do echo "$f"; done'
+allowed "one value by construction, rev-parse" 'A=$(git rev-parse HEAD); for c in $A HEAD~1; do git show -s $c; done'
+allowed "an array" 'A=($(ls src)); for f in $A; do echo "$f"; done'
+allowed "split by line where it is read" 'A=$(ls src); for f in ${(f)A}; do echo "$f"; done'
+allowed "split by word where it is read" 'L="a b c"; for x in ${=L}; do echo "$x"; done'
+allowed "quoted, one pass in every shell" 'A=$(ls src); for f in "$A"; do echo "$f"; done'
+allowed "words written in the loop" 'for x in a b c; do echo "$x"; done'
+allowed "a loop in bash -c" "bash -c 'A=\$(ls src); for f in \$A; do echo \$f; done'"
+
+# 7. Another shell, another tool.
+out="$(payload 'G="git -C /x/y"; $G status' | SHELL=/bin/bash bash "$HOOK" 2>&1)"; rc=$?
+check_eq "#5334 under bash, where a variable is split into words, it passes" "0|" "$rc|$out"
+out="$(payload "zsh -c 'G=\"git -C /x/y\"; \$G status'" | SHELL=/bin/bash bash "$HOOK" 2>&1)"; rc=$?
+check_eq "#5334 under bash, a command that starts zsh itself is still refused" "2" "$rc"
+out="$(python3 -c 'import json; print(json.dumps({"tool_name": "Write", "tool_input": {"file_path": "/tmp/x", "content": "G=\"git -C /x/y\"; $G status"}}))' | SHELL=/bin/zsh bash "$HOOK" 2>&1)"; rc=$?
+check_eq "#5334 a Write holding the same text is not judged" "0|" "$rc|$out"
+
+# Built is not wired (L3): registered to see every Bash call before it runs, blocking on failure.
+. "$DIR/lib/settings-file.sh"
+SETTINGS="$(hook_settings_file "$DIR/..")"
+wired="$(python3 -c '
+import json, sys
+d = json.load(open(sys.argv[1]))
+print(sum(1 for m in d["hooks"].get("PreToolUse", []) if m.get("matcher") == "Bash"
+          for h in m["hooks"] if h.get("command", "").endswith("/hooks/check-zsh-words.sh")
+          and h.get("onFailure") == "block"))' "${SETTINGS:-/dev/null}")"
+check_eq "#5334 registered once as a PreToolUse hook on Bash, blocking on failure" "1" "$wired"
+
+# 8. With the reader missing the command cannot be read word by word. A command whose text runs a
+# variable beside a quoted string of several words is refused as not judged; a command without that
+# shape still passes.
+LONE="$WORKDIR/lone"; mkdir -p "$LONE"
+cp "$HOOK" "$JUDGE" "$LONE/" 2>/dev/null
+judge 'G="git -C /x/y"; $G status' "$LONE/check-zsh-words.sh"
+check_eq "#5334 with lib/shell-words.py missing, a variable run beside a string of several words is refused" "2" "$rc"
+check "#5334 and says it could not be read word by word" "could not be read" "$out"
+check "#5334 and names the missing file" "shell-words.py" "$out"
+check "#5334 and still names the fix" '"${name[@]}"' "$out"
+judge 'M="two words"; echo "$M"' "$LONE/check-zsh-words.sh"
+check_eq "#5334 control: with the reader missing, a string of several words that is only printed passes in silence" "0|" "$rc|$out"
+judge 'git status' "$LONE/check-zsh-words.sh"
+check_eq "#5334 control: with the reader missing, a command reading no variable passes in silence" "0|" "$rc|$out"
+
+# With no python3 at all the wrapper reads the text the same crude way.
+NOPY="$WORKDIR/nopy"; mkdir -p "$NOPY"
+for t in bash; do
+  p="$(command -v "$t" 2>/dev/null)" && [ -x "$p" ] && ln -sf "$p" "$NOPY/$t"
+done
+nopy(){ out="$(payload "$1" | SHELL=/bin/zsh PATH="$NOPY" "$NOPY/bash" "$HOOK" 2>&1)"; rc=$?; }
+nopy 'G="git -C /x/y"; $G status'
+check_eq "#5334 with no python3, a variable run beside a string of several words is refused" "2" "$rc"
+check "#5334 and says why it could not be read" "python3" "$out"
+check "#5334 and still names the fix" '"${name[@]}"' "$out"
+nopy 'M="two words"; echo "$M"'
+check_eq "#5334 control: with no python3, a string of several words that is only printed passes in silence" "0|" "$rc|$out"
+nopy 'ls -la'
+check_eq "#5334 control: with no python3, a command reading no variable passes in silence" "0|" "$rc|$out"
+
+# A payload nothing can parse, running a variable beside a string of several words, is refused.
+out="$(printf '{"tool_name": "Bash", "tool_input": {"command": "G=\\"git -C /x/y\\"; $G status"' | SHELL=/bin/zsh bash "$HOOK" 2>&1)"; rc=$?
+check_eq "#5334 an unparseable payload running a variable beside a string of several words is refused" "2" "$rc"
+check "#5334 and says the payload could not be read" "could not read the hook payload" "$out"
+out="$(printf '{"tool_name": "Bash", "tool_input": {"command": "M=\\"two words\\"; echo $M"' | SHELL=/bin/zsh bash "$HOOK" 2>&1)"; rc=$?
+check_eq "#5334 control: an unparseable payload that only prints its string passes in silence" "0|" "$rc|$out"
+
+# A payload that parses, with the tool's input as one JSON string: each quote of the command then
+# has three backslashes in front, and the command is still refused.
+as_string(){ # as_string <command>: sets out and rc
+  out="$(python3 -c 'import json, sys; print(json.dumps({"tool_name": "Bash", "tool_input": json.dumps({"command": sys.argv[1]})}))' "$1" | SHELL=/bin/zsh bash "$HOOK" 2>&1)"; rc=$?
+}
+as_string 'G="git -C /x/y"; $G status'
+check_eq "#5334 a payload whose input is one JSON string, running a variable beside a string of several words, is refused" "2" "$rc"
+as_string 'M="two words"; echo "$M"'
+check_eq "#5334 control: a payload whose input is one JSON string that only prints its string passes in silence" "0|" "$rc|$out"
+
+# 9. A byte that is not UTF-8 stops bash's =~ matching under a UTF-8 locale (claude-config#1885),
+# so matched in the session locale alone, the quick exit would read what follows one as absent.
+. "$DIR/lib/test_bad_byte_locale.sh" || bad "#1885 lib/test_bad_byte_locale.sh is missing, so the cases with a byte that is not UTF-8 have no locale to run under"
+BAD_BYTE_LOCALE="$(bad_byte_locale)"
+bad_byte_measured regex "#1885 the quick exit past a byte that is not UTF-8" || true
+BAD=$'\xff'
+raw_payload(){ printf '{"tool_name":"Bash","tool_input":{"command":"%s"},"cwd":"%s"}' "$1" "$WORKDIR"; }
+utf8_run(){ # utf8_run <command> [PATH]: sets out and rc
+  out="$(raw_payload "$1" | SHELL=/bin/zsh LC_ALL="$BAD_BYTE_LOCALE" PATH="${2:-$PATH}" bash "$HOOK" 2>&1)"; rc=$?
+}
+utf8_run "echo $BAD; G='git -C /x/y'; \$G status"
+check_eq "#1885 a byte that is not UTF-8 in front does not hide the command from the gate" "2" "$rc"
+check "#1885 and the refusal names the fix" '"${G[@]}"' "$out"
+utf8_run "echo $BAD; git status"
+check_eq "#1885 control: a byte in front of a command reading no variable still passes in silence" "0|" "$rc|$out"
+utf8_run "echo $BAD; G='git -C /x/y'; \$G status" "$NOPY"
+check_eq "#1885 with no python3, the crude reading past the byte still refuses it" "2" "$rc"
+
+echo
+echo "passed: $pass, failed: $fail"
+printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
+[[ "$fail" -eq 0 ]]

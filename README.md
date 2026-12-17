@@ -8486,6 +8486,20 @@ after, least 53.2 and 65.6. A command that leaves before python starts costs wha
 </td></tr>
 <tr><td>
 
+`check-zsh-words.sh` (#5334)
+
+</td><td>
+
+2026-12-17: 0.022 seconds a call on `ls -la`, 20 runs one after another at a load average of about
+132, timed from outside, since a command that sets no variable from a string or a substitution, or
+reads none, leaves before python starts; 0.155 seconds on a command the judge reads and passes, and
+0.200 on one it refuses, at the same load. Over 61,050 past Bash commands of the work MacBook that
+read a variable, 17,089 reach the judge and 37 are refused; over all 444,187 Bash calls of the same
+30 days about 3.8% reach the judge
+
+</td></tr>
+<tr><td>
+
 `check-screenshot-window.sh` (#2908)
 
 </td><td>
@@ -11764,6 +11778,65 @@ equally, and far fewer would make it less likely without ruling it out. Neither 
 run on the work MacBook when this was written on 2026-11-27. For as long as the reader's own
 account lists that share as not explained, the skill tells Dan the doubt at every review, with the
 run's own numbers, before it puts any rule to him.
+
+## A variable holding several words is refused before zsh runs it
+
+zsh, which runs the Bash tool on both Macs, does not split an unquoted variable into words, so a
+command, its flags or a list kept in one string reaches zsh as one word. A rule line said so in
+every session, and the mistake went on being made with the line loaded: 38 times in 444,187 Bash
+calls of 30 days on the work MacBook, on three models (claude-config#5334). So a gate refuses it
+before it runs.
+
+- **The gate**, `hooks/check-zsh-words.sh`, on every Bash call, with its judge
+  `hooks/zsh_words_gate.py` on the shared reader `hooks/lib/shell-words.py`. It refuses four
+  readings, each a row of the judge's `RULES` table, and each refusal says what zsh does and the
+  form to write:
+  - a command kept in one string (`G="git -C dir"; $G show`), which zsh reports as a command not
+    found;
+  - flags kept in one string (`R="--repo a/b --reason x"; gh issue close 5 $R`), which reach the
+    program as one flag;
+  - file names kept in one string (`F="a.ts b.ts"; wc -l $F`), which reach it as one file;
+  - a loop over a list kept in one string or taken from a substitution (`for d in $A`), which runs
+    once with the whole value.
+
+  The form it names is an array, `G=(git -C dir); "${G[@]}" show`. It reads only the text of the
+  call, and beyond that asks only whether a word names a program on PATH. A command in bash, sh or
+  another shell passes, and so does one that turns splitting on (`setopt shwordsplit`, `emulate sh`,
+  `${=G}`) and anything handed to `eval`. A command its judge cannot read word by word is refused
+  only when a crude reading of the text finds both halves, a variable first in a command and a
+  string of several words set to a name. A new reading is a new function and a new row, with a
+  command a session really ran in `hooks/check-zsh-words-fixtures/refused.jsonl` under the row's
+  name; `passed.jsonl` beside it holds real commands that must never be refused.
+- **What it does not refuse.** A list from a substitution passed as an argument
+  (`F=$(git ls-files | grep x); grep -n word $F`): of 100 such calls in the month measured, most
+  were the correct form for finding one file, and the text cannot tell the two apart. And a zsh
+  modifier after a variable (`$B:path`, where zsh reads `:p` as a modifier), which is a separate
+  item.
+- **The re-test**, `hooks/dated-corrections-retest.py`, run by hand. It counts, by model, the
+  mistake each dated correction in the global `CLAUDE.md` names, over the Bash calls in this Mac's
+  session transcripts of the last 30 days, and prints four lists: no longer showing up (a candidate
+  to delete), still happening, held by a check, and too few calls to tell. A zero counts only on a
+  model with enough calls, three times the calls in which one mistake was expected when the row was
+  sorted, and 100,000 where no rate is known. It changes no rule. It takes about two minutes over
+  18,722 transcripts.
+- **The registry**, `hooks/lib/dated-corrections.tsv`, sorts every dated line of the global
+  `CLAUDE.md` that does not name Dan with its date as a correction, a fact or a decision, and
+  gives each correction the way its mistake is counted and the check that refuses it, where one
+  does. `dated-corrections-retest.py --check`, which the suite runs against the real files, fails
+  on a dated line with no row, and on a row that answers to no line and names no check that
+  exists. So a change that adds, rewords or removes a dated line there changes its row in the same
+  commit.
+- **The notice**, `hooks/dated-corrections-notice.sh`, at session start. It notes the model each
+  session runs on, and once a model was first seen two weeks ago with no re-test finished since
+  those two weeks were up, it says the re-test is due, in one line with the command, at most once a
+  day until a run finishes. It runs nothing. It takes the model from the hook payload where that
+  carries one, and otherwise from the last turn of the newest transcript in the session's folder;
+  whether the payload carries one had not been measured on a live session when this was written.
+  After a week in which no session's model could be told it says so at every start.
+
+State is in `~/.claude/state/dated-corrections/` on each Mac and is never synced: `seen/<model>`
+and `runs/<model>` (one time each), `last-learned`, `installed`, `last-offered` and the re-test's
+`lock`. It is per Mac because each Mac re-tests against its own sessions.
 
 ## Read only queries are approved without asking
 
