@@ -24,8 +24,10 @@ What callers can rely on:
 - A command at the top of the call that sets a name (N=..., export, read, printf -v, set --) is
   carried into every call asked, as typed. A word naming a variable the call sets is read with
   the value written out where the call sets it once, at the top, to a value with nothing for the
-  shell to work out, and the calls are then asked a second time with every word as typed.
-  Anywhere else a write through such a name is kept as typed.
+  shell to work out, and the calls are then asked a second time with every word as typed. Only
+  the plain forms $N and ${N} are written out, never one zsh or bash would change ($N:h, $N[1],
+  ${N:-x}). A name set any other way (${N:=x}, a for loop, read, after eval or source) has no
+  value here. Anywhere else a write through such a name is kept as typed.
 - class "unread": a form this reading does not know. The caller keeps today's verdict for the
   whole call. Never a pass.
 - class "partial": some command was kept as typed because the table does not know it.
@@ -1376,7 +1378,8 @@ VAR_REF = re.compile(r"\$\{?([A-Za-z_][A-Za-z0-9_]*|[0-9@*#])")
 VAR_PLAIN = re.compile(r"\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))")
 NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 # Commands whose words name variables they set or unset.
-SETTERS = {"read", "getopts", "mapfile", "readarray", "unset", "export", "local", "declare", "typeset", "readonly"}
+SETTERS = {"read", "getopts", "mapfile", "readarray", "unset", "export", "local", "declare", "typeset", "readonly",
+           "let", "vared", "integer", "float"}
 POSITIONAL = [str(d) for d in range(10)] + ["@", "*", "#"]
 
 
@@ -1393,7 +1396,9 @@ def expand(raw, values):
         if ch == "$":
             m = VAR_PLAIN.match(raw, i)
             name = m and (m.group(1) or m.group(2))
-            if name not in values:
+            # zsh reads $N:h, $N:s/a/b/ and $N[1,3] as the value changed, so only the plain forms
+            # are written out.
+            if name not in values or raw[m.end():m.end() + 1] in (":", "["):
                 return None
             v = values[name]
             if not dq and (v == "" or re.search(r"[\s*?\[]", v)):
@@ -1459,15 +1464,42 @@ def walk(node, nested, visit):
             walk(lst, True, visit)
 
 
+# ${N=x}, ${N:=x} and zsh's ${N::=x} and ${(A)N=x} set N as they expand.
+EXPANSION_SET = re.compile(r"\$\{(?:\([^)]*\))?[#^=~+]*([A-Za-z_][A-Za-z0-9_]*)(?:\[[^]]*\])?:{0,2}=")
+ARITH = re.compile(r"\$\(\((.*?)\)\)|\$\[(.*?)\]", re.S)
+# A name that stands for every name: the call runs code (eval, source) that may set any of them.
+ANY = "*any*"
+
+
+def expansion_sets(raw):
+    """The names an expansion in this text sets. An arithmetic expansion that may assign leaves
+    the call unread, since which name it sets is not read here."""
+    for m in ARITH.finditer(raw):
+        body = m.group(1) if m.group(1) is not None else m.group(2)
+        if re.search(r"(?<![=!<>])=(?!=)|\+\+|--", body):
+            raise Unread("an arithmetic expansion that may set a variable")
+    return EXPANSION_SET.findall(raw)
+
+
 def sets_of(node, nested):
     """[(name, how)] for the names this command sets: how is "bare" for an assignment standing
     alone at the top of the call, "prefix" for one set only for the command it stands before,
-    "cmd" for a command that sets it (export, read, printf -v, set --), and "other" elsewhere."""
+    "cmd" for a command that sets it (export, read, printf -v, set --, ${N:=x}), and "other"
+    elsewhere. A danger name set any of these ways leaves the call unread."""
+    raws = [w.raw for w in list(node.assigns) + list(node.words)]
+    raws += [r.target.raw for r in node.redirs if r.target is not None]
+    raws += [r.heredoc.body for r in node.redirs if r.heredoc is not None and not r.heredoc.quoted]
+    by_expansion = [name for raw in raws for name in expansion_sets(raw)]
+    for name in by_expansion:
+        if danger(name):
+            raise Unread("sets %s, which changes what later commands do" % name)
+    out = [(name, "other" if nested or node.kind != "simple" else "cmd") for name in by_expansion]
     if node.kind == "for":
-        return [(node.var, "other")]
+        if danger(node.var):
+            raise Unread("a for loop sets %s, which changes what later commands do" % node.var)
+        return out + [(node.var, "other")]
     if node.kind != "simple":
-        return []
-    out = []
+        return out
     for a in node.assigns:
         name = ASSIGNMENT.match(a.raw).group(1)
         if node.words:
@@ -1483,6 +1515,8 @@ def sets_of(node, nested):
         return out
     prog, args = words[0].literal.rpartition("/")[2], words[1:]
     named = []
+    if prog in ("eval", "source", "."):
+        out.append((ANY, "other"))
     if prog in SETTERS:
         for w in args:
             if w.literal is None:
@@ -1492,15 +1526,15 @@ def sets_of(node, nested):
                 named.append(m.group(1))
             elif NAME.fullmatch(w.literal):
                 named.append(w.literal)
-    elif prog == "printf" and args:
+    elif prog in ("printf", "print") and args:
         first = args[0].literal
-        if first is None:
+        if first is None and prog == "printf":
             raise Unread("printf whose first word only the shell can work out, which may be -v")
         if first == "-v":
             if len(args) < 2 or args[1].literal is None:
-                raise Unread("printf -v into a name only the shell can work out")
+                raise Unread("%s -v into a name only the shell can work out" % prog)
             named.append(args[1].literal)
-        elif first.startswith("-v"):
+        elif first is not None and first.startswith("-v"):
             named.append(first[2:])
     elif prog == "shift" or (prog == "set" and any(w.literal is None or not w.literal.startswith(("-", "+"))
                                                    for w in args)):
@@ -1544,7 +1578,8 @@ class Analysis:
     def remember(self, p, k, sep):
         """The value of each name p sets, where the call sets it once, at the top, unconditionally."""
         node = p.items[0]
-        if k != 0 or sep == "&" or len(p.items) != 1 or p.bang or node.kind != "simple" or node.words:
+        if (k != 0 or sep == "&" or len(p.items) != 1 or p.bang or node.kind != "simple" or node.words
+                or ANY in self.counts):
             return
         for a in node.assigns:
             m = ASSIGNMENT.match(a.raw)
@@ -1842,14 +1877,21 @@ def pieces(text):
         calls = assemble(items)
         # Where a value was written out, the writes are asked as typed as well, so the gate's own
         # answer to a path it cannot place still stands beside its answer to where the path lands.
+        # The class is the less certain of the two readings.
+        both = items
         if a.expanded:
-            calls += [c for c in assemble(Analysis(call, expand=False).top()) if c not in calls]
+            typed = Analysis(call, expand=False).top()
+            calls += [c for c in assemble(typed) if c not in calls]
+            both = items + typed
     except Unread as e:
         return {"class": "unread", "why": str(e), "calls": [], "commands": []}
     except RecursionError:
         return {"class": "unread", "why": "a call nested deeper than this reading goes", "calls": [], "commands": []}
-    unknown = [it.why for it in items if (it.kind == "verbatim" and not it.code and not it.typed)
-               or (it.kind == "cd" and it.why)]
+    unknown = []
+    for it in both:
+        if ((it.kind == "verbatim" and not it.code and not it.typed) or (it.kind == "cd" and it.why)) \
+                and it.why not in unknown:
+            unknown.append(it.why)
     return {"class": "partial" if unknown else "whole", "why": "; ".join(unknown), "calls": calls,
             "commands": a.log}
 

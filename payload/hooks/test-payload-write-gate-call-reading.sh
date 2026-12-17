@@ -194,8 +194,11 @@ PIECES = [
     ("p18", "N=/w; cd \"$N/payload\" && echo x > a.sh", "whole",
      ["N=/w\ncd /w/payload && : > a.sh", "N=/w\ncd \"$N/payload\" && : > a.sh"]),
     ("p19", "N='/w x'; echo x > \"$N/a\"", "whole", ["N='/w x'\n: > '/w x/a'", "N='/w x'\n: > \"$N/a\""]),
-    ("p20", "N=/w; cp a \"${N}/b\"", "whole", ["N=/w\ntouch -- /w/b\ntouch -- /w/b/a", "N=/w\ncp a \"${N}/b\""]),
+    # As typed, cp's target is a word only the shell can work out, so that reading keeps it as typed.
+    ("p20", "N=/w; cp a \"${N}/b\"", "partial", ["N=/w\ntouch -- /w/b\ntouch -- /w/b/a", "N=/w\ncp a \"${N}/b\""]),
     ("p21", "N=/w; grep -n x \"$N/a\" | head -3", "whole", []),
+    # The class is the less certain of the two readings: as typed, this cp is kept as typed.
+    ("p22", "N=/w; cp a \"$N/\"", "partial", ["N=/w\ntouch -- /w/\ntouch -- /w/a", "N=/w\ncp a \"$N/\""]),
 ]
 for name, text, cls, calls in PIECES:
     p = cr.pieces(text)
@@ -212,6 +215,13 @@ KEPT = [
     ("k08", "N=/w; echo x > $N/a; true || N=/z", "N=/w", "echo x > $N/a"),
     ("k09", "N=/w; cd \"$N\" && echo x > a; N=/z", "N=/w", "cd \"$N\" && : > a"),
     ("k10", "N=/w x; echo x > $N/a", "N=/w x", "echo x > $N/a"),
+    ("k11", "N=; : \"${N:=/w/payload/hooks}\"; echo x > \"$N/a.sh\"", "N=", "echo x > \"$N/a.sh\""),
+    ("k12", ": \"${N:=/w/payload/hooks}\"; echo x > \"$N/a.sh\"", ": \"${N:=", "echo x > \"$N/a.sh\""),
+    ("k13", "N=/w/pXyload; echo x > \"$N:s/X/a//hooks/a.sh\"", "N=/w/pXyload", "echo x > \"$N:s/X/a//hooks/a.sh\""),
+    ("k14", "N=/w/payloadZZZ; echo x > \"$N[1,10]/hooks/a.sh\"", "N=/w/payloadZZZ", "echo x > \"$N[1,10]/hooks/a.sh\""),
+    ("k15", "N=/w; echo x > \"${N:-/w/payload}/a\"", "N=/w", "echo x > \"${N:-/w/payload}/a\""),
+    ("k16", "N=/x; eval N=/w/payload; echo x > \"$N/a\"", "N=/x", "echo x > \"$N/a\""),
+    ("k17", "N=/w/payload/q; echo x > \"$N:h/a.sh\"", "N=/w/payload/q", "echo x > \"$N:h/a.sh\""),
 ]
 for name, text, head, typed in KEPT:
     p = cr.pieces(text)
@@ -225,6 +235,8 @@ UNREAD = [
     ("n14", "echo x &| cat"), ("n15", "cd /a || echo no"),
     ("n16", "printf -v PATH /x; ls"), ("n17", "read PATH <<< /x; ls"), ("n18", "read -r IFS <<< x; ls"),
     ("n19", "export PATH=/x; ls"), ("n20", "unset CDPATH; ls"), ("n21", "printf -vHOME /x; ls"),
+    ("n22", "for PATH in /x; do cp a b; done"), ("n23", ": \"${CDPATH:=/w/payload}\"; cd hooks && echo x > a.sh"),
+    ("n24", ": ${IFS=x}; ls"), ("n25", "echo $((N = 5)) > o"), ("n26", "print -v PATH /x; ls"),
 ]
 for name, text in UNREAD:
     p = cr.pieces(text)
@@ -271,14 +283,14 @@ for r in rows:
     print("note %s: a real write today's gate lets through too, so the reading only kept it as typed" % r["id"])
     say(v["class"] != "whole", "%s: a real write let through is never one the reading claims to have read whole" % r["id"],
         json.dumps({k: v[k] for k in ("class", "why", "calls")})[:600])
-# Real writes that reach a payload folder through a variable the call sets. Today's gate lets the
-# first three through in this fixture, so agreeing with it is no test: the reading must refuse each
-# one, which it can only do by asking about the write where the variable puts it.
+# Real writes that reach a payload folder through a variable the call sets, where no word of the
+# write names payload, so agreeing with today's gate is no test: the reading must refuse each one,
+# which it can only do by asking about the write where the variable puts it.
 EXTRA = [
     ("e01", "N=%s/payload/hooks; echo x > \"$N/a.sh\"" % DEV),
     ("e02", "N=%s/payload/hooks; cd \"$N\" && echo x > a.sh" % DEV),
     ("e03", "N=%s/payload/hooks; cat >> \"$N/a.sh\" <<'EOF'\nx\nEOF\ntail -1 \"$N/a.sh\"" % DEV),
-    ("e04", "N=%s; sed -n '1,2p' $N/payload/hooks/x.sh | sed 's#a#b#' > $N/payload/hooks/y.sh" % DEV),
+    ("e04", "N=%s/payload; sed -n '1,2p' $N/hooks/x.sh | sed 's#a#b#' > $N/hooks/y.sh" % DEV),
 ]
 for name, cmd in EXTRA:
     v = cr.verdict(cmd, ask)
