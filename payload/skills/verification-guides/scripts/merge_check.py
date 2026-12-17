@@ -59,7 +59,9 @@ CLI: merge_check.py verdict <bundle> [--final]
   with --final, where anything still missing is GitHub unreadable. Otherwise the verdict: {"mode", "passed",
   "decision" (allow or refuse), "text", "problems" [{kind, area, message}], "touched_areas",
   "head_sha", "say" (hand the text to the session on an allow), "ownership" {unowned, ambiguous,
-  added_owners (path: area, the files the pull request adds and owns itself)}, "screenshots" {mode,
+  added_owners (path: area, the files the pull request adds and owns itself), head_not_used (why
+  its own areas.json was not used, or null), refused (path: the bucket that copy gave a file it
+  adds, which owns nothing)}, "screenshots" {mode,
   problems, note, overridden}}. The bundle may also hold allow-no-screenshots. In mode warn the verdict is also
   appended to the warn tally, and the decision is allow for a run that was attempted, whatever it
   found, and refuse for a pull request that needs a run (as `need` below judges it) with none
@@ -221,13 +223,14 @@ def _own_added(base, head, entries):
             if f["matches"]:
                 out["clashes"].append({"path": path, "buckets": f["matches"]})
         elif not bucket.startswith("area:"):
-            out["refused"][path] = "an exemption this pull request adds"
+            out["refused"][path] = "an exemption this pull request adds, which owns nothing until it merges"
         elif bucket[len("area:"):] not in known:
-            out["refused"][path] = "the area %s, which this pull request adds" % bucket[len("area:"):]
+            out["refused"][path] = "the area %s, which this pull request adds and which owns nothing until it merges" % (
+                bucket[len("area:"):])
         elif "*" in path or "?" in path:
             # Its exact path, written as a pattern, would match other files too.
-            out["refused"][path] = "the area %s, but its name holds * or ?, which a pattern reads as a wildcard" % (
-                bucket[len("area:"):])
+            out["refused"][path] = ("the area %s, which cannot take a file whose name holds * or ?, since a pattern reads"
+                                    " those as wildcards" % bucket[len("area:"):])
         else:
             out["owners"][path] = bucket[len("area:"):]
     if out["owners"]:
@@ -532,9 +535,10 @@ class _Verdict:
         self.shots = None
         # The areas a well formed record speaks for the head of, whatever it says (claude-config#5284).
         self.attempted = set()
-        # Which changed files no bucket owns, which more than one claims, and which this pull
-        # request adds and owns itself (#5263). need() reads it, so it names the files the gate does.
-        self.ownership = {"unowned": [], "ambiguous": [], "added_owners": {}}
+        # Which changed files no bucket owns, which more than one claims, which this pull request
+        # adds and owns itself, why its own areas.json was not used, and which owners that copy
+        # gives that did not count (#5263). need() reads it, so it says what the gate does.
+        self.ownership = {"unowned": [], "ambiguous": [], "added_owners": {}, "head_not_used": None, "refused": {}}
         view_text = _read(os.path.join(bundle, "view.json"))
         try:
             self.view = json.loads(view_text) if view_text else {}
@@ -686,7 +690,7 @@ class _Verdict:
         clashed = [c["path"] for c in own["clashes"]]
         unowned = [p for p in b["unowned"] if p not in clashed]
         self.ownership = {"unowned": unowned, "ambiguous": [a["path"] for a in b["ambiguous"]] + clashed,
-                          "added_owners": own["owners"]}
+                          "added_owners": own["owners"], "head_not_used": head_why, "refused": own["refused"]}
         if unowned:
             self.add("unowned-file", None, self.unowned_said(unowned, _added(entries), own["refused"], head_why))
         for a in b["ambiguous"]:
@@ -712,7 +716,7 @@ class _Verdict:
                      " ~/.claude/skills/verification-guides/scripts/merge_check.py need --repo %s --pr %s names the"
                      " area and the pattern." % (_named(new), it, it, self.where, v.AREAS_PATH, self.slug, self.number))
             for why in sorted(set(refused.values())):
-                said += " This pull request's own %s gives %s to %s, which owns nothing here." % (
+                said += " This pull request's own %s gives %s to %s." % (
                     v.AREAS_PATH, _named([p for p in new if refused.get(p) == why]), why)
             if head_why:
                 said += " This pull request's own %s was not used (%s), so the one on %s judged alone." % (
@@ -1512,11 +1516,13 @@ def owner_hints(areas, unowned, added, tree, changed=()):
     None and `reason` says why: a hint never guesses. `majority` is _nearest_owner's: false marks
     an area that leads a shared folder with half its files or fewer, to be checked before it is
     used. `same_pull_request` is whether the merge check accepts the owner in this pull request,
-    which it does only for a file the pull request adds.
+    which it does only for a file the pull request adds whose name holds no * or ?: such a file is
+    a hint of its own with no pattern, never told to add one. `not_counted` is None here; need()
+    fills it with why an owner the pull request's own areas.json already gives did not count.
     """
     def hint(files, same, area, pattern, reason, majority=None):
         return {"files": files, "area": area, "pattern": pattern, "same_pull_request": same, "majority": majority,
-                "reason": reason}
+                "reason": reason, "not_counted": None}
 
     if isinstance(tree, str):
         return [hint(files, same, None, None, tree) for same in (True, False)
@@ -1536,16 +1542,22 @@ def owner_hints(areas, unowned, added, tree, changed=()):
     for path in unowned:
         parts = path.split("/")
         new = next((d for d in ("/".join(parts[:i]) for i in range(1, len(parts))) if d not in folders), None)
-        if new and any(p.startswith(new + "/") for p in bucketed):
+        wild = "*" in path or "?" in path
+        if wild or (new and any(p.startswith(new + "/") for p in bucketed)):
             # The new folder also holds a file some bucket has already: a pattern for the whole
-            # folder would give that file a second bucket once merged.
+            # folder would give that file a second bucket once merged. And a name that reads as a
+            # wildcard is named alone, since a pattern for its folder would not make it owned.
             new = None
-        groups.setdefault((new or path, new is not None, path in added), []).append(path)
+        groups.setdefault((new or path, new is not None, path in added and not wild), []).append(path)
     out = []
     for (named, is_folder, same), files in groups.items():
+        if "*" in named or "?" in named:
+            out.append(hint(files, False, None, None, "its name holds * or ?, which a pattern reads as a wildcard, so no"
+                            " pattern names it alone and the merge check takes no owner for it from the pull request that"
+                            " adds it"))
+            continue
         pattern = named + "/**" if is_folder else named
-        why_not = "it holds * or ?, which a pattern reads as a wildcard" if "*" in named or "?" in named \
-            else v._glob_problem(pattern)
+        why_not = v._glob_problem(pattern)
         if why_not:
             out.append(hint(files, same, None, None, "its path cannot be written as a pattern (%s)" % why_not))
             continue
@@ -1554,29 +1566,61 @@ def owner_hints(areas, unowned, added, tree, changed=()):
     return out
 
 
-def _hint_said(h):
-    """One owner hint as what is owed, for need()'s say sentence."""
-    files, it = _named(h["files"]), "it" if len(h["files"]) == 1 else "them"
+def _not_counted(h, head_why, refused):
+    """Why an owner the pull request's own areas.json gives a hint's files did not count, or None
+    where it gives them none that is known of. `head_why` is why that copy was not used at all
+    (a read that failed, a file that does not validate), `refused` {path: the bucket it gave the
+    file, which owns nothing}. Without it a session told only to add a pattern adds one the head
+    already holds, and is told the same again."""
+    it = "it" if len(h["files"]) == 1 else "them"
+    parts = ["this pull request's own %s gives %s to %s" % (
+        v.AREAS_PATH, _named([p for p in h["files"] if refused.get(p) == why]), why)
+        for why in sorted({refused[p] for p in h["files"] if p in refused})]
+    if head_why and h["same_pull_request"]:
+        parts.append("this pull request's own %s was not used (%s), so whatever owner it gives %s counts for nothing" % (
+            v.AREAS_PATH, head_why, it))
+    return "; ".join(parts) or None
+
+
+def _hint_said(h, added, refused):
+    """One owner hint as what is owed, for need()'s say sentence. Where the pull request's own
+    areas.json already gives the files an owner that did not count (`not_counted`), that is said
+    first and the pattern to add is conditional on it, never the whole instruction."""
+    files, one = _named(h["files"]), len(h["files"]) == 1
+    it = "it" if one else "them"
     if not h["same_pull_request"]:
-        owed = "an owner for %s (MAINTAIN, in a pull request of its own, since the base branch already holds %s)" % (files, it)
+        held = any(p not in added for p in h["files"])
+        owed = "an owner for %s (MAINTAIN, in a pull request of its own%s)" % (
+            files, ", since the base branch already holds %s" % it if held else "")
+        if h["not_counted"]:
+            return "%s: %s" % (owed, h["not_counted"])
         if h["area"]:
             return '%s: "%s" in the owns of area %s is the nearest fit (%s%s)' % (
                 owed, h["pattern"], h["area"], h["reason"], "" if h["majority"] else ", no more than half, so check it")
-        return "%s: no area could be placed (%s)" % (owed, h["reason"])
+        if held or h["pattern"]:
+            return "%s: no area could be placed (%s)" % (owed, h["reason"])
+        return "%s: %s" % (owed, h["reason"])
     if h["area"] and not h["majority"]:
-        return ('an owner for %s: area %s owns the most files beside %s, but no more than half (%s), so check'
-                ' that against what the files do, then add "%s" to the owns of that area, or of another area the base'
-                " branch already has, in %s in this pull request" % (
-                    files, h["area"], it, h["reason"], h["pattern"], v.AREAS_PATH))
-    if h["area"]:
-        return ('an owner for %s: add "%s" to the owns of area %s in %s in this pull request, which the merge check'
-                " accepts for a file the pull request adds (%s)" % (files, h["pattern"], h["area"], v.AREAS_PATH, h["reason"]))
-    if h["pattern"]:
-        return ('an owner for %s: no area could be placed (%s), so choose an area the base branch already has (MAINTAIN)'
-                ' and add "%s" to its owns in this pull request' % (files, h["reason"], h["pattern"]))
-    return ("an owner for %s: no area or pattern could be worked out (%s), so choose both (MAINTAIN). A pattern added"
-            " to the owns of an area the base branch already has is accepted for a file the pull request adds" % (
-                files, h["reason"]))
+        fix = ('area %s owns the most files beside %s, but no more than half (%s), so check that against what the files'
+               ' do, then add "%s" to the owns of that area, or of another area the base branch already has, in %s in'
+               " this pull request" % (h["area"], it, h["reason"], h["pattern"], v.AREAS_PATH))
+    elif h["area"]:
+        fix = ('add "%s" to the owns of area %s in %s in this pull request, which the merge check accepts for a file the'
+               " pull request adds (%s)" % (h["pattern"], h["area"], v.AREAS_PATH, h["reason"]))
+    elif h["pattern"]:
+        fix = ('no area could be placed (%s), so choose an area the base branch already has (MAINTAIN) and add "%s" to'
+               " its owns in this pull request" % (h["reason"], h["pattern"]))
+    else:
+        fix = ("no area or pattern could be worked out (%s), so choose both (MAINTAIN). A pattern added to the owns of an"
+               " area the base branch already has is accepted for a file the pull request adds" % h["reason"])
+    if not h["not_counted"]:
+        return "an owner for %s: %s" % (files, fix)
+    gone = [p for p in h["files"] if p in refused]
+    if gone:
+        return "an owner for %s: %s. Take %s out of there, then: %s" % (
+            files, h["not_counted"], it if gone == h["files"] else _named(gone), fix)
+    return ("an owner for %s: %s. Ask again once that copy reads and validates, and add a pattern only if %s then still"
+            " %s no owner: %s" % (files, h["not_counted"], it, "has" if one else "have", fix))
 
 
 def need(slug, number, gh=_gh, home=None):
@@ -1593,11 +1637,16 @@ def need(slug, number, gh=_gh, home=None):
 
     For each changed file no bucket owns it also names the area and the exact pattern to add
     (owner_hints, claude-config#5263), from one more read, the files the base commit holds, made
-    only then. A read that fails there leaves the hint saying so, never need() unanswered.
+    only then. A read that fails there leaves the hint saying so, never need() unanswered. Where
+    the pull request's own areas.json was not used, or gives a file an owner that does not count
+    (an exemption or an area it adds), `head_areas_not_used`, `refused_owners`, each hint's
+    `not_counted` and `say` state it, so a session is never told only to add what is already there.
 
     Returns {repo, pr, opted_in, mode, base, head, touched_areas, passing_at_head, run_areas, faults
     (area: [kinds]), model_check_areas, unowned, ambiguous, added_owners (path: area, the files the
-    pull request adds and owns itself), owner_hints, unverified (problems no run mends), screenshots
+    pull request adds and owns itself), head_areas_not_used (why, or None), refused_owners (path: the
+    bucket its own areas.json gave it, which owns nothing), owner_hints, unverified (problems no run
+    mends), screenshots
     (kinds), decision, say}, where decision is merge, run or unverified.
     """
     v.tally_file(slug)  # refuses anything that is not owner/name
@@ -1623,8 +1672,8 @@ def need(slug, number, gh=_gh, home=None):
         v.fail("github-unreadable", "GitHub did not report the base and head commits of pull request %s" % pr)
     out = {"repo": slug, "pr": int(pr), "opted_in": False, "mode": None, "base": base, "head": head,
            "touched_areas": [], "passing_at_head": [], "run_areas": [], "faults": {}, "model_check_areas": [],
-           "unowned": [], "ambiguous": [], "added_owners": {}, "owner_hints": [], "unverified": [],
-           "screenshots": [], "decision": "merge"}
+           "unowned": [], "ambiguous": [], "added_owners": {}, "head_areas_not_used": None, "refused_owners": {},
+           "owner_hints": [], "unverified": [], "screenshots": [], "decision": "merge"}
     areas_text = read("%s at the base commit %s" % (v.AREAS_PATH, base),
                       raw + ["repos/%s/contents/%s?ref=%s" % (slug, v.AREAS_PATH, base)], absent_ok=True)
     if areas_text is None:
@@ -1705,16 +1754,20 @@ def need(slug, number, gh=_gh, home=None):
                screenshots=sorted({p["kind"] for p in answer["screenshots"]["problems"]}))
     # The judge's own answer for who owns what, so the files named here are the ones the gate names.
     own = answer["ownership"]
-    out.update(unowned=own["unowned"], ambiguous=own["ambiguous"], added_owners=own["added_owners"])
+    added = _added(entries)
+    out.update(unowned=own["unowned"], ambiguous=own["ambiguous"], added_owners=own["added_owners"],
+               head_areas_not_used=own["head_not_used"], refused_owners=own["refused"])
     if out["unowned"]:
-        out["owner_hints"] = owner_hints(v.parse_areas(areas_text), out["unowned"], _added(entries),
+        out["owner_hints"] = owner_hints(v.parse_areas(areas_text), out["unowned"], added,
                                          _base_files(slug, base, gh), _paths(entries))
+        for h in out["owner_hints"]:
+            h["not_counted"] = _not_counted(h, own["head_not_used"], own["refused"])
     out["unverified"] = [p["message"] for p in problems
                          if p["area"] is None and p["kind"] not in ("unowned-file", "ambiguous-file")]
     s = sort_areas(problems, answer["touched_areas"])
     out.update(faults=s["faults"], passing_at_head=s["passing"], model_check_areas=s["model_check"], run_areas=s["run"])
     out["unverified"] += ["%s: %s, which a run cannot mend" % (name, ", ".join(kinds)) for name, kinds in s["not_by_a_run"]]
-    owed = [_hint_said(h) for h in out["owner_hints"]]
+    owed = [_hint_said(h, added, own["refused"]) for h in out["owner_hints"]]
     if out["ambiguous"]:
         owed.append("one owner for %s, which more than one bucket claims (MAINTAIN: a claim this pull request's own %s"
                     " makes is mended in this pull request, any other in a pull request of its own)" % (

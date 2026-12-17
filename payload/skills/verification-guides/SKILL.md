@@ -374,9 +374,12 @@ goes under Known traps.
 
 A pull request that adds files adds their owner in the same pull request (claude-config#5263): a
 pattern in the `owns` of an area the base branch already has. `merge_check.py need` names it under
-`owner_hints`, each with the `files`, the `area` and the exact `pattern` to add (the new folder
-and everything under it, or the file's own path where its folder is not new), worked out from
-which area owns the most files in the nearest folder above. Add that pattern to that area in
+`owner_hints`, each with the `files`, the `area` and the exact `pattern` to add, worked out from
+which area owns the most files in the nearest folder above. The pattern is the new folder and
+everything under it. It falls back to the file's own path in two cases: where its folder is not
+new, and where the new folder also holds a changed file that already has an owner or an
+exemption, which a pattern for the whole folder would give a second bucket. Add that pattern to
+that area in
 `.claude/verification/areas.json`, commit it to the pull request, and ask `need` again: the area is
 then one the pull request touches, so it is run like any other. A hint whose `majority` is false
 names the area with the most files beside the new ones, but no more than half of them: a folder
@@ -388,6 +391,15 @@ choose the area by what the files do, and never settle it by exempting them.
 The merge check accepts an owner this way only for a file the pull request itself adds. A new
 area, an exemption, and an owner for a file the base branch already holds (`same_pull_request`
 false) judge nothing until they merge, so each of those is still a pull request of its own first.
+So is a new file whose name holds `*` or `?`, which no pattern names alone.
+
+Before adding a pattern, read whether the pull request already holds one that did not count. A
+hint's `not_counted`, and `say`, give the reason: the pull request's own areas.json was not used
+(`head_areas_not_used`: GitHub did not answer for it, or it does not validate), or it gives the
+file to an exemption or to an area it adds (`refused_owners`). For the first, ask `need` again once
+that copy reads and validates, and add a pattern only if the file still has no owner then. For the
+second, take the file out of that exemption or new area and give it to an area the base has.
+Adding the hinted pattern on top of either changes nothing, and `need` would name it again.
 
 ## RUN
 

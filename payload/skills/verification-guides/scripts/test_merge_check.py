@@ -3284,7 +3284,8 @@ class OwnerInTheSameChange(unittest.TestCase):
         out = self.f.judge()
         self.assertEqual(out["problems"], [])
         self.assertEqual((out["passed"], out["decision"], out["touched_areas"]), (True, "allow", ["invoices"]))
-        self.assertEqual(out["ownership"], {"unowned": [], "ambiguous": [], "added_owners": {NEW: "invoices"}})
+        self.assertEqual(out["ownership"], {"unowned": [], "ambiguous": [], "added_owners": {NEW: "invoices"},
+                                            "head_not_used": None, "refused": {}})
 
     def test_the_area_that_takes_the_new_file_is_touched_and_needs_its_own_record(self):
         self.f.head_areas = owning(self.f.areas, "clients", "src/billing/**")
@@ -3357,7 +3358,8 @@ class OwnerInTheSameChange(unittest.TestCase):
         self.f.view["changedFiles"] = 4
         out = self.f.judge()
         self.assertEqual([(p["kind"], p["area"]) for p in out["problems"]], [("no-record", "clients")])
-        self.assertEqual(out["ownership"], {"unowned": [], "ambiguous": [], "added_owners": {}})
+        self.assertEqual(out["ownership"], {"unowned": [], "ambiguous": [], "added_owners": {}, "head_not_used": None,
+                                            "refused": {}})
 
     def test_two_areas_claiming_the_new_file_at_the_head_is_ambiguous(self):
         self.f.head_areas = owning(self.f.head_areas, "clients", "src/billing/*.ts")
@@ -3366,7 +3368,8 @@ class OwnerInTheSameChange(unittest.TestCase):
         said = out["problems"][0]["message"]
         self.assertIn(NEW, said)
         self.assertIn("this pull request's own", said)
-        self.assertEqual(out["ownership"], {"unowned": [], "ambiguous": [NEW], "added_owners": {}})
+        self.assertEqual(out["ownership"], {"unowned": [], "ambiguous": [NEW], "added_owners": {}, "head_not_used": None,
+                                            "refused": {}})
 
     def test_a_new_file_the_head_gives_an_area_and_also_exempts_is_ambiguous(self):
         self.f.head_areas["exempt"].append({"glob": "src/billing/**", "why": "nothing to check"})
@@ -3675,11 +3678,71 @@ class Need(unittest.TestCase):
     def test_a_head_areas_file_that_cannot_be_read_leaves_the_base_to_judge_and_still_answers(self):
         self.lib(NEW)
         self.files.append(AREAS_FILE)
-        for head, unanswered in (("{not json", {}), (None, {}), ({}, {"?ref=" + HEAD: "gh: Server Error (HTTP 502)"})):
+        owned = owning(self.areas, "invoices", "src/billing/**")  # the owner need() would name is there already
+        for head, unanswered, why in (("{not json", {}, "areas-not-json"), (None, {}, "HTTP 404"),
+                                      (owned, {"?ref=" + HEAD: "gh: Server Error (HTTP 502)"}, "HTTP 502")):
             with self.subTest(head=head, unanswered=unanswered):
                 self.head_areas, self.unanswered = head, unanswered
                 out = self.need()
                 self.assertEqual((out["decision"], out["unowned"], out["added_owners"]), ("unverified", [NEW], {}))
+                # A session told only to add the pattern would add what the head already holds, for ever.
+                self.assertIn(why, out["head_areas_not_used"])
+                hint = out["owner_hints"][0]
+                self.assertEqual((hint["area"], hint["pattern"]), ("invoices", "src/billing/**"))
+                self.assertIn(why, hint["not_counted"])
+                self.assertIn("was not used (", out["say"])
+                self.assertIn(why, out["say"])
+                self.assertIn("Ask again once that copy reads and validates", out["say"])
+                self.assertNotIn('an owner for %s: add "' % NEW, out["say"])
+                self.assertIn('then still has no owner: add "src/billing/**" to the owns of area invoices', out["say"])
+
+    def test_a_head_that_was_read_and_used_says_nothing_of_it(self):
+        self.lib(NEW)
+        self.files.append(AREAS_FILE)
+        self.head_areas = self.areas
+        out = self.need()
+        self.assertEqual((out["head_areas_not_used"], out["refused_owners"], out["owner_hints"][0]["not_counted"]),
+                         (None, {}, None))
+        self.assertIn('an owner for %s: add "src/billing/**" to the owns of area invoices' % NEW, out["say"])
+
+    def test_an_owner_the_head_gives_through_an_exemption_or_a_new_area_is_said_and_to_be_taken_out(self):
+        self.lib(NEW)
+        self.files.append(AREAS_FILE)
+        exempted = json.loads(json.dumps(self.areas))
+        exempted["exempt"].append({"glob": "src/billing/**", "why": "nothing to check"})
+        new_area = json.loads(json.dumps(self.areas))
+        new_area["areas"].append({"name": "billing", "guide": ".claude/verification/guides/billing.md",
+                                  "owns": ["src/billing/**"]})
+        for head, why in ((exempted, "an exemption this pull request adds"),
+                          (new_area, "the area billing, which this pull request adds")):
+            with self.subTest(why=why):
+                self.head_areas = head
+                out = self.need()
+                self.assertEqual(out["unowned"], [NEW])
+                self.assertIn(why, out["refused_owners"][NEW])
+                self.assertIn(why, out["owner_hints"][0]["not_counted"])
+                self.assertIn(why, out["say"])
+                self.assertIn("owns nothing until it merges", out["say"])
+                self.assertIn('Take it out of there, then: add "src/billing/**" to the owns of area invoices', out["say"])
+                self.assertIsNone(out["head_areas_not_used"])
+
+    def test_a_new_file_whose_name_reads_as_a_wildcard_is_never_told_to_add_a_pattern(self):
+        wild = "src/billing/a*b.ts"
+        self.lib(wild, "src/billing/plain.ts")
+        self.files.append(AREAS_FILE)
+        self.head_areas = self.areas
+        out, hints = self.hints()
+        self.assertEqual([(h["files"], h["area"], h["pattern"], h["same_pull_request"]) for h in hints],
+                         [([wild], None, None, False), (["src/billing/plain.ts"], "invoices", "src/billing/**", True)])
+        self.assertIn("wildcard", hints[0]["reason"])
+        # With the folder's pattern at the head the plain file is owned, and the other is still said.
+        self.head_areas = owning(self.areas, "invoices", "src/billing/**")
+        out, hints = self.hints()
+        self.assertEqual((out["unowned"], out["added_owners"]), ([wild], {"src/billing/plain.ts": "invoices"}))
+        self.assertIn("wildcard", out["refused_owners"][wild])
+        self.assertIn("wildcard", hints[0]["not_counted"])
+        self.assertIn("in a pull request of its own", out["say"])
+        self.assertNotIn('add "', out["say"])
 
     def test_the_files_at_the_base_are_listed_only_when_a_file_has_no_owner(self):
         self.need()
@@ -3694,7 +3757,7 @@ class Need(unittest.TestCase):
         self.lib("src/lib/newthing/a.ts", "src/lib/newthing/deep/b.ts")
         out, hints = self.hints()
         self.assertEqual(hints, [{"files": ["src/lib/newthing/a.ts", "src/lib/newthing/deep/b.ts"], "area": "invoices",
-                                  "pattern": "src/lib/newthing/**", "same_pull_request": True, "majority": True,
+                                  "pattern": "src/lib/newthing/**", "same_pull_request": True, "majority": True, "not_counted": None,
                                   "reason": "invoices owns 2 of the 3 files an area owns under src/lib"}])
         self.assertIn('add "src/lib/newthing/**" to the owns of area invoices', out["say"])
         self.assertIn("in this pull request", out["say"])
@@ -3779,7 +3842,7 @@ class Need(unittest.TestCase):
         self.lib("src/lib/readme.txt", status="modified")
         out, hints = self.hints()
         self.assertEqual(hints, [{"files": ["src/lib/readme.txt"], "area": "invoices", "pattern": "src/lib/readme.txt",
-                                  "same_pull_request": False, "majority": True,
+                                  "same_pull_request": False, "majority": True, "not_counted": None,
                                   "reason": "invoices owns 2 of the 3 files an area owns under src/lib"}])
         self.assertIn("in a pull request of its own", out["say"])
         self.assertNotIn("in this pull request", out["say"])
@@ -3793,9 +3856,12 @@ class Need(unittest.TestCase):
 
     def test_a_path_no_pattern_can_name_gets_no_pattern(self):
         self.lib("src/lib/a[1].ts", "src/lib/what?.ts")
-        for h in self.hints()[1]:
-            self.assertEqual((h["area"], h["pattern"]), (None, None), h)
-            self.assertIn("cannot be written as a pattern", h["reason"])
+        brackets, wild = self.hints()[1]
+        self.assertEqual((brackets["area"], brackets["pattern"], brackets["same_pull_request"]), (None, None, True))
+        self.assertIn("cannot be written as a pattern", brackets["reason"])
+        # A name a pattern reads as a wildcard is one the merge check never takes from the head.
+        self.assertEqual((wild["area"], wild["pattern"], wild["same_pull_request"]), (None, None, False))
+        self.assertIn("wildcard", wild["reason"])
 
     def test_files_at_the_base_that_cannot_be_listed_name_no_area_and_say_why(self):
         self.lib("src/lib/newthing/a.ts")
@@ -3887,10 +3953,10 @@ class Need(unittest.TestCase):
         out = self.need()
         with open(os.path.join(os.path.dirname(HERE), "SKILL.md")) as f:
             text = f.read()
-        for key in ("owner_hints", "added_owners"):
+        for key in ("owner_hints", "added_owners", "head_areas_not_used", "refused_owners"):
             self.assertIn(key, out)
             self.assertTrue("`%s`" % key in text, "SKILL.md does not name %s" % key)
-        for key in ("files", "area", "pattern", "reason", "same_pull_request", "majority"):
+        for key in ("files", "area", "pattern", "reason", "same_pull_request", "majority", "not_counted"):
             self.assertIn(key, out["owner_hints"][0])
             self.assertTrue("`%s`" % key in text, "SKILL.md does not name a hint's %s" % key)
 
