@@ -11805,7 +11805,7 @@ What it approves:
   or any field beside `sql`. No other Snowflake connection is approved, the one that can write
   included. It holds only while that role stays read only, which the hook cannot see.
 
-Every connector's reads are replayed through this hook, `db-write-ask.sh` and
+The reads of the Snowflake, Salesforce, Regal and Supabase connectors are replayed through this hook, `db-write-ask.sh` and
 `connector-change-ask.sh` together by `test-connector-read-replay.sh`, which fails when one of them
 would put a read to Dan, when the read hook stops approving a read it is meant to (in the settings
 as registered, so a matcher that drops a tool fails too), or when a write on a connector stops being

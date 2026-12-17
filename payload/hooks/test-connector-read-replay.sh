@@ -201,6 +201,9 @@ PY
 
 # compare <hooks dir> <settings> <fixtures> <file for the tools that rest on a Mac's own rule>:
 # every finding becomes a check, and the faults are printed for a caller that wants them.
+# per_call <label>: counts the checks that judge one call, which the replay prints one of per call.
+judged=0
+per_call() { case "$1" in "a read is not put to Dan: "*|"a control is "*) judged=$((judged + 1)) ;; esac; }
 compare() {
   local kind label why found
   : > "$4"
@@ -208,8 +211,8 @@ compare() {
   while IFS=$'\t' read -r kind label why; do
     case "$kind" in
       '') ;;
-      ok) check "$label" ok ;;
-      bad) check "$label" "$why" ;;
+      ok) check "$label" ok; per_call "$label" ;;
+      bad) check "$label" "$why"; per_call "$label" ;;
       mac) printf '%s\n' "$label" >> "$4" ;;
       *) check "the replay printed a line this suite can read" "it printed: $kind $label" ;;
     esac
@@ -220,12 +223,10 @@ EOF
 # faults <hooks dir> <settings> <fixtures>: only what is wrong, one a line, counting nothing.
 faults() { python3 -I -B "$WORK/replay.py" "$1" "$2" "$3" "$EMPTY_HOME" "$AWAKE" 2>&1 | awk -F '\t' '$1 == "bad" { print $2 " (" $3 ")" }'; }
 
-before=$((pass + fail))
 compare "$DIR" "$SETTINGS" "$FIXTURES" "$WORK/by-mac"
-replayed=$((pass + fail - before))
-# A check comes back for every call, so fewer checks than calls means the replay stopped early.
+# One judgment comes back for every call, so any other count means the replay stopped early or ran a call twice.
 held="$(grep -c '^{' "$FIXTURES")"
-[ "$held" -gt 0 ] && [ "$replayed" -ge "$held" ] && check "the replay judged every call" ok || check "the replay judged every call" "$replayed checks came back for $held calls"
+[ "$held" -gt 0 ] && [ "$judged" -eq "$held" ] && check "the replay judged every call" ok || check "the replay judged every call" "$judged calls were judged of $held"
 
 echo "the comparison is seen to fail: on a mislabeled call, on unwired settings, and on a predicate that forgot the tool"
 SNOW="mcp__claude_ai_Snowflake__sql_exec_tool"
