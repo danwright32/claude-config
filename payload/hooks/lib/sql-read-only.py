@@ -26,11 +26,37 @@ WHAT IS READ ONLY
          name, or a schema qualified name: a call to a function that may write.
      The text is never parsed, so a string or a name that merely looks like a write can only cost
      an approval, never win one.
+  3. The claude.ai Snowflake connection's sql_exec_tool, by exact name, when its input is one sql
+     field and nothing else and judge_snowflake() can show that statement is a read. That
+     connection signs in with a role granted USAGE and SELECT only, so the database refuses a
+     write through it, and the rules of 2 would ask about almost every read there: PURE_FUNCS
+     holds Postgres functions, and a write word inside a string counts. So a function call does
+     not refuse here, and a string's text is taken out before the words are read. Any one of
+     these makes the statement not provably read only:
+       - it does not start with select, with, show, describe, desc or explain;
+       - it holds a semicolon anywhere but at the very end, a string included;
+       - it holds -- or /* anywhere, or // outside a string: a comment can hold a quote, which
+         would move where every later string starts and ends;
+       - it holds a backslash, which Snowflake reads as escaping the quote after it;
+       - it holds any character outside plain ASCII;
+       - a string, a quoted name or a $$ string in it never ends, or a $$ follows a name, where
+         it may or may not open a string;
+       - outside a string it holds one of WRITE_WORDS, or use (which switches the role, and the
+         login may hold one that can write), nextval or getnextval (which move a sequence),
+         identifier (which calls a function by a name held in a string), a name starting
+         system$ (those functions can cancel a query or end a session), or ->> (which runs a
+         second statement).
+     Every other Snowflake connection, the one that can write included, is judged by 2.
+     test-connector-read-replay.sh runs statements of each kind through both hooks, as the
+     settings register them, and fails unless exactly one of the two decides each.
 
 WHAT IT CANNOT SEE: the database's own definitions. A select that reads a view whose definition
 calls a function that writes, uses an operator or cast the database defined, calls a function on a
 table's row type through column notation (t.some_function), or reaches a function the database
-defined under the same name as one on PURE_FUNCS, can still write.
+defined under the same name as one on PURE_FUNCS, can still write. Of the Snowflake connection it
+cannot see the role's grants: 3 holds only while that role stays read only and has USAGE on no
+function that reaches another system, its own or through PUBLIC. A role switched by anything but
+the statement, a default role changed on the login say, is not seen either.
 """
 import re
 
@@ -78,6 +104,13 @@ SYNTAX_WORDS = {
 }
 WORD_CHAR = re.compile(r"[a-z0-9_$]")
 SPACE = " \t\n\r\f"
+# The claude.ai Snowflake connection whose role can only read, by exact name. Keep in step with the
+# matcher in read-only-query-allow.sh's header and in settings.hooks.json.
+SNOWFLAKE_TOOL = "mcp__claude_ai_Snowflake__sql_exec_tool"
+SNOWFLAKE_READ_START = {"select", "with", "show", "describe", "desc", "explain"}
+# What a Snowflake statement that starts as a read may not hold outside a string: a write word, a
+# role switch, a sequence step, or a call of a function by a name held in a string.
+SNOWFLAKE_WRITE_WORDS = WRITE_WORDS | {"use", "nextval", "getnextval", "identifier"}
 
 
 def judge(q):
@@ -134,12 +167,95 @@ def judge(q):
     return None
 
 
+def _closing(s, quote, start):
+    """Where the string or quoted name opened just before start closes, a doubled quote being
+    one of its characters, or -1 when it never does."""
+    j = start
+    while True:
+        j = s.find(quote, j)
+        if j < 0 or s[j + 1:j + 2] != quote:
+            return j
+        j += 2
+
+
+def _snowflake_code(s):
+    """(s with the text of every string taken out, None), or (None, why its strings cannot be
+    told from the rest). A quoted name is kept, so its words are read like any others."""
+    out, i = [], 0
+    while i < len(s):
+        ch = s[i]
+        if ch in "'\"":
+            j = _closing(s, ch, i + 1)
+            if j < 0:
+                return None, "it holds a string or a quoted name that never ends"
+            out.append("''" if ch == "'" else s[i:j + 1])
+            i = j + 1
+        elif s.startswith("$$", i):
+            if i and WORD_CHAR.match(s[i - 1]):
+                return None, "it holds $$ straight after a name, where it may or may not open a string"
+            j = s.find("$$", i + 2)
+            if j < 0:
+                return None, "it holds a $$ string that never ends"
+            out.append("''")
+            i = j + 2
+        elif s.startswith("//", i):
+            return None, "it holds a comment"
+        else:
+            out.append(ch)
+            i += 1
+    return "".join(out), None
+
+
+def judge_snowflake(q):
+    """None when q is one read only Snowflake statement, else the reason it is not provably one.
+    For the connection whose role can only read: see 3 in this file's header."""
+    if not isinstance(q, str):
+        return "its sql is not text"
+    if any(ord(c) > 126 or (ord(c) < 32 and c not in SPACE) for c in q):
+        return "it holds a character outside plain ASCII"
+    s = q.lower()
+    if "/*" in s or "--" in s:
+        return "it holds a comment"
+    if "\\" in s:
+        return "it holds a backslash, which can move where a string ends"
+    body = s.strip(SPACE)
+    if body.endswith(";"):
+        body = body[:-1].strip(SPACE)
+    if ";" in body:
+        return "it holds a semicolon before its end"
+    code, why = _snowflake_code(body)
+    if why is not None:
+        return why
+    m = re.match(r"[a-z_]+", code)
+    first = m.group(0) if m else ""
+    if first not in SNOWFLAKE_READ_START or (len(code) > len(first) and WORD_CHAR.match(code[len(first)])):
+        return "it does not start with select, with, show, describe, desc or explain"
+    if "->>" in code:
+        return "it runs a second statement with ->>"
+    words = set(re.findall(r"[a-z_][a-z0-9_$]*", code))
+    hit = sorted(words & SNOWFLAKE_WRITE_WORDS)
+    if hit:
+        return "it holds " + ", ".join(hit) + " outside a string"
+    if any(w.startswith("system$") for w in words):
+        return "it calls a system$ function, which can act"
+    return None
+
+
 def read_only_approval(tool, tool_input):
     """(True, why) when the call is read only, else (False, why it is not provably read only)."""
     if not isinstance(tool, str):
         return False, "it names no tool"
     if tool.startswith(SF_PREFIX) and tool[len(SF_PREFIX):] in SF_TOOLS:
         return True, "the read only Salesforce connection cannot write"
+    if tool == SNOWFLAKE_TOOL:
+        # A field beside sql could set the role or carry a second statement, and none is known.
+        if not isinstance(tool_input, dict) or set(tool_input) != {"sql"}:
+            return False, "its input is not one sql field and nothing else"
+        why = judge_snowflake(tool_input["sql"])
+        if why is None:
+            return True, ("one read only Snowflake statement (select, with, show, describe or explain) "
+                          "with no write word, role switch or comment outside a string")
+        return False, why
     if tool != SQL_TOOL:
         return False, "it is not one of the read only tools"
     why = judge(tool_input.get("query") if isinstance(tool_input, dict) else None)

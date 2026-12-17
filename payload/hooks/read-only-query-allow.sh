@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # read-only-query-allow.sh
-# Claude Code PreToolUse(mcp__claude_ai_Supabase__execute_sql|mcp__claude_ai_SFDC_-_Read_Only__(find|getObjectSchema|getRelatedRecords|getUserInfo|listRecentSobjectRecords|soqlQuery)|Bash) hook: approve a read only query by itself, so auto mode does not refuse it (claude-config#2343).
+# Claude Code PreToolUse(mcp__claude_ai_Supabase__execute_sql|mcp__claude_ai_Snowflake__sql_exec_tool|mcp__claude_ai_SFDC_-_Read_Only__(find|getObjectSchema|getRelatedRecords|getUserInfo|listRecentSobjectRecords|soqlQuery)|Bash) hook: approve a read only query by itself, so auto mode does not refuse it (claude-config#2343).
 #
 # On 2026-11-05 auto mode's classifier refused a plain select against a production database, with
 # the reason "[Production Reads]": its default soft deny list carries that category, and nothing
@@ -47,6 +47,14 @@
 #      each file can hold, every loop value put in, and its present text, is a read by judge().
 #      Which commands those are is scripted_queries() in lib/db-write-calls.py; anything else in
 #      the command leaves it to the usual check, and db-write-ask.sh asks.
+#   5. The claude.ai Snowflake connection's sql_exec_tool, by exact name, when its input is one sql
+#      field holding one statement that judge_snowflake() in lib/sql-read-only.py shows to be a
+#      read (#5307). That connection's role can only read, and nearly every read through it calls
+#      a Snowflake function or compares against a string, which the rules of 2 ask about. So there
+#      a function call is approved and a string's text is not read for write words; a write word,
+#      use, a comment or a second statement outside a string still leaves it to the usual check,
+#      and to db-write-ask.sh's question. No other Snowflake connection is approved, the one that
+#      can write included. The whole rule is 3 in that file's header.
 #   Since #3472 a Bash command is approved under 3 or 4 only when it is one of those by two
 #   readings: the shared reader's own, and the one it gives a caller that asks which lines it is
 #   unsure of (cli_read_approval() and asking() in lib/db-write-calls.py). The reader took a # for

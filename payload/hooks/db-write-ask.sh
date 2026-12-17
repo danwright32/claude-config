@@ -23,6 +23,11 @@
 #     migration; psql, mysql, mariadb, sqlite3 and the Supabase CLI's db and migration subcommands
 #     in a Bash command, however wrapped), and each statement goes to the same one predicate. Its
 #     header holds the rules and the tool names and counts they were calibrated on.
+#     One tool is judged by rules of its own: the claude.ai Snowflake connection's sql_exec_tool,
+#     whose role can only read (#5307). The predicate's Snowflake rules let a function call and a
+#     write word inside a string pass there, which its other rules ask about, since nearly every
+#     read through that connection holds one. Every other Snowflake connection keeps the other
+#     rules (lib/sql-read-only.py, 3 under WHAT IS READ ONLY).
 #   - Since #2632, the Supabase tools that change a database with no statement in the call, which
 #     nothing above could see: merge_branch, reset_branch, rebase_branch, delete_branch,
 #     create_branch, create_project, pause_project and restore_project, on any Supabase server,
@@ -647,6 +652,14 @@ if tool == DB_SQL:
     if ok:
         sys.exit()
     ask("execute_sql is not provably read only (" + why + "), on " + where + ". " + stmt)
+# The Snowflake connection whose role can only read is judged by the predicate too, under its
+# Snowflake rules, so what read-only-query-allow.sh approves there is not asked about. Without the
+# predicate, or with a copy that does not know the tool, the call goes on to the rules below.
+if ro is not None and tool == getattr(ro, "SNOWFLAKE_TOOL", None):
+    ok, why = ro.read_only_approval(tool, ti)
+    if ok:
+        sys.exit()
+    ask(tool + " is not provably read only (" + why + "). " + said(ti.get("sql") if isinstance(ti, dict) else None), "2536")
 
 # Any other database tool, and a database client in a Bash command (claude-config#2536). Which
 # calls those are is lib/db-write-calls.py; whether a statement is read only stays the predicate.
