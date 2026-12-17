@@ -13,8 +13,10 @@ It answers two questions and prints a verdict for each.
      packet, each to a port of its own so every line names its connection) in BURSTS bursts of
      PER_BURST with no wait inside a burst, where the monitor's heartbeat is one a second. It does
      so while the Mac is loaded: the command starts itself in this Mac's one load window
-     (tools/load-window.sh of the claude-config clone, which waits for a turn and stops its busy
-     processes itself), and counts that window's busy loops and process launching loops, never
+     (tools/load-window.sh, which waits for a turn and stops its busy processes itself; only a
+     checkout has it, so it is that of the checkout this copy is in or of the one --record
+     names, found through hooks/lib/checkout-root.sh, and an installed copy given neither
+     measures nothing and exits 69), and counts that window's busy loops and process launching loops, never
      its helpers, before and after the bursts. Then it counts the connections whose line reached
      `log stream`, waiting as long as the monitor waits and then LATE_S longer, and reads the
      kernel's own counts of skipped lines before and after.
@@ -70,6 +72,8 @@ import time
 
 sys.dont_write_bytecode = True  # a module beside this one is carried by the sync: leave no cache (#2919)
 HERE = os.path.dirname(os.path.abspath(__file__))
+PAYLOAD = os.path.normpath(os.path.join(HERE, "..", "..", ".."))  # ~/.claude when installed
+CHECKOUT_ROOT = os.path.join(PAYLOAD, "hooks", "lib", "checkout-root.sh")
 import egress  # noqa: E402
 import kernel_readings as kr  # noqa: E402
 
@@ -386,15 +390,43 @@ def record_target(checkout, home=None):
     return target
 
 
-def find_load_window(home=None, here=HERE):
-    """tools/load-window.sh: this checkout's own, or the one of the clone the sync runs from. None
-    when neither is there. The installed skill has no checkout around it."""
-    home = os.path.expanduser("~") if home is None else home
-    for tool in (os.path.normpath(os.path.join(here, "..", "..", "..", "..", "tools", "load-window.sh")),
-                 os.path.join(home, "claude-config-sync", "tools", "load-window.sh")):
+def checkout_root(payload=None, run=subprocess.run):
+    """The top level of the checkout whose payload folder `payload` is (this copy's own unless
+    given), as (top, None), or (None, why) when it is no checkout's payload, as for a copy installed
+    in ~/.claude. Asked of hooks/lib/checkout-root.sh, the one test of what a checkout is."""
+    payload = PAYLOAD if payload is None else payload
+    try:
+        r = run(["/bin/bash", CHECKOUT_ROOT, payload], capture_output=True, text=True, errors="replace",
+                stdin=subprocess.DEVNULL, timeout=30)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return None, "%s could not be asked whether %s is a checkout's payload: %s" % (CHECKOUT_ROOT, payload, e)
+    top = (r.stdout or "").strip()
+    if r.returncode != 0 or not top:
+        return None, " ".join((r.stderr or "").split()) or "%s exited %s and named no checkout" % (CHECKOUT_ROOT,
+                                                                                                    r.returncode)
+    return top, None
+
+
+def find_load_window(checkout=None, payload=None, run=subprocess.run):
+    """tools/load-window.sh, which only a checkout has, as (tool, None): that of the checkout this
+    copy of the command is in, or else of the checkout `checkout` that --record named. (None, why)
+    when neither is one: a copy installed in ~/.claude has no checkout around it, and a clone is
+    never guessed at."""
+    payload = PAYLOAD if payload is None else payload
+    whys = []
+    for what, folder in (("this copy of the command is installed, not in a checkout", payload),
+                         ("the folder --record names is no checkout either", checkout and os.path.join(checkout, "payload"))):
+        if not folder:
+            continue
+        top, why = checkout_root(folder, run)
+        if top is None:
+            whys.append("%s (%s)" % (what, why))
+            continue
+        tool = os.path.join(top, "tools", "load-window.sh")
         if os.path.isfile(tool):
-            return tool
-    return None
+            return tool, None
+        whys.append("the checkout at %s has no tools/load-window.sh" % top)
+    return None, "; and ".join(whys)
 
 
 def window_argv(tool, argv, workers, spawners):
@@ -692,10 +724,11 @@ def main(argv=None, env=None, find=find_load_window, say=print, execv=os.execv):
     if args.workers < 1 or args.spawners < 0:
         parser.error("--workers is at least 1 and --spawners at least 0: a reading rests on the load")
     if WINDOW_ENV not in env:
-        tool = find()
+        tool, why = find(args.record)
         if tool is None:
-            say("Nothing was measured: tools/load-window.sh was not found beside this checkout or in"
-                " ~/claude-config-sync, and the bursts are only a reading when fired in this Mac's load window.")
+            say("Nothing was measured: the bursts are only a reading when fired in this Mac's load window, and"
+                " tools/load-window.sh is in a checkout of the repository alone: %s. Run the copy of this command"
+                " that is inside a checkout, or give --record the folder of one." % why)
             return EXIT_NO_WINDOW
         say("Starting in this Mac's load window (%s), which waits for its turn and for merges and full suites to end."
             % tool)

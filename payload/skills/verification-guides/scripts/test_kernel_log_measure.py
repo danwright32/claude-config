@@ -410,17 +410,83 @@ class TheLoad(unittest.TestCase):
                    + 2 * (klm.REQUEST_S + klm.REQUEST_SLACK_S + 2 * egress.SETTLE_S) + 3 * egress.STREAM_STOP_S)
         self.assertLess(longest, klm.WINDOW_S)
 
-    def test_the_load_window_is_found_beside_this_checkout_or_in_the_clone_the_sync_runs_from(self):
-        with tempfile.TemporaryDirectory() as home:
-            self.assertIsNone(klm.find_load_window(home=home, here=os.path.join(home, "x", "y", "z", "scripts")))
-            tool = os.path.join(home, "claude-config-sync", "tools", "load-window.sh")
-            os.makedirs(os.path.dirname(tool))
-            with open(tool, "w", errors="replace") as f:
-                f.write("#!/bin/bash\n")
-            self.assertEqual(klm.find_load_window(home=home, here=os.path.join(home, "x", "y", "z", "scripts")), tool)
-        # In a checkout, the checkout's own.
-        self.assertEqual(klm.find_load_window(home="/nowhere"),
-                         os.path.normpath(os.path.join(HERE, "..", "..", "..", "..", "tools", "load-window.sh")))
+    def helper(self, tops):
+        """A stand in for hooks/lib/checkout-root.sh: `tops` maps a payload folder to its checkout's
+        top level, and any other folder is no checkout's payload."""
+        asked = []
+
+        def run(argv, **kw):
+            self.assertEqual(argv[:2], ["/bin/bash", klm.CHECKOUT_ROOT])
+            asked.append(argv[2])
+            top = tops.get(argv[2])
+            return type("R", (), {"returncode": 0 if top else 1, "stdout": "%s\n" % top if top else "",
+                                  "stderr": "" if top else "checkout-root: %s is in no git repository\n" % argv[2]})()
+        run.asked = asked
+        return run
+
+    def with_tool(self, top):
+        os.makedirs(os.path.join(top, "tools"))
+        with open(os.path.join(top, "tools", "load-window.sh"), "w", errors="replace") as f:
+            f.write("#!/bin/bash\n")
+        return os.path.join(top, "tools", "load-window.sh")
+
+    def test_the_load_window_is_the_one_of_the_checkout_this_copy_is_in(self):
+        top, why = klm.checkout_root()
+        if top is None:
+            self.skipTest("UNMEASURED, not passed: this copy of the command is in no checkout (%s), so its own"
+                          " checkout's load window was not looked for" % why)
+        self.assertEqual(klm.find_load_window(), (os.path.join(top, "tools", "load-window.sh"), None))
+
+    def test_the_checkout_is_asked_of_the_shared_helper_and_never_found_by_counting_folders(self):
+        with tempfile.TemporaryDirectory() as d:
+            tool = self.with_tool(os.path.join(d, "repo"))
+            run = self.helper({os.path.join(d, "repo", "payload"): os.path.join(d, "repo")})
+            self.assertEqual(klm.find_load_window(payload=os.path.join(d, "repo", "payload"), run=run), (tool, None))
+            self.assertEqual(run.asked, [os.path.join(d, "repo", "payload")])
+
+    def test_an_installed_copy_has_no_load_window_and_says_why(self):
+        with tempfile.TemporaryDirectory() as d:
+            # A clone in the usual place is not guessed at: nobody named it.
+            self.with_tool(os.path.join(d, "claude-config-sync"))
+            tool, why = klm.find_load_window(payload=os.path.join(d, ".claude"), run=self.helper({}))
+        self.assertIsNone(tool)
+        self.assertIn("installed", why)
+        self.assertIn("is in no git repository", why)
+
+    def test_an_installed_copy_uses_the_load_window_of_the_checkout_it_records_into(self):
+        with tempfile.TemporaryDirectory() as d:
+            repo = os.path.join(d, "repo")
+            tool = self.with_tool(repo)
+            run = self.helper({os.path.join(repo, "payload"): repo})
+            self.assertEqual(klm.find_load_window(checkout=repo, payload=os.path.join(d, ".claude"), run=run),
+                             (tool, None))
+
+    def test_a_folder_to_record_into_that_the_helper_refuses_lends_no_load_window(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.with_tool(os.path.join(d, "other"))
+            tool, why = klm.find_load_window(checkout=os.path.join(d, "other"), payload=os.path.join(d, ".claude"),
+                                             run=self.helper({}))
+        self.assertIsNone(tool)
+        self.assertIn(os.path.join(d, "other", "payload"), why)
+
+    def test_a_checkout_without_the_load_window_tool_has_none(self):
+        with tempfile.TemporaryDirectory() as d:
+            run = self.helper({os.path.join(d, "repo", "payload"): os.path.join(d, "repo")})
+            tool, why = klm.find_load_window(payload=os.path.join(d, "repo", "payload"), run=run)
+        self.assertIsNone(tool)
+        self.assertIn("tools/load-window.sh", why)
+
+    def test_a_helper_that_cannot_run_is_no_checkout_and_says_so(self):
+        def run(argv, **kw):
+            raise OSError("bash is gone")
+        self.assertEqual(klm.checkout_root("/somewhere/payload", run=run)[0], None)
+        self.assertIn("bash is gone", klm.checkout_root("/somewhere/payload", run=run)[1])
+
+    def test_the_real_helper_says_a_folder_in_no_repository_is_no_checkout(self):
+        with tempfile.TemporaryDirectory() as d:
+            top, why = klm.checkout_root(d)
+        self.assertIsNone(top)
+        self.assertIn("checkout", why)
 
     def test_the_bursts_stay_under_the_kernels_own_limit_and_well_over_the_heartbeat(self):
         # A connect and its close are a line each, and the kernel writes at most 1,000 a minute.
@@ -519,7 +585,7 @@ class TheCommand(unittest.TestCase):
             err, sys.stderr = sys.stderr, said
             try:
                 with self.assertRaises(SystemExit) as stop:
-                    klm.main(argv, env={}, find=lambda: self.fail("looked for a load window"),
+                    klm.main(argv, env={}, find=lambda checkout: self.fail("looked for a load window"),
                              execv=lambda *a: self.fail("ran"))
             finally:
                 sys.stderr = err
@@ -572,17 +638,22 @@ class TheCommand(unittest.TestCase):
 
     def test_with_no_load_window_to_run_in_nothing_is_measured_and_the_exit_says_so(self):
         said = []
-        code = klm.main(["--label", "a-mac"], env={}, find=lambda: None, say=said.append,
-                        execv=lambda *a: self.fail("ran"))
+        code = klm.main(["--label", "a-mac"], env={}, say=said.append, execv=lambda *a: self.fail("ran"),
+                        find=lambda checkout: (None, "this copy is installed: it is in no git repository"))
         self.assertEqual(code, klm.EXIT_NO_WINDOW)
         self.assertIn("load-window.sh", " ".join(said))
+        self.assertIn("this copy is installed: it is in no git repository", " ".join(said))
+        self.assertIn("--record", " ".join(said), "what to do about it")
 
     def test_outside_a_load_window_the_command_starts_itself_in_one(self):
         ran = []
         with tempfile.TemporaryDirectory() as d:
             repo = self.checkout(os.path.join(d, "repo"))
-            klm.main(["--label", "a-mac", "--record", repo], env={}, find=lambda: "/repo/tools/load-window.sh",
-                     say=lambda s: None, execv=lambda path, argv: ran.append((path, argv)))
+            asked = []
+            klm.main(["--label", "a-mac", "--record", repo], env={}, say=lambda s: None,
+                     find=lambda checkout: asked.append(checkout) or ("/repo/tools/load-window.sh", None),
+                     execv=lambda path, argv: ran.append((path, argv)))
+        self.assertEqual(asked, [repo], "the checkout to record into is offered for its load window")
         self.assertEqual(ran[0][0], "/bin/bash")
         self.assertEqual(ran[0][1][-4:], ["--label", "a-mac", "--record", repo])
 

@@ -296,8 +296,9 @@ second, so a stream that lost lines only when many came at once would show every
 no run can show of itself that it does not. The measuring command,
 [scripts/kernel_log_measure.py](scripts/kernel_log_measure.py), fires 10 bursts of 25 connections
 of the reader's own kind while the Mac is loaded (it starts itself in the Mac's one load window,
-`tools/load-window.sh` of the claude-config clone) and counts the ones whose line reached the
-stream. Each result is a record in [kernel-log-readings.json](kernel-log-readings.json), under a
+`tools/load-window.sh`, which only a checkout has: that of the checkout the command is run from
+or of the one `--record` names, and the installed copy given neither measures nothing) and
+counts the ones whose line reached the stream. Each result is a record in [kernel-log-readings.json](kernel-log-readings.json), under a
 name somebody chose for the Mac that took it, with the macOS version, the date, the cores, the
 load it ran under and the counts. A reading is matched by its macOS version alone: one reading
 covers every Mac on that macOS version, whichever Mac took it, and a new macOS version needs a
