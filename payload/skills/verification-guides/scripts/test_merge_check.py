@@ -9,6 +9,7 @@ hooks/test-require-verification-run.sh, which drives the real hook end to end.
 import difflib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -3986,6 +3987,178 @@ class Need(unittest.TestCase):
             self.assertEqual(r.returncode, 4, r.stderr)
             r = subprocess.run(cli + [SLUG, "--pr", "²"], capture_output=True, text=True, env=env)
             self.assertEqual(r.returncode, 2, r.stderr)
+
+
+class NeedModes(OlderRecord, unittest.TestCase):
+    """need() asks GitHub for the file modes with the GraphQL document written on the command line
+    (claude-config#5308), where the guard on gh reads it and sees it merges nothing. A document read
+    from a file names no pull request, so the guard held that read as a possible merge."""
+
+    MODES_CALL = re.compile(r"c(\d+):object\(oid:\$c\1\)\{\.\.\. on Commit\{oid ((?:f\d+:file\(path:\$p\d+\)"
+                            r"\{path mode type\} ?)*)\}\}")
+
+    def setUp(self):
+        super().setUp()
+        self.f.rendered(record(sha=OLD, rid=RID_OLD))
+        self.calls = []
+        self.fail_batch = None  # which modes call (counted from 1) GitHub fails, or answers with batch_text
+        self.batch_text = None
+
+    def asked(self, args):
+        """The (commit, path) pairs a modes call asks for, read from its query and variables as
+        GitHub reads them: each commit's object holds the files asked at it."""
+        fields = dict(args[i + 1].split("=", 1) for i, a in enumerate(args) if a == "-f")
+        out = set()
+        for c, body in self.MODES_CALL.findall(fields["query"]):
+            for p in re.findall(r"file\(path:\$p(\d+)\)", body):
+                out.add((fields["c" + c], fields["p" + p]))
+        return out
+
+    def modes_calls(self):
+        return [c for c in self.calls if c[:2] == ["api", "graphql"]]
+
+    def gh(self, args):
+        self.calls.append(list(args))
+        f = self.f
+        if args[:2] == ["pr", "view"]:
+            return 0, json.dumps(f.view), ""
+        if args[:2] == ["api", "graphql"]:
+            n = len(self.modes_calls())
+            if n == self.fail_batch and self.batch_text is None:
+                return 1, "", "gh: Server Error (HTTP 502)"
+            if n == self.fail_batch:
+                return 0, self.batch_text, ""
+            return 0, json.dumps(modes_answer({k: f.modes[k] for k in self.asked(args) if k in f.modes})), ""
+        url = next((a for a in args if a.startswith("repos/")), "")
+        if url == "repos/%s/contents/%s?ref=%s" % (SLUG, v.AREAS_PATH, BASE):
+            return 0, json.dumps(f.areas), ""
+        if url == "repos/%s/pulls/7/files?per_page=100" % SLUG:
+            return 0, json.dumps(f.files), ""
+        if url == "repos/%s/issues/7/comments?per_page=100" % SLUG:
+            return 0, json.dumps([{"body": b} for b in f.comments]), ""
+        for a in f.areas["areas"]:
+            if url == "repos/%s/contents/%s?ref=%s" % (SLUG, a["guide"], BASE):
+                return 0, f.guides[a["name"]], ""
+        for sha, answer in f.compares.items():
+            if url == "repos/%s/compare/%s...%s" % (SLUG, sha, HEAD):
+                return 0, json.dumps(answer), ""
+        for (a, b), answer in f.diffs.items():
+            if url == "repos/%s/compare/%s...%s" % (SLUG, a, b):
+                return 0, json.dumps(answer), ""
+        return 1, "", "gh: unexpected call %r" % (args,)
+
+    def need(self, limit=None):
+        if limit is None:
+            return mc.need(SLUG, 7, gh=self.gh, home=self.f.home)
+        saved, mc.MODES_ARGS_MAX = mc.MODES_ARGS_MAX, limit
+        try:
+            return mc.need(SLUG, 7, gh=self.gh, home=self.f.home)
+        finally:
+            mc.MODES_ARGS_MAX = saved
+
+    def two_areas(self):
+        other = "src/clients/list.ts"
+        self.merged(rows(), edit(rows(), *OWN), edit(rows(), *MAINS), edit(rows(), *OWN, *MAINS),
+                    more=[(other, rows(), edit(rows(), *OWN), edit(rows(), *MAINS), edit(rows(), *OWN, *MAINS))])
+        self.f.comments = [comment(record(sha=OLD, rid=RID_OLD), record(area="clients", sha=OLD, rid=RID_OLD))]
+        self.f.receipt(RID_OLD, OLD, areas=["invoices", "clients"],
+                       drives=({"area": "invoices", "exit": 0}, {"area": "clients", "exit": 0}))
+        self.f.rendered(record(sha=OLD, rid=RID_OLD), record(area="clients", sha=OLD, rid=RID_OLD))
+        return {(c, p) for c in (MB_THEN, OLD, MB_NOW, HEAD) for p in (PATH, other)}
+
+    @staticmethod
+    def size(args):
+        return sum(len(a.encode("utf-8")) + 1 for a in args)
+
+    def one_file_a_read(self, wanted):
+        """A limit that holds the words asking for any one file's four commits and not for two files."""
+        limit = max(self.size(mc._modes_args(mc._modes_request(SLUG, {w for w in wanted if w[1] == p})))
+                    for p in {p for _, p in wanted})
+        self.assertGreater(self.size(mc._modes_args(mc._modes_request(SLUG, wanted))), limit)
+        return limit
+
+    def test_the_modes_query_is_sent_on_the_command_line_and_answered_as_before(self):
+        self.clean_merge()
+        out = self.need()
+        calls = self.modes_calls()
+        self.assertEqual(len(calls), 1, self.calls)
+        args = calls[0]
+        self.assertNotIn("--input", args)
+        self.assertFalse([a for a in args if a.startswith("@") or "=@" in a], args)
+        self.assertTrue(all(args[i] == "-f" for i in range(2, len(args), 2)), args)
+        query = [a for a in args if a.startswith("query=")]
+        self.assertEqual(len(query), 1, args)
+        self.assertTrue(query[0].startswith("query=query("), query)
+        self.assertIn("owner=acme", args)
+        self.assertIn("name=widget", args)
+        self.assertEqual(self.asked(args), {(c, PATH) for c in (MB_THEN, OLD, MB_NOW, HEAD)})
+        self.assertEqual((out["decision"], out["run_areas"], out["faults"]), ("merge", [], {}))
+
+    def test_a_mode_the_answer_reports_changed_makes_the_record_stale_as_before(self):
+        self.clean_merge()
+        self.modes(PLAIN, PLAIN, PLAIN, EXEC)
+        out = self.need()
+        self.assertEqual(out["run_areas"], ["invoices"])
+        self.assertIn("stale-record", out["faults"]["invoices"])
+
+    def test_a_query_too_long_for_one_call_is_sent_in_several_that_ask_for_every_mode_once(self):
+        wanted = self.two_areas()
+        limit = self.one_file_a_read(wanted)
+        out = self.need(limit=limit)
+        calls = self.modes_calls()
+        self.assertEqual(len(calls), 2)
+        for args in calls:
+            self.assertLessEqual(self.size(args), limit)
+        asked = [self.asked(args) for args in calls]
+        self.assertEqual(set().union(*asked), wanted)
+        self.assertEqual(sum(len(a) for a in asked), len(wanted))
+        self.assertEqual((out["decision"], out["run_areas"]), ("merge", []))
+
+    def test_a_mode_changed_in_the_second_of_two_reads_makes_the_record_stale(self):
+        # Files are asked in the order of their paths, so the later path is in the second read.
+        wanted = self.two_areas()
+        later = max(p for _, p in wanted)
+        self.modes(PLAIN, PLAIN, PLAIN, EXEC, path=later)
+        out = self.need(limit=self.one_file_a_read(wanted))
+        self.assertEqual(len(self.modes_calls()), 2)
+        self.assertIn(later, {p for _, p in self.asked(self.modes_calls()[1])})
+        self.assertEqual(out["run_areas"], ["invoices"] if later == PATH else ["clients"])
+
+    def test_one_modes_call_that_fails_is_a_failed_read(self):
+        wanted = self.two_areas()
+        self.fail_batch = 2
+        with self.assertRaises(v.VerificationError) as e:
+            self.need(limit=self.one_file_a_read(wanted))
+        self.assertEqual(len(self.modes_calls()), 2)
+        self.assertIn("HTTP 502", str(e.exception.problems))
+
+    def test_one_modes_call_answering_an_error_is_refused_as_one_answer_would_be(self):
+        wanted = self.two_areas()
+        self.fail_batch = 2
+        self.batch_text = json.dumps({"data": None, "errors": [{"message": "Something went wrong"}]})
+        with self.assertRaises(v.VerificationError) as e:
+            self.need(limit=self.one_file_a_read(wanted))
+        self.assertIn("reported an error", str(e.exception.problems))
+
+    def test_the_largest_realistic_ask_is_cut_into_calls_under_the_limit(self):
+        # An area's record is judged against GitHub's compares, which list at most COMPARE_FILES_CAP
+        # files, so an area asks at most that many files at its four commits. Here ten areas at ten
+        # different record commits, every path long, all asked in one pass.
+        wanted = set()
+        for area in range(10):
+            commits = ["%040x" % (area * 4 + k + 1) for k in range(3)] + [HEAD]
+            for n in range(mc.COMPARE_FILES_CAP):
+                path = "src/area%d/%s/file%03d.ts" % (area, "deeply/nested/folder/" * 6, n)
+                wanted |= {(c, path) for c in commits}
+        calls = mc._modes_calls(SLUG, sorted(wanted))
+        self.assertGreater(len(calls), 1)
+        got = set()
+        for args in calls:
+            self.assertLessEqual(self.size(args), mc.MODES_ARGS_MAX)
+            got |= self.asked(args)
+        self.assertEqual(got, wanted)
+        self.assertEqual(mc._modes_calls(SLUG, [(HEAD, PATH)]),
+                         [mc._modes_args(mc._modes_request(SLUG, [(HEAD, PATH)]))])
 
 
 if __name__ == "__main__":

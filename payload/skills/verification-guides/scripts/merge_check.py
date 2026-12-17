@@ -479,6 +479,58 @@ def _modes_request(slug, wanted):
             "variables": variables}
 
 
+# The most bytes the words of one modes read in need() may take. macOS gives a program 1 MiB for its
+# words and environment together, and the guard on gh hands the whole command to every merge gate in
+# an environment variable and in JSON, so one read keeps to a tenth of that. A setting, not a
+# measurement.
+MODES_ARGS_MAX = 100000
+
+
+def _modes_args(body):
+    """gh's words for a modes read: the document and every variable on the command line, where the
+    guard on gh reads the document and sees it merges nothing (claude-config#5308). A document read
+    from a file names no pull request, so the guard holds it as a possible merge. -f sends each value
+    as the string it is, never as a number, a boolean or a file's contents."""
+    return ["api", "graphql", "-f", "query=" + body["query"]] + [
+        w for k, val in body["variables"].items() for w in ("-f", "%s=%s" % (k, val))]
+
+
+def _modes_calls(slug, wanted):
+    """gh's words for the reads that give the mode of every (commit, path) in `wanted`: one read, or
+    as many as keep each one's words within MODES_ARGS_MAX, every pair asked in exactly one. A part
+    too long is cut in half, with a file's commits kept together where they can be. One pair is
+    always one read, whatever its length."""
+    pairs = sorted(set(wanted), key=lambda w: (w[1], w[0]))
+    out, todo = [], [pairs]
+    while todo:
+        part = todo.pop(0)
+        args = _modes_args(_modes_request(slug, set(part)))
+        if len(part) > 1 and sum(len(a.encode("utf-8")) + 1 for a in args) > MODES_ARGS_MAX:
+            todo[:0] = [part[:len(part) // 2], part[len(part) // 2:]]
+        else:
+            out.append(args)
+    return out
+
+
+def _modes_joined(texts):
+    """The answers to several modes reads as one answer _modes_read takes: each read's commits side by
+    side under one repository, read by what each says (_modes_read), not by its key. One answer is
+    kept as GitHub gave it, and so is the first answer that is not one to trust whole, which the
+    judge then refuses as it would refuse that answer alone."""
+    if len(texts) == 1:
+        return texts[0]
+    repo = {}
+    for i, text in enumerate(texts):
+        try:
+            answer = json.loads(text)
+        except ValueError:
+            return text
+        if _modes_read(answer) is None:
+            return text
+        repo.update(("b%d%s" % (i, k), val) for k, val in answer["data"]["repository"].items())
+    return json.dumps({"data": {"repository": repo}})
+
+
 def _modes_read(answer):
     """{(commit, path): mode} out of GitHub's answer to _modes_request, or None when it is not an
     answer to trust whole: not an object, one that reports an error beside its data, or one holding
@@ -1690,9 +1742,12 @@ def need(slug, number, gh=_gh, home=None):
                 f.write(text)
 
         def fetch(name, what, args, absent=None):
+            keep(name, what, gh(args), absent)
+
+        def keep(name, what, got, absent=None):
             """One read for the judge, kept as the hook keeps it: the answer, `absent` on a 404 where
             the judge reads one as absent, or a .err saying why there is none."""
-            rc, text, err = gh(args)
+            rc, text, err = got
             stem = name.rsplit(".", 1)[0]
             if rc == 0:
                 put(name, text)
@@ -1717,7 +1772,12 @@ def need(slug, number, gh=_gh, home=None):
             # As the hook does: the pull request's own copy, only where it changes the file (#5263).
             fetch("areas.head.json", "%s at the head commit %s" % (v.AREAS_PATH, head),
                   raw + ["repos/%s/contents/%s?ref=%s" % (slug, v.AREAS_PATH, head)])
-        answer = verdict(work, home=home, record=False)
+        def judge(final=False):
+            # verdict(), with the judge kept: its modes_wanted are the pairs need["modes"] asks for.
+            j = _Verdict(work, home, record=False)
+            return j.run(final), j
+
+        answer, judged = judge()
         rounds = 0
         while "need" in answer:
             rounds += 1
@@ -1736,15 +1796,22 @@ def need(slug, number, gh=_gh, home=None):
                           "the changes from %s to %s" % (d["from"], d["to"]),
                           ["api", "repos/%s/compare/%s...%s" % (slug, d["from"], d["to"])])
             if ask.get("modes"):
-                put("modes.ask", json.dumps(ask["modes"]))
-                fetch("modes.json", "the file modes", ["api", "graphql", "--input", os.path.join(work, "modes.ask")])
+                # The pairs ask["modes"] names, in as many reads as keep each one's words short
+                # enough to stand on the command line, and the first read that fails is the answer.
+                reads = []
+                for args in _modes_calls(judged.slug, judged.modes_wanted):
+                    reads.append(gh(args))
+                    if reads[-1][0] != 0:
+                        break
+                rc, _text, err = reads[-1]
+                keep("modes.json", "the file modes", (rc, _modes_joined([r[1] for r in reads]) if rc == 0 else "", err))
             if ask.get("repo"):
                 fetch("repo.json", "whether %s is public" % slug, ["api", "repos/%s" % slug])
             for lst in ask.get("listings") or []:
                 if SHA_PAIR.match(lst.get("commit") or "") and SHOTS_FOLDER.match(lst.get("folder") or ""):
                     fetch(os.path.join("shots", lst["commit"] + ".json"), "the pictures in %s at %s" % (lst["folder"], lst["commit"]),
                           ["api", "repos/%s/contents/%s?ref=%s" % (slug, lst["folder"], lst["commit"])])
-            answer = verdict(work, home=home, final=rounds >= NEED_ROUNDS, record=False)
+            answer, judged = judge(final=rounds >= NEED_ROUNDS)
 
     problems = answer["problems"]
     stops = [(p["kind"], p["message"]) for p in problems if p["kind"] in NEED_STOPS]
