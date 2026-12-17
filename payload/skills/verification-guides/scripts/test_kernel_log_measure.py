@@ -381,19 +381,50 @@ class TheLoad(unittest.TestCase):
         return {"workers": list(workers), "spawners": list(spawners)}
 
     def test_load_that_ran_for_the_whole_of_the_bursts_is_load(self):
-        self.assertIsNone(klm.load_gap(18, 9, self.running([18, 18], [9, 9])))
+        self.assertIsNone(klm.load_gap(18, 9, self.running([18, 18], [9, 9]), 18))
 
     def test_a_run_outside_a_load_window_says_so(self):
-        self.assertIn("load window", klm.load_gap(18, 9, self.running([0, 0], [0, 0])))
+        self.assertIn("load window", klm.load_gap(18, 9, self.running([0, 0], [0, 0]), 18))
 
     def test_load_that_ended_before_the_bursts_did_is_no_load(self):
-        self.assertIn("before the bursts", klm.load_gap(18, 9, self.running([18, 0], [9, 0])))
+        self.assertIn("before the bursts", klm.load_gap(18, 9, self.running([18, 0], [9, 0]), 18))
 
     def test_fewer_busy_loops_than_asked_for_is_no_load(self):
-        self.assertIn("6 of the 18 busy", klm.load_gap(18, 9, self.running([18, 6], [9, 9])))
+        self.assertIn("6 of the 18 busy", klm.load_gap(18, 9, self.running([18, 6], [9, 9]), 18))
 
     def test_fewer_launching_loops_than_asked_for_is_no_load(self):
-        self.assertIn("2 of the 9", klm.load_gap(18, 9, self.running([18, 18], [2, 9])))
+        self.assertIn("2 of the 9", klm.load_gap(18, 9, self.running([18, 18], [2, 9]), 18))
+
+    def test_less_load_than_the_command_asks_for_on_these_cores_is_not_under_load_though_all_of_it_ran(self):
+        why = klm.load_gap(1, 0, self.running([1, 1], [0, 0]), 18)
+        self.assertIn("lighter than the 18 busy loops and 9 launching loops", why)
+        self.assertIn("not fired under load", why)
+        self.assertIsNone(klm.load_gap(1, 1, self.running([1, 1], [1, 1]), 1), "all the load a one core Mac is asked for")
+
+    def test_the_command_sizes_its_load_with_the_rule_the_readings_are_held_to(self):
+        cores = os.cpu_count() or 1
+        workers, spawners = kr.load_asked(cores)
+        ran = []
+        klm.main([], env={}, say=lambda s: None, find=lambda checkout: ("/repo/tools/load-window.sh", None),
+                 execv=lambda path, argv: ran.append(argv))
+        cut = ran[0].index("--")
+        self.assertEqual(ran[0][4:cut][:4], ["--workers", str(workers), "--spawners", str(spawners)])
+
+    def test_the_command_refuses_a_lighter_load_before_it_takes_the_window(self):
+        cores = os.cpu_count() or 1
+        workers, spawners = kr.load_asked(cores)
+        for argv in (["--workers", str(workers - 1)], ["--spawners", str(spawners - 1)]):
+            with tempfile.TemporaryFile("w+", errors="replace") as said:
+                err, sys.stderr = sys.stderr, said
+                try:
+                    with self.assertRaises(SystemExit) as stop:
+                        klm.main(argv, env={}, find=lambda checkout: self.fail("looked for a load window"),
+                                 execv=lambda *a: self.fail("ran"))
+                finally:
+                    sys.stderr = err
+                said.seek(0)
+                self.assertEqual(stop.exception.code, klm.EXIT_USAGE, argv)
+                self.assertIn("at least %d" % workers, said.read(), argv)
 
     def test_the_command_runs_itself_in_the_macs_one_load_window(self):
         argv = klm.window_argv("/repo/tools/load-window.sh", ["--label", "a-mac", "--record", "/repo"], workers=18,

@@ -51,6 +51,10 @@ line was lost and NSURLSession leaves a line.
 
   kernel_log_measure.py [--label <a name for the Mac>] [--record <checkout>] [--workers N] [--spawners M]
 
+--workers and --spawners may raise the load and never lower it: the least is a busy loop for every
+core and a launching loop for every two (kernel_readings.load_asked), which is also the least load
+a reading that found no drop is believed under.
+
 --record takes the folder of a checkout of the repository this skill is kept in, and writes the
 reading into that checkout's payload/skills/verification-guides/kernel-log-readings.json, under
 the label, for a pull request. It refuses the installed copy under ~/.claude, which the sync would
@@ -623,6 +627,7 @@ def today():
 def measure(args, env):
     """Take the reading. Returns the record, whatever it found."""
     pgid = env.get(WINDOW_ENV, "")
+    cores = os.cpu_count() or 0  # the record's cores and the load it is held to are one number
     load = {"workers": args.workers, "spawners": args.spawners, "running": {"workers": [0, 0], "spawners": [0, 0]},
             "average_1m": [None, None], "why": None}
 
@@ -645,7 +650,7 @@ def measure(args, env):
         note_load(0)
         fired = fire_bursts(egress.probe_connect, time.sleep, time.monotonic)
         note_load(1)
-        load["why"] = load_gap(args.workers, args.spawners, load["running"])
+        load["why"] = load_gap(args.workers, args.spawners, load["running"], cores)
         there = count(lines, fired)
         try:
             after = egress.kernel_settings()
@@ -666,7 +671,7 @@ def measure(args, env):
                    "this_mac_why": why}
     finally:
         stream.stop()
-    return reading(args.label, kr.macos_version(), build_version(), today(), os.cpu_count() or 0, load, drop, skipped,
+    return reading(args.label, kr.macos_version(), build_version(), today(), cores, load, drop, skipped,
                    lines.losses, request), load
 
 
@@ -700,16 +705,18 @@ class Parser(argparse.ArgumentParser):
 def main(argv=None, env=None, find=find_load_window, say=print, execv=os.execv):
     argv = sys.argv[1:] if argv is None else list(argv)
     env = os.environ if env is None else env
-    cores = os.cpu_count() or 1
+    workers, spawners = kr.load_asked(os.cpu_count() or 1)
     parser = Parser(prog="kernel_log_measure.py", description="Measure whether the kernel's connection log loses lines in"
                     " bursts under load, and whether a request through NSURLSession leaves a line (claude-config#5274).")
     parser.add_argument("--label", help="a name for this Mac in the readings, never its host name")
     parser.add_argument("--record", metavar="CHECKOUT",
                         help="write the reading into this checkout of the repository the skill is kept in, for a pull"
                              " request. Never the installed copy under ~/.claude")
-    parser.add_argument("--workers", type=int, default=cores, help="busy loops of the load window (default: the cores)")
-    parser.add_argument("--spawners", type=int, default=max(1, cores // 2),
-                        help="process launching loops of the load window (default: half the cores)")
+    parser.add_argument("--workers", type=int, default=workers,
+                        help="busy loops of the load window (default and least: the cores, %d)" % workers)
+    parser.add_argument("--spawners", type=int, default=spawners,
+                        help="process launching loops of the load window (default and least: half the cores, %d)"
+                             % spawners)
     args = parser.parse_args(argv)
     target = None
     if args.record is not None:
@@ -721,8 +728,9 @@ def main(argv=None, env=None, find=find_load_window, say=print, execv=os.execv):
             parser.error(str(e))
     if args.label is not None and kr.label_gap(args.label):
         parser.error(kr.label_gap(args.label))
-    if args.workers < 1 or args.spawners < 0:
-        parser.error("--workers is at least 1 and --spawners at least 0: a reading rests on the load")
+    if args.workers < workers or args.spawners < spawners:
+        parser.error("--workers is at least %d and --spawners at least %d on this Mac: a reading rests on the load, and"
+                     " one taken under less is not believed" % (workers, spawners))
     if WINDOW_ENV not in env:
         tool, why = find(args.record)
         if tool is None:

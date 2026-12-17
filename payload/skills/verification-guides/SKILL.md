@@ -259,8 +259,9 @@ not be written or read. The receipt records it as `egress.ledger`: `drive_beats`
 they came `from`, `failure`) and `failure`.
 
 The kernel's own connection log is read too, by the same stream (#5236). macOS's kernel writes a
-line for every TCP connect and every UDP connect a process makes off this machine, whoever signed
-the program: it names the process, its pid, both ports and the interface, and no address, and a
+line for the TCP connects and UDP connects a process makes off this machine through a socket,
+whoever signed the program, but not for a request made through NSURLSession, which left no line
+when measured (#5274): a line names the process, its pid, both ports and the interface, and no address, and a
 second line when the connection closes carries the bytes sent. The kernel writes at most 1,000
 lines a minute for each protocol, for the whole Mac, and counts the ones it skips. The monitor
 ties a line to the run by its pid: serve, anything in serve's process group and their descendants,
@@ -307,7 +308,10 @@ has a reading which lost no line and none which lost one or whose stream said it
 A record that says it lost none is believed only when its own counts say so too: all 250
 connections fired and logged within the 5 seconds the monitor waits at the end of a run, no line
 skipped by the kernel, no loss said by the stream, and every busy loop and process launching loop
-of the load window (its loops alone, never its helpers) running before the bursts and after. A
+of the load window (its loops alone, never its helpers) running before the bursts and after. The
+load is at least what the command asks for by itself, a busy loop for every core of the Mac that
+took the reading and a launching loop for every two: a record taken under less was not taken under
+load and is not believed, and the command refuses to start with less. A
 reading that fired only some, that saw the kernel skip lines, or whose lines came late has a
 verdict of its own, shows nothing either way and is not recorded. With no reading of that exact
 version, with one that measured nothing, with a readings file that cannot be read, or with a

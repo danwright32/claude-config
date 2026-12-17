@@ -21,8 +21,9 @@ What callers can rely on:
                                measured nothing and a file in any other shape are all a gap.
   record_gap(record)           a record that says "none" is believed only when its own counts say
                                so too: the whole plan of bursts fired and logged, none missing,
-                               late or skipped, no loss said by the stream, and the load it asked
-                               for running before and after. Any other is no record at all.
+                               late or skipped, no loss said by the stream, and at least the load
+                               the command asks for on that Mac's cores (load_asked) running
+                               before and after. Any other is no record at all.
   write_reading(path, record)  refuses a record the reader would not accept, and never writes over
                                a file it could not read.
 
@@ -87,13 +88,29 @@ def _whole(n):
     return isinstance(n, int) and not isinstance(n, bool) and n >= 0
 
 
-def load_gap(workers, spawners, running):
-    """Why the bursts were not fired under the load asked for, or None. `running` is the busy loops
-    and the process launching loops of the load window counted before the bursts and after them:
+def load_asked(cores):
+    """The load a reading is taken under on a Mac of `cores` cores, as (busy loops, process launching
+    loops): what the measuring command asks its load window for, and the least a reading that
+    found no drop is believed under."""
+    return cores, max(1, cores // 2)
+
+
+def load_gap(workers, spawners, running, cores):
+    """Why the bursts were not fired under load, or None. Load is at least what load_asked gives for
+    the `cores` of the Mac, all of it running: `running` is the busy loops and the process
+    launching loops of the load window counted before the bursts and after them,
     {"workers": [before, after], "spawners": [before, after]}. The window's helpers are never in
     those counts, so loops that died cannot pass as load."""
     if not _whole(workers) or not _whole(spawners) or workers < 1:
         return "the load asked for was %r busy loops and %r launching loops, which is no load" % (workers, spawners)
+    if not _whole(cores) or cores < 1:
+        return ("the cores of the Mac are not known (%r), so the load a reading is held to on it is not known either"
+                % (cores,))
+    least = load_asked(cores)
+    if workers < least[0] or spawners < least[1]:
+        return ("the bursts were not fired under load: the %d busy loops and %d launching loops asked for are lighter"
+                " than the %d busy loops and %d launching loops a reading is taken under on %d cores"
+                % (workers, spawners, least[0], least[1], cores))
     counts = {}
     for kind in ("workers", "spawners"):
         got = running.get(kind) if isinstance(running, dict) else None
@@ -134,7 +151,7 @@ def none_gap(r):
     load = r.get("load")
     if not isinstance(load, dict):
         return "it does not say what load the bursts were fired under"
-    return load_gap(load.get("workers"), load.get("spawners"), load.get("running"))
+    return load_gap(load.get("workers"), load.get("spawners"), load.get("running"), r.get("cores"))
 
 
 def record_gap(r):

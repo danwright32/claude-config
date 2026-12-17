@@ -100,6 +100,39 @@ class Readings(unittest.TestCase):
             self.assertIn("could not be read", got["gap"], what)
         self.assertIsNone(self.got(none)["gap"])
 
+    def light(self, workers, spawners, cores=18):
+        """A record that says none, with every count clean, taken under `workers` busy loops and
+        `spawners` launching loops, all of them running before the bursts and after."""
+        return changed(record(), cores=cores, load={"workers": workers, "spawners": spawners,
+                                                    "running": {"workers": [workers, workers],
+                                                                "spawners": [spawners, spawners]}})
+
+    def test_a_none_taken_under_less_load_than_the_command_asks_for_is_not_under_load(self):
+        asked = kr.load_asked(18)
+        self.assertEqual(asked, (18, 9))
+        for workers, spawners in ((1, 0), (1, 1), (17, 9), (18, 8), (18, 0)):
+            got = self.got(self.light(workers, spawners))
+            self.assertIsNotNone(got["gap"], (workers, spawners))
+            self.assertIn("lighter than the 18 busy loops and 9 launching loops", got["gap"], (workers, spawners))
+            self.assertIn("not fired under load", got["gap"])
+
+    def test_a_none_taken_under_the_load_the_command_asks_for_or_more_is_believed(self):
+        for workers, spawners, cores in ((18, 9, 18), (24, 12, 18), (1, 1, 1), (8, 4, 8)):
+            self.assertEqual((workers >= kr.load_asked(cores)[0], spawners >= kr.load_asked(cores)[1]), (True, True))
+            self.assertIsNone(self.got(self.light(workers, spawners, cores))["gap"], (workers, spawners, cores))
+
+    def test_a_none_that_does_not_say_its_cores_has_no_load_to_be_held_to(self):
+        for cores in (None, 0, "18", True):
+            got = self.got(self.light(18, 9, cores))
+            self.assertIn("cores", got["gap"] or "", repr(cores))
+
+    def test_the_reading_the_skill_ships_is_believed(self):
+        mine = [r for r in kr.read_readings(kr.READINGS) if r["drop"] == kr.DROP_NONE]
+        self.assertTrue(mine, "the skill ships a reading that found no drop")
+        for r in mine:
+            self.assertIsNone(kr.kernel_reading(kr.READINGS, r["macos"])["gap"], r["label"])
+            self.assertGreaterEqual((r["load"]["workers"], r["load"]["spawners"]), kr.load_asked(r["cores"]))
+
     def test_a_record_of_any_other_verdict_is_read_whatever_its_counts(self):
         for drop in (kr.DROP_PARTIAL, kr.DROP_SKIPPED, kr.DROP_LATE, kr.UNMEASURED):
             got = self.got(changed(record(drop=drop), bursts={"fired": 3, "logged": 3, "late": 2},
