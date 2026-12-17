@@ -172,8 +172,8 @@ repeated reports, so `reports` is a lower bound. `egress.jsonl` beside the recei
 own log of every report and every refusal as it arrived, and of every canary and test connection
 as it was made.
 
-Serve's profile blocks nothing. The profile of drive calls refuses one kind of connection and
-nothing else (#3319, Dan's decision of 2026-11-24): a UDP connect to port 443 on any address but
+Serve's profile refuses no connection. The profile of drive calls refuses one kind of connection and
+no other (#3319, Dan's decision of 2026-11-24): a UDP connect to port 443 on any address but
 loopback, by a process whose executable file is named `chrome-headless-shell`, the helper browser a
 drive helper starts. That browser asks, before its first address lookup, whether a fixed public
 IPv6 address could be reached. The attempt sends nothing and closes before `lsof` can read it, so
@@ -258,6 +258,15 @@ not be written or read. The receipt records it as `egress.ledger`: `drive_beats`
 `reported`, `unmade`, `unclosed`, `failure`), `other_runs` (`runs`, `unreported`, the receipt ids
 they came `from`, `failure`) and `failure`.
 
+A line in that ledger excuses a connection, so nothing a run serves or drives may write one
+(#5267). Every sandbox profile a run uses refuses file writes under the ledger's folder, named by
+its real path, and to each folder and symlink on the way to it, so the folder above cannot be
+renamed away and another put in its place. Serve, a drive call and everything they start can
+change nothing there, and write everywhere else as they would under no sandbox. The monitor and
+the drive harness, which write the ledger, run under no profile. What this does not cover,
+stated: a program the served app has launchd start runs under no profile, and nothing keeps it
+out of the folder.
+
 The kernel's own connection log is read too, by the same stream (#5236). macOS's kernel writes a
 line for the TCP connects and UDP connects a process makes off this machine through a socket,
 whoever signed the program, but not for a request made through NSURLSession, which left no line
@@ -268,7 +277,9 @@ ties a line to the run by its pid: serve, anything in serve's process group and 
 and whatever a drive call started, from a record of the process table it keeps for the whole run,
 so a child that has exited can still be tied to its parent. A line by a process that is alive
 under no sandbox is some other program's, since everything a run starts is under the monitor's,
-and so is one by anything such a program started. Each monitor's own short programs (a canary,
+and so is one by anything such a program started. The exception is a program that started during
+the run with launchd as its parent (#5267): the served app can have launchd start one, and it
+then runs under no sandbox, so being under none rules it out of nothing. Each monitor's own short programs (a canary,
 the test connection beside a drive call) say their pid in the ledger, for this run and for every
 other run on the Mac, whose log shows them too. Two rules follow.
 
@@ -288,9 +299,18 @@ other run on the Mac, whose log shows them too. Two rules follow.
   tied to the run or ruled out, and the kernel's settings for the log were the ones measured at
   the start and at the end. Where it was not, the run is `unmeasured` as before and the reason
   says why the log could not stand in. A line whose process was gone before the monitor ever saw
-  it, or that started during the run with launchd as its parent, can be neither tied to the run
-  nor ruled out, and one such line is enough. One skipped line is enough too: a skipped line is
-  never read as nothing having happened.
+  it, or that started during the run with launchd as its parent, under a sandbox or under none,
+  can be neither tied to the run nor ruled out, and one such line is enough. What a program
+  launchd started has started in its turn is still ruled out while that program is alive. One
+  skipped line is enough too: a skipped line is never read as nothing having happened.
+
+One kind of line is judged by nobody (#5267). The test connection beside a drive call is a UDP
+connect to port 9 by a child of the drive harness, and the drive helper is a child of that harness
+too. So while a test connection of a drive call has not said its pid, such a connect may be the
+test connection or the helper's own. One that was read going to any address but the test
+connections' own (198.51.100.1) is judged as the run's, like any other line. One to that address,
+or whose address was never read, cannot be told apart, and the run is `unmeasured` whatever the
+sandbox reported, with the lines in `egress.kernel.unjudged`.
 
 That second rule also needs a reading taken by hand (#5274). The test connections come one a
 second, so a stream that lost lines only when many came at once would show every one of them, and
@@ -344,14 +364,22 @@ found of NSURLSession, and a served app that uses it can read `clean` beside a r
 saw. The log was measured on
 macOS 27.2 on 2026-12-16, for IPv4 and for IPv6 to addresses on the local network. IPv6 through
 a gateway could not be measured there, so on a Mac that has a route for IPv6 beyond its own
-network the log stands in for nothing. The receipt records it as `egress.kernel`: `state`
+network the log stands in for nothing. The monitor reads the Mac's IPv6 routing table
+(`netstat -rn -f inet6`) when the reader begins, after each test connection of the heartbeat and
+at the end (#5267). A route counts unless it is one found on a Mac with no IPv6 beyond its
+network: one tied to a single interface, as a tunnel's default route is, the loopback's, a link
+local or multicast one, this Mac's own address, a neighbor on its network, or the prefix of the
+network it is on. So a route through a gateway counts, for every address or for one prefix. A
+route seen at any one look counts for the whole run, and so does a table that could not be read
+or was in a shape never measured. What the log shows of the run's own connections is judged on
+such a Mac all the same. The receipt records it as `egress.kernel`: `state`
 (`measured` or `unmeasured`) and `why`, `stood_in`, `reading` (the `macos` version, the `readings`
 of it, `gap` saying why they let the log stand in for nothing, or null, and what they found of
 `nsurlsession`), `lines`, `others`, `this_machine`, `failed`,
 `unparsed`, `skipped` for each protocol, `test_connections` (`made`, `logged`), the first 20
 `unreported` (process, pid, port, protocol, `family`, interface, addresses, those `outside` the
 allowed hosts, `name_error` saying why an address could not be read, and the bytes and packets
-sent where the connection had closed) and the first 20 `untied`.
+sent where the connection had closed), the first 20 `untied` and the first 20 `unjudged`.
 `egress.jsonl` has a `kernel` event for each line that may have been the run's when it was read.
 Its `whose` is what was known then: `run`, or null for a line not yet tied to the run or ruled
 out, which the test connection beside a drive call is until it has said its pid. The verdict

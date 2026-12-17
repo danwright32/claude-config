@@ -494,6 +494,13 @@ class RecordedRuns(unittest.TestCase):
                 record(source)
         with self.assertRaisesRegex(ValueError, "judges no run"):
             record("KernelTies.test_what_a_program_under_no_sandbox_started_is_not_the_runs")
+        # A fixture that hands the monitor something no replay hands it: a ledger line timed by the
+        # real clock, which every later replay would read as an old one.
+        with self.assertRaisesRegex(ValueError, "cannot be replayed: a ledger line of .* was written on the real clock"):
+            record("KernelTies.test_a_canary_gone_before_it_was_seen_is_known_by_the_pid_it_said")
+        # And one that sets what the recorder does not write down: its record reads another verdict.
+        with self.assertRaisesRegex(ValueError, "does not read as the fixture did: clean .* where the fixture read unmeasured"):
+            record("KernelRule.test_a_process_table_that_stopped_being_read_is_unmeasured")
 
 
 if __name__ == "__main__":

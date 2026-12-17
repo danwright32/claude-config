@@ -12,8 +12,9 @@ How, and why this way (measured on macOS 26 without a password, 2026-10-23; see 
   * serve and the drive helper run under `sandbox-exec` with a profile that ALLOWS every outbound
     connection but asks the kernel to REPORT each one whose remote is not localhost, tagged with
     this run's id. A sandbox is inherited by every descendant whatever its process group or
-    session, so a child that daemonizes is still seen. Serve's profile blocks nothing: the app
-    behaves as it would anywhere else.
+    session, so a child that daemonizes is still seen. Serve's profile refuses no connection, and
+    no write but one into the monitor's own ledger (below): the app behaves as it would anywhere
+    else.
   * ONE kind of connection is refused, in the profile of drive calls only (claude-config#3319,
     Dan's decision of 2026-11-24): a UDP connect to port 443 on any address but this machine's
     loopback, by a process whose executable file is named chrome-headless-shell, the helper
@@ -119,6 +120,14 @@ How, and why this way (measured on macOS 26 without a password, 2026-10-23; see 
     made while this run measured and never reported makes this run `unmeasured`, and so does a
     line of the ledger that cannot be written or read. A report still outstanding there is waited
     for no longer than SETTLE_S after it was asked for.
+  * A line in the ledger excuses a connection, so nothing that runs under a run's profiles may
+    write one (claude-config#5267). Every profile refuses file writes under the ledger's folder,
+    named by its real path, and to each name on the way to it, so the folder above cannot be
+    renamed away and a symlink put where it was (ledger_rule). The monitor and the drive
+    harness, which write the ledger, run under no profile. Measured on macOS 27.2: every way a
+    file there can be changed is refused, what is beside the folder is written as under no
+    sandbox, and no route's report changed under any profile. A program that serve has launchd
+    start runs under no profile either, and nothing here keeps it out of the folder.
   * The kernel's own connection log is read too, by the same stream (claude-config#5236; the notes
     above KERNEL_SAYS hold what was measured). It logs the socket connects a process makes off
     this machine, whoever signed the program, but not a request NSURLSession makes, which left no
@@ -130,6 +139,23 @@ How, and why this way (measured on macOS 26 without a password, 2026-10-23; see 
     every test connection in it, no line skipped by the kernel, every line read and tied to the
     run or ruled out. Where it was not whole the run is `unmeasured` as before, saying why the
     log could not stand in.
+    A line is ruled out as some other program's by a process alive under no sandbox, or by what
+    such a process started. One that started during the run with launchd as its parent is the
+    exception (claude-config#5267): serve can have launchd start a program, which is then under
+    no sandbox, so its line is neither tied to the run nor ruled out and the log stands in for
+    nothing. What such a program started in its turn is still ruled out while it is alive.
+    A UDP connect to the test connections' port by a child of a drive call's harness, while a
+    test connection of a drive call has not said its pid, may be that test connection or the
+    drive helper's own. Read going to any address but the test connections' it is judged as the
+    run's. Otherwise nobody judges it, and the run is `unmeasured` whatever was reported
+    (Kernel.unjudged).
+    The log stands in only where this Mac has no route for IPv6 beyond its own network, since
+    IPv6 through a gateway was never measured. The routing table is read when the reader
+    begins, after each test connection of the heartbeat and at the end (ipv6_routes_beyond), and
+    a route found at any one look, a table that could not be read or one in a shape never
+    measured stops the log standing in. What the log shows of the run is judged all the same.
+    No change may make a recorded run read cleaner: test_egress_replay.py replays the runs in
+    egress_replay_runs.json, each recorded with the verdict it read.
     Whole for the run is not enough by itself (claude-config#5274). The test connections come
     one a second, so a stream that lost lines only when many came at once would show every one
     of them and no skipped line. Whether it does is measured by hand, with
@@ -177,7 +203,9 @@ Env, for tests: VERIFICATION_EGRESS_SANDBOX (default /usr/bin/sandbox-exec) and
 VERIFICATION_EGRESS_LOG (default /usr/bin/log), the two tools a monitor cannot start without, and
 VERIFICATION_EGRESS_CODESIGN (default /usr/bin/codesign), which signs the beat program. And
 VERIFICATION_EGRESS_LEDGER (default ~/.claude-verification/egress-ledger), the ledger's folder: a
-test whose monitor makes no real connection sets it, so that no real run reads its lines.
+test whose monitor makes no real connection sets it, so that no real run reads its lines. It is
+also the folder every profile refuses writes to, so serve and a drive call can write nothing in
+a receipt folder or a project put inside it.
 """
 
 import collections
