@@ -14334,13 +14334,17 @@ do_sync(){
       stash_before="$(git -C "$SYNC_REPO" stash list 2>/dev/null | wc -l | tr -d ' ')"
       # With a target, a rebase onto it, which leaves the shared head out. Without one, a rebase onto
       # the shared head this run fetched and judged, named by its id (shared_head_fetched says why).
-      # The commits to replay start at the fork point git reads from the remote-tracking ref's reflog,
-      # which git pull --rebase passes the same way, as --onto <head> <fork point>.
+      # The base is chosen as git pull --rebase chooses it: the fork point git reads from the
+      # remote-tracking ref's reflog, but only where the shared branch was rewritten under it. A fork
+      # point the head already holds is dropped, and the rebase is onto the head itself, because
+      # only then does rebase leave out a commit of this clone whose change the head already holds
+      # under another id; from the fork point it would replay it, as a conflict or a second copy.
       local pull_rc=0 fork=""
       if [ -n "$target" ]; then
         pull_err="$(git -C "$SYNC_REPO" "${SYNC_GIT_IDENTITY[@]}" rebase --autostash -q "$target" 2>&1)" || pull_rc=$?
       else
         fork="$(git -C "$SYNC_REPO" merge-base --fork-point "refs/remotes/origin/$branch" HEAD 2>/dev/null || true)"
+        if [ -n "$fork" ] && git -C "$SYNC_REPO" merge-base --is-ancestor "$fork" "$up" 2>/dev/null; then fork=""; fi
         pull_err="$(git -C "$SYNC_REPO" "${SYNC_GIT_IDENTITY[@]}" rebase --autostash -q --onto "$up" "${fork:-$up}" 2>&1)" || pull_rc=$?
       fi
       if [ "$pull_rc" -ne 0 ]; then

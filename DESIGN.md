@@ -6058,9 +6058,15 @@ lock, so even one fetch per run left the ref able to change under a receive that
 Now each run fetches once. `shared_head_fetched` reads the commit that fetch left at the ref, and
 `do_sync` and `pull_from_repo_or_die` name that commit, by its id, everywhere after: the gate judges
 it (`ci_gate_blocks_pull` takes it as an argument), the send over an untested head builds on it,
-the snapshot drop compares with it and resets onto it, the rebase is `--onto <it> <fork point>`, as
-`git pull --rebase` passes it, with the fork point read from the ref's reflog, and the fast forward
-and the push's lease name it. A head that lands later, whether the other Mac pushed it or a status
+the snapshot drop compares with it and resets onto it, the rebase is onto it, and the fast forward
+and the push's lease name it. The rebase's base is chosen as `git pull --rebase` chooses it
+(`get_rebase_newbase_and_upstream` in git's `builtin/pull.c`): the fork point read from the ref's
+reflog is used, as `--onto <it> <fork point>`, only where the shared branch was rewritten under it,
+and a fork point the head already holds is dropped. That matters: rebase leaves out a commit whose
+change is already upstream under another id only when the upstream it is given is the head, so
+from the fork point it replays that commit, as a conflict or a second copy of the change. Such a
+commit is what this Mac holds after a send on top of an untested head that the adopt step had to
+step aside from. A head that lands later, whether the other Mac pushed it or a status
 run alongside fetched it, is not taken in: the next run fetches it and checks it. The send that went
 with it is refused by the lease, says so, and goes on the next run.
 
@@ -6073,7 +6079,10 @@ run's length depend on how often the other Mac pushes, and the next tick is minu
 pull's fetch, and, for a watcher tick, just after the tick's test check read its verdict, also
 fetching it into the clone as a status run would. Against the code before this change both receives
 took the newer head in; now each takes in the head it checked, and the next run takes in the newer
-one. Section 7 now fails the run's one fetch, which is the only fetch left to fail.
+one. Section 7 now fails the run's one fetch, which is the only fetch left to fail. Section 9 gives
+the clone a commit whose change the shared head holds under another id, with a later shared commit
+changing the same line: the sync leaves it out, with no conflict and no second copy. Against the
+first version of this change, which always rebased from the fork point, it stopped on a conflict.
 
 ## What CI and the merge would find is checked before a pull request opens (#5136)
 

@@ -326,6 +326,23 @@ o14="$(run B sync SYNC_IN_WATCH=1)"
 check "and the next tick, once that head has passed, takes it in and sends this Mac's edit" \
   "runs_has eleventh 'N11' && runs_has mine 'M3' && shared_has mine 'M3' && at_shared_head" "$o14"
 
+# ---- 9. a commit of this Mac's already on the shared head under another id is not replayed ----
+# As git pull --rebase does: B's commit makes the same change as one the shared repo already holds,
+# and a later shared commit changes the same line again. Replaying B's commit would conflict, or add
+# the change a second time; it is left out as already there.
+run B sync >/dev/null
+publish dup 'one' >/dev/null
+run B sync >/dev/null
+mkskill "$HB/skills/dup/SKILL.md" 'two'
+mkskill "$RB/payload/skills/dup/SKILL.md" 'two'
+git -C "$RB" add payload/skills/dup/SKILL.md
+git -C "$RB" -c user.name=fixture-b -c user.email=b@example.invalid commit -q -m "the dup skill says two, from B"
+publish dup 'two' >/dev/null
+c15="$(publish dup 'three')"
+o15="$(run B sync)"
+check "a sync leaves out this Mac's commit whose change the shared head already holds, with no conflict and no second copy" \
+  "[ \"\$(B_HEAD)\" = '$c15' ] && [ \"\$(git -C '$WB' rev-parse main)\" = '$c15' ] && shared_has dup 'three' && ! grep -q 'auto-merge\|refused to combine' <<< \"\$o15\"" "$o15"
+
 echo ""
 echo "git $("$REALGIT" --version 2>/dev/null | awk '{print $3}') on $(uname -s)"
 echo "PASS=$pass FAIL=$fail"
