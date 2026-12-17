@@ -44,10 +44,11 @@ controls, and lists every row whose verdict differs.
   --max       at most this many rows this run, to keep one run inside a time limit.
   --reading   also asks lib/call-reading.py of the new version what it would answer
               (claude-config#5081, phase 1): the calls it reads a Bash call into, each asked of
-              the new gate in the same fixture. It changes no verdict above; each row gains three
-              columns, what it would answer (refused, passed, or today where it cannot read the
-              call), how fully it read the call, and why not, and the end lists every row where
-              it would answer otherwise than the new gate, with what the reading cost a call.
+              the new gate in the same fixture. It changes no verdict above; each row gains four
+              columns, what it would answer (refused, passed, today where it cannot read the call,
+              or error where the reading failed on it), how fully it read the call, why not, and
+              how many ms reading the call took. The end lists every row where it would answer
+              otherwise than the new gate or failed, with what the reading cost a call.
 
 Every row is judged in the fixture's checkout, never in the folder it was recorded in, so the
 verdict comes from the gate and not from what that folder holds today. The checkout a call was
@@ -385,10 +386,15 @@ def read_with(reading, fix, gate, state, tool, tool_input, root, here):
     if tool != "Bash" or not isinstance(tool_input, dict) or not isinstance(tool_input.get("command"), str):
         return {"verdict": "-", "class": "not a Bash call", "why": "", "ms": None}
     command = json.loads(json.dumps(moved(tool_input, root, fix.dev)).replace(DEV, fix.dev))["command"]
-    start = time.perf_counter()
-    reading.pieces(command)
-    ms = (time.perf_counter() - start) * 1000
-    v = reading.verdict(command, lambda c: run_gate(gate, fix, "Bash", {"command": c}, state, "", here)[0])
+    # A fault in the reading on one call is that row's answer, so one recorded call cannot end
+    # the replay of all the others.
+    try:
+        start = time.perf_counter()
+        reading.pieces(command)
+        ms = (time.perf_counter() - start) * 1000
+        v = reading.verdict(command, lambda c: run_gate(gate, fix, "Bash", {"command": c}, state, "", here)[0])
+    except Exception as e:
+        return {"verdict": "error", "class": "error", "why": "%s: %s" % (type(e).__name__, e), "ms": None}
     return {"verdict": v["verdict"], "class": v["class"], "why": v["why"], "ms": ms}
 
 
@@ -453,12 +459,14 @@ def report_reading(done):
     frees = [f for f in rows if f[2] == "2" and f[7] == "passed"]
     adds = [f for f in rows if f[2] == "0" and f[7] == "refused"]
     today = [f for f in rows if f[7] == "today"]
+    same = [f for f in rows if (f[2], f[7]) in (("2", "refused"), ("0", "passed"))]
+    errors = [f for f in rows if f[7] == "error"]
     classes = {}
     for f in rows:
         classes[f[8]] = classes.get(f[8], 0) + 1
     print("reading: would let through %d the new gate refuses, would refuse %d it lets through, answers %d the same, "
-          "reads %d not at all (today's verdict kept)" % (len(frees), len(adds), len(rows) - len(frees) - len(adds) - len(today),
-                                                          len(today)))
+          "reads %d not at all (today's verdict kept), fails on %d"
+          % (len(frees), len(adds), len(same), len(today), len(errors)))
     print("reading classes: " + ", ".join("%s %d" % (k, classes[k]) for k in sorted(classes)))
     costs = sorted(float(f[10]) for f in rows if f[10])
     if costs:
@@ -468,6 +476,8 @@ def report_reading(done):
         print("READING LETS THROUGH %s (%s)" % (f[0], f[8]))
     for f in adds:
         print("READING REFUSES %s (%s)" % (f[0], f[8]))
+    for f in errors:
+        print("READING FAILED ON %s: %s" % (f[0], f[9]))
 
 
 def lost_count(records):

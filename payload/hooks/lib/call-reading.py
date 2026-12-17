@@ -63,11 +63,10 @@ SYSTEM_DIRS = {"/bin", "/usr/bin", "/usr/local/bin", "/opt/homebrew/bin", "/usr/
 ASSIGNMENT = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)\+?=")
 REDIRECT = re.compile(r"(\d*)(<<<|<<-|<<|<>|<&|>>!|>>|>\||>!|>&|&>>|&>|<|>)")
 WRITE_OPS = {">", ">>", ">|", ">!", ">>!", "&>", "&>>", "<>"}
-SEPARATORS = ("&&", "||", "|&", "|", ";", "&", "\n")
 UNKNOWN_SEPARATORS = (";;", ";&", ";|", "&|", "&!")
 BREAKS = " \t\n;&|()<>"
 END_WORDS = {"then", "elif", "else", "fi", "do", "done", "}", "esac"}
-UNREAD_WORDS = {"case", "select", "function", "coproc", "repeat", "foreach", "until_", "esac"}
+UNREAD_WORDS = {"case", "select", "function", "coproc", "repeat", "foreach"}
 
 
 def danger(name):
@@ -693,8 +692,8 @@ def read_call(text):
 # THE TABLE: what each program does with each word.
 
 class Roles:
-    def __init__(self, roles=(), code=False, extra=(), stdin="data"):
-        self.roles, self.code, self.extra, self.stdin = list(roles), code, list(extra), stdin
+    def __init__(self, roles=(), code=False, extra=()):
+        self.roles, self.code, self.extra = list(roles), code, list(extra)
 
 
 def attached(word, prefix):
@@ -791,8 +790,9 @@ GREP_LONGS = ("--color", "--colour", "--line-number", "--count", "--files-with-m
               "--ignore-case", "--invert-match", "--word-regexp", "--quiet", "--silent", "--no-messages",
               "--only-matching", "--extended-regexp", "--fixed-strings", "--perl-regexp", "--with-filename",
               "--no-filename", "--null", "--text", "--binary", "--line-buffered", "--files-without-match")
-GREP_LONG_VALUED = {"--include": TEXT, "--exclude": TEXT, "--exclude-dir": TEXT, "--color": TEXT,
-                    "--colour": TEXT, "--regexp": TEXT, "--file": READ, "--max-count": TEXT, "--context": TEXT,
+# An option whose value is optional (--color[=WHEN]) is listed only as a name: its value can only
+# be attached with =, so the next word is never taken for it.
+GREP_LONG_VALUED = {"--include": TEXT, "--exclude": TEXT, "--exclude-dir": TEXT, "--regexp": TEXT, "--file": READ, "--max-count": TEXT, "--context": TEXT,
                     "--after-context": TEXT, "--before-context": TEXT, "--label": TEXT, "--binary-files": TEXT}
 
 
@@ -1237,7 +1237,7 @@ def python(args):
         if lit.startswith("-"):
             raise Unknown("a python option this reading does not know: " + lit)
         raise Unknown("python running a file")
-    return Roles(code=True, stdin="code")
+    return Roles(code=True)
 
 
 def uniq(args):
@@ -1290,12 +1290,13 @@ TABLE = {
     "sed": sed,
     "sort": reader("bdfghiMnRrsuVczm", {"k": TEXT, "t": TEXT, "o": WRITE, "S": TEXT, "T": WRITE}, (),
                    {"--output": WRITE, "--key": TEXT, "--field-separator": TEXT}, writes=True),
-    "uniq": uniq,
     "tr": reader("cdsCu", positional=TEXT),
+    # --unified and --color take their value only after =, so they are names alone here.
     "diff": reader("uqrNwbBiyacepstTEdHlPnv", {"U": TEXT, "C": TEXT, "x": TEXT, "X": READ, "I": TEXT, "S": TEXT,
                    "W": TEXT, "L": TEXT}, ("--brief", "--recursive", "--new-file", "--ignore-all-space", "--unified",
-                   "--side-by-side", "--suppress-common-lines", "--text", "--strip-trailing-cr", "--report-identical-files"),
-                   {"--label": TEXT, "--color": TEXT, "--exclude": TEXT, "--unified": TEXT, "--ignore-matching-lines": TEXT}),
+                   "--side-by-side", "--suppress-common-lines", "--text", "--strip-trailing-cr", "--report-identical-files",
+                   "--color"),
+                   {"--label": TEXT, "--exclude": TEXT, "--ignore-matching-lines": TEXT}),
     "cmp": reader("lsbv", {"i": TEXT, "n": TEXT}),
     "comm": reader("123i"), "paste": reader("s", {"d": TEXT}), "rev": reader(""), "column": reader("tx", {"s": TEXT, "c": TEXT}),
     "nl": reader("", {"b": TEXT, "s": TEXT, "v": TEXT, "w": TEXT, "n": TEXT, "i": TEXT}),
@@ -1305,7 +1306,7 @@ TABLE = {
     "strings": reader("a", {"n": TEXT}),
     "cksum": reader(""), "md5": reader("qrpt", {"s": TEXT}), "md5sum": reader("bctw"), "sha1sum": reader("bctw"),
     "sha256sum": reader("bctw"), "shasum": reader("bctwp0", {"a": TEXT}),
-    "ls": reader(LS_FLAGS, longs=("--color", "--all", "--almost-all", "--long"), long_valued={"--color": TEXT}),
+    "ls": reader(LS_FLAGS, longs=("--color", "--all", "--almost-all", "--long")),
     "stat": reader("LlnqrsxF", {"f": TEXT, "t": TEXT, "c": TEXT}, (), {"--format": TEXT, "--printf": TEXT}),
     "file": reader("bhiLNzI", {"m": READ, "f": READ}),
     "du": reader("achksxHLPgm", {"d": TEXT, "B": TEXT}),
@@ -1770,10 +1771,12 @@ class Analysis:
     def nested(self, lst, ctx, allow_cd):
         ctx = list(ctx)
         items = []
-        for andor, _ in lst.items:
+        for andor, sep in lst.items:
             for k, p in enumerate(andor.items):
                 if self.is_cd(p):
                     after = andor.ops[k] if k < len(andor.ops) else None
+                    if sep == "&":
+                        raise Unread("a cd in a list run in the background, which moves only that list")
                     if not allow_cd or k != 0 or after not in (None, "&&"):
                         raise Unread("a cd that may not run, or that moves commands outside where it stands")
                     text, why = self.cd_text(p)
@@ -1812,6 +1815,8 @@ class Analysis:
                     continue
                 if self.is_cd(p):
                     after = andor.ops[k] if k < len(andor.ops) else None
+                    if sep == "&":
+                        raise Unread("a cd in a list run in the background, which moves only that list")
                     if k != 0:
                         raise Unread("a cd that may not run")
                     text, why = self.cd_text(p)
@@ -1918,7 +1923,9 @@ def main(argv):
     if len(argv) != 2 or argv[1] not in ("read", "pieces"):
         print("usage: call-reading.py read|pieces < command", file=sys.stderr)
         return 64
-    text = sys.stdin.read()
+    # A byte that is not UTF-8 becomes U+FFFD, so every ASCII word of the call reads as typed.
+    text = sys.stdin.buffer.read().decode("utf-8", errors="replace")
+    sys.stdout.reconfigure(errors="replace")
     p = pieces(text)
     if argv[1] == "pieces":
         p = {k: p[k] for k in ("class", "why", "calls")}

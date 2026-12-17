@@ -80,7 +80,11 @@ FIX, HOOK = os.environ["FIX"], os.environ["HOOK"]
 DEV, ELSE = FIX + "/dev", FIX + "/elsewhere"
 
 
+SAID = [0]
+
+
 def say(ok, name, why=""):
+    SAID[0] += 1
     print(("ok " if ok else "FAIL ") + name + ("" if ok else ": " + why))
 
 
@@ -140,6 +144,9 @@ ROLES = [
     ("t18", "git diff HEAD -- \"$F\"", "git", None),
     ("t19", "sed -n 1p -- \"$F\"", "sed", [["1p", "text"], ["\"$F\"", "read"]]),
     ("t20", "date -j +%s", "date", [["+%s", "text"]]),
+    ("t21", "grep --color x f", "grep", [["x", "text"], ["f", "read"]]),
+    ("t22", "diff --unified a b", "diff", [["a", "read"], ["b", "read"]]),
+    ("t23", "ls --color d", "ls", [["d", "read"]]),
 ]
 for name, text, prog, want in ROLES:
     c = first(text, prog)
@@ -237,6 +244,8 @@ UNREAD = [
     ("n19", "export PATH=/x; ls"), ("n20", "unset CDPATH; ls"), ("n21", "printf -vHOME /x; ls"),
     ("n22", "for PATH in /x; do cp a b; done"), ("n23", ": \"${CDPATH:=/w/payload}\"; cd hooks && echo x > a.sh"),
     ("n24", ": ${IFS=x}; ls"), ("n25", "echo $((N = 5)) > o"), ("n26", "print -v PATH /x; ls"),
+    # A list ended by & runs in the background, so a cd in it moves only that list.
+    ("n27", "cd /tmp & echo x > payload/LESSONS.md"), ("n28", "(cd /tmp & echo x > payload/x)"),
 ]
 for name, text in UNREAD:
     p = cr.pieces(text)
@@ -299,16 +308,25 @@ for name, cmd in EXTRA:
 for rid in ("t01", "t10", "t11", "t12"):
     say(seen.get(rid) == "passed", "%s: the text form the reading is built for passes" % rid, str(seen.get(rid)))
 print("counts " + json.dumps({k: sum(1 for x in seen.values() if x == k) for k in ("refused", "passed", "today", "unanswered")}))
+print("checks-run %d" % SAID[0])
 PY
+PYRC=$?
+RAN=""
 while IFS= read -r line; do
   case "$line" in
     "ok "*) pass=$((pass + 1)) ;;
     "FAIL "*) fail=$((fail + 1)); echo "$line" ;;
-    [0-9]". "*|counts*) echo "$line" ;;
+    "checks-run "*) RAN="${line#checks-run }" ;;
     *) echo "$line" ;;
   esac
 done < "$OUT"
-[ "$pass" -gt 0 ] || fail=$((fail + 1))
+# A traceback partway leaves the checks before it counted, so the run is judged by how it ended
+# and how many checks it made, not by whether any passed. The rows that do not hang on the gate's
+# answer to a corpus row always run; the corpus adds two for each real write both let through.
+FIXED_CHECKS=131
+[ "$RAN" = "$((pass + fail))" ] || { fail=$((fail + 1)); echo "FAIL the checks did not all report (said ${RAN:-nothing})"; }
+[ "$PYRC" -eq 0 ] || { fail=$((fail + 1)); echo "FAIL the checks ended with exit $PYRC"; }
+[ "$pass" -gt 0 ] && [ "${RAN:-0}" -ge "$FIXED_CHECKS" ] || { fail=$((fail + 1)); echo "FAIL only ${RAN:-0} checks ran, fewer than the $FIXED_CHECKS every run makes"; }
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
