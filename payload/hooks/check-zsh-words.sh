@@ -15,8 +15,9 @@
 # header says what passes: a variable holding one word, an array run as "${G[@]}", a value split on
 # purpose (${=L}, ${(f)A}, eval, setopt shwordsplit, emulate sh), a sentence or a path with a space
 # handed over as one argument, one short flag with its value, a variable standing where the command
-# reads one value (an option's value, the word after --, a here string), and everything in bash -c,
-# sh -c or a session whose shell is not zsh. A refusal says what zsh does, names the variable and
+# reads one value (the value of an option that takes one, a here string, a redirection's target),
+# and everything in bash -c, sh -c or a session whose shell is not zsh. After -- no word is read as
+# flags; file names there are still refused. A refusal says what zsh does, names the variable and
 # writes out the form to use, so there is no override: the fix is to write that form.
 #
 # A loop over what a substitution printed is refused even when the substitution happens to print

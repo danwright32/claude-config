@@ -20,14 +20,18 @@ It refuses only what it can read as one of those forms. A command it cannot plac
 read or a loop, a value built from other variables, a path with a space in it run as a program,
 the words handed to eval) passes, and so does every command in bash, sh or another shell, and
 every command that turns splitting on (setopt shwordsplit, emulate sh, ${=G}). A variable standing
-where the command reads one value passes whatever it holds: an option's value, the word after --,
-a here string, a redirection's target, a search pattern, an element of an array. What a variable
-was set to is kept as far as zsh keeps it: a function's local ends with the function, a subshell's
-and a substitution's assignments end with them, and one written in front of a command lasts for
-that command alone. In a script handed to zsh by a heredoc or a pipe, whose commands come without
-their text, a subshell's cannot be told from the rest, so a name set twice there is not judged. A
-command the shared reader could only cut crudely, or that hands a shell commands made as it runs,
-is not refused on that reading. It never runs the command: beyond the text of the call it only
+where the command reads one value passes whatever it holds: the value of an option that takes one
+(VALUED says which short options do, by command; any long option written without = counts), a
+here string, a redirection's target, a search pattern, an element of an array, a word after ssh's
+host. After -- no word is read as flags; file names there are still judged as file names. What a
+variable was set to is kept as far as zsh keeps it: a function's local ends with the function, a
+subshell's and a substitution's assignments end with them, and one written in front of a command
+lasts for that command alone, while one followed only by redirections lasts like any other. A name
+a function sets without local is not known after the function's body, since the text does not say
+where the function runs. In a script handed to zsh by a heredoc or a pipe, whose commands come
+without their text, a subshell's cannot be told from the rest, so a name set twice there is not
+judged. A command the shared reader could only cut crudely, or that hands a shell commands made as
+it runs, is not refused on that reading. It never runs the command: beyond the text of the call it only
 asks whether a word names a program on PATH.
 
 RULES is the table: one row per reading, a name and the function that finds it. A row is given
@@ -62,10 +66,9 @@ GLOBAL_OPTION = re.compile(r"[-+][A-Za-z]*g")
 # A function header as one word: `f()`, or `f(){` with the brace of its body against it.
 FUNCTION_HEAD = re.compile(r"[^\s(){}]+\(\)\{?\Z")
 # Commands a value handed over as one word instead of several does no harm to: they print it, test
-# it or read the words back out of it themselves. ssh joins its words with spaces, and the shell
-# at the far end splits them again.
+# it or read the words back out of it themselves.
 ONE_WORD_IS_FINE = {"echo", "print", "printf", "[", "[[", "test", ":", "true", "false", "return", "exit",
-                    "let", "eval", "case", "set", "shift", "ssh"} | DECLARERS
+                    "let", "eval", "case", "set", "shift"} | DECLARERS
 # The command turns word splitting on somewhere, so an unquoted variable may be split after all.
 SPLITS = re.compile(r"(?i)sh_?word_?split|\bemulate\s+(?:-\w+\s+)*(?:sh|bash|ksh)\b|\bset\s+-\w*y")
 # A substitution whose output is one value by construction, so a loop over it runs once and is right.
@@ -76,10 +79,32 @@ ONE_VALUE = re.compile(r"\bhead\s+-(?:n\s*)?1\b|\btail\s+-(?:n\s*)?1\b|\bwc\s+-|
 FILE_NAME = re.compile(r"[^\s\0]*\.[A-Za-z][A-Za-z0-9]{0,5}\Z")
 # A word that reads as a flag: one or two dashes and a letter.
 FLAG = re.compile(r"-{1,2}[A-Za-z]")
-# Short options whose next word is their value, a message, a title or a pattern, not a file.
-TAKES_A_VALUE = {"-m", "-t", "-e", "-c", "-b", "-F"}
-# A run of short options that ends in the one taking a message or a pattern: -am, -qm, -rne.
-VALUE_LAST = re.compile(r"-[A-Za-z]{1,3}[me]\Z")
+# For each command, the letters of its short options whose next word is their value (a message, a
+# pattern, a count), not a flag or a file. A command named here with no letters has no such option,
+# so the word after any of its short options is judged like any other. The row is the command's,
+# not a subcommand's: git's holds the letters any git subcommand reads a value after.
+_GREP = "efmABCdD"
+_SHELL = "co"
+VALUED = {
+    "git": "mCcbBeFnSG", "gh": "tbFRHBfqLlamSswXrp",
+    "grep": _GREP, "egrep": _GREP, "fgrep": _GREP, "rg": "efmABCgtTrjMdE", "ag": "GgmABC", "ack": "mABCg",
+    "sed": "efi", "awk": "Fvf", "jq": "fL", "psql": "cfdUhpvo", "curl": "dHXouAeFbcmwxTKE",
+    "bash": _SHELL, "sh": _SHELL, "zsh": _SHELL, "dash": _SHELL, "ksh": _SHELL,
+    "python3": "cmWX", "python": "cmWX", "node": "epr", "perl": "eE", "ruby": "eIr",
+    "head": "nc", "tail": "nc", "sort": "ktoT", "cut": "dfcb", "xargs": "InPdLEs", "tar": "fC",
+    "make": "Cfj", "date": "dfrv", "kill": "s", "diff": "UIxL", "ssh": "bcDEeFIiJLlmOopQRSWw",
+    "mkdir": "m", "touch": "trd", "stat": "ft", "du": "d", "open": "ab", "shasum": "a", "basename": "s",
+    "wc": "", "ls": "", "cat": "", "rm": "", "cp": "", "mv": "", "chmod": "", "tr": "", "dirname": "",
+}
+# For a command with no row above, the short options most often followed by a value.
+VALUED_ELSEWHERE = {"-m", "-t", "-e", "-c", "-b", "-F"}
+# One short option, or a run of them: -m, -am, -rne.
+SHORT = re.compile(r"-([A-Za-z]{1,4})\Z")
+# find's words that start with a dash and take no value; every other one (-name, -path, -newer)
+# is followed by its value.
+FIND_BARE = {"-print", "-print0", "-delete", "-empty", "-ls", "-prune", "-depth", "-follow", "-xdev", "-mount",
+             "-nouser", "-nogroup", "-true", "-false", "-quit", "-o", "-or", "-a", "-and", "-not",
+             "-L", "-H", "-P", "-E", "-X", "-d", "-s", "-x"}
 # Options that take two words, a name and then its value.
 TAKES_TWO = {"--arg", "--argjson", "--slurpfile", "--rawfile"}
 # Commands whose first word that is no option is a pattern to search for, not a file.
@@ -243,11 +268,52 @@ def _array(name, words):
     return "%s=(%s)" % (name, _shown(words))
 
 
+def _short_takes_value(command, option):
+    """Whether the word after this short option of the command is the option's value."""
+    if command == "find":
+        return option[:1] == "-" and option[1:2].isalpha() and option not in FIND_BARE
+    letters = VALUED.get(command)
+    if letters is None:
+        return option in VALUED_ELSEWHERE
+    m = SHORT.match(option)
+    if not m:
+        return False
+    run = m.group(1)
+    # In a run only the last option can be waiting for a word: after an earlier one that takes a
+    # value, the rest of the run is that value.
+    return run[-1] in letters and not any(c in letters for c in run[:-1])
+
+
+def _ssh_remote(words, at, i):
+    """Whether words[i] comes after ssh's host: ssh joins those words with spaces and the shell at
+    the far end splits them again, so one word there is as good as several."""
+    if os.path.basename(words[at]) != "ssh":
+        return False
+    j = at + 1
+    while j < i:
+        if words[j][:1] != "-":
+            return True
+        j += 2 if _short_takes_value("ssh", words[j]) else 1
+    return False
+
+
+def _only_redirections(words):
+    """Whether these words are redirections and their targets and nothing else, so that the
+    assignments in front of them are the whole command and last."""
+    i = 0
+    while i < len(words):
+        m = sw.REDIRECT_WORD.match(words[i])
+        if not m:
+            return False
+        i += 1 if m.group(1) else 2
+    return True
+
+
 def _one_value(words, at, i):
     """Whether words[i] stands where the command reads one value, whatever that value holds: an
     option's value, a here string, a redirection's target."""
     before = words[i - 1]
-    if before in TAKES_A_VALUE or VALUE_LAST.match(before):
+    if i - 1 > at and _short_takes_value(os.path.basename(words[at]), before):
         return True
     if before.startswith("--") and len(before) > 2 and "=" not in before:
         return True
@@ -290,7 +356,7 @@ def unsplit_flags(words, at, table):
         if not (got.words[0].startswith("--") or sum(1 for w in got.words if FLAG.match(w)) > 1):
             continue
         # After -- no word is a flag, and a value is one word by its place.
-        if words[i - 1] == "--" or _one_value(words, at, i):
+        if words[i - 1] == "--" or _one_value(words, at, i) or _ssh_remote(words, at, i):
             continue
         return ("this command hands $%s, which it set to \"%s\", to %s. zsh, which runs the Bash tool here, does "
                 "not split an unquoted variable into words, so %s is given all of it as one argument and answers "
@@ -313,7 +379,7 @@ def unsplit_files(words, at, table):
         # one path with a space in it, which zsh hands over whole, as it should.
         if len({w[:1] in ("/", "~") for w in got.words}) > 1:
             continue
-        if _one_value(words, at, i):
+        if _one_value(words, at, i) or _ssh_remote(words, at, i):
             continue
         # The first word a search command reads that is no option is its pattern, and a pattern
         # of dotted words (console.log error.stack) reads like file names.
@@ -491,7 +557,8 @@ class Shell:
                 if local and re.fullmatch(NAME, rest[i]):
                     self._set(rest[i], None, True)
                 i += 1
-        elif not head:
+        elif _only_redirections(words[at:]):
+            # With no command word, a redirection included, the assignments are the command.
             for name, got in sets:
                 self._set(name, got)
         # Otherwise the words in front set their variables for that one command, and zsh puts

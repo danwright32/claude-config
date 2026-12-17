@@ -226,8 +226,8 @@ allowed "a sentence that names files" 'F="notes on a.ts b.ts"; wc -c $F'
 allowed "versions, not files" 'V="1.2 1.3"; tool check $V'
 
 # A variable standing where the command reads one value is that value, whatever it holds (each
-# measured with zsh 5.9): an option's value, the word after --, a here string, a redirection's
-# target, a search pattern.
+# measured with zsh 5.9): an option's value, a here string, a redirection's target, a search
+# pattern. After -- no word is read as flags; file names there are still file names.
 allowed "a message that starts like a flag, after -m" 'MSG="--amend is refused here"; git commit -m $MSG'
 allowed "a message after -am" 'MSG="--amend is refused here"; git commit -am $MSG'
 allowed "a title that starts like a flag, after --title" 'T="--force flags are refused"; gh issue create --title $T --body x'
@@ -251,6 +251,33 @@ refused "flags in front of a redirection" 'R="--repo acme/shop --state open"; gh
 refused "file names after --" 'F="src/a.ts src/b.ts"; git log --oneline -- $F' '"${F[@]}"'
 refused "file names for grep, after its pattern" 'F="src/a.ts src/b.ts"; grep -n word $F' '"${F[@]}"'
 refused "file names in front of a redirection" 'F="src/a.ts src/b.ts"; wc -l $F > out.txt' '"${F[@]}"'
+allowed "a dotted search pattern of longer words" 'Q="console.log error.message"; rg -n $Q src'
+allowed "a pattern of file names for grep -F, the first word it reads" 'Q="settings.json hooks.json"; grep -c -F $Q README.md'
+allowed "file names as a pattern for find -name" 'P="x.ts y.ts"; find . -name $P'
+allowed "file names as the value of -m, for a command with no row in the table" 'T="index.ts utils.ts"; sometool -m $T'
+# A single letter option takes a value only for the commands it takes one for (each failure
+# measured with zsh 5.9): wc -c, ls -t and grep -c take none, so what follows them is judged.
+refused "file names after wc -c, which takes no value" 'F="src/a.ts src/b.ts"; wc -c $F' '"${F[@]}"'
+refused "file names after ls -t, which takes no value" 'F="src/a.ts src/b.ts"; ls -t $F' '"${F[@]}"'
+refused "file names after ls -lt" 'F="src/a.ts src/b.ts"; ls -lt $F' '"${F[@]}"'
+refused "flags after grep -c, which takes no value" 'O="-n -i"; grep -c $O one a.ts' '"${O[@]}"'
+refused "file names after git diff -w, which takes no value" 'F="src/a.ts src/b.ts"; git diff -w $F' '"${F[@]}"'
+refused "flags for ssh itself, in front of the host" 'O="-p 22 -i key"; ssh $O host ls' '"${O[@]}"'
+allowed "flags for the far command, after ssh's own options and the host" 'F="--all --oneline"; ssh -p 22 host git log $F'
+allowed "file names for the far command, after ssh's host" 'F="src/a.ts src/b.ts"; ssh -i key user@host wc -l $F'
+refused "flags for ssh itself, after one of its own options" 'O="-v -q"; ssh -p 22 $O host ls' '"${O[@]}"'
+refused "file names after -q, for a command with no row in the table" 'T="index.ts utils.ts"; sometool -q $T' '"${T[@]}"'
+refused "file names after find -print, which takes no value" 'F="src/a.ts src/b.ts"; find . -print $F' '"${F[@]}"'
+refused "file names after git add -v, which takes no value" 'F="src/a.ts src/b.ts"; git add -v $F' '"${F[@]}"'
+refused "file names after wc -c, the command named by its path" 'F="src/a.ts src/b.ts"; /usr/bin/wc -c $F' '"${F[@]}"'
+allowed "a message after a run of options that ends in -m" 'MSG="a.ts b.ts"; git commit -am $MSG'
+allowed "a count after head -n" 'N="a.ts b.ts"; head -n $N'
+# The table is by command, so an option another subcommand reads a value after passes for all of
+# them: git diff -b takes none, and git checkout -b takes one.
+allowed "a stated miss: file names after git diff -b" 'F="src/a.ts src/b.ts"; git diff -b $F'
+allowed "a stated miss: flags right after a long option" 'R="--repo a/b --reason x"; gh pr list --draft $R'
+allowed "a stated miss: a name a function sets without local, used after it" 'f() { G="git -C dir"; }; f; $G show'
+refused "file names after a bare --, for cat" 'F="src/a.ts src/b.ts"; cat -- $F' '"${F[@]}"'
 
 # 6. A loop over a list kept in one string, or over the lines a substitution printed.
 refused "words written out in a string" 'L="a b c"; for x in $L; do echo "$x"; done' '${=L}'
@@ -271,6 +298,13 @@ allowed "words written in the loop" 'for x in a b c; do echo "$x"; done'
 allowed "a loop in bash -c" "bash -c 'A=\$(ls src); for f in \$A; do echo \$f; done'"
 allowed "one value by construction, the current branch" 'B=$(git branch --show-current); for b in $B main; do echo $b; done'
 allowed "a list set in front of a command, for that command alone" 'L=git; L="a b c" ./run.sh; for x in $L; do echo $x; done'
+allowed "a list set in front of a command that has a redirection" 'L=git; L="a b c" ./run.sh > out.txt 2>&1; for x in $L; do echo $x; done'
+# A redirection after an assignment runs no command, so zsh keeps the assignment (measured).
+refused "set from a substitution with its errors sent away" 'A=$(find . -name x) 2>/dev/null; for d in $A; do echo $d; done' '${(f)A}'
+refused "set from a substitution, the redirection and its target two words" 'A=$(ls src) 2> /dev/null; for f in $A; do echo $f; done' '${(f)A}'
+refused "set to a command with a redirection after it, then run" 'G="git -C /x/y" 2>/dev/null; $G status' '"${G[@]}"'
+refused "set from a substitution with two redirections after it" 'A=$(ls src) 2> /dev/null > out.txt; for f in $A; do echo $f; done' '${(f)A}'
+allowed "a list set in front of a redirection and then a command" 'L=git; L="a b c" 2>/dev/null ./run.sh; for x in $L; do echo $x; done'
 # The text cannot tell a substitution that prints one line from one that prints many, so this is
 # refused on the day it prints one too, and the form the refusal names is right on both days.
 refused "a substitution that may print many lines, beside a written word" 'ID=$(jq -r .id rows.jsonl); for x in $ID other; do echo $x; done' '${(f)ID}'
@@ -300,6 +334,19 @@ check_eq "#5334 registered once as a PreToolUse hook on Bash, blocking on failur
 allowed "a quote that never closes, so the reader cuts crudely" 'G="git -C /x/y"; $G status; echo "never closed'
 allowed "a shell handed commands made as the line runs" 'G="git -C /x/y"; $G status; cat cmds.txt | bash'
 refused "control: the same command, read in full" 'G="git -C /x/y"; $G status; cat cmds.txt' '"${G[@]}"'
+
+# The text of a heredoc is not a command of the call unless zsh is the one handed it: a script
+# written to a file, an issue body that shows the mistake, a script for bash or python.
+allowed "a heredoc that writes a bash script" $'cat > /tmp/x.sh <<\'EOF\'\n#!/bin/bash\nCMD="git -C dir"\n$CMD status\nEOF'
+allowed "a heredoc that is an issue body showing the mistake" $'gh issue create --title t --body-file - <<\'EOF\'\nThe mistake: G="git -C dir"; $G show\nEOF'
+allowed "a heredoc that is an issue body, the mistake on lines of its own" $'gh issue create --title t --body-file - <<\'EOF\'\nG="git -C dir"\n$G show\nEOF'
+allowed "a heredoc with no quotes on its marker, printed by cat" $'G="git -C dir"\ncat <<EOF\n$G show\nEOF'
+allowed "a heredoc handed to bash" $'bash <<\'EOF\'\nG="git -C dir"\n$G show\nEOF'
+allowed "a heredoc handed to bash -s, with a loop" $'bash -s <<\'EOF\'\nL="a b c"\nfor x in $L; do echo $x; done\nEOF'
+allowed "a heredoc handed to python" $'python3 - <<\'PY\'\nG="git -C dir"\nprint(G)\nPY\necho $HOME'
+allowed "a heredoc that writes a message naming the flags form" $'cat > /tmp/msg.txt <<\'EOF\'\nRefuse R="--repo a/b --reason x"; gh issue close 5 $R\nEOF'
+allowed "a heredoc that writes notes showing the loop" $'cat > /tmp/notes.md <<\'EOF\'\nA=$(find . -name x)\nfor d in $A; do echo $d; done\nEOF'
+refused "control: the same script handed to zsh" $'zsh <<\'EOF\'\nG="git -C dir"\n$G show\nEOF' '"${G[@]}"'
 
 # 8. With the reader missing the command cannot be read word by word. A command whose text runs a
 # variable beside a quoted string of several words is refused as not judged; a command without that

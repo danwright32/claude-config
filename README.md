@@ -11803,11 +11803,15 @@ before it runs.
   call, and beyond that asks only whether a word names a program on PATH. A command in bash, sh or
   another shell passes, and so does one that turns splitting on (`setopt shwordsplit`, `emulate sh`,
   `${=G}`) and anything handed to `eval`. A variable standing where the command reads one value
-  passes whatever it holds: an option's value (`git commit -m $MSG`), the word after `--`, a here
-  string, a redirection's target, a search pattern, an element of an array. What a variable was set
-  to is kept only as far as zsh keeps it: a function's `local` ends with the function, a subshell's
-  and a substitution's assignments end with them, and one written in front of a command lasts for
-  that command alone. A command the shared reader could only cut crudely, or that hands a shell
+  passes whatever it holds: the value of an option that takes one (`git commit -m $MSG`,
+  `grep -e $PAT`, `--title $T`), a here string, a redirection's target, a search pattern, an element
+  of an array, a word after ssh's host. Which short options take a value is the judge's `VALUED`
+  table, one row a command: `wc -c $F`, `ls -t $F` and `grep -c $O` are refused, since those options
+  take none. After `--` no word is read as flags, and file names there are still refused
+  (`git log -- $F`). What a variable was set to is kept only as far as zsh keeps it: a function's
+  `local` ends with the function, a subshell's and a substitution's assignments end with them, and
+  one written in front of a command lasts for that command alone, while one followed only by
+  redirections (`A=$(find . -name x) 2>/dev/null`) lasts like any other. A command the shared reader could only cut crudely, or that hands a shell
   commands made as it runs, is not refused on that reading. With python3, the judge or the reader
   missing, a command is refused only when a crude reading of the text finds both halves, a variable
   first in a command and a string of several words set to a name. A new reading is a new function
@@ -11818,9 +11822,15 @@ before it runs.
   (`F=$(git ls-files | grep x); grep -n word $F`): of 100 such calls in the month measured, most
   were the correct form for finding one file, and the text cannot tell the two apart. An array
   built from such a string (`ARGS=( $G more )`), which runs nothing and holds one element where
-  several were meant. Flags standing right after another long option (`gh pr list --draft $R`),
-  which read as that option's value. And a zsh modifier after a variable (`$B:path`, where zsh
-  reads `:p` as a modifier), which is a separate item.
+  several were meant. Flags or file names standing right after a long option written without `=`
+  (`gh pr list --draft $R`), which read as that option's value. File names or flags after a short
+  option the table gives a value for another use of the same command (`git diff -b $F`, since
+  `git checkout -b` takes a branch), and after `-m`, `-t`, `-e`, `-c`, `-b` or `-F` of a command
+  the table has no row for. A variable a function sets without `local` and the call then uses
+  (`f() { G="git -C dir"; }; f; $G show`), since the text does not say where the function runs. A
+  name set twice in a script handed to zsh by a heredoc or a pipe, when the call holds a
+  parenthesis, since a subshell's commands cannot be told from the rest there. And a zsh modifier
+  after a variable (`$B:path`, where zsh reads `:p` as a modifier), which is a separate item.
 - **The re-test**, `hooks/dated-corrections-retest.py`, run by hand. It counts, by model, the
   mistake each dated correction in the global `CLAUDE.md` names, over the Bash calls in this Mac's
   session transcripts of the last 30 days, and prints four lists: no longer showing up (a candidate
