@@ -1018,7 +1018,8 @@ check "#4934 reading a checkpoint's replays starts no subshell, and reads what g
 # =================================================================================================
 # 15. With no GH_ALLOWANCE_STATE_DIR, a run's files are kept in a folder of their own in TMPDIR, so
 #     the day old sweep reads that folder and never the whole of TMPDIR, which on a Mac holds tens of
-#     thousands of entries and took the sweep's find up to 5 seconds (#5312). A process that sourced
+#     thousands of entries; the sweep's find took up to 5 seconds on the personal MacBook
+#     (measured 2026-12-16 and 17, #5312). A process that sourced
 #     an older copy of this library reads and writes the stop in TMPDIR itself, and one run can span
 #     both copies, so the stop is also written there and held from either place.
 # =================================================================================================

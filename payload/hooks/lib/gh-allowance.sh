@@ -266,13 +266,17 @@ gha__read(){ gha__set "$(gha__parse < "$1")"; }   # $1 = a file holding gh's log
 # $1 the folder; $2, where set, the place GHA__OLD is in: a stop removed from the folder takes the
 # copy written beside it there, and nothing else there is read.
 gha__sweep(){
-  local n
+  local n gone
   if [ -z "${2:-}" ]; then find "$1" -maxdepth 1 -name 'gh-allowance-stop.*' -mmin +1440 -delete 2>/dev/null; return 0; fi
+  gone="$(find "$1" -maxdepth 1 -name 'gh-allowance-stop.*' -mmin +1440 -print -delete 2>/dev/null)"
+  [ -n "$gone" ] || return 0
   while IFS= read -r n; do
     n="${n##*/}"
-    case "$n" in gh-allowance-stop.*.*) continue ;; esac
+    case "$n" in ''|gh-allowance-stop.*.*) continue ;; esac
     [ ! -e "$2/$n" ] || rm -f "$2/$n"
-  done < <(find "$1" -maxdepth 1 -name 'gh-allowance-stop.*' -mmin +1440 -print -delete 2>/dev/null)
+  done <<GONE
+$gone
+GONE
   return 0
 }
 
