@@ -24,7 +24,7 @@ suite_deadline_arm || exit $?
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # The cases that read a verdict wait for it, never on how fast a loaded machine starts node, as
-# test-db-write-ask.sh says (claude-config#5043, #5294). The cases that hold a limit set their own.
+# test-db-write-ask.sh says (claude-config#5043). The cases that hold a limit set their own.
 . "$DIR/lib/hang-wait.sh" || { echo "FAIL: lib/hang-wait.sh is missing beside this suite"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 export DB_APPLY_PICKER_CHECK_SECONDS="$HANG_S"
 ENTRY="$DIR/lib/picker-check.mjs"

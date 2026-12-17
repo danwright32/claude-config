@@ -27,7 +27,7 @@ suite_deadline_arm || exit $?
 
 HOOK_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # The cases that name a picker or take his answer wait for the picker check's verdict, never on how
-# fast a loaded machine starts node, as test-db-write-ask.sh says (claude-config#5043, #5294).
+# fast a loaded machine starts node, as test-db-write-ask.sh says (claude-config#5043).
 . "$HOOK_DIR/lib/hang-wait.sh" || { echo "FAIL: lib/hang-wait.sh is missing beside this suite"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 export DB_APPLY_PICKER_CHECK_SECONDS="$HANG_S"
 HOOK="$HOOK_DIR/lessons-merge-gate.sh"
