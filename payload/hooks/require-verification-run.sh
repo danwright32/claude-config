@@ -143,14 +143,17 @@ case "$command" in
   *ALLOW_UNVERIFIED_MERGE=1*) exit 0 ;;
 esac
 
+# The reason goes to jq on stdin: as an argument, one past the platform's limit (128 KiB on Linux)
+# stops jq from starting, and a hook that prints nothing lets the merge through. Should jq still
+# fail, a fixed refusal is printed in its place.
 deny() {
-  jq -nc --arg reason "$1" '{
+  printf '%s' "$1" | jq -Rsc '{
     hookSpecificOutput: {
       hookEventName: "PreToolUse",
       permissionDecision: "deny",
-      permissionDecisionReason: $reason
+      permissionDecisionReason: .
     }
-  }'
+  }' || printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"require-verification-run.sh refused this merge, and its reason could not be printed (jq failed). Run the merge again; set ALLOW_UNVERIFIED_MERGE=1 only once the verification run is settled by hand."}}'
   exit 0
 }
 
@@ -450,7 +453,7 @@ case "$decision" in
   refuse) deny "$text" ;;
   allow)
     if [ "$mode" = warn ] || [ "$say" = true ]; then
-      jq -nc --arg t "$text" '{hookSpecificOutput: {hookEventName: "PreToolUse", additionalContext: $t}}'
+      printf '%s' "$text" | jq -Rsc '{hookSpecificOutput: {hookEventName: "PreToolUse", additionalContext: .}}'
     fi
     exit 0 ;;
   *) judge_failed ;;

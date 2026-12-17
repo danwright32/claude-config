@@ -115,8 +115,10 @@ if spec.get("areas") != "absent":
     w(os.path.join(fake, "areas.json"), spec.get("areas_text") or json.dumps(areas))
 w(os.path.join(fake, "guide-invoices.md"), GUIDE)
 pr = spec.get("pr", 7)
-# The file the pull request changes, which a case may name to try a path of its own.
-PATH = spec.get("path", "src/invoices/list.ts")
+# The file the pull request changes, which a case may name to try a path of its own. "path_letters"
+# names one of that many letters, built here because a spec that long is past what one command line
+# argument may hold on Linux.
+PATH = ("src/invoices/%s.ts" % ("a" * spec["path_letters"])) if "path_letters" in spec else spec.get("path", "src/invoices/list.ts")
 w(os.path.join(fake, "view.json"), json.dumps({
     "number": pr, "url": "https://github.com/acme/widget/pull/%d" % pr, "headRefOid": HEAD, "baseRefOid": BASE,
     "baseRefName": "main", "body": "Fixes it.", "changedFiles": len(spec.get("files", [PATH]))}))

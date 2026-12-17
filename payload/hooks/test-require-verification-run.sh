@@ -314,6 +314,11 @@ same_calls "#5317 the long path" "$LONG"
 setup "{\"older\": true, \"merged\": \"clean\", \"path\": \"$LONG\", \"modes\": [33188, 33188, 33188, 33261]}"
 out="$(run_hook "$MERGE 7 --squash --match-head-commit $HEAD")"
 expect_deny "#5317 a mode the pull request changed, read in the last of several parts" "$out" "change to its mode is not the one the run saw"
+# A refusal longer than one command line argument may be (128 KiB on Linux, about 1 MB in all on
+# macOS) is still printed as a refusal: printed as nothing, the merge would be let through (#5317).
+setup '{"older": true, "merged": "own", "path_letters": 600000}'
+out="$(run_hook "$MERGE 7 --squash --match-head-commit $HEAD")"
+expect_deny "#5317 a refusal past any command line limit is still a refusal" "$out" "since then this pull request changed src/invoices/aaaa"
 # A part that fails is the read failing, whatever the others answered.
 setup "{\"older\": true, \"merged\": \"clean\", \"path\": \"$LONG\"}"
 printf 'gh: Server Error (HTTP 502)\n' > "$FAKE/modes.json.fail"
