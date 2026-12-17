@@ -102,6 +102,8 @@ design-score-gate.sh|main|gh pr |merge||7 --squash
 pr-review-gate.sh|main|gh pr |merge||7 --squash
 require-changelog-tag.sh|main|gh pr |merge||7 --squash
 check-closing-merge.sh|main|gh pr |merge||7 --squash
+design-score-gate.sh|main|gh issue |close||7
+design-score-gate.sh|main|gh issue |delete||7
 require-verification-run.sh|main|gh pr |merge||7 --squash
 check-work-names-merge.sh|main|gh pr |merge||7 --squash
 lessons-merge-gate.sh|main|gh pr |merge||7 --squash
@@ -117,6 +119,7 @@ check-rtk-init.sh|main||rtk|init|-g
 check-screenshot-window.sh|main||screencapture||-x /tmp/quoted-words.png
 stacked-branch-delete-gate.sh|main||git|branch|-D feature
 temp-worktree-gate.sh|main||git|worktree|add /tmp/quoted-words-wt -b x
+temp-worktree-gate.sh|main||git|worktree|add \$(mktemp -d) -b x
 db-write-ask.sh|main||psql||-c 'delete from t'
 db-write-ask.sh|main||sqlite3||a.db 'drop table t'
 check-wrapped-commands.sh|main|bash /tmp/quoted-words.sh && |git|status|
@@ -256,7 +259,7 @@ while IFS='|' read -r hook who front program sub rest; do
 done <<< "$ROWS"
 check_eq "control: rows were asked inside a command that opens as a payload does" "asked" "$([ "$as_payload" -ge 40 ] && echo asked || echo "only $as_payload")"
 
-echo "a cut flag, a cut word beside one and a cut word in a substitution a string holds are answered as the plain command is"
+echo "a cut flag, a cut word beside one, a cut word in a substitution a string holds and a judged value in a dollar quote are answered as the plain command is"
 # hook|who|the plain command|a spelling of it. The plain command's answer is first shown to be
 # no answer to a command naming nothing, so a row cannot pass for a gate that reads neither.
 while IFS='|' read -r hook who plain cmd; do
@@ -289,7 +292,59 @@ amend-force-push-gate.sh|agent|git commit --amend -m x|git commit "--"'amend' -m
 amend-force-push-gate.sh|agent|echo "$(git push --force origin main)"|echo "$(g\it pu\sh --f\orce origin main)"
 no-verify-gate.sh|agent|echo "$(git commit -n -m x)"|echo "$(git c\ommit -\n -m x)"
 env-print-gate.sh|agent|echo "$(env)"|echo "$(e\nv)"
+check-gh-watch-interval.sh|main|gh run watch 123 --interval 30|gh run watch 123 --interval $'30'
+check-gh-watch-interval.sh|main|gh run watch 123 -i 30|gh run watch 123 -i $'30'
+check-gh-watch-interval.sh|main|gh run watch 123 --interval 30|gh run watch 123 --interval $'\x33\x30'
+check-gh-watch-interval.sh|main|gh run watch 123 --interval 30|gh run watch 123 --interval 3$'0'
+check-gh-watch-interval.sh|main|gh pr checks 7 --watch --interval 30|gh pr checks 7 --watch --interval $'30'
+check-gh-watch-interval.sh|main|gh run watch 123 --interval 30|gh run watch $'30' --interval $'30'
+design-score-gate.sh|main|gh api -X PATCH repos/o/r/issues/7 -f state=closed|gh api -X PATCH repos/o/r/issues/7 -f $'state=closed'
+design-score-gate.sh|main|gh api -X PATCH repos/o/r/issues/7 -f state=closed|gh api -X PATCH repos/o/r/issues/7 -f state=$'closed'
+design-score-gate.sh|main|gh api -X PATCH repos/o/r/issues/7 -f state=closed|gh api -X PATCH repos/o/r/issues/7 -f $'state=clo\x73ed'
+design-score-gate.sh|main|gh api -X PATCH repos/o/r/issues/7 --field state=closed|gh api -X PATCH repos/o/r/issues/7 --field $'state=closed'
+design-score-gate.sh|main|gh api -X PATCH repos/o/r/milestones/7 -f state=closed|gh api -X PATCH repos/o/r/milestones/7 -f $'state=closed'
+design-score-gate.sh|main|gh api -X PATCH repos/o/r/issues/7 --field=state=closed|gh api -X PATCH repos/o/r/issues/7 --field=$'state=closed'
+design-score-gate.sh|main|gh api repos/o/r/issues/7 -f state=closed|gh api repos/o/r/issues/7 -f $'state=clo\x73ed'
+design-score-gate.sh|main|gh api -X PATCH repos/o/r/issues/7 -f state=closed|gh api -X PATCH repos/o/r/issues/7 -f state=closed -f $'state_reason=not_planned'
 FLAGS
+# A flag's value written in a dollar quote reaches a reading of words as a $ and its text
+# (`$'30'` as $30), which is how a variable reaches it. A gate that judges that one value asks
+# the reader what was typed. A variable is still a value nobody can read, and a dollar quote
+# is read for that value alone: an interval of a minute passes in either spelling.
+WATCH='gh run watch 123 --interval'
+check_eq "control: check-gh-watch-interval.sh passes an interval of 90 seconds in a dollar quote, as it does plain" \
+  "$(answer check-gh-watch-interval.sh main "$WATCH 90")" "$(answer check-gh-watch-interval.sh main "$WATCH \$'90'")"
+check_eq "control: check-gh-watch-interval.sh refuses an interval of 30 seconds and passes one of 90" "differ" \
+  "$([ "$(answer check-gh-watch-interval.sh main "$WATCH 30")" != "$(answer check-gh-watch-interval.sh main "$WATCH 90")" ] && echo differ || echo same)"
+check_eq "control: check-gh-watch-interval.sh leaves an interval held in a variable to run" \
+  "$(answer check-gh-watch-interval.sh main "$WATCH 90")" "$(answer check-gh-watch-interval.sh main "$WATCH \$N")"
+check_eq "control: check-gh-watch-interval.sh leaves an interval of \$30 to run where a dollar quote stands in another word" \
+  "$(answer check-gh-watch-interval.sh main "$WATCH 90")" "$(answer check-gh-watch-interval.sh main "gh run watch \$'30' --interval \$30")"
+PATCH='gh api -X PATCH repos/o/r/issues/7 -f'
+check_eq "control: design-score-gate.sh passes a state that is not closed in a dollar quote, as it does plain" \
+  "$(answer design-score-gate.sh main "$PATCH state=open")" "$(answer design-score-gate.sh main "$PATCH \$'state=open'")"
+check_eq "control: design-score-gate.sh denies a close and passes a state that is not closed" "differ" \
+  "$([ "$(answer design-score-gate.sh main "$PATCH state=closed")" != "$(answer design-score-gate.sh main "$PATCH state=open")" ] && echo differ || echo same)"
+while IFS='|' read -r typed word want; do
+  [ -n "$typed" ] || continue
+  check_eq "the reader gives [$word] of [$typed] as [$want]" "$want" \
+    "$(printf '%s' "$typed" | "$REAL_PY" "$DIR/lib/shell-words.py" dollar-word "$word")"
+done <<'TYPED'
+gh run watch 1 --interval $'30'|$30|30
+gh run watch 1 --interval $'\x33\x30'|$\x33\x30|30
+gh run watch 1 --interval $'\063\060'|$\063\060|30
+gh run watch 1 --interval 3$'0'|3$0|30
+gh run watch $'30' --interval $30|$30|$30
+gh run watch $30 --interval $'30'|$30|30
+gh run watch 1 --interval "$'30'"|$'30'|$'30'
+gh run watch 1 --interval $30|$30|
+gh run watch 1 --interval $'30'|$31|
+gh api x -f $'state=closed'|$state=closed|state=closed
+gh api x -f state=$'closed'|state=$closed|state=closed
+gh api x -f $'state=clo\x73ed'|$state=clo\x73ed|state=closed
+gh api x -f $'a b'|$a b|a b
+gh api x -f $'it\'s'|$it\'s|
+TYPED
 
 echo "a gate whose lib/brace-pair.sh is gone or cut short answers for a cut word as it does with it"
 # A gate that loads the library by its line is asked a word cut by quoting from a copy of the
@@ -312,6 +367,17 @@ for bp_how in gone cut; do
     "$(answer db-write-ask.sh main "psql -c 'delete from t'")" "$(answer_at "$TMPROOT/bp-$bp_how/db-write-ask.sh" main "ps\\ql -c 'delete from t'")"
   check_eq "db-write-ask.sh with lib/brace-pair.sh $bp_how asks about [mon'go'sh --eval x]" \
     "$(answer db-write-ask.sh main "mongosh --eval x")" "$(answer_at "$TMPROOT/bp-$bp_how/db-write-ask.sh" main "mon'go'sh --eval x")"
+  # The copy holds the hooks folder alone, and the design score gate's judge loads what stands
+  # beside that folder, so there it refuses every command it is handed. The rows hold a cut
+  # closing word to the answer the copy gives the plain one, which is no answer to a command
+  # that closes nothing.
+  ds_plain="$(answer_at "$TMPROOT/bp-$bp_how/design-score-gate.sh" main 'gh issue close 7')"
+  check_eq "control: design-score-gate.sh with lib/brace-pair.sh $bp_how hands [gh issue close 7] to its judge" "differ" \
+    "$([ "$ds_plain" != "$(answer_at "$TMPROOT/bp-$bp_how/design-score-gate.sh" main uptime)" ] && echo differ || echo same)"
+  check_eq "design-score-gate.sh with lib/brace-pair.sh $bp_how answers [gh issue c\\lose 7] as the plain close" \
+    "$ds_plain" "$(answer_at "$TMPROOT/bp-$bp_how/design-score-gate.sh" main 'gh issue c\lose 7')"
+  check_eq "design-score-gate.sh with lib/brace-pair.sh $bp_how answers [gh issue \"de\"lete 7] as the plain close" \
+    "$ds_plain" "$(answer_at "$TMPROOT/bp-$bp_how/design-score-gate.sh" main 'gh issue "de"lete 7')"
 done
 check_eq "control: db-write-ask.sh leaves on its screen for [echo 'go' sh], which cuts no word" \
   "$(answer db-write-ask.sh main uptime)" "$(answer db-write-ask.sh main "echo 'go' sh")"
@@ -357,6 +423,32 @@ for how in dollar coded; do
 done
 check_eq "control: temp-worktree-gate.sh reads the plain command" "differs" \
   "$([ "$(answer temp-worktree-gate.sh main "git $WT")" != "$(answer temp-worktree-gate.sh main uptime)" ] && echo differs || echo same)"
+# That gate's tests of a line's own text are asked of the line as typed and as written plain,
+# and it refuses what either holds: written plain, `add"x"` is the word addx, and a line only a
+# crude cut can read was refused for the add it holds as typed.
+for crude in "git worktree add\"x\" /tmp/y 'unclosed" "git worktree move\"x\" a /tmp/y 'unclosed" "echo worktree add'x' \"unclosed"; do
+  check_eq "temp-worktree-gate.sh refuses [$crude], which only a crude cut reads" "2 py said" "$(answer temp-worktree-gate.sh main "$crude")"
+done
+# The same of a command that is a variable or a substitution, refused for the add its line holds.
+# In that second reading only a word that is one dollar quote whole is written plain, so the
+# program in one above still gets the plain command's answer and no other dollar quote does.
+while IFS= read -r unknown; do
+  [ -n "$unknown" ] || continue
+  check_eq "temp-worktree-gate.sh refuses [$unknown], whose command is known only as it runs" "2 py said" "$(answer temp-worktree-gate.sh main "$unknown")"
+done <<'UNKNOWN'
+$X worktree add"x" /tmp/y
+`echo git` worktree add'x' /tmp/y
+bash -c "$Y" worktree add"x" /tmp/y
+eval "$Y" worktree add\x /tmp/y
+$X worktree a\dd /tmp/y
+$X worktree add$'x' /tmp/y
+$'gi'"t" worktree add"x" /tmp/y
+$'g it' worktree add"x" /tmp/y
+UNKNOWN
+check_eq "control: temp-worktree-gate.sh passes [\$X worktree addx /tmp/y], which places nothing" \
+  "0 py quiet" "$(answer temp-worktree-gate.sh main '$X worktree addx /tmp/y')"
+check_eq "temp-worktree-gate.sh answers [\$'git' worktree add\"x\" /tmp/y] as the plain command" \
+  "$(answer temp-worktree-gate.sh main 'git worktree add"x" /tmp/y')" "$(answer temp-worktree-gate.sh main "\$'git' worktree add\"x\" /tmp/y")"
 while IFS='|' read -r typed want; do
   [ -n "$typed" ] || continue
   check_eq "the reader writes [$typed] as [$want]" "$want" "$(plain_of "$typed")"

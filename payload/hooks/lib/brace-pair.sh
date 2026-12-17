@@ -61,9 +61,10 @@ BP_PAIR='\{[^[:space:]"'"'"'{}]*,[^[:space:]"'"'"'{}]*\}'
 # in front of it, where one of those or a backslash stands behind it, or where a quote behind it
 # opens a piece that begins with one. A backslash counts in front of a letter, a digit or a
 # dash with a word's character before it and the word going on or ending after it, which leaves
-# out a format's or a pattern's escape that a quote follows (`'%s\n'`). A dollar quote counts where it is empty or opens with a character a word is
-# written with, or with an escape that can stand for one (`\x`, `\u`, `\U` or a digit). A range
-# is its bytes under LC_ALL=C, which bp_holds_split sets.
+# out a format's or a pattern's escape that a quote follows (`'%s\n'`). A dollar quote counts
+# where it is empty or opens with a character a word is written with, or with an escape that can
+# stand for one (`\x`, `\u`, `\U` or a digit). A range is its bytes under LC_ALL=C, which
+# bp_holds_split sets.
 BP__SQ="'"
 BP__DQ='"'
 BP__BS='\\'

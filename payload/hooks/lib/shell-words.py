@@ -79,6 +79,11 @@ hook that slow is killed and the command goes unscreened.
       the command with each word cut by quoting written plain, as the shells run it, so `g\\it`
       and `"g"it` each read git, for a hook that asks a command's text for a name before it asks
       a reading (claude-config#5179); see quoting_off().
+  shell-words.py dollar-word '<word>'   stdin: one command
+      what the last word of the command that the words mode gives as <word> was typed as, each
+      dollar quote in it read as the shells read it (`$30` of `--interval $'30'` is 30), or
+      nothing where the command holds no dollar quote or no such word, for a hook that judges
+      one flag's value (claude-config#5179); see dollar_words().
   shell-words.py data-set-aside '<path>[ <subcommand>]'...   stdin: a whole command
       the command with each declared call in it replaced by `:`, exit 0, or nothing, exit 1, when
       none stands in it. A declared call is a pipeline of the command itself that is exactly `bash
@@ -1828,6 +1833,58 @@ def _cut_words(text):
         return shell_split(text)
     except ValueError:
         return text.split()
+
+
+# One piece of a word as SHLEX_PIECE reads it, with a dollar quote in front of them: `$'` to the
+# first quote no backslash escapes. A $ with a quote behind it is no plain character here.
+DOLLAR_PIECE = re.compile(r"""\$'((?:[^'\\]|\\[\s\S])*)'|((?:[^ \t\r\n'"\\$]|\$(?!'))+)|'([^']*)'"""
+                          r"""|"((?:[^"\\]|\\[\s\S])*)"|\\([\s\S])|([ \t\r\n]+)""")
+
+
+def dollar_words(text):
+    """One command's words cut twice, as (the words _cut_words gives, the same words with each
+    dollar quote read as bash and zsh both read it); None where text holds no dollar quote, or
+    where the two cuts do not give the same count of words.
+
+    shlex knows no dollar quote. It cuts `$'30'` as a $ and a string, so the word is $30, which
+    a reader of words takes for a variable. A caller that judges one flag's value asks here what
+    the word in that place was typed as. An escape the two shells read apart stays as written
+    (ANSI_ESCAPES), and a dollar quote inside a double quoted string is the string's own text,
+    as it is to the shells."""
+    if "$'" not in text:
+        return None
+    text = spaced(join_continuations(text))
+    try:
+        cut = shell_split(text)
+    except ValueError:
+        return None
+    read, word, quoted, at, n = [], [], False, 0, len(text)
+    while at < n:
+        m = DOLLAR_PIECE.match(text, at)
+        if m is None:
+            return None
+        at = m.end()
+        dollar, plain, single, double, escaped, space = m.groups()
+        if space is not None:
+            if word or quoted:
+                read.append("".join(word))
+            word, quoted = [], False
+        elif dollar is not None:
+            word.append(ANSI_ESCAPE.sub(_ansi_escape, dollar))
+            quoted = True
+        elif plain is not None:
+            word.append(plain)
+        elif escaped is not None:
+            word.append(escaped)
+        elif single is not None:
+            word.append(single)
+            quoted = True
+        else:
+            word.append(SHLEX_DQ_ESCAPE.sub(r"\1", double) if "\\" in double else double)
+            quoted = True
+    if word or quoted:
+        read.append("".join(word))
+    return (cut, read) if len(cut) == len(read) else None
 
 
 def name_place(words, rest):
@@ -4721,7 +4778,33 @@ def _quoting_plain(s, i, n):
     whole = kinds == 1 and len(out) == 1 and s[i] in "'\"" and s[j - 1] == s[i]
     if whole or not word or word in _QUOTING_KEPT or word.isdigit() or _QUOTING_ASSIGNS.match(word):
         return None
+    if _AS_TYPED and not (kinds == 1 and len(out) == 1 and s[i] == "$"):
+        return None
     return word, j
+
+
+# How many as_typed() blocks are open. While one is, quoting_off rewrites one kind of word only.
+_AS_TYPED = 0
+
+
+class as_typed:
+    """Inside a `with as_typed():` block every reading leaves each word as typed, at every
+    depth, but a word that is one dollar quote whole (`$'git'`), which is still written plain:
+    as typed, a reading takes it for a program held in a variable.
+
+    For a caller with a test of its own that a word's quoting decides: written plain, `add"x"`
+    is the word addx, and a test for add that held on the text as typed holds no longer. Such a
+    caller reads the line both ways and refuses what either reading refuses, which never
+    refuses less than the reading as typed did, but for the word in a dollar quote."""
+
+    def __enter__(self):
+        global _AS_TYPED
+        _AS_TYPED += 1
+
+    def __exit__(self, *raised):
+        global _AS_TYPED
+        _AS_TYPED -= 1
+        return False
 
 
 def quoting_off(s, cwd=""):
@@ -4740,8 +4823,13 @@ def quoting_off(s, cwd=""):
     The words outside the bodies are then read as the one text they are to the shell, the
     bodies taken out of it: a quote that stands alone in a body (an apostrophe in a sentence)
     pairs with nothing after it, and a string that opens before a body closes after it.
+
+    Inside as_typed() only a word that is one dollar quote whole is written plain: the reading
+    of a caller that judges a line as typed too.
     """
     if ("\\" not in s and "'" not in s and '"' not in s) or _QUOTING_MAYBE.search(s) is None:
+        return s
+    if _AS_TYPED and "$'" not in s:
         return s
     if "<<" not in s:
         return _quoting_off_all(s)
@@ -5957,13 +6045,21 @@ def main(argv):
         # The line with each word cut by quoting written plain (quoting_off), for a hook that asks
         # a command's text for a name before it asks a reading.
         sys.stdout.write(quoting_off(data))
+    elif mode == "dollar-word":
+        # What a word of one command was typed as, where the cut gives it as argv[2] and the
+        # command holds a dollar quote (dollar_words): the last such word, since a flag given
+        # twice is read by its last. Nothing where there is none.
+        both = dollar_words(data)
+        places = [i for i, word in enumerate(both[0]) if word == argv[2]] if both and len(argv) > 2 else []
+        if places:
+            sys.stdout.write(both[1][places[-1]])
     elif mode == "split":
         if data.endswith("\n"):
             data = data[:-1]
         assigns, rest = split(data)
         sys.stdout.write("".join(a + "\n" for a in assigns) + "\x1f\n" + rest)
     else:
-        sys.stderr.write("usage: shell-words.py read|commands|split|words|gitdir|bare|plain|tool|heredoc-markers < text, read-each|bare-each <how many> < texts each ended by 0x1e, flatten|second < payload, or data-set-aside '<path>[ <subcommand>]'... < text\n")
+        sys.stderr.write("usage: shell-words.py read|commands|split|words|gitdir|bare|plain|tool|heredoc-markers < text, read-each|bare-each <how many> < texts each ended by 0x1e, flatten|second < payload, dollar-word '<word>' < one command, or data-set-aside '<path>[ <subcommand>]'... < text\n")
         return 64
     return 0
 

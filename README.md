@@ -4849,7 +4849,9 @@ where six gates refuse and two speak for a command that holds a quote and names 
 64 probe rows, 2026-12-16); and a gate that has the library and lacks its reader or another
 library, which refuses a command holding a cut word as it refuses one holding a pair
 (`review-before-pr-gate.sh` without `lib/pr-opening.sh` refuses `g\it status`, and a command with
-one of the shapes inside a quoted string, where main passes both). Each gate's
+one of the shapes inside a quoted string, where main passes both; `design-score-gate.sh`, whose
+judge of closes is handed every such command, refuses them the same way where that judge cannot
+run). Each gate's
 suite asks its gate a braced call from a copy of the hooks with the library gone and from one
 with it cut short (`lib/hooks-without.sh`), and `hooks/test-brace-pair.sh` fails on a gate that
 loads the library and has no such rows. `lib/hand-rolled-brace-pair.py` (run over the tree by
@@ -4974,9 +4976,10 @@ backslash out of a word before they run it, so `g\it push --force origin main`, 
 backslash and a line break each run the plain command, and a gate that left on a text test for
 a word the payload does not hold passed them. `hooks/test-quoted-words.sh` asks every hook
 registered before a Bash call a plain command it reads and then each spelling of its program
-and its subcommand: on main at bf0db2f98, 161 of the 485 such rows got another answer than the
-plain command's at 36 of the 41 hooks the table holds (2026-12-16). Those rows run in a folder
-that is no repository, and there each was a pass with nothing said. In a repository main's
+and its subcommand: on main at bf0db2f98, 380 of the 1,017 such rows got another answer than the
+plain command's at 39 of the 41 hooks the table holds (2026-12-17). Those rows run in a folder
+that is no repository, and there 374 were a pass with nothing said and 6 were main's refusal of
+a word in a dollar quote where the plain command is answered another way. In a repository main's
 merge gates answered a push by which word was cut, not by what it pushed: one whose `git` is
 cut was refused where the plain push passes (`g\it push --force origin main`), and one whose
 `push` is cut passed where the plain push is refused (`git pu\sh origin feature:main`). Each
@@ -5002,14 +5005,29 @@ list an assignment holds (`NAME=(-c a="b")`), which is its value. The text tests
 command whose text holds none of those shapes starts no reader; one that holds a shape inside a
 quoted string, where it cuts no word, is read and passed, at the cost given with the gates' other
 costs below.
-`amend-force-push-gate.sh`, `no-verify-gate.sh`, `check-wrapped-commands.sh` and
-`db-write-ask.sh` load the library for it; the last asks before `ps\ql -c 'delete from t'`,
-which holds none of its screen's words. `check-add-scope.sh`'s text test takes a `git` or an
-`add` quoted whole or with a backslash in front (`"git" add -A` and `\git add -A`, which passed
-it), and the gh gates' scan writes the words plain where it writes a pair out (`written_out` in
-`gh_issue_scan.py`). Their test for the word gh is asked of what a quoted string holds too
-(`names_gh`), since the gh a shell is handed stands inside one (`bash -c 'g\h pr create'`,
-which the publish gate passed unread). A dollar quote is decoded where bash and zsh read its
+`amend-force-push-gate.sh`, `no-verify-gate.sh`, `check-wrapped-commands.sh`,
+`design-score-gate.sh` and `db-write-ask.sh` load the library for it; the last asks before
+`ps\ql -c 'delete from t'`, which holds none of its screen's words. `design-score-gate.sh` hands
+its judge of closes a payload that holds a cut word, since `gh issue c\lose 7` holds none of its
+closing words, and `lib/temp-worktree.py` asks its own test for the word worktree of the line
+as typed and written plain (`git w\orktree add $(mktemp -d) -b x`); each passed its gate
+unread. That judge refuses what either writing is refused for: written plain, `add"x"` is the
+word addx, so a line refused for the `worktree add` it holds as typed
+(`$X worktree add"x" /tmp/y`, a command known only as it runs) is read a second time inside
+the reader's `as_typed`, where only a word that is one dollar quote whole is written plain. A
+flag's value that the reader leaves as typed is read where a gate judges that one value: an
+interval of digits in a dollar quote at `check-gh-watch-interval.sh` (`--interval $'30'`) and
+a `state=closed` field in one at `design-score-gate.py` (`-f $'state=closed'`), each by asking
+the reader what the word was typed as (`dollar_words`). Only that value is read so: a close
+reason the reader leaves as typed (`-f $'state_reason=not_planned'`) stays unread, and the
+close it stands on is judged, as on main.
+`check-add-scope.sh`'s text test takes a
+`git` or an `add` quoted whole or with a backslash in front (`"git" add -A` and `\git add -A`,
+which passed it), and the gh gates' scan writes the words plain where it writes a pair out
+(`written_out` in `gh_issue_scan.py`). Their test for the word gh is asked of what a quoted
+string holds too (`names_gh`), since the gh a shell is handed stands inside one
+(`bash -c 'g\h pr create'`, which the publish gate passed unread). A dollar quote is decoded
+where bash and zsh read its
 escapes alike and what it makes is a word (`$'git'`, `git $'push'`, `$'g\x69t'`), so
 `$'git' push origin feature:main` gets the plain push's answer; a tab in one (`sort -t$'\t'`)
 is an argument's value and stays as typed. A double quoted string is left as typed whole, a

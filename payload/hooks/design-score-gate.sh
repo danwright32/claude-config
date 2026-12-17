@@ -58,12 +58,18 @@ refuse() {  # $1 = why
 # that may run a script file, whose merge is in the file (lib/merge-first-words.sh, the one filter
 # every merge gate asks, says which payloads it sends on, claude-config#3772). It is asked only
 # whether it merges, never handed to the judge of closes.
+#
+# A closing word cut by quoting, or made by a pair of braces, stands in the payload in pieces
+# (`gh issue c\lose 7`), so a payload that holds either is the judge's too, which reads the
+# command's words. Which payload holds one is lib/brace-pair.sh's to say.
+# shellcheck source=lib/brace-pair.sh
+{ . "$HOOK_DIR/lib/brace-pair.sh" 2>/dev/null && declare -F bp_holds_pair >/dev/null; } || bp_holds_pair() { local d=.; case "${BASH_SOURCE[0]}" in */*) d="${BASH_SOURCE[0]%/*}" ;; esac; case "$1" in *'{'[!\"]*) return 0 ;; esac; [ -e "$d/lib/shell-words.py" ] || [ -e "$d/shell-words.py" ] || return 1; case "$1" in *[\'\\]*) ;; '{"'*) return 1 ;; *\"*) ;; *) return 1 ;; esac; }
 script_only=0
 case "$payload" in
   *close*|*Close*|*delete*|*DELETE*|*transfer*|*merge*|*Merge*|*enqueuePullRequest*|*PATCH*|*patch*|*--input*|*milestones*) ;;
   *)
     mfw_may_merge "$payload" || exit 0
-    script_only=1 ;;
+    bp_holds_pair "$payload" || script_only=1 ;;
 esac
 
 # shellcheck source=lib/merge-target.sh

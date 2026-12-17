@@ -86,7 +86,7 @@ too_fast() {   # $1 = one segment
   else return 1
   fi
   local -a w=(${PS_RUN_ARGS[@]+"${PS_RUN_ARGS[@]}"})
-  local i n=${#w[@]} t watching=0 interval=""
+  local i n=${#w[@]} t watching=0 interval="" typed=""
   [ "$kind" = "run watch" ] && watching=1
   for ((i = 0; i < n; i++)); do
     t="${w[$i]}"
@@ -98,6 +98,16 @@ too_fast() {   # $1 = one segment
     esac
   done
   [ "$watching" = 1 ] || return 1
+  # An interval written in a dollar quote reaches the words as a $ and its text (`$'30'` as
+  # $30), which reads as a variable below. The reader says what that word was typed as, asked
+  # only for a value that holds a $ in a segment that holds a dollar quote. Where it cannot
+  # say, the value stays one nobody can read.
+  case "$interval" in
+    *'$'*)
+      case "$1" in
+        *"\$'"*) typed="$(printf '%s' "$1" | python3 "$PS_SHELL_WORDS" dollar-word "$interval" 2>/dev/null)" && [ -n "$typed" ] && interval="$typed" ;;
+      esac ;;
+  esac
   if [ -n "$interval" ]; then
     case "$interval" in *[!0-9]*) return 1 ;; esac
     [ "$interval" -ge "$MIN_INTERVAL" ] && return 1
