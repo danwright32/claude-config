@@ -2782,6 +2782,12 @@ for reference; L6 was reviewed and deliberately not adopted.
 
 ## Data safety
 
+- **L936. A timestamptz column must default to now(), never now() AT TIME ZONE a zone: that
+  expression yields local wall clock with no zone, which the column stores as UTC, so every row is
+  hours off and still reads as valid.** (bidspoke#5573, 2026-12-17)
+  NO CHECK: the defaults can be set in a dashboard where no migration or scanner sees them
+  SHORT: A timestamptz column defaults to now(), never now() AT TIME ZONE: the local time it yields is stored as UTC and every row reads hours off.
+
 - **L911. A record meant to build up over days or months must live in a folder that survives a
   restart, never the system temporary folder or a cache folder the OS may empty, or each restart
   silently cuts it back to the days since.** (claude-config#4847, 2026-12-10)
@@ -5910,6 +5916,9 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: Judge whether another writer moved a field by that field's own prior value, never the record's last modified time, which any write to any field moves.
 
 ## Security and privacy
+- **L935. A trusted process must never delete, kill or excuse on the word of a file a less trusted one can write, since that file then decides for it.**
+  (claude-config#5352, 2026-12-17)
+  NO CHECK: which side can write a file is a property of each design, not of any code pattern a scan can find
 - **L923. A test only switch enabled by a marker in the environment is only as safe as that marker, so take the marker from somewhere the guarded caller cannot set, or any program reaching the guard can turn every test seam behind it on.**
   (claude-config#5108, 2026-12-13)
   NO CHECK: whether a caller can set the marker depends on how the guard is reached, which no static check can see.
