@@ -24,11 +24,23 @@ def record(label="a-mac", macos="27.2", drop=kr.DROP_NONE, off_machine=kr.NS_LIN
            missing=0):
     """One record of the readings file, as kernel_log_measure.py writes it."""
     return {"label": label, "macos": macos, "build": "26B8125", "date": date, "cores": 18,
-            "load": {"workers": 18, "spawners": 9, "running": [29, 29], "average_1m": [21.5, 30.25]},
+            "load": {"workers": 18, "spawners": 9, "running": {"workers": [18, 18], "spawners": [9, 9]},
+                     "average_1m": [21.5, 30.25]},
             "bursts": {"bursts": 10, "per_burst": 25, "fired": fired, "logged": fired - missing, "late": 0,
                        "missing": missing, "slowest_s": 0.4},
             "skipped": {"udp": 0, "tcp": 0}, "stream_losses": 0, "drop": drop, "drop_why": "said",
             "nsurlsession": {"off_machine": off_machine, "this_mac": kr.NS_LINE, "why": "said"}}
+
+
+def changed(base, **parts):
+    """`base` with one part of it changed: changed(r, bursts={"late": 1}) changes only that count."""
+    out = json.loads(json.dumps(base))
+    for key, value in parts.items():
+        if isinstance(value, dict) and isinstance(out.get(key), dict):
+            out[key].update(value)
+        else:
+            out[key] = value
+    return out
 
 
 class Readings(unittest.TestCase):
@@ -60,6 +72,58 @@ class Readings(unittest.TestCase):
             with open(self.path, "w", errors="replace") as f:
                 f.write(text)
             self.assertIn("could not be read", kr.kernel_reading(self.path, "27.2")["gap"], text)
+
+    def test_a_record_that_says_none_is_believed_only_when_its_own_counts_say_so_too(self):
+        none = record()
+        contradicted = {
+            "nothing fired": changed(none, bursts={"fired": 0, "logged": 0}),
+            "one fired of the 250 planned": changed(none, bursts={"fired": 1, "logged": 1}),
+            "fewer logged than fired": changed(none, bursts={"logged": 249}),
+            "one missing": changed(none, bursts={"missing": 1}),
+            "one late": changed(none, bursts={"late": 1}),
+            "no count of late lines": changed(none, bursts={"late": None}),
+            "another plan of bursts": changed(none, bursts={"bursts": 1, "per_burst": 250}),
+            "udp lines skipped": changed(none, skipped={"udp": 2}),
+            "tcp lines skipped": changed(none, skipped={"tcp": 2}),
+            "skipped lines never read": changed(none, skipped=None),
+            "the stream lost messages": changed(none, stream_losses=1),
+            "no count of stream losses": changed(none, stream_losses=None),
+            "fewer busy loops than asked for": changed(none, load={"running": {"workers": [18, 6], "spawners": [9, 9]}}),
+            "no load at all": changed(none, load={"running": {"workers": [0, 0], "spawners": [0, 0]}}),
+            "no loops asked for": changed(none, load={"workers": 0, "spawners": 0,
+                                                      "running": {"workers": [0, 0], "spawners": [0, 0]}}),
+            "the load not said": changed(none, load=None),
+        }
+        for what, r in contradicted.items():
+            got = self.got(r)
+            self.assertIsNotNone(got["gap"], what)
+            self.assertIn("could not be read", got["gap"], what)
+        self.assertIsNone(self.got(none)["gap"])
+
+    def test_a_record_of_any_other_verdict_is_read_whatever_its_counts(self):
+        for drop in (kr.DROP_PARTIAL, kr.DROP_SKIPPED, kr.DROP_LATE, kr.UNMEASURED):
+            got = self.got(changed(record(drop=drop), bursts={"fired": 3, "logged": 3, "late": 2},
+                                   skipped={"udp": 4}))
+            self.assertIn("measured whether", got["gap"], drop)
+
+    def test_a_reading_that_showed_nothing_either_way_does_not_undo_one_that_found_no_drop(self):
+        for drop in (kr.DROP_PARTIAL, kr.DROP_SKIPPED, kr.DROP_LATE, kr.UNMEASURED):
+            self.assertIsNone(self.got(record(), record(label="another-mac", drop=drop))["gap"], drop)
+
+    def test_a_reading_where_the_stream_said_it_lost_messages_stands_in_for_nothing(self):
+        lost = changed(record(label="another-mac", drop=kr.DROP_STREAM_LOSS), stream_losses=2)
+        for records in ((lost,), (record(), lost)):
+            got = self.got(*records)
+            self.assertIn("lost messages 2 times", got["gap"])
+            self.assertIn("another-mac", got["gap"])
+
+    def test_one_reading_covers_every_mac_on_its_macos_version_and_the_file_says_so(self):
+        kr.write_reading(self.path, record(label="one-mac"))
+        self.assertIsNone(kr.kernel_reading(self.path, "27.2")["gap"])  # asked by whichever Mac runs 27.2
+        with open(self.path, errors="replace") as f:
+            what = json.load(f)["what"]
+        self.assertIn("every Mac on that macOS version", what)
+        self.assertIn("new macOS version", what)
 
     def test_a_macos_version_nobody_measured_stands_in_for_nothing(self):
         got = self.got(record(macos="26.6.2"), macos="27.2")
@@ -163,6 +227,17 @@ class WritingAReading(unittest.TestCase):
         self.assertEqual([(r["label"], r["drop"], r["date"]) for r in kr.read_readings(self.path)],
                          [("another-mac", kr.DROP_NONE, "2026-12-16"), ("a-mac", kr.DROP_SILENT, "2026-12-21")])
 
+    def test_a_reading_where_the_stream_lost_messages_is_not_written_over_by_one_that_found_none(self):
+        kr.write_reading(self.path, changed(record(drop=kr.DROP_STREAM_LOSS), stream_losses=1))
+        with self.assertRaises(kr.Unreadable):
+            kr.write_reading(self.path, record(date="2026-12-20"))
+        self.assertEqual([r["drop"] for r in kr.read_readings(self.path)], [kr.DROP_STREAM_LOSS])
+
+    def test_a_none_whose_counts_contradict_it_is_never_written(self):
+        with self.assertRaises(kr.Unreadable):
+            kr.write_reading(self.path, changed(record(), bursts={"fired": 1, "logged": 1}))
+        self.assertFalse(os.path.exists(self.path))
+
     def test_a_reading_the_reader_would_refuse_is_never_written(self):
         with self.assertRaises(kr.Unreadable):
             kr.write_reading(self.path, dict(record(), drop="fine"))
@@ -213,6 +288,21 @@ class TheRule(te.KernelFixture):
         k.begin()
         self.assertIn("no such reading", k.gap())
         self.assertIn("no such reading", k.field()["reading"]["gap"])
+
+    def test_a_reading_that_came_back_as_nothing_stands_in_for_nothing(self):
+        for nothing in (None, {}, {"macos": "27.2", "nsurlsession": kr.NS_LINE}, ["a list"], "none", {"gap": 0}):
+            k = self.m.kernel = egress.Kernel(self.m, table=self.table, settings=lambda: dict(self.settings),
+                                              routed6=lambda: False, clock=lambda: self.now[0], me=te.ME,
+                                              reading=lambda: nothing)
+            k.begin()
+            self.assertIn("no reading of the kernel's connection log was consulted", k.gap() or "", repr(nothing))
+            self.assertEqual(k.field()["state"], "unmeasured", repr(nothing))
+
+    def test_lost_reports_are_unmeasured_where_the_reading_came_back_as_nothing(self):
+        self.k.measured = None
+        out = self.judged(self.withheld())
+        self.assertEqual((out["verdict"], out["kernel"]["stood_in"]), ("unmeasured", False), out)
+        self.assertIn("no reading of the kernel's connection log was consulted", out["why"])
 
     def test_a_reader_that_never_began_consulted_no_reading_and_stands_in_for_nothing(self):
         k = egress.Kernel(self.m, reading=lambda: self.fail("consulted"))

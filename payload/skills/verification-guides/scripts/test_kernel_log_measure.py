@@ -178,7 +178,8 @@ class Attaching(unittest.TestCase):
         self.assertEqual(made, [])
 
 
-LOADED = {"why": None, "workers": 18, "spawners": 9, "running": [29, 29], "average_1m": [21.5, 30.25]}
+LOADED = {"why": None, "workers": 18, "spawners": 9, "running": {"workers": [18, 18], "spawners": [9, 9]},
+          "average_1m": [21.5, 30.25]}
 QUIET = {"udp": 0, "tcp": 0}
 
 
@@ -191,15 +192,65 @@ def arrived(n, at=100.5, skip=()):
 
 
 class TheDropVerdict(unittest.TestCase):
-    def judge(self, fired_, arrived_, on_time=None, skipped=QUIET, losses=0, load=LOADED, unparsed=0):
-        return klm.judge_drop(fired_, arrived_, set(arrived_) if on_time is None else on_time, skipped, losses, load,
-                              unparsed)
+    def judge(self, fired_, arrived_, skipped=QUIET, losses=0, load=LOADED, unparsed=0, planned=250):
+        return klm.judge_drop(fired_, arrived_, skipped, losses, load, unparsed, planned=planned)
 
     def test_every_line_there_under_load_with_nothing_skipped_is_no_drop(self):
         out = self.judge(fired(250), arrived(250))
         self.assertEqual((out["drop"], out["fired"], out["logged"], out["late"], out["missing"]),
                          (kr.DROP_NONE, 250, 250, 0, 0))
         self.assertEqual(out["slowest_s"], 0.5)
+
+    # What is never "none", each with a verdict of its own.
+
+    def test_fewer_connections_fired_than_planned_is_partial_however_many_were_logged(self):
+        for n in (1, 249):
+            out = self.judge(fired(n), arrived(n))
+            self.assertEqual(out["drop"], kr.DROP_PARTIAL, n)
+            self.assertIn("%d of the 250" % n, out["why"])
+
+    def test_udp_lines_the_kernel_skipped_meanwhile_are_skipped_though_none_of_ours_is_missing(self):
+        out = self.judge(fired(250), arrived(250), skipped={"udp": 3, "tcp": 0})
+        self.assertEqual(out["drop"], kr.DROP_SKIPPED)
+        self.assertIn("3 UDP", out["why"])
+        self.assertNotIn("skipped no", out["why"])
+
+    def test_tcp_lines_the_kernel_skipped_meanwhile_are_skipped_too(self):
+        self.assertEqual(self.judge(fired(250), arrived(250), skipped={"udp": 0, "tcp": 1})["drop"], kr.DROP_SKIPPED)
+
+    def test_a_stream_that_said_it_lost_messages_is_a_stream_loss_though_none_of_ours_is_missing(self):
+        out = self.judge(fired(250), arrived(250), losses=2)
+        self.assertEqual(out["drop"], kr.DROP_STREAM_LOSS)
+        self.assertIn("2 times", out["why"])
+
+    def test_a_line_that_came_later_than_the_monitors_end_of_run_wait_is_late(self):
+        there = arrived(250)
+        there[klm.BURST_PORT + 3] = 100.0 + egress.SETTLE_S + 0.5
+        out = self.judge(fired(250), there)
+        self.assertEqual((out["drop"], out["late"], out["missing"]), (kr.DROP_LATE, 1, 0))
+        self.assertIn("1 of the 250", out["why"])
+
+    def test_a_line_that_came_within_the_monitors_end_of_run_wait_is_not_late(self):
+        there = arrived(250)
+        there[klm.BURST_PORT + 3] = 100.0 + egress.SETTLE_S - 0.1
+        out = self.judge(fired(250), there)
+        self.assertEqual((out["drop"], out["late"]), (kr.DROP_NONE, 0))
+
+    def test_a_missing_line_outweighs_every_one_of_those(self):
+        late = arrived(249, skip=(7,))
+        late[klm.BURST_PORT + 3] = 100.0 + egress.SETTLE_S + 9
+        out = self.judge(fired(249), late, losses=1, planned=250)
+        self.assertEqual(out["drop"], kr.DROP_SILENT)
+
+    def test_no_two_of_those_together_read_as_none(self):
+        late = arrived(250)
+        late[klm.BURST_PORT + 3] = 100.0 + egress.SETTLE_S + 9
+        for kw in ({"skipped": {"udp": 1, "tcp": 0}, "losses": 1}, {"losses": 1},
+                   {"skipped": {"udp": 0, "tcp": 2}}):
+            self.assertNotIn(self.judge(fired(250), late, **kw)["drop"], (kr.DROP_NONE, kr.UNMEASURED), kw)
+        # And none of them is excused by the Mac not having been loaded.
+        idle = dict(LOADED, why="it was not run in a load window")
+        self.assertEqual(self.judge(fired(250), arrived(250), losses=1, load=idle)["drop"], kr.DROP_STREAM_LOSS)
 
     def test_a_line_missing_with_no_count_from_anybody_is_a_silent_drop(self):
         out = self.judge(fired(250), arrived(250, skip=(7, 8)))
@@ -226,17 +277,12 @@ class TheDropVerdict(unittest.TestCase):
         self.assertIn("The stream said it lost messages 1 time", out["why"])
 
     def test_only_a_reading_that_showed_something_is_recorded(self):
-        self.assertIsNone(klm.recordable(kr.DROP_NONE))
-        self.assertIsNone(klm.recordable(kr.DROP_SILENT))
+        for shown in (kr.DROP_NONE, kr.DROP_SILENT, kr.DROP_STREAM_LOSS):
+            self.assertIsNone(klm.recordable(shown), shown)
         self.assertIn("nothing was measured", klm.recordable(kr.UNMEASURED))
         self.assertIn("limit", klm.recordable(kr.DROP_COUNTED))
-        self.assertIsNotNone(klm.recordable("fine"))
-
-    def test_a_line_that_came_after_the_readers_own_wait_is_late_and_not_dropped(self):
-        there = arrived(250)
-        on_time = set(there) - {klm.BURST_PORT + 3}
-        out = self.judge(fired(250), there, on_time=on_time)
-        self.assertEqual((out["drop"], out["late"], out["missing"]), (kr.DROP_NONE, 1, 0))
+        for shown_nothing in (kr.DROP_PARTIAL, kr.DROP_SKIPPED, kr.DROP_LATE, "fine"):
+            self.assertIsNotNone(klm.recordable(shown_nothing), shown_nothing)
 
     def test_nothing_fired_is_never_a_pass(self):
         out = self.judge({}, {})
@@ -282,55 +328,81 @@ class CountingWhatArrived(unittest.TestCase):
                 got.feed(udp(klm.BURST_PORT + 2))
             return done()
 
-        there, on_time = klm.count(got, sent, settle_s=5.0, late_s=30.0, wait=wait)
+        there = klm.count(got, sent, settle_s=5.0, late_s=30.0, wait=wait)
         self.assertEqual(waits, [5.0, 30.0])
-        self.assertEqual((sorted(there), sorted(on_time)), ([klm.BURST_PORT + 1, klm.BURST_PORT + 2], [klm.BURST_PORT + 1]))
+        self.assertEqual(sorted(there), [klm.BURST_PORT + 1, klm.BURST_PORT + 2])
 
     def test_no_longer_wait_when_every_line_came_in_time(self):
         got = lines(*[udp(klm.BURST_PORT + n) for n in (1, 2, 3)])
         waits = []
-        there, on_time = klm.count(got, fired(3), settle_s=5.0, late_s=30.0,
-                                   wait=lambda done, timeout: waits.append(timeout) or done())
-        self.assertEqual((waits, len(there), len(on_time)), ([5.0], 3, 3))
+        there = klm.count(got, fired(3), settle_s=5.0, late_s=30.0,
+                          wait=lambda done, timeout: waits.append(timeout) or done())
+        self.assertEqual((waits, len(there)), ([5.0], 3))
+
+
+# The load window's group of busy processes as `ps -A -ww -o pgid=,command=` printed it on macOS 27.2 on
+# 2026-12-16, with 2 busy loops and 1 process launching loop: its leader, the watchdog and its sleep, the
+# loops, and a program a launching loop had just started.
+LEADER = ('bash -c \\012    lim=$1; n=$2; m=$3\\012    (sleep "$lim"; kill -KILL 0) &\\012    i=0; while [ "$i" -lt "$n" ];'
+          ' do bash -c "while [ \\$SECONDS -lt $lim ]; do :; done" & i=$((i + 1)); done\\012    wait load-window-workers 20 2 1')
+BUSY = "bash -c while [ $SECONDS -lt 20 ]; do :; done"
+LAUNCHING = "bash -c while [ $SECONDS -lt 20 ]; do /usr/bin/true; done"
+GROUP = [(24104, LEADER), (24104, LEADER), (24104, BUSY), (24104, "sleep 20"), (24104, BUSY), (24104, LAUNCHING),
+         (24104, "(true)")]
 
 
 class TheLoad(unittest.TestCase):
-    def ps(self, groups):
+    def ps(self, table):
         def run(argv, **kw):
             self.assertEqual(argv[:1], [klm.PS])
-            return type("R", (), {"returncode": 0, "stdout": "".join("%6d\n" % g for g in groups), "stderr": ""})()
+            return type("R", (), {"returncode": 0, "stdout": "".join("%5d %s\n" % row for row in table), "stderr": ""})()
         return run
 
-    def test_the_processes_of_the_load_windows_group_are_counted(self):
-        self.assertEqual(klm.load_running("4000", self.ps([1, 4000, 4000, 77, 4000])), 3)
+    def test_only_the_loops_of_the_load_windows_group_are_counted_and_never_its_helpers(self):
+        self.assertEqual(klm.load_running("24104", self.ps(GROUP)), (2, 1))
+
+    def test_a_group_whose_loops_have_all_died_is_no_load_however_many_helpers_are_left(self):
+        helpers = [row for row in GROUP if row[1] not in (BUSY, LAUNCHING)] * 9
+        self.assertEqual(klm.load_running("24104", self.ps(helpers)), (0, 0))
+
+    def test_the_same_loops_in_another_group_are_somebody_elses(self):
+        self.assertEqual(klm.load_running("24104", self.ps([(777, BUSY), (777, LAUNCHING), (24104, BUSY)])), (1, 0))
 
     def test_no_group_is_no_load(self):
-        self.assertEqual(klm.load_running("", self.ps([1, 4000])), 0)
-        self.assertEqual(klm.load_running(None, self.ps([1, 4000])), 0)
+        self.assertEqual(klm.load_running("", self.ps(GROUP)), (0, 0))
+        self.assertEqual(klm.load_running(None, self.ps(GROUP)), (0, 0))
 
     def test_a_process_table_that_cannot_be_read_is_no_load_shown(self):
         def run(argv, **kw):
             raise OSError("ps is gone")
-        self.assertEqual(klm.load_running("4000", run), 0)
+        self.assertEqual(klm.load_running("24104", run), (0, 0))
+
+    def running(self, workers, spawners):
+        return {"workers": list(workers), "spawners": list(spawners)}
 
     def test_load_that_ran_for_the_whole_of_the_bursts_is_load(self):
-        self.assertIsNone(klm.load_gap(workers=18, spawners=9, running=[29, 28]))
+        self.assertIsNone(klm.load_gap(18, 9, self.running([18, 18], [9, 9])))
 
     def test_a_run_outside_a_load_window_says_so(self):
-        self.assertIn("load window", klm.load_gap(workers=18, spawners=9, running=[0, 0]))
+        self.assertIn("load window", klm.load_gap(18, 9, self.running([0, 0], [0, 0])))
 
     def test_load_that_ended_before_the_bursts_did_is_no_load(self):
-        self.assertIn("before the bursts", klm.load_gap(workers=18, spawners=9, running=[29, 0]))
+        self.assertIn("before the bursts", klm.load_gap(18, 9, self.running([18, 0], [9, 0])))
 
-    def test_fewer_busy_processes_than_asked_for_is_no_load(self):
-        self.assertIn("5 of the 27", klm.load_gap(workers=18, spawners=9, running=[5, 5]))
+    def test_fewer_busy_loops_than_asked_for_is_no_load(self):
+        self.assertIn("6 of the 18 busy", klm.load_gap(18, 9, self.running([18, 6], [9, 9])))
+
+    def test_fewer_launching_loops_than_asked_for_is_no_load(self):
+        self.assertIn("2 of the 9", klm.load_gap(18, 9, self.running([18, 18], [2, 9])))
 
     def test_the_command_runs_itself_in_the_macs_one_load_window(self):
-        argv = klm.window_argv("/repo/tools/load-window.sh", ["--label", "a-mac", "--record"], workers=18, spawners=9)
+        argv = klm.window_argv("/repo/tools/load-window.sh", ["--label", "a-mac", "--record", "/repo"], workers=18,
+                               spawners=9)
         self.assertEqual(argv[:2], ["/bin/bash", "/repo/tools/load-window.sh"])
         cut = argv.index("--")
         self.assertEqual(argv[2:cut][:6], ["--seconds", str(klm.WINDOW_S), "--workers", "18", "--spawners", "9"])
-        self.assertEqual(argv[cut + 1:], [sys.executable, os.path.abspath(klm.__file__), "--label", "a-mac", "--record"])
+        self.assertEqual(argv[cut + 1:], [sys.executable, os.path.abspath(klm.__file__), "--label", "a-mac", "--record",
+                                          "/repo"])
         self.assertLessEqual(klm.WINDOW_S, 180, "the window's own ceiling")
 
     def test_the_whole_measurement_fits_the_window(self):
@@ -394,12 +466,13 @@ class TheNSURLSessionVerdict(unittest.TestCase):
 
 class ExitCodes(unittest.TestCase):
     def test_every_outcome_has_an_exit_of_its_own_and_only_one_is_zero(self):
-        drops = (kr.DROP_NONE, kr.DROP_COUNTED, kr.DROP_SILENT, kr.UNMEASURED)
+        self.assertEqual(len(kr.DROPS), 8)
         requests = (kr.NS_LINE, kr.NS_NO_LINE, kr.UNMEASURED)
-        codes = {(d, n): klm.exit_code(d, n) for d in drops for n in requests}
-        self.assertEqual(len(set(codes.values())), 12)
+        codes = {(d, n): klm.exit_code(d, n) for d in kr.DROPS for n in requests}
+        self.assertEqual(len(set(codes.values())), 24)
         self.assertEqual([k for k, code in codes.items() if code == 0], [(kr.DROP_NONE, kr.NS_LINE)])
-        for taken in (klm.EXIT_USAGE, klm.EXIT_NO_WINDOW, 75, 124, 1):  # the load window's own exits among them
+        # The load window's own exits among them.
+        for taken in (klm.EXIT_USAGE, klm.EXIT_NO_WINDOW, klm.EXIT_UNKNOWN, klm.EXIT_NOT_RECORDED, 75, 124, 1, 2):
             self.assertNotIn(taken, codes.values())
 
     def test_a_verdict_nobody_wrote_down_is_never_zero(self):
@@ -409,7 +482,7 @@ class ExitCodes(unittest.TestCase):
 
 class TheRecord(unittest.TestCase):
     def reading(self, **kw):
-        drop = klm.judge_drop(fired(250), arrived(250), set(arrived(250)), QUIET, 0, LOADED, 0)
+        drop = klm.judge_drop(fired(250), arrived(250), QUIET, 0, LOADED, 0)
         base = dict(label="a-mac", macos="27.2", build="26B8125", date="2026-12-16", cores=18, load=LOADED, drop=drop,
                     skipped=QUIET, losses=0,
                     nsurlsession={"off_machine": kr.NS_NO_LINE, "this_mac": kr.NS_LINE, "why": "said"})
@@ -440,14 +513,62 @@ class TheCommand(unittest.TestCase):
                 sys.stderr = err
         self.assertEqual(stop.exception.code, klm.EXIT_USAGE)
 
-    def test_recording_needs_a_label_before_anything_is_measured(self):
-        with self.assertRaises(SystemExit) as stop, open(os.devnull, "w", errors="replace") as quiet:
-            err, sys.stderr = sys.stderr, quiet
+    def refused(self, argv):
+        """The usage fault main ends on for `argv`, before anything is measured."""
+        with tempfile.TemporaryFile("w+", errors="replace") as said:
+            err, sys.stderr = sys.stderr, said
             try:
-                klm.main(["--record"])
+                with self.assertRaises(SystemExit) as stop:
+                    klm.main(argv, env={}, find=lambda: self.fail("looked for a load window"),
+                             execv=lambda *a: self.fail("ran"))
             finally:
                 sys.stderr = err
-        self.assertEqual(stop.exception.code, klm.EXIT_USAGE)
+            said.seek(0)
+            self.assertEqual(stop.exception.code, klm.EXIT_USAGE)
+            return said.read()
+
+    def checkout(self, root):
+        """A folder that looks like a claude-config checkout."""
+        os.makedirs(os.path.join(root, ".git"))
+        os.makedirs(os.path.join(root, "payload", "skills", "verification-guides"))
+        return root
+
+    def test_recording_needs_a_label_before_anything_is_measured(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertIn("--label", self.refused(["--record", self.checkout(os.path.join(d, "repo"))]))
+
+    def test_recording_needs_to_be_told_which_checkout(self):
+        self.refused(["--label", "a-mac", "--record"])
+
+    def test_a_reading_is_recorded_into_a_checkout_for_a_pull_request(self):
+        with tempfile.TemporaryDirectory() as d:
+            repo = self.checkout(os.path.join(d, "repo"))
+            self.assertEqual(klm.record_target(repo, home=os.path.join(d, "home")),
+                             os.path.join(os.path.realpath(repo), "payload", "skills", "verification-guides",
+                                          "kernel-log-readings.json"))
+
+    def test_the_installed_copy_is_never_written_whichever_way_it_is_named(self):
+        # What is in ~/.claude is sent up by the sync, with no pull request for anybody to read.
+        with tempfile.TemporaryDirectory() as d:
+            home = os.path.join(d, "home")
+            installed = self.checkout(os.path.join(home, ".claude"))
+            os.symlink(installed, os.path.join(d, "a-link"))
+            for named in (installed, os.path.join(installed, "skills"), os.path.join(d, "a-link"),
+                          os.path.join(home, ".claude", "skills", "..")):
+                with self.assertRaises(kr.Unreadable) as refused:
+                    klm.record_target(named, home=home)
+                self.assertIn("installed copy", str(refused.exception), named)
+
+    def test_a_folder_that_is_no_checkout_is_never_written(self):
+        with tempfile.TemporaryDirectory() as d:
+            for named in (d, os.path.join(d, "no-such-folder")):
+                with self.assertRaises(kr.Unreadable) as refused:
+                    klm.record_target(named, home=os.path.join(d, "home"))
+                self.assertIn("checkout", str(refused.exception))
+
+    def test_a_record_target_that_would_be_refused_stops_the_command_before_it_measures(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertIn("checkout", self.refused(["--label", "a-mac", "--record", d]))
 
     def test_with_no_load_window_to_run_in_nothing_is_measured_and_the_exit_says_so(self):
         said = []
@@ -458,10 +579,12 @@ class TheCommand(unittest.TestCase):
 
     def test_outside_a_load_window_the_command_starts_itself_in_one(self):
         ran = []
-        klm.main(["--label", "a-mac", "--record"], env={}, find=lambda: "/repo/tools/load-window.sh", say=lambda s: None,
-                 execv=lambda path, argv: ran.append((path, argv)))
+        with tempfile.TemporaryDirectory() as d:
+            repo = self.checkout(os.path.join(d, "repo"))
+            klm.main(["--label", "a-mac", "--record", repo], env={}, find=lambda: "/repo/tools/load-window.sh",
+                     say=lambda s: None, execv=lambda path, argv: ran.append((path, argv)))
         self.assertEqual(ran[0][0], "/bin/bash")
-        self.assertEqual(ran[0][1][-3:], ["--label", "a-mac", "--record"])
+        self.assertEqual(ran[0][1][-4:], ["--label", "a-mac", "--record", repo])
 
 
 if __name__ == "__main__":

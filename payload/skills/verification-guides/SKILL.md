@@ -297,21 +297,31 @@ no run can show of itself that it does not. The measuring command,
 [scripts/kernel_log_measure.py](scripts/kernel_log_measure.py), fires 10 bursts of 25 connections
 of the reader's own kind while the Mac is loaded (it starts itself in the Mac's one load window,
 `tools/load-window.sh` of the claude-config clone) and counts the ones whose line reached the
-stream. Each Mac's result is a record in [kernel-log-readings.json](kernel-log-readings.json),
-under a name somebody chose for the Mac, with the macOS version, the date, the cores, the load it
-ran under and the counts. The log stands in only on a macOS version that has a reading which lost
-no line and none which lost one. With no reading of that exact version, with one that measured
-nothing, or with a readings file that cannot be read, a run that lost sandbox reports is
-`unmeasured` and its reason names the command. So run it once on each Mac, and again after a
-macOS update:
+stream. Each result is a record in [kernel-log-readings.json](kernel-log-readings.json), under a
+name somebody chose for the Mac that took it, with the macOS version, the date, the cores, the
+load it ran under and the counts. A reading is matched by its macOS version alone: one reading
+covers every Mac on that macOS version, whichever Mac took it, and a new macOS version needs a
+fresh reading before the log can stand in there. The log stands in only on a macOS version that
+has a reading which lost no line and none which lost one or whose stream said it lost messages.
+A record that says it lost none is believed only when its own counts say so too: all 250
+connections fired and logged within the 5 seconds the monitor waits at the end of a run, no line
+skipped by the kernel, no loss said by the stream, and every busy loop and process launching loop
+of the load window (its loops alone, never its helpers) running before the bursts and after. A
+reading that fired only some, that saw the kernel skip lines, or whose lines came late has a
+verdict of its own, shows nothing either way and is not recorded. With no reading of that exact
+version, with one that measured nothing, with a readings file that cannot be read, or with a
+reading that came back as nothing, a run that lost sandbox reports is `unmeasured` and its reason
+names the command. So take one after every macOS update, from any Mac on the new version:
 
-    python3 ~/.claude/skills/verification-guides/scripts/kernel_log_measure.py --label <a name for this Mac> --record
+    python3 ~/.claude/skills/verification-guides/scripts/kernel_log_measure.py --label <a name for this Mac> --record <a checkout of the claude-config repository>
 
-It prints a verdict for each of its two questions and exits 0 only when no line was lost and a
-request through NSURLSession leaves a line (its header lists every exit). A reading that found
-lines missing is never written over by a later one that found none: whoever decides it no longer
-holds removes it from the file by hand. The work MacBook's reading of 2026-12-16, on macOS 27.2,
-lost none of 250.
+`--record` writes the reading into that checkout's copy of the readings file, for a pull request:
+nothing reads it until that is merged. It refuses the installed copy under `~/.claude`, which the
+sync would send up with nobody having read it. The command prints a verdict for each of its two
+questions and exits 0 only when no line was lost and a request through NSURLSession leaves a line
+(its header lists every verdict and exit). A reading that found lines missing or a stream that
+lost messages is never written over by a later one that found none: whoever decides it no longer
+holds removes it from the file by hand. The readings file holds what each reading found.
 
 Nothing else is made up for by that log: a beat program that could not be made or ended badly, a
 test connection beside a drive call that could not be made, a drive call with none after it, a

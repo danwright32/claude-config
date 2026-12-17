@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Measure what the kernel's connection log can be relied on for, on this Mac (claude-config#5274).
+"""Measure what the kernel's connection log can be relied on for, on this macOS version (claude-config#5274).
 
-Run by hand, once for each Mac and again after a macOS update. The egress monitor (egress.py) lets
-the kernel's connection log stand in for sandbox reports a Mac never wrote, and only where a
-reading taken with this command says the log loses no line (kernel_readings.py holds that rule).
+Run by hand. The egress monitor (egress.py) lets the kernel's connection log stand in for sandbox
+reports a Mac never wrote, and only where a reading taken with this command says the log loses no
+line (kernel_readings.py holds that rule). A reading is matched by macOS version alone: it covers
+every Mac on that macOS version, and a new macOS version needs a fresh reading.
 
 It answers two questions and prints a verdict for each.
 
@@ -13,15 +14,23 @@ It answers two questions and prints a verdict for each.
      PER_BURST with no wait inside a burst, where the monitor's heartbeat is one a second. It does
      so while the Mac is loaded: the command starts itself in this Mac's one load window
      (tools/load-window.sh of the claude-config clone, which waits for a turn and stops its busy
-     processes itself), and counts those processes before and after the bursts. Then it counts
-     the connections whose line reached `log stream`, waiting as long as the monitor waits and
-     then LATE_S longer, and reads the kernel's own counts of skipped lines before and after.
-       none        every connection fired was in the log
-       counted     some were not, and the kernel's count of skipped lines covers them: its limit
-                   of 1,000 lines a minute was reached, which the monitor sees in any run. Nothing
-                   was shown either way, so run it again
-       silent      some were not and the kernel's count does not cover them
-       unmeasured  nothing could be counted, or the Mac was not under load. Never a pass
+     processes itself), and counts that window's busy loops and process launching loops, never
+     its helpers, before and after the bursts. Then it counts the connections whose line reached
+     `log stream`, waiting as long as the monitor waits and then LATE_S longer, and reads the
+     kernel's own counts of skipped lines before and after.
+       none         every connection planned was fired and was in the log within the time the
+                    monitor waits at the end of a run, the kernel skipped no line, the stream said
+                    it lost no message, and the load asked for ran before and after
+       counted      some were not in the log, and the kernel's count of skipped lines covers them:
+                    its limit of 1,000 lines a minute was reached, which the monitor sees in any
+                    run. Nothing was shown either way, so run it again
+       silent       some were not and the kernel's count does not cover them
+       stream-loss  every one was, while the stream said it lost messages, which the monitor does
+                    not read
+       partial      every one fired was, and fewer were fired than planned. Nothing was shown
+       skipped      every one was, while the kernel counted lines it skipped. Nothing was shown
+       late         every one was, and some came later than the monitor waits. Nothing was shown
+       unmeasured   nothing could be counted, or the Mac was not under load. Never a pass
   2. Does a request made through NSURLSession leave a line? It makes one with nscurl, which every
      Mac has, to 192.0.2.1 (an address kept for documentation that nothing answers) and one to a
      listener on this Mac's own network address, each after a plain connect by this process to the
@@ -32,22 +41,26 @@ It answers two questions and prints a verdict for each.
 
 Exit: one for each pair of verdicts, the first question's plus the second's, and 0 only when no
 line was lost and NSURLSession leaves a line.
-   0 none   10 counted   20 silent   30 unmeasured      plus 0 line   3 no-line   6 unmeasured
+   0 none   10 counted   20 silent   30 unmeasured   40 partial   50 skipped   60 stream-loss
+  80 late                                               plus 0 line   3 no-line   6 unmeasured
   64 a usage fault. 69 no load window to run in. 73 the reading could not be recorded. 70 a verdict
   this file does not know. The load window's own exits pass through: 75 when it was refused or
   gave way to a merge or a full suite, 124 when the command was cut off at its ceiling.
 
-  kernel_log_measure.py [--label <a name for this Mac>] [--record] [--workers N] [--spawners M]
+  kernel_log_measure.py [--label <a name for the Mac>] [--record <checkout>] [--workers N] [--spawners M]
 
---record writes the reading into kernel-log-readings.json beside the skill, under the label, which
-is a name somebody chose and never the Mac's host name. A reading that measured nothing, or that
-only reached the kernel's limit, is not recorded.
+--record takes the folder of a checkout of the repository this skill is kept in, and writes the
+reading into that checkout's payload/skills/verification-guides/kernel-log-readings.json, under
+the label, for a pull request. It refuses the installed copy under ~/.claude, which the sync would
+send up with nobody having read it. The label is a name somebody chose and never the Mac's host
+name. Only a reading that showed something is recorded: none, silent or stream-loss.
 """
 
 import argparse
 import datetime
 import json
 import os
+import re
 import signal
 import socket
 import subprocess
@@ -60,8 +73,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 import egress  # noqa: E402
 import kernel_readings as kr  # noqa: E402
 
-BURSTS = 10
-PER_BURST = 25
+BURSTS, PER_BURST = kr.BURSTS, kr.PER_BURST  # the plan the readings hold a "none" to
 BURST_GAP_S = 3.0
 BURST_PORT = 17000  # connection n of the bursts goes to BURST_PORT + n, so every line names its connection
 ATTACH_PORT = 16900  # the connections that show the stream attached go to the ports after this one
@@ -84,7 +96,12 @@ EXIT_USAGE = 64
 EXIT_NO_WINDOW = 69
 EXIT_UNKNOWN = 70
 EXIT_NOT_RECORDED = 73
-DROP_EXIT = {kr.DROP_NONE: 0, kr.DROP_COUNTED: 10, kr.DROP_SILENT: 20, kr.UNMEASURED: 30}
+DROP_EXIT = {kr.DROP_NONE: 0, kr.DROP_COUNTED: 10, kr.DROP_SILENT: 20, kr.UNMEASURED: 30, kr.DROP_PARTIAL: 40,
+             kr.DROP_SKIPPED: 50, kr.DROP_STREAM_LOSS: 60, kr.DROP_LATE: 80}
+# The loops of tools/load-window.sh, as ps prints their commands. Its leader, its watchdog and what
+# a launching loop starts are in the same group and are no load of their own.
+BUSY_LOOP = re.compile(r"^bash -c while \[ \$SECONDS -lt \d+ \]; do :; done\Z")
+LAUNCHING_LOOP = re.compile(r"^bash -c while \[ \$SECONDS -lt \d+ \]; do /usr/bin/true; done\Z")
 REQUEST_EXIT = {kr.NS_LINE: 0, kr.NS_NO_LINE: 3, kr.UNMEASURED: 6}
 
 
@@ -236,34 +253,37 @@ def fire_bursts(connect, sleep, clock, bursts=BURSTS, per_burst=PER_BURST, gap_s
 
 def count(lines, fired, settle_s=egress.SETTLE_S, late_s=LATE_S, wait=None):
     """Wait for the lines of what was fired: as long as the monitor waits for a line, then `late_s`
-    longer. Returns when each line was read, by its port, and the ports whose line came in the
-    monitor's own wait."""
+    longer, so that a line that only came late is not called missing. Returns when each line was
+    read, by its port."""
     wait = lines.wait if wait is None else wait
 
     def done():
         return all(port in lines.mine for port in fired)
 
-    wait(done, settle_s)
-    on_time = {port for port in fired if port in lines.mine}
-    if len(on_time) < len(fired):
+    if not wait(done, settle_s):
         wait(done, late_s)
-    return {port: lines.mine[port] for port in fired if port in lines.mine}, on_time
+    return {port: lines.mine[port] for port in fired if port in lines.mine}
 
 
-def judge_drop(fired, there, on_time, skipped, losses, load, unparsed):
+def judge_drop(fired, there, skipped, losses, load, unparsed, planned=BURSTS * PER_BURST, settle_s=egress.SETTLE_S):
     """The verdict on lost lines. `fired` and `there`: when each connection was made and when its
-    line was read, by port. `on_time`: the ports whose line came within the monitor's own wait.
-    `skipped`: the lines the kernel counted as skipped meanwhile, by protocol, or None when its
-    counts could not be read. `losses`: how often the stream said it lost messages. `load`: the
-    load the bursts ran under, whose `why` says why that was no load."""
+    line was read, by port. `skipped`: the lines the kernel counted as skipped meanwhile, by
+    protocol, or None when its counts could not be read. `losses`: how often the stream said it
+    lost messages. `load`: the load the bursts ran under, whose `why` says why that was no load.
+    `planned`: how many connections the bursts were to fire. A line is late when it was read more
+    than `settle_s` after its connection was made: the monitor waits that long at the end of a run."""
     n, logged = len(fired), len(there)
     missing = n - logged
-    slowest = max((there[port] - fired[port] for port in there), default=None)
-    out = {"fired": n, "logged": logged, "late": logged - len(on_time & set(there)), "missing": missing,
-           "slowest_s": None if slowest is None else round(slowest, 3)}
+    took = [there[port] - fired[port] for port in there]
+    late = sum(1 for t in took if t > settle_s)
+    out = {"fired": n, "logged": logged, "late": late, "missing": missing,
+           "slowest_s": round(max(took), 3) if took else None}
 
     def said(drop, why):
         return dict(out, drop=drop, why=why)
+
+    def times(k):
+        return "%d time%s" % (k, "" if k == 1 else "s")
 
     if not n:
         return said(kr.UNMEASURED, "no connection was fired, so there was nothing to count")
@@ -287,39 +307,83 @@ def judge_drop(fired, there, on_time, skipped, losses, load, unparsed):
         return said(kr.DROP_SILENT, "%d of the %d connections fired were never in the log, and the kernel counted %d UDP"
                                     " line%s it skipped meanwhile. %s" % (
                                         missing, n, skipped["udp"], "" if skipped["udp"] == 1 else "s",
-                                        "The stream said it lost messages %d time%s, which the monitor does not read"
-                                        % (losses, "" if losses == 1 else "s") if losses
-                                        else "The stream said nothing of losing any"))
+                                        "The stream said it lost messages %s, which the monitor does not read"
+                                        % times(losses) if losses else "The stream said nothing of losing any"))
+    # Every connection fired is in the log from here on, and none of what follows is "none".
+    if losses:
+        return said(kr.DROP_STREAM_LOSS, "every one of the %d connections fired was in the log, but the stream said it"
+                                         " lost messages %s meanwhile. The monitor does not read that, so a line the"
+                                         " stream lost would be missed with nothing said" % (n, times(losses)))
+    if n < planned:
+        return said(kr.DROP_PARTIAL, "only %d of the %d connections a reading fires could be made (the others failed to"
+                                     " connect), so these were not the bursts a reading rests on. Every one made was in"
+                                     " the log, which shows nothing of %d" % (n, planned, planned))
+    if skipped["udp"] or skipped["tcp"]:
+        return said(kr.DROP_SKIPPED, "every one of the %d connections fired was in the log, but the kernel counted %d UDP"
+                                     " and %d TCP lines it left out meanwhile (it writes at most 1,000 a minute of each"
+                                     " for the whole Mac), so the log was not whole while the bursts were fired and a"
+                                     " full count shows nothing: run it again when the Mac is making fewer connections"
+                                     % (n, skipped["udp"], skipped["tcp"]))
+    if late:
+        return said(kr.DROP_LATE, "%d of the %d connections fired had a line that came more than %ss after the connection"
+                                  " was made (the slowest took %ss). The monitor waits %ss at the end of a run, so it"
+                                  " would have ended that run without the line"
+                                  % (late, n, _plain(settle_s), out["slowest_s"], _plain(settle_s)))
     if load.get("why"):
         return said(kr.UNMEASURED, "every one of the %d connections fired was in the log, but %s, and a log that loses no"
                                    " line on a quiet Mac shows nothing of a busy one" % (n, load["why"]))
-    return said(kr.DROP_NONE, "every one of the %d connections fired in %s was in the log, under load, and the kernel"
-                              " skipped no UDP line meanwhile" % (n, "bursts" if n > 1 else "one burst"))
+    return said(kr.DROP_NONE, "every one of the %d connections fired in %s was in the log within the %ss the monitor"
+                              " waits, under load, while the kernel skipped no line and the stream said it lost no"
+                              " message" % (n, "bursts" if n > 1 else "one burst", _plain(settle_s)))
+
+
+def _plain(seconds):
+    return "%g" % seconds
 
 
 def load_running(pgid, run=subprocess.run):
-    """How many processes are in the load window's group of busy processes now. None is 0, and so is
-    a process table that could not be read: load nobody could count is not load shown."""
+    """How many busy loops and how many process launching loops of the load window's group are
+    running now, as (busy, launching). The group's other processes are helpers and are not
+    counted: with every loop dead they would still be there. No group is (0, 0), and so is a
+    process table that could not be read: load nobody could count is not load shown."""
     if not pgid or not str(pgid).isdigit():
-        return 0
+        return 0, 0
     try:
-        r = run([PS, "-A", "-o", "pgid="], capture_output=True, text=True, timeout=30, errors="replace")
+        r = run([PS, "-A", "-ww", "-o", "pgid=,command="], capture_output=True, text=True, timeout=30, errors="replace")
     except (OSError, subprocess.TimeoutExpired):
-        return 0
-    return sum(1 for word in r.stdout.split() if word == str(pgid))
+        return 0, 0
+    busy = launching = 0
+    for row in (r.stdout or "").splitlines():
+        group, _, command = row.strip().partition(" ")
+        if group != str(pgid):
+            continue
+        busy += bool(BUSY_LOOP.match(command.strip()))
+        launching += bool(LAUNCHING_LOOP.match(command.strip()))
+    return busy, launching
 
 
-def load_gap(workers, spawners, running):
-    """Why the bursts were not fired under the load asked for, or None. `running`: the busy
-    processes counted before the first burst and after the last."""
-    asked = workers + spawners
-    if not running[0]:
-        return "it was not run in a load window, so nothing loaded the Mac while the bursts were fired"
-    if not running[-1]:
-        return "the load window's busy processes were gone before the bursts ended"
-    if min(running) < asked:
-        return "only %d of the %d busy processes asked for were running" % (min(running), asked)
-    return None
+load_gap = kr.load_gap  # one rule for the command's verdict and for the record the reader accepts
+
+
+def record_target(checkout, home=None):
+    """The readings file --record writes for the checkout folder it was given. Raises kr.Unreadable
+    for the installed copy of the skills, however it is named, and for a folder that is no checkout:
+    the installed copy is sent up by the sync, with no pull request for anybody to read."""
+    home = os.path.expanduser("~") if home is None else home
+    installed = os.path.realpath(os.path.join(home, ".claude"))
+    real = os.path.realpath(checkout)
+    skill = os.path.join(real, "payload", "skills", "verification-guides")
+    target = os.path.join(skill, "kernel-log-readings.json")
+    for named in (real, os.path.realpath(target)):
+        if named == installed or named.startswith(installed + os.sep):
+            raise kr.Unreadable("%s is in the installed copy of the skills (%s), which the sync sends up with no pull"
+                                " request for anybody to read. Give --record the folder of a checkout of the"
+                                " repository this skill is kept in" % (checkout, installed))
+    if not os.path.exists(os.path.join(real, ".git")) or not os.path.isdir(skill):
+        raise kr.Unreadable("%s is not a checkout of the repository this skill is kept in: it has no .git and"
+                            " payload/skills/verification-guides. Give --record the folder of such a checkout"
+                            % (checkout,))
+    return target
 
 
 def find_load_window(home=None, here=HERE):
@@ -371,12 +435,15 @@ def exit_code(drop, request):
 
 
 def recordable(drop):
-    """Why a reading with this verdict is not written into the readings, or None."""
+    """Why a reading with this verdict is not written into the readings, or None. Only a reading
+    that showed something is kept: one that found nothing lost, and one that found something lost."""
     if drop == kr.UNMEASURED:
         return "nothing was measured of lost lines"
     if drop == kr.DROP_COUNTED:
         return "the kernel's own limit was reached, which shows nothing either way"
-    if drop not in (kr.DROP_NONE, kr.DROP_SILENT):
+    if drop in (kr.DROP_PARTIAL, kr.DROP_SKIPPED, kr.DROP_LATE):
+        return "a reading that came out %s shows nothing either way of lost lines" % drop
+    if drop not in (kr.DROP_NONE, kr.DROP_SILENT, kr.DROP_STREAM_LOSS):
         return "its verdict is not one this command knows"
     return None
 
@@ -524,8 +591,14 @@ def today():
 def measure(args, env):
     """Take the reading. Returns the record, whatever it found."""
     pgid = env.get(WINDOW_ENV, "")
-    load = {"workers": args.workers, "spawners": args.spawners, "running": [0, 0], "average_1m": [None, None],
-            "why": None}
+    load = {"workers": args.workers, "spawners": args.spawners, "running": {"workers": [0, 0], "spawners": [0, 0]},
+            "average_1m": [None, None], "why": None}
+
+    def note_load(point):
+        busy, launching = load_running(pgid)
+        load["running"]["workers"][point], load["running"]["spawners"][point] = busy, launching
+        load["average_1m"][point] = round(os.getloadavg()[0], 2)
+
     lines = Lines(os.getpid())
     stream = Stream(lines)
     nothing = {"fired": 0, "logged": 0, "late": 0, "missing": 0, "slowest_s": None}
@@ -537,19 +610,19 @@ def measure(args, env):
             raise egress.Unavailable(why)
         stream.start()
         attach(lines)
-        load["running"][0], load["average_1m"][0] = load_running(pgid), round(os.getloadavg()[0], 2)
+        note_load(0)
         fired = fire_bursts(egress.probe_connect, time.sleep, time.monotonic)
-        load["running"][1], load["average_1m"][1] = load_running(pgid), round(os.getloadavg()[0], 2)
+        note_load(1)
         load["why"] = load_gap(args.workers, args.spawners, load["running"])
-        there, on_time = count(lines, fired)
+        there = count(lines, fired)
         try:
             after = egress.kernel_settings()
             skipped = {p: max(0, max(lines.high[p], after["net.inet.%s.log.rate_exceeded_total" % p])
                               - before["net.inet.%s.log.rate_exceeded_total" % p]) for p in ("udp", "tcp")}
         except egress.Unavailable:
             skipped = None
-        drop = judge_drop(fired, there, on_time, skipped, lines.losses, load, lines.unparsed)
-        if lines.ended and drop["drop"] != kr.DROP_NONE:
+        drop = judge_drop(fired, there, skipped, lines.losses, load, lines.unparsed)
+        if lines.ended and drop["missing"]:
             drop = dict(drop, drop=kr.UNMEASURED, why="the stream ended while its lines were being counted, so a line"
                                                       " that is missing may only never have been read")
         request = requests(lines)
@@ -567,10 +640,12 @@ def measure(args, env):
 
 def report(rec, load, say):
     b, request = rec["bursts"], rec["nsurlsession"]
-    say("The kernel's connection log on macOS %s (%s), %d cores. Load average %s before the bursts and %s after, with"
-        " %s and %s busy processes of the load window running (%d asked for)."
+    running = load["running"]
+    say("The kernel's connection log on macOS %s (%s), %d cores. Load average %s before the bursts and %s after. Of the"
+        " load window's %d busy loops, %d were running before and %d after; of its %d process launching loops, %d and %d."
         % (rec["macos"] or "?", rec["build"] or "?", rec["cores"], load["average_1m"][0], load["average_1m"][1],
-           load["running"][0], load["running"][1], load["workers"] + load["spawners"]))
+           load["workers"], running["workers"][0], running["workers"][1],
+           load["spawners"], running["spawners"][0], running["spawners"][1]))
     say("1. Lines lost in bursts: %s (%s)." % (rec["drop"].upper(), rec["drop_why"]))
     say("   Fired %d in %d bursts of %d, %d in the log, %d of them later than the monitor waits, slowest %s s. The"
         " kernel counted %s skipped. The stream said it lost messages %d time%s."
@@ -597,14 +672,21 @@ def main(argv=None, env=None, find=find_load_window, say=print, execv=os.execv):
     parser = Parser(prog="kernel_log_measure.py", description="Measure whether the kernel's connection log loses lines in"
                     " bursts under load, and whether a request through NSURLSession leaves a line (claude-config#5274).")
     parser.add_argument("--label", help="a name for this Mac in the readings, never its host name")
-    parser.add_argument("--record", action="store_true", help="write the reading into the skill's readings")
+    parser.add_argument("--record", metavar="CHECKOUT",
+                        help="write the reading into this checkout of the repository the skill is kept in, for a pull"
+                             " request. Never the installed copy under ~/.claude")
     parser.add_argument("--workers", type=int, default=cores, help="busy loops of the load window (default: the cores)")
     parser.add_argument("--spawners", type=int, default=max(1, cores // 2),
                         help="process launching loops of the load window (default: half the cores)")
-    parser.add_argument("--readings", default=kr.READINGS, help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
-    if args.record and not args.label:
-        parser.error("--record needs --label, the name this Mac's reading is kept under")
+    target = None
+    if args.record is not None:
+        if not args.label:
+            parser.error("--record needs --label, the name this Mac's reading is kept under")
+        try:
+            target = record_target(args.record)
+        except kr.Unreadable as e:
+            parser.error(str(e))
     if args.label is not None and kr.label_gap(args.label):
         parser.error(kr.label_gap(args.label))
     if args.workers < 1 or args.spawners < 0:
@@ -624,19 +706,20 @@ def main(argv=None, env=None, find=find_load_window, say=print, execv=os.execv):
     rec, load = measure(args, env)
     report(rec, load, say)
     code = exit_code(rec["drop"], rec["nsurlsession"]["off_machine"])
-    if args.record:
+    if target is not None:
         why = recordable(rec["drop"])
         if why:
             say("Not recorded: %s." % why)
         else:
             try:
-                kr.write_reading(args.readings, rec)
-                say("Recorded as %s in %s." % (rec["label"], args.readings))
+                kr.write_reading(target, rec)
+                say("Recorded as %s in %s. Nothing reads it until that file is merged through a pull request."
+                    % (rec["label"], target))
             except kr.Unreadable as e:
                 say("NOT recorded: %s" % e)
                 code = EXIT_NOT_RECORDED
     else:
-        say("Not recorded: run it with --label and --record to keep this reading.")
+        say("Not recorded: run it with --label and --record <a checkout of the repository> to keep this reading.")
     say("Exit %d." % code)
     return code
 

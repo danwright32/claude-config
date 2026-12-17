@@ -7,15 +7,22 @@ Mac never wrote. That rests on the log losing no line without saying so, which n
 itself: the monitor's test connections come one a second, and a stream that lost lines only when
 many came at once would still show every one of them. So it is measured by hand, with
 kernel_log_measure.py, which fires bursts under load and counts what reached the stream, and each
-Mac's result is a record in kernel-log-readings.json beside the skill. This file is the one home of
+result is a record in kernel-log-readings.json beside the skill. This file is the one home of
 that format: the command writes a record through it and the monitor asks it what the records say.
+
+A reading is matched by macOS version alone, so one reading covers every Mac on that macOS version,
+whichever Mac took it, and a new macOS version needs a fresh reading before the log stands in there.
 
 What callers can rely on:
   kernel_reading(path, macos)  never raises. Its `gap` is why the log stands in for nothing on that
                                macOS version, or None. None needs a record of that exact version
-                               whose drop is "none" and no record of it that found a drop: no
-                               file, no record, a record that measured nothing and a file in any
-                               other shape are all a gap.
+                               whose drop is "none" and no record of it that found a drop or a
+                               stream that lost messages: no file, no record, a record that
+                               measured nothing and a file in any other shape are all a gap.
+  record_gap(record)           a record that says "none" is believed only when its own counts say
+                               so too: the whole plan of bursts fired and logged, none missing,
+                               late or skipped, no loss said by the stream, and the load it asked
+                               for running before and after. Any other is no record at all.
   write_reading(path, record)  refuses a record the reader would not accept, and never writes over
                                a file it could not read.
 
@@ -29,22 +36,34 @@ import re
 
 READINGS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "kernel-log-readings.json")
 MEASURE = ("python3 ~/.claude/skills/verification-guides/scripts/kernel_log_measure.py --label <a name for this Mac>"
-           " --record")
+           " --record <the folder of a checkout of the repository this skill is kept in>, then put the changed"
+           " kernel-log-readings.json in a pull request")
+# The plan of one reading: a "none" from any other plan is not one.
+BURSTS = 10
+PER_BURST = 25
 # What a reading found of lines fired in bursts under load.
-DROP_NONE = "none"  # every one was in the log
+DROP_NONE = "none"  # every one was in the log, in time, with nothing skipped and nothing lost by the stream
 DROP_COUNTED = "counted"  # some were not, and the kernel's own count of skipped lines covers them
 DROP_SILENT = "silent"  # some were not, and the kernel's count does not cover them
+DROP_STREAM_LOSS = "stream-loss"  # every one was, while the log stream said it lost messages
+DROP_PARTIAL = "partial"  # every one fired was, and fewer were fired than planned
+DROP_SKIPPED = "skipped"  # every one was, while the kernel counted lines it skipped
+DROP_LATE = "late"  # every one was, and some came later than the monitor waits at the end of a run
 UNMEASURED = "unmeasured"
-DROPS = (DROP_NONE, DROP_COUNTED, DROP_SILENT, UNMEASURED)
+DROPS = (DROP_NONE, DROP_COUNTED, DROP_SILENT, DROP_STREAM_LOSS, DROP_PARTIAL, DROP_SKIPPED, DROP_LATE, UNMEASURED)
+# The verdicts that show the log cannot be relied on. One of them outweighs any number of "none".
+DROP_FOUND = (DROP_SILENT, DROP_COUNTED, DROP_STREAM_LOSS)
 # What a reading found of a request made through NSURLSession.
 NS_LINE = "line"
 NS_NO_LINE = "no-line"
 NS_VERDICTS = (NS_LINE, NS_NO_LINE, UNMEASURED)
 LABEL = re.compile(r"^[a-z0-9][a-z0-9-]{1,30}\Z")
-WHAT = ("Readings of what the kernel's connection log can be relied on for, one for each Mac and macOS version,"
-        " written by scripts/kernel_log_measure.py --record and never by hand (claude-config#5274). The egress"
-        " monitor lets that log stand in for lost sandbox reports only on a macOS version with a reading here whose"
-        " drop is \"none\" and none that found a drop.")
+WHAT = ("Readings of what the kernel's connection log can be relied on for, written by"
+        " scripts/kernel_log_measure.py --record and never by hand (claude-config#5274). A reading is matched by its"
+        " macOS version alone: it covers every Mac on that macOS version, whichever Mac took it, and a new macOS"
+        " version needs a fresh reading. The egress monitor lets that log stand in for lost sandbox reports only on a"
+        " macOS version with a reading here whose drop is \"none\" and none that found a drop or a stream that lost"
+        " messages.")
 
 
 class Unreadable(Exception):
@@ -68,8 +87,59 @@ def _whole(n):
     return isinstance(n, int) and not isinstance(n, bool) and n >= 0
 
 
+def load_gap(workers, spawners, running):
+    """Why the bursts were not fired under the load asked for, or None. `running` is the busy loops
+    and the process launching loops of the load window counted before the bursts and after them:
+    {"workers": [before, after], "spawners": [before, after]}. The window's helpers are never in
+    those counts, so loops that died cannot pass as load."""
+    if not _whole(workers) or not _whole(spawners) or workers < 1:
+        return "the load asked for was %r busy loops and %r launching loops, which is no load" % (workers, spawners)
+    counts = {}
+    for kind in ("workers", "spawners"):
+        got = running.get(kind) if isinstance(running, dict) else None
+        if not isinstance(got, list) or len(got) != 2 or not all(_whole(n) for n in got):
+            return "the load running before the bursts and after them was not counted"
+        counts[kind] = got
+    if not any(counts["workers"] + counts["spawners"]):
+        return ("the bursts were not fired under load: no loop of a load window was running. The command takes the"
+                " Mac's one load window itself when it is run outside one")
+    if not counts["workers"][1] and not counts["spawners"][1]:
+        return ("the load ended before the bursts did: %d busy loops were running before them and none after"
+                % counts["workers"][0])
+    for kind, asked, name in (("workers", workers, "busy"), ("spawners", spawners, "launching")):
+        low = min(counts[kind])
+        if low < asked:
+            return ("the bursts were not fired under the load asked for: only %d of the %d %s loops were running %s"
+                    % (low, asked, name, "before the bursts" if counts[kind][0] == low else "after them"))
+    return None
+
+
+def none_gap(r):
+    """Why the counts of record `r` do not bear out a drop of "none", or None."""
+    bursts, skipped = r["bursts"], r.get("skipped")
+    planned = BURSTS * PER_BURST
+    if not _whole(bursts.get("bursts")) or not _whole(bursts.get("per_burst")) \
+            or (bursts["bursts"], bursts["per_burst"]) != (BURSTS, PER_BURST):
+        return "its bursts were not the %d of %d a reading fires" % (BURSTS, PER_BURST)
+    if bursts["fired"] != planned:
+        return "it fired %d of the %d connections a reading fires" % (bursts["fired"], planned)
+    if bursts["logged"] != bursts["fired"] or bursts["missing"] != 0:
+        return "it counts %d logged of %d fired and %d missing" % (bursts["logged"], bursts["fired"], bursts["missing"])
+    if not _whole(bursts.get("late")) or bursts["late"] != 0:
+        return "it counts %r lines that came late" % (bursts.get("late"),)
+    if not isinstance(skipped, dict) or not all(_whole(skipped.get(p)) and skipped[p] == 0 for p in ("udp", "tcp")):
+        return "it does not show the kernel skipped no line (%r)" % (skipped,)
+    if not _whole(r.get("stream_losses")) or r["stream_losses"] != 0:
+        return "it does not show the log stream lost no message (%r)" % (r.get("stream_losses"),)
+    load = r.get("load")
+    if not isinstance(load, dict):
+        return "it does not say what load the bursts were fired under"
+    return load_gap(load.get("workers"), load.get("spawners"), load.get("running"))
+
+
 def record_gap(r):
-    """Why `r` is not one record as the measuring command writes it, or None."""
+    """Why `r` is not one record as the measuring command writes it, or None. A record that says no
+    line was dropped is one only when its own counts say so too."""
     if not isinstance(r, dict):
         return "a reading is not a record"
     if label_gap(r.get("label")):
@@ -86,6 +156,11 @@ def record_gap(r):
     request = r.get("nsurlsession")
     if not isinstance(request, dict) or request.get("off_machine") not in NS_VERDICTS:
         return "the reading of %s does not say what a request through NSURLSession left in the log" % r["label"]
+    if r["drop"] == DROP_STREAM_LOSS and not _whole(r.get("stream_losses")):
+        return "the reading of %s does not count the times the log stream lost messages" % r["label"]
+    if r["drop"] == DROP_NONE and none_gap(r):
+        return ("the reading of %s says no line was dropped while its own counts do not: %s"
+                % (r["label"], none_gap(r)))
     return None
 
 
@@ -114,13 +189,13 @@ def write_reading(path, record):
         raise Unreadable(why)
     records = read_readings(path) if os.path.exists(path) else []
     same = [r for r in records if (r["label"], r["macos"]) == (record["label"], record["macos"])]
-    found = [r for r in same if r["drop"] in (DROP_SILENT, DROP_COUNTED)]
-    if found and record["drop"] not in (DROP_SILENT, DROP_COUNTED):
+    found = [r for r in same if r["drop"] in DROP_FOUND]
+    if found and record["drop"] not in DROP_FOUND:
         # One reading that lost lines is a log that can lose them: a later one that lost none does
         # not show otherwise, and written over it would let the log stand in again.
-        raise Unreadable("the reading of %s on macOS %s taken on %s found lines missing, and a later reading that found"
-                         " none does not take its place. Whoever decides that reading no longer holds removes it from"
-                         " %s by hand" % (record["label"], record["macos"], found[0]["date"], path))
+        raise Unreadable("the reading of %s on macOS %s taken on %s found lines or messages lost, and a later reading"
+                         " that found none does not take its place. Whoever decides that reading no longer holds"
+                         " removes it from %s by hand" % (record["label"], record["macos"], found[0]["date"], path))
     kept = [r for r in records if r not in same]
     text = json.dumps({"what": WHAT, "readings": kept + [record]}, indent=2, sort_keys=True) + "\n"
     part = "%s.%d.part" % (path, os.getpid())
@@ -153,20 +228,23 @@ def kernel_reading(path=None, macos=None):
             records = read_readings(READINGS if path is None else path)
         except Unreadable as e:
             out["gap"] = ("the readings of the kernel's connection log could not be read (%s), so nothing shows that"
-                          " log loses no line on this Mac. Take one with: %s" % (e, MEASURE))
+                          " log loses no line on this macOS version. Take one with: %s" % (e, MEASURE))
             return out
         mine = [r for r in records if r["macos"] == macos]
         out["readings"] = ["%s %s" % (r["label"], r["date"]) for r in mine]
         requests = {r["nsurlsession"]["off_machine"] for r in mine}
         out["nsurlsession"] = NS_NO_LINE if NS_NO_LINE in requests else NS_LINE if NS_LINE in requests else UNMEASURED
-        dropped = [r for r in mine if r["drop"] in (DROP_SILENT, DROP_COUNTED)]
+        dropped = [r for r in mine if r["drop"] in DROP_FOUND]
         if dropped:
             out["gap"] = "; and ".join(
-                "the reading of macOS %s by %s on %s found %d of the %d connections it fired in bursts missing from the"
-                " kernel's connection log (%s), so a log that looks whole on this macOS version may not be"
-                % (macos, r["label"], r["date"], r["bursts"]["missing"], r["bursts"]["fired"],
-                   "and the kernel's count of skipped lines did not cover them" if r["drop"] == DROP_SILENT
-                   else "while the kernel counted lines it skipped") for r in dropped)
+                ("the reading of macOS %s by %s on %s had the log stream say it lost messages %d times while the"
+                 " bursts were fired, so a log that looks whole on this macOS version may not be"
+                 % (macos, r["label"], r["date"], r["stream_losses"])) if r["drop"] == DROP_STREAM_LOSS else
+                ("the reading of macOS %s by %s on %s found %d of the %d connections it fired in bursts missing from"
+                 " the kernel's connection log (%s), so a log that looks whole on this macOS version may not be"
+                 % (macos, r["label"], r["date"], r["bursts"]["missing"], r["bursts"]["fired"],
+                    "and the kernel's count of skipped lines did not cover them" if r["drop"] == DROP_SILENT
+                    else "while the kernel counted lines it skipped")) for r in dropped)
         elif not mine:
             others = sorted({r["macos"] for r in records})
             out["gap"] = ("the kernel's connection log was never measured in bursts under load on macOS %s (%s), so"
@@ -181,6 +259,6 @@ def kernel_reading(path=None, macos=None):
         return out
     except Exception as e:
         out["gap"] = ("the readings of the kernel's connection log could not be read (%s: %s), so nothing shows that"
-                      " log loses no line on this Mac" % (type(e).__name__, e))
+                      " log loses no line on this macOS version" % (type(e).__name__, e))
         out["nsurlsession"], out["readings"] = UNMEASURED, []
         return out

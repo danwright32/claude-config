@@ -135,10 +135,15 @@ How, and why this way (measured on macOS 26 without a password, 2026-10-23; see 
     of them and no skipped line. Whether it does is measured by hand, with
     kernel_log_measure.py: it fires bursts of connections of the reader's own kind while the Mac
     is loaded, in the Mac's one load window, and counts the ones whose line reached the stream.
-    Each Mac's result is a record in kernel-log-readings.json beside the skill, read here
-    through kernel_readings.py. The log stands in only on a macOS version with a reading that
-    lost no line and none that lost one. No reading of this exact version, a reading that
-    measured nothing, and readings that cannot be read all stand in for nothing: the run is
+    Each result is a record in kernel-log-readings.json beside the skill, read here through
+    kernel_readings.py, and matched by macOS version alone: one reading covers every Mac on
+    that macOS version, whichever Mac took it, and a new macOS version needs a fresh reading
+    before the log stands in there. The log stands in only on a macOS version with a reading
+    that lost no line and none that lost one or whose stream said it lost messages. A reading
+    that says it lost none is believed only when its own counts say so: every connection
+    planned fired and logged in time, nothing skipped, and the load running before and after.
+    No reading of this exact version, a reading that measured nothing, readings that cannot be
+    read and a reading that came back as nothing all stand in for nothing: the run is
     `unmeasured` and its reason names the command to run.
     A beat program that failed, a drive call left open, a ledger or a reader that failed are
     never made up for by it. What that log cannot show: anything that is not a TCP connect or a
@@ -636,8 +641,9 @@ def resolve(hosts):
 #   * Whether the stream loses lines when many come at once, and whether a request made through
 #     NSURLSession leaves a line, are measured by hand for each macOS version, by
 #     kernel_log_measure.py (claude-config#5274). Kernel.gap reads the result through
-#     kernel_readings.py. A request through NSURLSession to a host off this machine opens no
-#     socket (lsof shows a channel in its place) and left no line.
+#     kernel_readings.py, which matches a reading by macOS version alone: it covers every Mac on
+#     that version, and a new version needs a fresh one. A request through NSURLSession to a
+#     host off this machine opens no socket (lsof shows a channel in its place) and left no line.
 KERNEL_SAYS = ("udp connect:", "tcp connect outgoing:", "udp_connection_summary ", "tcp_connection_summary (")
 _KERNEL_ENDS = (r"\[<IPv([46])-redacted>:(\d+)<-><IPv[46]-redacted>:(\d+)\] interface: (\S*) \(skipped: (\d+)\)\n"
                 r"so_gencnt: (\d+) ")
@@ -1349,10 +1355,10 @@ class Kernel:
             said.append("the report stream was never shown to carry the kernel's connection lines")
         if self.procs is not None and self.procs.failure and self.procs.failure not in said:
             said.append(self.procs.failure)
-        if self.measured is not None and self.measured.get("gap"):
+        if self.reading_gap():
             # Whatever this run's log showed: a log that loses lines in bursts shows every test
             # connection, one a second, and no skipped line, and is still not whole.
-            said.append(self.measured["gap"])
+            said.append(self.reading_gap())
         if self.unparsed:
             one = self.unparsed == 1
             said.append("%d line%s of the kernel's connection log %s in a shape this reader was never measured on, so"
@@ -1437,10 +1443,24 @@ class Kernel:
                     "why": "what the kernel's connection log showed could not be put together: %s: %s"
                            % (type(e).__name__, e)}
 
+    def reading_gap(self):
+        """Why the reading taken by hand does not let the log stand in, or None. None only where
+        the reading says so itself: one that never came back, or came back with no word on it, is
+        a gap, so a reader handed nothing never passes for one handed a clean reading."""
+        measured = self.measured
+        if isinstance(measured, dict) and "gap" in measured:
+            if measured["gap"] is None:
+                return None
+            if isinstance(measured["gap"], str) and measured["gap"]:
+                return measured["gap"]
+        return ("no reading of the kernel's connection log was consulted (what was asked of the readings came back as"
+                " %s, with no word on whether that log can stand in), so nothing shows it loses no line on this macOS"
+                " version" % ("nothing" if measured is None else "a %s" % type(measured).__name__))
+
     def left_out(self):
         """What to say, where the log stood in, of a request made through NSURLSession, which the
         log of this macOS version does not show or was never measured to show."""
-        measured = self.measured or {}
+        measured = self.measured if isinstance(self.measured, dict) else {}
         request = measured.get("nsurlsession")
         if request == kernel_readings.NS_LINE:
             return ""
