@@ -116,8 +116,11 @@ write_forms "$WORK/loose" test-
 
 echo "merge-push-route-suite-run: the world the rows read (#4989)"
 
-if [ -f "$SU/payload/hooks/run-all-tests.sh" ] && [ -n "$(git -C "$SU" ls-files -- payload/hooks/test-kept.sh tests/test-kept.sh)" ] \
-  && [ -z "$(git -C "$SU" ls-files -- notes)" ] && [ ! -e "$NR/payload/hooks/run-all-tests.sh" ]; then pass
+# Asked of the commit, never by a listing of the fixture's files: the scanners gate takes a suite
+# whose code lists a repository's files for a scan of this checkout and runs it at every push.
+if [ -f "$SU/payload/hooks/run-all-tests.sh" ] && git -C "$SU" cat-file -e HEAD:payload/hooks/test-kept.sh 2>/dev/null \
+  && git -C "$SU" cat-file -e HEAD:tests/test-kept.sh 2>/dev/null \
+  && [ -z "$(git -C "$SU" ls-tree -r --name-only HEAD -- notes)" ] && [ ! -e "$NR/payload/hooks/run-all-tests.sh" ]; then pass
 else fail "control: the checkout with a runner does not hold a tracked suite in payload/hooks and tests and none in notes, or the one without a runner has one"; fi
 if [ "$(git -C "$SU" rev-list --count origin/main..feature)" -ge 1 ] && [ "$(git -C "$NR" rev-list --count origin/main..feature)" -ge 1 ]; then pass
 else fail "control: the branch checked out holds nothing main lacks, so no push here could land anything"; fi
@@ -283,9 +286,9 @@ gate_past_registry() {  # as gate, past the changelog gate's question about this
 }
 # This checkout's own suites, the three the issue names: asked about where the suite under test
 # stands in a checkout that holds them, which an installed copy of the hooks does not.
-TOP="$(cd "$HOOK_DIR/../.." 2>/dev/null && pwd)"
+TOP="$(bash "$HOOK_DIR/lib/checkout-root.sh" "$HOOK_DIR/.." 2>/dev/null || true)"
 REAL=""
-if [ -f "$TOP/payload/hooks/run-all-tests.sh" ] && git -C "$TOP" rev-parse --show-toplevel >/dev/null 2>&1; then
+if [ -n "$TOP" ] && [ -f "$TOP/payload/hooks/run-all-tests.sh" ]; then
   for f in payload/hooks/test-merge-when-ready-line.sh payload/hooks/test-payload-write-gate.sh tests/test-payload-secret-scan.sh; do
     [ ! -f "$TOP/$f" ] || REAL="$REAL $f"
   done

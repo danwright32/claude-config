@@ -3502,7 +3502,7 @@ mt__push_hidden() {  # $1 = command
             *'{'*)
               # In a suite, a subcommand that is the arguments of the function it stands in is
               # not a pair of braces the shell expands (mt__push_own_words).
-              if mt__push_own_words "${seg%%$'\x1d'*}" && ! bp_holds_pair "${PS__R_TEXT[$i]}" && mt__push_in_suite; then :
+              if mt__push_own_words "${seg%%$'\x1d'*}" && ! ps__may_build "${PS__R_TEXT[$i]}" && mt__push_in_suite; then :
               else MT__PUSH_FRONT="a subcommand of git written with a brace, which the shell fills in as it runs"; fi ;;
           esac ;;
       esac
