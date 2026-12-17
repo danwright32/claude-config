@@ -178,17 +178,21 @@ ms = [e.get("matcher", "") for e in d.get("hooks", {}).get("PreToolUse", [])
 if len(ms) != 1:
     print("registered %d times" % len(ms)); sys.exit()
 m = ms[0]
-want = ["mcp__claude_ai_Supabase__execute_sql"] + ["mcp__claude_ai_SFDC_-_Read_Only__" + t for t in
+want = ["mcp__claude_ai_Supabase__execute_sql", "mcp__claude_ai_Snowflake__sql_exec_tool"] + ["mcp__claude_ai_SFDC_-_Read_Only__" + t for t in
         ("find", "getObjectSchema", "getRelatedRecords", "getUserInfo", "listRecentSobjectRecords", "soqlQuery")] + [
         # Since #2763: Bash, for a read through the Supabase CLI, judged by the same predicate.
         "Bash"]
 never = ["mcp__claude_ai_Supabase__apply_migration", "mcp__claude_ai_SFDC_USE__soqlQuery",
-         "mcp__claude_ai_SFDC_USE__updateSobjectRecord", "mcp__claude_ai_SFDC_USE__find", "Edit", "Write"]
+         "mcp__claude_ai_SFDC_USE__updateSobjectRecord", "mcp__claude_ai_SFDC_USE__find", "Edit", "Write",
+         # Only the Snowflake connection whose role can only read: no other tool of it, and no other
+         # Snowflake connection.
+         "mcp__claude_ai_Snowflake__other_tool", "mcp__claude_ai_Snowflake_Sandbox_Write_MCP__sql_exec_tool",
+         "mcp__snowflake__sql_exec_tool"]
 bad = [t for t in want if not re.fullmatch(m, t)] + ["also " + t for t in never if re.search(m, t)]
 print("ok" if not bad else "matcher %s: %s" % (m, ", ".join(bad)))
 PY
 )"
-check "the settings run the hook for execute_sql, the six read only Salesforce tools and Bash, and nothing else" "$wiring"
+check "the settings run the hook for execute_sql, the read only Snowflake tool, the six read only Salesforce tools and Bash, and nothing else" "$wiring"
 
 # ---- a line the shared reader is unsure of is never approved (claude-config#3472) ----------------
 #
