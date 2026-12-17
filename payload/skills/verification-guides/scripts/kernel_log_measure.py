@@ -36,8 +36,8 @@ It answers two questions and prints a verdict for each.
   2. Does a request made through NSURLSession leave a line? It makes one with nscurl, which every
      Mac has, to 192.0.2.1 (an address kept for documentation that nothing answers) and one to a
      listener on this Mac's own network address, each after a plain connect by this process to the
-     same address, so that no line for the request is never read where a plain connect leaves
-     none either.
+     same address. A request with no line counts as no-line only where that plain connect did
+     leave one; where it left none either, the answer is unmeasured.
        line, no-line, or unmeasured (the plain connect left no line, or the request was not shown
        to have been made)
 
