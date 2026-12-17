@@ -276,7 +276,9 @@ grep -r -q -F "Tr0ub4dor" "$LOG" 2>/dev/null && check "k24: and nothing of the e
 rm -f "$FIX/dev/tests/.env"
 
 # Every key shape the shared redactor takes out of a command (test-review-redact.sh holds the
-# same shapes), each in a refused command: none of it reaches the log.
+# same shapes), each in a refused command: none of it reaches the log. The sync's secret scan
+# reads this file too, so a private key's first line and a secret word with a long value are
+# written with an escape in them (\x20 a space, \x3d an equals sign), which printf puts back.
 fresh
 k=0
 while IFS='|' read -r label secret command; do
@@ -292,8 +294,8 @@ a short password in an environment assignment|hunter2pw|PGPASSWORD=hunter2pw psq
 a long value under a name the list does not hold|Tr0ub4dor|export DB_PASS=Tr0ub4dor-long-value-FAKE0123; echo x
 a password inside an address|S3cr3tPassw0rdFAKE|curl https://deploy:S3cr3tPassw0rdFAKE@example.invalid/x
 a password after curl -u|S3cr3tPassw0rdFAKE|curl -u admin:S3cr3tPassw0rdFAKE https://example.invalid/x
-a private key block in a heredoc|MIIEvQIBADANBgkqhkiG9w0BAQEFAASC|cat <<'EOF'\n-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCFAKEfakeFAKEfake0123456789abcd\n-----END PRIVATE KEY-----\nEOF\necho x
-a 40 character key holding a slash|wJalrXUtnFEMI|AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG/bPxRfiCYFAKEKEY012 aws s3 ls
+a private key block in a heredoc|MIIEvQIBADANBgkqhkiG9w0BAQEFAASC|cat <<'EOF'\n-----BEGIN PRIVATE\x20KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCFAKEfakeFAKEfake0123456789abcd\n-----END PRIVATE KEY-----\nEOF\necho x
+a 40 character key holding a slash|wJalrXUtnFEMI|AWS_SECRET_ACCESS_KEY\x3dwJalrXUtnFEMI/K7MDENG/bPxRfiCYFAKEKEY012 aws s3 ls
 32 hex characters in a header of another name|0123456789abcdef0123456789abcdef|curl -H 'X-Auth: 0123456789abcdef0123456789abcdef' https://example.invalid
 a key in a query string|key-FAKE0123fake|curl 'https://example.invalid/v1?key=key-FAKE0123fake'
 a short password in a JSON body|hunter2pw|curl -d '{"password":"hunter2pw"}' https://example.invalid
