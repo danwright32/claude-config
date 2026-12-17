@@ -1459,8 +1459,11 @@ only reads or prints is left out, a write is asked as a plain write of the same 
 command the table does not know or an inline Python script is kept as typed, with every write
 before it. A command that sets a variable is carried into every call asked, and a write through
 a variable the call sets once, at the top, to a plain value is asked both with that value written
-out and as typed. A form it cannot read (a `case`, a function, a `cd` that may not run, a setting
-of `PATH` by any means and the like) keeps today's verdict, never a pass.
+out and as typed. Only `$N` and `${N}` are written out, never a form zsh or bash changes
+(`$N:h`, `$N[1,3]`, `${N:-x}`); a write through a variable set any other way is kept as typed.
+A form it cannot read (a `case`, a function, a `cd` that may not run, a setting of `PATH` or a
+like name by assignment, `export`, `read`, `printf -v`, `unset`, `${PATH:=x}` or a for loop) keeps
+today's verdict, never a pass.
 `tools/payload-gate-replay.sh --reading` asks it what it would answer beside the gate, row by
 row. `hooks/test-payload-write-gate-call-reading.sh` holds its cases and runs the 138 commands of
 `hooks/call-reading-fixtures/corpus.txt` through the gate: no real write today's gate refuses is
