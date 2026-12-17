@@ -44,7 +44,7 @@
 # Its own folder by parameter expansion, never dirname (claude-config#1104).
 _CS_LIB="${BASH_SOURCE[0]%/*}"; [ "$_CS_LIB" != "${BASH_SOURCE[0]}" ] || _CS_LIB=.
 # shellcheck source=brace-pair.sh
-{ . "$_CS_LIB/brace-pair.sh" 2>/dev/null && declare -F bp_holds_pair >/dev/null; } || bp_holds_pair() { case "$1" in *'{'[!\"]*|*[\'\\]*) ;; '{"'*) return 1 ;; *\"*) ;; *) return 1 ;; esac; }
+{ . "$_CS_LIB/brace-pair.sh" 2>/dev/null && declare -F bp_holds_pair >/dev/null; } || bp_holds_pair() { local d=.; case "${BASH_SOURCE[0]}" in */*) d="${BASH_SOURCE[0]%/*}" ;; esac; case "$1" in *'{'[!\"]*) return 0 ;; esac; [ -e "$d/lib/shell-words.py" ] || [ -e "$d/shell-words.py" ] || return 1; case "$1" in *[\'\\]*) ;; '{"'*) return 1 ;; *\"*) ;; *) return 1 ;; esac; }
 
 cs_cut() {
   local rest=""
@@ -73,8 +73,9 @@ cs_may_name() {
     case "$1" in $pat) return 0 ;; esac
   done
   case "$1" in *'$'*|*'`'*) return 0 ;; esac
-  # Asked of the command as typed: with its quotes off, a JSON body would read as a pair.
-  bp_holds_pair "$1" && return 0
+  # Asked of the command as typed: with its quotes off, a JSON body would read as a pair. And as
+  # a command, since one that opens with a brace and a quote would otherwise be read as a payload.
+  bp_holds_pair "$1" command && return 0
   case "$1" in
     *[\'\"\\]*|*$'\n'*|*$'\r'*)
       # A tr that cannot run leaves nothing to judge by, so the answer is yes.

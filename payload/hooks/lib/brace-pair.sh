@@ -38,12 +38,15 @@
 # It is a cheap filter, never an answer. A hook loads this file by one line, which asks whether
 # the function is there once the file has loaded: a copy cut short above its code loads cleanly
 # and defines nothing. Without the function the line's stand in errs wide: yes for a text with a
-# { that could open a pair, a single quote or a backslash, yes for a text with a double quote
-# that does not open as a payload does, and no for any other, so that a hook with nothing to
-# read by still lets through a command that holds none of them.
+# { that could open a pair and, where the reader stands beside the hook (shell-words.py in its
+# lib folder, or beside a library that carries the line), yes for a text with a single quote or
+# a backslash and for one with a double quote that does not open as a payload does. A yes there
+# costs a reading. With no reader a yes could only be a refusal, and most commands hold a
+# quote, a backslash or a line break, so quoting is not asked and a hook with nothing to read
+# by lets through what it let through before quoting was read.
 # The scan lib/hand-rolled-brace-pair.py holds every hook to that line:
 #
-#   { . "$HOOK_DIR/lib/brace-pair.sh" 2>/dev/null && declare -F bp_holds_pair >/dev/null; } || bp_holds_pair() { case "$1" in *'{'[!\"]*|*[\'\\]*) ;; '{"'*) return 1 ;; *\"*) ;; *) return 1 ;; esac; }
+#   { . "$HOOK_DIR/lib/brace-pair.sh" 2>/dev/null && declare -F bp_holds_pair >/dev/null; } || bp_holds_pair() { local d=.; case "${BASH_SOURCE[0]}" in */*) d="${BASH_SOURCE[0]%/*}" ;; esac; case "$1" in *'{'[!\"]*) return 0 ;; esac; [ -e "$d/lib/shell-words.py" ] || [ -e "$d/shell-words.py" ] || return 1; case "$1" in *[\'\\]*) ;; '{"'*) return 1 ;; *\"*) ;; *) return 1 ;; esac; }
 #
 # This file sources nothing. The Slack drafts gate follows the files a script sources only a few
 # deep, and a library that libraries load may add no level below them.

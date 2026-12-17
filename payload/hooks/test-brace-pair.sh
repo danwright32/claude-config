@@ -57,6 +57,10 @@ FULL="$TMPROOT/full/probe.sh"
 NOLIB="$TMPROOT/nolib/probe.sh"
 probe_in "$TMPROOT/full"; install_in "$TMPROOT/full"
 probe_in "$TMPROOT/nolib"
+# A hook that has the reader beside it and no lib/brace-pair.sh: the stand in asks about quoting
+# only there, since a yes with nothing to read by could only be a refusal.
+READER="$TMPROOT/reader/probe.sh"
+probe_in "$TMPROOT/reader"; : > "$TMPROOT/reader/lib/shell-words.py"
 # payload_of <command>: the command inside a hook payload, as JSON spells it.
 payload_of() { python3 -c 'import json,sys; print(json.dumps({"tool_name": "Bash", "tool_input": {"command": sys.argv[1]}, "cwd": "/x"}))' "$1"; }
 
@@ -188,11 +192,11 @@ if [ -n "$UTF8_LOCALE" ]; then
 0|git ${OPEN}BYTE,sh} origin x
 0|git pu${OPEN}sh,sh}BYTE origin x
 1|BYTE git push origin x
+1|git stash show BYTE stash@${OPEN}"0"}
 ROWS
-    # A { that a " follows opens no pair. The library says so; the stand in says yes to any
-    # command holding a double quote, since a quoted piece can cut a word (#5179).
-    check_eq "under $way, with the library, a brace a quote follows" "1" "$(under "$way" bash "$FULL" "git stash show $BAD stash@${OPEN}\"0\"}")"
-    check_eq "under $way, without it, a brace a quote follows is sent on for its quote" "0" "$(under "$way" bash "$NOLIB" "git stash show $BAD stash@${OPEN}\"0\"}")"
+    # A { that a " follows opens no pair. Where the reader stands beside the hook the stand in
+    # still sends that text on, for its quote: a quoted piece can cut a word (#5179).
+    check_eq "under $way, with only the reader beside it, a brace a quote follows is sent on for its quote" "0" "$(under "$way" bash "$READER" "git stash show $BAD stash@${OPEN}\"0\"}")"
     check_eq "under $way the raw payload of a command with the byte before its pair" "0" "$(under "$way" bash "$FULL" "$BAD_PAYLOAD")"
     check_eq "under $way the library leaves the caller's locale as it found it" "4" \
       "$(under "$way" bash "$TMPROOT/full/after.sh" "$BAD git pu${OPEN}sh,sh} origin x" $'caf\xc3\xa9')"
@@ -215,6 +219,23 @@ check_eq "and for the payload of one" "0" "$(bash "$NOLIB" "$(payload_of "ls src
 check_eq "and for a text with a brace that is no pair" "0" "$(bash "$NOLIB" "echo ${OPEN}a b}" 2>&1)"
 check_eq "and no for a text with no brace" "1" "$(bash "$NOLIB" "ls -la" 2>&1)"
 check_eq "and for the payload of one" "1" "$(bash "$NOLIB" "$(payload_of "ls -la")" 2>&1)"
+# A word cut by quoting (#5179) is the reader's to write plain. With the reader beside the hook the
+# line answers yes for a text holding a quote or a backslash; with no reader it answers as it
+# does for a text holding neither, so a hook alone in a folder does not refuse most commands.
+while IFS='|' read -r beside alone text; do
+  [ -n "$beside" ] || continue
+  check_eq "with only the reader beside it the load line answers for [$text]" "$beside" "$(bash "$READER" "$text" 2>&1)"
+  check_eq "and for its payload" "$beside" "$(bash "$READER" "$(payload_of "$text")" 2>&1)"
+  check_eq "with no reader either it answers for [$text]" "$alone" "$(bash "$NOLIB" "$text" 2>&1)"
+  check_eq "and for its payload" "$alone" "$(bash "$NOLIB" "$(payload_of "$text")" 2>&1)"
+done <<'ROWS'
+0|1|"g"it push --force origin main
+0|1|g\it push --force origin main
+0|1|'g'it push --force origin main
+0|1|grep -n 'foo' "a b"
+1|1|ls -la
+ROWS
+check_eq "with only the reader beside it the line still answers yes for a text with a pair" "0" "$(bash "$READER" "ls src/${OPEN}a,b}" 2>&1)"
 
 echo "lib/brace-pair.sh cut short: the load line answers as it does with the library gone"
 # A library whose write was cut short above its code sources cleanly and defines nothing, so a load
@@ -316,7 +337,7 @@ mkdir -p "$TMPROOT/home"
 # gate_exit <gate file> <command>: the gate's exit code for the command as a Bash call.
 gate_exit() { payload_of "$2" > "$TMPROOT/call.json"; HOME="$TMPROOT/home" bash "$1" < "$TMPROOT/call.json" >/dev/null 2>&1; echo "$?"; }
 BRACED_INIT="rtk in${OPEN}it,-g}"
-sed 's/|| bp_holds_pair() { case .*$/|| bp_holds_pair() { return 1; }/' "$DIR/check-rtk-init.sh" > "$TMPROOT/bp-gone/deaf.sh"
+sed 's/|| bp_holds_pair() { local .*$/|| bp_holds_pair() { return 1; }/' "$DIR/check-rtk-init.sh" > "$TMPROOT/bp-gone/deaf.sh"
 check_eq "control: one gate's stand in was changed to answer no" "1" "$(grep -c '|| bp_holds_pair() { return 1; }$' "$TMPROOT/bp-gone/deaf.sh")"
 check_eq "control: with the library gone that gate lets the braced call through" "0" "$(gate_exit "$TMPROOT/bp-gone/deaf.sh" "$BRACED_INIT")"
 check_eq "control: and the gate as written refuses it there" "2" "$(gate_exit "$TMPROOT/bp-gone/check-rtk-init.sh" "$BRACED_INIT")"

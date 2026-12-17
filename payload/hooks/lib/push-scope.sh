@@ -716,7 +716,9 @@ ps_is_git_add() { ps__runs_git_sub "$1" add; }
 # lib/brace-pair.sh's to say, the one test every hook asks; with it not loadable every command
 # holding a brace that could open a pair is read on.
 ps__may_build() {   # $1 = command
-  bp_holds_pair "$1"
+  # Asked as a command: one that opens with a brace and a quote would otherwise be read as a
+  # payload, where a single backslash in front of n, r, t or u is the payload's own.
+  bp_holds_pair "$1" command
 }
 
 # For a question that is a pattern over a command's text and has no reading behind it: the text of
@@ -822,7 +824,7 @@ ps__crude_cut() {   # $1 = command
 _PS_LIB="${BASH_SOURCE[0]%/*}"; [ "$_PS_LIB" != "${BASH_SOURCE[0]}" ] || _PS_LIB=.
 _PS_LIB="$(cd "${_PS_LIB:-/}" && pwd)"
 # shellcheck source=brace-pair.sh
-{ . "$_PS_LIB/brace-pair.sh" 2>/dev/null && declare -F bp_holds_pair >/dev/null; } || bp_holds_pair() { case "$1" in *'{'[!\"]*|*[\'\\]*) ;; '{"'*) return 1 ;; *\"*) ;; *) return 1 ;; esac; }
+{ . "$_PS_LIB/brace-pair.sh" 2>/dev/null && declare -F bp_holds_pair >/dev/null; } || bp_holds_pair() { local d=.; case "${BASH_SOURCE[0]}" in */*) d="${BASH_SOURCE[0]%/*}" ;; esac; case "$1" in *'{'[!\"]*) return 0 ;; esac; [ -e "$d/lib/shell-words.py" ] || [ -e "$d/shell-words.py" ] || return 1; case "$1" in *[\'\\]*) ;; '{"'*) return 1 ;; *\"*) ;; *) return 1 ;; esac; }
 PS_SHELL_WORDS="$_PS_LIB/shell-words.py"
 PS__M_ENV=""
 PS__HIT=0

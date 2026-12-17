@@ -47,8 +47,10 @@ SHEBANG = re.compile(r'^#!.*\b(ba|z|k|da)?sh\b')
 
 DEFINITION = re.compile(r'\bBP_PAIR\b')
 DEFINES = re.compile(r'(?:^|[;&|{(]|\bfunction)\s*\w*holds_pair\s*\(\)')
-FALLBACK = ("bp_holds_pair() { case \"$1\" in *'{'[!\\\"]*|*[\\'\\\\]*) ;; '{\"'*) return 1 ;; *\\\"*) ;; "
-            "*) return 1 ;; esac; }")
+FALLBACK = ('bp_holds_pair() { local d=.; case "${BASH_SOURCE[0]}" in */*) d="${BASH_SOURCE[0]%/*}" ;; esac; '
+            'case "$1" in *\'{\'[!\\"]*) return 0 ;; esac; '
+            '[ -e "$d/lib/shell-words.py" ] || [ -e "$d/shell-words.py" ] || return 1; '
+            'case "$1" in *[\\\'\\\\]*) ;; \'{"\'*) return 1 ;; *\\"*) ;; *) return 1 ;; esac; }')
 LOAD = re.compile(r'^\s*\{ \. "\$\{?[A-Za-z_][A-Za-z0-9_]*\}?/(?:lib/)?brace-pair\.sh" 2>/dev/null '
                   r'&& declare -F bp_holds_pair >/dev/null; \} \|\| ' + re.escape(FALLBACK) + r'\s*$')
 ASKS = re.compile(r'\bbp_holds_pair\b')

@@ -4838,7 +4838,15 @@ nothing past a byte that is not UTF-8: `echo <such a byte>; rtk in{it,-g}` is re
 call alone. A hook loads the library by
 one line, which asks whether the function is there once the file has loaded, since a copy cut
 short above its code loads cleanly and defines nothing. Where it is not there, the library gone
-or cut short, the line answers yes for every text with a `{` that no `"` follows. Each gate's
+or cut short, the line answers yes for every text with a `{` that no `"` follows. Where the
+reader (`lib/shell-words.py`) stands beside the hook it also answers yes for a text that holds a
+quote or a backslash, since a quoted piece can cut a word (claude-config#5179). With no reader
+beside the hook it does not ask about quoting: most commands hold a quote, a backslash or a line
+break, and a yes with nothing to read by could only be a refusal (a push gate alone in a folder
+refused `grep -n 'foo' "a b"` while the line asked, found by `hooks/test-pr-review-push.sh`).
+Still refused more than on main: a hook with the reader beside it and its other libraries gone,
+where six gates refuse and two speak for a command that holds a quote and names nothing (24 of
+64 probe rows, 2026-12-16). Each gate's
 suite asks its gate a braced call from a copy of the hooks with the library gone and from one
 with it cut short (`lib/hooks-without.sh`), and `hooks/test-brace-pair.sh` fails on a gate that
 loads the library and has no such rows. `lib/hand-rolled-brace-pair.py` (run over the tree by
@@ -4971,7 +4979,12 @@ or a dash of the same word, a backslash in front of a letter inside a word, or a
 line break inside a word. `bp_holds_pair` answers yes for one too, so every text test that sends
 a pair on sends these on, and the reader writes each such word plain before it cuts the line
 into commands (`quoting_off` in `lib/shell-words.py`), so a test that asks a command's own text
-for a word finds it. A word that reads as an assignment is left as typed, since `NAME="1"`
+for a word finds it. The library reads a text that opens as a payload does (a brace, a quote
+and a key beginning `"tool_`) as a payload, where a backslash in front of `n`, `r`, `t` or `u` is
+JSON's own, so a gate that asks about a command it has already cut out of the payload says it
+is a command (`bp_holds_pair TEXT command`): asked bare, `{ "tool_x"; git p\ush origin main; }`
+was left unread at 27 of the suite's hooks (2026-12-16), and the suite asks every hook such a
+command. A word that reads as an assignment is left as typed, since `NAME="1"`
 written plain would be the `NAME=1` a gate takes for its override, and so is an element of a
 list an assignment holds (`NAME=(-c a="b")`), which is its value. The text tests stay, and a
 command whose text holds none of those shapes starts no reader; one that holds a shape inside a

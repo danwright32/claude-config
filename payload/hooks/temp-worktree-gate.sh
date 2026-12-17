@@ -54,7 +54,7 @@ payload="$(ps_read_payload)"
 # {-cx.y=wor,wor}ktree add /tmp/x`, claude-config#5178), so a text holding one is read like a text
 # holding the word. Which text holds one is lib/brace-pair.sh's to say.
 # shellcheck source=lib/brace-pair.sh
-{ . "$HOOK_DIR/lib/brace-pair.sh" 2>/dev/null && declare -F bp_holds_pair >/dev/null; } || bp_holds_pair() { case "$1" in *'{'[!\"]*|*[\'\\]*) ;; '{"'*) return 1 ;; *\"*) ;; *) return 1 ;; esac; }
+{ . "$HOOK_DIR/lib/brace-pair.sh" 2>/dev/null && declare -F bp_holds_pair >/dev/null; } || bp_holds_pair() { local d=.; case "${BASH_SOURCE[0]}" in */*) d="${BASH_SOURCE[0]%/*}" ;; esac; case "$1" in *'{'[!\"]*) return 0 ;; esac; [ -e "$d/lib/shell-words.py" ] || [ -e "$d/shell-words.py" ] || return 1; case "$1" in *[\'\\]*) ;; '{"'*) return 1 ;; *\"*) ;; *) return 1 ;; esac; }
 # Nearly every call leaves here, before anything starts.
 case "$payload" in
   *orktree*) ;;
@@ -88,7 +88,7 @@ sys.stdout.write((ti.get("path") or "") + "\x1f" + (cwd if isinstance(cwd, str) 
     parsed="$(ps_parse_payload "$payload" raw 2>/dev/null)" || unparsed
     case "${parsed%%$'\x1f'*}" in
       *worktree*) ;;
-      *) bp_holds_pair "${parsed%%$'\x1f'*}" || exit 0 ;;
+      *) bp_holds_pair "${parsed%%$'\x1f'*}" command || exit 0 ;;
     esac
     ps_payload_unread "$payload" command && unparsed ;;
 esac

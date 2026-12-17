@@ -301,7 +301,7 @@ case "$payload" in
       *[\'\\]*)
         case "${BASH_SOURCE[0]}" in */*) _BP="${BASH_SOURCE[0]%/*}" ;; *) _BP=. ;; esac
         # shellcheck source=lib/brace-pair.sh
-        { . "$_BP/lib/brace-pair.sh" 2>/dev/null && declare -F bp_holds_pair >/dev/null; } || bp_holds_pair() { case "$1" in *'{'[!\"]*|*[\'\\]*) ;; '{"'*) return 1 ;; *\"*) ;; *) return 1 ;; esac; }
+        { . "$_BP/lib/brace-pair.sh" 2>/dev/null && declare -F bp_holds_pair >/dev/null; } || bp_holds_pair() { local d=.; case "${BASH_SOURCE[0]}" in */*) d="${BASH_SOURCE[0]%/*}" ;; esac; case "$1" in *'{'[!\"]*) return 0 ;; esac; [ -e "$d/lib/shell-words.py" ] || [ -e "$d/shell-words.py" ] || return 1; case "$1" in *[\'\\]*) ;; '{"'*) return 1 ;; *\"*) ;; *) return 1 ;; esac; }
         declare -F bp_holds_split >/dev/null || bp_holds_split() { bp_holds_pair "$@"; }
         if bp_holds_split "$payload" && payload_match "$payload" '"tool_name"[[:space:]]*:[[:space:]]*"Bash"'; then split_call=1; fi ;;
     esac ;;

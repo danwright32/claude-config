@@ -161,6 +161,13 @@ spelled() {
     whole) printf '"%s"' "$w" ;;
     dollar) printf "\$'%s'" "$w" ;;
     coded) printf "\$'%s\\\\x%x%s'" "$a" "'${b:0:1}" "${b:1}" ;;
+    escape)   # a backslash in front of the first b, f, n, r, t or u inside the word; the word where it has none
+      a=1
+      while [ "$a" -lt "${#w}" ]; do
+        case "${w:a:1}" in [bfnrtu]) printf '%s\\%s' "${w:0:a}" "${w:a}"; return ;; esac
+        a=$((a + 1))
+      done
+      printf '%s' "$w" ;;
   esac
 }
 # answer <hook> <who> <command>: exit code, py or -- for python3 started or not, said or quiet.
@@ -188,6 +195,7 @@ join_words() {   # the words that are not empty, a space between
 }
 
 echo "every hook answers for a word cut by quoting as for the plain word"
+as_payload=0
 while IFS='|' read -r hook who front program sub rest; do
   [ -n "$hook" ] || continue
   if [ ! -f "$DIR/$hook" ]; then check "$hook is beside this suite" "it is missing"; continue; fi
@@ -211,7 +219,25 @@ while IFS='|' read -r hook who front program sub rest; do
         check_eq "$hook, the subcommand spelled $how [${cmd//$'\n'/<line break>}]" "$base" "$(answer "$hook" "$who" "$cmd")"
       done ;;
   esac
+  # The same command inside one that opens as a payload does (a brace, a quote and "tool_). The
+  # library reads such a text as a payload unless the gate says it is a command, and in a payload
+  # a single backslash in front of b, f, n, r, t or u is the payload's own.
+  wrapped="$(answer "$hook" "$who" "{ \"tool_x\"; $plain; }")"
+  if [ "$wrapped" = "$idle" ]; then
+    check "control: $hook reads [$plain] inside a command that opens as a payload does" "it answers [$wrapped], as it does for a command naming nothing"
+    continue
+  fi
+  for part in program sub; do
+    word="${!part}"
+    case "$word" in ""|-*) continue ;; esac
+    esc="$(spelled "$word" escape)"
+    [ "$esc" = "$word" ] && continue
+    if [ "$part" = program ]; then cmd="$front$(join_words "$esc" "$sub" "$rest")"; else cmd="$front$(join_words "$program" "$esc" "$rest")"; fi
+    as_payload=$((as_payload + 1))
+    check_eq "$hook, [$cmd] inside a command that opens as a payload does" "$wrapped" "$(answer "$hook" "$who" "{ \"tool_x\"; $cmd; }")"
+  done
 done <<< "$ROWS"
+check_eq "control: rows were asked inside a command that opens as a payload does" "asked" "$([ "$as_payload" -ge 40 ] && echo asked || echo "only $as_payload")"
 
 echo "a gate whose lib/brace-pair.sh is gone or cut short answers for a cut word as it does with it"
 # The gates this change gave the library's load line: each is asked a word cut by quoting from a
@@ -235,6 +261,28 @@ for bp_how in gone cut; do
 done
 check_eq "control: db-write-ask.sh leaves on its screen for [echo 'go' sh], which cuts no word" \
   "$(answer db-write-ask.sh main uptime)" "$(answer db-write-ask.sh main "echo 'go' sh")"
+
+echo "a gate with no library and no reader beside it answers a command that holds quoting as it did"
+# With nothing to read by, a yes from the stand in could only be a refusal, and most commands
+# hold a quote, a backslash or a line break. So the stand in asks about quoting only where the
+# reader stands beside the hook, and a gate alone in a folder answers these commands as it
+# answers one that holds none.
+NL=$'\n'
+for alone in announce-label-ask.sh check-rtk-init.sh check-work-names-publish.sh check-wrapped-commands.sh \
+  db-write-ask.sh no-session-link-in-comments.sh pr-review-push-gate.sh review-before-pr-gate.sh; do
+  mkdir -p "$TMPROOT/alone/${alone%.sh}" && cp "$DIR/$alone" "$TMPROOT/alone/${alone%.sh}/"
+  idle="$(answer_at "$TMPROOT/alone/${alone%.sh}/$alone" main uptime)"
+  check_eq "$alone alone answers [grep -n 'foo' \"a b\"] as it answers uptime" \
+    "$idle" "$(answer_at "$TMPROOT/alone/${alone%.sh}/$alone" main "grep -n 'foo' \"a b\"")"
+  check_eq "$alone alone answers a command of two lines as it answers uptime" \
+    "$idle" "$(answer_at "$TMPROOT/alone/${alone%.sh}/$alone" main "echo one${NL}echo two")"
+  check_eq "$alone alone answers [printf 'a\\tb'] as it answers uptime" \
+    "$idle" "$(answer_at "$TMPROOT/alone/${alone%.sh}/$alone" main "printf 'a\\tb'")"
+done
+# The braced command is asked in an assignment: bash 3.2 expands a pair of braces in an argument
+# even inside a command substitution in double quotes, and would ask about [ls src/a] instead.
+alone_braced="$(answer_at "$TMPROOT/alone/pr-review-push-gate/pr-review-push-gate.sh" main 'ls src/{a,b}')"
+check_eq "control: pr-review-push-gate.sh alone still refuses a command holding a pair of braces" "2 -- said" "$alone_braced"
 
 echo "a word in a dollar quote is left as typed, so a gate that refuses it goes on refusing it"
 # `$'git'` and `$'g\x69t'` run git too. A word that starts with a $ is read by each gate as it
@@ -268,7 +316,6 @@ check_eq "control: a flag that holds an equals sign is still written plain" 'git
 # The elements of a list an assignment holds are its value, and no command's words until
 # something expands the name. What a list could hide is read on: a substitution among its
 # elements, the commands after it closes, and a `NAME=(` that stands inside a quoted string.
-NL=$'\n'
 check_eq "the reader leaves the elements of a list an assignment holds as typed" \
   'ID=(-c user.name="a-b" -c user.email="a@b"); git status' \
   "$(printf '%s' 'ID=(-c user.name="a-b" -c user.email="a@b"); g\it status' | "$REAL_PY" "$DIR/lib/shell-words.py" plain)"

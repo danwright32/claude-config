@@ -39,7 +39,7 @@ payload="$(cat 2>/dev/null || true)"
 # of the command is one no " follows: every { of the JSON around it opens a key. So can a quote
 # or a backslash inside a word, which the shells take out (`g\it push --force`, `"g"it pu'sh'`,
 # claude-config#5179): lib/brace-pair.sh says which texts hold either, and such a text is read.
-{ . "$HOOK_DIR/lib/brace-pair.sh" 2>/dev/null && declare -F bp_holds_pair >/dev/null; } || bp_holds_pair() { case "$1" in *'{'[!\"]*|*[\'\\]*) ;; '{"'*) return 1 ;; *\"*) ;; *) return 1 ;; esac; }
+{ . "$HOOK_DIR/lib/brace-pair.sh" 2>/dev/null && declare -F bp_holds_pair >/dev/null; } || bp_holds_pair() { local d=.; case "${BASH_SOURCE[0]}" in */*) d="${BASH_SOURCE[0]%/*}" ;; esac; case "$1" in *'{'[!\"]*) return 0 ;; esac; [ -e "$d/lib/shell-words.py" ] || [ -e "$d/shell-words.py" ] || return 1; case "$1" in *[\'\\]*) ;; '{"'*) return 1 ;; *\"*) ;; *) return 1 ;; esac; }
 case "$payload" in *'"agent_id"'*) ;; *) exit 0 ;; esac
 made=0
 bp_holds_pair "$payload" && made=1
