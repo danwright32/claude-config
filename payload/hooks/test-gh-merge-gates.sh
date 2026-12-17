@@ -180,6 +180,39 @@ if holds "$out" "was not sent to GitHub"; then fail "control: a read sent to /gr
 out="$(through sh -c 'gh api GRAPHQL -f query="query { repository(owner: \"acme\", name: \"widget\") { pullRequest(number: 7) { mergeable } } }"')"
 if holds "$out" "was not sent to GitHub"; then fail "control: a read sent to an address nothing places was refused as a merge: $out"; else pass; fi
 
+# The verification merge check's file mode read, built by merge_check.py itself as need() sends it
+# (claude-config#5308), for files whose paths hold a merge's words, quotes, a space, a newline and
+# gh's own placeholders: the guard reads its document on the command line and lets it through. The
+# same read with its document in a file, as it was sent before, is held, so the row measures the
+# form and not a guard that lets every read by.
+cat > "$FEAT/modes.py" <<'PY'
+import json, os, subprocess, sys
+sys.dont_write_bytecode = True
+sys.path.insert(0, sys.argv[1])
+import merge_check as mc
+paths = ["payload/skills/verification-guides/scripts/merge_check.py", "merge", "src/merge it/it's \"quoted\".ts",
+         "src/mutation {mergePullRequest}.ts", "src/$(x)/{owner}/@x.ts", "src/new\nline.ts", "pr merge 7"]
+body = mc._modes_request("acme/widget", {(c * 40, p) for c in "12" for p in paths})
+if sys.argv[2] == "file":
+    with open("modes.ask", "w", encoding="utf-8", errors="strict") as f:
+        json.dump(body, f)
+    args = ["api", "graphql", "--input", "modes.ask"]
+else:
+    calls = mc._modes_calls("acme/widget", {(c * 40, p) for c in "12" for p in paths})
+    if len(calls) != 1 or calls[0] != mc._modes_args(body):
+        sys.exit("merge_check.py built %d calls, not the one asked for" % len(calls))
+    args = calls[0]
+sys.exit(subprocess.run(["gh"] + args).returncode)
+PY
+MODES_LIB="$HOOK_DIR/../skills/verification-guides/scripts"
+: > "$CALLS"
+out="$(through python3 modes.py "$MODES_LIB" inline)"
+if holds "$out" "exit=0" && ! holds "$out" "was not sent to GitHub"; then pass; else fail "the merge check's file mode read, its document on the command line, was held by the guard: $out"; fi
+if called "api graphql -f query=query(" && ! called "--input"; then pass; else fail "the merge check's file mode read did not reach gh with its document on the command line: $(cat "$CALLS")"; fi
+: > "$CALLS"
+out="$(through python3 modes.py "$MODES_LIB" file)"
+if holds "$out" "was not sent to GitHub" && ! called "--input"; then pass; else fail "control: the file mode read with its document in a file was not held, so the row above measures nothing: $out"; fi
+
 # ---- a merge the call's own words do not name (#4360) ----
 echo "gh-merge-gates: a merge in a file, on standard input or behind a gh alias is refused (#4360)"
 

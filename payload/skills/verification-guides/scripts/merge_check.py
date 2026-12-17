@@ -41,9 +41,11 @@ The bundle is a folder the hook writes:
                                first alone, #3838). Pictures taken at an older commit ask the same
                                about a file of a pictured area: all three for one the pull request
                                touches, the first alone for one its list does not name (#3838)
-  modes.json | modes.err       GitHub's answer to the one GraphQL read the judge wrote (#3574): the
+  modes.json | modes.err       GitHub's answer to the GraphQL read the judge asks for (#3574): the
                                mode of each file those compares would let a record outlive, at the
-                               four commits compared, since a compare shows no change of mode
+                               four commits compared, since a compare shows no change of mode. One
+                               read, or for need() several when one would be too long, their
+                               answers joined into one (_modes_joined)
   repo.json | repo.err        gh api repos/<slug>, read only when a screenshots block links images,
                                for whether the repository is public (#2516)
   shots/<commit>.json | .err   the folder of pictures a screenshots block links, listed at that commit
