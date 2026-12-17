@@ -319,6 +319,13 @@ expect_deny "#5317 a mode the pull request changed, read in the last of several 
 setup '{"older": true, "merged": "own", "path_letters": 600000}'
 out="$(run_hook "$MERGE 7 --squash --match-head-commit $HEAD")"
 expect_deny "#5317 a refusal past any command line limit is still a refusal" "$out" "since then this pull request changed src/invoices/aaaa"
+# With jq failing as it prints the refusal, the fixed refusal is printed in its place, never nothing.
+mkdir -p "$WORK/jq-fails"
+printf '#!/bin/bash\nfor a in "$@"; do [ "$a" = -Rsc ] && exit 1; done\nexec %q "$@"\n' "$(command -v jq)" > "$WORK/jq-fails/jq"
+chmod +x "$WORK/jq-fails/jq"
+setup '{"older": true, "merged": "own"}'
+out="$(PATH="$WORK/jq-fails:$PATH" run_hook "$MERGE 7 --squash --match-head-commit $HEAD")"
+expect_deny "#5317 a refusal jq could not print is still a refusal" "$out" "its reason could not be printed"
 # A part that fails is the read failing, whatever the others answered.
 setup "{\"older\": true, \"merged\": \"clean\", \"path\": \"$LONG\"}"
 printf 'gh: Server Error (HTTP 502)\n' > "$FAKE/modes.json.fail"
