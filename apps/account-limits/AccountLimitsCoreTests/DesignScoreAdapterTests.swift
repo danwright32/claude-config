@@ -395,8 +395,8 @@ struct Broken: CustomTestStringConvertible, Sendable {
   }
 
   /// Where the dark Settings window's body is in a picture drawn one pixel a point: the columns with
-  /// at least 100 pixels of the window's own color, and down the fullest of them, the longest unbroken
-  /// run of that color. The bottom rows of the body sit a level darker, so a color within 2 counts.
+  /// at least 100 pixels of the window's own color, and the longest unbroken run of that color down
+  /// any one column. The bottom rows of the body sit a level darker, so a color within 2 counts.
   func windowBody(in picture: Picture) -> (minX: Int, maxX: Int, minY: Int, maxY: Int)? {
     let color = Palette.of(.dark).window
     let want = [color.red, color.green, color.blue].map { Int(($0 * 255).rounded()) }
@@ -404,21 +404,28 @@ struct Broken: CustomTestStringConvertible, Sendable {
       let at = (y * picture.width + x) * 4
       return (0..<3).allSatisfy { abs(Int(picture.pixels[at + $0]) - want[$0]) <= 2 } && picture.pixels[at + 3] == 255
     }
+    func longestRun(down x: Int) -> (start: Int, end: Int) {
+      var best = (start: 0, end: -1), start: Int?
+      for y in 0...picture.height {
+        if y < picture.height, isWindow(x, y) {
+          if start == nil { start = y }
+        } else if let began = start {
+          if y - 1 - began > best.end - best.start { best = (began, y - 1) }
+          start = nil
+        }
+      }
+      return best
+    }
     let counts = (0..<picture.width).map { x in (0..<picture.height).filter { isWindow(x, $0) }.count }
-    guard let fullest = counts.indices.max(by: { counts[$0] < counts[$1] }), counts[fullest] >= 100 else { return nil }
-    var minX = fullest, maxX = fullest
+    // The body is read down the column holding the longest run. The column with the most pixels of
+    // the color can be one that crosses the window's rows and the list above it in short pieces.
+    let runs = (0..<picture.width).map { longestRun(down: $0) }
+    guard let tallest = runs.indices.max(by: { runs[$0].end - runs[$0].start < runs[$1].end - runs[$1].start }),
+          counts[tallest] >= 100 else { return nil }
+    var minX = tallest, maxX = tallest
     while minX > 0, counts[minX - 1] >= 100 { minX -= 1 }
     while maxX < picture.width - 1, counts[maxX + 1] >= 100 { maxX += 1 }
-    var best = (start: 0, end: -1), start: Int?
-    for y in 0...picture.height {
-      if y < picture.height, isWindow(fullest, y) {
-        if start == nil { start = y }
-      } else if let began = start {
-        if y - 1 - began > best.end - best.start { best = (began, y - 1) }
-        start = nil
-      }
-    }
-    return (minX, maxX, best.start, best.end)
+    return (minX, maxX, runs[tallest].start, runs[tallest].end)
   }
 
   // The design's frames about a hidden account draw the Settings window as their last block: at the

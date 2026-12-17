@@ -481,6 +481,15 @@ out="$(opted_out_line "cd $FIXTURE/other && $MERGE_CMD 42" "$FIXTURE/repo")"
 if holds "$out" '"block"'; then pass=$((pass+1)); else
   fail=$((fail+1)); echo "FAIL: a cd into a repo without the marker was treated as opted out"; fi
 
+# A merge behind a cd nothing can read ran in no repository this hook can name, so the marker of
+# the session's repository does not speak for it (claude-config#5151).
+out="$(opted_out_line "cd \"\$GONE_5151\" && $MERGE_CMD 42" "$FIXTURE/repo")"
+if holds "$out" '"block"'; then pass=$((pass+1)); else
+  fail=$((fail+1)); echo "FAIL: #5151 a merge behind a cd to a variable was treated as opted out by the session's repository"; fi
+out="$(opted_out_line "cd $FIXTURE/no-such-folder && $MERGE_CMD 42" "$FIXTURE/repo")"
+if holds "$out" '"block"'; then pass=$((pass+1)); else
+  fail=$((fail+1)); echo "FAIL: #5151 a merge behind a cd to a folder that is not there was treated as opted out by the session's repository"; fi
+
 # The control: the same record with the marker gone quizzes, so the skips above are the
 # marker and not a fixture that never fires.
 rm -f "$FIXTURE/repo/.no-pr-quiz"
@@ -763,6 +772,18 @@ printf 'no quiz here\n' > "$PAIR/repo/.no-pr-quiz"
 pair_run "both merges in opted out repositories skip" skip \
   "cd $PAIR/quiet && SKIP_PR_REVIEW=1 $MERGE_CMD 7 --squash; cd $PAIR/repo && $MERGE_CMD 7 --squash"
 rm -f "$PAIR/repo/.no-pr-quiz"
+# A merge behind a cd nothing could read is listed as that beside the others, never as a pull
+# request of the session's repository, which is acme/widget here (claude-config#5151).
+forget_verdicts
+unplaced_two="$(python3 -c '
+import json, sys
+print(json.dumps({"tool_input": {"command": sys.argv[1]}, "cwd": sys.argv[2]}))
+' "SKIP_PR_REVIEW=1 cd \"\$GONE_5151\" && $MERGE_CMD 7 --squash; $MERGE_CMD 7 --repo other/repo --squash" "$PAIR/repo" \
+  | ( cd "$PAIR/repo" && env "PATH=$PAIR/bin:$PATH" "$HOOK" ) 2>/dev/null)"
+if holds "$unplaced_two" "#7 in a folder that could not be read before the command ran" && holds "$unplaced_two" "#7 in other/repo"; then pass=$((pass+1)); else
+  fail=$((fail+1)); echo "FAIL: #5151 the list of merges does not name the one behind a cd to a variable as in a folder that could not be read: $unplaced_two"; fi
+if holds "$unplaced_two" "#7 in acme/widget"; then
+  fail=$((fail+1)); echo "FAIL: #5151 the list of merges names the one behind a cd to a variable as the session's repository's: $unplaced_two"; else pass=$((pass+1)); fi
 forget_verdicts
 rm -rf "$PAIR"
 unset GH_FIXTURE GH_CALL_LOG
@@ -935,13 +956,14 @@ export CLAUDE_SESSION_REGISTRY_DIR="$FIXTURE/registry"
 SID_H="5a6b7c8d-9e0f-4a1b-8c2d-3e4f5a6b7c8d"
 SID_H2="6b7c8d9e-0f1a-4b2c-9d3e-4f5a6b7c8d9e"
 held_file() { printf '%s/held/%s' "$CLAUDE_QUIZ_VERDICT_DIR" "$1"; }
-# $1 = session id ("" for none), $2 = bg|rib|fg ; prints the PostToolUse output for gh pr merge 42
+# $1 = session id ("" for none), $2 = bg|rib|fg, $3 = the command, or gh pr merge 42 --squash ;
+# prints the PostToolUse output for it
 post_merge() {
   python3 -c '
 import json, sys
 sid, how = sys.argv[2], sys.argv[3]
 resp = {"stdout": "", "stderr": "", "interrupted": False, "isImage": False, "noOutputExpected": False}
-inp = {"command": "gh pr merge 42 --squash"}
+inp = {"command": sys.argv[4]}
 if how == "bg":
     resp.update({"backgroundTaskId": "b1y5zlrqd", "timedOutAfterMs": 600000})
 elif how == "rib":
@@ -953,7 +975,7 @@ d = {"hook_event_name": "PostToolUse", "tool_name": "Bash", "tool_input": inp, "
 if sid:
     d["session_id"] = sid
 print(json.dumps(d))
-' "$FIXTURE/repo" "$1" "$2" | ( cd "$FIXTURE/repo" && env "PATH=$FIXTURE/bin:$PATH" "$HOOK" ) 2>/dev/null
+' "$FIXTURE/repo" "$1" "$2" "${3:-gh pr merge 42 --squash}" | ( cd "$FIXTURE/repo" && env "PATH=$FIXTURE/bin:$PATH" "$HOOK" ) 2>/dev/null
 }
 # $1 = session id ; prints the Stop hook's output
 turn_end() {
@@ -987,6 +1009,13 @@ holds "$out" '"block"'; check $((! $?)) "a run_in_background merge demanded the 
 # A finished foreground merge, with the same tool_response shape, still quizzes at once.
 out="$(post_merge "$SID_H" fg)"
 holds "$out" '"block"'; check $? "a finished foreground merge no longer quizzes (got: ${out:0:200})"
+
+# A merge behind a cd nothing could read is in no repository a release could ask GitHub about, so
+# it is quizzed now and never held under the session's repository (claude-config#5151).
+SID_H3="7c8d9e0f-1a2b-4c3d-8e4f-5a6b7c8d9e0f"
+out="$(post_merge "$SID_H3" bg 'cd "$GONE_5151" && gh pr merge 42 --squash')"
+holds "$out" '"block"'; check $? "#5151 a backgrounded merge behind a cd to a variable was held, with nothing able to release it (got: ${out:0:200})"
+[ ! -e "$(held_file "$SID_H3")" ]; check $? "#5151 a backgrounded merge behind a cd to a variable was recorded as held: $(cat "$(held_file "$SID_H3")" 2>/dev/null | cut -c1-300)"
 
 # With no session id the hold cannot be kept, so the quiz fires (fails open) but says the merge was
 # still running, so Claude waits for its output before Step 1.

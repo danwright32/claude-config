@@ -499,7 +499,10 @@ quizzed_lines=""; opted_out_repos=""; merge_count=0
 while IFS= read -r m <&3; do
   [ -n "$m" ] || continue
   merge_count=$((merge_count + 1))
-  quiz_repo="$(mt_checkout_dir "${m%%$'\t'*}")"
+  # A merge with no directory ran behind a cd that could not be read (mt_merge_each,
+  # claude-config#5151): no repository's marker speaks for it, the session's least of all.
+  quiz_repo=""
+  [ -z "${m%%$'\t'*}" ] || quiz_repo="$(mt_checkout_dir "${m%%$'\t'*}")"
   if [ -n "$quiz_repo" ] && [ -f "$quiz_repo/$QUIZ_OPT_OUT_MARKER" ]; then
     case " $opted_out_repos " in *" $(basename "$quiz_repo") "*) ;; *) opted_out_repos="${opted_out_repos:+$opted_out_repos }$(basename "$quiz_repo")" ;; esac
   else
@@ -606,6 +609,9 @@ quiz_owed_for() {  # $1 = the directory the merge runs in, $2 = the repository i
   # read asked gh about the session's folder whatever the merge named, so a merge from another
   # project had its label read from a stranger's pull request, or from nothing at all.
   local repo_flag="$2"
+  # No directory is a merge behind a cd that could not be read (claude-config#5151): `cd ""`
+  # succeeds and stays put, which would read the session's pull request as this merge's.
+  [ -n "$1" ] || return 0
   cd "$1" 2>/dev/null || return 0
 
   local slug pr="$3" envelope labels
@@ -676,6 +682,12 @@ fi
 quiz_hold() {
   local dir merges rec m slug
   dir="$(held_dir)"
+  # A merge with no directory ran behind a cd that could not be read and names no repository
+  # (mt_merge_each, claude-config#5151), so a release has nowhere to ask GitHub about it, and
+  # `cd ""` below would stay put and record the session's repository as its own. Not held.
+  while IFS= read -r m <&3; do
+    [ -z "$m" ] || [ -n "${m%%$'\t'*}" ] || return 1
+  done 3<<< "$quizzed_lines"
   mkdir -p "$dir" 2>/dev/null || return 1
   # Each merge's repository is resolved NOW, while its folder certainly exists: a worktree is often
   # removed straight after its merge, and the release must still be able to ask about it.
@@ -817,8 +829,16 @@ elif [ "$merge_count" -gt 1 ]; then
   while IFS= read -r m <&3; do
     [ -n "$m" ] || continue
     m_flag="$(printf '%s' "$m" | cut -f2)"
-    m_repo="${m_flag:-$(cd "${m%%$'\t'*}" 2>/dev/null && mt_remote_slug)}"
-    merged_list="${merged_list:+$merged_list, }$(mt_pr_label "${m##*$'\t'}") in ${m_repo:-${m%%$'\t'*}}"
+    m_dir="${m%%$'\t'*}"
+    if [ -n "$m_flag" ]; then m_repo="$m_flag"
+    elif [ -z "$m_dir" ]; then
+      # No directory is a merge behind a cd that could not be read (claude-config#5151): `cd ""`
+      # stays put, which would name the session's repository as this merge's.
+      m_repo="a folder that could not be read before the command ran"
+    else
+      m_repo="$(cd "$m_dir" 2>/dev/null && mt_remote_slug)"
+    fi
+    merged_list="${merged_list:+$merged_list, }$(mt_pr_label "${m##*$'\t'}") in ${m_repo:-$m_dir}"
   done 3<<< "$quizzed_lines"
   notice="$notice
 

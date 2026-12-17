@@ -1996,15 +1996,61 @@ r="$(sed -n 's/^  \([A-Za-z_]*\):.*$/\1/p' <<< "$app_triggers" | sort | tr '\n' 
 [ "$r" = "pull_request " ] \
   && check "#3981 the app workflow runs on pull requests and on nothing else" ok \
   || check "#3981 the app workflow runs on pull requests and on nothing else" "its triggers are: '$r'"
-# What starts it: the app, the helper the app starts, the fixtures its Swift tests decode, the two
-# suites it runs, and itself. A path left out is a change that can break the Swift tests with no
-# run to say so, and a skipped job reads as a passing one.
+# What starts it: the app, the helper the app starts, the fixtures its Swift tests decode, the
+# design score capture its tests compile from the design rounds skill, the two suites it runs, and
+# itself. A path left out is a change that can break the Swift tests with no run to say so, and a
+# skipped job reads as a passing one.
 app_paths="$(sed -n "s/^      - '\\(.*\\)'[[:space:]]*\$/\\1/p" <<< "$app_triggers" | sort)"
 want_paths="$(printf '%s\n' '.github/workflows/account-limits-app.yml' 'apps/account-limits/**' 'payload/mods/account-room/**' \
+  'payload/skills/design-rounds/score/swiftui/DesignScoreTests/DesignScoreCapture.swift' \
   'tests/fixtures/account-limits-board/**' 'tests/test-account-limits-app-scan.sh' 'tests/test-account-limits-app.sh' | sort)"
 [ "$app_paths" = "$want_paths" ] \
-  && check "#3981 the app workflow starts on the app, its helper, its fixtures, its two suites and itself" ok \
-  || check "#3981 the app workflow starts on the app, its helper, its fixtures, its two suites and itself" "its paths are: $(tr '\n' ' ' <<< "$app_paths")"
+  && check "#3981 the app workflow starts on the app, its helper, its fixtures, the capture its tests compile, its two suites and itself" ok \
+  || check "#3981 the app workflow starts on the app, its helper, its fixtures, the capture its tests compile, its two suites and itself" "its paths are: $(tr '\n' ' ' <<< "$app_paths")"
+# A source the project compiles from outside the app's folder changes the app's tests as surely as
+# one inside it, so each such source is held to the filter by what the project itself names.
+# An entry of the filter covers a source as GitHub reads the entry: ** is any run of characters, *
+# any run inside one folder's name, ? one character of it. Each row below is the check it belongs
+# to, whether the entries should cover the path, the path, and the entries with a space between
+# them. The first rows are made up, to hold the matching itself; a row is then added for each
+# source the project names, against the workflow's own entries. The shell matches them itself: a
+# path handed to a function reads, to the design round guard, as a file that function may write.
+outside_sources="$(sed -n 's|.*path = "\.\./\.\./\([^"]*\)";.*|\1|p' "$DIR/../apps/account-limits/AccountLimits.xcodeproj/project.pbxproj" 2>/dev/null | sort -u)"
+cover_rows="glob yes top/mid/low/leaf.txt top/mid/low/leaf.txt
+glob yes top/mid/low/leaf.txt other/x/** top/mid/**
+glob yes top/mid/low/leaf.txt top/*/low/*.txt
+glob yes top/mid/low/leaf.txt top/mid/low/lea?.txt
+glob no top/mid/low/leaf.txt top/*
+glob no top/mid/low/leaf.txt other/x/** top/else/**
+glob no top/mid/low/leafXtxt top/mid/low/leaf.txt"
+while IFS= read -r outside; do
+  [ -z "$outside" ] || cover_rows="$cover_rows
+source yes $outside $(tr '\n' ' ' <<< "$app_paths")"
+done <<< "$outside_sources"
+glob_bad="" unfiltered=""
+cover_dot='\.' cover_plus='\+' cover_name='[^/]' cover_any="$(printf '\001')"
+while read -r cover_kind cover_want cover_path cover_entries; do
+  IFS=' ' read -r -a cover_list <<< "$cover_entries"
+  covered=no
+  for cover_entry in "${cover_list[@]}"; do
+    cover_re=${cover_entry//./$cover_dot}
+    cover_re=${cover_re//+/$cover_plus}
+    cover_re=${cover_re//\*\*/$cover_any}
+    cover_re=${cover_re//\*/$cover_name*}
+    cover_re=${cover_re//\?/$cover_name}
+    cover_re=${cover_re//$cover_any/.*}
+    [[ "$cover_path" =~ ^${cover_re}$ ]] && covered=yes
+  done
+  [ "$covered" = "$cover_want" ] && continue
+  case "$cover_kind" in
+    glob) glob_bad="$glob_bad the entries '$cover_entries' read as covering $cover_path: $covered, and it should be $cover_want;" ;;
+    source) unfiltered="$unfiltered $cover_path" ;;
+  esac
+done <<< "$cover_rows"
+check "#5278 a path filter entry covers a path as GitHub reads it: by name, by **, by * and by ?, and no further" "${glob_bad:-ok}"
+[ -n "$outside_sources" ] && [ -z "$unfiltered" ] \
+  && check "#5278 every source the app's project compiles from outside its folder starts the app workflow" ok \
+  || check "#5278 every source the app's project compiles from outside its folder starts the app workflow" "the project names '$(tr '\n' ' ' <<< "$outside_sources")', and the filter lacks:${unfiltered:- (the project named none)}"
 # The fixtures entry is held to what the app's own sources name, in both directions, so a second
 # fixtures folder the Swift tests come to read cannot stay out of the filter.
 named_fixtures="$(grep -rhoE 'tests/fixtures/[A-Za-z0-9_-]+' "$DIR/../apps/account-limits" 2>/dev/null | sort -u)"

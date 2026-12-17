@@ -12,6 +12,13 @@ is merged or closed here.
 WHERE THE CHECK RUNS. The command handed over names the repository to both the check and the
 watcher, so the pull request checked is the one merged whatever folder the session is in.
 
+THE VERIFICATION RUN. Where the pull request's base branch holds .claude/verification/areas.json
+(the sorter reads that, the last field of its line), the merge check refuses a merge that needs a
+verification run and has none attempted, so the command is handed over with the step that asks
+first, merge_check.py need, and the RUN step named (claude-config#5284). Where that file could not
+be read the step is handed over too, and said to be unknown: need answers for a repository that
+holds none.
+
 WHICH ARE ITS OWN. Only a pull request the transcript proves this session opened: a Bash call of
 its own that runs `gh pr create`, whose result is not an error and holds a line that is only a
 pull request's link, which is what gh prints for the one it opened. The pr-link records Claude
@@ -56,6 +63,8 @@ _SW = []
 LINK_LINE = re.compile(r"^\s*https://github\.com/([\w.-]+/[\w.-]+)/pull/(\d+)\s*$", re.M)
 CHECK = "python3 ~/.claude/skills/next-issue/old-pull-requests.py check"
 WATCHER = "bash ~/.claude/hooks/lib/merge-when-ready.sh"
+NEED = "python3 ~/.claude/skills/verification-guides/scripts/merge_check.py need"
+AREAS_FILE = ".claude/verification/areas.json"
 # The most of an exception's words a "could not run" block quotes (not measured).
 WHY_CHARS = 200
 
@@ -194,15 +203,31 @@ def seconds(name, default):
     return v if v > 0 else default
 
 
-def told_words(key, bucket, why, title):
+def need_words(repo, n, runs):
+    """The step before the merge command in a repository that holds a merge for a verification run:
+    the merge check refuses one with no run attempted at its head, so a session handed only the
+    command would walk into that refusal. Nothing for a repository that asks for no runs."""
+    if runs == "no-runs":
+        return ""
+    then = (f"So before that command, ask whether this one needs a run: {NEED} --repo {repo} --pr {n}. Where it "
+            "answers run, do the verification-guides skill's RUN step for the areas it names first.")
+    if runs == "runs":
+        return (f" {repo} asks for a verification run before a merge (its base branch holds {AREAS_FILE}), and the "
+                f"merge check refuses a merge with none attempted at its head. {then}")
+    return (f" Whether {repo} asks for a verification run before a merge could not be read, and the merge check "
+            f"refuses a merge with none attempted at its head in a repository that does. {then} It answers for a "
+            "repository that asks for none too.")
+
+
+def told_words(key, bucket, why, title, runs):
     repo, _, n = key.partition("#")
     name = f"{key} ({title})" if title else key
     # The check names the repository, so it reads this pull request whatever folder it is run from.
     merge = (f"{CHECK} {n} --own --repo {repo} && {WATCHER} {n} --repo {repo} --squash --delete-branch (the "
-             "repository's usual merge method in place of --squash)")
+             f"repository's usual merge method in place of --squash).{need_words(repo, n, runs)}")
     if bucket == "merge":
         return (f"{name} may merge: {why}. Merge it once its checks are green, from a checkout of {repo}, with the "
-                f"check and the watcher in one command, so nothing merges that the check refuses: {merge}. If the "
+                f"check and the watcher in one command, so nothing merges that the check refuses: {merge} If the "
                 f"check refuses it and that is not this session's to put right, ask Dan with {LEAVE_TOOL}, giving the "
                 "check's reason. Never close it without his answer.")
     if bucket == "ask about closing":
@@ -210,7 +235,7 @@ def told_words(key, bucket, why, title):
                 f"picker that names pull request {n} and no other, with the answers Merge it once green, Close it "
                 "unmerged and Leave it open, and do only what he picks.")
     return (f"{name} is not ready to merge: {why}. If that is this session's to put right, put it right and merge it "
-            f"the same way as any other, from a checkout of {repo}: {merge}. The check refuses it until it is ready. "
+            f"the same way as any other, from a checkout of {repo}: {merge} The check refuses it until it is ready. "
             f"Otherwise ask Dan now with {LEAVE_TOOL}, giving that reason. Never close it without his answer.")
 
 
@@ -285,7 +310,8 @@ def check(o):
             if len(f) < 2 or f[1] not in asked:
                 continue
             if f[0] == "OPEN" and len(f) >= 5:
-                still.append(told_words(f[1], f[2], f[3], f[4]))
+                # A sorter that says nothing of verification runs is read as not having read it.
+                still.append(told_words(f[1], f[2], f[3], f[4], f[5] if len(f) > 5 else "unread"))
                 told.add(f[1])
             elif f[0] in ("SETTLED", "FOREIGN"):
                 settled.add(f[1])

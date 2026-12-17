@@ -25,6 +25,13 @@ set -uo pipefail
 }
 suite_deadline_arm || exit $?
 
+# Every wait on a condition gives up at the one ceiling only a hang reaches (lib/hang-wait.sh).
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/hang-wait.sh" || {
+  echo "FAIL: $(basename "$0"): lib/hang-wait.sh is missing, so this suite's waits have no ceiling."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
+
 HOOK_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 HOOK="$HOOK_DIR/require-verification-run.sh"
 NOTICE="$HOOK_DIR/verification-tally-notice.sh"
@@ -368,6 +375,53 @@ setup '{}'
 out="$(run_hook "$MERGE 7 --squash --match-head-commit $HEAD")"
 expect_allow "block mode with no screens declared stays silent" "$out"
 
+echo "require-verification-run: warn mode merges on a run that failed, never on no run (claude-config#5284)"
+# Whichever path reached the merge, the gate is what it passes: a pull request that needs a run,
+# with no record in its comments and no receipt of a run started at its head on this machine.
+setup '{"mode": "warn", "no_record": true, "no_receipt": true}'
+out="$(run_hook "$MERGE 7 --squash --match-head-commit $HEAD")"
+expect_deny "warn mode with no run attempted at the head" "$out" "no verification run was attempted" "for invoices" \
+  "RUN step" "merge_check.py need --repo acme/widget --pr 7" "ALLOW_UNVERIFIED_MERGE=1"
+lines="$(grep -c '"no-record"' "$HOME_V/merge-tally/acme/widget.jsonl" 2>/dev/null)"
+[ "$lines" = 1 ] && pass || fail "the refused merge was not tallied as no-record once: $lines lines"
+out="$(run_hook "ALLOW_UNVERIFIED_MERGE=1 $MERGE 7 --squash --match-head-commit $HEAD")"
+expect_allow "the override lets a warn mode merge with no run through" "$out"
+# The same pull request through merge-when-ready.sh's own asking of the gate: the exact pinned
+# command it hands over, under the read budget it names.
+out="$(MT_GATE_READ_BUDGET_SECONDS=60 run_hook "$MERGE 7 --repo acme/widget --squash --delete-branch --match-head-commit $HEAD")"
+expect_deny "warn mode with no run attempted, asked as the merge helper asks" "$out" "no verification run was attempted"
+# A run that was attempted and failed still merges, with the verdict said: that is what warn mode
+# measures.
+setup '{"mode": "warn", "fail": ["C2"]}'
+out="$(run_hook "$MERGE 7 --squash --match-head-commit $HEAD")"
+ctx="$(printf '%s' "$out" | jq -r '.hookSpecificOutput.additionalContext // ""' 2>/dev/null)"
+if denied "$out"; then fail "warn mode refused a merge whose run was attempted and failed: ${out:0:400}"
+elif says "$ctx" "so this merge is allowed" && says "$ctx" "would be refused in block mode" && says "$ctx" "fails C2"; then pass
+else fail "a failed run in warn mode did not merge with its verdict said: ${out:0:500}"; fi
+# The same attempted run under a merge that pins no head: an auto merge waits, a later push moves
+# the head, and what lands is a commit no run was attempted at. Refused until it pins.
+out="$(run_hook "$MERGE 7 --auto --squash")"
+expect_deny "warn mode with a run attempted and a merge that pins no head" "$out" "does not pin the head" \
+  "--match-head-commit $HEAD" "ALLOW_UNVERIFIED_MERGE=1"
+if says "$out" "so this merge is allowed"; then fail "an unpinned warn mode merge was also said to be allowed: ${out:0:400}"; else pass; fi
+# A run started at the head on this machine with no record posted from it is an attempt too.
+setup '{"mode": "warn", "no_record": true}'
+out="$(run_hook "$MERGE 7 --squash --match-head-commit $HEAD")"
+ctx="$(printf '%s' "$out" | jq -r '.hookSpecificOutput.additionalContext // ""' 2>/dev/null)"
+if denied "$out"; then fail "warn mode refused a merge with a receipt of a run started at its head: ${out:0:400}"
+elif says "$ctx" "no verification-run record"; then pass
+else fail "a run started and never recorded did not merge with its verdict said: ${out:0:500}"; fi
+# A pull request that touches no checked area needs no run, in warn mode as before.
+setup '{"mode": "warn", "no_record": true, "no_receipt": true, "files": ["docs/notes.md"]}'
+out="$(run_hook "$MERGE 7 --squash --match-head-commit $HEAD")"
+if denied "$out"; then fail "warn mode refused a pull request touching only exempt files: ${out:0:400}"; else pass; fi
+# Block mode decides as it did: the same pull request is refused in block mode's own words.
+setup '{"no_record": true, "no_receipt": true}'
+out="$(run_hook "$MERGE 7 --squash --match-head-commit $HEAD")"
+expect_deny "block mode with no record" "$out" "until every area it touches has a passing verification run there"
+if says "$out" "no verification run was attempted"; then fail "block mode answered in warn mode's words: ${out:0:400}"; else pass; fi
+[ ! -e "$HOME_V/merge-tally" ] && pass || fail "block mode wrote a tally"
+
 echo "require-verification-run: warn mode allows, says the verdict, and tallies it by pull request"
 for pr in 1 2 3 4 5; do
   setup "{\"mode\": \"warn\", \"unmeasured\": true, \"pr\": $pr}"
@@ -390,10 +444,46 @@ notice() {  # $1 = extra payload JSON or empty
   # its job, so the writer's broken pipe is not reported.
   payload "ls" "$REPO" "${1:-}" 2>/dev/null | VERIFICATION_HOME="$HOME_V" bash "$NOTICE"
 }
+# The notice starts the count of the merges no hook saw (claude-config#5284), which reads GitHub:
+# here the stand in, with no waits between tries and its allowance state kept in this suite's folder.
+mkdir -p "$WORK/gha"
+export PATH="$WORK/bin:$PATH" FAKE GH_ALLOWANCE_RETRIES=0 GH_ALLOWANCE_STATE_DIR="$WORK/gha"
+UNSEEN="$HOME_V/merge-tally/acme/widget.unseen"
+closed_asked() { grep -c 'pulls?state=closed' "$FAKE/log" 2>/dev/null; }
+# Merged into main since the tally began: #3, which the gate judged at the head that merged, and
+# #900, which no hook saw. #800 merged long before the tally began, #901 was closed unmerged and #902
+# merged into another branch.
+python3 -c '
+import json, sys, time
+fake, head, base = sys.argv[1:4]
+now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 5))
+def row(n, sha, merged, ref="main"):
+    return {"number": n, "updated_at": now, "merged_at": merged, "head": {"sha": sha}, "base": {"ref": ref, "sha": base}}
+rows = [row(900, "9" * 40, now), row(3, head, now), row(800, "8" * 40, "2020-01-01T00:00:00Z"), row(901, "7" * 40, None),
+        row(902, "6" * 40, now, "release")]
+open(fake + "/closed.json", "w").write(json.dumps(rows))
+open(fake + "/repo.json", "w").write(json.dumps({"full_name": "acme/widget", "default_branch": "main"}))
+' "$FAKE" "$HEAD" "$BASE" || fail "the closed pull requests could not be written"
+before="$(closed_asked)"
 # Five pull requests judged is fewer than the window, so there is no pass rate yet, and a count alone
 # never asks (claude-config#5226).
 out="$(notice)"
 expect_allow "five pull requests judged, with no pass rate yet, ask nothing" "$out"
+# The count runs in a process of its own that the hook does not wait on, so its record is waited on
+# here.
+unseen_settled(){ grep -E -q '"(through|failed)": "' "$UNSEEN" 2>/dev/null; }
+hang_wait 'unseen_settled'
+grep -q '"through": "' "$UNSEEN" 2>/dev/null && pass || fail "the notice did not count the merges no hook saw: $(cat "$UNSEEN" 2>&1)"
+[ "$(grep -c '"unseen-merge"' "$HOME_V/merge-tally/acme/widget.jsonl")" = 1 ] \
+  && [ "$(grep '"unseen-merge"' "$HOME_V/merge-tally/acme/widget.jsonl" | jq -r '"\(.pr) \(.passed) \(.head_sha)"')" = "900 false 9999999999999999999999999999999999999999" ] \
+  && pass || fail "the merge no hook saw was not tallied once as not passed: $(grep -v egress "$HOME_V/merge-tally/acme/widget.jsonl")"
+[ "$(grep -c . "$HOME_V/merge-tally/acme/widget.jsonl")" = 6 ] && [ "$(grep -c '"pr": 3,' "$HOME_V/merge-tally/acme/widget.jsonl")" = 1 ] \
+  && pass || fail "a merge the gate judged, or one that is not a merge into the default branch, was tallied again"
+[ "$(( $(closed_asked) - before ))" = 1 ] && pass || fail "the count read the closed pull requests $(( $(closed_asked) - before )) times, wanted once"
+# Counted, the next count is hours away, so the calls after it start none.
+out="$(notice)"
+expect_allow "a second call with the count fresh asks nothing" "$out"
+[ "$(( $(closed_asked) - before ))" = 1 ] && pass || fail "a count that is not due was started again"
 # Grown to the window, every one refused for unmeasured egress, after Dan was last asked at 50%: the
 # rate has moved 50 points.
 # The scripts folder is spelt from HOOK_DIR as an argument, as the notice spells it, so the Slack
@@ -435,9 +525,32 @@ with open(path, "w") as f:
         f.write(json.dumps({"schema": v.TALLY_SCHEMA, "repo": "acme/widget", "pr": pr, "head_sha": "1" * 40,
                             "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t)), "passed": True, "kinds": []}) + "\n")
 ' "$HOOK_DIR/../skills/verification-guides/scripts" || fail "the held tally could not be written"
+# Its merges no hook saw counted moments ago, as the tally above has them. A copy taken first, for
+# the same tally with a count that failed.
+cp -R "$WORK/home-held" "$WORK/home-uncounted"
+cp "$UNSEEN" "$WORK/home-held/merge-tally/acme/widget.unseen"
+cp "$HOME_V/merge-tally/unseen-next" "$WORK/home-held/merge-tally/unseen-next"
 held="$(payload "ls" "$REPO" "" 2>/dev/null | VERIFICATION_HOME="$WORK/home-held" bash "$NOTICE" | jq -r '.reason // ""' 2>/dev/null)"
 if says "$held" "has held at 90% or more" && ! says "$held" "has changed"; then pass
 else fail "a held pass rate was not asked about as held, or was said to have changed: ${held:0:300}"; fi
+says "$held" "Recommended: Switch to block" && ! says "$held" "no hook saw" && pass \
+  || fail "with the merges no hook saw counted, a held rate did not recommend block, or the question spoke of them: ${held:0:400}"
+# A read that fails adds nothing to the tally and takes nothing from it, and the question says the
+# rate may leave merges out and no longer recommends block on it.
+printf 'gh: Server Error (HTTP 502)\n' > "$FAKE/closed.json.fail"
+lines_before="$(cat "$WORK/home-uncounted/merge-tally/acme/widget.jsonl")"
+VERIFICATION_HOME="$WORK/home-uncounted" python3 "$SCRIPTS/merge_check.py" unseen >/dev/null 2>"$WORK/unseen.err"; rc=$?
+[ "$rc" = 4 ] && says "$(cat "$WORK/unseen.err")" "HTTP 502" && pass || fail "a count whose read failed exited $rc: $(cat "$WORK/unseen.err")"
+[ "$(cat "$WORK/home-uncounted/merge-tally/acme/widget.jsonl")" = "$lines_before" ] && pass || fail "a failed read changed the tally"
+before="$(closed_asked)"
+uncounted="$(payload "ls" "$REPO" "" 2>/dev/null | VERIFICATION_HOME="$WORK/home-uncounted" bash "$NOTICE" | jq -r '.reason // ""' 2>/dev/null)"
+if says "$uncounted" "has held at 90% or more" && says "$uncounted" "could not be counted" && says "$uncounted" "HTTP 502" \
+   && says "$uncounted" "may read high"; then pass
+else fail "the question does not say the merges no hook saw could not be counted: ${uncounted:0:500}"; fi
+says "$uncounted" "Recommended: Keep warn" && ! says "$uncounted" "Recommended: Switch to block" && pass \
+  || fail "block was recommended on a rate that may leave merges out: ${uncounted:0:500}"
+[ "$(closed_asked)" = "$before" ] && pass || fail "a count that failed moments ago was started again at the next call"
+rm -f "$FAKE/closed.json.fail"
 # Asleep nobody is there to answer the picker, so the notice stands down. In the session Dan took
 # out of the night with /wake-here (claude-config#4437) it asks again, and in no other session.
 # Each on a copy of the tally, as above.
@@ -462,6 +575,10 @@ if [ "$(printf '%s' "$out" | jq -r '.decision // ""' 2>/dev/null)" = block ] && 
    && says "$reason" "acme/widget" && says "$reason" "Switch to block" && says "$reason" "egress-unmeasured"; then pass
 else fail "the notice did not ask for the picker with the tally: ${out:0:500}"; fi
 says "$reason" "Recommended: Keep warn" && pass || fail "with every refusal unmeasured egress, keeping warn is not what it recommends: $reason"
+says "$reason" "unseen-merge 1" && says "$reason" "unseen-merge is a pull request merged with no merge check" && pass \
+  || fail "the question does not count the merge no hook saw, or does not say what one is: $reason"
+says "$reason" "on the GitHub website, by another tool, or with ALLOW_UNVERIFIED_MERGE=1" && pass \
+  || fail "the question does not name the override among the ways a merge goes unseen: $reason"
 says "$reason" "moved from 50% (when Dan was last asked" && says "$reason" "to 0%" && pass \
   || fail "the question does not say how the pass rate moved: $reason"
 out="$(notice)"

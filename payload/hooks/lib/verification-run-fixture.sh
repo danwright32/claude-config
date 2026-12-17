@@ -41,6 +41,8 @@ case "$*" in
   *"contents/.claude/verification/areas.json"*) answer areas.json ;;
   *"contents/.claude/verification/guides/invoices.md"*) answer guide-invoices.md ;;
   *"contents/.claude/verification/guides/clients.md"*) answer guide-clients.md ;;
+  # The repository's closed pull requests, read by the count of the merges no hook saw (#5284).
+  *"/pulls?state=closed"*) answer closed.json ;;
   *"/files"*) answer files.json ;;
   *"/comments"*) answer comments.json ;;
   *"/compare/"*)
