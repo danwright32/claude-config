@@ -24,11 +24,16 @@ command needs to keep the verdict its original got.
 Imported by settle.py and build_fixture.py. `python3 -I sanitize.py [--paths N] [--soft all|i,j|i:line+line]`
 strips standard input; `python3 -I sanitize.py vocab` prints what the allow list holds.
 """
-import builtins, glob, keyword, os, re, sys
+import builtins, glob, importlib.util, keyword, os, re, sys
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import names
+
+# A heredoc's end marker is read as the shell reads it, by lib/shell-words.py.
+_spec = importlib.util.spec_from_file_location("shell_words", os.path.join(names.REPO, "payload", "hooks", "lib", "shell-words.py"))
+sw = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(sw)
 
 HOME = names.HOME
 MODS = os.path.join(names.REPO, "payload", "mods")
@@ -328,8 +333,6 @@ def slugs(text):
 
 # ---- the long runs and the paths ----
 
-HEREDOC = re.compile(r"<<(-?)\s*([\"']?)([A-Za-z_][A-Za-z0-9_]*)\2")
-
 
 def runs(text):
     """The spans of `text` that are a long quoted run, heredoc body or comment, in order and apart."""
@@ -370,12 +373,12 @@ def runs(text):
             j = n if j < 0 else j
             spans.append((i + 1, j))
             i = j
-        elif c == "<" and text.startswith("<<", i) and not text.startswith("<<<", i) and HEREDOC.match(text, i):
-            m = HEREDOC.match(text, i)
-            line_end = text.find("\n", m.end())
+        elif c == "<" and text.startswith("<<", i) and not text.startswith("<<<", i) and (op := sw.heredoc_opener(text, i, marker_start=True)):
+            word, dash, _quoted, word_end = op
+            line_end = text.find("\n", word_end)
             if line_end >= 0:
-                bodies.append((line_end + 1, bool(m.group(1)), m.group(3)))
-            i = m.end()
+                bodies.append((line_end + 1, dash, word))
+            i = word_end
         else:
             i += 1
     if quote is not None:

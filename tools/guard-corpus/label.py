@@ -11,6 +11,12 @@ import os, re, shlex, sys
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import refusals as c
+import importlib.util
+
+_spec = importlib.util.spec_from_file_location("shell_words", os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "..", "..", "payload", "hooks", "lib", "shell-words.py"))
+sw = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(sw)
 
 ENV = re.compile(r"(^|/)\.env(\.[^/]+)?$")
 NOT_SECRET = re.compile(r"\.(example|sample|template|dist)$")
@@ -20,15 +26,21 @@ SCRATCH = c.SCRATCH
 
 
 def strip_heredocs(cmd):
-    """The command without the body of each heredoc: the words that start one stay, its text goes."""
+    """The command without the body of each heredoc: the words that start one stay, its text goes.
+    The end marker is read by lib/shell-words.py, the whole word after the << with its quotes taken
+    out, so <<'E'OF ends at a line EOF."""
     out, lines, i = [], cmd.split("\n"), 0
     while i < len(lines):
         line = lines[i]
-        opened = re.findall(r"<<(-?)\s*[\"']?([A-Za-z_][A-Za-z0-9_]*)[\"']?", line.replace("<<<", "   "))
-        out.append(re.sub(r"<<-?\s*[\"']?[A-Za-z_][A-Za-z0-9_]*[\"']?", " ", line) if opened else line)
+        opened = sw.heredoc_openers(line)
+        kept, at = [], 0
+        for start, _marker, _tabs, _quoted, end in opened:
+            kept.append(line[at:start] + " ")
+            at = end
+        out.append("".join(kept) + line[at:])
         i += 1
-        for dash, delim in opened:
-            while i < len(lines) and (lines[i].lstrip("\t") if dash else lines[i]) != delim:
+        for _start, marker, tabs, _quoted, _end in opened:
+            while i < len(lines) and (lines[i].lstrip("\t") if tabs else lines[i]) != marker:
                 i += 1
             i += 1
     return "\n".join(out)

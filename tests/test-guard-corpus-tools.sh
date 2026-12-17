@@ -102,12 +102,24 @@ strip "a long quoted run keeps none of its words or figures" \
   'paint|seven|garden|gnomes|bright|purple|before|tulips|bloom|7,654' \
   'gh issue create --title "*0,000*" --body "the test"; grep -c "error" CLAUDE.md'
 strip "a heredoc body keeps none of its words" \
-  "cat > /tmp/zz/n.txt <<'EOF'
+  "cat > notes/n.txt <<'EOF'
 the first run was the only failure today
 EOF
 ls" \
   'first|only|failure|today' \
-  "cat > /tmp/*/*.txt <<'EOF'
+  "cat > */*.txt <<'EOF'
+*
+EOF
+ls"
+strip "a heredoc whose end marker is quoted in part ends at the whole word, so a body line holding only its first letter keeps the rest of the body hidden" \
+  "cat > notes/n.txt <<'E'OF
+the first run was the only failure today
+E
+the third change failed again
+EOF
+ls" \
+  'first|only|failure|today|third|change|failed|again' \
+  "cat > */*.txt <<'E'OF
 *
 EOF
 ls"
@@ -128,13 +140,13 @@ EOF" \
 the first run was the only failure today
 EOF" --paths 0 --soft all
 strip "a long run told to keep one line keeps the words of that line only" \
-  "cat > /tmp/zz/n.txt <<'EOF'
+  "cat > notes/n.txt <<'EOF'
 the first run was the only failure today
 print the second line of the file
 the third change failed again
 EOF" \
   'first|only|failure|today|third|change|failed|again' \
-  "cat > /tmp/*/*.txt <<'EOF'
+  "cat > */*.txt <<'EOF'
 *
 print the second line of the file
 *
@@ -155,6 +167,28 @@ strip "a quoted run of three words keeps none of them, and one of two keeps both
   'gh issue create --milestone "sort list print" --label tests; grep -c "the test" notes.txt' \
   'sort|list|print' \
   'gh issue create --milestone "w* w* w*" --label tests; grep -c "the test" notes.txt'
+
+# The labeler reads the commands around a heredoc, never its body: the marker is the whole word after
+# the <<, quotes taken out, as lib/shell-words.py reads it.
+heredoc_left(){   # $1 = the check's name  $2 = the command  $3 = the lines left, joined by |
+  local got
+  got="$("$PY" -I -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import label; print("|".join(l.strip() for l in label.strip_heredocs(sys.argv[2]).split("\n")))' "$TOOLS" "$2" 2>&1)"
+  [ "$got" = "$3" ] && check "$1" ok || check "$1" "left $got, not $3"
+}
+heredoc_left "the labeler ends a heredoc whose marker is quoted at its start at the whole word, and reads the command after it" \
+  "cat <<'E'OF
+rm -rf build
+E
+EOF
+ls" 'cat|ls'
+heredoc_left "the labeler ends a heredoc whose marker is quoted at its end at the whole word, and reads the command after it" \
+  'cat <<E"OF"
+x
+EOF
+git push origin main' 'cat|git push origin main'
+heredoc_left "the labeler leaves a here string and the line after it as they are" \
+  "cat <<<'one two'
+ls" "cat <<<'one two'|ls"
 
 for text in 'ls project-sync-w12' 'cat project_sync' 'gh api repos/someone/thing/pulls' 'gh pr list --repo org2/w83' 'see org1/w7#12'; do
   printf '%s\n' "$text" >"$TMP/slug.txt"
@@ -187,7 +221,7 @@ if [ -f "$HOME/.claude/projects.local.txt" ]; then
   out="$(GUARD_CORPUS_WORK="$TMP/work" "$PY" -I "$TOOLS/scan.py" "$ROOT/tests/fixtures/guard-corpus/refused.jsonl" "$ROOT/tests/fixtures/guard-corpus/must-refuse.jsonl" "$ROOT/tests/fixtures/guard-corpus/measured.json" 2>&1)"; rc=$?
   [ "$rc" -eq 0 ] && check "no committed set holds a name from this Mac's project list, a secret shaped run, an email, a project path or a letter outside ASCII" ok || check "no committed set holds a name from this Mac's project list, a secret shaped run, an email, a project path or a letter outside ASCII" "exit $rc, in: $(where "$out" | sed 's/such as.*//')"
 else
-  echo "UNMEASURED: this machine has no ~/.claude/projects.local.txt, so its own names could not be looked for"
+  echo "SUITE-PART-UNMEASURED this machine's own project names in the scripts, suites and committed sets, because it has no ~/.claude/projects.local.txt to read them from"
 fi
 
 echo "passed: $pass, failed: $fail"
